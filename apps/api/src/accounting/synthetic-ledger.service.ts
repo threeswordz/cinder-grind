@@ -95,6 +95,25 @@ export class SyntheticLedgerService {
    return this.append(tx,auth,{...c,reversesJournalId:original.id});
   });
  }
+ /** Exact source-event drilldown, including the immutable reverse link. */
+ async journalBySource(supplied:AuthenticatedUserContext,sourceEventKey:string){
+  const key=input.text(sourceEventKey,200);
+  if(!key.startsWith('SYNTHETIC:'))throw deny();
+  input.uuid(key.slice(10));
+  return this.transaction(async tx=>{
+   await this.actor(tx,supplied,'view');
+   const row=await tx.glJournal.findFirst({where:{companyId:this.scope.companyId,sourceEventKey:key,ruleRevisionId:this.scope.ruleRevisionId,sourceType,sealedAt:{not:null}},
+     select:{id:true,sourceEventKey:true,sourceType:true,periodId:true,postingDate:true,currencyCode:true,ruleRevisionId:true,reversesJournalId:true,
+      reversal:{select:{id:true,sourceEventKey:true,sealedAt:true,sourceType:true,ruleRevisionId:true}},ruleRevision:{select:{ruleCode:true,version:true,evidenceReference:true}},
+      lines:{orderBy:{lineNo:'asc'},select:{lineNo:true,accountId:true,projectId:true,side:true,amountSatang:true,account:{select:{code:true,name:true}}}}}});
+   if(!row)throw deny();
+   const reversal=row.reversal;
+   return {id:row.id,sourceEventKey:row.sourceEventKey,sourceType:row.sourceType,periodId:row.periodId,postingDate:row.postingDate.toISOString().slice(0,10),
+    currencyCode:row.currencyCode,ruleRevisionId:row.ruleRevisionId,rule:row.ruleRevision,reversesJournalId:row.reversesJournalId,
+    reversal:reversal&&reversal.sealedAt&&reversal.sourceType===sourceType&&reversal.ruleRevisionId===this.scope.ruleRevisionId?{id:reversal.id,sourceEventKey:reversal.sourceEventKey}:null,
+    lines:row.lines.map(({amountSatang,...line})=>({...line,amount:satangText(amountSatang)}))};
+  });
+ }
  async balance(supplied:AuthenticatedUserContext,periodId:string){
   input.uuid(periodId);
   return this.transaction(async tx=>{
