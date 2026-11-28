@@ -1,4 +1,4 @@
-name: HR03 and ACC01 focused synthetic service validation
+name: Changed HR03 and ACC01 services and HR02 web correction
 on:
   push:
     branches: ['work-hr02-native-focused-20261129']
@@ -12,14 +12,14 @@ jobs:
       matrix:
         include:
           - lane: HR03
-            sha: c1eff5d5e229fc00a9184eaafe6617fe9f6972a2
-            prior: c2a0e89d79d6c62973095e63ab4187be450f2f7a
+            sha: ea68c570a1e088b506836aab5f6e8d1a936f848e
+            prior: c1eff5d5e229fc00a9184eaafe6617fe9f6972a2
             migration: apps/api/prisma/migrations/20261129070000_hr03_request_foundation/migration.sql
             service: apps/api/src/hr/requests/synthetic-site-leave.service.ts
             spec: apps/api/src/hr/requests/request-persistence.integration.spec.ts
             test: apps/api/dist/hr/requests/request-persistence.integration.spec.js
           - lane: ACC01
-            sha: 3d61f17bcde744e4af20b68c53948d68c566176f
+            sha: 5fc1b19c2fdf3959001b327550db2f940ac0be3d
             prior: 43d87d990b8c459dada354244fb0d134f24208bd
             migration: apps/api/prisma/migrations/20261129060000_acc01_gl_foundation/migration.sql
             service: apps/api/src/accounting/synthetic-ledger.service.ts
@@ -93,3 +93,38 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
           printf '%s\n' "$LANE SCOPED_SERVICE_PASS candidate=$EXACT_CANDIDATE fullSuiteExecuted=false"
+  hr02-web-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      EXACT_CANDIDATE: 80c9450ef49ec997ce541e6a31cbabeaf6110ae7
+      PRIOR_NATIVE: da47ed64dfe34d95ccfce03b7eb8d8b27fa19fa2
+    steps:
+      - name: Checkout exact UI correction
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 80c9450ef49ec997ce541e6a31cbabeaf6110ae7
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm only frontend callback type changed since native pass
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
+          git merge-base --is-ancestor "$PRIOR_NATIVE" HEAD
+          test "$(git diff --name-only "$PRIOR_NATIVE" HEAD)" = apps/web/src/hr/HrSiteAttendancePanel.tsx
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+          cache: pnpm
+      - name: Typecheck UI only
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter ./apps/web typecheck
+      - name: Record exact result
+        run: |
+          printf '%s\n' "HR02_SITE_WEB_TYPECHECK_PASS candidate=$EXACT_CANDIDATE nativeReused=$PRIOR_NATIVE fullSuiteExecuted=false browserExecuted=false"
