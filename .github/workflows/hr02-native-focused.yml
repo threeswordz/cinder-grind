@@ -1,4 +1,4 @@
-name: Focused ACC01 draft and HR02 reviewer selector checks
+name: HR02 focused allocation administration
 on:
   push:
     branches: ['work-hr02-native-focused-20261129']
@@ -11,20 +11,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lane: ACC01
-            sha: 8b6e492f26ed4719fed84aa487b1ecc34098d140
-            prior: 5fc1b19c2fdf3959001b327550db2f940ac0be3d
-            migration: apps/api/prisma/migrations/20261129080000_acc01_draft_snapshots/migration.sql
-            count: 186
-            test: apps/api/dist/accounting/ledger-persistence.integration.spec.js
-            paths: apps/api/prisma/migrations/20261129080000_acc01_draft_snapshots/migration.sql apps/api/prisma/schema.prisma apps/api/src/accounting/ledger-persistence.integration.spec.ts apps/api/src/accounting/synthetic-ledger.service.ts
           - lane: HR02
-            sha: 93e81059828b88777dd3663c852d120e5b763dd5
-            prior: 80c9450ef49ec997ce541e6a31cbabeaf6110ae7
+            sha: 0030c9804b02702403c8d7f6092b7663757f043d
+            prior: 93e81059828b88777dd3663c852d120e5b763dd5
             migration: NONE
             count: 185
             test: apps/api/dist/hr/attendance.integration.spec.js
-            paths: apps/api/src/hr/attendance.integration.spec.ts apps/api/src/hr/hr.controller.ts apps/api/src/hr/hr.service.ts apps/web/src/hr/HrWorkspace.tsx
+            paths: apps/api/src/hr/attendance.integration.spec.ts apps/api/src/hr/hr.controller.ts apps/api/src/hr/hr.service.ts apps/web/src/hr/HrAttendanceAllocationsPanel.tsx apps/web/src/hr/HrWorkspace.tsx
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
