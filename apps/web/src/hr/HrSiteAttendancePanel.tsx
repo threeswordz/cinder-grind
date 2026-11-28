@@ -69,7 +69,7 @@ function SitePeriod({user,projectId,period,language}:{user:CurrentUser;projectId
      <SiteRows rows={query.data?.lines.map(r=>({...r,employeeLabel:r.employee.employeeCode+' — '+r.employee.employeeName}))??[]} language={language}/>}
  </Stack>;
 }
-function SiteRows({rows,language,onRemove}:{rows:DisplayLine[];language:Language;onRemove?:(i:number)=>void}){
+function SiteRows({rows,language,onRemove}:{rows:DisplayLine[];language:Language;onRemove?:((i:number)=>void)|undefined}){
  const t=labels[language];
  if(!rows.length)return <Typography>{t.empty}</Typography>;
  return <TableContainer><Table size="small"><TableHead><TableRow>{[t.employee,t.day,t.start,t.end,t.work,t.allocation].map(v=><TableCell key={v}>{v}</TableCell>)}{onRemove&&<TableCell/>}</TableRow></TableHead><TableBody>{rows.map((r,i)=><TableRow key={i}><TableCell>{r.employeeLabel}</TableCell><TableCell>{r.workDate.slice(0,10)}</TableCell><TableCell>{clock(r.startMinute)}</TableCell><TableCell>{clock(r.endMinute)}</TableCell><TableCell>{r.workType}</TableCell><TableCell>{r.allocationId??t.same}</TableCell>{onRemove&&<TableCell><Button onClick={()=>onRemove(i)}>{t.remove}</Button></TableCell>}</TableRow>)}</TableBody></Table></TableContainer>;
