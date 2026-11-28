@@ -1,29 +1,47 @@
-name: HR02 focused review and correction UI typecheck
+name: HR02 focused site capture and scoped roster
 on:
   push:
     branches: ['work-hr02-native-focused-20261129']
 permissions:
   contents: read
 jobs:
-  review-ui:
+  attendance:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:17.11-alpine
+        env:
+          POSTGRES_DB: construction_erp
+          POSTGRES_USER: construction_erp
+          POSTGRES_PASSWORD: construction_erp_dev_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U construction_erp -d construction_erp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
-      EXACT_CANDIDATE: 8387e1e8da496e383d01884425f3979814e204b6
+      EXACT_CANDIDATE: da47ed64dfe34d95ccfce03b7eb8d8b27fa19fa2
       PRIOR_VERIFIED: 69e4fd5303c87b115e924d5466a8748f3ac87340
+      DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public
+      NODE_ENV: test
     steps:
       - name: Checkout exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 8387e1e8da496e383d01884425f3979814e204b6
+          ref: da47ed64dfe34d95ccfce03b7eb8d8b27fa19fa2
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify only the review and correction UI changed
+      - name: Verify six changed paths and unchanged migration history
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
           git merge-base --is-ancestor "$PRIOR_VERIFIED" HEAD
-          test "$(git diff --name-only "$PRIOR_VERIFIED" HEAD)" = "apps/web/src/hr/HrWorkspace.tsx"
+          test "$(git diff --name-only "$PRIOR_VERIFIED" HEAD)" = "$(printf '%s\n' apps/api/src/hr/attendance.integration.spec.ts apps/api/src/hr/hr.controller.ts apps/api/src/hr/hr.service.ts apps/web/src/AdminConsole.tsx apps/web/src/hr/HrSiteAttendancePanel.tsx apps/web/src/hr/HrWorkspace.tsx)"
+          test "$(git diff --name-status d517b88c9eff001fd829599eb638214896164f0f HEAD -- apps/api/prisma/migrations/)" = "$(printf 'A\tapps/api/prisma/migrations/20261129050000_hr02_attendance_foundation/migration.sql')"
+          test "$(find apps/api/prisma/migrations -name migration.sql | wc -l)" -eq 185
       - name: Set up pnpm
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
         with:
@@ -34,11 +52,20 @@ jobs:
         with:
           node-version: 24.21.0
           cache: pnpm
-      - name: Typecheck changed web candidate
+      - name: Install and generate exact candidate
         run: |
           pnpm install --frozen-lockfile
-          pnpm --filter ./apps/web typecheck
+          pnpm prisma:generate
+          pnpm prisma:validate
+      - name: Migrate disposable database
+        run: pnpm prisma:migrate:deploy
+      - name: Compile and run affected attendance HTTP tests only
+        run: |
+          pnpm --filter @construction-erp/api build
+          node --test --test-concurrency=1 apps/api/dist/hr/attendance.integration.spec.js
+      - name: Typecheck changed web candidate
+        run: pnpm --filter ./apps/web typecheck
       - name: Record focused result
         run: |
           test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
-          printf '%s\n' "HR02_REVIEW_CORRECTION_UI_TYPECHECK_PASS candidate=$EXACT_CANDIDATE fullSuiteExecuted=false browserExecuted=false"
+          printf '%s\n' "HR02_SITE_CAPTURE_FOCUSED_PASS candidate=$EXACT_CANDIDATE fullSuiteExecuted=false browserExecuted=false"
