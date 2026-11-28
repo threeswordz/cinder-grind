@@ -1,4 +1,4 @@
-name: HR02 focused review UI typecheck
+name: HR02 focused review and correction UI typecheck
 on:
   push:
     branches: ['work-hr02-native-focused-20261129']
@@ -9,16 +9,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      EXACT_CANDIDATE: 993dff1a82b3de07e9d37a826b1a525dbc1aec45
+      EXACT_CANDIDATE: 8387e1e8da496e383d01884425f3979814e204b6
       PRIOR_VERIFIED: 69e4fd5303c87b115e924d5466a8748f3ac87340
     steps:
       - name: Checkout exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 993dff1a82b3de07e9d37a826b1a525dbc1aec45
+          ref: 8387e1e8da496e383d01884425f3979814e204b6
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify only the review UI changed
+      - name: Verify only the review and correction UI changed
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
@@ -41,4 +41,4 @@ jobs:
       - name: Record focused result
         run: |
           test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
-          printf '%s\n' "HR02_REVIEW_UI_TYPECHECK_PASS candidate=$EXACT_CANDIDATE fullSuiteExecuted=false browserExecuted=false"
+          printf '%s\n' "HR02_REVIEW_CORRECTION_UI_TYPECHECK_PASS candidate=$EXACT_CANDIDATE fullSuiteExecuted=false browserExecuted=false"
