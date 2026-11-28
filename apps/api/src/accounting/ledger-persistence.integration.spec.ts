@@ -4,6 +4,9 @@ import test from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {Prisma} from '@prisma/client';
 import {PrismaService} from '../prisma/prisma.service';
+import {SessionService} from '../auth/session.service';
+import {AuditService} from '../audit/audit.service';
+import {SyntheticLedgerService} from './synthetic-ledger.service';
 import {satangText,trialBalance,type JournalLine} from './ledger-contract';
 
 test('ACC01 synthetic native journal persistence; exact atomic amounts, Company and reversal boundaries',async t=>{
@@ -67,6 +70,38 @@ test('ACC01 synthetic native journal persistence; exact atomic amounts, Company 
     await assert.rejects(append('CLOSED_PERIOD',lines));
     await assert.rejects(db.glPeriod.update({where:{id:period.id},data:{closedAt:null}}));
     assert.deepEqual(await Promise.all([db.payment.count(),db.supplierInvoice.count(),db.clientInvoice.count(),db.directCostPosting.count(),db.stockTransaction.count()]),before);
+  });
+  await t.test('scoped synthetic journal commands: preview, replay, reversal and live permission denial',async()=>{
+   const period2=await db.glPeriod.create({data:{companyId:a.id,startDate:new Date('2026-12-01'),endDate:new Date('2026-12-31')}});
+   const role=await db.role.create({data:{companyId:a.id,roleCode:'GL_SYNTHETIC_'+suffix,roleName:'Synthetic commands'}});
+   await db.userRole.create({data:{companyId:a.id,userId:actor.id,roleId:role.id}});
+   const grants=await Promise.all(['view','draft','post','reverse'].map(c=>db.permission.upsert({where:{permissionCode:'accounting.synthetic.'+c},create:{permissionCode:'accounting.synthetic.'+c,moduleCode:'accounting'},update:{}})));
+   await db.rolePermission.createMany({data:grants.map(p=>({roleId:role.id,permissionId:p.id}))});
+   const sessions=new SessionService(db), session=await sessions.create(actor.id), auth=await sessions.resolve(session.sessionToken);
+   assert.ok(auth);
+   const service=new SyntheticLedgerService(db,new AuditService(db),{companyId:a.id,ruleRevisionId:rule.id});
+   const command={sourceEventKey:'SYNTHETIC:'+randomUUID(),periodId:period2.id,ruleRevisionId:rule.id,postingDate:'2026-12-03',
+    lines:[{accountId:debit.id,side:'DEBIT',amount:'10.01'},{accountId:credit.id,side:'CREDIT',amount:'10.01'}]};
+   const count=await db.glJournal.count({where:{companyId:a.id}});
+   assert.equal((await service.preview(auth,command)).debit,'10.01');
+   assert.equal(await db.glJournal.count({where:{companyId:a.id}}),count);
+   await assert.rejects(service.post({...auth,companyId:b.id},command));
+   await assert.rejects(service.post(auth,{...command,lines:[{...command.lines[0],accountId:foreign.id},command.lines[1]]}));
+   await assert.rejects(service.post(auth,{...command,lines:[{...command.lines[0],amount:'10.02'},command.lines[1]]}));
+   const posted=await service.post(auth,command);
+   assert.deepEqual(await service.post(auth,command),posted);
+   await assert.rejects(service.post(auth,{...command,lines:command.lines.map(l=>({...l,amount:'10.02'}))}));
+   assert.equal((await service.balance(auth,period2.id)).find(row=>row.accountId===debit.id)?.net,'10.01');
+   const reverse={sourceEventKey:'SYNTHETIC:'+randomUUID(),periodId:period2.id,postingDate:'2026-12-04'};
+   const reversal=await service.reverse(auth,posted.id,reverse);
+   assert.deepEqual(await service.reverse(auth,posted.id,reverse),reversal);
+   await assert.rejects(service.reverse(auth,posted.id,{...reverse,sourceEventKey:'SYNTHETIC:'+randomUUID()}));
+   assert.ok((await service.balance(auth,period2.id)).every(row=>row.net==='0.00'));
+   await db.rolePermission.deleteMany({where:{roleId:role.id,permissionId:grants[2]!.id}});
+   await assert.rejects(service.post(auth,command));
+   await db.glPeriod.update({where:{id:period2.id},data:{closedAt:new Date()}});
+   await assert.rejects(service.reverse(auth,posted.id,{...reverse,sourceEventKey:'SYNTHETIC:'+randomUUID()}));
+   assert.deepEqual(await Promise.all([db.payment.count(),db.supplierInvoice.count(),db.clientInvoice.count(),db.directCostPosting.count(),db.stockTransaction.count()]),before);
   });
  }finally{await db.$disconnect();}
 });
