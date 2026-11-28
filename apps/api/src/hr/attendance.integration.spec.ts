@@ -60,6 +60,27 @@ test('HR-02 same-site attendance: actual HTTP, immutable snapshots and scoped re
       await call(a.store,route(f.unassigned.id),403,create);
       await call(a.foreman,root,404);
     });
+    await t.test('attendance selectors are project-assigned, day-bound and salary-free',async()=>{
+      const projects='/hr/attendance/site-projects';
+      const roster=(projectId:string,day:string)=>'/hr/projects/'+projectId+'/attendance-roster/'+day;
+      await call(undefined,projects,401);
+      await call(a.foreman,projects,404);
+      await call(a.hr,projects,404);
+      await call(a.admin,projects,404);
+      const selected=(await call(a.store,projects,200)).data;
+      assert.deepEqual(selected,{items:[{id:f.project.id,projectCode:f.project.projectCode,projectName:f.project.projectName}],nextAfter:null});
+      const visible=(await call(a.store,roster(f.project.id,'2026-11-20'),200)).data;
+      assert.deepEqual(visible,{items:[{id:f.legacy.id,employeeCode:f.legacy.employeeCode,employeeName:f.legacy.employeeName}],nextAfter:null});
+      assert.deepEqual((await call(a.store,roster(f.project.id,'2026-09-30'),200)).data,{items:[],nextAfter:null});
+      await call(a.store,roster(f.foreignProject.id,'2026-11-20'),404);
+      await call(a.store,roster(f.unassigned.id,'2026-11-20'),403);
+      await call(a.store,roster(f.project.id,'2026-02-30'),422);
+      await call(a.foreman,roster(f.project.id,'2026-11-20'),404);
+      await grant(a.store,'projects.access_all');
+      assert.deepEqual((await call(a.store,projects,200)).data,selected);
+      await call(a.store,roster(f.unassigned.id,'2026-11-20'),404);
+      await db.rolePermission.deleteMany({where:{roleId:a.store.role.id,permission:{permissionCode:'projects.access_all'}}});
+    });
     let batchId='';
     await t.test('creation, same request replay and salary-free readback',async()=>{
       await call(a.store,root,422,{...create,lines:[{...row,workDate:'2026-11-15'}]});
