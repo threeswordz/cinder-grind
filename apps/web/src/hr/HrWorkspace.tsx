@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { z } from 'zod';
 import { apiRequest } from '../api/client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -235,6 +235,7 @@ const reviewVersion=z.number().int().positive();
 const reviewMeta=z.object({version:reviewVersion,state:z.enum(['DRAFT','SUBMITTED','RETURNED']),
   action:z.enum(['CREATE','EDIT','SUBMIT','RETURN','RESUBMIT','HR_CORRECT']),reason:z.string().nullable(),createdAt:z.string()});
 const reviewSnapshot=reviewMeta.extend({projectId:z.string().uuid(),periodStart:z.string(),lines:z.array(z.object({
+  employeeId:z.string().uuid(),allocationId:z.string().uuid().nullable(),
   employee:z.object({employeeCode:z.string(),employeeName:z.string()}),workDate:z.string(),
   startMinute:z.number().int().min(0).max(1439),endMinute:z.number().int().min(1).max(1440),workType:z.string(),
   allocation:z.object({targetCompanyId:z.string().uuid(),targetProjectId:z.string().uuid()}).nullable()
@@ -270,6 +271,7 @@ function HrAttendanceReviewPeriod({user,companyId,projectId,period,language}:{us
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState(false);
   const [returned,setReturned]=useState(false);
+  const [correctionVersion,setCorrectionVersion]=useState<number|null>(null);
   const route='/hr/companies/'+encodeURIComponent(companyId)+'/projects/'+encodeURIComponent(projectId)+'/attendance/'+encodeURIComponent(period);
   const key=['hr02-review',user.id,user.companyId,companyId,projectId,period];
   const current=useQuery({queryKey:[...key,'current'],queryFn:async()=>z.object({data:reviewSnapshot.nullable()}).parse(await apiRequest<unknown>(route)).data,
@@ -280,9 +282,9 @@ function HrAttendanceReviewPeriod({user,companyId,projectId,period,language}:{us
     enabled:version!==null&&current.isSuccess&&current.data!==null,retry:false,gcTime:0,refetchOnWindowFocus:true});
   const clock=(m:number)=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
   const snapshot=version===null?current.data:previous.data;
-  const selectVersion=(v:number|null)=>{setVersion(v);setReason('');setRequestId(crypto.randomUUID());setError(false);setReturned(false);};
+  const selectVersion=(v:number|null)=>{setCorrectionVersion(null);setVersion(v);setReason('');setRequestId(crypto.randomUUID());setError(false);setReturned(false);};
   const submitReturn=async()=>{
-    if(busy||version!==null||!current.isSuccess||current.isFetching||current.data?.state!=='SUBMITTED'||reasonVersion!==current.data.version||!reason.trim())return;
+    if(busy||correctionVersion!==null||version!==null||!current.isSuccess||current.isFetching||current.data?.state!=='SUBMITTED'||reasonVersion!==current.data.version||!reason.trim())return;
     setBusy(true);setError(false);setReturned(false);
     try{
       await apiRequest<unknown>(route,{method:'POST',body:JSON.stringify({requestId,expectedVersion:current.data.version,action:'RETURN',reason:reason.trim()})});
@@ -310,7 +312,75 @@ function HrAttendanceReviewPeriod({user,companyId,projectId,period,language}:{us
         <TableCell>{r.workDate.slice(0,10)}</TableCell><TableCell>{clock(r.startMinute)}</TableCell><TableCell>{clock(r.endMinute)}</TableCell><TableCell>{r.workType}</TableCell>
         <TableCell>{r.allocation?r.allocation.targetCompanyId+' / '+r.allocation.targetProjectId:'—'}</TableCell></TableRow>)}</TableBody></Table></TableContainer></>}
     {error&&<Alert severity="warning">{t.error}</Alert>}{returned&&<Alert severity="success">{t.returned}</Alert>}
-    {version===null&&current.data.state==='SUBMITTED'&&<><TextField label={t.reason} value={reason} disabled={busy} inputProps={{maxLength:1000}} onChange={e=>{setReason(e.target.value);setReasonVersion(current.data?.version??null);setRequestId(crypto.randomUUID());setError(false);}}/>
+    {version===null&&current.data.state==='SUBMITTED'&&correctionVersion===null&&<><TextField label={t.reason} value={reason} disabled={busy} inputProps={{maxLength:1000}} onChange={e=>{setReason(e.target.value);setReasonVersion(current.data?.version??null);setRequestId(crypto.randomUUID());setError(false);}}/>
       <Button variant="contained" disabled={busy||current.isFetching||reasonVersion!==current.data.version||!reason.trim()} onClick={()=>void submitReturn()}>{t.send}</Button></>}
+    {version===null&&current.data.state==='SUBMITTED'&&user.permissions.includes('hr.attendance.correct')&&correctionVersion===null&&
+      <Button variant="outlined" disabled={busy||current.isFetching} onClick={()=>{setReason('');setReturned(false);setCorrectionVersion(current.data?.version??null);}}>{correctionLabels[language].open}</Button>}
+    {version===null&&correctionVersion!==null&&user.permissions.includes('hr.attendance.correct')&&
+      (current.data.version!==correctionVersion||current.data.state!=='SUBMITTED'?
+        <Alert severity="warning" action={<Button onClick={()=>setCorrectionVersion(null)}>{correctionLabels[language].cancel}</Button>}>{correctionLabels[language].stale}</Alert>:
+        <HrDirectCorrection key={correctionVersion} snapshot={current.data} route={route} language={language} revalidating={current.isFetching}
+          onCancel={()=>setCorrectionVersion(null)} onSaved={async()=>{await Promise.all([current.refetch(),history.refetch()]);setCorrectionVersion(null);}}/>)}
+
   </Stack>;
+}
+
+const correctionLabels={
+  en:{open:'Direct HR correction',notice:'Replace this entire submitted snapshot with a reasoned correction. Previous revisions remain recorded. No payroll calculation.',stale:'The submitted version changed. Close and review the new version.',cancel:'Close correction',remove:'Remove line',add:'Duplicate line for same employee',save:'Confirm corrected snapshot',reason:'Correction reason',invalid:'Check dates, time intervals, work types and duplicate lines.',failed:'Correction rejected or response uncertain. Refresh and verify before changing the request.',day:'Date',start:'Start (minutes)',end:'End (minutes)',work:'Work type',destination:'Allocation',worker:'Employee',noChange:'Change at least one line before saving.'},
+  th:{open:'แก้ไขโดยฝ่ายบุคคล',notice:'แทนที่ข้อมูลทั้งงวดที่ส่งแล้วพร้อมเหตุผล ประวัติเดิมยังคงอยู่ ไม่คำนวณค่าจ้าง',stale:'รุ่นข้อมูลเปลี่ยน กรุณาปิดและตรวจรุ่นใหม่',cancel:'ปิดการแก้ไข',remove:'ลบรายการ',add:'เพิ่มรายการของพนักงานคนเดิม',save:'ยืนยันข้อมูลที่แก้ไข',reason:'เหตุผลการแก้ไข',invalid:'ตรวจสอบวันที่ ช่วงเวลา ประเภทงาน และรายการซ้ำ',failed:'การแก้ไขถูกปฏิเสธหรือผลไม่แน่นอน กรุณารีเฟรชตรวจสอบก่อนเปลี่ยนคำขอ',day:'วันที่',start:'เริ่ม (นาที)',end:'สิ้นสุด (นาที)',work:'ประเภทงาน',destination:'การจัดสรร',worker:'พนักงาน',noChange:'แก้ไขอย่างน้อยหนึ่งรายการก่อนบันทึก'},
+  'zh-TW':{open:'人事直接更正',notice:'以附理由的更正取代整份已提交快照，舊版本保留。不計算薪資。',stale:'已提交版本變更，請關閉並檢視新版本。',cancel:'關閉更正',remove:'移除項目',add:'新增同一員工項目',save:'確認更正快照',reason:'更正原因',invalid:'請檢查日期、時間區間、工作類型與重複項目。',failed:'更正遭拒或結果不明，請重新整理並確認後再更改請求。',day:'日期',start:'開始（分鐘）',end:'結束（分鐘）',work:'工作類型',destination:'分配',worker:'員工',noChange:'儲存前至少更改一個項目。'}
+} satisfies Record<Language,Record<string,string>>;
+type ReviewSnapshot=z.infer<typeof reviewSnapshot>;
+type CorrectionLine={employeeId:string;allocationId:string|null;workDate:string;startMinute:string;endMinute:string;workType:string;employeeLabel:string};
+function HrDirectCorrection({snapshot,route,language,revalidating,onCancel,onSaved}:{snapshot:ReviewSnapshot;route:string;language:Language;revalidating:boolean;onCancel:()=>void;onSaved:()=>Promise<void>}){
+  const t=correctionLabels[language];
+  const initial=()=>snapshot.lines.map(r=>({employeeId:r.employeeId,allocationId:r.allocationId,workDate:r.workDate.slice(0,10),
+    startMinute:String(r.startMinute),endMinute:String(r.endMinute),workType:r.workType,employeeLabel:r.employee.employeeCode+' — '+r.employee.employeeName}));
+  const [rows,setRows]=useState<CorrectionLine[]>(initial);
+  const [reason,setReason]=useState('');
+  const [requestId,setRequestId]=useState(()=>crypto.randomUUID());
+  const [busy,setBusy]=useState(false);
+  const [failed,setFailed]=useState(false);
+  const lock=useRef(false);
+  const change=(next:CorrectionLine[])=>{setRows(next);setRequestId(crypto.randomUUID());setFailed(false);};
+  const patch=(index:number,value:Partial<CorrectionLine>)=>change(rows.map((r,i)=>i===index?{...r,...value}:r));
+  const dayOK=(value:string)=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+    const d=new Date(value+'T00:00:00.000Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value&&
+      value.slice(0,7)===snapshot.periodStart.slice(0,7)&&(Number(value.slice(8))<=15)===(snapshot.periodStart.slice(8,10)==='01');};
+  const lines=rows.map(r=>({employeeId:r.employeeId,allocationId:r.allocationId,workDate:r.workDate,
+    startMinute:Number(r.startMinute),endMinute:Number(r.endMinute),workType:r.workType.trim()}));
+  const valid=rows.length>0&&rows.length<=1000&&rows.every(r=>dayOK(r.workDate)&&/^\d{1,4}$/.test(r.startMinute)&&/^\d{1,4}$/.test(r.endMinute)&&r.workType.trim().length>0&&r.workType.trim().length<=100)&&
+    lines.every(r=>r.startMinute>=0&&r.endMinute<=1440&&r.startMinute<r.endMinute)&&
+    new Set(lines.map(r=>[r.employeeId,r.workDate,r.startMinute,r.endMinute].join(':'))).size===lines.length;
+  const changed=JSON.stringify(rows)!==JSON.stringify(initial());
+  const save=async()=>{
+    if(lock.current||busy||revalidating||!valid||!changed||!reason.trim())return;
+    lock.current=true;setBusy(true);setFailed(false);
+    try{
+      const result=z.object({data:z.object({id:z.string().uuid(),version:z.number().int().positive()})}).parse(await apiRequest<unknown>(route,{method:'POST',
+        body:JSON.stringify({requestId,expectedVersion:snapshot.version,action:'HR_CORRECT',reason:reason.trim(),lines})}));
+      if(result.data.version!==snapshot.version+1)throw new Error('unexpected revision');
+      await onSaved();
+    }catch{setFailed(true);}
+    finally{lock.current=false;setBusy(false);}
+  };
+  return <Paper variant="outlined" sx={{p:2}}><Stack spacing={2}>
+    <Typography variant="subtitle1">{t.open} · {snapshot.version}</Typography><Alert severity="info">{t.notice}</Alert>
+    {rows.map((r,i)=><Stack key={i} spacing={1} sx={{borderBottom:'1px solid',borderColor:'divider',pb:1}}>
+      <Typography variant="body2">{r.employeeLabel} · {t.destination}: {r.allocationId??'—'}</Typography>
+      <Stack direction={{xs:'column',md:'row'}} gap={1}>
+        <TextField size="small" type="date" slotProps={{inputLabel:{shrink:true}}} label={t.day} value={r.workDate} disabled={busy} onChange={e=>patch(i,{workDate:e.target.value})}/>
+        <TextField size="small" type="number" label={t.start} value={r.startMinute} disabled={busy} onChange={e=>patch(i,{startMinute:e.target.value})}/>
+        <TextField size="small" type="number" label={t.end} value={r.endMinute} disabled={busy} onChange={e=>patch(i,{endMinute:e.target.value})}/>
+        <TextField size="small" label={t.work} value={r.workType} disabled={busy} inputProps={{maxLength:100}} onChange={e=>patch(i,{workType:e.target.value})}/>
+      </Stack>
+      <Stack direction="row" gap={1}><Button disabled={busy||rows.length<=1} onClick={()=>change(rows.filter((_,j)=>i!==j))}>{t.remove}</Button>
+        <Button disabled={busy||rows.length>=1000} onClick={()=>change([...rows,{...r}])}>{t.add}</Button></Stack>
+    </Stack>)}
+    {!valid&&<Alert severity="warning">{t.invalid}</Alert>}{!changed&&<Typography variant="body2">{t.noChange}</Typography>}
+    {failed&&<Alert severity="warning">{t.failed}</Alert>}
+    <TextField label={t.reason} disabled={busy} value={reason} inputProps={{maxLength:1000}} onChange={e=>{setReason(e.target.value);setRequestId(crypto.randomUUID());setFailed(false);}}/>
+    <Stack direction="row" gap={1}><Button disabled={busy} onClick={onCancel}>{t.cancel}</Button>
+      <Button variant="contained" disabled={busy||revalidating||!valid||!changed||!reason.trim()} onClick={()=>void save()}>{t.save}</Button></Stack>
+  </Stack></Paper>;
 }
