@@ -1,4 +1,4 @@
-name: HR02 focused allocation administration
+name: HR02 focused mapped attendance import
 on:
   push:
     branches: ['work-hr02-native-focused-20261129']
@@ -12,12 +12,12 @@ jobs:
       matrix:
         include:
           - lane: HR02
-            sha: 0030c9804b02702403c8d7f6092b7663757f043d
-            prior: 93e81059828b88777dd3663c852d120e5b763dd5
+            sha: e22cad79cd616c6499a860cd5bd6ef1fe2080901
+            prior: 0030c9804b02702403c8d7f6092b7663757f043d
             migration: NONE
             count: 185
             test: apps/api/dist/hr/attendance.integration.spec.js
-            paths: apps/api/src/hr/attendance.integration.spec.ts apps/api/src/hr/hr.controller.ts apps/api/src/hr/hr.service.ts apps/web/src/hr/HrAttendanceAllocationsPanel.tsx apps/web/src/hr/HrWorkspace.tsx
+            paths: apps/api/src/hr/attendance-import.spec.cjs apps/api/src/hr/attendance-import.ts apps/api/src/hr/attendance.integration.spec.ts apps/api/src/hr/hr.service.ts apps/web/src/hr/HrOfficeAttendancePanel.tsx apps/web/src/hr/hr-attendance-api.ts
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -86,6 +86,8 @@ jobs:
         run: |
           pnpm --filter @construction-erp/api build
           node --test --test-concurrency=1 "$FOCUSED_TEST"
+          cp apps/api/src/hr/attendance-import.spec.cjs apps/api/dist/hr/attendance-import.spec.cjs
+          node --test apps/api/dist/hr/attendance-import.spec.cjs
       - name: Typecheck changed HR02 web
         if: matrix.lane == 'HR02'
         run: pnpm --filter ./apps/web typecheck
