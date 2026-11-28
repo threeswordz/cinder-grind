@@ -280,9 +280,18 @@ test('HR-02 same-site attendance: actual HTTP, immutable snapshots and scoped re
     await t.test('allocation administration requires both HR Company entitlements, explicit capability and immutable target',async()=>{
       const url='/hr/companies/'+f.company.id+'/projects/'+f.project.id+'/attendance-allocations';
       const create={requestId:randomUUID(),action:'CREATE',targetCompanyId:f.other.id,targetProjectId:f.foreignProject.id,validFrom:'2026-11-24',validThrough:'2026-11-25',authorizationReference:'SYNTHETIC_EXTERNAL_APPROVAL'};
+      const options=(id:string)=>'/hr/companies/'+id+'/attendance-allocation-projects';
+      const list=url+'?targetCompanyId='+f.other.id+'&targetProjectId='+f.foreignProject.id;
+      await call(a.hr,options(f.company.id),404);
+      await call(a.hr,list,404);
       await call(a.hr,url,404,create);
       await grant(a.hr,'hr.attendance.allocation.manage');
       await grant(a.store,'hr.attendance.allocation.manage');
+      await call(a.store,options(f.company.id),404);
+      await call(a.store,list,404);
+      await call(a.hr,options(f.hidden.id),404);
+      assert.deepEqual((await call(a.hr,options(f.other.id),200)).data,{items:[{id:f.foreignProject.id,projectCode:f.foreignProject.projectCode,projectName:f.foreignProject.projectName,isActive:true}],nextAfter:null});
+      await call(a.hr,url+'?targetCompanyId='+f.company.id+'&targetProjectId='+f.foreignProject.id,404);
       await call(a.store,url,404,create);
       await call(a.hr,url,403,create,false);
       await call(a.hr,url,404,{...create,targetCompanyId:f.hidden.id});
@@ -290,6 +299,9 @@ test('HR-02 same-site attendance: actual HTTP, immutable snapshots and scoped re
       await call(a.hr,url,422,{...create,validThrough:'2026-11-23'});
       const created=(await call(a.hr,url,201,create)).data;
       assert.equal(created.version,1);
+      const listed=(await call(a.hr,list,200)).data.items.find((row:any)=>row.id===created.id);
+      assert.equal(listed.revokedAt,null);
+      assert.deepEqual(Object.keys(listed).sort(),['id','revokedAt','sourceCompanyId','sourceProjectId','targetCompanyId','targetProjectId','validFrom','validThrough']);
       assert.deepEqual((await call(a.hr,url,201,create)).data,created);
       await call(a.hr,url,409,{...create,requestId:randomUUID()});
       await call(a.hr,url,409,{...create,authorizationReference:'SYNTHETIC_CHANGED_REFERENCE'});
@@ -299,6 +311,7 @@ test('HR-02 same-site attendance: actual HTTP, immutable snapshots and scoped re
       assert.equal((await call(a.hr,url,201,revoke)).data.version,2);
       await call(a.hr,url,409,{...revoke,requestId:randomUUID()});
       assert.ok((await db.hrAttendanceAllocation.findUniqueOrThrow({where:{id:created.id}})).revokedAt);
+      assert.ok((await call(a.hr,list,200)).data.items.find((row:any)=>row.id===created.id).revokedAt);
       const scope=await db.hrCompanyAccess.findFirstOrThrow({where:{companyId:f.other.id,userId:a.hr.user.id,category:'employment'}});
       // Exercise the existing governed versioned scope endpoint, not direct DB
       // updates that bypass the HR1-A immutable/version guard.
@@ -306,6 +319,8 @@ test('HR-02 same-site attendance: actual HTTP, immutable snapshots and scoped re
       const change={userId:a.hr.user.id,category:'employment'};
       await call(a.otherAdmin,access,201,{...change,requestId:randomUUID(),isActive:false,expectedVersion:scope.version,reasonCode:'ACCESS_REVOKED'});
       await call(a.hr,url,404,create);
+      await call(a.hr,list,404);
+      await call(a.hr,options(f.other.id),404);
       await call(a.otherAdmin,access,201,{...change,requestId:randomUUID(),isActive:true,expectedVersion:scope.version+1,reasonCode:'SCOPE_CORRECTION'});
       assert.deepEqual((await call(a.hr,url,201,create)).data,created);
     });

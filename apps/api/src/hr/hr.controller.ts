@@ -163,6 +163,18 @@ export class HrController {
     return { data: await this.hr.accessWrite(auth(request), companyId, body) };
   }
 
+  @Get('companies/:companyId/attendance-allocation-projects')
+  async attendanceAllocationProjects(@Req() request:AuthenticatedRequest,@Param('companyId') companyId:string,@Query() query:unknown) {
+    const value=input.object(query,['after']);
+    return {data:await this.hr.attendanceAllocationProjects(auth(request),companyId,value.after)};
+  }
+
+  @Get('companies/:companyId/projects/:projectId/attendance-allocations')
+  async attendanceAllocationList(@Req() request:AuthenticatedRequest,@Param('companyId') companyId:string,@Param('projectId') projectId:string,@Query() query:unknown) {
+    const value=input.object(query,['targetCompanyId','targetProjectId','after']);
+    return {data:await this.hr.attendanceAllocationList(auth(request),companyId,projectId,input.uuid(value.targetCompanyId),input.uuid(value.targetProjectId),value.after)};
+  }
+
   @Post('companies/:companyId/projects/:projectId/attendance-allocations')
   @UseGuards(CsrfGuard)
   async attendanceAllocationWrite(@Req() request: AuthenticatedRequest, @Param('companyId') companyId: string, @Param('projectId') projectId: string, @Body() body: unknown) {

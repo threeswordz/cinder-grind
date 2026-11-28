@@ -689,6 +689,32 @@ export class HrService {
   /** Record externally authorized assignment facts; never infer approval from
    * a site membership or create target Project permissions. Both Company
    * entitlements are required, including before replay. */
+  attendanceAllocationProjects(supplied:AuthenticatedUserContext,companyId:string,afterRaw?:unknown) {
+    input.uuid(companyId);
+    const after=afterRaw===undefined?undefined:input.uuid(afterRaw);
+    return this.read(supplied,[{companyId,category:'employment',action:'view'}],async(tx,auth)=>{
+      if(!auth.permissions.includes('hr.attendance.allocation.manage'))throw notFound();
+      const rows=await tx.project.findMany({where:{companyId,...(after===undefined?{}:{id:{gt:after}})},orderBy:{id:'asc'},take:101,
+        select:{id:true,projectCode:true,projectName:true,isActive:true}});
+      const items=rows.slice(0,100);return {items,nextAfter:rows.length>100?items[99]!.id:null};
+    });
+  }
+
+  attendanceAllocationList(supplied:AuthenticatedUserContext,sourceCompanyId:string,sourceProjectId:string,targetCompanyId:string,targetProjectId:string,afterRaw?:unknown) {
+    input.uuid(sourceCompanyId);input.uuid(sourceProjectId);input.uuid(targetCompanyId);input.uuid(targetProjectId);
+    const after=afterRaw===undefined?undefined:input.uuid(afterRaw);
+    const requirements:Requirement[]=[...new Set([sourceCompanyId,targetCompanyId])].map(companyId=>({companyId,category:'employment',action:'view'}));
+    return this.read(supplied,requirements,async(tx,auth)=>{
+      if(!auth.permissions.includes('hr.attendance.allocation.manage')||
+        !await tx.project.count({where:{id:sourceProjectId,companyId:sourceCompanyId}})||
+        !await tx.project.count({where:{id:targetProjectId,companyId:targetCompanyId}}))throw notFound();
+      const rows=await tx.hrAttendanceAllocation.findMany({where:{sourceCompanyId,sourceProjectId,targetCompanyId,targetProjectId,
+        ...(after===undefined?{}:{id:{gt:after}})},orderBy:{id:'asc'},take:101,
+        select:{id:true,sourceCompanyId:true,sourceProjectId:true,targetCompanyId:true,targetProjectId:true,validFrom:true,validThrough:true,revokedAt:true}});
+      const items=rows.slice(0,100);return {items,nextAfter:rows.length>100?items[99]!.id:null};
+    });
+  }
+
   attendanceAllocationWrite(supplied: AuthenticatedUserContext, sourceCompanyId: string, sourceProjectId: string, raw: unknown) {
     input.uuid(sourceCompanyId); input.uuid(sourceProjectId);
     const value=input.object(raw,['requestId','action','targetCompanyId','targetProjectId','validFrom','validThrough','authorizationReference','allocationId']);
