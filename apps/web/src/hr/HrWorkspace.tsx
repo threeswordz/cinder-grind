@@ -242,23 +242,35 @@ const reviewSnapshot=reviewMeta.extend({projectId:z.string().uuid(),periodStart:
 })).max(1000)});
 const reviewHistory=z.object({items:z.array(reviewMeta).max(50),nextBefore:reviewVersion.nullable()});
 const reviewLabels={
-  en:{title:'Site attendance review',project:'Project ID',period:'Period start (1st or 16th)',open:'Open',refresh:'Refresh',history:'Revision history',current:'Current version',older:'Older versions',newest:'Newest versions',none:'No attendance recorded.',error:'Attendance unavailable or access changed.',reason:'Return reason',send:'Return to site for correction',returned:'Return recorded.',worker:'Employee',day:'Date',start:'In',end:'Out',work:'Work type',destination:'Allocated destination',version:'Version',state:'State'},
-  th:{title:'ตรวจสอบเวลาทำงานไซต์',project:'รหัสโครงการ',period:'วันเริ่มงวด (วันที่ 1 หรือ 16)',open:'เปิด',refresh:'รีเฟรช',history:'ประวัติการแก้ไข',current:'รุ่นปัจจุบัน',older:'รุ่นเก่ากว่า',newest:'รุ่นล่าสุด',none:'ยังไม่มีข้อมูลเวลาทำงาน',error:'ไม่สามารถเข้าถึงข้อมูลหรือสิทธิ์เปลี่ยนแปลง',reason:'เหตุผลที่ส่งคืน',send:'ส่งคืนไซต์เพื่อแก้ไข',returned:'บันทึกการส่งคืนแล้ว',worker:'พนักงาน',day:'วันที่',start:'เข้า',end:'ออก',work:'ประเภทงาน',destination:'โครงการที่จัดสรร',version:'รุ่น',state:'สถานะ'},
-  'zh-TW':{title:'工地出勤審查',project:'專案 ID',period:'期間開始日（1 日或 16 日）',open:'開啟',refresh:'重新整理',history:'修訂歷史',current:'目前版本',older:'較早版本',newest:'最新版本',none:'尚無出勤記錄。',error:'出勤資料無法使用或存取權限已變更。',reason:'退回原因',send:'退回工地更正',returned:'已記錄退回。',worker:'員工',day:'日期',start:'上班',end:'下班',work:'工作類型',destination:'分配目的地',version:'版本',state:'狀態'},
+  en:{title:'Site attendance review',project:'Project',period:'Period start (1st or 16th)',open:'Open',refresh:'Refresh',history:'Revision history',current:'Current version',older:'Older versions',newest:'Newest versions',none:'No attendance recorded.',error:'Attendance unavailable or access changed.',reason:'Return reason',send:'Return to site for correction',returned:'Return recorded.',worker:'Employee',day:'Date',start:'In',end:'Out',work:'Work type',destination:'Allocated destination',version:'Version',state:'State'},
+  th:{title:'ตรวจสอบเวลาทำงานไซต์',project:'โครงการ',period:'วันเริ่มงวด (วันที่ 1 หรือ 16)',open:'เปิด',refresh:'รีเฟรช',history:'ประวัติการแก้ไข',current:'รุ่นปัจจุบัน',older:'รุ่นเก่ากว่า',newest:'รุ่นล่าสุด',none:'ยังไม่มีข้อมูลเวลาทำงาน',error:'ไม่สามารถเข้าถึงข้อมูลหรือสิทธิ์เปลี่ยนแปลง',reason:'เหตุผลที่ส่งคืน',send:'ส่งคืนไซต์เพื่อแก้ไข',returned:'บันทึกการส่งคืนแล้ว',worker:'พนักงาน',day:'วันที่',start:'เข้า',end:'ออก',work:'ประเภทงาน',destination:'โครงการที่จัดสรร',version:'รุ่น',state:'สถานะ'},
+  'zh-TW':{title:'工地出勤審查',project:'專案',period:'期間開始日（1 日或 16 日）',open:'開啟',refresh:'重新整理',history:'修訂歷史',current:'目前版本',older:'較早版本',newest:'最新版本',none:'尚無出勤記錄。',error:'出勤資料無法使用或存取權限已變更。',reason:'退回原因',send:'退回工地更正',returned:'已記錄退回。',worker:'員工',day:'日期',start:'上班',end:'下班',work:'工作類型',destination:'分配目的地',version:'版本',state:'狀態'},
 } satisfies Record<Language,Record<string,string>>;
+const reviewProjectPage=z.object({data:z.object({items:z.array(z.object({id:z.string().uuid(),projectCode:z.string(),projectName:z.string()})).max(100),nextAfter:z.string().uuid().nullable()})});
 function HrAttendanceReview({user,companyId,language}:{user:CurrentUser;companyId:string;language:Language}){
   const t=reviewLabels[language];
   const [project,setProject]=useState('');
   const [period,setPeriod]=useState('');
+  const [after,setAfter]=useState<string|null>(null);
   const [target,setTarget]=useState<{project:string;period:string}|null>(null);
+  const projects=useQuery({queryKey:['hr02-review-projects',user.id,user.companyId,companyId,after],
+    queryFn:async()=>reviewProjectPage.parse(await apiRequest<unknown>('/hr/companies/'+encodeURIComponent(companyId)+'/attendance-review-projects'+(after?'?after='+encodeURIComponent(after):''))).data,
+    retry:false,gcTime:0,refetchInterval:15000,refetchOnWindowFocus:true});
+  const selected=projects.data?.items.some(p=>p.id===project)===true;
+  const page=(cursor:string|null)=>{setAfter(cursor);setProject('');setTarget(null);};
   return <Paper variant="outlined" sx={{p:2}}><Stack spacing={2}>
     <Typography variant="h6">{t.title}</Typography>
-    <Stack direction={{xs:'column',sm:'row'}} gap={1}>
-      <TextField size="small" label={t.project} value={project} onChange={e=>{setProject(e.target.value);setTarget(null);}}/>
-      <TextField size="small" type="date" label={t.period} slotProps={{inputLabel:{shrink:true}}} value={period} onChange={e=>{setPeriod(e.target.value);setTarget(null);}}/>
-      <Button disabled={!z.string().uuid().safeParse(project.trim()).success||!/^\d{4}-\d{2}-(01|16)$/.test(period)} onClick={()=>setTarget({project:project.trim(),period})}>{t.open}</Button>
-    </Stack>
-    {target&&<HrAttendanceReviewPeriod key={companyId+':'+target.project+':'+target.period} user={user} companyId={companyId} projectId={target.project} period={target.period} language={language}/>}
+    {projects.isError?<Alert severity="warning">{t.error}</Alert>:<>
+      <Stack direction={{xs:'column',sm:'row'}} gap={1}>
+        <TextField select fullWidth size="small" label={t.project} value={selected?project:''} disabled={!projects.isSuccess||projects.isFetching} onChange={e=>{setProject(e.target.value);setTarget(null);}}>
+          <MenuItem value="">—</MenuItem>{projects.data?.items.map(p=><MenuItem key={p.id} value={p.id}>{p.projectCode} — {p.projectName}</MenuItem>)}
+        </TextField>
+        <TextField size="small" type="date" label={t.period} slotProps={{inputLabel:{shrink:true}}} value={period} onChange={e=>{setPeriod(e.target.value);setTarget(null);}}/>
+        <Button disabled={!selected||!projects.isSuccess||projects.isFetching||!/^\d{4}-\d{2}-(01|16)$/.test(period)} onClick={()=>setTarget({project,period})}>{t.open}</Button>
+      </Stack>
+      <Stack direction="row" gap={1}><Button disabled={!after||projects.isFetching} onClick={()=>page(null)}>{labels[language].previous}</Button><Button disabled={!projects.data?.nextAfter||projects.isFetching} onClick={()=>page(projects.data?.nextAfter??null)}>{labels[language].next}</Button></Stack>
+      {target&&selected&&target.project===project&&<HrAttendanceReviewPeriod key={companyId+':'+target.project+':'+target.period} user={user} companyId={companyId} projectId={target.project} period={target.period} language={language}/>}
+    </>}
   </Stack></Paper>;
 }
 function HrAttendanceReviewPeriod({user,companyId,projectId,period,language}:{user:CurrentUser;companyId:string;projectId:string;period:string;language:Language}){

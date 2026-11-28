@@ -255,6 +255,15 @@ test('HR-02 same-site attendance: actual HTTP, immutable snapshots and scoped re
       const review='/hr/companies/'+f.company.id+'/projects/'+f.project.id+'/attendance/2026-11-16';
       const other='/hr/companies/'+f.other.id+'/projects/'+f.foreignProject.id+'/attendance/2026-11-16';
       const mismatch='/hr/companies/'+f.other.id+'/projects/'+f.project.id+'/attendance/2026-11-16';
+      const options=(id:string)=>'/hr/companies/'+id+'/attendance-review-projects';
+      await call(a.store,options(f.company.id),404);
+      await call(a.outsider,options(f.company.id),404);
+      await call(a.hr,options(f.hidden.id),404);
+      const ownOptions=(await call(a.hr,options(f.company.id),200)).data;
+      assert.deepEqual(ownOptions.items.map((p:any)=>p.id).sort(),[f.project.id,f.unassigned.id].sort());
+      assert.ok(ownOptions.items.every((p:any)=>Object.keys(p).sort().join(',')==='id,projectCode,projectName'));
+      const foreignOptions=(await call(a.hr,options(f.other.id),200)).data;
+      assert.deepEqual(foreignOptions,{items:[{id:f.foreignProject.id,projectCode:f.foreignProject.projectCode,projectName:f.foreignProject.projectName}],nextAfter:null});
       await call(a.store,review,404);
       await call(a.outsider,review,404);
       await call(a.hr,mismatch,404);

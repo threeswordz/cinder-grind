@@ -197,6 +197,12 @@ export class HrController {
     return { data: await this.hr.attendanceWrite(auth(request), projectId, periodStart, body) };
   }
 
+  @Get('companies/:companyId/attendance-review-projects')
+  async attendanceReviewProjects(@Req() request:AuthenticatedRequest,@Param('companyId') companyId:string,@Query() query:unknown) {
+    const value=input.object(query,['after']);
+    return {data:await this.hr.attendanceReviewProjects(auth(request),companyId,value.after)};
+  }
+
   @Get('companies/:companyId/projects/:projectId/attendance/:periodStart')
   async attendanceReview(@Req() request: AuthenticatedRequest, @Param('companyId') companyId: string, @Param('projectId') projectId: string, @Param('periodStart') periodStart: string) {
     return {data:await this.hr.attendanceReviewRead(auth(request),companyId,projectId,periodStart)};

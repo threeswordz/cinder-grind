@@ -761,6 +761,19 @@ export class HrService {
     if(projectId!==null&&!await tx.project.count({where:{id:projectId,companyId,isActive:true}})) throw notFound();
   }
 
+  /** HR review options are explicitly target-Company scoped and do not grant site access. */
+  attendanceReviewProjects(supplied:AuthenticatedUserContext,companyId:string,afterRaw?:unknown) {
+    input.uuid(companyId);
+    const after=afterRaw===undefined?undefined:input.uuid(afterRaw);
+    return this.read(supplied,[],async(tx,auth)=>{
+      await this.attendanceReviewScope(tx,auth,companyId,null);
+      const rows=await tx.project.findMany({where:{companyId,isActive:true,...(after===undefined?{}:{id:{gt:after}})},
+        orderBy:{id:'asc'},take:101,select:{id:true,projectCode:true,projectName:true}});
+      const items=rows.slice(0,100);
+      return {items,nextAfter:rows.length>100?items[99]!.id:null};
+    });
+  }
+
   attendanceReviewRead(supplied: AuthenticatedUserContext, companyId: string, projectId: string, periodRaw: unknown, versionRaw?: unknown) {
     input.uuid(companyId);
     input.uuid(projectId);
