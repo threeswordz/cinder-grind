@@ -95,6 +95,12 @@ test('ACC01 synthetic native journal persistence; exact atomic amounts, Company 
    const reverse={sourceEventKey:'SYNTHETIC:'+randomUUID(),periodId:period2.id,postingDate:'2026-12-04'};
    const reversal=await service.reverse(auth,posted.id,reverse);
    assert.deepEqual(await service.reverse(auth,posted.id,reverse),reversal);
+   const drill=await service.journalBySource(auth,command.sourceEventKey);
+   assert.equal(drill.id,posted.id);assert.equal(drill.reversal?.id,reversal.id);
+   assert.equal(drill.lines[0]?.amount,'10.01');assert.equal(drill.rule.version,1);
+   assert.equal((await service.journalBySource(auth,reverse.sourceEventKey)).reversesJournalId,posted.id);
+   await assert.rejects(service.journalBySource({...auth,companyId:b.id},command.sourceEventKey));
+   await assert.rejects(service.journalBySource(auth,'SYNTHETIC:'+randomUUID()));
    await assert.rejects(service.reverse(auth,posted.id,{...reverse,sourceEventKey:'SYNTHETIC:'+randomUUID()}));
    assert.ok((await service.balance(auth,period2.id)).every(row=>row.net==='0.00'));
    await db.rolePermission.deleteMany({where:{roleId:role.id,permissionId:grants[2]!.id}});
