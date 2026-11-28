@@ -8,6 +8,8 @@ import path from 'node:path';
 import {Prisma} from '@prisma/client';
 import {PrismaService} from '../../prisma/prisma.service';
 import {ApprovalService} from '../../approval/approval.service';
+import {AuditService} from '../../audit/audit.service';
+import {SyntheticSiteLeaveService} from './synthetic-site-leave.service';
 import {hrFixture,hrFacts} from '../hr-test-fixture';
 
 test('HR03 persisted raw request and correction evidence uses canonical approvals',async t=>{
@@ -67,6 +69,38 @@ test('HR03 persisted raw request and correction evidence uses canonical approval
       await assert.rejects(append(4,'CORRECTION','FULL_DAY'));
       assert.equal(await db.hrWorkRequestRevision.count({where:{requestId}}),3);
       assert.equal(await db.approvalAction.count({where:{approvalInstanceId:first.approvalInstanceId}}),2);
+      assert.deepEqual(await Promise.all([db.payment.count(),db.directCostPosting.count(),db.dailySiteReportManpower.count()]),before);
+    });
+    await t.test('scoped site leave service uses live synthetic roles, exact replay and ordered decisions',async()=>{
+      const make=await db.permission.upsert({where:{permissionCode:'hr.request.synthetic.make'},create:{permissionCode:'hr.request.synthetic.make',moduleCode:'hr'},update:{}});
+      const review=await db.permission.upsert({where:{permissionCode:'hr.request.synthetic.review'},create:{permissionCode:'hr.request.synthetic.review',moduleCode:'hr'},update:{}});
+      for(const [roleId,permissionId] of [[a.store.role.id,make.id],[a.foreman.role.id,review.id],[a.hr.role.id,review.id]])await db.rolePermission.create({data:{roleId:roleId!,permissionId:permissionId!}});
+      const service=new SyntheticSiteLeaveService(db,approval,new AuditService(db),{companyId,projectId:f.project.id,workflowCode,
+        storeUserId:a.store.user.id,foremanUserId:a.foreman.user.id,hrUserId:a.hr.user.id,foremanRoleId:a.foreman.role.id,hrRoleId:a.hr.role.id});
+      const command={requestId:randomUUID(),revisionId:randomUUID(),expectedVersion:0,employeeId:f.legacy.id,operation:'REQUEST',leaveType:'SYNTHETIC',reason:'Synthetic service request',days:[{workDate:'2026-11-20',leavePortion:'FULL_DAY'}]};
+      await assert.rejects(service.submit(a.foreman.auth,command));
+      await assert.rejects(service.submit(a.store.auth,{...command,employeeId:randomUUID()}));
+      const receipt=await service.submit(a.store.auth,command);
+      assert.deepEqual(await service.submit(a.store.auth,command),receipt);
+      await assert.rejects(service.submit(a.store.auth,{...command,reason:'Altered replay'}));
+      const step1={expectedVersion:1,expectedStep:1,action:'APPROVE'};
+      await assert.rejects(service.decide(a.hr.auth,receipt.revisionId,step1));
+      await assert.rejects(service.decide(a.hr.auth,receipt.revisionId,{...step1,expectedStep:2}));
+      const decision=await service.decide(a.foreman.auth,receipt.revisionId,step1);
+      assert.deepEqual(await service.decide(a.foreman.auth,receipt.revisionId,step1),decision);
+      await assert.rejects(service.decide(a.foreman.auth,receipt.revisionId,{...step1,action:'REJECT',reason:'Altered decision'}));
+      await service.decide(a.hr.auth,receipt.revisionId,{...step1,expectedStep:2});
+      assert.equal((await db.approvalInstance.findUniqueOrThrow({where:{id:receipt.approvalInstanceId}})).approvalState,'APPROVED');
+      const correction={...command,revisionId:randomUUID(),expectedVersion:1,operation:'CORRECTION',reason:'Synthetic correction',days:[{workDate:'2026-11-20',leavePortion:'HALF_AM'}]};
+      const corrected=await service.submit(a.store.auth,correction);
+      await service.decide(a.foreman.auth,corrected.revisionId,{expectedVersion:2,expectedStep:1,action:'REJECT',reason:'Synthetic rejection'});
+      const cancel=await service.submit(a.store.auth,{...command,revisionId:randomUUID(),expectedVersion:2,operation:'CANCELLATION',reason:'Synthetic cancellation'});
+      await service.decide(a.foreman.auth,cancel.revisionId,{...step1,expectedVersion:3});
+      await service.decide(a.hr.auth,cancel.revisionId,{...step1,expectedVersion:3,expectedStep:2});
+      assert.equal(await db.hrWorkRequestRevision.count({where:{requestId:command.requestId}}),3);
+      assert.equal(await db.approvalAction.count({where:{approvalInstanceId:receipt.approvalInstanceId}}),2);
+      await db.rolePermission.deleteMany({where:{roleId:a.store.role.id,permissionId:make.id}});
+      await assert.rejects(service.submit(a.store.auth,command));
       assert.deepEqual(await Promise.all([db.payment.count(),db.directCostPosting.count(),db.dailySiteReportManpower.count()]),before);
     });
   }finally{
