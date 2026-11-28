@@ -8,7 +8,7 @@ import * as input from '../hr/hr-input';
 
 type Tx=Prisma.TransactionClient;
 type Line=JournalLine&{projectId:string|null};
-type Command={sourceEventKey:string;periodId:string;ruleRevisionId:string;postingDate:Date;lines:Line[];reversesJournalId:string|null};
+type Command={sourceEventKey:string;periodId:string;ruleRevisionId:string;postingDate:Date;lines:Line[];reversesJournalId:string|null;draftRevisionId?:string};
 type Capability='view'|'draft'|'post'|'reverse';
 const deny=()=>new NotFoundException({code:'GL_NOT_FOUND'});
 const conflict=()=>new ConflictException({code:'GL_CONFLICT'});
@@ -57,6 +57,7 @@ export class SyntheticLedgerService {
      await tx.project.count({where:{id:{in:projects},companyId,isActive:true}})!==projects.length)throw deny();
  }
  private transaction<T>(fn:(tx:Tx)=>Promise<T>){return this.db.$transaction(fn,{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});}
+ private draftLines(c:Command){return c.lines.map(({accountId,projectId,side,amount})=>({accountId,projectId,side,amount}));}
  /** Preview only. No unsealed journal or persistent draft enters trial balance. */
  async preview(supplied:AuthenticatedUserContext,raw:unknown){
   const c=this.parse(raw);
@@ -69,16 +70,55 @@ export class SyntheticLedgerService {
   const existing=await tx.glJournal.findUnique({where:{companyId_sourceEventKey:{companyId,sourceEventKey:c.sourceEventKey}},include:{lines:{orderBy:{lineNo:'asc'}}}});
   if(existing){
    if(!existing.sealedAt||existing.actorUserId!==auth.userId||existing.periodId!==c.periodId||existing.ruleRevisionId!==c.ruleRevisionId||
-      existing.sourceType!==sourceType||existing.postingDate.getTime()!==c.postingDate.getTime()||existing.reversesJournalId!==c.reversesJournalId||
+      existing.sourceType!==sourceType||existing.postingDate.getTime()!==c.postingDate.getTime()||existing.reversesJournalId!==c.reversesJournalId||existing.draftRevisionId!==(c.draftRevisionId??null)||
       existing.lines.length!==c.lines.length||existing.lines.some((l,i)=>{const x=c.lines[i]!;return l.accountId!==x.accountId||l.projectId!==x.projectId||l.side!==x.side||l.amountSatang!==thbSatang(x.amount);}))throw conflict();
    return {id:existing.id,sourceEventKey:existing.sourceEventKey};
   }
   await this.validate(tx,c);
-  const j=await tx.glJournal.create({data:{companyId,periodId:c.periodId,ruleRevisionId:c.ruleRevisionId,sourceEventKey:c.sourceEventKey,sourceType,postingDate:c.postingDate,actorUserId:auth.userId,reversesJournalId:c.reversesJournalId}});
+  const j=await tx.glJournal.create({data:{companyId,periodId:c.periodId,ruleRevisionId:c.ruleRevisionId,sourceEventKey:c.sourceEventKey,sourceType,postingDate:c.postingDate,actorUserId:auth.userId,reversesJournalId:c.reversesJournalId,draftRevisionId:c.draftRevisionId??null}});
   await tx.glJournalLine.createMany({data:c.lines.map((l,i)=>({companyId,journalId:j.id,lineNo:i+1,accountId:l.accountId,projectId:l.projectId,side:l.side,amountSatang:thbSatang(l.amount)}))});
   await tx.glJournal.update({where:{id:j.id},data:{sealedAt:new Date()}});
-  await this.audit.record({auth,entityType:'GL_SYNTHETIC_JOURNAL',entityId:j.id,action:c.reversesJournalId?'REVERSE':'POST',newValues:{sourceEventKey:c.sourceEventKey,periodId:c.periodId,ruleRevisionId:c.ruleRevisionId,reversesJournalId:c.reversesJournalId}},tx);
+  await this.audit.record({auth,entityType:'GL_SYNTHETIC_JOURNAL',entityId:j.id,action:c.reversesJournalId?'REVERSE':'POST',newValues:{sourceEventKey:c.sourceEventKey,periodId:c.periodId,ruleRevisionId:c.ruleRevisionId,reversesJournalId:c.reversesJournalId,draftRevisionId:c.draftRevisionId??null}},tx);
   return {id:j.id,sourceEventKey:j.sourceEventKey};
+ }
+ /** Append immutable non-ledger draft versions, replay only identical normalized facts. */
+ async saveDraft(supplied:AuthenticatedUserContext,raw:unknown){
+  const v=input.object(raw,['draftId','expectedVersion','command']),id=input.uuid(v.draftId),version=input.integer(v.expectedVersion)+1,c=this.parse(v.command);
+  return this.transaction(async tx=>{
+   const auth=await this.actor(tx,supplied,'draft'),companyId=this.scope.companyId,lines=this.draftLines(c);
+   const old=await tx.glJournalDraft.findFirst({where:{id,companyId}});
+   if(old){
+    if(old.makerUserId!==auth.userId||old.version!==version||old.sourceEventKey!==c.sourceEventKey||old.periodId!==c.periodId||old.ruleRevisionId!==c.ruleRevisionId||
+      old.postingDate.getTime()!==c.postingDate.getTime()||input.stable(old.lines)!==input.stable(lines))throw conflict();
+    return {id:old.id,version:old.version,sourceEventKey:old.sourceEventKey};
+   }
+   const last=await tx.glJournalDraft.findFirst({where:{companyId,sourceEventKey:c.sourceEventKey},orderBy:{version:'desc'}});
+   if((last?.version??0)!==version-1||last&&last.makerUserId!==auth.userId||await tx.glJournal.count({where:{companyId,sourceEventKey:c.sourceEventKey}}))throw conflict();
+   await this.validate(tx,c);
+   const row=await tx.glJournalDraft.create({data:{id,companyId,sourceEventKey:c.sourceEventKey,version,periodId:c.periodId,ruleRevisionId:c.ruleRevisionId,postingDate:c.postingDate,makerUserId:auth.userId,lines}});
+   await this.audit.record({auth,entityType:'GL_SYNTHETIC_DRAFT',entityId:id,action:'SAVE',newValues:{sourceEventKey:c.sourceEventKey,version}},tx);
+   return {id:row.id,version:row.version,sourceEventKey:row.sourceEventKey};
+  });
+ }
+ async draftById(supplied:AuthenticatedUserContext,draftId:string){
+  input.uuid(draftId);
+  return this.transaction(async tx=>{
+   await this.actor(tx,supplied,'view');
+   const row=await tx.glJournalDraft.findFirst({where:{id:draftId,companyId:this.scope.companyId,ruleRevisionId:this.scope.ruleRevisionId},select:{id:true,version:true,sourceEventKey:true,periodId:true,ruleRevisionId:true,postingDate:true,lines:true,journal:{select:{id:true}}}});
+   if(!row)throw deny();return {...row,postingDate:row.postingDate.toISOString().slice(0,10)};
+  });
+ }
+ async postDraft(supplied:AuthenticatedUserContext,draftId:string,expectedVersion:number){
+  input.uuid(draftId);input.integer(expectedVersion,1);
+  return this.transaction(async tx=>{
+   const auth=await this.actor(tx,supplied,'post'),companyId=this.scope.companyId;
+   const row=await tx.glJournalDraft.findFirst({where:{id:draftId,companyId,ruleRevisionId:this.scope.ruleRevisionId}});
+   if(!row)throw deny();
+   const last=await tx.glJournalDraft.findFirst({where:{companyId,sourceEventKey:row.sourceEventKey},orderBy:{version:'desc'},select:{id:true}});
+   if(row.version!==expectedVersion||last?.id!==row.id)throw conflict();
+   const c=this.parse({sourceEventKey:row.sourceEventKey,periodId:row.periodId,ruleRevisionId:row.ruleRevisionId,postingDate:row.postingDate.toISOString().slice(0,10),lines:row.lines});
+   return this.append(tx,auth,{...c,draftRevisionId:row.id});
+  });
  }
  async post(supplied:AuthenticatedUserContext,raw:unknown){
   const c=this.parse(raw);
@@ -103,13 +143,13 @@ export class SyntheticLedgerService {
   return this.transaction(async tx=>{
    await this.actor(tx,supplied,'view');
    const row=await tx.glJournal.findFirst({where:{companyId:this.scope.companyId,sourceEventKey:key,ruleRevisionId:this.scope.ruleRevisionId,sourceType,sealedAt:{not:null}},
-     select:{id:true,sourceEventKey:true,sourceType:true,periodId:true,postingDate:true,currencyCode:true,ruleRevisionId:true,reversesJournalId:true,
+     select:{id:true,sourceEventKey:true,sourceType:true,periodId:true,postingDate:true,currencyCode:true,ruleRevisionId:true,reversesJournalId:true,draftRevisionId:true,
       reversal:{select:{id:true,sourceEventKey:true,sealedAt:true,sourceType:true,ruleRevisionId:true}},ruleRevision:{select:{ruleCode:true,version:true,evidenceReference:true}},
       lines:{orderBy:{lineNo:'asc'},select:{lineNo:true,accountId:true,projectId:true,side:true,amountSatang:true,account:{select:{code:true,name:true}}}}}});
    if(!row)throw deny();
    const reversal=row.reversal;
    return {id:row.id,sourceEventKey:row.sourceEventKey,sourceType:row.sourceType,periodId:row.periodId,postingDate:row.postingDate.toISOString().slice(0,10),
-    currencyCode:row.currencyCode,ruleRevisionId:row.ruleRevisionId,rule:row.ruleRevision,reversesJournalId:row.reversesJournalId,
+    currencyCode:row.currencyCode,ruleRevisionId:row.ruleRevisionId,rule:row.ruleRevision,reversesJournalId:row.reversesJournalId,draftRevisionId:row.draftRevisionId,
     reversal:reversal&&reversal.sealedAt&&reversal.sourceType===sourceType&&reversal.ruleRevisionId===this.scope.ruleRevisionId?{id:reversal.id,sourceEventKey:reversal.sourceEventKey}:null,
     lines:row.lines.map(({amountSatang,...line})=>({...line,amount:satangText(amountSatang)}))};
   });
