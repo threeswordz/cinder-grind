@@ -169,6 +169,18 @@ export class HrController {
     return {data:await this.hr.attendanceAllocationWrite(auth(request),companyId,projectId,body)};
   }
 
+  @Get('attendance/site-projects')
+  async attendanceSiteProjects(@Req() request: AuthenticatedRequest,@Query() query:unknown) {
+    const value=input.object(query,['after']);
+    return {data:await this.hr.attendanceSiteProjects(auth(request),value.after)};
+  }
+
+  @Get('projects/:projectId/attendance-roster/:workDate')
+  async attendanceSiteRoster(@Req() request: AuthenticatedRequest,@Param('projectId') projectId:string,@Param('workDate') workDate:string,@Query() query:unknown) {
+    const value=input.object(query,['after']);
+    return {data:await this.hr.attendanceSiteRoster(auth(request),projectId,workDate,value.after)};
+  }
+
   @Get('projects/:projectId/attendance/:periodStart/allocations')
   async attendanceAllocations(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Param('periodStart') periodStart: string) {
     return { data: await this.hr.attendanceAllocationOptions(auth(request), projectId, periodStart) };
