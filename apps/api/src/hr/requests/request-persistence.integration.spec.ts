@@ -76,7 +76,7 @@ test('HR03 persisted raw request and correction evidence uses canonical approval
       const review=await db.permission.upsert({where:{permissionCode:'hr.request.synthetic.review'},create:{permissionCode:'hr.request.synthetic.review',moduleCode:'hr'},update:{}});
       for(const [roleId,permissionId] of [[a.store.role.id,make.id],[a.foreman.role.id,review.id],[a.hr.role.id,review.id]])await db.rolePermission.create({data:{roleId:roleId!,permissionId:permissionId!}});
       const service=new SyntheticSiteLeaveService(db,approval,new AuditService(db),{companyId,projectId:f.project.id,workflowCode,
-        storeUserId:a.store.user.id,foremanUserId:a.foreman.user.id,hrUserId:a.hr.user.id,foremanRoleId:a.foreman.role.id,hrRoleId:a.hr.role.id});
+        employeeId:f.legacy.id,kind:'LEAVE',worker:'SITE_WORKER',maker:{kind:'STORE',userId:a.store.user.id,roleId:a.store.role.id},checkers:[{kind:'FOREMAN',userId:a.foreman.user.id,roleId:a.foreman.role.id},{kind:'HR',userId:a.hr.user.id,roleId:a.hr.role.id}]});
       const command={requestId:randomUUID(),revisionId:randomUUID(),expectedVersion:0,employeeId:f.legacy.id,operation:'REQUEST',leaveType:'SYNTHETIC',reason:'Synthetic service request',days:[{workDate:'2026-11-20',leavePortion:'FULL_DAY'}]};
       await assert.rejects(service.submit(a.foreman.auth,command));
       await assert.rejects(service.submit(a.store.auth,{...command,employeeId:randomUUID()}));
@@ -101,6 +101,43 @@ test('HR03 persisted raw request and correction evidence uses canonical approval
       assert.equal(await db.approvalAction.count({where:{approvalInstanceId:receipt.approvalInstanceId}}),2);
       await db.rolePermission.deleteMany({where:{roleId:a.store.role.id,permissionId:make.id}});
       await assert.rejects(service.submit(a.store.auth,command));
+      assert.deepEqual(await Promise.all([db.payment.count(),db.directCostPosting.count(),db.dailySiteReportManpower.count()]),before);
+    });
+    await t.test('confirmed foreman and office leave, site and office requested OT routes',async()=>{
+      const make=await db.permission.findUniqueOrThrow({where:{permissionCode:'hr.request.synthetic.make'}});
+      const review=await db.permission.findUniqueOrThrow({where:{permissionCode:'hr.request.synthetic.review'}});
+      await db.rolePermission.createMany({data:[
+        {roleId:a.foreman.role.id,permissionId:make.id},{roleId:a.pm.role.id,permissionId:make.id},
+        {roleId:a.pm.role.id,permissionId:review.id},{roleId:a.ben.role.id,permissionId:review.id},
+        {roleId:a.outsider.role.id,permissionId:make.id}
+      ]});
+      const office=await db.employee.create({data:{companyId,employeeCode:'OFFICE-'+f.suffix,employeeName:'Synthetic office worker'}});
+      await db.user.update({where:{id:a.outsider.user.id},data:{employeeId:office.id}});
+      await f.service.employment(a.hr.auth,companyId,office.id,{requestId:randomUUID(),expectedVersion:0,facts:hrFacts({siteKind:'OFFICE',payBasis:'MONTHLY'})});
+      await f.service.employment(a.hr.auth,companyId,a.foreman.employee!.id,{requestId:randomUUID(),expectedVersion:0,facts:hrFacts({projectId:f.project.id})});
+      const cases=[
+        {kind:'LEAVE',worker:'FOREMAN',employeeId:a.foreman.employee!.id,projectId:f.project.id,maker:a.foreman,makerKind:'SELF',checkers:[a.pm,a.hr,a.ben],checkerKinds:['PM','HR','BEN']},
+        {kind:'LEAVE',worker:'OFFICE',employeeId:office.id,projectId:null,maker:a.outsider,makerKind:'SELF',checkers:[a.hr,a.ben],checkerKinds:['HR','BEN']},
+        {kind:'OVERTIME',worker:'SITE_WORKER',employeeId:f.legacy.id,projectId:f.project.id,maker:a.pm,makerKind:'PM',checkers:[a.hr,a.ben],checkerKinds:['HR','BEN']},
+        {kind:'OVERTIME',worker:'OFFICE',employeeId:office.id,projectId:null,maker:a.outsider,makerKind:'SELF',checkers:[a.hr,a.ben],checkerKinds:['HR','BEN']},
+      ] as const;
+      for(const [i,c] of cases.entries()){
+        const code=workflowCode+'_R'+i;
+        await db.approvalWorkflow.create({data:{companyId,workflowCode:code,entityType,workflowName:'Synthetic route '+i,steps:{create:c.checkers.map((actor,j)=>({stepNo:j+1,stepName:c.checkerKinds[j]!,stepRoles:{create:{roleId:actor.role.id}}}))}}});
+        const svc=new SyntheticSiteLeaveService(db,approval,new AuditService(db),{companyId,projectId:c.projectId,employeeId:c.employeeId,workflowCode:code,kind:c.kind,worker:c.worker,
+          maker:{kind:c.makerKind,userId:c.maker.user.id,roleId:c.maker.role.id},
+          checkers:c.checkers.map((actor,j)=>({kind:c.checkerKinds[j]!,userId:actor.user.id,roleId:actor.role.id}))});
+        const cmd={requestId:randomUUID(),revisionId:randomUUID(),expectedVersion:0,employeeId:c.employeeId,operation:'REQUEST',reason:'Synthetic route',
+          ...(c.kind==='LEAVE'?{leaveType:'SYNTHETIC',days:[{workDate:'2026-11-20',leavePortion:'FULL_DAY'}]}:{days:[{workDate:'2026-11-20',requestedOvertimeMinutes:90}]})};
+        await assert.rejects(svc.submit(c.maker.auth,{...cmd,employeeId:randomUUID()}));
+        const receipt=await svc.submit(c.maker.auth,cmd);
+        await assert.rejects(svc.decide(c.checkers[1]!.auth,receipt.revisionId,{expectedVersion:1,expectedStep:2,action:'APPROVE'}));
+        for(const [j,checker] of c.checkers.entries())await svc.decide(checker.auth,receipt.revisionId,{expectedVersion:1,expectedStep:j+1,action:'APPROVE'});
+        assert.equal((await db.approvalInstance.findUniqueOrThrow({where:{id:receipt.approvalInstanceId}})).approvalState,'APPROVED');
+        const day=await db.hrWorkRequestDay.findFirstOrThrow({where:{revisionId:receipt.revisionId}});
+        assert.equal(day.requestedOvertimeMinutes,c.kind==='OVERTIME'?90:null);
+        assert.equal(day.leavePortion,c.kind==='LEAVE'?'FULL_DAY':null);
+      }
       assert.deepEqual(await Promise.all([db.payment.count(),db.directCostPosting.count(),db.dailySiteReportManpower.count()]),before);
     });
   }finally{
