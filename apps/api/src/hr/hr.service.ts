@@ -550,6 +550,56 @@ export class HrService {
     } })) throw notFound();
   }
 
+
+  /** Attendance-only selectors; ordinary project/team or private HR access is not granted. */
+  attendanceSiteProjects(supplied: AuthenticatedUserContext, afterRaw?: unknown) {
+    const after=afterRaw===undefined?undefined:input.uuid(afterRaw);
+    return this.read(supplied,[],async(tx,auth)=>{
+      if(!auth.permissions.includes('hr.attendance.site.view')) throw notFound();
+      const employeeId=await this.projects.activeEmployeeId(auth,tx);
+      if(!employeeId) throw notFound();
+      const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+      const part=(name:string)=>parts.find(p=>p.type===name)?.value;
+      const today=new Date(part('year')+'-'+part('month')+'-'+part('day')+'T00:00:00.000Z');
+      if(!Number.isFinite(today.getTime())) throw notFound();
+      const rows=await tx.project.findMany({where:{companyId:auth.companyId,isActive:true,
+        ...(after===undefined?{}:{id:{gt:after}}),
+        members:{some:{employeeId,isActive:true,AND:[
+          {OR:[{startDate:null},{startDate:{lte:today}}]},
+          {OR:[{endDate:null},{endDate:{gte:today}}]}
+        ]}}},
+        orderBy:{id:'asc'},take:101,select:{id:true,projectCode:true,projectName:true}});
+      const items=rows.slice(0,100);
+      return {items,nextAfter:rows.length>100?items[99]!.id:null};
+    });
+  }
+
+  /** Daily roster uses the same latest employment and membership-date facts as capture. */
+  attendanceSiteRoster(supplied: AuthenticatedUserContext, projectId:string, dayRaw:unknown, afterRaw?:unknown) {
+    input.uuid(projectId);
+    const day=input.day(dayRaw), after=afterRaw===undefined?undefined:input.uuid(afterRaw);
+    return this.read(supplied,[],async(tx,auth)=>{
+      if(!auth.permissions.includes('hr.attendance.site.view')) throw notFound();
+      await this.attendanceScope(tx,auth,projectId,'manage');
+      const rows=await tx.employee.findMany({where:{companyId:auth.companyId,
+        ...(after===undefined?{}:{id:{gt:after}}),
+        projectMembers:{some:{projectId,isActive:true,AND:[
+          {OR:[{startDate:null},{startDate:{lte:day}}]},
+          {OR:[{endDate:null},{endDate:{gte:day}}]}
+        ]}}},
+        orderBy:{id:'asc'},take:101,
+        select:{id:true,employeeCode:true,employeeName:true,hrEmployment:{select:{currentVersion:true,
+          revisions:{orderBy:{version:'desc'},take:1,select:{version:true,siteKind:true,startDate:true,endDate:true}}}}}});
+      const page=rows.slice(0,100);
+      const items=page.filter(e=>{
+        const employment=e.hrEmployment, revision=employment?.revisions[0];
+        return !!employment&&!!revision&&revision.version===employment.currentVersion&&revision.siteKind==='SITE'&&
+          revision.startDate<=day&&(revision.endDate===null||revision.endDate>=day);
+      }).map(({id,employeeCode,employeeName})=>({id,employeeCode,employeeName}));
+      return {items,nextAfter:rows.length>100?page[99]!.id:null};
+    });
+  }
+
   private attendancePeriodStart(raw: unknown): Date {
     const date = input.day(raw);
     if (date.getUTCDate() !== 1 && date.getUTCDate() !== 16) input.invalid();
