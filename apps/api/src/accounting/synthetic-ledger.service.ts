@@ -58,7 +58,7 @@ export class SyntheticLedgerService {
  }
  private transaction<T>(fn:(tx:Tx)=>Promise<T>){return this.db.$transaction(fn,{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});}
  /** Preview only. No unsealed journal or persistent draft enters trial balance. */
- preview(supplied:AuthenticatedUserContext,raw:unknown){
+ async preview(supplied:AuthenticatedUserContext,raw:unknown){
   const c=this.parse(raw);
   return this.transaction(async tx=>{await this.actor(tx,supplied,'draft');await this.validate(tx,c);
    return {sourceEventKey:c.sourceEventKey,postingDate:c.postingDate.toISOString().slice(0,10),...validateJournal(this.scope.companyId,c.lines),lines:c.lines};});
@@ -80,11 +80,11 @@ export class SyntheticLedgerService {
   await this.audit.record({auth,entityType:'GL_SYNTHETIC_JOURNAL',entityId:j.id,action:c.reversesJournalId?'REVERSE':'POST',newValues:{sourceEventKey:c.sourceEventKey,periodId:c.periodId,ruleRevisionId:c.ruleRevisionId,reversesJournalId:c.reversesJournalId}},tx);
   return {id:j.id,sourceEventKey:j.sourceEventKey};
  }
- post(supplied:AuthenticatedUserContext,raw:unknown){
+ async post(supplied:AuthenticatedUserContext,raw:unknown){
   const c=this.parse(raw);
   return this.transaction(async tx=>{const auth=await this.actor(tx,supplied,'post');return this.append(tx,auth,c);});
  }
- reverse(supplied:AuthenticatedUserContext,originalId:string,raw:unknown){
+ async reverse(supplied:AuthenticatedUserContext,originalId:string,raw:unknown){
   input.uuid(originalId);
   const v=input.object(raw,['sourceEventKey','periodId','postingDate']);
   return this.transaction(async tx=>{
@@ -95,7 +95,7 @@ export class SyntheticLedgerService {
    return this.append(tx,auth,{...c,reversesJournalId:original.id});
   });
  }
- balance(supplied:AuthenticatedUserContext,periodId:string){
+ async balance(supplied:AuthenticatedUserContext,periodId:string){
   input.uuid(periodId);
   return this.transaction(async tx=>{
    await this.actor(tx,supplied,'view');
