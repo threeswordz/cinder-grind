@@ -909,12 +909,12 @@ export class HrService {
   officeAttendancePreview(supplied: AuthenticatedUserContext, companyId: string, periodRaw: unknown, raw: unknown) {
     input.uuid(companyId);
     const periodStart=this.attendancePeriodStart(periodRaw);
-    const value=input.object(raw,['csv','expectedVersion']);
+    const value=input.object(raw,['csv','expectedVersion','mapping']);
     const expectedVersion=input.integer(value.expectedVersion);
     return this.read(supplied,[],async(tx,auth)=>{
       await this.officeAttendanceScope(tx,auth,companyId);
       let imported:ReturnType<typeof parseOfficeAttendanceCsv>;
-      try{imported=parseOfficeAttendanceCsv(value.csv);}catch{input.invalid();}
+      try{imported=parseOfficeAttendanceCsv(value.csv,value.mapping);}catch{input.invalid();}
       const batch=await tx.hrAttendanceBatch.findUnique({where:{companyId_scopeKey_periodStart:{companyId,scopeKey:'OFFICE',periodStart}}});
       if((batch?.currentVersion??0)!==expectedVersion)throw conflict();
       const employees=await tx.employee.findMany({where:{companyId,employeeCode:{in:[...new Set(imported.map(l=>l.employeeCode))]}},select:{id:true,employeeCode:true}});

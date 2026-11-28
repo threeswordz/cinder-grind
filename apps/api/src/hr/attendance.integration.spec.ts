@@ -183,7 +183,18 @@ test('HR-02 same-site attendance: actual HTTP, immutable snapshots and scoped re
       await call(a.hr,office+'/preview',409,{...preview,expectedVersion:1});
       await call(a.hr,office+'/preview',404,{...preview,csv:csv.replace(officeEmployee.employeeCode,'UNKNOWN')});
       await call(a.hr,office+'/preview',422,{...preview,csv:csv.replace('12:30','25:30')});
+      const mapping={employeeCode:'Worker',workDate:'Date',startTime:'In',endTime:'Out',workType:'Work'};
+      const mappedCsv='Date,Ignored,Worker,Out,Work,In\n2026-11-20,unused,'+officeEmployee.employeeCode+',12:30,Office import,08:00\n';
+      const mapped={csv:mappedCsv,expectedVersion:2,mapping};
+      await call(a.store,office+'/preview',404,mapped);
+      await call(a.hr,office+'/preview',422,{...mapped,mapping:{...mapping,endTime:'In'}});
+      await call(a.hr,office+'/preview',422,{...mapped,mapping:{...mapping,endTime:'Unknown'}});
+      await call(a.hr,office+'/preview',422,{...mapped,csv:mappedCsv.replace('Ignored','Date')});
+      await call(a.hr,office+'/preview',404,{...mapped,csv:mappedCsv.replace(officeEmployee.employeeCode,'UNKNOWN')});
+      await call(a.hr,office+'/preview',409,{...mapped,expectedVersion:1});
+      const mappedPreview=(await call(a.hr,office+'/preview',201,mapped)).data;
       const imported=(await call(a.hr,office+'/preview',201,preview)).data;
+      assert.deepEqual(mappedPreview,imported);
       assert.equal(imported.lines[0].employeeId,officeEmployee.id);
       assert.equal(imported.lines[0].endMinute,750);
       assert.equal(await db.hrAttendanceRevision.count({where:{batchId:saved.data.id}}),priorCount);

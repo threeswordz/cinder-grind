@@ -6,13 +6,14 @@ const snapshot=z.object({id:z.string().uuid(),projectId:z.null(),periodStart:z.s
   state:z.literal('SUBMITTED'),action:z.literal('OFFICE_SAVE'),lines:z.array(line.extend({employee:z.object({employeeCode:z.string(),employeeName:z.string()})})).max(1000)});
 const preview=z.object({expectedVersion:z.number().int().nonnegative(),lines:z.array(line).min(1).max(1000)});
 export type OfficePreview=z.infer<typeof preview>;
+export type OfficeImportMapping=Record<'employeeCode'|'workDate'|'startTime'|'endTime'|'workType',string>;
 const route=(companyId:string,period:string)=>'/hr/companies/'+encodeURIComponent(companyId)+'/office-attendance/'+encodeURIComponent(period);
 export async function getOfficeAttendance(companyId:string,period:string){
   return z.object({data:snapshot.nullable()}).parse(await apiRequest<unknown>(route(companyId,period))).data;
 }
-export async function previewOfficeAttendance(companyId:string,period:string,csv:string,expectedVersion:number){
+export async function previewOfficeAttendance(companyId:string,period:string,csv:string,expectedVersion:number,mapping?:OfficeImportMapping){
   return z.object({data:preview}).parse(await apiRequest<unknown>(route(companyId,period)+'/preview',
-    {method:'POST',body:JSON.stringify({csv,expectedVersion})})).data;
+    {method:'POST',body:JSON.stringify({csv,expectedVersion,...(mapping?{mapping}:{})})})).data;
 }
 export async function saveOfficeAttendance(companyId:string,period:string,value:OfficePreview&{requestId:string;reason:string}){
   return z.object({data:z.object({id:z.string().uuid(),version:z.number().int().positive()})}).parse(
