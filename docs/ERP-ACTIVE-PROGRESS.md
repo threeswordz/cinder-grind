@@ -1,5 +1,26 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- current-seven-lane-reconciled -->
+
+**29 Nov 2026 SGT — Working ERP 1,192h → 0h; conditional 1,141h.** Frozen technical prototype 8/8; GL3/10. Main d517b88c. [All 60 package rows, exact lane ownership, assumptions and latest evidence](./ERP-POST-FREEZE-EXECUTION-FORECAST.json) (commit c5da86fa). No new scope or verified retirement in this coordination checkpoint; prior observed 1197→1192h retained once. Actual labor unknown. Deadline 31 Dec RED.
+
+| Lane / issue | Conditional remaining | Entry |
+|---|---:|---|
+| HR02 #467 | 11h | Implementation; review selector root cause/browser proof |
+| HR03 #468 | 29h | Implementation; own browser fixture, HR02 linkage and registration |
+| ACC01 + ACC02–08 #469 | 401h | 48h active ACC01 only; 353h successor preparation/backlog |
+| HR01/04/05/06 #470 | 165h | Preparation; HR02/03, accountant and Nancy rule gates |
+| XP01–04 #471 | 110h | Preparation; #245 bounded runtime entry and ACC interfaces |
+| SEC/INF #472 | 160h | Preparation; existing evidence, host/access/security gates |
+| ROLE/DATA/LAUNCH #473 | 265h | Preparation; integrated successor, actual data/grants and UAT gates |
+| Conditional sum | **1141h** | 88h active + 1053h successor conditional estimates |
+| Unallocated working forecast difference | **51h** | Not earned, not a package; reconcile from evidence |
+| Working total | **1192h** | Low-confidence planning forecast |
+
+Historical JSON Event278=1614.25h; after frozen M6/7/8 technical closure 119.25h => canonical issue baseline 1495h. Historical-rate comparator with current HR02/03/ACC01 estimates =1393h; other package optimization assumptions total252h, partially offset by unallocated51h. Do not count net201h as completed work. All 60 IDs retained and formal acceptance semantics unchanged. Seven issue lanes open, not seven observed concurrently running workers. Preparation scope does not authorize statutory activation, actual financial posting, retained grants or Production. Coordinator owns integration and stable exact-head validation; no CI triggered by this checkpoint.
+
+---
+
 <!-- current-post-freeze-verified-native -->
 
 **29 Nov 2026 SGT — Proposed ERP 1,232h → 0h · conditional optimized target 1,181h.** Technical prototype frozen at unchanged d517b88c; GL3/10. [Machine-readable current execution overlay](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Historical canonical issue baseline1,495h not reconciled as current machine-ledger balance.
