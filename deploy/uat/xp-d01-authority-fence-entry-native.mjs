@@ -102,7 +102,7 @@ try {
   sql(begin+bump()+setActive(true)+'COMMIT;',runtime);
   const r2=session('xp_reader_first'),w2=session('xp_writer_wait');
   await r2.step(begin+lock());
-  w2.send(begin+bump()+setActive(false)+'COMMIT;\\echo XP_WRITER_DONE');
+  w2.send(begin+bump()+setActive(false)+'COMMIT;');
   await waitBlocked('xp_writer_wait');
   assert.equal(sql(readActive(),runtime),'t');
   await r2.step('COMMIT;');await r2.finish();
