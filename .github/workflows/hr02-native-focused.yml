@@ -1,4 +1,4 @@
-name: HR02 focused mapped attendance import
+name: Three lane successor handoff focused validation
 on:
   push:
     branches: ['work-hr02-native-focused-20261129']
@@ -12,12 +12,26 @@ jobs:
       matrix:
         include:
           - lane: HR02
-            sha: e22cad79cd616c6499a860cd5bd6ef1fe2080901
-            prior: 0030c9804b02702403c8d7f6092b7663757f043d
+            sha: fedcb3b423d936f4003ff838f0e8e77f9b20e103
+            prior: e22cad79cd616c6499a860cd5bd6ef1fe2080901
             migration: NONE
             count: 185
             test: apps/api/dist/hr/attendance.integration.spec.js
-            paths: apps/api/src/hr/attendance-import.spec.cjs apps/api/src/hr/attendance-import.ts apps/api/src/hr/attendance.integration.spec.ts apps/api/src/hr/hr.service.ts apps/web/src/hr/HrOfficeAttendancePanel.tsx apps/web/src/hr/hr-attendance-api.ts
+            paths: apps/api/src/hr/attendance-evidence.ts apps/api/src/hr/attendance.integration.spec.ts apps/web/src/hr/HrWorkspace.tsx deploy/uat/hr02-attendance-browser-fixture.tsx deploy/uat/hr02-attendance-browser.mjs docs/HR-02-ATTENDANCE-EVIDENCE-INTERFACE-2026-11-29.md
+          - lane: HR03
+            sha: cea3c15db068be7290e25e5ff9c792400ca9e04d
+            prior: ea68c570a1e088b506836aab5f6e8d1a936f848e
+            migration: apps/api/prisma/migrations/20261129071000_hr03_return_resubmission/migration.sql
+            count: 186
+            test: apps/api/dist/hr/requests/request-persistence.integration.spec.js
+            paths: apps/api/prisma/migrations/20261129071000_hr03_return_resubmission/migration.sql apps/api/prisma/schema.prisma apps/api/src/approval/approval.service.ts apps/api/src/hr/requests/actual-overtime-evidence.spec.cjs apps/api/src/hr/requests/actual-overtime-evidence.ts apps/api/src/hr/requests/request-persistence.integration.spec.ts apps/api/src/hr/requests/synthetic-site-leave.service.ts docs/HR-03-RETURN-OVERTIME-HANDOFF-2026-11-29.md
+          - lane: ACC01
+            sha: 7d6f881a75f2da63bd3d391d4f7e880d4a24f6e8
+            prior: 8b6e492f26ed4719fed84aa487b1ecc34098d140
+            migration: apps/api/prisma/migrations/20261129090000_acc01_synthetic_mapping_registry/migration.sql
+            count: 187
+            test: apps/api/dist/accounting/ledger-persistence.integration.spec.js
+            paths: apps/api/prisma/migrations/20261129090000_acc01_synthetic_mapping_registry/migration.sql apps/api/prisma/schema.prisma apps/api/src/accounting/ledger-persistence.integration.spec.ts apps/api/src/accounting/synthetic-ledger.service.ts docs/ACC-01-SYNTHETIC-ADMIN-CANDIDATE-2026-11-29.md
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -86,8 +100,10 @@ jobs:
         run: |
           pnpm --filter @construction-erp/api build
           node --test --test-concurrency=1 "$FOCUSED_TEST"
-          cp apps/api/src/hr/attendance-import.spec.cjs apps/api/dist/hr/attendance-import.spec.cjs
-          node --test apps/api/dist/hr/attendance-import.spec.cjs
+          if [ "$LANE" = HR03 ]; then
+            cp apps/api/src/hr/requests/actual-overtime-evidence.spec.cjs apps/api/dist/hr/requests/actual-overtime-evidence.spec.cjs
+            node --test apps/api/dist/hr/requests/actual-overtime-evidence.spec.cjs
+          fi
       - name: Typecheck changed HR02 web
         if: matrix.lane == 'HR02'
         run: pnpm --filter ./apps/web typecheck
@@ -95,3 +111,8 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
           printf '%s\n' "$LANE AFFECTED_NATIVE_PASS candidate=$EXACT_CANDIDATE fullSuiteExecuted=false browserExecuted=false"
+      - name: Run affected HR02 Chromium synthetic transport journeys
+        if: matrix.lane == 'HR02'
+        run: |
+          node deploy/uat/hr02-attendance-browser.mjs
+          printf '%s\n' "HR02 FOCUSED_BROWSER_PASS candidate=$EXACT_CANDIDATE syntheticTransport=true fullSuiteExecuted=false"
