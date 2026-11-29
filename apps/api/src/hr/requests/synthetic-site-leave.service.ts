@@ -57,6 +57,51 @@ export class SyntheticSiteLeaveService {
      step.stepRoles[0]?.roleId!==expected[i]||!step.stepRoles[0]?.role.isActive||step.stepRoles[0]?.role.companyId!==s.companyId))throw deny();
   return w;
  }
+ /** One explicitly server-bound synthetic scope. No client-supplied actor, workflow or employee binding. */
+ async list(supplied:AuthenticatedUserContext,raw:unknown){
+  const q=input.object(raw,['after','requestId','beforeVersion']);
+  const after=q.after===undefined?undefined:input.uuid(q.after);
+  const requestId=q.requestId===undefined?undefined:input.uuid(q.requestId);
+  const beforeVersion=q.beforeVersion===undefined?undefined:input.integer(Number(q.beforeVersion),1);
+  if((requestId&&after)||(!requestId&&beforeVersion!==undefined))input.invalid();
+  return this.transaction(async tx=>{
+   const s=this.scope,maker=supplied.userId===s.maker.userId;
+   const reviewerIndex=s.checkers.findIndex(c=>c.userId===supplied.userId);
+   const binding=maker?s.maker:s.checkers[reviewerIndex];
+   if(!binding)throw deny();
+   const auth=await this.actor(tx,supplied,binding,maker),w=await this.workflow(tx);
+   const employee=await tx.employee.findFirst({where:{id:s.employeeId,companyId:s.companyId},select:{employeeCode:true,employeeName:true}});
+   if(!employee)throw deny();
+   const scopeWhere={companyId:s.companyId,projectId:s.projectId,makerUserId:s.maker.userId,
+     request:{employeeId:s.employeeId,kind:s.kind},approvalInstance:{approvalWorkflowId:w.id}};
+   const visible:Prisma.HrWorkRequestRevisionWhereInput=maker?scopeWhere:{...scopeWhere,AND:[{OR:[
+     {approvalInstance:{currentStepNo:reviewerIndex+1,approvalState:'SUBMITTED'}},
+     {approvalInstance:{actions:{some:{actionByUserId:auth.userId}}}}
+   ]}]};
+   const rows=await tx.hrWorkRequestRevision.findMany({where:{...visible,
+    ...(requestId?{requestId,...(beforeVersion===undefined?{}:{version:{lt:beforeVersion}})}:
+      after?{id:{gt:after}}:{})},
+    orderBy:requestId?{version:'desc'}:{id:'asc'},take:51,
+    select:{id:true,requestId:true,version:true,operation:true,resubmittedFromRevisionId:true,leaveType:true,reason:true,
+      request:{select:{currentVersion:true}},days:{orderBy:{workDate:'asc'},select:{workDate:true,leavePortion:true,requestedOvertimeMinutes:true}},
+      approvalInstance:{select:{approvalState:true,currentStepNo:true,actions:{orderBy:[{actionAt:'asc'},{id:'asc'}],
+       select:{action:true,actionAt:true,approvalStepId:true,comment:true}}}}}});
+   const items=rows.slice(0,50).map(row=>{
+    const current=row.version===row.request.currentVersion,state=row.approvalInstance.approvalState;
+    return {revisionId:row.id,requestId:row.requestId,version:row.version,current,operation:row.operation,
+     resubmittedFromRevisionId:row.resubmittedFromRevisionId,leaveType:row.leaveType,reason:row.reason,
+     state,step:row.approvalInstance.currentStepNo,
+     canReview:!maker&&current&&state==='SUBMITTED'&&row.approvalInstance.currentStepNo===reviewerIndex+1,
+     canResubmit:maker&&current&&state==='RETURNED',
+     days:row.days.map(d=>({...d,workDate:d.workDate.toISOString().slice(0,10),actualOvertimeMinutes:null})),
+     decisions:row.approvalInstance.actions.map(a=>({action:a.action,actionAt:a.actionAt.toISOString(),
+       step:w.steps.find(st=>st.id===a.approvalStepId)?.stepNo??null,comment:a.comment}))};
+   });
+   return {employeeId:s.employeeId,employeeCode:employee.employeeCode,employeeName:employee.employeeName,kind:s.kind,
+    canMake:maker,items,nextCursor:!requestId&&rows.length>50?items[49]!.revisionId:null,
+    nextBeforeVersion:requestId&&rows.length>50?items[49]!.version:null};
+  });
+ }
  async submit(supplied:AuthenticatedUserContext,raw:unknown){
   const v=input.object(raw,['requestId','revisionId','expectedVersion','employeeId','leaveType','reason','operation','days']);
   const requestId=input.uuid(v.requestId),revisionId=input.uuid(v.revisionId),employeeId=input.uuid(v.employeeId),expectedVersion=input.integer(v.expectedVersion);
