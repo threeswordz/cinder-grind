@@ -413,29 +413,30 @@ export class IdentityAdminService {
   ) {
     return withXpAuthorityAdminWrite(this.prisma, context.auth, 'admin.roles.manage', async ({ tx, auth }) => {
       context = { ...context, auth };
-    try {
-      const role = await tx.role.create({
-        data: {
-          companyId: context.auth.companyId,
-          roleCode: input.roleCode,
-          roleName: input.roleName,
-          ...(input.description ? { description: input.description } : {}),
-        },
-      });
+      try {
+        const role = await tx.role.create({
+          data: {
+            companyId: context.auth.companyId,
+            roleCode: input.roleCode,
+            roleName: input.roleName,
+            ...(input.description ? { description: input.description } : {}),
+          },
+        });
 
-      await this.audit.record({
-        ...context,
-        entityType: 'ROLE',
-        entityId: role.id,
-        action: 'CREATE',
-        newValues: role,
-      }, tx);
+        await this.audit.record({
+          ...context,
+          entityType: 'ROLE',
+          entityId: role.id,
+          action: 'CREATE',
+          newValues: role,
+        }, tx);
 
-      return role;
-    } catch (error) {
-      this.throwUniqueConflict(error, 'Role code is already in use.');
-      throw error;
-    }    });
+        return role;
+      } catch (error) {
+        this.throwUniqueConflict(error, 'Role code is already in use.');
+        throw error;
+      }
+    });
   }
 
   async updateRole(
@@ -449,47 +450,48 @@ export class IdentityAdminService {
   ) {
     return withXpAuthorityAdminWrite(this.prisma, context.auth, 'admin.roles.manage', async ({ tx, auth }) => {
       context = { ...context, auth };
-    const before = await tx.role.findFirst({
-      where: { id, companyId: context.auth.companyId },
-    });
-    if (!before) throw this.notFound('Role');
-
-    if (input.isActive === false) {
-      const selfAssignment = await tx.userRole.findFirst({
-        where: { userId: context.auth.userId, roleId: id },
-        select: { id: true },
+      const before = await tx.role.findFirst({
+        where: { id, companyId: context.auth.companyId },
       });
-      if (selfAssignment) {
-        throw new ForbiddenException({
-          code: 'SELF_ROLE_DEACTIVATION_DENIED',
-          detail: 'You cannot deactivate a Role currently assigned to your own account.',
+      if (!before) throw this.notFound('Role');
+
+      if (input.isActive === false) {
+        const selfAssignment = await tx.userRole.findFirst({
+          where: { userId: context.auth.userId, roleId: id },
+          select: { id: true },
         });
+        if (selfAssignment) {
+          throw new ForbiddenException({
+            code: 'SELF_ROLE_DEACTIVATION_DENIED',
+            detail: 'You cannot deactivate a Role currently assigned to your own account.',
+          });
+        }
       }
-    }
 
-    const after = await tx.role.update({
-      where: { id },
-      data: input,
-    });
-
-    if (input.isActive === false) {
-      const users = await tx.userRole.findMany({
-        where: { roleId: id },
-        select: { userId: true },
+      const after = await tx.role.update({
+        where: { id },
+        data: input,
       });
-      await revokeXpSecurityUsers(tx, context.auth, users.map((row) => row.userId), 'ROLE_DEACTIVATED', context.correlationId);
-    }
 
-    await this.audit.record({
-      ...context,
-      entityType: 'ROLE',
-      entityId: id,
-      action: 'UPDATE',
-      oldValues: before,
-      newValues: after,
-    }, tx);
+      if (input.isActive === false) {
+        const users = await tx.userRole.findMany({
+          where: { roleId: id },
+          select: { userId: true },
+        });
+        await revokeXpSecurityUsers(tx, context.auth, users.map((row) => row.userId), 'ROLE_DEACTIVATED', context.correlationId);
+      }
 
-    return after;    });
+      await this.audit.record({
+        ...context,
+        entityType: 'ROLE',
+        entityId: id,
+        action: 'UPDATE',
+        oldValues: before,
+        newValues: after,
+      }, tx);
+
+      return after;
+    });
   }
 
   listPermissions() {

@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 
-// Dormant XP-D01 shared foundation. No route/module imports until all authority
+// XP-D01 isolated integration candidate. Do not merge/deploy until all authority
 // writers, restricted DB role and direct-SQL guard admission gates are satisfied.
 function denied(): never {
   throw new ForbiddenException({

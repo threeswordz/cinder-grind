@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
-import { withXpAuthorityRead } from './xp-authority-transaction';
+import { revokeXpSecurityUsers, withXpAuthorityAdminWrite, withXpAuthorityRead } from './xp-authority-transaction';
 
 const request: AuthenticatedUserContext = {
   sessionId: '00000000-0000-0000-0000-000000000001',
@@ -16,7 +16,7 @@ const request: AuthenticatedUserContext = {
   csrfTokenHash: 'synthetic',
 };
 
-function fixture() {
+function fixture(fence: 'shared' | 'advance' = 'shared') {
   const order: string[] = [];
   const session = {
     revokedAt: null as Date | null,
@@ -56,7 +56,7 @@ function fixture() {
   const tx = {
     $queryRaw: async (sql: TemplateStringsArray, cid: string) => {
       order.push('fence');
-      assert.match(sql.join('?'), /xp_authority_epoch_shared/);
+      assert.ok(sql.join('?').includes('xp_authority_epoch_' + fence));
       assert.equal(cid, request.companyId);
       if (fenceError) throw fenceError;
       return epochRows;
@@ -157,4 +157,63 @@ test('wall-clock expiry before returning work forces transaction rollback', asyn
     return 'must not escape';
   }), { name: 'ForbiddenException' });
   assert.deepEqual(f.order, ['fence', 'resolve', 'work', 'rollback']);
+});
+
+test('admin writer advances fence first, revalidates permission, and does not require an Employee', async () => {
+  const f = fixture('advance');
+  f.session.user.employee.isActive = false;
+  f.session.user.userRoles[0]!.role.rolePermissions.push({ permission: { permissionCode: 'admin.users.manage' } });
+  const admin = { ...request, permissions: ['admin.users.manage'] };
+  await withXpAuthorityAdminWrite(f.prisma, admin, 'admin.users.manage', async ({ auth }) => {
+    f.order.push('write');
+    assert.deepEqual(auth.permissions, ['admin.users.manage']);
+  });
+  assert.deepEqual(f.order, ['fence', 'resolve', 'write', 'commit']);
+});
+
+test('admin writer denies lost or newly acquired permission before mutations', async () => {
+  for (const original of [[], ['admin.users.manage']]) {
+    const f = fixture('advance');
+    if (!original.length) {
+      f.session.user.userRoles[0]!.role.rolePermissions.push({ permission: { permissionCode: 'admin.users.manage' } });
+    }
+    await assert.rejects(withXpAuthorityAdminWrite(
+      f.prisma, { ...request, permissions: original }, 'admin.users.manage',
+      async () => { assert.fail('Denied admin reached writer'); },
+    ), { name: 'ForbiddenException' });
+    assert.deepEqual(f.order, ['fence', 'resolve', 'rollback']);
+  }
+});
+
+test('security revocation links exact audit ID and invalidates even with zero live sessions', async () => {
+  const calls: string[] = [];
+  const event = '00000000-0000-4000-8000-000000000010';
+  const target = request.userId;
+  const tx = {
+    user: { findFirst: async ({ where }: { where: { id: string; companyId: string } }) => {
+      calls.push('target');
+      assert.deepEqual(where, { id: target, companyId: request.companyId });
+      return { id: target };
+    }},
+    auditLog: { create: async ({ data }: { data: Record<string, unknown> }) => {
+      calls.push('audit');
+      assert.equal(data.entityId, target);
+      assert.equal(data.action, 'XP_SECURITY_REVOCATION');
+      assert.deepEqual(data.newValues, { reason: 'PASSWORD_RESET', scope: 'USER' });
+      return { id: event };
+    }},
+    userSession: { updateMany: async ({ where }: { where: Record<string, unknown> }) => {
+      calls.push('sessions');
+      assert.deepEqual(where, { userId: target, revokedAt: null });
+      return { count: 0 };
+    }},
+    $queryRaw: async (query: TemplateStringsArray, companyId: string, userId: string, eventId: string) => {
+      calls.push('proof');
+      assert.match(query.join('?'), /xp_check_security_invalidate/);
+      assert.deepEqual([companyId, userId, eventId], [request.companyId, target, event]);
+      return [{ count: 1n }];
+    },
+  } as unknown as import('@prisma/client').Prisma.TransactionClient;
+  await revokeXpSecurityUsers(tx, request, [target, target], 'PASSWORD_RESET');
+  assert.deepEqual(calls, ['target', 'audit', 'sessions', 'proof']);
 });
