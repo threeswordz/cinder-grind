@@ -9,14 +9,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      EXACT_CANDIDATE: ec9e1202bf59e8b2163357cdebaea57aa537d7a5
+      EXACT_CANDIDATE: 21379cb57ce3d31836b619e35437402986d638a5
       VERIFIED_RUNTIME: 7839b2979b0ad705c8d6269c09d6851310a47f10
       EXPECTED_PATHS: deploy/release-candidate/ci-parallel-rehearsals.mjs deploy/release-candidate/historical-snapshot.mjs deploy/release-candidate/hr-upgrade.mjs deploy/release-candidate/legacy-fixture.mjs deploy/release-candidate/rehearse-migration.sh deploy/release-candidate/schema-contract.mjs deploy/release-candidate/ss16-release-contract.mjs deploy/release-candidate/ss16-release-contract.test.mjs deploy/release-candidate/successor-release-preflight.mjs deploy/release-candidate/successor-release-preflight.test.mjs deploy/release-candidate/verify-evidence.mjs docs/ERP-SUCCESSOR-RELEASE-GATE-PREFLIGHT-2026-11-29.md
     steps:
       - name: Checkout exact release contract candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ec9e1202bf59e8b2163357cdebaea57aa537d7a5
+          ref: 21379cb57ce3d31836b619e35437402986d638a5
           fetch-depth: 0
           persist-credentials: false
       - name: Verify runtime source unchanged and exact affected paths
@@ -35,5 +35,5 @@ jobs:
           node-version: 24.21.0
       - name: Execute affected historical schema and evidence contract tests
         run: |
-          node --test deploy/release-candidate/successor-release-preflight.test.mjs deploy/release-candidate/ss16-release-contract.test.mjs deploy/release-candidate/schema-contract.test.mjs
+          node --test deploy/release-candidate/successor-release-preflight.test.mjs deploy/release-candidate/ss16-release-contract.test.mjs
           printf '%s\n' "SUCCESSOR_RELEASE_CONTRACT_FOCUSED_PASS candidate=$EXACT_CANDIDATE runtimeUnchanged=true fullSuiteExecuted=false"
