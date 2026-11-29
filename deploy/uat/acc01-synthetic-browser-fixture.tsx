@@ -7,7 +7,7 @@ import {setCsrfToken} from '/src/api/client.ts';
 
 const id=n=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 const company=id('1'),foreign=id('2'),scope=id('3'),rule=id('4'),debit=id('5'),credit=id('6'),period=id('7');
-const original=id('8'),reversal=id('9');
+const original=id('8'),reversal=id('9'),project=id('f');
 const date='2026-11-01',end='2026-11-30',postedDate='2026-11-20',reverseDate='2026-11-21';
 const rootPath='/accounting/synthetic-scopes/'+scope;
 const caps={maker:['view','accounts','periods','mapping','draft'],poster:['view','post','reverse'],viewer:['view'],foreign:['view','accounts','periods','mapping','draft','post','reverse'],none:[]};
@@ -31,7 +31,7 @@ function format(n){const a=n<0n?-n:n;return (n<0n?'-':'')+String(a/100n)+'.'+Str
 function verifyCommand(c){
  check(periodOpen()&&c.periodId===period&&c.ruleRevisionId===rule&&validKey(c.sourceEventKey)&&c.postingDate===postedDate,'Invalid synthetic command scope/date');
  check(c.lines.length===2,'Expected two actual journal line controls');
- same(c.lines.map(l=>[l.accountId,l.projectId,l.side]),[[debit,null,'DEBIT'],[credit,null,'CREDIT']],'Wrong mapped lines');
+ same(c.lines.map(l=>[l.accountId,l.projectId,l.side]),[[debit,project,'DEBIT'],[credit,null,'CREDIT']],'Wrong mapped lines');
  const amounts=c.lines.map(l=>normalizedAmount(l.amount));
  check(amounts[0]>0n&&amounts[0]===amounts[1],'Unbalanced synthetic command');
  return {debit:format(amounts[0]),credit:format(amounts[1]),lines:c.lines.map(l=>({...l,amount:format(normalizedAmount(l.amount))}))};
@@ -60,6 +60,7 @@ window.fetch=async(url,options={})=>{
   const body=write?JSON.parse(String(options.body)):null;
   if(write)commands.push({actor,route,body:structuredClone(body)});
   const need=cap=>caps[actor].includes(cap);
+  if(route==='/projects'&&!write)return response(actor==='viewer'?[]:[{id:project,projectCode:'SYN-PROJECT',projectName:'Synthetic project'}]);
   if(route==='/accounts'){
    if(!write){if(malformedRead)return json({});return response(accounts);}
    if(!need('accounts'))return response(null,403);
@@ -129,10 +130,10 @@ window.fetch=async(url,options={})=>{
 };
 const root=createRoot(document.getElementById('root'));
 let client=null,mountId=0;
-function mount(kind){
+function mount(kind,language='en'){
  actor=kind;client?.clear();client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});setCsrfToken(null);
  const user={id:kind==='maker'?id('a'):kind==='poster'?id('b'):kind==='viewer'?id('c'):kind==='foreign'?id('d'):id('e'),companyId:kind==='foreign'?foreign:company,email:'synthetic@example.invalid',displayName:'Synthetic '+kind,roleCodes:[],permissions:caps[kind].map(c=>'accounting.synthetic.'+c)};
- root.render(<QueryClientProvider key={++mountId} client={client}><Acc01SyntheticPanel user={user} scopeId={scope}/></QueryClientProvider>);
+ root.render(<QueryClientProvider key={++mountId} client={client}><Acc01SyntheticPanel user={user} scopeId={scope} language={language}/></QueryClientProvider>);
 }
 const norm=v=>(v??'').replace(/\s+/g,' ').trim();
 const byLabel=(label,role)=>{

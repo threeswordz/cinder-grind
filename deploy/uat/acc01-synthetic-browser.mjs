@@ -109,7 +109,7 @@ try{
  await button('Debit',0);await button('Credit',1);await button('Register mapping');await seen('Debit: SYN-DEBIT');await seen('Credit: SYN-CREDIT');await idle();
  await openPeriod();
  await button('New synthetic draft');await field('Posting date','2026-11-20');
- await select('Account','SYN-DEBIT — Synthetic debit',0);await select('Account','SYN-CREDIT — Synthetic credit',1);await amountPair('10.01');
+ await select('Account','SYN-DEBIT — Synthetic debit',0);await select('Account','SYN-CREDIT — Synthetic credit',1);await select('Project','SYN-PROJECT — Synthetic project',0);await amountPair('10.01');
  await button('Preview balance');await seen('Command or refresh failed.');assert.equal((await state()).drafts.length,0,'Malformed response saved a draft');
  await button('Retry same command');await seen('Debit THB 10.01 / Credit THB 10.01');await idle();
  const tries=(await state()).commands.filter(c=>c.route==='/preview');assert.equal(tries.length,2);assert.deepEqual(tries[0].body,tries[1].body,'Malformed-envelope retry changed command identity');
@@ -117,7 +117,7 @@ try{
  assert.deepEqual(await call('table'),[],'Draft affected posted trial balance');
  assert.equal(await count('Post synthetic draft'),0,'Maker sees posting control');
  await button('Create revised draft');await amountPair('11.02');await preview('11.02');await button('Save immutable draft version');await seen('Draft v2 — 2026-11-20');await idle();
- let facts=await state();assert.equal(facts.drafts.length,2);assert.equal(facts.drafts[0].lines[0].amount,'10.01');assert.equal(facts.drafts[1].lines[0].amount,'11.02');assert.equal(facts.drafts[0].sourceEventKey,facts.drafts[1].sourceEventKey);assert.deepEqual(await call('table'),[]);
+ let facts=await state();assert.equal(facts.drafts.length,2);assert.equal(facts.drafts[0].lines[0].amount,'10.01');assert.equal(facts.drafts[1].lines[0].amount,'11.02');assert.ok(facts.drafts.every(d=>d.lines[0].projectId===facts.drafts[0].lines[0].projectId&&d.lines[0].projectId!==null&&d.lines[1].projectId===null));assert.equal(facts.drafts[0].sourceEventKey,facts.drafts[1].sourceEventKey);assert.deepEqual(await call('table'),[]);
  const key=facts.drafts[1].sourceEventKey;
  await mount('poster');await openPeriod();assert.equal(await count('Create synthetic account'),0);assert.equal(await count('New synthetic draft'),0);
  await button(key+' / v1 / Draft');await seen('Draft v1 —');assert.equal(await count('Post synthetic draft'),0,'Stale draft exposed post control');
@@ -128,7 +128,7 @@ try{
  await button('2026-11-20 — '+key);await seen('Posted journal — '+key);await seen('SYN-DEBIT — Synthetic debit / DEBIT / THB 11.02');
  await select('Reversal period','2026-11-01 – 2026-11-30');await field('Reversal date','2026-11-21');await button('Reverse synthetic journal');
  await until(async()=>{const rows=await call('table');return rows.length===2&&rows.every(r=>r[1]==='11.02'&&r[2]==='11.02'&&r[3]==='0.00');},'Reversal failed exact zero-net tie-out');
- facts=await state();assert.equal(facts.journals.length,2);assert.equal(facts.journals[1].reversesJournalId,facts.journals[0].id);
+ facts=await state();assert.equal(facts.journals.length,2);assert.equal(facts.journals[1].reversesJournalId,facts.journals[0].id);assert.deepEqual(facts.journals[1].lines.map(l=>l.projectId),facts.journals[0].lines.map(l=>l.projectId));
  await button('Open reversal '+facts.journals[1].sourceEventKey);await seen('Posted journal — '+facts.journals[1].sourceEventKey);await seen('Reverses '+facts.journals[0].id);
  await mount('maker');await openPeriod();await button('Lock period');await until(async()=>Boolean((await state()).periods[0].closedAt),'Lock not recorded');await idle();
  await until(async()=>!(await count('New synthetic draft'))&&!(await count('Lock period')),'Locked period still exposes mutation controls');
@@ -136,6 +136,10 @@ try{
  for(const label of ['Create synthetic account','Create period','Register mapping','New synthetic draft','Post synthetic draft','Reverse synthetic journal','Lock period'])assert.equal(await count(label),0,'Read-only actor sees '+label);
  await call('malformedRead',true);await button('Refresh');await seen('Accounting scope unavailable.');assert.ok(!await has('SYN-DEBIT'),'Malformed GET retained prior account rows');
  await call('malformedRead',false);await button('Refresh');await seen('Chart of accounts');
+ await call('mount','viewer','th');await seen('ผังบัญชี');await select('รอบบัญชี','2026-11-01 – 2026-11-30 / ล็อกแล้ว');await seen('งบทดลองของรอบบัญชี (เฉพาะรายการที่ลงบัญชีแล้ว) — THB');
+ assert.deepEqual((await call('table')).sort(),[['SYN-CREDIT','11.02','11.02','0.00'],['SYN-DEBIT','11.02','11.02','0.00']]);
+ await call('mount','viewer','zh-TW');await seen('會計科目表');await select('會計期間','2026-11-01 – 2026-11-30 / 已鎖定');await seen('期間試算表（僅已過帳分錄）— THB');
+ assert.deepEqual((await call('table')).sort(),[['SYN-CREDIT','11.02','11.02','0.00'],['SYN-DEBIT','11.02','11.02','0.00']]);
  await mount('foreign');assert.ok(!await has('SYN-DEBIT'),'Foreign scope exposed prior company rows');
  await mount('none');
  facts=await state();assert.equal(facts.transportError,'');assert.equal(facts.journals.length,2);assert.deepEqual(dialogs,['Register the immutable synthetic mapping?','Post this exact synthetic draft version?','Create a linked synthetic reversal?','Permanently lock this synthetic period?']);

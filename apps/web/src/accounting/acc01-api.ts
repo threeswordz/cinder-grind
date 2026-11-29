@@ -8,6 +8,7 @@ const type=z.enum(['ASSET','LIABILITY','EQUITY','REVENUE','EXPENSE']);
 const side=z.enum(['DEBIT','CREDIT']);
 const key=z.string().regex(/^SYNTHETIC:[0-9a-f-]{36}$/);
 const account=z.object({id,companyId:id,code:z.string(),name:z.string(),accountType:type,isActive:z.boolean()});
+const project=z.object({id,projectCode:z.string(),projectName:z.string()});
 const period=z.object({id,companyId:id,startDate:date,endDate:date,closedAt:date.nullable()});
 const mapping=z.object({id,ruleCode:z.string(),version:z.number().int().positive(),sourceType:z.literal('SYNTHETIC_GENERAL'),evidenceReference:z.literal('DISPOSABLE_NATIVE_TEST_ONLY'),
  mapping:z.object({debitAccountIds:z.array(id).min(1).max(1000),creditAccountIds:z.array(id).min(1).max(1000)})});
@@ -45,6 +46,7 @@ async function write<S extends z.ZodTypeAny>(scopeId:string,path:string,body:unk
  return parseResponse(await apiRequest<unknown>(route(scopeId)+path,{method:'POST',body:JSON.stringify(body),cache:'no-store'}),schema);
 }
 export const accApi={
+ projects:(s:string)=>read(s,'/projects',z.array(project).max(1000)),
  accounts:(s:string)=>read(s,'/accounts',z.array(account).max(1000)),
  periods:(s:string)=>read(s,'/periods',z.array(period).max(1000)),
  mapping:async(s:string)=>{try{return await read(s,'/mapping',mapping);}catch(e){if(e instanceof ApiError&&e.status===404)return null;throw e;}},

@@ -5,6 +5,9 @@ import {PrismaService} from '../prisma/prisma.service';
 import {AuditService} from '../audit/audit.service';
 import {satangText,thbSatang,validateJournal,trialBalance,type JournalLine} from './ledger-contract';
 import * as input from '../hr/hr-input';
+import {ProjectAccessService} from '../projects/project-access.service';
+import {ProjectScopeService} from '../authorization/project-scope.service';
+import {AuthorizationService} from '../authorization/authorization.service';
 
 type Tx=Prisma.TransactionClient;
 type Line=JournalLine&{projectId:string|null};
@@ -20,7 +23,8 @@ const sourceType='SYNTHETIC_GENERAL';
  * No controller, runtime DI provider, operational source or real grant. */
 export class SyntheticLedgerService {
  constructor(private readonly db:PrismaService,private readonly audit:AuditService,
-  private readonly scope:Readonly<{companyId:string;ruleRevisionId:string}>){}
+  private readonly scope:Readonly<{companyId:string;ruleRevisionId:string;projectIds?:readonly string[]}>){}
+ private projectAccess(){return new ProjectAccessService(this.db,new ProjectScopeService(new AuthorizationService()));}
  private async actor(tx:Tx,supplied:AuthenticatedUserContext,capability:Capability){
   if(process.env.NODE_ENV!=='test'||supplied.companyId!==this.scope.companyId)throw deny();
   const session=await tx.userSession.findFirst({where:{id:supplied.sessionId,userId:supplied.userId,revokedAt:null,expiresAt:{gt:new Date()}}});
@@ -139,6 +143,24 @@ export class SyntheticLedgerService {
  async mapping(supplied:AuthenticatedUserContext){
   return this.transaction(async tx=>{await this.actor(tx,supplied,'view');return this.pinnedMapping(tx);});
  }
+ /** Only explicitly pinned disposable Projects, intersected with the canonical live
+  * Employee/member scope. No grants or Company-wide Project discovery. */
+ private async projectWhere(tx:Tx,auth:AuthenticatedUserContext):Promise<Prisma.ProjectWhereInput>{
+  const ids=[...new Set(this.scope.projectIds??[])];
+  if(ids.length>1000)throw conflict();
+  return {AND:[await this.projectAccess().scopeWhere(auth,tx),{companyId:this.scope.companyId,isActive:true,id:{in:ids}}]};
+ }
+ async projects(supplied:AuthenticatedUserContext){
+  return this.transaction(async tx=>{
+   const auth=await this.actor(tx,supplied,'view');
+   return tx.project.findMany({where:await this.projectWhere(tx,auth),orderBy:{projectCode:'asc'},select:{id:true,projectCode:true,projectName:true}});
+  });
+ }
+ private async validateProjects(tx:Tx,auth:AuthenticatedUserContext,c:Command){
+  const ids=[...new Set(c.lines.flatMap(l=>l.projectId?[l.projectId]:[]))];
+  if(!ids.length)return;
+  if(await tx.project.count({where:{AND:[await this.projectWhere(tx,auth),{id:{in:ids}}]}})!==ids.length)throw deny();
+ }
  private async validate(tx:Tx,c:Command){
   const companyId=this.scope.companyId;
   if(c.ruleRevisionId!==this.scope.ruleRevisionId)throw deny();
@@ -158,11 +180,12 @@ export class SyntheticLedgerService {
  /** Preview only. No unsealed journal or persistent draft enters trial balance. */
  async preview(supplied:AuthenticatedUserContext,raw:unknown){
   const c=this.parse(raw);
-  return this.transaction(async tx=>{await this.actor(tx,supplied,'draft');await this.validate(tx,c);
+  return this.transaction(async tx=>{const auth=await this.actor(tx,supplied,'draft');await this.validateProjects(tx,auth,c);await this.validate(tx,c);
    return {sourceEventKey:c.sourceEventKey,postingDate:c.postingDate.toISOString().slice(0,10),...validateJournal(this.scope.companyId,c.lines),lines:c.lines};});
  }
  private async append(tx:Tx,auth:AuthenticatedUserContext,c:Command){
   const companyId=this.scope.companyId;
+  await this.validateProjects(tx,auth,c);
   // Exact event identity is durable; compare all normalized facts on replay.
   const existing=await tx.glJournal.findUnique({where:{companyId_sourceEventKey:{companyId,sourceEventKey:c.sourceEventKey}},include:{lines:{orderBy:{lineNo:'asc'}}}});
   if(existing){
@@ -183,6 +206,7 @@ export class SyntheticLedgerService {
   const v=input.object(raw,['draftId','expectedVersion','command']),id=input.uuid(v.draftId),version=input.integer(v.expectedVersion)+1,c=this.parse(v.command);
   return this.transaction(async tx=>{
    const auth=await this.actor(tx,supplied,'draft'),companyId=this.scope.companyId,lines=this.draftLines(c);
+   await this.validateProjects(tx,auth,c);
    const old=await tx.glJournalDraft.findFirst({where:{id,companyId}});
    if(old){
     if(old.makerUserId!==auth.userId||old.version!==version||old.sourceEventKey!==c.sourceEventKey||old.periodId!==c.periodId||old.ruleRevisionId!==c.ruleRevisionId||

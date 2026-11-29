@@ -35,8 +35,21 @@ test('ACC01 disposable HTTP administration, exact drafts and scoped reporting',a
   const poster=await actor(a.id,'POSTER',['view','post','reverse']);
   const outsider=await actor(b.id,'FOREIGN',['view','accounts','periods','mapping','draft','post','reverse']);
   const viewer=await actor(a.id,'VIEWER',['view']);
+  const makeProject=async(companyId:string,code:string,isActive=true)=>{
+   const customer=await db.customer.create({data:{companyId,customerCode:code,customerName:'Synthetic customer'}});
+   return db.project.create({data:{companyId,customerId:customer.id,projectCode:code,projectName:'Synthetic '+code,contractValue:'0',contractCurrencyCode:'THB',
+    plannedStartDate:new Date('2026-01-01'),plannedCompletionDate:new Date('2027-01-01'),isActive}});
+  };
+  const assigned=await makeProject(a.id,'SYN-ASSIGNED'),unassigned=await makeProject(a.id,'SYN-UNASSIGNED'),unpinned=await makeProject(a.id,'SYN-UNPINNED'),inactive=await makeProject(a.id,'SYN-INACTIVE',false),foreignProject=await makeProject(b.id,'SYN-FOREIGN');
+  const memberships=await Promise.all([maker,poster].map(async who=>{
+   const employee=await db.employee.create({data:{companyId:a.id,employeeCode:'GL-'+who.user.displayName,employeeName:'Synthetic member'}});
+   await db.user.update({where:{id:who.user.id},data:{employeeId:employee.id}});
+   const member=await db.projectMember.create({data:{projectId:assigned.id,employeeId:employee.id,projectRole:'Synthetic accounting'}});
+   for(const project of [unpinned,inactive])await db.projectMember.create({data:{projectId:project.id,employeeId:employee.id,projectRole:'Synthetic accounting'}});
+   return member;
+  }));
   const scopeId=randomUUID(),ruleRevisionId=randomUUID();
-  const service=new SyntheticLedgerService(db,new AuditService(db),{companyId:a.id,ruleRevisionId});
+  const service=new SyntheticLedgerService(db,new AuditService(db),{companyId:a.id,ruleRevisionId,projectIds:[assigned.id,unassigned.id,inactive.id,foreignProject.id]});
   @Module({controllers:[Acc01SyntheticController],providers:[
    {provide:ACC01_SYNTHETIC_SCOPES,useValue:new Map([[scopeId,service]])},
    {provide:SessionService,useValue:sessions},AuthGuard,CsrfGuard,PermissionGuard,AuthorizationService,Reflector]})
@@ -59,6 +72,9 @@ test('ACC01 disposable HTTP administration, exact drafts and scoped reporting',a
    const getId=(v:unknown)=>{const id=record(v).id;assert.equal(typeof id,'string');return id as string;};
    const before=await Promise.all([db.payment.count(),db.supplierInvoice.count(),db.clientInvoice.count(),db.directCostPosting.count(),db.stockTransaction.count()]);
    await call(undefined,'/accounts',401);await call(outsider,'/accounts',404);await call(maker,'/accounts',404,undefined,true,randomUUID());
+   await call(undefined,'/projects',401);await call(outsider,'/projects',404);
+   assert.deepEqual((await call(maker,'/projects',200)).data,[{id:assigned.id,projectCode:assigned.projectCode,projectName:assigned.projectName}]);
+   assert.deepEqual((await call(viewer,'/projects',200)).data,[]);
    const account={code:'SYN-DEBIT',name:'Synthetic debit',accountType:'ASSET'};
    await call(viewer,'/accounts',403,account);await call(maker,'/accounts',403,account,false);
    const debit=getId((await call(maker,'/accounts',201,account)).data);
@@ -71,7 +87,11 @@ test('ACC01 disposable HTTP administration, exact drafts and scoped reporting',a
    await call(maker,'/mapping',404,{...mapping,mapping:{...mapping.mapping,debitAccountIds:[foreign.id]}});
    await call(maker,'/mapping',201,mapping);await call(viewer,'/mapping',200);
    const command={sourceEventKey:'SYNTHETIC:'+randomUUID(),periodId:p,ruleRevisionId,postingDate:'2026-11-20',
-    lines:[{accountId:debit,projectId:null,side:'DEBIT',amount:'10.01'},{accountId:credit,projectId:null,side:'CREDIT',amount:'10.01'}]};
+    lines:[{accountId:debit,projectId:assigned.id,side:'DEBIT',amount:'10.01'},{accountId:credit,projectId:null,side:'CREDIT',amount:'10.01'}]};
+   for(const denied of [unassigned,unpinned,inactive,foreignProject]){
+    await call(maker,'/preview',404,{...command,lines:command.lines.map(l=>({...l,projectId:denied.id}))});
+    await call(maker,'/drafts',404,{draftId:randomUUID(),expectedVersion:0,command:{...command,lines:command.lines.map(l=>({...l,projectId:denied.id}))}});
+   }
    await call(maker,'/preview',201,command);
    const draftId=randomUUID(),save={draftId,expectedVersion:0,command};
    await call(maker,'/drafts',403,save,false);await call(maker,'/drafts',201,save);
@@ -82,16 +102,26 @@ test('ACC01 disposable HTTP administration, exact drafts and scoped reporting',a
    const nextId=randomUUID();
    await call(maker,'/drafts',201,{...save,draftId:nextId,expectedVersion:1});
    await call(poster,'/drafts/'+draftId+'/post',409,{expectedVersion:1});
+   await db.projectMember.update({where:{id:memberships[1]!.id},data:{isActive:false}});
+   assert.deepEqual((await call(poster,'/projects',200)).data,[]);
+   await call(poster,'/drafts/'+nextId+'/post',404,{expectedVersion:2});
+   await db.projectMember.update({where:{id:memberships[1]!.id},data:{isActive:true}});
    const posted=await call(poster,'/drafts/'+nextId+'/post',201,{expectedVersion:2});
    assert.deepEqual(await call(poster,'/drafts/'+nextId+'/post',201,{expectedVersion:2}),posted);
    const journalId=getId(posted.data);
    const drill=record((await call(viewer,'/journals/'+encodeURIComponent(command.sourceEventKey),200)).data);
    assert.equal(drill.id,journalId);assert.equal(drill.draftRevisionId,nextId);
+   assert.equal((drill.lines as Array<{projectId:string|null}>)[0]?.projectId,assigned.id);
    const balances=(await call(viewer,'/periods/'+p+'/trial-balance',200)).data as Array<{accountId:string;net:string}>;
    assert.equal(balances.find(x=>x.accountId===debit)?.net,'10.01');
    await call(viewer,'/periods/'+p+'/drafts',200);await call(viewer,'/periods/'+p+'/journals',200);
    const reverse={sourceEventKey:'SYNTHETIC:'+randomUUID(),periodId:p,postingDate:'2026-11-21'};
+   await db.projectMember.update({where:{id:memberships[1]!.id},data:{isActive:false}});
+   await call(poster,'/journals/'+journalId+'/reverse',404,reverse);
+   await db.projectMember.update({where:{id:memberships[1]!.id},data:{isActive:true}});
    await call(poster,'/journals/'+journalId+'/reverse',201,reverse);
+   const reversed=record((await call(viewer,'/journals/'+encodeURIComponent(reverse.sourceEventKey),200)).data);
+   assert.equal((reversed.lines as Array<{projectId:string|null}>)[0]?.projectId,assigned.id);
    const afterReverse=(await call(viewer,'/periods/'+p+'/trial-balance',200)).data as Array<{net:string}>;
    assert.ok(afterReverse.length===2&&afterReverse.every(x=>x.net==='0.00'));
    await call(maker,'/periods/'+p+'/lock',201,{});

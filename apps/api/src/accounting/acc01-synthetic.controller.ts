@@ -24,6 +24,9 @@ export class Acc01SyntheticController{
   if(process.env.NODE_ENV!=='test'||!svc)throw new NotFoundException({code:'GL_NOT_FOUND'});
   return svc;
  }
+ @Get(':scopeId/projects')
+ @Header('Cache-Control','private, no-store')
+ async projects(@Req() req:AuthenticatedRequest,@Param('scopeId') id:string){return {data:await this.scope(id).projects(auth(req))};}
  @Get(':scopeId/accounts')
  @Header('Cache-Control','private, no-store')
  async accounts(@Req() req:AuthenticatedRequest,@Param('scopeId') id:string){return {data:await this.scope(id).accounts(auth(req))};}
