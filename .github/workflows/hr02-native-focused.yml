@@ -1,49 +1,39 @@
-name: Successor focused browser and web corrections plus new ACC01 HTTP
+name: Successor three-lane affected Chromium and compilation
 on:
   push:
     branches: ['work-hr02-native-focused-20261129']
 permissions:
   contents: read
 jobs:
-  native:
-    name: ${{ matrix.lane }} affected native checks
+  focused:
+    name: ${{ matrix.lane }} exact affected checks
     strategy:
       fail-fast: false
       matrix:
         include:
+          - lane: HR02
+            sha: 8a4c46853e400f4c3f884fb1842cfa1288383d53
+            prior: 3d142862d513786dc862e03c9d50bbe69a714a57
+            paths: deploy/uat/hr02-attendance-browser-fixture.tsx deploy/uat/hr02-attendance-browser.mjs
+            script: deploy/uat/hr02-attendance-browser.mjs
+          - lane: HR03
+            sha: 956b798aa7d6b70f1f608c3fa4cdda330bb2826e
+            prior: 36c2664d357b0011ced8d7e396fbf3bc8704ae40
+            paths: apps/api/src/hr/requests/canonical-actual-overtime-link.ts deploy/uat/hr03-request-browser-fixture.tsx deploy/uat/hr03-request-browser.mjs docs/HR-03-SCOPED-API-UI-2026-11-29.md
+            script: deploy/uat/hr03-request-browser.mjs
           - lane: ACC01
-            sha: 242b4e2b9b29afa99e93f74aa905db12b514e8b7
-            prior: 156be0081c36cd99d914aac857bb1f6c88c943ba
-            migration: NONE
-            count: 187
-            test: apps/api/dist/accounting/acc01-http.integration.spec.js
-            paths: apps/api/src/accounting/acc01-http.integration.spec.ts apps/api/src/accounting/acc01-synthetic.controller.ts apps/web/src/accounting/Acc01SyntheticPanel.tsx apps/web/src/accounting/acc01-api.ts docs/ACC-01-SCOPED-HTTP-UI-2026-11-29.md
+            sha: 70dd57b038710fb9754d4339dd82557686a6bdab
+            prior: 242b4e2b9b29afa99e93f74aa905db12b514e8b7
+            paths: apps/web/src/accounting/acc01-api.ts deploy/uat/acc01-synthetic-browser-fixture.tsx deploy/uat/acc01-synthetic-browser.mjs docs/ACC-01-SYNTHETIC-BROWSER-2026-11-29.md
+            script: deploy/uat/acc01-synthetic-browser.mjs
     runs-on: ubuntu-latest
-    timeout-minutes: 18
-    services:
-      postgres:
-        image: postgres:17.11-alpine
-        env:
-          POSTGRES_DB: construction_erp
-          POSTGRES_USER: construction_erp
-          POSTGRES_PASSWORD: construction_erp_dev_only
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U construction_erp -d construction_erp"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    timeout-minutes: 12
     env:
       EXACT_CANDIDATE: ${{ matrix.sha }}
       PRIOR_VERIFIED: ${{ matrix.prior }}
-      EXPECTED_MIGRATION: ${{ matrix.migration }}
-      MIGRATION_COUNT: ${{ matrix.count }}
       EXPECTED_PATHS: ${{ matrix.paths }}
-      FOCUSED_TEST: ${{ matrix.test }}
+      BROWSER_SCRIPT: ${{ matrix.script }}
       LANE: ${{ matrix.lane }}
-      DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public
-      NODE_ENV: test
     steps:
       - name: Checkout exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -51,18 +41,14 @@ jobs:
           ref: ${{ matrix.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify affected paths and forward-only migrations
+      - name: Verify exact affected paths and unchanged schema and migrations
+        id: paths
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
           git merge-base --is-ancestor "$PRIOR_VERIFIED" HEAD
           test "$(git diff --name-only "$PRIOR_VERIFIED" HEAD)" = "$(printf '%s\n' $EXPECTED_PATHS | sort)"
-          if [ "$EXPECTED_MIGRATION" = NONE ]; then
-            test -z "$(git diff --name-status "$PRIOR_VERIFIED" HEAD -- apps/api/prisma/migrations/)"
-          else
-            test "$(git diff --name-status "$PRIOR_VERIFIED" HEAD -- apps/api/prisma/migrations/)" = "$(printf 'A\t%s' "$EXPECTED_MIGRATION")"
-          fi
-          test "$(find apps/api/prisma/migrations -name migration.sql | wc -l)" -eq "$MIGRATION_COUNT"
+          test -z "$(git diff --name-only "$PRIOR_VERIFIED" HEAD -- apps/api/prisma/)"
       - name: Set up pnpm
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
         with:
@@ -73,93 +59,25 @@ jobs:
         with:
           node-version: 24.21.0
           cache: pnpm
-      - name: Install and generate client for disposable test setup
+      - name: Install frozen dependencies
+        id: install
+        run: pnpm install --frozen-lockfile
+      - name: HR03 new unregistered linkage compile only
+        if: matrix.lane == 'HR03'
+        env:
+          DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@127.0.0.1:5432/construction_erp?schema=public
         run: |
-          pnpm install --frozen-lockfile
           pnpm prisma:generate
-      - name: Migrate disposable database
-        run: |
-          pnpm prisma:migrate:deploy
-          pnpm --filter @construction-erp/api exec prisma migrate status
-      - name: Compile and run affected native test
-        run: |
           pnpm --filter @construction-erp/api build
-          node --test --test-concurrency=1 "$FOCUSED_TEST"
-      - name: Typecheck new ACC01 web
-        run: pnpm --filter ./apps/web typecheck
-      - name: Record exact focused evidence
-        run: |
-          test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
-          printf '%s\n' "$LANE AFFECTED_NATIVE_PASS candidate=$EXACT_CANDIDATE fullSuiteExecuted=false browserExecuted=false"
-  hr02-browser:
-    name: HR02 fixture-only Chromium
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    env:
-      EXACT_CANDIDATE: 3d142862d513786dc862e03c9d50bbe69a714a57
-      PRIOR_VERIFIED: fedcb3b423d936f4003ff838f0e8e77f9b20e103
-    steps:
-      - name: Checkout exact corrected fixture
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: 3d142862d513786dc862e03c9d50bbe69a714a57
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify only fixture changed and reuse native and web proof
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
-          git merge-base --is-ancestor "$PRIOR_VERIFIED" HEAD
-          test "$(git diff --name-only "$PRIOR_VERIFIED" HEAD)" = deploy/uat/hr02-attendance-browser-fixture.tsx
-      - name: Set up pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
-        with:
-          version: 12.6.0
-          run_install: false
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 24.21.0
-          cache: pnpm
-      - name: Install frozen dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Run corrected actual Chromium synthetic transport journeys
-        run: |
-          node deploy/uat/hr02-attendance-browser.mjs
-          printf '%s\n' "HR02 FOCUSED_BROWSER_PASS candidate=$EXACT_CANDIDATE syntheticTransport=true fullSuiteExecuted=false"
-  hr03-web:
-    name: HR03 corrected web typecheck only
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    env:
-      EXACT_CANDIDATE: 36c2664d357b0011ced8d7e396fbf3bc8704ae40
-      PRIOR_VERIFIED: b6fa82a391923e8d457317dfe165a98157acc912
-    steps:
-      - name: Checkout exact corrected web candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: 36c2664d357b0011ced8d7e396fbf3bc8704ae40
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify frontend and documentation-only changes
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
-          git merge-base --is-ancestor "$PRIOR_VERIFIED" HEAD
-          test "$(git diff --name-only "$PRIOR_VERIFIED" HEAD)" = "$(printf '%s\n' apps/web/src/hr/Hr03RequestPanel.tsx docs/HR-03-SCOPED-API-UI-2026-11-29.md)"
-      - name: Set up pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
-        with:
-          version: 12.6.0
-          run_install: false
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 24.21.0
-          cache: pnpm
-      - name: Install frozen dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Typecheck changed web
+          printf '%s\n' "HR03 AFFECTED_COMPILE_PASS candidate=$EXACT_CANDIDATE nativeExecuted=false"
+      - name: ACC01 changed web typecheck only
+        if: matrix.lane == 'ACC01'
         run: |
           pnpm --filter ./apps/web typecheck
-          printf '%s\n' "HR03 FOCUSED_WEB_PASS candidate=$EXACT_CANDIDATE fullSuiteExecuted=false nativeExecuted=false browserExecuted=false"
+          printf '%s\n' "ACC01 FOCUSED_WEB_PASS candidate=$EXACT_CANDIDATE nativeExecuted=false"
+      - name: Run actual lane Chromium fixture
+        if: ${{ !cancelled() && steps.paths.outcome == 'success' && steps.install.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          node "$BROWSER_SCRIPT"
+          printf '%s\n' "$LANE FOCUSED_BROWSER_PASS candidate=$EXACT_CANDIDATE syntheticTransport=true nativeExecuted=false fullSuiteExecuted=false"
