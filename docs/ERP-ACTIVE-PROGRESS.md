@@ -1,5 +1,28 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- successor-retained-technical-certification-20261129 -->
+
+**29 Nov 2026 SGT — Working ERP 1,119h → 0h; conditional 1,068h.** Frozen technical prototype 8/8; GL3/10 unchanged. Main d517b88c; [PR474](https://github.com/threeswordz/cinder-grind/pull/474) Ready/unmerged at edac2c99ce023c9098f59a485e4a060efaca20f3. [Reconciled forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json) (bfdaa882fa4cea79dc4d83b9d5b79576e4baa538).
+
+| Lane / issue | Conditional remaining | Remaining gate |
+|---|---:|---|
+| HR02 #467 | 1h | Real device/export decision, governed acceptance |
+| HR03 #468 | 4h | Entitlement/actual-time business decisions, governed acceptance |
+| ACC01 + ACC02–08 #469 | 363h | 10h residual active merge/decision allowance; 353h separately gated |
+| HR01/04/05/06 #470 | 165h | Accountant/Nancy policy and runtime entry |
+| XP01–04 #471 | 110h | XP-D01 Owner selection; Finance decisions |
+| SEC/INF #472 | 160h | Admin protection, host/storage/key/restore decisions and actual execution |
+| ROLE/DATA/LAUNCH #473 | 265h | Secure source intake, real access, UAT and cutover authority |
+| Conditional sum | **1068h** | 15h residual active + 1053h conditional successors |
+| Unallocated working difference | **51h** | Retained; no evidence for deletion |
+| Working total | **1119h** | Provisional; 31 Dec deadline RED |
+
+[Full PR 46237752824](https://github.com/threeswordz/cinder-grind/actions/runs/46237752824) PASS; [exact DEC-022](https://github.com/threeswordz/cinder-grind/pull/474#issuecomment-7252863199) PASS; [B1 upgrade](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7253276914), [B3 nine-domain restore](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7256594559), [Target C runtime](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7257326962) PASS from Owner-supplied sanitized Mac receipts. Exact continuation 813ad879afce7603c4a6ba9829d08a96dbec924b; zero active sessions/grants/real posting. Recovery Builder 0h. No further replay. Technical candidate certified; not merged, business accepted, or Production authorized. Explicit Owner merge gate remains.
+
+1131→1119h (active 27→15h), +0 new priced scope, −12h estimated remaining shared technical exit once (ACC01 22→10), actual labor and corrective rework unmeasured. Conservative re-estimate, not a claimed original task-level split. No other package credit; 51h reserve and 252h conditional optimization assumptions unchanged. Historical baseline 1495h; rate comparator 1320h. Preserve all frozen evidence and defer human UAT under DEC-042.
+
+---
+
 <!-- current-seven-lane-release-checkpoint -->
 
 **29 Nov 2026 SGT — Working ERP 1,131h → 0h; conditional 1,080h.** Frozen technical prototype 8/8; GL3/10. Main d517b88c. [All 60 package rows and current execution forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Prior 1192→1132h reconciliation retained once; 1132→1131h after focused native predecessor PASS. Actual labor unknown; deadline RED.
