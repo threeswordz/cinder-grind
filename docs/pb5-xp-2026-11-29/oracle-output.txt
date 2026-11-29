@@ -1,0 +1,24 @@
+PASS central
+PASS direct
+PASS partial
+PASS destination-unknown
+PASS cumulative-replay
+PASS wrong-sources
+PASS reverse-original
+PASS serialized-race
+PASS finance-hold
+PASS scope-denial
+10/10 synthetic cases; no runtime proof
+PASS accelerated normalized-exact-replay
+PASS accelerated changed-replay-fields
+PASS accelerated reverse-one-partial-not-all
+PASS accelerated no-reversal-reallocation
+PASS accelerated stale-approved-revision
+PASS accelerated cancelled-po
+PASS accelerated unapproved-po
+PASS accelerated inactive-demand
+PASS accelerated scope-safe-projection
+PASS accelerated replay-revoked-and-cross-company
+PASS accelerated competing-receipts-either-order
+PASS accelerated reversal-releases-only-original-capacity
+12/12 accelerated synthetic cases; competing orders are serialized, not PostgreSQL concurrency
