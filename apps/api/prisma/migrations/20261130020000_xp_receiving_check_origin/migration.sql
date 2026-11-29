@@ -67,7 +67,11 @@ BEGIN
   IF current_setting('transaction_isolation') <> 'serializable' THEN
     RAISE EXCEPTION USING ERRCODE='25001', MESSAGE='XP check proof requires serializable';
   END IF;
-  SELECT epoch INTO n FROM public.xp_company_authority_epoch WHERE company_id=cid FOR SHARE NOWAIT;
+  BEGIN
+    SELECT epoch INTO n FROM public.xp_company_authority_epoch WHERE company_id=cid FOR SHARE NOWAIT;
+  EXCEPTION WHEN lock_not_available THEN
+    RAISE EXCEPTION USING ERRCODE='40001', MESSAGE='XP retry from Company authority fence';
+  END;
   IF NOT FOUND THEN
     RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='XP authority epoch missing';
   END IF;
@@ -114,7 +118,11 @@ BEGIN
      (event_scope='SESSION' AND sid IS NULL) OR (event_scope='USER' AND sid IS NOT NULL) THEN
     RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='XP security invalidation scope missing or ambiguous';
   END IF;
-  SELECT epoch INTO n FROM public.xp_company_authority_epoch WHERE company_id=cid FOR UPDATE NOWAIT;
+  BEGIN
+    SELECT epoch INTO n FROM public.xp_company_authority_epoch WHERE company_id=cid FOR UPDATE NOWAIT;
+  EXCEPTION WHEN lock_not_available THEN
+    RAISE EXCEPTION USING ERRCODE='40001', MESSAGE='XP retry from Company authority fence';
+  END;
   IF NOT FOUND THEN
     RAISE EXCEPTION USING ERRCODE='55000', MESSAGE='XP authority epoch missing';
   END IF;
