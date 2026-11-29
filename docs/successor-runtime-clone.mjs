@@ -59,6 +59,7 @@ export async function run(args){
   phase='B3_ADMISSION';
   const parent=join(home,plan.rootName),b3root=join(parent,'phase-b3'),capRoot=join(b3root,'capture');
   const read=async(p,n)=>readM7PrivateTerminalReceipt(join(p,n));
+  const attempt=await read(b3root,'attempt-private.json');need(attempt.planSha===planSha&&attempt.statePin===statePin&&hex(attempt.source)&&attempt.automaticRetryAllowed===false,'B3_ATTEMPT');
   const b3=await read(b3root,'result-private.json'),cap=await read(b3root,'capture-private.json'),restored=await read(b3root,'restored-state-private.json'),state=await read(parent,'upgraded-state-private.json');
   admit(b3,cap,restored,state,token);need(cap.manifest.root===capRoot,'CAPTURE_PATH');
   need(await verifyM7PairedManifest(cap.manifest)===true,'MANIFEST');
@@ -77,14 +78,14 @@ export async function run(args){
     const c=await inspect(container(t)),p=roots[i],paths=[p,join(p,'pgdata'),join(p,'pg-private'),...kinds.map(k=>join(p,k))];
     need(hex(c.Id)&&c.Id!==source.sourceContainerId,'CONTAINER_ALIAS');
     const pin={id:c.Id,sourceId:source.sourceContainerId,name:container(t),image:source.sourceImageId,runId:t.runId,data:paths[1],credentials:paths[2],adminRole:'m7_admin_'+t.runId};
-    verifyM7TargetContainer(c,pin,{running:false});stoppedPins.push({pin,paths,ids:await Promise.all(paths.map(p=>dir(p))),started:c.State.StartedAt,finished:c.State.FinishedAt});
+    verifyM7TargetContainer(c,pin,{running:false});stoppedPins.push({pin,paths,ids:await Promise.all(paths.map(p=>dir(p))),started:c.State.StartedAt,finished:c.State.FinishedAt,credentialDigest:hash(await inventory(paths[2]))});
   }
-  need(stoppedPins[0].pin.id!==stoppedPins[1].pin.id,'TARGET_ALIAS');
+  need(stoppedPins[0].pin.id===attempt.source&&stoppedPins[0].pin.id!==stoppedPins[1].pin.id,'TARGET_ALIAS');
   const inv=async p=>Object.fromEntries(await Promise.all(kinds.map(async k=>[k,normalizeInventory(await inventory(join(p,k)),false)])));
   const expected=cap.manifest.expectedInventories;
   const protectedIds=await Promise.all([parent,b3root,capRoot].map(p=>dir(p)));
-  guard=async()=>{await verifyCheckout();same(await observe(),original);same(await Promise.all([parent,b3root,capRoot].map(p=>dir(p))),protectedIds);same(await read(b3root,'result-private.json'),b3);same(await read(b3root,'capture-private.json'),cap);same(await read(b3root,'restored-state-private.json'),restored);same(await read(parent,'upgraded-state-private.json'),state);need(await verifyM7PairedManifest(cap.manifest)===true,'MANIFEST_DRIFT');
-    for(const [i,s] of stoppedPins.entries()){const c=await inspect(s.pin.id);verifyM7TargetContainer(c,s.pin,{running:false});same([c.State.StartedAt,c.State.FinishedAt],[s.started,s.finished]);same(await Promise.all(s.paths.map(p=>dir(p))),s.ids);same(await inv(roots[i]),expected);}
+  guard=async()=>{await verifyCheckout();same(await observe(),original);same(await Promise.all([parent,b3root,capRoot].map(p=>dir(p))),protectedIds);same(await read(b3root,'attempt-private.json'),attempt);same(await read(b3root,'result-private.json'),b3);same(await read(b3root,'capture-private.json'),cap);same(await read(b3root,'restored-state-private.json'),restored);same(await read(parent,'upgraded-state-private.json'),state);need(await verifyM7PairedManifest(cap.manifest)===true,'MANIFEST_DRIFT');
+    for(const [i,s] of stoppedPins.entries()){const c=await inspect(s.pin.id);verifyM7TargetContainer(c,s.pin,{running:false});same([c.State.StartedAt,c.State.FinishedAt],[s.started,s.finished]);same(await Promise.all(s.paths.map(p=>dir(p))),s.ids);need(hash(await inventory(s.paths[2]))===s.credentialDigest,'CREDENTIAL_DRIFT');same(await inv(roots[i]),expected);}
     return true;};
   await guard();
   phase='BUILD_ADMISSION';
