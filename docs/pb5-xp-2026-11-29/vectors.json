@@ -1,0 +1,522 @@
+{
+  "schema": "pb5-xp-acceptance-v1",
+  "base": "d517b88c9eff001fd829599eb638214896164f0f",
+  "fixture": {
+    "company": "C1",
+    "supplier": "S1",
+    "uom": "bag",
+    "unitMinor": 10000,
+    "allocations": {
+      "A": 18,
+      "B": 2
+    },
+    "awards": {
+      "A": "AW-A",
+      "B": "AW-B"
+    },
+    "warehouses": {
+      "CENTRAL": null,
+      "SITE_A": "A",
+      "SITE_B": "B"
+    }
+  },
+  "cases": [
+    {
+      "id": "central",
+      "steps": [
+        [
+          "post",
+          "g1",
+          "A",
+          18,
+          "CENTRAL"
+        ],
+        [
+          "post",
+          "g2",
+          "B",
+          2,
+          "CENTRAL"
+        ]
+      ],
+      "expect": {
+        "remaining": {
+          "A": 0,
+          "B": 0
+        },
+        "stock": {
+          "CENTRAL/A": 18,
+          "CENTRAL/B": 2
+        }
+      }
+    },
+    {
+      "id": "direct",
+      "steps": [
+        [
+          "post",
+          "g1",
+          "A",
+          18,
+          "SITE_A"
+        ],
+        [
+          "post",
+          "g2",
+          "B",
+          2,
+          "SITE_B"
+        ]
+      ],
+      "expect": {
+        "remaining": {
+          "A": 0,
+          "B": 0
+        },
+        "stock": {
+          "SITE_A/A": 18,
+          "SITE_B/B": 2
+        }
+      }
+    },
+    {
+      "id": "partial",
+      "steps": [
+        [
+          "post",
+          "g1",
+          "A",
+          10,
+          "SITE_A"
+        ],
+        [
+          "checkpoint",
+          {
+            "A": 8,
+            "B": 2
+          }
+        ],
+        [
+          "post",
+          "g2",
+          "A",
+          8,
+          "SITE_A"
+        ],
+        [
+          "checkpoint",
+          {
+            "A": 0,
+            "B": 2
+          }
+        ],
+        [
+          "post",
+          "g3",
+          "B",
+          2,
+          "SITE_B"
+        ]
+      ],
+      "expect": {
+        "remaining": {
+          "A": 0,
+          "B": 0
+        },
+        "stock": {
+          "SITE_A/A": 18,
+          "SITE_B/B": 2
+        }
+      }
+    },
+    {
+      "id": "destination-unknown",
+      "steps": [
+        [
+          "checkpoint",
+          {
+            "A": 18,
+            "B": 2
+          }
+        ],
+        [
+          "post",
+          "g1",
+          "B",
+          2,
+          "CENTRAL"
+        ]
+      ],
+      "expect": {
+        "remaining": {
+          "A": 18,
+          "B": 0
+        },
+        "stock": {
+          "CENTRAL/B": 2
+        }
+      }
+    },
+    {
+      "id": "cumulative-replay",
+      "steps": [
+        [
+          "post",
+          "g1",
+          "A",
+          10,
+          "SITE_A"
+        ],
+        [
+          "post",
+          "g1",
+          "A",
+          10,
+          "SITE_A"
+        ],
+        [
+          "deny",
+          [
+            "post",
+            "g1",
+            "A",
+            11,
+            "SITE_A"
+          ],
+          "REPLAY_CONFLICT"
+        ],
+        [
+          "deny",
+          [
+            "post",
+            "g2",
+            "A",
+            9,
+            "SITE_A"
+          ],
+          "CAP"
+        ],
+        [
+          "post",
+          "g3",
+          "A",
+          8,
+          "SITE_A"
+        ]
+      ],
+      "expect": {
+        "remaining": {
+          "A": 0,
+          "B": 2
+        },
+        "stock": {
+          "SITE_A/A": 18
+        }
+      }
+    },
+    {
+      "id": "wrong-sources",
+      "steps": [
+        [
+          "deny",
+          [
+            "post",
+            "bad",
+            "A",
+            1,
+            "SITE_A",
+            {
+              "company": "C2"
+            }
+          ],
+          "SOURCE"
+        ],
+        [
+          "deny",
+          [
+            "post",
+            "bad",
+            "A",
+            1,
+            "SITE_A",
+            {
+              "award": "AW-B"
+            }
+          ],
+          "SOURCE"
+        ],
+        [
+          "deny",
+          [
+            "post",
+            "bad",
+            "A",
+            1,
+            "SITE_A",
+            {
+              "uom": "kg"
+            }
+          ],
+          "SOURCE"
+        ],
+        [
+          "deny",
+          [
+            "post",
+            "bad",
+            "A",
+            1,
+            "SITE_B"
+          ],
+          "WAREHOUSE"
+        ],
+        [
+          "deny",
+          [
+            "post",
+            "bad",
+            "A",
+            0,
+            "SITE_A"
+          ],
+          "QUANTITY"
+        ],
+        [
+          "deny",
+          [
+            "post",
+            "bad",
+            "A",
+            -1,
+            "SITE_A"
+          ],
+          "QUANTITY"
+        ]
+      ],
+      "expect": {
+        "remaining": {
+          "A": 18,
+          "B": 2
+        },
+        "stock": {}
+      }
+    },
+    {
+      "id": "reverse-original",
+      "steps": [
+        [
+          "post",
+          "g1",
+          "A",
+          10,
+          "SITE_A"
+        ],
+        [
+          "reverse",
+          "r1",
+          "g1"
+        ],
+        [
+          "reverse",
+          "r1",
+          "g1"
+        ],
+        [
+          "deny",
+          [
+            "reverse",
+            "r2",
+            "g1"
+          ],
+          "ALREADY_REVERSED"
+        ],
+        [
+          "post",
+          "g2",
+          "B",
+          2,
+          "CENTRAL"
+        ]
+      ],
+      "expect": {
+        "remaining": {
+          "A": 18,
+          "B": 0
+        },
+        "stock": {
+          "CENTRAL/B": 2
+        }
+      }
+    },
+    {
+      "id": "serialized-race",
+      "steps": [
+        [
+          "post",
+          "g1",
+          "A",
+          10,
+          "SITE_A"
+        ],
+        [
+          "deny",
+          [
+            "post",
+            "g2",
+            "A",
+            10,
+            "SITE_A"
+          ],
+          "CAP"
+        ]
+      ],
+      "expect": {
+        "remaining": {
+          "A": 8,
+          "B": 2
+        },
+        "stock": {
+          "SITE_A/A": 10
+        }
+      }
+    },
+    {
+      "id": "finance-hold",
+      "steps": [
+        [
+          "deny",
+          [
+            "finance",
+            "combined-invoice"
+          ],
+          "POLICY_HOLD"
+        ],
+        [
+          "deny",
+          [
+            "finance",
+            "unmatched-invoice"
+          ],
+          "POLICY_HOLD"
+        ],
+        [
+          "deny",
+          [
+            "finance",
+            "separate-invoice-consolidated-source"
+          ],
+          "POLICY_HOLD"
+        ],
+        [
+          "deny",
+          [
+            "finance",
+            "combined-payment"
+          ],
+          "POLICY_HOLD"
+        ],
+        [
+          "deny",
+          [
+            "finance",
+            "unallocated-freight-tax-rounding"
+          ],
+          "POLICY_HOLD"
+        ]
+      ],
+      "expect": {
+        "remaining": {
+          "A": 18,
+          "B": 2
+        },
+        "stock": {}
+      }
+    },
+    {
+      "id": "scope-denial",
+      "steps": [
+        [
+          "post",
+          "g1",
+          "A",
+          10,
+          "CENTRAL"
+        ],
+        [
+          "post",
+          "g2",
+          "B",
+          2,
+          "CENTRAL"
+        ],
+        [
+          "view",
+          "A",
+          {
+            "allocation": 18,
+            "commitmentMinor": 180000,
+            "stock": {
+              "CENTRAL/A": 10
+            }
+          }
+        ],
+        [
+          "deny",
+          [
+            "post",
+            "g3",
+            "B",
+            1,
+            "CENTRAL",
+            {
+              "actorProjects": [
+                "A"
+              ]
+            }
+          ],
+          "SCOPE"
+        ]
+      ],
+      "expect": {
+        "remaining": {
+          "A": 8,
+          "B": 0
+        },
+        "stock": {
+          "CENTRAL/A": 10,
+          "CENTRAL/B": 2
+        }
+      }
+    }
+  ],
+  "futureRuntimeOnly": [
+    {
+      "id": "XP-R01",
+      "assert": "concurrent real PostgreSQL A10+A10: one winner, no partial audit/ledger; repeat reverse once"
+    },
+    {
+      "id": "XP-R02",
+      "assert": "A-only list/detail/filter/export/pdf/count/source-link no B or aggregate inference; revoked actor and SYS_ADMIN-only denied"
+    },
+    {
+      "id": "XP-R03",
+      "assert": "original approved PO revision counted once; revised qty below received denied; cancellation keeps source history"
+    },
+    {
+      "id": "XP-R04",
+      "assert": "central one physical delivery identity, two stock projects; held/damaged/temporary custody unavailable; actual GR conversion pinned"
+    },
+    {
+      "id": "XP-R05",
+      "assert": "combined/separate invoice and payment after approved ACC02/04 contract, exact explicit attribution; no duplicate supplier reference; unmatched hold; paid/cash distinct; reversal and GL bridge once"
+    },
+    {
+      "id": "XP-R06",
+      "assert": "PM03 Khaimook→Ben→Nancy before excess; approved budget source and concurrency; emergency only within preauthorized incident cap, evidence, retrospective Ben→Nancy, no automatic budget increase; remaining policy decisions gated"
+    },
+    {
+      "id": "XP-R07",
+      "assert": "legacy single-project flow, forward-only populated migration, separate restore; exact history preserved"
+    }
+  ]
+}
