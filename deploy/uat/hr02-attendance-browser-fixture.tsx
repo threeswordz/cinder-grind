@@ -127,12 +127,26 @@ const choiceQueries=prefix=>client.getQueryCache().findAll({queryKey:[prefix]});
 const choiceItems=q=>Array.isArray(q.state.data)?q.state.data:(q.state.data?.items??[]);
 const choiceReady=(prefix,itemId)=>choiceQueries(prefix).some(q=>
  q.state.status==='success'&&q.state.fetchStatus==='idle'&&choiceItems(q).some(item=>item.id===itemId));
+// The wall-clock Chromium runner delivers trusted pointer input to a real DOM
+// node. Only the test harness uses this bridge; no application state is set.
+let inputSerial=0;
+async function trustedClick(el){
+ check(el?.isConnected,'Trusted click target disconnected');
+ const id=++inputSerial;
+ window.__hr02Input={id,node:el,done:false,error:null};
+ await until(()=>window.__hr02Input?.id===id&&window.__hr02Input.done,'Trusted Chromium input timed out');
+ const error=window.__hr02Input.error;
+ delete window.__hr02Input;
+ check(!error,'Trusted Chromium input failed: '+error);
+}
 async function choose(title,label,value,source=null){
  const picker=()=>[...(panel(title)?.querySelectorAll('[role=combobox]')??[])].find(n=>labelled(n,label));
  const enabled=()=>picker()&&picker().getAttribute('aria-disabled')!=='true';
  const ready=()=>!source||choiceReady(source[0],source[1]);
  const reviewProject=title===reviewTitle&&label==='Project';
  const interaction=[];
+ const started=performance.now();
+ const record=(step,details={})=>{if(interaction.length<120)interaction.push({ms:Math.round(performance.now()-started),step,...details});};
  const describe=el=>el?{
   connected:el.isConnected,tag:el.tagName,tabIndex:el.tabIndex,ariaDisabled:el.getAttribute('aria-disabled'),
   ariaExpanded:el.getAttribute('aria-expanded'),controls:el.getAttribute('aria-controls'),
@@ -158,34 +172,52 @@ async function choose(title,label,value,source=null){
   interaction,element:describe(picker()),activeElement:document.activeElement?.outerHTML.slice(0,500),
   transportError
  });
+ // Trace committed DOM changes, including transient opens and removals,
+ // query refetches and focus/input chronology. Observe, never alter state.
+ const eventTypes=['focusin','focusout','pointerdown','mousedown','pointerup','mouseup','click','keydown','keyup'];
+ const onEvent=e=>{
+  const node=e.target;
+  if(node instanceof Element&&(panel(title)?.contains(node)||node.closest('[role=listbox]')||node.closest('[role=option]')))
+   record(e.type,{trusted:e.isTrusted,key:e.key??null,role:node.getAttribute('role'),id:node.id,element:describe(picker())});
+ };
+ const observer=new MutationObserver(records=>{
+  for(const m of records){
+   if(m.type==='attributes'&&m.target instanceof Element&&m.target.getAttribute('role')==='combobox'&&labelled(m.target,label)&&panel(title)?.contains(m.target))
+    record('attribute:'+m.attributeName,{old:m.oldValue,now:m.target.getAttribute(m.attributeName),element:describe(picker())});
+   if(m.type==='childList'){
+    const changed=[...m.addedNodes,...m.removedNodes].filter(n=>n instanceof Element&&(n.matches('[role=listbox],[role=combobox]')||n.querySelector('[role=listbox],[role=combobox]')));
+    if(changed.length)record('menu-or-combobox-tree-change',{added:m.addedNodes.length,removed:m.removedNodes.length,element:describe(picker()),listboxes:[...document.querySelectorAll('[role=listbox]')].map(n=>n.id)});
+   }
+  }
+ });
+ let unsubscribe=()=>{};
+ if(reviewProject){
+  eventTypes.forEach(type=>document.addEventListener(type,onEvent,true));
+  observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeOldValue:true,attributeFilter:['aria-expanded','aria-controls','aria-disabled','tabindex']});
+  unsubscribe=client.getQueryCache().subscribe(event=>{
+   if(event.query?.queryKey[0]===source?.[0])record('query:'+event.type,{status:event.query.state.status,fetchStatus:event.query.state.fetchStatus});
+  });
+ }
  try{
   await until(()=>enabled()&&ready(),'Selector or exact scoped query item not ready');
-  // Let the observer commit populated items before opening.
   await pause(80);
   await until(()=>enabled()&&ready(),'Selector or scoped query changed before open');
   if(reviewProject){
-   // Job 141223112480: SEND query succeeded, but the review Select did
-   // not open on mousedown. Use MUI's accessible ArrowDown key handler
-   // on the currently connected, enabled, focused combobox instead.
-   // Reacquire after focus/observer updates; never mutate the selection.
-   let focused=null;
+   // Job 141227761536: synthetic ArrowDown was consumed, but no listbox
+   // opened under dump-dom virtual time. Use a trusted pointer gesture
+   // on a stable current element with real browser scheduling instead.
+   let stable=null;
    await until(()=>{
     const el=picker();
-    if(!ready()||!keyboardReady(el))return false;
-    if(document.activeElement!==el){
-     el.focus({preventScroll:true});
-     interaction.push({step:'focus',element:describe(el)});
-    }
-    if(document.activeElement!==el||picker()!==el||!ready()||!keyboardReady(el))return false;
-    if(focused!==el){focused=el;return false;}
+    if(!ready()||!keyboardReady(el)){stable=null;return false;}
+    if(stable!==el){stable=el;return false;}
     return true;
-   },'Review Project combobox did not become stably focused and enabled');
+   },'Review Project combobox did not become stable and enabled');
    const el=picker();
-   check(el===focused&&document.activeElement===el&&keyboardReady(el)&&ready(),'Review Project changed before keydown');
-   interaction.push({step:'before-ArrowDown',element:describe(el)});
-   const key=new KeyboardEvent('keydown',{key:'ArrowDown',code:'ArrowDown',bubbles:true,cancelable:true,composed:true});
-   const notCanceled=el.dispatchEvent(key);
-   interaction.push({step:'after-ArrowDown',defaultPrevented:key.defaultPrevented,notCanceled,element:describe(picker()),sameElement:picker()===el});
+   check(el===stable&&keyboardReady(el)&&ready(),'Review Project changed before trusted click');
+   record('before-trusted-open',{element:describe(el)});
+   await trustedClick(el);
+   record('after-trusted-open',{element:describe(picker()),sameElement:picker()===el});
   }else{
    const el=picker();
    el.focus();
@@ -193,11 +225,16 @@ async function choose(title,label,value,source=null){
   }
   await until(()=>menu(),'Owned listbox did not open');
   await until(()=>option(),'Exact enabled option absent');
-  option().click();
+  if(reviewProject){
+   record('before-trusted-option',{label:normalized(option().textContent),listbox:menu().id});
+   await trustedClick(option());
+  }else option().click();
   await until(()=>normalized(picker()?.textContent)===value&&picker()?.getAttribute('aria-expanded')!=='true',
     'Selected option not reflected by real combobox');
+  if(reviewProject)console.info('HR02_REVIEW_SELECTOR_LIFECYCLE '+JSON.stringify({actor,panel:title,interaction}));
   await pause(70);
  }catch(e){throw Error(String(e)+' '+diagnostic());}
+ finally{observer.disconnect();unsubscribe();eventTypes.forEach(type=>document.removeEventListener(type,onEvent,true));}
 }
 const button=(title,label)=>[...(panel(title)?.querySelectorAll('button')??[])].find(n=>n.textContent?.trim()===label);
 async function click(title,label){
