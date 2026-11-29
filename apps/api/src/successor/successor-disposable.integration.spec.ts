@@ -56,7 +56,7 @@ test('integrated disposable HR03 actual time and ACC01 registration; no business
    const financial=()=>Promise.all([db.payment.count(),db.directCostPosting.count(),db.stockTransaction.count(),db.glJournal.count()]);
    const before=await financial();
    const root='/hr/request-scopes/'+hrId,glRoot='/accounting/synthetic-scopes/'+glId;
-   await call(undefined,glRoot+'/accounts',401);await call(a.pm,glRoot+'/accounts',404);
+   await call(undefined,glRoot+'/accounts',401);await call(a.pm,glRoot+'/accounts',403); // PermissionGuard denies before scoped service lookup.
    assert.deepEqual((await call(a.porn,glRoot+'/accounts',200)).data,[]);
    const requestId=randomUUID(),revisionId=randomUUID(),workDate='2026-11-20',zeroDate='2026-11-21';
    const request={requestId,revisionId,expectedVersion:0,employeeId:f.legacy.id,operation:'REQUEST',reason:'Synthetic overtime',days:[{workDate,requestedOvertimeMinutes:60},{workDate:zeroDate,requestedOvertimeMinutes:30}]};
