@@ -1,5 +1,17 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- approved-acc02-xpd01-conditional-entry-20261129 -->
+
+**Working ERP 1,116h → 0h; conditional 1,065h; active residual 12h.** Frozen prototype 8/8; GL3/10. Integrated main 2424f872344f226ed7fa02e185a6b230d9e22a35; PR474 DEC053 integration PASS retained. [Owner bounded scope approval](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7257799186).
+
+- ACC02 scope approved; [PB3 exact evidence capture/accounting decision gate](https://github.com/threeswordz/cinder-grind/issues/469#issuecomment-7257809328). Invoice item currently lacks independent quantity/rate/UOM. No assumed tolerance, no real posting.
+- XP-D01 Option A selected; [#245 change control](https://github.com/threeswordz/cinder-grind/issues/245#issuecomment-7257808282), [PB5 architecture/security entry preflight](https://github.com/threeswordz/cinder-grind/issues/471#issuecomment-7257808759), [PB6 read-only security review](https://github.com/threeswordz/cinder-grind/issues/472#issuecomment-7257810311). Shared schema remains coordinator-owned. No runtime writes until entry gates.
+- [Payroll decision collection](https://github.com/threeswordz/cinder-grind/issues/470#issuecomment-7257809890) authorized, D17 paused. Actual business confirmations not yet received.
+
+[Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). No newly earned work-hours; estimate unchanged, +0 priced scope, −0 retired, actual labor/rework unmeasured. Existing 63h ACC02 and 110h XP backlog estimates not additive. No extra CI, Mac validation, Codex, grants, statutory activation or Production. Deadline RED.
+
+---
+
 <!-- successor-integrated-technical-certification-20261129 -->
 
 **29 Nov 2026 SGT — Working ERP 1,116h → 0h; conditional 1,065h; active residual 12h.** Frozen prototype 8/8; GL3/10 unchanged. Main `2424f872344f226ed7fa02e185a6b230d9e22a35`, reviewed tree `b4aeab3592675c222b6f1ce438cdd062149014bc`. [DEC053 main run](https://github.com/threeswordz/cinder-grind/actions/runs/46274781141) SUCCESS; [job141383509155](https://github.com/threeswordz/cinder-grind/actions/runs/46274781141/job/141383509155) emitted MAIN_INTEGRATION_VERIFIED_REUSED_FULL_PR twice including final proof recheck. Frozen build, fresh security audit, migration status and owned API readiness PASS; fullSuiteExecutedOnMain=false. Receipt artifact15315063605. Technical integrated successor certified, human UAT deferred/not accepted. [Forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
