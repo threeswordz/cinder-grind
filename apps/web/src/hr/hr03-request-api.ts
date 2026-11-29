@@ -3,12 +3,19 @@ import {apiRequest} from '../api/client';
 const uuid=z.string().uuid();
 const day=z.object({workDate:z.string(),leavePortion:z.enum(['FULL_DAY','HALF_AM','HALF_PM']).nullable(),
  requestedOvertimeMinutes:z.number().int().positive().nullable(),actualOvertimeMinutes:z.null()});
+const evidenceDay=z.discriminatedUnion('status',[
+ z.object({workDate:z.string(),capturedMinutes:z.null(),status:z.literal('NOT_CAPTURED')}),
+ z.object({workDate:z.string(),capturedMinutes:z.null(),status:z.literal('NOT_AVAILABLE')}),
+ z.object({workDate:z.string(),capturedMinutes:z.number().int().min(0).max(1440),status:z.literal('CURRENT_SOURCE')}),
+ z.object({workDate:z.string(),capturedMinutes:z.number().int().min(0).max(1440),status:z.literal('STALE_SOURCE')}),
+ z.object({workDate:z.string(),capturedMinutes:z.number().int().min(0).max(1440),status:z.literal('HISTORICAL_REQUEST')}),
+]);
 const row=z.object({revisionId:uuid,requestId:uuid,version:z.number().int().positive(),current:z.boolean(),
  operation:z.enum(['REQUEST','CORRECTION','CANCELLATION']),resubmittedFromRevisionId:uuid.nullable(),
  leaveType:z.string().nullable(),reason:z.string(),state:z.enum(['SUBMITTED','APPROVED','REJECTED','RETURNED','CANCELLED']),
  step:z.number().int().positive(),canReview:z.boolean(),canResubmit:z.boolean(),canAmend:z.boolean(),effectiveApproved:z.object({revisionId:uuid,version:z.number().int().positive(),
  leaveType:z.string().nullable(),days:z.array(day).min(1).max(366)}).nullable(),days:z.array(day).max(366),
- decisions:z.array(z.object({action:z.enum(['APPROVE','REJECT','RETURN']),actionAt:z.string(),step:z.number().int().positive().nullable(),comment:z.string().nullable()}))});
+ actualEvidence:z.array(evidenceDay).max(366).optional(),decisions:z.array(z.object({action:z.enum(['APPROVE','REJECT','RETURN']),actionAt:z.string(),step:z.number().int().positive().nullable(),comment:z.string().nullable()}))});
 const listing=z.object({employeeId:uuid,employeeCode:z.string(),employeeName:z.string(),kind:z.enum(['LEAVE','OVERTIME']),
  canMake:z.boolean(),items:z.array(row).max(50),nextCursor:uuid.nullable(),nextBeforeVersion:z.number().int().positive().nullable()});
 export type Hr03Listing=z.infer<typeof listing>;

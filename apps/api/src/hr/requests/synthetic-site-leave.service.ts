@@ -102,12 +102,40 @@ export class SyntheticSiteLeaveService {
     const effectiveApproved=approved&&approved.operation!=='CANCELLATION'?{
       revisionId:approved.id,version:approved.version,leaveType:approved.leaveType,
       days:approved.days.map(d=>({...d,workDate:d.workDate.toISOString().slice(0,10),actualOvertimeMinutes:null}))}:null;
+    // Evidence is a separate read-only projection, never payable actual time.
+    // The existing row-visibility, live actor and workflow checks precede it.
+    const actualEvidence=s.allowActualOvertimeEvidence===true&&s.kind==='OVERTIME'&&s.projectId!==null&&s.maker.kind==='PM'
+     ?await Promise.all(row.days.map(async d=>{
+      const workDate=d.workDate.toISOString().slice(0,10);
+      const saved=await tx.hrActualOvertimeEvidence.findUnique({where:{revisionId_workDate:{revisionId:row.id,workDate:d.workDate}}});
+      const eligible=current&&state==='APPROVED'&&row.operation!=='CANCELLATION';
+      if(!saved)return {workDate,capturedMinutes:null,status:eligible?'NOT_CAPTURED' as const:'NOT_AVAILABLE' as const};
+      if(saved.companyId!==s.companyId||saved.requestedMinutes!==d.requestedOvertimeMinutes)throw conflict();
+      if(!eligible)return {workDate,capturedMinutes:saved.actualMinutes,status:'HISTORICAL_REQUEST' as const};
+      // Recompute validity using canonical source pins in this same snapshot.
+      // Do not disclose source IDs, intervals, actor IDs or private reasons.
+      let valid=false;
+      if(Array.isArray(saved.selectedIntervals)){
+       const selections=saved.selectedIntervals.flatMap(v=>{
+        if(!v||typeof v!=='object'||Array.isArray(v)||typeof v.lineId!=='string'||typeof v.startMinute!=='number'||typeof v.endMinute!=='number')return [];
+        return [{lineId:v.lineId,startMinute:v.startMinute,endMinute:v.endMinute}];
+       });
+       if(selections.length===saved.selectedIntervals.length){
+        try{
+         const facts=await prepareCanonicalActualOvertime(tx,{companyId:s.companyId,projectId:s.projectId,employeeId:s.employeeId},row.id,workDate,selections,saved.excessReason);
+         valid=facts.actualMinutes===saved.actualMinutes&&facts.requestedMinutes===saved.requestedMinutes&&
+          input.stable(facts.attendancePins)===input.stable(saved.attendancePins)&&input.stable(facts.evidence)===input.stable(saved.selectedIntervals);
+        }catch(e){if(!(e instanceof Error&&['HR_OVERTIME_SOURCE_UNAVAILABLE','HR_OVERTIME_EVIDENCE_INVALID','HR_OVERTIME_EXCESS_REASON_REQUIRED'].includes(e.message)))throw e;}
+       }
+      }
+      return {workDate,capturedMinutes:saved.actualMinutes,status:valid?'CURRENT_SOURCE' as const:'STALE_SOURCE' as const};
+     })):undefined;
     return {revisionId:row.id,requestId:row.requestId,version:row.version,current,operation:row.operation,
      resubmittedFromRevisionId:row.resubmittedFromRevisionId,leaveType:row.leaveType,reason:row.reason,
      state,step:row.approvalInstance.currentStepNo,
      canReview:!maker&&current&&state==='SUBMITTED'&&row.approvalInstance.currentStepNo===reviewerIndex+1,
      canResubmit:maker&&current&&state==='RETURNED',
-     canAmend:effectiveApproved!==null,effectiveApproved,
+     canAmend:effectiveApproved!==null,effectiveApproved,...(actualEvidence===undefined?{}:{actualEvidence}),
      days:row.days.map(d=>({...d,workDate:d.workDate.toISOString().slice(0,10),actualOvertimeMinutes:null})),
      decisions:row.approvalInstance.actions.map(a=>({action:a.action,actionAt:a.actionAt.toISOString(),
        step:w.steps.find(st=>st.id===a.approvalStepId)?.stepNo??null,comment:a.comment}))};
