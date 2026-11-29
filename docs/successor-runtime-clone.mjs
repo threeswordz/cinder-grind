@@ -28,6 +28,7 @@ export function admit(b3,capture,restored,state,token){
  same(capture.source,restored.source);same(tuple(capture.source),state.target);
  need(restored.target?.database===name(plan.targets[1])&&restored.target.role===role(plan.targets[1])&&restored.target.cluster!==capture.source.cluster&&hex(capture.schema)&&capture.schema===restored.schema&&hex(capture.migrationRows)&&hex(restored.sourceState)&&hex(restored.restoredState),'B3_CUSTODY');
  need(capture.manifest.evidence.applicationSha===candidate&&capture.manifest.evidence.beforeStateSha256===restored.sourceState&&capture.manifest.evidence.afterStateSha256===restored.sourceState,'MANIFEST_STATE');
+ need(Number.isSafeInteger(b3.documentsVerified)&&b3.documentsVerified>0&&Number.isSafeInteger(b3.hrAttachmentsDecrypted)&&b3.hrAttachmentsDecrypted>0,'B3_DOCUMENTS');
  need(Object.keys(state.full.tables).length===187&&state.full.history.length===191&&state.full.historicalMigrationRows.length===184,'COUNTS');
 }
 export function validateCloneIdentity(original,a,b,c){
@@ -37,7 +38,7 @@ export function validateCloneIdentity(original,a,b,c){
 }
 export function verifyRuntimeResult(result,extra){
  need(result?.status==='M7_AUTHENTICATED_EVIDENCE_PASS'&&result.sessionProof?.newRevokedSessions===4&&result.sessionProof.newAudits===1&&result.sessionProof.activeSessions===0,'HTTP_PROOF');
- same(extra,{successorRoutesAbsent:2,restrictedAttendanceDenied:4,anonymousAttendanceDenied:1});
+ same(extra,{successorRoutesAbsent:4,restrictedAttendanceDenied:4,anonymousAttendanceDenied:1});
 }
 async function dir(p,priv=true){const s=await lstat(p);need(s.isDirectory()&&s.uid===process.getuid()&&(!priv||!(s.mode&0o077))&&await realpath(p)===p,'PATH');return [s.dev,s.ino,s.uid,s.mode];}
 async function absent(p){try{await lstat(p);throw Error('EXISTS');}catch(e){need(e.code==='ENOENT','EXISTS');}}
@@ -89,7 +90,7 @@ export async function run(args){
   phase='BUILD_ADMISSION';
   // Build from exact candidate, in a disjoint clean worktree. No inherited DB URL,
   // no source/target mount, no .env, no application start or migration.
-  for(const p of [build,join(build,'apps/api'),join(build,'apps/web'),join(build,'apps/api/prisma')])need(!(await readdir(p)).some(n=>n==='.env'||n.startsWith('.env.local')||n.startsWith('prisma.config.')),'BUILD_ENV');
+  const verifyBuildEnv=async()=>{for(const p of [build,join(build,'apps/api'),join(build,'apps/web'),join(build,'apps/api/prisma')]){need(await realpath(p)===p,'BUILD_PATH');need(!(await readdir(p)).some(n=>n==='.env'||n.startsWith('.env.local')||n.startsWith('prisma.config.')),'BUILD_ENV');}};await verifyBuildEnv();
   for(const p of [parent,source.root,capRoot,...roots])need(disjoint(build,p),'BUILD_OVERLAP');
   need(await portFree(target.port)&&await portFree(target.dbPort),'PORT');
   need(!(await pod('ps','-a','--format','{{.Names}}')).split('\n').includes(container(target)),'CLONE_EXISTS');
@@ -105,7 +106,7 @@ export async function run(args){
   need((await exec(pnpm,['--version'],{env:env(),cwd:build,timeout:10000})).stdout.trim()==='12.6.0','PNPM');
   const buildEnv={...env(),CI:'true',DATABASE_URL:'postgresql://unused:unused@127.0.0.1:1/unused'};
   for(const argv of [['install','--frozen-lockfile','--offline'],['prisma:generate'],['build:api']])await exec(pnpm,argv,{env:buildEnv,cwd:build,timeout:300000,maxBuffer:16777216});
-  await verifyCheckout();const buildSha256=hash(await inventory(join(build,'apps/api/dist'),{privateRoot:false}));
+  await verifyCheckout();await verifyBuildEnv();const buildSha256=hash(await inventory(join(build,'apps/api/dist'),{privateRoot:false}));
   await guard();
   phase='CLONE';
   const restoreParent=join(root,'restore');await mkdir(restoreParent,{mode:0o700});
@@ -144,7 +145,7 @@ export async function run(args){
   const binding={capture:()=>captureShape,manifestSha:b3.manifestSha256};
   const preserve=createM7PreservationReader({sourceSnapshot:baseline,capture:captureShape,sourceStateSha:statePin,expectedKeySha:keySha,readSnapshot,readInventory:k=>inventory(p.storage[k])});
   api=createM7RestoredApi({claim,binding,application:build,buildSha256,dbPort:target.dbPort,mode:'correct',expectedKeySha:keySha,targetConnection:()=>url,inventory,checkout:identity});
-  phase='STARTUP';launchAttempted=true;handle=await api.launchPinnedApi(p);
+  phase='STARTUP';await verifyBuildEnv();launchAttempted=true;handle=await api.launchPinnedApi(p);
   const httpTarget={api:'http://127.0.0.1:'+p.port+'/api/v1',appSha:candidate,manifestSha:b3.manifestSha256,keyMode:'correct'};
   const inspectTarget=async()=>{await guard();await inspectDb();verifyRestoredApi(p,handle,await api.inspectApi(p),captureShape.sourceProcess);return {...httpTarget,isolated:true};};
   phase='HTTP';
@@ -152,16 +153,19 @@ export async function run(args){
   const f=fixtures.fixture,restricted=fixtures.actors.restricted;
   need(!['hr.attendance.review','hr.attendance.office.manage','hr.attendance.site.view','hr.attendance.allocation.manage'].some(k=>restricted.permissions.includes(k)),'RESTRICTED_SCOPE');
   const check=async(path,statuses,cookie)=>{await inspectTarget();const response=await fetch(httpTarget.api+path,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{Accept:'application/json',...(cookie?{Cookie:cookie}:{})}});await response.body?.cancel();need(statuses.includes(response.status),'SCOPE_STATUS');};
+  const dormant=['/accounting/synthetic-scopes/'+f.company+'/accounts','/hr/request-scopes/'+f.company+'/requests'];
   await check('/hr/attendance/site-projects',[401]);extra.anonymousAttendanceDenied++;
+  for(const path of dormant){await check(path,[404]);extra.successorRoutesAbsent++;}
   let restrictedCookie=null,extraDone=false;
   const fetchImpl=async(u,o)=>{
     const response=await fetch(u,o);
     if(u===httpTarget.api+'/auth/login'&&response.status===201&&JSON.parse(o.body).email===restricted.email)restrictedCookie=response.headers.get('set-cookie')?.split(';',1)[0];
     if(!extraDone&&u===httpTarget.api+'/auth/me'&&restrictedCookie&&o.headers.Cookie===restrictedCookie&&response.status===200){
       extraDone=true;
-      for(const path of ['/accounting/synthetic-scopes/'+f.company+'/accounts','/hr/request-scopes/'+f.company+'/requests']){await check(path,[404],restrictedCookie);extra.successorRoutesAbsent++;}
+      try{
+      for(const path of dormant){await check(path,[404],restrictedCookie);extra.successorRoutesAbsent++;}
       for(const path of ['/hr/companies/'+f.company+'/attendance-review-projects','/hr/companies/'+f.foreignCompany+'/attendance-review-projects','/hr/companies/'+f.company+'/office-attendance/2026-11-01','/hr/attendance/site-projects']){await check(path,[403,404],restrictedCookie);extra.restrictedAttendanceDenied++;}
-      restrictedCookie=null;
+      }catch(e){await response.body?.cancel();throw e;}finally{restrictedCookie=null;}
     }return response;};
   const probe=createM7AuthenticatedEvidenceProbe({sourceSnapshot:baseline,expectedAudits:fixtures.expectedAudits,readSnapshot,verifyHttp:verifyM7Restored,actors:fixtures.actors});
   const proof=await probe({target:httpTarget,fixture:{...f,preservation:preserve.baseline},actors:fixtures.actors,inspectTarget,readPreservation:preserve.read,fetchImpl,mode:'correct'});
