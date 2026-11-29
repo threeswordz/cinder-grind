@@ -9,8 +9,6 @@ import {constants} from 'node:fs';
 import {join,resolve,relative,isAbsolute} from 'node:path';
 import {homedir} from 'node:os';
 import {pathToFileURL} from 'node:url';
-import {Transform} from 'node:stream';
-import {pipeline} from 'node:stream/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {plan,planSha,candidate,appSha} from './successor-phase-b1-upgrade.mjs';
 const exec=promisify(execFile);
@@ -47,9 +45,10 @@ async function archive(exe,cwd,id,t,path){
  const file=await open(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
  const child=spawn(exe,['exec','--env','PGPASSFILE=/run/m7-private/pgpass',id,'pg_dump','-w','-h','/var/run/postgresql','-U',role(t),'-d',name(t),'--format=custom','--no-owner','--no-privileges'],{cwd,env:env(),stdio:['ignore','pipe','ignore'],shell:false});
  const ended=new Promise((ok,no)=>{child.once('error',no);child.once('close',code=>code===0?ok():no(Error('DUMP_EXIT')));});
- const h=createHash('sha256');let size=0;const stream=new Transform({transform(chunk,enc,cb){size+=chunk.length;if(size>1073741824)return cb(Error('DUMP_LIMIT'));h.update(chunk);cb(null,chunk);}});
+ const h=createHash('sha256');let size=0;
+ const copy=async()=>{for await(const chunk of child.stdout){size+=chunk.length;need(size<=1073741824,'DUMP_LIMIT');h.update(chunk);let offset=0;while(offset<chunk.length){const {bytesWritten}=await file.write(chunk,offset,chunk.length-offset,null);need(bytesWritten>0,'DUMP_WRITE');offset+=bytesWritten;}}};
  let force;const timer=setTimeout(()=>{child.kill('SIGTERM');force=setTimeout(()=>child.kill('SIGKILL'),3000);},300000);
- try{await Promise.all([ended,pipeline(child.stdout,stream,file.createWriteStream({autoClose:false}))]);need(size>1024,'DUMP_SIZE');await file.sync();return h.digest('hex');}
+ try{await Promise.all([ended,copy()]);need(size>1024,'DUMP_SIZE');await file.sync();return h.digest('hex');}
  catch{child.kill('SIGKILL');await Promise.allSettled([ended]);throw Error('DUMP_FAILED');}
  finally{clearTimeout(timer);clearTimeout(force);await file.close();}
 }
