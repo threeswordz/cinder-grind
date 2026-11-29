@@ -31,11 +31,18 @@ export type AccJournal=z.infer<typeof journal>;
 export type AccCommand={sourceEventKey:string;periodId:string;ruleRevisionId:string;postingDate:string;lines:AccLine[]};
 const segment=(v:string)=>encodeURIComponent(v);
 const route=(scopeId:string)=>'/accounting/synthetic-scopes/'+segment(scopeId);
+/** Validate the envelope separately from its generic payload. Missing data
+ * is not a successful response, even for a schema accepting undefined. */
+function parseResponse<S extends z.ZodTypeAny>(raw:unknown,schema:S):z.infer<S>{
+ const envelope=z.record(z.string(),z.unknown()).parse(raw);
+ if(!Object.prototype.hasOwnProperty.call(envelope,'data'))throw new Error('ACC01_RESPONSE_DATA_REQUIRED');
+ return schema.parse(envelope['data']);
+}
 async function read<S extends z.ZodTypeAny>(scopeId:string,path:string,schema:S):Promise<z.infer<S>>{
- return z.object({data:schema}).parse(await apiRequest<unknown>(route(scopeId)+path,{cache:'no-store'})).data;
+ return parseResponse(await apiRequest<unknown>(route(scopeId)+path,{cache:'no-store'}),schema);
 }
 async function write<S extends z.ZodTypeAny>(scopeId:string,path:string,body:unknown,schema:S):Promise<z.infer<S>>{
- return z.object({data:schema}).parse(await apiRequest<unknown>(route(scopeId)+path,{method:'POST',body:JSON.stringify(body),cache:'no-store'})).data;
+ return parseResponse(await apiRequest<unknown>(route(scopeId)+path,{method:'POST',body:JSON.stringify(body),cache:'no-store'}),schema);
 }
 export const accApi={
  accounts:(s:string)=>read(s,'/accounts',z.array(account).max(1000)),
