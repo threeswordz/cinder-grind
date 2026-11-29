@@ -1,4 +1,4 @@
-name: Successor corrections and HR03 API focused validation
+name: Successor focused browser and web corrections plus new ACC01 HTTP
 on:
   push:
     branches: ['work-hr02-native-focused-20261129']
@@ -11,20 +11,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lane: HR03
-            sha: b6fa82a391923e8d457317dfe165a98157acc912
-            prior: cea3c15db068be7290e25e5ff9c792400ca9e04d
-            migration: NONE
-            count: 186
-            test: apps/api/dist/hr/requests/request-persistence.integration.spec.js
-            paths: apps/api/src/hr/requests/hr03-synthetic-request.controller.ts apps/api/src/hr/requests/request-persistence.integration.spec.ts apps/api/src/hr/requests/synthetic-site-leave.service.ts apps/web/src/hr/Hr03RequestPanel.tsx apps/web/src/hr/hr03-request-api.ts docs/HR-03-SCOPED-API-UI-2026-11-29.md
           - lane: ACC01
-            sha: 156be0081c36cd99d914aac857bb1f6c88c943ba
-            prior: 7d6f881a75f2da63bd3d391d4f7e880d4a24f6e8
+            sha: 242b4e2b9b29afa99e93f74aa905db12b514e8b7
+            prior: 156be0081c36cd99d914aac857bb1f6c88c943ba
             migration: NONE
             count: 187
-            test: apps/api/dist/accounting/ledger-persistence.integration.spec.js
-            paths: apps/api/src/accounting/synthetic-ledger.service.ts
+            test: apps/api/dist/accounting/acc01-http.integration.spec.js
+            paths: apps/api/src/accounting/acc01-http.integration.spec.ts apps/api/src/accounting/acc01-synthetic.controller.ts apps/web/src/accounting/Acc01SyntheticPanel.tsx apps/web/src/accounting/acc01-api.ts docs/ACC-01-SCOPED-HTTP-UI-2026-11-29.md
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -92,8 +85,7 @@ jobs:
         run: |
           pnpm --filter @construction-erp/api build
           node --test --test-concurrency=1 "$FOCUSED_TEST"
-      - name: Typecheck changed HR03 web
-        if: matrix.lane == 'HR03'
+      - name: Typecheck new ACC01 web
         run: pnpm --filter ./apps/web typecheck
       - name: Record exact focused evidence
         run: |
@@ -104,13 +96,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      EXACT_CANDIDATE: 9547a1ef04805e9865a63df8921c2c85dac133b6
+      EXACT_CANDIDATE: 3d142862d513786dc862e03c9d50bbe69a714a57
       PRIOR_VERIFIED: fedcb3b423d936f4003ff838f0e8e77f9b20e103
     steps:
       - name: Checkout exact corrected fixture
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 9547a1ef04805e9865a63df8921c2c85dac133b6
+          ref: 3d142862d513786dc862e03c9d50bbe69a714a57
           fetch-depth: 0
           persist-credentials: false
       - name: Verify only fixture changed and reuse native and web proof
@@ -135,3 +127,39 @@ jobs:
         run: |
           node deploy/uat/hr02-attendance-browser.mjs
           printf '%s\n' "HR02 FOCUSED_BROWSER_PASS candidate=$EXACT_CANDIDATE syntheticTransport=true fullSuiteExecuted=false"
+  hr03-web:
+    name: HR03 corrected web typecheck only
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      EXACT_CANDIDATE: 36c2664d357b0011ced8d7e396fbf3bc8704ae40
+      PRIOR_VERIFIED: b6fa82a391923e8d457317dfe165a98157acc912
+    steps:
+      - name: Checkout exact corrected web candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 36c2664d357b0011ced8d7e396fbf3bc8704ae40
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify frontend and documentation-only changes
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
+          git merge-base --is-ancestor "$PRIOR_VERIFIED" HEAD
+          test "$(git diff --name-only "$PRIOR_VERIFIED" HEAD)" = "$(printf '%s\n' apps/web/src/hr/Hr03RequestPanel.tsx docs/HR-03-SCOPED-API-UI-2026-11-29.md)"
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+          cache: pnpm
+      - name: Install frozen dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck changed web
+        run: |
+          pnpm --filter ./apps/web typecheck
+          printf '%s\n' "HR03 FOCUSED_WEB_PASS candidate=$EXACT_CANDIDATE fullSuiteExecuted=false nativeExecuted=false browserExecuted=false"
