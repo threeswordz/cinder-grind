@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {statePin} from './successor-phase-b3-recovery.mjs';
-import {admit,validateCloneIdentity,verifyRuntimeResult,target,confirmation,verifyFinalB3,verifyCloneSchema,resolveInputPaths} from './successor-runtime-clone.mjs';
+import {admit,validateCloneIdentity,verifyRuntimeResult,target,confirmation,verifyFinalB3,verifyCloneSchema,resolveInputPaths,deferredScopeFetch,redactedProbeCodes} from './successor-runtime-clone.mjs';
 import {candidate,planSha} from './successor-phase-b1-upgrade.mjs';
 const receipt=()=>({status:'SUCCESSOR_PHASE_B3_DATA_RESTORE_VERIFIED',candidate,planSha256:planSha,migrations:191,businessTables:187,allMigrationRowsPreserved:true,storageVerified:true,sourcePreserved:true,upgradePreserved:true,distinctCluster:true,actualRestoreVerified:true,applicationStartupVerified:false,scopedHttpAuthorizationVerified:false,productionAuthorized:false});
 test('requires new runtime authorization',()=>assert.throws(()=>admit(receipt(),{},{},{},'wrong'),/CONFIRMATION/));
@@ -92,4 +92,34 @@ test('INPUT resolves four actual paths without passing map indices to realpath',
   assert.deepEqual(await resolveInputPaths(paths),await Promise.all(paths.map(p=>realpath(p))));
   await assert.rejects(resolveInputPaths([...paths,join(root,'missing')]),{code:'ENOENT'});
  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('slow scope checks run after fourth me body and binding before next request deadline',async()=>{
+ const events=[],cookie='erp_session='+'a'.repeat(32),login='https://local/auth/login',me='https://local/auth/me',download='https://local/ordinary';
+ let elapsed=0;
+ const f=deferredScopeFetch({loginUrl:login,restrictedEmail:'restricted@example.invalid',restrictedId:'restricted-id',fetchImpl:async(u)=>{
+  events.push(u);const started=elapsed;return {status:u===login?201:200,headers:{get:()=>cookie+'; Path=/'},async json(){assert.ok(elapsed-started<15000);events.push('body-consumed');return {};}};
+ },checkScopes:async c=>{assert.equal(c,cookie);events.push('scope-checks');elapsed+=37139;}});
+ await f.fetchImpl(login,{method:'POST',body:JSON.stringify({email:'restricted@example.invalid'})});
+ const response=await f.fetchImpl(me,{method:'GET',headers:{Cookie:cookie}});
+ await response.json();
+ assert.equal(elapsed,0);
+ await f.onIssuedSession({userId:'restricted-id'},async()=>{events.push('bound');});
+ assert.equal(elapsed,37139);
+ const document=await f.fetchImpl(download,{method:'GET'});await document.json();
+ assert.deepEqual(events,[login,me,'body-consumed','bound','scope-checks',download,'body-consumed']);
+});
+test('scope denial or missing cookie fails closed at issued binding',async()=>{
+ let calls=0,bound=0;const login='login',cookie='erp_session='+'a'.repeat(32),d={userId:'restricted-id'};
+ const f=deferredScopeFetch({loginUrl:login,restrictedEmail:'restricted',restrictedId:'restricted-id',fetchImpl:async()=>{calls++;return {status:201,headers:{get:()=>cookie}};},checkScopes:async()=>{throw Error('SCOPE_STATUS');}});
+ const bind=async()=>{bound++;};
+ await f.onIssuedSession({userId:'other'},bind);
+ await assert.rejects(f.onIssuedSession(d,bind),/RESTRICTED_COOKIE/);assert.equal(calls,0);
+ await f.fetchImpl(login,{method:'POST',body:JSON.stringify({email:'restricted'})});
+ await assert.rejects(f.onIssuedSession(d,bind),/SCOPE_STATUS/);assert.equal(calls,1);
+ await assert.rejects(f.onIssuedSession(d,bind),/RESTRICTED_COOKIE/);assert.equal(calls,1);assert.equal(bound,4);
+});
+test('probe diagnostics expose only redacted M7 code tokens',()=>{
+ assert.deepEqual(redactedProbeCodes({code:'M7_PERSISTED_EXPECTED_SESSIONS',httpCode:'M7_VERIFY_UNEXPECTED'}),{probeCode:'M7_PERSISTED_EXPECTED_SESSIONS',httpCode:'M7_VERIFY_UNEXPECTED'});
+ assert.deepEqual(redactedProbeCodes({code:'private failure with token',httpCode:'M7_unsafe'}),{probeCode:null,httpCode:null});
 });

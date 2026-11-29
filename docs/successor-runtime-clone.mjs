@@ -69,6 +69,29 @@ export function validateCloneIdentity(original,a,b,c){
  for(const k of ['cluster','database','role'])need(new Set([original,a,b,c].map(x=>x[k])).size===4,'CLONE_ALIAS');
  need(c.database===name(target)&&c.role===role(target),'CLONE_NAME');
 }
+// Run the extra checks only after the identity body and issued-session binding
+// have been validated. Neither the previous response nor the next request's
+// AbortSignal is held across the six slow custody checks.
+export function deferredScopeFetch({fetchImpl,loginUrl,restrictedEmail,restrictedId,checkScopes}){
+ let cookie=null,done=false;
+ return Object.freeze({
+  async fetchImpl(u,o){
+   const response=await fetchImpl(u,o);
+   if(u===loginUrl&&o.method==='POST'&&response.status===201&&JSON.parse(o.body).email===restrictedEmail)cookie=response.headers.get('set-cookie')?.split(';',1)[0];
+   return response;
+  },
+  async onIssuedSession(d,bind){
+   await bind(d);
+   if(d.userId!==restrictedId)return;
+   need(!done&&typeof cookie==='string'&&/^erp_session=[A-Za-z0-9_-]{20,256}$/.test(cookie),'RESTRICTED_COOKIE');
+   try{await checkScopes(cookie);done=true;}finally{cookie=null;}
+  }
+ });
+}
+export function redactedProbeCodes(proof){
+ const safe=v=>typeof v==='string'&&/^M7_[A-Z0-9_]{1,90}$/.test(v)?v:null;
+ return {probeCode:safe(proof?.code),httpCode:safe(proof?.httpCode)};
+}
 export function verifyRuntimeResult(result,extra){
  need(result?.status==='M7_AUTHENTICATED_EVIDENCE_PASS'&&result.sessionProof?.newRevokedSessions===4&&result.sessionProof.newAudits===1&&result.sessionProof.activeSessions===0,'HTTP_PROOF');
  same(extra,{successorRoutesAbsent:4,restrictedAttendanceDenied:4,anonymousAttendanceDenied:1});
@@ -79,7 +102,7 @@ async function portFree(p){try{await exec('/usr/sbin/lsof',['-nP','-iTCP:'+p,'-s
 // Array.map supplies index and array; fs.realpath must receive the path only.
 export const resolveInputPaths=paths=>Promise.all(paths.map(p=>realpath(p)));
 export async function run(args){
- let source,cluster,api,claim,handle,launchAttempted=false,stopped=false,root,rootId,guard,phase='INPUT',result,cleanup=false,claimed=false;
+ let source,cluster,api,claim,handle,launchAttempted=false,stopped=false,root,rootId,guard,phase='INPUT',result,cleanup=false,claimed=false,probeCodes=null;
  try{
   need(process.platform==='darwin'&&process.getuid()>0&&process.versions.node==='24.21.0'&&args.length===4&&!process.env.NODE_OPTIONS&&!process.env.NODE_PATH,'MAC');
   const [appArg,candidateArg,buildArg,token]=args;need(token===confirmation,'CONFIRMATION');
@@ -194,24 +217,17 @@ export async function run(args){
   const dormant=['/accounting/synthetic-scopes/'+f.company+'/accounts','/hr/request-scopes/'+f.company+'/requests'];
   await check('/hr/attendance/site-projects',[401]);extra.anonymousAttendanceDenied++;
   for(const path of dormant){await check(path,[404]);extra.successorRoutesAbsent++;}
-  let restrictedCookie=null,extraDone=false;
-  const fetchImpl=async(u,o)=>{
-    const response=await fetch(u,o);
-    if(u===httpTarget.api+'/auth/login'&&response.status===201&&JSON.parse(o.body).email===restricted.email)restrictedCookie=response.headers.get('set-cookie')?.split(';',1)[0];
-    if(!extraDone&&u===httpTarget.api+'/auth/me'&&restrictedCookie&&o.headers.Cookie===restrictedCookie&&response.status===200){
-      extraDone=true;
-      try{
-      for(const path of dormant){await check(path,[404],restrictedCookie);extra.successorRoutesAbsent++;}
-      for(const path of ['/hr/companies/'+f.company+'/attendance-review-projects','/hr/companies/'+f.foreignCompany+'/attendance-review-projects','/hr/companies/'+f.company+'/office-attendance/2026-11-01','/hr/attendance/site-projects']){await check(path,[403,404],restrictedCookie);extra.restrictedAttendanceDenied++;}
-      }catch(e){await response.body?.cancel();throw e;}finally{restrictedCookie=null;}
-    }return response;};
-  const probe=createM7AuthenticatedEvidenceProbe({sourceSnapshot:baseline,expectedAudits:fixtures.expectedAudits,readSnapshot,verifyHttp:verifyM7Restored,actors:fixtures.actors});
-  const proof=await probe({target:httpTarget,fixture:{...f,preservation:preserve.baseline},actors:fixtures.actors,inspectTarget,readPreservation:preserve.read,fetchImpl,mode:'correct'});
-  verifyRuntimeResult(proof,extra);await inspectTarget();
+  const scoped=deferredScopeFetch({fetchImpl:fetch,loginUrl:httpTarget.api+'/auth/login',restrictedEmail:restricted.email,restrictedId:restricted.id,checkScopes:async cookie=>{
+    for(const path of dormant){await check(path,[404],cookie);extra.successorRoutesAbsent++;}
+    for(const path of ['/hr/companies/'+f.company+'/attendance-review-projects','/hr/companies/'+f.foreignCompany+'/attendance-review-projects','/hr/companies/'+f.company+'/office-attendance/2026-11-01','/hr/attendance/site-projects']){await check(path,[403,404],cookie);extra.restrictedAttendanceDenied++;}
+  }});
+  const probe=createM7AuthenticatedEvidenceProbe({sourceSnapshot:baseline,expectedAudits:fixtures.expectedAudits,readSnapshot,verifyHttp:args=>verifyM7Restored({...args,onIssuedSession:d=>scoped.onIssuedSession(d,args.onIssuedSession)}),actors:fixtures.actors});
+  const proof=await probe({target:httpTarget,fixture:{...f,preservation:preserve.baseline},actors:fixtures.actors,inspectTarget,readPreservation:preserve.read,fetchImpl:scoped.fetchImpl,mode:'correct'});
+  probeCodes=redactedProbeCodes(proof);verifyRuntimeResult(proof,extra);await inspectTarget();
   await api.stopOwnedApi(p,handle);stopped=true;await preserve.read();await guard();await inspectDb();
   await seal('runtime-proof-private.json',{planSha,statePin,target:c,buildSha256,sessionProof:proof.sessionProof,extra});
   result={status:'SUCCESSOR_RUNTIME_CLONE_VERIFIED',candidate,planSha256:planSha,manifestSha256:b3.manifestSha256,applicationStartupVerified:true,scopedHttpAuthorizationVerified:true,authenticatedActors:4,newRevokedSessions:4,activeSessions:0,newDownloadAudits:1,...extra,originalPreserved:true,targetAPreserved:true,targetBPreserved:true,realPosting:false,newGrants:0,productionAuthorized:false};
- }catch(e){result={status:'SUCCESSOR_RUNTIME_CLONE_BLOCKED',phase,reason:e?.code==='ERR_ASSERTION'?'ASSERTION_MISMATCH':/^[A-Z][A-Z0-9_]{2,100}$/.test(e?.message??'')?e.message:'PRIVATE_FAILURE',claimed,automaticRetryAllowed:false,productionAuthorized:false};}
+ }catch(e){result={status:'SUCCESSOR_RUNTIME_CLONE_BLOCKED',phase,reason:e?.code==='ERR_ASSERTION'?'ASSERTION_MISMATCH':/^[A-Z][A-Z0-9_]{2,100}$/.test(e?.message??'')?e.message:'PRIVATE_FAILURE',claimed,automaticRetryAllowed:false,productionAuthorized:false,...(phase==='HTTP'&&probeCodes?probeCodes:{})};}
  finally{if(launchAttempted&&!stopped)try{await api.stopOwnedApi(claim.plan,handle);}catch{cleanup=true;}try{await cluster?.close();}catch{cleanup=true;}try{await guard?.();}catch{cleanup=true;}try{await source?.close();}catch{cleanup=true;}}
  if(cleanup)result={status:'SUCCESSOR_RUNTIME_CLONE_BLOCKED',phase:'CLEANUP',claimed,automaticRetryAllowed:false,productionAuthorized:false};
  if(claimed)try{same(await dir(root),rootId);await writeFile(join(root,'result-private.json'),JSON.stringify(result)+'\n',{mode:0o600,flag:'wx'});}catch{result={status:'SUCCESSOR_RUNTIME_CLONE_BLOCKED',phase:'RECEIPT',claimed,automaticRetryAllowed:false,productionAuthorized:false};}
