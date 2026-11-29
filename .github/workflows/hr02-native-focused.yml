@@ -1,4 +1,4 @@
-name: Integrated successor disposable evidence validation
+name: Integrated successor corrected HTTP fixture and pending web check
 on:
   push:
     branches: ['work-hr02-native-focused-20261129']
@@ -24,26 +24,27 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      EXACT_CANDIDATE: 9b35fc2115f288117bcddc14f23cf7d58cc9f9af
-      PRIOR_INTEGRATED: 080fdcbbb6ffd804ea8b5e2805b5349d1d0a3437
+      EXACT_CANDIDATE: 6708e6c6c5eda83cb6ba664a53dc6ea1da0b7d2b
+      PRIOR_INTEGRATED: 9b35fc2115f288117bcddc14f23cf7d58cc9f9af
       FROZEN_MAIN: d517b88c9eff001fd829599eb638214896164f0f
-      EXPECTED_PATHS: apps/api/prisma/migrations/20261129100000_hr03_actual_overtime_evidence/migration.sql apps/api/prisma/schema.prisma apps/api/src/hr/requests/hr03-synthetic-request.controller.ts apps/api/src/hr/requests/synthetic-site-leave.service.ts apps/api/src/successor/successor-disposable.integration.spec.ts apps/api/src/successor/successor-disposable.module.ts docs/ERP-SUCCESSOR-RUNTIME-EVIDENCE-2026-11-29.md
+      EXPECTED_PATHS: apps/api/src/successor/successor-disposable.integration.spec.ts
       DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public
       NODE_ENV: test
     steps:
       - name: Checkout exact integrated candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 9b35fc2115f288117bcddc14f23cf7d58cc9f9af
+          ref: 6708e6c6c5eda83cb6ba664a53dc6ea1da0b7d2b
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify scope and forward-only migration inventory
+      - name: Verify fixture-only delta and preserved migration inventory
+        id: paths
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
           git merge-base --is-ancestor "$PRIOR_INTEGRATED" HEAD
           test "$(git diff --name-only "$PRIOR_INTEGRATED" HEAD)" = "$(printf '%s\n' $EXPECTED_PATHS | sort)"
-          test "$(git diff --name-status "$PRIOR_INTEGRATED" HEAD -- apps/api/prisma/migrations/)" = "$(printf 'A\t%s' apps/api/prisma/migrations/20261129100000_hr03_actual_overtime_evidence/migration.sql)"
+          test -z "$(git diff --name-only "$PRIOR_INTEGRATED" HEAD -- apps/api/prisma/)"
           test -z "$(git diff --name-status --diff-filter=CDMRTUXB "$FROZEN_MAIN" HEAD -- apps/api/prisma/migrations/)"
           test "$(find apps/api/prisma/migrations -name migration.sql | wc -l)" -eq 191
       - name: Set up pnpm
@@ -57,24 +58,22 @@ jobs:
           node-version: 24.21.0
           cache: pnpm
       - name: Install frozen dependencies
+        id: install
         run: pnpm install --frozen-lockfile
-      - name: Validate composed Prisma schema and generate client
-        run: |
-          pnpm prisma:validate
-          pnpm prisma:generate
-      - name: Apply integrated forward-only chain to disposable PostgreSQL
-        run: |
-          pnpm prisma:migrate:deploy
-          pnpm --filter @construction-erp/api exec prisma migrate status
+      - name: Generate client for disposable test setup
+        run: pnpm prisma:generate
+      - name: Prepare disposable database for corrected HTTP test
+        run: pnpm prisma:migrate:deploy
       - name: Compile integrated API
         run: pnpm --filter @construction-erp/api build
       - name: Execute new combined native HTTP evidence test only
         run: |
           node --test --test-concurrency=1 apps/api/dist/successor/successor-disposable.integration.spec.js
           printf '%s\n' "SUCCESSOR_INTEGRATED_EVIDENCE_PASS candidate=$EXACT_CANDIDATE fullSuiteExecuted=false"
-      - name: Typecheck combined web source
+      - name: Typecheck combined web source (not executed in prior run)
+        if: ${{ !cancelled() && steps.paths.outcome == 'success' && steps.install.outcome == 'success' }}
         run: pnpm --filter ./apps/web typecheck
       - name: Record bounded receipt
         run: |
           test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
-          printf '%s\n' "SUCCESSOR_INTEGRATED_FOCUSED_PASS candidate=$EXACT_CANDIDATE freshDisposable=true populatedUpgradeExecuted=false browserExecuted=false fullSuiteExecuted=false"
+          printf '%s\n' "SUCCESSOR_INTEGRATED_FOCUSED_PASS candidate=$EXACT_CANDIDATE freshDisposable=true priorSchemaProof=46231750520 populatedUpgradeExecuted=false browserExecuted=false fullSuiteExecuted=false"
