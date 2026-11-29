@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {verifyB1,verifyRestoration,confirmation,statePin} from './successor-phase-b3-recovery.mjs';
+import {candidate,planSha} from './successor-phase-b1-upgrade.mjs';
+const receipt=()=>({status:'SUCCESSOR_PHASE_B1_UPGRADE_VERIFIED',candidate,planSha256:planSha,upgradedStateSha256:statePin,oldMigrations:184,newMigrations:191,historicalTablesPreserved:173,newEmptyTables:14,catalogDefinitionsAdded:6,newGrants:0,sourcePreserved:true,actualUpgradeVerified:true,actualRestoreVerified:false,productionAuthorized:false});
+test('requires exact recovery authorization',()=>assert.throws(()=>verifyB1(receipt(),{},'wrong')));
+test('rejects incorrect B1 receipt hash',()=>assert.throws(()=>verifyB1({...receipt(),upgradedStateSha256:'changed'},{},confirmation)));
+for(const [k,v] of [['actualUpgradeVerified',false],['newGrants',1],['productionAuthorized',true],['sourcePreserved',false]])test('reject B1 '+k,()=>assert.throws(()=>verifyB1({...receipt(),[k]:v},{},confirmation)));
+test('rejects unbound private state',()=>assert.throws(()=>verifyB1(receipt(),{planSha,full:{}},confirmation)));
+const fixture=()=>{const a={full:{tables:{permissions:['x']},history:['x'],historicalMigrationRows:['y']},migrationRows:['h'],schema:'schema',storage:{documents:['file'],uploads:[],hrkeys:['key']},documents:{count:1,decrypted:1,digest:'doc'},database:{cluster:'1',oid:1,database:'a',role:'a'},sessions:0};const b=structuredClone(a);b.database={cluster:'2',oid:1,database:'b',role:'b'};return {a,b};};
+test('accept exact independent restore',()=>{const {a,b}=fixture();verifyRestoration(a,b);});
+for(const [k,change] of [['row drift',b=>b.full.tables.permissions.push('bad')],['migration history drift',b=>b.full.history.push('bad')],['migration row drift',b=>b.migrationRows.push('bad')],['schema drift',b=>b.schema='bad'],['document storage drift',b=>b.storage.documents=[]],['key drift',b=>b.storage.hrkeys=[]],['decryption drift',b=>b.documents.digest='bad'],['cluster alias',b=>b.database.cluster='1'],['database alias',b=>b.database.database='a'],['role alias',b=>b.database.role='a'],['active session',b=>b.sessions=1]])test('reject '+k,()=>{const {a,b}=fixture();change(b);assert.throws(()=>verifyRestoration(a,b));});
