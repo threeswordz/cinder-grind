@@ -28,6 +28,7 @@ export function verifyAdmission(receipt,confirmation){
 }
 export function verifyDelta(before,after,full,oldPins,newPins,tablesAdded){
  same(before.history,oldPins);same(after.history,newPins);same(full.history,newPins);
+ same(after.historicalMigrationRows,before.historicalMigrationRows);same(full.historicalMigrationRows,before.historicalMigrationRows);
  need(Object.keys(before.tables).length===173,'HISTORICAL_TABLE_COUNT');
  same(Object.keys(after.tables).filter(n=>!Object.hasOwn(before.tables,n)).sort(),[...tablesAdded].sort());
  same(Object.fromEntries(Object.entries(after.tables).filter(([n])=>Object.hasOwn(before.tables,n))),before.tables);
@@ -45,14 +46,14 @@ async function snapshot(db,target,excludeIds=[]){
   need(i.db===target.database&&i.role===target.role&&i.oid===String(target.oid)&&i.ro==='on'&&i.isolation==='repeatable read','TARGET_IDENTITY');
   const names=(await tx.$queryRawUnsafe("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename<>'_prisma_migrations' ORDER BY tablename")).map(x=>x.tablename);
   const tables={};
-  for(const n of names){need(/^[a-z_][a-z0-9_]*$/.test(n),'TABLE_NAME');const filter=n==='permissions'&&excludeIds.length?' WHERE id::text <> ALL($1::text[])':'';const rows=await tx.$queryRawUnsafe("SELECT encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') AS hash FROM public."+n+" t"+filter+" LIMIT 10001",...(filter?[excludeIds]:[]));need(rows.length<=10000&&rows.every(x=>/^[a-f0-9]{64}$/.test(x.hash)),'ROW_LIMIT');tables[n]=rows.map(x=>x.hash).sort();}
-  const rows=await tx.$queryRawUnsafe('SELECT migration_name,checksum,finished_at IS NOT NULL AS finished,rolled_back_at IS NOT NULL AS rolled FROM "_prisma_migrations" ORDER BY migration_name');
+  for(const n of names){need(/^[a-z_][a-z0-9_]*$/.test(n),'TABLE_NAME');const filter=n==='permissions'&&excludeIds.length?' WHERE id::text <> ALL($1::text[])':'';const rows=await tx.$queryRawUnsafe("SELECT encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') AS hash FROM public.\""+n+"\" t"+filter+" LIMIT 10001",...(filter?[excludeIds]:[]));need(rows.length<=10000&&rows.every(x=>/^[a-f0-9]{64}$/.test(x.hash)),'ROW_LIMIT');tables[n]=rows.map(x=>x.hash).sort();}
+  const rows=await tx.$queryRawUnsafe("SELECT migration_name,checksum,finished_at IS NOT NULL AS finished,rolled_back_at IS NOT NULL AS rolled,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') AS rowhash FROM \"_prisma_migrations\" t ORDER BY migration_name");
   need(rows.every(x=>x.finished&&!x.rolled),'MIGRATION_STATE');
-  return {tables,history:rows.map(({migration_name,checksum})=>({migration_name,checksum}))};
+  return {tables,history:rows.map(({migration_name,checksum})=>({migration_name,checksum})),historicalMigrationRows:rows.slice(0,184).map(x=>x.rowhash)};
  },{isolationLevel:'RepeatableRead',timeout:120000});
 }
 export async function run(args){
- let source,target,db,root,claimed=false,phase='INPUT',result,cleanup=false;
+ let source,target,db,root,rootIdentity,claimed=false,phase='INPUT',result,cleanup=false;
  try{
   need(process.platform==='darwin'&&process.getuid()>0&&process.versions.node==='24.21.0'&&args.length===4,'MAC_INPUT');
   const [appArg,candidateArg,receiptPath,confirmation]=args;
@@ -94,7 +95,8 @@ export async function run(args){
   for(const t of plan.targets){need(!names.includes('erp-m7-'+t.runId),'CONTAINER_EXISTS');free(t.port);free(t.dbPort);}
   verifyCheckout();same(await observe(),first);
   phase='CLAIM';await mkdir(root,{mode:0o700});claimed=true;
-  const seal=(n,v)=>writeFile(join(root,n),JSON.stringify(v)+'\n',{mode:0o600,flag:'wx'});
+  const readRoot=async()=>{const st=await lstat(root);need(st.isDirectory()&&st.uid===process.getuid()&&!(st.mode&0o077)&&await realpath(root)===root,'ROOT_CUSTODY');return [st.dev,st.ino,st.uid,st.mode];};rootIdentity=await readRoot();
+  const seal=async(n,v)=>{same(await readRoot(),rootIdentity);await writeFile(join(root,n),JSON.stringify(v)+'\n',{mode:0o600,flag:'wx'});};
   await seal('attempt-private.json',{plan,planSha,automaticRetryAllowed:false});
   const t=plan.targets[0],c=binding.capture();
   const claim=await claimRestoreTarget({parent:root,runId:t.runId,protectedRoots:{application:app,database:join(source.root,'db'),documents:source.paths.documents,uploads:source.paths.uploads,hrkeys:source.paths.hrkeys,capture:capture.manifestArgs.root},candidate:{sha:c.sha,tree:c.tree,clean:true},sourcePort:33072,port:t.port});
@@ -131,7 +133,7 @@ export async function run(args){
  }catch(e){result={status:'SUCCESSOR_PHASE_B1_BLOCKED',phase,claimed,automaticRetryAllowed:false,productionAuthorized:false};}
  finally{try{await db?.$disconnect();}catch{cleanup=true;}try{await target?.close();}catch{cleanup=true;}try{await source?.close();}catch{cleanup=true;}}
  if(cleanup)result={status:'SUCCESSOR_PHASE_B1_BLOCKED',phase:'CLEANUP',claimed,automaticRetryAllowed:false,productionAuthorized:false};
- if(claimed){try{await writeFile(join(root,'result-private.json'),JSON.stringify(result)+'\n',{mode:0o600,flag:'wx'});}catch{result={status:'SUCCESSOR_PHASE_B1_BLOCKED',phase:'RECEIPT',claimed,automaticRetryAllowed:false,productionAuthorized:false};}}
+ if(claimed){try{const st=await lstat(root);need(st.isDirectory()&&await realpath(root)===root,'ROOT_CUSTODY');same([st.dev,st.ino,st.uid,st.mode],rootIdentity);await writeFile(join(root,'result-private.json'),JSON.stringify(result)+'\n',{mode:0o600,flag:'wx'});}catch{result={status:'SUCCESSOR_PHASE_B1_BLOCKED',phase:'RECEIPT',claimed,automaticRetryAllowed:false,productionAuthorized:false};}}
  return result;
 }
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){const result=await run(process.argv.slice(2));console.log(JSON.stringify(result));if(result.status!=='SUCCESSOR_PHASE_B1_UPGRADE_VERIFIED')process.exitCode=1;}
