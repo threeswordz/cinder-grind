@@ -124,7 +124,7 @@ export function verifySuccessorSourcePins(names,expectedNew,read=readFileSync){
  assert.equal(present.length,expectedNew?migrationNames.length:0,'Partial/unapproved successor migration group');
  if(expectedNew)for(const n of migrationNames){
   const bytes=read(sqlPath(n));
-  const blob=createHash('sha1').update('blob '+bytes.length+'\\0').update(bytes).digest('hex');
+  const blob=createHash('sha1').update('blob '+bytes.length).update(Buffer.from([0])).update(bytes).digest('hex');
   assert.equal(blob,migrationBlobs[n],'Changed successor migration '+n);
  }
 }
