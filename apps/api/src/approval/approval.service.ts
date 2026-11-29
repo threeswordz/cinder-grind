@@ -15,6 +15,7 @@ export const APPROVAL_STATE = {
   APPROVED: 'APPROVED',
   REJECTED: 'REJECTED',
   CANCELLED: 'CANCELLED',
+  RETURNED: 'RETURNED',
 } as const;
 
 @Injectable()
@@ -265,6 +266,30 @@ export class ApprovalService {
       rejectIn,
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
+  }
+
+  /** Close only an HR03 approval attempt; resubmission starts a new instance. */
+  async returnHrRequest(instanceId: string, auth: AuthenticatedUserContext,
+    makerUserId: string, comment: string, tx: Prisma.TransactionClient) {
+    const context = await this.loadActionContext(tx, instanceId, auth.companyId);
+    const revision = await tx.hrWorkRequestRevision.findFirst({
+      where: { id: context.instance.entityId, companyId: auth.companyId,
+        approvalInstanceId: instanceId, makerUserId }, include: { request: true },
+    });
+    if (context.instance.entityType !== 'HR_WORK_REQUEST_REVISION' ||
+        context.instance.workflow.entityType !== 'HR_WORK_REQUEST_REVISION' ||
+        context.instance.workflow.companyId !== auth.companyId || !revision ||
+        revision.version !== revision.request.currentVersion || !comment.trim() || comment.length > 1000) {
+      throw new ConflictException({ code: 'HR_REQUEST_RETURN_INVALID' });
+    }
+    this.assertMakerChecker(revision.makerUserId, auth.userId);
+    this.assertSubmitted(context.instance.approvalState);
+    this.assertStepRole(context.currentStep, auth);
+    await this.assertNoPriorAction(tx, instanceId, context.currentStep.id, auth.userId);
+    await tx.approvalAction.create({ data: { approvalInstanceId: instanceId,
+      approvalStepId: context.currentStep.id, action: 'RETURN', actionByUserId: auth.userId, comment } });
+    return tx.approvalInstance.update({ where: { id: instanceId },
+      data: { approvalState: APPROVAL_STATE.RETURNED, completedAt: new Date() } });
   }
 
   async cancel(

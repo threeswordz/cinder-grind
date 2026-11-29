@@ -52,6 +52,20 @@ if ! git diff --quiet "$RC_PREVIOUS_RELEASE_COMMIT" "$RELEASE_COMMIT" -- apps/ap
   rm -f "$previous_schema_check"
 fi
 
+hr_accounting_successor=false
+hr_accounting_source=NOT_APPLICABLE
+hr_accounting_history=NOT_APPLICABLE
+hr_accounting_rollback=NOT_APPLICABLE
+export HR_ACCOUNTING_SUCCESSOR_UPGRADE=NO
+if [[ "$schema_mode" == migration-aware-hr-accounting-successor-* ]]; then
+  hr_accounting_successor=true
+  export HR_ACCOUNTING_SUCCESSOR_UPGRADE=YES
+  if [[ "$schema_mode" == migration-aware-hr-accounting-successor-schema ]]; then
+    fail "successor-only predecessor requires the dedicated populated successor rehearsal"
+  fi
+  schema_mode="migration-aware-${schema_mode#migration-aware-hr-accounting-successor-}"
+fi
+
 pur07_schema=false
 pur12_schema=false
 pur01_schema=false
@@ -277,6 +291,14 @@ done
 mapfile -t new_migrations < <(printf '%s\n' "${new_migrations[@]}" | sort -u)
 (( ${#new_migrations[@]} > 0 )) || fail "no new forward migrations detected"
 migration_list="$(IFS=,; printf '%s' "${new_migrations[*]}")"
+node --input-type=module - "$migration_list" "$hr_accounting_successor" <<'NODE'
+import {verifySuccessorSourcePins} from './deploy/release-candidate/successor-release-preflight.mjs';
+verifySuccessorSourcePins(process.argv[2].split(','),process.argv[3]==='true');
+NODE
+if [[ "$hr_accounting_successor" == true ]]; then
+  [[ "${GITHUB_ACTIONS:-}" == true && "$hr_proof" == true ]] || fail "HR/accounting successor requires historical HR proof"
+  hr_accounting_source=PASS
+fi
 ss16_source=NOT_APPLICABLE
 ss16_history=NOT_APPLICABLE
 ss16_recovery=NOT_APPLICABLE
@@ -683,6 +705,7 @@ candidate_admin_email=rc-admin@example.invalid
 if [[ "$hr_proof" == true ]]; then
   DATABASE_URL="$upgrade_url" node "$RC_DIR/hr-upgrade.mjs" verify "$previous_root" "$tmp_root/hr-predecessor.json"
   if [[ "$ss16_schema" == true ]]; then ss16_history=PASS; fi
+  if [[ "$hr_accounting_successor" == true ]]; then hr_accounting_history=PASS; fi
 fi
 if [[ "$schema_mode" != "migration-aware-sql-only" && "$legacy_upgrade" == true ]]; then
   DATABASE_URL="$upgrade_url" node "$RC_DIR/legacy-fixture.mjs" verify "$previous_root" "$tmp_root/legacy.json" "$tmp_root/legacy-snapshot.json"
@@ -1037,10 +1060,11 @@ set -e
 
 if [[ "$schema_mode" != "migration-aware-sql-only" ]]; then
   if [[ "$legacy_upgrade" == true ]]; then
-    SS16_SCHEMA_UPGRADE=NO PUR07_SCHEMA_UPGRADE=NO PUR01_SCHEMA_UPGRADE=NO PUR12_SCHEMA_UPGRADE=NO PUR04_SCHEMA_UPGRADE=NO PM02_SCHEMA_UPGRADE=NO FM02_SCHEMA_UPGRADE=NO MATERIAL_UOM_STAGE_C_SCHEMA_UPGRADE=NO MATERIAL_UOM_EFFECT_SCHEMA_UPGRADE=NO MATERIAL_UOM_SCHEMA_UPGRADE=NO SUBCONTRACT_PHYSICAL_SCHEMA_UPGRADE=NO TRANSFER_SCHEMA_UPGRADE=NO RECEIVING_SCHEMA_UPGRADE=NO SITE_ISSUE_SCHEMA_UPGRADE=NO MATERIAL_PLAN_ISSUE_SCHEMA_UPGRADE=NO MATERIAL_PLAN_SCHEMA_UPGRADE=NO MATERIAL_REQUEST_SCHEMA_UPGRADE=NO HR_SCHEMA_UPGRADE=NO HR_DOCUMENT_SCHEMA_UPGRADE=NO STOCK_COUNT_SCHEMA_UPGRADE=NO DATABASE_URL="$rollback_url" node "$RC_DIR/legacy-fixture.mjs" verify "$previous_root" "$tmp_root/legacy.json" "$tmp_root/legacy-snapshot.json"
+    HR_ACCOUNTING_SUCCESSOR_UPGRADE=NO SS16_SCHEMA_UPGRADE=NO PUR07_SCHEMA_UPGRADE=NO PUR01_SCHEMA_UPGRADE=NO PUR12_SCHEMA_UPGRADE=NO PUR04_SCHEMA_UPGRADE=NO PM02_SCHEMA_UPGRADE=NO FM02_SCHEMA_UPGRADE=NO MATERIAL_UOM_STAGE_C_SCHEMA_UPGRADE=NO MATERIAL_UOM_EFFECT_SCHEMA_UPGRADE=NO MATERIAL_UOM_SCHEMA_UPGRADE=NO SUBCONTRACT_PHYSICAL_SCHEMA_UPGRADE=NO TRANSFER_SCHEMA_UPGRADE=NO RECEIVING_SCHEMA_UPGRADE=NO SITE_ISSUE_SCHEMA_UPGRADE=NO MATERIAL_PLAN_ISSUE_SCHEMA_UPGRADE=NO MATERIAL_PLAN_SCHEMA_UPGRADE=NO MATERIAL_REQUEST_SCHEMA_UPGRADE=NO HR_SCHEMA_UPGRADE=NO HR_DOCUMENT_SCHEMA_UPGRADE=NO STOCK_COUNT_SCHEMA_UPGRADE=NO DATABASE_URL="$rollback_url" node "$RC_DIR/legacy-fixture.mjs" verify "$previous_root" "$tmp_root/legacy.json" "$tmp_root/legacy-snapshot.json"
   fi
   if [[ "$hr_proof" == true ]]; then
-    PUR07_SCHEMA_UPGRADE=NO PUR12_SCHEMA_UPGRADE=NO PUR01_SCHEMA_UPGRADE=NO PUR04_SCHEMA_UPGRADE=NO PM02_SCHEMA_UPGRADE=NO FM02_SCHEMA_UPGRADE=NO MATERIAL_UOM_STAGE_C_SCHEMA_UPGRADE=NO MATERIAL_UOM_EFFECT_SCHEMA_UPGRADE=NO MATERIAL_UOM_SCHEMA_UPGRADE=NO SUBCONTRACT_PHYSICAL_SCHEMA_UPGRADE=NO TRANSFER_SCHEMA_UPGRADE=NO RECEIVING_SCHEMA_UPGRADE=NO SITE_ISSUE_SCHEMA_UPGRADE=NO MATERIAL_PLAN_ISSUE_SCHEMA_UPGRADE=NO MATERIAL_PLAN_SCHEMA_UPGRADE=NO MATERIAL_REQUEST_SCHEMA_UPGRADE=NO HR_DOCUMENT_SCHEMA_UPGRADE=NO DATABASE_URL="$rollback_url" node "$RC_DIR/hr-upgrade.mjs" rollback "$previous_root" "$tmp_root/hr-predecessor.json"
+    HR_ACCOUNTING_SUCCESSOR_UPGRADE=NO PUR07_SCHEMA_UPGRADE=NO PUR12_SCHEMA_UPGRADE=NO PUR01_SCHEMA_UPGRADE=NO PUR04_SCHEMA_UPGRADE=NO PM02_SCHEMA_UPGRADE=NO FM02_SCHEMA_UPGRADE=NO MATERIAL_UOM_STAGE_C_SCHEMA_UPGRADE=NO MATERIAL_UOM_EFFECT_SCHEMA_UPGRADE=NO MATERIAL_UOM_SCHEMA_UPGRADE=NO SUBCONTRACT_PHYSICAL_SCHEMA_UPGRADE=NO TRANSFER_SCHEMA_UPGRADE=NO RECEIVING_SCHEMA_UPGRADE=NO SITE_ISSUE_SCHEMA_UPGRADE=NO MATERIAL_PLAN_ISSUE_SCHEMA_UPGRADE=NO MATERIAL_PLAN_SCHEMA_UPGRADE=NO MATERIAL_REQUEST_SCHEMA_UPGRADE=NO HR_DOCUMENT_SCHEMA_UPGRADE=NO DATABASE_URL="$rollback_url" node "$RC_DIR/hr-upgrade.mjs" rollback "$previous_root" "$tmp_root/hr-predecessor.json"
+    if [[ "$hr_accounting_successor" == true ]]; then hr_accounting_rollback=PASS; fi
   fi
   if [[ "$ss16_schema" == true ]]; then
     DATABASE_URL="$rollback_url" node "$RC_DIR/ss16-recovery-witness.mjs" rollback "$tmp_root/ss16-recovery-witness.json"
@@ -1066,6 +1090,9 @@ if [[ "$ss16_schema" == true ]]; then
   [[ "$ss16_source" == PASS && "$ss16_history" == PASS && "$ss16_recovery" == PASS && "$ss16_rollback" == PASS && "$ss16_runtime" == PASS ]] || fail "SS16 release evidence incomplete"
 fi
 
+if [[ "$hr_accounting_successor" == true ]]; then
+  [[ "$hr_accounting_source" == PASS && "$hr_accounting_history" == PASS && "$hr_accounting_rollback" == PASS ]] || fail "HR/accounting successor historical evidence incomplete"
+fi
 ci_provider="native"
 ci_workflow=""
 ci_workflow_ref=""
@@ -1095,7 +1122,8 @@ node - "$RC_EVIDENCE_FILE" "$RELEASE_COMMIT" "$RC_PREVIOUS_RELEASE_COMMIT" "$RC_
   "$ci_provider" "$ci_workflow" "$ci_workflow_ref" "$ci_run_id" "$ci_run_number" "$ci_run_attempt" \
   "$ci_job" "$ci_repository" "$migration_list" "$schema_mode" "$legacy_upgrade" \
   "$equipment_schema" "$equipment_source_contract" "$equipment_historical" "$equipment_paired" "$equipment_hr_recovery" "$equipment_calendar" \
-  "$ss16_schema" "$ss16_source" "$ss16_history" "$ss16_recovery" "$ss16_rollback" "$ss16_runtime" <<'NODE'
+  "$ss16_schema" "$ss16_source" "$ss16_history" "$ss16_recovery" "$ss16_rollback" "$ss16_runtime" \
+  "$hr_accounting_successor" "$hr_accounting_source" "$hr_accounting_history" "$hr_accounting_rollback" <<'NODE'
 const { writeFileSync } = require('node:fs');
 const [
   path, releaseCommit, previousReleaseCommit, environment, recoveryReference,
@@ -1105,6 +1133,7 @@ const [
   equipmentSchema, equipmentSourceContractTests, equipmentHistoricalPreservation,
   equipmentPairedRecovery, equipmentExternalHrKeyAndDocumentRecovery, equipmentInstalledCalendarProof,
   ss16Schema,ss16SourceContract,ss16HistoricalPreservation,ss16InstalledRecovery,ss16RollbackAbsence,ss16RuntimeAcceptance,
+  hrAccounting,hrAccountingSource,hrAccountingHistory,hrAccountingRollback,
 ] = process.argv.slice(2);
 const nullable = (value) => value === '' ? null : value;
 const peelPurchasing=(mode,layer)=>{
@@ -1206,6 +1235,7 @@ writeFileSync(path, JSON.stringify({
   ...(materialRequestSchema ? { materialRequestSchemaUpgrade:'PASS', materialRequestHistoricalPreservation:'PASS', materialRequestHttpUpgrade:'PASS', materialRequestSignedReceiptRecovery:'PASS' } : {}),
   ...(equipmentSchema === 'true' ? {equipmentSourceContractTests,equipmentHistoricalPreservation,equipmentPairedRecovery,equipmentExternalHrKeyAndDocumentRecovery,equipmentInstalledCalendarProof} : {}),
   ...(ss16.present ? {ss16SourceContract,ss16HistoricalPreservation,ss16InstalledRecovery,ss16RollbackAbsence,ss16RuntimeAcceptance} : {}),
+  ...(hrAccounting==='true'?{hrAccountingSuccessor:{sourceContract:hrAccountingSource,historicalPreservation:hrAccountingHistory,rollbackAbsence:hrAccountingRollback,migrationBlobs:{"20261129050000_hr02_attendance_foundation":"a163ccc7ce292829b6ee3c5ac5daf483c8f15332","20261129060000_acc01_gl_foundation":"d5290371b6b82594509ad140b622c2ae7c4b84f3","20261129070000_hr03_request_foundation":"004646d5ef8a5d2a2d6286de77e5d5e320a9c7aa","20261129071000_hr03_return_resubmission":"59661e5dae1460e6fe3562e9876a62378c1936e2","20261129080000_acc01_draft_snapshots":"8d476063b4e2cf87ef83c47ba0238db798382b94","20261129090000_acc01_synthetic_mapping_registry":"21de33917d91192cbfd8e1926e5e65263c523816","20261129100000_hr03_actual_overtime_evidence":"377e38eec8a5432c295e5748bf767402a2d41a75"}}}:{}),
   forwardOnlyNewMigrations: 'PASS',
   migrationNames: migrationList.split(',').filter(Boolean),
   freshMigration: 'PASS',

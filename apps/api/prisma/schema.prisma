@@ -8,6 +8,11 @@ datasource db {
 }
 
 model Company {
+  hrAttendanceBatches HrAttendanceBatch[]
+  glDrafts GlJournalDraft[]
+  glAccounts GlAccount[]
+  glPeriods GlPeriod[]
+  glRuleRevisions GlRuleRevision[]
   movementCorrectionRequests MovementCorrectionRequest[]
   poDispatchEvents PoDispatchEvent[]
   materialPlanPolicies MaterialPlanProjectPolicy[]
@@ -223,6 +228,8 @@ model Material {
 }
 
 model Employee {
+  hrAttendanceLines HrAttendanceLine[]
+  hrWorkRequests HrWorkRequest[]
   requestedMaterialRequests MaterialRequest[] @relation("MaterialRequestRequester")
   receivedMaterialRequestReceipts MaterialRequestReceipt[] @relation("MaterialRequestRecipient")
   issuedMaterialRequestReceipts MaterialRequestReceipt[] @relation("MaterialRequestIssuer")
@@ -254,6 +261,10 @@ model Employee {
 }
 
 model User {
+  hrAttendanceRevisions HrAttendanceRevision[] @relation("HrAttendanceActor")
+  hrWorkRequestMakers HrWorkRequestRevision[] @relation("HrWorkRequestMaker")
+  glDraftActors GlJournalDraft[] @relation("GlDraftActor")
+  glJournalActors GlJournal[] @relation("GlJournalActor")
   movementCorrectionRequests MovementCorrectionRequest[] @relation("MovementCorrectionRequester")
   poDispatchEvents PoDispatchEvent[] @relation("PoDispatchActor")
   receivingPolicies ReceivingProjectPolicy[] @relation("ReceivingPolicyActor")
@@ -398,6 +409,7 @@ model User {
   cancelledPayments          Payment[] @relation("PaymentCanceller")
   financeActionReplays        FinanceActionReplay[]
   recordedRetentionLedgerEntries RetentionLedgerEntry[] @relation("RetentionLedgerRecorder")
+  hrActualOvertimeEvidence HrActualOvertimeEvidence[] @relation("HrActualOvertimeActor")
   @@unique([companyId, email])
   @@unique([companyId, id])
   @@index([companyId, isActive])
@@ -545,6 +557,7 @@ model ApprovalStepRole {
 }
 
 model ApprovalInstance {
+  hrWorkRequestRevision HrWorkRequestRevision?
   movementCorrectionRequest MovementCorrectionRequest? @relation("MovementCorrectionDecision")
   sourceCancellationRequests MovementCorrectionRequest[] @relation("MovementCorrectionOriginalApproval")
   materialPlanIssueAuthorization MaterialPlanIssueAuthorization?
@@ -682,6 +695,11 @@ model SystemSetting {
 
 
 model Project {
+  attendanceSendingAssignments HrAttendanceAllocation[] @relation("AttendanceSendingProject")
+  attendanceReceivingAssignments HrAttendanceAllocation[] @relation("AttendanceReceivingProject")
+  hrAttendanceBatches HrAttendanceBatch[]
+  hrWorkRequestRevisions HrWorkRequestRevision[]
+  glJournalLines GlJournalLine[]
   poDispatchEvents PoDispatchEvent[]
   receivingPolicy ReceivingProjectPolicy?
   receivingDeliveries ReceivingDelivery[]
@@ -3399,6 +3417,8 @@ model HrEmployment {
 }
 
 model HrEmploymentRevision {
+  attendanceLines HrAttendanceLine[]
+  workRequestRevisions HrWorkRequestRevision[]
   id String @id @default(uuid()) @db.Uuid
   companyId String @map("company_id") @db.Uuid
   employmentId String @map("employment_id") @db.Uuid
@@ -4490,4 +4510,261 @@ model MovementCorrectionRequest {
   @@unique([companyId, sourceKind, sourceId, requestKey], map: "movement_correction_request_replay_key")
   @@index([companyId, sourceKind, sourceId], map: "movement_correction_source_idx")
   @@map("movement_correction_requests")
+}
+
+model HrAttendanceBatch {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String? @map("project_id") @db.Uuid
+  scopeKey String @map("scope_key") @db.VarChar(36)
+  periodStart DateTime @map("period_start") @db.Date
+  currentVersion Int @default(0) @map("current_version")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project Project? @relation(fields: [companyId, projectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  revisions HrAttendanceRevision[]
+  @@unique([companyId, scopeKey, periodStart])
+  @@unique([companyId, id])
+  @@map("hr_attendance_batches")
+}
+
+model HrAttendanceRevision {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  batchId String @map("batch_id") @db.Uuid
+  version Int
+  state String @db.VarChar(12)
+  action String @db.VarChar(12)
+  actorUserId String @map("actor_user_id") @db.Uuid
+  reason String? @db.VarChar(1000)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  batch HrAttendanceBatch @relation(fields: [companyId, batchId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "hr_attendance_revisions_batch_fkey")
+  actor User @relation("HrAttendanceActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "hr_attendance_revisions_actor_fkey")
+  lines HrAttendanceLine[]
+  @@unique([batchId, version])
+  @@unique([companyId, id])
+  @@map("hr_attendance_revisions")
+}
+
+model HrAttendanceLine {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  revisionId String @map("revision_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  employmentRevisionId String @map("employment_revision_id") @db.Uuid
+  workDate DateTime @map("work_date") @db.Date
+  startMinute Int @map("start_minute")
+  endMinute Int @map("end_minute")
+  workType String @map("work_type") @db.VarChar(100)
+  allocationId String? @map("allocation_id") @db.Uuid
+  allocation HrAttendanceAllocation? @relation(fields: [allocationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  revision HrAttendanceRevision @relation(fields: [companyId, revisionId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "hr_attendance_lines_revision_fkey")
+  employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "hr_attendance_lines_employee_fkey")
+  employmentRevision HrEmploymentRevision @relation(fields: [employmentRevisionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "hr_attendance_lines_employment_fkey")
+  @@unique([revisionId, employeeId, workDate, startMinute, endMinute], map: "hr_attendance_lines_interval_key")
+  @@index([companyId, employeeId, workDate])
+  @@map("hr_attendance_lines")
+}
+
+model HrAttendanceAllocation {
+  id String @id @default(uuid()) @db.Uuid
+  sourceCompanyId String @map("source_company_id") @db.Uuid
+  sourceProjectId String @map("source_project_id") @db.Uuid
+  targetCompanyId String @map("target_company_id") @db.Uuid
+  targetProjectId String @map("target_project_id") @db.Uuid
+  validFrom DateTime @map("valid_from") @db.Date
+  validThrough DateTime @map("valid_through") @db.Date
+  authorizationReference String @map("authorization_reference") @db.VarChar(200)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  sourceProject Project @relation("AttendanceSendingProject", fields: [sourceCompanyId, sourceProjectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "hr_attendance_allocations_source_fkey")
+  targetProject Project @relation("AttendanceReceivingProject", fields: [targetCompanyId, targetProjectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "hr_attendance_allocations_target_fkey")
+  lines HrAttendanceLine[]
+  @@index([sourceCompanyId, sourceProjectId, validFrom, validThrough], map: "hr_attendance_allocations_source_dates_idx")
+  @@map("hr_attendance_allocations")
+}
+
+model HrWorkRequest {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  kind String @db.VarChar(10)
+  currentVersion Int @default(0) @map("current_version")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  employee Employee @relation(fields:[companyId,employeeId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict)
+  revisions HrWorkRequestRevision[]
+  @@unique([companyId,id])
+  @@index([companyId,employeeId])
+  @@map("hr_work_requests")
+}
+
+model HrWorkRequestRevision {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  requestId String @map("request_id") @db.Uuid
+  version Int
+  operation String @db.VarChar(12)
+  resubmittedFromRevisionId String? @unique @map("resubmitted_from_revision_id") @db.Uuid
+  resubmittedFrom HrWorkRequestRevision? @relation("HrRequestResubmission",fields:[resubmittedFromRevisionId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"hr_work_request_resubmitted_from_fkey")
+  resubmission HrWorkRequestRevision? @relation("HrRequestResubmission")
+  employmentRevisionId String @map("employment_revision_id") @db.Uuid
+  projectId String? @map("project_id") @db.Uuid
+  makerUserId String @map("maker_user_id") @db.Uuid
+  approvalInstanceId String @unique @map("approval_instance_id") @db.Uuid
+  leaveType String? @map("leave_type") @db.VarChar(50)
+  reason String @db.VarChar(1000)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  request HrWorkRequest @relation(fields:[companyId,requestId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"hr_work_request_revisions_request_fkey")
+  employmentRevision HrEmploymentRevision @relation(fields:[employmentRevisionId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"hr_work_request_revisions_employment_fkey")
+  project Project? @relation(fields:[companyId,projectId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"hr_work_request_revisions_project_fkey")
+  maker User @relation("HrWorkRequestMaker",fields:[companyId,makerUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"hr_work_request_revisions_maker_fkey")
+  approvalInstance ApprovalInstance @relation(fields:[approvalInstanceId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  days HrWorkRequestDay[]
+  actualOvertimeEvidence HrActualOvertimeEvidence[]
+  @@unique([requestId,version])
+  @@unique([companyId,id])
+  @@map("hr_work_request_revisions")
+}
+
+model HrWorkRequestDay {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  revisionId String @map("revision_id") @db.Uuid
+  workDate DateTime @map("work_date") @db.Date
+  leavePortion String? @map("leave_portion") @db.VarChar(10)
+  requestedOvertimeMinutes Int? @map("requested_overtime_minutes")
+  revision HrWorkRequestRevision @relation(fields:[companyId,revisionId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"hr_work_request_days_revision_fkey")
+  actualOvertimeEvidence HrActualOvertimeEvidence?
+  @@unique([revisionId,workDate])
+  @@map("hr_work_request_days")
+}
+
+model GlAccount {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  code String @db.VarChar(50)
+  name String @db.VarChar(200)
+  accountType String @map("account_type") @db.VarChar(20)
+  isActive Boolean @default(true) @map("is_active")
+  company Company @relation(fields:[companyId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  lines GlJournalLine[]
+  @@unique([companyId,id])
+  @@unique([companyId,code])
+  @@map("gl_accounts")
+}
+
+model GlPeriod {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  startDate DateTime @map("start_date") @db.Date
+  endDate DateTime @map("end_date") @db.Date
+  closedAt DateTime? @map("closed_at") @db.Timestamptz(6)
+  company Company @relation(fields:[companyId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  journals GlJournal[]
+  drafts GlJournalDraft[]
+  @@unique([companyId,id])
+  @@unique([companyId,startDate])
+  @@map("gl_periods")
+}
+
+model GlRuleRevision {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  ruleCode String @map("rule_code") @db.VarChar(50)
+  version Int
+  sourceType String @map("source_type") @db.VarChar(50)
+  evidenceReference String @map("evidence_reference") @db.VarChar(200)
+  syntheticMapping Json? @map("synthetic_mapping")
+  company Company @relation(fields:[companyId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  journals GlJournal[]
+  drafts GlJournalDraft[]
+  @@unique([companyId,id])
+  @@unique([companyId,ruleCode,version])
+  @@map("gl_rule_revisions")
+}
+
+model GlJournal {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  periodId String @map("period_id") @db.Uuid
+  ruleRevisionId String @map("rule_revision_id") @db.Uuid
+  sourceEventKey String @map("source_event_key") @db.VarChar(200)
+  sourceType String @map("source_type") @db.VarChar(50)
+  postingDate DateTime @map("posting_date") @db.Date
+  currencyCode String @default("THB") @map("currency_code") @db.VarChar(3)
+  actorUserId String @map("actor_user_id") @db.Uuid
+  draftRevisionId String? @map("draft_revision_id") @db.Uuid
+  reversesJournalId String? @map("reverses_journal_id") @db.Uuid
+  sealedAt DateTime? @map("sealed_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  period GlPeriod @relation(fields:[companyId,periodId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"gl_journals_period_fkey")
+  ruleRevision GlRuleRevision @relation(fields:[companyId,ruleRevisionId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"gl_journals_rule_fkey")
+  actor User @relation("GlJournalActor",fields:[companyId,actorUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"gl_journals_actor_fkey")
+  reverses GlJournal? @relation("GlJournalReversal",fields:[companyId,reversesJournalId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"gl_journals_reversal_fkey")
+  reversal GlJournal? @relation("GlJournalReversal")
+  draft GlJournalDraft? @relation(fields:[companyId,draftRevisionId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"gl_journals_draft_fkey")
+  lines GlJournalLine[]
+  @@unique([companyId,id])
+  @@unique([companyId,sourceEventKey])
+  @@unique([companyId,reversesJournalId])
+  @@unique([companyId,draftRevisionId])
+  @@map("gl_journals")
+}
+
+model GlJournalLine {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  journalId String @map("journal_id") @db.Uuid
+  lineNo Int @map("line_no")
+  accountId String @map("account_id") @db.Uuid
+  projectId String? @map("project_id") @db.Uuid
+  side String @db.VarChar(6)
+  amountSatang BigInt @map("amount_satang")
+  journal GlJournal @relation(fields:[companyId,journalId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"gl_journal_lines_journal_fkey")
+  account GlAccount @relation(fields:[companyId,accountId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"gl_journal_lines_account_fkey")
+  project Project? @relation(fields:[companyId,projectId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"gl_journal_lines_project_fkey")
+  @@unique([journalId,lineNo])
+  @@index([companyId,accountId])
+  @@map("gl_journal_lines")
+}
+
+model GlJournalDraft {
+  id String @id @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  sourceEventKey String @map("source_event_key") @db.VarChar(200)
+  version Int
+  periodId String @map("period_id") @db.Uuid
+  ruleRevisionId String @map("rule_revision_id") @db.Uuid
+  postingDate DateTime @map("posting_date") @db.Date
+  makerUserId String @map("maker_user_id") @db.Uuid
+  lines Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields:[companyId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  period GlPeriod @relation(fields:[companyId,periodId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"gl_drafts_period_fkey")
+  ruleRevision GlRuleRevision @relation(fields:[companyId,ruleRevisionId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"gl_drafts_rule_fkey")
+  maker User @relation("GlDraftActor",fields:[companyId,makerUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"gl_drafts_maker_fkey")
+  journal GlJournal?
+  @@unique([companyId,id])
+  @@unique([companyId,sourceEventKey,version])
+  @@map("gl_journal_drafts")
+}
+
+// Disposable actual-time evidence only; no payroll entitlement or approval.
+model HrActualOvertimeEvidence {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  revisionId String @map("revision_id") @db.Uuid
+  workDate DateTime @map("work_date") @db.Date
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestedMinutes Int @map("requested_minutes")
+  actualMinutes Int @map("actual_minutes")
+  excessReason String? @map("excess_reason") @db.VarChar(1000)
+  attendancePins Json @map("attendance_pins")
+  selectedIntervals Json @map("selected_intervals")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  revision HrWorkRequestRevision @relation(fields:[companyId,revisionId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"hr_actual_ot_revision_fkey")
+  day HrWorkRequestDay @relation(fields:[revisionId,workDate],references:[revisionId,workDate],onDelete:Restrict,onUpdate:Restrict,map:"hr_actual_ot_day_fkey")
+  actor User @relation("HrActualOvertimeActor",fields:[companyId,actorUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"hr_actual_ot_actor_fkey")
+  @@unique([revisionId,workDate],map:"hr_actual_ot_revision_day_key")
+  @@map("hr_actual_overtime_evidence")
 }

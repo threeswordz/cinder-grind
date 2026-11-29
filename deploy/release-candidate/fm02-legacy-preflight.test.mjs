@@ -25,7 +25,9 @@ test('legacy historical verifier explicitly gates FM02 using the signed migratio
   // Subsequent releases retain the FM02 rows in the old-row digest when
   // the migration was already part of the previous release.
   assert.match(legacy,/FM02 can already be a legitimate part of a LATER predecessor/);
-  assert.match(legacy,/materialUomEffectApproved,materialUomStageCApproved,fm02Approved,successors\.pur07,after\.equipmentPresent,process\.env\.SS16_SCHEMA_UPGRADE==='YES'\)/);
+  assert.match(legacy,/verifySuccessorHistoricalIncrement\(prisma,before\?\.migrations,process\.env\.HR_ACCOUNTING_SUCCESSOR_UPGRADE==='YES'\)/);
+  assert.match(legacy,/hrAccountingPresent:hrAccounting\.present/);
+  assert.match(legacy,/materialUomEffectApproved,materialUomStageCApproved,fm02Approved,successors\.pur07,after\.equipmentPresent,process\.env\.SS16_SCHEMA_UPGRADE==='YES',after\.hrAccountingPresent\)/);
 });
 
 test('legacy audit excludes exactly nullable FM02 progress columns while rejecting any backfill',()=>{
@@ -67,6 +69,8 @@ test('both rollback legacy and HR witnesses disable FM02 while keeping candidate
   assert.match(rehearsal,/export FM02_SCHEMA_UPGRADE=YES/);
   const rollbackFlags=[...rehearsal.matchAll(/FM02_SCHEMA_UPGRADE=NO MATERIAL_UOM_STAGE_C_SCHEMA_UPGRADE=NO/g)];
   assert.equal(rollbackFlags.length,2,'Both legacy and HR rollback witnesses must disable FM02');
+  assert.match(rehearsal,/HR_ACCOUNTING_SUCCESSOR_UPGRADE=NO[^\n]*FM02_SCHEMA_UPGRADE=NO[^\n]*legacy-fixture\.mjs" verify/);
+  assert.match(rehearsal,/HR_ACCOUNTING_SUCCESSOR_UPGRADE=NO[^\n]*FM02_SCHEMA_UPGRADE=NO[^\n]*hr-upgrade\.mjs" rollback/);
   assert.match(rehearsal,/FM02_SCHEMA_UPGRADE=NO[^\n]*legacy-fixture\.mjs" verify/);
   assert.match(rehearsal,/FM02_SCHEMA_UPGRADE=NO[^\n]*hr-upgrade\.mjs" rollback/);
   execFileSync('bash',['-n',new URL('./rehearse-migration.sh',import.meta.url).pathname]);

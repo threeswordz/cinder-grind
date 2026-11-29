@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
+import {frozenPredecessor,migrationBlobs,stripExactSuccessorSchema,verifySuccessorSourcePins} from './successor-release-preflight.mjs';
 import {projectPreSs16TestSchema} from './historical-schema-test-projection.mjs';
 import {assertExactEquipmentSuccessor,assertEquipmentSuccessor,assertExactCombinedEquipmentPoSuccessor,assertCombinedEquipmentPoSuccessor,expected,poCommercialHistoryMigration,migrationRoot} from './equipment-successor-preflight.mjs';
 test('exact successor adds only pinned custody, asset and Thai calendar migrations, preserves all historical blobs and Prisma schema',()=>{
@@ -62,11 +63,24 @@ const ss16Pins=Object.freeze({
 });
 const inventory=ref=>Object.fromEntries(execFileSync('git',['ls-tree','-r','-z',ref,'--',migrationRoot],{encoding:'utf8'}).split('\0').filter(Boolean).map(row=>{const [meta,path]=row.split('\t');assert.match(meta,/^100644 blob [a-f0-9]{40}$/);return [path,meta.split(' ')[2]];}));
 test('SS16 exact current layer preserves every predecessor migration and adds only the seven reviewed blobs',()=>{
- const previous=inventory('9417f07c609dbc091b5bbe2e09071c5e2c316459'),current=inventory('HEAD');
+ const previous=inventory('9417f07c609dbc091b5bbe2e09071c5e2c316459'),frozen=inventory(frozenPredecessor),current=inventory('HEAD');
  assert.equal(Object.keys(previous).filter(path=>path.endsWith('/migration.sql')).length,177);
- assert.deepEqual(current,{...previous,...Object.fromEntries(Object.entries(ss16Pins).map(([name,blob])=>[migrationRoot+name+'/migration.sql',blob]))});
- assert.equal(Object.keys(current).filter(path=>path.endsWith('/migration.sql')).length,184);
+ assert.deepEqual(frozen,{...previous,...Object.fromEntries(Object.entries(ss16Pins).map(([name,blob])=>[migrationRoot+name+'/migration.sql',blob]))});
+ assert.equal(Object.keys(frozen).filter(path=>path.endsWith('/migration.sql')).length,184);
+ const additions=Object.fromEntries(Object.entries(migrationBlobs).map(([name,blob])=>[migrationRoot+name+'/migration.sql',blob]));
+ assert.equal(Object.keys(additions).length,7);
+ assert.ok(Object.keys(additions).every(path=>!Object.hasOwn(frozen,path)),'Successor migrations must be disjoint');
+ assert.deepEqual(current,{...frozen,...additions});
+ assert.equal(Object.keys(current).filter(path=>path.endsWith('/migration.sql')).length,191);
+ verifySuccessorSourcePins(Object.keys(current).filter(path=>path.endsWith('/migration.sql')).map(path=>path.split('/').at(-2)),true);
  const schema=readFileSync(new URL('../../apps/api/prisma/schema.prisma',import.meta.url),'utf8');
+ const outer=stripExactSuccessorSchema(schema);
+ assert.equal(outer.present,true);
+ const frozenSchema=execFileSync('git',['show',frozenPredecessor+':apps/api/prisma/schema.prisma'],{encoding:'utf8'});
+ assert.equal(outer.text,frozenSchema);
  const prior=projectPreSs16TestSchema(schema);
+ assert.equal(prior,projectPreSs16TestSchema(frozenSchema));
+ assert.throws(()=>projectPreSs16TestSchema(schema.replace(/^model HrAttendanceBatch \{[\s\S]*?^\}/m,'')));
+ assert.throws(()=>projectPreSs16TestSchema(schema.replace('model GlAccount {','model GlAccount {\n unexpected String')));
  for(const bad of [prior,schema.replace('sourceKind String @map("source_kind")','sourceKind Int @map("source_kind")'),schema+'\nmodel Unauthorized {\n id String @id\n}\n'])assert.throws(()=>projectPreSs16TestSchema(bad));
 });

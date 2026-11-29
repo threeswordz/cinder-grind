@@ -35,6 +35,7 @@ import { InventoryWorkspace } from './inventory/InventoryWorkspace';
 import { SubcontractsWorkspace } from './subcontracts/SubcontractsWorkspace';
 import { WbsPanel } from './wbs/WbsPanel';
 import { HrWorkspace } from './hr/HrWorkspace';
+import { HrSiteAttendancePanel } from './hr/HrSiteAttendancePanel';
 
 type Section = {
   key: string;
@@ -233,7 +234,8 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           key: 'site-execution',
           label: 'Site Execution',
           permission: '__site_execution__',
-          content: <><SiteIssuesPanel user={user} initialLink={siteIssueLink}/>
+          content: <>{user.permissions.some(permission=>permission.startsWith('site.'))&&<SiteIssuesPanel user={user} initialLink={siteIssueLink}/>}
+          {user.permissions.includes('hr.attendance.site.view')&&<HrSiteAttendancePanel user={user}/>}
           {user.permissions.includes('site.daily_report.view') ? <SiteExecutionPanel
             permissions={user.permissions}
             roleCodes={user.roleCodes}
@@ -425,7 +427,7 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
             )
           : section.permission === '__site_execution__'
           ? user.permissions.some((permission) =>
-              permission.startsWith('site.'),
+              permission.startsWith('site.') || permission === 'hr.attendance.site.view',
             )
           : section.permission === '__scheduling__'
           ? user.permissions.some(
