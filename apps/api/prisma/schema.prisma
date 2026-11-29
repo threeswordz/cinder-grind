@@ -4517,6 +4517,9 @@ model HrWorkRequestRevision {
   requestId String @map("request_id") @db.Uuid
   version Int
   operation String @db.VarChar(12)
+  resubmittedFromRevisionId String? @unique @map("resubmitted_from_revision_id") @db.Uuid
+  resubmittedFrom HrWorkRequestRevision? @relation("HrRequestResubmission",fields:[resubmittedFromRevisionId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"hr_work_request_resubmitted_from_fkey")
+  resubmission HrWorkRequestRevision? @relation("HrRequestResubmission")
   employmentRevisionId String @map("employment_revision_id") @db.Uuid
   projectId String? @map("project_id") @db.Uuid
   makerUserId String @map("maker_user_id") @db.Uuid

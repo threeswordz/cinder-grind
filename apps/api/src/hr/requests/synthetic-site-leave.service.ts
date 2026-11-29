@@ -60,7 +60,7 @@ export class SyntheticSiteLeaveService {
  async submit(supplied:AuthenticatedUserContext,raw:unknown){
   const v=input.object(raw,['requestId','revisionId','expectedVersion','employeeId','leaveType','reason','operation','days']);
   const requestId=input.uuid(v.requestId),revisionId=input.uuid(v.revisionId),employeeId=input.uuid(v.employeeId),expectedVersion=input.integer(v.expectedVersion);
-  const operation=input.choice(v.operation,['REQUEST','CORRECTION','CANCELLATION'] as const),leaveType=this.scope.kind==='LEAVE'?input.text(v.leaveType,50):null,reason=input.text(v.reason);
+  const command=input.choice(v.operation,['REQUEST','CORRECTION','CANCELLATION','RESUBMISSION'] as const),leaveType=this.scope.kind==='LEAVE'?input.text(v.leaveType,50):null,reason=input.text(v.reason);
   if(this.scope.kind==='OVERTIME'&&v.leaveType!==undefined&&v.leaveType!==null)input.invalid();
   if(!Array.isArray(v.days)||v.days.length<1||v.days.length>366)input.invalid();
   const days=v.days.map(rawDay=>{
@@ -68,7 +68,7 @@ export class SyntheticSiteLeaveService {
    const d=input.object(rawDay,['workDate','requestedOvertimeMinutes']);const minutes=input.integer(d.requestedOvertimeMinutes,1);if(minutes>1440)input.invalid();
    return {workDate:input.day(d.workDate),leavePortion:null,requestedOvertimeMinutes:minutes};
   }).sort((a,b)=>a.workDate.getTime()-b.workDate.getTime());
-  if(new Set(days.map(d=>d.workDate.getTime())).size!==days.length||((expectedVersion===0)!==(operation==='REQUEST')))input.invalid();
+  if(new Set(days.map(d=>d.workDate.getTime())).size!==days.length||((expectedVersion===0)!==(command==='REQUEST')))input.invalid();
   return this.transaction(async tx=>{
    const s=this.scope,auth=await this.actor(tx,supplied,s.maker,true),w=await this.workflow(tx);
    if(employeeId!==s.employeeId)throw deny();
@@ -77,11 +77,17 @@ export class SyntheticSiteLeaveService {
    const employment=employee.hrEmployment,rev=employment?.revisions[0];
    if(!rev||rev.version!==employment?.currentVersion||rev.siteKind!==(s.projectId===null?'OFFICE':'SITE')||
       days.some(d=>d.workDate<rev.startDate||(rev.endDate!==null&&d.workDate>rev.endDate)||s.projectId!==null&&!employee.projectMembers.some(m=>(!m.startDate||m.startDate<=d.workDate)&&(!m.endDate||m.endDate>=d.workDate))))throw deny();
+   const predecessor=expectedVersion===0?null:await tx.hrWorkRequestRevision.findFirst({
+    where:{requestId,version:expectedVersion,companyId:s.companyId},include:{approvalInstance:true}});
+   if(command==='RESUBMISSION'&&(!predecessor||predecessor.approvalInstance.approvalState!=='RETURNED'||
+      predecessor.projectId!==s.projectId||predecessor.makerUserId!==auth.userId))throw conflict();
+   const operation=command==='RESUBMISSION'?predecessor!.operation:command;
+   const resubmittedFromRevisionId=command==='RESUBMISSION'?predecessor!.id:null;
    // Exact immutable revision ID doubles as the idempotency key.
    const existing=await tx.hrWorkRequestRevision.findFirst({where:{id:revisionId,companyId:s.companyId},include:{request:true,days:{orderBy:{workDate:'asc'}},approvalInstance:true}});
    if(existing){
     if(existing.requestId!==requestId||existing.request.employeeId!==employeeId||existing.request.kind!==s.kind||existing.projectId!==s.projectId||existing.makerUserId!==auth.userId||
-     existing.version!==expectedVersion+1||existing.operation!==operation||existing.leaveType!==leaveType||existing.reason!==reason||
+     existing.version!==expectedVersion+1||existing.operation!==operation||existing.resubmittedFromRevisionId!==resubmittedFromRevisionId||existing.leaveType!==leaveType||existing.reason!==reason||
      existing.approvalInstance.approvalWorkflowId!==w.id||existing.days.length!==days.length||
      existing.days.some((d,i)=>d.workDate.getTime()!==days[i]!.workDate.getTime()||d.leavePortion!==days[i]!.leavePortion||d.requestedOvertimeMinutes!==days[i]!.requestedOvertimeMinutes))throw conflict();
     return {requestId,revisionId,version:existing.version,approvalInstanceId:existing.approvalInstanceId};
@@ -92,6 +98,7 @@ export class SyntheticSiteLeaveService {
    if(parent){
     const last=await tx.hrWorkRequestRevision.findUniqueOrThrow({where:{requestId_version:{requestId,version:expectedVersion}}});
     if(last.projectId!==s.projectId||last.makerUserId!==auth.userId)throw deny();
+    if(predecessor?.approvalInstance.approvalState==='RETURNED'&&command!=='RESUBMISSION')throw conflict();
     if(operation==='CANCELLATION'){
      const effective=await tx.hrWorkRequestRevision.findFirst({where:{requestId,approvalInstance:{approvalState:'APPROVED'}},orderBy:{version:'desc'}});
      if(!effective||effective.operation==='CANCELLATION')throw conflict();
@@ -99,18 +106,18 @@ export class SyntheticSiteLeaveService {
     }
    }else await tx.hrWorkRequest.create({data:{id:requestId,companyId:s.companyId,employeeId,kind:s.kind}});
    const approval=await this.approvals.start({companyId:s.companyId,workflowCode:s.workflowCode,entityType,entityId:revisionId},tx);
-   await tx.hrWorkRequestRevision.create({data:{id:revisionId,companyId:s.companyId,requestId,version:expectedVersion+1,operation,employmentRevisionId,projectId:s.projectId,makerUserId:auth.userId,approvalInstanceId:approval.id,leaveType,reason}});
+   await tx.hrWorkRequestRevision.create({data:{id:revisionId,companyId:s.companyId,requestId,version:expectedVersion+1,operation,resubmittedFromRevisionId,employmentRevisionId,projectId:s.projectId,makerUserId:auth.userId,approvalInstanceId:approval.id,leaveType,reason}});
    await tx.hrWorkRequestDay.createMany({data:days.map(d=>({...d,companyId:s.companyId,revisionId}))});
    await tx.hrWorkRequest.update({where:{id:requestId},data:{currentVersion:expectedVersion+1}});
-   await this.audit.record({auth,entityType,entityId:revisionId,action:operation,newValues:{requestId,version:expectedVersion+1,approvalInstanceId:approval.id}},tx);
+   await this.audit.record({auth,entityType,entityId:revisionId,action:command,newValues:{requestId,version:expectedVersion+1,approvalInstanceId:approval.id,resubmittedFromRevisionId}},tx);
    return {requestId,revisionId,version:expectedVersion+1,approvalInstanceId:approval.id};
   });
  }
  async decide(supplied:AuthenticatedUserContext,revisionId:string,raw:unknown){
   input.uuid(revisionId);const v=input.object(raw,['expectedVersion','expectedStep','action','reason']);
-  const version=input.integer(v.expectedVersion,1),step=input.integer(v.expectedStep,1),action=input.choice(v.action,['APPROVE','REJECT'] as const);
+  const version=input.integer(v.expectedVersion,1),step=input.integer(v.expectedStep,1),action=input.choice(v.action,['APPROVE','REJECT','RETURN'] as const);
   if(step>this.scope.checkers.length)input.invalid();
-  const reason=v.reason===undefined?null:input.text(v.reason);if(action==='REJECT'&&!reason)input.invalid();
+  const reason=v.reason===undefined?null:input.text(v.reason);if(action!=='APPROVE'&&!reason)input.invalid();
   return this.transaction(async tx=>{
    const s=this.scope,auth=await this.actor(tx,supplied,s.checkers[step-1]!,false),w=await this.workflow(tx);
    const row=await tx.hrWorkRequestRevision.findFirst({where:{id:revisionId,companyId:s.companyId,projectId:s.projectId,makerUserId:s.maker.userId},include:{request:true,approvalInstance:{include:{actions:true}}}});
@@ -122,7 +129,8 @@ export class SyntheticSiteLeaveService {
    }
    if(row.request.currentVersion!==version||instance.currentStepNo!==step||instance.approvalState!=='SUBMITTED'||instance.actions.some(a=>a.actionByUserId===auth.userId))throw conflict();
    if(action==='APPROVE')await this.approvals.approve(instance.id,auth,row.makerUserId,reason??undefined,undefined,tx);
-   else await this.approvals.reject(instance.id,auth,row.makerUserId,reason??undefined,tx);
+   else if(action==='REJECT')await this.approvals.reject(instance.id,auth,row.makerUserId,reason??undefined,tx);
+   else await this.approvals.returnHrRequest(instance.id,auth,row.makerUserId,reason!,tx);
    await this.audit.record({auth,entityType,entityId:revisionId,action,newValues:{approvalInstanceId:instance.id,step}},tx);
    return {revisionId,approvalInstanceId:instance.id,recordedAction:action};
   });
