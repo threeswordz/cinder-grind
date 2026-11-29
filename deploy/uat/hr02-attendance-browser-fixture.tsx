@@ -116,7 +116,8 @@ function mount(kind){
  const user={id:kind==='hr'?id('a'):id('b'),companyId:company,email:'synthetic@example.invalid',displayName:'Synthetic actor',roleCodes:[],permissions:kind==='hr'?staffPermissions:kind==='site'?['hr.attendance.site.view','hr.attendance.site.manage']:['hr.attendance.site.view']};
  root.render(<QueryClientProvider key={++mountId} client={client}>{kind==='hr'?<HrWorkspace user={user}/>:<HrSiteAttendancePanel user={user}/>}</QueryClientProvider>);
 }
-const panel=title=>[...document.querySelectorAll('h6')].find(n=>n.textContent===title)?.closest('.MuiPaper-root');
+const panels=title=>[...document.querySelectorAll('h6')].filter(n=>n.textContent===title).map(n=>n.closest('.MuiPaper-root')).filter(Boolean);
+const panel=title=>panels(title)[0];
 const siteTitle='Site attendance', reviewTitle='Site attendance review', allocationTitle='Attendance allocation administration', officeTitle='Office attendance';
 const labelled=(n,label)=>(n.getAttribute('aria-labelledby')??'').split(' ').some(id=>document.getElementById(id)?.textContent===label);
 // The site Project Select is enabled while its query is still pending. Wait
@@ -138,6 +139,17 @@ async function trustedClick(el){
  const error=window.__hr02Input.error;
  delete window.__hr02Input;
  check(!error,'Trusted Chromium input failed: '+error);
+}
+// A successful query with duplicate observers is not a valid mounted HR
+// review surface. Detect the previous duplicate-key reconciliation defect,
+// rather than allowing a first-match selector to target an orphaned DOM node.
+function assertReviewIdentity(){
+ const titles=[officeTitle,reviewTitle,allocationTitle];
+ const counts=titles.map(title=>({title,count:panels(title).length}));
+ const scoped=choiceQueries('hr02-review-projects').map(q=>({key:q.queryKey,observers:q.getObserversCount()}));
+ const projects=panels(reviewTitle).flatMap(p=>[...p.querySelectorAll('[role=combobox]')].filter(n=>labelled(n,'Project')));
+ check(counts.every(p=>p.count===1)&&projects.length===1&&scoped.length===1&&scoped[0].observers===1,
+  'HR attendance sibling identity regression: '+JSON.stringify({counts,projectSelectors:projects.length,scoped}));
 }
 async function choose(title,label,value,source=null){
  const picker=()=>[...(panel(title)?.querySelectorAll('[role=combobox]')??[])].find(n=>labelled(n,label));
@@ -168,7 +180,7 @@ async function choose(title,label,value,source=null){
   controls:picker()?.getAttribute('aria-controls'),
   options:options().map(n=>({label:normalized(n.textContent),disabled:n.getAttribute('aria-disabled')})),
   visibleListboxes:[...document.querySelectorAll('[role=listbox]')].map(n=>({id:n.id,options:[...n.querySelectorAll('[role=option]')].map(o=>normalized(o.textContent))})),
-  queries:source?choiceQueries(source[0]).map(q=>({key:q.queryKey,status:q.state.status,fetchStatus:q.state.fetchStatus,ids:choiceItems(q).map(item=>item.id)})):[],
+  queries:source?choiceQueries(source[0]).map(q=>({key:q.queryKey,status:q.state.status,fetchStatus:q.state.fetchStatus,observers:q.getObserversCount(),ids:choiceItems(q).map(item=>item.id)})):[],
   interaction,element:describe(picker()),activeElement:document.activeElement?.outerHTML.slice(0,500),
   transportError
  });
@@ -203,6 +215,7 @@ async function choose(title,label,value,source=null){
   await pause(80);
   await until(()=>enabled()&&ready(),'Selector or scoped query changed before open');
   if(reviewProject){
+   assertReviewIdentity();
    // Job 141227761536: synthetic ArrowDown was consumed, but no listbox
    // opened under dump-dom virtual time. Use a trusted pointer gesture
    // on a stable current element with real browser scheduling instead.
@@ -231,7 +244,10 @@ async function choose(title,label,value,source=null){
   }else option().click();
   await until(()=>normalized(picker()?.textContent)===value&&picker()?.getAttribute('aria-expanded')!=='true',
     'Selected option not reflected by real combobox');
-  if(reviewProject)console.info('HR02_REVIEW_SELECTOR_LIFECYCLE '+JSON.stringify({actor,panel:title,interaction}));
+  if(reviewProject){
+   assertReviewIdentity();
+   console.info('HR02_REVIEW_SELECTOR_LIFECYCLE '+JSON.stringify({actor,panel:title,interaction,reviewObservers:choiceQueries('hr02-review-projects').map(q=>q.getObserversCount())}));
+  }
   await pause(70);
  }catch(e){throw Error(String(e)+' '+diagnostic());}
  finally{observer.disconnect();unsubscribe();eventTypes.forEach(type=>document.removeEventListener(type,onEvent,true));}

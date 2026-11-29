@@ -146,13 +146,15 @@ export function HrWorkspace({ user }: { user: CurrentUser }) {
                 queryKey: ['hr1-a', user.id, user.companyId, companyId, 'employees'],
               });
             }} />}
+        {/* These conditional sibling panels must have distinct keys while retaining user/Company scope.
+            A shared key can leave duplicate mounted panels and query observers after reconciliation. */}
         {!companiesQuery.isError && user.permissions.includes('hr.attendance.office.manage') &&
-          <HrOfficeAttendancePanel key={user.id+':'+companyId} user={user} companyId={companyId} language={language} />}
+          <HrOfficeAttendancePanel key={'office-attendance:'+user.id+':'+companyId} user={user} companyId={companyId} language={language} />}
         {user.permissions.includes('hr.attendance.review') &&
           companies.some(company => company.id === companyId && company.permissions.includes('hr.employment.view')) &&
-          <HrAttendanceReview key={user.id+':'+companyId} user={user} companyId={companyId} language={language}/>}
+          <HrAttendanceReview key={'site-attendance-review:'+user.id+':'+companyId} user={user} companyId={companyId} language={language}/>}
         {user.permissions.includes('hr.attendance.allocation.manage') && companies.some(c=>c.id===companyId&&c.permissions.includes('hr.employment.view')) &&
-          <HrAttendanceAllocationsPanel key={user.id+':'+companyId} user={user} sourceCompanyId={companyId} companies={companies} language={language}/>}
+          <HrAttendanceAllocationsPanel key={'attendance-allocations:'+user.id+':'+companyId} user={user} sourceCompanyId={companyId} companies={companies} language={language}/>}
         <Paper variant="outlined">
           <Box sx={{ display: 'flex', justifyContent: 'flex-end', p: 1 }}>
             <Button onClick={() => void employeesQuery.refetch()} disabled={employeesQuery.isFetching}>{t.reload}</Button>
