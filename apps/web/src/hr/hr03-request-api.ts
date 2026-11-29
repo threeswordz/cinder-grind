@@ -6,7 +6,7 @@ const day=z.object({workDate:z.string(),leavePortion:z.enum(['FULL_DAY','HALF_AM
 const row=z.object({revisionId:uuid,requestId:uuid,version:z.number().int().positive(),current:z.boolean(),
  operation:z.enum(['REQUEST','CORRECTION','CANCELLATION']),resubmittedFromRevisionId:uuid.nullable(),
  leaveType:z.string().nullable(),reason:z.string(),state:z.enum(['SUBMITTED','APPROVED','REJECTED','RETURNED','CANCELLED']),
- step:z.number().int().positive(),canReview:z.boolean(),canResubmit:z.boolean(),days:z.array(day).max(366),
+ step:z.number().int().positive(),canReview:z.boolean(),canResubmit:z.boolean(),canAmend:z.boolean(),days:z.array(day).max(366),
  decisions:z.array(z.object({action:z.enum(['APPROVE','REJECT','RETURN']),actionAt:z.string(),step:z.number().int().positive().nullable(),comment:z.string().nullable()}))});
 const listing=z.object({employeeId:uuid,employeeCode:z.string(),employeeName:z.string(),kind:z.enum(['LEAVE','OVERTIME']),
  canMake:z.boolean(),items:z.array(row).max(50),nextCursor:uuid.nullable(),nextBeforeVersion:z.number().int().positive().nullable()});

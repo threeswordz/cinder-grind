@@ -62,6 +62,7 @@ export class SyntheticSiteLeaveService {
   const q=input.object(raw,['after','requestId','beforeVersion']);
   const after=q.after===undefined?undefined:input.uuid(q.after);
   const requestId=q.requestId===undefined?undefined:input.uuid(q.requestId);
+  if(q.beforeVersion!==undefined&&(typeof q.beforeVersion!=='string'||!/^\d+$/.test(q.beforeVersion)))input.invalid();
   const beforeVersion=q.beforeVersion===undefined?undefined:input.integer(Number(q.beforeVersion),1);
   if((requestId&&after)||(!requestId&&beforeVersion!==undefined))input.invalid();
   return this.transaction(async tx=>{
@@ -93,6 +94,7 @@ export class SyntheticSiteLeaveService {
      state,step:row.approvalInstance.currentStepNo,
      canReview:!maker&&current&&state==='SUBMITTED'&&row.approvalInstance.currentStepNo===reviewerIndex+1,
      canResubmit:maker&&current&&state==='RETURNED',
+     canAmend:maker&&current&&state==='APPROVED'&&row.operation!=='CANCELLATION',
      days:row.days.map(d=>({...d,workDate:d.workDate.toISOString().slice(0,10),actualOvertimeMinutes:null})),
      decisions:row.approvalInstance.actions.map(a=>({action:a.action,actionAt:a.actionAt.toISOString(),
        step:w.steps.find(st=>st.id===a.approvalStepId)?.stepNo??null,comment:a.comment}))};

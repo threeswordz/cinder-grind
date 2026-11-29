@@ -1,0 +1,112 @@
+import {useRef,useState} from 'react';
+import {useQuery} from '@tanstack/react-query';
+import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography} from '@mui/material';
+import type {CurrentUser} from '../api/auth';
+import {decideHr03,listHr03,submitHr03} from './hr03-request-api';
+import type {Hr03Command,Hr03Day,Hr03Decision,Hr03Row} from './hr03-request-api';
+
+type Language='en'|'th'|'zh-TW';
+const translations={
+ en:{title:'Leave and overtime requests',scope:'Synthetic request evidence only. Actual overtime and entitlement balances are not available.',refresh:'Refresh',next:'Next page',first:'First page',error:'Request unavailable. Check access or retry the same submission.',newRequest:'New request',resubmit:'Resubmit',correct:'Correct',cancel:'Request cancellation',reason:'Reason',leaveType:'Synthetic leave type',date:'Work date',portion:'Leave portion',minutes:'Requested overtime minutes',actual:'Actual overtime: not linked',addDay:'Add day',remove:'Remove',send:'Submit',approve:'Approve',reject:'Reject',return:'Return',close:'Close form',history:'Approval history',empty:'No visible request revisions',success:'Recorded. Refresh to confirm current state.',retry:'Retry same command',full:'Full day',am:'Morning half',pm:'Afternoon half'},
+ th:{title:'คำขอลาและทำงานล่วงเวลา',scope:'ข้อมูลทดสอบเท่านั้น ยังไม่เชื่อมเวลาล่วงเวลาจริงหรือสิทธิ์การลา',refresh:'รีเฟรช',next:'หน้าถัดไป',first:'หน้าแรก',error:'ไม่สามารถดำเนินการได้ กรุณาตรวจสอบสิทธิ์หรือลองส่งคำขอเดิมอีกครั้ง',newRequest:'คำขอใหม่',resubmit:'ส่งใหม่',correct:'แก้ไข',cancel:'ขอยกเลิก',reason:'เหตุผล',leaveType:'ประเภทลาทดสอบ',date:'วันที่ทำงาน',portion:'ช่วงเวลาลา',minutes:'นาทีล่วงเวลาที่ขอ',actual:'เวลาล่วงเวลาจริง: ยังไม่เชื่อมโยง',addDay:'เพิ่มวัน',remove:'ลบ',send:'ส่งคำขอ',approve:'อนุมัติ',reject:'ปฏิเสธ',return:'ส่งกลับ',close:'ปิดแบบฟอร์ม',history:'ประวัติการอนุมัติ',empty:'ไม่มีรายการที่เข้าถึงได้',success:'บันทึกแล้ว รีเฟรชเพื่อยืนยันสถานะ',retry:'ลองส่งคำขอเดิม',full:'เต็มวัน',am:'ครึ่งวันเช้า',pm:'ครึ่งวันบ่าย'},
+ 'zh-TW':{title:'請假及加班申請',scope:'僅供合成測試，尚未連結實際加班或假別餘額。',refresh:'重新整理',next:'下一頁',first:'第一頁',error:'無法處理申請，請檢查權限或重試相同指令。',newRequest:'新增申請',resubmit:'重新提交',correct:'更正',cancel:'申請取消',reason:'原因',leaveType:'測試假別',date:'工作日期',portion:'請假時段',minutes:'申請加班分鐘',actual:'實際加班：尚未連結',addDay:'新增日期',remove:'移除',send:'提交',approve:'核准',reject:'拒絕',return:'退回',close:'關閉表單',history:'審批歷史',empty:'沒有可檢視的申請版本',success:'已記錄，請重新整理確認狀態。',retry:'重試相同指令',full:'全天',am:'上午半天',pm:'下午半天'}
+} satisfies Record<Language,Record<string,string>>;
+type Props={user:CurrentUser;scopeId:string;language:Language};
+type Draft={requestId:string;revisionId:string;expectedVersion:number;operation:Hr03Command['operation'];reason:string;leaveType:string;days:Hr03Day[];fixedFacts:boolean};
+const emptyDay=(kind:'LEAVE'|'OVERTIME'):Hr03Day=>kind==='LEAVE'?{workDate:'',leavePortion:'FULL_DAY'}:{workDate:'',requestedOvertimeMinutes:60};
+const copyDays=(row:Hr03Row):Hr03Day[]=>row.days.map(d=>d.leavePortion!==null?{workDate:d.workDate,leavePortion:d.leavePortion}:{workDate:d.workDate,requestedOvertimeMinutes:d.requestedOvertimeMinutes??0});
+/** Deliberately not mounted. Coordinator provides a server-owned authorized scope ID.
+ * Key identity/scope/permissions so stale forms and request results cannot cross boundaries. */
+export function Hr03RequestPanel(props:Props){
+ const {user,scopeId}=props;
+ if(!user.permissions.some(p=>p==='hr.request.synthetic.make'||p==='hr.request.synthetic.review'))return null;
+ return <ScopedPanel key={JSON.stringify([user.id,user.companyId,scopeId,[...user.permissions].sort(),[...user.roleCodes].sort()])} {...props}/>;
+}
+function ScopedPanel({user,scopeId,language}:Props){
+ const t=translations[language];
+ const [after,setAfter]=useState<string|undefined>();
+ const [draft,setDraft]=useState<Draft|null>(null);
+ const [review,setReview]=useState<{row:Hr03Row;reason:string}|null>(null);
+ const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false),[success,setSuccess]=useState(false);
+ const retry=useRef<(()=>Promise<unknown>)|null>(null);
+ const lock=useRef(false);
+ const query=useQuery({queryKey:['hr03-synthetic',user.id,user.companyId,scopeId,[...user.permissions].sort().join(','),[...user.roleCodes].sort().join(','),after??''],
+  queryFn:()=>listHr03(scopeId,after),retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
+ const data=query.isError?undefined:query.data;
+ const run=async(fn:()=>Promise<unknown>)=>{
+  if(lock.current)return;lock.current=true;setBusy(true);setFailed(false);setSuccess(false);retry.current=fn;
+  try{await fn();retry.current=null;setDraft(null);setReview(null);setSuccess(true);await query.refetch();}
+  catch{setFailed(true);await query.refetch();}
+  finally{lock.current=false;setBusy(false);}
+ };
+ const close=()=>{retry.current=null;setDraft(null);setReview(null);setFailed(false);setSuccess(false);};
+ const start=(operation:Draft['operation'],row?:Hr03Row)=>{
+  if(!data||busy)return;close();
+  setDraft({requestId:row?.requestId??crypto.randomUUID(),revisionId:crypto.randomUUID(),expectedVersion:row?.version??0,operation,
+   reason:'',leaveType:row?.leaveType??'',days:row?copyDays(row):[emptyDay(data.kind)],fixedFacts:operation==='CANCELLATION'||(operation==='RESUBMISSION'&&row?.operation==='CANCELLATION')});
+ };
+ const edit=(next:Partial<Draft>)=>{if(!busy&&!failed)setDraft(old=>old?{...old,...next}:old);};
+ const changeDay=(i:number,next:Hr03Day)=>{if(draft)edit({days:draft.days.map((d,j)=>i===j?next:d)});};
+ const valid=draft&&data&&draft.reason.trim()&&draft.reason.length<=1000&&(data.kind!=='LEAVE'||(draft.leaveType.trim()&&draft.leaveType.length<=50))&&
+  draft.days.length>0&&new Set(draft.days.map(d=>d.workDate)).size===draft.days.length&&draft.days.every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d.workDate)&&
+   (!('requestedOvertimeMinutes'in d)||(Number.isSafeInteger(d.requestedOvertimeMinutes)&&d.requestedOvertimeMinutes>=1&&d.requestedOvertimeMinutes<=1440)));
+ const send=()=>{if(!valid||!draft||!data||failed)return;
+  const command:Hr03Command={requestId:draft.requestId,revisionId:draft.revisionId,expectedVersion:draft.expectedVersion,employeeId:data.employeeId,
+   operation:draft.operation,reason:draft.reason,...(data.kind==='LEAVE'?{leaveType:draft.leaveType}:{}),days:draft.days};
+  void run(()=>submitHr03(scopeId,command));
+ };
+ const decide=(action:Hr03Decision['action'])=>{if(!review||failed||!data||!data.items.some(row=>row.revisionId===review.row.revisionId&&row.canReview))return;
+  if(action!=='APPROVE'&&!review.reason.trim())return;
+  const command:Hr03Decision={expectedVersion:review.row.version,expectedStep:review.row.step,action,...(review.reason.trim()?{reason:review.reason}:{})};
+  const revisionId=review.row.revisionId;void run(()=>decideHr03(scopeId,revisionId,command));
+ };
+ if(!data)return <Stack spacing={1}><Typography variant="h6">{t.title}</Typography><Alert severity={query.isError?'warning':'info'}>{query.isError?t.error:t.scope}</Alert>
+  <Button onClick={()=>void query.refetch()} disabled={query.isFetching}>{t.refresh}</Button></Stack>;
+ const draftStillAllowed=!!draft&&data.canMake&&(draft.operation==='REQUEST'||data.items.some(row=>row.requestId===draft.requestId&&row.version===draft.expectedVersion&&(draft.operation==='RESUBMISSION'?row.canResubmit:row.canAmend)));
+ const reviewStillAllowed=!!review&&data.items.some(row=>row.revisionId===review.row.revisionId&&row.canReview);
+ return <Stack spacing={2}>
+  <Typography variant="h6">{t.title} — {data.employeeCode} / {data.employeeName}</Typography><Alert severity="info">{t.scope}</Alert>
+  {failed&&<Alert severity="warning">{t.error}</Alert>}{success&&<Alert severity="success">{t.success}</Alert>}
+  <Stack direction="row" gap={1} flexWrap="wrap">
+   <Button disabled={busy||query.isFetching} onClick={()=>void query.refetch()}>{t.refresh}</Button>
+   {data.canMake&&<Button disabled={busy||!!draft||!!review} onClick={()=>start('REQUEST')}>{t.newRequest}</Button>}
+   {after&&<Button disabled={busy||!!draft||!!review} onClick={()=>setAfter(undefined)}>{t.first}</Button>}
+   {data.nextCursor&&<Button disabled={busy||!!draft||!!review} onClick={()=>setAfter(data.nextCursor??undefined)}>{t.next}</Button>}
+  </Stack>
+  {failed&&retry.current&&<Button disabled={busy} onClick={()=>{const fn=retry.current;if(fn)void run(fn);}}>{t.retry}</Button>}
+  {draft&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
+   <Typography>{draft.operation}</Typography>
+   {data.kind==='LEAVE'&&<TextField label={t.leaveType} value={draft.leaveType} disabled={busy||failed||draft.fixedFacts||!draftStillAllowed} onChange={e=>edit({leaveType:e.target.value})}/>}
+   {draft.days.map((day,i)=><Stack key={i} direction={{xs:'column',sm:'row'}} gap={1}>
+    <TextField type="date" label={t.date} InputLabelProps={{shrink:true}} value={day.workDate} disabled={busy||failed||draft.fixedFacts||!draftStillAllowed} onChange={e=>changeDay(i,{...day,workDate:e.target.value})}/>
+    {'leavePortion'in day?<TextField select label={t.portion} value={day.leavePortion} disabled={busy||failed||draft.fixedFacts||!draftStillAllowed} onChange={e=>changeDay(i,{...day,leavePortion:e.target.value as typeof day.leavePortion})}>
+      <MenuItem value="FULL_DAY">{t.full}</MenuItem><MenuItem value="HALF_AM">{t.am}</MenuItem><MenuItem value="HALF_PM">{t.pm}</MenuItem></TextField>:
+     <TextField type="number" label={t.minutes} value={day.requestedOvertimeMinutes} disabled={busy||failed||draft.fixedFacts||!draftStillAllowed} onChange={e=>changeDay(i,{...day,requestedOvertimeMinutes:Number(e.target.value)})}/>}
+    <Button disabled={busy||failed||draft.fixedFacts||!draftStillAllowed||draft.days.length<=1} onClick={()=>edit({days:draft.days.filter((_,j)=>i!==j)})}>{t.remove}</Button>
+   </Stack>)}
+   <Button disabled={busy||failed||draft.fixedFacts||!draftStillAllowed||draft.days.length>=366} onClick={()=>edit({days:[...draft.days,emptyDay(data.kind)]})}>{t.addDay}</Button>
+   <TextField label={t.reason} multiline value={draft.reason} disabled={busy||failed||!draftStillAllowed} onChange={e=>edit({reason:e.target.value})}/>
+   <Button variant="contained" disabled={busy||failed||!valid||!draftStillAllowed} onClick={send}>{t.send}</Button><Button disabled={busy} onClick={close}>{t.close}</Button>
+  </Stack></Paper>}
+  {review&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
+   <Typography>{review.row.requestId} / v{review.row.version} / {review.row.step}</Typography>
+   <TextField label={t.reason} multiline value={review.reason} disabled={busy||failed||!reviewStillAllowed} onChange={e=>setReview(old=>old?{...old,reason:e.target.value}:old)}/>
+   <Stack direction="row" gap={1}>{(['APPROVE','REJECT','RETURN'] as const).map(action=><Button key={action} disabled={busy||failed||!reviewStillAllowed||review.reason.length>1000||(action!=='APPROVE'&&!review.reason.trim())} onClick={()=>decide(action)}>{action==='APPROVE'?t.approve:action==='REJECT'?t.reject:t.return}</Button>)}</Stack><Button disabled={busy} onClick={close}>{t.close}</Button>
+  </Stack></Paper>}
+  {!data.items.length&&<Typography>{t.empty}</Typography>}
+  {data.items.map(row=><Paper key={row.revisionId} variant="outlined" sx={{p:2}}><Stack spacing={1}>
+   <Typography>{row.operation} / v{row.version} / {row.state} / {row.current?'●':'○'}</Typography>
+   <Typography variant="caption">{row.requestId}{row.resubmittedFromRevisionId?' ← '+row.resubmittedFromRevisionId:''}</Typography>
+   <Typography>{row.leaveType??''} {row.reason}</Typography>
+   {row.days.map(d=><Typography key={d.workDate}>{d.workDate} — {d.leavePortion??(t.minutes+': '+d.requestedOvertimeMinutes)}</Typography>)}
+   {data.kind==='OVERTIME'&&<Typography>{t.actual}</Typography>}
+   <Typography variant="subtitle2">{t.history}</Typography>
+   {row.decisions.map((d,i)=><Typography key={i} variant="body2">{d.step}: {d.action} · {d.actionAt} {d.comment??''}</Typography>)}
+   <Stack direction="row" gap={1}>
+    {row.canResubmit&&<Button disabled={busy||!!draft||!!review} onClick={()=>start('RESUBMISSION',row)}>{t.resubmit}</Button>}
+    {row.canAmend&&<><Button disabled={busy||!!draft||!!review} onClick={()=>start('CORRECTION',row)}>{t.correct}</Button><Button disabled={busy||!!draft||!!review} onClick={()=>start('CANCELLATION',row)}>{t.cancel}</Button></>}
+    {row.canReview&&<Button disabled={busy||!!draft||!!review} onClick={()=>{close();setReview({row,reason:''});}}>{t.history} / {t.approve}</Button>}
+   </Stack>
+  </Stack></Paper>)}
+ </Stack>;
+}
