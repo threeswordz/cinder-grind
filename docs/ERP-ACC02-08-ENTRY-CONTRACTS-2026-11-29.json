@@ -1,0 +1,526 @@
+{
+  "version": 1,
+  "status": "PREPARATION_ONLY_NOT_RUNTIME_AUTHORITY",
+  "sourceMain": "d517b88c9eff001fd829599eb638214896164f0f",
+  "planning": "13549fe74d818c526a2fdac5cd3029a21c7f8540",
+  "integratedEvidence": "080fdcbbb6ffd804ea8b5e2805b5349d1d0a3437",
+  "pr474Observed": "edac2c99ce023c9098f59a485e4a060efaca20f3",
+  "authorization": "#469 comment7252632568; #414 comment725265",
+  "sourceEvidence": {
+    "native": "46223458747/141223112229",
+    "http": "46224941324/141227761423",
+    "browser": "46229516454/141241964922",
+    "localeProject": "46230944163/141246364566"
+  },
+  "split": {
+    "A": 118,
+    "B": 75,
+    "C": 96,
+    "D": 64
+  },
+  "packages": [
+    {
+      "id": "ACC-02",
+      "lane": "A",
+      "hours": 63,
+      "requires": [
+        "ACC-01"
+      ],
+      "sources": [
+        [
+          "apps/api/src/finance/finance.service.ts",
+          "createInvoice/addLine/submit/approve/revalidateInvoiceSources/claimReplay"
+        ],
+        [
+          "apps/api/src/subcontracts/subcontracts-certification.service.ts",
+          "financeReference/approveCertification/reverseCertification"
+        ]
+      ],
+      "models": [
+        "SupplierInvoice",
+        "SupplierInvoiceItem",
+        "SubcontractCertification",
+        "PurchaseOrderLine",
+        "GoodsReceiptItem"
+      ],
+      "first": "Read-only approved matched supplier-invoice evidence snapshot; derive candidate liability event from immutable approval and item source facts; hold mismatches. No credit/settlement activation.",
+      "event": "AP_RECOGNIZED: SupplierInvoice.id + immutable final approval evidence; credit/reversal uses separately approved correction identity linked to original, not invoice edits. Certification event belongs here only for recognition, not payment.",
+      "mapping": "Proposed symbolic Dr expense/asset/GR clearing as accountant determines; Cr AP. No automatic double counting DirectCostPosting, GR or subcontract certification.",
+      "decisions": [
+        "Accountant/Nancy approve recognition and GR clearing versus expense, COA, tax/gross basis, source quantities and price tolerance (none inferred), credit/correction policy and evidence.",
+        "Porn/Jai confirm source correction evidence and hold release; Nancy remains AP approval."
+      ],
+      "paths": [
+        "apps/api/src/accounting/successors/ap/",
+        "apps/web/src/accounting/successors/ap/"
+      ],
+      "vectors": [
+        [
+          "MATCHED",
+          "POSITIVE",
+          "Approved matched invoice 100.01 THB produces one proposed liability event, exact balanced 10001 satang; no operational mutation."
+        ],
+        [
+          "HOLD",
+          "DENIAL",
+          "Quantity/price discrepancy, missing approved PO/GR or missing correction evidence => no candidate recognition/release."
+        ],
+        [
+          "REPLAY",
+          "REPLAY",
+          "Same immutable approval/source snapshot => same key; changed amount under same key => conflict."
+        ],
+        [
+          "ROLLBACK",
+          "ROLLBACK",
+          "Injected audit/ledger failure leaves no event/journal; source invoice unchanged."
+        ],
+        [
+          "CREDIT",
+          "DENIAL",
+          "Credit without separate approved correction identity/original relation => hold; no invoice overwrite."
+        ]
+      ]
+    },
+    {
+      "id": "ACC-03",
+      "lane": "A",
+      "hours": 55,
+      "requires": [
+        "ACC-01"
+      ],
+      "sources": [
+        [
+          "apps/api/src/finance/client-invoice.service.ts",
+          "create/submit/approve/accountsReceivable/retainedDecisionEvidence"
+        ],
+        [
+          "apps/api/src/budget/customer-boq.service.ts",
+          "history/decide"
+        ],
+        [
+          "apps/api/src/cost-control/project-variation.service.ts",
+          "approve/createReversal"
+        ],
+        [
+          "apps/api/src/finance/retention.service.ts",
+          "list"
+        ]
+      ],
+      "models": [
+        "ClientInvoice",
+        "ClientInvoiceItem",
+        "ClientReceiptAllocation",
+        "CustomerBoqVersion",
+        "ProjectVariation"
+      ],
+      "first": "Explicit Ben work-confirmation evidence to one Porn issuance candidate; reconcile FIN-013 approved-only current read contract before implementing recognition. Do not bypass existing approval or add second billing approval.",
+      "event": "AR_ISSUED: ClientInvoice.id + immutable issuance receipt tied to Ben-confirmed work/contract instalment and approved VO. Receipts belong ACC-04; no duplicate receivable for billing and invoice.",
+      "mapping": "Proposed Dr AR / Cr approved revenue and separately approved tax components; contract-specific retention as accountant directs; receipt allocation does not recognize revenue again.",
+      "decisions": [
+        "Owner/Nancy/Porn confirm state transition/actor configuration resolving FIN-013 versus DEC-047 immediate AR on issuance; missing ACC14 verifier and ACC16 actor wording must be recovered.",
+        "Accountant approves recognition, contract-specific retention base/rate/rounding, discounts/tax, credit-note and other-income treatment. Quotation approval by Nancy retained; borrowing not revenue or company lending."
+      ],
+      "paths": [
+        "apps/api/src/accounting/successors/ar/",
+        "apps/web/src/accounting/successors/ar/"
+      ],
+      "vectors": [
+        [
+          "ISSUE",
+          "POSITIVE",
+          "Ben-confirmed 250.05 THB issuance by Porn yields one AR candidate immediately; no repeated approval."
+        ],
+        [
+          "UNCONFIRMED",
+          "DENIAL",
+          "Missing Ben confirmation, wrong actor, unapproved VO/quotation or duplicate instalment => no issue event."
+        ],
+        [
+          "REPLAY",
+          "REPLAY",
+          "Same issuance receipt yields same identity; different amount for same key conflicts."
+        ],
+        [
+          "ROLLBACK",
+          "ROLLBACK",
+          "Failure between issuance evidence and journal leaves no partial entry; source transition rollback if atomic design approved."
+        ],
+        [
+          "RETENTION",
+          "DENIAL",
+          "No universal percentage/base or tax assumption; absent contract rule blocks retention-bearing candidate."
+        ]
+      ]
+    },
+    {
+      "id": "ACC-04",
+      "lane": "B",
+      "hours": 75,
+      "requires": [
+        "ACC-01",
+        "ACC-02",
+        "ACC-03"
+      ],
+      "sources": [
+        [
+          "apps/api/src/finance/payment.service.ts",
+          "create/addAllocation/submit/approve/cancel/assertTargetCapacity/claimReplay"
+        ],
+        [
+          "apps/api/src/finance/cash-flow.service.ts",
+          "portfolioProjectCashFlows/projectCashFlow"
+        ],
+        [
+          "apps/api/src/finance/retention.service.ts",
+          "list"
+        ],
+        [
+          "apps/api/src/subcontracts/subcontracts-certification.service.ts",
+          "financeReference/reverseCertification"
+        ]
+      ],
+      "models": [
+        "Payment",
+        "SupplierPaymentAllocation",
+        "ClientReceiptAllocation",
+        "SubcontractPaymentAllocation",
+        "RetentionLedgerEntry"
+      ],
+      "first": "Read-only exact allocation and channel evidence snapshot, distinguish approval/execution/clearance from current APPROVED/CANCELLED state. First synthetic settlement and linked failure reversal only after rule approval.",
+      "event": "SETTLEMENT_EXECUTED: Payment.id + immutable execution/clearance evidence + allocation IDs; FAILED_SETTLEMENT: unique Porn-confirmed failure evidence, linked to original. One payment journal per event, not one per report/approval.",
+      "mapping": "Proposed outbound Dr AP/subcontract payable Cr bank/cash, inbound Dr bank/cash Cr AR; explicit unallocated/advance/retention/WHT only with approved accounts; failure reverses exact original allocated satang once.",
+      "decisions": [
+        "Porn confirms failed transfer/returned cheque and restores AP; Nancy checks monthly reconciliation (Porn 1st), approves payments; Ben cheque signature. No extra Nancy failure approval.",
+        "Accountant/Nancy confirm recognition point per channel, evidence stages, cash/bank clearing and reconciliation cutoffs, payment limits, refunds/advances, residuals and partial allocation. #245 allocation/XP-D01 owned PB5; no overlap.",
+        "Known regular 15th/month-end, complete docs 7 working days before; holiday/out-of-cycle and additional partial requests unresolved. Separate MKE/TCJ petty-cash limits and narrow exceptions retained."
+      ],
+      "paths": [
+        "apps/api/src/accounting/successors/settlement/",
+        "apps/web/src/accounting/successors/settlement/"
+      ],
+      "vectors": [
+        [
+          "ALLOCATED",
+          "POSITIVE",
+          "Payment 100.01 split 60.00+40.01, no residual, one settlement event, exact THB."
+        ],
+        [
+          "CAPACITY",
+          "DENIAL",
+          "Over-allocation, foreign target, missing channel evidence, mere approval without required execution => hold."
+        ],
+        [
+          "REPLAY",
+          "REPLAY",
+          "Same execution/clearance evidence returns original; altered allocation conflicts."
+        ],
+        [
+          "ROLLBACK",
+          "ROLLBACK",
+          "Injected failure leaves allocation/source balances unchanged and no partial journal."
+        ],
+        [
+          "FAILED",
+          "POSITIVE",
+          "Porn-confirmed returned cheque reverses exact 100.01 and restores AP once; second failure replay no double restoration."
+        ],
+        [
+          "CROSS",
+          "DENIAL",
+          "Cross-Company or unapproved #245 cross-Project split cannot be silently enabled."
+        ]
+      ]
+    },
+    {
+      "id": "ACC-05",
+      "lane": "C",
+      "hours": 60,
+      "requires": [
+        "ACC-01",
+        "ACC-02",
+        "ACC-03",
+        "ACC-04"
+      ],
+      "sources": [
+        [
+          "apps/api/src/finance/finance.service.ts",
+          "getInvoice/accountsPayable"
+        ],
+        [
+          "apps/api/src/finance/client-invoice.service.ts",
+          "get/accountsReceivable"
+        ],
+        [
+          "apps/api/src/finance/payment.service.ts",
+          "get"
+        ],
+        [
+          "apps/api/src/finance/retention.service.ts",
+          "list"
+        ]
+      ],
+      "models": [
+        "SupplierInvoice",
+        "ClientInvoice",
+        "Payment"
+      ],
+      "first": "Dated accountant-approved tax rule registry and synthetic input/output evidence projection; no rates or filing assumptions; no statutory activation.",
+      "event": "TAX_FACT: immutable source invoice/payment evidence ID + component + rule revision/effective date; distinct correction identity linked to source. Tax component included once in originating journal, not duplicated by report export.",
+      "mapping": "Symbolic input/output VAT, WHT payable/receivable and settlement components only after approved mapping; do not derive rates from payment totals.",
+      "decisions": [
+        "Thai accountant supplies current effective-law sources, dated rates/exemptions/tax point, VAT base, WHT applicability, rounding, certificate numbering, periods, correction rules, signed report/form templates; Nancy approves accounting configuration.",
+        "Porn supplies document evidence. Accountant checks/filing and tax payable advice; no direct ERP login; no fabricated statutory values."
+      ],
+      "paths": [
+        "apps/api/src/accounting/successors/tax/",
+        "apps/web/src/accounting/successors/tax/"
+      ],
+      "vectors": [
+        [
+          "DATED",
+          "POSITIVE",
+          "Synthetic rule revision with explicitly supplied components 100.01+7.00=107.01; exact arithmetic only, 7.00 is fixture amount not a rate."
+        ],
+        [
+          "NO_RULE",
+          "DENIAL",
+          "Missing effective rule, ambiguous tax base or expired revision => hold, never default to zero or guessed rate."
+        ],
+        [
+          "REPLAY",
+          "REPLAY",
+          "Same source/component/revision deduplicates; changed payload conflicts."
+        ],
+        [
+          "ROLLBACK",
+          "ROLLBACK",
+          "Failed journal or certificate export does not mark tax fact posted or filed."
+        ],
+        [
+          "CORRECTION",
+          "DENIAL",
+          "Historical rule not overwritten; new correction must reference original and approved revision."
+        ]
+      ]
+    },
+    {
+      "id": "ACC-06",
+      "lane": "C",
+      "hours": 36,
+      "requires": [
+        "ACC-01"
+      ],
+      "sources": [
+        [
+          "apps/api/src/equipment/equipment-asset-register.service.ts",
+          "read/set/scoped/versions"
+        ],
+        [
+          "apps/api/src/equipment/equipment.service.ts",
+          "operational equipment source"
+        ],
+        [
+          "apps/api/src/cost-control/direct-cost.service.ts",
+          "create/approve/createReversal"
+        ]
+      ],
+      "models": [
+        "Equipment",
+        "DirectCostPosting"
+      ],
+      "first": "Read-only CG##### registered asset evidence to proposed depreciation schedule for one synthetic asset, with approved cost/date/life/residual supplied; no valuation defaults.",
+      "event": "DEPRECIATION_PERIOD: Equipment.id + immutable asset accounting basis revision + fiscal period ID; linked correction/reversal event, no overwrite of Jai register. Disposal source must be separately approved.",
+      "mapping": "Proposed Dr depreciation expense Cr accumulated depreciation; cost/asset disposal mapping separately approved. Operational equipment assignment is not a financial posting.",
+      "decisions": [
+        "Jai owns operational register; Nancy owns depreciation; accountant supplies capitalization threshold, acquisition/ready date, basis, method/useful life/residual, prorating, disposal/impairment and rounding; approve periods and opening asset evidence.",
+        "No actual cost or depreciation from CG number alone."
+      ],
+      "paths": [
+        "apps/api/src/accounting/successors/assets/",
+        "apps/web/src/accounting/successors/assets/"
+      ],
+      "vectors": [
+        [
+          "SCHEDULE",
+          "POSITIVE",
+          "Explicit synthetic approved basis 120.00 and fixture allocation 12.00 for one period; balanced 1200 satang and immutable basis."
+        ],
+        [
+          "MISSING",
+          "DENIAL",
+          "Missing basis/life/method or foreign/unregistered asset => no candidate; no inferred default."
+        ],
+        [
+          "REPLAY",
+          "REPLAY",
+          "Same asset/basis/period one event, changed amount conflicts."
+        ],
+        [
+          "ROLLBACK",
+          "ROLLBACK",
+          "Failed audit/ledger leaves no depreciation entry and no change to asset register."
+        ],
+        [
+          "CLOSE",
+          "DENIAL",
+          "Locked period or attempted duplicate depreciation after asset correction => hold/linked correction only."
+        ]
+      ]
+    },
+    {
+      "id": "ACC-07",
+      "lane": "D",
+      "hours": 30,
+      "requires": [
+        "ACC-01",
+        "HR-04",
+        "HR-05"
+      ],
+      "sources": [
+        [
+          "apps/api/src/cost-control/direct-cost.service.ts",
+          "assertDimensions/create/approve/createReversal"
+        ],
+        [
+          "apps/api/src/accounting/synthetic-ledger.service.ts",
+          "integrated PR source: preview/saveDraft/postDraft/reverse/balance"
+        ]
+      ],
+      "models": [
+        "DirectCostPosting",
+        "GlJournal",
+        "GlJournalLine"
+      ],
+      "first": "Restricted synthetic approved payroll summary adapter contract only; await HR04/05 exact approved payroll run and allocation source, no parallel payroll formula or source schema ownership.",
+      "event": "PAYROLL_APPROVED: immutable approved HR payroll run/revision ID + Company + accounting period; settlement separately identified, corrections linked; summary excludes employee-level identity/salary outside approved audience.",
+      "mapping": "Proposed Dr payroll expense by authorized Project/cost dimension Cr payroll liability; settlement/withholding only approved mappings. No double count from DirectCostPosting or individual attendance.",
+      "decisions": [
+        "PB4 owns D01–17 payroll rules/approval and synthetic pay vectors; HR source owners must publish exact approved run/revision, allocation, correction and privacy contract; accountant/Nancy approve GL accounts and recognition.",
+        "Payroll processor/checker and permitted salary-visible actors remain as approved HR policy, not inferred from Finance role; no pay rates or statutory formulas in this lane."
+      ],
+      "paths": [
+        "apps/api/src/accounting/successors/payroll-gl/",
+        "apps/web/src/accounting/successors/payroll-gl/"
+      ],
+      "vectors": [
+        [
+          "SUMMARY",
+          "POSITIVE",
+          "Synthetic approved aggregate 200.03 THB, authorized dimensions sum exactly 20003 satang; no employee/salary detail in GL evidence."
+        ],
+        [
+          "PRIVACY",
+          "DENIAL",
+          "Unapproved run, missing allocation, cross-Company or unauthorized salary drilldown => deny."
+        ],
+        [
+          "REPLAY",
+          "REPLAY",
+          "Same immutable approved run/period one event; changed payload conflicts."
+        ],
+        [
+          "ROLLBACK",
+          "ROLLBACK",
+          "Failure leaves HR approved run immutable, no partial ledger/cost posting."
+        ],
+        [
+          "CORRECT",
+          "DENIAL",
+          "New payroll correction cannot overwrite prior journal or silently reclassify source."
+        ]
+      ]
+    },
+    {
+      "id": "ACC-08",
+      "lane": "D",
+      "hours": 34,
+      "requires": [
+        "ACC-01",
+        "ACC-02",
+        "ACC-03",
+        "ACC-04",
+        "ACC-05",
+        "ACC-06",
+        "ACC-07"
+      ],
+      "sources": [
+        [
+          "apps/api/src/accounting/synthetic-ledger.service.ts",
+          "integrated PR source: balance/journals/journalBySource/lockPeriod"
+        ],
+        [
+          "apps/api/src/reporting/reporting.service.ts",
+          "portfolioSignals/procurement/projectEngineer"
+        ],
+        [
+          "apps/api/src/finance/cash-flow.service.ts",
+          "projectCashFlow/portfolioProjectCashFlows"
+        ],
+        [
+          "apps/api/src/finance/retention.service.ts",
+          "list"
+        ]
+      ],
+      "models": [
+        "GlPeriod",
+        "GlJournal",
+        "GlJournalLine",
+        "RetentionLedgerEntry"
+      ],
+      "first": "Read-only period tie-out from canonical posted lines and operational subledgers, immutable close checklist/export manifest. Existing ACC01 lock retained; no reopening policy inferred.",
+      "event": "PERIOD_CLOSE: Company + GlPeriod.id + immutable approved close checklist digest; EXPORT: close/checklist revision + artifact manifest. Reports/exports never create a journal. Any approved adjustment uses canonical linked event.",
+      "mapping": "No new Dr/Cr for reporting; posted journals only; exact opening/period movement/closing tie-out using approved opening source. Financial statements need accountant-approved classification and presentation.",
+      "decisions": [
+        "Porn prepares/records GL; external accountant checks corrections and prepares statements, monthly/on-request Excel/PDF/original files; no direct login or CSV/API mandate.",
+        "Nancy/accountant approve fiscal dates, opening balances, close checklist, materiality, reconciliation signoff, export templates, privacy redaction and reopening/correction policy; no fabricated balance or signed acceptance."
+      ],
+      "paths": [
+        "apps/api/src/accounting/successors/close-report/",
+        "apps/web/src/accounting/successors/close-report/"
+      ],
+      "vectors": [
+        [
+          "TIE",
+          "POSITIVE",
+          "Posted debit/credit 123.45 each, draft excluded, source and subledger differences explained; no reporting journal."
+        ],
+        [
+          "CLOSE_DENIAL",
+          "DENIAL",
+          "Unreconciled balance, missing approved opening/close evidence or unauthorized actor => no close/export approval."
+        ],
+        [
+          "REPLAY",
+          "REPLAY",
+          "Identical close/export manifest yields same immutable receipt; altered content conflicts."
+        ],
+        [
+          "ROLLBACK",
+          "ROLLBACK",
+          "Export failure does not lock period or mark external handoff complete."
+        ],
+        [
+          "LEAK",
+          "DENIAL",
+          "Cross-Company or restricted payroll detail in export blocked; attachment originals permission checked."
+        ]
+      ]
+    }
+  ],
+  "sharedOwnership": [
+    "apps/api/prisma/schema.prisma",
+    "apps/api/prisma/migrations/",
+    "canonical GL source-event/mapping/ledger service",
+    "shared authorization catalog and role grants",
+    "module/route registration and navigation",
+    "cross-lane event contracts, validation driver, release PR and central forecast"
+  ],
+  "externalOwnership": [
+    "PB4: HR04/05 payroll rules and source",
+    "PB5: #245 allocation XP-D01",
+    "PB6: production controls",
+    "PB7: retained intake/UAT",
+    "Release Coordinator: integration and gate admission"
+  ]
+}
