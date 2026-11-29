@@ -46,6 +46,15 @@ export function schemaDifference(a,b,ownerA,ownerB){
 export function verifyBlockedReceipt(r){
  need(r?.status==='SUCCESSOR_PHASE_B3_BLOCKED'&&r.phase==='COMPARE'&&r.reason==='ASSERTION_MISMATCH'&&r.claimed===true&&r.automaticRetryAllowed===false&&r.productionAuthorized===false,'BLOCKED_RECEIPT');
 }
+// Cleanup is permitted only after a confirmed successful start, never merely an attempted start.
+// The caller independently verifies the pinned container configuration and local custody.
+export function cleanupStartedAt(o,c){
+ need(o.startConfirmed===true&&c?.Id===o.pin.id&&c.State?.Running===true,'STOP_IDENTITY');
+ const stamp=c.State.StartedAt;
+ need(typeof stamp==='string'&&Number.isFinite(Date.parse(stamp))&&Date.parse(stamp)>Date.parse(o.initialStarted),'STOP_IDENTITY');
+ if(o.startedAt)need(stamp===o.startedAt,'STOP_IDENTITY');
+ return stamp;
+}
 export async function runDiagnostic(args){
  let source,result,phase='INPUT',cleanup=false,guard,stop;
  const owned=[];
@@ -96,11 +105,12 @@ export async function runDiagnostic(args){
     const data=join(p,'pgdata'),credentials=join(p,'pg-private'),dirs=[p,data,credentials,...Object.values(paths)];
     const pin={id:c.Id,sourceId:source.sourceContainerId,name:container(t),image:source.sourceImageId,runId:t.runId,data,credentials,adminRole:admin(t)};
     verifyM7TargetContainer(c,pin,{running:false});
-    owned.push({t,paths,inv,pin,dirs,ids:await Promise.all(dirs.map(dir)),credentialHash:hash(await inventory(credentials)),initialStarted:c.State.StartedAt,initialFinished:c.State.FinishedAt,running:false,started:false,finished:false});
+    owned.push({t,paths,inv,pin,dirs,ids:await Promise.all(dirs.map(dir)),credentialHash:hash(await inventory(credentials)),initialStarted:c.State.StartedAt,initialFinished:c.State.FinishedAt,running:false,started:false,startConfirmed:false,finished:false});
   }
   need(owned[0].credentialHash!==owned[1].credentialHash,'CREDENTIAL_ALIAS');
+  const checkCustody=async o=>{same(await Promise.all(o.dirs.map(dir)),o.ids);same(hash(await inventory(o.pin.credentials)),o.credentialHash);same(await storage(o.paths),o.inv);};
   const check=async(o,running)=>{
-    same(await Promise.all(o.dirs.map(dir)),o.ids);same(hash(await inventory(o.pin.credentials)),o.credentialHash);same(await storage(o.paths),o.inv);
+    await checkCustody(o);
     const c=await inspect(o.pin.id);verifyM7TargetContainer(c,o.pin,{running});
     if(!o.started)same([c.State.StartedAt,c.State.FinishedAt],[o.initialStarted,o.initialFinished]);
     if(running){need(!o.startedAt||c.State.StartedAt===o.startedAt,'RESTART');o.startedAt=c.State.StartedAt;}
@@ -108,8 +118,8 @@ export async function runDiagnostic(args){
     return c;
   };
   guard=async()=>{await verifyOriginal();same(await Promise.all(protectedPaths.map(dir)),protectedIds);same(await read('result-private.json'),blocked);same(await read('attempt-private.json'),attempt);same(await read('capture-private.json'),cap);same(await readM7PrivateTerminalReceipt(join(parent,'result-private.json')),b1);same(await readM7PrivateTerminalReceipt(join(parent,'upgraded-state-private.json')),state);need(await verifyM7PairedManifest(cap.manifest)===true,'MANIFEST_DRIFT');await absent(join(root,'restored-state-private.json'));for(const o of owned)await check(o,o.running);return true;};
-  stop=async o=>{if(!o.started||o.finished)return;const c=await inspect(o.pin.id);if(c.State.Running){verifyM7TargetContainer(c,o.pin,{running:true});need(o.startedAt&&c.State.StartedAt===o.startedAt,'STOP_IDENTITY');await pod('stop','--time','10',o.pin.id);}const stopped=await inspect(o.pin.id);verifyM7TargetContainer(stopped,o.pin,{running:false});o.startedAt=stopped.State.StartedAt;o.running=false;o.finished=true;o.finishedAt=stopped.State.FinishedAt;await check(o,false);};
-  const start=async o=>{await guard();await check(o,false);o.started=true;await pod('start',o.pin.id);o.running=true;const launched=await inspect(o.pin.id);verifyM7TargetContainer(launched,o.pin,{running:true});need(launched.State.StartedAt!==o.initialStarted,'START_IDENTITY');o.startedAt=launched.State.StartedAt;let ready=false;for(let i=0;i<60;i++){await check(o,true);try{await pod('exec',o.pin.id,'pg_isready','-h','/var/run/postgresql','-U',admin(o.t),'-d','postgres');ready=true;break;}catch{await sleep(1000);}}need(ready,'NOT_READY');need(await pod('exec',o.pin.id,'/bin/busybox','ls','/sys/class/net')==='lo','NETWORK');const routes=await pod('exec',o.pin.id,'/bin/busybox','cat','/proc/net/route');need(routes.split('\n').slice(1).every(l=>!l.trim()||l.split(/\s+/)[0]==='lo'),'NETWORK_ROUTE');};
+  stop=async o=>{if(!o.started||o.finished)return;const c=await inspect(o.pin.id);if(c.State.Running){await checkCustody(o);verifyM7TargetContainer(c,o.pin,{running:true});o.startedAt=cleanupStartedAt(o,c);await pod('stop','--time','10',o.pin.id);}const stopped=await inspect(o.pin.id);verifyM7TargetContainer(stopped,o.pin,{running:false});if(o.startedAt)need(stopped.State.StartedAt===o.startedAt,'STOP_IDENTITY');else if(!o.startConfirmed)same([stopped.State.StartedAt,stopped.State.FinishedAt],[o.initialStarted,o.initialFinished]);else need(Date.parse(stopped.State.StartedAt)>Date.parse(o.initialStarted),'STOP_IDENTITY');o.startedAt=stopped.State.StartedAt;o.running=false;o.finished=true;o.finishedAt=stopped.State.FinishedAt;await check(o,false);};
+  const start=async o=>{await guard();await check(o,false);o.started=true;await pod('start',o.pin.id);o.startConfirmed=true;o.running=true;const launched=await inspect(o.pin.id);verifyM7TargetContainer(launched,o.pin,{running:true});o.startedAt=cleanupStartedAt(o,launched);let ready=false;for(let i=0;i<60;i++){await check(o,true);try{await pod('exec',o.pin.id,'pg_isready','-h','/var/run/postgresql','-U',admin(o.t),'-d','postgres');ready=true;break;}catch{await sleep(1000);}}need(ready,'NOT_READY');need(await pod('exec',o.pin.id,'/bin/busybox','ls','/sys/class/net')==='lo','NETWORK');const routes=await pod('exec',o.pin.id,'/bin/busybox','cat','/proc/net/route');need(routes.split('\n').slice(1).every(l=>!l.trim()||l.split(/\s+/)[0]==='lo'),'NETWORK_ROUTE');};
   await guard();
   const readSql=async(id,t,sql,asAdmin=false)=>{const out=await pod('exec','--env','PGPASSFILE=/run/m7-private/pgpass',id,'psql','-X','-qAt','-w','-v','ON_ERROR_STOP=1','-h','/var/run/postgresql','-U',asAdmin?admin(t):role(t),'-d',asAdmin?'postgres':name(t),'-c','BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; '+sql+'; COMMIT');return JSON.parse(out);};
   const dbIdentity=async(id,t)=>{const x=await readSql(id,t,"SELECT json_build_object('cluster',system_identifier::text,'version',current_setting('server_version_num'),'oid',(SELECT oid::text::bigint FROM pg_database WHERE datname='"+name(t)+"'),'role',(SELECT rolname FROM pg_roles WHERE rolname='"+role(t)+"'),'database','"+name(t)+"','sessions',(SELECT count(*) FROM pg_stat_activity WHERE datname='"+name(t)+"'),'sourceRoleSafe',(SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin OR EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=pg_roles.oid OR m.roleid=pg_roles.oid)) FROM pg_roles WHERE rolname='"+role(t)+"')) FROM pg_control_system()",true);need(x.version==='170011'&&x.sessions===0&&x.sourceRoleSafe===true&&x.role===role(t)&&x.database===name(t),'DB_IDENTITY');return {cluster:x.cluster,oid:x.oid,database:x.database,role:x.role};};
