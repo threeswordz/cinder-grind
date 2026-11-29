@@ -6,6 +6,7 @@ import { ConflictException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
+import { persistXpTestSession } from '../authorization/xp-test-session.fixture';
 import { ApprovalAdminService } from './approval-admin.service';
 
 function authContext(companyId: string, userId: string): AuthenticatedUserContext {
@@ -52,7 +53,7 @@ test('approval matrix administration protects historical workflow meaning', asyn
       prisma,
       new AuditService(prisma),
     );
-    const auth = authContext(company.id, admin.id);
+    const auth = await persistXpTestSession(prisma, authContext(company.id, admin.id));
 
     const workflow = await service.createWorkflow(
       { auth },

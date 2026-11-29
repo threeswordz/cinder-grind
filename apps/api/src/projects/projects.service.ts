@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
+import { withXpAuthorityAdminWrite } from '../authorization/xp-authority-transaction';
 import { ProjectAccessService } from './project-access.service';
 
 type AuditContext = {
@@ -172,7 +173,8 @@ export class ProjectsService {
 
   async createProject(context: AuditContext, data: ProjectCreate) {
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      return await withXpAuthorityAdminWrite(this.prisma, context.auth, 'projects.project.create', async ({ tx, auth }) => {
+        context = { ...context, auth };
         await this.assertActiveCustomer(
           tx,
           context.auth.companyId,
@@ -257,7 +259,8 @@ export class ProjectsService {
     data: ProjectUpdate,
   ) {
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      return await withXpAuthorityAdminWrite(this.prisma, context.auth, 'projects.project.edit', async ({ tx, auth }) => {
+        context = { ...context, auth };
         await this.access.assertAccess(context.auth, projectId, tx);
 
         const before = await tx.project.findFirst({
@@ -375,7 +378,8 @@ export class ProjectsService {
     projectId: string,
     isActive: boolean,
   ) {
-    return this.prisma.$transaction(async (tx) => {
+    return withXpAuthorityAdminWrite(this.prisma, context.auth, 'projects.project.archive', async ({ tx, auth }) => {
+      context = { ...context, auth };
       await this.access.assertAccess(context.auth, projectId, tx);
       await tx.$queryRaw(
         Prisma.sql`SELECT "id"
@@ -457,7 +461,8 @@ export class ProjectsService {
     },
   ) {
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      return await withXpAuthorityAdminWrite(this.prisma, context.auth, 'projects.team.manage', async ({ tx, auth }) => {
+        context = { ...context, auth };
         await this.access.assertAccess(context.auth, projectId, tx);
         await this.assertActiveEmployee(
           tx,
@@ -512,7 +517,8 @@ export class ProjectsService {
     data: MemberInput,
   ) {
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      return await withXpAuthorityAdminWrite(this.prisma, context.auth, 'projects.team.manage', async ({ tx, auth }) => {
+        context = { ...context, auth };
         await this.access.assertAccess(context.auth, projectId, tx);
 
         const before = await tx.projectMember.findFirst({

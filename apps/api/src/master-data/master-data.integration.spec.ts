@@ -6,6 +6,7 @@ import { ConflictException, UnprocessableEntityException } from '@nestjs/common'
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
+import { persistXpTestSession } from '../authorization/xp-test-session.fixture';
 import { MasterDataService } from './master-data.service';
 
 function authContext(companyId: string, userId: string): AuthenticatedUserContext {
@@ -64,7 +65,7 @@ test('Master Data enforces company and active-reference boundaries', async () =>
       prisma,
       new AuditService(prisma),
     );
-    const auth = authContext(company.id, admin.id);
+    const auth = await persistXpTestSession(prisma, authContext(company.id, admin.id));
 
     const customer = await service.createCustomer(
       { auth },

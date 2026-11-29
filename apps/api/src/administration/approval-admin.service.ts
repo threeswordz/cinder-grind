@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
+import { withXpAuthorityAdminWrite } from '../authorization/xp-authority-transaction';
 
 type AuditContext = {
   auth: AuthenticatedUserContext;
@@ -79,7 +80,8 @@ export class ApprovalAdminService {
   ) {
     this.validateSteps(input.steps);
 
-    return this.prisma.$transaction(async (tx) => {
+    return withXpAuthorityAdminWrite(this.prisma, context.auth, 'admin.approval_matrix.manage', async ({ tx, auth }) => {
+      context = { ...context, auth };
       await this.assertRolesCompany(
         tx,
         context.auth.companyId,
@@ -146,26 +148,29 @@ export class ApprovalAdminService {
       isActive?: boolean;
     },
   ) {
-    const before = await this.prisma.approvalWorkflow.findFirst({
-      where: { id, companyId: context.auth.companyId },
-    });
-    if (!before) throw this.notFound();
+    return withXpAuthorityAdminWrite(this.prisma, context.auth, 'admin.approval_matrix.manage', async ({ tx, auth }) => {
+      context = { ...context, auth };
+      const before = await tx.approvalWorkflow.findFirst({
+        where: { id, companyId: context.auth.companyId },
+      });
+      if (!before) throw this.notFound();
 
-    const after = await this.prisma.approvalWorkflow.update({
-      where: { id },
-      data: input,
-    });
+      const after = await tx.approvalWorkflow.update({
+        where: { id },
+        data: input,
+      });
 
-    await this.audit.record({
-      ...context,
-      entityType: 'APPROVAL_WORKFLOW',
-      entityId: id,
-      action: 'UPDATE',
-      oldValues: before,
-      newValues: after,
-    });
+      await this.audit.record({
+        ...context,
+        entityType: 'APPROVAL_WORKFLOW',
+        entityId: id,
+        action: 'UPDATE',
+        oldValues: before,
+        newValues: after,
+      }, tx);
 
-    return after;
+      return after;
+    });
   }
 
   async replaceSteps(
@@ -175,7 +180,8 @@ export class ApprovalAdminService {
   ) {
     this.validateSteps(steps);
 
-    return this.prisma.$transaction(async (tx) => {
+    return withXpAuthorityAdminWrite(this.prisma, context.auth, 'admin.approval_matrix.manage', async ({ tx, auth }) => {
+      context = { ...context, auth };
       const workflow = await tx.approvalWorkflow.findFirst({
         where: {
           id: workflowId,
