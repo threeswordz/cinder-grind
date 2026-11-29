@@ -1,76 +1,39 @@
-name: Successor scoped evidence display only
+name: Successor historical release contract focused preflight
 on:
   push:
     branches: ['work-hr02-native-focused-20261129']
 permissions:
   contents: read
 jobs:
-  successor:
+  contract:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:17.11-alpine
-        env:
-          POSTGRES_DB: construction_erp
-          POSTGRES_USER: construction_erp
-          POSTGRES_PASSWORD: construction_erp_dev_only
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U construction_erp -d construction_erp"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    timeout-minutes: 8
     env:
-      EXACT_CANDIDATE: 7839b2979b0ad705c8d6269c09d6851310a47f10
-      PRIOR_INTEGRATED: 82ef97c3b66860ae122604402a95dc1a4cc6aec6
-      FROZEN_MAIN: d517b88c9eff001fd829599eb638214896164f0f
-      EXPECTED_PATHS: apps/api/src/hr/requests/synthetic-site-leave.service.ts apps/api/src/successor/successor-evidence-display.integration.spec.ts apps/web/src/hr/Hr03RequestPanel.tsx apps/web/src/hr/hr03-request-api.ts deploy/uat/hr03-evidence-display-browser-fixture.tsx deploy/uat/hr03-evidence-display-browser.mjs docs/ERP-SUCCESSOR-EVIDENCE-DISPLAY-2026-11-29.md
-      DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public
-      NODE_ENV: test
-      SUCCESSOR_DISPOSABLE_CONFIRMED: 'YES'
+      EXACT_CANDIDATE: 089e168b98205081555a085f585fdb82c92789c9
+      VERIFIED_RUNTIME: 7839b2979b0ad705c8d6269c09d6851310a47f10
+      EXPECTED_PATHS: deploy/release-candidate/ci-parallel-rehearsals.mjs deploy/release-candidate/historical-snapshot.mjs deploy/release-candidate/hr-upgrade.mjs deploy/release-candidate/legacy-fixture.mjs deploy/release-candidate/rehearse-migration.sh deploy/release-candidate/schema-contract.mjs deploy/release-candidate/successor-release-preflight.mjs deploy/release-candidate/successor-release-preflight.test.mjs deploy/release-candidate/verify-evidence.mjs docs/ERP-SUCCESSOR-RELEASE-GATE-PREFLIGHT-2026-11-29.md
     steps:
-      - name: Checkout exact integrated candidate
+      - name: Checkout exact release contract candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 7839b2979b0ad705c8d6269c09d6851310a47f10
+          ref: 089e168b98205081555a085f585fdb82c92789c9
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify affected paths and preserved schema
-        id: paths
+      - name: Verify runtime source unchanged and exact affected paths
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
-          git merge-base --is-ancestor "$PRIOR_INTEGRATED" HEAD
-          test "$(git diff --name-only "$PRIOR_INTEGRATED" HEAD)" = "$(printf '%s\n' $EXPECTED_PATHS | sort)"
-          test -z "$(git diff --name-only "$PRIOR_INTEGRATED" HEAD -- apps/api/prisma/)"
+          git merge-base --is-ancestor "$VERIFIED_RUNTIME" HEAD
+          test "$(git diff --name-only "$VERIFIED_RUNTIME" HEAD)" = "$(printf '%s\n' $EXPECTED_PATHS | sort)"
+          test -z "$(git diff --name-only "$VERIFIED_RUNTIME" HEAD -- apps packages deploy/uat pnpm-lock.yaml)"
           test "$(find apps/api/prisma/migrations -name migration.sql | wc -l)" -eq 191
-          node --check deploy/uat/hr03-evidence-display-browser.mjs
-      - name: Set up pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
-        with:
-          version: 12.6.0
-          run_install: false
+          bash -n deploy/release-candidate/rehearse-migration.sh
+          for file in deploy/release-candidate/{successor-release-preflight,schema-contract,historical-snapshot,hr-upgrade,legacy-fixture,verify-evidence,ci-parallel-rehearsals}.mjs; do node --check "$file"; done
       - name: Set up Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 24.21.0
-          cache: pnpm
-      - name: Install dependencies and generate disposable client
-        id: install
+      - name: Execute affected historical schema and evidence contract tests
         run: |
-          pnpm install --frozen-lockfile
-          pnpm prisma:generate
-      - name: Compile affected API and new test
-        run: pnpm --filter @construction-erp/api build
-      - name: Prepare fresh disposable database for new read projection test
-        run: pnpm prisma:migrate:deploy
-      - name: Execute new evidence display native HTTP test only
-        run: node --test --test-concurrency=1 apps/api/dist/successor/successor-evidence-display.integration.spec.js
-      - name: Typecheck affected web
-        if: ${{ !cancelled() && steps.paths.outcome == 'success' && steps.install.outcome == 'success' }}
-        run: pnpm --filter ./apps/web typecheck
-      - name: New evidence display Chromium only
-        if: ${{ !cancelled() && steps.paths.outcome == 'success' && steps.install.outcome == 'success' }}
-        run: node deploy/uat/hr03-evidence-display-browser.mjs
+          node --test deploy/release-candidate/successor-release-preflight.test.mjs deploy/release-candidate/schema-contract.test.mjs deploy/release-candidate/historical-snapshot.test.mjs deploy/release-candidate/ci-parallel-rehearsals.test.mjs
+          printf '%s\n' "SUCCESSOR_RELEASE_CONTRACT_FOCUSED_PASS candidate=$EXACT_CANDIDATE runtimeUnchanged=true fullSuiteExecuted=false"
