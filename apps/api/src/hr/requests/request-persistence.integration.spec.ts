@@ -11,6 +11,16 @@ import {ApprovalService} from '../../approval/approval.service';
 import {AuditService} from '../../audit/audit.service';
 import {SyntheticSiteLeaveService} from './synthetic-site-leave.service';
 import {hrFixture,hrFacts} from '../hr-test-fixture';
+import {Module} from '@nestjs/common';
+import {NestFactory,Reflector} from '@nestjs/core';
+import {AuthGuard} from '../../auth/auth.guard';
+import {CsrfGuard} from '../../auth/csrf.guard';
+import {SessionService} from '../../auth/session.service';
+import {PermissionGuard} from '../../authorization/permission.guard';
+import {AuthorizationService} from '../../authorization/authorization.service';
+import {securityHeadersMiddleware} from '../../common/security-headers';
+import {ProblemDetailsFilter} from '../../common/problem-details.filter';
+import {HR03_SYNTHETIC_SCOPES,Hr03SyntheticRequestController} from './hr03-synthetic-request.controller';
 
 test('HR03 persisted raw request and correction evidence uses canonical approvals',async t=>{
   const dir=await mkdtemp(path.join(tmpdir(),'erp-hr03-native-'));
@@ -135,6 +145,52 @@ test('HR03 persisted raw request and correction evidence uses canonical approval
       const pending=await service.submit(a.store.auth,{...command,requestId:randomUUID(),revisionId:randomUUID()});
       assert.equal((await service.list(a.hr.auth,{requestId:pending.requestId})).items.length,0);
       assert.equal((await service.list(a.foreman.auth,{requestId:pending.requestId})).items[0]!.canReview,true);
+      // Disposable HTTP composition only: exercise actual cookie sessions and CSRF without production registration.
+      const scopeId=randomUUID();
+      @Module({controllers:[Hr03SyntheticRequestController],providers:[
+        {provide:HR03_SYNTHETIC_SCOPES,useValue:new Map([[scopeId,service]])},
+        {provide:SessionService,useValue:f.sessions},AuthGuard,CsrfGuard,PermissionGuard,AuthorizationService,Reflector]})
+      class SyntheticRequestHttpModule {}
+      const app=await NestFactory.create(SyntheticRequestHttpModule,{logger:false});
+      try {
+        app.setGlobalPrefix('api/v1');app.use(securityHeadersMiddleware(false));app.useGlobalFilters(new ProblemDetailsFilter());
+        await app.listen(0,'127.0.0.1');
+        const base=await app.getUrl()+'/api/v1/hr/request-scopes/';
+        const call=async(actor:typeof a.store|undefined,route:string,status:number,body?:unknown,csrf=true)=>{
+          const res=await fetch(base+route,{method:body===undefined?'GET':'POST',headers:{
+            ...(actor?{Cookie:'erp_session='+actor.session.sessionToken}:{}),
+            ...(actor&&csrf?{'x-csrf-token':actor.session.csrfToken}:{}),
+            ...(body===undefined?{}:{'Content-Type':'application/json'})},
+            ...(body===undefined?{}:{body:JSON.stringify(body)})});
+          assert.equal(res.status,status,await res.clone().text());
+          assert.equal(res.headers.get('cache-control'),'private, no-store');
+          return await res.json() as {data?:unknown};
+        };
+        const root=scopeId+'/requests',httpCommand={...command,requestId:randomUUID(),revisionId:randomUUID()};
+        await call(undefined,root,401);
+        await call(a.outsider,root,404);
+        await call(a.store,randomUUID()+'/requests',404);
+        await call(a.store,root,403,httpCommand,false);
+        await call(a.store,root,404,{...httpCommand,employeeId:randomUUID()});
+        const submitted=await call(a.store,root,201,httpCommand);
+        assert.deepEqual(await call(a.store,root,201,httpCommand),submitted);
+        assert.equal((await service.list(a.hr.auth,{requestId:httpCommand.requestId})).items.length,0);
+        const decisionRoute=scopeId+'/revisions/'+httpCommand.revisionId+'/decisions';
+        await call(a.hr,decisionRoute,404,{expectedVersion:1,expectedStep:1,action:'APPROVE'});
+        await call(a.foreman,decisionRoute,403,{expectedVersion:1,expectedStep:1,action:'APPROVE'},false);
+        await call(a.foreman,decisionRoute,201,{expectedVersion:1,expectedStep:1,action:'RETURN',reason:'Correct dates'});
+        const payload=await call(a.store,root+'?requestId='+httpCommand.requestId,200);
+        assert.equal(JSON.stringify(payload).includes('RETURNED'),true);
+        assert.equal(JSON.stringify(payload).includes('salary'),false);
+        const resubmission={...httpCommand,revisionId:randomUUID(),expectedVersion:1,operation:'RESUBMISSION'};
+        await call(a.store,root,201,resubmission);
+        const newRoute=scopeId+'/revisions/'+resubmission.revisionId+'/decisions';
+        await call(a.foreman,newRoute,201,{expectedVersion:2,expectedStep:1,action:'APPROVE'});
+        await call(a.hr,newRoute,201,{expectedVersion:2,expectedStep:2,action:'APPROVE'});
+        await db.rolePermission.deleteMany({where:{roleId:a.store.role.id,permissionId:make.id}});
+        await call(a.store,root,404);
+        await call(a.store,root,403,httpCommand);
+      } finally {await app.close();}
       await db.rolePermission.deleteMany({where:{roleId:a.store.role.id,permissionId:make.id}});
       await assert.rejects(service.list(a.store.auth,{}));
       await assert.rejects(service.submit(a.store.auth,command));
