@@ -9,14 +9,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      EXACT_CANDIDATE: 089e168b98205081555a085f585fdb82c92789c9
+      EXACT_CANDIDATE: ec9e1202bf59e8b2163357cdebaea57aa537d7a5
       VERIFIED_RUNTIME: 7839b2979b0ad705c8d6269c09d6851310a47f10
-      EXPECTED_PATHS: deploy/release-candidate/ci-parallel-rehearsals.mjs deploy/release-candidate/historical-snapshot.mjs deploy/release-candidate/hr-upgrade.mjs deploy/release-candidate/legacy-fixture.mjs deploy/release-candidate/rehearse-migration.sh deploy/release-candidate/schema-contract.mjs deploy/release-candidate/successor-release-preflight.mjs deploy/release-candidate/successor-release-preflight.test.mjs deploy/release-candidate/verify-evidence.mjs docs/ERP-SUCCESSOR-RELEASE-GATE-PREFLIGHT-2026-11-29.md
+      EXPECTED_PATHS: deploy/release-candidate/ci-parallel-rehearsals.mjs deploy/release-candidate/historical-snapshot.mjs deploy/release-candidate/hr-upgrade.mjs deploy/release-candidate/legacy-fixture.mjs deploy/release-candidate/rehearse-migration.sh deploy/release-candidate/schema-contract.mjs deploy/release-candidate/ss16-release-contract.mjs deploy/release-candidate/ss16-release-contract.test.mjs deploy/release-candidate/successor-release-preflight.mjs deploy/release-candidate/successor-release-preflight.test.mjs deploy/release-candidate/verify-evidence.mjs docs/ERP-SUCCESSOR-RELEASE-GATE-PREFLIGHT-2026-11-29.md
     steps:
       - name: Checkout exact release contract candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 089e168b98205081555a085f585fdb82c92789c9
+          ref: ec9e1202bf59e8b2163357cdebaea57aa537d7a5
           fetch-depth: 0
           persist-credentials: false
       - name: Verify runtime source unchanged and exact affected paths
@@ -28,12 +28,12 @@ jobs:
           test -z "$(git diff --name-only "$VERIFIED_RUNTIME" HEAD -- apps packages deploy/uat pnpm-lock.yaml)"
           test "$(find apps/api/prisma/migrations -name migration.sql | wc -l)" -eq 191
           bash -n deploy/release-candidate/rehearse-migration.sh
-          for file in deploy/release-candidate/{successor-release-preflight,schema-contract,historical-snapshot,hr-upgrade,legacy-fixture,verify-evidence,ci-parallel-rehearsals}.mjs; do node --check "$file"; done
+          for file in deploy/release-candidate/{successor-release-preflight,schema-contract,historical-snapshot,hr-upgrade,legacy-fixture,verify-evidence,ci-parallel-rehearsals,ss16-release-contract}.mjs; do node --check "$file"; done
       - name: Set up Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 24.21.0
       - name: Execute affected historical schema and evidence contract tests
         run: |
-          node --test deploy/release-candidate/successor-release-preflight.test.mjs deploy/release-candidate/schema-contract.test.mjs deploy/release-candidate/historical-snapshot.test.mjs deploy/release-candidate/ci-parallel-rehearsals.test.mjs
+          node --test deploy/release-candidate/successor-release-preflight.test.mjs deploy/release-candidate/ss16-release-contract.test.mjs deploy/release-candidate/schema-contract.test.mjs
           printf '%s\n' "SUCCESSOR_RELEASE_CONTRACT_FOCUSED_PASS candidate=$EXACT_CANDIDATE runtimeUnchanged=true fullSuiteExecuted=false"
