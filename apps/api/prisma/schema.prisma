@@ -262,6 +262,7 @@ model Employee {
 }
 
 model User {
+  xpReceivingCheckOrigins XpReceivingCheckOrigin[]
   hrAttendanceRevisions HrAttendanceRevision[] @relation("HrAttendanceActor")
   hrWorkRequestMakers HrWorkRequestRevision[] @relation("HrWorkRequestMaker")
   glDraftActors GlJournalDraft[] @relation("GlDraftActor")
@@ -4777,4 +4778,45 @@ model XpCompanyAuthorityEpoch {
   company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@map("xp_company_authority_epoch")
+}
+
+
+// XP-D01 CHECK-01: dormant retention-safe proof. The future root check must
+// bind its exact ID/revision to this record before any route can be admitted.
+enum XpCheckSecurityScope {
+  SESSION
+  USER
+
+  @@map("xp_check_security_scope")
+}
+
+model XpReceivingCheckOrigin {
+  checkId         String   @id @map("check_id") @db.Uuid
+  revisionId      String   @map("revision_id") @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  checkerUserId   String   @map("checker_user_id") @db.Uuid
+  originSessionId String   @map("origin_session_id") @db.Uuid
+  roleCodes       String[] @map("role_codes")
+  permissionCodes String[] @map("permission_codes")
+  projectIds      String[] @map("project_ids") @db.Uuid
+  issuedAt        DateTime @default(dbgenerated("clock_timestamp()")) @map("issued_at") @db.Timestamptz(6)
+  authorityEpoch  BigInt   @map("authority_epoch")
+
+  checker User @relation(fields: [companyId, checkerUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  invalidation XpReceivingCheckInvalidation?
+
+  @@index([companyId, checkerUserId, originSessionId], map: "xp_check_origin_subject_idx")
+  @@map("xp_receiving_check_origins")
+}
+
+model XpReceivingCheckInvalidation {
+  checkId        String               @id @map("check_id") @db.Uuid
+  securityEventId String              @map("security_event_id") @db.Uuid
+  scope          XpCheckSecurityScope
+  invalidatedAt  DateTime             @default(dbgenerated("clock_timestamp()")) @map("invalidated_at") @db.Timestamptz(6)
+  authorityEpoch BigInt               @map("authority_epoch")
+
+  origin XpReceivingCheckOrigin @relation(fields: [checkId], references: [checkId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("xp_receiving_check_invalidations")
 }
