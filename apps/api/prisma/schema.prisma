@@ -4534,6 +4534,7 @@ model GlRuleRevision {
   version Int
   sourceType String @map("source_type") @db.VarChar(50)
   evidenceReference String @map("evidence_reference") @db.VarChar(200)
+  syntheticMapping Json? @map("synthetic_mapping")
   company Company @relation(fields:[companyId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   journals GlJournal[]
   drafts GlJournalDraft[]

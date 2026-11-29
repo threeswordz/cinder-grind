@@ -9,7 +9,8 @@ import * as input from '../hr/hr-input';
 type Tx=Prisma.TransactionClient;
 type Line=JournalLine&{projectId:string|null};
 type Command={sourceEventKey:string;periodId:string;ruleRevisionId:string;postingDate:Date;lines:Line[];reversesJournalId:string|null;draftRevisionId?:string};
-type Capability='view'|'draft'|'post'|'reverse';
+type Capability='view'|'draft'|'post'|'reverse'|'accounts'|'periods'|'mapping';
+type Mapping={debitAccountIds:string[];creditAccountIds:string[]};
 const deny=()=>new NotFoundException({code:'GL_NOT_FOUND'});
 const conflict=()=>new ConflictException({code:'GL_CONFLICT'});
 const invalid=()=>new UnprocessableEntityException({code:'GL_INVALID'});
@@ -47,9 +48,105 @@ export class SyntheticLedgerService {
   try{validateJournal(this.scope.companyId,lines);}catch{throw invalid();}
   return {sourceEventKey:event,periodId:input.uuid(v.periodId),ruleRevisionId:input.uuid(v.ruleRevisionId),postingDate:input.day(v.postingDate),lines,reversesJournalId:null};
  }
+ private mappingFacts(raw:unknown):Mapping{
+  const v=input.object(raw,['debitAccountIds','creditAccountIds']);
+  const ids=(value:unknown)=>{
+   if(!Array.isArray(value)||value.length<1||value.length>1000)throw invalid();
+   const result=value.map(input.uuid);
+   if(new Set(result).size!==result.length)throw invalid();
+   return result.sort();
+  };
+  return {debitAccountIds:ids(v.debitAccountIds),creditAccountIds:ids(v.creditAccountIds)};
+ }
+ private async pinnedMapping(tx:Tx){
+  const row=await tx.glRuleRevision.findFirst({where:{id:this.scope.ruleRevisionId,companyId:this.scope.companyId,sourceType,evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY'}});
+  if(!row||row.syntheticMapping===null)throw deny();
+  return {id:row.id,ruleCode:row.ruleCode,version:row.version,sourceType:row.sourceType,evidenceReference:row.evidenceReference,mapping:this.mappingFacts(row.syntheticMapping)};
+ }
+ /** Append-only synthetic COA. Existing journal account identity is not edited. */
+ async createAccount(supplied:AuthenticatedUserContext,raw:unknown){
+  const v=input.object(raw,['code','name','accountType']);
+  const code=input.text(v.code,50),name=input.text(v.name,200);
+  if(!/^SYN-[A-Z0-9-]+$/.test(code))throw invalid();
+  const accountType=input.choice(v.accountType,['ASSET','LIABILITY','EQUITY','REVENUE','EXPENSE'] as const);
+  return this.transaction(async tx=>{
+   const auth=await this.actor(tx,supplied,'accounts'),companyId=this.scope.companyId;
+   const old=await tx.glAccount.findUnique({where:{companyId_code:{companyId,code}}});
+   if(old){if(old.name!==name||old.accountType!==accountType||!old.isActive)throw conflict();return old;}
+   const row=await tx.glAccount.create({data:{companyId,code,name,accountType}});
+   await this.audit.record({auth,entityType:'GL_SYNTHETIC_ACCOUNT',entityId:row.id,action:'CREATE',newValues:{code,name,accountType},tx});
+   return row;
+  });
+ }
+ async accounts(supplied:AuthenticatedUserContext){
+  return this.transaction(async tx=>{
+   await this.actor(tx,supplied,'view');
+   const rows=await tx.glAccount.findMany({where:{companyId:this.scope.companyId},orderBy:{code:'asc'},take:1001});
+   if(rows.length>1000)throw conflict();return rows;
+  });
+ }
+ async createPeriod(supplied:AuthenticatedUserContext,raw:unknown){
+  const v=input.object(raw,['startDate','endDate']),startDate=input.day(v.startDate),endDate=input.day(v.endDate);
+  if(startDate>endDate)throw invalid();
+  return this.transaction(async tx=>{
+   const auth=await this.actor(tx,supplied,'periods'),companyId=this.scope.companyId;
+   const old=await tx.glPeriod.findUnique({where:{companyId_startDate:{companyId,startDate}}});
+   if(old){if(old.endDate.getTime()!==endDate.getTime())throw conflict();return old;}
+   if(await tx.glPeriod.count({where:{companyId,startDate:{lte:endDate},endDate:{gte:startDate}}}))throw conflict();
+   const row=await tx.glPeriod.create({data:{companyId,startDate,endDate}});
+   await this.audit.record({auth,entityType:'GL_SYNTHETIC_PERIOD',entityId:row.id,action:'CREATE',newValues:{startDate:startDate.toISOString(),endDate:endDate.toISOString()},tx});
+   return row;
+  });
+ }
+ async periods(supplied:AuthenticatedUserContext){
+  return this.transaction(async tx=>{
+   await this.actor(tx,supplied,'view');
+   const rows=await tx.glPeriod.findMany({where:{companyId:this.scope.companyId},orderBy:{startDate:'asc'},take:1001});
+   if(rows.length>1000)throw conflict();return rows;
+  });
+ }
+ /** One-way lock: reopening needs a separately approved policy. */
+ async lockPeriod(supplied:AuthenticatedUserContext,periodId:string){
+  input.uuid(periodId);
+  return this.transaction(async tx=>{
+   const auth=await this.actor(tx,supplied,'periods'),companyId=this.scope.companyId;
+   const old=await tx.glPeriod.findFirst({where:{id:periodId,companyId}});
+   if(!old)throw deny();
+   if(old.closedAt)return old;
+   const row=await tx.glPeriod.update({where:{id:old.id},data:{closedAt:new Date()}});
+   await this.audit.record({auth,entityType:'GL_SYNTHETIC_PERIOD',entityId:row.id,action:'LOCK',newValues:{closedAt:row.closedAt!.toISOString()},tx});
+   return row;
+  });
+ }
+ /** One immutable explicit mapping at the composition-pinned revision. */
+ async registerMapping(supplied:AuthenticatedUserContext,raw:unknown){
+  const v=input.object(raw,['ruleCode','version','mapping']),ruleCode=input.text(v.ruleCode,50),version=input.integer(v.version,1),mapping=this.mappingFacts(v.mapping);
+  if(!/^SYNTHETIC(?:-[A-Z0-9-]+)?$/.test(ruleCode))throw invalid();
+  return this.transaction(async tx=>{
+   const auth=await this.actor(tx,supplied,'mapping'),companyId=this.scope.companyId,id=this.scope.ruleRevisionId;
+   const old=await tx.glRuleRevision.findUnique({where:{id}});
+   if(old){
+    if(old.companyId!==companyId||old.sourceType!==sourceType||old.evidenceReference!=='DISPOSABLE_NATIVE_TEST_ONLY'||old.ruleCode!==ruleCode||old.version!==version||input.stable(old.syntheticMapping)!==input.stable(mapping))throw conflict();
+    return this.pinnedMapping(tx);
+   }
+   const accountIds=[...new Set([...mapping.debitAccountIds,...mapping.creditAccountIds])];
+   if(await tx.glAccount.count({where:{id:{in:accountIds},companyId,isActive:true}})!==accountIds.length)throw deny();
+   await tx.glRuleRevision.create({data:{id,companyId,ruleCode,version,sourceType,evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY',syntheticMapping:mapping}});
+   await this.audit.record({auth,entityType:'GL_SYNTHETIC_MAPPING',entityId:id,action:'REGISTER',newValues:{ruleCode,version,mapping},tx});
+   return this.pinnedMapping(tx);
+  });
+ }
+ async mapping(supplied:AuthenticatedUserContext){
+  return this.transaction(async tx=>{await this.actor(tx,supplied,'view');return this.pinnedMapping(tx);});
+ }
  private async validate(tx:Tx,c:Command){
   const companyId=this.scope.companyId;
-  if(c.ruleRevisionId!==this.scope.ruleRevisionId||!await tx.glRuleRevision.count({where:{id:c.ruleRevisionId,companyId,sourceType,evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY'}}))throw deny();
+  if(c.ruleRevisionId!==this.scope.ruleRevisionId)throw deny();
+  const {mapping}=await this.pinnedMapping(tx);
+  for(const line of c.lines){
+   const debit=c.reversesJournalId?line.side==='CREDIT':line.side==='DEBIT';
+   if(!(debit?mapping.debitAccountIds:mapping.creditAccountIds).includes(line.accountId))throw deny();
+  }
   const period=await tx.glPeriod.findFirst({where:{id:c.periodId,companyId,closedAt:null,startDate:{lte:c.postingDate},endDate:{gte:c.postingDate}}});
   if(!period)throw conflict();
   const accounts=[...new Set(c.lines.map(l=>l.accountId))],projects=[...new Set(c.lines.flatMap(l=>l.projectId?[l.projectId]:[]))];
@@ -152,6 +249,28 @@ export class SyntheticLedgerService {
     currencyCode:row.currencyCode,ruleRevisionId:row.ruleRevisionId,rule:row.ruleRevision,reversesJournalId:row.reversesJournalId,draftRevisionId:row.draftRevisionId,
     reversal:reversal&&reversal.sealedAt&&reversal.sourceType===sourceType&&reversal.ruleRevisionId===this.scope.ruleRevisionId?{id:reversal.id,sourceEventKey:reversal.sourceEventKey}:null,
     lines:row.lines.map(({amountSatang,...line})=>({...line,amount:satangText(amountSatang)}))};
+  });
+ }
+ async journals(supplied:AuthenticatedUserContext,periodId:string){
+  input.uuid(periodId);
+  return this.transaction(async tx=>{
+   await this.actor(tx,supplied,'view');
+   const companyId=this.scope.companyId;
+   if(!await tx.glPeriod.count({where:{id:periodId,companyId}}))throw deny();
+   const rows=await tx.glJournal.findMany({where:{companyId,periodId,ruleRevisionId:this.scope.ruleRevisionId,sourceType,sealedAt:{not:null}},
+    orderBy:[{postingDate:'asc'},{id:'asc'}],take:1001,select:{id:true,sourceEventKey:true,postingDate:true,reversesJournalId:true,draftRevisionId:true}});
+   if(rows.length>1000)throw conflict();return rows.map(row=>({...row,postingDate:row.postingDate.toISOString().slice(0,10)}));
+  });
+ }
+ async drafts(supplied:AuthenticatedUserContext,periodId:string){
+  input.uuid(periodId);
+  return this.transaction(async tx=>{
+   await this.actor(tx,supplied,'view');
+   const companyId=this.scope.companyId;
+   if(!await tx.glPeriod.count({where:{id:periodId,companyId}}))throw deny();
+   const rows=await tx.glJournalDraft.findMany({where:{companyId,periodId,ruleRevisionId:this.scope.ruleRevisionId},orderBy:[{sourceEventKey:'asc'},{version:'asc'}],take:1001,
+    select:{id:true,sourceEventKey:true,version:true,postingDate:true,journal:{select:{id:true}}}});
+   if(rows.length>1000)throw conflict();return rows.map(row=>({...row,postingDate:row.postingDate.toISOString().slice(0,10)}));
   });
  }
  async balance(supplied:AuthenticatedUserContext,periodId:string){
