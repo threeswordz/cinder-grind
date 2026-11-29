@@ -1,5 +1,25 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- accelerated-rebaseline-20261130 -->
+
+**30 Nov 2026 SGT — Working ERP 1,100h → 0h (previous 1,116h); conditional 1,049h; active business residual 12h.** Prototype 8/8, GL3/10, deadline RED. [Owner authorization and reconciliation](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7258957617). [Forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+| Remaining lane | Hours |
+|---|---:|
+| HR02 / HR03 | 1 + 4 |
+| Accounting | 360 |
+| Payroll | 165 |
+| XP | 110 |
+| SEC/INF | 160 |
+| ROLE/DATA/LAUNCH | 249 |
+| Conditional subtotal | 1049 |
+| Unallocated reserve | 51 |
+| Working total | 1100 |
+
+ROLE03 24→8h: retain exception reconciliation and 112-ID signoff administration; LAUNCH02 31h retains one DEC042 consolidated human UAT including all workflows and exceptions. −16h provisional duplicate execution forecast allowance, +0 priced scope, 0 verified runtime retirement, actual labor/rework unknown. Historical 252h optimization assumption and 51h reserve retained. No UAT acceptance or scope reduction. Targets Dec7 850h, Dec14 550h, Dec21 250h, Dec31 0h (management targets, not guarantees). Exact independent security delta and caller closure, actual accounting/payroll/HR inputs, real admin/host/data approvals remain blockers. No runtime entry inferred. Main unchanged.
+
+---
+
 <!-- successor-integrated-technical-certification-20261129 -->
 
 **29 Nov 2026 SGT — Working ERP 1,116h → 0h; conditional 1,065h; active residual 12h.** Frozen prototype 8/8; GL3/10 unchanged. Main `2424f872344f226ed7fa02e185a6b230d9e22a35`, reviewed tree `b4aeab3592675c222b6f1ce438cdd062149014bc`. [DEC053 main run](https://github.com/threeswordz/cinder-grind/actions/runs/46274781141) SUCCESS; [job141383509155](https://github.com/threeswordz/cinder-grind/actions/runs/46274781141/job/141383509155) emitted MAIN_INTEGRATION_VERIFIED_REUSED_FULL_PR twice including final proof recheck. Frozen build, fresh security audit, migration status and owned API readiness PASS; fullSuiteExecutedOnMain=false. Receipt artifact15315063605. Technical integrated successor certified, human UAT deferred/not accepted. [Forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
