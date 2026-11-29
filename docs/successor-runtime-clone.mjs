@@ -19,15 +19,48 @@ const kinds=['documents','uploads','hrkeys'],name=t=>'m7_restore_'+t.runId,role=
 const env=()=>Object.fromEntries(['PATH','HOME','USER','LOGNAME','TMPDIR','LANG','LC_ALL','XDG_RUNTIME_DIR'].filter(k=>typeof process.env[k]==='string').map(k=>[k,process.env[k]]));
 const tuple=x=>[x.cluster,x.oid,x.database,x.role];
 const disjoint=(a,b)=>{const contains=(x,y)=>{const r=relative(x,y);return r===''||(!isAbsolute(r)&&r!=='..'&&!r.startsWith('../'));};return !contains(a,b)&&!contains(b,a);};
-export function admit(b3,capture,restored,state,token){
+const sourceSchemaPin='3d6ddcccb3464cce719c644d95becab39586bdea58a1c090590157cfabddcd00',restoredSchemaPin='79ebaf7d0ad915f596619944fb9f23f8abe7b621385f43b84fa995391f1dd8c2';
+const manifestPin='a1d84c8abda4f6e40b3a9ff18e23b0902bcd0509b28863b2fe50edff7df60f47';
+const catalogPins={source:'a320eba93f9b5800f6f10fd6d5462b7c47465e9a8677f6c0f4f2dee7e5674f76',restored:'b10b12aac363183c21f7a2407a3705691b8031147b7b6aad98ec81bc3fad9d91'};
+const domains=['businessRows','migrationHistory','historicalMigrationRows','allMigrationRows','schema','storage','documents','quiescence','distinctDatabase'];
+const checkNames=['gl_accounts_account_type_check','gl_journal_lines_side_check','hr_actual_overtime_evidence_check','hr_attendance_revisions_values','hr_work_request_days_check','hr_work_request_revisions_operation_check','hr_work_requests_kind_check'];
+// Exact digest of the ordered direct-catalog rows established by the seven captured
+// CHECK pairs; no normalization of predicates or new variants is admitted.
+export function verifyFinalB3(b3,blocked,attempt,capture){
+ need(b3.phase==='COMPLETE'&&b3.planSha===planSha&&b3.statePin===statePin&&b3.manifestSha256===manifestPin,'FINAL_IDENTITY');
+ for(const k of ['sourceStateVerified','semanticEquivalenceVerified','directCatalogDefinitionsVerified'])need(b3[k]===true,'FINAL_FLAG');
+ need(b3.checkCount===7&&b3.documentsVerified===16&&b3.hrAttachmentsDecrypted===1&&b3.documentProof?.count===16&&b3.documentProof?.decrypted===1&&hex(b3.documentProof?.digest),'FINAL_COUNTS');
+ need(b3.comparison?.matches&&Object.keys(b3.comparison.matches).length===domains.length&&domains.every(k=>Object.hasOwn(b3.comparison.matches,k)&&b3.comparison.matches[k]===true)&&Array.isArray(b3.comparison.mismatchDomains)&&b3.comparison.mismatchDomains.length===0,'FINAL_DOMAINS');
+ need(blocked?.status==='SUCCESSOR_PHASE_B3_BLOCKED'&&blocked.phase==='COMPARE'&&blocked.reason==='ASSERTION_MISMATCH'&&blocked.claimed===true&&blocked.automaticRetryAllowed===false&&blocked.productionAuthorized===false,'ORIGINAL_BLOCKED');
+ need(attempt?.planSha===planSha&&attempt.statePin===statePin&&hex(attempt.source)&&attempt.automaticRetryAllowed===false,'B3_ATTEMPT');
+ need(b3.blockedReceiptSha256===hash(blocked)&&b3.attemptReceiptSha256===hash(attempt)&&b3.captureReceiptSha256===hash(capture),'FINAL_RECEIPT_HASH');
+ need(capture.schema===sourceSchemaPin&&b3.schema===sourceSchemaPin&&b3.sourceSchemaSha256===sourceSchemaPin&&b3.restoredSchemaSha256===restoredSchemaPin&&hex(b3.rawRestoredState)&&hex(b3.restoredState)&&b3.rawRestoredState!==b3.restoredState,'FINAL_SCHEMA_PIN');
+ for(const k of ['source','restored'])need(Array.isArray(b3.directCheckDefinitions?.[k])&&hash(b3.directCheckDefinitions[k])===catalogPins[k],'FINAL_CATALOG');
+}
+export function verifyCloneSchema(schema,owner,catalog,b3,digest){
+ need(digest(schema,owner)===restoredSchemaPin,'CLONE_RAW_SCHEMA');
+ need(hash(catalog)===catalogPins.restored&&hash(b3.directCheckDefinitions?.source)===catalogPins.source,'CLONE_CATALOG');
+ same(catalog,b3.directCheckDefinitions.restored);
+ const lines=schema.replace(/\r\n/g,'\n').split('\n');
+ for(const [i,n] of checkNames.entries()){
+  const prefix='    CONSTRAINT '+n+' ',indices=lines.flatMap((l,j)=>l.startsWith(prefix)?[j]:[]);
+  need(indices.length===1,'CLONE_CHECK_CENSUS');
+  const j=indices[0],comma=lines[j].endsWith(',')?',':'';
+  need(lines[j]===prefix+catalog[i].definition+comma,'CLONE_DIRECT_DDL');
+  lines[j]=prefix+b3.directCheckDefinitions.source[i].definition+comma;
+ }
+ need(digest(lines.join('\n'),owner)===sourceSchemaPin,'CLONE_CORRECTED_SCHEMA');
+}
+export function admit(b3,capture,blocked,state,token,attempt){
  need(token===confirmation,'CONFIRMATION');
  need(b3?.status==='SUCCESSOR_PHASE_B3_DATA_RESTORE_VERIFIED'&&b3.planSha256===planSha&&b3.candidate===candidate&&b3.migrations===191&&b3.businessTables===187,'B3_RECEIPT');
  for(const k of ['allMigrationRowsPreserved','storageVerified','sourcePreserved','upgradePreserved','distinctCluster','actualRestoreVerified'])need(b3[k]===true,'B3_FLAG');
  for(const k of ['applicationStartupVerified','scopedHttpAuthorizationVerified','productionAuthorized'])need(b3[k]===false,'B3_FLAG');
- need(hex(b3.manifestSha256)&&capture?.manifest?.manifestSha256===b3.manifestSha256&&restored?.manifestSha256===b3.manifestSha256&&capture.statePin===statePin&&restored.statePin===statePin&&restored.planSha===planSha&&state.planSha===planSha&&hash(state.full)===statePin,'STATE_PIN');
- same(capture.source,restored.source);same(tuple(capture.source),state.target);
- need(restored.target?.database===name(plan.targets[1])&&restored.target.role===role(plan.targets[1])&&restored.target.cluster!==capture.source.cluster&&hex(capture.schema)&&capture.schema===restored.schema&&hex(capture.migrationRows)&&hex(restored.sourceState)&&hex(restored.restoredState),'B3_CUSTODY');
- need(capture.manifest.evidence.applicationSha===candidate&&capture.manifest.evidence.beforeStateSha256===restored.sourceState&&capture.manifest.evidence.afterStateSha256===restored.sourceState,'MANIFEST_STATE');
+ need(b3.manifestSha256===manifestPin&&capture?.manifest?.manifestSha256===b3.manifestSha256&&capture.statePin===statePin&&state?.planSha===planSha&&hash(state.full)===statePin,'STATE_PIN');
+ verifyFinalB3(b3,blocked,attempt,capture);
+ same(capture.source,b3.source);same(tuple(capture.source),state.target);
+ need(b3.target?.database===name(plan.targets[1])&&b3.target.role===role(plan.targets[1])&&b3.target.cluster!==capture.source.cluster&&/^\d+$/.test(b3.target.cluster)&&Number.isSafeInteger(b3.target.oid)&&b3.target.oid>0&&capture.schema===b3.schema&&hex(capture.migrationRows)&&hex(b3.sourceState)&&hex(b3.restoredState),'B3_CUSTODY');
+ need(capture.manifest.evidence.applicationSha===candidate&&capture.manifest.evidence.beforeStateSha256===b3.sourceState&&capture.manifest.evidence.afterStateSha256===b3.sourceState,'MANIFEST_STATE');
  need(Number.isSafeInteger(b3.documentsVerified)&&b3.documentsVerified>0&&Number.isSafeInteger(b3.hrAttachmentsDecrypted)&&b3.hrAttachmentsDecrypted>0,'B3_DOCUMENTS');
  need(Object.keys(state.full.tables).length===187&&state.full.history.length===191&&state.full.historicalMigrationRows.length===184,'COUNTS');
 }
@@ -55,13 +88,14 @@ export async function run(args){
   const verifyCheckout=async()=>{for(const [p,sha] of [[app,appSha],[checkout,candidate],[build,candidate]]){const x=await identity(p);need(x.sha===sha&&x.clean,'CHECKOUT');}};
   await verifyCheckout();
   const load=n=>import(pathToFileURL(join(checkout,'deploy/uat',n)).href);
-  const [{readM7PrivateTerminalReceipt},{createM7NativeCaptureContext,schemaDefinitionDigest},{bindM7Capture},{verifyM7PairedManifest},{createM7CaptureObserver},{createM7TargetCluster,verifyM7TargetContainer},{createM7PostgresRestore},{createM7PodmanTransport},{claimRestoreTarget,verifyRestoreDatabase,restoreArguments,verifyRestoredApi},{createM7StorageRestore},{inventory},{normalizeInventory},{restoredSchemaDefinitionDigest},{readM7NativeSourceFixtures},{readM7GrantDigest,createM7PreservationReader},{createM7PersistedSnapshotReader},{createM7RestoredApi},{createM7AuthenticatedEvidenceProbe},{verifyM7Restored}]=await Promise.all(['m7-terminal-source.mjs','m7-source-capture-adapter.mjs','m7-capture-contract.mjs','m7-paired-backup.mjs','m7-target-database.mjs','m7-target-cluster.mjs','m7-postgres-restore.mjs','m7-postgres-transport.mjs','m7-isolated-restore.mjs','m7-storage-restore.mjs','m6-runtime-evidence.mjs','m6-backup-receipts.mjs','m7-restored-schema.mjs','m7-source-fixtures.mjs','m7-native-evidence.mjs','m7-persisted-snapshot.mjs','m7-restored-api.mjs','m7-authenticated-evidence.mjs','m7-restored-verification.mjs'].map(load));
+  const [{readM7PrivateTerminalReceipt},{createM7NativeCaptureContext,schemaDefinitionDigest},{bindM7Capture},{verifyM7PairedManifest},{createM7CaptureObserver},{createM7TargetCluster,verifyM7TargetContainer},{createM7PostgresRestore},{createM7PodmanTransport},{claimRestoreTarget,verifyRestoreDatabase,restoreArguments,verifyRestoredApi},{createM7StorageRestore},{inventory},{normalizeInventory},{readM7NativeSourceFixtures},{readM7GrantDigest,createM7PreservationReader},{createM7PersistedSnapshotReader},{createM7RestoredApi},{createM7AuthenticatedEvidenceProbe},{verifyM7Restored}]=await Promise.all(['m7-terminal-source.mjs','m7-source-capture-adapter.mjs','m7-capture-contract.mjs','m7-paired-backup.mjs','m7-target-database.mjs','m7-target-cluster.mjs','m7-postgres-restore.mjs','m7-postgres-transport.mjs','m7-isolated-restore.mjs','m7-storage-restore.mjs','m6-runtime-evidence.mjs','m6-backup-receipts.mjs','m7-source-fixtures.mjs','m7-native-evidence.mjs','m7-persisted-snapshot.mjs','m7-restored-api.mjs','m7-authenticated-evidence.mjs','m7-restored-verification.mjs'].map(load));
   phase='B3_ADMISSION';
   const parent=join(home,plan.rootName),b3root=join(parent,'phase-b3'),capRoot=join(b3root,'capture');
   const read=async(p,n)=>readM7PrivateTerminalReceipt(join(p,n));
   const attempt=await read(b3root,'attempt-private.json');need(attempt.planSha===planSha&&attempt.statePin===statePin&&hex(attempt.source)&&attempt.automaticRetryAllowed===false,'B3_ATTEMPT');
-  const b3=await read(b3root,'result-private.json'),cap=await read(b3root,'capture-private.json'),restored=await read(b3root,'restored-state-private.json'),state=await read(parent,'upgraded-state-private.json');
-  admit(b3,cap,restored,state,token);need(cap.manifest.root===capRoot,'CAPTURE_PATH');
+  const blocked=await read(b3root,'result-private.json'),cap=await read(b3root,'capture-private.json'),b3=await read(b3root,'final-verification-private.json'),state=await read(parent,'upgraded-state-private.json');
+  await absent(join(b3root,'restored-state-private.json'));
+  admit(b3,cap,blocked,state,token,attempt);need(cap.manifest.root===capRoot,'CAPTURE_PATH');
   need(await verifyM7PairedManifest(cap.manifest)===true,'MANIFEST');
   const originalCap=await read(join(home,'Construction-ERP-M7-Recovery-0615e1cd86a2-recovery-c427fae0c0ca'),'capture-private.json');
   need(originalCap.manifestArgs.manifestSha256===plan.manifest&&originalCap.witnessSha256===plan.witness,'ORIGINAL_CAPTURE');
@@ -84,7 +118,7 @@ export async function run(args){
   const inv=async p=>Object.fromEntries(await Promise.all(kinds.map(async k=>[k,normalizeInventory(await inventory(join(p,k)),false)])));
   const expected=cap.manifest.expectedInventories;
   const protectedIds=await Promise.all([parent,b3root,capRoot].map(p=>dir(p)));
-  guard=async()=>{await verifyCheckout();same(await observe(),original);same(await Promise.all([parent,b3root,capRoot].map(p=>dir(p))),protectedIds);same(await read(b3root,'attempt-private.json'),attempt);same(await read(b3root,'result-private.json'),b3);same(await read(b3root,'capture-private.json'),cap);same(await read(b3root,'restored-state-private.json'),restored);same(await read(parent,'upgraded-state-private.json'),state);need(await verifyM7PairedManifest(cap.manifest)===true,'MANIFEST_DRIFT');
+  guard=async()=>{await verifyCheckout();same(await observe(),original);same(await Promise.all([parent,b3root,capRoot].map(p=>dir(p))),protectedIds);same(await read(b3root,'attempt-private.json'),attempt);same(await read(b3root,'result-private.json'),blocked);same(await read(b3root,'capture-private.json'),cap);same(await read(b3root,'final-verification-private.json'),b3);await absent(join(b3root,'restored-state-private.json'));same(await read(parent,'upgraded-state-private.json'),state);need(await verifyM7PairedManifest(cap.manifest)===true,'MANIFEST_DRIFT');
     for(const [i,s] of stoppedPins.entries()){const c=await inspect(s.pin.id);verifyM7TargetContainer(c,s.pin,{running:false});same([c.State.StartedAt,c.State.FinishedAt],[s.started,s.finished]);same(await Promise.all(s.paths.map(p=>dir(p))),s.ids);need(hash(await inventory(s.paths[2]))===s.credentialDigest,'CREDENTIAL_DRIFT');same(await inv(roots[i]),expected);}
     return true;};
   await guard();
@@ -118,7 +152,7 @@ export async function run(args){
   const transport=createM7PodmanTransport({containerId:cluster.containerId,sourceContainerId:stoppedPins[0].pin.id,executable:exe,cwd:build,plan:p,adminRole:cluster.adminRole,captureRoot:capRoot,rolePassword:cluster.rolePassword,verifyContainer:cluster.verifyContainer,reverifyCapture:guard});
   const pg=createM7PostgresRestore({plan:p,sourceDatabase:sourcePin,targetCluster:cluster.cluster,adminRole:cluster.adminRole,dumpSha256:cap.manifest.evidence.dumpSha256,transport,verifyIsolation:cluster.verifyIsolation,reverifyCapture:guard,verifyOwnedSessions:s=>api?api.verifyOwnedSessions(s):Promise.resolve(s.length)});
   const a=await pg.inspectAbsence(p);need(a.databaseAbsent&&a.roleAbsent,'CLONE_EXISTS');
-  await pg.provisionFreshTarget(p);const c=await pg.inspectDatabase(p);verifyRestoreDatabase(sourcePin,c,p,true);validateCloneIdentity(originalPin,sourcePin,restored.target,c);
+  await pg.provisionFreshTarget(p);const c=await pg.inspectDatabase(p);verifyRestoreDatabase(sourcePin,c,p,true);validateCloneIdentity(originalPin,sourcePin,b3.target,c);
   await pg.restoreDatabase(p,restoreArguments(p),cap.manifest.evidence.dumpSha256);
   await createM7StorageRestore({claim,captureRoot:capRoot,expectedInventories:expected,reverifyCapture:guard})();
   const inspectDb=async()=>{await claim.verifyPaths();await cluster.verifyIsolation();const x=await pg.inspectDatabase(p);same(tuple(x),tuple(c));verifyRestoreDatabase(sourcePin,x,p,false);return x;};
@@ -139,7 +173,8 @@ export async function run(args){
     },{isolationLevel:'RepeatableRead',timeout:120000});same(full,state.full);need(hash(full)===statePin,'STATE');
   }finally{await db.$disconnect();}
   const schema=await pod('exec','--env','PGPASSFILE=/run/m7-private/pgpass',cluster.containerId,'pg_dump','-w','-h','/var/run/postgresql','-U',p.role,'-d',p.database,'--schema-only','--no-owner','--no-privileges');
-  need(restoredSchemaDefinitionDigest(schema,p.role,cap.schema)===cap.schema,'SCHEMA');same(await inv(p.root),expected);await guard();
+  const catalog=JSON.parse(await pod('exec','--env','PGPASSFILE=/run/m7-private/pgpass',cluster.containerId,'psql','-X','-qAt','-w','-v','ON_ERROR_STOP=1','-h','/var/run/postgresql','-U',p.role,'-d',p.database,'-c',"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT coalesce(json_agg(json_build_object('name',c.conname,'table',t.relname,'type',c.contype,'validated',c.convalidated,'local',c.conislocal,'inherited',c.coninhcount,'noinherit',c.connoinherit,'definition',pg_get_constraintdef(c.oid,false)) ORDER BY c.conname),'[]') FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname='public' AND c.conname IN ("+checkNames.map(n=>"'"+n+"'").join(',')+"); COMMIT"));
+  verifyCloneSchema(schema,p.role,catalog,b3,schemaDefinitionDigest);same(await inv(p.root),expected);await guard();
   const readSnapshot=async()=>{const db=client();try{return await createM7PersistedSnapshotReader({db,target:c,expectedTables:expectedTables.map(n=>'public.'+n),verifyCustody:async()=>{await db.$disconnect();return {...await inspectDb(),readOnlyInspection:true};},readGrantsDigest:readM7GrantDigest,readSourceStateDigest:async()=>{await guard();return statePin;}})();}finally{await db.$disconnect();}};
   const baseline=await readSnapshot();need(baseline.sessions.every(s=>s.revokedAt!==null||Date.parse(s.expiresAt)<=Date.parse(baseline.clock)),'ACTIVE_SESSIONS');
   const keySha=hash(expected.hrkeys),captureShape={sha:candidate,tree:p.tree,sourceProcess:originalBinding.capture().sourceProcess,documentsSha:hash(expected.documents),uploadsSha:hash(expected.uploads)};
