@@ -11,6 +11,7 @@ import { securityHeadersMiddleware } from '../common/security-headers';
 import { ProblemDetailsFilter } from '../common/problem-details.filter';
 import { PrismaService } from '../prisma/prisma.service';
 import { hrFixture, hrFacts } from './hr-test-fixture';
+import { readCurrentAttendanceEvidence } from './attendance-evidence';
 
 test('HR-02 same-site attendance: actual HTTP, immutable snapshots and scoped replay', async t => {
   // Disposable fixture only; never run on an operational or retained DB.
@@ -82,6 +83,9 @@ test('HR-02 same-site attendance: actual HTTP, immutable snapshots and scoped re
       await db.rolePermission.deleteMany({where:{roleId:a.store.role.id,permission:{permissionCode:'projects.access_all'}}});
     });
     let batchId='';
+    const currentEvidence=(companyId:string,employeeId:string,sourceProjectId:string|null,workDate='2026-11-20')=>
+      db.$transaction(tx=>readCurrentAttendanceEvidence(tx,{companyId,employeeId,sourceProjectId,workDate}),{isolationLevel:'Serializable'});
+    const siteEvidence=()=>currentEvidence(f.company.id,f.legacy.id,f.project.id);
     await t.test('creation, same request replay and salary-free readback',async()=>{
       await call(a.store,root,422,{...create,lines:[{...row,workDate:'2026-11-15'}]});
       await call(a.store,root,404,{...create,lines:[{...row,employeeId:randomUUID()}]});
@@ -93,15 +97,27 @@ test('HR-02 same-site attendance: actual HTTP, immutable snapshots and scoped re
       assert.deepEqual(Object.keys(view.lines[0]).sort(),['allocation','allocationId','employee','employeeId','endMinute','startMinute','workDate','workType']);
       assert.deepEqual(Object.keys(view.lines[0].employee).sort(),['employeeCode','employeeName']);
       assert.equal(await db.hrAttendanceRevision.count({where:{batchId}}),1);
+      assert.deepEqual(await siteEvidence(),[]);
     });
     const command=(action:string,expectedVersion:number,extra:object={})=>({requestId:randomUUID(),action,expectedVersion,...extra});
     let resubmit:ReturnType<typeof command>;
     await t.test('submission lock, independent HR return, reasoned correction, resubmission',async()=>{
       await call(a.store,root,201,command('SUBMIT',1));
+      const submittedEvidence=await siteEvidence();
+      assert.equal(submittedEvidence.length,1);
+      assert.equal(submittedEvidence[0]!.version,2);
+      assert.equal(submittedEvidence[0]!.recordedMinutes,240);
+      assert.equal(submittedEvidence[0]!.batchId,batchId);
+      assert.equal(submittedEvidence[0]!.workProjectId,f.project.id);
+      assert.equal(submittedEvidence[0]!.workCompanyId,f.company.id);
+      assert.deepEqual(await currentEvidence(f.other.id,f.legacy.id,f.project.id),[]);
+      assert.deepEqual(await currentEvidence(f.company.id,f.legacy.id,f.project.id,'2026-11-21'),[]);
+      assert.deepEqual(await currentEvidence(f.company.id,f.legacy.id,null),[]);
       await call(a.store,root,409,command('EDIT',2,{reason:'Synthetic correction',lines:[row]}));
       await call(a.store,root,404,command('RETURN',2,{reason:'Synthetic return'}));
       await call(a.hr,root,422,command('RETURN',2));
       await call(a.hr,root,201,command('RETURN',2,{reason:'Synthetic return'}));
+      assert.deepEqual(await siteEvidence(),[]);
       await call(a.store,root,201,command('EDIT',3,{reason:'Synthetic corrected clock',lines:[row,{...row,startMinute:600,endMinute:780}]}));
       await call(a.store,root,409,command('RESUBMIT',4));
       await call(a.store,root,201,command('EDIT',4,{reason:'Synthetic corrected overlap',lines:[row,{...row,startMinute:780,endMinute:1020}]}));
@@ -109,6 +125,11 @@ test('HR-02 same-site attendance: actual HTTP, immutable snapshots and scoped re
       await call(a.store,root,201,resubmit);
       const view=(await call(a.hr,root,200)).data;
       assert.equal(view.state,'SUBMITTED'); assert.equal(view.version,6); assert.equal(view.lines.length,2);
+      const resubmittedEvidence=await siteEvidence();
+      assert.equal(resubmittedEvidence.length,2);
+      assert.ok(resubmittedEvidence.every(l=>l.version===6&&l.revisionId!==submittedEvidence[0]!.revisionId));
+      assert.ok(resubmittedEvidence.every(l=>l.employmentRevisionId&&l.lineId));
+      assert.deepEqual(resubmittedEvidence.map(l=>l.recordedMinutes),[240,240]);
       assert.equal(await db.hrAttendanceRevision.count({where:{batchId}}),6);
       const original=await db.hrAttendanceRevision.findUniqueOrThrow({where:{batchId_version:{batchId,version:1}},include:{lines:true}});
       assert.equal(original.lines.length,1); assert.equal(original.lines[0]!.endMinute,720);
@@ -143,6 +164,9 @@ test('HR-02 same-site attendance: actual HTTP, immutable snapshots and scoped re
       const view=(await call(a.hr,root,200)).data;
       assert.equal(view.state,'SUBMITTED'); assert.equal(view.version,7); assert.equal(view.action,'HR_CORRECT');
       assert.equal(view.lines[0].endMinute,600);
+      const correctedEvidence=await siteEvidence();
+      assert.ok(correctedEvidence.every(l=>l.version===7));
+      assert.equal(correctedEvidence[0]!.recordedMinutes,120);
       const old=await db.hrAttendanceRevision.findUniqueOrThrow({where:{batchId_version:{batchId,version:6}},include:{lines:true}});
       assert.ok(old.lines.some(l=>l.endMinute===720));
       await call(a.store,second,201,command('SUBMIT',1));
@@ -200,6 +224,12 @@ test('HR-02 same-site attendance: actual HTTP, immutable snapshots and scoped re
       assert.equal(await db.hrAttendanceRevision.count({where:{batchId:saved.data.id}}),priorCount);
       await call(a.hr,office,201,{requestId:randomUUID(),expectedVersion:imported.expectedVersion,lines:imported.lines,reason:'Synthetic confirmed file snapshot'});
       assert.equal((await call(a.hr,office,200)).data.lines[0].endMinute,750);
+      const officeEvidence=await currentEvidence(f.company.id,officeEmployee.id,null);
+      assert.equal(officeEvidence.length,1);
+      assert.equal(officeEvidence[0]!.version,3);
+      assert.equal(officeEvidence[0]!.recordedMinutes,270);
+      assert.equal(officeEvidence[0]!.sourceProjectId,null);
+      assert.equal(officeEvidence[0]!.workProjectId,null);
       await call(a.store,root,409,command('EDIT',7,{reason:'Synthetic submitted lock',lines:[officeRow]}));
       // The same HR identity may record office input in an explicitly granted
       // other Company, without changing its session or granting site access.
@@ -248,17 +278,28 @@ test('HR-02 same-site attendance: actual HTTP, immutable snapshots and scoped re
       assert.equal(view.version,10);
       const allocated=view.lines.filter((l:any)=>l.allocationId!==null);
       assert.equal(allocated.length,2);
+      const allocationEvidence=await siteEvidence();
+      const foreignEvidence=allocationEvidence.find(l=>l.allocationId===foreign.id)!;
+      assert.equal(foreignEvidence.workCompanyId,f.other.id);
+      assert.equal(foreignEvidence.workProjectId,f.foreignProject.id);
+      assert.equal(foreignEvidence.companyId,f.company.id);
+      assert.equal(foreignEvidence.sourceProjectId,f.project.id);
+      assert.equal(foreignEvidence.recordedMinutes,60);
+      assert.deepEqual(await currentEvidence(f.other.id,f.legacy.id,f.foreignProject.id),[]);
       assert.deepEqual(allocated.map((l:any)=>l.allocation.targetCompanyId).sort(),[f.company.id,f.other.id].sort());
       assert.equal(await db.employee.count({where:{id:f.legacy.id,companyId:f.other.id}}),0);
       await assert.rejects(db.hrAttendanceAllocation.update({where:{id:foreign.id},data:{targetProjectId:f.unassigned.id}}));
       await db.hrAttendanceAllocation.update({where:{id:foreign.id},data:{revokedAt:new Date()}});
+      assert.deepEqual(await siteEvidence(),allocationEvidence);
       assert.equal((await call(a.store,root,200)).data.lines.find((l:any)=>l.allocationId===foreign.id).allocation.targetProjectId,f.foreignProject.id);
       assert.ok(!(await call(a.store,root+'/allocations',200)).data.some((x:any)=>x.id===foreign.id));
       await call(a.hr,root,201,command('RETURN',10,{reason:'Synthetic scope correction'}));
+      assert.deepEqual(await siteEvidence(),[]);
       await call(a.store,root,404,command('RESUBMIT',11));
       await call(a.store,root,201,command('EDIT',11,{reason:'Synthetic remove revoked allocation',lines:[...original,sameRow]}));
       await call(a.store,root,201,command('RESUBMIT',12));
       assert.equal((await call(a.store,root,200)).data.version,13);
+      assert.ok((await siteEvidence()).every(l=>l.version===13&&l.allocationId!==foreign.id));
       const sealed=await db.hrAttendanceRevision.findUniqueOrThrow({where:{batchId_version:{batchId,version:10}},include:{lines:true}});
       assert.ok(sealed.lines.some(l=>l.allocationId===foreign.id));
     });

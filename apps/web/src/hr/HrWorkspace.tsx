@@ -287,6 +287,7 @@ function HrAttendanceReviewPeriod({user,companyId,projectId,period,language}:{us
   const [error,setError]=useState(false);
   const [returned,setReturned]=useState(false);
   const [correctionVersion,setCorrectionVersion]=useState<number|null>(null);
+  const returnLock=useRef(false);
   const route='/hr/companies/'+encodeURIComponent(companyId)+'/projects/'+encodeURIComponent(projectId)+'/attendance/'+encodeURIComponent(period);
   const key=['hr02-review',user.id,user.companyId,companyId,projectId,period];
   const current=useQuery({queryKey:[...key,'current'],queryFn:async()=>z.object({data:reviewSnapshot.nullable()}).parse(await apiRequest<unknown>(route)).data,
@@ -299,14 +300,15 @@ function HrAttendanceReviewPeriod({user,companyId,projectId,period,language}:{us
   const snapshot=version===null?current.data:previous.data;
   const selectVersion=(v:number|null)=>{setCorrectionVersion(null);setVersion(v);setReason('');setRequestId(crypto.randomUUID());setError(false);setReturned(false);};
   const submitReturn=async()=>{
-    if(busy||correctionVersion!==null||version!==null||!current.isSuccess||current.isFetching||current.data?.state!=='SUBMITTED'||reasonVersion!==current.data.version||!reason.trim())return;
-    setBusy(true);setError(false);setReturned(false);
+    if(returnLock.current||busy||correctionVersion!==null||version!==null||!current.isSuccess||current.isFetching||current.data?.state!=='SUBMITTED'||reasonVersion!==current.data.version||!reason.trim())return;
+    returnLock.current=true;setBusy(true);setError(false);setReturned(false);
     try{
-      await apiRequest<unknown>(route,{method:'POST',body:JSON.stringify({requestId,expectedVersion:current.data.version,action:'RETURN',reason:reason.trim()})});
+      const receipt=z.object({data:z.object({id:z.string().uuid(),version:reviewVersion})}).parse(await apiRequest<unknown>(route,{method:'POST',body:JSON.stringify({requestId,expectedVersion:current.data.version,action:'RETURN',reason:reason.trim()})}));
+      if(receipt.data.version!==current.data.version+1)throw new Error('unexpected revision');
       setReason('');setRequestId(crypto.randomUUID());setReturned(true);setBefore(null);
       await Promise.all([current.refetch(),history.refetch()]);
     }catch{setError(true);await current.refetch();}
-    finally{setBusy(false);}
+    finally{returnLock.current=false;setBusy(false);}
   };
   if(current.isError||history.isError||previous.isError)return <Alert severity="warning">{t.error}</Alert>;
   if(!current.isSuccess)return <CircularProgress size={24}/>;
