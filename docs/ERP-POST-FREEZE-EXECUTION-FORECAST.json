@@ -5,14 +5,14 @@
   "prototypeTechnical": "8/8",
   "goLive": "3/10",
   "canonicalIssueBaselineHours": 1495,
-  "canonicalMachineLedgerReconciliation": "Historical Event278 1614.25h minus119.25h frozen technical closure=1495h canonical issue baseline. Historical-rate comparator1320h=1495-(55+55+80)+(1+4+10). Conditional optimization assumptions252h; 1068h conditional plus51h unallocated=1119h working. Net201h comparator gap not earned retirement. Historical machine ledger immutable. Full evidentiary rebaseline beyond distinct shared exit remains provisional.",
-  "previousProvisionalHours": 1131,
-  "previousConditionalOptimizedHours": 1080,
+  "canonicalMachineLedgerReconciliation": "Historical Event278 1614.25h minus119.25h frozen technical closure=1495h canonical issue baseline. Historical-rate comparator1317h=1495-(55+55+80)+(1+4+7). Conditional optimization assumptions252h; 1065h conditional plus51h unallocated=1116h working. Net201h comparator gap not earned retirement. Historical machine ledger immutable. Full evidentiary rebaseline remains provisional.",
+  "previousProvisionalHours": 1119,
+  "previousConditionalOptimizedHours": 1068,
   "newlyIdentifiedScopeHours": 0,
   "reworkHours": "not measured; separately priced additional rework zero at recorded checkpoints; repair within provisional shared allowance",
-  "estimatedRemainingWorkRetiredHours": 12,
-  "revisedProvisionalHours": 1119,
-  "revisedConditionalOptimizedHours": 1068,
+  "estimatedRemainingWorkRetiredHours": 3,
+  "revisedProvisionalHours": 1116,
+  "revisedConditionalOptimizedHours": 1065,
   "actualLaborHours": null,
   "events": [
     {
@@ -186,6 +186,15 @@
       "source": "edac2c99ce023c9098f59a485e4a060efaca20f3",
       "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7257326962",
       "basis": "Coordinator conservative re-estimate, not measured labor or historical task-level allocation: consume completed exact full PR, DEC-022 and actual B1/B3/Target C shared technical exit once; retain 10h for merge/post-main and accounting decision/configuration/acceptance, HR02 1h and HR03 4h unchanged. Earlier proposed 12h retirement not posted; no repeat or credit for corrective rework; no formal package acceptance."
+    },
+    {
+      "package": "ACC-01",
+      "before": 10,
+      "retired": 3,
+      "after": 7,
+      "source": "2424f872344f226ed7fa02e185a6b230d9e22a35",
+      "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46274781141/job/141383509155",
+      "basis": "Coordinator conservative forward estimate: distinct guarded squash, complete identical-tree DEC053 fresh integration gate, final proof recheck. Prior 12h full PR/review/recovery retirement not repeated. No measured labor, business acceptance, or production credit."
     }
   ],
   "packages": [
@@ -203,9 +212,9 @@
     },
     {
       "id": "ACC-01",
-      "remaining": 10,
+      "remaining": 7,
       "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
-      "next": "Merged tree-equal; applicable DEC-053 post-main receipt pending, accounting configuration/acceptance still gated. 10h residual allowance unchanged until next verified reconciliation."
+      "next": "Technical integration complete; 7h residual forecast for accounting business configuration/acceptance; no actual posting. ACC02 entry separately gated."
     }
   ],
   "confidence": "LOW_PROVISIONAL",
@@ -213,7 +222,7 @@
   "productionAuthorized": false,
   "verifiedNativeRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46232922936",
   "historicalMachineLedgerHours": 1614.25,
-  "historicalRateComparatorHours": 1320,
+  "historicalRateComparatorHours": 1317,
   "unallocatedWorkingForecastDifferenceHours": 51,
   "conditionalUnverifiedOptimizationReductionHours": 252,
   "priorOverlaySnapshot": {
@@ -534,11 +543,11 @@
       "title": "Chart of accounts, posting rules, journal and immutable GL",
       "lane": 3,
       "historicalPostFreezeBaselineHours": 80,
-      "conditionalPlanningHours": 10,
+      "conditionalPlanningHours": 7,
       "classification": "CURRENT_EVIDENCE_BACKED_REMAINING_ESTIMATE",
-      "remaining": 10,
+      "remaining": 7,
       "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
-      "next": "Merged tree-equal; applicable DEC-053 post-main receipt pending, accounting configuration/acceptance still gated. 10h residual allowance unchanged until next verified reconciliation.",
+      "next": "Technical integration complete; 7h residual forecast for accounting business configuration/acceptance; no actual posting. ACC02 entry separately gated.",
       "exit": "Double-entry audit, THB, periods, trial balance"
     },
     {
@@ -852,7 +861,7 @@
     "0": 0,
     "1": 1,
     "2": 4,
-    "3": 363,
+    "3": 360,
     "4": 165,
     "5": 110,
     "6": 160,
@@ -874,7 +883,7 @@
     "pr": 474,
     "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
     "fullRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46237752824",
-    "status": "MERGED_TREE_EQUAL_DEC053_INTEGRATION_PENDING",
+    "status": "INTEGRATED_TECHNICAL_RELEASE_CERTIFIED_UAT_DEFERRED",
     "focusedNativeRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46237269520",
     "focusedNative": "PASS",
     "independentReview": "PASS_EXACT_HEAD",
@@ -894,8 +903,11 @@
     "mainParent": "d517b88c9eff001fd829599eb638214896164f0f",
     "mainIntegrationRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46274781141",
     "mainIntegrationPlanner": "REVIEWED_TREE_REUSE_ELIGIBLE",
-    "mainIntegrationReceipt": "PENDING",
-    "fullSuiteExecutedOnMain": null
+    "mainIntegrationReceipt": "PASS_MAIN_INTEGRATION_REUSES_FULL_PR",
+    "fullSuiteExecutedOnMain": false,
+    "mainIntegrationJob": 141383509155,
+    "mainIntegrationArtifact": 15315063605,
+    "successorEntry": "TECHNICAL_PREDECESSOR_PASS_BUSINESS_ENTRY_GATES_OPEN"
   },
   "preparationEvidence": [
     {
@@ -925,13 +937,13 @@
   ],
   "latestCoordinationCycle": {
     "previousWorkingHours": 1119,
-    "revisedWorkingHours": 1119,
+    "revisedWorkingHours": 1116,
     "previousActiveHours": 15,
-    "revisedActiveHours": 15,
+    "revisedActiveHours": 12,
     "newScopeHours": 0,
-    "retiredHours": 0,
+    "retiredHours": 3,
     "actualLaborHours": null,
     "correctiveReworkHours": null,
-    "basis": "Owner-authorized squash merge and exact tree equality; wait for applicable DEC053 receipt before allocating further shared exit retirement; no double credit."
+    "basis": "Completed distinct guarded merge and fresh main proof; re-estimate 3h; retain 12h business inputs and configuration. No runtime successor entry approval inferred."
   }
 }
