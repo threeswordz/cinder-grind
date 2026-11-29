@@ -641,6 +641,8 @@ model AuditLog {
   @@index([companyId, entityType, entityId])
   @@index([actorUserId, occurredAt])
   @@index([correlationId])
+  xpCheckInvalidations XpReceivingCheckInvalidation[]
+
   @@map("audit_logs")
 }
 
@@ -4818,6 +4820,8 @@ model XpReceivingCheckInvalidation {
   authorityEpoch BigInt               @map("authority_epoch")
 
   origin XpReceivingCheckOrigin @relation(fields: [checkId], references: [checkId], onDelete: Restrict, onUpdate: Restrict)
+  securityEvent AuditLog @relation(fields: [securityEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([securityEventId], map: "xp_check_invalidation_event_idx")
 
   @@map("xp_receiving_check_invalidations")
 }
