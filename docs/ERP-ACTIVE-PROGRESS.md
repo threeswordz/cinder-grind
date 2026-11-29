@@ -1,5 +1,28 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- current-seven-lane-release-checkpoint -->
+
+**29 Nov 2026 SGT — Working ERP 1,132h → 0h; conditional 1,081h.** Frozen technical prototype 8/8; GL3/10. Main d517b88c. [All 60 package rows and current execution forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Reconciles 1192→1132h from previously published #414 checkpoints (60h recorded estimate retirement, no new credit in this checkpoint). Actual labor unknown; deadline RED.
+
+| Lane / issue | Conditional remaining | Next gate |
+|---|---:|---|
+| HR02 #467 | 1h | Full PR, independent review, retained-data gate |
+| HR03 #468 | 4h | Full PR, independent review, retained-data gate |
+| ACC01 + ACC02–08 #469 | 376h | 23h active incl shared release exit; 353h successor separately gated |
+| HR01/04/05/06 #470 | 165h | 56 synthetic checks passed; accountant/Nancy and runtime entry |
+| XP01–04 #471 | 110h | 22 reference checks passed; XP-D01 and Finance decisions |
+| SEC/INF #472 | 160h | 33 synthetic checks passed; admin protection and actual host/restore |
+| ROLE/DATA/LAUNCH #473 | 265h | 38 synthetic checks passed; real access/data/UAT gates |
+| Conditional sum | **1081h** | 28h active + 1053h successor estimates |
+| Unallocated working difference | **51h** | Not earned; no package allocation |
+| Working total | **1132h** | Low-confidence forecast |
+
+PR474 at 0aab904397bf457b402b2599db7b967b42e01b1d; [full PR run](https://github.com/threeswordz/cinder-grind/actions/runs/46236298353) production deployment pack PASS, remaining full validation in progress at observation; no Codex or package acceptance yet. [Latest estimate checkpoint](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7252252849). 149 preparation checks reported, not native runtime acceptance or additional forecast retirement. Actual retained-data recovery remains gated.
+
+Historical Event278 1614.25h minus119.25h frozen technical closure =1495h baseline. Historical-rate comparator1333h (1495−190+28). Conditional optimization assumptions252h and unallocated51h unchanged; net201h gap is not earned work. Historical JSON untouched; full evidentiary rebaseline pending. No CI, main change, human UAT or Production authorized by this update.
+
+---
+
 <!-- current-seven-lane-reconciled -->
 
 **29 Nov 2026 SGT — Working ERP 1,192h → 0h; conditional 1,141h.** Frozen technical prototype 8/8; GL3/10. Main d517b88c. [All 60 package rows, exact lane ownership, assumptions and latest evidence](./ERP-POST-FREEZE-EXECUTION-FORECAST.json) (commit c5da86fa). No new scope or verified retirement in this coordination checkpoint; prior observed 1197→1192h retained once. Actual labor unknown. Deadline 31 Dec RED.

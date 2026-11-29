@@ -5,14 +5,14 @@
   "prototypeTechnical": "8/8",
   "goLive": "3/10",
   "canonicalIssueBaselineHours": 1495,
-  "canonicalMachineLedgerReconciliation": "Historical Event278 balance 1614.25h; M6/M7/M8 technical closure 119.25h => canonical issue 1495h. Frozen technical closure is not human acceptance. 1495 minus (55+55+80) plus (11+29+48) = 1393h historical-rate comparator, not current working forecast. Other package reductions are conditional optimization assumptions only. Conditional sum 1141 + unallocated 51h provisional forecast difference = 1192. Do not treat 201h difference from 1393 as earned retirement or allocate reserve without evidence. Package-level reconciliation complete arithmetically; full evidentiary rebaseline remains pending.",
-  "previousProvisionalHours": 1197,
-  "previousConditionalOptimizedHours": 1146,
+  "canonicalMachineLedgerReconciliation": "Historical Event278 1614.25h minus M6/M7/M8 technical closure119.25h =1495h canonical issue baseline. Prior historical-rate comparator1393h minus 60h of recorded successor estimates =1333h; equivalently 1495-(55+55+80)+(1+4+23). Conditional optimization assumptions252h unchanged; 1081h conditional plus unallocated51h =1132h working. Net201h comparator gap is not earned retirement. Historical machine ledger remains immutable; full evidentiary rebaseline pending.",
+  "previousProvisionalHours": 1192,
+  "previousConditionalOptimizedHours": 1141,
   "newlyIdentifiedScopeHours": 0,
-  "reworkHours": "not measured; test fixture correction included in remaining-work estimates",
-  "estimatedRemainingWorkRetiredHours": 5,
-  "revisedProvisionalHours": 1192,
-  "revisedConditionalOptimizedHours": 1141,
+  "reworkHours": "not measured; separately priced additional rework zero at recorded checkpoints; repair within provisional shared allowance",
+  "estimatedRemainingWorkRetiredHours": 60,
+  "revisedProvisionalHours": 1132,
+  "revisedConditionalOptimizedHours": 1081,
   "actualLaborHours": null,
   "events": [
     {
@@ -32,34 +32,170 @@
       "source": "242b4e2b9b29afa99e93f74aa905db12b514e8b7",
       "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46224941324/job/141227761423",
       "basis": "compile/new HTTP 1/1 PASS; web failed TS2339"
+    },
+    {
+      "package": "HR-03",
+      "before": 29,
+      "retired": 1,
+      "after": 28,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251403979",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "ACC-01",
+      "before": 48,
+      "retired": 6,
+      "after": 42,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251403979",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "HR-02",
+      "before": 11,
+      "retired": 5,
+      "after": 6,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251537139",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "HR-03",
+      "before": 28,
+      "retired": 4,
+      "after": 24,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251537139",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "ACC-01",
+      "before": 42,
+      "retired": 8,
+      "after": 34,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251537139",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "HR-02",
+      "before": 6,
+      "retired": 1,
+      "after": 5,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251678590",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "HR-03",
+      "before": 24,
+      "retired": 1,
+      "after": 23,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251678590",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "ACC-01",
+      "before": 34,
+      "retired": 1,
+      "after": 33,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251678590",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "HR-02",
+      "before": 5,
+      "retired": 1,
+      "after": 4,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251698123",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "HR-03",
+      "before": 23,
+      "retired": 6,
+      "after": 17,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251698123",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "ACC-01",
+      "before": 33,
+      "retired": 2,
+      "after": 31,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251698123",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "HR-02",
+      "before": 4,
+      "retired": 3,
+      "after": 1,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251838465",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "HR-03",
+      "before": 17,
+      "retired": 7,
+      "after": 10,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251838465",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "ACC-01",
+      "before": 31,
+      "retired": 4,
+      "after": 27,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251838465",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "HR-03",
+      "before": 10,
+      "retired": 6,
+      "after": 4,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7251935259",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "ACC-01",
+      "before": 27,
+      "retired": 3,
+      "after": 24,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7252059741",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "ACC-01",
+      "before": 24,
+      "retired": 1,
+      "after": 23,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7252252849",
+      "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
     }
   ],
   "packages": [
     {
       "id": "HR-02",
-      "remaining": 11,
-      "head": "3d142862d513786dc862e03c9d50bbe69a714a57",
-      "next": "Actual review selector lifecycle diagnosis; browser-only proof; actual device mapping as applicable; stable upgrade/recovery/review/integration."
+      "remaining": 1,
+      "head": "0aab904397bf457b402b2599db7b967b42e01b1d",
+      "next": "Full PR, independent review and actual retained-data gate; no real grants or device format inferred."
     },
     {
       "id": "HR-03",
-      "remaining": 29,
-      "head": "36c2664d357b0011ced8d7e396fbf3bc8704ae40",
-      "next": "Own Chromium fixture; scope/runtime registration and canonical HR02 actual-time linkage after coordinated integration; unresolved management maker gated."
+      "remaining": 4,
+      "head": "0aab904397bf457b402b2599db7b967b42e01b1d",
+      "next": "Full PR, independent review, actual retained-data gate, unresolved policy/entitlement activation separate."
     },
     {
       "id": "ACC-01",
-      "remaining": 48,
-      "head": "242b4e2b9b29afa99e93f74aa905db12b514e8b7",
-      "next": "Fix TS2339 response data envelope; web-only typecheck and own Chromium fixture; localization/project picker, stable integration; synthetic only."
+      "remaining": 23,
+      "head": "0aab904397bf457b402b2599db7b967b42e01b1d",
+      "next": "Full PR, independent review, actual retained-data gate; shared release-exit allowance included; no real posting."
     }
   ],
   "confidence": "LOW_PROVISIONAL",
   "humanUatCompleted": false,
   "productionAuthorized": false,
-  "verifiedNativeRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46224941324",
+  "verifiedNativeRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46232922936",
   "historicalMachineLedgerHours": 1614.25,
-  "historicalRateComparatorHours": 1393,
+  "historicalRateComparatorHours": 1333,
   "unallocatedWorkingForecastDifferenceHours": 51,
   "conditionalUnverifiedOptimizationReductionHours": 252,
   "priorOverlaySnapshot": {
@@ -329,11 +465,11 @@
       "title": "Attendance, site time and timesheet handling",
       "lane": 1,
       "historicalPostFreezeBaselineHours": 55,
-      "conditionalPlanningHours": 11,
+      "conditionalPlanningHours": 1,
       "classification": "CURRENT_EVIDENCE_BACKED_REMAINING_ESTIMATE",
-      "remaining": 11,
-      "head": "3d142862d513786dc862e03c9d50bbe69a714a57",
-      "next": "Actual review selector lifecycle diagnosis; browser-only proof; actual device mapping as applicable; stable upgrade/recovery/review/integration.",
+      "remaining": 1,
+      "head": "0aab904397bf457b402b2599db7b967b42e01b1d",
+      "next": "Full PR, independent review and actual retained-data gate; no real grants or device format inferred.",
       "exit": "Employment/Project periods, correction and immutable approval"
     },
     {
@@ -341,11 +477,11 @@
       "title": "Leave, overtime and attendance entitlement",
       "lane": 2,
       "historicalPostFreezeBaselineHours": 55,
-      "conditionalPlanningHours": 29,
+      "conditionalPlanningHours": 4,
       "classification": "CURRENT_EVIDENCE_BACKED_REMAINING_ESTIMATE",
-      "remaining": 29,
-      "head": "36c2664d357b0011ced8d7e396fbf3bc8704ae40",
-      "next": "Own Chromium fixture; scope/runtime registration and canonical HR02 actual-time linkage after coordinated integration; unresolved management maker gated.",
+      "remaining": 4,
+      "head": "0aab904397bf457b402b2599db7b967b42e01b1d",
+      "next": "Full PR, independent review, actual retained-data gate, unresolved policy/entitlement activation separate.",
       "exit": "Approved Thailand-specific policy and controlled calculations"
     },
     {
@@ -380,11 +516,11 @@
       "title": "Chart of accounts, posting rules, journal and immutable GL",
       "lane": 3,
       "historicalPostFreezeBaselineHours": 80,
-      "conditionalPlanningHours": 48,
+      "conditionalPlanningHours": 23,
       "classification": "CURRENT_EVIDENCE_BACKED_REMAINING_ESTIMATE",
-      "remaining": 48,
-      "head": "242b4e2b9b29afa99e93f74aa905db12b514e8b7",
-      "next": "Fix TS2339 response data envelope; web-only typecheck and own Chromium fixture; localization/project picker, stable integration; synthetic only.",
+      "remaining": 23,
+      "head": "0aab904397bf457b402b2599db7b967b42e01b1d",
+      "next": "Full PR, independent review, actual retained-data gate; shared release-exit allowance included; no real posting.",
       "exit": "Double-entry audit, THB, periods, trial balance"
     },
     {
@@ -696,9 +832,9 @@
   ],
   "laneConditionalTotals": {
     "0": 0,
-    "1": 11,
-    "2": 29,
-    "3": 401,
+    "1": 1,
+    "2": 4,
+    "3": 376,
     "4": 165,
     "5": 110,
     "6": 160,
@@ -715,5 +851,40 @@
   },
   "lane3SuccessorBoundary": "ACC02–08 preparation/backlog, separate runtime entry; no implied approval from ACC01",
   "authority": "Owner authorized expanded 7 bounded lanes 29 Nov; first three technical implementation, four preparation; no statutory activation, real grants/posting or Production",
-  "deadlineRisk": "RED; actual throughput and external availability not established"
+  "deadlineRisk": "RED; actual throughput and external availability not established",
+  "currentRelease": {
+    "pr": 474,
+    "head": "0aab904397bf457b402b2599db7b967b42e01b1d",
+    "fullRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46236298353",
+    "status": "IN_PROGRESS_AT_OBSERVATION",
+    "productionDeploymentPack": "PASS",
+    "independentReview": "PENDING",
+    "actualRetainedRecovery": "PENDING"
+  },
+  "preparationEvidence": [
+    {
+      "lane": 4,
+      "checks": 56,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/470#issuecomment-7252165854",
+      "runtime": "isolated JavaScript core"
+    },
+    {
+      "lane": 5,
+      "checks": 22,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/471#issuecomment-7252172654",
+      "runtime": "Node22 reference oracle"
+    },
+    {
+      "lane": 6,
+      "checks": 33,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/472#issuecomment-7252172119",
+      "runtime": "Node22 synthetic preflight"
+    },
+    {
+      "lane": 7,
+      "checks": 38,
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/473#issuecomment-7252172962",
+      "runtime": "isolated JavaScript core"
+    }
+  ]
 }
