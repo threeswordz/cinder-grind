@@ -1,0 +1,288 @@
+{
+  "suite": "PB4_OFFLINE_SYNTHETIC_ORACLE",
+  "vectors": 44,
+  "passed": 56,
+  "failed": 0,
+  "results": [
+    {
+      "id": "F01",
+      "name": "first half, holiday fixed date",
+      "status": "PASS"
+    },
+    {
+      "id": "F02",
+      "name": "nonleap February",
+      "status": "PASS"
+    },
+    {
+      "id": "F03",
+      "name": "leap February, Sunday payment",
+      "status": "PASS"
+    },
+    {
+      "id": "F04",
+      "name": "December rollover and invalid dates",
+      "status": "PASS"
+    },
+    {
+      "id": "F05",
+      "name": "full first half",
+      "status": "PASS"
+    },
+    {
+      "id": "F06",
+      "name": "full second half irrespective of February length",
+      "status": "PASS"
+    },
+    {
+      "id": "F07",
+      "name": "three eligible days, refuse excess",
+      "status": "PASS"
+    },
+    {
+      "id": "F08",
+      "name": "January partial 12 days",
+      "status": "PASS"
+    },
+    {
+      "id": "F09",
+      "name": "daily full shift",
+      "status": "PASS"
+    },
+    {
+      "id": "F10",
+      "name": "daily half shift",
+      "status": "PASS"
+    },
+    {
+      "id": "F11",
+      "name": "exact fraction, no normal-time rounding",
+      "status": "PASS"
+    },
+    {
+      "id": "F12",
+      "name": "last verified site day; no office inference",
+      "status": "PASS"
+    },
+    {
+      "id": "F13",
+      "name": "working minutes and distinct weekends",
+      "status": "PASS"
+    },
+    {
+      "id": "F14",
+      "name": "absent actual is not requested time",
+      "status": "PASS"
+    },
+    {
+      "id": "F15",
+      "name": "actual zero is legitimate",
+      "status": "PASS"
+    },
+    {
+      "id": "F16",
+      "name": "excess requires nonblank reason",
+      "status": "PASS"
+    },
+    {
+      "id": "F17",
+      "name": "excess actual retained, money still blocked",
+      "status": "PASS"
+    },
+    {
+      "id": "F18",
+      "name": "exact bases without multiplier",
+      "status": "PASS"
+    },
+    {
+      "id": "F19",
+      "name": "exact boundary 0 and preceding full hour",
+      "status": "PASS"
+    },
+    {
+      "id": "F19",
+      "name": "exact boundary 1 and preceding full hour",
+      "status": "PASS"
+    },
+    {
+      "id": "F19",
+      "name": "exact boundary 29 and preceding full hour",
+      "status": "PASS"
+    },
+    {
+      "id": "F19",
+      "name": "exact boundary 30 and preceding full hour",
+      "status": "PASS"
+    },
+    {
+      "id": "F19",
+      "name": "exact boundary 35 and preceding full hour",
+      "status": "PASS"
+    },
+    {
+      "id": "F19",
+      "name": "exact boundary 36 and preceding full hour",
+      "status": "PASS"
+    },
+    {
+      "id": "F19",
+      "name": "exact boundary 55 and preceding full hour",
+      "status": "PASS"
+    },
+    {
+      "id": "F19",
+      "name": "exact boundary 56 and preceding full hour",
+      "status": "PASS"
+    },
+    {
+      "id": "F19",
+      "name": "exact boundary 59 and preceding full hour",
+      "status": "PASS"
+    },
+    {
+      "id": "F19",
+      "name": "exact boundary 60 and preceding full hour",
+      "status": "PASS"
+    },
+    {
+      "id": "F19",
+      "name": "source examples and invalid inputs",
+      "status": "PASS"
+    },
+    {
+      "id": "F20",
+      "name": "candidate late magnitudes, not statutory approval",
+      "status": "PASS"
+    },
+    {
+      "id": "F21",
+      "name": "classification conflict refuses; no legal deduction",
+      "status": "PASS"
+    },
+    {
+      "id": "F22",
+      "name": "position allowance payment timing and daily proportion",
+      "status": "PASS"
+    },
+    {
+      "id": "F23",
+      "name": "confirmed pickup rates, no stacking or partial default",
+      "status": "PASS"
+    },
+    {
+      "id": "F24",
+      "name": "accommodation and food split",
+      "status": "PASS"
+    },
+    {
+      "id": "F25",
+      "name": "paused components remain absent, not zero-valued lines",
+      "status": "PASS"
+    },
+    {
+      "id": "F26",
+      "name": "synthetic cap crossing and explicit adjustment",
+      "status": "PASS"
+    },
+    {
+      "id": "F27",
+      "name": "work month isolated, no tax inference",
+      "status": "PASS"
+    },
+    {
+      "id": "F28",
+      "name": "effective boundary and frozen historical version",
+      "status": "PASS"
+    },
+    {
+      "id": "F29",
+      "name": "SYN-TAX: missing, expired, unapproved, overlapping and wrong scope",
+      "status": "PASS"
+    },
+    {
+      "id": "F29",
+      "name": "SYN-SSO: missing, expired, unapproved, overlapping and wrong scope",
+      "status": "PASS"
+    },
+    {
+      "id": "F29",
+      "name": "SYN-WELFARE: missing, expired, unapproved, overlapping and wrong scope",
+      "status": "PASS"
+    },
+    {
+      "id": "F30",
+      "name": "separate welfare totals with known opening",
+      "status": "PASS"
+    },
+    {
+      "id": "F31",
+      "name": "unknown vs evidenced zero vs known opening",
+      "status": "PASS"
+    },
+    {
+      "id": "F32",
+      "name": "exact tie and fractional components, no rounding mode invented",
+      "status": "PASS"
+    },
+    {
+      "id": "F33",
+      "name": "actual minute allocation, exact conservation",
+      "status": "PASS"
+    },
+    {
+      "id": "F34",
+      "name": "zero denominator and residual policy unresolved",
+      "status": "PASS"
+    },
+    {
+      "id": "F35",
+      "name": "delegated approval boundary only",
+      "status": "PASS"
+    },
+    {
+      "id": "F36",
+      "name": "delegated revision/return boundary only",
+      "status": "PASS"
+    },
+    {
+      "id": "F37",
+      "name": "correction difference only, no mutation",
+      "status": "PASS"
+    },
+    {
+      "id": "F38",
+      "name": "outstanding arithmetic only",
+      "status": "PASS"
+    },
+    {
+      "id": "F39",
+      "name": "delegated canonical input linkage refusal",
+      "status": "PASS"
+    },
+    {
+      "id": "F40",
+      "name": "delegated persistence/concurrency refusal",
+      "status": "PASS"
+    },
+    {
+      "id": "F41",
+      "name": "delegated payslip and authorization refusal",
+      "status": "PASS"
+    },
+    {
+      "id": "F42",
+      "name": "synthetic batch controls only",
+      "status": "PASS"
+    },
+    {
+      "id": "F43",
+      "name": "delegated privacy/custody refusal",
+      "status": "PASS"
+    },
+    {
+      "id": "F44",
+      "name": "delegated posting refusal; no GL operation",
+      "status": "PASS"
+    }
+  ]
+}
