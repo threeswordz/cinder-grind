@@ -119,12 +119,49 @@ function mount(kind){
 const panel=title=>[...document.querySelectorAll('h6')].find(n=>n.textContent===title)?.closest('.MuiPaper-root');
 const siteTitle='Site attendance', reviewTitle='Site attendance review', allocationTitle='Attendance allocation administration', officeTitle='Office attendance';
 const labelled=(n,label)=>(n.getAttribute('aria-labelledby')??'').split(' ').some(id=>document.getElementById(id)?.textContent===label);
-async function choose(title,label,value){
- const picker=()=>[...(panel(title)?.querySelectorAll('[role=combobox]')??[])].find(n=>labelled(n,label)&&n.getAttribute('aria-disabled')!=='true');
- await until(()=>picker(),'Missing enabled '+title+' selector '+label);
- picker().dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));
- const option=()=>[...document.querySelectorAll('[role=option]')].find(n=>n.textContent.includes(value)&&n.getAttribute('aria-disabled')!=='true');
- await until(()=>option(),'Missing option '+value);option().click();await pause(70);
+// The site Project Select is enabled while its query is still pending. Wait
+// for the exact scoped query item before opening the real MUI menu; never
+// set Select values or inject options directly.
+const normalized=value=>(value??'').replace(/\s+/g,' ').trim();
+const choiceQueries=prefix=>client.getQueryCache().findAll({queryKey:[prefix]});
+const choiceItems=q=>Array.isArray(q.state.data)?q.state.data:(q.state.data?.items??[]);
+const choiceReady=(prefix,itemId)=>choiceQueries(prefix).some(q=>
+ q.state.status==='success'&&q.state.fetchStatus==='idle'&&choiceItems(q).some(item=>item.id===itemId));
+async function choose(title,label,value,source=null){
+ const picker=()=>[...(panel(title)?.querySelectorAll('[role=combobox]')??[])].find(n=>labelled(n,label));
+ const enabled=()=>picker()&&picker().getAttribute('aria-disabled')!=='true';
+ const ready=()=>!source||choiceReady(source[0],source[1]);
+ // MUI portals menus outside the panel. Resolve only this combobox's
+ // listbox, not a different mounted/closing menu.
+ const menu=()=>{
+  const el=picker(),controls=el?.getAttribute('aria-controls');
+  return el?.getAttribute('aria-expanded')==='true'&&controls?document.getElementById(controls):null;
+ };
+ const options=()=>[...(menu()?.querySelectorAll('[role=option]')??[])];
+ const option=()=>options().find(n=>normalized(n.textContent)===value&&n.getAttribute('aria-disabled')!=='true');
+ const diagnostic=()=>JSON.stringify({
+  actor,panel:title,selector:label,expected:value,expanded:picker()?.getAttribute('aria-expanded'),
+  controls:picker()?.getAttribute('aria-controls'),
+  options:options().map(n=>({label:normalized(n.textContent),disabled:n.getAttribute('aria-disabled')})),
+  visibleListboxes:[...document.querySelectorAll('[role=listbox]')].map(n=>({id:n.id,options:[...n.querySelectorAll('[role=option]')].map(o=>normalized(o.textContent))})),
+  queries:source?choiceQueries(source[0]).map(q=>({key:q.queryKey,status:q.state.status,fetchStatus:q.state.fetchStatus,ids:choiceItems(q).map(item=>item.id)})):[],
+  transportError
+ });
+ try{
+  await until(()=>enabled()&&ready(),'Selector or exact scoped query item not ready');
+  // Let the observer commit populated items before opening.
+  await pause(80);
+  await until(()=>enabled()&&ready(),'Selector or scoped query changed before open');
+  const el=picker();
+  el.focus();
+  el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0}));
+  await until(()=>menu(),'Owned listbox did not open');
+  await until(()=>option(),'Exact enabled option absent');
+  option().click();
+  await until(()=>normalized(picker()?.textContent)===value&&picker()?.getAttribute('aria-expanded')!=='true',
+    'Selected option not reflected by real combobox');
+  await pause(70);
+ }catch(e){throw Error(String(e)+' '+diagnostic());}
 }
 const button=(title,label)=>[...(panel(title)?.querySelectorAll('button')??[])].find(n=>n.textContent?.trim()===label);
 async function click(title,label){
@@ -141,18 +178,18 @@ async function input(title,label,value){
  el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));await pause(70);
 }
 async function openSite(){
- await choose(siteTitle,'Project','SEND');
+ await choose(siteTitle,'Project','SEND — Sending site',['hr02-site-projects',project]);
  await input(siteTitle,'Period start (1st or 16th)',period);
  await click(siteTitle,'Open period');
 }
 async function openReview(){
- await choose(reviewTitle,'Project','SEND');
+ await choose(reviewTitle,'Project','SEND — Sending site',['hr02-review-projects',project]);
  await input(reviewTitle,'Period start (1st or 16th)',period);
  await click(reviewTitle,'Open');
 }
 async function addSite(end){
  await input(siteTitle,'Work date',workDate);
- await choose(siteTitle,'Employee','SITE-SYN');
+ await choose(siteTitle,'Employee','SITE-SYN — Synthetic worker',['hr02-site-roster',worker]);
  await input(siteTitle,'End (minutes)',String(end));
  await input(siteTitle,'Work type','Synthetic site work');
  await click(siteTitle,'Add line');
@@ -200,14 +237,14 @@ async function run(){
  same(history.map(x=>x.action),['CREATE','SUBMIT','RETURN','EDIT','RESUBMIT','HR_CORRECT'],'Wrong attendance lifecycle');
  check(history[1].lines[0].endMinute===720&&history[4].lines[0].endMinute===730&&history[5].lines[0].endMinute===740,'Historical fixture snapshots overwritten');
 
- await choose(allocationTitle,'Sending Project','SEND');
- await choose(allocationTitle,'Receiving Company','SYN-B');
- await choose(allocationTitle,'Receiving Project','SMALL');
+ await choose(allocationTitle,'Sending Project','SEND — Sending site',['hr02-allocation-projects',project]);
+ await choose(allocationTitle,'Receiving Company','SYN-B — Synthetic B');
+ await choose(allocationTitle,'Receiving Project','SMALL — Small job',['hr02-allocation-projects',target]);
  await input(allocationTitle,'Valid from',period);await input(allocationTitle,'Valid through',workDate);
  await input(allocationTitle,'Authorization reference','Synthetic authorization');
  await click(allocationTitle,'Create allocation');
  await until(()=>allocation&&!allocation.revokedAt&&panel(allocationTitle)?.textContent.includes('Allocation recorded.'),'Allocation creation missing');
- await choose(allocationTitle,'Select allocation','Not revoked');
+ await choose(allocationTitle,'Select allocation',period+' — '+workDate+' (Not revoked) · '+allocationId.slice(0,8),['hr02-allocations',allocationId]);
  await input(allocationTitle,'Authorization reference','Synthetic revocation');
  await click(allocationTitle,'Revoke selected allocation');
  await until(()=>allocation?.revokedAt&&panel(allocationTitle)?.textContent.includes('Allocation recorded.'),'Revocation missing');
