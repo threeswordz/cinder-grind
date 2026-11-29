@@ -16,28 +16,13 @@ const sha=b=>createHash('sha256').update(b).digest('hex'),hash=v=>sha(JSON.strin
 const need=(x,c)=>{if(!x)throw Error(c);};
 const same=(a,b)=>assert.deepEqual(a,b);
 const kinds=['documents','uploads','hrkeys'], A=plan.targets[0],B=plan.targets[1];
-export const statePin='f8df51f6d473e2dad37669b21044c1f2e0f88ff2072648b712f7ca5a03c73cbc';
-const b1Confirmation='EXECUTE INDEPENDENT SUCCESSOR RECOVERY '+planSha+' '+statePin;
+import {verifyB1,statePin,confirmation as b1Confirmation} from './successor-phase-b3-recovery.mjs';
 export const confirmation='DIAGNOSE EXISTING B3 TARGETS READ ONLY '+planSha+' '+statePin;
 const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const env=()=>Object.fromEntries(['PATH','HOME','USER','LOGNAME','TMPDIR','LANG','LC_ALL','XDG_RUNTIME_DIR'].filter(k=>typeof process.env[k]==='string').map(k=>[k,process.env[k]]));
 const name=t=>'m7_restore_'+t.runId,role=t=>'m7_restore_role_'+t.runId,admin=t=>'m7_admin_'+t.runId,container=t=>'erp-m7-'+t.runId;
 const inside=(a,b)=>{const r=relative(a,b);return r!==''&&!isAbsolute(r)&&r!=='..'&&!r.startsWith('../');};
 const tuple=s=>[s.cluster,s.oid,s.database,s.role];
-export function verifyB1(result,state,token){
- need(token===b1Confirmation,'CONFIRMATION');
- need(result?.status==='SUCCESSOR_PHASE_B1_UPGRADE_VERIFIED'&&result.candidate===candidate&&result.planSha256===planSha&&result.upgradedStateSha256===statePin,'B1_RECEIPT');
- for(const [k,v] of Object.entries({oldMigrations:184,newMigrations:191,historicalTablesPreserved:173,newEmptyTables:14,catalogDefinitionsAdded:6,newGrants:0,sourcePreserved:true,actualUpgradeVerified:true,actualRestoreVerified:false,productionAuthorized:false}))need(result[k]===v,'B1_FLAG');
- need(state.planSha===planSha&&hash(state.full)===statePin,'B1_STATE');
- need(Object.keys(state.full.tables).length===187&&state.full.history.length===191&&state.full.historicalMigrationRows.length===184,'B1_COUNTS');
- need(Array.isArray(state.target)&&state.target.length===4&&/^\d+$/.test(state.target[0])&&Number.isSafeInteger(state.target[1])&&state.target[1]>0&&state.target[2]===name(A)&&state.target[3]===role(A),'B1_TARGET');
- need(kinds.every(k=>hex(state.storageDigests?.[k])),'B1_STORAGE');
-}
-export function verifyRestoration(a,b){
- same(a.full,b.full);same(a.migrationRows,b.migrationRows);same(a.schema,b.schema);same(a.storage,b.storage);same(a.documents,b.documents);
- need(a.database.cluster!==b.database.cluster&&a.database.database!==b.database.database&&a.database.role!==b.database.role,'TARGET_ALIAS');
- need(a.sessions===0&&b.sessions===0,'ACTIVE_SESSIONS');
-}
 async function absent(p){try{await lstat(p);throw Error('EXISTS');}catch(e){need(e.code==='ENOENT','EXISTS');}}
 async function dir(p){const s=await lstat(p);need(s.isDirectory()&&s.uid===process.getuid()&&!(s.mode&0o077)&&await realpath(p)===p,'DIR');return [s.dev,s.ino,s.uid,s.mode];}
 async function free(port){try{await exec('/usr/sbin/lsof',['-nP','-iTCP:'+port,'-sTCP:LISTEN','-t'],{env:env(),timeout:10000});throw Error('PORT');}catch(e){need(e.code===1&&!e.killed&&!e.signal&&!e.stdout&&!e.stderr,'PORT');}}
@@ -56,7 +41,7 @@ export function schemaDifference(a,b,ownerA,ownerB){
  const removed=diff(left,right),added=diff(right,left);
  const id=l=>l.trim().match(/^CONSTRAINT ([a-z_][a-z0-9_]{0,62}) CHECK \(/)?.[1];
  const checks=x=>[...new Set(x.map(id).filter(Boolean))].sort();
- return {removedLineCount:removed.length,addedLineCount:added.length,changedCheckConstraints:[...new Set([...checks(removed),...checks(added)])].sort(),onlyNamedCheckLines:removed.length>0&&added.length>0&&[...removed,...added].every(l=>Boolean(id(l))),orderOnly:removed.length===0&&added.length===0&&!isDeepStrictEqual(left,right)};
+ return {removedLineCount:removed.length,addedLineCount:added.length,changedCheckConstraints:[...new Set([...checks(removed),...checks(added)])].sort().slice(0,50),onlyNamedCheckLines:removed.length>0&&added.length>0&&[...removed,...added].every(l=>Boolean(id(l))),orderOnly:removed.length===0&&added.length===0&&!isDeepStrictEqual(left,right)};
 }
 export function verifyBlockedReceipt(r){
  need(r?.status==='SUCCESSOR_PHASE_B3_BLOCKED'&&r.phase==='COMPARE'&&r.reason==='ASSERTION_MISMATCH'&&r.claimed===true&&r.automaticRetryAllowed===false&&r.productionAuthorized===false,'BLOCKED_RECEIPT');
@@ -98,7 +83,7 @@ export async function runDiagnostic(args){
   verifyBlockedReceipt(blocked);
   need(attempt.planSha===planSha&&attempt.statePin===statePin&&attempt.automaticRetryAllowed===false&&hex(attempt.source),'ATTEMPT');
   need(cap.statePin===statePin&&cap.manifest.root===capRoot&&cap.manifest.evidence.applicationSha===candidate&&hex(cap.schema)&&hex(cap.migrationRows)&&hex(cap.manifest.evidence.beforeStateSha256)&&cap.manifest.evidence.beforeStateSha256===cap.manifest.evidence.afterStateSha256,'CAPTURE');
-  same(cap.source,pinA);await absent(join(root,'restored-state-private.json'));need(await verifyM7PairedManifest(cap.manifest)===true,'MANIFEST');
+  need(isDeepStrictEqual(cap.source,pinA),'CAPTURE_SOURCE_PIN');await absent(join(root,'restored-state-private.json'));need(await verifyM7PairedManifest(cap.manifest)===true,'MANIFEST');
   const protectedPaths=[parent,aRoot,root,capRoot,bRoot,join(root,'restore')],protectedIds=await Promise.all(protectedPaths.map(dir));
   const storage=async paths=>Object.fromEntries(await Promise.all(kinds.map(async k=>[k,normalizeInventory(await inventory(paths[k]),false)])));
   const bStorage=Object.fromEntries(kinds.map(k=>[k,join(bRoot,k)]));
@@ -123,8 +108,8 @@ export async function runDiagnostic(args){
     return c;
   };
   guard=async()=>{await verifyOriginal();same(await Promise.all(protectedPaths.map(dir)),protectedIds);same(await read('result-private.json'),blocked);same(await read('attempt-private.json'),attempt);same(await read('capture-private.json'),cap);same(await readM7PrivateTerminalReceipt(join(parent,'result-private.json')),b1);same(await readM7PrivateTerminalReceipt(join(parent,'upgraded-state-private.json')),state);need(await verifyM7PairedManifest(cap.manifest)===true,'MANIFEST_DRIFT');await absent(join(root,'restored-state-private.json'));for(const o of owned)await check(o,o.running);return true;};
-  stop=async o=>{if(!o.started||o.finished)return;const c=await inspect(o.pin.id);if(c.State.Running){verifyM7TargetContainer(c,o.pin,{running:true});need(!o.startedAt||c.State.StartedAt===o.startedAt,'STOP_IDENTITY');o.startedAt=c.State.StartedAt;await pod('stop','--time','10',o.pin.id);}const stopped=await inspect(o.pin.id);verifyM7TargetContainer(stopped,o.pin,{running:false});o.startedAt=stopped.State.StartedAt;o.running=false;o.finished=true;o.finishedAt=stopped.State.FinishedAt;await check(o,false);};
-  const start=async o=>{await guard();await check(o,false);o.started=true;await pod('start',o.pin.id);o.running=true;let ready=false;for(let i=0;i<60;i++){await check(o,true);try{await pod('exec',o.pin.id,'pg_isready','-h','/var/run/postgresql','-U',admin(o.t),'-d','postgres');ready=true;break;}catch{await sleep(1000);}}need(ready,'NOT_READY');need(await pod('exec',o.pin.id,'/bin/busybox','ls','/sys/class/net')==='lo','NETWORK');const routes=await pod('exec',o.pin.id,'/bin/busybox','cat','/proc/net/route');need(routes.split('\n').slice(1).every(l=>!l.trim()||l.split(/\s+/)[0]==='lo'),'NETWORK_ROUTE');};
+  stop=async o=>{if(!o.started||o.finished)return;const c=await inspect(o.pin.id);if(c.State.Running){verifyM7TargetContainer(c,o.pin,{running:true});need(o.startedAt&&c.State.StartedAt===o.startedAt,'STOP_IDENTITY');await pod('stop','--time','10',o.pin.id);}const stopped=await inspect(o.pin.id);verifyM7TargetContainer(stopped,o.pin,{running:false});o.startedAt=stopped.State.StartedAt;o.running=false;o.finished=true;o.finishedAt=stopped.State.FinishedAt;await check(o,false);};
+  const start=async o=>{await guard();await check(o,false);o.started=true;await pod('start',o.pin.id);o.running=true;const launched=await inspect(o.pin.id);verifyM7TargetContainer(launched,o.pin,{running:true});need(launched.State.StartedAt!==o.initialStarted,'START_IDENTITY');o.startedAt=launched.State.StartedAt;let ready=false;for(let i=0;i<60;i++){await check(o,true);try{await pod('exec',o.pin.id,'pg_isready','-h','/var/run/postgresql','-U',admin(o.t),'-d','postgres');ready=true;break;}catch{await sleep(1000);}}need(ready,'NOT_READY');need(await pod('exec',o.pin.id,'/bin/busybox','ls','/sys/class/net')==='lo','NETWORK');const routes=await pod('exec',o.pin.id,'/bin/busybox','cat','/proc/net/route');need(routes.split('\n').slice(1).every(l=>!l.trim()||l.split(/\s+/)[0]==='lo'),'NETWORK_ROUTE');};
   await guard();
   const readSql=async(id,t,sql,asAdmin=false)=>{const out=await pod('exec','--env','PGPASSFILE=/run/m7-private/pgpass',id,'psql','-X','-qAt','-w','-v','ON_ERROR_STOP=1','-h','/var/run/postgresql','-U',asAdmin?admin(t):role(t),'-d',asAdmin?'postgres':name(t),'-c','BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; '+sql+'; COMMIT');return JSON.parse(out);};
   const dbIdentity=async(id,t)=>{const x=await readSql(id,t,"SELECT json_build_object('cluster',system_identifier::text,'version',current_setting('server_version_num'),'oid',(SELECT oid::text::bigint FROM pg_database WHERE datname='"+name(t)+"'),'role',(SELECT rolname FROM pg_roles WHERE rolname='"+role(t)+"'),'database','"+name(t)+"','sessions',(SELECT count(*) FROM pg_stat_activity WHERE datname='"+name(t)+"'),'sourceRoleSafe',(SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin OR EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=pg_roles.oid OR m.roleid=pg_roles.oid)) FROM pg_roles WHERE rolname='"+role(t)+"')) FROM pg_control_system()",true);need(x.version==='170011'&&x.sessions===0&&x.sourceRoleSafe===true&&x.role===role(t)&&x.database===name(t),'DB_IDENTITY');return {cluster:x.cluster,oid:x.oid,database:x.database,role:x.role};};
@@ -141,8 +126,8 @@ export async function runDiagnostic(args){
     need(decrypted>0,'HR_DECRYPT');return {count:rows.length,decrypted,digest:hash(proof)};
   };
   const snapshot=async(id,t,paths,expected,expectedSchema)=>{
-    const database=await dbIdentity(id,t);same(tuple(database),tuple(expected));
-    const conn=await readSql(id,t,"SELECT json_build_object('db',current_database(),'role',current_user,'ro',current_setting('transaction_read_only'),'iso',current_setting('transaction_isolation'),'oid',(SELECT oid::text::bigint FROM pg_database WHERE datname=current_database()))");same(conn,{db:database.database,role:database.role,ro:'on',iso:'repeatable read',oid:database.oid});
+    const database=await dbIdentity(id,t);need(isDeepStrictEqual(tuple(database),tuple(expected)),'DB_IDENTITY_DRIFT');
+    const conn=await readSql(id,t,"SELECT json_build_object('db',current_database(),'role',current_user,'ro',current_setting('transaction_read_only'),'iso',current_setting('transaction_isolation'),'oid',(SELECT oid::text::bigint FROM pg_database WHERE datname=current_database()))");need(isDeepStrictEqual(conn,{db:database.database,role:database.role,ro:'on',iso:'repeatable read',oid:database.oid}),'READ_ONLY_CONNECTION');
     const names=await readSql(id,t,"SELECT coalesce(json_agg(tablename ORDER BY tablename),'[]') FROM pg_tables WHERE schemaname='public' AND tablename<>'_prisma_migrations'");
     need(JSON.stringify(names)===JSON.stringify(Object.keys(state.full.tables)),'TABLE_CENSUS');const tables={};
     for(const n of names){need(/^[a-z_][a-z0-9_]*$/.test(n),'TABLE');const rows=await readSql(id,t,"SELECT coalesce(json_agg(h ORDER BY h),'[]') FROM (SELECT encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') h FROM public.\""+n+"\" t LIMIT 10001) q");need(rows.length<=10000&&rows.every(hex),'ROW_HASH');tables[n]=rows;}
@@ -152,7 +137,7 @@ export async function runDiagnostic(args){
     const schemaText=await pod('exec','--env','PGPASSFILE=/run/m7-private/pgpass',id,'pg_dump','-w','-h','/var/run/postgresql','-U',role(t),'-d',name(t),'--schema-only','--no-owner','--no-privileges');
     const schema=expectedSchema?restoredSchemaDefinitionDigest(schemaText,role(t),expectedSchema):schemaDefinitionDigest(schemaText,role(t));
     const inv=await storage(paths);const documents=await docs(id,t,paths,inv);
-    const sessions=await readSql(id,t,'SELECT count(*) FROM user_sessions WHERE revoked_at IS NULL AND expires_at>CURRENT_TIMESTAMP');need(sessions===0,'ACTIVE_SESSIONS');same(tuple(await dbIdentity(id,t)),tuple(expected));
+    const sessions=await readSql(id,t,'SELECT count(*) FROM user_sessions WHERE revoked_at IS NULL AND expires_at>CURRENT_TIMESTAMP');need(sessions===0,'ACTIVE_SESSIONS');need(isDeepStrictEqual(tuple(await dbIdentity(id,t)),tuple(expected)),'FINAL_DB_IDENTITY_DRIFT');
     return {proof:{database,full,migrationRows:migrations.map(x=>x.rowhash),schema,storage:inv,documents,sessions},schemaText};
   };
 
@@ -161,14 +146,14 @@ export async function runDiagnostic(args){
     try{
       const identity=await dbIdentity(o.pin.id,o.t);
       need(identity.cluster!==original.sourceDatabase.cluster&&identity.database===name(o.t)&&identity.role===role(o.t)&&Number.isSafeInteger(identity.oid)&&identity.oid>0,'DB_CUSTODY');
-      if(pin)same(tuple(identity),tuple(pin));
+      if(pin)need(isDeepStrictEqual(tuple(identity),tuple(pin)),'A_DB_PIN');
       const expected=await readSql(o.pin.id,o.t,"SELECT json_build_object('owner',(SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='"+name(o.t)+"'),'foreignDatabases',(SELECT count(*) FROM pg_database WHERE datname IN ('m6_successor_rehearsal','"+name(o.t===A?B:A)+"')),'foreignRoles',(SELECT count(*) FROM pg_roles WHERE rolname IN ('proto_runtime','"+role(o.t===A?B:A)+"')))",true);
       need(expected.owner===role(o.t)&&expected.foreignDatabases===0&&expected.foreignRoles===0,'DB_OWNER_ISOLATION');
       const snapshotResult=await snapshot(o.pin.id,o.t,o.paths,identity,schema);await guard();return snapshotResult;
     }finally{await stop(o);}
   };
   phase='COMPARE_A';const first=await collect(owned[0],pinA);
-  same(first.proof.full,state.full);need(hash(first.proof.full)===statePin&&hash(first.proof)===cap.manifest.evidence.beforeStateSha256&&hash(first.proof.migrationRows)===cap.migrationRows&&first.proof.schema===cap.schema,'A_SEALED_STATE');
+  need(isDeepStrictEqual(first.proof.full,state.full),'A_FULL_STATE');need(hash(first.proof.full)===statePin&&hash(first.proof)===cap.manifest.evidence.beforeStateSha256&&hash(first.proof.migrationRows)===cap.migrationRows&&first.proof.schema===cap.schema,'A_SEALED_STATE');
   phase='COMPARE_B';const second=await collect(owned[1],null,first.proof.schema);
   const comparison=compareSnapshots(first.proof,second.proof);
   const diff=comparison.matches.schema?null:schemaDifference(first.schemaText,second.schemaText,role(A),role(B));
