@@ -163,6 +163,99 @@ export class HrController {
     return { data: await this.hr.accessWrite(auth(request), companyId, body) };
   }
 
+  @Get('companies/:companyId/attendance-allocation-projects')
+  async attendanceAllocationProjects(@Req() request:AuthenticatedRequest,@Param('companyId') companyId:string,@Query() query:unknown) {
+    const value=input.object(query,['after']);
+    return {data:await this.hr.attendanceAllocationProjects(auth(request),companyId,value.after)};
+  }
+
+  @Get('companies/:companyId/projects/:projectId/attendance-allocations')
+  async attendanceAllocationList(@Req() request:AuthenticatedRequest,@Param('companyId') companyId:string,@Param('projectId') projectId:string,@Query() query:unknown) {
+    const value=input.object(query,['targetCompanyId','targetProjectId','after']);
+    return {data:await this.hr.attendanceAllocationList(auth(request),companyId,projectId,input.uuid(value.targetCompanyId),input.uuid(value.targetProjectId),value.after)};
+  }
+
+  @Post('companies/:companyId/projects/:projectId/attendance-allocations')
+  @UseGuards(CsrfGuard)
+  async attendanceAllocationWrite(@Req() request: AuthenticatedRequest, @Param('companyId') companyId: string, @Param('projectId') projectId: string, @Body() body: unknown) {
+    return {data:await this.hr.attendanceAllocationWrite(auth(request),companyId,projectId,body)};
+  }
+
+  @Get('attendance/site-projects')
+  async attendanceSiteProjects(@Req() request: AuthenticatedRequest,@Query() query:unknown) {
+    const value=input.object(query,['after']);
+    return {data:await this.hr.attendanceSiteProjects(auth(request),value.after)};
+  }
+
+  @Get('projects/:projectId/attendance-roster/:workDate')
+  async attendanceSiteRoster(@Req() request: AuthenticatedRequest,@Param('projectId') projectId:string,@Param('workDate') workDate:string,@Query() query:unknown) {
+    const value=input.object(query,['after']);
+    return {data:await this.hr.attendanceSiteRoster(auth(request),projectId,workDate,value.after)};
+  }
+
+  @Get('projects/:projectId/attendance/:periodStart/allocations')
+  async attendanceAllocations(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Param('periodStart') periodStart: string) {
+    return { data: await this.hr.attendanceAllocationOptions(auth(request), projectId, periodStart) };
+  }
+
+  @Get('projects/:projectId/attendance/:periodStart')
+  async attendance(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Param('periodStart') periodStart: string) {
+    return { data: await this.hr.attendanceRead(auth(request), projectId, periodStart) };
+  }
+
+  @Post('projects/:projectId/attendance/:periodStart')
+  @UseGuards(CsrfGuard)
+  async attendanceWrite(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string, @Param('periodStart') periodStart: string, @Body() body: unknown) {
+    return { data: await this.hr.attendanceWrite(auth(request), projectId, periodStart, body) };
+  }
+
+  @Get('companies/:companyId/attendance-review-projects')
+  async attendanceReviewProjects(@Req() request:AuthenticatedRequest,@Param('companyId') companyId:string,@Query() query:unknown) {
+    const value=input.object(query,['after']);
+    return {data:await this.hr.attendanceReviewProjects(auth(request),companyId,value.after)};
+  }
+
+  @Get('companies/:companyId/projects/:projectId/attendance/:periodStart')
+  async attendanceReview(@Req() request: AuthenticatedRequest, @Param('companyId') companyId: string, @Param('projectId') projectId: string, @Param('periodStart') periodStart: string) {
+    return {data:await this.hr.attendanceReviewRead(auth(request),companyId,projectId,periodStart)};
+  }
+
+  @Get('companies/:companyId/projects/:projectId/attendance/:periodStart/history')
+  async attendanceHistory(@Req() request: AuthenticatedRequest, @Param('companyId') companyId: string, @Param('projectId') projectId: string, @Param('periodStart') periodStart: string, @Query() query: unknown) {
+    const value=input.object(query,['before']);
+    const before=value.before===undefined?undefined:typeof value.before==='string'&&/^[1-9][0-9]*$/.test(value.before)?Number(value.before):input.invalid();
+    return {data:await this.hr.attendanceReviewHistory(auth(request),companyId,projectId,periodStart,before)};
+  }
+
+  @Get('companies/:companyId/projects/:projectId/attendance/:periodStart/history/:version')
+  async attendanceHistoryVersion(@Req() request: AuthenticatedRequest, @Param('companyId') companyId: string, @Param('projectId') projectId: string, @Param('periodStart') periodStart: string, @Param('version') version: string) {
+    if(!/^[1-9][0-9]*$/.test(version)) input.invalid();
+    return {data:await this.hr.attendanceReviewRead(auth(request),companyId,projectId,periodStart,Number(version))};
+  }
+
+  @Post('companies/:companyId/projects/:projectId/attendance/:periodStart')
+  @UseGuards(CsrfGuard)
+  async attendanceReviewWrite(@Req() request: AuthenticatedRequest, @Param('companyId') companyId: string, @Param('projectId') projectId: string, @Param('periodStart') periodStart: string, @Body() body: unknown) {
+    return {data:await this.hr.attendanceWrite(auth(request),projectId,periodStart,body,companyId)};
+  }
+
+  @Get('companies/:companyId/office-attendance/:periodStart')
+  async officeAttendance(@Req() request: AuthenticatedRequest, @Param('companyId') companyId: string, @Param('periodStart') periodStart: string) {
+    return { data: await this.hr.officeAttendanceRead(auth(request), companyId, periodStart) };
+  }
+
+  @Post('companies/:companyId/office-attendance/:periodStart/preview')
+  @UseGuards(CsrfGuard)
+  async officeAttendancePreview(@Req() request: AuthenticatedRequest, @Param('companyId') companyId: string, @Param('periodStart') periodStart: string, @Body() body: unknown) {
+    return {data:await this.hr.officeAttendancePreview(auth(request),companyId,periodStart,body)};
+  }
+
+  @Post('companies/:companyId/office-attendance/:periodStart')
+  @UseGuards(CsrfGuard)
+  async officeAttendanceWrite(@Req() request: AuthenticatedRequest, @Param('companyId') companyId: string, @Param('periodStart') periodStart: string, @Body() body: unknown) {
+    return { data: await this.hr.officeAttendanceWrite(auth(request), companyId, periodStart, body) };
+  }
+
   @Get('projects/:projectId/employees')
   @RequirePermissions('hr.operational.view')
   async operational(@Req() request: AuthenticatedRequest, @Param('projectId') projectId: string) {

@@ -12,6 +12,8 @@ import { sealHrPrivateAttachment, openHrPrivateAttachment,
   HR_PRIVATE_ATTACHMENT_MAX_BYTES, type HrAttachmentFile } from './hr-private-attachment-codec';
 import { HrPrivateCrypto, HrPrivateBinding } from './hr-private-crypto';
 import * as input from './hr-input';
+import { parseOfficeAttendanceCsv } from './attendance-import';
+import { attendancePeriod, attendanceTransition, assertEmploymentDay, validateInterval, type AttendanceAction, type AttendanceState } from './attendance-contract';
 
 type Tx = Prisma.TransactionClient;
 type Requirement = { companyId: string; category: input.HrCategory | 'access'; action: 'view' | 'manage' };
@@ -79,7 +81,8 @@ export class HrService {
   }
 
   private write(supplied: AuthenticatedUserContext, companyId: string, requestId: string, operation: string,
-    body: unknown, requirements: Requirement[], action: (tx: Tx, auth: AuthenticatedUserContext) => Promise<Receipt>) {
+    body: unknown, requirements: Requirement[], action: (tx: Tx, auth: AuthenticatedUserContext) => Promise<Receipt>,
+    authorize?: (tx: Tx, auth: AuthenticatedUserContext) => Promise<void>) {
     input.uuid(companyId); input.uuid(requestId);
     return this.transaction(async tx => {
       // Shared ordering for writes, entitlement changes and cross-Company links.
@@ -88,6 +91,7 @@ export class HrService {
       }
       const auth = await this.actor(tx, supplied);
       for (const requirement of requirements) await this.require(tx, auth, requirement);
+      if (authorize) await authorize(tx, auth);
       const previous = await tx.hrReplay.findUnique({ where: { companyId_actorUserId_requestId: { companyId, actorUserId: auth.userId, requestId } } });
       if (previous && previous.operation !== operation) throw conflict();
       const canonical = Buffer.from(input.stable({ operation, companyId, actorUserId: auth.userId, body }), 'utf8');
@@ -517,6 +521,436 @@ export class HrService {
           isActive: row.isActive, version: row.version, reasonCode: data.reasonCode });
         return { id: row.id, version: row.version };
       });
+  }
+
+
+  /** Site attendance grants are separate capabilities; no existing HR or admin role
+   * acquires them from this change. For the first bounded site slice, both
+   * the work and employing Company must be the session Company. */
+  private async attendanceScope(tx: Tx, auth: AuthenticatedUserContext, projectId: string, mode: 'view' | 'manage' | 'review') {
+    const project = await tx.project.findFirst({ where: { id: projectId, companyId: auth.companyId, isActive: true }, select: { id: true } });
+    if (!project) throw notFound();
+    if (mode === 'review' || mode === 'view' && auth.permissions.includes('hr.attendance.review')) {
+      if (!auth.permissions.includes('hr.attendance.review')) throw notFound();
+      await this.require(tx, auth, { companyId: auth.companyId, category: 'employment', action: 'view' });
+      return;
+    }
+    if (!auth.permissions.includes('hr.attendance.site.' + mode)) throw notFound();
+    await this.projects.assertAccess(auth, projectId, tx);
+    const employeeId = await this.projects.activeEmployeeId(auth, tx);
+    // Site attendance must not use projects.access_all as recorder authority.
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+    const part = (name: string) => parts.find(p=>p.type===name)?.value;
+    const today = new Date(part('year')+'-'+part('month')+'-'+part('day')+'T00:00:00.000Z');
+    if (!employeeId || !Number.isFinite(today.getTime()) || !await tx.projectMember.count({ where: {
+      projectId, employeeId, isActive: true, AND: [
+        { OR: [{ startDate: null }, { startDate: { lte: today } }] },
+        { OR: [{ endDate: null }, { endDate: { gte: today } }] },
+      ],
+    } })) throw notFound();
+  }
+
+
+  /** Attendance-only selectors; ordinary project/team or private HR access is not granted. */
+  attendanceSiteProjects(supplied: AuthenticatedUserContext, afterRaw?: unknown) {
+    const after=afterRaw===undefined?undefined:input.uuid(afterRaw);
+    return this.read(supplied,[],async(tx,auth)=>{
+      if(!auth.permissions.includes('hr.attendance.site.view')) throw notFound();
+      const employeeId=await this.projects.activeEmployeeId(auth,tx);
+      if(!employeeId) throw notFound();
+      const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+      const part=(name:string)=>parts.find(p=>p.type===name)?.value;
+      const today=new Date(part('year')+'-'+part('month')+'-'+part('day')+'T00:00:00.000Z');
+      if(!Number.isFinite(today.getTime())) throw notFound();
+      const rows=await tx.project.findMany({where:{companyId:auth.companyId,isActive:true,
+        ...(after===undefined?{}:{id:{gt:after}}),
+        members:{some:{employeeId,isActive:true,AND:[
+          {OR:[{startDate:null},{startDate:{lte:today}}]},
+          {OR:[{endDate:null},{endDate:{gte:today}}]}
+        ]}}},
+        orderBy:{id:'asc'},take:101,select:{id:true,projectCode:true,projectName:true}});
+      const items=rows.slice(0,100);
+      return {items,nextAfter:rows.length>100?items[99]!.id:null};
+    });
+  }
+
+  /** Daily roster uses the same latest employment and membership-date facts as capture. */
+  attendanceSiteRoster(supplied: AuthenticatedUserContext, projectId:string, dayRaw:unknown, afterRaw?:unknown) {
+    input.uuid(projectId);
+    const day=input.day(dayRaw), after=afterRaw===undefined?undefined:input.uuid(afterRaw);
+    return this.read(supplied,[],async(tx,auth)=>{
+      if(!auth.permissions.includes('hr.attendance.site.view')) throw notFound();
+      await this.attendanceScope(tx,auth,projectId,'manage');
+      const rows=await tx.employee.findMany({where:{companyId:auth.companyId,
+        ...(after===undefined?{}:{id:{gt:after}}),
+        projectMembers:{some:{projectId,isActive:true,AND:[
+          {OR:[{startDate:null},{startDate:{lte:day}}]},
+          {OR:[{endDate:null},{endDate:{gte:day}}]}
+        ]}}},
+        orderBy:{id:'asc'},take:101,
+        select:{id:true,employeeCode:true,employeeName:true,hrEmployment:{select:{currentVersion:true,
+          revisions:{orderBy:{version:'desc'},take:1,select:{version:true,siteKind:true,startDate:true,endDate:true}}}}}});
+      const page=rows.slice(0,100);
+      const items=page.filter(e=>{
+        const employment=e.hrEmployment, revision=employment?.revisions[0];
+        return !!employment&&!!revision&&revision.version===employment.currentVersion&&revision.siteKind==='SITE'&&
+          revision.startDate<=day&&(revision.endDate===null||revision.endDate>=day);
+      }).map(({id,employeeCode,employeeName})=>({id,employeeCode,employeeName}));
+      return {items,nextAfter:rows.length>100?page[99]!.id:null};
+    });
+  }
+
+  private attendancePeriodStart(raw: unknown): Date {
+    const date = input.day(raw);
+    if (date.getUTCDate() !== 1 && date.getUTCDate() !== 16) input.invalid();
+    return date;
+  }
+
+  private parseAttendanceLines(raw: unknown, projectId: string | null, periodStart: Date) {
+    if (!Array.isArray(raw) || raw.length > 1000) input.invalid();
+    const lines = raw.map(item => {
+      const fields = input.object(item, ['employeeId','workDate','startMinute','endMinute','workType','allocationId']);
+      const employeeId = input.uuid(fields.employeeId), workDate = input.day(fields.workDate);
+      const startMinute = input.integer(fields.startMinute), endMinute = input.integer(fields.endMinute);
+      const day = workDate.toISOString().slice(0,10);
+      try { validateInterval({ employeeId, projectId: projectId ?? 'OFFICE', workDate: day, startMinute, endMinute }); }
+      catch { input.invalid(); }
+      if (attendancePeriod(day).start !== periodStart.toISOString().slice(0,10)) input.invalid();
+      const allocationId=fields.allocationId==null?null:input.uuid(fields.allocationId);
+      if(projectId===null&&allocationId!==null) input.invalid();
+      return { employeeId, workDate, startMinute, endMinute, workType: input.text(fields.workType, 100), allocationId };
+    });
+    // Stable ordering makes replay fingerprints and duplicate checks deterministic.
+    lines.sort((a,b) => a.employeeId.localeCompare(b.employeeId) || a.workDate.getTime()-b.workDate.getTime() || a.startMinute-b.startMinute || a.endMinute-b.endMinute);
+    const keys = lines.map(r => [r.employeeId,r.workDate.toISOString(),r.startMinute,r.endMinute].join(':'));
+    if (new Set(keys).size !== keys.length) input.invalid();
+    return lines;
+  }
+
+  private async bindAttendanceLines(tx: Tx, companyId: string, projectId: string | null,
+    lines: ReturnType<HrService['parseAttendanceLines']>) {
+    const employees = await tx.employee.findMany({ where: { companyId, id: { in: [...new Set(lines.map(l => l.employeeId))] } }, select: {
+      id: true, projectMembers: { where: projectId===null ? { id: { in: [] } } : { projectId, isActive: true }, select: { startDate: true, endDate: true } },
+      hrEmployment: { select: { currentVersion: true, revisions: { orderBy: { version: 'desc' }, take: 1,
+        select: { id: true, version: true, siteKind: true, startDate: true, endDate: true } } } },
+    } });
+    const byId = new Map(employees.map(e => [e.id,e]));
+    const allocationIds=[...new Set(lines.flatMap(l=>l.allocationId===null?[]:[l.allocationId]))];
+    const allocations=projectId===null||!allocationIds.length?[]:await tx.hrAttendanceAllocation.findMany({where:{
+      id:{in:allocationIds},sourceCompanyId:companyId,sourceProjectId:projectId,revokedAt:null,
+      targetProject:{isActive:true,company:{isActive:true}},
+    },select:{id:true,validFrom:true,validThrough:true}});
+    const byAllocation=new Map(allocations.map(a=>[a.id,a]));
+    return lines.map(line => {
+      if(line.allocationId!==null) {
+        const allocation=byAllocation.get(line.allocationId);
+        if(!allocation||line.workDate<allocation.validFrom||line.workDate>allocation.validThrough) throw notFound();
+      }
+      const employee = byId.get(line.employeeId), employment = employee?.hrEmployment, revision = employment?.revisions[0];
+      if (!employee || !employment || !revision || revision.version !== employment.currentVersion || revision.siteKind !== (projectId===null?'OFFICE':'SITE') ||
+        (projectId!==null && !employee.projectMembers.some(m => (!m.startDate || m.startDate <= line.workDate) && (!m.endDate || m.endDate >= line.workDate)))) throw notFound();
+      try { assertEmploymentDay(line.workDate.toISOString().slice(0,10), revision.startDate.toISOString().slice(0,10), revision.endDate?.toISOString().slice(0,10) ?? null); }
+      catch { input.invalid(); }
+      return { ...line, employmentRevisionId: revision.id };
+    });
+  }
+
+  private async assertAttendanceSubmission(tx: Tx, companyId: string, batchId: string, projectId: string | null,
+    lines: (ReturnType<HrService['parseAttendanceLines']>[number] & { employmentRevisionId: string })[]) {
+    if (!lines.length) input.invalid();
+    const bound = await this.bindAttendanceLines(tx, companyId, projectId, lines);
+    if (bound.some((l,i) => l.employmentRevisionId !== lines[i]?.employmentRevisionId)) throw conflict();
+    // Resolve linked employment episodes from persisted HR person links. No
+    // other site's identity, time or project is returned to the recorder.
+    const ownIds = [...new Set(lines.map(l => l.employeeId))];
+    const ownLinks = await tx.hrPersonLink.findMany({ where: { employeeId: { in: ownIds } }, select: { employeeId: true, personId: true } });
+    const linked = await tx.hrPersonLink.findMany({ where: { personId: { in: [...new Set(ownLinks.map(l => l.personId))] } },
+      select: { employeeId: true, personId: true } });
+    const canonical = new Map(linked.map(l => [l.employeeId,l.personId]));
+    const identity = (employeeId: string) => canonical.get(employeeId) ?? employeeId;
+    const ids = [...new Set([...ownIds,...linked.map(l=>l.employeeId)])];
+    // Read current revisions only. Serializable writes reject concurrent
+    // conflicting submissions instead of admitting duplicate recorded time.
+    const others = await tx.hrAttendanceLine.findMany({ where: {
+      employeeId: { in: ids }, workDate: { in: [...new Map(lines.map(l=>[l.workDate.toISOString(),l.workDate])).values()] },
+      revision: { state: 'SUBMITTED', batchId: { not: batchId } },
+    }, select: { employeeId:true, workDate:true, startMinute:true, endMinute:true,
+      revision:{select:{version:true,batch:{select:{currentVersion:true}}}} } });
+    const intervals = [...lines,...others.filter(l=>l.revision.version===l.revision.batch.currentVersion)]
+      .map(l=>({identity:identity(l.employeeId),day:l.workDate.toISOString(),start:l.startMinute,end:l.endMinute}))
+      .sort((a,b)=>a.identity.localeCompare(b.identity)||a.day.localeCompare(b.day)||a.start-b.start||a.end-b.end);
+    let previous: typeof intervals[number] | undefined;
+    for(const interval of intervals) {
+      if(previous && previous.identity===interval.identity && previous.day===interval.day && interval.start<previous.end) throw conflict();
+      previous=interval;
+    }
+  }
+
+  /** Record externally authorized assignment facts; never infer approval from
+   * a site membership or create target Project permissions. Both Company
+   * entitlements are required, including before replay. */
+  attendanceAllocationProjects(supplied:AuthenticatedUserContext,companyId:string,afterRaw?:unknown) {
+    input.uuid(companyId);
+    const after=afterRaw===undefined?undefined:input.uuid(afterRaw);
+    return this.read(supplied,[{companyId,category:'employment',action:'view'}],async(tx,auth)=>{
+      if(!auth.permissions.includes('hr.attendance.allocation.manage'))throw notFound();
+      const rows=await tx.project.findMany({where:{companyId,...(after===undefined?{}:{id:{gt:after}})},orderBy:{id:'asc'},take:101,
+        select:{id:true,projectCode:true,projectName:true,isActive:true}});
+      const items=rows.slice(0,100);return {items,nextAfter:rows.length>100?items[99]!.id:null};
+    });
+  }
+
+  attendanceAllocationList(supplied:AuthenticatedUserContext,sourceCompanyId:string,sourceProjectId:string,targetCompanyId:string,targetProjectId:string,afterRaw?:unknown) {
+    input.uuid(sourceCompanyId);input.uuid(sourceProjectId);input.uuid(targetCompanyId);input.uuid(targetProjectId);
+    const after=afterRaw===undefined?undefined:input.uuid(afterRaw);
+    const requirements:Requirement[]=[...new Set([sourceCompanyId,targetCompanyId])].map(companyId=>({companyId,category:'employment',action:'view'}));
+    return this.read(supplied,requirements,async(tx,auth)=>{
+      if(!auth.permissions.includes('hr.attendance.allocation.manage')||
+        !await tx.project.count({where:{id:sourceProjectId,companyId:sourceCompanyId}})||
+        !await tx.project.count({where:{id:targetProjectId,companyId:targetCompanyId}}))throw notFound();
+      const rows=await tx.hrAttendanceAllocation.findMany({where:{sourceCompanyId,sourceProjectId,targetCompanyId,targetProjectId,
+        ...(after===undefined?{}:{id:{gt:after}})},orderBy:{id:'asc'},take:101,
+        select:{id:true,sourceCompanyId:true,sourceProjectId:true,targetCompanyId:true,targetProjectId:true,validFrom:true,validThrough:true,revokedAt:true}});
+      const items=rows.slice(0,100);return {items,nextAfter:rows.length>100?items[99]!.id:null};
+    });
+  }
+
+  attendanceAllocationWrite(supplied: AuthenticatedUserContext, sourceCompanyId: string, sourceProjectId: string, raw: unknown) {
+    input.uuid(sourceCompanyId); input.uuid(sourceProjectId);
+    const value=input.object(raw,['requestId','action','targetCompanyId','targetProjectId','validFrom','validThrough','authorizationReference','allocationId']);
+    const action=input.choice(value.action,['CREATE','REVOKE'] as const);
+    const targetCompanyId=input.uuid(value.targetCompanyId),targetProjectId=input.uuid(value.targetProjectId);
+    if(sourceProjectId===targetProjectId) input.invalid();
+    const validFrom=action==='CREATE'?input.day(value.validFrom):null;
+    const validThrough=action==='CREATE'?input.day(value.validThrough):null;
+    const authorizationReference=input.text(value.authorizationReference,200);
+    const allocationId=action==='REVOKE'?input.uuid(value.allocationId):null;
+    if(action==='CREATE'&&(value.allocationId!==undefined||validFrom!>validThrough!)||
+       action==='REVOKE'&&(value.validFrom!==undefined||value.validThrough!==undefined)) input.invalid();
+    const requirements:Requirement[]=[...new Set([sourceCompanyId,targetCompanyId])].map(companyId=>({companyId,category:'employment',action:'view'}));
+    return this.write(supplied,sourceCompanyId,input.uuid(value.requestId),'ATTENDANCE_ALLOCATION',
+      {sourceProjectId,targetCompanyId,targetProjectId,action,validFrom,validThrough,authorizationReference,allocationId},
+      requirements,async(tx,auth)=>{
+        if(action==='CREATE'){
+          const existing=await tx.hrAttendanceAllocation.findFirst({where:{sourceCompanyId,sourceProjectId,targetCompanyId,targetProjectId,
+            revokedAt:null,validFrom:{lte:validThrough!},validThrough:{gte:validFrom!}}});
+          if(existing)throw conflict();
+          const row=await tx.hrAttendanceAllocation.create({data:{sourceCompanyId,sourceProjectId,targetCompanyId,targetProjectId,
+            validFrom:validFrom!,validThrough:validThrough!,authorizationReference}});
+          await this.record(tx,auth,sourceCompanyId,row.id,'ATTENDANCE_ALLOCATION_CREATE',{sourceProjectId,targetCompanyId,targetProjectId,referenceRecorded:true});
+          return {id:row.id,version:1};
+        }
+        const row=await tx.hrAttendanceAllocation.findFirst({where:{id:allocationId!,sourceCompanyId,sourceProjectId,targetCompanyId,targetProjectId}});
+        if(!row)throw notFound();
+        if(row.revokedAt)throw conflict();
+        await tx.hrAttendanceAllocation.update({where:{id:row.id},data:{revokedAt:new Date()}});
+        await this.record(tx,auth,sourceCompanyId,row.id,'ATTENDANCE_ALLOCATION_REVOKE',{sourceProjectId,targetCompanyId,targetProjectId,referenceRecorded:true});
+        return {id:row.id,version:2};
+      },async(tx,auth)=>{
+        if(!auth.permissions.includes('hr.attendance.allocation.manage'))throw notFound();
+        // Revocation remains possible for an inactive Project; never activate it.
+        if(!await tx.project.count({where:{id:sourceProjectId,companyId:sourceCompanyId,...(action==='CREATE'?{isActive:true}:{})}})||
+          !await tx.project.count({where:{id:targetProjectId,companyId:targetCompanyId,...(action==='CREATE'?{isActive:true}:{})}}))throw notFound();
+      });
+  }
+
+  /** Explicitly configured source/target attendance assignments only; this
+   * does not give the sender ordinary access to the receiving Project. */
+  attendanceAllocationOptions(supplied: AuthenticatedUserContext, projectId: string, periodRaw: unknown) {
+    input.uuid(projectId);
+    const periodStart=this.attendancePeriodStart(periodRaw);
+    const periodEnd=input.day(attendancePeriod(periodStart.toISOString().slice(0,10)).end);
+    return this.read(supplied,[],async(tx,auth)=>{
+      await this.attendanceScope(tx,auth,projectId,'view');
+      return tx.hrAttendanceAllocation.findMany({where:{sourceCompanyId:auth.companyId,sourceProjectId:projectId,
+        revokedAt:null,validFrom:{lte:periodEnd},validThrough:{gte:periodStart},targetProject:{isActive:true,company:{isActive:true}}},
+        orderBy:[{validFrom:'asc'},{id:'asc'}],take:100,
+        select:{id:true,targetCompanyId:true,targetProjectId:true,validFrom:true,validThrough:true,
+          targetProject:{select:{projectCode:true,projectName:true}}}});
+    });
+  }
+
+  attendanceRead(supplied: AuthenticatedUserContext, projectId: string, periodRaw: unknown) {
+    input.uuid(projectId);
+    const periodStart = this.attendancePeriodStart(periodRaw);
+    return this.read(supplied, [], async (tx,auth) => {
+      await this.attendanceScope(tx,auth,projectId,'view');
+      return this.attendanceSnapshot(tx,auth.companyId,projectId,periodStart);
+    });
+  }
+
+  /** Review-only cross-Company reads are separate from ordinary Project routes.
+   * No site capture capability, permission switching or target grant inferred. */
+  private async attendanceReviewScope(tx: Tx, auth: AuthenticatedUserContext, companyId: string, projectId: string | null) {
+    if(!auth.permissions.includes('hr.attendance.review')) throw notFound();
+    await this.require(tx,auth,{companyId,category:'employment',action:'view'});
+    if(projectId!==null&&!await tx.project.count({where:{id:projectId,companyId,isActive:true}})) throw notFound();
+  }
+
+  /** HR review options are explicitly target-Company scoped and do not grant site access. */
+  attendanceReviewProjects(supplied:AuthenticatedUserContext,companyId:string,afterRaw?:unknown) {
+    input.uuid(companyId);
+    const after=afterRaw===undefined?undefined:input.uuid(afterRaw);
+    return this.read(supplied,[],async(tx,auth)=>{
+      await this.attendanceReviewScope(tx,auth,companyId,null);
+      const rows=await tx.project.findMany({where:{companyId,isActive:true,...(after===undefined?{}:{id:{gt:after}})},
+        orderBy:{id:'asc'},take:101,select:{id:true,projectCode:true,projectName:true}});
+      const items=rows.slice(0,100);
+      return {items,nextAfter:rows.length>100?items[99]!.id:null};
+    });
+  }
+
+  attendanceReviewRead(supplied: AuthenticatedUserContext, companyId: string, projectId: string, periodRaw: unknown, versionRaw?: unknown) {
+    input.uuid(companyId);
+    input.uuid(projectId);
+    const periodStart=this.attendancePeriodStart(periodRaw);
+    const version=versionRaw===undefined?undefined:input.integer(versionRaw,1);
+    return this.read(supplied,[],async(tx,auth)=>{
+      await this.attendanceReviewScope(tx,auth,companyId,projectId);
+      return this.attendanceSnapshot(tx,companyId,projectId,periodStart,version);
+    });
+  }
+
+  attendanceReviewHistory(supplied: AuthenticatedUserContext, companyId: string, projectId: string, periodRaw: unknown, beforeRaw?: unknown) {
+    input.uuid(companyId);
+    input.uuid(projectId);
+    const periodStart=this.attendancePeriodStart(periodRaw);
+    const before=beforeRaw===undefined?undefined:input.integer(beforeRaw,1);
+    return this.read(supplied,[],async(tx,auth)=>{
+      await this.attendanceReviewScope(tx,auth,companyId,projectId);
+      const batch=await tx.hrAttendanceBatch.findUnique({where:{companyId_scopeKey_periodStart:{companyId,scopeKey:projectId,periodStart}}});
+      if(!batch) return {items:[],nextBefore:null};
+      const rows=await tx.hrAttendanceRevision.findMany({where:{batchId:batch.id,...(before===undefined?{}:{version:{lt:before}})},
+        orderBy:{version:'desc'},take:51,select:{version:true,state:true,action:true,actorUserId:true,reason:true,createdAt:true}});
+      const items=rows.slice(0,50);
+      return {items,nextBefore:rows.length>50?items[items.length-1]!.version:null};
+    });
+  }
+
+  private async attendanceSnapshot(tx: Tx, companyId: string, projectId: string | null, periodStart: Date, version?: number) {
+      const batch = await tx.hrAttendanceBatch.findUnique({where:{companyId_scopeKey_periodStart:{companyId,scopeKey:projectId??'OFFICE',periodStart}}});
+      if (!batch) return null;
+      const revision = await tx.hrAttendanceRevision.findUnique({where:{batchId_version:{batchId:batch.id,version:version??batch.currentVersion}},select:{
+        version:true,state:true,action:true,reason:true,createdAt:true,
+        lines:{orderBy:[{employeeId:'asc'},{workDate:'asc'},{startMinute:'asc'},{endMinute:'asc'}],
+          select:{employeeId:true,workDate:true,startMinute:true,endMinute:true,workType:true,allocationId:true,allocation:{select:{targetCompanyId:true,targetProjectId:true}},employee:{select:{employeeCode:true,employeeName:true}}}},
+      }});
+      if(!revision) throw notFound();
+      return {id:batch.id,projectId:batch.projectId,periodStart:batch.periodStart,...revision};
+  }
+
+  attendanceWrite(supplied: AuthenticatedUserContext, projectId: string, periodRaw: unknown, raw: unknown, reviewCompanyId?: string) {
+    input.uuid(projectId);
+    const periodStart=this.attendancePeriodStart(periodRaw), value=input.object(raw,['requestId','expectedVersion','action','lines','reason']);
+    const action=input.choice(value.action,['CREATE','EDIT','SUBMIT','RETURN','RESUBMIT','HR_CORRECT'] as const);
+    const expectedVersion=input.integer(value.expectedVersion);
+    const lines=action==='CREATE'||action==='EDIT'||action==='HR_CORRECT'?this.parseAttendanceLines(value.lines,projectId,periodStart):null;
+    if(lines===null && value.lines!==undefined) input.invalid();
+    const reason=value.reason===undefined?null:input.text(value.reason);
+    if((action==='EDIT'||action==='RETURN'||action==='HR_CORRECT')&&reason===null) input.invalid();
+    if(action==='CREATE'&&expectedVersion!==0||action!=='CREATE'&&expectedVersion===0) input.invalid();
+    const mode=action==='RETURN'||action==='HR_CORRECT'?'review':'manage';
+    const companyId=reviewCompanyId===undefined?supplied.companyId:input.uuid(reviewCompanyId);
+    if(reviewCompanyId!==undefined&&mode!=='review') throw notFound();
+    return this.write(supplied,companyId,input.uuid(value.requestId),'ATTENDANCE_REVISION',
+      {projectId,periodStart,action,expectedVersion,lines,reason},[],async(tx,auth)=>{
+        let batch=await tx.hrAttendanceBatch.findUnique({where:{companyId_scopeKey_periodStart:{companyId,scopeKey:projectId,periodStart}}});
+        if((batch?.currentVersion??0)!==expectedVersion) throw conflict();
+        if(action==='CREATE') {
+          if(batch) throw conflict();
+          batch=await tx.hrAttendanceBatch.create({data:{companyId,projectId,scopeKey:projectId,periodStart}});
+        }
+        if(!batch) throw notFound();
+        const prior=expectedVersion===0?null:await tx.hrAttendanceRevision.findUnique({where:{batchId_version:{batchId:batch.id,version:expectedVersion}},
+          include:{lines:{orderBy:[{employeeId:'asc'},{workDate:'asc'},{startMinute:'asc'},{endMinute:'asc'}]}}});
+        if(expectedVersion!==0&&!prior) throw conflict();
+        let state:AttendanceState='DRAFT';
+        if(prior) {
+          try { state=attendanceTransition(prior.state as AttendanceState,action as AttendanceAction,mode==='review'?'HR_REVIEWER':'SITE_RECORDER',expectedVersion,batch.currentVersion); }
+          catch { throw conflict(); }
+          if(action==='RETURN'&&prior.actorUserId===auth.userId) throw conflict();
+        }
+        const snapshot=lines!==null?await this.bindAttendanceLines(tx,companyId,projectId,lines):
+          prior!.lines.map(l=>({employeeId:l.employeeId,employmentRevisionId:l.employmentRevisionId,workDate:l.workDate,startMinute:l.startMinute,endMinute:l.endMinute,workType:l.workType,allocationId:l.allocationId}));
+        if(action==='SUBMIT'||action==='RESUBMIT'||action==='HR_CORRECT') await this.assertAttendanceSubmission(tx,companyId,batch.id,projectId,snapshot);
+        const version=expectedVersion+1;
+        const revision=await tx.hrAttendanceRevision.create({data:{companyId,batchId:batch.id,version,state,action,actorUserId:auth.userId,reason}});
+        if(snapshot.length) await tx.hrAttendanceLine.createMany({data:snapshot.map(l=>({...l,companyId,revisionId:revision.id}))});
+        await tx.hrAttendanceBatch.update({where:{id:batch.id},data:{currentVersion:version}});
+        await this.record(tx,auth,companyId,batch.id,'ATTENDANCE_REVISION',{projectId,revisionId:revision.id,version,state,attendanceAction:action,lineCount:snapshot.length,reasonRecorded:reason!==null});
+        return {id:batch.id,version};
+      }, async(tx,auth)=>{
+        if(reviewCompanyId!==undefined) await this.attendanceReviewScope(tx,auth,companyId,projectId);
+        else await this.attendanceScope(tx,auth,projectId,mode);
+        // Review/return authority is not direct correction authority. The extra
+        // capability and current Company employment entitlement are live-checked
+        // before any replay receipt can be disclosed.
+        if(action==='HR_CORRECT'&&!auth.permissions.includes('hr.attendance.correct')) throw notFound();
+      });
+  }
+
+
+  private async officeAttendanceScope(tx: Tx, auth: AuthenticatedUserContext, companyId: string) {
+    if(!auth.permissions.includes('hr.attendance.office.manage')) throw notFound();
+    await this.require(tx,auth,{companyId,category:'employment',action:'view'});
+  }
+
+  officeAttendanceRead(supplied: AuthenticatedUserContext, companyId: string, periodRaw: unknown) {
+    input.uuid(companyId);
+    const periodStart=this.attendancePeriodStart(periodRaw);
+    return this.read(supplied,[],async(tx,auth)=>{
+      await this.officeAttendanceScope(tx,auth,companyId);
+      return this.attendanceSnapshot(tx,companyId,null,periodStart);
+    });
+  }
+
+  /** Read-only preview: resolve exact Company employee codes and the same
+   * canonical validation used by office save. Explicit save remains separate. */
+  officeAttendancePreview(supplied: AuthenticatedUserContext, companyId: string, periodRaw: unknown, raw: unknown) {
+    input.uuid(companyId);
+    const periodStart=this.attendancePeriodStart(periodRaw);
+    const value=input.object(raw,['csv','expectedVersion','mapping']);
+    const expectedVersion=input.integer(value.expectedVersion);
+    return this.read(supplied,[],async(tx,auth)=>{
+      await this.officeAttendanceScope(tx,auth,companyId);
+      let imported:ReturnType<typeof parseOfficeAttendanceCsv>;
+      try{imported=parseOfficeAttendanceCsv(value.csv,value.mapping);}catch{input.invalid();}
+      const batch=await tx.hrAttendanceBatch.findUnique({where:{companyId_scopeKey_periodStart:{companyId,scopeKey:'OFFICE',periodStart}}});
+      if((batch?.currentVersion??0)!==expectedVersion)throw conflict();
+      const employees=await tx.employee.findMany({where:{companyId,employeeCode:{in:[...new Set(imported.map(l=>l.employeeCode))]}},select:{id:true,employeeCode:true}});
+      const byCode=new Map(employees.map(e=>[e.employeeCode,e.id]));
+      const lines=this.parseAttendanceLines(imported.map(({employeeCode,...line})=>{
+        const employeeId=byCode.get(employeeCode);if(!employeeId)throw notFound();
+        return {...line,employeeId};
+      }),null,periodStart);
+      const snapshot=await this.bindAttendanceLines(tx,companyId,null,lines);
+      await this.assertAttendanceSubmission(tx,companyId,batch?.id??randomUUID(),null,snapshot);
+      return {expectedVersion,lines:lines.map(({allocationId,...line})=>({...line,workDate:line.workDate.toISOString().slice(0,10)}))};
+    });
+  }
+
+  /** HR records raw office input directly; no invented extra approval step.
+   * Every save is a new recorded input snapshot, never payroll approval. */
+  officeAttendanceWrite(supplied: AuthenticatedUserContext, companyId: string, periodRaw: unknown, raw: unknown) {
+    input.uuid(companyId);
+    const periodStart=this.attendancePeriodStart(periodRaw);
+    const value=input.object(raw,['requestId','expectedVersion','lines','reason']);
+    const expectedVersion=input.integer(value.expectedVersion);
+    const lines=this.parseAttendanceLines(value.lines,null,periodStart), reason=input.text(value.reason);
+    return this.write(supplied,companyId,input.uuid(value.requestId),'ATTENDANCE_OFFICE_SAVE',
+      {periodStart,expectedVersion,lines,reason},[],async(tx,auth)=>{
+        let batch=await tx.hrAttendanceBatch.findUnique({where:{companyId_scopeKey_periodStart:{companyId,scopeKey:'OFFICE',periodStart}}});
+        if((batch?.currentVersion??0)!==expectedVersion) throw conflict();
+        if(!batch) batch=await tx.hrAttendanceBatch.create({data:{companyId,scopeKey:'OFFICE',periodStart}});
+        const snapshot=await this.bindAttendanceLines(tx,companyId,null,lines);
+        await this.assertAttendanceSubmission(tx,companyId,batch.id,null,snapshot);
+        const version=expectedVersion+1;
+        const revision=await tx.hrAttendanceRevision.create({data:{companyId,batchId:batch.id,version,state:'SUBMITTED',action:'OFFICE_SAVE',actorUserId:auth.userId,reason}});
+        await tx.hrAttendanceLine.createMany({data:snapshot.map(l=>({...l,companyId,revisionId:revision.id}))});
+        await tx.hrAttendanceBatch.update({where:{id:batch.id},data:{currentVersion:version}});
+        await this.record(tx,auth,companyId,batch.id,'ATTENDANCE_OFFICE_SAVE',{attendanceScope:'OFFICE',revisionId:revision.id,version,state:'SUBMITTED',lineCount:snapshot.length,reasonRecorded:true});
+        return {id:batch.id,version};
+      },async(tx,auth)=>{await this.officeAttendanceScope(tx,auth,companyId);});
   }
 
   operational(supplied: AuthenticatedUserContext, projectId: string) {
