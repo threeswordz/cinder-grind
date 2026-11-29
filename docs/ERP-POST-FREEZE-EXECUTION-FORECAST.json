@@ -907,7 +907,7 @@
     "fullSuiteExecutedOnMain": false,
     "mainIntegrationJob": 141383509155,
     "mainIntegrationArtifact": 15315063605,
-    "successorEntry": "TECHNICAL_PREDECESSOR_PASS_BUSINESS_ENTRY_GATES_OPEN"
+    "successorEntry": "OWNER_SCOPE_APPROVED_ACC02_XPD01_A_CONDITIONAL_ENTRY"
   },
   "preparationEvidence": [
     {
@@ -936,14 +936,37 @@
     }
   ],
   "latestCoordinationCycle": {
-    "previousWorkingHours": 1119,
+    "previousWorkingHours": 1116,
     "revisedWorkingHours": 1116,
-    "previousActiveHours": 15,
+    "previousActiveHours": 12,
     "revisedActiveHours": 12,
     "newScopeHours": 0,
-    "retiredHours": 3,
+    "retiredHours": 0,
     "actualLaborHours": null,
     "correctiveReworkHours": null,
-    "basis": "Completed distinct guarded merge and fresh main proof; re-estimate 3h; retain 12h business inputs and configuration. No runtime successor entry approval inferred."
+    "basis": "Owner approved existing bounded backlog, no new priced scope or exit-verified work retirement. Exact preflight and business decision collection routed; no runtime entry inferred."
+  },
+  "successorEntryGates": {
+    "authorization": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7257799186",
+    "base": "2424f872344f226ed7fa02e185a6b230d9e22a35",
+    "ACC02": {
+      "ownerScope": "APPROVED",
+      "technicalPredecessor": "PASS",
+      "runtime": "HOLD_PENDING_EVIDENCE_CAPTURE_CONTRACT_AND_BUSINESS_RULES",
+      "handoff": "https://github.com/threeswordz/cinder-grind/issues/469#issuecomment-7257809328"
+    },
+    "XPD01": {
+      "ownerSelection": "A",
+      "technicalPredecessor": "PASS",
+      "runtime": "HOLD_PENDING_EXACT_ARCHITECTURE_SECURITY_PREFLIGHT",
+      "handoff": "https://github.com/threeswordz/cinder-grind/issues/471#issuecomment-7257808759",
+      "changeControl": "https://github.com/threeswordz/cinder-grind/issues/245#issuecomment-7257808282",
+      "securityReview": "https://github.com/threeswordz/cinder-grind/issues/472#issuecomment-7257810311"
+    },
+    "payroll": {
+      "decisionCollection": "AUTHORIZED",
+      "handoff": "https://github.com/threeswordz/cinder-grind/issues/470#issuecomment-7257809890",
+      "runtime": "HOLD_PENDING_APPLICABLE_DECISIONS"
+    }
   }
 }
