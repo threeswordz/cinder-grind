@@ -1,5 +1,7 @@
-// Exact successor release preflight contract; not yet wired into historical release gate.
+// Exact successor release admission contract; no generic schema or catalog exemption.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 export const frozenPredecessor="d517b88c9eff001fd829599eb638214896164f0f";
 export const successorRuntime="7839b2979b0ad705c8d6269c09d6851310a47f10";
 export const migrationBlobs=Object.freeze({
@@ -93,4 +95,59 @@ export function assertExactSuccessorDelta(previous,candidate){
  assert.equal(before.present,false);assert.equal(after.present,true);
  assert.equal(norm(after.text),norm(before.text),'Unapproved predecessor schema drift');
  return {models:Object.keys(models).length,parentFields:Object.values(fields).flat().length,migrations:Object.keys(migrationBlobs).length};
+}
+
+export const successorTables=Object.freeze(["gl_accounts","gl_journal_drafts","gl_journal_lines","gl_journals","gl_periods","gl_rule_revisions","hr_actual_overtime_evidence","hr_attendance_allocations","hr_attendance_batches","hr_attendance_lines","hr_attendance_revisions","hr_work_request_days","hr_work_request_revisions","hr_work_requests"]);
+export const successorCatalog=Object.freeze([
+ ['hr.attendance.site.view','Read attendance within assigned site scope'],
+ ['hr.attendance.site.manage','Capture and submit attendance within assigned site scope'],
+ ['hr.attendance.review','Review or return attendance within explicitly authorized HR Company scope'],
+ ['hr.attendance.correct','Append reasoned HR corrections to submitted attendance in authorized Company scope'],
+ ['hr.attendance.office.manage','Record and correct raw office attendance within explicit HR Company scope'],
+ ['hr.attendance.allocation.manage','Record externally authorized sending and receiving Project assignments with explicit HR Company scope'],
+].map(([permission_code,description],i)=>Object.freeze({id:'b0295000-0000-4000-8000-'+String(i+1).padStart(12,'0'),permission_code,module_code:'HR',description})));
+export function assertSuccessorCatalog(rows,grantCount,present){
+ assert.deepEqual([...rows].sort((a,b)=>a.id.localeCompare(b.id)),present?successorCatalog:[]);
+ assert.equal(String(grantCount),'0','New HR02 catalog definitions must not grant permissions');
+ return present?successorCatalog.map(p=>p.id):[];
+}
+const migrationNames=Object.keys(migrationBlobs);
+const sqlPath=n=>'apps/api/prisma/migrations/'+n+'/migration.sql';
+const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
+export function verifySuccessorSourcePins(names,expectedNew,read=readFileSync){
+ const present=names.filter(n=>migrationNames.includes(n));
+ assert.equal(new Set(present).size,present.length,'Duplicate successor migration');
+ assert.equal(present.length,expectedNew?migrationNames.length:0,'Partial/unapproved successor migration group');
+ if(expectedNew)for(const n of migrationNames){
+  const bytes=read(sqlPath(n));
+  const blob=createHash('sha1').update('blob '+bytes.length+'\\0').update(bytes).digest('hex');
+  assert.equal(blob,migrationBlobs[n],'Changed successor migration '+n);
+ }
+}
+export async function verifySuccessorHistoricalIncrement(db,before,approved){
+ const applied=await db.$queryRawUnsafe('SELECT migration_name,checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name');
+ const prior=(before??[]).filter(m=>migrationNames.includes(m.migration_name));
+ const current=applied.filter(m=>migrationNames.includes(m.migration_name));
+ assert.ok([0,migrationNames.length].includes(prior.length)&&[0,migrationNames.length].includes(current.length),'Partial successor migration history');
+ if(prior.length){
+  assert.deepEqual(current,prior,'Existing successor migration history changed');
+  return {present:false,ids:[]}; // existing rows/grants remain in original digest
+ }
+ const present=current.length>0;
+ assert.equal(present,approved&&before!==undefined,'Unexpected successor migration state');
+ if(present)for(const m of current)assert.equal(m.checksum,sha256(readFileSync(sqlPath(m.migration_name))),'Applied successor checksum differs');
+ const rows=await db.$queryRawUnsafe('SELECT id,permission_code,module_code,description FROM permissions WHERE id=ANY($1::uuid[]) OR permission_code=ANY($2::text[])',successorCatalog.map(p=>p.id),successorCatalog.map(p=>p.permission_code));
+ const grants=await db.$queryRawUnsafe('SELECT count(*)::text AS n FROM role_permissions WHERE permission_id=ANY($1::uuid[])',rows.map(p=>p.id));
+ return {present,ids:assertSuccessorCatalog(rows,grants[0]?.n,present)};
+}
+export function assertSuccessorReleaseEvidence(rehearsal){
+ const names=rehearsal.migrationNames??[];
+ const present=names.some(n=>migrationNames.includes(n));
+ if(!present){
+  assert.equal(rehearsal.hrAccountingSuccessor,undefined,'Unexpected successor release evidence');
+  return;
+ }
+ assert.equal(names.filter(n=>migrationNames.includes(n)).length,migrationNames.length,'Incomplete successor migration evidence');
+ assert.equal(new Set(names).size,names.length,'Duplicate migration evidence');
+ assert.deepEqual(rehearsal.hrAccountingSuccessor,{sourceContract:'PASS',historicalPreservation:'PASS',rollbackAbsence:'PASS',migrationBlobs},'Missing successor release evidence');
 }

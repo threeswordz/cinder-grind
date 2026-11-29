@@ -1,3 +1,4 @@
+import {verifySuccessorHistoricalIncrement} from './successor-release-preflight.mjs';
 import {assertSs16AppliedHistory} from './ss16-release-contract.mjs';
 import {stripSuccessorSchema,successorFlags,pur12Columns} from './purchasing-successor-schema-preparation.mjs';
 import {verifiedPur12HistoricalColumns,verifiedPur07HistoricalTables} from './purchasing-successor-historical.mjs';
@@ -82,6 +83,7 @@ const provenanceColumns = {
 
 async function snapshot(before) {
   const equipment=await verifyEquipmentHistoricalIncrement(db,before?.migrations);
+  const hrAccounting=await verifySuccessorHistoricalIncrement(db,before?.migrations,process.env.HR_ACCOUNTING_SUCCESSOR_UPGRADE==='YES');
   const tables = await db.$queryRaw`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations' ORDER BY tablename`;
   const catalog = await db.permission.findMany({where:{id:{in:knownCatalog.map(p=>p.id)}}});
   const present = catalog.map(p=>p.id).sort();
@@ -112,7 +114,7 @@ async function snapshot(before) {
   // Verify every field before excluding only their IDs from the old-row digest.
   if(fm02Approved&&mode==='verify')verifyFm02Catalog(rawCatalog.filter(p=>fm02Catalog.some(x=>x.id===p.id)));
 
-  const excluded = knownCatalog.filter(p=>!(before?.catalogPresent??present).includes(p.id)).map(p=>p.id).concat(equipment.ids);
+  const excluded = knownCatalog.filter(p=>!(before?.catalogPresent??present).includes(p.id)).map(p=>p.id).concat(equipment.ids,hrAccounting.ids);
   const hashes={}, columns={};
   const identities=mode==='verify'&&successors.pur12?await verifiedPur12HistoricalColumns(db):{};
   if(mode==='verify'&&successors.pur07)await verifiedPur07HistoricalTables(db);
@@ -143,7 +145,7 @@ async function snapshot(before) {
     hashes[name]=row;
   }
   const migrations=await db.$queryRaw`SELECT migration_name,checksum FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`;
-  return {tables:hashes,columns,catalogPresent:present,migrations,equipmentPresent:equipment.present};
+  return {tables:hashes,columns,catalogPresent:present,migrations,equipmentPresent:equipment.present,hrAccountingPresent:hrAccounting.present};
 }
 
 async function service(){
@@ -167,7 +169,7 @@ try {
       after.tables,
       process.env.HR_SCHEMA_UPGRADE === 'YES',
       process.env.HR_DOCUMENT_SCHEMA_UPGRADE === 'YES',
-      stockCountApproved, materialRequestApproved,materialPlanApproved,planIssueApproved,siteIssueApproved,receivingApproved,transferApproved,physicalApproved,materialUomApproved,materialUomEffectApproved,materialUomStageCApproved,fm02Approved,successors.pur07,after.equipmentPresent,process.env.SS16_SCHEMA_UPGRADE==='YES',
+      stockCountApproved, materialRequestApproved,materialPlanApproved,planIssueApproved,siteIssueApproved,receivingApproved,transferApproved,physicalApproved,materialUomApproved,materialUomEffectApproved,materialUomStageCApproved,fm02Approved,successors.pur07,after.equipmentPresent,process.env.SS16_SCHEMA_UPGRADE==='YES',after.hrAccountingPresent,
       );
     }
     for(const migration of before.migrations)assert.deepEqual(after.migrations.find(m=>m.migration_name===migration.migration_name),migration);
