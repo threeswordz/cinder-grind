@@ -38,7 +38,28 @@ async function point(expr,left=false){return wait(()=>evaluate('(()=>{const e='+
 async function mouse({x,y}){await send('Input.dispatchMouseEvent',{type:'mouseMoved',x,y});await send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',clickCount:1});await send('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1});}
 async function click(scope,label){await mouse(await point(buttonExpr(scope,label)));}
 async function key(k,code,vk,modifiers=0,text){const params={key:k,code,windowsVirtualKeyCode:vk,nativeVirtualKeyCode:vk,modifiers,...(text?{text,unmodifiedText:text}:{})};await send('Input.dispatchKeyEvent',{type:'keyDown',...params});await send('Input.dispatchKeyEvent',{type:'keyUp',key:k,code,windowsVirtualKeyCode:vk,nativeVirtualKeyCode:vk,modifiers});}
-async function input(scope,selector,value,index=0){await mouse(await point(fieldExpr(scope,selector,index)));await key('a','KeyA',65,2);await send('Input.insertText',{text:value});await wait(()=>evaluate(fieldExpr(scope,selector,index)+'?.value==='+q(value)),'input '+selector);}
+// MUI multiline TextField uses an editable textarea and a hidden autosize mirror.
+ // Resolve the actual label-linked control, not an arbitrary textarea or its mirror.
+const reasonExpr=scope=>'(()=>{const form=document.querySelector('+q(scope)+');if(!form)return null;const controls=[...form.querySelectorAll("label")].filter(l=>l.textContent.trim()==="Reason").map(l=>l.control).filter(e=>e instanceof HTMLTextAreaElement&&form.contains(e)&&e.isConnected&&!e.disabled&&!e.readOnly&&e.tabIndex>=0&&!e.closest("[aria-hidden=true],[inert]")&&getComputedStyle(e).visibility==="visible"&&getComputedStyle(e).display!=="none");return controls.length===1?controls[0]:null})()';
+async function reasonInput(scope,value){
+ const expr=reasonExpr(scope);
+ // Capture only synthetic form diagnostics, with bounded chronological events.
+ await evaluate('(()=>{window.__hr03ReasonTrace=[];window.__hr03ReasonAbort?.abort();const ac=new AbortController();window.__hr03ReasonAbort=ac;const form=document.querySelector('+q(scope)+');if(!form)throw Error("Reason form missing");for(const type of ["pointerdown","mousedown","focusin","focusout","mouseup","click","keydown","beforeinput","input","change"])document.addEventListener(type,e=>{const t=e.target;if(!(t instanceof Element))return;const hit=form.contains(t);window.__hr03ReasonTrace.push({type,ms:Math.round(performance.now()),inForm:hit,tag:t.tagName,id:t.id,hidden:t.getAttribute("aria-hidden"),trusted:e.isTrusted,value:t instanceof HTMLTextAreaElement?t.value:undefined,active:document.activeElement?.id||document.activeElement?.tagName});if(window.__hr03ReasonTrace.length>48)window.__hr03ReasonTrace.shift()},{capture:true,signal:ac.signal});})()');
+ try{
+  const p=await wait(()=>evaluate('(()=>{const e='+expr+';if(!e)return null;e.scrollIntoView({block:"center",inline:"nearest"});const r=e.getBoundingClientRect();if(!r.width||!r.height)return null;const x=r.left+r.width/2,y=r.top+r.height/2;return document.elementFromPoint(x,y)===e?{x,y,id:e.id}:null})()'),'visible label-linked Reason hit target');
+  await mouse(p);
+  await wait(()=>evaluate('(()=>{const e='+expr+';return !!e&&e.id==='+q(p.id)+'&&document.activeElement===e})()'),'Reason editable textarea focus');
+  await key('a','KeyA',65,2);
+  assert.ok(await evaluate('document.activeElement===('+expr+')'),'Reason focus retained after selection');
+  await send('Input.insertText',{text:value});
+  await wait(()=>evaluate('(()=>{const e='+expr+';return !!e&&e.value==='+q(value)+'&&document.activeElement===e})()'),'Reason exact editable value');
+  assert.ok(await evaluate('window.__hr03ReasonTrace.some(e=>e.type==="input"&&e.id==='+q(p.id)+'&&e.inForm&&e.trusted&&e.value==='+q(value)+')'),'Reason trusted input event and value');
+ }catch(error){
+  const diagnostic=await evaluate('(()=>{const e='+expr+';const form=document.querySelector('+q(scope)+');return {active:document.activeElement?.outerHTML.slice(0,300),resolved:e?.id??null,textareas:[...form?.querySelectorAll("textarea")??[]].map(t=>{const r=t.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,h=document.elementFromPoint(x,y),c=getComputedStyle(t);return {id:t.id,labels:[...t.labels??[]].map(l=>l.textContent),hidden:t.getAttribute("aria-hidden"),readOnly:t.readOnly,disabled:t.disabled,tabIndex:t.tabIndex,visibility:c.visibility,pointerEvents:c.pointerEvents,rect:{x,y,width:r.width,height:r.height},hit:h?.tagName,hitId:h?.id,value:t.value}}),events:window.__hr03ReasonTrace}})()');
+  console.error('HR03_REASON_INTERACTION_FAILURE',scope,JSON.stringify(diagnostic));throw error;
+ }finally{await evaluate('window.__hr03ReasonAbort?.abort()');}
+}
+async function input(scope,selector,value,index=0){if(selector==='textarea')return reasonInput(scope,value);await mouse(await point(fieldExpr(scope,selector,index)));await key('a','KeyA',65,2);await send('Input.insertText',{text:value});await wait(()=>evaluate(fieldExpr(scope,selector,index)+'?.value==='+q(value)),'input '+selector);}
 async function date(value,index=0){const expr=fieldExpr(maker,'input[type=date]',index);await mouse(await point(expr,true));
  const [y,m,d]=value.split('-');for(const digit of m+d+y)await key(digit,'Digit'+digit,48+Number(digit),0,digit);
  await key('Tab','Tab',9);await wait(()=>evaluate(expr+'?.value==='+q(value)),'actual date input '+value);}
