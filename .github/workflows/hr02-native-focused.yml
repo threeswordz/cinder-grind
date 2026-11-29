@@ -1,4 +1,4 @@
-name: Successor remaining concurrency denial and populated paired recovery
+name: Successor scoped evidence display only
 on:
   push:
     branches: ['work-hr02-native-focused-20261129']
@@ -23,10 +23,10 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      EXACT_CANDIDATE: 82ef97c3b66860ae122604402a95dc1a4cc6aec6
-      PRIOR_INTEGRATED: 6708e6c6c5eda83cb6ba664a53dc6ea1da0b7d2b
+      EXACT_CANDIDATE: 7839b2979b0ad705c8d6269c09d6851310a47f10
+      PRIOR_INTEGRATED: 82ef97c3b66860ae122604402a95dc1a4cc6aec6
       FROZEN_MAIN: d517b88c9eff001fd829599eb638214896164f0f
-      EXPECTED_PATHS: apps/api/src/hr/requests/synthetic-site-leave.service.ts apps/api/src/successor/successor-concurrency.integration.spec.ts deploy/release-candidate/successor-populated-recovery.mjs deploy/release-candidate/successor-populated-recovery.sh docs/ERP-SUCCESSOR-CONCURRENCY-RECOVERY-2026-11-29.md
+      EXPECTED_PATHS: apps/api/src/hr/requests/synthetic-site-leave.service.ts apps/api/src/successor/successor-evidence-display.integration.spec.ts apps/web/src/hr/Hr03RequestPanel.tsx apps/web/src/hr/hr03-request-api.ts deploy/uat/hr03-evidence-display-browser-fixture.tsx deploy/uat/hr03-evidence-display-browser.mjs docs/ERP-SUCCESSOR-EVIDENCE-DISPLAY-2026-11-29.md
       DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public
       NODE_ENV: test
       SUCCESSOR_DISPOSABLE_CONFIRMED: 'YES'
@@ -34,19 +34,19 @@ jobs:
       - name: Checkout exact integrated candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 82ef97c3b66860ae122604402a95dc1a4cc6aec6
+          ref: 7839b2979b0ad705c8d6269c09d6851310a47f10
           fetch-depth: 0
           persist-credentials: false
       - name: Verify affected paths and preserved schema
+        id: paths
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
           git merge-base --is-ancestor "$PRIOR_INTEGRATED" HEAD
           test "$(git diff --name-only "$PRIOR_INTEGRATED" HEAD)" = "$(printf '%s\n' $EXPECTED_PATHS | sort)"
-          test -z "$(git diff --name-only "$PRIOR_INTEGRATED" HEAD -- apps/api/prisma/ apps/web/)"
+          test -z "$(git diff --name-only "$PRIOR_INTEGRATED" HEAD -- apps/api/prisma/)"
           test "$(find apps/api/prisma/migrations -name migration.sql | wc -l)" -eq 191
-          bash -n deploy/release-candidate/successor-populated-recovery.sh
-          node --check deploy/release-candidate/successor-populated-recovery.mjs
+          node --check deploy/uat/hr03-evidence-display-browser.mjs
       - name: Set up pnpm
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
         with:
@@ -58,12 +58,19 @@ jobs:
           node-version: 24.21.0
           cache: pnpm
       - name: Install dependencies and generate disposable client
+        id: install
         run: |
           pnpm install --frozen-lockfile
           pnpm prisma:generate
       - name: Compile affected API and new test
         run: pnpm --filter @construction-erp/api build
-      - name: Populated predecessor upgrade, new concurrency cases and separate paired restore
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: bash deploy/release-candidate/successor-populated-recovery.sh
+      - name: Prepare fresh disposable database for new read projection test
+        run: pnpm prisma:migrate:deploy
+      - name: Execute new evidence display native HTTP test only
+        run: node --test --test-concurrency=1 apps/api/dist/successor/successor-evidence-display.integration.spec.js
+      - name: Typecheck affected web
+        if: ${{ !cancelled() && steps.paths.outcome == 'success' && steps.install.outcome == 'success' }}
+        run: pnpm --filter ./apps/web typecheck
+      - name: New evidence display Chromium only
+        if: ${{ !cancelled() && steps.paths.outcome == 'success' && steps.install.outcome == 'success' }}
+        run: node deploy/uat/hr03-evidence-display-browser.mjs
