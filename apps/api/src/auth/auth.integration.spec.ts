@@ -71,7 +71,7 @@ test('authentication creates, resolves, rotates and revokes a secure session', a
     assert.deepEqual(context.permissions, [permission.permissionCode]);
     assert.equal(safeHashEquals(context.csrfTokenHash, login.csrfToken), true);
 
-    const rotatedCsrf = await sessions.rotateCsrfToken(context.sessionId);
+    const rotatedCsrf = await sessions.rotateCsrfToken(context);
     const rotatedContext = await sessions.resolve(login.sessionToken);
     assert.ok(rotatedContext);
     assert.equal(
@@ -83,7 +83,7 @@ test('authentication creates, resolves, rotates and revokes a secure session', a
       false,
     );
 
-    await sessions.revoke(context.sessionId);
+    await sessions.revoke(rotatedContext);
     assert.equal(await sessions.resolve(login.sessionToken), null);
 
     await assert.rejects(

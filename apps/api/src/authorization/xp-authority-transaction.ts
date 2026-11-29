@@ -145,17 +145,13 @@ export async function withXpAuthorityAdminWrite<T>(
   work: (context: XpAuthorityReadTransaction) => Promise<T>,
 ): Promise<T> {
   const original = snapshot(request);
-  return prisma.$transaction(async (tx) => {
-    const rows = await tx.$queryRaw<{ epoch: bigint }[]>`
-      SELECT public.xp_authority_epoch_advance(${original.companyId}::uuid) AS epoch
-    `;
-    if (rows.length !== 1 || typeof rows[0]?.epoch !== 'bigint' || rows[0].epoch <= 0n) denied();
+  return withXpCompanyAuthorityWrite(prisma, original.companyId, async (tx, epoch) => {
     const { effective, expiresAt } = await resolveLive(tx, original, false);
     if (!effective.permissions.includes(permission)) denied();
-    const result = await work({ tx, auth: effective, epoch: rows[0].epoch });
+    const result = await work({ tx, auth: effective, epoch });
     if (expiresAt.getTime() <= Date.now()) denied();
     return result;
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  });
 }
 
 /** Security-triggered user-wide revocation only. Existing logout/expiry
@@ -200,4 +196,21 @@ export async function revokeXpSecurityUsers(
     `;
     if (result.length !== 1 || typeof result[0]?.count !== 'bigint' || result[0].count < 0n) denied();
   }
+}
+
+/** Internal writer primitive, NOT authorization. Company is an untrusted
+ * lock key until the caller validates its pinned identity under this fence.
+ * No external effects, root Prisma reads or shared-lock upgrades in work. */
+export async function withXpCompanyAuthorityWrite<T>(
+  prisma: PrismaService,
+  companyId: string,
+  work: (tx: Prisma.TransactionClient, epoch: bigint) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<{ epoch: bigint }[]>`
+      SELECT public.xp_authority_epoch_advance(${companyId}::uuid) AS epoch
+    `;
+    if (rows.length !== 1 || typeof rows[0]?.epoch !== 'bigint' || rows[0].epoch <= 0n) denied();
+    return work(tx, rows[0].epoch);
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }

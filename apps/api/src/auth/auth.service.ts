@@ -43,23 +43,14 @@ export class AuthService {
       });
     }
 
-    const session = await this.sessions.create(user.id);
-
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: { lastLoginAt: new Date() },
+    const session = await this.sessions.create({
+      id: user.id, companyId: user.companyId, email: user.email, passwordHash: user.passwordHash,
     });
-
     return {
       sessionToken: session.sessionToken,
       csrfToken: session.csrfToken,
       expiresAt: session.expiresAt,
-      user: {
-        id: user.id,
-        companyId: user.companyId,
-        email: user.email,
-        displayName: user.displayName,
-      },
+      user: session.user,
     };
   }
 }

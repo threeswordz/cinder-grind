@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { withXpCompanyAuthorityWrite } from '../authorization/xp-authority-transaction';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthenticatedUserContext } from './auth.types';
@@ -24,34 +25,36 @@ function sessionTtlHours(): number {
 export class SessionService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(userId: string): Promise<{
-    sessionId: string;
-    sessionToken: string;
-    csrfToken: string;
-    expiresAt: Date;
-  }> {
-    const sessionToken = randomOpaqueToken();
-    const csrfToken = randomOpaqueToken();
-    const expiresAt = new Date(
-      Date.now() + sessionTtlHours() * 60 * 60 * 1000,
-    );
-
-    const session = await this.prisma.userSession.create({
-      data: {
-        userId,
-        tokenHash: sha256Hex(sessionToken),
-        csrfTokenHash: sha256Hex(csrfToken),
-        expiresAt,
-      },
-      select: { id: true },
+  // The caller must have verified this exact credential before entry.
+  // Re-read under exclusive fence before issuing a session. A credential reset
+  // winning before the fence cannot be bypassed using the old password result.
+  async create(verified: { id: string; companyId: string; email: string; passwordHash: string }) {
+    const identity = { ...verified };
+    return withXpCompanyAuthorityWrite(this.prisma, identity.companyId, async (tx) => {
+      const user = await tx.user.findFirst({
+        where: {
+          id: identity.id, companyId: identity.companyId, email: identity.email,
+          isActive: true, company: { isActive: true },
+        },
+        select: { id: true, companyId: true, email: true, displayName: true, passwordHash: true },
+      });
+      if (!user || user.passwordHash !== identity.passwordHash) {
+        throw new UnauthorizedException({ code: 'INVALID_CREDENTIALS', detail: 'Email or password is invalid.' });
+      }
+      const sessionToken = randomOpaqueToken();
+      const csrfToken = randomOpaqueToken();
+      const expiresAt = new Date(Date.now() + sessionTtlHours() * 60 * 60 * 1000);
+      const session = await tx.userSession.create({
+        data: { userId: user.id, tokenHash: sha256Hex(sessionToken),
+          csrfTokenHash: sha256Hex(csrfToken), expiresAt },
+        select: { id: true },
+      });
+      await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+      return {
+        sessionId: session.id, sessionToken, csrfToken, expiresAt,
+        user: { id: user.id, companyId: user.companyId, email: user.email, displayName: user.displayName },
+      };
     });
-
-    return {
-      sessionId: session.id,
-      sessionToken,
-      csrfToken,
-      expiresAt,
-    };
   }
 
   async resolve(sessionToken: string): Promise<AuthenticatedUserContext | null> {
@@ -112,19 +115,46 @@ export class SessionService {
     };
   }
 
-  async rotateCsrfToken(sessionId: string): Promise<string> {
-    const csrfToken = randomOpaqueToken();
-    await this.prisma.userSession.update({
-      where: { id: sessionId },
-      data: { csrfTokenHash: sha256Hex(csrfToken) },
+  async rotateCsrfToken(auth: AuthenticatedUserContext): Promise<string> {
+    const { companyId, userId, sessionId } = auth;
+    return withXpCompanyAuthorityWrite(this.prisma, companyId, async (tx) => {
+      const session = await tx.userSession.findFirst({
+        where: { id: sessionId, userId, revokedAt: null,
+          user: { companyId, isActive: true, company: { isActive: true } } },
+        select: { expiresAt: true },
+      });
+      if (!session || session.expiresAt.getTime() <= Date.now()) {
+        throw new UnauthorizedException({ code: 'INVALID_SESSION', detail: 'The session is invalid or has expired.' });
+      }
+      const csrfToken = randomOpaqueToken();
+      await tx.userSession.update({
+        where: { id: sessionId }, data: { csrfTokenHash: sha256Hex(csrfToken) },
+      });
+      if (session.expiresAt.getTime() <= Date.now()) {
+        throw new UnauthorizedException({ code: 'INVALID_SESSION', detail: 'The session is invalid or has expired.' });
+      }
+      return csrfToken;
     });
-    return csrfToken;
   }
 
-  async revoke(sessionId: string): Promise<void> {
-    await this.prisma.userSession.updateMany({
-      where: { id: sessionId, revokedAt: null },
-      data: { revokedAt: new Date() },
+  async revoke(auth: AuthenticatedUserContext): Promise<void> {
+    const { companyId, userId, sessionId, csrfTokenHash } = auth;
+    await withXpCompanyAuthorityWrite(this.prisma, companyId, async (tx) => {
+      const session = await tx.userSession.findFirst({
+        where: { id: sessionId, userId, user: { companyId } },
+        select: { revokedAt: true, csrfTokenHash: true },
+      });
+      // An already absent/revoked session is safe to treat as logged out.
+      if (!session || session.revokedAt) return;
+      // Guard validated the supplied token against the request snapshot.
+      // Reject a token rotated since that guard read.
+      if (session.csrfTokenHash !== csrfTokenHash) {
+        throw new ForbiddenException({ code: 'CSRF_TOKEN_INVALID', detail: 'A valid CSRF token is required.' });
+      }
+      await tx.userSession.updateMany({
+        where: { id: sessionId, userId, revokedAt: null }, data: { revokedAt: new Date() },
+      });
+      // Ordinary logout never writes security-triggered check invalidation.
     });
   }
 }
