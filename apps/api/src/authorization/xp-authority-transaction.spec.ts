@@ -117,8 +117,8 @@ test('denies revoked, expired, inactive, mismatched or cross-company authority b
     (f) => { f.session.user.employee.companyId = 'wrong'; },
     (f) => { f.session.user.id = 'wrong'; },
     (f) => { f.session.user.companyId = 'wrong'; },
-    (f) => { f.session.user.userRoles[0].companyId = 'wrong'; },
-    (f) => { f.session.user.userRoles[0].role.companyId = 'wrong'; },
+    (f) => { f.session.user.userRoles[0]!.companyId = 'wrong'; },
+    (f) => { f.session.user.userRoles[0]!.role.companyId = 'wrong'; },
   ];
   for (const alter of cases) {
     const f = fixture();
