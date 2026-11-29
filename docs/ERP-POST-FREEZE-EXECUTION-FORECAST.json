@@ -5,93 +5,715 @@
   "prototypeTechnical": "8/8",
   "goLive": "3/10",
   "canonicalIssueBaselineHours": 1495,
-  "canonicalMachineLedgerReconciliation": "historical Event278 unchanged; technical/partial forecast overlay is separate",
-  "previousProvisionalHours": 1251,
-  "previousConditionalOptimizedHours": 1200,
+  "canonicalMachineLedgerReconciliation": "Historical Event278 balance 1614.25h; M6/M7/M8 technical closure 119.25h => canonical issue 1495h. Frozen technical closure is not human acceptance. 1495 minus (55+55+80) plus (11+29+48) = 1393h historical-rate comparator, not current working forecast. Other package reductions are conditional optimization assumptions only. Conditional sum 1141 + unallocated 51h provisional forecast difference = 1192. Do not treat 201h difference from 1393 as earned retirement or allocate reserve without evidence. Package-level reconciliation complete arithmetically; full evidentiary rebaseline remains pending.",
+  "previousProvisionalHours": 1197,
+  "previousConditionalOptimizedHours": 1146,
   "newlyIdentifiedScopeHours": 0,
   "reworkHours": "not measured; test fixture correction included in remaining-work estimates",
-  "estimatedRemainingWorkRetiredHours": 19,
-  "revisedProvisionalHours": 1232,
-  "revisedConditionalOptimizedHours": 1181,
+  "estimatedRemainingWorkRetiredHours": 5,
+  "revisedProvisionalHours": 1192,
+  "revisedConditionalOptimizedHours": 1141,
   "actualLaborHours": null,
   "events": [
     {
-      "package": "HR-02",
-      "before": 25,
-      "retired": 3,
-      "after": 22,
-      "basis": "governed allocation create/revoke + target Company entitlement and replay native pass",
-      "source": "69e4fd5303c87b115e924d5466a8748f3ac87340",
-      "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46188661389/job/141114204263"
-    },
-    {
-      "package": "HR-02",
-      "before": 22,
+      "package": "HR-03",
+      "before": 30,
       "retired": 1,
-      "after": 21,
-      "basis": "normalized office CSV preview/save UI implemented and exact web typecheck; browser and actual device format remain",
-      "source": "69e4fd5303c87b115e924d5466a8748f3ac87340",
-      "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46188661389/job/141114204263"
+      "after": 29,
+      "source": "36c2664d357b0011ced8d7e396fbf3bc8704ae40",
+      "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46224941324/job/141227761312",
+      "basis": "exact web typecheck PASS only"
     },
     {
-      "package": "HR-03",
-      "before": 50,
-      "retired": 2,
+      "package": "ACC-01",
+      "before": 52,
+      "retired": 4,
       "after": 48,
-      "basis": "initial confirmed routing, ordered distinct checkers and actual OT evidence domain tests; persistence not yet validated",
-      "source": "a4b5ae3655ae99ada2bec4f27525a70550eddcfc",
-      "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46188661389/job/141114204596"
-    },
-    {
-      "package": "ACC-01",
-      "before": 72,
-      "retired": 2,
-      "after": 70,
-      "basis": "initial exact integer THB arithmetic, balanced journal, reversal, trial balance domain tests; persistence not yet validated",
-      "source": "420d090e08aa0e77bc11e8021e748ea08eb6bf4d",
-      "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46188661389/job/141114204553"
-    },
-    {
-      "package": "HR-03",
-      "before": 48,
-      "retired": 5,
-      "after": 43,
-      "basis": "native additive request/revision/day schema plus actual canonical ApprovalService ordered decision, rejected correction, cancellation and immutable history proof; scoped service and browser remain",
-      "source": "c2a0e89d79d6c62973095e63ab4187be450f2f7a",
-      "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46189169149/job/141115814653"
-    },
-    {
-      "package": "ACC-01",
-      "before": 70,
-      "retired": 6,
-      "after": 64,
-      "basis": "native additive Company account/period/rule/journal schema, exact satang atomic seal, balance/reversal/closed-period/foreign/immutable denial and trial-balance proof; scoped synthetic service, configuration lifecycle and browser remain",
-      "source": "43d87d990b8c459dada354244fb0d134f24208bd",
-      "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46189169149/job/141115814863"
+      "source": "242b4e2b9b29afa99e93f74aa905db12b514e8b7",
+      "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46224941324/job/141227761423",
+      "basis": "compile/new HTTP 1/1 PASS; web failed TS2339"
     }
   ],
   "packages": [
     {
       "id": "HR-02",
-      "remaining": 21,
-      "head": "69e4fd5303c87b115e924d5466a8748f3ac87340",
-      "next": "allocation administration UI1h, device file mapping/integration1h, HR review2h, trilingual UI/browser8h, upgrade/recovery6h, independent review/integration3h"
+      "remaining": 11,
+      "head": "3d142862d513786dc862e03c9d50bbe69a714a57",
+      "next": "Actual review selector lifecycle diagnosis; browser-only proof; actual device mapping as applicable; stable upgrade/recovery/review/integration."
     },
     {
       "id": "HR-03",
-      "remaining": 43,
-      "head": "c2a0e89d79d6c62973095e63ab4187be450f2f7a",
-      "next": "scoped request/approval service incl route and actor checks, actual-time evidence, UI/browser, upgrade/recovery and integration; statutory execution separately gated"
+      "remaining": 29,
+      "head": "36c2664d357b0011ced8d7e396fbf3bc8704ae40",
+      "next": "Own Chromium fixture; scope/runtime registration and canonical HR02 actual-time linkage after coordinated integration; unresolved management maker gated."
     },
     {
       "id": "ACC-01",
-      "remaining": 64,
-      "head": "43d87d990b8c459dada354244fb0d134f24208bd",
-      "next": "scoped synthetic draft and journal service, transactional replay/idempotency, account/rule lifecycle, period controls, trial balance/UI, upgrade/recovery and integration; live posting gated"
+      "remaining": 48,
+      "head": "242b4e2b9b29afa99e93f74aa905db12b514e8b7",
+      "next": "Fix TS2339 response data envelope; web-only typecheck and own Chromium fixture; localization/project picker, stable integration; synthetic only."
     }
   ],
   "confidence": "LOW_PROVISIONAL",
   "humanUatCompleted": false,
   "productionAuthorized": false,
-  "verifiedNativeRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46189169149"
+  "verifiedNativeRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46224941324",
+  "historicalMachineLedgerHours": 1614.25,
+  "historicalRateComparatorHours": 1393,
+  "unallocatedWorkingForecastDifferenceHours": 51,
+  "conditionalUnverifiedOptimizationReductionHours": 252,
+  "priorOverlaySnapshot": {
+    "revisedProvisionalHours": 1232,
+    "revisedConditionalOptimizedHours": 1181,
+    "packages": [
+      {
+        "id": "HR-02",
+        "remaining": 21,
+        "head": "69e4fd5303c87b115e924d5466a8748f3ac87340",
+        "next": "allocation administration UI1h, device file mapping/integration1h, HR review2h, trilingual UI/browser8h, upgrade/recovery6h, independent review/integration3h"
+      },
+      {
+        "id": "HR-03",
+        "remaining": 43,
+        "head": "c2a0e89d79d6c62973095e63ab4187be450f2f7a",
+        "next": "scoped request/approval service incl route and actor checks, actual-time evidence, UI/browser, upgrade/recovery and integration; statutory execution separately gated"
+      },
+      {
+        "id": "ACC-01",
+        "remaining": 64,
+        "head": "43d87d990b8c459dada354244fb0d134f24208bd",
+        "next": "scoped synthetic draft and journal service, transactional replay/idempotency, account/rule lifecycle, period controls, trial balance/UI, upgrade/recovery and integration; live posting gated"
+      }
+    ],
+    "events": [
+      {
+        "package": "HR-02",
+        "before": 25,
+        "retired": 3,
+        "after": 22,
+        "basis": "governed allocation create/revoke + target Company entitlement and replay native pass",
+        "source": "69e4fd5303c87b115e924d5466a8748f3ac87340",
+        "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46188661389/job/141114204263"
+      },
+      {
+        "package": "HR-02",
+        "before": 22,
+        "retired": 1,
+        "after": 21,
+        "basis": "normalized office CSV preview/save UI implemented and exact web typecheck; browser and actual device format remain",
+        "source": "69e4fd5303c87b115e924d5466a8748f3ac87340",
+        "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46188661389/job/141114204263"
+      },
+      {
+        "package": "HR-03",
+        "before": 50,
+        "retired": 2,
+        "after": 48,
+        "basis": "initial confirmed routing, ordered distinct checkers and actual OT evidence domain tests; persistence not yet validated",
+        "source": "a4b5ae3655ae99ada2bec4f27525a70550eddcfc",
+        "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46188661389/job/141114204596"
+      },
+      {
+        "package": "ACC-01",
+        "before": 72,
+        "retired": 2,
+        "after": 70,
+        "basis": "initial exact integer THB arithmetic, balanced journal, reversal, trial balance domain tests; persistence not yet validated",
+        "source": "420d090e08aa0e77bc11e8021e748ea08eb6bf4d",
+        "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46188661389/job/141114204553"
+      },
+      {
+        "package": "HR-03",
+        "before": 48,
+        "retired": 5,
+        "after": 43,
+        "basis": "native additive request/revision/day schema plus actual canonical ApprovalService ordered decision, rejected correction, cancellation and immutable history proof; scoped service and browser remain",
+        "source": "c2a0e89d79d6c62973095e63ab4187be450f2f7a",
+        "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46189169149/job/141115814653"
+      },
+      {
+        "package": "ACC-01",
+        "before": 70,
+        "retired": 6,
+        "after": 64,
+        "basis": "native additive Company account/period/rule/journal schema, exact satang atomic seal, balance/reversal/closed-period/foreign/immutable denial and trial-balance proof; scoped synthetic service, configuration lifecycle and browser remain",
+        "source": "43d87d990b8c459dada354244fb0d134f24208bd",
+        "evidence": "https://github.com/threeswordz/cinder-grind/actions/runs/46189169149/job/141115814863"
+      }
+    ]
+  },
+  "intermediateEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7250699806",
+  "all60PackagePlanningRows": [
+    {
+      "id": "M4-01",
+      "title": "Current-source and all-112 evidence/scope decisions",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "112 unique IDs classified; genuine gaps resolved or scoped; no inferred approval"
+    },
+    {
+      "id": "M4-02",
+      "title": "PM02 real browser and retained-role authorization",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "Store/Khaimook approved A / returned B / correction lifecycle in actual UI"
+    },
+    {
+      "id": "M4-03",
+      "title": "FM01, BEN04 and PM16 real-browser acceptance",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "Three distinct authenticated scenarios and denials, with no redundant previous browser probes"
+    },
+    {
+      "id": "M4-04",
+      "title": "PUR01 whole-PO supplier-count and commercial rule",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "1/2/3 suppliers by THB net total; Ben-approved reasoned exception; limits accepted"
+    },
+    {
+      "id": "M4-05",
+      "title": "PUR04 core PO commercial/delivery fields",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "Company-scoped terms and source-linked immutable approvals, no implicit cross-Project"
+    },
+    {
+      "id": "M4-06",
+      "title": "PUR07 supplier-name PO PDF and manual dispatch evidence",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "PDF name and recorded handoff; email/LINE sending stays external"
+    },
+    {
+      "id": "M4-07",
+      "title": "PUR12 K-/T- company PO document identity",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "New-doc format with preserved historical numbers and no cross-Company confusion"
+    },
+    {
+      "id": "M4-08",
+      "title": "M4 focused closure, governed integration and Owner decision",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "Exact candidate, linked evidence, independent review; owner-gated final CI/merge, no Production"
+    },
+    {
+      "id": "M6-01",
+      "title": "Build deployable preserved-data integrated M4/M6 candidate",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "Exact approved source, additive schema and records preserved"
+    },
+    {
+      "id": "M6-02",
+      "title": "Site, plan, request, issue and document deployed journeys",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "Eight-role boundary tests with actual API/browser where needed"
+    },
+    {
+      "id": "M6-03",
+      "title": "Procurement, receiving, transfers and inventory deployed journeys",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "Canonical source-to-GR/stock, no duplicate posting, no replay of past Mac checks"
+    },
+    {
+      "id": "M6-04",
+      "title": "Subcontract physical acceptance/certification deployed journey",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "Independent accepted quantity to certification, no new Finance implied"
+    },
+    {
+      "id": "M6-05",
+      "title": "HR encrypted/protected-file deployed journey",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "Authorized bytes and denial proof with safe private-key custody"
+    },
+    {
+      "id": "M7-01",
+      "title": "Paired populated DB, Documents and external HR-key backup",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "Immutable verified copy with provenance and secret isolation"
+    },
+    {
+      "id": "M7-02",
+      "title": "Restore to distinct non-overwriting target",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "Matching data/files/keys, restored application startup and authenticated reads"
+    },
+    {
+      "id": "M7-03",
+      "title": "Recovery negative paths and runbook evidence",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "Wrong key/missing document/unauthorized actor fail closed; records preserved"
+    },
+    {
+      "id": "M8-01",
+      "title": "Independent exact-head review and security reconciliation",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "No unresolved P1/P2; no builder self-approval"
+    },
+    {
+      "id": "M8-02",
+      "title": "Frozen integrated candidate and final justified release validation",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "Owner-authorized mandatory final CI only; actual reviewed-tree identity"
+    },
+    {
+      "id": "M8-03",
+      "title": "Prototype audit evidence and Owner technical freeze acceptance",
+      "lane": 0,
+      "historicalPostFreezeBaselineHours": 0,
+      "conditionalPlanningHours": 0,
+      "classification": "FROZEN_TECHNICAL_ONLY",
+      "exit": "Milestones 4,6,7 observed; user UAT remains separate"
+    },
+    {
+      "id": "HR-01",
+      "title": "Close HR1-A private records, role and file work",
+      "lane": 4,
+      "historicalPostFreezeBaselineHours": 35,
+      "conditionalPlanningHours": 30,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Retained sensitive-data matrix and protected history verified"
+    },
+    {
+      "id": "HR-02",
+      "title": "Attendance, site time and timesheet handling",
+      "lane": 1,
+      "historicalPostFreezeBaselineHours": 55,
+      "conditionalPlanningHours": 11,
+      "classification": "CURRENT_EVIDENCE_BACKED_REMAINING_ESTIMATE",
+      "remaining": 11,
+      "head": "3d142862d513786dc862e03c9d50bbe69a714a57",
+      "next": "Actual review selector lifecycle diagnosis; browser-only proof; actual device mapping as applicable; stable upgrade/recovery/review/integration.",
+      "exit": "Employment/Project periods, correction and immutable approval"
+    },
+    {
+      "id": "HR-03",
+      "title": "Leave, overtime and attendance entitlement",
+      "lane": 2,
+      "historicalPostFreezeBaselineHours": 55,
+      "conditionalPlanningHours": 29,
+      "classification": "CURRENT_EVIDENCE_BACKED_REMAINING_ESTIMATE",
+      "remaining": 29,
+      "head": "36c2664d357b0011ced8d7e396fbf3bc8704ae40",
+      "next": "Own Chromium fixture; scope/runtime registration and canonical HR02 actual-time linkage after coordinated integration; unresolved management maker gated.",
+      "exit": "Approved Thailand-specific policy and controlled calculations"
+    },
+    {
+      "id": "HR-04",
+      "title": "Payroll computation, Thai statutory contributions and taxes",
+      "lane": 4,
+      "historicalPostFreezeBaselineHours": 80,
+      "conditionalPlanningHours": 75,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Validated pay rules, allowances, deduction and legislation-specific fixtures"
+    },
+    {
+      "id": "HR-05",
+      "title": "Payroll maker-checker, payslips and period locking",
+      "lane": 4,
+      "historicalPostFreezeBaselineHours": 35,
+      "conditionalPlanningHours": 30,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Koh/Nancy/Ben/Porn boundary and approved bank/payment interface"
+    },
+    {
+      "id": "HR-06",
+      "title": "HR integrated API/UI/privacy and real-role acceptance",
+      "lane": 4,
+      "historicalPostFreezeBaselineHours": 40,
+      "conditionalPlanningHours": 30,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "HR-to-Finance postings reconciled without salary disclosures"
+    },
+    {
+      "id": "ACC-01",
+      "title": "Chart of accounts, posting rules, journal and immutable GL",
+      "lane": 3,
+      "historicalPostFreezeBaselineHours": 80,
+      "conditionalPlanningHours": 48,
+      "classification": "CURRENT_EVIDENCE_BACKED_REMAINING_ESTIMATE",
+      "remaining": 48,
+      "head": "242b4e2b9b29afa99e93f74aa905db12b514e8b7",
+      "next": "Fix TS2339 response data envelope; web-only typecheck and own Chromium fixture; localization/project picker, stable integration; synthetic only.",
+      "exit": "Double-entry audit, THB, periods, trial balance"
+    },
+    {
+      "id": "ACC-02",
+      "title": "AP supplier invoices, three-way matching and credits",
+      "lane": 3,
+      "historicalPostFreezeBaselineHours": 70,
+      "conditionalPlanningHours": 63,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "PO/GR/quantity source and Nancy maker/checker; no duplicate liability"
+    },
+    {
+      "id": "ACC-03",
+      "title": "AR customer billing, receipts, quotation and VO handoff",
+      "lane": 3,
+      "historicalPostFreezeBaselineHours": 60,
+      "conditionalPlanningHours": 55,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Ben work confirmation → Porn billing; Nancy controls where assigned"
+    },
+    {
+      "id": "ACC-04",
+      "title": "Supplier/subcontract payments, cash/bank and reconciliation",
+      "lane": 3,
+      "historicalPostFreezeBaselineHours": 80,
+      "conditionalPlanningHours": 75,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Approval limits, payment runs, bank reconciliations and idempotency"
+    },
+    {
+      "id": "ACC-05",
+      "title": "Thailand VAT, WHT and tax reporting",
+      "lane": 3,
+      "historicalPostFreezeBaselineHours": 65,
+      "conditionalPlanningHours": 60,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Reviewed local tax rules, test vectors and accountable signoff"
+    },
+    {
+      "id": "ACC-06",
+      "title": "Asset depreciation, periods and controls",
+      "lane": 3,
+      "historicalPostFreezeBaselineHours": 40,
+      "conditionalPlanningHours": 36,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Jai register → Nancy depreciation, append-only asset/audit evidence"
+    },
+    {
+      "id": "ACC-07",
+      "title": "Payroll-to-GL and financial cost attribution",
+      "lane": 3,
+      "historicalPostFreezeBaselineHours": 40,
+      "conditionalPlanningHours": 30,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Balanced GL and P&L with confidential salary boundaries"
+    },
+    {
+      "id": "ACC-08",
+      "title": "Financial reporting, close, export and accountant handoff",
+      "lane": 3,
+      "historicalPostFreezeBaselineHours": 45,
+      "conditionalPlanningHours": 34,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Trial balance, audit trail, statement/export and close validation"
+    },
+    {
+      "id": "XP-01",
+      "title": "Finalize formerly gated #245, BEN02/BEN03 and PM03 decisions",
+      "lane": 5,
+      "historicalPostFreezeBaselineHours": 20,
+      "conditionalPlanningHours": 16,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Signed allocation/exception contract, no guessed thresholds"
+    },
+    {
+      "id": "XP-02",
+      "title": "One supplier PO with multiple Project allocations",
+      "lane": 5,
+      "historicalPostFreezeBaselineHours": 50,
+      "conditionalPlanningHours": 44,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "A18/B2 source links, price and single commitment, cross-Company isolation"
+    },
+    {
+      "id": "XP-03",
+      "title": "Partial/central/direct deliveries and ledger allocation",
+      "lane": 5,
+      "historicalPostFreezeBaselineHours": 35,
+      "conditionalPlanningHours": 30,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "No duplicate PO/GR/stock/Finance; preserved outstanding per Project"
+    },
+    {
+      "id": "XP-04",
+      "title": "Budget checks, emergency rules, exception and change control",
+      "lane": 5,
+      "historicalPostFreezeBaselineHours": 25,
+      "conditionalPlanningHours": 20,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Owner-approved limits, approval ancestry and out-of-plan audit"
+    },
+    {
+      "id": "ROLE-01",
+      "title": "Retained MKE/TCJ eight-role permissions and approval settings",
+      "lane": 7,
+      "historicalPostFreezeBaselineHours": 35,
+      "conditionalPlanningHours": 26,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Real Company/Project roles, no synthetic grants mistaken for live"
+    },
+    {
+      "id": "ROLE-02",
+      "title": "All eight role-specific guided workflow walkthroughs",
+      "lane": 7,
+      "historicalPostFreezeBaselineHours": 35,
+      "conditionalPlanningHours": 21,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Named Ben/Nancy/Khaimook/Jai/Store/Foreman/Porn/Koh separation"
+    },
+    {
+      "id": "ROLE-03",
+      "title": "Complete cross-module business UAT and exception coverage",
+      "lane": 7,
+      "historicalPostFreezeBaselineHours": 35,
+      "conditionalPlanningHours": 24,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "All 112 current requirements signed by accountable users"
+    },
+    {
+      "id": "ROLE-04",
+      "title": "Repair verified role/approval gaps and retain signoffs",
+      "lane": 7,
+      "historicalPostFreezeBaselineHours": 15,
+      "conditionalPlanningHours": 9,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Open critical user defects closed, access still least privilege"
+    },
+    {
+      "id": "SEC-01",
+      "title": "Threat model and production-access/authorization negative tests",
+      "lane": 6,
+      "historicalPostFreezeBaselineHours": 30,
+      "conditionalPlanningHours": 25,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Tenant/Project, CSRF, session, maker/checker and authorization denies"
+    },
+    {
+      "id": "SEC-02",
+      "title": "Enforced GitHub protected-main/review controls",
+      "lane": 6,
+      "historicalPostFreezeBaselineHours": 15,
+      "conditionalPlanningHours": 12,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Actual active ruleset status plus non-bypass evidence"
+    },
+    {
+      "id": "SEC-03",
+      "title": "HR/Finance confidential record review",
+      "lane": 6,
+      "historicalPostFreezeBaselineHours": 20,
+      "conditionalPlanningHours": 16,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "No salary, customer profit or banking cross-role exposure"
+    },
+    {
+      "id": "SEC-04",
+      "title": "TLS, credentials and secret/key custody",
+      "lane": 6,
+      "historicalPostFreezeBaselineHours": 15,
+      "conditionalPlanningHours": 12,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Protected runtime/rotation, no credentials in repo/logs"
+    },
+    {
+      "id": "SEC-05",
+      "title": "Vulnerability, audit and incident response signoff",
+      "lane": 6,
+      "historicalPostFreezeBaselineHours": 15,
+      "conditionalPlanningHours": 10,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "No release-blocking findings and escalation owners"
+    },
+    {
+      "id": "INF-01",
+      "title": "Approved host, persistent storage, TLS and runtime service",
+      "lane": 6,
+      "historicalPostFreezeBaselineHours": 30,
+      "conditionalPlanningHours": 24,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Production-only authorization and reviewed release artifact"
+    },
+    {
+      "id": "INF-02",
+      "title": "Scheduled encrypted offsite DB + Documents backups",
+      "lane": 6,
+      "historicalPostFreezeBaselineHours": 25,
+      "conditionalPlanningHours": 20,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Paired point-in-time backups and 24h RPO proof"
+    },
+    {
+      "id": "INF-03",
+      "title": "External HR keys, deploy/rollback and smoke proof",
+      "lane": 6,
+      "historicalPostFreezeBaselineHours": 20,
+      "conditionalPlanningHours": 16,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "No overwrite of actual data; 8h recovery target measured"
+    },
+    {
+      "id": "INF-04",
+      "title": "Independent populated production-like restore drill",
+      "lane": 6,
+      "historicalPostFreezeBaselineHours": 25,
+      "conditionalPlanningHours": 20,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Authenticated restored app, matching bytes and key ownership"
+    },
+    {
+      "id": "INF-05",
+      "title": "Monitoring, alerting, SLO and on-call runbooks",
+      "lane": 6,
+      "historicalPostFreezeBaselineHours": 10,
+      "conditionalPlanningHours": 5,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Incident owner and health/restore alert proof"
+    },
+    {
+      "id": "DATA-01",
+      "title": "MKE/TCJ Company/Project/warehouse master onboarding",
+      "lane": 7,
+      "historicalPostFreezeBaselineHours": 30,
+      "conditionalPlanningHours": 23,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Approved mappings and no guessed retained Company IDs"
+    },
+    {
+      "id": "DATA-02",
+      "title": "Import suppliers, employees, BOQ and financial opening balances",
+      "lane": 7,
+      "historicalPostFreezeBaselineHours": 30,
+      "conditionalPlanningHours": 23,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "THB/currency provenance, references and reconciliation"
+    },
+    {
+      "id": "DATA-03",
+      "title": "Real users, role grants and workflow assignment",
+      "lane": 7,
+      "historicalPostFreezeBaselineHours": 20,
+      "conditionalPlanningHours": 15,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Named user approvals and effective permission readback"
+    },
+    {
+      "id": "DATA-04",
+      "title": "Controlled source-to-target tie-out, training and SOPs",
+      "lane": 7,
+      "historicalPostFreezeBaselineHours": 30,
+      "conditionalPlanningHours": 24,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Signed migration variances, training records and cutover owner"
+    },
+    {
+      "id": "LAUNCH-01",
+      "title": "Frozen staged candidate and no-write production smoke",
+      "lane": 7,
+      "historicalPostFreezeBaselineHours": 30,
+      "conditionalPlanningHours": 20,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "End-to-end source/secret/storage/permission identity checked"
+    },
+    {
+      "id": "LAUNCH-02",
+      "title": "Comprehensive human UAT across all eight roles",
+      "lane": 7,
+      "historicalPostFreezeBaselineHours": 45,
+      "conditionalPlanningHours": 31,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "All required workflows pass, no missed source/role obligation"
+    },
+    {
+      "id": "LAUNCH-03",
+      "title": "Resolve observed critical defects and affected-path retests",
+      "lane": 7,
+      "historicalPostFreezeBaselineHours": 45,
+      "conditionalPlanningHours": 27,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "No repeated all-suites without changed risk; all P0/P1 closed"
+    },
+    {
+      "id": "LAUNCH-04",
+      "title": "Backup/rollback rehearsal and migration cutover",
+      "lane": 7,
+      "historicalPostFreezeBaselineHours": 15,
+      "conditionalPlanningHours": 10,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Owner-approved go/no-go inputs; no production before authority"
+    },
+    {
+      "id": "LAUNCH-05",
+      "title": "Explicit Production go-live, support and operational acceptance",
+      "lane": 7,
+      "historicalPostFreezeBaselineHours": 15,
+      "conditionalPlanningHours": 12,
+      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
+      "exit": "Eight roles can use live system, stable support and signoff"
+    }
+  ],
+  "laneConditionalTotals": {
+    "0": 0,
+    "1": 11,
+    "2": 29,
+    "3": 401,
+    "4": 165,
+    "5": 110,
+    "6": 160,
+    "7": 265
+  },
+  "laneIssues": {
+    "1": 467,
+    "2": 468,
+    "3": 469,
+    "4": 470,
+    "5": 471,
+    "6": 472,
+    "7": 473
+  },
+  "lane3SuccessorBoundary": "ACC02–08 preparation/backlog, separate runtime entry; no implied approval from ACC01",
+  "authority": "Owner authorized expanded 7 bounded lanes 29 Nov; first three technical implementation, four preparation; no statutory activation, real grants/posting or Production",
+  "deadlineRisk": "RED; actual throughput and external availability not established"
 }
