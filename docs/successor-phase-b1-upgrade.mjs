@@ -1,9 +1,10 @@
 // B1 isolated retained upgrade. Execute only after independent review and exact plan confirmation.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {execFileSync} from 'node:child_process';
+import {execFile,execFileSync} from 'node:child_process';
+import {promisify} from 'node:util';
 import {createRequire} from 'node:module';
-import {lstat,mkdir,realpath,writeFile,readFile} from 'node:fs/promises';
+import {lstat,mkdir,realpath,writeFile,readFile,readdir} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {join,resolve,relative,isAbsolute,dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -12,6 +13,7 @@ const manifest='e522d3672e4d628749e9edb6c363ba13d0aae123b2949b27a1929be094f9b56b
 const seed='c0ca1042d062d3cd520854171993d818c6ffcac448a96e3e0caf064e93fcc37a';
 export const plan=Object.freeze({candidate,appSha,frozen,manifest,witness,seed,targets:[{purpose:'upgrade',runId:'dbc6600fe0e3',port:33076,dbPort:55475},{purpose:'independent-restore',runId:'89ed1b5547d9',port:33077,dbPort:55476}],rootName:'Construction-ERP-Successor-Recovery-c0ca1042d062'});
 export const planSha='645a67a83c434c66b42af90cc03df4adcf63fb20bed3ae2630d77221a14f551f';
+const exec=promisify(execFile);
 const sha=b=>createHash('sha256').update(b).digest('hex'),hash=v=>sha(JSON.stringify(v));
 const need=(ok,code)=>{if(!ok)throw Error(code);};
 const same=(a,b)=>assert.deepEqual(a,b);
@@ -32,6 +34,7 @@ export function verifyDelta(before,after,full,oldPins,newPins,tablesAdded){
  need(Object.keys(before.tables).length===173,'HISTORICAL_TABLE_COUNT');
  same(Object.keys(after.tables).filter(n=>!Object.hasOwn(before.tables,n)).sort(),[...tablesAdded].sort());
  same(Object.fromEntries(Object.entries(after.tables).filter(([n])=>Object.hasOwn(before.tables,n))),before.tables);
+ same(Object.keys(full.tables).sort(),Object.keys(after.tables).sort());
  for(const n of tablesAdded)same(full.tables[n],[]);
  need(full.tables.permissions.length===before.tables.permissions.length+6,'CATALOG_COUNT');
  for(const n of Object.keys(after.tables))if(n!=='permissions')same(after.tables[n],full.tables[n]);
@@ -72,6 +75,8 @@ export async function run(args){
   same(additions.map(p=>p.split('/').at(-2)),Object.keys(contract.migrationBlobs));
   const pins=async list=>Promise.all(list.map(async p=>{const bytes=git(checkout,'show',candidate+':'+p);same(await readFile(join(checkout,p)),bytes);if(oldPaths.includes(p))same(git(checkout,'show',frozen+':'+p),bytes);return {migration_name:p.split('/').at(-2),checksum:sha(bytes)};}));
   const oldPins=await pins(oldPaths),newPins=await pins(newPaths);
+  const verifyMigrationFiles=async()=>{const dir=join(checkout,'apps/api/prisma/migrations');need(await realpath(dir)===dir,'MIGRATION_DIR');const entries=await readdir(dir,{withFileTypes:true});same(entries.map(e=>e.name).sort(),[...newPaths.map(p=>p.split('/').at(-2)),'migration_lock.toml'].sort());for(const e of entries){const p=join(dir,e.name);need(await realpath(p)===p,'MIGRATION_ALIAS');if(e.name==='migration_lock.toml'){need(e.isFile(),'MIGRATION_LOCK');same(await readFile(p),git(checkout,'show',candidate+':apps/api/prisma/migrations/migration_lock.toml'));}else{need(e.isDirectory(),'MIGRATION_DIR');same(await readdir(p),['migration.sql']);need((await lstat(join(p,'migration.sql'))).isFile()&&await realpath(join(p,'migration.sql'))===join(p,'migration.sql'),'MIGRATION_FILE');}}same(await pins(newPaths),newPins);};
+  await verifyMigrationFiles();
   need(hash(oldPins.map(x=>({name:x.migration_name,checksum:x.checksum})))==='943e8e90fc7765cf0c93bb2e03b5c5d87d2203ac20faa73701aac267629df93f','HISTORY_PIN');
   need(hash(newPins.slice(184).map(x=>({name:x.migration_name,checksum:x.checksum})))==='79c3035e79b83cebef3612a5629e119348e21c63ae6a51485800caf50ff55eff','FORWARD_PIN');
   const prior=join(home,'Construction-ERP-M7-Recovery-0615e1cd86a2-recovery-c427fae0c0ca');
@@ -115,10 +120,12 @@ export async function run(args){
   db=makeClient(url);const before=await snapshot(db,restored);await db.$disconnect();db=null;
   same(before.history,oldPins);
   phase='FORWARD_MIGRATION';
-  verifyCheckout();await claim.verifyPaths();same(await observe(),first);same(identity(await target.inspectDatabase(p)),identity(restored));
+  verifyCheckout();await verifyMigrationFiles();await claim.verifyPaths();same(await observe(),first);same(identity(await target.inspectDatabase(p)),identity(restored));
   // Execute installed exact Prisma CLI, no install, reset, seed, shell or source URL.
-  execFileSync(process.execPath,[cli,'migrate','deploy','--schema',join(checkout,'apps/api/prisma/schema.prisma')],{cwd:checkout,env:{...env(),DATABASE_URL:url},stdio:['ignore','pipe','pipe'],timeout:300000,maxBuffer:8*1024*1024});
+  // Async subprocess is mandatory: the in-process target loopback relay must stay live.
+  await exec(process.execPath,[cli,'migrate','deploy','--schema',join(checkout,'apps/api/prisma/schema.prisma')],{cwd:checkout,env:{...env(),DATABASE_URL:url},timeout:300000,maxBuffer:8*1024*1024});
   phase='PRESERVATION';
+  await verifyMigrationFiles();
   db=makeClient(url);
   const ids=contract.successorCatalog.map(x=>x.id);
   const full=await snapshot(db,restored),after=await snapshot(db,restored,ids);
