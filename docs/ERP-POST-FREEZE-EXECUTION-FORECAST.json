@@ -5,14 +5,14 @@
   "prototypeTechnical": "8/8",
   "goLive": "3/10",
   "canonicalIssueBaselineHours": 1495,
-  "canonicalMachineLedgerReconciliation": "Historical Event278 1614.25h minus119.25h frozen technical closure=1495h canonical issue baseline. Historical-rate comparator1317h=1495-(55+55+80)+(1+4+7). Conditional optimization assumptions252h; 1065h conditional plus51h unallocated=1116h working. Net201h comparator gap not earned retirement. Historical machine ledger immutable. Full evidentiary rebaseline remains provisional.",
-  "previousProvisionalHours": 1119,
-  "previousConditionalOptimizedHours": 1068,
+  "canonicalMachineLedgerReconciliation": "Historical Event278 1614.25h minus119.25h frozen technical closure=1495h canonical issue baseline. Historical-rate comparator1317h=1495-(55+55+80)+(1+4+7). Conditional optimization assumptions252h; 1065h conditional plus51h unallocated=1116h working. Net201h comparator gap not earned retirement. Historical machine ledger immutable. Full evidentiary rebaseline remains provisional. 30 Nov: distinct 16h provisional duplicate UAT execution allowance removed; conditional1049 +51 unallocated=1100; historical comparator1317 and prior252h assumption retained separately; no earned runtime retirement.",
+  "previousProvisionalHours": 1116,
+  "previousConditionalOptimizedHours": 1065,
   "newlyIdentifiedScopeHours": 0,
   "reworkHours": "not measured; separately priced additional rework zero at recorded checkpoints; repair within provisional shared allowance",
-  "estimatedRemainingWorkRetiredHours": 3,
-  "revisedProvisionalHours": 1116,
-  "revisedConditionalOptimizedHours": 1065,
+  "estimatedRemainingWorkRetiredHours": 0,
+  "revisedProvisionalHours": 1100,
+  "revisedConditionalOptimizedHours": 1049,
   "actualLaborHours": null,
   "events": [
     {
@@ -672,9 +672,10 @@
       "title": "Complete cross-module business UAT and exception coverage",
       "lane": 7,
       "historicalPostFreezeBaselineHours": 35,
-      "conditionalPlanningHours": 24,
-      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
-      "exit": "All 112 current requirements signed by accountable users"
+      "conditionalPlanningHours": 8,
+      "classification": "PROVISIONAL_DUPLICATE_EXECUTION_REBASELINE_NOT_ACCEPTANCE",
+      "exit": "All 112 current requirements signed by accountable users",
+      "next": "One consolidated LAUNCH-02 human UAT series covers 112 IDs and exceptions; ROLE-03 retains exception reconciliation and signoff administration only; no second execution."
     },
     {
       "id": "ROLE-04",
@@ -827,7 +828,8 @@
       "historicalPostFreezeBaselineHours": 45,
       "conditionalPlanningHours": 31,
       "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
-      "exit": "All required workflows pass, no missed source/role obligation"
+      "exit": "All required workflows pass, no missed source/role obligation",
+      "next": "Single consolidated eight-role human UAT series including all112 IDs and exceptions; shared actual evidence and signed dispositions with ROLE-03."
     },
     {
       "id": "LAUNCH-03",
@@ -865,7 +867,7 @@
     "4": 165,
     "5": 110,
     "6": 160,
-    "7": 265
+    "7": 249
   },
   "laneIssues": {
     "1": 467,
@@ -877,7 +879,7 @@
     "7": 473
   },
   "lane3SuccessorBoundary": "ACC02–08 preparation/backlog, separate runtime entry; no implied approval from ACC01",
-  "authority": "Owner authorized expanded 7 bounded lanes 29 Nov; first three technical implementation, four preparation; no statutory activation, real grants/posting or Production",
+  "authority": "Owner authorized expanded 7 bounded lanes 29 Nov; first three technical implementation, four preparation; no statutory activation, real grants/posting or Production; 30 Nov accelerated model and duplicate forecast rebaseline authorized #414 comment7258957617, gates unchanged.",
   "deadlineRisk": "RED; actual throughput and external availability not established",
   "currentRelease": {
     "pr": 474,
@@ -936,14 +938,35 @@
     }
   ],
   "latestCoordinationCycle": {
-    "previousWorkingHours": 1119,
-    "revisedWorkingHours": 1116,
-    "previousActiveHours": 15,
+    "previousWorkingHours": 1116,
+    "revisedWorkingHours": 1100,
+    "previousActiveHours": 12,
     "revisedActiveHours": 12,
     "newScopeHours": 0,
-    "retiredHours": 3,
+    "retiredHours": 0,
+    "duplicateForecastReductionHours": 16,
     "actualLaborHours": null,
     "correctiveReworkHours": null,
-    "basis": "Completed distinct guarded merge and fresh main proof; re-estimate 3h; retain 12h business inputs and configuration. No runtime successor entry approval inferred."
-  }
+    "basis": "ROLE03 24→8; LAUNCH02 31 unchanged; one DEC042 human UAT series, separate exception/signoff work retained. Estimate, not verified labor or UAT completion.",
+    "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7258957617"
+  },
+  "duplicateForecastReductionHours": 16,
+  "acceleratedTargets": [
+    {
+      "date": "2026-12-07",
+      "remainingHours": 850
+    },
+    {
+      "date": "2026-12-14",
+      "remainingHours": 550
+    },
+    {
+      "date": "2026-12-21",
+      "remainingHours": 250
+    },
+    {
+      "date": "2026-12-31",
+      "remainingHours": 0
+    }
+  ]
 }
