@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {statePin} from './successor-phase-b3-recovery.mjs';
-import {admit,validateCloneIdentity,verifyRuntimeResult,target,confirmation,verifyFinalB3,verifyCloneSchema} from './successor-runtime-clone.mjs';
+import {admit,validateCloneIdentity,verifyRuntimeResult,target,confirmation,verifyFinalB3,verifyCloneSchema,resolveInputPaths} from './successor-runtime-clone.mjs';
 import {candidate,planSha} from './successor-phase-b1-upgrade.mjs';
 const receipt=()=>({status:'SUCCESSOR_PHASE_B3_DATA_RESTORE_VERIFIED',candidate,planSha256:planSha,migrations:191,businessTables:187,allMigrationRowsPreserved:true,storageVerified:true,sourcePreserved:true,upgradePreserved:true,distinctCluster:true,actualRestoreVerified:true,applicationStartupVerified:false,scopedHttpAuthorizationVerified:false,productionAuthorized:false});
 test('requires new runtime authorization',()=>assert.throws(()=>admit(receipt(),{},{},{},'wrong'),/CONFIRMATION/));
@@ -79,3 +79,17 @@ const finalFixture=()=>{
 test('accept exact recovered catalog and bound original receipts',()=>verifyFinalB3(...finalFixture()));
 for(const [label,change] of [['phase',f=>f[0].phase='COMPARE_B'],['plan',f=>f[0].planSha='wrong'],['state',f=>f[0].statePin='wrong'],['manifest',f=>f[0].manifestSha256='wrong'],['direct flag',f=>f[0].directCatalogDefinitionsVerified=false],['domain false',f=>f[0].comparison.matches.schema=false],['extra domain',f=>f[0].comparison.matches.extra=true],['mismatch',f=>f[0].comparison.mismatchDomains.push('schema')],['blocked drift',f=>f[1].reason='OTHER'],['attempt drift',f=>f[2].source='b'.repeat(64)],['capture drift',f=>f[3].extra=true],['source pin',f=>f[0].sourceSchemaSha256='a'.repeat(64)],['raw pin',f=>f[0].restoredSchemaSha256='a'.repeat(64)],['catalog drift',f=>f[0].directCheckDefinitions.restored[0].definition+=' '],['source catalog drift',f=>f[0].directCheckDefinitions.source[0].definition+=' '],['count',f=>f[0].documentsVerified=15]])test('reject final receipt '+label,()=>{const f=finalFixture();change(f);assert.throws(()=>verifyFinalB3(...f));});
 test('clone exact raw and corrected schema with direct definitions',()=>{const [b3]=finalFixture(),raw=observed.map(x=>'    CONSTRAINT '+x[0]+' '+x[2]+x[3]).join('\n'),source=observed.map(x=>'    CONSTRAINT '+x[0]+' '+x[1]+x[3]).join('\n'),digest=x=>x===raw?restoredPin:x===source?sourcePin:'different';verifyCloneSchema(raw,'role',catalog(2),b3,digest);assert.throws(()=>verifyCloneSchema(raw+'\nEXTRA','role',catalog(2),b3,digest));assert.throws(()=>verifyCloneSchema(raw,'role',catalog(1),b3,digest));assert.throws(()=>verifyCloneSchema(raw,'role',catalog(2),b3,x=>x===raw?restoredPin:'different'));assert.throws(()=>verifyCloneSchema(raw.replace('ANY (ARRAY','ANY ARRAY'),'role',catalog(2),b3,()=>restoredPin));});
+
+import {realpath,mkdtemp,mkdir,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+test('INPUT resolves four actual paths without passing map indices to realpath',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'erp-runtime-input-'));
+ try{
+  const paths=['app','candidate','build','home'].map(n=>join(root,n));
+  await Promise.all(paths.map(p=>mkdir(p)));
+  await assert.rejects(Promise.all(paths.map(realpath)),{code:'ERR_INVALID_ARG_TYPE'});
+  assert.deepEqual(await resolveInputPaths(paths),await Promise.all(paths.map(p=>realpath(p))));
+  await assert.rejects(resolveInputPaths([...paths,join(root,'missing')]),{code:'ENOENT'});
+ }finally{await rm(root,{recursive:true,force:true});}
+});

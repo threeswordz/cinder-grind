@@ -76,12 +76,14 @@ export function verifyRuntimeResult(result,extra){
 async function dir(p,priv=true){const s=await lstat(p);need(s.isDirectory()&&s.uid===process.getuid()&&(!priv||!(s.mode&0o077))&&await realpath(p)===p,'PATH');return [s.dev,s.ino,s.uid,s.mode];}
 async function absent(p){try{await lstat(p);throw Error('EXISTS');}catch(e){need(e.code==='ENOENT','EXISTS');}}
 async function portFree(p){try{await exec('/usr/sbin/lsof',['-nP','-iTCP:'+p,'-sTCP:LISTEN','-t'],{env:env(),timeout:10000});return false;}catch(e){return e.code===1&&!e.killed&&!e.signal&&!e.stdout&&!e.stderr;}}
+// Array.map supplies index and array; fs.realpath must receive the path only.
+export const resolveInputPaths=paths=>Promise.all(paths.map(p=>realpath(p)));
 export async function run(args){
  let source,cluster,api,claim,handle,launchAttempted=false,stopped=false,root,rootId,guard,phase='INPUT',result,cleanup=false,claimed=false;
  try{
   need(process.platform==='darwin'&&process.getuid()>0&&process.versions.node==='24.21.0'&&args.length===4&&!process.env.NODE_OPTIONS&&!process.env.NODE_PATH,'MAC');
   const [appArg,candidateArg,buildArg,token]=args;need(token===confirmation,'CONFIRMATION');
-  const [app,checkout,build,home]=await Promise.all([appArg,candidateArg,buildArg,homedir()].map(realpath));
+  const [app,checkout,build,home]=await resolveInputPaths([appArg,candidateArg,buildArg,homedir()]);
   need([app,checkout,build].every((p,i)=>p===resolve(args[i]))&&[app,checkout,build].every((p,i,all)=>all.every((q,j)=>i===j||disjoint(p,q))),'CHECKOUT_PATH');
   const git=async(p,...a)=>(await exec('git',a,{cwd:p,env:env(),timeout:30000,maxBuffer:16777216})).stdout.trim();
   const identity=async p=>({sha:await git(p,'rev-parse','HEAD'),tree:await git(p,'rev-parse','HEAD^{tree}'),clean:!(await git(p,'status','--porcelain','--untracked-files=normal'))});
