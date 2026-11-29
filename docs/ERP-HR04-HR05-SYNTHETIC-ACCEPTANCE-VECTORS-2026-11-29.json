@@ -1,0 +1,381 @@
+{
+  "status": "PREPARATION_ONLY_NOT_EXECUTABLE_PAYROLL_OR_STATUTORY_AUTHORITY",
+  "issue": 470,
+  "sourceMain": "d517b88c9eff001fd829599eb638214896164f0f",
+  "sources": [
+    {
+      "path": "docs/HR-PAYROLL-REQUIREMENTS-TH-2026-10-27.md",
+      "blob": "5caca8a9f515e9bd8cf876decfbaee6034a421de",
+      "sections": "7–15,17"
+    },
+    {
+      "path": "docs/ROLE-REQUIREMENTS-2026-10-30/16-owner-decisions-2026-11-17.md",
+      "blob": "876ad1ea4c140426b9cd4cce47828dae795d9d5f",
+      "sections": "1–3"
+    }
+  ],
+  "validation": {
+    "method": "independent fixture consistency checks in isolated JavaScript; calendar dates via UTC date arithmetic, exact satang via integer cross multiplication, minute boundaries, illustrative cap",
+    "passed": 27,
+    "failed": 0,
+    "erpRuntimeExecuted": false,
+    "statutoryVerification": false,
+    "ciExecuted": false
+  },
+  "moneyUnit": "integer satang; examples exact, no rounding policy inferred for fractions",
+  "vectors": [
+    {
+      "kind": "period",
+      "id": "P01",
+      "month": "2027-01",
+      "half": 1,
+      "from": "2027-01-01",
+      "through": "2027-01-15",
+      "pay": "2027-01-20"
+    },
+    {
+      "kind": "period",
+      "id": "P02",
+      "month": "2027-01",
+      "half": 2,
+      "from": "2027-01-16",
+      "through": "2027-01-31",
+      "pay": "2027-02-05"
+    },
+    {
+      "kind": "period",
+      "id": "P03",
+      "month": "2027-02",
+      "half": 2,
+      "from": "2027-02-16",
+      "through": "2027-02-28",
+      "pay": "2027-03-05"
+    },
+    {
+      "kind": "period",
+      "id": "P04",
+      "month": "2028-02",
+      "half": 2,
+      "from": "2028-02-16",
+      "through": "2028-02-29",
+      "pay": "2028-03-05"
+    },
+    {
+      "kind": "period",
+      "id": "P05",
+      "month": "2027-12",
+      "half": 2,
+      "from": "2027-12-16",
+      "through": "2027-12-31",
+      "pay": "2028-01-05"
+    },
+    {
+      "kind": "monthly",
+      "id": "M01",
+      "salarySatang": 3000000,
+      "eligibleDays": 15,
+      "fullHalf": true,
+      "expectedSatang": 1500000
+    },
+    {
+      "kind": "monthly",
+      "id": "M02",
+      "salarySatang": 3000000,
+      "eligibleDays": 16,
+      "fullHalf": true,
+      "expectedSatang": 1500000
+    },
+    {
+      "kind": "monthly",
+      "id": "M03",
+      "salarySatang": 3000000,
+      "eligibleDays": 13,
+      "fullHalf": true,
+      "expectedSatang": 1500000
+    },
+    {
+      "kind": "monthly",
+      "id": "M04",
+      "salarySatang": 3000000,
+      "eligibleDays": 14,
+      "fullHalf": true,
+      "expectedSatang": 1500000
+    },
+    {
+      "kind": "monthly",
+      "id": "M05",
+      "salarySatang": 3000000,
+      "eligibleDays": 12,
+      "fullHalf": false,
+      "expectedSatang": 1200000
+    },
+    {
+      "kind": "daily",
+      "id": "D01",
+      "dailySatang": 40000,
+      "minutes": 480,
+      "expectedSatang": 40000
+    },
+    {
+      "kind": "daily",
+      "id": "D02",
+      "dailySatang": 40000,
+      "minutes": 240,
+      "expectedSatang": 20000
+    },
+    {
+      "kind": "daily",
+      "id": "D03",
+      "dailySatang": 40000,
+      "minutes": 90,
+      "expectedSatang": 7500
+    },
+    {
+      "kind": "daily",
+      "id": "D04",
+      "dailySatang": 5000,
+      "minutes": 240,
+      "expectedSatang": 2500,
+      "note": "daily position allowance example"
+    },
+    {
+      "kind": "rounding",
+      "id": "R01",
+      "rawMinutes": 0,
+      "expectedOtMinutes": 0,
+      "expectedLateMinutes": 0
+    },
+    {
+      "kind": "rounding",
+      "id": "R02",
+      "rawMinutes": 1,
+      "expectedOtMinutes": 0,
+      "expectedLateMinutes": 30
+    },
+    {
+      "kind": "rounding",
+      "id": "R03",
+      "rawMinutes": 29,
+      "expectedOtMinutes": 0,
+      "expectedLateMinutes": 30
+    },
+    {
+      "kind": "rounding",
+      "id": "R04",
+      "rawMinutes": 30,
+      "expectedOtMinutes": 30,
+      "expectedLateMinutes": 30
+    },
+    {
+      "kind": "rounding",
+      "id": "R05",
+      "rawMinutes": 35,
+      "expectedOtMinutes": 30,
+      "expectedLateMinutes": 30
+    },
+    {
+      "kind": "rounding",
+      "id": "R06",
+      "rawMinutes": 36,
+      "expectedOtMinutes": 30,
+      "expectedLateMinutes": 60
+    },
+    {
+      "kind": "rounding",
+      "id": "R07",
+      "rawMinutes": 55,
+      "expectedOtMinutes": 30,
+      "expectedLateMinutes": 60
+    },
+    {
+      "kind": "rounding",
+      "id": "R08",
+      "rawMinutes": 56,
+      "expectedOtMinutes": 60,
+      "expectedLateMinutes": 60
+    },
+    {
+      "kind": "rounding",
+      "id": "R09",
+      "rawMinutes": 59,
+      "expectedOtMinutes": 60,
+      "expectedLateMinutes": 60
+    },
+    {
+      "kind": "rounding",
+      "id": "R10",
+      "rawMinutes": 60,
+      "expectedOtMinutes": 60,
+      "expectedLateMinutes": 60
+    },
+    {
+      "kind": "rounding",
+      "id": "R11",
+      "rawMinutes": 80,
+      "expectedOtMinutes": 60,
+      "expectedLateMinutes": 90
+    },
+    {
+      "kind": "rounding",
+      "id": "R12",
+      "rawMinutes": 110,
+      "expectedOtMinutes": 90,
+      "expectedLateMinutes": 120
+    },
+    {
+      "kind": "capIllustration",
+      "id": "C01",
+      "fictionalCapSatang": 87500,
+      "firstHalfSatang": 45000,
+      "secondHalfUncappedSatang": 47000,
+      "expectedSecondSatang": 42500,
+      "expectedAdjustmentSatang": 4500,
+      "note": "source illustration only, explicitly not current legal rate or cap"
+    }
+  ],
+  "allowanceMatrix": {
+    "payDay": 5,
+    "amountUnit": "THB/month",
+    "nullMeans": "no selected entitlement, not default zero",
+    "effectiveDatesRequired": true,
+    "rows": [
+      [
+        "Manager",
+        2000,
+        null
+      ],
+      [
+        "Head Foreman",
+        1000,
+        null
+      ],
+      [
+        "Foreman",
+        300,
+        null
+      ],
+      [
+        "Storekeeper",
+        500,
+        null
+      ],
+      [
+        "Pickup driver",
+        300,
+        600
+      ],
+      [
+        "Six-wheel driver",
+        300,
+        1000
+      ],
+      [
+        "Excavator operator",
+        null,
+        1000
+      ]
+    ],
+    "columns": [
+      "position",
+      "telephone",
+      "vehicleCare"
+    ],
+    "paused": [
+      "subsistence",
+      "attendanceBonus"
+    ],
+    "unresolved": [
+      "effective date per employee",
+      "proration",
+      "multiple role stacking"
+    ]
+  },
+  "approvalScenarios": [
+    [
+      "A01",
+      "Koh prepares/reviews -> Nancy approves -> Porn prepares transfer list -> Nancy transfers and records evidence",
+      "No extra Porn approval; no real payment"
+    ],
+    [
+      "A02",
+      "Approved but not paid; wrong amount",
+      "Nancy returns, Koh corrects with reason, Nancy reapproves"
+    ],
+    [
+      "A03",
+      "Already paid; wrong amount",
+      "Koh next-period adjustment, Nancy approves; original paid record unchanged"
+    ],
+    [
+      "A04",
+      "Closed period correction",
+      "Nancy authorizes reopening; Koh performs correction"
+    ],
+    [
+      "A05",
+      "Retroactive rate/formula change",
+      "Koh records old/new/difference per person/period; Nancy approves next-period adjustment"
+    ],
+    [
+      "A06",
+      "Failed/partial transfer",
+      "Original payer follows up within original approved outstanding amount; no extra approval"
+    ],
+    [
+      "A07",
+      "Nancy substitutes for Koh at close",
+      "Explicit period/reason recorded; exception isolated to payroll, no general bypass; scope/implementation confirmation pending"
+    ],
+    [
+      "A08",
+      "Unknown historical balance",
+      "Unknown/null not zero; cutoff, source and completeness required"
+    ],
+    [
+      "A09",
+      "Site actor queries payroll",
+      "No salary or amount disclosure"
+    ],
+    [
+      "A10",
+      "Porn views salary and prepares transfer",
+      "No default authority to edit or approve payroll"
+    ]
+  ],
+  "payslipPreparation": {
+    "language": "th",
+    "fields": [
+      "recipientMaskedIdentifiers",
+      "payPeriod",
+      "workDaysHours",
+      "absenceLateLeave",
+      "actualOvertimeHoursRateAmount",
+      "itemizedAdditions",
+      "itemizedDeductions",
+      "netPay",
+      "accommodationFood",
+      "employeeWelfareCumulative",
+      "employerWelfareCumulative",
+      "totalWelfareCumulative"
+    ],
+    "distribution": "Koh downloads/prints and distributes; no employee self-service selected",
+    "bankExport": "placeholder schema only: approved batch/version, employee opaque ID, masked account reference, THB amount, stable line reference; actual bank format and secure transfer workflow pending"
+  },
+  "ruleInputRequired": [
+    "OT ordinary/holiday classifications and rates",
+    "effective tax and social security bases/rates/caps",
+    "employee welfare fund effective rates/base/cap",
+    "dated leave-law verification",
+    "exact final rounding policy",
+    "approved actual bank export template",
+    "start pay period and actual effective-dated employee entitlements"
+  ],
+  "approvalPath": "External accountant verifies -> Koh compiles -> Nancy approves -> Koh configures",
+  "dependencies": [
+    "HR02 canonical submitted attendance and correction lineage",
+    "HR03 approved request and explicitly pinned actual time",
+    "HR1-A privacy and scoped employee/employment",
+    "ACC07 payroll-to-GL separate entry"
+  ],
+  "noActivation": true
+}
