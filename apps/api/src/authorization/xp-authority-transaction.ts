@@ -38,7 +38,7 @@ function snapshot(auth: AuthenticatedUserContext): RequestIdentity {
   };
 }
 
-async function resolveLive(tx: Prisma.TransactionClient, original: RequestIdentity) {
+async function resolveLive(tx: Prisma.TransactionClient, original: RequestIdentity, requireEmployee = true) {
   const session = await tx.userSession.findUnique({
     where: { id: original.sessionId },
     select: {
@@ -77,7 +77,7 @@ async function resolveLive(tx: Prisma.TransactionClient, original: RequestIdenti
   if (
     user.id !== original.userId || user.companyId !== original.companyId ||
     !user.isActive || !user.company.isActive || user.company.id !== original.companyId ||
-    !user.employee?.isActive || user.employee.companyId !== original.companyId
+    (requireEmployee && (!user.employee?.isActive || user.employee.companyId !== original.companyId))
   ) denied();
 
   // Reject malformed cross-company assignments rather than using them as grants.
@@ -134,4 +134,70 @@ export async function withXpAuthorityRead<T>(
     if (expiresAt.getTime() <= Date.now()) denied();
     return result;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
+
+/** Technical admin writer; do not add a business Employee prerequisite to
+ * existing system-administration authority. No shared-to-exclusive upgrade. */
+export async function withXpAuthorityAdminWrite<T>(
+  prisma: PrismaService,
+  request: AuthenticatedUserContext,
+  permission: string,
+  work: (context: XpAuthorityReadTransaction) => Promise<T>,
+): Promise<T> {
+  const original = snapshot(request);
+  return prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<{ epoch: bigint }[]>`
+      SELECT public.xp_authority_epoch_advance(${original.companyId}::uuid) AS epoch
+    `;
+    if (rows.length !== 1 || typeof rows[0]?.epoch !== 'bigint' || rows[0].epoch <= 0n) denied();
+    const { effective, expiresAt } = await resolveLive(tx, original, false);
+    if (!effective.permissions.includes(permission)) denied();
+    const result = await work({ tx, auth: effective, epoch: rows[0].epoch });
+    if (expiresAt.getTime() <= Date.now()) denied();
+    return result;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
+
+/** Security-triggered user-wide revocation only. Existing logout/expiry
+ * must never call this. Scope is derived by the trusted fenced admin caller,
+ * not from request-supplied Company or user lists. Both audit and proof are
+ * in the mutation transaction; no filtering origin proof by active sessions. */
+export async function revokeXpSecurityUsers(
+  tx: Prisma.TransactionClient,
+  auth: AuthenticatedUserContext,
+  userIds: readonly string[],
+  reason: 'USER_DEACTIVATED' | 'PASSWORD_RESET' | 'USER_ROLES_REPLACED' |
+    'ROLE_DEACTIVATED' | 'ROLE_PERMISSIONS_REPLACED',
+  correlationId?: string,
+): Promise<void> {
+  for (const userId of [...new Set(userIds)].sort()) {
+    const user = await tx.user.findFirst({
+      where: { id: userId, companyId: auth.companyId },
+      select: { id: true },
+    });
+    if (!user) denied();
+    const event = await tx.auditLog.create({
+      data: {
+        companyId: auth.companyId,
+        actorUserId: auth.userId,
+        entityType: 'USER',
+        entityId: userId,
+        action: 'XP_SECURITY_REVOCATION',
+        newValues: { reason, scope: 'USER' },
+        ...(correlationId ? { correlationId } : {}),
+      },
+      select: { id: true },
+    });
+    await tx.userSession.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    const result = await tx.$queryRaw<{ count: bigint }[]>`
+      SELECT public.xp_check_security_invalidate(
+        ${auth.companyId}::uuid, ${userId}::uuid, NULL::uuid,
+        ${event.id}::uuid, 'USER'::public.xp_check_security_scope
+      ) AS count
+    `;
+    if (result.length !== 1 || typeof result[0]?.count !== 'bigint' || result[0].count < 0n) denied();
+  }
 }
