@@ -1,4 +1,5 @@
 import {ss16MigrationNames,ss16EvidenceKeys} from './ss16-release-contract.mjs';
+import {stripExactSuccessorSchema,migrationBlobs,assertSuccessorReleaseEvidence} from './successor-release-preflight.mjs';
 import {projectPreSs16TestSchema} from './historical-schema-test-projection.mjs';
 // Run the ACTUAL inline consolidated-evidence acceptance blocks, not copies.
 // Synthetic version-20 FM02 outer wrappers cover every historical predecessor.
@@ -110,6 +111,10 @@ for(const [name,tail,predecessor] of entries){
 }
 
 const candidateSchema=readFileSync(new URL('../../apps/api/prisma/schema.prisma',import.meta.url),'utf8');
+const successorLayer=stripExactSuccessorSchema(candidateSchema);
+assert.equal(successorLayer.present,true,'Exact current HR/accounting successor schema required');
+const rehearsalSource=readFileSync(new URL('./rehearse-migration.sh',import.meta.url),'utf8');
+assert.ok(rehearsalSource.includes('schema_mode="migration-aware-${schema_mode#migration-aware-hr-accounting-successor-}"'),'Rehearsal must retain inner historical receipt mode');
 // Keep each exact predecessor independently visible, even if another fails.
 for(const [name,tail,predecessor] of entries){
   test(name+' real Git predecessor retains exact FM02 path inside version-26 SS16 layered receipt',()=>{
@@ -117,7 +122,10 @@ for(const [name,tail,predecessor] of entries){
       {cwd:root,encoding:'utf8'});
     const historicalMode=classifySchema(source,projectPreSs16TestSchema(candidateSchema));
     assert.equal(purchasingMode(historicalMode).version,25,'Historical purchasing version remains strict');
-    const actualMode=classifySchema(source,candidateSchema);
+    const classifiedMode=classifySchema(source,candidateSchema);
+    const actualMode=classifySchema(source,successorLayer.text);
+    assert.match(actualMode,/^migration-aware-ss16-/);
+    assert.equal(classifiedMode,'migration-aware-hr-accounting-successor-'+actualMode.slice('migration-aware-'.length),'Exact outer successor and inner SS16 classifier modes must agree');
     const purchasing=purchasingMode(actualMode);
     const pm02=pm02Mode(purchasing.prior);
     assert.deepEqual([purchasing.pur07,purchasing.pur12,purchasing.pur01,purchasing.pur04,pm02.present],[true,true,true,true,true],
@@ -131,13 +139,21 @@ for(const [name,tail,predecessor] of entries){
     data.releaseMode=actualMode;
     Object.assign(data.rehearsal,{
       version:26,releaseMode:actualMode,
-      migrationNames:[...new Set([...migrationNames,...Object.keys(pm02Migrations),pur04Migration,pur01Migration,pur12Migration,pur07Migration,...ss16MigrationNames])],
+      migrationNames:[...new Set([...migrationNames,...Object.keys(pm02Migrations),pur04Migration,pur01Migration,pur12Migration,pur07Migration,...ss16MigrationNames,...Object.keys(migrationBlobs)])],
+      hrAccountingSuccessor:{sourceContract:'PASS',historicalPreservation:'PASS',rollbackAbsence:'PASS',migrationBlobs},
       ...Object.fromEntries(ss16EvidenceKeys.map(key=>[key,'PASS'])),
       pm02HistoricalPreservation:'PASS',pm02PairedRecovery:'PASS',pm02ExternalHrKeyAndDocumentRecovery:'PASS',
       ...Object.fromEntries(['pur04','pur01','pur12','pur07'].flatMap(layer=>purchasingEvidenceKeys.map(key=>[layer+key,'PASS']))),
     });
     const block=blocks.find(text=>text.includes('/tmp/'+name+'-consolidated-evidence.json'));
     assert.ok(block,'Missing inline block '+name);
+    assert.doesNotThrow(()=>assertSuccessorReleaseEvidence(data.rehearsal));
+    const missingSuccessor=structuredClone(data);delete missingSuccessor.rehearsal.hrAccountingSuccessor;
+    assert.throws(()=>assertSuccessorReleaseEvidence(missingSuccessor.rehearsal));
+    const partialSuccessor=structuredClone(data);partialSuccessor.rehearsal.migrationNames=partialSuccessor.rehearsal.migrationNames.filter(n=>n!==Object.keys(migrationBlobs)[0]);
+    assert.throws(()=>assertSuccessorReleaseEvidence(partialSuccessor.rehearsal));
+    const changedPin=structuredClone(data);changedPin.rehearsal.hrAccountingSuccessor.migrationBlobs[Object.keys(migrationBlobs)[0]]='0'.repeat(40);
+    assert.throws(()=>assertSuccessorReleaseEvidence(changedPin.rehearsal));
     const outcome=runInline(block,data);
     assert.equal(outcome.status,0,
       'ACTUAL predecessor '+name+' mode '+actualMode+' rejected: '+String(outcome.stderr||outcome.error));
