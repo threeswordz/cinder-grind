@@ -54,9 +54,9 @@ async function archive(exe,cwd,id,t,path){
  finally{clearTimeout(timer);clearTimeout(force);await file.close();}
 }
 export async function run(args){
- let source,clusterB,started=false,ownedA,checkA,root,rootId,phase='INPUT',claimed=false,result,cleanup=false;
+ let source,clusterB,started=false,ownedA,checkA,verifyFinal,root,rootId,phase='INPUT',claimed=false,result,cleanup=false;
  try{
-  need(process.platform==='darwin'&&process.getuid()>0&&process.versions.node==='24.21.0'&&args.length===3,'MAC');
+  need(process.platform==='darwin'&&process.getuid()>0&&process.versions.node==='24.21.0'&&args.length===3&&!Object.keys(process.env).some(k=>/^(NODE_OPTIONS|NODE_PATH|NODE_TLS_REJECT_UNAUTHORIZED|DOCUMENT_MAX_FILE_BYTES|DOCUMENT_ALLOWED_MIME_TYPES|PRISMA_.*)$/.test(k)),'MAC');
   const [appArg,checkoutArg,token]=args;need(token===confirmation,'CONFIRMATION');
   const app=await realpath(appArg),checkout=await realpath(checkoutArg),home=await realpath(homedir());
   need(app===resolve(appArg)&&checkout===resolve(checkoutArg)&&app!==checkout,'PATH');
@@ -101,7 +101,7 @@ export async function run(args){
   phase='START_A';await checkA(false);started=true;await pod('start',ownedA);
   let ready=false;for(let i=0;i<60;i++){await checkA(true);try{await pod('exec',ownedA,'pg_isready','-h','/var/run/postgresql','-U',admin(A),'-d','postgres');ready=true;break;}catch{await sleep(1000);}}need(ready,'A_NOT_READY');
   const readSql=async(id,t,sql,asAdmin=false)=>{const out=await pod('exec','--env','PGPASSFILE=/run/m7-private/pgpass',id,'psql','-X','-qAt','-w','-v','ON_ERROR_STOP=1','-h','/var/run/postgresql','-U',asAdmin?admin(t):role(t),'-d',asAdmin?'postgres':name(t),'-c','BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; '+sql+'; COMMIT');return JSON.parse(out);};
-  const dbIdentity=async(id,t)=>{const x=await readSql(id,t,"SELECT json_build_object('cluster',system_identifier::text,'version',current_setting('server_version_num'),'oid',(SELECT oid::text::bigint FROM pg_database WHERE datname='"+name(t)+"'),'role',(SELECT rolname FROM pg_roles WHERE rolname='"+role(t)+"'),'database','"+name(t)+"','sessions',(SELECT count(*) FROM pg_stat_activity WHERE datname='"+name(t)+"'),'sourceRoleSafe',(SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls) FROM pg_roles WHERE rolname='"+role(t)+"')) FROM pg_control_system()",true);need(x.version==='170011'&&x.sessions===0&&x.sourceRoleSafe===true&&x.role===role(t)&&x.database===name(t),'DB_IDENTITY');return {cluster:x.cluster,oid:x.oid,database:x.database,role:x.role};};
+  const dbIdentity=async(id,t)=>{const x=await readSql(id,t,"SELECT json_build_object('cluster',system_identifier::text,'version',current_setting('server_version_num'),'oid',(SELECT oid::text::bigint FROM pg_database WHERE datname='"+name(t)+"'),'role',(SELECT rolname FROM pg_roles WHERE rolname='"+role(t)+"'),'database','"+name(t)+"','sessions',(SELECT count(*) FROM pg_stat_activity WHERE datname='"+name(t)+"'),'sourceRoleSafe',(SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin OR EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=pg_roles.oid OR m.roleid=pg_roles.oid)) FROM pg_roles WHERE rolname='"+role(t)+"')) FROM pg_control_system()",true);need(x.version==='170011'&&x.sessions===0&&x.sourceRoleSafe===true&&x.role===role(t)&&x.database===name(t),'DB_IDENTITY');return {cluster:x.cluster,oid:x.oid,database:x.database,role:x.role};};
   const require=createRequire(join(app,'apps/api/package.json'));
   for(const p of ['apps/api/src/hr/hr-private-crypto.ts','apps/api/src/hr/hr-private-attachment-codec.ts','apps/api/src/documents/document-policy.service.ts'])same(await git(app,'show',appSha+':'+p),await git(checkout,'show',candidate+':'+p));
   const {HrPrivateCrypto}=require('./dist/hr/hr-private-crypto.js'),{openHrPrivateAttachment}=require('./dist/hr/hr-private-attachment-codec.js'),{DocumentPolicyService}=require('./dist/documents/document-policy.service.js');
@@ -116,6 +116,7 @@ export async function run(args){
   };
   const snapshot=async(id,t,paths,expected,expectedSchema)=>{
     const database=await dbIdentity(id,t);same(tuple(database),tuple(expected));
+    const conn=await readSql(id,t,"SELECT json_build_object('db',current_database(),'role',current_user,'ro',current_setting('transaction_read_only'),'iso',current_setting('transaction_isolation'),'oid',(SELECT oid::text::bigint FROM pg_database WHERE datname=current_database()))");same(conn,{db:database.database,role:database.role,ro:'on',iso:'repeatable read',oid:database.oid});
     const names=await readSql(id,t,"SELECT coalesce(json_agg(tablename ORDER BY tablename),'[]') FROM pg_tables WHERE schemaname='public' AND tablename<>'_prisma_migrations'");
     same(names,Object.keys(state.full.tables));const tables={};
     for(const n of names){need(/^[a-z_][a-z0-9_]*$/.test(n),'TABLE');const rows=await readSql(id,t,"SELECT coalesce(json_agg(h ORDER BY h),'[]') FROM (SELECT encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') h FROM public.\""+n+"\" t LIMIT 10001) q");need(rows.length<=10000&&rows.every(hex),'ROW_HASH');tables[n]=rows;}
@@ -140,7 +141,8 @@ export async function run(args){
   const reverify=async()=>{await capGuard();need(await verifyM7PairedManifest(m)===true,'CAPTURE_DRIFT');};
   await reverify();await seal('capture-private.json',{manifest:m,source:pinA,statePin,schema:first.schema,migrationRows:hash(first.migrationRows)});
   phase='RESTORE_B';
-  const claim=await claimRestoreTarget({parent:root,runId:B.runId,protectedRoots:{application:app,database:join(source.root,'db'),documents:aStorage.documents,uploads:aStorage.uploads,hrkeys:aStorage.hrkeys,capture:capRoot},candidate:{sha:candidate,tree:await git(checkout,'rev-parse','HEAD^{tree}'),clean:true},sourcePort:33072,port:B.port});
+  const restoreParent=join(root,'restore');await mkdir(restoreParent,{mode:0o700});
+  const claim=await claimRestoreTarget({parent:restoreParent,runId:B.runId,protectedRoots:{application:app,database:join(source.root,'db'),documents:aStorage.documents,uploads:aStorage.uploads,hrkeys:aStorage.hrkeys,capture:capRoot},candidate:{sha:candidate,tree:await git(checkout,'rev-parse','HEAD^{tree}'),clean:true},sourcePort:33072,port:B.port});
   const p=claim.plan;
   clusterB=await createM7TargetCluster({claim,sourceContainerId:ownedA,sourceImageId:source.sourceImageId,sourceCluster:pinA.cluster,dbPort:B.dbPort,executable:exe,cwd:app,verifySource:async()=>{await reverify();return verifyOriginal();}})();
   need(clusterB.cluster!==original.sourceDatabase.cluster&&clusterB.containerId!==source.sourceContainerId,'ORIGINAL_ALIAS');
@@ -150,13 +152,15 @@ export async function run(args){
   await pg.provisionFreshTarget(p);const b=await pg.inspectDatabase(p);verifyRestoreDatabase(pinA,b,p,true);
   await pg.restoreDatabase(p,restoreArguments(p),dumpSha256);const restored=await pg.inspectDatabase(p);same(tuple(restored),tuple(b));verifyRestoreDatabase(pinA,restored,p);
   await createM7StorageRestore({claim,captureRoot:capRoot,expectedInventories:invA,reverifyCapture:reverify})();
-  phase='COMPARE';const second=await snapshot(clusterB.containerId,B,p.storage,b,first.schema);verifyRestoration(first,second);same(await snapshot(ownedA,A,aStorage,pinA),first);await reverify();await verifyOriginal();
+  phase='COMPARE';await clusterB.verifyIsolation();await claim.verifyPaths();const second=await snapshot(clusterB.containerId,B,p.storage,b,first.schema);verifyRestoration(first,second);await clusterB.verifyIsolation();await claim.verifyPaths();same(await snapshot(ownedA,A,aStorage,pinA),first);await reverify();await verifyOriginal();
   await seal('restored-state-private.json',{planSha,statePin,manifestSha256:m.manifestSha256,source:pinA,target:second.database,sourceState:hash(first),restoredState:hash(second),schema:first.schema,documentProof:first.documents});
+  verifyFinal=async()=>{await checkA(false);same(await storage(aStorage),invA);await verifyOriginal();for(const p of [A.port,A.dbPort,B.port,B.dbPort])await free(p);};
   result={status:'SUCCESSOR_PHASE_B3_DATA_RESTORE_VERIFIED',planSha256:planSha,candidate,migrations:191,businessTables:187,allMigrationRowsPreserved:true,documentsVerified:first.documents.count,hrAttachmentsDecrypted:first.documents.decrypted,storageVerified:true,sourcePreserved:true,upgradePreserved:true,distinctCluster:true,actualRestoreVerified:true,applicationStartupVerified:false,scopedHttpAuthorizationVerified:false,productionAuthorized:false,manifestSha256:m.manifestSha256};
  }catch(e){result={status:'SUCCESSOR_PHASE_B3_BLOCKED',phase,claimed,automaticRetryAllowed:false,productionAuthorized:false};}
  finally{
   try{await clusterB?.close();}catch{cleanup=true;}
   if(started){try{await checkA(true);const exe=await realpath((await exec('/usr/bin/which',['podman'],{env:env(),timeout:10000})).stdout.trim());await exec(exe,['stop','--time','10',ownedA],{env:env(),timeout:20000});await checkA(false);}catch{cleanup=true;}}
+  try{await verifyFinal?.();}catch{cleanup=true;}
   try{await source?.close();}catch{cleanup=true;}
  }
  if(cleanup)result={status:'SUCCESSOR_PHASE_B3_BLOCKED',phase:'CLEANUP',claimed,automaticRetryAllowed:false,productionAuthorized:false};
