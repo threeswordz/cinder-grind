@@ -7,14 +7,14 @@ import type {Hr03Command,Hr03Day,Hr03Decision,Hr03Row} from './hr03-request-api'
 
 type Language='en'|'th'|'zh-TW';
 const translations={
- en:{title:'Leave and overtime requests',scope:'Synthetic request evidence only. Actual overtime and entitlement balances are not available.',refresh:'Refresh',next:'Next page',first:'First page',error:'Request unavailable. Check access or retry the same submission.',newRequest:'New request',resubmit:'Resubmit',correct:'Correct',cancel:'Request cancellation',reason:'Reason',leaveType:'Synthetic leave type',date:'Work date',portion:'Leave portion',minutes:'Requested overtime minutes',actual:'Actual overtime: not linked',addDay:'Add day',remove:'Remove',send:'Submit',approve:'Approve',reject:'Reject',return:'Return',close:'Close form',history:'Approval history',empty:'No visible request revisions',success:'Recorded. Refresh to confirm current state.',retry:'Retry same command',full:'Full day',am:'Morning half',pm:'Afternoon half'},
- th:{title:'คำขอลาและทำงานล่วงเวลา',scope:'ข้อมูลทดสอบเท่านั้น ยังไม่เชื่อมเวลาล่วงเวลาจริงหรือสิทธิ์การลา',refresh:'รีเฟรช',next:'หน้าถัดไป',first:'หน้าแรก',error:'ไม่สามารถดำเนินการได้ กรุณาตรวจสอบสิทธิ์หรือลองส่งคำขอเดิมอีกครั้ง',newRequest:'คำขอใหม่',resubmit:'ส่งใหม่',correct:'แก้ไข',cancel:'ขอยกเลิก',reason:'เหตุผล',leaveType:'ประเภทลาทดสอบ',date:'วันที่ทำงาน',portion:'ช่วงเวลาลา',minutes:'นาทีล่วงเวลาที่ขอ',actual:'เวลาล่วงเวลาจริง: ยังไม่เชื่อมโยง',addDay:'เพิ่มวัน',remove:'ลบ',send:'ส่งคำขอ',approve:'อนุมัติ',reject:'ปฏิเสธ',return:'ส่งกลับ',close:'ปิดแบบฟอร์ม',history:'ประวัติการอนุมัติ',empty:'ไม่มีรายการที่เข้าถึงได้',success:'บันทึกแล้ว รีเฟรชเพื่อยืนยันสถานะ',retry:'ลองส่งคำขอเดิม',full:'เต็มวัน',am:'ครึ่งวันเช้า',pm:'ครึ่งวันบ่าย'},
- 'zh-TW':{title:'請假及加班申請',scope:'僅供合成測試，尚未連結實際加班或假別餘額。',refresh:'重新整理',next:'下一頁',first:'第一頁',error:'無法處理申請，請檢查權限或重試相同指令。',newRequest:'新增申請',resubmit:'重新提交',correct:'更正',cancel:'申請取消',reason:'原因',leaveType:'測試假別',date:'工作日期',portion:'請假時段',minutes:'申請加班分鐘',actual:'實際加班：尚未連結',addDay:'新增日期',remove:'移除',send:'提交',approve:'核准',reject:'拒絕',return:'退回',close:'關閉表單',history:'審批歷史',empty:'沒有可檢視的申請版本',success:'已記錄，請重新整理確認狀態。',retry:'重試相同指令',full:'全天',am:'上午半天',pm:'下午半天'}
+ en:{title:'Leave and overtime requests',scope:'Synthetic request evidence only. Actual overtime and entitlement balances are not available.',refresh:'Refresh',next:'Next page',first:'First page',error:'Request unavailable. Check access or retry the same submission.',newRequest:'New request',resubmit:'Resubmit',correct:'Correct',cancel:'Request cancellation',reason:'Reason',leaveType:'Synthetic leave type',date:'Work date',portion:'Leave portion',minutes:'Requested overtime minutes',actual:'Actual overtime: not linked',addDay:'Add day',remove:'Remove',send:'Submit',approve:'Approve',reject:'Reject',return:'Return',close:'Close form',history:'Approval history',requestHistory:'Request history',allRequests:'All requests',effective:'Effective approved version',empty:'No visible request revisions',success:'Recorded. Refresh to confirm current state.',retry:'Retry same command',full:'Full day',am:'Morning half',pm:'Afternoon half'},
+ th:{title:'คำขอลาและทำงานล่วงเวลา',scope:'ข้อมูลทดสอบเท่านั้น ยังไม่เชื่อมเวลาล่วงเวลาจริงหรือสิทธิ์การลา',refresh:'รีเฟรช',next:'หน้าถัดไป',first:'หน้าแรก',error:'ไม่สามารถดำเนินการได้ กรุณาตรวจสอบสิทธิ์หรือลองส่งคำขอเดิมอีกครั้ง',newRequest:'คำขอใหม่',resubmit:'ส่งใหม่',correct:'แก้ไข',cancel:'ขอยกเลิก',reason:'เหตุผล',leaveType:'ประเภทลาทดสอบ',date:'วันที่ทำงาน',portion:'ช่วงเวลาลา',minutes:'นาทีล่วงเวลาที่ขอ',actual:'เวลาล่วงเวลาจริง: ยังไม่เชื่อมโยง',addDay:'เพิ่มวัน',remove:'ลบ',send:'ส่งคำขอ',approve:'อนุมัติ',reject:'ปฏิเสธ',return:'ส่งกลับ',close:'ปิดแบบฟอร์ม',history:'ประวัติการอนุมัติ',requestHistory:'ประวัติคำขอ',allRequests:'คำขอทั้งหมด',effective:'รุ่นที่อนุมัติและมีผล',empty:'ไม่มีรายการที่เข้าถึงได้',success:'บันทึกแล้ว รีเฟรชเพื่อยืนยันสถานะ',retry:'ลองส่งคำขอเดิม',full:'เต็มวัน',am:'ครึ่งวันเช้า',pm:'ครึ่งวันบ่าย'},
+ 'zh-TW':{title:'請假及加班申請',scope:'僅供合成測試，尚未連結實際加班或假別餘額。',refresh:'重新整理',next:'下一頁',first:'第一頁',error:'無法處理申請，請檢查權限或重試相同指令。',newRequest:'新增申請',resubmit:'重新提交',correct:'更正',cancel:'申請取消',reason:'原因',leaveType:'測試假別',date:'工作日期',portion:'請假時段',minutes:'申請加班分鐘',actual:'實際加班：尚未連結',addDay:'新增日期',remove:'移除',send:'提交',approve:'核准',reject:'拒絕',return:'退回',close:'關閉表單',history:'審批歷史',requestHistory:'申請歷史',allRequests:'所有申請',effective:'有效核准版本',empty:'沒有可檢視的申請版本',success:'已記錄，請重新整理確認狀態。',retry:'重試相同指令',full:'全天',am:'上午半天',pm:'下午半天'}
 } satisfies Record<Language,Record<string,string>>;
 type Props={user:CurrentUser;scopeId:string;language:Language};
 type Draft={requestId:string;revisionId:string;expectedVersion:number;operation:Hr03Command['operation'];reason:string;leaveType:string;days:Hr03Day[];fixedFacts:boolean};
 const emptyDay=(kind:'LEAVE'|'OVERTIME'):Hr03Day=>kind==='LEAVE'?{workDate:'',leavePortion:'FULL_DAY'}:{workDate:'',requestedOvertimeMinutes:60};
-const copyDays=(row:Hr03Row):Hr03Day[]=>row.days.map(d=>d.leavePortion!==null?{workDate:d.workDate,leavePortion:d.leavePortion}:{workDate:d.workDate,requestedOvertimeMinutes:d.requestedOvertimeMinutes??0});
+const copyDays=(row:Pick<Hr03Row,'days'>):Hr03Day[]=>row.days.map(d=>d.leavePortion!==null?{workDate:d.workDate,leavePortion:d.leavePortion}:{workDate:d.workDate,requestedOvertimeMinutes:d.requestedOvertimeMinutes??0});
 /** Deliberately not mounted. Coordinator provides a server-owned authorized scope ID.
  * Key identity/scope/permissions so stale forms and request results cannot cross boundaries. */
 export function Hr03RequestPanel(props:Props){
@@ -25,13 +25,15 @@ export function Hr03RequestPanel(props:Props){
 function ScopedPanel({user,scopeId,language}:Props){
  const t=translations[language];
  const [after,setAfter]=useState<string|undefined>();
+ const [historyId,setHistoryId]=useState<string|undefined>();
+ const [beforeVersion,setBeforeVersion]=useState<number|undefined>();
  const [draft,setDraft]=useState<Draft|null>(null);
  const [review,setReview]=useState<{row:Hr03Row;reason:string}|null>(null);
  const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false),[success,setSuccess]=useState(false);
  const retry=useRef<(()=>Promise<unknown>)|null>(null);
  const lock=useRef(false);
- const query=useQuery({queryKey:['hr03-synthetic',user.id,user.companyId,scopeId,[...user.permissions].sort().join(','),[...user.roleCodes].sort().join(','),after??''],
-  queryFn:()=>listHr03(scopeId,after),retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
+ const query=useQuery({queryKey:['hr03-synthetic',user.id,user.companyId,scopeId,[...user.permissions].sort().join(','),[...user.roleCodes].sort().join(','),after??'',historyId??'',beforeVersion??0],
+  queryFn:()=>listHr03(scopeId,historyId?{requestId:historyId,beforeVersion}:{after}),retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
  const data=query.isError?undefined:query.data;
  const run=async(fn:()=>Promise<unknown>)=>{
   if(lock.current)return;lock.current=true;setBusy(true);setFailed(false);setSuccess(false);retry.current=fn;
@@ -41,9 +43,12 @@ function ScopedPanel({user,scopeId,language}:Props){
  };
  const close=()=>{retry.current=null;setDraft(null);setReview(null);setFailed(false);setSuccess(false);};
  const start=(operation:Draft['operation'],row?:Hr03Row)=>{
-  if(!data||busy)return;close();
+  if(!data||busy)return;
+  const base=operation==='CORRECTION'||operation==='CANCELLATION'?row?.effectiveApproved:row;
+  if((operation==='CORRECTION'||operation==='CANCELLATION')&&!base)return;
+  close();
   setDraft({requestId:row?.requestId??crypto.randomUUID(),revisionId:crypto.randomUUID(),expectedVersion:row?.version??0,operation,
-   reason:'',leaveType:row?.leaveType??'',days:row?copyDays(row):[emptyDay(data.kind)],fixedFacts:operation==='CANCELLATION'||(operation==='RESUBMISSION'&&row?.operation==='CANCELLATION')});
+   reason:'',leaveType:base?.leaveType??'',days:base?copyDays(base):[emptyDay(data.kind)],fixedFacts:operation==='CANCELLATION'||(operation==='RESUBMISSION'&&row?.operation==='CANCELLATION')});
  };
  const edit=(next:Partial<Draft>)=>{if(!busy&&!failed)setDraft(old=>old?{...old,...next}:old);};
  const changeDay=(i:number,next:Hr03Day)=>{if(draft)edit({days:draft.days.map((d,j)=>i===j?next:d)});};
@@ -70,8 +75,11 @@ function ScopedPanel({user,scopeId,language}:Props){
   <Stack direction="row" gap={1} flexWrap="wrap">
    <Button disabled={busy||query.isFetching} onClick={()=>void query.refetch()}>{t.refresh}</Button>
    {data.canMake&&<Button disabled={busy||!!draft||!!review} onClick={()=>start('REQUEST')}>{t.newRequest}</Button>}
-   {after&&<Button disabled={busy||!!draft||!!review} onClick={()=>setAfter(undefined)}>{t.first}</Button>}
-   {data.nextCursor&&<Button disabled={busy||!!draft||!!review} onClick={()=>setAfter(data.nextCursor??undefined)}>{t.next}</Button>}
+   {historyId?<Button disabled={busy||!!draft||!!review} onClick={()=>{setHistoryId(undefined);setBeforeVersion(undefined);setAfter(undefined);}}>{t.allRequests}</Button>:
+    after&&<Button disabled={busy||!!draft||!!review} onClick={()=>setAfter(undefined)}>{t.first}</Button>}
+   {historyId&&beforeVersion!==undefined&&<Button disabled={busy||!!draft||!!review} onClick={()=>setBeforeVersion(undefined)}>{t.first}</Button>}
+   {historyId?data.nextBeforeVersion!==null&&<Button disabled={busy||!!draft||!!review} onClick={()=>setBeforeVersion(data.nextBeforeVersion??undefined)}>{t.next}</Button>:
+    data.nextCursor&&<Button disabled={busy||!!draft||!!review} onClick={()=>setAfter(data.nextCursor??undefined)}>{t.next}</Button>}
   </Stack>
   {failed&&retry.current&&<Button disabled={busy} onClick={()=>{const fn=retry.current;if(fn)void run(fn);}}>{t.retry}</Button>}
   {draft&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
@@ -98,11 +106,13 @@ function ScopedPanel({user,scopeId,language}:Props){
    <Typography>{row.operation} / v{row.version} / {row.state} / {row.current?'●':'○'}</Typography>
    <Typography variant="caption">{row.requestId}{row.resubmittedFromRevisionId?' ← '+row.resubmittedFromRevisionId:''}</Typography>
    <Typography>{row.leaveType??''} {row.reason}</Typography>
+   {row.effectiveApproved&&row.effectiveApproved.revisionId!==row.revisionId&&<Typography variant="body2">{t.effective}: v{row.effectiveApproved.version}</Typography>}
    {row.days.map(d=><Typography key={d.workDate}>{d.workDate} — {d.leavePortion??(t.minutes+': '+d.requestedOvertimeMinutes)}</Typography>)}
    {data.kind==='OVERTIME'&&<Typography>{t.actual}</Typography>}
    <Typography variant="subtitle2">{t.history}</Typography>
    {row.decisions.map((d,i)=><Typography key={i} variant="body2">{d.step}: {d.action} · {d.actionAt} {d.comment??''}</Typography>)}
-   <Stack direction="row" gap={1}>
+   <Stack direction="row" gap={1} flexWrap="wrap">
+    {!historyId&&<Button disabled={busy||!!draft||!!review} onClick={()=>{setHistoryId(row.requestId);setBeforeVersion(undefined);setAfter(undefined);}}>{t.requestHistory}</Button>}
     {row.canResubmit&&<Button disabled={busy||!!draft||!!review} onClick={()=>start('RESUBMISSION',row)}>{t.resubmit}</Button>}
     {row.canAmend&&<><Button disabled={busy||!!draft||!!review} onClick={()=>start('CORRECTION',row)}>{t.correct}</Button><Button disabled={busy||!!draft||!!review} onClick={()=>start('CANCELLATION',row)}>{t.cancel}</Button></>}
     {row.canReview&&<Button disabled={busy||!!draft||!!review} onClick={()=>{close();setReview({row,reason:''});}}>{t.history} / {t.approve}</Button>}

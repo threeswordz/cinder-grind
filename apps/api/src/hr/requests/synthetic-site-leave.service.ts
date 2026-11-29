@@ -87,18 +87,30 @@ export class SyntheticSiteLeaveService {
       request:{select:{currentVersion:true}},days:{orderBy:{workDate:'asc'},select:{workDate:true,leavePortion:true,requestedOvertimeMinutes:true}},
       approvalInstance:{select:{approvalState:true,currentStepNo:true,actions:{orderBy:[{actionAt:'asc'},{id:'asc'}],
        select:{action:true,actionAt:true,approvalStepId:true,comment:true}}}}}});
-   const items=rows.slice(0,50).map(row=>{
+   // The current attempt and effective approved facts are different concepts.
+   // Resolve the last approved revision independently of page boundaries, only
+   // for the authorized maker and current rejected/approved attempt.
+   const items=await Promise.all(rows.slice(0,50).map(async row=>{
     const current=row.version===row.request.currentVersion,state=row.approvalInstance.approvalState;
+    const approved=maker&&current&&state==='APPROVED'?row:
+      maker&&current&&state==='REJECTED'?await tx.hrWorkRequestRevision.findFirst({
+       where:{...scopeWhere,requestId:row.requestId,version:{lt:row.version},
+        approvalInstance:{approvalWorkflowId:w.id,approvalState:'APPROVED'}},
+       orderBy:{version:'desc'},select:{id:true,version:true,operation:true,leaveType:true,
+        days:{orderBy:{workDate:'asc'},select:{workDate:true,leavePortion:true,requestedOvertimeMinutes:true}}}}):null;
+    const effectiveApproved=approved&&approved.operation!=='CANCELLATION'?{
+      revisionId:approved.id,version:approved.version,leaveType:approved.leaveType,
+      days:approved.days.map(d=>({...d,workDate:d.workDate.toISOString().slice(0,10),actualOvertimeMinutes:null}))}:null;
     return {revisionId:row.id,requestId:row.requestId,version:row.version,current,operation:row.operation,
      resubmittedFromRevisionId:row.resubmittedFromRevisionId,leaveType:row.leaveType,reason:row.reason,
      state,step:row.approvalInstance.currentStepNo,
      canReview:!maker&&current&&state==='SUBMITTED'&&row.approvalInstance.currentStepNo===reviewerIndex+1,
      canResubmit:maker&&current&&state==='RETURNED',
-     canAmend:maker&&current&&state==='APPROVED'&&row.operation!=='CANCELLATION',
+     canAmend:effectiveApproved!==null,effectiveApproved,
      days:row.days.map(d=>({...d,workDate:d.workDate.toISOString().slice(0,10),actualOvertimeMinutes:null})),
      decisions:row.approvalInstance.actions.map(a=>({action:a.action,actionAt:a.actionAt.toISOString(),
        step:w.steps.find(st=>st.id===a.approvalStepId)?.stepNo??null,comment:a.comment}))};
-   });
+   }));
    return {employeeId:s.employeeId,employeeCode:employee.employeeCode,employeeName:employee.employeeName,kind:s.kind,
     canMake:maker,items,nextCursor:!requestId&&rows.length>50?items[49]!.revisionId:null,
     nextBeforeVersion:requestId&&rows.length>50?items[49]!.version:null};

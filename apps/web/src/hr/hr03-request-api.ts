@@ -6,7 +6,8 @@ const day=z.object({workDate:z.string(),leavePortion:z.enum(['FULL_DAY','HALF_AM
 const row=z.object({revisionId:uuid,requestId:uuid,version:z.number().int().positive(),current:z.boolean(),
  operation:z.enum(['REQUEST','CORRECTION','CANCELLATION']),resubmittedFromRevisionId:uuid.nullable(),
  leaveType:z.string().nullable(),reason:z.string(),state:z.enum(['SUBMITTED','APPROVED','REJECTED','RETURNED','CANCELLED']),
- step:z.number().int().positive(),canReview:z.boolean(),canResubmit:z.boolean(),canAmend:z.boolean(),days:z.array(day).max(366),
+ step:z.number().int().positive(),canReview:z.boolean(),canResubmit:z.boolean(),canAmend:z.boolean(),effectiveApproved:z.object({revisionId:uuid,version:z.number().int().positive(),
+ leaveType:z.string().nullable(),days:z.array(day).min(1).max(366)}).nullable(),days:z.array(day).max(366),
  decisions:z.array(z.object({action:z.enum(['APPROVE','REJECT','RETURN']),actionAt:z.string(),step:z.number().int().positive().nullable(),comment:z.string().nullable()}))});
 const listing=z.object({employeeId:uuid,employeeCode:z.string(),employeeName:z.string(),kind:z.enum(['LEAVE','OVERTIME']),
  canMake:z.boolean(),items:z.array(row).max(50),nextCursor:uuid.nullable(),nextBeforeVersion:z.number().int().positive().nullable()});
@@ -16,8 +17,13 @@ export type Hr03Day={workDate:string;leavePortion:'FULL_DAY'|'HALF_AM'|'HALF_PM'
 export type Hr03Command={requestId:string;revisionId:string;employeeId:string;expectedVersion:number;operation:'REQUEST'|'RESUBMISSION'|'CORRECTION'|'CANCELLATION';reason:string;leaveType?:string;days:Hr03Day[]};
 export type Hr03Decision={expectedVersion:number;expectedStep:number;action:'APPROVE'|'REJECT'|'RETURN';reason?:string};
 const route=(scopeId:string)=>'/hr/request-scopes/'+encodeURIComponent(scopeId);
-export async function listHr03(scopeId:string,after?:string) {
- const result=await apiRequest<unknown>(route(scopeId)+'/requests'+(after?'?after='+encodeURIComponent(after):''),{cache:'no-store'});
+export type Hr03ListPage={after?:string;requestId?:never;beforeVersion?:never}|{requestId:string;beforeVersion?:number;after?:never};
+export async function listHr03(scopeId:string,page:Hr03ListPage={}) {
+ const params=new URLSearchParams();
+ if(page.requestId){params.set('requestId',page.requestId);if(page.beforeVersion!==undefined)params.set('beforeVersion',String(page.beforeVersion));}
+ else if(page.after)params.set('after',page.after);
+ const suffix=params.toString();
+ const result=await apiRequest<unknown>(route(scopeId)+'/requests'+(suffix?'?'+suffix:''),{cache:'no-store'});
  return z.object({data:listing}).parse(result).data;
 }
 export async function submitHr03(scopeId:string,command:Hr03Command) {
