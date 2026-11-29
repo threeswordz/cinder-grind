@@ -1,5 +1,26 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- successor-integrated-technical-certification-20261129 -->
+
+**29 Nov 2026 SGT — Working ERP 1,116h → 0h; conditional 1,065h; active residual 12h.** Frozen prototype 8/8; GL3/10 unchanged. Main `2424f872344f226ed7fa02e185a6b230d9e22a35`, reviewed tree `b4aeab3592675c222b6f1ce438cdd062149014bc`. [DEC053 main run](https://github.com/threeswordz/cinder-grind/actions/runs/46274781141) SUCCESS; [job141383509155](https://github.com/threeswordz/cinder-grind/actions/runs/46274781141/job/141383509155) emitted MAIN_INTEGRATION_VERIFIED_REUSED_FULL_PR twice including final proof recheck. Frozen build, fresh security audit, migration status and owned API readiness PASS; fullSuiteExecutedOnMain=false. Receipt artifact15315063605. Technical integrated successor certified, human UAT deferred/not accepted. [Forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+| Lane | Conditional remaining | Outstanding |
+|---|---:|---|
+| HR02 #467 | 1h | Device/export business mapping |
+| HR03 #468 | 4h | Entitlement and actual payable-time decisions |
+| Accounting #469 | 360h | ACC01 business residual7h + ACC02–08 353h |
+| Payroll #470 | 165h | Policy/input approvals, implementation |
+| XP #471 | 110h | XP-D01 model selection and scoped entry |
+| SEC/INF #472 | 160h | Protection, hosting, custody and actual validation |
+| ROLE/DATA/LAUNCH #473 | 265h | Secure intake, access, UAT, cutover |
+| Conditional sum | 1065h | 12h residual active + 1053h successors |
+| Unallocated | 51h | Retained |
+| Working total | 1116h | Deadline RED |
+
+1119→1116h; active15→12h. +0 new priced scope; −3h estimated distinct merge/post-main integration work, ACC01 10→7; not measured labor, no duplicate credit for earlier 12h retirement. Actual corrective labor unknown. Remaining active12h represents business inputs/decisions/configuration, not another technical release check. Historical comparator1317h, unverified optimizations252h unchanged. Applicable successor technical predecessor now PASS; separate business scope and entry gates remain. No runtime lane activated by inference, CI dispatch, repeated Mac/review, real grants/posting, statutory activation or Production.
+
+---
+
 <!-- successor-squash-integration-20261129 -->
 
 **29 Nov 2026 SGT — Working ERP 1,119h → 0h; active successor 15h; conditional 1,068h.** Frozen prototype 8/8, GL3/10. [PR474](https://github.com/threeswordz/cinder-grind/pull/474) merged via authorized expected-head squash, new main `2424f872344f226ed7fa02e185a6b230d9e22a35`, parent frozen `d517b88c9eff001fd829599eb638214896164f0f`, identical reviewed tree `b4aeab3592675c222b6f1ce438cdd062149014bc`. [Owner authorization](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7257574329). [Main run 46274781141](https://github.com/threeswordz/cinder-grind/actions/runs/46274781141): planner PASS, REVIEWED_TREE_REUSE_ELIGIBLE; fresh integration receipt pending. No manually triggered CI, Mac replay or Codex. [Current forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
