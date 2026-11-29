@@ -28,7 +28,7 @@ export function checkPair(name,source,restored){
   return;
  }
  let n=0;
- const out=source.replace(array,(_,literals)=>{n++;return 'ARRAY['+literals.split(', ').map(x=>'('+x+')::text').join(', ')+']';});
+ const out=source.replace(array,(_,literals)=>{n++;return '(ARRAY['+literals.split(', ').map(x=>'('+x+')::text').join(', ')+'])';});
  need(n===counts[i]&&out===restored,'ARRAY_VARIANT');
 }
 function ddl(name,line){const prefix='    CONSTRAINT '+name+' ';need(line.startsWith(prefix),'DDL_PREFIX');return line.slice(prefix.length).replace(/,$/,'');}
