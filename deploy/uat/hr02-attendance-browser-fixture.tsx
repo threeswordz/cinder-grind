@@ -131,6 +131,16 @@ async function choose(title,label,value,source=null){
  const picker=()=>[...(panel(title)?.querySelectorAll('[role=combobox]')??[])].find(n=>labelled(n,label));
  const enabled=()=>picker()&&picker().getAttribute('aria-disabled')!=='true';
  const ready=()=>!source||choiceReady(source[0],source[1]);
+ const reviewProject=title===reviewTitle&&label==='Project';
+ const interaction=[];
+ const describe=el=>el?{
+  connected:el.isConnected,tag:el.tagName,tabIndex:el.tabIndex,ariaDisabled:el.getAttribute('aria-disabled'),
+  ariaExpanded:el.getAttribute('aria-expanded'),controls:el.getAttribute('aria-controls'),
+  disabledClass:!!el.closest('.Mui-disabled'),focused:document.activeElement===el,
+  value:normalized(el.textContent),rect:{width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height}
+ }:null;
+ const keyboardReady=el=>!!el&&el.isConnected&&el.tabIndex===0&&el.getAttribute('aria-disabled')!=='true'
+  &&!el.closest('.Mui-disabled')&&el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0;
  // MUI portals menus outside the panel. Resolve only this combobox's
  // listbox, not a different mounted/closing menu.
  const menu=()=>{
@@ -145,6 +155,7 @@ async function choose(title,label,value,source=null){
   options:options().map(n=>({label:normalized(n.textContent),disabled:n.getAttribute('aria-disabled')})),
   visibleListboxes:[...document.querySelectorAll('[role=listbox]')].map(n=>({id:n.id,options:[...n.querySelectorAll('[role=option]')].map(o=>normalized(o.textContent))})),
   queries:source?choiceQueries(source[0]).map(q=>({key:q.queryKey,status:q.state.status,fetchStatus:q.state.fetchStatus,ids:choiceItems(q).map(item=>item.id)})):[],
+  interaction,element:describe(picker()),activeElement:document.activeElement?.outerHTML.slice(0,500),
   transportError
  });
  try{
@@ -152,9 +163,34 @@ async function choose(title,label,value,source=null){
   // Let the observer commit populated items before opening.
   await pause(80);
   await until(()=>enabled()&&ready(),'Selector or scoped query changed before open');
-  const el=picker();
-  el.focus();
-  el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0}));
+  if(reviewProject){
+   // Job 141223112480: SEND query succeeded, but the review Select did
+   // not open on mousedown. Use MUI's accessible ArrowDown key handler
+   // on the currently connected, enabled, focused combobox instead.
+   // Reacquire after focus/observer updates; never mutate the selection.
+   let focused=null;
+   await until(()=>{
+    const el=picker();
+    if(!ready()||!keyboardReady(el))return false;
+    if(document.activeElement!==el){
+     el.focus({preventScroll:true});
+     interaction.push({step:'focus',element:describe(el)});
+    }
+    if(document.activeElement!==el||picker()!==el||!ready()||!keyboardReady(el))return false;
+    if(focused!==el){focused=el;return false;}
+    return true;
+   },'Review Project combobox did not become stably focused and enabled');
+   const el=picker();
+   check(el===focused&&document.activeElement===el&&keyboardReady(el)&&ready(),'Review Project changed before keydown');
+   interaction.push({step:'before-ArrowDown',element:describe(el)});
+   const key=new KeyboardEvent('keydown',{key:'ArrowDown',code:'ArrowDown',bubbles:true,cancelable:true,composed:true});
+   const notCanceled=el.dispatchEvent(key);
+   interaction.push({step:'after-ArrowDown',defaultPrevented:key.defaultPrevented,notCanceled,element:describe(picker()),sameElement:picker()===el});
+  }else{
+   const el=picker();
+   el.focus();
+   el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0}));
+  }
   await until(()=>menu(),'Owned listbox did not open');
   await until(()=>option(),'Exact enabled option absent');
   option().click();
