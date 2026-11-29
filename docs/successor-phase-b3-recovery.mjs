@@ -48,8 +48,9 @@ async function archive(exe,cwd,id,t,path){
  const h=createHash('sha256');let size=0;
  const copy=async()=>{for await(const chunk of child.stdout){size+=chunk.length;need(size<=1073741824,'DUMP_LIMIT');h.update(chunk);let offset=0;while(offset<chunk.length){const {bytesWritten}=await file.write(chunk,offset,chunk.length-offset,null);need(bytesWritten>0,'DUMP_WRITE');offset+=bytesWritten;}}};
  let force;const timer=setTimeout(()=>{child.kill('SIGTERM');force=setTimeout(()=>child.kill('SIGKILL'),3000);},300000);
- try{await Promise.all([ended,copy()]);need(size>1024,'DUMP_SIZE');await file.sync();return h.digest('hex');}
- catch{child.kill('SIGKILL');await Promise.allSettled([ended]);throw Error('DUMP_FAILED');}
+ const copied=copy();
+ try{await Promise.all([ended,copied]);need(size>1024,'DUMP_SIZE');await file.sync();return h.digest('hex');}
+ catch{child.kill('SIGKILL');await Promise.allSettled([ended,copied]);throw Error('DUMP_FAILED');}
  finally{clearTimeout(timer);clearTimeout(force);await file.close();}
 }
 export async function run(args){
@@ -99,6 +100,7 @@ export async function run(args){
   await seal('attempt-private.json',{planSha,statePin,source:ownedA,automaticRetryAllowed:false});
   phase='START_A';await checkA(false);started=true;await pod('start',ownedA);
   let ready=false;for(let i=0;i<60;i++){await checkA(true);try{await pod('exec',ownedA,'pg_isready','-h','/var/run/postgresql','-U',admin(A),'-d','postgres');ready=true;break;}catch{await sleep(1000);}}need(ready,'A_NOT_READY');
+  need(await pod('exec',ownedA,'/bin/busybox','ls','/sys/class/net')==='lo','A_NETWORK');const routes=await pod('exec',ownedA,'/bin/busybox','cat','/proc/net/route');need(routes.split('\n').slice(1).every(l=>!l.trim()||l.split(/\s+/)[0]==='lo'),'A_ROUTE');
   const readSql=async(id,t,sql,asAdmin=false)=>{const out=await pod('exec','--env','PGPASSFILE=/run/m7-private/pgpass',id,'psql','-X','-qAt','-w','-v','ON_ERROR_STOP=1','-h','/var/run/postgresql','-U',asAdmin?admin(t):role(t),'-d',asAdmin?'postgres':name(t),'-c','BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; '+sql+'; COMMIT');return JSON.parse(out);};
   const dbIdentity=async(id,t)=>{const x=await readSql(id,t,"SELECT json_build_object('cluster',system_identifier::text,'version',current_setting('server_version_num'),'oid',(SELECT oid::text::bigint FROM pg_database WHERE datname='"+name(t)+"'),'role',(SELECT rolname FROM pg_roles WHERE rolname='"+role(t)+"'),'database','"+name(t)+"','sessions',(SELECT count(*) FROM pg_stat_activity WHERE datname='"+name(t)+"'),'sourceRoleSafe',(SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin OR EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=pg_roles.oid OR m.roleid=pg_roles.oid)) FROM pg_roles WHERE rolname='"+role(t)+"')) FROM pg_control_system()",true);need(x.version==='170011'&&x.sessions===0&&x.sourceRoleSafe===true&&x.role===role(t)&&x.database===name(t),'DB_IDENTITY');return {cluster:x.cluster,oid:x.oid,database:x.database,role:x.role};};
   const require=createRequire(join(app,'apps/api/package.json'));
@@ -155,7 +157,7 @@ export async function run(args){
   await seal('restored-state-private.json',{planSha,statePin,manifestSha256:m.manifestSha256,source:pinA,target:second.database,sourceState:hash(first),restoredState:hash(second),schema:first.schema,documentProof:first.documents});
   verifyFinal=async()=>{await checkA(false);same(await storage(aStorage),invA);await verifyOriginal();for(const p of [A.port,A.dbPort,B.port,B.dbPort])await free(p);};
   result={status:'SUCCESSOR_PHASE_B3_DATA_RESTORE_VERIFIED',planSha256:planSha,candidate,migrations:191,businessTables:187,allMigrationRowsPreserved:true,documentsVerified:first.documents.count,hrAttachmentsDecrypted:first.documents.decrypted,storageVerified:true,sourcePreserved:true,upgradePreserved:true,distinctCluster:true,actualRestoreVerified:true,applicationStartupVerified:false,scopedHttpAuthorizationVerified:false,productionAuthorized:false,manifestSha256:m.manifestSha256};
- }catch(e){result={status:'SUCCESSOR_PHASE_B3_BLOCKED',phase,claimed,automaticRetryAllowed:false,productionAuthorized:false};}
+ }catch(e){const reason=e?.code==='ERR_ASSERTION'?'ASSERTION_MISMATCH':/^[A-Z][A-Z0-9_]{2,100}$/.test(e?.message??'')?e.message:'PRIVATE_FAILURE';result={status:'SUCCESSOR_PHASE_B3_BLOCKED',phase,reason,claimed,automaticRetryAllowed:false,productionAuthorized:false};}
  finally{
   try{await clusterB?.close();}catch{cleanup=true;}
   if(started){try{await checkA(true);const exe=await realpath((await exec('/usr/bin/which',['podman'],{env:env(),timeout:10000})).stdout.trim());await exec(exe,['stop','--time','10',ownedA],{env:env(),timeout:20000});await checkA(false);}catch{cleanup=true;}}
