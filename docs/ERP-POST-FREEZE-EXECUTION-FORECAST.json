@@ -5,14 +5,14 @@
   "prototypeTechnical": "8/8",
   "goLive": "3/10",
   "canonicalIssueBaselineHours": 1495,
-  "canonicalMachineLedgerReconciliation": "Historical Event278 1614.25h minus119.25h frozen technical closure=1495h canonical issue baseline. Historical-rate comparator1332h =1495-(55+55+80)+(1+4+22). Conditional optimization assumptions252h; 1080h conditional plus51h unallocated=1131h working. Net201h comparator gap not earned retirement. Historical machine ledger immutable; full evidentiary rebaseline pending.",
-  "previousProvisionalHours": 1132,
-  "previousConditionalOptimizedHours": 1081,
+  "canonicalMachineLedgerReconciliation": "Historical Event278 1614.25h minus119.25h frozen technical closure=1495h canonical issue baseline. Historical-rate comparator1320h=1495-(55+55+80)+(1+4+10). Conditional optimization assumptions252h; 1068h conditional plus51h unallocated=1119h working. Net201h comparator gap not earned retirement. Historical machine ledger immutable. Full evidentiary rebaseline beyond distinct shared exit remains provisional.",
+  "previousProvisionalHours": 1131,
+  "previousConditionalOptimizedHours": 1080,
   "newlyIdentifiedScopeHours": 0,
   "reworkHours": "not measured; separately priced additional rework zero at recorded checkpoints; repair within provisional shared allowance",
-  "estimatedRemainingWorkRetiredHours": 1,
-  "revisedProvisionalHours": 1131,
-  "revisedConditionalOptimizedHours": 1080,
+  "estimatedRemainingWorkRetiredHours": 12,
+  "revisedProvisionalHours": 1119,
+  "revisedConditionalOptimizedHours": 1068,
   "actualLaborHours": null,
   "events": [
     {
@@ -177,6 +177,15 @@
       "source": "edac2c99ce023c9098f59a485e4a060efaca20f3",
       "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7252444349",
       "basis": "Exact native Receiving and FM03 predecessor and browser PASS; shared release exit estimate only"
+    },
+    {
+      "package": "ACC-01",
+      "before": 22,
+      "retired": 12,
+      "after": 10,
+      "source": "edac2c99ce023c9098f59a485e4a060efaca20f3",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7257326962",
+      "basis": "Coordinator conservative re-estimate, not measured labor or historical task-level allocation: consume completed exact full PR, DEC-022 and actual B1/B3/Target C shared technical exit once; retain 10h for merge/post-main and accounting decision/configuration/acceptance, HR02 1h and HR03 4h unchanged. Earlier proposed 12h retirement not posted; no repeat or credit for corrective rework; no formal package acceptance."
     }
   ],
   "packages": [
@@ -184,19 +193,19 @@
       "id": "HR-02",
       "remaining": 1,
       "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
-      "next": "Full PR, independent review and actual retained-data gate; no real grants or device format inferred."
+      "next": "Real device export/mapping decision and governed acceptance; no repeat of technical gates or real grants."
     },
     {
       "id": "HR-03",
       "remaining": 4,
       "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
-      "next": "Full PR, independent review, actual retained-data gate, unresolved policy/entitlement activation separate."
+      "next": "Outstanding business entitlement/actual-time decisions and governed acceptance; no payable OT or statutory activation."
     },
     {
       "id": "ACC-01",
-      "remaining": 22,
+      "remaining": 10,
       "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
-      "next": "Full PR, independent review, actual retained-data gate; shared release-exit allowance included; no real posting."
+      "next": "10h residual conservative allocation for governed merge/post-main verification and unresolved accounting configuration/acceptance. Recovery execution 0h. No real posting or grants."
     }
   ],
   "confidence": "LOW_PROVISIONAL",
@@ -204,7 +213,7 @@
   "productionAuthorized": false,
   "verifiedNativeRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46232922936",
   "historicalMachineLedgerHours": 1614.25,
-  "historicalRateComparatorHours": 1332,
+  "historicalRateComparatorHours": 1320,
   "unallocatedWorkingForecastDifferenceHours": 51,
   "conditionalUnverifiedOptimizationReductionHours": 252,
   "priorOverlaySnapshot": {
@@ -478,7 +487,7 @@
       "classification": "CURRENT_EVIDENCE_BACKED_REMAINING_ESTIMATE",
       "remaining": 1,
       "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
-      "next": "Full PR, independent review and actual retained-data gate; no real grants or device format inferred.",
+      "next": "Real device export/mapping decision and governed acceptance; no repeat of technical gates or real grants.",
       "exit": "Employment/Project periods, correction and immutable approval"
     },
     {
@@ -490,7 +499,7 @@
       "classification": "CURRENT_EVIDENCE_BACKED_REMAINING_ESTIMATE",
       "remaining": 4,
       "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
-      "next": "Full PR, independent review, actual retained-data gate, unresolved policy/entitlement activation separate.",
+      "next": "Outstanding business entitlement/actual-time decisions and governed acceptance; no payable OT or statutory activation.",
       "exit": "Approved Thailand-specific policy and controlled calculations"
     },
     {
@@ -525,11 +534,11 @@
       "title": "Chart of accounts, posting rules, journal and immutable GL",
       "lane": 3,
       "historicalPostFreezeBaselineHours": 80,
-      "conditionalPlanningHours": 22,
+      "conditionalPlanningHours": 10,
       "classification": "CURRENT_EVIDENCE_BACKED_REMAINING_ESTIMATE",
-      "remaining": 22,
+      "remaining": 10,
       "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
-      "next": "Full PR, independent review, actual retained-data gate; shared release-exit allowance included; no real posting.",
+      "next": "10h residual conservative allocation for governed merge/post-main verification and unresolved accounting configuration/acceptance. Recovery execution 0h. No real posting or grants.",
       "exit": "Double-entry audit, THB, periods, trial balance"
     },
     {
@@ -843,7 +852,7 @@
     "0": 0,
     "1": 1,
     "2": 4,
-    "3": 375,
+    "3": 363,
     "4": 165,
     "5": 110,
     "6": 160,
@@ -865,11 +874,20 @@
     "pr": 474,
     "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
     "fullRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46237752824",
-    "status": "QUEUED_AT_OBSERVATION",
+    "status": "TECHNICAL_CANDIDATE_CERTIFIED_READY_UNMERGED_OWNER_MERGE_GATE",
     "focusedNativeRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46237269520",
     "focusedNative": "PASS",
-    "independentReview": "PENDING",
-    "actualRetainedRecovery": "PENDING"
+    "independentReview": "PASS_EXACT_HEAD",
+    "actualRetainedRecovery": "PASS_OWNER_SUPPLIED_MAC_RECEIPT",
+    "fullRunStatus": "PASS",
+    "recoveryBuilderRemainingHours": 0,
+    "runtimeReceipt": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7257326962",
+    "runtimeOperator": "813ad879afce7603c4a6ba9829d08a96dbec924b",
+    "ownerMergeAuthorization": "PENDING",
+    "humanUat": "DEFERRED_NOT_ACCEPTED",
+    "newGrants": 0,
+    "realPosting": false,
+    "productionAuthorized": false
   },
   "preparationEvidence": [
     {
