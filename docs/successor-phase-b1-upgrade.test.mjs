@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {plan,planSha,verifyAdmission,verifyDelta} from './successor-phase-b1-upgrade.mjs';
+const receipt=()=>({status:'SUCCESSOR_PHASE_B0_ADMISSION_PASS',plan:structuredClone(plan),planSha256:planSha,archiveBytesVerified:true,sealedWitnessMatched:true,sourcePreserved:true,targetsAbsentAtObservation:true,portsFreeAtObservation:true,actualUpgradeVerified:false,actualRestoreVerified:false,writeAuthorized:false,productionAuthorized:false});
+const confirmation='EXECUTE ISOLATED SUCCESSOR UPGRADE '+planSha;
+test('exact admitted plan and confirmation',()=>verifyAdmission(receipt(),confirmation));
+for(const k of ['archiveBytesVerified','sealedWitnessMatched','sourcePreserved','targetsAbsentAtObservation','portsFreeAtObservation'])test('reject false '+k,()=>{const r=receipt();r[k]=false;assert.throws(()=>verifyAdmission(r,confirmation));});
+test('reject missing confirmation',()=>assert.throws(()=>verifyAdmission(receipt(),'')));
+test('reject changed target or premature write',()=>{const r=receipt();r.plan.targets[0].dbPort=55471;assert.throws(()=>verifyAdmission(r,confirmation));const s=receipt();s.writeAuthorized=true;assert.throws(()=>verifyAdmission(s,confirmation));});
+const fixture=()=>{const tables=Object.fromEntries(Array.from({length:172},(_,i)=>['t'+i,['old'+i]]));tables.permissions=['p'];const oldPins=[{migration_name:'old',checksum:'x'}],newPins=[...oldPins,{migration_name:'new',checksum:'y'}],historicalMigrationRows=['h'];const before={tables,history:oldPins,historicalMigrationRows};const added=Array.from({length:14},(_,i)=>'new'+i);const after={tables:{...structuredClone(tables),...Object.fromEntries(added.map(n=>[n,[]]))},history:newPins,historicalMigrationRows};const full=structuredClone(after);full.tables.permissions.push('a','b','c','d','e','f');return {before,after,full,oldPins,newPins,added};};
+const run=f=>verifyDelta(f.before,f.after,f.full,f.oldPins,f.newPins,f.added);
+test('exact historical delta',()=>run(fixture()));
+for(const [name,mutate] of [['row drift',f=>f.after.tables.t0=['bad']],['missing table',f=>delete f.after.tables.t0],['unexpected table',f=>f.after.tables.unexpected=[]],['nonempty new table',f=>f.full.tables.new0=['x']],['catalog excess',f=>f.full.tables.permissions.push('extra')],['history checksum',f=>f.full.history[0].checksum='bad'],['migration row drift',f=>f.full.historicalMigrationRows=['bad']]])test('reject '+name,()=>{const f=fixture();mutate(f);assert.throws(()=>run(f));});
