@@ -1,0 +1,68 @@
+name: Successor Receiving and FM03 predecessor compatibility only
+on:
+  push:
+    branches: ['work-successor-native-predecessor-driver-20261129']
+permissions:
+  contents: read
+jobs:
+  predecessor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.11-alpine
+        env:
+          POSTGRES_DB: construction_erp
+          POSTGRES_USER: construction_erp
+          POSTGRES_PASSWORD: construction_erp_dev_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U construction_erp -d construction_erp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      EXACT_CANDIDATE: edac2c99ce023c9098f59a485e4a060efaca20f3
+      PRIOR_CANDIDATE: 0aab904397bf457b402b2599db7b967b42e01b1d
+      FROZEN_MAIN: d517b88c9eff001fd829599eb638214896164f0f
+      DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public
+      NODE_ENV: test
+    steps:
+      - name: Checkout exact isolated correction
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: edac2c99ce023c9098f59a485e4a060efaca20f3
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact test helper delta
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
+          test "$(git rev-parse origin/main)" = "$FROZEN_MAIN"
+          git merge-base --is-ancestor "$PRIOR_CANDIDATE" HEAD
+          test "$(git diff --name-only "$PRIOR_CANDIDATE" HEAD)" = "$(printf '%s\n' deploy/release-candidate/receiving-predecessor.mjs deploy/release-candidate/site-issue-predecessor.mjs)"
+          test "$(find apps/api/prisma/migrations -name migration.sql | wc -l)" -eq 191
+          node --check deploy/release-candidate/receiving-predecessor.mjs
+          node --check deploy/release-candidate/site-issue-predecessor.mjs
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+          cache: pnpm
+      - name: Install generate and compile for affected fixtures
+        id: setup
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm prisma:generate
+          pnpm --filter @construction-erp/api build
+      - name: Actual populated Receiving predecessor and Chromium
+        run: node deploy/uat/receiving-browser-native.mjs
+      - name: Actual populated FM03 predecessor and Chromium
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node deploy/uat/fm03-browser-native.mjs
