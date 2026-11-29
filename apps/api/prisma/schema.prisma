@@ -4775,6 +4775,7 @@ model HrActualOvertimeEvidence {
 model XpCompanyAuthorityEpoch {
   companyId String @id @map("company_id") @db.Uuid
   epoch     BigInt @default(0)
+  lastWriterTx String? @map("last_writer_tx")
   company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@map("xp_company_authority_epoch")
