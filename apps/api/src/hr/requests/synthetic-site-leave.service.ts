@@ -153,6 +153,9 @@ export class SyntheticSiteLeaveService {
    await this.audit.record({auth,entityType:'HR_ACTUAL_OVERTIME_EVIDENCE',entityId:evidenceId,action:'CAPTURE_EVIDENCE',
     newValues:{revisionId,workDate,requestedMinutes:data.requestedMinutes,actualMinutes:data.actualMinutes,attendancePins:data.attendancePins}},tx);
    return receipt;
+  }).catch((error:unknown)=>{
+   if(error instanceof Prisma.PrismaClientKnownRequestError&&['P2034','P2002'].includes(error.code))throw conflict();
+   throw error;
   });
  }
  async submit(supplied:AuthenticatedUserContext,raw:unknown){
