@@ -88,7 +88,11 @@ export function stripExactSuccessorSchema(schema){
   assert.equal(seenFields.size,Object.values(fields).flat().length,'Partial successor relations');
   assert.equal(occurrences,1,'Missing/duplicate successor comment');
  }
- return {text:present?stripped.replace(comment,''):stripped,present};
+ const text=present?stripped.replace(comment,'').trimEnd()+'\n':stripped;
+ // Restore the exact original bytes, not just normalized schema equivalence.
+ // The historical SS16 full-schema blob pin remains unchanged.
+ if(present)assert.equal(createHash('sha1').update('blob '+Buffer.byteLength(text)+'\0').update(text).digest('hex'),'c1a4f592034353ab61e1f0a71ceeee396ea28d52','Non-successor schema drift');
+ return {text,present};
 }
 export function assertExactSuccessorDelta(previous,candidate){
  const before=stripExactSuccessorSchema(previous),after=stripExactSuccessorSchema(candidate);

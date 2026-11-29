@@ -4,7 +4,8 @@ import {execFileSync} from 'node:child_process';
 import {frozenPredecessor,successorRuntime,migrationBlobs,assertExactSuccessorDelta,stripExactSuccessorSchema} from './successor-release-preflight.mjs';
 const path='apps/api/prisma/schema.prisma';
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trimEnd();
-const before=git('show',frozenPredecessor+':'+path),after=git('show',successorRuntime+':'+path);
+const schemaAt=ref=>execFileSync('git',['show',ref+':'+path],{encoding:'utf8'});
+const before=schemaAt(frozenPredecessor),after=schemaAt(successorRuntime);
 assert.deepEqual(assertExactSuccessorDelta(before,after),{models:14,parentFields:20,migrations:7});
 assert.deepEqual(assertExactSuccessorDelta(before,readFileSync(path,'utf8')),{models:14,parentFields:20,migrations:7});
 for(const [name,blob] of Object.entries(migrationBlobs)){
@@ -21,10 +22,11 @@ const {assertHistoricalTables}=await import('./historical-snapshot.mjs');
 const {GROUPS}=await import('./ci-parallel-rehearsals.mjs');
 const {successorTables,successorCatalog,assertSuccessorCatalog,verifySuccessorSourcePins,assertSuccessorReleaseEvidence}=await import('./successor-release-preflight.mjs');
 const {createHash}=await import('node:crypto');
+assert.equal(stripExactSuccessorSchema(after).text,before);
 assert.equal(classifySchema(before,after),'migration-aware-hr-accounting-successor-schema');
 assert.throws(()=>classifySchema(after,before));
 for(const entry of GROUPS.flat()){
- const old=git('show',entry.previous+':'+path);
+ const old=schemaAt(entry.previous);
  const legacy=classifySchema(old,before);
  assert.equal(classifySchema(old,after),'migration-aware-hr-accounting-successor-'+legacy.slice('migration-aware-'.length));
 }

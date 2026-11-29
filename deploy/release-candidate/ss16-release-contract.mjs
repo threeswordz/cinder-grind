@@ -1,3 +1,4 @@
+import {stripExactSuccessorSchema,migrationBlobs,verifySuccessorSourcePins} from './successor-release-preflight.mjs';
 // Exact SS16 successor admission, not a generalized schema relaxation.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -86,11 +87,14 @@ export function assertSs16SourceTree(candidate,predecessor){
  assert.equal(git(['rev-parse','HEAD']).trim(),candidate);
  const current=inventory(candidate),previous=inventory(predecessor),baseline=inventory(ss16Baseline);
  assert.equal(Object.keys(baseline).filter(p=>p.endsWith('/migration.sql')).length,177);
- const expected={...baseline,...Object.fromEntries(ss16MigrationNames.map(name=>[root+name+'/migration.sql',ss16MigrationPins[name]]))};
+ const successor=stripExactSuccessorSchema(git(['show',candidate+':'+schemaPath]));
+ const expected={...baseline,...Object.fromEntries(ss16MigrationNames.map(name=>[root+name+'/migration.sql',ss16MigrationPins[name]])),
+  ...(successor.present?Object.fromEntries(Object.entries(migrationBlobs).map(([name,sha])=>[root+name+'/migration.sql',sha])):{})};
+ verifySuccessorSourcePins(Object.keys(current).filter(p=>p.endsWith('/migration.sql')).map(p=>p.split('/').at(-2)),successor.present);
  assert.deepEqual(current,expected,'Current full migration inventory drift');
  assert.ok(Object.keys(previous).every(p=>baseline[p]===previous[p]),'Historical migration drift');
  assert.ok(ss16MigrationNames.every(n=>!Object.hasOwn(previous,root+n+'/migration.sql')),'SS16 already installed in historical source');
- assert.equal(stripSs16ReleaseSchema(git(['show',candidate+':'+schemaPath])).present,true);
+ assert.equal(stripSs16ReleaseSchema(successor.text).present,true);
  assert.equal(stripSs16ReleaseSchema(git(['show',predecessor+':'+schemaPath])).present,false);
  exactSs16Checksums();
  return true;
