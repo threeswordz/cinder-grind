@@ -74,7 +74,7 @@ export class SyntheticLedgerService {
    const old=await tx.glAccount.findUnique({where:{companyId_code:{companyId,code}}});
    if(old){if(old.name!==name||old.accountType!==accountType||!old.isActive)throw conflict();return old;}
    const row=await tx.glAccount.create({data:{companyId,code,name,accountType}});
-   await this.audit.record({auth,entityType:'GL_SYNTHETIC_ACCOUNT',entityId:row.id,action:'CREATE',newValues:{code,name,accountType},tx});
+   await this.audit.record({auth,entityType:'GL_SYNTHETIC_ACCOUNT',entityId:row.id,action:'CREATE',newValues:{code,name,accountType}},tx);
    return row;
   });
  }
@@ -94,7 +94,7 @@ export class SyntheticLedgerService {
    if(old){if(old.endDate.getTime()!==endDate.getTime())throw conflict();return old;}
    if(await tx.glPeriod.count({where:{companyId,startDate:{lte:endDate},endDate:{gte:startDate}}}))throw conflict();
    const row=await tx.glPeriod.create({data:{companyId,startDate,endDate}});
-   await this.audit.record({auth,entityType:'GL_SYNTHETIC_PERIOD',entityId:row.id,action:'CREATE',newValues:{startDate:startDate.toISOString(),endDate:endDate.toISOString()},tx});
+   await this.audit.record({auth,entityType:'GL_SYNTHETIC_PERIOD',entityId:row.id,action:'CREATE',newValues:{startDate:startDate.toISOString(),endDate:endDate.toISOString()}},tx);
    return row;
   });
  }
@@ -114,7 +114,7 @@ export class SyntheticLedgerService {
    if(!old)throw deny();
    if(old.closedAt)return old;
    const row=await tx.glPeriod.update({where:{id:old.id},data:{closedAt:new Date()}});
-   await this.audit.record({auth,entityType:'GL_SYNTHETIC_PERIOD',entityId:row.id,action:'LOCK',newValues:{closedAt:row.closedAt!.toISOString()},tx});
+   await this.audit.record({auth,entityType:'GL_SYNTHETIC_PERIOD',entityId:row.id,action:'LOCK',newValues:{closedAt:row.closedAt!.toISOString()}},tx);
    return row;
   });
  }
@@ -132,7 +132,7 @@ export class SyntheticLedgerService {
    const accountIds=[...new Set([...mapping.debitAccountIds,...mapping.creditAccountIds])];
    if(await tx.glAccount.count({where:{id:{in:accountIds},companyId,isActive:true}})!==accountIds.length)throw deny();
    await tx.glRuleRevision.create({data:{id,companyId,ruleCode,version,sourceType,evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY',syntheticMapping:mapping}});
-   await this.audit.record({auth,entityType:'GL_SYNTHETIC_MAPPING',entityId:id,action:'REGISTER',newValues:{ruleCode,version,mapping},tx});
+   await this.audit.record({auth,entityType:'GL_SYNTHETIC_MAPPING',entityId:id,action:'REGISTER',newValues:{ruleCode,version,mapping}},tx);
    return this.pinnedMapping(tx);
   });
  }
