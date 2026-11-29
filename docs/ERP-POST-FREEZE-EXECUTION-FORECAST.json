@@ -5,14 +5,14 @@
   "prototypeTechnical": "8/8",
   "goLive": "3/10",
   "canonicalIssueBaselineHours": 1495,
-  "canonicalMachineLedgerReconciliation": "Historical Event278 1614.25h minus M6/M7/M8 technical closure119.25h =1495h canonical issue baseline. Prior historical-rate comparator1393h minus 60h of recorded successor estimates =1333h; equivalently 1495-(55+55+80)+(1+4+23). Conditional optimization assumptions252h unchanged; 1081h conditional plus unallocated51h =1132h working. Net201h comparator gap is not earned retirement. Historical machine ledger remains immutable; full evidentiary rebaseline pending.",
-  "previousProvisionalHours": 1192,
-  "previousConditionalOptimizedHours": 1141,
+  "canonicalMachineLedgerReconciliation": "Historical Event278 1614.25h minus119.25h frozen technical closure=1495h canonical issue baseline. Historical-rate comparator1332h =1495-(55+55+80)+(1+4+22). Conditional optimization assumptions252h; 1080h conditional plus51h unallocated=1131h working. Net201h comparator gap not earned retirement. Historical machine ledger immutable; full evidentiary rebaseline pending.",
+  "previousProvisionalHours": 1132,
+  "previousConditionalOptimizedHours": 1081,
   "newlyIdentifiedScopeHours": 0,
   "reworkHours": "not measured; separately priced additional rework zero at recorded checkpoints; repair within provisional shared allowance",
-  "estimatedRemainingWorkRetiredHours": 60,
-  "revisedProvisionalHours": 1132,
-  "revisedConditionalOptimizedHours": 1081,
+  "estimatedRemainingWorkRetiredHours": 1,
+  "revisedProvisionalHours": 1131,
+  "revisedConditionalOptimizedHours": 1080,
   "actualLaborHours": null,
   "events": [
     {
@@ -168,25 +168,34 @@
       "after": 23,
       "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7252252849",
       "basis": "Previously recorded coordinator estimate and linked exact-source evidence, reconciled once; not measured labor or package acceptance"
+    },
+    {
+      "package": "ACC-01",
+      "before": 23,
+      "retired": 1,
+      "after": 22,
+      "source": "edac2c99ce023c9098f59a485e4a060efaca20f3",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7252444349",
+      "basis": "Exact native Receiving and FM03 predecessor and browser PASS; shared release exit estimate only"
     }
   ],
   "packages": [
     {
       "id": "HR-02",
       "remaining": 1,
-      "head": "0aab904397bf457b402b2599db7b967b42e01b1d",
+      "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
       "next": "Full PR, independent review and actual retained-data gate; no real grants or device format inferred."
     },
     {
       "id": "HR-03",
       "remaining": 4,
-      "head": "0aab904397bf457b402b2599db7b967b42e01b1d",
+      "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
       "next": "Full PR, independent review, actual retained-data gate, unresolved policy/entitlement activation separate."
     },
     {
       "id": "ACC-01",
-      "remaining": 23,
-      "head": "0aab904397bf457b402b2599db7b967b42e01b1d",
+      "remaining": 22,
+      "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
       "next": "Full PR, independent review, actual retained-data gate; shared release-exit allowance included; no real posting."
     }
   ],
@@ -195,7 +204,7 @@
   "productionAuthorized": false,
   "verifiedNativeRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46232922936",
   "historicalMachineLedgerHours": 1614.25,
-  "historicalRateComparatorHours": 1333,
+  "historicalRateComparatorHours": 1332,
   "unallocatedWorkingForecastDifferenceHours": 51,
   "conditionalUnverifiedOptimizationReductionHours": 252,
   "priorOverlaySnapshot": {
@@ -468,7 +477,7 @@
       "conditionalPlanningHours": 1,
       "classification": "CURRENT_EVIDENCE_BACKED_REMAINING_ESTIMATE",
       "remaining": 1,
-      "head": "0aab904397bf457b402b2599db7b967b42e01b1d",
+      "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
       "next": "Full PR, independent review and actual retained-data gate; no real grants or device format inferred.",
       "exit": "Employment/Project periods, correction and immutable approval"
     },
@@ -480,7 +489,7 @@
       "conditionalPlanningHours": 4,
       "classification": "CURRENT_EVIDENCE_BACKED_REMAINING_ESTIMATE",
       "remaining": 4,
-      "head": "0aab904397bf457b402b2599db7b967b42e01b1d",
+      "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
       "next": "Full PR, independent review, actual retained-data gate, unresolved policy/entitlement activation separate.",
       "exit": "Approved Thailand-specific policy and controlled calculations"
     },
@@ -516,10 +525,10 @@
       "title": "Chart of accounts, posting rules, journal and immutable GL",
       "lane": 3,
       "historicalPostFreezeBaselineHours": 80,
-      "conditionalPlanningHours": 23,
+      "conditionalPlanningHours": 22,
       "classification": "CURRENT_EVIDENCE_BACKED_REMAINING_ESTIMATE",
-      "remaining": 23,
-      "head": "0aab904397bf457b402b2599db7b967b42e01b1d",
+      "remaining": 22,
+      "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
       "next": "Full PR, independent review, actual retained-data gate; shared release-exit allowance included; no real posting.",
       "exit": "Double-entry audit, THB, periods, trial balance"
     },
@@ -834,7 +843,7 @@
     "0": 0,
     "1": 1,
     "2": 4,
-    "3": 376,
+    "3": 375,
     "4": 165,
     "5": 110,
     "6": 160,
@@ -854,10 +863,11 @@
   "deadlineRisk": "RED; actual throughput and external availability not established",
   "currentRelease": {
     "pr": 474,
-    "head": "0aab904397bf457b402b2599db7b967b42e01b1d",
-    "fullRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46236298353",
-    "status": "IN_PROGRESS_AT_OBSERVATION",
-    "productionDeploymentPack": "PASS",
+    "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
+    "fullRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46237752824",
+    "status": "QUEUED_AT_OBSERVATION",
+    "focusedNativeRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46237269520",
+    "focusedNative": "PASS",
     "independentReview": "PENDING",
     "actualRetainedRecovery": "PENDING"
   },
