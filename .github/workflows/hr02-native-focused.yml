@@ -1,4 +1,4 @@
-name: Three lane successor handoff focused validation
+name: Successor corrections and HR03 API focused validation
 on:
   push:
     branches: ['work-hr02-native-focused-20261129']
@@ -11,27 +11,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lane: HR02
-            sha: fedcb3b423d936f4003ff838f0e8e77f9b20e103
-            prior: e22cad79cd616c6499a860cd5bd6ef1fe2080901
-            migration: NONE
-            count: 185
-            test: apps/api/dist/hr/attendance.integration.spec.js
-            paths: apps/api/src/hr/attendance-evidence.ts apps/api/src/hr/attendance.integration.spec.ts apps/web/src/hr/HrWorkspace.tsx deploy/uat/hr02-attendance-browser-fixture.tsx deploy/uat/hr02-attendance-browser.mjs docs/HR-02-ATTENDANCE-EVIDENCE-INTERFACE-2026-11-29.md
           - lane: HR03
-            sha: cea3c15db068be7290e25e5ff9c792400ca9e04d
-            prior: ea68c570a1e088b506836aab5f6e8d1a936f848e
-            migration: apps/api/prisma/migrations/20261129071000_hr03_return_resubmission/migration.sql
+            sha: b6fa82a391923e8d457317dfe165a98157acc912
+            prior: cea3c15db068be7290e25e5ff9c792400ca9e04d
+            migration: NONE
             count: 186
             test: apps/api/dist/hr/requests/request-persistence.integration.spec.js
-            paths: apps/api/prisma/migrations/20261129071000_hr03_return_resubmission/migration.sql apps/api/prisma/schema.prisma apps/api/src/approval/approval.service.ts apps/api/src/hr/requests/actual-overtime-evidence.spec.cjs apps/api/src/hr/requests/actual-overtime-evidence.ts apps/api/src/hr/requests/request-persistence.integration.spec.ts apps/api/src/hr/requests/synthetic-site-leave.service.ts docs/HR-03-RETURN-OVERTIME-HANDOFF-2026-11-29.md
+            paths: apps/api/src/hr/requests/hr03-synthetic-request.controller.ts apps/api/src/hr/requests/request-persistence.integration.spec.ts apps/api/src/hr/requests/synthetic-site-leave.service.ts apps/web/src/hr/Hr03RequestPanel.tsx apps/web/src/hr/hr03-request-api.ts docs/HR-03-SCOPED-API-UI-2026-11-29.md
           - lane: ACC01
-            sha: 7d6f881a75f2da63bd3d391d4f7e880d4a24f6e8
-            prior: 8b6e492f26ed4719fed84aa487b1ecc34098d140
-            migration: apps/api/prisma/migrations/20261129090000_acc01_synthetic_mapping_registry/migration.sql
+            sha: 156be0081c36cd99d914aac857bb1f6c88c943ba
+            prior: 7d6f881a75f2da63bd3d391d4f7e880d4a24f6e8
+            migration: NONE
             count: 187
             test: apps/api/dist/accounting/ledger-persistence.integration.spec.js
-            paths: apps/api/prisma/migrations/20261129090000_acc01_synthetic_mapping_registry/migration.sql apps/api/prisma/schema.prisma apps/api/src/accounting/ledger-persistence.integration.spec.ts apps/api/src/accounting/synthetic-ledger.service.ts docs/ACC-01-SYNTHETIC-ADMIN-CANDIDATE-2026-11-29.md
+            paths: apps/api/src/accounting/synthetic-ledger.service.ts
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -87,11 +80,10 @@ jobs:
         with:
           node-version: 24.21.0
           cache: pnpm
-      - name: Validate schema
+      - name: Install and generate client for disposable test setup
         run: |
           pnpm install --frozen-lockfile
           pnpm prisma:generate
-          pnpm prisma:validate
       - name: Migrate disposable database
         run: |
           pnpm prisma:migrate:deploy
@@ -100,19 +92,46 @@ jobs:
         run: |
           pnpm --filter @construction-erp/api build
           node --test --test-concurrency=1 "$FOCUSED_TEST"
-          if [ "$LANE" = HR03 ]; then
-            cp apps/api/src/hr/requests/actual-overtime-evidence.spec.cjs apps/api/dist/hr/requests/actual-overtime-evidence.spec.cjs
-            node --test apps/api/dist/hr/requests/actual-overtime-evidence.spec.cjs
-          fi
-      - name: Typecheck changed HR02 web
-        if: matrix.lane == 'HR02'
+      - name: Typecheck changed HR03 web
+        if: matrix.lane == 'HR03'
         run: pnpm --filter ./apps/web typecheck
       - name: Record exact focused evidence
         run: |
           test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
           printf '%s\n' "$LANE AFFECTED_NATIVE_PASS candidate=$EXACT_CANDIDATE fullSuiteExecuted=false browserExecuted=false"
-      - name: Run affected HR02 Chromium synthetic transport journeys
-        if: matrix.lane == 'HR02'
+  hr02-browser:
+    name: HR02 fixture-only Chromium
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      EXACT_CANDIDATE: 9547a1ef04805e9865a63df8921c2c85dac133b6
+      PRIOR_VERIFIED: fedcb3b423d936f4003ff838f0e8e77f9b20e103
+    steps:
+      - name: Checkout exact corrected fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 9547a1ef04805e9865a63df8921c2c85dac133b6
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify only fixture changed and reuse native and web proof
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
+          git merge-base --is-ancestor "$PRIOR_VERIFIED" HEAD
+          test "$(git diff --name-only "$PRIOR_VERIFIED" HEAD)" = deploy/uat/hr02-attendance-browser-fixture.tsx
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+          cache: pnpm
+      - name: Install frozen dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run corrected actual Chromium synthetic transport journeys
         run: |
           node deploy/uat/hr02-attendance-browser.mjs
           printf '%s\n' "HR02 FOCUSED_BROWSER_PASS candidate=$EXACT_CANDIDATE syntheticTransport=true fullSuiteExecuted=false"
