@@ -9,15 +9,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      EXACT_CANDIDATE: 5b9b3e48dc29e8129a4069a6440054e2f855d14b
-      EXACT_RELEASE_COMMIT: 5b9b3e48dc29e8129a4069a6440054e2f855d14b
-      PRIOR_CANDIDATE: 21379cb57ce3d31836b619e35437402986d638a5
+      EXACT_CANDIDATE: 0aab904397bf457b402b2599db7b967b42e01b1d
+      EXACT_RELEASE_COMMIT: 0aab904397bf457b402b2599db7b967b42e01b1d
+      PRIOR_CANDIDATE: 5b9b3e48dc29e8129a4069a6440054e2f855d14b
       FROZEN_MAIN: d517b88c9eff001fd829599eb638214896164f0f
     steps:
       - name: Checkout exact isolated correction
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 5b9b3e48dc29e8129a4069a6440054e2f855d14b
+          ref: 0aab904397bf457b402b2599db7b967b42e01b1d
           fetch-depth: 0
           persist-credentials: false
       - name: Verify source identity and test-only delta
@@ -26,7 +26,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
           test "$(git rev-parse origin/main)" = "$FROZEN_MAIN"
           git merge-base --is-ancestor "$PRIOR_CANDIDATE" HEAD
-          test "$(git diff --name-only "$PRIOR_CANDIDATE" HEAD)" = "$(printf '%s\n' deploy/release-candidate/equipment-successor-preflight.test.mjs deploy/release-candidate/fm02-legacy-preflight.test.mjs deploy/release-candidate/historical-schema-test-projection.mjs)"
+          test "$(git diff --name-only "$PRIOR_CANDIDATE" HEAD)" = "$(printf '%s\n' deploy/release-candidate/fm02-workflow-evidence-preflight.test.mjs)"
           test -z "$(git diff --name-only "$PRIOR_CANDIDATE" HEAD -- apps/api/prisma/ apps/api/src/ apps/web/src/ .github/)"
           test "$(find apps/api/prisma/migrations -name migration.sql | wc -l)" -eq 191
       - name: Set up pnpm
@@ -41,10 +41,10 @@ jobs:
           cache: pnpm
       - name: Install exact frozen dependencies
         run: pnpm install --frozen-lockfile
-      - name: Run affected historical deployment-pack test suite
+      - name: Run only corrected FM02 consumer tests and outstanding root fixture
         run: |
           set -euo pipefail
-          node --test deploy/release-candidate/*.test.mjs | tee /tmp/historical-pack-result.log
+          node --test deploy/release-candidate/fm02-workflow-evidence-preflight.test.mjs | tee /tmp/historical-pack-result.log
           grep -Eq '^ℹ fail 0$' /tmp/historical-pack-result.log
           sudo --non-interactive "$(command -v node)" --test deploy/release-candidate/prototype-browser-executable.test.mjs
           printf '%s\n' "SUCCESSOR_HISTORICAL_PACK_PASS candidate=$EXACT_CANDIDATE runtimeUnchanged=true fullSuiteExecuted=false"
