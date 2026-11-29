@@ -29,8 +29,7 @@ jobs:
       EXPECTED_PATHS: apps/api/src/hr/requests/synthetic-site-leave.service.ts apps/api/src/successor/successor-concurrency.integration.spec.ts deploy/release-candidate/successor-populated-recovery.mjs deploy/release-candidate/successor-populated-recovery.sh docs/ERP-SUCCESSOR-CONCURRENCY-RECOVERY-2026-11-29.md
       DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public
       NODE_ENV: test
-      SUCCESSOR_DISPOSABLE_CONFIRMED: YES
-      PG_CONTAINER: ${{ job.services.postgres.id }}
+      SUCCESSOR_DISPOSABLE_CONFIRMED: 'YES'
     steps:
       - name: Checkout exact integrated candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -65,4 +64,6 @@ jobs:
       - name: Compile affected API and new test
         run: pnpm --filter @construction-erp/api build
       - name: Populated predecessor upgrade, new concurrency cases and separate paired restore
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: bash deploy/release-candidate/successor-populated-recovery.sh
