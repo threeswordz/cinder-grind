@@ -409,6 +409,7 @@ model User {
   cancelledPayments          Payment[] @relation("PaymentCanceller")
   financeActionReplays        FinanceActionReplay[]
   recordedRetentionLedgerEntries RetentionLedgerEntry[] @relation("RetentionLedgerRecorder")
+  hrActualOvertimeEvidence HrActualOvertimeEvidence[] @relation("HrActualOvertimeActor")
   @@unique([companyId, email])
   @@unique([companyId, id])
   @@index([companyId, isActive])
@@ -4619,6 +4620,7 @@ model HrWorkRequestRevision {
   maker User @relation("HrWorkRequestMaker",fields:[companyId,makerUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"hr_work_request_revisions_maker_fkey")
   approvalInstance ApprovalInstance @relation(fields:[approvalInstanceId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   days HrWorkRequestDay[]
+  actualOvertimeEvidence HrActualOvertimeEvidence[]
   @@unique([requestId,version])
   @@unique([companyId,id])
   @@map("hr_work_request_revisions")
@@ -4632,6 +4634,7 @@ model HrWorkRequestDay {
   leavePortion String? @map("leave_portion") @db.VarChar(10)
   requestedOvertimeMinutes Int? @map("requested_overtime_minutes")
   revision HrWorkRequestRevision @relation(fields:[companyId,revisionId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"hr_work_request_days_revision_fkey")
+  actualOvertimeEvidence HrActualOvertimeEvidence?
   @@unique([revisionId,workDate])
   @@map("hr_work_request_days")
 }
@@ -4744,4 +4747,24 @@ model GlJournalDraft {
   @@unique([companyId,id])
   @@unique([companyId,sourceEventKey,version])
   @@map("gl_journal_drafts")
+}
+
+// Disposable actual-time evidence only; no payroll entitlement or approval.
+model HrActualOvertimeEvidence {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  revisionId String @map("revision_id") @db.Uuid
+  workDate DateTime @map("work_date") @db.Date
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestedMinutes Int @map("requested_minutes")
+  actualMinutes Int @map("actual_minutes")
+  excessReason String? @map("excess_reason") @db.VarChar(1000)
+  attendancePins Json @map("attendance_pins")
+  selectedIntervals Json @map("selected_intervals")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  revision HrWorkRequestRevision @relation(fields:[companyId,revisionId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"hr_actual_ot_revision_fkey")
+  day HrWorkRequestDay @relation(fields:[revisionId,workDate],references:[revisionId,workDate],onDelete:Restrict,onUpdate:Restrict,map:"hr_actual_ot_day_fkey")
+  actor User @relation("HrActualOvertimeActor",fields:[companyId,actorUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"hr_actual_ot_actor_fkey")
+  @@unique([revisionId,workDate],map:"hr_actual_ot_revision_day_key")
+  @@map("hr_actual_overtime_evidence")
 }

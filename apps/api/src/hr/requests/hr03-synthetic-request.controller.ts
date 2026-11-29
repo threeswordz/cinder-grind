@@ -36,6 +36,13 @@ export class Hr03SyntheticRequestController {
   async submit(@Req() req:AuthenticatedRequest,@Param('scopeId') scopeId:string,@Body() body:unknown) {
     return {data:await this.scope(scopeId).submit(auth(req),body)};
   }
+  @Post(':scopeId/revisions/:revisionId/actual-overtime-evidence')
+  @RequirePermissions('hr.request.synthetic.make')
+  @UseGuards(CsrfGuard)
+  @Header('Cache-Control','private, no-store')
+  async captureActualOvertime(@Req() req:AuthenticatedRequest,@Param('scopeId') scopeId:string,@Param('revisionId') revisionId:string,@Body() body:unknown) {
+    return {data:await this.scope(scopeId).captureActualOvertime(auth(req),revisionId,body)};
+  }
   @Post(':scopeId/revisions/:revisionId/decisions')
   @RequirePermissions('hr.request.synthetic.review')
   @UseGuards(CsrfGuard)

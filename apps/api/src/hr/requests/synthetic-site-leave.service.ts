@@ -5,6 +5,7 @@ import {PrismaService} from '../../prisma/prisma.service';
 import {ApprovalService} from '../../approval/approval.service';
 import {AuditService} from '../../audit/audit.service';
 import * as input from '../hr-input';
+import {prepareCanonicalActualOvertime} from './canonical-actual-overtime-link';
 import {requestRoute,type WorkerKind,type RequestKind,type HrActor} from './request-contract';
 
 type Tx=Prisma.TransactionClient;
@@ -12,7 +13,7 @@ const entityType='HR_WORK_REQUEST_REVISION';
 const deny=()=>new NotFoundException({code:'HR_REQUEST_NOT_FOUND'});
 const conflict=()=>new ConflictException({code:'HR_REQUEST_CONFLICT'});
 type Binding=Readonly<{kind:HrActor;userId:string;roleId:string}>;
-type Scope=Readonly<{companyId:string;projectId:string|null;employeeId:string;workflowCode:string;kind:RequestKind;worker:WorkerKind;maker:Binding;checkers:readonly Binding[]}>;
+type Scope=Readonly<{companyId:string;projectId:string|null;employeeId:string;workflowCode:string;kind:RequestKind;worker:WorkerKind;maker:Binding;checkers:readonly Binding[];allowActualOvertimeEvidence?:true}>;
 /** Confirmed leave and requested-OT routes only. Internal disposable composition, no runtime
  * registration, real role grants, approval configuration or entitlement rules. */
 export class SyntheticSiteLeaveService {
@@ -114,6 +115,44 @@ export class SyntheticSiteLeaveService {
    return {employeeId:s.employeeId,employeeCode:employee.employeeCode,employeeName:employee.employeeName,kind:s.kind,
     canMake:maker,items,nextCursor:!requestId&&rows.length>50?items[49]!.revisionId:null,
     nextBeforeVersion:requestId&&rows.length>50?items[49]!.version:null};
+  });
+ }
+ /** Explicitly enabled disposable site-PM capture only. This is evidence, not
+  * approval of payable OT. No office/allocated or replacement policy inferred. */
+ async captureActualOvertime(supplied:AuthenticatedUserContext,revisionId:string,raw:unknown){
+  const s=this.scope;
+  if(s.allowActualOvertimeEvidence!==true||s.kind!=='OVERTIME'||s.maker.kind!=='PM'||s.projectId===null)throw deny();
+  revisionId=input.uuid(revisionId);
+  const v=input.object(raw,['evidenceId','workDate','selections','excessReason']);
+  const evidenceId=input.uuid(v.evidenceId),workDate=input.day(v.workDate).toISOString().slice(0,10);
+  if(!Array.isArray(v.selections)||v.selections.length>1440)input.invalid();
+  const selections=v.selections.map(rawSelection=>{
+   const item=input.object(rawSelection,['lineId','startMinute','endMinute']);
+   return {lineId:input.uuid(item.lineId),startMinute:input.integer(item.startMinute),endMinute:input.integer(item.endMinute)};
+  });
+  const excessReason=v.excessReason==null?null:input.text(v.excessReason);
+  return this.transaction(async tx=>{
+   const auth=await this.actor(tx,supplied,s.maker,true),w=await this.workflow(tx);
+   const request=await tx.hrWorkRequestRevision.findFirst({where:{id:revisionId,companyId:s.companyId,projectId:s.projectId,
+    makerUserId:s.maker.userId,request:{employeeId:s.employeeId,kind:'OVERTIME'},approvalInstance:{approvalWorkflowId:w.id}},select:{id:true}});
+   if(!request)throw deny();
+   const facts=await prepareCanonicalActualOvertime(tx,{companyId:s.companyId,employeeId:s.employeeId,projectId:s.projectId},revisionId,workDate,selections,excessReason)
+    .catch((e:unknown)=>{if(e instanceof Error&&['HR_OVERTIME_SOURCE_UNAVAILABLE','HR_OVERTIME_EVIDENCE_INVALID','HR_OVERTIME_EXCESS_REASON_REQUIRED'].includes(e.message))throw conflict();throw e;});
+   const data={id:evidenceId,companyId:s.companyId,revisionId,workDate:input.day(workDate),actorUserId:auth.userId,
+    requestedMinutes:facts.requestedMinutes,actualMinutes:facts.actualMinutes,excessReason:facts.excessReason,
+    attendancePins:facts.attendancePins,selectedIntervals:facts.evidence};
+   const old=await tx.hrActualOvertimeEvidence.findFirst({where:{OR:[{id:evidenceId},{revisionId,workDate:data.workDate}]}});
+   const receipt={evidenceId,revisionId,workDate,requestedMinutes:data.requestedMinutes,actualMinutes:data.actualMinutes,
+    excessReason:data.excessReason,attendancePins:data.attendancePins,selectedIntervals:data.selectedIntervals,status:'EVIDENCE_ONLY' as const};
+   if(old){
+    const {createdAt:_,...saved}=old;
+    if(input.stable(saved)!==input.stable(data))throw conflict();
+    return receipt;
+   }
+   await tx.hrActualOvertimeEvidence.create({data});
+   await this.audit.record({auth,entityType:'HR_ACTUAL_OVERTIME_EVIDENCE',entityId:evidenceId,action:'CAPTURE_EVIDENCE',
+    newValues:{revisionId,workDate,requestedMinutes:data.requestedMinutes,actualMinutes:data.actualMinutes,attendancePins:data.attendancePins}},tx);
+   return receipt;
   });
  }
  async submit(supplied:AuthenticatedUserContext,raw:unknown){
