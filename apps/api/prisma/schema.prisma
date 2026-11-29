@@ -8,6 +8,7 @@ datasource db {
 }
 
 model Company {
+  xpAuthorityEpoch XpCompanyAuthorityEpoch?
   hrAttendanceBatches HrAttendanceBatch[]
   glDrafts GlJournalDraft[]
   glAccounts GlAccount[]
@@ -4767,4 +4768,13 @@ model HrActualOvertimeEvidence {
   actor User @relation("HrActualOvertimeActor",fields:[companyId,actorUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"hr_actual_ot_actor_fkey")
   @@unique([revisionId,workDate],map:"hr_actual_ot_revision_day_key")
   @@map("hr_actual_overtime_evidence")
+}
+
+// XP-D01 dormant authority-fence storage. No consolidated runtime admission.
+model XpCompanyAuthorityEpoch {
+  companyId String @id @map("company_id") @db.Uuid
+  epoch     BigInt @default(0)
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("xp_company_authority_epoch")
 }
