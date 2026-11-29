@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {localizeChecks,checkCatalog,names} from './successor-b3-schema-proof.mjs';
+const fixtures=()=>{const a=names.map(n=>'    CONSTRAINT '+n+" CHECK ((x = 'A'))"),b=names.map(n=>'    CONSTRAINT '+n+" CHECK (((x) = 'A'))");return {a:['-- start',...a,'-- end'].join('\n'),b:['-- start',...b,'-- end'].join('\n')};};
+const digest=x=>x;
+test('localizes exactly seven lines without claiming semantic equality',()=>{const {a,b}=fixtures();const p=localizeChecks(a,b,'b',a,digest);assert.equal(p.length,7);assert.deepEqual(p.map(x=>x.name),names);});
+test('rejects unrelated DDL difference',()=>{const {a,b}=fixtures();assert.throws(()=>localizeChecks(a,b+'\nCREATE TABLE other();','b',a,digest),/OTHER_SCHEMA_DIFFERENCE/);});
+test('rejects missing constraint',()=>{const {a,b}=fixtures();assert.throws(()=>localizeChecks(a,b.split('\n').filter(l=>!l.includes(names[0])).join('\n'),'b',a,digest),/CHECK_CENSUS/);});
+test('rejects duplicate constraint',()=>{const {a,b}=fixtures();assert.throws(()=>localizeChecks(a,b+'\n'+b.split('\n')[1],'b',a,digest),/CHECK_CENSUS/);});
+test('rejects unchanged named constraint',()=>{const {a,b}=fixtures();assert.throws(()=>localizeChecks(a,b.replace(b.split('\n')[1],a.split('\n')[1]),'b',a,digest),/CHECK_DIFF_SCOPE/);});
+test('rejects additional SQL on captured line',()=>{const {a,b}=fixtures();assert.throws(()=>localizeChecks(a,b.replace(b.split('\n')[1],b.split('\n')[1]+'; DROP TABLE other'),'b',a,digest),/CHECK_LINE/);});
+const rows=()=>names.map((name,i)=>({name,table:['gl_accounts','gl_journal_lines','hr_actual_overtime_evidence','hr_attendance_revisions','hr_work_request_days','hr_work_request_revisions','hr_work_requests'][i],type:'c',validated:true,local:true,inherited:0,noinherit:false}));
+test('accepts seven validated local CHECK catalog entries',()=>assert.equal(checkCatalog(rows()).length,7));
+for(const [k,v] of [['validated',false],['local',false],['inherited',1],['noinherit',true],['type','f'],['table','other']])test('rejects catalog mismatch '+k,()=>{const r=rows();r[0][k]=v;assert.throws(()=>checkCatalog(r),/CATALOG_CHECK/);});
