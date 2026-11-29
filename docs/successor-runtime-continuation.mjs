@@ -27,8 +27,34 @@ async function dir(p,priv=true){const s=await lstat(p);need(s.isDirectory()&&s.u
 async function absent(p){try{await lstat(p);throw Error('EXISTS');}catch(e){need(e.code==='ENOENT','EXISTS');}}
 async function portFree(p){try{await exec('/usr/sbin/lsof',['-nP','-iTCP:'+p,'-sTCP:LISTEN','-t'],{env:env(),timeout:10000});return false;}catch(e){return e.code===1&&!e.killed&&!e.signal&&!e.stdout&&!e.stderr;}}
 async function privateBytes(p,max){const s=await lstat(p);need(s.isFile()&&s.uid===process.getuid()&&s.nlink===1&&!(s.mode&0o077)&&s.size>0&&s.size<=max&&await realpath(p)===p,'PRIVATE_FILE');const f=await open(p,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{const stat=x=>[x.dev,x.ino,x.size,x.mtimeMs,x.ctimeMs,x.uid,x.mode,x.nlink];same(stat(await f.stat()),stat(s));const bytes=await f.readFile();same(stat(await f.stat()),stat(s));same(stat(await lstat(p)),stat(s));need(await realpath(p)===p,'FILE_ALIAS');return bytes;}finally{await f.close();}}
+// Cleanup only: admit a newly started, independently verified pinned C even
+// when the first post-start inspection failed. Never adopt an unattempted or
+// restarted confirmed lifecycle, and never stop an unverified container.
+export async function closeExistingC({oldTimes,startAttempted,startedAt,inspectVerified,stop}){
+ const priorStart=Date.parse(oldTimes[0]),priorFinish=Date.parse(oldTimes[1]);
+ need(Number.isFinite(priorStart)&&Number.isFinite(priorFinish)&&priorFinish>=priorStart,'C_STOP_IDENTITY');
+ const observed=await inspectVerified(),state=observed.State;
+ const sameOld=state.StartedAt===oldTimes[0]&&state.FinishedAt===oldTimes[1];
+ const newStart=Date.parse(state.StartedAt);
+ if(!startAttempted){need(startedAt===null&&state.Running===false&&sameOld,'C_STOP_IDENTITY');return state;}
+ if(startedAt!==null)need(state.StartedAt===startedAt&&newStart>priorFinish,'C_STOP_IDENTITY');
+ else if(state.Running===false&&sameOld)return state;
+ else need(Number.isFinite(newStart)&&newStart>priorFinish,'C_STOP_IDENTITY');
+ if(state.Running===false){need(Number.isFinite(Date.parse(state.FinishedAt))&&Date.parse(state.FinishedAt)>=newStart,'C_STOP_IDENTITY');return state;}
+ need(state.Running===true,'C_STOP_IDENTITY');
+ await stop();
+ const closed=(await inspectVerified()).State;
+ need(closed.Running===false&&closed.StartedAt===state.StartedAt&&Number.isFinite(Date.parse(closed.FinishedAt))&&Date.parse(closed.FinishedAt)>=newStart,'C_STOP_IDENTITY');
+ return closed;
+}
+export async function stopOwnedApiOnce(state,stop){
+ if(state.stopped)return;
+ await stop();
+ state.stopped=true;
+}
 export async function runContinuation(args){
- let source,cluster,api,claim,handle,launchAttempted=false,stopped=false,root,rootId,guard,phase='INPUT',result,cleanup=false,claimed=false,probeCodes=null,priorProof=null,sealProof=null,verifyPrior=null;
+ const apiStopState={stopped:false};
+ let source,cluster,api,claim,handle,launchAttempted=false,root,rootId,guard,phase='INPUT',result,cleanup=false,claimed=false,probeCodes=null,priorProof=null,sealProof=null,verifyPrior=null;
  try{
   need(process.platform==='darwin'&&process.getuid()>0&&process.versions.node==='24.21.0'&&args.length===4&&!process.env.NODE_OPTIONS&&!process.env.NODE_PATH,'MAC');
   const [appArg,candidateArg,buildArg,token]=args;need(token===continuationConfirmation,'CONFIRMATION');
@@ -90,10 +116,10 @@ export async function runContinuation(args){
   const buildPaths=[build,join(build,'apps/api/dist')],buildIds=await Promise.all(buildPaths.map(p=>dir(p,false))),buildSha256=hash(await inventory(join(build,'apps/api/dist'),{privateRoot:false}));await verifyCheckout();
   const candidateIdentity=await identity(build);
   const p=Object.freeze({root:cRoot,storage,database:name(target),role:role(target),sha:candidate,tree:candidateIdentity.tree,port:target.port});
-  const stopped=await inspect(container(target)),pin={id:stopped.Id,sourceId:stoppedPins[0].pin.id,name:container(target),image:source.sourceImageId,runId:target.runId,data:join(cRoot,'pgdata'),credentials:join(cRoot,'pg-private'),adminRole:'m7_admin_'+target.runId};
+  const stoppedContainer=await inspect(container(target)),pin={id:stoppedContainer.Id,sourceId:stoppedPins[0].pin.id,name:container(target),image:source.sourceImageId,runId:target.runId,data:join(cRoot,'pgdata'),credentials:join(cRoot,'pg-private'),adminRole:'m7_admin_'+target.runId};
   need(hex(pin.id)&&![source.sourceContainerId,...stoppedPins.map(s=>s.pin.id)].includes(pin.id),'C_CONTAINER_ALIAS');
-  verifyM7TargetContainer(stopped,pin,{running:false});
-  const oldTimes=[stopped.State.StartedAt,stopped.State.FinishedAt];need(oldTimes.every(t=>typeof t==='string'&&Number.isFinite(Date.parse(t)))&&Date.parse(oldTimes[0])<=priorWindow.started&&Date.parse(oldTimes[1])>=priorWindow.finished,'C_LIFECYCLE');
+  verifyM7TargetContainer(stoppedContainer,pin,{running:false});
+  const oldTimes=[stoppedContainer.State.StartedAt,stoppedContainer.State.FinishedAt];need(oldTimes.every(t=>typeof t==='string'&&Number.isFinite(Date.parse(t)))&&Date.parse(oldTimes[0])<=priorWindow.started&&Date.parse(oldTimes[1])>=priorWindow.finished,'C_LIFECYCLE');
   const credentialDigest=hash(await inventory(pin.credentials));need(credentialDigest!==stoppedPins[0].credentialDigest&&credentialDigest!==stoppedPins[1].credentialDigest,'C_CREDENTIAL_ALIAS');
   same((await readdir(pin.credentials)).sort(),['admin-password','pgpass']);
   const passBytes=await privateBytes(join(pin.credentials,'pgpass'),4096),adminBytes=await privateBytes(join(pin.credentials,'admin-password'),4096);
@@ -109,12 +135,16 @@ export async function runContinuation(args){
   const seal=async(n,v)=>{same(await dir(root),rootId);const f=await open(join(root,n),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);try{await f.writeFile(JSON.stringify(v)+'\n');await f.sync();}finally{await f.close();}};
   continuationAttempt={planSha,statePin,target,custodySha256,automaticRetryAllowed:false};await seal('continuation-attempt-private.json',continuationAttempt);claimed=true;
   phase='START_EXISTING_C';
-  let startedAt=null,startConfirmed=false,relay=null;
+  let startedAt=null,startConfirmed=false,startAttempted=false,relay=null;
   const checkContainer=async running=>{await verifyCPaths();const o=await inspect(pin.id);verifyM7TargetContainer(o,pin,{running});if(running)need(startConfirmed&&startedAt===o.State.StartedAt,'C_RESTART');return o;};
-  const closeC=async()=>{let failure;try{await relay?.close();}catch(e){failure=e;}try{const o=await inspect(pin.id);await verifyCPaths();if(o.State.Running){need(startConfirmed&&startedAt===o.State.StartedAt,'C_STOP_IDENTITY');verifyM7TargetContainer(o,pin,{running:true});await pod('stop','--time','10',pin.id);}const closed=await checkContainer(false);if(startConfirmed)need(closed.State.StartedAt===startedAt,'C_STOP_IDENTITY');else same([closed.State.StartedAt,closed.State.FinishedAt],oldTimes);lifecycle={running:false,startedAt:closed.State.StartedAt,finishedAt:closed.State.FinishedAt};need(await portFree(target.port)&&await portFree(target.dbPort),'C_PORT_CLEANUP');}catch(e){failure??=e;}if(failure)throw failure;};
+  const closeC=async()=>{let failure;try{await relay?.close();}catch(e){failure=e;}try{
+   const inspectVerified=async()=>{await verifyCPaths();const o=await inspect(pin.id);need(typeof o.State?.Running==='boolean','C_STOP_IDENTITY');verifyM7TargetContainer(o,pin,{running:o.State.Running});return o;};
+   const closed=await closeExistingC({oldTimes,startAttempted,startedAt,inspectVerified,stop:()=>pod('stop','--time','10',pin.id)});
+   lifecycle={running:false,startedAt:closed.StartedAt,finishedAt:closed.FinishedAt};need(await portFree(target.port)&&await portFree(target.dbPort),'C_PORT_CLEANUP');
+  }catch(e){failure??=e;}if(failure)throw failure;};
   cluster={close:closeC};
   const checked=await checkContainer(false);same([checked.State.StartedAt,checked.State.FinishedAt],oldTimes);
-  await pod('start',pin.id);const launched=await inspect(pin.id);verifyM7TargetContainer(launched,pin,{running:true});need(Date.parse(launched.State.StartedAt)>Date.parse(oldTimes[0]),'C_START_IDENTITY');startedAt=launched.State.StartedAt;startConfirmed=true;lifecycle={running:true,startedAt,finishedAt:null};
+  startAttempted=true;await pod('start',pin.id);const launched=await inspect(pin.id);verifyM7TargetContainer(launched,pin,{running:true});need(Date.parse(launched.State.StartedAt)>Date.parse(oldTimes[1]),'C_START_IDENTITY');startedAt=launched.State.StartedAt;startConfirmed=true;lifecycle={running:true,startedAt,finishedAt:null};
   let ready=false;for(let i=0;i<60;i++){await checkContainer(true);try{await pod('exec',pin.id,'pg_isready','-h','/var/run/postgresql','-U',pin.adminRole,'-d','postgres');ready=true;break;}catch{await sleep(1000);}}need(ready,'C_NOT_READY');
   const network=async()=>{await checkContainer(true);need(await pod('exec',pin.id,'/bin/busybox','ls','/sys/class/net')==='lo','C_NETWORK');need((await pod('exec',pin.id,'/bin/busybox','cat','/proc/net/route')).split('\n').slice(1).every(l=>!l.trim()||l.split(/\s+/)[0]==='lo'),'C_NETWORK');};
   await network();
@@ -170,11 +200,11 @@ export async function runContinuation(args){
   const probe=createM7AuthenticatedEvidenceProbe({sourceSnapshot:baseline,expectedAudits:fixtures.expectedAudits,readSnapshot,verifyHttp:args=>verifyM7Restored({...args,onIssuedSession:d=>scoped.onIssuedSession(d,args.onIssuedSession)}),actors:fixtures.actors});
   const proof=await probe({target:httpTarget,fixture:{...f,preservation:preserve.baseline},actors:fixtures.actors,inspectTarget,readPreservation:preserve.read,fetchImpl:scoped.fetchImpl,mode:'correct'});
   probeCodes=redactedProbeCodes(proof);verifyRuntimeResult(proof,extra);await inspectTarget();
-  await api.stopOwnedApi(p,handle);stopped=true;await preserve.read();await guard();await inspectDb();
+  await stopOwnedApiOnce(apiStopState,()=>api.stopOwnedApi(p,handle));await preserve.read();await guard();await inspectDb();
   sealProof={planSha,statePin,target:c,buildSha256,custodySha256,priorProof,baselineReceiptSha256:hash(continuationBaseline),sessionProof:proof.sessionProof,extra};
   result={status:'SUCCESSOR_RUNTIME_CONTINUATION_VERIFIED',priorRevokedSessionsVerified:4,priorIssuedBindingsAvailable:false,totalAdditionalRevokedSessions:8,candidate,planSha256:planSha,manifestSha256:b3.manifestSha256,applicationStartupVerified:true,scopedHttpAuthorizationVerified:true,authenticatedActors:4,newRevokedSessions:4,activeSessions:0,newDownloadAudits:1,...extra,originalPreserved:true,targetAPreserved:true,targetBPreserved:true,realPosting:false,newGrants:0,productionAuthorized:false};
  }catch(e){result={status:'SUCCESSOR_RUNTIME_CONTINUATION_BLOCKED',phase,reason:e?.code==='ERR_ASSERTION'?'ASSERTION_MISMATCH':/^[A-Z][A-Z0-9_]{2,100}$/.test(e?.message??'')?e.message:'PRIVATE_FAILURE',claimed,automaticRetryAllowed:false,productionAuthorized:false,...(priorProof?{priorRevokedSessionsVerified:priorProof.priorRevokedSessions,priorIssuedBindingsAvailable:false}:{}),...(phase==='HTTP'&&probeCodes?probeCodes:{})};}
- finally{if(launchAttempted&&!stopped)try{await api.stopOwnedApi(claim.plan,handle);}catch{cleanup=true;}try{await cluster?.close();}catch{cleanup=true;}try{await guard?.();}catch{cleanup=true;}try{await source?.close();}catch{cleanup=true;}}
+ finally{if(launchAttempted)try{await stopOwnedApiOnce(apiStopState,()=>api.stopOwnedApi(claim.plan,handle));}catch{cleanup=true;}try{await cluster?.close();}catch{cleanup=true;}try{await guard?.();}catch{cleanup=true;}try{await source?.close();}catch{cleanup=true;}}
  if(cleanup)result={status:'SUCCESSOR_RUNTIME_CONTINUATION_BLOCKED',phase:'CLEANUP',claimed,automaticRetryAllowed:false,productionAuthorized:false};
  if(claimed)try{same(await dir(root),rootId);const write=async(n,v)=>{const f=await open(join(root,n),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);try{await f.writeFile(JSON.stringify(v)+'\n');await f.sync();}finally{await f.close();}};if(!cleanup&&sealProof&&result.status==='SUCCESSOR_RUNTIME_CONTINUATION_VERIFIED')await write('continuation-proof-private.json',sealProof);await write('continuation-result-private.json',result);}catch{result={status:'SUCCESSOR_RUNTIME_CONTINUATION_BLOCKED',phase:'RECEIPT',claimed,automaticRetryAllowed:false,productionAuthorized:false};}
  return result;
