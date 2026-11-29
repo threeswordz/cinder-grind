@@ -1,0 +1,50 @@
+name: Successor historical deployment pack only
+on:
+  push:
+    branches: ['work-successor-historical-pack-driver-20261129']
+permissions:
+  contents: read
+jobs:
+  historical-pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      EXACT_CANDIDATE: 5b9b3e48dc29e8129a4069a6440054e2f855d14b
+      EXACT_RELEASE_COMMIT: 5b9b3e48dc29e8129a4069a6440054e2f855d14b
+      PRIOR_CANDIDATE: 21379cb57ce3d31836b619e35437402986d638a5
+      FROZEN_MAIN: d517b88c9eff001fd829599eb638214896164f0f
+    steps:
+      - name: Checkout exact isolated correction
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 5b9b3e48dc29e8129a4069a6440054e2f855d14b
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source identity and test-only delta
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
+          test "$(git rev-parse origin/main)" = "$FROZEN_MAIN"
+          git merge-base --is-ancestor "$PRIOR_CANDIDATE" HEAD
+          test "$(git diff --name-only "$PRIOR_CANDIDATE" HEAD)" = "$(printf '%s\n' deploy/release-candidate/equipment-successor-preflight.test.mjs deploy/release-candidate/fm02-legacy-preflight.test.mjs deploy/release-candidate/historical-schema-test-projection.mjs)"
+          test -z "$(git diff --name-only "$PRIOR_CANDIDATE" HEAD -- apps/api/prisma/ apps/api/src/ apps/web/src/ .github/)"
+          test "$(find apps/api/prisma/migrations -name migration.sql | wc -l)" -eq 191
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+          cache: pnpm
+      - name: Install exact frozen dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run affected historical deployment-pack test suite
+        run: |
+          set -euo pipefail
+          node --test deploy/release-candidate/*.test.mjs | tee /tmp/historical-pack-result.log
+          grep -Eq '^ℹ fail 0$' /tmp/historical-pack-result.log
+          sudo --non-interactive "$(command -v node)" --test deploy/release-candidate/prototype-browser-executable.test.mjs
+          printf '%s\n' "SUCCESSOR_HISTORICAL_PACK_PASS candidate=$EXACT_CANDIDATE runtimeUnchanged=true fullSuiteExecuted=false"
