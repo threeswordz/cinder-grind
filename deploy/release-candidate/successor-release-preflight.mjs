@@ -134,6 +134,12 @@ export async function verifySuccessorHistoricalIncrement(db,before,approved){
   return {present:false,ids:[]}; // existing rows/grants remain in original digest
  }
  const present=current.length>0;
+ // A later predecessor already containing the complete group keeps all of its
+ // catalog/grants in its own digest; only a new migration increment excludes IDs.
+ if(before===undefined&&present&&!approved){
+  for(const m of current)assert.equal(m.checksum,sha256(readFileSync(sqlPath(m.migration_name))),'Existing successor checksum differs');
+  return {present:false,ids:[]};
+ }
  assert.equal(present,approved&&before!==undefined,'Unexpected successor migration state');
  if(present)for(const m of current)assert.equal(m.checksum,sha256(readFileSync(sqlPath(m.migration_name))),'Applied successor checksum differs');
  const rows=await db.$queryRawUnsafe('SELECT id,permission_code,module_code,description FROM permissions WHERE id=ANY($1::uuid[]) OR permission_code=ANY($2::text[])',successorCatalog.map(p=>p.id),successorCatalog.map(p=>p.permission_code));

@@ -256,13 +256,13 @@ export function classifySchema(previous,candidate){
  const old=stripExactSuccessorSchema(previous),next=stripExactSuccessorSchema(candidate);
  if(old.present&&!next.present)throw Error('HR/accounting successor schema removal prohibited');
  if(!old.present&&next.present){
-  const prior=classifyBeforeHrAccountingSuccessor(old.text,next.text);
+  const prior=old.text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean).join('\n')===next.text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean).join('\n')?'migration-aware-sql-only':classifyBeforeHrAccountingSuccessor(old.text,next.text);
   return prior==='migration-aware-sql-only'?'migration-aware-hr-accounting-successor-schema':'migration-aware-hr-accounting-successor-'+prior.slice('migration-aware-'.length);
  }
  return classifyBeforeHrAccountingSuccessor(old.text,next.text);
 }
 function classifyBeforeHrAccountingSuccessor(previous,candidate){
- if(previous.replace(/\s+/g,' ').trim()===candidate.replace(/\s+/g,' ').trim())return 'migration-aware-sql-only';
+ if(previous===candidate)return 'migration-aware-sql-only';
  const oldSs16=stripSs16ReleaseSchema(previous),newSs16=stripSs16ReleaseSchema(candidate);
  if(oldSs16.present&&!newSs16.present)throw Error('SS16 correction schema removal prohibited');
  if(!oldSs16.present&&newSs16.present)return wrapSs16Mode(classifyPreSs16(previous,newSs16.text));

@@ -53,3 +53,19 @@ assert.throws(()=>assertSuccessorReleaseEvidence({migrationNames:names}));
 assert.throws(()=>assertSuccessorReleaseEvidence({...evidence,migrationNames:names.slice(1)}));
 assert.throws(()=>assertSuccessorReleaseEvidence({...evidence,hrAccountingSuccessor:{...evidence.hrAccountingSuccessor,rollbackAbsence:'FAIL'}}));
 console.log('SUCCESSOR_HISTORICAL_RELEASE_CONTRACT_PASS');
+
+const {verifySuccessorHistoricalIncrement}=await import('./successor-release-preflight.mjs');
+const applied=names.map(migration_name=>({migration_name,checksum:createHash('sha256').update(readFileSync('apps/api/prisma/migrations/'+migration_name+'/migration.sql')).digest('hex')}));
+const mock=(history,rows,grants)=>({$queryRawUnsafe:async sql=>sql.includes('"_prisma_migrations"')?history:sql.includes('FROM permissions')?rows:[{n:grants}]});
+assert.deepEqual(await verifySuccessorHistoricalIncrement(mock([],[],'0'),undefined,true),{present:false,ids:[]});
+assert.deepEqual(await verifySuccessorHistoricalIncrement(mock(applied,successorCatalog,'0'),[],true),{present:true,ids:successorCatalog.map(p=>p.id)});
+assert.deepEqual(await verifySuccessorHistoricalIncrement(mock([],[],'0'),[],false),{present:false,ids:[]});
+await assert.rejects(verifySuccessorHistoricalIncrement(mock(applied,successorCatalog,'0'),[],false));
+await assert.rejects(verifySuccessorHistoricalIncrement(mock(applied.slice(1),successorCatalog,'0'),[],true));
+await assert.rejects(verifySuccessorHistoricalIncrement(mock(applied,successorCatalog,'1'),[],true));
+await assert.rejects(verifySuccessorHistoricalIncrement(mock([{...applied[0],checksum:'bad'},...applied.slice(1)],successorCatalog,'0'),[],true));
+assert.deepEqual(await verifySuccessorHistoricalIncrement(mock(applied,successorCatalog,'9'),applied,false),{present:false,ids:[]});
+// The already validated runtime source is exactly preserved for this release-only
+// increment. A future runtime change requires a new affected evidence binding.
+assert.equal(git('diff','--name-only',successorRuntime,'HEAD','--','apps','packages','deploy/uat','pnpm-lock.yaml'),'');
+console.log('SUCCESSOR_RELEASE_BINDING_PASS');

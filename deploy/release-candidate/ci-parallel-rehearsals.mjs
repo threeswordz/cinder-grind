@@ -1,3 +1,4 @@
+import {assertSuccessorReleaseEvidence,migrationBlobs} from './successor-release-preflight.mjs';
 // CI-only controlled two-lane rehearsal scheduler. Every historical release
 // predecessor still runs the unmodified rehearsal and produces the same evidence.
 // Distinct current-candidate worktrees isolate node_modules, generated clients,
@@ -139,6 +140,16 @@ export async function main() {
     // Never substitute this identity/basic PASS check for the existing full
     // source-specific consolidated verifier after recovery.
     verifyEvidence(GROUPS,release,readFileSync,expectedCi);
+    // Bind the new additive evidence to the exact source migration delta of
+    // EACH historical predecessor, not a self-declared list in the receipt.
+    for(const entry of entries){
+      const proof=JSON.parse(readFileSync(entry.file,'utf8'));
+      const delta=git(['diff','--name-only',entry.previous,release,'--','apps/api/prisma/migrations']).split('\n');
+      const expected=Object.keys(migrationBlobs).filter(n=>delta.includes('apps/api/prisma/migrations/'+n+'/migration.sql')).sort();
+      const observed=(proof.migrationNames??[]).filter(n=>Object.hasOwn(migrationBlobs,n)).sort();
+      if(JSON.stringify(expected)!==JSON.stringify(observed))throw Error('Missing exact successor historical delta: '+entry.name);
+      assertSuccessorReleaseEvidence(proof);
+    }
     completed=true;
   } finally {
     // Do not erase a still-registered worktree after a cleanup failure.
