@@ -1,0 +1,260 @@
+{
+  "schema": "pb5-xp-d01-decision-v1",
+  "status": "PROPOSED_OWNER_DECISION_NOT_RUNTIME_AUTHORITY",
+  "frozenSource": "d517b88c9eff001fd829599eb638214896164f0f",
+  "priorEvidence": "af3f82a00750eb5f5ae9bf3121fa6db929fff4d2",
+  "decision": "XP-D01",
+  "recommendedModel": "A_SOURCE_SPECIFIC_PO_LINES_GROUPED_PRESENTATION",
+  "ownerSelection": null,
+  "br": [
+    {
+      "id": "BR01",
+      "rule": "One Company/supplier/currency purchase order family; single current approved commercial commitment; one number/revision and supplier document."
+    },
+    {
+      "id": "BR02",
+      "rule": "Source-specific PO lines are canonical allocations; immutable approved PR/RFQ/award/Project and line economics. Group only compatible display rows."
+    },
+    {
+      "id": "BR03",
+      "rule": "Physical delivery identity and actual warehouse separate from logical ownership; one evidence root per actual drop, project-scoped custody/GR children, preserve held/damaged/48h constraints."
+    },
+    {
+      "id": "BR04",
+      "rule": "Exact positive Decimal purchase and pinned stock UOM quantities; source and receipt caps transactional per allocation, award and family; no duplicate stock ledger."
+    },
+    {
+      "id": "BR05",
+      "rule": "Source eligibility at create/submit/approve/revise; outstanding approved PO remains unless governed revision/cancellation or source integrity invalidation, subject to decision."
+    },
+    {
+      "id": "BR06",
+      "rule": "Actor/scope, payload-bound replay and current revision checks; deterministic locks, no partial writes on deny."
+    },
+    {
+      "id": "BR07",
+      "rule": "Whole original GR reversal, original project/warehouse/UOM and quantity, once-only, existing reservation/finance guards."
+    },
+    {
+      "id": "BR08",
+      "rule": "Scoped authorized projections and actions, no implicit project-all action rights, no cross-project document leakage."
+    },
+    {
+      "id": "BR09",
+      "rule": "Commitment only; hold consolidated invoices/payments/Actual/Paid and unknown adjustments until ACC02/04 and XP-D04 approval; no GL."
+    },
+    {
+      "id": "BR10",
+      "rule": "Existing single-project routes and immutable history preserved; additive forward-only scoped migration after approval."
+    },
+    {
+      "id": "BR11",
+      "rule": "XP04 budget/emergency separate; no bypass existing controls or auto budget change; held where existing safe control not defined."
+    }
+  ],
+  "ac": [
+    {
+      "id": "AC01",
+      "rules": [
+        "BR01",
+        "BR02"
+      ],
+      "input": "one PO with two approved same-supplier source lines A18/B2, THB100/bag",
+      "expected": "single PO number/revision; grouped supplier row 20; internal A18/B2; THB2,000 once; A1,800/B200",
+      "evidence": [
+        "central",
+        "direct"
+      ]
+    },
+    {
+      "id": "AC02",
+      "rules": [
+        "BR02"
+      ],
+      "input": "same material but incompatible price/specification/UOM or currency; wrong company/supplier/award",
+      "expected": "separate display grouping for compatible same-PO terms; reject incompatible company/supplier/currency/source; never blend quantities or prices",
+      "evidence": [
+        "wrong-sources"
+      ]
+    },
+    {
+      "id": "AC03",
+      "rules": [
+        "BR03",
+        "BR04"
+      ],
+      "input": "central physical drop E1: observed/accepted 20; allocation A18/B2; central warehouse",
+      "expected": "one evidence identity, two scoped custody/GR records, stock A18/B2, remaining 0/0; physical total 20 not 40",
+      "evidence": [
+        "central"
+      ]
+    },
+    {
+      "id": "AC04",
+      "rules": [
+        "BR03",
+        "BR04"
+      ],
+      "input": "direct E1 A18 at site A, E2 B2 at site B",
+      "expected": "one PO; distinct drop IDs; A18/B2 on respective sites; remaining 0/0",
+      "evidence": [
+        "direct"
+      ]
+    },
+    {
+      "id": "AC05",
+      "rules": [
+        "BR03",
+        "BR04"
+      ],
+      "input": "partial E1 A10 then E2 A8 then E3 B2",
+      "expected": "remaining A8/B2 then A0/B2 then A0/B0; original receipts unchanged",
+      "evidence": [
+        "partial"
+      ]
+    },
+    {
+      "id": "AC06",
+      "rules": [
+        "BR03"
+      ],
+      "input": "destination absent at PO approval; later actual warehouse selected",
+      "expected": "no stock until approved GR; optional intent never creates inventory",
+      "evidence": [
+        "destination-unknown"
+      ]
+    },
+    {
+      "id": "AC07",
+      "rules": [
+        "BR04",
+        "BR06"
+      ],
+      "input": "A10 posted then attempt A9; serialized competing A10+A10 in both orders",
+      "expected": "deny A9; at most one A10 succeeds; no partial mutations; native race still required",
+      "evidence": [
+        "cumulative-replay",
+        "competing-receipts-either-order"
+      ]
+    },
+    {
+      "id": "AC08",
+      "rules": [
+        "BR05",
+        "BR06"
+      ],
+      "input": "returned/cancelled PR before new PO approval; stale PO revision; cancelled/unapproved PO",
+      "expected": "deny new invalid source/GR; no replacement history or posted stock mutation",
+      "evidence": [
+        "inactive-demand",
+        "stale-approved-revision",
+        "cancelled-po",
+        "unapproved-po"
+      ]
+    },
+    {
+      "id": "AC09",
+      "rules": [
+        "BR05"
+      ],
+      "input": "PR changed after approved PO; no newer approved PO/cancellation; then governed revision/cancel",
+      "expected": "proposal: still-valid approved commitment remains, no silent invalidation; block new/revised approval using ineligible source; governed revision/cancel only; deny stale/cancelled receipt; owner selection required",
+      "evidence": [
+        "NEW_DECISION"
+      ]
+    },
+    {
+      "id": "AC10",
+      "rules": [
+        "BR06"
+      ],
+      "input": "same key and normalized payload, then changed qty/warehouse/award/revision; revoked actor",
+      "expected": "exact replay returns original no effects; altered conflict; revoked actor denied before replay disclosure",
+      "evidence": [
+        "normalized-exact-replay",
+        "changed-replay-fields",
+        "replay-revoked-and-cross-company"
+      ]
+    },
+    {
+      "id": "AC11",
+      "rules": [
+        "BR07"
+      ],
+      "input": "A10 at central then A8 at A-site and B2 at central; reverse original A10; repeat and changed reason",
+      "expected": "central/A removed only; A-site/A8 and central/B2 unchanged; remaining A10/B0; replay once; changed reason or retarget deny; approved invoice/reserved stock guard retained",
+      "evidence": [
+        "reverse-one-partial-not-all",
+        "no-reversal-reallocation",
+        "reversal-releases-only-original-capacity"
+      ]
+    },
+    {
+      "id": "AC12",
+      "rules": [
+        "BR08"
+      ],
+      "input": "A-only employee requests A projection, B record, combined PDF/aggregate/evidence, or action across both; inactive employee",
+      "expected": "only authorized A rows/stock/cost, no full PDF/source doc/count/other-project leakage; deny other scope/action",
+      "evidence": [
+        "scope-safe-projection",
+        "replay-revoked-and-cross-company"
+      ]
+    },
+    {
+      "id": "AC13",
+      "rules": [
+        "BR09"
+      ],
+      "input": "consolidated source invoice, payment, actual/paid or nonzero unallocated shared charges",
+      "expected": "hold consolidated finance and posting; distinguish unsupported from zero; do not split supplier reference or fabricate allocation; block ambiguous commercial adjustment until approved basis",
+      "evidence": [
+        "finance-hold"
+      ]
+    },
+    {
+      "id": "AC14",
+      "rules": [
+        "BR10"
+      ],
+      "input": "normal legacy single-project PR→PO→GR→invoice→payment and existing history",
+      "expected": "same interfaces, source links, approval, numbers and ledger; fresh/populated upgrade + separate restore required",
+      "evidence": [
+        "FUTURE_RUNTIME"
+      ]
+    },
+    {
+      "id": "AC15",
+      "rules": [
+        "BR03",
+        "BR04"
+      ],
+      "input": "E1 physical observed 20: A18+B2 assigned, 1 B damaged; duplicate evidence child or exceeding accepted quantity",
+      "expected": "one evidence identity; A18/B1 available only after approval, B1 held; remaining A0/B1; no duplicated document or stock; conflicting evidence rejected",
+      "evidence": [
+        "NEW_DECISION"
+      ]
+    },
+    {
+      "id": "AC16",
+      "rules": [
+        "BR11"
+      ],
+      "input": "over-budget or emergency request invokes XP01 consolidated path",
+      "expected": "no budget exception or bypass; retain applicable existing controls; if no safe existing check, hold until XP04; PM03/DEC047 unchanged",
+      "evidence": [
+        "FUTURE_RUNTIME"
+      ]
+    }
+  ],
+  "openDecisions": [
+    "XP-D01",
+    "XP-D02",
+    "XP-D03",
+    "XP-D04",
+    "XP-D05",
+    "XP-D06",
+    "XP-D07"
+  ],
+  "runtimeAuthorized": false
+}

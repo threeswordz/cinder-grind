@@ -1,0 +1,14 @@
+XP-D01 decision matrix validation — offline JavaScript assertions before publication
+PASS 11 unique BR
+PASS 16 unique AC
+PASS all AC map to valid BR
+PASS all BR have AC
+PASS prior evidence references resolve
+PASS prior output 22 recorded passes
+PASS all seven decisions preserved
+PASS explicit unselected model and no runtime authority
+PASS sample quantity and commercial reconciliation
+PASS partial receipt remaining
+PASS original reversal isolation
+PASS damaged central drop
+12/12 structural/reference/arithmetic assertions; previous 22/22 recorded reference cases reused, NOT rerun. No runtime proof.
