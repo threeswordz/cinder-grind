@@ -33,7 +33,7 @@ function ScopedPanel({user,scopeId,language}:Props){
  const retry=useRef<(()=>Promise<unknown>)|null>(null);
  const lock=useRef(false);
  const query=useQuery({queryKey:['hr03-synthetic',user.id,user.companyId,scopeId,[...user.permissions].sort().join(','),[...user.roleCodes].sort().join(','),after??'',historyId??'',beforeVersion??0],
-  queryFn:()=>listHr03(scopeId,historyId?{requestId:historyId,beforeVersion}:{after}),retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
+  queryFn:()=>listHr03(scopeId,historyId?{requestId:historyId,...(beforeVersion!==undefined?{beforeVersion}:{})}:after!==undefined?{after}:{}),retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
  const data=query.isError?undefined:query.data;
  const run=async(fn:()=>Promise<unknown>)=>{
   if(lock.current)return;lock.current=true;setBusy(true);setFailed(false);setSuccess(false);retry.current=fn;
@@ -65,13 +65,13 @@ function ScopedPanel({user,scopeId,language}:Props){
   const command:Hr03Decision={expectedVersion:review.row.version,expectedStep:review.row.step,action,...(review.reason.trim()?{reason:review.reason}:{})};
   const revisionId=review.row.revisionId;void run(()=>decideHr03(scopeId,revisionId,command));
  };
- if(!data)return <Stack spacing={1}><Typography variant="h6">{t.title}</Typography><Alert severity={query.isError?'warning':'info'}>{query.isError?t.error:t.scope}</Alert>
+ if(!data)return <Stack spacing={1} data-testid="hr03-unavailable"><Typography variant="h6">{t.title}</Typography><Alert severity={query.isError?'warning':'info'}>{query.isError?t.error:t.scope}</Alert>
   <Button onClick={()=>void query.refetch()} disabled={query.isFetching}>{t.refresh}</Button></Stack>;
  const draftStillAllowed=!!draft&&data.canMake&&(draft.operation==='REQUEST'||data.items.some(row=>row.requestId===draft.requestId&&row.version===draft.expectedVersion&&(draft.operation==='RESUBMISSION'?row.canResubmit:row.canAmend)));
  const reviewStillAllowed=!!review&&data.items.some(row=>row.revisionId===review.row.revisionId&&row.canReview);
- return <Stack spacing={2}>
+ return <Stack spacing={2} data-testid="hr03-request-panel">
   <Typography variant="h6">{t.title} — {data.employeeCode} / {data.employeeName}</Typography><Alert severity="info">{t.scope}</Alert>
-  {failed&&<Alert severity="warning">{t.error}</Alert>}{success&&<Alert severity="success">{t.success}</Alert>}
+  {failed&&<Alert severity="warning" data-testid="hr03-command-failed">{t.error}</Alert>}{success&&<Alert severity="success" data-testid="hr03-command-recorded">{t.success}</Alert>}
   <Stack direction="row" gap={1} flexWrap="wrap">
    <Button disabled={busy||query.isFetching} onClick={()=>void query.refetch()}>{t.refresh}</Button>
    {data.canMake&&<Button disabled={busy||!!draft||!!review} onClick={()=>start('REQUEST')}>{t.newRequest}</Button>}
@@ -82,7 +82,7 @@ function ScopedPanel({user,scopeId,language}:Props){
     data.nextCursor&&<Button disabled={busy||!!draft||!!review} onClick={()=>setAfter(data.nextCursor??undefined)}>{t.next}</Button>}
   </Stack>
   {failed&&retry.current&&<Button disabled={busy} onClick={()=>{const fn=retry.current;if(fn)void run(fn);}}>{t.retry}</Button>}
-  {draft&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
+  {draft&&<Paper variant="outlined" sx={{p:2}} data-testid="hr03-maker-form"><Stack spacing={1}>
    <Typography>{draft.operation}</Typography>
    {data.kind==='LEAVE'&&<TextField label={t.leaveType} value={draft.leaveType} disabled={busy||failed||draft.fixedFacts||!draftStillAllowed} onChange={e=>edit({leaveType:e.target.value})}/>}
    {draft.days.map((day,i)=><Stack key={i} direction={{xs:'column',sm:'row'}} gap={1}>
@@ -96,13 +96,13 @@ function ScopedPanel({user,scopeId,language}:Props){
    <TextField label={t.reason} multiline value={draft.reason} disabled={busy||failed||!draftStillAllowed} onChange={e=>edit({reason:e.target.value})}/>
    <Button variant="contained" disabled={busy||failed||!valid||!draftStillAllowed} onClick={send}>{t.send}</Button><Button disabled={busy} onClick={close}>{t.close}</Button>
   </Stack></Paper>}
-  {review&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
+  {review&&<Paper variant="outlined" sx={{p:2}} data-testid="hr03-review-form"><Stack spacing={1}>
    <Typography>{review.row.requestId} / v{review.row.version} / {review.row.step}</Typography>
    <TextField label={t.reason} multiline value={review.reason} disabled={busy||failed||!reviewStillAllowed} onChange={e=>setReview(old=>old?{...old,reason:e.target.value}:old)}/>
    <Stack direction="row" gap={1}>{(['APPROVE','REJECT','RETURN'] as const).map(action=><Button key={action} disabled={busy||failed||!reviewStillAllowed||review.reason.length>1000||(action!=='APPROVE'&&!review.reason.trim())} onClick={()=>decide(action)}>{action==='APPROVE'?t.approve:action==='REJECT'?t.reject:t.return}</Button>)}</Stack><Button disabled={busy} onClick={close}>{t.close}</Button>
   </Stack></Paper>}
   {!data.items.length&&<Typography>{t.empty}</Typography>}
-  {data.items.map(row=><Paper key={row.revisionId} variant="outlined" sx={{p:2}}><Stack spacing={1}>
+  {data.items.map(row=><Paper key={row.revisionId} variant="outlined" sx={{p:2}} data-testid="hr03-request-revision" data-request-id={row.requestId} data-revision-id={row.revisionId} data-version={row.version}><Stack spacing={1}>
    <Typography>{row.operation} / v{row.version} / {row.state} / {row.current?'●':'○'}</Typography>
    <Typography variant="caption">{row.requestId}{row.resubmittedFromRevisionId?' ← '+row.resubmittedFromRevisionId:''}</Typography>
    <Typography>{row.leaveType??''} {row.reason}</Typography>
