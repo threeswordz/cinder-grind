@@ -1,0 +1,137 @@
+import { ForbiddenException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+
+import { AuthenticatedUserContext } from '../auth/auth.types';
+import { PrismaService } from '../prisma/prisma.service';
+
+// Dormant XP-D01 shared foundation. No route/module imports until all authority
+// writers, restricted DB role and direct-SQL guard admission gates are satisfied.
+function denied(): never {
+  throw new ForbiddenException({
+    code: 'XP_AUTHORITY_DENIED',
+    detail: 'Current authority does not permit this operation.',
+  });
+}
+
+function intersection(original: readonly string[], current: readonly string[]): string[] {
+  const allowed = new Set(current);
+  return [...new Set(original.filter((value) => allowed.has(value)))].sort();
+}
+
+type RequestIdentity = Readonly<{
+  sessionId: string;
+  userId: string;
+  companyId: string;
+  roleCodes: readonly string[];
+  permissions: readonly string[];
+  csrfTokenHash: string;
+}>;
+
+function snapshot(auth: AuthenticatedUserContext): RequestIdentity {
+  return {
+    sessionId: auth.sessionId,
+    userId: auth.userId,
+    companyId: auth.companyId,
+    roleCodes: [...auth.roleCodes],
+    permissions: [...auth.permissions],
+    csrfTokenHash: auth.csrfTokenHash,
+  };
+}
+
+async function resolveLive(tx: Prisma.TransactionClient, original: RequestIdentity) {
+  const session = await tx.userSession.findUnique({
+    where: { id: original.sessionId },
+    select: {
+      revokedAt: true,
+      expiresAt: true,
+      user: {
+        select: {
+          id: true,
+          companyId: true,
+          isActive: true,
+          email: true,
+          displayName: true,
+          company: { select: { id: true, isActive: true } },
+          employee: { select: { id: true, companyId: true, isActive: true } },
+          userRoles: {
+            select: {
+              companyId: true,
+              role: {
+                select: {
+                  companyId: true,
+                  isActive: true,
+                  roleCode: true,
+                  rolePermissions: {
+                    select: { permission: { select: { permissionCode: true } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  if (!session || session.revokedAt || session.expiresAt.getTime() <= Date.now()) denied();
+  const user = session.user;
+  if (
+    user.id !== original.userId || user.companyId !== original.companyId ||
+    !user.isActive || !user.company.isActive || user.company.id !== original.companyId ||
+    !user.employee?.isActive || user.employee.companyId !== original.companyId
+  ) denied();
+
+  // Reject malformed cross-company assignments rather than using them as grants.
+  if (user.userRoles.some(({ companyId, role }) =>
+    companyId !== original.companyId || role.companyId !== original.companyId,
+  )) denied();
+  const roles = user.userRoles.map(({ role }) => role).filter((role) => role.isActive);
+  const effective: AuthenticatedUserContext = {
+    sessionId: original.sessionId,
+    userId: user.id,
+    companyId: user.companyId,
+    email: user.email,
+    displayName: user.displayName,
+    roleCodes: intersection(original.roleCodes, roles.map((role) => role.roleCode)),
+    permissions: intersection(original.permissions, roles.flatMap((role) =>
+      role.rolePermissions.map(({ permission }) => permission.permissionCode),
+    )),
+    // Retain request CSRF context; never select or disclose token hashes from DB.
+    csrfTokenHash: original.csrfTokenHash,
+  };
+  return { effective, expiresAt: session.expiresAt };
+}
+
+export type XpAuthorityReadTransaction = Readonly<{
+  tx: Prisma.TransactionClient;
+  auth: AuthenticatedUserContext;
+  epoch: bigint;
+}>;
+
+/**
+ * Internal transaction boundary for future scope-sensitive XP operations.
+ * Work MUST use only this tx and effective auth, enforce its action permissions
+ * and all affected Project scopes before lookup/response, and perform no
+ * external side effects. Return only a detached authorized result, not tx/auth.
+ * No route admission until the complete writer/role/guard contract is proven.
+ * Serialization errors propagate: callers must not resume the failed tx.
+ */
+export async function withXpAuthorityRead<T>(
+  prisma: PrismaService,
+  request: AuthenticatedUserContext,
+  work: (context: XpAuthorityReadTransaction) => Promise<T>,
+): Promise<T> {
+  const original = snapshot(request);
+  return prisma.$transaction(async (tx) => {
+    // First application SQL statement; do not perform a pre-fence authority read.
+    const rows = await tx.$queryRaw<{ epoch: bigint }[]>`
+      SELECT public.xp_authority_epoch_shared(${original.companyId}::uuid) AS epoch
+    `;
+    if (rows.length !== 1 || typeof rows[0]?.epoch !== 'bigint' || rows[0].epoch < 0n) denied();
+    const { effective, expiresAt } = await resolveLive(tx, original);
+    const result = await work({ tx, auth: effective, epoch: rows[0].epoch });
+    // PostgreSQL transaction time is fixed; use wall clock before returning
+    // from the callback so a late expiry rolls back DB effects too.
+    if (expiresAt.getTime() <= Date.now()) denied();
+    return result;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
