@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {compareSnapshots,schemaDifference,verifyBlockedReceipt,cleanupStartedAt} from './successor-b3-compare-diagnostic.mjs';
+const fixture=()=>{const a={database:{cluster:'1',oid:1,database:'a',role:'ra'},full:{tables:{permissions:['p']},history:['h'],historicalMigrationRows:['r']},migrationRows:['r','r2'],schema:'schema',storage:{documents:['d'],uploads:[],hrkeys:['k']},documents:{count:1,decrypted:1,digest:'x'},sessions:0};const b=structuredClone(a);b.database={cluster:'2',oid:2,database:'b',role:'rb'};return {a,b};};
+test('exact independent comparison',()=>{const {a,b}=fixture();assert.deepEqual(compareSnapshots(a,b).mismatchDomains,[]);});
+for(const [domain,mutate] of [['businessRows',b=>b.full.tables.permissions.push('bad')],['migrationHistory',b=>b.full.history.push('bad')],['historicalMigrationRows',b=>b.full.historicalMigrationRows.push('bad')],['allMigrationRows',b=>b.migrationRows.push('bad')],['schema',b=>b.schema='bad'],['storage',b=>b.storage.hrkeys=[]],['documents',b=>b.documents.digest='bad'],['quiescence',b=>b.sessions=1],['distinctDatabase',b=>b.database.cluster='1']])test('classifies '+domain,()=>{const {a,b}=fixture();mutate(b);assert.deepEqual(compareSnapshots(a,b).mismatchDomains,[domain]);});
+test('multiple discrepancies are independently classified',()=>{const {a,b}=fixture();b.schema='bad';b.storage.documents=[];assert.deepEqual(compareSnapshots(a,b).mismatchDomains,['schema','storage']);});
+test('normalizes owner and generated restrict markers only for redacted diagnostics',()=>{assert.deepEqual(schemaDifference('-- Name: foo; Owner: a\n\\restrict abc\n\\unrestrict abc','-- Name: foo; Owner: b\n\\restrict xyz\n\\unrestrict xyz','a','b'),{removedLineCount:0,addedLineCount:0,changedCheckConstraints:[],onlyNamedCheckLines:false,orderOnly:false});});
+test('reports CHECK name, never SQL content',()=>{const diff=schemaDifference('  CONSTRAINT example_check CHECK (secret_a)','  CONSTRAINT example_check CHECK (secret_b)','a','b');assert.deepEqual(diff,{removedLineCount:1,addedLineCount:1,changedCheckConstraints:['example_check'],onlyNamedCheckLines:true,orderOnly:false});assert.ok(!JSON.stringify(diff).includes('secret'));});
+test('other DDL differences are not classified as CHECK-only',()=>{assert.equal(schemaDifference('CREATE TABLE a();','CREATE TABLE b();','a','b').onlyNamedCheckLines,false);});
+test('order differences remain visible',()=>{assert.equal(schemaDifference('a\nb','b\na','a','b').orderOnly,true);});
+const blocked=()=>({status:'SUCCESSOR_PHASE_B3_BLOCKED',phase:'COMPARE',reason:'ASSERTION_MISMATCH',claimed:true,automaticRetryAllowed:false,productionAuthorized:false});
+test('accept exact blocked admission',()=>verifyBlockedReceipt(blocked()));
+for(const [k,v] of [['phase','CAPTURE_A'],['reason','OTHER'],['claimed',false],['automaticRetryAllowed',true],['productionAuthorized',true],['status','SUCCESSOR_PHASE_B3_DATA_RESTORE_VERIFIED']])test('reject incorrect '+k,()=>assert.throws(()=>verifyBlockedReceipt({...blocked(),[k]:v}),/BLOCKED_RECEIPT/));
+
+const started=()=>({pin:{id:'pinned'},startConfirmed:true,initialStarted:'2026-11-29T08:00:00Z'});
+const observed=()=>({Id:'pinned',State:{Running:true,StartedAt:'2026-11-29T09:00:00Z'}});
+test('confirmed start with failed first inspection permits pinned cleanup',()=>assert.equal(cleanupStartedAt(started(),observed()),observed().State.StartedAt));
+test('unconfirmed start cannot stop a running target',()=>assert.throws(()=>cleanupStartedAt({...started(),startConfirmed:false},observed()),/STOP_IDENTITY/));
+test('different container identity cannot be stopped',()=>assert.throws(()=>cleanupStartedAt(started(),{...observed(),Id:'other'}),/STOP_IDENTITY/));
+test('unchanged lifecycle cannot be stopped',()=>{const c=observed();c.State.StartedAt=started().initialStarted;assert.throws(()=>cleanupStartedAt(started(),c),/STOP_IDENTITY/);});
+test('observed restart cannot be stopped',()=>assert.throws(()=>cleanupStartedAt({...started(),startedAt:'2026-11-29T08:30:00Z'},observed()),/STOP_IDENTITY/));
+test('observed exact lifecycle permits cleanup',()=>assert.equal(cleanupStartedAt({...started(),startedAt:observed().State.StartedAt},observed()),observed().State.StartedAt));
+test('invalid timestamp cannot be stopped',()=>{const c=observed();c.State.StartedAt='invalid';assert.throws(()=>cleanupStartedAt(started(),c),/STOP_IDENTITY/);});
