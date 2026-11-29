@@ -205,7 +205,7 @@
       "id": "ACC-01",
       "remaining": 10,
       "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
-      "next": "10h residual conservative allocation for governed merge/post-main verification and unresolved accounting configuration/acceptance. Recovery execution 0h. No real posting or grants."
+      "next": "Merged tree-equal; applicable DEC-053 post-main receipt pending, accounting configuration/acceptance still gated. 10h residual allowance unchanged until next verified reconciliation."
     }
   ],
   "confidence": "LOW_PROVISIONAL",
@@ -538,7 +538,7 @@
       "classification": "CURRENT_EVIDENCE_BACKED_REMAINING_ESTIMATE",
       "remaining": 10,
       "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
-      "next": "10h residual conservative allocation for governed merge/post-main verification and unresolved accounting configuration/acceptance. Recovery execution 0h. No real posting or grants.",
+      "next": "Merged tree-equal; applicable DEC-053 post-main receipt pending, accounting configuration/acceptance still gated. 10h residual allowance unchanged until next verified reconciliation.",
       "exit": "Double-entry audit, THB, periods, trial balance"
     },
     {
@@ -874,7 +874,7 @@
     "pr": 474,
     "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
     "fullRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46237752824",
-    "status": "TECHNICAL_CANDIDATE_CERTIFIED_READY_UNMERGED_OWNER_MERGE_GATE",
+    "status": "MERGED_TREE_EQUAL_DEC053_INTEGRATION_PENDING",
     "focusedNativeRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46237269520",
     "focusedNative": "PASS",
     "independentReview": "PASS_EXACT_HEAD",
@@ -883,11 +883,19 @@
     "recoveryBuilderRemainingHours": 0,
     "runtimeReceipt": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7257326962",
     "runtimeOperator": "813ad879afce7603c4a6ba9829d08a96dbec924b",
-    "ownerMergeAuthorization": "PENDING",
+    "ownerMergeAuthorization": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7257574329",
     "humanUat": "DEFERRED_NOT_ACCEPTED",
     "newGrants": 0,
     "realPosting": false,
-    "productionAuthorized": false
+    "productionAuthorized": false,
+    "main": "2424f872344f226ed7fa02e185a6b230d9e22a35",
+    "candidateTree": "b4aeab3592675c222b6f1ce438cdd062149014bc",
+    "mainTreeEqual": true,
+    "mainParent": "d517b88c9eff001fd829599eb638214896164f0f",
+    "mainIntegrationRun": "https://github.com/threeswordz/cinder-grind/actions/runs/46274781141",
+    "mainIntegrationPlanner": "REVIEWED_TREE_REUSE_ELIGIBLE",
+    "mainIntegrationReceipt": "PENDING",
+    "fullSuiteExecutedOnMain": null
   },
   "preparationEvidence": [
     {
@@ -914,5 +922,16 @@
       "evidence": "https://github.com/threeswordz/cinder-grind/issues/473#issuecomment-7252172962",
       "runtime": "isolated JavaScript core"
     }
-  ]
+  ],
+  "latestCoordinationCycle": {
+    "previousWorkingHours": 1119,
+    "revisedWorkingHours": 1119,
+    "previousActiveHours": 15,
+    "revisedActiveHours": 15,
+    "newScopeHours": 0,
+    "retiredHours": 0,
+    "actualLaborHours": null,
+    "correctiveReworkHours": null,
+    "basis": "Owner-authorized squash merge and exact tree equality; wait for applicable DEC053 receipt before allocating further shared exit retirement; no double credit."
+  }
 }
