@@ -1,14 +1,13 @@
-name: Integrated successor corrected HTTP fixture and pending web check
+name: Successor remaining concurrency denial and populated paired recovery
 on:
   push:
     branches: ['work-hr02-native-focused-20261129']
 permissions:
   contents: read
 jobs:
-  integrated:
-    name: Integrated actual overtime persistence and disposable runtime
+  successor:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:17.11-alpine
@@ -24,29 +23,31 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      EXACT_CANDIDATE: 6708e6c6c5eda83cb6ba664a53dc6ea1da0b7d2b
-      PRIOR_INTEGRATED: 9b35fc2115f288117bcddc14f23cf7d58cc9f9af
+      EXACT_CANDIDATE: 82ef97c3b66860ae122604402a95dc1a4cc6aec6
+      PRIOR_INTEGRATED: 6708e6c6c5eda83cb6ba664a53dc6ea1da0b7d2b
       FROZEN_MAIN: d517b88c9eff001fd829599eb638214896164f0f
-      EXPECTED_PATHS: apps/api/src/successor/successor-disposable.integration.spec.ts
+      EXPECTED_PATHS: apps/api/src/hr/requests/synthetic-site-leave.service.ts apps/api/src/successor/successor-concurrency.integration.spec.ts deploy/release-candidate/successor-populated-recovery.mjs deploy/release-candidate/successor-populated-recovery.sh docs/ERP-SUCCESSOR-CONCURRENCY-RECOVERY-2026-11-29.md
       DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public
       NODE_ENV: test
+      SUCCESSOR_DISPOSABLE_CONFIRMED: YES
+      PG_CONTAINER: ${{ job.services.postgres.id }}
     steps:
       - name: Checkout exact integrated candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 6708e6c6c5eda83cb6ba664a53dc6ea1da0b7d2b
+          ref: 82ef97c3b66860ae122604402a95dc1a4cc6aec6
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify fixture-only delta and preserved migration inventory
-        id: paths
+      - name: Verify affected paths and preserved schema
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
           git merge-base --is-ancestor "$PRIOR_INTEGRATED" HEAD
           test "$(git diff --name-only "$PRIOR_INTEGRATED" HEAD)" = "$(printf '%s\n' $EXPECTED_PATHS | sort)"
-          test -z "$(git diff --name-only "$PRIOR_INTEGRATED" HEAD -- apps/api/prisma/)"
-          test -z "$(git diff --name-status --diff-filter=CDMRTUXB "$FROZEN_MAIN" HEAD -- apps/api/prisma/migrations/)"
+          test -z "$(git diff --name-only "$PRIOR_INTEGRATED" HEAD -- apps/api/prisma/ apps/web/)"
           test "$(find apps/api/prisma/migrations -name migration.sql | wc -l)" -eq 191
+          bash -n deploy/release-candidate/successor-populated-recovery.sh
+          node --check deploy/release-candidate/successor-populated-recovery.mjs
       - name: Set up pnpm
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
         with:
@@ -57,23 +58,11 @@ jobs:
         with:
           node-version: 24.21.0
           cache: pnpm
-      - name: Install frozen dependencies
-        id: install
-        run: pnpm install --frozen-lockfile
-      - name: Generate client for disposable test setup
-        run: pnpm prisma:generate
-      - name: Prepare disposable database for corrected HTTP test
-        run: pnpm prisma:migrate:deploy
-      - name: Compile integrated API
+      - name: Install dependencies and generate disposable client
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm prisma:generate
+      - name: Compile affected API and new test
         run: pnpm --filter @construction-erp/api build
-      - name: Execute new combined native HTTP evidence test only
-        run: |
-          node --test --test-concurrency=1 apps/api/dist/successor/successor-disposable.integration.spec.js
-          printf '%s\n' "SUCCESSOR_INTEGRATED_EVIDENCE_PASS candidate=$EXACT_CANDIDATE fullSuiteExecuted=false"
-      - name: Typecheck combined web source (not executed in prior run)
-        if: ${{ !cancelled() && steps.paths.outcome == 'success' && steps.install.outcome == 'success' }}
-        run: pnpm --filter ./apps/web typecheck
-      - name: Record bounded receipt
-        run: |
-          test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
-          printf '%s\n' "SUCCESSOR_INTEGRATED_FOCUSED_PASS candidate=$EXACT_CANDIDATE freshDisposable=true priorSchemaProof=46231750520 populatedUpgradeExecuted=false browserExecuted=false fullSuiteExecuted=false"
+      - name: Populated predecessor upgrade, new concurrency cases and separate paired restore
+        run: bash deploy/release-candidate/successor-populated-recovery.sh
