@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- successor-squash-integration-20261129 -->
+
+**29 Nov 2026 SGT — Working ERP 1,119h → 0h; active successor 15h; conditional 1,068h.** Frozen prototype 8/8, GL3/10. [PR474](https://github.com/threeswordz/cinder-grind/pull/474) merged via authorized expected-head squash, new main `2424f872344f226ed7fa02e185a6b230d9e22a35`, parent frozen `d517b88c9eff001fd829599eb638214896164f0f`, identical reviewed tree `b4aeab3592675c222b6f1ce438cdd062149014bc`. [Owner authorization](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7257574329). [Main run 46274781141](https://github.com/threeswordz/cinder-grind/actions/runs/46274781141): planner PASS, REVIEWED_TREE_REUSE_ELIGIBLE; fresh integration receipt pending. No manually triggered CI, Mac replay or Codex. [Current forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+No newly earned work-hours; estimate unchanged pending complete DEC-053 receipt. +0 scope, −0 retirement; actual labor and corrective rework unmeasured. All seven lane gates and prior recovery receipts preserved. No real business acceptance, posting, grants, statutory activation or Production. No successor runtime entry until applicable post-main and business gates. Previous dashboard below is historical.
+
+---
+
 <!-- successor-retained-technical-certification-20261129 -->
 
 **29 Nov 2026 SGT — Working ERP 1,119h → 0h; conditional 1,068h.** Frozen technical prototype 8/8; GL3/10 unchanged. Main d517b88c; [PR474](https://github.com/threeswordz/cinder-grind/pull/474) Ready/unmerged at edac2c99ce023c9098f59a485e4a060efaca20f3. [Reconciled forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json) (bfdaa882fa4cea79dc4d83b9d5b79576e4baa538).
