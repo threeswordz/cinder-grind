@@ -1,0 +1,2 @@
+companyCode,projectCode,sourceRevisionKey,sourceLineKey,clientLineKey,description,uomCode,customerQuantity,pricingMode,manualRate,sharePercent
+SYN_A,P01,SYN_REV1,SYN_LINE1,C001,Synthetic client material,EA,100.0000,MANUAL,15.0000,100.0000

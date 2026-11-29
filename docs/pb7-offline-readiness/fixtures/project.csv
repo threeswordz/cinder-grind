@@ -1,0 +1,2 @@
+companyCode,projectCode,projectName,customerCode,statusCode,contractValue,contractCurrencyCode,plannedStartDate,plannedCompletionDate,location,description,isActive
+SYN_A,P01,Synthetic Site,C01,SYN_ACTIVE,100000.00,THB,2027-01-01,2027-03-31,,,true

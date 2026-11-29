@@ -1,0 +1,14 @@
+# PB7 offline synthetic validation fixtures
+
+Authority: [#473 accelerated instruction](https://github.com/threeswordz/cinder-grind/issues/473#issuecomment-7252103678), [#414 coordinator](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7252097524), [prior exact handoff](../PB7-GL04-09-10-READINESS-2026-11-29.md). Frozen main d517b88c9eff001fd829599eb638214896164f0f; prior PB7 head 1064fb8a65fd5788a3832b043bf18f997ec97a83. No runtime, imports, API/database calls, credentials, grant changes, CI or Production.
+
+Run locally with existing Node (no package install), from repository root:
+```sh
+node docs/pb7-offline-readiness/validate.mjs
+node docs/pb7-offline-readiness/validate.mjs --self-test
+```
+The validator reads only bundled CSV fixtures; reject manifest prints file/row/field/reason, not raw values. A rejection exits nonzero; no data is written. Valid-shape row counts are not acceptance counts; any structural, cross-reference, balance or mapping error rejects the entire batch. Totals suppressed on rejection. The synthetic reference-key file explicitly replaces unresolved placeholders with dummy keys; not canonical enums/status/approved source revision/account/period or authority. No actual employee private data. Scope: THB only; unsigned exact decimal strings, manual customer pricing, synthetic staging references, one active site warehouse per active project, UOM precision 0–4, line-level half-up satang totals. This is a bounded offline precheck, not the canonical import-service implementation, effective permissions, or full accounting/payroll/BOQ contract. Real service mapping, reference approval, candidate-specific authorization, reconciliation, review, actual rehearsal and human acceptance remain separate.
+
+The pinned source worksheet ([112 rows, 14 columns](https://github.com/threeswordz/cinder-grind/blob/d63b884752c2373b45fcb9b636b4bca0a25929cb/docs/ERP-112-UAT-EXECUTION-2026-11-29.csv)) remains unchanged. Source ID/role extract and case mapping are fixture copies; the embedded expected set is derived from the pinned source. Both CSVs must match exact 112 ID/role pairs, with no duplicate, no PASS/ACCEPTED; no UAT outcome or reviewer generated. Preserve original worksheet and prior evidence.
+
+Verified before publication: the exact validator core and selfTest functions executed in the isolated JavaScript tool runtime against the exact generated CSV fixture strings, 38/38 synthetic assertions passed. Node filesystem CLI wrapper not separately executed in that runtime. No CI or actual application validation. Clean result: cost 125000 satang, client 150000 satang, debit=credit=100000 satang, 112 mapped IDs, 0 imports/0 UAT accepted. See evidence JSON. Re-run Node commands independently when integrating. Conditional 265h → 265h, zero retirement claimed; coordinator owns estimation and integration. 

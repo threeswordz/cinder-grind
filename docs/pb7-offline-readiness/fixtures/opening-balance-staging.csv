@@ -1,0 +1,3 @@
+companyCode,periodKey,accountKey,sourceReference,debitSatang,creditSatang
+SYN_A,SYN_PERIOD,SYN_DR,SYN-OPEN-1,100000,0
+SYN_A,SYN_PERIOD,SYN_CR,SYN-OPEN-1,0,100000

@@ -1,0 +1,203 @@
+{
+  "status": "PASS",
+  "execution": "Isolated JavaScript runtime; exact serialized core and same fixture strings, not Node filesystem CLI or CI",
+  "tests": [
+    "clean synthetic fixture / 112 exact IDs / exact totals",
+    "strict quoted CSV, comma, escaped quote and CRLF",
+    "duplicate stable key",
+    "duplicate BOQ item",
+    "foreign customer",
+    "unknown project",
+    "inactive reference",
+    "required blank",
+    "field overflow",
+    "excess scale",
+    "decimal overflow",
+    "scientific notation",
+    "invalid leap date",
+    "reversed project dates",
+    "formula equals",
+    "formula whitespace prefix",
+    "formula tab prefix",
+    "formula negative prefix",
+    "non-synthetic company",
+    "malformed quotes",
+    "wrong header",
+    "missing file",
+    "extra file",
+    "multiple site warehouses",
+    "central warehouse cannot be site",
+    "WBS cycle",
+    "unknown HR enum",
+    "unknown client revision line",
+    "UOM scale",
+    "source share >100",
+    "two-sided journal line",
+    "unbalanced opening batch",
+    "missing UAT ID",
+    "wrong UAT role",
+    "duplicate UAT ID",
+    "forged source ID",
+    "auto technical pass prohibited",
+    "auto business acceptance prohibited"
+  ],
+  "passed": 38,
+  "clean": {
+    "status": "SYNTHETIC_DRY_RUN_PASS",
+    "importedRows": 0,
+    "uatAccepted": 0,
+    "mappedIds": 112,
+    "manifest": [
+      {
+        "file": "company.csv",
+        "sourceRows": 2,
+        "validShapeRows": 2,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "customer.csv",
+        "sourceRows": 1,
+        "validShapeRows": 1,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "status-reference.csv",
+        "sourceRows": 1,
+        "validShapeRows": 1,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "project.csv",
+        "sourceRows": 1,
+        "validShapeRows": 1,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "warehouse.csv",
+        "sourceRows": 2,
+        "validShapeRows": 2,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "employee.csv",
+        "sourceRows": 1,
+        "validShapeRows": 1,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "employment-staging.csv",
+        "sourceRows": 1,
+        "validShapeRows": 1,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "supplier.csv",
+        "sourceRows": 1,
+        "validShapeRows": 1,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "wbs.csv",
+        "sourceRows": 1,
+        "validShapeRows": 1,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "cost-code.csv",
+        "sourceRows": 1,
+        "validShapeRows": 1,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "uom-reference.csv",
+        "sourceRows": 1,
+        "validShapeRows": 1,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "boq-header.csv",
+        "sourceRows": 1,
+        "validShapeRows": 1,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "boq-section.csv",
+        "sourceRows": 1,
+        "validShapeRows": 1,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "boq-line.csv",
+        "sourceRows": 1,
+        "validShapeRows": 1,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "customer-boq-draft.csv",
+        "sourceRows": 1,
+        "validShapeRows": 1,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "opening-balance-staging.csv",
+        "sourceRows": 2,
+        "validShapeRows": 2,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "synthetic-reference-keys.csv",
+        "sourceRows": 8,
+        "validShapeRows": 8,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "uat-source-ids.csv",
+        "sourceRows": 112,
+        "validShapeRows": 112,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      },
+      {
+        "file": "uat-mappings.csv",
+        "sourceRows": 112,
+        "validShapeRows": 112,
+        "rejectedRows": 0,
+        "duplicateRejects": 0
+      }
+    ],
+    "errors": [],
+    "totals": {
+      "costSatang": "125000",
+      "clientSatang": "150000",
+      "debitSatang": "100000",
+      "creditSatang": "100000",
+      "scoped": {
+        "[\"SYN_A\",\"P01\"]": {
+          "costSatang": "125000",
+          "clientSatang": "150000"
+        },
+        "[\"SYN_A\",\"\"]": {
+          "debitSatang": "100000",
+          "creditSatang": "100000"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,3 @@
+companyCode,warehouseCode,warehouseName,projectCode,isSiteWarehouse,location,isActive
+SYN_A,WH01,Synthetic Site Store,P01,true,,true
+SYN_A,WH00,Synthetic Central,,false,,true

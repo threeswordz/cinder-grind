@@ -1,0 +1,2 @@
+companyCode,projectCode,sectionCode,itemCode,description,quantity,uomCode,rate,wbsCode,costCode,sortOrder
+SYN_A,P01,SEC1,I01,Synthetic material,100.0000,EA,12.5000,W01,CC01,1
