@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {ForbiddenException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
+import {validateXpDispatchEvidence,downloadXpPoDispatchEvidence,readXpDispatchEvidenceInFence} from '../procurement/xp-po-dispatch';
 import {projectXpChild,readXpChild,readXpPo} from './xp-read-projections';
 const id=(n:string)=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 function fixture(){
@@ -37,4 +38,50 @@ test('revoked session denies PO and child read before resource query',async()=>{
  await assert.rejects(readXpPo(db as never,auth as never,{} as never,id('4')),ForbiddenException);
  await assert.rejects(readXpChild(db as never,auth as never,{} as never,id('5')),ForbiddenException);
  assert.deepEqual(calls,['fence','session','fence','session']);
+});
+
+function dispatchEvidence(){
+ const companyId=id('1'),purchaseOrderId=id('2'),eventId=id('3'),documentId=id('4'),actorUserId=id('5'),projectIds=[id('6'),id('7')],checksum='a'.repeat(64);
+ return {eventId,companyId,purchaseOrderId,documentId,checksum,event:{id:eventId,companyId,purchaseOrderId,projectIds,actorUserId},
+  document:{id:documentId,companyId,fileName:'receipt.pdf',mimeType:'application/pdf',fileSizeBytes:10,checksum,storageProvider:'LOCAL',
+  storageKey:'private-storage-key',isActive:true,uploadedByUserId:actorUserId,xpRootOwner:null,links:[{entityType:'XP_PO_DISPATCH_EVIDENCE',entityId:purchaseOrderId,linkedByUserId:actorUserId}]}};
+}
+test('dispatch evidence binds exact event, revision and complete Project set',()=>{
+ const row=dispatchEvidence();
+ const read=validateXpDispatchEvidence(row,row.companyId,row.purchaseOrderId,row.eventId,row.event.projectIds);
+ assert.equal(read.fileName,'receipt.pdf');
+ for(const [company,order,event,projects] of [
+  [id('8'),row.purchaseOrderId,row.eventId,row.event.projectIds],
+  [row.companyId,id('8'),row.eventId,row.event.projectIds],
+  [row.companyId,row.purchaseOrderId,id('8'),row.event.projectIds],
+  [row.companyId,row.purchaseOrderId,row.eventId,[row.event.projectIds[0]!]]
+ ] as const)assert.throws(()=>validateXpDispatchEvidence(row,company,order,event,projects),ForbiddenException);
+});
+test('dispatch evidence rejects alias, wrong uploader, inactive file and metadata tamper',()=>{
+ for(const mutate of [
+  (r:ReturnType<typeof dispatchEvidence>)=>{r.document.links.push({...r.document.links[0]!,entityType:'PROJECT'});},
+  (r:ReturnType<typeof dispatchEvidence>)=>{r.document.uploadedByUserId=id('9');},
+  (r:ReturnType<typeof dispatchEvidence>)=>{r.document.isActive=false;},
+  (r:ReturnType<typeof dispatchEvidence>)=>{r.document.checksum='b'.repeat(64);},
+  (r:ReturnType<typeof dispatchEvidence>)=>{r.document.fileSizeBytes=0;},
+  (r:ReturnType<typeof dispatchEvidence>)=>{r.document.mimeType='text/html';}
+ ]){
+  const row=dispatchEvidence();mutate(row);
+  assert.throws(()=>validateXpDispatchEvidence(row,row.companyId,row.purchaseOrderId,row.eventId,row.event.projectIds),ForbiddenException);
+ }
+});
+test('document permission is mandatory before attachment metadata query',async()=>{
+ const row=dispatchEvidence();let reads=0;
+ const ctx={auth:{companyId:row.companyId,permissions:['procurement.po.view']},tx:{xpPoDispatchAttachment:{findFirst:async()=>{reads++;return row;}}}};
+ await assert.rejects(readXpDispatchEvidenceInFence(ctx as never,row.purchaseOrderId,row.event.projectIds,row.eventId),ForbiddenException);
+ assert.equal(reads,0);
+});
+test('revoked session cannot read protected dispatch bytes or create download audit',async()=>{
+ const row=dispatchEvidence();let reads=0,audits=0;
+ const tx={$queryRaw:async()=>[{epoch:1n}],userSession:{findUnique:async()=>null}};
+ const db={$transaction:async(work:(client:typeof tx)=>Promise<unknown>)=>work(tx)};
+ const auth={sessionId:id('8'),companyId:row.companyId,userId:row.event.actorUserId,roleCodes:[],permissions:['procurement.po.view','documents.document.view'],csrfTokenHash:'synthetic'};
+ await assert.rejects(downloadXpPoDispatchEvidence(db as never,auth as never,{} as never,
+  {record:async()=>{audits++;}} as never,{read:async()=>{reads++;return Buffer.alloc(10);}} as never,row.purchaseOrderId,row.eventId),ForbiddenException);
+ assert.equal(reads,0);assert.equal(audits,0);
 });
