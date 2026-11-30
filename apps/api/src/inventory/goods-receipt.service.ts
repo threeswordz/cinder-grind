@@ -45,8 +45,10 @@ export function normalizeXpGrCreate(value:unknown){
  return {requestKey:inventoryUuid(v.requestKey,'requestKey'),childId:inventoryUuid(v.childId,'childId'),
   expectedChildVersion:receivingVersion(v.expectedChildVersion),remarks:v.remarks==null?null:v.remarks.trim()};
 }
-export function xpGrPayloadHash(auth:Pick<AuthenticatedUserContext,'companyId'|'userId'>,id:string,action:'POST'|'REVERSE',key:string,detail:string|null){
- return createHash('sha256').update(JSON.stringify(['XP_GR_TERMINAL_V1',auth.companyId,auth.userId,id,action,key,detail])).digest('hex');
+export function xpGrPayloadHash(auth:Pick<AuthenticatedUserContext,'companyId'|'userId'|'sessionId'>,id:string,action:'POST'|'REVERSE',key:string,detail:string|null){
+ // Held consolidated terminal operations must bind the original effective
+ // session as well as actor and resource. Legacy receipt replay is unchanged.
+ return createHash('sha256').update(JSON.stringify(['XP_GR_TERMINAL_V2',auth.companyId,auth.userId,auth.sessionId,id,action,key,detail])).digest('hex');
 }
 async function xpLock(scope:XpAuthorityReadTransaction,key:string){
  const rows=await scope.tx.$queryRaw<{acquired:boolean}[]>`SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtext(${key})) AS acquired`;
