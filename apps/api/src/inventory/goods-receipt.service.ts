@@ -364,7 +364,6 @@ export class GoodsReceiptService {
     );
     const order = xp ? await tx.purchaseOrder.findFirst({where:{id:current.purchaseOrderId,companyId:current.companyId,scopeKind:'CONSOLIDATED',cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}}}) : await this.currentOrder(context.auth, current.projectId, current.purchaseOrderId, tx);
     if(!order)xpDeny();
-    if(xp&&postingPins.size!==current.items.length)xpConflict('XP_GR_SOURCE_PIN_INCOMPLETE');
     for (const awardId of [...new Set(current.items.map((item) => item.quotationAwardId))].sort()) {
       await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', 'receipt-award:' + awardId);
     }
@@ -676,23 +675,21 @@ export class GoodsReceiptService {
     return receipt;
   }
 
-  async submitConsolidatedXp(context:AuditContext,storage:Pick<DocumentStorage,'read'>,id:string,workflowCode:string,conversionBusinessDate:string){
+  async submitConsolidatedXp(context:AuditContext,storage:Pick<DocumentStorage,'read'>,id:string,workflowCode:string,conversionBusinessDate?:string){
     inventoryUuid(id,'id');
     if(typeof workflowCode!=='string'||!workflowCode.trim()||workflowCode.length>80)xpDeny();
     return withXpAuthorityRead(this.prisma,context.auth,async scope=>{
       const {tx,auth}=scope,receipt=await this.loadConsolidatedXp(scope,id,storage,'SUBMIT');
       if(receipt.approvalInstanceId||receipt.submittedAt||receipt.postedAt||receipt.reversedAt)xpConflict('RECEIPT_NOT_DRAFT');
-      // The existing consolidated final proof requires every item to have a
-      // real UOM activation/source pin. Do not fabricate identity conversion.
+      // Same established activation boundary as legacy GR. Frozen pins
+      // apply only to explicitly activated materials; no invented conversion.
       const active=await activatedStockMaterials(tx,receipt.companyId,receipt.items.map(i=>i.materialId));
-      if(receipt.items.some(i=>!active.has(i.materialId)))xpConflict('XP_GR_UOM_ACTIVATION_REQUIRED');
-      const date=explicitStockBusinessDate(conversionBusinessDate,true);
-      if(!date)xpDeny();
+      const date=explicitStockBusinessDate(conversionBusinessDate,active.size>0);
       const approval=await this.approvals.start({companyId:auth.companyId,workflowCode:workflowCode.trim(),entityType:'GOODS_RECEIPT',entityId:id},tx);
       const changed=await tx.goodsReceipt.updateMany({where:{id,companyId:auth.companyId,approvalInstanceId:null,submittedAt:null,postedAt:null,reversedAt:null},
         data:{approvalInstanceId:approval.id,submittedByUserId:auth.userId,submittedAt:new Date()}});
       if(changed.count!==1)xpConflict('RECEIPT_NOT_DRAFT');
-      await freezeSubmittedReceiptSources(tx,auth,receipt,date);
+      if(date!==undefined)await freezeSubmittedReceiptSources(tx,auth,{...receipt,items:receipt.items.filter(i=>active.has(i.materialId))},date);
       await this.audit.record({...context,auth,entityType:'GOODS_RECEIPT',entityId:id,action:'SUBMIT',newValues:{approvalInstanceId:approval.id}},tx);
       return {id,approvalState:approval.approvalState};
     });
