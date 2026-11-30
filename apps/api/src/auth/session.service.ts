@@ -1,4 +1,6 @@
-import { ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { withXpCompanyAuthorityWrite } from '../authorization/xp-authority-transaction';
 
 import { PrismaService } from '../prisma/prisma.service';
@@ -7,6 +9,16 @@ import { randomOpaqueToken, sha256Hex } from './crypto.util';
 
 const DEFAULT_SESSION_TTL_HOURS = 8;
 const MAX_SESSION_TTL_HOURS = 168;
+const SESSION_WRITE_MAX_ATTEMPTS = 4;
+
+// Only PostgreSQL transaction-abort conflicts are safe to retry. Never retry
+// an ambiguous commit, connectivity failure, credential denial or arbitrary SQL error.
+function isSessionWriteConflict(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && (
+    error.code === 'P2034' ||
+    (error.code === 'P2010' && ['40001', '40P01'].includes(String(error.meta?.code)))
+  );
+}
 
 function sessionTtlHours(): number {
   const raw = process.env.SESSION_TTL_HOURS;
@@ -25,12 +37,28 @@ function sessionTtlHours(): number {
 export class SessionService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async writeWithRetry<T>(companyId: string, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        // Each retry starts a NEW transaction and reacquires the Company fence.
+        // All credential/session reads and token generation remain inside work.
+        return await withXpCompanyAuthorityWrite(this.prisma, companyId, work);
+      } catch (error) {
+        if (!isSessionWriteConflict(error)) throw error;
+        if (attempt >= SESSION_WRITE_MAX_ATTEMPTS) {
+          throw new ServiceUnavailableException({ code: 'SESSION_WRITE_BUSY', detail: 'Session operation is temporarily unavailable. Retry the request.' });
+        }
+        await sleep(10 * 2 ** (attempt - 1));
+      }
+    }
+  }
+
   // The caller must have verified this exact credential before entry.
   // Re-read under exclusive fence before issuing a session. A credential reset
   // winning before the fence cannot be bypassed using the old password result.
   async create(verified: { id: string; companyId: string; email: string; passwordHash: string }) {
     const identity = { ...verified };
-    return withXpCompanyAuthorityWrite(this.prisma, identity.companyId, async (tx) => {
+    return this.writeWithRetry(identity.companyId, async (tx) => {
       const user = await tx.user.findFirst({
         where: {
           id: identity.id, companyId: identity.companyId, email: identity.email,
@@ -117,7 +145,7 @@ export class SessionService {
 
   async rotateCsrfToken(auth: AuthenticatedUserContext): Promise<string> {
     const { companyId, userId, sessionId } = auth;
-    return withXpCompanyAuthorityWrite(this.prisma, companyId, async (tx) => {
+    return this.writeWithRetry(companyId, async (tx) => {
       const session = await tx.userSession.findFirst({
         where: { id: sessionId, userId, revokedAt: null,
           user: { companyId, isActive: true, company: { isActive: true } } },
@@ -139,7 +167,7 @@ export class SessionService {
 
   async revoke(auth: AuthenticatedUserContext): Promise<void> {
     const { companyId, userId, sessionId, csrfTokenHash } = auth;
-    await withXpCompanyAuthorityWrite(this.prisma, companyId, async (tx) => {
+    await this.writeWithRetry(companyId, async (tx) => {
       const session = await tx.userSession.findFirst({
         where: { id: sessionId, userId, user: { companyId } },
         select: { revokedAt: true, csrfTokenHash: true },

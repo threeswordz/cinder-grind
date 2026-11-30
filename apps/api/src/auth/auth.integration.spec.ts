@@ -118,6 +118,27 @@ test('authentication creates, resolves, rotates and revokes a secure session', a
     const replacementContext = await sessions.resolve(replacementLogin.sessionToken);
     assert.ok(replacementContext);
     await sessions.revoke(replacementContext);
+
+    // Distinct users share the same Company fence. Real parallel operations
+    // must finish without losing revocations or creating duplicate sessions.
+    const peer = await prisma.user.create({ data: {
+      companyId: company.id, email: `peer-${suffix}@example.invalid`,
+      passwordHash: replacementHash, displayName: 'Concurrent synthetic peer',
+    } });
+    const [left, right] = await Promise.all([
+      auth.login(user.email, replacementPassword), auth.login(peer.email, replacementPassword),
+    ]);
+    const [leftCtx, rightCtx] = await Promise.all([sessions.resolve(left.sessionToken), sessions.resolve(right.sessionToken)]);
+    assert.ok(leftCtx); assert.ok(rightCtx);
+    const [leftCsrf, rightCsrf] = await Promise.all([sessions.rotateCsrfToken(leftCtx), sessions.rotateCsrfToken(rightCtx)]);
+    const [leftFresh, rightFresh] = await Promise.all([sessions.resolve(left.sessionToken), sessions.resolve(right.sessionToken)]);
+    assert.ok(leftFresh); assert.ok(rightFresh);
+    assert.ok(safeHashEquals(leftFresh.csrfTokenHash, leftCsrf));
+    assert.ok(safeHashEquals(rightFresh.csrfTokenHash, rightCsrf));
+    await Promise.all([sessions.revoke(leftFresh), sessions.revoke(rightFresh)]);
+    assert.equal(await sessions.resolve(left.sessionToken), null);
+    assert.equal(await sessions.resolve(right.sessionToken), null);
+    assert.equal(await prisma.userSession.count({where:{userId:peer.id}}),1);
   } finally {
     await prisma.$disconnect();
   }
