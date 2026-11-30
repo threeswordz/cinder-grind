@@ -25,13 +25,18 @@ test('revoked session denies consolidated create, submit, approve and reverse be
  assert.deepEqual(calls,['fence','session','fence','session','fence','session','fence','session']);
 });
 
-test('terminal replay binds actor, Company, receipt, action, key and exact reason/comment',()=>{
- const actor={companyId:id('1'),userId:id('2')};
+test('terminal replay binds actor, Company, originating session, receipt, action, key and exact reason/comment',()=>{
+ const actor={companyId:id('1'),userId:id('2'),sessionId:id('9')};
  const hash=xpGrPayloadHash(actor,id('3'),'POST','key','comment');
  assert.match(hash,/^[0-9a-f]{64}$/);
  assert.equal(xpGrPayloadHash({...actor},id('3'),'POST','key','comment'),hash);
+ const reversed=xpGrPayloadHash(actor,id('3'),'REVERSE','key','comment');
+ assert.equal(xpGrPayloadHash({...actor},id('3'),'REVERSE','key','comment'),reversed);
+ assert.notEqual(xpGrPayloadHash({...actor,sessionId:id('4')},id('3'),'REVERSE','key','comment'),reversed);
  for(const other of [xpGrPayloadHash({...actor,userId:id('4')},id('3'),'POST','key','comment'),
   xpGrPayloadHash({...actor,companyId:id('4')},id('3'),'POST','key','comment'),
+  xpGrPayloadHash({...actor,sessionId:id('4')},id('3'),'POST','key','comment'),
+  xpGrPayloadHash({...actor,sessionId:id('4')},id('3'),'REVERSE','key','comment'),
   xpGrPayloadHash(actor,id('4'),'POST','key','comment'),xpGrPayloadHash(actor,id('3'),'REVERSE','key','comment'),
   xpGrPayloadHash(actor,id('3'),'POST','other','comment'),xpGrPayloadHash(actor,id('3'),'POST','key',null)])
   assert.notEqual(other,hash);
