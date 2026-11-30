@@ -127,6 +127,16 @@ SELECT
   NOT EXISTS (SELECT 1 FROM dormant_root_oids WHERE oid IS NULL
     OR pg_catalog.has_table_privilege(session_user,oid,'SELECT')
     OR pg_catalog.has_any_column_privilege(session_user,oid,'SELECT')) AS "dormantRootReadHold",
+  -- Held foundation must not start if a schema owner has removed the
+  -- allocation barrier without admitting the complete runtime adapter.
+  EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=pg_catalog.to_regclass('public.purchase_orders')
+    AND a.attname='project_id' AND a.attnotnull AND NOT a.attisdropped)
+    AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c
+      WHERE c.conrelid=pg_catalog.to_regclass('public.purchase_order_lines')
+        AND c.conname='xp_allocation_stage_hold' AND c.contype='c' AND c.convalidated
+        AND pg_catalog.regexp_replace(pg_catalog.pg_get_expr(c.conbin,c.conrelid),'[()[:space:]]','','g')
+          ='allocation_company_idISNULLANDallocation_project_idISNULL')
+    AS "dormantAllocationHold",
   NOT EXISTS (SELECT 1 FROM authority_oids WHERE oid IS NULL OR pg_catalog.has_table_privilege(session_user,oid,'TRUNCATE,TRIGGER')) AS "authorityTableGuards",
   -- Admission must prove the actual restricted reader can resolve authority
   -- and durable proof, not merely that write privileges are absent.
@@ -151,7 +161,7 @@ SELECT
 
 export const xpRuntimeRoleChecks = [
   'safeLogin','noTriggerBypass','noMembership','notOwner','noDdl','protectedTables',
-  'authorityTableGuards','dormantRootReadHold','authorityReadAccess','sharedOperationAccess','auditAppendOnly','functionPrivileges','triggersEnabled',
+  'authorityTableGuards','dormantRootReadHold','dormantAllocationHold','authorityReadAccess','sharedOperationAccess','auditAppendOnly','functionPrivileges','triggersEnabled',
 ] as const;
 type Check = typeof xpRuntimeRoleChecks[number];
 type RoleCheckRow = Record<Check, boolean>;
