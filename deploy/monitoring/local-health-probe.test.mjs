@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
 import test from 'node:test';
 import {createServer} from 'node:http';
+import {fileURLToPath} from 'node:url';
 import {probeLocalHealth,assessDeclaredBackupFreshness} from './local-health-probe.mjs';
 const health=ready=>({status:'ok',...(ready?{database:'ok',documentStorage:'ok'}:{}),timestamp:new Date().toISOString()});
 const send=(res,row,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(row));};
@@ -27,6 +30,36 @@ test('24h declared backup freshness never substitutes for independent offsite pr
  const now=Date.parse('2026-11-30T00:00:00.000Z'),r={capturedAt:'2026-11-29T00:00:00.000Z',encryptedSetVerified:true,offsiteCopyVerified:true};
  const result=assessDeclaredBackupFreshness(r,now);assert.equal(result.status,'DECLARED_FRESHNESS_ONLY');assert.equal(result.independentBackupVerified,false);
  assert.equal(assessDeclaredBackupFreshness(r,now+1).code,'BACKUP_DECLARED_CAPTURE_STALE');
+ assert.equal(assessDeclaredBackupFreshness({...r,capturedAt:'2026-11-29T00:00:00Z'},now).status,'DECLARED_FRESHNESS_ONLY');
+ assert.equal(assessDeclaredBackupFreshness({...r,capturedAt:'2026-11-29T08:00:00+08:00'},now).code,'BACKUP_RECEIPT_INVALID');
  assert.equal(assessDeclaredBackupFreshness({...r,offsiteCopyVerified:false},now).code,'BACKUP_DECLARATION_INCOMPLETE');
  assert.equal(assessDeclaredBackupFreshness({...r,capturedAt:'2027-01-01T00:00:00.000Z'},now).code,'BACKUP_RECEIPT_INVALID');
 });
+
+test('CLI reports health and a bounded optional backup declaration without treating it as verification',()=>server(
+ (req,res)=>send(res,health(req.url.endsWith('/ready'))),
+ async origin=>{
+  async function run(input){
+   const script=fileURLToPath(new URL('./local-health-probe.mjs',import.meta.url));
+   const child=spawn(process.execPath,[script,origin,'--backup-declaration'],{stdio:['pipe','pipe','ignore']});
+   let stdout='';child.stdout.setEncoding('utf8').on('data',chunk=>{stdout+=chunk;});
+   child.stdin.end(JSON.stringify(input));
+   const [exitCode]=await once(child,'close');
+   assert(!stdout.includes('PRIVATE_MARKER'));
+   return {exitCode,result:JSON.parse(stdout)};
+  }
+  const capturedAt=new Date(Date.now()-60000).toISOString().replace(/\.\d{3}Z$/u,'Z');
+  const declaration={capturedAt,encryptedSetVerified:true,offsiteCopyVerified:true,details:'PRIVATE_MARKER'};
+  const fresh=await run(declaration);
+  assert.equal(fresh.exitCode,0);
+  assert.equal(fresh.result.backup.status,'DECLARED_FRESHNESS_ONLY');
+  assert.equal(fresh.result.backup.independentBackupVerified,false);
+  const incomplete=await run({...declaration,offsiteCopyVerified:false});
+  assert.equal(incomplete.exitCode,1);
+  assert.equal(incomplete.result.readiness.ok,true);
+  assert.equal(incomplete.result.backup.code,'BACKUP_DECLARATION_INCOMPLETE');
+  const oversized=await run({...declaration,details:'PRIVATE_MARKER'.repeat(800)});
+  assert.equal(oversized.exitCode,1);
+  assert.equal(oversized.result.backup.code,'BACKUP_RECEIPT_INVALID');
+ },
+));
