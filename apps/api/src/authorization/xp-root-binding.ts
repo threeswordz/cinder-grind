@@ -8,7 +8,11 @@ import { assertXpRootCheckerCurrent } from './xp-root-check-current';
 
 type ReleaseAction='CREATE'|'SUBMIT'|'APPROVE';
 type ProofAction=ReleaseAction|'ISSUE_CHECK';
-export type XpRootCheckCommand=Readonly<{expectedRootVersion:number;reason:string}>;
+export type XpRootCheckCommand=Readonly<{requestKey:string;expectedRootVersion:number;reason:string}>;
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export function xpRootCheckOperationDigest(rootId:string,childId:string,command:XpRootCheckCommand):string{
+ return createHash('sha256').update(JSON.stringify(['XP_ROOT_CHECK_V1',rootId,childId,command.expectedRootVersion,command.reason])).digest('hex');
+}
 const validVersion=(v:number)=>Number.isInteger(v)&&v>0&&v<2147483647;
 const checkerPermissions=['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'];
 const capabilities:Record<ReleaseAction,string>={CREATE:'inventory.receipt.create',SUBMIT:'inventory.receipt.submit',APPROVE:'inventory.receipt.approve'};
@@ -37,8 +41,8 @@ async function lockKey(context:XpAuthorityReadTransaction,key:string):Promise<vo
  * tables/allocations are still dormant in this stage: do not call from legacy
  * routes, grant access, create a root, or bypass the database admission hold.
  * Issuance shares exactly the same v1 digests and byte verification. The
- * root/child transition and events are in the same transaction; canonical
- * root operation/replay and database activation remain separate gates.
+ * root/child transition, events and immutable CHECK operation receipt are in
+ * the same transaction; database activation remains a separate gate.
  */
 export async function assertXpChildRootReady(
  context:XpAuthorityReadTransaction, access:ProjectAccessService,
@@ -47,9 +51,8 @@ export async function assertXpChildRootReady(
  await verifyXpRootProof(context,access,storage,childId,action);
 }
 
-/** Internal issuance primitive. Caller must own the same fenced transaction
- * and canonical root operation/replay receipt. Failure must abort that entire
- * transaction. No HTTP or legacy entry point; database stage hold and
+/** Internal issuance/replay primitive. Caller must own the same fenced
+ * transaction. Failure must abort that entire transaction. No HTTP or legacy entry point; database stage hold and
  * restricted role denial remain in force. */
 export async function recordXpRootCheck(
  context:XpAuthorityReadTransaction, access:ProjectAccessService,
@@ -63,10 +66,11 @@ async function verifyXpRootProof(
  storage:Pick<DocumentStorage,'read'>, childId:string, action:ProofAction, command?:XpRootCheckCommand,
 ):Promise<void>{
  const {tx,auth}=context;
- const issuing=action==='ISSUE_CHECK';
+ const checkCommand=action==='ISSUE_CHECK';
+ let issuing=checkCommand;
  if(action==='ISSUE_CHECK'){
    if(!auth.roleCodes.includes('PROCUREMENT_OFFICER')||!checkerPermissions.every(p=>auth.permissions.includes(p)))deny();
-   if(!command||!validVersion(command.expectedRootVersion)||typeof command.reason!=='string'||!command.reason.trim()||command.reason.length>1000)deny();
+   if(!command||typeof command.requestKey!=='string'||!uuid.test(command.requestKey)||!validVersion(command.expectedRootVersion)||typeof command.reason!=='string'||!command.reason.trim()||command.reason.length>1000)deny();
  }else if(!capabilities[action]||![capabilities[action],'inventory.receiving.view','documents.document.view'].every(p=>auth.permissions.includes(p)))deny();
  const child=await tx.receivingDelivery.findFirst({where:{id:childId,companyId:auth.companyId},select:{
    id:true,projectId:true,xpRootId:true,purchaseOrderId:true}});
@@ -76,6 +80,9 @@ async function verifyXpRootProof(
  const po=await tx.purchaseOrder.findFirst({where:{id:child.purchaseOrderId,companyId:auth.companyId},select:{
    id:true,scopeKind:true,projectId:true,poNumber:true}});
  if(!po||po.scopeKind!=='CONSOLIDATED'||po.projectId!==null)deny();
+ // Request-key lock precedes all domain locks. Separate root-CHECK namespace;
+ // no reuse of legacy single-Project receiving operation receipts.
+ if(checkCommand)await lockKey(context,'xp-root-check:'+auth.companyId+':'+auth.userId+':'+command!.requestKey);
  await lockKey(context,'purchase-order:'+po.poNumber);
  await lockKey(context,'receipt-po:'+auth.companyId+':'+po.poNumber);
  const lockedPo=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.purchase_orders WHERE id=${po.id}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
@@ -101,12 +108,10 @@ async function verifyXpRootProof(
    lines:true,children:{where:{status:{not:'VOID'}},include:{lines:true}},
    owners:{include:{evidence:true,document:{include:{links:{select:{entityType:true,entityId:true}}}}}},
  }});
- if(!root||root.status!==(issuing?'HELD':'CHECKED')||root.purchaseOrderId!==po.id||root.purchaseOrder.scopeKind!=='CONSOLIDATED'||
+ if(!root||!['HELD','CHECKED'].includes(root.status)||root.purchaseOrderId!==po.id||root.purchaseOrder.scopeKind!=='CONSOLIDATED'||
     root.purchaseOrder.projectId!==null||root.purchaseOrder.cancelledAt||root.purchaseOrder.approvalInstance?.approvalState!=='APPROVED'||
     root.purchaseOrder.supplierId!==root.supplierId||!root.supplier.isActive||!root.warehouse.isActive||
     !root.lines.length||!root.children.length||!same(lockedChildren.map(c=>c.id),root.children.map(c=>c.id)))deny();
- if(issuing&&(!command||root.version!==command.expectedRootVersion||!validVersion(root.version)))deny();
- const nextRootVersion=issuing?root.version+1:root.version;
  const current=await tx.purchaseOrder.findFirst({where:{companyId:auth.companyId,poNumber:po.poNumber,cancelledAt:null,
    approvalInstance:{approvalState:'APPROVED'}},orderBy:{revisionNo:'desc'},select:{id:true}});
  if(current?.id!==po.id)deny();
@@ -128,14 +133,29 @@ async function verifyXpRootProof(
    return l.allocationProjectId;
  }));
  if(projects.length<2||!same(awards.map(a=>a.quotationAwardId),root.purchaseOrder.lines.map(l=>l.quotationAwardId)))deny();
- const existingCheck=await tx.xpRootCheck.findFirst({where:{companyId:auth.companyId,rootId:root.id,revisionId:po.id,rootVersion:root.version}});
  const makerIds=ids([root.createdByUserId,...root.children.map(c=>c.createdByUserId)]);
- if(issuing){
-   if(existingCheck||makerIds.includes(auth.userId))deny();
-   if(await tx.goodsReceipt.count({where:{companyId:auth.companyId,deliveryId:{in:root.children.map(c=>c.id)}}}))deny();
+ let operationDigest:string|undefined;
+ let replayId:string|undefined;
+ if(checkCommand){
+   if(makerIds.includes(auth.userId))deny();
    const scoped=await tx.project.findMany({where:{AND:[childScope,{companyId:auth.companyId,isActive:true,id:{in:projects}}]},select:{id:true}});
    if(!same(scoped.map(p=>p.id),projects))deny();
- }else if(!existingCheck)deny();
+   operationDigest=xpRootCheckOperationDigest(root.id,child.id,command!);
+   const receipt=await tx.xpRootCheck.findFirst({where:{companyId:auth.companyId,checkerUserId:auth.userId,requestKey:command!.requestKey},select:{id:true,rootId:true,revisionId:true,rootVersion:true,operationDigest:true}});
+   if(receipt){
+     // Replays require current exact root and revision, same actor/key/body,
+     // live all-Project authority and full existing proof validation below.
+     if(receipt.rootId!==root.id||receipt.revisionId!==po.id||receipt.rootVersion!==root.version||root.version!==command!.expectedRootVersion+1||receipt.operationDigest!==operationDigest)deny();
+     issuing=false;replayId=receipt.id;
+   }
+ }
+ if(root.status!==(issuing?'HELD':'CHECKED'))deny();
+ if(issuing&&(!command||root.version!==command.expectedRootVersion||!validVersion(root.version)))deny();
+ const nextRootVersion=issuing?root.version+1:root.version;
+ const existingCheck=await tx.xpRootCheck.findFirst({where:{companyId:auth.companyId,rootId:root.id,revisionId:po.id,rootVersion:root.version}});
+ if(issuing){
+   if(existingCheck||await tx.goodsReceipt.count({where:{companyId:auth.companyId,deliveryId:{in:root.children.map(c=>c.id)}}}))deny();
+ }else if(!existingCheck||(checkCommand&&(existingCheck.id!==replayId||existingCheck.checkerUserId!==auth.userId)))deny();
  const check=existingCheck??{id:randomUUID(),checkerUserId:auth.userId,checkedAt:new Date()};
  const checkedAt=check.checkedAt;
  if(!checkedAt||makerIds.includes(check.checkerUserId))deny();
@@ -235,14 +255,14 @@ async function verifyXpRootProof(
  // Origin records the effective fenced request, not caller-supplied roles,
  // Projects, session or a fabricated check ID. FK order: check -> origin -> bindings.
  await tx.xpRootCheck.create({data:{id:check.id,companyId:auth.companyId,rootId:root.id,revisionId:po.id,
-   rootVersion:nextRootVersion,checkerUserId:auth.userId,checkedAt,factsDigest:facts,evidenceDigest}});
+   rootVersion:nextRootVersion,checkerUserId:auth.userId,checkedAt,factsDigest:facts,evidenceDigest,requestKey:command!.requestKey,operationDigest:operationDigest!}});
  await tx.$executeRaw`SELECT public.xp_check_origin_record(${auth.companyId}::uuid,${auth.userId}::uuid,${auth.sessionId}::uuid,
    ${check.id}::uuid,${po.id}::uuid,${ids(auth.roleCodes)}::text[],${ids(auth.permissions)}::text[],${projects}::uuid[])`;
  const created=await tx.xpChildVerifiedBinding.createMany({data:bindings.map(binding=>({...binding,companyId:auth.companyId,rootId:root.id,rootCheckId:check.id}))});
  if(created.count!==bindings.length)deny();
  // Preserve per-child event continuity using the canonical receiving snapshot;
  // the separate immutable binding stores root/child proof identity. Root event
- // projection and replay remain gated; nothing is returned to a child actor.
+ // projection remains gated; nothing is returned to a child actor.
  for(const c of activeChildren){
    const proof=await tx.$queryRaw<{facts:Prisma.InputJsonValue}[]>`SELECT public.erp_receiving_snapshot(${c.id}::uuid) AS facts`;
    if(proof.length!==1||!proof[0]?.facts)deny();
