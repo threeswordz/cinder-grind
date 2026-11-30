@@ -1,6 +1,7 @@
 import {activatedStockMaterials,explicitStockBusinessDate} from './material-uom-active-source';
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
@@ -11,6 +12,9 @@ import { NumberSequenceService } from '../administration/number-sequence.service
 import { APPROVAL_STATE, ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
+import { bindXpApprovalSource } from '../authorization/xp-approval-binding';
+import { XpApprovalAction } from '../authorization/xp-approval-entry';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { ReceivingService } from './receiving.service';
@@ -290,87 +294,7 @@ export class GoodsReceiptService {
       context.auth,
       receipt.createdByUserId,
       comment,
-      async (tx) => {
-        const current = await this.get(context.auth, id, tx);
-        await this.receiving?.receiptReady(context.auth,current,tx);
-        if (current.postedAt || current.reversedAt) throw new ConflictException({ code: 'RECEIPT_ALREADY_POSTED' });
-        const postingPins = await loadReceiptPostingPins(tx, current);
-        const sourceOrder = await tx.purchaseOrder.findFirst({
-          where: { id: current.purchaseOrderId, companyId: current.companyId },
-          select: { poNumber: true },
-        });
-        if (!sourceOrder) throw new ConflictException({ code: 'RECEIPT_PO_NOT_FOUND' });
-        await tx.$executeRawUnsafe(
-          'SELECT pg_advisory_xact_lock(hashtext($1))',
-          'receipt-po:' + current.companyId + ':' + sourceOrder.poNumber,
-        );
-        const order = await this.currentOrder(context.auth, current.projectId, current.purchaseOrderId, tx);
-        for (const awardId of [...new Set(current.items.map((item) => item.quotationAwardId))].sort()) {
-          await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', 'receipt-award:' + awardId);
-        }
-        await tx.$executeRawUnsafe(
-          'SELECT pg_advisory_xact_lock(hashtext($1))',
-          'inventory-warehouse:' + current.warehouseId,
-        );
-        await tx.$queryRawUnsafe<Array<{ id: string }>>(
-          'SELECT id FROM warehouses WHERE id = $1::uuid FOR UPDATE',
-          current.warehouseId,
-        );
-        const warehouse = await tx.warehouse.findFirst({
-          where: { id: current.warehouseId, companyId: context.auth.companyId, isActive: true },
-        });
-        if (!warehouse || (warehouse.projectId && warehouse.projectId !== current.projectId)) {
-          throw new ConflictException({ code: 'RECEIPT_WAREHOUSE_INACTIVE' });
-        }
-        const poLines = await tx.purchaseOrderLine.findMany({ where: { purchaseOrderId: order.id } });
-        for (const item of current.items) {
-          const source = poLines.find((line) => line.quotationAwardId === item.quotationAwardId);
-          if (!source || source.lineType !== 'MATERIAL' || source.materialId !== item.materialId || source.uomId !== item.uomId) {
-            throw new ConflictException({ code: 'RECEIPT_PO_SOURCE_CHANGED' });
-          }
-          const posted = await tx.goodsReceiptItem.findMany({
-            where: {
-              quotationAwardId: item.quotationAwardId,
-              goodsReceipt: { postedAt: { not: null }, reversedAt: null },
-            },
-            select: { quantity: true },
-          });
-          const total = posted.reduce((sum, row) => sum.plus(row.quantity), new Prisma.Decimal(0));
-          if (total.plus(item.quantity).greaterThan(source.quantity)) {
-            throw new ConflictException({ code: 'RECEIPT_OVER_PO_QUANTITY' });
-          }
-        }
-        const now = new Date();
-        await tx.goodsReceipt.update({
-          where: { id },
-          data: { postedAt: now, postedByUserId: context.auth.userId, postKey },
-        });
-        const postingDimensions = new Map<string, StockDimension>();
-        for (const item of current.items) {
-          const pin=postingPins.get(item.id);
-          if (!pin) continue;
-          const dimension={companyId:current.companyId,warehouseId:current.warehouseId,projectId:current.projectId,materialId:item.materialId,uomId:pin.stockUomId};
-          postingDimensions.set(this.quantities.key(dimension),dimension);
-        }
-        for (const key of [...postingDimensions.keys()].sort()) await this.quantities.lock(tx,postingDimensions.get(key)!);
-        for (const item of current.items) {
-          const pin=postingPins.get(item.id);
-          await tx.stockTransaction.create({
-            data: {
-              companyId: current.companyId, warehouseId: current.warehouseId,
-              materialId: item.materialId, projectId: current.projectId, uomId: pin?.stockUomId ?? item.uomId,
-              goodsReceiptId: id, goodsReceiptItemId: item.id,
-              movementType: 'GOODS_RECEIPT', quantity: pin?.stockQuantity ?? item.quantity,
-              effectKey: 'receipt:' + item.id,
-              postedByUserId: context.auth.userId,
-            },
-          });
-        }
-        await this.audit.record({
-          ...context, entityType: 'GOODS_RECEIPT', entityId: id,
-          action: 'APPROVE_POST', newValues: { postKey, postedAt: now, lineCount: current.items.length },
-        }, tx);
-      },
+      (tx) => this.completeReceiptApproval(context,id,postKey,tx),
     );
     return this.get(context.auth, id);
   }
@@ -388,6 +312,130 @@ export class GoodsReceiptService {
       action: 'REJECT', newValues: { approvalState: result.approvalState },
     });
     return this.get(context.auth, id);
+  }
+
+
+  // Shared canonical inventory effects. The XP caller must already hold the
+  // family, award, custody and receipt/approval locks before invoking this.
+  private async completeReceiptApproval(context:AuditContext,id:string,postKey:string,tx:Prisma.TransactionClient):Promise<void>{
+    const current = await this.get(context.auth, id, tx);
+    await this.receiving?.receiptReady(context.auth,current,tx);
+    if (current.postedAt || current.reversedAt) throw new ConflictException({ code: 'RECEIPT_ALREADY_POSTED' });
+    const postingPins = await loadReceiptPostingPins(tx, current);
+    const sourceOrder = await tx.purchaseOrder.findFirst({
+      where: { id: current.purchaseOrderId, companyId: current.companyId },
+      select: { poNumber: true },
+    });
+    if (!sourceOrder) throw new ConflictException({ code: 'RECEIPT_PO_NOT_FOUND' });
+    await tx.$executeRawUnsafe(
+      'SELECT pg_advisory_xact_lock(hashtext($1))',
+      'receipt-po:' + current.companyId + ':' + sourceOrder.poNumber,
+    );
+    const order = await this.currentOrder(context.auth, current.projectId, current.purchaseOrderId, tx);
+    for (const awardId of [...new Set(current.items.map((item) => item.quotationAwardId))].sort()) {
+      await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', 'receipt-award:' + awardId);
+    }
+    await tx.$executeRawUnsafe(
+      'SELECT pg_advisory_xact_lock(hashtext($1))',
+      'inventory-warehouse:' + current.warehouseId,
+    );
+    await tx.$queryRawUnsafe<Array<{ id: string }>>(
+      'SELECT id FROM warehouses WHERE id = $1::uuid FOR UPDATE',
+      current.warehouseId,
+    );
+    const warehouse = await tx.warehouse.findFirst({
+      where: { id: current.warehouseId, companyId: context.auth.companyId, isActive: true },
+    });
+    if (!warehouse || (warehouse.projectId && warehouse.projectId !== current.projectId)) {
+      throw new ConflictException({ code: 'RECEIPT_WAREHOUSE_INACTIVE' });
+    }
+    const poLines = await tx.purchaseOrderLine.findMany({ where: { purchaseOrderId: order.id } });
+    for (const item of current.items) {
+      const source = poLines.find((line) => line.quotationAwardId === item.quotationAwardId);
+      if (!source || source.lineType !== 'MATERIAL' || source.materialId !== item.materialId || source.uomId !== item.uomId) {
+        throw new ConflictException({ code: 'RECEIPT_PO_SOURCE_CHANGED' });
+      }
+      const posted = await tx.goodsReceiptItem.findMany({
+        where: {
+          quotationAwardId: item.quotationAwardId,
+          goodsReceipt: { postedAt: { not: null }, reversedAt: null },
+        },
+        select: { quantity: true },
+      });
+      const total = posted.reduce((sum, row) => sum.plus(row.quantity), new Prisma.Decimal(0));
+      if (total.plus(item.quantity).greaterThan(source.quantity)) {
+        throw new ConflictException({ code: 'RECEIPT_OVER_PO_QUANTITY' });
+      }
+    }
+    const now = new Date();
+    await tx.goodsReceipt.update({
+      where: { id },
+      data: { postedAt: now, postedByUserId: context.auth.userId, postKey },
+    });
+    const postingDimensions = new Map<string, StockDimension>();
+    for (const item of current.items) {
+      const pin=postingPins.get(item.id);
+      if (!pin) continue;
+      const dimension={companyId:current.companyId,warehouseId:current.warehouseId,projectId:current.projectId,materialId:item.materialId,uomId:pin.stockUomId};
+      postingDimensions.set(this.quantities.key(dimension),dimension);
+    }
+    for (const key of [...postingDimensions.keys()].sort()) await this.quantities.lock(tx,postingDimensions.get(key)!);
+    for (const item of current.items) {
+      const pin=postingPins.get(item.id);
+      await tx.stockTransaction.create({
+        data: {
+          companyId: current.companyId, warehouseId: current.warehouseId,
+          materialId: item.materialId, projectId: current.projectId, uomId: pin?.stockUomId ?? item.uomId,
+          goodsReceiptId: id, goodsReceiptItemId: item.id,
+          movementType: 'GOODS_RECEIPT', quantity: pin?.stockQuantity ?? item.quantity,
+          effectKey: 'receipt:' + item.id,
+          postedByUserId: context.auth.userId,
+        },
+      });
+    }
+    await this.audit.record({
+      ...context, entityType: 'GOODS_RECEIPT', entityId: id,
+      action: 'APPROVE_POST', newValues: { postKey, postedAt: now, lineCount: current.items.length },
+    }, tx);
+  }
+
+  // Internal candidate entry only. No route registration or consolidated
+  // release: bindXpApprovalSource admits positive legacy scope only.
+  async decideXp(context:AuditContext,id:string,action:XpApprovalAction,postKey?:string,comment?:string){
+    return withXpAuthorityRead(this.prisma,context.auth,async(scope)=>{
+      const {tx,auth}=scope;
+      if(!auth.permissions.includes('inventory.receipt.approve')||!['APPROVE','REJECT'].includes(action))
+        throw new ForbiddenException({code:'XP_APPROVAL_ENTRY_DENIED'});
+      if(action==='APPROVE'&&(!postKey||postKey.length>120))throw new UnprocessableEntityException({code:'RECEIPT_POST_KEY_INVALID'});
+      const receipt=await this.get(auth,id,tx);
+      // Exact legacy replay only. No stale session, consolidated scope or
+      // inactive Project may disclose a prior outcome.
+      if(action==='APPROVE'&&receipt.postedAt&&receipt.postKey===postKey){
+        const projectScope=await this.access.scopeWhere(auth,tx);
+        const [order,project]=await Promise.all([
+          tx.purchaseOrder.findFirst({where:{id:receipt.purchaseOrderId,companyId:auth.companyId,scopeKind:'SINGLE_PROJECT',
+            projectId:receipt.projectId,supplierId:receipt.supplierId},select:{id:true}}),
+          tx.project.findFirst({where:{AND:[projectScope,{id:receipt.projectId,companyId:auth.companyId,isActive:true}]},select:{id:true}}),
+        ]);
+        if(!order||!project)throw new ForbiddenException({code:'XP_APPROVAL_ENTRY_DENIED'});
+        if(receipt.deliveryId&&!await tx.receivingDelivery.findFirst({where:{id:receipt.deliveryId,companyId:auth.companyId,
+          projectId:receipt.projectId,xpRootId:null},select:{id:true}}))throw new ForbiddenException({code:'XP_APPROVAL_ENTRY_DENIED'});
+        return receipt;
+      }
+      const bound=await bindXpApprovalSource(scope,this.access,'GOODS_RECEIPT',id,action);
+      if(receipt.approvalInstanceId!==bound.approvalInstanceId||!bound.makerUserIds.includes(receipt.createdByUserId))
+        throw new ConflictException({code:'RECEIPT_NOT_SUBMITTED'});
+      const effective={...context,auth};
+      if(action==='APPROVE'){
+        await this.approvals.approve(bound.approvalInstanceId,auth,receipt.createdByUserId,comment,
+          client=>this.completeReceiptApproval(effective,id,postKey!,client),tx);
+      }else{
+        const result=await this.approvals.reject(bound.approvalInstanceId,auth,receipt.createdByUserId,comment,tx);
+        await this.audit.record({...effective,entityType:'GOODS_RECEIPT',entityId:id,action:'REJECT',
+          newValues:{approvalState:result.approvalState}},tx);
+      }
+      return this.get(auth,id,tx);
+    });
   }
 
   async reverse(context: AuditContext, id: string, reversalKey: string, reason: string, existingTx?: Prisma.TransactionClient) {
