@@ -26,6 +26,22 @@ async function lock(context:XpAuthorityReadTransaction,key:string){
  if(rows.length!==1||rows[0]?.acquired!==true)throw new ConflictException({code:'XP_PO_RETRY',detail:'Retry the complete operation.'});
 }
 
+// Exact replay must still authorize the original award Projects, even if
+// a later draft edit removed every allocation for one of those Projects.
+// Do not re-run the new-order resolver: an existing award is expected to be used.
+async function assertCreateReplayAwardScope(context:XpAuthorityReadTransaction,access:ProjectAccessService,awardIds:readonly string[]){
+ const {tx,auth}=context;
+ const awards=await tx.quotationAward.findMany({where:{id:{in:[...awardIds]},rfq:{companyId:auth.companyId}},
+  select:{id:true,rfq:{select:{companyId:true,projectId:true}}}});
+ if(awards.length!==awardIds.length||JSON.stringify(awards.map(a=>a.id).sort())!==JSON.stringify([...awardIds].sort())||
+   awards.some(a=>a.rfq.companyId!==auth.companyId||!a.rfq.projectId))deny();
+ const projects=[...new Set(awards.map(a=>a.rfq.projectId))].sort();
+ if(!projects.length)deny();
+ const scope=await access.scopeWhere(auth,tx);
+ const visible=await tx.project.findMany({where:{AND:[scope,{companyId:auth.companyId,isActive:true,id:{in:projects}}]},select:{id:true}});
+ if(JSON.stringify(visible.map(p=>p.id).sort())!==JSON.stringify(projects))deny();
+}
+
 // Internal unregistered writer. Nullable ORM header is now representable;
 // the physical stage CHECK still prohibits consolidated persistence.
 export async function createConsolidatedPo(
@@ -43,6 +59,7 @@ export async function createConsolidatedPo(
    companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey}}});
   if(prior){
    if(prior.action!=='CREATE_DRAFT'||prior.originSessionId!==auth.sessionId||prior.bodyDigest!==digest)deny();
+   await assertCreateReplayAwardScope(context,deps.access,input.awardIds);
    const anchor=await tx.purchaseOrder.findFirst({where:{id:prior.purchaseOrderId,companyId:auth.companyId,scopeKind:'CONSOLIDATED'},
     select:{id:true,poNumber:true,revisionNo:true,createdByUserId:true}});
    if(!anchor||anchor.revisionNo!==0||anchor.createdByUserId!==auth.userId)deny();
