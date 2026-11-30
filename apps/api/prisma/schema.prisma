@@ -4878,6 +4878,8 @@ model XpDeliveryRoot {
   createdByUserId String @map("created_by_user_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   captureDigest String @map("capture_digest") @db.VarChar(64)
+  captureRequestKey String @map("capture_request_key") @db.Uuid
+  captureSessionId String @map("capture_session_id") @db.Uuid
   version Int @default(1)
   status String @default("HELD") @db.VarChar(20)
   supersedesId String? @unique(map: "xp_root_supersedes_key") @map("supersedes_id") @db.Uuid
@@ -4893,6 +4895,7 @@ model XpDeliveryRoot {
   checks XpRootCheck[]
   @@unique([companyId, id], map: "xp_root_company_id_key")
   @@unique([companyId, id, purchaseOrderId], map: "xp_root_company_id_revision_key")
+  @@unique([companyId, createdByUserId, captureRequestKey], map: "xp_root_capture_request_key")
   @@map("xp_delivery_roots")
 }
 model XpDeliveryRootLine {
