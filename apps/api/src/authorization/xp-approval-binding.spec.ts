@@ -13,15 +13,19 @@ function fixture(){
  createdByUserId:'maker',submittedByUserId:'submitter',submittedAt:new Date(),postedAt:null,reversedAt:null};
  let family=[order];
  const calls:string[]=[];
+ let wrongApprovalLock=false;
  const tx={purchaseOrder:{findFirst:async()=>order,findMany:async()=>family},
  goodsReceipt:{findFirst:async()=>receipt},project:{findFirst:async()=>({id:'project'}),findMany:async()=>[{id:'project'}]},
  $executeRaw:async(parts:TemplateStringsArray)=>{calls.push(parts.join(''));return 0;},
- $queryRaw:async(parts:TemplateStringsArray)=>{calls.push(parts.join(''));return [{id:'locked'}];},
+ $queryRaw:async(parts:TemplateStringsArray,...values:unknown[])=>{
+  const sql=parts.join('');calls.push(sql);
+  return [{id:sql.includes('approval_instances')&&wrongApprovalLock?'foreign':values[0]}];
+ },
  approvalInstance:{findFirst:async({where}: {where:{entityType:string;id:string}})=>({currentStepNo:1,workflow:{
  companyId:'company',entityType:where.entityType,isActive:true,steps:[{stepNo:1,stepRoles:[{role:{companyId:'company',roleCode:'CHECKER',isActive:true}}]}]}})}
  } as unknown as Prisma.TransactionClient;
  const access={scopeWhere:async()=>({companyId:'company'})} as unknown as ProjectAccessService;
- return {order,receipt,calls,access,context:{tx,auth:{...auth},epoch:1n},setFamily:(rows:typeof family)=>family=rows};
+ return {order,receipt,calls,access,context:{tx,auth:{...auth},epoch:1n},setFamily:(rows:typeof family)=>family=rows,setWrongApprovalLock:()=>wrongApprovalLock=true};
 }
 test('canonical PO and GR derive persisted makers, approval IDs and Project',async()=>{
  const f=fixture();
@@ -29,7 +33,11 @@ test('canonical PO and GR derive persisted makers, approval IDs and Project',asy
  assert.deepEqual(po,{entityType:'PURCHASE_ORDER',entityId:'po',approvalInstanceId:'po-approval',makerUserIds:['maker','submitter'],projectIds:['project']});
  const gr=await bindXpApprovalSource(f.context,f.access,'GOODS_RECEIPT','gr','APPROVE');
  assert.equal(gr.approvalInstanceId,'gr-approval');assert.deepEqual(gr.projectIds,['project']);
- assert.ok(f.calls.some(s=>s.includes('goods_receipts')));
+ const locks=f.calls.slice(-4);
+ assert.match(locks[0]!,/pg_advisory_xact_lock/);
+ assert.match(locks[1]!,/purchase_orders/);
+ assert.match(locks[2]!,/goods_receipts/);
+ assert.match(locks[3]!,/approval_instances/);
 });
 test('unknown scope, mixed family, mismatched receipt, self approval and missing approval deny',async()=>{
  for(const change of [(f:ReturnType<typeof fixture>)=>{f.order.scopeKind='CONSOLIDATED';},
@@ -39,4 +47,9 @@ test('unknown scope, mixed family, mismatched receipt, self approval and missing
   (f:ReturnType<typeof fixture>)=>{f.receipt.approvalInstanceId='';}]){
    const f=fixture();change(f);await assert.rejects(bindXpApprovalSource(f.context,f.access,'GOODS_RECEIPT','gr','APPROVE'),{name:'ForbiddenException'});
  }
+});
+
+test('a missing or foreign approval row lock fails closed before entry',async()=>{
+ const f=fixture();f.setWrongApprovalLock();
+ await assert.rejects(bindXpApprovalSource(f.context,f.access,'GOODS_RECEIPT','gr','APPROVE'),{name:'ForbiddenException'});
 });
