@@ -1,4 +1,5 @@
-import {useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
+import {movementCsv} from './acc08-movement-csv.mjs';
 import {useQuery} from '@tanstack/react-query';
 import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography,Table,TableBody,TableCell,TableHead,TableRow} from '@mui/material';
 import type {CurrentUser} from '../api/auth';
@@ -29,11 +30,17 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
  const [reverseDate,setReverseDate]=useState(''),[reversePeriod,setReversePeriod]=useState('');
  const [busy,setBusy]=useState(false),[error,setError]=useState(false),[notice,setNotice]=useState<Acc01Label|''>('');
  const lock=useRef(false),retry=useRef<(()=>Promise<void>)|null>(null);
+ const exportTurn=useRef(0),[exportBusy,setExportBusy]=useState(false),[exportError,setExportError]=useState(false);
+ useEffect(()=>{
+  const hide=()=>{if(document.visibilityState==='hidden'){exportTurn.current++;setExportBusy(false);}};
+  document.addEventListener('visibilitychange',hide);
+  return ()=>{exportTurn.current++;document.removeEventListener('visibilitychange',hide);};
+ },[]);
  const identity=['acc01-synthetic',user.id,user.companyId,scopeId,[...user.permissions].sort().join(','),[...user.roleCodes].sort().join(',')];
  const master=useQuery({queryKey:[...identity,'master'],queryFn:async()=>{const [accounts,periods,mapping,projects]=await Promise.all([accApi.accounts(scopeId),accApi.periods(scopeId),accApi.mapping(scopeId),accApi.projects(scopeId)]);return {accounts,periods,mapping,projects};},retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
  const data=master.isError?undefined:master.data;
  const period=data?.periods.find(p=>p.id===periodId);
- const report=useQuery({queryKey:[...identity,'report',periodId],queryFn:async()=>{const [drafts,journals,balance]=await Promise.all([accApi.drafts(scopeId,periodId),accApi.journals(scopeId,periodId),accApi.balance(scopeId,periodId)]);return {drafts,journals,balance};},enabled:!!period,retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
+ const report=useQuery({queryKey:[...identity,'report',periodId],queryFn:async()=>{const [drafts,journals,balance]=await Promise.all([accApi.drafts(scopeId,periodId),accApi.journals(scopeId,periodId),accApi.balanceExport(scopeId,periodId)]);return {drafts,journals,balance};},enabled:!!period,retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
  const rows=report.isError?undefined:report.data;
  const draftQuery=useQuery({queryKey:[...identity,'draft',draftId],queryFn:()=>accApi.draft(scopeId,draftId),enabled:!!period&&!!draftId,retry:false,gcTime:0});
  const journalQuery=useQuery({queryKey:[...identity,'journal',journalKey],queryFn:()=>accApi.journal(scopeId,journalKey),enabled:!!period&&!!journalKey,retry:false,gcTime:0});
@@ -48,7 +55,22 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
   finally{lock.current=false;setBusy(false);}
  };
  const blocked=busy||error;
- const changePeriod=(id:string)=>{setPeriodId(id);setDraftId('');setJournalKey('');setEdit(null);setPreview(null);setReverseDate('');setReversePeriod('');};
+ const changePeriod=(id:string)=>{exportTurn.current++;setExportBusy(false);setExportError(false);setPeriodId(id);setDraftId('');setJournalKey('');setEdit(null);setPreview(null);setReverseDate('');setReversePeriod('');};
+ const exportReport=async()=>{
+  if(!period||exportBusy||blocked||report.isFetching||report.isError||document.visibilityState!=='visible')return;
+  const selected=period.id,turn=++exportTurn.current;setExportBusy(true);setExportError(false);
+  try{
+   // Fresh authorized read, not the previous cache; discard on scope/period
+   // change, unmount or tab concealment.
+   const fresh=await accApi.balanceExport(scopeId,selected);
+   if(turn!==exportTurn.current||document.visibilityState!=='visible')return;
+   const csv=movementCsv(fresh,selected);
+   const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+   const link=document.createElement('a');link.href=url;link.download='synthetic-period-movements-'+fresh.startDate+'-'+fresh.endDate+'.csv';
+   try{link.click();}finally{setTimeout(()=>URL.revokeObjectURL(url),0);}
+  }catch{if(turn===exportTurn.current)setExportError(true);}
+  finally{if(turn===exportTurn.current)setExportBusy(false);}
+ };
  const editCommand=(next:Partial<AccCommand>)=>{if(blocked)return;setPreview(null);setEdit(old=>old?{...old,command:{...old.command,...next}}:old);};
  const lineEdit=(i:number,next:Partial<AccLine>)=>{if(edit)editCommand({lines:edit.command.lines.map((l,j)=>i===j?{...l,...next}:l)});};
  const startDraft=(old?:AccDraft)=>{
@@ -136,9 +158,12 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
      <Button color="warning" disabled={blocked||!reverseDate||!data.periods.some(p=>p.id===reversePeriod&&!p.closedAt&&reverseDate>=day(p.startDate)&&reverseDate<=day(p.endDate))} onClick={()=>{if(!window.confirm(t("Create a linked synthetic reversal?")))return;const id=journal.id,cmd={sourceEventKey:event(),periodId:reversePeriod,postingDate:reverseDate};void run(async()=>{await accApi.reverse(scopeId,id,cmd);});}}>{t("Reverse synthetic journal")}</Button></>}
    </Stack></Paper>}
   </Stack></Paper>}
-  {period&&rows&&<Paper variant="outlined" sx={{p:2,overflowX:'auto'}}><Typography variant="subtitle1">{t("Period trial balance (posted journals only) — THB")}</Typography>
-   <Table size="small"><TableHead><TableRow><TableCell>{t("Account")}</TableCell><TableCell align="right">{t("Debit")}</TableCell><TableCell align="right">{t("Credit")}</TableCell><TableCell align="right">{t("Net debit − credit")}</TableCell></TableRow></TableHead><TableBody>{rows.balance.map(r=><TableRow key={r.accountId}><TableCell>{byId(r.accountId)?.code??r.accountId}</TableCell><TableCell align="right">{r.debit}</TableCell><TableCell align="right">{r.credit}</TableCell><TableCell align="right">{r.net}</TableCell></TableRow>)}</TableBody></Table>
-   {!rows.balance.length&&<Typography>{t("No posted journal activity in this scope and period.")}</Typography>}
+  {period&&rows&&!report.isFetching&&<Paper variant="outlined" sx={{p:2,overflowX:'auto'}}><Typography variant="subtitle1">{t("Period trial balance (posted journals only) — THB")}</Typography>
+   <Typography variant="body2">{t("Period movements only; not an opening or closing balance.")} — {rows.balance.startDate} – {rows.balance.endDate} / {rows.balance.locked?t('Locked'):t('Open')}</Typography>
+   <Button disabled={blocked||exportBusy||report.isFetching} onClick={()=>void exportReport()}>{t("Export synthetic movement CSV")}</Button>
+   {exportError&&<Alert severity="error">{t("Movement export unavailable.")}</Alert>}
+   <Table size="small"><TableHead><TableRow><TableCell>{t("Account")}</TableCell><TableCell align="right">{t("Debit")}</TableCell><TableCell align="right">{t("Credit")}</TableCell><TableCell align="right">{t("Net debit − credit")}</TableCell></TableRow></TableHead><TableBody>{rows.balance.rows.map(r=><TableRow key={r.accountId}><TableCell>{r.accountCode} — {r.accountName} / {t(r.accountType)}</TableCell><TableCell align="right">{r.debit}</TableCell><TableCell align="right">{r.credit}</TableCell><TableCell align="right">{r.net}</TableCell></TableRow>)}<TableRow><TableCell>{t("Total")}</TableCell><TableCell align="right">{rows.balance.totalDebit}</TableCell><TableCell align="right">{rows.balance.totalCredit}</TableCell><TableCell align="right">0.00</TableCell></TableRow></TableBody></Table>
+   {!rows.balance.rows.length&&<Typography>{t("No posted journal activity in this scope and period.")}</Typography>}
   </Paper>}
  </Stack>;
 }
