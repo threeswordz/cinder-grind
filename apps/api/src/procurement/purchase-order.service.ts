@@ -18,6 +18,7 @@ import { XpApprovalAction } from '../authorization/xp-approval-entry';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { completeSupplierCount, poQuoteBasis } from './purchase-order-quote-policy';
+import { applyReviewedPoCancellation } from './po-reviewed-cancellation-effect';
 import { purchaseOrderCompanyPrefix, purchaseOrderPresentation } from './purchase-order-identity';
 
 type AuditContext = {
@@ -1506,35 +1507,7 @@ export class PurchaseOrderService {
           );
         }
 
-        const cancelledAt = new Date();
-        const updated = await tx.purchaseOrder.update({
-          where: { id: order.id },
-          data: {
-            cancelledByUserId: context.auth.userId,
-            cancelledAt,
-            cancellationReason: reason,
-          },
-        });
-
-        await this.audit.record(
-          {
-            ...context,
-            entityType: 'PURCHASE_ORDER',
-            entityId: order.id,
-            action: 'CANCEL',
-            oldValues: { lifecycleState: state },
-            newValues: {
-              lifecycleState: 'CANCELLED',
-              cancelledAt,
-              cancellationReason: reason,
-            },
-          },
-          tx,
-        );
-        return {
-          ...updated,
-          lifecycleState: 'CANCELLED' as const,
-        };
+        return applyReviewedPoCancellation(tx,this.audit,context,order.id,reason,state);
   }
 
   async revise(
