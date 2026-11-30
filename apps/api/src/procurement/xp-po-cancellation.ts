@@ -145,13 +145,15 @@ export async function finalizeXpPur10(prisma:PrismaService,request:Authenticated
   const family={companyId:auth.companyId,poNumber:order.poNumber};
   const lineIds=bound.family.flatMap(o=>o.lines.map(l=>l.id)).sort();
   for(const line of lineIds)await lock(c,'finance-source:po-line:'+line);
-  const [invoice,receipt,delivery,root]=await Promise.all([
+  const [invoice,receipt,delivery,root,posted,approvedInvoice]=await Promise.all([
    tx.supplierInvoiceItem.findFirst({where:{purchaseOrderLine:{purchaseOrder:family}},select:{id:true}}),
    tx.goodsReceipt.findFirst({where:{purchaseOrder:family},select:{id:true}}),
    tx.receivingDelivery.findFirst({where:{companyId:auth.companyId,purchaseOrder:family},select:{id:true}}),
-   tx.xpDeliveryRoot.findFirst({where:{companyId:auth.companyId,purchaseOrderId:{in:bound.family.map(o=>o.id)}},select:{id:true}})
+   tx.xpDeliveryRoot.findFirst({where:{companyId:auth.companyId,purchaseOrderId:{in:bound.family.map(o=>o.id)}},select:{id:true}}),
+   tx.goodsReceipt.findFirst({where:{purchaseOrder:family,postedAt:{not:null},reversedAt:null},select:{id:true}}),
+   tx.supplierInvoiceItem.findFirst({where:{purchaseOrderLine:{purchaseOrder:family},supplierInvoice:{state:'APPROVED'}},select:{id:true}})
   ]);
-  policy(()=>assertPur10ReadyToCancel(current.state,order,{postedUnreversedReceipt:false,approvedInvoiceSource:false,
+  policy(()=>assertPur10ReadyToCancel(current.state,order,{postedUnreversedReceipt:Boolean(posted),approvedInvoiceSource:Boolean(approvedInvoice),
    supplierRefusesCancellation:false,depositOrPenaltyUnresolved:false,partialDeliveryOrInvoice:Boolean(invoice||receipt||delivery||root)}));
   // Explicit Ben event identity is read from the complete validated chain;
   // cancellation and final audit are in this same fenced transaction.
