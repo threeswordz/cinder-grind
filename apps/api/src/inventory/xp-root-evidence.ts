@@ -7,6 +7,7 @@ import {DocumentStorage,StoredDocument} from '../documents/document-storage';
 import {DocumentPolicyService} from '../documents/document-policy.service';
 import {withXpAuthorityRead,XpAuthorityReadTransaction} from '../authorization/xp-authority-transaction';
 import {bindXpPoFamily} from '../procurement/xp-po-lifecycle';
+import {lockXpReceivingProjects} from './xp-receiving-locks';
 import {receivingPurposes,receivingVersion} from './receiving-contract';
 import {inventoryUuid} from './inventory-validation';
 
@@ -45,6 +46,7 @@ async function bind(context:XpAuthorityReadTransaction,access:ProjectAccessServi
  const anchor=await tx.xpDeliveryRoot.findFirst({where:{id:input.rootId,companyId:auth.companyId,createdByUserId:auth.userId},select:{id:true,purchaseOrderId:true}});
  if(!anchor)deny();
  const family=await bindXpPoFamily(context,access,anchor.purchaseOrderId);
+ await lockXpReceivingProjects(context,family.projectIds);
  const roots=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.xp_delivery_roots WHERE id=${anchor.id}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
  if(roots.length!==1||roots[0]?.id!==anchor.id)deny();
  const root=await tx.xpDeliveryRoot.findFirst({where:{id:anchor.id,companyId:auth.companyId,createdByUserId:auth.userId},include:{children:{select:{id:true,status:true,projectId:true,createdByUserId:true}}}});
