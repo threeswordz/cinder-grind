@@ -93,6 +93,13 @@ async function bind(c:XpAuthorityReadTransaction,deps:Deps,orderId:string,allowC
   select:{id:true,action:true,actorUserId:true,newValues:true},take:101});
  const current=replayXpPur10(rows,order,named);
  if(Boolean(o.cancelledAt)!==(current?.state.status==='FINALIZED'))fail('PUR10_SOURCE_AND_FINAL_AUDIT_MISMATCH');
+ if(current?.state.status==='FINALIZED'){
+  const terminal=rows.find(r=>r.id===current.eventId)?.newValues;
+  if(!terminal||typeof terminal!=='object'||Array.isArray(terminal)||
+   !noteValid(terminal.supplierAgreementEvidence,10,1200)||o.cancelledByUserId!==current.state.benUserId||
+   o.cancellationReason!=='PUR10 verified Ben cancellation; supplier evidence: '+terminal.supplierAgreementEvidence)
+   fail('PUR10_SOURCE_AND_FINAL_AUDIT_MISMATCH');
+ }
  if(current&&current.state.status!=='FINALIZED'&&current.state.orderUpdatedAt!==order.updatedAt)fail('PUR10_SOURCE_CHANGED_SINCE_REVIEW');
  return {bound,order,named,current};
 }
