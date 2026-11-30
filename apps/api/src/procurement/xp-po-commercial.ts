@@ -10,10 +10,11 @@ function inactive():never {throw new ConflictException({code:'PO_SOURCE_DEMAND_I
 // Caller owns the fenced transaction, family/award locks and full revision
 // scope binding. Read only persisted source IDs; never accept a client scope,
 // a header Project substitute, or a list of comparable suppliers.
-export async function assertXpPoCommercial(context:XpAuthorityReadTransaction,bound:XpApprovalSource){
+export async function assertXpPoCommercial(context:XpAuthorityReadTransaction,bound:Omit<XpApprovalSource,'approvalInstanceId'>&{approvalInstanceId:string|null},mode:'APPROVE'|'SUBMIT'='APPROVE'){
  const {tx,auth}=context;
- if(bound.entityType!=='PURCHASE_ORDER'||!auth.permissions.includes('procurement.po.approve')||
-    !bound.projectIds.length||bound.makerUserIds.includes(auth.userId))deny();
+ if(bound.entityType!=='PURCHASE_ORDER'||!['APPROVE','SUBMIT'].includes(mode)||
+    !auth.permissions.includes(mode==='APPROVE'?'procurement.po.approve':'procurement.po.submit')||
+    !bound.projectIds.length||(mode==='APPROVE'&&bound.makerUserIds.includes(auth.userId)))deny();
  const order=await tx.purchaseOrder.findFirst({where:{id:bound.entityId,companyId:auth.companyId,scopeKind:'CONSOLIDATED'},
    include:{lines:{include:{purchaseRequestLine:{include:{purchaseRequest:{include:{approvalInstance:{select:{approvalState:true}}}}}},
     rfq:{select:{companyId:true,projectId:true}},
@@ -23,8 +24,9 @@ export async function assertXpPoCommercial(context:XpAuthorityReadTransaction,bo
     quotationAward:{select:{supplierId:true,rfqId:true,rfqLineId:true,supplierQuotationId:true,supplierQuotationLineId:true,uomId:true,quantity:true}},
    }}}});
  if(!order||order.projectId!==null||order.currencyCode!=='THB'||order.cancelledAt||
-    order.approvalInstanceId!==bound.approvalInstanceId||!order.submittedByUserId||
-    !bound.makerUserIds.includes(order.submittedByUserId)||!bound.makerUserIds.includes(order.createdByUserId))deny();
+    order.approvalInstanceId!==bound.approvalInstanceId||!bound.makerUserIds.includes(order.createdByUserId)||
+    (mode==='APPROVE'&&(!bound.approvalInstanceId||!order.submittedByUserId||!bound.makerUserIds.includes(order.submittedByUserId)))||
+    (mode==='SUBMIT'&&(bound.approvalInstanceId!==null||order.submittedByUserId!==null||order.submittedAt!==null)))deny();
  const projects=new Set(bound.projectIds);
  const currentProjects=new Set(order.lines.map(l=>l.allocationProjectId));
  if(currentProjects.size<2||currentProjects.has(null))deny();
@@ -68,7 +70,7 @@ export async function assertXpPoCommercial(context:XpAuthorityReadTransaction,bo
  const exceptionReason=order.supplierQuoteExceptionReason?.trim()||null;
  if(comparableSuppliers<basis.requiredSuppliers){
    if(!exceptionReason||exceptionReason.length<10)throw new UnprocessableEntityException({code:'PO_QUOTE_SUPPLIERS_INSUFFICIENT'});
-   if(!auth.roleCodes.includes('MANAGEMENT'))throw new ForbiddenException({code:'PO_QUOTE_EXCEPTION_BEN_REQUIRED'});
+   if(mode==='APPROVE'&&!auth.roleCodes.includes('MANAGEMENT'))throw new ForbiddenException({code:'PO_QUOTE_EXCEPTION_BEN_REQUIRED'});
  }
  return {order, evidence:{netExVatTHB:basis.netExVat.toFixed(2),requiredSuppliers:basis.requiredSuppliers,comparableSuppliers,exceptionReason}};
 }

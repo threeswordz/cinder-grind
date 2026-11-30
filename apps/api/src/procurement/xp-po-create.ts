@@ -40,7 +40,7 @@ export async function createConsolidatedPo(
   if(!auth.permissions.includes('procurement.po.create'))deny();
   const digest=createHash('sha256').update(JSON.stringify(['XP_PO_CREATE_V1',auth.companyId,auth.userId,
    auth.sessionId,input.awardIds,input.remarks])).digest('hex');
-  await lock(context,'xp-po-create:'+auth.companyId+':'+auth.userId+':'+input.requestKey);
+  await lock(context,'xp-po-operation:'+auth.companyId+':'+auth.userId+':'+input.requestKey);
   const prior=await tx.xpPoOperation.findUnique({where:{companyId_actorUserId_requestKey:{
    companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey}}});
   if(prior){
