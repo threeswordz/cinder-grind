@@ -19,6 +19,7 @@ import { DocumentStorage } from '../documents/document-storage';
 import { createHash } from 'node:crypto';
 import { inventoryUuid } from './inventory-validation';
 import { receivingVersion } from './receiving-contract';
+import { lockXpReceivingProjects } from './xp-receiving-locks';
 import { bindXpApprovalSource } from '../authorization/xp-approval-binding';
 import { XpApprovalAction } from '../authorization/xp-approval-entry';
 import { PrismaService } from '../prisma/prisma.service';
@@ -657,14 +658,19 @@ export class GoodsReceiptService {
       await xpLock(scope,'purchase-order:'+po.poNumber);await xpLock(scope,'receipt-po:'+auth.companyId+':'+po.poNumber);
       const poLock=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.purchase_orders WHERE id=${po.id}::uuid FOR UPDATE NOWAIT`;
       if(poLock.length!==1||poLock[0]?.id!==po.id)xpDeny();
-      const awards=await tx.purchaseOrderLine.findMany({where:{purchaseOrderId:po.id},select:{quotationAwardId:true}});
+      const awards=await tx.purchaseOrderLine.findMany({where:{purchaseOrderId:po.id},select:{quotationAwardId:true,allocationCompanyId:true,allocationProjectId:true}});
+      if(awards.some(a=>a.allocationCompanyId!==auth.companyId||!a.allocationProjectId)||
+        !awards.some(a=>a.allocationProjectId===anchor.projectId))xpDeny();
       for(const award of [...new Set(awards.map(a=>a.quotationAwardId))].sort())await xpLock(scope,'po-award:'+award);
       for(const award of [...new Set(awards.map(a=>a.quotationAwardId))].sort())await xpLock(scope,'receipt-award:'+award);
+      // Lock persisted historical allocation Projects before root/child rows,
+      // without widening the reversal actor's authorized child Project scope.
+      await lockXpReceivingProjects(scope,awards.map(a=>a.allocationProjectId!));
       const child=await tx.receivingDelivery.findFirst({where:{id:anchor.deliveryId,companyId:auth.companyId,projectId:anchor.projectId,purchaseOrderId:po.id,xpRootId:{not:null},status:'CHECKED'},select:{id:true,xpRootId:true,version:true}});
       if(!child?.xpRootId)xpDeny();
       const rootLock=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.xp_delivery_roots WHERE id=${child.xpRootId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
       const childLock=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.receiving_deliveries WHERE id=${child.id}::uuid AND xp_root_id=${child.xpRootId}::uuid FOR UPDATE NOWAIT`;
-      if(rootLock.length!==1||childLock.length!==1||!await tx.xpChildVerifiedBinding.findFirst({where:{companyId:auth.companyId,
+      if(rootLock.length!==1||rootLock[0]?.id!==child.xpRootId||childLock.length!==1||childLock[0]?.id!==child.id||!await tx.xpChildVerifiedBinding.findFirst({where:{companyId:auth.companyId,
         rootId:child.xpRootId,childId:child.id,childVersion:child.version,projectId:anchor.projectId},select:{id:true}}))xpDeny();
     }
     const lock=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.goods_receipts WHERE id=${id}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
