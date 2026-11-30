@@ -25,6 +25,7 @@ const restricted=[
  'xp_authority_runtime_guard()','xp_check_proof_immutable()','xp_security_audit_immutable()',
  'xp_root_stage_hold()','xp_root_legacy_child_hold()','xp_root_document_link_hold()',
  'xp_root_proof_immutable()','xp_root_bound_document_guard()','xp_root_document_final_proof()','xp_root_check_final_proof()','xp_root_capture_guard()','xp_gr_ledger_assert(uuid)','xp_gr_ledger_final_proof()',
+ 'xp_po_allocation_pin_guard()','xp_po_allocation_final_proof()','xp_po_dispatch_scope_guard()',
 ];
 const pod=(args,input)=>execFileSync('podman',args,{encoding:'utf8',timeout:120000,stdio:['pipe','pipe','pipe'],input});
 let id,port,removed=false,stage='container';
@@ -178,6 +179,11 @@ const rootStageChecks=(database)=>{
  sql(database,'ALTER TABLE public.stock_transactions DISABLE TRIGGER xp_gr_ledger_final_proof;');startupCheck(database,runtime,runtimePassword,false);
  sql(database,'ALTER TABLE public.stock_transactions ENABLE TRIGGER xp_gr_ledger_final_proof;');startupCheck(database,runtime,runtimePassword,true);
  assert.equal(sql(database,"SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgname='xp_gr_ledger_final_proof' AND tgdeferrable AND tginitdeferred AND tgenabled='O';"),'9');
+ for(const [table,trigger] of [['purchase_order_lines','xp_po_allocation_pin_guard'],['purchase_orders','xp_po_allocation_final_proof'],['purchase_order_lines','xp_po_allocation_final_proof'],['xp_po_dispatch_events','xp_po_dispatch_scope_guard']]){
+  sql(database,'ALTER TABLE public.'+table+' DISABLE TRIGGER '+trigger+';');startupCheck(database,runtime,runtimePassword,false);
+  sql(database,'ALTER TABLE public.'+table+' ENABLE TRIGGER '+trigger+';');startupCheck(database,runtime,runtimePassword,true);
+ }
+ assert.equal(sql(database,"SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgname='xp_po_allocation_final_proof' AND tgdeferrable AND tginitdeferred AND tgenabled='O';"),'2');
  // Disposable-only deliberate catalog drift; no row data, no real grants.
  sql(database,'ALTER TABLE public.purchase_order_lines DROP CONSTRAINT xp_allocation_stage_hold;');startupCheck(database,runtime,runtimePassword,false);
  sql(database,'ALTER TABLE public.purchase_order_lines ADD CONSTRAINT xp_allocation_stage_hold CHECK (true);');startupCheck(database,runtime,runtimePassword,false);

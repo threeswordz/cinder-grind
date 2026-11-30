@@ -159,7 +159,7 @@ SELECT
   NOT EXISTS (SELECT 1 FROM expected_guard_triggers e WHERE NOT EXISTS (
     SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid=e.relation AND t.tgname=e.name
     AND t.tgfoid=pg_catalog.to_regprocedure(e.fn) AND t.tgenabled='O' AND NOT t.tgisinternal
-    AND (e.name NOT IN ('xp_root_check_final_proof','xp_gr_ledger_final_proof') OR (t.tgdeferrable AND t.tginitdeferred))
+    AND (e.name NOT IN ('xp_root_check_final_proof','xp_gr_ledger_final_proof','xp_po_allocation_final_proof') OR (t.tgdeferrable AND t.tginitdeferred))
   )) AS "triggersEnabled"
 `;
 
