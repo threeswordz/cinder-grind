@@ -34,7 +34,7 @@ test('distinct source allocation without a fabricated header Project or writes',
  assert.deepEqual(f.calls,['po-award:'+A,'po-award:'+B,'awards','projects','prior']);
 });
 test('duplicate or malformed keys denied before locks',async()=>{const f=fixture();await assert.rejects(f.run([A,A]),ForbiddenException);await assert.rejects(f.run(['bad']),ForbiddenException);assert.equal(f.calls.length,0);});
-test('single Project and partial scope denied without prior family lookup',async()=>{
+test('partial scope and forged single Project denied without prior family lookup',async()=>{
  const f=fixture();f.visible.pop();await assert.rejects(f.run(),ForbiddenException);assert.ok(!f.calls.includes('prior'));
  const g=fixture();g.awards[0]!.rfq.projectId=projectA;await assert.rejects(g.run(),ForbiddenException);assert.ok(!g.calls.includes('prior'));
 });
@@ -63,8 +63,8 @@ test('exact stored award amount uses full decimal capacity, not default signific
 function revisionFixture(){
  const line=(pid:string,consolidated:boolean)=>({allocationCompanyId:consolidated?company:null,allocationProjectId:consolidated?pid:null,
   purchaseRequestLine:{purchaseRequest:{companyId:company,projectId:pid}},rfq:{companyId:company,projectId:pid},supplierQuotation:{companyId:company,supplierId:supplier}});
- const revisions=[{id:A,companyId:company,scopeKind:'SINGLE_PROJECT',projectId:projectA as string|null,supplierId:supplier,lines:[line(projectA,false)]},
-  {id:B,companyId:company,scopeKind:'CONSOLIDATED',projectId:null,supplierId:supplier,lines:[line(projectA,true),line(projectB,true)]}];
+ const revisions=[{id:A,companyId:company,scopeKind:'SINGLE_PROJECT',projectId:projectA as string|null,supplierId:supplier,approvalInstanceId:null as string|null,submittedAt:null as Date|null,submittedByUserId:null as string|null,cancelledAt:null as Date|null,lines:[line(projectA,false)]},
+  {id:B,companyId:company,scopeKind:'CONSOLIDATED',projectId:null,supplierId:supplier,approvalInstanceId:null as string|null,submittedAt:null as Date|null,submittedByUserId:null as string|null,cancelledAt:null as Date|null,lines:[line(projectA,true),line(projectB,true)]}];
  const visible=[{id:projectA},{id:projectB}];
  const tx={purchaseOrder:{findFirst:async()=>({poNumber:'PO-1',supplierId:supplier}),findMany:async()=>revisions},project:{findMany:async()=>visible}};
  const context={tx,auth:{companyId:company}} as unknown as Parameters<typeof resolveXpAffectedRevisionScope>[0];
@@ -92,4 +92,19 @@ test('draft addition permits one newly authorized source Project but rejects sup
  await assert.rejects(resolveXpDraftAdditionalAllocations(f.context,f.access,[A],{...family,supplierId:id('9')}),ForbiddenException);
  f.reuse();
  await assert.rejects(resolveXpDraftAdditionalAllocations(f.context,f.access,[A],family),ForbiddenException);
+});
+
+test('new nonempty incomplete draft may use one authorized Project',async()=>{
+ const f=fixture();f.awards.splice(0,1);f.visible.splice(1,1);
+ const result=await f.run([A]);assert.deepEqual(result.projectIds,[projectA]);assert.equal(result.lines.length,1);
+});
+test('revision scope allows one Project only in a genuine unsubmitted uncancelled draft',async()=>{
+ const f=revisionFixture();f.revisions[1]!.lines.pop();f.visible.pop();
+ assert.deepEqual(await f.run(),[projectA]);
+ const r=f.revisions[1]!;
+ for(const field of ['approvalInstanceId','submittedAt','submittedByUserId','cancelledAt'] as const){
+  if(field==='submittedAt'||field==='cancelledAt')r[field]=new Date();else r[field]=A;
+  await assert.rejects(f.run(),ForbiddenException);r[field]=null;
+ }
+ r.lines.pop();await assert.rejects(f.run(),ForbiddenException);
 });
