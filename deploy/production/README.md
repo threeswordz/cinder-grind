@@ -152,3 +152,7 @@ Copy `DEPLOYMENT-EVIDENCE-TEMPLATE.md` into the release evidence record and fill
 ## 8. Provider-neutral boundary
 
 This package does not select a cloud, VPS, managed database, object store, identity provider, WAF, CDN, monitoring SaaS, Kubernetes platform, or paid process manager. Such choices remain separate owner/Change Control decisions when they create cost or lock-in.
+
+### XP-D01 candidate credential separation
+
+The runtime environment's DATABASE_URL is the restricted application login, not the migration owner. Release preparation requires a separately supplied protected XP_MIGRATION_DATABASE_URL (operator environment only; never place it in the runtime .env). The preparation script passes the owner credential only to migration/status/target checks and the two-client identity check. The API rejects migration credentials and runs the effective-role preflight before listening. The same-database challenge uses a temporary transaction-level advisory lock; different logins, public schema and actual shared database are mandatory. The post-migration role check can HOLD until the separately approved runtime ACL has been reconstructed; do not work around this with owner login or broad grants. No role provisioning is performed by these scripts. This is a candidate technical gate, not authorization to deploy. Recovery-specific ACL reconstruction and runtime data access still need separate evidence.

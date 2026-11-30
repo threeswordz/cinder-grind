@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Migration credential comes only from the protected operator environment,
+# never the runtime .env. Remove from exported environment before tooling.
+if [[ -z "${XP_MIGRATION_DATABASE_URL:-}" ]]; then
+  echo "XP_MIGRATION_DATABASE_URL is required for release preparation." >&2
+  exit 1
+fi
+xp_migration_url="$XP_MIGRATION_DATABASE_URL"
+unset XP_MIGRATION_DATABASE_URL
 source "$(dirname "$0")/common.sh"
 
 if [[ -n "$(git status --porcelain)" ]]; then
@@ -39,7 +47,7 @@ fi
 pnpm install --frozen-lockfile
 pnpm prisma:generate
 pnpm prisma:validate
-node apps/api/scripts/verify-production-target.mjs
+DATABASE_URL="$xp_migration_url" node apps/api/scripts/verify-production-target.mjs
 pnpm audit --prod --audit-level=high
 
 # Never execute the repository integration test suite against Production data.
@@ -49,10 +57,13 @@ pnpm typecheck
 pnpm build
 
 echo "Verified recovery point: $RECOVERY_POINT_REFERENCE (deployment mode: $DEPLOYMENT_MODE)"
+XP_MIGRATION_DATABASE_URL="$xp_migration_url" node apps/api/scripts/verify-xp-database-pair.mjs before-migrate
 printf '{"event":"migration.start","releaseCommit":"%s","deploymentMode":"%s"}\n' "$RELEASE_COMMIT" "$DEPLOYMENT_MODE"
-pnpm prisma:migrate:deploy
+DATABASE_URL="$xp_migration_url" pnpm prisma:migrate:deploy
 printf '{"event":"migration.complete","releaseCommit":"%s","deploymentMode":"%s"}\n' "$RELEASE_COMMIT" "$DEPLOYMENT_MODE"
-pnpm --filter @construction-erp/api exec prisma migrate status
+DATABASE_URL="$xp_migration_url" pnpm --filter @construction-erp/api exec prisma migrate status
+XP_MIGRATION_DATABASE_URL="$xp_migration_url" node apps/api/scripts/verify-xp-database-pair.mjs after-migrate
+unset xp_migration_url
 
 echo "Production release $RELEASE_COMMIT prepared successfully."
 echo "The web build uses VITE_API_BASE_URL=$VITE_API_BASE_URL."
