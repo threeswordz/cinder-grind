@@ -1,0 +1,94 @@
+// XP-D01 isolated role and restore preflight regression. No retained database,
+// host mount, Production credential, or live grant. Run only after API build.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+
+const root=fileURLToPath(new URL('../../',import.meta.url));
+const runner=fileURLToPath(new URL('../../apps/api/scripts/verify-xp-runtime-role.mjs',import.meta.url));
+assert(existsSync(fileURLToPath(new URL('../../apps/api/dist/authorization/xp-runtime-role-preflight.js',import.meta.url))));
+const password=randomBytes(24).toString('hex');
+const runtimePassword=randomBytes(24).toString('hex');
+const primary='xp_role_primary', restored='xp_role_restored', runtime='xp_role_runtime';
+const restricted=[
+ 'xp_authority_epoch_shared(uuid)','xp_authority_epoch_advance(uuid)',
+ 'xp_check_security_invalidate(uuid,uuid,uuid,uuid,public.xp_check_security_scope)',
+ 'xp_check_origin_record(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[])',
+ 'xp_authority_epoch_provision()','xp_authority_epoch_guard()','xp_authority_clear_writer_marker()',
+ 'xp_require_writer_fence(uuid)','xp_authority_row_company(text,jsonb)',
+ 'xp_authority_runtime_guard()','xp_check_proof_immutable()','xp_security_audit_immutable()',
+];
+const pod=(args,input)=>execFileSync('podman',args,{encoding:'utf8',timeout:120000,stdio:['pipe','pipe','pipe'],input});
+let id,port,removed=false,stage='container';
+const sql=(database,statement)=>pod(['exec','-i',id,'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres','-d',database],statement).trim();
+const url=(database,login,secret)=>'postgresql://'+login+':'+secret+'@127.0.0.1:'+port+'/'+database+'?schema=public';
+const check=(database,pass,login=runtime,secret=runtimePassword)=>{
+ let output='',failure;
+ try {
+  output=execFileSync(process.execPath,[runner],{cwd:root,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe'],
+   env:{...process.env,DATABASE_URL:url(database,login,secret),XP_ROLE_PREFLIGHT_DISPOSABLE:'YES'}});
+ }catch(error){failure=error}
+ if(pass){
+  assert(!failure,'expected runtime preflight pass');
+  assert.match(output,/XP_RUNTIME_ROLE_PREFLIGHT_PASS/);
+ }else{
+  assert(failure&&failure.status===1&&String(failure.stderr).includes('XP_RUNTIME_ROLE_PREFLIGHT_HOLD'),'expected runtime preflight hold');
+ }
+};
+const rebuild=(database)=>{
+ // Synthetic fixture privilege reconstruction ONLY. Production grant design
+ // and restricted write-interface admission remain separate mandatory gates.
+ for(const fn of restricted)sql(database,'REVOKE ALL ON FUNCTION public.'+fn+' FROM PUBLIC;');
+ for(const fn of restricted.slice(0,3))sql(database,'GRANT EXECUTE ON FUNCTION public.'+fn+' TO '+runtime+';');
+};
+try{
+ id=pod(['run','-d','--pull=never','--name','xp-role-'+randomUUID(),'-p','127.0.0.1::5432',
+  '-e','POSTGRES_PASSWORD='+password,'-e','POSTGRES_DB='+primary,'docker.io/library/postgres:17.11-alpine']).trim();
+ assert.match(id,/^[a-f0-9]{12,64}$/);
+ let ready=false;
+ for(let i=0;i<120;i++){try{pod(['exec',id,'pg_isready','-h','127.0.0.1','-U','postgres','-d',primary]);ready=true;break}catch{await sleep(250)}}
+ assert(ready);assert.match(sql(primary,'SHOW server_version;'),/^17\.11(?:\s|$)/);
+ const binding=pod(['port',id,'5432/tcp']).trim();
+ assert.match(binding,/^127\.0\.0\.1:[0-9]+$/);
+ port=Number(binding.split(':').at(-1));assert(port>0&&port<=65535);
+ stage='fresh schema fixture';
+ execFileSync('pnpm',['prisma:migrate:deploy'],{cwd:root,encoding:'utf8',timeout:180000,stdio:['ignore','pipe','pipe'],
+  env:{...process.env,DATABASE_URL:url(primary,'postgres',password)}});
+ sql(primary,'CREATE ROLE '+runtime+' LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '+ "'" +runtimePassword+"'; CREATE ROLE xp_role_group NOLOGIN;");
+ rebuild(primary);
+ stage='positive and negative privilege checks';
+ check(primary,true);
+ check(primary,false,'postgres',password);
+ sql(primary,'GRANT xp_role_group TO '+runtime+';');check(primary,false);sql(primary,'REVOKE xp_role_group FROM '+runtime+';');
+ sql(primary,'GRANT INSERT(company_id) ON public.xp_company_authority_epoch TO '+runtime+';');check(primary,false);
+ sql(primary,'REVOKE INSERT(company_id) ON public.xp_company_authority_epoch FROM '+runtime+';');
+ sql(primary,'GRANT EXECUTE ON FUNCTION public.xp_require_writer_fence(uuid) TO '+runtime+';');check(primary,false);
+ sql(primary,'REVOKE EXECUTE ON FUNCTION public.xp_require_writer_fence(uuid) FROM '+runtime+';');
+ sql(primary,'GRANT EXECUTE ON FUNCTION public.xp_check_origin_record(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[]) TO '+runtime+';');check(primary,false);
+ sql(primary,'REVOKE EXECUTE ON FUNCTION public.xp_check_origin_record(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[]) FROM '+runtime+';');
+ sql(primary,'GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid) TO PUBLIC;');check(primary,false);
+ sql(primary,'REVOKE EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid) FROM PUBLIC;');
+ sql(primary,'ALTER TABLE public.users DISABLE TRIGGER xp_authority_runtime_guard;');check(primary,false);
+ sql(primary,'ALTER TABLE public.users ENABLE TRIGGER xp_authority_runtime_guard;');check(primary,true);
+ stage='separate restore';
+ pod(['exec',id,'pg_dump','-U','postgres','-d',primary,'-Fc','-f','/tmp/xp-role.dump']);
+ sql('postgres','CREATE DATABASE '+restored+';');
+ pod(['exec',id,'pg_restore','-U','postgres','-d',restored,'--exit-on-error','--no-owner','--no-privileges','/tmp/xp-role.dump']);
+ check(restored,false);
+ assert.equal(sql(restored,'SELECT count(*) FROM public.xp_company_authority_epoch WHERE last_writer_tx IS NOT NULL;'),'0');
+ rebuild(restored);check(restored,true);
+ // Never claim the synthetic grant set is the entire application's runtime ACL.
+ console.log(JSON.stringify({status:'XP_D01_ROLE_RESTORE_PREFLIGHT_PASS',postgres:'17.11',sourceAndRestoreDistinct:true,
+  ownerDenied:true,roleMembershipDenied:true,columnGrantDenied:true,internalHelperDenied:true,
+  dormantOriginDenied:true,publicExecuteDenied:true,disabledGuardDenied:true,restoreBeforeAclRebuildDenied:true,
+  syntheticAclRebuildVerified:true,actualRuntimeGrantsChanged:false,fullSecurityAdmission:false}));
+}catch{
+ console.error('XP_D01_ROLE_RESTORE_PREFLIGHT_HOLD stage='+stage);
+ process.exitCode=1;
+}finally{
+ if(id){try{pod(['rm','-f',id]);removed=true}catch{process.exitCode=1;console.error('Disposable XP role container cleanup failed')}}
+}
+if(!removed)process.exitCode=1;
