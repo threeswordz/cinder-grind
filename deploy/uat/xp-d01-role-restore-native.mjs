@@ -63,12 +63,36 @@ const startupCheck=(database,login,secret,pass,leaked=false)=>{
  if(pass){assert(!failure,'expected startup role pass');assert.match(output,/XP_STARTUP_PASS/);}
  else assert(failure&&failure.status===1&&String(failure.stderr).includes('XP_STARTUP_HOLD'),'expected startup role hold');
 };
+// All grants below exist only inside the random disposable Podman container.
+// Keep this list explicit so the negative tests can revoke each requirement.
+const sharedOperations=[
+ ['purchase_orders','SELECT'],['purchase_orders','UPDATE'],
+ ['goods_receipts','SELECT'],['goods_receipts','UPDATE'],
+ ['approval_instances','SELECT'],['approval_instances','INSERT'],['approval_instances','UPDATE'],
+ ['approval_actions','SELECT'],['approval_actions','INSERT'],
+ ['user_sessions','INSERT'],['user_sessions','UPDATE'],
+ ['audit_logs','SELECT'],['audit_logs','INSERT'],
+];
 const rebuild=(database)=>{
  // Synthetic fixture privilege reconstruction ONLY. Production grant design
  // and restricted write-interface admission remain separate mandatory gates.
  for(const fn of restricted)sql(database,'REVOKE ALL ON FUNCTION public.'+fn+' FROM PUBLIC;');
  for(const fn of restricted.slice(0,3))sql(database,'GRANT EXECUTE ON FUNCTION public.'+fn+' TO '+runtime+';');
  sql(database,'GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,public.user_roles,public.role_permissions,public.employees,public.projects,public.project_members,public.approval_workflows,public.approval_steps,public.approval_step_roles,public.permissions,public.xp_receiving_check_origins,public.xp_receiving_check_invalidations TO '+runtime+';');
+ for(const [table,privilege] of sharedOperations)sql(database,'GRANT '+privilege+' ON public.'+table+' TO '+runtime+';');
+};
+const sharedOperationChecks=(database)=>{
+ // Test the real login through PrismaService startup, including absent required
+ // DML and an excessive grant option; never touch application rows.
+ for(const [table,privilege] of sharedOperations){
+  sql(database,'REVOKE '+privilege+' ON public.'+table+' FROM '+runtime+';');
+  startupCheck(database,runtime,runtimePassword,false);
+  sql(database,'GRANT '+privilege+' ON public.'+table+' TO '+runtime+';');
+ }
+ sql(database,'GRANT INSERT ON public.approval_actions TO '+runtime+' WITH GRANT OPTION;');
+ startupCheck(database,runtime,runtimePassword,false);
+ sql(database,'REVOKE GRANT OPTION FOR INSERT ON public.approval_actions FROM '+runtime+';');
+ startupCheck(database,runtime,runtimePassword,true);
 };
 try{
  id=pod(['run','-d','--pull=never','--name','xp-role-'+randomUUID(),'-p','127.0.0.1::5432',
@@ -96,6 +120,8 @@ try{
  sql(primary,'GRANT SELECT ON public.xp_receiving_check_origins TO '+runtime+';');startupCheck(primary,runtime,runtimePassword,true);
  sql(primary,'GRANT UPDATE(action) ON public.audit_logs TO '+runtime+';');startupCheck(primary,runtime,runtimePassword,false);
  sql(primary,'REVOKE UPDATE(action) ON public.audit_logs FROM '+runtime+';');startupCheck(primary,runtime,runtimePassword,true);
+ stage='shared operation privilege checks';
+ sharedOperationChecks(primary);
  if(!pairOnly){
  stage='positive and negative privilege checks';
  check(primary,true);
@@ -149,7 +175,7 @@ try{
   replicationRoleAlterSystemDenied:true,restoredClusterParameterGrantDenied:true,roleMembershipDenied:true,columnGrantDenied:true,internalHelperDenied:true,
   dormantOriginDenied:true,publicExecuteDenied:true,disabledGuardDenied:true,restoreBeforeAclRebuildDenied:true,
   syntheticAclRebuildVerified:true,distinctMigrationRuntimeLogins:true,wrongTargetDenied:true,restorePairBeforeAclDenied:true,restorePairAfterAclPass:true,sourceAliasDenied:true,actualRuntimeGrantsChanged:false,fullSecurityAdmission:false}));
- }else console.log(JSON.stringify({status:'XP_D01_DATABASE_PAIR_STARTUP_PASS',postgres:'17.11',distinctLogins:true,wrongTargetDenied:true,sourceAliasDenied:true,restoreBeforeAclDenied:true,restoreAfterAclPass:true,runtimeStartupPass:true,ownerStartupDenied:true,leakedCredentialDenied:true,missingAuthorityReadDenied:true,auditMutationDenied:true,restoredStartupPass:true,wrongPhysicalReceiptDenied:true,priorPrivilegeCasesNotRepeated:true,fullSecurityAdmission:false}));
+ }else console.log(JSON.stringify({status:'XP_D01_DATABASE_PAIR_STARTUP_PASS',postgres:'17.11',distinctLogins:true,wrongTargetDenied:true,sourceAliasDenied:true,restoreBeforeAclDenied:true,restoreAfterAclPass:true,runtimeStartupPass:true,ownerStartupDenied:true,leakedCredentialDenied:true,missingAuthorityReadDenied:true,auditMutationDenied:true,restoredStartupPass:true,sharedOperationMissingPrivilegeDenied:true,sharedOperationGrantOptionDenied:true,wrongPhysicalReceiptDenied:true,priorPrivilegeCasesNotRepeated:true,fullSecurityAdmission:false}));
 }catch{
  console.error('XP_D01_ROLE_RESTORE_PREFLIGHT_HOLD stage='+stage);
  process.exitCode=1;
