@@ -192,7 +192,8 @@ export async function listXpOrders(prisma:PrismaService,request:AuthenticatedUse
    ${after?Prisma.sql`AND o.id>${after}::uuid`:Prisma.empty}
    AND NOT EXISTS (SELECT 1 FROM public.purchase_orders f WHERE f.company_id=o.company_id AND f.po_number=o.po_number
      AND (f.scope_kind<>'CONSOLIDATED' OR f.project_id IS NOT NULL OR f.currency_code IS DISTINCT FROM 'THB'
-       OR (SELECT count(DISTINCT l.allocation_project_id) FROM public.purchase_order_lines l WHERE l.purchase_order_id=f.id)<2
+       OR (SELECT count(DISTINCT l.allocation_project_id) FROM public.purchase_order_lines l WHERE l.purchase_order_id=f.id)
+          < CASE WHEN f.approval_instance_id IS NULL AND f.submitted_at IS NULL AND f.submitted_by_user_id IS NULL AND f.cancelled_at IS NULL THEN 1 ELSE 2 END
        OR EXISTS(SELECT 1 FROM public.purchase_order_lines l WHERE l.purchase_order_id=f.id
         AND (l.allocation_company_id IS DISTINCT FROM o.company_id OR l.allocation_project_id IS NULL OR NOT (l.allocation_project_id=ANY(${ids}::uuid[]))))))
    ORDER BY o.id LIMIT 51`);
