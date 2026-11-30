@@ -275,7 +275,7 @@ export async function listXpAllocationProjects(prisma:PrismaService,request:Auth
    orderBy:[{projectCode:'asc'},{id:'asc'}],select:{id:true,projectCode:true,projectName:true}});
  });
 }
-export async function listXpProjectAllocations(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,projectId:string,after?:string){
+export async function listXpProjectAllocations(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,projectId:string,after?:string,currentOnly=false){
  validateId(projectId);if(after!==undefined)validateId(after);
  return withXpAuthorityRead(prisma,request,async({tx,auth})=>{
   if(!auth.permissions.includes('procurement.po.view'))deny();
@@ -283,13 +283,33 @@ export async function listXpProjectAllocations(prisma:PrismaService,request:Auth
   if(!await tx.project.findFirst({where:{AND:[scope,{id:projectId,companyId:auth.companyId,isActive:true}]},select:{id:true}}))deny();
   // Apply Company, Project, source and approval visibility predicates before
   // keyset paging. The cursor is an own allocation ID, never a family ID.
+  // Select the latest approved revision across the whole family, not the
+  // latest revision containing this Project. Cancellation never revives history.
+  const currentIds=currentOnly?await tx.$queryRaw<{id:string}[]>(Prisma.sql`
+   SELECT l.id FROM public.purchase_order_lines l
+   JOIN public.purchase_orders o ON o.id=l.purchase_order_id
+   JOIN public.approval_instances a ON a.id=o.approval_instance_id
+   WHERE l.allocation_company_id=${auth.companyId}::uuid AND l.allocation_project_id=${projectId}::uuid
+    AND o.company_id=l.allocation_company_id AND o.scope_kind='CONSOLIDATED' AND o.project_id IS NULL
+    AND o.currency_code='THB' AND o.cancelled_at IS NULL
+    AND a.company_id=o.company_id AND a.entity_type='PURCHASE_ORDER' AND a.entity_id=o.id
+    AND a.approval_state='APPROVED' AND a.completed_at IS NOT NULL
+    ${after?Prisma.sql`AND l.id>${after}::uuid`:Prisma.empty}
+    AND NOT EXISTS (SELECT 1 FROM public.purchase_orders newer
+      JOIN public.approval_instances na ON na.id=newer.approval_instance_id
+      WHERE newer.company_id=o.company_id AND newer.po_number=o.po_number AND newer.revision_no>o.revision_no
+       AND na.approval_state='APPROVED')
+   ORDER BY l.id LIMIT 51`):null;
+  if(currentIds?.length===0)return {items:[],nextCursor:null};
   const rows=await tx.purchaseOrderLine.findMany({where:{allocationCompanyId:auth.companyId,allocationProjectId:projectId,
-   ...(after?{id:{gt:after}}:{}),
+   ...(currentIds?{id:{in:currentIds.map(r=>r.id)}}:after?{id:{gt:after}}:{}),
    purchaseOrder:{is:{companyId:auth.companyId,scopeKind:'CONSOLIDATED',projectId:null,currencyCode:'THB',
     approvalInstance:{is:{companyId:auth.companyId,entityType:'PURCHASE_ORDER',approvalState:'APPROVED',completedAt:{not:null}}}}},
    purchaseRequestLine:{is:{purchaseRequest:{is:{companyId:auth.companyId,projectId}}}},
    rfq:{is:{companyId:auth.companyId,projectId}},supplierQuotation:{is:{companyId:auth.companyId}}},
    orderBy:{id:'asc'},take:51,select:allocationShape});
+  // Repeat scope/source predicates during hydration and fail closed on mismatch.
+  if(currentIds&&(rows.length!==currentIds.length||rows.some((r,i)=>r.id!==currentIds[i]!.id||r.purchaseOrder.cancelledAt!==null)))deny();
   const page=rows.slice(0,50);
   const canViewRequest=auth.permissions.includes('procurement.pr.view');
   // Validate the whole visible page before looking up receipt data.
