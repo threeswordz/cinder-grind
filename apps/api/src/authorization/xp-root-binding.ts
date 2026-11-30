@@ -84,7 +84,15 @@ async function verifyXpRootProof(
  const lockedChildren=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.receiving_deliveries WHERE xp_root_id=${child.xpRootId}::uuid AND company_id=${auth.companyId}::uuid AND status<>'VOID' ORDER BY id FOR UPDATE NOWAIT`;
  const root=await tx.xpDeliveryRoot.findFirst({where:{id:child.xpRootId,companyId:auth.companyId},include:{
    purchaseOrder:{select:{id:true,companyId:true,scopeKind:true,projectId:true,poNumber:true,revisionNo:true,supplierId:true,cancelledAt:true,
-     approvalInstance:{select:{approvalState:true}},lines:{select:{id:true,allocationCompanyId:true,allocationProjectId:true,quotationAwardId:true,lineType:true,materialId:true,uomId:true,quantity:true}}}},
+     approvalInstance:{select:{approvalState:true}},lines:{select:{id:true,allocationCompanyId:true,allocationProjectId:true,quotationAwardId:true,lineType:true,materialId:true,uomId:true,quantity:true,
+       purchaseRequestLineId:true,rfqId:true,rfqLineId:true,supplierQuotationId:true,supplierQuotationLineId:true,
+       purchaseRequestLine:{select:{materialId:true,lineType:true,uomId:true,purchaseRequest:{select:{companyId:true,projectId:true}}}},
+       rfq:{select:{companyId:true,projectId:true}},
+       rfqLine:{select:{rfqId:true,purchaseRequestLineId:true,uomId:true,lineType:true}},
+       supplierQuotation:{select:{companyId:true,rfqId:true,supplierId:true}},
+       supplierQuotationLine:{select:{supplierQuotationId:true,rfqLineId:true,uomId:true}},
+       quotationAward:{select:{rfqId:true,rfqLineId:true,supplierQuotationId:true,supplierQuotationLineId:true,supplierId:true,uomId:true,quantity:true}},
+       material:{select:{isActive:true,companyId:true}},uom:{select:{isActive:true,companyId:true}}}}}},
    supplier:{select:{isActive:true}},warehouse:{select:{isActive:true,projectId:true}},
    lines:true,children:{where:{status:{not:'VOID'}},include:{lines:true}},
    owners:{include:{evidence:true,document:{include:{links:{select:{entityType:true,entityId:true}}}}}},
@@ -97,7 +105,20 @@ async function verifyXpRootProof(
    approvalInstance:{approvalState:'APPROVED'}},orderBy:{revisionNo:'desc'},select:{id:true}});
  if(current?.id!==po.id)deny();
  const projects=ids(root.purchaseOrder.lines.map(l=>{
-   if(l.allocationCompanyId!==auth.companyId||!l.allocationProjectId)deny();
+   const source=l.purchaseRequestLine, award=l.quotationAward;
+   if(l.allocationCompanyId!==auth.companyId||!l.allocationProjectId||
+     source.purchaseRequest.companyId!==auth.companyId||source.purchaseRequest.projectId!==l.allocationProjectId||
+     source.lineType!==l.lineType||source.materialId!==l.materialId||source.uomId!==l.uomId||
+     l.rfq.companyId!==auth.companyId||l.rfq.projectId!==l.allocationProjectId||
+     l.rfqLine.rfqId!==l.rfqId||l.rfqLine.purchaseRequestLineId!==l.purchaseRequestLineId||
+     l.rfqLine.lineType!==l.lineType||l.rfqLine.uomId!==l.uomId||
+     l.supplierQuotation.companyId!==auth.companyId||l.supplierQuotation.rfqId!==l.rfqId||l.supplierQuotation.supplierId!==root.supplierId||
+     l.supplierQuotationLine.supplierQuotationId!==l.supplierQuotationId||l.supplierQuotationLine.rfqLineId!==l.rfqLineId||l.supplierQuotationLine.uomId!==l.uomId||
+     award.rfqId!==l.rfqId||award.rfqLineId!==l.rfqLineId||award.supplierQuotationId!==l.supplierQuotationId||
+     award.supplierQuotationLineId!==l.supplierQuotationLineId||award.supplierId!==root.supplierId||award.uomId!==l.uomId||
+     !l.quantity.isFinite()||l.quantity.lte(0)||l.quantity.gt(award.quantity)||
+     !l.uom.isActive||l.uom.companyId!==auth.companyId||
+     (l.lineType==='MATERIAL'&&(!l.material?.isActive||l.material.companyId!==auth.companyId)))deny();
    return l.allocationProjectId;
  }));
  if(projects.length<2||!same(awards.map(a=>a.quotationAwardId),root.purchaseOrder.lines.map(l=>l.quotationAwardId)))deny();
@@ -154,7 +175,7 @@ async function verifyXpRootProof(
    if(!sum||!sum.observed.eq(l.observedQuantity)||!sum.good.eq(l.goodQuantity)||l.observedQuantity.lte(0)||l.goodQuantity.gt(l.observedQuantity))deny();
    return [l.id,l.physicalLineNo,l.materialId,l.uomId,qty(l.observedQuantity),qty(l.goodQuantity)];
  });
- const allocationTuples=ordered(root.purchaseOrder.lines).map(l=>[l.id,l.allocationCompanyId,l.allocationProjectId,l.quotationAwardId,l.lineType,l.materialId,l.uomId,qty(l.quantity)]);
+ const allocationTuples=ordered(root.purchaseOrder.lines).map(l=>[l.id,l.allocationCompanyId,l.allocationProjectId,l.quotationAwardId,l.purchaseRequestLineId,l.rfqId,l.rfqLineId,l.supplierQuotationId,l.supplierQuotationLineId,l.lineType,l.materialId,l.uomId,qty(l.quantity)]);
  const facts=xpRootDigest('facts',[[root.id,root.companyId,po.id,root.version,root.captureDigest,root.supplierId,root.warehouseId,
    root.receivedAt.toISOString(),root.poLinkDueAt.toISOString(),root.createdByUserId,root.receiverName,root.externalReference],
    allocationTuples,physicalTuples,childTuples]);

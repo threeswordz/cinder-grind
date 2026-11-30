@@ -42,7 +42,7 @@ export class ReceivingService{
   if(!await db.project.findFirst({where:{id,companyId:auth.companyId,isActive:true},select:{id:true}}))throw new NotFoundException({code:'RECEIVING_PROJECT_NOT_FOUND'});
  }
  private async find(auth:AuthenticatedUserContext,id:string,db:ReceivingDb=this.prisma){
-  const row=await db.receivingDelivery.findFirst({where:{id,companyId:auth.companyId},include});
+  const row=await db.receivingDelivery.findFirst({where:{id,companyId:auth.companyId,xpRootId:null},include});
   if(!row)throw new NotFoundException({code:'RECEIVING_DELIVERY_NOT_FOUND'});
   await this.project(auth,row.projectId,db);return row;
  }
@@ -62,7 +62,7 @@ export class ReceivingService{
  async projects(supplied:AuthenticatedUserContext){const auth=await receivingActor(supplied,this.prisma);return this.prisma.project.findMany({where:{AND:[await this.access.scopeWhere(auth),{isActive:true}]},select:{id:true,projectCode:true,projectName:true},orderBy:{id:'asc'}});}
  async list(supplied:AuthenticatedUserContext,projectId:string,after?:string){
   const auth=await receivingActor(supplied,this.prisma);await this.project(auth,projectId,this.prisma);
-  const rows=await this.prisma.receivingDelivery.findMany({where:{companyId:auth.companyId,projectId,...(after?{id:{gt:after}}:{})},orderBy:{id:'asc'},take:51,
+  const rows=await this.prisma.receivingDelivery.findMany({where:{companyId:auth.companyId,projectId,xpRootId:null,...(after?{id:{gt:after}}:{})},orderBy:{id:'asc'},take:51,
    select:{id:true,receivedAt:true,poLinkDueAt:true,linkedAt:true,status:true,version:true,receiverName:true}});
   return {items:rows.slice(0,50).map(r=>({...r,deadline:receivingDeadline(r.poLinkDueAt,r.linkedAt)})),nextCursor:rows.length>50?rows[49]!.id:null};
  }
@@ -84,7 +84,7 @@ export class ReceivingService{
  }
  private async key(tx:Tx,auth:AuthenticatedUserContext,key:string){await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${['receiving-key',auth.companyId,auth.userId,key].join(':')},0))`;}
  private async projectLock(tx:Tx,projectId:string){await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'receiving-project:'+projectId},0))`;}
- private async prior(tx:Tx,auth:AuthenticatedUserContext,key:string,action:string,hash:string){const prior=await tx.receivingOperation.findUnique({where:{companyId_actorUserId_requestKey:{companyId:auth.companyId,actorUserId:auth.userId,requestKey:key}}});if(!prior)return null;await this.project(auth,prior.projectId,tx);if(prior.action!==action||prior.bodyDigest!==hash)conflict('RECEIVING_REPLAY_CONFLICT');return prior;}
+ private async prior(tx:Tx,auth:AuthenticatedUserContext,key:string,action:string,hash:string){const prior=await tx.receivingOperation.findUnique({where:{companyId_actorUserId_requestKey:{companyId:auth.companyId,actorUserId:auth.userId,requestKey:key}}});if(!prior)return null;await this.project(auth,prior.projectId,tx);if(prior.deliveryId)await this.find(auth,prior.deliveryId,tx);if(prior.action!==action||prior.bodyDigest!==hash)conflict('RECEIVING_REPLAY_CONFLICT');return prior;}
  private async operation(tx:Tx,context:Context,auth:AuthenticatedUserContext,action:string,key:string,hash:string,projectId:string,deliveryId:string|null,outcome:Prisma.InputJsonValue){
   await tx.receivingOperation.create({data:{companyId:auth.companyId,projectId,actorUserId:auth.userId,requestKey:key,action,bodyDigest:hash,deliveryId,outcome}});
   await this.audit.record({...context,auth,entityType:'RECEIVING_DELIVERY',entityId:deliveryId??projectId,action,newValues:outcome},tx);return outcome;
