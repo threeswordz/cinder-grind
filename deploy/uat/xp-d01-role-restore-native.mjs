@@ -24,7 +24,7 @@ const restricted=[
  'xp_require_writer_fence(uuid)','xp_authority_row_company(text,jsonb)',
  'xp_authority_runtime_guard()','xp_check_proof_immutable()','xp_security_audit_immutable()',
  'xp_root_stage_hold()','xp_root_legacy_child_hold()','xp_root_document_link_hold()',
- 'xp_root_proof_immutable()','xp_root_bound_document_guard()','xp_root_document_final_proof()',
+ 'xp_root_proof_immutable()','xp_root_bound_document_guard()','xp_root_document_final_proof()','xp_root_check_final_proof()',
 ];
 const pod=(args,input)=>execFileSync('podman',args,{encoding:'utf8',timeout:120000,stdio:['pipe','pipe','pipe'],input});
 let id,port,removed=false,stage='container';
@@ -163,7 +163,11 @@ const rootStageChecks=(database)=>{
  sql(database,'ALTER TABLE public.xp_root_checks ENABLE TRIGGER xp_root_proof_immutable;');startupCheck(database,runtime,runtimePassword,true);
  sql(database,'ALTER TABLE public.document_links DISABLE TRIGGER xp_root_document_final_proof;');startupCheck(database,runtime,runtimePassword,false);
  sql(database,'ALTER TABLE public.document_links ENABLE TRIGGER xp_root_document_final_proof;');startupCheck(database,runtime,runtimePassword,true);
+ sql(database,'ALTER TABLE public.xp_root_checks DISABLE TRIGGER xp_root_check_final_proof;');startupCheck(database,runtime,runtimePassword,false);
+ sql(database,'ALTER TABLE public.xp_root_checks ENABLE TRIGGER xp_root_check_final_proof;');startupCheck(database,runtime,runtimePassword,true);
+ assert.equal(sql(database,"SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgname='xp_root_check_final_proof' AND tgdeferrable AND tginitdeferred AND tgenabled='O';"),'7');
  assert.equal(sql(database,"SELECT count(*) FROM pg_catalog.pg_constraint WHERE conname='xp_check_origin_root_fk' AND convalidated AND contype='f';"),'1');
+ assert.equal(sql(database,"SELECT count(*) FROM pg_catalog.pg_constraint WHERE conname='xp_root_check_operation_key' AND convalidated AND contype='u';"),'1');
 };
 const sharedOperationChecks=(database)=>{
  // Test the real login through PrismaService startup, including absent required
