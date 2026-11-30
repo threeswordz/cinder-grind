@@ -142,7 +142,7 @@ const sharedRuntimeSmoke=(database)=>{
  assert.equal(sql(database,`SELECT count(*) FROM public.audit_logs WHERE id='${audit}';`),'0');
 };
 const rootStageChecks=(database)=>{
- const rootTables=['xp_delivery_roots','xp_delivery_root_lines','xp_root_document_owners','xp_delivery_root_evidence','xp_root_checks','xp_child_verified_bindings','xp_po_operations'];
+ const rootTables=['xp_delivery_roots','xp_delivery_root_lines','xp_root_document_owners','xp_delivery_root_evidence','xp_root_checks','xp_child_verified_bindings','xp_po_operations','xp_po_dispatch_events'];
  // Assert owner writes fail closed, not just missing runtime grants.
  for(const table of rootTables){
   let failure;

@@ -267,6 +267,7 @@ model Employee {
 }
 
 model User {
+  xpDispatchEvents XpPoDispatchEvent[] @relation("XpDispatchActor")
   xpPoOperations XpPoOperation[] @relation("XpPoOperationActor")
   xpCreatedRoots XpDeliveryRoot[] @relation("XpRootCreator")
   xpRootEvidence XpDeliveryRootEvidence[] @relation("XpRootEvidenceActor")
@@ -2708,6 +2709,7 @@ model QuotationAward {
 }
 
 model PurchaseOrder {
+  xpDispatchEvents XpPoDispatchEvent[]
   xpOperations XpPoOperation[]
   xpDeliveryRoots XpDeliveryRoot[]
   scopeKind          String    @default("SINGLE_PROJECT") @map("scope_kind") @db.VarChar(20)
@@ -4994,4 +4996,32 @@ model XpPoOperation {
   @@id([companyId, actorUserId, requestKey], map: "xp_po_operation_pk")
   @@unique([companyId, purchaseOrderId, action], map: "xp_po_operation_order_action_key")
   @@map("xp_po_operations")
+}
+
+
+// Separate held consolidated dispatch history; legacy Project events unchanged.
+model XpPoDispatchEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  purchaseOrderId String @map("purchase_order_id") @db.Uuid
+  projectIds String[] @map("project_ids") @db.Uuid
+  kind String @db.VarChar(30)
+  channel String @db.VarChar(20)
+  recipient String @db.VarChar(320)
+  evidenceReference String @map("evidence_reference") @db.VarChar(1200)
+  pdfFileName String? @map("pdf_file_name") @db.VarChar(255)
+  acknowledgesEventId String? @map("acknowledges_event_id") @db.Uuid
+  actorUserId String @map("actor_user_id") @db.Uuid
+  originSessionId String @map("origin_session_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  purchaseOrder PurchaseOrder @relation(fields:[companyId,purchaseOrderId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"xp_dispatch_order_fk")
+  actor User @relation("XpDispatchActor",fields:[companyId,actorUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"xp_dispatch_actor_fk")
+  acknowledges XpPoDispatchEvent? @relation("XpDispatchAck",fields:[companyId,purchaseOrderId,acknowledgesEventId],references:[companyId,purchaseOrderId,id],onDelete:Restrict,onUpdate:Restrict,map:"xp_dispatch_ack_fk")
+  acknowledgments XpPoDispatchEvent[] @relation("XpDispatchAck")
+  @@unique([companyId,purchaseOrderId,id],map:"xp_dispatch_order_event_key")
+  @@unique([companyId,actorUserId,requestKey],map:"xp_dispatch_request_key")
+  @@index([companyId,purchaseOrderId,recordedAt],map:"xp_dispatch_order_time_idx")
+  @@map("xp_po_dispatch_events")
 }

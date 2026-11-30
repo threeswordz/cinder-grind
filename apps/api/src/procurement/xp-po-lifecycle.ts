@@ -28,7 +28,7 @@ async function lock(context:XpAuthorityReadTransaction,key:string){
  const rows=await context.tx.$queryRaw<{acquired:boolean}[]>`SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtext(${key})) AS acquired`;
  if(rows.length!==1||rows[0]?.acquired!==true)conflict('XP_PO_RETRY');
 }
-async function bindFamily(context:XpAuthorityReadTransaction,access:ProjectAccessService,orderId:string){
+export async function bindXpPoFamily(context:XpAuthorityReadTransaction,access:ProjectAccessService,orderId:string){
  const {tx,auth}=context;
  const anchor=await tx.purchaseOrder.findFirst({where:{id:orderId,companyId:auth.companyId,scopeKind:'CONSOLIDATED'},
   select:{id:true,poNumber:true,supplierId:true,currencyCode:true,projectId:true}});
@@ -50,7 +50,7 @@ async function bindFamily(context:XpAuthorityReadTransaction,access:ProjectAcces
  for(const award of awards)await lock(context,'receipt-award:'+award);
  return {order,family,projectIds,awards};
 }
-type Family=Awaited<ReturnType<typeof bindFamily>>;
+type Family=Awaited<ReturnType<typeof bindXpPoFamily>>;
 async function floors(context:XpAuthorityReadTransaction,bound:Family,proposed?:Map<string,Prisma.Decimal>){
  const {tx,auth}=context;
  const current=proposed??new Map(bound.order.lines.map(l=>[l.quotationAwardId,l.quantity]));
@@ -92,7 +92,7 @@ async function begin(context:XpAuthorityReadTransaction,deps:Dependencies,input:
  const prior=await tx.xpPoOperation.findUnique({where:{companyId_actorUserId_requestKey:{
   companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey}}});
  if(prior&&(prior.action!==action||prior.originSessionId!==auth.sessionId||prior.bodyDigest!==digest))deny();
- const bound=await bindFamily(context,deps.access,input.orderId);
+ const bound=await bindXpPoFamily(context,deps.access,input.orderId);
  if(prior){
   const result=bound.family.find(r=>r.id===prior.purchaseOrderId);
   if(!result||(action==='CREATE_REVISION'?(result.previousRevisionId!==input.orderId||result.createdByUserId!==auth.userId):
@@ -230,7 +230,7 @@ export async function editConsolidatedPoDraft(prisma:PrismaService,request:Authe
   const {tx,auth}=context;
   if(!auth.permissions.includes('procurement.po.edit'))deny();
   await lock(context,'xp-po-operation:'+auth.companyId+':'+auth.userId+':'+input.requestKey);
-  const bound=await bindFamily(context,deps.access,input.orderId);
+  const bound=await bindXpPoFamily(context,deps.access,input.orderId);
   const order=bound.order;
   if(order.id!==bound.family.at(-1)?.id||order.cancelledAt||order.approvalInstanceId||order.submittedAt||
    order.submittedByUserId||order.updatedAt.toISOString()!==input.expectedUpdatedAt)conflict('XP_PO_SOURCE_CHANGED');
