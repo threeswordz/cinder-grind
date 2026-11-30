@@ -5,6 +5,7 @@ import {receivingApi} from '../api/receiving';
 import {inventoryApi} from '../api/inventory';
 import {documentsApi} from '../api/documents';
 import {MonetaryLocaleContext} from '../role-ui/monetary-presentation';
+import {receivingLabels} from '../inventory/receiving-labels';
 import {xpLabels} from './xp-labels';
 import {useXpCommand,useXpRead,xpUiScope,savedId,type XpActor} from './xp-ui-state';
 import {XpNotice} from './XpPurchaseOrdersPanel';
@@ -96,14 +97,19 @@ function ReceiptActions({child,scope,actor}:{child:XpChild;scope:string;actor:Xp
  </Stack>;
 }
 function ChildDetail({id,scope,actor}:{id:string;scope:string;actor:XpActor}){
- const t=xpLabels[useContext(MonetaryLocaleContext)],q=useXpRead(scope,['child',id],()=>xpApi.child(id));
+ const locale=useContext(MonetaryLocaleContext),t=xpLabels[locale],labels=receivingLabels[locale];
+ const q=useXpRead(scope,['child',id],()=>xpApi.child(id));
  if(q.isError)return <Alert severity="error">{t.error}</Alert>;
  const child=q.data?.data;if(!child)return null;
- return <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><Typography variant="h6">{t.child} · {child.status}</Typography>{child.lines.map(l=><Typography key={l.id}>{l.description} · {l.observedQuantity} / {l.goodQuantity} {l.uomCode} · {l.condition}</Typography>)}
+ const late=child.deadline==='OVERDUE'||child.deadline==='LINKED_LATE';
+ return <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><Typography variant="h6">{t.child} · {child.status}</Typography>
+ <Alert severity={late?'warning':'info'}>{labels[child.deadline]} · {labels.due} {child.poLinkDueAt}</Alert>
+ {child.lines.map(l=><Typography key={l.id}>{l.description} · {l.observedQuantity} / {l.goodQuantity} {l.uomCode} · {l.condition}</Typography>)}
  <ReceiptActions child={child} scope={scope} actor={actor}/></Stack></Paper>;
 }
 function Workspace({scope,actor}:{scope:string;actor:XpActor}){
- const t=xpLabels[useContext(MonetaryLocaleContext)],[project,setProject]=useState(''),[child,setChild]=useState(''),[childPages,setChildPages]=useState<Array<string|undefined>>([undefined]),
+ const locale=useContext(MonetaryLocaleContext),t=xpLabels[locale],labels=receivingLabels[locale];
+ const [project,setProject]=useState(''),[child,setChild]=useState(''),[childPages,setChildPages]=useState<Array<string|undefined>>([undefined]),
  [order,setOrder]=useState(''),[root,setRoot]=useState(''),[orderPages,setOrderPages]=useState<Array<string|undefined>>([undefined]);
  const full=can(actor,'procurement.po.view','documents.document.view')&&(can(actor,'inventory.receiving.capture')||(actor.roleCodes.includes('PROCUREMENT_OFFICER')&&can(actor,'inventory.receiving.check')));
  const projects=useXpRead(scope,['receiving-projects'],receivingApi.projects),children=useXpRead(scope,['children',project,childPages.at(-1)],()=>xpApi.children(project,childPages.at(-1)),Boolean(project)),
@@ -121,7 +127,7 @@ function Workspace({scope,actor}:{scope:string;actor:XpActor}){
   </Stack></Paper>}
   <TextField select label={t.project} value={activeProject?project:''} disabled={projects.isError} onChange={e=>{setProject(e.target.value);setChild('');setChildPages([undefined]);}}><MenuItem value="">{t.choose}</MenuItem>{projects.data?.data.map(p=><MenuItem key={p.id} value={p.id}>{p.projectCode} · {p.projectName}</MenuItem>)}</TextField>
   {(projects.isError||children.isError)&&<Alert severity="error">{t.error}</Alert>}
-  {activeProject&&children.data&&<><Paper variant="outlined" sx={{p:1}}><Stack>{children.data.data.items.map(c=><Button key={c.id} onClick={()=>setChild(c.id)}>{c.receivedAt} · {c.status}</Button>)}
+  {activeProject&&children.data&&<><Paper variant="outlined" sx={{p:1}}><Stack>{children.data.data.items.map(c=><Button key={c.id} onClick={()=>setChild(c.id)}>{c.receivedAt} · {c.status} · {labels[c.deadline]}</Button>)}
    <Stack direction="row"><Button disabled={childPages.length<2} onClick={()=>{setChild('');setChildPages(p=>p.slice(0,-1));}}>{t.previous}</Button><Button disabled={!children.data.data.nextCursor} onClick={()=>{setChild('');setChildPages(p=>[...p,children.data!.data.nextCursor!]);}}>{t.next}</Button></Stack></Stack></Paper>
    {child&&<ChildDetail key={child} id={child} scope={scope} actor={actor}/>}</>}
  </Stack>;

@@ -38,3 +38,13 @@ test('XP HTTP input rejects caller authority, Project and unknown fields',()=>{
   assert.throws(()=>xpCommandBody({...good,...extra},['requestKey','awardIds']),UnprocessableEntityException);
  assert.throws(()=>xpCommandBody([],[]),UnprocessableEntityException);
 });
+
+test('consolidated draft edit rejects malformed award additions before reading authority or opening a transaction',async()=>{
+ const controller=Object.create(XpProcurementController.prototype) as XpProcurementController;
+ const orderId='71bd1a80-d4fa-42ca-9efc-d791e907af54';
+ const awardId='7364406a-08b7-4215-b10f-7be013beaf71';
+ const body={requestKey:orderId,expectedUpdatedAt:'2026-12-01T00:00:00.000Z'};
+ for(const addAwardIds of [null,awardId,{awardId},Array(201).fill(awardId),[false]]){
+  await assert.rejects(controller.edit({headers:{}},orderId,{...body,addAwardIds}),UnprocessableEntityException);
+ }
+});

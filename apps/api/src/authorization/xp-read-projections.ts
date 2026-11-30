@@ -7,12 +7,23 @@ import {withXpAuthorityRead} from './xp-authority-transaction';
 import {resolveXpAffectedRevisionScope} from './xp-allocation-source';
 import {bindXpPoFamily} from '../procurement/xp-po-lifecycle';
 import {readXpDispatchEvidenceInFence} from '../procurement/xp-po-dispatch';
+import {receivingDeadline} from '../inventory/receiving-contract';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function deny():never{throw new ForbiddenException({code:'XP_READ_DENIED',detail:'Current authority does not permit this operation.'});}
 function validateId(id:string){if(typeof id!=='string'||!uuid.test(id))deny();}
+
+export function currentApprovedXpOrderId(family:readonly {
+ id:string;cancelledAt:Date|null;approvalInstance:{approvalState:string}|null;
+}[]){
+ // The callers validate ascending revision order. Cancellation of the latest
+ // approved revision closes the commitment without reviving an earlier revision.
+ const approved=family.filter(row=>row.approvalInstance?.approvalState==='APPROVED').at(-1);
+ return approved&&approved.cancelledAt===null?approved.id:null;
+}
+
 const childShape=Prisma.validator<Prisma.ReceivingDeliverySelect>()({
- id:true,companyId:true,projectId:true,warehouseId:true,receivedAt:true,poLinkDueAt:true,status:true,version:true,
+ id:true,companyId:true,projectId:true,warehouseId:true,receivedAt:true,poLinkDueAt:true,linkedAt:true,status:true,version:true,
  qualityRequired:true,xpRootId:true,purchaseOrderId:true,
  purchaseOrder:{select:{id:true,companyId:true,scopeKind:true,projectId:true}},
  xpRoot:{select:{id:true,companyId:true,purchaseOrderId:true,warehouseId:true}},
@@ -46,6 +57,7 @@ export function projectXpChild(child:Child){
  });
  return {id:child.id,projectId:child.projectId,warehouseId:child.warehouseId,
   receivedAt:child.receivedAt.toISOString(),poLinkDueAt:child.poLinkDueAt.toISOString(),
+  deadline:receivingDeadline(child.poLinkDueAt,child.linkedAt),
   status:child.status,version:child.version,qualityRequired:child.qualityRequired,
   receipt:gr?{id:gr.id,receiptNumber:gr.receiptNumber,submittedAt:gr.submittedAt?.toISOString()??null,
    postedAt:gr.postedAt?.toISOString()??null,reversedAt:gr.reversedAt?.toISOString()??null,approvalState:gr.approvalInstance?.approvalState??null}:null,lines};
@@ -96,7 +108,7 @@ export async function readXpPo(prisma:PrismaService,request:AuthenticatedUserCon
    currencyCode:order.currencyCode,supplierId:order.supplierId,updatedAt:order.updatedAt.toISOString(),
    cancelledAt:order.cancelledAt?.toISOString()??null,submittedAt:order.submittedAt?.toISOString()??null,
    approvalState:order.approvalInstance?.approvalState??null,isLatest:order.id===family.at(-1)?.id,
-   isCurrentApproved:order.id===[...family].reverse().find(f=>!f.cancelledAt&&f.approvalInstance?.approvalState==='APPROVED')?.id,
+   isCurrentApproved:order.id===currentApprovedXpOrderId(family),
    supplierQuoteExceptionReason:order.supplierQuoteExceptionReason,remarks:order.remarks,
    deliveryLocation:order.deliveryLocation,deliveryContact:order.deliveryContact,deliveryTerms:order.deliveryTerms,
    paymentTerms:order.paymentTerms,creditTerms:order.creditTerms,discountAmount:order.discountAmount?.toFixed(2)??null,
@@ -195,7 +207,7 @@ export async function listXpOrders(prisma:PrismaService,request:AuthenticatedUse
    items.push({id:o.id,number:o.displayNumber??o.poNumber,revisionNo:o.revisionNo,supplierId:o.supplierId,
     submittedAt:o.submittedAt?.toISOString()??null,cancelledAt:o.cancelledAt?.toISOString()??null,
     approvalState:o.approvalInstance?.approvalState??null,isLatest:o.id===family.at(-1)?.id,
-    isCurrentApproved:o.id===[...family].reverse().find(f=>!f.cancelledAt&&f.approvalInstance?.approvalState==='APPROVED')?.id});
+    isCurrentApproved:o.id===currentApprovedXpOrderId(family)});
   }
   return {items,nextCursor:rows.length>50?items.at(-1)!.id:null};
  });
@@ -211,7 +223,7 @@ export async function listXpChildren(prisma:PrismaService,request:AuthenticatedU
    purchaseOrder:{is:{scopeKind:'CONSOLIDATED',projectId:null,companyId:auth.companyId}},...(after?{id:{gt:after}}:{})},
    orderBy:{id:'asc'},take:51,select:childShape});
   const items=children.slice(0,50).map(projectXpChild).map(c=>({id:c.id,projectId:c.projectId,warehouseId:c.warehouseId,
-   receivedAt:c.receivedAt,status:c.status,version:c.version,receipt:c.receipt}));
+   receivedAt:c.receivedAt,deadline:c.deadline,status:c.status,version:c.version,receipt:c.receipt}));
   return {items,nextCursor:children.length>50?items.at(-1)!.id:null};
  });
 }
@@ -278,18 +290,17 @@ export async function listXpProjectAllocations(prisma:PrismaService,request:Auth
    purchaseRequestLine:{is:{purchaseRequest:{is:{companyId:auth.companyId,projectId}}}},
    rfq:{is:{companyId:auth.companyId,projectId}},supplierQuotation:{is:{companyId:auth.companyId}}},
    orderBy:{id:'asc'},take:51,select:allocationShape});
-  const items=[];
-  for(const row of rows.slice(0,50)){
-   const canViewRequest=auth.permissions.includes('procurement.pr.view');
-   // Validate immutable source binding before any receipt lookup.
-   const item=projectXpAllocation(row,auth.companyId,projectId,canViewRequest,null);
-   if(auth.permissions.includes('inventory.receipt.view')){
-    const result=await tx.goodsReceiptItem.aggregate({where:{purchaseOrderLineId:row.id,
-     goodsReceipt:{is:{companyId:auth.companyId,projectId,purchaseOrderId:row.purchaseOrderId,
-      postedAt:{not:null},reversedAt:null}}},_sum:{quantity:true}});
-    item.receivedQuantity=(result._sum.quantity??new Prisma.Decimal(0)).toFixed(4);
-   }
-   items.push(item);
+  const page=rows.slice(0,50);
+  const canViewRequest=auth.permissions.includes('procurement.pr.view');
+  // Validate the whole visible page before looking up receipt data.
+  const items=page.map(row=>projectXpAllocation(row,auth.companyId,projectId,canViewRequest,null));
+  if(items.length&&auth.permissions.includes('inventory.receipt.view')){
+   const received=await tx.goodsReceiptItem.groupBy({by:['purchaseOrderLineId'],where:{
+    goodsReceipt:{is:{companyId:auth.companyId,projectId,postedAt:{not:null},reversedAt:null}},
+    OR:page.map(row=>({purchaseOrderLineId:row.id,goodsReceipt:{is:{purchaseOrderId:row.purchaseOrderId}}})),
+   },_sum:{quantity:true}});
+   const quantities=new Map(received.map(row=>[row.purchaseOrderLineId,row._sum.quantity?.toFixed(4)]));
+   for(const item of items)item.receivedQuantity=quantities.get(item.id)??'0.0000';
   }
   return {items,nextCursor:rows.length>50?items.at(-1)!.id:null};
  });

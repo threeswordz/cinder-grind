@@ -79,8 +79,11 @@ export class XpProcurementController{
   const v=xpCommandBody(value,['requestKey','expectedUpdatedAt','header','lines','addAwardIds']);
   if(v.lines!==undefined&&(!Array.isArray(v.lines)||v.lines.length>200))invalid();
   if(v.header!==undefined&&(!v.header||typeof v.header!=='object'||Array.isArray(v.header)))invalid();
+  const awards=v.addAwardIds;
+  if(awards!==undefined&&(!Array.isArray(awards)||awards.length>200))invalid();
   // The domain normalizer validates every nested field, decimal, identity and patch.
-  const command={...common(orderId,v),...(v.header===undefined?{}:{header:v.header}),...(v.lines===undefined?{}:{lines:v.lines}),...(v.addAwardIds===undefined?{}:{addAwardIds:v.addAwardIds})};
+  const command={...common(orderId,v),...(v.header===undefined?{}:{header:v.header}),...(v.lines===undefined?{}:{lines:v.lines}),
+   ...(awards===undefined?{}:{addAwardIds:awards.map(id)})};
   return {data:await editConsolidatedPoDraft(this.prisma,auth(r),this.deps(),command as Parameters<typeof editConsolidatedPoDraft>[3])};
  }
  @Post('orders/:id/revise') @UseGuards(CsrfGuard) @RequirePermissions('procurement.po.revise')

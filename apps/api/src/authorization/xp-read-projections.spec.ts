@@ -3,12 +3,22 @@ import test from 'node:test';
 import {ForbiddenException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {validateXpDispatchEvidence,downloadXpPoDispatchEvidence,readXpDispatchEvidenceInFence} from '../procurement/xp-po-dispatch';
-import {projectXpChild,readXpChild,readXpPo,projectXpAllocation,listXpProjectAllocations} from './xp-read-projections';
+import {currentApprovedXpOrderId,projectXpChild,readXpChild,readXpPo,projectXpAllocation,listXpProjectAllocations} from './xp-read-projections';
 const id=(n:string)=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
+
+test('current consolidated approval survives a draft and never revives a superseded approval after cancellation',()=>{
+ const original={id:id('1'),cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}};
+ const successor={...original,id:id('2')};
+ const draft={id:id('3'),cancelledAt:null,approvalInstance:null};
+ assert.equal(currentApprovedXpOrderId([draft]),null);
+ assert.equal(currentApprovedXpOrderId([original,draft]),original.id);
+ assert.equal(currentApprovedXpOrderId([original,successor,draft]),successor.id);
+ assert.equal(currentApprovedXpOrderId([original,{...successor,cancelledAt:new Date()},draft]),null);
+});
 function fixture(){
  const companyId=id('1'),projectId=id('2'),root=id('3'),po=id('4'),warehouseId=id('5'),materialId=id('6'),uomId=id('7');
  const child={id:id('8'),companyId,projectId,warehouseId,receivedAt:new Date('2026-11-30T12:00:00Z'),
- poLinkDueAt:new Date('2026-12-02T12:00:00Z'),status:'HELD',version:1,qualityRequired:false,xpRootId:root,purchaseOrderId:po,
+ poLinkDueAt:new Date('2026-12-02T12:00:00Z'),linkedAt:new Date('2026-12-02T12:00:00Z'),status:'HELD',version:1,qualityRequired:false,xpRootId:root,purchaseOrderId:po,
  purchaseOrder:{id:po,companyId,scopeKind:'CONSOLIDATED',projectId:null},xpRoot:{id:root,companyId,purchaseOrderId:po,warehouseId},goodsReceipt:null,
  rawEvidence:'SECRET_EVIDENCE',receiverName:'SECRET_RECEIVER',lines:[{id:id('9'),lineNo:1,materialId,uomId,
  observedQuantity:new Prisma.Decimal(4),goodQuantity:new Prisma.Decimal(3),condition:'DAMAGED',xpRootId:root,xpRootLineId:id('a'),
@@ -19,9 +29,15 @@ function fixture(){
 test('child DTO excludes root, PO, physical identity, raw evidence and aggregate metadata',()=>{
  const child=fixture();const dto=projectXpChild(child);
  assert.equal(dto.lines[0]!.goodQuantity,'3.0000');
- assert.deepEqual(Object.keys(dto).sort(),['id','projectId','warehouseId','receivedAt','poLinkDueAt','status','version','qualityRequired','receipt','lines'].sort());
+ assert.deepEqual(Object.keys(dto).sort(),['id','projectId','warehouseId','receivedAt','poLinkDueAt','deadline','status','version','qualityRequired','receipt','lines'].sort());
  const json=JSON.stringify(dto);
  for(const hidden of [child.xpRootId,child.purchaseOrderId,child.lines[0]!.xpRootLineId,'SECRET_EVIDENCE','SECRET_RECEIVER'])assert(!json.includes(hidden));
+});
+test('scoped custody reports the original 48-hour linkage deadline, including an exact-boundary link',()=>{
+ const child=fixture();
+ assert.equal(projectXpChild(child).deadline,'LINKED_ON_TIME');
+ child.linkedAt=new Date(child.poLinkDueAt.getTime()+1);
+ assert.equal(projectXpChild(child).deadline,'LINKED_LATE');
 });
 test('child DTO rejects source from another Project and wrong root',()=>{
  const child=fixture();child.lines[0]!.purchaseOrderLine.allocationProjectId=id('b');
@@ -123,7 +139,7 @@ test('Project allocation register fences revoked session before project, allocat
  const tx={$queryRaw:async()=>{calls.push('fence');return [{epoch:1n}];},userSession:{findUnique:async()=>{calls.push('session');return null;}},
   project:{findFirst:async()=>{calls.push('project');return null;}},
   purchaseOrderLine:{findMany:async()=>{calls.push('lines');return [];}},
-  goodsReceiptItem:{aggregate:async()=>{calls.push('receipt');return {_sum:{quantity:null}};}}};
+  goodsReceiptItem:{groupBy:async()=>{calls.push('receipt');return [];}}};
  const db={$transaction:async(work:(client:typeof tx)=>Promise<unknown>)=>work(tx)};
  const auth={sessionId:id('1'),companyId:id('2'),userId:id('3'),roleCodes:[],permissions:['procurement.po.view','inventory.receipt.view'],csrfTokenHash:'synthetic'};
  await assert.rejects(listXpProjectAllocations(db as never,auth as never,{} as never,id('4')),ForbiddenException);
@@ -132,6 +148,11 @@ test('Project allocation register fences revoked session before project, allocat
 
 function allocationDb(permissions:string[],visible:boolean){
  const row=allocationFixture(),companyId=row.allocationCompanyId,projectId=row.allocationProjectId,userId=id('a');
+ const rows=Array.from({length:51},(_,i)=>{
+  const purchaseOrderId=i%2===0?row.purchaseOrderId:id('e');
+  return {...row,id:String(i+1).padStart(8,'0')+'-0000-4000-8000-000000000000',purchaseOrderId,
+   purchaseOrder:{...row.purchaseOrder,id:purchaseOrderId,approvalInstance:{...row.purchaseOrder.approvalInstance,entityId:purchaseOrderId}}};
+ });
  const calls:string[]=[];
  const tx={$queryRaw:async()=>[{epoch:1n}],userSession:{findUnique:async()=>({revokedAt:null,expiresAt:new Date(Date.now()+60000),
   user:{id:userId,companyId,isActive:true,email:'synthetic@example.invalid',displayName:'Synthetic',company:{id:companyId,isActive:true},
@@ -141,12 +162,13 @@ function allocationDb(permissions:string[],visible:boolean){
   purchaseOrderLine:{findMany:async(q:Prisma.PurchaseOrderLineFindManyArgs)=>{
    calls.push('lines');assert.equal(q.where?.allocationCompanyId,companyId);assert.equal(q.where?.allocationProjectId,projectId);
    assert.deepEqual(q.where?.id,{gt:id('0')});assert.equal(q.take,51);assert.deepEqual(q.orderBy,{id:'asc'});
-   return Array.from({length:51},(_,i)=>({...row,id:String(i+1).padStart(8,'0')+'-0000-4000-8000-000000000000'}));
+   return rows;
   }},
-  goodsReceiptItem:{aggregate:async(q:Prisma.GoodsReceiptItemAggregateArgs)=>{
-   calls.push('receipt');assert.equal(q.where?.purchaseOrderLineId!==undefined,true);
-   assert.deepEqual(q.where?.goodsReceipt,{is:{companyId,projectId,purchaseOrderId:row.purchaseOrderId,postedAt:{not:null},reversedAt:null}});
-   return {_sum:{quantity:new Prisma.Decimal(2)}};
+  goodsReceiptItem:{groupBy:async(q:Prisma.GoodsReceiptItemGroupByArgs)=>{
+   calls.push('receipt');assert.deepEqual(q.by,['purchaseOrderLineId']);
+   assert.deepEqual(q.where?.goodsReceipt,{is:{companyId,projectId,postedAt:{not:null},reversedAt:null}});
+   assert.deepEqual(q.where?.OR,rows.slice(0,50).map(r=>({purchaseOrderLineId:r.id,goodsReceipt:{is:{purchaseOrderId:r.purchaseOrderId}}})));
+   return rows.slice(0,2).map((r,i)=>({purchaseOrderLineId:r.id,_sum:{quantity:new Prisma.Decimal(i+2)}}));
   }}};
  const db={$transaction:async(work:(client:typeof tx)=>Promise<unknown>)=>work(tx)};
  const auth={sessionId:id('c'),companyId,userId,roleCodes:['TEST'],permissions,csrfTokenHash:'synthetic'};
@@ -166,6 +188,7 @@ test('allocation register denies unavailable Project before line query and only 
  assert.deepEqual(denied.calls,['project']);
  const allowed=allocationDb(['procurement.po.view','inventory.receipt.view','procurement.pr.view'],true);
  const result=await listXpProjectAllocations(allowed.db as never,allowed.auth as never,allowed.access as never,allowed.projectId,id('0'));
- assert(result.items.every(i=>i.receivedQuantity==='2.0000'&&i.requestLineId!==null));
- assert.equal(allowed.calls.filter(c=>c==='receipt').length,50);
+ assert.deepEqual(result.items.slice(0,3).map(i=>i.receivedQuantity),['2.0000','3.0000','0.0000']);
+ assert(result.items.every(i=>i.requestLineId!==null));
+ assert.deepEqual(allowed.calls,['project','lines','receipt']);
 });

@@ -937,7 +937,7 @@ test('V0.3-D Purchase Orders preserve awarded-source traceability, approval and 
     await assert.rejects(prisma.$transaction(async tx => {
       await tx.$executeRaw`UPDATE public.purchase_orders SET scope_kind='CONSOLIDATED' WHERE id=${revision.id}::uuid`;
       throw new Error('UNEXPECTED_SCOPE_CHANGE');
-    }), /XP_PO_SCOPE_KIND_IMMUTABLE|xp_po_scope_kind_project_check/);
+    }), /XP_PO_SCOPE_KIND_IMMUTABLE/);
     assert.equal((await prisma.purchaseOrder.findUniqueOrThrow({
       where:{id:revision.id},select:{scopeKind:true},
     })).scopeKind,'SINGLE_PROJECT');
