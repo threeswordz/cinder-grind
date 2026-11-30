@@ -112,3 +112,57 @@ export async function uploadXpPoDispatch(prisma:PrismaService,request:Authentica
   return {id:result.id};
  }catch(error){if(stored&&!callbackReturned)await storage.remove(stored.storageKey);throw error;}
 }
+
+type DispatchEvidenceRecord={
+ eventId:string;companyId:string;purchaseOrderId:string;documentId:string;checksum:string;
+ event:{id:string;companyId:string;purchaseOrderId:string;projectIds:string[];actorUserId:string};
+ document:{id:string;companyId:string;fileName:string;mimeType:string;fileSizeBytes:number;checksum:string|null;
+  storageProvider:string;storageKey:string;isActive:boolean;uploadedByUserId:string;xpRootOwner:{documentId:string}|null;
+  links:{entityType:string;entityId:string;linkedByUserId:string}[]};
+};
+// Fail closed on missing or inconsistent ownership. Only a separately authorized
+// download may receive the storage identity; never expose it in an HTTP DTO.
+export function validateXpDispatchEvidence(row:DispatchEvidenceRecord,companyId:string,orderId:string,eventId:string,projects:readonly (string|null)[]){
+ const {event:e,document:d}=row;
+ if(projects.length<2||projects.some(p=>!p)||row.companyId!==companyId||row.purchaseOrderId!==orderId||row.eventId!==eventId||
+  e.id!==eventId||e.companyId!==companyId||e.purchaseOrderId!==orderId||JSON.stringify(e.projectIds)!==JSON.stringify(projects)||
+  row.documentId!==d.id||d.companyId!==companyId||!d.isActive||d.storageProvider!=='LOCAL'||!d.storageKey||
+  d.xpRootOwner!==null||d.uploadedByUserId!==e.actorUserId||!['application/pdf','image/png','image/jpeg'].includes(d.mimeType)||
+  !Number.isSafeInteger(d.fileSizeBytes)||d.fileSizeBytes<=0||d.fileSizeBytes>25*1024*1024||
+  !/^[0-9a-f]{64}$/.test(row.checksum)||d.checksum!==row.checksum||!d.fileName||
+  d.links.length!==1||d.links[0]?.entityType!=='XP_PO_DISPATCH_EVIDENCE'||d.links[0].entityId!==orderId||
+  d.links[0].linkedByUserId!==e.actorUserId)deny();
+ return {documentId:d.id,fileName:d.fileName,mimeType:d.mimeType,fileSizeBytes:d.fileSizeBytes,checksum:row.checksum,storageKey:d.storageKey};
+}
+const evidenceSelect={eventId:true,companyId:true,purchaseOrderId:true,documentId:true,checksum:true,
+ event:{select:{id:true,companyId:true,purchaseOrderId:true,projectIds:true,actorUserId:true}},
+ document:{select:{id:true,companyId:true,fileName:true,mimeType:true,fileSizeBytes:true,checksum:true,storageProvider:true,storageKey:true,isActive:true,uploadedByUserId:true,
+ xpRootOwner:{select:{documentId:true}},links:{select:{entityType:true,entityId:true,linkedByUserId:true}}}}} as const;
+
+export async function readXpDispatchEvidenceInFence(context:XpAuthorityReadTransaction,orderId:string,projects:readonly (string|null)[],eventId:string){
+ const {tx,auth}=context;
+ if(!auth.permissions.includes('procurement.po.view')||!auth.permissions.includes('documents.document.view'))deny();
+ const row=await tx.xpPoDispatchAttachment.findFirst({where:{companyId:auth.companyId,purchaseOrderId:orderId,eventId},select:evidenceSelect});
+ return row?validateXpDispatchEvidence(row,auth.companyId,orderId,eventId,projects):null;
+}
+async function dispatchEvidenceSnapshot(context:XpAuthorityReadTransaction,access:ProjectAccessService,orderId:string,eventId:string){
+ if(!context.auth.permissions.includes('procurement.po.view')||!context.auth.permissions.includes('documents.document.view'))deny();
+ const bound=await bindXpPoFamily(context,access,orderId);
+ const projects=[...new Set(bound.order.lines.map(l=>l.allocationProjectId))].sort();
+ const row=await readXpDispatchEvidenceInFence(context,orderId,projects,eventId);
+ if(!row)deny();
+ return row;
+}
+export async function downloadXpPoDispatchEvidence(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,audit:AuditService,storage:DocumentStorage,orderId:string,eventId:string){
+ if(!uuid.test(orderId)||!uuid.test(eventId))deny();
+ const prepared=await withXpAuthorityRead(prisma,request,c=>dispatchEvidenceSnapshot(c,access,orderId,eventId));
+ const bytes=Buffer.from(await storage.read(prepared.storageKey));
+ if(bytes.length!==prepared.fileSizeBytes||hash(bytes)!==prepared.checksum)deny();
+ return withXpAuthorityRead(prisma,request,async c=>{
+  const current=await dispatchEvidenceSnapshot(c,access,orderId,eventId);
+  if(JSON.stringify(prepared)!==JSON.stringify(current))deny();
+  await audit.record({auth:c.auth,entityType:'DOCUMENT',entityId:current.documentId,action:'DOWNLOAD',
+   newValues:{purchaseOrderId:orderId,dispatchEventId:eventId,checksum:current.checksum}},c.tx);
+  return {bytes,fileName:current.fileName,mimeType:current.mimeType};
+ });
+}
