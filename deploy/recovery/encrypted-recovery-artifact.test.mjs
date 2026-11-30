@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHash,randomBytes} from 'node:crypto';
-import {mkdtemp,writeFile,readFile,rm,stat,readdir,symlink,link} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,rm,stat,readdir,symlink,link,realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {encryptRecoveryArtifact,verifyEncryptedRecoveryArtifact} from './encrypted-recovery-artifact.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 async function fixture(work){
- const root=await mkdtemp(join(tmpdir(),'erp-inf02-synthetic-'));
+ const root=await mkdtemp(join(await realpath(tmpdir()),'erp-inf02-synthetic-'));
  const source=join(root,'database.dump'),target=join(root,'database.enc');
  const bytes=Buffer.concat([Buffer.from('PGDMP SYNTHETIC ONLY '),randomBytes(150000)]),key=randomBytes(32);
  const binding={artifact:'database.dump',manifestSha256:sha('synthetic manifest'),plaintextSha256:sha(bytes)};

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHash,randomBytes} from 'node:crypto';
-import {mkdtemp,mkdir,writeFile,readFile,rm,readdir,stat} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,rm,readdir,stat,realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {planRecoverySet,encryptPairedRecoverySet,verifyPairedRecoverySet} from './encrypted-paired-recovery-set.mjs';
@@ -18,7 +18,7 @@ function cases(check){
 cases((name,fn)=>test(name,()=>assert.equal(fn(),true)));
 const sha=b=>createHash('sha256').update(b).digest('hex');
 async function fixture(work){
- const root=await mkdtemp(join(tmpdir(),'erp-paired-synthetic-')),source=join(root,'source'),target=join(root,'encrypted'),key=randomBytes(32);
+ const root=await mkdtemp(join(await realpath(tmpdir()),'erp-paired-synthetic-')),source=join(root,'source'),target=join(root,'encrypted'),key=randomBytes(32);
  const db=Buffer.from('PGDMP synthetic only'),docs=Buffer.from('synthetic document archive'),expectedRelease='a'.repeat(40);
  const m={version:1,recoverySetId:'SYN-SET',createdAt:'2026-11-30T00:00:00Z',releaseCommit:expectedRelease,storageDeploymentId:'SYN-STORE',documentFileCount:1,artifacts:{database:{file:'database.dump',bytes:db.length,sha256:sha(db)},documents:{file:'documents.tar.gz',bytes:docs.length,sha256:sha(docs)}}};
  const manifest=Buffer.from(JSON.stringify(m)+'\n'),manifestSha256=sha(manifest);
@@ -44,6 +44,8 @@ test('tampered archive fails and incomplete set cannot be accepted',()=>fixture(
 }));
 test('tampered ciphertext and extra file denied after creation',()=>fixture(async x=>{
  const result=await encryptPairedRecoverySet(x),args={...x,root:x.target,receiptSha256:result.receiptSha256};
+ await writeFile(join(x.target,'unexpected'),'extra',{mode:0o600});await assert.rejects(()=>verifyPairedRecoverySet(args));
+ await rm(join(x.target,'unexpected'));await assert.rejects(()=>verifyPairedRecoverySet({...args,key:randomBytes(32)}));
  const file=join(x.target,'database.enc'),b=await readFile(file);b[21]^=1;await writeFile(file,b);
  await assert.rejects(()=>verifyPairedRecoverySet(args));
 }));

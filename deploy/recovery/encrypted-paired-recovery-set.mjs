@@ -39,8 +39,10 @@ async function readSmall(file,max){
  need(s.isFile()&&s.nlink===1&&s.uid===process.getuid()&&!(s.mode&0o077)&&s.size>0&&s.size<=max);
  const f=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
  try{
-  need(same(s,await f.stat()));const b=await f.readFile();
-  need(b.length===s.size&&same(s,await f.stat())&&same(s,await lstat(file)));return b;
+  need(same(s,await f.stat()));const b=Buffer.alloc(s.size);
+  for(let offset=0;offset<b.length;){const {bytesRead}=await f.read(b,offset,b.length-offset,offset);need(bytesRead>0);offset+=bytesRead;}
+  const extra=Buffer.alloc(1);need((await f.read(extra,0,1,b.length)).bytesRead===0);
+  need(same(s,await f.stat())&&same(s,await lstat(file)));return b;
  }finally{await f.close();}
 }
 const namesEqual=(actual,expected)=>actual.slice().sort().join('\0')===expected.slice().sort().join('\0');
