@@ -8,7 +8,7 @@ WITH
   actor AS (SELECT oid, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls
             FROM pg_catalog.pg_roles WHERE rolname=session_user),
   dormant_root_tables(name) AS (VALUES ('xp_delivery_roots'),('xp_delivery_root_lines'),('xp_root_document_owners'),
-    ('xp_delivery_root_evidence'),('xp_root_checks'),('xp_child_verified_bindings'),('xp_po_operations'),('xp_po_dispatch_events')),
+    ('xp_delivery_root_evidence'),('xp_root_checks'),('xp_child_verified_bindings'),('xp_po_operations'),('xp_po_dispatch_events'),('xp_gr_original_unit_pins')),
   dormant_root_oids AS (SELECT pg_catalog.to_regclass('public.'||name) AS oid FROM dormant_root_tables),
   protected_tables(name) AS (SELECT name FROM dormant_root_tables UNION ALL
     SELECT name FROM (VALUES ('xp_company_authority_epoch'),('xp_receiving_check_origins'),('xp_receiving_check_invalidations'),('permissions')) p(name)),
@@ -28,7 +28,7 @@ WITH
     ('public.xp_security_audit_immutable()',false),
     ('public.xp_root_stage_hold()',false),('public.xp_root_legacy_child_hold()',false),('public.xp_root_document_link_hold()',false),
     ('public.xp_root_proof_immutable()',false),('public.xp_root_bound_document_guard()',false),('public.xp_root_document_final_proof()',false),('public.xp_root_check_final_proof()',false),('public.xp_root_capture_guard()',false),('public.xp_gr_ledger_assert(uuid)',false),('public.xp_gr_ledger_final_proof()',false),
-    ('public.xp_po_allocation_pin_guard()',false),('public.xp_po_allocation_final_proof()',false),('public.xp_po_dispatch_scope_guard()',false)
+    ('public.xp_po_allocation_pin_guard()',false),('public.xp_po_allocation_final_proof()',false),('public.xp_po_dispatch_scope_guard()',false),('public.xp_gr_original_unit_guard()',false),('public.xp_gr_unit_final_proof()',false)
   ),
   -- Minimum shared-path DML contract, not the complete ERP ACL inventory.
   -- Table-level grants are required for Prisma's full-row reads/RETURNING.
@@ -108,6 +108,8 @@ WITH
     UNION ALL SELECT pg_catalog.to_regclass('public.purchase_order_lines'), 'xp_po_allocation_pin_guard', 'public.xp_po_allocation_pin_guard()'
     UNION ALL SELECT pg_catalog.to_regclass('public.'||name), 'xp_po_allocation_final_proof', 'public.xp_po_allocation_final_proof()' FROM (VALUES ('purchase_orders'),('purchase_order_lines')) x(name)
     UNION ALL SELECT pg_catalog.to_regclass('public.xp_po_dispatch_events'), 'xp_po_dispatch_scope_guard', 'public.xp_po_dispatch_scope_guard()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_gr_original_unit_pins'), 'xp_root_z_gr_unit_guard', 'public.xp_gr_original_unit_guard()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_gr_original_unit_pins'), 'xp_gr_unit_final_proof', 'public.xp_gr_unit_final_proof()'
     UNION ALL SELECT pg_catalog.to_regclass('public.'||name), 'xp_root_check_final_proof', 'public.xp_root_check_final_proof()'
       FROM (VALUES ('xp_delivery_roots'),('xp_delivery_root_lines'),('xp_root_checks'),('xp_child_verified_bindings'),('xp_receiving_check_origins'),('receiving_deliveries'),('receiving_delivery_lines')) x(name)
   )
@@ -163,7 +165,7 @@ SELECT
   NOT EXISTS (SELECT 1 FROM expected_guard_triggers e WHERE NOT EXISTS (
     SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid=e.relation AND t.tgname=e.name
     AND t.tgfoid=pg_catalog.to_regprocedure(e.fn) AND t.tgenabled='O' AND NOT t.tgisinternal
-    AND (e.name NOT IN ('xp_root_check_final_proof','xp_gr_ledger_final_proof','xp_po_allocation_final_proof') OR (t.tgdeferrable AND t.tginitdeferred))
+    AND (e.name NOT IN ('xp_root_check_final_proof','xp_gr_ledger_final_proof','xp_po_allocation_final_proof','xp_gr_unit_final_proof') OR (t.tgdeferrable AND t.tginitdeferred))
   )) AS "triggersEnabled"
 `;
 

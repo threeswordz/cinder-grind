@@ -690,6 +690,12 @@ export class GoodsReceiptService {
         data:{approvalInstanceId:approval.id,submittedByUserId:auth.userId,submittedAt:new Date()}});
       if(changed.count!==1)xpConflict('RECEIPT_NOT_DRAFT');
       if(date!==undefined)await freezeSubmittedReceiptSources(tx,auth,{...receipt,items:receipt.items.filter(i=>active.has(i.materialId))},date);
+      const original=receipt.items.filter(i=>!active.has(i.materialId));
+      if(original.length){
+        const saved=await tx.xpGrOriginalUnitPin.createMany({data:original.map(i=>({receiptId:receipt.id,receiptItemId:i.id,
+          companyId:receipt.companyId,projectId:receipt.projectId,materialId:i.materialId,sourceUomId:i.uomId,sourceQuantity:i.quantity}))});
+        if(saved.count!==original.length)xpDeny();
+      }
       await this.audit.record({...context,auth,entityType:'GOODS_RECEIPT',entityId:id,action:'SUBMIT',newValues:{approvalInstanceId:approval.id}},tx);
       return {id,approvalState:approval.approvalState};
     });

@@ -1796,6 +1796,7 @@ model Warehouse {
 }
 
 model GoodsReceipt {
+  xpOriginalUnitPins XpGrOriginalUnitPin[]
   deliveryId String? @unique @map("delivery_id") @db.Uuid
   delivery ReceivingDelivery? @relation(fields: [deliveryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   id                 String    @id @default(uuid()) @db.Uuid
@@ -1841,6 +1842,7 @@ model GoodsReceipt {
 }
 
 model GoodsReceiptItem {
+  xpOriginalUnitPin XpGrOriginalUnitPin?
   id                   String   @id @default(uuid()) @db.Uuid
   goodsReceiptId       String   @map("goods_receipt_id") @db.Uuid
   lineNo               Int      @map("line_no")
@@ -5031,4 +5033,20 @@ model XpPoDispatchEvent {
   @@unique([companyId,actorUserId,requestKey],map:"xp_dispatch_request_key")
   @@index([companyId,purchaseOrderId,recordedAt],map:"xp_dispatch_order_time_idx")
   @@map("xp_po_dispatch_events")
+}
+
+ // Original-unit source facts only; never a fabricated conversion activation.
+model XpGrOriginalUnitPin {
+  receiptItemId String @id @map("receipt_item_id") @db.Uuid
+  receiptId String @map("receipt_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  materialId String @map("material_id") @db.Uuid
+  sourceUomId String @map("source_uom_id") @db.Uuid
+  sourceQuantity Decimal @map("source_quantity") @db.Decimal(18,4)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  receipt GoodsReceipt @relation(fields:[receiptId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"xp_gr_unit_receipt_fk")
+  item GoodsReceiptItem @relation(fields:[receiptItemId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"xp_gr_unit_item_fk")
+  @@index([receiptId],map:"xp_gr_unit_receipt_idx")
+  @@map("xp_gr_original_unit_pins")
 }

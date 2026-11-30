@@ -25,7 +25,7 @@ const restricted=[
  'xp_authority_runtime_guard()','xp_check_proof_immutable()','xp_security_audit_immutable()',
  'xp_root_stage_hold()','xp_root_legacy_child_hold()','xp_root_document_link_hold()',
  'xp_root_proof_immutable()','xp_root_bound_document_guard()','xp_root_document_final_proof()','xp_root_check_final_proof()','xp_root_capture_guard()','xp_gr_ledger_assert(uuid)','xp_gr_ledger_final_proof()',
- 'xp_po_allocation_pin_guard()','xp_po_allocation_final_proof()','xp_po_dispatch_scope_guard()',
+ 'xp_po_allocation_pin_guard()','xp_po_allocation_final_proof()','xp_po_dispatch_scope_guard()','xp_gr_original_unit_guard()','xp_gr_unit_final_proof()',
 ];
 const pod=(args,input)=>execFileSync('podman',args,{encoding:'utf8',timeout:120000,stdio:['pipe','pipe','pipe'],input});
 let id,port,removed=false,stage='container';
@@ -143,7 +143,7 @@ const sharedRuntimeSmoke=(database)=>{
  assert.equal(sql(database,`SELECT count(*) FROM public.audit_logs WHERE id='${audit}';`),'0');
 };
 const rootStageChecks=(database)=>{
- const rootTables=['xp_delivery_roots','xp_delivery_root_lines','xp_root_document_owners','xp_delivery_root_evidence','xp_root_checks','xp_child_verified_bindings','xp_po_operations','xp_po_dispatch_events'];
+ const rootTables=['xp_delivery_roots','xp_delivery_root_lines','xp_root_document_owners','xp_delivery_root_evidence','xp_root_checks','xp_child_verified_bindings','xp_po_operations','xp_po_dispatch_events','xp_gr_original_unit_pins'];
  // Assert owner writes fail closed, not just missing runtime grants.
  for(const table of rootTables){
   let failure;
@@ -179,7 +179,7 @@ const rootStageChecks=(database)=>{
  sql(database,'ALTER TABLE public.stock_transactions DISABLE TRIGGER xp_gr_ledger_final_proof;');startupCheck(database,runtime,runtimePassword,false);
  sql(database,'ALTER TABLE public.stock_transactions ENABLE TRIGGER xp_gr_ledger_final_proof;');startupCheck(database,runtime,runtimePassword,true);
  assert.equal(sql(database,"SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgname='xp_gr_ledger_final_proof' AND tgdeferrable AND tginitdeferred AND tgenabled='O';"),'9');
- for(const [table,trigger] of [['purchase_order_lines','xp_po_allocation_pin_guard'],['purchase_orders','xp_po_allocation_final_proof'],['purchase_order_lines','xp_po_allocation_final_proof'],['xp_po_dispatch_events','xp_po_dispatch_scope_guard']]){
+ for(const [table,trigger] of [['purchase_order_lines','xp_po_allocation_pin_guard'],['purchase_orders','xp_po_allocation_final_proof'],['purchase_order_lines','xp_po_allocation_final_proof'],['xp_po_dispatch_events','xp_po_dispatch_scope_guard'],['xp_gr_original_unit_pins','xp_root_z_gr_unit_guard'],['xp_gr_original_unit_pins','xp_gr_unit_final_proof']]){
   sql(database,'ALTER TABLE public.'+table+' DISABLE TRIGGER '+trigger+';');startupCheck(database,runtime,runtimePassword,false);
   sql(database,'ALTER TABLE public.'+table+' ENABLE TRIGGER '+trigger+';');startupCheck(database,runtime,runtimePassword,true);
  }
