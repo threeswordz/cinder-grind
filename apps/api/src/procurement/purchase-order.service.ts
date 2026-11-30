@@ -11,6 +11,9 @@ import { NumberSequenceService } from '../administration/number-sequence.service
 import { APPROVAL_STATE, ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
+import { bindXpApprovalSource } from '../authorization/xp-approval-binding';
+import { XpApprovalAction } from '../authorization/xp-approval-entry';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { completeSupplierCount, poQuoteBasis } from './purchase-order-quote-policy';
@@ -221,8 +224,9 @@ export class PurchaseOrderService {
   async getOrder(
     auth: AuthenticatedUserContext,
     orderId: string,
+    db: Prisma.TransactionClient = this.prisma,
   ) {
-    const row = await this.prisma.purchaseOrder.findFirst({
+    const row = await db.purchaseOrder.findFirst({
       where: {
         id: orderId,
         companyId: auth.companyId,
@@ -346,7 +350,7 @@ export class PurchaseOrderService {
     });
 
     if (!row) throw this.orderNotFound();
-    await this.access.assertAccess(auth, row.projectId);
+    await this.access.assertAccess(auth, row.projectId, db);
     return this.withLifecycle(row);
   }
 
@@ -1093,53 +1097,7 @@ export class PurchaseOrderService {
       context.auth,
       order.submittedByUserId,
       comment,
-      async (tx) => {
-        const source = await tx.purchaseOrder.findFirst({
-          where: { id: order.id, companyId: context.auth.companyId },
-          include: { lines: true },
-        });
-        if (!source) throw this.orderNotFound();
-        // The preflight read is not sufficient: demand, supplier or Project
-        // access may have changed before the serializable final approval.
-        await this.access.assertAccess(context.auth, source.projectId, tx);
-        if (source.cancelledAt || source.approvalInstanceId !== order.approvalInstanceId ||
-            source.submittedByUserId !== order.submittedByUserId)
-          throw new ConflictException({ code: 'PO_NOT_SUBMITTED' });
-        await this.assertActiveDemand(tx, source);
-        const activeSupplier = await tx.supplier.findFirst({
-          where: { id: source.supplierId, companyId: source.companyId, isActive: true },
-          select: { id: true },
-        });
-        if (!activeSupplier) throw new ConflictException({ code: 'PO_SUPPLIER_INACTIVE' });
-        const finalQuotePolicy = await this.assertPoQuotePolicy(tx, source, context.auth);
-        const lines = await tx.purchaseOrderLine.findMany({
-          where: { purchaseOrderId: order.id },
-          select: { quotationAwardId: true, quantity: true },
-        });
-        for (const line of lines) {
-          await this.assertReceivedQuantityFloor(
-            tx,
-            { companyId: context.auth.companyId, poNumber: order.poNumber },
-            line.quotationAwardId,
-            line.quantity,
-          );
-        }
-        // Preserve final comparison evidence in the same approval transaction (#442).
-        await this.audit.record({
-          ...context,
-          entityType: 'PURCHASE_ORDER',
-          entityId: source.id,
-          action: 'PUR01_FINAL_QUOTE_POLICY',
-          newValues: {
-            approvalInstanceId: source.approvalInstanceId,
-            poNumber: source.poNumber,
-            revisionNo: source.revisionNo,
-            projectId: source.projectId,
-            supplierId: source.supplierId,
-            ...finalQuotePolicy,
-          },
-        }, tx);
-      },
+      (tx) => this.completePoApproval(context, order, tx),
     );
     await this.audit.record({
       ...context,
@@ -1180,6 +1138,90 @@ export class PurchaseOrderService {
       },
     });
     return this.getOrder(context.auth, order.id);
+  }
+
+
+  // Shared final domain behavior: legacy and the future fenced XP entry use
+  // the same demand, supplier, quote policy, quantity floor and audit logic.
+  private async completePoApproval(
+    context: AuditContext,
+    order: {id:string; poNumber:string; approvalInstanceId:string; submittedByUserId:string},
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    const source = await tx.purchaseOrder.findFirst({
+      where: { id: order.id, companyId: context.auth.companyId },
+      include: { lines: true },
+    });
+    if (!source) throw this.orderNotFound();
+    // The preflight read is not sufficient: demand, supplier or Project
+    // access may have changed before the serializable final approval.
+    await this.access.assertAccess(context.auth, source.projectId, tx);
+    if (source.cancelledAt || source.approvalInstanceId !== order.approvalInstanceId ||
+        source.submittedByUserId !== order.submittedByUserId)
+      throw new ConflictException({ code: 'PO_NOT_SUBMITTED' });
+    await this.assertActiveDemand(tx, source);
+    const activeSupplier = await tx.supplier.findFirst({
+      where: { id: source.supplierId, companyId: source.companyId, isActive: true },
+      select: { id: true },
+    });
+    if (!activeSupplier) throw new ConflictException({ code: 'PO_SUPPLIER_INACTIVE' });
+    const finalQuotePolicy = await this.assertPoQuotePolicy(tx, source, context.auth);
+    const lines = await tx.purchaseOrderLine.findMany({
+      where: { purchaseOrderId: order.id },
+      select: { quotationAwardId: true, quantity: true },
+    });
+    for (const line of lines) {
+      await this.assertReceivedQuantityFloor(
+        tx,
+        { companyId: context.auth.companyId, poNumber: order.poNumber },
+        line.quotationAwardId,
+        line.quantity,
+      );
+    }
+    // Preserve final comparison evidence in the same approval transaction (#442).
+    await this.audit.record({
+      ...context,
+      entityType: 'PURCHASE_ORDER',
+      entityId: source.id,
+      action: 'PUR01_FINAL_QUOTE_POLICY',
+      newValues: {
+        approvalInstanceId: source.approvalInstanceId,
+        poNumber: source.poNumber,
+        revisionNo: source.revisionNo,
+        projectId: source.projectId,
+        supplierId: source.supplierId,
+        ...finalQuotePolicy,
+      },
+    }, tx);
+  }
+
+  // Internal candidate entry, not registered on the legacy HTTP controller.
+  // Consolidated scope remains held by the canonical binder. No new grant.
+  async decideXp(context: AuditContext, orderId: string, action: XpApprovalAction, comment?: string) {
+    return withXpAuthorityRead(this.prisma, context.auth, async (scope) => {
+      const {tx,auth}=scope;
+      const bound=await bindXpApprovalSource(scope,this.access,'PURCHASE_ORDER',orderId,action);
+      const effective={...context,auth};
+      const order=await this.orderForApproval(auth,orderId,tx);
+      if(bound.approvalInstanceId!==order.approvalInstanceId ||
+        !bound.makerUserIds.includes(order.submittedByUserId)) {
+        throw new ConflictException({code:'PO_NOT_SUBMITTED'});
+      }
+      if(action==='APPROVE'){
+        if(!await tx.supplier.findFirst({where:{id:order.supplierId,companyId:auth.companyId,isActive:true},select:{id:true}}))
+          throw new ConflictException({code:'PO_SUPPLIER_INACTIVE'});
+        await this.assertActiveDemand(tx,{companyId:auth.companyId,projectId:order.projectId,
+          lines:order.purchaseRequestLineIds.map(purchaseRequestLineId=>({purchaseRequestLineId}))});
+      }
+      const instance=action==='APPROVE'
+        ? await this.approvals.approve(bound.approvalInstanceId,auth,order.submittedByUserId,comment,
+            (client)=>this.completePoApproval(effective,order,client),tx)
+        : await this.approvals.reject(bound.approvalInstanceId,auth,order.submittedByUserId,comment,tx);
+      await this.audit.record({...effective,entityType:'PURCHASE_ORDER',entityId:order.id,
+        action:action==='APPROVE'?'APPROVAL_APPROVE':'APPROVAL_REJECT',
+        newValues:{approvalInstanceId:instance.id,approvalState:instance.approvalState}},tx);
+      return this.getOrder(auth,order.id,tx);
+    });
   }
 
   // PUR10: prevent any controller, test helper, script or internal caller from
@@ -1940,8 +1982,9 @@ export class PurchaseOrderService {
   private async orderForApproval(
     auth: AuthenticatedUserContext,
     orderId: string,
+    db: Prisma.TransactionClient = this.prisma,
   ) {
-    const row = await this.prisma.purchaseOrder.findFirst({
+    const row = await db.purchaseOrder.findFirst({
       where: {
         id: orderId,
         companyId: auth.companyId,
@@ -1960,7 +2003,7 @@ export class PurchaseOrderService {
       },
     });
     if (!row) throw this.orderNotFound();
-    await this.access.assertAccess(auth, row.projectId);
+    await this.access.assertAccess(auth, row.projectId, db);
     if (
       !row.approvalInstanceId ||
       !row.submittedByUserId ||
