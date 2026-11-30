@@ -1,0 +1,68 @@
+name: XP-D01 focused Mac substitution
+on:
+  push:
+    branches: ['work-xp-d01-focused-checkpoint-ci-20261130']
+    paths: ['.github/workflows/xp-d01-focused-checkpoint.yml']
+permissions:
+  contents: read
+concurrency:
+  group: xp-d01-focused-checkpoint
+  cancel-in-progress: false
+jobs:
+  xp-d01-checkpoint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      EXACT_CANDIDATE: 59883dfebb0e1ed8397ca610f1a7a86363ad6bcc
+      DATABASE_URL: postgresql://unused:unused@127.0.0.1:1/unused?schema=public
+    steps:
+      - name: Checkout pinned implementation (not driver)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 59883dfebb0e1ed8397ca610f1a7a86363ad6bcc
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact source and native operator
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
+          test "$(git rev-parse HEAD:deploy/uat/xp-d01-writer-guard-native.mjs)" = 14afcccea673e66e80ad6d7df627f53de2bab114
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+      - name: Provision disposable Podman image only
+        run: |
+          set -euo pipefail
+          if ! command -v podman >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y podman
+          fi
+          podman --version
+          podman pull docker.io/library/postgres:17.11-alpine
+      - name: Run exact four-migration writer-guard native delta
+        run: |
+          set -euo pipefail
+          node --check deploy/uat/xp-d01-writer-guard-native.mjs
+          node deploy/uat/xp-d01-writer-guard-native.mjs
+      - name: Frozen dependencies and Prisma
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm prisma:generate
+          pnpm prisma:validate
+      - name: Compile affected API and run exact authority transaction spec
+        run: |
+          set -euo pipefail
+          pnpm build:api
+          node --test --test-concurrency=1 apps/api/dist/authorization/xp-authority-transaction.spec.js
+      - name: Record bounded checkpoint receipt
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
+          echo "XP_D01_FOCUSED_CHECKPOINT_PASS candidate=$EXACT_CANDIDATE representativeSchema=true retainedDatabaseTouched=false fullSecurityAdmission=false fullCI=false"
