@@ -107,7 +107,7 @@ WITH
       FROM (VALUES ('goods_receipts'),('goods_receipt_items'),('approval_instances'),('approval_actions'),('stock_transactions'),('material_uom_receipt_source_pins'),('material_uom_effect_pins'),('receiving_deliveries'),('xp_child_verified_bindings')) x(name)
     UNION ALL SELECT pg_catalog.to_regclass('public.purchase_order_lines'), 'xp_po_allocation_pin_guard', 'public.xp_po_allocation_pin_guard()'
     UNION ALL SELECT pg_catalog.to_regclass('public.'||name), 'xp_po_allocation_final_proof', 'public.xp_po_allocation_final_proof()' FROM (VALUES ('purchase_orders'),('purchase_order_lines')) x(name)
-    UNION ALL SELECT pg_catalog.to_regclass('public.xp_po_dispatch_events'), 'xp_po_dispatch_scope_guard', 'public.xp_po_dispatch_scope_guard()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_po_dispatch_events'), 'xp_root_z_po_dispatch_scope_guard', 'public.xp_po_dispatch_scope_guard()'
     UNION ALL SELECT pg_catalog.to_regclass('public.xp_gr_original_unit_pins'), 'xp_root_z_gr_unit_guard', 'public.xp_gr_original_unit_guard()'
     UNION ALL SELECT pg_catalog.to_regclass('public.xp_gr_original_unit_pins'), 'xp_gr_unit_final_proof', 'public.xp_gr_unit_final_proof()'
     UNION ALL SELECT pg_catalog.to_regclass('public.goods_receipts'), 'xp_gr_terminal_hash_guard', 'public.xp_gr_terminal_hash_guard()'

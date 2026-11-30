@@ -28,7 +28,7 @@ const restricted=[
  'xp_po_allocation_pin_guard()','xp_po_allocation_final_proof()','xp_po_dispatch_scope_guard()','xp_gr_original_unit_guard()','xp_gr_unit_final_proof()','xp_gr_terminal_hash_guard()',
 ];
 const pod=(args,input)=>execFileSync('podman',args,{encoding:'utf8',timeout:120000,stdio:['pipe','pipe','pipe'],input});
-let id,port,removed=false,stage='container';
+let id,port,removed=false,stage='container',rootProbe='';
 const sql=(database,statement)=>pod(['exec','-i',id,'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres','-d',database],statement).trim();
 const url=(database,login,secret)=>'postgresql://'+login+':'+secret+'@127.0.0.1:'+port+'/'+database+'?schema=public';
 const check=(database,pass,login=runtime,secret=runtimePassword)=>{
@@ -143,54 +143,60 @@ const sharedRuntimeSmoke=(database)=>{
  assert.equal(sql(database,`SELECT count(*) FROM public.audit_logs WHERE id='${audit}';`),'0');
 };
 const rootStageChecks=(database)=>{
+ // Only constant catalog probes from this function are logged; never credentials.
+ const rootSql=(db,statement)=>{rootProbe=statement;return sql(db,statement);};
  const rootTables=['xp_delivery_roots','xp_delivery_root_lines','xp_root_document_owners','xp_delivery_root_evidence','xp_root_checks','xp_child_verified_bindings','xp_po_operations','xp_po_dispatch_events','xp_gr_original_unit_pins'];
  // Assert owner writes fail closed, not just missing runtime grants.
  for(const table of rootTables){
   let failure;
-  try{sql(database,'INSERT INTO public.'+table+' DEFAULT VALUES;')}catch(error){failure=error;}
-  assert(failure&&String(failure.stderr).includes('XP_ROOT_STAGE_NOT_ADMITTED'),'dormant root write was not explicitly held');
+  try{rootSql(database,'INSERT INTO public.'+table+' DEFAULT VALUES;')}catch(error){failure=error;}
+  if(!failure||!String(failure.stderr).includes('XP_ROOT_STAGE_NOT_ADMITTED')){
+   const code=String(failure?.stderr??'').match(/XP_[A-Z][A-Z_0-9]+/)?.[0]??'NO_STAGE_MARKER';
+   throw new Error('DORMANT_WRITE_PROBE_'+table+':'+code);
+  }
  }
- sql(database,'GRANT SELECT ON public.xp_po_operations TO '+runtime+';');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'REVOKE SELECT ON public.xp_po_operations FROM '+runtime+';');startupCheck(database,runtime,runtimePassword,true);
- sql(database,'ALTER TABLE public.xp_po_operations DISABLE TRIGGER xp_root_proof_immutable;');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'ALTER TABLE public.xp_po_operations ENABLE TRIGGER xp_root_proof_immutable;');startupCheck(database,runtime,runtimePassword,true);
+ rootSql(database,'GRANT SELECT ON public.xp_po_operations TO '+runtime+';');startupCheck(database,runtime,runtimePassword,false);
+ rootSql(database,'REVOKE SELECT ON public.xp_po_operations FROM '+runtime+';');startupCheck(database,runtime,runtimePassword,true);
+ rootSql(database,'ALTER TABLE public.xp_po_operations DISABLE TRIGGER xp_root_proof_immutable;');startupCheck(database,runtime,runtimePassword,false);
+ rootSql(database,'ALTER TABLE public.xp_po_operations ENABLE TRIGGER xp_root_proof_immutable;');startupCheck(database,runtime,runtimePassword,true);
  let failure;
- try{sql(database,"INSERT INTO public.document_links(entity_type) VALUES ('XP_DELIVERY_ROOT');")}catch(error){failure=error;}
+ try{rootSql(database,"INSERT INTO public.document_links(entity_type) VALUES ('XP_DELIVERY_ROOT');")}catch(error){failure=error;}
  assert(failure,'generic root link must hold (legacy link guard may deny first)');
  // Missing hold trigger and excessive root read/write both prevent startup.
- sql(database,'GRANT SELECT ON public.xp_delivery_roots TO '+runtime+';');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'REVOKE SELECT ON public.xp_delivery_roots FROM '+runtime+';');
- sql(database,'GRANT INSERT ON public.xp_root_checks TO '+runtime+';');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'REVOKE INSERT ON public.xp_root_checks FROM '+runtime+';');
- sql(database,'ALTER TABLE public.xp_root_checks DISABLE TRIGGER xp_root_stage_hold;');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'ALTER TABLE public.xp_root_checks ENABLE TRIGGER xp_root_stage_hold;');startupCheck(database,runtime,runtimePassword,true);
- sql(database,'ALTER TABLE public.xp_root_checks DISABLE TRIGGER xp_root_proof_immutable;');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'ALTER TABLE public.xp_root_checks ENABLE TRIGGER xp_root_proof_immutable;');startupCheck(database,runtime,runtimePassword,true);
- sql(database,'ALTER TABLE public.document_links DISABLE TRIGGER xp_root_document_final_proof;');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'ALTER TABLE public.document_links ENABLE TRIGGER xp_root_document_final_proof;');startupCheck(database,runtime,runtimePassword,true);
- sql(database,'ALTER TABLE public.xp_root_checks DISABLE TRIGGER xp_root_check_final_proof;');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'ALTER TABLE public.xp_root_checks ENABLE TRIGGER xp_root_check_final_proof;');startupCheck(database,runtime,runtimePassword,true);
- assert.equal(sql(database,"SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgname='xp_root_check_final_proof' AND tgdeferrable AND tginitdeferred AND tgenabled='O';"),'7');
- assert.equal(sql(database,"SELECT count(*) FROM pg_catalog.pg_constraint WHERE conname='xp_check_origin_root_fk' AND convalidated AND contype='f';"),'1');
- assert.equal(sql(database,"SELECT count(*) FROM pg_catalog.pg_constraint WHERE conname='xp_root_check_operation_key' AND convalidated AND contype='u';"),'1');
- sql(database,'ALTER TABLE public.receiving_deliveries DISABLE TRIGGER xp_root_z_capture_guard;');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'ALTER TABLE public.receiving_deliveries ENABLE TRIGGER xp_root_z_capture_guard;');startupCheck(database,runtime,runtimePassword,true);
- assert.equal(sql(database,"SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgname='xp_root_z_capture_guard' AND tgenabled='O';"),'6');
- sql(database,'ALTER TABLE public.stock_transactions DISABLE TRIGGER xp_gr_ledger_final_proof;');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'ALTER TABLE public.stock_transactions ENABLE TRIGGER xp_gr_ledger_final_proof;');startupCheck(database,runtime,runtimePassword,true);
- assert.equal(sql(database,"SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgname='xp_gr_ledger_final_proof' AND tgdeferrable AND tginitdeferred AND tgenabled='O';"),'9');
- for(const [table,trigger] of [['purchase_order_lines','xp_po_allocation_pin_guard'],['purchase_orders','xp_po_allocation_final_proof'],['purchase_order_lines','xp_po_allocation_final_proof'],['xp_po_dispatch_events','xp_po_dispatch_scope_guard'],['xp_gr_original_unit_pins','xp_root_z_gr_unit_guard'],['xp_gr_original_unit_pins','xp_gr_unit_final_proof'],['goods_receipts','xp_gr_terminal_hash_guard']]){
-  sql(database,'ALTER TABLE public.'+table+' DISABLE TRIGGER '+trigger+';');startupCheck(database,runtime,runtimePassword,false);
-  sql(database,'ALTER TABLE public.'+table+' ENABLE TRIGGER '+trigger+';');startupCheck(database,runtime,runtimePassword,true);
+ rootSql(database,'GRANT SELECT ON public.xp_delivery_roots TO '+runtime+';');startupCheck(database,runtime,runtimePassword,false);
+ rootSql(database,'REVOKE SELECT ON public.xp_delivery_roots FROM '+runtime+';');
+ rootSql(database,'GRANT INSERT ON public.xp_root_checks TO '+runtime+';');startupCheck(database,runtime,runtimePassword,false);
+ rootSql(database,'REVOKE INSERT ON public.xp_root_checks FROM '+runtime+';');
+ rootSql(database,'ALTER TABLE public.xp_root_checks DISABLE TRIGGER xp_root_stage_hold;');startupCheck(database,runtime,runtimePassword,false);
+ rootSql(database,'ALTER TABLE public.xp_root_checks ENABLE TRIGGER xp_root_stage_hold;');startupCheck(database,runtime,runtimePassword,true);
+ rootSql(database,'ALTER TABLE public.xp_root_checks DISABLE TRIGGER xp_root_proof_immutable;');startupCheck(database,runtime,runtimePassword,false);
+ rootSql(database,'ALTER TABLE public.xp_root_checks ENABLE TRIGGER xp_root_proof_immutable;');startupCheck(database,runtime,runtimePassword,true);
+ rootSql(database,'ALTER TABLE public.document_links DISABLE TRIGGER xp_root_document_final_proof;');startupCheck(database,runtime,runtimePassword,false);
+ rootSql(database,'ALTER TABLE public.document_links ENABLE TRIGGER xp_root_document_final_proof;');startupCheck(database,runtime,runtimePassword,true);
+ rootSql(database,'ALTER TABLE public.xp_root_checks DISABLE TRIGGER xp_root_check_final_proof;');startupCheck(database,runtime,runtimePassword,false);
+ rootSql(database,'ALTER TABLE public.xp_root_checks ENABLE TRIGGER xp_root_check_final_proof;');startupCheck(database,runtime,runtimePassword,true);
+ assert.equal(rootSql(database,"SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgname='xp_root_check_final_proof' AND tgdeferrable AND tginitdeferred AND tgenabled='O';"),'7');
+ assert.equal(rootSql(database,"SELECT count(*) FROM pg_catalog.pg_constraint WHERE conname='xp_check_origin_root_fk' AND convalidated AND contype='f';"),'1');
+ assert.equal(rootSql(database,"SELECT count(*) FROM pg_catalog.pg_constraint WHERE conname='xp_root_check_operation_key' AND convalidated AND contype='u';"),'1');
+ rootSql(database,'ALTER TABLE public.receiving_deliveries DISABLE TRIGGER xp_root_z_capture_guard;');startupCheck(database,runtime,runtimePassword,false);
+ rootSql(database,'ALTER TABLE public.receiving_deliveries ENABLE TRIGGER xp_root_z_capture_guard;');startupCheck(database,runtime,runtimePassword,true);
+ assert.equal(rootSql(database,"SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgname='xp_root_z_capture_guard' AND tgenabled='O';"),'6');
+ rootSql(database,'ALTER TABLE public.stock_transactions DISABLE TRIGGER xp_gr_ledger_final_proof;');startupCheck(database,runtime,runtimePassword,false);
+ rootSql(database,'ALTER TABLE public.stock_transactions ENABLE TRIGGER xp_gr_ledger_final_proof;');startupCheck(database,runtime,runtimePassword,true);
+ assert.equal(rootSql(database,"SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgname='xp_gr_ledger_final_proof' AND tgdeferrable AND tginitdeferred AND tgenabled='O';"),'9');
+ for(const [table,trigger] of [['purchase_order_lines','xp_po_allocation_pin_guard'],['purchase_orders','xp_po_allocation_final_proof'],['purchase_order_lines','xp_po_allocation_final_proof'],['xp_po_dispatch_events','xp_root_z_po_dispatch_scope_guard'],['xp_gr_original_unit_pins','xp_root_z_gr_unit_guard'],['xp_gr_original_unit_pins','xp_gr_unit_final_proof'],['goods_receipts','xp_gr_terminal_hash_guard']]){
+  rootSql(database,'ALTER TABLE public.'+table+' DISABLE TRIGGER '+trigger+';');startupCheck(database,runtime,runtimePassword,false);
+  rootSql(database,'ALTER TABLE public.'+table+' ENABLE TRIGGER '+trigger+';');startupCheck(database,runtime,runtimePassword,true);
  }
- assert.equal(sql(database,"SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgname='xp_po_allocation_final_proof' AND tgdeferrable AND tginitdeferred AND tgenabled='O';"),'2');
+ assert.equal(rootSql(database,"SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgname='xp_po_allocation_final_proof' AND tgdeferrable AND tginitdeferred AND tgenabled='O';"),'2');
  // Disposable-only deliberate catalog drift; no row data, no real grants.
- sql(database,'ALTER TABLE public.purchase_order_lines DROP CONSTRAINT xp_allocation_stage_hold;');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'ALTER TABLE public.purchase_order_lines ADD CONSTRAINT xp_allocation_stage_hold CHECK (true);');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'ALTER TABLE public.purchase_order_lines DROP CONSTRAINT xp_allocation_stage_hold; ALTER TABLE public.purchase_order_lines ADD CONSTRAINT xp_allocation_stage_hold CHECK (allocation_company_id IS NULL AND allocation_project_id IS NULL);');startupCheck(database,runtime,runtimePassword,true);
- sql(database,'ALTER TABLE public.purchase_orders DROP CONSTRAINT xp_po_header_stage_hold;');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'ALTER TABLE public.purchase_orders ADD CONSTRAINT xp_po_header_stage_hold CHECK (true);');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'ALTER TABLE public.purchase_orders DROP CONSTRAINT xp_po_header_stage_hold; ALTER TABLE public.purchase_orders ADD CONSTRAINT xp_po_header_stage_hold CHECK (project_id IS NOT NULL);');startupCheck(database,runtime,runtimePassword,true);
+ rootSql(database,'ALTER TABLE public.purchase_order_lines DROP CONSTRAINT xp_allocation_stage_hold;');startupCheck(database,runtime,runtimePassword,false);
+ rootSql(database,'ALTER TABLE public.purchase_order_lines ADD CONSTRAINT xp_allocation_stage_hold CHECK (true);');startupCheck(database,runtime,runtimePassword,false);
+ rootSql(database,'ALTER TABLE public.purchase_order_lines DROP CONSTRAINT xp_allocation_stage_hold; ALTER TABLE public.purchase_order_lines ADD CONSTRAINT xp_allocation_stage_hold CHECK (allocation_company_id IS NULL AND allocation_project_id IS NULL);');startupCheck(database,runtime,runtimePassword,true);
+ rootSql(database,'ALTER TABLE public.purchase_orders DROP CONSTRAINT xp_po_header_stage_hold;');startupCheck(database,runtime,runtimePassword,false);
+ rootSql(database,'ALTER TABLE public.purchase_orders ADD CONSTRAINT xp_po_header_stage_hold CHECK (true);');startupCheck(database,runtime,runtimePassword,false);
+ rootSql(database,'ALTER TABLE public.purchase_orders DROP CONSTRAINT xp_po_header_stage_hold; ALTER TABLE public.purchase_orders ADD CONSTRAINT xp_po_header_stage_hold CHECK (project_id IS NOT NULL);');startupCheck(database,runtime,runtimePassword,true);
+ rootProbe='';
 };
 const sharedOperationChecks=(database)=>{
  // Test the real login through PrismaService startup, including absent required
@@ -292,8 +298,15 @@ try{
   dormantOriginDenied:true,publicExecuteDenied:true,disabledGuardDenied:true,restoreBeforeAclRebuildDenied:true,
   syntheticAclRebuildVerified:true,distinctMigrationRuntimeLogins:true,wrongTargetDenied:true,restorePairBeforeAclDenied:true,restorePairAfterAclPass:true,sourceAliasDenied:true,actualRuntimeGrantsChanged:false,fullSecurityAdmission:false}));
  }else console.log(JSON.stringify({status:'XP_D01_DATABASE_PAIR_STARTUP_PASS',postgres:'17.11',distinctLogins:true,wrongTargetDenied:true,sourceAliasDenied:true,restoreBeforeAclDenied:true,restoreAfterAclPass:true,runtimeStartupPass:true,ownerStartupDenied:true,leakedCredentialDenied:true,missingAuthorityReadDenied:true,auditMutationDenied:true,restoredStartupPass:true,sharedOperationMissingPrivilegeDenied:true,sharedOperationGrantOptionDenied:true,restrictedSessionAuditRollbackPass:true,restoredSessionAuditRollbackPass:true,dormantRootStageDenied:true,rootOriginForeignKeyVerified:true,restoredRootHoldVerified:true,wrongPhysicalReceiptDenied:true,priorPrivilegeCasesNotRepeated:true,fullSecurityAdmission:false}));
-}catch{
+}catch(error){
  console.error('XP_D01_ROLE_RESTORE_PREFLIGHT_HOLD stage='+stage);
+ if(rootProbe){
+  console.error('XP_ROOT_PROBE='+rootProbe);
+  const detail=error instanceof Error?error.message:'';
+  if(/^DORMANT_WRITE_PROBE_[a-z_]+:[A-Z_0-9]+$/.test(detail))console.error(detail);
+  else if(error?.code==='ERR_ASSERTION')console.error('XP_ROOT_PROBE_ASSERTION_FAILED');
+  else console.error('XP_ROOT_PROBE_EXECUTION_FAILED');
+ }
  process.exitCode=1;
 }finally{
  if(id){try{pod(['rm','-f',id]);removed=true}catch{process.exitCode=1;console.error('Disposable XP role container cleanup failed')}}
