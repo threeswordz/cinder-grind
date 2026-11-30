@@ -77,5 +77,61 @@ function assertAward(a:Award,companyId:string,supplierId:string):void{
    (source.wbsId!==null&&(!source.wbs?.isActive||source.wbs.projectId!==pid))||
    (source.costCodeId!==null&&(!source.costCode?.isActive||source.costCode.companyId!==companyId))||
    !a.quantity.isFinite()||a.quantity.lte(0)||a.quantity.gt(ql.quantity)||a.quantity.gt(a.rfqLine.quantity)||a.quantity.gt(source.quantity)||
-   !a.unitPrice.isFinite()||a.unitPrice.lt(0)||!a.amount.eq(a.quantity.mul(a.unitPrice)))deny();
+   !a.unitPrice.isFinite()||a.unitPrice.lt(0)||!exactAwardAmount(a.quantity,a.unitPrice,a.amount))deny();
+}
+
+function exactAwardAmount(quantity:Prisma.Decimal,price:Prisma.Decimal,amount:Prisma.Decimal):boolean{
+ if(!amount.isFinite()||amount.lt(0)||quantity.decimalPlaces()>4||price.decimalPlaces()>4||amount.decimalPlaces()>8)return false;
+ const scaled=(value:Prisma.Decimal,scale:number)=>BigInt(value.toFixed(scale).replace('.',''));
+ return scaled(quantity,4)*scaled(price,4)===scaled(amount,8);
+}
+
+// Exact persisted revision union, for future mutation adapters after the
+// family/award locks. The caller supplies the affected revisions from the
+// canonical command, never from an HTTP Project list. Remains internal-only.
+export async function resolveXpAffectedRevisionScope(
+ context:XpAuthorityReadTransaction,access:ProjectAccessService,orderId:string,
+ affectedRevisionIds:readonly string[],
+):Promise<readonly string[]>{
+ const {tx,auth}=context;
+ const expected=canonical(affectedRevisionIds);
+ if(!uuid.test(orderId)||!expected.includes(orderId)||expected.length!==affectedRevisionIds.length||
+    expected.some(id=>!uuid.test(id)))deny();
+ const anchor=await tx.purchaseOrder.findFirst({where:{id:orderId,companyId:auth.companyId},select:{poNumber:true,supplierId:true}});
+ if(!anchor)deny();
+ const revisions=await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,poNumber:anchor.poNumber,id:{in:expected}},
+  select:{id:true,companyId:true,scopeKind:true,projectId:true,supplierId:true,lines:{select:{
+   allocationCompanyId:true,allocationProjectId:true,purchaseRequestLine:{select:{purchaseRequest:{select:{companyId:true,projectId:true}}}},
+   rfq:{select:{companyId:true,projectId:true}},supplierQuotation:{select:{companyId:true,supplierId:true}},
+  }}}});
+ if(revisions.length!==expected.length||!same(revisions.map(r=>r.id),expected))deny();
+ const union:string[]=[];
+ for(const r of revisions){
+  if(r.companyId!==auth.companyId||r.supplierId!==anchor.supplierId||!r.lines.length)deny();
+  if(r.scopeKind==='SINGLE_PROJECT'){
+   if(!r.projectId||r.lines.some(l=>l.allocationCompanyId!==null||l.allocationProjectId!==null||
+       l.purchaseRequestLine.purchaseRequest.companyId!==auth.companyId||l.purchaseRequestLine.purchaseRequest.projectId!==r.projectId||
+       l.rfq.companyId!==auth.companyId||l.rfq.projectId!==r.projectId||
+       l.supplierQuotation.companyId!==auth.companyId||l.supplierQuotation.supplierId!==r.supplierId))deny();
+   union.push(r.projectId);
+  }else if(r.scopeKind==='CONSOLIDATED'){
+   if(r.projectId!==null)deny();
+   const ids:string[]=[];
+   for(const l of r.lines){
+    const pid=l.allocationProjectId;
+    if(!pid||l.allocationCompanyId!==auth.companyId||l.purchaseRequestLine.purchaseRequest.companyId!==auth.companyId||
+       l.purchaseRequestLine.purchaseRequest.projectId!==pid||l.rfq.companyId!==auth.companyId||l.rfq.projectId!==pid||
+       l.supplierQuotation.companyId!==auth.companyId||l.supplierQuotation.supplierId!==r.supplierId)deny();
+    ids.push(pid);
+   }
+   if(canonical(ids).length<2)deny();
+   union.push(...ids);
+  }else deny();
+ }
+ const projects=canonical(union);
+ if(!projects.length)deny();
+ const scope=await access.scopeWhere(auth,tx);
+ const visible=await tx.project.findMany({where:{AND:[scope,{companyId:auth.companyId,isActive:true,id:{in:projects}}]},select:{id:true}});
+ if(visible.length!==projects.length||!same(visible.map(x=>x.id),projects))deny();
+ return projects;
 }
