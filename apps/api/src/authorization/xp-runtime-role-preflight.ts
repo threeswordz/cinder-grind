@@ -8,7 +8,7 @@ WITH
   actor AS (SELECT oid, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls
             FROM pg_catalog.pg_roles WHERE rolname=session_user),
   dormant_root_tables(name) AS (VALUES ('xp_delivery_roots'),('xp_delivery_root_lines'),('xp_root_document_owners'),
-    ('xp_delivery_root_evidence'),('xp_root_checks'),('xp_child_verified_bindings')),
+    ('xp_delivery_root_evidence'),('xp_root_checks'),('xp_child_verified_bindings'),('xp_po_operations')),
   dormant_root_oids AS (SELECT pg_catalog.to_regclass('public.'||name) AS oid FROM dormant_root_tables),
   protected_tables(name) AS (SELECT name FROM dormant_root_tables UNION ALL
     SELECT name FROM (VALUES ('xp_company_authority_epoch'),('xp_receiving_check_origins'),('xp_receiving_check_invalidations'),('permissions')) p(name)),

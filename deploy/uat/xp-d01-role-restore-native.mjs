@@ -142,13 +142,17 @@ const sharedRuntimeSmoke=(database)=>{
  assert.equal(sql(database,`SELECT count(*) FROM public.audit_logs WHERE id='${audit}';`),'0');
 };
 const rootStageChecks=(database)=>{
- const rootTables=['xp_delivery_roots','xp_delivery_root_lines','xp_root_document_owners','xp_delivery_root_evidence','xp_root_checks','xp_child_verified_bindings'];
+ const rootTables=['xp_delivery_roots','xp_delivery_root_lines','xp_root_document_owners','xp_delivery_root_evidence','xp_root_checks','xp_child_verified_bindings','xp_po_operations'];
  // Assert owner writes fail closed, not just missing runtime grants.
  for(const table of rootTables){
   let failure;
   try{sql(database,'INSERT INTO public.'+table+' DEFAULT VALUES;')}catch(error){failure=error;}
   assert(failure&&String(failure.stderr).includes('XP_ROOT_STAGE_NOT_ADMITTED'),'dormant root write was not explicitly held');
  }
+ sql(database,'GRANT SELECT ON public.xp_po_operations TO '+runtime+';');startupCheck(database,runtime,runtimePassword,false);
+ sql(database,'REVOKE SELECT ON public.xp_po_operations FROM '+runtime+';');startupCheck(database,runtime,runtimePassword,true);
+ sql(database,'ALTER TABLE public.xp_po_operations DISABLE TRIGGER xp_root_proof_immutable;');startupCheck(database,runtime,runtimePassword,false);
+ sql(database,'ALTER TABLE public.xp_po_operations ENABLE TRIGGER xp_root_proof_immutable;');startupCheck(database,runtime,runtimePassword,true);
  let failure;
  try{sql(database,"INSERT INTO public.document_links(entity_type) VALUES ('XP_DELIVERY_ROOT');")}catch(error){failure=error;}
  assert(failure,'generic root link must hold (legacy link guard may deny first)');

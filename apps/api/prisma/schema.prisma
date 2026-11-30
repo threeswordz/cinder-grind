@@ -267,6 +267,7 @@ model Employee {
 }
 
 model User {
+  xpPoOperations XpPoOperation[] @relation("XpPoOperationActor")
   xpCreatedRoots XpDeliveryRoot[] @relation("XpRootCreator")
   xpRootEvidence XpDeliveryRootEvidence[] @relation("XpRootEvidenceActor")
   xpRootChecks XpRootCheck[] @relation("XpRootChecker")
@@ -2707,6 +2708,7 @@ model QuotationAward {
 }
 
 model PurchaseOrder {
+  xpOperations XpPoOperation[]
   xpDeliveryRoots XpDeliveryRoot[]
   scopeKind          String    @default("SINGLE_PROJECT") @map("scope_kind") @db.VarChar(20)
   poDispatchEvents PoDispatchEvent[]
@@ -4974,4 +4976,22 @@ model XpChildVerifiedBinding {
   rootChild ReceivingDelivery @relation("XpBindingRootChild", fields: [childId, rootId], references: [id, xpRootId], onDelete: Restrict, onUpdate: Restrict, map: "xp_child_binding_child_root_fk")
   @@unique([childId, childVersion], map: "xp_child_binding_version_key")
   @@map("xp_child_verified_bindings")
+}
+
+
+// Dormant command metadata, not a second purchase or financial ledger.
+model XpPoOperation {
+  companyId String @map("company_id") @db.Uuid
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  originSessionId String @map("origin_session_id") @db.Uuid
+  action String @db.VarChar(30)
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  purchaseOrderId String @map("purchase_order_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor User @relation("XpPoOperationActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_po_operation_actor_fk")
+  purchaseOrder PurchaseOrder @relation(fields: [companyId, purchaseOrderId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_po_operation_order_fk")
+  @@id([companyId, actorUserId, requestKey], map: "xp_po_operation_pk")
+  @@unique([companyId, purchaseOrderId, action], map: "xp_po_operation_order_action_key")
+  @@map("xp_po_operations")
 }
