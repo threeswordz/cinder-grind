@@ -18,6 +18,7 @@ import {DocumentUploadCleanupInterceptor,documentUploadLimits,documentUploadStor
 import {createConsolidatedPo} from '../procurement/xp-po-create';
 import {editConsolidatedPoDraft,reviseConsolidatedPo,submitConsolidatedPo} from '../procurement/xp-po-lifecycle';
 import {recordXpPoDispatch,uploadXpPoDispatch,downloadXpPoDispatchEvidence} from '../procurement/xp-po-dispatch';
+import {readXpPur10,transitionXpPur10,finalizeXpPur10} from '../procurement/xp-po-cancellation';
 import {approvedXpPoPdf} from '../procurement/xp-po-pdf';
 import {captureXpDeliveryRoot} from '../inventory/xp-root-capture';
 import {uploadXpRootEvidence} from '../inventory/xp-root-evidence';
@@ -95,6 +96,28 @@ export class XpProcurementController{
  async decide(@Req() r:AuthenticatedRequest,@Param('id') orderId:string,@Body() value:unknown){
   const v=xpCommandBody(value,['action','comment']);
   return {data:await this.orders.decideConsolidatedXp(ctx(r),id(orderId),decision(v.action),optionalText(v,'comment',10000))};
+ }
+ @Get('orders/:id/cancellation-case') @RequirePermissions('procurement.po.view')
+ async cancellationCase(@Req() r:AuthenticatedRequest,@Param('id') orderId:string){
+  return {data:await readXpPur10(this.prisma,auth(r),this.deps(),id(orderId))};
+ }
+ @Post('orders/:id/cancellation-case/events') @UseGuards(CsrfGuard) @RequirePermissions('procurement.po.view')
+ async cancellationEvent(@Req() r:AuthenticatedRequest,@Param('id') orderId:string,@Body() value:unknown){
+  const v=xpCommandBody(value,['action','expectedVersion','expectedPreviousEventId','note']);
+  const action=v.action;
+  if(action!=='PROPOSE'&&action!=='PM_FORWARD'&&action!=='PM_RETURN'&&action!=='BEN_APPROVE'&&action!=='BEN_REJECT')invalid();
+  if(typeof v.expectedVersion!=='number'||!Number.isSafeInteger(v.expectedVersion)||v.expectedPreviousEventId===undefined)invalid();
+  return {data:await transitionXpPur10(this.prisma,auth(r),this.deps(),id(orderId),{action,expectedVersion:v.expectedVersion,
+   expectedPreviousEventId:v.expectedPreviousEventId===null?null:id(v.expectedPreviousEventId),note:text(v,'note',2000)})};
+ }
+ @Post('orders/:id/cancellation-case/finalize') @UseGuards(CsrfGuard)
+ @RequirePermissions('procurement.po.view','procurement.po.approve','procurement.po.cancel')
+ async cancellationFinalize(@Req() r:AuthenticatedRequest,@Param('id') orderId:string,@Body() value:unknown){
+  const v=xpCommandBody(value,['expectedVersion','expectedPreviousEventId','supplierAgreementEvidence','supplierAgreed','noDepositOrPenalty','noDeliveryOrInvoice']);
+  if(typeof v.expectedVersion!=='number'||!Number.isSafeInteger(v.expectedVersion)||v.supplierAgreed!==true||v.noDepositOrPenalty!==true||v.noDeliveryOrInvoice!==true)invalid();
+  return {data:await finalizeXpPur10(this.prisma,auth(r),this.deps(),id(orderId),{expectedVersion:v.expectedVersion,
+   expectedPreviousEventId:id(v.expectedPreviousEventId),supplierAgreementEvidence:text(v,'supplierAgreementEvidence',1200),
+   supplierAgreed:true,noDepositOrPenalty:true,noDeliveryOrInvoice:true})};
  }
  @Get('orders/:id/pdf') @RequirePermissions('procurement.po.view')
  async pdf(@Req() r:AuthenticatedRequest,@Param('id') orderId:string){
