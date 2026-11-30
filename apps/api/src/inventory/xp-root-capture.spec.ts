@@ -76,7 +76,7 @@ function captureFixture(){
  const calls:string[]=[];
  const checker={...auth,userId:id('1'),sessionId:id('0')};
  const warehouseProjects=new Map<string,string|null>([[id('3'),null],[id('d'),projectA],[id('e'),projectB]]);
- let warehouseId=id('3'),blockedProject:string|null=null;
+ let warehouseId=id('3'),blockedProject:string|null=null,linkedReceiptCount=0;
  const visible=[projectA,projectB];
  const tx={
   $queryRaw:async(parts:TemplateStringsArray,...args:unknown[])=>{
@@ -116,7 +116,7 @@ function captureFixture(){
    updateMany:async({where,data}:{where:Record<string,unknown>;data:Record<string,unknown>})=>{
     const matching=children.filter(x=>Object.entries(where).every(([k,v])=>x[k]===v));for(const x of matching)Object.assign(x,data);return {count:matching.length};
    }},
-  goodsReceipt:{count:async()=>0},
+  goodsReceipt:{count:async()=>linkedReceiptCount},
   receivingDeliveryLine:{createMany:async({data}:{data:Array<Record<string,unknown>>})=>{allocations.push(...data);return {count:data.length};}},
   receivingDeliveryEvent:{create:async({data}:{data:Record<string,unknown>})=>{events.push(data);return data;}},
   auditLog:{create:async({data}:{data:Record<string,unknown>})=>{audits.push(data);return data;},
@@ -135,7 +135,8 @@ function captureFixture(){
  });
  const lifecycle=(rootId:string,action:'RETURN'|'VOID',value:unknown,asChecker=false)=>changeXpRoot(db as never,(asChecker?checker:auth) as never,access as never,rootId,action,value);
  return {run,input,lifecycle,roots,physical,children,allocations,events,audits,calls,visible,projectA,projectB,
-  warehouse:(p:string|null)=>{warehouseId=p??id('3');},block:(p:string|null)=>{blockedProject=p;}};
+  warehouse:(p:string|null)=>{warehouseId=p??id('3');},block:(p:string|null)=>{blockedProject=p;},
+  receipts:(count:number)=>{linkedReceiptCount=count;}};
 }
 test('central 20-unit custody creates one physical root and exact A18/B2 children; replay writes nothing',async()=>{
  const f=captureFixture(),input=f.input(id('1'),18,2);
@@ -201,4 +202,24 @@ test('independent root return clears all child check markers, versions and recei
  const lockIndex=f.calls.indexOf('root-row');assert(lockIndex>f.calls.indexOf('receiving-project:'+f.projectB));
  assert.deepEqual(await f.lifecycle(saved.id,'RETURN',cmd,true),saved);assert.equal(f.events.length,4);assert.equal(f.audits.length,2);
  await assert.rejects(f.lifecycle(saved.id,'RETURN',{...cmd,reason:'Changed payload'},true),ForbiddenException);
+});
+
+test('any linked canonical GR freezes root lifecycle before writes even if the GR was reversed',async()=>{
+ const f=captureFixture(),saved=await f.run(f.input(id('1'),18,2));
+ // The service deliberately counts all linked GR rows, not only posted/unreversed rows.
+ f.receipts(1);
+ const cmd={requestKey:id('4'),expectedRootVersion:1,reason:'Correction after GR'};
+ await assert.rejects(f.lifecycle(saved.id,'RETURN',cmd,true),ForbiddenException);
+ await assert.rejects(f.lifecycle(saved.id,'VOID',cmd),ForbiddenException);
+ assert.equal(f.roots[0]!.status,'HELD');assert.equal(f.roots[0]!.version,1);
+ assert(f.children.every(c=>c.status==='HELD'&&c.version===1));
+ assert.equal(f.events.length,2);assert.equal(f.audits.length,1);
+});
+test('replacement of a void root with a linked canonical GR denies before any new custody write',async()=>{
+ const f=captureFixture(),input=f.input(id('1'),18,2),saved=await f.run(input);
+ await f.lifecycle(saved.id,'VOID',{requestKey:id('4'),expectedRootVersion:1,reason:'Wrong entry'});
+ f.receipts(1);
+ await assert.rejects(f.run({...input,requestKey:id('8'),supersedesId:saved.id,expectedRootVersion:2}),ForbiddenException);
+ assert.equal(f.roots.length,1);assert.equal(f.physical.length,1);assert.equal(f.children.length,2);
+ assert.equal(f.events.length,4);assert.equal(f.audits.length,2);
 });
