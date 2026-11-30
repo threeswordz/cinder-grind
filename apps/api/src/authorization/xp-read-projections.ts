@@ -315,7 +315,44 @@ export async function listXpProjectAllocations(prisma:PrismaService,request:Auth
   const canViewRequest=auth.permissions.includes('procurement.pr.view');
   // Validate the whole visible page before looking up receipt data.
   const items=page.map(row=>projectXpAllocation(row,auth.companyId,projectId,canViewRequest,null));
-  if(items.length&&auth.permissions.includes('inventory.receipt.view')){
+  if(items.length&&auth.permissions.includes('inventory.receipt.view')&&currentOnly){
+   // Current commitment quantities follow the immutable award across the PO
+   // family, not the new revision's line ID. Join the receipt to its exact
+   // original line/revision and constrain both sides to the authorized Project.
+   // Historical mode below intentionally continues to show exact-revision totals.
+   const received=await tx.$queryRaw<{id:string;quantity:Prisma.Decimal}[]>(Prisma.sql`
+    SELECT current_line.id,COALESCE(SUM(item.quantity),0) AS quantity
+    FROM public.purchase_order_lines current_line
+    JOIN public.purchase_orders current_order ON current_order.id=current_line.purchase_order_id
+    JOIN public.purchase_order_lines original_line
+      ON original_line.quotation_award_id=current_line.quotation_award_id
+      AND original_line.allocation_company_id=current_line.allocation_company_id
+      AND original_line.allocation_project_id=current_line.allocation_project_id
+      AND original_line.uom_id=current_line.uom_id
+    JOIN public.purchase_orders original_order ON original_order.id=original_line.purchase_order_id
+      AND original_order.company_id=current_order.company_id AND original_order.po_number=current_order.po_number
+      AND original_order.scope_kind='CONSOLIDATED' AND original_order.project_id IS NULL
+      AND original_order.currency_code='THB' AND original_order.revision_no<=current_order.revision_no
+    JOIN public.goods_receipt_items item ON item.purchase_order_line_id=original_line.id
+      AND item.quotation_award_id=original_line.quotation_award_id AND item.uom_id=original_line.uom_id
+    JOIN public.goods_receipts receipt ON receipt.id=item.goods_receipt_id
+      AND receipt.purchase_order_id=original_order.id AND receipt.company_id=current_order.company_id
+      AND receipt.project_id=current_line.allocation_project_id
+    WHERE current_line.id=ANY(${page.map(row=>row.id)}::uuid[])
+      AND current_line.allocation_company_id=${auth.companyId}::uuid AND current_line.allocation_project_id=${projectId}::uuid
+      AND current_order.company_id=current_line.allocation_company_id AND current_order.scope_kind='CONSOLIDATED'
+      AND current_order.project_id IS NULL AND current_order.currency_code='THB' AND current_order.cancelled_at IS NULL
+      AND receipt.posted_at IS NOT NULL AND receipt.reversed_at IS NULL
+    GROUP BY current_line.id`);
+   const quantities=new Map(received.map(row=>[row.id,row.quantity]));
+   if(quantities.size!==received.length||received.some(row=>!page.some(line=>line.id===row.id)||
+     !row.quantity.isFinite()||row.quantity.lt(0)||row.quantity.decimalPlaces()>4))deny();
+   for(const item of items){
+    const quantity=quantities.get(item.id)??new Prisma.Decimal(0);
+    if(quantity.gt(new Prisma.Decimal(item.quantity)))deny();
+    item.receivedQuantity=quantity.toFixed(4);
+   }
+  }else if(items.length&&auth.permissions.includes('inventory.receipt.view')){
    const received=await tx.goodsReceiptItem.groupBy({by:['purchaseOrderLineId'],where:{
     goodsReceipt:{is:{companyId:auth.companyId,projectId,postedAt:{not:null},reversedAt:null}},
     OR:page.map(row=>({purchaseOrderLineId:row.id,goodsReceipt:{is:{purchaseOrderId:row.purchaseOrderId}}})),
