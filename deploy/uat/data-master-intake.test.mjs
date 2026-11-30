@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import test from 'node:test';
-import {planMasterIntake} from './data-master-intake.mjs';
+import {fileURLToPath} from 'node:url';
+import {planMasterCsvIntake,planMasterIntake} from './data-master-intake.mjs';
 function cases(check){
  const empty=()=>({company:[],uom:[],supplier:[],employee:[],material:[],documentType:[],customer:[],status:[],project:[],warehouse:[],wbs:[],costCode:[],boq:[],boqSection:[],boqItem:[]});
  const fixture=()=>({...empty(),company:[{companyCode:'SYN_A',companyName:'Example',baseCurrencyCode:'THB',isActive:true}],uom:[{companyCode:'SYN_A',uomCode:'EA',uomName:'Each',decimalPlaces:0,isActive:true}],material:[{companyCode:'SYN_A',materialCode:'M1',materialName:'Sample',description:null,defaultUomCode:'EA',materialCategory:null,isActive:true}],documentType:[{companyCode:'SYN_A',documentTypeCode:'D1',documentTypeName:'Receipt',isActive:true}]});
@@ -37,5 +39,68 @@ function cases(check){
  check('conflicting source status cannot replace target lookup',()=>{const a=project(),b=seed();b.status[0].isActive=false;const v=planMasterIntake(a,b);return v.counts.status.conflict===1&&code(v,'STATUS_REFERENCE_NOT_ACTIVE');});
  check('conflicting active customer cannot revive inactive target customer',()=>{const a=project(),b=project();b.customer[0].isActive=false;const v=planMasterIntake(a,b);return v.counts.customer.conflict===1&&code(v,'CUSTOMER_REFERENCE_NOT_ACTIVE');});
  check('raw BOQ decimal capacity overflow holds without emitting amount',()=>{const a=project();a.boqItem[0].quantity='99999999999999.0000';a.boqItem[0].rate='99999999999999.0000';const v=planMasterIntake(a,seed());return code(v,'BOQ_AMOUNT_CAPACITY_HOLD')&&!JSON.stringify(v).includes('99999999999999');});
+
+ const mapped={...project(),supplier:[{companyCode:'SYN_A',supplierCode:'SUP',supplierName:'Supplier',shortName:null,isActive:true}],
+  employee:[{companyCode:'SYN_A',employeeCode:'E1',employeeName:'Employee',jobTitle:null,isActive:true}]};
+ const csvCell=value=>'"'+String(value??'').replaceAll('"','""')+'"';
+ function csvBundle(snapshot,reverse=false){
+  return Object.fromEntries(Object.entries(mapped).map(([kind,examples])=>{
+   const columns=Object.keys(examples[0]);
+   if(reverse)columns.reverse();
+   const records=[columns,...snapshot[kind].map(row=>columns.map(key=>row[key]))];
+   return [kind,records.map(record=>record.map(csvCell).join(',')).join('\r\n')+'\r\n'];
+  }));
+ }
+ check('mapped CSV accepts reordered headers, CRLF, BOM, quoted commas and Unicode with identical typed results',()=>{
+  const source=project();source.material[0].materialName='วัสดุ, "ตัวอย่าง"';
+  const csv=csvBundle(source,true);csv.material='\ufeff'+csv.material;
+  assert.deepEqual(planMasterCsvIntake(csv,csvBundle(seed())),planMasterIntake(source,seed()));
+  return true;
+ });
+ check('CSV rejects missing and unknown tables without invoking accessors',()=>{
+  const source=csvBundle(project());delete source.employee;source.salary='SECRET_PAYROLL';
+  const result=planMasterCsvIntake(source,csvBundle(seed()));
+  if(!code(result,'CSV_BUNDLE_SHAPE')||JSON.stringify(result).includes('SECRET_PAYROLL'))return false;
+  const accessor=csvBundle(project());let called=false;
+  Object.defineProperty(accessor,'employee',{get(){called=true;return '';}});
+  return code(planMasterCsvIntake(accessor,csvBundle(seed())),'CSV_BUNDLE_SHAPE')&&!called;
+ });
+ check('CSV rejects duplicate and unmapped private columns',()=>{
+  const source=csvBundle(project());source.uom=source.uom.replace('"uomName"','"uomCode"');
+  source.employee=source.employee.replace('"jobTitle"','"salary"');
+  const result=planMasterCsvIntake(source,csvBundle(seed()));
+  return result.issues.filter(issue=>issue.code==='CSV_HEADER').length===2&&!JSON.stringify(result).includes('salary');
+ });
+ check('CSV rejects malformed quotes and short rows with sanitized physical row positions',()=>{
+  const source=csvBundle(project());source.uom+='"SECRET"unexpected';source.material+='"SYN_A"\n';
+  const result=planMasterCsvIntake(source,csvBundle(seed()));
+  assert.deepEqual(result.issues,[{side:'source',kind:'uom',row:2,code:'CSV_SYNTAX'},
+   {side:'source',kind:'material',row:2,code:'CSV_ROW_WIDTH'}]);
+  return !JSON.stringify(result).includes('SECRET');
+ });
+ check('CSV uses existing synthetic scope, formula and strict numeric validation',()=>{
+  const source=project();source.company[0].companyCode='REAL';source.material[0].materialName='=DO_NOT_RUN';
+  const csv=csvBundle(source);csv.uom=csv.uom.replace('"0"','"00"');
+  const result=planMasterCsvIntake(csv,csvBundle(seed()));
+  return code(result,'SYNTHETIC_COMPANY_REQUIRED')&&result.issues.some(issue=>issue.field==='decimalPlaces'&&issue.code==='INVALID_FIELD')&&
+   result.issues.some(issue=>issue.field==='materialName'&&issue.code==='INVALID_FIELD')&&!JSON.stringify(result).includes('DO_NOT_RUN');
+ });
+ check('CSV stops at the existing maximum number of rows',()=>{
+  const source=csvBundle(project());const repeated=source.company.split('\r\n')[1]+'\r\n';
+  source.company+=repeated.repeat(5000);
+  const result=planMasterCsvIntake(source,csvBundle(seed()));
+  return result.issues.some(issue=>issue.kind==='company'&&issue.row===5001&&issue.code==='CSV_ROW_LIMIT')&&result.writeCount===0;
+ });
+ check('the synthetic CSV command emits a read-only plan or a sanitized nonzero hold',()=>{
+  const cli=fileURLToPath(new URL('./data-master-intake.mjs',import.meta.url));
+  const run=input=>spawnSync(process.execPath,[cli],{input,encoding:'utf8'});
+  const pass=run(JSON.stringify({source:csvBundle(project()),target:csvBundle(seed())}));
+  assert.equal(pass.status,0);
+  assert.deepEqual(JSON.parse(pass.stdout),planMasterIntake(project(),seed()));
+  const hold=run('{"SECRET_MALFORMED_INPUT":');
+  assert.equal(hold.status,1);
+  assert.equal(JSON.parse(hold.stdout).issues[0].code,'CSV_ENVELOPE_INVALID');
+  return !(hold.stdout+hold.stderr).includes('SECRET_MALFORMED_INPUT');
+ });
 }
 cases((name,fn)=>test(name,()=>assert.equal(fn(),true)));

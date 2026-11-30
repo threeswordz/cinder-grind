@@ -1,8 +1,7 @@
 // DATA01–02: synthetic mapped master and Project/BOQ differential planning.
-export function planMasterIntake(source,target){
-  // Mapped synthetic snapshots only. Never resolve actual IDs, write, approve,
-  // calculate commercial amounts or activate accounting / HR policy.
-  const definitions={
+import {pathToFileURL} from 'node:url';
+
+const definitions={
     company:{key:['companyCode'],fields:{companyCode:50,companyName:200,baseCurrencyCode:'THB',isActive:'bool'}},
     uom:{key:['companyCode','uomCode'],fields:{companyCode:50,uomCode:30,uomName:100,decimalPlaces:'precision',isActive:'bool'}},
     supplier:{key:['companyCode','supplierCode'],fields:{companyCode:50,supplierCode:50,supplierName:200,shortName:-100,isActive:'bool'}},
@@ -18,9 +17,17 @@ export function planMasterIntake(source,target){
     boq:{key:['companyCode','projectCode'],fields:{companyCode:50,projectCode:50,boqName:200,currencyCode:'THB'}},
     boqSection:{key:['companyCode','projectCode','sectionCode'],fields:{companyCode:50,projectCode:50,sectionCode:80,sectionName:200,sortOrder:'int32',isActive:'bool'}},
     boqItem:{key:['companyCode','projectCode','itemCode'],fields:{companyCode:50,projectCode:50,sectionCode:80,itemCode:80,description:500,quantity:'d4',uomCode:30,rate:'d4',wbsCode:80,costCode:80,sortOrder:'int32',isActive:'bool'}}
-  };
-  const kinds=Object.keys(definitions),issues=[];
-  const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&(Object.getPrototypeOf(x)===Object.prototype||Object.getPrototypeOf(x)===null);
+};
+const kinds=Object.keys(definitions);
+const maxRows=5000;
+const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&(Object.getPrototypeOf(x)===Object.prototype||Object.getPrototypeOf(x)===null);
+function shape(obj,keys){
+  if(!plain(obj)||Reflect.ownKeys(obj).length!==keys.length)return false;
+  return keys.every(k=>{const d=Object.getOwnPropertyDescriptor(obj,k);return d?.enumerable&&Object.hasOwn(d,'value');});
+}
+
+export function planMasterIntake(source,target){
+  const issues=[];
   const safe=(v,max)=>typeof v==='string'&&v.length>0&&v.length<=max&&v.trim()===v&&v.normalize('NFC')===v&&!/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/u.test(v)&&!/^[=+\-@\uFEFF]/u.test(v);
   const token=(d,row)=>JSON.stringify(d.key.map(k=>row[k]));
   const scaled=(v,n)=>{const [w,f='']=v.split('.');return BigInt(w)*10n**BigInt(n)+BigInt(f.padEnd(n,'0'));};
@@ -28,16 +35,12 @@ export function planMasterIntake(source,target){
   const day=v=>typeof v==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v)&&!v.startsWith('0000')&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
   const canonical=(d,row)=>JSON.stringify(Object.entries(d.fields).map(([k,t])=>t==='d2'||t==='d4'?String(scaled(row[k],Number(t[1]))):row[k]));
   const fail=(side,kind,row,code,field)=>issues.push({side,kind,row,code,...(field?{field}:{})});
-  function shape(obj,keys){
-    if(!plain(obj)||Reflect.ownKeys(obj).length!==keys.length)return false;
-    return keys.every(k=>{const d=Object.getOwnPropertyDescriptor(obj,k);return d?.enumerable&&Object.hasOwn(d,'value');});
-  }
   function index(snapshot,side){
     const tables=Object.fromEntries(kinds.map(k=>[k,new Map()]));
     if(!shape(snapshot,kinds)){fail(side,'snapshot',0,'SNAPSHOT_SHAPE');return tables;}
     for(const kind of kinds){
       const rows=snapshot[kind],d=definitions[kind];
-      if(!Array.isArray(rows)||rows.length>5000){fail(side,kind,0,'ROW_LIMIT_OR_SHAPE');continue;}
+      if(!Array.isArray(rows)||rows.length>maxRows){fail(side,kind,0,'ROW_LIMIT_OR_SHAPE');continue;}
       for(const [i,row] of rows.entries()){
         if(!shape(row,Object.keys(d.fields))){fail(side,kind,i+1,'ROW_SHAPE');continue;}
         let valid=true;
@@ -128,4 +131,112 @@ export function planMasterIntake(source,target){
   // Source status rows are declarations only; not authorized status creation.
   // No raw identifiers, commercial amounts, or actual import payload in output.
   return {status:issues.length?'HOLD':'SYNTHETIC_INSERT_PLAN_ONLY',counts,issues,writeCount:0,actualImport:false,productionAuthorized:false};
+}
+
+// CSV table bundles use exact mapped field names. Input remains synthetic,
+// and the existing planner controls every business and dependency decision.
+export function planMasterCsvIntake(source,target){
+  const issues=[];
+  const snapshots=[];
+  for(const [side,bundle] of [['source',source],['target',target]]){
+    if(!shape(bundle,kinds)){
+      issues.push({side,kind:'snapshot',row:0,code:'CSV_BUNDLE_SHAPE'});
+      continue;
+    }
+    const snapshot={};
+    snapshots.push(snapshot);
+    for(const kind of kinds){
+      const fields=definitions[kind].fields;
+      const result=readMappedCsv(bundle[kind],fields);
+      if(result.issue)issues.push({side,kind,...result.issue});
+      else snapshot[kind]=result.rows;
+    }
+  }
+  if(issues.length)return csvHold(issues);
+  return planMasterIntake(snapshots[0],snapshots[1]);
+}
+
+function csvHold(issues){
+  return {status:'HOLD',counts:{},issues,writeCount:0,actualImport:false,productionAuthorized:false};
+}
+
+function readMappedCsv(value,fields){
+  const fail=(code,row=0)=>({issue:{row,code}});
+  if(typeof value!=='string'||Buffer.byteLength(value,'utf8')>8*1024*1024)return fail('CSV_TYPE_OR_SIZE');
+  const text=value.replace(/^\uFEFF/u,'');
+  const keys=Object.keys(fields);
+  const rows=[];
+  let line=[],cell='',state='start',header;
+  const finishCell=()=>{line.push(cell);cell='';state='start';};
+  const finishLine=()=>{
+    finishCell();
+    if(!header){
+      if(line.length!==keys.length||new Set(line).size!==keys.length||line.some(key=>!Object.hasOwn(fields,key)))return 'CSV_HEADER';
+      header=line;
+    }else{
+      if(rows.length===maxRows)return 'CSV_ROW_LIMIT';
+      if(line.length!==header.length)return 'CSV_ROW_WIDTH';
+      rows.push(Object.fromEntries(header.map((key,index)=>[key,csvValue(line[index],fields[key])])));
+    }
+    line=[];
+    return null;
+  };
+  const row=()=>header?rows.length+1:0;
+  for(let index=0;index<text.length;index++){
+    const char=text[index];
+    if(state==='quoted'){
+      if(char==='\n'||char==='\r')return fail('CSV_SYNTAX',row());
+      if(char!=='"')cell+=char;
+      else if(text[index+1]==='"'){cell+='"';index++;}
+      else state='closed';
+    }else if(char===','){
+      finishCell();
+    }else if(char==='\n'||char==='\r'&&text[index+1]==='\n'){
+      const indexOfRow=row(),error=finishLine();
+      if(error)return fail(error,indexOfRow);
+      if(char==='\r')index++;
+    }else if(char==='"'&&state==='start'){
+      state='quoted';
+    }else if(char==='"'||char==='\r'||state==='closed'){
+      return fail('CSV_SYNTAX',row());
+    }else{
+      state='unquoted';cell+=char;
+    }
+  }
+  if(state==='quoted')return fail('CSV_SYNTAX',row());
+  if(line.length||state!=='start'){
+    const indexOfRow=row(),error=finishLine();
+    if(error)return fail(error,indexOfRow);
+  }
+  return header?{rows}:fail('CSV_HEADER');
+}
+
+function csvValue(value,type){
+  if(typeof type==='number'&&type<0&&value==='')return null;
+  if(type==='bool'&&(value==='true'||value==='false'))return value==='true';
+  if((type==='precision'||type==='int32')&&/^(0|[1-9][0-9]{0,9})$/u.test(value))return Number(value);
+  return value;
+}
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+  // The command accepts a single UTF-8 JSON envelope on stdin. It has no
+  // credentials, connector or target path and writes its plan to stdout.
+  let result;
+  try{
+    if(process.argv.length!==2)throw Error();
+    const chunks=[];
+    let bytes=0;
+    for await(const chunk of process.stdin){
+      bytes+=chunk.length;
+      if(bytes>32*1024*1024)throw Error();
+      chunks.push(chunk);
+    }
+    const payload=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
+    if(!shape(payload,['source','target']))throw Error();
+    result=planMasterCsvIntake(payload.source,payload.target);
+  }catch{
+    result=csvHold([{side:'input',kind:'snapshot',row:0,code:'CSV_ENVELOPE_INVALID'}]);
+  }
+  console.log(JSON.stringify(result));
+  if(result.status==='HOLD')process.exitCode=1;
 }
