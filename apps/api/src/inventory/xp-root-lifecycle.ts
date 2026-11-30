@@ -8,6 +8,7 @@ import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
 import {bindXpPoFamily} from '../procurement/xp-po-lifecycle';
 import {receivingVersion} from './receiving-contract';
 import {inventoryUuid} from './inventory-validation';
+import {lockXpReceivingProjects} from './xp-receiving-locks';
 
 type Action='RETURN'|'VOID';
 type Command={requestKey:string;expectedRootVersion:number;reason:string};
@@ -41,6 +42,7 @@ export async function changeXpRoot(prisma:PrismaService,request:AuthenticatedUse
   const anchor=await tx.xpDeliveryRoot.findFirst({where:{id:rootId,companyId:auth.companyId},select:{purchaseOrderId:true}});
   if(!anchor)deny();
   const family=await bindXpPoFamily(context,access,anchor.purchaseOrderId);
+  await lockXpReceivingProjects(context,family.projectIds);
   const roots=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.xp_delivery_roots WHERE id=${rootId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
   if(roots.length!==1||roots[0]?.id!==rootId)deny();
   const childLocks=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.receiving_deliveries WHERE xp_root_id=${rootId}::uuid AND company_id=${auth.companyId}::uuid ORDER BY id FOR UPDATE NOWAIT`;
