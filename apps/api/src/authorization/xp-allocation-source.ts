@@ -28,8 +28,23 @@ type Award=Prisma.QuotationAwardGetPayload<{include:typeof awardShape}>;
 export async function resolveXpNewOrderAllocations(
  context:XpAuthorityReadTransaction,access:ProjectAccessService,requested:readonly string[],
 ){
+ return resolveAwards(context,access,requested);
+}
+// Caller must already hold the validated current draft family and sorted
+// old/new award union. Same-family historical reuse is permitted, never
+// another family's award. No caller-supplied Project or supplier in HTTP.
+export async function resolveXpDraftAdditionalAllocations(
+ context:XpAuthorityReadTransaction,access:ProjectAccessService,requested:readonly string[],
+ family:Readonly<{id:string;poNumber:string;supplierId:string}>,
+){
+ return resolveAwards(context,access,requested,family);
+}
+async function resolveAwards(
+ context:XpAuthorityReadTransaction,access:ProjectAccessService,requested:readonly string[],
+ family?:Readonly<{id:string;poNumber:string;supplierId:string}>,
+){
  const {tx,auth}=context;
- if(!auth.permissions.includes('procurement.po.create')||!Array.isArray(requested)||!requested.length||
+ if(!auth.permissions.includes(family?'procurement.po.edit':'procurement.po.create')||!Array.isArray(requested)||!requested.length||
     requested.some(id=>typeof id!=='string'||!uuid.test(id))||canonical(requested).length!==requested.length)deny();
  const awardIds=canonical(requested);
  for(const id of awardIds){
@@ -39,15 +54,17 @@ export async function resolveXpNewOrderAllocations(
  const awards=await tx.quotationAward.findMany({where:{id:{in:awardIds},rfq:{companyId:auth.companyId}},include:awardShape});
  if(awards.length!==awardIds.length||!same(awards.map(a=>a.id),awardIds))deny();
  const projects=canonical(awards.map(a=>a.rfq.projectId));
- if(projects.length<2||projects.some(id=>!id))deny();
+ if(projects.length<(family?1:2)||projects.some(id=>!id))deny();
  const scope=await access.scopeWhere(auth,tx);
  const visible=await tx.project.findMany({where:{AND:[scope,{companyId:auth.companyId,isActive:true,id:{in:projects}}]},select:{id:true}});
  if(visible.length!==projects.length||!same(visible.map(x=>x.id),projects))deny();
- const supplierId=awards[0]!.supplierId;
+ const supplierId=family?.supplierId??awards[0]!.supplierId;
  for(const a of awards)assertAward(a,auth.companyId,supplierId);
  // Do not disclose another family's existence until all selected Projects
  // have been authorized; still use a generic denial on reused source.
- if(await tx.purchaseOrderLine.findFirst({where:{quotationAwardId:{in:awardIds}},select:{id:true}}))deny();
+ if(await tx.purchaseOrderLine.findFirst({where:{quotationAwardId:{in:awardIds},
+  ...(family?{OR:[{purchaseOrderId:family.id},{purchaseOrder:{NOT:{companyId:auth.companyId,poNumber:family.poNumber,scopeKind:'CONSOLIDATED'}}}]}:{})},
+  select:{id:true}}))deny();
  const lines=[...awards].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).map((a,index)=>{
   const source=a.rfqLine.purchaseRequestLine;
   return {allocationCompanyId:auth.companyId,allocationProjectId:a.rfq.projectId,lineNo:index+1,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {Prisma} from '@prisma/client';
 import {ConflictException,ForbiddenException} from '@nestjs/common';
-import {resolveXpNewOrderAllocations,resolveXpAffectedRevisionScope} from './xp-allocation-source';
+import {resolveXpNewOrderAllocations,resolveXpAffectedRevisionScope,resolveXpDraftAdditionalAllocations} from './xp-allocation-source';
 const id=(n:string)=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 const A=id('1'),B=id('2'),company=id('3'),supplier=id('4'),projectA=id('5'),projectB=id('6'),uom=id('7');
 const dec=(v:string)=>new Prisma.Decimal(v);
@@ -79,4 +79,17 @@ test('revision union rejects missing revision and mismatched stored allocation',
  const f=revisionFixture();f.revisions.pop();await assert.rejects(f.run(),ForbiddenException);
  const g=revisionFixture();g.revisions[1]!.lines[0]!.allocationProjectId=projectB;await assert.rejects(g.run(),ForbiddenException);
  const k=revisionFixture();await assert.rejects(k.run([A,A,B]),ForbiddenException);
+});
+
+test('draft addition permits one newly authorized source Project but rejects supplier or prior-family collision',async()=>{
+ const f=fixture();
+ f.awards.splice(0,1);f.visible.splice(1,1);
+ f.context.auth.permissions.push('procurement.po.edit');
+ const family={id:id('8'),poNumber:'PO-1',supplierId:supplier};
+ const result=await resolveXpDraftAdditionalAllocations(f.context,f.access,[A],family);
+ assert.deepEqual(result.projectIds,[projectA]);
+ assert.equal(result.lines[0]?.quotationAwardId,A);
+ await assert.rejects(resolveXpDraftAdditionalAllocations(f.context,f.access,[A],{...family,supplierId:id('9')}),ForbiddenException);
+ f.reuse();
+ await assert.rejects(resolveXpDraftAdditionalAllocations(f.context,f.access,[A],family),ForbiddenException);
 });

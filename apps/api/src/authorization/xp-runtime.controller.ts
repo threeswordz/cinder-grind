@@ -65,11 +65,11 @@ export class XpProcurementController{
  }
  @Patch('orders/:id') @UseGuards(CsrfGuard) @RequirePermissions('procurement.po.edit')
  async edit(@Req() r:AuthenticatedRequest,@Param('id') orderId:string,@Body() value:unknown){
-  const v=xpCommandBody(value,['requestKey','expectedUpdatedAt','header','lines']);
+  const v=xpCommandBody(value,['requestKey','expectedUpdatedAt','header','lines','addAwardIds']);
   if(v.lines!==undefined&&(!Array.isArray(v.lines)||v.lines.length>200))invalid();
   if(v.header!==undefined&&(!v.header||typeof v.header!=='object'||Array.isArray(v.header)))invalid();
   // The domain normalizer validates every nested field, decimal, identity and patch.
-  const command={...common(orderId,v),...(v.header===undefined?{}:{header:v.header}),...(v.lines===undefined?{}:{lines:v.lines})};
+  const command={...common(orderId,v),...(v.header===undefined?{}:{header:v.header}),...(v.lines===undefined?{}:{lines:v.lines}),...(v.addAwardIds===undefined?{}:{addAwardIds:v.addAwardIds})};
   return {data:await editConsolidatedPoDraft(this.prisma,auth(r),this.deps(),command as Parameters<typeof editConsolidatedPoDraft>[3])};
  }
  @Post('orders/:id/revise') @UseGuards(CsrfGuard) @RequirePermissions('procurement.po.revise')

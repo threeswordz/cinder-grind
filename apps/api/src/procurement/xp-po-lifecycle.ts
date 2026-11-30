@@ -7,7 +7,7 @@ import {ProjectAccessService} from '../projects/project-access.service';
 import {AuditService} from '../audit/audit.service';
 import {ApprovalService} from '../approval/approval.service';
 import {withXpAuthorityRead,XpAuthorityReadTransaction} from '../authorization/xp-authority-transaction';
-import {resolveXpAffectedRevisionScope} from '../authorization/xp-allocation-source';
+import {resolveXpAffectedRevisionScope,resolveXpDraftAdditionalAllocations} from '../authorization/xp-allocation-source';
 import {assertXpPoCommercial} from './xp-po-commercial';
 
 type Dependencies=Readonly<{access:ProjectAccessService;audit:AuditService;approvals:ApprovalService}>;
@@ -28,7 +28,7 @@ async function lock(context:XpAuthorityReadTransaction,key:string){
  const rows=await context.tx.$queryRaw<{acquired:boolean}[]>`SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtext(${key})) AS acquired`;
  if(rows.length!==1||rows[0]?.acquired!==true)conflict('XP_PO_RETRY');
 }
-export async function bindXpPoFamily(context:XpAuthorityReadTransaction,access:ProjectAccessService,orderId:string){
+export async function bindXpPoFamily(context:XpAuthorityReadTransaction,access:ProjectAccessService,orderId:string,additionalAwardIds:readonly string[]=[]){
  const {tx,auth}=context;
  const anchor=await tx.purchaseOrder.findFirst({where:{id:orderId,companyId:auth.companyId,scopeKind:'CONSOLIDATED'},
   select:{id:true,poNumber:true,supplierId:true,currencyCode:true,projectId:true}});
@@ -44,7 +44,7 @@ export async function bindXpPoFamily(context:XpAuthorityReadTransaction,access:P
  const rows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.purchase_orders WHERE company_id=${auth.companyId}::uuid
   AND po_number=${anchor.poNumber} ORDER BY id FOR UPDATE NOWAIT`;
  if(JSON.stringify(rows.map(r=>r.id).sort())!==JSON.stringify(family.map(r=>r.id).sort()))deny();
- const awards=[...new Set(family.flatMap(r=>r.lines.map(l=>l.quotationAwardId)))].sort();
+ const awards=[...new Set([...family.flatMap(r=>r.lines.map(l=>l.quotationAwardId)),...additionalAwardIds])].sort();
  if(!awards.length)deny();
  for(const award of awards)await lock(context,'po-award:'+award);
  for(const award of awards)await lock(context,'receipt-award:'+award);
@@ -178,7 +178,7 @@ type HeaderPatch=Readonly<{
  vatRatePercent?:string|null;supplierQuoteExceptionReason?:string|null;
 }>;
 type LinePatch=Readonly<{lineId:string;quantity?:string;unitPrice?:string;wbsId?:string|null;costCodeId?:string|null;remarks?:string|null;remove?:true}>;
-type EditCommand=Command&Readonly<{header?:HeaderPatch;lines?:readonly LinePatch[]}>;
+type EditCommand=Command&Readonly<{header?:HeaderPatch;lines?:readonly LinePatch[];addAwardIds?:readonly string[]}>;
 const textLimits={remarks:10000,deliveryLocation:500,deliveryContact:200,deliveryTerms:5000,paymentTerms:5000,creditTerms:5000,supplierQuoteExceptionReason:2000} as const;
 const moneyFields=['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent'] as const;
 function decimal(value:unknown,scale:number,positive:boolean){
@@ -215,26 +215,29 @@ function normalizeEdit(command:EditCommand){
   return {...l,...(l.quantity!==undefined?{quantity:decimal(l.quantity,4,true)}:{}),
    ...(l.unitPrice!==undefined?{unitPrice:decimal(l.unitPrice,4,false)}:{})};
  }).sort((a,b)=>a.lineId.localeCompare(b.lineId));
- if(!Object.keys(header).length&&!patches.length)deny();
- return {input,header,patches};
+ const add=command.addAwardIds??[];
+ if(!Array.isArray(add)||add.length>200||add.some(x=>typeof x!=='string'||!uuid.test(x))||new Set(add).size!==add.length)deny();
+ if(!Object.keys(header).length&&!patches.length&&!add.length)deny();
+ return {input,header,patches,add:[...add].sort()};
 }
 
-// Bounded draft edit: existing source identities cannot be reassigned or
-// replaced. Existing lines may be amended or removed if all historical
-// receipt floors and the two-Project minimum remain satisfied.
+// Draft edit: existing source identities cannot be reassigned. Eligible
+// source awards may be added, including same-family historical reuse, while
+// preserving all prior approved commitments and received floors.
 // Expected version makes repeat mutation fail closed; no edit replay DTO.
 export async function editConsolidatedPoDraft(prisma:PrismaService,request:AuthenticatedUserContext,deps:Dependencies,command:EditCommand){
- const {input,header,patches}=normalizeEdit(command);
+ const {input,header,patches,add}=normalizeEdit(command);
  return withXpAuthorityRead(prisma,request,async context=>{
   const {tx,auth}=context;
   if(!auth.permissions.includes('procurement.po.edit'))deny();
   await lock(context,'xp-po-operation:'+auth.companyId+':'+auth.userId+':'+input.requestKey);
-  const bound=await bindXpPoFamily(context,deps.access,input.orderId);
+  const bound=await bindXpPoFamily(context,deps.access,input.orderId,add);
   const order=bound.order;
   if(order.id!==bound.family.at(-1)?.id||order.cancelledAt||order.approvalInstanceId||order.submittedAt||
    order.submittedByUserId||order.updatedAt.toISOString()!==input.expectedUpdatedAt)conflict('XP_PO_SOURCE_CHANGED');
   await activeDemand(context,bound);
   if(order.revisionNo>0)await financeGuard(context,bound);
+  const additional=add.length?await resolveXpDraftAdditionalAllocations(context,deps.access,add,{id:order.id,poNumber:order.poNumber,supplierId:order.supplierId}):null;
   const remaining=new Map(order.lines.map(l=>[l.id,l]));
   const writes:Array<{id:string;data:Prisma.PurchaseOrderLineUncheckedUpdateManyInput}>=[];
   const deletes:string[]=[];
@@ -258,8 +261,9 @@ export async function editConsolidatedPoDraft(prisma:PrismaService,request:Authe
    const data={quantity,unitPrice,amount,wbsId,costCodeId,remarks:patch.remarks===undefined?line.remarks:patch.remarks};
    remaining.set(line.id,{...line,...data});writes.push({id:line.id,data});
   }
-  if(new Set([...remaining.values()].map(l=>l.allocationProjectId)).size<2)conflict('XP_PO_PROJECT_MINIMUM');
-  await floors(context,bound,new Map([...remaining.values()].map(l=>[l.quotationAwardId,l.quantity])));
+  const added=additional?.lines??[];
+  if(new Set([...remaining.values(),...added].map(l=>l.allocationProjectId)).size<2)conflict('XP_PO_PROJECT_MINIMUM');
+  await floors(context,bound,new Map([...remaining.values(),...added].map(l=>[l.quotationAwardId,l.quantity])));
   // Explicit version bump also applies to line-only edits and is monotonic.
   const updatedAt=new Date(Math.max(Date.now(),order.updatedAt.getTime()+1));
   const changed=await tx.purchaseOrder.updateMany({where:{id:order.id,companyId:auth.companyId,scopeKind:'CONSOLIDATED',
@@ -271,9 +275,14 @@ export async function editConsolidatedPoDraft(prisma:PrismaService,request:Authe
   for(const id of deletes){
    if((await tx.purchaseOrderLine.deleteMany({where:{id,purchaseOrderId:order.id}})).count!==1)deny();
   }
+  if(added.length){
+   const highest=Math.max(0,...order.lines.map(l=>l.lineNo));
+   const saved=await tx.purchaseOrderLine.createMany({data:added.map((l,i)=>({...l,lineNo:highest+i+1,purchaseOrderId:order.id}))});
+   if(saved.count!==added.length)deny();
+  }
   await deps.audit.record({auth,entityType:'PURCHASE_ORDER',entityId:order.id,action:'UPDATE_DRAFT',
-   oldValues:{updatedAt:order.updatedAt},newValues:{updatedAt,projectIds:bound.projectIds,
-    header:Object.keys(header),changedLineIds:writes.map(w=>w.id),removedLineIds:deletes}},tx);
+   oldValues:{updatedAt:order.updatedAt},newValues:{updatedAt,projectIds:[...new Set([...bound.projectIds,...(additional?.projectIds??[])])].sort(),
+    header:Object.keys(header),changedLineIds:writes.map(w=>w.id),removedLineIds:deletes,addedAwardIds:add}},tx);
   return {id:order.id,updatedAt:updatedAt.toISOString()};
  });
 }
