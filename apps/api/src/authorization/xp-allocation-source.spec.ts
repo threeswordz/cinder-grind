@@ -11,7 +11,7 @@ function award(key:string,projectId:string){
   reviewDecision:'APPROVED',purchaseRequest:{companyId:company,projectId,cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}},material:{companyId:company,isActive:true},uom:{companyId:company,isActive:true},wbs:null,costCode:null};
  return {id:key,supplierId:supplier,supplier:{id:supplier,companyId:company,isActive:true},rfqId:'rfq-'+key,rfq:{id:'rfq-'+key,companyId:company,projectId},
  rfqLineId:'line-'+key,rfqLine:{id:'line-'+key,rfqId:'rfq-'+key,purchaseRequestLineId:source.id,purchaseRequestLine:source,lineType:'MATERIAL',uomId:uom,quantity:dec('3')},
- supplierQuotationId:'quote-'+key,supplierQuotation:{id:'quote-'+key,companyId:company,rfqId:'rfq-'+key,supplierId:supplier},
+ supplierQuotationId:'quote-'+key,supplierQuotation:{id:'quote-'+key,companyId:company,rfqId:'rfq-'+key,supplierId:supplier,currencyCode:'THB' as string|null},
  supplierQuotationLineId:'ql-'+key,supplierQuotationLine:{id:'ql-'+key,supplierQuotationId:'quote-'+key,rfqLineId:'line-'+key,uomId:uom,quantity:dec('3')},
  quantity:dec('2'),uomId:uom,uomCodeSnapshot:'EA',unitPrice:dec('10.25'),amount:dec('20.50')};
 }
@@ -28,7 +28,7 @@ function fixture(){
 }
 test('distinct source allocation without a fabricated header Project or writes',async()=>{
  const f=fixture(),result=await f.run();
- assert.equal(result.projectId,null);assert.equal(result.scopeKind,'CONSOLIDATED');
+ assert.equal(result.projectId,null);assert.equal(result.scopeKind,'CONSOLIDATED');assert.equal(result.currencyCode,'THB');
  assert.deepEqual(result.projectIds,[projectA,projectB]);
  assert.deepEqual(result.lines.map(x=>[x.quotationAwardId,x.allocationProjectId,x.amount.toString()]),[[A,projectA,'20.5'],[B,projectB,'20.5']]);
  assert.deepEqual(f.calls,['po-award:'+A,'po-award:'+B,'awards','projects','prior']);
@@ -42,6 +42,8 @@ test('source Project, quotation, returned demand and exact amount mismatches den
  for(const mutate of [
   (a:ReturnType<typeof award>)=>{a.rfqLine.purchaseRequestLine.purchaseRequest.projectId=projectA;},
   (a:ReturnType<typeof award>)=>{a.supplierQuotation.supplierId='wrong';},
+  (a:ReturnType<typeof award>)=>{a.supplierQuotation.currencyCode='USD';},
+  (a:ReturnType<typeof award>)=>{a.supplierQuotation.currencyCode=null;},
   (a:ReturnType<typeof award>)=>{a.rfqLine.purchaseRequestLine.reviewDecision='RETURNED';},
   (a:ReturnType<typeof award>)=>{a.amount=dec('20.51');},
  ]){const f=fixture();mutate(f.awards[0]!);await assert.rejects(f.run(),ForbiddenException);assert.ok(!f.calls.includes('prior'));}

@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { XpAuthorityReadTransaction } from './xp-authority-transaction';
+import { resolveXpAffectedRevisionScope } from './xp-allocation-source';
 import { assertXpApprovalEntry, XpApprovalAction, XpApprovalSource } from './xp-approval-entry';
 
 type Entity = XpApprovalSource['entityType'];
@@ -85,4 +86,55 @@ export async function bindXpApprovalSource(
  if(approvalRows.length!==1||approvalRows[0]?.id!==result.approvalInstanceId)deny();
  await assertXpApprovalEntry(context,access,result,action);
  return result;
+}
+
+
+// Separate internal consolidated binding. Existing legacy adapter must continue
+// to reject this scope kind. No controller or approval callback invokes this
+// until nullable-header migration, domain effects and security admission pass.
+// The entire persisted family is authorized, not a caller-chosen revision list.
+export async function bindXpConsolidatedPoApprovalSource(
+ context:XpAuthorityReadTransaction, access:ProjectAccessService,
+ orderId:string, action:XpApprovalAction,
+):Promise<XpApprovalSource>{
+ const {tx,auth}=context;
+ const capability=action==='APPROVE'?'procurement.po.approve':action==='REJECT'?'procurement.po.reject':null;
+ if(!capability||!auth.permissions.includes(capability))deny();
+ const anchor=await tx.purchaseOrder.findFirst({where:{id:orderId,companyId:auth.companyId,scopeKind:'CONSOLIDATED'},
+   select:{id:true,poNumber:true,projectId:true,supplierId:true,currencyCode:true}});
+ if(!anchor||anchor.id!==orderId||anchor.projectId!==null||anchor.currencyCode!=='THB')deny();
+ // Discovery only. Never return IDs or distinguish missing scope. Acquire
+ // existing family keys before row locks, and rederive all persisted members.
+ await tryLock(context,'purchase-order:'+anchor.poNumber);
+ await tryLock(context,'receipt-po:'+auth.companyId+':'+anchor.poNumber);
+ const family=await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,poNumber:anchor.poNumber},
+   orderBy:{revisionNo:'asc'},select:{id:true,scopeKind:true,projectId:true,supplierId:true,currencyCode:true,
+    revisionNo:true,previousRevisionId:true,cancelledAt:true,approvalInstanceId:true,createdByUserId:true,
+    submittedByUserId:true,submittedAt:true}});
+ if(!family.length||family.some((r,i)=>r.scopeKind!=='CONSOLIDATED'||r.projectId!==null||
+   r.supplierId!==anchor.supplierId||r.currencyCode!==anchor.currencyCode||
+   r.revisionNo!==i||r.previousRevisionId!==(i===0?null:family[i-1]!.id)))deny();
+ const order=family.find(r=>r.id===orderId);
+ // A superseded revision is never an approval target; approval of a pending
+ // successor does not invalidate its predecessor until canonical final effects.
+ if(!order||order.id!==family.at(-1)?.id||order.cancelledAt||!order.approvalInstanceId||
+    !order.submittedByUserId||!order.submittedAt)deny();
+ const revisionIds=family.map(r=>r.id);
+ const projects=await resolveXpAffectedRevisionScope(context,access,orderId,revisionIds);
+ const expected=[...revisionIds].sort();
+ const locked=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.purchase_orders WHERE company_id=${auth.companyId}::uuid AND po_number=${anchor.poNumber} ORDER BY id FOR UPDATE NOWAIT`;
+ const actual=locked.map(r=>r.id).sort();
+ if(actual.length!==expected.length||actual.some((id,i)=>id!==expected[i]))deny();
+ const awards=await tx.purchaseOrderLine.findMany({where:{purchaseOrderId:{in:revisionIds}},select:{quotationAwardId:true}});
+ if(!awards.length||awards.some(a=>!a.quotationAwardId))deny();
+ // Same award namespaces as create and receiving, acquired without waiting.
+ const awardIds=[...new Set(awards.map(a=>a.quotationAwardId))].sort();
+ for(const award of awardIds)await tryLock(context,'po-award:'+award);
+ for(const award of awardIds)await tryLock(context,'receipt-award:'+award);
+ const source:XpApprovalSource={entityType:'PURCHASE_ORDER',entityId:order.id,approvalInstanceId:order.approvalInstanceId,
+   makerUserIds:[order.createdByUserId,order.submittedByUserId],projectIds:projects};
+ const approvalRows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.approval_instances WHERE id=${source.approvalInstanceId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
+ if(approvalRows.length!==1||approvalRows[0]?.id!==source.approvalInstanceId)deny();
+ await assertXpApprovalEntry(context,access,source,action);
+ return source;
 }

@@ -17,7 +17,7 @@ const awardShape=Prisma.validator<Prisma.QuotationAwardInclude>()({
   wbs:{select:{projectId:true,isActive:true}},
   costCode:{select:{companyId:true,isActive:true}},
  }}}},
- supplierQuotation:{select:{id:true,companyId:true,rfqId:true,supplierId:true}},
+ supplierQuotation:{select:{id:true,companyId:true,rfqId:true,supplierId:true,currencyCode:true}},
  supplierQuotationLine:{select:{id:true,supplierQuotationId:true,rfqLineId:true,uomId:true,quantity:true}},
 });
 type Award=Prisma.QuotationAwardGetPayload<{include:typeof awardShape}>;
@@ -58,7 +58,7 @@ export async function resolveXpNewOrderAllocations(
    unitPrice:a.unitPrice,amount:a.amount,wbsId:source.wbsId,costCodeId:source.costCodeId,requiredOnSite:source.requiredOnSite};
  });
  // Detached internal allocation plan, never a full/partial API DTO.
- return {companyId:auth.companyId,supplierId,scopeKind:'CONSOLIDATED' as const,projectId:null,projectIds:projects,lines};
+ return {companyId:auth.companyId,supplierId,currencyCode:'THB' as const,scopeKind:'CONSOLIDATED' as const,projectId:null,projectIds:projects,lines};
 }
 function assertAward(a:Award,companyId:string,supplierId:string):void{
  const source=a.rfqLine.purchaseRequestLine,request=source.purchaseRequest,pid=a.rfq.projectId;
@@ -68,7 +68,7 @@ function assertAward(a:Award,companyId:string,supplierId:string):void{
    source.id!==a.rfqLine.purchaseRequestLineId||request.companyId!==companyId||request.projectId!==pid||
    request.cancelledAt||request.approvalInstance?.approvalState!=='APPROVED'||
    ![null,'APPROVED'].includes(source.reviewDecision)||
-   quote.id!==a.supplierQuotationId||quote.companyId!==companyId||quote.rfqId!==a.rfqId||quote.supplierId!==supplierId||
+   quote.id!==a.supplierQuotationId||quote.companyId!==companyId||quote.rfqId!==a.rfqId||quote.supplierId!==supplierId||quote.currencyCode!=='THB'||
    ql.id!==a.supplierQuotationLineId||ql.supplierQuotationId!==quote.id||ql.rfqLineId!==a.rfqLineId||ql.uomId!==a.uomId||
    source.lineType!==a.rfqLine.lineType||source.uomId!==a.uomId||a.rfqLine.uomId!==a.uomId||
    !source.uom.isActive||source.uom.companyId!==companyId||
