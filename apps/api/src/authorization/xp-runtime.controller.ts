@@ -22,7 +22,7 @@ import {approvedXpPoPdf} from '../procurement/xp-po-pdf';
 import {captureXpDeliveryRoot} from '../inventory/xp-root-capture';
 import {uploadXpRootEvidence} from '../inventory/xp-root-evidence';
 import {executeXpRootCheck} from './xp-root-binding';
-import {readXpPo,readXpChild,readXpRoot,readXpDispatch,listXpOrders,listXpChildren,listXpRoots} from './xp-read-projections';
+import {readXpPo,readXpChild,readXpRoot,readXpDispatch,listXpOrders,listXpChildren,listXpRoots,listXpAllocationProjects,listXpProjectAllocations} from './xp-read-projections';
 import {inventoryUuid,requiredInventoryString} from '../inventory/inventory-validation';
 import {receivingVersion} from '../inventory/receiving-contract';
 
@@ -54,6 +54,12 @@ export class XpProcurementController{
   private readonly numbers:NumberSequenceService,private readonly audit:AuditService,private readonly approvals:ApprovalService,
   private readonly orders:PurchaseOrderService,private readonly storage:DocumentStorage,private readonly policy:DocumentPolicyService){}
  private deps(){return {access:this.access,audit:this.audit,approvals:this.approvals};}
+ @Get('allocation-projects') @RequirePermissions('procurement.po.view')
+ async allocationProjects(@Req() r:AuthenticatedRequest){return {data:await listXpAllocationProjects(this.prisma,auth(r),this.access)};}
+ @Get('projects/:id/allocations') @RequirePermissions('procurement.po.view')
+ async allocations(@Req() r:AuthenticatedRequest,@Param('id') projectId:string,@Query('after') after?:string){
+  return {data:await listXpProjectAllocations(this.prisma,auth(r),this.access,id(projectId),after===undefined?undefined:id(after))};
+ }
  @Get('orders') @RequirePermissions('procurement.po.view')
  async list(@Req() r:AuthenticatedRequest,@Query('after') after?:string){return {data:await listXpOrders(this.prisma,auth(r),this.access,after===undefined?undefined:id(after))};}
  @Get('orders/:id') @RequirePermissions('procurement.po.view')
