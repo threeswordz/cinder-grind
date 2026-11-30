@@ -66,3 +66,33 @@ test('legacy GR list and detail require both legacy PO and no protected receivin
       cancelledAt: null, approvalInstance: { approvalState: 'APPROVED' } },
   ]);
 });
+
+
+test('legacy PO draft submission and revision reject a null header before scope or effects', async () => {
+  let reads=0;
+  const tx={purchaseOrder:{findFirst:async(q:{where:{scopeKind?:string}})=>{
+    reads++;assert.equal(q.where.scopeKind,'SINGLE_PROJECT');
+    // Deliberately emulate a malformed row from the future nullable schema.
+    return {id:'order',projectId:null};
+  }}};
+  const db={$transaction:async(work:(client:typeof tx)=>Promise<unknown>)=>work(tx)};
+  const forbiddenAccess={assertAccess:async()=>{throw Error('UNEXPECTED_SCOPE_READ');}};
+  const sut=new PurchaseOrderService(db as never,forbiddenAccess as never,{} as never,{} as never,{} as never);
+  await assert.rejects(sut.submit({auth},'order','workflow'),NotFoundException);
+  await assert.rejects(sut.revise({auth},'order'),NotFoundException);
+  assert.equal(reads,2);
+});
+
+test('legacy PO line edit and deletion reject a null header before scope or effects', async () => {
+  let reads=0;
+  const tx={purchaseOrderLine:{findFirst:async(q:{where:{purchaseOrder:{scopeKind?:string}}})=>{
+    reads++;assert.equal(q.where.purchaseOrder.scopeKind,'SINGLE_PROJECT');
+    return {id:'line',purchaseOrder:{projectId:null}};
+  }}};
+  const db={$transaction:async(work:(client:typeof tx)=>Promise<unknown>)=>work(tx)};
+  const forbiddenAccess={assertAccess:async()=>{throw Error('UNEXPECTED_SCOPE_READ');}};
+  const sut=new PurchaseOrderService(db as never,forbiddenAccess as never,{} as never,{} as never,{} as never);
+  await assert.rejects(sut.updateLine({auth},'line',{}),NotFoundException);
+  await assert.rejects(sut.deleteLine({auth},'line'),NotFoundException);
+  assert.equal(reads,2);
+});

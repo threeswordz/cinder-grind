@@ -24,6 +24,13 @@ type AuditContext = {
   correlationId?: string;
 };
 
+// Legacy paths must never treat a null PO header Project as a wildcard.
+function assertLegacyHeader<T extends {projectId:string|null}>(row:T|null): asserts row is T & {projectId:string} {
+  if (!row?.projectId) throw new NotFoundException({
+    code:'PURCHASE_ORDER_NOT_FOUND',detail:'Purchase Order revision not found.',
+  });
+}
+
 type LineUpdate = {
   quantity?: Prisma.Decimal;
   unitPrice?: Prisma.Decimal;
@@ -353,7 +360,7 @@ export class PurchaseOrderService {
       },
     });
 
-    if (!row) throw this.orderNotFound();
+    assertLegacyHeader(row);
     await this.access.assertAccess(auth, row.projectId, db);
     return this.withLifecycle(row);
   }
@@ -366,7 +373,7 @@ export class PurchaseOrderService {
       where: { id: orderId, companyId: auth.companyId, scopeKind: 'SINGLE_PROJECT' },
       select: { projectId: true, poNumber: true },
     });
-    if (!source) throw this.orderNotFound();
+    assertLegacyHeader(source);
     await this.access.assertAccess(auth, source.projectId);
 
     const rows = await this.prisma.purchaseOrder.findMany({
@@ -739,7 +746,7 @@ export class PurchaseOrderService {
       // only at the earlier scoped read. A concurrent submit/cancel wins.
       const changed = await tx.purchaseOrder.updateMany({
         where: { id: current.id, companyId: current.companyId, projectId: current.projectId,
-          approvalInstanceId: null, submittedAt: null, cancelledAt: null },
+          scopeKind: 'SINGLE_PROJECT', approvalInstanceId: null, submittedAt: null, cancelledAt: null },
         data,
       });
       if (changed.count !== 1) throw new ConflictException({
@@ -798,6 +805,7 @@ export class PurchaseOrderService {
           id: lineId,
           purchaseOrder: {
             companyId: context.auth.companyId,
+            scopeKind: 'SINGLE_PROJECT',
           },
         },
         include: {
@@ -805,7 +813,7 @@ export class PurchaseOrderService {
           quotationAward: { select: { quantity: true } },
         },
       });
-      if (!current) throw this.lineNotFound();
+      if (!current || !current.purchaseOrder.projectId) throw this.lineNotFound();
       await this.access.assertAccess(
         context.auth,
         current.purchaseOrder.projectId,
@@ -926,11 +934,12 @@ export class PurchaseOrderService {
           id: lineId,
           purchaseOrder: {
             companyId: context.auth.companyId,
+            scopeKind: 'SINGLE_PROJECT',
           },
         },
         include: { purchaseOrder: true },
       });
-      if (!current) throw this.lineNotFound();
+      if (!current || !current.purchaseOrder.projectId) throw this.lineNotFound();
       await this.access.assertAccess(
         context.auth,
         current.purchaseOrder.projectId,
@@ -974,6 +983,7 @@ export class PurchaseOrderService {
           where: {
             id: orderId,
             companyId: context.auth.companyId,
+            scopeKind: 'SINGLE_PROJECT',
           },
           include: {
             lines: true,
@@ -982,7 +992,7 @@ export class PurchaseOrderService {
             },
           },
         });
-        if (!order) throw this.orderNotFound();
+        assertLegacyHeader(order);
         await this.access.assertAccess(
           context.auth,
           order.projectId,
@@ -1159,10 +1169,10 @@ export class PurchaseOrderService {
     tx: Prisma.TransactionClient,
   ): Promise<void> {
     const source = await tx.purchaseOrder.findFirst({
-      where: { id: order.id, companyId: context.auth.companyId },
+      where: { id: order.id, companyId: context.auth.companyId, scopeKind: 'SINGLE_PROJECT' },
       include: { lines: true },
     });
-    if (!source) throw this.orderNotFound();
+    assertLegacyHeader(source);
     // The preflight read is not sufficient: demand, supplier or Project
     // access may have changed before the serializable final approval.
     await this.access.assertAccess(context.auth, source.projectId, tx);
@@ -1275,7 +1285,7 @@ export class PurchaseOrderService {
     // Match the existing revision lock order BEFORE taking the row lock;
     // otherwise an already-started revise() could create a later revision.
     const initial = await tx.purchaseOrder.findFirst({
-      where: { id: orderId, companyId: context.auth.companyId },
+      where: { id: orderId, companyId: context.auth.companyId, scopeKind: 'SINGLE_PROJECT' },
       select: { poNumber: true },
     });
     if (!initial) throw this.orderNotFound();
@@ -1289,11 +1299,12 @@ export class PurchaseOrderService {
       SELECT "id" FROM "purchase_orders"
       WHERE "id" = ${orderId}::uuid
         AND "company_id" = ${context.auth.companyId}::uuid
+        AND "scope_kind" = 'SINGLE_PROJECT'
       FOR UPDATE
     `);
     if (locked.length !== 1) throw this.orderNotFound();
     const pinned = await tx.purchaseOrder.findFirst({
-      where: { id: orderId, companyId: context.auth.companyId },
+      where: { id: orderId, companyId: context.auth.companyId, scopeKind: 'SINGLE_PROJECT' },
       select: { updatedAt: true },
     });
     if (pinned?.updatedAt.toISOString() !== expectedPoUpdatedAt) {
@@ -1303,6 +1314,7 @@ export class PurchaseOrderService {
           where: {
             id: orderId,
             companyId: context.auth.companyId,
+            scopeKind: 'SINGLE_PROJECT',
           },
           include: {
             approvalInstance: {
@@ -1319,7 +1331,7 @@ export class PurchaseOrderService {
             },
           },
         });
-        if (!order) throw this.orderNotFound();
+        assertLegacyHeader(order);
         await this.access.assertAccess(
           context.auth,
           order.projectId,
@@ -1503,6 +1515,7 @@ export class PurchaseOrderService {
           where: {
             id: orderId,
             companyId: context.auth.companyId,
+            scopeKind: 'SINGLE_PROJECT',
           },
           include: {
             approvalInstance: {
@@ -1516,7 +1529,7 @@ export class PurchaseOrderService {
             },
           },
         });
-        if (!source) throw this.orderNotFound();
+        assertLegacyHeader(source);
         await this.access.assertAccess(
           context.auth,
           source.projectId,
@@ -1643,7 +1656,7 @@ export class PurchaseOrderService {
         }
 
         const afterLock = await tx.purchaseOrder.findFirst({
-          where: { id: source.id },
+          where: { id: source.id, companyId: source.companyId, scopeKind: 'SINGLE_PROJECT' },
           include: {
             nextRevision: { select: { id: true } },
           },
@@ -1932,9 +1945,10 @@ export class PurchaseOrderService {
       where: {
         id: orderId,
         companyId: auth.companyId,
+        scopeKind: 'SINGLE_PROJECT',
       },
     });
-    if (!row) throw this.orderNotFound();
+    assertLegacyHeader(row);
     await this.access.assertAccess(auth, row.projectId, db);
     this.assertDraft(row);
     return row;
@@ -1998,6 +2012,7 @@ export class PurchaseOrderService {
       where: {
         id: orderId,
         companyId: auth.companyId,
+        scopeKind: 'SINGLE_PROJECT',
       },
       select: {
         id: true,
@@ -2012,7 +2027,7 @@ export class PurchaseOrderService {
         },
       },
     });
-    if (!row) throw this.orderNotFound();
+    assertLegacyHeader(row);
     await this.access.assertAccess(auth, row.projectId, db);
     if (
       !row.approvalInstanceId ||
@@ -2119,7 +2134,7 @@ export class PurchaseOrderService {
     orderId: string,
   ) {
     return tx.purchaseOrder.findFirstOrThrow({
-      where: { id: orderId, companyId },
+      where: { id: orderId, companyId, scopeKind: 'SINGLE_PROJECT' },
       include: {
         supplier: {
           select: {
