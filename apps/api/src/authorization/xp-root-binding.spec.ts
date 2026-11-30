@@ -24,9 +24,16 @@ test('legacy receiving row cannot acquire root proof through the release verifie
 
 test('root check issuance denies an otherwise permitted actor without the independent checker role',async()=>{
  const context={auth:{roleCodes:['PROJECT_MANAGER'],permissions:['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'],companyId:'company'},tx:{}} as unknown as Parameters<typeof recordXpRootCheck>[0];
- await assert.rejects(()=>recordXpRootCheck(context,{} as Parameters<typeof recordXpRootCheck>[1],{read:async()=>{throw new Error('must not read');}},'child'),ForbiddenException);
+ await assert.rejects(()=>recordXpRootCheck(context,{} as Parameters<typeof recordXpRootCheck>[1],{read:async()=>{throw new Error('must not read');}},'child',{expectedRootVersion:1,reason:'Synthetic check'}),ForbiddenException);
 });
 test('root check issuance cannot manufacture a root from a legacy delivery',async()=>{
  const context={auth:{roleCodes:['PROCUREMENT_OFFICER'],permissions:['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'],companyId:'company'},tx:{receivingDelivery:{findFirst:async()=>({id:'child',projectId:'project',xpRootId:null,purchaseOrderId:'po'})}}} as unknown as Parameters<typeof recordXpRootCheck>[0];
- await assert.rejects(()=>recordXpRootCheck(context,{} as Parameters<typeof recordXpRootCheck>[1],{read:async()=>{throw new Error('must not read');}},'child'),ForbiddenException);
+ await assert.rejects(()=>recordXpRootCheck(context,{} as Parameters<typeof recordXpRootCheck>[1],{read:async()=>{throw new Error('must not read');}},'child',{expectedRootVersion:1,reason:'Synthetic check'}),ForbiddenException);
+});
+
+test('root issuance denies invalid expected version or empty reason before reading any row',async()=>{
+ const context={auth:{roleCodes:['PROCUREMENT_OFFICER'],permissions:['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'],companyId:'company'},tx:{}} as unknown as Parameters<typeof recordXpRootCheck>[0];
+ for(const command of [{expectedRootVersion:0,reason:'Valid'},{expectedRootVersion:2147483647,reason:'Valid'},{expectedRootVersion:1,reason:'  '}]){
+  await assert.rejects(()=>recordXpRootCheck(context,{} as Parameters<typeof recordXpRootCheck>[1],{read:async()=>{throw Error('must not read');}},'child',command),ForbiddenException);
+ }
 });
