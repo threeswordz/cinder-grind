@@ -33,11 +33,11 @@ export async function bindXpApprovalSource(
  if(!await tx.project.findFirst({where:{AND:[scope,{id:po.projectId,companyId:auth.companyId,isActive:true}]},select:{id:true}}))deny();
  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'receipt-po:'+auth.companyId+':'+po.poNumber}))`;
  const orderRows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.purchase_orders WHERE id=${po.id}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE`;
- if(orderRows.length!==1)deny();
+ if(orderRows.length!==1||orderRows[0]?.id!==po.id)deny();
  const order=await tx.purchaseOrder.findFirst({where:{id:po.id,companyId:auth.companyId},select:{
   id:true,poNumber:true,scopeKind:true,projectId:true,supplierId:true,cancelledAt:true,approvalInstanceId:true,
   createdByUserId:true,submittedByUserId:true,submittedAt:true,previousRevisionId:true}});
- if(!order||order.scopeKind!=='SINGLE_PROJECT'||order.poNumber!==po.poNumber||order.projectId!==po.projectId||order.cancelledAt)deny();
+ if(!order||order.id!==poId||order.scopeKind!=='SINGLE_PROJECT'||order.poNumber!==po.poNumber||order.projectId!==po.projectId||order.cancelledAt)deny();
  // For legacy revisions, every prior persisted member must have the same
  // Company and Project. A malformed family is denied, never silently narrowed.
  const family=await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,poNumber:order.poNumber},
@@ -50,16 +50,20 @@ export async function bindXpApprovalSource(
      makerUserIds:[order.createdByUserId,order.submittedByUserId],projectIds:[order.projectId]};
  }else{
    const rows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.goods_receipts WHERE id=${entityId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE`;
-   if(rows.length!==1)deny();
+   if(rows.length!==1||rows[0]?.id!==entityId)deny();
    const receipt=await tx.goodsReceipt.findFirst({where:{id:entityId,companyId:auth.companyId},select:{
     id:true,projectId:true,purchaseOrderId:true,supplierId:true,approvalInstanceId:true,createdByUserId:true,
     submittedByUserId:true,submittedAt:true,postedAt:true,reversedAt:true}});
-   if(!receipt||receipt.purchaseOrderId!==order.id||receipt.projectId!==order.projectId||
+   if(!receipt||receipt.id!==entityId||receipt.purchaseOrderId!==order.id||receipt.projectId!==order.projectId||
       receipt.supplierId!==order.supplierId||!receipt.approvalInstanceId||!receipt.submittedByUserId||
       !receipt.submittedAt||receipt.postedAt||receipt.reversedAt)deny();
    result={entityType:entity,entityId:receipt.id,approvalInstanceId:receipt.approvalInstanceId,
      makerUserIds:[receipt.createdByUserId,receipt.submittedByUserId],projectIds:[receipt.projectId]};
  }
+ // Family -> PO -> optional GR -> exact approval row. Never acquire this
+ // lock before the family. The domain adapter must preserve that ordering.
+ const approvalRows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.approval_instances WHERE id=${result.approvalInstanceId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE`;
+ if(approvalRows.length!==1||approvalRows[0]?.id!==result.approvalInstanceId)deny();
  await assertXpApprovalEntry(context,access,result,action);
  return result;
 }
