@@ -12,7 +12,13 @@ import { NumberSequenceService } from '../administration/number-sequence.service
 import { APPROVAL_STATE, ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
-import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
+import { withXpAuthorityRead, XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
+import { assertXpChildRootReady } from '../authorization/xp-root-binding';
+import { assertXpApprovalEntry } from '../authorization/xp-approval-entry';
+import { DocumentStorage } from '../documents/document-storage';
+import { createHash } from 'node:crypto';
+import { inventoryUuid } from './inventory-validation';
+import { receivingVersion } from './receiving-contract';
 import { bindXpApprovalSource } from '../authorization/xp-approval-binding';
 import { XpApprovalAction } from '../authorization/xp-approval-entry';
 import { PrismaService } from '../prisma/prisma.service';
@@ -27,6 +33,21 @@ import {
 type AuditContext = { auth: AuthenticatedUserContext; correlationId?: string };
 type Db = Prisma.TransactionClient | PrismaService;
 type ReceiptLineInput = { purchaseOrderLineId: string; quantity: Prisma.Decimal };
+type ReceiptRecord=Awaited<ReturnType<GoodsReceiptService['get']>>;
+function xpDeny():never{throw new ForbiddenException({code:'XP_GR_DENIED',detail:'Current authority or receiving source does not permit this operation.'});}
+function xpConflict(code:string):never{throw new ConflictException({code});}
+export function normalizeXpGrCreate(value:unknown){
+ if(!value||typeof value!=='object'||Array.isArray(value))xpDeny();
+ const v=value as Record<string,unknown>;
+ if(Object.keys(v).some(k=>!['requestKey','childId','expectedChildVersion','remarks'].includes(k)))xpDeny();
+ if(v.remarks!=null&&(typeof v.remarks!=='string'||v.remarks.length>10000))xpDeny();
+ return {requestKey:inventoryUuid(v.requestKey,'requestKey'),childId:inventoryUuid(v.childId,'childId'),
+  expectedChildVersion:receivingVersion(v.expectedChildVersion),remarks:v.remarks==null?null:v.remarks.trim()};
+}
+async function xpLock(scope:XpAuthorityReadTransaction,key:string){
+ const rows=await scope.tx.$queryRaw<{acquired:boolean}[]>`SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtext(${key})) AS acquired`;
+ if(rows.length!==1||rows[0]?.acquired!==true)xpConflict('XP_GR_RETRY');
+}
 
 @Injectable()
 export class GoodsReceiptService {
@@ -326,9 +347,10 @@ export class GoodsReceiptService {
 
   // Shared canonical inventory effects. The XP caller must already hold the
   // family, award, custody and receipt/approval locks before invoking this.
-  private async completeReceiptApproval(context:AuditContext,id:string,postKey:string,tx:Prisma.TransactionClient):Promise<void>{
-    const current = await this.get(context.auth, id, tx);
-    await this.receiving?.receiptReady(context.auth,current,tx);
+  private async completeReceiptApproval(context:AuditContext,id:string,postKey:string,tx:Prisma.TransactionClient,xp?:ReceiptRecord):Promise<void>{
+    const current = xp??await this.get(context.auth, id, tx);
+    if(!xp)await this.receiving?.receiptReady(context.auth,current,tx);
+    if(xp&&xp.id!==id)xpDeny();
     if (current.postedAt || current.reversedAt) throw new ConflictException({ code: 'RECEIPT_ALREADY_POSTED' });
     const postingPins = await loadReceiptPostingPins(tx, current);
     const sourceOrder = await tx.purchaseOrder.findFirst({
@@ -340,7 +362,9 @@ export class GoodsReceiptService {
       'SELECT pg_advisory_xact_lock(hashtext($1))',
       'receipt-po:' + current.companyId + ':' + sourceOrder.poNumber,
     );
-    const order = await this.currentOrder(context.auth, current.projectId, current.purchaseOrderId, tx);
+    const order = xp ? await tx.purchaseOrder.findFirst({where:{id:current.purchaseOrderId,companyId:current.companyId,scopeKind:'CONSOLIDATED',cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}}}) : await this.currentOrder(context.auth, current.projectId, current.purchaseOrderId, tx);
+    if(!order)xpDeny();
+    if(xp&&postingPins.size!==current.items.length)xpConflict('XP_GR_SOURCE_PIN_INCOMPLETE');
     for (const awardId of [...new Set(current.items.map((item) => item.quotationAwardId))].sort()) {
       await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', 'receipt-award:' + awardId);
     }
@@ -361,7 +385,8 @@ export class GoodsReceiptService {
     const poLines = await tx.purchaseOrderLine.findMany({ where: { purchaseOrderId: order.id } });
     for (const item of current.items) {
       const source = poLines.find((line) => line.quotationAwardId === item.quotationAwardId);
-      if (!source || source.lineType !== 'MATERIAL' || source.materialId !== item.materialId || source.uomId !== item.uomId) {
+      if (!source || source.lineType !== 'MATERIAL' || source.materialId !== item.materialId || source.uomId !== item.uomId ||
+          (xp&&(source.id!==item.purchaseOrderLineId||source.allocationCompanyId!==current.companyId||source.allocationProjectId!==current.projectId))) {
         throw new ConflictException({ code: 'RECEIPT_PO_SOURCE_CHANGED' });
       }
       const posted = await tx.goodsReceiptItem.findMany({
@@ -448,9 +473,15 @@ export class GoodsReceiptService {
   }
 
   async reverse(context: AuditContext, id: string, reversalKey: string, reason: string, existingTx?: Prisma.TransactionClient) {
-    const reverseIn = async (tx: Prisma.TransactionClient) => {
+    const reverseIn = (tx: Prisma.TransactionClient) => this.reverseBound(context,id,reversalKey,reason,tx);
+    if (existingTx) return reverseIn(existingTx);
+    return this.prisma.$transaction(reverseIn, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  }
+
+  private async reverseBound(context:AuditContext,id:string,reversalKey:string,reason:string,tx:Prisma.TransactionClient,xp?:ReceiptRecord){
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'receipt-reverse:' + id}))`;
-      const receipt = await this.get(context.auth, id, tx);
+      const receipt = xp??await this.get(context.auth, id, tx);
+      if(xp&&xp.id!==id)xpDeny();
       if (receipt.reversedAt && receipt.reversalKey === reversalKey) {
         if (receipt.reversalReason !== reason) {
           throw new ConflictException({ code: 'RECEIPT_REVERSAL_REPLAY_CONFLICT' });
@@ -545,10 +576,160 @@ export class GoodsReceiptService {
         ...context, entityType: 'GOODS_RECEIPT', entityId: id,
         action: 'REVERSE', newValues: { reversalKey, reason, reversedAt: at },
       }, tx);
+      if(xp){
+        const updated=await tx.goodsReceipt.findUnique({where:{id},include:{items:{orderBy:{lineNo:'asc'}},approvalInstance:{include:{actions:{orderBy:{actionAt:'asc'}}}},stockTransactions:{orderBy:{postedAt:'asc'}}}});
+        if(!updated)xpDeny();return updated;
+      }
       return this.get(context.auth, id, tx);
-    };
-    if (existingTx) return reverseIn(existingTx);
-    return this.prisma.$transaction(reverseIn, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  }
+
+
+  // Internal held entry points only. The child actor sees only their own
+  // receipt ID/status; no root evidence, other allocations or aggregate DTO.
+  async createConsolidatedXp(context:AuditContext,storage:Pick<DocumentStorage,'read'>,value:unknown){
+    const input=normalizeXpGrCreate(value);
+    return withXpAuthorityRead(this.prisma,context.auth,async scope=>{
+      const {tx,auth}=scope;
+      const digest=createHash('sha256').update(JSON.stringify(['XP_GR_CREATE_V1',auth.companyId,auth.userId,auth.sessionId,input])).digest('hex');
+      const key='receiving-key:'+auth.companyId+':'+auth.userId+':'+input.requestKey;
+      const keyRows=await tx.$queryRaw<{acquired:boolean}[]>`SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended(${key},0)) AS acquired`;
+      if(keyRows.length!==1||!keyRows[0]?.acquired)xpConflict('XP_GR_RETRY');
+      await assertXpChildRootReady(scope,this.access,storage,input.childId,'CREATE');
+      const child=await tx.receivingDelivery.findFirst({where:{id:input.childId,companyId:auth.companyId,status:'CHECKED',xpRootId:{not:null}},
+        include:{lines:{orderBy:{lineNo:'asc'},include:{purchaseOrderLine:true}},goodsReceipt:{select:{id:true,createdByUserId:true}}}});
+      if(!child?.purchaseOrderId||child.version!==input.expectedChildVersion)xpDeny();
+      const prior=await tx.receivingOperation.findFirst({where:{companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey}});
+      if(prior){
+        if(prior.action!=='CREATE_GR'||prior.bodyDigest!==digest||prior.deliveryId!==child.id||prior.projectId!==child.projectId||
+          !child.goodsReceipt||child.goodsReceipt.createdByUserId!==auth.userId||
+          JSON.stringify(prior.outcome)!==JSON.stringify({id:child.goodsReceipt.id}))xpDeny();
+        return {id:child.goodsReceipt.id};
+      }
+      if(child.goodsReceipt)xpConflict('XP_GR_ALREADY_EXISTS');
+      const accepted=child.lines.filter(l=>l.goodQuantity.gt(0));
+      if(!accepted.length)xpConflict('RECEIPT_LINES_INVALID');
+      const data=accepted.map((l,index)=>{
+        const p=l.purchaseOrderLine;
+        if(!p||p.purchaseOrderId!==child.purchaseOrderId||p.allocationCompanyId!==auth.companyId||p.allocationProjectId!==child.projectId||
+          p.lineType!=='MATERIAL'||!p.materialId||!p.materialCodeSnapshot||p.materialId!==l.materialId||p.uomId!==l.uomId||l.goodQuantity.gt(p.quantity))xpDeny();
+        return {lineNo:index+1,purchaseOrderLineId:p.id,quotationAwardId:p.quotationAwardId,materialId:p.materialId,
+          materialCodeSnapshot:p.materialCodeSnapshot,description:p.description,quantity:l.goodQuantity,uomId:p.uomId,uomCodeSnapshot:p.uomCodeSnapshot};
+      });
+      const sequence=await tx.numberSequence.findFirst({where:{companyId:auth.companyId,sequenceCode:'GOODS_RECEIPT'}});
+      if(!sequence||sequence.formatTemplate!=='GRNYYMM-###'||sequence.resetRule!=='MONTHLY')xpConflict('RECEIPT_NUMBERING_REQUIRED');
+      const receiptNumber=await this.numbers.next(auth.companyId,'GOODS_RECEIPT',new Date(),tx);
+      const receipt=await tx.goodsReceipt.create({data:{companyId:auth.companyId,projectId:child.projectId,supplierId:child.supplierId,
+        warehouseId:child.warehouseId,purchaseOrderId:child.purchaseOrderId,receiptNumber,createdByUserId:auth.userId,
+        remarks:input.remarks,deliveryId:child.id}});
+      if((await tx.goodsReceiptItem.createMany({data:data.map(l=>({...l,goodsReceiptId:receipt.id}))})).count!==data.length)xpDeny();
+      await tx.receivingOperation.create({data:{companyId:auth.companyId,projectId:child.projectId,actorUserId:auth.userId,
+        requestKey:input.requestKey,action:'CREATE_GR',bodyDigest:digest,deliveryId:child.id,outcome:{id:receipt.id}}});
+      await this.audit.record({...context,auth,entityType:'GOODS_RECEIPT',entityId:receipt.id,action:'CREATE',
+        newValues:{receiptNumber,projectId:child.projectId,lineCount:data.length}},tx);
+      return {id:receipt.id};
+    });
+  }
+
+  private async loadConsolidatedXp(scope:XpAuthorityReadTransaction,id:string,storage:Pick<DocumentStorage,'read'>|null,action:'SUBMIT'|'APPROVE'|'REVERSE'){
+    const {tx,auth}=scope;
+    const cap=action==='SUBMIT'?'inventory.receipt.submit':action==='APPROVE'?'inventory.receipt.approve':'inventory.receipt.reverse';
+    if(!auth.permissions.includes(cap)||!auth.permissions.includes('inventory.receipt.view'))xpDeny();
+    const anchor=await tx.goodsReceipt.findFirst({where:{id,companyId:auth.companyId,purchaseOrder:{is:{scopeKind:'CONSOLIDATED'}},
+      delivery:{is:{xpRootId:{not:null}}}},select:{id:true,projectId:true,deliveryId:true,purchaseOrderId:true}});
+    if(!anchor?.deliveryId)xpDeny();
+    const projectScope=await this.access.scopeWhere(auth,tx);
+    if(!await tx.project.findFirst({where:{AND:[projectScope,{id:anchor.projectId,companyId:auth.companyId,isActive:true}]},select:{id:true}}))xpDeny();
+    if(action!=='REVERSE'){
+      if(!storage)xpDeny();
+      await assertXpChildRootReady(scope,this.access,storage,anchor.deliveryId,action);
+    }else{
+      // Reversal uses immutable historical custody, not the current checker
+      // or latest PO revision; it may not resurrect a revoked check.
+      const po=await tx.purchaseOrder.findFirst({where:{id:anchor.purchaseOrderId,companyId:auth.companyId,scopeKind:'CONSOLIDATED'},select:{id:true,poNumber:true,projectId:true}});
+      if(!po||po.projectId!==null)xpDeny();
+      await xpLock(scope,'purchase-order:'+po.poNumber);await xpLock(scope,'receipt-po:'+auth.companyId+':'+po.poNumber);
+      const poLock=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.purchase_orders WHERE id=${po.id}::uuid FOR UPDATE NOWAIT`;
+      if(poLock.length!==1||poLock[0]?.id!==po.id)xpDeny();
+      const awards=await tx.purchaseOrderLine.findMany({where:{purchaseOrderId:po.id},select:{quotationAwardId:true}});
+      for(const award of [...new Set(awards.map(a=>a.quotationAwardId))].sort())await xpLock(scope,'po-award:'+award);
+      for(const award of [...new Set(awards.map(a=>a.quotationAwardId))].sort())await xpLock(scope,'receipt-award:'+award);
+      const child=await tx.receivingDelivery.findFirst({where:{id:anchor.deliveryId,companyId:auth.companyId,projectId:anchor.projectId,purchaseOrderId:po.id,xpRootId:{not:null},status:'CHECKED'},select:{id:true,xpRootId:true,version:true}});
+      if(!child?.xpRootId)xpDeny();
+      const rootLock=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.xp_delivery_roots WHERE id=${child.xpRootId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
+      const childLock=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.receiving_deliveries WHERE id=${child.id}::uuid AND xp_root_id=${child.xpRootId}::uuid FOR UPDATE NOWAIT`;
+      if(rootLock.length!==1||childLock.length!==1||!await tx.xpChildVerifiedBinding.findFirst({where:{companyId:auth.companyId,
+        rootId:child.xpRootId,childId:child.id,childVersion:child.version,projectId:anchor.projectId},select:{id:true}}))xpDeny();
+    }
+    const lock=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.goods_receipts WHERE id=${id}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
+    if(lock.length!==1||lock[0]?.id!==id)xpDeny();
+    const receipt=await tx.goodsReceipt.findFirst({where:{id,companyId:auth.companyId,projectId:anchor.projectId,purchaseOrderId:anchor.purchaseOrderId,deliveryId:anchor.deliveryId},
+      include:{items:{orderBy:{lineNo:'asc'}},approvalInstance:{include:{actions:{orderBy:{actionAt:'asc'}}}},stockTransactions:{orderBy:{postedAt:'asc'}}}});
+    const child=await tx.receivingDelivery.findFirst({where:{id:anchor.deliveryId,companyId:auth.companyId,projectId:anchor.projectId,status:'CHECKED',
+      xpRootId:{not:null},purchaseOrderId:anchor.purchaseOrderId},include:{lines:{include:{purchaseOrderLine:true}}}});
+    if(!receipt||!child||receipt.supplierId!==child.supplierId||receipt.warehouseId!==child.warehouseId)xpDeny();
+    const lines=child.lines.filter(l=>l.goodQuantity.gt(0));
+    if(!lines.length||receipt.items.length!==lines.length||receipt.items.some(i=>{
+      const l=lines.find(x=>x.purchaseOrderLineId===i.purchaseOrderLineId),p=l?.purchaseOrderLine;
+      return !l||!p||p.allocationCompanyId!==auth.companyId||p.allocationProjectId!==receipt.projectId||
+        p.purchaseOrderId!==receipt.purchaseOrderId||p.quotationAwardId!==i.quotationAwardId||p.materialId!==i.materialId||p.uomId!==i.uomId||!l.goodQuantity.eq(i.quantity);
+    }))xpDeny();
+    return receipt;
+  }
+
+  async submitConsolidatedXp(context:AuditContext,storage:Pick<DocumentStorage,'read'>,id:string,workflowCode:string,conversionBusinessDate:string){
+    inventoryUuid(id,'id');
+    if(typeof workflowCode!=='string'||!workflowCode.trim()||workflowCode.length>80)xpDeny();
+    return withXpAuthorityRead(this.prisma,context.auth,async scope=>{
+      const {tx,auth}=scope,receipt=await this.loadConsolidatedXp(scope,id,storage,'SUBMIT');
+      if(receipt.approvalInstanceId||receipt.submittedAt||receipt.postedAt||receipt.reversedAt)xpConflict('RECEIPT_NOT_DRAFT');
+      // The existing consolidated final proof requires every item to have a
+      // real UOM activation/source pin. Do not fabricate identity conversion.
+      const active=await activatedStockMaterials(tx,receipt.companyId,receipt.items.map(i=>i.materialId));
+      if(receipt.items.some(i=>!active.has(i.materialId)))xpConflict('XP_GR_UOM_ACTIVATION_REQUIRED');
+      const date=explicitStockBusinessDate(conversionBusinessDate,true);
+      if(!date)xpDeny();
+      const approval=await this.approvals.start({companyId:auth.companyId,workflowCode:workflowCode.trim(),entityType:'GOODS_RECEIPT',entityId:id},tx);
+      const changed=await tx.goodsReceipt.updateMany({where:{id,companyId:auth.companyId,approvalInstanceId:null,submittedAt:null,postedAt:null,reversedAt:null},
+        data:{approvalInstanceId:approval.id,submittedByUserId:auth.userId,submittedAt:new Date()}});
+      if(changed.count!==1)xpConflict('RECEIPT_NOT_DRAFT');
+      await freezeSubmittedReceiptSources(tx,auth,receipt,date);
+      await this.audit.record({...context,auth,entityType:'GOODS_RECEIPT',entityId:id,action:'SUBMIT',newValues:{approvalInstanceId:approval.id}},tx);
+      return {id,approvalState:approval.approvalState};
+    });
+  }
+
+  async decideConsolidatedXp(context:AuditContext,storage:Pick<DocumentStorage,'read'>,id:string,action:XpApprovalAction,postKey?:string,comment?:string){
+    inventoryUuid(id,'id');
+    if(!['APPROVE','REJECT'].includes(action)||(action==='APPROVE'&&(typeof postKey!=='string'||!postKey.trim()||postKey.length>120)))xpDeny();
+    return withXpAuthorityRead(this.prisma,context.auth,async scope=>{
+      const {tx,auth}=scope,receipt=await this.loadConsolidatedXp(scope,id,storage,'APPROVE');
+      if(action==='APPROVE'&&receipt.postedAt&&receipt.postKey===postKey&&receipt.postedByUserId===auth.userId&&!receipt.reversedAt)
+        return {id,approvalState:'APPROVED'};
+      if(!receipt.approvalInstanceId||!receipt.submittedByUserId||receipt.postedAt||receipt.reversedAt)xpConflict('RECEIPT_NOT_SUBMITTED');
+      const instanceLock=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.approval_instances WHERE id=${receipt.approvalInstanceId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
+      if(instanceLock.length!==1||instanceLock[0]?.id!==receipt.approvalInstanceId)xpDeny();
+      await assertXpApprovalEntry(scope,this.access,{entityType:'GOODS_RECEIPT',entityId:id,approvalInstanceId:receipt.approvalInstanceId,
+        makerUserIds:[receipt.createdByUserId,receipt.submittedByUserId],projectIds:[receipt.projectId]},action);
+      const result=action==='APPROVE'
+        ?await this.approvals.approve(receipt.approvalInstanceId,auth,receipt.createdByUserId,comment,async client=>{
+          if(client!==tx)xpDeny();await this.completeReceiptApproval({...context,auth},id,postKey!,tx,receipt);
+        },tx)
+        :await this.approvals.reject(receipt.approvalInstanceId,auth,receipt.createdByUserId,comment,tx);
+      if(action==='REJECT')await this.audit.record({...context,auth,entityType:'GOODS_RECEIPT',entityId:id,action:'REJECT',
+        newValues:{approvalState:result.approvalState}},tx);
+      return {id,approvalState:result.approvalState};
+    });
+  }
+
+  async reverseConsolidatedXp(context:AuditContext,id:string,reversalKey:string,reason:string){
+    inventoryUuid(id,'id');
+    if(typeof reversalKey!=='string'||!reversalKey.trim()||reversalKey.length>120||typeof reason!=='string'||!reason.trim()||reason.length>10000)xpDeny();
+    return withXpAuthorityRead(this.prisma,context.auth,async scope=>{
+      const receipt=await this.loadConsolidatedXp(scope,id,null,'REVERSE');
+      if(receipt.reversedAt&&receipt.reversedByUserId!==scope.auth.userId)xpDeny();
+      const result=await this.reverseBound({...context,auth:scope.auth},id,reversalKey,reason,scope.tx,receipt);
+      return {id,reversedAt:result.reversedAt};
+    });
   }
 
   private async currentOrder(
