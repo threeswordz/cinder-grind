@@ -1,4 +1,108 @@
 {
+  "currentAcceleratedCheckpoint": {
+    "date": "2026-12-01",
+    "timezone": "Asia/Singapore",
+    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7285479989",
+    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7284921625",
+    "branch": "work-erp-held-integrated-20261130",
+    "head": "7dc8391fd33211905cceb777b9bfbda13f14bf19",
+    "tree": "4a4d4d7b06c0d3a18a03a2e445e4e812cb90ea5f",
+    "previousWorkingHours": 1059.5,
+    "newScopeHours": 0,
+    "retiredHours": 4.5,
+    "revisedWorkingHours": 1055,
+    "unallocatedHours": 51,
+    "remainingToOneThousandHours": 55,
+    "verifiedProof": "46 targeted XP tests, 8 disposable PostgreSQL regression tests, 222 fresh migrations, 37 dry-run tests, 7 monitoring tests. XP app unmounted.",
+    "acceptedNewPackages": 0,
+    "actualLaborHours": null,
+    "correctiveReworkHours": null,
+    "earlierPackageSnapshot": "Retain the 29 Nov post-freeze planning census below. This checkpoint uses the latest working forecast recorded in #414 and ages only the five changed packages.",
+    "events": [
+      {
+        "id": "ERP-PROG-20261201-XP-02-HELD",
+        "date": "2026-12-01",
+        "package": "XP-02",
+        "before": 35,
+        "after": 33.5,
+        "retired": 1.5,
+        "source": "f651c8fc5e473d9b1fa39dd9dc06d153f8fec811",
+        "basis": "Draft award-list validation, current approved revision cancellation behavior, scoped receipt aggregation and immutable scope trigger assertion",
+        "next": "Positive consolidated issue/revision/cancellation proof, current Project commercial commitments and browser",
+        "formalAcceptance": false,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7285479989"
+      },
+      {
+        "id": "ERP-PROG-20261201-XP-03-HELD",
+        "date": "2026-12-01",
+        "package": "XP-03",
+        "before": 27,
+        "after": 26,
+        "retired": 1,
+        "source": "f651c8fc5e473d9b1fa39dd9dc06d153f8fec811",
+        "basis": "Canonical 48-hour status wired into held Project custody UI and exact-boundary regression; fresh migration and legacy receiving regression",
+        "next": "Mixed pre-PO custody/late-link boundary, protected receipt lifecycle and restricted runtime proof",
+        "formalAcceptance": false,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7285479989"
+      },
+      {
+        "id": "ERP-PROG-20261201-DATA-01-HELD",
+        "date": "2026-12-01",
+        "package": "DATA-01",
+        "before": 19,
+        "after": 18,
+        "retired": 1,
+        "source": "bc88ff4e43a3f850fbb205118d411c0bbb9ba786",
+        "basis": "Strict mapped synthetic master/Project CSV adapter and executable dry run",
+        "next": "Approved real source mapping, scoped intake integration and controlled tie-out",
+        "formalAcceptance": false,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7285479989"
+      },
+      {
+        "id": "ERP-PROG-20261201-DATA-02-HELD",
+        "date": "2026-12-01",
+        "package": "DATA-02",
+        "before": 20,
+        "after": 19.5,
+        "retired": 0.5,
+        "source": "bc88ff4e43a3f850fbb205118d411c0bbb9ba786",
+        "basis": "Typed synthetic Cost BOQ CSV path reusing exact Decimal/dependency validation",
+        "next": "Workbook-level mapping, synthetic end-to-end intake and real input gate",
+        "formalAcceptance": false,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7285479989"
+      },
+      {
+        "id": "ERP-PROG-20261201-INF-05-HELD",
+        "date": "2026-12-01",
+        "package": "INF-05",
+        "before": 4,
+        "after": 3.5,
+        "retired": 0.5,
+        "source": "7dc8391fd33211905cceb777b9bfbda13f14bf19",
+        "basis": "Loopback monitoring CLI reports bounded declared backup freshness and recognizes recovery manifest UTC format",
+        "next": "Hosted alert delivery, declared offsite verification, SLO and on-call acceptance",
+        "formalAcceptance": false,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7285479989"
+      }
+    ],
+    "affectedStageSlices": [
+      {
+        "name": "XP01–03",
+        "before": 70,
+        "after": 67.5
+      },
+      {
+        "name": "DATA01–02",
+        "before": 39,
+        "after": 37.5
+      },
+      {
+        "name": "INF05",
+        "before": 4,
+        "after": 3.5
+      }
+    ]
+  },
   "date": "2026-11-29",
   "scope": "proposed remaining effort, not measured labor or formal acceptance",
   "frozenMain": "d517b88c9eff001fd829599eb638214896164f0f",

@@ -1,5 +1,21 @@
 # Construction ERP — live countdown to 0 hours
 
+## 1 Dec 2026 SGT — held development checkpoint
+
+**ERP forecast 1,059.5h + 0h scope − 4.5h verified retirement = 1,055h remaining.** Gap to 1,000h: 55h. Frozen prototype 8/8, GL 3/10. This acceleration checkpoint updates the working forecast from #414. The 29 Nov census below remains the prior forecast snapshot. [Evidence and exact source](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7285479989) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json)
+
+| Package | Prior | Revised |
+| --- | ---: | ---: |
+| XP-02 | 35h | 33.5h |
+| XP-03 | 27h | 26h |
+| DATA-01 | 19h | 18h |
+| DATA-02 | 20h | 19.5h |
+| INF-05 | 4h | 3.5h |
+
+The held candidate is `7dc8391fd33211905cceb777b9bfbda13f14bf19`. Local verified evidence includes XP 46/46, disposable PostgreSQL 17.11 with 222 fresh migrations and 8/8 legacy regressions, synthetic intake 37/37 and loopback monitoring 7/7. Positive consolidated runtime, protected role admission, browser evidence and independent review remain. Formal acceptance and actual labor remain unrecorded.
+
+---
+
 <!-- approved-acc02-xpd01-conditional-entry-20261129 -->
 
 **Working ERP 1,116h → 0h; conditional 1,065h; active residual 12h.** Frozen prototype 8/8; GL3/10. Integrated main 2424f872344f226ed7fa02e185a6b230d9e22a35; PR474 DEC053 integration PASS retained. [Owner bounded scope approval](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7257799186).
