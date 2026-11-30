@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ForbiddenException } from '@nestjs/common';
-import { xpRootDigest, assertXpChildRootReady, recordXpRootCheck, xpRootCheckOperationDigest } from './xp-root-binding';
+import { xpRootDigest, assertXpChildRootReady, recordXpRootCheck, xpRootCheckOperationDigest, executeXpRootCheck } from './xp-root-binding';
 
 test('root proof digest is deterministic and separates evidence, child and fact domains',()=>{
  const tuples=[['root','child','1.0000']];
@@ -49,4 +49,23 @@ test('root check operation digest binds root, child, version and exact reason',(
 test('root check denies malformed operation key before database access',async()=>{
  const context={auth:{roleCodes:['PROCUREMENT_OFFICER'],permissions:['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'],companyId:'company'},tx:{}} as unknown as Parameters<typeof recordXpRootCheck>[0];
  await assert.rejects(()=>recordXpRootCheck(context,{} as Parameters<typeof recordXpRootCheck>[1],{read:async()=>{throw Error('must not read');}},'child',{requestKey:'invalid',expectedRootVersion:1,reason:'Synthetic check'}),ForbiddenException);
+});
+
+
+test('root check command acquires Company fence before live-session denial and never reads custody or bytes',async()=>{
+ const calls:string[]=[];
+ const tx={
+  $queryRaw:async(parts:TemplateStringsArray)=>{assert.match(parts.join(''),/xp_authority_epoch_shared/);calls.push('fence');return [{epoch:1n}];},
+  userSession:{findUnique:async()=>{calls.push('session');return null;}},
+  receivingDelivery:{findFirst:async()=>{throw Error('UNEXPECTED_CHILD_READ');}},
+ };
+ const prisma={$transaction:async(work:(client:typeof tx)=>Promise<unknown>,options:{isolationLevel:string})=>{
+  assert.equal(options.isolationLevel,'Serializable');return work(tx);
+ }};
+ const request={companyId:'company',userId:'checker',sessionId:'session',roleCodes:['PROCUREMENT_OFFICER'],
+  permissions:['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'],csrfTokenHash:'synthetic'};
+ await assert.rejects(executeXpRootCheck(prisma as never,request as never,{} as never,
+  {read:async()=>{throw Error('UNEXPECTED_STORAGE_READ');}},'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  {requestKey:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',expectedRootVersion:1,reason:'Synthetic check'}),ForbiddenException);
+ assert.deepEqual(calls,['fence','session']);
 });

@@ -77,7 +77,7 @@ export class ReceivingService{
   else if(kind==='uoms')rows=await this.prisma.unitOfMeasure.findMany({...page,where:{...cursor,companyId:auth.companyId,isActive:true},select:{id:true,uomCode:true,uomName:true}});
   else if(kind==='orders'){
    await receivingActor(supplied,this.prisma,['inventory.receipt.view']);
-   rows=await this.prisma.purchaseOrder.findMany({...page,where:{...cursor,companyId:auth.companyId,projectId,cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}},select:{id:true,poNumber:true,supplierId:true,lines:{where:{lineType:'MATERIAL'},orderBy:{lineNo:'asc'},select:{id:true,lineNo:true,materialId:true,uomId:true,quantity:true,description:true}}}});
+   rows=await this.prisma.purchaseOrder.findMany({...page,where:{...cursor,companyId:auth.companyId,projectId,scopeKind:'SINGLE_PROJECT',cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}},select:{id:true,poNumber:true,supplierId:true,lines:{where:{lineType:'MATERIAL'},orderBy:{lineNo:'asc'},select:{id:true,lineNo:true,materialId:true,uomId:true,quantity:true,description:true}}}});
   }else return invalid('RECEIVING_CHOICE_INVALID');
   if(kind==='orders'){const current=[];for(const row of rows.slice(0,100)){const po=await this.prisma.purchaseOrder.findUniqueOrThrow({where:{id:row.id},select:{poNumber:true,revisionNo:true}});if(!await this.prisma.purchaseOrder.count({where:{companyId:auth.companyId,poNumber:po.poNumber,revisionNo:{gt:po.revisionNo},cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}}}))current.push(row);}return {items:current.slice(0,100),nextCursor:rows.length>100?rows[99]!.id:null};}
   return {items:rows.slice(0,100),nextCursor:rows.length>100?rows[99]!.id:null};
@@ -136,7 +136,7 @@ export class ReceivingService{
   for(const l of input.lines)await tx.receivingDeliveryLine.update({where:{id:l.id},data:{observedQuantity:l.observedQuantity,goodQuantity:l.goodQuantity,condition:l.condition,note:l.note}});
  });}
  private async approvedOrder(tx:Tx,auth:AuthenticatedUserContext,row:{projectId:string;supplierId:string},id:string){
-  const order=await tx.purchaseOrder.findFirst({where:{id,companyId:auth.companyId,projectId:row.projectId,supplierId:row.supplierId,cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}},include:{lines:true}});
+  const order=await tx.purchaseOrder.findFirst({where:{id,companyId:auth.companyId,projectId:row.projectId,scopeKind:'SINGLE_PROJECT',supplierId:row.supplierId,cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}},include:{lines:true}});
   if(!order||await tx.purchaseOrder.count({where:{companyId:auth.companyId,poNumber:order.poNumber,revisionNo:{gt:order.revisionNo},cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}}}))invalid('RECEIVING_PO_INVALID');return order;
  }
  async link(context:Context,id:string,value:unknown){const input=receivingLink(value);return this.command(context,id,'LINK_PO',input,async(tx,auth,row)=>{

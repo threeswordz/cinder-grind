@@ -3,7 +3,9 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { DocumentStorage } from '../documents/document-storage';
-import { XpAuthorityReadTransaction } from './xp-authority-transaction';
+import { XpAuthorityReadTransaction, withXpAuthorityRead } from './xp-authority-transaction';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuthenticatedUserContext } from '../auth/auth.types';
 import { assertXpRootCheckerCurrent } from './xp-root-check-current';
 
 type ReleaseAction='CREATE'|'SUBMIT'|'APPROVE';
@@ -60,6 +62,20 @@ export async function recordXpRootCheck(
  storage:Pick<DocumentStorage,'read'>, childId:string, command:XpRootCheckCommand,
 ):Promise<void>{
  await verifyXpRootProof(context,access,storage,childId,'ISSUE_CHECK',command);
+}
+
+// Internal command entry: issuance/replay always begins with the live Company
+// fence. No controller registration, no external document writes, and no
+// root/aggregate DTO. The database stage hold still prohibits activation.
+export async function executeXpRootCheck(
+ prisma:PrismaService, request:AuthenticatedUserContext, access:ProjectAccessService,
+ storage:Pick<DocumentStorage,'read'>, childId:string, command:XpRootCheckCommand,
+):Promise<void>{
+ const input={requestKey:command.requestKey,expectedRootVersion:command.expectedRootVersion,reason:command.reason};
+ await withXpAuthorityRead(prisma,request,async context=>{
+   if(typeof childId!=='string'||!uuid.test(childId))deny();
+   await recordXpRootCheck(context,access,storage,childId,input);
+ });
 }
 
 async function verifyXpRootProof(
