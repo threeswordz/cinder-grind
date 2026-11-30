@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- acc08-browser-native-20261130 -->
+
+**30 Nov 2026 SGT — ERP 1,081.5h → 0h (previous 1,084.5h); conditional 1,030.5h + 51h reserve; M8/8 GL3/10.** [Owner Mac ACC08 application PASS](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7279387925). ACC08 32→29h; +0 scope −3 estimated future effort; actual labor/rework unknown. Gap **81.5h** to 1,000h; deadline RED. Exact pin web compile and native Chromium synthetic transport; no actual HTTP/DB, grants, posting, CI, review or Production.
+
+---
+
 <!-- unified-data-native-20261130 -->
 
 **30 Nov 2026 SGT — ERP 1,084.5h → 0h (previous 1,085.5h); conditional 1,033.5h + 51h reserve; M8/8 GL3/10.** [Owner Mac 30/30 unified data receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7279041708). DATA01 20→19h; DATA02 unchanged20h; +0 scope −1 incremental estimated future effort; actual labor/rework unknown. Gap **84.5h** to 1,000h; deadline RED. No repeat credit, actual import, grants, posting, CI, review or Production.
