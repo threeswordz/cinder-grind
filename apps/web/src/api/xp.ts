@@ -1,0 +1,53 @@
+import {apiDownload,apiRequest} from './client';
+type Data<T>={data:T};
+export type XpPage<T>={items:T[];nextCursor:string|null};
+export type XpPoSummary={id:string;number:string;revisionNo:number;supplierId:string;submittedAt:string|null;cancelledAt:string|null;approvalState:string|null;isLatest:boolean};
+export type XpPoLine={id:string;lineNo:number;projectId:string;lineType:string;description:string;materialId:string|null;materialCode:string|null;quantity:string;uomId:string;uomCode:string;unitPrice:string;amount:string;wbsId:string|null;costCodeId:string|null;remarks:string|null};
+export type XpHeader={remarks:string|null;deliveryLocation:string|null;deliveryContact:string|null;deliveryTerms:string|null;paymentTerms:string|null;creditTerms:string|null;discountAmount:string|null;freightAmount:string|null;additionalChargeAmount:string|null;vatRatePercent:string|null};
+export type XpPo=XpHeader&{id:string;poNumber:string;displayNumber:string|null;revisionNo:number;currencyCode:'THB';supplierId:string;updatedAt:string;cancelledAt:string|null;submittedAt:string|null;approvalState:string|null;lines:XpPoLine[]};
+export type XpDispatch={id:string;kind:'DISPATCH'|'ACKNOWLEDGMENT';channel:'EMAIL'|'LINE';recipient:string;evidenceReference:string;pdfFileName:string|null;acknowledgesEventId:string|null;recordedAt:string};
+export type XpReceipt={id:string;receiptNumber:string;submittedAt:string|null;postedAt:string|null;reversedAt:string|null;approvalState:string|null};
+export type XpChildLine={id:string;lineNo:number;materialId:string;uomId:string;description:string;uomCode:string;observedQuantity:string;goodQuantity:string;condition:string};
+export type XpChildSummary={id:string;projectId:string;warehouseId:string;receivedAt:string;status:string;version:number;receipt:XpReceipt|null};
+export type XpChild=XpChildSummary&{poLinkDueAt:string;qualityRequired:boolean;lines:XpChildLine[]};
+export type XpRootSummary={id:string;version:number;status:string;receivedAt:string};
+export type XpEvidence={id:string;purpose:string;signatureConfirmed:boolean;recordedAt:string;active:boolean;supersedesId:string|null};
+export type XpRoot=XpRootSummary&{orderId:string;warehouseId:string;receiverName:string;externalReference:string|null;children:XpChild[];evidence:XpEvidence[]};
+export type XpEdit={requestKey:string;expectedUpdatedAt:string;header?:Partial<XpHeader>&{supplierQuoteExceptionReason?:string|null};lines?:Array<{lineId:string;quantity?:string;unitPrice?:string;wbsId?:string|null;costCodeId?:string|null;remarks?:string|null;remove?:true}>;addAwardIds?:string[]};
+export type XpCapture={requestKey:string;orderId:string;warehouseId:string;receivedAt:string;receiverName:string;reason:string;externalReference?:string|null;
+ physicalLines:Array<{materialId:string;uomId:string;observedQuantity:string;goodQuantity:string}>;
+ allocations:Array<{physicalLineNo:number;purchaseOrderLineId:string;observedQuantity:string;goodQuantity:string;condition:string;note:string;qualityRequired:boolean}>};
+type Saved={id:string};
+const p='/xp/procurement',i='/xp/inventory';
+const id=(v:string)=>encodeURIComponent(v);
+const page=(after?:string)=>after?'?after='+id(after):'';
+const get=<T>(path:string)=>apiRequest<Data<T>>(path);
+const write=<T=Saved>(path:string,body:unknown,method='POST')=>apiRequest<Data<T>>(path,{method,body:JSON.stringify(body)});
+const order=(v:string)=>p+'/orders/'+id(v);
+const receipt=(v:string)=>i+'/receipts/'+id(v);
+export const xpApi={
+ orders:(after?:string)=>get<XpPage<XpPoSummary>>(p+'/orders'+page(after)),
+ order:(v:string)=>get<XpPo>(order(v)),
+ create:(body:{requestKey:string;awardIds:string[];remarks:string|null})=>write(p+'/orders',body),
+ edit:(v:string,body:XpEdit)=>write<Saved&{updatedAt:string}>(order(v),body,'PATCH'),
+ revise:(v:string,body:{requestKey:string;expectedUpdatedAt:string;reason:string})=>write(order(v)+'/revise',body),
+ submit:(v:string,body:{requestKey:string;expectedUpdatedAt:string;workflowCode:string})=>write(order(v)+'/submit',body),
+ decide:(v:string,body:{action:'APPROVE'|'REJECT';comment?:string})=>write(order(v)+'/decision',body),
+ pdf:(v:string)=>apiDownload(order(v)+'/pdf'),
+ dispatchHistory:(v:string)=>get<XpDispatch[]>(order(v)+'/dispatch'),
+ dispatch:(v:string,body:{requestKey:string;kind:XpDispatch['kind'];channel:XpDispatch['channel'];recipient:string;evidenceReference:string;acknowledgesEventId:string|null})=>write(order(v)+'/dispatch',body),
+ roots:(v:string)=>get<XpRootSummary[]>(i+'/orders/'+id(v)+'/roots'),
+ root:(v:string)=>get<XpRoot>(i+'/roots/'+id(v)),
+ children:(v:string,after?:string)=>get<XpPage<XpChildSummary>>(i+'/projects/'+id(v)+'/children'+page(after)),
+ child:(v:string)=>get<XpChild>(i+'/children/'+id(v)),
+ capture:(body:XpCapture)=>write(i+'/roots',body),
+ evidence:(v:string,metadata:{requestKey:string;expectedVersion:number;documentTypeId:string;purpose:string;signatureConfirmed:boolean;supersedesId:string|null;reason:string},file:File)=>{
+  const data=new FormData();data.append('metadata',JSON.stringify(metadata));data.append('file',file);
+  return apiRequest<Data<Saved>>(i+'/roots/'+id(v)+'/evidence',{method:'POST',body:data});
+ },
+ check:(v:string,body:{requestKey:string;expectedRootVersion:number;reason:string})=>write(i+'/children/'+id(v)+'/check',body),
+ createReceipt:(body:{requestKey:string;childId:string;expectedChildVersion:number;remarks:string|null})=>write(i+'/receipts',body),
+ submitReceipt:(v:string,body:{workflowCode:string;conversionBusinessDate?:string})=>write(receipt(v)+'/submit',body),
+ decideReceipt:(v:string,body:{action:'APPROVE'|'REJECT';postKey?:string;comment?:string})=>write(receipt(v)+'/decision',body),
+ reverseReceipt:(v:string,body:{reversalKey:string;reason:string})=>write(receipt(v)+'/reverse',body),
+};
