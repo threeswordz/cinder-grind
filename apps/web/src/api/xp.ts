@@ -2,6 +2,8 @@ import {apiDownload,apiRequest} from './client';
 type Data<T>={data:T};
 export type XpPage<T>={items:T[];nextCursor:string|null};
 export type XpPoSummary={id:string;number:string;revisionNo:number;supplierId:string;submittedAt:string|null;cancelledAt:string|null;approvalState:string|null;isLatest:boolean;isCurrentApproved:boolean};
+export type XpAllocationProject={id:string;projectCode:string;projectName:string};
+export type XpProjectAllocation={id:string;projectId:string;materialId:string|null;materialCode:string|null;description:string;quantity:string;uomId:string;uomCode:string;unitPrice:string;amount:string;currencyCode:'THB';approvedAt:string;cancelled:boolean;receivedQuantity:string|null;requestLineId:string|null};
 export type XpPoLine={id:string;lineNo:number;projectId:string;lineType:string;description:string;materialId:string|null;materialCode:string|null;quantity:string;uomId:string;uomCode:string;unitPrice:string;amount:string;wbsId:string|null;costCodeId:string|null;remarks:string|null};
 export type XpHeader={remarks:string|null;deliveryLocation:string|null;deliveryContact:string|null;deliveryTerms:string|null;paymentTerms:string|null;creditTerms:string|null;discountAmount:string|null;freightAmount:string|null;additionalChargeAmount:string|null;vatRatePercent:string|null};
 export type XpPo=XpHeader&{id:string;poNumber:string;displayNumber:string|null;revisionNo:number;currencyCode:'THB';supplierId:string;updatedAt:string;cancelledAt:string|null;submittedAt:string|null;approvalState:string|null;isLatest:boolean;isCurrentApproved:boolean;supplierQuoteExceptionReason:string|null;lines:XpPoLine[]};
@@ -26,6 +28,8 @@ const write=<T=Saved>(path:string,body:unknown,method='POST')=>apiRequest<Data<T
 const order=(v:string)=>p+'/orders/'+id(v);
 const receipt=(v:string)=>i+'/receipts/'+id(v);
 export const xpApi={
+ allocationProjects:()=>get<XpAllocationProject[]>(p+'/allocation-projects'),
+ allocations:(projectId:string,after?:string)=>get<XpPage<XpProjectAllocation>>(p+'/projects/'+id(projectId)+'/allocations'+page(after)),
  orders:(after?:string)=>get<XpPage<XpPoSummary>>(p+'/orders'+page(after)),
  order:(v:string)=>get<XpPo>(order(v)),
  create:(body:{requestKey:string;awardIds:string[];remarks:string|null})=>write(p+'/orders',body),
