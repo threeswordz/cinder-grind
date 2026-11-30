@@ -4948,6 +4948,8 @@ model XpRootCheck {
   checkedAt DateTime @default(now()) @map("checked_at") @db.Timestamptz(6)
   evidenceDigest String @map("evidence_digest") @db.VarChar(64)
   factsDigest String @map("facts_digest") @db.VarChar(64)
+  requestKey String @map("request_key") @db.Uuid
+  operationDigest String @map("operation_digest") @db.VarChar(64)
   root XpDeliveryRoot @relation(fields: [companyId, rootId, revisionId], references: [companyId, id, purchaseOrderId], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_check_revision_fk")
   checker User @relation("XpRootChecker", fields: [companyId, checkerUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_check_checker_fk")
   origins XpReceivingCheckOrigin[]
@@ -4955,6 +4957,7 @@ model XpRootCheck {
   @@unique([companyId, id, revisionId, checkerUserId], map: "xp_root_check_origin_identity_key")
   @@unique([companyId, rootId, id], map: "xp_root_check_root_id_key")
   @@unique([rootId, rootVersion], map: "xp_root_check_version_key")
+  @@unique([companyId, checkerUserId, requestKey], map: "xp_root_check_operation_key")
   @@map("xp_root_checks")
 }
 model XpChildVerifiedBinding {
