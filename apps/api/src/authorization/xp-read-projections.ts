@@ -6,6 +6,7 @@ import {ProjectAccessService} from '../projects/project-access.service';
 import {withXpAuthorityRead} from './xp-authority-transaction';
 import {resolveXpAffectedRevisionScope} from './xp-allocation-source';
 import {bindXpPoFamily} from '../procurement/xp-po-lifecycle';
+import {readXpDispatchEvidenceInFence} from '../procurement/xp-po-dispatch';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function deny():never{throw new ForbiddenException({code:'XP_READ_DENIED',detail:'Current authority does not permit this operation.'});}
@@ -146,8 +147,12 @@ export async function readXpDispatch(prisma:PrismaService,request:AuthenticatedU
   const rows=await tx.xpPoDispatchEvent.findMany({where:{companyId:auth.companyId,purchaseOrderId:orderId},
    orderBy:[{recordedAt:'asc'},{id:'asc'}],select:{id:true,projectIds:true,kind:true,channel:true,recipient:true,evidenceReference:true,pdfFileName:true,acknowledgesEventId:true,recordedAt:true}});
   if(rows.some(r=>JSON.stringify(r.projectIds)!==JSON.stringify(projects)))deny();
-  return rows.map(r=>({id:r.id,kind:r.kind,channel:r.channel,recipient:r.recipient,evidenceReference:r.evidenceReference,
-   pdfFileName:r.pdfFileName,acknowledgesEventId:r.acknowledgesEventId,recordedAt:r.recordedAt.toISOString()}));
+  return Promise.all(rows.map(async r=>{
+   const evidence=auth.permissions.includes('documents.document.view')?await readXpDispatchEvidenceInFence(context,orderId,projects,r.id):null;
+   return {id:r.id,kind:r.kind,channel:r.channel,recipient:r.recipient,evidenceReference:r.evidenceReference,
+    pdfFileName:r.pdfFileName,acknowledgesEventId:r.acknowledgesEventId,recordedAt:r.recordedAt.toISOString(),
+    attachment:evidence?{fileName:evidence.fileName,mimeType:evidence.mimeType,fileSizeBytes:evidence.fileSizeBytes}:null};
+  }));
  });
 }
 
