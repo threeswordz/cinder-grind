@@ -1,6 +1,7 @@
 import {Alert,Button,Checkbox,FormControlLabel,MenuItem,Paper,Stack,TextField,Typography} from '@mui/material';
-import {useContext,useState} from 'react';
+import {useContext,useEffect,useRef,useState} from 'react';
 import {xpApi,type XpPo,type XpHeader,type XpPoLine,type XpDispatch} from '../api/xp';
+import {documentsApi} from '../api/documents';
 import {purchaseOrdersApi,type PoAward} from '../api/purchase-orders';
 import {MonetaryLocaleContext} from '../role-ui/monetary-presentation';
 import {xpLabels} from './xp-labels';
@@ -55,16 +56,25 @@ function Draft({order,scope,actor,onSaved}:{order:XpPo;scope:string;actor:XpActo
 function Dispatch({order,scope,actor}:{order:XpPo;scope:string;actor:XpActor}){
  const t=xpLabels[useContext(MonetaryLocaleContext)],q=useXpRead(scope,['dispatch',order.id],()=>xpApi.dispatchHistory(order.id));
  const [kind,setKind]=useState<XpDispatch['kind']>('DISPATCH'),[channel,setChannel]=useState<XpDispatch['channel']>('EMAIL'),[recipient,setRecipient]=useState(''),[reference,setReference]=useState(''),[ack,setAck]=useState('');
- const c=useXpCommand(scope,()=>{setReference('');setAck('');});
+ const [file,setFile]=useState<File|null>(null),[type,setType]=useState(''),[downloadError,setDownloadError]=useState(false);
+ const canAttach=['documents.document.view','documents.document.upload','documents.document.link','procurement.po.edit'].every(p=>actor.permissions.includes(p))&&actor.roleCodes.includes('PROCUREMENT_OFFICER');
+ const types=useXpRead(scope,['document-types'],documentsApi.typeOptions,canAttach);
+ const live=useRef(false);useEffect(()=>{live.current=true;return ()=>{live.current=false;};},[]);
+ const c=useXpCommand(scope,()=>{setReference('');setAck('');setFile(null);setType('');});
+ async function downloadEvidence(eventId:string){setDownloadError(false);try{const {blob,fileName}=await xpApi.dispatchDownload(order.id,eventId);if(!live.current)return;const url=URL.createObjectURL(blob);try{const a=document.createElement('a');a.href=url;a.download=fileName??'evidence';a.click();}finally{URL.revokeObjectURL(url);}}catch{if(live.current)setDownloadError(true);}}
  const events=q.isError?[]:q.data?.data??[];
  return <Stack spacing={1}><Alert severity="info">{t.manual}</Alert><XpNotice c={c}/>{q.isError&&<Alert severity="error">{t.error}</Alert>}
-  {events.map(e=><Paper key={e.id} variant="outlined" sx={{p:1}}>{e.kind} · {e.channel} · {e.recipient} · {e.evidenceReference}</Paper>)}
+  {downloadError&&<Alert severity="error">{t.error}</Alert>}
+  {events.map(e=><Paper key={e.id} variant="outlined" sx={{p:1}}>{e.kind} · {e.channel} · {e.recipient} · {e.evidenceReference}{e.attachment&&actor.permissions.includes('documents.document.view')&&<Stack><Typography>{e.attachment.fileName} · {e.attachment.fileSizeBytes} B</Typography><Button onClick={()=>void downloadEvidence(e.id)}>{t.downloadEvidence}</Button></Stack>}</Paper>)}
   {actor.roleCodes.includes('PROCUREMENT_OFFICER')&&actor.permissions.includes('procurement.po.edit')&&<>
    <TextField select label={t.dispatch} value={kind} disabled={c.locked} onChange={e=>setKind(e.target.value as XpDispatch['kind'])}><MenuItem value="DISPATCH">{t.dispatch}</MenuItem><MenuItem value="ACKNOWLEDGMENT">{t.ack}</MenuItem></TextField>
    <TextField select label={t.channel} value={channel} disabled={c.locked} onChange={e=>setChannel(e.target.value as XpDispatch['channel'])}><MenuItem value="EMAIL">EMAIL</MenuItem><MenuItem value="LINE">LINE</MenuItem></TextField>
    {kind==='ACKNOWLEDGMENT'&&<TextField select label={t.original} value={ack} disabled={c.locked} onChange={e=>setAck(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{events.filter(e=>e.kind==='DISPATCH').map(e=><MenuItem key={e.id} value={e.id}>{e.recordedAt} · {e.recipient}</MenuItem>)}</TextField>}
    <TextField label={t.recipient} value={recipient} disabled={c.locked} onChange={e=>setRecipient(e.target.value)}/><TextField label={t.reference} value={reference} disabled={c.locked} onChange={e=>setReference(e.target.value)}/>
-   <Button disabled={c.locked||recipient.trim().length<3||reference.trim().length<3||(kind==='ACKNOWLEDGMENT'?!ack:!order.isCurrentApproved)} onClick={()=>{const body={requestKey:crypto.randomUUID(),kind,channel,recipient,evidenceReference:reference,acknowledgesEventId:kind==='ACKNOWLEDGMENT'?ack:null};c.send(()=>xpApi.dispatch(order.id,body),true);}}>{kind==='DISPATCH'?t.dispatch:t.ack}</Button>
+   {canAttach&&<><TextField select label={t.documentType} value={type} disabled={c.locked||types.isError} onChange={e=>setType(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{types.data?.data.map(d=><MenuItem key={d.id} value={d.id}>{d.documentTypeCode} · {d.documentTypeName}</MenuItem>)}</TextField>
+   <Button component="label" disabled={c.locked}>{t.file}<input hidden type="file" accept="application/pdf,image/png,image/jpeg" onChange={e=>{setFile(e.target.files?.[0]??null);e.target.value='';}}/></Button>
+   {file&&<Stack direction="row"><Typography>{file.name}</Typography><Button disabled={c.locked} onClick={()=>setFile(null)}>{t.remove}</Button></Stack>}</>}
+   <Button disabled={c.locked||Boolean(file&&(!type||!canAttach))||recipient.trim().length<3||reference.trim().length<3||(kind==='ACKNOWLEDGMENT'?!ack:!order.isCurrentApproved)} onClick={()=>{const body={requestKey:crypto.randomUUID(),kind,channel,recipient,evidenceReference:reference,acknowledgesEventId:kind==='ACKNOWLEDGMENT'?ack:null};const selected=file;c.send(()=>selected?xpApi.dispatchEvidence(order.id,{...body,documentTypeId:type},selected):xpApi.dispatch(order.id,body),true);}}>{kind==='DISPATCH'?t.dispatch:t.ack}</Button>
   </>}
  </Stack>;
 }
@@ -82,7 +92,7 @@ function Detail({id,scope,actor,onOpen}:{id:string;scope:string;actor:XpActor;on
  {latest&&!o.cancelledAt&&['APPROVED','REJECTED'].includes(o.approvalState??'')&&actor.permissions.includes('procurement.po.revise')&&<Stack><TextField label={t.reason} value={reason} disabled={c.locked} onChange={e=>setReason(e.target.value)}/><Button disabled={c.locked||!reason.trim()} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedUpdatedAt:o.updatedAt,reason};c.send(()=>xpApi.revise(id,body),true);}}>{t.revise}</Button></Stack>}
  {o.approvalState==='SUBMITTED'&&actor.permissions.includes('procurement.po.approve')&&<Stack><TextField label={t.comment} value={comment} disabled={c.locked} onChange={e=>setComment(e.target.value)}/><Stack direction="row"><Button disabled={c.locked} onClick={()=>c.send(()=>xpApi.decide(id,{action:'APPROVE',comment}))}>{t.approve}</Button><Button disabled={c.locked} onClick={()=>c.send(()=>xpApi.decide(id,{action:'REJECT',comment}))}>{t.reject}</Button></Stack></Stack>}
  {o.isCurrentApproved&&<Button onClick={()=>void download()}>{t.pdf}</Button>}{pdfError&&<Alert severity="error">{t.error}</Alert>}
- <Dispatch order={o} scope={scope} actor={actor}/>
+ <Dispatch key={scope+':'+o.id} order={o} scope={scope} actor={actor}/>
  </Stack></Paper>;
 }
 // Mounted only by the future admitted workspace; no App navigation changes.
