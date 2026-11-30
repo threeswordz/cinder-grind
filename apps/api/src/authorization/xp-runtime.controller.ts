@@ -1,4 +1,4 @@
-import {Body,Controller,Get,Post,Patch,Param,Req,UploadedFile,UseGuards,UseInterceptors,UnprocessableEntityException,ForbiddenException} from '@nestjs/common';
+import {Body,Controller,Get,Post,Patch,Param,Req,UploadedFile,UseGuards,UseInterceptors,UnprocessableEntityException,ForbiddenException,StreamableFile} from '@nestjs/common';
 import {FileInterceptor} from '@nestjs/platform-express';
 import {AuthGuard} from '../auth/auth.guard';
 import {CsrfGuard} from '../auth/csrf.guard';
@@ -18,6 +18,7 @@ import {DocumentUploadCleanupInterceptor,documentUploadLimits,documentUploadStor
 import {createConsolidatedPo} from '../procurement/xp-po-create';
 import {editConsolidatedPoDraft,reviseConsolidatedPo,submitConsolidatedPo} from '../procurement/xp-po-lifecycle';
 import {recordXpPoDispatch} from '../procurement/xp-po-dispatch';
+import {approvedXpPoPdf} from '../procurement/xp-po-pdf';
 import {captureXpDeliveryRoot} from '../inventory/xp-root-capture';
 import {uploadXpRootEvidence} from '../inventory/xp-root-evidence';
 import {executeXpRootCheck} from './xp-root-binding';
@@ -86,6 +87,11 @@ export class XpProcurementController{
  async decide(@Req() r:AuthenticatedRequest,@Param('id') orderId:string,@Body() value:unknown){
   const v=xpCommandBody(value,['action','comment']);
   return {data:await this.orders.decideConsolidatedXp(ctx(r),id(orderId),decision(v.action),optionalText(v,'comment',10000))};
+ }
+ @Get('orders/:id/pdf') @RequirePermissions('procurement.po.view')
+ async pdf(@Req() r:AuthenticatedRequest,@Param('id') orderId:string){
+  const output=await approvedXpPoPdf(this.prisma,auth(r),this.access,id(orderId));
+  return new StreamableFile(output.bytes,{type:'application/pdf',length:output.bytes.length,disposition:"attachment; filename*=UTF-8''"+encodeURIComponent(output.fileName)});
  }
  @Get('orders/:id/dispatch') @RequirePermissions('procurement.po.view')
  async dispatchHistory(@Req() r:AuthenticatedRequest,@Param('id') orderId:string){
