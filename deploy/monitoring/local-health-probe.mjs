@@ -1,0 +1,59 @@
+// INF05: disposable/loopback diagnostics only. No scheduler or Production
+// endpoint admission, remote monitoring, alert transport or credential access.
+import {pathToFileURL} from 'node:url';
+const MAX_BODY=4096;
+const failure=(code)=>({ok:false,code});
+function localOrigin(raw){
+ const u=new URL(raw);
+ if(u.protocol!=='http:'||u.hostname!=='127.0.0.1'||!u.port||u.username||u.password||u.pathname!=='/'||u.search||u.hash||raw!==u.origin)throw Error('INVALID_LOCAL_TARGET');
+ return u.origin;
+}
+async function boundedJson(response){
+ if(!response.body)throw Error('HEALTH_RESPONSE_INVALID');
+ const reader=response.body.getReader(),chunks=[];let size=0;
+ try{
+  for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>MAX_BODY)throw Error('HEALTH_RESPONSE_INVALID');chunks.push(Buffer.from(value));}
+  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
+ }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+}
+function validHealth(row,ready,now){
+ if(!row||typeof row!=='object'||Array.isArray(row)||row.status!=='ok'||typeof row.timestamp!=='string')return false;
+ const expected=ready?'database,documentStorage,status,timestamp':'status,timestamp';
+ if(Object.keys(row).sort().join(',')!==expected)return false;
+ const timestamp=Date.parse(row.timestamp);
+ if(!Number.isFinite(timestamp)||new Date(timestamp).toISOString()!==row.timestamp||Math.abs(now-timestamp)>300000)return false;
+ return !ready||(row.database==='ok'&&row.documentStorage==='ok');
+}
+async function endpoint(origin,ready,timeoutMs){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
+ try{
+  const res=await fetch(origin+'/api/v1/health/'+(ready?'ready':'live'),{redirect:'error',cache:'no-store',signal:controller.signal,headers:{accept:'application/json'}});
+  if(res.status!==200){await res.body?.cancel().catch(()=>{});return failure('HEALTH_HTTP_FAILURE');}
+  if(!/^application\/json(?:\s*;|$)/i.test(res.headers.get('content-type')??'')){await res.body?.cancel().catch(()=>{});return failure('HEALTH_RESPONSE_INVALID');}
+  const row=await boundedJson(res);
+  return validHealth(row,ready,Date.now())?{ok:true,code:'OK'}:failure('HEALTH_RESPONSE_INVALID');
+ }catch{return failure(controller.signal.aborted?'HEALTH_TIMEOUT':'HEALTH_TRANSPORT_OR_RESPONSE_FAILURE');}
+ finally{clearTimeout(timer);}
+}
+export async function probeLocalHealth({origin,timeoutMs=3000}){
+ let base;
+ try{base=localOrigin(origin);if(!Number.isInteger(timeoutMs)||timeoutMs<50||timeoutMs>10000)throw Error();}
+ catch{return {status:'HOLD',liveness:failure('INVALID_LOCAL_TARGET'),readiness:failure('INVALID_LOCAL_TARGET'),productionAuthorized:false};}
+ const liveness=await endpoint(base,false,timeoutMs),readiness=await endpoint(base,true,timeoutMs);
+ return {status:liveness.ok&&readiness.ok?'LOCAL_HEALTH_PASS':'HOLD',liveness,readiness,productionAuthorized:false};
+}
+/** Pure freshness check of a previously supplied capture declaration; it does
+ * not independently attest any file, host, offsite copy or recovery proof. */
+export function assessDeclaredBackupFreshness(receipt,now=Date.now()){
+ const hold=(code)=>({status:'HOLD',code,independentBackupVerified:false});
+ if(!Number.isFinite(now)||!receipt||typeof receipt.capturedAt!=='string')return hold('BACKUP_RECEIPT_INVALID');
+ const at=Date.parse(receipt.capturedAt);
+ if(!Number.isFinite(at)||new Date(at).toISOString()!==receipt.capturedAt||at>now)return hold('BACKUP_RECEIPT_INVALID');
+ if(receipt.offsiteCopyVerified!==true||receipt.encryptedSetVerified!==true)return hold('BACKUP_DECLARATION_INCOMPLETE');
+ if(now-at>24*60*60*1000)return hold('BACKUP_DECLARED_CAPTURE_STALE');
+ return {status:'DECLARED_FRESHNESS_ONLY',code:'WITHIN_24H_RPO',independentBackupVerified:false};
+}
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+ if(process.argv.length!==3){console.error('LOCAL_HEALTH_PROBE_USAGE_HOLD');process.exitCode=2;}
+ else {const result=await probeLocalHealth({origin:process.argv[2]});console.log(JSON.stringify(result));if(result.status!=='LOCAL_HEALTH_PASS')process.exitCode=1;}
+}
