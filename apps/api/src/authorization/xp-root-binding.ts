@@ -131,6 +131,11 @@ export async function assertXpChildRootReady(
  const evidence=root.owners.flatMap(owner=>owner.evidence.map(e=>({e,owner})));
  const superseded=new Set(evidence.flatMap(({e})=>e.supersedesId?[e.supersedesId]:[]));
  const active=evidence.filter(({e})=>!superseded.has(e.id)).sort((a,b)=>a.e.id<b.e.id?-1:a.e.id>b.e.id?1:0);
+ // Lock document rows in deterministic order before checking their bytes.
+ for(const id of ids(root.owners.map(o=>o.documentId))){
+   const rows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.documents WHERE id=${id}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
+   if(rows.length!==1||rows[0]?.id!==id)deny();
+ }
  const purposes=new Set<string>();const evidenceTuples:unknown[]=[];
  for(const owner of root.owners){
    if(!owner.evidence.length||owner.document.links.length!==1||owner.document.links[0]?.entityType!=='XP_DELIVERY_ROOT'||
@@ -138,7 +143,7 @@ export async function assertXpChildRootReady(
  }
  for(const {e,owner} of active){
    const d=owner.document;
-   if(!d.isActive||d.companyId!==auth.companyId||d.storageProvider!=='LOCAL'||d.checksum!==e.checksum||
+   if(!d.isActive||d.companyId!==auth.companyId||d.storageProvider!=='LOCAL'||!['application/pdf','image/png','image/jpeg'].includes(d.mimeType)||d.checksum!==e.checksum||
       !/^[0-9a-f]{64}$/.test(e.checksum))deny();
    let bytes:Buffer;
    try{bytes=await storage.read(d.storageKey);}catch{deny();}
