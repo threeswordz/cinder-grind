@@ -62,6 +62,10 @@ export class XpProcurementController{
  async allocations(@Req() r:AuthenticatedRequest,@Param('id') projectId:string,@Query('after') after?:string){
   return {data:await listXpProjectAllocations(this.prisma,auth(r),this.access,id(projectId),after===undefined?undefined:id(after))};
  }
+ @Get('projects/:id/current-allocations') @RequirePermissions('procurement.po.view')
+ async currentAllocations(@Req() r:AuthenticatedRequest,@Param('id') projectId:string,@Query('after') after?:string){
+  return {data:await listXpProjectAllocations(this.prisma,auth(r),this.access,id(projectId),after===undefined?undefined:id(after),true)};
+ }
  @Get('orders') @RequirePermissions('procurement.po.view')
  async list(@Req() r:AuthenticatedRequest,@Query('after') after?:string){return {data:await listXpOrders(this.prisma,auth(r),this.access,after===undefined?undefined:id(after))};}
  @Get('orders/:id') @RequirePermissions('procurement.po.view')
