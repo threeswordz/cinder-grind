@@ -63,10 +63,15 @@ const fieldLabels = {
   },
 } satisfies Record<Language, Record<PrivateField, string>>;
 
-export function HrPrivatePanel({ companyId, employeeId, category, canManage, language, revalidating }: {
+type HrPrivatePanelProps = {
   companyId: string; employeeId: string; category: HrPrivateCategory;
   canManage: boolean; language: Language; revalidating: boolean;
-}) {
+};
+// Scope changes remount private state even when a parent reuses this component.
+export function HrPrivatePanel(props: HrPrivatePanelProps) {
+  return <HrPrivatePanelScope key={JSON.stringify([props.companyId, props.employeeId, props.category])} {...props}/>;
+}
+function HrPrivatePanelScope({ companyId, employeeId, category, canManage, language, revalidating }: HrPrivatePanelProps) {
   const queryClient = useQueryClient();
   const key = ['hr1-a', companyId, employeeId, 'masked', category];
   const historyKey = ['hr1-a', companyId, employeeId, 'private-history', category];
@@ -137,7 +142,21 @@ export function HrPrivatePanel({ companyId, employeeId, category, canManage, lan
     setRevealed(null);
   }, [revalidating]);
 
-  const hide = () => { operation.current++; setRevealed(null); };
+  // A failed authority recheck or loss of manage entitlement invalidates the
+  // pending private draft. Ordinary successful polling still preserves exact
+  // retry identity. No stale private value may reappear after reauthorization.
+  useEffect(() => {
+    if (canManage && !masked.isError && !history.isError) return;
+    writeOperation.current++;
+    pendingWrite.current = null;
+    setSecret('');
+    setReason('');
+    setRequestId(crypto.randomUUID());
+  }, [canManage, masked.isError, history.isError]);
+
+  // Cancellation of a pending reveal must release its busy flag as well:
+  // its obsolete finally block deliberately cannot modify newer state.
+  const hide = () => { operation.current++; setRevealed(null); setBusy(false); };
 
   const reveal = async (version: number) => {
     hide();
