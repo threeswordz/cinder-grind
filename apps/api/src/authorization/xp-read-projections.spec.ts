@@ -129,3 +129,43 @@ test('Project allocation register fences revoked session before project, allocat
  await assert.rejects(listXpProjectAllocations(db as never,auth as never,{} as never,id('4')),ForbiddenException);
  assert.deepEqual(calls,['fence','session']);
 });
+
+function allocationDb(permissions:string[],visible:boolean){
+ const row=allocationFixture(),companyId=row.allocationCompanyId,projectId=row.allocationProjectId,userId=id('a');
+ const calls:string[]=[];
+ const tx={$queryRaw:async()=>[{epoch:1n}],userSession:{findUnique:async()=>({revokedAt:null,expiresAt:new Date(Date.now()+60000),
+  user:{id:userId,companyId,isActive:true,email:'synthetic@example.invalid',displayName:'Synthetic',company:{id:companyId,isActive:true},
+   employee:{id:id('b'),companyId,isActive:true},userRoles:[{companyId,role:{companyId,isActive:true,roleCode:'TEST',
+    rolePermissions:permissions.map(permissionCode=>({permission:{permissionCode}}))}}]}})},
+  project:{findFirst:async()=>{calls.push('project');return visible?{id:projectId}:null;}},
+  purchaseOrderLine:{findMany:async(q:Prisma.PurchaseOrderLineFindManyArgs)=>{
+   calls.push('lines');assert.equal(q.where?.allocationCompanyId,companyId);assert.equal(q.where?.allocationProjectId,projectId);
+   assert.deepEqual(q.where?.id,{gt:id('0')});assert.equal(q.take,51);assert.deepEqual(q.orderBy,{id:'asc'});
+   return Array.from({length:51},(_,i)=>({...row,id:String(i+1).padStart(8,'0')+'-0000-4000-8000-000000000000'}));
+  }},
+  goodsReceiptItem:{aggregate:async(q:Prisma.GoodsReceiptItemAggregateArgs)=>{
+   calls.push('receipt');assert.equal(q.where?.purchaseOrderLineId!==undefined,true);
+   assert.deepEqual(q.where?.goodsReceipt,{is:{companyId,projectId,purchaseOrderId:row.purchaseOrderId,postedAt:{not:null},reversedAt:null}});
+   return {_sum:{quantity:new Prisma.Decimal(2)}};
+  }}};
+ const db={$transaction:async(work:(client:typeof tx)=>Promise<unknown>)=>work(tx)};
+ const auth={sessionId:id('c'),companyId,userId,roleCodes:['TEST'],permissions,csrfTokenHash:'synthetic'};
+ const access={scopeWhere:async()=>({companyId,id:{in:[projectId]}})};
+ return {db,auth,access,calls,projectId};
+}
+test('allocation register pages own lines before projection and omits receipt/source links without permission',async()=>{
+ const f=allocationDb(['procurement.po.view'],true);
+ const result=await listXpProjectAllocations(f.db as never,f.auth as never,f.access as never,f.projectId,id('0'));
+ assert.equal(result.items.length,50);assert.equal(result.nextCursor,result.items[49]!.id);
+ assert(result.items.every(i=>i.receivedQuantity===null&&i.requestLineId===null));
+ assert.deepEqual(f.calls,['project','lines']);
+});
+test('allocation register denies unavailable Project before line query and only queries receipts with permission',async()=>{
+ const denied=allocationDb(['procurement.po.view'],false);
+ await assert.rejects(listXpProjectAllocations(denied.db as never,denied.auth as never,denied.access as never,denied.projectId,id('0')),ForbiddenException);
+ assert.deepEqual(denied.calls,['project']);
+ const allowed=allocationDb(['procurement.po.view','inventory.receipt.view','procurement.pr.view'],true);
+ const result=await listXpProjectAllocations(allowed.db as never,allowed.auth as never,allowed.access as never,allowed.projectId,id('0'));
+ assert(result.items.every(i=>i.receivedQuantity==='2.0000'&&i.requestLineId!==null));
+ assert.equal(allowed.calls.filter(c=>c==='receipt').length,50);
+});
