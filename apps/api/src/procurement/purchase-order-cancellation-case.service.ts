@@ -27,6 +27,43 @@ type Event = {
 };
 type Latest = { state: Pur10Case; eventId: string };
 
+export async function resolvePur10NamedActors(companyId: string, db: Tx | PrismaService): Promise<ActorMapping> {
+    const setting = await db.systemSetting.findUnique({
+      where: { companyId_settingKey: { companyId, settingKey: SETTING } },
+      select: { settingValue: true },
+    });
+    const raw = setting?.settingValue;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return fail('PUR10_NAMED_ACTORS_NOT_CONFIGURED');
+    }
+    const config = raw as Record<string, unknown>;
+    const ids = [config.jai, config.khaimook, config.ben];
+    if (!ids.every(uuid) || new Set(ids).size !== 3) {
+      return fail('PUR10_NAMED_ACTORS_CONFIGURATION_INVALID');
+    }
+    const [jai, khaimook, ben] = ids as [string, string, string];
+    const users = await db.user.findMany({
+      where: { companyId, id: { in: [jai, khaimook, ben] }, isActive: true },
+      select: {
+        id: true, employee: { select: { companyId: true, isActive: true } },
+        userRoles: { select: { role: { select: {
+          companyId: true, isActive: true, roleCode: true,
+        } } } },
+      },
+    });
+    const expected: readonly [string, string][] = [
+      [jai, 'PROCUREMENT_OFFICER'], [khaimook, 'PROJECT_MANAGER'], [ben, 'MANAGEMENT'],
+    ];
+    if (users.length !== 3 || expected.some(([id, requiredRole]) => {
+      const user = users.find(u => u.id === id);
+      return !user?.employee?.isActive || user.employee.companyId !== companyId ||
+        !user.userRoles.some(ur => ur.role.isActive &&
+          ur.role.companyId === companyId && ur.role.roleCode === requiredRole);
+    })) return fail('PUR10_NAMED_ACTORS_NOT_CURRENT');
+    return { jai, khaimook, ben };
+  }
+
+
 /**
  * PUR10: audit-backed Jai → Khaimook → Ben decisions followed by a
  * separate, explicit Ben-only, transaction-guarded final cancellation.
@@ -92,39 +129,7 @@ export class PurchaseOrderCancellationCaseService {
   }
 
   private async mappedActors(companyId: string, db: Tx | PrismaService): Promise<ActorMapping> {
-    const setting = await db.systemSetting.findUnique({
-      where: { companyId_settingKey: { companyId, settingKey: SETTING } },
-      select: { settingValue: true },
-    });
-    const raw = setting?.settingValue;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-      return fail('PUR10_NAMED_ACTORS_NOT_CONFIGURED');
-    }
-    const config = raw as Record<string, unknown>;
-    const ids = [config.jai, config.khaimook, config.ben];
-    if (!ids.every(uuid) || new Set(ids).size !== 3) {
-      return fail('PUR10_NAMED_ACTORS_CONFIGURATION_INVALID');
-    }
-    const [jai, khaimook, ben] = ids as [string, string, string];
-    const users = await db.user.findMany({
-      where: { companyId, id: { in: [jai, khaimook, ben] }, isActive: true },
-      select: {
-        id: true, employee: { select: { companyId: true, isActive: true } },
-        userRoles: { select: { role: { select: {
-          companyId: true, isActive: true, roleCode: true,
-        } } } },
-      },
-    });
-    const expected: readonly [string, string][] = [
-      [jai, 'PROCUREMENT_OFFICER'], [khaimook, 'PROJECT_MANAGER'], [ben, 'MANAGEMENT'],
-    ];
-    if (users.length !== 3 || expected.some(([id, requiredRole]) => {
-      const user = users.find(u => u.id === id);
-      return !user?.employee?.isActive || user.employee.companyId !== companyId ||
-        !user.userRoles.some(ur => ur.role.isActive &&
-          ur.role.companyId === companyId && ur.role.roleCode === requiredRole);
-    })) return fail('PUR10_NAMED_ACTORS_NOT_CURRENT');
-    return { jai, khaimook, ben };
+    return resolvePur10NamedActors(companyId, db);
   }
 
   private async source(auth: AuthenticatedUserContext, id: string, db: Tx | PrismaService, allowFinalized = false) {
