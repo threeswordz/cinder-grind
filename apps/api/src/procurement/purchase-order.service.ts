@@ -12,7 +12,8 @@ import { APPROVAL_STATE, ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
-import { bindXpApprovalSource } from '../authorization/xp-approval-binding';
+import { bindXpApprovalSource, bindXpConsolidatedPoApprovalSource } from '../authorization/xp-approval-binding';
+import { assertXpPoCommercial } from './xp-po-commercial';
 import { XpApprovalAction } from '../authorization/xp-approval-entry';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
@@ -1241,6 +1242,41 @@ export class PurchaseOrderService {
         action:action==='APPROVE'?'APPROVAL_APPROVE':'APPROVAL_REJECT',
         newValues:{approvalInstanceId:instance.id,approvalState:instance.approvalState}},tx);
       return this.getOrder(auth,order.id,tx);
+    });
+  }
+
+  // Internal only. Not registered on a controller. The database allocation
+  // hold prevents any consolidated record until the full admission migration.
+  async decideConsolidatedXp(context:AuditContext,orderId:string,action:XpApprovalAction,comment?:string){
+    return withXpAuthorityRead(this.prisma,context.auth,async scope=>{
+      const {tx,auth}=scope;
+      const bound=await bindXpConsolidatedPoApprovalSource(scope,this.access,orderId,action);
+      const maker=bound.makerUserIds[1];
+      if(!maker)throw this.orderNotFound();
+      const effective={...context,auth};
+      if(action==='APPROVE')await assertXpPoCommercial(scope,bound);
+      const instance=action==='APPROVE'
+        ? await this.approvals.approve(bound.approvalInstanceId,auth,maker,comment,async client=>{
+          if(client!==tx)throw new ConflictException({code:'XP_APPROVAL_TRANSACTION_MISMATCH'});
+          const {order,evidence}=await assertXpPoCommercial(scope,bound);
+          // A removed historical award has a zero successor floor, not an
+          // implicit exemption from its already-received quantity.
+          const familyAwards=await tx.purchaseOrderLine.findMany({where:{purchaseOrder:{
+            companyId:auth.companyId,poNumber:order.poNumber}},select:{quotationAwardId:true}});
+          const current=new Map(order.lines.map(l=>[l.quotationAwardId,l.quantity]));
+          for(const award of [...new Set(familyAwards.map(l=>l.quotationAwardId))].sort()){
+            await this.assertReceivedQuantityFloor(tx,order,award,current.get(award)??new Prisma.Decimal(0));
+          }
+          await this.audit.record({...effective,entityType:'PURCHASE_ORDER',entityId:orderId,
+            action:'PUR01_FINAL_QUOTE_POLICY',newValues:{approvalInstanceId:bound.approvalInstanceId,
+              poNumber:order.poNumber,revisionNo:order.revisionNo,projectIds:bound.projectIds,
+              supplierId:order.supplierId,...evidence}},tx);
+        },tx)
+        : await this.approvals.reject(bound.approvalInstanceId,auth,maker,comment,tx);
+      await this.audit.record({...effective,entityType:'PURCHASE_ORDER',entityId:orderId,
+        action:action==='APPROVE'?'APPROVAL_APPROVE':'APPROVAL_REJECT',
+        newValues:{approvalInstanceId:instance.id,approvalState:instance.approvalState}},tx);
+      return {id:orderId,approvalState:instance.approvalState};
     });
   }
 
