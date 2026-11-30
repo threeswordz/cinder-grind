@@ -20,6 +20,7 @@ import {editConsolidatedPoDraft,reviseConsolidatedPo,submitConsolidatedPo} from 
 import {recordXpPoDispatch,uploadXpPoDispatch,downloadXpPoDispatchEvidence} from '../procurement/xp-po-dispatch';
 import {readXpPur10,transitionXpPur10,finalizeXpPur10} from '../procurement/xp-po-cancellation';
 import {approvedXpPoPdf} from '../procurement/xp-po-pdf';
+import {changeXpRoot} from '../inventory/xp-root-lifecycle';
 import {captureXpDeliveryRoot} from '../inventory/xp-root-capture';
 import {uploadXpRootEvidence} from '../inventory/xp-root-evidence';
 import {executeXpRootCheck} from './xp-root-binding';
@@ -183,6 +184,14 @@ export class XpInventoryController{
   const bytes=await readBoundedUploadedDocument(file,boundedUploadLimit());
   return {data:await uploadXpRootEvidence(this.prisma,auth(r),this.access,this.storage,this.policy,{...v,rootId:id(rootId)},
    {originalname:file.originalname,mimetype:file.mimetype,size:file.size,buffer:bytes})};
+ }
+ @Post('roots/:id/return') @UseGuards(CsrfGuard) @RequirePermissions('inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view')
+ async returnRoot(@Req() r:AuthenticatedRequest,@Param('id') rootId:string,@Body() value:unknown){
+  return {data:await changeXpRoot(this.prisma,auth(r),this.access,id(rootId),'RETURN',value)};
+ }
+ @Post('roots/:id/void') @UseGuards(CsrfGuard) @RequirePermissions('inventory.receiving.view','inventory.receiving.edit','inventory.receipt.view','documents.document.view')
+ async voidRoot(@Req() r:AuthenticatedRequest,@Param('id') rootId:string,@Body() value:unknown){
+  return {data:await changeXpRoot(this.prisma,auth(r),this.access,id(rootId),'VOID',value)};
  }
  @Post('children/:id/check') @UseGuards(CsrfGuard) @RequirePermissions('inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view')
  async check(@Req() r:AuthenticatedRequest,@Param('id') childId:string,@Body() value:unknown){
