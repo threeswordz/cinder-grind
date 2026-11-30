@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ForbiddenException } from '@nestjs/common';
-import { xpRootDigest, assertXpChildRootReady, recordXpRootCheck } from './xp-root-binding';
+import { xpRootDigest, assertXpChildRootReady, recordXpRootCheck, xpRootCheckOperationDigest } from './xp-root-binding';
 
 test('root proof digest is deterministic and separates evidence, child and fact domains',()=>{
  const tuples=[['root','child','1.0000']];
@@ -24,16 +24,28 @@ test('legacy receiving row cannot acquire root proof through the release verifie
 
 test('root check issuance denies an otherwise permitted actor without the independent checker role',async()=>{
  const context={auth:{roleCodes:['PROJECT_MANAGER'],permissions:['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'],companyId:'company'},tx:{}} as unknown as Parameters<typeof recordXpRootCheck>[0];
- await assert.rejects(()=>recordXpRootCheck(context,{} as Parameters<typeof recordXpRootCheck>[1],{read:async()=>{throw new Error('must not read');}},'child',{expectedRootVersion:1,reason:'Synthetic check'}),ForbiddenException);
+ await assert.rejects(()=>recordXpRootCheck(context,{} as Parameters<typeof recordXpRootCheck>[1],{read:async()=>{throw new Error('must not read');}},'child',{requestKey:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',expectedRootVersion:1,reason:'Synthetic check'}),ForbiddenException);
 });
 test('root check issuance cannot manufacture a root from a legacy delivery',async()=>{
  const context={auth:{roleCodes:['PROCUREMENT_OFFICER'],permissions:['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'],companyId:'company'},tx:{receivingDelivery:{findFirst:async()=>({id:'child',projectId:'project',xpRootId:null,purchaseOrderId:'po'})}}} as unknown as Parameters<typeof recordXpRootCheck>[0];
- await assert.rejects(()=>recordXpRootCheck(context,{} as Parameters<typeof recordXpRootCheck>[1],{read:async()=>{throw new Error('must not read');}},'child',{expectedRootVersion:1,reason:'Synthetic check'}),ForbiddenException);
+ await assert.rejects(()=>recordXpRootCheck(context,{} as Parameters<typeof recordXpRootCheck>[1],{read:async()=>{throw new Error('must not read');}},'child',{requestKey:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',expectedRootVersion:1,reason:'Synthetic check'}),ForbiddenException);
 });
 
 test('root issuance denies invalid expected version or empty reason before reading any row',async()=>{
  const context={auth:{roleCodes:['PROCUREMENT_OFFICER'],permissions:['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'],companyId:'company'},tx:{}} as unknown as Parameters<typeof recordXpRootCheck>[0];
- for(const command of [{expectedRootVersion:0,reason:'Valid'},{expectedRootVersion:2147483647,reason:'Valid'},{expectedRootVersion:1,reason:'  '}]){
+ for(const command of [{requestKey:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',expectedRootVersion:0,reason:'Valid'},{requestKey:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',expectedRootVersion:2147483647,reason:'Valid'},{requestKey:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',expectedRootVersion:1,reason:'  '}]){
   await assert.rejects(()=>recordXpRootCheck(context,{} as Parameters<typeof recordXpRootCheck>[1],{read:async()=>{throw Error('must not read');}},'child',command),ForbiddenException);
  }
+});
+
+test('root check operation digest binds root, child, version and exact reason',()=>{
+ const command={requestKey:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',expectedRootVersion:1,reason:'Synthetic check'};
+ const digest=xpRootCheckOperationDigest('root','child',command);
+ assert.match(digest,/^[0-9a-f]{64}$/);
+ assert.equal(digest,xpRootCheckOperationDigest('root','child',{...command}));
+ for(const other of [xpRootCheckOperationDigest('different','child',command),xpRootCheckOperationDigest('root','different',command),xpRootCheckOperationDigest('root','child',{...command,expectedRootVersion:2}),xpRootCheckOperationDigest('root','child',{...command,reason:'Other'})])assert.notEqual(other,digest);
+});
+test('root check denies malformed operation key before database access',async()=>{
+ const context={auth:{roleCodes:['PROCUREMENT_OFFICER'],permissions:['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'],companyId:'company'},tx:{}} as unknown as Parameters<typeof recordXpRootCheck>[0];
+ await assert.rejects(()=>recordXpRootCheck(context,{} as Parameters<typeof recordXpRootCheck>[1],{read:async()=>{throw Error('must not read');}},'child',{requestKey:'invalid',expectedRootVersion:1,reason:'Synthetic check'}),ForbiddenException);
 });
