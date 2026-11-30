@@ -147,7 +147,7 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   type Root={id:string;version:number;status:string;children:Child[];evidence:Array<{id:string;purpose:string}>};
   const receiptHistory:string[]=[];
   let pendingReversals:string[]=[];
-  const receive=async(warehouseId:string,parts:Array<[string,number,string?]>,returnFirst=false,convertedStockUomId?:string)=>{
+  const receive=async(warehouseId:string,parts:Array<[string,number,string?]>,returnFirst=false,conversion?:{materialId:string;stockUomId:string})=>{
    const materials=[...new Set(parts.map(([, ,materialId])=>materialId??f.material.id))];
    const physicalLines=materials.map(materialId=>{
     const total=parts.filter(([, ,m])=>(m??f.material.id)===materialId).reduce((sum,[,qty])=>sum+qty,0).toString();
@@ -194,7 +194,7 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
     const receipt=(await call<Saved>(store,inventory+'/receipts','POST',{...key(),childId:child.id,expectedChildVersion:child.version})).id;
     const receiptPath=inventory+'/receipts/'+receipt;
     const expectedParts=parts.filter(([p])=>p===child.projectId);
-    const converted=!!convertedStockUomId&&expectedParts.some(([, ,m])=>(m??f.material.id)===f.material.id);
+    const converted=!!conversion&&expectedParts.some(([, ,m])=>(m??f.material.id)===conversion.materialId);
     if(converted){
      await call(store,receiptPath+'/submit','POST',{workflowCode:f.receiptWorkflow.workflowCode},422);
      assert.equal((await db.goodsReceipt.findUniqueOrThrow({where:{id:receipt}})).submittedAt,null);
@@ -216,14 +216,14 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
      const item=row.items.find(i=>i.materialId===materialId);assert.ok(item);
      assert.equal(item.quantity.toNumber(),qty);assert.equal(item.uomId,f.uom.id);
      const effect=effects.find(e=>e.goodsReceiptItemId===item.id);assert.ok(effect);
-     const isConverted=converted&&materialId===f.material.id;
+     const isConverted=converted&&materialId===conversion?.materialId;
      assert.deepEqual([effect.projectId,effect.warehouseId,effect.uomId,effect.quantity.toNumber()],
-      [child.projectId,warehouseId,isConverted?convertedStockUomId:f.uom.id,isConverted?qty*20:qty]);
+      [child.projectId,warehouseId,isConverted?conversion!.stockUomId:f.uom.id,isConverted?qty*20:qty]);
      const source=await db.materialUomReceiptSourcePin.findUnique({where:{receiptItemId:item.id}});
      const original=await db.xpGrOriginalUnitPin.findUnique({where:{receiptItemId:item.id}});
      if(isConverted){assert.ok(source);assert.equal(original,null);assert.ok(effect.materialUomEffectPin);
       assert.equal(source.sourceQuantity.toNumber(),qty);assert.equal(source.stockQuantity.toNumber(),qty*20);
-      assert.equal(source.stockUomId,convertedStockUomId);assert.equal(source.sourceUomId,f.uom.id);
+      assert.equal(source.stockUomId,conversion!.stockUomId);assert.equal(source.sourceUomId,f.uom.id);
      }else{assert.ok(original);assert.equal(source,null);assert.equal(effect.materialUomEffectPin,null);
       assert.equal(original.sourceQuantity.toNumber(),qty);assert.equal(original.sourceUomId,f.uom.id);
      }
@@ -288,7 +288,8 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   // DEC-050: one admitted XP receipt contains both converted and original-unit items.
   // Prepare a new synthetic award family; leave the previously proven order intact.
   const legacy=f.secondaryMaterial;assert.ok(legacy);
-  const convertedAward=await awardFor(db,f,project.id,3),legacyAward=await awardFor(db,f,project.id,2,legacy.id),
+  const freshMaterial=await db.material.create({data:{companyId:company.id,materialCode:'XP-CONVERTED',materialName:'Synthetic convertible material',defaultUomId:f.uom.id}});
+  const convertedAward=await awardFor(db,f,project.id,3,freshMaterial.id),legacyAward=await awardFor(db,f,project.id,2,legacy.id),
    otherAward=await awardFor(db,f,second.id,1,legacy.id);
   ({id}=await call<Saved>(buyer,purchase,'POST',{...key(),awardIds:[convertedAward.id,legacyAward.id,otherAward.id],remarks:'Synthetic mixed UOM'}));
   path=purchase+'/'+id;order=await call<Order>(buyer,path);
@@ -300,14 +301,14 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   const maintainer=await f.sessions.resolve(f.config.session.sessionToken);assert.ok(maintainer);
   const defs=app.get(MaterialUomService);
   const stockUnit=await db.unitOfMeasure.create({data:{companyId:company.id,uomCode:'XP-STOCK',uomName:'Synthetic canonical pieces',decimalPlaces:0}});
-  await defs.prepare({auth:maintainer},f.material.id,{...key(),stockUomId:stockUnit.id,reason:'Synthetic stock basis'});
-  await defs.revise({auth:maintainer},f.material.id,{...key(),expectedVersion:1,sourceUomId:f.uom.id,effectiveFrom:'2026-01-01',numerator:'20',denominator:'1',reason:'Synthetic initial ratio'});
-  await call(f.config,'/master-data/material-conversions/'+f.material.id+'/activation','POST',{...key(),expectedVersion:2,reason:'Disposable-only stock conversion'});
-  await receive(f.warehouse.id,[[project.id,3,f.material.id],[project.id,2,legacy.id]],false,stockUnit.id);
+  await defs.prepare({auth:maintainer},freshMaterial.id,{...key(),stockUomId:stockUnit.id,reason:'Synthetic stock basis'});
+  await defs.revise({auth:maintainer},freshMaterial.id,{...key(),expectedVersion:1,sourceUomId:f.uom.id,effectiveFrom:'2026-01-01',numerator:'20',denominator:'1',reason:'Synthetic initial ratio'});
+  await call(f.config,'/master-data/material-conversions/'+freshMaterial.id+'/activation','POST',{...key(),expectedVersion:2,reason:'Disposable-only stock conversion'});
+  await receive(f.warehouse.id,[[project.id,3,freshMaterial.id],[project.id,2,legacy.id]],false,{materialId:freshMaterial.id,stockUomId:stockUnit.id});
   const mixedReceipt=pendingReversals[0]!;
   assert.equal(await db.materialUomReceiptSourcePin.count({where:{receiptId:mixedReceipt}}),1);
   assert.equal(await db.xpGrOriginalUnitPin.count({where:{receiptId:mixedReceipt}}),1);
-  await defs.revise({auth:maintainer},f.material.id,{...key(),expectedVersion:2,sourceUomId:f.uom.id,effectiveFrom:'2026-01-01',numerator:'24',denominator:'1',reason:'Synthetic subsequent ratio'});
+  await defs.revise({auth:maintainer},freshMaterial.id,{...key(),expectedVersion:2,sourceUomId:f.uom.id,effectiveFrom:'2026-01-01',numerator:'24',denominator:'1',reason:'Synthetic subsequent ratio'});
   await reversePosted();
   assert.equal((await db.materialUomReceiptSourcePin.findFirstOrThrow({where:{receiptId:mixedReceipt}})).stockQuantity.toNumber(),60);
   assert.equal(receiptHistory.length,7);
