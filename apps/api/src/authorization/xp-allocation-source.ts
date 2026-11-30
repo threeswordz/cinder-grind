@@ -54,7 +54,7 @@ async function resolveAwards(
  const awards=await tx.quotationAward.findMany({where:{id:{in:awardIds},rfq:{companyId:auth.companyId}},include:awardShape});
  if(awards.length!==awardIds.length||!same(awards.map(a=>a.id),awardIds))deny();
  const projects=canonical(awards.map(a=>a.rfq.projectId));
- if(projects.length<(family?1:2)||projects.some(id=>!id))deny();
+ if(!projects.length||projects.some(id=>!id))deny();
  const scope=await access.scopeWhere(auth,tx);
  const visible=await tx.project.findMany({where:{AND:[scope,{companyId:auth.companyId,isActive:true,id:{in:projects}}]},select:{id:true}});
  if(visible.length!==projects.length||!same(visible.map(x=>x.id),projects))deny();
@@ -117,7 +117,7 @@ export async function resolveXpAffectedRevisionScope(
  const anchor=await tx.purchaseOrder.findFirst({where:{id:orderId,companyId:auth.companyId},select:{poNumber:true,supplierId:true}});
  if(!anchor)deny();
  const revisions=await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,poNumber:anchor.poNumber,id:{in:expected}},
-  select:{id:true,companyId:true,scopeKind:true,projectId:true,supplierId:true,lines:{select:{
+  select:{id:true,companyId:true,scopeKind:true,projectId:true,supplierId:true,approvalInstanceId:true,submittedAt:true,submittedByUserId:true,cancelledAt:true,lines:{select:{
    allocationCompanyId:true,allocationProjectId:true,purchaseRequestLine:{select:{purchaseRequest:{select:{companyId:true,projectId:true}}}},
    rfq:{select:{companyId:true,projectId:true}},supplierQuotation:{select:{companyId:true,supplierId:true}},
   }}}});
@@ -141,7 +141,8 @@ export async function resolveXpAffectedRevisionScope(
        l.supplierQuotation.companyId!==auth.companyId||l.supplierQuotation.supplierId!==r.supplierId)deny();
     ids.push(pid);
    }
-   if(canonical(ids).length<2)deny();
+   const draft=r.approvalInstanceId===null&&r.submittedAt===null&&r.submittedByUserId===null&&r.cancelledAt===null;
+   if(canonical(ids).length<(draft?1:2))deny();
    union.push(...ids);
   }else deny();
  }
