@@ -57,6 +57,13 @@ SELECT
     pg_catalog.has_table_privilege(session_user,oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
     OR pg_catalog.has_any_column_privilege(session_user,oid,'INSERT,UPDATE,REFERENCES')) AS "protectedTables",
   NOT EXISTS (SELECT 1 FROM authority_oids WHERE oid IS NULL OR pg_catalog.has_table_privilege(session_user,oid,'TRUNCATE,TRIGGER')) AS "authorityTableGuards",
+  -- Admission must prove the actual restricted reader can resolve authority
+  -- and durable proof, not merely that write privileges are absent.
+  NOT EXISTS (SELECT 1 FROM authority_oids WHERE oid IS NULL OR NOT pg_catalog.has_table_privilege(session_user,oid,'SELECT'))
+    AND pg_catalog.has_table_privilege(session_user,'public.xp_receiving_check_origins','SELECT')
+    AND pg_catalog.has_table_privilege(session_user,'public.xp_receiving_check_invalidations','SELECT') AS "authorityReadAccess",
+  NOT pg_catalog.has_table_privilege(session_user,'public.audit_logs','UPDATE,DELETE,TRUNCATE,TRIGGER')
+    AND NOT pg_catalog.has_any_column_privilege(session_user,'public.audit_logs','UPDATE') AS "auditAppendOnly",
   NOT EXISTS (SELECT 1 FROM function_oids f WHERE f.oid IS NULL
     OR pg_catalog.has_function_privilege(session_user,f.oid,'EXECUTE') IS DISTINCT FROM f.required_execute
     OR pg_catalog.has_function_privilege(session_user,f.oid,'EXECUTE WITH GRANT OPTION')
@@ -69,7 +76,7 @@ SELECT
 
 export const xpRuntimeRoleChecks = [
   'safeLogin','noTriggerBypass','noMembership','notOwner','noDdl','protectedTables',
-  'authorityTableGuards','functionPrivileges','triggersEnabled',
+  'authorityTableGuards','authorityReadAccess','auditAppendOnly','functionPrivileges','triggersEnabled',
 ] as const;
 type Check = typeof xpRuntimeRoleChecks[number];
 type RoleCheckRow = Record<Check, boolean>;

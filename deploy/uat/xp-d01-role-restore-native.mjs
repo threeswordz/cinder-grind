@@ -67,6 +67,7 @@ const rebuild=(database)=>{
  // and restricted write-interface admission remain separate mandatory gates.
  for(const fn of restricted)sql(database,'REVOKE ALL ON FUNCTION public.'+fn+' FROM PUBLIC;');
  for(const fn of restricted.slice(0,3))sql(database,'GRANT EXECUTE ON FUNCTION public.'+fn+' TO '+runtime+';');
+ sql(database,'GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,public.user_roles,public.role_permissions,public.employees,public.projects,public.project_members,public.approval_workflows,public.approval_steps,public.approval_step_roles,public.permissions,public.xp_receiving_check_origins,public.xp_receiving_check_invalidations TO '+runtime+';');
 };
 try{
  id=pod(['run','-d','--pull=never','--name','xp-role-'+randomUUID(),'-p','127.0.0.1::5432',
@@ -90,6 +91,10 @@ try{
  startupCheck(primary,runtime,runtimePassword,true);
  startupCheck(primary,'postgres',password,false);
  startupCheck(primary,runtime,runtimePassword,false,true);
+ sql(primary,'REVOKE SELECT ON public.xp_receiving_check_origins FROM '+runtime+';');startupCheck(primary,runtime,runtimePassword,false);
+ sql(primary,'GRANT SELECT ON public.xp_receiving_check_origins TO '+runtime+';');startupCheck(primary,runtime,runtimePassword,true);
+ sql(primary,'GRANT UPDATE(action) ON public.audit_logs TO '+runtime+';');startupCheck(primary,runtime,runtimePassword,false);
+ sql(primary,'REVOKE UPDATE(action) ON public.audit_logs FROM '+runtime+';');startupCheck(primary,runtime,runtimePassword,true);
  if(!pairOnly){
  stage='positive and negative privilege checks';
  check(primary,true);
@@ -142,7 +147,7 @@ try{
   replicationRoleAlterSystemDenied:true,restoredClusterParameterGrantDenied:true,roleMembershipDenied:true,columnGrantDenied:true,internalHelperDenied:true,
   dormantOriginDenied:true,publicExecuteDenied:true,disabledGuardDenied:true,restoreBeforeAclRebuildDenied:true,
   syntheticAclRebuildVerified:true,distinctMigrationRuntimeLogins:true,wrongTargetDenied:true,restorePairBeforeAclDenied:true,restorePairAfterAclPass:true,sourceAliasDenied:true,actualRuntimeGrantsChanged:false,fullSecurityAdmission:false}));
- }else console.log(JSON.stringify({status:'XP_D01_DATABASE_PAIR_STARTUP_PASS',postgres:'17.11',distinctLogins:true,wrongTargetDenied:true,sourceAliasDenied:true,restoreBeforeAclDenied:true,restoreAfterAclPass:true,runtimeStartupPass:true,ownerStartupDenied:true,leakedCredentialDenied:true,restoredStartupPass:true,priorPrivilegeCasesNotRepeated:true,fullSecurityAdmission:false}));
+ }else console.log(JSON.stringify({status:'XP_D01_DATABASE_PAIR_STARTUP_PASS',postgres:'17.11',distinctLogins:true,wrongTargetDenied:true,sourceAliasDenied:true,restoreBeforeAclDenied:true,restoreAfterAclPass:true,runtimeStartupPass:true,ownerStartupDenied:true,leakedCredentialDenied:true,missingAuthorityReadDenied:true,auditMutationDenied:true,restoredStartupPass:true,priorPrivilegeCasesNotRepeated:true,fullSecurityAdmission:false}));
 }catch{
  console.error('XP_D01_ROLE_RESTORE_PREFLIGHT_HOLD stage='+stage);
  process.exitCode=1;
