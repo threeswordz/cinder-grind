@@ -27,7 +27,7 @@ WITH
     ('public.xp_check_proof_immutable()',false),
     ('public.xp_security_audit_immutable()',false),
     ('public.xp_root_stage_hold()',false),('public.xp_root_legacy_child_hold()',false),('public.xp_root_document_link_hold()',false),
-    ('public.xp_root_proof_immutable()',false),('public.xp_root_bound_document_guard()',false),('public.xp_root_document_final_proof()',false)
+    ('public.xp_root_proof_immutable()',false),('public.xp_root_bound_document_guard()',false),('public.xp_root_document_final_proof()',false),('public.xp_root_check_final_proof()',false)
   ),
   -- Minimum shared-path DML contract, not the complete ERP ACL inventory.
   -- Table-level grants are required for Prisma's full-row reads/RETURNING.
@@ -100,6 +100,8 @@ WITH
     UNION ALL SELECT pg_catalog.to_regclass('public.xp_root_document_owners'), 'xp_root_document_final_proof', 'public.xp_root_document_final_proof()'
     UNION ALL SELECT pg_catalog.to_regclass('public.xp_delivery_root_evidence'), 'xp_root_document_final_proof', 'public.xp_root_document_final_proof()'
     UNION ALL SELECT pg_catalog.to_regclass('public.document_links'), 'xp_root_document_final_proof', 'public.xp_root_document_final_proof()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.'||name), 'xp_root_check_final_proof', 'public.xp_root_check_final_proof()'
+      FROM (VALUES ('xp_delivery_roots'),('xp_delivery_root_lines'),('xp_root_checks'),('xp_child_verified_bindings'),('xp_receiving_check_origins'),('receiving_deliveries'),('receiving_delivery_lines')) x(name)
   )
 SELECT
   session_user=current_user AND current_setting('session_replication_role')='origin'
@@ -139,6 +141,7 @@ SELECT
   NOT EXISTS (SELECT 1 FROM expected_guard_triggers e WHERE NOT EXISTS (
     SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid=e.relation AND t.tgname=e.name
     AND t.tgfoid=pg_catalog.to_regprocedure(e.fn) AND t.tgenabled='O' AND NOT t.tgisinternal
+    AND (e.name<>'xp_root_check_final_proof' OR (t.tgdeferrable AND t.tginitdeferred))
   )) AS "triggersEnabled"
 `;
 
