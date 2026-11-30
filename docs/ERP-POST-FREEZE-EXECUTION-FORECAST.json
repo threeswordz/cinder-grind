@@ -6,13 +6,13 @@
   "goLive": "3/10",
   "canonicalIssueBaselineHours": 1495,
   "canonicalMachineLedgerReconciliation": "Historical Event278 1614.25h minus119.25h frozen technical closure=1495h canonical issue baseline. Historical-rate comparator1317h=1495-(55+55+80)+(1+4+7). Conditional optimization assumptions252h; 1065h conditional plus51h unallocated=1116h working. Net201h comparator gap not earned retirement. Historical machine ledger immutable. Full evidentiary rebaseline remains provisional. 30 Nov: distinct 16h provisional duplicate UAT execution allowance removed; conditional1049 +51 unallocated=1100; historical comparator1317 and prior252h assumption retained separately; no earned runtime retirement.",
-  "previousProvisionalHours": 1081.5,
-  "previousConditionalOptimizedHours": 1030.5,
+  "previousProvisionalHours": 1079.5,
+  "previousConditionalOptimizedHours": 1028.5,
   "newlyIdentifiedScopeHours": 0,
   "reworkHours": "not measured; separately priced additional rework zero at recorded checkpoints; repair within provisional shared allowance",
-  "estimatedRemainingWorkRetiredHours": 2,
-  "revisedProvisionalHours": 1079.5,
-  "revisedConditionalOptimizedHours": 1028.5,
+  "estimatedRemainingWorkRetiredHours": 5,
+  "revisedProvisionalHours": 1074.5,
+  "revisedConditionalOptimizedHours": 1023.5,
   "actualLaborHours": null,
   "events": [
     {
@@ -312,6 +312,24 @@
       "source": "963dad5b942de50f2b8005acb59b7e631f274e77",
       "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7280417835",
       "basis": "Owner Mac actual API build/Nest HTTP disposable PostgreSQL test PASS; only incremental export and scoped authorization proof."
+    },
+    {
+      "package": "XP-01",
+      "before": 16,
+      "after": 13,
+      "retired": 3,
+      "source": "2bde00349b91edce8357670a339a9029bf5fe090",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7281185520",
+      "basis": "Owner Mac held-foundation checkpoint PASS. Incremental held security and restored catalog/startup proof only. No full admission or duplicate credit."
+    },
+    {
+      "package": "XP-02",
+      "before": 44,
+      "after": 42,
+      "retired": 2,
+      "source": "2bde00349b91edce8357670a339a9029bf5fe090",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7281185520",
+      "basis": "Owner Mac held-foundation checkpoint PASS. New allocation source/revision resolver tests only. No full admission or duplicate credit."
     }
   ],
   "packages": [
@@ -743,18 +761,26 @@
       "title": "Finalize formerly gated #245, BEN02/BEN03 and PM03 decisions",
       "lane": 5,
       "historicalPostFreezeBaselineHours": 20,
-      "conditionalPlanningHours": 16,
+      "conditionalPlanningHours": 13,
       "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
-      "exit": "Signed allocation/exception contract, no guessed thresholds"
+      "exit": "Signed allocation/exception contract, no guessed thresholds",
+      "remaining": 13,
+      "head": "2bde00349b91edce8357670a339a9029bf5fe090",
+      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7281185520",
+      "next": "Held foundation build, restricted role/restore and scope barrier tests passed; activation, full authority/runtime contract and independent review remain."
     },
     {
       "id": "XP-02",
       "title": "One supplier PO with multiple Project allocations",
       "lane": 5,
       "historicalPostFreezeBaselineHours": 50,
-      "conditionalPlanningHours": 44,
+      "conditionalPlanningHours": 42,
       "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
-      "exit": "A18/B2 source links, price and single commitment, cross-Company isolation"
+      "exit": "A18/B2 source links, price and single commitment, cross-Company isolation",
+      "remaining": 42,
+      "head": "2bde00349b91edce8357670a339a9029bf5fe090",
+      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7281185520",
+      "next": "Canonical allocation and affected revision scope unit tests passed; nullable header, actual PO adapter, dispatch, source consumer and integrated runtime remain."
     },
     {
       "id": "XP-03",
@@ -1006,7 +1032,7 @@
     "2": 4,
     "3": 353,
     "4": 164.5,
-    "5": 110,
+    "5": 105,
     "6": 154,
     "7": 242
   },
@@ -1079,20 +1105,20 @@
     }
   ],
   "latestCoordinationCycle": {
-    "previousWorkingHours": 1081.5,
-    "revisedWorkingHours": 1079.5,
+    "previousWorkingHours": 1079.5,
+    "revisedWorkingHours": 1074.5,
     "previousActiveHours": 12,
     "revisedActiveHours": 12,
     "newScopeHours": 0,
-    "retiredHours": 2,
+    "retiredHours": 5,
     "duplicateForecastReductionHours": 0,
     "actualLaborHours": null,
     "correctiveReworkHours": null,
-    "basis": "Owner Mac native authenticated HTTP/PostgreSQL ACC08 pass; no operational posting or acceptance.",
-    "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7280417835",
-    "integratedCandidate": "963dad5b942de50f2b8005acb59b7e631f274e77",
+    "basis": "Owner Mac XP01 held-foundation build/unit/role-restore pass; scope activation remains held, XP03 unchanged.",
+    "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7281185520",
+    "integratedCandidate": "2bde00349b91edce8357670a339a9029bf5fe090",
     "todayTargetHours": 1000,
-    "todayGapHours": 79.5
+    "todayGapHours": 74.5
   },
   "duplicateForecastReductionHours": 0,
   "acceleratedTargets": [
