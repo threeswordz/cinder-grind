@@ -112,6 +112,12 @@ test('ACC01 disposable HTTP administration, exact drafts and scoped reporting',a
    const drill=record((await call(viewer,'/journals/'+encodeURIComponent(command.sourceEventKey),200)).data);
    assert.equal(drill.id,journalId);assert.equal(drill.draftRevisionId,nextId);
    assert.equal((drill.lines as Array<{projectId:string|null}>)[0]?.projectId,assigned.id);
+   await call(undefined,'/periods/'+p+'/trial-balance-export',401);
+   await call(outsider,'/periods/'+p+'/trial-balance-export',404);
+   await call(viewer,'/periods/'+randomUUID()+'/trial-balance-export',404);
+   const report=record((await call(viewer,'/periods/'+p+'/trial-balance-export',200)).data);
+   assert.equal(report.totalDebit,'10.01');assert.equal(report.totalCredit,'10.01');assert.equal(report.journalCount,1);
+   assert.equal(report.basis,'PERIOD_MOVEMENTS_ONLY');assert.equal(report.syntheticOnly,true);
    const balances=(await call(viewer,'/periods/'+p+'/trial-balance',200)).data as Array<{accountId:string;net:string}>;
    assert.equal(balances.find(x=>x.accountId===debit)?.net,'10.01');
    await call(viewer,'/periods/'+p+'/drafts',200);await call(viewer,'/periods/'+p+'/journals',200);
@@ -129,6 +135,7 @@ test('ACC01 disposable HTTP administration, exact drafts and scoped reporting',a
    const permission=await db.permission.findUniqueOrThrow({where:{permissionCode:'accounting.synthetic.view'}});
    await db.rolePermission.deleteMany({where:{roleId:viewer.role.id,permissionId:permission.id}});
    await call(viewer,'/accounts',403);
+   await call(viewer,'/periods/'+p+'/trial-balance-export',403);
    assert.deepEqual(await Promise.all([db.payment.count(),db.supplierInvoice.count(),db.clientInvoice.count(),db.directCostPosting.count(),db.stockTransaction.count()]),before);
   }finally{await app.close();}
  }finally{await db.$disconnect();}
