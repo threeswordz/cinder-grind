@@ -1,39 +1,51 @@
-// DATA01–02: synthetic mapped master intake, source/target differential planning.
-// This does not replace PB7 CSV parsing or GL09 attestation.
+// DATA01–02: synthetic mapped master and Project/BOQ differential planning.
 export function planMasterIntake(source,target){
-  // Operates only on explicitly mapped synthetic snapshots. No I/O, UUID
-  // resolution, live services, stock creation or update/overwrite authority.
+  // Mapped synthetic snapshots only. Never resolve actual IDs, write, approve,
+  // calculate commercial amounts or activate accounting / HR policy.
   const definitions={
     company:{key:['companyCode'],fields:{companyCode:50,companyName:200,baseCurrencyCode:'THB',isActive:'bool'}},
     uom:{key:['companyCode','uomCode'],fields:{companyCode:50,uomCode:30,uomName:100,decimalPlaces:'precision',isActive:'bool'}},
     supplier:{key:['companyCode','supplierCode'],fields:{companyCode:50,supplierCode:50,supplierName:200,shortName:-100,isActive:'bool'}},
     employee:{key:['companyCode','employeeCode'],fields:{companyCode:50,employeeCode:50,employeeName:200,jobTitle:-150,isActive:'bool'}},
     material:{key:['companyCode','materialCode'],fields:{companyCode:50,materialCode:80,materialName:200,description:-10000,defaultUomCode:30,materialCategory:-150,isActive:'bool'}},
-    documentType:{key:['companyCode','documentTypeCode'],fields:{companyCode:50,documentTypeCode:80,documentTypeName:150,isActive:'bool'}}
+    documentType:{key:['companyCode','documentTypeCode'],fields:{companyCode:50,documentTypeCode:80,documentTypeName:150,isActive:'bool'}},
+    customer:{key:['companyCode','customerCode'],fields:{companyCode:50,customerCode:50,customerName:200,isActive:'bool'}},
+    status:{key:['companyCode','entityType','statusCode'],fields:{companyCode:50,entityType:'PROJECT',statusCode:80,isActive:'bool'}},
+    project:{key:['companyCode','projectCode'],fields:{companyCode:50,projectCode:50,projectName:200,customerCode:50,statusCode:80,contractValue:'d2',contractCurrencyCode:'THB',plannedStartDate:'date',plannedCompletionDate:'date',location:-500,description:-10000,isActive:'bool'}},
+    warehouse:{key:['companyCode','warehouseCode'],fields:{companyCode:50,warehouseCode:80,warehouseName:200,projectCode:-50,isSiteWarehouse:'bool',location:-500,isActive:'bool'}},
+    wbs:{key:['companyCode','projectCode','wbsCode'],fields:{companyCode:50,projectCode:50,wbsCode:80,wbsName:200,parentWbsCode:-80,isActive:'bool'}},
+    costCode:{key:['companyCode','costCode'],fields:{companyCode:50,costCode:80,costName:200,isActive:'bool'}},
+    boq:{key:['companyCode','projectCode'],fields:{companyCode:50,projectCode:50,boqName:200,currencyCode:'THB'}},
+    boqSection:{key:['companyCode','projectCode','sectionCode'],fields:{companyCode:50,projectCode:50,sectionCode:80,sectionName:200,sortOrder:'int32',isActive:'bool'}},
+    boqItem:{key:['companyCode','projectCode','itemCode'],fields:{companyCode:50,projectCode:50,sectionCode:80,itemCode:80,description:500,quantity:'d4',uomCode:30,rate:'d4',wbsCode:80,costCode:80,sortOrder:'int32',isActive:'bool'}}
   };
   const kinds=Object.keys(definitions),issues=[];
   const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&(Object.getPrototypeOf(x)===Object.prototype||Object.getPrototypeOf(x)===null);
   const safe=(v,max)=>typeof v==='string'&&v.length>0&&v.length<=max&&v.trim()===v&&v.normalize('NFC')===v&&!/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/u.test(v)&&!/^[=+\-@\uFEFF]/u.test(v);
   const token=(d,row)=>JSON.stringify(d.key.map(k=>row[k]));
-  const canonical=(d,row)=>JSON.stringify(Object.keys(d.fields).map(k=>row[k]));
+  const scaled=(v,n)=>{const [w,f='']=v.split('.');return BigInt(w)*10n**BigInt(n)+BigInt(f.padEnd(n,'0'));};
+  const decimal=(v,n)=>{if(typeof v!=='string')return false;const m=/^(0|[1-9][0-9]*)(?:\.([0-9]+))?$/.exec(v);return !!m&&m[1].length<=18-n&&(m[2]??'').length<=n;};
+  const day=v=>typeof v==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v)&&!v.startsWith('0000')&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+  const canonical=(d,row)=>JSON.stringify(Object.entries(d.fields).map(([k,t])=>t==='d2'||t==='d4'?String(scaled(row[k],Number(t[1]))):row[k]));
   const fail=(side,kind,row,code,field)=>issues.push({side,kind,row,code,...(field?{field}:{})});
+  function shape(obj,keys){
+    if(!plain(obj)||Reflect.ownKeys(obj).length!==keys.length)return false;
+    return keys.every(k=>{const d=Object.getOwnPropertyDescriptor(obj,k);return d?.enumerable&&Object.hasOwn(d,'value');});
+  }
   function index(snapshot,side){
     const tables=Object.fromEntries(kinds.map(k=>[k,new Map()]));
-    if(!plain(snapshot)||Object.keys(snapshot).length!==kinds.length||kinds.some(k=>!Object.hasOwn(snapshot,k))){
-      fail(side,'snapshot',0,'SNAPSHOT_SHAPE');return tables;
-    }
+    if(!shape(snapshot,kinds)){fail(side,'snapshot',0,'SNAPSHOT_SHAPE');return tables;}
     for(const kind of kinds){
       const rows=snapshot[kind],d=definitions[kind];
       if(!Array.isArray(rows)||rows.length>5000){fail(side,kind,0,'ROW_LIMIT_OR_SHAPE');continue;}
       for(const [i,row] of rows.entries()){
-        if(!plain(row)||Object.keys(row).length!==Object.keys(d.fields).length||Object.keys(d.fields).some(k=>!Object.hasOwn(row,k))){
-          fail(side,kind,i+1,'ROW_SHAPE');continue;
-        }
+        if(!shape(row,Object.keys(d.fields))){fail(side,kind,i+1,'ROW_SHAPE');continue;}
         let valid=true;
         for(const [field,type] of Object.entries(d.fields)){
           const v=row[field];
-          const ok=type==='bool'?typeof v==='boolean':type==='THB'?v==='THB':type==='precision'?Number.isInteger(v)&&v>=0&&v<=4:typeof type==='number'&&(type<0&&v===null||safe(v,Math.abs(type)));
-          if(!ok){fail(side,kind,i+1,'INVALID_FIELD',field);valid=false;}
+          const ok=type==='bool'?typeof v==='boolean':type==='THB'||type==='PROJECT'?v===type:type==='precision'?Number.isInteger(v)&&v>=0&&v<=4:type==='int32'?Number.isInteger(v)&&v>=0&&v<=2147483647:type==='date'?day(v):type==='d2'||type==='d4'?decimal(v,Number(type[1])):typeof type==='number'&&(type<0&&v===null||safe(v,Math.abs(type)));
+          const codeOk=!field.endsWith('Code')||type==='THB'||v===null||typeof v==='string'&&/^[A-Z0-9][A-Z0-9._-]*$/.test(v);
+          if(!ok||!codeOk){fail(side,kind,i+1,'INVALID_FIELD',field);valid=false;}
         }
         if(typeof row.companyCode!=='string'||!/^SYN_[A-Z0-9_]+$/.test(row.companyCode)){fail(side,kind,i+1,'SYNTHETIC_COMPANY_REQUIRED','companyCode');valid=false;}
         if(!valid)continue;
@@ -55,17 +67,59 @@ export function planMasterIntake(source,target){
     }
     for(const key of b[kind].keys())if(!a[kind].has(key))counts[kind].targetOnly++;
   }
-  // Both source and target must be internally coherent. A source dependency
-  // can be supplied by the target, never by another Company or inactive row.
-  for(const [side,tables] of [['source',a],['target',b]]){
-    const find=(kind,values)=>tables[kind].get(JSON.stringify(values))??(side==='source'?b[kind].get(JSON.stringify(values)):undefined);
+  const effective=Object.fromEntries(kinds.map(k=>[k,new Map([...b[k],...a[k]])]));
+  // Check target independently, then validate the complete proposed set,
+  // including target-only rows that can conflict with a new source row.
+  for(const [side,tables,own] of [['target',b,b],['source',effective,a]]){
+    const find=(kind,values)=>tables[kind].get(JSON.stringify(values))?.row;
+    const active=(kind,values)=>find(kind,values)?.isActive===true;
     for(const kind of kinds.filter(k=>k!=='company')){
-      for(const {row,index} of tables[kind].values()){
-        if(!find('company',[row.companyCode])?.row.isActive)fail(side,kind,index,'COMPANY_REFERENCE_NOT_ACTIVE');
-        if(kind==='material'&&!find('uom',[row.companyCode,row.defaultUomCode])?.row.isActive)fail(side,kind,index,'UOM_REFERENCE_NOT_ACTIVE');
+      for(const {row,index} of own[kind].values()){
+        const c=row.companyCode,p=row.projectCode;
+        const reject=(code,field)=>fail(side,kind,index,code,field);
+        if(!active('company',[c]))reject('COMPANY_REFERENCE_NOT_ACTIVE');
+        if(kind==='material'&&!active('uom',[c,row.defaultUomCode]))reject('UOM_REFERENCE_NOT_ACTIVE');
+        if(kind==='project'){
+          if(!active('customer',[c,row.customerCode]))reject('CUSTOMER_REFERENCE_NOT_ACTIVE');
+          if(!active('status',[c,'PROJECT',row.statusCode]))reject('STATUS_REFERENCE_NOT_ACTIVE');
+          if(row.plannedStartDate>row.plannedCompletionDate)reject('PROJECT_DATE_ORDER');
+        }
+        if(kind==='warehouse'&&(row.isSiteWarehouse!==(p!==null)))reject('WAREHOUSE_SCOPE_MISMATCH');
+        if(p!==undefined&&p!==null&&kind!=='project'&&!active('project',[c,p]))reject('PROJECT_REFERENCE_NOT_ACTIVE');
+        if(kind==='wbs'&&row.parentWbsCode!==null&&!active('wbs',[c,p,row.parentWbsCode]))reject('WBS_PARENT_NOT_ACTIVE');
+        if(kind==='boqSection'||kind==='boqItem'){
+          if(!find('boq',[c,p]))reject('BOQ_REFERENCE_MISSING');
+        }
+        if(kind==='boqItem'){
+          if(!active('boqSection',[c,p,row.sectionCode]))reject('BOQ_SECTION_NOT_ACTIVE');
+          if(!active('wbs',[c,p,row.wbsCode]))reject('WBS_REFERENCE_NOT_ACTIVE');
+          if(!active('costCode',[c,row.costCode]))reject('COST_CODE_REFERENCE_NOT_ACTIVE');
+          const u=find('uom',[c,row.uomCode]);
+          if(!u?.isActive)reject('UOM_REFERENCE_NOT_ACTIVE');
+          else if(scaled(row.quantity,4)%10n**BigInt(4-u.decimalPlaces)!==0n)reject('BOQ_QUANTITY_PRECISION');
+        }
       }
     }
+    const sites=new Map();
+    for(const {row} of tables.warehouse.values()){
+      if(row.isActive&&row.isSiteWarehouse){const k=JSON.stringify([row.companyCode,row.projectCode]);sites.set(k,(sites.get(k)??0)+1);}
+    }
+    for(const [k,{row,index}] of tables.project){
+      if(row.isActive&&(sites.get(k)??0)!==1)fail(side,'project',own.project.get(k)?.index??0,'SITE_WAREHOUSE_COUNT');
+    }
+    // Iterative traversal avoids recursive depth and quadratic cycle walks.
+    const done=new Set();
+    for(const [k,{row}] of tables.wbs){
+      const visited=new Set();let cur=k;
+      while(cur!==null&&!done.has(cur)){
+        if(visited.has(cur)){fail(side,'wbs',own.wbs.get(k)?.index??0,'WBS_CYCLE');break;}
+        visited.add(cur);const node=tables.wbs.get(cur)?.row;
+        cur=node?.parentWbsCode?JSON.stringify([node.companyCode,node.projectCode,node.parentWbsCode]):null;
+      }
+      for(const v of visited)done.add(v);
+    }
   }
-  // No raw codes/names/values, no action IDs or record payloads in the receipt.
+  // Source status rows are declarations only; not authorized status creation.
+  // No raw identifiers, commercial amounts, or actual import payload in output.
   return {status:issues.length?'HOLD':'SYNTHETIC_INSERT_PLAN_ONLY',counts,issues,writeCount:0,actualImport:false,productionAuthorized:false};
 }
