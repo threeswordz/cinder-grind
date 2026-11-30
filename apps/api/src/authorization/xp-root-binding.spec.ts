@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ForbiddenException } from '@nestjs/common';
-import { xpRootDigest, assertXpChildRootReady } from './xp-root-binding';
+import { xpRootDigest, assertXpChildRootReady, recordXpRootCheck } from './xp-root-binding';
 
 test('root proof digest is deterministic and separates evidence, child and fact domains',()=>{
  const tuples=[['root','child','1.0000']];
@@ -20,4 +20,13 @@ test('legacy receiving row cannot acquire root proof through the release verifie
   tx:{receivingDelivery:{findFirst:async()=>({id:'child',projectId:'project',xpRootId:null,purchaseOrderId:'po'})}}} as unknown as Parameters<typeof assertXpChildRootReady>[0];
  await assert.rejects(()=>assertXpChildRootReady(context,{} as Parameters<typeof assertXpChildRootReady>[1],
   {read:async()=>{throw new Error('must not read');}},'child','APPROVE'),ForbiddenException);
+});
+
+test('root check issuance denies an otherwise permitted actor without the independent checker role',async()=>{
+ const context={auth:{roleCodes:['PROJECT_MANAGER'],permissions:['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'],companyId:'company'},tx:{}} as unknown as Parameters<typeof recordXpRootCheck>[0];
+ await assert.rejects(()=>recordXpRootCheck(context,{} as Parameters<typeof recordXpRootCheck>[1],{read:async()=>{throw new Error('must not read');}},'child'),ForbiddenException);
+});
+test('root check issuance cannot manufacture a root from a legacy delivery',async()=>{
+ const context={auth:{roleCodes:['PROCUREMENT_OFFICER'],permissions:['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'],companyId:'company'},tx:{receivingDelivery:{findFirst:async()=>({id:'child',projectId:'project',xpRootId:null,purchaseOrderId:'po'})}}} as unknown as Parameters<typeof recordXpRootCheck>[0];
+ await assert.rejects(()=>recordXpRootCheck(context,{} as Parameters<typeof recordXpRootCheck>[1],{read:async()=>{throw new Error('must not read');}},'child'),ForbiddenException);
 });

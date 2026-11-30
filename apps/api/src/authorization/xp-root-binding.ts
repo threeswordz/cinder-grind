@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ProjectAccessService } from '../projects/project-access.service';
@@ -7,6 +7,8 @@ import { XpAuthorityReadTransaction } from './xp-authority-transaction';
 import { assertXpRootCheckerCurrent } from './xp-root-check-current';
 
 type ReleaseAction='CREATE'|'SUBMIT'|'APPROVE';
+type ProofAction=ReleaseAction|'ISSUE_CHECK';
+const checkerPermissions=['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'];
 const capabilities:Record<ReleaseAction,string>={CREATE:'inventory.receipt.create',SUBMIT:'inventory.receipt.submit',APPROVE:'inventory.receipt.approve'};
 function deny():never {throw new ForbiddenException({code:'XP_ROOT_CHECK_REQUIRED',detail:'Current verified receiving evidence is required.'});}
 function ordered<T extends {id:string}>(rows:readonly T[]):T[]{return [...rows].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);}
@@ -32,15 +34,36 @@ async function lockKey(context:XpAuthorityReadTransaction,key:string):Promise<vo
  * Requires the Company fence as the first transaction statement. The root
  * tables/allocations are still dormant in this stage: do not call from legacy
  * routes, grant access, create a root, or bypass the database admission hold.
- * Future issuance must calculate exactly these v1 digests after locking the
- * same facts, verifying bytes, and atomically writing the check/origin/bindings.
+ * Issuance shares exactly the same v1 digests and byte verification; root
+ * state transition, operation receipt and audit remain the caller's obligation.
  */
 export async function assertXpChildRootReady(
  context:XpAuthorityReadTransaction, access:ProjectAccessService,
  storage:Pick<DocumentStorage,'read'>, childId:string, action:ReleaseAction,
 ):Promise<void>{
+ await verifyXpRootProof(context,access,storage,childId,action);
+}
+
+/** Internal issuance primitive. Caller owns the same fenced transaction,
+ * operation key, root/child CHECKED transitions, events and audit. Failure
+ * must abort that entire transaction. No HTTP or legacy entry point;
+ * database stage hold and restricted role denial remain in force. */
+export async function recordXpRootCheck(
+ context:XpAuthorityReadTransaction, access:ProjectAccessService,
+ storage:Pick<DocumentStorage,'read'>, childId:string,
+):Promise<void>{
+ await verifyXpRootProof(context,access,storage,childId,'ISSUE_CHECK');
+}
+
+async function verifyXpRootProof(
+ context:XpAuthorityReadTransaction, access:ProjectAccessService,
+ storage:Pick<DocumentStorage,'read'>, childId:string, action:ProofAction,
+):Promise<void>{
  const {tx,auth}=context;
- if(!capabilities[action]||![capabilities[action],'inventory.receiving.view','documents.document.view'].every(p=>auth.permissions.includes(p)))deny();
+ const issuing=action==='ISSUE_CHECK';
+ if(action==='ISSUE_CHECK'){
+   if(!auth.roleCodes.includes('PROCUREMENT_OFFICER')||!checkerPermissions.every(p=>auth.permissions.includes(p)))deny();
+ }else if(!capabilities[action]||![capabilities[action],'inventory.receiving.view','documents.document.view'].every(p=>auth.permissions.includes(p)))deny();
  const child=await tx.receivingDelivery.findFirst({where:{id:childId,companyId:auth.companyId},select:{
    id:true,projectId:true,xpRootId:true,purchaseOrderId:true}});
  if(!child?.xpRootId||!child.purchaseOrderId)deny();
@@ -54,13 +77,14 @@ export async function assertXpChildRootReady(
  const lockedPo=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.purchase_orders WHERE id=${po.id}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
  if(lockedPo.length!==1||lockedPo[0]?.id!==po.id)deny();
  const awards=await tx.purchaseOrderLine.findMany({where:{purchaseOrderId:po.id},select:{quotationAwardId:true}});
+ for(const award of ids(awards.map(a=>a.quotationAwardId)))await lockKey(context,'po-award:'+award);
  for(const award of ids(awards.map(a=>a.quotationAwardId)))await lockKey(context,'receipt-award:'+award);
  const lockedRoot=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.xp_delivery_roots WHERE id=${child.xpRootId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
  if(lockedRoot.length!==1||lockedRoot[0]?.id!==child.xpRootId)deny();
  const lockedChildren=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.receiving_deliveries WHERE xp_root_id=${child.xpRootId}::uuid AND company_id=${auth.companyId}::uuid AND status<>'VOID' ORDER BY id FOR UPDATE NOWAIT`;
  const root=await tx.xpDeliveryRoot.findFirst({where:{id:child.xpRootId,companyId:auth.companyId},include:{
    purchaseOrder:{select:{id:true,companyId:true,scopeKind:true,projectId:true,poNumber:true,revisionNo:true,supplierId:true,cancelledAt:true,
-     approvalInstance:{select:{approvalState:true}},lines:{select:{id:true,allocationCompanyId:true,allocationProjectId:true,quotationAwardId:true,lineType:true,materialId:true,uomId:true}}}},
+     approvalInstance:{select:{approvalState:true}},lines:{select:{id:true,allocationCompanyId:true,allocationProjectId:true,quotationAwardId:true,lineType:true,materialId:true,uomId:true,quantity:true}}}},
    supplier:{select:{isActive:true}},warehouse:{select:{isActive:true,projectId:true}},
    lines:true,children:{where:{status:{not:'VOID'}},include:{lines:true}},
    owners:{include:{evidence:true,document:{include:{links:{select:{entityType:true,entityId:true}}}}}},
@@ -77,21 +101,28 @@ export async function assertXpChildRootReady(
    return l.allocationProjectId;
  }));
  if(projects.length<2||!same(awards.map(a=>a.quotationAwardId),root.purchaseOrder.lines.map(l=>l.quotationAwardId)))deny();
- const check=await tx.xpRootCheck.findFirst({where:{companyId:auth.companyId,rootId:root.id,revisionId:po.id,rootVersion:root.version}});
- if(!check)deny();
+ const existingCheck=await tx.xpRootCheck.findFirst({where:{companyId:auth.companyId,rootId:root.id,revisionId:po.id,rootVersion:root.version}});
  const makerIds=ids([root.createdByUserId,...root.children.map(c=>c.createdByUserId)]);
- if(makerIds.includes(check.checkerUserId))deny();
- await assertXpRootCheckerCurrent(context,access,{checkId:check.id,revisionId:po.id,projectIds:projects,makerUserIds:makerIds});
+ if(issuing){
+   if(existingCheck||makerIds.includes(auth.userId))deny();
+   const scoped=await tx.project.findMany({where:{AND:[childScope,{companyId:auth.companyId,isActive:true,id:{in:projects}}]},select:{id:true}});
+   if(!same(scoped.map(p=>p.id),projects))deny();
+ }else if(!existingCheck)deny();
+ const check=existingCheck??{id:randomUUID(),checkerUserId:auth.userId,checkedAt:root.children[0]?.checkedAt};
+ const checkedAt=check.checkedAt;
+ if(!checkedAt||makerIds.includes(check.checkerUserId))deny();
+ if(!issuing)await assertXpRootCheckerCurrent(context,access,{checkId:check.id,revisionId:po.id,projectIds:projects,makerUserIds:makerIds});
 
  const rootLines=new Map(root.lines.map(l=>[l.id,l]));
  const orderLines=new Map(root.purchaseOrder.lines.map(l=>[l.id,l]));
  const sums=new Map<string,{observed:Prisma.Decimal;good:Prisma.Decimal}>();
  const used=new Set<string>();
  const childTuples:unknown[]=[];
+ const bindings:{childId:string;childVersion:number;projectId:string;lineSetDigest:string}[]=[];
  const activeChildren=ordered(root.children);
  if(!activeChildren.some(c=>c.id===child.id)||new Set(activeChildren.map(c=>c.projectId)).size!==activeChildren.length)deny();
  for(const c of activeChildren){
-   if(c.status!=='CHECKED'||c.checkedByUserId!==check.checkerUserId||!c.checkedAt||c.companyId!==auth.companyId||
+   if(c.status!=='CHECKED'||c.checkedByUserId!==check.checkerUserId||!c.checkedAt||c.checkedAt.getTime()!==checkedAt.getTime()||c.companyId!==auth.companyId||
      c.xpRootId!==root.id||c.purchaseOrderId!==po.id||c.supplierId!==root.supplierId||c.warehouseId!==root.warehouseId||
      c.receivedAt.getTime()!==root.receivedAt.getTime()||c.poLinkDueAt.getTime()!==root.poLinkDueAt.getTime()||
      !projects.includes(c.projectId)||(root.warehouse.projectId!==null&&root.warehouse.projectId!==c.projectId)||!c.lines.length)deny();
@@ -102,16 +133,20 @@ export async function assertXpChildRootReady(
      if(l.xpRootId!==root.id||!physical||!source||source.allocationProjectId!==c.projectId||
        source.lineType!=='MATERIAL'||source.materialId!==l.materialId||physical.materialId!==l.materialId||
        source.uomId!==l.uomId||physical.uomId!==l.uomId||used.has(source.id)||
-       l.observedQuantity.lte(0)||l.goodQuantity.gt(l.observedQuantity))deny();
+       l.observedQuantity.lte(0)||l.goodQuantity.gt(l.observedQuantity)||l.goodQuantity.gt(source.quantity))deny();
      used.add(source.id);
      const sum=sums.get(physical.id)??{observed:new Prisma.Decimal(0),good:new Prisma.Decimal(0)};
      sums.set(physical.id,{observed:sum.observed.plus(l.observedQuantity),good:sum.good.plus(l.goodQuantity)});
      return [l.id,physical.id,source.id,l.lineNo,l.materialId,l.uomId,qty(l.observedQuantity),qty(l.goodQuantity),l.condition,l.note];
    });
    const lineDigest=xpRootDigest('child-lines',lineTuples);
-   const binding=await tx.xpChildVerifiedBinding.findFirst({where:{companyId:auth.companyId,rootId:root.id,rootCheckId:check.id,
-     childId:c.id,childVersion:c.version,projectId:c.projectId},select:{lineSetDigest:true}});
-   if(binding?.lineSetDigest!==lineDigest)deny();
+   if(issuing){
+     bindings.push({childId:c.id,childVersion:c.version,projectId:c.projectId,lineSetDigest:lineDigest});
+   }else{
+     const binding=await tx.xpChildVerifiedBinding.findFirst({where:{companyId:auth.companyId,rootId:root.id,rootCheckId:check.id,
+       childId:c.id,childVersion:c.version,projectId:c.projectId},select:{lineSetDigest:true}});
+     if(binding?.lineSetDigest!==lineDigest)deny();
+   }
    childTuples.push([c.id,c.projectId,c.version,c.createdByUserId,c.checkedByUserId,c.checkedAt.toISOString(),c.qualityRequired,lineDigest]);
  }
  const physicalTuples=ordered(root.lines).map(l=>{
@@ -119,11 +154,11 @@ export async function assertXpChildRootReady(
    if(!sum||!sum.observed.eq(l.observedQuantity)||!sum.good.eq(l.goodQuantity)||l.observedQuantity.lte(0)||l.goodQuantity.gt(l.observedQuantity))deny();
    return [l.id,l.physicalLineNo,l.materialId,l.uomId,qty(l.observedQuantity),qty(l.goodQuantity)];
  });
- const allocationTuples=ordered(root.purchaseOrder.lines).map(l=>[l.id,l.allocationCompanyId,l.allocationProjectId,l.quotationAwardId,l.lineType,l.materialId,l.uomId]);
+ const allocationTuples=ordered(root.purchaseOrder.lines).map(l=>[l.id,l.allocationCompanyId,l.allocationProjectId,l.quotationAwardId,l.lineType,l.materialId,l.uomId,qty(l.quantity)]);
  const facts=xpRootDigest('facts',[[root.id,root.companyId,po.id,root.version,root.captureDigest,root.supplierId,root.warehouseId,
    root.receivedAt.toISOString(),root.poLinkDueAt.toISOString(),root.createdByUserId,root.receiverName,root.externalReference],
    allocationTuples,physicalTuples,childTuples]);
- if(facts!==check.factsDigest)deny();
+ if(!issuing&&facts!==existingCheck?.factsDigest)deny();
 
  // Evidence ownership must be exclusive, not a generic PROJECT or child
  // alias. Superseded evidence remains immutable history; only current bytes
@@ -153,5 +188,17 @@ export async function assertXpChildRootReady(
      e.recordedAt.toISOString(),e.supersedesId,d.storageProvider,d.storageKey,d.fileSizeBytes]);
  }
  if(!['DELIVERY_NOTE','RECEIVER_SIGNATURE','CONDITION_PHOTO',...(activeChildren.some(c=>c.qualityRequired)?['QUALITY_RESULT']:[])].every(p=>purposes.has(p)))deny();
- if(xpRootDigest('evidence',evidenceTuples)!==check.evidenceDigest)deny();
+ const evidenceDigest=xpRootDigest('evidence',evidenceTuples);
+ if(!issuing){
+   if(evidenceDigest!==existingCheck?.evidenceDigest)deny();
+   return;
+ }
+ // All canonical facts and actual bytes are verified before any proof write.
+ // Origin records the effective fenced request, not caller-supplied roles,
+ // Projects, session or a fabricated check ID. FK order: check -> origin -> bindings.
+ await tx.xpRootCheck.create({data:{id:check.id,companyId:auth.companyId,rootId:root.id,revisionId:po.id,
+   rootVersion:root.version,checkerUserId:auth.userId,checkedAt,factsDigest:facts,evidenceDigest}});
+ await tx.$executeRaw`SELECT public.xp_check_origin_record(${auth.companyId}::uuid,${auth.userId}::uuid,${auth.sessionId}::uuid,
+   ${check.id}::uuid,${po.id}::uuid,${ids(auth.roleCodes)}::text[],${ids(auth.permissions)}::text[],${projects}::uuid[])`;
+ await tx.xpChildVerifiedBinding.createMany({data:bindings.map(binding=>({...binding,companyId:auth.companyId,rootId:root.id,rootCheckId:check.id}))});
 }
