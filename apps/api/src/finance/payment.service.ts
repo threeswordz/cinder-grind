@@ -113,18 +113,18 @@ export class PaymentService {
           },
           orderBy: [{ subcontractorName: 'asc' }, { subcontractorCode: 'asc' }],
         }),
-        this.prisma.supplierInvoice.findMany({
-          where: { companyId: auth.companyId, projectId, state: 'APPROVED', currencyCode: 'THB' },
-          select: {
-            id: true,
-            supplierId: true,
-            supplierInvoiceNumber: true,
-            supplierReference: true,
-            currencyCode: true,
-            totalAmount: true,
-          },
-          orderBy: [{ invoiceDate: 'asc' }, { supplierInvoiceNumber: 'asc' }],
-        }),
+        this.prisma.$queryRaw<Array<{
+          id: string; supplierId: string; supplierInvoiceNumber: string;
+          supplierReference: string; currencyCode: string; totalAmount: Prisma.Decimal;
+        }>>`
+          SELECT i.id, i.supplier_id AS "supplierId", i.supplier_invoice_number AS "supplierInvoiceNumber",
+            i.supplier_reference AS "supplierReference", i.currency_code AS "currencyCode", i.total_amount AS "totalAmount"
+          FROM public.supplier_invoices i
+          WHERE i.company_id=${auth.companyId}::uuid AND i.project_id=${projectId}::uuid
+            AND i.state='APPROVED' AND i.currency_code='THB'
+            AND public.xp_finance_invoice_legacy_allowed(i.id,i.company_id,i.project_id,i.supplier_id)
+          ORDER BY i.invoice_date ASC,i.supplier_invoice_number ASC
+        `,
         this.prisma.clientInvoice.findMany({
           where: { companyId: auth.companyId, projectId, state: 'APPROVED', currencyCode: 'THB' },
           select: {
@@ -899,6 +899,17 @@ export class PaymentService {
           code: 'PAYMENT_SUPPLIER_TARGET_INVALID',
           detail:
             'Supplier allocation requires an approved same-Company, same-Project, same-Supplier invoice in base currency.',
+        });
+      }
+      const [source] = await tx.$queryRaw<Array<{ allowed: boolean }>>`
+        SELECT public.xp_finance_invoice_legacy_allowed(
+          ${target.id}::uuid,${payment.companyId}::uuid,${payment.projectId}::uuid,${payment.supplierId}::uuid
+        ) AS allowed
+      `;
+      if (source?.allowed !== true) {
+        throw new UnprocessableEntityException({
+          code: 'PAYMENT_SUPPLIER_TARGET_INVALID',
+          detail: 'Supplier allocation requires an eligible single-Project invoice source.',
         });
       }
       const rows = await tx.supplierPaymentAllocation.findMany({

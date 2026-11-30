@@ -2363,7 +2363,14 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       'Approved for Payment test',
     );
     assert.equal(supplierApproved.state, 'APPROVED');
-
+    const [legacyTarget] = await prisma.$queryRaw<Array<{allowed:boolean; foreignProject:boolean; missing:boolean}>>`
+      SELECT public.xp_finance_invoice_legacy_allowed(${supplierApproved.id}::uuid,${company.id}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS allowed,
+        public.xp_finance_invoice_legacy_allowed(${supplierApproved.id}::uuid,${company.id}::uuid,${randomUUID()}::uuid,${supplier.id}::uuid) AS "foreignProject",
+        public.xp_finance_invoice_legacy_allowed(${randomUUID()}::uuid,${company.id}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS missing
+    `;
+    assert.deepEqual(legacyTarget,{allowed:true,foreignProject:false,missing:false});
+    const paymentOptions=await payments.options(makerAuth,project.id);
+    assert.ok(paymentOptions.supplierInvoices.some(i=>i.id===supplierApproved.id));
     const clientDraft = await clientFinance.create(
       { auth: makerAuth },
       project.id,
