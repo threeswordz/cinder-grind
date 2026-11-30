@@ -122,16 +122,23 @@ export async function readXpRoot(prisma:PrismaService,request:AuthenticatedUserC
   const family=await bindXpPoFamily(context,access,anchor.purchaseOrderId);
   const root=await tx.xpDeliveryRoot.findFirst({where:{id:anchor.id,companyId:auth.companyId,purchaseOrderId:family.order.id},
    select:{id:true,purchaseOrderId:true,warehouseId:true,version:true,status:true,receivedAt:true,receiverName:true,externalReference:true,
-    children:{orderBy:{id:'asc'},select:childShape},owners:{select:{evidence:{select:{id:true,purpose:true,signatureConfirmed:true,recordedAt:true,supersedesId:true}},
+    replacements:{select:{id:true}},children:{orderBy:{id:'asc'},select:childShape},owners:{select:{evidence:{select:{id:true,purpose:true,signatureConfirmed:true,recordedAt:true,supersedesId:true}},
     document:{select:{isActive:true}}}}}});
   if(!root||!root.children.length||root.children.some(c=>!family.projectIds.includes(c.projectId)))deny();
   const children=root.children.map(projectXpChild);
+  const unbound=children.every(c=>!c.receipt);
+  const current=!family.order.cancelledAt&&family.order.approvalInstance?.approvalState==='APPROVED'&&!family.family.some(o=>o.revisionNo>family.order.revisionNo&&o.approvalInstance?.approvalState==='APPROVED');
+  const mutable=unbound&&current&&['HELD','CHECKED'].includes(root.status)&&children.every(c=>c.status===root.status);
+  const edit=maker&&auth.permissions.includes('inventory.receiving.edit');
   const evidence=root.owners.flatMap(o=>o.evidence.map(e=>({...e,active:o.document.isActive})));
   const superseded=new Set(evidence.flatMap(e=>e.supersedesId?[e.supersedesId]:[]));
   return {id:root.id,orderId:root.purchaseOrderId,warehouseId:root.warehouseId,version:root.version,status:root.status,
    receivedAt:root.receivedAt.toISOString(),receiverName:root.receiverName,externalReference:root.externalReference,
-   canAttach:maker&&root.status==='HELD'&&['inventory.receiving.edit','documents.document.upload','documents.document.link'].every(p=>auth.permissions.includes(p)),
-   canCheck:checker&&anchor.createdByUserId!==auth.userId&&root.status==='HELD',
+   canAttach:mutable&&maker&&root.status==='HELD'&&['inventory.receiving.edit','documents.document.upload','documents.document.link'].every(p=>auth.permissions.includes(p)),
+   canCheck:mutable&&checker&&anchor.createdByUserId!==auth.userId&&root.status==='HELD',
+   canReturn:mutable&&checker&&anchor.createdByUserId!==auth.userId,
+   canVoid:mutable&&edit,
+   canReplace:current&&unbound&&edit&&root.status==='VOID'&&children.every(c=>c.status==='VOID')&&!root.replacements.length&&auth.permissions.includes('inventory.receiving.link_po'),
    children,evidence:evidence.map(e=>({id:e.id,purpose:e.purpose,signatureConfirmed:e.signatureConfirmed,recordedAt:e.recordedAt.toISOString(),
     active:e.active&&!superseded.has(e.id),supersedesId:e.supersedesId}))};
  });
