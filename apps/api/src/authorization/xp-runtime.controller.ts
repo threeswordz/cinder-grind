@@ -1,4 +1,4 @@
-import {Body,Controller,Get,Post,Patch,Param,Req,UploadedFile,UseGuards,UseInterceptors,UnprocessableEntityException,ForbiddenException,StreamableFile} from '@nestjs/common';
+import {Body,Controller,Get,Post,Patch,Param,Query,Req,UploadedFile,UseGuards,UseInterceptors,UnprocessableEntityException,ForbiddenException,StreamableFile} from '@nestjs/common';
 import {FileInterceptor} from '@nestjs/platform-express';
 import {AuthGuard} from '../auth/auth.guard';
 import {CsrfGuard} from '../auth/csrf.guard';
@@ -22,7 +22,7 @@ import {approvedXpPoPdf} from '../procurement/xp-po-pdf';
 import {captureXpDeliveryRoot} from '../inventory/xp-root-capture';
 import {uploadXpRootEvidence} from '../inventory/xp-root-evidence';
 import {executeXpRootCheck} from './xp-root-binding';
-import {readXpPo,readXpChild,readXpRoot,readXpDispatch} from './xp-read-projections';
+import {readXpPo,readXpChild,readXpRoot,readXpDispatch,listXpOrders,listXpChildren,listXpRoots} from './xp-read-projections';
 import {inventoryUuid,requiredInventoryString} from '../inventory/inventory-validation';
 import {receivingVersion} from '../inventory/receiving-contract';
 
@@ -54,6 +54,8 @@ export class XpProcurementController{
   private readonly numbers:NumberSequenceService,private readonly audit:AuditService,private readonly approvals:ApprovalService,
   private readonly orders:PurchaseOrderService){}
  private deps(){return {access:this.access,audit:this.audit,approvals:this.approvals};}
+ @Get('orders') @RequirePermissions('procurement.po.view')
+ async list(@Req() r:AuthenticatedRequest,@Query('after') after?:string){return {data:await listXpOrders(this.prisma,auth(r),this.access,after===undefined?undefined:id(after))};}
  @Get('orders/:id') @RequirePermissions('procurement.po.view')
  async get(@Req() r:AuthenticatedRequest,@Param('id') orderId:string){return {data:await readXpPo(this.prisma,auth(r),this.access,id(orderId))};}
  @Post('orders') @UseGuards(CsrfGuard) @RequirePermissions('procurement.po.create')
@@ -112,6 +114,12 @@ export class XpProcurementController{
 export class XpInventoryController{
  constructor(private readonly prisma:PrismaService,private readonly access:ProjectAccessService,private readonly receipts:GoodsReceiptService,
   private readonly storage:DocumentStorage,private readonly policy:DocumentPolicyService){}
+ @Get('orders/:id/roots') @RequirePermissions('inventory.receiving.view','inventory.receipt.view','documents.document.view')
+ async roots(@Req() r:AuthenticatedRequest,@Param('id') orderId:string){return {data:await listXpRoots(this.prisma,auth(r),this.access,id(orderId))};}
+ @Get('projects/:id/children') @RequirePermissions('inventory.receiving.view','inventory.receipt.view')
+ async children(@Req() r:AuthenticatedRequest,@Param('id') projectId:string,@Query('after') after?:string){
+  return {data:await listXpChildren(this.prisma,auth(r),this.access,id(projectId),after===undefined?undefined:id(after))};
+ }
  @Get('roots/:id') @RequirePermissions('inventory.receiving.view','inventory.receipt.view','documents.document.view')
  async root(@Req() r:AuthenticatedRequest,@Param('id') rootId:string){return {data:await readXpRoot(this.prisma,auth(r),this.access,id(rootId))};}
  @Get('children/:id') @RequirePermissions('inventory.receiving.view','inventory.receipt.view')

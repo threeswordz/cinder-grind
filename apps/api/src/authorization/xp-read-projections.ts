@@ -15,6 +15,7 @@ const childShape=Prisma.validator<Prisma.ReceivingDeliverySelect>()({
  qualityRequired:true,xpRootId:true,purchaseOrderId:true,
  purchaseOrder:{select:{id:true,companyId:true,scopeKind:true,projectId:true}},
  xpRoot:{select:{id:true,companyId:true,purchaseOrderId:true,warehouseId:true}},
+ goodsReceipt:{select:{id:true,companyId:true,projectId:true,warehouseId:true,purchaseOrderId:true,receiptNumber:true,submittedAt:true,postedAt:true,reversedAt:true,approvalInstance:{select:{approvalState:true}}}},
  lines:{orderBy:{lineNo:'asc'},select:{id:true,lineNo:true,materialId:true,uomId:true,observedQuantity:true,goodQuantity:true,condition:true,
   xpRootId:true,xpRootLineId:true,xpRootLine:{select:{rootId:true,companyId:true,materialId:true,uomId:true}},
   purchaseOrderLine:{select:{purchaseOrderId:true,allocationCompanyId:true,allocationProjectId:true,materialId:true,uomId:true,description:true,uomCodeSnapshot:true}}}},
@@ -29,6 +30,8 @@ export function projectXpChild(child:Child){
   child.xpRoot.warehouseId!==child.warehouseId||child.purchaseOrder?.id!==child.purchaseOrderId||
   child.purchaseOrder.companyId!==child.companyId||child.purchaseOrder.scopeKind!=='CONSOLIDATED'||
   child.purchaseOrder.projectId!==null||!child.lines.length)deny();
+ const gr=child.goodsReceipt;
+ if(gr&&(gr.companyId!==child.companyId||gr.projectId!==child.projectId||gr.warehouseId!==child.warehouseId||gr.purchaseOrderId!==child.purchaseOrderId))deny();
  const lines=child.lines.map(line=>{
   const source=line.purchaseOrderLine,physical=line.xpRootLine;
   if(!source||!physical||!line.xpRootLineId||line.xpRootId!==child.xpRootId||
@@ -42,7 +45,9 @@ export function projectXpChild(child:Child){
  });
  return {id:child.id,projectId:child.projectId,warehouseId:child.warehouseId,
   receivedAt:child.receivedAt.toISOString(),poLinkDueAt:child.poLinkDueAt.toISOString(),
-  status:child.status,version:child.version,qualityRequired:child.qualityRequired,lines};
+  status:child.status,version:child.version,qualityRequired:child.qualityRequired,
+  receipt:gr?{id:gr.id,receiptNumber:gr.receiptNumber,submittedAt:gr.submittedAt?.toISOString()??null,
+   postedAt:gr.postedAt?.toISOString()??null,reversedAt:gr.reversedAt?.toISOString()??null,approvalState:gr.approvalInstance?.approvalState??null}:null,lines};
 }
 
 export async function readXpChild(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,childId:string){
@@ -139,5 +144,71 @@ export async function readXpDispatch(prisma:PrismaService,request:AuthenticatedU
   if(rows.some(r=>JSON.stringify(r.projectIds)!==JSON.stringify(projects)))deny();
   return rows.map(r=>({id:r.id,kind:r.kind,channel:r.channel,recipient:r.recipient,evidenceReference:r.evidenceReference,
    pdfFileName:r.pdfFileName,acknowledgesEventId:r.acknowledgesEventId,recordedAt:r.recordedAt.toISOString()}));
+ });
+}
+
+// All rows are filtered before pagination. An inaccessible revision anywhere
+// in the family excludes the entire family from the commercial register.
+export async function listXpOrders(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,after?:string){
+ if(after!==undefined)validateId(after);
+ return withXpAuthorityRead(prisma,request,async context=>{
+  const {tx,auth}=context;
+  if(!auth.permissions.includes('procurement.po.view'))deny();
+  const scope=await access.scopeWhere(auth,tx);
+  const visible=await tx.project.findMany({where:{AND:[scope,{companyId:auth.companyId,isActive:true}]},select:{id:true}});
+  if(!visible.length)return {items:[],nextCursor:null};
+  const ids=visible.map(v=>v.id);
+  const rows=await tx.$queryRaw<{id:string;poNumber:string}[]>(Prisma.sql`
+   SELECT o.id,o.po_number AS "poNumber" FROM public.purchase_orders o
+   WHERE o.company_id=${auth.companyId}::uuid AND o.scope_kind='CONSOLIDATED' AND o.project_id IS NULL AND o.currency_code='THB'
+   ${after?Prisma.sql`AND o.id>${after}::uuid`:Prisma.empty}
+   AND NOT EXISTS (SELECT 1 FROM public.purchase_orders f WHERE f.company_id=o.company_id AND f.po_number=o.po_number
+     AND (f.scope_kind<>'CONSOLIDATED' OR f.project_id IS NOT NULL OR f.currency_code IS DISTINCT FROM 'THB'
+       OR (SELECT count(DISTINCT l.allocation_project_id) FROM public.purchase_order_lines l WHERE l.purchase_order_id=f.id)<2
+       OR EXISTS(SELECT 1 FROM public.purchase_order_lines l WHERE l.purchase_order_id=f.id
+        AND (l.allocation_company_id IS DISTINCT FROM o.company_id OR l.allocation_project_id IS NULL OR NOT (l.allocation_project_id=ANY(${ids}::uuid[]))))))
+   ORDER BY o.id LIMIT 51`);
+  const items=[];
+  for(const row of rows.slice(0,50)){
+   const family=await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,poNumber:row.poNumber},orderBy:{revisionNo:'asc'},
+    select:{id:true,revisionNo:true,previousRevisionId:true,supplierId:true,displayNumber:true,poNumber:true,submittedAt:true,cancelledAt:true,
+      approvalInstance:{select:{approvalState:true}}}});
+   if(!family.length||family.some((f,i)=>f.revisionNo!==i||f.previousRevisionId!==(i===0?null:family[i-1]!.id)))deny();
+   await resolveXpAffectedRevisionScope(context,access,row.id,family.map(f=>f.id));
+   const o=family.find(f=>f.id===row.id);if(!o)deny();
+   items.push({id:o.id,number:o.displayNumber??o.poNumber,revisionNo:o.revisionNo,supplierId:o.supplierId,
+    submittedAt:o.submittedAt?.toISOString()??null,cancelledAt:o.cancelledAt?.toISOString()??null,
+    approvalState:o.approvalInstance?.approvalState??null,isLatest:o.id===family.at(-1)?.id});
+  }
+  return {items,nextCursor:rows.length>50?items.at(-1)!.id:null};
+ });
+}
+
+export async function listXpChildren(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,projectId:string,after?:string){
+ validateId(projectId);if(after!==undefined)validateId(after);
+ return withXpAuthorityRead(prisma,request,async({tx,auth})=>{
+  if(!auth.permissions.includes('inventory.receiving.view')||!auth.permissions.includes('inventory.receipt.view'))deny();
+  const scope=await access.scopeWhere(auth,tx);
+  if(!await tx.project.findFirst({where:{AND:[scope,{id:projectId,companyId:auth.companyId,isActive:true}]},select:{id:true}}))deny();
+  const children=await tx.receivingDelivery.findMany({where:{companyId:auth.companyId,projectId,xpRootId:{not:null},
+   purchaseOrder:{is:{scopeKind:'CONSOLIDATED',projectId:null,companyId:auth.companyId}},...(after?{id:{gt:after}}:{})},
+   orderBy:{id:'asc'},take:51,select:childShape});
+  const items=children.slice(0,50).map(projectXpChild).map(c=>({id:c.id,projectId:c.projectId,warehouseId:c.warehouseId,
+   receivedAt:c.receivedAt,status:c.status,version:c.version,receipt:c.receipt}));
+  return {items,nextCursor:children.length>50?items.at(-1)!.id:null};
+ });
+}
+
+export async function listXpRoots(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,orderId:string){
+ validateId(orderId);
+ return withXpAuthorityRead(prisma,request,async context=>{
+  const {tx,auth}=context;
+  if(!['inventory.receiving.view','inventory.receipt.view','documents.document.view'].every(p=>auth.permissions.includes(p)))deny();
+  const checker=auth.roleCodes.includes('PROCUREMENT_OFFICER')&&auth.permissions.includes('inventory.receiving.check');
+  if(!checker&&!auth.permissions.includes('inventory.receiving.capture'))deny();
+  await bindXpPoFamily(context,access,orderId);
+  const rows=await tx.xpDeliveryRoot.findMany({where:{companyId:auth.companyId,purchaseOrderId:orderId,...(checker?{}:{createdByUserId:auth.userId})},
+   orderBy:[{receivedAt:'desc'},{id:'asc'}],take:100,select:{id:true,version:true,status:true,receivedAt:true}});
+  return rows.map(r=>({id:r.id,version:r.version,status:r.status,receivedAt:r.receivedAt.toISOString()}));
  });
 }
