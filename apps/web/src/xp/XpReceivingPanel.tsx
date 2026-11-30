@@ -16,11 +16,11 @@ type Allocation={selected:boolean;observedQuantity:string;goodQuantity:string;co
 type Quantity={observedQuantity:string;goodQuantity:string};
 const emptyQuantity=():Quantity=>({observedQuantity:'',goodQuantity:''});
 const emptyAllocation=():Allocation=>({selected:false,...emptyQuantity(),condition:'NORMAL',note:'',qualityRequired:false});
-function Capture({po,scope,onSaved}:{po:XpPo;scope:string;onSaved:(id:string)=>void}){
+function Capture({po,scope,onSaved,replacement}:{po:XpPo;scope:string;onSaved:(id:string)=>void;replacement?:XpRoot}){
  const t=xpLabels[useContext(MonetaryLocaleContext)],materials=po.lines.filter(l=>l.lineType==='MATERIAL'&&l.materialId),
  [allocations,setAllocations]=useState<Record<string,Allocation>>(()=>Object.fromEntries(materials.map(l=>[l.id,emptyAllocation()]))),
- [totals,setTotals]=useState<Record<string,Quantity>>({}),[warehouse,setWarehouse]=useState(''),[date,setDate]=useState(localTime),
- [receiver,setReceiver]=useState(''),[reason,setReason]=useState(''),[reference,setReference]=useState('');
+ [totals,setTotals]=useState<Record<string,Quantity>>({}),[warehouse,setWarehouse]=useState(replacement?.warehouseId??''),[date,setDate]=useState(localTime),
+ [receiver,setReceiver]=useState(replacement?.receiverName??''),[reason,setReason]=useState(''),[reference,setReference]=useState(replacement?.externalReference??'');
  const selected=materials.filter(l=>allocations[l.id]?.selected);
  const groups=[...new Map(selected.map(l=>[l.materialId+':'+l.uomId,l])).entries()];
  const project=selected[0]?.projectId??'';
@@ -28,18 +28,18 @@ function Capture({po,scope,onSaved}:{po:XpPo;scope:string;onSaved:(id:string)=>v
  const c=useXpCommand(scope,data=>{const id=savedId(data);if(id)onSaved(id);});
  function change(id:string,patch:Partial<Allocation>){setAllocations(ls=>({...ls,[id]:{...(ls[id]??emptyAllocation()),...patch}}));}
  const qty=(v:string)=>/^(?:0|[1-9]\d{0,13})(?:\.\d{1,4})?$/.test(v);
- const valid=selected.length>0&&selected.every(l=>{const a=allocations[l.id]!;return qty(a.observedQuantity)&&qty(a.goodQuantity)&&a.note.trim();})&&groups.every(([k])=>{const q=totals[k];return q&&qty(q.observedQuantity)&&qty(q.goodQuantity);})&&Boolean(warehouses.data?.data.items.some(w=>w.id===warehouse)&&receiver.trim()&&reason.trim()&&Number.isFinite(Date.parse(date)));
+ const valid=selected.length>0&&selected.every(l=>{const a=allocations[l.id]!;return qty(a.observedQuantity)&&qty(a.goodQuantity)&&a.note.trim();})&&groups.every(([k])=>{const q=totals[k];return q&&qty(q.observedQuantity)&&qty(q.goodQuantity);})&&Boolean((replacement?warehouse===replacement.warehouseId:warehouses.data?.data.items.some(w=>w.id===warehouse))&&receiver.trim()&&reason.trim()&&(replacement||Number.isFinite(Date.parse(date))));
  function save(){
   if(!valid)return;
-  const body:XpCapture={requestKey:crypto.randomUUID(),orderId:po.id,warehouseId:warehouse,receivedAt:new Date(date).toISOString(),receiverName:receiver,reason,externalReference:reference||null,
+  const body:XpCapture={requestKey:crypto.randomUUID(),orderId:po.id,warehouseId:warehouse,receivedAt:replacement?.receivedAt??new Date(date).toISOString(),receiverName:receiver,reason,externalReference:replacement?replacement.externalReference:reference||null,...(replacement?{supersedesId:replacement.id,expectedRootVersion:replacement.version}:{}),
    physicalLines:groups.map(([key,l])=>({materialId:l.materialId!,uomId:l.uomId,...totals[key]!})),
    allocations:selected.map(l=>{const a=allocations[l.id]!;return {physicalLineNo:groups.findIndex(([k])=>k===l.materialId+':'+l.uomId)+1,
     purchaseOrderLineId:l.id,observedQuantity:a.observedQuantity,goodQuantity:a.goodQuantity,condition:a.condition,note:a.note,qualityRequired:a.qualityRequired};})};
   c.send(()=>xpApi.capture(body),true);
  }
- return <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><Typography variant="h6">{t.capture}</Typography><XpNotice c={c}/>
+ return <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><Typography variant="h6">{replacement?t.replaceRoot:t.capture}</Typography>{replacement&&<Alert severity="info">{t.replacementNotice}</Alert>}<XpNotice c={c}/>
   {materials.map(l=>{const a=allocations[l.id]??emptyAllocation();return <Paper key={l.id} variant="outlined" sx={{p:1}}><Stack spacing={1}>
-   <FormControlLabel label={l.description+' · '+l.uomCode+' · '+l.quantity+' · '+l.projectId} control={<Checkbox checked={a.selected} disabled={c.locked} onChange={e=>{change(l.id,{selected:e.target.checked});setWarehouse('');}}/>}/>
+   <FormControlLabel label={l.description+' · '+l.uomCode+' · '+l.quantity+' · '+l.projectId} control={<Checkbox checked={a.selected} disabled={c.locked} onChange={e=>{change(l.id,{selected:e.target.checked});if(!replacement)setWarehouse('');}}/>}/>
    {a.selected&&<><Typography>{t.allocation}</Typography><TextField label={t.observed} value={a.observedQuantity} disabled={c.locked} onChange={e=>change(l.id,{observedQuantity:e.target.value})}/><TextField label={t.good} value={a.goodQuantity} disabled={c.locked} onChange={e=>change(l.id,{goodQuantity:e.target.value})}/>
    <TextField select label={t.condition} value={a.condition} disabled={c.locked} onChange={e=>change(l.id,{condition:e.target.value as Allocation['condition']})}>{conditions.map(v=><MenuItem key={v} value={v}>{t[v]}</MenuItem>)}</TextField>
    <TextField label={t.note} value={a.note} disabled={c.locked} onChange={e=>change(l.id,{note:e.target.value})}/><FormControlLabel label={t.quality} control={<Checkbox checked={a.qualityRequired} disabled={c.locked} onChange={e=>change(l.id,{qualityRequired:e.target.checked})}/>}/></>}
@@ -47,10 +47,10 @@ function Capture({po,scope,onSaved}:{po:XpPo;scope:string;onSaved:(id:string)=>v
   {groups.map(([key,l])=><Paper key={key} variant="outlined" sx={{p:1}}><Stack spacing={1}><Typography>{t.physical} · {l.materialCode??l.description} · {l.uomCode}</Typography>
    {(['observedQuantity','goodQuantity'] as const).map(k=><TextField key={k} label={k==='observedQuantity'?t.observed:t.good} value={totals[key]?.[k]??''} disabled={c.locked} onChange={e=>setTotals(v=>({...v,[key]:{...(v[key]??emptyQuantity()),[k]:e.target.value}}))}/>)}
   </Stack></Paper>)}
-  <TextField select label={t.warehouse} value={warehouse} disabled={c.locked||warehouses.isError} onChange={e=>setWarehouse(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{warehouses.data?.data.items.map(w=><MenuItem key={w.id} value={w.id}>{w.warehouseName??w.id}</MenuItem>)}</TextField>
-  <TextField label={t.receivedAt} type="datetime-local" value={date} disabled={c.locked} onChange={e=>setDate(e.target.value)} slotProps={{inputLabel:{shrink:true}}}/>
-  <TextField label={t.receiver} value={receiver} disabled={c.locked} onChange={e=>setReceiver(e.target.value)}/><TextField label={t.reason} value={reason} disabled={c.locked} onChange={e=>setReason(e.target.value)}/><TextField label={t.reference} value={reference} disabled={c.locked} onChange={e=>setReference(e.target.value)}/>
-  <Button variant="contained" disabled={c.locked||!valid} onClick={save}>{t.capture}</Button>
+  {replacement?<Typography>{t.warehouse}: {replacement.warehouseId} · {t.receivedAt}: {replacement.receivedAt}</Typography>:<><TextField select label={t.warehouse} value={warehouse} disabled={c.locked||warehouses.isError} onChange={e=>setWarehouse(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{warehouses.data?.data.items.map(w=><MenuItem key={w.id} value={w.id}>{w.warehouseName??w.id}</MenuItem>)}</TextField>
+  <TextField label={t.receivedAt} type="datetime-local" value={date} disabled={c.locked} onChange={e=>setDate(e.target.value)} slotProps={{inputLabel:{shrink:true}}}/></>}
+  <TextField label={t.receiver} value={receiver} disabled={c.locked} onChange={e=>setReceiver(e.target.value)}/><TextField label={t.reason} value={reason} disabled={c.locked} onChange={e=>setReason(e.target.value)}/><TextField label={t.reference} value={reference} disabled={c.locked||Boolean(replacement)} onChange={e=>setReference(e.target.value)}/>
+  <Button variant="contained" disabled={c.locked||!valid} onClick={save}>{replacement?t.replaceRoot:t.capture}</Button>
  </Stack></Paper>;
 }
 function Evidence({root,scope}:{root:XpRoot;scope:string}){
@@ -70,15 +70,16 @@ function Evidence({root,scope}:{root:XpRoot;scope:string}){
   </>}
  </Stack>;
 }
-function RootDetail({id,scope}:{id:string;scope:string}){
- const t=xpLabels[useContext(MonetaryLocaleContext)],q=useXpRead(scope,['root',id],()=>xpApi.root(id)),[reason,setReason]=useState('');
+function RootDetail({id,scope,po,onSaved}:{id:string;scope:string;po:XpPo;onSaved:(id:string)=>void}){
+ const t=xpLabels[useContext(MonetaryLocaleContext)],q=useXpRead(scope,['root',id],()=>xpApi.root(id)),[reason,setReason]=useState(''),[replace,setReplace]=useState(false);
  const c=useXpCommand(scope,()=>setReason(''));
  if(q.isError)return <Alert severity="error">{t.error}</Alert>;
  const root=q.data?.data;if(!root)return null;
  return <Paper variant="outlined" sx={{p:2}}><Stack spacing={2}><Typography variant="h6">{t.root} · {root.status} · {root.receivedAt}</Typography><XpNotice c={c}/>
   {root.children.map(child=><Paper key={child.id} variant="outlined" sx={{p:1}}><Typography>{t.project} {child.projectId}</Typography>{child.lines.map(l=><Typography key={l.id}>{l.description} · {l.observedQuantity} / {l.goodQuantity} {l.uomCode}</Typography>)}</Paper>)}
   <Evidence key={root.version} root={root} scope={scope}/>
-  {root.canCheck&&root.children.length>0&&<Stack><TextField label={t.reason} value={reason} disabled={c.locked} onChange={e=>setReason(e.target.value)}/><Button disabled={c.locked||!reason.trim()} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedRootVersion:root.version,reason};c.send(()=>xpApi.check(root.children[0]!.id,body),true);}}>{t.check}</Button></Stack>}
+  {(root.canCheck||root.canReturn||root.canVoid)&&root.children.length>0&&<Stack><TextField label={t.reason} value={reason} disabled={c.locked} onChange={e=>setReason(e.target.value)}/>{root.canCheck&&<Button disabled={c.locked||!reason.trim()} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedRootVersion:root.version,reason};c.send(()=>xpApi.check(root.children[0]!.id,body),true);}}>{t.check}</Button>}{root.canReturn&&<Button disabled={c.locked||!reason.trim()} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedRootVersion:root.version,reason};c.send(()=>xpApi.rootReturn(root.id,body),true);}}>{t.returnRoot}</Button>}{root.canVoid&&<Button color="error" disabled={c.locked||!reason.trim()} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedRootVersion:root.version,reason};c.send(()=>xpApi.rootVoid(root.id,body),true);}}>{t.voidRoot}</Button>}</Stack>}
+  {root.canReplace&&root.orderId===po.id&&<><Button onClick={()=>setReplace(v=>!v)}>{t.replaceRoot}</Button>{replace&&<Capture key={root.id+':'+root.version} po={po} scope={scope} replacement={root} onSaved={onSaved}/>}</>}
  </Stack></Paper>;
 }
 function ReceiptActions({child,scope,actor}:{child:XpChild;scope:string;actor:XpActor}){
@@ -115,7 +116,7 @@ function Workspace({scope,actor}:{scope:string;actor:XpActor}){
    <Stack direction="row"><Button disabled={orderPages.length<2} onClick={()=>{setOrder('');setRoot('');setOrderPages(p=>p.slice(0,-1));}}>{t.previous}</Button><Button disabled={!orders.data?.data.nextCursor} onClick={()=>{setOrder('');setRoot('');setOrderPages(p=>[...p,orders.data!.data.nextCursor!]);}}>{t.next}</Button></Stack>
    {orderDetail.data?.data.isCurrentApproved&&can(actor,'inventory.receiving.capture','inventory.receiving.link_po')&&<Capture key={order} po={orderDetail.data.data} scope={scope} onSaved={setRoot}/>}
    {roots.data?.data.map(r=><Button key={r.id} onClick={()=>setRoot(r.id)}>{r.receivedAt} · {r.status}</Button>)}
-   {root&&orderDetail.data&&<RootDetail key={root} id={root} scope={scope}/>}
+   {root&&orderDetail.data&&<RootDetail key={root} id={root} scope={scope} po={orderDetail.data.data} onSaved={setRoot}/>}
    {(orders.isError||orderDetail.isError||roots.isError)&&<Alert severity="error">{t.error}</Alert>}
   </Stack></Paper>}
   <TextField select label={t.project} value={activeProject?project:''} disabled={projects.isError} onChange={e=>{setProject(e.target.value);setChild('');setChildPages([undefined]);}}><MenuItem value="">{t.choose}</MenuItem>{projects.data?.data.map(p=><MenuItem key={p.id} value={p.id}>{p.projectCode} · {p.projectName}</MenuItem>)}</TextField>
