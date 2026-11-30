@@ -8,6 +8,7 @@ import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
 import {bindXpPoFamily} from '../procurement/xp-po-lifecycle';
 import {receivingConditions,receivingQuantity,receivingDue,receivingVersion} from './receiving-contract';
 import {inventoryUuid} from './inventory-validation';
+import {lockXpReceivingProjects} from './xp-receiving-locks';
 
 function deny():never{throw new ForbiddenException({code:'XP_ROOT_CAPTURE_DENIED',detail:'Current authority or receiving source does not permit capture.'});}
 function conflict(code:string):never{throw new ConflictException({code});}
@@ -66,6 +67,7 @@ export async function captureXpDeliveryRoot(prisma:PrismaService,request:Authent
   if(locked.length!==1||!locked[0]?.acquired)conflict('XP_ROOT_RETRY');
   const bound=await bindXpPoFamily(context,access,input.orderId);
   const po=bound.order;
+  await lockXpReceivingProjects(context,bound.projectIds);
   if(input.supersedesId&&!auth.permissions.includes('inventory.receiving.edit'))deny();
   const prior=await tx.xpDeliveryRoot.findFirst({where:{companyId:auth.companyId,createdByUserId:auth.userId,captureRequestKey:input.requestKey},
    select:{id:true,purchaseOrderId:true,captureSessionId:true,captureDigest:true}});
@@ -105,8 +107,6 @@ export async function captureXpDeliveryRoot(prisma:PrismaService,request:Authent
    group.push({allocation,source});byProject.set(source.allocationProjectId,group);
   }
   for(const projectId of [...byProject.keys()].sort()){
-   const l=await tx.$queryRaw<{acquired:boolean}[]>`SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended(${'receiving-project:'+projectId},0)) AS acquired`;
-   if(l.length!==1||!l[0]?.acquired)conflict('XP_ROOT_RETRY');
    if(!await tx.receivingProjectPolicy.findFirst({where:{companyId:auth.companyId,projectId},select:{projectId:true}}))deny();
   }
   for(const p of input.physicalLines){
