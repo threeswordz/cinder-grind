@@ -49,7 +49,7 @@ function Draft({order,scope,actor,onSaved}:{order:XpPo;scope:string;actor:XpActo
   <TextField label={t.supplierQuoteExceptionReason} value={exception} disabled={c.locked} onChange={e=>setException(e.target.value)}/>
   {order.lines.map((line,index)=><LineEditor key={line.id} line={line} draft={lines[index]!} scope={scope} disabled={c.locked} change={p=>setLines(ls=>ls.map((l,i)=>i===index?{...l,...p}:l))}/>)}
   {actor.permissions.includes('procurement.po.create')&&<AwardPicker scope={scope} supplier={order.supplierId} disabled={c.locked} onSelect={setAdd}/>}
-  <Button variant="contained" disabled={c.locked} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedUpdatedAt:order.updatedAt,header:{...header,supplierQuoteExceptionReason:exception||null},lines:lines.map(l=>l.remove?{lineId:l.lineId,remove:true as const}:l),addAwardIds:[...add]};c.send(()=>xpApi.edit(order.id,body));}}>{t.save}</Button>
+  <Button variant="contained" disabled={c.locked} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedUpdatedAt:order.updatedAt,header:{...header,supplierQuoteExceptionReason:exception||null},lines:lines.map(l=>l.remove?{lineId:l.lineId,remove:true as const}:l),addAwardIds:[...add]};c.send(()=>xpApi.edit(order.id,body),true);}}>{t.save}</Button>
  </Stack>;
 }
 function Dispatch({order,scope,actor}:{order:XpPo;scope:string;actor:XpActor}){

@@ -5002,10 +5002,12 @@ model XpPoOperation {
   bodyDigest String @map("body_digest") @db.VarChar(64)
   purchaseOrderId String @map("purchase_order_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  affectedProjectIds String[] @default([]) @map("affected_project_ids") @db.Uuid
+  editedVersionAt DateTime? @map("edited_version_at") @db.Timestamptz(6)
   actor User @relation("XpPoOperationActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_po_operation_actor_fk")
   purchaseOrder PurchaseOrder @relation(fields: [companyId, purchaseOrderId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_po_operation_order_fk")
   @@id([companyId, actorUserId, requestKey], map: "xp_po_operation_pk")
-  @@unique([companyId, purchaseOrderId, action], map: "xp_po_operation_order_action_key")
+  @@index([companyId, purchaseOrderId, action], map: "xp_po_operation_order_action_idx")
   @@map("xp_po_operations")
 }
 

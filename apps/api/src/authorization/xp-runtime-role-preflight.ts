@@ -28,7 +28,7 @@ WITH
     ('public.xp_security_audit_immutable()',false),
     ('public.xp_root_stage_hold()',false),('public.xp_root_legacy_child_hold()',false),('public.xp_root_document_link_hold()',false),
     ('public.xp_root_proof_immutable()',false),('public.xp_root_bound_document_guard()',false),('public.xp_root_document_final_proof()',false),('public.xp_root_check_final_proof()',false),('public.xp_root_capture_guard()',false),('public.xp_gr_ledger_assert(uuid)',false),('public.xp_gr_ledger_final_proof()',false),
-    ('public.xp_po_allocation_pin_guard()',false),('public.xp_po_allocation_final_proof()',false),('public.xp_po_dispatch_scope_guard()',false),('public.xp_gr_original_unit_guard()',false),('public.xp_gr_unit_final_proof()',false),('public.xp_gr_terminal_hash_guard()',false)
+    ('public.xp_po_allocation_pin_guard()',false),('public.xp_po_allocation_final_proof()',false),('public.xp_po_dispatch_scope_guard()',false),('public.xp_gr_original_unit_guard()',false),('public.xp_gr_unit_final_proof()',false),('public.xp_gr_terminal_hash_guard()',false),('public.xp_po_operation_guard()',false)
   ),
   -- Minimum shared-path DML contract, not the complete ERP ACL inventory.
   -- Table-level grants are required for Prisma's full-row reads/RETURNING.
@@ -111,6 +111,7 @@ WITH
     UNION ALL SELECT pg_catalog.to_regclass('public.xp_gr_original_unit_pins'), 'xp_root_z_gr_unit_guard', 'public.xp_gr_original_unit_guard()'
     UNION ALL SELECT pg_catalog.to_regclass('public.xp_gr_original_unit_pins'), 'xp_gr_unit_final_proof', 'public.xp_gr_unit_final_proof()'
     UNION ALL SELECT pg_catalog.to_regclass('public.goods_receipts'), 'xp_gr_terminal_hash_guard', 'public.xp_gr_terminal_hash_guard()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_po_operations'), 'xp_root_z_po_operation_guard', 'public.xp_po_operation_guard()'
     UNION ALL SELECT pg_catalog.to_regclass('public.'||name), 'xp_root_check_final_proof', 'public.xp_root_check_final_proof()'
       FROM (VALUES ('xp_delivery_roots'),('xp_delivery_root_lines'),('xp_root_checks'),('xp_child_verified_bindings'),('xp_receiving_check_origins'),('receiving_deliveries'),('receiving_delivery_lines')) x(name)
   )

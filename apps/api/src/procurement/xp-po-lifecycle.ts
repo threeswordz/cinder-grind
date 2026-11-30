@@ -224,7 +224,7 @@ function normalizeEdit(command:EditCommand){
 // Draft edit: existing source identities cannot be reassigned. Eligible
 // source awards may be added, including same-family historical reuse, while
 // preserving all prior approved commitments and received floors.
-// Expected version makes repeat mutation fail closed; no edit replay DTO.
+// Immutable edit receipt binds exact actor, session, version, payload and all affected Projects.
 export async function editConsolidatedPoDraft(prisma:PrismaService,request:AuthenticatedUserContext,deps:Dependencies,command:EditCommand){
  const {input,header,patches,add}=normalizeEdit(command);
  return withXpAuthorityRead(prisma,request,async context=>{
@@ -233,6 +233,19 @@ export async function editConsolidatedPoDraft(prisma:PrismaService,request:Authe
   await lock(context,'xp-po-operation:'+auth.companyId+':'+auth.userId+':'+input.requestKey);
   const bound=await bindXpPoFamily(context,deps.access,input.orderId,add);
   const order=bound.order;
+  const digest=createHash('sha256').update(JSON.stringify(['XP_PO_EDIT_V1',auth.companyId,auth.userId,auth.sessionId,input.orderId,
+   input.expectedUpdatedAt,Object.entries(header).sort(([a],[b])=>a.localeCompare(b)),
+   patches.map(p=>Object.entries(p).sort(([a],[b])=>a.localeCompare(b))),add])).digest('hex');
+  const prior=await tx.xpPoOperation.findUnique({where:{companyId_actorUserId_requestKey:{companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey}}});
+  if(prior){
+   if(prior.action!=='EDIT_DRAFT'||prior.purchaseOrderId!==order.id||prior.originSessionId!==auth.sessionId||prior.bodyDigest!==digest||
+     !prior.editedVersionAt||prior.editedVersionAt>order.updatedAt||prior.affectedProjectIds.length<2||
+     new Set(prior.affectedProjectIds).size!==prior.affectedProjectIds.length)deny();
+   const scope=await deps.access.scopeWhere(auth,tx);
+   const visible=await tx.project.findMany({where:{AND:[scope,{companyId:auth.companyId,isActive:true,id:{in:prior.affectedProjectIds}}]},select:{id:true}});
+   if(JSON.stringify(visible.map(p=>p.id).sort())!==JSON.stringify([...prior.affectedProjectIds].sort()))deny();
+   return {id:order.id,updatedAt:order.updatedAt.toISOString()};
+  }
   if(order.id!==bound.family.at(-1)?.id||order.cancelledAt||order.approvalInstanceId||order.submittedAt||
    order.submittedByUserId||order.updatedAt.toISOString()!==input.expectedUpdatedAt)conflict('XP_PO_SOURCE_CHANGED');
   await activeDemand(context,bound);
@@ -280,8 +293,11 @@ export async function editConsolidatedPoDraft(prisma:PrismaService,request:Authe
    const saved=await tx.purchaseOrderLine.createMany({data:added.map((l,i)=>({...l,lineNo:highest+i+1,purchaseOrderId:order.id}))});
    if(saved.count!==added.length)deny();
   }
+  const affectedProjectIds=[...new Set([...bound.projectIds,...(additional?.projectIds??[])])].sort();
+  await tx.xpPoOperation.create({data:{companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey,
+   originSessionId:auth.sessionId,action:'EDIT_DRAFT',bodyDigest:digest,purchaseOrderId:order.id,affectedProjectIds,editedVersionAt:updatedAt}});
   await deps.audit.record({auth,entityType:'PURCHASE_ORDER',entityId:order.id,action:'UPDATE_DRAFT',
-   oldValues:{updatedAt:order.updatedAt},newValues:{updatedAt,projectIds:[...new Set([...bound.projectIds,...(additional?.projectIds??[])])].sort(),
+   oldValues:{updatedAt:order.updatedAt},newValues:{updatedAt,projectIds:affectedProjectIds,
     header:Object.keys(header),changedLineIds:writes.map(w=>w.id),removedLineIds:deletes,addedAwardIds:add}},tx);
   return {id:order.id,updatedAt:updatedAt.toISOString()};
  });

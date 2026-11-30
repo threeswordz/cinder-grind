@@ -25,7 +25,7 @@ const restricted=[
  'xp_authority_runtime_guard()','xp_check_proof_immutable()','xp_security_audit_immutable()',
  'xp_root_stage_hold()','xp_root_legacy_child_hold()','xp_root_document_link_hold()',
  'xp_root_proof_immutable()','xp_root_bound_document_guard()','xp_root_document_final_proof()','xp_root_check_final_proof()','xp_root_capture_guard()','xp_gr_ledger_assert(uuid)','xp_gr_ledger_final_proof()',
- 'xp_po_allocation_pin_guard()','xp_po_allocation_final_proof()','xp_po_dispatch_scope_guard()','xp_gr_original_unit_guard()','xp_gr_unit_final_proof()','xp_gr_terminal_hash_guard()',
+ 'xp_po_allocation_pin_guard()','xp_po_allocation_final_proof()','xp_po_dispatch_scope_guard()','xp_gr_original_unit_guard()','xp_gr_unit_final_proof()','xp_gr_terminal_hash_guard()','xp_po_operation_guard()',
 ];
 const pod=(args,input)=>execFileSync('podman',args,{encoding:'utf8',timeout:120000,stdio:['pipe','pipe','pipe'],input});
 let id,port,removed=false,stage='container',rootProbe='';
@@ -184,7 +184,7 @@ const rootStageChecks=(database)=>{
  rootSql(database,'ALTER TABLE public.stock_transactions DISABLE TRIGGER xp_gr_ledger_final_proof;');startupCheck(database,runtime,runtimePassword,false);
  rootSql(database,'ALTER TABLE public.stock_transactions ENABLE TRIGGER xp_gr_ledger_final_proof;');startupCheck(database,runtime,runtimePassword,true);
  assert.equal(rootSql(database,"SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgname='xp_gr_ledger_final_proof' AND tgdeferrable AND tginitdeferred AND tgenabled='O';"),'9');
- for(const [table,trigger] of [['purchase_order_lines','xp_po_allocation_pin_guard'],['purchase_orders','xp_po_allocation_final_proof'],['purchase_order_lines','xp_po_allocation_final_proof'],['xp_po_dispatch_events','xp_root_z_po_dispatch_scope_guard'],['xp_gr_original_unit_pins','xp_root_z_gr_unit_guard'],['xp_gr_original_unit_pins','xp_gr_unit_final_proof'],['goods_receipts','xp_gr_terminal_hash_guard']]){
+ for(const [table,trigger] of [['purchase_order_lines','xp_po_allocation_pin_guard'],['purchase_orders','xp_po_allocation_final_proof'],['purchase_order_lines','xp_po_allocation_final_proof'],['xp_po_dispatch_events','xp_root_z_po_dispatch_scope_guard'],['xp_gr_original_unit_pins','xp_root_z_gr_unit_guard'],['xp_gr_original_unit_pins','xp_gr_unit_final_proof'],['goods_receipts','xp_gr_terminal_hash_guard'],['xp_po_operations','xp_root_z_po_operation_guard']]){
   rootSql(database,'ALTER TABLE public.'+table+' DISABLE TRIGGER '+trigger+';');startupCheck(database,runtime,runtimePassword,false);
   rootSql(database,'ALTER TABLE public.'+table+' ENABLE TRIGGER '+trigger+';');startupCheck(database,runtime,runtimePassword,true);
  }
