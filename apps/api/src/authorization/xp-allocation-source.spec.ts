@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {Prisma} from '@prisma/client';
 import {ConflictException,ForbiddenException} from '@nestjs/common';
-import {resolveXpNewOrderAllocations} from './xp-allocation-source';
+import {resolveXpNewOrderAllocations,resolveXpAffectedRevisionScope} from './xp-allocation-source';
 const id=(n:string)=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 const A=id('1'),B=id('2'),company=id('3'),supplier=id('4'),projectA=id('5'),projectB=id('6'),uom=id('7');
 const dec=(v:string)=>new Prisma.Decimal(v);
@@ -49,4 +49,32 @@ test('source Project, quotation, returned demand and exact amount mismatches den
 test('used award denied only after scope validation; busy lock aborts',async()=>{
  const f=fixture();f.reuse();await assert.rejects(f.run(),ForbiddenException);assert.equal(f.calls.at(-1),'prior');
  const g=fixture();g.block();await assert.rejects(g.run(),ConflictException);assert.equal(g.calls.length,1);
+});
+
+test('exact stored award amount uses full decimal capacity, not default significant-digit multiplication',async()=>{
+ const f=fixture(),a=f.awards[0]!;
+ a.quantity=dec('99999999999999.9999');a.unitPrice=dec('99999999999999.9999');
+ a.amount=dec('9999999999999999980000000000.00000001');
+ a.rfqLine.quantity=a.quantity;a.rfqLine.purchaseRequestLine.quantity=a.quantity;a.supplierQuotationLine.quantity=a.quantity;
+ const result=await f.run();assert.equal(result.lines.find(l=>l.quotationAwardId===a.id)?.amount.toFixed(8),a.amount.toFixed(8));
+});
+function revisionFixture(){
+ const line=(pid:string,consolidated:boolean)=>({allocationCompanyId:consolidated?company:null,allocationProjectId:consolidated?pid:null,
+  purchaseRequestLine:{purchaseRequest:{companyId:company,projectId:pid}},rfq:{companyId:company,projectId:pid},supplierQuotation:{companyId:company,supplierId:supplier}});
+ const revisions=[{id:A,companyId:company,scopeKind:'SINGLE_PROJECT',projectId:projectA as string|null,supplierId:supplier,lines:[line(projectA,false)]},
+  {id:B,companyId:company,scopeKind:'CONSOLIDATED',projectId:null,supplierId:supplier,lines:[line(projectA,true),line(projectB,true)]}];
+ const visible=[{id:projectA},{id:projectB}];
+ const tx={purchaseOrder:{findFirst:async()=>({poNumber:'PO-1',supplierId:supplier}),findMany:async()=>revisions},project:{findMany:async()=>visible}};
+ const context={tx,auth:{companyId:company}} as unknown as Parameters<typeof resolveXpAffectedRevisionScope>[0];
+ const access={scopeWhere:async(_auth:unknown,client:unknown)=>{assert.equal(client,tx);return {};}} as unknown as Parameters<typeof resolveXpAffectedRevisionScope>[1];
+ return {revisions,visible,run:(ids=[A,B])=>resolveXpAffectedRevisionScope(context,access,B,ids)};
+}
+test('revision scope union includes both legacy and consolidated source Projects',async()=>{
+ const f=revisionFixture();assert.deepEqual(await f.run(),[projectA,projectB]);
+ f.visible.pop();await assert.rejects(f.run(),ForbiddenException);
+});
+test('revision union rejects missing revision and mismatched stored allocation',async()=>{
+ const f=revisionFixture();f.revisions.pop();await assert.rejects(f.run(),ForbiddenException);
+ const g=revisionFixture();g.revisions[1]!.lines[0]!.allocationProjectId=projectB;await assert.rejects(g.run(),ForbiddenException);
+ const k=revisionFixture();await assert.rejects(k.run([A,A,B]),ForbiddenException);
 });
