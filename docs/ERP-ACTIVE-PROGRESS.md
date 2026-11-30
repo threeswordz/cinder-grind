@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- native-acc-inf-checkpoint-20261130 -->
+
+**30 Nov 2026 SGT — Working ERP 1,085.5h → 0h (previous 1,089.5h); conditional 1,034.5h + 51h reserve; prototype 8/8, GL3/10.** [Owner Mac 21/21 receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7276803699). ACC08 33→32h, INF02 18→15h; +0 priced scope, −4 estimated future effort, no duplicate earlier artifact credit; actual labor/rework unknown. Today's target ≤1,000h: gap **85.5h**. Synthetic CSV and paired-set authentication only; app/browser, scheduler/offsite and restore gates remain. Combined data planner overlap held. No actual imports/posting/grants, CI, independent review or Production. Deadline RED.
+
+---
+
 <!-- native-data-checkpoint-20261130 -->
 
 **30 Nov 2026 SGT — Working ERP 1,089.5h → 0h (previous 1,091.5h); conditional 1,038.5h + 51h reserve; prototype 8/8, GL3/10.** [Owner Mac 48/48 receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7276697972). DATA02 22→20h, DATA01 remains20h; +0 priced scope, −2 estimated future effort; actual labor/rework unknown. Today's target ≤1,000h: gap **89.5h**. Native Node checkpoint only; no DB/API/browser, real imports, posting, grants, CI or independent review. Deadline RED.
