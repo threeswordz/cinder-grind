@@ -6,13 +6,13 @@
   "goLive": "3/10",
   "canonicalIssueBaselineHours": 1495,
   "canonicalMachineLedgerReconciliation": "Historical Event278 1614.25h minus119.25h frozen technical closure=1495h canonical issue baseline. Historical-rate comparator1317h=1495-(55+55+80)+(1+4+7). Conditional optimization assumptions252h; 1065h conditional plus51h unallocated=1116h working. Net201h comparator gap not earned retirement. Historical machine ledger immutable. Full evidentiary rebaseline remains provisional. 30 Nov: distinct 16h provisional duplicate UAT execution allowance removed; conditional1049 +51 unallocated=1100; historical comparator1317 and prior252h assumption retained separately; no earned runtime retirement.",
-  "previousProvisionalHours": 1085.5,
-  "previousConditionalOptimizedHours": 1034.5,
+  "previousProvisionalHours": 1084.5,
+  "previousConditionalOptimizedHours": 1033.5,
   "newlyIdentifiedScopeHours": 0,
   "reworkHours": "not measured; separately priced additional rework zero at recorded checkpoints; repair within provisional shared allowance",
-  "estimatedRemainingWorkRetiredHours": 1,
-  "revisedProvisionalHours": 1084.5,
-  "revisedConditionalOptimizedHours": 1033.5,
+  "estimatedRemainingWorkRetiredHours": 3,
+  "revisedProvisionalHours": 1081.5,
+  "revisedConditionalOptimizedHours": 1030.5,
   "actualLaborHours": null,
   "events": [
     {
@@ -294,6 +294,15 @@
       "source": "c0d8e2ac1cf8f097bb9bcbf2f48cc8448de0cb98",
       "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7279041708",
       "basis": "Owner Mac unified 30/30; only incremental combined dependency integration, no duplicate prior modules."
+    },
+    {
+      "package": "ACC-08",
+      "before": 32,
+      "retired": 3,
+      "after": 29,
+      "source": "963dad5b942de50f2b8005acb59b7e631f274e77",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7279387925",
+      "basis": "Owner Mac exact SHA/typecheck/Chromium focused application PASS; only incremental reporting UI integration credit."
     }
   ],
   "packages": [
@@ -712,13 +721,13 @@
       "title": "Financial reporting, close, export and accountant handoff",
       "lane": 3,
       "historicalPostFreezeBaselineHours": 45,
-      "conditionalPlanningHours": 32,
+      "conditionalPlanningHours": 29,
       "classification": "PARTIAL_VERIFIED_TECHNICAL_DELTA_PROVISIONAL_REMAINING_NOT_ACCEPTED",
       "exit": "Trial balance, audit trail, statement/export and close validation",
-      "remaining": 32,
-      "head": "2a5ee3af5337cb1d92e7d6056c8a547ffd7e951c",
-      "next": "Exact synthetic period CSV native tested; authenticated API, web compilation/browser, statements and accountant handoff remain.",
-      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7276803699"
+      "remaining": 29,
+      "head": "963dad5b942de50f2b8005acb59b7e631f274e77",
+      "next": "Web TypeScript and focused native Chromium actual React/MUI report/export/denial/locale passed; authenticated API/DB, statements/close and accountant handoff remain.",
+      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7279387925"
     },
     {
       "id": "XP-01",
@@ -986,7 +995,7 @@
     "0": 0,
     "1": 1,
     "2": 4,
-    "3": 358,
+    "3": 355,
     "4": 164.5,
     "5": 110,
     "6": 154,
@@ -1061,20 +1070,20 @@
     }
   ],
   "latestCoordinationCycle": {
-    "previousWorkingHours": 1085.5,
-    "revisedWorkingHours": 1084.5,
+    "previousWorkingHours": 1084.5,
+    "revisedWorkingHours": 1081.5,
     "previousActiveHours": 12,
     "revisedActiveHours": 12,
     "newScopeHours": 0,
-    "retiredHours": 1,
+    "retiredHours": 3,
     "duplicateForecastReductionHours": 0,
     "actualLaborHours": null,
     "correctiveReworkHours": null,
-    "basis": "Owner Mac 30/30 unified data proof, incremental reconciliation only; no formal acceptance.",
-    "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7279041708",
-    "integratedCandidate": "c0d8e2ac1cf8f097bb9bcbf2f48cc8448de0cb98",
+    "basis": "Owner Mac exact-head web typecheck and ACC08 native browser proof. Synthetic transport only; no formal acceptance.",
+    "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7279387925",
+    "integratedCandidate": "963dad5b942de50f2b8005acb59b7e631f274e77",
     "todayTargetHours": 1000,
-    "todayGapHours": 84.5
+    "todayGapHours": 81.5
   },
   "duplicateForecastReductionHours": 0,
   "acceleratedTargets": [
