@@ -23,6 +23,7 @@ const restricted=[
  'xp_authority_epoch_provision()','xp_authority_epoch_guard()','xp_authority_clear_writer_marker()',
  'xp_require_writer_fence(uuid)','xp_authority_row_company(text,jsonb)',
  'xp_authority_runtime_guard()','xp_check_proof_immutable()','xp_security_audit_immutable()',
+ 'xp_root_stage_hold()','xp_root_legacy_child_hold()','xp_root_document_link_hold()',
 ];
 const pod=(args,input)=>execFileSync('podman',args,{encoding:'utf8',timeout:120000,stdio:['pipe','pipe','pipe'],input});
 let id,port,removed=false,stage='container';
@@ -107,6 +108,26 @@ const sharedRuntimeSmoke=(database)=>{
  assert.equal(sql(database,`SELECT count(*) FROM public.user_sessions WHERE id='${session}';`),'0');
  assert.equal(sql(database,`SELECT count(*) FROM public.audit_logs WHERE id='${audit}';`),'0');
 };
+const rootStageChecks=(database)=>{
+ const rootTables=['xp_delivery_roots','xp_delivery_root_lines','xp_root_document_owners','xp_delivery_root_evidence','xp_root_checks','xp_child_verified_bindings'];
+ // Assert owner writes fail closed, not just missing runtime grants.
+ for(const table of rootTables){
+  let failure;
+  try{sql(database,'INSERT INTO public.'+table+' DEFAULT VALUES;')}catch(error){failure=error;}
+  assert(failure&&String(failure.stderr).includes('XP_ROOT_STAGE_NOT_ADMITTED'),'dormant root write was not explicitly held');
+ }
+ let failure;
+ try{sql(database,"INSERT INTO public.document_links(entity_type) VALUES ('XP_DELIVERY_ROOT');")}catch(error){failure=error;}
+ assert(failure&&String(failure.stderr).includes('XP_ROOT_STAGE_NOT_ADMITTED'),'generic root link must hold');
+ // Missing hold trigger and excessive root read/write both prevent startup.
+ sql(database,'GRANT SELECT ON public.xp_delivery_roots TO '+runtime+';');startupCheck(database,runtime,runtimePassword,false);
+ sql(database,'REVOKE SELECT ON public.xp_delivery_roots FROM '+runtime+';');
+ sql(database,'GRANT INSERT ON public.xp_root_checks TO '+runtime+';');startupCheck(database,runtime,runtimePassword,false);
+ sql(database,'REVOKE INSERT ON public.xp_root_checks FROM '+runtime+';');
+ sql(database,'ALTER TABLE public.xp_root_checks DISABLE TRIGGER xp_root_stage_hold;');startupCheck(database,runtime,runtimePassword,false);
+ sql(database,'ALTER TABLE public.xp_root_checks ENABLE TRIGGER xp_root_stage_hold;');startupCheck(database,runtime,runtimePassword,true);
+ assert.equal(sql(database,"SELECT count(*) FROM pg_catalog.pg_constraint WHERE conname='xp_check_origin_root_fk' AND convalidated AND contype='f';"),'1');
+};
 const sharedOperationChecks=(database)=>{
  // Test the real login through PrismaService startup, including absent required
  // DML and an excessive grant option; never touch application rows.
@@ -149,6 +170,8 @@ try{
  stage='shared operation privilege checks';
  sharedOperationChecks(primary);
  sharedRuntimeSmoke(primary);
+ stage='dormant root schema and protection';
+ rootStageChecks(primary);
  if(!pairOnly){
  stage='positive and negative privilege checks';
  check(primary,true);
@@ -189,6 +212,7 @@ try{
  rebuild(restored);if(!pairOnly)check(restored,true);
  startupCheck(restored,runtime,runtimePassword,true);
  sharedRuntimeSmoke(restored);
+ rootStageChecks(restored);
  pairCheck(restored,restored,true,'restore-drill');
  pairCheck(restored,restored,false,'restore-drill',runtime,runtimePassword,primary);
  pairCheck(primary,restored,false);
@@ -203,7 +227,7 @@ try{
   replicationRoleAlterSystemDenied:true,restoredClusterParameterGrantDenied:true,roleMembershipDenied:true,columnGrantDenied:true,internalHelperDenied:true,
   dormantOriginDenied:true,publicExecuteDenied:true,disabledGuardDenied:true,restoreBeforeAclRebuildDenied:true,
   syntheticAclRebuildVerified:true,distinctMigrationRuntimeLogins:true,wrongTargetDenied:true,restorePairBeforeAclDenied:true,restorePairAfterAclPass:true,sourceAliasDenied:true,actualRuntimeGrantsChanged:false,fullSecurityAdmission:false}));
- }else console.log(JSON.stringify({status:'XP_D01_DATABASE_PAIR_STARTUP_PASS',postgres:'17.11',distinctLogins:true,wrongTargetDenied:true,sourceAliasDenied:true,restoreBeforeAclDenied:true,restoreAfterAclPass:true,runtimeStartupPass:true,ownerStartupDenied:true,leakedCredentialDenied:true,missingAuthorityReadDenied:true,auditMutationDenied:true,restoredStartupPass:true,sharedOperationMissingPrivilegeDenied:true,sharedOperationGrantOptionDenied:true,restrictedSessionAuditRollbackPass:true,restoredSessionAuditRollbackPass:true,wrongPhysicalReceiptDenied:true,priorPrivilegeCasesNotRepeated:true,fullSecurityAdmission:false}));
+ }else console.log(JSON.stringify({status:'XP_D01_DATABASE_PAIR_STARTUP_PASS',postgres:'17.11',distinctLogins:true,wrongTargetDenied:true,sourceAliasDenied:true,restoreBeforeAclDenied:true,restoreAfterAclPass:true,runtimeStartupPass:true,ownerStartupDenied:true,leakedCredentialDenied:true,missingAuthorityReadDenied:true,auditMutationDenied:true,restoredStartupPass:true,sharedOperationMissingPrivilegeDenied:true,sharedOperationGrantOptionDenied:true,restrictedSessionAuditRollbackPass:true,restoredSessionAuditRollbackPass:true,dormantRootStageDenied:true,rootOriginForeignKeyVerified:true,restoredRootHoldVerified:true,wrongPhysicalReceiptDenied:true,priorPrivilegeCasesNotRepeated:true,fullSecurityAdmission:false}));
 }catch{
  console.error('XP_D01_ROLE_RESTORE_PREFLIGHT_HOLD stage='+stage);
  process.exitCode=1;
