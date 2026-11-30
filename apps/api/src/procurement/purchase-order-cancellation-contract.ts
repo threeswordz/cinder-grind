@@ -47,6 +47,22 @@ export type Pur10Case = Readonly<{
   version: number;
   status: Pur10Status;
 }>;
+// Consolidated cases carry a typed canonical allocation scope, never a fake
+// header Project. Legacy callers and stored v1 events keep their original type.
+export type Pur10ConsolidatedOrder=Omit<Pur10Order,'projectId'>&Readonly<{scopeKind:'CONSOLIDATED';sourceProjects:readonly string[]}>;
+export type Pur10ConsolidatedCase=Omit<Pur10Case,'projectId'>&Readonly<{scopeKind:'CONSOLIDATED';sourceProjects:readonly string[]}>;
+type ReviewedOrder=Pur10Order|Pur10ConsolidatedOrder;
+type ReviewedCase=Pur10Case|Pur10ConsolidatedCase;
+function validScope(order:ReviewedOrder){
+ if('projectId' in order)return Boolean(order.projectId);
+ const ids=order.sourceProjects;
+ return order.scopeKind==='CONSOLIDATED'&&ids.length>=2&&ids.every(id=>typeof id==='string'&&id.length>0)&&
+  JSON.stringify(ids)===JSON.stringify([...new Set(ids)].sort());
+}
+function sameScope(order:ReviewedOrder,current:ReviewedCase){
+ return 'projectId' in order?'projectId' in current&&current.projectId===order.projectId:
+  !('projectId' in current)&&current.scopeKind===order.scopeKind&&JSON.stringify(current.sourceProjects)===JSON.stringify(order.sourceProjects);
+}
 export type Pur10Risk = Readonly<{
   postedUnreversedReceipt: boolean;
   approvedInvoiceSource: boolean;
@@ -76,7 +92,7 @@ function validNote(value: string): boolean {
   return typeof value === 'string' && value.trim() === value &&
     value.length >= 3 && value.length <= 2000 && !/\p{Cc}/u.test(value);
 }
-function allowActor(actor: Pur10Actor, role: Pur10Role, permission: string, order: Pur10Order): void {
+function allowActor(actor: Pur10Actor, role: Pur10Role, permission: string, order: ReviewedOrder): void {
   if (!actor.sessionActive || !actor.employeeActive ||
       actor.companyId !== order.companyId ||
       !actor.roleCodes.includes(role) ||
@@ -84,8 +100,8 @@ function allowActor(actor: Pur10Actor, role: Pur10Role, permission: string, orde
     deny('PUR10_CURRENT_ROLE_AND_PERMISSION_REQUIRED');
   }
 }
-function checkOrder(order: Pur10Order): void {
-  if (!order.id || !order.companyId || !order.projectId || !order.poNumber ||
+function checkOrder(order: ReviewedOrder): void {
+  if (!order.id || !order.companyId || !validScope(order) || !order.poNumber ||
       !Number.isSafeInteger(order.revisionNo) || order.revisionNo < 0 ||
       !order.updatedAt || !order.configuredJaiUserId ||
       !order.configuredKhaimookUserId || !order.configuredBenUserId ||
@@ -102,11 +118,11 @@ function checkOrder(order: Pur10Order): void {
 export function planPur10Decision(input: Readonly<{
   action: Pur10Action;
   actor: Pur10Actor;
-  order: Pur10Order;
+  order: ReviewedOrder;
   projectAuthorized: boolean;
   expectedVersion: number;
   note: string;
-  current?: Pur10Case | null;
+  current?: ReviewedCase | null;
 }>): Pur10Decision {
   const { action, actor, order, projectAuthorized, expectedVersion, note, current } = input;
   checkOrder(order);
@@ -127,7 +143,7 @@ export function planPur10Decision(input: Readonly<{
   }
   if (!current || current.version !== expectedVersion ||
       current.orderId !== order.id || current.companyId !== order.companyId ||
-      current.projectId !== order.projectId || current.poNumber !== order.poNumber ||
+      !sameScope(order,current) || current.poNumber !== order.poNumber ||
       current.revisionNo !== order.revisionNo || current.orderUpdatedAt !== order.updatedAt) {
     deny('PUR10_STALE_OR_CHANGED_SOURCE');
   }
@@ -164,8 +180,8 @@ export function planPur10Decision(input: Readonly<{
  * and authorization rechecks in the SAME write transaction that cancels the PO.
  */
 export function assertPur10ReadyToCancel(
-  current: Pur10Case,
-  order: Pur10Order,
+  current: ReviewedCase,
+  order: ReviewedOrder,
   risk: Pur10Risk,
 ): void {
   checkOrder(order);
@@ -173,7 +189,7 @@ export function assertPur10ReadyToCancel(
       new Set([current.makerUserId, current.pmUserId, current.benUserId]).size !== 3)
     deny('PUR10_THREE_INDEPENDENT_DECISIONS_REQUIRED');
   if (current.orderId !== order.id || current.companyId !== order.companyId ||
-      current.projectId !== order.projectId || current.poNumber !== order.poNumber ||
+      !sameScope(order,current) || current.poNumber !== order.poNumber ||
       current.revisionNo !== order.revisionNo || current.orderUpdatedAt !== order.updatedAt)
     deny('PUR10_SOURCE_CHANGED_SINCE_REVIEW');
   if (risk.postedUnreversedReceipt || risk.approvedInvoiceSource)
