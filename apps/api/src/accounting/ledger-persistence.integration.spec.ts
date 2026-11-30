@@ -77,7 +77,7 @@ test('ACC01 synthetic native journal persistence; exact atomic amounts, Company 
    await db.userRole.create({data:{companyId:a.id,userId:actor.id,roleId:role.id}});
    const grants=await Promise.all(['view','draft','post','reverse','accounts','periods','mapping'].map(c=>db.permission.upsert({where:{permissionCode:'accounting.synthetic.'+c},create:{permissionCode:'accounting.synthetic.'+c,moduleCode:'accounting'},update:{}})));
    await db.rolePermission.createMany({data:grants.map(p=>({roleId:role.id,permissionId:p.id}))});
-   const sessions=new SessionService(db), session=await sessions.create(actor.id), auth=await sessions.resolve(session.sessionToken);
+   const sessions=new SessionService(db), session=await sessions.create(actor), auth=await sessions.resolve(session.sessionToken);
    assert.ok(auth);
    const service=new SyntheticLedgerService(db,new AuditService(db),{companyId:a.id,ruleRevisionId:rule.id});
    const command={sourceEventKey:'SYNTHETIC:'+randomUUID(),periodId:period2.id,ruleRevisionId:rule.id,postingDate:'2026-12-03',

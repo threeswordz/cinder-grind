@@ -48,8 +48,8 @@ test('PM15 actual submitted and decided stock count, work order, claim and certi
    workflowCode:'PM15-WO',workflowName:'Independent Ben work-order approval',
    steps:{create:{stepNo:1,stepName:'Ben',requiredApprovals:1,stepRoles:{create:{roleId:f.ben.role.id}}}}}});
   const base=await app.getUrl()+'/api/v1';
-  const actors={pm:await sessions.create(f.maker.user.id),store:await sessions.create(f.outsider.user.id),
-   ben:await sessions.create(f.ben.user.id),porn:await sessions.create(f.porn.user.id),nancy:await sessions.create(f.nancy.user.id)};
+  const actors={pm:await sessions.create(await db.user.findUniqueOrThrow({where:{id:f.maker.user.id}})),store:await sessions.create(await db.user.findUniqueOrThrow({where:{id:f.outsider.user.id}})),
+   ben:await sessions.create(await db.user.findUniqueOrThrow({where:{id:f.ben.user.id}})),porn:await sessions.create(await db.user.findUniqueOrThrow({where:{id:f.porn.user.id}})),nancy:await sessions.create(await db.user.findUniqueOrThrow({where:{id:f.nancy.user.id}}))};
   async function call(actor:keyof typeof actors,path:string,body?:unknown,expected=body===undefined?200:201){
    const s=actors[actor],r=await fetch(base+path,{method:body===undefined?'GET':'POST',headers:{Cookie:'erp_session='+s.sessionToken,
     ...(body===undefined?{}:{'Content-Type':'application/json','x-csrf-token':s.csrfToken})},

@@ -63,7 +63,7 @@ test('BEN04 actual HTTP/PostgreSQL stale preparation rejection and immutable ind
    await db.rolePermission.createMany({data:codes.map(code=>({roleId:role.id,permissionId:permissionIds.get(code)!})),skipDuplicates:true});
    await db.userRole.create({data:{companyId:company.id,userId:user.id,roleId:role.id}});
    await db.projectMember.create({data:{projectId:projectScope,employeeId:employee.id,projectRole:roleCode}});
-   const session=await sessions.create(user.id);
+   const session=await sessions.create(user);
    return {id:user.id,sessionId:session.sessionId,token:session.sessionToken,csrf:session.csrfToken};
   }
   const pm=await actor('Khaimook','PROJECT_MANAGER',['projects.project.view','projects.project.edit','site.daily_report.view'],project.id);

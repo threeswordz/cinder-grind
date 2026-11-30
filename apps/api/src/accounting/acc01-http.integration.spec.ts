@@ -29,7 +29,7 @@ test('ACC01 disposable HTTP administration, exact drafts and scoped reporting',a
     const permission=await db.permission.upsert({where:{permissionCode:'accounting.synthetic.'+cap},create:{permissionCode:'accounting.synthetic.'+cap,moduleCode:'accounting'},update:{}});
     await db.rolePermission.create({data:{roleId:role.id,permissionId:permission.id}});
    }
-   return {user,role,session:await sessions.create(user.id)};
+   return {user,role,session:await sessions.create(user)};
   }
   const maker=await actor(a.id,'MAKER',['view','accounts','periods','mapping','draft']);
   const poster=await actor(a.id,'POSTER',['view','post','reverse']);

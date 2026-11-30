@@ -287,7 +287,7 @@ test('HR employee/private HTTP and database contracts use disposable scoped iden
       await db.user.update({ where: { id: a.outsider.user.id }, data: { isActive: false } });
       await post(a.admin, root + '/access', { requestId: randomUUID(), userId: a.outsider.user.id, category: 'identity', isActive: true, expectedVersion: 0, reasonCode: 'OWNER_APPROVED_SCOPE' }, 404);
       await db.user.update({ where: { id: a.outsider.user.id }, data: { isActive: true } });
-      await f.sessions.revoke(a.outsider.auth.sessionId);
+      await f.sessions.revoke(a.outsider.auth);
       await call(a.outsider, '/hr/companies', 401);
     });
     await t.test('unknown fields, invalid dates and foreign Project references fail atomically with safe errors', async () => {

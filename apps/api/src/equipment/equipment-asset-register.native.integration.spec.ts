@@ -46,7 +46,7 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    await db.rolePermission.createMany({data:codes.map(code=>({roleId:role.id,permissionId:ids.get(code)!})),skipDuplicates:true});
    await db.userRole.create({data:{companyId:c,userId:user.id,roleId:role.id}});
    await db.projectMember.createMany({data:projects.map(projectId=>({projectId,employeeId:employee.id,projectRole:roleCode}))});
-   const session=await sessions.create(user.id),auth=await sessions.resolve(session.sessionToken);assert.ok(auth);
+   const session=await sessions.create(user),auth=await sessions.resolve(session.sessionToken);assert.ok(auth);
    return {employee,user,role,session,auth};
   }
   const jai=await actor('Jai','PROCUREMENT_OFFICER',grants.slice(0,3),[a.id]);

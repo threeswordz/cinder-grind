@@ -288,7 +288,7 @@ test('PUR14 native positive: source damaged line -> Store/PM/Jai -> later approv
     await db.userRole.create({ data: {
       companyId: foreignCompany.id, userId: foreignUser.id, roleId: foreignRole.id,
     } });
-    const foreignSession = await f.sessions.create(foreignUser.id);
+    const foreignSession = await f.sessions.create(foreignUser);
     const foreign = await f.sessions.resolve(foreignSession.sessionToken);
     assert.ok(foreign);
     await expectCode(supplier.transition(ctx(foreign), f.po.id, candidate() as never),

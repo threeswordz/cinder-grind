@@ -45,7 +45,7 @@ test('M6 FM02: approved BOQ, independent confirmation, measured and assessed pro
       await db.rolePermission.createMany({data: permissions.map(p => ({roleId: role.id, permissionId: p.id}))});
       await db.userRole.create({data: {companyId: company.id, userId: user.id, roleId: role.id}});
       if (assigned) await db.projectMember.create({data: {projectId: project.id, employeeId: employee.id, projectRole: label}});
-      const session = await sessions.create(user.id);
+      const session = await sessions.create(user);
       const auth = await sessions.resolve(session.sessionToken);
       assert.ok(auth);
       return {user, role, session, auth};
