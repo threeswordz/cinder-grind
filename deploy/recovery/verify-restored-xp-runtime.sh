@@ -12,16 +12,18 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 set_dir="$(cd "$set_dir" && pwd)"
 physical="$set_dir/restore-drill-evidence.json"
 [[ -f "$physical" && ! -L "$physical" ]] || { echo "Missing physical restore receipt" >&2; exit 1; }
-node - "$physical" <<'NODE'
+expected="$(node - "$physical" "$set_dir/manifest.json" <<'NODE'
 const fs=require('node:fs');
+const {createHash}=require('node:crypto');
 const p=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
 if(p.environment!=='drill'||p.databaseRestore!=='PASS'||p.migrationStatus!=='PASS'||
- p.documentMetadataContentConsistency!=='PASS'||p.documentRuntimeOwnership!=='PASS')process.exit(1);
+ p.documentMetadataContentConsistency!=='PASS'||p.documentRuntimeOwnership!=='PASS'||
+ !/^[a-f0-9]{64}$/.test(p.xpRestoreIdentitySha256||'')||
+ p.recoveryManifestSha256!==createHash('sha256').update(fs.readFileSync(process.argv[3])).digest('hex'))process.exit(1);
+console.log(p.xpRestoreIdentitySha256);
 NODE
+)"
 cd "$repo"
-# An explicit separate receipt avoids upgrading the existing physical proof
-# or implying that these credentials are cryptographically bound to its dump.
-# The final integrated recovery gate must bind the physical recovery manifest
-# and this runtime identity to the exact intended target.
-node apps/api/scripts/verify-xp-database-pair.mjs restore-drill
-echo "XP restored runtime identity and protected role preflight PASS (physical receipt linkage still requires integrated recovery evidence)."
+node deploy/recovery/manifest.mjs verify "$set_dir"
+XP_EXPECTED_RESTORE_IDENTITY_SHA256="$expected" node apps/api/scripts/verify-xp-database-pair.mjs restore-drill
+echo "XP restored runtime identity and protected role preflight PASS; full runtime admission remains separate."

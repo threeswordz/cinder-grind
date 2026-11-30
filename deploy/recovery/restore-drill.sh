@@ -83,13 +83,24 @@ DATABASE_URL="$RESTORE_DATABASE_URL" RESTORE_STORAGE_ROOT="$RESTORE_STORAGE_ROOT
 # Never claim that the owner connection proves restricted runtime readiness.
 # Run the separate XP runtime verification after separately authorized ACL reconstruction.
 
+# Bind the physical receipt to the actual restored database and verified
+# recovery manifest. A role without identity metadata access cannot certify XP
+# recovery; do not grant it automatically. Legacy physical evidence can still
+# be produced with an explicit HOLD for XP.
+xp_restore_fingerprint=""
+if [[ -f apps/api/dist/authorization/xp-database-pair.js ]]; then
+  if ! xp_restore_fingerprint="$(DATABASE_URL="$RESTORE_DATABASE_URL" node apps/api/scripts/verify-xp-database-pair.mjs fingerprint)"; then
+    xp_restore_fingerprint=""
+  fi
+fi
 completed_epoch="$(date +%s)"
 completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 duration_seconds="$((completed_epoch - started_epoch))"
 evidence_file="$set_dir/restore-drill-evidence.json"
 
-RESTORE_STARTED_AT="$started_at" RESTORE_COMPLETED_AT="$completed_at" RESTORE_DURATION_SECONDS="$duration_seconds" RESTORE_EVIDENCE_FILE="$evidence_file" node <<'NODE'
-const { writeFileSync, chmodSync } = require('node:fs');
+RESTORE_STARTED_AT="$started_at" RESTORE_COMPLETED_AT="$completed_at" RESTORE_DURATION_SECONDS="$duration_seconds" RESTORE_EVIDENCE_FILE="$evidence_file" XP_RESTORE_FINGERPRINT="$xp_restore_fingerprint" RECOVERY_MANIFEST_PATH="$set_dir/manifest.json" node <<'NODE'
+const { writeFileSync, chmodSync, readFileSync } = require('node:fs');
+const { createHash } = require('node:crypto');
 const evidence = {
   version: 1,
   environment: process.env.RESTORE_ENVIRONMENT,
@@ -101,6 +112,8 @@ const evidence = {
   documentMetadataContentConsistency: 'PASS',
   documentRuntimeOwnership: 'PASS',
   xpRuntimeRoleAdmission: 'PENDING_SEPARATE_VERIFICATION',
+  xpRestoreIdentitySha256: /^[a-f0-9]{64}$/.test(process.env.XP_RESTORE_FINGERPRINT||'')?process.env.XP_RESTORE_FINGERPRINT:null,
+  recoveryManifestSha256: createHash('sha256').update(readFileSync(process.env.RECOVERY_MANIFEST_PATH)).digest('hex'),
 };
 writeFileSync(process.env.RESTORE_EVIDENCE_FILE, JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600 });
 chmodSync(process.env.RESTORE_EVIDENCE_FILE, 0o600);

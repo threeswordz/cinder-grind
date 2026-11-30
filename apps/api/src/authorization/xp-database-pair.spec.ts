@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Prisma } from '@prisma/client';
+import { createHash } from 'node:crypto';
 import { assertXpDatabasePair, assertXpDatabaseDistinct } from './xp-database-pair';
 import { xpRuntimeRoleChecks } from './xp-runtime-role-preflight';
 
@@ -11,6 +12,7 @@ function client(identity:Identity,acquired:boolean,role:Record<string,boolean>=s
  const calls:string[]=[];
  const tx={$queryRaw:async<T>(q:Prisma.Sql):Promise<T>=>{
    const s=q.sql;
+   if(s.includes('pg_control_system')){calls.push('fingerprint');return [{identity:'synthetic-database-instance'}] as T;}
    if(s.includes('current_database()::text')){calls.push('identity');return [identity] as T;}
    if(s.includes('pg_try_advisory_xact_lock')){calls.push('lock');return [{acquired}] as T;}
    calls.push('preflight');return [role] as T;
@@ -39,4 +41,10 @@ test('pre-migration identity check does not pretend runtime role is admitted',as
 test('restore identity challenge rejects the same database even under a different login',async()=>{
  await assertXpDatabaseDistinct(client(id('source'),true),client(id('restored'),true));
  await assert.rejects(assertXpDatabaseDistinct(client(id('source'),true),client(id('different-login'),false)));
+});
+
+test('restore pair validates actual owner fingerprint before runtime proof',async()=>{
+ const expected=createHash('sha256').update('synthetic-database-instance').digest('hex');
+ await assertXpDatabasePair(client(id('owner'),true),client(id('app'),false),true,expected);
+ await assert.rejects(assertXpDatabasePair(client(id('owner'),true),client(id('app'),false),true,'0'.repeat(64)));
 });

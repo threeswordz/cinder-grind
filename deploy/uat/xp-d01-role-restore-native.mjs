@@ -41,12 +41,13 @@ const check=(database,pass,login=runtime,secret=runtimePassword)=>{
   assert(failure&&failure.status===1&&String(failure.stderr).includes('XP_RUNTIME_ROLE_PREFLIGHT_HOLD'),'expected runtime preflight hold');
  }
 };
-const pairCheck=(ownerDb,appDb,pass,mode='after-migrate',appLogin=runtime,appPassword=runtimePassword)=>{
+const pairCheck=(ownerDb,appDb,pass,mode='after-migrate',appLogin=runtime,appPassword=runtimePassword,fingerprintDb=ownerDb)=>{
  let output='',failure;
+ const fingerprint=mode==='restore-drill'?execFileSync(process.execPath,[pairRunner,'fingerprint'],{cwd:root,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe'],env:{...process.env,DATABASE_URL:url(fingerprintDb,'postgres',password)}}).trim():'';
  try {
   output=execFileSync(process.execPath,[pairRunner,mode],{cwd:root,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe'],
    env:{...process.env,XP_MIGRATION_DATABASE_URL:url(ownerDb,'postgres',password),DATABASE_URL:url(appDb,appLogin,appPassword),
-    XP_SOURCE_DATABASE_URL:url(primary,runtime,runtimePassword),RESTORE_ENVIRONMENT:'drill'}});
+    XP_SOURCE_DATABASE_URL:url(primary,runtime,runtimePassword),RESTORE_ENVIRONMENT:'drill',XP_EXPECTED_RESTORE_IDENTITY_SHA256:fingerprint}});
  }catch(error){failure=error}
  if(pass){assert(!failure,'expected database-pair pass');assert.match(output,/XP_DATABASE_PAIR_PASS/);}
  else assert(failure&&failure.status===1&&String(failure.stderr).includes('XP_DATABASE_PAIR_HOLD'),'expected database-pair hold');
@@ -135,6 +136,7 @@ try{
  rebuild(restored);if(!pairOnly)check(restored,true);
  startupCheck(restored,runtime,runtimePassword,true);
  pairCheck(restored,restored,true,'restore-drill');
+ pairCheck(restored,restored,false,'restore-drill',runtime,runtimePassword,primary);
  pairCheck(primary,restored,false);
  pairCheck(primary,primary,false,'restore-drill');
  if(!pairOnly){
@@ -147,7 +149,7 @@ try{
   replicationRoleAlterSystemDenied:true,restoredClusterParameterGrantDenied:true,roleMembershipDenied:true,columnGrantDenied:true,internalHelperDenied:true,
   dormantOriginDenied:true,publicExecuteDenied:true,disabledGuardDenied:true,restoreBeforeAclRebuildDenied:true,
   syntheticAclRebuildVerified:true,distinctMigrationRuntimeLogins:true,wrongTargetDenied:true,restorePairBeforeAclDenied:true,restorePairAfterAclPass:true,sourceAliasDenied:true,actualRuntimeGrantsChanged:false,fullSecurityAdmission:false}));
- }else console.log(JSON.stringify({status:'XP_D01_DATABASE_PAIR_STARTUP_PASS',postgres:'17.11',distinctLogins:true,wrongTargetDenied:true,sourceAliasDenied:true,restoreBeforeAclDenied:true,restoreAfterAclPass:true,runtimeStartupPass:true,ownerStartupDenied:true,leakedCredentialDenied:true,missingAuthorityReadDenied:true,auditMutationDenied:true,restoredStartupPass:true,priorPrivilegeCasesNotRepeated:true,fullSecurityAdmission:false}));
+ }else console.log(JSON.stringify({status:'XP_D01_DATABASE_PAIR_STARTUP_PASS',postgres:'17.11',distinctLogins:true,wrongTargetDenied:true,sourceAliasDenied:true,restoreBeforeAclDenied:true,restoreAfterAclPass:true,runtimeStartupPass:true,ownerStartupDenied:true,leakedCredentialDenied:true,missingAuthorityReadDenied:true,auditMutationDenied:true,restoredStartupPass:true,wrongPhysicalReceiptDenied:true,priorPrivilegeCasesNotRepeated:true,fullSecurityAdmission:false}));
 }catch{
  console.error('XP_D01_ROLE_RESTORE_PREFLIGHT_HOLD stage='+stage);
  process.exitCode=1;

@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { assertXpRuntimeRole } from './xp-runtime-role-preflight';
 
@@ -21,10 +21,12 @@ async function lock(tx:Query,a:number,b:number):Promise<boolean>{
 // An unpredictable transaction-level lock is scoped to this actual database,
 // not a URL string or hostname. Both clients must use distinct actual logins.
 // The challenge is released automatically even on failure. No persisted writes.
-export async function assertXpDatabasePair(migration: Client,runtime: Client,checkRuntime=true):Promise<void>{
+export async function assertXpDatabasePair(migration: Client,runtime: Client,checkRuntime=true,expectedRestoreFingerprint?:string):Promise<void>{
  const a=randomInt(1,2147483647),b=randomInt(1,2147483647);
  await migration.$transaction(async owner=>{
    const expected=await readIdentity(owner);
+   if(expectedRestoreFingerprint!==undefined&&(!/^[a-f0-9]{64}$/.test(expectedRestoreFingerprint)||
+      await recoveryFingerprint(owner)!==expectedRestoreFingerprint))reject();
    if(!(await lock(owner,a,b))) reject();
    await runtime.$transaction(async app=>{
      const actual=await readIdentity(app);
@@ -46,4 +48,21 @@ export async function assertXpDatabaseDistinct(source: Client,target: Client):Pr
      if(!(await lock(restored,a,b))) reject();
    });
  });
+}
+
+// Fingerprint the actual database instance, not connection-string spelling.
+// Includes system identifier and database OID: fail closed if operator
+// credential cannot read the required metadata. Never print raw identity.
+async function recoveryFingerprint(tx:Query):Promise<string>{
+ const rows=await tx.$queryRaw<{identity:string}[]>(Prisma.sql`
+   SELECT json_build_array((SELECT system_identifier::text FROM pg_catalog.pg_control_system()),
+     d.oid::text,current_database(),coalesce(inet_server_addr()::text,'local-socket'),
+     coalesce(inet_server_port(),current_setting('port')::int))::text AS identity
+   FROM pg_catalog.pg_database d WHERE d.datname=current_database()
+ `);
+ if(rows.length!==1||typeof rows[0]?.identity!=='string'||!rows[0].identity)reject();
+ return createHash('sha256').update(rows[0].identity).digest('hex');
+}
+export async function xpRecoveryFingerprint(client:Client):Promise<string>{
+ return client.$transaction(async tx=>{await readIdentity(tx);return recoveryFingerprint(tx);});
 }
