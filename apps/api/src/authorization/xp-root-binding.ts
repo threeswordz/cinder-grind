@@ -8,6 +8,8 @@ import { assertXpRootCheckerCurrent } from './xp-root-check-current';
 
 type ReleaseAction='CREATE'|'SUBMIT'|'APPROVE';
 type ProofAction=ReleaseAction|'ISSUE_CHECK';
+export type XpRootCheckCommand=Readonly<{expectedRootVersion:number;reason:string}>;
+const validVersion=(v:number)=>Number.isInteger(v)&&v>0&&v<2147483647;
 const checkerPermissions=['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'];
 const capabilities:Record<ReleaseAction,string>={CREATE:'inventory.receipt.create',SUBMIT:'inventory.receipt.submit',APPROVE:'inventory.receipt.approve'};
 function deny():never {throw new ForbiddenException({code:'XP_ROOT_CHECK_REQUIRED',detail:'Current verified receiving evidence is required.'});}
@@ -34,8 +36,9 @@ async function lockKey(context:XpAuthorityReadTransaction,key:string):Promise<vo
  * Requires the Company fence as the first transaction statement. The root
  * tables/allocations are still dormant in this stage: do not call from legacy
  * routes, grant access, create a root, or bypass the database admission hold.
- * Issuance shares exactly the same v1 digests and byte verification; root
- * state transition, operation receipt and audit remain the caller's obligation.
+ * Issuance shares exactly the same v1 digests and byte verification. The
+ * root/child transition and events are in the same transaction; canonical
+ * root operation/replay and database activation remain separate gates.
  */
 export async function assertXpChildRootReady(
  context:XpAuthorityReadTransaction, access:ProjectAccessService,
@@ -44,25 +47,26 @@ export async function assertXpChildRootReady(
  await verifyXpRootProof(context,access,storage,childId,action);
 }
 
-/** Internal issuance primitive. Caller owns the same fenced transaction,
- * operation key, root/child CHECKED transitions, events and audit. Failure
- * must abort that entire transaction. No HTTP or legacy entry point;
- * database stage hold and restricted role denial remain in force. */
+/** Internal issuance primitive. Caller must own the same fenced transaction
+ * and canonical root operation/replay receipt. Failure must abort that entire
+ * transaction. No HTTP or legacy entry point; database stage hold and
+ * restricted role denial remain in force. */
 export async function recordXpRootCheck(
  context:XpAuthorityReadTransaction, access:ProjectAccessService,
- storage:Pick<DocumentStorage,'read'>, childId:string,
+ storage:Pick<DocumentStorage,'read'>, childId:string, command:XpRootCheckCommand,
 ):Promise<void>{
- await verifyXpRootProof(context,access,storage,childId,'ISSUE_CHECK');
+ await verifyXpRootProof(context,access,storage,childId,'ISSUE_CHECK',command);
 }
 
 async function verifyXpRootProof(
  context:XpAuthorityReadTransaction, access:ProjectAccessService,
- storage:Pick<DocumentStorage,'read'>, childId:string, action:ProofAction,
+ storage:Pick<DocumentStorage,'read'>, childId:string, action:ProofAction, command?:XpRootCheckCommand,
 ):Promise<void>{
  const {tx,auth}=context;
  const issuing=action==='ISSUE_CHECK';
  if(action==='ISSUE_CHECK'){
    if(!auth.roleCodes.includes('PROCUREMENT_OFFICER')||!checkerPermissions.every(p=>auth.permissions.includes(p)))deny();
+   if(!command||!validVersion(command.expectedRootVersion)||typeof command.reason!=='string'||!command.reason.trim()||command.reason.length>1000)deny();
  }else if(!capabilities[action]||![capabilities[action],'inventory.receiving.view','documents.document.view'].every(p=>auth.permissions.includes(p)))deny();
  const child=await tx.receivingDelivery.findFirst({where:{id:childId,companyId:auth.companyId},select:{
    id:true,projectId:true,xpRootId:true,purchaseOrderId:true}});
@@ -97,10 +101,12 @@ async function verifyXpRootProof(
    lines:true,children:{where:{status:{not:'VOID'}},include:{lines:true}},
    owners:{include:{evidence:true,document:{include:{links:{select:{entityType:true,entityId:true}}}}}},
  }});
- if(!root||root.status!=='CHECKED'||root.purchaseOrderId!==po.id||root.purchaseOrder.scopeKind!=='CONSOLIDATED'||
+ if(!root||root.status!==(issuing?'HELD':'CHECKED')||root.purchaseOrderId!==po.id||root.purchaseOrder.scopeKind!=='CONSOLIDATED'||
     root.purchaseOrder.projectId!==null||root.purchaseOrder.cancelledAt||root.purchaseOrder.approvalInstance?.approvalState!=='APPROVED'||
     root.purchaseOrder.supplierId!==root.supplierId||!root.supplier.isActive||!root.warehouse.isActive||
     !root.lines.length||!root.children.length||!same(lockedChildren.map(c=>c.id),root.children.map(c=>c.id)))deny();
+ if(issuing&&(!command||root.version!==command.expectedRootVersion||!validVersion(root.version)))deny();
+ const nextRootVersion=issuing?root.version+1:root.version;
  const current=await tx.purchaseOrder.findFirst({where:{companyId:auth.companyId,poNumber:po.poNumber,cancelledAt:null,
    approvalInstance:{approvalState:'APPROVED'}},orderBy:{revisionNo:'desc'},select:{id:true}});
  if(current?.id!==po.id)deny();
@@ -126,10 +132,11 @@ async function verifyXpRootProof(
  const makerIds=ids([root.createdByUserId,...root.children.map(c=>c.createdByUserId)]);
  if(issuing){
    if(existingCheck||makerIds.includes(auth.userId))deny();
+   if(await tx.goodsReceipt.count({where:{companyId:auth.companyId,deliveryId:{in:root.children.map(c=>c.id)}}}))deny();
    const scoped=await tx.project.findMany({where:{AND:[childScope,{companyId:auth.companyId,isActive:true,id:{in:projects}}]},select:{id:true}});
    if(!same(scoped.map(p=>p.id),projects))deny();
  }else if(!existingCheck)deny();
- const check=existingCheck??{id:randomUUID(),checkerUserId:auth.userId,checkedAt:root.children[0]?.checkedAt};
+ const check=existingCheck??{id:randomUUID(),checkerUserId:auth.userId,checkedAt:new Date()};
  const checkedAt=check.checkedAt;
  if(!checkedAt||makerIds.includes(check.checkerUserId))deny();
  if(!issuing)await assertXpRootCheckerCurrent(context,access,{checkId:check.id,revisionId:po.id,projectIds:projects,makerUserIds:makerIds});
@@ -143,7 +150,8 @@ async function verifyXpRootProof(
  const activeChildren=ordered(root.children);
  if(!activeChildren.some(c=>c.id===child.id)||new Set(activeChildren.map(c=>c.projectId)).size!==activeChildren.length)deny();
  for(const c of activeChildren){
-   if(c.status!=='CHECKED'||c.checkedByUserId!==check.checkerUserId||!c.checkedAt||c.checkedAt.getTime()!==checkedAt.getTime()||c.companyId!==auth.companyId||
+   if((issuing?(c.status!=='HELD'||c.checkedByUserId!==null||c.checkedAt!==null||!validVersion(c.version)):
+      (c.status!=='CHECKED'||c.checkedByUserId!==check.checkerUserId||!c.checkedAt||c.checkedAt.getTime()!==checkedAt.getTime()))||c.companyId!==auth.companyId||
      c.xpRootId!==root.id||c.purchaseOrderId!==po.id||c.supplierId!==root.supplierId||c.warehouseId!==root.warehouseId||
      c.receivedAt.getTime()!==root.receivedAt.getTime()||c.poLinkDueAt.getTime()!==root.poLinkDueAt.getTime()||
      !projects.includes(c.projectId)||(root.warehouse.projectId!==null&&root.warehouse.projectId!==c.projectId)||!c.lines.length)deny();
@@ -162,13 +170,13 @@ async function verifyXpRootProof(
    });
    const lineDigest=xpRootDigest('child-lines',lineTuples);
    if(issuing){
-     bindings.push({childId:c.id,childVersion:c.version,projectId:c.projectId,lineSetDigest:lineDigest});
+     bindings.push({childId:c.id,childVersion:c.version+1,projectId:c.projectId,lineSetDigest:lineDigest});
    }else{
      const binding=await tx.xpChildVerifiedBinding.findFirst({where:{companyId:auth.companyId,rootId:root.id,rootCheckId:check.id,
        childId:c.id,childVersion:c.version,projectId:c.projectId},select:{lineSetDigest:true}});
      if(binding?.lineSetDigest!==lineDigest)deny();
    }
-   childTuples.push([c.id,c.projectId,c.version,c.createdByUserId,c.checkedByUserId,c.checkedAt.toISOString(),c.qualityRequired,lineDigest]);
+   childTuples.push([c.id,c.projectId,issuing?c.version+1:c.version,c.createdByUserId,check.checkerUserId,checkedAt.toISOString(),c.qualityRequired,lineDigest]);
  }
  const physicalTuples=ordered(root.lines).map(l=>{
    const sum=sums.get(l.id);
@@ -176,7 +184,7 @@ async function verifyXpRootProof(
    return [l.id,l.physicalLineNo,l.materialId,l.uomId,qty(l.observedQuantity),qty(l.goodQuantity)];
  });
  const allocationTuples=ordered(root.purchaseOrder.lines).map(l=>[l.id,l.allocationCompanyId,l.allocationProjectId,l.quotationAwardId,l.purchaseRequestLineId,l.rfqId,l.rfqLineId,l.supplierQuotationId,l.supplierQuotationLineId,l.lineType,l.materialId,l.uomId,qty(l.quantity)]);
- const facts=xpRootDigest('facts',[[root.id,root.companyId,po.id,root.version,root.captureDigest,root.supplierId,root.warehouseId,
+ const facts=xpRootDigest('facts',[[root.id,root.companyId,po.id,nextRootVersion,root.captureDigest,root.supplierId,root.warehouseId,
    root.receivedAt.toISOString(),root.poLinkDueAt.toISOString(),root.createdByUserId,root.receiverName,root.externalReference],
    allocationTuples,physicalTuples,childTuples]);
  if(!issuing&&facts!==existingCheck?.factsDigest)deny();
@@ -214,12 +222,32 @@ async function verifyXpRootProof(
    if(evidenceDigest!==existingCheck?.evidenceDigest)deny();
    return;
  }
- // All canonical facts and actual bytes are verified before any proof write.
+ // All canonical facts and actual bytes are verified before any state/proof write.
+ // Root and each child are locked above. Conditional writes also reject any
+ // unexpected state/version mismatch; no transition on partial success.
+ const updatedRoot=await tx.xpDeliveryRoot.updateMany({where:{id:root.id,companyId:auth.companyId,status:'HELD',version:root.version},data:{status:'CHECKED',version:nextRootVersion}});
+ if(updatedRoot.count!==1)deny();
+ for(const c of activeChildren){
+   const updated=await tx.receivingDelivery.updateMany({where:{id:c.id,companyId:auth.companyId,xpRootId:root.id,status:'HELD',version:c.version,checkedByUserId:null,checkedAt:null},
+     data:{status:'CHECKED',version:c.version+1,checkedByUserId:auth.userId,checkedAt,checkNote:command!.reason}});
+   if(updated.count!==1)deny();
+ }
  // Origin records the effective fenced request, not caller-supplied roles,
  // Projects, session or a fabricated check ID. FK order: check -> origin -> bindings.
  await tx.xpRootCheck.create({data:{id:check.id,companyId:auth.companyId,rootId:root.id,revisionId:po.id,
-   rootVersion:root.version,checkerUserId:auth.userId,checkedAt,factsDigest:facts,evidenceDigest}});
+   rootVersion:nextRootVersion,checkerUserId:auth.userId,checkedAt,factsDigest:facts,evidenceDigest}});
  await tx.$executeRaw`SELECT public.xp_check_origin_record(${auth.companyId}::uuid,${auth.userId}::uuid,${auth.sessionId}::uuid,
    ${check.id}::uuid,${po.id}::uuid,${ids(auth.roleCodes)}::text[],${ids(auth.permissions)}::text[],${projects}::uuid[])`;
- await tx.xpChildVerifiedBinding.createMany({data:bindings.map(binding=>({...binding,companyId:auth.companyId,rootId:root.id,rootCheckId:check.id}))});
+ const created=await tx.xpChildVerifiedBinding.createMany({data:bindings.map(binding=>({...binding,companyId:auth.companyId,rootId:root.id,rootCheckId:check.id}))});
+ if(created.count!==bindings.length)deny();
+ // Preserve per-child event continuity using the canonical receiving snapshot;
+ // the separate immutable binding stores root/child proof identity. Root event
+ // projection and replay remain gated; nothing is returned to a child actor.
+ for(const c of activeChildren){
+   const proof=await tx.$queryRaw<{facts:Prisma.InputJsonValue}[]>`SELECT public.erp_receiving_snapshot(${c.id}::uuid) AS facts`;
+   if(proof.length!==1||!proof[0]?.facts)deny();
+   await tx.receivingDeliveryEvent.create({data:{companyId:auth.companyId,deliveryId:c.id,actorUserId:auth.userId,version:c.version+1,action:'CHECK',note:command!.reason,facts:proof[0].facts}});
+ }
+ await tx.auditLog.create({data:{companyId:auth.companyId,entityType:'XP_DELIVERY_ROOT',entityId:root.id,action:'CHECK',actorUserId:auth.userId,
+   newValues:{rootVersion:nextRootVersion,checkId:check.id,childCount:bindings.length}}});
 }
