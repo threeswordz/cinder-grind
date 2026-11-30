@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- native-data-checkpoint-20261130 -->
+
+**30 Nov 2026 SGT — Working ERP 1,089.5h → 0h (previous 1,091.5h); conditional 1,038.5h + 51h reserve; prototype 8/8, GL3/10.** [Owner Mac 48/48 receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7276697972). DATA02 22→20h, DATA01 remains20h; +0 priced scope, −2 estimated future effort; actual labor/rework unknown. Today's target ≤1,000h: gap **89.5h**. Native Node checkpoint only; no DB/API/browser, real imports, posting, grants, CI or independent review. Deadline RED.
+
+---
+
 <!-- data01-project-graph-20261130 -->
 
 **30 Nov 2026 SGT — Working ERP 1,091.5h → 0h (previous 1,093.5h); conditional 1,040.5h + 51h reserve; prototype 8/8, GL3/10.** [DATA01 source and proof](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7275538519). DATA01 22→20h, DATA02 unchanged22h; +0 priced scope, −2 verified estimated future effort; actual labor/rework unknown. Today's target ≤1,000h: gap **91.5h**. 16 isolated V8 checks and exact source/spec readback; Node/CSV/service adapters, integration and applicable validation pending. No actual imports, new grants, posting, CI, independent review or Production. Deadline RED.
