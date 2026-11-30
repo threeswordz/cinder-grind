@@ -34,7 +34,7 @@ export async function materialRequestFixture(db: PrismaService) {
         await db.userRole.create({ data: { companyId: company.id, userId: user.id, roleId: role.id } });
         if (member)
             await db.projectMember.create({ data: { projectId: project.id, employeeId: employee.id, projectRole: label } });
-        const session = await sessions.create(user.id), auth = await sessions.resolve(session.sessionToken);
+        const session = await sessions.create(user), auth = await sessions.resolve(session.sessionToken);
         if (!auth)
             throw Error('Synthetic session failed');
         return { employee, user, role, session, auth };

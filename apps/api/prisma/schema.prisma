@@ -8,6 +8,7 @@ datasource db {
 }
 
 model Company {
+  xpAuthorityEpoch XpCompanyAuthorityEpoch?
   hrAttendanceBatches HrAttendanceBatch[]
   glDrafts GlJournalDraft[]
   glAccounts GlAccount[]
@@ -261,6 +262,7 @@ model Employee {
 }
 
 model User {
+  xpReceivingCheckOrigins XpReceivingCheckOrigin[]
   hrAttendanceRevisions HrAttendanceRevision[] @relation("HrAttendanceActor")
   hrWorkRequestMakers HrWorkRequestRevision[] @relation("HrWorkRequestMaker")
   glDraftActors GlJournalDraft[] @relation("GlDraftActor")
@@ -639,6 +641,8 @@ model AuditLog {
   @@index([companyId, entityType, entityId])
   @@index([actorUserId, occurredAt])
   @@index([correlationId])
+  xpCheckInvalidations XpReceivingCheckInvalidation[]
+
   @@map("audit_logs")
 }
 
@@ -2691,6 +2695,7 @@ model QuotationAward {
 }
 
 model PurchaseOrder {
+  scopeKind          String    @default("SINGLE_PROJECT") @map("scope_kind") @db.VarChar(20)
   poDispatchEvents PoDispatchEvent[]
   receivingDeliveries ReceivingDelivery[]
   id                 String    @id @default(uuid()) @db.Uuid
@@ -4767,4 +4772,57 @@ model HrActualOvertimeEvidence {
   actor User @relation("HrActualOvertimeActor",fields:[companyId,actorUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"hr_actual_ot_actor_fkey")
   @@unique([revisionId,workDate],map:"hr_actual_ot_revision_day_key")
   @@map("hr_actual_overtime_evidence")
+}
+
+// XP-D01 dormant authority-fence storage. No consolidated runtime admission.
+model XpCompanyAuthorityEpoch {
+  companyId String @id @map("company_id") @db.Uuid
+  epoch     BigInt @default(0)
+  lastWriterTx String? @map("last_writer_tx")
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("xp_company_authority_epoch")
+}
+
+
+// XP-D01 CHECK-01: dormant retention-safe proof. The future root check must
+// bind its exact ID/revision to this record before any route can be admitted.
+enum XpCheckSecurityScope {
+  SESSION
+  USER
+
+  @@map("xp_check_security_scope")
+}
+
+model XpReceivingCheckOrigin {
+  checkId         String   @id @map("check_id") @db.Uuid
+  revisionId      String   @map("revision_id") @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  checkerUserId   String   @map("checker_user_id") @db.Uuid
+  originSessionId String   @map("origin_session_id") @db.Uuid
+  roleCodes       String[] @map("role_codes")
+  permissionCodes String[] @map("permission_codes")
+  projectIds      String[] @map("project_ids") @db.Uuid
+  issuedAt        DateTime @default(dbgenerated("clock_timestamp()")) @map("issued_at") @db.Timestamptz(6)
+  authorityEpoch  BigInt   @map("authority_epoch")
+
+  checker User @relation(fields: [companyId, checkerUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  invalidation XpReceivingCheckInvalidation?
+
+  @@index([companyId, checkerUserId, originSessionId], map: "xp_check_origin_subject_idx")
+  @@map("xp_receiving_check_origins")
+}
+
+model XpReceivingCheckInvalidation {
+  checkId        String               @id @map("check_id") @db.Uuid
+  securityEventId String              @map("security_event_id") @db.Uuid
+  scope          XpCheckSecurityScope
+  invalidatedAt  DateTime             @default(dbgenerated("clock_timestamp()")) @map("invalidated_at") @db.Timestamptz(6)
+  authorityEpoch BigInt               @map("authority_epoch")
+
+  origin XpReceivingCheckOrigin @relation(fields: [checkId], references: [checkId], onDelete: Restrict, onUpdate: Restrict)
+  securityEvent AuditLog @relation(fields: [securityEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([securityEventId], map: "xp_check_invalidation_event_idx")
+
+  @@map("xp_receiving_check_invalidations")
 }

@@ -902,6 +902,33 @@ test('V0.3-D Purchase Orders preserve awarded-source traceability, approval and 
       (error: unknown) => error === rollbackCurrencySuccess,
     );
 
+    // XP-D01 positive legacy scope and actual database hold. This uses the
+    // existing disposable PO/GR fixture; no historical source is converted.
+    assert.equal((await prisma.purchaseOrder.findUniqueOrThrow({
+      where: { id: revision.id }, select: { scopeKind: true },
+    })).scopeKind, 'SINGLE_PROJECT');
+    const [sourceHold] = await prisma.$queryRaw<Array<{
+      po: boolean; gr: boolean; both: boolean; foreignProject: boolean;
+      foreignCompany: boolean; mismatchedLine: boolean; noSource: boolean;
+    }>>`
+      SELECT
+        public.xp_finance_legacy_source_allowed(${sourceLine.id}::uuid,NULL,${company.id}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS po,
+        public.xp_finance_legacy_source_allowed(NULL,${receiptSource.id}::uuid,${company.id}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS gr,
+        public.xp_finance_legacy_source_allowed(${sourceLine.id}::uuid,${receiptSource.id}::uuid,${company.id}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS both,
+        public.xp_finance_legacy_source_allowed(NULL,${receiptSource.id}::uuid,${company.id}::uuid,${randomUUID()}::uuid,${supplier.id}::uuid) AS "foreignProject",
+        public.xp_finance_legacy_source_allowed(NULL,${receiptSource.id}::uuid,${randomUUID()}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS "foreignCompany",
+        public.xp_finance_legacy_source_allowed(${randomUUID()}::uuid,${receiptSource.id}::uuid,${company.id}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS "mismatchedLine",
+        public.xp_finance_legacy_source_allowed(NULL,NULL,${company.id}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS "noSource"
+    `;
+    assert.deepEqual(sourceHold, {po:true,gr:true,both:true,foreignProject:false,foreignCompany:false,mismatchedLine:false,noSource:true});
+    await assert.rejects(prisma.$transaction(async tx => {
+      await tx.$executeRaw`UPDATE public.purchase_orders SET scope_kind='CONSOLIDATED' WHERE id=${revision.id}::uuid`;
+      throw new Error('UNEXPECTED_SCOPE_CHANGE');
+    }), /XP_PO_SCOPE_KIND_IMMUTABLE|xp_po_scope_kind_project_check/);
+    assert.equal((await prisma.purchaseOrder.findUniqueOrThrow({
+      where:{id:revision.id},select:{scopeKind:true},
+    })).scopeKind,'SINGLE_PROJECT');
+
     const retried = await receipts.approve({ auth: checkerAuth }, first.id, 'receipt-first');
     assert.equal(retried.stockTransactions.length, 1);
 

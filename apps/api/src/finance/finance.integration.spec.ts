@@ -2363,7 +2363,14 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       'Approved for Payment test',
     );
     assert.equal(supplierApproved.state, 'APPROVED');
-
+    const [legacyTarget] = await prisma.$queryRaw<Array<{allowed:boolean; foreignProject:boolean; missing:boolean}>>`
+      SELECT public.xp_finance_invoice_legacy_allowed(${supplierApproved.id}::uuid,${company.id}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS allowed,
+        public.xp_finance_invoice_legacy_allowed(${supplierApproved.id}::uuid,${company.id}::uuid,${randomUUID()}::uuid,${supplier.id}::uuid) AS "foreignProject",
+        public.xp_finance_invoice_legacy_allowed(${randomUUID()}::uuid,${company.id}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS missing
+    `;
+    assert.deepEqual(legacyTarget,{allowed:true,foreignProject:false,missing:false});
+    const paymentOptions=await payments.options(makerAuth,project.id);
+    assert.ok(paymentOptions.supplierInvoices.some(i=>i.id===supplierApproved.id));
     const clientDraft = await clientFinance.create(
       { auth: makerAuth },
       project.id,
@@ -3048,10 +3055,15 @@ test('V1.1-E2 Supplier Invoice PO and GR-only sources must match retained invoic
     sourceCurrency: string | null,
     lineage: 'po' | 'gr' | 'both',
     invoiceCurrency = 'THB',
+    scopeKind: string | null = 'SINGLE_PROJECT',
+    sourceProject: string | null = 'project',
+    receiptPurchaseOrderId = 'source-order',
   ) {
     const sourceOrder = {
+      id: 'source-order',
+      scopeKind,
       companyId: 'company',
-      projectId: 'project',
+      projectId: sourceProject,
       supplierId: 'supplier',
       cancelledAt: null,
       nextRevision: null,
@@ -3065,10 +3077,11 @@ test('V1.1-E2 Supplier Invoice PO and GR-only sources must match retained invoic
       goodsReceiptItem: {
         findFirst: async () => ({
           purchaseOrderLineId: 'po-line',
-          purchaseOrderLine: { purchaseOrder: { currencyCode: sourceCurrency } },
+          purchaseOrderLine: { purchaseOrder: sourceOrder },
           goodsReceipt: {
             companyId: 'company',
             projectId: 'project',
+            purchaseOrderId: receiptPurchaseOrderId,
             supplierId: 'supplier',
             postedAt: new Date('2026-10-21T00:00:00Z'),
             reversedAt: null,
@@ -3105,6 +3118,17 @@ test('V1.1-E2 Supplier Invoice PO and GR-only sources must match retained invoic
   }
   for (const lineage of ['po', 'gr', 'both'] as const) {
     await checkSource('THB', lineage);
+  }
+  // Explicit positive scope classification; GR-only cannot bypass parent PO.
+  for (const lineage of ['po', 'gr', 'both'] as const) {
+    for (const kind of ['CONSOLIDATED', 'UNKNOWN', null]) {
+      await assert.rejects(() => checkSource('THB', lineage, 'THB', kind), UnprocessableEntityException);
+    }
+    await assert.rejects(() => checkSource('THB', lineage, 'THB', 'SINGLE_PROJECT', null), UnprocessableEntityException);
+    await assert.rejects(() => checkSource('THB', lineage, 'THB', 'SINGLE_PROJECT', 'foreign'), UnprocessableEntityException);
+  }
+  for (const lineage of ['gr','both'] as const) {
+    await assert.rejects(() => checkSource('THB',lineage,'THB','SINGLE_PROJECT','project','foreign-order'), UnprocessableEntityException);
   }
   // The guard compares the *retained invoice* currency rather than imposing
   // an unapproved permanent THB-only policy.
@@ -3170,6 +3194,10 @@ test('V1.1-E2 Finance source options use Company currency for create and retaine
     'THB',
     'Create GR options must use the current Company currency.',
   );
+
+  assert.equal((poWheres[0] as {purchaseOrder:{scopeKind:string}}).purchaseOrder.scopeKind,'SINGLE_PROJECT');
+  assert.deepEqual((grWheres[0] as {purchaseOrderLine:{purchaseOrder:unknown}}).purchaseOrderLine.purchaseOrder,
+    {companyId:'company',projectId:'project',scopeKind:'SINGLE_PROJECT',currencyCode:'THB'});
 
   const editResponse = await finance.invoiceOptions(actor, 'invoice');
   assert.equal(

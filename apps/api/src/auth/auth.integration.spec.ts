@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { withXpCompanyAuthorityWrite } from '../authorization/xp-authority-transaction';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthService } from './auth.service';
@@ -71,7 +72,7 @@ test('authentication creates, resolves, rotates and revokes a secure session', a
     assert.deepEqual(context.permissions, [permission.permissionCode]);
     assert.equal(safeHashEquals(context.csrfTokenHash, login.csrfToken), true);
 
-    const rotatedCsrf = await sessions.rotateCsrfToken(context.sessionId);
+    const rotatedCsrf = await sessions.rotateCsrfToken(context);
     const rotatedContext = await sessions.resolve(login.sessionToken);
     assert.ok(rotatedContext);
     assert.equal(
@@ -83,13 +84,61 @@ test('authentication creates, resolves, rotates and revokes a secure session', a
       false,
     );
 
-    await sessions.revoke(context.sessionId);
+    await assert.rejects(() => sessions.revoke(context), ForbiddenException);
+    assert.ok(await sessions.resolve(login.sessionToken));
+    await sessions.revoke(rotatedContext);
     assert.equal(await sessions.resolve(login.sessionToken), null);
+    await sessions.revoke(rotatedContext); // Ordinary logout remains idempotent.
+    await assert.rejects(() => sessions.rotateCsrfToken(rotatedContext), UnauthorizedException);
 
     await assert.rejects(
       () => auth.login(user.email, 'wrong-password'),
       (error: unknown) => error instanceof UnauthorizedException,
     );
+
+    // Deterministic credential race: the old credential verifies successfully,
+    // but a fenced reset commits before the issuance transaction starts.
+    const replacementPassword = 'Synthetic-replacement-credential-2026!';
+    const replacementHash = await passwords.hash(replacementPassword);
+    const priorSessions = await prisma.userSession.count({ where: { userId: user.id } });
+    const racingPasswords = new PasswordService();
+    racingPasswords.verify = async (password, storedHash) => {
+      const valid = await passwords.verify(password, storedHash);
+      assert.equal(valid, true);
+      await withXpCompanyAuthorityWrite(prisma, company.id, async (tx) => {
+        await tx.user.update({ where: { id: user.id }, data: { passwordHash: replacementHash } });
+        await tx.userSession.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      });
+      return valid;
+    };
+    const racingAuth = new AuthService(prisma, racingPasswords, sessions);
+    await assert.rejects(() => racingAuth.login(user.email, plainPassword), UnauthorizedException);
+    assert.equal(await prisma.userSession.count({ where: { userId: user.id } }), priorSessions);
+    const replacementLogin = await auth.login(user.email, replacementPassword);
+    const replacementContext = await sessions.resolve(replacementLogin.sessionToken);
+    assert.ok(replacementContext);
+    await sessions.revoke(replacementContext);
+
+    // Distinct users share the same Company fence. Real parallel operations
+    // must finish without losing revocations or creating duplicate sessions.
+    const peer = await prisma.user.create({ data: {
+      companyId: company.id, email: `peer-${suffix}@example.invalid`,
+      passwordHash: replacementHash, displayName: 'Concurrent synthetic peer',
+    } });
+    const [left, right] = await Promise.all([
+      auth.login(user.email, replacementPassword), auth.login(peer.email, replacementPassword),
+    ]);
+    const [leftCtx, rightCtx] = await Promise.all([sessions.resolve(left.sessionToken), sessions.resolve(right.sessionToken)]);
+    assert.ok(leftCtx); assert.ok(rightCtx);
+    const [leftCsrf, rightCsrf] = await Promise.all([sessions.rotateCsrfToken(leftCtx), sessions.rotateCsrfToken(rightCtx)]);
+    const [leftFresh, rightFresh] = await Promise.all([sessions.resolve(left.sessionToken), sessions.resolve(right.sessionToken)]);
+    assert.ok(leftFresh); assert.ok(rightFresh);
+    assert.ok(safeHashEquals(leftFresh.csrfTokenHash, leftCsrf));
+    assert.ok(safeHashEquals(rightFresh.csrfTokenHash, rightCsrf));
+    await Promise.all([sessions.revoke(leftFresh), sessions.revoke(rightFresh)]);
+    assert.equal(await sessions.resolve(left.sessionToken), null);
+    assert.equal(await sessions.resolve(right.sessionToken), null);
+    assert.equal(await prisma.userSession.count({where:{userId:peer.id}}),1);
   } finally {
     await prisma.$disconnect();
   }

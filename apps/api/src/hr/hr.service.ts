@@ -62,7 +62,7 @@ export class HrService {
     for (let attempt = 0; attempt < 5; attempt++) {
       try { return await this.prisma.$transaction(action, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }); }
       catch (error) {
-        if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2034','P2002'].includes(error.code)) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && (['P2034','P2002'].includes(error.code) || (error.code === 'P2010' && ['40001','40P01'].includes(String(error.meta?.code))))) {
           if (attempt < 4) continue;
           throw conflict();
         }
@@ -84,12 +84,43 @@ export class HrService {
     body: unknown, requirements: Requirement[], action: (tx: Tx, auth: AuthenticatedUserContext) => Promise<Receipt>,
     authorize?: (tx: Tx, auth: AuthenticatedUserContext) => Promise<void>) {
     input.uuid(companyId); input.uuid(requestId);
+    const createsEmployee = operation === 'EMPLOYEE_CREATE';
+    // Capture canonical request authority before entering any retry.
+    const original = { ...supplied, roleCodes: [...supplied.roleCodes], permissions: [...supplied.permissions] };
+    const xpCompanies = createsEmployee
+      ? [...new Set([input.uuid(original.companyId), companyId, ...requirements.map(r => input.uuid(r.companyId))])].sort()
+      : [];
     return this.transaction(async tx => {
+      // Cross-Company employee creation is an XP authority writer. Acquire
+      // every affected Company fence in canonical order BEFORE HR locks.
+      for (const target of xpCompanies) {
+        let rows: { epoch: bigint }[];
+        try {
+          rows = await tx.$queryRaw<{ epoch: bigint }[]>`
+            SELECT public.xp_authority_epoch_advance(${target}::uuid) AS epoch
+          `;
+        } catch (error) {
+          if (error instanceof Prisma.PrismaClientKnownRequestError &&
+              error.code === 'P2010' && error.meta?.code === '55000') throw notFound();
+          throw error;
+        }
+        if (rows.length !== 1 || typeof rows[0]?.epoch !== 'bigint' || rows[0].epoch <= 0n) throw notFound();
+      }
       // Shared ordering for writes, entitlement changes and cross-Company links.
       for (const target of [...new Set([companyId, ...requirements.map(r => r.companyId)])].sort()) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'hr-company:' + target}, 0))`;
       }
-      const auth = await this.actor(tx, supplied);
+      const live = await this.actor(tx, original);
+      const auth = createsEmployee ? {
+        ...live,
+        roleCodes: live.roleCodes.filter(code => original.roleCodes.includes(code)),
+        permissions: live.permissions.filter(code => original.permissions.includes(code)),
+      } : live;
+      const ensureCurrent = async () => {
+        if (createsEmployee && !await tx.userSession.count({ where: {
+          id: original.sessionId, userId: original.userId, revokedAt: null, expiresAt: { gt: new Date() },
+        } })) throw notFound();
+      };
       for (const requirement of requirements) await this.require(tx, auth, requirement);
       if (authorize) await authorize(tx, auth);
       const previous = await tx.hrReplay.findUnique({ where: { companyId_actorUserId_requestId: { companyId, actorUserId: auth.userId, requestId } } });
@@ -106,11 +137,13 @@ export class HrService {
       } finally { canonical.fill(0); }
       if (previous) {
         if (previous.operation !== operation || previous.digest !== fingerprint.digest) throw conflict();
+        await ensureCurrent();
         return previous.receipt as Receipt;
       }
       const receipt = await action(tx, auth);
       await tx.hrReplay.create({ data: { companyId, actorUserId: auth.userId, requestId, operation,
         keyId: fingerprint.keyId, digest: fingerprint.digest, receipt } });
+      await ensureCurrent();
       return receipt;
     });
   }

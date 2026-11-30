@@ -26,7 +26,7 @@ test('public BOQ HTTP workflow enforces persisted disclosure, CSRF, maker/checke
     const f=await customerBoqFixture(db),foreign=await customerBoqFixture(db);
     const sessions=new SessionService(db);
     const tokens=new Map<string,Awaited<ReturnType<SessionService['create']>>>();
-    for(const a of [f.maker,f.checker,f.outsider,foreign.maker])tokens.set(a.userId,await sessions.create(a.userId));
+    for(const a of [f.maker,f.checker,f.outsider,foreign.maker])tokens.set(a.userId,await sessions.create(await db.user.findUniqueOrThrow({where:{id:a.userId}})));
     const call=async(a:AuthenticatedUserContext|undefined,url:string,body?:unknown,csrf=true,method=body===undefined?'GET':'POST')=>{
       const token=a?tokens.get(a.userId):undefined;
       return fetch(base+url,{method,headers:{...(token?{Cookie:'erp_session='+token.sessionToken}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{}),...(csrf&&token?{'x-csrf-token':token.csrfToken}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})}) as Promise<Omit<Response,'json'> & {json():Promise<any>}>;
@@ -81,7 +81,7 @@ test('public BOQ HTTP workflow enforces persisted disclosure, CSRF, maker/checke
     });
     await t.test('quantity plus action/report roles receive no costs through reads, mutations, reports, forecasts or Customer exports',async()=>{
       // Reuse assigned editor: no new retained users, grants or owner fixtures.
-      tokens.set(f.editor.userId,await sessions.create(f.editor.userId));
+      tokens.set(f.editor.userId,await sessions.create(await db.user.findUniqueOrThrow({where:{id:f.editor.userId}})));
       const codes=['budget.quantity.view','budget.boq.manage','budget.revision.submit','budget.revision.approve','cost.control.view','cost.forecast.view','management.dashboard.view','management.report.export','management.portfolio.view'];
       await grants(f.editor,codes);
       const quantity='/budget/quantity/projects/'+pid;

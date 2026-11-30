@@ -31,7 +31,7 @@ export async function receivingFixture(db:PrismaService,mixed=false){
   await db.rolePermission.createMany({data:permissions.map(p=>({roleId:role.id,permissionId:p.id}))});
   await db.userRole.create({data:{companyId:company.id,userId:user.id,roleId:role.id}});
   if(member)await db.projectMember.create({data:{projectId:project.id,employeeId:employee.id,projectRole:label}});
-  const session=await sessions.create(user.id),auth=await sessions.resolve(session.sessionToken);if(!auth)throw Error('Synthetic session unavailable');return {employee,user,role,session,auth,password};
+  const session=await sessions.create(user),auth=await sessions.resolve(session.sessionToken);if(!auth)throw Error('Synthetic session unavailable');return {employee,user,role,session,auth,password};
  };
  const doc=['documents.document.view','documents.document.upload','documents.document.link'];
  const store=await actor('Store',['inventory.receiving.view','inventory.receiving.capture','inventory.receiving.edit','inventory.receiving.link_po','inventory.receipt.view','inventory.receipt.create','inventory.receipt.edit','inventory.receipt.submit','inventory.receipt.reverse',...doc]);

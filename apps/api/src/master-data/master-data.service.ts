@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
+import { withXpAuthorityAdminWrite } from '../authorization/xp-authority-transaction';
 
 type AuditContext = {
   auth: AuthenticatedUserContext;
@@ -365,7 +366,8 @@ export class MasterDataService {
     },
   ) {
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      return await withXpAuthorityAdminWrite(this.prisma, context.auth, 'master.employee.manage', async ({ tx, auth }) => {
+        context = { ...context, auth };
         const createData: Prisma.EmployeeUncheckedCreateInput = {
           companyId: context.auth.companyId,
           employeeCode: data.employeeCode,
@@ -409,7 +411,8 @@ export class MasterDataService {
     },
   ) {
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      return await withXpAuthorityAdminWrite(this.prisma, context.auth, 'master.employee.manage', async ({ tx, auth }) => {
+        context = { ...context, auth };
         // Serialize with HR reference creation before checking historical code.
         await tx.$executeRaw`SELECT id FROM employees WHERE id=${id}::uuid AND company_id=${context.auth.companyId}::uuid FOR UPDATE`;
 

@@ -174,8 +174,16 @@ test('HR employee/private HTTP and database contracts use disposable scoped iden
       const source = { companyId: f.company.id, employeeId: f.legacy.id, verificationReason: secretReason };
       const rehired = await f.service.create(a.hr.auth, f.company.id, { requestId: randomUUID(), employeeCode: 'REHIRE-' + f.suffix,
         employeeName: 'Synthetic rehire', facts: hrFacts(), predecessor: source });
+      const beforeCross = await db.xpCompanyAuthorityEpoch.findMany({ where: { companyId: { in: [f.company.id, f.other.id] } }, orderBy: { companyId: 'asc' } });
       const moved = await f.service.create(a.hr.auth, f.other.id, { requestId: randomUUID(), employeeCode: 'TRANSFER-' + f.suffix,
         employeeName: 'Synthetic transfer', facts: hrFacts(), predecessor: source });
+      const afterCross = await db.xpCompanyAuthorityEpoch.findMany({ where: { companyId: { in: [f.company.id, f.other.id] } }, orderBy: { companyId: 'asc' } });
+      assert.equal(beforeCross.length, 2);
+      assert.deepEqual(afterCross.map(row => row.epoch), beforeCross.map(row => row.epoch + 1n));
+      const deniedBody = { requestId: randomUUID(), employeeCode: 'NOAUTH-' + f.suffix, employeeName: 'Denied synthetic employee', facts: hrFacts() };
+      await assert.rejects(f.service.create({ ...a.hr.auth, permissions: [] }, f.other.id, deniedBody), NotFoundException);
+      assert.deepEqual((await db.xpCompanyAuthorityEpoch.findMany({ where: { companyId: { in: [f.company.id, f.other.id] } }, orderBy: { companyId: 'asc' } })).map(row => row.epoch), afterCross.map(row => row.epoch));
+      await post(a.hr, '/hr/companies/' + randomUUID() + '/employees', deniedBody, 404);
       assert.notEqual(rehired.id, f.legacy.id); assert.notEqual(moved.id, f.legacy.id);
       const links = await db.hrPersonLink.findMany({ where: { employeeId: { in: [f.legacy.id, rehired.id, moved.id] } } });
       assert.equal(links.length, 3); assert.equal(new Set(links.map(l => l.personId)).size, 1);
@@ -279,7 +287,7 @@ test('HR employee/private HTTP and database contracts use disposable scoped iden
       await db.user.update({ where: { id: a.outsider.user.id }, data: { isActive: false } });
       await post(a.admin, root + '/access', { requestId: randomUUID(), userId: a.outsider.user.id, category: 'identity', isActive: true, expectedVersion: 0, reasonCode: 'OWNER_APPROVED_SCOPE' }, 404);
       await db.user.update({ where: { id: a.outsider.user.id }, data: { isActive: true } });
-      await f.sessions.revoke(a.outsider.auth.sessionId);
+      await f.sessions.revoke(a.outsider.auth);
       await call(a.outsider, '/hr/companies', 401);
     });
     await t.test('unknown fields, invalid dates and foreign Project references fail atomically with safe errors', async () => {

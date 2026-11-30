@@ -1,0 +1,88 @@
+// XP-D01 dormant role-admission preflight. Read-only; no provisioning or grants.
+import { Prisma } from '@prisma/client';
+
+// Effective checks use the actual authenticated connection, including inherited
+// and column-level grants. Never accept a role name supplied by an HTTP caller.
+export const xpRuntimeRoleSql = Prisma.sql`
+WITH
+  actor AS (SELECT oid, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls
+            FROM pg_catalog.pg_roles WHERE rolname=session_user),
+  protected_tables(name) AS (VALUES ('xp_company_authority_epoch'),('xp_receiving_check_origins'),('xp_receiving_check_invalidations'),('permissions')),
+  authority_tables(name) AS (VALUES ('companies'),('users'),('user_sessions'),('roles'),('user_roles'),('role_permissions'),('employees'),('projects'),('project_members'),('approval_workflows'),('approval_steps'),('approval_step_roles'),('permissions')),
+  api_functions(signature, required_execute) AS (VALUES
+    ('public.xp_authority_epoch_shared(uuid)',true),
+    ('public.xp_authority_epoch_advance(uuid)',true),
+    ('public.xp_check_security_invalidate(uuid,uuid,uuid,uuid,public.xp_check_security_scope)',true),
+    ('public.xp_check_origin_record(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[])',false),
+    ('public.xp_authority_epoch_provision()',false),
+    ('public.xp_authority_epoch_guard()',false),
+    ('public.xp_authority_clear_writer_marker()',false),
+    ('public.xp_require_writer_fence(uuid)',false),
+    ('public.xp_authority_row_company(text,jsonb)',false),
+    ('public.xp_authority_runtime_guard()',false),
+    ('public.xp_check_proof_immutable()',false),
+    ('public.xp_security_audit_immutable()',false)
+  ),
+  function_oids AS (SELECT signature, required_execute, pg_catalog.to_regprocedure(signature) AS oid FROM api_functions),
+  table_oids AS (SELECT name, pg_catalog.to_regclass('public.'||name) AS oid FROM protected_tables),
+  authority_oids AS (SELECT name, pg_catalog.to_regclass('public.'||name) AS oid FROM authority_tables),
+  expected_guard_triggers AS (
+    SELECT oid AS relation, 'xp_authority_runtime_guard' AS name, 'public.xp_authority_runtime_guard()' AS fn FROM authority_oids
+    UNION ALL SELECT oid, 'xp_authority_runtime_no_truncate', 'public.xp_authority_runtime_guard()' FROM authority_oids
+    UNION ALL SELECT pg_catalog.to_regclass('public.companies'), 'xp_authority_epoch_provision', 'public.xp_authority_epoch_provision()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_company_authority_epoch'), 'xp_authority_epoch_guard', 'public.xp_authority_epoch_guard()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_company_authority_epoch'), 'xp_authority_epoch_no_truncate', 'public.xp_authority_epoch_guard()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_company_authority_epoch'), 'xp_authority_clear_writer_marker', 'public.xp_authority_clear_writer_marker()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_receiving_check_origins'), 'xp_check_origin_immutable', 'public.xp_check_proof_immutable()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_receiving_check_origins'), 'xp_check_origin_no_truncate', 'public.xp_check_proof_immutable()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_receiving_check_invalidations'), 'xp_check_invalidation_immutable', 'public.xp_check_proof_immutable()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_receiving_check_invalidations'), 'xp_check_invalidation_no_truncate', 'public.xp_check_proof_immutable()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.audit_logs'), 'xp_security_audit_immutable', 'public.xp_security_audit_immutable()'
+  )
+SELECT
+  session_user=current_user AND current_setting('session_replication_role')='origin'
+    AND EXISTS (SELECT 1 FROM actor WHERE rolcanlogin AND NOT(rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)) AS "safeLogin",
+  -- Origin now is insufficient: effective SET includes direct/PUBLIC grants.
+  NOT pg_catalog.has_parameter_privilege(session_user,'session_replication_role','SET')
+    AND NOT pg_catalog.has_parameter_privilege(session_user,'session_replication_role','ALTER SYSTEM') AS "noTriggerBypass",
+  -- Standalone role, no SET ROLE route to an owner or privileged group.
+  NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles r CROSS JOIN actor a WHERE r.oid<>a.oid AND pg_catalog.pg_has_role(a.oid,r.oid,'MEMBER')) AS "noMembership",
+  NOT EXISTS (SELECT 1 FROM pg_catalog.pg_database d WHERE d.datname=current_database() AND pg_catalog.pg_has_role(session_user,d.datdba,'MEMBER'))
+    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname='public' AND pg_catalog.pg_has_role(session_user,n.nspowner,'MEMBER'))
+    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND pg_catalog.pg_has_role(session_user,c.relowner,'MEMBER'))
+    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND pg_catalog.pg_has_role(session_user,p.proowner,'MEMBER')) AS "notOwner",
+  NOT pg_catalog.has_database_privilege(session_user,current_database(),'CREATE')
+    AND NOT pg_catalog.has_schema_privilege(session_user,'public','CREATE') AS "noDdl",
+  NOT EXISTS (SELECT 1 FROM table_oids WHERE oid IS NULL OR
+    pg_catalog.has_table_privilege(session_user,oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
+    OR pg_catalog.has_any_column_privilege(session_user,oid,'INSERT,UPDATE,REFERENCES')) AS "protectedTables",
+  NOT EXISTS (SELECT 1 FROM authority_oids WHERE oid IS NULL OR pg_catalog.has_table_privilege(session_user,oid,'TRUNCATE,TRIGGER')) AS "authorityTableGuards",
+  NOT EXISTS (SELECT 1 FROM function_oids f WHERE f.oid IS NULL
+    OR pg_catalog.has_function_privilege(session_user,f.oid,'EXECUTE') IS DISTINCT FROM f.required_execute
+    OR pg_catalog.has_function_privilege(session_user,f.oid,'EXECUTE WITH GRANT OPTION')
+    OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc p CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) acl WHERE p.oid=f.oid AND acl.grantee=0 AND acl.privilege_type='EXECUTE')) AS "functionPrivileges",
+  NOT EXISTS (SELECT 1 FROM expected_guard_triggers e WHERE NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid=e.relation AND t.tgname=e.name
+    AND t.tgfoid=pg_catalog.to_regprocedure(e.fn) AND t.tgenabled='O' AND NOT t.tgisinternal
+  )) AS "triggersEnabled"
+`;
+
+export const xpRuntimeRoleChecks = [
+  'safeLogin','noTriggerBypass','noMembership','notOwner','noDdl','protectedTables',
+  'authorityTableGuards','functionPrivileges','triggersEnabled',
+] as const;
+type Check = typeof xpRuntimeRoleChecks[number];
+type RoleCheckRow = Record<Check, boolean>;
+
+// This is a technical preflight, not a role grant, business authorization,
+// audit authenticity proof or permission to expose XP routes.
+export function assertXpRuntimeRoleResult(rows: readonly Partial<RoleCheckRow>[]): void {
+  if (rows.length !== 1) throw new Error('XP runtime role preflight: missing or ambiguous catalog result');
+  const failed = xpRuntimeRoleChecks.filter(key => rows[0]?.[key] !== true);
+  if (failed.length) throw new Error('XP runtime role preflight HOLD: ' + failed.join(','));
+}
+
+export async function assertXpRuntimeRole(prisma: { $queryRaw<T>(query: Prisma.Sql): Promise<T> }): Promise<void> {
+  const rows = await prisma.$queryRaw<RoleCheckRow[]>(xpRuntimeRoleSql);
+  assertXpRuntimeRoleResult(rows);
+}

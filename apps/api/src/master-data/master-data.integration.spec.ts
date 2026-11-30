@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { ConflictException, UnprocessableEntityException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, UnprocessableEntityException } from '@nestjs/common';
 
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
+import { persistXpTestSession } from '../authorization/xp-test-session.fixture';
 import { MasterDataService } from './master-data.service';
 
 function authContext(companyId: string, userId: string): AuthenticatedUserContext {
@@ -64,7 +65,7 @@ test('Master Data enforces company and active-reference boundaries', async () =>
       prisma,
       new AuditService(prisma),
     );
-    const auth = authContext(company.id, admin.id);
+    const auth = await persistXpTestSession(prisma, authContext(company.id, admin.id));
 
     const customer = await service.createCustomer(
       { auth },
@@ -135,6 +136,7 @@ test('Master Data enforces company and active-reference boundaries', async () =>
       (error: unknown) => error instanceof ConflictException,
     );
 
+    const epochBeforeEmployee = await prisma.xpCompanyAuthorityEpoch.findUniqueOrThrow({ where: { companyId: company.id } });
     const employee = await service.createEmployee(
       { auth },
       {
@@ -142,6 +144,12 @@ test('Master Data enforces company and active-reference boundaries', async () =>
         employeeName: 'Employee One',
       },
     );
+    const epochAfterEmployee = await prisma.xpCompanyAuthorityEpoch.findUniqueOrThrow({ where: { companyId: company.id } });
+    assert.equal(epochAfterEmployee.epoch, epochBeforeEmployee.epoch + 1n);
+    const staleAuth = { ...auth, permissions: auth.permissions.filter(code => code !== 'master.employee.manage') };
+    await assert.rejects(() => service.updateEmployee({ auth: staleAuth }, employee.id, { employeeName: 'Must not persist' }), ForbiddenException);
+    assert.equal((await prisma.employee.findUniqueOrThrow({ where: { id: employee.id } })).employeeName, employee.employeeName);
+    assert.equal((await prisma.xpCompanyAuthorityEpoch.findUniqueOrThrow({ where: { companyId: company.id } })).epoch, epochAfterEmployee.epoch);
     const linkedUser = await prisma.user.create({
       data: {
         companyId: company.id,
