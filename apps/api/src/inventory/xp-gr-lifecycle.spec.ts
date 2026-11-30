@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {ForbiddenException} from '@nestjs/common';
+import {ConflictException,ForbiddenException} from '@nestjs/common';
 import {normalizeXpGrCreate,GoodsReceiptService,xpGrPayloadHash} from './goods-receipt.service';
 const id=(n:string)=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 const input={requestKey:id('1'),childId:id('2'),expectedChildVersion:2,remarks:' Synthetic '};
@@ -35,4 +35,37 @@ test('terminal replay binds actor, Company, receipt, action, key and exact reaso
   xpGrPayloadHash(actor,id('4'),'POST','key','comment'),xpGrPayloadHash(actor,id('3'),'REVERSE','key','comment'),
   xpGrPayloadHash(actor,id('3'),'POST','other','comment'),xpGrPayloadHash(actor,id('3'),'POST','key',null)])
   assert.notEqual(other,hash);
+});
+
+test('consolidated reversal locks historical allocation Projects before root rows and aborts on busy custody lock',async()=>{
+ const companyId=id('1'),userId=id('2'),sessionId=id('3'),projectA=id('4'),projectB=id('5'),poId=id('6'),receiptId=id('7'),childId=id('8');
+ const permissions=['inventory.receipt.reverse','inventory.receipt.view'];
+ const calls:string[]=[];
+ const tx={
+  $queryRaw:async(parts:TemplateStringsArray,...args:unknown[])=>{
+   const sql=parts.join('?');
+   if(sql.includes('xp_authority_epoch_shared')){calls.push('fence');return [{epoch:1n}];}
+   if(sql.includes('pg_try_advisory_xact_lock')){const key=String(args[0]);calls.push(key);return [{acquired:key!=='receiving-project:'+projectB}];}
+   if(sql.includes('FROM public.purchase_orders')){calls.push('po-row');return [{id:poId}];}
+   throw Error('Unexpected downstream SQL: '+sql);
+  },
+  userSession:{findUnique:async()=>({revokedAt:null,expiresAt:new Date(Date.now()+60000),user:{
+   id:userId,companyId,isActive:true,email:'synthetic@example.invalid',displayName:'Synthetic',company:{id:companyId,isActive:true},
+   employee:{id:id('9'),companyId,isActive:true},userRoles:[{companyId,role:{companyId,isActive:true,roleCode:'PROJECT_MANAGER',
+    rolePermissions:permissions.map(permissionCode=>({permission:{permissionCode}}))}}]}})},
+  goodsReceipt:{findFirst:async()=>({id:receiptId,projectId:projectA,deliveryId:childId,purchaseOrderId:poId})},
+  project:{findFirst:async()=>({id:projectA})},
+  purchaseOrder:{findFirst:async()=>({id:poId,poNumber:'PO-TEST',projectId:null})},
+  purchaseOrderLine:{findMany:async()=>[
+   {quotationAwardId:id('b'),allocationCompanyId:companyId,allocationProjectId:projectB},
+   {quotationAwardId:id('a'),allocationCompanyId:companyId,allocationProjectId:projectA}]},
+  receivingDelivery:{findFirst:async()=>{throw Error('Custody rows must not be read after busy Project lock');}}
+ };
+ const db={$transaction:async(work:(client:typeof tx)=>Promise<unknown>)=>work(tx)};
+ const access={scopeWhere:async()=>({id:{in:[projectA]}})};
+ const service=new GoodsReceiptService(db as never,access as never,{} as never,{} as never,{} as never,{} as never);
+ const auth={companyId,userId,sessionId,roleCodes:['PROJECT_MANAGER'],permissions,csrfTokenHash:'synthetic'} as never;
+ await assert.rejects(service.reverseConsolidatedXp({auth},receiptId,'reverse-key','Synthetic reversal'),ConflictException);
+ assert.deepEqual(calls.filter(k=>k.startsWith('receiving-project:')),['receiving-project:'+projectA,'receiving-project:'+projectB]);
+ assert(calls.indexOf('receiving-project:'+projectA)>calls.indexOf('receipt-award:'+id('b')));
 });
