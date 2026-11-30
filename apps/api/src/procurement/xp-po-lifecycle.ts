@@ -239,7 +239,7 @@ export async function editConsolidatedPoDraft(prisma:PrismaService,request:Authe
   const prior=await tx.xpPoOperation.findUnique({where:{companyId_actorUserId_requestKey:{companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey}}});
   if(prior){
    if(prior.action!=='EDIT_DRAFT'||prior.purchaseOrderId!==order.id||prior.originSessionId!==auth.sessionId||prior.bodyDigest!==digest||
-     !prior.editedVersionAt||prior.editedVersionAt>order.updatedAt||prior.affectedProjectIds.length<2||
+     !prior.editedVersionAt||prior.editedVersionAt>order.updatedAt||prior.affectedProjectIds.length<1||
      new Set(prior.affectedProjectIds).size!==prior.affectedProjectIds.length)deny();
    const scope=await deps.access.scopeWhere(auth,tx);
    const visible=await tx.project.findMany({where:{AND:[scope,{companyId:auth.companyId,isActive:true,id:{in:prior.affectedProjectIds}}]},select:{id:true}});
@@ -275,7 +275,9 @@ export async function editConsolidatedPoDraft(prisma:PrismaService,request:Authe
    remaining.set(line.id,{...line,...data});writes.push({id:line.id,data});
   }
   const added=additional?.lines??[];
-  if(new Set([...remaining.values(),...added].map(l=>l.allocationProjectId)).size<2)conflict('XP_PO_PROJECT_MINIMUM');
+  // A draft may be incomplete, but its persisted source scope cannot be empty.
+  // assertXpPoCommercial still requires two distinct Projects at submission/approval.
+  if(!remaining.size&&!added.length)conflict('XP_PO_PROJECT_MINIMUM');
   await floors(context,bound,new Map([...remaining.values(),...added].map(l=>[l.quotationAwardId,l.quantity])));
   // Explicit version bump also applies to line-only edits and is monotonic.
   const updatedAt=new Date(Math.max(Date.now(),order.updatedAt.getTime()+1));
