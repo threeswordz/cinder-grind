@@ -23,6 +23,17 @@ WITH
     ('public.xp_check_proof_immutable()',false),
     ('public.xp_security_audit_immutable()',false)
   ),
+  -- Minimum shared-path DML contract, not the complete ERP ACL inventory.
+  -- Table-level grants are required for Prisma's full-row reads/RETURNING.
+  shared_operations(name, privilege) AS (VALUES
+    ('purchase_orders','SELECT'),('purchase_orders','UPDATE'),
+    ('goods_receipts','SELECT'),('goods_receipts','UPDATE'),
+    ('approval_instances','SELECT'),('approval_instances','INSERT'),('approval_instances','UPDATE'),
+    ('approval_actions','SELECT'),('approval_actions','INSERT'),
+    ('user_sessions','INSERT'),('user_sessions','UPDATE'),
+    ('audit_logs','SELECT'),('audit_logs','INSERT')
+  ),
+  operation_oids AS (SELECT pg_catalog.to_regclass('public.'||name) AS oid, privilege FROM shared_operations),
   function_oids AS (SELECT signature, required_execute, pg_catalog.to_regprocedure(signature) AS oid FROM api_functions),
   table_oids AS (SELECT name, pg_catalog.to_regclass('public.'||name) AS oid FROM protected_tables),
   authority_oids AS (SELECT name, pg_catalog.to_regclass('public.'||name) AS oid FROM authority_tables),
@@ -62,6 +73,9 @@ SELECT
   NOT EXISTS (SELECT 1 FROM authority_oids WHERE oid IS NULL OR NOT pg_catalog.has_table_privilege(session_user,oid,'SELECT'))
     AND pg_catalog.has_table_privilege(session_user,'public.xp_receiving_check_origins','SELECT')
     AND pg_catalog.has_table_privilege(session_user,'public.xp_receiving_check_invalidations','SELECT') AS "authorityReadAccess",
+  NOT EXISTS (SELECT 1 FROM operation_oids WHERE oid IS NULL
+    OR NOT pg_catalog.has_table_privilege(session_user,oid,privilege)
+    OR pg_catalog.has_table_privilege(session_user,oid,privilege||' WITH GRANT OPTION')) AS "sharedOperationAccess",
   NOT pg_catalog.has_table_privilege(session_user,'public.audit_logs','UPDATE,DELETE,TRUNCATE,TRIGGER')
     AND NOT pg_catalog.has_any_column_privilege(session_user,'public.audit_logs','UPDATE') AS "auditAppendOnly",
   NOT EXISTS (SELECT 1 FROM function_oids f WHERE f.oid IS NULL
@@ -76,7 +90,7 @@ SELECT
 
 export const xpRuntimeRoleChecks = [
   'safeLogin','noTriggerBypass','noMembership','notOwner','noDdl','protectedTables',
-  'authorityTableGuards','authorityReadAccess','auditAppendOnly','functionPrivileges','triggersEnabled',
+  'authorityTableGuards','authorityReadAccess','sharedOperationAccess','auditAppendOnly','functionPrivileges','triggersEnabled',
 ] as const;
 type Check = typeof xpRuntimeRoleChecks[number];
 type RoleCheckRow = Record<Check, boolean>;
