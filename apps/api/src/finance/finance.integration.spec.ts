@@ -3050,8 +3050,10 @@ test('V1.1-E2 Supplier Invoice PO and GR-only sources must match retained invoic
     invoiceCurrency = 'THB',
     scopeKind: string | null = 'SINGLE_PROJECT',
     sourceProject: string | null = 'project',
+    receiptPurchaseOrderId = 'source-order',
   ) {
     const sourceOrder = {
+      id: 'source-order',
       scopeKind,
       companyId: 'company',
       projectId: sourceProject,
@@ -3072,6 +3074,7 @@ test('V1.1-E2 Supplier Invoice PO and GR-only sources must match retained invoic
           goodsReceipt: {
             companyId: 'company',
             projectId: 'project',
+            purchaseOrderId: receiptPurchaseOrderId,
             supplierId: 'supplier',
             postedAt: new Date('2026-10-21T00:00:00Z'),
             reversedAt: null,
@@ -3116,6 +3119,9 @@ test('V1.1-E2 Supplier Invoice PO and GR-only sources must match retained invoic
     }
     await assert.rejects(() => checkSource('THB', lineage, 'THB', 'SINGLE_PROJECT', null), UnprocessableEntityException);
     await assert.rejects(() => checkSource('THB', lineage, 'THB', 'SINGLE_PROJECT', 'foreign'), UnprocessableEntityException);
+  }
+  for (const lineage of ['gr','both'] as const) {
+    await assert.rejects(() => checkSource('THB',lineage,'THB','SINGLE_PROJECT','project','foreign-order'), UnprocessableEntityException);
   }
   // The guard compares the *retained invoice* currency rather than imposing
   // an unapproved permanent THB-only policy.

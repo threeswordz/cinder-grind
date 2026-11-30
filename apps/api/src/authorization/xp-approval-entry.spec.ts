@@ -17,7 +17,7 @@ function fixture(){
    steps:[{stepNo:1,stepRoles:[{role}]}]}};
  let visible=['a','b'];
  const tx={project:{findMany:async (args:unknown)=>{calls.push('projects');assert.deepEqual(args,
-   {where:{AND:[{companyId:'company',members:{some:{employeeId:'employee',isActive:true}}},{companyId:'company',id:{in:['a','b']}}]},select:{id:true}});
+   {where:{AND:[{companyId:'company',members:{some:{employeeId:'employee',isActive:true}}},{companyId:'company',isActive:true,id:{in:['a','b']}}]},select:{id:true}});
    return visible.map(id=>({id}));}},
    approvalInstance:{findFirst:async (args:{where:unknown})=>{calls.push('approval');assert.deepEqual(args.where,
    {id:'approval',companyId:'company',entityType:'PURCHASE_ORDER',entityId:'po',approvalState:'SUBMITTED'});

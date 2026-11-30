@@ -170,6 +170,7 @@ export class FinanceService {
             goodsReceipt: {
               companyId: auth.companyId,
               projectId,
+              purchaseOrder: { companyId: auth.companyId, projectId, scopeKind: 'SINGLE_PROJECT' },
               postedAt: { not: null },
               reversedAt: null,
             },
@@ -309,17 +310,17 @@ export class FinanceService {
     const source = await this.prisma.goodsReceiptItem.findFirst({
       where: {
         id: goodsReceiptItemId,
-        goodsReceipt: { companyId: auth.companyId },
+        goodsReceipt: { companyId: auth.companyId, purchaseOrder: { companyId: auth.companyId, scopeKind: 'SINGLE_PROJECT' } },
         purchaseOrderLine: { purchaseOrder: { companyId: auth.companyId, scopeKind: 'SINGLE_PROJECT' } },
       },
       select: {
-        purchaseOrderLine: { select: { purchaseOrder: { select: { projectId: true } } } },
+        purchaseOrderLine: { select: { purchaseOrder: { select: { id: true, projectId: true } } } },
         goodsReceipt: {
-          select: { projectId: true },
+          select: { projectId: true, purchaseOrderId: true },
         },
       },
     });
-    if (!source || source.purchaseOrderLine.purchaseOrder.projectId !== source.goodsReceipt.projectId) throw this.sourceNotFound();
+    if (!source || source.purchaseOrderLine.purchaseOrder.id !== source.goodsReceipt.purchaseOrderId || source.purchaseOrderLine.purchaseOrder.projectId !== source.goodsReceipt.projectId) throw this.sourceNotFound();
     await this.access.assertAccess(auth, source.goodsReceipt.projectId);
     return this.prisma.supplierInvoice.findMany({
       where: {
@@ -1111,12 +1112,13 @@ export class FinanceService {
         select: {
           purchaseOrderLineId: true,
           purchaseOrderLine: {
-            select: { purchaseOrder: { select: { scopeKind: true, companyId: true, projectId: true, supplierId: true, currencyCode: true } } },
+            select: { purchaseOrder: { select: { id: true, scopeKind: true, companyId: true, projectId: true, supplierId: true, currencyCode: true } } },
           },
           goodsReceipt: {
             select: {
               companyId: true,
               projectId: true,
+              purchaseOrderId: true,
               supplierId: true,
               postedAt: true,
               reversedAt: true,
@@ -1126,6 +1128,7 @@ export class FinanceService {
       });
       if (
         !grItem ||
+        grItem.goodsReceipt.purchaseOrderId !== grItem.purchaseOrderLine.purchaseOrder.id ||
         grItem.purchaseOrderLine.purchaseOrder.scopeKind !== 'SINGLE_PROJECT' ||
         grItem.purchaseOrderLine.purchaseOrder.companyId !== companyId ||
         grItem.purchaseOrderLine.purchaseOrder.projectId !== projectId ||

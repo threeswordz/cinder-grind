@@ -43,7 +43,7 @@ export async function assertXpApprovalEntry(
   const expected=[...new Set(source.projectIds)].sort();
   const scope=await projectAccess.scopeWhere(auth,tx);
   const visible=await tx.project.findMany({
-    where:{AND:[scope,{companyId:auth.companyId,id:{in:expected}}]},
+    where:{AND:[scope,{companyId:auth.companyId,isActive:true,id:{in:expected}}]},
     select:{id:true},
   });
   const actual=visible.map(row=>row.id).sort();
