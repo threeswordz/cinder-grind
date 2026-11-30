@@ -1,5 +1,23 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- single-chat-accelerated-20261130 -->
+
+**30 Nov 2026 SGT — Working ERP 1,093.5h → 0h (previous 1,100h); conditional 1,042.5h + 51h reserve; prototype 8/8, GL3/10.** [Single-chat implementation and exact evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7272330042). [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Today's target ≤1,000h: gap **93.5h**. No formal acceptance or Production.
+
+| Package | Previous | Verified estimate retired | Remaining |
+|---|---:|---:|---:|
+| DATA-01 | 23 | 1 | 22 |
+| DATA-02 | 23 | 1 | 22 |
+| ACC-08 | 34 | 1 | 33 |
+| HR-01 | 30 | 0.5 | 29.5 |
+| INF-02 | 20 | 2 | 18 |
+| INF-05 | 5 | 1 | 4 |
+| Full ERP | 1,100 | 6.5 | 1,093.5 |
+
++0 priced scope, −0 duplicate allowance, −6.5 estimated future effort from directly verified code only; actual labor/rework unknown. Five sequential source slices, 33 focused checks, exact integrated tree [0eb6b7bf](https://github.com/threeswordz/cinder-grind/commit/0eb6b7bf61785ec49ef622c608e23ce26700653d) (15 paths). XP01 separate at 5147e409, one overlapping ACC01 HTTP test to reconcile before later integration; no XP01 closure credit. No full CI, independent review, actual data/grants/posting, statutory activation or deployment. Pending app/DB/browser validation and applicable independent review. No new chat needed. Deadline RED.
+
+---
+
 <!-- accelerated-rebaseline-20261130 -->
 
 **30 Nov 2026 SGT — Working ERP 1,100h → 0h (previous 1,116h); conditional 1,049h; active business residual 12h.** Prototype 8/8, GL3/10, deadline RED. [Owner authorization and reconciliation](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7258957617). [Forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
