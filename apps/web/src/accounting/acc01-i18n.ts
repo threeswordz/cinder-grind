@@ -280,6 +280,10 @@ const labels={
   "th": "ไม่มีรายการที่ลงบัญชีในขอบเขตและรอบบัญชีนี้",
   "zh-TW": "此範圍及期間沒有已過帳分錄。"
  },
+ "Period movements only; not an opening or closing balance.": {"th":"เฉพาะความเคลื่อนไหวในงวด ไม่ใช่ยอดยกมาหรือยอดปิด","zh-TW":"僅列期間異動，非期初或期末餘額。"},
+ "Export synthetic movement CSV": {"th":"ส่งออก CSV ความเคลื่อนไหวทดสอบ","zh-TW":"匯出合成測試異動 CSV"},
+ "Movement export unavailable.": {"th":"ไม่สามารถส่งออกความเคลื่อนไหว","zh-TW":"無法匯出期間異動。"},
+ "Total": {"th":"รวม","zh-TW":"合計"},
  "ASSET": {
   "th": "สินทรัพย์",
   "zh-TW": "資產"

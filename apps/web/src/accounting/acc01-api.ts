@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {apiRequest,ApiError} from '../api/client';
+import {movementCsv} from './acc08-movement-csv.mjs';
 
 const id=z.string().uuid();
 const date=z.string().regex(/^\d{4}-\d{2}-\d{2}(?:T.*)?$/);
@@ -22,6 +23,9 @@ const journal=journalRow.extend({sourceType:z.literal('SYNTHETIC_GENERAL'),perio
  rule:z.object({ruleCode:z.string(),version:z.number().int().positive(),evidenceReference:z.literal('DISPOSABLE_NATIVE_TEST_ONLY')}),
  reversal:receipt.nullable(),lines:z.array(line.extend({lineNo:z.number().int().positive(),account:z.object({code:z.string(),name:z.string()})})).min(2).max(1000)});
 const balance=z.object({accountId:id,debit:money,credit:money,net:money});
+const movementRow=balance.extend({accountCode:z.string(),accountName:z.string(),accountType:type}).strict();
+const movementReport=z.object({periodId:id,startDate:date,endDate:date,locked:z.boolean(),syntheticOnly:z.literal(true),basis:z.literal('PERIOD_MOVEMENTS_ONLY'),currencyCode:z.literal('THB'),journalCount:z.number().int().nonnegative().max(1000),rows:z.array(movementRow).max(1000),totalDebit:money,totalCredit:money,balanced:z.literal(true)}).strict();
+export type AccMovementReport=z.infer<typeof movementReport>;
 const preview=z.object({sourceEventKey:key,postingDate:date,debit:money,credit:money,lines:z.array(line.extend({companyId:id})).min(2).max(1000)});
 export type AccAccount=z.infer<typeof account>;
 export type AccPeriod=z.infer<typeof period>;
@@ -63,4 +67,5 @@ export const accApi={
  journal:(s:string,k:string)=>read(s,'/journals/'+segment(k),journal),
  reverse:(s:string,j:string,b:{sourceEventKey:string;periodId:string;postingDate:string})=>write(s,'/journals/'+segment(j)+'/reverse',b,receipt),
  balance:(s:string,p:string)=>read(s,'/periods/'+segment(p)+'/trial-balance',z.array(balance).max(1000)),
+ balanceExport:async(s:string,p:string)=>{const result=await read(s,'/periods/'+segment(p)+'/trial-balance-export',movementReport);movementCsv(result,p);return result;},
 };
