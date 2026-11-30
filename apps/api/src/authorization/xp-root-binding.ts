@@ -10,8 +10,9 @@ type ReleaseAction='CREATE'|'SUBMIT'|'APPROVE';
 type ProofAction=ReleaseAction|'ISSUE_CHECK';
 export type XpRootCheckCommand=Readonly<{requestKey:string;expectedRootVersion:number;reason:string}>;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export function xpRootCheckOperationDigest(rootId:string,childId:string,command:XpRootCheckCommand):string{
- return createHash('sha256').update(JSON.stringify(['XP_ROOT_CHECK_V1',rootId,childId,command.expectedRootVersion,command.reason])).digest('hex');
+type OperationActor=Pick<XpAuthorityReadTransaction['auth'],'companyId'|'userId'|'sessionId'>;
+export function xpRootCheckOperationDigest(actor:OperationActor,rootId:string,childId:string,command:XpRootCheckCommand):string{
+ return createHash('sha256').update(JSON.stringify(['XP_ROOT_CHECK_V1',actor.companyId,actor.userId,actor.sessionId,rootId,childId,command.expectedRootVersion,command.reason])).digest('hex');
 }
 const validVersion=(v:number)=>Number.isInteger(v)&&v>0&&v<2147483647;
 const checkerPermissions=['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'];
@@ -140,12 +141,14 @@ async function verifyXpRootProof(
    if(makerIds.includes(auth.userId))deny();
    const scoped=await tx.project.findMany({where:{AND:[childScope,{companyId:auth.companyId,isActive:true,id:{in:projects}}]},select:{id:true}});
    if(!same(scoped.map(p=>p.id),projects))deny();
-   operationDigest=xpRootCheckOperationDigest(root.id,child.id,command!);
+   operationDigest=xpRootCheckOperationDigest(auth,root.id,child.id,command!);
    const receipt=await tx.xpRootCheck.findFirst({where:{companyId:auth.companyId,checkerUserId:auth.userId,requestKey:command!.requestKey},select:{id:true,rootId:true,revisionId:true,rootVersion:true,operationDigest:true}});
    if(receipt){
      // Replays require current exact root and revision, same actor/key/body,
      // live all-Project authority and full existing proof validation below.
      if(receipt.rootId!==root.id||receipt.revisionId!==po.id||receipt.rootVersion!==root.version||root.version!==command!.expectedRootVersion+1||receipt.operationDigest!==operationDigest)deny();
+     const origin=await tx.xpReceivingCheckOrigin.findFirst({where:{checkId:receipt.id,companyId:auth.companyId,checkerUserId:auth.userId,revisionId:po.id,originSessionId:auth.sessionId},select:{checkId:true}});
+     if(origin?.checkId!==receipt.id)deny();
      issuing=false;replayId=receipt.id;
    }
  }
