@@ -20,6 +20,13 @@ const validVersion=(v:number)=>Number.isInteger(v)&&v>0&&v<2147483647;
 const checkerPermissions=['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'];
 const capabilities:Record<ReleaseAction,string>={CREATE:'inventory.receipt.create',SUBMIT:'inventory.receipt.submit',APPROVE:'inventory.receipt.approve'};
 function deny():never {throw new ForbiddenException({code:'XP_ROOT_CHECK_REQUIRED',detail:'Current verified receiving evidence is required.'});}
+// Choose the newest approval before checking cancellation. Filtering cancelled
+// rows first could resurrect a superseded commercial commitment.
+export async function assertXpRootCurrentOrder(tx:Pick<Prisma.TransactionClient,'purchaseOrder'>,companyId:string,poNumber:string,orderId:string){
+ const current=await tx.purchaseOrder.findFirst({where:{companyId,poNumber,
+   approvalInstance:{approvalState:'APPROVED'}},orderBy:{revisionNo:'desc'},select:{id:true,cancelledAt:true,scopeKind:true,projectId:true}});
+ if(!current||current.id!==orderId||current.cancelledAt!==null||current.scopeKind!=='CONSOLIDATED'||current.projectId!==null)deny();
+}
 function ordered<T extends {id:string}>(rows:readonly T[]):T[]{return [...rows].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);}
 function ids(rows:readonly string[]):string[]{return [...new Set(rows)].sort();}
 function same(left:readonly string[],right:readonly string[]):boolean{return JSON.stringify(ids(left))===JSON.stringify(ids(right));}
@@ -129,9 +136,7 @@ async function verifyXpRootProof(
     root.purchaseOrder.projectId!==null||root.purchaseOrder.cancelledAt||root.purchaseOrder.approvalInstance?.approvalState!=='APPROVED'||
     root.purchaseOrder.supplierId!==root.supplierId||!root.supplier.isActive||!root.warehouse.isActive||
     !root.lines.length||!root.children.length||!same(lockedChildren.map(c=>c.id),root.children.map(c=>c.id)))deny();
- const current=await tx.purchaseOrder.findFirst({where:{companyId:auth.companyId,poNumber:po.poNumber,cancelledAt:null,
-   approvalInstance:{approvalState:'APPROVED'}},orderBy:{revisionNo:'desc'},select:{id:true}});
- if(current?.id!==po.id)deny();
+ await assertXpRootCurrentOrder(tx,auth.companyId,po.poNumber,po.id);
  const projects=ids(root.purchaseOrder.lines.map(l=>{
    const source=l.purchaseRequestLine, award=l.quotationAward;
    if(l.allocationCompanyId!==auth.companyId||!l.allocationProjectId||
