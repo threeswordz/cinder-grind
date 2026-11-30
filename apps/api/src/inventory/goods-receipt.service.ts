@@ -406,7 +406,7 @@ export class GoodsReceiptService {
     const now = new Date();
     await tx.goodsReceipt.update({
       where: { id },
-      data: { postedAt: now, postedByUserId: context.auth.userId, postKey, ...(xp?{postPayloadHash}: {}) },
+      data: { postedAt: now, postedByUserId: context.auth.userId, postKey, ...(xp&&postPayloadHash!==undefined?{postPayloadHash}: {}) },
     });
     const postingDimensions = new Map<string, StockDimension>();
     for (const item of current.items) {
@@ -564,7 +564,7 @@ export class GoodsReceiptService {
       await tx.goodsReceipt.update({
         where: { id }, data: {
           reversedAt: at, reversedByUserId: context.auth.userId,
-          reversalKey, reversalReason: reason, ...(xp?{reversalPayloadHash}:{}),
+          reversalKey, reversalReason: reason, ...(xp&&reversalPayloadHash!==undefined?{reversalPayloadHash}:{}),
         },
       });
       for (const row of originals) {

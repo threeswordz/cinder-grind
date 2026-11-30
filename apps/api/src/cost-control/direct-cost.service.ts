@@ -77,7 +77,7 @@ export class DirectCostService {
         distinct: ['projectId'],
       }),
       this.prisma.purchaseOrder.findMany({
-        where: { companyId: auth.companyId },
+        where: { companyId: auth.companyId, scopeKind: 'SINGLE_PROJECT', projectId: { not: null } },
         select: { projectId: true },
         distinct: ['projectId'],
       }),
@@ -125,7 +125,7 @@ export class DirectCostService {
     const historicalProjectIds = [
       ...new Set([
         ...historicalBudgets.map((row) => row.projectId),
-        ...historicalPurchaseOrders.map((row) => row.projectId),
+        ...historicalPurchaseOrders.flatMap(row => row.projectId === null ? [] : [row.projectId]),
         ...historicalSubcontracts.map((row) => row.projectId),
         ...historicalSupplierInvoices.map((row) => row.projectId),
         ...historicalCertifications.map((row) => row.projectId),
