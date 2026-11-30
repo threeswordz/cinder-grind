@@ -101,10 +101,32 @@ export function XpPurchaseOrdersPanel({actor}:{actor:XpActor}){
  const scope=xpUiScope(actor);
  return <Workspace key={scope} scope={scope} actor={actor}/>;
 }
+function ProjectAllocations({scope}:{scope:string}){
+ const t=xpLabels[useContext(MonetaryLocaleContext)],projects=useXpRead(scope,['allocation-projects'],xpApi.allocationProjects);
+ const [project,setProject]=useState(''),[pages,setPages]=useState<Array<string|undefined>>([undefined]);
+ const visible=Boolean(project&&projects.data?.data.some(p=>p.id===project));
+ const q=useXpRead(scope,['project-allocations',project,pages.at(-1)],()=>xpApi.allocations(project,pages.at(-1)),visible);
+ return <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
+  <Typography variant="h6">{t.ownAllocations}</Typography><Alert severity="info">{t.allocationHistory}</Alert>
+  {projects.isError?<Alert severity="error">{t.error}</Alert>:<TextField select label={t.project} value={visible?project:''} onChange={e=>{setProject(e.target.value);setPages([undefined]);}}>
+   <MenuItem value="">{t.choose}</MenuItem>{projects.data?.data.map(p=><MenuItem key={p.id} value={p.id}>{p.projectCode} · {p.projectName}</MenuItem>)}
+  </TextField>}
+  {visible&&(q.isError?<Alert severity="error">{t.error}</Alert>:<Stack spacing={1}>
+   {q.data?.data.items.map(a=><Paper key={a.id} variant="outlined" sx={{p:1}}>
+    <Typography>{a.materialCode??''} {a.description}</Typography><Typography>{a.quantity} {a.uomCode} · THB {a.amount}</Typography>
+    <Typography>{t.approvedAt}: {a.approvedAt}{a.cancelled?' · '+t.cancelled:''}</Typography>
+    {a.receivedQuantity!==null&&<Typography>{t.receivedQuantity}: {a.receivedQuantity} {a.uomCode}</Typography>}
+   </Paper>)}
+   {q.data?.data.items.length===0&&<Typography>{t.noRecords}</Typography>}
+   <Stack direction="row"><Button disabled={pages.length<2} onClick={()=>setPages(p=>p.slice(0,-1))}>{t.previous}</Button><Button disabled={!q.data?.data.nextCursor} onClick={()=>setPages(p=>[...p,q.data!.data.nextCursor!])}>{t.next}</Button></Stack>
+  </Stack>)}
+ </Stack></Paper>;
+}
 function Workspace({scope,actor}:{scope:string;actor:XpActor}){
  const t=xpLabels[useContext(MonetaryLocaleContext)], [pages,setPages]=useState<Array<string|undefined>>([undefined]),[open,setOpen]=useState(''),[awardIds,setAwards]=useState<string[]>([]),[remarks,setRemarks]=useState('');
  const q=useXpRead(scope,['orders',pages.at(-1)],()=>xpApi.orders(pages.at(-1))),c=useXpCommand(scope,data=>{const id=savedId(data);if(id)setOpen(id);setAwards([]);setRemarks('');});
  return <Stack spacing={2}><Typography variant="h6">{t.orders}</Typography><XpNotice c={c}/>
+ <ProjectAllocations scope={scope}/>
  {actor.permissions.includes('procurement.po.create')&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><AwardPicker key={c.busy?'busy':'ready'} scope={scope} disabled={c.locked} onSelect={setAwards}/><TextField label={t.remarks} value={remarks} disabled={c.locked} onChange={e=>setRemarks(e.target.value)}/><Button disabled={c.locked||awardIds.length<2} onClick={()=>{const body={requestKey:crypto.randomUUID(),awardIds:[...awardIds],remarks:remarks||null};c.send(()=>xpApi.create(body),true);}}>{t.create}</Button></Stack></Paper>}
  {q.isError?<Alert severity="error">{t.error}</Alert>:<Paper variant="outlined" sx={{p:1}}><Stack>{q.data?.data.items.map(o=><Button key={o.id} onClick={()=>setOpen(o.id)}>{o.number} · {t.revision} {o.revisionNo} · {o.approvalState??'DRAFT'}</Button>)}<Stack direction="row"><Button disabled={pages.length<2} onClick={()=>setPages(p=>p.slice(0,-1))}>{t.previous}</Button><Button disabled={!q.data?.data.nextCursor} onClick={()=>setPages(p=>[...p,q.data!.data.nextCursor!])}>{t.next}</Button></Stack></Stack></Paper>}
  {open&&!q.isError&&<Detail key={open} id={open} scope={scope} actor={actor} onOpen={setOpen}/>}
