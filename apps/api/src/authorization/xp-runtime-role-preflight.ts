@@ -27,7 +27,8 @@ WITH
     ('public.xp_check_proof_immutable()',false),
     ('public.xp_security_audit_immutable()',false),
     ('public.xp_root_stage_hold()',false),('public.xp_root_legacy_child_hold()',false),('public.xp_root_document_link_hold()',false),
-    ('public.xp_root_proof_immutable()',false),('public.xp_root_bound_document_guard()',false),('public.xp_root_document_final_proof()',false),('public.xp_root_check_final_proof()',false),('public.xp_root_capture_guard()',false),('public.xp_gr_ledger_assert(uuid)',false),('public.xp_gr_ledger_final_proof()',false)
+    ('public.xp_root_proof_immutable()',false),('public.xp_root_bound_document_guard()',false),('public.xp_root_document_final_proof()',false),('public.xp_root_check_final_proof()',false),('public.xp_root_capture_guard()',false),('public.xp_gr_ledger_assert(uuid)',false),('public.xp_gr_ledger_final_proof()',false),
+    ('public.xp_po_allocation_pin_guard()',false),('public.xp_po_allocation_final_proof()',false),('public.xp_po_dispatch_scope_guard()',false)
   ),
   -- Minimum shared-path DML contract, not the complete ERP ACL inventory.
   -- Table-level grants are required for Prisma's full-row reads/RETURNING.
@@ -104,6 +105,9 @@ WITH
       FROM (VALUES ('xp_delivery_roots'),('xp_delivery_root_lines'),('xp_root_document_owners'),('xp_delivery_root_evidence'),('receiving_deliveries'),('receiving_delivery_lines')) x(name)
     UNION ALL SELECT pg_catalog.to_regclass('public.'||name), 'xp_gr_ledger_final_proof', 'public.xp_gr_ledger_final_proof()'
       FROM (VALUES ('goods_receipts'),('goods_receipt_items'),('approval_instances'),('approval_actions'),('stock_transactions'),('material_uom_receipt_source_pins'),('material_uom_effect_pins'),('receiving_deliveries'),('xp_child_verified_bindings')) x(name)
+    UNION ALL SELECT pg_catalog.to_regclass('public.purchase_order_lines'), 'xp_po_allocation_pin_guard', 'public.xp_po_allocation_pin_guard()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.'||name), 'xp_po_allocation_final_proof', 'public.xp_po_allocation_final_proof()' FROM (VALUES ('purchase_orders'),('purchase_order_lines')) x(name)
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_po_dispatch_events'), 'xp_po_dispatch_scope_guard', 'public.xp_po_dispatch_scope_guard()'
     UNION ALL SELECT pg_catalog.to_regclass('public.'||name), 'xp_root_check_final_proof', 'public.xp_root_check_final_proof()'
       FROM (VALUES ('xp_delivery_roots'),('xp_delivery_root_lines'),('xp_root_checks'),('xp_child_verified_bindings'),('xp_receiving_check_origins'),('receiving_deliveries'),('receiving_delivery_lines')) x(name)
   )

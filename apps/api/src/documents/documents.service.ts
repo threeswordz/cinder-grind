@@ -262,7 +262,7 @@ export class DocumentsService {
     const purchaseOrderIds = [...new Set(protectedRows.flatMap(row => row.links
       .filter(link => link.entityType === 'PURCHASE_ORDER').map(link => link.entityId)))];
     const purchaseOrders = purchaseOrderIds.length ? await db.purchaseOrder.findMany({
-      where: { id: { in: purchaseOrderIds }, companyId: auth.companyId, projectId },
+      where: { id: { in: purchaseOrderIds }, companyId: auth.companyId, projectId, scopeKind: 'SINGLE_PROJECT' },
       select: { id: true },
     }) : [];
     const accessiblePurchaseOrders = new Set(purchaseOrders.map(row => row.id));
@@ -276,7 +276,7 @@ export class DocumentsService {
 
     const deliveryIds=[...new Set(protectedRows.flatMap(row=>row.links.filter(link=>link.entityType==='RECEIVING_DELIVERY').map(link=>link.entityId)))];
     if(deliveryIds.length)await receivingActor(auth,db);
-    const deliveries=deliveryIds.length?await db.receivingDelivery.findMany({where:{id:{in:deliveryIds},companyId:auth.companyId,projectId},select:{id:true}}):[];
+    const deliveries=deliveryIds.length?await db.receivingDelivery.findMany({where:{id:{in:deliveryIds},companyId:auth.companyId,projectId,xpRootId:null},select:{id:true}}):[];
     const accessibleDeliveries=new Set(deliveries.map(row=>row.id));
 
     const receiptIds = [...new Set(protectedRows.flatMap(row => row.links.filter(link => link.entityType === 'TRANSFER_RECEIPT').map(link => link.entityId)))];

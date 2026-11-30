@@ -129,7 +129,7 @@ export class PurchaseOrderCancellationCaseService {
 
   private async source(auth: AuthenticatedUserContext, id: string, db: Tx | PrismaService, allowFinalized = false) {
     const row = await db.purchaseOrder.findFirst({
-      where: { id, companyId: auth.companyId },
+      where: { id, companyId: auth.companyId, scopeKind: 'SINGLE_PROJECT' },
       select: {
         id: true, companyId: true, projectId: true, poNumber: true,
         revisionNo: true, updatedAt: true, cancelledAt: true,
@@ -137,7 +137,7 @@ export class PurchaseOrderCancellationCaseService {
         approvalInstance: { select: { approvalState: true } },
       },
     });
-    if (!row) throw new NotFoundException({ code: 'PUR10_PO_NOT_FOUND' });
+    if (!row || !row.projectId) throw new NotFoundException({ code: 'PUR10_PO_NOT_FOUND' });
     await this.access.assertAccess(auth, row.projectId, db);
     // Only an actually approved, most recent PO revision can enter this
     // cancellation review. Draft/rejected/newer-revision cases fail closed.

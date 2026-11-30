@@ -367,6 +367,7 @@ export class ReportingService {
         where: {
           companyId: auth.companyId,
           projectId,
+          scopeKind: 'SINGLE_PROJECT',
         },
         select: {
           id: true,
