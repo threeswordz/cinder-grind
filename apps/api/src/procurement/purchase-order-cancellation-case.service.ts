@@ -143,7 +143,7 @@ export class PurchaseOrderCancellationCaseService {
     // cancellation review. Draft/rejected/newer-revision cases fail closed.
     if (row.approvalInstance?.approvalState !== 'APPROVED' ||
         row.nextRevision || (!allowFinalized && row.cancelledAt)) return fail('PUR10_APPROVED_LATEST_PO_REQUIRED');
-    return row;
+    return { ...row, projectId: row.projectId };
   }
 
   private async history(companyId: string, id: string, db: Tx | PrismaService): Promise<Latest | null> {

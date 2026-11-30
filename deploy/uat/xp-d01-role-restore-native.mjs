@@ -188,8 +188,9 @@ const rootStageChecks=(database)=>{
  sql(database,'ALTER TABLE public.purchase_order_lines DROP CONSTRAINT xp_allocation_stage_hold;');startupCheck(database,runtime,runtimePassword,false);
  sql(database,'ALTER TABLE public.purchase_order_lines ADD CONSTRAINT xp_allocation_stage_hold CHECK (true);');startupCheck(database,runtime,runtimePassword,false);
  sql(database,'ALTER TABLE public.purchase_order_lines DROP CONSTRAINT xp_allocation_stage_hold; ALTER TABLE public.purchase_order_lines ADD CONSTRAINT xp_allocation_stage_hold CHECK (allocation_company_id IS NULL AND allocation_project_id IS NULL);');startupCheck(database,runtime,runtimePassword,true);
- sql(database,'ALTER TABLE public.purchase_orders ALTER COLUMN project_id DROP NOT NULL;');startupCheck(database,runtime,runtimePassword,false);
- sql(database,'ALTER TABLE public.purchase_orders ALTER COLUMN project_id SET NOT NULL;');startupCheck(database,runtime,runtimePassword,true);
+ sql(database,'ALTER TABLE public.purchase_orders DROP CONSTRAINT xp_po_header_stage_hold;');startupCheck(database,runtime,runtimePassword,false);
+ sql(database,'ALTER TABLE public.purchase_orders ADD CONSTRAINT xp_po_header_stage_hold CHECK (true);');startupCheck(database,runtime,runtimePassword,false);
+ sql(database,'ALTER TABLE public.purchase_orders DROP CONSTRAINT xp_po_header_stage_hold; ALTER TABLE public.purchase_orders ADD CONSTRAINT xp_po_header_stage_hold CHECK (project_id IS NOT NULL);');startupCheck(database,runtime,runtimePassword,true);
 };
 const sharedOperationChecks=(database)=>{
  // Test the real login through PrismaService startup, including absent required

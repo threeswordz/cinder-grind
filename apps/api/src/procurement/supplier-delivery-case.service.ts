@@ -110,7 +110,7 @@ export class SupplierDeliveryCaseService {
     });
     if (!order || !order.projectId) throw new NotFoundException({ code: 'SUPPLIER_CASE_PO_NOT_FOUND' });
     await this.access.assertAccess(auth, order.projectId, db);
-    return order;
+    return { ...order, projectId: order.projectId };
   }
 
   private async history(companyId: string, orderId: string, db: Db) {

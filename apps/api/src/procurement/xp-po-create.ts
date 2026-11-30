@@ -26,10 +26,8 @@ async function lock(context:XpAuthorityReadTransaction,key:string){
  if(rows.length!==1||rows[0]?.acquired!==true)throw new ConflictException({code:'XP_PO_RETRY',detail:'Retry the complete operation.'});
 }
 
-// Internal, unregistered writer. The current schema and restricted role still
-// prohibit persistence. This is not an activation switch. The parameterized
-// header insert is transitional until all consumers support nullable Prisma
-// headers; never fake a Project or disable the database constraint.
+// Internal unregistered writer. Nullable ORM header is now representable;
+// the physical stage CHECK still prohibits consolidated persistence.
 export async function createConsolidatedPo(
  prisma:PrismaService,request:AuthenticatedUserContext,deps:Dependencies,command:CreateCommand,
  correlationId?:string,
@@ -70,13 +68,10 @@ export async function createConsolidatedPo(
   const poNumber=await deps.numbers.next(auth.companyId,'PURCHASE_ORDER',new Date(),tx);
   const identity=purchaseOrderPresentation(company.companyCode,poNumber,supplier.shortName);
   const id=randomUUID();
-  const rows=await tx.$queryRaw<{id:string}[]>`INSERT INTO public.purchase_orders
-   (id,company_id,project_id,scope_kind,supplier_id,po_number,po_display_number,supplier_short_name_snapshot,
-    currency_code,revision_no,remarks,created_by_user_id,created_at,updated_at)
-   VALUES (${id}::uuid,${auth.companyId}::uuid,NULL,'CONSOLIDATED',${plan.supplierId}::uuid,${poNumber},
-    ${identity.displayNumber},${identity.supplierShortNameSnapshot},'THB',0,${input.remarks},
-    ${auth.userId}::uuid,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id`;
-  if(rows.length!==1||rows[0]?.id!==id)deny();
+  const created=await tx.purchaseOrder.create({data:{id,companyId:auth.companyId,projectId:null,scopeKind:'CONSOLIDATED',
+   supplierId:plan.supplierId,poNumber,displayNumber:identity.displayNumber,supplierShortNameSnapshot:identity.supplierShortNameSnapshot,
+   currencyCode:'THB',revisionNo:0,remarks:input.remarks,createdByUserId:auth.userId},select:{id:true}});
+  if(created.id!==id)deny();
   const lines=await tx.purchaseOrderLine.createMany({data:plan.lines.map(line=>({...line,purchaseOrderId:id}))});
   if(lines.count!==plan.lines.length)deny();
   await tx.xpPoOperation.create({data:{companyId:auth.companyId,actorUserId:auth.userId,

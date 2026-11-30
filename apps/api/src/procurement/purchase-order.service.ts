@@ -362,8 +362,9 @@ export class PurchaseOrderService {
     });
 
     assertLegacyHeader(row);
+    if (!row.project || row.project.id !== row.projectId) throw this.orderNotFound();
     await this.access.assertAccess(auth, row.projectId, db);
-    return this.withLifecycle(row);
+    return this.withLifecycle({ ...row, projectId: row.projectId, project: row.project });
   }
 
   async revisions(
@@ -2078,6 +2079,7 @@ export class PurchaseOrderService {
     }
     return {
       ...row,
+      projectId: row.projectId,
       approvalInstanceId: row.approvalInstanceId,
       submittedByUserId: row.submittedByUserId,
       purchaseRequestLineIds: [

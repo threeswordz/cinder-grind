@@ -134,7 +134,11 @@ SELECT
   -- Held foundation must not start if a schema owner has removed the
   -- allocation barrier without admitting the complete runtime adapter.
   EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=pg_catalog.to_regclass('public.purchase_orders')
-    AND a.attname='project_id' AND a.attnotnull AND NOT a.attisdropped)
+    AND a.attname='project_id' AND NOT a.attnotnull AND NOT a.attisdropped)
+    AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c
+      WHERE c.conrelid=pg_catalog.to_regclass('public.purchase_orders')
+        AND c.conname='xp_po_header_stage_hold' AND c.contype='c' AND c.convalidated
+        AND pg_catalog.regexp_replace(pg_catalog.pg_get_expr(c.conbin,c.conrelid),'[()[:space:]]','','g')='project_idISNOTNULL')
     AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c
       WHERE c.conrelid=pg_catalog.to_regclass('public.purchase_order_lines')
         AND c.conname='xp_allocation_stage_hold' AND c.contype='c' AND c.convalidated

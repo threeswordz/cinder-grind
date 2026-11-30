@@ -284,7 +284,7 @@ export class FinanceService {
         },
       },
     });
-    if (!source) throw this.sourceNotFound();
+    if (!source?.purchaseOrder.projectId) throw this.sourceNotFound();
     await this.access.assertAccess(auth, source.purchaseOrder.projectId);
     return this.prisma.supplierInvoice.findMany({
       where: {

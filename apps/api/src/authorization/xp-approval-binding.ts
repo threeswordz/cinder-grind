@@ -32,7 +32,7 @@ export async function bindXpApprovalSource(
  const poId=entity==='PURCHASE_ORDER'?entityId:gr!.purchaseOrderId;
  const po=await tx.purchaseOrder.findFirst({where:{id:poId,companyId:auth.companyId},
    select:{id:true,poNumber:true,scopeKind:true,projectId:true}});
- if(!po||po.scopeKind!=='SINGLE_PROJECT')deny();
+ if(!po||po.scopeKind!=='SINGLE_PROJECT'||!po.projectId)deny();
  // Authorize discovered Project before taking family locks. Recheck all
  // persisted identity/scope again after lock, within the fenced snapshot.
  const scope=await access.scopeWhere(auth,tx);
@@ -47,7 +47,7 @@ export async function bindXpApprovalSource(
  const order=await tx.purchaseOrder.findFirst({where:{id:po.id,companyId:auth.companyId},select:{
   id:true,poNumber:true,scopeKind:true,projectId:true,supplierId:true,cancelledAt:true,approvalInstanceId:true,
   createdByUserId:true,submittedByUserId:true,submittedAt:true,previousRevisionId:true}});
- if(!order||order.id!==poId||order.scopeKind!=='SINGLE_PROJECT'||order.poNumber!==po.poNumber||order.projectId!==po.projectId||order.cancelledAt)deny();
+ if(!order||!order.projectId||order.id!==poId||order.scopeKind!=='SINGLE_PROJECT'||order.poNumber!==po.poNumber||order.projectId!==po.projectId||order.cancelledAt)deny();
  // For legacy revisions, every prior persisted member must have the same
  // Company and Project. A malformed family is denied, never silently narrowed.
  const family=await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,poNumber:order.poNumber},

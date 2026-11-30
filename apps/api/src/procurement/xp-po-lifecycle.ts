@@ -125,16 +125,15 @@ export async function reviseConsolidatedPo(prisma:PrismaService,request:Authenti
    conflict('PO_REVISION_SOURCE_INVALID');
   await activeDemand(context,bound);await floors(context,bound);await financeGuard(context,bound);
   const id=randomUUID();
-  const inserted=await tx.$queryRaw<{id:string}[]>`INSERT INTO public.purchase_orders
-   (id,company_id,project_id,scope_kind,supplier_id,po_number,po_display_number,supplier_short_name_snapshot,currency_code,
-    revision_no,previous_revision_id,revision_reason,remarks,delivery_location,delivery_contact,delivery_terms,payment_terms,credit_terms,
-    discount_amount,freight_amount,additional_charge_amount,vat_rate_percent,supplier_quote_exception_reason,created_by_user_id,created_at,updated_at)
-   SELECT ${id}::uuid,company_id,NULL,scope_kind,supplier_id,po_number,po_display_number,supplier_short_name_snapshot,currency_code,
-    revision_no+1,id,${reason},remarks,delivery_location,delivery_contact,delivery_terms,payment_terms,credit_terms,
-    discount_amount,freight_amount,additional_charge_amount,vat_rate_percent,supplier_quote_exception_reason,${auth.userId}::uuid,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
-   FROM public.purchase_orders WHERE id=${source.id}::uuid AND company_id=${auth.companyId}::uuid
-     AND scope_kind='CONSOLIDATED' AND project_id IS NULL AND cancelled_at IS NULL RETURNING id`;
-  if(inserted.length!==1||inserted[0]?.id!==id)deny();
+  const inserted=await tx.purchaseOrder.create({data:{id,companyId:auth.companyId,projectId:null,scopeKind:'CONSOLIDATED',
+   supplierId:source.supplierId,poNumber:source.poNumber,displayNumber:source.displayNumber,
+   supplierShortNameSnapshot:source.supplierShortNameSnapshot,currencyCode:source.currencyCode,
+   revisionNo:source.revisionNo+1,previousRevisionId:source.id,revisionReason:reason,remarks:source.remarks,
+   deliveryLocation:source.deliveryLocation,deliveryContact:source.deliveryContact,deliveryTerms:source.deliveryTerms,
+   paymentTerms:source.paymentTerms,creditTerms:source.creditTerms,discountAmount:source.discountAmount,
+   freightAmount:source.freightAmount,additionalChargeAmount:source.additionalChargeAmount,vatRatePercent:source.vatRatePercent,
+   supplierQuoteExceptionReason:source.supplierQuoteExceptionReason,createdByUserId:auth.userId},select:{id:true}});
+  if(inserted.id!==id)deny();
   const copied=await tx.purchaseOrderLine.createMany({data:source.lines.map(({id:_id,purchaseOrderId:_po,createdAt:_created,updatedAt:_updated,...line})=>({...line,purchaseOrderId:id}))});
   if(copied.count!==source.lines.length)deny();
   await receipt(context,input,'CREATE_REVISION',digest,id);

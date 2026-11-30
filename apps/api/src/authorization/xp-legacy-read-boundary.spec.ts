@@ -96,3 +96,10 @@ test('legacy PO line edit and deletion reject a null header before scope or effe
   await assert.rejects(sut.deleteLine({auth},'line'),NotFoundException);
   assert.equal(reads,2);
 });
+
+test('nullable header detail denies missing Project relation before returning a legacy DTO', async () => {
+ const db={purchaseOrder:{findFirst:async()=>({id:'order',projectId:'p1',project:null})}};
+ const forbiddenAccess={assertAccess:async()=>{throw Error('UNEXPECTED_SCOPE_READ');}};
+ const sut=new PurchaseOrderService(db as never,forbiddenAccess as never,{} as never,{} as never,{} as never);
+ await assert.rejects(sut.getOrder(auth,'order'),NotFoundException);
+});
