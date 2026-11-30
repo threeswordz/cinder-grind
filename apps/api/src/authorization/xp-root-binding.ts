@@ -7,6 +7,7 @@ import { XpAuthorityReadTransaction, withXpAuthorityRead } from './xp-authority-
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { assertXpRootCheckerCurrent } from './xp-root-check-current';
+import {lockXpReceivingProjects} from '../inventory/xp-receiving-locks';
 
 type ReleaseAction='CREATE'|'SUBMIT'|'APPROVE';
 type ProofAction=ReleaseAction|'ISSUE_CHECK';
@@ -111,9 +112,14 @@ async function verifyXpRootProof(
  await lockKey(context,'receipt-po:'+auth.companyId+':'+po.poNumber);
  const lockedPo=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.purchase_orders WHERE id=${po.id}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
  if(lockedPo.length!==1||lockedPo[0]?.id!==po.id)deny();
- const awards=await tx.purchaseOrderLine.findMany({where:{purchaseOrderId:po.id},select:{quotationAwardId:true}});
+ const awards=await tx.purchaseOrderLine.findMany({where:{purchaseOrderId:po.id},select:{quotationAwardId:true,allocationProjectId:true,allocationCompanyId:true}});
  for(const award of ids(awards.map(a=>a.quotationAwardId)))await lockKey(context,'po-award:'+award);
  for(const award of ids(awards.map(a=>a.quotationAwardId)))await lockKey(context,'receipt-award:'+award);
+ // Server-derived current allocation scope; child actors are still authorized
+ // only for their own Project. Locks do not confer visibility or authority.
+ if(awards.some(a=>a.allocationCompanyId!==auth.companyId||!a.allocationProjectId))deny();
+ const lockedProjects=await lockXpReceivingProjects(context,awards.map(a=>a.allocationProjectId!));
+ if(lockedProjects.length<2)deny();
  const lockedRoot=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.xp_delivery_roots WHERE id=${child.xpRootId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
  if(lockedRoot.length!==1||lockedRoot[0]?.id!==child.xpRootId)deny();
  const lockedChildren=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.receiving_deliveries WHERE xp_root_id=${child.xpRootId}::uuid AND company_id=${auth.companyId}::uuid AND status<>'VOID' ORDER BY id FOR UPDATE NOWAIT`;
@@ -154,7 +160,7 @@ async function verifyXpRootProof(
      (l.lineType==='MATERIAL'&&(!l.material?.isActive||l.material.companyId!==auth.companyId)))deny();
    return l.allocationProjectId;
  }));
- if(projects.length<2||!same(awards.map(a=>a.quotationAwardId),root.purchaseOrder.lines.map(l=>l.quotationAwardId)))deny();
+ if(projects.length<2||!same(projects,lockedProjects)||!same(awards.map(a=>a.quotationAwardId),root.purchaseOrder.lines.map(l=>l.quotationAwardId)))deny();
  const makerIds=ids([root.createdByUserId,...root.children.map(c=>c.createdByUserId)]);
  let operationDigest:string|undefined;
  let replayId:string|undefined;
