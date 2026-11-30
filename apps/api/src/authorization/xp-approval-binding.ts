@@ -1,10 +1,15 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { XpAuthorityReadTransaction } from './xp-authority-transaction';
 import { assertXpApprovalEntry, XpApprovalAction, XpApprovalSource } from './xp-approval-entry';
 
 type Entity = XpApprovalSource['entityType'];
 function deny():never { throw new ForbiddenException({code:'XP_APPROVAL_ENTRY_DENIED',detail:'Current authority does not permit this operation.'}); }
+
+async function tryLock(context:XpAuthorityReadTransaction,key:string):Promise<void>{
+ const rows=await context.tx.$queryRaw<{acquired:boolean}[]>`SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtext(${key})) AS acquired`;
+ if(rows.length!==1||rows[0]?.acquired!==true)throw new ConflictException({code:'XP_APPROVAL_RETRY',detail:'Retry the complete approval operation.'});
+}
 
 // Canonical shared adapter for persisted single-Project records. No client
 // supplies maker, Project, approval instance, family or source pins.
@@ -21,7 +26,7 @@ export async function bindXpApprovalSource(
     !auth.permissions.includes(capability)) deny();
  // Discovery is untrusted until the family and exact entity rows are locked.
  const gr=entity==='GOODS_RECEIPT'?await tx.goodsReceipt.findFirst({where:{id:entityId,companyId:auth.companyId},
-   select:{purchaseOrderId:true}}):null;
+   select:{purchaseOrderId:true,deliveryId:true}}):null;
  if(entity==='GOODS_RECEIPT'&&!gr)deny();
  const poId=entity==='PURCHASE_ORDER'?entityId:gr!.purchaseOrderId;
  const po=await tx.purchaseOrder.findFirst({where:{id:poId,companyId:auth.companyId},
@@ -31,8 +36,12 @@ export async function bindXpApprovalSource(
  // persisted identity/scope again after lock, within the fenced snapshot.
  const scope=await access.scopeWhere(auth,tx);
  if(!await tx.project.findFirst({where:{AND:[scope,{id:po.projectId,companyId:auth.companyId,isActive:true}]},select:{id:true}}))deny();
- await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'receipt-po:'+auth.companyId+':'+po.poNumber}))`;
- const orderRows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.purchase_orders WHERE id=${po.id}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE`;
+ // PUR10 cancel/revise already own the purchase-order key before PO rows.
+ // Acquire both existing family keys without backward waiting. A conflict
+ // aborts this transaction; no retry inside a stale SERIALIZABLE snapshot.
+ await tryLock(context,'purchase-order:'+po.poNumber);
+ await tryLock(context,'receipt-po:'+auth.companyId+':'+po.poNumber);
+ const orderRows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.purchase_orders WHERE id=${po.id}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
  if(orderRows.length!==1||orderRows[0]?.id!==po.id)deny();
  const order=await tx.purchaseOrder.findFirst({where:{id:po.id,companyId:auth.companyId},select:{
   id:true,poNumber:true,scopeKind:true,projectId:true,supplierId:true,cancelledAt:true,approvalInstanceId:true,
@@ -43,26 +52,36 @@ export async function bindXpApprovalSource(
  const family=await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,poNumber:order.poNumber},
    select:{id:true,scopeKind:true,projectId:true}});
  if(!family.length||!family.some(row=>row.id===order.id)||family.some(row=>row.scopeKind!=='SINGLE_PROJECT'||row.projectId!==order.projectId))deny();
+ // Keep award keys ahead of the custody child and approval row. No new
+ // locks are requested by the legacy final callback in the opposite order.
+ const awards=entity==='PURCHASE_ORDER'
+  ? await tx.purchaseOrderLine.findMany({where:{purchaseOrderId:order.id},select:{quotationAwardId:true}})
+  : await tx.goodsReceiptItem.findMany({where:{goodsReceiptId:entityId},select:{quotationAwardId:true}});
+ for(const award of [...new Set(awards.map(row=>row.quotationAwardId))].sort())await tryLock(context,'receipt-award:'+award);
+ if(gr?.deliveryId){
+  const child=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.receiving_deliveries WHERE id=${gr.deliveryId}::uuid AND company_id=${auth.companyId}::uuid AND xp_root_id IS NULL FOR UPDATE NOWAIT`;
+  if(child.length!==1||child[0]?.id!==gr.deliveryId)deny();
+ }
  let result:XpApprovalSource;
  if(entity==='PURCHASE_ORDER'){
    if(!order.approvalInstanceId||!order.submittedByUserId||!order.submittedAt)deny();
    result={entityType:entity,entityId:order.id,approvalInstanceId:order.approvalInstanceId,
      makerUserIds:[order.createdByUserId,order.submittedByUserId],projectIds:[order.projectId]};
  }else{
-   const rows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.goods_receipts WHERE id=${entityId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE`;
+   const rows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.goods_receipts WHERE id=${entityId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
    if(rows.length!==1||rows[0]?.id!==entityId)deny();
    const receipt=await tx.goodsReceipt.findFirst({where:{id:entityId,companyId:auth.companyId},select:{
     id:true,projectId:true,purchaseOrderId:true,supplierId:true,approvalInstanceId:true,createdByUserId:true,
-    submittedByUserId:true,submittedAt:true,postedAt:true,reversedAt:true}});
-   if(!receipt||receipt.id!==entityId||receipt.purchaseOrderId!==order.id||receipt.projectId!==order.projectId||
+    submittedByUserId:true,submittedAt:true,postedAt:true,reversedAt:true,deliveryId:true}});
+   if(!receipt||receipt.id!==entityId||receipt.deliveryId!==gr!.deliveryId||receipt.purchaseOrderId!==order.id||receipt.projectId!==order.projectId||
       receipt.supplierId!==order.supplierId||!receipt.approvalInstanceId||!receipt.submittedByUserId||
       !receipt.submittedAt||receipt.postedAt||receipt.reversedAt)deny();
    result={entityType:entity,entityId:receipt.id,approvalInstanceId:receipt.approvalInstanceId,
      makerUserIds:[receipt.createdByUserId,receipt.submittedByUserId],projectIds:[receipt.projectId]};
  }
- // Family -> PO -> optional GR -> exact approval row. Never acquire this
+ // Family -> PO -> awards -> optional custody child/GR -> exact approval row. Never acquire this
  // lock before the family. The domain adapter must preserve that ordering.
- const approvalRows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.approval_instances WHERE id=${result.approvalInstanceId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE`;
+ const approvalRows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.approval_instances WHERE id=${result.approvalInstanceId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
  if(approvalRows.length!==1||approvalRows[0]?.id!==result.approvalInstanceId)deny();
  await assertXpApprovalEntry(context,access,result,action);
  return result;
