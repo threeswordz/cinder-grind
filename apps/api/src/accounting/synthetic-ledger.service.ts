@@ -3,7 +3,7 @@ import {Prisma} from '@prisma/client';
 import type {AuthenticatedUserContext} from '../auth/auth.types';
 import {PrismaService} from '../prisma/prisma.service';
 import {AuditService} from '../audit/audit.service';
-import {satangText,thbSatang,validateJournal,trialBalance,type JournalLine} from './ledger-contract';
+import {satangText,thbSatang,validateJournal,trialBalance,trialBalanceExport,type JournalLine} from './ledger-contract';
 import * as input from '../hr/hr-input';
 import {ProjectAccessService} from '../projects/project-access.service';
 import {ProjectScopeService} from '../authorization/project-scope.service';
@@ -297,15 +297,35 @@ export class SyntheticLedgerService {
    if(rows.length>1000)throw conflict();return rows.map(row=>({...row,postingDate:row.postingDate.toISOString().slice(0,10)}));
   });
  }
+ private async readPeriodMovements(tx:Tx,supplied:AuthenticatedUserContext,periodId:string){
+   await this.actor(tx,supplied,'view');
+   const companyId=this.scope.companyId;
+   const period=await tx.glPeriod.findFirst({where:{id:periodId,companyId},select:{id:true,startDate:true,endDate:true,closedAt:true}});
+   if(!period)throw deny();
+   const journals=await tx.glJournal.findMany({where:{companyId,periodId,ruleRevisionId:this.scope.ruleRevisionId,sourceType,sealedAt:{not:null}},take:1001,include:{lines:true}});
+   if(journals.length>1000)throw conflict(); // never silently truncate a balance
+   const lines=journals.map(j=>j.lines.map(l=>({companyId:l.companyId,accountId:l.accountId,side:input.choice(l.side,['DEBIT','CREDIT'] as const),amount:satangText(l.amountSatang)})));
+   return {companyId,period,lines};
+ }
  async balance(supplied:AuthenticatedUserContext,periodId:string){
   input.uuid(periodId);
   return this.transaction(async tx=>{
-   await this.actor(tx,supplied,'view');
-   const companyId=this.scope.companyId;
-   if(!await tx.glPeriod.count({where:{id:periodId,companyId}}))throw deny();
-   const journals=await tx.glJournal.findMany({where:{companyId,periodId,ruleRevisionId:this.scope.ruleRevisionId,sourceType,sealedAt:{not:null}},take:1001,include:{lines:true}});
-   if(journals.length>1000)throw conflict(); // never silently truncate a balance
-   return trialBalance(companyId,journals.map(j=>j.lines.map(l=>({companyId:l.companyId,accountId:l.accountId,side:input.choice(l.side,['DEBIT','CREDIT'] as const),amount:satangText(l.amountSatang)}))));
+   const {companyId,lines}=await this.readPeriodMovements(tx,supplied,periodId);
+   return trialBalance(companyId,lines);
+  });
+ }
+ // Same synthetic Company-level view boundary and serializable snapshot as
+ // the existing balance; no new grants, real ledger access or write effects.
+ async balanceExport(supplied:AuthenticatedUserContext,periodId:string){
+  input.uuid(periodId);
+  return this.transaction(async tx=>{
+   const {companyId,period,lines}=await this.readPeriodMovements(tx,supplied,periodId);
+   const ids=[...new Set(lines.flatMap(j=>j.map(l=>l.accountId)))];
+   if(ids.length>1000)throw conflict();
+   const accounts=await tx.glAccount.findMany({where:{companyId,id:{in:ids}},select:{id:true,companyId:true,code:true,name:true,accountType:true}});
+   if(accounts.length!==ids.length)throw conflict();
+   return {periodId:period.id,startDate:period.startDate.toISOString().slice(0,10),endDate:period.endDate.toISOString().slice(0,10),
+    locked:period.closedAt!==null,syntheticOnly:true,...trialBalanceExport(companyId,lines,accounts)};
   });
  }
 }
