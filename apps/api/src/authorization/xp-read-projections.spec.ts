@@ -3,7 +3,7 @@ import test from 'node:test';
 import {ForbiddenException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {validateXpDispatchEvidence,downloadXpPoDispatchEvidence,readXpDispatchEvidenceInFence} from '../procurement/xp-po-dispatch';
-import {projectXpChild,readXpChild,readXpPo} from './xp-read-projections';
+import {projectXpChild,readXpChild,readXpPo,projectXpAllocation,listXpProjectAllocations} from './xp-read-projections';
 const id=(n:string)=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 function fixture(){
  const companyId=id('1'),projectId=id('2'),root=id('3'),po=id('4'),warehouseId=id('5'),materialId=id('6'),uomId=id('7');
@@ -84,4 +84,48 @@ test('revoked session cannot read protected dispatch bytes or create download au
  await assert.rejects(downloadXpPoDispatchEvidence(db as never,auth as never,{} as never,
   {record:async()=>{audits++;}} as never,{read:async()=>{reads++;return Buffer.alloc(10);}} as never,row.purchaseOrderId,row.eventId),ForbiddenException);
  assert.equal(reads,0);assert.equal(audits,0);
+});
+
+function allocationFixture(){
+ const companyId=id('1'),projectId=id('2'),orderId=id('3'),supplierId=id('4');
+ return {id:id('5'),allocationCompanyId:companyId,allocationProjectId:projectId,purchaseOrderId:orderId,purchaseRequestLineId:id('6'),
+  materialId:id('7'),materialCodeSnapshot:'M-1',description:'Own material',quantity:new Prisma.Decimal('18.0000'),
+  uomId:id('8'),uomCodeSnapshot:'EA',unitPrice:new Prisma.Decimal('25.0000'),amount:new Prisma.Decimal('450.00000000'),
+  lineNo:19,remarks:'SECRET_OTHER_PROJECT',purchaseOrder:{id:orderId,companyId,scopeKind:'CONSOLIDATED',projectId:null,currencyCode:'THB',supplierId,
+   cancelledAt:null,poNumber:'SECRET_FULL_PO',revisionNo:5,approvalInstance:{companyId,entityType:'PURCHASE_ORDER',entityId:orderId,
+   approvalState:'APPROVED',completedAt:new Date('2026-11-30T00:00:00Z')}},
+  purchaseRequestLine:{purchaseRequest:{companyId,projectId}},rfq:{companyId,projectId},supplierQuotation:{companyId,supplierId}};
+}
+test('Project allocation exposes exact own amounts and quantities, never full PO or revision gaps',()=>{
+ const r=allocationFixture(),dto=projectXpAllocation(r,r.allocationCompanyId,r.allocationProjectId,false,'10.0000');
+ assert.deepEqual(Object.keys(dto).sort(),['id','projectId','materialId','materialCode','description','quantity','uomId','uomCode','unitPrice','amount','currencyCode','approvedAt','cancelled','receivedQuantity','requestLineId'].sort());
+ assert.equal(dto.quantity,'18.0000');assert.equal(dto.amount,'450.00000000');assert.equal(dto.receivedQuantity,'10.0000');
+ assert.equal(dto.requestLineId,null);
+ assert.equal(projectXpAllocation(r,r.allocationCompanyId,r.allocationProjectId,true,null).requestLineId,r.purchaseRequestLineId);
+ for(const hidden of [r.purchaseOrderId,r.purchaseOrder.supplierId,r.purchaseOrder.poNumber,r.remarks,r.purchaseRequestLineId])
+  assert(!JSON.stringify(dto).includes(hidden));
+});
+test('Project allocation rejects foreign source, supplier mismatch, draft and forged approval',()=>{
+ for(const mutate of [
+  (r:ReturnType<typeof allocationFixture>)=>{r.allocationProjectId=id('9');},
+  (r:ReturnType<typeof allocationFixture>)=>{r.purchaseRequestLine.purchaseRequest.projectId=id('9');},
+  (r:ReturnType<typeof allocationFixture>)=>{r.rfq.companyId=id('9');},
+  (r:ReturnType<typeof allocationFixture>)=>{r.supplierQuotation.supplierId=id('9');},
+  (r:ReturnType<typeof allocationFixture>)=>{r.purchaseOrder.approvalInstance.approvalState='SUBMITTED';},
+  (r:ReturnType<typeof allocationFixture>)=>{r.purchaseOrder.approvalInstance.entityId=id('9');}
+ ]){
+  const r=allocationFixture(),company=r.allocationCompanyId,project=r.allocationProjectId;mutate(r);
+  assert.throws(()=>projectXpAllocation(r,company,project,true,null),ForbiddenException);
+ }
+});
+test('Project allocation register fences revoked session before project, allocation or receipt query',async()=>{
+ const calls:string[]=[];
+ const tx={$queryRaw:async()=>{calls.push('fence');return [{epoch:1n}];},userSession:{findUnique:async()=>{calls.push('session');return null;}},
+  project:{findFirst:async()=>{calls.push('project');return null;}},
+  purchaseOrderLine:{findMany:async()=>{calls.push('lines');return [];}},
+  goodsReceiptItem:{aggregate:async()=>{calls.push('receipt');return {_sum:{quantity:null}};}}};
+ const db={$transaction:async(work:(client:typeof tx)=>Promise<unknown>)=>work(tx)};
+ const auth={sessionId:id('1'),companyId:id('2'),userId:id('3'),roleCodes:[],permissions:['procurement.po.view','inventory.receipt.view'],csrfTokenHash:'synthetic'};
+ await assert.rejects(listXpProjectAllocations(db as never,auth as never,{} as never,id('4')),ForbiddenException);
+ assert.deepEqual(calls,['fence','session']);
 });
