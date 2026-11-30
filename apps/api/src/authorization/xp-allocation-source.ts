@@ -3,7 +3,7 @@ import {Prisma} from '@prisma/client';
 import {ProjectAccessService} from '../projects/project-access.service';
 import {XpAuthorityReadTransaction} from './xp-authority-transaction';
 
-const deny=():never=>{throw new ForbiddenException({code:'XP_ALLOCATION_DENIED',detail:'Current authority does not permit this operation.'});};
+function deny():never {throw new ForbiddenException({code:'XP_ALLOCATION_DENIED',detail:'Current authority does not permit this operation.'});}
 const canonical=(ids:readonly string[])=>[...new Set(ids)].sort();
 const same=(a:readonly string[],b:readonly string[])=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
