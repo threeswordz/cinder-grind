@@ -68,6 +68,7 @@ export class GoodsReceiptService {
       where: {
         companyId: auth.companyId,
         projectId,
+        scopeKind: 'SINGLE_PROJECT',
         cancelledAt: null,
         approvalInstance: { approvalState: APPROVAL_STATE.APPROVED },
       },
@@ -87,7 +88,11 @@ export class GoodsReceiptService {
   async list(auth: AuthenticatedUserContext, projectId: string) {
     await this.access.assertAccess(auth, projectId);
     return this.prisma.goodsReceipt.findMany({
-      where: { companyId: auth.companyId, projectId },
+      where: {
+        companyId: auth.companyId, projectId,
+        purchaseOrder: { is: { scopeKind: 'SINGLE_PROJECT' } },
+        OR: [{ deliveryId: null }, { delivery: { is: { xpRootId: null } } }],
+      },
       include: {
         approvalInstance: { select: { approvalState: true } },
         _count: { select: { items: true } },
@@ -98,7 +103,11 @@ export class GoodsReceiptService {
 
   async get(auth: AuthenticatedUserContext, id: string, db: Db = this.prisma) {
     const row = await db.goodsReceipt.findFirst({
-      where: { id, companyId: auth.companyId },
+      where: {
+        id, companyId: auth.companyId,
+        purchaseOrder: { is: { scopeKind: 'SINGLE_PROJECT' } },
+        OR: [{ deliveryId: null }, { delivery: { is: { xpRootId: null } } }],
+      },
       include: {
         items: { orderBy: { lineNo: 'asc' } },
         approvalInstance: {
@@ -552,6 +561,7 @@ export class GoodsReceiptService {
     const order = await db.purchaseOrder.findFirst({
       where: {
         id: purchaseOrderId, companyId: auth.companyId, projectId,
+        scopeKind: 'SINGLE_PROJECT',
         cancelledAt: null,
         approvalInstance: { approvalState: APPROVAL_STATE.APPROVED },
       },

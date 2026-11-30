@@ -192,6 +192,8 @@ export class PurchaseOrderService {
       where: {
         companyId: auth.companyId,
         projectId,
+        // Existing Project-scoped register is not the consolidated projection.
+        scopeKind: 'SINGLE_PROJECT',
       },
       include: {
         supplier: {
@@ -230,6 +232,8 @@ export class PurchaseOrderService {
       where: {
         id: orderId,
         companyId: auth.companyId,
+        // PUR07 and other legacy callers reuse this detail path.
+        scopeKind: 'SINGLE_PROJECT',
       },
       include: {
         project: {
@@ -359,7 +363,7 @@ export class PurchaseOrderService {
     orderId: string,
   ) {
     const source = await this.prisma.purchaseOrder.findFirst({
-      where: { id: orderId, companyId: auth.companyId },
+      where: { id: orderId, companyId: auth.companyId, scopeKind: 'SINGLE_PROJECT' },
       select: { projectId: true, poNumber: true },
     });
     if (!source) throw this.orderNotFound();
@@ -391,6 +395,12 @@ export class PurchaseOrderService {
       },
       orderBy: { revisionNo: 'asc' },
     });
+    // Never silently truncate an affected family to a visible Project.
+    // The consolidated family adapter must authorize the exact revision union.
+    if (!rows.length || !rows.some((row) => row.id === orderId) ||
+        rows.some((row) => row.scopeKind !== 'SINGLE_PROJECT' || row.projectId !== source.projectId)) {
+      throw this.orderNotFound();
+    }
     return rows.map((row) => this.withLifecycle(row));
   }
 
