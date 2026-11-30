@@ -44,6 +44,9 @@ export function normalizeXpGrCreate(value:unknown){
  return {requestKey:inventoryUuid(v.requestKey,'requestKey'),childId:inventoryUuid(v.childId,'childId'),
   expectedChildVersion:receivingVersion(v.expectedChildVersion),remarks:v.remarks==null?null:v.remarks.trim()};
 }
+export function xpGrPayloadHash(auth:Pick<AuthenticatedUserContext,'companyId'|'userId'>,id:string,action:'POST'|'REVERSE',key:string,detail:string|null){
+ return createHash('sha256').update(JSON.stringify(['XP_GR_TERMINAL_V1',auth.companyId,auth.userId,id,action,key,detail])).digest('hex');
+}
 async function xpLock(scope:XpAuthorityReadTransaction,key:string){
  const rows=await scope.tx.$queryRaw<{acquired:boolean}[]>`SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtext(${key})) AS acquired`;
  if(rows.length!==1||rows[0]?.acquired!==true)xpConflict('XP_GR_RETRY');
@@ -347,10 +350,10 @@ export class GoodsReceiptService {
 
   // Shared canonical inventory effects. The XP caller must already hold the
   // family, award, custody and receipt/approval locks before invoking this.
-  private async completeReceiptApproval(context:AuditContext,id:string,postKey:string,tx:Prisma.TransactionClient,xp?:ReceiptRecord):Promise<void>{
+  private async completeReceiptApproval(context:AuditContext,id:string,postKey:string,tx:Prisma.TransactionClient,xp?:ReceiptRecord,postPayloadHash?:string):Promise<void>{
     const current = xp??await this.get(context.auth, id, tx);
     if(!xp)await this.receiving?.receiptReady(context.auth,current,tx);
-    if(xp&&xp.id!==id)xpDeny();
+    if(xp&&(xp.id!==id||!postPayloadHash))xpDeny();
     if (current.postedAt || current.reversedAt) throw new ConflictException({ code: 'RECEIPT_ALREADY_POSTED' });
     const postingPins = await loadReceiptPostingPins(tx, current);
     const sourceOrder = await tx.purchaseOrder.findFirst({
@@ -403,13 +406,13 @@ export class GoodsReceiptService {
     const now = new Date();
     await tx.goodsReceipt.update({
       where: { id },
-      data: { postedAt: now, postedByUserId: context.auth.userId, postKey },
+      data: { postedAt: now, postedByUserId: context.auth.userId, postKey, ...(xp?{postPayloadHash}: {}) },
     });
     const postingDimensions = new Map<string, StockDimension>();
     for (const item of current.items) {
       const pin=postingPins.get(item.id);
-      if (!pin) continue;
-      const dimension={companyId:current.companyId,warehouseId:current.warehouseId,projectId:current.projectId,materialId:item.materialId,uomId:pin.stockUomId};
+      if (!pin&&!xp) continue;
+      const dimension={companyId:current.companyId,warehouseId:current.warehouseId,projectId:current.projectId,materialId:item.materialId,uomId:pin?.stockUomId??item.uomId};
       postingDimensions.set(this.quantities.key(dimension),dimension);
     }
     for (const key of [...postingDimensions.keys()].sort()) await this.quantities.lock(tx,postingDimensions.get(key)!);
@@ -477,10 +480,10 @@ export class GoodsReceiptService {
     return this.prisma.$transaction(reverseIn, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
-  private async reverseBound(context:AuditContext,id:string,reversalKey:string,reason:string,tx:Prisma.TransactionClient,xp?:ReceiptRecord){
+  private async reverseBound(context:AuditContext,id:string,reversalKey:string,reason:string,tx:Prisma.TransactionClient,xp?:ReceiptRecord,reversalPayloadHash?:string){
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'receipt-reverse:' + id}))`;
       const receipt = xp??await this.get(context.auth, id, tx);
-      if(xp&&xp.id!==id)xpDeny();
+      if(xp&&(xp.id!==id||!reversalPayloadHash))xpDeny();
       if (receipt.reversedAt && receipt.reversalKey === reversalKey) {
         if (receipt.reversalReason !== reason) {
           throw new ConflictException({ code: 'RECEIPT_REVERSAL_REPLAY_CONFLICT' });
@@ -509,6 +512,11 @@ export class GoodsReceiptService {
           detail:
             'A Goods Receipt referenced by an approved Supplier Invoice cannot be reversed.',
         });
+      }
+      if(xp){
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'inventory-warehouse:'+receipt.warehouseId}))`;
+        const warehouseRows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.warehouses WHERE id=${receipt.warehouseId}::uuid AND company_id=${receipt.companyId}::uuid FOR UPDATE NOWAIT`;
+        if(warehouseRows.length!==1||warehouseRows[0]?.id!==receipt.warehouseId)xpDeny();
       }
       const originals = receipt.stockTransactions.filter((row) => row.movementType === 'GOODS_RECEIPT');
       if (originals.length !== receipt.items.length) throw new ConflictException({ code: 'RECEIPT_LEDGER_INCOMPLETE' });
@@ -556,7 +564,7 @@ export class GoodsReceiptService {
       await tx.goodsReceipt.update({
         where: { id }, data: {
           reversedAt: at, reversedByUserId: context.auth.userId,
-          reversalKey, reversalReason: reason,
+          reversalKey, reversalReason: reason, ...(xp?{reversalPayloadHash}:{}),
         },
       });
       for (const row of originals) {
@@ -703,11 +711,17 @@ export class GoodsReceiptService {
 
   async decideConsolidatedXp(context:AuditContext,storage:Pick<DocumentStorage,'read'>,id:string,action:XpApprovalAction,postKey?:string,comment?:string){
     inventoryUuid(id,'id');
-    if(!['APPROVE','REJECT'].includes(action)||(action==='APPROVE'&&(typeof postKey!=='string'||!postKey.trim()||postKey.length>120)))xpDeny();
+    if(!['APPROVE','REJECT'].includes(action)||(action==='APPROVE'&&(typeof postKey!=='string'||!postKey.trim()||postKey.length>120))||
+      (comment!==undefined&&(typeof comment!=='string'||comment.length>10000)))xpDeny();
     return withXpAuthorityRead(this.prisma,context.auth,async scope=>{
-      const {tx,auth}=scope,receipt=await this.loadConsolidatedXp(scope,id,storage,'APPROVE');
-      if(action==='APPROVE'&&receipt.postedAt&&receipt.postKey===postKey&&receipt.postedByUserId===auth.userId&&!receipt.reversedAt)
+      const {tx,auth}=scope;
+      const digest=action==='APPROVE'?xpGrPayloadHash(auth,id,'POST',postKey!,comment??null):undefined;
+      if(action==='APPROVE')await xpLock(scope,'xp-gr-post-key:'+postKey);
+      const receipt=await this.loadConsolidatedXp(scope,id,storage,'APPROVE');
+      if(action==='APPROVE'&&receipt.postedAt){
+        if(receipt.postKey!==postKey||receipt.postedByUserId!==auth.userId||receipt.postPayloadHash!==digest||receipt.reversedAt)xpDeny();
         return {id,approvalState:'APPROVED'};
+      }
       if(!receipt.approvalInstanceId||!receipt.submittedByUserId||receipt.postedAt||receipt.reversedAt)xpConflict('RECEIPT_NOT_SUBMITTED');
       const instanceLock=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.approval_instances WHERE id=${receipt.approvalInstanceId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE NOWAIT`;
       if(instanceLock.length!==1||instanceLock[0]?.id!==receipt.approvalInstanceId)xpDeny();
@@ -715,7 +729,7 @@ export class GoodsReceiptService {
         makerUserIds:[receipt.createdByUserId,receipt.submittedByUserId],projectIds:[receipt.projectId]},action);
       const result=action==='APPROVE'
         ?await this.approvals.approve(receipt.approvalInstanceId,auth,receipt.createdByUserId,comment,async client=>{
-          if(client!==tx)xpDeny();await this.completeReceiptApproval({...context,auth},id,postKey!,tx,receipt);
+          if(client!==tx)xpDeny();await this.completeReceiptApproval({...context,auth},id,postKey!,tx,receipt,digest);
         },tx)
         :await this.approvals.reject(receipt.approvalInstanceId,auth,receipt.createdByUserId,comment,tx);
       if(action==='REJECT')await this.audit.record({...context,auth,entityType:'GOODS_RECEIPT',entityId:id,action:'REJECT',
@@ -728,9 +742,12 @@ export class GoodsReceiptService {
     inventoryUuid(id,'id');
     if(typeof reversalKey!=='string'||!reversalKey.trim()||reversalKey.length>120||typeof reason!=='string'||!reason.trim()||reason.length>10000)xpDeny();
     return withXpAuthorityRead(this.prisma,context.auth,async scope=>{
+      const digest=xpGrPayloadHash(scope.auth,id,'REVERSE',reversalKey,reason);
+      await xpLock(scope,'receipt-reverse:'+id);
+      await xpLock(scope,'xp-gr-reversal-key:'+reversalKey);
       const receipt=await this.loadConsolidatedXp(scope,id,null,'REVERSE');
-      if(receipt.reversedAt&&receipt.reversedByUserId!==scope.auth.userId)xpDeny();
-      const result=await this.reverseBound({...context,auth:scope.auth},id,reversalKey,reason,scope.tx,receipt);
+      if(receipt.reversedAt&&(receipt.reversedByUserId!==scope.auth.userId||receipt.reversalKey!==reversalKey||receipt.reversalPayloadHash!==digest))xpDeny();
+      const result=await this.reverseBound({...context,auth:scope.auth},id,reversalKey,reason,scope.tx,receipt,digest);
       return {id,reversedAt:result.reversedAt};
     });
   }

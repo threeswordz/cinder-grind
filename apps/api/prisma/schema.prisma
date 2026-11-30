@@ -1813,6 +1813,8 @@ model GoodsReceipt {
   reversedByUserId   String?   @map("reversed_by_user_id") @db.Uuid
   postKey            String?   @unique @map("post_key") @db.VarChar(120)
   reversalKey        String?   @unique @map("reversal_key") @db.VarChar(120)
+  postPayloadHash String? @map("post_payload_hash") @db.VarChar(64)
+  reversalPayloadHash String? @map("reversal_payload_hash") @db.VarChar(64)
   remarks            String?   @db.Text
   reversalReason     String?   @map("reversal_reason") @db.Text
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
