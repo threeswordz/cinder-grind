@@ -42,6 +42,9 @@ WITH
 SELECT
   session_user=current_user AND current_setting('session_replication_role')='origin'
     AND EXISTS (SELECT 1 FROM actor WHERE rolcanlogin AND NOT(rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)) AS "safeLogin",
+  -- Origin now is insufficient: effective SET includes direct/PUBLIC grants.
+  NOT pg_catalog.has_parameter_privilege(session_user,'session_replication_role','SET')
+    AND NOT pg_catalog.has_parameter_privilege(session_user,'session_replication_role','ALTER SYSTEM') AS "noTriggerBypass",
   -- Standalone role, no SET ROLE route to an owner or privileged group.
   NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles r CROSS JOIN actor a WHERE r.oid<>a.oid AND pg_catalog.pg_has_role(a.oid,r.oid,'MEMBER')) AS "noMembership",
   NOT EXISTS (SELECT 1 FROM pg_catalog.pg_database d WHERE d.datname=current_database() AND pg_catalog.pg_has_role(session_user,d.datdba,'MEMBER'))
@@ -65,7 +68,7 @@ SELECT
 `;
 
 export const xpRuntimeRoleChecks = [
-  'safeLogin','noMembership','notOwner','noDdl','protectedTables',
+  'safeLogin','noTriggerBypass','noMembership','notOwner','noDdl','protectedTables',
   'authorityTableGuards','functionPrivileges','triggersEnabled',
 ] as const;
 type Check = typeof xpRuntimeRoleChecks[number];

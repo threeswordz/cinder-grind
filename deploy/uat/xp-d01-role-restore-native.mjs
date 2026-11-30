@@ -62,6 +62,19 @@ try{
  stage='positive and negative privilege checks';
  check(primary,true);
  check(primary,false,'postgres',password);
+ stage='effective parameter privilege checks';
+ // PostgreSQL parameter ACLs are cluster-wide, not restored by pg_dump.
+ // Check with origin still selected; direct and PUBLIC grants must both deny.
+ sql(primary,'GRANT SET ON PARAMETER session_replication_role TO '+runtime+';');
+ check(primary,false);
+ sql(primary,'REVOKE SET ON PARAMETER session_replication_role FROM '+runtime+';');check(primary,true);
+ sql(primary,'GRANT SET ON PARAMETER session_replication_role TO PUBLIC;');
+ check(primary,false);
+ sql(primary,'REVOKE SET ON PARAMETER session_replication_role FROM PUBLIC;');check(primary,true);
+ sql(primary,'GRANT ALTER SYSTEM ON PARAMETER session_replication_role TO '+runtime+';');
+ check(primary,false);
+ sql(primary,'REVOKE ALTER SYSTEM ON PARAMETER session_replication_role FROM '+runtime+';');check(primary,true);
+ stage='positive and negative privilege checks';
  sql(primary,'GRANT xp_role_group TO '+runtime+';');check(primary,false);sql(primary,'REVOKE xp_role_group FROM '+runtime+';');
  sql(primary,'GRANT INSERT(company_id) ON public.xp_company_authority_epoch TO '+runtime+';');check(primary,false);
  sql(primary,'REVOKE INSERT(company_id) ON public.xp_company_authority_epoch FROM '+runtime+';');
@@ -80,9 +93,13 @@ try{
  check(restored,false);
  assert.equal(sql(restored,'SELECT count(*) FROM public.xp_company_authority_epoch WHERE last_writer_tx IS NOT NULL;'),'0');
  rebuild(restored);check(restored,true);
+ // Restored database ACL reconstruction cannot clear cluster parameter grants.
+ sql(restored,'GRANT SET ON PARAMETER session_replication_role TO PUBLIC;');check(restored,false);
+ sql(restored,'REVOKE SET ON PARAMETER session_replication_role FROM PUBLIC;');check(restored,true);
  // Never claim the synthetic grant set is the entire application's runtime ACL.
  console.log(JSON.stringify({status:'XP_D01_ROLE_RESTORE_PREFLIGHT_PASS',postgres:'17.11',sourceAndRestoreDistinct:true,
-  ownerDenied:true,roleMembershipDenied:true,columnGrantDenied:true,internalHelperDenied:true,
+  ownerDenied:true,directReplicationRoleSetDenied:true,publicReplicationRoleSetDenied:true,
+  replicationRoleAlterSystemDenied:true,restoredClusterParameterGrantDenied:true,roleMembershipDenied:true,columnGrantDenied:true,internalHelperDenied:true,
   dormantOriginDenied:true,publicExecuteDenied:true,disabledGuardDenied:true,restoreBeforeAclRebuildDenied:true,
   syntheticAclRebuildVerified:true,actualRuntimeGrantsChanged:false,fullSecurityAdmission:false}));
 }catch{
