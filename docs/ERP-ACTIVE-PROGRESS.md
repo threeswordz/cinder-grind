@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- acc08-http-native-20261130 -->
+
+**30 Nov 2026 SGT — ERP 1,079.5h → 0h (previous 1,081.5h); conditional 1,028.5h + 51h reserve; M8/8 GL3/10.** [Owner Mac ACC08 HTTP PASS](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7280417835). ACC08 29→27h; +0 scope −2 estimated future effort; actual labor/rework unknown. Gap **79.5h** to 1,000h; deadline RED. Actual disposable Nest/PostgreSQL synthetic report proof only; no retained data, actual grants, posting, CI, review or Production.
+
+---
+
 <!-- acc08-browser-native-20261130 -->
 
 **30 Nov 2026 SGT — ERP 1,081.5h → 0h (previous 1,084.5h); conditional 1,030.5h + 51h reserve; M8/8 GL3/10.** [Owner Mac ACC08 application PASS](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7279387925). ACC08 32→29h; +0 scope −3 estimated future effort; actual labor/rework unknown. Gap **81.5h** to 1,000h; deadline RED. Exact pin web compile and native Chromium synthetic transport; no actual HTTP/DB, grants, posting, CI, review or Production.
