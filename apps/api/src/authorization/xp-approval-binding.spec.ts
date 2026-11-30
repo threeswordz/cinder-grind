@@ -10,22 +10,24 @@ function fixture(){
  const order={id:'po',poNumber:'PO1',scopeKind:'SINGLE_PROJECT',projectId:'project',supplierId:'supplier',cancelledAt:null,
  approvalInstanceId:'po-approval',createdByUserId:'maker',submittedByUserId:'submitter',submittedAt:new Date(),previousRevisionId:null};
  const receipt={id:'gr',projectId:'project',purchaseOrderId:'po',supplierId:'supplier',approvalInstanceId:'gr-approval',
- createdByUserId:'maker',submittedByUserId:'submitter',submittedAt:new Date(),postedAt:null,reversedAt:null};
+ createdByUserId:'maker',submittedByUserId:'submitter',submittedAt:new Date(),postedAt:null,reversedAt:null,deliveryId:null as string|null};
  let family=[order];
  const calls:string[]=[];
  let wrongApprovalLock=false;
+ let contention=false;
  const tx={purchaseOrder:{findFirst:async()=>order,findMany:async()=>family},
- goodsReceipt:{findFirst:async()=>receipt},project:{findFirst:async()=>({id:'project'}),findMany:async()=>[{id:'project'}]},
+ goodsReceipt:{findFirst:async()=>receipt},purchaseOrderLine:{findMany:async()=>[{quotationAwardId:'award'}]},goodsReceiptItem:{findMany:async()=>[{quotationAwardId:'award'}]},project:{findFirst:async()=>({id:'project'}),findMany:async()=>[{id:'project'}]},
  $executeRaw:async(parts:TemplateStringsArray)=>{calls.push(parts.join(''));return 0;},
  $queryRaw:async(parts:TemplateStringsArray,...values:unknown[])=>{
   const sql=parts.join('');calls.push(sql);
+  if(sql.includes('pg_try_advisory_xact_lock'))return [{acquired:!contention}];
   return [{id:sql.includes('approval_instances')&&wrongApprovalLock?'foreign':values[0]}];
  },
  approvalInstance:{findFirst:async({where}: {where:{entityType:string;id:string}})=>({currentStepNo:1,workflow:{
  companyId:'company',entityType:where.entityType,isActive:true,steps:[{stepNo:1,stepRoles:[{role:{companyId:'company',roleCode:'CHECKER',isActive:true}}]}]}})}
  } as unknown as Prisma.TransactionClient;
  const access={scopeWhere:async()=>({companyId:'company'})} as unknown as ProjectAccessService;
- return {order,receipt,calls,access,context:{tx,auth:{...auth},epoch:1n},setFamily:(rows:typeof family)=>family=rows,setWrongApprovalLock:()=>wrongApprovalLock=true};
+ return {order,receipt,calls,access,context:{tx,auth:{...auth},epoch:1n},setFamily:(rows:typeof family)=>family=rows,setWrongApprovalLock:()=>wrongApprovalLock=true,contend:()=>contention=true};
 }
 test('canonical PO and GR derive persisted makers, approval IDs and Project',async()=>{
  const f=fixture();
@@ -33,11 +35,13 @@ test('canonical PO and GR derive persisted makers, approval IDs and Project',asy
  assert.deepEqual(po,{entityType:'PURCHASE_ORDER',entityId:'po',approvalInstanceId:'po-approval',makerUserIds:['maker','submitter'],projectIds:['project']});
  const gr=await bindXpApprovalSource(f.context,f.access,'GOODS_RECEIPT','gr','APPROVE');
  assert.equal(gr.approvalInstanceId,'gr-approval');assert.deepEqual(gr.projectIds,['project']);
- const locks=f.calls.slice(-4);
- assert.match(locks[0]!,/pg_advisory_xact_lock/);
- assert.match(locks[1]!,/purchase_orders/);
- assert.match(locks[2]!,/goods_receipts/);
- assert.match(locks[3]!,/approval_instances/);
+ const locks=f.calls.slice(-6);
+ assert.match(locks[0]!,/pg_try_advisory_xact_lock/);
+ assert.match(locks[1]!,/pg_try_advisory_xact_lock/);
+ assert.match(locks[2]!,/purchase_orders/);
+ assert.match(locks[3]!,/pg_try_advisory_xact_lock/);
+ assert.match(locks[4]!,/goods_receipts/);
+ assert.match(locks[5]!,/approval_instances/);
 });
 test('unknown scope, mixed family, mismatched receipt, self approval and missing approval deny',async()=>{
  for(const change of [(f:ReturnType<typeof fixture>)=>{f.order.scopeKind='CONSOLIDATED';},
@@ -52,4 +56,11 @@ test('unknown scope, mixed family, mismatched receipt, self approval and missing
 test('a missing or foreign approval row lock fails closed before entry',async()=>{
  const f=fixture();f.setWrongApprovalLock();
  await assert.rejects(bindXpApprovalSource(f.context,f.access,'GOODS_RECEIPT','gr','APPROVE'),{name:'ForbiddenException'});
+});
+
+test('contention fails before any row lock or decision; custody child locks before GR and approval',async()=>{
+ const denied=fixture();denied.contend();await assert.rejects(bindXpApprovalSource(denied.context,denied.access,'GOODS_RECEIPT','gr','APPROVE'),{name:'ConflictException'});
+ assert.equal(denied.calls.length,1);
+ const allowed=fixture();allowed.receipt.deliveryId='child';await bindXpApprovalSource(allowed.context,allowed.access,'GOODS_RECEIPT','gr','APPROVE');
+ const locks=allowed.calls.slice(-3);assert.match(locks[0]!,/receiving_deliveries.*NOWAIT/);assert.match(locks[1]!,/goods_receipts/);assert.match(locks[2]!,/approval_instances/);
 });
