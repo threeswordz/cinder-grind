@@ -20,7 +20,7 @@ import {
   checksumUploadedDocumentFile,
 } from './document-upload-storage';
 import { DocumentStorage } from './document-storage';
-import { DOCUMENT_SOURCE_VIEW_PERMISSIONS, documentSourcePermissions, isHrPrivateDocumentSource } from './document-source-permissions';
+import { DOCUMENT_SOURCE_VIEW_PERMISSIONS, documentSourcePermissions, isHrPrivateDocumentSource, isXpRootDocumentSource } from './document-source-permissions';
 import { COST_FULL_VIEW, PROJECT_SUMMARY_VIEW, QUANTITY_VIEW } from '../budget/budget-disclosure';
 
 type DocumentSourceLink = { entityType: string; entityId: string };
@@ -222,7 +222,7 @@ export class DocumentsService {
     const permitted = rows.filter((row) =>
       // An HR-private association always defeats every generic alias,
       // including a separately forged PROJECT, WBS or transaction link.
-      row.links.every(link => !isHrPrivateDocumentSource(link.entityType)) &&
+      row.links.every(link => !isHrPrivateDocumentSource(link.entityType) && !isXpRootDocumentSource(link.entityType)) &&
       (!restrictUnclassified || row.links.some((link) => Boolean(DOCUMENT_SOURCE_VIEW_PERMISSIONS[link.entityType]))) &&
       row.links.every((link) => {
         return documentSourcePermissions(link.entityType).every((permission) => auth.permissions.includes(permission));
