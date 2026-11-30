@@ -33,7 +33,7 @@ const order=(v:string)=>p+'/orders/'+id(v);
 const receipt=(v:string)=>i+'/receipts/'+id(v);
 export const xpApi={
  allocationProjects:()=>get<XpAllocationProject[]>(p+'/allocation-projects'),
- allocations:(projectId:string,after?:string)=>get<XpPage<XpProjectAllocation>>(p+'/projects/'+id(projectId)+'/allocations'+page(after)),
+ allocations:(projectId:string,after?:string,currentOnly=false)=>get<XpPage<XpProjectAllocation>>(p+'/projects/'+id(projectId)+(currentOnly?'/current-allocations':'/allocations')+page(after)),
  orders:(after?:string)=>get<XpPage<XpPoSummary>>(p+'/orders'+page(after)),
  order:(v:string)=>get<XpPo>(order(v)),
  create:(body:{requestKey:string;awardIds:string[];remarks:string|null})=>write(p+'/orders',body),
