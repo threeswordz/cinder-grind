@@ -146,7 +146,7 @@ test('Project allocation register fences revoked session before project, allocat
  assert.deepEqual(calls,['fence','session']);
 });
 
-function allocationDb(permissions:string[],visible:boolean,currentOnly=false,corrupt=false){
+function allocationDb(permissions:string[],visible:boolean,currentOnly=false,corrupt=false,currentReceived='10.0000'){
  const row=allocationFixture(),companyId=row.allocationCompanyId,projectId=row.allocationProjectId,userId=id('a');
  const rows=Array.from({length:51},(_,i)=>{
   const purchaseOrderId=i%2===0?row.purchaseOrderId:id('e');
@@ -157,8 +157,14 @@ function allocationDb(permissions:string[],visible:boolean,currentOnly=false,cor
  const currentRows=rows.filter((_,i)=>i%2===0);
  const tx={$queryRaw:async(query:unknown)=>{
   if(Array.isArray(query))return [{epoch:1n}];
-  calls.push('current');
   const sql=(query as Prisma.Sql).text;
+  if(sql.includes('SUM(item.quantity)')){
+   calls.push('current-receipt');
+   for(const clause of ['original_line.quotation_award_id=current_line.quotation_award_id','original_line.allocation_project_id=current_line.allocation_project_id','original_order.po_number=current_order.po_number','receipt.purchase_order_id=original_order.id','receipt.project_id=current_line.allocation_project_id','receipt.posted_at IS NOT NULL','receipt.reversed_at IS NULL','original_line.uom_id=current_line.uom_id'])assert(sql.includes(clause),clause);
+   assert.deepEqual((query as Prisma.Sql).values,[currentRows.map(r=>r.id),companyId,projectId]);
+   return [{id:currentRows[0]!.id,quantity:new Prisma.Decimal(currentReceived)}];
+  }
+  calls.push('current');
   assert(sql.includes('l.allocation_project_id')&&sql.includes('o.cancelled_at IS NULL')&&sql.includes('newer.revision_no>o.revision_no')&&sql.includes("na.approval_state='APPROVED'")&&sql.includes('ORDER BY l.id LIMIT 51'));
   return currentRows.map(r=>({id:r.id}));
  },userSession:{findUnique:async()=>({revokedAt:null,expiresAt:new Date(Date.now()+60000),
@@ -214,4 +220,17 @@ test('current register denies missing hydrated candidate and denies foreign Proj
  const denied=allocationDb(['procurement.po.view'],false,true);
  await assert.rejects(listXpProjectAllocations(denied.db as never,denied.auth as never,denied.access as never,denied.projectId,id('0'),true),ForbiddenException);
  assert.deepEqual(denied.calls,['project']);
+});
+
+test('current allocation totals use award-family receipt history and retain exact historical mode',async()=>{
+ const f=allocationDb(['procurement.po.view','inventory.receipt.view'],true,true);
+ const result=await listXpProjectAllocations(f.db as never,f.auth as never,f.access as never,f.projectId,id('0'),true);
+ assert.deepEqual(result.items.slice(0,2).map(i=>i.receivedQuantity),['10.0000','0.0000']);
+ assert.deepEqual(f.calls,['project','current','lines','current-receipt']);
+ assert(!JSON.stringify(result).includes('SECRET_FULL_PO'));
+});
+test('current allocation rejects cumulative receipt quantities above the approved ceiling',async()=>{
+ const f=allocationDb(['procurement.po.view','inventory.receipt.view'],true,true,false,'18.0001');
+ await assert.rejects(listXpProjectAllocations(f.db as never,f.auth as never,f.access as never,f.projectId,id('0'),true),ForbiddenException);
+ assert.deepEqual(f.calls,['project','current','lines','current-receipt']);
 });
