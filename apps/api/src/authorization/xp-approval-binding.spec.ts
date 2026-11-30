@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Prisma } from '@prisma/client';
+import { AuthenticatedUserContext } from '../auth/auth.types';
+import { ProjectAccessService } from '../projects/project-access.service';
+import { bindXpApprovalSource } from './xp-approval-binding';
+const auth:AuthenticatedUserContext={sessionId:'session',userId:'checker',companyId:'company',email:'x@example.invalid',displayName:'Synthetic',
+ roleCodes:['CHECKER'],permissions:['procurement.po.approve','inventory.receipt.approve'],csrfTokenHash:'synthetic'};
+function fixture(){
+ const order={id:'po',poNumber:'PO1',scopeKind:'SINGLE_PROJECT',projectId:'project',supplierId:'supplier',cancelledAt:null,
+ approvalInstanceId:'po-approval',createdByUserId:'maker',submittedByUserId:'submitter',submittedAt:new Date(),previousRevisionId:null};
+ const receipt={id:'gr',projectId:'project',purchaseOrderId:'po',supplierId:'supplier',approvalInstanceId:'gr-approval',
+ createdByUserId:'maker',submittedByUserId:'submitter',submittedAt:new Date(),postedAt:null,reversedAt:null};
+ let family=[order];
+ const calls:string[]=[];
+ const tx={purchaseOrder:{findFirst:async()=>order,findMany:async()=>family},
+ goodsReceipt:{findFirst:async()=>receipt},project:{findFirst:async()=>({id:'project'}),findMany:async()=>[{id:'project'}]},
+ $queryRaw:async(parts:TemplateStringsArray)=>{calls.push(parts.join(''));return [{id:'locked'}];},
+ approvalInstance:{findFirst:async({where}: {where:{entityType:string;id:string}})=>({currentStepNo:1,workflow:{
+ companyId:'company',entityType:where.entityType,isActive:true,steps:[{stepNo:1,stepRoles:[{role:{companyId:'company',roleCode:'CHECKER',isActive:true}}]}]}})}
+ } as unknown as Prisma.TransactionClient;
+ const access={scopeWhere:async()=>({companyId:'company'})} as unknown as ProjectAccessService;
+ return {order,receipt,calls,access,context:{tx,auth:{...auth},epoch:1n},setFamily:(rows:typeof family)=>family=rows};
+}
+test('canonical PO and GR derive persisted makers, approval IDs and Project',async()=>{
+ const f=fixture();
+ const po=await bindXpApprovalSource(f.context,f.access,'PURCHASE_ORDER','po','APPROVE');
+ assert.deepEqual(po,{entityType:'PURCHASE_ORDER',entityId:'po',approvalInstanceId:'po-approval',makerUserIds:['maker','submitter'],projectIds:['project']});
+ const gr=await bindXpApprovalSource(f.context,f.access,'GOODS_RECEIPT','gr','APPROVE');
+ assert.equal(gr.approvalInstanceId,'gr-approval');assert.deepEqual(gr.projectIds,['project']);
+ assert.ok(f.calls.some(s=>s.includes('goods_receipts')));
+});
+test('unknown scope, mixed family, mismatched receipt, self approval and missing approval deny',async()=>{
+ for(const change of [(f:ReturnType<typeof fixture>)=>{f.order.scopeKind='CONSOLIDATED';},
+  (f:ReturnType<typeof fixture>)=>{f.setFamily([{...f.order,projectId:'other'}]);},
+  (f:ReturnType<typeof fixture>)=>{f.receipt.supplierId='other';},
+  (f:ReturnType<typeof fixture>)=>{f.receipt.submittedByUserId='checker';},
+  (f:ReturnType<typeof fixture>)=>{f.receipt.approvalInstanceId='';}]){
+   const f=fixture();change(f);await assert.rejects(bindXpApprovalSource(f.context,f.access,'GOODS_RECEIPT','gr','APPROVE'),{name:'ForbiddenException'});
+ }
+});
