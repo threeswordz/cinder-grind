@@ -4934,6 +4934,9 @@ model XpDeliveryRootEvidence {
   purpose String @db.VarChar(30)
   checksum String @db.VarChar(64)
   signatureConfirmed Boolean @default(false) @map("signature_confirmed")
+  requestKey String @map("request_key") @db.Uuid
+  originSessionId String @map("origin_session_id") @db.Uuid
+  operationDigest String @map("operation_digest") @db.VarChar(64)
   recordedByUserId String @map("recorded_by_user_id") @db.Uuid
   recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
   supersedesId String? @unique(map: "xp_root_evidence_supersedes_key") @map("supersedes_id") @db.Uuid
@@ -4943,6 +4946,7 @@ model XpDeliveryRootEvidence {
   replacements XpDeliveryRootEvidence[] @relation("XpRootEvidenceSupersession")
   @@unique([rootId, purpose, id], map: "xp_root_evidence_purpose_id_key")
   @@unique([rootId, documentId, purpose], map: "xp_root_evidence_document_purpose_key")
+  @@unique([companyId, recordedByUserId, requestKey], map: "xp_root_evidence_request_key")
   @@map("xp_delivery_root_evidence")
 }
 model XpRootCheck {
