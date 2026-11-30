@@ -5,7 +5,7 @@ export type XpPoSummary={id:string;number:string;revisionNo:number;supplierId:st
 export type XpPoLine={id:string;lineNo:number;projectId:string;lineType:string;description:string;materialId:string|null;materialCode:string|null;quantity:string;uomId:string;uomCode:string;unitPrice:string;amount:string;wbsId:string|null;costCodeId:string|null;remarks:string|null};
 export type XpHeader={remarks:string|null;deliveryLocation:string|null;deliveryContact:string|null;deliveryTerms:string|null;paymentTerms:string|null;creditTerms:string|null;discountAmount:string|null;freightAmount:string|null;additionalChargeAmount:string|null;vatRatePercent:string|null};
 export type XpPo=XpHeader&{id:string;poNumber:string;displayNumber:string|null;revisionNo:number;currencyCode:'THB';supplierId:string;updatedAt:string;cancelledAt:string|null;submittedAt:string|null;approvalState:string|null;isLatest:boolean;isCurrentApproved:boolean;supplierQuoteExceptionReason:string|null;lines:XpPoLine[]};
-export type XpDispatch={id:string;kind:'DISPATCH'|'ACKNOWLEDGMENT';channel:'EMAIL'|'LINE';recipient:string;evidenceReference:string;pdfFileName:string|null;acknowledgesEventId:string|null;recordedAt:string};
+export type XpDispatch={id:string;kind:'DISPATCH'|'ACKNOWLEDGMENT';channel:'EMAIL'|'LINE';recipient:string;evidenceReference:string;pdfFileName:string|null;acknowledgesEventId:string|null;recordedAt:string;attachment:{fileName:string;mimeType:string;fileSizeBytes:number}|null};
 export type XpReceipt={id:string;receiptNumber:string;submittedAt:string|null;postedAt:string|null;reversedAt:string|null;approvalState:string|null};
 export type XpChildLine={id:string;lineNo:number;materialId:string;uomId:string;description:string;uomCode:string;observedQuantity:string;goodQuantity:string;condition:string};
 export type XpChildSummary={id:string;projectId:string;warehouseId:string;receivedAt:string;status:string;version:number;receipt:XpReceipt|null};
@@ -36,6 +36,11 @@ export const xpApi={
  pdf:(v:string)=>apiDownload(order(v)+'/pdf'),
  dispatchHistory:(v:string)=>get<XpDispatch[]>(order(v)+'/dispatch'),
  dispatch:(v:string,body:{requestKey:string;kind:XpDispatch['kind'];channel:XpDispatch['channel'];recipient:string;evidenceReference:string;acknowledgesEventId:string|null})=>write(order(v)+'/dispatch',body),
+ dispatchEvidence:(v:string,metadata:{requestKey:string;kind:XpDispatch['kind'];channel:XpDispatch['channel'];recipient:string;evidenceReference:string;acknowledgesEventId:string|null;documentTypeId:string},file:File)=>{
+  const data=new FormData();data.append('metadata',JSON.stringify(metadata));data.append('file',file);
+  return apiRequest<Data<Saved>>(order(v)+'/dispatch-with-evidence',{method:'POST',body:data});
+ },
+ dispatchDownload:(v:string,eventId:string)=>apiDownload(order(v)+'/dispatch/'+id(eventId)+'/evidence'),
  roots:(v:string)=>get<XpRootSummary[]>(i+'/orders/'+id(v)+'/roots'),
  root:(v:string)=>get<XpRoot>(i+'/roots/'+id(v)),
  children:(v:string,after?:string)=>get<XpPage<XpChildSummary>>(i+'/projects/'+id(v)+'/children'+page(after)),
