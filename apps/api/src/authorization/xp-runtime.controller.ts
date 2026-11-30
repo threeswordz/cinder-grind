@@ -17,7 +17,7 @@ import {DocumentPolicyService,documentMaxBytes,UploadedDocumentFile} from '../do
 import {DocumentUploadCleanupInterceptor,documentUploadLimits,documentUploadStorage,readBoundedUploadedDocument} from '../documents/document-upload-storage';
 import {createConsolidatedPo} from '../procurement/xp-po-create';
 import {editConsolidatedPoDraft,reviseConsolidatedPo,submitConsolidatedPo} from '../procurement/xp-po-lifecycle';
-import {recordXpPoDispatch,uploadXpPoDispatch} from '../procurement/xp-po-dispatch';
+import {recordXpPoDispatch,uploadXpPoDispatch,downloadXpPoDispatchEvidence} from '../procurement/xp-po-dispatch';
 import {approvedXpPoPdf} from '../procurement/xp-po-pdf';
 import {captureXpDeliveryRoot} from '../inventory/xp-root-capture';
 import {uploadXpRootEvidence} from '../inventory/xp-root-evidence';
@@ -98,6 +98,11 @@ export class XpProcurementController{
  @Get('orders/:id/dispatch') @RequirePermissions('procurement.po.view')
  async dispatchHistory(@Req() r:AuthenticatedRequest,@Param('id') orderId:string){
   return {data:await readXpDispatch(this.prisma,auth(r),this.access,id(orderId))};
+ }
+ @Get('orders/:id/dispatch/:eventId/evidence') @RequirePermissions('procurement.po.view','documents.document.view')
+ async dispatchDownload(@Req() r:AuthenticatedRequest,@Param('id') orderId:string,@Param('eventId') eventId:string){
+  const output=await downloadXpPoDispatchEvidence(this.prisma,auth(r),this.access,this.audit,this.storage,id(orderId),id(eventId));
+  return new StreamableFile(output.bytes,{type:output.mimeType,length:output.bytes.length,disposition:"attachment; filename*=UTF-8''"+encodeURIComponent(output.fileName)});
  }
  @Post('orders/:id/dispatch') @UseGuards(CsrfGuard) @RequirePermissions('procurement.po.edit','procurement.po.view')
  async dispatch(@Req() r:AuthenticatedRequest,@Param('id') orderId:string,@Body() value:unknown){
