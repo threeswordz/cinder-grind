@@ -18,9 +18,9 @@ export type XpChildSummary={id:string;projectId:string;warehouseId:string;receiv
 export type XpChild=XpChildSummary&{poLinkDueAt:string;qualityRequired:boolean;lines:XpChildLine[]};
 export type XpRootSummary={id:string;version:number;status:string;receivedAt:string};
 export type XpEvidence={id:string;purpose:string;signatureConfirmed:boolean;recordedAt:string;active:boolean;supersedesId:string|null};
-export type XpRoot=XpRootSummary&{orderId:string;warehouseId:string;receiverName:string;externalReference:string|null;canAttach:boolean;canCheck:boolean;children:XpChild[];evidence:XpEvidence[]};
+export type XpRoot=XpRootSummary&{orderId:string;warehouseId:string;receiverName:string;externalReference:string|null;canAttach:boolean;canCheck:boolean;canReturn:boolean;canVoid:boolean;canReplace:boolean;children:XpChild[];evidence:XpEvidence[]};
 export type XpEdit={requestKey:string;expectedUpdatedAt:string;header?:Partial<XpHeader>&{supplierQuoteExceptionReason?:string|null};lines?:Array<{lineId:string;quantity?:string;unitPrice?:string;wbsId?:string|null;costCodeId?:string|null;remarks?:string|null;remove?:true}>;addAwardIds?:string[]};
-export type XpCapture={requestKey:string;orderId:string;warehouseId:string;receivedAt:string;receiverName:string;reason:string;externalReference?:string|null;
+export type XpCapture={supersedesId?:string;expectedRootVersion?:number;requestKey:string;orderId:string;warehouseId:string;receivedAt:string;receiverName:string;reason:string;externalReference?:string|null;
  physicalLines:Array<{materialId:string;uomId:string;observedQuantity:string;goodQuantity:string}>;
  allocations:Array<{physicalLineNo:number;purchaseOrderLineId:string;observedQuantity:string;goodQuantity:string;condition:string;note:string;qualityRequired:boolean}>};
 type Saved={id:string};
@@ -61,6 +61,8 @@ export const xpApi={
   const data=new FormData();data.append('metadata',JSON.stringify(metadata));data.append('file',file);
   return apiRequest<Data<Saved>>(i+'/roots/'+id(v)+'/evidence',{method:'POST',body:data});
  },
+ rootReturn:(v:string,body:{requestKey:string;expectedRootVersion:number;reason:string})=>write(i+'/roots/'+id(v)+'/return',body),
+ rootVoid:(v:string,body:{requestKey:string;expectedRootVersion:number;reason:string})=>write(i+'/roots/'+id(v)+'/void',body),
  check:(v:string,body:{requestKey:string;expectedRootVersion:number;reason:string})=>write(i+'/children/'+id(v)+'/check',body),
  createReceipt:(body:{requestKey:string;childId:string;expectedChildVersion:number;remarks:string|null})=>write(i+'/receipts',body),
  submitReceipt:(v:string,body:{workflowCode:string;conversionBusinessDate?:string})=>write(receipt(v)+'/submit',body),
