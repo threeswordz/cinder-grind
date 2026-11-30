@@ -1,0 +1,257 @@
+import 'reflect-metadata';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {resolve} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import test from 'node:test';
+import {Module} from '@nestjs/common';
+import {NestFactory} from '@nestjs/core';
+import {Prisma} from '@prisma/client';
+import {AppModule} from '../app.module';
+import {XpHeldRuntimeModule} from '../authorization/xp-held-runtime.module';
+import {ProblemDetailsFilter} from '../common/problem-details.filter';
+import {PrismaService} from '../prisma/prisma.service';
+import {receivingFixture} from './receiving-test-fixture';
+
+@Module({imports:[AppModule,XpHeldRuntimeModule]})
+class DisposableXpApp {}
+
+async function admitFixture(db:PrismaService){
+ const identity=process.env.XP_TEST_IDENTITY;
+ assert.equal(process.env.NODE_ENV,'test');
+ assert.match(identity??'',/^[0-9a-f]{32}$/);
+ const target=new URL(process.env.DATABASE_URL??'');
+ assert.equal(target.hostname,'127.0.0.1');
+ assert.equal(target.pathname,'/receiving_'+identity);
+ const [proof]=await db.$queryRaw<Array<{name:string;identity:string|null;loopback:boolean}>>`
+  SELECT current_database() AS name,current_setting('xp_fixture.identity',true) AS identity,
+   inet_server_addr()='127.0.0.1'::inet AS loopback`;
+ assert.deepEqual(proof,{name:'receiving_'+identity,identity,loopback:true});
+ assert.equal(await db.company.count(),0,'The fixture requires a freshly migrated database');
+ await db.$transaction(async tx=>{
+  await tx.$executeRaw`ALTER TABLE public.purchase_orders DROP CONSTRAINT xp_po_header_stage_hold`;
+  await tx.$executeRaw`ALTER TABLE public.purchase_order_lines DROP CONSTRAINT xp_allocation_stage_hold`;
+  await tx.$executeRaw`ALTER TABLE public.receiving_deliveries DISABLE TRIGGER xp_root_legacy_child_hold`;
+  await tx.$executeRaw`ALTER TABLE public.receiving_delivery_lines DISABLE TRIGGER xp_root_legacy_child_hold`;
+  await tx.$executeRaw`ALTER TABLE public.document_links DISABLE TRIGGER xp_root_document_link_hold`;
+  // Explicit row-only holds. Deferred proofs, immutability and TRUNCATE holds still run.
+  await tx.$executeRaw`ALTER TABLE public.xp_delivery_roots DISABLE TRIGGER xp_root_stage_hold`;
+  await tx.$executeRaw`ALTER TABLE public.xp_delivery_root_lines DISABLE TRIGGER xp_root_stage_hold`;
+  await tx.$executeRaw`ALTER TABLE public.xp_root_document_owners DISABLE TRIGGER xp_root_stage_hold`;
+  await tx.$executeRaw`ALTER TABLE public.xp_delivery_root_evidence DISABLE TRIGGER xp_root_stage_hold`;
+  await tx.$executeRaw`ALTER TABLE public.xp_root_checks DISABLE TRIGGER xp_root_stage_hold`;
+  await tx.$executeRaw`ALTER TABLE public.xp_child_verified_bindings DISABLE TRIGGER xp_root_stage_hold`;
+  await tx.$executeRaw`ALTER TABLE public.xp_po_operations DISABLE TRIGGER xp_root_stage_hold`;
+  await tx.$executeRaw`ALTER TABLE public.xp_gr_original_unit_pins DISABLE TRIGGER xp_root_stage_hold`;
+ });
+}
+
+type Fixture=Awaited<ReturnType<typeof receivingFixture>>;
+async function awardFor(db:PrismaService,f:Fixture,projectId:string,qty:number){
+ const {procurement,sourcing,buyer,buyerChecker,prWorkflow,company,supplier,material,uom,costCode}=f;
+ const wbs=await db.wbsElement.create({data:{projectId,wbsCode:'XP-01',wbsName:'Synthetic XP'}});
+ const today=new Date(new Date().toISOString().slice(0,10)+'T00:00:00.000Z');
+ const later=new Date(today.getTime()+14*86400000);
+ const quantity=new Prisma.Decimal(qty);
+ const request=await procurement.createRequest({auth:buyer.auth},projectId,'Synthetic XP demand');
+ const line=await procurement.createLine({auth:buyer.auth},request.id,{lineType:'MATERIAL',materialId:material.id,quantity,
+  uomId:uom.id,wbsId:wbs.id,costCodeId:costCode.id,requiredOnSite:later});
+ await procurement.submitRequest({auth:buyer.auth},request.id,prWorkflow.workflowCode);
+ await procurement.approveRequest({auth:buyerChecker.auth},request.id,'Synthetic demand approved');
+ const rfq=await sourcing.createRfq({auth:buyer.auth},projectId,{closingDate:later,lines:[{purchaseRequestLineId:line.id,quantity}]});
+ await sourcing.inviteSupplier({auth:buyer.auth},rfq.id,supplier.id);
+ const quote=await sourcing.createQuotation({auth:buyer.auth},rfq.id,supplier.id,{quotationDate:today,supplierReference:'XP-Q'});
+ const [source]=await db.rfqLine.findMany({where:{rfqId:rfq.id,rfq:{companyId:company.id}}});
+ assert.ok(source);
+ const quoted=await sourcing.upsertQuotationLine({auth:buyer.auth},quote.id,source.id,{quantity,unitPrice:new Prisma.Decimal(100)});
+ return sourcing.selectAward({auth:buyer.auth},source.id,quoted.id,'Synthetic supplier selected');
+}
+
+async function runBrowser(input:unknown){
+ const binary=process.env.XP_BROWSER_BIN;
+ if(!binary)return;
+ const script=resolve(__dirname,'../../../../deploy/uat/xp-disposable-browser.mjs');
+ await new Promise<void>((ok,fail)=>{
+  const child=spawn(process.execPath,[script,binary],{stdio:['pipe','inherit','inherit'],
+   env:{PATH:process.env.PATH,HOME:process.env.HOME},timeout:90000});
+  child.on('error',fail);
+  child.stdin.on('error',fail);
+  child.on('exit',(code,signal)=>code===0?ok():fail(new Error('XP browser failed ('+(signal??code)+')')));
+  child.stdin.end(JSON.stringify(input));
+ });
+}
+
+test('disposable XP HTTP covers draft, revision and physical receiving through stock reversal',async t=>{
+ const db=new PrismaService();
+ const app=await NestFactory.create(DisposableXpApp,{logger:false});
+ try{
+  await db.$connect();
+  await admitFixture(db);
+  const f=await receivingFixture(db);
+  const {company,project,unassigned:second,buyer,buyerChecker,store,jai,pm}=f;
+  await db.role.update({where:{id:jai.role.id},data:{roleCode:'PROCUREMENT_OFFICER'}});
+  await db.role.update({where:{id:pm.role.id},data:{roleCode:'PROJECT_MANAGER'}});
+  await db.role.update({where:{id:store.role.id},data:{roleCode:'STOREKEEPER'}});
+  await db.projectMember.createMany({data:[buyer,buyerChecker,store,jai,pm,f.config].map(actor=>({
+   projectId:second.id,employeeId:actor.employee.id,projectRole:'Synthetic XP',
+  }))});
+  const viewReceipt=await db.permission.findUniqueOrThrow({where:{permissionCode:'inventory.receipt.view'}});
+  await db.rolePermission.create({data:{roleId:buyer.role.id,permissionId:viewReceipt.id}});
+  const otherSite=await db.warehouse.create({data:{companyId:company.id,projectId:second.id,warehouseCode:'XP-B',warehouseName:'Site B',isSiteWarehouse:true}});
+  const central=await db.warehouse.create({data:{companyId:company.id,warehouseCode:'XP-C',warehouseName:'Central'}});
+  const a=await awardFor(db,f,project.id,18),b=await awardFor(db,f,second.id,2);
+  await db.role.update({where:{id:buyerChecker.role.id},data:{roleCode:'MANAGEMENT'}});
+  app.setGlobalPrefix('api/v1');
+  app.useGlobalFilters(new ProblemDetailsFilter());
+  await app.listen(0,'127.0.0.1');
+  const base=await app.getUrl()+'/api/v1';
+  type Actor=Fixture['store'];
+  async function call<T>(actor:Actor,path:string,method='GET',body?:unknown,expected=method==='POST'?201:200):Promise<T>{
+   const headers={Cookie:'erp_session='+actor.session.sessionToken,'x-csrf-token':actor.session.csrfToken,
+    ...(body instanceof FormData||body===undefined?{}:{'Content-Type':'application/json'})};
+   const res=await fetch(base+path,{method,headers,...(body===undefined?{}:{body:body instanceof FormData?body:JSON.stringify(body)})});
+   const payload=await res.text();
+   assert.equal(res.status,expected,method+' '+path+' '+payload);
+   return JSON.parse(payload).data as T;
+  }
+  const purchase='/xp/procurement/orders',inventory='/xp/inventory';
+  const key=()=>({requestKey:randomUUID()});
+  type Saved={id:string};
+  type Order={id:string;updatedAt:string;lines:Array<{id:string;projectId:string;quantity:string}>};
+  let {id}=await call<Saved>(buyer,purchase,'POST',{...key(),awardIds:[a.id],remarks:'Synthetic incomplete'});
+  let path=purchase+'/'+id;
+  let order=await call<Order>(buyer,path);
+  assert.equal(order.lines.length,1);
+  await call(buyer,path+'/submit','POST',{...key(),expectedUpdatedAt:order.updatedAt,workflowCode:f.poWorkflow.workflowCode},403);
+  await call(buyer,path,'PATCH',{...key(),expectedUpdatedAt:order.updatedAt,addAwardIds:[b.id],
+   header:{discountAmount:'0',freightAmount:'0',additionalChargeAmount:'0',vatRatePercent:'7'}});
+  const approve=async()=>{
+   order=await call<Order>(buyer,path);
+   assert.deepEqual(order.lines.map(line=>Number(line.quantity)).sort((x,y)=>x-y),[2,18]);
+   await call(buyer,path+'/submit','POST',{...key(),expectedUpdatedAt:order.updatedAt,workflowCode:f.poWorkflow.workflowCode});
+   const decision=await call<{approvalState:string}>(buyerChecker,path+'/decision','POST',{action:'APPROVE'});
+   assert.equal(decision.approvalState,'APPROVED');
+  };
+  await approve();
+  order=await call<Order>(buyer,path);
+  ({id}=await call<Saved>(buyer,path+'/revise','POST',{...key(),expectedUpdatedAt:order.updatedAt,reason:'Synthetic successor'}));
+  path=purchase+'/'+id;
+  await approve();
+  t.diagnostic('Draft minimum, second Project, approval and revision verified');
+  for(const projectId of [project.id,second.id]){
+   await call(f.config,'/inventory/receiving/projects/'+projectId+'/enable','POST',{...key(),reason:'Disposable XP verification'});
+  }
+
+  type Child={id:string;version:number;projectId:string};
+  type Root={id:string;version:number;status:string;children:Child[];evidence:Array<{id:string;purpose:string}>};
+  const receiptHistory:string[]=[];
+  let pendingReversals:string[]=[];
+  const receive=async(warehouseId:string,parts:Array<[string,number]>,returnFirst=false)=>{
+   const total=parts.reduce((sum,[,qty])=>sum+qty,0).toString();
+   const body={...key(),orderId:id,warehouseId,receivedAt:new Date(Date.now()-60000).toISOString(),
+    receiverName:'Synthetic Store',reason:'Synthetic physical receipt',physicalLines:[{materialId:f.material.id,uomId:f.uom.id,observedQuantity:total,goodQuantity:total}],
+    allocations:parts.map(([projectId,qty])=>({physicalLineNo:1,purchaseOrderLineId:order.lines.find(line=>line.projectId===projectId)!.id,
+     observedQuantity:String(qty),goodQuantity:String(qty),condition:'NORMAL',note:'Synthetic bag count',qualityRequired:false}))};
+   const rootId=(await call<Saved>(store,inventory+'/roots','POST',body)).id;
+   assert.equal((await call<Saved>(store,inventory+'/roots','POST',body)).id,rootId);
+   const rootPath=inventory+'/roots/'+rootId;
+   let root=await call<Root>(store,rootPath);
+   assert.equal(root.status,'HELD');
+   assert.equal(root.children.length,parts.length);
+   await call(jai,inventory+'/children/'+root.children[0]!.id+'/check','POST',{...key(),expectedRootVersion:root.version,reason:'Missing evidence must hold'},403);
+   for(const purpose of ['DELIVERY_NOTE','RECEIVER_SIGNATURE','CONDITION_PHOTO']){
+    const form=new FormData();
+    form.append('metadata',JSON.stringify({...key(),expectedVersion:root.version,documentTypeId:f.documentType.id,purpose,
+     signatureConfirmed:purpose==='RECEIVER_SIGNATURE',reason:'Synthetic custody evidence'}));
+    if(purpose==='CONDITION_PHOTO'){
+     const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=','base64');
+     form.append('file',new Blob([Uint8Array.from(png)],{type:'image/png'}),'photo.png');
+    }else form.append('file',new Blob(['%PDF-1.7\nSynthetic custody evidence'],{type:'application/pdf'}),'proof.pdf');
+    await call(store,rootPath+'/evidence','POST',form);
+    root=await call<Root>(store,rootPath);
+   }
+   const evidenceResponse=await fetch(base+rootPath+'/evidence/'+root.evidence.find(e=>e.purpose==='DELIVERY_NOTE')!.id,{headers:{Cookie:'erp_session='+jai.session.sessionToken}});
+   assert.equal(evidenceResponse.status,200);
+   assert.match(await evidenceResponse.text(),/^%PDF-1.7/);
+   const check=async()=>{
+    await call(jai,inventory+'/children/'+root.children[0]!.id+'/check','POST',{...key(),expectedRootVersion:root.version,reason:'Independent physical check'});
+    root=await call<Root>(store,rootPath);
+    assert.equal(root.status,'CHECKED');
+   };
+   await check();
+   if(returnFirst){
+    await call(jai,rootPath+'/return','POST',{...key(),expectedRootVersion:root.version,reason:'Reconfirm physical evidence'});
+    root=await call<Root>(store,rootPath);
+    assert.equal(root.status,'HELD');
+    await check();
+   }
+   for(const child of root.children){
+    const receipt=(await call<Saved>(store,inventory+'/receipts','POST',{...key(),childId:child.id,expectedChildVersion:child.version})).id;
+    const receiptPath=inventory+'/receipts/'+receipt;
+    await call(store,receiptPath+'/submit','POST',{workflowCode:f.receiptWorkflow.workflowCode});
+    const posted=await call<{approvalState:string}>(pm,receiptPath+'/decision','POST',{action:'APPROVE',postKey:randomUUID()});
+    assert.equal(posted.approvalState,'APPROVED');
+    receiptHistory.push(receipt);
+    const row=await db.goodsReceipt.findUniqueOrThrow({where:{id:receipt},include:{items:true}});
+    assert.equal(row.projectId,child.projectId);
+    assert.equal(row.warehouseId,warehouseId);
+    assert.equal(row.items[0]!.quantity.toNumber(),parts.find(([p])=>p===child.projectId)![1]);
+    assert.ok(row.postedAt);
+    const effects=await db.stockTransaction.findMany({where:{goodsReceiptId:receipt}});
+    assert.deepEqual(effects.map(effect=>[effect.projectId,effect.warehouseId,effect.quantity.toFixed(4)]),
+     [[child.projectId,warehouseId,row.items[0]!.quantity.toFixed(4)]]);
+    pendingReversals.push(receipt);
+   }
+  };
+  const reversePosted=async()=>{
+   for(const receipt of pendingReversals){
+    const path=inventory+'/receipts/'+receipt+'/reverse';
+    const reversal={reversalKey:randomUUID(),reason:'Synthetic isolated stock reversal'};
+    await call(store,path,'POST',reversal);
+    await call(store,path,'POST',reversal);
+    assert.ok((await db.goodsReceipt.findUniqueOrThrow({where:{id:receipt}})).reversedAt);
+    const original=await db.stockTransaction.findFirstOrThrow({where:{goodsReceiptId:receipt,reversalOfId:null}});
+    const reversals=await db.stockTransaction.findMany({where:{reversalOfId:original.id}});
+    assert.deepEqual(reversals.map(effect=>effect.quantity.toFixed(4)),[original.quantity.negated().toFixed(4)]);
+   }
+   pendingReversals=[];
+  };
+  type Allocation={quantity:string;receivedQuantity:string;remainingReceiptQuantity:string};
+  const allocation=async(projectId:string)=>{
+   const rows=await call<{items:Allocation[]}>(buyer,'/xp/procurement/projects/'+projectId+'/current-allocations');
+   assert.equal(rows.items.length,1);
+   return rows.items[0]!;
+  };
+  await receive(central.id,[[project.id,18],[second.id,2]],true);
+  await reversePosted();
+  t.diagnostic('Central capture, missing evidence denial, check, return, recheck, GR and reversal verified');
+  await receive(f.warehouse.id,[[project.id,18]]);
+  await receive(otherSite.id,[[second.id,2]]);
+  await reversePosted();
+  t.diagnostic('Direct split posted stock in the two designated site warehouses and reversed');
+  await receive(f.warehouse.id,[[project.id,10]]);
+  let partial=await allocation(project.id);
+  assert.deepEqual([partial.quantity,partial.receivedQuantity,partial.remainingReceiptQuantity],['18.0000','10.0000','8.0000']);
+  const buyerSession=await f.sessions.resolve(buyer.session.sessionToken);
+  assert.ok(buyerSession);
+  await runBrowser({api:base,actor:{userId:buyerSession.userId,companyId:buyerSession.companyId,
+   permissions:buyerSession.permissions,roleCodes:buyerSession.roleCodes},
+   sessionToken:buyer.session.sessionToken,projectCode:project.projectCode});
+  order=await call<Order>(buyer,path);
+  ({id}=await call<Saved>(buyer,path+'/revise','POST',{...key(),expectedUpdatedAt:order.updatedAt,reason:'Synthetic successor after partial delivery'}));
+  path=purchase+'/'+id;
+  await approve();
+  partial=await allocation(project.id);
+  assert.deepEqual([partial.receivedQuantity,partial.remainingReceiptQuantity],['10.0000','8.0000']);
+  await receive(f.warehouse.id,[[project.id,8]]);
+  partial=await allocation(project.id);
+  assert.deepEqual([partial.receivedQuantity,partial.remainingReceiptQuantity],['18.0000','0.0000']);
+  await reversePosted();
+  assert.equal((await allocation(project.id)).remainingReceiptQuantity,'18.0000');
+  t.diagnostic('Partial 10+8 deliveries reconciled against the same commitment and reversed');
+  assert.equal(receiptHistory.length,6);
+ }finally{
+  await app.close();
+  await db.$disconnect();
+ }
+});
