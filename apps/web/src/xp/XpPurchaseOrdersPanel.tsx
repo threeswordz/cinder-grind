@@ -1,6 +1,6 @@
 import {Alert,Button,Checkbox,FormControlLabel,MenuItem,Paper,Stack,TextField,Typography} from '@mui/material';
 import {useContext,useEffect,useRef,useState} from 'react';
-import {xpApi,type XpPo,type XpHeader,type XpPoLine,type XpDispatch} from '../api/xp';
+import {xpApi,type XpPo,type XpHeader,type XpPoLine,type XpDispatch,type XpPur10Action} from '../api/xp';
 import {documentsApi} from '../api/documents';
 import {purchaseOrdersApi,type PoAward} from '../api/purchase-orders';
 import {MonetaryLocaleContext} from '../role-ui/monetary-presentation';
@@ -78,6 +78,29 @@ function Dispatch({order,scope,actor}:{order:XpPo;scope:string;actor:XpActor}){
   </>}
  </Stack>;
 }
+function CancellationCase({order,scope,actor}:{order:XpPo;scope:string;actor:XpActor}){
+ const t=xpLabels[useContext(MonetaryLocaleContext)],q=useXpRead(scope,['pur10',order.id],()=>xpApi.cancellationCase(order.id));
+ const [note,setNote]=useState(''),[evidence,setEvidence]=useState(''),[agreed,setAgreed]=useState(false),[noDeposit,setNoDeposit]=useState(false),[noDelivery,setNoDelivery]=useState(false);
+ const c=useXpCommand(scope,()=>{setNote('');setEvidence('');setAgreed(false);setNoDeposit(false);setNoDelivery(false);});
+ if(q.isError)return <Alert severity="error">{t.error}</Alert>;
+ const data=q.data?.data;if(!data)return null;
+ const state=data.case,previous=data.expectedPreviousEventId;
+ const has=(role:string,permission:string)=>actor.roleCodes.includes(role)&&actor.permissions.includes(permission);
+ const actions:Array<[XpPur10Action,string]>=!state&&has('PROCUREMENT_OFFICER','procurement.po.create')?[['PROPOSE',t.proposeCancel]]:
+ state?.status==='PM_PENDING'&&has('PROJECT_MANAGER','procurement.po.view')&&actor.userId!==state.makerUserId?[['PM_FORWARD',t.forwardCancel],['PM_RETURN',t.returnCancel]]:
+ state?.status==='BEN_PENDING'&&has('MANAGEMENT','procurement.po.approve')&&actor.userId!==state.makerUserId&&actor.userId!==state.pmUserId?[['BEN_APPROVE',t.approveCancel],['BEN_REJECT',t.rejectCancel]]:[];
+ const canFinalize=state?.status==='BEN_APPROVED'&&actor.userId===state.benUserId&&has('MANAGEMENT','procurement.po.approve')&&actor.permissions.includes('procurement.po.cancel');
+ return <Paper variant="outlined" sx={{p:1}}><Stack spacing={1}><Typography variant="h6">{t.cancellationCase}</Typography>
+  <Alert severity="info">{t.cancelNotice}</Alert><XpNotice c={c}/>{state&&<Typography>{t.status}: {t[state.status]}</Typography>}
+  {!order.cancelledAt&&actions.length>0&&<><TextField label={t.reason} value={note} disabled={c.locked} onChange={e=>setNote(e.target.value)}/>
+  {actions.map(([action,label])=><Button key={action} disabled={c.locked||note.trim().length<3} onClick={()=>c.send(()=>xpApi.cancellationEvent(order.id,{action,expectedVersion:state?.version??0,expectedPreviousEventId:previous,note:note.trim()}))}>{label}</Button>)}</>}
+  {!order.cancelledAt&&canFinalize&&state&&previous&&<><TextField label={t.supplierAgreement} value={evidence} disabled={c.locked} onChange={e=>setEvidence(e.target.value)}/>
+   <FormControlLabel control={<Checkbox checked={agreed} disabled={c.locked} onChange={e=>setAgreed(e.target.checked)}/>} label={t.supplierAgreed}/>
+   <FormControlLabel control={<Checkbox checked={noDeposit} disabled={c.locked} onChange={e=>setNoDeposit(e.target.checked)}/>} label={t.noDeposit}/>
+   <FormControlLabel control={<Checkbox checked={noDelivery} disabled={c.locked} onChange={e=>setNoDelivery(e.target.checked)}/>} label={t.noDelivery}/>
+   <Button color="error" disabled={c.locked||!agreed||!noDeposit||!noDelivery||evidence.trim().length<10} onClick={()=>c.send(()=>xpApi.cancellationFinalize(order.id,{expectedVersion:state.version,expectedPreviousEventId:previous,supplierAgreementEvidence:evidence.trim(),supplierAgreed:true,noDepositOrPenalty:true,noDeliveryOrInvoice:true}))}>{t.finalizeCancel}</Button></>}
+ </Stack></Paper>;
+}
 function Detail({id,scope,actor,onOpen}:{id:string;scope:string;actor:XpActor;onOpen:(id:string)=>void}){
  const t=xpLabels[useContext(MonetaryLocaleContext)],q=useXpRead(scope,['order',id],()=>xpApi.order(id)),[workflow,setWorkflow]=useState(''),[reason,setReason]=useState(''),[comment,setComment]=useState(''),[pdfError,setPdfError]=useState(false);
  const workflows=useXpRead(scope,['po-workflows'],purchaseOrdersApi.workflows,actor.permissions.includes('procurement.po.submit'));
@@ -92,6 +115,7 @@ function Detail({id,scope,actor,onOpen}:{id:string;scope:string;actor:XpActor;on
  {latest&&!o.cancelledAt&&['APPROVED','REJECTED'].includes(o.approvalState??'')&&actor.permissions.includes('procurement.po.revise')&&<Stack><TextField label={t.reason} value={reason} disabled={c.locked} onChange={e=>setReason(e.target.value)}/><Button disabled={c.locked||!reason.trim()} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedUpdatedAt:o.updatedAt,reason};c.send(()=>xpApi.revise(id,body),true);}}>{t.revise}</Button></Stack>}
  {o.approvalState==='SUBMITTED'&&actor.permissions.includes('procurement.po.approve')&&<Stack><TextField label={t.comment} value={comment} disabled={c.locked} onChange={e=>setComment(e.target.value)}/><Stack direction="row"><Button disabled={c.locked} onClick={()=>c.send(()=>xpApi.decide(id,{action:'APPROVE',comment}))}>{t.approve}</Button><Button disabled={c.locked} onClick={()=>c.send(()=>xpApi.decide(id,{action:'REJECT',comment}))}>{t.reject}</Button></Stack></Stack>}
  {o.isCurrentApproved&&<Button onClick={()=>void download()}>{t.pdf}</Button>}{pdfError&&<Alert severity="error">{t.error}</Alert>}
+ {latest&&o.approvalState==='APPROVED'&&actor.roleCodes.some(r=>['PROCUREMENT_OFFICER','PROJECT_MANAGER','MANAGEMENT'].includes(r))&&<CancellationCase key={scope+':'+o.id} order={o} scope={scope} actor={actor}/>}
  <Dispatch key={scope+':'+o.id} order={o} scope={scope} actor={actor}/>
  </Stack></Paper>;
 }
