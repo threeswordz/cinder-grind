@@ -40,10 +40,11 @@ test('root issuance denies invalid expected version or empty reason before readi
 
 test('root check operation digest binds root, child, version and exact reason',()=>{
  const command={requestKey:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',expectedRootVersion:1,reason:'Synthetic check'};
- const digest=xpRootCheckOperationDigest('root','child',command);
+ const actor={companyId:'company',userId:'checker',sessionId:'session'};
+ const digest=xpRootCheckOperationDigest(actor,'root','child',command);
  assert.match(digest,/^[0-9a-f]{64}$/);
- assert.equal(digest,xpRootCheckOperationDigest('root','child',{...command}));
- for(const other of [xpRootCheckOperationDigest('different','child',command),xpRootCheckOperationDigest('root','different',command),xpRootCheckOperationDigest('root','child',{...command,expectedRootVersion:2}),xpRootCheckOperationDigest('root','child',{...command,reason:'Other'})])assert.notEqual(other,digest);
+ assert.equal(digest,xpRootCheckOperationDigest(actor,'root','child',{...command}));
+ for(const other of [xpRootCheckOperationDigest(actor,'different','child',command),xpRootCheckOperationDigest(actor,'root','different',command),xpRootCheckOperationDigest(actor,'root','child',{...command,expectedRootVersion:2}),xpRootCheckOperationDigest(actor,'root','child',{...command,reason:'Other'}),xpRootCheckOperationDigest({...actor,sessionId:'other'},'root','child',command),xpRootCheckOperationDigest({...actor,userId:'other'},'root','child',command),xpRootCheckOperationDigest({...actor,companyId:'other'},'root','child',command)])assert.notEqual(other,digest);
 });
 test('root check denies malformed operation key before database access',async()=>{
  const context={auth:{roleCodes:['PROCUREMENT_OFFICER'],permissions:['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'],companyId:'company'},tx:{}} as unknown as Parameters<typeof recordXpRootCheck>[0];
