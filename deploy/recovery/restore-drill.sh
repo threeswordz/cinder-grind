@@ -79,6 +79,10 @@ ownership_mismatch="$(
 DATABASE_URL="$RESTORE_DATABASE_URL" pnpm --filter @construction-erp/api exec prisma migrate status
 DATABASE_URL="$RESTORE_DATABASE_URL" RESTORE_STORAGE_ROOT="$RESTORE_STORAGE_ROOT" node apps/api/scripts/verify-restored-documents.mjs
 
+# This is physical recovery only: pg_restore deliberately strips ACLs.
+# Never claim that the owner connection proves restricted runtime readiness.
+# Run the separate XP runtime verification after separately authorized ACL reconstruction.
+
 completed_epoch="$(date +%s)"
 completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 duration_seconds="$((completed_epoch - started_epoch))"
@@ -96,6 +100,7 @@ const evidence = {
   migrationStatus: 'PASS',
   documentMetadataContentConsistency: 'PASS',
   documentRuntimeOwnership: 'PASS',
+  xpRuntimeRoleAdmission: 'PENDING_SEPARATE_VERIFICATION',
 };
 writeFileSync(process.env.RESTORE_EVIDENCE_FILE, JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600 });
 chmodSync(process.env.RESTORE_EVIDENCE_FILE, 0o600);

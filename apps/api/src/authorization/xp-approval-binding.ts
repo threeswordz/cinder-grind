@@ -1,5 +1,4 @@
 import { ForbiddenException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { XpAuthorityReadTransaction } from './xp-authority-transaction';
 import { assertXpApprovalEntry, XpApprovalAction, XpApprovalSource } from './xp-approval-entry';
@@ -32,7 +31,7 @@ export async function bindXpApprovalSource(
  // persisted identity/scope again after lock, within the fenced snapshot.
  const scope=await access.scopeWhere(auth,tx);
  if(!await tx.project.findFirst({where:{AND:[scope,{id:po.projectId,companyId:auth.companyId,isActive:true}]},select:{id:true}}))deny();
- await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'receipt-po:'+auth.companyId+':'+po.poNumber}))`;
+ await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'receipt-po:'+auth.companyId+':'+po.poNumber}))`;
  const orderRows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.purchase_orders WHERE id=${po.id}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE`;
  if(orderRows.length!==1)deny();
  const order=await tx.purchaseOrder.findFirst({where:{id:po.id,companyId:auth.companyId},select:{

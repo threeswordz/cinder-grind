@@ -15,6 +15,7 @@ function fixture(){
  const calls:string[]=[];
  const tx={purchaseOrder:{findFirst:async()=>order,findMany:async()=>family},
  goodsReceipt:{findFirst:async()=>receipt},project:{findFirst:async()=>({id:'project'}),findMany:async()=>[{id:'project'}]},
+ $executeRaw:async(parts:TemplateStringsArray)=>{calls.push(parts.join(''));return 0;},
  $queryRaw:async(parts:TemplateStringsArray)=>{calls.push(parts.join(''));return [{id:'locked'}];},
  approvalInstance:{findFirst:async({where}: {where:{entityType:string;id:string}})=>({currentStepNo:1,workflow:{
  companyId:'company',entityType:where.entityType,isActive:true,steps:[{stepNo:1,stepRoles:[{role:{companyId:'company',roleCode:'CHECKER',isActive:true}}]}]}})}
