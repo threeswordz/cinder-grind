@@ -1,5 +1,5 @@
 import {Alert,Button,Checkbox,FormControlLabel,MenuItem,Paper,Stack,TextField,Typography} from '@mui/material';
-import {useContext,useState} from 'react';
+import {useContext,useEffect,useRef,useState} from 'react';
 import {xpApi,type XpPo,type XpRoot,type XpChild,type XpCapture} from '../api/xp';
 import {receivingApi} from '../api/receiving';
 import {inventoryApi} from '../api/inventory';
@@ -9,6 +9,7 @@ import {receivingLabels} from '../inventory/receiving-labels';
 import {xpLabels} from './xp-labels';
 import {useXpCommand,useXpRead,xpUiScope,savedId,type XpActor} from './xp-ui-state';
 import {XpNotice} from './XpPurchaseOrdersPanel';
+import {quantitiesConserve} from './xp-receiving-quantities';
 const conditions=['NORMAL','SHORT','EXCESS','WRONG','DAMAGED'] as const;
 const purposes=['DELIVERY_NOTE','RECEIVER_SIGNATURE','CONDITION_PHOTO','QUALITY_RESULT'] as const;
 const localTime=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);};
@@ -25,11 +26,19 @@ function Capture({po,scope,onSaved,replacement}:{po:XpPo;scope:string;onSaved:(i
  const selected=materials.filter(l=>allocations[l.id]?.selected);
  const groups=[...new Map(selected.map(l=>[l.materialId+':'+l.uomId,l])).entries()];
  const project=selected[0]?.projectId??'';
- const warehouses=useXpRead(scope,['receiving-warehouses',project],()=>receivingApi.choices(project,'warehouses'),Boolean(project));
+ const [warehousePages,setWarehousePages]=useState<Array<string|undefined>>([undefined]);
+ const warehouses=useXpRead(scope,['receiving-warehouses',project,warehousePages.at(-1)],
+  ()=>receivingApi.choices(project,'warehouses',warehousePages.at(-1)),Boolean(project)&&!replacement);
+ const centralOnly=selected.some(l=>l.projectId!==project);
+ const warehouseOptions=warehouses.data?.data.items.filter(w=>w.projectId===null||(!centralOnly&&w.projectId===project))??[];
+ function changeWarehousePage(pages:Array<string|undefined>){setWarehouse('');setWarehousePages(pages);}
  const c=useXpCommand(scope,data=>{const id=savedId(data);if(id)onSaved(id);});
  function change(id:string,patch:Partial<Allocation>){setAllocations(ls=>({...ls,[id]:{...(ls[id]??emptyAllocation()),...patch}}));}
- const qty=(v:string)=>/^(?:0|[1-9]\d{0,13})(?:\.\d{1,4})?$/.test(v);
- const valid=selected.length>0&&selected.every(l=>{const a=allocations[l.id]!;return qty(a.observedQuantity)&&qty(a.goodQuantity)&&a.note.trim();})&&groups.every(([k])=>{const q=totals[k];return q&&qty(q.observedQuantity)&&qty(q.goodQuantity);})&&Boolean((replacement?warehouse===replacement.warehouseId:warehouses.data?.data.items.some(w=>w.id===warehouse))&&receiver.trim()&&reason.trim()&&(replacement||Number.isFinite(Date.parse(date))));
+ const valid=selected.length>0&&groups.every(([key])=>{
+  const group=selected.filter(l=>l.materialId+':'+l.uomId===key);
+  return quantitiesConserve(totals[key],group.map(l=>({input:allocations[l.id]!,ordered:l.quantity})));
+ })&&Boolean((replacement?warehouse===replacement.warehouseId:warehouseOptions.some(w=>w.id===warehouse))&&
+  receiver.trim()&&reason.trim()&&(replacement||Number.isFinite(Date.parse(date))));
  function save(){
   if(!valid)return;
   const body:XpCapture={requestKey:crypto.randomUUID(),orderId:po.id,warehouseId:warehouse,receivedAt:replacement?.receivedAt??new Date(date).toISOString(),receiverName:receiver,reason,externalReference:replacement?replacement.externalReference:reference||null,...(replacement?{supersedesId:replacement.id,expectedRootVersion:replacement.version}:{}),
@@ -40,7 +49,7 @@ function Capture({po,scope,onSaved,replacement}:{po:XpPo;scope:string;onSaved:(i
  }
  return <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><Typography variant="h6">{replacement?t.replaceRoot:t.capture}</Typography>{replacement&&<Alert severity="info">{t.replacementNotice}</Alert>}<XpNotice c={c}/>
   {materials.map(l=>{const a=allocations[l.id]??emptyAllocation();return <Paper key={l.id} variant="outlined" sx={{p:1}}><Stack spacing={1}>
-   <FormControlLabel label={l.description+' · '+l.uomCode+' · '+l.quantity+' · '+l.projectId} control={<Checkbox checked={a.selected} disabled={c.locked} onChange={e=>{change(l.id,{selected:e.target.checked});if(!replacement)setWarehouse('');}}/>}/>
+   <FormControlLabel label={l.description+' · '+l.uomCode+' · '+l.quantity+' · '+l.projectId} control={<Checkbox checked={a.selected} disabled={c.locked} onChange={e=>{change(l.id,{selected:e.target.checked});if(!replacement)changeWarehousePage([undefined]);}}/>}/>
    {a.selected&&<><Typography>{t.allocation}</Typography><TextField label={t.observed} value={a.observedQuantity} disabled={c.locked} onChange={e=>change(l.id,{observedQuantity:e.target.value})}/><TextField label={t.good} value={a.goodQuantity} disabled={c.locked} onChange={e=>change(l.id,{goodQuantity:e.target.value})}/>
    <TextField select label={t.condition} value={a.condition} disabled={c.locked} onChange={e=>change(l.id,{condition:e.target.value as Allocation['condition']})}>{conditions.map(v=><MenuItem key={v} value={v}>{t[v]}</MenuItem>)}</TextField>
    <TextField label={t.note} value={a.note} disabled={c.locked} onChange={e=>change(l.id,{note:e.target.value})}/><FormControlLabel label={t.quality} control={<Checkbox checked={a.qualityRequired} disabled={c.locked} onChange={e=>change(l.id,{qualityRequired:e.target.checked})}/>}/></>}
@@ -48,7 +57,11 @@ function Capture({po,scope,onSaved,replacement}:{po:XpPo;scope:string;onSaved:(i
   {groups.map(([key,l])=><Paper key={key} variant="outlined" sx={{p:1}}><Stack spacing={1}><Typography>{t.physical} · {l.materialCode??l.description} · {l.uomCode}</Typography>
    {(['observedQuantity','goodQuantity'] as const).map(k=><TextField key={k} label={k==='observedQuantity'?t.observed:t.good} value={totals[key]?.[k]??''} disabled={c.locked} onChange={e=>setTotals(v=>({...v,[key]:{...(v[key]??emptyQuantity()),[k]:e.target.value}}))}/>)}
   </Stack></Paper>)}
-  {replacement?<Typography>{t.warehouse}: {replacement.warehouseId} · {t.receivedAt}: {replacement.receivedAt}</Typography>:<><TextField select label={t.warehouse} value={warehouse} disabled={c.locked||warehouses.isError} onChange={e=>setWarehouse(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{warehouses.data?.data.items.map(w=><MenuItem key={w.id} value={w.id}>{w.warehouseName??w.id}</MenuItem>)}</TextField>
+  {replacement?<Typography>{t.warehouse}: {replacement.warehouseId} · {t.receivedAt}: {replacement.receivedAt}</Typography>:<><TextField select label={t.warehouse} value={warehouse} disabled={c.locked||warehouses.isError} onChange={e=>setWarehouse(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{warehouseOptions.map(w=><MenuItem key={w.id} value={w.id}>{w.warehouseName??w.id}</MenuItem>)}</TextField>
+  {(warehousePages.length>1||warehouses.data?.data.nextCursor)&&<Stack direction="row">
+   <Button disabled={c.locked||warehousePages.length<2} onClick={()=>changeWarehousePage(warehousePages.slice(0,-1))}>{t.previous}</Button>
+   <Button disabled={c.locked||!warehouses.data?.data.nextCursor} onClick={()=>changeWarehousePage([...warehousePages,warehouses.data!.data.nextCursor!])}>{t.next}</Button>
+  </Stack>}
   <TextField label={t.receivedAt} type="datetime-local" value={date} disabled={c.locked} onChange={e=>setDate(e.target.value)} slotProps={{inputLabel:{shrink:true}}}/></>}
   <TextField label={t.receiver} value={receiver} disabled={c.locked} onChange={e=>setReceiver(e.target.value)}/><TextField label={t.reason} value={reason} disabled={c.locked} onChange={e=>setReason(e.target.value)}/><TextField label={t.reference} value={reference} disabled={c.locked||Boolean(replacement)} onChange={e=>setReference(e.target.value)}/>
   <Button variant="contained" disabled={c.locked||!valid} onClick={save}>{replacement?t.replaceRoot:t.capture}</Button>
@@ -58,8 +71,25 @@ function Evidence({root,scope}:{root:XpRoot;scope:string}){
  const t=xpLabels[useContext(MonetaryLocaleContext)],types=useXpRead(scope,['document-types'],documentsApi.typeOptions,root.canAttach);
  const [type,setType]=useState(''),[purpose,setPurpose]=useState<typeof purposes[number]>('DELIVERY_NOTE'),[signature,setSignature]=useState(false),[replace,setReplace]=useState(''),[reason,setReason]=useState(''),[file,setFile]=useState<File|null>(null);
  const c=useXpCommand(scope,()=>{setFile(null);setReason('');setReplace('');});
+ const [downloadError,setDownloadError]=useState(false);
+ const live=useRef(false);
+ useEffect(()=>{live.current=true;return ()=>{live.current=false;};},[]);
+ async function download(evidenceId:string){
+  setDownloadError(false);
+  try{
+   const {blob,fileName}=await xpApi.evidenceDownload(root.id,evidenceId);
+   if(!live.current)return;
+   const url=URL.createObjectURL(blob);
+   try{const link=document.createElement('a');link.href=url;link.download=fileName??'evidence';link.click();}
+   finally{URL.revokeObjectURL(url);}
+  }catch{if(live.current)setDownloadError(true);}
+ }
  return <Stack spacing={1}><Typography variant="h6">{t.evidence}</Typography><XpNotice c={c}/>
-  {root.evidence.map(e=><Typography key={e.id}>{e.purpose} · {e.recordedAt} · {e.active?'✓':'—'}</Typography>)}
+  {downloadError&&<Alert severity="error">{t.error}</Alert>}
+  {root.evidence.map(e=><Stack key={e.id} direction="row" alignItems="center">
+   <Typography>{t[e.purpose as typeof purposes[number]]??e.purpose} · {e.recordedAt} · {e.active?'✓':'—'}</Typography>
+   {e.active&&<Button onClick={()=>void download(e.id)}>{t.downloadEvidence}</Button>}
+  </Stack>)}
   {root.canAttach&&<>
    <TextField select label={t.documentType} value={type} disabled={c.locked||types.isError} onChange={e=>setType(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{types.data?.data.map(d=><MenuItem key={d.id} value={d.id}>{d.documentTypeCode} · {d.documentTypeName}</MenuItem>)}</TextField>
    <TextField select label={t.purpose} value={purpose} disabled={c.locked} onChange={e=>{setPurpose(e.target.value as typeof purpose);setSignature(false);setReplace('');}}>{purposes.map(p=><MenuItem key={p} value={p}>{t[p]}</MenuItem>)}</TextField>

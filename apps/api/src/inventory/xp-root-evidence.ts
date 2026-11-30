@@ -1,5 +1,8 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {ConflictException,ForbiddenException} from '@nestjs/common';
+import {Prisma} from '@prisma/client';
+import {AuditService} from '../audit/audit.service';
+import {bindXpRootRead} from '../authorization/xp-read-projections';
 import {PrismaService} from '../prisma/prisma.service';
 import {AuthenticatedUserContext} from '../auth/auth.types';
 import {ProjectAccessService} from '../projects/project-access.service';
@@ -110,4 +113,49 @@ export async function uploadXpRootEvidence(prisma:PrismaService,request:Authenti
   if(stored&&!callbackReturned)await storage.remove(stored.storageKey);
   throw error;
  }
+}
+
+const downloadSelect=Prisma.validator<Prisma.XpDeliveryRootEvidenceSelect>()({
+ id:true,companyId:true,rootId:true,documentId:true,checksum:true,
+ owner:{select:{rootId:true,companyId:true,documentId:true,document:{select:{
+  id:true,companyId:true,isActive:true,storageProvider:true,storageKey:true,fileName:true,
+  mimeType:true,fileSizeBytes:true,checksum:true,links:{select:{entityType:true,entityId:true}},
+ }}}},
+});
+type RootEvidenceDownload=Prisma.XpDeliveryRootEvidenceGetPayload<{select:typeof downloadSelect}>;
+
+export function validateXpRootDownload(row:RootEvidenceDownload,companyId:string,rootId:string,evidenceId:string){
+ const {owner}=row;
+ const d=owner.document;
+ if(row.id!==evidenceId||row.companyId!==companyId||row.rootId!==rootId||
+  owner.companyId!==companyId||owner.rootId!==rootId||owner.documentId!==row.documentId||
+  d.companyId!==companyId||d.id!==row.documentId||!d.isActive||d.storageProvider!=='LOCAL'||
+  !['application/pdf','image/png','image/jpeg'].includes(d.mimeType)||
+  d.checksum!==row.checksum||!(/^[0-9a-f]{64}$/).test(row.checksum)||
+  d.links.length!==1||d.links[0]?.entityType!=='XP_DELIVERY_ROOT'||d.links[0]?.entityId!==rootId)deny();
+ return {documentId:d.id,storageKey:d.storageKey,fileName:d.fileName,
+  mimeType:d.mimeType,fileSizeBytes:d.fileSizeBytes,checksum:row.checksum};
+}
+
+export async function downloadXpRootEvidence(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,
+ audit:AuditService,storage:DocumentStorage,rootId:string,evidenceId:string){
+ const snapshot=async(context:XpAuthorityReadTransaction)=>{
+  const {anchor}=await bindXpRootRead(context,access,rootId);
+  const {tx,auth}=context;
+  const row=await tx.xpDeliveryRootEvidence.findFirst({where:{id:evidenceId,companyId:auth.companyId,
+   rootId:anchor.id,replacements:{none:{}}},select:downloadSelect});
+  if(!row)deny();
+  return validateXpRootDownload(row,auth.companyId,rootId,evidenceId);
+ };
+ const prepared=await withXpAuthorityRead(prisma,request,snapshot);
+ let bytes:Buffer;
+ try{bytes=Buffer.from(await storage.read(prepared.storageKey));}catch{deny();}
+ if(bytes.length!==prepared.fileSizeBytes||hash(bytes)!==prepared.checksum)deny();
+ return withXpAuthorityRead(prisma,request,async context=>{
+  const current=await snapshot(context);
+  if(JSON.stringify(current)!==JSON.stringify(prepared))deny();
+  await audit.record({auth:context.auth,entityType:'DOCUMENT',entityId:current.documentId,action:'DOWNLOAD',
+   newValues:{rootId,evidenceId}},context.tx);
+  return {bytes,fileName:current.fileName,mimeType:current.mimeType};
+ });
 }

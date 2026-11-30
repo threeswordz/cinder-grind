@@ -3,7 +3,7 @@ import {Prisma} from '@prisma/client';
 import {PrismaService} from '../prisma/prisma.service';
 import {AuthenticatedUserContext} from '../auth/auth.types';
 import {ProjectAccessService} from '../projects/project-access.service';
-import {withXpAuthorityRead} from './xp-authority-transaction';
+import {withXpAuthorityRead,XpAuthorityReadTransaction} from './xp-authority-transaction';
 import {resolveXpAffectedRevisionScope} from './xp-allocation-source';
 import {bindXpPoFamily} from '../procurement/xp-po-lifecycle';
 import {readXpDispatchEvidenceInFence} from '../procurement/xp-po-dispatch';
@@ -121,17 +121,24 @@ export async function readXpPo(prisma:PrismaService,request:AuthenticatedUserCon
 }
 // Held read adapters: no controller registration or new runtime ACL.
 
+export async function bindXpRootRead(context:XpAuthorityReadTransaction,access:ProjectAccessService,rootId:string){
+ validateId(rootId);
+ const {tx,auth}=context;
+ if(!['inventory.receiving.view','inventory.receipt.view','documents.document.view'].every(p=>auth.permissions.includes(p)))deny();
+ const anchor=await tx.xpDeliveryRoot.findFirst({where:{id:rootId,companyId:auth.companyId},select:{id:true,createdByUserId:true,purchaseOrderId:true}});
+ if(!anchor)deny();
+ const maker=anchor.createdByUserId===auth.userId&&auth.permissions.includes('inventory.receiving.capture');
+ const checker=auth.roleCodes.includes('PROCUREMENT_OFFICER')&&auth.permissions.includes('inventory.receiving.check');
+ if(!maker&&!checker)deny();
+ const family=await bindXpPoFamily(context,access,anchor.purchaseOrderId);
+ return {anchor,maker,checker,family};
+}
+
 export async function readXpRoot(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,rootId:string){
  validateId(rootId);
  return withXpAuthorityRead(prisma,request,async context=>{
   const {tx,auth}=context;
-  if(!['inventory.receiving.view','inventory.receipt.view','documents.document.view'].every(p=>auth.permissions.includes(p)))deny();
-  const anchor=await tx.xpDeliveryRoot.findFirst({where:{id:rootId,companyId:auth.companyId},select:{id:true,createdByUserId:true,purchaseOrderId:true}});
-  if(!anchor)deny();
-  const maker=anchor.createdByUserId===auth.userId&&auth.permissions.includes('inventory.receiving.capture');
-  const checker=auth.roleCodes.includes('PROCUREMENT_OFFICER')&&auth.permissions.includes('inventory.receiving.check');
-  if(!maker&&!checker)deny();
-  const family=await bindXpPoFamily(context,access,anchor.purchaseOrderId);
+  const {anchor,maker,checker,family}=await bindXpRootRead(context,access,rootId);
   const root=await tx.xpDeliveryRoot.findFirst({where:{id:anchor.id,companyId:auth.companyId,purchaseOrderId:family.order.id},
    select:{id:true,purchaseOrderId:true,warehouseId:true,version:true,status:true,receivedAt:true,receiverName:true,externalReference:true,
     replacements:{select:{id:true}},children:{orderBy:{id:'asc'},select:childShape},owners:{select:{evidence:{select:{id:true,purpose:true,signatureConfirmed:true,recordedAt:true,supersedesId:true}},
@@ -266,7 +273,7 @@ export function projectXpAllocation(line:ProjectAllocation,companyId:string,proj
  return {id:line.id,projectId,materialId:line.materialId,materialCode:line.materialCodeSnapshot,description:line.description,
   quantity:line.quantity.toFixed(4),uomId:line.uomId,uomCode:line.uomCodeSnapshot,unitPrice:line.unitPrice.toFixed(4),
   amount:line.amount.toFixed(8),currencyCode:'THB' as const,approvedAt:a.completedAt.toISOString(),
-  cancelled:o.cancelledAt!==null,receivedQuantity,requestLineId:canViewRequest?line.purchaseRequestLineId:null};
+  cancelled:o.cancelledAt!==null,receivedQuantity,remainingReceiptQuantity:null as string|null,requestLineId:canViewRequest?line.purchaseRequestLineId:null};
 }
 export async function listXpAllocationProjects(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService){
  return withXpAuthorityRead(prisma,request,async({tx,auth})=>{
@@ -349,8 +356,10 @@ export async function listXpProjectAllocations(prisma:PrismaService,request:Auth
      !row.quantity.isFinite()||row.quantity.lt(0)||row.quantity.decimalPlaces()>4))deny();
    for(const item of items){
     const quantity=quantities.get(item.id)??new Prisma.Decimal(0);
-    if(quantity.gt(new Prisma.Decimal(item.quantity)))deny();
+    const ordered=new Prisma.Decimal(item.quantity);
+    if(quantity.gt(ordered))deny();
     item.receivedQuantity=quantity.toFixed(4);
+    item.remainingReceiptQuantity=ordered.minus(quantity).toFixed(4);
    }
   }else if(items.length&&auth.permissions.includes('inventory.receipt.view')){
    const received=await tx.goodsReceiptItem.groupBy({by:['purchaseOrderLineId'],where:{

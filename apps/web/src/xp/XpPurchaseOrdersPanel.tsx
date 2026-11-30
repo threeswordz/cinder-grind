@@ -141,7 +141,8 @@ function ProjectAllocations({scope}:{scope:string}){
    {q.data?.data.items.map(a=><Paper key={a.id} variant="outlined" sx={{p:1}}>
     <Typography>{a.materialCode??''} {a.description}</Typography><Typography>{a.quantity} {a.uomCode} · THB {a.amount}</Typography>
     <Typography>{t.approvedAt}: {a.approvedAt}{a.cancelled?' · '+t.cancelled:''}</Typography>
-    {a.receivedQuantity!==null&&<Typography>{t.receivedQuantity}: {a.receivedQuantity} {a.uomCode}</Typography>}
+    {a.receivedQuantity!==null&&<Typography>{currentOnly?t.receivedAcrossRevisions:t.receivedQuantity}: {a.receivedQuantity} {a.uomCode}</Typography>}
+    {a.remainingReceiptQuantity!==null&&<Typography>{t.remainingReceiptQuantity}: {a.remainingReceiptQuantity} {a.uomCode}</Typography>}
    </Paper>)}
    {q.data?.data.items.length===0&&<Typography>{t.noRecords}</Typography>}
    <Stack direction="row"><Button disabled={pages.length<2} onClick={()=>setPages(p=>p.slice(0,-1))}>{t.previous}</Button><Button disabled={!q.data?.data.nextCursor} onClick={()=>setPages(p=>[...p,q.data!.data.nextCursor!])}>{t.next}</Button></Stack>

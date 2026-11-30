@@ -175,7 +175,24 @@ SELECT
   NOT EXISTS (SELECT 1 FROM expected_guard_triggers e WHERE NOT EXISTS (
     SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid=e.relation AND t.tgname=e.name
     AND t.tgfoid=pg_catalog.to_regprocedure(e.fn) AND t.tgenabled='O' AND NOT t.tgisinternal
-    AND (e.name NOT IN ('xp_root_check_final_proof','xp_gr_ledger_final_proof','xp_po_allocation_final_proof','xp_gr_unit_final_proof','xp_po_attachment_final_proof','xp_root_lifecycle_receipt_proof','xp_root_lifecycle_transition_proof') OR (t.tgdeferrable AND t.tginitdeferred))
+    -- tgtype encodes row/timing (1/2) and event bits (INSERT 4, DELETE 8,
+    -- UPDATE 16, TRUNCATE 32). The same function with fewer events is drift.
+    AND CASE
+      WHEN e.name='xp_root_stage_hold' THEN t.tgtype=31 AND t.tgqual IS NULL
+      WHEN e.name='xp_root_stage_no_truncate' THEN t.tgtype=34 AND t.tgqual IS NULL
+      WHEN e.name IN ('xp_root_check_final_proof','xp_gr_ledger_final_proof','xp_po_allocation_final_proof')
+        THEN t.tgtype=29 AND t.tgqual IS NULL AND t.tgdeferrable AND t.tginitdeferred
+      WHEN e.name='xp_gr_unit_final_proof'
+        THEN t.tgtype=5 AND t.tgqual IS NULL AND t.tgdeferrable AND t.tginitdeferred
+      WHEN e.name='xp_po_attachment_final_proof'
+        THEN t.tgtype=(CASE WHEN e.relation=pg_catalog.to_regclass('public.document_links') THEN 21 ELSE 5 END)
+          AND t.tgqual IS NULL AND t.tgdeferrable AND t.tginitdeferred
+      WHEN e.name='xp_root_lifecycle_receipt_proof'
+        THEN t.tgtype=5 AND t.tgqual IS NOT NULL AND t.tgdeferrable AND t.tginitdeferred
+      WHEN e.name='xp_root_lifecycle_transition_proof'
+        THEN t.tgtype=17 AND t.tgqual IS NULL AND t.tgdeferrable AND t.tginitdeferred
+      ELSE true
+    END
   )) AS "triggersEnabled"
 `;
 

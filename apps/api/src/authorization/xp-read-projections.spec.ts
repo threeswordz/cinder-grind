@@ -114,7 +114,7 @@ function allocationFixture(){
 }
 test('Project allocation exposes exact own amounts and quantities, never full PO or revision gaps',()=>{
  const r=allocationFixture(),dto=projectXpAllocation(r,r.allocationCompanyId,r.allocationProjectId,false,'10.0000');
- assert.deepEqual(Object.keys(dto).sort(),['id','projectId','materialId','materialCode','description','quantity','uomId','uomCode','unitPrice','amount','currencyCode','approvedAt','cancelled','receivedQuantity','requestLineId'].sort());
+ assert.deepEqual(Object.keys(dto).sort(),['id','projectId','materialId','materialCode','description','quantity','uomId','uomCode','unitPrice','amount','currencyCode','approvedAt','cancelled','receivedQuantity','remainingReceiptQuantity','requestLineId'].sort());
  assert.equal(dto.quantity,'18.0000');assert.equal(dto.amount,'450.00000000');assert.equal(dto.receivedQuantity,'10.0000');
  assert.equal(dto.requestLineId,null);
  assert.equal(projectXpAllocation(r,r.allocationCompanyId,r.allocationProjectId,true,null).requestLineId,r.purchaseRequestLineId);
@@ -192,7 +192,7 @@ test('allocation register pages own lines before projection and omits receipt/so
  const f=allocationDb(['procurement.po.view'],true);
  const result=await listXpProjectAllocations(f.db as never,f.auth as never,f.access as never,f.projectId,id('0'));
  assert.equal(result.items.length,50);assert.equal(result.nextCursor,result.items[49]!.id);
- assert(result.items.every(i=>i.receivedQuantity===null&&i.requestLineId===null));
+ assert(result.items.every(i=>i.receivedQuantity===null&&i.remainingReceiptQuantity===null&&i.requestLineId===null));
  assert.deepEqual(f.calls,['project','lines']);
 });
 test('allocation register denies unavailable Project before line query and only queries receipts with permission',async()=>{
@@ -202,7 +202,7 @@ test('allocation register denies unavailable Project before line query and only 
  const allowed=allocationDb(['procurement.po.view','inventory.receipt.view','procurement.pr.view'],true);
  const result=await listXpProjectAllocations(allowed.db as never,allowed.auth as never,allowed.access as never,allowed.projectId,id('0'));
  assert.deepEqual(result.items.slice(0,3).map(i=>i.receivedQuantity),['2.0000','3.0000','0.0000']);
- assert(result.items.every(i=>i.requestLineId!==null));
+ assert(result.items.every(i=>i.requestLineId!==null&&i.remainingReceiptQuantity===null));
  assert.deepEqual(allowed.calls,['project','lines','receipt']);
 });
 
@@ -211,7 +211,7 @@ test('current Project allocation register selects own current IDs before hydrati
  const result=await listXpProjectAllocations(f.db as never,f.auth as never,f.access as never,f.projectId,id('0'),true);
  assert.equal(result.items.length,26);assert.equal(result.nextCursor,null);
  assert.deepEqual(f.calls,['project','current','lines']);
- assert(result.items.every(i=>!i.cancelled&&i.receivedQuantity===null&&i.requestLineId===null));
+ assert(result.items.every(i=>!i.cancelled&&i.receivedQuantity===null&&i.remainingReceiptQuantity===null&&i.requestLineId===null));
  assert(!JSON.stringify(result).includes('SECRET_FULL_PO'));
 });
 test('current register denies missing hydrated candidate and denies foreign Project before candidate lookup',async()=>{
@@ -226,6 +226,7 @@ test('current allocation totals use award-family receipt history and retain exac
  const f=allocationDb(['procurement.po.view','inventory.receipt.view'],true,true);
  const result=await listXpProjectAllocations(f.db as never,f.auth as never,f.access as never,f.projectId,id('0'),true);
  assert.deepEqual(result.items.slice(0,2).map(i=>i.receivedQuantity),['10.0000','0.0000']);
+ assert.deepEqual(result.items.slice(0,2).map(i=>i.remainingReceiptQuantity),['8.0000','18.0000']);
  assert.deepEqual(f.calls,['project','current','lines','current-receipt']);
  assert(!JSON.stringify(result).includes('SECRET_FULL_PO'));
 });

@@ -22,7 +22,7 @@ import {readXpPur10,transitionXpPur10,finalizeXpPur10} from '../procurement/xp-p
 import {approvedXpPoPdf} from '../procurement/xp-po-pdf';
 import {changeXpRoot} from '../inventory/xp-root-lifecycle';
 import {captureXpDeliveryRoot} from '../inventory/xp-root-capture';
-import {uploadXpRootEvidence} from '../inventory/xp-root-evidence';
+import {downloadXpRootEvidence,uploadXpRootEvidence} from '../inventory/xp-root-evidence';
 import {executeXpRootCheck} from './xp-root-binding';
 import {readXpPo,readXpChild,readXpRoot,readXpDispatch,listXpOrders,listXpChildren,listXpRoots,listXpAllocationProjects,listXpProjectAllocations} from './xp-read-projections';
 import {inventoryUuid,requiredInventoryString} from '../inventory/inventory-validation';
@@ -167,7 +167,7 @@ export class XpProcurementController{
 @UseGuards(AuthGuard,PermissionGuard)
 export class XpInventoryController{
  constructor(private readonly prisma:PrismaService,private readonly access:ProjectAccessService,private readonly receipts:GoodsReceiptService,
-  private readonly storage:DocumentStorage,private readonly policy:DocumentPolicyService){}
+  private readonly storage:DocumentStorage,private readonly policy:DocumentPolicyService,private readonly audit:AuditService){}
  @Get('orders/:id/roots') @RequirePermissions('inventory.receiving.view','inventory.receipt.view','documents.document.view')
  async roots(@Req() r:AuthenticatedRequest,@Param('id') orderId:string){return {data:await listXpRoots(this.prisma,auth(r),this.access,id(orderId))};}
  @Get('projects/:id/children') @RequirePermissions('inventory.receiving.view','inventory.receipt.view')
@@ -180,6 +180,11 @@ export class XpInventoryController{
  async child(@Req() r:AuthenticatedRequest,@Param('id') childId:string){return {data:await readXpChild(this.prisma,auth(r),this.access,id(childId))};}
  @Post('roots') @UseGuards(CsrfGuard) @RequirePermissions('inventory.receiving.view','inventory.receiving.capture','inventory.receiving.link_po','inventory.receipt.view')
  async capture(@Req() r:AuthenticatedRequest,@Body() value:unknown){return {data:await captureXpDeliveryRoot(this.prisma,auth(r),this.access,value)};}
+ @Get('roots/:id/evidence/:evidenceId') @RequirePermissions('inventory.receiving.view','inventory.receipt.view','documents.document.view')
+ async evidenceDownload(@Req() r:AuthenticatedRequest,@Param('id') rootId:string,@Param('evidenceId') evidenceId:string){
+  const output=await downloadXpRootEvidence(this.prisma,auth(r),this.access,this.audit,this.storage,id(rootId),id(evidenceId));
+  return new StreamableFile(output.bytes,{type:output.mimeType,length:output.bytes.length,disposition:"attachment; filename*=UTF-8''"+encodeURIComponent(output.fileName)});
+ }
  @Post('roots/:id/evidence') @UseGuards(CsrfGuard)
  @RequirePermissions('inventory.receiving.view','inventory.receiving.edit','inventory.receipt.view','documents.document.view','documents.document.upload','documents.document.link')
  @UseInterceptors(FileInterceptor('file',{limits:{...documentUploadLimits(),fileSize:boundedUploadLimit(),fields:1,parts:2},storage:documentUploadStorage()}),new DocumentUploadCleanupInterceptor())

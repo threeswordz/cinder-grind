@@ -190,6 +190,20 @@ const rootStageChecks=(database)=>{
   rootSql(database,'ALTER TABLE public.'+table+' ENABLE TRIGGER '+trigger+';');startupCheck(database,runtime,runtimePassword,true);
  }
  assert.equal(rootSql(database,"SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgname='xp_po_allocation_final_proof' AND tgdeferrable AND tginitdeferred AND tgenabled='O';"),'2');
+ // A correctly named trigger can still lose an event or silently skip rows.
+ for(const variant of ['AFTER INSERT OR UPDATE','AFTER INSERT OR UPDATE OR DELETE']){
+  const condition=variant.endsWith('DELETE')?' WHEN (false)':'';
+  const restore='AFTER INSERT OR UPDATE OR DELETE';
+  const base='CREATE CONSTRAINT TRIGGER xp_po_allocation_final_proof ';
+  const drop='DROP TRIGGER xp_po_allocation_final_proof ON public.purchase_order_lines; ';
+  const target=' ON public.purchase_order_lines DEFERRABLE INITIALLY DEFERRED FOR EACH ROW';
+  const fn=' EXECUTE FUNCTION public.xp_po_allocation_final_proof();';
+  rootSql(database,drop+base+variant+target+condition+fn);
+  startupCheck(database,runtime,runtimePassword,false);
+  rootSql(database,drop+base+restore+target+fn);
+  startupCheck(database,runtime,runtimePassword,true);
+ }
+
  for(const fn of ['xp_root_lifecycle_receipt_proof()','xp_root_lifecycle_transition_proof()']){
   rootSql(database,'GRANT EXECUTE ON FUNCTION public.'+fn+' TO '+runtime+';');startupCheck(database,runtime,runtimePassword,false);
   rootSql(database,'REVOKE EXECUTE ON FUNCTION public.'+fn+' FROM '+runtime+';');startupCheck(database,runtime,runtimePassword,true);
