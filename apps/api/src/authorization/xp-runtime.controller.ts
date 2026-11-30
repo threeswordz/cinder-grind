@@ -1,0 +1,156 @@
+import {Body,Controller,Get,Post,Patch,Param,Req,UploadedFile,UseGuards,UseInterceptors,UnprocessableEntityException,ForbiddenException} from '@nestjs/common';
+import {FileInterceptor} from '@nestjs/platform-express';
+import {AuthGuard} from '../auth/auth.guard';
+import {CsrfGuard} from '../auth/csrf.guard';
+import {AuthenticatedRequest} from '../auth/auth.types';
+import {PermissionGuard} from '../authorization/permission.guard';
+import {RequirePermissions} from '../authorization/permissions.decorator';
+import {PrismaService} from '../prisma/prisma.service';
+import {ProjectAccessService} from '../projects/project-access.service';
+import {NumberSequenceService} from '../administration/number-sequence.service';
+import {AuditService} from '../audit/audit.service';
+import {ApprovalService} from '../approval/approval.service';
+import {PurchaseOrderService} from '../procurement/purchase-order.service';
+import {GoodsReceiptService} from '../inventory/goods-receipt.service';
+import {DocumentStorage} from '../documents/document-storage';
+import {DocumentPolicyService,documentMaxBytes,UploadedDocumentFile} from '../documents/document-policy.service';
+import {DocumentUploadCleanupInterceptor,documentUploadLimits,documentUploadStorage,readBoundedUploadedDocument} from '../documents/document-upload-storage';
+import {createConsolidatedPo} from '../procurement/xp-po-create';
+import {editConsolidatedPoDraft,reviseConsolidatedPo,submitConsolidatedPo} from '../procurement/xp-po-lifecycle';
+import {recordXpPoDispatch} from '../procurement/xp-po-dispatch';
+import {captureXpDeliveryRoot} from '../inventory/xp-root-capture';
+import {uploadXpRootEvidence} from '../inventory/xp-root-evidence';
+import {executeXpRootCheck} from './xp-root-binding';
+import {readXpPo,readXpChild,readXpRoot,readXpDispatch} from './xp-read-projections';
+import {inventoryUuid,requiredInventoryString} from '../inventory/inventory-validation';
+import {receivingVersion} from '../inventory/receiving-contract';
+
+function invalid():never{throw new UnprocessableEntityException({code:'XP_COMMAND_INVALID',detail:'Invalid command fields.'});}
+export function xpCommandBody(value:unknown,keys:readonly string[]){
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!keys.includes(k)))invalid();
+ return value as Record<string,unknown>;
+}
+function auth(r:AuthenticatedRequest){if(!r.auth)throw new ForbiddenException({code:'XP_AUTHORITY_DENIED'});return r.auth;}
+function ctx(r:AuthenticatedRequest){return {auth:auth(r),...(r.correlationId?{correlationId:r.correlationId}:{})};}
+function text(v:Record<string,unknown>,key:string,max:number){return requiredInventoryString(v,key,max);}
+function optionalText(v:Record<string,unknown>,key:string,max:number){
+ if(v[key]===undefined)return undefined;
+ if(typeof v[key]!=='string'||(v[key] as string).length>max)invalid();
+ return v[key] as string;
+}
+function id(value:unknown){return inventoryUuid(value,'id').toLowerCase();}
+function common(orderId:string,v:Record<string,unknown>){
+ return {orderId:id(orderId),requestKey:id(v.requestKey),expectedUpdatedAt:text(v,'expectedUpdatedAt',30)};
+}
+function decision(value:unknown){if(value!=='APPROVE'&&value!=='REJECT')invalid();return value;}
+function boundedUploadLimit(){return Math.min(documentMaxBytes(),25*1024*1024);}
+
+// The entire module is deliberately absent from AppModule until full admission.
+@Controller('xp/procurement')
+@UseGuards(AuthGuard,PermissionGuard)
+export class XpProcurementController{
+ constructor(private readonly prisma:PrismaService,private readonly access:ProjectAccessService,
+  private readonly numbers:NumberSequenceService,private readonly audit:AuditService,private readonly approvals:ApprovalService,
+  private readonly orders:PurchaseOrderService){}
+ private deps(){return {access:this.access,audit:this.audit,approvals:this.approvals};}
+ @Get('orders/:id') @RequirePermissions('procurement.po.view')
+ async get(@Req() r:AuthenticatedRequest,@Param('id') orderId:string){return {data:await readXpPo(this.prisma,auth(r),this.access,id(orderId))};}
+ @Post('orders') @UseGuards(CsrfGuard) @RequirePermissions('procurement.po.create')
+ async create(@Req() r:AuthenticatedRequest,@Body() value:unknown){
+  const v=xpCommandBody(value,['requestKey','awardIds','remarks']);
+  if(!Array.isArray(v.awardIds)||!v.awardIds.length||v.awardIds.length>200)invalid();
+  const remarks=v.remarks===null?null:optionalText(v,'remarks',5000)??null;
+  return {data:await createConsolidatedPo(this.prisma,auth(r),{access:this.access,numbers:this.numbers,audit:this.audit},
+   {requestKey:id(v.requestKey),awardIds:v.awardIds.map(id),remarks},r.correlationId)};
+ }
+ @Patch('orders/:id') @UseGuards(CsrfGuard) @RequirePermissions('procurement.po.edit')
+ async edit(@Req() r:AuthenticatedRequest,@Param('id') orderId:string,@Body() value:unknown){
+  const v=xpCommandBody(value,['requestKey','expectedUpdatedAt','header','lines']);
+  if(v.lines!==undefined&&(!Array.isArray(v.lines)||v.lines.length>200))invalid();
+  if(v.header!==undefined&&(!v.header||typeof v.header!=='object'||Array.isArray(v.header)))invalid();
+  // The domain normalizer validates every nested field, decimal, identity and patch.
+  const command={...common(orderId,v),...(v.header===undefined?{}:{header:v.header}),...(v.lines===undefined?{}:{lines:v.lines})};
+  return {data:await editConsolidatedPoDraft(this.prisma,auth(r),this.deps(),command as Parameters<typeof editConsolidatedPoDraft>[3])};
+ }
+ @Post('orders/:id/revise') @UseGuards(CsrfGuard) @RequirePermissions('procurement.po.revise')
+ async revise(@Req() r:AuthenticatedRequest,@Param('id') orderId:string,@Body() value:unknown){
+  const v=xpCommandBody(value,['requestKey','expectedUpdatedAt','reason']);
+  return {data:await reviseConsolidatedPo(this.prisma,auth(r),this.deps(),{...common(orderId,v),reason:text(v,'reason',5000)})};
+ }
+ @Post('orders/:id/submit') @UseGuards(CsrfGuard) @RequirePermissions('procurement.po.submit')
+ async submit(@Req() r:AuthenticatedRequest,@Param('id') orderId:string,@Body() value:unknown){
+  const v=xpCommandBody(value,['requestKey','expectedUpdatedAt','workflowCode']);
+  return {data:await submitConsolidatedPo(this.prisma,auth(r),this.deps(),{...common(orderId,v),workflowCode:text(v,'workflowCode',80)})};
+ }
+ @Post('orders/:id/decision') @UseGuards(CsrfGuard) @RequirePermissions('procurement.po.approve')
+ async decide(@Req() r:AuthenticatedRequest,@Param('id') orderId:string,@Body() value:unknown){
+  const v=xpCommandBody(value,['action','comment']);
+  return {data:await this.orders.decideConsolidatedXp(ctx(r),id(orderId),decision(v.action),optionalText(v,'comment',10000))};
+ }
+ @Get('orders/:id/dispatch') @RequirePermissions('procurement.po.view')
+ async dispatchHistory(@Req() r:AuthenticatedRequest,@Param('id') orderId:string){
+  return {data:await readXpDispatch(this.prisma,auth(r),this.access,id(orderId))};
+ }
+ @Post('orders/:id/dispatch') @UseGuards(CsrfGuard) @RequirePermissions('procurement.po.edit','procurement.po.view')
+ async dispatch(@Req() r:AuthenticatedRequest,@Param('id') orderId:string,@Body() value:unknown){
+  const v=xpCommandBody(value,['requestKey','kind','channel','recipient','evidenceReference','acknowledgesEventId']);
+  if((v.kind!=='DISPATCH'&&v.kind!=='ACKNOWLEDGMENT')||(v.channel!=='EMAIL'&&v.channel!=='LINE'))invalid();
+  return {data:await recordXpPoDispatch(this.prisma,auth(r),this.access,this.audit,{orderId:id(orderId),requestKey:id(v.requestKey),
+   kind:v.kind,channel:v.channel,recipient:text(v,'recipient',320),evidenceReference:text(v,'evidenceReference',1200),
+   acknowledgesEventId:v.acknowledgesEventId==null?null:id(v.acknowledgesEventId)})};
+ }
+}
+
+@Controller('xp/inventory')
+@UseGuards(AuthGuard,PermissionGuard)
+export class XpInventoryController{
+ constructor(private readonly prisma:PrismaService,private readonly access:ProjectAccessService,private readonly receipts:GoodsReceiptService,
+  private readonly storage:DocumentStorage,private readonly policy:DocumentPolicyService){}
+ @Get('roots/:id') @RequirePermissions('inventory.receiving.view','inventory.receipt.view','documents.document.view')
+ async root(@Req() r:AuthenticatedRequest,@Param('id') rootId:string){return {data:await readXpRoot(this.prisma,auth(r),this.access,id(rootId))};}
+ @Get('children/:id') @RequirePermissions('inventory.receiving.view','inventory.receipt.view')
+ async child(@Req() r:AuthenticatedRequest,@Param('id') childId:string){return {data:await readXpChild(this.prisma,auth(r),this.access,id(childId))};}
+ @Post('roots') @UseGuards(CsrfGuard) @RequirePermissions('inventory.receiving.view','inventory.receiving.capture','inventory.receiving.link_po','inventory.receipt.view')
+ async capture(@Req() r:AuthenticatedRequest,@Body() value:unknown){return {data:await captureXpDeliveryRoot(this.prisma,auth(r),this.access,value)};}
+ @Post('roots/:id/evidence') @UseGuards(CsrfGuard)
+ @RequirePermissions('inventory.receiving.view','inventory.receiving.edit','inventory.receipt.view','documents.document.view','documents.document.upload','documents.document.link')
+ @UseInterceptors(FileInterceptor('file',{limits:{...documentUploadLimits(),fileSize:boundedUploadLimit(),fields:1,parts:2},storage:documentUploadStorage()}),new DocumentUploadCleanupInterceptor())
+ async evidence(@Req() r:AuthenticatedRequest,@Param('id') rootId:string,@UploadedFile() file:UploadedDocumentFile|undefined,@Body() value:unknown){
+  const envelope=xpCommandBody(value,['metadata']);
+  if(typeof envelope.metadata!=='string'||envelope.metadata.length>65536||!file)invalid();
+  let metadata:unknown;try{metadata=JSON.parse(envelope.metadata);}catch{invalid();}
+  const v=xpCommandBody(metadata,['requestKey','expectedVersion','documentTypeId','purpose','signatureConfirmed','supersedesId','reason']);
+  const bytes=await readBoundedUploadedDocument(file,boundedUploadLimit());
+  return {data:await uploadXpRootEvidence(this.prisma,auth(r),this.access,this.storage,this.policy,{...v,rootId:id(rootId)},
+   {originalname:file.originalname,mimetype:file.mimetype,size:file.size,buffer:bytes})};
+ }
+ @Post('children/:id/check') @UseGuards(CsrfGuard) @RequirePermissions('inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view')
+ async check(@Req() r:AuthenticatedRequest,@Param('id') childId:string,@Body() value:unknown){
+  const v=xpCommandBody(value,['requestKey','expectedRootVersion','reason']);
+  await executeXpRootCheck(this.prisma,auth(r),this.access,this.storage,id(childId),
+   {requestKey:id(v.requestKey),expectedRootVersion:receivingVersion(v.expectedRootVersion),reason:text(v,'reason',1000)});
+  return {data:{id:id(childId)}};
+ }
+ @Post('receipts') @UseGuards(CsrfGuard) @RequirePermissions('inventory.receipt.create','inventory.receiving.view','documents.document.view')
+ async createReceipt(@Req() r:AuthenticatedRequest,@Body() value:unknown){
+  return {data:await this.receipts.createConsolidatedXp(ctx(r),this.storage,value)};
+ }
+ @Post('receipts/:id/submit') @UseGuards(CsrfGuard) @RequirePermissions('inventory.receipt.submit','inventory.receiving.view','documents.document.view')
+ async submit(@Req() r:AuthenticatedRequest,@Param('id') receiptId:string,@Body() value:unknown){
+  const v=xpCommandBody(value,['workflowCode','conversionBusinessDate']);
+  return {data:await this.receipts.submitConsolidatedXp(ctx(r),this.storage,id(receiptId),text(v,'workflowCode',80),optionalText(v,'conversionBusinessDate',10))};
+ }
+ @Post('receipts/:id/decision') @UseGuards(CsrfGuard) @RequirePermissions('inventory.receipt.approve','inventory.receiving.view','documents.document.view')
+ async decide(@Req() r:AuthenticatedRequest,@Param('id') receiptId:string,@Body() value:unknown){
+  const v=xpCommandBody(value,['action','postKey','comment']);
+  const action=decision(v.action);
+  if(action==='REJECT'&&v.postKey!==undefined)invalid();
+  return {data:await this.receipts.decideConsolidatedXp(ctx(r),this.storage,id(receiptId),action,
+   action==='APPROVE'?text(v,'postKey',120):undefined,optionalText(v,'comment',10000))};
+ }
+ @Post('receipts/:id/reverse') @UseGuards(CsrfGuard) @RequirePermissions('inventory.receipt.reverse','inventory.receipt.view')
+ async reverse(@Req() r:AuthenticatedRequest,@Param('id') receiptId:string,@Body() value:unknown){
+  const v=xpCommandBody(value,['reversalKey','reason']);
+  return {data:await this.receipts.reverseConsolidatedXp(ctx(r),id(receiptId),text(v,'reversalKey',120),text(v,'reason',10000))};
+ }
+}

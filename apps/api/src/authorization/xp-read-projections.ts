@@ -5,6 +5,7 @@ import {AuthenticatedUserContext} from '../auth/auth.types';
 import {ProjectAccessService} from '../projects/project-access.service';
 import {withXpAuthorityRead} from './xp-authority-transaction';
 import {resolveXpAffectedRevisionScope} from './xp-allocation-source';
+import {bindXpPoFamily} from '../procurement/xp-po-lifecycle';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function deny():never{throw new ForbiddenException({code:'XP_READ_DENIED',detail:'Current authority does not permit this operation.'});}
@@ -65,7 +66,7 @@ const orderShape=Prisma.validator<Prisma.PurchaseOrderSelect>()({
  discountAmount:true,freightAmount:true,additionalChargeAmount:true,vatRatePercent:true,
  approvalInstance:{select:{approvalState:true}},lines:{orderBy:{lineNo:'asc'},select:{
   id:true,lineNo:true,allocationProjectId:true,allocationCompanyId:true,lineType:true,description:true,materialId:true,
-  materialCodeSnapshot:true,quantity:true,uomCodeSnapshot:true,unitPrice:true,amount:true,wbsId:true,costCodeId:true,remarks:true,
+  materialCodeSnapshot:true,quantity:true,uomId:true,uomCodeSnapshot:true,unitPrice:true,amount:true,wbsId:true,costCodeId:true,remarks:true,
  }},
 });
 export async function readXpPo(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,orderId:string){
@@ -94,8 +95,49 @@ export async function readXpPo(prisma:PrismaService,request:AuthenticatedUserCon
    freightAmount:order.freightAmount?.toFixed(2)??null,additionalChargeAmount:order.additionalChargeAmount?.toFixed(2)??null,
    vatRatePercent:order.vatRatePercent?.toFixed(2)??null,
    lines:order.lines.map(l=>({id:l.id,lineNo:l.lineNo,projectId:l.allocationProjectId,lineType:l.lineType,description:l.description,
-    materialId:l.materialId,materialCode:l.materialCodeSnapshot,quantity:l.quantity.toFixed(4),uomCode:l.uomCodeSnapshot,
+    materialId:l.materialId,materialCode:l.materialCodeSnapshot,quantity:l.quantity.toFixed(4),uomId:l.uomId,uomCode:l.uomCodeSnapshot,
     unitPrice:l.unitPrice.toFixed(4),amount:l.amount.toFixed(8),wbsId:l.wbsId,costCodeId:l.costCodeId,remarks:l.remarks}))};
  });
 }
 // Held read adapters: no controller registration or new runtime ACL.
+
+export async function readXpRoot(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,rootId:string){
+ validateId(rootId);
+ return withXpAuthorityRead(prisma,request,async context=>{
+  const {tx,auth}=context;
+  if(!['inventory.receiving.view','inventory.receipt.view','documents.document.view'].every(p=>auth.permissions.includes(p)))deny();
+  const anchor=await tx.xpDeliveryRoot.findFirst({where:{id:rootId,companyId:auth.companyId},select:{id:true,createdByUserId:true,purchaseOrderId:true}});
+  if(!anchor)deny();
+  const maker=anchor.createdByUserId===auth.userId&&auth.permissions.includes('inventory.receiving.capture');
+  const checker=auth.roleCodes.includes('PROCUREMENT_OFFICER')&&auth.permissions.includes('inventory.receiving.check');
+  if(!maker&&!checker)deny();
+  const family=await bindXpPoFamily(context,access,anchor.purchaseOrderId);
+  const root=await tx.xpDeliveryRoot.findFirst({where:{id:anchor.id,companyId:auth.companyId,purchaseOrderId:family.order.id},
+   select:{id:true,purchaseOrderId:true,warehouseId:true,version:true,status:true,receivedAt:true,receiverName:true,externalReference:true,
+    children:{orderBy:{id:'asc'},select:childShape},owners:{select:{evidence:{select:{id:true,purpose:true,signatureConfirmed:true,recordedAt:true,supersedesId:true}},
+    document:{select:{isActive:true}}}}}});
+  if(!root||!root.children.length||root.children.some(c=>!family.projectIds.includes(c.projectId)))deny();
+  const children=root.children.map(projectXpChild);
+  const evidence=root.owners.flatMap(o=>o.evidence.map(e=>({...e,active:o.document.isActive})));
+  const superseded=new Set(evidence.flatMap(e=>e.supersedesId?[e.supersedesId]:[]));
+  return {id:root.id,orderId:root.purchaseOrderId,warehouseId:root.warehouseId,version:root.version,status:root.status,
+   receivedAt:root.receivedAt.toISOString(),receiverName:root.receiverName,externalReference:root.externalReference,
+   children,evidence:evidence.map(e=>({id:e.id,purpose:e.purpose,signatureConfirmed:e.signatureConfirmed,recordedAt:e.recordedAt.toISOString(),
+    active:e.active&&!superseded.has(e.id),supersedesId:e.supersedesId}))};
+ });
+}
+
+export async function readXpDispatch(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,orderId:string){
+ validateId(orderId);
+ return withXpAuthorityRead(prisma,request,async context=>{
+  const {tx,auth}=context;
+  if(!auth.permissions.includes('procurement.po.view'))deny();
+  const family=await bindXpPoFamily(context,access,orderId);
+  const projects=[...new Set(family.order.lines.map(l=>l.allocationProjectId))].sort();
+  const rows=await tx.xpPoDispatchEvent.findMany({where:{companyId:auth.companyId,purchaseOrderId:orderId},
+   orderBy:[{recordedAt:'asc'},{id:'asc'}],select:{id:true,projectIds:true,kind:true,channel:true,recipient:true,evidenceReference:true,pdfFileName:true,acknowledgesEventId:true,recordedAt:true}});
+  if(rows.some(r=>JSON.stringify(r.projectIds)!==JSON.stringify(projects)))deny();
+  return rows.map(r=>({id:r.id,kind:r.kind,channel:r.channel,recipient:r.recipient,evidenceReference:r.evidenceReference,
+   pdfFileName:r.pdfFileName,acknowledgesEventId:r.acknowledgesEventId,recordedAt:r.recordedAt.toISOString()}));
+ });
+}
