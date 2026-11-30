@@ -7,7 +7,11 @@ export const xpRuntimeRoleSql = Prisma.sql`
 WITH
   actor AS (SELECT oid, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls
             FROM pg_catalog.pg_roles WHERE rolname=session_user),
-  protected_tables(name) AS (VALUES ('xp_company_authority_epoch'),('xp_receiving_check_origins'),('xp_receiving_check_invalidations'),('permissions')),
+  dormant_root_tables(name) AS (VALUES ('xp_delivery_roots'),('xp_delivery_root_lines'),('xp_root_document_owners'),
+    ('xp_delivery_root_evidence'),('xp_root_checks'),('xp_child_verified_bindings')),
+  dormant_root_oids AS (SELECT pg_catalog.to_regclass('public.'||name) AS oid FROM dormant_root_tables),
+  protected_tables(name) AS (SELECT name FROM dormant_root_tables UNION ALL
+    SELECT name FROM (VALUES ('xp_company_authority_epoch'),('xp_receiving_check_origins'),('xp_receiving_check_invalidations'),('permissions')) p(name)),
   authority_tables(name) AS (VALUES ('companies'),('users'),('user_sessions'),('roles'),('user_roles'),('role_permissions'),('employees'),('projects'),('project_members'),('approval_workflows'),('approval_steps'),('approval_step_roles'),('permissions')),
   api_functions(signature, required_execute) AS (VALUES
     ('public.xp_authority_epoch_shared(uuid)',true),
@@ -21,7 +25,8 @@ WITH
     ('public.xp_authority_row_company(text,jsonb)',false),
     ('public.xp_authority_runtime_guard()',false),
     ('public.xp_check_proof_immutable()',false),
-    ('public.xp_security_audit_immutable()',false)
+    ('public.xp_security_audit_immutable()',false),
+    ('public.xp_root_stage_hold()',false),('public.xp_root_legacy_child_hold()',false),('public.xp_root_document_link_hold()',false)
   ),
   -- Minimum shared-path DML contract, not the complete ERP ACL inventory.
   -- Table-level grants are required for Prisma's full-row reads/RETURNING.
@@ -49,6 +54,11 @@ WITH
     UNION ALL SELECT pg_catalog.to_regclass('public.xp_receiving_check_invalidations'), 'xp_check_invalidation_immutable', 'public.xp_check_proof_immutable()'
     UNION ALL SELECT pg_catalog.to_regclass('public.xp_receiving_check_invalidations'), 'xp_check_invalidation_no_truncate', 'public.xp_check_proof_immutable()'
     UNION ALL SELECT pg_catalog.to_regclass('public.audit_logs'), 'xp_security_audit_immutable', 'public.xp_security_audit_immutable()'
+    UNION ALL SELECT oid, 'xp_root_stage_hold', 'public.xp_root_stage_hold()' FROM dormant_root_oids
+    UNION ALL SELECT oid, 'xp_root_stage_no_truncate', 'public.xp_root_stage_hold()' FROM dormant_root_oids
+    UNION ALL SELECT pg_catalog.to_regclass('public.receiving_deliveries'), 'xp_root_legacy_child_hold', 'public.xp_root_legacy_child_hold()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.receiving_delivery_lines'), 'xp_root_legacy_child_hold', 'public.xp_root_legacy_child_hold()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.document_links'), 'xp_root_document_link_hold', 'public.xp_root_document_link_hold()'
   )
 SELECT
   session_user=current_user AND current_setting('session_replication_role')='origin'
@@ -67,6 +77,9 @@ SELECT
   NOT EXISTS (SELECT 1 FROM table_oids WHERE oid IS NULL OR
     pg_catalog.has_table_privilege(session_user,oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
     OR pg_catalog.has_any_column_privilege(session_user,oid,'INSERT,UPDATE,REFERENCES')) AS "protectedTables",
+  NOT EXISTS (SELECT 1 FROM dormant_root_oids WHERE oid IS NULL
+    OR pg_catalog.has_table_privilege(session_user,oid,'SELECT')
+    OR pg_catalog.has_any_column_privilege(session_user,oid,'SELECT')) AS "dormantRootReadHold",
   NOT EXISTS (SELECT 1 FROM authority_oids WHERE oid IS NULL OR pg_catalog.has_table_privilege(session_user,oid,'TRUNCATE,TRIGGER')) AS "authorityTableGuards",
   -- Admission must prove the actual restricted reader can resolve authority
   -- and durable proof, not merely that write privileges are absent.
@@ -90,7 +103,7 @@ SELECT
 
 export const xpRuntimeRoleChecks = [
   'safeLogin','noTriggerBypass','noMembership','notOwner','noDdl','protectedTables',
-  'authorityTableGuards','authorityReadAccess','sharedOperationAccess','auditAppendOnly','functionPrivileges','triggersEnabled',
+  'authorityTableGuards','dormantRootReadHold','authorityReadAccess','sharedOperationAccess','auditAppendOnly','functionPrivileges','triggersEnabled',
 ] as const;
 type Check = typeof xpRuntimeRoleChecks[number];
 type RoleCheckRow = Record<Check, boolean>;
