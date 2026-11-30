@@ -8,7 +8,7 @@ import { dirname, resolve, join } from 'node:path';
 const MAGIC=Buffer.from('ERPBAK01');
 const HEADER=20,TAG=16;
 const SHA=/^[0-9a-f]{64}$/;
-const NAMES=new Set(['database.dump','documents.tar.gz','manifest.json','postgresql.custom','m7-paired-manifest.json']);
+const NAMES=new Set(['database.dump','documents.tar.gz','manifest.json','postgresql.custom','m7-paired-manifest.json','RECOVERY-SET.READY']);
 const deny=()=>{throw Error('ENCRYPTED_RECOVERY_ARTIFACT_HOLD');};
 const need=(condition)=>{if(!condition)deny();};
 const same=(a,b)=>['dev','ino','size','mode','uid','nlink','mtimeMs','ctimeMs'].every(k=>a[k]===b[k]);
