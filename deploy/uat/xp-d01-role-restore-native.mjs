@@ -7,6 +7,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 
+const pairOnly=process.argv.length===3&&process.argv[2]==='--pair-only';
+assert(process.argv.length===2||pairOnly,'unsupported operator arguments');
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const runner=fileURLToPath(new URL('../../apps/api/scripts/verify-xp-runtime-role.mjs',import.meta.url));
 assert(existsSync(fileURLToPath(new URL('../../apps/api/dist/authorization/xp-runtime-role-preflight.js',import.meta.url))));
@@ -49,6 +51,17 @@ const pairCheck=(ownerDb,appDb,pass,mode='after-migrate',appLogin=runtime,appPas
  if(pass){assert(!failure,'expected database-pair pass');assert.match(output,/XP_DATABASE_PAIR_PASS/);}
  else assert(failure&&failure.status===1&&String(failure.stderr).includes('XP_DATABASE_PAIR_HOLD'),'expected database-pair hold');
 };
+const startupCheck=(database,login,secret,pass,leaked=false)=>{
+ const lifecycle=fileURLToPath(new URL('../../apps/api/dist/prisma/prisma.service.js',import.meta.url));
+ const env={...process.env,DATABASE_URL:url(database,login,secret),NODE_ENV:'production'};
+ delete env.XP_MIGRATION_DATABASE_URL;
+ if(leaked)env.XP_MIGRATION_DATABASE_URL=url(database,'postgres',password);
+ const program="const {PrismaService}=require(process.argv[1]); const p=new PrismaService(); (async()=>{try{await p.onModuleInit();console.log('XP_STARTUP_PASS')}catch{console.error('XP_STARTUP_HOLD');process.exitCode=1}finally{await p.onModuleDestroy()}})()";
+ let output='',failure;
+ try{output=execFileSync(process.execPath,['-e',program,lifecycle],{cwd:root,env,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']});}catch(error){failure=error}
+ if(pass){assert(!failure,'expected startup role pass');assert.match(output,/XP_STARTUP_PASS/);}
+ else assert(failure&&failure.status===1&&String(failure.stderr).includes('XP_STARTUP_HOLD'),'expected startup role hold');
+};
 const rebuild=(database)=>{
  // Synthetic fixture privilege reconstruction ONLY. Production grant design
  // and restricted write-interface admission remain separate mandatory gates.
@@ -74,6 +87,10 @@ try{
  pairCheck(primary,primary,true,'before-migrate');
  pairCheck(primary,primary,true);
  pairCheck(primary,primary,false,'after-migrate','postgres',password);
+ startupCheck(primary,runtime,runtimePassword,true);
+ startupCheck(primary,'postgres',password,false);
+ startupCheck(primary,runtime,runtimePassword,false,true);
+ if(!pairOnly){
  stage='positive and negative privilege checks';
  check(primary,true);
  check(primary,false,'postgres',password);
@@ -101,17 +118,21 @@ try{
  sql(primary,'REVOKE EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid) FROM PUBLIC;');
  sql(primary,'ALTER TABLE public.users DISABLE TRIGGER xp_authority_runtime_guard;');check(primary,false);
  sql(primary,'ALTER TABLE public.users ENABLE TRIGGER xp_authority_runtime_guard;');check(primary,true);
+ }
  stage='separate restore';
  pod(['exec',id,'pg_dump','-U','postgres','-d',primary,'-Fc','-f','/tmp/xp-role.dump']);
  sql('postgres','CREATE DATABASE '+restored+';');
  pod(['exec',id,'pg_restore','-U','postgres','-d',restored,'--exit-on-error','--no-owner','--no-privileges','/tmp/xp-role.dump']);
- check(restored,false);
+ if(!pairOnly)check(restored,false);
+ startupCheck(restored,runtime,runtimePassword,false);
  pairCheck(restored,restored,false,'restore-drill');
  assert.equal(sql(restored,'SELECT count(*) FROM public.xp_company_authority_epoch WHERE last_writer_tx IS NOT NULL;'),'0');
- rebuild(restored);check(restored,true);
+ rebuild(restored);if(!pairOnly)check(restored,true);
+ startupCheck(restored,runtime,runtimePassword,true);
  pairCheck(restored,restored,true,'restore-drill');
  pairCheck(primary,restored,false);
  pairCheck(primary,primary,false,'restore-drill');
+ if(!pairOnly){
  // Restored database ACL reconstruction cannot clear cluster parameter grants.
  sql(restored,'GRANT SET ON PARAMETER session_replication_role TO PUBLIC;');check(restored,false);
  sql(restored,'REVOKE SET ON PARAMETER session_replication_role FROM PUBLIC;');check(restored,true);
@@ -121,6 +142,7 @@ try{
   replicationRoleAlterSystemDenied:true,restoredClusterParameterGrantDenied:true,roleMembershipDenied:true,columnGrantDenied:true,internalHelperDenied:true,
   dormantOriginDenied:true,publicExecuteDenied:true,disabledGuardDenied:true,restoreBeforeAclRebuildDenied:true,
   syntheticAclRebuildVerified:true,distinctMigrationRuntimeLogins:true,wrongTargetDenied:true,restorePairBeforeAclDenied:true,restorePairAfterAclPass:true,sourceAliasDenied:true,actualRuntimeGrantsChanged:false,fullSecurityAdmission:false}));
+ }else console.log(JSON.stringify({status:'XP_D01_DATABASE_PAIR_STARTUP_PASS',postgres:'17.11',distinctLogins:true,wrongTargetDenied:true,sourceAliasDenied:true,restoreBeforeAclDenied:true,restoreAfterAclPass:true,runtimeStartupPass:true,ownerStartupDenied:true,leakedCredentialDenied:true,restoredStartupPass:true,priorPrivilegeCasesNotRepeated:true,fullSecurityAdmission:false}));
 }catch{
  console.error('XP_D01_ROLE_RESTORE_PREFLIGHT_HOLD stage='+stage);
  process.exitCode=1;
