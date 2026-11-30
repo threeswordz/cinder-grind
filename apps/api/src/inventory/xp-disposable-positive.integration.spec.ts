@@ -11,6 +11,7 @@ import {AppModule} from '../app.module';
 import {XpHeldRuntimeModule} from '../authorization/xp-held-runtime.module';
 import {ProblemDetailsFilter} from '../common/problem-details.filter';
 import {PrismaService} from '../prisma/prisma.service';
+import {MaterialUomService} from '../master-data/material-uom.service';
 import {receivingFixture} from './receiving-test-fixture';
 
 @Module({imports:[AppModule,XpHeldRuntimeModule]})
@@ -47,14 +48,14 @@ async function admitFixture(db:PrismaService){
 }
 
 type Fixture=Awaited<ReturnType<typeof receivingFixture>>;
-async function awardFor(db:PrismaService,f:Fixture,projectId:string,qty:number){
- const {procurement,sourcing,buyer,buyerChecker,prWorkflow,company,supplier,material,uom,costCode}=f;
- const wbs=await db.wbsElement.create({data:{projectId,wbsCode:'XP-01',wbsName:'Synthetic XP'}});
+async function awardFor(db:PrismaService,f:Fixture,projectId:string,qty:number,materialId=f.material.id){
+ const {procurement,sourcing,buyer,buyerChecker,prWorkflow,company,supplier,uom,costCode}=f;
+ const wbs=await db.wbsElement.create({data:{projectId,wbsCode:'XP-'+randomUUID().slice(0,8),wbsName:'Synthetic XP'}});
  const today=new Date(new Date().toISOString().slice(0,10)+'T00:00:00.000Z');
  const later=new Date(today.getTime()+14*86400000);
  const quantity=new Prisma.Decimal(qty);
  const request=await procurement.createRequest({auth:buyer.auth},projectId,'Synthetic XP demand');
- const line=await procurement.createLine({auth:buyer.auth},request.id,{lineType:'MATERIAL',materialId:material.id,quantity,
+ const line=await procurement.createLine({auth:buyer.auth},request.id,{lineType:'MATERIAL',materialId,quantity,
   uomId:uom.id,wbsId:wbs.id,costCodeId:costCode.id,requiredOnSite:later});
  await procurement.submitRequest({auth:buyer.auth},request.id,prWorkflow.workflowCode);
  await procurement.approveRequest({auth:buyerChecker.auth},request.id,'Synthetic demand approved');
@@ -87,7 +88,7 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
  try{
   await db.$connect();
   await admitFixture(db);
-  const f=await receivingFixture(db);
+  const f=await receivingFixture(db,true);
   const {company,project,unassigned:second,buyer,buyerChecker,store,jai,pm}=f;
   await db.role.update({where:{id:jai.role.id},data:{roleCode:'PROCUREMENT_OFFICER'}});
   await db.role.update({where:{id:pm.role.id},data:{roleCode:'PROJECT_MANAGER'}});
@@ -117,7 +118,7 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   const purchase='/xp/procurement/orders',inventory='/xp/inventory';
   const key=()=>({requestKey:randomUUID()});
   type Saved={id:string};
-  type Order={id:string;updatedAt:string;lines:Array<{id:string;projectId:string;quantity:string}>};
+  type Order={id:string;updatedAt:string;lines:Array<{id:string;projectId:string;materialId:string;quantity:string}>};
   let {id}=await call<Saved>(buyer,purchase,'POST',{...key(),awardIds:[a.id],remarks:'Synthetic incomplete'});
   let path=purchase+'/'+id;
   let order=await call<Order>(buyer,path);
@@ -125,9 +126,9 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   await call(buyer,path+'/submit','POST',{...key(),expectedUpdatedAt:order.updatedAt,workflowCode:f.poWorkflow.workflowCode},403);
   await call(buyer,path,'PATCH',{...key(),expectedUpdatedAt:order.updatedAt,addAwardIds:[b.id],
    header:{discountAmount:'0',freightAmount:'0',additionalChargeAmount:'0',vatRatePercent:'7'}});
-  const approve=async()=>{
+  const approve=async(expectedQuantities=[2,18])=>{
    order=await call<Order>(buyer,path);
-   assert.deepEqual(order.lines.map(line=>Number(line.quantity)).sort((x,y)=>x-y),[2,18]);
+   assert.deepEqual(order.lines.map(line=>Number(line.quantity)).sort((x,y)=>x-y),expectedQuantities);
    await call(buyer,path+'/submit','POST',{...key(),expectedUpdatedAt:order.updatedAt,workflowCode:f.poWorkflow.workflowCode});
    const decision=await call<{approvalState:string}>(buyerChecker,path+'/decision','POST',{action:'APPROVE'});
    assert.equal(decision.approvalState,'APPROVED');
@@ -146,18 +147,22 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   type Root={id:string;version:number;status:string;children:Child[];evidence:Array<{id:string;purpose:string}>};
   const receiptHistory:string[]=[];
   let pendingReversals:string[]=[];
-  const receive=async(warehouseId:string,parts:Array<[string,number]>,returnFirst=false)=>{
-   const total=parts.reduce((sum,[,qty])=>sum+qty,0).toString();
+  const receive=async(warehouseId:string,parts:Array<[string,number,string?]>,returnFirst=false,convertedStockUomId?:string)=>{
+   const materials=[...new Set(parts.map(([, ,materialId])=>materialId??f.material.id))];
+   const physicalLines=materials.map(materialId=>{
+    const total=parts.filter(([, ,m])=>(m??f.material.id)===materialId).reduce((sum,[,qty])=>sum+qty,0).toString();
+    return {materialId,uomId:f.uom.id,observedQuantity:total,goodQuantity:total};
+   });
    const body={...key(),orderId:id,warehouseId,receivedAt:new Date(Date.now()-60000).toISOString(),
-    receiverName:'Synthetic Store',reason:'Synthetic physical receipt',physicalLines:[{materialId:f.material.id,uomId:f.uom.id,observedQuantity:total,goodQuantity:total}],
-    allocations:parts.map(([projectId,qty])=>({physicalLineNo:1,purchaseOrderLineId:order.lines.find(line=>line.projectId===projectId)!.id,
+    receiverName:'Synthetic Store',reason:'Synthetic physical receipt',physicalLines,
+    allocations:parts.map(([projectId,qty,materialId=f.material.id])=>({physicalLineNo:materials.indexOf(materialId)+1,purchaseOrderLineId:order.lines.find(line=>line.projectId===projectId&&line.materialId===materialId)!.id,
      observedQuantity:String(qty),goodQuantity:String(qty),condition:'NORMAL',note:'Synthetic bag count',qualityRequired:false}))};
    const rootId=(await call<Saved>(store,inventory+'/roots','POST',body)).id;
    assert.equal((await call<Saved>(store,inventory+'/roots','POST',body)).id,rootId);
    const rootPath=inventory+'/roots/'+rootId;
    let root=await call<Root>(store,rootPath);
    assert.equal(root.status,'HELD');
-   assert.equal(root.children.length,parts.length);
+   assert.equal(root.children.length,new Set(parts.map(([p])=>p)).size);
    await call(jai,inventory+'/children/'+root.children[0]!.id+'/check','POST',{...key(),expectedRootVersion:root.version,reason:'Missing evidence must hold'},403);
    for(const purpose of ['DELIVERY_NOTE','RECEIVER_SIGNATURE','CONDITION_PHOTO']){
     const form=new FormData();
@@ -188,18 +193,41 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    for(const child of root.children){
     const receipt=(await call<Saved>(store,inventory+'/receipts','POST',{...key(),childId:child.id,expectedChildVersion:child.version})).id;
     const receiptPath=inventory+'/receipts/'+receipt;
-    await call(store,receiptPath+'/submit','POST',{workflowCode:f.receiptWorkflow.workflowCode});
+    const expectedParts=parts.filter(([p])=>p===child.projectId);
+    const converted=!!convertedStockUomId&&expectedParts.some(([, ,m])=>(m??f.material.id)===f.material.id);
+    if(converted){
+     await call(store,receiptPath+'/submit','POST',{workflowCode:f.receiptWorkflow.workflowCode},422);
+     assert.equal((await db.goodsReceipt.findUniqueOrThrow({where:{id:receipt}})).submittedAt,null);
+     assert.equal(await db.materialUomReceiptSourcePin.count({where:{receiptId:receipt}}),0);
+     assert.equal(await db.xpGrOriginalUnitPin.count({where:{receiptId:receipt}}),0);
+    }
+    await call(store,receiptPath+'/submit','POST',{workflowCode:f.receiptWorkflow.workflowCode,...(converted?{conversionBusinessDate:'2026-11-19'}:{})});
     const posted=await call<{approvalState:string}>(pm,receiptPath+'/decision','POST',{action:'APPROVE',postKey:randomUUID()});
     assert.equal(posted.approvalState,'APPROVED');
     receiptHistory.push(receipt);
     const row=await db.goodsReceipt.findUniqueOrThrow({where:{id:receipt},include:{items:true}});
     assert.equal(row.projectId,child.projectId);
     assert.equal(row.warehouseId,warehouseId);
-    assert.equal(row.items[0]!.quantity.toNumber(),parts.find(([p])=>p===child.projectId)![1]);
+    assert.equal(row.items.length,expectedParts.length);
     assert.ok(row.postedAt);
-    const effects=await db.stockTransaction.findMany({where:{goodsReceiptId:receipt}});
-    assert.deepEqual(effects.map(effect=>[effect.projectId,effect.warehouseId,effect.quantity.toFixed(4)]),
-     [[child.projectId,warehouseId,row.items[0]!.quantity.toFixed(4)]]);
+    const effects=await db.stockTransaction.findMany({where:{goodsReceiptId:receipt},include:{materialUomEffectPin:true}});
+    assert.equal(effects.length,expectedParts.length);
+    for(const [,qty,materialId=f.material.id] of expectedParts){
+     const item=row.items.find(i=>i.materialId===materialId);assert.ok(item);
+     assert.equal(item.quantity.toNumber(),qty);assert.equal(item.uomId,f.uom.id);
+     const effect=effects.find(e=>e.goodsReceiptItemId===item.id);assert.ok(effect);
+     const isConverted=converted&&materialId===f.material.id;
+     assert.deepEqual([effect.projectId,effect.warehouseId,effect.uomId,effect.quantity.toNumber()],
+      [child.projectId,warehouseId,isConverted?convertedStockUomId:f.uom.id,isConverted?qty*20:qty]);
+     const source=await db.materialUomReceiptSourcePin.findUnique({where:{receiptItemId:item.id}});
+     const original=await db.xpGrOriginalUnitPin.findUnique({where:{receiptItemId:item.id}});
+     if(isConverted){assert.ok(source);assert.equal(original,null);assert.ok(effect.materialUomEffectPin);
+      assert.equal(source.sourceQuantity.toNumber(),qty);assert.equal(source.stockQuantity.toNumber(),qty*20);
+      assert.equal(source.stockUomId,convertedStockUomId);assert.equal(source.sourceUomId,f.uom.id);
+     }else{assert.ok(original);assert.equal(source,null);assert.equal(effect.materialUomEffectPin,null);
+      assert.equal(original.sourceQuantity.toNumber(),qty);assert.equal(original.sourceUomId,f.uom.id);
+     }
+    }
     pendingReversals.push(receipt);
    }
   };
@@ -210,9 +238,15 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
     await call(store,path,'POST',reversal);
     await call(store,path,'POST',reversal);
     assert.ok((await db.goodsReceipt.findUniqueOrThrow({where:{id:receipt}})).reversedAt);
-    const original=await db.stockTransaction.findFirstOrThrow({where:{goodsReceiptId:receipt,reversalOfId:null}});
-    const reversals=await db.stockTransaction.findMany({where:{reversalOfId:original.id}});
-    assert.deepEqual(reversals.map(effect=>effect.quantity.toFixed(4)),[original.quantity.negated().toFixed(4)]);
+    const originals=await db.stockTransaction.findMany({where:{goodsReceiptId:receipt,reversalOfId:null},include:{materialUomEffectPin:true}});
+    assert.ok(originals.length>0);
+    for(const original of originals){
+     const reversals=await db.stockTransaction.findMany({where:{reversalOfId:original.id},include:{materialUomEffectPin:true}});
+     assert.deepEqual(reversals.map(effect=>[effect.uomId,effect.quantity.toFixed(4)]),[[original.uomId,original.quantity.negated().toFixed(4)]]);
+     const pin=original.materialUomEffectPin,negative=reversals[0]!.materialUomEffectPin;
+     if(pin){assert.ok(negative);assert.equal(negative.stockQuantity.toFixed(4),pin.stockQuantity.toFixed(4));assert.equal(negative.numerator.toString(),pin.numerator.toString());}
+     else assert.equal(negative,null);
+    }
    }
    pendingReversals=[];
   };
@@ -250,6 +284,34 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   assert.equal((await allocation(project.id)).remainingReceiptQuantity,'18.0000');
   t.diagnostic('Partial 10+8 deliveries reconciled against the same commitment and reversed');
   assert.equal(receiptHistory.length,6);
+
+  // DEC-050: one admitted XP receipt contains both converted and original-unit items.
+  // Prepare a new synthetic award family; leave the previously proven order intact.
+  const legacy=f.secondaryMaterial;assert.ok(legacy);
+  const convertedAward=await awardFor(db,f,project.id,3),legacyAward=await awardFor(db,f,project.id,2,legacy.id),
+   otherAward=await awardFor(db,f,second.id,1,legacy.id);
+  ({id}=await call<Saved>(buyer,purchase,'POST',{...key(),awardIds:[convertedAward.id,legacyAward.id,otherAward.id],remarks:'Synthetic mixed UOM'}));
+  path=purchase+'/'+id;order=await call<Order>(buyer,path);
+  await call(buyer,path,'PATCH',{...key(),expectedUpdatedAt:order.updatedAt,header:{discountAmount:'0',freightAmount:'0',additionalChargeAmount:'0',vatRatePercent:'7'}});
+  await approve([1,2,3]);order=await call<Order>(buyer,path);
+  const rights=await db.permission.findMany({where:{permissionCode:{in:['master.material.view','master.material.manage','master.material.conversion.manage']}}});
+  assert.equal(rights.length,3);
+  await db.rolePermission.createMany({data:rights.map(p=>({roleId:f.config.role.id,permissionId:p.id})),skipDuplicates:true});
+  const maintainer=await f.sessions.resolve(f.config.session.sessionToken);assert.ok(maintainer);
+  const defs=app.get(MaterialUomService);
+  const stockUnit=await db.unitOfMeasure.create({data:{companyId:company.id,uomCode:'XP-STOCK',uomName:'Synthetic canonical pieces',decimalPlaces:0}});
+  await defs.prepare({auth:maintainer},f.material.id,{...key(),stockUomId:stockUnit.id,reason:'Synthetic stock basis'});
+  await defs.revise({auth:maintainer},f.material.id,{...key(),expectedVersion:1,sourceUomId:f.uom.id,effectiveFrom:'2026-01-01',numerator:'20',denominator:'1',reason:'Synthetic initial ratio'});
+  await call(f.config,'/master-data/material-conversions/'+f.material.id+'/activation','POST',{...key(),expectedVersion:2,reason:'Disposable-only stock conversion'});
+  await receive(f.warehouse.id,[[project.id,3,f.material.id],[project.id,2,legacy.id]],false,stockUnit.id);
+  const mixedReceipt=pendingReversals[0]!;
+  assert.equal(await db.materialUomReceiptSourcePin.count({where:{receiptId:mixedReceipt}}),1);
+  assert.equal(await db.xpGrOriginalUnitPin.count({where:{receiptId:mixedReceipt}}),1);
+  await defs.revise({auth:maintainer},f.material.id,{...key(),expectedVersion:2,sourceUomId:f.uom.id,effectiveFrom:'2026-01-01',numerator:'24',denominator:'1',reason:'Synthetic subsequent ratio'});
+  await reversePosted();
+  assert.equal((await db.materialUomReceiptSourcePin.findFirstOrThrow({where:{receiptId:mixedReceipt}})).stockQuantity.toNumber(),60);
+  assert.equal(receiptHistory.length,7);
+  t.diagnostic('Mixed activated/original-unit receipt, explicit date denial, frozen pins, stock conversion and reversal after factor revision verified');
  }finally{
   await app.close();
   await db.$disconnect();
