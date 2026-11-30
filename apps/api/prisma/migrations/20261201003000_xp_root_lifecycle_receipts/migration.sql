@@ -49,5 +49,22 @@ BEGIN
 END $xp$;
 CREATE CONSTRAINT TRIGGER xp_root_lifecycle_receipt_proof AFTER INSERT ON public.audit_logs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
  WHEN (NEW.entity_type='XP_DELIVERY_ROOT' AND NEW.action IN ('RETURN','VOID')) EXECUTE FUNCTION public.xp_root_lifecycle_receipt_proof();
-REVOKE ALL ON FUNCTION public.xp_root_lifecycle_receipt_proof() FROM PUBLIC;
+-- Require an atomic receipt for a checked-to-held or any void transition.
+-- HELD-to-HELD evidence append remains governed by its existing proof.
+CREATE FUNCTION public.xp_root_lifecycle_transition_proof() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $xp$
+BEGIN
+ IF (OLD.status='CHECKED' AND NEW.status='HELD') OR NEW.status='VOID' THEN
+  IF NOT EXISTS(SELECT 1 FROM public.audit_logs a WHERE a.company_id=NEW.company_id AND a.entity_type='XP_DELIVERY_ROOT'
+    AND a.entity_id=NEW.id AND a.action=CASE WHEN NEW.status='VOID' THEN 'VOID' ELSE 'RETURN' END
+    AND a.new_values->>'rootVersion'=NEW.version::text AND a.new_values->>'previousRootVersion'=OLD.version::text
+    AND a.xmin=pg_current_xact_id()::xid) THEN
+   RAISE EXCEPTION 'XP_ROOT_LIFECYCLE_RECEIPT_REQUIRED';
+  END IF;
+ END IF;
+ RETURN NULL;
+END $xp$;
+CREATE CONSTRAINT TRIGGER xp_root_lifecycle_transition_proof AFTER UPDATE ON public.xp_delivery_roots
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.xp_root_lifecycle_transition_proof();
+REVOKE ALL ON FUNCTION public.xp_root_lifecycle_receipt_proof(),public.xp_root_lifecycle_transition_proof() FROM PUBLIC;
 COMMIT;
