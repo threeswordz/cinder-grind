@@ -116,7 +116,11 @@ function captureFixture(){
    updateMany:async({where,data}:{where:Record<string,unknown>;data:Record<string,unknown>})=>{
     const matching=children.filter(x=>Object.entries(where).every(([k,v])=>x[k]===v));for(const x of matching)Object.assign(x,data);return {count:matching.length};
    }},
-  goodsReceipt:{count:async()=>linkedReceiptCount},
+  goodsReceipt:{count:async({where}:{where:Record<string,unknown>})=>{
+   assert(Object.keys(where).every(k=>k==='companyId'||k==='deliveryId'),'GR freeze must not filter posted or reversed state');
+   assert.deepEqual((where.deliveryId as {in:string[]}).in.slice().sort(),children.map(x=>String(x.id)).sort());
+   return linkedReceiptCount;
+  }},
   receivingDeliveryLine:{createMany:async({data}:{data:Array<Record<string,unknown>>})=>{allocations.push(...data);return {count:data.length};}},
   receivingDeliveryEvent:{create:async({data}:{data:Record<string,unknown>})=>{events.push(data);return data;}},
   auditLog:{create:async({data}:{data:Record<string,unknown>})=>{audits.push(data);return data;},
