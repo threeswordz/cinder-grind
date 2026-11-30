@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- xp-foundation-native-20261130 -->
+
+**30 Nov 2026 SGT — ERP 1,074.5h → 0h (previous 1,079.5h); conditional 1,023.5h + 51h reserve; M8/8 GL3/10.** [Owner Mac XP held foundation PASS](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7281185520). XP01 16→13h; XP02 44→42h; XP03 unchanged30h; +0 scope −5 estimated future effort; actual labor/rework unknown. Gap **74.5h** to 1,000h; deadline RED. Round1 complete, full security admission false. No retained data, actual grants, posting, CI, review or Production.
+
+---
+
 <!-- acc08-http-native-20261130 -->
 
 **30 Nov 2026 SGT — ERP 1,079.5h → 0h (previous 1,081.5h); conditional 1,028.5h + 51h reserve; M8/8 GL3/10.** [Owner Mac ACC08 HTTP PASS](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7280417835). ACC08 29→27h; +0 scope −2 estimated future effort; actual labor/rework unknown. Gap **79.5h** to 1,000h; deadline RED. Actual disposable Nest/PostgreSQL synthetic report proof only; no retained data, actual grants, posting, CI, review or Production.
