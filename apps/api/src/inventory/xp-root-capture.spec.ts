@@ -4,6 +4,7 @@ import {ConflictException,ForbiddenException} from '@nestjs/common';
 import {assertXpRootLifecycleActor,xpRootLifecycleDigest,changeXpRoot} from './xp-root-lifecycle';
 import {Prisma} from '@prisma/client';
 import {captureXpDeliveryRoot,normalizeXpRootCapture} from './xp-root-capture';
+import {lockXpReceivingProjects} from './xp-receiving-locks';
 const id=(n:string)=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 const fixture=()=>({requestKey:id('1'),orderId:id('2'),warehouseId:id('3'),receivedAt:'2026-11-30T12:00:00.000Z',
  receiverName:'Synthetic receiver',reason:'Synthetic capture',physicalLines:[{materialId:id('4'),uomId:id('5'),observedQuantity:'10',goodQuantity:'9'}],
@@ -73,54 +74,68 @@ function captureFixture(){
  const roots:Array<Record<string,unknown>>=[],physical:Array<Record<string,unknown>>=[],children:Array<Record<string,unknown>>=[],
   allocations:Array<Record<string,unknown>>=[],events:Array<Record<string,unknown>>=[],audits:Array<Record<string,unknown>>=[];
  const calls:string[]=[];
- let warehouseProject:string|null=null;
+ const checker={...auth,userId:id('1'),sessionId:id('0')};
+ const warehouseProjects=new Map<string,string|null>([[id('3'),null],[id('d'),projectA],[id('e'),projectB]]);
+ let warehouseId=id('3'),blockedProject:string|null=null;
  const visible=[projectA,projectB];
  const tx={
   $queryRaw:async(parts:TemplateStringsArray,...args:unknown[])=>{
    const sql=parts.join('?');
    if(sql.includes('xp_authority_epoch_shared')){calls.push('fence');return [{epoch:1n}];}
-   if(sql.includes('pg_try_advisory_xact_lock')){calls.push(String(args[0]));return [{acquired:true}];}
+   if(sql.includes('pg_try_advisory_xact_lock')){calls.push(String(args[0]));return [{acquired:args[0]!==('receiving-project:'+blockedProject)}];}
    if(sql.includes('FROM public.purchase_orders'))return [{id:order.id}];
-   if(sql.includes('FROM public.xp_delivery_roots'))return [{id:args[0]}];
+   if(sql.includes('FROM public.xp_delivery_roots')){calls.push('root-row');return [{id:args[0]}];}
    if(sql.includes('FROM public.receiving_deliveries'))return children.filter(c=>c.xpRootId===args[0]).map(c=>({id:c.id})).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
    if(sql.includes('erp_receiving_snapshot'))return [{facts:{id:args[0]}}];
    throw Error('Unexpected SQL: '+sql);
   },
-  userSession:{findUnique:async()=>({revokedAt:null,expiresAt:new Date(Date.now()+60000),user:{
-   id:userId,companyId,isActive:true,email:'synthetic@example.invalid',displayName:'Synthetic',
+  userSession:{findUnique:async({where}:{where:{id:string}})=>({revokedAt:null,expiresAt:new Date(Date.now()+60000),user:{
+   id:where.id===checker.sessionId?checker.userId:userId,companyId,isActive:true,email:'synthetic@example.invalid',displayName:'Synthetic',
    company:{id:companyId,isActive:true},employee:{id:id('8'),companyId,isActive:true},
    userRoles:[{companyId,role:{companyId,isActive:true,roleCode:'PROCUREMENT_OFFICER',rolePermissions:permissions.map(permissionCode=>({permission:{permissionCode}}))}}]
   }})},
   purchaseOrder:{findFirst:async()=>order,findMany:async()=>[order]},
   project:{findMany:async()=>visible.map(id=>({id}))},
   supplier:{findFirst:async()=>({id:supplierId})},
-  warehouse:{findFirst:async()=>({id:id('3'),projectId:warehouseProject})},
+  warehouse:{findFirst:async({where}:{where:{id:string}})=>warehouseProjects.has(where.id)?{id:where.id,projectId:warehouseProjects.get(where.id)}:null},
   receivingProjectPolicy:{findFirst:async()=>({projectId:projectA})},
   material:{findFirst:async()=>({id:id('4')})},unitOfMeasure:{findFirst:async()=>({id:id('5')})},
   xpDeliveryRoot:{
-   findFirst:async({where}:{where:Record<string,unknown>})=>roots.find(x=>Object.entries(where).every(([k,v])=>x[k]===v))??null,
+   findFirst:async({where,include}:{where:Record<string,unknown>;include?:unknown})=>{
+    const root=roots.find(x=>Object.entries(where).every(([k,v])=>x[k]===v));
+    return root?(include?{...root,children:children.filter(c=>c.xpRootId===root.id).sort((a,b)=>String(a.id).localeCompare(String(b.id)))}:root):null;
+   },
+   updateMany:async({where,data}:{where:Record<string,unknown>;data:Record<string,unknown>})=>{
+    const matching=roots.filter(x=>Object.entries(where).every(([k,v])=>x[k]===v));for(const x of matching)Object.assign(x,data);return {count:matching.length};
+   },
    count:async({where}:{where:Record<string,unknown>})=>roots.filter(x=>Object.entries(where).every(([k,v])=>x[k]===v)).length,
    create:async({data}:{data:Record<string,unknown>})=>{roots.push({...data,status:'HELD',version:1});return data;}},
   xpDeliveryRootLine:{createMany:async({data}:{data:Array<Record<string,unknown>>})=>{physical.push(...data);return {count:data.length};}},
   receivingDelivery:{create:async({data}:{data:Record<string,unknown>})=>{children.push({...data,status:'HELD',version:1});return data;},
-   findMany:async({where}:{where:Record<string,unknown>})=>children.filter(x=>Object.entries(where).every(([k,v])=>x[k]===v))},
+   findMany:async({where}:{where:Record<string,unknown>})=>children.filter(x=>Object.entries(where).every(([k,v])=>x[k]===v)),
+   updateMany:async({where,data}:{where:Record<string,unknown>;data:Record<string,unknown>})=>{
+    const matching=children.filter(x=>Object.entries(where).every(([k,v])=>x[k]===v));for(const x of matching)Object.assign(x,data);return {count:matching.length};
+   }},
   goodsReceipt:{count:async()=>0},
   receivingDeliveryLine:{createMany:async({data}:{data:Array<Record<string,unknown>>})=>{allocations.push(...data);return {count:data.length};}},
   receivingDeliveryEvent:{create:async({data}:{data:Record<string,unknown>})=>{events.push(data);return data;}},
-  auditLog:{create:async({data}:{data:Record<string,unknown>})=>{audits.push(data);return data;}}
+  auditLog:{create:async({data}:{data:Record<string,unknown>})=>{audits.push(data);return data;},
+   findFirst:async({where}:{where:{companyId:string;actorUserId:string;entityType:string;newValues:{equals:string}}})=>audits.find(a=>a.companyId===where.companyId&&a.actorUserId===where.actorUserId&&a.entityType===where.entityType&&['RETURN','VOID'].includes(String(a.action))&&(a.newValues as Record<string,unknown>).requestKey===where.newValues.equals)??null}
  };
  const db={$transaction:async(work:(client:typeof tx)=>Promise<unknown>,opts:{isolationLevel:string})=>{assert.equal(opts.isolationLevel,'Serializable');return work(tx);}};
  const access={scopeWhere:async(_auth:unknown,client:unknown)=>{assert.equal(client,tx);return {id:{in:visible}};}};
  const run=(value:unknown)=>captureXpDeliveryRoot(db as never,auth as never,access as never,value);
  const input=(requestKey:string,a:number,b:number)=>({
-  ...fixture(),requestKey,receivedAt:'2020-01-01T12:00:00.000Z',
+  ...fixture(),requestKey,warehouseId,receivedAt:'2020-01-01T12:00:00.000Z',
   physicalLines:[{materialId:id('4'),uomId:id('5'),observedQuantity:String(a+b),goodQuantity:String(a+b)}],
   allocations:[{lineId:id('6'),quantity:a},{lineId:id('7'),quantity:b}].filter(x=>x.quantity>0).map(x=>({
    physicalLineNo:1,purchaseOrderLineId:x.lineId,observedQuantity:String(x.quantity),goodQuantity:String(x.quantity),
    condition:'NORMAL',note:'Synthetic delivery',qualityRequired:false
   }))
  });
- return {run,input,roots,physical,children,allocations,events,audits,calls,visible,projectA,projectB,warehouse:(p:string|null)=>{warehouseProject=p;}};
+ const lifecycle=(rootId:string,action:'RETURN'|'VOID',value:unknown,asChecker=false)=>changeXpRoot(db as never,(asChecker?checker:auth) as never,access as never,rootId,action,value);
+ return {run,input,lifecycle,roots,physical,children,allocations,events,audits,calls,visible,projectA,projectB,
+  warehouse:(p:string|null)=>{warehouseId=p??id('3');},block:(p:string|null)=>{blockedProject=p;}};
 }
 test('central 20-unit custody creates one physical root and exact A18/B2 children; replay writes nothing',async()=>{
  const f=captureFixture(),input=f.input(id('1'),18,2);
@@ -146,11 +161,12 @@ test('direct-site and partial captures preserve each physical arrival and reject
  assert.deepEqual(f.children.map(c=>c.projectId),[f.projectA,f.projectA,f.projectB]);
  assert.deepEqual(f.allocations.map(l=>l.goodQuantity),['10.0000','8.0000','2.0000']);
  assert.equal(new Set(f.roots.map(x=>x.id)).size,3);assert.equal(f.events.length,3);
+ assert.deepEqual(f.children.map(c=>c.warehouseId),[f.projectA,f.projectA,f.projectB]);
 });
 test('replacement uses original physical time and 48-hour deadline, not a fresh clock',async()=>{
  const f=captureFixture(),input=f.input(id('1'),18,2),first=await f.run(input);
- f.roots[0]!.status='VOID';f.roots[0]!.version=2;
- for(const child of f.children){child.status='VOID';child.version=2;}
+ await f.lifecycle(first.id,'VOID',{requestKey:id('4'),expectedRootVersion:1,reason:'Wrong entry'});
+ assert.equal(f.roots[0]!.status,'VOID');assert(f.children.every(c=>c.status==='VOID'));
  const next={...input,requestKey:id('8'),supersedesId:first.id,expectedRootVersion:2};
  await assert.rejects(f.run({...next,receivedAt:'2020-01-02T12:00:00.000Z'}),ForbiddenException);
  const replaced=await f.run(next);assert.notEqual(replaced.id,first.id);
@@ -159,4 +175,30 @@ test('replacement uses original physical time and 48-hour deadline, not a fresh 
  assert(f.children.slice(2).every(c=>c.status==='HELD'&&c.xpRootId===replaced.id));
  await assert.rejects(f.run({...next,requestKey:id('9')}),ForbiddenException);
  assert.equal(f.roots.length,2);
+});
+
+test('busy canonical Project lock denies capture before any custody write; keys are sorted and deduplicated',async()=>{
+ const f=captureFixture(),input=f.input(id('1'),18,2);f.block(f.projectB);
+ await assert.rejects(f.run(input),ConflictException);
+ assert.equal(f.roots.length,0);assert.equal(f.children.length,0);assert.equal(f.audits.length,0);
+ assert.deepEqual(f.calls.filter(k=>k.startsWith('receiving-project:')),['receiving-project:'+f.projectA,'receiving-project:'+f.projectB]);
+ f.block(null);await f.run(input);
+ const keys:string[]=[];
+ const context={tx:{$queryRaw:async(_parts:TemplateStringsArray,key:string)=>{keys.push(key);return [{acquired:true}];}}};
+ await lockXpReceivingProjects(context as never,[f.projectB,f.projectA,f.projectB]);
+ assert.deepEqual(keys,['receiving-project:'+f.projectA,'receiving-project:'+f.projectB]);
+});
+test('independent root return clears all child check markers, versions and receipt; exact replay has no extra writes',async()=>{
+ const f=captureFixture(),saved=await f.run(f.input(id('1'),18,2));
+ f.roots[0]!.status='CHECKED';f.roots[0]!.version=2;
+ for(const child of f.children)Object.assign(child,{status:'CHECKED',version:2,checkedByUserId:id('1'),checkedAt:new Date(),checkNote:'Old check'});
+ const cmd={requestKey:id('4'),expectedRootVersion:2,reason:'Correct delivery evidence'};
+ await assert.rejects(f.lifecycle(saved.id,'RETURN',cmd),ForbiddenException);
+ f.calls.length=0;await f.lifecycle(saved.id,'RETURN',cmd,true);
+ assert.equal(f.roots[0]!.status,'HELD');assert.equal(f.roots[0]!.version,3);
+ assert(f.children.every(c=>c.status==='HELD'&&c.version===3&&c.checkedAt===null&&c.checkedByUserId===null&&c.checkNote===null));
+ assert.equal(f.events.length,4);assert.equal(f.audits.length,2);
+ const lockIndex=f.calls.indexOf('root-row');assert(lockIndex>f.calls.indexOf('receiving-project:'+f.projectB));
+ assert.deepEqual(await f.lifecycle(saved.id,'RETURN',cmd,true),saved);assert.equal(f.events.length,4);assert.equal(f.audits.length,2);
+ await assert.rejects(f.lifecycle(saved.id,'RETURN',{...cmd,reason:'Changed payload'},true),ForbiddenException);
 });
