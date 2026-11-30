@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- data01-project-graph-20261130 -->
+
+**30 Nov 2026 SGT — Working ERP 1,091.5h → 0h (previous 1,093.5h); conditional 1,040.5h + 51h reserve; prototype 8/8, GL3/10.** [DATA01 source and proof](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7275538519). DATA01 22→20h, DATA02 unchanged22h; +0 priced scope, −2 verified estimated future effort; actual labor/rework unknown. Today's target ≤1,000h: gap **91.5h**. 16 isolated V8 checks and exact source/spec readback; Node/CSV/service adapters, integration and applicable validation pending. No actual imports, new grants, posting, CI, independent review or Production. Deadline RED.
+
+---
+
 <!-- single-chat-accelerated-20261130 -->
 
 **30 Nov 2026 SGT — Working ERP 1,093.5h → 0h (previous 1,100h); conditional 1,042.5h + 51h reserve; prototype 8/8, GL3/10.** [Single-chat implementation and exact evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7272330042). [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Today's target ≤1,000h: gap **93.5h**. No formal acceptance or Production.
