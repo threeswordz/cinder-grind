@@ -38,7 +38,7 @@ export function normalizeXpRootUpload(value:unknown,file:{originalname:string;mi
 type Input=ReturnType<typeof normalizeXpRootUpload>['input'];
 async function bind(context:XpAuthorityReadTransaction,access:ProjectAccessService,input:Input){
  const {tx,auth}=context;
- if(!['inventory.receiving.view','inventory.receiving.edit','inventory.receipt.view','documents.document.view','documents.document.upload'].every(p=>auth.permissions.includes(p)))deny();
+ if(!['inventory.receiving.view','inventory.receiving.edit','inventory.receipt.view','documents.document.view','documents.document.upload','documents.document.link'].every(p=>auth.permissions.includes(p)))deny();
  const key='xp-root-evidence:'+auth.companyId+':'+auth.userId+':'+input.requestKey;
  const lock=await tx.$queryRaw<{acquired:boolean}[]>`SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtext(${key})) AS acquired`;
  if(lock.length!==1||!lock[0]?.acquired)conflict('XP_ROOT_RETRY');
