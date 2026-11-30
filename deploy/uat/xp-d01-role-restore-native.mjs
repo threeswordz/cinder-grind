@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const runner=fileURLToPath(new URL('../../apps/api/scripts/verify-xp-runtime-role.mjs',import.meta.url));
 assert(existsSync(fileURLToPath(new URL('../../apps/api/dist/authorization/xp-runtime-role-preflight.js',import.meta.url))));
+const pairRunner=fileURLToPath(new URL('../../apps/api/scripts/verify-xp-database-pair.mjs',import.meta.url));
 const password=randomBytes(24).toString('hex');
 const runtimePassword=randomBytes(24).toString('hex');
 const primary='xp_role_primary', restored='xp_role_restored', runtime='xp_role_runtime';
@@ -38,6 +39,16 @@ const check=(database,pass,login=runtime,secret=runtimePassword)=>{
   assert(failure&&failure.status===1&&String(failure.stderr).includes('XP_RUNTIME_ROLE_PREFLIGHT_HOLD'),'expected runtime preflight hold');
  }
 };
+const pairCheck=(ownerDb,appDb,pass,mode='after-migrate',appLogin=runtime,appPassword=runtimePassword)=>{
+ let output='',failure;
+ try {
+  output=execFileSync(process.execPath,[pairRunner,mode],{cwd:root,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe'],
+   env:{...process.env,XP_MIGRATION_DATABASE_URL:url(ownerDb,'postgres',password),DATABASE_URL:url(appDb,appLogin,appPassword),
+    XP_SOURCE_DATABASE_URL:url(primary,runtime,runtimePassword),RESTORE_ENVIRONMENT:'drill'}});
+ }catch(error){failure=error}
+ if(pass){assert(!failure,'expected database-pair pass');assert.match(output,/XP_DATABASE_PAIR_PASS/);}
+ else assert(failure&&failure.status===1&&String(failure.stderr).includes('XP_DATABASE_PAIR_HOLD'),'expected database-pair hold');
+};
 const rebuild=(database)=>{
  // Synthetic fixture privilege reconstruction ONLY. Production grant design
  // and restricted write-interface admission remain separate mandatory gates.
@@ -59,6 +70,10 @@ try{
   env:{...process.env,DATABASE_URL:url(primary,'postgres',password)}});
  sql(primary,'CREATE ROLE '+runtime+' LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '+ "'" +runtimePassword+"'; CREATE ROLE xp_role_group NOLOGIN;");
  rebuild(primary);
+ stage='database pair';
+ pairCheck(primary,primary,true,'before-migrate');
+ pairCheck(primary,primary,true);
+ pairCheck(primary,primary,false,'after-migrate','postgres',password);
  stage='positive and negative privilege checks';
  check(primary,true);
  check(primary,false,'postgres',password);
@@ -91,8 +106,12 @@ try{
  sql('postgres','CREATE DATABASE '+restored+';');
  pod(['exec',id,'pg_restore','-U','postgres','-d',restored,'--exit-on-error','--no-owner','--no-privileges','/tmp/xp-role.dump']);
  check(restored,false);
+ pairCheck(restored,restored,false,'restore-drill');
  assert.equal(sql(restored,'SELECT count(*) FROM public.xp_company_authority_epoch WHERE last_writer_tx IS NOT NULL;'),'0');
  rebuild(restored);check(restored,true);
+ pairCheck(restored,restored,true,'restore-drill');
+ pairCheck(primary,restored,false);
+ pairCheck(primary,primary,false,'restore-drill');
  // Restored database ACL reconstruction cannot clear cluster parameter grants.
  sql(restored,'GRANT SET ON PARAMETER session_replication_role TO PUBLIC;');check(restored,false);
  sql(restored,'REVOKE SET ON PARAMETER session_replication_role FROM PUBLIC;');check(restored,true);
@@ -101,7 +120,7 @@ try{
   ownerDenied:true,directReplicationRoleSetDenied:true,publicReplicationRoleSetDenied:true,
   replicationRoleAlterSystemDenied:true,restoredClusterParameterGrantDenied:true,roleMembershipDenied:true,columnGrantDenied:true,internalHelperDenied:true,
   dormantOriginDenied:true,publicExecuteDenied:true,disabledGuardDenied:true,restoreBeforeAclRebuildDenied:true,
-  syntheticAclRebuildVerified:true,actualRuntimeGrantsChanged:false,fullSecurityAdmission:false}));
+  syntheticAclRebuildVerified:true,distinctMigrationRuntimeLogins:true,wrongTargetDenied:true,restorePairBeforeAclDenied:true,restorePairAfterAclPass:true,sourceAliasDenied:true,actualRuntimeGrantsChanged:false,fullSecurityAdmission:false}));
 }catch{
  console.error('XP_D01_ROLE_RESTORE_PREFLIGHT_HOLD stage='+stage);
  process.exitCode=1;

@@ -7,6 +7,7 @@ if [[ -z "${XP_MIGRATION_DATABASE_URL:-}" ]]; then
   exit 1
 fi
 xp_migration_url="$XP_MIGRATION_DATABASE_URL"
+export -n xp_migration_url
 unset XP_MIGRATION_DATABASE_URL
 source "$(dirname "$0")/common.sh"
 

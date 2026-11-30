@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Prisma } from '@prisma/client';
-import { assertXpDatabasePair } from './xp-database-pair';
+import { assertXpDatabasePair, assertXpDatabaseDistinct } from './xp-database-pair';
 import { xpRuntimeRoleChecks } from './xp-runtime-role-preflight';
 
 type Identity={login:string;effective:string;db:string;schema:string};
@@ -34,4 +34,9 @@ test('pre-migration identity check does not pretend runtime role is admitted',as
  const app=client(id('app'),false);
  await assertXpDatabasePair(client(id('owner'),true),app,false);
  assert.deepEqual(app.calls,['identity','lock']);
+});
+
+test('restore identity challenge rejects the same database even under a different login',async()=>{
+ await assertXpDatabaseDistinct(client(id('source'),true),client(id('restored'),true));
+ await assert.rejects(assertXpDatabaseDistinct(client(id('source'),true),client(id('different-login'),false)));
 });

@@ -33,3 +33,17 @@ export async function assertXpDatabasePair(migration: Client,runtime: Client,che
    });
  });
 }
+
+// Recovery verification must prove the restored target is NOT the source,
+// even when host aliases, login names or connection strings differ.
+export async function assertXpDatabaseDistinct(source: Client,target: Client):Promise<void>{
+ const a=randomInt(1,2147483647),b=randomInt(1,2147483647);
+ await source.$transaction(async original=>{
+   await readIdentity(original);
+   if(!(await lock(original,a,b))) reject();
+   await target.$transaction(async restored=>{
+     await readIdentity(restored);
+     if(!(await lock(restored,a,b))) reject();
+   });
+ });
+}
