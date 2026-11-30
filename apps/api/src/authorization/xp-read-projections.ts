@@ -68,7 +68,7 @@ const orderShape=Prisma.validator<Prisma.PurchaseOrderSelect>()({
  id:true,poNumber:true,displayNumber:true,scopeKind:true,projectId:true,currencyCode:true,supplierId:true,
  revisionNo:true,previousRevisionId:true,updatedAt:true,cancelledAt:true,submittedAt:true,remarks:true,
  deliveryLocation:true,deliveryContact:true,deliveryTerms:true,paymentTerms:true,creditTerms:true,
- discountAmount:true,freightAmount:true,additionalChargeAmount:true,vatRatePercent:true,
+ discountAmount:true,freightAmount:true,additionalChargeAmount:true,vatRatePercent:true,supplierQuoteExceptionReason:true,
  approvalInstance:{select:{approvalState:true}},lines:{orderBy:{lineNo:'asc'},select:{
   id:true,lineNo:true,allocationProjectId:true,allocationCompanyId:true,lineType:true,description:true,materialId:true,
   materialCodeSnapshot:true,quantity:true,uomId:true,uomCodeSnapshot:true,unitPrice:true,amount:true,wbsId:true,costCodeId:true,remarks:true,
@@ -83,7 +83,7 @@ export async function readXpPo(prisma:PrismaService,request:AuthenticatedUserCon
    select:{id:true,poNumber:true}});
   if(!anchor)deny();
   const family=await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,poNumber:anchor.poNumber},
-   orderBy:{revisionNo:'asc'},select:{id:true,scopeKind:true,projectId:true,revisionNo:true,previousRevisionId:true}});
+   orderBy:{revisionNo:'asc'},select:{id:true,scopeKind:true,projectId:true,revisionNo:true,previousRevisionId:true,cancelledAt:true,approvalInstance:{select:{approvalState:true}}}});
   if(!family.length||family.some((r,i)=>r.scopeKind!=='CONSOLIDATED'||r.projectId!==null||r.revisionNo!==i||
    r.previousRevisionId!==(i===0?null:family[i-1]!.id)))deny();
   // Full family union required before loading commercial content. No partial PO DTO.
@@ -94,7 +94,9 @@ export async function readXpPo(prisma:PrismaService,request:AuthenticatedUserCon
   return {id:order.id,poNumber:order.poNumber,displayNumber:order.displayNumber,revisionNo:order.revisionNo,
    currencyCode:order.currencyCode,supplierId:order.supplierId,updatedAt:order.updatedAt.toISOString(),
    cancelledAt:order.cancelledAt?.toISOString()??null,submittedAt:order.submittedAt?.toISOString()??null,
-   approvalState:order.approvalInstance?.approvalState??null,remarks:order.remarks,
+   approvalState:order.approvalInstance?.approvalState??null,isLatest:order.id===family.at(-1)?.id,
+   isCurrentApproved:order.id===[...family].reverse().find(f=>!f.cancelledAt&&f.approvalInstance?.approvalState==='APPROVED')?.id,
+   supplierQuoteExceptionReason:order.supplierQuoteExceptionReason,remarks:order.remarks,
    deliveryLocation:order.deliveryLocation,deliveryContact:order.deliveryContact,deliveryTerms:order.deliveryTerms,
    paymentTerms:order.paymentTerms,creditTerms:order.creditTerms,discountAmount:order.discountAmount?.toFixed(2)??null,
    freightAmount:order.freightAmount?.toFixed(2)??null,additionalChargeAmount:order.additionalChargeAmount?.toFixed(2)??null,
@@ -127,6 +129,8 @@ export async function readXpRoot(prisma:PrismaService,request:AuthenticatedUserC
   const superseded=new Set(evidence.flatMap(e=>e.supersedesId?[e.supersedesId]:[]));
   return {id:root.id,orderId:root.purchaseOrderId,warehouseId:root.warehouseId,version:root.version,status:root.status,
    receivedAt:root.receivedAt.toISOString(),receiverName:root.receiverName,externalReference:root.externalReference,
+   canAttach:maker&&root.status==='HELD'&&['inventory.receiving.edit','documents.document.upload','documents.document.link'].every(p=>auth.permissions.includes(p)),
+   canCheck:checker&&anchor.createdByUserId!==auth.userId&&root.status==='HELD',
    children,evidence:evidence.map(e=>({id:e.id,purpose:e.purpose,signatureConfirmed:e.signatureConfirmed,recordedAt:e.recordedAt.toISOString(),
     active:e.active&&!superseded.has(e.id),supersedesId:e.supersedesId}))};
  });
@@ -178,7 +182,8 @@ export async function listXpOrders(prisma:PrismaService,request:AuthenticatedUse
    const o=family.find(f=>f.id===row.id);if(!o)deny();
    items.push({id:o.id,number:o.displayNumber??o.poNumber,revisionNo:o.revisionNo,supplierId:o.supplierId,
     submittedAt:o.submittedAt?.toISOString()??null,cancelledAt:o.cancelledAt?.toISOString()??null,
-    approvalState:o.approvalInstance?.approvalState??null,isLatest:o.id===family.at(-1)?.id});
+    approvalState:o.approvalInstance?.approvalState??null,isLatest:o.id===family.at(-1)?.id,
+    isCurrentApproved:o.id===[...family].reverse().find(f=>!f.cancelledAt&&f.approvalInstance?.approvalState==='APPROVED')?.id});
   }
   return {items,nextCursor:rows.length>50?items.at(-1)!.id:null};
  });

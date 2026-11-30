@@ -1,10 +1,10 @@
 import {apiDownload,apiRequest} from './client';
 type Data<T>={data:T};
 export type XpPage<T>={items:T[];nextCursor:string|null};
-export type XpPoSummary={id:string;number:string;revisionNo:number;supplierId:string;submittedAt:string|null;cancelledAt:string|null;approvalState:string|null;isLatest:boolean};
+export type XpPoSummary={id:string;number:string;revisionNo:number;supplierId:string;submittedAt:string|null;cancelledAt:string|null;approvalState:string|null;isLatest:boolean;isCurrentApproved:boolean};
 export type XpPoLine={id:string;lineNo:number;projectId:string;lineType:string;description:string;materialId:string|null;materialCode:string|null;quantity:string;uomId:string;uomCode:string;unitPrice:string;amount:string;wbsId:string|null;costCodeId:string|null;remarks:string|null};
 export type XpHeader={remarks:string|null;deliveryLocation:string|null;deliveryContact:string|null;deliveryTerms:string|null;paymentTerms:string|null;creditTerms:string|null;discountAmount:string|null;freightAmount:string|null;additionalChargeAmount:string|null;vatRatePercent:string|null};
-export type XpPo=XpHeader&{id:string;poNumber:string;displayNumber:string|null;revisionNo:number;currencyCode:'THB';supplierId:string;updatedAt:string;cancelledAt:string|null;submittedAt:string|null;approvalState:string|null;lines:XpPoLine[]};
+export type XpPo=XpHeader&{id:string;poNumber:string;displayNumber:string|null;revisionNo:number;currencyCode:'THB';supplierId:string;updatedAt:string;cancelledAt:string|null;submittedAt:string|null;approvalState:string|null;isLatest:boolean;isCurrentApproved:boolean;supplierQuoteExceptionReason:string|null;lines:XpPoLine[]};
 export type XpDispatch={id:string;kind:'DISPATCH'|'ACKNOWLEDGMENT';channel:'EMAIL'|'LINE';recipient:string;evidenceReference:string;pdfFileName:string|null;acknowledgesEventId:string|null;recordedAt:string};
 export type XpReceipt={id:string;receiptNumber:string;submittedAt:string|null;postedAt:string|null;reversedAt:string|null;approvalState:string|null};
 export type XpChildLine={id:string;lineNo:number;materialId:string;uomId:string;description:string;uomCode:string;observedQuantity:string;goodQuantity:string;condition:string};
@@ -12,7 +12,7 @@ export type XpChildSummary={id:string;projectId:string;warehouseId:string;receiv
 export type XpChild=XpChildSummary&{poLinkDueAt:string;qualityRequired:boolean;lines:XpChildLine[]};
 export type XpRootSummary={id:string;version:number;status:string;receivedAt:string};
 export type XpEvidence={id:string;purpose:string;signatureConfirmed:boolean;recordedAt:string;active:boolean;supersedesId:string|null};
-export type XpRoot=XpRootSummary&{orderId:string;warehouseId:string;receiverName:string;externalReference:string|null;children:XpChild[];evidence:XpEvidence[]};
+export type XpRoot=XpRootSummary&{orderId:string;warehouseId:string;receiverName:string;externalReference:string|null;canAttach:boolean;canCheck:boolean;children:XpChild[];evidence:XpEvidence[]};
 export type XpEdit={requestKey:string;expectedUpdatedAt:string;header?:Partial<XpHeader>&{supplierQuoteExceptionReason?:string|null};lines?:Array<{lineId:string;quantity?:string;unitPrice?:string;wbsId?:string|null;costCodeId?:string|null;remarks?:string|null;remove?:true}>;addAwardIds?:string[]};
 export type XpCapture={requestKey:string;orderId:string;warehouseId:string;receivedAt:string;receiverName:string;reason:string;externalReference?:string|null;
  physicalLines:Array<{materialId:string;uomId:string;observedQuantity:string;goodQuantity:string}>;
