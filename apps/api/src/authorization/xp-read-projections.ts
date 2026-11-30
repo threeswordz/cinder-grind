@@ -222,3 +222,68 @@ export async function listXpRoots(prisma:PrismaService,request:AuthenticatedUser
   return rows.map(r=>({id:r.id,version:r.version,status:r.status,receivedAt:r.receivedAt.toISOString()}));
  });
 }
+
+const allocationShape=Prisma.validator<Prisma.PurchaseOrderLineSelect>()({
+ id:true,allocationCompanyId:true,allocationProjectId:true,purchaseOrderId:true,purchaseRequestLineId:true,
+ materialId:true,materialCodeSnapshot:true,description:true,quantity:true,uomId:true,uomCodeSnapshot:true,unitPrice:true,amount:true,
+ purchaseOrder:{select:{id:true,companyId:true,scopeKind:true,projectId:true,currencyCode:true,supplierId:true,cancelledAt:true,
+  approvalInstance:{select:{companyId:true,entityType:true,entityId:true,approvalState:true,completedAt:true}}}},
+ purchaseRequestLine:{select:{purchaseRequest:{select:{companyId:true,projectId:true}}}},
+ rfq:{select:{companyId:true,projectId:true}},supplierQuotation:{select:{companyId:true,supplierId:true}},
+});
+type ProjectAllocation=Prisma.PurchaseOrderLineGetPayload<{select:typeof allocationShape}>;
+// An allocation is an exact historical approved line, not a full PO, family,
+// current commitment, or on-hand stock balance. No global revision ordinal,
+// order ID, supplier, header, hidden counts, other lines or case information.
+export function projectXpAllocation(line:ProjectAllocation,companyId:string,projectId:string,canViewRequest:boolean,receivedQuantity:string|null){
+ const o=line.purchaseOrder,a=o.approvalInstance;
+ if(line.allocationCompanyId!==companyId||line.allocationProjectId!==projectId||line.purchaseOrderId!==o.id||
+  o.companyId!==companyId||o.scopeKind!=='CONSOLIDATED'||o.projectId!==null||o.currencyCode!=='THB'||
+  a?.companyId!==companyId||a.entityType!=='PURCHASE_ORDER'||a.entityId!==o.id||a.approvalState!=='APPROVED'||!a.completedAt||
+  line.purchaseRequestLine.purchaseRequest.companyId!==companyId||line.purchaseRequestLine.purchaseRequest.projectId!==projectId||
+  line.rfq.companyId!==companyId||line.rfq.projectId!==projectId||line.supplierQuotation.companyId!==companyId||
+  line.supplierQuotation.supplierId!==o.supplierId)deny();
+ return {id:line.id,projectId,materialId:line.materialId,materialCode:line.materialCodeSnapshot,description:line.description,
+  quantity:line.quantity.toFixed(4),uomId:line.uomId,uomCode:line.uomCodeSnapshot,unitPrice:line.unitPrice.toFixed(4),
+  amount:line.amount.toFixed(8),currencyCode:'THB' as const,approvedAt:a.completedAt.toISOString(),
+  cancelled:o.cancelledAt!==null,receivedQuantity,requestLineId:canViewRequest?line.purchaseRequestLineId:null};
+}
+export async function listXpAllocationProjects(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService){
+ return withXpAuthorityRead(prisma,request,async({tx,auth})=>{
+  if(!auth.permissions.includes('procurement.po.view'))deny();
+  const scope=await access.scopeWhere(auth,tx);
+  return tx.project.findMany({where:{AND:[scope,{companyId:auth.companyId,isActive:true}]},
+   orderBy:[{projectCode:'asc'},{id:'asc'}],select:{id:true,projectCode:true,projectName:true}});
+ });
+}
+export async function listXpProjectAllocations(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,projectId:string,after?:string){
+ validateId(projectId);if(after!==undefined)validateId(after);
+ return withXpAuthorityRead(prisma,request,async({tx,auth})=>{
+  if(!auth.permissions.includes('procurement.po.view'))deny();
+  const scope=await access.scopeWhere(auth,tx);
+  if(!await tx.project.findFirst({where:{AND:[scope,{id:projectId,companyId:auth.companyId,isActive:true}]},select:{id:true}}))deny();
+  // Apply Company, Project, source and approval visibility predicates before
+  // keyset paging. The cursor is an own allocation ID, never a family ID.
+  const rows=await tx.purchaseOrderLine.findMany({where:{allocationCompanyId:auth.companyId,allocationProjectId:projectId,
+   ...(after?{id:{gt:after}}:{}),
+   purchaseOrder:{is:{companyId:auth.companyId,scopeKind:'CONSOLIDATED',projectId:null,currencyCode:'THB',
+    approvalInstance:{is:{companyId:auth.companyId,entityType:'PURCHASE_ORDER',approvalState:'APPROVED',completedAt:{not:null}}}}},
+   purchaseRequestLine:{is:{purchaseRequest:{is:{companyId:auth.companyId,projectId}}}},
+   rfq:{is:{companyId:auth.companyId,projectId}},supplierQuotation:{is:{companyId:auth.companyId}}},
+   orderBy:{id:'asc'},take:51,select:allocationShape});
+  const items=[];
+  for(const row of rows.slice(0,50)){
+   const canViewRequest=auth.permissions.includes('procurement.pr.view');
+   // Validate immutable source binding before any receipt lookup.
+   const item=projectXpAllocation(row,auth.companyId,projectId,canViewRequest,null);
+   if(auth.permissions.includes('inventory.receipt.view')){
+    const result=await tx.goodsReceiptItem.aggregate({where:{purchaseOrderLineId:row.id,
+     goodsReceipt:{is:{companyId:auth.companyId,projectId,purchaseOrderId:row.purchaseOrderId,
+      postedAt:{not:null},reversedAt:null}}},_sum:{quantity:true}});
+    item.receivedQuantity=(result._sum.quantity??new Prisma.Decimal(0)).toFixed(4);
+   }
+   items.push(item);
+  }
+  return {items,nextCursor:rows.length>50?items.at(-1)!.id:null};
+ });
+}
