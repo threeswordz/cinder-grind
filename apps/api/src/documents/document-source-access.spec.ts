@@ -312,3 +312,18 @@ test('DEC-054 quantity-only purchasing actor reads own PO evidence without gaini
   assert.deepEqual(effects.reads,['po-document','po-document']);
   assert.equal(effects.writes,0);assert.equal(effects.audits,0);
 });
+
+
+test('XP root links defeat generic aliases even with all Project and receiving permissions',async()=>{
+ const {service,targets,rows,effects}=fixture();
+ rows.push(row('root-alias',[projectLink,{entityType:'XP_DELIVERY_ROOT',entityId:'root'}, {entityType:'WBS',entityId:'wbs'}]),
+   row('root-lowercase',[projectLink,{entityType:'xp_delivery_root',entityId:'root'}]));
+ const reader=actor(['projects.access_all','inventory.receiving.view','inventory.receiving.check','inventory.receipt.view']);
+ assert.ok(!(await service.listProjectDocuments(reader,projectId)).some(r=>r.id.startsWith('root-')));
+ assert.deepEqual(await targets.list(reader,projectId,'WBS','wbs'),[]);
+ for(const id of ['root-alias','root-lowercase']){
+   await assert.rejects(()=>service.downloadProjectDocument(reader,projectId,id),notFound);
+   for(const active of [true,false])await assert.rejects(()=>service.setProjectDocumentActive({auth:reader},projectId,id,active),notFound);
+ }
+ assert.deepEqual(effects.reads,[]);assert.equal(effects.writes,0);assert.equal(effects.audits,0);
+});
