@@ -127,11 +127,13 @@ export function XpPurchaseOrdersPanel({actor}:{actor:XpActor}){
 }
 function ProjectAllocations({scope}:{scope:string}){
  const t=xpLabels[useContext(MonetaryLocaleContext)],projects=useXpRead(scope,['allocation-projects'],xpApi.allocationProjects);
- const [project,setProject]=useState(''),[pages,setPages]=useState<Array<string|undefined>>([undefined]);
+ const [project,setProject]=useState(''),[pages,setPages]=useState<Array<string|undefined>>([undefined]),[currentOnly,setCurrentOnly]=useState(true);
  const visible=Boolean(project&&projects.data?.data.some(p=>p.id===project));
- const q=useXpRead(scope,['project-allocations',project,pages.at(-1)],()=>xpApi.allocations(project,pages.at(-1)),visible);
+ const q=useXpRead(scope,['project-allocations',project,currentOnly,pages.at(-1)],()=>xpApi.allocations(project,pages.at(-1),currentOnly),visible);
  return <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
-  <Typography variant="h6">{t.ownAllocations}</Typography><Alert severity="info">{t.allocationHistory}</Alert>
+  <Typography variant="h6">{t.ownAllocations}</Typography>
+  <FormControlLabel label={t.currentAllocations} control={<Checkbox checked={currentOnly} onChange={e=>{setCurrentOnly(e.target.checked);setPages([undefined]);}}/>}/>
+  <Alert severity="info">{currentOnly?t.currentAllocationNotice:t.allocationHistory}</Alert>
   {projects.isError?<Alert severity="error">{t.error}</Alert>:<TextField select label={t.project} value={visible?project:''} onChange={e=>{setProject(e.target.value);setPages([undefined]);}}>
    <MenuItem value="">{t.choose}</MenuItem>{projects.data?.data.map(p=><MenuItem key={p.id} value={p.id}>{p.projectCode} · {p.projectName}</MenuItem>)}
   </TextField>}
