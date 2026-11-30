@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ForbiddenException } from '@nestjs/common';
-import { xpRootDigest, assertXpChildRootReady, recordXpRootCheck, xpRootCheckOperationDigest, executeXpRootCheck } from './xp-root-binding';
+import { xpRootDigest, assertXpChildRootReady, recordXpRootCheck, xpRootCheckOperationDigest, executeXpRootCheck, assertXpRootCurrentOrder } from './xp-root-binding';
 
 test('root proof digest is deterministic and separates evidence, child and fact domains',()=>{
  const tuples=[['root','child','1.0000']];
@@ -68,4 +68,18 @@ test('root check command acquires Company fence before live-session denial and n
   {read:async()=>{throw Error('UNEXPECTED_STORAGE_READ');}},'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   {requestKey:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',expectedRootVersion:1,reason:'Synthetic check'}),ForbiddenException);
  assert.deepEqual(calls,['fence','session']);
+});
+
+test('root check and release cannot revive a cancelled latest approval',async()=>{
+ const approved={id:'current',cancelledAt:null as Date|null,scopeKind:'CONSOLIDATED',projectId:null as string|null};
+ let row:typeof approved|null=approved;
+ const tx={purchaseOrder:{findFirst:async(query:unknown)=>{
+  assert.deepEqual(query,{where:{companyId:'company',poNumber:'PO-1',approvalInstance:{approvalState:'APPROVED'}},orderBy:{revisionNo:'desc'},select:{id:true,cancelledAt:true,scopeKind:true,projectId:true}});
+  return row;
+ }}};
+ const run=(orderId:string)=>assertXpRootCurrentOrder(tx as never,'company','PO-1',orderId);
+ await run('current');await assert.rejects(run('old'),ForbiddenException);
+ row={...approved,cancelledAt:new Date()};await assert.rejects(run('current'),ForbiddenException);await assert.rejects(run('old'),ForbiddenException);
+ row={...approved,scopeKind:'SINGLE_PROJECT',projectId:'other'};await assert.rejects(run('current'),ForbiddenException);
+ row=null;await assert.rejects(run('current'),ForbiddenException);
 });
