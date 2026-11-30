@@ -1199,6 +1199,7 @@ model DocumentType {
 
 model Document {
   xpRootOwner XpRootDocumentOwner?
+  xpDispatchAttachment XpPoDispatchAttachment?
   poDispatchEvidence PoDispatchEvent[] @relation("PoDispatchEvidence")
   receivingEvidence ReceivingDeliveryEvidence[]
   materialRequestReceipts MaterialRequestReceipt[]
@@ -5033,6 +5034,7 @@ model XpPoDispatchEvent {
   actor User @relation("XpDispatchActor",fields:[companyId,actorUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"xp_dispatch_actor_fk")
   acknowledges XpPoDispatchEvent? @relation("XpDispatchAck",fields:[companyId,purchaseOrderId,acknowledgesEventId],references:[companyId,purchaseOrderId,id],onDelete:Restrict,onUpdate:Restrict,map:"xp_dispatch_ack_fk")
   acknowledgments XpPoDispatchEvent[] @relation("XpDispatchAck")
+  attachments XpPoDispatchAttachment[]
   @@unique([companyId,purchaseOrderId,id],map:"xp_dispatch_order_event_key")
   @@unique([companyId,actorUserId,requestKey],map:"xp_dispatch_request_key")
   @@index([companyId,purchaseOrderId,recordedAt],map:"xp_dispatch_order_time_idx")
@@ -5053,4 +5055,15 @@ model XpGrOriginalUnitPin {
   item GoodsReceiptItem @relation(fields:[receiptItemId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"xp_gr_unit_item_fk")
   @@index([receiptId],map:"xp_gr_unit_receipt_idx")
   @@map("xp_gr_original_unit_pins")
+}
+
+model XpPoDispatchAttachment {
+  eventId String @id @map("event_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  purchaseOrderId String @map("purchase_order_id") @db.Uuid
+  documentId String @unique @map("document_id") @db.Uuid
+  checksum String @db.VarChar(64)
+  event XpPoDispatchEvent @relation(fields:[companyId,purchaseOrderId,eventId],references:[companyId,purchaseOrderId,id],onDelete:Restrict,onUpdate:Restrict)
+  document Document @relation(fields:[documentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@map("xp_po_dispatch_attachments")
 }

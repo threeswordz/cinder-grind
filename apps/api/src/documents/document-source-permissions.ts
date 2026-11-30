@@ -46,5 +46,5 @@ export function isHrPrivateDocumentSource(entityType: string): boolean {
 /** XP root documents are never generic Project or transaction documents.
  * The future dedicated root path must authorize the entire pinned PO scope. */
 export function isXpRootDocumentSource(entityType: string): boolean {
-  return typeof entityType === 'string' && entityType.toUpperCase() === 'XP_DELIVERY_ROOT';
+  return typeof entityType === 'string' && ['XP_DELIVERY_ROOT','XP_PO_DISPATCH_EVIDENCE'].includes(entityType.toUpperCase());
 }

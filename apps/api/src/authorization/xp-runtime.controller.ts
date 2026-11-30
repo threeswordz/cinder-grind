@@ -17,7 +17,7 @@ import {DocumentPolicyService,documentMaxBytes,UploadedDocumentFile} from '../do
 import {DocumentUploadCleanupInterceptor,documentUploadLimits,documentUploadStorage,readBoundedUploadedDocument} from '../documents/document-upload-storage';
 import {createConsolidatedPo} from '../procurement/xp-po-create';
 import {editConsolidatedPoDraft,reviseConsolidatedPo,submitConsolidatedPo} from '../procurement/xp-po-lifecycle';
-import {recordXpPoDispatch} from '../procurement/xp-po-dispatch';
+import {recordXpPoDispatch,uploadXpPoDispatch} from '../procurement/xp-po-dispatch';
 import {approvedXpPoPdf} from '../procurement/xp-po-pdf';
 import {captureXpDeliveryRoot} from '../inventory/xp-root-capture';
 import {uploadXpRootEvidence} from '../inventory/xp-root-evidence';
@@ -52,7 +52,7 @@ function boundedUploadLimit(){return Math.min(documentMaxBytes(),25*1024*1024);}
 export class XpProcurementController{
  constructor(private readonly prisma:PrismaService,private readonly access:ProjectAccessService,
   private readonly numbers:NumberSequenceService,private readonly audit:AuditService,private readonly approvals:ApprovalService,
-  private readonly orders:PurchaseOrderService){}
+  private readonly orders:PurchaseOrderService,private readonly storage:DocumentStorage,private readonly policy:DocumentPolicyService){}
  private deps(){return {access:this.access,audit:this.audit,approvals:this.approvals};}
  @Get('orders') @RequirePermissions('procurement.po.view')
  async list(@Req() r:AuthenticatedRequest,@Query('after') after?:string){return {data:await listXpOrders(this.prisma,auth(r),this.access,after===undefined?undefined:id(after))};}
@@ -106,6 +106,18 @@ export class XpProcurementController{
   return {data:await recordXpPoDispatch(this.prisma,auth(r),this.access,this.audit,{orderId:id(orderId),requestKey:id(v.requestKey),
    kind:v.kind,channel:v.channel,recipient:text(v,'recipient',320),evidenceReference:text(v,'evidenceReference',1200),
    acknowledgesEventId:v.acknowledgesEventId==null?null:id(v.acknowledgesEventId)})};
+ }
+ @Post('orders/:id/dispatch-with-evidence') @UseGuards(CsrfGuard)
+ @RequirePermissions('procurement.po.edit','procurement.po.view','documents.document.view','documents.document.upload','documents.document.link')
+ @UseInterceptors(FileInterceptor('file',{limits:{...documentUploadLimits(),fileSize:boundedUploadLimit(),fields:1,parts:2},storage:documentUploadStorage()}),new DocumentUploadCleanupInterceptor())
+ async dispatchEvidence(@Req() r:AuthenticatedRequest,@Param('id') orderId:string,@UploadedFile() file:UploadedDocumentFile|undefined,@Body() value:unknown){
+  const envelope=xpCommandBody(value,['metadata']);
+  if(typeof envelope.metadata!=='string'||envelope.metadata.length>65536||!file)invalid();
+  let metadata:unknown;try{metadata=JSON.parse(envelope.metadata);}catch{invalid();}
+  const v=xpCommandBody(metadata,['requestKey','kind','channel','recipient','evidenceReference','acknowledgesEventId','documentTypeId']);
+  if((v.kind!=='DISPATCH'&&v.kind!=='ACKNOWLEDGMENT')||(v.channel!=='EMAIL'&&v.channel!=='LINE'))invalid();
+  const bytes=await readBoundedUploadedDocument(file,boundedUploadLimit());
+  return {data:await uploadXpPoDispatch(this.prisma,auth(r),this.access,this.audit,this.storage,this.policy,{orderId:id(orderId),requestKey:id(v.requestKey),kind:v.kind,channel:v.channel,recipient:text(v,'recipient',320),evidenceReference:text(v,'evidenceReference',1200),acknowledgesEventId:v.acknowledgesEventId==null?null:id(v.acknowledgesEventId)},id(v.documentTypeId),{originalname:file.originalname,mimetype:file.mimetype,size:file.size,buffer:bytes})};
  }
 }
 

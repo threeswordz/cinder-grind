@@ -1,4 +1,7 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
+import {DocumentStorage,StoredDocument} from '../documents/document-storage';
+import {DocumentPolicyService} from '../documents/document-policy.service';
+import {XpAuthorityReadTransaction} from '../authorization/xp-authority-transaction';
 import {ConflictException,ForbiddenException} from '@nestjs/common';
 import {PrismaService} from '../prisma/prisma.service';
 import {AuthenticatedUserContext} from '../auth/auth.types';
@@ -23,15 +26,14 @@ function normalize(input:Command){
  return {requestKey:input.requestKey,orderId:input.orderId,kind:input.kind,channel:input.channel,recipient,evidenceReference,ack};
 }
 
-// Unregistered text-only PUR07 candidate. Do not send messages, fabricate a
-// PDF hash, or accept an ordinary Project document as consolidated evidence.
-export async function recordXpPoDispatch(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,audit:AuditService,command:Command){
- const input=normalize(command);
- return withXpAuthorityRead(prisma,request,async context=>{
+type Attachment={documentTypeId:string;fileName:string;mimeType:string;fileSizeBytes:number;checksum:string};
+const hash=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
+async function bindDispatch(context:XpAuthorityReadTransaction,access:ProjectAccessService,input:ReturnType<typeof normalize>,attachment?:Attachment){
   const {tx,auth}=context;
   if(!auth.roleCodes.includes('PROCUREMENT_OFFICER')||!auth.permissions.includes('procurement.po.edit')||
     !auth.permissions.includes('procurement.po.view'))deny();
-  const digest=createHash('sha256').update(JSON.stringify(['XP_PUR07_V1',auth.companyId,auth.userId,auth.sessionId,input])).digest('hex');
+  if(attachment&&!['documents.document.view','documents.document.upload','documents.document.link'].every(p=>auth.permissions.includes(p)))deny();
+  const digest=createHash('sha256').update(JSON.stringify(attachment?['XP_PUR07_ATTACHMENT_V1',auth.companyId,auth.userId,auth.sessionId,input,attachment]:['XP_PUR07_V1',auth.companyId,auth.userId,auth.sessionId,input])).digest('hex');
   const locks=await tx.$queryRaw<{acquired:boolean}[]>`SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtext(${'xp-pur07:'+auth.companyId+':'+auth.userId+':'+input.requestKey})) AS acquired`;
   if(locks.length!==1||locks[0]?.acquired!==true)throw new ConflictException({code:'XP_PO_RETRY'});
   const bound=await bindXpPoFamily(context,access,input.orderId);
@@ -44,7 +46,7 @@ export async function recordXpPoDispatch(prisma:PrismaService,request:Authentica
   if(prior){
    if(prior.purchaseOrderId!==order.id||prior.originSessionId!==auth.sessionId||prior.bodyDigest!==digest||
     JSON.stringify(prior.projectIds)!==JSON.stringify(projects))deny();
-   return {id:prior.id};
+   return {order,projects,digest,replayId:prior.id};
   }
   if(input.kind==='DISPATCH'){
    if(order.cancelledAt||order.approvalInstance?.approvalState!=='APPROVED'||
@@ -56,14 +58,57 @@ export async function recordXpPoDispatch(prisma:PrismaService,request:Authentica
    const sent=await tx.xpPoDispatchEvent.findFirst({where:{id:input.ack!,companyId:auth.companyId,purchaseOrderId:order.id,kind:'DISPATCH'}});
    if(!sent||JSON.stringify(sent.projectIds)!==JSON.stringify(projects))deny();
   }
+  if(attachment&&!await tx.documentType.findFirst({where:{id:attachment.documentTypeId,companyId:auth.companyId,isActive:true},select:{id:true}}))deny();
+  return {order,projects,digest,replayId:null};
+}
+async function saveDispatch(context:XpAuthorityReadTransaction,audit:AuditService,input:ReturnType<typeof normalize>,bound:Awaited<ReturnType<typeof bindDispatch>>,attachment?:Attachment,stored?:StoredDocument){
+  const {tx,auth}=context;const {order,projects,digest}=bound;
   const saved=await tx.xpPoDispatchEvent.create({data:{companyId:auth.companyId,purchaseOrderId:order.id,projectIds:projects,
    kind:input.kind,channel:input.channel,recipient:input.recipient,evidenceReference:input.evidenceReference,
    pdfFileName:input.kind==='DISPATCH'?approvedPoPdfFilename(order.poNumber,order.displayNumber,order.revisionNo):null,
    acknowledgesEventId:input.ack,actorUserId:auth.userId,originSessionId:auth.sessionId,requestKey:input.requestKey,bodyDigest:digest}});
+  if(attachment&&stored){
+   const doc=await tx.document.create({data:{id:randomUUID(),companyId:auth.companyId,documentTypeId:attachment.documentTypeId,fileName:attachment.fileName,mimeType:attachment.mimeType,fileSizeBytes:attachment.fileSizeBytes,checksum:attachment.checksum,storageProvider:stored.storageProvider,storageKey:stored.storageKey,uploadedByUserId:auth.userId}});
+   await tx.xpPoDispatchAttachment.create({data:{eventId:saved.id,companyId:auth.companyId,purchaseOrderId:order.id,documentId:doc.id,checksum:attachment.checksum}});
+   await tx.documentLink.create({data:{documentId:doc.id,entityType:'XP_PO_DISPATCH_EVIDENCE',entityId:order.id,linkedByUserId:auth.userId}});
+  }
   await audit.record({auth,entityType:'PURCHASE_ORDER',entityId:order.id,
    action:input.kind==='DISPATCH'?'EXTERNAL_SEND_REPORTED':'EXTERNAL_ACK_REPORTED',
    newValues:{eventId:saved.id,poNumber:order.poNumber,revisionNo:order.revisionNo,projectIds:projects,
     channel:input.channel,recipient:input.recipient,evidenceReference:input.evidenceReference,acknowledgesEventId:input.ack,reportedOnly:true}},tx);
   return {id:saved.id};
+}
+export async function recordXpPoDispatch(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,audit:AuditService,command:Command){
+ const input=normalize(command);
+ return withXpAuthorityRead(prisma,request,async context=>{
+  const bound=await bindDispatch(context,access,input);
+  return bound.replayId?{id:bound.replayId}:saveDispatch(context,audit,input,bound);
  });
+}
+export function normalizeXpDispatchAttachment(documentTypeId:string,file:{originalname:string;mimetype:string;size:number;buffer:Buffer},policy:DocumentPolicyService){
+ if(!uuid.test(documentTypeId)||!Buffer.isBuffer(file.buffer)||file.size!==file.buffer.length)deny();
+ const bytes=Buffer.from(file.buffer),meta=policy.validate({...file,buffer:bytes});
+ const signature=meta.mimeType==='application/pdf'?bytes.subarray(0,5).equals(Buffer.from('%PDF-')):meta.mimeType==='image/png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):meta.mimeType==='image/jpeg'&&bytes.length>=3&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
+ if(!signature)deny();
+ return {bytes,attachment:{documentTypeId,fileName:meta.fileName,mimeType:meta.mimeType,fileSizeBytes:bytes.length,checksum:hash(bytes)}};
+}
+// Re-fence after storage I/O; a new document, exact revision event and link
+// commit together. Never adopt an existing document or claim external delivery.
+export async function uploadXpPoDispatch(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,audit:AuditService,storage:DocumentStorage,policy:DocumentPolicyService,command:Command,documentTypeId:string,file:{originalname:string;mimetype:string;size:number;buffer:Buffer}){
+ const input=normalize(command),{bytes,attachment}=normalizeXpDispatchAttachment(documentTypeId,file,policy);
+ const checked=await withXpAuthorityRead(prisma,request,c=>bindDispatch(c,access,input,attachment));
+ if(checked.replayId)return {id:checked.replayId};
+ let stored:StoredDocument|undefined,callbackReturned=false;
+ try{
+  stored=await storage.put(bytes);const prepared=stored;
+  if(prepared.storageProvider!=='LOCAL'||hash(await storage.read(prepared.storageKey))!==attachment.checksum)deny();
+  const result=await withXpAuthorityRead(prisma,request,async c=>{
+   const bound=await bindDispatch(c,access,input,attachment);
+   if(bound.replayId)return {id:bound.replayId,used:false};
+   const saved=await saveDispatch(c,audit,input,bound,attachment,prepared);callbackReturned=true;
+   return {...saved,used:true};
+  });
+  if(!result.used)await storage.remove(prepared.storageKey);
+  return {id:result.id};
+ }catch(error){if(stored&&!callbackReturned)await storage.remove(stored.storageKey);throw error;}
 }
