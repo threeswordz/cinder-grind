@@ -2,59 +2,72 @@
   "currentAcceleratedCheckpoint": {
     "date": "2026-12-01",
     "timezone": "Asia/Singapore",
-    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7287867086",
-    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7285479989",
+    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7288145038",
+    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7287867086",
     "branch": "work-erp-held-integrated-20261130",
-    "head": "edfe4f8f69059b230e91e3b66012d4e80929323b",
-    "tree": "a28b09f5c516a10308ca4a26a2809fb933d3053a",
-    "previousWorkingHours": 1055,
+    "head": "ffde9172e35b803aa4e7f7e53c2e74d7b7aa6e3b",
+    "tree": "fda922a2f2e6e81df9ae74ec151457a7bbd1cebd",
+    "previousWorkingHours": 1054,
     "newScopeHours": 0,
-    "retiredHours": 1,
-    "revisedWorkingHours": 1054,
+    "retiredHours": 6.5,
+    "revisedWorkingHours": 1047.5,
     "unallocatedHours": 51,
-    "remainingToOneThousandHours": 54,
-    "verifiedProof": "117 focused XP API and 2 receiving quantity web tests passed. Prisma validate/generate, API compile, Web typecheck/build, PostgreSQL 17.11 fresh 223 migrations, and restricted source/restore startup harness (pair-only with local PostgreSQL transport) passed. Browser and admitted XP positive paths remain open.",
+    "remainingToOneThousandHours": 47.5,
+    "verifiedProof": "One consolidated local run passed fresh PostgreSQL 17.11 migrations, API compile, actual held XP HTTP draft/approval/revision, direct/central/partial receiving with six GR posts and reversals, cross-revision quantities, real Chromium Project allocation and 7/7 legacy receiving tests. Test-only admission. Draft PR #483 awaits independent review.",
     "acceptedNewPackages": 0,
     "actualLaborHours": null,
     "correctiveReworkHours": null,
-    "earlierPackageSnapshot": "The earlier 1,055h checkpoint is preserved in linked #414 evidence. Previous planning census below is historical.",
+    "earlierPackageSnapshot": "Earlier 1,054h estimate is retained in linked #414 evidence. The planning census below is historical.",
     "events": [
       {
-        "id": "ERP-PROG-20261201-XP-01-NATIVE-CATALOG",
+        "id": "ERP-PROG-20261201-XP-02-NATIVE-ALLOCATION",
         "date": "2026-12-01",
-        "package": "XP-01",
-        "before": 8,
-        "after": 7,
-        "retired": 1,
-        "source": "edfe4f8f69059b230e91e3b66012d4e80929323b",
-        "basis": "Native PostgreSQL restricted startup and restored startup accept exact trigger proof. Missing DELETE and unconditional false predicate drift are rejected. No duplicate credit for previous role/restore evidence.",
-        "next": "Complete admitted true-runtime ACL and end-to-end proofs, then DEC-022 after applicable validation.",
+        "package": "XP-02",
+        "before": 33.5,
+        "after": 31,
+        "retired": 2.5,
+        "source": "ffde9172e35b803aa4e7f7e53c2e74d7b7aa6e3b",
+        "basis": "Native one-Project draft, minimum enforced when submitted, added Project, approval and revision. Live cumulative partial receipts across revisions reconciled, with Chromium readback of 10 received and 8 remaining.",
+        "next": "Complete remaining commercial workflow and browser/security acceptance before runtime admission.",
         "formalAcceptance": false,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7287867086"
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7288145038"
+      },
+      {
+        "id": "ERP-PROG-20261201-XP-03-NATIVE-RECEIPT",
+        "date": "2026-12-01",
+        "package": "XP-03",
+        "before": 26,
+        "after": 22,
+        "retired": 4,
+        "source": "ffde9172e35b803aa4e7f7e53c2e74d7b7aa6e3b",
+        "basis": "Two real SQL corrections and isolated native central/direct/partial custody evidence, return/recheck, six GR posts to exact stock dimensions and exactly-once reversals. Legacy HTTP passed 7/7.",
+        "next": "Complete mixed-UOM receipt matrix, remaining browser journeys and restricted-runtime admission.",
+        "formalAcceptance": false,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7288145038"
       }
     ],
     "affectedStageSlices": [
       {
         "name": "XP01–03",
-        "before": 67.5,
-        "after": 66.5
+        "before": 66.5,
+        "after": 60
       }
     ],
     "affectedPackages": [
       {
         "id": "XP-01",
-        "before": 8,
+        "before": 7,
         "after": 7
       },
       {
         "id": "XP-02",
         "before": 33.5,
-        "after": 33.5
+        "after": 31
       },
       {
         "id": "XP-03",
         "before": 26,
-        "after": 26
+        "after": 22
       }
     ]
   },
