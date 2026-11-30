@@ -81,6 +81,32 @@ const rebuild=(database)=>{
  sql(database,'GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,public.user_roles,public.role_permissions,public.employees,public.projects,public.project_members,public.approval_workflows,public.approval_steps,public.approval_step_roles,public.permissions,public.xp_receiving_check_origins,public.xp_receiving_check_invalidations TO '+runtime+';');
  for(const [table,privilege] of sharedOperations)sql(database,'GRANT '+privilege+' ON public.'+table+' TO '+runtime+';');
 };
+// Actual restricted-login write smoke on fresh synthetic identities only.
+// The session and audit writes must roll back together; no financial effects.
+const sharedRuntimeSmoke=(database)=>{
+ const company=randomUUID(),user=randomUUID(),session=randomUUID(),audit=randomUUID();
+ sql(database,`INSERT INTO public.companies(id,company_code,company_name,updated_at)
+  VALUES ('${company}','XP-${company}','Disposable XP',clock_timestamp());
+  INSERT INTO public.users(id,company_id,email,password_hash,display_name,updated_at)
+  VALUES ('${user}','${company}','${user}@example.invalid','synthetic-not-a-password','Disposable XP',clock_timestamp());`);
+ const out=pod(['exec','-i','-e','PGPASSWORD='+runtimePassword,id,'psql','-h','127.0.0.1','-X','-qAt',
+  '-v','ON_ERROR_STOP=1','-U',runtime,'-d',database],`
+  BEGIN ISOLATION LEVEL SERIALIZABLE;
+  SELECT public.xp_authority_epoch_advance('${company}'::uuid);
+  INSERT INTO public.user_sessions(id,user_id,token_hash,csrf_token_hash,expires_at)
+    VALUES ('${session}','${user}','${session}','${session}',clock_timestamp()+interval '1 hour');
+  UPDATE public.user_sessions SET revoked_at=clock_timestamp() WHERE id='${session}';
+  INSERT INTO public.audit_logs(id,company_id,entity_type,entity_id,action,actor_user_id)
+    VALUES ('${audit}','${company}','USER','${user}','XP_DISPOSABLE_RUNTIME_SMOKE','${user}');
+  SELECT CASE WHEN session_user='${runtime}' AND current_user='${runtime}'
+   AND EXISTS(SELECT 1 FROM public.user_sessions WHERE id='${session}' AND revoked_at IS NOT NULL)
+   AND EXISTS(SELECT 1 FROM public.audit_logs WHERE id='${audit}' AND actor_user_id='${user}')
+   THEN 'XP_SHARED_RUNTIME_SMOKE_PASS' ELSE 'HOLD' END;
+  ROLLBACK;`);
+ assert.match(out,/XP_SHARED_RUNTIME_SMOKE_PASS/);
+ assert.equal(sql(database,`SELECT count(*) FROM public.user_sessions WHERE id='${session}';`),'0');
+ assert.equal(sql(database,`SELECT count(*) FROM public.audit_logs WHERE id='${audit}';`),'0');
+};
 const sharedOperationChecks=(database)=>{
  // Test the real login through PrismaService startup, including absent required
  // DML and an excessive grant option; never touch application rows.
@@ -122,6 +148,7 @@ try{
  sql(primary,'REVOKE UPDATE(action) ON public.audit_logs FROM '+runtime+';');startupCheck(primary,runtime,runtimePassword,true);
  stage='shared operation privilege checks';
  sharedOperationChecks(primary);
+ sharedRuntimeSmoke(primary);
  if(!pairOnly){
  stage='positive and negative privilege checks';
  check(primary,true);
@@ -161,6 +188,7 @@ try{
  assert.equal(sql(restored,'SELECT count(*) FROM public.xp_company_authority_epoch WHERE last_writer_tx IS NOT NULL;'),'0');
  rebuild(restored);if(!pairOnly)check(restored,true);
  startupCheck(restored,runtime,runtimePassword,true);
+ sharedRuntimeSmoke(restored);
  pairCheck(restored,restored,true,'restore-drill');
  pairCheck(restored,restored,false,'restore-drill',runtime,runtimePassword,primary);
  pairCheck(primary,restored,false);
@@ -175,7 +203,7 @@ try{
   replicationRoleAlterSystemDenied:true,restoredClusterParameterGrantDenied:true,roleMembershipDenied:true,columnGrantDenied:true,internalHelperDenied:true,
   dormantOriginDenied:true,publicExecuteDenied:true,disabledGuardDenied:true,restoreBeforeAclRebuildDenied:true,
   syntheticAclRebuildVerified:true,distinctMigrationRuntimeLogins:true,wrongTargetDenied:true,restorePairBeforeAclDenied:true,restorePairAfterAclPass:true,sourceAliasDenied:true,actualRuntimeGrantsChanged:false,fullSecurityAdmission:false}));
- }else console.log(JSON.stringify({status:'XP_D01_DATABASE_PAIR_STARTUP_PASS',postgres:'17.11',distinctLogins:true,wrongTargetDenied:true,sourceAliasDenied:true,restoreBeforeAclDenied:true,restoreAfterAclPass:true,runtimeStartupPass:true,ownerStartupDenied:true,leakedCredentialDenied:true,missingAuthorityReadDenied:true,auditMutationDenied:true,restoredStartupPass:true,sharedOperationMissingPrivilegeDenied:true,sharedOperationGrantOptionDenied:true,wrongPhysicalReceiptDenied:true,priorPrivilegeCasesNotRepeated:true,fullSecurityAdmission:false}));
+ }else console.log(JSON.stringify({status:'XP_D01_DATABASE_PAIR_STARTUP_PASS',postgres:'17.11',distinctLogins:true,wrongTargetDenied:true,sourceAliasDenied:true,restoreBeforeAclDenied:true,restoreAfterAclPass:true,runtimeStartupPass:true,ownerStartupDenied:true,leakedCredentialDenied:true,missingAuthorityReadDenied:true,auditMutationDenied:true,restoredStartupPass:true,sharedOperationMissingPrivilegeDenied:true,sharedOperationGrantOptionDenied:true,restrictedSessionAuditRollbackPass:true,restoredSessionAuditRollbackPass:true,wrongPhysicalReceiptDenied:true,priorPrivilegeCasesNotRepeated:true,fullSecurityAdmission:false}));
 }catch{
  console.error('XP_D01_ROLE_RESTORE_PREFLIGHT_HOLD stage='+stage);
  process.exitCode=1;
