@@ -19,7 +19,7 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function deny():never{throw new ForbiddenException({code:'XP_PO_LIFECYCLE_DENIED',detail:'Current authority does not permit this operation.'});}
 function conflict(code:string):never{throw new ConflictException({code});}
 function normalize(input:Command){
- if(!input||!uuid.test(input.requestKey)||!uuid.test(input.orderId)||typeof input.expectedUpdatedAt!=='string')deny();
+ if(!input||typeof input.requestKey!=='string'||!uuid.test(input.requestKey)||typeof input.orderId!=='string'||!uuid.test(input.orderId)||typeof input.expectedUpdatedAt!=='string')deny();
  const at=new Date(input.expectedUpdatedAt);
  if(!Number.isFinite(at.getTime())||at.toISOString()!==input.expectedUpdatedAt)deny();
  return {requestKey:input.requestKey,orderId:input.orderId,expectedUpdatedAt:input.expectedUpdatedAt};
@@ -51,9 +51,9 @@ async function bindFamily(context:XpAuthorityReadTransaction,access:ProjectAcces
  return {order,family,projectIds,awards};
 }
 type Family=Awaited<ReturnType<typeof bindFamily>>;
-async function floors(context:XpAuthorityReadTransaction,bound:Family){
+async function floors(context:XpAuthorityReadTransaction,bound:Family,proposed?:Map<string,Prisma.Decimal>){
  const {tx,auth}=context;
- const current=new Map(bound.order.lines.map(l=>[l.quotationAwardId,l.quantity]));
+ const current=proposed??new Map(bound.order.lines.map(l=>[l.quotationAwardId,l.quantity]));
  for(const award of bound.awards){
   const received=await tx.goodsReceiptItem.aggregate({where:{quotationAwardId:award,goodsReceipt:{
    companyId:auth.companyId,postedAt:{not:null},reversedAt:null,purchaseOrder:{companyId:auth.companyId,poNumber:bound.order.poNumber}}},
@@ -168,5 +168,113 @@ export async function submitConsolidatedPo(prisma:PrismaService,request:Authenti
    newValues:{poNumber:order.poNumber,revisionNo:order.revisionNo,approvalInstanceId:instance.id,
     projectIds:bound.projectIds,quotePolicy:evidence}},tx);
   return {id:order.id};
+ });
+}
+
+
+type HeaderPatch=Readonly<{
+ remarks?:string|null;deliveryLocation?:string|null;deliveryContact?:string|null;
+ deliveryTerms?:string|null;paymentTerms?:string|null;creditTerms?:string|null;
+ discountAmount?:string|null;freightAmount?:string|null;additionalChargeAmount?:string|null;
+ vatRatePercent?:string|null;supplierQuoteExceptionReason?:string|null;
+}>;
+type LinePatch=Readonly<{lineId:string;quantity?:string;unitPrice?:string;wbsId?:string|null;costCodeId?:string|null;remarks?:string|null;remove?:true}>;
+type EditCommand=Command&Readonly<{header?:HeaderPatch;lines?:readonly LinePatch[]}>;
+const textLimits={remarks:10000,deliveryLocation:500,deliveryContact:200,deliveryTerms:5000,paymentTerms:5000,creditTerms:5000,supplierQuoteExceptionReason:2000} as const;
+const moneyFields=['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent'] as const;
+function decimal(value:unknown,scale:number,positive:boolean){
+ if(typeof value!=='string'||!new RegExp('^[0-9]{1,'+(18-scale)+'}(?:\\.[0-9]{1,'+scale+'})?$').test(value))deny();
+ const result=new Prisma.Decimal(value);
+ if(!result.isFinite()||result.lt(0)||(positive&&result.lte(0)))deny();
+ return result;
+}
+function normalizeEdit(command:EditCommand){
+ const input=normalize(command);
+ const header:Prisma.PurchaseOrderUncheckedUpdateManyInput={};
+ const supplied=command.header??{};
+ if(typeof supplied!=='object'||Array.isArray(supplied))deny();
+ for(const [key,value] of Object.entries(supplied)){
+  if(Object.prototype.hasOwnProperty.call(textLimits,key)){
+   if(value!==null&&(typeof value!=='string'||value.length>textLimits[key as keyof typeof textLimits]))deny();
+   Object.assign(header,{[key]:value});
+  }else if((moneyFields as readonly string[]).includes(key)){
+   const amount=value===null?null:decimal(value,2,false);
+   if(key==='vatRatePercent'&&amount?.gt(100))deny();
+   Object.assign(header,{[key]:amount});
+  }else deny();
+ }
+ const lines=command.lines??[];
+ if(!Array.isArray(lines)||new Set(lines.map(l=>l?.lineId)).size!==lines.length)deny();
+ const patches=lines.map(l=>{
+  if(!l||typeof l.lineId!=='string'||!uuid.test(l.lineId)||
+   Object.keys(l).some(k=>!['lineId','quantity','unitPrice','wbsId','costCodeId','remarks','remove'].includes(k)))deny();
+  if(l.remove!==undefined&&l.remove!==true)deny();
+  if(l.remove&&Object.keys(l).length!==2)deny();
+  if(!l.remove&&Object.keys(l).length<2)deny();
+  for(const id of [l.wbsId,l.costCodeId])if(id!==undefined&&id!==null&&(typeof id!=='string'||!uuid.test(id)))deny();
+  if(l.remarks!==undefined&&l.remarks!==null&&(typeof l.remarks!=='string'||l.remarks.length>10000))deny();
+  return {...l,...(l.quantity!==undefined?{quantity:decimal(l.quantity,4,true)}:{}),
+   ...(l.unitPrice!==undefined?{unitPrice:decimal(l.unitPrice,4,false)}:{})};
+ }).sort((a,b)=>a.lineId.localeCompare(b.lineId));
+ if(!Object.keys(header).length&&!patches.length)deny();
+ return {input,header,patches};
+}
+
+// Bounded draft edit: existing source identities cannot be reassigned or
+// replaced. Existing lines may be amended or removed if all historical
+// receipt floors and the two-Project minimum remain satisfied.
+// Expected version makes repeat mutation fail closed; no edit replay DTO.
+export async function editConsolidatedPoDraft(prisma:PrismaService,request:AuthenticatedUserContext,deps:Dependencies,command:EditCommand){
+ const {input,header,patches}=normalizeEdit(command);
+ return withXpAuthorityRead(prisma,request,async context=>{
+  const {tx,auth}=context;
+  if(!auth.permissions.includes('procurement.po.edit'))deny();
+  await lock(context,'xp-po-operation:'+auth.companyId+':'+auth.userId+':'+input.requestKey);
+  const bound=await bindFamily(context,deps.access,input.orderId);
+  const order=bound.order;
+  if(order.id!==bound.family.at(-1)?.id||order.cancelledAt||order.approvalInstanceId||order.submittedAt||
+   order.submittedByUserId||order.updatedAt.toISOString()!==input.expectedUpdatedAt)conflict('XP_PO_SOURCE_CHANGED');
+  await activeDemand(context,bound);
+  if(order.revisionNo>0)await financeGuard(context,bound);
+  const remaining=new Map(order.lines.map(l=>[l.id,l]));
+  const writes:Array<{id:string;data:Prisma.PurchaseOrderLineUncheckedUpdateManyInput}>=[];
+  const deletes:string[]=[];
+  for(const patch of patches){
+   const line=remaining.get(patch.lineId);
+   if(!line||!line.allocationProjectId||line.allocationCompanyId!==auth.companyId)deny();
+   if(patch.remove){remaining.delete(line.id);deletes.push(line.id);continue;}
+   const quantity=patch.quantity===undefined?line.quantity:new Prisma.Decimal(patch.quantity);
+   const unitPrice=patch.unitPrice===undefined?line.unitPrice:new Prisma.Decimal(patch.unitPrice);
+   const award=await tx.quotationAward.findFirst({where:{id:line.quotationAwardId,supplierId:order.supplierId,
+    rfqId:line.rfqId,rfqLineId:line.rfqLineId,supplierQuotationId:line.supplierQuotationId,
+    supplierQuotationLineId:line.supplierQuotationLineId,uomId:line.uomId},select:{quantity:true}});
+   if(!award||quantity.gt(award.quantity))conflict('PO_QUANTITY_EXCEEDS_AWARD');
+   const wbsId=patch.wbsId===undefined?line.wbsId:patch.wbsId;
+   const costCodeId=patch.costCodeId===undefined?line.costCodeId:patch.costCodeId;
+   if(wbsId&&!await tx.wbsElement.findFirst({where:{id:wbsId,projectId:line.allocationProjectId,isActive:true},select:{id:true}}))deny();
+   if(costCodeId&&!await tx.costCode.findFirst({where:{id:costCodeId,companyId:auth.companyId,isActive:true},select:{id:true}}))deny();
+   const exact=BigInt(quantity.toFixed(4).replace('.',''))*BigInt(unitPrice.toFixed(4).replace('.',''));
+   const digits=exact.toString().padStart(9,'0');
+   const amount=new Prisma.Decimal(digits.slice(0,-8)+'.'+digits.slice(-8));
+   const data={quantity,unitPrice,amount,wbsId,costCodeId,remarks:patch.remarks===undefined?line.remarks:patch.remarks};
+   remaining.set(line.id,{...line,...data});writes.push({id:line.id,data});
+  }
+  if(new Set([...remaining.values()].map(l=>l.allocationProjectId)).size<2)conflict('XP_PO_PROJECT_MINIMUM');
+  await floors(context,bound,new Map([...remaining.values()].map(l=>[l.quotationAwardId,l.quantity])));
+  // Explicit version bump also applies to line-only edits and is monotonic.
+  const updatedAt=new Date(Math.max(Date.now(),order.updatedAt.getTime()+1));
+  const changed=await tx.purchaseOrder.updateMany({where:{id:order.id,companyId:auth.companyId,scopeKind:'CONSOLIDATED',
+   updatedAt:order.updatedAt,approvalInstanceId:null,submittedAt:null,cancelledAt:null},data:{...header,updatedAt}});
+  if(changed.count!==1)conflict('XP_PO_SOURCE_CHANGED');
+  for(const write of writes){
+   if((await tx.purchaseOrderLine.updateMany({where:{id:write.id,purchaseOrderId:order.id},data:write.data})).count!==1)deny();
+  }
+  for(const id of deletes){
+   if((await tx.purchaseOrderLine.deleteMany({where:{id,purchaseOrderId:order.id}})).count!==1)deny();
+  }
+  await deps.audit.record({auth,entityType:'PURCHASE_ORDER',entityId:order.id,action:'UPDATE_DRAFT',
+   oldValues:{updatedAt:order.updatedAt},newValues:{updatedAt,projectIds:bound.projectIds,
+    header:Object.keys(header),changedLineIds:writes.map(w=>w.id),removedLineIds:deletes}},tx);
+  return {id:order.id,updatedAt:updatedAt.toISOString()};
  });
 }

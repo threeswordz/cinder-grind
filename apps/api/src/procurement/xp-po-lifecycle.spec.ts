@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {ForbiddenException} from '@nestjs/common';
-import {reviseConsolidatedPo,submitConsolidatedPo} from './xp-po-lifecycle';
+import {reviseConsolidatedPo,submitConsolidatedPo,editConsolidatedPoDraft} from './xp-po-lifecycle';
 const uuid=(n:string)=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 const request={companyId:uuid('1'),userId:uuid('2'),sessionId:uuid('3'),roleCodes:['PROCUREMENT_OFFICER'],
  permissions:['procurement.po.revise','procurement.po.submit'],csrfTokenHash:'synthetic'};
@@ -19,4 +19,13 @@ test('revoked session prevents either lifecycle mutation before operation or fam
  await assert.rejects(reviseConsolidatedPo(db as never,request as never,{} as never,{...input,reason:'Correct delivery date'}),ForbiddenException);
  await assert.rejects(submitConsolidatedPo(db as never,request as never,{} as never,{...input,workflowCode:'PO'}),ForbiddenException);
  assert.deepEqual(calls,['fence','session','fence','session']);
+});
+
+test('draft edit rejects source reassignment, duplicate line edits and excessive decimal precision',async()=>{
+ const db={$transaction:async()=>{throw Error('UNEXPECTED_TRANSACTION');}};
+ const lineId=uuid('6');
+ for(const lines of [[{lineId,allocationProjectId:uuid('7')}],[{lineId,quantity:'1'},{lineId,quantity:'2'}],[{lineId,quantity:'1.00001'}],[{lineId,remove:true as const,quantity:'2'}]]){
+  await assert.rejects(editConsolidatedPoDraft(db as never,request as never,{} as never,{...input,lines}),ForbiddenException);
+ }
+ await assert.rejects(editConsolidatedPoDraft(db as never,request as never,{} as never,{...input,header:{vatRatePercent:'100.01'}}),ForbiddenException);
 });
