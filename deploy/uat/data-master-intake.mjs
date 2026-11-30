@@ -61,13 +61,16 @@ export function planMasterIntake(source,target){
   for(const kind of kinds){
     for(const [key,item] of a[kind]){
       const existing=b[kind].get(key);
-      if(!existing)counts[kind].new++;
+      if(!existing&&kind==='status'){counts[kind].conflict++;fail('source',kind,item.index,'LOOKUP_ONLY_REFERENCE_MISSING');}
+      else if(!existing)counts[kind].new++;
       else if(canonical(definitions[kind],item.row)===canonical(definitions[kind],existing.row))counts[kind].unchanged++;
       else {counts[kind].conflict++;fail('source',kind,item.index,'EXISTING_RECORD_DIFFERS');}
     }
     for(const key of b[kind].keys())if(!a[kind].has(key))counts[kind].targetOnly++;
   }
-  const effective=Object.fromEntries(kinds.map(k=>[k,new Map([...b[k],...a[k]])]));
+  // Lookup-only status must come from the target. Existing rows always win;
+  // a conflicting source row never becomes the effective dependency.
+  const effective=Object.fromEntries(kinds.map(k=>[k,k==='status'?new Map(b[k]):new Map([...a[k],...b[k]])]));
   // Check target independently, then validate the complete proposed set,
   // including target-only rows that can conflict with a new source row.
   for(const [side,tables,own] of [['target',b,b],['source',effective,a]]){
@@ -97,6 +100,9 @@ export function planMasterIntake(source,target){
           const u=find('uom',[c,row.uomCode]);
           if(!u?.isActive)reject('UOM_REFERENCE_NOT_ACTIVE');
           else if(scaled(row.quantity,4)%10n**BigInt(4-u.decimalPlaces)!==0n)reject('BOQ_QUANTITY_PRECISION');
+          // Conservative Decimal(20,4) capacity hold; do not calculate or
+          // round the persisted amount, which remains the canonical service's job.
+          if(scaled(row.quantity,4)*scaled(row.rate,4)>=10n**24n-5000n)reject('BOQ_AMOUNT_CAPACITY_HOLD');
         }
       }
     }
