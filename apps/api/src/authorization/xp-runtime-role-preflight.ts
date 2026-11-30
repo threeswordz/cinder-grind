@@ -26,7 +26,8 @@ WITH
     ('public.xp_authority_runtime_guard()',false),
     ('public.xp_check_proof_immutable()',false),
     ('public.xp_security_audit_immutable()',false),
-    ('public.xp_root_stage_hold()',false),('public.xp_root_legacy_child_hold()',false),('public.xp_root_document_link_hold()',false)
+    ('public.xp_root_stage_hold()',false),('public.xp_root_legacy_child_hold()',false),('public.xp_root_document_link_hold()',false),
+    ('public.xp_root_proof_immutable()',false),('public.xp_root_bound_document_guard()',false),('public.xp_root_document_final_proof()',false)
   ),
   -- Minimum shared-path DML contract, not the complete ERP ACL inventory.
   -- Table-level grants are required for Prisma's full-row reads/RETURNING.
@@ -91,6 +92,14 @@ WITH
     UNION ALL SELECT pg_catalog.to_regclass('public.receiving_deliveries'), 'xp_root_legacy_child_hold', 'public.xp_root_legacy_child_hold()'
     UNION ALL SELECT pg_catalog.to_regclass('public.receiving_delivery_lines'), 'xp_root_legacy_child_hold', 'public.xp_root_legacy_child_hold()'
     UNION ALL SELECT pg_catalog.to_regclass('public.document_links'), 'xp_root_document_link_hold', 'public.xp_root_document_link_hold()'
+    UNION ALL SELECT oid, 'xp_root_proof_immutable', 'public.xp_root_proof_immutable()' FROM dormant_root_oids WHERE oid<>pg_catalog.to_regclass('public.xp_delivery_roots')
+    UNION ALL SELECT oid, 'xp_root_proof_no_truncate', 'public.xp_root_proof_immutable()' FROM dormant_root_oids WHERE oid<>pg_catalog.to_regclass('public.xp_delivery_roots')
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_root_document_owners'), 'xp_root_z_owner_guard', 'public.xp_root_bound_document_guard()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.documents'), 'xp_root_bound_document_guard', 'public.xp_root_bound_document_guard()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.document_links'), 'xp_root_bound_link_guard', 'public.xp_root_bound_document_guard()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_root_document_owners'), 'xp_root_document_final_proof', 'public.xp_root_document_final_proof()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.xp_delivery_root_evidence'), 'xp_root_document_final_proof', 'public.xp_root_document_final_proof()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.document_links'), 'xp_root_document_final_proof', 'public.xp_root_document_final_proof()'
   )
 SELECT
   session_user=current_user AND current_setting('session_replication_role')='origin'
