@@ -146,7 +146,7 @@ test('Project allocation register fences revoked session before project, allocat
  assert.deepEqual(calls,['fence','session']);
 });
 
-function allocationDb(permissions:string[],visible:boolean){
+function allocationDb(permissions:string[],visible:boolean,currentOnly=false,corrupt=false){
  const row=allocationFixture(),companyId=row.allocationCompanyId,projectId=row.allocationProjectId,userId=id('a');
  const rows=Array.from({length:51},(_,i)=>{
   const purchaseOrderId=i%2===0?row.purchaseOrderId:id('e');
@@ -154,15 +154,22 @@ function allocationDb(permissions:string[],visible:boolean){
    purchaseOrder:{...row.purchaseOrder,id:purchaseOrderId,approvalInstance:{...row.purchaseOrder.approvalInstance,entityId:purchaseOrderId}}};
  });
  const calls:string[]=[];
- const tx={$queryRaw:async()=>[{epoch:1n}],userSession:{findUnique:async()=>({revokedAt:null,expiresAt:new Date(Date.now()+60000),
+ const currentRows=rows.filter((_,i)=>i%2===0);
+ const tx={$queryRaw:async(query:unknown)=>{
+  if(Array.isArray(query))return [{epoch:1n}];
+  calls.push('current');
+  const sql=(query as Prisma.Sql).text;
+  assert(sql.includes('l.allocation_project_id')&&sql.includes('o.cancelled_at IS NULL')&&sql.includes('newer.revision_no>o.revision_no')&&sql.includes("na.approval_state='APPROVED'")&&sql.includes('ORDER BY l.id LIMIT 51'));
+  return currentRows.map(r=>({id:r.id}));
+ },userSession:{findUnique:async()=>({revokedAt:null,expiresAt:new Date(Date.now()+60000),
   user:{id:userId,companyId,isActive:true,email:'synthetic@example.invalid',displayName:'Synthetic',company:{id:companyId,isActive:true},
    employee:{id:id('b'),companyId,isActive:true},userRoles:[{companyId,role:{companyId,isActive:true,roleCode:'TEST',
     rolePermissions:permissions.map(permissionCode=>({permission:{permissionCode}}))}}]}})},
   project:{findFirst:async()=>{calls.push('project');return visible?{id:projectId}:null;}},
   purchaseOrderLine:{findMany:async(q:Prisma.PurchaseOrderLineFindManyArgs)=>{
    calls.push('lines');assert.equal(q.where?.allocationCompanyId,companyId);assert.equal(q.where?.allocationProjectId,projectId);
-   assert.deepEqual(q.where?.id,{gt:id('0')});assert.equal(q.take,51);assert.deepEqual(q.orderBy,{id:'asc'});
-   return rows;
+   assert.deepEqual(q.where?.id,currentOnly?{in:currentRows.map(r=>r.id)}:{gt:id('0')});assert.equal(q.take,51);assert.deepEqual(q.orderBy,{id:'asc'});
+   return currentOnly?(corrupt?currentRows.slice(1):currentRows):rows;
   }},
   goodsReceiptItem:{groupBy:async(q:Prisma.GoodsReceiptItemGroupByArgs)=>{
    calls.push('receipt');assert.deepEqual(q.by,['purchaseOrderLineId']);
@@ -191,4 +198,20 @@ test('allocation register denies unavailable Project before line query and only 
  assert.deepEqual(result.items.slice(0,3).map(i=>i.receivedQuantity),['2.0000','3.0000','0.0000']);
  assert(result.items.every(i=>i.requestLineId!==null));
  assert.deepEqual(allowed.calls,['project','lines','receipt']);
+});
+
+test('current Project allocation register selects own current IDs before hydration and never exposes family metadata',async()=>{
+ const f=allocationDb(['procurement.po.view'],true,true);
+ const result=await listXpProjectAllocations(f.db as never,f.auth as never,f.access as never,f.projectId,id('0'),true);
+ assert.equal(result.items.length,26);assert.equal(result.nextCursor,null);
+ assert.deepEqual(f.calls,['project','current','lines']);
+ assert(result.items.every(i=>!i.cancelled&&i.receivedQuantity===null&&i.requestLineId===null));
+ assert(!JSON.stringify(result).includes('SECRET_FULL_PO'));
+});
+test('current register denies missing hydrated candidate and denies foreign Project before candidate lookup',async()=>{
+ const bad=allocationDb(['procurement.po.view'],true,true,true);
+ await assert.rejects(listXpProjectAllocations(bad.db as never,bad.auth as never,bad.access as never,bad.projectId,id('0'),true),ForbiddenException);
+ const denied=allocationDb(['procurement.po.view'],false,true);
+ await assert.rejects(listXpProjectAllocations(denied.db as never,denied.auth as never,denied.access as never,denied.projectId,id('0'),true),ForbiddenException);
+ assert.deepEqual(denied.calls,['project']);
 });
