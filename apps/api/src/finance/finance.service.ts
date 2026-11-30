@@ -142,6 +142,7 @@ export class FinanceService {
             purchaseOrder: {
               companyId: auth.companyId,
               projectId,
+              scopeKind: 'SINGLE_PROJECT',
               currencyCode: sourceCurrencyCode,
               cancelledAt: null,
               nextRevision: null,
@@ -175,7 +176,7 @@ export class FinanceService {
             purchaseOrderLine: {
               quotationAward: { currencyCode: 'THB' },
               supplierQuotation: { currencyCode: 'THB' },
-              purchaseOrder: { currencyCode: sourceCurrencyCode },
+              purchaseOrder: { companyId: auth.companyId, projectId, scopeKind: 'SINGLE_PROJECT', currencyCode: sourceCurrencyCode },
             },
           },
           select: {
@@ -274,7 +275,7 @@ export class FinanceService {
     const source = await this.prisma.purchaseOrderLine.findFirst({
       where: {
         id: purchaseOrderLineId,
-        purchaseOrder: { companyId: auth.companyId },
+        purchaseOrder: { companyId: auth.companyId, scopeKind: 'SINGLE_PROJECT' },
       },
       select: {
         purchaseOrder: {
@@ -309,14 +310,16 @@ export class FinanceService {
       where: {
         id: goodsReceiptItemId,
         goodsReceipt: { companyId: auth.companyId },
+        purchaseOrderLine: { purchaseOrder: { companyId: auth.companyId, scopeKind: 'SINGLE_PROJECT' } },
       },
       select: {
+        purchaseOrderLine: { select: { purchaseOrder: { select: { projectId: true } } } },
         goodsReceipt: {
           select: { projectId: true },
         },
       },
     });
-    if (!source) throw this.sourceNotFound();
+    if (!source || source.purchaseOrderLine.purchaseOrder.projectId !== source.goodsReceipt.projectId) throw this.sourceNotFound();
     await this.access.assertAccess(auth, source.goodsReceipt.projectId);
     return this.prisma.supplierInvoice.findMany({
       where: {
@@ -1067,6 +1070,7 @@ export class FinanceService {
             select: {
               companyId: true,
               projectId: true,
+              scopeKind: true,
               supplierId: true,
               currencyCode: true,
               cancelledAt: true,
@@ -1078,6 +1082,7 @@ export class FinanceService {
       });
       if (
         !poLine ||
+        poLine.purchaseOrder.scopeKind !== 'SINGLE_PROJECT' ||
         poLine.purchaseOrder.companyId !== companyId ||
         poLine.purchaseOrder.projectId !== projectId ||
         poLine.purchaseOrder.supplierId !== supplierId ||
@@ -1106,7 +1111,7 @@ export class FinanceService {
         select: {
           purchaseOrderLineId: true,
           purchaseOrderLine: {
-            select: { purchaseOrder: { select: { currencyCode: true } } },
+            select: { purchaseOrder: { select: { scopeKind: true, companyId: true, projectId: true, supplierId: true, currencyCode: true } } },
           },
           goodsReceipt: {
             select: {
@@ -1121,6 +1126,10 @@ export class FinanceService {
       });
       if (
         !grItem ||
+        grItem.purchaseOrderLine.purchaseOrder.scopeKind !== 'SINGLE_PROJECT' ||
+        grItem.purchaseOrderLine.purchaseOrder.companyId !== companyId ||
+        grItem.purchaseOrderLine.purchaseOrder.projectId !== projectId ||
+        grItem.purchaseOrderLine.purchaseOrder.supplierId !== supplierId ||
         grItem.goodsReceipt.companyId !== companyId ||
         grItem.goodsReceipt.projectId !== projectId ||
         grItem.goodsReceipt.supplierId !== supplierId ||

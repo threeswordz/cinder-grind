@@ -2695,6 +2695,7 @@ model QuotationAward {
 }
 
 model PurchaseOrder {
+  scopeKind          String    @default("SINGLE_PROJECT") @map("scope_kind") @db.VarChar(20)
   poDispatchEvents PoDispatchEvent[]
   receivingDeliveries ReceivingDelivery[]
   id                 String    @id @default(uuid()) @db.Uuid

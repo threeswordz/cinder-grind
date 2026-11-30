@@ -3048,10 +3048,13 @@ test('V1.1-E2 Supplier Invoice PO and GR-only sources must match retained invoic
     sourceCurrency: string | null,
     lineage: 'po' | 'gr' | 'both',
     invoiceCurrency = 'THB',
+    scopeKind: string | null = 'SINGLE_PROJECT',
+    sourceProject: string | null = 'project',
   ) {
     const sourceOrder = {
+      scopeKind,
       companyId: 'company',
-      projectId: 'project',
+      projectId: sourceProject,
       supplierId: 'supplier',
       cancelledAt: null,
       nextRevision: null,
@@ -3065,7 +3068,7 @@ test('V1.1-E2 Supplier Invoice PO and GR-only sources must match retained invoic
       goodsReceiptItem: {
         findFirst: async () => ({
           purchaseOrderLineId: 'po-line',
-          purchaseOrderLine: { purchaseOrder: { currencyCode: sourceCurrency } },
+          purchaseOrderLine: { purchaseOrder: sourceOrder },
           goodsReceipt: {
             companyId: 'company',
             projectId: 'project',
@@ -3105,6 +3108,14 @@ test('V1.1-E2 Supplier Invoice PO and GR-only sources must match retained invoic
   }
   for (const lineage of ['po', 'gr', 'both'] as const) {
     await checkSource('THB', lineage);
+  }
+  // Explicit positive scope classification; GR-only cannot bypass parent PO.
+  for (const lineage of ['po', 'gr', 'both'] as const) {
+    for (const kind of ['CONSOLIDATED', 'UNKNOWN', null]) {
+      await assert.rejects(() => checkSource('THB', lineage, 'THB', kind), UnprocessableEntityException);
+    }
+    await assert.rejects(() => checkSource('THB', lineage, 'THB', 'SINGLE_PROJECT', null), UnprocessableEntityException);
+    await assert.rejects(() => checkSource('THB', lineage, 'THB', 'SINGLE_PROJECT', 'foreign'), UnprocessableEntityException);
   }
   // The guard compares the *retained invoice* currency rather than imposing
   // an unapproved permanent THB-only policy.
@@ -3170,6 +3181,10 @@ test('V1.1-E2 Finance source options use Company currency for create and retaine
     'THB',
     'Create GR options must use the current Company currency.',
   );
+
+  assert.equal((poWheres[0] as {purchaseOrder:{scopeKind:string}}).purchaseOrder.scopeKind,'SINGLE_PROJECT');
+  assert.deepEqual((grWheres[0] as {purchaseOrderLine:{purchaseOrder:unknown}}).purchaseOrderLine.purchaseOrder,
+    {companyId:'company',projectId:'project',scopeKind:'SINGLE_PROJECT',currencyCode:'THB'});
 
   const editResponse = await finance.invoiceOptions(actor, 'invoice');
   assert.equal(
