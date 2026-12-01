@@ -78,18 +78,17 @@ function Dispatch({order,scope,actor}:{order:XpPo;scope:string;actor:XpActor}){
   </>}
  </Stack>;
 }
-function CancellationCase({order,scope,actor}:{order:XpPo;scope:string;actor:XpActor}){
+function CancellationCase({order,scope}:{order:XpPo;scope:string}){
  const t=xpLabels[useContext(MonetaryLocaleContext)],q=useXpRead(scope,['pur10',order.id],()=>xpApi.cancellationCase(order.id));
  const [note,setNote]=useState(''),[evidence,setEvidence]=useState(''),[agreed,setAgreed]=useState(false),[noDeposit,setNoDeposit]=useState(false),[noDelivery,setNoDelivery]=useState(false);
  const c=useXpCommand(scope,()=>{setNote('');setEvidence('');setAgreed(false);setNoDeposit(false);setNoDelivery(false);});
  if(q.isError)return <Alert severity="error">{t.error}</Alert>;
  const data=q.data?.data;if(!data)return null;
  const state=data.case,previous=data.expectedPreviousEventId;
- const has=(role:string,permission:string)=>actor.roleCodes.includes(role)&&actor.permissions.includes(permission);
- const actions:Array<[XpPur10Action,string]>=!state&&has('PROCUREMENT_OFFICER','procurement.po.create')?[['PROPOSE',t.proposeCancel]]:
- state?.status==='PM_PENDING'&&has('PROJECT_MANAGER','procurement.po.view')&&actor.userId!==state.makerUserId?[['PM_FORWARD',t.forwardCancel],['PM_RETURN',t.returnCancel]]:
- state?.status==='BEN_PENDING'&&has('MANAGEMENT','procurement.po.approve')&&actor.userId!==state.makerUserId&&actor.userId!==state.pmUserId?[['BEN_APPROVE',t.approveCancel],['BEN_REJECT',t.rejectCancel]]:[];
- const canFinalize=state?.status==='BEN_APPROVED'&&actor.userId===state.benUserId&&has('MANAGEMENT','procurement.po.approve')&&actor.permissions.includes('procurement.po.cancel');
+ const labels:Record<XpPur10Action,string>={PROPOSE:t.proposeCancel,PM_FORWARD:t.forwardCancel,PM_RETURN:t.returnCancel,
+  BEN_APPROVE:t.approveCancel,BEN_REJECT:t.rejectCancel};
+ const actions:Array<[XpPur10Action,string]>=(data.allowedActions??[]).map(action=>[action,labels[action]]);
+ const canFinalize=data.canRequestFinalization===true;
  return <Paper variant="outlined" sx={{p:1}}><Stack spacing={1}><Typography variant="h6">{t.cancellationCase}</Typography>
   <Alert severity="info">{t.cancelNotice}</Alert><XpNotice c={c}/>{state&&<Typography>{t.status}: {t[state.status]}</Typography>}
   {!order.cancelledAt&&actions.length>0&&<><TextField label={t.reason} value={note} disabled={c.locked} onChange={e=>setNote(e.target.value)}/>
@@ -115,7 +114,7 @@ function Detail({id,scope,actor,onOpen}:{id:string;scope:string;actor:XpActor;on
  {latest&&!o.cancelledAt&&['APPROVED','REJECTED'].includes(o.approvalState??'')&&actor.permissions.includes('procurement.po.revise')&&<Stack><TextField label={t.reason} value={reason} disabled={c.locked} onChange={e=>setReason(e.target.value)}/><Button disabled={c.locked||!reason.trim()} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedUpdatedAt:o.updatedAt,reason};c.send(()=>xpApi.revise(id,body),true);}}>{t.revise}</Button></Stack>}
  {o.approvalState==='SUBMITTED'&&actor.permissions.includes('procurement.po.approve')&&<Stack><TextField label={t.comment} value={comment} disabled={c.locked} onChange={e=>setComment(e.target.value)}/><Stack direction="row"><Button disabled={c.locked} onClick={()=>c.send(()=>xpApi.decide(id,{action:'APPROVE',comment}))}>{t.approve}</Button><Button disabled={c.locked} onClick={()=>c.send(()=>xpApi.decide(id,{action:'REJECT',comment}))}>{t.reject}</Button></Stack></Stack>}
  {o.isCurrentApproved&&<Button onClick={()=>void download()}>{t.pdf}</Button>}{pdfError&&<Alert severity="error">{t.error}</Alert>}
- {latest&&o.approvalState==='APPROVED'&&actor.roleCodes.some(r=>['PROCUREMENT_OFFICER','PROJECT_MANAGER','MANAGEMENT'].includes(r))&&<CancellationCase key={scope+':'+o.id} order={o} scope={scope} actor={actor}/>}
+ {latest&&o.approvalState==='APPROVED'&&actor.roleCodes.some(r=>['PROCUREMENT_OFFICER','PROJECT_MANAGER','MANAGEMENT'].includes(r))&&<CancellationCase key={scope+':'+o.id} order={o} scope={scope}/>}
  <Dispatch key={scope+':'+o.id} order={o} scope={scope} actor={actor}/>
  </Stack></Paper>;
 }

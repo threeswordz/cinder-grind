@@ -539,18 +539,25 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   type Review={status:string;version:number;expectedPreviousEventId:string;poCancelled:boolean;financePosted:boolean};
   async function reviewCancellation(orderPath:string){
    const route=orderPath+'/cancellation-case';
-   const before=await call<{case:unknown}>(jai,route);assert.equal(before.case,null);
+   const before=await call<{case:unknown;allowedActions:string[];canRequestFinalization:boolean}>(jai,route);assert.equal(before.case,null);
+   assert.deepEqual(before.allowedActions,['PROPOSE']);assert.equal(before.canRequestFinalization,false);
    const propose={action:'PROPOSE',expectedVersion:0,expectedPreviousEventId:null,note:'Synthetic cancellation request'};
    const proposal=await call<Review>(jai,route+'/events','POST',propose);
    assert.deepEqual([proposal.status,proposal.version,proposal.poCancelled,proposal.financePosted],['PM_PENDING',1,false,false]);
    await call(jai,route+'/events','POST',propose,409);
    const forward={action:'PM_FORWARD',expectedVersion:proposal.version,expectedPreviousEventId:proposal.expectedPreviousEventId,note:'Synthetic PM review'};
    await call(jai,route+'/events','POST',forward,409);
+   const pmRead=await call<{allowedActions:string[]}>(pm,route);
+   assert.deepEqual(pmRead.allowedActions,['PM_FORWARD','PM_RETURN']);
+   const makerRead=await call<{allowedActions:string[]}>(jai,route);assert.deepEqual(makerRead.allowedActions,[]);
    const forwarded=await call<Review>(pm,route+'/events','POST',forward);
    assert.equal(forwarded.status,'BEN_PENDING');
+   assert.deepEqual((await call<{allowedActions:string[]}>(buyerChecker,route)).allowedActions,['BEN_APPROVE','BEN_REJECT']);
    const decision=await call<Review>(buyerChecker,route+'/events','POST',{action:'BEN_APPROVE',expectedVersion:forwarded.version,
     expectedPreviousEventId:forwarded.expectedPreviousEventId,note:'Synthetic Ben review'});
    assert.deepEqual([decision.status,decision.version,decision.poCancelled],['BEN_APPROVED',3,false]);
+   assert.equal((await call<{canRequestFinalization:boolean}>(buyerChecker,route)).canRequestFinalization,true);
+   assert.equal((await call<{canRequestFinalization:boolean}>(jai,route)).canRequestFinalization,false);
    assert.equal((await db.purchaseOrder.findUniqueOrThrow({where:{id:orderPath.split('/').at(-1)!}})).cancelledAt,null);
    return {route,final:{expectedVersion:decision.version,expectedPreviousEventId:decision.expectedPreviousEventId,
     supplierAgreementEvidence:'Synthetic supplier consent record',supplierAgreed:true,noDepositOrPenalty:true,noDeliveryOrInvoice:true}};
@@ -571,7 +578,8 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   await call(buyerChecker,clean.route+'/finalize','POST',clean.final,409);
   const persisted=await db.purchaseOrder.findUniqueOrThrow({where:{id}});
   assert.ok(persisted.cancelledAt);assert.equal(persisted.cancelledByUserId,buyerChecker.user.id);
-  const readback=await call<{case:{status:string;version:number}}>(buyerChecker,clean.route);
+  const readback=await call<{case:{status:string;version:number};allowedActions:string[];canRequestFinalization:boolean}>(buyerChecker,clean.route);
+  assert.deepEqual(readback.allowedActions,[]);assert.equal(readback.canRequestFinalization,false);
   assert.deepEqual([readback.case.status,readback.case.version],['FINALIZED',4]);
   assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'PURCHASE_ORDER_CANCELLATION',entityId:id}}),4);
   assert.equal(await db.goodsReceipt.count({where:{purchaseOrderId:id}}),0);

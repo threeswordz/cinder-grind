@@ -128,8 +128,19 @@ function outcome(orderId:string,state:Pur10ConsolidatedCase|null,eventId:string|
 export async function readXpPur10(prisma:PrismaService,request:AuthenticatedUserContext,deps:Deps,orderId:string){
  if(!validId(orderId))deny();
  return reviewedXpTransaction(prisma,request,async c=>{
-  const {current}=await bind(c,deps,orderId,true);
-  return outcome(orderId,current?.state??null,current?.eventId??null);
+  const {current,order,named}=await bind(c,deps,orderId,true);
+  const state=current?.state??null;
+  // UI hints are derived from the same named-actor policy, not a role label.
+  // A fresh write still validates every predecessor, actor and risk guard.
+  const allowedActions=actions.filter(action=>{
+   try{planPur10Decision({action,actor:{...c.auth,sessionActive:true,employeeActive:true},order,
+    projectAuthorized:true,current:state,expectedVersion:state?.version??0,note:'Read capability probe'});return true;}
+   catch(error){if(error instanceof Pur10PolicyError)return false;throw error;}
+  });
+  const canRequestFinalization=!order.isCancelled&&state?.status==='BEN_APPROVED'&&state.benUserId===c.auth.userId&&
+   named.ben===c.auth.userId&&c.auth.roleCodes.includes('MANAGEMENT')&&
+   ['procurement.po.view','procurement.po.approve','procurement.po.cancel'].every(p=>c.auth.permissions.includes(p));
+  return {...outcome(orderId,state,current?.eventId??null),allowedActions,canRequestFinalization};
  });
 }
 export async function transitionXpPur10(prisma:PrismaService,request:AuthenticatedUserContext,deps:Deps,orderId:string,input:Version&{action:Pur10Action;note:string}){
