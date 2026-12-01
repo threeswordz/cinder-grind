@@ -10,6 +10,7 @@ import {xpLabels} from './xp-labels';
 import {useXpCommand,useXpRead,xpUiScope,savedId,type XpActor} from './xp-ui-state';
 import {XpNotice} from './XpPurchaseOrdersPanel';
 import {quantitiesConserve} from './xp-receiving-quantities';
+import {isXpCurrentChoice} from './xp-current-choice';
 const conditions=['NORMAL','SHORT','EXCESS','WRONG','DAMAGED'] as const;
 const purposes=['DELIVERY_NOTE','RECEIVER_SIGNATURE','CONDITION_PHOTO','QUALITY_RESULT'] as const;
 const localTime=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);};
@@ -71,6 +72,8 @@ function Capture({po,scope,onSaved,replacement}:{po:XpPo;scope:string;onSaved:(i
 function Evidence({root,scope}:{root:XpRoot;scope:string}){
  const t=xpLabels[useContext(MonetaryLocaleContext)],types=useXpRead(scope,['document-types'],documentsApi.typeOptions,root.canAttach);
  const [type,setType]=useState(''),[purpose,setPurpose]=useState<typeof purposes[number]>('DELIVERY_NOTE'),[signature,setSignature]=useState(false),[replace,setReplace]=useState(''),[reason,setReason]=useState(''),[file,setFile]=useState<File|null>(null);
+ const typeCurrent=isXpCurrentChoice(types.data?.data,type,d=>d.id);
+ const replaceCurrent=!replace||isXpCurrentChoice(root.evidence.filter(e=>e.active&&e.purpose===purpose),replace,e=>e.id);
  const c=useXpCommand(scope,()=>{setFile(null);setReason('');setReplace('');});
  const [downloadError,setDownloadError]=useState(false);
  const live=useRef(false);
@@ -92,13 +95,13 @@ function Evidence({root,scope}:{root:XpRoot;scope:string}){
    {e.active&&<Button onClick={()=>void download(e.id)}>{t.downloadEvidence}</Button>}
   </Stack>)}
   {root.canAttach&&<>
-   <TextField select label={t.documentType} value={type} disabled={c.locked||types.isError} onChange={e=>setType(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{types.data?.data.map(d=><MenuItem key={d.id} value={d.id}>{d.documentTypeCode} · {d.documentTypeName}</MenuItem>)}</TextField>
+   <TextField select label={t.documentType} value={typeCurrent?type:''} disabled={c.locked||!types.data} onChange={e=>setType(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{types.data?.data.map(d=><MenuItem key={d.id} value={d.id}>{d.documentTypeCode} · {d.documentTypeName}</MenuItem>)}</TextField>
    <TextField select label={t.purpose} value={purpose} disabled={c.locked} onChange={e=>{setPurpose(e.target.value as typeof purpose);setSignature(false);setReplace('');}}>{purposes.map(p=><MenuItem key={p} value={p}>{t[p]}</MenuItem>)}</TextField>
    {purpose==='RECEIVER_SIGNATURE'&&<FormControlLabel label={t.signature} control={<Checkbox checked={signature} disabled={c.locked} onChange={e=>setSignature(e.target.checked)}/>}/>}
-   <TextField select label={t.replace} value={replace} disabled={c.locked} onChange={e=>setReplace(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{root.evidence.filter(e=>e.active&&e.purpose===purpose).map(e=><MenuItem key={e.id} value={e.id}>{e.recordedAt}</MenuItem>)}</TextField>
-   <Button component="label" disabled={c.locked}>{t.file}<input hidden type="file" accept="application/pdf,image/png,image/jpeg" onChange={e=>setFile(e.target.files?.[0]??null)}/></Button>
+   <TextField select label={t.replace} value={replaceCurrent?replace:''} disabled={c.locked} onChange={e=>setReplace(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{root.evidence.filter(e=>e.active&&e.purpose===purpose).map(e=><MenuItem key={e.id} value={e.id}>{e.recordedAt}</MenuItem>)}</TextField>
+   <Button component="label" disabled={c.locked}>{t.file}<input hidden type="file" accept="application/pdf,image/png,image/jpeg" onChange={e=>{setFile(e.target.files?.[0]??null);e.target.value='';}}/></Button>
    {file&&<Typography>{file.name}</Typography>}<TextField label={t.reason} value={reason} disabled={c.locked} onChange={e=>setReason(e.target.value)}/>
-   <Button disabled={c.locked||!file||!type||!reason.trim()||(purpose==='RECEIVER_SIGNATURE'&&!signature)} onClick={()=>{if(!file)return;const metadata={requestKey:crypto.randomUUID(),expectedVersion:root.version,documentTypeId:type,purpose,signatureConfirmed:signature,supersedesId:replace||null,reason};const selected=file;c.send(()=>xpApi.evidence(root.id,metadata,selected),true);}}>{t.upload}</Button>
+   <Button disabled={c.locked||!file||!typeCurrent||!replaceCurrent||!reason.trim()||(purpose==='RECEIVER_SIGNATURE'&&!signature)} onClick={()=>{if(!file)return;const metadata={requestKey:crypto.randomUUID(),expectedVersion:root.version,documentTypeId:type,purpose,signatureConfirmed:signature,supersedesId:replace||null,reason};const selected=file;c.send(()=>xpApi.evidence(root.id,metadata,selected),true);}}>{t.upload}</Button>
   </>}
  </Stack>;
 }
@@ -118,11 +121,12 @@ function ReceiptActions({child,scope,actor}:{child:XpChild;scope:string;actor:Xp
  const t=xpLabels[useContext(MonetaryLocaleContext)],receipt=child.receipt,
  [remarks,setRemarks]=useState(''),[workflow,setWorkflow]=useState(''),[date,setDate]=useState(''),[comment,setComment]=useState(''),[reason,setReason]=useState('');
  const workflows=useXpRead(scope,['receipt-workflows'],inventoryApi.receiptWorkflows,can(actor,'inventory.receipt.submit'));
+ const workflowCurrent=isXpCurrentChoice(workflows.data?.data,workflow,w=>w.workflowCode);
  const c=useXpCommand(scope,()=>{setComment('');setReason('');});
  return <Stack spacing={1}><XpNotice c={c}/>{receipt&&<Typography>{t.receipt} · {receipt.receiptNumber} · {receipt.reversedAt?'REVERSED':receipt.approvalState??'DRAFT'}</Typography>}
  {!receipt&&child.status==='CHECKED'&&can(actor,'inventory.receipt.create','documents.document.view')&&<><TextField label={t.remarks} value={remarks} disabled={c.locked} onChange={e=>setRemarks(e.target.value)}/><Button disabled={c.locked} onClick={()=>{const body={requestKey:crypto.randomUUID(),childId:child.id,expectedChildVersion:child.version,remarks:remarks||null};c.send(()=>xpApi.createReceipt(body),true);}}>{t.createGr}</Button></>}
- {receipt&&!receipt.submittedAt&&can(actor,'inventory.receipt.submit','documents.document.view')&&<><TextField select label={t.workflow} value={workflow} disabled={c.locked||workflows.isError} onChange={e=>setWorkflow(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{workflows.data?.data.map(w=><MenuItem key={w.workflowCode} value={w.workflowCode}>{w.workflowName}</MenuItem>)}</TextField>
-  <TextField label={t.date} type="date" value={date} disabled={c.locked} onChange={e=>setDate(e.target.value)} slotProps={{inputLabel:{shrink:true}}}/><Button disabled={c.locked||!workflow} onClick={()=>c.send(()=>xpApi.submitReceipt(receipt.id,{workflowCode:workflow,...(date?{conversionBusinessDate:date}:{})}))}>{t.submit}</Button></>}
+ {receipt&&!receipt.submittedAt&&can(actor,'inventory.receipt.submit','documents.document.view')&&<><TextField select label={t.workflow} value={workflowCurrent?workflow:''} disabled={c.locked||!workflows.data} onChange={e=>setWorkflow(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{workflows.data?.data.map(w=><MenuItem key={w.workflowCode} value={w.workflowCode}>{w.workflowName}</MenuItem>)}</TextField>
+  <TextField label={t.date} type="date" value={date} disabled={c.locked} onChange={e=>setDate(e.target.value)} slotProps={{inputLabel:{shrink:true}}}/><Button disabled={c.locked||!workflowCurrent} onClick={()=>c.send(()=>xpApi.submitReceipt(receipt.id,{workflowCode:workflow,...(date?{conversionBusinessDate:date}:{})}))}>{t.submit}</Button></>}
  {receipt&&receipt.approvalState==='SUBMITTED'&&can(actor,'inventory.receipt.approve','documents.document.view')&&<><TextField label={t.comment} value={comment} disabled={c.locked} onChange={e=>setComment(e.target.value)}/><Stack direction="row"><Button disabled={c.locked} onClick={()=>{const body={action:'APPROVE' as const,postKey:crypto.randomUUID(),comment};c.send(()=>xpApi.decideReceipt(receipt.id,body));}}>{t.approve}</Button><Button disabled={c.locked} onClick={()=>c.send(()=>xpApi.decideReceipt(receipt.id,{action:'REJECT',comment}))}>{t.reject}</Button></Stack></>}
  {receipt?.postedAt&&!receipt.reversedAt&&can(actor,'inventory.receipt.reverse')&&<><TextField label={t.reason} value={reason} disabled={c.locked} onChange={e=>setReason(e.target.value)}/><Button disabled={c.locked||!reason.trim()} onClick={()=>{const body={reversalKey:crypto.randomUUID(),reason};c.send(()=>xpApi.reverseReceipt(receipt.id,body),true);}}>{t.reverse}</Button></>}
  </Stack>;
