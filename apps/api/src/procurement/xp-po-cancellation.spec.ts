@@ -74,7 +74,7 @@ test('revoked session blocks transition and finalization before case lookup or w
 test('PUR10 transaction abort becomes a reload conflict without retrying a human decision',async()=>{
  const auth={...actor(named.ben,'MANAGEMENT',['procurement.po.view','procurement.po.approve','procurement.po.cancel']),sessionId:id(14),csrfTokenHash:'synthetic'};
  const command={action:'BEN_APPROVE' as const,expectedVersion:2,expectedPreviousEventId:id(11),note:'Approve review'};
- for(const [code,meta] of [['P2034',undefined],['P2010',{code:'40001'}],['P2010',{code:'40P01'}]] as const){
+ for(const [code,meta] of [['P2034',undefined],['P2010',{code:'40001'}],['P2010',{code:'40P01'}],['P2010',{code:'55P03'}]] as const){
   let attempts=0;
   const error=new Prisma.PrismaClientKnownRequestError('Synthetic transaction abort',{code,clientVersion:'synthetic',...(meta?{meta}:{})});
   const prisma={$transaction:async()=>{attempts++;throw error;}};

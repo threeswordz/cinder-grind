@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {ForbiddenException} from '@nestjs/common';
+import {ConflictException,ForbiddenException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {validateXpDispatchEvidence,downloadXpPoDispatchEvidence,readXpDispatchEvidenceInFence} from '../procurement/xp-po-dispatch';
-import {currentApprovedXpOrderId,projectXpChild,readXpChild,readXpPo,projectXpAllocation,listXpProjectAllocations} from './xp-read-projections';
+import {currentApprovedXpOrderId,projectXpChild,readXpChild,readXpPo,readXpDispatch,projectXpAllocation,listXpProjectAllocations} from './xp-read-projections';
 const id=(n:string)=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 
 test('current consolidated approval survives a draft and never revives a superseded approval after cancellation',()=>{
@@ -234,4 +234,24 @@ test('current allocation rejects cumulative receipt quantities above the approve
  const f=allocationDb(['procurement.po.view','inventory.receipt.view'],true,true,false,'18.0001');
  await assert.rejects(listXpProjectAllocations(f.db as never,f.auth as never,f.access as never,f.projectId,id('0'),true),ForbiddenException);
  assert.deepEqual(f.calls,['project','current','lines','current-receipt']);
+});
+
+test('dispatch history reports only known rolled-back database conflicts as a reload hint',async()=>{
+ const auth={sessionId:id('1'),companyId:id('2'),userId:id('3'),roleCodes:[],
+  permissions:['procurement.po.view'],csrfTokenHash:'synthetic'};
+ for(const error of [
+  new Prisma.PrismaClientKnownRequestError('Synthetic serialization abort',{code:'P2034',clientVersion:'synthetic'}),
+  ...['40001','40P01','55P03'].map(code=>new Prisma.PrismaClientKnownRequestError('Synthetic SQL abort',{code:'P2010',clientVersion:'synthetic',meta:{code}}))
+ ]){
+  let attempts=0;const db={$transaction:async()=>{attempts++;throw error;}};
+  await assert.rejects(readXpDispatch(db as never,auth as never,{} as never,id('4')),
+   (e:unknown)=>e instanceof ConflictException&&(e.getResponse() as {code:string}).code==='XP_PO_RETRY');
+  assert.equal(attempts,1);
+ }
+ for(const failure of [Error('Connection failure'),new ForbiddenException({code:'XP_READ_DENIED'}),
+  new Prisma.PrismaClientKnownRequestError('Synthetic insufficient privilege',{code:'P2010',clientVersion:'synthetic',meta:{code:'42501'}})]){
+  let attempts=0;const db={$transaction:async()=>{attempts++;throw failure;}};
+  await assert.rejects(readXpDispatch(db as never,auth as never,{} as never,id('4')),e=>e===failure);
+  assert.equal(attempts,1);
+ }
 });

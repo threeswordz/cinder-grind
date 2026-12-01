@@ -80,7 +80,7 @@ async function reviewedXpTransaction<T>(prisma:PrismaService,request:Authenticat
  try{return await withXpAuthorityRead(prisma,request,work);}
  catch(error){
   if(error instanceof Prisma.PrismaClientKnownRequestError&&
-   (error.code==='P2034'||(error.code==='P2010'&&['40001','40P01'].includes(String(error.meta?.code)))))
+   (error.code==='P2034'||(error.code==='P2010'&&['40001','40P01','55P03'].includes(String(error.meta?.code)))))
    fail('PUR10_CONCURRENT_SOURCE_CHANGE');
   throw error;
  }

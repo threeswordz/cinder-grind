@@ -1,4 +1,4 @@
-import {ForbiddenException} from '@nestjs/common';
+import {ConflictException,ForbiddenException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {PrismaService} from '../prisma/prisma.service';
 import {AuthenticatedUserContext} from '../auth/auth.types';
@@ -222,7 +222,7 @@ export async function readXpRoot(prisma:PrismaService,request:AuthenticatedUserC
 
 export async function readXpDispatch(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,orderId:string){
  validateId(orderId);
- return withXpAuthorityRead(prisma,request,async context=>{
+ try{return await withXpAuthorityRead(prisma,request,async context=>{
   const {tx,auth}=context;
   if(!auth.permissions.includes('procurement.po.view'))deny();
   const family=await bindXpPoFamily(context,access,orderId);
@@ -236,7 +236,14 @@ export async function readXpDispatch(prisma:PrismaService,request:AuthenticatedU
     pdfFileName:r.pdfFileName,acknowledgesEventId:r.acknowledgesEventId,recordedAt:r.recordedAt.toISOString(),
     attachment:evidence?{fileName:evidence.fileName,mimeType:evidence.mimeType,fileSizeBytes:evidence.fileSizeBytes}:null};
   }));
- });
+ });}catch(error){
+  // A rolled-back lock/serialization conflict is a reload hint, never
+  // authorization or an instruction to replay any command or download.
+  if(error instanceof Prisma.PrismaClientKnownRequestError&&
+   (error.code==='P2034'||(error.code==='P2010'&&['40001','40P01','55P03'].includes(String(error.meta?.code)))))
+   throw new ConflictException({code:'XP_PO_RETRY',detail:'Reload the supplier dispatch history.'});
+  throw error;
+ }
 }
 
 // All rows are filtered before pagination. An inaccessible revision anywhere
