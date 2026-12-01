@@ -2,13 +2,25 @@
 # Owns the cluster and storage for this test. Existing database URLs are ignored.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-pgbin=${XP_PG_BIN:-$(pg_config --bindir)}
-if [[ $("$pgbin/postgres" --version) != "postgres (PostgreSQL) 17.11"* ]]; then
-  echo "PostgreSQL 17.11 is required for the XP fixture" >&2
-  exit 1
+mode=${1:-native}
+if [[ $# -gt 1 || ( $mode != native && $mode != --podman ) ]]; then
+  echo "Usage: $0 [--podman]" >&2; exit 2
+fi
+unset XP_TEST_PODMAN_SERVER_ADDR
+if [[ $mode == native ]]; then
+  pgbin=${XP_PG_BIN:-$(pg_config --bindir)}
+  if [[ $("$pgbin/postgres" --version) != "postgres (PostgreSQL) 17.11"* ]]; then
+    echo "PostgreSQL 17.11 is required for the XP fixture" >&2; exit 1
+  fi
+else
+  podman info >/dev/null
+  test -x "${XP_BROWSER_BIN:-}" || { echo "Set XP_BROWSER_BIN to a local Chromium executable" >&2; exit 1; }
 fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/erp-xp-positive.XXXXXX")
 cleanup() {
+  if [[ -n ${container_id:-} ]]; then
+    podman rm -f "$container_id" >/dev/null 2>&1 || true
+  fi
   if [[ -n ${server_pid:-} ]]; then
     kill "$server_pid" 2>/dev/null || true
     wait "$server_pid" 2>/dev/null || true
@@ -21,24 +33,54 @@ trap 'exit 143' TERM
 
 unset PGSERVICE PGSERVICEFILE PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGOPTIONS
 identity=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(16).toString("hex"))')
-port=$(node -e 'const s=require("node:net").createServer();s.listen(0,"127.0.0.1",()=>{process.stdout.write(String(s.address().port));s.close()})')
 database=receiving_$identity
 password=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')
-printf '%s\n' "$password" > "$tmp/password"
-"$pgbin/initdb" -D "$tmp/pg" --no-locale -E UTF8 -U postgres --pwfile="$tmp/password" --auth=scram-sha-256 >/dev/null
-"$pgbin/postgres" -D "$tmp/pg" -h 127.0.0.1 -p "$port" -c unix_socket_directories= >"$tmp/service.log" 2>&1 &
-server_pid=$!
-ready=false
-for _ in {1..60}; do
-  if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
-  if "$pgbin/pg_isready" -q -h 127.0.0.1 -p "$port"; then ready=true; break; fi
-  sleep .25
-done
-if [[ $ready != true ]]; then cat "$tmp/service.log" >&2; exit 1; fi
-
-export PGHOST=127.0.0.1 PGPORT="$port" PGUSER=postgres PGPASSWORD="$password"
-"$pgbin/createdb" "$database"
-"$pgbin/psql" -Xq -v ON_ERROR_STOP=1 -d "$database" -c "ALTER DATABASE \"$database\" SET xp_fixture.identity = '$identity'"
+if [[ $mode == --podman ]]; then
+  # No existing DB, bind mount, external URL, named volume or published non-loopback port.
+  # Capture only the newly created container's ID; cleanup never targets a name.
+  container_id=$(POSTGRES_PASSWORD="$password" podman run -d --pull=never \
+    --name "erp-xp-$identity" --label "erp.xp.fixture=$identity" \
+    --network bridge -p 127.0.0.1::5432 \
+    --env POSTGRES_PASSWORD --env "POSTGRES_DB=$database" \
+    docker.io/library/postgres:17.11-alpine)
+  [[ $container_id =~ ^[0-9a-f]{64}$ ]]
+  [[ $(podman inspect --format '{{index .Config.Labels "erp.xp.fixture"}}' "$container_id") == "$identity" ]]
+  [[ $(podman exec "$container_id" postgres --version) == "postgres (PostgreSQL) 17.11"* ]]
+  ready=false
+  for _ in {1..120}; do
+    if podman exec "$container_id" pg_isready -q -h 127.0.0.1 -U postgres -d "$database"; then ready=true; break; fi
+    sleep 1
+  done
+  [[ $ready == true ]] || { podman logs "$container_id" >&2; exit 1; }
+  published=$(podman port "$container_id" 5432/tcp)
+  [[ $published =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+  port=${BASH_REMATCH[1]}
+  address=$(podman inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container_id")
+  node -e 'if(require("node:net").isIP(process.argv[1])!==4||process.argv[1]==="0.0.0.0")process.exit(1)' "$address"
+  export XP_TEST_PODMAN_SERVER_ADDR="$address"
+  fixture_psql() {
+    podman exec -i "$container_id" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d "$database" "$@"
+  }
+  fixture_logs() { podman logs --tail 30 "$container_id" >&2; }
+else
+  port=$(node -e 'const s=require("node:net").createServer();s.listen(0,"127.0.0.1",()=>{process.stdout.write(String(s.address().port));s.close()})')
+  printf '%s\n' "$password" > "$tmp/password"
+  "$pgbin/initdb" -D "$tmp/pg" --no-locale -E UTF8 -U postgres --pwfile="$tmp/password" --auth=scram-sha-256 >/dev/null
+  "$pgbin/postgres" -D "$tmp/pg" -h 127.0.0.1 -p "$port" -c unix_socket_directories= >"$tmp/service.log" 2>&1 &
+  server_pid=$!
+  ready=false
+  for _ in {1..60}; do
+    if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
+    if "$pgbin/pg_isready" -q -h 127.0.0.1 -p "$port"; then ready=true; break; fi
+    sleep .25
+  done
+  if [[ $ready != true ]]; then cat "$tmp/service.log" >&2; exit 1; fi
+  export PGHOST=127.0.0.1 PGPORT="$port" PGUSER=postgres PGPASSWORD="$password"
+  "$pgbin/createdb" "$database"
+  fixture_psql() { "$pgbin/psql" -Xq -v ON_ERROR_STOP=1 -d "$database" "$@"; }
+  fixture_logs() { tail -n 30 "$tmp/service.log" >&2; }
+fi
+fixture_psql -c "ALTER DATABASE \"$database\" SET xp_fixture.identity = '$identity'"
 export DATABASE_URL="postgresql://postgres:$password@127.0.0.1:$port/$database?schema=public"
 export NODE_ENV=test XP_TEST_IDENTITY="$identity" STORAGE_ROOT="$tmp/documents"
 unset XP_MIGRATION_DATABASE_URL DIRECT_URL XP_TEST_READER_DATABASE_URL
@@ -49,7 +91,7 @@ cd "$repo/apps/api"
 # Reader credentials and ACL exist only in this freshly owned cluster.
 # Do not grant the internal CHECK-origin helper, protected root DML or DDL.
 reader_password=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')
-"$pgbin/psql" -Xq -v ON_ERROR_STOP=1 -d "$database" <<SQL
+fixture_psql <<SQL
 CREATE ROLE xp_fixture_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '$reader_password';
 GRANT CONNECT ON DATABASE "$database" TO xp_fixture_reader;
 GRANT USAGE ON SCHEMA public TO xp_fixture_reader;
@@ -58,5 +100,5 @@ GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid) TO xp_fixture_r
 SQL
 export XP_TEST_READER_DATABASE_URL="postgresql://xp_fixture_reader:$reader_password@127.0.0.1:$port/$database?schema=public"
 unset reader_password
-node --test dist/inventory/xp-disposable-positive.integration.spec.js || { tail -n 30 "$tmp/service.log" >&2; exit 1; }
-node --test dist/inventory/receiving.integration.spec.js || { tail -n 30 "$tmp/service.log" >&2; exit 1; }
+node --test dist/inventory/xp-disposable-positive.integration.spec.js || { fixture_logs; exit 1; }
+node --test dist/inventory/receiving.integration.spec.js || { fixture_logs; exit 1; }

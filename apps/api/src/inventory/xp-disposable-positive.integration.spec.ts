@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {isIP} from 'node:net';
 import test from 'node:test';
 import {Module} from '@nestjs/common';
 import {NestFactory} from '@nestjs/core';
@@ -26,10 +27,17 @@ async function admitFixture(db:PrismaService){
  const target=new URL(process.env.DATABASE_URL??'');
  assert.equal(target.hostname,'127.0.0.1');
  assert.equal(target.pathname,'/receiving_'+identity);
- const [proof]=await db.$queryRaw<Array<{name:string;identity:string|null;loopback:boolean}>>`
+ // The native launcher must reach the actual loopback server. The Podman launcher
+ // passes the exact inspected IP of its freshly created, labelled container.
+ // Both modes require the same host-loopback URL, random database name,
+ // independently written database marker and empty company table before any DDL.
+ const serverAddress=process.env.XP_TEST_PODMAN_SERVER_ADDR??'127.0.0.1';
+ assert.equal(isIP(serverAddress),4);
+ assert.notEqual(serverAddress,'0.0.0.0');
+ const [proof]=await db.$queryRaw<Array<{name:string;identity:string|null;serverMatches:boolean}>>`
   SELECT current_database() AS name,current_setting('xp_fixture.identity',true) AS identity,
-   inet_server_addr()='127.0.0.1'::inet AS loopback`;
- assert.deepEqual(proof,{name:'receiving_'+identity,identity,loopback:true});
+   inet_server_addr()=CAST(${serverAddress} AS inet) AS "serverMatches"`;
+ assert.deepEqual(proof,{name:'receiving_'+identity,identity,serverMatches:true});
  assert.equal(await db.company.count(),0,'The fixture requires a freshly migrated database');
  await db.$transaction(async tx=>{
   await tx.$executeRaw`ALTER TABLE public.purchase_orders DROP CONSTRAINT xp_po_header_stage_hold`;
