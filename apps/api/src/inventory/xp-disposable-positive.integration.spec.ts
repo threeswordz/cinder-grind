@@ -256,6 +256,12 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   assert.equal(file.status,200);assert.equal(await file.text(),evidenceBytes);
   assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'DOCUMENT',action:'DOWNLOAD',
    entityId:(await db.xpPoDispatchAttachment.findUniqueOrThrow({where:{eventId:sent.id}})).documentId}}),1);
+  const browserActor=async(actor:Actor,journey:Record<string,unknown>)=>{
+   const effective=await f.sessions.resolve(actor.session.sessionToken);assert.ok(effective);
+   await runBrowser({api:base,actor:{userId:effective.userId,companyId:effective.companyId,permissions:effective.permissions,roleCodes:effective.roleCodes},
+    sessionToken:actor.session.sessionToken,csrfToken:actor.session.csrfToken,...journey});
+  };
+  await browserActor(jai,{journey:'downloads',orderId:originalId,eventId:sent.id,pdfName:row.pdfFileName,expectedEvidence:evidenceBytes});
   const withoutDocumentPermission=await call<Array<{id:string;attachment:unknown}>>(buyer,path+'/dispatch');
   assert.equal(withoutDocumentPermission.find(e=>e.id===sent.id)?.attachment,null);
   order=await call<Order>(buyer,path);
@@ -584,7 +590,31 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'PURCHASE_ORDER_CANCELLATION',entityId:id}}),4);
   assert.equal(await db.goodsReceipt.count({where:{purchaseOrderId:id}}),0);
   assert.equal(await db.supplierInvoiceItem.count({where:{purchaseOrderLine:{purchaseOrderId:id}}}),0);
-  t.diagnostic('PUR10 independent actors, stale/self review denied, historical delivery block, clean final cancellation once and no Finance posting');
+  await browserActor(buyerChecker,{journey:'cancellation',orderId:id,expectedStatus:'Cancelled'});
+  // Return and rejection are terminal review outcomes, not implicit cancellation.
+  for(const action of ['PM_RETURN','BEN_REJECT'] as const){
+   const sourceA=await awardFor(db,f,project.id,2),sourceB=await awardFor(db,f,second.id,1);
+   ({id}=await call<Saved>(buyer,purchase,'POST',{...key(),awardIds:[sourceA.id,sourceB.id],remarks:'Synthetic '+action}));
+   path=purchase+'/'+id;order=await call<Order>(buyer,path);
+   await call(buyer,path,'PATCH',{...key(),expectedUpdatedAt:order.updatedAt,header:{discountAmount:'0',freightAmount:'0',additionalChargeAmount:'0',vatRatePercent:'7'}});
+   await approve([1,2]);
+   const route=path+'/cancellation-case';
+   let prior=await call<Review>(jai,route+'/events','POST',{action:'PROPOSE',expectedVersion:0,expectedPreviousEventId:null,note:'Synthetic proposal'});
+   const reviewer=action==='PM_RETURN'?pm:buyerChecker;
+   if(action==='BEN_REJECT')prior=await call<Review>(pm,route+'/events','POST',{action:'PM_FORWARD',expectedVersion:prior.version,expectedPreviousEventId:prior.expectedPreviousEventId,note:'Synthetic PM forward'});
+   const expectedStatus=action==='PM_RETURN'?'RETURNED':'REJECTED';
+   if(process.env.XP_BROWSER_BIN){
+    await browserActor(reviewer,{journey:'cancellation',orderId:id,action,expectedStatus:action==='PM_RETURN'?'Returned':'Rejected'});
+   }else{
+    await call<Review>(reviewer,route+'/events','POST',{action,expectedVersion:prior.version,expectedPreviousEventId:prior.expectedPreviousEventId,note:'Synthetic terminal review'});
+   }
+   const read=await call<{case:{status:string;version:number};allowedActions:string[];canRequestFinalization:boolean}>(reviewer,route);
+   assert.equal(read.case.status,expectedStatus);assert.equal(read.case.version,prior.version+1);
+   assert.deepEqual(read.allowedActions,[]);assert.equal(read.canRequestFinalization,false);
+   assert.equal((await db.purchaseOrder.findUniqueOrThrow({where:{id}})).cancelledAt,null);
+   assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'PURCHASE_ORDER_CANCELLATION',entityId:id}}),prior.version+1);
+  }
+  t.diagnostic('PUR10 independent actors, stale/self review denied, historical delivery block, clean final cancellation once and terminal return/rejection without Finance posting');
  }finally{
   await app.close();
   await db.$disconnect();

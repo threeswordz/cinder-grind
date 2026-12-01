@@ -1,17 +1,18 @@
 // Invoked by the isolated PostgreSQL/HTTP fixture while its synthetic app is live.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rm} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {basename,join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const [chrome]=process.argv.slice(2);
 let input='';
 for await(const chunk of process.stdin)input+=chunk;
-const {api,actor,sessionToken,projectCode}=JSON.parse(input);
+const {api,actor,sessionToken,projectCode,journey='allocation',orderId,eventId,pdfName,expectedEvidence,expectedStatus,action,csrfToken}=JSON.parse(input);
+assert.ok(['allocation','downloads','cancellation'].includes(journey));
 const target=new URL(api);
 assert.equal(target.hostname,'127.0.0.1');
 assert.equal(target.protocol,'http:');
@@ -21,6 +22,7 @@ const root=fileURLToPath(new URL('../../apps/web/',import.meta.url));
 const resolve=createRequire(join(root,'package.json')).resolve;
 const {createServer,transformWithOxc}=await import(pathToFileURL(resolve('vite')).href);
 const profile=await mkdtemp(join(tmpdir(),'erp-xp-browser-'));
+const downloads=join(profile,'downloads');await mkdir(downloads);
 const pageScript='/__xp-disposable.tsx';
 const vite=await createServer({
  root,configFile:false,define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api/v1')},
@@ -39,6 +41,8 @@ const vite=await createServer({
      import {createRoot} from 'react-dom/client';
      import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
      import {XpPurchaseOrdersPanel} from './src/xp/XpPurchaseOrdersPanel';
+     import {setCsrfToken} from './src/api/client';
+     setCsrfToken(${JSON.stringify(csrfToken??null)});
      createRoot(document.getElementById('root')).render(
       <QueryClientProvider client={new QueryClient()}><XpPurchaseOrdersPanel actor={${JSON.stringify(actor)}}/></QueryClientProvider>);
    `,id,{lang:'tsx',jsx:{runtime:'automatic'}});
@@ -73,7 +77,7 @@ async function until(check,label){
 async function click(expression,label){
  const point=await until(()=>evaluate(`(() => {
   const element=${expression};
-  if(!element)return null;
+  if(!element||element.disabled)return null;
   element.scrollIntoView({block:'center'});
   const rect=element.getBoundingClientRect();
   return rect.width&&rect.height?{x:rect.x+rect.width/2,y:rect.y+rect.height/2}:null;
@@ -120,10 +124,42 @@ try{
  await send('Page.enable');
  await send('Page.navigate',{url:origin+'/__xp-disposable'});
  await until(()=>evaluate("document.body?.textContent.includes('Project purchase allocations')"),'XP allocation workspace did not render');
+ if(journey==='allocation'){
  await click("document.querySelector('[role=combobox]')",'Project selector missing');
  await click(`[...document.querySelectorAll('[role=option]')].find(el=>el.textContent.startsWith(${JSON.stringify(projectCode)}))`,'Synthetic Project option missing');
  await until(()=>evaluate("document.body.textContent.includes('Net received across approved revisions: 10.0000') && document.body.textContent.includes('Remaining to receive: 8.0000')"),'Current Project allocation did not show 10 received and 8 remaining');
  console.log('XP_DISPOSABLE_BROWSER_ALLOCATION_PASS');
+
+ }else{
+  assert.match(orderId,/^[0-9a-f-]{36}$/);
+  const selector=id=>'document.querySelector('+JSON.stringify('[data-testid="'+id+'"]')+')';
+  await click(selector('xp-order-'+orderId),'Synthetic PO not found');
+  if(journey==='downloads'){
+   assert.equal(basename(pdfName),pdfName);assert.match(pdfName,/\.pdf$/i);
+   await send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+   await click(selector('xp-approved-pdf'),'Approved PDF action missing');
+   const bytes=await until(async()=>{try{const b=await readFile(join(downloads,pdfName));return b.length>5?b:null;}catch{return null;}},'Approved PDF not downloaded');
+   assert.equal(bytes.subarray(0,5).toString(),'%PDF-');
+   await click(selector('xp-dispatch-evidence-'+eventId),'Protected evidence action missing');
+   const evidence=await until(async()=>{try{return await readFile(join(downloads,'sent-proof.pdf'),'utf8');}catch{return null;}},'Evidence not downloaded');
+   assert.equal(evidence,expectedEvidence);
+   console.log('XP_DISPOSABLE_BROWSER_DOWNLOADS_PASS');
+  }else{
+   const panel=selector('xp-cancellation-case');
+   if(action){
+    assert.ok(['PM_RETURN','BEN_REJECT'].includes(action));
+    const control=selector('xp-cancel-'+action);
+    await until(()=>evaluate('Boolean('+control+')'),'Authorized cancellation decision missing');
+    const input=panel+'.querySelector("input")';
+    await click(input,'Cancellation reason field missing');
+    await send('Input.insertText',{text:'Synthetic browser review'});
+    await click(control,'Cancellation decision not enabled');
+   }
+   await until(()=>evaluate('Boolean('+panel+'?.textContent.includes('+JSON.stringify('Status: '+expectedStatus)+'))'),'Cancellation outcome missing: '+expectedStatus);
+   assert.equal(await evaluate('Boolean('+panel+'?.querySelector("[data-testid^=xp-cancel-]"))'),false);
+   console.log('XP_DISPOSABLE_BROWSER_CANCELLATION_PASS '+expectedStatus);
+  }
+ }
 }finally{
  ws?.close();
  child?.kill();
