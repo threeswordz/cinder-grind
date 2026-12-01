@@ -1,5 +1,21 @@
 # Construction ERP — live countdown to 0 hours
 
+## 1 Dec 2026 SGT — current held frontend validation gate
+
+**ERP working forecast 1,037h → 0h; gap to immediate 1,000h target: 37h.** Frozen technical prototype 8/8; GL 3/10. Latest verified retirement: 1,047.5h +0h scope −10.5h = 1,037h at [exact native checkpoint](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7313924585). Independent review clean at 24d425f1 ([receipt](https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7314015375)). Current [draft PR483](https://github.com/threeswordz/cinder-grind/pull/483) head `0dc037be8b232f9a84bb659997aa13c1411d083f`, five subsequent commits, thirteen web-only paths. [Latest source handoff](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7315678688). Prior reported helper tests 21/21; integrated build and browser reconciliation not yet verified at current head. No further retirement.
+
+| Package | Remaining | Proposed target after 37h retirement |
+| --- | ---: | ---: |
+| XP-01 | 6h | 6h |
+| XP-02 | 26h | 4h |
+| XP-03 | 17.5h | 2.5h |
+| Other ERP, including 51h unallocated | 987.5h | 987.5h |
+| Total | **1,037h** | **1,000h** |
+
+Proposed planning allocation only: XP02 22h and XP03 15h; actual exit evidence and revised remaining effort determine any credit. XP01 trusted CHECK writer decision remains open. First gate is exact-head web build plus five new focused test files; then browser lifecycle correction/proof and batched independent review. Do not replay unchanged native API/database evidence. Existing runtime holds, real data/grants, main and Production unchanged. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Actual labor unknown; formal acceptance unchanged; deadline RED.
+
+---
+
 ## 1 Dec 2026 SGT — held development checkpoint
 
 **ERP forecast 1,059.5h + 0h scope − 4.5h verified retirement = 1,055h remaining.** Gap to 1,000h: 55h. Frozen prototype 8/8, GL 3/10. This acceleration checkpoint updates the working forecast from #414. The 29 Nov census below remains the prior forecast snapshot. [Evidence and exact source](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7285479989) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json)
