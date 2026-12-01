@@ -1,32 +1,48 @@
 import {Alert,Button,Checkbox,FormControlLabel,MenuItem,Paper,Stack,TextField,Typography} from '@mui/material';
 import {useContext,useEffect,useRef,useState} from 'react';
+import {useQueries} from '@tanstack/react-query';
 import {xpApi,type XpPo,type XpHeader,type XpPoLine,type XpDispatch,type XpPur10Action} from '../api/xp';
 import {documentsApi} from '../api/documents';
 import {purchaseOrdersApi,type PoAward} from '../api/purchase-orders';
 import {MonetaryLocaleContext} from '../role-ui/monetary-presentation';
 import {xpLabels} from './xp-labels';
-import {savedId,useXpCommand,useXpRead,xpUiScope,type XpActor} from './xp-ui-state';
+import {savedId,useXpCommand,useXpRead,xpReadOptions,xpUiScope,type XpActor} from './xp-ui-state';
 import {isXpCurrentChoice} from './xp-current-choice';
+import {resolveXpAwards,type AwardRef} from './xp-award-selection';
 type Command=ReturnType<typeof useXpCommand>;
 export function XpNotice({c}:{c:Command}){
  const t=xpLabels[useContext(MonetaryLocaleContext)];
  return c.uncertain?<Alert severity="warning">{t.uncertain}<Stack direction="row">{c.canRetry&&<Button disabled={c.busy} onClick={c.retry}>{t.retry}</Button>}<Button disabled={c.busy} onClick={()=>void c.refresh()}>{t.refresh}</Button></Stack></Alert>:null;
 }
-function AwardPicker({scope,supplier,disabled,onSelect}:{scope:string;supplier?:string|undefined;disabled:boolean;onSelect:(ids:string[])=>void}){
- const t=xpLabels[useContext(MonetaryLocaleContext)];
- const [project,setProject]=useState(''),[chosen,setChosen]=useState<Array<{project:string;award:PoAward}>>([]);
- const projects=useXpRead(scope,['award-projects'],purchaseOrdersApi.createProjects),awards=useXpRead(scope,['awards',project],()=>purchaseOrdersApi.awards(project),Boolean(project));
- const activeSupplier=supplier??chosen[0]?.award.supplierId;
- function toggle(a:PoAward){
-  const next=chosen.some(x=>x.award.id===a.id)?chosen.filter(x=>x.award.id!==a.id):[...chosen,{project,award:a}];
-  setChosen(next);onSelect(next.map(x=>x.award.id));
+function useAwardSelection(scope:string,enabled:boolean,supplier?:string){
+ const [project,setProject]=useState(''),[chosen,setChosen]=useState<AwardRef[]>([]);
+ const projects=useXpRead(scope,['award-projects'],purchaseOrdersApi.createProjects,enabled);
+ const activeProject=isXpCurrentChoice(projects.data?.data,project,p=>p.id)?project:'';
+ const projectIds=[...new Set([activeProject,...chosen.map(x=>x.projectId)])].filter(p=>isXpCurrentChoice(projects.data?.data,p,x=>x.id));
+ const queries=useQueries({queries:projectIds.map(p=>xpReadOptions(scope,['awards',p],()=>purchaseOrdersApi.awards(p)))});
+ function read(p:string):PoAward[]|undefined{
+  const q=queries[projectIds.indexOf(p)];
+  return q&&!q.isError&&!q.isFetching?q.data?.data:undefined;
  }
+ const selection=resolveXpAwards(chosen,projects.data?.data,read,supplier);
+ const awards=read(activeProject);
+ const remove=(id:string)=>setChosen(prev=>prev.filter(x=>x.awardId!==id));
+ function toggle(a:PoAward){
+  if(chosen.some(x=>x.awardId===a.id)){remove(a.id);return;}
+  if(!activeProject||!selection.valid||!isXpCurrentChoice(awards,a.id,x=>x.id)||(selection.supplier&&a.supplierId!==selection.supplier))return;
+  setChosen(prev=>prev.some(x=>x.awardId===a.id)?prev:[...prev,{projectId:activeProject,awardId:a.id}]);
+ }
+ return {projects,activeProject,setProject,chosen,awards,selection,remove,toggle,error:projects.isError||queries.some(q=>q.isError),clear:()=>{setChosen([]);setProject('');}};
+}
+function AwardPicker({picker,disabled}:{picker:ReturnType<typeof useAwardSelection>;disabled:boolean}){
+ const t=xpLabels[useContext(MonetaryLocaleContext)],{projects,activeProject,chosen,awards,selection}=picker;
  return <Stack spacing={1}><Typography>{t.award}</Typography>
-  <TextField select label={t.project} value={project} disabled={disabled||projects.isError} onChange={e=>setProject(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{!projects.isError&&projects.data?.data.map(p=><MenuItem key={p.id} value={p.id}>{p.projectCode} · {p.projectName}</MenuItem>)}</TextField>
-  {(projects.isError||awards.isError)&&<Alert severity="error">{t.error}</Alert>}
-  {!awards.isError&&awards.data?.data.map(a=><FormControlLabel key={a.id} label={a.supplierNameSnapshot+' · '+a.description+' · '+a.quantity+' '+a.uom.uomCode}
-   control={<Checkbox checked={chosen.some(x=>x.award.id===a.id)} disabled={disabled||Boolean(activeSupplier&&a.supplierId!==activeSupplier)} onChange={()=>toggle(a)}/>}/>)}
-  {chosen.map(x=><Button key={x.award.id} disabled={disabled} onClick={()=>toggle(x.award)}>{t.remove} · {x.award.description}</Button>)}
+  <TextField select label={t.project} value={activeProject} disabled={disabled||!projects.data} onChange={e=>picker.setProject(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{projects.data?.data.map(p=><MenuItem key={p.id} value={p.id}>{p.projectCode} · {p.projectName}</MenuItem>)}</TextField>
+  {picker.error&&<Alert severity="error">{t.error}</Alert>}
+  {!selection.valid&&<Alert severity="warning">{t.awardUnavailable}</Alert>}
+  {awards?.map(a=><FormControlLabel key={a.id} label={a.supplierNameSnapshot+' · '+a.description+' · '+a.quantity+' '+a.uom.uomCode}
+   control={<Checkbox checked={chosen.some(x=>x.awardId===a.id)} disabled={disabled||(!chosen.some(x=>x.awardId===a.id)&&(!selection.valid||Boolean(selection.supplier&&a.supplierId!==selection.supplier)))} onChange={()=>picker.toggle(a)}/>}/>)}
+  {chosen.map((x,i)=><Button key={x.awardId} disabled={disabled} onClick={()=>picker.remove(x.awardId)}>{t.remove} · {selection.rows[i]?.description??t.awardUnavailable}</Button>)}
  </Stack>;
 }
 const headerKeys=['remarks','deliveryLocation','deliveryContact','deliveryTerms','paymentTerms','creditTerms','discountAmount','freightAmount','additionalChargeAmount','vatRatePercent'] as const;
@@ -44,14 +60,15 @@ function LineEditor({line,draft,scope,disabled,change}:{line:XpPoLine;draft:Draf
 }
 function Draft({order,scope,actor,onSaved}:{order:XpPo;scope:string;actor:XpActor;onSaved:()=>void}){
  const t=xpLabels[useContext(MonetaryLocaleContext)], [header,setHeader]=useState<XpHeader>(()=>Object.fromEntries(headerKeys.map(k=>[k,order[k]])) as XpHeader),
- [exception,setException]=useState(order.supplierQuoteExceptionReason??''),[add,setAdd]=useState<string[]>([]),[lines,setLines]=useState<DraftLine[]>(()=>order.lines.map(l=>({lineId:l.id,quantity:l.quantity,unitPrice:l.unitPrice,wbsId:l.wbsId,costCodeId:l.costCodeId,remarks:l.remarks})));
+ [exception,setException]=useState(order.supplierQuoteExceptionReason??''),[lines,setLines]=useState<DraftLine[]>(()=>order.lines.map(l=>({lineId:l.id,quantity:l.quantity,unitPrice:l.unitPrice,wbsId:l.wbsId,costCodeId:l.costCodeId,remarks:l.remarks})));
+ const picker=useAwardSelection(scope,actor.permissions.includes('procurement.po.create'),order.supplierId);
  const c=useXpCommand(scope,onSaved);
  return <Stack spacing={1}><XpNotice c={c}/>
   {headerKeys.map(k=><TextField key={k} label={t[k]} value={header[k]??''} disabled={c.locked} onChange={e=>setHeader(h=>({...h,[k]:e.target.value||null}))}/>)}
   <TextField label={t.supplierQuoteExceptionReason} value={exception} disabled={c.locked} onChange={e=>setException(e.target.value)}/>
   {order.lines.map((line,index)=><LineEditor key={line.id} line={line} draft={lines[index]!} scope={scope} disabled={c.locked} change={p=>setLines(ls=>ls.map((l,i)=>i===index?{...l,...p}:l))}/>)}
-  {actor.permissions.includes('procurement.po.create')&&<AwardPicker scope={scope} supplier={order.supplierId} disabled={c.locked} onSelect={setAdd}/>}
-  <Button variant="contained" disabled={c.locked} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedUpdatedAt:order.updatedAt,header:{...header,supplierQuoteExceptionReason:exception||null},lines:lines.map(l=>l.remove?{lineId:l.lineId,remove:true as const}:l),addAwardIds:[...add]};c.send(()=>xpApi.edit(order.id,body),true);}}>{t.save}</Button>
+  {actor.permissions.includes('procurement.po.create')&&<AwardPicker picker={picker} disabled={c.locked}/>}
+  <Button variant="contained" disabled={c.locked||!picker.selection.valid} onClick={()=>{if(!picker.selection.valid)return;const body={requestKey:crypto.randomUUID(),expectedUpdatedAt:order.updatedAt,header:{...header,supplierQuoteExceptionReason:exception||null},lines:lines.map(l=>l.remove?{lineId:l.lineId,remove:true as const}:l),addAwardIds:picker.chosen.map(x=>x.awardId)};c.send(()=>xpApi.edit(order.id,body),true);}}>{t.save}</Button>
  </Stack>;
 }
 function Dispatch({order,scope,actor}:{order:XpPo;scope:string;actor:XpActor}){
@@ -153,11 +170,12 @@ function ProjectAllocations({scope}:{scope:string}){
  </Stack></Paper>;
 }
 function Workspace({scope,actor}:{scope:string;actor:XpActor}){
- const t=xpLabels[useContext(MonetaryLocaleContext)], [pages,setPages]=useState<Array<string|undefined>>([undefined]),[open,setOpen]=useState(''),[awardIds,setAwards]=useState<string[]>([]),[remarks,setRemarks]=useState(''),[pickerVersion,setPickerVersion]=useState(0);
- const q=useXpRead(scope,['orders',pages.at(-1)],()=>xpApi.orders(pages.at(-1))),c=useXpCommand(scope,data=>{const id=savedId(data);if(id)setOpen(id);setAwards([]);setRemarks('');setPickerVersion(v=>v+1);});
+ const t=xpLabels[useContext(MonetaryLocaleContext)], [pages,setPages]=useState<Array<string|undefined>>([undefined]),[open,setOpen]=useState(''),[remarks,setRemarks]=useState('');
+ const picker=useAwardSelection(scope,actor.permissions.includes('procurement.po.create'));
+ const q=useXpRead(scope,['orders',pages.at(-1)],()=>xpApi.orders(pages.at(-1))),c=useXpCommand(scope,data=>{const id=savedId(data);if(id)setOpen(id);picker.clear();setRemarks('');});
  return <Stack spacing={2}><Typography variant="h6">{t.orders}</Typography><XpNotice c={c}/>
  <ProjectAllocations scope={scope}/>
- {actor.permissions.includes('procurement.po.create')&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><AwardPicker key={pickerVersion} scope={scope} disabled={c.locked} onSelect={setAwards}/><TextField label={t.remarks} value={remarks} disabled={c.locked} onChange={e=>setRemarks(e.target.value)}/><Button disabled={c.locked||awardIds.length===0} onClick={()=>{const body={requestKey:crypto.randomUUID(),awardIds:[...awardIds],remarks:remarks||null};c.send(()=>xpApi.create(body),true);}}>{t.create}</Button></Stack></Paper>}
+ {actor.permissions.includes('procurement.po.create')&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><AwardPicker picker={picker} disabled={c.locked}/><TextField label={t.remarks} value={remarks} disabled={c.locked} onChange={e=>setRemarks(e.target.value)}/><Button disabled={c.locked||picker.chosen.length===0||!picker.selection.valid} onClick={()=>{if(!picker.selection.valid||picker.chosen.length===0)return;const body={requestKey:crypto.randomUUID(),awardIds:picker.chosen.map(x=>x.awardId),remarks:remarks||null};c.send(()=>xpApi.create(body),true);}}>{t.create}</Button></Stack></Paper>}
  {q.isError?<Alert severity="error">{t.error}</Alert>:<Paper variant="outlined" sx={{p:1}}><Stack>{q.data?.data.items.map(o=><Button key={o.id} data-testid={'xp-order-'+o.id} onClick={()=>setOpen(o.id)}>{o.number} · {t.revision} {o.revisionNo} · {o.cancelledAt?t.cancelled:o.approvalState??'DRAFT'}</Button>)}<Stack direction="row"><Button disabled={pages.length<2} onClick={()=>setPages(p=>p.slice(0,-1))}>{t.previous}</Button><Button disabled={!q.data?.data.nextCursor} onClick={()=>setPages(p=>[...p,q.data!.data.nextCursor!])}>{t.next}</Button></Stack></Stack></Paper>}
  {open&&!q.isError&&<Detail key={open} id={open} scope={scope} actor={actor} onOpen={setOpen}/>}
  </Stack>;
