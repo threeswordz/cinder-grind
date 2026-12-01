@@ -74,6 +74,17 @@ async function lock(c:XpAuthorityReadTransaction,key:string){
  if(rows.length!==1||rows[0]?.acquired!==true)fail('PUR10_CONCURRENT_SOURCE_CHANGE');
 }
 type Deps={access:ProjectAccessService;audit:AuditService};
+// A database-aborted review is stale, never an instruction to automatically
+// replay a human decision. Keep the legacy PUR10 conflict contract.
+async function reviewedXpTransaction<T>(prisma:PrismaService,request:AuthenticatedUserContext,work:(c:XpAuthorityReadTransaction)=>Promise<T>):Promise<T>{
+ try{return await withXpAuthorityRead(prisma,request,work);}
+ catch(error){
+  if(error instanceof Prisma.PrismaClientKnownRequestError&&
+   (error.code==='P2034'||(error.code==='P2010'&&['40001','40P01'].includes(String(error.meta?.code)))))
+   fail('PUR10_CONCURRENT_SOURCE_CHANGE');
+  throw error;
+ }
+}
 async function bind(c:XpAuthorityReadTransaction,deps:Deps,orderId:string,allowCancelled=false){
  const {tx,auth}=c;
  if(!auth.permissions.includes('procurement.po.view')||!auth.roleCodes.some(r=>['PROCUREMENT_OFFICER','PROJECT_MANAGER','MANAGEMENT'].includes(r)))deny();
@@ -116,7 +127,7 @@ function outcome(orderId:string,state:Pur10ConsolidatedCase|null,eventId:string|
 }
 export async function readXpPur10(prisma:PrismaService,request:AuthenticatedUserContext,deps:Deps,orderId:string){
  if(!validId(orderId))deny();
- return withXpAuthorityRead(prisma,request,async c=>{
+ return reviewedXpTransaction(prisma,request,async c=>{
   const {current}=await bind(c,deps,orderId,true);
   return outcome(orderId,current?.state??null,current?.eventId??null);
  });
@@ -124,7 +135,7 @@ export async function readXpPur10(prisma:PrismaService,request:AuthenticatedUser
 export async function transitionXpPur10(prisma:PrismaService,request:AuthenticatedUserContext,deps:Deps,orderId:string,input:Version&{action:Pur10Action;note:string}){
  if(!validId(orderId)||!actions.includes(input.action)||!noteValid(input.note))deny();
  versionValid(input);
- return withXpAuthorityRead(prisma,request,async c=>{
+ return reviewedXpTransaction(prisma,request,async c=>{
   const {tx,auth}=c,{order,current}=await bind(c,deps,orderId);
   if((current?.eventId??null)!==input.expectedPreviousEventId)fail('PUR10_STALE_EVENT');
   const decision=policy(()=>planPur10Decision({action:input.action,actor:{...auth,sessionActive:true,employeeActive:true},
@@ -141,7 +152,7 @@ export async function finalizeXpPur10(prisma:PrismaService,request:Authenticated
  if(!validId(orderId)||!validId(input.expectedPreviousEventId)||!noteValid(input.supplierAgreementEvidence,10,1200)||
   input.supplierAgreed!==true||input.noDepositOrPenalty!==true||input.noDeliveryOrInvoice!==true)fail('PUR10_EXPLICIT_BEN_SUPPLIER_AND_NO_EXCEPTION_ATTESTATION_REQUIRED');
  versionValid(input);
- return withXpAuthorityRead(prisma,request,async c=>{
+ return reviewedXpTransaction(prisma,request,async c=>{
   const {tx,auth}=c,{bound,order,current,named}=await bind(c,deps,orderId);
   if(auth.userId!==named.ben||!auth.roleCodes.includes('MANAGEMENT')||
    !['procurement.po.approve','procurement.po.cancel'].every(p=>auth.permissions.includes(p)))deny();

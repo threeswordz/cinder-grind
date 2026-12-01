@@ -117,8 +117,12 @@ async function probeRestrictedXpRead(db:PrismaService,f:Fixture,orderId:string){
   assert.deepEqual([...new Set(payload.data.lines.map(l=>l.projectId))].sort(),[f.project.id,f.unassigned.id].sort());
   const partial=await get(f.viewer);
   assert.equal(partial.status,403);
-  const body=await partial.text();
-  assert.ok(!body.includes(orderId),'Denied response must not contain the order identity');
+  const body=await partial.json() as {instance?:string;data?:unknown};
+  // RFC problem details may echo the caller's requested path, not record data.
+  assert.equal(body.instance,new URL(url).pathname);
+  assert.equal(body.data,undefined);
+  const {instance:_,...problem}=body;
+  assert.ok(!JSON.stringify(problem).includes(orderId),'Denied response must not disclose record data');
   assert.equal((await fetch(url)).status,401);
   assert.deepEqual({
    origins:await db.xpReceivingCheckOrigin.count(),
@@ -140,7 +144,8 @@ async function awardFor(db:PrismaService,f:Fixture,projectId:string,qty:number,m
  const line=await procurement.createLine({auth:buyer.auth},request.id,{lineType:'MATERIAL',materialId,quantity,
   uomId:uom.id,wbsId:wbs.id,costCodeId:costCode.id,requiredOnSite:later});
  await procurement.submitRequest({auth:buyer.auth},request.id,prWorkflow.workflowCode);
- await procurement.approveRequest({auth:buyerChecker.auth},request.id,'Synthetic demand approved');
+ const approver=await f.sessions.resolve(buyerChecker.session.sessionToken);assert.ok(approver);
+ await procurement.approveRequest({auth:approver},request.id,'Synthetic demand approved');
  const rfq=await sourcing.createRfq({auth:buyer.auth},projectId,{closingDate:later,lines:[{purchaseRequestLineId:line.id,quantity}]});
  await sourcing.inviteSupplier({auth:buyer.auth},rfq.id,supplier.id);
  const quote=await sourcing.createQuotation({auth:buyer.auth},rfq.id,supplier.id,{quotationDate:today,supplierReference:'XP-Q'});
