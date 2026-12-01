@@ -17,9 +17,11 @@ else
   test -x "${XP_BROWSER_BIN:-}" || { echo "Set XP_BROWSER_BIN to a local Chromium executable" >&2; exit 1; }
 fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/erp-xp-positive.XXXXXX")
+container_id=
+server_pid=
 cleanup() {
-  if [[ -n ${container_id:-} ]]; then
-    podman rm -f "$container_id" >/dev/null 2>&1 || true
+  if [[ $container_id =~ ^[0-9a-f]{64}$ ]]; then
+    podman rm -fv "$container_id" >/dev/null 2>&1 || true
   fi
   if [[ -n ${server_pid:-} ]]; then
     kill "$server_pid" 2>/dev/null || true
@@ -38,10 +40,10 @@ password=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).
 if [[ $mode == --podman ]]; then
   # No existing DB, bind mount, external URL, named volume or published non-loopback port.
   # Capture only the newly created container's ID; cleanup never targets a name.
-  container_id=$(POSTGRES_PASSWORD="$password" podman run -d --pull=never \
+  container_id=$(podman run -d --pull=never \
     --name "erp-xp-$identity" --label "erp.xp.fixture=$identity" \
     --network bridge -p 127.0.0.1::5432 \
-    --env POSTGRES_PASSWORD --env "POSTGRES_DB=$database" \
+    --env "POSTGRES_PASSWORD=$password" --env "POSTGRES_DB=$database" \
     docker.io/library/postgres:17.11-alpine)
   [[ $container_id =~ ^[0-9a-f]{64}$ ]]
   [[ $(podman inspect --format '{{index .Config.Labels "erp.xp.fixture"}}' "$container_id") == "$identity" ]]
