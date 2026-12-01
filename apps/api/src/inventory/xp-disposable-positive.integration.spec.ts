@@ -9,6 +9,7 @@ import {NestFactory} from '@nestjs/core';
 import {Prisma} from '@prisma/client';
 import {AppModule} from '../app.module';
 import {XpHeldRuntimeModule} from '../authorization/xp-held-runtime.module';
+import {assertXpRuntimeRole,xpRuntimeRoleSql} from '../authorization/xp-runtime-role-preflight';
 import {ProblemDetailsFilter} from '../common/problem-details.filter';
 import {PrismaService} from '../prisma/prisma.service';
 import {MaterialUomService} from '../master-data/material-uom.service';
@@ -48,6 +49,83 @@ async function admitFixture(db:PrismaService){
 }
 
 type Fixture=Awaited<ReturnType<typeof receivingFixture>>;
+
+// The owner fixture and restricted reader must never share a database login.
+ // This proves the read boundary and explicitly preserves the dormant write hold.
+ // It is not the full admitted XP runtime or a Production grant contract.
+async function probeRestrictedXpRead(db:PrismaService,f:Fixture,orderId:string){
+ const ownerUrl=process.env.DATABASE_URL;
+ const readerUrl=process.env.XP_TEST_READER_DATABASE_URL;
+ assert.ok(ownerUrl&&readerUrl,'Use the isolated native launcher');
+ const owner=new URL(ownerUrl),reader=new URL(readerUrl);
+ assert.equal(reader.protocol,'postgresql:');
+ assert.equal(reader.hostname,'127.0.0.1');
+ assert.equal(reader.host,owner.host);
+ assert.equal(reader.pathname,owner.pathname);
+ assert.equal(reader.search,owner.search);
+ assert.equal(reader.username,'xp_fixture_reader');
+ assert.notEqual(reader.username,owner.username);
+ assert.equal(reader.pathname,'/receiving_'+process.env.XP_TEST_IDENTITY);
+ assert.equal(process.env.NODE_ENV,'test');
+ const permission=await db.permission.findUniqueOrThrow({where:{permissionCode:'procurement.po.view'}});
+ // Viewer is assigned only to Project A. It has the route permission, but not full family scope.
+ await db.rolePermission.create({data:{roleId:f.viewer.role.id,permissionId:permission.id}});
+ const before={
+  origins:await db.xpReceivingCheckOrigin.count(),
+  checks:await db.xpRootCheck.count(),
+  orders:await db.purchaseOrder.count(),
+ };
+ process.env.DATABASE_URL=readerUrl;
+ let app:Awaited<ReturnType<typeof NestFactory.create>>|undefined;
+ try{
+  app=await NestFactory.create(DisposableXpApp,{logger:false,abortOnError:false});
+  const runtime=app.get(PrismaService);
+  await runtime.$connect();
+  const identity=await runtime.$queryRaw<Array<{login:string;effective:string;marker:string|null}>>`
+   SELECT session_user AS login,current_user AS effective,current_setting('xp_fixture.identity',true) AS marker`;
+  assert.deepEqual(identity,[{login:'xp_fixture_reader',effective:'xp_fixture_reader',marker:process.env.XP_TEST_IDENTITY}]);
+  const [catalog]=await runtime.$queryRaw<Array<Record<string,boolean>>>(xpRuntimeRoleSql);
+  assert.ok(catalog);
+  for(const key of ['safeLogin','noTriggerBypass','noMembership','notOwner','noDdl','protectedTables','dormantRootReadHold','auditAppendOnly']){
+   assert.equal(catalog[key],true,'Restricted fixture catalog: '+key);
+  }
+  // The disposable owner deliberately relaxed allocation holds; never mistake
+  // this test-only app for a production-startup-admitted runtime.
+  assert.equal(catalog.dormantAllocationHold,false);
+  await assert.rejects(assertXpRuntimeRole(runtime),/XP runtime role preflight HOLD/);
+  const denied=(error:unknown)=>error instanceof Prisma.PrismaClientKnownRequestError&&
+   error.code==='P2010'&&String(error.meta?.code)==='42501';
+  // The current application CHECK path invokes this internal primitive.
+  // Prove that the restricted login cannot invoke it or alter protected proof.
+  await assert.rejects(runtime.$executeRaw`SELECT public.xp_check_origin_record(
+   NULL::uuid,NULL::uuid,NULL::uuid,NULL::uuid,NULL::uuid,
+   NULL::text[],NULL::text[],NULL::uuid[])`,denied);
+  await assert.rejects(runtime.$executeRaw`UPDATE public.xp_root_checks SET root_version=root_version WHERE false`,denied);
+  app.setGlobalPrefix('api/v1');
+  app.useGlobalFilters(new ProblemDetailsFilter());
+  await app.listen(0,'127.0.0.1');
+  const url=await app.getUrl()+'/api/v1/xp/procurement/orders/'+orderId;
+  const get=(actor:Fixture['buyer'])=>fetch(url,{headers:{Cookie:'erp_session='+actor.session.sessionToken}});
+  const granted=await get(f.buyer);
+  assert.equal(granted.status,200);
+  const payload=await granted.json() as {data:{id:string;lines:Array<{projectId:string}>}};
+  assert.equal(payload.data.id,orderId);
+  assert.deepEqual([...new Set(payload.data.lines.map(l=>l.projectId))].sort(),[f.project.id,f.unassigned.id].sort());
+  const partial=await get(f.viewer);
+  assert.equal(partial.status,403);
+  const body=await partial.text();
+  assert.ok(!body.includes(orderId),'Denied response must not contain the order identity');
+  assert.equal((await fetch(url)).status,401);
+  assert.deepEqual({
+   origins:await db.xpReceivingCheckOrigin.count(),
+   checks:await db.xpRootCheck.count(),
+   orders:await db.purchaseOrder.count(),
+  },before,'Restricted read/denial probes must not write proof or orders');
+ }finally{
+  try{if(app)await app.close();}finally{process.env.DATABASE_URL=ownerUrl;}
+ }
+}
+
 async function awardFor(db:PrismaService,f:Fixture,projectId:string,qty:number,materialId=f.material.id){
  const {procurement,sourcing,buyer,buyerChecker,prWorkflow,company,supplier,uom,costCode}=f;
  const wbs=await db.wbsElement.create({data:{projectId,wbsCode:'XP-'+randomUUID().slice(0,8),wbsName:'Synthetic XP'}});
@@ -139,6 +217,8 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   path=purchase+'/'+id;
   await approve();
   t.diagnostic('Draft minimum, second Project, approval and revision verified');
+  await probeRestrictedXpRead(db,f,id);
+  t.diagnostic('Restricted reader: real SQL login, full-scope read, partial-scope denial, anonymous denial, internal proof write denied and production preflight held');
   for(const projectId of [project.id,second.id]){
    await call(f.config,'/inventory/receiving/projects/'+projectId+'/enable','POST',{...key(),reason:'Disposable XP verification'});
   }
