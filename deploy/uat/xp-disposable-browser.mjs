@@ -54,10 +54,10 @@ let child,ws,stderr='',sequence=0;
 const pending=new Map();
 // Only synthetic endpoint statuses and suggested filenames, never cookies or response bodies.
 const downloadRequests=new Map(),downloadResponses=[],downloadEvents=[];
-function send(method,params={}){
+function send(method,params={},timeoutMs=8000){
  return new Promise((resolve,reject)=>{
   const id=++sequence;
-  const timer=setTimeout(()=>{pending.delete(id);reject(Error('Chromium timed out: '+method));},8000);
+  const timer=setTimeout(()=>{pending.delete(id);reject(Error('Chromium timed out: '+method+' (socket='+ws.readyState+', exit='+child.exitCode+', signal='+child.signalCode+')'));},timeoutMs);
   pending.set(id,{resolve,reject,timer});
   ws.send(JSON.stringify({id,method,params}));
  });
@@ -95,7 +95,10 @@ try{
  const address=vite.httpServer.address();
  assert.ok(address&&typeof address==='object');
  const origin='http://127.0.0.1:'+address.port;
- child=spawn(chrome,['--headless','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--no-proxy-server',
+ // Disposable synthetic cookies must not depend on a real OS keychain or
+ // interactive credential-store prompts (notably on repeated macOS launches).
+ const credentialStore=process.platform==='darwin'?['--use-mock-keychain']:process.platform==='linux'?['--password-store=basic']:[];
+ child=spawn(chrome,['--headless','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--no-proxy-server',...credentialStore,
   '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,'--window-size=1280,1000','about:blank'],
   {stdio:['ignore','ignore','pipe'],env:{PATH:process.env.PATH,HOME:profile}});
  child.stderr.on('data',data=>{stderr=(stderr+data).slice(-3000);});
@@ -133,8 +136,11 @@ try{
   if(message.error)request.reject(Error(message.error.message));
   else request.resolve(message.result);
  });
+ ws.addEventListener('close',()=>{
+  for(const [id,request] of pending){clearTimeout(request.timer);pending.delete(id);request.reject(Error('Chromium debugger socket closed'));}
+ });
  await send('Network.enable');
- const cookie=await send('Network.setCookie',{name:'erp_session',value:sessionToken,url:origin,httpOnly:true});
+ const cookie=await send('Network.setCookie',{name:'erp_session',value:sessionToken,url:origin,httpOnly:true},15000);
  assert.equal(cookie.success,true);
  await send('Page.enable');
  await send('Page.navigate',{url:origin+'/__xp-disposable'});
