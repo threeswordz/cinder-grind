@@ -36,7 +36,7 @@ function Capture({po,scope,onSaved,replacement}:{po:XpPo;scope:string;onSaved:(i
  function change(id:string,patch:Partial<Allocation>){setAllocations(ls=>({...ls,[id]:{...(ls[id]??emptyAllocation()),...patch}}));}
  const valid=selected.length>0&&groups.every(([key])=>{
   const group=selected.filter(l=>l.materialId+':'+l.uomId===key);
-  return quantitiesConserve(totals[key],group.map(l=>({input:allocations[l.id]!,ordered:l.quantity})));
+  return quantitiesConserve(totals[key],group.map(l=>({input:allocations[l.id]!,ordered:l.remainingReceiptQuantity??l.quantity})));
  })&&Boolean((replacement?warehouse===replacement.warehouseId:warehouseOptions.some(w=>w.id===warehouse))&&
   receiver.trim()&&reason.trim()&&(replacement||Number.isFinite(Date.parse(date))));
  function save(){
@@ -49,7 +49,8 @@ function Capture({po,scope,onSaved,replacement}:{po:XpPo;scope:string;onSaved:(i
  }
  return <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><Typography variant="h6">{replacement?t.replaceRoot:t.capture}</Typography>{replacement&&<Alert severity="info">{t.replacementNotice}</Alert>}<XpNotice c={c}/>
   {materials.map(l=>{const a=allocations[l.id]??emptyAllocation();return <Paper key={l.id} variant="outlined" sx={{p:1}}><Stack spacing={1}>
-   <FormControlLabel label={l.description+' · '+l.uomCode+' · '+l.quantity+' · '+l.projectId} control={<Checkbox checked={a.selected} disabled={c.locked} onChange={e=>{change(l.id,{selected:e.target.checked});if(!replacement)changeWarehousePage([undefined]);}}/>}/>
+   <FormControlLabel label={l.projectCode+' · '+l.projectName+' · '+l.description+' · '+l.uomCode+' · '+l.quantity} control={<Checkbox checked={a.selected} disabled={c.locked} onChange={e=>{change(l.id,{selected:e.target.checked});if(!replacement)changeWarehousePage([undefined]);}}/>}/>
+   {l.remainingReceiptQuantity!==null&&<Typography>{t.remainingReceiptQuantity}: {l.remainingReceiptQuantity} {l.uomCode}</Typography>}
    {a.selected&&<><Typography>{t.allocation}</Typography><TextField label={t.observed} value={a.observedQuantity} disabled={c.locked} onChange={e=>change(l.id,{observedQuantity:e.target.value})}/><TextField label={t.good} value={a.goodQuantity} disabled={c.locked} onChange={e=>change(l.id,{goodQuantity:e.target.value})}/>
    <TextField select label={t.condition} value={a.condition} disabled={c.locked} onChange={e=>change(l.id,{condition:e.target.value as Allocation['condition']})}>{conditions.map(v=><MenuItem key={v} value={v}>{t[v]}</MenuItem>)}</TextField>
    <TextField label={t.note} value={a.note} disabled={c.locked} onChange={e=>change(l.id,{note:e.target.value})}/><FormControlLabel label={t.quality} control={<Checkbox checked={a.qualityRequired} disabled={c.locked} onChange={e=>change(l.id,{qualityRequired:e.target.checked})}/>}/></>}

@@ -196,11 +196,14 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   const purchase='/xp/procurement/orders',inventory='/xp/inventory';
   const key=()=>({requestKey:randomUUID()});
   type Saved={id:string};
-  type Order={id:string;updatedAt:string;lines:Array<{id:string;projectId:string;materialId:string;quantity:string}>};
+  type Order={id:string;updatedAt:string;lines:Array<{id:string;projectId:string;projectCode:string;projectName:string;materialId:string;quantity:string;receivedQuantity:string|null;remainingReceiptQuantity:string|null}>};
   let {id}=await call<Saved>(buyer,purchase,'POST',{...key(),awardIds:[a.id],remarks:'Synthetic incomplete'});
   let path=purchase+'/'+id;
   let order=await call<Order>(buyer,path);
   assert.equal(order.lines.length,1);
+  assert.equal(order.lines[0]!.projectCode,project.projectCode);
+  assert.equal(order.lines[0]!.projectName,project.projectName);
+  assert.equal(order.lines[0]!.remainingReceiptQuantity,null);
   await call(buyer,path+'/submit','POST',{...key(),expectedUpdatedAt:order.updatedAt,workflowCode:f.poWorkflow.workflowCode},403);
   await call(buyer,path,'PATCH',{...key(),expectedUpdatedAt:order.updatedAt,addAwardIds:[b.id],
    header:{discountAmount:'0',freightAmount:'0',additionalChargeAmount:'0',vatRatePercent:'7'}});
@@ -387,6 +390,11 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   await approve();
   partial=await allocation(project.id);
   assert.deepEqual([partial.receivedQuantity,partial.remainingReceiptQuantity],['10.0000','8.0000']);
+  const full=await call<Order>(buyer,path);
+  const own=full.lines.find(l=>l.projectId===project.id);assert.ok(own);
+  assert.deepEqual([own.projectCode,own.receivedQuantity,own.remainingReceiptQuantity],[project.projectCode,'10.0000','8.0000']);
+  const other=full.lines.find(l=>l.projectId===second.id);assert.ok(other);
+  assert.deepEqual([other.projectCode,other.receivedQuantity,other.remainingReceiptQuantity],[second.projectCode,'0.0000','2.0000']);
   await receive(f.warehouse.id,[[project.id,8]]);
   partial=await allocation(project.id);
   assert.deepEqual([partial.receivedQuantity,partial.remainingReceiptQuantity],['18.0000','0.0000']);

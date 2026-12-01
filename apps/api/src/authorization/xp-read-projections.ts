@@ -77,6 +77,47 @@ export async function readXpChild(prisma:PrismaService,request:AuthenticatedUser
  });
 }
 
+// Shared current-commitment read, called only after the enclosing fenced
+// reader has authorized the complete set of supplied line IDs and Project.
+async function xpCurrentReceiptQuantities(tx:Prisma.TransactionClient,companyId:string,projectId:string,lines:readonly {id:string;quantity:Prisma.Decimal}[]){
+ if(!lines.length)return new Map<string,{receivedQuantity:string;remainingReceiptQuantity:string}>();
+   const received=await tx.$queryRaw<{id:string;quantity:Prisma.Decimal}[]>(Prisma.sql`
+    SELECT current_line.id,COALESCE(SUM(item.quantity),0) AS quantity
+    FROM public.purchase_order_lines current_line
+    JOIN public.purchase_orders current_order ON current_order.id=current_line.purchase_order_id
+    JOIN public.purchase_order_lines original_line
+      ON original_line.quotation_award_id=current_line.quotation_award_id
+      AND original_line.allocation_company_id=current_line.allocation_company_id
+      AND original_line.allocation_project_id=current_line.allocation_project_id
+      AND original_line.uom_id=current_line.uom_id
+    JOIN public.purchase_orders original_order ON original_order.id=original_line.purchase_order_id
+      AND original_order.company_id=current_order.company_id AND original_order.po_number=current_order.po_number
+      AND original_order.scope_kind='CONSOLIDATED' AND original_order.project_id IS NULL
+      AND original_order.currency_code='THB' AND original_order.revision_no<=current_order.revision_no
+    JOIN public.goods_receipt_items item ON item.purchase_order_line_id=original_line.id
+      AND item.quotation_award_id=original_line.quotation_award_id AND item.uom_id=original_line.uom_id
+    JOIN public.goods_receipts receipt ON receipt.id=item.goods_receipt_id
+      AND receipt.purchase_order_id=original_order.id AND receipt.company_id=current_order.company_id
+      AND receipt.project_id=current_line.allocation_project_id
+    WHERE current_line.id=ANY(${lines.map(row=>row.id)}::uuid[])
+      AND current_line.allocation_company_id=${companyId}::uuid AND current_line.allocation_project_id=${projectId}::uuid
+      AND current_order.company_id=current_line.allocation_company_id AND current_order.scope_kind='CONSOLIDATED'
+      AND current_order.project_id IS NULL AND current_order.currency_code='THB' AND current_order.cancelled_at IS NULL
+      AND receipt.posted_at IS NOT NULL AND receipt.reversed_at IS NULL
+    GROUP BY current_line.id`);
+   const quantities=new Map(received.map(row=>[row.id,row.quantity]));
+   if(quantities.size!==received.length||received.some(row=>!lines.some(line=>line.id===row.id)||
+     !row.quantity.isFinite()||row.quantity.lt(0)||row.quantity.decimalPlaces()>4))deny();
+
+ const result=new Map<string,{receivedQuantity:string;remainingReceiptQuantity:string}>();
+ for(const line of lines){
+  const received=quantities.get(line.id)??new Prisma.Decimal(0);
+  if(received.gt(line.quantity))deny();
+  result.set(line.id,{receivedQuantity:received.toFixed(4),remainingReceiptQuantity:line.quantity.minus(received).toFixed(4)});
+ }
+ return result;
+}
+
 const orderShape=Prisma.validator<Prisma.PurchaseOrderSelect>()({
  id:true,poNumber:true,displayNumber:true,scopeKind:true,projectId:true,currencyCode:true,supplierId:true,
  revisionNo:true,previousRevisionId:true,updatedAt:true,cancelledAt:true,submittedAt:true,remarks:true,
@@ -104,19 +145,35 @@ export async function readXpPo(prisma:PrismaService,request:AuthenticatedUserCon
   const order=await tx.purchaseOrder.findFirst({where:{id:anchor.id,companyId:auth.companyId,scopeKind:'CONSOLIDATED',projectId:null},select:orderShape});
   if(!order||order.currencyCode!=='THB'||!order.lines.length||order.lines.some(l=>l.allocationCompanyId!==auth.companyId||
    !l.allocationProjectId||!projects.includes(l.allocationProjectId)))deny();
+  const projectDetails=await tx.project.findMany({where:{companyId:auth.companyId,isActive:true,id:{in:[...projects]}},
+   select:{id:true,projectCode:true,projectName:true}});
+  if(projectDetails.length!==projects.length||projects.some(id=>!projectDetails.some(p=>p.id===id)))deny();
+  const current=order.id===currentApprovedXpOrderId(family);
+  const receipts=new Map<string,{receivedQuantity:string;remainingReceiptQuantity:string}>();
+  if(current&&auth.permissions.includes('inventory.receipt.view')){
+   for(const projectId of projects){
+    const own=order.lines.filter(l=>l.allocationProjectId===projectId&&l.lineType==='MATERIAL');
+    for(const [lineId,quantity] of await xpCurrentReceiptQuantities(tx,auth.companyId,projectId,own))receipts.set(lineId,quantity);
+   }
+  }
   return {id:order.id,poNumber:order.poNumber,displayNumber:order.displayNumber,revisionNo:order.revisionNo,
    currencyCode:order.currencyCode,supplierId:order.supplierId,updatedAt:order.updatedAt.toISOString(),
    cancelledAt:order.cancelledAt?.toISOString()??null,submittedAt:order.submittedAt?.toISOString()??null,
    approvalState:order.approvalInstance?.approvalState??null,isLatest:order.id===family.at(-1)?.id,
-   isCurrentApproved:order.id===currentApprovedXpOrderId(family),
+   isCurrentApproved:current,
    supplierQuoteExceptionReason:order.supplierQuoteExceptionReason,remarks:order.remarks,
    deliveryLocation:order.deliveryLocation,deliveryContact:order.deliveryContact,deliveryTerms:order.deliveryTerms,
    paymentTerms:order.paymentTerms,creditTerms:order.creditTerms,discountAmount:order.discountAmount?.toFixed(2)??null,
    freightAmount:order.freightAmount?.toFixed(2)??null,additionalChargeAmount:order.additionalChargeAmount?.toFixed(2)??null,
    vatRatePercent:order.vatRatePercent?.toFixed(2)??null,
-   lines:order.lines.map(l=>({id:l.id,lineNo:l.lineNo,projectId:l.allocationProjectId,lineType:l.lineType,description:l.description,
+   lines:order.lines.map(l=>{
+    const project=projectDetails.find(p=>p.id===l.allocationProjectId);if(!project)deny();
+    const quantity=receipts.get(l.id);
+    return {id:l.id,lineNo:l.lineNo,projectId:l.allocationProjectId,projectCode:project.projectCode,projectName:project.projectName,
+    receivedQuantity:quantity?.receivedQuantity??null,remainingReceiptQuantity:quantity?.remainingReceiptQuantity??null,
+    lineType:l.lineType,description:l.description,
     materialId:l.materialId,materialCode:l.materialCodeSnapshot,quantity:l.quantity.toFixed(4),uomId:l.uomId,uomCode:l.uomCodeSnapshot,
-    unitPrice:l.unitPrice.toFixed(4),amount:l.amount.toFixed(8),wbsId:l.wbsId,costCodeId:l.costCodeId,remarks:l.remarks}))};
+    unitPrice:l.unitPrice.toFixed(4),amount:l.amount.toFixed(8),wbsId:l.wbsId,costCodeId:l.costCodeId,remarks:l.remarks};})};
  });
 }
 // Held read adapters: no controller registration or new runtime ACL.
@@ -327,39 +384,11 @@ export async function listXpProjectAllocations(prisma:PrismaService,request:Auth
    // family, not the new revision's line ID. Join the receipt to its exact
    // original line/revision and constrain both sides to the authorized Project.
    // Historical mode below intentionally continues to show exact-revision totals.
-   const received=await tx.$queryRaw<{id:string;quantity:Prisma.Decimal}[]>(Prisma.sql`
-    SELECT current_line.id,COALESCE(SUM(item.quantity),0) AS quantity
-    FROM public.purchase_order_lines current_line
-    JOIN public.purchase_orders current_order ON current_order.id=current_line.purchase_order_id
-    JOIN public.purchase_order_lines original_line
-      ON original_line.quotation_award_id=current_line.quotation_award_id
-      AND original_line.allocation_company_id=current_line.allocation_company_id
-      AND original_line.allocation_project_id=current_line.allocation_project_id
-      AND original_line.uom_id=current_line.uom_id
-    JOIN public.purchase_orders original_order ON original_order.id=original_line.purchase_order_id
-      AND original_order.company_id=current_order.company_id AND original_order.po_number=current_order.po_number
-      AND original_order.scope_kind='CONSOLIDATED' AND original_order.project_id IS NULL
-      AND original_order.currency_code='THB' AND original_order.revision_no<=current_order.revision_no
-    JOIN public.goods_receipt_items item ON item.purchase_order_line_id=original_line.id
-      AND item.quotation_award_id=original_line.quotation_award_id AND item.uom_id=original_line.uom_id
-    JOIN public.goods_receipts receipt ON receipt.id=item.goods_receipt_id
-      AND receipt.purchase_order_id=original_order.id AND receipt.company_id=current_order.company_id
-      AND receipt.project_id=current_line.allocation_project_id
-    WHERE current_line.id=ANY(${page.map(row=>row.id)}::uuid[])
-      AND current_line.allocation_company_id=${auth.companyId}::uuid AND current_line.allocation_project_id=${projectId}::uuid
-      AND current_order.company_id=current_line.allocation_company_id AND current_order.scope_kind='CONSOLIDATED'
-      AND current_order.project_id IS NULL AND current_order.currency_code='THB' AND current_order.cancelled_at IS NULL
-      AND receipt.posted_at IS NOT NULL AND receipt.reversed_at IS NULL
-    GROUP BY current_line.id`);
-   const quantities=new Map(received.map(row=>[row.id,row.quantity]));
-   if(quantities.size!==received.length||received.some(row=>!page.some(line=>line.id===row.id)||
-     !row.quantity.isFinite()||row.quantity.lt(0)||row.quantity.decimalPlaces()>4))deny();
+   const quantities=await xpCurrentReceiptQuantities(tx,auth.companyId,projectId,page);
    for(const item of items){
-    const quantity=quantities.get(item.id)??new Prisma.Decimal(0);
-    const ordered=new Prisma.Decimal(item.quantity);
-    if(quantity.gt(ordered))deny();
-    item.receivedQuantity=quantity.toFixed(4);
-    item.remainingReceiptQuantity=ordered.minus(quantity).toFixed(4);
+    const quantity=quantities.get(item.id);if(!quantity)deny();
+    item.receivedQuantity=quantity.receivedQuantity;
+    item.remainingReceiptQuantity=quantity.remainingReceiptQuantity;
    }
   }else if(items.length&&auth.permissions.includes('inventory.receipt.view')){
    const received=await tx.goodsReceiptItem.groupBy({by:['purchaseOrderLineId'],where:{
