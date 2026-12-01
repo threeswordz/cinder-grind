@@ -262,6 +262,36 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
     await call(jai,inventory+'/children/'+root.children[0]!.id+'/check','POST',{...key(),expectedRootVersion:root.version,reason:'Independent physical check'});
     root=await call<Root>(store,rootPath);
     assert.equal(root.status,'CHECKED');
+    const stored=await db.xpRootCheck.findFirstOrThrow({where:{rootId,rootVersion:root.version}});
+    const origin=await db.xpReceivingCheckOrigin.findUniqueOrThrow({where:{checkId:stored.id}});
+    const effective=await f.sessions.resolve(jai.session.sessionToken);assert.ok(effective);
+    assert.equal(origin.checkerUserId,jai.user.id);
+    assert.equal(origin.originSessionId,jai.session.sessionId);
+    assert.deepEqual(origin.roleCodes,[...effective.roleCodes].sort());
+    assert.deepEqual(origin.permissionCodes,[...effective.permissions].sort());
+    assert.deepEqual(origin.projectIds,[project.id,second.id].sort());
+    // Even the disposable trusted owner must not attach an origin to a
+    // fabricated ID or reissue a previously committed CHECK in a new tx.
+    const before=await db.xpReceivingCheckOrigin.count();
+    const rejectOrigin=async(checkId:string,roles:string[],permissions:string[],reason:string)=>{
+     await assert.rejects(db.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT public.xp_authority_epoch_shared(${company.id}::uuid) AS epoch`;
+      await tx.$executeRaw`SELECT public.xp_check_origin_record(
+       ${company.id}::uuid,${jai.user.id}::uuid,${jai.session.sessionId}::uuid,
+       ${checkId}::uuid,${id}::uuid,${roles}::text[],${permissions}::text[],
+       ${[project.id,second.id].sort()}::uuid[])`;
+     },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable}),
+     error=>error instanceof Prisma.PrismaClientKnownRequestError&&error.code==='P2010'&&
+      String(error.meta?.code)==='42501'&&String(error.meta?.message).includes(reason));
+    };
+    if(returnFirst){
+     await rejectOrigin(randomUUID(),effective.roleCodes,effective.permissions,'fresh proof required');
+     await rejectOrigin(stored.id,effective.roleCodes,effective.permissions,'fresh proof required');
+     await rejectOrigin(randomUUID(),[...effective.roleCodes,'FABRICATED_ROLE'],effective.permissions,'authority invalid');
+     await rejectOrigin(randomUUID(),effective.roleCodes,[...effective.permissions,'fabricated.permission'],'authority invalid');
+     await rejectOrigin(randomUUID(),effective.roleCodes,effective.permissions.filter(p=>p!=='inventory.receiving.check'),'authority invalid');
+     assert.equal(await db.xpReceivingCheckOrigin.count(),before);
+    }
    };
    await check();
    if(returnFirst){
