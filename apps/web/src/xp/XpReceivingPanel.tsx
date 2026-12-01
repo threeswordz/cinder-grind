@@ -10,7 +10,7 @@ import {xpLabels} from './xp-labels';
 import {useXpCommand,useXpRead,xpUiScope,savedId,type XpActor} from './xp-ui-state';
 import {XpNotice} from './XpPurchaseOrdersPanel';
 import {quantitiesConserve} from './xp-receiving-quantities';
-import {isXpCurrentChoice} from './xp-current-choice';
+import {isXpCurrentChoice,missingXpChoices} from './xp-current-choice';
 const conditions=['NORMAL','SHORT','EXCESS','WRONG','DAMAGED'] as const;
 const purposes=['DELIVERY_NOTE','RECEIVER_SIGNATURE','CONDITION_PHOTO','QUALITY_RESULT'] as const;
 const localTime=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);};
@@ -25,6 +25,7 @@ function Capture({po,scope,onSaved,replacement}:{po:XpPo;scope:string;onSaved:(i
  [totals,setTotals]=useState<Record<string,Quantity>>({}),[warehouse,setWarehouse]=useState(replacement?.warehouseId??''),[date,setDate]=useState(localTime),
  [receiver,setReceiver]=useState(replacement?.receiverName??''),[reason,setReason]=useState(''),[reference,setReference]=useState(replacement?.externalReference??'');
  const selected=materials.filter(l=>allocations[l.id]?.selected);
+ const missing=missingXpChoices(materials,Object.keys(allocations).filter(id=>allocations[id]?.selected),l=>l.id);
  const groups=[...new Map(selected.map(l=>[l.materialId+':'+l.uomId,l])).entries()];
  const project=selected[0]?.projectId??'';
  const [warehousePages,setWarehousePages]=useState<Array<string|undefined>>([undefined]);
@@ -35,10 +36,11 @@ function Capture({po,scope,onSaved,replacement}:{po:XpPo;scope:string;onSaved:(i
  function changeWarehousePage(pages:Array<string|undefined>){setWarehouse('');setWarehousePages(pages);}
  const c=useXpCommand(scope,data=>{const id=savedId(data);if(id)onSaved(id);});
  function change(id:string,patch:Partial<Allocation>){setAllocations(ls=>({...ls,[id]:{...(ls[id]??emptyAllocation()),...patch}}));}
- const valid=selected.length>0&&groups.every(([key])=>{
+ const warehouseCurrent=isXpCurrentChoice(warehouseOptions,warehouse,w=>w.id);
+ const valid=missing.length===0&&selected.length>0&&groups.every(([key])=>{
   const group=selected.filter(l=>l.materialId+':'+l.uomId===key);
   return quantitiesConserve(totals[key],group.map(l=>({input:allocations[l.id]!,ordered:l.remainingReceiptQuantity})));
- })&&Boolean((replacement?warehouse===replacement.warehouseId:warehouseOptions.some(w=>w.id===warehouse))&&
+ })&&Boolean((replacement?warehouse===replacement.warehouseId:warehouseCurrent)&&
   receiver.trim()&&reason.trim()&&(replacement||Number.isFinite(Date.parse(date))));
  function save(){
   if(!valid)return;
@@ -49,6 +51,7 @@ function Capture({po,scope,onSaved,replacement}:{po:XpPo;scope:string;onSaved:(i
   c.send(()=>xpApi.capture(body),true);
  }
  return <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><Typography variant="h6">{replacement?t.replaceRoot:t.capture}</Typography>{replacement&&<Alert severity="info">{t.replacementNotice}</Alert>}<XpNotice c={c}/>
+  {missing.length>0&&<Alert severity="warning">{t.selectionUnavailable}<Button disabled={c.locked} onClick={()=>{setAllocations(ls=>Object.fromEntries(Object.entries(ls).filter(([id])=>!missing.includes(id))));if(!replacement)changeWarehousePage([undefined]);}}>{t.remove}</Button></Alert>}
   {materials.map(l=>{const a=allocations[l.id]??emptyAllocation();return <Paper key={l.id} variant="outlined" sx={{p:1}}><Stack spacing={1}>
    <FormControlLabel label={l.projectCode+' · '+l.projectName+' · '+l.description+' · '+l.uomCode+' · '+l.quantity} control={<Checkbox checked={a.selected} disabled={c.locked} onChange={e=>{change(l.id,{selected:e.target.checked});if(!replacement)changeWarehousePage([undefined]);}}/>}/>
    {l.remainingReceiptQuantity!==null&&<Typography>{t.remainingReceiptQuantity}: {l.remainingReceiptQuantity} {l.uomCode}</Typography>}
@@ -59,7 +62,7 @@ function Capture({po,scope,onSaved,replacement}:{po:XpPo;scope:string;onSaved:(i
   {groups.map(([key,l])=><Paper key={key} variant="outlined" sx={{p:1}}><Stack spacing={1}><Typography>{t.physical} · {l.materialCode??l.description} · {l.uomCode}</Typography>
    {(['observedQuantity','goodQuantity'] as const).map(k=><TextField key={k} label={k==='observedQuantity'?t.observed:t.good} value={totals[key]?.[k]??''} disabled={c.locked} onChange={e=>setTotals(v=>({...v,[key]:{...(v[key]??emptyQuantity()),[k]:e.target.value}}))}/>)}
   </Stack></Paper>)}
-  {replacement?<Typography>{t.warehouse}: {replacement.warehouseId} · {t.receivedAt}: {replacement.receivedAt}</Typography>:<><TextField select label={t.warehouse} value={warehouse} disabled={c.locked||warehouses.isError} onChange={e=>setWarehouse(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{warehouseOptions.map(w=><MenuItem key={w.id} value={w.id}>{w.warehouseName??w.id}</MenuItem>)}</TextField>
+  {replacement?<Typography>{t.warehouse}: {replacement.warehouseId} · {t.receivedAt}: {replacement.receivedAt}</Typography>:<><TextField select label={t.warehouse} value={warehouseCurrent?warehouse:'' } disabled={c.locked||!warehouses.data} onChange={e=>setWarehouse(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{warehouseOptions.map(w=><MenuItem key={w.id} value={w.id}>{w.warehouseName??w.id}</MenuItem>)}</TextField>
   {(warehousePages.length>1||warehouses.data?.data.nextCursor)&&<Stack direction="row">
    <Button disabled={c.locked||warehousePages.length<2} onClick={()=>changeWarehousePage(warehousePages.slice(0,-1))}>{t.previous}</Button>
    <Button disabled={c.locked||!warehouses.data?.data.nextCursor} onClick={()=>changeWarehousePage([...warehousePages,warehouses.data!.data.nextCursor!])}>{t.next}</Button>
@@ -147,24 +150,28 @@ function Workspace({scope,actor}:{scope:string;actor:XpActor}){
  const [project,setProject]=useState(''),[child,setChild]=useState(''),[childPages,setChildPages]=useState<Array<string|undefined>>([undefined]),
  [order,setOrder]=useState(''),[root,setRoot]=useState(''),[orderPages,setOrderPages]=useState<Array<string|undefined>>([undefined]);
  const full=can(actor,'procurement.po.view','documents.document.view')&&(can(actor,'inventory.receiving.capture')||(actor.roleCodes.includes('PROCUREMENT_OFFICER')&&can(actor,'inventory.receiving.check')));
- const projects=useXpRead(scope,['receiving-projects'],receivingApi.projects),children=useXpRead(scope,['children',project,childPages.at(-1)],()=>xpApi.children(project,childPages.at(-1)),Boolean(project)),
- orders=useXpRead(scope,['orders',orderPages.at(-1)],()=>xpApi.orders(orderPages.at(-1)),full),
- orderDetail=useXpRead(scope,['order',order],()=>xpApi.order(order),full&&Boolean(order)),
- roots=useXpRead(scope,['roots',order],()=>xpApi.roots(order),full&&Boolean(order));
- const activeProject=Boolean(projects.data?.data.some(p=>p.id===project));
+ const projects=useXpRead(scope,['receiving-projects'],receivingApi.projects);
+ const activeProject=isXpCurrentChoice(projects.data?.data,project,p=>p.id);
+ const children=useXpRead(scope,['children',project,childPages.at(-1)],()=>xpApi.children(project,childPages.at(-1)),activeProject);
+ const orders=useXpRead(scope,['orders',orderPages.at(-1)],()=>xpApi.orders(orderPages.at(-1)),full);
+ const activeOrder=full&&isXpCurrentChoice(orders.data?.data.items,order,o=>o.id);
+ const orderDetail=useXpRead(scope,['order',order],()=>xpApi.order(order),activeOrder);
+ const roots=useXpRead(scope,['roots',order],()=>xpApi.roots(order),activeOrder);
+ const activeRoot=activeOrder&&isXpCurrentChoice(roots.data?.data,root,r=>r.id);
+ const activeChild=activeProject&&isXpCurrentChoice(children.data?.data.items,child,c=>c.id);
  return <Stack spacing={2}><Typography variant="h6">{t.receiving}</Typography>
-  {full&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><Typography>{t.root}</Typography><TextField select label={t.orders} value={order} disabled={orders.isError} onChange={e=>{setOrder(e.target.value);setRoot('');}}><MenuItem value="">{t.choose}</MenuItem>{orders.data?.data.items.map(o=><MenuItem key={o.id} value={o.id}>{o.number} · {t.revision} {o.revisionNo}</MenuItem>)}</TextField>
+  {full&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><Typography>{t.root}</Typography><TextField select label={t.orders} value={activeOrder?order:''} disabled={!orders.data} onChange={e=>{setOrder(e.target.value);setRoot('');}}><MenuItem value="">{t.choose}</MenuItem>{orders.data?.data.items.map(o=><MenuItem key={o.id} value={o.id}>{o.number} · {t.revision} {o.revisionNo}</MenuItem>)}</TextField>
    <Stack direction="row"><Button disabled={orderPages.length<2} onClick={()=>{setOrder('');setRoot('');setOrderPages(p=>p.slice(0,-1));}}>{t.previous}</Button><Button disabled={!orders.data?.data.nextCursor} onClick={()=>{setOrder('');setRoot('');setOrderPages(p=>[...p,orders.data!.data.nextCursor!]);}}>{t.next}</Button></Stack>
    {orderDetail.data?.data.isCurrentApproved&&can(actor,'inventory.receiving.capture','inventory.receiving.link_po')&&<Capture key={order} po={orderDetail.data.data} scope={scope} onSaved={setRoot}/>}
    {roots.data?.data.map(r=><Button key={r.id} onClick={()=>setRoot(r.id)}>{r.receivedAt} · {r.status}</Button>)}
-   {root&&orderDetail.data&&<RootDetail key={root} id={root} scope={scope} po={orderDetail.data.data} onSaved={setRoot}/>}
+   {activeRoot&&orderDetail.data&&<RootDetail key={root} id={root} scope={scope} po={orderDetail.data.data} onSaved={setRoot}/>}
    {(orders.isError||orderDetail.isError||roots.isError)&&<Alert severity="error">{t.error}</Alert>}
   </Stack></Paper>}
-  <TextField select label={t.project} value={activeProject?project:''} disabled={projects.isError} onChange={e=>{setProject(e.target.value);setChild('');setChildPages([undefined]);}}><MenuItem value="">{t.choose}</MenuItem>{projects.data?.data.map(p=><MenuItem key={p.id} value={p.id}>{p.projectCode} · {p.projectName}</MenuItem>)}</TextField>
+  <TextField select label={t.project} value={activeProject?project:''} disabled={!projects.data} onChange={e=>{setProject(e.target.value);setChild('');setChildPages([undefined]);}}><MenuItem value="">{t.choose}</MenuItem>{projects.data?.data.map(p=><MenuItem key={p.id} value={p.id}>{p.projectCode} · {p.projectName}</MenuItem>)}</TextField>
   {(projects.isError||children.isError)&&<Alert severity="error">{t.error}</Alert>}
   {activeProject&&children.data&&<><Paper variant="outlined" sx={{p:1}}><Stack>{children.data.data.items.map(c=><Button key={c.id} onClick={()=>setChild(c.id)}>{c.receivedAt} · {c.status} · {labels[c.deadline]}</Button>)}
    <Stack direction="row"><Button disabled={childPages.length<2} onClick={()=>{setChild('');setChildPages(p=>p.slice(0,-1));}}>{t.previous}</Button><Button disabled={!children.data.data.nextCursor} onClick={()=>{setChild('');setChildPages(p=>[...p,children.data!.data.nextCursor!]);}}>{t.next}</Button></Stack></Stack></Paper>
-   {child&&<ChildDetail key={child} id={child} scope={scope} actor={actor}/>}</>}
+   {activeChild&&<ChildDetail key={child} id={child} scope={scope} actor={actor}/>}</>}
  </Stack>;
 }
 // Separate full-root and Project-only custody UI, never mounted before admission.
