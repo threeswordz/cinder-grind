@@ -12,6 +12,7 @@ import {XpHeldRuntimeModule} from '../authorization/xp-held-runtime.module';
 import {assertXpRuntimeRole,xpRuntimeRoleSql} from '../authorization/xp-runtime-role-preflight';
 import {ProblemDetailsFilter} from '../common/problem-details.filter';
 import {PrismaService} from '../prisma/prisma.service';
+import {approvedPoPdfFilename} from '../procurement/purchase-order-pdf';
 import {MaterialUomService} from '../master-data/material-uom.service';
 import {receivingFixture} from './receiving-test-fixture';
 
@@ -45,6 +46,9 @@ async function admitFixture(db:PrismaService){
   await tx.$executeRaw`ALTER TABLE public.xp_child_verified_bindings DISABLE TRIGGER xp_root_stage_hold`;
   await tx.$executeRaw`ALTER TABLE public.xp_po_operations DISABLE TRIGGER xp_root_stage_hold`;
   await tx.$executeRaw`ALTER TABLE public.xp_gr_original_unit_pins DISABLE TRIGGER xp_root_stage_hold`;
+  await tx.$executeRaw`ALTER TABLE public.xp_po_dispatch_events DISABLE TRIGGER xp_root_stage_hold`;
+  await tx.$executeRaw`ALTER TABLE public.xp_po_dispatch_attachments DISABLE TRIGGER xp_root_stage_hold`;
+  await tx.$executeRaw`ALTER TABLE public.document_links DISABLE TRIGGER xp_po_attachment_link_hold`;
  });
 }
 
@@ -180,6 +184,15 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   const central=await db.warehouse.create({data:{companyId:company.id,warehouseCode:'XP-C',warehouseName:'Central'}});
   const a=await awardFor(db,f,project.id,18),b=await awardFor(db,f,second.id,2);
   await db.role.update({where:{id:buyerChecker.role.id},data:{roleCode:'MANAGEMENT'}});
+  // Explicit synthetic-only privileges for the existing PUR07/PUR10 actors.
+  for(const [actor,codes] of [[jai,['procurement.po.view','procurement.po.edit','procurement.po.create','documents.document.upload','documents.document.link']],
+    [pm,['procurement.po.view']],[f.viewer,['inventory.receipt.view','documents.document.view']]] as const){
+   const permissions=await db.permission.findMany({where:{permissionCode:{in:[...codes]}}});
+   assert.equal(permissions.length,codes.length);
+   await db.rolePermission.createMany({data:permissions.map(p=>({roleId:actor.role.id,permissionId:p.id})),skipDuplicates:true});
+  }
+  await db.systemSetting.create({data:{companyId:company.id,settingKey:'PUR10_NAMED_ACTORS_V1',
+   settingValue:{jai:jai.user.id,khaimook:pm.user.id,ben:buyerChecker.user.id}}});
   app.setGlobalPrefix('api/v1');
   app.useGlobalFilters(new ProblemDetailsFilter());
   await app.listen(0,'127.0.0.1');
@@ -215,12 +228,48 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    assert.equal(decision.approvalState,'APPROVED');
   };
   await approve();
+  const originalId=id,originalPath=path;
+  const originalOrder=await db.purchaseOrder.findUniqueOrThrow({where:{id}});
+  const dispatch={...key(),kind:'DISPATCH',channel:'EMAIL',recipient:'supplier@example.invalid',evidenceReference:'Synthetic external send'};
+  const evidenceBytes='%PDF-1.7\nSynthetic dispatch evidence';
+  const attachment=(reference=dispatch.evidenceReference)=>{
+   const form=new FormData();
+   form.append('metadata',JSON.stringify({...dispatch,evidenceReference:reference,documentTypeId:f.documentType.id}));
+   form.append('file',new Blob([evidenceBytes],{type:'application/pdf'}),'sent-proof.pdf');
+   return form;
+  };
+  await call(buyer,path+'/dispatch','POST',dispatch,403);
+  const sent=await call<Saved>(jai,path+'/dispatch-with-evidence','POST',attachment());
+  assert.equal((await call<Saved>(jai,path+'/dispatch-with-evidence','POST',attachment())).id,sent.id);
+  await call(jai,path+'/dispatch-with-evidence','POST',attachment('Changed evidence reference'),403);
+  const row=await db.xpPoDispatchEvent.findUniqueOrThrow({where:{id:sent.id}});
+  assert.equal(row.purchaseOrderId,originalId);
+  assert.equal(row.pdfFileName,approvedPoPdfFilename(originalOrder.poNumber,originalOrder.displayNumber,originalOrder.revisionNo));
+  assert.deepEqual(row.projectIds,[project.id,second.id].sort());
+  assert.equal(await db.xpPoDispatchAttachment.count({where:{eventId:sent.id}}),1);
+  const file=await fetch(base+path+'/dispatch/'+sent.id+'/evidence',{headers:{Cookie:'erp_session='+jai.session.sessionToken}});
+  assert.equal(file.status,200);assert.equal(await file.text(),evidenceBytes);
+  assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'DOCUMENT',action:'DOWNLOAD',
+   entityId:(await db.xpPoDispatchAttachment.findUniqueOrThrow({where:{eventId:sent.id}})).documentId}}),1);
+  const withoutDocumentPermission=await call<Array<{id:string;attachment:unknown}>>(buyer,path+'/dispatch');
+  assert.equal(withoutDocumentPermission.find(e=>e.id===sent.id)?.attachment,null);
   order=await call<Order>(buyer,path);
   ({id}=await call<Saved>(buyer,path+'/revise','POST',{...key(),expectedUpdatedAt:order.updatedAt,reason:'Synthetic successor'}));
   path=purchase+'/'+id;
   await approve();
   t.diagnostic('Draft minimum, second Project, approval and revision verified');
   await probeRestrictedXpRead(db,f,id);
+  const ack={...key(),kind:'ACKNOWLEDGMENT',channel:'LINE',recipient:'Synthetic supplier',evidenceReference:'Actual synthetic acknowledgment',acknowledgesEventId:sent.id};
+  await call(jai,path+'/dispatch','POST',ack,403);
+  await call(jai,originalPath+'/dispatch','POST',{...dispatch,...key()},403);
+  const acknowledged=await call<Saved>(jai,originalPath+'/dispatch','POST',ack);
+  assert.equal((await call<Saved>(jai,originalPath+'/dispatch','POST',ack)).id,acknowledged.id);
+  assert.equal((await db.xpPoDispatchEvent.findUniqueOrThrow({where:{id:acknowledged.id}})).acknowledgesEventId,sent.id);
+  assert.equal(await db.xpPoDispatchEvent.count({where:{purchaseOrderId:originalId}}),2);
+  assert.equal(await db.xpPoDispatchEvent.count({where:{purchaseOrderId:id}}),0);
+  await call(f.viewer,originalPath+'/dispatch','GET',undefined,403);
+  await call(f.viewer,originalPath+'/dispatch/'+sent.id+'/evidence','GET',undefined,403);
+  t.diagnostic('Manual dispatch, protected bytes, exact replay, historical acknowledgement and revision/scope denials');
   t.diagnostic('Restricted reader: real SQL login, full-scope read, partial-scope denial, anonymous denial, internal proof write denied and production preflight held');
   for(const projectId of [project.id,second.id]){
    await call(f.config,'/inventory/receiving/projects/'+projectId+'/enable','POST',{...key(),reason:'Disposable XP verification'});
@@ -246,6 +295,16 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    let root=await call<Root>(store,rootPath);
    assert.equal(root.status,'HELD');
    assert.equal(root.children.length,new Set(parts.map(([p])=>p)).size);
+   if(returnFirst){
+    const own=root.children.find(c=>c.projectId===project.id),foreign=root.children.find(c=>c.projectId===second.id);
+    assert.ok(own&&foreign);
+    const ownDto=await call<Record<string,unknown>>(f.viewer,inventory+'/children/'+own.id);
+    assert.equal(ownDto.projectId,project.id);
+    for(const secret of [rootId,id,foreign.id,second.id])assert.ok(!JSON.stringify(ownDto).includes(secret));
+    await call(f.viewer,inventory+'/children/'+foreign.id,'GET',undefined,403);
+    await call(f.viewer,inventory+'/projects/'+second.id+'/children','GET',undefined,403);
+    await call(f.viewer,rootPath,'GET',undefined,403);
+   }
    await call(jai,inventory+'/children/'+root.children[0]!.id+'/check','POST',{...key(),expectedRootVersion:root.version,reason:'Missing evidence must hold'},403);
    for(const purpose of ['DELIVERY_NOTE','RECEIVER_SIGNATURE','CONDITION_PHOTO']){
     const form=new FormData();
@@ -431,6 +490,48 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   assert.equal((await db.materialUomReceiptSourcePin.findFirstOrThrow({where:{receiptId:mixedReceipt}})).stockQuantity.toNumber(),60);
   assert.equal(receiptHistory.length,7);
   t.diagnostic('Mixed activated/original-unit receipt, explicit date denial, frozen pins, stock conversion and reversal after factor revision verified');
+
+  type Review={status:string;version:number;expectedPreviousEventId:string;poCancelled:boolean;financePosted:boolean};
+  async function reviewCancellation(orderPath:string){
+   const route=orderPath+'/cancellation-case';
+   const before=await call<{case:unknown}>(jai,route);assert.equal(before.case,null);
+   const propose={action:'PROPOSE',expectedVersion:0,expectedPreviousEventId:null,note:'Synthetic cancellation request'};
+   const proposal=await call<Review>(jai,route+'/events','POST',propose);
+   assert.deepEqual([proposal.status,proposal.version,proposal.poCancelled,proposal.financePosted],['PM_PENDING',1,false,false]);
+   await call(jai,route+'/events','POST',propose,409);
+   const forward={action:'PM_FORWARD',expectedVersion:proposal.version,expectedPreviousEventId:proposal.expectedPreviousEventId,note:'Synthetic PM review'};
+   await call(jai,route+'/events','POST',forward,409);
+   const forwarded=await call<Review>(pm,route+'/events','POST',forward);
+   assert.equal(forwarded.status,'BEN_PENDING');
+   const decision=await call<Review>(buyerChecker,route+'/events','POST',{action:'BEN_APPROVE',expectedVersion:forwarded.version,
+    expectedPreviousEventId:forwarded.expectedPreviousEventId,note:'Synthetic Ben review'});
+   assert.deepEqual([decision.status,decision.version,decision.poCancelled],['BEN_APPROVED',3,false]);
+   assert.equal((await db.purchaseOrder.findUniqueOrThrow({where:{id:orderPath.split('/').at(-1)!}})).cancelledAt,null);
+   return {route,final:{expectedVersion:decision.version,expectedPreviousEventId:decision.expectedPreviousEventId,
+    supplierAgreementEvidence:'Synthetic supplier consent record',supplierAgreed:true,noDepositOrPenalty:true,noDeliveryOrInvoice:true}};
+  }
+  // A reversed receipt still constitutes delivery history and needs exception handling.
+  const blocked=await reviewCancellation(path);
+  await call(buyerChecker,blocked.route+'/finalize','POST',blocked.final,409);
+  assert.equal((await db.purchaseOrder.findUniqueOrThrow({where:{id}})).cancelledAt,null);
+  const cleanA=await awardFor(db,f,project.id,4),cleanB=await awardFor(db,f,second.id,1);
+  ({id}=await call<Saved>(buyer,purchase,'POST',{...key(),awardIds:[cleanA.id,cleanB.id],remarks:'Synthetic undelivered cancellation'}));
+  path=purchase+'/'+id;order=await call<Order>(buyer,path);
+  await call(buyer,path,'PATCH',{...key(),expectedUpdatedAt:order.updatedAt,header:{discountAmount:'0',freightAmount:'0',additionalChargeAmount:'0',vatRatePercent:'7'}});
+  await approve([1,4]);
+  const clean=await reviewCancellation(path);
+  await call(jai,clean.route+'/finalize','POST',clean.final,403);
+  const finalized=await call<Review>(buyerChecker,clean.route+'/finalize','POST',clean.final);
+  assert.deepEqual([finalized.status,finalized.version,finalized.poCancelled,finalized.financePosted],['FINALIZED',4,true,false]);
+  await call(buyerChecker,clean.route+'/finalize','POST',clean.final,409);
+  const persisted=await db.purchaseOrder.findUniqueOrThrow({where:{id}});
+  assert.ok(persisted.cancelledAt);assert.equal(persisted.cancelledByUserId,buyerChecker.user.id);
+  const readback=await call<{case:{status:string;version:number}}>(buyerChecker,clean.route);
+  assert.deepEqual([readback.case.status,readback.case.version],['FINALIZED',4]);
+  assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'PURCHASE_ORDER_CANCELLATION',entityId:id}}),4);
+  assert.equal(await db.goodsReceipt.count({where:{purchaseOrderId:id}}),0);
+  assert.equal(await db.supplierInvoiceItem.count({where:{purchaseOrderLine:{purchaseOrderId:id}}}),0);
+  t.diagnostic('PUR10 independent actors, stale/self review denied, historical delivery block, clean final cancellation once and no Finance posting');
  }finally{
   await app.close();
   await db.$disconnect();
