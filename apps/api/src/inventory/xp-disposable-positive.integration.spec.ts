@@ -269,7 +269,10 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    await runBrowser({api:base,actor:{userId:effective.userId,companyId:effective.companyId,permissions:effective.permissions,roleCodes:effective.roleCodes},
     sessionToken:actor.session.sessionToken,csrfToken:actor.session.csrfToken,...journey});
   };
-  await browserActor(jai,{journey:'downloads',orderId:originalId,eventId:sent.id,pdfName:row.pdfFileName,expectedEvidence:evidenceBytes});
+  await browserActor(jai,{journey:'pdf',orderId:originalId,pdfName:row.pdfFileName});
+  await browserActor(jai,{journey:'evidence',orderId:originalId,eventId:sent.id,expectedEvidence:evidenceBytes});
+  assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'DOCUMENT',action:'DOWNLOAD',
+   entityId:(await db.xpPoDispatchAttachment.findUniqueOrThrow({where:{eventId:sent.id}})).documentId}}),process.env.XP_BROWSER_BIN?2:1);
   const withoutDocumentPermission=await call<Array<{id:string;attachment:unknown}>>(buyer,path+'/dispatch');
   assert.equal(withoutDocumentPermission.find(e=>e.id===sent.id)?.attachment,null);
   order=await call<Order>(buyer,path);

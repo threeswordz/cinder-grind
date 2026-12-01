@@ -1,7 +1,7 @@
 // Invoked by the isolated PostgreSQL/HTTP fixture while its synthetic app is live.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdir,mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,readdir,rm} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {basename,join} from 'node:path';
@@ -12,7 +12,7 @@ const [chrome]=process.argv.slice(2);
 let input='';
 for await(const chunk of process.stdin)input+=chunk;
 const {api,actor,sessionToken,projectCode,journey='allocation',orderId,eventId,pdfName,expectedEvidence,expectedStatus,action,csrfToken}=JSON.parse(input);
-assert.ok(['allocation','downloads','cancellation'].includes(journey));
+assert.ok(['allocation','pdf','evidence','cancellation'].includes(journey));
 const target=new URL(api);
 assert.equal(target.hostname,'127.0.0.1');
 assert.equal(target.protocol,'http:');
@@ -52,6 +52,8 @@ const vite=await createServer({
 
 let child,ws,stderr='',sequence=0;
 const pending=new Map();
+// Only synthetic endpoint statuses and suggested filenames, never cookies or response bodies.
+const downloadRequests=new Map(),downloadResponses=[],downloadEvents=[];
 function send(method,params={}){
  return new Promise((resolve,reject)=>{
   const id=++sequence;
@@ -80,7 +82,9 @@ async function click(expression,label){
   if(!element||element.disabled)return null;
   element.scrollIntoView({block:'center'});
   const rect=element.getBoundingClientRect();
-  return rect.width&&rect.height?{x:rect.x+rect.width/2,y:rect.y+rect.height/2}:null;
+  const x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+  const hit=document.elementFromPoint(x,y);
+  return rect.width&&rect.height&&hit&&(hit===element||element.contains(hit))?{x,y}:null;
  })()`),label);
  await send('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount:1});
  await send('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
@@ -111,6 +115,17 @@ try{
  });
  ws.addEventListener('message',event=>{
   const message=JSON.parse(event.data);
+  if(message.method==='Network.requestWillBeSent'){
+   const {requestId,request}=message.params;
+   const url=new URL(request.url);
+   if(url.pathname.endsWith('/pdf')||url.pathname.endsWith('/evidence'))downloadRequests.set(requestId,url.pathname.endsWith('/pdf')?'pdf':'evidence');
+  }
+  if(message.method==='Network.responseReceived'&&downloadRequests.has(message.params.requestId)){
+   const {requestId,response}=message.params;
+   downloadResponses.push({kind:downloadRequests.get(requestId),status:response.status});
+  }
+  if(message.method==='Page.downloadWillBegin')downloadEvents.push({filename:message.params.suggestedFilename});
+  if(message.method==='Page.downloadProgress')downloadEvents.push({state:message.params.state});
   const request=pending.get(message.id);
   if(!request)return;
   clearTimeout(request.timer);
@@ -134,16 +149,24 @@ try{
   assert.match(orderId,/^[0-9a-f-]{36}$/);
   const selector=id=>'document.querySelector('+JSON.stringify('[data-testid="'+id+'"]')+')';
   await click(selector('xp-order-'+orderId),'Synthetic PO not found');
-  if(journey==='downloads'){
-   assert.equal(basename(pdfName),pdfName);assert.match(pdfName,/\.pdf$/i);
+  if(journey==='pdf'||journey==='evidence'){
+   // A fresh profile for each protected download avoids conflating the
+   // application's behavior with Chromium's multiple-download restrictions.
+   // Both journeys still require actual authenticated HTTP and exact files.
+   const name=journey==='pdf'?pdfName:'sent-proof.pdf';
+   assert.equal(basename(name),name);assert.match(name,/\.pdf$/i);
    await send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
-   await click(selector('xp-approved-pdf'),'Approved PDF action missing');
-   const bytes=await until(async()=>{try{const b=await readFile(join(downloads,pdfName));return b.length>5?b:null;}catch{return null;}},'Approved PDF not downloaded');
-   assert.equal(bytes.subarray(0,5).toString(),'%PDF-');
-   await click(selector('xp-dispatch-evidence-'+eventId),'Protected evidence action missing');
-   const evidence=await until(async()=>{try{return await readFile(join(downloads,'sent-proof.pdf'),'utf8');}catch{return null;}},'Evidence not downloaded');
-   assert.equal(evidence,expectedEvidence);
-   console.log('XP_DISPOSABLE_BROWSER_DOWNLOADS_PASS');
+   await click(selector(journey==='pdf'?'xp-approved-pdf':'xp-dispatch-evidence-'+eventId),'Download action missing');
+   let bytes;
+   try{
+    bytes=await until(async()=>{try{const b=await readFile(join(downloads,name));return b.length>5?b:null;}catch{return null;}},journey+' not downloaded');
+   }catch(error){
+    throw Error(JSON.stringify({journey,downloadResponses,downloadEvents,files:await readdir(downloads)}),{cause:error});
+   }
+   assert.deepEqual(downloadResponses.filter(r=>r.kind===journey).map(r=>r.status),[200]);
+   if(journey==='pdf')assert.equal(bytes.subarray(0,5).toString(),'%PDF-');
+   else assert.equal(bytes.toString('utf8'),expectedEvidence);
+   console.log('XP_DISPOSABLE_BROWSER_'+journey.toUpperCase()+'_PASS');
   }else{
    const panel=selector('xp-cancellation-case');
    if(action){
