@@ -2,79 +2,93 @@
   "currentAcceleratedCheckpoint": {
     "date": "2026-12-01",
     "timezone": "Asia/Singapore",
-    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7288145038",
-    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7287867086",
+    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7313924585",
+    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7288145038",
     "branch": "work-erp-held-integrated-20261130",
-    "head": "ffde9172e35b803aa4e7f7e53c2e74d7b7aa6e3b",
-    "tree": "fda922a2f2e6e81df9ae74ec151457a7bbd1cebd",
-    "previousWorkingHours": 1054,
+    "head": "24d425f10c22f40231bf12e91ebeac5cf43d4164",
+    "tree": "bab343db9befefe07dadc8a3cda88cc3334b9f42",
+    "previousWorkingHours": 1047.5,
     "newScopeHours": 0,
-    "retiredHours": 6.5,
-    "revisedWorkingHours": 1047.5,
+    "retiredHours": 10.5,
+    "revisedWorkingHours": 1037,
     "unallocatedHours": 51,
-    "remainingToOneThousandHours": 47.5,
-    "verifiedProof": "One consolidated local run passed fresh PostgreSQL 17.11 migrations, API compile, actual held XP HTTP draft/approval/revision, direct/central/partial receiving with six GR posts and reversals, cross-revision quantities, real Chromium Project allocation and 7/7 legacy receiving tests. Test-only admission. GitHub DEC-022 review of this exact head completed on draft PR #483 with zero findings.",
+    "remainingToOneThousandHours": 37,
+    "verifiedProof": "Owner exact-head Mac: XP HTTP 1/1 and legacy receiving 7/7, six real Chromium journeys; final marker confirms focused Node command and web TypeScript/Vite build exit success (individual focused counts not supplied). Synthetic fixture only; default holds retained. Excludes previously credited ffde9172 evidence.",
     "acceptedNewPackages": 0,
     "actualLaborHours": null,
     "correctiveReworkHours": null,
-    "earlierPackageSnapshot": "Earlier 1,054h estimate is retained in linked #414 evidence. The planning census below is historical.",
+    "earlierPackageSnapshot": "Prior accelerated checkpoint preserved in previousForecastEvidence and git history. Planning census below is historical.",
     "events": [
       {
-        "id": "ERP-PROG-20261201-XP-02-NATIVE-ALLOCATION",
+        "id": "ERP-PROG-20261201-XP-01-CONSOLIDATED-DELTA",
         "date": "2026-12-01",
-        "package": "XP-02",
-        "before": 33.5,
-        "after": 31,
-        "retired": 2.5,
-        "source": "ffde9172e35b803aa4e7f7e53c2e74d7b7aa6e3b",
-        "basis": "Native one-Project draft, minimum enforced when submitted, added Project, approval and revision. Live cumulative partial receipts across revisions reconciled, with Chromium readback of 10 received and 8 remaining.",
-        "next": "Complete remaining commercial workflow and browser/security acceptance before runtime admission.",
+        "package": "XP-01",
+        "before": 7,
+        "after": 6,
+        "retired": 1,
+        "source": "24d425f10c22f40231bf12e91ebeac5cf43d4164",
+        "basis": "Real restricted reader login, full/partial/anonymous scope and internal proof write denials; hardened relational CHECK provenance verified.",
+        "next": "Trusted CHECK writer design and runtime admission remain held.",
         "formalAcceptance": false,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7288145038"
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7313924585"
       },
       {
-        "id": "ERP-PROG-20261201-XP-03-NATIVE-RECEIPT",
+        "id": "ERP-PROG-20261201-XP-02-CONSOLIDATED-DELTA",
+        "date": "2026-12-01",
+        "package": "XP-02",
+        "before": 31,
+        "after": 26,
+        "retired": 5,
+        "source": "24d425f10c22f40231bf12e91ebeac5cf43d4164",
+        "basis": "New protected PDF/evidence downloads, dispatch/ACK/replay/denials, cancellation terminal/return/reject controls, focused contention/retry.",
+        "next": "Remaining commercial workflow, integrated role and release/security gates.",
+        "formalAcceptance": false,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7313924585"
+      },
+      {
+        "id": "ERP-PROG-20261201-XP-03-CONSOLIDATED-DELTA",
         "date": "2026-12-01",
         "package": "XP-03",
-        "before": 26,
-        "after": 22,
-        "retired": 4,
-        "source": "ffde9172e35b803aa4e7f7e53c2e74d7b7aa6e3b",
-        "basis": "Two real SQL corrections and isolated native central/direct/partial custody evidence, return/recheck, six GR posts to exact stock dimensions and exactly-once reversals. Legacy HTTP passed 7/7.",
-        "next": "Complete mixed-UOM receipt matrix, remaining browser journeys and restricted-runtime admission.",
+        "before": 22,
+        "after": 17.5,
+        "retired": 4.5,
+        "source": "24d425f10c22f40231bf12e91ebeac5cf43d4164",
+        "basis": "Mixed-UOM date/frozen-pin reversal, concurrent family capacity/rollback/retry, partial-scope custody denial and remaining-ceiling controls.",
+        "next": "Restricted writer and operational integrated acceptance.",
         "formalAcceptance": false,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7288145038"
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7313924585"
       }
     ],
     "affectedStageSlices": [
       {
         "name": "XP01–03",
-        "before": 66.5,
-        "after": 60
+        "before": 60,
+        "after": 49.5
       }
     ],
     "affectedPackages": [
       {
         "id": "XP-01",
         "before": 7,
-        "after": 7
+        "after": 6
       },
       {
         "id": "XP-02",
-        "before": 33.5,
-        "after": 31
+        "before": 31,
+        "after": 26
       },
       {
         "id": "XP-03",
-        "before": 26,
-        "after": 22
+        "before": 22,
+        "after": 17.5
       }
     ],
     "independentReview": {
       "pullRequest": 483,
-      "status": "COMPLETED_ZERO_FINDINGS",
-      "head": "ffde9172e35b803aa4e7f7e53c2e74d7b7aa6e3b",
-      "receipt": "https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7288150874"
+      "status": "CHANGED_DELTA_REVIEW_PENDING",
+      "head": "24d425f10c22f40231bf12e91ebeac5cf43d4164",
+      "previousReviewedHead": "ffde9172e35b803aa4e7f7e53c2e74d7b7aa6e3b",
+      "previousReceipt": "https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7288150874"
     }
   },
   "date": "2026-11-29",
