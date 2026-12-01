@@ -23,3 +23,12 @@ test('mismatch, excess, invalid precision and undocumented damage cannot be subm
   assert(quantitiesConserve(qty('2', '1'), [allocation('2', '1', '2', 'DAMAGED')]));
   assert(!quantitiesConserve(qty('0'), [allocation('0', '0', '2')]));
 });
+
+test('remaining receipt capacity follows the current approved quantity, not original order quantity', () => {
+  assert(quantitiesConserve(qty('8'), [allocation('8', '8', '8')]));
+  assert(!quantitiesConserve(qty('9'), [allocation('9', '9', '8')]));
+  assert(!quantitiesConserve(qty('8.0001'), [allocation('8.0001', '8.0001', '8')]));
+  assert(!quantitiesConserve(qty('1'), [allocation('1', '1', null)]));
+  assert(!quantitiesConserve(qty('1'), [allocation('1', '1', '0')]));
+  assert(quantitiesConserve(qty('1','0'), [allocation('1', '0', '0', 'DAMAGED')]));
+});

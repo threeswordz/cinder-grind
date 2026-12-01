@@ -36,7 +36,7 @@ function Capture({po,scope,onSaved,replacement}:{po:XpPo;scope:string;onSaved:(i
  function change(id:string,patch:Partial<Allocation>){setAllocations(ls=>({...ls,[id]:{...(ls[id]??emptyAllocation()),...patch}}));}
  const valid=selected.length>0&&groups.every(([key])=>{
   const group=selected.filter(l=>l.materialId+':'+l.uomId===key);
-  return quantitiesConserve(totals[key],group.map(l=>({input:allocations[l.id]!,ordered:l.remainingReceiptQuantity??l.quantity})));
+  return quantitiesConserve(totals[key],group.map(l=>({input:allocations[l.id]!,ordered:l.remainingReceiptQuantity})));
  })&&Boolean((replacement?warehouse===replacement.warehouseId:warehouseOptions.some(w=>w.id===warehouse))&&
   receiver.trim()&&reason.trim()&&(replacement||Number.isFinite(Date.parse(date))));
  function save(){

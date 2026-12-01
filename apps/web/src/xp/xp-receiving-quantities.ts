@@ -1,5 +1,5 @@
 type Quantities = { observedQuantity: string; goodQuantity: string };
-type Allocation = { input: Quantities & { condition: string; note: string }; ordered: string };
+type Allocation = { input: Quantities & { condition: string; note: string }; ordered: string | null };
 
 function fourPlaceUnits(value: string): bigint | null {
   if (!/^(?:0|[1-9]\d{0,13})(?:\.\d{1,4})?$/.test(value)) return null;
@@ -15,7 +15,7 @@ export function quantitiesConserve(physical: Quantities | undefined, allocations
   for (const { input, ordered } of allocations) {
     const observed = fourPlaceUnits(input.observedQuantity);
     const good = fourPlaceUnits(input.goodQuantity);
-    const ceiling = fourPlaceUnits(ordered);
+    const ceiling = ordered === null ? null : fourPlaceUnits(ordered);
     if (observed === null || observed <= 0n || good === null || ceiling === null ||
         good > observed || good > ceiling || !input.note.trim() ||
         (input.condition === 'NORMAL' && observed !== good)) return false;

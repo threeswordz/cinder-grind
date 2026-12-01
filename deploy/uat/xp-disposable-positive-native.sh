@@ -53,7 +53,7 @@ reader_password=$(node -e 'process.stdout.write(require("node:crypto").randomByt
 CREATE ROLE xp_fixture_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '$reader_password';
 GRANT CONNECT ON DATABASE "$database" TO xp_fixture_reader;
 GRANT USAGE ON SCHEMA public TO xp_fixture_reader;
-GRANT SELECT ON public.companies, public.users, public.user_sessions, public.roles, public.user_roles, public.role_permissions, public.permissions, public.employees, public.projects, public.project_members, public.purchase_orders, public.purchase_order_lines, public.purchase_request_lines, public.purchase_requests, public.rfqs, public.supplier_quotations, public.approval_instances TO xp_fixture_reader;
+GRANT SELECT ON public.companies, public.users, public.user_sessions, public.roles, public.user_roles, public.role_permissions, public.permissions, public.employees, public.projects, public.project_members, public.purchase_orders, public.purchase_order_lines, public.purchase_request_lines, public.purchase_requests, public.rfqs, public.supplier_quotations, public.approval_instances, public.goods_receipts, public.goods_receipt_items TO xp_fixture_reader;
 GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid) TO xp_fixture_reader;
 SQL
 export XP_TEST_READER_DATABASE_URL="postgresql://xp_fixture_reader:$reader_password@127.0.0.1:$port/$database?schema=public"
