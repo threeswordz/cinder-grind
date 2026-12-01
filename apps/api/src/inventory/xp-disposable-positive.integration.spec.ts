@@ -284,7 +284,8 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   type Root={id:string;version:number;status:string;children:Child[];evidence:Array<{id:string;purpose:string}>};
   const receiptHistory:string[]=[];
   let pendingReversals:string[]=[];
-  const receive=async(warehouseId:string,parts:Array<[string,number,string?]>,returnFirst=false,conversion?:{materialId:string;stockUomId:string})=>{
+  const receive=async(warehouseId:string,parts:Array<[string,number,string?]>,returnFirst=false,conversion?:{materialId:string;stockUomId:string},deferPosting=false)=>{
+   const submittedReceipts:string[]=[];
    const materials=[...new Set(parts.map(([, ,materialId])=>materialId??f.material.id))];
    const physicalLines=materials.map(materialId=>{
     const total=parts.filter(([, ,m])=>(m??f.material.id)===materialId).reduce((sum,[,qty])=>sum+qty,0).toString();
@@ -379,6 +380,8 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
      assert.equal(await db.xpGrOriginalUnitPin.count({where:{receiptId:receipt}}),0);
     }
     await call(store,receiptPath+'/submit','POST',{workflowCode:f.receiptWorkflow.workflowCode,...(converted?{conversionBusinessDate:'2026-11-19'}:{})});
+    submittedReceipts.push(receipt);
+    if(deferPosting)continue;
     const posted=await call<{approvalState:string}>(pm,receiptPath+'/decision','POST',{action:'APPROVE',postKey:randomUUID()});
     assert.equal(posted.approvalState,'APPROVED');
     receiptHistory.push(receipt);
@@ -407,6 +410,7 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
     }
     pendingReversals.push(receipt);
    }
+   return submittedReceipts;
   };
   const reversePosted=async()=>{
    for(const receipt of pendingReversals){
@@ -466,6 +470,42 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   assert.equal((await allocation(project.id)).remainingReceiptQuantity,'18.0000');
   t.diagnostic('Partial 10+8 deliveries reconciled against the same commitment and reversed');
   assert.equal(receiptHistory.length,6);
+
+  // Two independent physical deliveries can both be held and checked.
+  // Only final stock posting consumes PO capacity; the losing approval
+  // must leave no approval action, audit or stock effect behind.
+  const first=(await receive(f.warehouse.id,[[project.id,10]],false,undefined,true))[0]!;
+  const secondReceipt=(await receive(f.warehouse.id,[[project.id,10]],false,undefined,true))[0]!;
+  assert.notEqual(first,secondReceipt);
+  const candidates=[first,secondReceipt].map(receipt=>({receipt,command:{action:'APPROVE',postKey:randomUUID()}}));
+  const decideRaw=async(candidate:typeof candidates[number])=>{
+   const response=await fetch(base+inventory+'/receipts/'+candidate.receipt+'/decision',{method:'POST',
+    headers:{Cookie:'erp_session='+pm.session.sessionToken,'x-csrf-token':pm.session.csrfToken,'Content-Type':'application/json'},
+    body:JSON.stringify(candidate.command)});
+   return {status:response.status,payload:await response.json() as {code?:string;data?:{approvalState:string}}};
+  };
+  const results=await Promise.all(candidates.map(decideRaw));
+  assert.equal(results.filter(r=>r.status===201).length,1,JSON.stringify(results));
+  const winner=candidates[results.findIndex(r=>r.status===201)]!,loser=candidates[results.findIndex(r=>r.status!==201)]!;
+  assert.equal(results.find(r=>r.status!==201)?.status,409);
+  const refused=await decideRaw(loser);
+  assert.equal(refused.status,409);assert.equal(refused.payload.code,'RECEIPT_OVER_PO_QUANTITY');
+  const unposted=await db.goodsReceipt.findUniqueOrThrow({where:{id:loser.receipt},include:{approvalInstance:{include:{actions:true}}}});
+  assert.equal(unposted.postedAt,null);
+  assert.equal(unposted.approvalInstance?.approvalState,'SUBMITTED');
+  assert.equal(unposted.approvalInstance?.actions.length,0);
+  assert.equal(await db.stockTransaction.count({where:{goodsReceiptId:loser.receipt}}),0);
+  assert.equal(await db.auditLog.count({where:{companyId:company.id,entityId:loser.receipt,action:'APPROVE_POST'}}),0);
+  assert.equal((await allocation(project.id)).receivedQuantity,'10.0000');
+  pendingReversals.push(winner.receipt);await reversePosted();
+  assert.equal((await allocation(project.id)).remainingReceiptQuantity,'18.0000');
+  const afterReverse=await decideRaw(loser);
+  assert.equal(afterReverse.status,201);assert.equal(afterReverse.payload.data?.approvalState,'APPROVED');
+  const replay=await decideRaw(loser);assert.equal(replay.status,201);
+  assert.equal(await db.stockTransaction.count({where:{goodsReceiptId:loser.receipt,reversalOfId:null}}),1);
+  pendingReversals.push(loser.receipt);await reversePosted();
+  assert.equal((await allocation(project.id)).remainingReceiptQuantity,'18.0000');
+  t.diagnostic('Concurrent same-award posting: one winner, cumulative overreceipt rollback, exact retry and reversal restores capacity');
 
   // DEC-050: one admitted XP receipt contains both converted and original-unit items.
   // Prepare a new synthetic award family; leave the previously proven order intact.
