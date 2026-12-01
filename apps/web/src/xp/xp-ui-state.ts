@@ -1,4 +1,5 @@
-import {useRef,useState} from 'react';
+import {useState} from 'react';
+import {XpCommandAttempt} from './xp-command-attempt';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {effectiveUiQueryScope} from '../role-ui/role-workspace-policy';
 import {ApiError} from '../api/client';
@@ -12,18 +13,13 @@ export function useXpRead<T>(scope:string,key:unknown[],queryFn:()=>Promise<T>,e
 type Outcome={data:unknown};
 export function useXpCommand(scope:string,onSaved:(data:unknown)=>void){
  const cache=useQueryClient();
- const intent=useRef<(()=>Promise<Outcome>)|null>(null);
- const running=useRef(false),replaySafe=useRef(false);
- const [busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false);
- const run=async()=>{
-  if(running.current||!intent.current)return;
-  running.current=true;setBusy(true);setUncertain(false);
-  try{const result=await intent.current();intent.current=null;await cache.invalidateQueries({queryKey:['xp',scope]});onSaved(result.data);}
-  catch{setUncertain(true);}
-  finally{running.current=false;setBusy(false);}
- };
- return {busy,uncertain,canRetry:uncertain&&replaySafe.current,locked:busy||uncertain,
-  send:(work:()=>Promise<Outcome>,canReplay=false)=>{if(intent.current||running.current)return;intent.current=work;replaySafe.current=canReplay;void run();},
-  retry:()=>{if(replaySafe.current)void run();},refresh:async()=>{if(running.current)return;intent.current=null;replaySafe.current=false;setUncertain(false);await cache.invalidateQueries({queryKey:['xp',scope]});}};
+ const [attempt]=useState(()=>new XpCommandAttempt<Outcome>());
+ const [status,setStatus]=useState(attempt.status);
+ const changed=()=>setStatus(attempt.status);
+ const refreshCache=()=>cache.invalidateQueries({queryKey:['xp',scope]},{throwOnError:true});
+ return {...status,
+  send:(work:()=>Promise<Outcome>,canReplay=false)=>{void attempt.send(work,canReplay,result=>onSaved(result.data),refreshCache,changed);},
+  retry:()=>{void attempt.retry(refreshCache,changed);},
+  refresh:()=>attempt.refresh(refreshCache,changed)};
 }
 export function savedId(value:unknown){return value&&typeof value==='object'&&'id' in value&&typeof value.id==='string'?value.id:null;}
