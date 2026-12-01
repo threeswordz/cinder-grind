@@ -3,12 +3,13 @@ import {useContext,useEffect,useRef,useState} from 'react';
 import {useQueries} from '@tanstack/react-query';
 import {xpApi,type XpPo,type XpHeader,type XpPoLine,type XpDispatch,type XpPur10Action} from '../api/xp';
 import {documentsApi} from '../api/documents';
-import {purchaseOrdersApi,type PoAward} from '../api/purchase-orders';
+import {purchaseOrdersApi,type PoAward,type PoOptions} from '../api/purchase-orders';
 import {MonetaryLocaleContext} from '../role-ui/monetary-presentation';
 import {xpLabels} from './xp-labels';
 import {savedId,useXpCommand,useXpRead,xpReadOptions,xpUiScope,type XpActor} from './xp-ui-state';
 import {isXpCurrentChoice} from './xp-current-choice';
 import {resolveXpAwards,type AwardRef} from './xp-award-selection';
+import {xpDraftCoding} from './xp-draft-coding';
 type Command=ReturnType<typeof useXpCommand>;
 export function XpNotice({c}:{c:Command}){
  const t=xpLabels[useContext(MonetaryLocaleContext)];
@@ -47,13 +48,13 @@ function AwardPicker({picker,disabled}:{picker:ReturnType<typeof useAwardSelecti
 }
 const headerKeys=['remarks','deliveryLocation','deliveryContact','deliveryTerms','paymentTerms','creditTerms','discountAmount','freightAmount','additionalChargeAmount','vatRatePercent'] as const;
 type DraftLine={lineId:string;quantity:string;unitPrice:string;wbsId:string|null;costCodeId:string|null;remarks:string|null;remove?:true};
-function LineEditor({line,draft,scope,disabled,change}:{line:XpPoLine;draft:DraftLine;scope:string;disabled:boolean;change:(p:Partial<DraftLine>)=>void}){
- const t=xpLabels[useContext(MonetaryLocaleContext)],options=useXpRead(scope,['po-options',line.projectId],()=>purchaseOrdersApi.options(line.projectId));
+function LineEditor({line,draft,options,disabled,change}:{line:XpPoLine;draft:DraftLine;options:PoOptions|undefined;disabled:boolean;change:(p:Partial<DraftLine>)=>void}){
+ const t=xpLabels[useContext(MonetaryLocaleContext)],coding=xpDraftCoding(draft,options);
  return <Paper variant="outlined" sx={{p:1}}><Stack spacing={1}><Typography>{line.projectCode} · {line.projectName}</Typography><Typography>{line.description} · {line.uomCode}</Typography>
   <TextField label={t.quantity} value={draft.quantity} disabled={disabled||Boolean(draft.remove)} onChange={e=>change({quantity:e.target.value})}/>
   <TextField label={t.price} value={draft.unitPrice} disabled={disabled||Boolean(draft.remove)} onChange={e=>change({unitPrice:e.target.value})}/>
-  <TextField select label={t.wbs} value={draft.wbsId??''} disabled={disabled||Boolean(draft.remove)||options.isError} onChange={e=>change({wbsId:e.target.value||null})}><MenuItem value="">{t.choose}</MenuItem>{!options.isError&&options.data?.data.wbs.map(w=><MenuItem key={w.id} value={w.id}>{w.wbsCode} · {w.wbsName}</MenuItem>)}</TextField>
-  <TextField select label={t.costCode} value={draft.costCodeId??''} disabled={disabled||Boolean(draft.remove)||options.isError} onChange={e=>change({costCodeId:e.target.value||null})}><MenuItem value="">{t.choose}</MenuItem>{!options.isError&&options.data?.data.costCodes.map(w=><MenuItem key={w.id} value={w.id}>{w.costCode} · {w.costName}</MenuItem>)}</TextField>
+  <TextField select label={t.wbs} value={draft.wbsId??''} disabled={disabled||Boolean(draft.remove)||(!options&&coding.wbsValid)} error={!draft.remove&&!coding.wbsValid} onChange={e=>change({wbsId:e.target.value||null})}><MenuItem value="">{t.choose}</MenuItem>{!coding.wbsValid&&<MenuItem value={draft.wbsId??''} disabled>{t.codingUnavailable}</MenuItem>}{options?.wbs.map(w=><MenuItem key={w.id} value={w.id}>{w.wbsCode} · {w.wbsName}</MenuItem>)}</TextField>
+  <TextField select label={t.costCode} value={draft.costCodeId??''} disabled={disabled||Boolean(draft.remove)||(!options&&coding.costCodeValid)} error={!draft.remove&&!coding.costCodeValid} onChange={e=>change({costCodeId:e.target.value||null})}><MenuItem value="">{t.choose}</MenuItem>{!coding.costCodeValid&&<MenuItem value={draft.costCodeId??''} disabled>{t.codingUnavailable}</MenuItem>}{options?.costCodes.map(w=><MenuItem key={w.id} value={w.id}>{w.costCode} · {w.costName}</MenuItem>)}</TextField>
   <TextField label={t.remarks} value={draft.remarks??''} disabled={disabled||Boolean(draft.remove)} onChange={e=>change({remarks:e.target.value||null})}/>
   <Button disabled={disabled||Boolean(draft.remove)} onClick={()=>change({remove:true})}>{t.remove}</Button>
  </Stack></Paper>;
@@ -62,13 +63,21 @@ function Draft({order,scope,actor,onSaved}:{order:XpPo;scope:string;actor:XpActo
  const t=xpLabels[useContext(MonetaryLocaleContext)], [header,setHeader]=useState<XpHeader>(()=>Object.fromEntries(headerKeys.map(k=>[k,order[k]])) as XpHeader),
  [exception,setException]=useState(order.supplierQuoteExceptionReason??''),[lines,setLines]=useState<DraftLine[]>(()=>order.lines.map(l=>({lineId:l.id,quantity:l.quantity,unitPrice:l.unitPrice,wbsId:l.wbsId,costCodeId:l.costCodeId,remarks:l.remarks})));
  const picker=useAwardSelection(scope,actor.permissions.includes('procurement.po.create'),order.supplierId);
+ const projectIds=[...new Set(order.lines.map(l=>l.projectId))];
+ const queries=useQueries({queries:projectIds.map(p=>xpReadOptions(scope,['po-options',p],()=>purchaseOrdersApi.options(p)))});
+ function optionsFor(projectId:string):PoOptions|undefined{
+  const q=queries[projectIds.indexOf(projectId)];
+  return q&&!q.isError&&!q.isFetching?q.data?.data:undefined;
+ }
+ const codingValid=order.lines.every((line,index)=>xpDraftCoding(lines[index]!,optionsFor(line.projectId)).valid);
  const c=useXpCommand(scope,onSaved);
  return <Stack spacing={1}><XpNotice c={c}/>
   {headerKeys.map(k=><TextField key={k} label={t[k]} value={header[k]??''} disabled={c.locked} onChange={e=>setHeader(h=>({...h,[k]:e.target.value||null}))}/>)}
   <TextField label={t.supplierQuoteExceptionReason} value={exception} disabled={c.locked} onChange={e=>setException(e.target.value)}/>
-  {order.lines.map((line,index)=><LineEditor key={line.id} line={line} draft={lines[index]!} scope={scope} disabled={c.locked} change={p=>setLines(ls=>ls.map((l,i)=>i===index?{...l,...p}:l))}/>)}
+  {order.lines.map((line,index)=><LineEditor key={line.id} line={line} draft={lines[index]!} options={optionsFor(line.projectId)} disabled={c.locked} change={p=>setLines(ls=>ls.map((l,i)=>i===index?{...l,...p}:l))}/>)}
   {actor.permissions.includes('procurement.po.create')&&<AwardPicker picker={picker} disabled={c.locked}/>}
-  <Button variant="contained" disabled={c.locked||!picker.selection.valid} onClick={()=>{if(!picker.selection.valid)return;const body={requestKey:crypto.randomUUID(),expectedUpdatedAt:order.updatedAt,header:{...header,supplierQuoteExceptionReason:exception||null},lines:lines.map(l=>l.remove?{lineId:l.lineId,remove:true as const}:l),addAwardIds:picker.chosen.map(x=>x.awardId)};c.send(()=>xpApi.edit(order.id,body),true);}}>{t.save}</Button>
+  {!codingValid&&<Alert severity="warning">{t.codingUnavailable}</Alert>}
+  <Button variant="contained" disabled={c.locked||!picker.selection.valid||!codingValid} onClick={()=>{if(!picker.selection.valid||!codingValid)return;const body={requestKey:crypto.randomUUID(),expectedUpdatedAt:order.updatedAt,header:{...header,supplierQuoteExceptionReason:exception||null},lines:lines.map(l=>l.remove?{lineId:l.lineId,remove:true as const}:l),addAwardIds:picker.chosen.map(x=>x.awardId)};c.send(()=>xpApi.edit(order.id,body),true);}}>{t.save}</Button>
  </Stack>;
 }
 function Dispatch({order,scope,actor}:{order:XpPo;scope:string;actor:XpActor}){
