@@ -2,7 +2,7 @@
 
 ## 1 Dec 2026 SGT — current held frontend validation gate
 
-**ERP working forecast 1,037h → 0h; gap to immediate 1,000h target: 37h.** Frozen technical prototype 8/8; GL 3/10. Latest verified retirement: 1,047.5h +0h scope −10.5h = 1,037h at [exact native checkpoint](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7313924585). Independent review clean at 24d425f1 ([receipt](https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7314015375)). Current [draft PR483](https://github.com/threeswordz/cinder-grind/pull/483) head `0dc037be8b232f9a84bb659997aa13c1411d083f`, five subsequent commits, thirteen web-only paths. [Latest source handoff](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7315678688). Prior reported helper tests 21/21; integrated build and browser reconciliation not yet verified at current head. No further retirement.
+**ERP working forecast 1,037h → 0h; gap to immediate 1,000h target: 37h.** Frozen technical prototype 8/8; GL 3/10. Latest verified retirement: 1,047.5h +0h scope −10.5h = 1,037h at [exact native checkpoint](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7313924585). Independent review clean at 24d425f1 ([receipt](https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7314015375)). Current [draft PR483](https://github.com/threeswordz/cinder-grind/pull/483) head `0dc037be8b232f9a84bb659997aa13c1411d083f`, five subsequent commits, thirteen web-only paths. [Latest source handoff](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7315678688). [Owner Mac receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7316625011): exact current-head five focused test commands and full web TypeScript/Vite build PASS via terminal success marker; individual test counts not supplied. Browser reconciliation not yet verified. No further retirement.
 
 | Package | Remaining | Proposed target after 37h retirement |
 | --- | ---: | ---: |
@@ -12,7 +12,7 @@
 | Other ERP, including 51h unallocated | 987.5h | 987.5h |
 | Total | **1,037h** | **1,000h** |
 
-Proposed planning allocation only: XP02 22h and XP03 15h; actual exit evidence and revised remaining effort determine any credit. XP01 trusted CHECK writer decision remains open. First gate is exact-head web build plus five new focused test files; then browser lifecycle correction/proof and batched independent review. Do not replay unchanged native API/database evidence. Existing runtime holds, real data/grants, main and Production unchanged. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Actual labor unknown; formal acceptance unchanged; deadline RED.
+Proposed planning allocation only: XP02 22h and XP03 15h; actual exit evidence and revised remaining effort determine any credit. XP01 trusted CHECK writer decision remains open. First build gate passed. Next: browser lifecycle correction/proof and batched independent review. Do not replay unchanged native API/database evidence. Existing runtime holds, real data/grants, main and Production unchanged. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Actual labor unknown; formal acceptance unchanged; deadline RED.
 
 ---
 

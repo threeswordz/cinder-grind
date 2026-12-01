@@ -96,11 +96,20 @@
       "head": "0dc037be8b232f9a84bb659997aa13c1411d083f",
       "tree": "e0466d5fda602c7c4ede11a20fdddeead231c97b",
       "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7315678688",
-      "status": "REPORTED_FOCUSED_HELPER_PASS_INTEGRATED_UI_PENDING",
+      "status": "OWNER_MAC_FRONTEND_BUILD_PASS_BROWSER_LIFECYCLE_PENDING",
       "commitsSinceVerifiedHead": 5,
       "changedWebPaths": 13,
       "reportedFocusedTests": 21,
-      "additionalRetiredHours": 0
+      "additionalRetiredHours": 0,
+      "frontendReceipt": {
+        "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7316625011",
+        "head": "0dc037be8b232f9a84bb659997aa13c1411d083f",
+        "marker": "ERP_XP_FRONTEND_CONSOLIDATED_PASS",
+        "focusedCommandExit": "PASS",
+        "webBuildExit": "PASS",
+        "individualTestCounts": null,
+        "browserLifecycle": "PENDING"
+      }
     },
     "nextTargetPlan": {
       "status": "PROPOSED_NOT_EARNED",
@@ -126,7 +135,7 @@
           "target": 2.5
         }
       ],
-      "firstGate": "Exact current candidate web build and five new focused tests; browser lifecycle proof and independent review pending; no duplicate native API/DB checks.",
+      "firstGate": "Owner exact-head frontend build and focused test command PASS; next browser lifecycle correction/proof, batched independent review; no duplicate native API/DB or unchanged web build.",
       "decisionBlocker": "Trusted CHECK writer architecture pending owner decision."
     }
   },
