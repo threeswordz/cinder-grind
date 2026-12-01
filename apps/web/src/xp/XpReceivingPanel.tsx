@@ -7,7 +7,7 @@ import {documentsApi} from '../api/documents';
 import {MonetaryLocaleContext} from '../role-ui/monetary-presentation';
 import {receivingLabels} from '../inventory/receiving-labels';
 import {xpLabels} from './xp-labels';
-import {useXpCommand,useXpRead,xpUiScope,savedId,type XpActor} from './xp-ui-state';
+import {useXpCommand,useXpRead,xpUiScope,savedId,XpCommandBoundary,type XpActor} from './xp-ui-state';
 import {XpNotice} from './XpPurchaseOrdersPanel';
 import {quantitiesConserve} from './xp-receiving-quantities';
 import {isXpCurrentChoice,missingXpChoices} from './xp-current-choice';
@@ -50,7 +50,7 @@ function Capture({po,scope,onSaved,replacement}:{po:XpPo;scope:string;onSaved:(i
     purchaseOrderLineId:l.id,observedQuantity:a.observedQuantity,goodQuantity:a.goodQuantity,condition:a.condition,note:a.note,qualityRequired:a.qualityRequired};})};
   c.send(()=>xpApi.capture(body),true);
  }
- return <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><Typography variant="h6">{replacement?t.replaceRoot:t.capture}</Typography>{replacement&&<Alert severity="info">{t.replacementNotice}</Alert>}<XpNotice c={c}/>
+ return <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><Typography variant="h6">{replacement?t.replaceRoot:t.capture}</Typography>{replacement&&<Alert severity="info">{t.replacementNotice}</Alert>}
   {missing.length>0&&<Alert severity="warning">{t.selectionUnavailable}<Button disabled={c.locked} onClick={()=>{setAllocations(ls=>Object.fromEntries(Object.entries(ls).filter(([id])=>!missing.includes(id))));if(!replacement)changeWarehousePage([undefined]);}}>{t.remove}</Button></Alert>}
   {materials.map(l=>{const a=allocations[l.id]??emptyAllocation();return <Paper key={l.id} variant="outlined" sx={{p:1}}><Stack spacing={1}>
    <FormControlLabel label={l.projectCode+' · '+l.projectName+' · '+l.description+' · '+l.uomCode+' · '+l.quantity} control={<Checkbox checked={a.selected} disabled={c.locked} onChange={e=>{change(l.id,{selected:e.target.checked});if(!replacement)changeWarehousePage([undefined]);}}/>}/>
@@ -91,7 +91,7 @@ function Evidence({root,scope}:{root:XpRoot;scope:string}){
    finally{URL.revokeObjectURL(url);}
   }catch{if(live.current)setDownloadError(true);}
  }
- return <Stack spacing={1}><Typography variant="h6">{t.evidence}</Typography><XpNotice c={c}/>
+ return <Stack spacing={1}><Typography variant="h6">{t.evidence}</Typography>
   {downloadError&&<Alert severity="error">{t.error}</Alert>}
   {root.evidence.map(e=><Stack key={e.id} direction="row" alignItems="center">
    <Typography>{t[e.purpose as typeof purposes[number]]??e.purpose} · {e.recordedAt} · {e.active?'✓':'—'}</Typography>
@@ -113,11 +113,11 @@ function RootDetail({id,scope,po,onSaved}:{id:string;scope:string;po:XpPo;onSave
  const c=useXpCommand(scope,()=>setReason(''));
  if(q.isError)return <Alert severity="error">{t.error}</Alert>;
  const root=q.data?.data;if(!root)return null;
- return <Paper variant="outlined" sx={{p:2}}><Stack spacing={2}><Typography variant="h6">{t.root} · {root.status} · {root.receivedAt}</Typography><XpNotice c={c}/>
+ return <Paper variant="outlined" sx={{p:2}}><Stack spacing={2}><Typography variant="h6">{t.root} · {root.status} · {root.receivedAt}</Typography>
   {root.children.map(child=><Paper key={child.id} variant="outlined" sx={{p:1}}><Typography>{t.project} {child.projectId}</Typography>{child.lines.map(l=><Typography key={l.id}>{l.description} · {l.observedQuantity} / {l.goodQuantity} {l.uomCode}</Typography>)}</Paper>)}
   <Evidence key={root.version} root={root} scope={scope}/>
   {(root.canCheck||root.canReturn||root.canVoid)&&root.children.length>0&&<Stack><TextField label={t.reason} value={reason} disabled={c.locked} onChange={e=>setReason(e.target.value)}/>{root.canCheck&&<Button disabled={c.locked||!reason.trim()} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedRootVersion:root.version,reason};c.send(()=>xpApi.check(root.children[0]!.id,body),true);}}>{t.check}</Button>}{root.canReturn&&<Button disabled={c.locked||!reason.trim()} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedRootVersion:root.version,reason};c.send(()=>xpApi.rootReturn(root.id,body),true);}}>{t.returnRoot}</Button>}{root.canVoid&&<Button color="error" disabled={c.locked||!reason.trim()} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedRootVersion:root.version,reason};c.send(()=>xpApi.rootVoid(root.id,body),true);}}>{t.voidRoot}</Button>}</Stack>}
-  {root.canReplace&&root.orderId===po.id&&<><Button onClick={()=>setReplace(v=>!v)}>{t.replaceRoot}</Button>{replace&&<Capture key={root.id+':'+root.version} po={po} scope={scope} replacement={root} onSaved={onSaved}/>}</>}
+  {root.canReplace&&root.orderId===po.id&&<><Button disabled={c.locked} onClick={()=>setReplace(v=>!v)}>{t.replaceRoot}</Button>{replace&&<Capture key={root.id+':'+root.version} po={po} scope={scope} replacement={root} onSaved={onSaved}/>}</>}
  </Stack></Paper>;
 }
 function ReceiptActions({child,scope,actor}:{child:XpChild;scope:string;actor:XpActor}){
@@ -126,7 +126,7 @@ function ReceiptActions({child,scope,actor}:{child:XpChild;scope:string;actor:Xp
  const workflows=useXpRead(scope,['receipt-workflows'],inventoryApi.receiptWorkflows,can(actor,'inventory.receipt.submit'));
  const workflowCurrent=isXpCurrentChoice(workflows.data?.data,workflow,w=>w.workflowCode);
  const c=useXpCommand(scope,()=>{setComment('');setReason('');});
- return <Stack spacing={1}><XpNotice c={c}/>{receipt&&<Typography>{t.receipt} · {receipt.receiptNumber} · {receipt.reversedAt?'REVERSED':receipt.approvalState??'DRAFT'}</Typography>}
+ return <Stack spacing={1}>{receipt&&<Typography>{t.receipt} · {receipt.receiptNumber} · {receipt.reversedAt?'REVERSED':receipt.approvalState??'DRAFT'}</Typography>}
  {!receipt&&child.status==='CHECKED'&&can(actor,'inventory.receipt.create','documents.document.view')&&<><TextField label={t.remarks} value={remarks} disabled={c.locked} onChange={e=>setRemarks(e.target.value)}/><Button disabled={c.locked} onClick={()=>{const body={requestKey:crypto.randomUUID(),childId:child.id,expectedChildVersion:child.version,remarks:remarks||null};c.send(()=>xpApi.createReceipt(body),true);}}>{t.createGr}</Button></>}
  {receipt&&!receipt.submittedAt&&can(actor,'inventory.receipt.submit','documents.document.view')&&<><TextField select label={t.workflow} value={workflowCurrent?workflow:''} disabled={c.locked||!workflows.data} onChange={e=>setWorkflow(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{workflows.data?.data.map(w=><MenuItem key={w.workflowCode} value={w.workflowCode}>{w.workflowName}</MenuItem>)}</TextField>
   <TextField label={t.date} type="date" value={date} disabled={c.locked} onChange={e=>setDate(e.target.value)} slotProps={{inputLabel:{shrink:true}}}/><Button disabled={c.locked||!workflowCurrent} onClick={()=>c.send(()=>xpApi.submitReceipt(receipt.id,{workflowCode:workflow,...(date?{conversionBusinessDate:date}:{})}))}>{t.submit}</Button></>}
@@ -159,23 +159,24 @@ function Workspace({scope,actor}:{scope:string;actor:XpActor}){
  const roots=useXpRead(scope,['roots',order],()=>xpApi.roots(order),activeOrder);
  const activeRoot=activeOrder&&isXpCurrentChoice(roots.data?.data,root,r=>r.id);
  const activeChild=activeProject&&isXpCurrentChoice(children.data?.data.items,child,c=>c.id);
- return <Stack spacing={2}><Typography variant="h6">{t.receiving}</Typography>
-  {full&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><Typography>{t.root}</Typography><TextField select label={t.orders} value={activeOrder?order:''} disabled={!orders.data} onChange={e=>{setOrder(e.target.value);setRoot('');}}><MenuItem value="">{t.choose}</MenuItem>{orders.data?.data.items.map(o=><MenuItem key={o.id} value={o.id}>{o.number} · {t.revision} {o.revisionNo}</MenuItem>)}</TextField>
-   <Stack direction="row"><Button disabled={orderPages.length<2} onClick={()=>{setOrder('');setRoot('');setOrderPages(p=>p.slice(0,-1));}}>{t.previous}</Button><Button disabled={!orders.data?.data.nextCursor} onClick={()=>{setOrder('');setRoot('');setOrderPages(p=>[...p,orders.data!.data.nextCursor!]);}}>{t.next}</Button></Stack>
+ const c=useXpCommand(scope,()=>{}),commandLocked=c.locked;
+ return <Stack spacing={2}><Typography variant="h6">{t.receiving}</Typography><XpNotice c={c}/>
+  {full&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><Typography>{t.root}</Typography><TextField select label={t.orders} value={activeOrder?order:''} disabled={c.locked||!orders.data} onChange={e=>{setOrder(e.target.value);setRoot('');}}><MenuItem value="">{t.choose}</MenuItem>{orders.data?.data.items.map(o=><MenuItem key={o.id} value={o.id}>{o.number} · {t.revision} {o.revisionNo}</MenuItem>)}</TextField>
+   <Stack direction="row"><Button disabled={c.locked||orderPages.length<2} onClick={()=>{setOrder('');setRoot('');setOrderPages(p=>p.slice(0,-1));}}>{t.previous}</Button><Button disabled={c.locked||!orders.data?.data.nextCursor} onClick={()=>{setOrder('');setRoot('');setOrderPages(p=>[...p,orders.data!.data.nextCursor!]);}}>{t.next}</Button></Stack>
    {orderDetail.data?.data.isCurrentApproved&&can(actor,'inventory.receiving.capture','inventory.receiving.link_po')&&<Capture key={order} po={orderDetail.data.data} scope={scope} onSaved={setRoot}/>}
-   {roots.data?.data.map(r=><Button key={r.id} onClick={()=>setRoot(r.id)}>{r.receivedAt} · {r.status}</Button>)}
+   {roots.data?.data.map(r=><Button key={r.id} disabled={c.locked} onClick={()=>setRoot(r.id)}>{r.receivedAt} · {r.status}</Button>)}
    {activeRoot&&orderDetail.data&&<RootDetail key={root} id={root} scope={scope} po={orderDetail.data.data} onSaved={setRoot}/>}
    {(orders.isError||orderDetail.isError||roots.isError)&&<Alert severity="error">{t.error}</Alert>}
   </Stack></Paper>}
-  <TextField select label={t.project} value={activeProject?project:''} disabled={!projects.data} onChange={e=>{setProject(e.target.value);setChild('');setChildPages([undefined]);}}><MenuItem value="">{t.choose}</MenuItem>{projects.data?.data.map(p=><MenuItem key={p.id} value={p.id}>{p.projectCode} · {p.projectName}</MenuItem>)}</TextField>
+  <TextField select label={t.project} value={activeProject?project:''} disabled={c.locked||!projects.data} onChange={e=>{setProject(e.target.value);setChild('');setChildPages([undefined]);}}><MenuItem value="">{t.choose}</MenuItem>{projects.data?.data.map(p=><MenuItem key={p.id} value={p.id}>{p.projectCode} · {p.projectName}</MenuItem>)}</TextField>
   {(projects.isError||children.isError)&&<Alert severity="error">{t.error}</Alert>}
-  {activeProject&&children.data&&<><Paper variant="outlined" sx={{p:1}}><Stack>{children.data.data.items.map(c=><Button key={c.id} onClick={()=>setChild(c.id)}>{c.receivedAt} · {c.status} · {labels[c.deadline]}</Button>)}
-   <Stack direction="row"><Button disabled={childPages.length<2} onClick={()=>{setChild('');setChildPages(p=>p.slice(0,-1));}}>{t.previous}</Button><Button disabled={!children.data.data.nextCursor} onClick={()=>{setChild('');setChildPages(p=>[...p,children.data!.data.nextCursor!]);}}>{t.next}</Button></Stack></Stack></Paper>
+  {activeProject&&children.data&&<><Paper variant="outlined" sx={{p:1}}><Stack>{children.data.data.items.map(c=><Button key={c.id} disabled={commandLocked} onClick={()=>setChild(c.id)}>{c.receivedAt} · {c.status} · {labels[c.deadline]}</Button>)}
+   <Stack direction="row"><Button disabled={c.locked||childPages.length<2} onClick={()=>{setChild('');setChildPages(p=>p.slice(0,-1));}}>{t.previous}</Button><Button disabled={c.locked||!children.data.data.nextCursor} onClick={()=>{setChild('');setChildPages(p=>[...p,children.data!.data.nextCursor!]);}}>{t.next}</Button></Stack></Stack></Paper>
    {activeChild&&<ChildDetail key={child} id={child} scope={scope} actor={actor}/>}</>}
  </Stack>;
 }
 // Separate full-root and Project-only custody UI, never mounted before admission.
 export function XpReceivingPanel({actor}:{actor:XpActor}){
  if(!actor.userId||!can(actor,'inventory.receiving.view','inventory.receipt.view'))return null;
- const scope=xpUiScope(actor);return <Workspace key={scope} scope={scope} actor={actor}/>;
+ const scope=xpUiScope(actor);return <XpCommandBoundary key={scope} scope={scope}><Workspace scope={scope} actor={actor}/></XpCommandBoundary>;
 }

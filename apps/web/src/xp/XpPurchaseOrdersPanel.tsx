@@ -6,7 +6,7 @@ import {documentsApi} from '../api/documents';
 import {purchaseOrdersApi,type PoAward,type PoOptions} from '../api/purchase-orders';
 import {MonetaryLocaleContext} from '../role-ui/monetary-presentation';
 import {xpLabels} from './xp-labels';
-import {savedId,useXpCommand,useXpRead,xpReadOptions,xpUiScope,type XpActor} from './xp-ui-state';
+import {savedId,useXpCommand,useXpRead,xpReadOptions,xpUiScope,XpCommandBoundary,type XpActor} from './xp-ui-state';
 import {isXpCurrentChoice} from './xp-current-choice';
 import {resolveXpAwards,type AwardRef} from './xp-award-selection';
 import {xpDraftCoding} from './xp-draft-coding';
@@ -71,7 +71,7 @@ function Draft({order,scope,actor,onSaved}:{order:XpPo;scope:string;actor:XpActo
  }
  const codingValid=order.lines.every((line,index)=>xpDraftCoding(lines[index]!,optionsFor(line.projectId)).valid);
  const c=useXpCommand(scope,onSaved);
- return <Stack spacing={1}><XpNotice c={c}/>
+ return <Stack spacing={1}>
   {headerKeys.map(k=><TextField key={k} label={t[k]} value={header[k]??''} disabled={c.locked} onChange={e=>setHeader(h=>({...h,[k]:e.target.value||null}))}/>)}
   <TextField label={t.supplierQuoteExceptionReason} value={exception} disabled={c.locked} onChange={e=>setException(e.target.value)}/>
   {order.lines.map((line,index)=><LineEditor key={line.id} line={line} draft={lines[index]!} options={optionsFor(line.projectId)} disabled={c.locked} change={p=>setLines(ls=>ls.map((l,i)=>i===index?{...l,...p}:l))}/>)}
@@ -91,7 +91,7 @@ function Dispatch({order,scope,actor}:{order:XpPo;scope:string;actor:XpActor}){
  const c=useXpCommand(scope,()=>{setReference('');setAck('');setFile(null);setType('');});
  async function downloadEvidence(eventId:string){setDownloadError(false);try{const {blob,fileName}=await xpApi.dispatchDownload(order.id,eventId);if(!live.current)return;const url=URL.createObjectURL(blob);try{const a=document.createElement('a');a.href=url;a.download=fileName??'evidence';a.click();}finally{URL.revokeObjectURL(url);}}catch{if(live.current)setDownloadError(true);}}
  const events=q.isError?[]:q.data?.data??[];
- return <Stack spacing={1}><Alert severity="info">{t.manual}</Alert><XpNotice c={c}/>{q.isError&&<Alert severity="error">{t.error}</Alert>}
+ return <Stack spacing={1}><Alert severity="info">{t.manual}</Alert>{q.isError&&<Alert severity="error">{t.error}</Alert>}
   {downloadError&&<Alert severity="error">{t.error}</Alert>}
   {events.map(e=><Paper key={e.id} variant="outlined" sx={{p:1}}>{e.kind} · {e.channel} · {e.recipient} · {e.evidenceReference}{e.attachment&&actor.permissions.includes('documents.document.view')&&<Stack><Typography>{e.attachment.fileName} · {e.attachment.fileSizeBytes} B</Typography><Button data-testid={'xp-dispatch-evidence-'+e.id} onClick={()=>void downloadEvidence(e.id)}>{t.downloadEvidence}</Button></Stack>}</Paper>)}
   {actor.roleCodes.includes('PROCUREMENT_OFFICER')&&actor.permissions.includes('procurement.po.edit')&&<>
@@ -118,7 +118,7 @@ function CancellationCase({order,scope}:{order:XpPo;scope:string}){
  const actions:Array<[XpPur10Action,string]>=(data.allowedActions??[]).map(action=>[action,labels[action]]);
  const canFinalize=data.canRequestFinalization===true;
  return <Paper data-testid="xp-cancellation-case" variant="outlined" sx={{p:1}}><Stack spacing={1}><Typography variant="h6">{t.cancellationCase}</Typography>
-  <Alert severity="info">{t.cancelNotice}</Alert><XpNotice c={c}/>{state&&<Typography>{t.status}: {t[state.status]}</Typography>}
+  <Alert severity="info">{t.cancelNotice}</Alert>{state&&<Typography>{t.status}: {t[state.status]}</Typography>}
   {!order.cancelledAt&&actions.length>0&&<><TextField label={t.reason} value={note} disabled={c.locked} onChange={e=>setNote(e.target.value)}/>
   {actions.map(([action,label])=><Button key={action} data-testid={'xp-cancel-'+action} disabled={c.locked||note.trim().length<3} onClick={()=>c.send(()=>xpApi.cancellationEvent(order.id,{action,expectedVersion:state?.version??0,expectedPreviousEventId:previous,note:note.trim()}))}>{label}</Button>)}</>}
   {!order.cancelledAt&&canFinalize&&state&&previous&&<><TextField label={t.supplierAgreement} value={evidence} disabled={c.locked} onChange={e=>setEvidence(e.target.value)}/>
@@ -138,8 +138,8 @@ function Detail({id,scope,actor,onOpen}:{id:string;scope:string;actor:XpActor;on
  const o=q.data?.data;if(!o)return null;
  const latest=o.isLatest,draft=!o.submittedAt&&!o.cancelledAt&&latest;
  async function download(){setPdfError(false);try{const {blob,fileName}=await xpApi.pdf(id);if(!live.current)return;const url=URL.createObjectURL(blob);try{const a=document.createElement('a');a.href=url;a.download=fileName??'purchase-order.pdf';a.click();}finally{URL.revokeObjectURL(url);}}catch{if(live.current)setPdfError(true);}}
- return <Paper variant="outlined" sx={{p:2}}><Stack spacing={2}><Typography variant="h6">{o.displayNumber??o.poNumber} · {t.revision} {o.revisionNo} · THB</Typography><Typography>{t.status}: {o.cancelledAt?t.cancelled:o.approvalState??'DRAFT'}</Typography><XpNotice c={c}/>
- {draft&&actor.permissions.includes('procurement.po.edit')?<Draft key={o.updatedAt} order={o} scope={scope} actor={actor} onSaved={()=>void q.refetch()}/>:o.lines.map(l=><Paper key={l.id} variant="outlined" sx={{p:1}}><Typography>{l.projectCode} · {l.projectName}</Typography><Typography>{l.description} · {l.quantity} {l.uomCode} · THB {l.amount}</Typography>{l.receivedQuantity!==null&&<Typography>{t.receivedAcrossRevisions}: {l.receivedQuantity} {l.uomCode}</Typography>}{l.remainingReceiptQuantity!==null&&<Typography>{t.remainingReceiptQuantity}: {l.remainingReceiptQuantity} {l.uomCode}</Typography>}</Paper>)}
+ return <Paper variant="outlined" sx={{p:2}}><Stack spacing={2}><Typography variant="h6">{o.displayNumber??o.poNumber} · {t.revision} {o.revisionNo} · THB</Typography><Typography>{t.status}: {o.cancelledAt?t.cancelled:o.approvalState??'DRAFT'}</Typography>
+ {draft&&actor.permissions.includes('procurement.po.edit')?<Draft key={o.updatedAt} order={o} scope={scope} actor={actor} onSaved={()=>{}}/>:o.lines.map(l=><Paper key={l.id} variant="outlined" sx={{p:1}}><Typography>{l.projectCode} · {l.projectName}</Typography><Typography>{l.description} · {l.quantity} {l.uomCode} · THB {l.amount}</Typography>{l.receivedQuantity!==null&&<Typography>{t.receivedAcrossRevisions}: {l.receivedQuantity} {l.uomCode}</Typography>}{l.remainingReceiptQuantity!==null&&<Typography>{t.remainingReceiptQuantity}: {l.remainingReceiptQuantity} {l.uomCode}</Typography>}</Paper>)}
  {draft&&actor.permissions.includes('procurement.po.submit')&&<Stack direction="row"><TextField select label={t.workflow} value={workflowCurrent?workflow:''} disabled={c.locked||!workflows.data} onChange={e=>setWorkflow(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{!workflows.isError&&workflows.data?.data.map(w=><MenuItem key={w.id} value={w.workflowCode}>{w.workflowName}</MenuItem>)}</TextField><Button disabled={c.locked||!workflowCurrent||new Set(o.lines.map(l=>l.projectId)).size<2} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedUpdatedAt:o.updatedAt,workflowCode:workflow};c.send(()=>xpApi.submit(id,body),true);}}>{t.submit}</Button></Stack>}
  {latest&&!o.cancelledAt&&['APPROVED','REJECTED'].includes(o.approvalState??'')&&actor.permissions.includes('procurement.po.revise')&&<Stack><TextField label={t.reason} value={reason} disabled={c.locked} onChange={e=>setReason(e.target.value)}/><Button disabled={c.locked||!reason.trim()} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedUpdatedAt:o.updatedAt,reason};c.send(()=>xpApi.revise(id,body),true);}}>{t.revise}</Button></Stack>}
  {o.approvalState==='SUBMITTED'&&actor.permissions.includes('procurement.po.approve')&&<Stack><TextField label={t.comment} value={comment} disabled={c.locked} onChange={e=>setComment(e.target.value)}/><Stack direction="row"><Button disabled={c.locked} onClick={()=>c.send(()=>xpApi.decide(id,{action:'APPROVE',comment}))}>{t.approve}</Button><Button disabled={c.locked} onClick={()=>c.send(()=>xpApi.decide(id,{action:'REJECT',comment}))}>{t.reject}</Button></Stack></Stack>}
@@ -152,7 +152,7 @@ function Detail({id,scope,actor,onOpen}:{id:string;scope:string;actor:XpActor;on
 export function XpPurchaseOrdersPanel({actor}:{actor:XpActor}){
  if(!actor.userId||!actor.permissions.includes('procurement.po.view'))return null;
  const scope=xpUiScope(actor);
- return <Workspace key={scope} scope={scope} actor={actor}/>;
+ return <XpCommandBoundary key={scope} scope={scope}><Workspace scope={scope} actor={actor}/></XpCommandBoundary>;
 }
 function ProjectAllocations({scope}:{scope:string}){
  const t=xpLabels[useContext(MonetaryLocaleContext)],projects=useXpRead(scope,['allocation-projects'],xpApi.allocationProjects);
@@ -185,7 +185,7 @@ function Workspace({scope,actor}:{scope:string;actor:XpActor}){
  return <Stack spacing={2}><Typography variant="h6">{t.orders}</Typography><XpNotice c={c}/>
  <ProjectAllocations scope={scope}/>
  {actor.permissions.includes('procurement.po.create')&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><AwardPicker picker={picker} disabled={c.locked}/><TextField label={t.remarks} value={remarks} disabled={c.locked} onChange={e=>setRemarks(e.target.value)}/><Button disabled={c.locked||picker.chosen.length===0||!picker.selection.valid} onClick={()=>{if(!picker.selection.valid||picker.chosen.length===0)return;const body={requestKey:crypto.randomUUID(),awardIds:picker.chosen.map(x=>x.awardId),remarks:remarks||null};c.send(()=>xpApi.create(body),true);}}>{t.create}</Button></Stack></Paper>}
- {q.isError?<Alert severity="error">{t.error}</Alert>:<Paper variant="outlined" sx={{p:1}}><Stack>{q.data?.data.items.map(o=><Button key={o.id} data-testid={'xp-order-'+o.id} onClick={()=>setOpen(o.id)}>{o.number} · {t.revision} {o.revisionNo} · {o.cancelledAt?t.cancelled:o.approvalState??'DRAFT'}</Button>)}<Stack direction="row"><Button disabled={pages.length<2} onClick={()=>setPages(p=>p.slice(0,-1))}>{t.previous}</Button><Button disabled={!q.data?.data.nextCursor} onClick={()=>setPages(p=>[...p,q.data!.data.nextCursor!])}>{t.next}</Button></Stack></Stack></Paper>}
+ {q.isError?<Alert severity="error">{t.error}</Alert>:<Paper variant="outlined" sx={{p:1}}><Stack>{q.data?.data.items.map(o=><Button key={o.id} data-testid={'xp-order-'+o.id} disabled={c.locked} onClick={()=>setOpen(o.id)}>{o.number} · {t.revision} {o.revisionNo} · {o.cancelledAt?t.cancelled:o.approvalState??'DRAFT'}</Button>)}<Stack direction="row"><Button disabled={c.locked||pages.length<2} onClick={()=>setPages(p=>p.slice(0,-1))}>{t.previous}</Button><Button disabled={c.locked||!q.data?.data.nextCursor} onClick={()=>setPages(p=>[...p,q.data!.data.nextCursor!])}>{t.next}</Button></Stack></Stack></Paper>}
  {open&&!q.isError&&<Detail key={open} id={open} scope={scope} actor={actor} onOpen={setOpen}/>}
  </Stack>;
 }
