@@ -2,60 +2,44 @@
   "currentAcceleratedCheckpoint": {
     "date": "2026-12-02",
     "timezone": "Asia/Singapore",
-    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336328972",
-    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336213651",
+    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336404220",
+    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336328972",
     "branch": "work-data01-02-native-reconciliation-20261202",
-    "head": "20bfad2fff558293181ca127bfdfa8a991459766",
-    "tree": "f65de442cedadac3c2e5d76403c842538f1e8b02",
-    "previousWorkingHours": 996.5,
+    "head": "b802652e534c5d2647f93b53e7df53f90d1c48b4",
+    "tree": "2d60518a0c2ec787c2e210e96031a2aa36003c48",
+    "previousWorkingHours": 995,
     "newScopeHours": 0,
-    "retiredHours": 1.5,
-    "revisedWorkingHours": 995,
+    "retiredHours": 2,
+    "revisedWorkingHours": 993,
     "unallocatedHours": 51,
     "verifiedProof": {
-      "focusedRecoveryAndMonitoringTestsPassed": 23,
+      "hrPrivateProjectionTestsPassed": 3,
+      "typescriptAndViteBuild": "PASS",
+      "nativeChromiumMarker": "HR1A_EMPLOYEE_BROWSER_PASS",
       "publishedTreeIdentical": true
     },
     "acceptedNewPackages": 0,
     "actualLaborHours": null,
     "events": [
       {
-        "id": "ERP-PROG-20261202-INF-02-OPERATOR-PROOF",
+        "id": "ERP-PROG-20261202-HR-01-AUTHORITY-RECHECK",
         "date": "2026-12-02",
-        "package": "INF-02",
-        "before": 15,
-        "after": 14,
-        "retired": 1,
-        "source": "20bfad2fff558293181ca127bfdfa8a991459766",
-        "basis": "Verified separate operator encryption/authentication processes with private external key-file intake.",
-        "next": "Approve scheduler, host, offsite custody and encrypted recovery rehearsal.",
+        "package": "HR-01",
+        "before": 29.5,
+        "after": 27.5,
+        "retired": 2,
+        "source": "b802652e534c5d2647f93b53e7df53f90d1c48b4",
+        "basis": "Real Chromium coverage of immediate write-only denial, empty reauthorization, exact retry and private scope concealment. Web build and focused projection tests passed.",
+        "next": "Stable review, retained configuration and role acceptance.",
         "formalAcceptance": false,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336328972"
-      },
-      {
-        "id": "ERP-PROG-20261202-INF-05-OPERATOR-PROOF",
-        "date": "2026-12-02",
-        "package": "INF-05",
-        "before": 3.5,
-        "after": 3,
-        "retired": 0.5,
-        "source": "20bfad2fff558293181ca127bfdfa8a991459766",
-        "basis": "Verified bounded backup declaration deadline while preserving independent real HTTP health results.",
-        "next": "Activate on the approved host with alert transport and named on-call owner.",
-        "formalAcceptance": false,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336328972"
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336404220"
       }
     ],
     "affectedPackages": [
       {
-        "id": "INF-02",
-        "before": 15,
-        "after": 14
-      },
-      {
-        "id": "INF-05",
-        "before": 3.5,
-        "after": 3
+        "id": "HR-01",
+        "before": 29.5,
+        "after": 27.5
       }
     ],
     "unaffectedGatedPackages": [
@@ -90,6 +74,14 @@
       {
         "id": "DATA-02",
         "remaining": 18
+      },
+      {
+        "id": "INF-02",
+        "remaining": 14
+      },
+      {
+        "id": "INF-05",
+        "remaining": 3
       }
     ],
     "independentReview": {
@@ -105,8 +97,8 @@
       "status": "DEVELOPMENT_IN_PROGRESS",
       "targetDate": "2026-12-07",
       "targetWorkingHours": 850,
-      "remainingRetirementToTarget": 145,
-      "firstGate": "Validate changed HR01 private draft and authorization behavior.",
+      "remainingRetirementToTarget": 143,
+      "firstGate": "Finish affected ACC08 read-only authorization regression.",
       "decisionBlocker": "Restricted trusted CHECK writer architecture pending Owner decision."
     },
     "deadlineTargets": {

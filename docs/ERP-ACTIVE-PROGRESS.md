@@ -1,5 +1,18 @@
 # Construction ERP — live countdown to 0 hours
 
+## 2 Dec 2026 SGT — HR01 private draft and authorization
+
+**ERP forecast 995h + 0h scope − 2h estimated retirement = 993h remaining.** The 7 December target is 850h, a gap of 143h. The 51h reserve is included. Technical prototype 8/8, production readiness 3/10.
+
+| Package | Previous | Retired | Remaining | Outstanding |
+| --- | ---: | ---: | ---: | --- |
+| HR-01 | 29.5h | 2h | 27.5h | Stable review, retained configuration and role acceptance |
+| **ERP total** | **995h** | **2h** | **993h** | 51h reserve included |
+
+Definitive private-action denial clears the draft and triggers an authority recheck. Chromium verified that read access survives a write-only denial and that reauthorization restores an empty draft. Three projection checks and TypeScript/Vite passed. [Published source](https://github.com/threeswordz/cinder-grind/commit/b802652e534c5d2647f93b53e7df53f90d1c48b4) · [Evidence and package estimates](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336404220) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+---
+
 ## 2 Dec 2026 SGT — recovery and monitoring checkpoint
 
 **ERP forecast 996.5h + 0h scope − 1.5h estimated retirement = 995h remaining.** The gap to the 7 December target of 850h is 145h. The 51h reserve is included. Technical prototype 8/8, production readiness 3/10.
