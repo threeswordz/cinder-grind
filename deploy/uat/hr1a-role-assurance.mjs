@@ -6,6 +6,7 @@ import { resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { logoutAndVerify } from './hr1a-logout-proof.mjs';
 import { readBoundedHrResponse } from './hr1a-bounded-response.mjs';
+import { safeHrEmploymentRevision } from './hr1a-employment-revision.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sha = /^[0-9a-f]{40}$/i;
@@ -65,11 +66,7 @@ function validateData(kind, data, companyId, employeeId) {
           Object.keys(data.employment).sort().join(',') === 'currentVersion,id,revisions' &&
           typeof data.employment.id === 'string' && Number.isInteger(data.employment.currentVersion) &&
           Array.isArray(data.employment.revisions) &&
-          data.employment.revisions.every(x => plain(x) &&
-            Object.keys(x).sort().join(',') === 'createdAt,employmentForm,endDate,id,payBasis,projectId,siteKind,startDate,version' &&
-            typeof x.id === 'string' && Number.isInteger(x.version) && x.version >= 1 &&
-            typeof x.payBasis === 'string' && typeof x.employmentForm === 'string' &&
-            typeof x.siteKind === 'string' && typeof x.startDate === 'string'))))
+          data.employment.revisions.every(safeHrEmploymentRevision))))
       fail('UNSAFE_EMPLOYMENT_PROJECTION');
     if(data.employment===null || data.employment.revisions.length===0)fail('MISSING_EMPLOYMENT_FIXTURE');
   } else if (kind === 'project') {
