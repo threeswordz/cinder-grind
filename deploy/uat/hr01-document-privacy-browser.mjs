@@ -1,0 +1,128 @@
+// Real disposable Chromium checks HR01 document privacy controls against synthetic transport.
+// Synthetic transport only; no retained Company, database, API or credentials.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = fileURLToPath(new URL('../../apps/web/', import.meta.url));
+const require = createRequire(path.join(root, 'package.json'));
+const { createServer, transformWithOxc } = await import(pathToFileURL(require.resolve('vite')).href);
+const chrome = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', 'google-chrome', 'chromium', 'chromium-browser'].find(bin =>
+  spawnSync(bin, ['--version'], { stdio: 'ignore' }).status === 0);
+assert.ok(chrome, 'Actual Chromium required for HR01 document privacy UI proof; never substitute SSR');
+const temporary = await mkdtemp(path.join(os.tmpdir(), 'erp-hr01-document-privacy-browser-'));
+const harness = await readFile(new URL('./hr01-document-privacy-browser-fixture.tsx', import.meta.url), 'utf8');
+const vite = await createServer({
+  root, configFile: false, server: { host: '127.0.0.1', port: 0, hmr: false },
+  plugins: [{
+    name: 'hr01-document-privacy-browser-fixture',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (req.url !== '/__hr01-document-privacy') return next();
+        res.setHeader('Content-Type', 'text/html');
+        res.end('<!doctype html><html><body><div id="root"></div><script type="module" src="/__hr01-document-privacy.tsx"></script></body></html>');
+      });
+    },
+    resolveId(id) { if (id === '/__hr01-document-privacy.tsx') return '\0hr01-document-privacy.tsx'; },
+    async load(id) {
+      if (id === '\0hr01-document-privacy.tsx') return transformWithOxc(harness,
+        path.join(root, '__hr01-document-privacy.tsx'), { lang: 'tsx', jsx: { runtime: 'automatic' } });
+    },
+  }],
+});
+try {
+  await vite.listen();
+  const address = vite.httpServer.address();
+  const url = 'http://127.0.0.1:' + address.port + '/__hr01-document-privacy';
+  // Real wall-clock scheduling: no --dump-dom or virtual-time budget.
+  // CDP supplies trusted pointer input. All journey
+  // assertions still execute in the existing React/MUI fixture.
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const child = spawn(chrome, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+    '--no-proxy-server', '--remote-debugging-port=0', '--user-data-dir=' + temporary,
+    '--window-size=1280,1000', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  let err='', launchError, exited=false, socket;
+  child.stderr.on('data', chunk => err=(err+chunk).slice(-6000));
+  child.on('error', error => { launchError=error; });
+  const closed = new Promise(resolve => child.once('close', () => { exited=true; resolve(); }));
+  try {
+    const deadline=Date.now()+85000;
+    let port;
+    while(Date.now()<deadline&&!port){
+      if(launchError)throw launchError;
+      if(exited)throw Error('Chromium exited before DevTools ready: '+err);
+      try{port=(await readFile(path.join(temporary,'DevToolsActivePort'),'utf8')).split('\n')[0];}
+      catch{await pause(50);}
+    }
+    assert.ok(port,'Chromium DevTools port missing');
+    const targets=await (await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(5000)})).json();
+    const target=targets.find(t=>t.type==='page');
+    assert.ok(target?.webSocketDebuggerUrl,'Chromium page target missing');
+    socket=new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('Chromium DevTools connection timeout')),5000);
+      socket.addEventListener('open',()=>{clearTimeout(timer);resolve();},{once:true});
+      socket.addEventListener('error',()=>{clearTimeout(timer);reject(Error('Chromium DevTools connection failed'));},{once:true});
+    });
+    let seq=0;const pending=new Map();
+    socket.addEventListener('message',event=>{
+      const m=JSON.parse(event.data);
+      if(m.method==='Runtime.consoleAPICalled'){
+        const line=m.params.args.map(arg=>arg.value??arg.description??'').join(' ');
+        if(line.startsWith('HR01_DOCUMENT_LIFECYCLE'))console.log(line);
+      }
+      if(!m.id)return;
+      const p=pending.get(m.id);if(!p)return;
+      pending.delete(m.id);clearTimeout(p.timer);
+      m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result);
+    });
+    socket.addEventListener('close',()=>{for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error('Chromium DevTools closed'));}pending.clear();});
+    const cdp=(method,params={})=>new Promise((resolve,reject)=>{
+      const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout: '+method));},5000);
+      pending.set(id,{resolve,reject,timer});
+      try{socket.send(JSON.stringify({id,method,params}));}catch(e){clearTimeout(timer);pending.delete(id);reject(e);}
+    });
+    const evaluate=async expression=>{
+      const response=await cdp('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+      assert.ok(!response.exceptionDetails,JSON.stringify(response.exceptionDetails));
+      return response.result.value;
+    };
+    await cdp('Runtime.enable');
+    await cdp('Page.enable');
+    await cdp('Emulation.setFocusEmulationEnabled',{enabled:true});
+    const navigation=await cdp('Page.navigate',{url});
+    assert.ok(!navigation.errorText,navigation.errorText);
+    let lastInput=0,done=false;
+    while(Date.now()<deadline){
+      if(exited)throw Error('Chromium exited: '+err);
+      const state=await evaluate("({result:document.body?.dataset.result??null,error:document.body?.dataset.error??null,input:window.__hr01Input&&!window.__hr01Input.done?window.__hr01Input.id:null})");
+      if(state.result==='FAIL')throw Error(state.error??'Fixture failed');
+      if(state.result==='PASS'){done=true;break;}
+      if(state.input!==null&&state.input!==lastInput){
+        const id=state.input;lastInput=id;let error=null;
+        try{
+          const point=await evaluate(`(()=>{const r=window.__hr01Input,el=r?.node;if(r?.id!==${id}||!el?.isConnected)return null;el.scrollIntoView({block:'center',inline:'center'});const b=el.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2;return {x,y,hit:el.contains(document.elementFromPoint(x,y)),disabled:el.getAttribute('aria-disabled')==='true'||!!el.closest('.Mui-disabled'),width:b.width,height:b.height};})()`);
+          assert.ok(point&&point.hit&&!point.disabled&&point.width>0&&point.height>0,'Trusted target not visible/enabled/hit-testable: '+JSON.stringify(point));
+          const {x,y}=point;
+          await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',x,y});
+          await cdp('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});
+          await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',buttons:0,clickCount:1});
+        }catch(e){error=String(e);}
+        await evaluate(`(()=>{const r=window.__hr01Input;if(r?.id!==${id})throw Error('Input request replaced');r.error=${JSON.stringify(error)};r.done=true;return true;})()`);
+      }
+      await pause(30);
+    }
+    assert.ok(done,'HR01 document privacy browser timed out: '+err);
+  } finally {
+    socket?.close();
+    if(!exited){child.kill('SIGKILL');await closed;}
+  }
+  console.log('HR01_DOCUMENT_PRIVACY_BROWSER_PASS: real Chromium, synthetic transport only; exact retry, authoritative denial, regrant and actor isolation; no native HTTP/database or human UAT claim');
+} finally {
+  await vite.close();
+  await rm(temporary, { recursive: true, force: true });
+}
