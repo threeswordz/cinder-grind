@@ -43,7 +43,7 @@ try {
   // assertions still execute in the existing React/MUI fixture.
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   const child = spawn(chrome, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
-    '--no-proxy-server', '--remote-debugging-port=0', '--user-data-dir=' + temporary,
+    '--no-proxy-server', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', '--user-data-dir=' + temporary,
     '--window-size=1280,1000', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   let err='', launchError, exited=false, socket;
   child.stderr.on('data', chunk => err=(err+chunk).slice(-6000));
@@ -102,11 +102,24 @@ try {
       const state=await evaluate("({result:document.body?.dataset.result??null,error:document.body?.dataset.error??null,input:window.__hr01Input&&!window.__hr01Input.done?window.__hr01Input.id:null})");
       if(state.result==='FAIL')throw Error(state.error??'Fixture failed');
       if(state.result==='PASS'){done=true;break;}
+      if(state.input===null){lastInput=0;}
       if(state.input!==null&&state.input!==lastInput){
         const id=state.input;lastInput=id;let error=null;
         try{
-          const point=await evaluate(`(()=>{const r=window.__hr01Input,el=r?.node;if(r?.id!==${id}||!el?.isConnected)return null;el.scrollIntoView({block:'center',inline:'center'});const b=el.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2;return {x,y,hit:el.contains(document.elementFromPoint(x,y)),disabled:el.getAttribute('aria-disabled')==='true'||!!el.closest('.Mui-disabled'),width:b.width,height:b.height};})()`);
-          assert.ok(point&&point.hit&&!point.disabled&&point.width>0&&point.height>0,'Trusted target not visible/enabled/hit-testable: '+JSON.stringify(point));
+          // MUI's closing portal/backdrop can temporarily cover an otherwise
+          // enabled full-width button. Wait for the same live target to be
+          // hit-testable on consecutive observations; never click through it.
+          let point,previous=null,stable=false;
+          const pointerDeadline=Math.min(deadline,Date.now()+4000);
+          while(Date.now()<pointerDeadline){
+            point=await evaluate(`(()=>{const r=window.__hr01Input,el=r?.node;if(r?.id!==${id}||!el?.isConnected)return null;el.scrollIntoView({block:'center',inline:'center'});const b=el.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2,top=document.elementFromPoint(x,y);return {x,y,hit:!!top&&el.contains(top),disabled:!!el.disabled||el.getAttribute('aria-disabled')==='true'||!!el.closest('.Mui-disabled'),width:b.width,height:b.height,target:(el.textContent??'').trim().slice(0,80),occluder:top?{tag:top.tagName,role:top.getAttribute('role'),className:String(top.className).slice(0,160)}:null};})()`);
+            if(point?.hit&&!point.disabled&&point.width>0&&point.height>0){
+              if(previous&&Math.abs(previous.x-point.x)<1&&Math.abs(previous.y-point.y)<1){stable=true;break;}
+              previous=point;
+            }else previous=null;
+            await pause(50);
+          }
+          assert.ok(stable&&point&&previous&&point.hit&&!point.disabled&&point.width>0&&point.height>0&&Math.abs(previous.x-point.x)<1&&Math.abs(previous.y-point.y)<1,'Trusted target not visible/enabled/hit-testable: '+JSON.stringify(point));
           const {x,y}=point;
           await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',x,y});
           await cdp('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});

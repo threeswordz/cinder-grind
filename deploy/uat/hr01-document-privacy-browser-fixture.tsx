@@ -43,6 +43,8 @@ const draw=()=>root.render(<QueryClientProvider client={client}><HrDocumentsPane
 const text=()=>document.getElementById('root').textContent??'';
 const button=label=>[...document.querySelectorAll('#root button')].find(n=>n.textContent.trim()===label&&!n.disabled);
 const select=()=>document.querySelector('#root [role=combobox]');
+const menu=()=>{const el=select(),controls=el?.getAttribute('aria-controls');return el?.getAttribute('aria-expanded')==='true'&&controls?document.getElementById(controls):null;};
+const portalClosed=()=>select()?.getAttribute('aria-expanded')!=='true'&&![...document.querySelectorAll('[role=listbox]')].some(el=>el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0);
 const input=()=>document.querySelector('#root input[type=file]');
 const selected=()=>document.querySelector('[data-testid=hr-selected-file-name]');
 const idle=()=>client.getQueryCache().getAll().every(q=>q.state.fetchStatus==='idle');
@@ -55,11 +57,11 @@ async function click(node){
  const error=window.__hr01Input.error;delete window.__hr01Input;check(!error,String(error));
 }
 async function choose(){
- await until(()=>idle()&&select()&&input(),'Document choices did not load');
+ await until(()=>idle()&&select()&&input()&&portalClosed(),'Document choices did not load or prior menu still closing');
  await click(select());
- const option=()=>[...document.querySelectorAll('[role=option]')].find(n=>n.textContent.trim()==='SYN — Synthetic evidence');
+ const option=()=>[...(menu()?.querySelectorAll('[role=option]')??[])].find(n=>n.textContent.trim()==='SYN — Synthetic evidence'&&n.getAttribute('aria-disabled')!=='true');
  await until(option,'Synthetic evidence option missing');await click(option());
- await until(()=>select()?.textContent.includes('Synthetic evidence'),'Evidence type was not selected');
+ await until(()=>select()?.textContent.includes('Synthetic evidence')&&portalClosed(),'Evidence type was not selected or menu still closing');
 }
 async function file(name,bytes){
  await until(()=>input()&&!input().disabled,'File chooser unavailable');
@@ -67,7 +69,7 @@ async function file(name,bytes){
  const el=input();el.files=dt.files;el.dispatchEvent(new Event('change',{bubbles:true}));
  await until(()=>selected()?.textContent.includes(name)&&button('Encrypt and upload'),'File selection not retained');
 }
-async function upload(){await until(()=>button('Encrypt and upload'),'Upload unavailable');await click(button('Encrypt and upload'));}
+async function upload(){await until(()=>idle()&&portalClosed()&&button('Encrypt and upload'),'Upload unavailable or prior menu still closing');await click(button('Encrypt and upload'));}
 async function main(){
  draw();await choose();await file('synthetic-first.txt','synthetic private bytes');
  await upload();await until(()=>attempts.length===1&&button('Encrypt and upload')&&text().includes('Protected documents are unavailable'),'Uncertain upload did not settle');
