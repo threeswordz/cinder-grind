@@ -4,6 +4,7 @@ import {createRoot} from 'react-dom/client';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {HrWorkspace,HrDirectCorrection} from '/src/hr/HrWorkspace.tsx';
 import {HrEmploymentEvidence} from '/src/hr/HrEmploymentEvidence.tsx';
+import {HrDocumentsPanel} from '/src/hr/HrDocumentsPanel.tsx';
 import {setCsrfToken} from '/src/api/client.ts';
 
 const id=n=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
@@ -14,6 +15,7 @@ const attendanceRoute='/hr/companies/'+company+'/projects/'+project+'/attendance
 const permissions=['hr.employment.view','hr.employment.manage'];
 const revision=version=>({id:version.toString(16).padStart(8,'0')+'-0000-4000-8000-000000000001',version,payBasis:'MONTHLY',employmentForm:'PERMANENT',siteKind:'OFFICE',startDate:'2026-12-01',endDate:null,projectId:null,createdAt:'2026-12-01T00:00:00Z'});
 let revisions=[revision(1)],actor=actorA,mode='success',canManage=true,attempts=[],attendanceAttempts=[],transportError='',committed=new Map(),held=null;
+let badDocumentPage=true,documentReads=0;
 let correctionSaved=0,revealMode='success',revealCalls=0,revealHeld=null,revealRefresh=0;
 const check=(value,message)=>{if(!value)throw Error(message);};
 const reply=(data,status=200)=>new Response(JSON.stringify(status<400?{data}:{code:'SYN_DENIED',detail:'Synthetic result'}),{status,headers:{'content-type':'application/json','cache-control':'private, no-store'}});
@@ -42,6 +44,11 @@ window.fetch=async(url,options={})=>{
    revisions=[...revisions,revision(receipt.version)];committed.set(key,{raw,receipt});
    if(mode==='lost')return reply(null,503);
    return reply(receipt,201);
+  }
+  if(p==='/hr/companies/'+company+'/employees/'+employee+'/documents'&&method==='GET'){
+   documentReads++;
+   const item={id:id('8'),version:1,createdAt:'2026-12-01T00:00:00Z'};
+   return reply({items:badDocumentPage?[item,{...item,version:2}]:[item],nextCursor:null});
   }
   if(p===route+'/'+revision(1).id+'/reveal'&&method==='POST'){
    check(new Headers(options.headers).get('X-CSRF-Token')==='synthetic-csrf'&&options.body==='{}'&&options.cache==='no-store'&&options.redirect==='error','Unsafe private reveal transport');
@@ -164,6 +171,15 @@ async function main(){
  actor=actorA;evidenceDraw();
  await until(()=>buttons('Reveal protected evidence')[0]?.disabled,'New actor inherited selected revision');
  check(revealCalls===3&&!text().includes('SYN-PRIVATE-REF'),'New actor inherited private value');mark('EMPLOYMENT_EVIDENCE_REVEAL');
+ const documentKey=['hr1-a',actor,company,employee,'documents'];
+ root.render(<QueryClientProvider client={client}><HrDocumentsPanel userId={actor} companyId={company} employeeId={employee} language="en" revalidating={false} canManage={false}/></QueryClientProvider>);
+ await until(()=>documentReads===1&&idle()&&text().includes('Protected documents are unavailable'),'Malformed document page did not fail closed');
+ check(buttons('Download').length===0,'Malformed attachment metadata rendered a download control');
+ badDocumentPage=false;
+ await client.invalidateQueries({queryKey:documentKey});
+ await until(()=>documentReads===2&&idle()&&button('Download')&&text().includes('Version #1'),'Valid document metadata failed recovery');
+ check(buttons('Download').length===1&&!text().includes('Version #2'),'Rejected metadata remained visible');
+ mark('DOCUMENT_PAGE_INTEGRITY');
  document.body.dataset.result='PASS';
 }
 void main().catch(error=>{document.body.dataset.error=String(error);document.body.dataset.result='FAIL';});
