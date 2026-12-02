@@ -1,6 +1,24 @@
 # Construction ERP — live countdown to 0 hours
 
-## 1 Dec 2026 SGT — current held frontend validation gate
+## 2 Dec 2026 SGT — XP frontend and native verification
+
+**ERP forecast 1,037h + 0h scope − 37h estimated retirement = 1,000h remaining.** The interim forecast target is reached. Technical prototype **8/8**, production readiness **3/10**. The 31 December 2026 eight-role deadline remains RED.
+
+| Package | Previous | Retired | Remaining | Outstanding |
+| --- | ---: | ---: | ---: | --- |
+| XP-01 | 6h | 0h | 6h | Owner decision on the trusted CHECK writer and its gated work |
+| XP-02 | 26h | 22h | 4h | Review follow-up and role/revision verification after admission |
+| XP-03 | 17.5h | 15h | 2.5h | Review follow-up and receiving-role smoke after the restricted writer gate |
+| Other ERP | 987.5h | 0h | 987.5h | Includes the 51h unallocated reserve |
+| **Total** | **1,037h** | **37h** | **1,000h** | |
+
+[Draft PR #483](https://github.com/threeswordz/cinder-grind/pull/483) is at [`13e14da58a0d73b9397807eae26308c8fff1830c`](https://github.com/threeswordz/cinder-grind/commit/13e14da58a0d73b9397807eae26308c8fff1830c), tree `2149868d36d191a1480245e931c6a43fb78ab4f5`, identical to the tested local tree. Work passed 32 focused tests, TypeScript/Vite, ten browser lifecycle checks, six PostgreSQL 17.11-backed Chromium journeys, and XP/legacy HTTP 1/1 and 7/7. The checkpoint covers versioned unsaved draft protection, current-order commercial reconciliation, manual dispatch and routed cancellation, protected receiving selection and exact replay, and native stock posting/reversal.
+
+[Evidence and package estimates](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7334427052) · [Independent DEC-022 review request](https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7334429535) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). The draft awaits review. Admission remains held pending the Owner's trusted CHECK writer decision.
+
+---
+
+## 1 Dec 2026 SGT — prior held frontend validation gate
 
 **ERP working forecast 1,037h → 0h; gap to immediate 1,000h target: 37h.** Frozen technical prototype 8/8; GL 3/10. Latest verified retirement: 1,047.5h +0h scope −10.5h = 1,037h at [exact native checkpoint](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7313924585). Independent review clean at 24d425f1 ([receipt](https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7314015375)). Current [draft PR483](https://github.com/threeswordz/cinder-grind/pull/483) head `0dc037be8b232f9a84bb659997aa13c1411d083f`, five subsequent commits, thirteen web-only paths. [Latest source handoff](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7315678688). [Owner Mac receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7316625011): exact current-head five focused test commands and full web TypeScript/Vite build PASS via terminal success marker; individual test counts not supplied. Browser reconciliation not yet verified. No further retirement.
 
