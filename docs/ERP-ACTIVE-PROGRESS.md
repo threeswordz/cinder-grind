@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- hr01-role-assurance-combined-checkpoint -->
+
+**ERP 951h → 0h; 900h package forecast + 51h reserve; M8/8 GL3/10.** Local Node v22.16.0 combined HR role assurance synthetic regression 25/25 PASS at exact five published blobs from `b0ff879b3c3d3c8777a26143a121ad9f7f0028f0`. HR01 26→25h; ERP 952→951h, management stretch 900h gap51h. [Exact receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7351133384) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Actual retained-role/runtime proof and human UAT remain; independent review #485 usage HOLD unchanged. No production authorization.
+
+---
+
 <!-- mac-hr01-document-privacy-checkpoint -->
 
 **ERP 952h → 0h; 901h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac `ERP_HR01_CONSOLIDATED_BROWSER_PASS` at `ab29611dd2a50f51d002edaf5b4017f96d5330dd`, actual Chromium synthetic transport and prior unchanged web build. HR01 27.5→26h; ERP 953.5→952h, 900h stretch gap52h. [Exact receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7350941881) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Finance/DATA/bank proofs preserved. Independent review [#485](https://github.com/threeswordz/cinder-grind/pull/485) blocked by Codex review usage limit; no independent acceptance, human UAT or production authorization.
