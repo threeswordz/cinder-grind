@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert, Box, Button, CircularProgress, Divider, MenuItem, Paper, Stack,
   TextField, Typography,
 } from '@mui/material';
+import { ApiError } from '../api/client';
 import { getHrPrivateHistory, getMaskedHrPrivate, hrPrivateFields,
   revealHrPrivate, updateHrPrivate, type HrPrivateCategory } from './hr-private-api';
 
@@ -64,17 +65,18 @@ const fieldLabels = {
 } satisfies Record<Language, Record<PrivateField, string>>;
 
 type HrPrivatePanelProps = {
-  companyId: string; employeeId: string; category: HrPrivateCategory;
+  userId: string; companyId: string; employeeId: string; category: HrPrivateCategory;
   canManage: boolean; language: Language; revalidating: boolean;
+  refreshAuthority: () => void;
 };
 // Scope changes remount private state even when a parent reuses this component.
 export function HrPrivatePanel(props: HrPrivatePanelProps) {
-  return <HrPrivatePanelScope key={JSON.stringify([props.companyId, props.employeeId, props.category])} {...props}/>;
+  return <HrPrivatePanelScope key={JSON.stringify([props.userId, props.companyId, props.employeeId, props.category])} {...props}/>;
 }
-function HrPrivatePanelScope({ companyId, employeeId, category, canManage, language, revalidating }: HrPrivatePanelProps) {
+function HrPrivatePanelScope({ userId, companyId, employeeId, category, canManage, language, revalidating, refreshAuthority }: HrPrivatePanelProps) {
   const queryClient = useQueryClient();
-  const key = ['hr1-a', companyId, employeeId, 'masked', category];
-  const historyKey = ['hr1-a', companyId, employeeId, 'private-history', category];
+  const key = ['hr1-a', userId, companyId, employeeId, 'masked', category];
+  const historyKey = ['hr1-a', userId, companyId, employeeId, 'private-history', category];
   const [revealed, setRevealed] = useState<{ version: number; values: Record<string, string> } | null>(null);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -92,6 +94,12 @@ function HrPrivatePanelScope({ companyId, employeeId, category, canManage, langu
   const pendingWrite = useRef<Parameters<typeof updateHrPrivate>[3] | null>(null);
   const t = translations[language];
   const labelForField = (name: PrivateField) => fieldLabels[language][name];
+  const clearDraft = useCallback(() => {
+    pendingWrite.current = null;
+    setSecret('');
+    setReason('');
+    setRequestId(crypto.randomUUID());
+  }, []);
 
   // A private reveal never enters React Query, persistent storage, audit
   // output, logs or a global event. Pending responses are discarded on hide,
@@ -103,10 +111,7 @@ function HrPrivatePanelScope({ companyId, employeeId, category, canManage, langu
       writeOperation.current++;
       setBusy(false);
       setRevealed(null);
-      setSecret('');
-      setReason('');
-      pendingWrite.current = null;
-      setRequestId(crypto.randomUUID());
+      clearDraft();
     };
     document.addEventListener('visibilitychange', hide);
     return () => {
@@ -115,7 +120,7 @@ function HrPrivatePanelScope({ companyId, employeeId, category, canManage, langu
       pendingWrite.current = null;
       document.removeEventListener('visibilitychange', hide);
     };
-  }, []);
+  }, [clearDraft]);
 
   const masked = useQuery({
     queryKey: key, queryFn: () => getMaskedHrPrivate(companyId, employeeId, category),
@@ -148,15 +153,20 @@ function HrPrivatePanelScope({ companyId, employeeId, category, canManage, langu
   useEffect(() => {
     if (canManage && !masked.isError && !history.isError) return;
     writeOperation.current++;
-    pendingWrite.current = null;
-    setSecret('');
-    setReason('');
-    setRequestId(crypto.randomUUID());
-  }, [canManage, masked.isError, history.isError]);
+    clearDraft();
+  }, [canManage, masked.isError, history.isError, clearDraft]);
 
   // Cancellation of a pending reveal must release its busy flag as well:
   // its obsolete finally block deliberately cannot modify newer state.
   const hide = () => { operation.current++; setRevealed(null); setBusy(false); };
+  const handleFailure = (error: unknown) => {
+    if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+      hide();
+      clearDraft();
+      refreshAuthority();
+    }
+    setNotice('error');
+  };
 
   const reveal = async (version: number) => {
     hide();
@@ -168,8 +178,8 @@ function HrPrivatePanelScope({ companyId, employeeId, category, canManage, langu
       if (turn === operation.current && opened.version === version) {
         setRevealed(opened);
       }
-    } catch {
-      if (turn === operation.current) setNotice('error');
+    } catch (error) {
+      if (turn === operation.current) handleFailure(error);
     } finally {
       if (turn === operation.current) setBusy(false);
     }
@@ -198,18 +208,17 @@ function HrPrivatePanelScope({ companyId, employeeId, category, canManage, langu
     try {
       await updateHrPrivate(companyId, employeeId, category, submitted);
       if (turn === writeOperation.current) {
-        pendingWrite.current = null;
-        setSecret(''); setReason(''); setRequestId(crypto.randomUUID());
+        clearDraft();
         setNotice('success');
       }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: key }),
         queryClient.invalidateQueries({ queryKey: historyKey }),
       ]);
-    } catch {
-      // Same-body uncertain failure reuses requestId. Changed input gets a
-      // fresh key, while the server enforces version and rechecks access.
-      if (turn === writeOperation.current) setNotice('error');
+    } catch (error) {
+      // An uncertain write keeps its exact body. A definitive access denial
+      // clears the private draft and asks the workspace to recheck authority.
+      if (turn === writeOperation.current) handleFailure(error);
     } finally {
       setSaving(false);
       if (turn === writeOperation.current) setBusy(false);
