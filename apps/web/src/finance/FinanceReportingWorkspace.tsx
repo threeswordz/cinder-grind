@@ -22,6 +22,8 @@ import {
 } from '../api/finance';
 import { filterFinanceBalances, isBalanceListFilter, summarizeFinanceBalances, type BalanceListFilter } from './finance-balance-summary';
 
+import { summarizeRetention, retentionBalanceAvailable } from './retention-summary';
+
 function money(currency: string, value: string | null | undefined) {
   return currency + ' ' + (value ?? '0.00');
 }
@@ -39,6 +41,28 @@ function BalanceSummary({ rows }: { rows: Parameters<typeof summarizeFinanceBala
           <Typography variant="body2">Invoice total: {money(total.currencyCode, total.invoiceAmount)}</Typography>
           <Typography variant="body2">Allocated: {money(total.currencyCode, total.allocatedAmount)}</Typography>
           <Typography variant="body2" fontWeight={600}>Outstanding: {money(total.currencyCode, total.outstandingAmount)}</Typography>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
+function RetentionSummary({ rows }: { rows: Parameters<typeof summarizeRetention>[0] }) {
+  const totals = summarizeRetention(rows);
+  if (totals === null) return <Alert severity="warning">Retention totals unavailable: inconsistent records.</Alert>;
+  return (
+    <Stack spacing={1}>
+      {totals.map(total => (
+        <Stack key={total.currencyCode} spacing={0.5}>
+          <Typography fontWeight={600}>{total.currencyCode} · {total.verifiedCount} rows with available balances</Typography>
+          {total.complete ? (
+            <Typography variant="body2">Retention balance: {money(total.currencyCode, total.verifiedSubtotal)}</Typography>
+          ) : (
+            <Alert severity="warning">
+              {total.unavailableCount} rows have unavailable balances. Full total unavailable.
+              {total.verifiedSubtotal !== null ? ' Available-balance subtotal: ' + money(total.currencyCode, total.verifiedSubtotal) : ''}
+            </Alert>
+          )}
         </Stack>
       ))}
     </Stack>
@@ -448,20 +472,29 @@ export function FinanceReportingWorkspace({
           <CardContent>
             <Stack spacing={1}>
               <Typography variant="h6">Payable Retention</Typography>
-              {(retention.data?.data ?? []).length === 0 ? (
+              {retention.isError ? (
+                <Alert severity="error">Payable Retention unavailable.</Alert>
+              ) : !projectId ? (
+                <Typography variant="body2" color="text.secondary">Select a Project.</Typography>
+              ) : !retention.isSuccess || retention.isFetching ? (
+                <CircularProgress size={20} />
+              ) : retention.data.data.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
                   No payable retention rows.
                 </Typography>
               ) : (
-                (retention.data?.data ?? []).map((row) => (
+                <>
+                <RetentionSummary rows={retention.data.data} />
+                {retention.data.data.map((row) => (
                   <Typography key={row.id} variant="body2">
                     {row.certificationNumber} · {row.agreement.agreementNumber} ·{' '}
                     {row.financeState} ·{' '}
-                    {row.retentionBalance === null
+                    {!retentionBalanceAvailable(row)
                       ? 'balance unavailable'
                       : money(row.currencyCode, row.retentionBalance)}
                   </Typography>
-                ))
+                ))}
+                </>
               )}
             </Stack>
           </CardContent>
