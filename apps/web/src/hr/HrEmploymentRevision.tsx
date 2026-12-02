@@ -53,8 +53,7 @@ export function HrEmploymentRevision({companyId, employeeId, history, language, 
     const turn=generation.current;
     try {
       await reviseHrEmployment(companyId,employeeId,body);
-      if(turn===generation.current){setDraft(null);setPending(null);setNotice('saved');}
-      onRefresh();
+      if(turn===generation.current){setDraft(null);setPending(null);setNotice('saved');onRefresh();}
     } catch(error) {
       if(turn!==generation.current)return;
       const result=revisionFailure(error instanceof ApiError?error.status:undefined);

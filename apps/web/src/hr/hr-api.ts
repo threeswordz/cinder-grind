@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { apiRequest } from '../api/client';
 import type { EmploymentRevisionBody } from './hr-employment-revision-draft';
+import { parseEmploymentReveal } from './hr-employment-reveal-policy';
 
 // Strict public-field projections; unknown backend fields are stripped instead
 // of accidentally entering the HR screen or React's data cache.
@@ -100,4 +101,10 @@ export async function reviseHrEmployment(companyId: string, employeeId: string, 
   const receipt = z.object({ data: z.object({ id: z.string().uuid(), version: z.number().int().positive() }) }).parse(result).data;
   if (receipt.id !== employeeId || receipt.version !== body.expectedVersion + 1) throw new Error('Unexpected employment revision receipt');
   return receipt;
+}
+
+/** Explicit audited private reveal; never a query cache entry. */
+export async function revealHrEmploymentReason(companyId: string, employeeId: string, revisionId: string) {
+  const route = '/hr/companies/' + encodeURIComponent(companyId) + '/employees/' + encodeURIComponent(employeeId) + '/employment/' + encodeURIComponent(revisionId) + '/reveal';
+  return parseEmploymentReveal(await apiRequest<unknown>(route,{method:'POST',body:'{}',cache:'no-store',redirect:'error'}));
 }

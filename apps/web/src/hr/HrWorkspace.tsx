@@ -12,6 +12,7 @@ import { getHrCompanies, getHrEmployees, getHrEmploymentHistory } from './hr-api
 import { employmentCompanies, selectedHrCompany, selectedHrEmployee } from './hr-ui-policy';
 import { HrCreateEmployee } from './HrCreateEmployee';
 import { HrEmploymentRevision } from './HrEmploymentRevision';
+import { HrEmploymentEvidence } from './HrEmploymentEvidence';
 import { hasLocalAttendanceOverlap } from './hr-attendance-correction-policy';
 import { HrPrivatePanel } from './HrPrivatePanel';
 import { HrDocumentsPanel } from './HrDocumentsPanel';
@@ -220,6 +221,12 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
             companyId={companyId} employeeId={employeeId} history={historyQuery.data} language={language}
             revalidating={companiesQuery.isFetching || employeesQuery.isFetching || historyQuery.isFetching}
             onRefresh={() => { void Promise.all([companiesQuery.refetch(), employeesQuery.refetch(), historyQuery.refetch()]); }} />}
+        {companiesQuery.isSuccess && employeesQuery.isSuccess && historyQuery.isSuccess && employeeId &&
+          user.permissions.includes('hr.identity.view') &&
+          companies.some(company => company.id===companyId && company.categories.includes('identity') && company.permissions.includes('hr.identity.view')) &&
+          <HrEmploymentEvidence userId={user.id} companyId={companyId} employeeId={employeeId} history={historyQuery.data}
+            language={language} revalidating={companiesQuery.isFetching || employeesQuery.isFetching || historyQuery.isFetching}
+            refreshAuthority={()=>{void Promise.all([companiesQuery.refetch(),employeesQuery.refetch(),historyQuery.refetch()]);}}/>}
         {!companiesQuery.isError && !employeesQuery.isError && employeeId &&
           (['identity', 'bank'] as const)
             .filter(kind => user.permissions.includes('hr.' + kind + '.view') &&
