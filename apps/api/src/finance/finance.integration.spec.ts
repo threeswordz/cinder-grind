@@ -21,6 +21,7 @@ import { ProjectScopeService } from '../authorization/project-scope.service';
 import { REQUIRED_PERMISSIONS_KEY } from '../authorization/permissions.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
+import { CashFlowService } from './cash-flow.service';
 import { ClientInvoiceController } from './client-invoice.controller';
 import { ClientInvoiceService } from './client-invoice.service';
 import { FinanceController } from './finance.controller';
@@ -3063,13 +3064,34 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(authorized.headers.get('cache-control'), 'private, no-store');
       assert.match(authorized.headers.get('content-disposition') ?? '', /attachment; filename="accounts-receivable\.csv"/);
       assert.match(await authorized.text(), /,"THB",150\.00,50\.00,100\.00\r\n/);
+
+      const cashUrl = (await arApp.getUrl()) + '/finance/projects/' + project.id + '/cash-flow/export';
+      const dateQuery = '?fromDate=2026-10-04&toDate=2026-10-04';
+      const cashAnonymous = await fetch(cashUrl + dateQuery);
+      assert.equal(cashAnonymous.status, 401);
+      await cashAnonymous.body?.cancel();
+      const cashAuthorized = await fetch(cashUrl + dateQuery, { headers: { cookie: 'erp_session=' + arToken } });
+      assert.equal(cashAuthorized.status, 200);
+      assert.equal(cashAuthorized.headers.get('cache-control'), 'private, no-store');
+      assert.match(cashAuthorized.headers.get('content-disposition') ?? '', /attachment; filename="project-cash-flow\.csv"/);
+      const cashCsv = await cashAuthorized.text();
+      assert.equal(cashCsv.split('\r\n').length, 3);
+      assert.ok(cashCsv.includes(approvedReceipt.paymentNumber));
+      assert.match(cashCsv, /,50\.00,50\.00,0\.00,50\.00,50\.00,0\.00\r\n/);
+      const invalidPeriod = await fetch(cashUrl + '?fromDate=2026-10-05&toDate=2026-10-04',
+        { headers: { cookie: 'erp_session=' + arToken } });
+      assert.equal(invalidPeriod.status, 422);
+      await invalidPeriod.body?.cancel();
     } finally {
       await arApp.close();
     }
+    const cashService = new CashFlowService(prisma, access, audit);
+    const cashAuth = { ...arAuth, permissions: ['finance.payment.view'] };
     const arMembership = { projectId: project.id, employeeId: makerEmployee.id };
     await prisma.projectMember.updateMany({ where: arMembership, data: { isActive: false } });
     try {
       await assert.rejects(() => clientFinance.exportAccountsReceivable({ auth: arAuth }, project.id), ForbiddenException);
+      await assert.rejects(() => cashService.exportProjectCashFlow({ auth: cashAuth }, project.id), ForbiddenException);
     } finally {
       await prisma.projectMember.updateMany({ where: arMembership, data: { isActive: true } });
     }
@@ -3084,6 +3106,25 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.equal(arExports[0]?.actorUserId, maker.id);
     assert.equal(arExports[0]?.entityId, project.id);
     assert.deepEqual(arExports[0]?.newValues, { rowCount: 1, currencies: ['THB'] });
+    const cashPermission = await prisma.permission.findUniqueOrThrow({ where: { permissionCode: 'finance.payment.view' } });
+    await prisma.rolePermission.delete({
+      where: { roleId_permissionId: { roleId: makerRole.id, permissionId: cashPermission.id } },
+    });
+    try {
+      await assert.rejects(() => cashService.exportProjectCashFlow({ auth: cashAuth }, project.id), ForbiddenException);
+    } finally {
+      await prisma.rolePermission.create({ data: { roleId: makerRole.id, permissionId: cashPermission.id } });
+    }
+    const cashExports = await prisma.auditLog.findMany({
+      where: { companyId: company.id, action: 'EXPORT_PROJECT_CASH_FLOW' },
+    });
+    assert.equal(cashExports.length, 1);
+    assert.equal(cashExports[0]?.actorUserId, maker.id);
+    assert.equal(cashExports[0]?.entityId, project.id);
+    assert.deepEqual(cashExports[0]?.newValues, {
+      rowCount: 1, currencyCode: 'THB',
+      fromDate: '2026-10-04T00:00:00.000Z', toDateExclusive: '2026-10-05T00:00:00.000Z',
+    });
 
     await assert.rejects(
       () =>
