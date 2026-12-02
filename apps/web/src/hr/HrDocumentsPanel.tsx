@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ApiError } from '../api/client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, CircularProgress, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
 import { downloadHrDocument, getHrDocumentHistory, getHrDocumentTypes,
@@ -30,10 +31,14 @@ const translations = {
 } satisfies Record<Language, Record<string, string>>;
 type PendingUpload = { file: File; documentTypeId: string; expectedVersion: number; requestId: string };
 
-export function HrDocumentsPanel({ userId, companyId, employeeId, language, revalidating, canManage }: {
+type HrDocumentsPanelProps = {
   userId: string; companyId: string; employeeId: string; language: Language;
-  revalidating: boolean; canManage: boolean;
-}) {
+  revalidating: boolean; canManage: boolean; refreshAuthority?: () => void;
+};
+export function HrDocumentsPanel(props: HrDocumentsPanelProps) {
+  return <HrDocumentsPanelScope key={JSON.stringify([props.userId, props.companyId, props.employeeId])} {...props}/>;
+}
+function HrDocumentsPanelScope({ userId, companyId, employeeId, language, revalidating, canManage, refreshAuthority }: HrDocumentsPanelProps) {
   const t = translations[language];
   const queryClient = useQueryClient();
   const [pages, setPages] = useState<number[]>([0]);
@@ -51,6 +56,13 @@ export function HrDocumentsPanel({ userId, companyId, employeeId, language, reva
   // upload receipt. Concealment and context teardown still suppress its UI.
   const uploadGeneration = useRef(0);
   const pending = useRef<PendingUpload | null>(null);
+  const clearUpload = useCallback(() => {
+    uploadGeneration.current++;
+    pending.current = null;
+    setFile(null); setTypeId(''); setRequestId(crypto.randomUUID());
+    setFileKey(current => current + 1);
+    setSaved(false);
+  }, []);
   const cursor = pages[pages.length - 1] ?? 0;
   const typeAfter = typePages[typePages.length - 1] || '';
   const key = ['hr1-a', userId, companyId, employeeId, 'documents'];
@@ -75,18 +87,31 @@ export function HrDocumentsPanel({ userId, companyId, employeeId, language, reva
     const conceal = () => {
       if (document.visibilityState !== 'hidden') return;
       generation.current++;
-      uploadGeneration.current++;
-      pending.current = null;
-      setFile(null); setTypeId(''); setRequestId(crypto.randomUUID());
-      setBusy(false); setFileKey(current => current + 1);
+      clearUpload();
+      setBusy(false);
     };
     document.addEventListener('visibilitychange', conceal);
     return () => {
       generation.current++; uploadGeneration.current++; pending.current = null;
       document.removeEventListener('visibilitychange', conceal);
     };
-  }, []);
+  }, [clearUpload]);
+  // Do not retain private file bytes or an exact retry after authoritative
+  // loss of upload entitlement or failure of the protected metadata check.
+  useEffect(() => {
+    if (!canManage || docs.isError || types.isError) clearUpload();
+  }, [canManage, docs.isError, types.isError, clearUpload]);
 
+  const handleFailure = (failure: unknown) => {
+    if (failure instanceof ApiError && [401, 403, 404].includes(failure.status)) {
+      generation.current++;
+      setBusy(false);
+      clearUpload();
+      refreshAuthority?.();
+      void Promise.all([docs.refetch(), ...(canManage ? [types.refetch()] : [])]);
+    }
+    setError(true);
+  };
   const resetUpload = () => {
     if (uploading) return;
     pending.current = null;
@@ -106,7 +131,7 @@ export function HrDocumentsPanel({ userId, companyId, employeeId, language, reva
         anchor.href = url; anchor.download = safeHrFileName(fileName, version);
         document.body.append(anchor); anchor.click(); anchor.remove();
       } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
-    } catch { if (turn === generation.current) setError(true); }
+    } catch (failure) { if (turn === generation.current) handleFailure(failure); }
     finally { if (turn === generation.current) setBusy(false); }
   };
   // An uncertain POST retries its original fingerprint even if that evidence
@@ -141,7 +166,7 @@ export function HrDocumentsPanel({ userId, companyId, employeeId, language, reva
         setRequestId(crypto.randomUUID()); setSaved(true);
       }
       await queryClient.invalidateQueries({ queryKey: key });
-    } catch { if (turn === uploadGeneration.current) setError(true); }
+    } catch (failure) { if (turn === uploadGeneration.current) handleFailure(failure); }
     finally { setUploading(false); }
   };
   const unavailable = revalidating || docs.isFetching || !docs.isSuccess;

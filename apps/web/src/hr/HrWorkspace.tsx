@@ -228,6 +228,7 @@ export function HrWorkspace({ user }: { user: CurrentUser }) {
             company.permissions.includes('hr.documents.view')) &&
           <HrDocumentsPanel key={companyId + ':' + employeeId} userId={user.id}
             companyId={companyId} employeeId={employeeId} language={language}
+            refreshAuthority={() => { void Promise.all([companiesQuery.refetch(), employeesQuery.refetch()]); }}
             revalidating={companiesQuery.isFetching || employeesQuery.isFetching}
             canManage={user.permissions.includes('hr.documents.manage') &&
               companies.some(company => company.id === companyId &&
