@@ -2,15 +2,15 @@
   "currentAcceleratedCheckpoint": {
     "date": "2026-12-02",
     "timezone": "Asia/Singapore",
-    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343460348",
-    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343340684",
+    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7344215096",
+    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343460348",
     "branch": "work-xp-check-writer-20261202",
-    "head": "e70895aa43a186386969c56d3a42975b3305ea92",
-    "tree": "e7249a8f8e05720b46075c5f63737b8cd29053ea",
-    "previousWorkingHours": 982,
+    "head": "65a92fe92a37e138febd02c1e9ddfda0f3cdcfd6",
+    "tree": "4860a428220a7df058ca0ad86b8731b18385efb9",
+    "previousWorkingHours": 980.5,
     "newScopeHours": 0,
-    "retiredHours": 1.5,
-    "revisedWorkingHours": 980.5,
+    "retiredHours": 2,
+    "revisedWorkingHours": 978.5,
     "unallocatedHours": 51,
     "verifiedProof": {
       "source": "Work focused/native",
@@ -45,6 +45,15 @@
         "focusedNativeTestsPassed": 1,
         "readOnly": true,
         "actualImport": false
+      },
+      "xpRestrictedApi": {
+        "head": "65a92fe92a37e138febd02c1e9ddfda0f3cdcfd6",
+        "nativeIntegrationPassed": 1,
+        "marker": "XP_RESTRICTED_RUNTIME_NATIVE_PASS",
+        "postgres": "17.11",
+        "distinctRestrictedDatabaseLogins": true,
+        "distinctHostOsIdentityVerified": false,
+        "runtimeAdmission": false
       }
     },
     "acceptedNewPackages": 0,
@@ -114,6 +123,32 @@
         "formalAcceptance": false,
         "basis": "Read-only exact-satang reconciliation of a sealed synthetic journal on PostgreSQL 17.11.",
         "next": "Accountant-approved Company/account and cutover mapping and retained opening-balance evidence."
+      },
+      {
+        "id": "ERP-PROG-20261202-XP-02-RESTRICTED-API",
+        "date": "2026-12-02",
+        "package": "XP-02",
+        "before": 4,
+        "after": 3,
+        "retired": 1,
+        "source": "65a92fe92a37e138febd02c1e9ddfda0f3cdcfd6",
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7344215096",
+        "formalAcceptance": false,
+        "basis": "Disposable restricted runtime proved multi-Project PO submit, maker-checker approval and revision.",
+        "next": "Distinct Linux operating-system principal and real socket proof. Independent review and admission."
+      },
+      {
+        "id": "ERP-PROG-20261202-XP-03-RESTRICTED-API",
+        "date": "2026-12-02",
+        "package": "XP-03",
+        "before": 2.5,
+        "after": 1.5,
+        "retired": 1.0,
+        "source": "65a92fe92a37e138febd02c1e9ddfda0f3cdcfd6",
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7344215096",
+        "formalAcceptance": false,
+        "basis": "Disposable restricted runtime proved central, direct, and partial receiving through signed CHECK and stock reversal.",
+        "next": "Distinct Linux operating-system principal and real socket proof. Independent review and admission."
       }
     ],
     "affectedPackages": [
@@ -136,17 +171,19 @@
         "id": "DATA-02",
         "before": 18,
         "after": 16.5
-      }
-    ],
-    "unaffectedGatedPackages": [
+      },
       {
         "id": "XP-02",
-        "remaining": 4
+        "before": 4,
+        "after": 3
       },
       {
         "id": "XP-03",
-        "remaining": 2.5
-      },
+        "before": 2.5,
+        "after": 1.5
+      }
+    ],
+    "unaffectedGatedPackages": [
       {
         "id": "HR-02",
         "remaining": 1
@@ -187,11 +224,11 @@
       "status": "HELD_IMPLEMENTATION_CONTINUES",
       "targetDate": "2026-12-07",
       "targetWorkingHours": 850,
-      "remainingRetirementToTarget": 130.5,
-      "firstGate": "Prove Linux signer/API UID separation and full restricted procurement/receiving admission on an isolated candidate.",
+      "remainingRetirementToTarget": 128.5,
+      "firstGate": "Prove separate API and signer operating-system accounts and the real Unix socket on an isolated Linux runner, followed by DEC-022 and release gates.",
       "decisionBlocker": "ACC02 recognition, tax, tolerance, posting and reversal decisions and Payroll policy remain owner/accountant inputs. Real host, retained grants and Production require separate authorization.",
       "sessionTargetHours": 950,
-      "sessionTargetGapHours": 30.5
+      "sessionTargetGapHours": 28.5
     },
     "deadlineTargets": {
       "2026-12-02": 950,
@@ -201,9 +238,9 @@
       "2026-12-31": 0
     },
     "latestDevelopment": {
-      "head": "e70895aa43a186386969c56d3a42975b3305ea92",
-      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343460348",
-      "status": "FOCUSED_NATIVE_PASS_HELD_CANDIDATE"
+      "head": "65a92fe92a37e138febd02c1e9ddfda0f3cdcfd6",
+      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7344215096",
+      "status": "RESTRICTED_RUNTIME_NATIVE_PASS_HELD_CANDIDATE"
     },
     "priorVerifiedCheckpoint": {
       "head": "98fd12a5e7a10a3ab9aee31a704df97450918f34",
@@ -226,10 +263,10 @@
       }
     },
     "sessionReconciliation": {
-      "previousWorkingHours": 988.5,
+      "previousWorkingHours": 980.5,
       "newScopeHours": 0,
-      "retiredHours": 8,
-      "revisedWorkingHours": 980.5
+      "retiredHours": 2,
+      "revisedWorkingHours": 978.5
     }
   },
   "date": "2026-11-29",

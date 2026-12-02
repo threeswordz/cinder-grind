@@ -1,5 +1,20 @@
 # Construction ERP — live countdown to 0 hours
 
+## 2 Dec 2026 SGT — restricted API login native PASS
+
+**ERP forecast 980.5h + 0h scope − 2h verified estimated retirement = 978.5h remaining.** Includes 51h reserve. The gap to 950h is 28.5h, and the gap to the 7 December target is 128.5h. Technical prototype 8/8 and production readiness 3/10. Deadline RED.
+
+| Package | Previous | Retired | Remaining |
+| --- | ---: | ---: | ---: |
+| XP-01 | 1.5h | 0h | 1.5h |
+| XP-02 | 4h | 1h | 3h |
+| XP-03 | 2.5h | 1h | 1.5h |
+| **ERP** | **980.5h** | **2h** | **978.5h** |
+
+Work PostgreSQL 17.11 native integration 1/1 passed with distinct restricted API and CHECK database logins. PO draft, approval and revision, central/direct/partial receiving, signed CHECK, GR posting and reversal passed. The disposable grants leave the production hold in force. Distinct Linux accounts, actual Unix socket, independent review, and release admission remain outstanding. [Exact held head](https://github.com/threeswordz/cinder-grind/commit/65a92fe92a37e138febd02c1e9ddfda0f3cdcfd6) · [Evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7344215096) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+---
+
 ## 2 Dec 2026 SGT — opening-balance reconciliation on PostgreSQL
 
 **ERP forecast 982h + 0h scope − 1.5h verified estimated retirement = 980.5h remaining.** Session start 988.5h, cumulative retirement 8h. The gap to 950h is 30.5h and the gap to 7 December is 130.5h. Includes 51h reserve. Technical prototype 8/8, production readiness 3/10. Deadline RED.
