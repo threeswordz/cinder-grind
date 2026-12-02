@@ -1,5 +1,20 @@
 # Construction ERP — live countdown to 0 hours
 
+## 2 Dec 2026 SGT — restricted signed CHECK native PASS
+
+**ERP forecast 990.5h + 0h scope − 2h estimated retirement = 988.5h remaining.** Gap to 7 December: 138.5h. Reserve 51h included. Technical prototype 8/8, production readiness 3/10. Deadline RED.
+
+| Package | Previous | Retired | Remaining |
+| --- | ---: | ---: | ---: |
+| XP-01 | 5h | 2h | 3h |
+| XP-02 | 4h | 0h | 4h |
+| XP-03 | 2.5h | 0h | 2.5h |
+| **ERP** | **990.5h** | **2h** | **988.5h** |
+
+[Mac evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7342692149) 20/20 focused and 1/1 native integration PASS at `98fd12a5e7a10a3ab9aee31a704df97450918f34`: actual signed CHECK via restricted writer, rollback, replay, central return/recheck, GR posting/reversal. Production isolation/admission remain unproven. [Recovery key custody delta](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7342742007) at `1fb86c3d97dce3baf6ad9c6efe09993f97cd5d95`: paired archive excludes private signing key table data, restore refuses key-bearing TOC and verifies no keys restored. Parser 4/4 PASS; real dump/restore pending. No additional hours retired for recovery change. Batch remaining admission work before next native run. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+---
+
 ## 2 Dec 2026 SGT — private CHECK verifier native PASS, signed executor candidate
 
 **ERP forecast 991.5h + 0h scope − 1h estimated retirement = 990.5h remaining.** Gap to 7 December target: 140.5h. The 51h reserve is included. Technical prototype 8/8; production readiness 3/10. Deadline RED.
