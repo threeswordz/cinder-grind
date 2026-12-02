@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- mac-finance-parallel-first-checkpoint -->
+
+**ERP 958h → 0h; 907h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac `ERP_FINANCE_CONSOLIDATED_NATIVE_PASS` at `78cc4e25` (15/15), first three parallel snapshots integrated into held `fb8503e385cf110e0a0f43c528e52e5c9598a975`. ACC04 −3h, ACC08 −3h, DATA02 −0.5h, INF02 −1h, XP01 −0.5h. 966→958h; 900h stretch gap58h. [60-package ledger](https://github.com/threeswordz/cinder-grind/commit/99b6182e5c50dddf9e2b89c31633d200342c692b) · [Exact validation and integration evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349966881). No repeat Finance validation on unchanged source, new DATA/bank native proof and independent review remain. No production authorization.
+
+---
+
 <!-- 20261202-allocated-payment-draft -->
 
 **2 Dec 2026 SGT — ERP 966h → 0h; 915h package forecast + 51h reserve; M8/8 GL3/10.** ACC04 71→70.5h after 3/3 allocated-draft orchestration tests; ACC03 stays55h. Acceleration baseline 970.5→966h (−4.5h estimated future work); midnight target900h gap66h. [Exact 60-package ledger](https://github.com/threeswordz/cinder-grind/commit/ab1ce1105c98e8ed2ed26a6293c167c5e3f5572d), [implementation receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349405987). Held candidate `6d8d6591984ab7b65e0d813fb662a2ca63d52871`. Native/compiled API/web and prior driver result still pending; no integration hours credited; no Production authorization.
