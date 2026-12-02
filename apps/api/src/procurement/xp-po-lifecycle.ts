@@ -1,3 +1,4 @@
+import {touchXpRevisionPredecessor} from './xp-po-revision-fence';
 import {hasXpApprovedDemand,xpPrApprovalSelect} from '../authorization/xp-pr-approval-ancestry';
 import {createHash,randomUUID} from 'node:crypto';
 import {ConflictException,ForbiddenException} from '@nestjs/common';
@@ -125,6 +126,7 @@ export async function reviseConsolidatedPo(prisma:PrismaService,request:Authenti
     (source.approvalInstance?.approvalState==='REJECTED'&&bound.family.some(r=>r.cancelledAt&&r.approvalInstance?.approvalState==='APPROVED')))
    conflict('PO_REVISION_SOURCE_INVALID');
   await activeDemand(context,bound);await floors(context,bound);await financeGuard(context,bound);
+  if(!await touchXpRevisionPredecessor(tx,auth.companyId,source.id))conflict('XP_PO_SOURCE_CHANGED');
   const id=randomUUID();
   const inserted=await tx.purchaseOrder.create({data:{id,companyId:auth.companyId,projectId:null,scopeKind:'CONSOLIDATED',
    supplierId:source.supplierId,poNumber:source.poNumber,displayNumber:source.displayNumber,
