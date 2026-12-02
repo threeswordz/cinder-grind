@@ -6,13 +6,13 @@
   "goLive": "3/10",
   "canonicalIssueBaselineHours": 1495,
   "canonicalMachineLedgerReconciliation": "Historical Event278 1614.25h minus119.25h frozen technical closure=1495h canonical issue baseline. Historical-rate comparator1317h=1495-(55+55+80)+(1+4+7). Conditional optimization assumptions252h; 1065h conditional plus51h unallocated=1116h working. Net201h comparator gap not earned retirement. Historical machine ledger immutable. Full evidentiary rebaseline remains provisional. 30 Nov: distinct 16h provisional duplicate UAT execution allowance removed; conditional1049 +51 unallocated=1100; historical comparator1317 and prior252h assumption retained separately; no earned runtime retirement.",
-  "previousProvisionalHours": 1074.5,
-  "previousConditionalOptimizedHours": 1023.5,
+  "previousProvisionalHours": 970.5,
+  "previousConditionalOptimizedHours": 919.5,
   "newlyIdentifiedScopeHours": 0,
   "reworkHours": "not measured; separately priced additional rework zero at recorded checkpoints; repair within provisional shared allowance",
-  "estimatedRemainingWorkRetiredHours": 104,
-  "revisedProvisionalHours": 970.5,
-  "revisedConditionalOptimizedHours": 919.5,
+  "estimatedRemainingWorkRetiredHours": 2,
+  "revisedProvisionalHours": 968.5,
+  "revisedConditionalOptimizedHours": 917.5,
   "actualLaborHours": null,
   "events": [
     {
@@ -712,9 +712,13 @@
       "title": "Supplier/subcontract payments, cash/bank and reconciliation",
       "lane": 3,
       "historicalPostFreezeBaselineHours": 80,
-      "conditionalPlanningHours": 75,
-      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
-      "exit": "Approval limits, payment runs, bank reconciliations and idempotency"
+      "conditionalPlanningHours": 73,
+      "classification": "PARTIAL_VERIFIED_TECHNICAL_DELTA_PROVISIONAL_REMAINING_NOT_ACCEPTED",
+      "exit": "Approval limits, payment runs, bank reconciliations and idempotency",
+      "remaining": 73,
+      "head": "c08b214dd6794435dfb895fb1aad7c32fa79a016",
+      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348544839",
+      "next": "Synthetic candidate matcher tested. Canonical Payment snapshot, mapped bank intake, bank/account mapping and matching decision, exception workflow, payment-run controls, native validation and acceptance remain."
     },
     {
       "id": "ACC-05",
@@ -1034,7 +1038,7 @@
     "0": 0,
     "1": 1,
     "2": 4,
-    "3": 345,
+    "3": 343,
     "4": 162.5,
     "5": 26,
     "6": 147,
@@ -1051,7 +1055,7 @@
   },
   "lane3SuccessorBoundary": "ACC02–08 preparation/backlog, separate runtime entry; no implied approval from ACC01",
   "authority": "Owner authorized expanded 7 bounded lanes 29 Nov; first three technical implementation, four preparation; no statutory activation, real grants/posting or Production; 30 Nov accelerated model and duplicate forecast rebaseline authorized #414 comment7258957617, gates unchanged.",
-  "deadlineRisk": "RED; target gap 70.5h at current checkpoint, external gates and native runner availability unresolved.",
+  "deadlineRisk": "RED; midnight stretch target gap 68.5h; native validation and external decision gates unresolved.",
   "currentRelease": {
     "pr": 474,
     "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
@@ -1081,7 +1085,7 @@
     "mainIntegrationJob": 141383509155,
     "mainIntegrationArtifact": 15315063605,
     "successorEntry": "TECHNICAL_PREDECESSOR_PASS_BUSINESS_ENTRY_GATES_OPEN",
-    "heldCandidate": "dcfea99b23ef738058f03d8d7e4c6ba8a18532d9"
+    "heldCandidate": "c08b214dd6794435dfb895fb1aad7c32fa79a016"
   },
   "preparationEvidence": [
     {
@@ -1110,103 +1114,28 @@
     }
   ],
   "latestCoordinationCycle": {
-    "previousWorkingHours": 1074.5,
-    "revisedWorkingHours": 970.5,
-    "previousActiveHours": 12,
-    "revisedActiveHours": 12,
+    "previousWorkingHours": 970.5,
+    "revisedWorkingHours": 968.5,
     "newScopeHours": 0,
-    "retiredHours": 104,
+    "retiredHours": 2,
     "duplicateForecastReductionHours": 0,
     "actualLaborHours": null,
     "correctiveReworkHours": null,
-    "basis": "Synchronization only: previously posted issue #414 estimated future effort reductions; zero additional retirement in this update. Nine changed packages, all other rows preserved. No measured hours, new acceptance, or assumption change.",
-    "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348213847",
-    "integratedCandidate": "dcfea99b23ef738058f03d8d7e4c6ba8a18532d9",
+    "basis": "ACC04 offline synthetic bank/Payment candidate matching engine, 13/13 focused tests, exact source/test blob readback. No actual bank reconciliation or acceptance.",
+    "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348544839",
+    "integratedCandidate": "c08b214dd6794435dfb895fb1aad7c32fa79a016",
     "todayTargetHours": 900,
-    "todayGapHours": 70.5,
-    "previousCheckpoint": {
-      "previousWorkingHours": 1079.5,
-      "revisedWorkingHours": 1074.5,
-      "previousActiveHours": 12,
-      "revisedActiveHours": 12,
-      "newScopeHours": 0,
-      "retiredHours": 5,
-      "duplicateForecastReductionHours": 0,
-      "actualLaborHours": null,
-      "correctiveReworkHours": null,
-      "basis": "Owner Mac XP01 held-foundation build/unit/role-restore pass; scope activation remains held, XP03 unchanged.",
-      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7281185520",
-      "integratedCandidate": "2bde00349b91edce8357670a339a9029bf5fe090",
-      "todayTargetHours": 1000,
-      "todayGapHours": 74.5
-    },
+    "todayGapHours": 68.5,
+    "previousLedgerCommit": "bab1a32110315f8faeb779160a2d0deb8b4f6bc9",
     "packageReconciliation": [
       {
-        "id": "XP-01",
-        "before": 13,
-        "after": 1.5,
-        "previouslyRetired": 11.5,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343248802"
-      },
-      {
-        "id": "XP-02",
-        "before": 42,
-        "after": 3,
-        "previouslyRetired": 39,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7344215096"
-      },
-      {
-        "id": "XP-03",
-        "before": 30,
-        "after": 1.5,
-        "previouslyRetired": 28.5,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7344215096"
-      },
-      {
-        "id": "DATA-01",
-        "before": 19,
-        "after": 16,
-        "previouslyRetired": 3,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336213651"
-      },
-      {
-        "id": "DATA-02",
-        "before": 20,
-        "after": 15,
-        "previouslyRetired": 5,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7347667928"
-      },
-      {
-        "id": "INF-02",
-        "before": 15,
-        "after": 9,
-        "previouslyRetired": 6,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7347410866"
-      },
-      {
-        "id": "INF-05",
-        "before": 4,
-        "after": 3,
-        "previouslyRetired": 1,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336328972"
-      },
-      {
-        "id": "HR-01",
-        "before": 29.5,
-        "after": 27.5,
-        "previouslyRetired": 2,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336404220"
-      },
-      {
-        "id": "ACC-08",
-        "before": 27,
-        "after": 19,
-        "previouslyRetired": 8,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348213847"
+        "id": "ACC-04",
+        "before": 75,
+        "after": 73,
+        "newlyRetired": 2,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348544839"
       }
-    ],
-    "previousLedgerCommit": "3510a87be531c354b39e943916b0eda4b602ce14",
-    "additionalRetirementThisUpdate": 0
+    ]
   },
   "duplicateForecastReductionHours": 0,
   "acceleratedTargets": [
