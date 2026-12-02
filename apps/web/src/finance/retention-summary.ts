@@ -4,6 +4,7 @@ const scale = 1000000000000000000n;
 function units(value: string | null): bigint | null {
   if (typeof value !== 'string' || !/^(?:0|[1-9]\d{0,29})(?:\.\d{1,18})?$/.test(value)) return null;
   const [whole, fraction = ''] = value.split('.');
+  if (whole === undefined) return null;
   return BigInt(whole) * scale + BigInt(fraction.padEnd(18, '0'));
 }
 function format(value: bigint) {

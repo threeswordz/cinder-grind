@@ -15,6 +15,7 @@ function units(value: string): bigint | null {
   if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d{0,29})(?:\.\d{1,18})?$/.test(value)) return null;
   const negative = value.startsWith('-');
   const [whole, fraction = ''] = (negative ? value.slice(1) : value).split('.');
+  if (whole === undefined) return null;
   const amount = BigInt(whole) * SCALE + BigInt(fraction.padEnd(18, '0'));
   return negative ? -amount : amount;
 }

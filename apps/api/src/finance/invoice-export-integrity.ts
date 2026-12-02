@@ -14,6 +14,7 @@ function cents(value: DecimalValue): bigint | null {
   if (!/^-?(?:0|[1-9]\d{0,29})(?:\.\d{1,2})?$/.test(text)) return null;
   const negative = text.startsWith('-');
   const [whole, fraction = ''] = (negative ? text.slice(1) : text).split('.');
+  if (whole === undefined) return null;
   const amount = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));
   return negative ? -amount : amount;
 }
