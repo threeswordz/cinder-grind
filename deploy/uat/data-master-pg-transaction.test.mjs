@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {executeOwnedCanonicalMasterTransaction as execute} from './data-master-pg-transaction.mjs';
+import {executeOwnedCanonicalMasterTransaction as execute,executeOwnedCanonicalMasterServiceTransaction as executeService} from './data-master-pg-transaction.mjs';
 import {prepareSyntheticMasterTransaction as prepare} from './data-master-transaction.mjs';
 const identity='1'.repeat(32),companyCode='SYN_PG_BIND',companyId=randomUUID();
 const headers={company:'companyCode,companyName,baseCurrencyCode,isActive',uom:'companyCode,uomCode,uomName,decimalPlaces,isActive',supplier:'companyCode,supplierCode,supplierName,shortName,isActive',employee:'companyCode,employeeCode,employeeName,jobTitle,isActive',material:'companyCode,materialCode,materialName,description,defaultUomCode,materialCategory,isActive',documentType:'companyCode,documentTypeCode,documentTypeName,isActive',customer:'companyCode,customerCode,customerName,isActive',status:'companyCode,entityType,statusCode,isActive',project:'companyCode,projectCode,projectName,customerCode,statusCode,contractValue,contractCurrencyCode,plannedStartDate,plannedCompletionDate,location,description,isActive',warehouse:'companyCode,warehouseCode,warehouseName,projectCode,isSiteWarehouse,location,isActive',wbs:'companyCode,projectCode,wbsCode,wbsName,parentWbsCode,isActive',costCode:'companyCode,costCode,costName,isActive',boq:'companyCode,projectCode,boqName,currencyCode',boqSection:'companyCode,projectCode,sectionCode,sectionName,sortOrder,isActive',boqItem:'companyCode,projectCode,sectionCode,itemCode,description,quantity,uomCode,rate,wbsCode,costCode,sortOrder,isActive'};
@@ -28,3 +28,19 @@ function fixture(options={}){
 test('recording PostgreSQL contract binds all 14 projections and canonical callback to one Serializable transaction',async()=>{const x=fixture();const v=await execute(x.input,x);assert.equal(v.status,'SYNTHETIC_TRANSACTION_RECONCILED');assert.deepEqual(x.counts(),{transactionCalls:1,reads:28,writes:1});});
 test('fixture marker, wrong Company ID, wrong URL and missing writer hold before any callback',async()=>{for(const [options,change] of [[{badFixture:true},{}],[{},{expectedCompanyId:randomUUID()}],[{},{url:'postgresql://fixture:synthetic@127.0.0.1:5432/retained'}]]){const x=fixture(options);assert.equal((await execute({...x.input,...change},x)).status,'HOLD');assert.equal(x.counts().writes,0);assert.equal(x.counts().reads,0);}const x=fixture();assert.equal((await execute(x.input,{prisma:x.prisma})).status,'HOLD');assert.equal(x.counts().transactionCalls,0);});
 test('projection row bound, writer failure and missing same-transaction readback fail closed',async()=>{for(const options of [{excessRows:true},{writerFail:true},{badReadback:true}]){const x=fixture(options);assert.equal((await execute(x.input,x)).status,'HOLD');assert.equal(x.counts().writes,options.excessRows?0:1);}});
+
+test('explicit service path owns one transaction and reuses exact scoped snapshot/canonical callback',async()=>{
+ const x=fixture();const old={NODE_ENV:process.env.NODE_ENV,DATA_INTAKE_CANONICAL_IMPORT_TEST:process.env.DATA_INTAKE_CANONICAL_IMPORT_TEST,DATA_INTAKE_FIXTURE_DATABASE_URL:process.env.DATA_INTAKE_FIXTURE_DATABASE_URL};
+ const context={auth:{companyId}};
+ const master={withOwnedCanonicalMasterCreateTransaction:async(ctx,target,work)=>{
+  assert.equal(ctx,context);assert.deepEqual(target,{identity,companyCode,companyId});
+  return x.prisma.$transaction(tx=>work({tx,canonicalCreate:(kind,row)=>x.canonicalCreate({tx,kind,row,companyCode,companyId})}),{isolationLevel:'Serializable'});
+ }};
+ try{
+  process.env.NODE_ENV='test';process.env.DATA_INTAKE_CANONICAL_IMPORT_TEST='YES';process.env.DATA_INTAKE_FIXTURE_DATABASE_URL=x.input.url;
+  assert.equal((await executeService(x.input,{master,context:{auth:{companyId:randomUUID()}}})).status,'HOLD');
+  assert.equal(x.counts().transactionCalls,0);
+  const result=await executeService(x.input,{master,context});assert.equal(result.status,'SYNTHETIC_TRANSACTION_RECONCILED');
+  assert.deepEqual(x.counts(),{transactionCalls:1,reads:28,writes:1});
+ }finally{for(const [k,v] of Object.entries(old)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+});

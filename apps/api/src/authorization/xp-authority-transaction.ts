@@ -194,8 +194,8 @@ export async function withXpAuthorityAdminWrite<T>(
 }
 
 
-/** Internal test-only master create boundary. The database identity query is
- * deliberately before the shared fence and any business/actor read. These
+/** Internal test-only master create boundary. The first SQL statement conditionally acquires the shared fence only
+ * for the exact owned database before any business/actor read. These
  * four master types do not mutate XP authority. No employee/project writer
  * or shared-to-exclusive upgrade is admitted; no epoch advance on replay. */
 export async function withOwnedMasterCreateAuthority<T>(
@@ -211,16 +211,21 @@ export async function withOwnedMasterCreateAuthority<T>(
   if (!address || original.companyId !== pinned.companyId ||
       !permissions.some(permission => original.permissions.includes(permission))) denied();
   return prisma.$transaction(async tx => {
-    const proof = await tx.$queryRaw<OwnedMasterFixtureProof[]>`
+    // One first statement: a bad fixture must not acquire a Company fence.
+    // Do not take a separate pre-fence Serializable snapshot of business data.
+    const rows = await tx.$queryRaw<(OwnedMasterFixtureProof & { epoch: bigint | null })[]>`
       SELECT current_database() AS db, host(inet_server_addr()) AS address,
              current_setting('data_intake_fixture.identity', true) AS identity,
-             current_setting('data_intake_fixture.podman_address', true) AS podman_address
+             current_setting('data_intake_fixture.podman_address', true) AS podman_address,
+             CASE WHEN current_database() = ${'data_intake_' + pinned.identity}::text
+               AND current_setting('data_intake_fixture.identity', true) = ${pinned.identity}::text
+               AND host(inet_server_addr()) = ${address}::text
+               AND (${address}::text = '127.0.0.1' OR current_setting('data_intake_fixture.podman_address', true) = ${address}::text)
+               THEN public.xp_authority_epoch_shared(${pinned.companyId}::uuid)
+               ELSE NULL END AS epoch
     `;
-    if (!matchesOwnedMasterFixture(pinned, address, proof)) denied();
-    const rows = await tx.$queryRaw<{ epoch: bigint }[]>`
-      SELECT public.xp_authority_epoch_shared(${pinned.companyId}::uuid) AS epoch
-    `;
-    if (rows.length !== 1 || typeof rows[0]?.epoch !== 'bigint' || rows[0].epoch < 0n) denied();
+    if (!matchesOwnedMasterFixture(pinned, address, rows) ||
+        typeof rows[0]?.epoch !== 'bigint' || rows[0].epoch < 0n) denied();
     const { effective, expiresAt } = await resolveLive(tx, original, false);
     if (!permissions.some(permission => effective.permissions.includes(permission))) denied();
     const company = await tx.company.findFirst({
