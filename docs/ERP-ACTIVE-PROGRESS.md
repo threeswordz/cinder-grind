@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- parallel-round1-final-integration -->
+
+**ERP 944.5h → 0h; 893.5h package forecast + 51h reserve; M8/8 GL3/10.** Five final Builder handoffs integrated, 47 distinct changed files at `434b21d5807e5a162ec8d6704f36558b2884366f`. ERP 950.5h +0 −6h =944.5h (DATA01 −1, DATA02 −1, INF02 −1, XP04 −2, SEC04 −1). Builder-reported exact tested component evidence reused; HR additional 3h conditional, potential 941.5h. Gap to 7 Dec 850h:94.5h. [Coordinator receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7352122625) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). No combined runtime acceptance or release approval.
+
+---
+
 <!-- gl04-combined-offline-role-matrix-checkpoint -->
 
 **ERP 950.5h → 0h; 899.5h package forecast + 51h reserve; M8/8 GL3/10.** Local Node v22.16.0 GL04 combined offline synthetic preflight 23/23 PASS, four exact published blobs at `6a82c850e7fec7c92a19038767949e858714b09e`. ROLE01 26→25.5h; ERP 951→950.5h, management stretch 900h gap50.5h. [Exact receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7351355697) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Actual retained role matrix and independent review remain pending; no human UAT or production authorization.
