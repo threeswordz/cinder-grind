@@ -1,5 +1,6 @@
 // Disposable-only batch transaction contract. No live ERP writer or credentials.
-import {rehearseMappedMasterBatch} from './data-master-intake.mjs';
+import {rehearsePersistedMasterBatch} from './data-master-intake.mjs';
+export const prepareSyntheticMasterTransaction=({companyCode,source,target})=>rehearsePersistedMasterBatch({companyCode,source,target});
 const keys={company:['companyCode'],status:['companyCode','entityType','statusCode'],uom:['companyCode','uomCode'],customer:['companyCode','customerCode'],supplier:['companyCode','supplierCode'],employee:['companyCode','employeeCode'],documentType:['companyCode','documentTypeCode'],costCode:['companyCode','costCode'],material:['companyCode','materialCode'],project:['companyCode','projectCode'],warehouse:['companyCode','warehouseCode'],wbs:['companyCode','projectCode','wbsCode'],boq:['companyCode','projectCode'],boqSection:['companyCode','projectCode','sectionCode'],boqItem:['companyCode','projectCode','itemCode']};
 const token=(kind,row)=>JSON.stringify(keys[kind].map(k=>row[k]));
 const require=(ok,code)=>{if(!ok)throw Error(code);};
@@ -41,7 +42,7 @@ export async function executeSyntheticMasterTransaction(input,adapter){
    require(proof?.identity===identity&&proof.companyCode===companyCode&&proof.disposable===true,'FIXTURE');
    const before=await tx.snapshot(companyCode);
    const pinned={companyCode,source,receipt,expectedPlanFingerprint};
-   const rehearsal=rehearseMappedMasterBatch({...pinned,target:before});
+   const rehearsal=rehearsePersistedMasterBatch({...pinned,target:before});
    require(['SYNTHETIC_BATCH_REHEARSED','SYNTHETIC_BATCH_REPLAY_NOOP'].includes(rehearsal.status),'BEFORE');
    const actions=orderedSyntheticAdds(before,rehearsal.snapshot);
    require(actions.length===rehearsal.simulatedInsertCount,'COUNT');
@@ -51,7 +52,7 @@ export async function executeSyntheticMasterTransaction(input,adapter){
     require(result?.created===true,'CREATE');
    }
    const after=await tx.snapshot(companyCode);
-   const reconciled=rehearseMappedMasterBatch({...pinned,target:after});
+   const reconciled=rehearsePersistedMasterBatch({...pinned,target:after});
    require(reconciled.status==='SYNTHETIC_BATCH_REPLAY_NOOP'&&reconciled.afterFingerprint===receipt.afterFingerprint,'AFTER');
    return {status:actions.length?'SYNTHETIC_TRANSACTION_RECONCILED':'SYNTHETIC_TRANSACTION_REPLAY_NOOP',simulatedInsertCount:actions.length,afterFingerprint:reconciled.afterFingerprint,planFingerprint:expectedPlanFingerprint,actualImport:false,productionAuthorized:false};
   });
