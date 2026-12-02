@@ -113,26 +113,37 @@ function hold(code) {
   };
 }
 
+// Read-only projections can be reused inside an owned Serializable write
+// transaction. The caller owns transaction isolation and canonical writes.
+export async function readOwnedMasterSnapshot(tx, identity, companyCode, expectedCompanyId) {
+  if (typeof companyCode !== 'string' || !companyCodePattern.test(companyCode) ||
+      typeof identity !== 'string' || !identityPattern.test(identity)) return {hold: 'INTAKE_SCOPE_INVALID'};
+  if (!await isDataIntakeFixture(tx, identity)) return {hold: 'DISPOSABLE_DATABASE_REQUIRED'};
+  const companies = await tx.$queryRaw`
+    SELECT id, company_code "companyCode", company_name "companyName",
+           base_currency_code "baseCurrencyCode", is_active "isActive"
+    FROM public.companies WHERE company_code = ${companyCode}
+  `;
+  const [company] = companies;
+  if (companies.length !== 1 || !company?.isActive || company.companyCode !== companyCode ||
+      typeof company.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(company.id) ||
+      (expectedCompanyId !== undefined && company.id !== expectedCompanyId)) return {hold: 'TARGET_COMPANY_NOT_ACTIVE_OR_SCOPE_MISMATCH'};
+  const {id, ...publicCompany} = company;
+  const target = {company: [publicCompany]};
+  for (const [kind, query] of Object.entries(projections)) {
+    const rows = await tx.$queryRawUnsafe(`${query} ORDER BY r.id LIMIT ${MAX_TARGET_ROWS + 1}`, id);
+    if (rows.length > MAX_TARGET_ROWS) return {hold: 'TARGET_ROW_LIMIT'};
+    target[kind] = rows.map(row => ({...row, companyCode}));
+  }
+  return {target};
+}
+
 async function snapshot(prisma, identity, companyCode) {
   return prisma.$transaction(async tx => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-    if (!await isDataIntakeFixture(tx, identity)) {
-      return {hold: 'DISPOSABLE_DATABASE_REQUIRED'};
-    }
-    const [company] = await tx.$queryRaw`
-      SELECT id, company_code "companyCode", company_name "companyName",
-             base_currency_code "baseCurrencyCode", is_active "isActive"
-      FROM public.companies WHERE company_code = ${companyCode}
-    `;
-    if (!company?.isActive) return {hold: 'TARGET_COMPANY_NOT_ACTIVE'};
-    const {id, ...publicCompany} = company;
-    const target = {company: [publicCompany]};
-    for (const [kind, query] of Object.entries(projections)) {
-      const rows = await tx.$queryRawUnsafe(`${query} ORDER BY r.id LIMIT ${MAX_TARGET_ROWS + 1}`, id);
-      if (rows.length > MAX_TARGET_ROWS) return {hold: 'TARGET_ROW_LIMIT'};
-      target[kind] = rows.map(row => ({...row, companyCode}));
-    }
-    return {target};
+    const result = await readOwnedMasterSnapshot(tx, identity, companyCode);
+    // Preserve existing read-only receipt semantics.
+    return result.hold === 'TARGET_COMPANY_NOT_ACTIVE_OR_SCOPE_MISMATCH' ? {hold: 'TARGET_COMPANY_NOT_ACTIVE'} : result;
   }, {isolationLevel: 'RepeatableRead'});
 }
 
