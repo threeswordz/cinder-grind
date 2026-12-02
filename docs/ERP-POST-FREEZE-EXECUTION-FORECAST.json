@@ -2,15 +2,15 @@
   "currentAcceleratedCheckpoint": {
     "date": "2026-12-02",
     "timezone": "Asia/Singapore",
-    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343340684",
-    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7342692149",
+    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343460348",
+    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343340684",
     "branch": "work-xp-check-writer-20261202",
-    "head": "121a6ca83a230cee3ce37cfa67636bd34d115d2c",
-    "tree": "1fcc52c36dd2ce55208f460dace297d6401ed883",
-    "previousWorkingHours": 988.5,
+    "head": "e70895aa43a186386969c56d3a42975b3305ea92",
+    "tree": "e7249a8f8e05720b46075c5f63737b8cd29053ea",
+    "previousWorkingHours": 982,
     "newScopeHours": 0,
-    "retiredHours": 6.5,
-    "revisedWorkingHours": 982.0,
+    "retiredHours": 1.5,
+    "revisedWorkingHours": 980.5,
     "unallocatedHours": 51,
     "verifiedProof": {
       "source": "Work focused/native",
@@ -39,6 +39,12 @@
         "marker": "INF02_ENCRYPTED_KEYLESS_CANONICAL_RESTORE_PASS",
         "offsiteCopyVerified": false,
         "productionAuthorized": false
+      },
+      "data02": {
+        "head": "e70895aa43a186386969c56d3a42975b3305ea92",
+        "focusedNativeTestsPassed": 1,
+        "readOnly": true,
+        "actualImport": false
       }
     },
     "acceptedNewPackages": 0,
@@ -95,6 +101,19 @@
         "date": "2026-12-02",
         "retired": 2.5,
         "formalAcceptance": false
+      },
+      {
+        "id": "ERP-PROG-20261202-DATA02-OPENING-BALANCE",
+        "date": "2026-12-02",
+        "package": "DATA-02",
+        "before": 18,
+        "after": 16.5,
+        "retired": 1.5,
+        "source": "e70895aa43a186386969c56d3a42975b3305ea92",
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343460348",
+        "formalAcceptance": false,
+        "basis": "Read-only exact-satang reconciliation of a sealed synthetic journal on PostgreSQL 17.11.",
+        "next": "Accountant-approved Company/account and cutover mapping and retained opening-balance evidence."
       }
     ],
     "affectedPackages": [
@@ -112,6 +131,11 @@
         "id": "INF-02",
         "before": 14,
         "after": 11.5
+      },
+      {
+        "id": "DATA-02",
+        "before": 18,
+        "after": 16.5
       }
     ],
     "unaffectedGatedPackages": [
@@ -140,10 +164,6 @@
         "remaining": 16
       },
       {
-        "id": "DATA-02",
-        "remaining": 18
-      },
-      {
         "id": "INF-05",
         "remaining": 3
       },
@@ -167,11 +187,11 @@
       "status": "HELD_IMPLEMENTATION_CONTINUES",
       "targetDate": "2026-12-07",
       "targetWorkingHours": 850,
-      "remainingRetirementToTarget": 132.0,
+      "remainingRetirementToTarget": 130.5,
       "firstGate": "Prove Linux signer/API UID separation and full restricted procurement/receiving admission on an isolated candidate.",
       "decisionBlocker": "ACC02 recognition, tax, tolerance, posting and reversal decisions and Payroll policy remain owner/accountant inputs. Real host, retained grants and Production require separate authorization.",
       "sessionTargetHours": 950,
-      "sessionTargetGapHours": 32.0
+      "sessionTargetGapHours": 30.5
     },
     "deadlineTargets": {
       "2026-12-02": 950,
@@ -181,8 +201,8 @@
       "2026-12-31": 0
     },
     "latestDevelopment": {
-      "head": "121a6ca83a230cee3ce37cfa67636bd34d115d2c",
-      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343340684",
+      "head": "e70895aa43a186386969c56d3a42975b3305ea92",
+      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343460348",
       "status": "FOCUSED_NATIVE_PASS_HELD_CANDIDATE"
     },
     "priorVerifiedCheckpoint": {
@@ -204,6 +224,12 @@
         "positiveFencedCheck": true,
         "runtimeAdmission": false
       }
+    },
+    "sessionReconciliation": {
+      "previousWorkingHours": 988.5,
+      "newScopeHours": 0,
+      "retiredHours": 8,
+      "revisedWorkingHours": 980.5
     }
   },
   "date": "2026-11-29",
