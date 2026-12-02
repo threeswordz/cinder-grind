@@ -183,6 +183,7 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
  try{
   await db.$connect();
   await admitFixture(db);
+  const signedOnly=process.env.XP_TEST_SIGNED_CHECK_ONLY==='YES';
   const f=await receivingFixture(db,true);
   const {company,project,unassigned:second,buyer,buyerChecker,store,jai,pm}=f;
   await db.role.update({where:{id:jai.role.id},data:{roleCode:'PROCUREMENT_OFFICER'}});
@@ -241,6 +242,12 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    assert.equal(decision.approvalState,'APPROVED');
   };
   await approve();
+  const browserActor=async(actor:Actor,journey:Record<string,unknown>)=>{
+   const effective=await f.sessions.resolve(actor.session.sessionToken);assert.ok(effective);
+   await runBrowser({api:base,actor:{userId:effective.userId,companyId:effective.companyId,permissions:effective.permissions,roleCodes:effective.roleCodes},
+    sessionToken:actor.session.sessionToken,csrfToken:actor.session.csrfToken,...journey});
+  };
+  if(!signedOnly){
   const originalId=id,originalPath=path;
   const originalOrder=await db.purchaseOrder.findUniqueOrThrow({where:{id}});
   const dispatch={...key(),kind:'DISPATCH',channel:'EMAIL',recipient:'supplier@example.invalid',evidenceReference:'Synthetic external send'};
@@ -264,11 +271,6 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   assert.equal(file.status,200);assert.equal(await file.text(),evidenceBytes);
   assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'DOCUMENT',action:'DOWNLOAD',
    entityId:(await db.xpPoDispatchAttachment.findUniqueOrThrow({where:{eventId:sent.id}})).documentId}}),1);
-  const browserActor=async(actor:Actor,journey:Record<string,unknown>)=>{
-   const effective=await f.sessions.resolve(actor.session.sessionToken);assert.ok(effective);
-   await runBrowser({api:base,actor:{userId:effective.userId,companyId:effective.companyId,permissions:effective.permissions,roleCodes:effective.roleCodes},
-    sessionToken:actor.session.sessionToken,csrfToken:actor.session.csrfToken,...journey});
-  };
   await browserActor(jai,{journey:'pdf',orderId:originalId,pdfName:row.pdfFileName});
   await browserActor(jai,{journey:'evidence',orderId:originalId,eventId:sent.id,expectedEvidence:evidenceBytes});
   assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'DOCUMENT',action:'DOWNLOAD',
@@ -293,10 +295,34 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   await call(f.viewer,originalPath+'/dispatch/'+sent.id+'/evidence','GET',undefined,403);
   t.diagnostic('Manual dispatch, protected bytes, exact replay, historical acknowledgement and revision/scope denials');
   t.diagnostic('Restricted reader: real SQL login, full-scope read, partial-scope denial, anonymous denial, internal proof write denied and production preflight held');
+  }
   for(const projectId of [project.id,second.id]){
    await call(f.config,'/inventory/receiving/projects/'+projectId+'/enable','POST',{...key(),reason:'Disposable XP verification'});
   }
 
+  // The owner fixture provisions only synthetic roles. The actual CHECK runs
+  // in a separate process with a restricted connection and read-only storage.
+  const runSigned=async(actor:Actor,childId:string,command:{requestKey:string;expectedRootVersion:number;reason:string},
+    expected:'commit'|'deny',options:{wrongKey?:boolean;csrf?:string;company?:string}={})=>{
+   const env={NODE_ENV:'test',XP_TEST_SIGNED_CHECK_ONLY:'YES',XP_TEST_IDENTITY:process.env.XP_TEST_IDENTITY!,
+    XP_TEST_PODMAN_SERVER_ADDR:process.env.XP_TEST_PODMAN_SERVER_ADDR??'127.0.0.1',
+    DATABASE_URL:process.env.XP_TEST_WRITER_DATABASE_URL!,STORAGE_ROOT:process.env.STORAGE_ROOT!,
+    XP_CHECK_KEY_FILE:options.wrongKey?process.env.XP_CHECK_BAD_KEY_FILE!:process.env.XP_CHECK_KEY_FILE!,
+    XP_CHECK_KEY_ID:process.env.XP_CHECK_KEY_ID!,XP_CHECK_TARGET_ID:process.env.XP_CHECK_TARGET_ID!};
+   const script=resolve(__dirname,'../../../../deploy/security/xp-signed-check-fixture-worker.mjs');
+   const result=await new Promise<{code:number|null;output:string}>((ok,fail)=>{
+    const worker=spawn(process.execPath,[script],{env,stdio:['pipe','pipe','ignore']});
+    let output='';const timer=setTimeout(()=>worker.kill('SIGKILL'),30000);
+    worker.stdout.on('data',chunk=>{output+=String(chunk);if(output.length>2048)worker.kill('SIGKILL');});
+    worker.on('error',error=>{clearTimeout(timer);fail(error);});
+    worker.stdin.on('error',()=>worker.kill('SIGKILL'));
+    worker.on('close',code=>{clearTimeout(timer);ok({code,output:output.trim()});});
+    worker.stdin.end(JSON.stringify({companyId:options.company??company.id,sessionToken:actor.session.sessionToken,
+     csrfToken:options.csrf??actor.session.csrfToken,childId,command}));
+   });
+   assert.deepEqual(result,expected==='commit'?{code:0,output:'XP_SIGNED_CHECK_WORKER_COMMITTED'}:
+    {code:3,output:'XP_SIGNED_CHECK_WORKER_DENIED'});
+  };
   type Child={id:string;version:number;projectId:string};
   type Root={id:string;version:number;status:string;children:Child[];evidence:Array<{id:string;purpose:string}>};
   const receiptHistory:string[]=[];
@@ -328,7 +354,9 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
     await call(f.viewer,inventory+'/projects/'+second.id+'/children','GET',undefined,403);
     await call(f.viewer,rootPath,'GET',undefined,403);
    }
-   await call(jai,inventory+'/children/'+root.children[0]!.id+'/check','POST',{...key(),expectedRootVersion:root.version,reason:'Missing evidence must hold'},403);
+   const missing={...key(),expectedRootVersion:root.version,reason:'Missing evidence must hold'};
+   if(signedOnly)await runSigned(jai,root.children[0]!.id,missing,'deny');
+   else await call(jai,inventory+'/children/'+root.children[0]!.id+'/check','POST',missing,403);
    for(const purpose of ['DELIVERY_NOTE','RECEIVER_SIGNATURE','CONDITION_PHOTO']){
     const form=new FormData();
     form.append('metadata',JSON.stringify({...key(),expectedVersion:root.version,documentTypeId:f.documentType.id,purpose,
@@ -344,7 +372,26 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    assert.equal(evidenceResponse.status,200);
    assert.match(await evidenceResponse.text(),/^%PDF-1.7/);
    const check=async()=>{
-    await call(jai,inventory+'/children/'+root.children[0]!.id+'/check','POST',{...key(),expectedRootVersion:root.version,reason:'Independent physical check'});
+    const command={...key(),expectedRootVersion:root.version,reason:'Independent physical check'};
+    if(signedOnly){
+     const childId=root.children[0]!.id;
+     const snapshot=async()=>({root:await db.xpDeliveryRoot.findUniqueOrThrow({where:{id:rootId},select:{version:true,status:true}}),
+      checks:await db.xpRootCheck.count({where:{rootId}}),origins:await db.xpReceivingCheckOrigin.count(),
+      bindings:await db.xpChildVerifiedBinding.count({where:{rootId}}),events:await db.receivingDeliveryEvent.count(),
+      audits:await db.auditLog.count()});
+     const before=await snapshot();
+     await runSigned(jai,childId,command,'deny',{csrf:'A'.repeat(43)});
+     await runSigned(store,childId,command,'deny');
+     await runSigned(jai,childId,command,'deny',{wrongKey:true});
+     assert.deepEqual(await snapshot(),before,'Denied signature must roll back root, proof, events and audit');
+     await runSigned(jai,childId,command,'commit');
+     const committed=await snapshot();
+     assert.equal(committed.checks,before.checks+1);assert.equal(committed.origins,before.origins+1);
+     assert.equal(committed.bindings,before.bindings+root.children.length);
+     await runSigned(jai,childId,command,'commit');
+     await runSigned(jai,childId,{...command,reason:'Changed replay'},'deny');
+     assert.deepEqual(await snapshot(),committed,'Exact replay must not duplicate proof or history');
+    }else await call(jai,inventory+'/children/'+root.children[0]!.id+'/check','POST',command);
     root=await call<Root>(store,rootPath);
     assert.equal(root.status,'CHECKED');
     const stored=await db.xpRootCheck.findFirstOrThrow({where:{rootId,rootVersion:root.version}});
@@ -369,7 +416,7 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
      error=>error instanceof Prisma.PrismaClientKnownRequestError&&error.code==='P2010'&&
       String(error.meta?.code)==='42501'&&String(error.meta?.message).includes(reason));
     };
-    if(returnFirst){
+    if(returnFirst&&!signedOnly){
      await rejectOrigin(randomUUID(),effective.roleCodes,effective.permissions,'fresh proof required');
      await rejectOrigin(stored.id,effective.roleCodes,effective.permissions,'fresh proof required');
      await rejectOrigin(randomUUID(),[...effective.roleCodes,'FABRICATED_ROLE'],effective.permissions,'authority invalid');
@@ -457,6 +504,13 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   await receive(central.id,[[project.id,18],[second.id,2]],true);
   await reversePosted();
   t.diagnostic('Central capture, missing evidence denial, check, return, recheck, GR and reversal verified');
+  if(signedOnly){
+   assert.equal(receiptHistory.length,2);
+   assert.equal(await db.xpRootCheck.count(),2);
+   assert.equal(await db.xpReceivingCheckOrigin.count(),2);
+   t.diagnostic('XP_SIGNED_CHECK_RESTRICTED_NATIVE_PASS');
+   return;
+  }
   await receive(f.warehouse.id,[[project.id,18]]);
   await receive(otherSite.id,[[second.id,2]]);
   await reversePosted();
