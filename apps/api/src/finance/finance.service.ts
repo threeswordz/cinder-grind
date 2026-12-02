@@ -13,6 +13,7 @@ import { NumberSequenceService } from '../administration/number-sequence.service
 import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { invoiceExportReconciled } from './invoice-export-integrity';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
@@ -269,7 +270,7 @@ export class FinanceService {
         { id: 'asc' },
       ],
     });
-    return rows.map(({ paymentAllocations, ...row }) => {
+    const balances = rows.map(({ paymentAllocations, ...row }) => {
       const allocatedAmount = paymentAllocations.reduce(
         (sum, allocation) => sum.plus(allocation.allocatedAmount),
         new Prisma.Decimal(0),
@@ -278,8 +279,17 @@ export class FinanceService {
         ...row,
         allocatedAmount,
         outstandingAmount: row.totalAmount.minus(allocatedAmount),
+        allocations: paymentAllocations,
       };
     });
+    // Bounded export path only. Keep ordinary JSON reporting available for investigation.
+    if (take !== undefined && !invoiceExportReconciled(balances)) {
+      throw new UnprocessableEntityException({
+        code: 'AP_EXPORT_INCONSISTENT',
+        detail: 'Invoice amounts or approved allocations do not reconcile; export withheld.',
+      });
+    }
+    return balances.map(({ allocations, ...row }) => row);
   }
 
   async exportAccountsPayable(context: AuditContext, projectId: string): Promise<Buffer> {

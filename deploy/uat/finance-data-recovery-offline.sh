@@ -5,6 +5,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$repo"
 node --experimental-strip-types --test \
   apps/api/src/finance/accounts-receivable-csv.test.mjs \
+  apps/api/src/finance/invoice-export-integrity.test.mjs \
   apps/api/src/finance/cash-flow-csv.test.mjs \
   apps/api/src/finance/cash-flow-export-integrity.test.mjs \
   apps/web/src/finance/finance-balance-summary.test.mjs \
