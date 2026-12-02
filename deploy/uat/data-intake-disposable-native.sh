@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Creates its own PostgreSQL cluster. No existing database is consumed.
+set -euo pipefail
+umask 077
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+pgbin=${DATA_INTAKE_PG_BIN:-$(pg_config --bindir)}
+[[ $("$pgbin/postgres" --version) == "postgres (PostgreSQL) 17.11"* ]]
+stage=$(mktemp -d "${TMPDIR:-/tmp}/erp-data-intake.XXXXXX")
+server_pid=
+cleanup() {
+  if [[ -n $server_pid ]]; then
+    kill "$server_pid" 2>/dev/null || true
+    wait "$server_pid" 2>/dev/null || true
+  fi
+  rm -rf -- "$stage"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+unset PGSERVICE PGSERVICEFILE PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGOPTIONS
+unset DATA_INTAKE_FIXTURE_DATABASE_URL DATA_INTAKE_FIXTURE_IDENTITY XP_MIGRATION_DATABASE_URL DIRECT_URL
+identity=$(node -p 'require("node:crypto").randomBytes(16).toString("hex")')
+password=$(node -p 'require("node:crypto").randomBytes(24).toString("hex")')
+database=data_intake_$identity
+port=$(node -e 'const s = require("node:net").createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });')
+printf '%s\n' "$password" > "$stage/password"
+"$pgbin/initdb" -D "$stage/pg" --no-locale -E UTF8 -U postgres --pwfile="$stage/password" --auth=scram-sha-256 >/dev/null
+"$pgbin/postgres" -D "$stage/pg" -h 127.0.0.1 -p "$port" -c unix_socket_directories= > "$stage/postgres.log" 2>&1 &
+server_pid=$!
+
+export PGHOST=127.0.0.1 PGPORT="$port" PGUSER=postgres PGPASSWORD="$password"
+ready=false
+for _ in {1..60}; do
+  if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
+  if "$pgbin/pg_isready" -q; then ready=true; break; fi
+  sleep .25
+done
+if [[ $ready != true ]]; then cat "$stage/postgres.log" >&2; exit 1; fi
+"$pgbin/createdb" "$database"
+"$pgbin/psql" -Xq -d "$database" -v ON_ERROR_STOP=1 -c "ALTER DATABASE \"$database\" SET data_intake_fixture.identity = '$identity'"
+export DATA_INTAKE_FIXTURE_IDENTITY="$identity"
+export DATA_INTAKE_FIXTURE_DATABASE_URL="postgresql://postgres:$password@127.0.0.1:$port/$database?schema=public"
+export DATABASE_URL="$DATA_INTAKE_FIXTURE_DATABASE_URL"
+unset password PGPASSWORD
+cd "$repo/apps/api"
+./node_modules/.bin/prisma generate
+./node_modules/.bin/prisma migrate deploy > "$stage/migrations.log" 2>&1 || { cat "$stage/migrations.log" >&2; exit 1; }
+cd "$repo"
+node --test deploy/uat/data-intake-disposable-target.test.mjs
