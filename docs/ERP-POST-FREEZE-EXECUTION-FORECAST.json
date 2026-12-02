@@ -2,51 +2,53 @@
   "currentAcceleratedCheckpoint": {
     "date": "2026-12-02",
     "timezone": "Asia/Singapore",
-    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336459348",
-    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336404220",
-    "branch": "work-data01-02-native-reconciliation-20261202",
-    "head": "51478742e6242eb3831e539852e9c78d6d4b3f5b",
-    "tree": "7fdf0273746a879c6b84b429f9ed5dc24a95de1e",
-    "previousWorkingHours": 993,
+    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7341649766",
+    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336516475",
+    "branch": "work-xp-check-writer-20261202",
+    "head": "1933aa608ca13cba89dafe15179d5d717bc0488a",
+    "tree": "5841b6cdc283496733a3a6c4b5e255ea640a5fdb",
+    "previousWorkingHours": 991.5,
     "newScopeHours": 0,
-    "retiredHours": 1.5,
-    "revisedWorkingHours": 991.5,
+    "retiredHours": 1,
+    "revisedWorkingHours": 990.5,
     "unallocatedHours": 51,
     "verifiedProof": {
-      "csvTestsPassed": 7,
-      "typescriptAndViteBuild": "PASS",
-      "nativeChromiumMarker": "ACC08_MOVEMENT_BROWSER_PASS",
-      "publishedTreeIdentical": true
+      "testedHead": "c377e71dec472b63663e29e4680803677f6ac00e",
+      "source": "Owner Mac receipt in response to pinned command; excerpt omitted TESTED_SHA",
+      "postgres": "17.11",
+      "preflightPassed": 2,
+      "marker": "XP_PRIVATE_CHECK_CAPABILITY_NATIVE_PASS",
+      "nodeSqlHmacAgreement": true,
+      "wrongRoleDenied": true,
+      "privateAclDriftDenied": true,
+      "positiveFencedCheck": false,
+      "runtimeAdmission": false
     },
     "acceptedNewPackages": 0,
     "actualLaborHours": null,
     "events": [
       {
-        "id": "ERP-PROG-20261202-ACC-08-EXPORT-REVOCATION",
+        "id": "ERP-PROG-20261202-XP01-PRIVATE-CHECK-VERIFIER",
         "date": "2026-12-02",
-        "package": "ACC-08",
-        "before": 27,
-        "after": 25.5,
-        "retired": 1.5,
-        "source": "51478742e6242eb3831e539852e9c78d6d4b3f5b",
-        "basis": "Real Chromium verifies delayed export suppression after authorization denial and reauthorization. CSV 7/7 and changed web build passed.",
-        "next": "Accounting close/reporting business configuration and governed acceptance.",
+        "package": "XP-01",
+        "before": 6,
+        "after": 5,
+        "retired": 1,
+        "source": "c377e71dec472b63663e29e4680803677f6ac00e",
+        "basis": "Native migration and private CHECK verifier, HMAC agreement and restricted ACL negative proof; estimate retirement only.",
+        "next": "Signed positive transaction, replay/rollback, complete runtime admission and operational signer custody/restore.",
         "formalAcceptance": false,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336459348"
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7341649766"
       }
     ],
     "affectedPackages": [
       {
-        "id": "ACC-08",
-        "before": 27,
-        "after": 25.5
+        "id": "XP-01",
+        "before": 6,
+        "after": 5
       }
     ],
     "unaffectedGatedPackages": [
-      {
-        "id": "XP-01",
-        "remaining": 6
-      },
       {
         "id": "XP-02",
         "remaining": 4
@@ -86,6 +88,10 @@
       {
         "id": "HR-01",
         "remaining": 27.5
+      },
+      {
+        "id": "ACC-08",
+        "remaining": 25.5
       }
     ],
     "independentReview": {
@@ -96,15 +102,16 @@
       "previousReviewedHead": "13e14da58a0d73b9397807eae26308c8fff1830c",
       "previousReceipt": "https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7334467312",
       "receipt": "https://github.com/threeswordz/cinder-grind/pull/484#issuecomment-7336511210",
-      "unresolvedReviewThreads": 0
+      "unresolvedReviewThreads": 0,
+      "scope": "Prior #484 exact head only; new signed CHECK delta review pending"
     },
     "nextTargetPlan": {
       "status": "DEVELOPMENT_IN_PROGRESS",
       "targetDate": "2026-12-07",
       "targetWorkingHours": 850,
-      "remainingRetirementToTarget": 141.5,
-      "firstGate": "Resolve the trusted CHECK writer decision, real inputs/approvals and the applicable release validation and integration gates.",
-      "decisionBlocker": "Restricted trusted CHECK writer architecture pending Owner decision."
+      "remainingRetirementToTarget": 140.5,
+      "firstGate": "Run focused signed CHECK positive native fixture at pinned source; then batched independent review and applicable integration/admission gates.",
+      "decisionBlocker": "Trusted CHECK writer implementation authorized by Owner; production isolation, key custody/restore and runtime admission not proven."
     },
     "deadlineTargets": {
       "2026-12-02": 1000,
@@ -113,12 +120,18 @@
       "2026-12-21": 250,
       "2026-12-31": 0
     },
-    "reviewReconciliation": {
-      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336516475",
-      "previousWorkingHours": 991.5,
-      "newScopeHours": 0,
-      "retiredHours": 0,
-      "revisedWorkingHours": 991.5
+    "latestDevelopment": {
+      "head": "1933aa608ca13cba89dafe15179d5d717bc0488a",
+      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7341847476",
+      "status": "PUBLISHED_NOT_EXECUTED",
+      "additionalRetirementHours": 0,
+      "expectedMarker": "XP_SIGNED_CHECK_DELTA_CONSOLIDATED_PASS"
+    },
+    "priorVerifiedCheckpoint": {
+      "head": "51478742e6242eb3831e539852e9c78d6d4b3f5b",
+      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336459348",
+      "review": "https://github.com/threeswordz/cinder-grind/pull/484#issuecomment-7336511210",
+      "remaining": 991.5
     }
   },
   "date": "2026-11-29",

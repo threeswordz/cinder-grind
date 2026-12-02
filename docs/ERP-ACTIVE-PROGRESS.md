@@ -1,5 +1,20 @@
 # Construction ERP — live countdown to 0 hours
 
+## 2 Dec 2026 SGT — private CHECK verifier native PASS, signed executor candidate
+
+**ERP forecast 991.5h + 0h scope − 1h estimated retirement = 990.5h remaining.** Gap to 7 December target: 140.5h. The 51h reserve is included. Technical prototype 8/8; production readiness 3/10. Deadline RED.
+
+| Package | Previous | Retired | Remaining | Outstanding |
+| --- | ---: | ---: | ---: | --- |
+| XP-01 | 6h | 1h | 5h | Positive signed transaction, runtime/security and key custody/restore |
+| XP-02 | 4h | 0h | 4h | Admitted role/revision verification |
+| XP-03 | 2.5h | 0h | 2.5h | Admitted receiving-role verification |
+| **ERP** | **991.5h** | **1h** | **990.5h** | No formal acceptance |
+
+[Owner Mac receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7341649766) covers PostgreSQL 17.11 fresh migration, Node/SQL HMAC agreement, tampering and role/ACL denials, 2/2 preflight tests; no positive fenced CHECK or runtime admission. Exact tested source `c377e71dec472b63663e29e4680803677f6ac00e`. [Signed executor source and fixture](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7341847476) published at `1933aa608ca13cba89dafe15179d5d717bc0488a`; not compiled or executed yet. Next: pinned `--signed-check` disposable native delta; no repeat browser/full CI. Prior #483/#484 independent evidence preserved. No real grants, retained changes, main or Production. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+---
+
 ## 2 Dec 2026 SGT — ACC08 authorization and consolidated review
 
 **ERP forecast 993h + 0h scope − 1.5h estimated retirement = 991.5h remaining.** This session retired 8.5 estimated hours from 1,000h. The gap to the 7 December target is 141.5h. The 51h reserve is included. Technical prototype 8/8, production readiness 3/10.
