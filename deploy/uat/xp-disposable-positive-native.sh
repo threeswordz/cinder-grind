@@ -26,6 +26,8 @@ else
   fi
 fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/erp-xp-positive.XXXXXX")
+# macOS TMPDIR can traverse /var -> /private/var; pin the physical path.
+tmp=$(cd "$tmp" && pwd -P)
 container_id=
 server_pid=
 cleanup() {
@@ -114,7 +116,7 @@ unset reader_password
 if [[ $signed_only == true ]]; then
   # Dedicated login, private key files, and grants exist only in the new fixture.
   writer_password=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')
-  mkdir -m 700 "$tmp/signer"
+  mkdir -m 700 "$tmp/signer" "$tmp/documents"
   export XP_CHECK_KEY_FILE="$tmp/signer/key" XP_CHECK_BAD_KEY_FILE="$tmp/signer/wrong-key"
   node -e 'const fs=require("node:fs"),crypto=require("node:crypto");for(const name of ["XP_CHECK_KEY_FILE","XP_CHECK_BAD_KEY_FILE"])fs.writeFileSync(process.env[name],crypto.randomBytes(32),{flag:"wx",mode:0o600})'
   export XP_CHECK_KEY_ID=$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')
@@ -136,8 +138,9 @@ SQL
   export XP_TEST_WRITER_DATABASE_URL="postgresql://xp_fixture_check_writer:$writer_password@127.0.0.1:$port/$database?schema=public"
   unset writer_password key_hex
   export XP_TEST_SIGNED_CHECK_ONLY=YES
-  node --test --test-name-pattern="isolated CHECK" dist/authorization/xp-authority-transaction.spec.js
+  node --test dist/authorization/xp-authority-transaction.spec.js dist/authorization/xp-root-binding.spec.js
   node --test dist/inventory/xp-disposable-positive.integration.spec.js
+  echo XP_SIGNED_CHECK_DELTA_CONSOLIDATED_PASS
 else
   node --test dist/inventory/xp-disposable-positive.integration.spec.js || { fixture_logs; exit 1; }
   node --test dist/inventory/receiving.integration.spec.js || { fixture_logs; exit 1; }

@@ -376,6 +376,7 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
     if(signedOnly){
      const childId=root.children[0]!.id;
      const snapshot=async()=>({root:await db.xpDeliveryRoot.findUniqueOrThrow({where:{id:rootId},select:{version:true,status:true}}),
+      children:await db.receivingDelivery.findMany({where:{xpRootId:rootId},orderBy:{id:'asc'},select:{id:true,version:true,status:true,checkedByUserId:true,checkedAt:true}}),
       checks:await db.xpRootCheck.count({where:{rootId}}),origins:await db.xpReceivingCheckOrigin.count(),
       bindings:await db.xpChildVerifiedBinding.count({where:{rootId}}),events:await db.receivingDeliveryEvent.count(),
       audits:await db.auditLog.count()});
