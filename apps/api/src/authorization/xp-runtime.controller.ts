@@ -1,6 +1,7 @@
 import {Body,Controller,Get,Post,Patch,Param,Query,Req,UploadedFile,UseGuards,UseInterceptors,UnprocessableEntityException,ForbiddenException,StreamableFile} from '@nestjs/common';
 import {FileInterceptor} from '@nestjs/platform-express';
 import {AuthGuard} from '../auth/auth.guard';
+import {readSessionCookie} from '../auth/cookie.util';
 import {CsrfGuard} from '../auth/csrf.guard';
 import {AuthenticatedRequest} from '../auth/auth.types';
 import {PermissionGuard} from '../authorization/permission.guard';
@@ -24,6 +25,7 @@ import {changeXpRoot} from '../inventory/xp-root-lifecycle';
 import {captureXpDeliveryRoot} from '../inventory/xp-root-capture';
 import {downloadXpRootEvidence,uploadXpRootEvidence} from '../inventory/xp-root-evidence';
 import {executeXpRootCheck} from './xp-root-binding';
+import {requestXpCheck} from './xp-check-worker-client';
 import {readXpPo,readXpChild,readXpRoot,readXpDispatch,listXpOrders,listXpChildren,listXpRoots,listXpAllocationProjects,listXpProjectAllocations} from './xp-read-projections';
 import {inventoryUuid,requiredInventoryString} from '../inventory/inventory-validation';
 import {receivingVersion} from '../inventory/receiving-contract';
@@ -208,9 +210,23 @@ export class XpInventoryController{
  @Post('children/:id/check') @UseGuards(CsrfGuard) @RequirePermissions('inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view')
  async check(@Req() r:AuthenticatedRequest,@Param('id') childId:string,@Body() value:unknown){
   const v=xpCommandBody(value,['requestKey','expectedRootVersion','reason']);
-  await executeXpRootCheck(this.prisma,auth(r),this.access,this.storage,id(childId),
-   {requestKey:id(v.requestKey),expectedRootVersion:receivingVersion(v.expectedRootVersion),reason:text(v,'reason',1000)});
-  return {data:{id:id(childId)}};
+  const actor=auth(r), child=id(childId);
+  const command={requestKey:id(v.requestKey),expectedRootVersion:receivingVersion(v.expectedRootVersion),reason:text(v,'reason',1000)};
+  const fixtureIdentity=process.env.XP_TEST_IDENTITY;
+  if(process.env.NODE_ENV==='test'&&fixtureIdentity&&/^[0-9a-f]{32}$/.test(fixtureIdentity)){
+   const [fixture]=await this.prisma.$queryRaw<{owned:boolean}[]>`
+    SELECT current_database()=${'receiving_'+fixtureIdentity}
+      AND current_setting('xp_fixture.identity',true)=${fixtureIdentity} AS owned`;
+   if(fixture?.owned!==true)throw new ForbiddenException({code:'XP_AUTHORITY_DENIED'});
+   await executeXpRootCheck(this.prisma,actor,this.access,this.storage,child,command);
+  }else{
+   const cookie=r.headers.cookie, csrf=r.headers['x-csrf-token'];
+   const sessionToken=readSessionCookie(Array.isArray(cookie)?cookie[0]:cookie);
+   const csrfToken=Array.isArray(csrf)?csrf[0]:csrf;
+   if(!sessionToken||!csrfToken)throw new ForbiddenException({code:'XP_AUTHORITY_DENIED'});
+   await requestXpCheck({companyId:actor.companyId,sessionToken,csrfToken,childId:child,command});
+  }
+  return {data:{id:child}};
  }
  @Post('receipts') @UseGuards(CsrfGuard) @RequirePermissions('inventory.receipt.create','inventory.receiving.view','documents.document.view')
  async createReceipt(@Req() r:AuthenticatedRequest,@Body() value:unknown){

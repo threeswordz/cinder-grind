@@ -11,6 +11,13 @@ import {lockXpReceivingProjects} from '../inventory/xp-receiving-locks';
 
 type ReleaseAction='CREATE'|'SUBMIT'|'APPROVE';
 type ProofAction=ReleaseAction|'ISSUE_CHECK';
+// Internal canonical proof, derived only after current scope, facts and byte validation.
+export type XpSignedCheckOrigin=Readonly<{
+ rootId:string; revisionId:string; checkId:string; requestKey:string; rootVersion:number;
+ factsDigest:string; evidenceDigest:string; operationDigest:string;
+ projectIds:readonly string[]; evidenceTuples:readonly unknown[];
+}>;
+type XpCheckOriginWriter=(context:XpAuthorityReadTransaction, proof:XpSignedCheckOrigin)=>Promise<void>;
 export type XpRootCheckCommand=Readonly<{requestKey:string;expectedRootVersion:number;reason:string}>;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 type OperationActor=Pick<XpAuthorityReadTransaction['auth'],'companyId'|'userId'|'sessionId'>;
@@ -86,9 +93,21 @@ export async function executeXpRootCheck(
  });
 }
 
+// Only the independently authenticated, isolated executor supplies an origin
+// writer. No generic signing endpoint or caller-provided facts are accepted.
+export async function recordXpSignedRootCheck(
+ context:XpAuthorityReadTransaction, access:ProjectAccessService,
+ storage:Pick<DocumentStorage,'read'>, childId:string, command:XpRootCheckCommand,
+ originWriter:XpCheckOriginWriter,
+):Promise<void>{
+ if(typeof originWriter!=='function')deny();
+ await verifyXpRootProof(context,access,storage,childId,'ISSUE_CHECK',command,originWriter);
+}
+
 async function verifyXpRootProof(
  context:XpAuthorityReadTransaction, access:ProjectAccessService,
  storage:Pick<DocumentStorage,'read'>, childId:string, action:ProofAction, command?:XpRootCheckCommand,
+ originWriter?:XpCheckOriginWriter,
 ):Promise<void>{
  const {tx,auth}=context;
  const checkCommand=action==='ISSUE_CHECK';
@@ -286,8 +305,15 @@ async function verifyXpRootProof(
  // Projects, session or a fabricated check ID. FK order: check -> origin -> bindings.
  await tx.xpRootCheck.create({data:{id:check.id,companyId:auth.companyId,rootId:root.id,revisionId:po.id,
    rootVersion:nextRootVersion,checkerUserId:auth.userId,checkedAt,factsDigest:facts,evidenceDigest,requestKey:command!.requestKey,operationDigest:operationDigest!}});
- await tx.$executeRaw`SELECT public.xp_check_origin_record(${auth.companyId}::uuid,${auth.userId}::uuid,${auth.sessionId}::uuid,
-   ${check.id}::uuid,${po.id}::uuid,${ids(auth.roleCodes)}::text[],${ids(auth.permissions)}::text[],${projects}::uuid[])`;
+ if(originWriter){
+   await originWriter(context,{rootId:root.id,revisionId:po.id,checkId:check.id,requestKey:command!.requestKey,
+     rootVersion:nextRootVersion,factsDigest:facts,evidenceDigest,operationDigest:operationDigest!,projectIds:projects,evidenceTuples});
+ }else{
+   // Existing held owner-fixture path only. The ordinary runtime still cannot
+   // execute this helper; never grant it as an alternative to the signed path.
+   await tx.$executeRaw`SELECT public.xp_check_origin_record(${auth.companyId}::uuid,${auth.userId}::uuid,${auth.sessionId}::uuid,
+     ${check.id}::uuid,${po.id}::uuid,${ids(auth.roleCodes)}::text[],${ids(auth.permissions)}::text[],${projects}::uuid[])`;
+ }
  const created=await tx.xpChildVerifiedBinding.createMany({data:bindings.map(binding=>({...binding,companyId:auth.companyId,rootId:root.id,rootCheckId:check.id}))});
  if(created.count!==bindings.length)deny();
  // Preserve per-child event continuity using the canonical receiving snapshot;

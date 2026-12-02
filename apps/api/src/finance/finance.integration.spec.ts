@@ -7,17 +7,21 @@ import {
   ForbiddenException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 
 import { NumberSequenceService } from '../administration/number-sequence.service';
+import { AppModule } from '../app.module';
 import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
+import { randomOpaqueToken, sha256Hex } from '../auth/crypto.util';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { AuthorizationService } from '../authorization/authorization.service';
 import { ProjectScopeService } from '../authorization/project-scope.service';
 import { REQUIRED_PERMISSIONS_KEY } from '../authorization/permissions.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
+import { CashFlowService } from './cash-flow.service';
 import { ClientInvoiceController } from './client-invoice.controller';
 import { ClientInvoiceService } from './client-invoice.service';
 import { FinanceController } from './finance.controller';
@@ -51,6 +55,7 @@ test('V0.6-A routes retain explicit Supplier Invoice permissions', () => {
     ['invoiceOptions', ['finance.supplier_invoice.view']],
     ['list', ['finance.supplier_invoice.view']],
     ['get', ['finance.supplier_invoice.view']],
+    ['exportAccountsPayable', ['finance.ap.view']],
     ['byPurchaseOrderLine', ['finance.supplier_invoice.view']],
     ['byGoodsReceiptItem', ['finance.supplier_invoice.view']],
     ['create', ['finance.supplier_invoice.create']],
@@ -564,6 +569,7 @@ test('V0.6-B routes retain explicit Client Invoice and AP-AR permissions', () =>
     ['list', ['finance.client_invoice.view']],
     ['accountsReceivableProjects', ['finance.ar.view']],
     ['accountsReceivable', ['finance.ar.view']],
+    ['exportAccountsReceivable', ['finance.ar.view']],
     ['get', ['finance.client_invoice.view']],
     ['create', ['finance.client_invoice.create']],
     ['update', ['finance.client_invoice.edit']],
@@ -2037,6 +2043,7 @@ test('V0.6-C routes retain explicit Payment permissions', () => {
     ['list', ['finance.payment.view']],
     ['get', ['finance.payment.view']],
     ['create', ['finance.payment.view', 'finance.payment.create']],
+    ['createAllocated', ['finance.payment.view', 'finance.payment.create', 'finance.payment.edit']],
     ['update', ['finance.payment.view', 'finance.payment.edit']],
     ['addAllocation', ['finance.payment.view', 'finance.payment.edit']],
     ['removeAllocation', ['finance.payment.view', 'finance.payment.edit']],
@@ -2216,6 +2223,8 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       where: {
         permissionCode: {
           in: [
+            'finance.ap.view',
+            'finance.ar.view',
             'finance.payment.view',
             'finance.payment.create',
             'finance.payment.edit',
@@ -2226,7 +2235,7 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       },
       select: { id: true },
     });
-    assert.equal(makerPermissions.length, 5);
+    assert.equal(makerPermissions.length, 7);
     await prisma.rolePermission.createMany({
       data: makerPermissions.map((permission) => ({
         roleId: makerRole.id,
@@ -2339,7 +2348,7 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       project.id,
       {
         supplierId: supplier.id,
-        supplierReference: 'FINC-SUP-' + suffix,
+        supplierReference: '=FINC-SUP-' + suffix,
         invoiceDate: new Date('2026-10-02T00:00:00.000Z'),
         createKey: randomUUID(),
         lines: [
@@ -2718,6 +2727,47 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.ok(apAfterRow);
     assert.equal(apAfterRow.allocatedAmount.toFixed(2), '60.00');
     assert.equal(apAfterRow.outstandingAmount.toFixed(2), '40.00');
+    const exportPermission = await prisma.permission.findUniqueOrThrow({
+      where: { permissionCode: 'finance.ap.view' },
+    });
+    const sessionToken = randomOpaqueToken();
+    const exportSession = await prisma.userSession.create({
+      data: { userId: maker.id, tokenHash: sha256Hex(sessionToken), csrfTokenHash: 'a'.repeat(64),
+        expiresAt: new Date(Date.now() + 60_000) },
+    });
+    const exportAuth = { ...makerAuth, sessionId: exportSession.id, csrfTokenHash: exportSession.csrfTokenHash,
+      permissions: ['finance.ap.view'] };
+    const app = await NestFactory.create(AppModule, { logger: false });
+    try {
+      await app.listen(0, '127.0.0.1');
+      const url = (await app.getUrl()) + '/finance/projects/' + project.id + '/accounts-payable/export';
+      const anonymous = await fetch(url);
+      assert.equal(anonymous.status, 401);
+      await anonymous.body?.cancel();
+      const authorized = await fetch(url, { headers: { cookie: 'erp_session=' + sessionToken } });
+      assert.equal(authorized.status, 200);
+      assert.equal(authorized.headers.get('cache-control'), 'private, no-store');
+      assert.match(authorized.headers.get('content-disposition') ?? '', /attachment; filename="accounts-payable\.csv"/);
+      const csv = await authorized.text();
+      assert.ok(csv.includes(`"'=FINC-SUP-${suffix}"`));
+      assert.match(csv, /,"THB",100\.00,60\.00,40\.00\r\n/);
+    } finally {
+      await app.close();
+    }
+    const otherMembership = { projectId: otherProject.id, employeeId: makerEmployee.id };
+    await prisma.projectMember.updateMany({ where: otherMembership, data: { isActive: false } });
+    try {
+      await assert.rejects(() => supplierFinance.exportAccountsPayable({ auth: exportAuth }, otherProject.id), ForbiddenException);
+    } finally {
+      await prisma.projectMember.updateMany({ where: otherMembership, data: { isActive: true } });
+    }
+    const exports = await prisma.auditLog.findMany({
+      where: { companyId: company.id, action: 'EXPORT_ACCOUNTS_PAYABLE' },
+    });
+    assert.equal(exports.length, 1);
+    assert.equal(exports[0]?.actorUserId, maker.id);
+    assert.equal(exports[0]?.entityId, project.id);
+    assert.deepEqual(exports[0]?.newValues, { rowCount: 1, currencies: ['THB'] });
 
     await assert.rejects(
       () =>
@@ -2783,6 +2833,12 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.ok(apCancelledRow);
     assert.equal(apCancelledRow.allocatedAmount.toFixed(2), '0.00');
     assert.equal(apCancelledRow.outstandingAmount.toFixed(2), '100.00');
+    const cancelledCsv = String(await supplierFinance.exportAccountsPayable({ auth: exportAuth }, project.id));
+    assert.match(cancelledCsv, /,"THB",100\.00,0\.00,100\.00\r\n/);
+    await prisma.rolePermission.delete({
+      where: { roleId_permissionId: { roleId: makerRole.id, permissionId: exportPermission.id } },
+    });
+    await assert.rejects(() => supplierFinance.exportAccountsPayable({ auth: exportAuth }, project.id), ForbiddenException);
 
     const inbound = await payments.create(
       { auth: makerAuth },
@@ -2989,6 +3045,88 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.equal(arRow.allocatedAmount.toFixed(2), '50.00');
     assert.equal(arRow.outstandingAmount.toFixed(2), '100.00');
 
+    const arPermission = await prisma.permission.findUniqueOrThrow({ where: { permissionCode: 'finance.ar.view' } });
+    const arToken = randomOpaqueToken();
+    const arSession = await prisma.userSession.create({
+      data: { userId: maker.id, tokenHash: sha256Hex(arToken), csrfTokenHash: 'b'.repeat(64),
+        expiresAt: new Date(Date.now() + 60_000) },
+    });
+    const arAuth = { ...makerAuth, sessionId: arSession.id, csrfTokenHash: arSession.csrfTokenHash,
+      permissions: ['finance.ar.view'] };
+    const arApp = await NestFactory.create(AppModule, { logger: false });
+    try {
+      await arApp.listen(0, '127.0.0.1');
+      const arUrl = (await arApp.getUrl()) + '/finance/projects/' + project.id + '/accounts-receivable/export';
+      const anonymous = await fetch(arUrl);
+      assert.equal(anonymous.status, 401);
+      await anonymous.body?.cancel();
+      const authorized = await fetch(arUrl, { headers: { cookie: 'erp_session=' + arToken } });
+      assert.equal(authorized.status, 200);
+      assert.equal(authorized.headers.get('cache-control'), 'private, no-store');
+      assert.match(authorized.headers.get('content-disposition') ?? '', /attachment; filename="accounts-receivable\.csv"/);
+      assert.match(await authorized.text(), /,"THB",150\.00,50\.00,100\.00\r\n/);
+
+      const cashUrl = (await arApp.getUrl()) + '/finance/projects/' + project.id + '/cash-flow/export';
+      const dateQuery = '?fromDate=2026-10-04&toDate=2026-10-04';
+      const cashAnonymous = await fetch(cashUrl + dateQuery);
+      assert.equal(cashAnonymous.status, 401);
+      await cashAnonymous.body?.cancel();
+      const cashAuthorized = await fetch(cashUrl + dateQuery, { headers: { cookie: 'erp_session=' + arToken } });
+      assert.equal(cashAuthorized.status, 200);
+      assert.equal(cashAuthorized.headers.get('cache-control'), 'private, no-store');
+      assert.match(cashAuthorized.headers.get('content-disposition') ?? '', /attachment; filename="project-cash-flow\.csv"/);
+      const cashCsv = await cashAuthorized.text();
+      assert.equal(cashCsv.split('\r\n').length, 3);
+      assert.ok(cashCsv.includes(approvedReceipt.paymentNumber));
+      assert.match(cashCsv, /,50\.00,50\.00,0\.00,50\.00,50\.00,0\.00\r\n/);
+      const invalidPeriod = await fetch(cashUrl + '?fromDate=2026-10-05&toDate=2026-10-04',
+        { headers: { cookie: 'erp_session=' + arToken } });
+      assert.equal(invalidPeriod.status, 422);
+      await invalidPeriod.body?.cancel();
+    } finally {
+      await arApp.close();
+    }
+    const cashService = new CashFlowService(prisma, access, audit);
+    const cashAuth = { ...arAuth, permissions: ['finance.payment.view'] };
+    const arMembership = { projectId: project.id, employeeId: makerEmployee.id };
+    await prisma.projectMember.updateMany({ where: arMembership, data: { isActive: false } });
+    try {
+      await assert.rejects(() => clientFinance.exportAccountsReceivable({ auth: arAuth }, project.id), ForbiddenException);
+      await assert.rejects(() => cashService.exportProjectCashFlow({ auth: cashAuth }, project.id), ForbiddenException);
+    } finally {
+      await prisma.projectMember.updateMany({ where: arMembership, data: { isActive: true } });
+    }
+    await prisma.rolePermission.delete({
+      where: { roleId_permissionId: { roleId: makerRole.id, permissionId: arPermission.id } },
+    });
+    await assert.rejects(() => clientFinance.exportAccountsReceivable({ auth: arAuth }, project.id), ForbiddenException);
+    const arExports = await prisma.auditLog.findMany({
+      where: { companyId: company.id, action: 'EXPORT_ACCOUNTS_RECEIVABLE' },
+    });
+    assert.equal(arExports.length, 1);
+    assert.equal(arExports[0]?.actorUserId, maker.id);
+    assert.equal(arExports[0]?.entityId, project.id);
+    assert.deepEqual(arExports[0]?.newValues, { rowCount: 1, currencies: ['THB'] });
+    const cashPermission = await prisma.permission.findUniqueOrThrow({ where: { permissionCode: 'finance.payment.view' } });
+    await prisma.rolePermission.delete({
+      where: { roleId_permissionId: { roleId: makerRole.id, permissionId: cashPermission.id } },
+    });
+    try {
+      await assert.rejects(() => cashService.exportProjectCashFlow({ auth: cashAuth }, project.id), ForbiddenException);
+    } finally {
+      await prisma.rolePermission.create({ data: { roleId: makerRole.id, permissionId: cashPermission.id } });
+    }
+    const cashExports = await prisma.auditLog.findMany({
+      where: { companyId: company.id, action: 'EXPORT_PROJECT_CASH_FLOW' },
+    });
+    assert.equal(cashExports.length, 1);
+    assert.equal(cashExports[0]?.actorUserId, maker.id);
+    assert.equal(cashExports[0]?.entityId, project.id);
+    assert.deepEqual(cashExports[0]?.newValues, {
+      rowCount: 1, currencyCode: 'THB',
+      fromDate: '2026-10-04T00:00:00.000Z', toDateExclusive: '2026-10-05T00:00:00.000Z',
+    });
+
     await assert.rejects(
       () =>
         payments.addAllocation(
@@ -3012,6 +3150,49 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
         ),
       /PAYMENT_HISTORY_DELETE_FORBIDDEN/,
     );
+
+    // ACC03/04 atomic receipt draft from a newly approved customer invoice.
+    const receiptSource = await clientFinance.create({ auth: makerAuth }, project.id, {
+      customerId: customer.id, invoiceDate: new Date('2026-10-06T00:00:00.000Z'),
+      createKey: randomUUID(), lines: [{ description: 'Atomic receipt fixture', amount: new Decimal('20.00') }],
+    });
+    await clientFinance.submit({ auth: makerAuth }, receiptSource.id, clientWorkflow.workflowCode, randomUUID());
+    await clientFinance.approve({ auth: checkerAuth }, receiptSource.id, randomUUID(), 'Approve atomic receipt source');
+    const allocatedAuth = { ...arAuth, permissions: ['finance.payment.view', 'finance.payment.create', 'finance.payment.edit'] };
+    const allocatedInput = {
+      direction: 'INBOUND' as const, paymentDate: new Date('2026-10-06T00:00:00.000Z'),
+      customerId: customer.id, amount: new Decimal('15.00'), createKey: randomUUID(),
+    };
+    const allocatedTarget = { targetType: 'CLIENT_INVOICE' as const, targetId: receiptSource.id };
+    const initialCount = await prisma.payment.count({ where: { companyId: company.id } });
+    await assert.rejects(() => payments.createAllocated({ auth: allocatedAuth }, project.id,
+      { ...allocatedInput, amount: new Decimal('21.00'), createKey: randomUUID() }, allocatedTarget), ConflictException);
+    assert.equal(await prisma.payment.count({ where: { companyId: company.id } }), initialCount);
+    const allocated = await payments.createAllocated({ auth: allocatedAuth }, project.id, allocatedInput, allocatedTarget);
+    assert.equal(allocated.state, 'DRAFT');
+    assert.equal(allocated.clientAllocations.length, 1);
+    assert.equal(allocated.clientAllocations[0]?.allocatedAmount.toFixed(2), '15.00');
+    assert.equal((await payments.createAllocated({ auth: allocatedAuth }, project.id, allocatedInput, allocatedTarget)).id, allocated.id);
+    await assert.rejects(() => payments.createAllocated({ auth: allocatedAuth }, project.id,
+      { ...allocatedInput, amount: new Decimal('14.00') }, allocatedTarget), ConflictException);
+    // Existing Draft reservations are part of the capacity ceiling, not only approved receipts.
+    await assert.rejects(() => payments.createAllocated({ auth: allocatedAuth }, project.id,
+      { ...allocatedInput, amount: new Decimal('6.00'), createKey: randomUUID() }, allocatedTarget), ConflictException);
+    await assert.rejects(() => payments.createAllocated({ auth: allocatedAuth }, project.id,
+      allocatedInput, { ...allocatedTarget, targetId: crossProjectClientApproved.id }), ConflictException);
+    await assert.rejects(() => payments.createAllocated({ auth: allocatedAuth }, project.id,
+      { ...allocatedInput, createKey: randomUUID() }, { ...allocatedTarget, targetId: crossProjectClientApproved.id }), UnprocessableEntityException);
+    const paymentEdit = await prisma.permission.findUniqueOrThrow({ where: { permissionCode: 'finance.payment.edit' } });
+    await prisma.rolePermission.delete({ where: { roleId_permissionId: { roleId: makerRole.id, permissionId: paymentEdit.id } } });
+    try {
+      // Even an exact retry must recheck live permissions.
+      await assert.rejects(() => payments.createAllocated({ auth: allocatedAuth }, project.id, allocatedInput, allocatedTarget), ForbiddenException);
+    } finally {
+      await prisma.rolePermission.create({ data: { roleId: makerRole.id, permissionId: paymentEdit.id } });
+    }
+    assert.equal(await prisma.payment.count({ where: { companyId: company.id } }), initialCount + 1);
+    assert.equal(await prisma.auditLog.count({ where: { companyId: company.id, entityId: allocated.id,
+      action: { in: ['CREATE_DRAFT', 'ADD_ALLOCATION'] } } }), 2);
 
     const auditRows = await prisma.auditLog.findMany({
       where: { companyId: company.id, entityType: 'PAYMENT' },

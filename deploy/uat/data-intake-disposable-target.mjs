@@ -1,7 +1,9 @@
 // DATA01/02: reconcile against a synthetic Company in an owned fixture database.
 import {createRequire} from 'node:module';
+import {isIP} from 'node:net';
 import {pathToFileURL} from 'node:url';
 import {planMasterCsvAgainstSnapshot,readIntakeJson} from './data-master-intake.mjs';
+import {bindMasterPlan,checkMasterSourcePin} from './data-master-reconciliation-pin.mjs';
 
 const MAX_TARGET_ROWS = 5000;
 const companyCodePattern = /^SYN_[A-Z0-9_]{1,46}$/u;
@@ -79,13 +81,29 @@ const projections = {
             WHERE b.company_id = $1::uuid`,
 };
 
-function requireFixtureUrl(raw, identity) {
+export function requireFixtureUrl(raw, identity) {
   const url = new URL(raw);
   if (!identityPattern.test(identity) || url.protocol !== 'postgresql:' || url.hostname !== '127.0.0.1'
       || !url.port || !url.username || !url.password || url.pathname !== `/data_intake_${identity}`
       || url.hash || (url.search !== '' && url.search !== '?schema=public')) {
     throw Error('DISPOSABLE_DATABASE_REQUIRED');
   }
+}
+
+export async function isDataIntakeFixture(tx, identity) {
+  const [proof] = await tx.$queryRaw`
+    SELECT current_database() AS db, host(inet_server_addr()) AS address,
+           current_setting('data_intake_fixture.identity', true) AS identity,
+           current_setting('data_intake_fixture.podman_address', true) AS podman_address
+  `;
+  if (!proof || typeof identity !== 'string' || !identityPattern.test(identity) ||
+      proof.db !== `data_intake_${identity}` || proof.identity !== identity) return false;
+  const pinned = process.env.DATA_INTAKE_PODMAN_SERVER_ADDR;
+  if (pinned === undefined) return proof.address === '127.0.0.1';
+  // Explicit Podman fixture only: require independently inspected private IPv4
+  // and an exact marker installed in the newly owned database.
+  const privateAddress = isIP(pinned) === 4 && /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(pinned);
+  return privateAddress && proof.address === pinned && proof.podman_address === pinned;
 }
 
 function hold(code) {
@@ -98,11 +116,7 @@ function hold(code) {
 async function snapshot(prisma, identity, companyCode) {
   return prisma.$transaction(async tx => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-    const [proof] = await tx.$queryRaw`
-      SELECT current_database() AS db, host(inet_server_addr()) AS address,
-             current_setting('data_intake_fixture.identity', true) AS identity
-    `;
-    if (proof?.db !== `data_intake_${identity}` || proof.address !== '127.0.0.1' || proof.identity !== identity) {
+    if (!await isDataIntakeFixture(tx, identity)) {
       return {hold: 'DISPOSABLE_DATABASE_REQUIRED'};
     }
     const [company] = await tx.$queryRaw`
@@ -122,7 +136,7 @@ async function snapshot(prisma, identity, companyCode) {
   }, {isolationLevel: 'RepeatableRead'});
 }
 
-export async function reconcileDisposableTarget({url, identity, companyCode, source}) {
+export async function reconcileDisposableTarget({url, identity, companyCode, source, pinMode, expectedSourceFingerprint, expectedTargetFingerprint}) {
   if (typeof identity !== 'string' || typeof companyCode !== 'string' || !companyCodePattern.test(companyCode)) {
     return hold('INTAKE_SCOPE_INVALID');
   }
@@ -132,6 +146,12 @@ export async function reconcileDisposableTarget({url, identity, companyCode, sou
     return hold('DISPOSABLE_DATABASE_REQUIRED');
   }
 
+  const pinned = pinMode !== undefined || expectedSourceFingerprint !== undefined || expectedTargetFingerprint !== undefined;
+  if (pinned) {
+    const sourceCheck = checkMasterSourcePin(companyCode,source,pinMode,expectedSourceFingerprint,expectedTargetFingerprint);
+    if (sourceCheck.status === 'HOLD') return sourceCheck;
+  }
+
   let prisma;
   try {
     const require = createRequire(new URL('../../apps/api/package.json', import.meta.url));
@@ -139,7 +159,8 @@ export async function reconcileDisposableTarget({url, identity, companyCode, sou
     prisma = new PrismaClient({datasourceUrl: url, log: []});
     const result = await snapshot(prisma, identity, companyCode);
     if (result.hold) return hold(result.hold);
-    return planMasterCsvAgainstSnapshot(source, result.target, companyCode);
+    const plan = planMasterCsvAgainstSnapshot(source, result.target, companyCode);
+    return pinned ? bindMasterPlan({companyCode,source,target:result.target,plan,mode:pinMode,expectedSourceFingerprint,expectedTargetFingerprint}) : plan;
   } catch {
     return hold('TARGET_SNAPSHOT_FAILED');
   } finally {
@@ -150,11 +171,11 @@ export async function reconcileDisposableTarget({url, identity, companyCode, sou
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   let result;
   try {
-    const [companyCode] = process.argv.slice(2);
-    if (process.argv.length !== 3) throw Error('INTAKE_SCOPE_INVALID');
+    const [companyCode,pinMode,expectedSourceFingerprint,expectedTargetFingerprint] = process.argv.slice(2);
+    if (!(process.argv.length === 3 || (process.argv.length === 4 && pinMode === 'fingerprint') || (process.argv.length === 6 && pinMode === 'compare'))) throw Error('INTAKE_SCOPE_INVALID');
     const source = await readIntakeJson(process.stdin);
     result = await reconcileDisposableTarget({
-      companyCode, source, url: process.env.DATA_INTAKE_FIXTURE_DATABASE_URL,
+      companyCode, source, pinMode, expectedSourceFingerprint, expectedTargetFingerprint, url: process.env.DATA_INTAKE_FIXTURE_DATABASE_URL,
       identity: process.env.DATA_INTAKE_FIXTURE_IDENTITY,
     });
   } catch {

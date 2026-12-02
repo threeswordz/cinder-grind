@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
+source "$RECOVERY_DIR/recovery-capture-lock.sh"
 
 require_env RECOVERY_ROOT
 [[ "$RECOVERY_ROOT" = /* ]] || fail "RECOVERY_ROOT must be an absolute path"
@@ -9,18 +10,24 @@ require_env RECOVERY_ROOT
 RECOVERY_ROOT="$(node "$RECOVERY_DIR/path-safety.mjs" recovery-root "$RECOVERY_ROOT" "$REPO_ROOT" "$STORAGE_ROOT")"
 export RECOVERY_ROOT
 
-for command_name in pg_dump psql tar node find; do
+for command_name in pg_dump pg_restore psql tar node find; do
   command -v "$command_name" >/dev/null || fail "required command not found: $command_name"
 done
 
 set_dir=""
+capture_verified=NO
 cleanup_recovery() {
   cleanup_native_postgres_auth
-  if [[ -n "$set_dir" && -d "$set_dir" && ! -f "$set_dir/RECOVERY-SET.READY" ]]; then
+  if [[ -n "$set_dir" && -d "$set_dir" && "$capture_verified" != YES ]]; then
     rm -rf "$set_dir"
   fi
+  release_recovery_capture_lock || fail "capture lock release failed; inspect recovery root"
 }
 trap cleanup_recovery EXIT
+
+mkdir -p "$RECOVERY_ROOT"
+chmod 700 "$RECOVERY_ROOT"
+acquire_recovery_capture_lock "$RECOVERY_ROOT" || fail "another capture is active or an interrupted capture requires operator inspection"
 
 assert_source_storage_identity
 DATABASE_URL="$DATABASE_URL" DOCUMENT_STORAGE_ROOT="$STORAGE_ROOT" node apps/api/scripts/verify-restored-documents.mjs
@@ -34,17 +41,17 @@ unsafe_special="$(find "$STORAGE_ROOT" -mindepth 1 ! -type f ! -type d -print -q
 
 prepare_native_postgres_auth "$DATABASE_URL" native_database_url source_pgpass_file
 
-mkdir -p "$RECOVERY_ROOT"
-chmod 700 "$RECOVERY_ROOT"
-
 created_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 recovery_set_id="$(date -u +%Y%m%dT%H%M%SZ)-${RELEASE_COMMIT:0:12}"
-set_dir="$RECOVERY_ROOT/$recovery_set_id"
-[[ ! -e "$set_dir" ]] || fail "recovery set already exists: $set_dir"
-mkdir -m 700 "$set_dir"
+candidate_set_dir="$RECOVERY_ROOT/$recovery_set_id"
+mkdir -m 700 "$candidate_set_dir" || fail "recovery set already exists or cannot be created: $candidate_set_dir"
+set_dir="$candidate_set_dir"
 
-PGPASSFILE="$source_pgpass_file" pg_dump --format=custom --no-owner --no-privileges --dbname="$native_database_url" > "$set_dir/database.dump"
+PGPASSFILE="$source_pgpass_file" pg_dump --format=custom --no-owner --no-privileges --exclude-table-data=xp_check_private.signing_keys --dbname="$native_database_url" > "$set_dir/database.dump"
 chmod 600 "$set_dir/database.dump"
+# Never archive live or inactive CHECK key material. Preserve table DDL and
+# historical CHECK origins; a restored target must provision its own fresh key.
+assert_xp_check_keyless_archive "$set_dir/database.dump"
 
 tar --create --gzip --directory="$STORAGE_ROOT" --file="$set_dir/documents.tar.gz" .
 chmod 600 "$set_dir/documents.tar.gz"
@@ -61,8 +68,9 @@ RECOVERY_SET_ID="$recovery_set_id" RECOVERY_CREATED_AT="$created_at" RECOVERY_DO
 printf '%s\n' "$recovery_set_id" > "$set_dir/RECOVERY-SET.READY"
 chmod 600 "$set_dir/RECOVERY-SET.READY"
 node "$RECOVERY_DIR/manifest.mjs" verify "$set_dir"
+capture_verified=YES
 
-cleanup_native_postgres_auth
+cleanup_recovery
 trap - EXIT
 echo "Recovery set created: $set_dir"
 printf '%s\n' "$set_dir"

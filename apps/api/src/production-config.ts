@@ -102,6 +102,9 @@ function validateDatabaseUrl(raw: string): void {
 }
 
 export function validateProductionConfig(env: Environment): void {
+  if (Object.keys(env).some((name) => name.startsWith('XP_CHECK_'))) {
+    throw new Error('Isolated CHECK writer configuration is prohibited in the ordinary API environment.');
+  }
   const rawNodeEnv = env.NODE_ENV;
   if (rawNodeEnv?.trim() === 'production' && rawNodeEnv !== 'production') {
     throw new Error('NODE_ENV must equal production exactly without surrounding whitespace.');

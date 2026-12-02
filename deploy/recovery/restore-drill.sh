@@ -52,12 +52,26 @@ fi
 
 EXPECTED_RECOVERY_RELEASE_COMMIT="$RELEASE_COMMIT" EXPECTED_STORAGE_DEPLOYMENT_ID="$STORAGE_DEPLOYMENT_ID" bash "$RECOVERY_DIR/verify-recovery-set.sh" "$set_dir"
 
+assert_xp_check_keyless_archive "$set_dir/database.dump"
+
 DATABASE_URL="$RESTORE_DATABASE_URL" DEPLOYMENT_MODE=fresh node apps/api/scripts/verify-production-target.mjs
 
 started_epoch="$(date +%s)"
 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 PGPASSFILE="$restore_pgpass_file" pg_restore --exit-on-error --no-owner --no-privileges --dbname="$native_restore_database_url" < "$set_dir/database.dump"
+
+# A legacy archive may have no private schema. A successor restore must
+# contain an empty key table; never silently delete or reactivate restored keys.
+key_table_present="$(PGPASSFILE="$restore_pgpass_file" psql "$native_restore_database_url" --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT to_regclass('xp_check_private.signing_keys') IS NOT NULL")"
+case "$key_table_present" in
+  t)
+    key_count="$(PGPASSFILE="$restore_pgpass_file" psql "$native_restore_database_url" --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --command='SELECT count(*) FROM xp_check_private.signing_keys')"
+    [[ "$key_count" == 0 ]] || fail "XP CHECK restored signing key table must be empty"
+    ;;
+  f) ;; # Pre-capability release; no key table expected.
+  *) fail "XP CHECK restored signing key table state unavailable" ;;
+esac
 
 # Never preserve archive ownership implicitly. After extraction, assign the
 # explicitly configured API runtime uid/gid (or require the operator to already

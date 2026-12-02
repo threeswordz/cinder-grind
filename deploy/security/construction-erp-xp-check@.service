@@ -1,0 +1,24 @@
+[Unit]
+Description=Construction ERP isolated receiving CHECK worker
+
+[Service]
+Type=exec
+User=construction-erp-check
+Group=construction-erp-check
+WorkingDirectory=/srv/construction-erp/current
+EnvironmentFile=/etc/construction-erp/xp-check-worker.env
+LoadCredential=database-url:/etc/construction-erp/xp-check-database-url
+ExecStart=/usr/bin/env node /srv/construction-erp/current/deploy/security/xp-check-worker.mjs
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+RuntimeMaxSec=30s
+TimeoutStopSec=5s
+LimitCORE=0

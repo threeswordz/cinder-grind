@@ -149,6 +149,28 @@ export class PaymentController {
     };
   }
 
+  @Post('projects/:projectId/payments/allocated-draft')
+  @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
+  @RequirePermissions('finance.payment.view', 'finance.payment.create', 'finance.payment.edit')
+  async createAllocated(
+    @Req() r: AuthenticatedRequest,
+    @Param('projectId', new ParseUUIDPipe({ version: '4' })) projectId: string,
+    @Body() body: unknown,
+  ) {
+    const input = financeObject(body);
+    return { data: await this.service.createAllocated(contextOf(r), projectId.toLowerCase(), {
+      direction: direction(input),
+      paymentDate: financeDate(input, 'paymentDate')!,
+      supplierId: financeUuid(input, 'supplierId', true),
+      customerId: financeUuid(input, 'customerId', true),
+      subcontractorId: financeUuid(input, 'subcontractorId', true),
+      amount: financePositiveDecimal(input, 'amount'),
+      paymentMethod: financeNullableString(input, 'paymentMethod', 120),
+      reference: financeNullableString(input, 'reference', 200),
+      createKey: financeString(input, 'createKey', 120),
+    }, { targetType: targetType(input), targetId: financeUuid(input, 'targetId')! }) };
+  }
+
   @Patch('payments/:paymentId')
   @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
   @RequirePermissions('finance.payment.view', 'finance.payment.edit')

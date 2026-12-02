@@ -3,8 +3,25 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 mode=${1:-native}
+signed_only=false
+isolated_worker=false
+restricted_runtime=false
+unset XP_TEST_SIGNED_CHECK_ONLY XP_TEST_WRITER_DATABASE_URL XP_CHECK_KEY_FILE XP_CHECK_BAD_KEY_FILE XP_CHECK_KEY_ID XP_CHECK_TARGET_ID
+unset XP_TEST_ISOLATED_CHECK_WORKER
+unset XP_TEST_RUNTIME_DATABASE_URL
+if [[ $mode == --signed-check ]]; then
+  mode=--podman
+  signed_only=true
+  unset XP_BROWSER_BIN
+elif [[ $mode == --isolated-worker-native || $mode == --restricted-runtime-native ]]; then
+  if [[ $mode == --restricted-runtime-native ]]; then restricted_runtime=true; fi
+  mode=native
+  signed_only=true
+  isolated_worker=true
+  unset XP_BROWSER_BIN
+fi
 if [[ $# -gt 1 || ( $mode != native && $mode != --podman ) ]]; then
-  echo "Usage: $0 [--podman]" >&2; exit 2
+  echo "Usage: $0 [--podman|--signed-check|--isolated-worker-native|--restricted-runtime-native]" >&2; exit 2
 fi
 unset XP_TEST_PODMAN_SERVER_ADDR
 if [[ $mode == native ]]; then
@@ -14,9 +31,13 @@ if [[ $mode == native ]]; then
   fi
 else
   podman info >/dev/null
-  test -x "${XP_BROWSER_BIN:-}" || { echo "Set XP_BROWSER_BIN to a local Chromium executable" >&2; exit 1; }
+  if [[ $signed_only != true ]]; then
+    test -x "${XP_BROWSER_BIN:-}" || { echo "Set XP_BROWSER_BIN to a local Chromium executable" >&2; exit 1; }
+  fi
 fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/erp-xp-positive.XXXXXX")
+# macOS TMPDIR can traverse /var -> /private/var; pin the physical path.
+tmp=$(cd "$tmp" && pwd -P)
 container_id=
 server_pid=
 cleanup() {
@@ -102,5 +123,60 @@ GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid) TO xp_fixture_r
 SQL
 export XP_TEST_READER_DATABASE_URL="postgresql://xp_fixture_reader:$reader_password@127.0.0.1:$port/$database?schema=public"
 unset reader_password
-node --test dist/inventory/xp-disposable-positive.integration.spec.js || { fixture_logs; exit 1; }
-node --test dist/inventory/receiving.integration.spec.js || { fixture_logs; exit 1; }
+if [[ $signed_only == true ]]; then
+  # Dedicated login, private key files, and grants exist only in the new fixture.
+  writer_password=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')
+  mkdir -m 700 "$tmp/signer" "$tmp/documents"
+  export XP_CHECK_KEY_FILE="$tmp/signer/key" XP_CHECK_BAD_KEY_FILE="$tmp/signer/wrong-key"
+  node -e 'const fs=require("node:fs"),crypto=require("node:crypto");for(const name of ["XP_CHECK_KEY_FILE","XP_CHECK_BAD_KEY_FILE"])fs.writeFileSync(process.env[name],crypto.randomBytes(32),{flag:"wx",mode:0o600})'
+  export XP_CHECK_KEY_ID=$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')
+  export XP_CHECK_TARGET_ID=$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')
+  key_hex=$(node -e 'process.stdout.write(require("node:fs").readFileSync(process.env.XP_CHECK_KEY_FILE).toString("hex"))')
+  fixture_psql <<SQL
+CREATE ROLE xp_fixture_check_writer LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '$writer_password';
+GRANT CONNECT ON DATABASE "$database" TO xp_fixture_check_writer;
+GRANT USAGE ON SCHEMA public,xp_check_private TO xp_fixture_check_writer;
+GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,public.user_roles,public.role_permissions,public.permissions,public.employees,public.projects,public.project_members,public.purchase_orders,public.purchase_order_lines,public.approval_instances,public.approval_actions,public.purchase_request_lines,public.purchase_requests,public.rfqs,public.rfq_lines,public.supplier_quotations,public.supplier_quotation_lines,public.quotation_awards,public.materials,public.units_of_measure,public.suppliers,public.warehouses,public.receiving_project_policies,public.receiving_deliveries,public.receiving_delivery_lines,public.receiving_delivery_events,public.receiving_delivery_evidence,public.receiving_operations,public.documents,public.document_links,public.goods_receipts,public.goods_receipt_items,public.xp_delivery_roots,public.xp_delivery_root_lines,public.xp_root_document_owners,public.xp_delivery_root_evidence,public.xp_root_checks,public.xp_child_verified_bindings,public.xp_receiving_check_origins,public.xp_receiving_check_invalidations,public.audit_logs TO xp_fixture_check_writer;
+-- Row-lock access requires one UPDATE column on locked PO/document rows.
+GRANT UPDATE(updated_at) ON public.purchase_orders,public.documents TO xp_fixture_check_writer;
+GRANT UPDATE(status,version) ON public.xp_delivery_roots TO xp_fixture_check_writer;
+GRANT UPDATE(status,version,checked_by_user_id,checked_at,check_note,updated_at) ON public.receiving_deliveries TO xp_fixture_check_writer;
+GRANT INSERT ON public.xp_root_checks,public.xp_child_verified_bindings,public.receiving_delivery_events,public.audit_logs TO xp_fixture_check_writer;
+GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid),xp_check_private.record_signed(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[],uuid,bigint,bigint,text) TO xp_fixture_check_writer;
+INSERT INTO xp_check_private.signing_keys(key_id,target_id,writer_role,key_bytes,active) VALUES ('$XP_CHECK_KEY_ID','$XP_CHECK_TARGET_ID','xp_fixture_check_writer',decode('$key_hex','hex'),true);
+SQL
+  export XP_TEST_WRITER_DATABASE_URL="postgresql://xp_fixture_check_writer:$writer_password@127.0.0.1:$port/$database?schema=public"
+  unset writer_password key_hex
+  export XP_TEST_SIGNED_CHECK_ONLY=YES
+  if [[ $isolated_worker == true ]]; then
+    mkdir -m 700 "$tmp/worker-credentials" "$tmp/worker-key" "$tmp/worker-bad-key"
+    printf '%s\n' "$XP_TEST_WRITER_DATABASE_URL" > "$tmp/worker-credentials/database-url"
+    chmod 600 "$tmp/worker-credentials/database-url"
+    printf '%s\n' "construction-erp-production-storage-v1:xp-fixture" > "$tmp/documents/.construction-erp-storage-ready"
+    mv "$XP_CHECK_KEY_FILE" "$tmp/worker-key/$XP_CHECK_KEY_ID.key"
+    mv "$XP_CHECK_BAD_KEY_FILE" "$tmp/worker-bad-key/$XP_CHECK_KEY_ID.key"
+    export XP_TEST_ISOLATED_CHECK_WORKER="$tmp"
+    if [[ $restricted_runtime == true ]]; then
+      runtime_password=$(node -p 'require("node:crypto").randomBytes(24).toString("hex")')
+      {
+        printf "CREATE ROLE xp_fixture_runtime LOGIN NOINHERIT PASSWORD '%s';\n" "$runtime_password"
+        cat "$repo/deploy/uat/xp-restricted-runtime-fixture.sql"
+      } | fixture_psql
+      export XP_TEST_RUNTIME_DATABASE_URL="postgresql://xp_fixture_runtime:$runtime_password@127.0.0.1:$port/$database?schema=public"
+      unset runtime_password
+    fi
+    node --test dist/inventory/xp-disposable-positive.integration.spec.js
+    if [[ $restricted_runtime == true ]]; then
+      echo XP_RESTRICTED_RUNTIME_NATIVE_PASS
+    else
+      echo XP_ISOLATED_CHECK_WORKER_NATIVE_PASS
+    fi
+  else
+    node --test dist/authorization/xp-authority-transaction.spec.js dist/authorization/xp-root-binding.spec.js
+    node --test dist/inventory/xp-disposable-positive.integration.spec.js
+    echo XP_SIGNED_CHECK_DELTA_CONSOLIDATED_PASS
+  fi
+else
+  node --test dist/inventory/xp-disposable-positive.integration.spec.js || { fixture_logs; exit 1; }
+  node --test dist/inventory/receiving.integration.spec.js || { fixture_logs; exit 1; }
+fi

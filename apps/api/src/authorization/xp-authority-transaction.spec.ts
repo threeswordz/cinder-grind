@@ -3,7 +3,8 @@ import test from 'node:test';
 
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
-import { revokeXpSecurityUsers, withXpAuthorityAdminWrite, withXpAuthorityRead } from './xp-authority-transaction';
+import { sha256Hex } from '../auth/crypto.util';
+import { revokeXpSecurityUsers, withXpAuthorityAdminWrite, withXpAuthorityRead, withXpCheckCredentials } from './xp-authority-transaction';
 
 const request: AuthenticatedUserContext = {
   sessionId: '00000000-0000-0000-0000-000000000001',
@@ -19,6 +20,8 @@ const request: AuthenticatedUserContext = {
 function fixture(fence: 'shared' | 'advance' = 'shared') {
   const order: string[] = [];
   const session = {
+    id: request.sessionId,
+    csrfTokenHash: request.csrfTokenHash,
     revokedAt: null as Date | null,
     expiresAt: new Date(Date.now() + 60_000),
     user: {
@@ -62,7 +65,7 @@ function fixture(fence: 'shared' | 'advance' = 'shared') {
       return epochRows;
     },
     userSession: {
-      findUnique: async ({ where }: { where: { id: string } }) => {
+      findUnique: async ({ where }: { where: { id?: string; tokenHash?: string } }): Promise<typeof session | null> => {
         order.push('resolve');
         assert.equal(where.id, request.sessionId);
         return session;
@@ -216,4 +219,53 @@ test('security revocation links exact audit ID and invalidates even with zero li
   } as unknown as import('@prisma/client').Prisma.TransactionClient;
   await revokeXpSecurityUsers(tx, request, [target, target], 'PASSWORD_RESET');
   assert.deepEqual(calls, ['target', 'audit', 'sessions', 'proof']);
+});
+
+test('isolated CHECK resolves identity and current grants after the Company fence', async () => {
+  const f = fixture();
+  const credentials = { companyId: request.companyId, sessionToken: 'A'.repeat(43), csrfToken: 'B'.repeat(43) };
+  const permissions = ['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'];
+  f.session.user.userRoles[0]!.role.roleCode = 'PROCUREMENT_OFFICER';
+  f.session.user.userRoles[0]!.role.rolePermissions = permissions.map(permissionCode => ({permission:{permissionCode}}));
+  f.tx.userSession.findUnique = async ({where}) => {
+    f.order.push('resolve');
+    assert.deepEqual(where, {tokenHash: sha256Hex(credentials.sessionToken)});
+    return {...f.session, id: request.sessionId, csrfTokenHash: sha256Hex(credentials.csrfToken)};
+  };
+  await withXpCheckCredentials(f.prisma, Object.assign({},credentials,{roleCodes:['SYS_ADMIN'],userId:'forged'}), async ({tx, auth, epoch}) => {
+    f.order.push('work');
+    assert.equal(tx, f.tx);
+    assert.equal(epoch, 3n);
+    assert.equal(auth.userId, request.userId);
+    assert.equal(auth.sessionId, request.sessionId);
+    assert.deepEqual(auth.roleCodes,['NEW_ROLE','PROCUREMENT_OFFICER']);
+    assert.deepEqual(auth.permissions,[...permissions].sort());
+  });
+  assert.deepEqual(f.order,['fence','resolve','work','commit']);
+});
+
+test('isolated CHECK rejects wrong token, rotated CSRF, wrong Company, revoked or insufficient authority', async () => {
+  const credentials = { companyId: request.companyId, sessionToken: 'A'.repeat(43), csrfToken: 'B'.repeat(43) };
+  const permissions = ['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view'];
+  for (const scenario of ['token','csrf','company','revoked','employee','role','permission','assignment']) {
+    const f = fixture();
+    f.session.user.userRoles[0]!.role.roleCode = 'PROCUREMENT_OFFICER';
+    f.session.user.userRoles[0]!.role.rolePermissions = permissions.map(permissionCode => ({permission:{permissionCode}}));
+    if(scenario==='company')f.session.user.companyId='other';
+    if(scenario==='revoked')f.session.revokedAt=new Date();
+    if(scenario==='employee')f.session.user.employee.isActive=false;
+    if(scenario==='role')f.session.user.userRoles[0]!.role.isActive=false;
+    if(scenario==='permission')f.session.user.userRoles[0]!.role.rolePermissions.pop();
+    if(scenario==='assignment')f.session.user.userRoles[0]!.companyId='other';
+    f.tx.userSession.findUnique = async ({where}) => {
+      f.order.push('resolve');
+      assert.deepEqual(where,{tokenHash:sha256Hex(credentials.sessionToken)});
+      return scenario==='token'?null:{...f.session,id:request.sessionId,csrfTokenHash:sha256Hex(scenario==='csrf'?'C'.repeat(43):credentials.csrfToken)};
+    };
+    await assert.rejects(withXpCheckCredentials(f.prisma,credentials,async()=>assert.fail('Denied CHECK reached work')),{name:'ForbiddenException'},scenario);
+    assert.deepEqual(f.order,['fence','resolve','rollback'],scenario);
+  }
+  const f=fixture();
+  await assert.rejects(withXpCheckCredentials(f.prisma,{...credentials,sessionToken:'invalid'},async()=>assert.fail('Malformed CHECK reached work')),{name:'ForbiddenException'});
+  assert.deepEqual(f.order,[]);
 });

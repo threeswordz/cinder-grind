@@ -1,4 +1,4 @@
-import { apiRequest } from './client';
+import { apiRequest, apiUrl } from './client';
 
 type Data<T> = { data: T };
 
@@ -448,6 +448,10 @@ export const clientFinanceApi = {
     apiRequest<Data<AccountsPayableRow[]>>(
       '/finance/projects/' + projectId + '/accounts-payable',
     ),
+  accountsReceivableExportUrl: (projectId: string) =>
+    apiUrl('/finance/projects/' + encodeURIComponent(projectId) + '/accounts-receivable/export'),
+  accountsPayableExportUrl: (projectId: string) =>
+    apiUrl('/finance/projects/' + encodeURIComponent(projectId) + '/accounts-payable/export'),
 };
 
 
@@ -647,6 +651,15 @@ export const paymentApi = {
       '/finance/projects/' + projectId + '/payments',
       body,
     ),
+  createAllocated: (
+    projectId: string,
+    body: {
+      direction: PaymentDirection; paymentDate: string; amount: string; createKey: string;
+      supplierId?: string | null; customerId?: string | null; subcontractorId?: string | null;
+      paymentMethod?: string | null; reference?: string | null;
+      targetType: PaymentAllocationTarget; targetId: string;
+    },
+  ) => postAction<PaymentDetail>('/finance/projects/' + projectId + '/payments/allocated-draft', body),
   update: (
     paymentId: string,
     body: Partial<{
@@ -813,6 +826,12 @@ export type ProjectCashFlowReport = {
 };
 
 export const cashFlowApi = {
+  exportUrl: (projectId: string, filters: { fromDate?: string; toDate?: string } = {}) => {
+    const query = new URLSearchParams();
+    if (filters.fromDate) query.set('fromDate', filters.fromDate);
+    if (filters.toDate) query.set('toDate', filters.toDate);
+    return apiUrl('/finance/projects/' + encodeURIComponent(projectId) + '/cash-flow/export' + (query.toString() ? '?' + query.toString() : ''));
+  },
   projects: () =>
     apiRequest<Data<FinanceProject[]>>('/finance/cash-flow-projects'),
   report: (

@@ -73,6 +73,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const [paymentMethod, setPaymentMethod] = useState('');
   const [reference, setReference] = useState('');
   const [createKey, setCreateKey] = useState(key);
+  const [initialTarget, setInitialTarget] = useState('');
 
   const [headerDate, setHeaderDate] = useState('');
   const [headerAmount, setHeaderAmount] = useState('');
@@ -290,6 +291,23 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     return [];
   }, [detail.data, options.data]);
 
+  // Only a currently loaded, scoped source can be selected for atomic allocation.
+  const initialChoices = useMemo(() => {
+    const data = options.isSuccess && !options.isFetching ? options.data?.data : undefined;
+    if (!data || !canEdit) return [];
+    const [kind, id] = counterparty.split(':', 2);
+    if (direction === 'INBOUND' && kind === 'CUSTOMER') return data.clientInvoices
+      .filter(row => row.customerId === id && row.currencyCode === 'THB')
+      .map(row => ({ value: 'CLIENT_INVOICE:' + row.id, label: row.clientInvoiceNumber + ' · THB ' + row.totalAmount }));
+    if (direction === 'OUTBOUND' && kind === 'SUPPLIER') return data.supplierInvoices
+      .filter(row => row.supplierId === id && row.currencyCode === 'THB')
+      .map(row => ({ value: 'SUPPLIER_INVOICE:' + row.id, label: row.supplierInvoiceNumber + ' · THB ' + row.totalAmount }));
+    if (direction === 'OUTBOUND' && kind === 'SUBCONTRACTOR') return data.certifications
+      .filter(row => row.agreement.subcontractorId === id && row.currencyCode === 'THB')
+      .map(row => ({ value: 'SUBCONTRACT_CERTIFICATION:' + row.id, label: row.certificationNumber + ' · THB ' + (row.netCertifiedAmount ?? '0') }));
+    return [];
+  }, [options.data, options.isSuccess, options.isFetching, canEdit, counterparty, direction]);
+
   const refreshProject = async () => {
     await Promise.all([
       queryClient.invalidateQueries({
@@ -319,7 +337,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const createPayment = useMutation({
     mutationFn: () => {
       const [kind, id] = counterparty.split(':', 2);
-      return paymentApi.create(projectId, {
+      const body = {
         direction,
         paymentDate,
         amount,
@@ -329,7 +347,13 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
         ...(kind === 'SUPPLIER' ? { supplierId: id } : {}),
         ...(kind === 'CUSTOMER' ? { customerId: id } : {}),
         ...(kind === 'SUBCONTRACTOR' ? { subcontractorId: id } : {}),
-      });
+      };
+      if (initialTarget) {
+        if (!canEdit || !initialChoices.some(choice => choice.value === initialTarget)) throw new Error('Selected allocation is no longer available.');
+        const [targetType, targetId] = initialTarget.split(':', 2) as [PaymentAllocationTarget, string];
+        return paymentApi.createAllocated(projectId, { ...body, targetType, targetId });
+      }
+      return paymentApi.create(projectId, body);
     },
     onSuccess: async (result) => {
       await refreshProject();
@@ -337,6 +361,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       setAmount('');
       setReference('');
       setPaymentMethod('');
+      setInitialTarget('');
       setCreateKey(key());
     },
   });
@@ -524,7 +549,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
         select
         label="Project"
         value={projectId}
-        onChange={(event) => setProjectId(event.target.value)}
+        disabled={createPayment.isPending}
+        onChange={(event) => { setInitialTarget(''); setProjectId(event.target.value); }}
       >
         {(projects.data?.data ?? []).map((project) => (
           <MenuItem key={project.id} value={project.id}>
@@ -543,9 +569,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 select
                 label="Direction"
                 value={direction}
-                onChange={(event) =>
-                  setDirection(event.target.value as PaymentDirection)
-                }
+                disabled={createPayment.isPending}
+                onChange={(event) => { setInitialTarget(''); setDirection(event.target.value as PaymentDirection); }}
               >
                 <MenuItem value="OUTBOUND">Outbound</MenuItem>
                 <MenuItem value="INBOUND">Inbound</MenuItem>
@@ -554,7 +579,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 select
                 label="Counterparty"
                 value={counterparty}
-                onChange={(event) => setCounterparty(event.target.value)}
+                disabled={createPayment.isPending}
+                onChange={(event) => { setInitialTarget(''); setCounterparty(event.target.value); }}
               >
                 {counterpartyOptions.map((option) => (
                   <MenuItem key={option.value} value={option.value}>
@@ -566,28 +592,44 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 label="Payment date"
                 type="date"
                 value={paymentDate}
+                disabled={createPayment.isPending}
                 onChange={(event) => setPaymentDate(event.target.value)}
                 InputLabelProps={{ shrink: true }}
               />
               <TextField
                 label={'Amount' + (options.data?.data.baseCurrencyCode ? ' · ' + options.data.data.baseCurrencyCode : '')}
                 value={amount}
+                disabled={createPayment.isPending}
                 onChange={(event) => setAmount(event.target.value)}
               />
               <TextField
                 label="Payment method"
                 value={paymentMethod}
+                disabled={createPayment.isPending}
                 onChange={(event) => setPaymentMethod(event.target.value)}
               />
               <TextField
                 label="Reference"
                 value={reference}
+                disabled={createPayment.isPending}
                 onChange={(event) => setReference(event.target.value)}
               />
+              {canEdit || initialTarget ? (
+                <TextField select label="Allocate entire draft amount to (optional)"
+                  value={initialTarget}
+                  disabled={createPayment.isPending || !canEdit || options.isFetching || !options.isSuccess}
+                  onChange={event => setInitialTarget(event.target.value)}
+                  helperText="Draft only. Existing outstanding limits and approval still apply.">
+                  <MenuItem value="">Unallocated draft</MenuItem>
+                  {initialTarget && !initialChoices.some(choice => choice.value === initialTarget) ? <MenuItem value={initialTarget} disabled>Selected source unavailable</MenuItem> : null}
+                  {initialChoices.map(choice => <MenuItem key={choice.value} value={choice.value}>{choice.label}</MenuItem>)}
+                </TextField>
+              ) : null}
               <Button
                 variant="contained"
                 disabled={
                   createPayment.isPending ||
+                  Boolean(initialTarget && (!canEdit || !initialChoices.some(choice => choice.value === initialTarget))) ||
                   !projectId ||
                   !counterparty ||
                   !paymentDate ||
@@ -595,7 +637,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 }
                 onClick={() => createPayment.mutate()}
               >
-                Create Draft Payment
+                {initialTarget ? 'Create Allocated Draft Payment' : 'Create Draft Payment'}
               </Button>
             </Stack>
           </CardContent>

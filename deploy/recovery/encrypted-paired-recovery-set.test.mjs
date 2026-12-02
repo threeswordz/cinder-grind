@@ -6,7 +6,7 @@ import {mkdtemp,mkdir,writeFile,readFile,rm,readdir,stat,realpath,symlink,chmod}
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {planRecoverySet,encryptPairedRecoverySet,verifyPairedRecoverySet} from './encrypted-paired-recovery-set.mjs';
+import {planRecoverySet,encryptPairedRecoverySet,verifyPairedRecoverySet,stageDecryptedPairedRecoverySet} from './encrypted-paired-recovery-set.mjs';
 function cases(check){
  const sha='a'.repeat(64),release='b'.repeat(40),args={expectedRelease:release,manifestSha256:sha,manifestBytes:100,readySha256:sha,readyBytes:20};
  const fixture=()=>({version:1,recoverySetId:'SYN-SET',createdAt:'2026-11-30T00:00:00Z',releaseCommit:release,storageDeploymentId:'SYN-STORE',documentFileCount:1,artifacts:{database:{file:'database.dump',bytes:5,sha256:sha},documents:{file:'documents.tar.gz',bytes:10,sha256:sha}}});
@@ -88,4 +88,31 @@ test('operator can encrypt and verify in separate processes using an external pr
  assert.equal(run('verify',keyFile,x.target,'0'.repeat(64)).exitCode,1);
  assert.equal(run('encrypt',keyFile,x.source,x.target).exitCode,1);
  assert.deepEqual(await readFile(keyFile),x.key);
+}));
+
+test('encrypted recovery stages an exact private pair and publishes READY after all four artifacts',()=>fixture(async x=>{
+ const receipt=await encryptPairedRecoverySet(x);
+ const target=join(x.root,'restore');
+ const options={...x,root:x.target,target,receiptSha256:receipt.receiptSha256};
+ const staged=await stageDecryptedPairedRecoverySet(options);
+ assert.equal(staged.status,'DECRYPTED_PAIRED_SET_STAGED');
+ assert.equal(staged.restoreVerified,false);
+ assert.equal((await stat(target)).mode&0o777,0o700);
+ for(const file of await readdir(x.source)){
+  assert.deepEqual(await readFile(join(target,file)),await readFile(join(x.source,file)));
+  assert.equal((await stat(join(target,file))).mode&0o777,0o600);
+ }
+ await assert.rejects(()=>stageDecryptedPairedRecoverySet(options));
+ assert.deepEqual(await readFile(join(target,'database.dump')),x.db);
+}));
+
+test('late authentication failure removes the owned target and private staging plaintext',()=>fixture(async x=>{
+ const receipt=await encryptPairedRecoverySet(x);
+ const file=join(x.target,'ready.enc'),bytes=await readFile(file);
+ bytes[bytes.length-1]^=1;
+ await writeFile(file,bytes);
+ const before=(await readdir(x.root)).sort();
+ const options={...x,root:x.target,target:join(x.root,'restore'),receiptSha256:receipt.receiptSha256};
+ await assert.rejects(()=>stageDecryptedPairedRecoverySet(options));
+ assert.deepEqual((await readdir(x.root)).sort(),before);
 }));

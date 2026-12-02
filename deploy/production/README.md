@@ -122,6 +122,14 @@ For a service manager:
 
 The concrete service-manager unit may be systemd, OpenRC, a container supervisor, or equivalent. V1.0-A deliberately does not mandate a hosting provider or paid orchestration service.
 
+### Held XP receiving CHECK worker
+
+The Linux service and socket in `deploy/security` are admission candidates. Keep the socket disabled and `XpHeldRuntimeModule` unmounted pending independent review, restricted runtime admission, and separate deployment authorization. The socket is root-owned and uses the ordinary API's service group. The worker runs under its own unprivileged account, uses the restricted CHECK database login via `LoadCredential`, and reads the verified Documents mount read-only. Only the socket request carries the actor's existing session and CSRF credentials. Configure Documents read/execute access for this UID, including read access to the storage sentinel.
+
+Keep worker settings in the unit's external environment file. Set `XP_CHECK_SIGNER_UID`, `XP_CHECK_API_UID`, `XP_CHECK_DOCUMENTS_ROOT`, `XP_CHECK_STORAGE_DEPLOYMENT_ID`, `XP_CHECK_MAX_DOCUMENT_BYTES`, `XP_CHECK_WRITER_ROLE`, `XP_CHECK_TARGET_ID`, `XP_CHECK_KEY_ID`, and `XP_CHECK_KEY_DIRECTORY` there. The operator supplies `XP_CHECK_WORKER_ENABLED=YES` only at admitted startup. Keep the API, worker, and key operator credentials in separate files. The ordinary API refuses CHECK environment variables.
+
+While CHECK is offline, stage a fresh 32-byte random key as `<key-id>.key` owned by the signer with mode 0600 in its 0700 directory outside Documents and the release tree. The key operator runs `node apps/api/scripts/rotate-xp-check-key.mjs <target-id> <new-key-id> <expected-current-key-id|none>` with the same role, UID and directory settings plus `XP_CHECK_KEY_ADMIN_DATABASE_URL` and the independently verified `XP_CHECK_EXPECTED_DATABASE_SHA256`. Keep the database administrator connection out of the worker. On confirmed activation, update the worker's key ID before restarting CHECK. If the activation result is ambiguous, read back the active key ID through the administrator connection before restarting. After a keyless restore, use a fresh target identifier and fresh key and verify the restored database's fingerprint before first provisioning with `none`. Key IDs may appear in operator receipts. Key bytes must stay in protected custody outside paired recovery archives.
+
 ## 5. Post-start smoke
 
 After the HTTPS boundary is active:

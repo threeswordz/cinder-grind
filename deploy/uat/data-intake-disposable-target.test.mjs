@@ -3,7 +3,7 @@ import {spawnSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {reconcileDisposableTarget} from './data-intake-disposable-target.mjs';
+import {reconcileDisposableTarget,isDataIntakeFixture} from './data-intake-disposable-target.mjs';
 
 const {PrismaClient} = createRequire(new URL('../../apps/api/package.json', import.meta.url))('@prisma/client');
 const url = process.env.DATA_INTAKE_FIXTURE_DATABASE_URL;
@@ -51,7 +51,7 @@ test('native reconciliation reads one synthetic Company and returns only a sanit
   t.after(() => prisma.$disconnect());
   const [proof] = await prisma.$queryRaw`SELECT current_database() AS db, host(inet_server_addr()) AS address,
     current_setting('data_intake_fixture.identity', true) AS identity`;
-  assert.deepEqual(proof, {db: `data_intake_${identity}`, address: '127.0.0.1', identity});
+  assert.deepEqual(proof, {db: `data_intake_${identity}`, address: process.env.DATA_INTAKE_PODMAN_SERVER_ADDR ?? '127.0.0.1', identity});
   assert.equal(await prisma.company.count(), 0, 'fresh isolated database required');
 
   const [id, otherId] = await prisma.$transaction(async tx => {
@@ -106,6 +106,24 @@ test('native reconciliation reads one synthetic Company and returns only a sanit
     assert.equal(await prisma.supplier.count({where: {companyId: id}}), 0);
     assert.equal(await prisma.supplier.count({where: {companyId: otherId}}), 1);
   });
+  await t.test('retained source and mapped target pins detect same-count drift', async () => {
+    const args = {url,identity,companyCode:fixtureCompanyCode,source:source()};
+    const created = await reconcileDisposableTarget({...args,pinMode:'fingerprint'});
+    assert.equal(created.pinStatus,'CREATED');
+    const pinned = {...args,pinMode:'compare',expectedSourceFingerprint:created.sourceFingerprint,expectedTargetFingerprint:created.targetFingerprint};
+    assert.equal((await reconcileDisposableTarget(pinned)).pinStatus,'MATCHED');
+    const changed = source();
+    changed.supplier = changed.supplier.replace('Fixture supplier','Modified supplier');
+    assert.equal((await reconcileDisposableTarget({...pinned,source:changed})).issues[0].code,'MASTER_SOURCE_PIN_MISMATCH');
+    // Mutate only a target-only synthetic record: row counts remain unchanged.
+    await prisma.documentType.updateMany({where:{companyId:id,documentTypeCode:'ARCHIVE'},data:{documentTypeName:'Changed archive'}});
+    try {
+      assert.equal((await reconcileDisposableTarget(pinned)).issues[0].code,'MASTER_TARGET_PIN_MISMATCH');
+    } finally {
+      await prisma.documentType.updateMany({where:{companyId:id,documentTypeCode:'ARCHIVE'},data:{documentTypeName:'Archive'}});
+    }
+    assert.equal((await reconcileDisposableTarget(pinned)).pinStatus,'MATCHED');
+  });
   await t.test('foreign source is rejected and a one-satang change holds', async () => {
     const foreign = await reconcile(source(foreignCompanyCode));
     assert.equal(foreign.issues[0].code, 'SOURCE_COMPANY_MISMATCH');
@@ -131,4 +149,24 @@ test('native reconciliation reads one synthetic Company and returns only a sanit
       await prisma.$executeRawUnsafe('DROP DATABASE data_intake_' + unmarkedIdentity);
     }
   });
+});
+
+test('Podman fixture requires exact private address, identity and separate address marker', async () => {
+  const previous = process.env.DATA_INTAKE_PODMAN_SERVER_ADDR;
+  const id = 'a'.repeat(32);
+  const proof = {db: 'data_intake_' + id, address: '10.89.0.2', identity: id, podman_address: '10.89.0.2'};
+  const check = p => isDataIntakeFixture({$queryRaw: async () => [p]}, id);
+  try {
+    process.env.DATA_INTAKE_PODMAN_SERVER_ADDR = '10.89.0.2';
+    assert.equal(await check(proof), true);
+    for (const drift of [{address:'10.89.0.3'},{podman_address:null},{identity:'wrong'},{db:'retained'}]) assert.equal(await check({...proof,...drift}), false);
+    process.env.DATA_INTAKE_PODMAN_SERVER_ADDR = '8.8.8.8';
+    assert.equal(await check({...proof,address:'8.8.8.8',podman_address:'8.8.8.8'}), false);
+    delete process.env.DATA_INTAKE_PODMAN_SERVER_ADDR;
+    assert.equal(await check({...proof,address:'127.0.0.1'}), true);
+    assert.equal(await check(proof), false);
+  } finally {
+    if (previous === undefined) delete process.env.DATA_INTAKE_PODMAN_SERVER_ADDR;
+    else process.env.DATA_INTAKE_PODMAN_SERVER_ADDR = previous;
+  }
 });
