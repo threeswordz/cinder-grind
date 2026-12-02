@@ -34,3 +34,16 @@ test('cleared session cookie expires immediately', () => {
   assert.match(cookie, /Max-Age=0/);
   assert.doesNotMatch(cookie, /Secure/);
 });
+
+test('session cookie parser rejects ambiguous duplicate session cookies', () => {
+  const a = 'abc_DEF-12345678901234567890';
+  const b = 'different-12345678901234567890';
+  for (const header of [
+    `erp_session=${a}; erp_session=${b}`,
+    `erp_session=${b}; erp_session=${a}`,
+    `erp_session=${a}; erp_session=${a}`,
+    `erp_session=${a}; erp_session=invalid`,
+    `erp_session=invalid; erp_session=${a}`,
+  ]) assert.equal(readSessionCookie(header), null);
+  assert.equal(readSessionCookie(`theme=a; theme=b; erp_session=${a}`), a);
+});

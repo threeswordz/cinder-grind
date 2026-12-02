@@ -5,6 +5,7 @@ const SAFE_COOKIE_VALUE = /^[A-Za-z0-9_-]{20,256}$/;
 export function readSessionCookie(cookieHeader: string | undefined): string | null {
   if (!cookieHeader) return null;
 
+  let sessionToken: string | null = null;
   for (const part of cookieHeader.split(';')) {
     const trimmed = part.trim();
     const separator = trimmed.indexOf('=');
@@ -14,10 +15,12 @@ export function readSessionCookie(cookieHeader: string | undefined): string | nu
     if (name !== SESSION_COOKIE_NAME) continue;
 
     const value = trimmed.slice(separator + 1);
-    return SAFE_COOKIE_VALUE.test(value) ? value : null;
+    // Duplicate session cookies are ambiguous (including identical values).
+    if (sessionToken !== null || !SAFE_COOKIE_VALUE.test(value)) return null;
+    sessionToken = value;
   }
 
-  return null;
+  return sessionToken;
 }
 
 export function buildSessionCookie(

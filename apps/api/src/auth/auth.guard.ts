@@ -16,7 +16,8 @@ export class AuthGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const rawCookie = request.headers.cookie;
-    const cookieHeader = Array.isArray(rawCookie) ? rawCookie[0] : rawCookie;
+    // Do not select one credential from an ambiguous header representation.
+    const cookieHeader = typeof rawCookie === 'string' ? rawCookie : undefined;
     const sessionToken = readSessionCookie(cookieHeader);
 
     if (!sessionToken) {
