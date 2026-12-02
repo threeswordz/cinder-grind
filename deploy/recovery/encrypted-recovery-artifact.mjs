@@ -1,5 +1,4 @@
-// INF02: encrypt an already verified recovery artifact; never capture a DB,
-// read runtime credentials, schedule work, move offsite or restore plaintext.
+// INF02: package or stage an already verified recovery artifact.
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, lstat, realpath, link, unlink } from 'node:fs/promises';
@@ -44,8 +43,7 @@ async function readAt(f,length,position){
   for(let offset=0;offset<length;){const {bytesRead}=await f.read(b,offset,length-offset,position+offset);need(bytesRead>0);offset+=bytesRead;}
   return b;
 }
-/** Authenticate exact existing ciphertext without writing plaintext or leaking paths. */
-export async function verifyEncryptedRecoveryArtifact({file,binding,key}){
+async function authenticateArtifact({file,binding,key}, output){
   let f;
   try{
     const associated=aad(binding,key),r=await reader(file);f=r.f;
@@ -56,13 +54,47 @@ export async function verifyEncryptedRecoveryArtifact({file,binding,key}){
     decipher.setAAD(associated);decipher.setAuthTag(tag);
     const hash=createHash('sha256');let bytes=0;
     for await(const chunk of f.createReadStream({start:HEADER,end:before.size-TAG-1,autoClose:false})){
-      const plaintext=decipher.update(chunk);try{hash.update(plaintext);bytes+=plaintext.length;}finally{plaintext.fill(0);}
+      const plaintext=decipher.update(chunk);
+      try{
+        hash.update(plaintext);
+        bytes+=plaintext.length;
+        if(output)await writeAll(output,plaintext);
+      }finally{plaintext.fill(0);}
     }
-    const final=decipher.final();try{hash.update(final);bytes+=final.length;}finally{final.fill(0);}
+    const final=decipher.final();
+    try{
+      hash.update(final);
+      bytes+=final.length;
+      if(output)await writeAll(output,final);
+    }finally{final.fill(0);}
     need(hash.digest('hex')===binding.plaintextSha256&&bytes===before.size-HEADER-TAG);
     await stable(file,f,before);
-    return {status:'ENCRYPTED_ARTIFACT_AUTHENTICATED',plaintextBytes:bytes,encryptedBytes:before.size,plaintextWritten:false,productionAuthorized:false};
+    return {status:'ENCRYPTED_ARTIFACT_AUTHENTICATED',plaintextBytes:bytes,encryptedBytes:before.size,plaintextWritten:Boolean(output),productionAuthorized:false};
   }catch{deny();}finally{await f?.close();}
+}
+
+/** Authenticate exact existing ciphertext without writing plaintext. */
+export async function verifyEncryptedRecoveryArtifact(input){
+  return authenticateArtifact(input);
+}
+
+/** Publish to an exclusive private destination only after authenticating the tag and hash. */
+export async function stageDecryptedRecoveryArtifact({target,...input}){
+  let temporary,output;
+  try{
+    const parent=await privateParent(target);
+    const candidate=join(parent,'.erp-decrypted-'+randomUUID());
+    output=await open(candidate,'wx',0o600);
+    temporary=candidate;
+    const receipt=await authenticateArtifact(input,output);
+    await output.sync();
+    await output.close();
+    output=undefined;
+    await link(temporary,target);
+    return receipt;
+  }catch{deny();}finally{
+    try{await output?.close();}finally{if(temporary)await unlink(temporary);}
+  }
 }
 /** Stream the source into an exclusive private temporary file, independently
  * authenticate it, then publish by a no-overwrite hard link. The temporary
