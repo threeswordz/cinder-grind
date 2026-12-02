@@ -3,11 +3,13 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Patch,
   Post,
   Req,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
 
@@ -133,6 +135,21 @@ export class FinanceController {
     @Param('projectId', new ParseUUIDPipe({ version: '4' })) projectId: string,
   ) {
     return { data: await this.finance.accountsPayable(authOf(request), projectId) };
+  }
+
+  @Get('projects/:projectId/accounts-payable/export')
+  @UseGuards(AuthGuard, PermissionGuard)
+  @RequirePermissions('finance.ap.view')
+  @Header('Cache-Control', 'private, no-store')
+  async exportAccountsPayable(
+    @Req() request: AuthenticatedRequest,
+    @Param('projectId', new ParseUUIDPipe({ version: '4' })) projectId: string,
+  ) {
+    const csv = await this.finance.exportAccountsPayable(contextOf(request), projectId.toLowerCase());
+    return new StreamableFile(csv, {
+      type: 'text/csv; charset=utf-8',
+      disposition: 'attachment; filename="accounts-payable.csv"',
+    });
   }
 
   @Get('purchase-order-lines/:lineId/supplier-invoices')

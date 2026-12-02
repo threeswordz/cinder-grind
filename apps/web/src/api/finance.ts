@@ -1,4 +1,4 @@
-import { apiRequest } from './client';
+import { apiRequest, apiUrl } from './client';
 
 type Data<T> = { data: T };
 
@@ -448,6 +448,8 @@ export const clientFinanceApi = {
     apiRequest<Data<AccountsPayableRow[]>>(
       '/finance/projects/' + projectId + '/accounts-payable',
     ),
+  accountsPayableExportUrl: (projectId: string) =>
+    apiUrl('/finance/projects/' + encodeURIComponent(projectId) + '/accounts-payable/export'),
 };
 
 

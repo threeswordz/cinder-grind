@@ -13,6 +13,7 @@ import { NumberSequenceService } from '../administration/number-sequence.service
 import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 
@@ -22,6 +23,12 @@ type AuditContext = {
 };
 
 type FinanceDb = Prisma.TransactionClient | PrismaService;
+const AP_EXPORT_ROW_LIMIT = 10_000;
+
+function csvText(value: string): string {
+  const safe = /^(?:[\t\r\n]|\s*[=+@-])/.test(value) ? "'" + value : value;
+  return '"' + safe.replaceAll('"', '""') + '"';
+}
 
 export type SupplierInvoiceLineInput = {
   description: string;
@@ -231,9 +238,14 @@ export class FinanceService {
   }
 
   async accountsPayable(auth: AuthenticatedUserContext, projectId: string) {
-    await this.access.assertAccess(auth, projectId);
-    const rows = await this.prisma.supplierInvoice.findMany({
+    return this.readAccountsPayable(this.prisma, auth, projectId);
+  }
+
+  private async readAccountsPayable(db: FinanceDb, auth: AuthenticatedUserContext, projectId: string, take?: number) {
+    await this.access.assertAccess(auth, projectId, db);
+    const rows = await db.supplierInvoice.findMany({
       where: { companyId: auth.companyId, projectId, state: 'APPROVED' },
+      ...(take === undefined ? {} : { take }),
       select: {
         id: true,
         supplierInvoiceNumber: true,
@@ -246,7 +258,7 @@ export class FinanceService {
           select: { id: true, supplierCode: true, supplierName: true },
         },
         paymentAllocations: {
-          where: { payment: { state: 'APPROVED' } },
+          where: { payment: { state: 'APPROVED', cancelledAt: null } },
           select: { allocatedAmount: true },
         },
       },
@@ -254,6 +266,7 @@ export class FinanceService {
         { dueDate: 'asc' },
         { invoiceDate: 'asc' },
         { supplierInvoiceNumber: 'asc' },
+        { id: 'asc' },
       ],
     });
     return rows.map(({ paymentAllocations, ...row }) => {
@@ -266,6 +279,33 @@ export class FinanceService {
         allocatedAmount,
         outstandingAmount: row.totalAmount.minus(allocatedAmount),
       };
+    });
+  }
+
+  async exportAccountsPayable(context: AuditContext, projectId: string): Promise<Buffer> {
+    return withXpAuthorityRead(this.prisma, context.auth, async ({ tx, auth }) => {
+      if (!auth.permissions.includes('finance.ap.view')) {
+        throw new ForbiddenException({ code: 'PERMISSION_DENIED' });
+      }
+      const rows = await this.readAccountsPayable(tx, auth, projectId, AP_EXPORT_ROW_LIMIT + 1);
+      if (rows.length > AP_EXPORT_ROW_LIMIT) {
+        throw new UnprocessableEntityException({
+          code: 'AP_EXPORT_LIMIT_EXCEEDED',
+          detail: 'The Project has more payable rows than this export supports.',
+        });
+      }
+      const lines = ['Invoice,Reference,Supplier code,Supplier,Invoice date,Due date,Currency,Invoice amount,Approved allocated amount,Outstanding amount'];
+      for (const row of rows) {
+        const labels = [row.supplierInvoiceNumber, row.supplierReference, row.supplier.supplierCode, row.supplier.supplierName,
+          row.invoiceDate.toISOString().slice(0, 10), row.dueDate?.toISOString().slice(0, 10) ?? '', row.currencyCode];
+        lines.push([...labels.map(csvText), row.totalAmount.toFixed(2), row.allocatedAmount.toFixed(2),
+          row.outstandingAmount.toFixed(2)].join(','));
+      }
+      await this.audit.record({
+        ...context, auth, entityType: 'PROJECT', entityId: projectId, action: 'EXPORT_ACCOUNTS_PAYABLE',
+        newValues: { rowCount: rows.length, currencies: [...new Set(rows.map(row => row.currencyCode))].sort() },
+      }, tx);
+      return Buffer.from('\uFEFF' + lines.join('\r\n') + '\r\n', 'utf8');
     });
   }
 

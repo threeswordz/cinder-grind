@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Alert,
+  Button,
   Card,
   CardContent,
   Chip,
@@ -264,7 +265,15 @@ export function FinanceReportingWorkspace({
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={1}>
-              <Typography variant="h6">Accounts Payable</Typography>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
+                <Typography variant="h6">Accounts Payable</Typography>
+                {projectId && !ap.isError && (projects.data?.data ?? []).some((project) => project.id === projectId) ? (
+                  <Button component="a" href={clientFinanceApi.accountsPayableExportUrl(projectId)}
+                    target="_blank" rel="noopener noreferrer">
+                    Download AP CSV
+                  </Button>
+                ) : null}
+              </Stack>
               {(ap.data?.data ?? []).length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
                   No approved Supplier Invoice payable rows.

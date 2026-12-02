@@ -7,11 +7,14 @@ import {
   ForbiddenException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 
 import { NumberSequenceService } from '../administration/number-sequence.service';
+import { AppModule } from '../app.module';
 import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
+import { randomOpaqueToken, sha256Hex } from '../auth/crypto.util';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { AuthorizationService } from '../authorization/authorization.service';
 import { ProjectScopeService } from '../authorization/project-scope.service';
@@ -51,6 +54,7 @@ test('V0.6-A routes retain explicit Supplier Invoice permissions', () => {
     ['invoiceOptions', ['finance.supplier_invoice.view']],
     ['list', ['finance.supplier_invoice.view']],
     ['get', ['finance.supplier_invoice.view']],
+    ['exportAccountsPayable', ['finance.ap.view']],
     ['byPurchaseOrderLine', ['finance.supplier_invoice.view']],
     ['byGoodsReceiptItem', ['finance.supplier_invoice.view']],
     ['create', ['finance.supplier_invoice.create']],
@@ -2216,6 +2220,7 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       where: {
         permissionCode: {
           in: [
+            'finance.ap.view',
             'finance.payment.view',
             'finance.payment.create',
             'finance.payment.edit',
@@ -2226,7 +2231,7 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       },
       select: { id: true },
     });
-    assert.equal(makerPermissions.length, 5);
+    assert.equal(makerPermissions.length, 6);
     await prisma.rolePermission.createMany({
       data: makerPermissions.map((permission) => ({
         roleId: makerRole.id,
@@ -2339,7 +2344,7 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       project.id,
       {
         supplierId: supplier.id,
-        supplierReference: 'FINC-SUP-' + suffix,
+        supplierReference: '=FINC-SUP-' + suffix,
         invoiceDate: new Date('2026-10-02T00:00:00.000Z'),
         createKey: randomUUID(),
         lines: [
@@ -2718,6 +2723,47 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.ok(apAfterRow);
     assert.equal(apAfterRow.allocatedAmount.toFixed(2), '60.00');
     assert.equal(apAfterRow.outstandingAmount.toFixed(2), '40.00');
+    const exportPermission = await prisma.permission.findUniqueOrThrow({
+      where: { permissionCode: 'finance.ap.view' },
+    });
+    const sessionToken = randomOpaqueToken();
+    const exportSession = await prisma.userSession.create({
+      data: { userId: maker.id, tokenHash: sha256Hex(sessionToken), csrfTokenHash: 'a'.repeat(64),
+        expiresAt: new Date(Date.now() + 60_000) },
+    });
+    const exportAuth = { ...makerAuth, sessionId: exportSession.id, csrfTokenHash: exportSession.csrfTokenHash,
+      permissions: ['finance.ap.view'] };
+    const app = await NestFactory.create(AppModule, { logger: false });
+    try {
+      await app.listen(0, '127.0.0.1');
+      const url = (await app.getUrl()) + '/finance/projects/' + project.id + '/accounts-payable/export';
+      const anonymous = await fetch(url);
+      assert.equal(anonymous.status, 401);
+      await anonymous.body?.cancel();
+      const authorized = await fetch(url, { headers: { cookie: 'erp_session=' + sessionToken } });
+      assert.equal(authorized.status, 200);
+      assert.equal(authorized.headers.get('cache-control'), 'private, no-store');
+      assert.match(authorized.headers.get('content-disposition') ?? '', /attachment; filename="accounts-payable\.csv"/);
+      const csv = await authorized.text();
+      assert.ok(csv.includes(`"'=FINC-SUP-${suffix}"`));
+      assert.match(csv, /,"THB",100\.00,60\.00,40\.00\r\n/);
+    } finally {
+      await app.close();
+    }
+    const otherMembership = { projectId: otherProject.id, employeeId: makerEmployee.id };
+    await prisma.projectMember.updateMany({ where: otherMembership, data: { isActive: false } });
+    try {
+      await assert.rejects(() => supplierFinance.exportAccountsPayable({ auth: exportAuth }, otherProject.id), ForbiddenException);
+    } finally {
+      await prisma.projectMember.updateMany({ where: otherMembership, data: { isActive: true } });
+    }
+    const exports = await prisma.auditLog.findMany({
+      where: { companyId: company.id, action: 'EXPORT_ACCOUNTS_PAYABLE' },
+    });
+    assert.equal(exports.length, 1);
+    assert.equal(exports[0]?.actorUserId, maker.id);
+    assert.equal(exports[0]?.entityId, project.id);
+    assert.deepEqual(exports[0]?.newValues, { rowCount: 1, currencies: ['THB'] });
 
     await assert.rejects(
       () =>
@@ -2783,6 +2829,12 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.ok(apCancelledRow);
     assert.equal(apCancelledRow.allocatedAmount.toFixed(2), '0.00');
     assert.equal(apCancelledRow.outstandingAmount.toFixed(2), '100.00');
+    const cancelledCsv = String(await supplierFinance.exportAccountsPayable({ auth: exportAuth }, project.id));
+    assert.match(cancelledCsv, /,"THB",100\.00,0\.00,100\.00\r\n/);
+    await prisma.rolePermission.delete({
+      where: { roleId_permissionId: { roleId: makerRole.id, permissionId: exportPermission.id } },
+    });
+    await assert.rejects(() => supplierFinance.exportAccountsPayable({ auth: exportAuth }, project.id), ForbiddenException);
 
     const inbound = await payments.create(
       { auth: makerAuth },
