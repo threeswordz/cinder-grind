@@ -2,63 +2,60 @@
   "currentAcceleratedCheckpoint": {
     "date": "2026-12-02",
     "timezone": "Asia/Singapore",
-    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336213651",
-    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7334427052",
+    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336328972",
+    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336213651",
     "branch": "work-data01-02-native-reconciliation-20261202",
-    "head": "f703258619176822746697058f17967dfba1e70d",
-    "tree": "e24c1d994a90cdd0e5e118a6ac01e71a10a2e312",
-    "previousWorkingHours": 1000,
+    "head": "20bfad2fff558293181ca127bfdfa8a991459766",
+    "tree": "f65de442cedadac3c2e5d76403c842538f1e8b02",
+    "previousWorkingHours": 996.5,
     "newScopeHours": 0,
-    "retiredHours": 3.5,
-    "revisedWorkingHours": 996.5,
+    "retiredHours": 1.5,
+    "revisedWorkingHours": 995,
     "unallocatedHours": 51,
     "verifiedProof": {
-      "postgresVersion": "17.11",
-      "freshPrismaMigrations": "PASS",
-      "nativeAndBoundaryTestsPassed": 5,
-      "changedPlannerTestsPassed": 37,
+      "focusedRecoveryAndMonitoringTestsPassed": 23,
       "publishedTreeIdentical": true
     },
     "acceptedNewPackages": 0,
     "actualLaborHours": null,
     "events": [
       {
-        "id": "ERP-PROG-20261202-DATA-01-NATIVE-RECONCILIATION",
+        "id": "ERP-PROG-20261202-INF-02-OPERATOR-PROOF",
         "date": "2026-12-02",
-        "package": "DATA-01",
-        "before": 18,
-        "after": 16,
-        "retired": 2,
-        "source": "f703258619176822746697058f17967dfba1e70d",
-        "basis": "Native mapped master and Project reconciliation against the migrated read-only target.",
-        "next": "Approved source mappings and governed operator import path.",
+        "package": "INF-02",
+        "before": 15,
+        "after": 14,
+        "retired": 1,
+        "source": "20bfad2fff558293181ca127bfdfa8a991459766",
+        "basis": "Verified separate operator encryption/authentication processes with private external key-file intake.",
+        "next": "Approve scheduler, host, offsite custody and encrypted recovery rehearsal.",
         "formalAcceptance": false,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336213651"
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336328972"
       },
       {
-        "id": "ERP-PROG-20261202-DATA-02-NATIVE-RECONCILIATION",
+        "id": "ERP-PROG-20261202-INF-05-OPERATOR-PROOF",
         "date": "2026-12-02",
-        "package": "DATA-02",
-        "before": 19.5,
-        "after": 18,
-        "retired": 1.5,
-        "source": "f703258619176822746697058f17967dfba1e70d",
-        "basis": "Native supplier/employee and raw Cost BOQ reconciliation, exact satang conflict and private-field exclusion.",
-        "next": "Approved source mappings, governed write workflow and financial opening-balance rules.",
+        "package": "INF-05",
+        "before": 3.5,
+        "after": 3,
+        "retired": 0.5,
+        "source": "20bfad2fff558293181ca127bfdfa8a991459766",
+        "basis": "Verified bounded backup declaration deadline while preserving independent real HTTP health results.",
+        "next": "Activate on the approved host with alert transport and named on-call owner.",
         "formalAcceptance": false,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336213651"
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336328972"
       }
     ],
     "affectedPackages": [
       {
-        "id": "DATA-01",
-        "before": 18,
-        "after": 16
+        "id": "INF-02",
+        "before": 15,
+        "after": 14
       },
       {
-        "id": "DATA-02",
-        "before": 19.5,
-        "after": 18
+        "id": "INF-05",
+        "before": 3.5,
+        "after": 3
       }
     ],
     "unaffectedGatedPackages": [
@@ -85,6 +82,14 @@
       {
         "id": "ACC-01",
         "remaining": 7
+      },
+      {
+        "id": "DATA-01",
+        "remaining": 16
+      },
+      {
+        "id": "DATA-02",
+        "remaining": 18
       }
     ],
     "independentReview": {
@@ -100,8 +105,8 @@
       "status": "DEVELOPMENT_IN_PROGRESS",
       "targetDate": "2026-12-07",
       "targetWorkingHours": 850,
-      "remainingRetirementToTarget": 146.5,
-      "firstGate": "Continue authorized recovery and monitoring development.",
+      "remainingRetirementToTarget": 145,
+      "firstGate": "Validate changed HR01 private draft and authorization behavior.",
       "decisionBlocker": "Restricted trusted CHECK writer architecture pending Owner decision."
     },
     "deadlineTargets": {

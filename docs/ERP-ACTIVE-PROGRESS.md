@@ -1,5 +1,19 @@
 # Construction ERP — live countdown to 0 hours
 
+## 2 Dec 2026 SGT — recovery and monitoring checkpoint
+
+**ERP forecast 996.5h + 0h scope − 1.5h estimated retirement = 995h remaining.** The gap to the 7 December target of 850h is 145h. The 51h reserve is included. Technical prototype 8/8, production readiness 3/10.
+
+| Package | Previous | Retired | Remaining | Outstanding |
+| --- | ---: | ---: | ---: | --- |
+| INF-02 | 15h | 1h | 14h | Approved scheduler, host, offsite custody and recovery rehearsal |
+| INF-05 | 3.5h | 0.5h | 3h | Approved host, alert transport and named on-call owner |
+| **ERP total** | **996.5h** | **1.5h** | **995h** | 51h reserve included |
+
+Work passed 23/23 recovery and monitoring checks. Separate operator processes encrypt and authenticate the pinned paired recovery set. The monitoring process emits a bounded hold for a stalled backup declaration and independently reports liveness and readiness. [Published source](https://github.com/threeswordz/cinder-grind/commit/20bfad2fff558293181ca127bfdfa8a991459766) · [Evidence and package estimates](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336328972) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+---
+
 ## 2 Dec 2026 SGT — DATA01/02 native reconciliation
 
 **ERP forecast 1,000h + 0h scope − 3.5h estimated retirement = 996.5h remaining.** The 7 December target is 850h, a gap of 146.5h. The reserve is 51h. Technical prototype 8/8, production readiness 3/10.
