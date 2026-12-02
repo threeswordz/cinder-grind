@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- gl04-combined-offline-role-matrix-checkpoint -->
+
+**ERP 950.5h → 0h; 899.5h package forecast + 51h reserve; M8/8 GL3/10.** Local Node v22.16.0 GL04 combined offline synthetic preflight 23/23 PASS, four exact published blobs at `6a82c850e7fec7c92a19038767949e858714b09e`. ROLE01 26→25.5h; ERP 951→950.5h, management stretch 900h gap50.5h. [Exact receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7351355697) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Actual retained role matrix and independent review remain pending; no human UAT or production authorization.
+
+---
+
 <!-- hr01-role-assurance-combined-checkpoint -->
 
 **ERP 951h → 0h; 900h package forecast + 51h reserve; M8/8 GL3/10.** Local Node v22.16.0 combined HR role assurance synthetic regression 25/25 PASS at exact five published blobs from `b0ff879b3c3d3c8777a26143a121ad9f7f0028f0`. HR01 26→25h; ERP 952→951h, management stretch 900h gap51h. [Exact receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7351133384) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Actual retained-role/runtime proof and human UAT remain; independent review #485 usage HOLD unchanged. No production authorization.
