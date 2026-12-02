@@ -8,6 +8,7 @@ node --experimental-strip-types --test \
   apps/api/src/finance/invoice-export-integrity.test.mjs \
   deploy/uat/bank-reconciliation.test.mjs \
   deploy/uat/bank-statement-intake.test.mjs \
+  deploy/uat/bank-disposable-snapshot.test.mjs \
   apps/api/src/finance/cash-flow-csv.test.mjs \
   apps/api/src/finance/cash-flow-export-integrity.test.mjs \
   apps/web/src/finance/finance-balance-summary.test.mjs \
