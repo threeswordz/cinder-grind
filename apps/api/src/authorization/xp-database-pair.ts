@@ -64,5 +64,10 @@ async function recoveryFingerprint(tx:Query):Promise<string>{
  return createHash('sha256').update(rows[0].identity).digest('hex');
 }
 export async function xpRecoveryFingerprint(client:Client):Promise<string>{
- return client.$transaction(async tx=>{await readIdentity(tx);return recoveryFingerprint(tx);});
+ return client.$transaction(readXpRecoveryFingerprint);
+}
+
+export async function readXpRecoveryFingerprint(tx: Query): Promise<string> {
+  await readIdentity(tx);
+  return recoveryFingerprint(tx);
 }

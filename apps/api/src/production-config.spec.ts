@@ -36,6 +36,15 @@ test('non-production environments retain existing local defaults', () => {
   assert.doesNotThrow(() => validateProductionConfig({ NODE_ENV: 'test' }));
 });
 
+test('ordinary API rejects isolated CHECK writer configuration before startup', () => {
+  for (const env of [valid(), { NODE_ENV: 'test' }]) {
+    assert.throws(
+      () => validateProductionConfig({ ...env, XP_CHECK_KEY_FILE: '' }),
+      /Isolated CHECK writer configuration is prohibited/,
+    );
+  }
+});
+
 test('production config rejects HTTP browser origin', () => {
   const env = valid();
   env.WEB_ORIGIN = 'http://erp.example.com';

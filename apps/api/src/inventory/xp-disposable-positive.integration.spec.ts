@@ -304,12 +304,22 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   // in a separate process with a restricted connection and read-only storage.
   const runSigned=async(actor:Actor,childId:string,command:{requestKey:string;expectedRootVersion:number;reason:string},
     expected:'commit'|'deny',options:{wrongKey?:boolean;csrf?:string;company?:string}={})=>{
-   const env={NODE_ENV:'test',XP_TEST_SIGNED_CHECK_ONLY:'YES',XP_TEST_IDENTITY:process.env.XP_TEST_IDENTITY!,
+   const workerFixture=process.env.XP_TEST_ISOLATED_CHECK_WORKER;
+   const env=workerFixture?{
+    XP_CHECK_WORKER_ENABLED:'YES',XP_CHECK_SIGNER_UID:String(process.getuid!()),
+    XP_CHECK_API_UID:process.getuid!()===65534?'65533':'65534',
+    XP_CHECK_KEY_DIRECTORY:resolve(workerFixture,options.wrongKey?'worker-bad-key':'worker-key'),
+    XP_CHECK_KEY_ID:process.env.XP_CHECK_KEY_ID!,XP_CHECK_TARGET_ID:process.env.XP_CHECK_TARGET_ID!,
+    XP_CHECK_WRITER_ROLE:'xp_fixture_check_writer',XP_CHECK_DOCUMENTS_ROOT:process.env.STORAGE_ROOT!,
+    XP_CHECK_STORAGE_DEPLOYMENT_ID:'xp-fixture',XP_CHECK_MAX_DOCUMENT_BYTES:String(25*1024*1024),
+    CREDENTIALS_DIRECTORY:resolve(workerFixture,'worker-credentials'),
+   }:{NODE_ENV:'test',XP_TEST_SIGNED_CHECK_ONLY:'YES',XP_TEST_IDENTITY:process.env.XP_TEST_IDENTITY!,
     XP_TEST_PODMAN_SERVER_ADDR:process.env.XP_TEST_PODMAN_SERVER_ADDR??'127.0.0.1',
     DATABASE_URL:process.env.XP_TEST_WRITER_DATABASE_URL!,STORAGE_ROOT:process.env.STORAGE_ROOT!,
     XP_CHECK_KEY_FILE:options.wrongKey?process.env.XP_CHECK_BAD_KEY_FILE!:process.env.XP_CHECK_KEY_FILE!,
     XP_CHECK_KEY_ID:process.env.XP_CHECK_KEY_ID!,XP_CHECK_TARGET_ID:process.env.XP_CHECK_TARGET_ID!};
-   const script=resolve(__dirname,'../../../../deploy/security/xp-signed-check-fixture-worker.mjs');
+   const script=resolve(__dirname,'../../../../deploy/security/',
+    workerFixture?'xp-check-worker.mjs':'xp-signed-check-fixture-worker.mjs');
    const result=await new Promise<{code:number|null;output:string}>((ok,fail)=>{
     const worker=spawn(process.execPath,[script],{env,stdio:['pipe','pipe','ignore']});
     let output='';const timer=setTimeout(()=>worker.kill('SIGKILL'),30000);
@@ -320,8 +330,9 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
     worker.stdin.end(JSON.stringify({companyId:options.company??company.id,sessionToken:actor.session.sessionToken,
      csrfToken:options.csrf??actor.session.csrfToken,childId,command}));
    });
-   assert.deepEqual(result,expected==='commit'?{code:0,output:'XP_SIGNED_CHECK_WORKER_COMMITTED'}:
-    {code:3,output:'XP_SIGNED_CHECK_WORKER_DENIED'});
+   const prefix=workerFixture?'XP_CHECK_WORKER':'XP_SIGNED_CHECK_WORKER';
+   assert.deepEqual(result,expected==='commit'?{code:0,output:prefix+'_COMMITTED'}:
+    {code:3,output:prefix+'_DENIED'});
   };
   type Child={id:string;version:number;projectId:string};
   type Root={id:string;version:number;status:string;children:Child[];evidence:Array<{id:string;purpose:string}>};
@@ -384,6 +395,11 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
      await runSigned(jai,childId,command,'deny',{csrf:'A'.repeat(43)});
      await runSigned(store,childId,command,'deny');
      await runSigned(jai,childId,command,'deny',{wrongKey:true});
+     if(process.env.XP_TEST_ISOLATED_CHECK_WORKER){
+      await db.$executeRaw`GRANT UPDATE (display_name) ON public.users TO xp_fixture_check_writer`;
+      try{await runSigned(jai,childId,command,'deny');}
+      finally{await db.$executeRaw`REVOKE UPDATE (display_name) ON public.users FROM xp_fixture_check_writer`;}
+     }
      assert.deepEqual(await snapshot(),before,'Denied signature must roll back root, proof, events and audit');
      await runSigned(jai,childId,command,'commit');
      const committed=await snapshot();

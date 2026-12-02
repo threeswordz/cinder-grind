@@ -35,6 +35,25 @@ async function assertWriter(context:XpAuthorityReadTransaction, expected:string)
       WHERE n.nspname IN ('public','xp_check_private') AND pg_catalog.pg_has_role(session_user,c.relowner,'MEMBER'))
    AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
       WHERE n.nspname IN ('public','xp_check_private') AND pg_catalog.pg_has_role(session_user,p.proowner,'MEMBER'))
+   AND NOT EXISTS (
+     SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+     WHERE n.nspname='public' AND c.relkind IN ('r','p','v','f','m') AND (
+       pg_catalog.has_table_privilege(session_user,c.oid,'UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
+       OR pg_catalog.has_any_column_privilege(session_user,c.oid,'REFERENCES')
+       OR (c.relname NOT IN ('xp_root_checks','xp_child_verified_bindings','receiving_delivery_events','audit_logs')
+           AND pg_catalog.has_any_column_privilege(session_user,c.oid,'INSERT'))
+       OR EXISTS (
+         SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+         AND pg_catalog.has_column_privilege(session_user,c.oid,a.attnum,'UPDATE')
+         AND NOT (
+           (c.relname IN ('purchase_orders','documents') AND a.attname='updated_at')
+           OR (c.relname='xp_delivery_roots' AND a.attname IN ('status','version'))
+           OR (c.relname='receiving_deliveries' AND
+               a.attname IN ('status','version','checked_by_user_id','checked_at','check_note','updated_at'))
+         )
+       )
+     )
+   )
    AND NOT pg_catalog.has_function_privilege(session_user,'public.xp_check_origin_record(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[])','EXECUTE')
    AND NOT pg_catalog.has_function_privilege(session_user,'xp_check_private.assert_mac(uuid,text,text)','EXECUTE')
    AND pg_catalog.has_function_privilege(session_user,'xp_check_private.record_signed(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[],uuid,bigint,bigint,text)','EXECUTE')

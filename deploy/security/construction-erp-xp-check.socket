@@ -1,0 +1,14 @@
+[Unit]
+Description=Construction ERP isolated receiving CHECK socket
+
+[Socket]
+ListenStream=/run/construction-erp-xp-check.sock
+SocketUser=root
+SocketGroup=construction-erp-api
+SocketMode=0660
+Accept=yes
+MaxConnections=8
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
