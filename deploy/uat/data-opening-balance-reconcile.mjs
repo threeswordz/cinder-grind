@@ -2,47 +2,16 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { isDataIntakeFixture, requireFixtureUrl } from './data-intake-disposable-target.mjs';
 import { readIntakeJson } from './data-master-intake.mjs';
+import { batchLimit, dimension, sourceDimensions, isSyntheticCompany } from './data-opening-balance-source.mjs';
 
 const require = createRequire(new URL('../../apps/api/package.json', import.meta.url));
-const batchLimit = 1000;
-const label = /^[A-Z0-9][A-Z0-9._-]{0,49}$/;
-const eventKey = /^SYNTHETIC:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const satang = /^(0|[1-9][0-9]{0,18})$/;
 
 function hold(code) {
   return { status: 'HOLD', code, writeCount: 0, actualImport: false, productionAuthorized: false };
 }
 
-function dimension(accountCode, projectCode, side) {
-  return JSON.stringify([accountCode, projectCode, side]);
-}
-
-function sourceDimensions(payload) {
-  if (!payload || Object.keys(payload).sort().join(',') !== 'currency,rows,sourceEventKey' ||
-      payload.currency !== 'THB' || typeof payload.sourceEventKey !== 'string' ||
-      payload.sourceEventKey.length !== 46 || !eventKey.test(payload.sourceEventKey) ||
-      !Array.isArray(payload.rows) || payload.rows.length < 2 || payload.rows.length > batchLimit) return null;
-  const rows = new Map();
-  let difference = 0n;
-  for (const row of payload.rows) {
-    if (!row || Object.keys(row).sort().join(',') !== 'accountCode,projectCode,satang,side' ||
-        typeof row.accountCode !== 'string' || !label.test(row.accountCode) || row.accountCode.trim() !== row.accountCode ||
-        (row.projectCode !== null && (typeof row.projectCode !== 'string' ||
-          !label.test(row.projectCode) || row.projectCode.trim() !== row.projectCode)) ||
-        !['DEBIT', 'CREDIT'].includes(row.side) || typeof row.satang !== 'string' || !satang.test(row.satang) ||
-        row.satang.trim() !== row.satang) return null;
-    const amount = BigInt(row.satang);
-    const key = dimension(row.accountCode, row.projectCode, row.side);
-    if (rows.has(key) || amount < 1n || amount > 9223372036854775807n) return null;
-    rows.set(key, amount);
-    difference += row.side === 'DEBIT' ? amount : -amount;
-  }
-  return difference === 0n ? rows : null;
-}
-
 export async function reconcileOpeningBalance({ url, identity, companyCode, payload }) {
-  if (typeof companyCode !== 'string' || !/^SYN_[A-Z0-9_]{1,46}$/.test(companyCode) ||
-      companyCode.trim() !== companyCode) return hold('INTAKE_SCOPE_INVALID');
+  if (!isSyntheticCompany(companyCode)) return hold('INTAKE_SCOPE_INVALID');
   const expected = sourceDimensions(payload);
   if (!expected) return hold('OPENING_BALANCE_SOURCE_INVALID');
   try { requireFixtureUrl(url, identity); }

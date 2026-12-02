@@ -1,0 +1,51 @@
+import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+export const batchLimit = 1000;
+const label = /^[A-Z0-9][A-Z0-9._-]{0,49}$/;
+const eventKey = /^SYNTHETIC:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const satang = /^(0|[1-9][0-9]{0,18})$/;
+export const isSyntheticCompany = companyCode => typeof companyCode === 'string' && /^SYN_[A-Z0-9_]{1,46}$/.test(companyCode) && companyCode.trim() === companyCode;
+export function dimension(accountCode, projectCode, side) {
+  return JSON.stringify([accountCode, projectCode, side]);
+}
+export function sourceDimensions(payload) {
+  if (!payload || Object.keys(payload).sort().join(',') !== 'currency,rows,sourceEventKey' ||
+      payload.currency !== 'THB' || typeof payload.sourceEventKey !== 'string' ||
+      payload.sourceEventKey.length !== 46 || !eventKey.test(payload.sourceEventKey) ||
+      !Array.isArray(payload.rows) || payload.rows.length < 2 || payload.rows.length > batchLimit) return null;
+  const rows = new Map();
+  let difference = 0n;
+  for (const row of payload.rows) {
+    if (!row || Object.keys(row).sort().join(',') !== 'accountCode,projectCode,satang,side' ||
+        typeof row.accountCode !== 'string' || !label.test(row.accountCode) || row.accountCode.trim() !== row.accountCode ||
+        (row.projectCode !== null && (typeof row.projectCode !== 'string' ||
+          !label.test(row.projectCode) || row.projectCode.trim() !== row.projectCode)) ||
+        !['DEBIT', 'CREDIT'].includes(row.side) || typeof row.satang !== 'string' || !satang.test(row.satang) ||
+        row.satang.trim() !== row.satang) return null;
+    const amount = BigInt(row.satang);
+    const key = dimension(row.accountCode, row.projectCode, row.side);
+    if (rows.has(key) || amount < 1n || amount > 9223372036854775807n) return null;
+    rows.set(key, amount);
+    difference += row.side === 'DEBIT' ? amount : -amount;
+  }
+  return difference === 0n ? rows : null;
+}
+const hold = code => ({status:'HOLD',code,writeCount:0,actualImport:false,productionAuthorized:false});
+export function preflightOpeningBalanceSource(companyCode,payload) {
+  if(!isSyntheticCompany(companyCode))return hold('INTAKE_SCOPE_INVALID');
+  const rows=sourceDimensions(payload);
+  if(!rows)return hold('OPENING_BALANCE_SOURCE_INVALID');
+  const canonical=[...rows.keys()].sort().map(key=>[key,rows.get(key).toString()]);
+  const sourceFingerprint=createHash('sha256').update(JSON.stringify(['OPENING_BALANCE_SOURCE_V1',companyCode,payload.currency,payload.sourceEventKey,canonical])).digest('hex');
+  return {status:'SYNTHETIC_OPENING_BALANCE_SOURCE_VALID',dimensionCount:rows.size,sourceFingerprint,writeCount:0,actualImport:false,productionAuthorized:false};
+}
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+ let result=hold('OPENING_BALANCE_SOURCE_INVALID');
+ try{
+  if(process.argv.length!==3)throw Error();
+  const chunks=[];let bytes=0;
+  for await(const chunk of process.stdin){bytes+=chunk.length;if(bytes>1024*1024)throw Error();chunks.push(chunk);}
+  result=preflightOpeningBalanceSource(process.argv[2],JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))));
+ }catch{}
+ console.log(JSON.stringify(result));if(result.status==='HOLD')process.exitCode=1;
+}
