@@ -1,3 +1,4 @@
+import {hasXpPoApprovalAncestry,xpPoApprovalSelect} from '../authorization/xp-po-approval-ancestry';
 import {touchXpRevisionPredecessor} from './xp-po-revision-fence';
 import {hasXpApprovedDemand,xpPrApprovalSelect} from '../authorization/xp-pr-approval-ancestry';
 import {createHash,randomUUID} from 'node:crypto';
@@ -38,9 +39,9 @@ export async function bindXpPoFamily(context:XpAuthorityReadTransaction,access:P
  await lock(context,'purchase-order:'+anchor.poNumber);
  await lock(context,'receipt-po:'+auth.companyId+':'+anchor.poNumber);
  const family=await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,poNumber:anchor.poNumber},
-  orderBy:{revisionNo:'asc'},include:{approvalInstance:{select:{approvalState:true}},lines:{orderBy:{lineNo:'asc'}}}});
+  orderBy:{revisionNo:'asc'},include:{approvalInstance:{select:xpPoApprovalSelect},lines:{orderBy:{lineNo:'asc'}}}});
  if(!family.length||family.some((r,i)=>r.scopeKind!=='CONSOLIDATED'||r.projectId!==null||r.currencyCode!=='THB'||
-  r.supplierId!==anchor.supplierId||r.revisionNo!==i||r.previousRevisionId!==(i===0?null:family[i-1]!.id)))deny();
+  r.supplierId!==anchor.supplierId||!hasXpPoApprovalAncestry(r,auth.companyId)||r.revisionNo!==i||r.previousRevisionId!==(i===0?null:family[i-1]!.id)))deny();
  const order=family.find(r=>r.id===orderId);if(!order)deny();
  const projectIds=await resolveXpAffectedRevisionScope(context,access,orderId,family.map(r=>r.id));
  const rows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.purchase_orders WHERE company_id=${auth.companyId}::uuid
