@@ -4,8 +4,9 @@ set -euo pipefail
 umask 077
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 case "${1:-master}" in
-  master) fixture_test=data-intake-disposable-target.test.mjs ;;
-  --opening-balances) fixture_test=data-opening-balance-reconcile.test.mjs ;;
+  master) fixture_tests=(data-intake-disposable-target.test.mjs) ;;
+  --opening-balances) fixture_tests=(data-opening-balance-reconcile.test.mjs) ;;
+  --all) fixture_tests=(data-intake-disposable-target.test.mjs data-opening-balance-reconcile.test.mjs) ;;
   *) exit 2 ;;
 esac
 pgbin=${DATA_INTAKE_PG_BIN:-$(pg_config --bindir)}
@@ -52,4 +53,7 @@ cd "$repo/apps/api"
 ./node_modules/.bin/prisma generate
 ./node_modules/.bin/prisma migrate deploy > "$stage/migrations.log" 2>&1 || { cat "$stage/migrations.log" >&2; exit 1; }
 cd "$repo"
-node --test "deploy/uat/$fixture_test"
+for fixture_test in "${fixture_tests[@]}"; do
+  node --test "deploy/uat/$fixture_test"
+done
+if [[ "${1:-master}" == --all ]]; then printf '%s\n' DATA_INTAKE_CONSOLIDATED_NATIVE_PASS; fi

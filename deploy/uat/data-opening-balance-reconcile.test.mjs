@@ -56,6 +56,13 @@ test('opening balance compares exact satang and dimensions against one sealed jo
     const pinned = await run({ expectedSourceFingerprint });
     assert.equal(pinned.status, 'SYNTHETIC_OPENING_BALANCE_RECONCILED');
     assert.equal(pinned.sourceFingerprint, expectedSourceFingerprint);
+    const targetPinned = await run({ expectedSourceFingerprint, targetPinMode: 'fingerprint' });
+    assert.equal(targetPinned.status, 'SYNTHETIC_OPENING_BALANCE_RECONCILED');
+    assert.equal(targetPinned.targetPinStatus, 'CREATED');
+    assert.match(targetPinned.targetFingerprint, /^[a-f0-9]{64}$/u);
+    assert.equal((await run({ expectedSourceFingerprint, targetPinMode: 'compare', expectedTargetFingerprint: targetPinned.targetFingerprint })).targetPinStatus, 'MATCHED');
+    assert.equal((await run({ expectedSourceFingerprint, targetPinMode: 'compare', expectedTargetFingerprint: '0'.repeat(64) })).code, 'OPENING_BALANCE_TARGET_PIN_MISMATCH');
+    assert.equal((await run({ targetPinMode: 'fingerprint', url: 'invalid' })).code, 'OPENING_BALANCE_TARGET_PIN_INVALID');
     assert.equal((await run({ expectedSourceFingerprint, url: 'invalid', payload: { ...payload, rows: payload.rows.map(row => ({ ...row, satang: '9007199254740994' })) } })).code, 'OPENING_BALANCE_SOURCE_PIN_MISMATCH');
     assert.equal((await run({ expectedSourceFingerprint: 'invalid', url: 'invalid' })).code, 'OPENING_BALANCE_SOURCE_PIN_INVALID');
     const changed = { ...payload, rows: payload.rows.map(row => ({ ...row, satang: '9007199254740992' })) };
@@ -71,6 +78,7 @@ test('opening balance compares exact satang and dimensions against one sealed jo
     })), journalId);
     assert.equal((await run()).code, 'OPENING_BALANCE_TARGET_UNAVAILABLE');
     assert.equal((await run({ expectedSourceFingerprint })).code, 'OPENING_BALANCE_TARGET_UNAVAILABLE');
+    assert.equal((await run({ expectedSourceFingerprint, targetPinMode: 'compare', expectedTargetFingerprint: targetPinned.targetFingerprint })).code, 'OPENING_BALANCE_TARGET_UNAVAILABLE');
     assert.equal(await db.glJournal.count({ where: { companyId } }), 2);
   } finally {
     await db.$disconnect();
