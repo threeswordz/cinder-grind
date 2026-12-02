@@ -20,6 +20,8 @@ const request: AuthenticatedUserContext = {
 function fixture(fence: 'shared' | 'advance' = 'shared') {
   const order: string[] = [];
   const session = {
+    id: request.sessionId,
+    csrfTokenHash: request.csrfTokenHash,
     revokedAt: null as Date | null,
     expiresAt: new Date(Date.now() + 60_000),
     user: {
@@ -63,7 +65,7 @@ function fixture(fence: 'shared' | 'advance' = 'shared') {
       return epochRows;
     },
     userSession: {
-      findUnique: async ({ where }: { where: { id: string } }) => {
+      findUnique: async ({ where }: { where: { id?: string; tokenHash?: string } }): Promise<typeof session | null> => {
         order.push('resolve');
         assert.equal(where.id, request.sessionId);
         return session;
@@ -258,7 +260,7 @@ test('isolated CHECK rejects wrong token, rotated CSRF, wrong Company, revoked o
     f.tx.userSession.findUnique = async ({where}) => {
       f.order.push('resolve');
       assert.deepEqual(where,{tokenHash:sha256Hex(credentials.sessionToken)});
-      return (scenario==='token'?null:{...f.session,id:request.sessionId,csrfTokenHash:sha256Hex(scenario==='csrf'?'C'.repeat(43):credentials.csrfToken)}) as typeof f.session;
+      return scenario==='token'?null:{...f.session,id:request.sessionId,csrfTokenHash:sha256Hex(scenario==='csrf'?'C'.repeat(43):credentials.csrfToken)};
     };
     await assert.rejects(withXpCheckCredentials(f.prisma,credentials,async()=>assert.fail('Denied CHECK reached work')),{name:'ForbiddenException'},scenario);
     assert.deepEqual(f.order,['fence','resolve','rollback'],scenario);
