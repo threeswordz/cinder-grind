@@ -79,13 +79,21 @@ const projections = {
             WHERE b.company_id = $1::uuid`,
 };
 
-function requireFixtureUrl(raw, identity) {
+export function requireFixtureUrl(raw, identity) {
   const url = new URL(raw);
   if (!identityPattern.test(identity) || url.protocol !== 'postgresql:' || url.hostname !== '127.0.0.1'
       || !url.port || !url.username || !url.password || url.pathname !== `/data_intake_${identity}`
       || url.hash || (url.search !== '' && url.search !== '?schema=public')) {
     throw Error('DISPOSABLE_DATABASE_REQUIRED');
   }
+}
+
+export async function isDataIntakeFixture(tx, identity) {
+  const [proof] = await tx.$queryRaw`
+    SELECT current_database() AS db, host(inet_server_addr()) AS address,
+           current_setting('data_intake_fixture.identity', true) AS identity
+  `;
+  return proof?.db === `data_intake_${identity}` && proof.address === '127.0.0.1' && proof.identity === identity;
 }
 
 function hold(code) {
@@ -98,11 +106,7 @@ function hold(code) {
 async function snapshot(prisma, identity, companyCode) {
   return prisma.$transaction(async tx => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-    const [proof] = await tx.$queryRaw`
-      SELECT current_database() AS db, host(inet_server_addr()) AS address,
-             current_setting('data_intake_fixture.identity', true) AS identity
-    `;
-    if (proof?.db !== `data_intake_${identity}` || proof.address !== '127.0.0.1' || proof.identity !== identity) {
+    if (!await isDataIntakeFixture(tx, identity)) {
       return {hold: 'DISPOSABLE_DATABASE_REQUIRED'};
     }
     const [company] = await tx.$queryRaw`

@@ -3,6 +3,11 @@
 set -euo pipefail
 umask 077
 repo=$(cd "$(dirname "$0")/../.." && pwd)
+case "${1:-master}" in
+  master) fixture_test=data-intake-disposable-target.test.mjs ;;
+  --opening-balances) fixture_test=data-opening-balance-reconcile.test.mjs ;;
+  *) exit 2 ;;
+esac
 pgbin=${DATA_INTAKE_PG_BIN:-$(pg_config --bindir)}
 [[ $("$pgbin/postgres" --version) == "postgres (PostgreSQL) 17.11"* ]]
 stage=$(mktemp -d "${TMPDIR:-/tmp}/erp-data-intake.XXXXXX")
@@ -47,4 +52,4 @@ cd "$repo/apps/api"
 ./node_modules/.bin/prisma generate
 ./node_modules/.bin/prisma migrate deploy > "$stage/migrations.log" 2>&1 || { cat "$stage/migrations.log" >&2; exit 1; }
 cd "$repo"
-node --test deploy/uat/data-intake-disposable-target.test.mjs
+node --test "deploy/uat/$fixture_test"
