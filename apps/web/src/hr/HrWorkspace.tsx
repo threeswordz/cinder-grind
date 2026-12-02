@@ -67,6 +67,9 @@ const labels = {
 const dateOnly = (value: string | null) => value ? value.slice(0, 10) : '—';
 
 export function HrWorkspace({ user }: { user: CurrentUser }) {
+  return <HrWorkspaceScope key={JSON.stringify([user.id,user.companyId])} user={user}/>;
+}
+function HrWorkspaceScope({ user }: { user: CurrentUser }) {
   const [language, setLanguage] = useState<Language>('en');
   const [requestedCompany, setRequestedCompany] = useState('');
   const [requestedEmployee, setRequestedEmployee] = useState('');
@@ -362,7 +365,7 @@ const correctionLabels={
 } satisfies Record<Language,Record<string,string>>;
 type ReviewSnapshot=z.infer<typeof reviewSnapshot>;
 type CorrectionLine={employeeId:string;allocationId:string|null;workDate:string;startMinute:string;endMinute:string;workType:string;employeeLabel:string};
-function HrDirectCorrection({snapshot,route,language,revalidating,onCancel,onSaved}:{snapshot:ReviewSnapshot;route:string;language:Language;revalidating:boolean;onCancel:()=>void;onSaved:()=>Promise<void>}){
+export function HrDirectCorrection({snapshot,route,language,revalidating,onCancel,onSaved}:{snapshot:ReviewSnapshot;route:string;language:Language;revalidating:boolean;onCancel:()=>void;onSaved:()=>Promise<void>}){
   const t=correctionLabels[language];
   const initial=()=>snapshot.lines.map(r=>({employeeId:r.employeeId,allocationId:r.allocationId,workDate:r.workDate.slice(0,10),
     startMinute:String(r.startMinute),endMinute:String(r.endMinute),workType:r.workType,employeeLabel:r.employee.employeeCode+' — '+r.employee.employeeName}));
