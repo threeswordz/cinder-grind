@@ -160,3 +160,9 @@ test('one request-audit receipt cannot represent different actors, outcomes or s
  check(p=>row(p,'FOREMAN_COUNT_DENIED').requestAuditId=row(p,'STORE_COUNT_CREATE').requestAuditId,'REQUEST_AUDIT_RECEIPT_REUSED');
  check(p=>row(p,'STORE_OTHER_COMPANY_DENIED').requestAuditId=row(p,'STORE_OTHER_PROJECT_DENIED').requestAuditId,'REQUEST_AUDIT_RECEIPT_REUSED');
 });
+
+test('an unauthenticated 401 cannot prove an authenticated role or scope denial',()=>{
+ for(const s of SCENARIOS.filter(s=>s.outcome==='DENY_AUTH')){
+  check(p=>row(p,s.id).httpStatus=401,'SCENARIO_OUTCOME_INVALID');
+ }
+});
