@@ -9,7 +9,7 @@ const SHA=/^[a-f0-9]{64}$/u, RELEASE=/^[a-f0-9]{40}$/u;
 const MAX_AGE=86400000;
 const hold=code=>({status:'HOLD',code,contentAuthenticated:false,offsiteLocationVerified:false,restoreVerified:false,productionAuthorized:false});
 function capturedMillis(value){
- if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u.test(value))return NaN;
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(value))return NaN;
  const ms=Date.parse(value);
  return Number.isFinite(ms)&&new Date(ms).toISOString().replace('.000Z','Z')===value?ms:NaN;
 }
@@ -24,15 +24,15 @@ async function readPinnedReceipt(root,receiptSha256){
   return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,read)));
  }finally{await f.close();}
 }
-export async function checkEncryptedCopyFreshness({root,receiptSha256,expectedFingerprint,expectedRelease,nowMs=Date.now()}){
- if(typeof receiptSha256!=='string'||!SHA.test(receiptSha256)||typeof expectedFingerprint!=='string'||!SHA.test(expectedFingerprint)||typeof expectedRelease!=='string'||!RELEASE.test(expectedRelease)||!Number.isSafeInteger(nowMs)||nowMs<0)return hold('FRESHNESS_INPUT_INVALID');
+export async function checkEncryptedCopyFreshness({root,receiptSha256,expectedFingerprint,expectedRelease,nowMs}){
+ if(typeof receiptSha256!=='string'||!SHA.test(receiptSha256)||typeof expectedFingerprint!=='string'||!SHA.test(expectedFingerprint)||typeof expectedRelease!=='string'||!RELEASE.test(expectedRelease)||(nowMs!==undefined&&(!Number.isSafeInteger(nowMs)||nowMs<0)))return hold('FRESHNESS_INPUT_INVALID');
  try{
   await encryptedCopyEvidence({root,receiptSha256,expectedFingerprint});
   const receipt=await readPinnedReceipt(root,receiptSha256);
   if(receipt?.version!==1||receipt.releaseCommit!==expectedRelease)return hold('FRESHNESS_RECEIPT_INVALID');
   const captured=capturedMillis(receipt.capturedAt);
   if(!Number.isFinite(captured))return hold('FRESHNESS_RECEIPT_INVALID');
-  const age=nowMs-captured;
+  const age=(nowMs??Date.now())-captured;
   if(age<0)return hold('FRESHNESS_CAPTURE_IN_FUTURE');
   if(age>MAX_AGE)return {...hold('FRESHNESS_24H_EXCEEDED'),captureAgeSeconds:Math.floor(age/1000)};
   return {status:'PINNED_COPY_CAPTURE_WITHIN_24H',captureAgeSeconds:Math.floor(age/1000),receiptSha256,expectedFingerprint,contentAuthenticated:false,offsiteLocationVerified:false,restoreVerified:false,productionAuthorized:false};

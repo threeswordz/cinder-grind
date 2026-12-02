@@ -32,3 +32,6 @@ test('missing pins, mismatched release and tampered artifacts never pass',()=>fi
 test('impossible or noncanonical capture dates fail even with matching byte pins',async()=>{
  for(const date of ['2026-02-30T00:00:00Z','2026-12-01T00:00:00.000Z','2026-12-01'])await fixture(async x=>assert.equal((await check(x)).code,'FRESHNESS_RECEIPT_INVALID'),{capturedAt:date});
 });
+test('canonical nonzero milliseconds match the paired-set receipt format',()=>fixture(async x=>{
+ const result=await check(x);assert.equal(result.status,'PINNED_COPY_CAPTURE_WITHIN_24H');assert.equal(result.captureAgeSeconds,86399);
+},{capturedAt:'2026-12-01T00:00:00.123Z'}));
