@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {movementCsv} from './acc08-movement-csv.mjs';
-import {useQuery} from '@tanstack/react-query';
+import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography,Table,TableBody,TableCell,TableHead,TableRow} from '@mui/material';
 import type {CurrentUser} from '../api/auth';
 import {acc01Text,type Acc01Locale,type Acc01Label} from './acc01-i18n';
@@ -19,6 +19,7 @@ export function Acc01SyntheticPanel(props:Props){
  return <ScopedPanel key={JSON.stringify([user.id,user.companyId,scopeId,[...user.permissions].sort(),[...user.roleCodes].sort()])} {...props}/>;
 }
 function ScopedPanel({user,scopeId,language='en'}:Props){
+ const queryClient=useQueryClient();
  const t=(label:Acc01Label)=>acc01Text(language,label);
  const can=(cap:string)=>user.permissions.includes('accounting.synthetic.'+cap);
  const [periodId,setPeriodId]=useState('');
@@ -37,10 +38,12 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
   return ()=>{exportTurn.current++;document.removeEventListener('visibilitychange',hide);};
  },[]);
  const identity=['acc01-synthetic',user.id,user.companyId,scopeId,[...user.permissions].sort().join(','),[...user.roleCodes].sort().join(',')];
- const master=useQuery({queryKey:[...identity,'master'],queryFn:async()=>{const [accounts,periods,mapping,projects]=await Promise.all([accApi.accounts(scopeId),accApi.periods(scopeId),accApi.mapping(scopeId),accApi.projects(scopeId)]);return {accounts,periods,mapping,projects};},retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
+ const masterKey=[...identity,'master'];
+ const reportKey=[...identity,'report',periodId];
+ const master=useQuery({queryKey:masterKey,queryFn:async()=>{const [accounts,periods,mapping,projects]=await Promise.all([accApi.accounts(scopeId),accApi.periods(scopeId),accApi.mapping(scopeId),accApi.projects(scopeId)]);return {accounts,periods,mapping,projects};},retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
  const data=master.isError?undefined:master.data;
  const period=data?.periods.find(p=>p.id===periodId);
- const report=useQuery({queryKey:[...identity,'report',periodId],queryFn:async()=>{const [drafts,journals,balance]=await Promise.all([accApi.drafts(scopeId,periodId),accApi.journals(scopeId,periodId),accApi.balanceExport(scopeId,periodId)]);return {drafts,journals,balance};},enabled:!!period,retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
+ const report=useQuery({queryKey:reportKey,queryFn:async()=>{const [drafts,journals,balance]=await Promise.all([accApi.drafts(scopeId,periodId),accApi.journals(scopeId,periodId),accApi.balanceExport(scopeId,periodId)]);return {drafts,journals,balance};},enabled:!!period,retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
  const rows=report.isError?undefined:report.data;
  const draftQuery=useQuery({queryKey:[...identity,'draft',draftId],queryFn:()=>accApi.draft(scopeId,draftId),enabled:!!period&&!!draftId,retry:false,gcTime:0});
  const journalQuery=useQuery({queryKey:[...identity,'journal',journalKey],queryFn:()=>accApi.journal(scopeId,journalKey),enabled:!!period&&!!journalKey,retry:false,gcTime:0});
@@ -57,13 +60,24 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
  const blocked=busy||error;
  const changePeriod=(id:string)=>{exportTurn.current++;setExportBusy(false);setExportError(false);setPeriodId(id);setDraftId('');setJournalKey('');setEdit(null);setPreview(null);setReverseDate('');setReversePeriod('');};
  const exportReport=async()=>{
-  if(!period||exportBusy||blocked||report.isFetching||report.isError||document.visibilityState!=='visible')return;
+  if(!period||exportBusy||blocked||master.isFetching||report.isFetching||report.isError||document.visibilityState!=='visible')return;
   const selected=period.id,turn=++exportTurn.current;setExportBusy(true);setExportError(false);
+  const masterErrorCount=master.errorUpdateCount,reportErrorCount=report.errorUpdateCount;
   try{
    // Fresh authorized read, not the previous cache; discard on scope/period
    // change, unmount or tab concealment.
    const fresh=await accApi.balanceExport(scopeId,selected);
    if(turn!==exportTurn.current||document.visibilityState!=='visible')return;
+   // A parallel authority recheck can finish before this response. Read the
+   // current query states because the click's render may still hold old data.
+   const currentMaster=queryClient.getQueryState<typeof data>(masterKey);
+   const currentReport=queryClient.getQueryState(reportKey);
+   if(currentMaster?.status!=='success'||currentMaster.fetchStatus!=='idle'||currentMaster.errorUpdateCount!==masterErrorCount||
+      !currentMaster.data?.periods.some(item=>item.id===selected)||
+      currentReport?.status!=='success'||currentReport.fetchStatus!=='idle'||currentReport.errorUpdateCount!==reportErrorCount){
+    setExportError(true);
+    return;
+   }
    const csv=movementCsv(fresh,selected);
    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
    const link=document.createElement('a');link.href=url;link.download='synthetic-period-movements-'+fresh.startDate+'-'+fresh.endDate+'.csv';
@@ -160,7 +174,7 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
   </Stack></Paper>}
   {period&&rows&&!report.isFetching&&<Paper variant="outlined" sx={{p:2,overflowX:'auto'}}><Typography variant="subtitle1">{t("Period trial balance (posted journals only) — THB")}</Typography>
    <Typography variant="body2">{t("Period movements only; not an opening or closing balance.")} — {rows.balance.startDate} – {rows.balance.endDate} / {rows.balance.locked?t('Locked'):t('Open')}</Typography>
-   <Button disabled={blocked||exportBusy||report.isFetching} onClick={()=>void exportReport()}>{t("Export synthetic movement CSV")}</Button>
+   <Button disabled={blocked||exportBusy||master.isFetching||report.isFetching} onClick={()=>void exportReport()}>{t("Export synthetic movement CSV")}</Button>
    {exportError&&<Alert severity="error">{t("Movement export unavailable.")}</Alert>}
    <Table size="small"><TableHead><TableRow><TableCell>{t("Account")}</TableCell><TableCell align="right">{t("Debit")}</TableCell><TableCell align="right">{t("Credit")}</TableCell><TableCell align="right">{t("Net debit − credit")}</TableCell></TableRow></TableHead><TableBody>{rows.balance.rows.map(r=><TableRow key={r.accountId}><TableCell>{r.accountCode} — {r.accountName} / {t(r.accountType)}</TableCell><TableCell align="right">{r.debit}</TableCell><TableCell align="right">{r.credit}</TableCell><TableCell align="right">{r.net}</TableCell></TableRow>)}<TableRow><TableCell>{t("Total")}</TableCell><TableCell align="right">{rows.balance.totalDebit}</TableCell><TableCell align="right">{rows.balance.totalCredit}</TableCell><TableCell align="right">0.00</TableCell></TableRow></TableBody></Table>
    {!rows.balance.rows.length&&<Typography>{t("No posted journal activity in this scope and period.")}</Typography>}

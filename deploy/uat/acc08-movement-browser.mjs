@@ -119,6 +119,15 @@ try{
  await until(async()=>(await call('state')).reportReads>=4&&await call('locationOf','button',label),'Malformed fresh export not settled');
  assert.equal((await call('state')).downloads.length,1,'Malformed export produced download');
  await call('mode','hold');await button(label);
+ await until(async()=>(await call('state')).pending,'Export did not enter the permission race');
+ await call('denyMaster',true);await button('Refresh');
+ await seen('Accounting scope unavailable.');
+ await call('denyMaster',false);await button('Refresh');
+ await seen('Period movements only; not an opening or closing balance.');
+ await idle();await call('release');
+ await seen('Movement export unavailable.');
+ assert.equal((await call('state')).downloads.length,1,'Reauthorization did not discard an earlier pending export');
+ await call('mode','hold');await button(label);
  await until(async()=>(await call('state')).pending,'Held response not entered');
  await mount('none');await call('release');await sleep(150);
  assert.equal((await call('state')).downloads.length,1,'Unmounted actor exported stale report');
