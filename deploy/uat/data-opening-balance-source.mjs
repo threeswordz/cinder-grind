@@ -39,13 +39,22 @@ export function preflightOpeningBalanceSource(companyCode,payload) {
   const sourceFingerprint=createHash('sha256').update(JSON.stringify(['OPENING_BALANCE_SOURCE_V1',companyCode,payload.currency,payload.sourceEventKey,canonical])).digest('hex');
   return {status:'SYNTHETIC_OPENING_BALANCE_SOURCE_VALID',dimensionCount:rows.size,sourceFingerprint,writeCount:0,actualImport:false,productionAuthorized:false};
 }
+// Compare the canonical source to an independently retained preflight pin.
+export function verifyOpeningBalanceSourcePin(companyCode,payload,expectedSourceFingerprint) {
+  const evidence=preflightOpeningBalanceSource(companyCode,payload);
+  if(evidence.status==='HOLD')return evidence;
+  if(typeof expectedSourceFingerprint!=='string'||!(/^[0-9a-f]{64}$/u.test(expectedSourceFingerprint)))return hold('OPENING_BALANCE_SOURCE_PIN_INVALID');
+  if(evidence.sourceFingerprint!==expectedSourceFingerprint)return hold('OPENING_BALANCE_SOURCE_PIN_MISMATCH');
+  return {...evidence,status:'SYNTHETIC_OPENING_BALANCE_SOURCE_PIN_MATCH'};
+}
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  let result=hold('OPENING_BALANCE_SOURCE_INVALID');
  try{
-  if(process.argv.length!==3)throw Error();
+  if(![3,4].includes(process.argv.length))throw Error();
   const chunks=[];let bytes=0;
   for await(const chunk of process.stdin){bytes+=chunk.length;if(bytes>1024*1024)throw Error();chunks.push(chunk);}
-  result=preflightOpeningBalanceSource(process.argv[2],JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))));
+  const payload=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
+  result=process.argv.length===4?verifyOpeningBalanceSourcePin(process.argv[2],payload,process.argv[3]):preflightOpeningBalanceSource(process.argv[2],payload);
  }catch{}
  console.log(JSON.stringify(result));if(result.status==='HOLD')process.exitCode=1;
 }

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { isDataIntakeFixture, requireFixtureUrl } from './data-intake-disposable-target.mjs';
 import { reconcileOpeningBalance } from './data-opening-balance-reconcile.mjs';
+import { preflightOpeningBalanceSource } from './data-opening-balance-source.mjs';
 
 const url = process.env.DATA_INTAKE_FIXTURE_DATABASE_URL;
 const identity = process.env.DATA_INTAKE_FIXTURE_IDENTITY;
@@ -51,6 +52,12 @@ test('opening balance compares exact satang and dimensions against one sealed jo
     const run = (overrides = {}) => reconcileOpeningBalance({ url, identity, companyCode, payload, ...overrides });
     assert.deepEqual(await run(), { status: 'SYNTHETIC_OPENING_BALANCE_RECONCILED', dimensionsMatched: 2,
       writeCount: 0, actualImport: false, productionAuthorized: false });
+    const expectedSourceFingerprint = preflightOpeningBalanceSource(companyCode, payload).sourceFingerprint;
+    const pinned = await run({ expectedSourceFingerprint });
+    assert.equal(pinned.status, 'SYNTHETIC_OPENING_BALANCE_RECONCILED');
+    assert.equal(pinned.sourceFingerprint, expectedSourceFingerprint);
+    assert.equal((await run({ expectedSourceFingerprint, url: 'invalid', payload: { ...payload, rows: payload.rows.map(row => ({ ...row, satang: '9007199254740994' })) } })).code, 'OPENING_BALANCE_SOURCE_PIN_MISMATCH');
+    assert.equal((await run({ expectedSourceFingerprint: 'invalid', url: 'invalid' })).code, 'OPENING_BALANCE_SOURCE_PIN_INVALID');
     const changed = { ...payload, rows: payload.rows.map(row => ({ ...row, satang: '9007199254740992' })) };
     assert.equal((await run({ payload: changed })).code, 'OPENING_BALANCE_DIMENSION_MISMATCH');
     const otherProject = { ...payload, rows: payload.rows.map(row => ({ ...row, projectCode: 'OTHER' })) };
@@ -63,6 +70,7 @@ test('opening balance compares exact satang and dimensions against one sealed jo
       ...row, side: row.side === 'DEBIT' ? 'CREDIT' : 'DEBIT',
     })), journalId);
     assert.equal((await run()).code, 'OPENING_BALANCE_TARGET_UNAVAILABLE');
+    assert.equal((await run({ expectedSourceFingerprint })).code, 'OPENING_BALANCE_TARGET_UNAVAILABLE');
     assert.equal(await db.glJournal.count({ where: { companyId } }), 2);
   } finally {
     await db.$disconnect();

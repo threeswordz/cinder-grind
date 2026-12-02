@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { isDataIntakeFixture, requireFixtureUrl } from './data-intake-disposable-target.mjs';
 import { readIntakeJson } from './data-master-intake.mjs';
-import { batchLimit, dimension, sourceDimensions, isSyntheticCompany } from './data-opening-balance-source.mjs';
+import { batchLimit, dimension, sourceDimensions, isSyntheticCompany, verifyOpeningBalanceSourcePin } from './data-opening-balance-source.mjs';
 
 const require = createRequire(new URL('../../apps/api/package.json', import.meta.url));
 
@@ -10,10 +10,15 @@ function hold(code) {
   return { status: 'HOLD', code, writeCount: 0, actualImport: false, productionAuthorized: false };
 }
 
-export async function reconcileOpeningBalance({ url, identity, companyCode, payload }) {
+export async function reconcileOpeningBalance({ url, identity, companyCode, payload, expectedSourceFingerprint }) {
   if (!isSyntheticCompany(companyCode)) return hold('INTAKE_SCOPE_INVALID');
   const expected = sourceDimensions(payload);
   if (!expected) return hold('OPENING_BALANCE_SOURCE_INVALID');
+  // Legacy unpinned synthetic mode remains available; pinned mode requires the independent preflight receipt.
+  if (expectedSourceFingerprint !== undefined) {
+    const pin = verifyOpeningBalanceSourcePin(companyCode, payload, expectedSourceFingerprint);
+    if (pin.status === 'HOLD') return pin;
+  }
   try { requireFixtureUrl(url, identity); }
   catch { return hold('DISPOSABLE_DATABASE_REQUIRED'); }
 
@@ -50,6 +55,7 @@ export async function reconcileOpeningBalance({ url, identity, companyCode, payl
       const matches = actual.size === expected.size && [...expected].every(([key, total]) => actual.get(key) === total);
       return matches
         ? { status: 'SYNTHETIC_OPENING_BALANCE_RECONCILED', dimensionsMatched: expected.size,
+          ...(expectedSourceFingerprint === undefined ? {} : { sourceFingerprint: expectedSourceFingerprint }),
           writeCount: 0, actualImport: false, productionAuthorized: false }
         : hold('OPENING_BALANCE_DIMENSION_MISMATCH');
     }, { isolationLevel: 'RepeatableRead' });
@@ -63,9 +69,10 @@ export async function reconcileOpeningBalance({ url, identity, companyCode, payl
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   let result = hold('OPENING_BALANCE_SOURCE_INVALID');
   try {
-    if (process.argv.length === 3) {
+    if ([3, 4].includes(process.argv.length)) {
       result = await reconcileOpeningBalance({
         companyCode: process.argv[2], payload: await readIntakeJson(process.stdin),
+        expectedSourceFingerprint: process.argv[3],
         url: process.env.DATA_INTAKE_FIXTURE_DATABASE_URL, identity: process.env.DATA_INTAKE_FIXTURE_IDENTITY,
       });
     }
