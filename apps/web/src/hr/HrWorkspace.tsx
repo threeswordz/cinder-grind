@@ -12,6 +12,7 @@ import { getHrCompanies, getHrEmployees, getHrEmploymentHistory } from './hr-api
 import { employmentCompanies, selectedHrCompany, selectedHrEmployee } from './hr-ui-policy';
 import { HrCreateEmployee } from './HrCreateEmployee';
 import { HrEmploymentRevision } from './HrEmploymentRevision';
+import { HrEmploymentEvidence } from './HrEmploymentEvidence';
 import { hasLocalAttendanceOverlap } from './hr-attendance-correction-policy';
 import { HrPrivatePanel } from './HrPrivatePanel';
 import { HrDocumentsPanel } from './HrDocumentsPanel';
@@ -67,6 +68,9 @@ const labels = {
 const dateOnly = (value: string | null) => value ? value.slice(0, 10) : '—';
 
 export function HrWorkspace({ user }: { user: CurrentUser }) {
+  return <HrWorkspaceScope key={JSON.stringify([user.id,user.companyId])} user={user}/>;
+}
+function HrWorkspaceScope({ user }: { user: CurrentUser }) {
   const [language, setLanguage] = useState<Language>('en');
   const [requestedCompany, setRequestedCompany] = useState('');
   const [requestedEmployee, setRequestedEmployee] = useState('');
@@ -217,6 +221,12 @@ export function HrWorkspace({ user }: { user: CurrentUser }) {
             companyId={companyId} employeeId={employeeId} history={historyQuery.data} language={language}
             revalidating={companiesQuery.isFetching || employeesQuery.isFetching || historyQuery.isFetching}
             onRefresh={() => { void Promise.all([companiesQuery.refetch(), employeesQuery.refetch(), historyQuery.refetch()]); }} />}
+        {companiesQuery.isSuccess && employeesQuery.isSuccess && historyQuery.isSuccess && employeeId &&
+          user.permissions.includes('hr.identity.view') &&
+          companies.some(company => company.id===companyId && company.categories.includes('identity') && company.permissions.includes('hr.identity.view')) &&
+          <HrEmploymentEvidence userId={user.id} companyId={companyId} employeeId={employeeId} history={historyQuery.data}
+            language={language} revalidating={companiesQuery.isFetching || employeesQuery.isFetching || historyQuery.isFetching}
+            refreshAuthority={()=>{void Promise.all([companiesQuery.refetch(),employeesQuery.refetch(),historyQuery.refetch()]);}}/>}
         {!companiesQuery.isError && !employeesQuery.isError && employeeId &&
           (['identity', 'bank'] as const)
             .filter(kind => user.permissions.includes('hr.' + kind + '.view') &&
@@ -362,7 +372,7 @@ const correctionLabels={
 } satisfies Record<Language,Record<string,string>>;
 type ReviewSnapshot=z.infer<typeof reviewSnapshot>;
 type CorrectionLine={employeeId:string;allocationId:string|null;workDate:string;startMinute:string;endMinute:string;workType:string;employeeLabel:string};
-function HrDirectCorrection({snapshot,route,language,revalidating,onCancel,onSaved}:{snapshot:ReviewSnapshot;route:string;language:Language;revalidating:boolean;onCancel:()=>void;onSaved:()=>Promise<void>}){
+export function HrDirectCorrection({snapshot,route,language,revalidating,onCancel,onSaved}:{snapshot:ReviewSnapshot;route:string;language:Language;revalidating:boolean;onCancel:()=>void;onSaved:()=>Promise<void>}){
   const t=correctionLabels[language];
   const initial=()=>snapshot.lines.map(r=>({employeeId:r.employeeId,allocationId:r.allocationId,workDate:r.workDate.slice(0,10),
     startMinute:String(r.startMinute),endMinute:String(r.endMinute),workType:r.workType,employeeLabel:r.employee.employeeCode+' — '+r.employee.employeeName}));

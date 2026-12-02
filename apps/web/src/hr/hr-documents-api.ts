@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { apiDownload, apiRequest } from '../api/client';
+import { assertHrDocumentPage } from './hr-document-history-policy';
 
 const item = z.object({
   id: z.string().uuid(), version: z.number().int().positive(),
@@ -17,7 +18,9 @@ export function hrDocumentsPath(companyId: string, employeeId: string) {
 }
 export async function getHrDocumentHistory(companyId: string, employeeId: string, after = 0): Promise<HrDocumentHistory> {
   const path = hrDocumentsPath(companyId, employeeId) + (after > 0 ? '?after=' + String(after) : '');
-  return response.parse(await apiRequest<unknown>(path)).data;
+  const page = response.parse(await apiRequest<unknown>(path)).data;
+  assertHrDocumentPage(page, after);
+  return page;
 }
 /** Called only on explicit user action. Decrypted bytes never enter React Query. */
 export function downloadHrDocument(companyId: string, employeeId: string, id: string) {

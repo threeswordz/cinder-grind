@@ -1,3 +1,4 @@
+import {hasXpApprovedPo,xpPoApprovalSelect} from './xp-po-approval-ancestry';
 import { createHash, randomUUID } from 'node:crypto';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -32,8 +33,8 @@ function deny():never {throw new ForbiddenException({code:'XP_ROOT_CHECK_REQUIRE
 // rows first could resurrect a superseded commercial commitment.
 export async function assertXpRootCurrentOrder(tx:Pick<Prisma.TransactionClient,'purchaseOrder'>,companyId:string,poNumber:string,orderId:string){
  const current=await tx.purchaseOrder.findFirst({where:{companyId,poNumber,
-   approvalInstance:{approvalState:'APPROVED'}},orderBy:{revisionNo:'desc'},select:{id:true,cancelledAt:true,scopeKind:true,projectId:true}});
- if(!current||current.id!==orderId||current.cancelledAt!==null||current.scopeKind!=='CONSOLIDATED'||current.projectId!==null)deny();
+   approvalInstance:{approvalState:'APPROVED'}},orderBy:{revisionNo:'desc'},select:{id:true,companyId:true,approvalInstanceId:true,approvalInstance:{select:xpPoApprovalSelect},cancelledAt:true,scopeKind:true,projectId:true}});
+ if(!current||!hasXpApprovedPo(current,companyId)||current.id!==orderId||current.cancelledAt!==null||current.scopeKind!=='CONSOLIDATED'||current.projectId!==null)deny();
 }
 function ordered<T extends {id:string}>(rows:readonly T[]):T[]{return [...rows].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);}
 function ids(rows:readonly string[]):string[]{return [...new Set(rows)].sort();}

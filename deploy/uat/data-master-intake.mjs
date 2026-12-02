@@ -170,6 +170,34 @@ export function rehearseMappedMasterBatch({companyCode,source,target,receipt,exp
     :rehearseSyntheticMasterBatch({...args,receipt,expectedPlanFingerprint},planMasterIntake);
 }
 
+// Transaction projection uses fixed-scale decimals to match persisted numeric
+// values, not database text formatting. The original source CSV remains pinned.
+export function rehearsePersistedMasterBatch({companyCode,source,target,receipt,expectedPlanFingerprint}){
+  const issues=[];
+  const rawSourceFingerprint=shape(source,kinds)?masterSourceFingerprint(companyCode,source):null;
+  if(!rawSourceFingerprint)return csvHold([{side:'source',kind:'snapshot',row:0,code:'MASTER_SOURCE_FINGERPRINT_INVALID'}]);
+  const parsed=parseCsvBundle(source,'source',issues);
+  if(issues.length)return csvHold(issues);
+  const checked=planMasterIntake(parsed,target);
+  if(checked.status!=='SYNTHETIC_INSERT_PLAN_ONLY')return checked;
+  const normalize=snapshot=>Object.fromEntries(kinds.map(kind=>[kind,snapshot[kind].map(row=>{
+    const copy={...row};
+    for(const [field,type] of Object.entries(definitions[kind].fields)){
+      if(type!=='d2'&&type!=='d4')continue;
+      const [whole,fraction='']=row[field].split('.');
+      copy[field]=whole+'.'+fraction.padEnd(Number(type[1]),'0');
+    }
+    return copy;
+  })]));
+  const args={companyCode,source:normalize(parsed),target:normalize(target),rawSourceFingerprint};
+  if(receipt===undefined&&expectedPlanFingerprint===undefined){
+    const prepared=prepareSyntheticMasterBatch(args,planMasterIntake);
+    return prepared.status==='SYNTHETIC_BATCH_PREPARED'?{...prepared,snapshotMode:'PERSISTED_DECIMAL_V1'}:prepared;
+  }
+  if(receipt?.snapshotMode!=='PERSISTED_DECIMAL_V1')return csvHold([{side:'input',kind:'snapshot',row:0,code:'PERSISTED_SNAPSHOT_MODE_REQUIRED'}]);
+  return rehearseSyntheticMasterBatch({...args,receipt,expectedPlanFingerprint},planMasterIntake);
+}
+
 function parseCsvBundle(bundle,side,issues){
   if(!shape(bundle,kinds)){
     issues.push({side,kind:'snapshot',row:0,code:'CSV_BUNDLE_SHAPE'});

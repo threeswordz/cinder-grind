@@ -73,16 +73,17 @@ test('root check command acquires Company fence before live-session denial and n
 });
 
 test('root check and release cannot revive a cancelled latest approval',async()=>{
- const approved={id:'current',cancelledAt:null as Date|null,scopeKind:'CONSOLIDATED',projectId:null as string|null};
+ const approved={id:'current',companyId:'company',approvalInstanceId:'approval',approvalInstance:{id:'approval',companyId:'company',entityType:'PURCHASE_ORDER',entityId:'current',approvalState:'APPROVED',completedAt:new Date()},cancelledAt:null as Date|null,scopeKind:'CONSOLIDATED',projectId:null as string|null};
  let row:typeof approved|null=approved;
  const tx={purchaseOrder:{findFirst:async(query:unknown)=>{
-  assert.deepEqual(query,{where:{companyId:'company',poNumber:'PO-1',approvalInstance:{approvalState:'APPROVED'}},orderBy:{revisionNo:'desc'},select:{id:true,cancelledAt:true,scopeKind:true,projectId:true}});
+  assert.deepEqual(query,{where:{companyId:'company',poNumber:'PO-1',approvalInstance:{approvalState:'APPROVED'}},orderBy:{revisionNo:'desc'},select:{id:true,companyId:true,approvalInstanceId:true,approvalInstance:{select:{id:true,companyId:true,entityType:true,entityId:true,approvalState:true,completedAt:true}},cancelledAt:true,scopeKind:true,projectId:true}});
   return row;
  }}};
  const run=(orderId:string)=>assertXpRootCurrentOrder(tx as never,'company','PO-1',orderId);
  await run('current');await assert.rejects(run('old'),ForbiddenException);
  row={...approved,cancelledAt:new Date()};await assert.rejects(run('current'),ForbiddenException);await assert.rejects(run('old'),ForbiddenException);
  row={...approved,scopeKind:'SINGLE_PROJECT',projectId:'other'};await assert.rejects(run('current'),ForbiddenException);
+ row={...approved,approvalInstance:{...approved.approvalInstance,entityId:'different'}};await assert.rejects(run('current'),ForbiddenException);
  row=null;await assert.rejects(run('current'),ForbiddenException);
 });
 
@@ -107,7 +108,7 @@ test('central root check verifies actual bytes, creates independent child bindin
    quotationAward:{rfqId,rfqLineId,supplierQuotationId,supplierQuotationLineId,supplierId,uomId,quantity},
    material:{isActive:true,companyId},uom:{isActive:true,companyId}};
  });
- const po={id:poId,companyId,scopeKind:'CONSOLIDATED',projectId:null,poNumber:'PO-SYNTHETIC',revisionNo:0,supplierId,cancelledAt:null,approvalInstance:{approvalState:'APPROVED'},lines:poLines};
+ const po={id:poId,companyId,scopeKind:'CONSOLIDATED',projectId:null,poNumber:'PO-SYNTHETIC',revisionNo:0,supplierId,cancelledAt:null,approvalInstanceId:'po-approval',approvalInstance:{id:'po-approval',companyId,entityType:'PURCHASE_ORDER',entityId:poId,approvalState:'APPROVED',completedAt:receivedAt},lines:poLines};
  const children=poLines.map((p,i)=>({
   id:i===0?uuid('e'):uuid('f'),companyId,projectId:p.allocationProjectId,xpRootId:rootId,purchaseOrderId:poId,supplierId,warehouseId,
   receivedAt,poLinkDueAt,status:'HELD',version:1,createdByUserId:maker,checkedByUserId:null as string|null,checkedAt:null as Date|null,checkNote:null as string|null,qualityRequired:false,

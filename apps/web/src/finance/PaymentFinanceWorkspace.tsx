@@ -16,6 +16,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '../api/client';
 import { PaymentRunPreview } from './PaymentRunPreview';
+import { paymentActionContext, type PaymentAction } from './payment-action-context';
 import {
   PaymentAllocationTarget,
   PaymentDirection,
@@ -87,6 +88,11 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const [actionComment, setActionComment] = useState('');
   const [cancellationReason, setCancellationReason] = useState('');
 
+  const clearRecordInputs = () => {
+    setActionComment(''); setCancellationReason(''); setAllocationTarget(''); setAllocationAmount('');
+  };
+  const selectPayment = (id: string) => { clearRecordInputs(); setPaymentId(id); };
+
   const retryKeys = useRef(new Map<string, string>());
   const actionKey = (signature: string) => {
     const existing = retryKeys.current.get(signature);
@@ -132,7 +138,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   useEffect(() => {
     setPaymentId('');
     setCounterparty('');
-    setAllocationTarget('');
+    setInitialTarget('');
+    clearRecordInputs();
   }, [projectId]);
 
   const options = useQuery({
@@ -159,7 +166,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     }
     const sourceLinkKey = `${initialProjectId}:${initialPaymentId}`;
     if (!consumeSourceLinkKey(appliedPaymentSourceLink, sourceLinkKey)) return;
-    setPaymentId(
+    selectPayment(
       resolveLinkedRecordId(
         initialPaymentId,
         projectId,
@@ -178,9 +185,9 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   useEffect(() => {
     if (initialPaymentId || payments.isFetching) return;
     const rows = payments.data?.data ?? [];
-    if (!paymentId && rows[0]) setPaymentId(rows[0].id);
+    if (!paymentId && rows[0]) selectPayment(rows[0].id);
     if (paymentId && !rows.some((payment) => payment.id === paymentId)) {
-      setPaymentId(rows[0]?.id ?? '');
+      selectPayment(rows[0]?.id ?? '');
     }
   }, [initialPaymentId, paymentId, payments.data, payments.isFetching]);
 
@@ -189,6 +196,12 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     queryFn: () => paymentApi.detail(paymentId),
     enabled: canView && Boolean(paymentId),
   });
+
+  const scopedDetail = detail.data?.data?.id === paymentId && detail.data.data.projectId === projectId ? detail.data.data : undefined;
+  const freshDetail = detail.isSuccess && !detail.isFetching && Boolean(scopedDetail);
+  const assertReviewedAction = (action: PaymentAction) => {
+    if (!paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy:false,permissions},action)) throw new Error('Payment is no longer available for this action. Reload and review it again.');
+  };
 
   const workflows = useQuery({
     queryKey: ['finance-payment-workflows'],
@@ -309,26 +322,26 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     return [];
   }, [options.data, options.isSuccess, options.isFetching, canEdit, counterparty, direction]);
 
-  const refreshProject = async () => {
+  const refreshProject = async (scope = projectId) => {
     await Promise.all([
       queryClient.invalidateQueries({
-        queryKey: ['finance-payments', projectId],
+        queryKey: ['finance-payments', scope],
       }),
       queryClient.invalidateQueries({
-        queryKey: ['finance-payment-options', projectId],
+        queryKey: ['finance-payment-options', scope],
       }),
       queryClient.invalidateQueries({
-        queryKey: ['client-finance-ap', projectId],
+        queryKey: ['client-finance-ap', scope],
       }),
       queryClient.invalidateQueries({
-        queryKey: ['client-finance-ar', projectId],
+        queryKey: ['client-finance-ar', scope],
       }),
     ]);
   };
 
-  const refreshPayment = async (id = paymentId) => {
+  const refreshPayment = async (id: string, scope: string) => {
     await Promise.all([
-      refreshProject(),
+      refreshProject(scope),
       queryClient.invalidateQueries({
         queryKey: ['finance-payment', id],
       }),
@@ -357,8 +370,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       return paymentApi.create(projectId, body);
     },
     onSuccess: async (result) => {
-      await refreshProject();
-      setPaymentId(result.data.id);
+      await refreshProject(result.data.projectId);
+      selectPayment(result.data.id);
       setAmount('');
       setReference('');
       setPaymentMethod('');
@@ -368,18 +381,21 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   });
 
   const saveHeader = useMutation({
-    mutationFn: () =>
-      paymentApi.update(paymentId, {
+    mutationFn: () => {
+      assertReviewedAction('edit');
+      return paymentApi.update(paymentId, {
         paymentDate: headerDate,
         amount: headerAmount,
         paymentMethod: headerMethod.trim() || null,
         reference: headerReference.trim() || null,
-      }),
-    onSuccess: () => refreshPayment(),
+      });
+    },
+    onSuccess: result => refreshPayment(result.data.id, result.data.projectId),
   });
 
   const addAllocation = useMutation({
     mutationFn: () => {
+      assertReviewedAction('edit');
       const [targetType, targetId] = allocationTarget.split(':', 2) as [
         PaymentAllocationTarget,
         string,
@@ -398,10 +414,10 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
           return result;
         });
     },
-    onSuccess: async () => {
+    onSuccess: async result => {
       setAllocationAmount('');
       setAllocationTarget('');
-      await refreshPayment();
+      await refreshPayment(result.data.id, result.data.projectId);
     },
   });
 
@@ -413,6 +429,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       allocationId: string;
       targetType: PaymentAllocationTarget;
     }) => {
+      assertReviewedAction('edit');
       const signature =
         'remove:' + paymentId + ':' + targetType + ':' + allocationId;
       return paymentApi
@@ -427,11 +444,12 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
           return result;
         });
     },
-    onSuccess: () => refreshPayment(),
+    onSuccess: result => refreshPayment(result.data.id, result.data.projectId),
   });
 
   const workflowAction = useMutation({
     mutationFn: async (action: 'submit' | 'approve' | 'reject') => {
+      assertReviewedAction(action);
       const signature =
         action +
         ':' +
@@ -450,14 +468,15 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       clearActionKey(signature);
       return result;
     },
-    onSuccess: async () => {
+    onSuccess: async result => {
       setActionComment('');
-      await refreshPayment();
+      await refreshPayment(result.data.id, result.data.projectId);
     },
   });
 
   const cancelPayment = useMutation({
     mutationFn: async () => {
+      assertReviewedAction('cancel');
       const signature = 'cancel:' + paymentId + ':' + cancellationReason;
       const result = await paymentApi.cancel(
         paymentId,
@@ -467,11 +486,14 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       clearActionKey(signature);
       return result;
     },
-    onSuccess: async () => {
+    onSuccess: async result => {
       setCancellationReason('');
-      await refreshPayment();
+      await refreshPayment(result.data.id, result.data.projectId);
     },
   });
+
+  const busy = createPayment.isPending || saveHeader.isPending || addAllocation.isPending || removeAllocation.isPending || workflowAction.isPending || cancelPayment.isPending;
+  const allowed = (action: PaymentAction) => paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy,permissions},action);
 
   if (!canView) {
     return (
@@ -483,7 +505,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
 
   if (projects.isLoading) return <CircularProgress />;
 
-  const current = detail.data?.data;
+  const current = scopedDetail;
   const currentProject = (projects.data?.data ?? []).find(
     (project) => project.id === projectId,
   );
@@ -550,8 +572,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
         select
         label="Project"
         value={projectId}
-        disabled={createPayment.isPending}
-        onChange={(event) => { setInitialTarget(''); setProjectId(event.target.value); }}
+        disabled={busy}
+        onChange={(event) => { clearRecordInputs(); setInitialTarget(''); setProjectId(event.target.value); }}
       >
         {(projects.data?.data ?? []).map((project) => (
           <MenuItem key={project.id} value={project.id}>
@@ -570,7 +592,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 select
                 label="Direction"
                 value={direction}
-                disabled={createPayment.isPending}
+                disabled={busy}
                 onChange={(event) => { setInitialTarget(''); setDirection(event.target.value as PaymentDirection); }}
               >
                 <MenuItem value="OUTBOUND">Outbound</MenuItem>
@@ -580,7 +602,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 select
                 label="Counterparty"
                 value={counterparty}
-                disabled={createPayment.isPending}
+                disabled={busy}
                 onChange={(event) => { setInitialTarget(''); setCounterparty(event.target.value); }}
               >
                 {counterpartyOptions.map((option) => (
@@ -593,32 +615,32 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 label="Payment date"
                 type="date"
                 value={paymentDate}
-                disabled={createPayment.isPending}
+                disabled={busy}
                 onChange={(event) => setPaymentDate(event.target.value)}
                 InputLabelProps={{ shrink: true }}
               />
               <TextField
                 label={'Amount' + (options.data?.data.baseCurrencyCode ? ' · ' + options.data.data.baseCurrencyCode : '')}
                 value={amount}
-                disabled={createPayment.isPending}
+                disabled={busy}
                 onChange={(event) => setAmount(event.target.value)}
               />
               <TextField
                 label="Payment method"
                 value={paymentMethod}
-                disabled={createPayment.isPending}
+                disabled={busy}
                 onChange={(event) => setPaymentMethod(event.target.value)}
               />
               <TextField
                 label="Reference"
                 value={reference}
-                disabled={createPayment.isPending}
+                disabled={busy}
                 onChange={(event) => setReference(event.target.value)}
               />
               {canEdit || initialTarget ? (
                 <TextField select label="Allocate entire draft amount to (optional)"
                   value={initialTarget}
-                  disabled={createPayment.isPending || !canEdit || options.isFetching || !options.isSuccess}
+                  disabled={busy || !canEdit || options.isFetching || !options.isSuccess}
                   onChange={event => setInitialTarget(event.target.value)}
                   helperText="Draft only. Existing outstanding limits and approval still apply.">
                   <MenuItem value="">Unallocated draft</MenuItem>
@@ -629,7 +651,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
               <Button
                 variant="contained"
                 disabled={
-                  createPayment.isPending ||
+                  busy ||
                   Boolean(initialTarget && (!canEdit || !initialChoices.some(choice => choice.value === initialTarget))) ||
                   !projectId ||
                   !counterparty ||
@@ -647,16 +669,16 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
 
       {projectId && currentProject && (canSubmit || canApprove) ? (
         <PaymentRunPreview key={projectId} projectId={projectId} rows={payments.data?.data ?? []}
-          fresh={payments.isSuccess && !payments.isFetching}
-          onReview={setPaymentId} />
+          fresh={payments.isSuccess && !payments.isFetching && !busy}
+          onReview={selectPayment} />
       ) : null}
 
       <TextField
         select
         label="Payment"
         value={paymentId}
-        onChange={(event) => setPaymentId(event.target.value)}
-        disabled={!projectId || payments.isLoading}
+        onChange={(event) => selectPayment(event.target.value)}
+        disabled={busy || !projectId || payments.isLoading}
       >
         {(payments.data?.data ?? []).map((payment) => (
           <MenuItem key={payment.id} value={payment.id}>
@@ -719,7 +741,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                   />
                   <Button
                     variant="outlined"
-                    disabled={saveHeader.isPending}
+                    disabled={!allowed('edit')}
                     onClick={() => saveHeader.mutate()}
                   >
                     Save Draft Header
@@ -791,7 +813,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                       <Button
                         size="small"
                         color="error"
-                        disabled={removeAllocation.isPending}
+                        disabled={!allowed('edit')}
                         onClick={() =>
                           removeAllocation.mutate({
                             allocationId: allocation.id,
@@ -832,7 +854,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                   <Button
                     variant="outlined"
                     disabled={
-                      addAllocation.isPending ||
+                      !allowed('edit') ||
                       !allocationTarget ||
                       !allocationAmount
                     }
@@ -863,7 +885,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                   </TextField>
                   <Button
                     variant="contained"
-                    disabled={workflowAction.isPending || !workflowCode}
+                    disabled={!allowed('submit') || !workflowCode}
                     onClick={() => workflowAction.mutate('submit')}
                   >
                     Submit Payment
@@ -885,7 +907,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                     {canApprove ? (
                       <Button
                         variant="contained"
-                        disabled={workflowAction.isPending}
+                        disabled={!allowed('approve')}
                         onClick={() => workflowAction.mutate('approve')}
                       >
                         Approve
@@ -895,7 +917,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                       <Button
                         color="error"
                         variant="outlined"
-                        disabled={workflowAction.isPending}
+                        disabled={!allowed('reject')}
                         onClick={() => workflowAction.mutate('reject')}
                       >
                         Reject
@@ -921,7 +943,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                     color="error"
                     variant="outlined"
                     disabled={
-                      cancelPayment.isPending || !cancellationReason.trim()
+                      !allowed('cancel') || !cancellationReason.trim()
                     }
                     onClick={() => cancelPayment.mutate()}
                   >
