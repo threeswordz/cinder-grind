@@ -106,6 +106,24 @@ test('native reconciliation reads one synthetic Company and returns only a sanit
     assert.equal(await prisma.supplier.count({where: {companyId: id}}), 0);
     assert.equal(await prisma.supplier.count({where: {companyId: otherId}}), 1);
   });
+  await t.test('retained source and mapped target pins detect same-count drift', async () => {
+    const args = {url,identity,companyCode:fixtureCompanyCode,source:source()};
+    const created = await reconcileDisposableTarget({...args,pinMode:'fingerprint'});
+    assert.equal(created.pinStatus,'CREATED');
+    const pinned = {...args,pinMode:'compare',expectedSourceFingerprint:created.sourceFingerprint,expectedTargetFingerprint:created.targetFingerprint};
+    assert.equal((await reconcileDisposableTarget(pinned)).pinStatus,'MATCHED');
+    const changed = source();
+    changed.supplier = changed.supplier.replace('Fixture supplier','Modified supplier');
+    assert.equal((await reconcileDisposableTarget({...pinned,source:changed})).issues[0].code,'MASTER_SOURCE_PIN_MISMATCH');
+    // Mutate only a target-only synthetic record: row counts remain unchanged.
+    await prisma.documentType.updateMany({where:{companyId:id,documentTypeCode:'ARCHIVE'},data:{documentTypeName:'Changed archive'}});
+    try {
+      assert.equal((await reconcileDisposableTarget(pinned)).issues[0].code,'MASTER_TARGET_PIN_MISMATCH');
+    } finally {
+      await prisma.documentType.updateMany({where:{companyId:id,documentTypeCode:'ARCHIVE'},data:{documentTypeName:'Archive'}});
+    }
+    assert.equal((await reconcileDisposableTarget(pinned)).pinStatus,'MATCHED');
+  });
   await t.test('foreign source is rejected and a one-satang change holds', async () => {
     const foreign = await reconcile(source(foreignCompanyCode));
     assert.equal(foreign.issues[0].code, 'SOURCE_COMPANY_MISMATCH');

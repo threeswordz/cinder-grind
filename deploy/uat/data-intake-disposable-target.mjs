@@ -2,6 +2,7 @@
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {planMasterCsvAgainstSnapshot,readIntakeJson} from './data-master-intake.mjs';
+import {bindMasterPlan,checkMasterSourcePin} from './data-master-reconciliation-pin.mjs';
 
 const MAX_TARGET_ROWS = 5000;
 const companyCodePattern = /^SYN_[A-Z0-9_]{1,46}$/u;
@@ -126,7 +127,7 @@ async function snapshot(prisma, identity, companyCode) {
   }, {isolationLevel: 'RepeatableRead'});
 }
 
-export async function reconcileDisposableTarget({url, identity, companyCode, source}) {
+export async function reconcileDisposableTarget({url, identity, companyCode, source, pinMode, expectedSourceFingerprint, expectedTargetFingerprint}) {
   if (typeof identity !== 'string' || typeof companyCode !== 'string' || !companyCodePattern.test(companyCode)) {
     return hold('INTAKE_SCOPE_INVALID');
   }
@@ -136,6 +137,12 @@ export async function reconcileDisposableTarget({url, identity, companyCode, sou
     return hold('DISPOSABLE_DATABASE_REQUIRED');
   }
 
+  const pinned = pinMode !== undefined || expectedSourceFingerprint !== undefined || expectedTargetFingerprint !== undefined;
+  if (pinned) {
+    const sourceCheck = checkMasterSourcePin(companyCode,source,pinMode,expectedSourceFingerprint,expectedTargetFingerprint);
+    if (sourceCheck.status === 'HOLD') return sourceCheck;
+  }
+
   let prisma;
   try {
     const require = createRequire(new URL('../../apps/api/package.json', import.meta.url));
@@ -143,7 +150,8 @@ export async function reconcileDisposableTarget({url, identity, companyCode, sou
     prisma = new PrismaClient({datasourceUrl: url, log: []});
     const result = await snapshot(prisma, identity, companyCode);
     if (result.hold) return hold(result.hold);
-    return planMasterCsvAgainstSnapshot(source, result.target, companyCode);
+    const plan = planMasterCsvAgainstSnapshot(source, result.target, companyCode);
+    return pinned ? bindMasterPlan({companyCode,source,target:result.target,plan,mode:pinMode,expectedSourceFingerprint,expectedTargetFingerprint}) : plan;
   } catch {
     return hold('TARGET_SNAPSHOT_FAILED');
   } finally {
@@ -154,11 +162,11 @@ export async function reconcileDisposableTarget({url, identity, companyCode, sou
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   let result;
   try {
-    const [companyCode] = process.argv.slice(2);
-    if (process.argv.length !== 3) throw Error('INTAKE_SCOPE_INVALID');
+    const [companyCode,pinMode,expectedSourceFingerprint,expectedTargetFingerprint] = process.argv.slice(2);
+    if (!(process.argv.length === 3 || (process.argv.length === 4 && pinMode === 'fingerprint') || (process.argv.length === 6 && pinMode === 'compare'))) throw Error('INTAKE_SCOPE_INVALID');
     const source = await readIntakeJson(process.stdin);
     result = await reconcileDisposableTarget({
-      companyCode, source, url: process.env.DATA_INTAKE_FIXTURE_DATABASE_URL,
+      companyCode, source, pinMode, expectedSourceFingerprint, expectedTargetFingerprint, url: process.env.DATA_INTAKE_FIXTURE_DATABASE_URL,
       identity: process.env.DATA_INTAKE_FIXTURE_IDENTITY,
     });
   } catch {
