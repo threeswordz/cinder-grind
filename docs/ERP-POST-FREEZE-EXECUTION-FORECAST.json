@@ -2,44 +2,44 @@
   "currentAcceleratedCheckpoint": {
     "date": "2026-12-02",
     "timezone": "Asia/Singapore",
-    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336404220",
-    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336328972",
+    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336459348",
+    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336404220",
     "branch": "work-data01-02-native-reconciliation-20261202",
-    "head": "b802652e534c5d2647f93b53e7df53f90d1c48b4",
-    "tree": "2d60518a0c2ec787c2e210e96031a2aa36003c48",
-    "previousWorkingHours": 995,
+    "head": "51478742e6242eb3831e539852e9c78d6d4b3f5b",
+    "tree": "7fdf0273746a879c6b84b429f9ed5dc24a95de1e",
+    "previousWorkingHours": 993,
     "newScopeHours": 0,
-    "retiredHours": 2,
-    "revisedWorkingHours": 993,
+    "retiredHours": 1.5,
+    "revisedWorkingHours": 991.5,
     "unallocatedHours": 51,
     "verifiedProof": {
-      "hrPrivateProjectionTestsPassed": 3,
+      "csvTestsPassed": 7,
       "typescriptAndViteBuild": "PASS",
-      "nativeChromiumMarker": "HR1A_EMPLOYEE_BROWSER_PASS",
+      "nativeChromiumMarker": "ACC08_MOVEMENT_BROWSER_PASS",
       "publishedTreeIdentical": true
     },
     "acceptedNewPackages": 0,
     "actualLaborHours": null,
     "events": [
       {
-        "id": "ERP-PROG-20261202-HR-01-AUTHORITY-RECHECK",
+        "id": "ERP-PROG-20261202-ACC-08-EXPORT-REVOCATION",
         "date": "2026-12-02",
-        "package": "HR-01",
-        "before": 29.5,
-        "after": 27.5,
-        "retired": 2,
-        "source": "b802652e534c5d2647f93b53e7df53f90d1c48b4",
-        "basis": "Real Chromium coverage of immediate write-only denial, empty reauthorization, exact retry and private scope concealment. Web build and focused projection tests passed.",
-        "next": "Stable review, retained configuration and role acceptance.",
+        "package": "ACC-08",
+        "before": 27,
+        "after": 25.5,
+        "retired": 1.5,
+        "source": "51478742e6242eb3831e539852e9c78d6d4b3f5b",
+        "basis": "Real Chromium verifies delayed export suppression after authorization denial and reauthorization. CSV 7/7 and changed web build passed.",
+        "next": "Accounting close/reporting business configuration and governed acceptance.",
         "formalAcceptance": false,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336404220"
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336459348"
       }
     ],
     "affectedPackages": [
       {
-        "id": "HR-01",
-        "before": 29.5,
-        "after": 27.5
+        "id": "ACC-08",
+        "before": 27,
+        "after": 25.5
       }
     ],
     "unaffectedGatedPackages": [
@@ -82,23 +82,26 @@
       {
         "id": "INF-05",
         "remaining": 3
+      },
+      {
+        "id": "HR-01",
+        "remaining": 27.5
       }
     ],
     "independentReview": {
-      "pullRequest": 483,
-      "status": "PASS",
-      "head": "13e14da58a0d73b9397807eae26308c8fff1830c",
-      "request": "https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7334429535",
-      "previousReviewedHead": "24d425f10c22f40231bf12e91ebeac5cf43d4164",
-      "previousReceipt": "https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7314015375",
-      "receipt": "https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7334467312"
+      "pullRequest": 484,
+      "status": "REQUESTED",
+      "head": "51478742e6242eb3831e539852e9c78d6d4b3f5b",
+      "request": "https://github.com/threeswordz/cinder-grind/pull/484#issuecomment-7336455123",
+      "previousReviewedHead": "13e14da58a0d73b9397807eae26308c8fff1830c",
+      "previousReceipt": "https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7334467312"
     },
     "nextTargetPlan": {
       "status": "DEVELOPMENT_IN_PROGRESS",
       "targetDate": "2026-12-07",
       "targetWorkingHours": 850,
-      "remainingRetirementToTarget": 143,
-      "firstGate": "Finish affected ACC08 read-only authorization regression.",
+      "remainingRetirementToTarget": 141.5,
+      "firstGate": "Evaluate the exact GitHub review on #484. Advance approved slices as their release, authority, and business-input gates allow.",
       "decisionBlocker": "Restricted trusted CHECK writer architecture pending Owner decision."
     },
     "deadlineTargets": {

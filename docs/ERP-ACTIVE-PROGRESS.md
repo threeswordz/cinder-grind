@@ -1,5 +1,25 @@
 # Construction ERP — live countdown to 0 hours
 
+## 2 Dec 2026 SGT — ACC08 authorization and consolidated review
+
+**ERP forecast 993h + 0h scope − 1.5h estimated retirement = 991.5h remaining.** This session retired 8.5 estimated hours from 1,000h. The gap to the 7 December target is 141.5h. The 51h reserve is included. Technical prototype 8/8, production readiness 3/10.
+
+| Package | Session start | Retired | Remaining |
+| --- | ---: | ---: | ---: |
+| DATA-01 | 18h | 2h | 16h |
+| DATA-02 | 19.5h | 1.5h | 18h |
+| INF-02 | 15h | 1h | 14h |
+| INF-05 | 3.5h | 0.5h | 3h |
+| HR-01 | 29.5h | 2h | 27.5h |
+| ACC-08 | 27h | 1.5h | 25.5h |
+| **ERP total** | **1,000h** | **8.5h** | **991.5h** |
+
+ACC08 discards a pending export whose scope or period queries fail before download, even when access is subsequently restored. Native Chromium, CSV 7/7 and TypeScript/Vite PASS. [Published source](https://github.com/threeswordz/cinder-grind/commit/51478742e6242eb3831e539852e9c78d6d4b3f5b) · [Evidence and package estimates](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336459348) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+[Draft #484](https://github.com/threeswordz/cinder-grind/pull/484) batches the four tested commits for [independent DEC-022 review](https://github.com/threeswordz/cinder-grind/pull/484#issuecomment-7336455123). The reviewed XP head and trusted CHECK writer hold remain. Actual imports and opening balances, HR and payroll decisions, and real hosting, role activation and acceptance remain gated.
+
+---
+
 ## 2 Dec 2026 SGT — HR01 private draft and authorization
 
 **ERP forecast 995h + 0h scope − 2h estimated retirement = 993h remaining.** The 7 December target is 850h, a gap of 143h. The 51h reserve is included. Technical prototype 8/8, production readiness 3/10.
