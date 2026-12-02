@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {xpDraftCommercial,xpDraftChanged} from '../xp/xp-draft-commercial.ts';
+const header={remarks:null,deliveryLocation:null,deliveryContact:null,deliveryTerms:null,paymentTerms:null,creditTerms:null,discountAmount:null,freightAmount:null,additionalChargeAmount:null,vatRatePercent:null};
+const line={lineId:'synthetic',quantity:'1.0000',unitPrice:'0',wbsId:null,costCodeId:null,remarks:null};
+const valid=(h=header,lines=[line],added=0,exception='')=>xpDraftCommercial(h,exception,lines,added).valid;
+test('one allocation is allowed in a saved draft, zero is not',()=>{assert.equal(valid(),true);assert.equal(valid(header,[{...line,remove:true}]),false);assert.equal(valid(header,[{...line,remove:true}],1),true);});
+test('quantity and price follow exact scale and positivity rules',()=>{for(const quantity of ['0','0.0000','-1','1e2','1.00001','123456789012345',''])assert.equal(valid(header,[{...line,quantity}]),false,quantity);assert.equal(valid(header,[{...line,quantity:'0.0001',unitPrice:'99999999999999.9999'}]),true);assert.equal(valid(header,[{...line,unitPrice:'1.00001'}]),false);});
+test('header money and VAT follow server input constraints',()=>{for(const vatRatePercent of ['100.01','-1','1e2','0.001',''])assert.equal(valid({...header,vatRatePercent}),false);assert.equal(valid({...header,vatRatePercent:'100.00',discountAmount:'0.01'}),true);assert.equal(valid({...header,freightAmount:'12345678901234567'}),false);});
+test('text and addition limits match server contract',()=>{assert.equal(valid({...header,deliveryContact:'x'.repeat(201)}),false);assert.equal(valid(header,[{...line,remarks:'x'.repeat(10001)}]),false);assert.equal(valid(header,[line],201),false);assert.equal(valid(header,[line],0,'x'.repeat(2001)),false);});
+test('removed invalid line is excluded from validation',()=>{assert.equal(valid(header,[{...line,quantity:'invalid',remove:true}],1),true);});
+test('unchanged draft is clean; every editable field and addition is tracked',()=>{const changed=(h=header,e='',ls=[line],a=0)=>xpDraftChanged(h,e,ls,a,header,'',[line]);assert.equal(changed(),false);assert.equal(changed({...header,remarks:'edited'}),true);assert.equal(changed(header,'edited'),true);for(const patch of [{quantity:'2'},{unitPrice:'1'},{wbsId:'w'},{costCodeId:'c'},{remarks:'r'},{remove:true}])assert.equal(changed(header,'',[{...line,...patch}]),true);assert.equal(changed(header,'',[line],1),true);assert.equal(changed(),false);});
