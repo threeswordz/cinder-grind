@@ -3,6 +3,7 @@
 import {pathToFileURL} from 'node:url';
 import {Readable} from 'node:stream';
 const MAX_BODY=4096;
+const DECLARATION_TIMEOUT_MS=3000;
 const failure=(code)=>({ok:false,code});
 function localOrigin(raw){
  const u=new URL(raw);
@@ -40,7 +41,7 @@ export async function probeLocalHealth({origin,timeoutMs=3000}){
  let base;
  try{base=localOrigin(origin);if(!Number.isInteger(timeoutMs)||timeoutMs<50||timeoutMs>10000)throw Error();}
  catch{return {status:'HOLD',liveness:failure('INVALID_LOCAL_TARGET'),readiness:failure('INVALID_LOCAL_TARGET'),productionAuthorized:false};}
- const liveness=await endpoint(base,false,timeoutMs),readiness=await endpoint(base,true,timeoutMs);
+ const [liveness,readiness]=await Promise.all([endpoint(base,false,timeoutMs),endpoint(base,true,timeoutMs)]);
  return {status:liveness.ok&&readiness.ok?'LOCAL_HEALTH_PASS':'HOLD',liveness,readiness,productionAuthorized:false};
 }
 /** Pure freshness check of a previously supplied capture declaration; it does
@@ -56,18 +57,33 @@ export function assessDeclaredBackupFreshness(receipt,now=Date.now()){
  if(now-at>24*60*60*1000)return hold('BACKUP_DECLARED_CAPTURE_STALE');
  return {status:'DECLARED_FRESHNESS_ONLY',code:'WITHIN_24H_RPO',independentBackupVerified:false};
 }
+
+async function readBackupDeclaration(input){
+ let timer;
+ const read=boundedJson(Readable.toWeb(input)).then(
+  declaration=>assessDeclaredBackupFreshness(declaration),
+  ()=>assessDeclaredBackupFreshness(null),
+ );
+ const deadline=new Promise(resolve=>{
+  timer=setTimeout(()=>{
+   resolve({status:'HOLD',code:'BACKUP_DECLARATION_TIMEOUT',independentBackupVerified:false});
+   input.destroy();
+  },DECLARATION_TIMEOUT_MS);
+ });
+ try{return await Promise.race([read,deadline]);}
+ finally{clearTimeout(timer);}
+}
+
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  const [origin,option,...extra]=process.argv.slice(2);
  if(!origin||extra.length||(option!==undefined&&option!=='--backup-declaration')){
   console.error('LOCAL_HEALTH_PROBE_USAGE_HOLD');process.exitCode=2;
  }else{
-  const health=await probeLocalHealth({origin});
-  let result=health;
-  if(option){
-   const declaration=await boundedJson(Readable.toWeb(process.stdin)).catch(()=>null);
-   const backup=assessDeclaredBackupFreshness(declaration);
-   result={...health,backup,status:backup.status==='HOLD'?'HOLD':health.status};
-  }
+  const [health,backup]=await Promise.all([
+   probeLocalHealth({origin}),
+   option?readBackupDeclaration(process.stdin):null,
+  ]);
+  const result=backup?{...health,backup,status:backup.status==='HOLD'?'HOLD':health.status}:health;
   console.log(JSON.stringify(result));
   if(result.status!=='LOCAL_HEALTH_PASS')process.exitCode=1;
  }

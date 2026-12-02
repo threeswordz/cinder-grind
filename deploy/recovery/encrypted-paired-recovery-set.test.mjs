@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import test from 'node:test';
 import {createHash,randomBytes} from 'node:crypto';
-import {mkdtemp,mkdir,writeFile,readFile,rm,readdir,stat,realpath} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,rm,readdir,stat,realpath,symlink,chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {planRecoverySet,encryptPairedRecoverySet,verifyPairedRecoverySet} from './encrypted-paired-recovery-set.mjs';
 function cases(check){
  const sha='a'.repeat(64),release='b'.repeat(40),args={expectedRelease:release,manifestSha256:sha,manifestBytes:100,readySha256:sha,readyBytes:20};
@@ -54,4 +56,36 @@ test('source aliases, nesting, unexpected file and wrong ready marker denied',()
  await writeFile(join(x.source,'extra'),'private',{mode:0o600});await assert.rejects(()=>encryptPairedRecoverySet(x));
  await rm(join(x.source,'extra'));await writeFile(join(x.source,'RECOVERY-SET.READY'),'WRONG\n');await assert.rejects(()=>encryptPairedRecoverySet(x));
  assert.ok(!(await readdir(x.root)).includes('encrypted'));
+}));
+
+test('operator can encrypt and verify in separate processes using an external private key file',()=>fixture(async x=>{
+ const script=fileURLToPath(new URL('./encrypted-paired-recovery-set.mjs',import.meta.url));
+ const keyFile=join(x.root,'private-key');
+ await writeFile(keyFile,x.key,{mode:0o600});
+ const run=(mode,key,dir,last)=>{
+  const result=spawnSync(process.execPath,[script,mode,x.expectedRelease,x.manifestSha256,key,dir,last],{encoding:'utf8',timeout:10000});
+  assert.equal(result.stderr,'');
+  assert(!result.stdout.includes(x.root));
+  assert(!result.stdout.includes(x.key.toString('hex')));
+  return {exitCode:result.status,receipt:JSON.parse(result.stdout)};
+ };
+ const linkedKey=join(x.root,'linked-key');
+ await symlink(keyFile,linkedKey);
+ assert.equal(run('encrypt',linkedKey,x.source,x.target).exitCode,1);
+ await chmod(keyFile,0o644);
+ assert.equal(run('encrypt',keyFile,x.source,x.target).exitCode,1);
+ assert(!((await readdir(x.root)).includes('encrypted')));
+ await chmod(keyFile,0o600);
+ const result=run('encrypt',keyFile,x.source,x.target);
+ assert.equal(result.exitCode,0);
+ assert.equal(result.receipt.artifactCount,4);
+ assert.match(result.receipt.receiptSha256,/^[a-f0-9]{64}$/u);
+ const verified=run('verify',keyFile,x.target,result.receipt.receiptSha256);
+ assert.equal(verified.exitCode,0);
+ assert.equal(verified.receipt.status,'ENCRYPTED_PAIRED_SET_AUTHENTICATED');
+ assert.equal(verified.receipt.offsiteCopyVerified,false);
+ assert.equal(verified.receipt.restoreVerified,false);
+ assert.equal(run('verify',keyFile,x.target,'0'.repeat(64)).exitCode,1);
+ assert.equal(run('encrypt',keyFile,x.source,x.target).exitCode,1);
+ assert.deepEqual(await readFile(keyFile),x.key);
 }));
