@@ -187,6 +187,8 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   await db.$connect();
   await admitFixture(db);
   const signedOnly=process.env.XP_TEST_SIGNED_CHECK_ONLY==='YES';
+  const procurementOnly=process.env.XP_TEST_RESTRICTED_PROCUREMENT_ONLY==='YES';
+  if(procurementOnly)assert.ok(runtimeUrl&&signedOnly&&process.env.XP_TEST_ISOLATED_CHECK_WORKER&&!process.env.XP_BROWSER_BIN,'Use the disposable restricted procurement launcher');
   const f=await receivingFixture(db,true);
   const {company,project,unassigned:second,buyer,buyerChecker,store,jai,pm}=f;
   await db.role.update({where:{id:jai.role.id},data:{roleCode:'PROCUREMENT_OFFICER'}});
@@ -242,6 +244,17 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
      AND NOT has_any_column_privilege(session_user,'public.xp_child_verified_bindings','INSERT,UPDATE') AS restricted`;
    assert.equal(writer?.restricted,true);
    await assert.rejects(assertXpRuntimeRole(runtime),/XP runtime role preflight HOLD/);
+   if(procurementOnly){
+    const grants=await runtime.$queryRaw<{name:string;appendOnly:boolean}[]>`
+     SELECT name, has_table_privilege(session_user,'public.'||name,'SELECT')
+      AND has_table_privilege(session_user,'public.'||name,'INSERT')
+      AND NOT has_table_privilege(session_user,'public.'||name,'UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
+      AND NOT has_any_column_privilege(session_user,'public.'||name,'UPDATE,REFERENCES')
+      AND NOT has_table_privilege(session_user,'public.'||name,'INSERT WITH GRANT OPTION')
+      AND NOT has_table_privilege(session_user,'public.'||name,'SELECT WITH GRANT OPTION') AS "appendOnly"
+     FROM (VALUES ('xp_po_dispatch_events'),('xp_po_dispatch_attachments')) x(name) ORDER BY name`;
+    assert.deepEqual(grants,[{name:'xp_po_dispatch_attachments',appendOnly:true},{name:'xp_po_dispatch_events',appendOnly:true}]);
+   }
   }
   const base=await app.getUrl()+'/api/v1';
   type Actor=Fixture['store'];
@@ -281,7 +294,7 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    await runBrowser({api:base,actor:{userId:effective.userId,companyId:effective.companyId,permissions:effective.permissions,roleCodes:effective.roleCodes},
     sessionToken:actor.session.sessionToken,csrfToken:actor.session.csrfToken,...journey});
   };
-  if(!signedOnly){
+  if(!signedOnly||procurementOnly){
   const originalId=id,originalPath=path;
   const originalOrder=await db.purchaseOrder.findUniqueOrThrow({where:{id}});
   const dispatch={...key(),kind:'DISPATCH',channel:'EMAIL',recipient:'supplier@example.invalid',evidenceReference:'Synthetic external send'};
@@ -316,7 +329,7 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   path=purchase+'/'+id;
   await approve();
   t.diagnostic('Draft minimum, second Project, approval and revision verified');
-  await probeRestrictedXpRead(db,f,id);
+  if(!procurementOnly)await probeRestrictedXpRead(db,f,id);
   const ack={...key(),kind:'ACKNOWLEDGMENT',channel:'LINE',recipient:'Synthetic supplier',evidenceReference:'Actual synthetic acknowledgment',acknowledgesEventId:sent.id};
   await call(jai,path+'/dispatch','POST',ack,403);
   await call(jai,originalPath+'/dispatch','POST',{...dispatch,...key()},403);
@@ -328,7 +341,22 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   await call(f.viewer,originalPath+'/dispatch','GET',undefined,403);
   await call(f.viewer,originalPath+'/dispatch/'+sent.id+'/evidence','GET',undefined,403);
   t.diagnostic('Manual dispatch, protected bytes, exact replay, historical acknowledgement and revision/scope denials');
-  t.diagnostic('Restricted reader: real SQL login, full-scope read, partial-scope denial, anonymous denial, internal proof write denied and production preflight held');
+  if(!procurementOnly)t.diagnostic('Restricted reader: real SQL login, full-scope read, partial-scope denial, anonymous denial, internal proof write denied and production preflight held');
+  if(procurementOnly){
+   // No receiving replay: this undelivered approved successor exercises PUR10 under the same actual restricted login.
+   const clean=await reviewCancellation(path);
+   await call(jai,clean.route+'/finalize','POST',clean.final,403);
+   const finalized=await call<Review>(buyerChecker,clean.route+'/finalize','POST',clean.final);
+   assert.deepEqual([finalized.status,finalized.version,finalized.poCancelled,finalized.financePosted],['FINALIZED',4,true,false]);
+   await call(buyerChecker,clean.route+'/finalize','POST',clean.final,409);
+   const persisted=await db.purchaseOrder.findUniqueOrThrow({where:{id}});
+   assert.ok(persisted.cancelledAt);assert.equal(persisted.cancelledByUserId,buyerChecker.user.id);
+   assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'PURCHASE_ORDER_CANCELLATION',entityId:id}}),4);
+   assert.equal(await db.goodsReceipt.count({where:{purchaseOrder:{companyId:company.id,poNumber:originalOrder.poNumber}}}),0);
+   assert.equal(await db.supplierInvoiceItem.count({where:{purchaseOrderLine:{purchaseOrder:{companyId:company.id,poNumber:originalOrder.poNumber}}}}),0);
+   t.diagnostic('Restricted PUR07/PUR10 delta: append-only dispatch, historical acknowledgement, named review and undelivered cancellation; production still held');
+   return;
+  }
   }
   for(const projectId of [project.id,second.id]){
    await call(f.config,'/inventory/receiving/projects/'+projectId+'/enable','POST',{...key(),reason:'Disposable XP verification'});
