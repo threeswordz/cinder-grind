@@ -568,6 +568,7 @@ test('V0.6-B routes retain explicit Client Invoice and AP-AR permissions', () =>
     ['list', ['finance.client_invoice.view']],
     ['accountsReceivableProjects', ['finance.ar.view']],
     ['accountsReceivable', ['finance.ar.view']],
+    ['exportAccountsReceivable', ['finance.ar.view']],
     ['get', ['finance.client_invoice.view']],
     ['create', ['finance.client_invoice.create']],
     ['update', ['finance.client_invoice.edit']],
@@ -2221,6 +2222,7 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
         permissionCode: {
           in: [
             'finance.ap.view',
+            'finance.ar.view',
             'finance.payment.view',
             'finance.payment.create',
             'finance.payment.edit',
@@ -2231,7 +2233,7 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       },
       select: { id: true },
     });
-    assert.equal(makerPermissions.length, 6);
+    assert.equal(makerPermissions.length, 7);
     await prisma.rolePermission.createMany({
       data: makerPermissions.map((permission) => ({
         roleId: makerRole.id,
@@ -3040,6 +3042,48 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.ok(arRow);
     assert.equal(arRow.allocatedAmount.toFixed(2), '50.00');
     assert.equal(arRow.outstandingAmount.toFixed(2), '100.00');
+
+    const arPermission = await prisma.permission.findUniqueOrThrow({ where: { permissionCode: 'finance.ar.view' } });
+    const arToken = randomOpaqueToken();
+    const arSession = await prisma.userSession.create({
+      data: { userId: maker.id, tokenHash: sha256Hex(arToken), csrfTokenHash: 'b'.repeat(64),
+        expiresAt: new Date(Date.now() + 60_000) },
+    });
+    const arAuth = { ...makerAuth, sessionId: arSession.id, csrfTokenHash: arSession.csrfTokenHash,
+      permissions: ['finance.ar.view'] };
+    const arApp = await NestFactory.create(AppModule, { logger: false });
+    try {
+      await arApp.listen(0, '127.0.0.1');
+      const arUrl = (await arApp.getUrl()) + '/finance/projects/' + project.id + '/accounts-receivable/export';
+      const anonymous = await fetch(arUrl);
+      assert.equal(anonymous.status, 401);
+      await anonymous.body?.cancel();
+      const authorized = await fetch(arUrl, { headers: { cookie: 'erp_session=' + arToken } });
+      assert.equal(authorized.status, 200);
+      assert.equal(authorized.headers.get('cache-control'), 'private, no-store');
+      assert.match(authorized.headers.get('content-disposition') ?? '', /attachment; filename="accounts-receivable\.csv"/);
+      assert.match(await authorized.text(), /,"THB",150\.00,50\.00,100\.00\r\n/);
+    } finally {
+      await arApp.close();
+    }
+    const arMembership = { projectId: project.id, employeeId: makerEmployee.id };
+    await prisma.projectMember.updateMany({ where: arMembership, data: { isActive: false } });
+    try {
+      await assert.rejects(() => clientFinance.exportAccountsReceivable({ auth: arAuth }, project.id), ForbiddenException);
+    } finally {
+      await prisma.projectMember.updateMany({ where: arMembership, data: { isActive: true } });
+    }
+    await prisma.rolePermission.delete({
+      where: { roleId_permissionId: { roleId: makerRole.id, permissionId: arPermission.id } },
+    });
+    await assert.rejects(() => clientFinance.exportAccountsReceivable({ auth: arAuth }, project.id), ForbiddenException);
+    const arExports = await prisma.auditLog.findMany({
+      where: { companyId: company.id, action: 'EXPORT_ACCOUNTS_RECEIVABLE' },
+    });
+    assert.equal(arExports.length, 1);
+    assert.equal(arExports[0]?.actorUserId, maker.id);
+    assert.equal(arExports[0]?.entityId, project.id);
+    assert.deepEqual(arExports[0]?.newValues, { rowCount: 1, currencies: ['THB'] });
 
     await assert.rejects(
       () =>

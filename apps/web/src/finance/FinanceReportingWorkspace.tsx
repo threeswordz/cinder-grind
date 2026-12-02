@@ -323,7 +323,15 @@ export function FinanceReportingWorkspace({
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={1}>
-              <Typography variant="h6">Accounts Receivable</Typography>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
+                <Typography variant="h6">Accounts Receivable</Typography>
+                {projectId && ar.isSuccess && !ar.isFetching && (projects.data?.data ?? []).some((project) => project.id === projectId) ? (
+                  <Button component="a" href={clientFinanceApi.accountsReceivableExportUrl(projectId)}
+                    target="_blank" rel="noopener noreferrer">
+                    Download AR CSV
+                  </Button>
+                ) : null}
+              </Stack>
               {ar.isSuccess && !ar.isFetching && projectId ? <BalanceSummary rows={ar.data.data} /> : null}
               {ar.isError ? (
                 <Alert severity="error">Accounts Receivable unavailable.</Alert>

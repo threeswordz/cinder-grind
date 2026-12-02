@@ -448,6 +448,8 @@ export const clientFinanceApi = {
     apiRequest<Data<AccountsPayableRow[]>>(
       '/finance/projects/' + projectId + '/accounts-payable',
     ),
+  accountsReceivableExportUrl: (projectId: string) =>
+    apiUrl('/finance/projects/' + encodeURIComponent(projectId) + '/accounts-receivable/export'),
   accountsPayableExportUrl: (projectId: string) =>
     apiUrl('/finance/projects/' + encodeURIComponent(projectId) + '/accounts-payable/export'),
 };
