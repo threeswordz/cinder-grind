@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { safeHashEquals, sha256Hex } from '../auth/crypto.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { matchesOwnedMasterFixture, ownedMasterCreatePermissions, ownedMasterFixtureAddress, type OwnedMasterCreateTarget, type OwnedMasterFixtureProof } from './owned-master-create-fixture';
 
 // XP-D01 isolated integration candidate. Do not merge/deploy until all authority
 // writers, restricted DB role and direct-SQL guard admission gates are satisfied.
@@ -190,6 +191,47 @@ export async function withXpAuthorityAdminWrite<T>(
     if (expiresAt.getTime() <= Date.now()) denied();
     return result;
   });
+}
+
+
+/** Internal test-only master create boundary. The database identity query is
+ * deliberately before the shared fence and any business/actor read. These
+ * four master types do not mutate XP authority. No employee/project writer
+ * or shared-to-exclusive upgrade is admitted; no epoch advance on replay. */
+export async function withOwnedMasterCreateAuthority<T>(
+  prisma: PrismaService,
+  request: AuthenticatedUserContext,
+  target: OwnedMasterCreateTarget,
+  work: (context: XpAuthorityReadTransaction) => Promise<T>,
+): Promise<T> {
+  const pinned = { ...target };
+  const original = snapshot(request);
+  const address = ownedMasterFixtureAddress(pinned, process.env);
+  const permissions = Object.values(ownedMasterCreatePermissions);
+  if (!address || original.companyId !== pinned.companyId ||
+      !permissions.some(permission => original.permissions.includes(permission))) denied();
+  return prisma.$transaction(async tx => {
+    const proof = await tx.$queryRaw<OwnedMasterFixtureProof[]>`
+      SELECT current_database() AS db, host(inet_server_addr()) AS address,
+             current_setting('data_intake_fixture.identity', true) AS identity,
+             current_setting('data_intake_fixture.podman_address', true) AS podman_address
+    `;
+    if (!matchesOwnedMasterFixture(pinned, address, proof)) denied();
+    const rows = await tx.$queryRaw<{ epoch: bigint }[]>`
+      SELECT public.xp_authority_epoch_shared(${pinned.companyId}::uuid) AS epoch
+    `;
+    if (rows.length !== 1 || typeof rows[0]?.epoch !== 'bigint' || rows[0].epoch < 0n) denied();
+    const { effective, expiresAt } = await resolveLive(tx, original, false);
+    if (!permissions.some(permission => effective.permissions.includes(permission))) denied();
+    const company = await tx.company.findFirst({
+      where: { id: pinned.companyId, companyCode: pinned.companyCode, isActive: true, baseCurrencyCode: 'THB' },
+      select: { id: true },
+    });
+    if (!company || company.id !== pinned.companyId) denied();
+    const result = await work({ tx, auth: effective, epoch: rows[0].epoch });
+    if (expiresAt.getTime() <= Date.now()) denied();
+    return result;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
 /** Security-triggered user-wide revocation only. Existing logout/expiry

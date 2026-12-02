@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
@@ -9,7 +10,9 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
-import { withXpAuthorityAdminWrite } from '../authorization/xp-authority-transaction';
+import { withOwnedMasterCreateAuthority, withXpAuthorityAdminWrite } from '../authorization/xp-authority-transaction';
+import type { OwnedMasterCreateTarget } from '../authorization/owned-master-create-fixture';
+import { parseOwnedMasterCreateRow } from './owned-master-create-row';
 
 type AuditContext = {
   auth: AuthenticatedUserContext;
@@ -70,38 +73,7 @@ export class MasterDataService {
     },
   ) {
     try {
-      return await this.prisma.$transaction(async (tx) => {
-        const createData: Prisma.CustomerUncheckedCreateInput = {
-          companyId: context.auth.companyId,
-          customerCode: data.customerCode,
-          customerName: data.customerName,
-          ...(data.shortName !== undefined ? { shortName: data.shortName } : {}),
-          ...(data.registrationNumber !== undefined
-            ? { registrationNumber: data.registrationNumber }
-            : {}),
-          ...(data.contactName !== undefined
-            ? { contactName: data.contactName }
-            : {}),
-          ...(data.email !== undefined ? { email: data.email } : {}),
-          ...(data.phone !== undefined ? { phone: data.phone } : {}),
-          ...(data.address !== undefined ? { address: data.address } : {}),
-        };
-
-        const created = await tx.customer.create({
-          data: createData,
-        });
-        await this.audit.record(
-          {
-            ...context,
-            entityType: 'CUSTOMER',
-            entityId: created.id,
-            action: 'CREATE',
-            newValues: created,
-          },
-          tx,
-        );
-        return created;
-      });
+      return await this.prisma.$transaction((tx) => this.createCustomerInTransaction(tx, context, data));
     } catch (error) {
       this.throwDuplicate(error, 'Customer code is already in use.');
       throw error;
@@ -220,38 +192,7 @@ export class MasterDataService {
     },
   ) {
     try {
-      return await this.prisma.$transaction(async (tx) => {
-        const createData: Prisma.SupplierUncheckedCreateInput = {
-          companyId: context.auth.companyId,
-          supplierCode: data.supplierCode,
-          supplierName: data.supplierName,
-          ...(data.shortName !== undefined ? { shortName: data.shortName } : {}),
-          ...(data.registrationNumber !== undefined
-            ? { registrationNumber: data.registrationNumber }
-            : {}),
-          ...(data.contactName !== undefined
-            ? { contactName: data.contactName }
-            : {}),
-          ...(data.email !== undefined ? { email: data.email } : {}),
-          ...(data.phone !== undefined ? { phone: data.phone } : {}),
-          ...(data.address !== undefined ? { address: data.address } : {}),
-        };
-
-        const created = await tx.supplier.create({
-          data: createData,
-        });
-        await this.audit.record(
-          {
-            ...context,
-            entityType: 'SUPPLIER',
-            entityId: created.id,
-            action: 'CREATE',
-            newValues: created,
-          },
-          tx,
-        );
-        return created;
-      });
+      return await this.prisma.$transaction((tx) => this.createSupplierInTransaction(tx, context, data));
     } catch (error) {
       this.throwDuplicate(error, 'Supplier code is already in use.');
       throw error;
@@ -521,27 +462,7 @@ export class MasterDataService {
     },
   ) {
     try {
-      return await this.prisma.$transaction(async (tx) => {
-        const created = await tx.unitOfMeasure.create({
-          data: {
-            companyId: context.auth.companyId,
-            uomCode: data.uomCode,
-            uomName: data.uomName,
-            decimalPlaces: data.decimalPlaces,
-          },
-        });
-        await this.audit.record(
-          {
-            ...context,
-            entityType: 'UNIT_OF_MEASURE',
-            entityId: created.id,
-            action: 'CREATE',
-            newValues: created,
-          },
-          tx,
-        );
-        return created;
-      });
+      return await this.prisma.$transaction((tx) => this.createUnitOfMeasureInTransaction(tx, context, data));
     } catch (error) {
       this.throwDuplicate(error, 'UOM code is already in use.');
       throw error;
@@ -675,43 +596,7 @@ export class MasterDataService {
     },
   ) {
     try {
-      return await this.prisma.$transaction(async (tx) => {
-        await this.assertActiveUom(
-          tx,
-          context.auth.companyId,
-          data.defaultUomId,
-        );
-
-        const createData: Prisma.MaterialUncheckedCreateInput = {
-          companyId: context.auth.companyId,
-          materialCode: data.materialCode,
-          materialName: data.materialName,
-          defaultUomId: data.defaultUomId,
-          ...(data.description !== undefined
-            ? { description: data.description }
-            : {}),
-          ...(data.materialCategory !== undefined
-            ? { materialCategory: data.materialCategory }
-            : {}),
-        };
-
-        const created = await tx.material.create({
-          data: createData,
-          include: { defaultUom: true },
-        });
-
-        await this.audit.record(
-          {
-            ...context,
-            entityType: 'MATERIAL',
-            entityId: created.id,
-            action: 'CREATE',
-            newValues: created,
-          },
-          tx,
-        );
-        return created;
-      });
+      return await this.prisma.$transaction((tx) => this.createMaterialInTransaction(tx, context, data));
     } catch (error) {
       this.throwDuplicate(error, 'Material code is already in use.');
       throw error;
@@ -788,6 +673,220 @@ export class MasterDataService {
       this.throwDuplicate(error, 'Material code is already in use.');
       throw error;
     }
+  }
+
+
+  /** Internal disposable-fixture adapter only; not exposed as an HTTP route.
+   * The shared authority fence is acquired once before any business lookup.
+   * Employee/Project/other authority writers are intentionally unsupported:
+   * they require a separately governed exclusive-fence import design. */
+  async withOwnedCanonicalMasterCreateTransaction<T>(
+    context: AuditContext,
+    target: OwnedMasterCreateTarget,
+    work: (bound: {
+      tx: Prisma.TransactionClient;
+      canonicalCreate: (kind: string, row: unknown) => Promise<{ created: true }>;
+    }) => Promise<T>,
+  ): Promise<T> {
+    const pinned = { ...target };
+    return withOwnedMasterCreateAuthority(this.prisma, context.auth, pinned, async ({ tx, auth }) => {
+      const effective = { ...context, auth };
+      return work({
+        tx,
+        canonicalCreate: async (kind, row) => {
+          const command = parseOwnedMasterCreateRow(kind, row, pinned.companyCode);
+          if (!auth.permissions.includes(command.permission)) {
+            throw new ForbiddenException({ code: 'MASTER_IMPORT_PERMISSION_DENIED' });
+          }
+          switch (command.kind) {
+            case 'customer': await this.createCustomerInTransaction(tx, effective, command.data); break;
+            case 'supplier': await this.createSupplierInTransaction(tx, effective, command.data); break;
+            case 'uom': await this.createUnitOfMeasureInTransaction(tx, effective, command.data); break;
+            case 'material': {
+              const { defaultUomCode, ...data } = command.data;
+              const uom = await tx.unitOfMeasure.findFirst({
+                where: { companyId: auth.companyId, uomCode: defaultUomCode, isActive: true },
+                select: { id: true },
+              });
+              if (!uom) throw new UnprocessableEntityException({ code: 'INVALID_DEFAULT_UOM' });
+              await this.createMaterialInTransaction(tx, effective, { ...data, defaultUomId: uom.id });
+              break;
+            }
+          }
+          return { created: true };
+        },
+      });
+    });
+  }
+
+  private async createCustomerInTransaction(
+    tx: Prisma.TransactionClient,
+    context: AuditContext,
+    data: {
+      customerCode: string;
+      customerName: string;
+      shortName?: string | null | undefined;
+      registrationNumber?: string | null | undefined;
+      contactName?: string | null | undefined;
+      email?: string | null | undefined;
+      phone?: string | null | undefined;
+      address?: string | null | undefined;
+    },
+  ) {
+    const createData: Prisma.CustomerUncheckedCreateInput = {
+      companyId: context.auth.companyId,
+      customerCode: data.customerCode,
+      customerName: data.customerName,
+      ...(data.shortName !== undefined ? { shortName: data.shortName } : {}),
+      ...(data.registrationNumber !== undefined
+        ? { registrationNumber: data.registrationNumber }
+        : {}),
+      ...(data.contactName !== undefined
+        ? { contactName: data.contactName }
+        : {}),
+      ...(data.email !== undefined ? { email: data.email } : {}),
+      ...(data.phone !== undefined ? { phone: data.phone } : {}),
+      ...(data.address !== undefined ? { address: data.address } : {}),
+    };
+
+    const created = await tx.customer.create({
+      data: createData,
+    });
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'CUSTOMER',
+        entityId: created.id,
+        action: 'CREATE',
+        newValues: created,
+      },
+      tx,
+    );
+    return created;
+  }
+
+  private async createSupplierInTransaction(
+    tx: Prisma.TransactionClient,
+    context: AuditContext,
+    data: {
+      supplierCode: string;
+      supplierName: string;
+      shortName?: string | null | undefined;
+      registrationNumber?: string | null | undefined;
+      contactName?: string | null | undefined;
+      email?: string | null | undefined;
+      phone?: string | null | undefined;
+      address?: string | null | undefined;
+    },
+  ) {
+    const createData: Prisma.SupplierUncheckedCreateInput = {
+      companyId: context.auth.companyId,
+      supplierCode: data.supplierCode,
+      supplierName: data.supplierName,
+      ...(data.shortName !== undefined ? { shortName: data.shortName } : {}),
+      ...(data.registrationNumber !== undefined
+        ? { registrationNumber: data.registrationNumber }
+        : {}),
+      ...(data.contactName !== undefined
+        ? { contactName: data.contactName }
+        : {}),
+      ...(data.email !== undefined ? { email: data.email } : {}),
+      ...(data.phone !== undefined ? { phone: data.phone } : {}),
+      ...(data.address !== undefined ? { address: data.address } : {}),
+    };
+
+    const created = await tx.supplier.create({
+      data: createData,
+    });
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'SUPPLIER',
+        entityId: created.id,
+        action: 'CREATE',
+        newValues: created,
+      },
+      tx,
+    );
+    return created;
+  }
+
+  private async createUnitOfMeasureInTransaction(
+    tx: Prisma.TransactionClient,
+    context: AuditContext,
+    data: {
+      uomCode: string;
+      uomName: string;
+      decimalPlaces: number;
+    },
+  ) {
+    const created = await tx.unitOfMeasure.create({
+      data: {
+        companyId: context.auth.companyId,
+        uomCode: data.uomCode,
+        uomName: data.uomName,
+        decimalPlaces: data.decimalPlaces,
+      },
+    });
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'UNIT_OF_MEASURE',
+        entityId: created.id,
+        action: 'CREATE',
+        newValues: created,
+      },
+      tx,
+    );
+    return created;
+  }
+
+  private async createMaterialInTransaction(
+    tx: Prisma.TransactionClient,
+    context: AuditContext,
+    data: {
+      materialCode: string;
+      materialName: string;
+      description?: string | null | undefined;
+      defaultUomId: string;
+      materialCategory?: string | null | undefined;
+    },
+  ) {
+    await this.assertActiveUom(
+      tx,
+      context.auth.companyId,
+      data.defaultUomId,
+    );
+
+    const createData: Prisma.MaterialUncheckedCreateInput = {
+      companyId: context.auth.companyId,
+      materialCode: data.materialCode,
+      materialName: data.materialName,
+      defaultUomId: data.defaultUomId,
+      ...(data.description !== undefined
+        ? { description: data.description }
+        : {}),
+      ...(data.materialCategory !== undefined
+        ? { materialCategory: data.materialCategory }
+        : {}),
+    };
+
+    const created = await tx.material.create({
+      data: createData,
+      include: { defaultUom: true },
+    });
+
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'MATERIAL',
+        entityId: created.id,
+        action: 'CREATE',
+        newValues: created,
+      },
+      tx,
+    );
+    return created;
   }
 
   private async assertActiveUom(

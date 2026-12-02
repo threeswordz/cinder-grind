@@ -1,16 +1,18 @@
-// DATA01/02 disposable PostgreSQL transaction binding. No CLI and no writer
-// implementation: the Coordinator must supply canonical transaction-aware
-// service primitives preserving live authority and audit in this exact tx.
+// DATA01/02 disposable PostgreSQL transaction binding. The explicit service
+// path owns the actual authority/transaction boundary; the recording seam is
+// retained for contract tests. Neither exposes a CLI or production writer.
 import {requireFixtureUrl,isDataIntakeFixture,readOwnedMasterSnapshot} from './data-intake-disposable-target.mjs';
 import {executeSyntheticMasterTransaction} from './data-master-transaction.mjs';
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const hold=()=>({status:'HOLD',code:'DISPOSABLE_CANONICAL_TRANSACTION_HOLD',actualImport:false,productionAuthorized:false});
-export async function executeOwnedCanonicalMasterTransaction(input,{prisma,canonicalCreate}={}){
+
+async function executeOwned(input,open){
  try{
   const {url,identity,companyCode,expectedCompanyId,...plan}=structuredClone(input);
-  if(typeof identity!=='string'||!/^[a-f0-9]{32}$/u.test(identity)||typeof expectedCompanyId!=='string'||!UUID.test(expectedCompanyId)||typeof canonicalCreate!=='function')return hold();
+  if(typeof identity!=='string'||!/^[a-f0-9]{32}$/u.test(identity)||typeof expectedCompanyId!=='string'||!UUID.test(expectedCompanyId)||typeof companyCode!=='string'||!/^SYN_[A-Z0-9_]{1,46}$/u.test(companyCode)||typeof open!=='function')return hold();
   requireFixtureUrl(url,identity);
-  const adapter={transaction:fn=>prisma.$transaction(async tx=>{
+  const target={identity,companyCode,companyId:expectedCompanyId};
+  const adapter={transaction:fn=>open(target,async(tx,canonicalCreate)=>{
    let readBound=false;
    return fn({
     proveFixture:async()=>({identity,companyCode,disposable:await isDataIntakeFixture(tx,identity)}),
@@ -22,12 +24,27 @@ export async function executeOwnedCanonicalMasterTransaction(input,{prisma,canon
     },
     create:async(kind,row,scope)=>{
      if(!readBound||scope!==companyCode||row.companyCode!==companyCode)throw Error('SCOPE');
-     // The service must revalidate the live actor/permissions and record its
-     // canonical audit using tx. Never wrap independently committing methods.
-     return canonicalCreate({tx,kind,row,companyCode,companyId:expectedCompanyId});
+     return canonicalCreate(kind,row);
     },
    });
-  },{isolationLevel:'Serializable'})};
+  })};
   return await executeSyntheticMasterTransaction({...plan,identity,companyCode},adapter);
  }catch{return hold();}
+}
+
+// Recording seam for the existing adapter contract tests. Never a real writer.
+export async function executeOwnedCanonicalMasterTransaction(input,{prisma,canonicalCreate}={}){
+ if(typeof canonicalCreate!=='function'||typeof prisma?.$transaction!=='function')return hold();
+ return executeOwned(input,(target,work)=>prisma.$transaction(tx=>work(tx,(kind,row)=>canonicalCreate({tx,kind,row,companyCode:target.companyCode,companyId:target.companyId})),{isolationLevel:'Serializable'}));
+}
+
+// Actual internal MasterDataService path; the service owns its transaction,
+// fixture identity, fresh authority and scoped canonical audit writes. Do not
+// call the public independently committing create methods from this callback.
+export async function executeOwnedCanonicalMasterServiceTransaction(input,{master,context}={}){
+ if(typeof master?.withOwnedCanonicalMasterCreateTransaction!=='function'||!context?.auth||
+    context.auth.companyId!==input?.expectedCompanyId||
+    process.env.NODE_ENV!=='test'||process.env.DATA_INTAKE_CANONICAL_IMPORT_TEST!=='YES'||
+    input?.url!==process.env.DATA_INTAKE_FIXTURE_DATABASE_URL)return hold();
+ return executeOwned(input,(target,work)=>master.withOwnedCanonicalMasterCreateTransaction(context,target,({tx,canonicalCreate})=>work(tx,canonicalCreate)));
 }
