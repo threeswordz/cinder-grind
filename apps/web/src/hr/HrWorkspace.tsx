@@ -11,6 +11,7 @@ import type { CurrentUser } from '../api/auth';
 import { getHrCompanies, getHrEmployees, getHrEmploymentHistory } from './hr-api';
 import { employmentCompanies, selectedHrCompany, selectedHrEmployee } from './hr-ui-policy';
 import { HrCreateEmployee } from './HrCreateEmployee';
+import { HrEmploymentRevision } from './HrEmploymentRevision';
 import { HrPrivatePanel } from './HrPrivatePanel';
 import { HrDocumentsPanel } from './HrDocumentsPanel';
 import { HrOfficeAttendancePanel } from './HrOfficeAttendancePanel';
@@ -208,6 +209,13 @@ export function HrWorkspace({ user }: { user: CurrentUser }) {
                 </TableRow>)}</TableBody>
             </Table></TableContainer>}
         </Paper>
+        {companiesQuery.isSuccess && employeesQuery.isSuccess && historyQuery.isSuccess && employeeId &&
+          user.permissions.includes('hr.employment.manage') &&
+          companies.some(company => company.id === companyId && company.permissions.includes('hr.employment.manage')) &&
+          <HrEmploymentRevision key={JSON.stringify([user.id, companyId, employeeId])}
+            companyId={companyId} employeeId={employeeId} history={historyQuery.data} language={language}
+            revalidating={companiesQuery.isFetching || employeesQuery.isFetching || historyQuery.isFetching}
+            onRefresh={() => { void Promise.all([companiesQuery.refetch(), employeesQuery.refetch(), historyQuery.refetch()]); }} />}
         {!companiesQuery.isError && !employeesQuery.isError && employeeId &&
           (['identity', 'bank'] as const)
             .filter(kind => user.permissions.includes('hr.' + kind + '.view') &&
