@@ -2,30 +2,44 @@
   "currentAcceleratedCheckpoint": {
     "date": "2026-12-02",
     "timezone": "Asia/Singapore",
-    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7342692149",
-    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7341649766",
+    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343340684",
+    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7342692149",
     "branch": "work-xp-check-writer-20261202",
-    "head": "1fb86c3d97dce3baf6ad9c6efe09993f97cd5d95",
-    "tree": "bf12d51981efe553dc4fb2de9257ff33d65a249f",
-    "previousWorkingHours": 990.5,
+    "head": "121a6ca83a230cee3ce37cfa67636bd34d115d2c",
+    "tree": "1fcc52c36dd2ce55208f460dace297d6401ed883",
+    "previousWorkingHours": 988.5,
     "newScopeHours": 0,
-    "retiredHours": 2,
-    "revisedWorkingHours": 988.5,
+    "retiredHours": 6.5,
+    "revisedWorkingHours": 982.0,
     "unallocatedHours": 51,
     "verifiedProof": {
-      "testedHead": "98fd12a5e7a10a3ab9aee31a704df97450918f34",
-      "testedTree": "fde7b61b1f5d7d004dc626a82a615a530bfeacab",
-      "source": "Owner Mac receipt in response to pinned command; excerpt omitted TESTED_SHA",
-      "focusedTestsPassed": 20,
-      "nativeIntegrationPassed": 1,
-      "failed": 0,
-      "skipped": 0,
-      "markers": [
-        "XP_SIGNED_CHECK_RESTRICTED_NATIVE_PASS",
-        "XP_SIGNED_CHECK_DELTA_CONSOLIDATED_PASS"
-      ],
-      "positiveFencedCheck": true,
-      "runtimeAdmission": false
+      "source": "Work focused/native",
+      "xp": {
+        "head": "d2fe8df96928fc8f4b2826b948f6f9c61228d22f",
+        "focusedTestsPassed": 24,
+        "workerIOTestsPassed": 2,
+        "nativeIntegrationPassed": 1,
+        "realRestrictedDatabaseLogin": true,
+        "distinctHostOsIdentityVerified": false,
+        "runtimeAdmission": false,
+        "markers": [
+          "XP_CHECK_KEYLESS_CANONICAL_RESTORE_AND_ROTATION_PASS",
+          "XP_ISOLATED_CHECK_WORKER_NATIVE_PASS"
+        ]
+      },
+      "acc08": {
+        "head": "474615b752b1866d5a8df99d723b1ac7d7c6ed69",
+        "focusedNativeTestsPassed": 2,
+        "authenticatedHttp": true,
+        "webBuild": "PASS"
+      },
+      "inf02": {
+        "head": "121a6ca83a230cee3ce37cfa67636bd34d115d2c",
+        "focusedTestsPassed": 2,
+        "marker": "INF02_ENCRYPTED_KEYLESS_CANONICAL_RESTORE_PASS",
+        "offsiteCopyVerified": false,
+        "productionAuthorized": false
+      }
     },
     "acceptedNewPackages": 0,
     "actualLaborHours": null,
@@ -42,13 +56,62 @@
         "next": "Actual production isolation/key custody, restore and restricted runtime admission.",
         "formalAcceptance": false,
         "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7342692149"
+      },
+      {
+        "id": "ERP-PROG-20261202-XP01-ISOLATED-WORKER",
+        "package": "XP-01",
+        "before": 3,
+        "after": 1.5,
+        "source": "d2fe8df96928fc8f4b2826b948f6f9c61228d22f",
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343248802",
+        "basis": "Actual PostgreSQL 17.11 keyless archive and recovery, fingerprint-pinned key rotation, restricted CHECK worker process round trip and ACL drift denial.",
+        "next": "Prove distinct host identities and full restricted admission.",
+        "date": "2026-12-02",
+        "retired": 1.5,
+        "formalAcceptance": false
+      },
+      {
+        "id": "ERP-PROG-20261202-ACC08-PROJECT-AP-EXPORT",
+        "package": "ACC-08",
+        "before": 25.5,
+        "after": 23,
+        "source": "474615b752b1866d5a8df99d723b1ac7d7c6ed69",
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343340684",
+        "basis": "Scoped audited AP attachment over authenticated HTTP, native allocation and cancellation assertions, and web build.",
+        "next": "Continue governed report and closing exits with accountant-approved inputs.",
+        "date": "2026-12-02",
+        "retired": 2.5,
+        "formalAcceptance": false
+      },
+      {
+        "id": "ERP-PROG-20261202-INF02-ENCRYPTED-RESTORE-STAGING",
+        "package": "INF-02",
+        "before": 14,
+        "after": 11.5,
+        "source": "121a6ca83a230cee3ce37cfa67636bd34d115d2c",
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343340684",
+        "basis": "Authenticated four-member staging and actual canonical PostgreSQL 17.11 restore from encrypted capture.",
+        "next": "Verify independent offsite copy, approved scheduler and actual host recovery.",
+        "date": "2026-12-02",
+        "retired": 2.5,
+        "formalAcceptance": false
       }
     ],
     "affectedPackages": [
       {
         "id": "XP-01",
-        "before": 5,
-        "after": 3
+        "before": 3,
+        "after": 1.5
+      },
+      {
+        "id": "ACC-08",
+        "before": 25.5,
+        "after": 23
+      },
+      {
+        "id": "INF-02",
+        "before": 14,
+        "after": 11.5
       }
     ],
     "unaffectedGatedPackages": [
@@ -81,20 +144,12 @@
         "remaining": 18
       },
       {
-        "id": "INF-02",
-        "remaining": 14
-      },
-      {
         "id": "INF-05",
         "remaining": 3
       },
       {
         "id": "HR-01",
         "remaining": 27.5
-      },
-      {
-        "id": "ACC-08",
-        "remaining": 25.5
       }
     ],
     "independentReview": {
@@ -109,31 +164,46 @@
       "scope": "Prior #484 exact head only; new signed CHECK delta review pending"
     },
     "nextTargetPlan": {
-      "status": "DEVELOPMENT_IN_PROGRESS",
+      "status": "HELD_IMPLEMENTATION_CONTINUES",
       "targetDate": "2026-12-07",
       "targetWorkingHours": 850,
-      "remainingRetirementToTarget": 138.5,
-      "firstGate": "Batch OS signer isolation and recovery key custody with restricted runtime admission delta before next Mac checkpoint.",
-      "decisionBlocker": "Authorized technical development continues. Production isolation, real grants/target and final go-live remain held."
+      "remainingRetirementToTarget": 132.0,
+      "firstGate": "Prove Linux signer/API UID separation and full restricted procurement/receiving admission on an isolated candidate.",
+      "decisionBlocker": "ACC02 recognition, tax, tolerance, posting and reversal decisions and Payroll policy remain owner/accountant inputs. Real host, retained grants and Production require separate authorization.",
+      "sessionTargetHours": 950,
+      "sessionTargetGapHours": 32.0
     },
     "deadlineTargets": {
-      "2026-12-02": 1000,
+      "2026-12-02": 950,
       "2026-12-07": 850,
       "2026-12-14": 550,
       "2026-12-21": 250,
       "2026-12-31": 0
     },
     "latestDevelopment": {
-      "head": "1fb86c3d97dce3baf6ad9c6efe09993f97cd5d95",
-      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7342742007",
-      "status": "PARSER_TESTS_PASS_NATIVE_PENDING",
-      "additionalRetirementHours": 0,
-      "parserTestsPassed": 4
+      "head": "121a6ca83a230cee3ce37cfa67636bd34d115d2c",
+      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343340684",
+      "status": "FOCUSED_NATIVE_PASS_HELD_CANDIDATE"
     },
     "priorVerifiedCheckpoint": {
-      "head": "c377e71dec472b63663e29e4680803677f6ac00e",
-      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7341649766",
-      "remaining": 990.5
+      "head": "98fd12a5e7a10a3ab9aee31a704df97450918f34",
+      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7342692149",
+      "remaining": 988.5,
+      "proof": {
+        "testedHead": "98fd12a5e7a10a3ab9aee31a704df97450918f34",
+        "testedTree": "fde7b61b1f5d7d004dc626a82a615a530bfeacab",
+        "source": "Owner Mac receipt in response to pinned command; excerpt omitted TESTED_SHA",
+        "focusedTestsPassed": 20,
+        "nativeIntegrationPassed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "markers": [
+          "XP_SIGNED_CHECK_RESTRICTED_NATIVE_PASS",
+          "XP_SIGNED_CHECK_DELTA_CONSOLIDATED_PASS"
+        ],
+        "positiveFencedCheck": true,
+        "runtimeAdmission": false
+      }
     }
   },
   "date": "2026-11-29",

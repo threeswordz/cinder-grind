@@ -1,5 +1,26 @@
 # Construction ERP — live countdown to 0 hours
 
+## 2 Dec 2026 SGT — isolated CHECK, AP reconciliation export and encrypted restore
+
+**ERP forecast 988.5h + 0h scope − 6.5h verified estimated retirement = 982h remaining.** Gap to 950h is 32h. Gap to the 7 December target is 132h. Includes 51h reserve. Technical prototype 8/8. Production readiness 3/10. Deadline RED.
+
+| Package | Previous | Retired | Remaining |
+| --- | ---: | ---: | ---: |
+| XP-01 | 3h | 1.5h | 1.5h |
+| XP-02 | 4h | 0h | 4h |
+| XP-03 | 2.5h | 0h | 2.5h |
+| ACC-08 | 25.5h | 2.5h | 23h |
+| INF-02 | 14h | 2.5h | 11.5h |
+| **ERP** | **988.5h** | **6.5h** | **982h** |
+
+- XP CHECK isolated worker, key rotation and PostgreSQL 17.11 keyless archive and restore passed in Work. Restricted login and write-ACL drift tested. Distinct host UIDs and full restricted application admission remain open. [Exact source](https://github.com/threeswordz/cinder-grind/commit/d2fe8df96928fc8f4b2826b948f6f9c61228d22f) · [Evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343248802).
+- AP CSV uses live Project and Finance permission checks, canonical settlements, and a transaction audit event. Native tests 2/2 and API and web builds passed. [Exact source](https://github.com/threeswordz/cinder-grind/commit/474615b752b1866d5a8df99d723b1ac7d7c6ed69) · [Evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343340684).
+- Authenticated encrypted set staging produced byte-identical artifacts and a successful canonical PostgreSQL 17.11 restore. Stage/tamper cases 2/2. The current held branch head is the recovery commit. [Exact source](https://github.com/threeswordz/cinder-grind/commit/121a6ca83a230cee3ce37cfa67636bd34d115d2c) · [Evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343340684).
+
+The 6.5h represents remaining effort retired. Formal acceptances are unchanged. Independent review and applicable CI are pending for the new integrated source. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+---
+
 ## 2 Dec 2026 SGT — restricted signed CHECK native PASS
 
 **ERP forecast 990.5h + 0h scope − 2h estimated retirement = 988.5h remaining.** Gap to 7 December: 138.5h. Reserve 51h included. Technical prototype 8/8, production readiness 3/10. Deadline RED.
