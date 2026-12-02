@@ -8,7 +8,7 @@ const A=id('1'),B=id('2'),company=id('3'),supplier=id('4'),projectA=id('5'),proj
 const dec=(v:string)=>new Prisma.Decimal(v);
 function award(key:string,projectId:string){
  const source={id:'pr-'+key,lineType:'MATERIAL',materialId:'mat',materialCodeSnapshot:'M',description:'Synthetic',quantity:dec('3'),uomId:uom,wbsId:null,costCodeId:null,requiredOnSite:null,
-  reviewDecision:'APPROVED',purchaseRequest:{companyId:company,projectId,cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}},material:{companyId:company,isActive:true},uom:{companyId:company,isActive:true},wbs:null,costCode:null};
+  reviewDecision:'APPROVED',purchaseRequest:{id:'request-'+key,companyId:company,projectId,cancelledAt:null,approvalInstanceId:'approval-'+key,approvalInstance:{id:'approval-'+key,companyId:company,entityType:'PURCHASE_REQUEST',entityId:'request-'+key,approvalState:'APPROVED'}},material:{companyId:company,isActive:true},uom:{companyId:company,isActive:true},wbs:null,costCode:null};
  return {id:key,supplierId:supplier,supplier:{id:supplier,companyId:company,isActive:true},rfqId:'rfq-'+key,rfq:{id:'rfq-'+key,companyId:company,projectId},
  rfqLineId:'line-'+key,rfqLine:{id:'line-'+key,rfqId:'rfq-'+key,purchaseRequestLineId:source.id,purchaseRequestLine:source,lineType:'MATERIAL',uomId:uom,quantity:dec('3')},
  supplierQuotationId:'quote-'+key,supplierQuotation:{id:'quote-'+key,companyId:company,rfqId:'rfq-'+key,supplierId:supplier,currencyCode:'THB' as string|null},
@@ -45,6 +45,8 @@ test('source Project, quotation, returned demand and exact amount mismatches den
   (a:ReturnType<typeof award>)=>{a.supplierQuotation.currencyCode='USD';},
   (a:ReturnType<typeof award>)=>{a.supplierQuotation.currencyCode=null;},
   (a:ReturnType<typeof award>)=>{a.rfqLine.purchaseRequestLine.reviewDecision='RETURNED';},
+  (a:ReturnType<typeof award>)=>{a.rfqLine.purchaseRequestLine.purchaseRequest.approvalInstance.entityId='other-request';},
+  (a:ReturnType<typeof award>)=>{a.rfqLine.purchaseRequestLine.purchaseRequest.approvalInstance.companyId='other-company';},
   (a:ReturnType<typeof award>)=>{a.amount=dec('20.51');},
  ]){const f=fixture();mutate(f.awards[0]!);await assert.rejects(f.run(),ForbiddenException);assert.ok(!f.calls.includes('prior'));}
 });

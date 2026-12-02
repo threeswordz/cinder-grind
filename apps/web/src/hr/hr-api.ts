@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { apiRequest } from '../api/client';
+import type { EmploymentRevisionBody } from './hr-employment-revision-draft';
 
 // Strict public-field projections; unknown backend fields are stripped instead
 // of accidentally entering the HR screen or React's data cache.
@@ -90,4 +91,13 @@ export async function createHrEmployee(companyId: string, value: HrEmployeeCreat
   return z.object({
     data: z.object({ id: z.string().uuid(), version: z.number().int().positive() }),
   }).parse(result).data;
+}
+
+/** Append an authorized employment revision using the existing scoped endpoint. */
+export async function reviseHrEmployment(companyId: string, employeeId: string, body: EmploymentRevisionBody): Promise<{ id: string; version: number }> {
+  const route = '/hr/companies/' + encodeURIComponent(companyId) + '/employees/' + encodeURIComponent(employeeId) + '/employment';
+  const result = await apiRequest<unknown>(route, { method: 'POST', body: JSON.stringify(body) });
+  const receipt = z.object({ data: z.object({ id: z.string().uuid(), version: z.number().int().positive() }) }).parse(result).data;
+  if (receipt.id !== employeeId || receipt.version !== body.expectedVersion + 1) throw new Error('Unexpected employment revision receipt');
+  return receipt;
 }

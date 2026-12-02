@@ -14,7 +14,8 @@ export class CsrfGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const auth = request.auth;
     const supplied = request.headers['x-csrf-token'];
-    const token = Array.isArray(supplied) ? supplied[0] : supplied;
+    // An array is not a single CSRF credential. Never choose its first value.
+    const token = typeof supplied === 'string' ? supplied : undefined;
 
     if (!auth || !token || !safeHashEquals(auth.csrfTokenHash, token)) {
       throw new ForbiddenException({
