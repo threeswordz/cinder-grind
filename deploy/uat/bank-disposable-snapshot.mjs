@@ -5,6 +5,8 @@ import {pathToFileURL} from 'node:url';
 import {requireFixtureUrl,isDataIntakeFixture} from './data-intake-disposable-target.mjs';
 import {reconcileMappedBankStatement,parseMappedBankCsv} from './bank-statement-intake.mjs';
 import {readSyntheticBankEnvelope,reconcileSyntheticBankPayments} from './bank-reconciliation.mjs';
+import {prepareSyntheticBankExceptionHandoff} from './bank-exception-handoff.mjs';
+import {bindSnapshotHandoff} from './bank-snapshot-handoff-binding.mjs';
 const hold=code=>({status:'HOLD',issues:[{code,side:'snapshot',row:0}],writeCount:0,actualReconciliation:false,postingAuthorized:false,productionAuthorized:false});
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const synthetic=/^SYN_[A-Z0-9_]{1,46}$/u;
@@ -24,7 +26,8 @@ function satang(decimal){
  const [whole,frac='']=s.split('.');return (BigInt(whole)*100n+BigInt(frac.padEnd(2,'0'))).toString();
 }
 // Internal test seam: only invoked in a read-only repeatable-read transaction after fixture proof.
-export async function readSelectedPaymentSnapshot(tx,p,identity,expectedFingerprint){
+export async function readSelectedPaymentSnapshot(tx,p,identity,expectedFingerprint,handoff){
+ if(handoff!==undefined&&(typeof expectedFingerprint!=='string'||!sha.test(expectedFingerprint)))return hold('BANK_HANDOFF_PIN_REQUIRED');
  await tx.$executeRaw`SET TRANSACTION READ ONLY`;
  if(!await isDataIntakeFixture(tx,identity))return hold('DISPOSABLE_DATABASE_REQUIRED');
  const company=await tx.company.findFirst({where:{companyCode:p.companyCode,isActive:true,baseCurrencyCode:'THB'},select:{id:true}});
@@ -46,19 +49,37 @@ export async function readSelectedPaymentSnapshot(tx,p,identity,expectedFingerpr
  if(result.status==='HOLD')return result;
  const snapshotFingerprint=createHash('sha256').update(JSON.stringify(['SYNTHETIC_SELECTED_PAYMENT_SNAPSHOT_V1',projectId,result.statementFingerprint])).digest('hex');
  if(expectedFingerprint!==undefined&&snapshotFingerprint!==expectedFingerprint)return hold('BANK_SNAPSHOT_PIN_MISMATCH');
- return {...result,snapshotFingerprint,pinStatus:expectedFingerprint===undefined?'CREATED':'MATCHED',snapshotScope:'EXPLICIT_SELECTED_PAYMENT_IDS_ONLY',accountAssignmentVerified:false,statementCompletenessVerified:false};
+ const snapshot={...result,snapshotFingerprint,pinStatus:expectedFingerprint===undefined?'CREATED':'MATCHED',snapshotScope:'EXPLICIT_SELECTED_PAYMENT_IDS_ONLY',accountAssignmentVerified:false,statementCompletenessVerified:false};
+ if(handoff!==undefined){
+  const {companyCode,accountCode,currency,fromDate,toDate,bankCsv}=statement;
+  const bank=parseMappedBankCsv(bankCsv,{companyCode,accountCode,currency});
+  if(bank.status==='HOLD')return bank;
+  return bindSnapshotHandoff(snapshot,expectedFingerprint,{companyCode,accountCode,currency,fromDate,toDate,bank:bank.rows,payments},handoff.review,prepareSyntheticBankExceptionHandoff);
+ }
+ return snapshot;
 }
-export async function reconcileDisposableBankStatement({url,identity,payload,expectedFingerprint}){
+export async function reconcileDisposableBankStatement(input){return runDisposableSnapshot(input);}
+export async function prepareDisposableBankExceptionHandoff(input){
+ if(typeof input.expectedFingerprint!=='string'||!sha.test(input.expectedFingerprint))return hold('BANK_HANDOFF_PIN_REQUIRED');
+ return runDisposableSnapshot(input,{review:input.review});
+}
+async function runDisposableSnapshot({url,identity,payload,expectedFingerprint},handoff){
  if(!validInput(payload,expectedFingerprint))return hold('BANK_SNAPSHOT_INPUT_INVALID');
  try{requireFixtureUrl(url,identity);}catch{return hold('DISPOSABLE_DATABASE_REQUIRED');}
  let db;
  try{
   const require=createRequire(new URL('../../apps/api/package.json',import.meta.url));
   const {PrismaClient}=require('@prisma/client');db=new PrismaClient({datasourceUrl:url,log:[]});
-  return await db.$transaction(tx=>readSelectedPaymentSnapshot(tx,payload,identity,expectedFingerprint),{isolationLevel:'RepeatableRead'});
+  return await db.$transaction(tx=>readSelectedPaymentSnapshot(tx,payload,identity,expectedFingerprint,handoff),{isolationLevel:'RepeatableRead'});
  }catch{return hold('BANK_SNAPSHOT_UNAVAILABLE');}finally{await db?.$disconnect().catch(()=>{});}
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
- let result=hold('BANK_SNAPSHOT_INPUT_INVALID');try{if(process.argv.length<=3)result=await reconcileDisposableBankStatement({url:process.env.DATA_INTAKE_FIXTURE_DATABASE_URL,identity:process.env.DATA_INTAKE_FIXTURE_IDENTITY,payload:await readSyntheticBankEnvelope(process.stdin),expectedFingerprint:process.argv[2]});}catch{}
- console.log(JSON.stringify(result));if(result.status==='HOLD')process.exitCode=1;else if(result.status==='SYNTHETIC_CANDIDATE_EXCEPTIONS')process.exitCode=2;
+ let result=hold('BANK_SNAPSHOT_INPUT_INVALID');try{
+  const connection={url:process.env.DATA_INTAKE_FIXTURE_DATABASE_URL,identity:process.env.DATA_INTAKE_FIXTURE_IDENTITY};
+  if(process.argv.length===3&&process.argv[2]==='--handoff'){
+   const input=await readSyntheticBankEnvelope(process.stdin);
+   if(input&&typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).length===3&&['payload','expectedFingerprint','review'].every(k=>Object.hasOwn(input,k)))result=await prepareDisposableBankExceptionHandoff({...connection,payload:input.payload,expectedFingerprint:input.expectedFingerprint,review:input.review});
+  }else if(process.argv.length<=3)result=await reconcileDisposableBankStatement({...connection,payload:await readSyntheticBankEnvelope(process.stdin),expectedFingerprint:process.argv[2]});
+ }catch{}
+ console.log(JSON.stringify(result));if(result.status==='HOLD')process.exitCode=1;else if(result.status==='SYNTHETIC_CANDIDATE_EXCEPTIONS'||result.status==='REFERRAL_INCOMPLETE')process.exitCode=2;
 }
