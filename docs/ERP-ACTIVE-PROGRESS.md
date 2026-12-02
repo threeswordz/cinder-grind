@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- 20261202-accelerated-60-package-reconciliation -->
+
+**2 Dec 2026 SGT — ERP 970.5h → 0h; 919.5h package forecast + unchanged 51h reserve; M8/8 GL3/10.** Synchronized all 60 planning rows with previously recorded #414 evidence (old machine overlay 1,074.5h, previously credited 104h, no additional retirement). Midnight management stretch target 900h; gap **70.5h**; deadline RED. [Exact machine ledger](https://github.com/threeswordz/cinder-grind/blob/bab1a32110315f8faeb779160a2d0deb8b4f6bc9/docs/ERP-POST-FREEZE-EXECUTION-FORECAST.json), [latest implementation receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348213847). Held candidate `dcfea99b23ef738058f03d8d7e4c6ba8a18532d9`; native integration and external approval gates remain. No production authorization.
+
+---
+
 <!-- xp-foundation-native-20261130 -->
 
 **30 Nov 2026 SGT — ERP 1,074.5h → 0h (previous 1,079.5h); conditional 1,023.5h + 51h reserve; M8/8 GL3/10.** [Owner Mac XP held foundation PASS](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7281185520). XP01 16→13h; XP02 44→42h; XP03 unchanged30h; +0 scope −5 estimated future effort; actual labor/rework unknown. Gap **74.5h** to 1,000h; deadline RED. Round1 complete, full security admission false. No retained data, actual grants, posting, CI, review or Production.
