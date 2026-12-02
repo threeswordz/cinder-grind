@@ -22,7 +22,8 @@ function checkedPlan(validate,source,target){
  const plan=validate(source,target);need(plan?.status==='SYNTHETIC_INSERT_PLAN_ONLY'&&plan.actualImport===false&&plan.productionAuthorized===false&&plan.writeCount===0&&Array.isArray(plan.issues)&&plan.issues.length===0);
  return plan;
 }
-function derive(scope,source,target,validate){
+function derive(scope,source,target,validate,rawSourceFingerprint){
+ need(rawSourceFingerprint===undefined||(typeof rawSourceFingerprint==='string'&&sha.test(rawSourceFingerprint)));
  const a=canonical(source,scope),b=canonical(target,scope);need(b.company.length===1&&b.company[0].isActive===true);
  const plan=checkedPlan(validate,a,b);const inserted={};const next={};
  for(const kind of kinds){
@@ -31,20 +32,22 @@ function derive(scope,source,target,validate){
   need((kind!=='company'&&kind!=='status')||additions.length===0);inserted[kind]=additions.length;next[kind]=[...b[kind],...additions];
  }
  const result=canonical(next,scope);const post=checkedPlan(validate,a,result);need(kinds.every(k=>post.counts?.[k]?.new===0&&post.counts[k].unchanged===a[k].length&&post.counts[k].conflict===0));
- const pins={sourceFingerprint:fingerprint(scope,a),beforeFingerprint:fingerprint(scope,b),afterFingerprint:fingerprint(scope,result)};
+ const pins={sourceFingerprint:fingerprint(scope,a),beforeFingerprint:fingerprint(scope,b),afterFingerprint:fingerprint(scope,result),...(rawSourceFingerprint===undefined?{}:{rawSourceFingerprint})};
  return {pins,inserted,result};
 }
 // Validator must be the canonical master planner in the repository adapter.
-export function prepareSyntheticMasterBatch({companyCode,source,target},validate){
- try{const {pins,inserted}=derive(companyCode,source,target,validate);return {status:'SYNTHETIC_BATCH_PREPARED',...pins,planFingerprint:hash(['SYNTHETIC_MASTER_BATCH_PLAN_V1',pins,inserted]),inserted,writeCount:0,actualImport:false,productionAuthorized:false};}catch{return hold('BATCH_PREFLIGHT_HOLD');}
+export function prepareSyntheticMasterBatch({companyCode,source,target,rawSourceFingerprint},validate){
+ try{const {pins,inserted}=derive(companyCode,source,target,validate,rawSourceFingerprint);return {status:'SYNTHETIC_BATCH_PREPARED',...pins,planFingerprint:hash(['SYNTHETIC_MASTER_BATCH_PLAN_V1',pins,inserted]),inserted,writeCount:0,actualImport:false,productionAuthorized:false};}catch{return hold('BATCH_PREFLIGHT_HOLD');}
 }
-export function rehearseSyntheticMasterBatch({companyCode,source,target,receipt,expectedPlanFingerprint},validate){
+export function rehearseSyntheticMasterBatch({companyCode,source,target,receipt,expectedPlanFingerprint,rawSourceFingerprint},validate){
  try{
   need(receipt?.status==='SYNTHETIC_BATCH_PREPARED'&&receipt.actualImport===false&&receipt.productionAuthorized===false&&receipt.writeCount===0&&typeof expectedPlanFingerprint==='string'&&sha.test(expectedPlanFingerprint));
   const pins=Object.fromEntries(['sourceFingerprint','beforeFingerprint','afterFingerprint'].map(k=>{need(typeof receipt[k]==='string'&&sha.test(receipt[k]));return [k,receipt[k]];}));
+  need(receipt.rawSourceFingerprint===rawSourceFingerprint);
+  if(rawSourceFingerprint!==undefined){need(typeof rawSourceFingerprint==='string'&&sha.test(rawSourceFingerprint));pins.rawSourceFingerprint=rawSourceFingerprint;}
   need(receipt.inserted&&Object.keys(receipt.inserted).length===kinds.length&&kinds.every(k=>Number.isSafeInteger(receipt.inserted[k])&&receipt.inserted[k]>=0));
   const counts=Object.fromEntries(kinds.map(k=>[k,receipt.inserted[k]]));need(expectedPlanFingerprint===receipt.planFingerprint&&hash(['SYNTHETIC_MASTER_BATCH_PLAN_V1',pins,counts])===expectedPlanFingerprint);
-  const d=derive(companyCode,source,target,validate);need(d.pins.sourceFingerprint===pins.sourceFingerprint);
+  const d=derive(companyCode,source,target,validate,rawSourceFingerprint);need(d.pins.sourceFingerprint===pins.sourceFingerprint);
   const replay=d.pins.beforeFingerprint===pins.afterFingerprint&&d.pins.afterFingerprint===pins.afterFingerprint&&Object.values(d.inserted).every(n=>n===0);
   if(!replay)need(d.pins.beforeFingerprint===pins.beforeFingerprint&&d.pins.afterFingerprint===pins.afterFingerprint&&JSON.stringify(d.inserted)===JSON.stringify(counts));
   return {status:replay?'SYNTHETIC_BATCH_REPLAY_NOOP':'SYNTHETIC_BATCH_REHEARSED',planFingerprint:expectedPlanFingerprint,afterFingerprint:pins.afterFingerprint,simulatedInsertCount:Object.values(d.inserted).reduce((a,b)=>a+b,0),snapshot:d.result,writeCount:0,actualImport:false,productionAuthorized:false};
