@@ -1,0 +1,99 @@
+# Non-mergeable driver. Checkout the immutable held candidate, never deploy.
+name: ERP focused Finance and DATA native delta
+on:
+  push:
+    branches: ['work-finance-data-focused-native-20261202']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      EXACT_CANDIDATE: eac04353e5ffc8d72ed8ccd037113dcc537f75e4
+      NODE_ENV: test
+    steps:
+      - name: Exact held candidate only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: eac04353e5ffc8d72ed8ccd037113dcc537f75e4
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Pinned pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - name: Pinned Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+      - name: Build once and execute focused offline suite
+        env:
+          DATABASE_URL: postgresql://fixture:fixture@127.0.0.1:1/fixture?schema=public
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
+          test -z "$(git status --porcelain)"
+          printf 'TESTED_SHA=%s\n' "$EXACT_CANDIDATE"
+          pnpm install --frozen-lockfile
+          pnpm prisma:generate
+          pnpm build:api
+          pnpm --filter @construction-erp/web build
+          bash deploy/uat/finance-data-recovery-offline.sh
+      - name: One fresh migration and four disjoint native fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
+          unset PGSERVICE PGSERVICEFILE PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGOPTIONS DIRECT_URL XP_MIGRATION_DATABASE_URL DATA_INTAKE_FIXTURE_DATABASE_URL DATA_INTAKE_FIXTURE_IDENTITY
+          scratch=$(mktemp -d)
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]]; then docker rm -fv "$cid" >/dev/null 2>&1 || true; fi
+            rm -rf -- "$scratch"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          nonce=$(node -p 'require("node:crypto").randomBytes(16).toString("hex")')
+          password=$(node -p 'require("node:crypto").randomBytes(24).toString("hex")')
+          printf '::add-mask::%s\n' "$password"
+          port=$(node -e 'const s=require("node:net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+          cid=$(docker run -d --name "erp-focused-$nonce" --label "erp.focused.identity=$nonce" --network host -e POSTGRES_PASSWORD="$password" -e PGPORT="$port" postgres:17.11-alpine -c listen_addresses=127.0.0.1 -c "port=$port")
+          test "$(docker inspect -f '{{index .Config.Labels "erp.focused.identity"}}' "$cid")" = "$nonce"
+          [[ $(docker exec "$cid" postgres --version) == 'postgres (PostgreSQL) 17.11'* ]]
+          sql() { docker exec -e PGPASSWORD="$password" "$cid" psql -h 127.0.0.1 -p "$port" -U postgres -XqAt -v ON_ERROR_STOP=1 -d "$1" -c "$2"; }
+          ready=false
+          for _ in {1..60}; do
+            if sql postgres 'SELECT 1' >/dev/null 2>&1; then ready=true; break; fi
+            sleep 1
+          done
+          [[ "$ready" == true ]]
+          test "$(sql postgres 'SELECT host(inet_server_addr())')" = 127.0.0.1
+          template="erp_focused_$nonce"
+          sql postgres "CREATE DATABASE \"$template\""
+          export DATABASE_URL="postgresql://postgres:$password@127.0.0.1:$port/$template?schema=public"
+          pnpm prisma:migrate:deploy
+          test "$(sql "$template" 'SELECT count(*) FROM public.companies')" = 0
+          for group in finance master opening bank; do
+            identity=$(node -p 'require("node:crypto").randomBytes(16).toString("hex")')
+            database="data_intake_$identity"
+            sql postgres "CREATE DATABASE \"$database\" TEMPLATE \"$template\""
+            sql postgres "ALTER DATABASE \"$database\" SET data_intake_fixture.identity = '$identity'"
+            test "$(sql "$database" 'SELECT count(*) FROM public.companies')" = 0
+            export DATA_INTAKE_FIXTURE_IDENTITY="$identity"
+            export DATA_INTAKE_FIXTURE_DATABASE_URL="postgresql://postgres:$password@127.0.0.1:$port/$database?schema=public"
+            export DATABASE_URL="$DATA_INTAKE_FIXTURE_DATABASE_URL"
+            export STORAGE_ROOT="$scratch/$group-storage"
+            mkdir -m 700 "$STORAGE_ROOT"
+            printf 'FOCUSED_NATIVE_GROUP=%s\n' "$group"
+            case "$group" in
+              finance) (cd apps/api && node --test --test-concurrency=1 dist/finance/cash-flow.spec.js dist/finance/finance.integration.spec.js) ;;
+              master) node --test deploy/uat/data-intake-disposable-target.test.mjs ;;
+              opening) node --test deploy/uat/data-opening-balance-reconcile.test.mjs ;;
+              bank) node --test deploy/uat/bank-disposable-native.test.mjs ;;
+            esac
+          done
+          printf 'ERP_FINANCE_DATA_FOCUSED_NATIVE_PASS sha=%s\n' "$EXACT_CANDIDATE"
