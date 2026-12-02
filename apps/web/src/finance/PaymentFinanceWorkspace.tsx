@@ -15,6 +15,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '../api/client';
+import { PaymentRunPreview } from './PaymentRunPreview';
 import {
   PaymentAllocationTarget,
   PaymentDirection,
@@ -643,6 +644,12 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
           </CardContent>
         </Card>
       )}
+
+      {projectId && currentProject && (canSubmit || canApprove) ? (
+        <PaymentRunPreview key={projectId} projectId={projectId} rows={payments.data?.data ?? []}
+          fresh={payments.isSuccess && !payments.isFetching}
+          onReview={setPaymentId} />
+      ) : null}
 
       <TextField
         select
