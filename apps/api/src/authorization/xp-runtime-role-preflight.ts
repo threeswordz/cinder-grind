@@ -172,6 +172,18 @@ SELECT
     OR pg_catalog.has_function_privilege(session_user,f.oid,'EXECUTE') IS DISTINCT FROM f.required_execute
     OR pg_catalog.has_function_privilege(session_user,f.oid,'EXECUTE WITH GRANT OPTION')
     OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc p CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) acl WHERE p.oid=f.oid AND acl.grantee=0 AND acl.privilege_type='EXECUTE')) AS "functionPrivileges",
+  -- The ordinary runtime must not gain any access to the isolated signer.
+  pg_catalog.to_regnamespace('xp_check_private') IS NOT NULL
+    AND NOT pg_catalog.has_schema_privilege(session_user,'xp_check_private','USAGE,CREATE')
+    AND pg_catalog.to_regclass('xp_check_private.signing_keys') IS NOT NULL
+    AND NOT pg_catalog.has_table_privilege(session_user,'xp_check_private.signing_keys','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
+    AND NOT pg_catalog.has_any_column_privilege(session_user,'xp_check_private.signing_keys','SELECT,INSERT,UPDATE,REFERENCES')
+    AND NOT EXISTS (SELECT 1 FROM (VALUES ('xp_check_private.assert_mac(uuid,text,text)'),
+      ('xp_check_private.record_signed(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[],uuid,bigint,bigint,text)')) s(signature)
+      LEFT JOIN pg_catalog.pg_proc p ON p.oid=pg_catalog.to_regprocedure(s.signature)
+      WHERE p.oid IS NULL OR pg_catalog.has_function_privilege(session_user,p.oid,'EXECUTE')
+        OR EXISTS(SELECT 1 FROM pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) acl
+          WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE')) AS "privateCheckHold",
   NOT EXISTS (SELECT 1 FROM expected_guard_triggers e WHERE NOT EXISTS (
     SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid=e.relation AND t.tgname=e.name
     AND t.tgfoid=pg_catalog.to_regprocedure(e.fn) AND t.tgenabled='O' AND NOT t.tgisinternal
@@ -198,7 +210,7 @@ SELECT
 
 export const xpRuntimeRoleChecks = [
   'safeLogin','noTriggerBypass','noMembership','notOwner','noDdl','protectedTables',
-  'authorityTableGuards','dormantRootReadHold','dormantAllocationHold','authorityReadAccess','sharedOperationAccess','auditAppendOnly','functionPrivileges','triggersEnabled',
+  'authorityTableGuards','dormantRootReadHold','dormantAllocationHold','authorityReadAccess','sharedOperationAccess','auditAppendOnly','functionPrivileges','privateCheckHold','triggersEnabled',
 ] as const;
 type Check = typeof xpRuntimeRoleChecks[number];
 type RoleCheckRow = Record<Check, boolean>;
