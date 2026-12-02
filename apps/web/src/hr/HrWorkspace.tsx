@@ -12,6 +12,7 @@ import { getHrCompanies, getHrEmployees, getHrEmploymentHistory } from './hr-api
 import { employmentCompanies, selectedHrCompany, selectedHrEmployee } from './hr-ui-policy';
 import { HrCreateEmployee } from './HrCreateEmployee';
 import { HrEmploymentRevision } from './HrEmploymentRevision';
+import { hasLocalAttendanceOverlap } from './hr-attendance-correction-policy';
 import { HrPrivatePanel } from './HrPrivatePanel';
 import { HrDocumentsPanel } from './HrDocumentsPanel';
 import { HrOfficeAttendancePanel } from './HrOfficeAttendancePanel';
@@ -380,7 +381,7 @@ function HrDirectCorrection({snapshot,route,language,revalidating,onCancel,onSav
     startMinute:Number(r.startMinute),endMinute:Number(r.endMinute),workType:r.workType.trim()}));
   const valid=rows.length>0&&rows.length<=1000&&rows.every(r=>dayOK(r.workDate)&&/^\d{1,4}$/.test(r.startMinute)&&/^\d{1,4}$/.test(r.endMinute)&&r.workType.trim().length>0&&r.workType.trim().length<=100)&&
     lines.every(r=>r.startMinute>=0&&r.endMinute<=1440&&r.startMinute<r.endMinute)&&
-    new Set(lines.map(r=>[r.employeeId,r.workDate,r.startMinute,r.endMinute].join(':'))).size===lines.length;
+    !hasLocalAttendanceOverlap(lines);
   const changed=JSON.stringify(rows)!==JSON.stringify(initial());
   const save=async()=>{
     if(lock.current||busy||revalidating||!valid||!changed||!reason.trim())return;
