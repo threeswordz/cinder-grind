@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {isIP} from 'node:net';
@@ -181,6 +182,7 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
  const ownerUrl=process.env.DATABASE_URL;
  assert.ok(ownerUrl,'Use the isolated native launcher');
  const runtimeUrl=process.env.XP_TEST_RUNTIME_DATABASE_URL;
+ const hostSignerUid=process.env.XP_TEST_HOST_SIGNER_UID;
  const db=new PrismaService({datasourceUrl:ownerUrl});
  let app:Awaited<ReturnType<typeof NestFactory.create>>|undefined;
  try{
@@ -242,6 +244,20 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
      AND NOT has_any_column_privilege(session_user,'public.xp_child_verified_bindings','INSERT,UPDATE') AS restricted`;
    assert.equal(writer?.restricted,true);
    await assert.rejects(assertXpRuntimeRole(runtime),/XP runtime role preflight HOLD/);
+  }
+  if(hostSignerUid){
+   assert.ok(runtimeUrl&&process.getuid);
+   assert.notEqual(process.getuid(),Number(hostSignerUid));
+   assert.notEqual(process.getuid(),0);
+   assert.match(await readFile('/proc/self/status','utf8'),/^NoNewPrivs:\s+1$/m);
+   assert.equal(process.env.XP_TEST_WRITER_DATABASE_URL,undefined);
+   for(const path of [process.env.XP_TEST_HOST_KEY_PATH,process.env.XP_TEST_HOST_CREDENTIAL_PATH]){
+    assert.ok(path);
+    await assert.rejects(readFile(path),{code:'EACCES'});
+   }
+   // The real HTTP route must select its socket worker instead of the
+   // disposable owner-only direct CHECK path.
+   delete process.env.XP_TEST_IDENTITY;
   }
   const base=await app.getUrl()+'/api/v1';
   type Actor=Fixture['store'];
@@ -338,6 +354,15 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   // in a separate process with a restricted connection and read-only storage.
   const runSigned=async(actor:Actor,childId:string,command:{requestKey:string;expectedRootVersion:number;reason:string},
     expected:'commit'|'deny',options:{wrongKey?:boolean;csrf?:string;company?:string}={})=>{
+   if(hostSignerUid){
+    assert.equal(options.wrongKey,undefined);
+    assert.equal(options.company,undefined);
+    const response=await fetch(base+inventory+'/children/'+childId+'/check',{method:'POST',
+     headers:{Cookie:'erp_session='+actor.session.sessionToken,'x-csrf-token':options.csrf??actor.session.csrfToken,
+      'Content-Type':'application/json'},body:JSON.stringify(command)});
+    assert.equal(response.status,expected==='commit'?201:403,await response.text());
+    return;
+   }
    const workerFixture=process.env.XP_TEST_ISOLATED_CHECK_WORKER;
    const env=workerFixture?{
     XP_CHECK_WORKER_ENABLED:'YES',XP_CHECK_SIGNER_UID:String(process.getuid!()),
@@ -428,8 +453,8 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
      const before=await snapshot();
      await runSigned(jai,childId,command,'deny',{csrf:'A'.repeat(43)});
      await runSigned(store,childId,command,'deny');
-     await runSigned(jai,childId,command,'deny',{wrongKey:true});
-     if(process.env.XP_TEST_ISOLATED_CHECK_WORKER){
+     if(!hostSignerUid)await runSigned(jai,childId,command,'deny',{wrongKey:true});
+     if(process.env.XP_TEST_ISOLATED_CHECK_WORKER&&!hostSignerUid){
       await db.$executeRaw`GRANT UPDATE (display_name) ON public.users TO xp_fixture_check_writer`;
       try{await runSigned(jai,childId,command,'deny');}
       finally{await db.$executeRaw`REVOKE UPDATE (display_name) ON public.users FROM xp_fixture_check_writer`;}
@@ -556,6 +581,13 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   await receive(central.id,[[project.id,18],[second.id,2]],true);
   await reversePosted();
   t.diagnostic('Central capture, missing evidence denial, check, return, recheck, GR and reversal verified');
+  if(hostSignerUid){
+   assert.equal(receiptHistory.length,2);
+   assert.equal(await db.xpRootCheck.count(),2);
+   assert.equal(await db.xpReceivingCheckOrigin.count(),2);
+   t.diagnostic('Real Unix socket served the CHECK HTTP route. The unprivileged API UID could not read the signing key or writer credential.');
+   return;
+  }
   if(signedOnly&&!runtimeUrl){
    assert.equal(receiptHistory.length,2);
    assert.equal(await db.xpRootCheck.count(),2);

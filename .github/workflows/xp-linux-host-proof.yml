@@ -1,0 +1,76 @@
+name: XP Linux signer isolation
+on:
+  push:
+    branches: [work-xp-linux-proof-20261202]
+    paths:
+      - .github/workflows/xp-linux-host-proof.yml
+      - deploy/uat/xp-linux-host-fixture.sh
+      - deploy/uat/xp-disposable-positive-native.sh
+      - apps/api/src/inventory/xp-disposable-positive.integration.spec.ts
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      HELD_XP_SHA: 65a92fe92a37e138febd02c1e9ddfda0f3cdcfd6
+      HOST_FIXTURE_REPO: /opt/construction-erp-xp-proof
+    steps:
+      - name: Check out the temporary validation commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify held source and validation-only delta
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$HELD_XP_SHA" HEAD
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/xp-linux-host-proof.yml|deploy/uat/xp-linux-host-fixture.sh|deploy/uat/xp-disposable-positive-native.sh|apps/api/src/inventory/xp-disposable-positive.integration.spec.ts) ;;
+              *) echo "Unexpected validation-only delta: $path" >&2; exit 1 ;;
+            esac
+          done < <(git diff --name-only "$HELD_XP_SHA" HEAD)
+          echo "HELD_XP_SHA=$HELD_XP_SHA"
+          echo "PROOF_SHA=$GITHUB_SHA"
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+      - name: Build pinned PostgreSQL 17.11 with pgcrypto
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bison flex libssl-dev
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --fail --silent --show-error --retry 3 +            https://ftp.postgresql.org/pub/source/v17.11/postgresql-17.11.tar.bz2 -o postgresql-17.11.tar.bz2
+          echo 'dd27f2b3c59e73ed14aa3324901242bf69a032a6347805f274e6260322d42979  postgresql-17.11.tar.bz2' | sha256sum -c
+          tar -xf postgresql-17.11.tar.bz2
+          cd postgresql-17.11
+          ./configure --prefix="$RUNNER_TEMP/pg17" --with-ssl=openssl --without-icu --without-readline > "$RUNNER_TEMP/pg-configure.log" 2>&1 || { tail -80 "$RUNNER_TEMP/pg-configure.log"; exit 1; }
+          make -s -j "$(nproc)" world-bin > "$RUNNER_TEMP/pg-build.log" 2>&1 || { tail -80 "$RUNNER_TEMP/pg-build.log"; exit 1; }
+          make -s -j "$(nproc)" install-world-bin >> "$RUNNER_TEMP/pg-build.log" 2>&1 || { tail -80 "$RUNNER_TEMP/pg-build.log"; exit 1; }
+      - name: Exercise the host socket and distinct OS accounts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(ps -p 1 -o comm=)" = systemd
+          test ! -e "$HOST_FIXTURE_REPO"
+          test ! -e /opt/construction-erp-xp-proof-fixtures
+          sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$HOST_FIXTURE_REPO"
+          sudo install -d -m 0711 -o "$(id -u)" -g "$(id -g)" /opt/construction-erp-xp-proof-fixtures
+          git archive "$GITHUB_SHA" | tar -x -C "$HOST_FIXTURE_REPO"
+          cd "$HOST_FIXTURE_REPO"
+          pnpm install --frozen-lockfile --filter @construction-erp/api...
+          TMPDIR=/opt/construction-erp-xp-proof-fixtures XP_PG_BIN="$RUNNER_TEMP/pg17/bin" \
+            bash deploy/uat/xp-disposable-positive-native.sh --linux-host-native

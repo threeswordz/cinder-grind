@@ -6,22 +6,29 @@ mode=${1:-native}
 signed_only=false
 isolated_worker=false
 restricted_runtime=false
+linux_host=false
 unset XP_TEST_SIGNED_CHECK_ONLY XP_TEST_WRITER_DATABASE_URL XP_CHECK_KEY_FILE XP_CHECK_BAD_KEY_FILE XP_CHECK_KEY_ID XP_CHECK_TARGET_ID
 unset XP_TEST_ISOLATED_CHECK_WORKER
 unset XP_TEST_RUNTIME_DATABASE_URL
+unset XP_TEST_HOST_SIGNER_UID XP_TEST_HOST_KEY_PATH XP_TEST_HOST_CREDENTIAL_PATH
 if [[ $mode == --signed-check ]]; then
   mode=--podman
   signed_only=true
   unset XP_BROWSER_BIN
-elif [[ $mode == --isolated-worker-native || $mode == --restricted-runtime-native ]]; then
-  if [[ $mode == --restricted-runtime-native ]]; then restricted_runtime=true; fi
+elif [[ $mode == --isolated-worker-native || $mode == --restricted-runtime-native || $mode == --linux-host-native ]]; then
+  if [[ $mode != --isolated-worker-native ]]; then restricted_runtime=true; fi
+  if [[ $mode == --linux-host-native ]]; then
+    [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
+    linux_host=true
+    source "$repo/deploy/uat/xp-linux-host-fixture.sh"
+  fi
   mode=native
   signed_only=true
   isolated_worker=true
   unset XP_BROWSER_BIN
 fi
 if [[ $# -gt 1 || ( $mode != native && $mode != --podman ) ]]; then
-  echo "Usage: $0 [--podman|--signed-check|--isolated-worker-native|--restricted-runtime-native]" >&2; exit 2
+  echo "Usage: $0 [--podman|--signed-check|--isolated-worker-native|--restricted-runtime-native|--linux-host-native]" >&2; exit 2
 fi
 unset XP_TEST_PODMAN_SERVER_ADDR
 if [[ $mode == native ]]; then
@@ -41,6 +48,7 @@ tmp=$(cd "$tmp" && pwd -P)
 container_id=
 server_pid=
 cleanup() {
+  if [[ $linux_host == true ]]; then xp_host_cleanup; fi
   if [[ $container_id =~ ^[0-9a-f]{64}$ ]]; then
     podman rm -fv "$container_id" >/dev/null 2>&1 || true
   fi
@@ -165,10 +173,14 @@ SQL
       export XP_TEST_RUNTIME_DATABASE_URL="postgresql://xp_fixture_runtime:$runtime_password@127.0.0.1:$port/$database?schema=public"
       unset runtime_password
     fi
-    node --test dist/inventory/xp-disposable-positive.integration.spec.js
-    if [[ $restricted_runtime == true ]]; then
+    if [[ $linux_host == true ]]; then
+      run_xp_host_fixture
+      echo XP_LINUX_HOST_SIGNER_NATIVE_PASS
+    elif [[ $restricted_runtime == true ]]; then
+      node --test dist/inventory/xp-disposable-positive.integration.spec.js
       echo XP_RESTRICTED_RUNTIME_NATIVE_PASS
     else
+      node --test dist/inventory/xp-disposable-positive.integration.spec.js
       echo XP_ISOLATED_CHECK_WORKER_NATIVE_PASS
     fi
   else
