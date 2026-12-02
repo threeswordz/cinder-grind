@@ -1,0 +1,34 @@
+// Summarize the current canonical AP/AR response, without FX or ledger posting.
+type BalanceRow = { id: string; currencyCode: string; totalAmount: string; allocatedAmount: string; outstandingAmount: string };
+type Totals = { invoice: bigint; allocated: bigint; outstanding: bigint; count: number };
+const SCALE = 1000000000000000000n;
+function units(value: string): bigint | null {
+  if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d{0,29})(?:\.\d{1,18})?$/.test(value)) return null;
+  const negative = value.startsWith('-');
+  const [whole, fraction = ''] = (negative ? value.slice(1) : value).split('.');
+  const amount = BigInt(whole) * SCALE + BigInt(fraction.padEnd(18, '0'));
+  return negative ? -amount : amount;
+}
+function format(value: bigint): string {
+  const negative = value < 0n;
+  const amount = negative ? -value : value;
+  const fraction = (amount % SCALE).toString().padStart(18, '0').replace(/0+$/, '').padEnd(2, '0');
+  return `${negative ? '-' : ''}${amount / SCALE}.${fraction}`;
+}
+export function summarizeFinanceBalances(rows: readonly BalanceRow[]) {
+  const totals = new Map<string, Totals>();
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (!row.id || seen.has(row.id) || !/^[A-Z]{3}$/.test(row.currencyCode)) return null;
+    const invoice = units(row.totalAmount), allocated = units(row.allocatedAmount), outstanding = units(row.outstandingAmount);
+    if (invoice === null || allocated === null || outstanding === null || invoice < 0n || allocated < 0n || invoice - allocated !== outstanding) return null;
+    seen.add(row.id);
+    const current = totals.get(row.currencyCode) ?? { invoice: 0n, allocated: 0n, outstanding: 0n, count: 0 };
+    current.invoice += invoice; current.allocated += allocated; current.outstanding += outstanding; current.count++;
+    totals.set(row.currencyCode, current);
+  }
+  return [...totals.keys()].sort().map(currencyCode => {
+    const t = totals.get(currencyCode)!;
+    return { currencyCode, count: t.count, invoiceAmount: format(t.invoice), allocatedAmount: format(t.allocated), outstandingAmount: format(t.outstanding) };
+  });
+}

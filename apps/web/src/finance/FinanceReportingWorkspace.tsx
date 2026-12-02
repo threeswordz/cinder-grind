@@ -20,9 +20,29 @@ import {
   paymentApi,
   retentionApi,
 } from '../api/finance';
+import { summarizeFinanceBalances } from './finance-balance-summary';
 
 function money(currency: string, value: string | null | undefined) {
   return currency + ' ' + (value ?? '0.00');
+}
+
+function BalanceSummary({ rows }: { rows: Parameters<typeof summarizeFinanceBalances>[0] }) {
+  const totals = summarizeFinanceBalances(rows);
+  if (totals === null) {
+    return <Alert severity="warning">Balance totals unavailable: the invoice response is inconsistent.</Alert>;
+  }
+  return (
+    <Stack spacing={1}>
+      {totals.map((total) => (
+        <Stack key={total.currencyCode} spacing={0.5} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1.5 }}>
+          <Typography fontWeight={600}>{total.currencyCode} · {total.count} approved invoices</Typography>
+          <Typography variant="body2">Invoice total: {money(total.currencyCode, total.invoiceAmount)}</Typography>
+          <Typography variant="body2">Allocated: {money(total.currencyCode, total.allocatedAmount)}</Typography>
+          <Typography variant="body2" fontWeight={600}>Outstanding: {money(total.currencyCode, total.outstandingAmount)}</Typography>
+        </Stack>
+      ))}
+    </Stack>
+  );
 }
 
 export function FinanceReportingWorkspace({
@@ -267,14 +287,21 @@ export function FinanceReportingWorkspace({
             <Stack spacing={1}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
                 <Typography variant="h6">Accounts Payable</Typography>
-                {projectId && !ap.isError && (projects.data?.data ?? []).some((project) => project.id === projectId) ? (
+                {projectId && ap.isSuccess && !ap.isFetching && (projects.data?.data ?? []).some((project) => project.id === projectId) ? (
                   <Button component="a" href={clientFinanceApi.accountsPayableExportUrl(projectId)}
                     target="_blank" rel="noopener noreferrer">
                     Download AP CSV
                   </Button>
                 ) : null}
               </Stack>
-              {(ap.data?.data ?? []).length === 0 ? (
+              {ap.isSuccess && !ap.isFetching && projectId ? <BalanceSummary rows={ap.data.data} /> : null}
+              {ap.isError ? (
+                <Alert severity="error">Accounts Payable unavailable.</Alert>
+              ) : !projectId ? (
+                <Typography variant="body2" color="text.secondary">Select a Project.</Typography>
+              ) : !ap.isSuccess || ap.isFetching ? (
+                <CircularProgress size={20} />
+              ) : (ap.data?.data ?? []).length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
                   No approved Supplier Invoice payable rows.
                 </Typography>
@@ -297,7 +324,14 @@ export function FinanceReportingWorkspace({
           <CardContent>
             <Stack spacing={1}>
               <Typography variant="h6">Accounts Receivable</Typography>
-              {(ar.data?.data ?? []).length === 0 ? (
+              {ar.isSuccess && !ar.isFetching && projectId ? <BalanceSummary rows={ar.data.data} /> : null}
+              {ar.isError ? (
+                <Alert severity="error">Accounts Receivable unavailable.</Alert>
+              ) : !projectId ? (
+                <Typography variant="body2" color="text.secondary">Select a Project.</Typography>
+              ) : !ar.isSuccess || ar.isFetching ? (
+                <CircularProgress size={20} />
+              ) : (ar.data?.data ?? []).length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
                   No approved Client Invoice receivable rows.
                 </Typography>
