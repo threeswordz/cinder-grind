@@ -2043,6 +2043,7 @@ test('V0.6-C routes retain explicit Payment permissions', () => {
     ['list', ['finance.payment.view']],
     ['get', ['finance.payment.view']],
     ['create', ['finance.payment.view', 'finance.payment.create']],
+    ['createAllocated', ['finance.payment.view', 'finance.payment.create', 'finance.payment.edit']],
     ['update', ['finance.payment.view', 'finance.payment.edit']],
     ['addAllocation', ['finance.payment.view', 'finance.payment.edit']],
     ['removeAllocation', ['finance.payment.view', 'finance.payment.edit']],
@@ -3174,6 +3175,21 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.equal((await payments.createAllocated({ auth: allocatedAuth }, project.id, allocatedInput, allocatedTarget)).id, allocated.id);
     await assert.rejects(() => payments.createAllocated({ auth: allocatedAuth }, project.id,
       { ...allocatedInput, amount: new Decimal('14.00') }, allocatedTarget), ConflictException);
+    // Existing Draft reservations are part of the capacity ceiling, not only approved receipts.
+    await assert.rejects(() => payments.createAllocated({ auth: allocatedAuth }, project.id,
+      { ...allocatedInput, amount: new Decimal('6.00'), createKey: randomUUID() }, allocatedTarget), ConflictException);
+    await assert.rejects(() => payments.createAllocated({ auth: allocatedAuth }, project.id,
+      allocatedInput, { ...allocatedTarget, targetId: crossProjectClientApproved.id }), ConflictException);
+    await assert.rejects(() => payments.createAllocated({ auth: allocatedAuth }, project.id,
+      { ...allocatedInput, createKey: randomUUID() }, { ...allocatedTarget, targetId: crossProjectClientApproved.id }), UnprocessableEntityException);
+    const paymentEdit = await prisma.permission.findUniqueOrThrow({ where: { permissionCode: 'finance.payment.edit' } });
+    await prisma.rolePermission.delete({ where: { roleId_permissionId: { roleId: makerRole.id, permissionId: paymentEdit.id } } });
+    try {
+      // Even an exact retry must recheck live permissions.
+      await assert.rejects(() => payments.createAllocated({ auth: allocatedAuth }, project.id, allocatedInput, allocatedTarget), ForbiddenException);
+    } finally {
+      await prisma.rolePermission.create({ data: { roleId: makerRole.id, permissionId: paymentEdit.id } });
+    }
     assert.equal(await prisma.payment.count({ where: { companyId: company.id } }), initialCount + 1);
     assert.equal(await prisma.auditLog.count({ where: { companyId: company.id, entityId: allocated.id,
       action: { in: ['CREATE_DRAFT', 'ADD_ALLOCATION'] } } }), 2);
