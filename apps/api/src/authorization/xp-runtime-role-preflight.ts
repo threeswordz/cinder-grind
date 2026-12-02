@@ -172,18 +172,24 @@ SELECT
     OR pg_catalog.has_function_privilege(session_user,f.oid,'EXECUTE') IS DISTINCT FROM f.required_execute
     OR pg_catalog.has_function_privilege(session_user,f.oid,'EXECUTE WITH GRANT OPTION')
     OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc p CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) acl WHERE p.oid=f.oid AND acl.grantee=0 AND acl.privilege_type='EXECUTE')) AS "functionPrivileges",
-  -- The ordinary runtime must not gain any access to the isolated signer.
-  pg_catalog.to_regnamespace('xp_check_private') IS NOT NULL
-    AND NOT pg_catalog.has_schema_privilege(session_user,'xp_check_private','USAGE,CREATE')
-    AND pg_catalog.to_regclass('xp_check_private.signing_keys') IS NOT NULL
-    AND NOT pg_catalog.has_table_privilege(session_user,'xp_check_private.signing_keys','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
-    AND NOT pg_catalog.has_any_column_privilege(session_user,'xp_check_private.signing_keys','SELECT,INSERT,UPDATE,REFERENCES')
-    AND NOT EXISTS (SELECT 1 FROM (VALUES ('xp_check_private.assert_mac(uuid,text,text)'),
-      ('xp_check_private.record_signed(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[],uuid,bigint,bigint,text)')) s(signature)
-      LEFT JOIN pg_catalog.pg_proc p ON p.oid=pg_catalog.to_regprocedure(s.signature)
-      WHERE p.oid IS NULL OR pg_catalog.has_function_privilege(session_user,p.oid,'EXECUTE')
-        OR EXISTS(SELECT 1 FROM pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) acl
-          WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE')) AS "privateCheckHold",
+  -- Catalog OIDs avoid name lookups through a schema the runtime cannot use.
+  EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname='xp_check_private'
+    AND NOT pg_catalog.has_schema_privilege(session_user,n.oid,'USAGE,CREATE')
+    AND NOT pg_catalog.pg_has_role(session_user,n.nspowner,'MEMBER'))
+  AND EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='xp_check_private' AND c.relname='signing_keys' AND c.relkind='r'
+      AND NOT pg_catalog.pg_has_role(session_user,c.relowner,'MEMBER')
+      AND NOT pg_catalog.has_table_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
+      AND NOT pg_catalog.has_any_column_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+  AND NOT EXISTS (SELECT 1 FROM (VALUES ('assert_mac','uuid, text, text'),
+    ('record_signed','uuid, uuid, uuid, uuid, uuid, text[], text[], uuid[], uuid, bigint, bigint, text')) s(name,args)
+    LEFT JOIN pg_catalog.pg_namespace n ON n.nspname='xp_check_private'
+    LEFT JOIN pg_catalog.pg_proc p ON p.pronamespace=n.oid AND p.proname=s.name
+      AND pg_catalog.oidvectortypes(p.proargtypes)=s.args
+    WHERE p.oid IS NULL OR NOT p.prosecdef OR pg_catalog.pg_has_role(session_user,p.proowner,'MEMBER')
+      OR pg_catalog.has_function_privilege(session_user,p.oid,'EXECUTE')
+      OR EXISTS(SELECT 1 FROM pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) acl
+        WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE')) AS "privateCheckHold",
   NOT EXISTS (SELECT 1 FROM expected_guard_triggers e WHERE NOT EXISTS (
     SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid=e.relation AND t.tgname=e.name
     AND t.tgfoid=pg_catalog.to_regprocedure(e.fn) AND t.tgenabled='O' AND NOT t.tgisinternal
