@@ -6,13 +6,13 @@
   "goLive": "3/10",
   "canonicalIssueBaselineHours": 1495,
   "canonicalMachineLedgerReconciliation": "Historical Event278 1614.25h minus119.25h frozen technical closure=1495h canonical issue baseline. Historical-rate comparator1317h=1495-(55+55+80)+(1+4+7). Conditional optimization assumptions252h; 1065h conditional plus51h unallocated=1116h working. Net201h comparator gap not earned retirement. Historical machine ledger immutable. Full evidentiary rebaseline remains provisional. 30 Nov: distinct 16h provisional duplicate UAT execution allowance removed; conditional1049 +51 unallocated=1100; historical comparator1317 and prior252h assumption retained separately; no earned runtime retirement.",
-  "previousProvisionalHours": 966.5,
-  "previousConditionalOptimizedHours": 915.5,
+  "previousProvisionalHours": 966,
+  "previousConditionalOptimizedHours": 915,
   "newlyIdentifiedScopeHours": 0,
   "reworkHours": "not measured; separately priced additional rework zero at recorded checkpoints; repair within provisional shared allowance",
-  "estimatedRemainingWorkRetiredHours": 0.5,
-  "revisedProvisionalHours": 966,
-  "revisedConditionalOptimizedHours": 915,
+  "estimatedRemainingWorkRetiredHours": 8,
+  "revisedProvisionalHours": 958,
+  "revisedConditionalOptimizedHours": 907,
   "actualLaborHours": null,
   "events": [
     {
@@ -712,13 +712,13 @@
       "title": "Supplier/subcontract payments, cash/bank and reconciliation",
       "lane": 3,
       "historicalPostFreezeBaselineHours": 80,
-      "conditionalPlanningHours": 70.5,
+      "conditionalPlanningHours": 67.5,
       "classification": "PARTIAL_VERIFIED_TECHNICAL_DELTA_PROVISIONAL_REMAINING_NOT_ACCEPTED",
       "exit": "Approval limits, payment runs, bank reconciliations and idempotency",
-      "remaining": 70.5,
-      "head": "6d8d6591984ab7b65e0d813fb662a2ca63d52871",
-      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349405987",
-      "next": "Atomic allocated Payment draft route/UI published, orchestration tests passed; full application compile, native rollback/capacity/auth/replay and browser proof pending; bank account mapping and payment-run controls remain."
+      "remaining": 67.5,
+      "head": "fb8503e385cf110e0a0f43c528e52e5c9598a975",
+      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349966881",
+      "next": "Mac native atomic allocated draft proof; full payment runs, bank assignment/reconciliation and browser acceptance remain."
     },
     {
       "id": "ACC-05",
@@ -752,26 +752,26 @@
       "title": "Financial reporting, close, export and accountant handoff",
       "lane": 3,
       "historicalPostFreezeBaselineHours": 45,
-      "conditionalPlanningHours": 19,
+      "conditionalPlanningHours": 16,
       "classification": "PARTIAL_VERIFIED_TECHNICAL_DELTA_PROVISIONAL_REMAINING_NOT_ACCEPTED",
       "exit": "Trial balance, audit trail, statement/export and close validation",
-      "remaining": 19,
-      "head": "dcfea99b23ef738058f03d8d7e4c6ba8a18532d9",
-      "next": "Native API/web builds, export and denial/audit, close/accountant handoff; business rules unchanged.",
-      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348213847"
+      "remaining": 16,
+      "head": "fb8503e385cf110e0a0f43c528e52e5c9598a975",
+      "next": "Mac native export and audit/authorization, compiled API/web passed; financial close/accountant handoff and browser acceptance remain.",
+      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349966881"
     },
     {
       "id": "XP-01",
       "title": "Finalize formerly gated #245, BEN02/BEN03 and PM03 decisions",
       "lane": 5,
       "historicalPostFreezeBaselineHours": 20,
-      "conditionalPlanningHours": 1.5,
+      "conditionalPlanningHours": 1,
       "classification": "PARTIAL_VERIFIED_TECHNICAL_DELTA_PROVISIONAL_REMAINING_NOT_ACCEPTED",
       "exit": "Signed allocation/exception contract, no guessed thresholds",
-      "remaining": 1.5,
-      "head": "d2fe8df96928fc8f4b2826b948f6f9c61228d22f",
-      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7343248802",
-      "next": "OS identities, actual host service/socket and applicable independent review/admission remain open."
+      "remaining": 1,
+      "head": "fb8503e385cf110e0a0f43c528e52e5c9598a975",
+      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349966881",
+      "next": "Distinct disposable Linux UIDs and socket proof; actual systemd activation/authentic signer and production admission remain."
     },
     {
       "id": "XP-02",
@@ -904,13 +904,13 @@
       "title": "Scheduled encrypted offsite DB + Documents backups",
       "lane": 6,
       "historicalPostFreezeBaselineHours": 25,
-      "conditionalPlanningHours": 9,
+      "conditionalPlanningHours": 8,
       "classification": "PARTIAL_VERIFIED_TECHNICAL_DELTA_PROVISIONAL_REMAINING_NOT_ACCEPTED",
       "exit": "Paired point-in-time backups and 24h RPO proof",
-      "remaining": 9,
-      "head": "dde3e2e7a698c506266f9770ecf842dd081007ff",
-      "next": "Actual host schedule/offsite copy and recovery drill; capture lifecycle native checkpoint.",
-      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7347410866"
+      "remaining": 8,
+      "head": "fb8503e385cf110e0a0f43c528e52e5c9598a975",
+      "next": "Tested read-only interrupted capture inspector and schedule advice; actual scheduler/offsite/authenticated restore remain.",
+      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349966881"
     },
     {
       "id": "INF-03",
@@ -961,13 +961,13 @@
       "title": "Import suppliers, employees, BOQ and financial opening balances",
       "lane": 7,
       "historicalPostFreezeBaselineHours": 30,
-      "conditionalPlanningHours": 15,
+      "conditionalPlanningHours": 14.5,
       "classification": "PARTIAL_VERIFIED_TECHNICAL_DELTA_PROVISIONAL_REMAINING_NOT_ACCEPTED",
       "exit": "THB/currency provenance, references and reconciliation",
-      "remaining": 15,
-      "head": "32664061a7dbf92706d4df1186344f0bbb4df528",
-      "next": "Native pin integration, approved real data/mapping and accountant tie-out.",
-      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7347667928"
+      "remaining": 14.5,
+      "head": "fb8503e385cf110e0a0f43c528e52e5c9598a975",
+      "next": "Tested target pin helper; native target-pin integration, real mappings and controlled accountant tie-out remain.",
+      "latestEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349966881"
     },
     {
       "id": "DATA-03",
@@ -1038,11 +1038,11 @@
     "0": 0,
     "1": 1,
     "2": 4,
-    "3": 340.5,
+    "3": 334.5,
     "4": 162.5,
-    "5": 26,
-    "6": 147,
-    "7": 234
+    "5": 25.5,
+    "6": 146,
+    "7": 233.5
   },
   "laneIssues": {
     "1": 467,
@@ -1055,7 +1055,7 @@
   },
   "lane3SuccessorBoundary": "ACC02–08 preparation/backlog, separate runtime entry; no implied approval from ACC01",
   "authority": "Owner authorized expanded 7 bounded lanes 29 Nov; first three technical implementation, four preparation; no statutory activation, real grants/posting or Production; 30 Nov accelerated model and duplicate forecast rebaseline authorized #414 comment7258957617, gates unchanged.",
-  "deadlineRisk": "RED; 66h above midnight management target; native proof and business inputs outstanding.",
+  "deadlineRisk": "RED; 58h above midnight management stretch target; business and native integration gates remain.",
   "currentRelease": {
     "pr": 474,
     "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
@@ -1085,7 +1085,7 @@
     "mainIntegrationJob": 141383509155,
     "mainIntegrationArtifact": 15315063605,
     "successorEntry": "TECHNICAL_PREDECESSOR_PASS_BUSINESS_ENTRY_GATES_OPEN",
-    "heldCandidate": "6d8d6591984ab7b65e0d813fb662a2ca63d52871"
+    "heldCandidate": "fb8503e385cf110e0a0f43c528e52e5c9598a975"
   },
   "preparationEvidence": [
     {
@@ -1114,58 +1114,105 @@
     }
   ],
   "latestCoordinationCycle": {
-    "previousWorkingHours": 966.5,
-    "revisedWorkingHours": 966,
+    "previousWorkingHours": 966,
+    "revisedWorkingHours": 958,
     "newScopeHours": 0,
-    "retiredHours": 0.5,
+    "retiredHours": 8,
     "duplicateForecastReductionHours": 0,
     "actualLaborHours": null,
     "correctiveReworkHours": null,
-    "basis": "Allocated draft orchestration component executed. No native or integrated API/browser retirement; ACC03 unchanged.",
-    "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349405987",
-    "integratedCandidate": "6d8d6591984ab7b65e0d813fb662a2ca63d52871",
+    "basis": "Owner Mac native pass and separately verified parallel component receipts. No prior test credit or package acceptance.",
+    "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349966881",
+    "integratedCandidate": "fb8503e385cf110e0a0f43c528e52e5c9598a975",
     "todayTargetHours": 900,
-    "todayGapHours": 66,
+    "todayGapHours": 58,
     "previousCheckpoint": {
-      "previousWorkingHours": 967,
-      "revisedWorkingHours": 966.5,
+      "previousWorkingHours": 966.5,
+      "revisedWorkingHours": 966,
       "newScopeHours": 0,
       "retiredHours": 0.5,
       "duplicateForecastReductionHours": 0,
       "actualLaborHours": null,
       "correctiveReworkHours": null,
-      "basis": "Verified selected disposable Payment adapter component only; native and formal acceptance pending.",
-      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348835663",
-      "integratedCandidate": "f298eaafc3968c3b15ef081ee14e0626c8acf41a",
+      "basis": "Allocated draft orchestration component executed. No native or integrated API/browser retirement; ACC03 unchanged.",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349405987",
+      "integratedCandidate": "6d8d6591984ab7b65e0d813fb662a2ca63d52871",
       "todayTargetHours": 900,
-      "todayGapHours": 66.5,
+      "todayGapHours": 66,
       "previousCheckpoint": {
-        "previousWorkingHours": 968.5,
-        "revisedWorkingHours": 967,
+        "previousWorkingHours": 967,
+        "revisedWorkingHours": 966.5,
         "newScopeHours": 0,
-        "retiredHours": 1.5,
+        "retiredHours": 0.5,
         "duplicateForecastReductionHours": 0,
         "actualLaborHours": null,
         "correctiveReworkHours": null,
-        "basis": "ACC04 mapped synthetic bank CSV intake and retained pin, 19/19 combined focused tests including six new cases; no actual bank reconciliation or acceptance.",
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348639224",
-        "integratedCandidate": "0320a06d48ff972cbe6729b032e417e2143da30d",
+        "basis": "Verified selected disposable Payment adapter component only; native and formal acceptance pending.",
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348835663",
+        "integratedCandidate": "f298eaafc3968c3b15ef081ee14e0626c8acf41a",
         "todayTargetHours": 900,
-        "todayGapHours": 67,
-        "previousLedgerCommit": "05527c3bb4e0522d19129fa503bb6878b80b308c",
-        "packageReconciliation": [
-          {
-            "id": "ACC-04",
-            "before": 73,
-            "after": 71.5,
-            "newlyRetired": 1.5,
-            "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348639224"
-          }
-        ]
+        "todayGapHours": 66.5,
+        "previousCheckpoint": {
+          "previousWorkingHours": 968.5,
+          "revisedWorkingHours": 967,
+          "newScopeHours": 0,
+          "retiredHours": 1.5,
+          "duplicateForecastReductionHours": 0,
+          "actualLaborHours": null,
+          "correctiveReworkHours": null,
+          "basis": "ACC04 mapped synthetic bank CSV intake and retained pin, 19/19 combined focused tests including six new cases; no actual bank reconciliation or acceptance.",
+          "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348639224",
+          "integratedCandidate": "0320a06d48ff972cbe6729b032e417e2143da30d",
+          "todayTargetHours": 900,
+          "todayGapHours": 67,
+          "previousLedgerCommit": "05527c3bb4e0522d19129fa503bb6878b80b308c",
+          "packageReconciliation": [
+            {
+              "id": "ACC-04",
+              "before": 73,
+              "after": 71.5,
+              "newlyRetired": 1.5,
+              "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348639224"
+            }
+          ]
+        },
+        "previousLedgerCommit": "d3ce34e34d9d74d38d3c806ddcb18a05f8bdf34c"
       },
-      "previousLedgerCommit": "d3ce34e34d9d74d38d3c806ddcb18a05f8bdf34c"
+      "previousLedgerCommit": "7db0f3ff8e862789b74b711430b7937d49c39e71"
     },
-    "previousLedgerCommit": "7db0f3ff8e862789b74b711430b7937d49c39e71"
+    "previousLedgerCommit": "748aaf91f2a8399d71006e62bf534421a9ff7485",
+    "packageReconciliation": [
+      {
+        "id": "ACC-04",
+        "before": 70.5,
+        "after": 67.5,
+        "retired": 3
+      },
+      {
+        "id": "ACC-08",
+        "before": 19,
+        "after": 16,
+        "retired": 3
+      },
+      {
+        "id": "XP-01",
+        "before": 1.5,
+        "after": 1,
+        "retired": 0.5
+      },
+      {
+        "id": "DATA-02",
+        "before": 15,
+        "after": 14.5,
+        "retired": 0.5
+      },
+      {
+        "id": "INF-02",
+        "before": 9,
+        "after": 8,
+        "retired": 1
+      }
+    ]
   },
   "duplicateForecastReductionHours": 0,
   "acceleratedTargets": [
