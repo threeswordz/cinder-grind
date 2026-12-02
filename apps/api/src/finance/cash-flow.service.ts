@@ -1,9 +1,15 @@
-import { Injectable, UnprocessableEntityException } from '@nestjs/common';
+import { ForbiddenException, Injectable, UnprocessableEntityException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { AuditService } from '../audit/audit.service';
+import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
+import { renderCashFlowCsv } from './cash-flow-csv';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
+
+type CashFlowDb = Prisma.TransactionClient | PrismaService;
+const CASH_FLOW_EXPORT_ROW_LIMIT = 10_000;
 
 export type CashFlowPeriod = {
   fromDate?: Date;
@@ -193,6 +199,7 @@ export class CashFlowService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: ProjectAccessService,
+    private readonly audit: AuditService = new AuditService(prisma),
   ) {}
 
   async projects(auth: AuthenticatedUserContext) {
@@ -320,7 +327,17 @@ export class CashFlowService {
     projectId: string,
     period: CashFlowPeriod = {},
   ) {
-    await this.access.assertAccess(auth, projectId);
+    return this.readProjectCashFlow(this.prisma, auth, projectId, period);
+  }
+
+  private async readProjectCashFlow(
+    db: CashFlowDb,
+    auth: AuthenticatedUserContext,
+    projectId: string,
+    period: CashFlowPeriod,
+    exportLimit?: number,
+  ) {
+    await this.access.assertAccess(auth, projectId, db);
 
     const paymentDate =
       period.fromDate || period.toDateExclusive
@@ -331,17 +348,19 @@ export class CashFlowService {
         : undefined;
 
     const [company, payments] = await Promise.all([
-      this.prisma.company.findUniqueOrThrow({
+      db.company.findUniqueOrThrow({
         where: { id: auth.companyId },
         select: { baseCurrencyCode: true },
       }),
-      this.prisma.payment.findMany({
+      db.payment.findMany({
         where: {
           companyId: auth.companyId,
           projectId,
-          state: { in: ['APPROVED', 'CANCELLED'] },
+          state: 'APPROVED',
+          cancelledAt: null,
           ...(paymentDate ? { paymentDate } : {}),
         },
+        ...(exportLimit === undefined ? {} : { take: exportLimit + 1 }),
         select: {
           id: true,
           paymentNumber: true,
@@ -395,10 +414,36 @@ export class CashFlowService {
             },
           },
         },
-        orderBy: [{ paymentDate: 'asc' }, { paymentNumber: 'asc' }],
+        orderBy: [{ paymentDate: 'asc' }, { paymentNumber: 'asc' }, { id: 'asc' }],
       }),
     ]);
 
+    if (exportLimit !== undefined && payments.length > exportLimit) {
+      throw new UnprocessableEntityException({ code: 'CASH_FLOW_EXPORT_LIMIT_EXCEEDED' });
+    }
     return deriveProjectCashFlow(payments, company.baseCurrencyCode);
+  }
+
+  async exportProjectCashFlow(
+    context: { auth: AuthenticatedUserContext; correlationId?: string },
+    projectId: string,
+    period: CashFlowPeriod = {},
+  ): Promise<Buffer> {
+    return withXpAuthorityRead(this.prisma, context.auth, async ({ tx, auth }) => {
+      if (!auth.permissions.includes('finance.payment.view')) {
+        throw new ForbiddenException({ code: 'PERMISSION_DENIED' });
+      }
+      const report = await this.readProjectCashFlow(tx, auth, projectId, period, CASH_FLOW_EXPORT_ROW_LIMIT);
+      const csv = renderCashFlowCsv(report.rows);
+      await this.audit.record({
+        ...context, auth, entityType: 'PROJECT', entityId: projectId, action: 'EXPORT_PROJECT_CASH_FLOW',
+        newValues: {
+          rowCount: report.rows.length, currencyCode: report.baseCurrencyCode,
+          fromDate: period.fromDate?.toISOString() ?? null,
+          toDateExclusive: period.toDateExclusive?.toISOString() ?? null,
+        },
+      }, tx);
+      return Buffer.from(csv, 'utf8');
+    });
   }
 }

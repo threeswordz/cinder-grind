@@ -51,6 +51,7 @@ test('V0.6-E cash-flow routes retain Payment view permission', () => {
     ),
     ['finance.payment.view'],
   );
+  assert.deepEqual(Reflect.getMetadata(REQUIRED_PERMISSIONS_KEY, CashFlowController.prototype.exportProjectCashFlow), ['finance.payment.view']);
 });
 
 test('V0.6-E cash flow counts each approved Payment once independent of allocation completeness', () => {

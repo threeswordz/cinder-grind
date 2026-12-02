@@ -817,6 +817,12 @@ export type ProjectCashFlowReport = {
 };
 
 export const cashFlowApi = {
+  exportUrl: (projectId: string, filters: { fromDate?: string; toDate?: string } = {}) => {
+    const query = new URLSearchParams();
+    if (filters.fromDate) query.set('fromDate', filters.fromDate);
+    if (filters.toDate) query.set('toDate', filters.toDate);
+    return apiUrl('/finance/projects/' + encodeURIComponent(projectId) + '/cash-flow/export' + (query.toString() ? '?' + query.toString() : ''));
+  },
   projects: () =>
     apiRequest<Data<FinanceProject[]>>('/finance/cash-flow-projects'),
   report: (

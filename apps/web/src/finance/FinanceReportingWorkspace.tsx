@@ -220,7 +220,15 @@ export function FinanceReportingWorkspace({
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={1.5}>
-              <Typography variant="h6">Project Cash Flow</Typography>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
+                <Typography variant="h6">Project Cash Flow</Typography>
+                {projectId && cashFlow.isSuccess && !cashFlow.isFetching && (projects.data?.data ?? []).some(project => project.id === projectId) ? (
+                  <Button component="a" href={cashFlowApi.exportUrl(projectId, { fromDate: cashFromDate, toDate: cashToDate })}
+                    target="_blank" rel="noopener noreferrer">
+                    Download cash flow CSV
+                  </Button>
+                ) : null}
+              </Stack>
               <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
                 <Typography>
                   Inflow:{' '}
