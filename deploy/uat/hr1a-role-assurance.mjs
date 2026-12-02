@@ -4,6 +4,7 @@ import { mkdir, lstat, realpath, open, readFile } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import { resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { logoutAndVerify } from './hr1a-logout-proof.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sha = /^[0-9a-f]{40}$/i;
@@ -120,14 +121,14 @@ function onlyStatus(response) {
   return response.status === 403 || response.status === 404 || response.status === 401;
 }
 export async function inspectActor({baseUrl,companyId,projectId,employeeId,key,actor,fetchImpl=fetch}) {
-  const result={function:key,status:'BLOCKED',checks:[],logoutHttpStatus:null};
+  const result={function:key,status:'BLOCKED',checks:[],logoutHttpStatus:null,revokedSessionHttpStatus:null};
   let cookie,csrf;
   const request=async(path,method='GET',body) => {
     const headers={Accept:'application/json'};
     if(cookie)headers.Cookie=cookie;
     if(csrf && method!=='GET')headers['x-csrf-token']=csrf;
     if(body!==undefined)headers['Content-Type']='application/json';
-    return fetchImpl(baseUrl+path,{method,headers,redirect:'error',signal:AbortSignal.timeout(15000),
+    return fetchImpl(baseUrl+path,{method,headers,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000),
       ...(body!==undefined?{body:JSON.stringify(body)}:{})});
   };
   try {
@@ -180,9 +181,11 @@ export async function inspectActor({baseUrl,companyId,projectId,employeeId,key,a
     result.status='FAIL_TRANSPORT_OR_BINDING';
   } finally {
     if(cookie){
-      try { result.logoutHttpStatus=(await request('/auth/logout','POST')).status; }
-      catch { result.logoutHttpStatus='FAILED'; }
-      if(result.logoutHttpStatus!==204)result.status='FAIL_LOGOUT_UNVERIFIED';
+      // Reuse the exact captured cookie; never treat a cleared client cookie as server revocation.
+      const proof=await logoutAndVerify(request);
+      result.logoutHttpStatus=proof.logoutHttpStatus;
+      result.revokedSessionHttpStatus=proof.revokedSessionHttpStatus;
+      if(!proof.verified)result.status='FAIL_LOGOUT_UNVERIFIED';
     }
   }
   return result;
