@@ -24,3 +24,18 @@ test('invalid source, duplicate IDs and nonfixture URLs fail before client const
  const p=payload();for(const invalid of [{...p,paymentIds:[id,id]},{...p,companyCode:'REAL'},{...p,payments:[]},{...p,bankCsv:'invalid'}])assert.equal((await run({payload:invalid,url:'invalid',identity})).issues[0].code,'BANK_SNAPSHOT_INPUT_INVALID');
  assert.equal((await run({payload:p,url:'postgresql://user:password@localhost:1234/data_intake_'+identity,identity})).issues[0].code,'DISPOSABLE_DATABASE_REQUIRED');
 });
+
+test('bank adapter uses shared explicit Podman identity and fails before data reads on mismatch',async()=>{
+ const key='DATA_INTAKE_PODMAN_SERVER_ADDR',prior=process.env[key];
+ try{
+  const address='10.88.0.12',base={db:'data_intake_'+identity,address,identity,podman_address:address};
+  delete process.env[key];
+  const unpinned=fixture([row()],base);assert.equal((await read(unpinned.tx,payload(),identity)).issues[0].code,'DISPOSABLE_DATABASE_REQUIRED');assert.deepEqual(unpinned.calls,['readonly','marker']);
+  process.env[key]=address;
+  const matching=fixture([row()],base);assert.equal((await read(matching.tx,payload(),identity)).status,'SYNTHETIC_EXACT_CANDIDATES_ONLY');
+  for(const proof of [{...base,address:'10.88.0.13'},{...base,podman_address:'10.88.0.13'},{...base,identity:'e'.repeat(32)},{...base,db:'wrong'},{...base,podman_address:null}]){
+   const f=fixture([row()],proof);assert.equal((await read(f.tx,payload(),identity)).issues[0].code,'DISPOSABLE_DATABASE_REQUIRED');assert.deepEqual(f.calls,['readonly','marker']);
+  }
+  process.env[key]='8.8.8.8';const publicAddr=fixture([row()],{...base,address:'8.8.8.8',podman_address:'8.8.8.8'});assert.equal((await read(publicAddr.tx,payload(),identity)).issues[0].code,'DISPOSABLE_DATABASE_REQUIRED');assert.deepEqual(publicAddr.calls,['readonly','marker']);
+ }finally{if(prior===undefined)delete process.env[key];else process.env[key]=prior;}
+});

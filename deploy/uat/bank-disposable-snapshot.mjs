@@ -2,16 +2,13 @@
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
+import {requireFixtureUrl,isDataIntakeFixture} from './data-intake-disposable-target.mjs';
 import {reconcileMappedBankStatement,parseMappedBankCsv} from './bank-statement-intake.mjs';
 import {readSyntheticBankEnvelope,reconcileSyntheticBankPayments} from './bank-reconciliation.mjs';
 const hold=code=>({status:'HOLD',issues:[{code,side:'snapshot',row:0}],writeCount:0,actualReconciliation:false,postingAuthorized:false,productionAuthorized:false});
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const synthetic=/^SYN_[A-Z0-9_]{1,46}$/u;
 const sha=/^[0-9a-f]{64}$/u;
-function fixtureUrl(raw,identity){
- if(typeof identity!=='string'||!/^[0-9a-f]{32}$/u.test(identity))return false;
- try{const u=new URL(raw);return u.protocol==='postgresql:'&&u.hostname==='127.0.0.1'&&!!u.port&&!!u.username&&!!u.password&&u.pathname==='/data_intake_'+identity&&!u.hash&&['','?schema=public'].includes(u.search);}catch{return false;}
-}
 function validInput(p,pin){
  const keys=['companyCode','accountCode','currency','projectId','fromDate','toDate','bankCsv','paymentIds'];
  if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).length!==keys.length||!keys.every(k=>Object.hasOwn(p,k)))return false;
@@ -29,8 +26,7 @@ function satang(decimal){
 // Internal test seam: only invoked in a read-only repeatable-read transaction after fixture proof.
 export async function readSelectedPaymentSnapshot(tx,p,identity,expectedFingerprint){
  await tx.$executeRaw`SET TRANSACTION READ ONLY`;
- const proof=await tx.$queryRaw`SELECT current_database() AS db, host(inet_server_addr()) AS address, current_setting('data_intake_fixture.identity', true) AS identity`;
- if(proof.length!==1||proof[0].db!=='data_intake_'+identity||proof[0].address!=='127.0.0.1'||proof[0].identity!==identity)return hold('DISPOSABLE_DATABASE_REQUIRED');
+ if(!await isDataIntakeFixture(tx,identity))return hold('DISPOSABLE_DATABASE_REQUIRED');
  const company=await tx.company.findFirst({where:{companyCode:p.companyCode,isActive:true,baseCurrencyCode:'THB'},select:{id:true}});
  if(!company)return hold('BANK_SNAPSHOT_SCOPE_UNAVAILABLE');
  const project=await tx.project.findFirst({where:{id:p.projectId,companyId:company.id},select:{id:true}});
@@ -54,7 +50,7 @@ export async function readSelectedPaymentSnapshot(tx,p,identity,expectedFingerpr
 }
 export async function reconcileDisposableBankStatement({url,identity,payload,expectedFingerprint}){
  if(!validInput(payload,expectedFingerprint))return hold('BANK_SNAPSHOT_INPUT_INVALID');
- if(!fixtureUrl(url,identity))return hold('DISPOSABLE_DATABASE_REQUIRED');
+ try{requireFixtureUrl(url,identity);}catch{return hold('DISPOSABLE_DATABASE_REQUIRED');}
  let db;
  try{
   const require=createRequire(new URL('../../apps/api/package.json',import.meta.url));
