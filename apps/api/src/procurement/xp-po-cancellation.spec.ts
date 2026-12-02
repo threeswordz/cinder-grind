@@ -70,3 +70,20 @@ test('revoked session blocks transition and finalization before case lookup or w
   supplierAgreementEvidence:'Synthetic supplier confirmation',supplierAgreed:true,noDepositOrPenalty:true,noDeliveryOrInvoice:true}),ForbiddenException);
  assert.deepEqual(calls,['fence','session','fence','session']);
 });
+
+test('PUR10 transaction abort becomes a reload conflict without retrying a human decision',async()=>{
+ const auth={...actor(named.ben,'MANAGEMENT',['procurement.po.view','procurement.po.approve','procurement.po.cancel']),sessionId:id(14),csrfTokenHash:'synthetic'};
+ const command={action:'BEN_APPROVE' as const,expectedVersion:2,expectedPreviousEventId:id(11),note:'Approve review'};
+ for(const [code,meta] of [['P2034',undefined],['P2010',{code:'40001'}],['P2010',{code:'40P01'}],['P2010',{code:'55P03'}]] as const){
+  let attempts=0;
+  const error=new Prisma.PrismaClientKnownRequestError('Synthetic transaction abort',{code,clientVersion:'synthetic',...(meta?{meta}:{})});
+  const prisma={$transaction:async()=>{attempts++;throw error;}};
+  await assert.rejects(transitionXpPur10(prisma as never,auth as never,{} as never,source.id,command),
+   (e:unknown)=>e instanceof ConflictException&&(e.getResponse() as {code:string}).code==='PUR10_CONCURRENT_SOURCE_CHANGE');
+  assert.equal(attempts,1);
+ }
+ const failure=new Error('Ambiguous connection failure');let attempts=0;
+ const prisma={$transaction:async()=>{attempts++;throw failure;}};
+ await assert.rejects(transitionXpPur10(prisma as never,auth as never,{} as never,source.id,command),e=>e===failure);
+ assert.equal(attempts,1);
+});

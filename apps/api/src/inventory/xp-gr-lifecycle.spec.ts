@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {ConflictException,ForbiddenException} from '@nestjs/common';
+import {Prisma} from '@prisma/client';
 import {normalizeXpGrCreate,GoodsReceiptService,xpGrPayloadHash} from './goods-receipt.service';
 const id=(n:string)=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 const input={requestKey:id('1'),childId:id('2'),expectedChildVersion:2,remarks:' Synthetic '};
@@ -73,4 +74,29 @@ test('consolidated reversal locks historical allocation Projects before root row
  await assert.rejects(service.reverseConsolidatedXp({auth},receiptId,'reverse-key','Synthetic reversal'),ConflictException);
  assert.deepEqual(calls.filter(k=>k.startsWith('receiving-project:')),['receiving-project:'+projectA,'receiving-project:'+projectB]);
  assert(calls.indexOf('receiving-project:'+projectA)>calls.indexOf('receipt-award:'+id('b')));
+});
+
+test('explicit XP GR transaction abort is a reload conflict; ambiguous failure is not retried',async()=>{
+ const context={auth:{sessionId:id('3'),companyId:id('4'),userId:id('5'),roleCodes:[],permissions:[],csrfTokenHash:'synthetic'} as never};
+ const storage={read:async()=>{throw Error('UNEXPECTED_BYTES');}};
+ for(const error of [
+  new Prisma.PrismaClientKnownRequestError('Synthetic serialization abort',{code:'P2034',clientVersion:'synthetic'}),
+  ...['40001','40P01','55P03'].map(code=>new Prisma.PrismaClientKnownRequestError('Synthetic database abort',{code:'P2010',clientVersion:'synthetic',meta:{code}}))
+ ]){
+  let attempts=0;
+  const db={$transaction:async()=>{attempts++;throw error;}};
+  const service=new GoodsReceiptService(db as never,{} as never,{} as never,{} as never,{} as never,{} as never);
+  for(const work of [
+   ()=>service.createConsolidatedXp(context,storage,input),
+   ()=>service.submitConsolidatedXp(context,storage,id('6'),'GR'),
+   ()=>service.decideConsolidatedXp(context,storage,id('6'),'APPROVE','post-key'),
+   ()=>service.reverseConsolidatedXp(context,id('6'),'reverse-key','Synthetic reversal')
+  ])await assert.rejects(work(),e=>e instanceof ConflictException&&(e.getResponse() as {code:string}).code==='XP_GR_RETRY');
+  assert.equal(attempts,4);
+ }
+ const failure=Error('Ambiguous commit outcome');let attempts=0;
+ const db={$transaction:async()=>{attempts++;throw failure;}};
+ const service=new GoodsReceiptService(db as never,{} as never,{} as never,{} as never,{} as never,{} as never);
+ await assert.rejects(service.decideConsolidatedXp(context,storage,id('6'),'APPROVE','post-key'),e=>e===failure);
+ assert.equal(attempts,1);
 });

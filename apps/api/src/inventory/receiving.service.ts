@@ -71,7 +71,7 @@ export class ReceivingService{
  async choices(supplied:AuthenticatedUserContext,projectId:string,kind:string,after?:string){
   const auth=await receivingActor(supplied,this.prisma);await this.project(auth,projectId,this.prisma);
   const page={orderBy:{id:'asc' as const},take:101},cursor=after?{id:{gt:after}}:{};let rows:Array<{id:string;[key:string]:unknown}>;
-  if(kind==='warehouses')rows=await this.prisma.warehouse.findMany({...page,where:{...cursor,companyId:auth.companyId,isActive:true,OR:[{projectId},{projectId:null}]},select:{id:true,warehouseName:true,warehouseCode:true}});
+  if(kind==='warehouses')rows=await this.prisma.warehouse.findMany({...page,where:{...cursor,companyId:auth.companyId,isActive:true,OR:[{projectId},{projectId:null}]},select:{id:true,warehouseName:true,warehouseCode:true,projectId:true}});
   else if(kind==='suppliers')rows=await this.prisma.supplier.findMany({...page,where:{...cursor,companyId:auth.companyId,isActive:true},select:{id:true,supplierCode:true,supplierName:true}});
   else if(kind==='materials')rows=await this.prisma.material.findMany({...page,where:{...cursor,companyId:auth.companyId,isActive:true,defaultUom:{isActive:true}},select:{id:true,materialCode:true,materialName:true,defaultUomId:true}});
   else if(kind==='uoms')rows=await this.prisma.unitOfMeasure.findMany({...page,where:{...cursor,companyId:auth.companyId,isActive:true},select:{id:true,uomCode:true,uomName:true}});

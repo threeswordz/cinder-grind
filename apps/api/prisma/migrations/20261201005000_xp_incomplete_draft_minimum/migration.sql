@@ -12,7 +12,11 @@ BEGIN
  IF NOT FOUND OR p.scope_kind='SINGLE_PROJECT' THEN RETURN NULL; END IF;
  IF p.scope_kind<>'CONSOLIDATED' OR p.project_id IS NOT NULL OR p.currency_code IS DISTINCT FROM 'THB'
     OR (SELECT count(DISTINCT allocation_project_id) FROM public.purchase_order_lines WHERE purchase_order_id=oid)
-       < CASE WHEN p.approval_instance_id IS NULL AND p.submitted_at IS NULL AND p.submitted_by_user_id IS NULL AND p.cancelled_at IS NULL THEN 1 ELSE 2 END
+       < (CASE
+          WHEN p.approval_instance_id IS NULL AND p.submitted_at IS NULL
+            AND p.submitted_by_user_id IS NULL AND p.cancelled_at IS NULL THEN 1
+          ELSE 2
+        END)
     OR EXISTS(SELECT 1 FROM public.purchase_order_lines WHERE purchase_order_id=oid
        AND (allocation_company_id IS DISTINCT FROM p.company_id OR allocation_project_id IS NULL))
  THEN RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='XP_PO_ALLOCATION_FINAL_PROOF'; END IF;

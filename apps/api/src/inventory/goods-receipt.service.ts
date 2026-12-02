@@ -596,9 +596,21 @@ export class GoodsReceiptService {
 
   // Internal held entry points only. The child actor sees only their own
   // receipt ID/status; no root evidence, other allocations or aggregate DTO.
+  // Only explicit database aborts are safe reload conflicts; never replay
+  // an approval or reversal after an ambiguous transport/commit outcome.
+  private async consolidatedReceiptTransaction<T>(context:AuditContext,work:(scope:XpAuthorityReadTransaction)=>Promise<T>):Promise<T>{
+    try{return await withXpAuthorityRead(this.prisma,context.auth,work);}
+    catch(error){
+      if(error instanceof Prisma.PrismaClientKnownRequestError&&
+        (error.code==='P2034'||(error.code==='P2010'&&['40001','40P01','55P03'].includes(String(error.meta?.code)))))
+        xpConflict('XP_GR_RETRY');
+      throw error;
+    }
+  }
+
   async createConsolidatedXp(context:AuditContext,storage:Pick<DocumentStorage,'read'>,value:unknown){
     const input=normalizeXpGrCreate(value);
-    return withXpAuthorityRead(this.prisma,context.auth,async scope=>{
+    return this.consolidatedReceiptTransaction(context,async scope=>{
       const {tx,auth}=scope;
       const digest=createHash('sha256').update(JSON.stringify(['XP_GR_CREATE_V1',auth.companyId,auth.userId,auth.sessionId,input])).digest('hex');
       const key='receiving-key:'+auth.companyId+':'+auth.userId+':'+input.requestKey;
@@ -694,7 +706,7 @@ export class GoodsReceiptService {
   async submitConsolidatedXp(context:AuditContext,storage:Pick<DocumentStorage,'read'>,id:string,workflowCode:string,conversionBusinessDate?:string){
     inventoryUuid(id,'id');
     if(typeof workflowCode!=='string'||!workflowCode.trim()||workflowCode.length>80)xpDeny();
-    return withXpAuthorityRead(this.prisma,context.auth,async scope=>{
+    return this.consolidatedReceiptTransaction(context,async scope=>{
       const {tx,auth}=scope,receipt=await this.loadConsolidatedXp(scope,id,storage,'SUBMIT');
       if(receipt.approvalInstanceId||receipt.submittedAt||receipt.postedAt||receipt.reversedAt)xpConflict('RECEIPT_NOT_DRAFT');
       // Same established activation boundary as legacy GR. Frozen pins
@@ -721,7 +733,7 @@ export class GoodsReceiptService {
     inventoryUuid(id,'id');
     if(!['APPROVE','REJECT'].includes(action)||(action==='APPROVE'&&(typeof postKey!=='string'||!postKey.trim()||postKey.length>120))||
       (comment!==undefined&&(typeof comment!=='string'||comment.length>10000)))xpDeny();
-    return withXpAuthorityRead(this.prisma,context.auth,async scope=>{
+    return this.consolidatedReceiptTransaction(context,async scope=>{
       const {tx,auth}=scope;
       const digest=action==='APPROVE'?xpGrPayloadHash(auth,id,'POST',postKey!,comment??null):undefined;
       if(action==='APPROVE')await xpLock(scope,'xp-gr-post-key:'+postKey);
@@ -749,7 +761,7 @@ export class GoodsReceiptService {
   async reverseConsolidatedXp(context:AuditContext,id:string,reversalKey:string,reason:string){
     inventoryUuid(id,'id');
     if(typeof reversalKey!=='string'||!reversalKey.trim()||reversalKey.length>120||typeof reason!=='string'||!reason.trim()||reason.length>10000)xpDeny();
-    return withXpAuthorityRead(this.prisma,context.auth,async scope=>{
+    return this.consolidatedReceiptTransaction(context,async scope=>{
       const digest=xpGrPayloadHash(scope.auth,id,'REVERSE',reversalKey,reason);
       await xpLock(scope,'receipt-reverse:'+id);
       await xpLock(scope,'xp-gr-reversal-key:'+reversalKey);
