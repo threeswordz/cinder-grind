@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- 20261202-acc04-native-focused-checkpoint -->
+
+**2 Dec 2026 SGT — ERP 966.5h → 0h; 915.5h package forecast + 51h reserve; M8/8 GL3/10.** ACC04 71.5→71h for verified selected Payment snapshot adapter. Acceleration baseline 970.5→966.5h; −4h estimated future effort. Midnight 900h target gap **66.5h**. [Exact 60-package ledger](https://github.com/threeswordz/cinder-grind/commit/e58ab3bf7bb7e12bb01352a3facdef6b1bedff22), [native checkpoint record](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349055236). Held candidate `eac04353e5ffc8d72ed8ccd037113dcc537f75e4`; focused isolated workflow published, result not observed. No new credit for driver or fixture preparation; no production authorization.
+
+---
+
 <!-- 20261202-accelerated-60-package-reconciliation -->
 
 **2 Dec 2026 SGT — ERP 967h → 0h; 916h package forecast + 51h reserve; M8/8 GL3/10.** ACC04 75→71.5h after two tested synthetic bank reconciliation/intake components; 19/19 final combined focused tests. Current turn 970.5→967h, −3.5h verified estimated future effort; zero new scope. Midnight management target 900h; gap **67h**. [Exact machine ledger](https://github.com/threeswordz/cinder-grind/blob/55536382a9c925a889e1f27fe9fa279ff3ef681b/docs/ERP-POST-FREEZE-EXECUTION-FORECAST.json), [latest receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348639224). Held candidate `0320a06d48ff972cbe6729b032e417e2143da30d`. Native integration, real account mappings and independent release gates remain. No production authorization.
