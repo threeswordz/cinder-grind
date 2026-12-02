@@ -1,6 +1,7 @@
 // DATA01–02: synthetic mapped master and Project/BOQ differential planning.
 import {pathToFileURL} from 'node:url';
 import {prepareSyntheticMasterBatch,rehearseSyntheticMasterBatch} from './data-master-batch.mjs';
+import {masterSourceFingerprint} from './data-master-reconciliation-pin.mjs';
 
 const definitions={
     company:{key:['companyCode'],fields:{companyCode:50,companyName:200,baseCurrencyCode:'THB',isActive:'bool'}},
@@ -159,9 +160,11 @@ export function planMasterCsvAgainstSnapshot(source,target,companyCode){
 // In-memory rehearsal only. No database adapter, actual import or CLI snapshot output.
 export function rehearseMappedMasterBatch({companyCode,source,target,receipt,expectedPlanFingerprint}){
   const issues=[];
+  const rawSourceFingerprint=shape(source,kinds)?masterSourceFingerprint(companyCode,source):null;
+  if(!rawSourceFingerprint)return csvHold([{side:'source',kind:'snapshot',row:0,code:'MASTER_SOURCE_FINGERPRINT_INVALID'}]);
   const parsed=parseCsvBundle(source,'source',issues);
   if(issues.length)return csvHold(issues);
-  const args={companyCode,source:parsed,target};
+  const args={companyCode,source:parsed,target,rawSourceFingerprint};
   return receipt===undefined&&expectedPlanFingerprint===undefined
     ?prepareSyntheticMasterBatch(args,planMasterIntake)
     :rehearseSyntheticMasterBatch({...args,receipt,expectedPlanFingerprint},planMasterIntake);
