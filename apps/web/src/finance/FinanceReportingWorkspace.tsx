@@ -23,6 +23,7 @@ import {
 import { filterFinanceBalances, isBalanceListFilter, summarizeFinanceBalances, type BalanceListFilter } from './finance-balance-summary';
 
 import { summarizeRetention, retentionBalanceAvailable } from './retention-summary';
+import { reconcileCashFlow } from './cash-flow-reconcile';
 
 function money(currency: string, value: string | null | undefined) {
   return currency + ' ' + (value ?? '0.00');
@@ -160,7 +161,8 @@ export function FinanceReportingWorkspace({
   const reportErrors = [ap, ar, payments, retention, cashFlow].some(
     (query) => query.isError,
   );
-  const cash = cashFlow.data?.data;
+  const cash = cashFlow.isSuccess && !cashFlow.isFetching ? cashFlow.data.data : undefined;
+  const cashReconciled = cash !== undefined && reconcileCashFlow(cash);
   const apRows = canAp && ap.isSuccess ? ap.data.data : [];
   const arRows = canAr && ar.isSuccess ? ar.data.data : [];
   const visibleAp = filterFinanceBalances(apRows, invoiceSearch, balanceFilter, row => [row.supplierInvoiceNumber, row.supplierReference, row.supplier.supplierCode, row.supplier.supplierName, row.currencyCode]);
@@ -240,7 +242,11 @@ export function FinanceReportingWorkspace({
         </Alert>
       ) : null}
 
-      {canPayment && cash ? (
+      {canPayment && projectId && cashFlow.isFetching ? <CircularProgress size={20} /> : null}
+      {canPayment && cash && !cashReconciled ? (
+        <Alert severity="warning">Cash flow totals and payment details do not reconcile. Report and download withheld until corrected.</Alert>
+      ) : null}
+      {canPayment && cash && cashReconciled ? (
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={1.5}>
@@ -273,6 +279,7 @@ export function FinanceReportingWorkspace({
                   </strong>
                 </Typography>
               </Stack>
+              <Typography variant="caption" color="text.secondary">Payment totals and allocation arithmetic reconciled. This does not certify ledger or period close.</Typography>
               <Divider />
               {cash.rows.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">

@@ -9,6 +9,7 @@ node --experimental-strip-types --test \
   apps/web/src/finance/finance-balance-summary.test.mjs \
   apps/web/src/finance/finance-balance-filter.test.mjs \
   apps/web/src/finance/retention-summary.test.mjs \
+  apps/web/src/finance/cash-flow-reconcile.test.mjs \
   deploy/uat/data-opening-balance-source.test.mjs \
   deploy/uat/data-opening-balance-pin.test.mjs \
   deploy/uat/data-master-reconciliation-pin.test.mjs \
