@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- round1-consolidated-mac-pass -->
+
+**ERP 941.5h → 0h; 890.5h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac exact `434b21d5807e5a162ec8d6704f36558b2884366f` reports ERP_PARALLEL_ROUND1_CONSOLIDATED_PASS, final group 19/19 PASS; preceding changed API/web builds and compiled auth/XP tests completed under prescribed fail-fast command. ERP 944.5h +0 −3h =941.5h. Round1 net −9h; HR browser 2.5h conditional. Gap to 7 Dec 850h:91.5h. [Exact receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7352276591) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). No independent review, actual browser/native/retained acceptance or production authorization.
+
+---
+
 <!-- parallel-round1-final-integration -->
 
 **ERP 944.5h → 0h; 893.5h package forecast + 51h reserve; M8/8 GL3/10.** Five final Builder handoffs integrated, 47 distinct changed files at `434b21d5807e5a162ec8d6704f36558b2884366f`. ERP 950.5h +0 −6h =944.5h (DATA01 −1, DATA02 −1, INF02 −1, XP04 −2, SEC04 −1). Builder-reported exact tested component evidence reused; HR additional 3h conditional, potential 941.5h. Gap to 7 Dec 850h:94.5h. [Coordinator receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7352122625) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). No combined runtime acceptance or release approval.
