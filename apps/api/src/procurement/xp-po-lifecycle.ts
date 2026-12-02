@@ -1,3 +1,4 @@
+import {hasXpApprovedDemand,xpPrApprovalSelect} from '../authorization/xp-pr-approval-ancestry';
 import {createHash,randomUUID} from 'node:crypto';
 import {ConflictException,ForbiddenException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
@@ -75,12 +76,12 @@ async function activeDemand(context:XpAuthorityReadTransaction,bound:Family){
  const lines=bound.order.lines;
  const ids=[...new Set(lines.map(l=>l.purchaseRequestLineId))];
  const rows=await tx.purchaseRequestLine.findMany({where:{id:{in:ids},purchaseRequest:{companyId:auth.companyId}},
-  include:{purchaseRequest:{include:{approvalInstance:{select:{approvalState:true}}}}}});
+  include:{purchaseRequest:{include:{approvalInstance:{select:xpPrApprovalSelect}}}}});
  const byId=new Map(rows.map(r=>[r.id,r]));
  if(!ids.length||rows.length!==ids.length||lines.some(l=>{
   const r=byId.get(l.purchaseRequestLineId);
-  return !r||r.purchaseRequest.projectId!==l.allocationProjectId||r.purchaseRequest.cancelledAt||
-   r.purchaseRequest.approvalInstance?.approvalState!=='APPROVED'||![null,'APPROVED'].includes(r.reviewDecision);
+  return !r||r.purchaseRequest.projectId!==l.allocationProjectId||!hasXpApprovedDemand(r.purchaseRequest,auth.companyId)||
+   ![null,'APPROVED'].includes(r.reviewDecision);
  }))conflict('PO_SOURCE_DEMAND_INACTIVE');
 }
 async function begin(context:XpAuthorityReadTransaction,deps:Dependencies,input:Command,action:Action,detail:string){

@@ -1,3 +1,4 @@
+import {hasXpApprovedDemand,xpPrApprovalSelect} from '../authorization/xp-pr-approval-ancestry';
 import { ConflictException, ForbiddenException, UnprocessableEntityException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
@@ -16,7 +17,7 @@ export async function assertXpPoCommercial(context:XpAuthorityReadTransaction,bo
     !auth.permissions.includes(mode==='APPROVE'?'procurement.po.approve':'procurement.po.submit')||
     !bound.projectIds.length||(mode==='APPROVE'&&bound.makerUserIds.includes(auth.userId)))deny();
  const order=await tx.purchaseOrder.findFirst({where:{id:bound.entityId,companyId:auth.companyId,scopeKind:'CONSOLIDATED'},
-   include:{lines:{include:{purchaseRequestLine:{include:{purchaseRequest:{include:{approvalInstance:{select:{approvalState:true}}}}}},
+   include:{lines:{include:{purchaseRequestLine:{include:{purchaseRequest:{include:{approvalInstance:{select:xpPrApprovalSelect}}}}},
     rfq:{select:{companyId:true,projectId:true}},
     rfqLine:{select:{rfqId:true,purchaseRequestLineId:true,uomId:true}},
     supplierQuotation:{select:{companyId:true,supplierId:true,rfqId:true,currencyCode:true}},
@@ -39,7 +40,7 @@ export async function assertXpPoCommercial(context:XpAuthorityReadTransaction,bo
       l.rfq.companyId!==auth.companyId||l.rfq.projectId!==l.allocationProjectId||
       l.rfqLine.rfqId!==l.rfqId||l.rfqLine.purchaseRequestLineId!==l.purchaseRequestLineId||
       l.rfqLine.uomId!==l.uomId||l.purchaseRequestLine.uomId!==l.uomId)deny();
-   if(pr.cancelledAt||pr.approvalInstance?.approvalState!=='APPROVED'||
+   if(!hasXpApprovedDemand(pr,auth.companyId)||
       ![null,'APPROVED'].includes(l.purchaseRequestLine.reviewDecision))inactive();
    if(q.companyId!==auth.companyId||q.supplierId!==order.supplierId||q.rfqId!==l.rfqId||q.currencyCode!=='THB')
       throw new UnprocessableEntityException({code:'PO_SELECTED_QUOTE_THB_PROVENANCE_REQUIRED'});

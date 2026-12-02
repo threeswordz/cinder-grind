@@ -1,3 +1,4 @@
+import {hasXpApprovedDemand,xpPrApprovalSelect} from './xp-pr-approval-ancestry';
 import {ConflictException,ForbiddenException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import {ProjectAccessService} from '../projects/project-access.service';
@@ -11,7 +12,7 @@ const awardShape=Prisma.validator<Prisma.QuotationAwardInclude>()({
  supplier:{select:{id:true,companyId:true,isActive:true}},
  rfq:{select:{id:true,companyId:true,projectId:true}},
  rfqLine:{include:{purchaseRequestLine:{include:{
-  purchaseRequest:{include:{approvalInstance:{select:{approvalState:true}}}},
+  purchaseRequest:{include:{approvalInstance:{select:xpPrApprovalSelect}}},
   material:{select:{companyId:true,isActive:true}},
   uom:{select:{companyId:true,isActive:true}},
   wbs:{select:{projectId:true,isActive:true}},
@@ -83,7 +84,7 @@ function assertAward(a:Award,companyId:string,supplierId:string):void{
  if(a.supplierId!==supplierId||a.supplier.id!==supplierId||a.supplier.companyId!==companyId||!a.supplier.isActive||
    a.rfq.id!==a.rfqId||a.rfq.companyId!==companyId||a.rfqLine.id!==a.rfqLineId||a.rfqLine.rfqId!==a.rfqId||
    source.id!==a.rfqLine.purchaseRequestLineId||request.companyId!==companyId||request.projectId!==pid||
-   request.cancelledAt||request.approvalInstance?.approvalState!=='APPROVED'||
+   !hasXpApprovedDemand(request,companyId)||
    ![null,'APPROVED'].includes(source.reviewDecision)||
    quote.id!==a.supplierQuotationId||quote.companyId!==companyId||quote.rfqId!==a.rfqId||quote.supplierId!==supplierId||quote.currencyCode!=='THB'||
    ql.id!==a.supplierQuotationLineId||ql.supplierQuotationId!==quote.id||ql.rfqLineId!==a.rfqLineId||ql.uomId!==a.uomId||

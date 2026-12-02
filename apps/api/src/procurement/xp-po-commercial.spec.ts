@@ -9,7 +9,7 @@ function fixture(){
    allocationCompanyId:'co',allocationProjectId:projectId,rfqId:'rfq'+id,rfqLineId:'rl'+id,
    purchaseRequestLineId:'prl'+id,supplierQuotationId:'q'+id,supplierQuotationLineId:'ql'+id,
    uomId:'EA',quantity:D('2'),unitPrice:D('3000'),amount:D('6000'),
-   purchaseRequestLine:{uomId:'EA',quantity:D('2'),reviewDecision:'APPROVED',purchaseRequest:{companyId:'co',projectId,cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}}},
+   purchaseRequestLine:{uomId:'EA',quantity:D('2'),reviewDecision:'APPROVED',purchaseRequest:{id:'pr'+id,companyId:'co',projectId,cancelledAt:null,approvalInstanceId:'apr'+id,approvalInstance:{id:'apr'+id,companyId:'co',entityType:'PURCHASE_REQUEST',entityId:'pr'+id,approvalState:'APPROVED'}}},
    rfq:{companyId:'co',projectId},rfqLine:{rfqId:'rfq'+id,purchaseRequestLineId:'prl'+id,uomId:'EA'},
    supplierQuotation:{companyId:'co',supplierId:'s1',rfqId:'rfq'+id,currencyCode:'THB'},
    supplierQuotationLine:{supplierQuotationId:'q'+id,rfqLineId:'rl'+id,uomId:'EA',quantity:D('2')},
@@ -44,6 +44,8 @@ test('source Project, returned demand, unknown currency, insufficient quantity a
  for(const mutate of [
   (f:ReturnType<typeof fixture>)=>{f.bound.projectIds=['A'];},
   (f:ReturnType<typeof fixture>)=>{f.order.lines[0]!.purchaseRequestLine.reviewDecision='RETURNED';},
+  (f:ReturnType<typeof fixture>)=>{f.order.lines[0]!.purchaseRequestLine.purchaseRequest.approvalInstance.entityId='other-request';},
+  (f:ReturnType<typeof fixture>)=>{f.order.lines[0]!.purchaseRequestLine.purchaseRequest.approvalInstance.entityType='GOODS_RECEIPT';},
   (f:ReturnType<typeof fixture>)=>{f.order.lines[0]!.supplierQuotation.currencyCode='USD';},
   (f:ReturnType<typeof fixture>)=>{f.order.lines[0]!.quotationAward.quantity=D('1');},
   (f:ReturnType<typeof fixture>)=>{f.order.lines[0]!.amount=D('6001');},
