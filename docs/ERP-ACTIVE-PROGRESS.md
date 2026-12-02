@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- mac-bank-native-checkpoint -->
+
+**ERP 953.5h → 0h; 902.5h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac `ERP_BANK_CONSOLIDATED_NATIVE_PASS` and `ACC04_SELECTED_PAYMENT_NATIVE_PASS` at `33850bd868a2e1536b0de62c38dad0de70a7bfd8` (1/1 native PASS, fresh PG17.11 migrations). ACC04 67.5→65.5h; ERP 955.5→953.5h, 900h stretch gap53.5h. [Exact receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7350579295) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Finance/DATA/bank native receipts preserved; actual bank assignment/completeness, payment runs, governed exceptions, browser, accountant acceptance and independent review remain. No production authorization.
+
+---
+
 <!-- mac-data02-native-checkpoint -->
 
 **ERP 955.5h → 0h; 904.5h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac `DATA_INTAKE_CONSOLIDATED_NATIVE_PASS` at `ffcbbc3a859549cf9e64969df37977f647972ad3` (master 7/7, opening balances 1/1); DATA02 14.5→12h, ERP 958→955.5h, 900h stretch gap55.5h. [60-package ledger](https://github.com/threeswordz/cinder-grind/commit/25ff678954a0b31ef4f1a8642aa6dfa8956ab5e7) · [Exact native receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7350183806). Finance and DATA native proofs preserved; actual real-data import, bank native proof and independent review remain. No production authorization.
