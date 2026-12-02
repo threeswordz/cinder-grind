@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- mac-hr01-document-privacy-checkpoint -->
+
+**ERP 952h → 0h; 901h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac `ERP_HR01_CONSOLIDATED_BROWSER_PASS` at `ab29611dd2a50f51d002edaf5b4017f96d5330dd`, actual Chromium synthetic transport and prior unchanged web build. HR01 27.5→26h; ERP 953.5→952h, 900h stretch gap52h. [Exact receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7350941881) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Finance/DATA/bank proofs preserved. Independent review [#485](https://github.com/threeswordz/cinder-grind/pull/485) blocked by Codex review usage limit; no independent acceptance, human UAT or production authorization.
+
+---
+
 <!-- mac-bank-native-checkpoint -->
 
 **ERP 953.5h → 0h; 902.5h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac `ERP_BANK_CONSOLIDATED_NATIVE_PASS` and `ACC04_SELECTED_PAYMENT_NATIVE_PASS` at `33850bd868a2e1536b0de62c38dad0de70a7bfd8` (1/1 native PASS, fresh PG17.11 migrations). ACC04 67.5→65.5h; ERP 955.5→953.5h, 900h stretch gap53.5h. [Exact receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7350579295) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Finance/DATA/bank native receipts preserved; actual bank assignment/completeness, payment runs, governed exceptions, browser, accountant acceptance and independent review remain. No production authorization.
