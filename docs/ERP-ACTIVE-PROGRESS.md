@@ -16,7 +16,7 @@
 
 ACC08 discards a pending export whose scope or period queries fail before download, even when access is subsequently restored. Native Chromium, CSV 7/7 and TypeScript/Vite PASS. [Published source](https://github.com/threeswordz/cinder-grind/commit/51478742e6242eb3831e539852e9c78d6d4b3f5b) · [Evidence and package estimates](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336459348) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
 
-[Draft #484](https://github.com/threeswordz/cinder-grind/pull/484) batches the four tested commits for [independent DEC-022 review](https://github.com/threeswordz/cinder-grind/pull/484#issuecomment-7336455123). The reviewed XP head and trusted CHECK writer hold remain. Actual imports and opening balances, HR and payroll decisions, and real hosting, role activation and acceptance remain gated.
+[Draft #484](https://github.com/threeswordz/cinder-grind/pull/484) received [independent DEC-022 PASS](https://github.com/threeswordz/cinder-grind/pull/484#issuecomment-7336511210) on the exact four-commit head. [Review reconciliation](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336516475) records zero additional forecast retirement. The reviewed XP head and trusted CHECK writer hold remain. Actual imports and opening balances, HR and payroll decisions, and real hosting, role activation and acceptance remain gated.
 
 ---
 
