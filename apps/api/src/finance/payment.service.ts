@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
@@ -14,6 +15,8 @@ import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
+import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
+import { AllocatedDraftTarget, runAllocatedPaymentDraft } from './allocated-payment-draft';
 
 type Db = Prisma.TransactionClient | PrismaService;
 type AuditContext = { auth: AuthenticatedUserContext; correlationId?: string };
@@ -303,6 +306,95 @@ export class PaymentService {
           if (raced.createPayloadHash !== payloadHash) this.replayConflict();
           return this.visible(context.auth, raced.id, this.prisma);
         }
+      }
+      throw error;
+    }
+  }
+
+  // Atomic equivalent of creating a draft and allocating its entire amount.
+  // Existing ordinary create/add-allocation contracts and historical hashes are unchanged.
+  async createAllocated(
+    context: AuditContext, projectId: string, input: PaymentDraftInput, target: AllocatedDraftTarget,
+  ) {
+    this.assertDirection(input.direction);
+    this.assertAmount(input.amount);
+    this.assertTargetType(target.targetType);
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(target.targetId)) {
+      throw new UnprocessableEntityException({ code: 'PAYMENT_TARGET_INVALID' });
+    }
+    const targetId = target.targetId.toLowerCase();
+    const payloadHash = createHash('sha256').update(JSON.stringify([
+      'ALLOCATED_PAYMENT_V1', this.payloadHash(projectId, input), target.targetType, targetId,
+    ])).digest('hex');
+    try {
+      return await withXpAuthorityRead(this.prisma, context.auth, async ({ tx, auth }) => {
+        if (!['finance.payment.view', 'finance.payment.create', 'finance.payment.edit'].every(p => auth.permissions.includes(p))) {
+          throw new ForbiddenException({ code: 'PERMISSION_DENIED' });
+        }
+        await this.access.assertAccess(auth, projectId, tx);
+        return runAllocatedPaymentDraft(payloadHash, {
+          lookup: () => tx.payment.findFirst({
+            where: { companyId: auth.companyId, createdByUserId: auth.userId, createKey: input.createKey },
+            select: { id: true, createPayloadHash: true },
+          }),
+          conflict: () => this.replayConflict(),
+          create: async () => {
+            const company = await tx.company.findUniqueOrThrow({
+              where: { id: auth.companyId }, select: { baseCurrencyCode: true },
+            });
+            if (company.baseCurrencyCode !== 'THB') {
+              throw new UnprocessableEntityException({ code: 'PAYMENT_CURRENCY_UNSUPPORTED' });
+            }
+            await this.assertCounterparty(tx, auth.companyId, projectId, input);
+            await tx.numberSequence.createMany({
+              data: [{ companyId: auth.companyId, entityType: 'PAYMENT', sequenceCode: 'PAYMENT',
+                formatTemplate: 'PAYYYMM-###', resetRule: 'MONTHLY', nextValue: 1 }],
+              skipDuplicates: true,
+            });
+            const paymentNumber = await this.numbers.next(auth.companyId, 'PAYMENT', input.paymentDate, tx);
+            return tx.payment.create({ data: {
+              companyId: auth.companyId, projectId, paymentNumber,
+              paymentDirection: input.direction, paymentDate: input.paymentDate,
+              ...(input.supplierId ? { supplierId: input.supplierId } : {}),
+              ...(input.customerId ? { customerId: input.customerId } : {}),
+              ...(input.subcontractorId ? { subcontractorId: input.subcontractorId } : {}),
+              amount: input.amount, currencyCode: company.baseCurrencyCode,
+              paymentMethod: input.paymentMethod?.trim() || null, reference: input.reference?.trim() || null,
+              createKey: input.createKey, createPayloadHash: payloadHash, createdByUserId: auth.userId,
+            } });
+          },
+          reserve: async row => {
+            await this.assertTargetCapacity(tx, row, target.targetType, targetId, input.amount);
+            if (target.targetType === 'CLIENT_INVOICE') {
+              await tx.clientReceiptAllocation.create({ data: {
+                paymentId: row.id, clientInvoiceId: targetId, allocatedAmount: input.amount,
+              } });
+            } else if (target.targetType === 'SUPPLIER_INVOICE') {
+              await tx.supplierPaymentAllocation.create({ data: {
+                paymentId: row.id, supplierInvoiceId: targetId, allocatedAmount: input.amount,
+              } });
+            } else {
+              await tx.subcontractPaymentAllocation.create({ data: {
+                paymentId: row.id, subcontractCertificationId: targetId, allocatedAmount: input.amount,
+              } });
+            }
+          },
+          audit: async row => {
+            await this.audit.record({ ...context, auth, entityType: 'PAYMENT', entityId: row.id,
+              action: 'CREATE_DRAFT', newValues: { paymentNumber: row.paymentNumber, projectId,
+                direction: input.direction, amount: input.amount.toFixed(2) } }, tx);
+            await this.audit.record({ ...context, auth, entityType: 'PAYMENT', entityId: row.id,
+              action: 'ADD_ALLOCATION', newValues: { targetType: target.targetType,
+                targetId, amount: input.amount.toFixed(2) } }, tx);
+          },
+          read: id => this.visible(auth, id, tx),
+        });
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError &&
+          ['P2034', 'P2002'].includes(error.code)) {
+        throw new ConflictException({ code: 'PAYMENT_ALLOCATED_DRAFT_RETRY',
+          detail: 'Concurrent payment change. Reload and retry the same draft request key; do not create a second payment.' });
       }
       throw error;
     }

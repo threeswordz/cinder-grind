@@ -3150,6 +3150,34 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       /PAYMENT_HISTORY_DELETE_FORBIDDEN/,
     );
 
+    // ACC03/04 atomic receipt draft from a newly approved customer invoice.
+    const receiptSource = await clientFinance.create({ auth: makerAuth }, project.id, {
+      customerId: customer.id, invoiceDate: new Date('2026-10-06T00:00:00.000Z'),
+      createKey: randomUUID(), lines: [{ description: 'Atomic receipt fixture', amount: new Decimal('20.00') }],
+    });
+    await clientFinance.submit({ auth: makerAuth }, receiptSource.id, clientWorkflow.workflowCode, randomUUID());
+    await clientFinance.approve({ auth: checkerAuth }, receiptSource.id, randomUUID(), 'Approve atomic receipt source');
+    const allocatedAuth = { ...arAuth, permissions: ['finance.payment.view', 'finance.payment.create', 'finance.payment.edit'] };
+    const allocatedInput = {
+      direction: 'INBOUND' as const, paymentDate: new Date('2026-10-06T00:00:00.000Z'),
+      customerId: customer.id, amount: new Decimal('15.00'), createKey: randomUUID(),
+    };
+    const allocatedTarget = { targetType: 'CLIENT_INVOICE' as const, targetId: receiptSource.id };
+    const initialCount = await prisma.payment.count({ where: { companyId: company.id } });
+    await assert.rejects(() => payments.createAllocated({ auth: allocatedAuth }, project.id,
+      { ...allocatedInput, amount: new Decimal('21.00'), createKey: randomUUID() }, allocatedTarget), ConflictException);
+    assert.equal(await prisma.payment.count({ where: { companyId: company.id } }), initialCount);
+    const allocated = await payments.createAllocated({ auth: allocatedAuth }, project.id, allocatedInput, allocatedTarget);
+    assert.equal(allocated.state, 'DRAFT');
+    assert.equal(allocated.clientAllocations.length, 1);
+    assert.equal(allocated.clientAllocations[0]?.allocatedAmount.toFixed(2), '15.00');
+    assert.equal((await payments.createAllocated({ auth: allocatedAuth }, project.id, allocatedInput, allocatedTarget)).id, allocated.id);
+    await assert.rejects(() => payments.createAllocated({ auth: allocatedAuth }, project.id,
+      { ...allocatedInput, amount: new Decimal('14.00') }, allocatedTarget), ConflictException);
+    assert.equal(await prisma.payment.count({ where: { companyId: company.id } }), initialCount + 1);
+    assert.equal(await prisma.auditLog.count({ where: { companyId: company.id, entityId: allocated.id,
+      action: { in: ['CREATE_DRAFT', 'ADD_ALLOCATION'] } } }), 2);
+
     const auditRows = await prisma.auditLog.findMany({
       where: { companyId: company.id, entityType: 'PAYMENT' },
     });

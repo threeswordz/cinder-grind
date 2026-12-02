@@ -651,6 +651,15 @@ export const paymentApi = {
       '/finance/projects/' + projectId + '/payments',
       body,
     ),
+  createAllocated: (
+    projectId: string,
+    body: {
+      direction: PaymentDirection; paymentDate: string; amount: string; createKey: string;
+      supplierId?: string | null; customerId?: string | null; subcontractorId?: string | null;
+      paymentMethod?: string | null; reference?: string | null;
+      targetType: PaymentAllocationTarget; targetId: string;
+    },
+  ) => postAction<PaymentDetail>('/finance/projects/' + projectId + '/payments/allocated-draft', body),
   update: (
     paymentId: string,
     body: Partial<{
