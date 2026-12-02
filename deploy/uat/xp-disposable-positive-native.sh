@@ -5,20 +5,23 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 mode=${1:-native}
 signed_only=false
 isolated_worker=false
+restricted_runtime=false
 unset XP_TEST_SIGNED_CHECK_ONLY XP_TEST_WRITER_DATABASE_URL XP_CHECK_KEY_FILE XP_CHECK_BAD_KEY_FILE XP_CHECK_KEY_ID XP_CHECK_TARGET_ID
 unset XP_TEST_ISOLATED_CHECK_WORKER
+unset XP_TEST_RUNTIME_DATABASE_URL
 if [[ $mode == --signed-check ]]; then
   mode=--podman
   signed_only=true
   unset XP_BROWSER_BIN
-elif [[ $mode == --isolated-worker-native ]]; then
+elif [[ $mode == --isolated-worker-native || $mode == --restricted-runtime-native ]]; then
+  if [[ $mode == --restricted-runtime-native ]]; then restricted_runtime=true; fi
   mode=native
   signed_only=true
   isolated_worker=true
   unset XP_BROWSER_BIN
 fi
 if [[ $# -gt 1 || ( $mode != native && $mode != --podman ) ]]; then
-  echo "Usage: $0 [--podman|--signed-check|--isolated-worker-native]" >&2; exit 2
+  echo "Usage: $0 [--podman|--signed-check|--isolated-worker-native|--restricted-runtime-native]" >&2; exit 2
 fi
 unset XP_TEST_PODMAN_SERVER_ADDR
 if [[ $mode == native ]]; then
@@ -153,8 +156,21 @@ SQL
     mv "$XP_CHECK_KEY_FILE" "$tmp/worker-key/$XP_CHECK_KEY_ID.key"
     mv "$XP_CHECK_BAD_KEY_FILE" "$tmp/worker-bad-key/$XP_CHECK_KEY_ID.key"
     export XP_TEST_ISOLATED_CHECK_WORKER="$tmp"
+    if [[ $restricted_runtime == true ]]; then
+      runtime_password=$(node -p 'require("node:crypto").randomBytes(24).toString("hex")')
+      {
+        printf "CREATE ROLE xp_fixture_runtime LOGIN NOINHERIT PASSWORD '%s';\n" "$runtime_password"
+        cat "$repo/deploy/uat/xp-restricted-runtime-fixture.sql"
+      } | fixture_psql
+      export XP_TEST_RUNTIME_DATABASE_URL="postgresql://xp_fixture_runtime:$runtime_password@127.0.0.1:$port/$database?schema=public"
+      unset runtime_password
+    fi
     node --test dist/inventory/xp-disposable-positive.integration.spec.js
-    echo XP_ISOLATED_CHECK_WORKER_NATIVE_PASS
+    if [[ $restricted_runtime == true ]]; then
+      echo XP_RESTRICTED_RUNTIME_NATIVE_PASS
+    else
+      echo XP_ISOLATED_CHECK_WORKER_NATIVE_PASS
+    fi
   else
     node --test dist/authorization/xp-authority-transaction.spec.js dist/authorization/xp-root-binding.spec.js
     node --test dist/inventory/xp-disposable-positive.integration.spec.js

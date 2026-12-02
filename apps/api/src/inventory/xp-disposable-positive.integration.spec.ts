@@ -178,8 +178,11 @@ async function runBrowser(input:unknown){
 }
 
 test('disposable XP HTTP covers draft, revision and physical receiving through stock reversal',async t=>{
- const db=new PrismaService();
- const app=await NestFactory.create(DisposableXpApp,{logger:false});
+ const ownerUrl=process.env.DATABASE_URL;
+ assert.ok(ownerUrl,'Use the isolated native launcher');
+ const runtimeUrl=process.env.XP_TEST_RUNTIME_DATABASE_URL;
+ const db=new PrismaService({datasourceUrl:ownerUrl});
+ let app:Awaited<ReturnType<typeof NestFactory.create>>|undefined;
  try{
   await db.$connect();
   await admitFixture(db);
@@ -207,9 +210,39 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   }
   await db.systemSetting.create({data:{companyId:company.id,settingKey:'PUR10_NAMED_ACTORS_V1',
    settingValue:{jai:jai.user.id,khaimook:pm.user.id,ben:buyerChecker.user.id}}});
-  app.setGlobalPrefix('api/v1');
-  app.useGlobalFilters(new ProblemDetailsFilter());
-  await app.listen(0,'127.0.0.1');
+  if(runtimeUrl){
+   assert.ok(ownerUrl&&signedOnly&&process.env.XP_TEST_ISOLATED_CHECK_WORKER);
+   const runtime=new URL(runtimeUrl),owner=new URL(ownerUrl);
+   assert.equal(runtime.username,'xp_fixture_runtime');
+   assert.notEqual(runtime.username,owner.username);
+   assert.equal(runtime.protocol,owner.protocol);
+   assert.equal(runtime.host,owner.host);
+   assert.equal(runtime.pathname,owner.pathname);
+   assert.equal(runtime.search,owner.search);
+   process.env.DATABASE_URL=runtimeUrl;
+  }
+  try{
+   app=await NestFactory.create(DisposableXpApp,{logger:false,abortOnError:false});
+   app.setGlobalPrefix('api/v1');
+   app.useGlobalFilters(new ProblemDetailsFilter());
+   await app.listen(0,'127.0.0.1');
+  }finally{
+   process.env.DATABASE_URL=ownerUrl;
+  }
+  if(runtimeUrl){
+   const runtime=app.get(PrismaService);
+   const [catalog]=await runtime.$queryRaw<Array<Record<string,boolean>>>(xpRuntimeRoleSql);
+   for(const claim of ['safeLogin','noTriggerBypass','noMembership','notOwner','noDdl','auditAppendOnly','privateCheckHold']){
+    assert.equal(catalog?.[claim],true,claim);
+   }
+   const [writer]=await runtime.$queryRaw<{restricted:boolean}[]>`
+    SELECT session_user='xp_fixture_runtime'
+     AND NOT has_function_privilege(session_user,'public.xp_check_origin_record(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[])','EXECUTE')
+     AND NOT has_any_column_privilege(session_user,'public.xp_root_checks','INSERT,UPDATE')
+     AND NOT has_any_column_privilege(session_user,'public.xp_child_verified_bindings','INSERT,UPDATE') AS restricted`;
+   assert.equal(writer?.restricted,true);
+   await assert.rejects(assertXpRuntimeRole(runtime),/XP runtime role preflight HOLD/);
+  }
   const base=await app.getUrl()+'/api/v1';
   type Actor=Fixture['store'];
   async function call<T>(actor:Actor,path:string,method='GET',body?:unknown,expected=method==='POST'?201:200):Promise<T>{
@@ -238,6 +271,7 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    order=await call<Order>(buyer,path);
    assert.deepEqual(order.lines.map(line=>Number(line.quantity)).sort((x,y)=>x-y),expectedQuantities);
    await call(buyer,path+'/submit','POST',{...key(),expectedUpdatedAt:order.updatedAt,workflowCode:f.poWorkflow.workflowCode});
+   if(runtimeUrl)await call(buyer,path+'/decision','POST',{action:'APPROVE'},403);
    const decision=await call<{approvalState:string}>(buyerChecker,path+'/decision','POST',{action:'APPROVE'});
    assert.equal(decision.approvalState,'APPROVED');
   };
@@ -463,6 +497,7 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
     await call(store,receiptPath+'/submit','POST',{workflowCode:f.receiptWorkflow.workflowCode,...(converted?{conversionBusinessDate:'2026-11-19'}:{})});
     submittedReceipts.push(receipt);
     if(deferPosting)continue;
+    if(runtimeUrl)await call(store,receiptPath+'/decision','POST',{action:'APPROVE',postKey:randomUUID()},403);
     const posted=await call<{approvalState:string}>(pm,receiptPath+'/decision','POST',{action:'APPROVE',postKey:randomUUID()});
     assert.equal(posted.approvalState,'APPROVED');
     receiptHistory.push(receipt);
@@ -521,7 +556,7 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   await receive(central.id,[[project.id,18],[second.id,2]],true);
   await reversePosted();
   t.diagnostic('Central capture, missing evidence denial, check, return, recheck, GR and reversal verified');
-  if(signedOnly){
+  if(signedOnly&&!runtimeUrl){
    assert.equal(receiptHistory.length,2);
    assert.equal(await db.xpRootCheck.count(),2);
    assert.equal(await db.xpReceivingCheckOrigin.count(),2);
@@ -558,6 +593,11 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   assert.equal((await allocation(project.id)).remainingReceiptQuantity,'18.0000');
   t.diagnostic('Partial 10+8 deliveries reconciled against the same commitment and reversed');
   assert.equal(receiptHistory.length,6);
+  if(runtimeUrl){
+   assert.equal(await db.xpReceivingCheckOrigin.count(),await db.xpRootCheck.count());
+   t.diagnostic('Restricted API login handled PO and receiving writes. CHECK used its separate restricted writer.');
+   return;
+  }
 
   // Two independent physical deliveries can both be held and checked.
   // Only final stock posting consumes PO capacity; the losing approval
@@ -698,7 +738,6 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   }
   t.diagnostic('PUR10 independent actors, stale/self review denied, historical delivery block, clean final cancellation once and terminal return/rejection without Finance posting');
  }finally{
-  await app.close();
-  await db.$disconnect();
+  try{await app?.close();}finally{await db.$disconnect();}
  }
 });
