@@ -5,6 +5,7 @@ import { AuthenticatedUserContext } from '../auth/auth.types';
 import { AuditService } from '../audit/audit.service';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { renderCashFlowCsv } from './cash-flow-csv';
+import { cashFlowExportReconciled } from './cash-flow-export-integrity';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 
@@ -434,6 +435,12 @@ export class CashFlowService {
         throw new ForbiddenException({ code: 'PERMISSION_DENIED' });
       }
       const report = await this.readProjectCashFlow(tx, auth, projectId, period, CASH_FLOW_EXPORT_ROW_LIMIT);
+      if (!cashFlowExportReconciled(report)) {
+        throw new UnprocessableEntityException({
+          code: 'CASH_FLOW_EXPORT_INCONSISTENT',
+          detail: 'Payment amounts, allocations or totals do not reconcile; export withheld.',
+        });
+      }
       const csv = renderCashFlowCsv(report.rows);
       await this.audit.record({
         ...context, auth, entityType: 'PROJECT', entityId: projectId, action: 'EXPORT_PROJECT_CASH_FLOW',

@@ -6,6 +6,7 @@ cd "$repo"
 node --experimental-strip-types --test \
   apps/api/src/finance/accounts-receivable-csv.test.mjs \
   apps/api/src/finance/cash-flow-csv.test.mjs \
+  apps/api/src/finance/cash-flow-export-integrity.test.mjs \
   apps/web/src/finance/finance-balance-summary.test.mjs \
   apps/web/src/finance/finance-balance-filter.test.mjs \
   apps/web/src/finance/retention-summary.test.mjs \

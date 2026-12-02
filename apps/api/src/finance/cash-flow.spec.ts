@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client';
 
 import { REQUIRED_PERMISSIONS_KEY } from '../authorization/permissions.decorator';
 import { CashFlowController } from './cash-flow.controller';
+import { cashFlowExportReconciled } from './cash-flow-export-integrity';
 import {
   CashFlowSourceRow,
   deriveProjectCashFlow,
@@ -104,6 +105,7 @@ test('V0.6-E cash flow counts each approved Payment once independent of allocati
     'SGD',
   );
 
+  assert.equal(cashFlowExportReconciled(result), true);
   assert.equal(result.rows.length, 3);
   assert.equal(result.baseCurrencyCode, 'SGD');
   assert.equal(result.rows[0]?.settlementStatus, 'UNALLOCATED');
@@ -202,4 +204,18 @@ test('V0.6-E ignores cancelled historical-currency Payment for cash-flow aggrega
   assert.equal(result.rows.length, 1);
   assert.equal(result.rows[0]?.id, 'current-currency');
   assert.equal(result.totals.outflowAmount.toFixed(2), '25.00');
+});
+
+test('ACC08 export guard rejects overallocated and unknown-direction derived reports', () => {
+  const report = deriveProjectCashFlow([source({
+    id: 'overallocated',
+    supplierAllocations: [{
+      allocatedAmount: new Prisma.Decimal('100.01'),
+      supplierInvoice: { id: 'si', supplierInvoiceNumber: 'SI-1', supplierReference: 'SUP-1' },
+    }],
+  })], 'SGD');
+  assert.equal(cashFlowExportReconciled(report), false);
+  assert.equal(cashFlowExportReconciled(deriveProjectCashFlow([
+    source({ id: 'unknown-direction', paymentDirection: 'UNKNOWN' }),
+  ], 'SGD')), false);
 });
