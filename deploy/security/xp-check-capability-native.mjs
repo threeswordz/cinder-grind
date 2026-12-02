@@ -43,6 +43,7 @@ const recordSig='xp_check_private.record_signed(uuid,uuid,uuid,uuid,uuid,text[],
 const helperSig='xp_check_private.assert_mac(uuid,text,text)';
 sql('CREATE ROLE xp_cap_runtime LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '+q(runtimePassword)+';'+
  'CREATE ROLE xp_cap_writer LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '+q(writerPassword)+';'+
+ 'GRANT USAGE ON SCHEMA public TO xp_cap_runtime,xp_cap_writer;'+
  'INSERT INTO xp_check_private.signing_keys(key_id,target_id,writer_role,key_bytes,active) VALUES ('+
  q(keyId)+','+q(targetId)+",'postgres',"+keySql+',true),('+q(wrongRoleKey)+','+q(targetId)+",'xp_cap_writer',"+keySql+',true);');
 const macCall=(id,b,sig)=>'xp_check_private.assert_mac('+q(id)+'::uuid,'+wireSql(b)+','+q(sig)+')';
@@ -90,4 +91,4 @@ try{
 }finally{await Promise.all([runtime.$disconnect(),writer.$disconnect()]);}
 assert.equal(sql('SELECT count(*) FROM public.xp_receiving_check_origins;'),'0');
 console.log('XP_PRIVATE_CHECK_CAPABILITY_NATIVE_PASS');
-console.log(JSON.stringify({postgres:'17.11',freshMigration:true,nodeSqlHmacAgreement:true,alteredWireDenied:true,wrongRoleDenied:true,inactiveKeyDenied:true,privateAclDriftDenied:true,restrictedDirectHelperDenied:true,missingCheckDenied:true,originsCreated:0,positiveFencedCheck:false,runtimeAdmission:false}));
+console.log(JSON.stringify({postgres:'17.11',freshMigration:true,nodeSqlHmacAgreement:true,alteredWireDenied:true,wrongRoleDenied:true,inactiveKeyDenied:true,privateAclDriftDenied:true,restrictedDirectHelperDenied:true,invalidCommandDenied:true,originsCreated:0,positiveFencedCheck:false,runtimeAdmission:false}));
