@@ -11,7 +11,12 @@ export function xpReadOptions<T>(scope:string,key:unknown[],queryFn:()=>Promise<
 }
 export function useXpRead<T>(scope:string,key:unknown[],queryFn:()=>Promise<T>,enabled=true){
  const q=useQuery(xpReadOptions(scope,key,queryFn,enabled));
- return {...q,data:enabled&&!q.isError&&!q.isFetching?q.data:undefined};
+ const error=q.error;
+ // Retained data can keep a form mounted with no visible output. It must
+ // never authorize an action or keep a form after a definitive denial.
+ const canRetain=!error||!(error instanceof ApiError)||error.status>=500||
+  shouldRetryXpRead(0,error.status,error.code);
+ return {...q,retainedData:canRetain?q.data:undefined,data:enabled&&!q.isError&&!q.isFetching?q.data:undefined};
 }
 type Outcome={data:unknown};
 type CommandContext={scope:string;status:XpCommandAttempt<Outcome>['status'];send:(work:()=>Promise<Outcome>,replay:boolean,onSaved:(data:unknown)=>void)=>void;retry:()=>void;refresh:()=>Promise<void>};

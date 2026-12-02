@@ -66,32 +66,43 @@ function DraftSubmit({order,scope,blocked=false}:{order:XpPo;scope:string;blocke
  const enabled=!blocked&&!c.locked&&current&&new Set(order.lines.map(l=>l.projectId)).size>=2;
  return <Stack direction="row"><TextField select label={t.workflow} value={current?workflow:''} disabled={blocked||c.locked||!workflows.data} onChange={e=>setWorkflow(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{workflows.data?.data.map(w=><MenuItem key={w.id} value={w.workflowCode}>{w.workflowName}</MenuItem>)}</TextField><Button data-testid="xp-submit-draft" disabled={!enabled} onClick={()=>{if(!enabled)return;const body={requestKey:crypto.randomUUID(),expectedUpdatedAt:order.updatedAt,workflowCode:workflow};c.send(()=>xpApi.submit(order.id,body),true);}}>{t.submit}</Button></Stack>;
 }
-function Draft({order,scope,actor,onSaved}:{order:XpPo;scope:string;actor:XpActor;onSaved:()=>void}){
+function Draft({order,scope,actor,onReset,current}:{order:XpPo;scope:string;actor:XpActor;onReset:()=>void;current:boolean}){
  const t=xpLabels[useContext(MonetaryLocaleContext)],originalHeader=Object.fromEntries(headerKeys.map(k=>[k,order[k]])) as XpHeader,
  originalException=order.supplierQuoteExceptionReason??'',originalLines:DraftLine[]=order.lines.map(l=>({lineId:l.id,quantity:l.quantity,unitPrice:l.unitPrice,wbsId:l.wbsId,costCodeId:l.costCodeId,remarks:l.remarks}));
- const [header,setHeader]=useState<XpHeader>(originalHeader),[exception,setException]=useState(originalException),[lines,setLines]=useState<DraftLine[]>(originalLines);
- const picker=useAwardSelection(scope,actor.permissions.includes('procurement.po.create'),order.supplierId);
+ const [edits,setEdits]=useState<{version:string;header:XpHeader;exception:string;lines:DraftLine[]}|null>(null);
+ const [awardVersion,setAwardVersion]=useState<string|null>(null);
+ const {header,exception,lines}=edits??{header:originalHeader,exception:originalException,lines:originalLines};
+ function change(patch:Partial<{header:XpHeader;exception:string;lines:DraftLine[]}>) {
+  setEdits(prev=>{
+   const next={...{version:order.updatedAt,header,exception,lines},...prev,...patch};
+   return xpDraftChanged(next.header,next.exception,next.lines,0,originalHeader,originalException,originalLines)?next:null;
+  });
+ }
+ const picker=useAwardSelection(scope,current&&actor.permissions.includes('procurement.po.create'),order.supplierId);
  const projectIds=[...new Set(order.lines.map(l=>l.projectId))];
- const queries=useQueries({queries:projectIds.map(p=>xpReadOptions(scope,['po-options',p],()=>purchaseOrdersApi.options(p)))});
+ const queries=useQueries({queries:projectIds.map(p=>xpReadOptions(scope,['po-options',p],()=>purchaseOrdersApi.options(p),current))});
  function optionsFor(projectId:string):PoOptions|undefined{
   const q=queries[projectIds.indexOf(projectId)];
   return q&&!q.isError&&!q.isFetching?q.data?.data:undefined;
  }
+ const c=useXpCommand(scope,onReset);
+ const stale=Boolean((edits&&edits.version!==order.updatedAt)||(picker.chosen.length&&awardVersion!==order.updatedAt));
+ if(!current)return null;
+ if(stale)return <Alert severity="warning">{t.draftChangedElsewhere}<Button disabled={c.locked} onClick={onReset}>{t.discardDraftEdits}</Button></Alert>;
  const codingValid=order.lines.every((line,index)=>xpDraftCoding(lines[index]!,optionsFor(line.projectId)).valid);
- const c=useXpCommand(scope,onSaved);
  const commercial=xpDraftCommercial(header,exception,lines,picker.chosen.length);
  const dirty=xpDraftChanged(header,exception,lines,picker.chosen.length,originalHeader,originalException,originalLines);
  const canSave=dirty&&!c.locked&&picker.selection.valid&&codingValid&&commercial.valid;
  return <Stack spacing={1}>
-  {headerKeys.map(k=><TextField key={k} label={t[k]} value={header[k]??''} error={commercial.invalidHeader.includes(k)} disabled={c.locked} onChange={e=>setHeader(h=>({...h,[k]:e.target.value||null}))}/>)}
-  <TextField label={t.supplierQuoteExceptionReason} value={exception} error={exception.length>2000} disabled={c.locked} onChange={e=>setException(e.target.value)}/>
-  {order.lines.map((line,index)=><LineEditor key={line.id} line={line} draft={lines[index]!} options={optionsFor(line.projectId)} disabled={c.locked} change={p=>setLines(ls=>ls.map((l,i)=>i===index?{...l,...p}:l))}/>)}
-  {actor.permissions.includes('procurement.po.create')&&<AwardPicker picker={picker} disabled={c.locked}/>}
+  {headerKeys.map(k=><TextField key={k} label={t[k]} value={header[k]??''} error={commercial.invalidHeader.includes(k)} disabled={c.locked} onChange={e=>change({header:{...header,[k]:e.target.value||null}})}/>)}
+  <TextField label={t.supplierQuoteExceptionReason} value={exception} error={exception.length>2000} disabled={c.locked} onChange={e=>change({exception:e.target.value})}/>
+  {order.lines.map((line,index)=><LineEditor key={line.id} line={line} draft={lines[index]!} options={optionsFor(line.projectId)} disabled={c.locked} change={p=>change({lines:lines.map((l,i)=>i===index?{...l,...p}:l)})}/>)}
+  {actor.permissions.includes('procurement.po.create')&&<AwardPicker picker={{...picker,toggle:a=>{setAwardVersion(order.updatedAt);picker.toggle(a);}}} disabled={c.locked}/>}
   {!codingValid&&<Alert severity="warning">{t.codingUnavailable}</Alert>}
   {!commercial.valid&&<Alert severity="warning">{commercial.empty?t.draftEmpty:t.draftInvalid}</Alert>}
   {dirty&&<Alert severity="info">{t.draftUnsaved}</Alert>}
   <Button data-testid="xp-save-draft" variant="contained" disabled={!canSave} onClick={()=>{if(!canSave)return;const body={requestKey:crypto.randomUUID(),expectedUpdatedAt:order.updatedAt,header:{...header,supplierQuoteExceptionReason:exception||null},lines:lines.map(l=>l.remove?{lineId:l.lineId,remove:true as const}:l),addAwardIds:picker.chosen.map(x=>x.awardId)};c.send(()=>xpApi.edit(order.id,body),true);}}>{t.save}</Button>
-  <Button disabled={!dirty||c.locked} onClick={()=>{setHeader(originalHeader);setException(originalException);setLines(originalLines);picker.clear();}}>{t.discardDraftEdits}</Button>
+  <Button disabled={!dirty||c.locked} onClick={onReset}>{t.discardDraftEdits}</Button>
   {actor.permissions.includes('procurement.po.submit')&&<DraftSubmit order={order} scope={scope} blocked={dirty||!commercial.valid||!codingValid}/>}
  </Stack>;
 }
@@ -105,19 +116,22 @@ function Dispatch({order,scope,actor}:{order:XpPo;scope:string;actor:XpActor}){
  const live=useRef(false);useEffect(()=>{live.current=true;return ()=>{live.current=false;};},[]);
  const c=useXpCommand(scope,()=>{setReference('');setAck('');setFile(null);setType('');});
  async function downloadEvidence(eventId:string){setDownloadError(false);try{const {blob,fileName}=await xpApi.dispatchDownload(order.id,eventId);if(!live.current)return;const url=URL.createObjectURL(blob);try{const a=document.createElement('a');a.href=url;a.download=fileName??'evidence';a.click();}finally{URL.revokeObjectURL(url);}}catch{if(live.current)setDownloadError(true);}}
- const events=q.isError?[]:q.data?.data??[];
+ const events=q.data?.data??[];
+ const originals=events.filter(e=>e.kind==='DISPATCH');
+ const currentAck=isXpCurrentChoice(originals,ack,e=>e.id);
+ const canReport=actor.roleCodes.includes('PROCUREMENT_OFFICER')&&actor.permissions.includes('procurement.po.edit')&&(order.isCurrentApproved||originals.length>0);
  return <Stack spacing={1}><Alert severity="info">{t.manual}</Alert>{q.isError&&<Alert severity="error">{t.error}</Alert>}
   {downloadError&&<Alert severity="error">{t.error}</Alert>}
   {events.map(e=><Paper key={e.id} variant="outlined" sx={{p:1}}>{e.kind} · {e.channel} · {e.recipient} · {e.evidenceReference}{e.attachment&&actor.permissions.includes('documents.document.view')&&<Stack><Typography>{e.attachment.fileName} · {e.attachment.fileSizeBytes} B</Typography><Button data-testid={'xp-dispatch-evidence-'+e.id} onClick={()=>void downloadEvidence(e.id)}>{t.downloadEvidence}</Button></Stack>}</Paper>)}
-  {actor.roleCodes.includes('PROCUREMENT_OFFICER')&&actor.permissions.includes('procurement.po.edit')&&<>
+  {canReport&&<>
    <TextField select label={t.dispatch} value={kind} disabled={c.locked} onChange={e=>setKind(e.target.value as XpDispatch['kind'])}><MenuItem value="DISPATCH">{t.dispatch}</MenuItem><MenuItem value="ACKNOWLEDGMENT">{t.ack}</MenuItem></TextField>
    <TextField select label={t.channel} value={channel} disabled={c.locked} onChange={e=>setChannel(e.target.value as XpDispatch['channel'])}><MenuItem value="EMAIL">EMAIL</MenuItem><MenuItem value="LINE">LINE</MenuItem></TextField>
-   {kind==='ACKNOWLEDGMENT'&&<TextField select label={t.original} value={ack} disabled={c.locked} onChange={e=>setAck(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{events.filter(e=>e.kind==='DISPATCH').map(e=><MenuItem key={e.id} value={e.id}>{e.recordedAt} · {e.recipient}</MenuItem>)}</TextField>}
+   {kind==='ACKNOWLEDGMENT'&&<TextField select label={t.original} value={currentAck?ack:''} disabled={c.locked||!q.data} onChange={e=>setAck(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{originals.map(e=><MenuItem key={e.id} value={e.id}>{e.recordedAt} · {e.recipient}</MenuItem>)}</TextField>}
    <TextField label={t.recipient} value={recipient} disabled={c.locked} onChange={e=>setRecipient(e.target.value)}/><TextField label={t.reference} value={reference} disabled={c.locked} onChange={e=>setReference(e.target.value)}/>
    {canAttach&&<><TextField select label={t.documentType} value={typeCurrent?type:''} disabled={c.locked||!types.data} onChange={e=>setType(e.target.value)}><MenuItem value="">{t.choose}</MenuItem>{types.data?.data.map(d=><MenuItem key={d.id} value={d.id}>{d.documentTypeCode} · {d.documentTypeName}</MenuItem>)}</TextField>
    <Button component="label" disabled={c.locked}>{t.file}<input hidden type="file" accept="application/pdf,image/png,image/jpeg" onChange={e=>{setFile(e.target.files?.[0]??null);e.target.value='';}}/></Button>
    {file&&<Stack direction="row"><Typography>{file.name}</Typography><Button disabled={c.locked} onClick={()=>setFile(null)}>{t.remove}</Button></Stack>}</>}
-   <Button disabled={c.locked||!q.data||Boolean(file&&(!typeCurrent||!canAttach))||recipient.trim().length<3||reference.trim().length<3||(kind==='ACKNOWLEDGMENT'?!events.some(e=>e.id===ack&&e.kind==='DISPATCH'):!order.isCurrentApproved)} onClick={()=>{const body={requestKey:crypto.randomUUID(),kind,channel,recipient,evidenceReference:reference,acknowledgesEventId:kind==='ACKNOWLEDGMENT'?ack:null};const selected=file;c.send(()=>selected?xpApi.dispatchEvidence(order.id,{...body,documentTypeId:type},selected):xpApi.dispatch(order.id,body),true);}}>{kind==='DISPATCH'?t.dispatch:t.ack}</Button>
+   <Button disabled={c.locked||!q.data||Boolean(file&&(!typeCurrent||!canAttach))||recipient.trim().length<3||reference.trim().length<3||(kind==='ACKNOWLEDGMENT'?!currentAck:!order.isCurrentApproved)} onClick={()=>{const body={requestKey:crypto.randomUUID(),kind,channel,recipient,evidenceReference:reference,acknowledgesEventId:kind==='ACKNOWLEDGMENT'?ack:null};const selected=file;c.send(()=>selected?xpApi.dispatchEvidence(order.id,{...body,documentTypeId:type},selected):xpApi.dispatch(order.id,body),true);}}>{kind==='DISPATCH'?t.dispatch:t.ack}</Button>
   </>}
  </Stack>;
 }
@@ -143,22 +157,44 @@ function CancellationCase({order,scope}:{order:XpPo;scope:string}){
    <Button data-testid="xp-cancel-finalize" color="error" disabled={c.locked||!agreed||!noDeposit||!noDelivery||evidence.trim().length<10} onClick={()=>c.send(()=>xpApi.cancellationFinalize(order.id,{expectedVersion:state.version,expectedPreviousEventId:previous,supplierAgreementEvidence:evidence.trim(),supplierAgreed:true,noDepositOrPenalty:true,noDeliveryOrInvoice:true}))}>{t.finalizeCancel}</Button></>}
  </Stack></Paper>;
 }
-function Detail({id,scope,actor,onOpen}:{id:string;scope:string;actor:XpActor;onOpen:(id:string)=>void}){
+function CommitmentSummary({lines}:{lines:XpPoLine[]}){
+ const t=xpLabels[useContext(MonetaryLocaleContext)];
+ const subtotals=new Map<string,{label:string;amount:bigint}>();
+ for(const line of lines){
+  const existing=subtotals.get(line.projectId);
+  const amount=BigInt(line.amount.replace('.',''));
+  subtotals.set(line.projectId,{label:line.projectCode+' · '+line.projectName,amount:(existing?.amount??0n)+amount});
+ }
+ const total=[...subtotals.values()].reduce((sum,project)=>sum+project.amount,0n);
+ function thb(amount:bigint){
+  const digits=amount.toString().padStart(9,'0');
+  return 'THB '+digits.slice(0,-8)+'.'+digits.slice(-8);
+ }
+ return <Paper variant="outlined" sx={{p:1}}><Stack>
+  <Typography>{t.commitmentSubtotal} · {thb(total)}</Typography>
+  {[...subtotals].map(([id,{label,amount}])=><Typography key={id}>{label} · {thb(amount)}</Typography>)}
+ </Stack></Paper>;
+}
+function Detail({id,scope,actor,onOpen,parentCurrent}:{id:string;scope:string;actor:XpActor;onOpen:(id:string)=>void;parentCurrent:boolean}){
  const t=xpLabels[useContext(MonetaryLocaleContext)],q=useXpRead(scope,['order',id],()=>xpApi.order(id)),[reason,setReason]=useState(''),[comment,setComment]=useState(''),[pdfError,setPdfError]=useState(false);
  const live=useRef(false);useEffect(()=>{live.current=true;return ()=>{live.current=false;};},[]);
  const c=useXpCommand(scope,data=>{const next=savedId(data);if(next&&next!==id)onOpen(next);});
- if(q.isError)return <Alert severity="error">{t.error}</Alert>;
- const o=q.data?.data;if(!o)return null;
- const latest=o.isLatest,draft=!o.submittedAt&&!o.cancelledAt&&latest;
+ const [draftVersion,setDraftVersion]=useState(0);
+ const o=q.retainedData?.data;
+ if(!o)return q.isError?<Alert severity="error">{t.error}</Alert>:null;
+ const current=parentCurrent&&Boolean(q.data),latest=o.isLatest,draft=!o.submittedAt&&!o.cancelledAt&&latest;
+ const showDraft=draft&&actor.permissions.includes('procurement.po.edit');
  async function download(){setPdfError(false);try{const {blob,fileName}=await xpApi.pdf(id);if(!live.current)return;const url=URL.createObjectURL(blob);try{const a=document.createElement('a');a.href=url;a.download=fileName??'purchase-order.pdf';a.click();}finally{URL.revokeObjectURL(url);}}catch{if(live.current)setPdfError(true);}}
- return <Paper variant="outlined" sx={{p:2}}><Stack spacing={2}><Typography variant="h6">{o.displayNumber??o.poNumber} · {t.revision} {o.revisionNo} · THB</Typography><Typography>{t.status}: {o.cancelledAt?t.cancelled:o.approvalState??'DRAFT'}</Typography>
- {draft&&actor.permissions.includes('procurement.po.edit')?<Draft key={o.updatedAt} order={o} scope={scope} actor={actor} onSaved={()=>{}}/>:o.lines.map(l=><Paper key={l.id} variant="outlined" sx={{p:1}}><Typography>{l.projectCode} · {l.projectName}</Typography><Typography>{l.description} · {l.quantity} {l.uomCode} · THB {l.amount}</Typography>{l.receivedQuantity!==null&&<Typography>{t.receivedAcrossRevisions}: {l.receivedQuantity} {l.uomCode}</Typography>}{l.remainingReceiptQuantity!==null&&<Typography>{t.remainingReceiptQuantity}: {l.remainingReceiptQuantity} {l.uomCode}</Typography>}</Paper>)}
+ return <Paper variant="outlined" sx={{p:2}}><Stack spacing={2}>{q.isError&&<Alert severity="error">{t.error}</Alert>}{current&&<><Typography variant="h6">{o.displayNumber??o.poNumber} · {t.revision} {o.revisionNo} · THB</Typography><Typography>{t.status}: {o.cancelledAt?t.cancelled:o.approvalState??'DRAFT'}</Typography></>}
+ {showDraft&&<Draft key={draftVersion} order={o} scope={scope} actor={actor} current={current} onReset={()=>setDraftVersion(v=>v+1)}/>}
+ {current&&<>{!showDraft&&o.lines.map(l=><Paper key={l.id} variant="outlined" sx={{p:1}}><Typography>{l.projectCode} · {l.projectName}</Typography><Typography>{l.description} · {l.quantity} {l.uomCode} · THB {l.amount}</Typography>{l.receivedQuantity!==null&&<Typography>{t.receivedAcrossRevisions}: {l.receivedQuantity} {l.uomCode}</Typography>}{l.remainingReceiptQuantity!==null&&<Typography>{t.remainingReceiptQuantity}: {l.remainingReceiptQuantity} {l.uomCode}</Typography>}</Paper>)}
  {draft&&!actor.permissions.includes('procurement.po.edit')&&actor.permissions.includes('procurement.po.submit')&&<DraftSubmit order={o} scope={scope}/>}
  {latest&&!o.cancelledAt&&['APPROVED','REJECTED'].includes(o.approvalState??'')&&actor.permissions.includes('procurement.po.revise')&&<Stack><TextField label={t.reason} value={reason} disabled={c.locked} onChange={e=>setReason(e.target.value)}/><Button disabled={c.locked||!reason.trim()} onClick={()=>{const body={requestKey:crypto.randomUUID(),expectedUpdatedAt:o.updatedAt,reason};c.send(()=>xpApi.revise(id,body),true);}}>{t.revise}</Button></Stack>}
  {o.approvalState==='SUBMITTED'&&actor.permissions.includes('procurement.po.approve')&&<Stack><TextField label={t.comment} value={comment} disabled={c.locked} onChange={e=>setComment(e.target.value)}/><Stack direction="row"><Button disabled={c.locked} onClick={()=>c.send(()=>xpApi.decide(id,{action:'APPROVE',comment}))}>{t.approve}</Button><Button disabled={c.locked} onClick={()=>c.send(()=>xpApi.decide(id,{action:'REJECT',comment}))}>{t.reject}</Button></Stack></Stack>}
+ {o.isCurrentApproved&&<CommitmentSummary lines={o.lines}/>}
  {o.isCurrentApproved&&<Button data-testid="xp-approved-pdf" onClick={()=>void download()}>{t.pdf}</Button>}{pdfError&&<Alert severity="error">{t.error}</Alert>}
- {latest&&o.approvalState==='APPROVED'&&actor.roleCodes.some(r=>['PROCUREMENT_OFFICER','PROJECT_MANAGER','MANAGEMENT'].includes(r))&&<CancellationCase key={scope+':'+o.id} order={o} scope={scope}/>}
- <Dispatch key={scope+':'+o.id} order={o} scope={scope} actor={actor}/>
+ {latest&&o.approvalState==='APPROVED'&&actor.roleCodes.some(r=>['PROCUREMENT_OFFICER','PROJECT_MANAGER','MANAGEMENT'].includes(r))&&<CancellationCase order={o} scope={scope}/>}
+ {o.approvalState==='APPROVED'&&<Dispatch order={o} scope={scope} actor={actor}/>}</>}
  </Stack></Paper>;
 }
 // Mounted only by the future admitted workspace; no App navigation changes.
@@ -199,6 +235,6 @@ function Workspace({scope,actor}:{scope:string;actor:XpActor}){
  <ProjectAllocations scope={scope}/>
  {actor.permissions.includes('procurement.po.create')&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><AwardPicker picker={picker} disabled={c.locked}/><TextField label={t.remarks} value={remarks} disabled={c.locked} onChange={e=>setRemarks(e.target.value)}/><Button disabled={c.locked||picker.chosen.length===0||!picker.selection.valid} onClick={()=>{if(!picker.selection.valid||picker.chosen.length===0)return;const body={requestKey:crypto.randomUUID(),awardIds:picker.chosen.map(x=>x.awardId),remarks:remarks||null};c.send(()=>xpApi.create(body),true);}}>{t.create}</Button></Stack></Paper>}
  {q.isError?<Alert severity="error">{t.error}</Alert>:<Paper variant="outlined" sx={{p:1}}><Stack>{q.data?.data.items.map(o=><Button key={o.id} data-testid={'xp-order-'+o.id} disabled={c.locked} onClick={()=>setOpen(o.id)}>{o.number} · {t.revision} {o.revisionNo} · {o.cancelledAt?t.cancelled:o.approvalState??'DRAFT'}</Button>)}<Stack direction="row"><Button disabled={c.locked||pages.length<2} onClick={()=>setPages(p=>p.slice(0,-1))}>{t.previous}</Button><Button disabled={c.locked||!q.data?.data.nextCursor} onClick={()=>setPages(p=>[...p,q.data!.data.nextCursor!])}>{t.next}</Button></Stack></Stack></Paper>}
- {open&&!q.isError&&<Detail key={open} id={open} scope={scope} actor={actor} onOpen={setOpen}/>}
+ {open&&(!q.isError||q.retainedData)&&<Detail key={open} id={open} scope={scope} actor={actor} onOpen={setOpen} parentCurrent={Boolean(q.data)}/>}
  </Stack>;
 }
