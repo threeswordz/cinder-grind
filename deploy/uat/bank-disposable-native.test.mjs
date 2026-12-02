@@ -38,9 +38,15 @@ test('canonical Payment approval, selected bank reconciliation, foreign scope an
   assert.equal(permissions.length,3);
   await prisma.rolePermission.createMany({data:permissions.map(x=>({roleId:role.id,permissionId:x.id}))});
   await prisma.userRole.create({data:{companyId,userId:checker.id,roleId:role.id}});
+  // Match the retained Payment DB authorization contract: independent maker and checker.
+  const makerRole=await prisma.role.create({data:{companyId,roleCode:'SYN_BANK_MAKER',roleName:'Synthetic maker'}});
+  const makerPermissions=await prisma.permission.findMany({where:{permissionCode:{in:['finance.payment.view','finance.payment.create','finance.payment.submit','finance.payment.cancel']}},select:{id:true}});
+  assert.equal(makerPermissions.length,4);
+  await prisma.rolePermission.createMany({data:makerPermissions.map(x=>({roleId:makerRole.id,permissionId:x.id}))});
+  await prisma.userRole.create({data:{companyId,userId:maker.id,roleId:makerRole.id}});
   const workflow=await prisma.approvalWorkflow.create({data:{companyId,workflowCode:'SYN_BANK_PAYMENT',entityType:'PAYMENT',workflowName:'Synthetic payment',steps:{create:{stepNo:1,stepName:'Checker',requiredApprovals:1,stepRoles:{create:{roleId:role.id}}}}}});
   const context=(actor,roleCodes=[])=>({auth:{sessionId:randomUUID(),userId:actor.id,companyId,email:actor.email,displayName:actor.displayName,roleCodes,permissions:[],csrfTokenHash:'0'.repeat(64)}});
-  const makerContext=context(maker),checkerContext=context(checker,[role.roleCode]);
+  const makerContext=context(maker,[makerRole.roleCode]),checkerContext=context(checker,[role.roleCode]);
   const service=new PaymentService(prisma,new ProjectAccessService(prisma,new ProjectScopeService(new AuthorizationService())),new ApprovalService(prisma),new AuditService(prisma),new NumberSequenceService(prisma));
   const draft=await service.create(makerContext,project.id,{direction:'INBOUND',paymentDate:new Date('2026-12-01'),customerId:customer.id,amount:new Prisma.Decimal('90071992547409.93'),reference:'SYN-REFERENCE',createKey:randomUUID()});
   await service.submit(makerContext,draft.id,workflow.workflowCode,randomUUID());
