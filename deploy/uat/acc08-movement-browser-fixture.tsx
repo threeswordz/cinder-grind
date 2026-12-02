@@ -9,7 +9,7 @@ const company=id('1'),foreign=id('2'),scope=id('3'),debit=id('5'),credit=id('6')
 const startDate='2026-11-01',endDate='2026-11-30',rootPath='/accounting/synthetic-scopes/'+scope;
 const accounts=[{id:debit,companyId:company,code:'SYN-DEBIT',name:'Synthetic debit',accountType:'ASSET',isActive:true},{id:credit,companyId:company,code:'SYN-CREDIT',name:'Synthetic credit',accountType:'EQUITY',isActive:true}];
 const report={periodId:period,startDate,endDate,locked:false,syntheticOnly:true,basis:'PERIOD_MOVEMENTS_ONLY',currencyCode:'THB',journalCount:1,rows:accounts.map((a,i)=>({accountId:a.id,accountCode:a.code,accountName:a.name,accountType:a.accountType,debit:i?'0.00':'11.02',credit:i?'11.02':'0.00',net:i?'-11.02':'11.02'})),totalDebit:'11.02',totalCredit:'11.02',balanced:true};
-let actor='viewer',mode='normal',reportReads=0,writes=0,transportError='',release=null,client=null,mountId=0;
+let actor='viewer',mode='normal',reportReads=0,writes=0,transportError='',release=null,client=null,mountId=0,denyMaster=false;
 const downloads=[],blobs=new Map();
 const create=URL.createObjectURL.bind(URL),revoke=URL.revokeObjectURL.bind(URL);
 URL.createObjectURL=b=>{const url=create(b);blobs.set(url,b);return url;};
@@ -23,7 +23,7 @@ window.fetch=async(url,options={})=>{
   if(options.credentials!=='include'||options.cache!=='no-store')throw Error('Unexpected transport');
   if(actor==='foreign'||actor==='none'||!p.startsWith(rootPath+'/'))return response(null,404);
   const route=p.slice(rootPath.length);
-  if(route==='/accounts')return response(accounts);
+  if(route==='/accounts')return denyMaster?response(null,403):response(accounts);
   if(route==='/periods')return response([{id:period,companyId:company,startDate,endDate,closedAt:null}]);
   if(route==='/projects'||route==='/periods/'+period+'/drafts'||route==='/periods/'+period+'/journals')return response([]);
   if(route==='/mapping')return response(null,404);
@@ -40,7 +40,7 @@ window.fetch=async(url,options={})=>{
 };
 const root=createRoot(document.getElementById('root'));
 function mount(kind,language='en'){
- actor=kind;client?.clear();client=new QueryClient({defaultOptions:{queries:{retry:false}}});setCsrfToken(null);
+ actor=kind;denyMaster=false;client?.clear();client=new QueryClient({defaultOptions:{queries:{retry:false}}});setCsrfToken(null);
  const user={id:id(kind==='foreign'?'d':kind==='none'?'e':'c'),companyId:kind==='foreign'?foreign:company,email:'synthetic@example.invalid',displayName:'Synthetic',roleCodes:[],permissions:kind==='none'?[]:['accounting.synthetic.view']};
  root.render(<QueryClientProvider key={++mountId} client={client}><Acc01SyntheticPanel user={user} scopeId={scope} language={language}/></QueryClientProvider>);
 }
@@ -62,6 +62,6 @@ window.__acc01={mount,activeLabel:'',activeIndex:0,locationOf,
  selectText:(label,index=0)=>norm(byLabel(label)[index]?.textContent),
  table:()=>[...document.querySelectorAll('tbody tr')].map(r=>[...r.querySelectorAll('td')].map(c=>norm(c.textContent))),
  state:()=>structuredClone({downloads,reportReads,writes,transportError,pending:!!release}),
- mode:v=>{mode=v;},release:()=>{const fn=release;release=null;fn?.();},
+ mode:v=>{mode=v;},denyMaster:v=>{denyMaster=v;},release:()=>{const fn=release;release=null;fn?.();},
  diagnostics:()=>({actor,transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client?.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
 mount('viewer');

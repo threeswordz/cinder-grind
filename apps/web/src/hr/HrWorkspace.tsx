@@ -215,7 +215,8 @@ export function HrWorkspace({ user }: { user: CurrentUser }) {
                 company.categories.includes(kind) &&
                 company.permissions.includes('hr.' + kind + '.view')))
             .map(kind => <HrPrivatePanel key={companyId + ':' + employeeId + ':' + kind}
-              companyId={companyId} employeeId={employeeId} category={kind} language={language}
+              userId={user.id} companyId={companyId} employeeId={employeeId} category={kind} language={language}
+              refreshAuthority={() => { void Promise.all([companiesQuery.refetch(), employeesQuery.refetch()]); }}
               revalidating={companiesQuery.isFetching || employeesQuery.isFetching}
               canManage={user.permissions.includes('hr.' + kind + '.manage') &&
                 companies.some(company => company.id === companyId &&

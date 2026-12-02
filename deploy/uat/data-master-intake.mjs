@@ -137,23 +137,36 @@ export function planMasterIntake(source,target){
 // and the existing planner controls every business and dependency decision.
 export function planMasterCsvIntake(source,target){
   const issues=[];
-  const snapshots=[];
-  for(const [side,bundle] of [['source',source],['target',target]]){
-    if(!shape(bundle,kinds)){
-      issues.push({side,kind:'snapshot',row:0,code:'CSV_BUNDLE_SHAPE'});
-      continue;
-    }
-    const snapshot={};
-    snapshots.push(snapshot);
-    for(const kind of kinds){
-      const fields=definitions[kind].fields;
-      const result=readMappedCsv(bundle[kind],fields);
-      if(result.issue)issues.push({side,kind,...result.issue});
-      else snapshot[kind]=result.rows;
+  const sourceSnapshot=parseCsvBundle(source,'source',issues);
+  const targetSnapshot=parseCsvBundle(target,'target',issues);
+  return issues.length?csvHold(issues):planMasterIntake(sourceSnapshot,targetSnapshot);
+}
+
+export function planMasterCsvAgainstSnapshot(source,target,companyCode){
+  const issues=[];
+  const snapshot=parseCsvBundle(source,'source',issues);
+  if(snapshot&&!issues.length){
+    for(const [kind,rows] of Object.entries(snapshot)){
+      for(const [index,row] of rows.entries()){
+        if(row.companyCode!==companyCode)issues.push({side:'source',kind,row:index+1,code:'SOURCE_COMPANY_MISMATCH'});
+      }
     }
   }
-  if(issues.length)return csvHold(issues);
-  return planMasterIntake(snapshots[0],snapshots[1]);
+  return issues.length?csvHold(issues):planMasterIntake(snapshot,target);
+}
+
+function parseCsvBundle(bundle,side,issues){
+  if(!shape(bundle,kinds)){
+    issues.push({side,kind:'snapshot',row:0,code:'CSV_BUNDLE_SHAPE'});
+    return;
+  }
+  const snapshot={};
+  for(const kind of kinds){
+    const result=readMappedCsv(bundle[kind],definitions[kind].fields);
+    if(result.issue)issues.push({side,kind,...result.issue});
+    else snapshot[kind]=result.rows;
+  }
+  return snapshot;
 }
 
 function csvHold(issues){
@@ -218,20 +231,24 @@ function csvValue(value,type){
   return value;
 }
 
+export async function readIntakeJson(stream){
+  const chunks=[];
+  let bytes=0;
+  for await(const chunk of stream){
+    bytes+=chunk.length;
+    if(bytes>32*1024*1024)throw Error('INTAKE_INPUT_SIZE');
+    chunks.push(chunk);
+  }
+  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
+}
+
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   // The command accepts a single UTF-8 JSON envelope on stdin. It has no
   // credentials, connector or target path and writes its plan to stdout.
   let result;
   try{
     if(process.argv.length!==2)throw Error();
-    const chunks=[];
-    let bytes=0;
-    for await(const chunk of process.stdin){
-      bytes+=chunk.length;
-      if(bytes>32*1024*1024)throw Error();
-      chunks.push(chunk);
-    }
-    const payload=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
+    const payload=await readIntakeJson(process.stdin);
     if(!shape(payload,['source','target']))throw Error();
     result=planMasterCsvIntake(payload.source,payload.target);
   }catch{

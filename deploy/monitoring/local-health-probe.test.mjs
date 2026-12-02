@@ -63,3 +63,27 @@ test('CLI reports health and a bounded optional backup declaration without treat
   assert.equal(oversized.result.backup.code,'BACKUP_RECEIPT_INVALID');
  },
 ));
+
+test('CLI emits a hold when a backup declaration stream stalls', {timeout:8000}, ()=>server(
+ (req,res)=>send(res,health(req.url.endsWith('/ready'))),
+ async origin=>{
+  const script=fileURLToPath(new URL('./local-health-probe.mjs',import.meta.url));
+  const child=spawn(process.execPath,[script,origin,'--backup-declaration'],{stdio:['pipe','pipe','ignore']});
+  try{
+   let stdout='';
+   child.stdout.setEncoding('utf8').on('data',chunk=>{stdout+=chunk;});
+   child.stdin.write('{"capturedAt":"PRIVATE_PARTIAL_INPUT');
+   const [exitCode]=await once(child,'close');
+   assert.equal(exitCode,1);
+   assert.doesNotMatch(stdout,/PRIVATE_PARTIAL_INPUT/u);
+   const result=JSON.parse(stdout);
+   assert.equal(result.status,'HOLD');
+   assert.equal(result.liveness.ok,true);
+   assert.equal(result.readiness.ok,true);
+   assert.equal(result.backup.code,'BACKUP_DECLARATION_TIMEOUT');
+  }finally{
+   child.stdin.destroy();
+   if(child.exitCode===null)child.kill();
+  }
+ },
+));

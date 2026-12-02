@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {constants} from 'node:fs';
 import {lstat,realpath,open,mkdir,readdir} from 'node:fs/promises';
 import {dirname,resolve,join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {encryptRecoveryArtifact,verifyEncryptedRecoveryArtifact} from './encrypted-recovery-artifact.mjs';
 export function planRecoverySet(manifest,{expectedRelease,manifestSha256,manifestBytes,readySha256,readyBytes}){
  const deny=()=>{throw Error('ENCRYPTED_RECOVERY_SET_HOLD');};
@@ -38,12 +39,15 @@ async function readSmall(file,max){
  const s=await lstat(file);
  need(s.isFile()&&s.nlink===1&&s.uid===process.getuid()&&!(s.mode&0o077)&&s.size>0&&s.size<=max);
  const f=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+ let bytes;
  try{
-  need(same(s,await f.stat()));const b=Buffer.alloc(s.size);
-  for(let offset=0;offset<b.length;){const {bytesRead}=await f.read(b,offset,b.length-offset,offset);need(bytesRead>0);offset+=bytesRead;}
-  const extra=Buffer.alloc(1);need((await f.read(extra,0,1,b.length)).bytesRead===0);
-  need(same(s,await f.stat())&&same(s,await lstat(file)));return b;
- }finally{await f.close();}
+  need(same(s,await f.stat()));bytes=Buffer.alloc(s.size);
+  for(let offset=0;offset<bytes.length;){const {bytesRead}=await f.read(bytes,offset,bytes.length-offset,offset);need(bytesRead>0);offset+=bytesRead;}
+  const extra=Buffer.alloc(1);
+  try{need((await f.read(extra,0,1,bytes.length)).bytesRead===0);}finally{extra.fill(0);}
+  need(same(s,await f.stat())&&same(s,await lstat(file)));return bytes;
+ }catch(error){bytes?.fill(0);throw error;}
+ finally{await f.close();}
 }
 const namesEqual=(actual,expected)=>actual.slice().sort().join('\0')===expected.slice().sort().join('\0');
 const disjoint=(a,b)=>a!==b&&!a.startsWith(b+'/')&&!b.startsWith(a+'/');
@@ -107,4 +111,37 @@ export async function verifyPairedRecoverySet({root,key,receiptSha256,manifestSh
   need(sha(await readSmall(join(root,'receipt.json'),8192))===receiptSha256);
   return {status:'ENCRYPTED_PAIRED_SET_AUTHENTICATED',artifactCount:4,manifestSha256,capturedAt:p.capturedAt,releaseCommit:expectedRelease,encryptedSetVerified:true,offsiteCopyVerified:false,restoreVerified:false,sourceCaptureIndependentlyVerified:false,productionAuthorized:false};
  }catch{hold();}finally{localKey?.fill(0);}
+}
+
+// The key file is supplied by the operator and kept outside both sets.
+// No key generation, scheduling, transfer or production setup occurs here.
+async function runCommand(args){
+ const [mode,expectedRelease,manifestSha256,keyFile,input,outputOrReceipt]=args;
+ const usage='Usage: encrypted-paired-recovery-set.mjs <encrypt|verify> <release SHA> <manifest SHA256> <private raw key file> <source or encrypted directory> <new target directory or receipt SHA256>';
+ if(args.length!==6||!['encrypt','verify'].includes(mode)){
+  console.error(usage);
+  return 2;
+ }
+ let key;
+ try{
+  need(/^[a-f0-9]{40}$/u.test(expectedRelease)&&SHA.test(manifestSha256));
+  need(resolve(keyFile)===keyFile&&disjoint(keyFile,input));
+  if(mode==='verify')need(SHA.test(outputOrReceipt));
+  else need(disjoint(keyFile,outputOrReceipt));
+  key=await readSmall(keyFile,32);
+  need(key.length===32);
+  const pins={key,manifestSha256,expectedRelease};
+  const result=mode==='encrypt'
+   ?await encryptPairedRecoverySet({...pins,source:input,target:outputOrReceipt})
+   :await verifyPairedRecoverySet({...pins,root:input,receiptSha256:outputOrReceipt});
+  console.log(JSON.stringify(result));
+  return 0;
+ }catch{
+  console.log(JSON.stringify({status:'HOLD',code:'ENCRYPTED_RECOVERY_SET_HOLD',productionAuthorized:false}));
+  return 1;
+ }finally{key?.fill(0);}
+}
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+ process.exitCode=await runCommand(process.argv.slice(2));
 }
