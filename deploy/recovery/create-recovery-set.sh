@@ -9,7 +9,7 @@ require_env RECOVERY_ROOT
 RECOVERY_ROOT="$(node "$RECOVERY_DIR/path-safety.mjs" recovery-root "$RECOVERY_ROOT" "$REPO_ROOT" "$STORAGE_ROOT")"
 export RECOVERY_ROOT
 
-for command_name in pg_dump psql tar node find; do
+for command_name in pg_dump pg_restore psql tar node find; do
   command -v "$command_name" >/dev/null || fail "required command not found: $command_name"
 done
 
@@ -43,8 +43,11 @@ set_dir="$RECOVERY_ROOT/$recovery_set_id"
 [[ ! -e "$set_dir" ]] || fail "recovery set already exists: $set_dir"
 mkdir -m 700 "$set_dir"
 
-PGPASSFILE="$source_pgpass_file" pg_dump --format=custom --no-owner --no-privileges --dbname="$native_database_url" > "$set_dir/database.dump"
+PGPASSFILE="$source_pgpass_file" pg_dump --format=custom --no-owner --no-privileges --exclude-table-data=xp_check_private.signing_keys --dbname="$native_database_url" > "$set_dir/database.dump"
 chmod 600 "$set_dir/database.dump"
+# Never archive live or inactive CHECK key material. Preserve table DDL and
+# historical CHECK origins; a restored target must provision its own fresh key.
+assert_xp_check_keyless_archive "$set_dir/database.dump"
 
 tar --create --gzip --directory="$STORAGE_ROOT" --file="$set_dir/documents.tar.gz" .
 chmod 600 "$set_dir/documents.tar.gz"
