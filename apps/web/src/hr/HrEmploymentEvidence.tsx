@@ -30,13 +30,14 @@ function EvidenceScope({companyId,employeeId,history,language,revalidating,refre
   useLayoutEffect(()=>{
     if(revalidating||!eligible){gate.invalidate();setRevealed(null);setBusy(false);setError(false);}
   },[gate,revalidating,eligible]);
+  const visible=()=>document.visibilityState==='visible';
   const reveal=async()=>{
-    if(revalidating||busy||!eligible||document.visibilityState==='hidden')return;
+    if(revalidating||busy||!eligible||!visible())return;
     const token=gate.begin(), revisionId=selected;
     setRevealed(null);setBusy(true);setError(false);
     try {
       const value=await revealHrEmploymentReason(companyId,employeeId,revisionId);
-      if(gate.accepts(token)&&document.visibilityState!=='hidden')setRevealed({revisionId,value});
+      if(gate.accepts(token)&&visible())setRevealed({revisionId,value});
     } catch(failure) {
       if(gate.accepts(token)){
         setError(true);

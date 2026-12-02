@@ -3,6 +3,7 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {HrWorkspace,HrDirectCorrection} from '/src/hr/HrWorkspace.tsx';
+import {HrEmploymentEvidence} from '/src/hr/HrEmploymentEvidence.tsx';
 import {setCsrfToken} from '/src/api/client.ts';
 
 const id=n=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
@@ -13,7 +14,7 @@ const attendanceRoute='/hr/companies/'+company+'/projects/'+project+'/attendance
 const permissions=['hr.employment.view','hr.employment.manage'];
 const revision=version=>({id:version.toString(16).padStart(8,'0')+'-0000-4000-8000-000000000001',version,payBasis:'MONTHLY',employmentForm:'PERMANENT',siteKind:'OFFICE',startDate:'2026-12-01',endDate:null,projectId:null,createdAt:'2026-12-01T00:00:00Z'});
 let revisions=[revision(1)],actor=actorA,mode='success',canManage=true,attempts=[],attendanceAttempts=[],transportError='',committed=new Map(),held=null;
-let correctionSaved=0;
+let correctionSaved=0,revealMode='success',revealCalls=0,revealHeld=null,revealRefresh=0;
 const check=(value,message)=>{if(!value)throw Error(message);};
 const reply=(data,status=200)=>new Response(JSON.stringify(status<400?{data}:{code:'SYN_DENIED',detail:'Synthetic result'}),{status,headers:{'content-type':'application/json','cache-control':'private, no-store'}});
 window.fetch=async(url,options={})=>{
@@ -41,6 +42,13 @@ window.fetch=async(url,options={})=>{
    revisions=[...revisions,revision(receipt.version)];committed.set(key,{raw,receipt});
    if(mode==='lost')return reply(null,503);
    return reply(receipt,201);
+  }
+  if(p===route+'/'+revision(1).id+'/reveal'&&method==='POST'){
+   check(new Headers(options.headers).get('X-CSRF-Token')==='synthetic-csrf'&&options.body==='{}'&&options.cache==='no-store'&&options.redirect==='error','Unsafe private reveal transport');
+   revealCalls++;
+   if(revealMode==='denied')return reply(null,403);
+   if(revealMode==='held')return new Promise(resolve=>{revealHeld=()=>resolve(reply({reason:'SYN-LATE-SECRET',hiringApprovalReference:'SYN-LATE-REF'}));});
+   return reply({reason:'SYN-PRIVATE-REASON',hiringApprovalReference:'SYN-PRIVATE-REF'});
   }
   if(p===attendanceRoute&&method==='POST'){
    check(new Headers(options.headers).get('X-CSRF-Token')==='synthetic-csrf','Missing correction CSRF');
@@ -131,6 +139,31 @@ async function main(){
  check(attendanceAttempts.length===0,'Invalid overlapping correction was sent');
  await input(startFields()[1],'120');await click('Confirm corrected snapshot');
  await until(()=>correctionSaved===1&&attendanceAttempts.length===1,'Valid touching correction did not complete');mark('ATTENDANCE_OVERLAP');
+ const evidenceHistory={employee:employeeRow,employment:{id:employment,currentVersion:1,revisions:[revision(1)]}};
+ const evidenceDraw=(revalidating=false)=>root.render(<HrEmploymentEvidence userId={actor} companyId={company} employeeId={employee} history={evidenceHistory} language="en" revalidating={revalidating} refreshAuthority={()=>{revealRefresh++;}}/>);
+ async function chooseEvidence(){
+   await input(await until(()=>document.querySelector('#root [role=combobox]'),'Missing evidence selector'));
+   const option=await until(()=>[...document.querySelectorAll('[role=option]')].find(n=>n.textContent.includes('#1 —')),'Missing revision option');
+   await input(option);
+   await until(()=>button('Reveal protected evidence')&&!document.querySelector('[role=listbox]'),'Evidence menu did not settle');
+ }
+ evidenceDraw();await chooseEvidence();
+ check(revealCalls===0&&!text().includes('SYN-PRIVATE-REASON'),'Private evidence loaded before explicit action');
+ await click('Reveal protected evidence');
+ await until(()=>text().includes('SYN-PRIVATE-REASON')&&text().includes('SYN-PRIVATE-REF'),'Authorized reason missing');
+ await click('Hide protected evidence');
+ await until(()=>!text().includes('SYN-PRIVATE-REASON')&&button('Reveal protected evidence'),'Hide failed');
+ revealMode='held';await click('Reveal protected evidence');await until(()=>revealHeld,'Missing in-flight reveal');
+ evidenceDraw(true);await until(()=>buttons('Reveal protected evidence')[0]?.disabled,'Revalidation did not block reveal');
+ revealHeld();await pause();evidenceDraw(false);
+ await until(()=>button('Reveal protected evidence'),'Revalidated reveal unavailable');
+ check(!text().includes('SYN-LATE-SECRET'),'Late response survived revalidation');
+ revealMode='denied';await click('Reveal protected evidence');
+ await until(()=>revealRefresh===1&&text().includes('Protected evidence is unavailable'),'Denial failed to refresh authority');
+ check(revealCalls===3&&!text().includes('SYN-PRIVATE-REASON')&&!text().includes('SYN-LATE-SECRET'),'Denial exposed evidence');
+ actor=actorA;evidenceDraw();
+ await until(()=>buttons('Reveal protected evidence')[0]?.disabled,'New actor inherited selected revision');
+ check(revealCalls===3&&!text().includes('SYN-PRIVATE-REF'),'New actor inherited private value');mark('EMPLOYMENT_EVIDENCE_REVEAL');
  document.body.dataset.result='PASS';
 }
 void main().catch(error=>{document.body.dataset.error=String(error);document.body.dataset.result='FAIL';});

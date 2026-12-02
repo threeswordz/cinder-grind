@@ -127,8 +127,8 @@ try {
           const field=await evaluate(`(()=>{const r=window.__hrR2Input;return r?.id===${id}&&typeof r.value==='string'?{value:r.value,focused:document.activeElement===r.node}:null;})()`);
           if(field){
             assert.ok(field.focused,'Text input must be focused by trusted pointer');
-            await cdp('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2});
-            await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2});
+            await cdp('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:process.platform==='darwin'?4:2,commands:['SelectAll']});
+            await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:process.platform==='darwin'?4:2});
             await cdp('Input.insertText',{text:field.value});
             assert.ok(await evaluate(`(()=>{const r=window.__hrR2Input;return r?.id===${id}&&r.node.value===r.value&&document.activeElement===r.node&&r.trusted===true;})()`),'Trusted text input not applied');
           }
