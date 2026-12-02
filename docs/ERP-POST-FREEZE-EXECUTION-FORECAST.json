@@ -2,103 +2,114 @@
   "currentAcceleratedCheckpoint": {
     "date": "2026-12-02",
     "timezone": "Asia/Singapore",
-    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7334427052",
-    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7313924585",
-    "branch": "work-erp-held-integrated-20261130",
-    "head": "13e14da58a0d73b9397807eae26308c8fff1830c",
-    "tree": "2149868d36d191a1480245e931c6a43fb78ab4f5",
-    "previousWorkingHours": 1037,
+    "sourceIssue": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336213651",
+    "previousForecastEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7334427052",
+    "branch": "work-data01-02-native-reconciliation-20261202",
+    "head": "f703258619176822746697058f17967dfba1e70d",
+    "tree": "e24c1d994a90cdd0e5e118a6ac01e71a10a2e312",
+    "previousWorkingHours": 1000,
     "newScopeHours": 0,
-    "retiredHours": 37,
-    "revisedWorkingHours": 1000,
+    "retiredHours": 3.5,
+    "revisedWorkingHours": 996.5,
     "unallocatedHours": 51,
-    "remainingToOneThousandHours": 0,
     "verifiedProof": {
-      "testedLocalCommit": "ae4a56dfa146baa4910b811655e196b10d3d0b4a",
-      "publishedTreeIdentical": true,
-      "focusedTestsPassed": 32,
-      "typescriptAndViteBuild": "PASS",
-      "reactTanStackChromiumChecksPassed": 10,
       "postgresVersion": "17.11",
-      "nativeChromiumJourneysPassed": 6,
-      "xpHttpTestsPassed": 1,
-      "legacyReceivingHttpTestsPassed": 7,
-      "markers": [
-        "XP_COMMAND_LIFECYCLE_BROWSER_PASS",
-        "ERP_XP_FRONTEND_CONSOLIDATED_PASS",
-        "ERP_XP_NATIVE_CONSOLIDATED_PASS"
-      ]
+      "freshPrismaMigrations": "PASS",
+      "nativeAndBoundaryTestsPassed": 5,
+      "changedPlannerTestsPassed": 37,
+      "publishedTreeIdentical": true
     },
     "acceptedNewPackages": 0,
     "actualLaborHours": null,
-    "correctiveReworkHours": null,
-    "earlierPackageSnapshot": "Prior checkpoint remains in the preceding overlay commit and previousForecastEvidence. Estimates represent future work; prior proof received no duplicate credit.",
     "events": [
       {
-        "id": "ERP-PROG-20261202-XP-02-HELD-COMMERCIAL-WORKFLOW",
+        "id": "ERP-PROG-20261202-DATA-01-NATIVE-RECONCILIATION",
         "date": "2026-12-02",
-        "package": "XP-02",
-        "before": 26,
-        "after": 4,
-        "retired": 22,
-        "source": "13e14da58a0d73b9397807eae26308c8fff1830c",
-        "basis": "Verified draft preservation, denial and stale version handling, saved-only submission, exact approved domestic commercial subtotal, and dispatch/cancellation/revision reconciliation in Chromium plus real Nest/PostgreSQL synthetic actor journeys.",
-        "next": "2h for independent review follow-up and 2h for role and revision verification after admission.",
+        "package": "DATA-01",
+        "before": 18,
+        "after": 16,
+        "retired": 2,
+        "source": "f703258619176822746697058f17967dfba1e70d",
+        "basis": "Native mapped master and Project reconciliation against the migrated read-only target.",
+        "next": "Approved source mappings and governed operator import path.",
         "formalAcceptance": false,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7334427052"
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336213651"
       },
       {
-        "id": "ERP-PROG-20261202-XP-03-HELD-RECEIVING-WORKFLOW",
+        "id": "ERP-PROG-20261202-DATA-02-NATIVE-RECONCILIATION",
         "date": "2026-12-02",
-        "package": "XP-03",
-        "before": 17.5,
-        "after": 2.5,
-        "retired": 15,
-        "source": "13e14da58a0d73b9397807eae26308c8fff1830c",
-        "basis": "Verified capture state, current destination, partial capacity, physical allocation, original request replay and write reconciliation in Chromium, with native central/direct/partial custody through independent check, GR and stock reversal.",
-        "next": "1h for review follow-up and 1.5h for receiving role smoke after the restricted writer gate.",
+        "package": "DATA-02",
+        "before": 19.5,
+        "after": 18,
+        "retired": 1.5,
+        "source": "f703258619176822746697058f17967dfba1e70d",
+        "basis": "Native supplier/employee and raw Cost BOQ reconciliation, exact satang conflict and private-field exclusion.",
+        "next": "Approved source mappings, governed write workflow and financial opening-balance rules.",
         "formalAcceptance": false,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7334427052"
-      }
-    ],
-    "affectedStageSlices": [
-      {
-        "name": "XP01–03",
-        "before": 49.5,
-        "after": 12.5
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336213651"
       }
     ],
     "affectedPackages": [
       {
+        "id": "DATA-01",
+        "before": 18,
+        "after": 16
+      },
+      {
+        "id": "DATA-02",
+        "before": 19.5,
+        "after": 18
+      }
+    ],
+    "unaffectedGatedPackages": [
+      {
         "id": "XP-01",
-        "before": 6,
-        "after": 6
+        "remaining": 6
       },
       {
         "id": "XP-02",
-        "before": 26,
-        "after": 4
+        "remaining": 4
       },
       {
         "id": "XP-03",
-        "before": 17.5,
-        "after": 2.5
+        "remaining": 2.5
+      },
+      {
+        "id": "HR-02",
+        "remaining": 1
+      },
+      {
+        "id": "HR-03",
+        "remaining": 4
+      },
+      {
+        "id": "ACC-01",
+        "remaining": 7
       }
     ],
     "independentReview": {
       "pullRequest": 483,
-      "status": "REQUESTED",
+      "status": "PASS",
       "head": "13e14da58a0d73b9397807eae26308c8fff1830c",
       "request": "https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7334429535",
       "previousReviewedHead": "24d425f10c22f40231bf12e91ebeac5cf43d4164",
-      "previousReceipt": "https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7314015375"
+      "previousReceipt": "https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7314015375",
+      "receipt": "https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7334467312"
     },
     "nextTargetPlan": {
-      "status": "INTERIM_FORECAST_TARGET_REACHED",
-      "targetWorkingHours": 1000,
-      "remainingRetirementToTarget": 0,
-      "firstGate": "Assess the single exact-head DEC-022 review on draft PR #483. Preserve the admission holds.",
+      "status": "DEVELOPMENT_IN_PROGRESS",
+      "targetDate": "2026-12-07",
+      "targetWorkingHours": 850,
+      "remainingRetirementToTarget": 146.5,
+      "firstGate": "Continue authorized recovery and monitoring development.",
       "decisionBlocker": "Restricted trusted CHECK writer architecture pending Owner decision."
+    },
+    "deadlineTargets": {
+      "2026-12-02": 1000,
+      "2026-12-07": 850,
+      "2026-12-14": 550,
+      "2026-12-21": 250,
+      "2026-12-31": 0
     }
   },
   "date": "2026-11-29",

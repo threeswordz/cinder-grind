@@ -1,5 +1,21 @@
 # Construction ERP — live countdown to 0 hours
 
+## 2 Dec 2026 SGT — DATA01/02 native reconciliation
+
+**ERP forecast 1,000h + 0h scope − 3.5h estimated retirement = 996.5h remaining.** The 7 December target is 850h, a gap of 146.5h. The reserve is 51h. Technical prototype 8/8, production readiness 3/10.
+
+| Package | Previous | Retired | Remaining | Outstanding |
+| --- | ---: | ---: | ---: | --- |
+| DATA-01 | 18h | 2h | 16h | Approved source mappings and governed operator import path |
+| DATA-02 | 19.5h | 1.5h | 18h | Governed write workflow and opening-balance rules |
+| **ERP total** | **1,000h** | **3.5h** | **996.5h** | 51h reserve included |
+
+The native dry run reads 15 mapped tables from one Company in disposable PostgreSQL 17.11. It returns a sanitized exact comparison receipt and performs no writes. Native and boundary checks 5/5, planner regressions 37/37. [Published source](https://github.com/threeswordz/cinder-grind/commit/f703258619176822746697058f17967dfba1e70d) · [Evidence and package estimates](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7336213651) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+XP01/02/03 remain 6h/4h/2.5h. [Exact-head GitHub Codex review PASS](https://github.com/threeswordz/cinder-grind/pull/483#issuecomment-7334467312). Trusted CHECK writer and runtime admission remain held. Protected main is `2424f872344f226ed7fa02e185a6b230d9e22a35`.
+
+---
+
 ## 2 Dec 2026 SGT — XP frontend and native verification
 
 **ERP forecast 1,037h + 0h scope − 37h estimated retirement = 1,000h remaining.** The interim forecast target is reached. Technical prototype **8/8**, production readiness **3/10**. The 31 December 2026 eight-role deadline remains RED.
