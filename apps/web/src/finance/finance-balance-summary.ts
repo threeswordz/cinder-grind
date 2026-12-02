@@ -32,3 +32,22 @@ export function summarizeFinanceBalances(rows: readonly BalanceRow[]) {
     return { currencyCode, count: t.count, invoiceAmount: format(t.invoice), allocatedAmount: format(t.allocated), outstandingAmount: format(t.outstanding) };
   });
 }
+
+export type BalanceListFilter = 'all' | 'outstanding' | 'settled' | 'negative' | 'invalid';
+
+export function isBalanceListFilter(value: string): value is BalanceListFilter {
+  return value === 'all' || value === 'outstanding' || value === 'settled' || value === 'negative' || value === 'invalid';
+}
+
+function balanceStatus(row: BalanceRow): Exclude<BalanceListFilter, 'all'> {
+  const invoice = units(row.totalAmount), allocated = units(row.allocatedAmount), outstanding = units(row.outstandingAmount);
+  if (!row.id || !/^[A-Z]{3}$/.test(row.currencyCode) || invoice === null || allocated === null || outstanding === null || invoice < 0n || allocated < 0n || invoice - allocated !== outstanding) return 'invalid';
+  return outstanding > 0n ? 'outstanding' : outstanding === 0n ? 'settled' : 'negative';
+}
+
+export function filterFinanceBalances<T extends BalanceRow>(rows: readonly T[], search: string, status: BalanceListFilter, labels: (row: T) => readonly string[]): T[] {
+  const normalize = (value: string) => value.normalize('NFC').toLowerCase();
+  const needle = normalize(search.trim());
+  return rows.filter(row => (status === 'all' || balanceStatus(row) === status) &&
+    (!needle || labels(row).some(label => normalize(label).includes(needle))));
+}
