@@ -2,6 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { safeHashEquals, sha256Hex } from '../auth/crypto.util';
 import { PrismaService } from '../prisma/prisma.service';
 
 // XP-D01 isolated integration candidate. Do not merge/deploy until all authority
@@ -38,10 +39,16 @@ function snapshot(auth: AuthenticatedUserContext): RequestIdentity {
   };
 }
 
-async function resolveLive(tx: Prisma.TransactionClient, original: RequestIdentity, requireEmployee = true) {
+type CheckCredentials = Readonly<{ companyId: string; sessionToken: string; csrfToken: string }>;
+
+async function resolveLive(tx: Prisma.TransactionClient, original: RequestIdentity | CheckCredentials, requireEmployee = true) {
+  const credential = 'sessionToken' in original ? original : undefined;
+  const snapshotIdentity = 'sessionId' in original ? original : undefined;
   const session = await tx.userSession.findUnique({
-    where: { id: original.sessionId },
+    where: credential ? { tokenHash: sha256Hex(credential.sessionToken) } : { id: snapshotIdentity!.sessionId },
     select: {
+      id: true,
+      csrfTokenHash: true,
       revokedAt: true,
       expiresAt: true,
       user: {
@@ -73,9 +80,10 @@ async function resolveLive(tx: Prisma.TransactionClient, original: RequestIdenti
     },
   });
   if (!session || session.revokedAt || session.expiresAt.getTime() <= Date.now()) denied();
+  if (credential && (!session.id || !/^[0-9a-f]{64}$/.test(session.csrfTokenHash) || !safeHashEquals(session.csrfTokenHash, credential.csrfToken))) denied();
   const user = session.user;
   if (
-    user.id !== original.userId || user.companyId !== original.companyId ||
+    (snapshotIdentity && user.id !== snapshotIdentity.userId) || user.companyId !== original.companyId ||
     !user.isActive || !user.company.isActive || user.company.id !== original.companyId ||
     (requireEmployee && (!user.employee?.isActive || user.employee.companyId !== original.companyId))
   ) denied();
@@ -85,18 +93,19 @@ async function resolveLive(tx: Prisma.TransactionClient, original: RequestIdenti
     companyId !== original.companyId || role.companyId !== original.companyId,
   )) denied();
   const roles = user.userRoles.map(({ role }) => role).filter((role) => role.isActive);
+  const currentRoles = roles.map((role) => role.roleCode);
+  const currentPermissions = roles.flatMap((role) => role.rolePermissions.map(({ permission }) => permission.permissionCode));
   const effective: AuthenticatedUserContext = {
-    sessionId: original.sessionId,
+    sessionId: snapshotIdentity ? snapshotIdentity.sessionId : session.id,
     userId: user.id,
     companyId: user.companyId,
     email: user.email,
     displayName: user.displayName,
-    roleCodes: intersection(original.roleCodes, roles.map((role) => role.roleCode)),
-    permissions: intersection(original.permissions, roles.flatMap((role) =>
-      role.rolePermissions.map(({ permission }) => permission.permissionCode),
-    )),
-    // Retain request CSRF context; never select or disclose token hashes from DB.
-    csrfTokenHash: original.csrfTokenHash,
+    roleCodes: intersection(snapshotIdentity?.roleCodes ?? currentRoles, currentRoles),
+    permissions: intersection(snapshotIdentity?.permissions ?? currentPermissions, currentPermissions),
+    // Ordinary calls retain the request snapshot. The isolated worker validates
+    // the current CSRF token itself and never returns its authority context.
+    csrfTokenHash: snapshotIdentity ? snapshotIdentity.csrfTokenHash : session.csrfTokenHash,
   };
   return { effective, expiresAt: session.expiresAt };
 }
@@ -133,6 +142,35 @@ export async function withXpAuthorityRead<T>(
     // from the callback so a late expiry rolls back DB effects too.
     if (expiresAt.getTime() <= Date.now()) denied();
     return result;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
+
+// Isolated CHECK executor only: accept credentials, never caller-supplied
+// session/user IDs, roles, permissions or proof claims. The Company ID is an
+// untrusted lock hint until the token-derived identity matches under the fence.
+// Keep the bearer and CSRF token in memory, never in SQL logs or receipts.
+export async function withXpCheckCredentials(
+  prisma: PrismaService, supplied: CheckCredentials,
+  work: (context: XpAuthorityReadTransaction) => Promise<void>,
+): Promise<void> {
+  const credential: CheckCredentials = {
+    companyId: supplied.companyId, sessionToken: supplied.sessionToken, csrfToken: supplied.csrfToken,
+  };
+  if (typeof credential.companyId !== 'string' ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(credential.companyId) ||
+      ![credential.sessionToken, credential.csrfToken].every(value =>
+        typeof value === 'string' && value.length === 43 && /^[A-Za-z0-9_-]{43}$/.test(value))) denied();
+  await prisma.$transaction(async tx => {
+    const rows = await tx.$queryRaw<{ epoch: bigint }[]>`
+      SELECT public.xp_authority_epoch_shared(${credential.companyId}::uuid) AS epoch
+    `;
+    if (rows.length !== 1 || typeof rows[0]?.epoch !== 'bigint' || rows[0].epoch < 0n) denied();
+    const { effective, expiresAt } = await resolveLive(tx, credential);
+    if (!effective.roleCodes.includes('PROCUREMENT_OFFICER') ||
+      !['inventory.receiving.view','inventory.receiving.check','inventory.receipt.view','documents.document.view']
+        .every(permission => effective.permissions.includes(permission))) denied();
+    await work({ tx, auth: effective, epoch: rows[0].epoch });
+    if (expiresAt.getTime() <= Date.now()) denied();
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
