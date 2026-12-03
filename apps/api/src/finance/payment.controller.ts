@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -260,6 +261,7 @@ export class PaymentController {
   }
 
   @Get('projects/:projectId/payment-runs')
+  @Header('Cache-Control','private, no-store')
   @UseGuards(AuthGuard, PermissionGuard)
   @RequirePermissions('finance.payment.view')
   async recentRuns(@Req() r: AuthenticatedRequest,

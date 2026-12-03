@@ -619,7 +619,13 @@ export type PaymentDetail = {
   } | null;
 };
 
+export type PaymentRunHistory = {
+  projectId:string;
+  hasMore:boolean;
+  runs:{id:string;submittedAt:string;workflowCode:string;members:{paymentId:string;paymentNumber:string;amount:string;currencyCode:'THB';state:string}[]}[];
+};
 export const paymentApi = {
+  recentRuns: (projectId:string) => apiRequest<Data<PaymentRunHistory>>('/finance/projects/'+projectId+'/payment-runs',{cache:'no-store'}),
   projects: () =>
     apiRequest<Data<FinanceProject[]>>('/finance/payment-projects'),
   workflows: () =>

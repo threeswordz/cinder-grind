@@ -774,7 +774,7 @@ export class PaymentService {
         try{members=projectRunReadback(auth.companyId,projectId,receipt.actorUserId,run,rows);}catch{throw invalid();}
         runs.push({id:receipt.id,submittedAt:receipt.occurredAt,workflowCode:run.workflowCode,members});
       }
-      return {runs,hasMore:receipts.length>20};
+      return {projectId,runs,hasMore:receipts.length>20};
     });
   }
 

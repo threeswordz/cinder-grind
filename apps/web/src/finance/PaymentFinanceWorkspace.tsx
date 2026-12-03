@@ -16,6 +16,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '../api/client';
 import { PaymentRunPreview } from './PaymentRunPreview';
+import { PaymentRunHistoryPanel } from './PaymentRunHistoryPanel';
 import { paymentActionContext, type PaymentAction } from './payment-action-context';
 import {
   PaymentAllocationTarget,
@@ -331,6 +332,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       queryClient.invalidateQueries({
         queryKey: ['finance-payments', scope],
       }),
+      queryClient.invalidateQueries({queryKey:['finance-payment-run-history',scope]}),
       queryClient.invalidateQueries({
         queryKey: ['finance-payment-options', scope],
       }),
@@ -712,6 +714,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
           </MenuItem>
         ))}
       </TextField>
+
+      {projectId && currentProject ? <PaymentRunHistoryPanel key={projectId} projectId={projectId} busy={busy} onReview={selectPayment} /> : null}
 
       {detail.isLoading && paymentId ? <CircularProgress /> : null}
 

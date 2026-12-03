@@ -2049,6 +2049,7 @@ test('V0.6-C routes retain explicit Payment permissions', () => {
     ['removeAllocation', ['finance.payment.view', 'finance.payment.edit']],
     ['submit', ['finance.payment.view', 'finance.payment.submit']],
     ['submitRun', ['finance.payment.view', 'finance.payment.submit']],
+    ['recentRuns', ['finance.payment.view']],
     ['approve', ['finance.payment.view', 'finance.payment.approve']],
     ['reject', ['finance.payment.view', 'finance.payment.reject']],
     ['cancel', ['finance.payment.view', 'finance.payment.cancel']],
@@ -3234,7 +3235,19 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.equal(decided.state,'APPROVED');
     assert.equal((await payments.approve({auth:checkerAuth},firstRunId,decideKey,'Reviewed run payment',submittedReview.reviewPin)).state,'APPROVED');
     assert.equal((await payments.get(checkerAuth,reviewed[1]!.paymentId)).state,'SUBMITTED');
+    // Round 4: new durable group retrieval and live permission checks.
+    const history=await payments.recentRuns({auth:runAuth},project.id);
+    assert.equal(history.projectId,project.id);
+    assert.equal(history.hasMore,false);
+    assert.equal(history.runs.length,1);
+    assert.equal(history.runs[0]?.workflowCode,paymentWorkflow.workflowCode);
+    assert.deepEqual(history.runs[0]?.members.map(m=>[m.paymentId,m.state]),[[firstRunId,'APPROVED'],[reviewed[1]!.paymentId,'SUBMITTED']]);
+    assert.ok(!JSON.stringify(history).includes(runKey));
+    assert.ok(!JSON.stringify(history).includes(submittedRun.rows[0]!.approvalInstanceId!));
+    await assert.rejects(()=>payments.recentRuns({auth:{...runAuth,permissions:[]}},project.id),ForbiddenException);
+    assert.equal((await payments.recentRuns({auth:runAuth},otherProject.id)).runs.length,0);
     await prisma.userSession.update({where:{id:runSession.id},data:{revokedAt:new Date()}});
+    await assert.rejects(()=>payments.recentRuns({auth:runAuth},project.id),ForbiddenException);
     await assert.rejects(()=>payments.submitRun({auth:runAuth},project.id,exactRun),ForbiddenException);
 
     const auditRows = await prisma.auditLog.findMany({
