@@ -12,6 +12,7 @@ import {ApprovalService} from '../approval/approval.service';
 import {withXpAuthorityRead,XpAuthorityReadTransaction} from '../authorization/xp-authority-transaction';
 import {resolveXpAffectedRevisionScope,resolveXpDraftAdditionalAllocations} from '../authorization/xp-allocation-source';
 import {assertXpPoCommercial} from './xp-po-commercial';
+import {matchesXpPoOperation,matchesXpPoEditVersion,matchesXpPoLifecycleResult,type XpPoOperationPin} from './xp-po-operation-receipt';
 
 type Dependencies=Readonly<{access:ProjectAccessService;audit:AuditService;approvals:ApprovalService}>;
 type Command=Readonly<{requestKey:string;orderId:string;expectedUpdatedAt:string}>;
@@ -94,12 +95,13 @@ async function begin(context:XpAuthorityReadTransaction,deps:Dependencies,input:
  await lock(context,'xp-po-operation:'+auth.companyId+':'+auth.userId+':'+input.requestKey);
  const prior=await tx.xpPoOperation.findUnique({where:{companyId_actorUserId_requestKey:{
   companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey}}});
- if(prior&&(prior.action!==action||prior.originSessionId!==auth.sessionId||prior.bodyDigest!==digest))deny();
+ const pin=(id:string):XpPoOperationPin=>({companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey,
+  originSessionId:auth.sessionId,action,bodyDigest:digest,purchaseOrderId:id});
+ if(prior&&!matchesXpPoOperation(prior,pin(prior.purchaseOrderId)))deny();
  const bound=await bindXpPoFamily(context,deps.access,input.orderId);
  if(prior){
   const result=bound.family.find(r=>r.id===prior.purchaseOrderId);
-  if(!result||(action==='CREATE_REVISION'?(result.previousRevisionId!==input.orderId||result.createdByUserId!==auth.userId):
-    (result.id!==input.orderId||result.submittedByUserId!==auth.userId||!result.approvalInstanceId)))deny();
+  if(!result||!matchesXpPoLifecycleResult(pin(result.id),bound.order,result,detail))deny();
   return {bound,digest,replayId:result.id};
  }
  if(bound.order.id!==bound.family.at(-1)?.id||bound.order.cancelledAt||
@@ -108,8 +110,10 @@ async function begin(context:XpAuthorityReadTransaction,deps:Dependencies,input:
 }
 async function receipt(context:XpAuthorityReadTransaction,input:Command,action:Action,digest:string,id:string){
  const {tx,auth}=context;
- await tx.xpPoOperation.create({data:{companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey,
-  originSessionId:auth.sessionId,action,bodyDigest:digest,purchaseOrderId:id}});
+ const pin:XpPoOperationPin={companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey,
+  originSessionId:auth.sessionId,action,bodyDigest:digest,purchaseOrderId:id};
+ const saved=await tx.xpPoOperation.create({data:pin});
+ if(!matchesXpPoOperation(saved,pin))deny();
 }
 
 // Internal held adapters. Clone the exact latest revision first; no allocation
@@ -241,10 +245,10 @@ export async function editConsolidatedPoDraft(prisma:PrismaService,request:Authe
    input.expectedUpdatedAt,Object.entries(header).sort(([a],[b])=>a.localeCompare(b)),
    patches.map(p=>Object.entries(p).sort(([a],[b])=>a.localeCompare(b))),add])).digest('hex');
   const prior=await tx.xpPoOperation.findUnique({where:{companyId_actorUserId_requestKey:{companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey}}});
+  const pin:XpPoOperationPin={companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey,
+   originSessionId:auth.sessionId,action:'EDIT_DRAFT',bodyDigest:digest,purchaseOrderId:order.id};
   if(prior){
-   if(prior.action!=='EDIT_DRAFT'||prior.purchaseOrderId!==order.id||prior.originSessionId!==auth.sessionId||prior.bodyDigest!==digest||
-     !prior.editedVersionAt||prior.editedVersionAt>order.updatedAt||prior.affectedProjectIds.length<1||
-     new Set(prior.affectedProjectIds).size!==prior.affectedProjectIds.length)deny();
+   if(!matchesXpPoEditVersion(prior,pin,input.expectedUpdatedAt,order.updatedAt))deny();
    const scope=await deps.access.scopeWhere(auth,tx);
    const visible=await tx.project.findMany({where:{AND:[scope,{companyId:auth.companyId,isActive:true,id:{in:prior.affectedProjectIds}}]},select:{id:true}});
    if(JSON.stringify(visible.map(p=>p.id).sort())!==JSON.stringify([...prior.affectedProjectIds].sort()))deny();
@@ -300,8 +304,8 @@ export async function editConsolidatedPoDraft(prisma:PrismaService,request:Authe
    if(saved.count!==added.length)deny();
   }
   const affectedProjectIds=[...new Set([...bound.projectIds,...(additional?.projectIds??[])])].sort();
-  await tx.xpPoOperation.create({data:{companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey,
-   originSessionId:auth.sessionId,action:'EDIT_DRAFT',bodyDigest:digest,purchaseOrderId:order.id,affectedProjectIds,editedVersionAt:updatedAt}});
+  const saved=await tx.xpPoOperation.create({data:{...pin,affectedProjectIds,editedVersionAt:updatedAt}});
+  if(!matchesXpPoEditVersion(saved,pin,input.expectedUpdatedAt,updatedAt,affectedProjectIds))deny();
   await deps.audit.record({auth,entityType:'PURCHASE_ORDER',entityId:order.id,action:'UPDATE_DRAFT',
    oldValues:{updatedAt:order.updatedAt},newValues:{updatedAt,projectIds:affectedProjectIds,
     header:Object.keys(header),changedLineIds:writes.map(w=>w.id),removedLineIds:deletes,addedAwardIds:add}},tx);
