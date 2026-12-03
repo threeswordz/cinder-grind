@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {closeEvidencePayload as payload} from './close-evidence-payload.ts';
+const dt=new Date('2026-12-03'),scope={companyId:'C',periodId:'P',ruleRevisionId:'R',startDate:new Date('2026-12-01'),endDate:new Date('2026-12-31'),closedAt:null};
+const drafts=[{id:'D',companyId:'C',periodId:'P',ruleRevisionId:'R',sourceEventKey:'E',version:1,postingDate:dt},{id:'X',companyId:'C',periodId:'Q',ruleRevisionId:'R',sourceEventKey:'X',version:1,postingDate:dt}];
+const journals=[{id:'J',companyId:'C',periodId:'P',ruleRevisionId:'R',sourceEventKey:'E',sealedAt:dt,draftRevisionId:'D',postingDate:dt,reversesJournalId:null}];
+const lines=[{id:'A',companyId:'C',journalId:'J',lineNo:1,accountId:'A',projectId:'Q',side:'DEBIT',amountSatang:9007199254740993n},{id:'B',companyId:'C',journalId:'J',lineNo:2,accountId:'B',projectId:null,side:'CREDIT',amountSatang:9007199254740993n}];
+const pin=(s=scope,d=drafts,j=journals,l=lines)=>createHash('sha256').update(payload(s,d,j,l)).digest('hex');
+test('stable regardless of row ordering and exact above safe integer satang',()=>{assert.equal(pin(),pin(scope,[...drafts].reverse(),journals,[...lines].reverse()));assert.match(payload(scope,drafts,journals,lines),/9007199254740993/);});
+test('same aggregate with changed project dimension, draft identity, reversal or lock changes comparison fingerprint',()=>{for(const p of [pin(scope,drafts,journals,[{...lines[0],projectId:'OTHER'},lines[1]]),pin(scope,[drafts[0],{...drafts[1],version:2}]),pin(scope,drafts,[{...journals[0],reversesJournalId:'OLD'}]),pin({...scope,closedAt:dt})])assert.notEqual(p,pin());});
+test('foreign, duplicate, missing, unbalanced and unsealed movement evidence held',()=>{for(const l of [[{...lines[0],companyId:'X'},lines[1]],[lines[0],lines[0]],[lines[0]],[],[{...lines[0],amountSatang:1n},lines[1]]])assert.throws(()=>pin(scope,drafts,journals,l),/INVALID/);assert.throws(()=>pin(scope,drafts,[{...journals[0],sealedAt:null}],lines),/INVALID/);assert.throws(()=>pin(scope,drafts,[{...journals[0],draftRevisionId:'FOREIGN'}],lines),/INVALID/);});
