@@ -110,7 +110,14 @@ try{
  await button('Refresh submission history');await seen('SYN-PAY-A · THB 90071992547409.93 · APPROVED');
  await call('mode','hold');await button('Refresh submission history');
  await until(async()=>(await state()).pending,'Held response missing');
+ // A fetch can start before React commits TanStack Query's fetching update.
+ // Wait for the rendered loading state while the transport remains held;
+ // then assert that neither stale member nor its action is present.
+ await seen('Loading current submission history.');
+ assert.equal((await state()).pending,true,'Held fetch must still be unresolved');
  assert.ok(!await has('SYN-PAY-A'),'Fetching history should not show stale members');
+ assert.ok(!await has('SYN-PAY-B'),'Fetching history should not show stale members');
+ assert.equal(await count('Open recorded payment'),0);
  await call('mount','B');await seen('No recorded submission groups in this Project.');
  await call('release');await sleep(200);assert.ok(!await has('SYN-PAY-A'));assert.equal(await count('Open recorded payment'),0);
  const facts=await state();assert.equal(facts.transportError,'');assert.equal(facts.writes,0);assert.deepEqual(dialogs,[]);

@@ -52,9 +52,16 @@ async function date(){
 async function draft(code){
  await fill('Employee code',code);await fill('Employee name','Synthetic linked employee');await date();
  await fill('Verified hiring approval reference','SYN-APP');await fill('Registration reason','Synthetic registration');
- const sourceSelect=await until(()=>[...document.querySelectorAll('#root [role=combobox]')].find(n=>n.textContent.trim()==='—'),'Missing source choice');
+ // MUI renders an empty value as a zero-width placeholder, not the empty
+ // MenuItem's em dash. Locate the actual labeled control and its own menu.
+ const sourceSelect=await until(()=>[...document.querySelectorAll('#root [role=combobox]')].find(n=>
+   (n.getAttribute('aria-labelledby')??'').split(/\s+/).some(id=>document.getElementById(id)?.textContent.trim()==='Previous Company')
+   &&n.getAttribute('aria-disabled')!=='true'),'Missing source choice');
  await input(sourceSelect);
- const option=await until(()=>[...document.querySelectorAll('[role=option]')].find(n=>n.textContent.includes('SYN-SOURCE')),'Missing previous Company option');
+ const option=await until(()=>{
+   const menu=sourceSelect.getAttribute('aria-expanded')==='true'?document.getElementById(sourceSelect.getAttribute('aria-controls')):null;
+   return [...(menu?.querySelectorAll('[role=option]')??[])].find(n=>n.textContent.includes('SYN-SOURCE'));
+ },'Missing previous Company option');
  await input(option);
  await until(()=>field('Previous employee UUID')&&![...document.querySelectorAll('[role=listbox]')].some(n=>n.getClientRects().length),'Previous Company selection not settled');
  await fill('Previous employee UUID',employee);await fill('Link verification reason','Verified synthetic previous episode');
