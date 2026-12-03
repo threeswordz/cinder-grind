@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- round2-browser-delta-pass -->
+
+**ERP 916.5h → 0h; 865.5h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac exact `876ebb3a6588c78daefd988df6e631633d78ba82`: ERP_HR_ROUND2_BROWSER_DELTA_PASS, eight actual Chromium synthetic-transport journeys PASS. Previous API/web builds and 23/23 tests reused (two harness paths only changed). ERP 919h +0 −2.5h =916.5h. Round2 net −25h; all 4h conditional HR proposals admitted across partial and final checkpoints. Gap to 7 Dec 850h:66.5h. [Receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7364699276) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Native PG/security/XP host, billing successor, retained UAT and independent review remain held.
+
+---
+
 <!-- round2-partial-mac-browser-correction -->
 
 **ERP 919h → 0h; 868h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac partial PASS: API/web build, 18+5 tests, four actual Chromium synthetic employment journeys. ERP 923.5h +0 −4.5h =919h. Actor-switch trusted-target failure; harness-only correction at `876ebb3a6588c78daefd988df6e631633d78ba82` pending targeted browser rerun. 2.5h conditional HR hold. Gap to 7 Dec 850h:69h. [Receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7364564376) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). No native PostgreSQL/retained acceptance, final consolidated PASS or release approval.
