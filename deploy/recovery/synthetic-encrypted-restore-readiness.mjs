@@ -33,9 +33,9 @@ export async function rehearseSyntheticEncryptedRestore({workspace,identity,key,
   const manifest=JSON.parse(manifestBytes.toString('utf8')),deployment='SYN_'+identity;
   need(manifest.storageDeploymentId===deployment&&manifest.documentFileCount===expected.length);
   const env={PATH:process.env.PATH,LC_ALL:'C',TAR_OPTIONS:'',EXPECTED_RECOVERY_RELEASE_COMMIT:expectedRelease,EXPECTED_STORAGE_DEPLOYMENT_ID:deployment};
-  const verified=spawnSync('bash',[join(here,'verify-recovery-set.sh'),staged],{env,encoding:'utf8',timeout:15000,maxBuffer:1024*1024});need(verified.status===0);
   const archive=join(staged,'documents.tar.gz'),archiveStat=await lstat(archive);need(archiveStat.isFile()&&archiveStat.size<=archiveLimit);
   const inventory=verifySyntheticRestoreTarInventory(await readFile(archive),expected);need(inventory.status==='SYNTHETIC_TAR_INVENTORY_VERIFIED'&&inventory.documentObjectsVerified===expected.length);
+  const verified=spawnSync('bash',[join(here,'verify-recovery-set.sh'),staged],{env,encoding:'utf8',timeout:15000,maxBuffer:1024*1024});need(verified.status===0);
   const output=join(scratch,'documents');await mkdir(output,{mode:0o700});
   const extracted=spawnSync('tar',['--extract','--gzip','--no-same-owner','--no-same-permissions','--directory='+output,'--file='+join(staged,'documents.tar.gz')],{env,encoding:'utf8',timeout:15000,maxBuffer:1024*1024});need(extracted.status===0);
   const actual=await readdir(output);need(actual.length===names.size&&actual.every(n=>names.has(n)));
