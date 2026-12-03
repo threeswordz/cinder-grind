@@ -1,10 +1,11 @@
-import { constants } from 'node:fs';
-import { lstat, open, realpath } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withPinnedCredentialDirectory } from './xp-check-custody.mjs';
 
 export const checkUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
+const hold=()=>{throw Error('XP_CHECK_KEY_FILE_HOLD');};
 
 function contains(root, path) {
   const suffix = relative(root, path);
@@ -13,40 +14,15 @@ function contains(root, path) {
 
 export async function readXpCheckKey({ directory, documentsRoot, keyId, signerUid, apiUid }) {
   if (!directory || !documentsRoot || !isAbsolute(directory) || !isAbsolute(documentsRoot) ||
-      !checkUuid.test(keyId) || !Number.isSafeInteger(signerUid) || signerUid <= 0 ||
-      !Number.isSafeInteger(apiUid) || apiUid <= 0 || signerUid === apiUid) {
-    throw new Error('XP_CHECK_KEY_FILE_HOLD');
-  }
-  const keyDirectory = resolve(directory);
-  const documents = await realpath(documentsRoot);
-  const repo = await realpath(repositoryRoot);
-  if (await realpath(keyDirectory) !== keyDirectory ||
-      [repo, documents].some(root => contains(root, keyDirectory) || contains(keyDirectory, root))) {
-    throw new Error('XP_CHECK_KEY_FILE_HOLD');
-  }
-  const dir = await lstat(keyDirectory);
-  if (!dir.isDirectory() || dir.uid !== signerUid || (dir.mode & 0o777) !== 0o700 ||
-      !constants.O_NOFOLLOW || !constants.O_NONBLOCK) {
-    throw new Error('XP_CHECK_KEY_FILE_HOLD');
-  }
-  const file = await open(join(keyDirectory, keyId + '.key'),
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      typeof keyId !== 'string' || !checkUuid.test(keyId) || !Number.isSafeInteger(signerUid) || signerUid <= 0 ||
+      !Number.isSafeInteger(apiUid) || apiUid <= 0 || signerUid === apiUid) hold();
   try {
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.uid !== signerUid || stat.nlink !== 1 ||
-        (stat.mode & 0o777) !== 0o600 || stat.size !== 32) {
-      throw new Error('XP_CHECK_KEY_FILE_HOLD');
-    }
-    const key = Buffer.alloc(33);
-    try {
-      if ((await file.read(key, 0, key.length, 0)).bytesRead !== 32) {
-        throw new Error('XP_CHECK_KEY_FILE_HOLD');
-      }
-      return Buffer.from(key.subarray(0, 32));
-    } finally {
-      key.fill(0);
-    }
-  } finally {
-    await file.close();
-  }
+    const keyDirectory = resolve(directory);
+    const documents = await realpath(documentsRoot);
+    const repo = await realpath(repositoryRoot);
+    if ([repo, documents].some(root => contains(root, keyDirectory) || contains(keyDirectory, root))) hold();
+    return await withPinnedCredentialDirectory(keyDirectory,
+      stat=>stat.uid===BigInt(signerUid)&&(stat.mode&0o7777n)===0o700n,
+      read=>read(keyId+'.key',32,stat=>stat.uid===BigInt(signerUid)&&(stat.mode&0o7777n)===0o600n&&stat.size===32n));
+  } catch { hold(); }
 }
