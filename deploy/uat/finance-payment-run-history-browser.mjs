@@ -1,0 +1,123 @@
+// Finance-only history delta: actual Chromium with wall-clock CDP pointer input.
+import assert from 'node:assert/strict';
+import {spawn,spawnSync} from 'node:child_process';
+import {mkdtemp,rm,readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+
+const root=fileURLToPath(new URL('../../apps/web/',import.meta.url));
+const require=createRequire(path.join(root,'package.json'));
+const {createServer,transformWithOxc}=await import(pathToFileURL(require.resolve('vite')).href);
+const chrome=['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/Applications/Chromium.app/Contents/MacOS/Chromium','google-chrome','chromium','chromium-browser'].find(bin=>spawnSync(bin,['--version'],{stdio:'ignore'}).status===0);
+assert.ok(chrome,'Actual Chromium required for Finance run browser proof');
+const temporary=await mkdtemp(path.join(os.tmpdir(),'erp-finance-run-browser-'));
+const harness=await readFile(new URL('./finance-payment-run-history-browser-fixture.tsx',import.meta.url),'utf8');
+const vite=await createServer({root,configFile:false,server:{host:'127.0.0.1',port:0,hmr:false},plugins:[{
+ name:'finance-run-history-browser-fixture',
+ configureServer(server){server.middlewares.use((req,res,next)=>{
+  if(req.url!=='/__financeRun-synthetic')return next();
+  res.setHeader('Content-Type','text/html');
+  res.end('<!doctype html><html><body><div id="root"></div><script type="module" src="/__financeRun-synthetic.tsx"></script></body></html>');
+ });},
+ resolveId(id){if(id==='/__financeRun-synthetic.tsx')return '\0finance-run-history.tsx';},
+ async load(id){if(id==='\0finance-run-history.tsx')return transformWithOxc(harness,path.join(root,'__financeRun-synthetic.tsx'),{lang:'tsx',jsx:{runtime:'automatic'}});}
+}]});
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let child,ws,stderr='',seq=0,dialogError='';
+const pending=new Map(),dialogs=[];
+const allowedDialogs=new Set();
+function send(method,params={}){
+ return new Promise((resolve,reject)=>{
+  const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout '+method));},15000);
+  pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));
+ });
+}
+async function evaluate(expression){
+ const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+ if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description??r.exceptionDetails.text);
+ return r.result.value;
+}
+const call=(name,...args)=>evaluate('window.__financeRun.'+name+'(...'+JSON.stringify(args)+')');
+async function until(fn,label,ms=15000){
+ const end=Date.now()+ms;
+ while(Date.now()<end){
+  if(dialogError)throw Error(dialogError);
+  const v=await fn();if(v)return v;
+  await sleep(80);
+ }
+ const diagnostic=await evaluate('window.__financeRun?.diagnostics()').catch(()=>null);
+ throw Error(label+' '+JSON.stringify(diagnostic));
+}
+async function click(kind,label,index=0){
+ const point=await until(()=>call('locationOf',kind,label,index),'Missing clickable '+kind+' '+label+' #'+index);
+ await send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+ await send('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount:1});
+ await send('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',buttons:0,clickCount:1});
+}
+const button=(label,index=0)=>click('button',label,index);
+async function select(label,value,index=0){
+ await evaluate('window.__financeRun.activeLabel='+JSON.stringify(label)+';window.__financeRun.activeIndex='+index);
+ await click('select',label,index);
+ await click('option',value);
+ await until(async()=>await call('selectText',label,index)===value,'Select readback '+label+' '+value);
+}
+async function field(label,value,index=0){
+ await until(()=>call('locationOf','field',label,index),'Missing field '+label);
+ await call('setField',label,value,index);
+}
+const has=async text=>(await call('text')).includes(text);
+const seen=text=>until(()=>has(text),'Missing rendered '+text);
+const state=()=>call('state');
+const idle=()=>until(async()=>{const d=await call('diagnostics');if(d.transportError)throw Error(d.transportError);return d.queries.every(q=>q.fetch==='idle');},'Queries did not settle');
+const count=label=>call('buttonCount',label);
+try{
+ await vite.listen();
+ const address=vite.httpServer.address();assert.ok(address&&typeof address==='object');
+ const url='http://127.0.0.1:'+address.port+'/__financeRun-synthetic';
+ child=spawn(chrome,['--headless','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--no-proxy-server','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+temporary,'--window-size=1280,1000','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','pipe']});
+ child.stderr.on('data',c=>{stderr=(stderr+c).slice(-4000);});
+ let port;
+ for(let i=0;i<150;i++){if(child.exitCode!==null)throw Error('Chromium exited '+stderr);try{port=Number((await readFile(path.join(temporary,'DevToolsActivePort'),'utf8')).split('\n')[0]);if(port>0)break;}catch{}await sleep(100);}
+ assert.ok(port,'Missing owned Chromium debugger');
+ const targets=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
+ const page=targets.find(t=>t.type==='page');assert.ok(page?.webSocketDebuggerUrl,'Missing Chromium page target');
+ ws=new WebSocket(page.webSocketDebuggerUrl);
+ await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true});});
+ ws.addEventListener('message',event=>{
+  const m=JSON.parse(event.data);
+  if(m.id){const p=pending.get(m.id);if(!p)return;pending.delete(m.id);clearTimeout(p.timer);if(m.error)p.reject(Error(m.error.message));else p.resolve(m.result);return;}
+  if(m.method==='Page.javascriptDialogOpening'){
+   const text=m.params.message;dialogs.push(text);if(!allowedDialogs.has(text))dialogError='Unexpected dialog '+text;
+   void send('Page.handleJavaScriptDialog',{accept:allowedDialogs.has(text)}).catch(e=>{dialogError=String(e);});
+  }
+ });
+ await send('Page.enable');await send('Runtime.enable');await send('Page.navigate',{url});
+ await until(()=>evaluate('Boolean(window.__financeRun)'),'Fixture did not mount',30000);
+ const label='Recorded submission group', option='2026-12-03 12:00:00 UTC · PAY · 2 payments';
+ await seen('Recent payment submission groups');await idle();
+ await select(label,option);
+ await seen('SYN-PAY-A · THB 90071992547409.93 · APPROVED');
+ await seen('SYN-PAY-B · THB 1.20 · SUBMITTED');
+ await button('Open recorded payment',1);
+ assert.deepEqual((await state()).opened,['55555555-5555-4555-8555-555555555555']);
+ await call('mode','deny');await button('Refresh submission history');await seen('Submission history unavailable.');
+ assert.ok(!await has('SYN-PAY-A'));assert.equal(await count('Open recorded payment'),0);
+ await button('Refresh submission history');await seen('SYN-PAY-A · THB 90071992547409.93 · APPROVED');
+ await call('mode','malformed');await button('Refresh submission history');await seen('Submission history unavailable.');
+ assert.ok(!await has('SYN-PAY-B'));assert.equal(await count('Open recorded payment'),0);
+ await button('Refresh submission history');await seen('SYN-PAY-A · THB 90071992547409.93 · APPROVED');
+ await call('mode','hold');await button('Refresh submission history');
+ await until(async()=>(await state()).pending,'Held response missing');
+ assert.ok(!await has('SYN-PAY-A'),'Fetching history should not show stale members');
+ await call('mount','B');await seen('No recorded submission groups in this Project.');
+ await call('release');await sleep(200);assert.ok(!await has('SYN-PAY-A'));assert.equal(await count('Open recorded payment'),0);
+ const facts=await state();assert.equal(facts.transportError,'');assert.equal(facts.writes,0);assert.deepEqual(dialogs,[]);
+ console.log('FINANCE_PAYMENT_RUN_HISTORY_BROWSER_PASS: actual React/MUI panel, Chromium, exact amount, decision state, drilldown, denied/malformed response, scope-switch race; synthetic transport only');
+}catch(e){console.error('FINANCE_PAYMENT_RUN_HISTORY_BROWSER_FAIL',String(e),stderr);throw e;}
+finally{
+ if(ws)ws.close();
+ if(child&&child.exitCode===null){child.kill('SIGTERM');for(let i=0;i<30&&child.exitCode===null;i++)await sleep(100);if(child.exitCode===null)child.kill('SIGKILL');}
+ await vite.close();await rm(temporary,{recursive:true,force:true});
+}
