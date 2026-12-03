@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {projectDispositionChains} from './bank-disposition-chain.mjs';
 const sha=/^[a-f0-9]{64}$/;
 const key=/^[A-Za-z0-9_-]{1,120}$/;
 const fail=code=>{throw Error(code);};
@@ -29,8 +30,9 @@ export function createOwnedDispositionFixture(reviewCorrection){
    db.exec('BEGIN IMMEDIATE');
    try{
     const old=db.prepare('SELECT before_pin,after_pin,evidence FROM receipt WHERE operation_id=?').get(operationId);
-    if(old){if(old.before_pin!==r.beforeFingerprint||old.after_pin!==r.afterFingerprint||old.evidence!==evidence)fail('OPERATION_REPLAY_CONFLICT');db.exec('COMMIT');return {replayed:true,fixtureWrites:0,actualReconciliation:false};}
+    if(old){if(old.before_pin!==r.beforeFingerprint||old.after_pin!==r.afterFingerprint||old.evidence!==evidence)fail('OPERATION_REPLAY_CONFLICT');projectDispositionChains(read());db.exec('COMMIT');return {replayed:true,fixtureWrites:0,actualReconciliation:false};}
     if(db.prepare('SELECT 1 FROM receipt WHERE before_pin=? OR after_pin=?').get(r.beforeFingerprint,r.afterFingerprint))fail('CORRECTION_ALREADY_RECORDED');
+    projectDispositionChains([...read(),{operationId,beforePin:r.beforeFingerprint,afterPin:r.afterFingerprint,evidence:r}]);
     db.prepare('INSERT INTO receipt(operation_id,before_pin,after_pin,evidence) VALUES(?,?,?,?)').run(operationId,r.beforeFingerprint,r.afterFingerprint,evidence);
     const persisted=db.prepare('SELECT evidence FROM receipt WHERE operation_id=?').get(operationId);
     if(persisted?.evidence!==evidence)fail('FIXTURE_READBACK_MISMATCH');
@@ -38,7 +40,8 @@ export function createOwnedDispositionFixture(reviewCorrection){
    }catch(e){db.exec('ROLLBACK');throw e;}
   },
   read,
-  reopen(){alive();db.close();open();return read();},
+  chains(){return projectDispositionChains(read());},
+  reopen(){alive();db.close();open();const rows=read();projectDispositionChains(rows);return rows;},
   close(){if(!closed){closed=true;try{db.close();}finally{rmSync(dir,{recursive:true,force:true});}}},
  };
 }
