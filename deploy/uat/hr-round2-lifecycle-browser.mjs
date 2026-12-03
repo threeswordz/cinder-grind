@@ -112,7 +112,8 @@ try {
           let point,previous=null,stable=false;
           const pointerDeadline=Math.min(deadline,Date.now()+4000);
           while(Date.now()<pointerDeadline){
-            point=await evaluate(`(()=>{const r=window.__hrR2Input,el=r?.node;if(r?.id!==${id}||!el?.isConnected)return null;el.scrollIntoView({block:'center',inline:'center'});const b=el.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2,top=document.elementFromPoint(x,y);return {x,y,hit:!!top&&el.contains(top),disabled:!!el.disabled||el.getAttribute('aria-disabled')==='true'||!!el.closest('.Mui-disabled'),width:b.width,height:b.height,target:(el.textContent??'').trim().slice(0,80),occluder:top?{tag:top.tagName,role:top.getAttribute('role'),className:String(top.className).slice(0,160)}:null};})()`);
+            point=await evaluate(`(()=>{const r=window.__hrR2Input,el=r?.node;if(r?.id!==${id}||!el?.isConnected)return {detached:true,requestId:r?.id??null,stage:r?.stage??null,target:r?.target??null};el.scrollIntoView({block:'center',inline:'center'});const b=el.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2,top=document.elementFromPoint(x,y);return {x,y,stage:r.stage,targetLabel:r.target,hit:!!top&&el.contains(top),disabled:!!el.disabled||el.getAttribute('aria-disabled')==='true'||!!el.closest('.Mui-disabled'),width:b.width,height:b.height,target:(el.textContent??'').trim().slice(0,80),occluder:top?{tag:top.tagName,role:top.getAttribute('role'),className:String(top.className).slice(0,160)}:null};})()`);
+            if(point?.detached)throw Error('Trusted target detached: '+JSON.stringify(point));
             if(point?.hit&&!point.disabled&&point.width>0&&point.height>0){
               if(previous&&Math.abs(previous.x-point.x)<1&&Math.abs(previous.y-point.y)<1){stable=true;break;}
               previous=point;

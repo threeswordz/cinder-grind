@@ -79,10 +79,11 @@ const editor=()=>[...document.querySelectorAll('#root .MuiPaper-root')].find(n=>
 const idle=()=>client.getQueryCache().getAll().every(q=>q.state.fetchStatus==='idle');
 const pause=()=>new Promise(resolve=>setTimeout(resolve,40));
 async function until(fn,message){for(let i=0;i<250;i++){if(transportError)throw Error(transportError);const value=fn();if(value)return value;await pause();}throw Error(message+'; UI: '+text().slice(-700));}
-let serial=0;
+let serial=0, stage='EMPLOYMENT_SUCCESS';
 async function input(node,value){
- check(node?.isConnected,'Missing trusted input target');
- const request={id:++serial,node,value,done:false,error:null,trusted:false};
+ check(node?.isConnected,'Missing trusted input target at '+stage);
+ const target=node.tagName+' '+(node.getAttribute('aria-label')??[...node.labels??[]].map(l=>l.textContent).join(' '))+' '+(node.textContent??'').trim().slice(0,80);
+ const request={id:++serial,node,value,stage,target,done:false,error:null,trusted:false};
  const listener=event=>{if(event.isTrusted)request.trusted=true;};
  if(typeof value==='string')node.addEventListener('input',listener);
  window.__hrR2Input=request;
@@ -91,10 +92,17 @@ async function input(node,value){
 }
 async function click(label){await input(await until(()=>button(label),'Missing '+label));}
 async function fill(label,value,scope){const el=await until(()=>{const n=field(label,scope());return n&&!n.disabled?n:null;},'Missing editable '+label);await input(el,value);}
-async function selectEmployee(){
- await until(()=>idle()&&[...document.querySelectorAll('tr')].some(n=>n.textContent.includes('SYN-E01')),'Employee missing');
- await input([...document.querySelectorAll('tr')].find(n=>n.textContent.includes('SYN-E01')));
- await until(()=>idle()&&button('Edit employment facts'),'Revision editor missing');
+async function selectEmployee(previousRow=null){
+ const actorAtSelection=actor;
+ const row=await until(()=>{
+  if(actor!==actorAtSelection||previousRow?.isConnected||!idle())return null;
+  const companies=client.getQueryState(['hr1-a',actorAtSelection,company,'companies']);
+  const employees=client.getQueryState(['hr1-a',actorAtSelection,company,company,'employees','']);
+  if(companies?.status!=='success'||employees?.status!=='success')return null;
+  return [...document.querySelectorAll('#root tr')].find(n=>n.isConnected&&n!==previousRow&&n.textContent.includes('SYN-E01'));
+ },'Current actor employee row missing');
+ await input(row);
+ await until(()=>idle()&&client.getQueryState(['hr1-a',actorAtSelection,company,company,'employment',employee])?.status==='success'&&button('Edit employment facts'),'Current actor revision editor missing');
 }
 async function draft(reason){
  await click('Edit employment facts');
@@ -108,12 +116,14 @@ async function main(){
  draw();await selectEmployee();await draft('Synthetic success');await click('Record revision');
  await until(()=>idle()&&text().includes('Employment revision recorded.')&&button('Edit employment facts'),'Success not confirmed');
  check(attempts.length===1&&attempts[0].body.expectedVersion===1&&revisions.length===2,'Wrong success transition');mark('EMPLOYMENT_SUCCESS');
+ stage='EMPLOYMENT_STALE';
  await draft('Synthetic stale');revisions=[...revisions,revision(3)];await refreshHistory();
  await until(()=>text().includes('Employment history changed.')&&buttons('Record revision').length===1&&buttons('Record revision')[0].disabled,'Stale draft not disabled');
  check(attempts.length===1,'Stale draft issued POST');await click('Discard draft');await until(()=>idle()&&button('Edit employment facts'),'Discard did not refresh');
  await draft('Synthetic stale server race');revisions=[...revisions,revision(4)];await click('Record revision');
  await until(()=>idle()&&text().includes('Revision rejected.')&&button('Edit employment facts'),'Server conflict not handled');
  check(attempts.length===2&&attempts[1].body.expectedVersion===3&&revisions.length===4,'Conflict mutated history');mark('EMPLOYMENT_STALE');
+ stage='EMPLOYMENT_EXACT_REPLAY';
  mode='lost';await draft('Synthetic lost receipt');await click('Record revision');
  await until(()=>button('Retry exact revision')&&text().includes('Outcome uncertain.'),'Lost receipt not replayable');
  await refreshHistory();check(revisions.length===5,'Lost receipt did not commit synthetic revision');
@@ -121,19 +131,23 @@ async function main(){
  mode='success';await click('Retry exact revision');
  await until(()=>idle()&&text().includes('Employment revision recorded.')&&button('Edit employment facts'),'Replay not accepted');
  check(attempts.length===4&&attempts[2].raw===attempts[3].raw&&revisions.length===5,'Replay duplicated or changed revision');mark('EMPLOYMENT_EXACT_REPLAY');
+ stage='EMPLOYMENT_DENIAL';
  mode='denied';await draft('Synthetic denied');await click('Record revision');
  await until(()=>idle()&&!editor(),'Denied manage entitlement did not unmount editor');
  check(attempts.length===5&&revisions.length===5&&!text().includes('Synthetic denied'),'Denied request persisted draft or history');
  canManage=true;mode='success';await client.invalidateQueries({queryKey:['hr1-a',actor,company,'companies']});
  await until(()=>idle()&&button('Edit employment facts'),'Regrant not reflected');
  check(!field('Revision reason',editor())&&!button('Retry exact revision'),'Denied draft survived regrant');mark('EMPLOYMENT_DENIAL');
+ stage='EMPLOYMENT_ACTOR_ISOLATION';
  mode='held';await draft('Synthetic actor A pending');await click('Record revision');await until(()=>held,'Pending request missing');
- actor=actorB;draw();await selectEmployee();check(!field('Revision reason',editor())&&!button('Retry exact revision'),'Actor B inherited draft');
+ const previousRow=await until(()=>[...document.querySelectorAll('#root tr')].find(n=>n.textContent.includes('SYN-E01')),'Old actor row missing');
+ actor=actorB;draw();await selectEmployee(previousRow);check(!field('Revision reason',editor())&&!button('Retry exact revision'),'Actor B inherited draft');
  held();await pause();await until(()=>idle()&&button('Edit employment facts'),'Actor B not idle after old receipt');
  check(!text().includes('Employment revision recorded.')&&!text().includes('Synthetic actor A pending')&&attempts.length===6,'Old actor receipt contaminated current actor');
  mode='success';await draft('Synthetic actor B fresh');await click('Record revision');
  await until(()=>idle()&&text().includes('Employment revision recorded.'),'Actor B success missing');
  check(attempts.length===7&&attempts[6].actor===actorB&&attempts[6].body.requestId!==attempts[5].body.requestId,'Actor B reused actor A request');mark('EMPLOYMENT_ACTOR_ISOLATION');
+ stage='ATTENDANCE_OVERLAP';
  const snapshot={id:batch,projectId:project,periodStart:'2026-12-01',version:1,state:'SUBMITTED',action:'SUBMIT',reason:null,createdAt:'2026-12-01T00:00:00Z',lines:[{employeeId:employee,allocationId:null,allocation:null,employee:{employeeCode:'SYN-E01',employeeName:'Synthetic Employee'},workDate:'2026-12-01',startMinute:60,endMinute:120,workType:'WORK'}]};
  root.render(<HrDirectCorrection snapshot={snapshot} route={attendanceRoute} language="en" revalidating={false} onCancel={()=>{throw Error('Unexpected cancel');}} onSaved={async()=>{correctionSaved++;}}/>);
  await click('Duplicate line for same employee');
@@ -146,6 +160,7 @@ async function main(){
  check(attendanceAttempts.length===0,'Invalid overlapping correction was sent');
  await input(startFields()[1],'120');await click('Confirm corrected snapshot');
  await until(()=>correctionSaved===1&&attendanceAttempts.length===1,'Valid touching correction did not complete');mark('ATTENDANCE_OVERLAP');
+ stage='EMPLOYMENT_EVIDENCE_REVEAL';
  const evidenceHistory={employee:employeeRow,employment:{id:employment,currentVersion:1,revisions:[revision(1)]}};
  const evidenceDraw=(revalidating=false)=>root.render(<HrEmploymentEvidence userId={actor} companyId={company} employeeId={employee} history={evidenceHistory} language="en" revalidating={revalidating} refreshAuthority={()=>{revealRefresh++;}}/>);
  async function chooseEvidence(){
@@ -171,6 +186,7 @@ async function main(){
  actor=actorA;evidenceDraw();
  await until(()=>buttons('Reveal protected evidence')[0]?.disabled,'New actor inherited selected revision');
  check(revealCalls===3&&!text().includes('SYN-PRIVATE-REF'),'New actor inherited private value');mark('EMPLOYMENT_EVIDENCE_REVEAL');
+ stage='DOCUMENT_PAGE_INTEGRITY';
  const documentKey=['hr1-a',actor,company,employee,'documents'];
  root.render(<QueryClientProvider client={client}><HrDocumentsPanel userId={actor} companyId={company} employeeId={employee} language="en" revalidating={false} canManage={false}/></QueryClientProvider>);
  await until(()=>documentReads===1&&idle()&&text().includes('Protected documents are unavailable'),'Malformed document page did not fail closed');
