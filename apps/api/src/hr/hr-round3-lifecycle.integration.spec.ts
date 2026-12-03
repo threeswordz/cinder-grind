@@ -43,10 +43,17 @@ test('HR Round 3 native authenticated lifecycle delta', { timeout: 180000 }, asy
     const rows=await db.$queryRaw<{database:string;serverVersion:string}[]>`SELECT current_database() AS database, current_setting('server_version_num') AS "serverVersion"`;
     assert.deepEqual(rows,[{database,serverVersion:'170011'}]);
     assert.equal(await db.company.count(),0,'HR Round 3 requires empty Company master in fresh disposable database');
+    // HR03 is deliberately not admitted to the live permission catalog.
+    // Install only the two synthetic definitions in this already-verified empty
+    // disposable database, matching the existing request persistence fixture.
+    for(const permissionCode of ['hr.request.synthetic.make','hr.request.synthetic.review']) {
+      await db.permission.upsert({where:{permissionCode},create:{permissionCode,moduleCode:'hr'},update:{}});
+    }
     const f=await hrFixture(db), a=f.actors;
     type Actor=typeof a.hr;
     const grant=async(actor:Actor,code:string)=>{
-      const permission=await db.permission.findUniqueOrThrow({where:{permissionCode:code}});
+      const permission=await db.permission.findUnique({where:{permissionCode:code}});
+      assert.ok(permission,'Missing required HR fixture permission: '+code);
       await db.rolePermission.create({data:{roleId:actor.role.id,permissionId:permission.id}});
     };
     for(const [actor,code] of [[a.hr,'hr.documents.view'],[a.hr,'hr.documents.manage'],[a.nancy,'hr.documents.view'],
