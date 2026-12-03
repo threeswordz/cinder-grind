@@ -44,7 +44,7 @@ test('HR Round 4 native scoped registration, custody report and request replay d
     const f=await hrFixture(db),a=f.actors;
     type Actor=typeof a.hr;
     for(const permissionCode of ['hr.request.synthetic.make','hr.request.synthetic.review']){
-      await db.permission.upsert({where:{permissionCode},update:{},create:{permissionCode,permissionName:'Synthetic request fixture only'}});
+      await db.permission.upsert({where:{permissionCode},update:{},create:{permissionCode,moduleCode:'hr'}});
     }
     const grant=async(actor:Actor,permissionCode:string)=>{
       const permission=await db.permission.findUniqueOrThrow({where:{permissionCode}});
