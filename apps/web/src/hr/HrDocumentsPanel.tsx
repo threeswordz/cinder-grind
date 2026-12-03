@@ -215,7 +215,7 @@ function HrDocumentsPanelScope({ userId, companyId, employeeId, language, revali
             {t.selectedFile}: {file.name}
           </Typography>}
           <Button variant="contained" disabled={!canUpload} onClick={() => void doUpload()}>{pendingRetry?t.retry:t.submit}</Button>
-          {pendingRetry&&<Button disabled={uploading||revalidating} onClick={()=>{clearUpload();setNotice('uncertain');refreshAuthority?.();void Promise.all([docs.refetch(),types.refetch()]);}}>{t.discard}</Button>
+          {pendingRetry&&<Button disabled={uploading||revalidating} onClick={()=>{clearUpload();setNotice('uncertain');refreshAuthority?.();void Promise.all([docs.refetch(),types.refetch()]);}}>{t.discard}</Button>}
           {file && (file.size < 1 || file.size > 8 * 1024 * 1024) && <Alert severity="warning">{t.invalid}</Alert>}
         </>}
       </>}
