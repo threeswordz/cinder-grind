@@ -65,6 +65,6 @@ export function selectXpBudgetSources(companyId:string,projectIds:readonly strin
    commitments.push({orderId:r.id,revisionNo:r.revisionNo,projectId:pid,currencyCode:r.currencyCode!,quotationAwardId:l.quotationAwardId,line:{id:l.id,amount:l.amount,wbsId:l.wbsId,costCodeId:l.costCodeId}});
   }
  }
- const familyHeads=[...currentOrders.values()].map(r=>({poNumber:r.poNumber,orderId:r.id,revisionNo:r.revisionNo,cancelled:r.cancelledAt!==null,currencyCode:r.currencyCode!,lineCount:r.lines.length})).sort((a,b)=>a.poNumber.localeCompare(b.poNumber));
+ const familyHeads=[...currentOrders.values()].map(r=>({poNumber:r.poNumber,orderId:r.id,revisionNo:r.revisionNo,cancelled:r.cancelledAt!==null,currencyCode:r.currencyCode!,lineCount:r.lines.length,approvalInstanceId:r.approvalInstanceId!})).sort((a,b)=>a.poNumber.localeCompare(b.poNumber));
  return {familyHeads,budgets:[...currentBudgets.values()].sort((a,b)=>a.projectId.localeCompare(b.projectId)),commitments:commitments.sort((a,b)=>a.line.id.localeCompare(b.line.id)),affectedProjectIds:[...affected].sort(),completeBudgetAvailability:false as const};
 }

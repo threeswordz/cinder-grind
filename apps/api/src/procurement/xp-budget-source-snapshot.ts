@@ -9,6 +9,7 @@ import {bindXpPoFamily} from './xp-po-lifecycle';
 import {buildXpBudgetCandidate} from './xp-budget-candidate';
 import {projectXpBudgetReplacement} from './xp-budget-replacement';
 import {discoverXpBudgetScope} from './xp-budget-scope';
+import {assertXpBudgetTerminalApprovals} from './xp-budget-approval-proof';
 
 // Internal read-only consumer; deliberately unregistered in HTTP. The actual
 // authority fence and canonical access service must both use the same tx.
@@ -71,6 +72,10 @@ export async function readXpLockedPoBudgetReplacement(prisma:PrismaService,reque
    const bound=await bindXpPoFamily(context,access,orderId);
    const candidate=buildXpBudgetCandidate(auth.companyId,orderId,bound.family,ids);
    const snapshot=await readXpBudgetSources(context,ids,checkScope);
+   await assertXpBudgetTerminalApprovals(tx,auth.companyId,[
+    ...snapshot.budgets.map(b=>({entityType:'BUDGET_REVISION' as const,entityId:b.id,approvalInstanceId:b.approvalInstanceId!})),
+    ...snapshot.familyHeads.map(h=>({entityType:'PURCHASE_ORDER' as const,entityId:h.orderId,approvalInstanceId:h.approvalInstanceId})),
+   ]);
    return {affectedProjectIds:[...new Set([...bound.projectIds,...snapshot.affectedProjectIds])].sort(),
     evidence:projectXpBudgetReplacement(snapshot,candidate)};
   });
