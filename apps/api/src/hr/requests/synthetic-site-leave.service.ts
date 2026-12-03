@@ -1,3 +1,4 @@
+import { runHrRequestTransaction } from './hr-request-transaction';
 import { matchesCommittedHrRequest, resolveHrRequestReplay } from './hr-request-replay';
 import {ConflictException,NotFoundException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
@@ -19,7 +20,11 @@ type Scope=Readonly<{companyId:string;projectId:string|null;employeeId:string;wo
  * registration, real role grants, approval configuration or entitlement rules. */
 export class SyntheticSiteLeaveService {
  constructor(private readonly db:PrismaService,private readonly approvals:ApprovalService,private readonly audit:AuditService,private readonly scope:Scope){}
- private transaction<T>(fn:(tx:Tx)=>Promise<T>){return this.db.$transaction(fn,{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});}
+ private transaction<T>(fn:(tx:Tx)=>Promise<T>){
+  return runHrRequestTransaction(()=>this.db.$transaction(fn,{isolationLevel:Prisma.TransactionIsolationLevel.Serializable}),
+   error=>error instanceof Prisma.PrismaClientKnownRequestError?{code:error.code,sqlState:String(error.meta?.code??'')}:null,
+   ()=>{throw conflict();});
+ }
  private assertRoute(){
   const s=this.scope,route=requestRoute(s.kind,s.worker);
   if(route.maker!==s.maker.kind||route.checkers.length!==s.checkers.length||route.checkers.some((r,i)=>r!==s.checkers[i]?.kind)||
