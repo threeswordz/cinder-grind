@@ -2048,6 +2048,7 @@ test('V0.6-C routes retain explicit Payment permissions', () => {
     ['addAllocation', ['finance.payment.view', 'finance.payment.edit']],
     ['removeAllocation', ['finance.payment.view', 'finance.payment.edit']],
     ['submit', ['finance.payment.view', 'finance.payment.submit']],
+    ['submitRun', ['finance.payment.view', 'finance.payment.submit']],
     ['approve', ['finance.payment.view', 'finance.payment.approve']],
     ['reject', ['finance.payment.view', 'finance.payment.reject']],
     ['cancel', ['finance.payment.view', 'finance.payment.cancel']],
@@ -3193,6 +3194,48 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.equal(await prisma.payment.count({ where: { companyId: company.id } }), initialCount + 1);
     assert.equal(await prisma.auditLog.count({ where: { companyId: company.id, entityId: allocated.id,
       action: { in: ['CREATE_DRAFT', 'ADD_ALLOCATION'] } } }), 2);
+
+    // Round 3 delta: same canonical transaction, no new accounting or approval state.
+    const runSession = await prisma.userSession.create({
+      data: {userId:maker.id,tokenHash:sha256Hex(randomOpaqueToken()),csrfTokenHash:'c'.repeat(64),
+        expiresAt:new Date(Date.now()+60_000)},
+    });
+    const runAuth = {...makerAuth,sessionId:runSession.id,csrfTokenHash:runSession.csrfTokenHash,
+      permissions:['finance.payment.view','finance.payment.submit']};
+    const runDrafts = await Promise.all([1,2].map(() => payments.create({auth:makerAuth},project.id,{
+      ...outboundInput,amount:new Decimal('1.00'),createKey:randomUUID(),
+    })));
+    const runDetails = await Promise.all(runDrafts.map(row=>payments.get(runAuth,row.id)));
+    const runMembers = runDetails.map(row=>({paymentId:row.id,expectedReviewPin:row.reviewPin})).sort((a,b)=>a.paymentId.localeCompare(b.paymentId));
+    const runKey = randomUUID();
+    const runInput = {workflowCode:paymentWorkflow.workflowCode,actionKey:runKey,members:runMembers};
+    // Change the second member after review: the first member and all replay/audit writes must roll back.
+    await payments.update({auth:makerAuth},runMembers[1]!.paymentId,{reference:'Changed after run review'});
+    await assert.rejects(()=>payments.submitRun({auth:runAuth},project.id,runInput),ConflictException);
+    assert.equal(await prisma.payment.count({where:{id:{in:runMembers.map(m=>m.paymentId)},state:'DRAFT',approvalInstanceId:null}}),2);
+    assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,userId:maker.id,actionKey:runKey}}),0);
+    assert.equal(await prisma.auditLog.count({where:{companyId:company.id,entityId:project.id,action:'PAYMENT_RUN_SUBMIT'}}),0);
+    const reviewed = await Promise.all(runMembers.map(async m=>({paymentId:m.paymentId,expectedReviewPin:(await payments.get(runAuth,m.paymentId)).reviewPin})));
+    const exactRun = {...runInput,members:reviewed};
+    const submittedRun = await payments.submitRun({auth:runAuth},project.id,exactRun);
+    assert.equal(submittedRun.replayed,false);
+    assert.equal(submittedRun.rows.length,2);
+    assert.ok(submittedRun.rows.every(row=>row.state==='SUBMITTED'&&row.approvalInstanceId));
+    assert.equal(new Set(submittedRun.rows.map(row=>row.approvalInstanceId)).size,2);
+    assert.equal((await payments.submitRun({auth:runAuth},project.id,{...exactRun,members:[...reviewed].reverse()})).replayed,true);
+    await assert.rejects(()=>payments.submitRun({auth:runAuth},project.id,{...exactRun,members:[reviewed[0]]}),ConflictException);
+    assert.equal(await prisma.auditLog.count({where:{companyId:company.id,entityId:project.id,action:'PAYMENT_RUN_SUBMIT'}}),1);
+    const firstRunId = reviewed[0]!.paymentId;
+    const submittedReview = await payments.get(checkerAuth,firstRunId);
+    const decideKey = randomUUID();
+    await assert.rejects(()=>payments.approve({auth:checkerAuth},firstRunId,decideKey,'Reviewed run payment','0'.repeat(64)),ConflictException);
+    assert.equal((await payments.get(checkerAuth,firstRunId)).state,'SUBMITTED');
+    const decided = await payments.approve({auth:checkerAuth},firstRunId,decideKey,'Reviewed run payment',submittedReview.reviewPin);
+    assert.equal(decided.state,'APPROVED');
+    assert.equal((await payments.approve({auth:checkerAuth},firstRunId,decideKey,'Reviewed run payment',submittedReview.reviewPin)).state,'APPROVED');
+    assert.equal((await payments.get(checkerAuth,reviewed[1]!.paymentId)).state,'SUBMITTED');
+    await prisma.userSession.update({where:{id:runSession.id},data:{revokedAt:new Date()}});
+    await assert.rejects(()=>payments.submitRun({auth:runAuth},project.id,exactRun),ForbiddenException);
 
     const auditRows = await prisma.auditLog.findMany({
       where: { companyId: company.id, entityType: 'PAYMENT' },
