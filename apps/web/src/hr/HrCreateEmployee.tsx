@@ -55,11 +55,11 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
   const [busy, setBusy] = useState(false);
   const [notice,setNotice]=useState<'uncertain'|'denied'|'rejected'|'success'|null>(null);
   const [pending,setPending]=useState<RegistrationBody|null>(null);
-  const generation=useRef(0), sending=useRef(false);
+  const generation=useRef(0), sending=useRef(false), submitted=useRef(false);
   const t = translations[language], sources=identitySources.map(source=>source.id);
-  const reset=()=>{generation.current++;setFields(emptyFields());setPending(null);setRequestId(crypto.randomUUID());};
+  const reset=()=>{generation.current++;submitted.current=false;setFields(emptyFields());setPending(null);setRequestId(crypto.randomUUID());};
   useLayoutEffect(()=>{
-    const conceal=()=>{if(document.visibilityState==='hidden'){reset();setNotice('uncertain');}};
+    const conceal=()=>{if(document.visibilityState==='hidden'){const uncertain=submitted.current;reset();setNotice(uncertain?'uncertain':null);}};
     document.addEventListener('visibilitychange',conceal);
     return ()=>{generation.current++;document.removeEventListener('visibilitychange',conceal);};
   },[]);
@@ -79,7 +79,7 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
   const valid=registrationSendAllowed(body,revalidating,sources);
   const submit=async()=>{
     if(!valid||!body||sending.current||busy)return;
-    sending.current=true;setBusy(true);setNotice(null);setPending(body);
+    sending.current=true;submitted.current=true;setBusy(true);setNotice(null);setPending(body);
     const turn=generation.current;
     try{
       await createHrEmployee(companyId,body);

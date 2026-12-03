@@ -23,6 +23,8 @@ import {requireHrRound3DisposableTarget} from './hr-round3-disposable-target';
 import {hrFixture,hrFacts} from './hr-test-fixture';
 import {HrPrivateCrypto} from './hr-private-crypto';
 import {scanHrCustodyInventory} from './hr-custody-inventory';
+import {preparePayrollOvertimeSource,type CapturedOvertime} from './hr-payroll-source-readiness';
+import {readCurrentAttendanceEvidence} from './attendance-evidence';
 import {reconcileHrEncryptedCustody,type DocumentReference} from './hr-orphan-reconciliation';
 import {SyntheticSiteLeaveService} from './requests/synthetic-site-leave.service';
 import {HR03_SYNTHETIC_SCOPES,Hr03SyntheticRequestController} from './requests/hr03-synthetic-request.controller';
@@ -50,7 +52,7 @@ test('HR Round 4 native scoped registration, custody report and request replay d
       const permission=await db.permission.findUniqueOrThrow({where:{permissionCode}});
       await db.rolePermission.create({data:{roleId:actor.role.id,permissionId:permission.id}});
     };
-    for(const [actor,code] of [[a.hr,'hr.documents.view'],[a.hr,'hr.documents.manage'],
+    for(const [actor,code] of [[a.hr,'hr.documents.view'],[a.hr,'hr.documents.manage'],[a.store,'hr.attendance.site.view'],[a.store,'hr.attendance.site.manage'],[a.hr,'hr.attendance.review'],
       [a.store,'hr.request.synthetic.make'],[a.pm,'hr.request.synthetic.make'],[a.foreman,'hr.request.synthetic.review'],
       [a.hr,'hr.request.synthetic.review'],[a.ben,'hr.request.synthetic.review']] as const)await grant(actor,code);
     await db.hrCompanyAccess.create({data:{companyId:f.company.id,userId:a.hr.user.id,category:'documents',reasonCode:'OWNER_APPROVED_SCOPE',updatedByUserId:a.admin.user.id}});
@@ -140,7 +142,7 @@ test('HR Round 4 native scoped registration, custody report and request replay d
       await db.approvalWorkflow.create({data:{companyId:f.company.id,workflowCode,entityType:'HR_WORK_REQUEST_REVISION',workflowName:'Synthetic '+kind,
         steps:{create:checkers.map((actor,index)=>({stepNo:index+1,stepName:checkerKinds[index]!,stepRoles:{create:{roleId:actor.role.id}}}))}}});
       scopes.set(scopeId,new SyntheticSiteLeaveService(db,new ApprovalService(db),new AuditService(db),{companyId:f.company.id,projectId:f.project.id,
-        employeeId:f.legacy.id,workflowCode,kind,worker:'SITE_WORKER',maker:{kind:makerKind,userId:maker.user.id,roleId:maker.role.id},
+        employeeId:f.legacy.id,workflowCode,kind,worker:'SITE_WORKER',...(kind==='OVERTIME'?{allowActualOvertimeEvidence:true as const}:{}),maker:{kind:makerKind,userId:maker.user.id,roleId:maker.role.id},
         checkers:checkers.map((actor,index)=>({kind:checkerKinds[index]!,userId:actor.user.id,roleId:actor.role.id}))}));
       routes.push({scopeId,maker,body:{requestId:randomUUID(),revisionId:randomUUID(),expectedVersion:0,employeeId:f.legacy.id,operation:'REQUEST',reason:'Synthetic committed request',
         ...(kind==='LEAVE'?{leaveType:'SYNTHETIC',days:[{workDate:'2026-11-21',leavePortion:'FULL_DAY'}]}:{days:[{workDate:'2026-11-21',requestedOvertimeMinutes:90}]})}});
@@ -156,6 +158,42 @@ test('HR Round 4 native scoped registration, custody report and request replay d
       const revision=await db.hrWorkRequestRevision.findUniqueOrThrow({where:{id:response.data.revisionId},include:{days:true}});
       committed.push({route,response,revision});
     }
+    const ot=committed.find(row=>row.route.maker.user.id===a.pm.user.id);
+    assert.ok(ot);
+    const otRoot='/hr/request-scopes/'+ot.route.scopeId+'/revisions/'+ot.revision.id;
+    await json(requestBase,a.hr,otRoot+'/decisions',201,{expectedVersion:1,expectedStep:1,action:'APPROVE'});
+    await json(requestBase,a.ben,otRoot+'/decisions',201,{expectedVersion:1,expectedStep:2,action:'APPROVE'});
+    const attendance='/hr/projects/'+f.project.id+'/attendance/2026-11-16', workDate='2026-11-21';
+    const line={employeeId:f.legacy.id,workDate,startMinute:1020,endMinute:1140,workType:'Synthetic recorded work'};
+    await json(base,a.store,attendance,201,{requestId:randomUUID(),expectedVersion:0,action:'CREATE',lines:[line]});
+    await json(base,a.store,attendance,201,{requestId:randomUUID(),expectedVersion:1,action:'SUBMIT'});
+    const payrollRead=()=>db.$transaction(async tx=>{
+      const revision=await tx.hrWorkRequestRevision.findUniqueOrThrow({where:{id:ot.revision.id},include:{request:true,approvalInstance:true,days:{where:{workDate:new Date(workDate+'T00:00:00Z')}}}});
+      assert.equal(revision.days.length,1);
+      const requestedMinutes=revision.days[0]!.requestedOvertimeMinutes;assert.ok(requestedMinutes!==null);
+      const captured=await tx.hrActualOvertimeEvidence.findFirst({where:{revisionId:revision.id,workDate:new Date(workDate+'T00:00:00Z')}});
+      const source=await readCurrentAttendanceEvidence(tx,{companyId:f.company.id,employeeId:f.legacy.id,sourceProjectId:f.project.id,workDate});
+      let capture:CapturedOvertime|null=null;
+      if(captured){
+        assert.ok(Array.isArray(captured.attendancePins)&&Array.isArray(captured.selectedIntervals));
+        capture={id:captured.id,revisionId:captured.revisionId,companyId:captured.companyId,workDate:captured.workDate.toISOString().slice(0,10),
+          requestedMinutes:captured.requestedMinutes,actualMinutes:captured.actualMinutes,excessReason:captured.excessReason,
+          attendancePins:captured.attendancePins as unknown as CapturedOvertime['attendancePins'],selectedIntervals:captured.selectedIntervals as unknown as CapturedOvertime['selectedIntervals']};
+      }
+      return preparePayrollOvertimeSource({revisionId:revision.id,version:revision.version,currentVersion:revision.request.currentVersion,
+        approvalState:revision.approvalInstance.approvalState,operation:revision.operation,companyId:revision.companyId,employeeId:revision.request.employeeId,
+        employmentRevisionId:revision.employmentRevisionId,projectId:revision.projectId,workDate,requestedMinutes},
+        capture,source.map(row=>({...row,projectId:row.sourceProjectId})));
+    },{isolationLevel:'Serializable'});
+    const missing=await payrollRead();assert.equal(missing.state,'HOLD');if(missing.state==='HOLD')assert.equal(missing.reason,'ACTUAL_EVIDENCE_MISSING');
+    const captured=(await json(requestBase,a.pm,otRoot+'/actual-overtime-evidence',201,{evidenceId:randomUUID(),workDate,selections:[],excessReason:null})).data;
+    assert.equal(captured.actualMinutes,0);
+    const ready=await payrollRead();assert.equal(ready.state,'SOURCE_ONLY');if(ready.state==='SOURCE_ONLY'){assert.equal(ready.recordedActualMinutes,0);assert.equal(ready.actualEvidenceId,captured.evidenceId);}
+    assert.equal(ready.calculationAuthorized,false);assert.equal(ready.exportAuthorized,false);
+    await json(base,a.hr,attendance,201,{requestId:randomUUID(),expectedVersion:2,action:'RETURN',reason:'Synthetic source withdrawal'});
+    assert.equal((await payrollRead()).state,'HOLD');
+    console.log('HR_R4_PAYROLL_SOURCE_READBACK_PASS');
+
     await json(base,a.hr,employmentPath,201,{requestId:randomUUID(),expectedVersion:1,facts:hrFacts({projectId:f.project.id,endDate:'2026-11-20'})});
     for(const {route,response,revision} of committed){
       const url='/hr/request-scopes/'+route.scopeId+'/requests';
