@@ -18,6 +18,7 @@ import { ProjectAccessService } from '../projects/project-access.service';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { AllocatedDraftTarget, runAllocatedPaymentDraft } from './allocated-payment-draft';
 import { paymentReviewPin, paymentReviewReplayPayload } from './payment-review-pin';
+import { normalizePaymentRun, executePaymentRun } from './payment-run-submit';
 
 type Db = Prisma.TransactionClient | PrismaService;
 type AuditContext = { auth: AuthenticatedUserContext; correlationId?: string };
@@ -636,64 +637,107 @@ export class PaymentService {
     expectedReviewPin?: string,
   ) {
     return this.prisma.$transaction(
-      async (tx) => {
-        await this.visible(context.auth, paymentId, tx);
-        await this.lockPayment(context.auth.companyId, paymentId, tx);
-        if (
-          await this.claimReplay(
-            tx,
-            context.auth,
-            actionKey,
-            'PAYMENT_SUBMIT',
-            paymentId,
-            paymentReviewReplayPayload([workflowCode], expectedReviewPin),
-          )
-        ) {
-          return this.visible(context.auth, paymentId, tx);
-        }
-        if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
-          throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
-        }
-        const current = await tx.payment.findUniqueOrThrow({
-          where: { id: paymentId },
-        });
-        this.assertDraft(current.state);
-        await this.assertAllAllocationsValid(tx, current);
-        const instance = await this.approvals.start(
-          {
-            companyId: context.auth.companyId,
-            workflowCode,
-            entityType: 'PAYMENT',
-            entityId: paymentId,
-          },
-          tx,
-        );
-        await tx.payment.update({
-          where: { id: paymentId },
-          data: {
-            state: 'SUBMITTED',
-            approvalInstanceId: instance.id,
-            submittedByUserId: context.auth.userId,
-            submittedAt: new Date(),
-          },
-        });
-        await this.audit.record(
-          {
-            ...context,
-            entityType: 'PAYMENT',
-            entityId: paymentId,
-            action: 'SUBMIT',
-            newValues: {
-              workflowCode,
-              approvalInstanceId: instance.id,
-            },
-          },
-          tx,
-        );
-        return this.visible(context.auth, paymentId, tx);
-      },
+      tx => this.submitWithin(tx, context, paymentId, workflowCode, actionKey, expectedReviewPin),
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
+  }
+
+  private async submitWithin(
+    tx: Prisma.TransactionClient,
+    context: AuditContext,
+    paymentId: string,
+    workflowCode: string,
+    actionKey: string,
+    expectedReviewPin?: string,
+    allowReplay = true,
+  ) {
+    await this.visible(context.auth, paymentId, tx);
+    await this.lockPayment(context.auth.companyId, paymentId, tx);
+    if (
+      await this.claimReplay(
+        tx,
+        context.auth,
+        actionKey,
+        'PAYMENT_SUBMIT',
+        paymentId,
+        paymentReviewReplayPayload([workflowCode], expectedReviewPin),
+      )
+    ) {
+      if (!allowReplay) throw new ConflictException({code:'PAYMENT_RUN_MEMBER_ALREADY_REPLAYED'});
+      return this.visible(context.auth, paymentId, tx);
+    }
+    if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
+      throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
+    }
+    const current = await tx.payment.findUniqueOrThrow({
+      where: { id: paymentId },
+    });
+    this.assertDraft(current.state);
+    await this.assertAllAllocationsValid(tx, current);
+    const instance = await this.approvals.start(
+      {
+        companyId: context.auth.companyId,
+        workflowCode,
+        entityType: 'PAYMENT',
+        entityId: paymentId,
+      },
+      tx,
+    );
+    await tx.payment.update({
+      where: { id: paymentId },
+      data: {
+        state: 'SUBMITTED',
+        approvalInstanceId: instance.id,
+        submittedByUserId: context.auth.userId,
+        submittedAt: new Date(),
+      },
+    });
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'PAYMENT',
+        entityId: paymentId,
+        action: 'SUBMIT',
+        newValues: {
+          workflowCode,
+          approvalInstanceId: instance.id,
+        },
+      },
+      tx,
+    );
+    return this.visible(context.auth, paymentId, tx);
+  }
+
+  // One committed submission group, using the existing replay and audit stores.
+  // This is NOT a bulk approval or bank instruction. Each Payment retains its own workflow.
+  async submitRun(context: AuditContext, projectId: string, input: unknown) {
+    let run;
+    try { run = normalizePaymentRun(input); }
+    catch { throw new UnprocessableEntityException({ code:'PAYMENT_RUN_INVALID' }); }
+    const request = run;
+    return withXpAuthorityRead(this.prisma, context.auth, async ({tx, auth}) => {
+      if (!['finance.payment.view','finance.payment.submit'].every(p => auth.permissions.includes(p))) {
+        throw new ForbiddenException({code:'PERMISSION_DENIED'});
+      }
+      await this.access.assertAccess(auth, projectId, tx);
+      const scoped = { ...context, auth };
+      return executePaymentRun(request, {
+        validateScope: async member => {
+          const row = await this.visible(auth, member.paymentId, tx);
+          if (row.projectId !== projectId || row.paymentDirection !== 'OUTBOUND' || row.currencyCode !== 'THB') {
+            throw new UnprocessableEntityException({code:'PAYMENT_RUN_MEMBER_INVALID'});
+          }
+        },
+        claim: r => this.claimReplay(tx, auth, r.actionKey, 'PAYMENT_RUN_SUBMIT', projectId,
+          ['PAYMENT_RUN_V1',r.workflowCode,r.members.map(m => [m.paymentId,m.expectedReviewPin])], 'PROJECT'),
+        submit: (member, actionKey) => this.submitWithin(tx, scoped, member.paymentId, request.workflowCode, actionKey, member.expectedReviewPin, false),
+        read: member => this.visible(auth, member.paymentId, tx),
+        audit: async (r, rows) => {
+          await this.audit.record({...scoped,entityType:'PROJECT',entityId:projectId,action:'PAYMENT_RUN_SUBMIT',
+            newValues:{actionKey:r.actionKey,workflowCode:r.workflowCode,members:rows.map(row=>({paymentId:row.id,approvalInstanceId:row.approvalInstanceId}))}},tx);
+        },
+      });
+    });
   }
 
   async approve(
@@ -1379,6 +1423,7 @@ export class PaymentService {
     actionType: string,
     entityId: string,
     payload: unknown[],
+    entityType: 'PAYMENT' | 'PROJECT' = 'PAYMENT',
   ) {
     const payloadHash = createHash('sha256')
       .update(JSON.stringify(payload))
@@ -1397,7 +1442,7 @@ export class PaymentService {
       payloadHash: string;
     }) =>
       row.actionType === actionType &&
-      row.entityType === 'PAYMENT' &&
+      row.entityType === entityType &&
       row.entityId === entityId &&
       row.payloadHash === payloadHash;
 
@@ -1413,7 +1458,7 @@ export class PaymentService {
           userId: auth.userId,
           actionKey: key,
           actionType,
-          entityType: 'PAYMENT',
+          entityType,
           entityId,
           payloadHash,
         },

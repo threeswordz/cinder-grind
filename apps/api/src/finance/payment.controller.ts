@@ -259,6 +259,17 @@ export class PaymentController {
     };
   }
 
+  @Post('projects/:projectId/payment-run/submit')
+  @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
+  @RequirePermissions('finance.payment.view', 'finance.payment.submit')
+  async submitRun(
+    @Req() r: AuthenticatedRequest,
+    @Param('projectId', new ParseUUIDPipe({version:'4'})) projectId: string,
+    @Body() body: unknown,
+  ) {
+    return {data: await this.service.submitRun(contextOf(r), projectId.toLowerCase(), body)};
+  }
+
   @Post('payments/:paymentId/submit')
   @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
   @RequirePermissions('finance.payment.view', 'finance.payment.submit')
