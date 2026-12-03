@@ -5,7 +5,7 @@ const id=n=>n.toString(16).padStart(8,'0')+'-0000-0000-0000-000000000000';
 const co=id(1),at=new Date();
 function fixture(){
  const pins=[{entityType:'PURCHASE_ORDER',entityId:id(2),approvalInstanceId:id(3)},{entityType:'BUDGET_REVISION',entityId:id(4),approvalInstanceId:id(5)}];
- const row=(pin,n,stepNo)=>({id:pin.approvalInstanceId,companyId:co,entityType:pin.entityType,entityId:pin.entityId,approvalState:'APPROVED',completedAt:at,approvalWorkflowId:id(n+20),currentStepNo:2,workflowCompanyId:co,workflowEntityType:pin.entityType,actionId:id(n+30+stepNo),actionInstanceId:pin.approvalInstanceId,action:'APPROVE',actionAt:at,actorCompanyId:co,stepWorkflowId:id(n+20),stepNo});
+ const row=(pin,n,stepNo)=>({id:pin.approvalInstanceId,companyId:co,entityType:pin.entityType,entityId:pin.entityId,approvalState:'APPROVED',completedAt:at,approvalWorkflowId:id(n+20),currentStepNo:2,workflowCompanyId:co,workflowEntityType:pin.entityType,actionId:id(n+30+stepNo),actionInstanceId:pin.approvalInstanceId,action:'APPROVE',actionAt:at,actorCompanyId:co,stepWorkflowId:id(n+20),stepNo,actorId:id(n+60),stepId:id(n+80+stepNo),withinDecisionWindow:true});
  const rows=[row(pins[0],10,1),row(pins[0],10,2),row(pins[1],20,2)];let calls=0;
  const tx={$queryRaw:async(sql,...values)=>{calls++;assert.match(sql.join('?'),/LEFT JOIN public.approval_actions/);assert.deepEqual(values,[co,[id(3),id(5)].join(',')]);return rows;}};
  return {pins,rows,run:()=>verify(tx,co,pins),calls:()=>calls};

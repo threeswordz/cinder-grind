@@ -1,0 +1,18 @@
+{
+  "reviewedBase": "9f893f91f3f2a60bbf36b173d6f83bc2fca1334b",
+  "coverageComplete": false,
+  "entries": [
+    {"path":"apps/api/src/procurement/purchase-order.service.ts","blob":"19d0ae4055ffde070f10e27fd1528758d14855ea","category":"core","anchors":["async approve(","async decideXp(","async decideConsolidatedXp(","async cancelForReviewedCase(","async revise("]},
+    {"path":"apps/api/src/procurement/xp-po-lifecycle.ts","blob":"728c3318aa7901a5abc31a4c76dc57a040019faf","category":"core","anchors":["function reviseConsolidatedPo(","function submitConsolidatedPo("]},
+    {"path":"apps/api/src/procurement/xp-po-cancellation.ts","blob":"31a0e0e8d9bf07a5628132185fdab4444d7bb0ef","category":"core","anchors":["function finalizeXpPur10("]},
+    {"path":"apps/api/src/budget/budget.service.ts","blob":"e155ce3bf41ba61db913c1e3c713dae3ea6c5d1e","category":"core","anchors":["async approveRevision("]},
+    {"path":"apps/api/src/subcontracts/subcontracts-workflow.service.ts","blob":"c6eb6764b4a7e327485c30a03fe6bc3ca76dee34","category":"core","anchors":["async decideInitialAgreement(","async decideRevision(","async decideWorkOrder(","async cancelAgreement("]},
+    {"path":"apps/api/src/subcontracts/subcontracts-variation.service.ts","blob":"91b6de3f196832d2bea2951ce00c1e3e6607643c","category":"core","anchors":["async decideVariation(","async reverseVariation("]},
+    {"path":"apps/api/src/cost-control/direct-cost.service.ts","blob":"1ad254653f43e2d450540341898579a5f8362203","category":"core","anchors":["async approve(","async createReversal("]},
+    {"path":"apps/api/src/subcontracts/subcontracts-certification.service.ts","blob":"1195753859be3a86dbcd46ac9a862aca7ba85a8e","category":"policy-dependent","anchors":["async decideCertification(","async reverseCertification("]},
+    {"path":"apps/api/src/cost-control/project-variation.service.ts","blob":"924836cbfe43a2c8a30b331de1094ddad8584cd1","category":"policy-dependent","anchors":["async approve(","async createReversal("]},
+    {"path":"apps/api/src/cost-control/forecast.service.ts","blob":"c2786b9232bf2675784f3669dd2b3cebbb0093cb","category":"policy-dependent","anchors":["async approve("]},
+    {"path":"apps/api/src/finance/finance.service.ts","blob":"44ed14ff4c1d922c8b0a8d2c4e164dd1ce23ac6b","category":"policy-dependent","anchors":["async approve("]},
+    {"path":"apps/api/src/finance/payment.service.ts","blob":"dbd8e0342d50904da34e1b70e1c8998093d9333b","category":"policy-dependent","anchors":["async approve(","async cancel(","async submitRun("]}
+  ]
+}
