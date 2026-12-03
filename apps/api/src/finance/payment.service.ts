@@ -18,7 +18,8 @@ import { ProjectAccessService } from '../projects/project-access.service';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { AllocatedDraftTarget, runAllocatedPaymentDraft } from './allocated-payment-draft';
 import { paymentReviewPin, paymentReviewReplayPayload } from './payment-review-pin';
-import { normalizePaymentRun, executePaymentRun } from './payment-run-submit';
+import { normalizePaymentRun, executePaymentRun, paymentRunMemberKey } from './payment-run-submit';
+import { parseRunAudit, projectRunReadback } from './payment-run-readback';
 
 type Db = Prisma.TransactionClient | PrismaService;
 type AuditContext = { auth: AuthenticatedUserContext; correlationId?: string };
@@ -737,6 +738,43 @@ export class PaymentService {
             newValues:{actionKey:r.actionKey,workflowCode:r.workflowCode,members:rows.map(row=>({paymentId:row.id,approvalInstanceId:row.approvalInstanceId}))}},tx);
         },
       });
+    });
+  }
+
+  // Recent persisted submission groups, not settlement or bank transfer records.
+  async recentRuns(context: AuditContext, projectId: string) {
+    return withXpAuthorityRead(this.prisma, context.auth, async ({tx,auth}) => {
+      if (!auth.permissions.includes('finance.payment.view')) throw new ForbiddenException({code:'PERMISSION_DENIED'});
+      await this.access.assertAccess(auth,projectId,tx);
+      const receipts = await tx.auditLog.findMany({
+        where:{companyId:auth.companyId,entityType:'PROJECT',entityId:projectId,action:'PAYMENT_RUN_SUBMIT'},
+        orderBy:[{occurredAt:'desc'},{id:'desc'}],take:21,
+        select:{id:true,actorUserId:true,occurredAt:true,newValues:true},
+      });
+      const invalid=()=>new ConflictException({code:'PAYMENT_RUN_EVIDENCE_INVALID',detail:'Stored submission evidence cannot be reconciled.'});
+      const runs=[];
+      for(const receipt of receipts.slice(0,20)){
+        let run;
+        try{run=parseRunAudit(receipt.newValues);}catch{throw invalid();}
+        const keys=run.members.map(m=>paymentRunMemberKey(run.actionKey,m.paymentId));
+        const replay=await tx.financeActionReplay.findMany({
+          where:{companyId:auth.companyId,userId:receipt.actorUserId,actionKey:{in:[run.actionKey,...keys]}},
+          select:{actionKey:true,actionType:true,entityType:true,entityId:true},
+        });
+        const index=new Map(replay.map(row=>[row.actionKey,row]));
+        const group=index.get(run.actionKey);
+        if(replay.length!==keys.length+1 || group?.actionType!=='PAYMENT_RUN_SUBMIT' || group.entityType!=='PROJECT' || group.entityId!==projectId ||
+          run.members.some((m,i)=>{const member=index.get(keys[i]!);return member?.actionType!=='PAYMENT_SUBMIT'||member.entityType!=='PAYMENT'||member.entityId!==m.paymentId;}))throw invalid();
+        const rows=await tx.payment.findMany({
+          where:{companyId:auth.companyId,projectId,id:{in:run.members.map(m=>m.paymentId)}},
+          select:{id:true,companyId:true,projectId:true,paymentNumber:true,paymentDirection:true,currencyCode:true,amount:true,state:true,approvalInstanceId:true,submittedByUserId:true,
+            approvalInstance:{select:{companyId:true,entityType:true,entityId:true,workflow:{select:{workflowCode:true}}}}},
+        });
+        let members;
+        try{members=projectRunReadback(auth.companyId,projectId,receipt.actorUserId,run,rows);}catch{throw invalid();}
+        runs.push({id:receipt.id,submittedAt:receipt.occurredAt,workflowCode:run.workflowCode,members});
+      }
+      return {runs,hasMore:receipts.length>20};
     });
   }
 
