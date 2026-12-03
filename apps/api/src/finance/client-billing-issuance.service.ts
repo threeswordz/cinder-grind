@@ -7,6 +7,7 @@ import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { matchesBillingIssuanceConfirmation, matchesBillingIssuanceReplay, parseBillingIssuanceRequest } from './client-billing-issuance-contract';
+import { matchesBillingIssuanceAudit } from './client-billing-issuance-audit';
 
 type Context={auth:AuthenticatedUserContext;correlationId?:string};
 const select={id:true,companyId:true,projectId:true,clientInvoiceId:true,confirmationId:true,issuedByUserId:true,requestKey:true,snapshotHash:true,issuedAt:true} as const;
@@ -23,11 +24,23 @@ export class ClientBillingIssuanceService {
       if(!auth.roleCodes.includes('FINANCE_OFFICER')||!['finance.client_billing.issue','finance.client_invoice.view'].every(p=>auth.permissions.includes(p)))
         throw new ForbiddenException({code:'CLIENT_BILLING_ISSUANCE_DENIED'});
       await this.access.assertAccess(auth,req.projectId,tx);
-      const lock=await tx.$queryRaw<{id:string;state:string}[]>`SELECT id,state FROM public.client_invoices WHERE company_id=${auth.companyId}::uuid AND project_id=${req.projectId}::uuid AND id=${req.invoiceId}::uuid FOR UPDATE`;
+      const lock=await tx.$queryRaw<{id:string;state:string;approvalInstanceId:string|null}[]>`SELECT id,state,approval_instance_id AS "approvalInstanceId" FROM public.client_invoices WHERE company_id=${auth.companyId}::uuid AND project_id=${req.projectId}::uuid AND id=${req.invoiceId}::uuid FOR UPDATE`;
       if(lock.length!==1||lock[0]?.id!==req.invoiceId)stale();
       const where={companyId_issuedByUserId_requestKey:{companyId:auth.companyId,issuedByUserId:auth.userId,requestKey:req.requestKey}};
       const prior=await tx.clientBillingIssuance.findUnique({where,select});
-      if(prior){if(!matchesBillingIssuanceReplay(auth,req,prior)||lock[0]?.state!=='ISSUED')throw new ConflictException({code:'IDEMPOTENCY_KEY_REUSED'});return receipt(prior);}
+      const assertAudit=async(row:Parameters<typeof matchesBillingIssuanceAudit>[0])=>{
+        const audits=await tx.auditLog.findMany({
+          where:{companyId:auth.companyId,entityType:'CLIENT_INVOICE',entityId:req.invoiceId,action:'BILLING_ISSUED'},
+          take:2,select:{companyId:true,entityType:true,entityId:true,action:true,actorUserId:true,newValues:true},
+        });
+        if(!matchesBillingIssuanceAudit(row,audits))throw new ConflictException({code:'CLIENT_BILLING_ISSUANCE_AUDIT_INVALID'});
+      };
+      if(prior){
+        if(!matchesBillingIssuanceReplay(auth,req,prior)||lock[0]?.state!=='ISSUED')throw new ConflictException({code:'IDEMPOTENCY_KEY_REUSED'});
+        if(lock[0]?.approvalInstanceId!==null)stale();
+        await assertAudit(prior);
+        return receipt(prior);
+      }
       if(lock[0]?.state!=='DRAFT')stale();
       const pin=await tx.clientBillingConfirmation.findFirst({where:{id:req.confirmationId,companyId:auth.companyId,projectId:req.projectId,clientInvoiceId:req.invoiceId},select:{id:true,companyId:true,projectId:true,clientInvoiceId:true,confirmedByUserId:true,snapshotHash:true}});
       if(!pin||!matchesBillingIssuanceConfirmation(auth,req,pin,pin.snapshotHash))stale();
@@ -37,6 +50,7 @@ export class ClientBillingIssuanceService {
       const changed=await tx.clientInvoice.findUnique({where:{id:req.invoiceId},select:{state:true,approvalInstanceId:true}});
       if(changed?.state!=='ISSUED'||changed.approvalInstanceId!==null)stale();
       await this.audit.record({...context,auth,entityType:'CLIENT_INVOICE',entityId:req.invoiceId,action:'BILLING_ISSUED',newValues:{issuanceId:row.id,confirmationId:row.confirmationId,snapshotHash:row.snapshotHash,glPosted:false}},tx);
+      await assertAudit(row);
       return receipt(row);
     });
   }
