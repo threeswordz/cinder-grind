@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {assertXpBudgetTerminalApprovals as verify} from './xp-budget-approval-proof.ts';
-const id=n=>n.toString(16).padStart(8,'0')+'-0000-0000-000000000000';
+const id=n=>n.toString(16).padStart(8,'0')+'-0000-0000-0000-000000000000';
 const co=id(1),at=new Date();
 function fixture(){
  const pins=[{entityType:'PURCHASE_ORDER',entityId:id(2),approvalInstanceId:id(3)},{entityType:'BUDGET_REVISION',entityId:id(4),approvalInstanceId:id(5)}];
