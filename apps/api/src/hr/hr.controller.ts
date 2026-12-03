@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Header, Param, Post, Query, Req, StreamableFile, UnauthorizedException, UseGuards, UseInterceptors, UploadedFile } from '@nestjs/common';
+import type {ServerResponse} from 'node:http';
+import {bindHrResponseCustody} from './hr-response-custody';
+import { Body, Controller, Get, Header, Param, Post, Query, Req, Res, StreamableFile, UnauthorizedException, UseGuards, UseInterceptors, UploadedFile } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { AuthGuard } from '../auth/auth.guard';
 import { HR_PRIVATE_ATTACHMENT_MAX_BYTES } from './hr-private-attachment-codec';
@@ -86,12 +88,15 @@ export class HrController {
   @RequirePermissions('hr.documents.view')
   async documentDownload(@Req() request: AuthenticatedRequest,
     @Param('companyId') companyId: string, @Param('employeeId') employeeId: string,
-    @Param('attachmentId') attachmentId: string) {
+    @Param('attachmentId') attachmentId: string,@Res({passthrough:true}) response:ServerResponse) {
     const item = await this.hr.downloadDocument(auth(request), companyId, employeeId, attachmentId);
-    return new StreamableFile(item.bytes, {
-      type: item.mimeType, length: item.fileSizeBytes,
-      disposition: "attachment; filename*=UTF-8''" + encodeURIComponent(item.fileName),
-    });
+    const release=bindHrResponseCustody(item.bytes,response);
+    try{
+      return new StreamableFile(item.bytes, {
+        type: item.mimeType, length: item.fileSizeBytes,
+        disposition: "attachment; filename*=UTF-8''" + encodeURIComponent(item.fileName),
+      });
+    }catch(error){release();throw error;}
   }
 
   @Post('companies/:companyId/employees/:employeeId/employment')
