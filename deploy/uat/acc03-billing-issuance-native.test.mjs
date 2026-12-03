@@ -38,6 +38,12 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   assert.equal(proof.length,1);assert.equal(proof[0].db,target.db);assert.equal(proof[0].identity,target.identity);
   assert.equal(proof[0].address,target.address);assert.equal(proof[0].version,'170011');
   if(target.address!=='127.0.0.1')assert.equal(proof[0].pinned,target.address);
+  // The nested invoice update must resolve legacy THB guard helpers and tables.
+  const applyConfig=await db.$queryRaw`SELECT p.prosecdef AS "securityDefiner",
+    pg_catalog.array_to_string(p.proconfig, ';') AS config
+    FROM pg_catalog.pg_proc p
+    WHERE p.oid='public.client_billing_issuance_apply()'::pg_catalog.regprocedure`;
+  assert.deepEqual(applyConfig,[{securityDefiner:false,config:'search_path=pg_catalog, public, pg_temp'}]);
   assert.equal(await db.company.count(),0,'FRESH_OWNED_DATABASE_REQUIRED');
   assert.equal(await db.user.count(),0,'FRESH_OWNED_DATABASE_REQUIRED');
   assert.equal(await db.clientBillingConfirmation.count(),0);
