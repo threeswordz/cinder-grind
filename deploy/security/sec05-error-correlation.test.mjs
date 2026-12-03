@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {reconcileErrors} from './sec05-error-correlation.mjs';
+import {buildRequestOperationalEvent,serializeOperationalEvent,safeOperationalPath} from '../../apps/api/src/common/operational-log.ts';
+const now='2026-12-03T00:00:00.000Z',path='/api/v1/projects';
+function fixture(){const correlationId=randomUUID(),error=JSON.parse(serializeOperationalEvent('http.unhandled_error',{errorName:'Error',path,correlationId},now)),request=buildRequestOperationalEvent({method:'GET',url:path,statusCode:500,durationMs:1,correlationId,timestamp:now});return [error,request];}
+const run=rows=>reconcileErrors(rows.map(x=>JSON.stringify(x)).join('\n'));
+test('pairs actual application event-builder output and reports explicit 503 separately',()=>{const rows=fixture();rows.push(buildRequestOperationalEvent({method:'GET',url:path,statusCode:503,durationMs:1,correlationId:randomUUID(),timestamp:now}));const out=run(rows);assert.equal(out.status,'ERROR_CORRELATION_PASS');assert.deepEqual(out.counts,{requests:2,serverErrors:2,unhandled:1,paired:1,serverErrorsWithoutUnhandled:1});assert.equal(out.incidentContained,false);});
+test('orphan, duplicate, wrong path, status and ordering fail closed',()=>{for(const mutate of [r=>r[0].correlationId=randomUUID(),r=>r.push({...r[0]}),r=>r[0].path='/api/v1/other',r=>r[1].status=200,r=>r[0].timestamp='2026-12-03T00:00:01.000Z']){const r=fixture();mutate(r);assert.equal(run(r).status,'ERROR_CORRELATION_HOLD');}});
+test('secret fields and malformed records are not echoed',()=>{for(const mutate of [r=>r[0].message='PRIVATE_CANARY',r=>r[0].errorName='Error PRIVATE_CANARY',r=>r[1].cookie='PRIVATE_CANARY',r=>r[0].path+='?secret=PRIVATE_CANARY']){const r=fixture();mutate(r);const out=run(r);assert.equal(out.status,'ERROR_CORRELATION_HOLD');assert.ok(!JSON.stringify(out).includes('PRIVATE_CANARY'));}});
+test('bounded invalid input holds',()=>{for(const v of [null,'','not-json','x'.repeat(2_000_001)])assert.equal(reconcileErrors(v).status,'ERROR_CORRELATION_HOLD');});
+test('real local HTTP failure with actual application event builders',async t=>{const rows=[];const server=createServer((req,res)=>{const correlationId=randomUUID();rows.push(JSON.parse(serializeOperationalEvent('http.unhandled_error',{errorName:'Error',path:safeOperationalPath(req.url),correlationId})));res.writeHead(500,{'x-correlation-id':correlationId});res.once('finish',()=>rows.push(buildRequestOperationalEvent({method:req.method,url:req.url,statusCode:500,durationMs:1,correlationId})));res.end();});server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(r=>server.close(r)));const r=await fetch('http://127.0.0.1:'+server.address().port+path+'?secret=PRIVATE_CANARY');assert.equal(r.status,500);await r.text();const result=run(rows);assert.equal(result.status,'ERROR_CORRELATION_PASS');assert.equal(result.counts.paired,1);assert.ok(!JSON.stringify(rows).includes('PRIVATE_CANARY'));});

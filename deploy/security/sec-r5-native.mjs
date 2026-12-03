@@ -10,6 +10,7 @@ import {assertTarget,assertCatalog} from './sec-r4-evidence.mjs';
 import {verifyDenied} from './sec05-denial-receipt.mjs';
 import {verifyReset} from './sec01-session-receipt.mjs';
 import {verifyGrant,verifyDocumentBoundary} from './sec-r5-boundaries.mjs';
+import {verifyProjectProjection} from './sec03-document-projection-receipt.mjs';
 export function target(env){
  const u=new URL(env.DATABASE_URL??'');assert.ok(/^\/erp_security_r5_[a-f0-9]{12}$/.test(u.pathname),'ROUND5_TARGET_HOLD');
  u.pathname=u.pathname.replace('r5_','r4_');assertTarget({...env,DATABASE_URL:u.href});return u.pathname.slice(1).replace('r4_','r5_');
@@ -64,6 +65,8 @@ async function run(){
   let r=await call(projectPath,sh,'POST',form(ordinary,false));assert.equal(r.status,201);const doc=(await r.json()).data.id;
   r=await call(hrPath,sh,'POST',form(secret,true));assert.equal(r.status,201);await r.text();const attachment=await db.hrDocumentAttachment.findFirstOrThrow({where:{employeeId:hr.employee.id,version:1}});
   await verifyDocumentBoundary({listing:await call(projectPath,sh),ordinary:await call(projectPath+'/'+doc+'/download',sh),privateFile:await call(hrPath+'/'+attachment.id+'/download',sh),ordinaryId:doc,privateId:attachment.documentId,ordinaryBytes:ordinary,privateBytes:secret});
+  const expected=await db.document.findUniqueOrThrow({where:{id:doc},select:{id:true,documentTypeId:true,fileName:true,storageProvider:true,mimeType:true,fileSizeBytes:true,checksum:true,uploadedAt:true,isActive:true,documentType:{select:{id:true,documentTypeCode:true,documentTypeName:true}},uploadedBy:{select:{id:true,displayName:true}}}});
+  await verifyProjectProjection(await call(projectPath,sh),{...expected,uploadedAt:expected.uploadedAt.toISOString()},attachment.documentId);
   await deny(projectPath+'/'+attachment.documentId+'/download',sh,404,'DOCUMENT_NOT_FOUND','Document not found.');
   await deny(projectPath+'/'+doc+'/download',so,404,'PROJECT_NOT_FOUND','Project not found.');
   await deny(hrPath+'/'+attachment.id+'/download',sa,403,'PERMISSION_DENIED','You do not have permission to perform this action.');

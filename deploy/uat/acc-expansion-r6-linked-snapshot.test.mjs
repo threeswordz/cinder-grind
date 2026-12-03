@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {linkedSnapshotEvidence} from '../../apps/api/src/accounting/acc02-linked-snapshot-evidence.mjs';
+import {assertReplay} from '../../apps/api/src/accounting/acc02-three-way-evidence.mjs';
+const fixture=()=>{
+ const scope={companyId:'c',projectId:'p',supplierId:'s',currencyCode:'THB'};
+ const p={...scope,id:'pl',poId:'po',sourceVersion:'pv',scopeKind:'SINGLE_PROJECT',uomId:'u',materialId:'m',quantity:'5',unitPrice:'2.5',amount:'12.5'};
+ const r={...scope,id:'r1',receiptId:'g1',poLineId:p.id,poId:p.poId,sourceVersion:'rv1',uomId:'u',materialId:'m',quantity:'2',posted:true,reversed:false};
+ const r2={...r,id:'r2',receiptId:'g2',sourceVersion:'rv2',quantity:'1.5'};
+ return {current:{snapshotId:'snap',invoice:{...scope,id:'inv',sourceVersion:'iv',state:'DRAFT',totalAmount:'5',lines:[{id:'l',invoiceId:'inv',companyId:'c',projectId:'p',poLineId:'pl',receiptItemId:'r1',amount:'5'}]},poLines:[p],receiptItems:[r]},priorSnapshotId:'snap',priorReceiptItems:[{...r},r2],priorRows:[{...scope,id:'prior-l',invoiceId:'prior-inv',invoiceVersion:'iv2',state:'APPROVED',poLineId:null,receiptItemId:'r2',amount:'3.75'}]};
+};
+const invalid=(edit,pattern=/ACC02_LINKED_SNAPSHOT_INVALID/)=>{const s=fixture();edit(s);assert.throws(()=>linkedSnapshotEvidence(s),pattern)};
+test('distinct earlier GR on same PO retained without changing current linked value',()=>{const e=linkedSnapshotEvidence(fixture());assert.equal(e.current.comparisons[0].linkedPostedQuantity,'2.0000');assert.equal(e.prior.rows[0].amount,'3.75');assert.equal(e.priorReceiptEvidence.length,2);assert.equal(e.sourceCompletenessVerified,false);assert.equal(e.matchApproved,false);assert.equal(e.liabilityRecognized,false)});
+test('snapshot identity mismatch fails',()=>invalid(s=>s.priorSnapshotId='other'));
+test('missing current GR fails',()=>invalid(s=>s.priorReceiptItems.shift()));
+test('current GR stale pin fails',()=>invalid(s=>s.priorReceiptItems[0].sourceVersion='stale'));
+test('current GR lifecycle drift fails',()=>invalid(s=>s.priorReceiptItems[0].reversed=true));
+test('current GR quantity drift fails',()=>invalid(s=>s.priorReceiptItems[0].quantity='2.1'));
+test('receipt identity drift fails',()=>invalid(s=>s.priorReceiptItems[0].receiptId='different'));
+test('foreign earlier GR scope fails',()=>invalid(s=>s.priorReceiptItems[1].projectId='other'));
+test('earlier GR wrong UOM fails',()=>invalid(s=>s.priorReceiptItems[1].uomId='wrong'));
+test('earlier GR wrong material fails',()=>invalid(s=>s.priorReceiptItems[1].materialId='wrong'));
+test('earlier GR zero quantity fails',()=>invalid(s=>s.priorReceiptItems[1].quantity='0.0000'));
+test('prior duplicate receipt identity fails',()=>invalid(s=>s.priorReceiptItems.push(s.priorReceiptItems[1])));
+test('prior invoice unknown GR fails',()=>invalid(s=>s.priorRows[0].receiptItemId='missing',/ACC02_PRIOR_SOURCE_INVALID/));
+test('prior invoice cannot be current invoice',()=>invalid(s=>s.priorRows[0].invoiceId='inv',/ACC02_PRIOR_SOURCE_INVALID/));
+test('normalized decimal and ordering do not cause false replay drift',()=>{const s=fixture(),e=linkedSnapshotEvidence(s);s.priorReceiptItems[0].quantity='2.0000';s.priorReceiptItems.reverse();assert.deepEqual(assertReplay(linkedSnapshotEvidence,s,e),e)});
+test('prior-only receipt change breaks replay without modifying earlier result',()=>{const s=fixture(),e=linkedSnapshotEvidence(s),before=JSON.stringify(e);s.priorReceiptItems[1].quantity='1.6';assert.throws(()=>assertReplay(linkedSnapshotEvidence,s,e),/ACC_EXPANSION_EVIDENCE_CHANGED/);assert.equal(JSON.stringify(e),before)});

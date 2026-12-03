@@ -13,6 +13,7 @@ import { employmentCompanies, selectedHrCompany, selectedHrEmployee } from './hr
 import { HrCreateEmployee } from './HrCreateEmployee';
 import { HrIdentityLink } from './HrIdentityLink';
 import { identityLinkSources } from './hr-lifecycle-policy';
+import {recordedEmploymentFacts,bangkokCalendarDay} from './hr-recorded-employment';
 import { HrEmploymentRevision } from './HrEmploymentRevision';
 import { HrEmploymentEvidence } from './HrEmploymentEvidence';
 import { hasLocalAttendanceOverlap } from './hr-attendance-correction-policy';
@@ -25,7 +26,7 @@ type Language = 'en' | 'th' | 'zh-TW';
 const labels = {
   en: {
     heading: 'Employees', language: 'Language', company: 'HR Company', employeeCode: 'Employee code',
-    employeeName: 'Employee', job: 'Job title', status: 'Status', active: 'Active',
+    employeeName: 'Employee', job: 'Job title', status: 'Employee master', recorded:'Recorded employment dates', UNAVAILABLE:'Unavailable', UNRECORDED:'No recorded revision', START_NOT_REACHED:'Recorded start not reached', END_PASSED:'Recorded end passed', WITHIN_RECORDED_DATES:'Within recorded dates', active: 'Active',
     inactive: 'Inactive', history: 'Employment history', version: 'Version',
     form: 'Employment form', basis: 'Pay basis (no salary)', site: 'Work type',
     start: 'Start', end: 'End', project: 'Project ID', created: 'Recorded',
@@ -39,7 +40,7 @@ const labels = {
   },
   th: {
     heading: 'ข้อมูลพนักงาน', language: 'ภาษา', company: 'บริษัทฝ่ายบุคคล', employeeCode: 'รหัสพนักงาน',
-    employeeName: 'ชื่อพนักงาน', job: 'ตำแหน่ง', status: 'สถานะ', active: 'ใช้งาน',
+    employeeName: 'ชื่อพนักงาน', job: 'ตำแหน่ง', status: 'สถานะทะเบียนพนักงาน', recorded:'วันที่การจ้างที่บันทึก', UNAVAILABLE:'ไม่พร้อมใช้งาน', UNRECORDED:'ยังไม่มีข้อมูลการจ้าง', START_NOT_REACHED:'ยังไม่ถึงวันเริ่มที่บันทึก', END_PASSED:'ผ่านวันสิ้นสุดที่บันทึก', WITHIN_RECORDED_DATES:'อยู่ในช่วงวันที่ที่บันทึก', active: 'ใช้งาน',
     inactive: 'ไม่ใช้งาน', history: 'ประวัติการจ้างงาน', version: 'รุ่น',
     form: 'ประเภทการจ้าง', basis: 'เกณฑ์ค่าจ้าง (ไม่แสดงจำนวนเงิน)', site: 'ประเภทงาน',
     start: 'เริ่มต้น', end: 'สิ้นสุด', project: 'รหัสโครงการ', created: 'วันที่บันทึก',
@@ -53,7 +54,7 @@ const labels = {
   },
   'zh-TW': {
     heading: '員工資料', language: '語言', company: '人事公司', employeeCode: '員工編號',
-    employeeName: '員工', job: '職稱', status: '狀態', active: '在職',
+    employeeName: '員工', job: '職稱', status: '員工主檔狀態', recorded:'已記錄的聘僱日期', UNAVAILABLE:'無法取得', UNRECORDED:'尚無聘僱修訂', START_NOT_REACHED:'未達記錄開始日', END_PASSED:'已過記錄結束日', WITHIN_RECORDED_DATES:'在記錄日期範圍內', active: '在職',
     inactive: '停用', history: '聘僱歷史', version: '版本',
     form: '聘僱形式', basis: '薪資類型（不顯示金額）', site: '工作類型',
     start: '開始', end: '結束', project: '專案代碼', created: '記錄日期',
@@ -177,16 +178,17 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
             <TableContainer><Table size="small">
               <TableHead><TableRow>
                 <TableCell>{t.employeeCode}</TableCell><TableCell>{t.employeeName}</TableCell>
-                <TableCell>{t.job}</TableCell><TableCell>{t.status}</TableCell>
+                <TableCell>{t.job}</TableCell><TableCell>{t.status}</TableCell><TableCell>{t.recorded}</TableCell>
               </TableRow></TableHead>
-              <TableBody>{employeesQuery.data.items.map(employee => <TableRow key={employee.id}
+              <TableBody>{employeesQuery.data.items.map(employee => {const facts=recordedEmploymentFacts(employee.hrEmployment,bangkokCalendarDay(new Date()));return <TableRow key={employee.id}
                 hover selected={employee.id === employeeId}
                 onClick={() => setRequestedEmployee(employee.id)}
                 sx={{ cursor: 'pointer' }}>
                 <TableCell>{employee.employeeCode}</TableCell><TableCell>{employee.employeeName}</TableCell>
                 <TableCell>{employee.jobTitle ?? '—'}</TableCell>
                 <TableCell>{employee.isActive ? t.active : t.inactive}</TableCell>
-              </TableRow>)}</TableBody>
+                <TableCell>{t[facts.state]}{facts.version!==null&&<Typography variant="caption" display="block">#{facts.version} · {facts.start} — {facts.end??'—'}</Typography>}</TableCell>
+              </TableRow>;})}</TableBody>
             </Table></TableContainer>}
           {employeesQuery.isSuccess && !employeesQuery.data.items.length &&
             <Typography sx={{ p: 2 }}>{t.empty}</Typography>}

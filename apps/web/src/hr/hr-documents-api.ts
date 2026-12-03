@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { apiDownload, apiRequest } from '../api/client';
+import { ApiError, apiUrl, apiRequest, setCsrfToken } from '../api/client';
+import { readProtectedDownload, assertDocumentTypePage, assertUploadReceipt } from './hr-document-transport';
 import { assertHrDocumentPage } from './hr-document-history-policy';
 
 const item = z.object({
@@ -23,9 +24,13 @@ export async function getHrDocumentHistory(companyId: string, employeeId: string
   return page;
 }
 /** Called only on explicit user action. Decrypted bytes never enter React Query. */
-export function downloadHrDocument(companyId: string, employeeId: string, id: string) {
+export async function downloadHrDocument(companyId: string, employeeId: string, id: string, signal?:AbortSignal) {
   if (!z.string().uuid().safeParse(id).success) throw new Error('Invalid HR attachment ID');
-  return apiDownload(hrDocumentsPath(companyId, employeeId) + '/' + encodeURIComponent(id) + '/download');
+  const response=await fetch(apiUrl(hrDocumentsPath(companyId,employeeId)+'/'+encodeURIComponent(id)+'/download'),{
+    credentials:'include',cache:'no-store',redirect:'error',headers:{Accept:'*/*'},...(signal?{signal}:{}),
+  });
+  if(!response.ok){if(response.status===401)setCsrfToken(null);await response.body?.cancel().catch(()=>{});throw new ApiError('Protected download unavailable',response.status);}
+  return readProtectedDownload(response,signal);
 }
 export function safeHrFileName(name: string | null, version: number) {
   if (name && name.length <= 255 && name !== '.' && name !== '..' && !/[/\\\x00-\x1f\x7f]/.test(name)) {
@@ -46,7 +51,7 @@ const options = z.object({ data: z.object({
 export async function getHrDocumentTypes(companyId: string, after?: string) {
   const path = '/hr/companies/' + encodeURIComponent(companyId) + '/document-types' +
     (after ? '?after=' + encodeURIComponent(after) : '');
-  return options.parse(await apiRequest<unknown>(path)).data;
+  return assertDocumentTypePage(options.parse(await apiRequest<unknown>(path,{cache:'no-store',redirect:'error'})).data,after??'');
 }
 export async function uploadHrDocument(companyId: string, employeeId: string,
   input: { file: File; documentTypeId: string; expectedVersion: number; requestId: string }) {
@@ -56,9 +61,11 @@ export async function uploadHrDocument(companyId: string, employeeId: string,
   form.set('expectedVersion', String(input.expectedVersion));
   form.set('requestId', input.requestId);
   const result = await apiRequest<unknown>(hrDocumentsPath(companyId, employeeId), {
-    method: 'POST', body: form,
+    method: 'POST', body: form, cache:'no-store',redirect:'error',
   });
-  return z.object({ data: z.object({
+  const receipt=z.object({ data: z.object({
     id: z.string().uuid(), version: z.number().int().positive(),
   }).strict() }).strict().parse(result).data;
+  assertUploadReceipt(input.expectedVersion,receipt.version);
+  return receipt;
 }

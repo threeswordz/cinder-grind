@@ -10,7 +10,11 @@ import { cashFlowExportReconciled } from './cash-flow-export-integrity';
 import {
   CashFlowSourceRow,
   deriveProjectCashFlow,
+  CashFlowService,
 } from './cash-flow.service';
+import type {PrismaService} from '../prisma/prisma.service';
+import type {ProjectAccessService} from '../projects/project-access.service';
+import type {AuthenticatedUserContext} from '../auth/auth.types';
 
 function source(
   overrides: Partial<CashFlowSourceRow> & Pick<CashFlowSourceRow, 'id'>,
@@ -218,4 +222,18 @@ test('ACC08 export guard rejects overallocated and unknown-direction derived rep
   assert.equal(cashFlowExportReconciled(deriveProjectCashFlow([
     source({ id: 'unknown-direction', paymentDirection: 'UNKNOWN' }),
   ], 'SGD')), false);
+});
+
+test('ACC04 Round6 inconsistent canonical cash-flow is withheld from JSON and portfolio consumers',async()=>{
+ const row={...source({id:'bad',amount:new Prisma.Decimal('10'),supplierAllocations:[{allocatedAmount:new Prisma.Decimal('10.01'),supplierInvoice:{id:'si',supplierInvoiceNumber:'SI-1',supplierReference:'R'}}]}),projectId:'p'};
+ const db={company:{findUniqueOrThrow:async()=>({baseCurrencyCode:'SGD'})},payment:{findMany:async()=>[row]},project:{findMany:async()=>[{id:'p'}]}} as unknown as PrismaService;
+ const access={assertAccess:async()=>undefined,scopeWhere:async()=>({})} as unknown as ProjectAccessService;
+ const auth={companyId:'c'} as AuthenticatedUserContext;
+ const service=new CashFlowService(db,access);
+ const held=(e:unknown)=>e instanceof UnprocessableEntityException&&(e.getResponse() as {code?:string}).code==='CASH_FLOW_REPORT_INCONSISTENT';
+ await assert.rejects(()=>service.projectCashFlow(auth,'p'),held);
+ await assert.rejects(()=>service.portfolioProjectCashFlows(auth,['p']),held);
+ row.supplierAllocations[0]!.allocatedAmount=new Prisma.Decimal('10');
+ assert.equal((await service.projectCashFlow(auth,'p')).totals.outflowAmount.toFixed(2),'10.00');
+ assert.equal((await service.portfolioProjectCashFlows(auth,['p']))[0]?.totals.outflowAmount.toFixed(2),'10.00');
 });

@@ -3,6 +3,7 @@ import { ProjectAccessService } from '../projects/project-access.service';
 import { XpAuthorityReadTransaction } from './xp-authority-transaction';
 import { resolveXpAffectedRevisionScope } from './xp-allocation-source';
 import {hasXpPoApprovalAncestry,xpPoApprovalSelect} from './xp-po-approval-ancestry';
+import {validXpSinglePoFamily} from './xp-single-po-family';
 import { assertXpApprovalEntry, XpApprovalAction, XpApprovalSource } from './xp-approval-entry';
 
 type Entity = XpApprovalSource['entityType'];
@@ -52,8 +53,10 @@ export async function bindXpApprovalSource(
  // For legacy revisions, every prior persisted member must have the same
  // Company and Project. A malformed family is denied, never silently narrowed.
  const family=await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,poNumber:order.poNumber},
-   select:{id:true,scopeKind:true,projectId:true}});
- if(!family.length||!family.some(row=>row.id===order.id)||family.some(row=>row.scopeKind!=='SINGLE_PROJECT'||row.projectId!==order.projectId))deny();
+   orderBy:{revisionNo:'asc'},select:{id:true,companyId:true,poNumber:true,scopeKind:true,projectId:true,revisionNo:true,previousRevisionId:true,
+    cancelledAt:true,approvalInstanceId:true,approvalInstance:{select:xpPoApprovalSelect}}});
+ if(!validXpSinglePoFamily(auth.companyId,order.projectId,order.poNumber,order.id,family,entity)||
+    family.find(row=>row.id===order.id)?.approvalInstanceId!==order.approvalInstanceId)deny();
  // Keep award keys ahead of the custody child and approval row. No new
  // locks are requested by the legacy final callback in the opposite order.
  const awards=entity==='PURCHASE_ORDER'

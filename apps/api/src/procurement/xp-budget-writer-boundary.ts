@@ -14,21 +14,25 @@ const same=(a:readonly string[],b:readonly string[])=>a.length===b.length&&[...a
 // BEFORE domain mutation. Caller must abort the whole tx on any exception.
 // No callback for spending: only the Coordinator can connect a domain writer.
 export async function prepareXpBudgetWriter<T,E>(context:Context<T>,lockedProjectIds:readonly string[],adapter:Adapter<T,E>){
- const {tx,auth,epoch}=context,ids=[...lockedProjectIds].sort();
- if(typeof epoch!=='bigint'||epoch<0n||!uuid.test(auth.companyId)||!ids.length||ids.some(id=>!uuid.test(id))||new Set(ids).size!==ids.length)hold();
- const initial=await adapter.readPins(tx,auth.companyId,ids);
- const advanced=await advanceXpBudgetWriterFence(context,ids,initial,adapter);
- const evidence=await adapter.readEvidence(tx,ids);
+ const {tx,epoch}=context,companyId=context.auth.companyId,ids=Object.freeze([...lockedProjectIds].sort());
+ if(typeof epoch!=='bigint'||epoch<0n||!uuid.test(companyId)||!ids.length||ids.some(id=>!uuid.test(id))||new Set(ids).size!==ids.length)hold();
+ // A callback must not narrow the already locked scope or switch authority
+ // while awaiting the next database operation. Pin the original context.
+ const pinned=Object.freeze({tx,epoch,auth:Object.freeze({companyId})});
+ const unchanged=()=>{if(context.tx!==tx||context.epoch!==epoch||context.auth.companyId!==companyId||!same(lockedProjectIds,ids))hold();};
+ const initial=await adapter.readPins(tx,companyId,ids);unchanged();
+ const advanced=await advanceXpBudgetWriterFence(pinned,ids,initial,adapter);unchanged();
+ const evidence=await adapter.readEvidence(tx,ids);unchanged();
  if(!same(evidence.affectedProjectIds,ids))hold();
  // A second canonical read verifies the same transaction can see exactly the
  // advanced rows. This is not a substitute for a protected real row UPDATE.
- const observed=await adapter.readPins(tx,auth.companyId,ids);
+ const observed=await adapter.readPins(tx,companyId,ids);unchanged();
  if(observed.length!==ids.length)hold();
  const expected=new Map(advanced.advanced.map(pin=>[pin.projectId,pin.version]));
  for(const pin of observed){
-  if(pin.companyId!==auth.companyId||expected.get(pin.projectId)!==pin.version||typeof pin.version!=='bigint')hold();
+  if(pin.companyId!==companyId||expected.get(pin.projectId)!==pin.version||typeof pin.version!=='bigint')hold();
   expected.delete(pin.projectId);
  }
  if(expected.size)hold();
- return {advanced:advanced.advanced,evidence:evidence.value,completeBudgetAvailability:false as const,runtimeAdmission:false as const};
+ return {advanced:Object.freeze(advanced.advanced.map(pin=>Object.freeze({...pin}))),evidence:evidence.value,completeBudgetAvailability:false as const,runtimeAdmission:false as const};
 }

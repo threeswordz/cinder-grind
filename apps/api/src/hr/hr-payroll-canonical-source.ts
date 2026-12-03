@@ -1,3 +1,4 @@
+import {prepareSelectedPayrollSources,type SourceSelection} from './hr-payroll-source-set';
 import type {Prisma} from '@prisma/client';
 import * as input from './hr-input';
 import {readCurrentAttendanceEvidence} from './attendance-evidence';
@@ -33,4 +34,14 @@ export async function readSyntheticPayrollOvertimeSource(tx:Prisma.TransactionCl
     operation:row.operation,companyId,employeeId,employmentRevisionId:row.employmentRevisionId,projectId,workDate,requestedMinutes},
     capture,current.map(line=>({...line,projectId:line.sourceProjectId})));
   return prepared.state==='SOURCE_ONLY'?{...prepared,period}:prepared;
+}
+
+/** Selected readback only: no inferred population completeness or payroll run.
+ * Reuse the exact same caller-owned serializable transaction for every pin. */
+export async function readSyntheticPayrollOvertimeSourceSet(tx:Prisma.TransactionClient,scope:{companyId:string;employeeId:string;projectId:string|null},periodStart:string,selections:readonly SourceSelection[]){
+  const held=(reason:string)=>({state:'HOLD' as const,reason,calculationAuthorized:false as const,exportAuthorized:false as const});
+  if(process.env.NODE_ENV!=='test')return held('PAYROLL_ACTIVATION_HOLD');
+  const period=confirmedPayrollPeriod(periodStart);
+  if(period.start!==periodStart)return held('PAYROLL_SOURCE_SET_INVALID');
+  return prepareSelectedPayrollSources(selections,period,selection=>readSyntheticPayrollOvertimeSource(tx,scope,selection.requestRevisionId,selection.workDate));
 }

@@ -58,7 +58,7 @@ export const accApi={
  mapping:async(s:string)=>{try{return await read(s,'/mapping',mapping);}catch(e){if(e instanceof ApiError&&e.status===404)return null;throw e;}},
  createAccount:(s:string,b:{code:string;name:string;accountType:AccAccount['accountType']})=>write(s,'/accounts',b,account),
  createPeriod:(s:string,b:{startDate:string;endDate:string})=>write(s,'/periods',b,period),
- lock:(s:string,p:string)=>write(s,'/periods/'+segment(p)+'/lock',{},period),
+ lock:(s:string,p:string,expectedEvidenceFingerprint?:string)=>write(s,'/periods/'+segment(p)+'/lock',expectedEvidenceFingerprint===undefined?{}:{expectedEvidenceFingerprint},period),
  register:(s:string,b:{ruleCode:string;version:number;mapping:AccMapping['mapping']})=>write(s,'/mapping',b,mapping),
  preview:(s:string,b:AccCommand)=>write(s,'/preview',b,preview),
  save:(s:string,b:{draftId:string;expectedVersion:number;command:AccCommand})=>write(s,'/drafts',b,draftReceipt),

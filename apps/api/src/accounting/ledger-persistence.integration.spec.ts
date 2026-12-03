@@ -97,7 +97,14 @@ test('ACC01 synthetic native journal persistence; exact atomic amounts, Company 
    await assert.rejects(service.createPeriod(auth,{startDate:'2027-01-15',endDate:'2027-02-15'}));
    await assert.rejects(service.lockPeriod(auth,foreignPeriod.id));
    assert.ok(!(await service.periods(auth)).some(row=>row.id===foreignPeriod.id));
-   const locked=await service.lockPeriod(auth,period3.id);
+   const review=await service.closePreflight(auth,period3.id);
+   await assert.rejects(service.lockPeriod(auth,period3.id,'0'.repeat(64)));
+   assert.equal((await db.glPeriod.findUniqueOrThrow({where:{id:period3.id}})).closedAt,null);
+   assert.equal(await db.auditLog.count({where:{companyId:a.id,entityId:period3.id,action:'LOCK'}}),0);
+   const locked=await service.lockPeriod(auth,period3.id,review.evidenceFingerprint);
+   const lockAudit=await db.auditLog.findFirstOrThrow({where:{companyId:a.id,entityId:period3.id,action:'LOCK'}});
+   assert.deepEqual(lockAudit.newValues,{closedAt:locked.closedAt?.toISOString(),reviewedEvidenceFingerprint:review.evidenceFingerprint});
+   await assert.rejects(service.lockPeriod(auth,period3.id,review.evidenceFingerprint));
    assert.ok(locked.closedAt);assert.equal((await service.lockPeriod(auth,period3.id)).closedAt?.getTime(),locked.closedAt?.getTime());
    await assert.rejects(service.preview(auth,{...command,periodId:period3.id,postingDate:'2027-01-10'}));
    const secondService=new SyntheticLedgerService(db,new AuditService(db),{companyId:a.id,ruleRevisionId:randomUUID()});

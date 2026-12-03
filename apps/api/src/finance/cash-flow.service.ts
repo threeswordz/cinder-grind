@@ -315,6 +315,7 @@ export class CashFlowService {
         payments.filter((payment) => payment.projectId === projectId),
         company.baseCurrencyCode,
       );
+      this.assertReconciledReport(result);
       return {
         projectId,
         baseCurrencyCode: result.baseCurrencyCode,
@@ -328,7 +329,13 @@ export class CashFlowService {
     projectId: string,
     period: CashFlowPeriod = {},
   ) {
-    return this.readProjectCashFlow(this.prisma, auth, projectId, period);
+    const report=await this.readProjectCashFlow(this.prisma, auth, projectId, period);
+    this.assertReconciledReport(report);
+    return report;
+  }
+
+  private assertReconciledReport(report:ReturnType<typeof deriveProjectCashFlow>){
+    if(!cashFlowExportReconciled(report))throw new UnprocessableEntityException({code:'CASH_FLOW_REPORT_INCONSISTENT',detail:'Payment amounts, allocations or totals do not reconcile; report withheld.'});
   }
 
   private async readProjectCashFlow(

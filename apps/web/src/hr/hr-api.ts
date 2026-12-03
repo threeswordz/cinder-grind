@@ -31,6 +31,10 @@ const revisionSchema = z.object({
   projectId: z.string().uuid().nullable(),
   createdAt: z.string(),
 });
+const directoryEmployeeSchema=employeeSchema.extend({
+  hrEmployment:z.object({currentVersion:z.number().int().nonnegative(),
+    revisions:z.array(revisionSchema.pick({id:true,version:true,startDate:true,endDate:true})).max(1)}).nullable().optional(),
+});
 const historySchema = z.object({
   employee: employeeSchema,
   employment: z.object({
@@ -41,7 +45,7 @@ const historySchema = z.object({
 });
 
 export type HrCompany = z.infer<typeof companySchema>;
-export type HrEmployee = z.infer<typeof employeeSchema>;
+export type HrEmployee = z.infer<typeof directoryEmployeeSchema>;
 export type HrEmploymentHistory = z.infer<typeof historySchema>;
 
 export async function getHrCompanies(): Promise<HrCompany[]> {
@@ -56,7 +60,7 @@ export async function getHrEmployees(companyId: string, after = ''): Promise<{
   const route = '/hr/companies/' + encodeURIComponent(companyId) + '/employees';
   const result = await apiRequest<unknown>(route + (after ? '?after=' + encodeURIComponent(after) : ''));
   return assertEmployeePage(z.object({ data: z.object({
-    items: z.array(employeeSchema).max(100),
+    items: z.array(directoryEmployeeSchema).max(100),
     nextCursor: z.string().uuid().nullable(),
   }) }).parse(result).data, after);
 }

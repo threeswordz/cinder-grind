@@ -3265,6 +3265,29 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.ok(!JSON.stringify(history).includes(submittedRun.rows[0]!.approvalInstanceId!));
     await assert.rejects(()=>payments.recentRuns({auth:{...runAuth,permissions:[]}},project.id),ForbiddenException);
     assert.equal((await payments.recentRuns({auth:runAuth},otherProject.id)).runs.length,0);
+    // Round 6: exercise actual committed groups beyond the first page, using
+    // the same canonical submission service and disposable authorized fixture.
+    const initialGroupId=history.runs[0]!.id;
+    assert.equal((await payments.recentRuns({auth:runAuth},project.id,initialGroupId)).runs.length,0);
+    await assert.rejects(()=>payments.recentRuns({auth:runAuth},otherProject.id,initialGroupId));
+    await assert.rejects(()=>payments.recentRuns({auth:runAuth},project.id,'malformed'),UnprocessableEntityException);
+    await prisma.userSession.update({where:{id:runSession.id},data:{expiresAt:new Date(Date.now()+300_000)}});
+    const expectedPaymentIds=new Set(reviewed.map(m=>m.paymentId));
+    for(let i=0;i<20;i++){
+      const draft=await payments.create({auth:makerAuth},project.id,{...outboundInput,amount:new Decimal('1.00'),createKey:randomUUID()});
+      const detail=await payments.get(runAuth,draft.id);
+      await payments.submitRun({auth:runAuth},project.id,{workflowCode:paymentWorkflow.workflowCode,actionKey:randomUUID(),members:[{paymentId:detail.id,expectedReviewPin:detail.reviewPin}]});
+      expectedPaymentIds.add(detail.id);
+    }
+    const latest=await payments.recentRuns({auth:runAuth},project.id);
+    assert.equal(latest.runs.length,20);assert.equal(latest.hasMore,true);
+    const anchor=latest.runs.at(-1)!.id;
+    const older=await payments.recentRuns({auth:runAuth},project.id,anchor);
+    assert.equal(older.runs.length,1);assert.equal(older.hasMore,false);
+    const all=[...latest.runs,...older.runs];
+    assert.equal(new Set(all.map(r=>r.id)).size,21);
+    assert.deepEqual(new Set(all.flatMap(r=>r.members.map(m=>m.paymentId))),expectedPaymentIds);
+    assert.equal((await payments.recentRuns({auth:runAuth},project.id,older.runs[0]!.id)).runs.length,0);
     await prisma.userSession.update({where:{id:runSession.id},data:{revokedAt:new Date()}});
     await assert.rejects(()=>payments.recentRuns({auth:runAuth},project.id),ForbiddenException);
     await assert.rejects(()=>payments.submitRun({auth:runAuth},project.id,exactRun),ForbiddenException);
