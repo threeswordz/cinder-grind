@@ -20,6 +20,7 @@ import { AllocatedDraftTarget, runAllocatedPaymentDraft } from './allocated-paym
 import { paymentReviewPin, paymentReviewReplayPayload } from './payment-review-pin';
 import { normalizePaymentRun, executePaymentRun, paymentRunMemberKey } from './payment-run-submit';
 import { parseRunAudit, projectRunReadback } from './payment-run-readback';
+import { verifyPaymentRunReplay } from './payment-run-replay-evidence';
 import {supplierPaymentEvidence} from './supplier-payment-evidence';
 import {paymentRunCursor,readRunPage} from './payment-run-page';
 
@@ -787,15 +788,17 @@ export class PaymentService {
       for(const receipt of result.page){
         let run;
         try{run=parseRunAudit(receipt.newValues);}catch{throw invalid();}
-        const keys=run.members.map(m=>paymentRunMemberKey(run.actionKey,m.paymentId));
-        const replay=await tx.financeActionReplay.findMany({
-          where:{companyId:auth.companyId,userId:receipt.actorUserId,actionKey:{in:[run.actionKey,...keys]}},
-          select:{actionKey:true,actionType:true,entityType:true,entityId:true},
-        });
-        const index=new Map(replay.map(row=>[row.actionKey,row]));
-        const group=index.get(run.actionKey);
-        if(replay.length!==keys.length+1 || group?.actionType!=='PAYMENT_RUN_SUBMIT' || group.entityType!=='PROJECT' || group.entityId!==projectId ||
-          run.members.some((m,i)=>{const member=index.get(keys[i]!);return member?.actionType!=='PAYMENT_SUBMIT'||member.entityType!=='PAYMENT'||member.entityId!==m.paymentId;}))throw invalid();
+        try {
+          await verifyPaymentRunReplay(
+            {companyId:auth.companyId,projectId,actorUserId:receipt.actorUserId},
+            run,
+            paymentRunMemberKey,
+            query=>tx.financeActionReplay.findMany(query),
+          );
+        } catch (error) {
+          if(error instanceof Error && error.message==='PAYMENT_RUN_REPLAY_EVIDENCE_INVALID')throw invalid();
+          throw error;
+        }
         const rows=await tx.payment.findMany({
           where:{companyId:auth.companyId,projectId,id:{in:run.members.map(m=>m.paymentId)}},
           select:{id:true,companyId:true,projectId:true,paymentNumber:true,paymentDirection:true,currencyCode:true,amount:true,state:true,approvalInstanceId:true,submittedByUserId:true,
