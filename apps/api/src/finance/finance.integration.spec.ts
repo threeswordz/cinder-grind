@@ -2050,6 +2050,7 @@ test('V0.6-C routes retain explicit Payment permissions', () => {
     ['submit', ['finance.payment.view', 'finance.payment.submit']],
     ['submitRun', ['finance.payment.view', 'finance.payment.submit']],
     ['recentRuns', ['finance.payment.view']],
+    ['supplierEvidence', ['finance.ap.view','finance.payment.view']],
     ['approve', ['finance.payment.view', 'finance.payment.approve']],
     ['reject', ['finance.payment.view', 'finance.payment.reject']],
     ['cancel', ['finance.payment.view', 'finance.payment.cancel']],
@@ -2739,9 +2740,22 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     });
     const exportAuth = { ...makerAuth, sessionId: exportSession.id, csrfTokenHash: exportSession.csrfTokenHash,
       permissions: ['finance.ap.view'] };
+    const evidenceAuth={...exportAuth,permissions:['finance.ap.view','finance.payment.view']};
+    const supplierEvidence=await payments.supplierEvidence({auth:evidenceAuth},project.id,supplierApproved.id);
+    assert.equal(supplierEvidence.approvedAllocated,'60.00');
+    assert.equal(supplierEvidence.outstandingAmount,'40.00');
+    assert.equal(supplierEvidence.bankSettlementVerified,false);
+    assert.ok(supplierEvidence.rows.some(r=>r.paymentId===winningPayment.id&&r.state==='APPROVED'));
+    await assert.rejects(()=>payments.supplierEvidence({auth:exportAuth},project.id,supplierApproved.id),ForbiddenException);
     const app = await NestFactory.create(AppModule, { logger: false });
     try {
       await app.listen(0, '127.0.0.1');
+      const evidenceUrl=(await app.getUrl())+'/finance/projects/'+project.id+'/supplier-invoices/'+supplierApproved.id+'/payment-evidence';
+      const noEvidenceSession=await fetch(evidenceUrl);
+      assert.equal(noEvidenceSession.status,401);await noEvidenceSession.body?.cancel();
+      const evidenceResponse=await fetch(evidenceUrl,{headers:{cookie:'erp_session='+sessionToken}});
+      assert.equal(evidenceResponse.status,200);assert.equal(evidenceResponse.headers.get('cache-control'),'private, no-store');
+      assert.deepEqual((await evidenceResponse.json()).data,supplierEvidence);
       const url = (await app.getUrl()) + '/finance/projects/' + project.id + '/accounts-payable/export';
       const anonymous = await fetch(url);
       assert.equal(anonymous.status, 401);
@@ -2835,12 +2849,17 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.ok(apCancelledRow);
     assert.equal(apCancelledRow.allocatedAmount.toFixed(2), '0.00');
     assert.equal(apCancelledRow.outstandingAmount.toFixed(2), '100.00');
+    const afterCancelEvidence=await payments.supplierEvidence({auth:evidenceAuth},project.id,supplierApproved.id);
+    assert.equal(afterCancelEvidence.approvedAllocated,'0.00');assert.equal(afterCancelEvidence.outstandingAmount,'100.00');
+    assert.ok(afterCancelEvidence.rows.some(r=>r.paymentId===winningPayment.id&&r.state==='CANCELLED'));
+    assert.equal(afterCancelEvidence.bankSettlementVerified,false);
     const cancelledCsv = String(await supplierFinance.exportAccountsPayable({ auth: exportAuth }, project.id));
     assert.match(cancelledCsv, /,"THB",100\.00,0\.00,100\.00\r\n/);
     await prisma.rolePermission.delete({
       where: { roleId_permissionId: { roleId: makerRole.id, permissionId: exportPermission.id } },
     });
     await assert.rejects(() => supplierFinance.exportAccountsPayable({ auth: exportAuth }, project.id), ForbiddenException);
+    await assert.rejects(()=>payments.supplierEvidence({auth:evidenceAuth},project.id,supplierApproved.id),ForbiddenException);
 
     const inbound = await payments.create(
       { auth: makerAuth },

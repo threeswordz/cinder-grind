@@ -146,6 +146,8 @@ test('ACC01 synthetic native journal persistence; exact atomic amounts, Company 
    assert.equal(beforeClose.latestDraftCount,1);assert.equal(beforeClose.latestUnpostedDraftCount,1);
    assert.equal(beforeClose.sealedJournalCount,2);assert.equal(beforeClose.totalDebit,'20.02');assert.equal(beforeClose.totalCredit,'20.02');
    assert.equal(beforeClose.closeAuthorized,false);assert.equal(beforeClose.writeCount,0);
+   assert.match(beforeClose.evidenceFingerprint,/^[a-f0-9]{64}$/);
+   assert.equal((await service.closePreflight(auth,period2.id)).evidenceFingerprint,beforeClose.evidenceFingerprint);
    await assert.rejects(service.closePreflight(auth,foreignPeriod.id));
    await assert.rejects(service.closePreflight({...auth,companyId:b.id},period2.id));
    await assert.rejects(service.postDraft(auth,initialDraft.id,1));
@@ -164,6 +166,7 @@ test('ACC01 synthetic native journal persistence; exact atomic amounts, Company 
    assert.equal(afterClose.latestDraftCount,1);assert.equal(afterClose.latestUnpostedDraftCount,0);
    assert.equal(afterClose.sealedJournalCount,3);assert.equal(afterClose.totalDebit,'31.02');assert.equal(afterClose.totalCredit,'31.02');
    assert.equal(afterClose.closeAuthorized,false);assert.equal(afterClose.actualFinancialClose,false);
+   assert.notEqual(afterClose.evidenceFingerprint,beforeClose.evidenceFingerprint);
    await assert.rejects(service.saveDraft(auth,{draftId:randomUUID(),expectedVersion:2,command:draftCommand}));
    await db.rolePermission.deleteMany({where:{roleId:role.id,permissionId:grants[2]!.id}});
    await assert.rejects(service.post(auth,command));

@@ -260,6 +260,16 @@ export class PaymentController {
     };
   }
 
+  @Get('projects/:projectId/supplier-invoices/:invoiceId/payment-evidence')
+  @Header('Cache-Control','private, no-store')
+  @UseGuards(AuthGuard,PermissionGuard)
+  @RequirePermissions('finance.ap.view','finance.payment.view')
+  async supplierEvidence(@Req() r:AuthenticatedRequest,
+    @Param('projectId',new ParseUUIDPipe({version:'4'})) projectId:string,
+    @Param('invoiceId',new ParseUUIDPipe({version:'4'})) invoiceId:string) {
+    return {data:await this.service.supplierEvidence(contextOf(r),projectId.toLowerCase(),invoiceId.toLowerCase())};
+  }
+
   @Get('projects/:projectId/payment-runs')
   @Header('Cache-Control','private, no-store')
   @UseGuards(AuthGuard, PermissionGuard)

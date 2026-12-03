@@ -20,6 +20,7 @@ import { AllocatedDraftTarget, runAllocatedPaymentDraft } from './allocated-paym
 import { paymentReviewPin, paymentReviewReplayPayload } from './payment-review-pin';
 import { normalizePaymentRun, executePaymentRun, paymentRunMemberKey } from './payment-run-submit';
 import { parseRunAudit, projectRunReadback } from './payment-run-readback';
+import {supplierPaymentEvidence} from './supplier-payment-evidence';
 
 type Db = Prisma.TransactionClient | PrismaService;
 type AuditContext = { auth: AuthenticatedUserContext; correlationId?: string };
@@ -742,6 +743,23 @@ export class PaymentService {
   }
 
   // Recent persisted submission groups, not settlement or bank transfer records.
+  async supplierEvidence(context:AuditContext,projectId:string,invoiceId:string) {
+    return withXpAuthorityRead(this.prisma,context.auth,async({tx,auth})=>{
+      if(!['finance.ap.view','finance.payment.view'].every(p=>auth.permissions.includes(p)))throw new ForbiddenException({code:'PERMISSION_DENIED'});
+      await this.access.assertAccess(auth,projectId,tx);
+      const target=await tx.supplierInvoice.findFirst({where:{id:invoiceId,companyId:auth.companyId,projectId,state:'APPROVED',currencyCode:'THB'},
+        select:{id:true,companyId:true,projectId:true,supplierId:true,currencyCode:true,state:true,totalAmount:true}});
+      if(!target)throw this.notFound();
+      const [source]=await tx.$queryRaw<Array<{allowed:boolean}>>`
+        SELECT public.xp_finance_invoice_legacy_allowed(${target.id}::uuid,${auth.companyId}::uuid,${projectId}::uuid,${target.supplierId}::uuid) AS allowed
+      `;
+      if(source?.allowed!==true)throw this.notFound();
+      const rows=await tx.supplierPaymentAllocation.findMany({where:{supplierInvoiceId:target.id},take:1001,orderBy:{id:'asc'},
+        select:{id:true,supplierInvoiceId:true,allocatedAmount:true,payment:{select:{id:true,companyId:true,projectId:true,supplierId:true,paymentDirection:true,currencyCode:true,state:true,amount:true,paymentNumber:true,cancelledAt:true}}}});
+      try{return supplierPaymentEvidence(target,rows);}catch{throw new ConflictException({code:'SUPPLIER_PAYMENT_EVIDENCE_INVALID',detail:'Stored supplier allocation evidence cannot be reconciled.'});}
+    });
+  }
+
   async recentRuns(context: AuditContext, projectId: string) {
     return withXpAuthorityRead(this.prisma, context.auth, async ({tx,auth}) => {
       if (!auth.permissions.includes('finance.payment.view')) throw new ForbiddenException({code:'PERMISSION_DENIED'});

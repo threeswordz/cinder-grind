@@ -1,3 +1,5 @@
+import {createHash as closeEvidenceHash} from 'node:crypto';
+import {closeEvidencePayload} from './close-evidence-payload';
 import {ConflictException,NotFoundException,UnprocessableEntityException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import type {AuthenticatedUserContext} from '../auth/auth.types';
@@ -306,7 +308,7 @@ export class SyntheticLedgerService {
    const journals=await tx.glJournal.findMany({where:{companyId,periodId,ruleRevisionId:this.scope.ruleRevisionId,sourceType,sealedAt:{not:null}},take:1001,include:{lines:true}});
    if(journals.length>1000)throw conflict(); // never silently truncate a balance
    const lines=journals.map(j=>j.lines.map(l=>({companyId:l.companyId,accountId:l.accountId,side:input.choice(l.side,['DEBIT','CREDIT'] as const),amount:satangText(l.amountSatang)})));
-   return {companyId,period,lines};
+   return {companyId,period,lines,sealedJournals:journals};
  }
  /** Read-only technical observations, scoped to the existing synthetic rule.
   * All counts and canonical sealed movements use the same transaction snapshot.
@@ -314,12 +316,12 @@ export class SyntheticLedgerService {
  async closePreflight(supplied:AuthenticatedUserContext,periodId:string){
   input.uuid(periodId);
   return this.transaction(async tx=>{
-   const {companyId,period,lines}=await this.readPeriodMovements(tx,supplied,periodId);
+   const {companyId,period,lines,sealedJournals}=await this.readPeriodMovements(tx,supplied,periodId);
    const ruleRevisionId=this.scope.ruleRevisionId;
    const drafts=await tx.glJournalDraft.findMany({where:{companyId,ruleRevisionId},take:1001,
-    select:{id:true,companyId:true,periodId:true,ruleRevisionId:true,sourceEventKey:true,version:true}});
+    select:{id:true,companyId:true,periodId:true,ruleRevisionId:true,sourceEventKey:true,version:true,postingDate:true}});
    const journals=await tx.glJournal.findMany({where:{companyId,periodId,ruleRevisionId,sourceType},take:1001,
-    select:{id:true,companyId:true,periodId:true,ruleRevisionId:true,sourceEventKey:true,sealedAt:true,draftRevisionId:true}});
+    select:{id:true,companyId:true,periodId:true,ruleRevisionId:true,sourceEventKey:true,sealedAt:true,draftRevisionId:true,postingDate:true,reversesJournalId:true}});
    const ids=[...new Set(lines.flatMap(j=>j.map(l=>l.accountId)))];
    if(ids.length>1000)throw conflict();
    const accounts=await tx.glAccount.findMany({where:{companyId,id:{in:ids}},select:{id:true,companyId:true,code:true,name:true,accountType:true}});
@@ -328,7 +330,8 @@ export class SyntheticLedgerService {
     const observed=observeSyntheticClose({companyId,periodId,ruleRevisionId,closedAt:period.closedAt},drafts,journals);
     const movement=trialBalanceExport(companyId,lines,accounts);
     if(observed.sealedJournalCount!==movement.journalCount)throw Error('GL_CLOSE_EVIDENCE_INVALID');
-    return {...observed,basis:movement.basis,currencyCode:movement.currencyCode,totalDebit:movement.totalDebit,totalCredit:movement.totalCredit,balanced:movement.balanced};
+    const evidenceFingerprint=closeEvidenceHash('sha256').update(closeEvidencePayload({companyId,periodId,ruleRevisionId,startDate:period.startDate,endDate:period.endDate,closedAt:period.closedAt},drafts,journals,sealedJournals.flatMap(j=>j.lines))).digest('hex');
+    return {...observed,evidenceFingerprint,basis:movement.basis,currencyCode:movement.currencyCode,totalDebit:movement.totalDebit,totalCredit:movement.totalCredit,balanced:movement.balanced};
    }catch{throw conflict();}
   });
  }

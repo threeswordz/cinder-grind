@@ -23,13 +23,14 @@ import {
 import { filterFinanceBalances, isBalanceListFilter, summarizeFinanceBalances, type BalanceListFilter } from './finance-balance-summary';
 
 import { summarizeRetention, retentionBalanceAvailable } from './retention-summary';
+import {SupplierEvidencePanel} from './SupplierEvidencePanel';
 import { reconcileCashFlow } from './cash-flow-reconcile';
 
 function money(currency: string, value: string | null | undefined) {
   return currency + ' ' + (value ?? '0.00');
 }
 
-function BalanceSummary({ rows }: { rows: Parameters<typeof summarizeFinanceBalances>[0] }) {
+function BalanceSummary({ rows, label='approved invoices' }: { rows: Parameters<typeof summarizeFinanceBalances>[0]; label?:string }) {
   const totals = summarizeFinanceBalances(rows);
   if (totals === null) {
     return <Alert severity="warning">Balance totals unavailable: the invoice response is inconsistent.</Alert>;
@@ -38,7 +39,7 @@ function BalanceSummary({ rows }: { rows: Parameters<typeof summarizeFinanceBala
     <Stack spacing={1}>
       {totals.map((total) => (
         <Stack key={total.currencyCode} spacing={0.5} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1.5 }}>
-          <Typography fontWeight={600}>{total.currencyCode} · {total.count} approved invoices</Typography>
+          <Typography fontWeight={600}>{total.currencyCode} · {total.count} {label}</Typography>
           <Typography variant="body2">Invoice total: {money(total.currencyCode, total.invoiceAmount)}</Typography>
           <Typography variant="body2">Allocated: {money(total.currencyCode, total.allocatedAmount)}</Typography>
           <Typography variant="body2" fontWeight={600}>Outstanding: {money(total.currencyCode, total.outstandingAmount)}</Typography>
@@ -84,6 +85,8 @@ export function FinanceReportingWorkspace({
   const [cashFromDate, setCashFromDate] = useState('');
   const [cashToDate, setCashToDate] = useState('');
   const [invoiceSearch, setInvoiceSearch] = useState('');
+  const [evidenceInvoice,setEvidenceInvoice]=useState('');
+  useEffect(()=>{setEvidenceInvoice('');},[projectId,canAp,canPayment]);
   const [balanceFilter, setBalanceFilter] = useState<BalanceListFilter>('all');
 
   const projects = useQuery({
@@ -210,7 +213,7 @@ export function FinanceReportingWorkspace({
             <Button onClick={() => { setInvoiceSearch(''); setBalanceFilter('all'); }}>Clear filters</Button>
           </Stack>
           <Typography variant="caption" color="text.secondary">
-            Filters apply only to invoice lists. Summaries and CSV downloads cover all approved invoices in the selected Project.
+            Filters apply only to invoice lists. Summaries and CSV downloads cover the canonical AP or AR population returned for the selected Project.
           </Typography>
         </Stack>
       ) : null}
@@ -382,11 +385,15 @@ export function FinanceReportingWorkspace({
                 </Typography>
               ) : (
                 visibleAp.map((row) => (
-                  <Typography key={row.id} variant="body2">
-                    {row.supplierInvoiceNumber} · {row.supplier.supplierName} ·{' '}
-                    {money(row.currencyCode, row.outstandingAmount)} outstanding
-                    {row.dueDate ? ' · due ' + row.dueDate.slice(0, 10) : ''}
-                  </Typography>
+                  <Stack key={row.id} spacing={0.5}>
+                    <Typography variant="body2">
+                      {row.supplierInvoiceNumber} · {row.supplier.supplierName} ·{' '}
+                      {money(row.currencyCode, row.outstandingAmount)} outstanding
+                      {row.dueDate ? ' · due ' + row.dueDate.slice(0, 10) : ''}
+                    </Typography>
+                    {canPayment&&row.currencyCode==='THB'?<Button size="small" onClick={()=>setEvidenceInvoice(old=>old===row.id?'':row.id)}>{evidenceInvoice===row.id?'Hide payment evidence':'Inspect payment evidence'}</Button>:null}
+                    {canPayment&&row.currencyCode==='THB'&&evidenceInvoice===row.id?<SupplierEvidencePanel key={projectId+':'+row.id} projectId={projectId} invoiceId={row.id}/>:null}
+                  </Stack>
                 ))
               )}
             </Stack>
@@ -409,8 +416,8 @@ export function FinanceReportingWorkspace({
               </Stack>
               {ar.isSuccess && !ar.isFetching && projectId ? (
                 <>
-                  <BalanceSummary rows={ar.data.data} />
-                  <Typography variant="caption" color="text.secondary">Showing {visibleAr.length} of {arRows.length} approved invoices</Typography>
+                  <BalanceSummary rows={ar.data.data} label="receivable invoices" />
+                  <Typography variant="caption" color="text.secondary">Showing {visibleAr.length} of {arRows.length} receivable invoices</Typography>
                 </>
               ) : null}
               {ar.isError ? (
@@ -421,7 +428,7 @@ export function FinanceReportingWorkspace({
                 <CircularProgress size={20} />
               ) : arRows.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
-                  No approved Client Invoice receivable rows.
+                  No Client Invoice receivable rows.
                 </Typography>
               ) : visibleAr.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
