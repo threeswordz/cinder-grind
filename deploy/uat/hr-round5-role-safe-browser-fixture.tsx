@@ -25,6 +25,7 @@ window.fetch=async(url,options={})=>{
    }
    const prefix='/hr/companies/'+company+'/employees/'+employee;
    if(options.method==='POST')check(new Headers(options.headers).get('X-CSRF-Token')==='synthetic-csrf','Missing CSRF');
+   if(p===prefix+'/person-link/status'&&options.method==='POST'){check(JSON.stringify(JSON.parse(options.body))===JSON.stringify({companyId:source,employeeId:prior}),'Wrong exact pair query');return response({status:'LINKED'},201);}
    if(p===prefix+'/person-link'&&options.method==='POST'){linkAttempts.push(options.body);return mode==='lost'?response(null,503):response({id:employee,version:1},201);}
    if(p===prefix+'/private/bank')return response({version:privateVersion,values:{bankName:'••••'}});
    if(p===prefix+'/private/bank/history')return response(Array.from({length:privateVersion},(_,i)=>({id:i===0?revision:uuid('7'),version:i+1,actorUserId:actor,createdAt:'2026-12-03T00:00:00Z'})));
@@ -67,6 +68,7 @@ async function main(){
  await fill('Verification reason','Synthetic verified linkage');await click('Record verified link');
  await until(()=>linkAttempts.length===1&&button('Retry exact link'),'Pending link receipt missing');
  check(field('Source employee UUID').disabled&&field('Verification reason').disabled,'Pending link editable');
+ await click('Check existing relationship');await until(()=>text().includes('These records are linked.')&&button('Retry exact link'),'Status incorrectly settled pending write');
  revalidating=true;draw();await until(()=>buttons('Retry exact link')[0]?.disabled,'Link not held on revalidation');
  revalidating=false;mode='success';draw();await click('Retry exact link');
  await until(()=>text().includes('Verified link recorded.'),'Exact link success missing');

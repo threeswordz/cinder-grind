@@ -1,3 +1,4 @@
+import { personLinkStatus } from './hr-person-link-status';
 import { settleHrUploadCustody } from './hr-upload-custody';
 import { withHrDownloadCustody } from './hr-download-custody';
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
@@ -279,6 +280,23 @@ export class HrService {
       const value = this.open(row.ciphertext, { companyId, employeeId, category: 'employment-history', recordId: row.id, version: row.version });
       await this.record(tx, auth, companyId, employeeId, 'EMPLOYMENT_PRIVATE_REVEAL', { revisionId, version: row.version });
       return { reason: value.reason, hiringApprovalReference: value.hiringApprovalReference };
+    });
+  }
+
+  /** Explicit exact-pair check. Same two Company identity-management grants
+   * as linkage; no private group IDs, enumeration or mutation. */
+  checkPersonLink(supplied:AuthenticatedUserContext,companyId:string,employeeId:string,raw:unknown){
+    input.uuid(employeeId);
+    const value=input.object(raw,['companyId','employeeId']),sourceCompanyId=input.uuid(value.companyId),sourceEmployeeId=input.uuid(value.employeeId);
+    if(sourceEmployeeId===employeeId)throw conflict();
+    return this.read(supplied,[{companyId,category:'identity',action:'manage'},{companyId:sourceCompanyId,category:'identity',action:'manage'}],async(tx,auth)=>{
+      await this.employee(tx,companyId,employeeId);await this.employee(tx,sourceCompanyId,sourceEmployeeId);
+      const rows=await tx.hrPersonLink.findMany({where:{OR:[{companyId,employeeId},{companyId:sourceCompanyId,employeeId:sourceEmployeeId}]},select:{companyId:true,employeeId:true,personId:true}});
+      const target=rows.find(row=>row.companyId===companyId&&row.employeeId===employeeId);
+      const source=rows.find(row=>row.companyId===sourceCompanyId&&row.employeeId===sourceEmployeeId);
+      const status=personLinkStatus(target?.personId??null,source?.personId??null);
+      await this.record(tx,auth,companyId,employeeId,'PERSON_LINK_STATUS_CHECK',{pairChecked:true});
+      return {status};
     });
   }
 

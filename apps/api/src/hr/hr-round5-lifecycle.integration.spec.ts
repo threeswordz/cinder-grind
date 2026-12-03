@@ -74,11 +74,15 @@ test('HR Round 5 native existing linkage, private correction reason, concurrent 
     const sourceBefore=await db.employee.findUniqueOrThrow({where:{id:existing.id}});
     const link={requestId:randomUUID(),source:{companyId:f.other.id,employeeId:existing.id,verificationReason:'Synthetic verified relationship'}};
     const route=employeeRoot+'/person-link';
+    const statusBody={companyId:f.other.id,employeeId:existing.id};
+    await send(base,a.nancy,route+'/status',403,statusBody);
+    assert.deepEqual((await json(base,a.hr,route+'/status',201,statusBody)).data,{status:'NOT_LINKED'});
     await send(base,a.nancy,route,403,link);
     await send(base,a.hr,route,409,{...link,source:{...link.source,companyId:f.company.id,employeeId:f.legacy.id}});
     const linked=await json(base,a.hr,route,201,link);
     assert.deepEqual(linked.data,{id:f.legacy.id,version:1});
     assert.deepEqual(await json(base,a.hr,route,201,link),linked);
+    assert.deepEqual((await json(base,a.hr,route+'/status',201,statusBody)).data,{status:'LINKED'});
     await send(base,a.hr,route,409,{...link,source:{...link.source,verificationReason:'Changed synthetic reason'}});
     const links=await db.hrPersonLink.findMany({where:{employeeId:{in:[f.legacy.id,existing.id]}}});
     assert.equal(links.length,2);assert.equal(new Set(links.map(row=>row.personId)).size,1);
@@ -90,11 +94,15 @@ test('HR Round 5 native existing linkage, private correction reason, concurrent 
     const pairSource=await db.employee.create({data:{companyId:f.other.id,employeeCode:'R5-SOURCE-'+f.suffix,employeeName:'Synthetic separate source'}});
     await json(base,a.hr,'/hr/companies/'+f.company.id+'/employees/'+pair.id+'/person-link',201,{requestId:randomUUID(),source:{companyId:f.other.id,employeeId:pairSource.id,verificationReason:'Synthetic separate verified group'}});
     await send(base,a.hr,route,409,{requestId:randomUUID(),source:{companyId:f.other.id,employeeId:pairSource.id,verificationReason:'Do not merge identity groups'}});
+    assert.deepEqual((await json(base,a.hr,route+'/status',201,{companyId:f.other.id,employeeId:pairSource.id})).data,{status:'SEPARATE_GROUPS'});
     const allLinks=await db.hrPersonLink.findMany({where:{employeeId:{in:[f.legacy.id,existing.id,pair.id,pairSource.id]}}});
     assert.equal(allLinks.length,4);assert.equal(new Set(allLinks.map(row=>row.personId)).size,2);
     const grantRow=await db.hrCompanyAccess.findUniqueOrThrow({where:{companyId_userId_category:{companyId:f.other.id,userId:a.hr.user.id,category:'identity'}}});
     await json(base,a.otherAdmin,'/hr/companies/'+f.other.id+'/access',201,{requestId:randomUUID(),userId:a.hr.user.id,category:'identity',isActive:false,expectedVersion:grantRow.version,reasonCode:'ACCESS_REVOKED'});
     await send(base,a.hr,route,404,link);
+    await send(base,a.hr,route+'/status',404,statusBody);
+    const statusAudit=await db.auditLog.findMany({where:{companyId:f.company.id,entityType:'HR',entityId:f.legacy.id,action:'PERSON_LINK_STATUS_CHECK'}});
+    assert.equal(statusAudit.length,3);assert.equal(JSON.stringify(statusAudit).includes(existing.id),false);
     const page=(await json(base,a.hr,otherRoot,200)).data;
     assert.ok(page.items.some((row:{id:string})=>row.id===existing.id));
     // Independent employment directory access does not authorize identity linkage.

@@ -119,3 +119,10 @@ export async function linkHrEpisodes(companyId:string,employeeId:string,body:Ide
   if(receipt.id!==employeeId)throw Error('HR_LINK_RECEIPT_SCOPE');
   return receipt;
 }
+
+/** Exact pair status is deliberately not an idempotent write receipt. */
+export async function checkHrPersonLink(companyId:string,employeeId:string,source:{companyId:string;employeeId:string}){
+  const route='/hr/companies/'+encodeURIComponent(companyId)+'/employees/'+encodeURIComponent(employeeId)+'/person-link/status';
+  const result=await apiRequest<unknown>(route,{method:'POST',body:JSON.stringify(source),cache:'no-store',redirect:'error'});
+  return z.object({data:z.object({status:z.enum(['LINKED','NOT_LINKED','SEPARATE_GROUPS'])}).strict()}).strict().parse(result).data.status;
+}
