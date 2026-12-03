@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Req, StreamableFile, UnauthorizedException, UseGuards, UseInterceptors, UploadedFile } from '@nestjs/common';
+import { Body, Controller, Get, Header, Param, Post, Query, Req, StreamableFile, UnauthorizedException, UseGuards, UseInterceptors, UploadedFile } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { AuthGuard } from '../auth/auth.guard';
 import { HR_PRIVATE_ATTACHMENT_MAX_BYTES } from './hr-private-attachment-codec';
@@ -82,6 +82,7 @@ export class HrController {
   }
 
   @Get('companies/:companyId/employees/:employeeId/documents/:attachmentId/download')
+  @Header('Access-Control-Expose-Headers','Content-Disposition')
   @RequirePermissions('hr.documents.view')
   async documentDownload(@Req() request: AuthenticatedRequest,
     @Param('companyId') companyId: string, @Param('employeeId') employeeId: string,
