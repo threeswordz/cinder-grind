@@ -1,10 +1,10 @@
 """Held environment-loader bridge. Returns frames only to a trusted caller."""
 import os
 import re
-import subprocess
 from pathlib import Path
 from sec04_secret_descriptor import CustodyHold
 from sec04_sealed_snapshot import MAX_INPUT, sealed_secret_snapshot
+from sec04_bounded_parser import ParserHold, run_bounded_parser
 
 LOADER = Path(__file__).resolve().parents[1] / 'production' / 'load-env.mjs'
 
@@ -14,17 +14,14 @@ def load_verified_env(path, node_executable):
         raise CustodyHold('NODE_EXECUTABLE_HOLD')
     with sealed_secret_snapshot(path) as fd:
         try:
-            result = subprocess.run([node_executable, str(LOADER), '/dev/fd/' + str(fd)],
-                                    pass_fds=(fd,), capture_output=True, timeout=5,
-                                    check=False, env={'PATH': os.defpath + ':/usr/local/bin'})
-        except (OSError, subprocess.SubprocessError):
+            output = run_bounded_parser([node_executable, str(LOADER), '/dev/fd/' + str(fd)],
+                                        fd, limit=MAX_INPUT * 2)
+        except ParserHold:
             raise CustodyHold('ENV_PARSER_HOLD') from None
-        if result.returncode or result.stderr or len(result.stdout) > MAX_INPUT * 2:
-            raise CustodyHold('ENV_PARSER_HOLD')
-        frames = result.stdout.split(b'\0')
-        if not result.stdout or frames[-1] != b'' or len(frames) % 2 != 1:
+        frames = output.split(b'\0')
+        if not output or frames[-1] != b'' or len(frames) % 2 != 1:
             raise CustodyHold('ENV_FRAME_HOLD')
         keys = frames[:-1:2]
         if len(set(keys)) != len(keys) or not all(re.fullmatch(rb'[A-Z][A-Z0-9_]*', k) for k in keys):
             raise CustodyHold('ENV_FRAME_HOLD')
-        return result.stdout
+        return output
