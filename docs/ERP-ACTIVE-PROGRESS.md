@@ -1,5 +1,248 @@
 # Construction ERP — live countdown to 0 hours
 
+## 3 Dec 2026 SGT — Round 5 exact held integration; canonical forecast reconciled
+
+**ERP 856.5h + 0h scope − 16h component estimates = 840.5h remaining (789.5h packages + 51h reserve).** 9.5h ahead of 7 Dec target 850h. Prototype 8/8, GL3/10; production deadline risk RED. Five Builder histories integrated into held [candidate 65a3c224](https://github.com/threeswordz/cinder-grind/commit/65a3c22476c9df8e56adf723b02b0c39d603d71f); 100 reported component tests, no combined application/native/browser PASS or formal acceptance. [Round 5 accepted evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7382727212). The divergent documentation parents preserve earlier evidence; replayed eleven accepted checkpoints from 916.5h to 840.5h, no duplicate retirement. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+| Package | Remaining (h) |
+| --- | ---: |
+| M4-01 | 0 |
+| M4-02 | 0 |
+| M4-03 | 0 |
+| M4-04 | 0 |
+| M4-05 | 0 |
+| M4-06 | 0 |
+| M4-07 | 0 |
+| M4-08 | 0 |
+| M6-01 | 0 |
+| M6-02 | 0 |
+| M6-03 | 0 |
+| M6-04 | 0 |
+| M6-05 | 0 |
+| M7-01 | 0 |
+| M7-02 | 0 |
+| M7-03 | 0 |
+| M8-01 | 0 |
+| M8-02 | 0 |
+| M8-03 | 0 |
+| HR-01 | 10 |
+| HR-02 | 0 |
+| HR-03 | 1 |
+| HR-04 | 75 |
+| HR-05 | 30 |
+| HR-06 | 30 |
+| ACC-01 | 7 |
+| ACC-02 | 63 |
+| ACC-03 | 52 |
+| ACC-04 | 54 |
+| ACC-05 | 60 |
+| ACC-06 | 36 |
+| ACC-07 | 30 |
+| ACC-08 | 13.5 |
+| XP-01 | 1 |
+| XP-02 | 2 |
+| XP-03 | 1.5 |
+| XP-04 | 1 |
+| ROLE-01 | 25.5 |
+| ROLE-02 | 21 |
+| ROLE-03 | 8 |
+| ROLE-04 | 9 |
+| SEC-01 | 15 |
+| SEC-02 | 12 |
+| SEC-03 | 9.5 |
+| SEC-04 | 5.5 |
+| SEC-05 | 4 |
+| INF-01 | 24 |
+| INF-02 | 1 |
+| INF-03 | 16 |
+| INF-04 | 20 |
+| INF-05 | 3 |
+| DATA-01 | 7.5 |
+| DATA-02 | 2.5 |
+| DATA-03 | 15 |
+| DATA-04 | 24 |
+| LAUNCH-01 | 20 |
+| LAUNCH-02 | 31 |
+| LAUNCH-03 | 27 |
+| LAUNCH-04 | 10 |
+| LAUNCH-05 | 12 |
+| Package total | 789.5 |
+| Reserve | 51 |
+| **Total** | **840.5** |
+
+Unvalidated issuance/AR integration, actual encrypted PG restore, restricted Linux/systemd/PG runtime, changed-path compile/native/browser, independent review, policy decisions, and named-role UAT remain held. No main merge or production approval.
+
+---
+
+<!-- round2-browser-delta-pass -->
+
+**ERP 916.5h → 0h; 865.5h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac exact `876ebb3a6588c78daefd988df6e631633d78ba82`: ERP_HR_ROUND2_BROWSER_DELTA_PASS, eight actual Chromium synthetic-transport journeys PASS. Previous API/web builds and 23/23 tests reused (two harness paths only changed). ERP 919h +0 −2.5h =916.5h. Round2 net −25h; all 4h conditional HR proposals admitted across partial and final checkpoints. Gap to 7 Dec 850h:66.5h. [Receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7364699276) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Native PG/security/XP host, billing successor, retained UAT and independent review remain held.
+
+---
+
+<!-- round2-partial-mac-browser-correction -->
+
+**ERP 919h → 0h; 868h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac partial PASS: API/web build, 18+5 tests, four actual Chromium synthetic employment journeys. ERP 923.5h +0 −4.5h =919h. Actor-switch trusted-target failure; harness-only correction at `876ebb3a6588c78daefd988df6e631633d78ba82` pending targeted browser rerun. 2.5h conditional HR hold. Gap to 7 Dec 850h:69h. [Receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7364564376) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). No native PostgreSQL/retained acceptance, final consolidated PASS or release approval.
+
+---
+
+<!-- round2-pinned-integration -->
+
+**ERP 923.5h → 0h; 872.5h package forecast + 51h reserve; M8/8 GL3/10.** Round2 five handoffs integrated at `19896635ce7dc05b2b427a97548b2b0f0c953263`; 55 exact source blob/mode matches, 86 Builder-reported new focused tests. ERP 941.5h +0 −18h =923.5h. HR additional 4h conditional on changed browser proof. Round2 target 40h not met. Gap to 7 Dec 850h:73.5h. [Coordinator receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7352874444) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). No combined runtime or production acceptance.
+
+---
+
+<!-- round1-consolidated-mac-pass -->
+
+**ERP 941.5h → 0h; 890.5h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac exact `434b21d5807e5a162ec8d6704f36558b2884366f` reports ERP_PARALLEL_ROUND1_CONSOLIDATED_PASS, final group 19/19 PASS; preceding changed API/web builds and compiled auth/XP tests completed under prescribed fail-fast command. ERP 944.5h +0 −3h =941.5h. Round1 net −9h; HR browser 2.5h conditional. Gap to 7 Dec 850h:91.5h. [Exact receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7352276591) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). No independent review, actual browser/native/retained acceptance or production authorization.
+
+---
+
+<!-- parallel-round1-final-integration -->
+
+**ERP 944.5h → 0h; 893.5h package forecast + 51h reserve; M8/8 GL3/10.** Five final Builder handoffs integrated, 47 distinct changed files at `434b21d5807e5a162ec8d6704f36558b2884366f`. ERP 950.5h +0 −6h =944.5h (DATA01 −1, DATA02 −1, INF02 −1, XP04 −2, SEC04 −1). Builder-reported exact tested component evidence reused; HR additional 3h conditional, potential 941.5h. Gap to 7 Dec 850h:94.5h. [Coordinator receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7352122625) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). No combined runtime acceptance or release approval.
+
+---
+
+<!-- gl04-combined-offline-role-matrix-checkpoint -->
+
+**ERP 950.5h → 0h; 899.5h package forecast + 51h reserve; M8/8 GL3/10.** Local Node v22.16.0 GL04 combined offline synthetic preflight 23/23 PASS, four exact published blobs at `6a82c850e7fec7c92a19038767949e858714b09e`. ROLE01 26→25.5h; ERP 951→950.5h, management stretch 900h gap50.5h. [Exact receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7351355697) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Actual retained role matrix and independent review remain pending; no human UAT or production authorization.
+
+---
+
+<!-- hr01-role-assurance-combined-checkpoint -->
+
+**ERP 951h → 0h; 900h package forecast + 51h reserve; M8/8 GL3/10.** Local Node v22.16.0 combined HR role assurance synthetic regression 25/25 PASS at exact five published blobs from `b0ff879b3c3d3c8777a26143a121ad9f7f0028f0`. HR01 26→25h; ERP 952→951h, management stretch 900h gap51h. [Exact receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7351133384) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Actual retained-role/runtime proof and human UAT remain; independent review #485 usage HOLD unchanged. No production authorization.
+
+---
+
+<!-- mac-hr01-document-privacy-checkpoint -->
+
+**ERP 952h → 0h; 901h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac `ERP_HR01_CONSOLIDATED_BROWSER_PASS` at `ab29611dd2a50f51d002edaf5b4017f96d5330dd`, actual Chromium synthetic transport and prior unchanged web build. HR01 27.5→26h; ERP 953.5→952h, 900h stretch gap52h. [Exact receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7350941881) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Finance/DATA/bank proofs preserved. Independent review [#485](https://github.com/threeswordz/cinder-grind/pull/485) blocked by Codex review usage limit; no independent acceptance, human UAT or production authorization.
+
+---
+
+<!-- mac-bank-native-checkpoint -->
+
+**ERP 953.5h → 0h; 902.5h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac `ERP_BANK_CONSOLIDATED_NATIVE_PASS` and `ACC04_SELECTED_PAYMENT_NATIVE_PASS` at `33850bd868a2e1536b0de62c38dad0de70a7bfd8` (1/1 native PASS, fresh PG17.11 migrations). ACC04 67.5→65.5h; ERP 955.5→953.5h, 900h stretch gap53.5h. [Exact receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7350579295) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Finance/DATA/bank native receipts preserved; actual bank assignment/completeness, payment runs, governed exceptions, browser, accountant acceptance and independent review remain. No production authorization.
+
+---
+
+<!-- mac-data02-native-checkpoint -->
+
+**ERP 955.5h → 0h; 904.5h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac `DATA_INTAKE_CONSOLIDATED_NATIVE_PASS` at `ffcbbc3a859549cf9e64969df37977f647972ad3` (master 7/7, opening balances 1/1); DATA02 14.5→12h, ERP 958→955.5h, 900h stretch gap55.5h. [60-package ledger](https://github.com/threeswordz/cinder-grind/commit/25ff678954a0b31ef4f1a8642aa6dfa8956ab5e7) · [Exact native receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7350183806). Finance and DATA native proofs preserved; actual real-data import, bank native proof and independent review remain. No production authorization.
+
+---
+
+<!-- mac-finance-parallel-first-checkpoint -->
+
+**ERP 958h → 0h; 907h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac `ERP_FINANCE_CONSOLIDATED_NATIVE_PASS` at `78cc4e25` (15/15), first three parallel snapshots integrated into held `fb8503e385cf110e0a0f43c528e52e5c9598a975`. ACC04 −3h, ACC08 −3h, DATA02 −0.5h, INF02 −1h, XP01 −0.5h. 966→958h; 900h stretch gap58h. [60-package ledger](https://github.com/threeswordz/cinder-grind/commit/99b6182e5c50dddf9e2b89c31633d200342c692b) · [Exact validation and integration evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349966881). No repeat Finance validation on unchanged source, new DATA/bank native proof and independent review remain. No production authorization.
+
+---
+
+<!-- 20261202-allocated-payment-draft -->
+
+**2 Dec 2026 SGT — ERP 966h → 0h; 915h package forecast + 51h reserve; M8/8 GL3/10.** ACC04 71→70.5h after 3/3 allocated-draft orchestration tests; ACC03 stays55h. Acceleration baseline 970.5→966h (−4.5h estimated future work); midnight target900h gap66h. [Exact 60-package ledger](https://github.com/threeswordz/cinder-grind/commit/ab1ce1105c98e8ed2ed26a6293c167c5e3f5572d), [implementation receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349405987). Held candidate `6d8d6591984ab7b65e0d813fb662a2ca63d52871`. Native/compiled API/web and prior driver result still pending; no integration hours credited; no Production authorization.
+
+---
+
+<!-- 20261202-acc04-native-focused-checkpoint -->
+
+**2 Dec 2026 SGT — ERP 966.5h → 0h; 915.5h package forecast + 51h reserve; M8/8 GL3/10.** ACC04 71.5→71h for verified selected Payment snapshot adapter. Acceleration baseline 970.5→966.5h; −4h estimated future effort. Midnight 900h target gap **66.5h**. [Exact 60-package ledger](https://github.com/threeswordz/cinder-grind/commit/e58ab3bf7bb7e12bb01352a3facdef6b1bedff22), [native checkpoint record](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7349055236). Held candidate `eac04353e5ffc8d72ed8ccd037113dcc537f75e4`; focused isolated workflow published, result not observed. No new credit for driver or fixture preparation; no production authorization.
+
+---
+
+<!-- 20261202-accelerated-60-package-reconciliation -->
+
+**2 Dec 2026 SGT — ERP 967h → 0h; 916h package forecast + 51h reserve; M8/8 GL3/10.** ACC04 75→71.5h after two tested synthetic bank reconciliation/intake components; 19/19 final combined focused tests. Current turn 970.5→967h, −3.5h verified estimated future effort; zero new scope. Midnight management target 900h; gap **67h**. [Exact machine ledger](https://github.com/threeswordz/cinder-grind/blob/55536382a9c925a889e1f27fe9fa279ff3ef681b/docs/ERP-POST-FREEZE-EXECUTION-FORECAST.json), [latest receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348639224). Held candidate `0320a06d48ff972cbe6729b032e417e2143da30d`. Native integration, real account mappings and independent release gates remain. No production authorization.
+
+---
+
+
+**2 Dec 2026 SGT — ERP 970.5h → 0h; 919.5h package forecast + unchanged 51h reserve; M8/8 GL3/10.** Synchronized all 60 planning rows with previously recorded #414 evidence (old machine overlay 1,074.5h, previously credited 104h, no additional retirement). Midnight management stretch target 900h; gap **70.5h**; deadline RED. [Exact machine ledger](https://github.com/threeswordz/cinder-grind/blob/bab1a32110315f8faeb779160a2d0deb8b4f6bc9/docs/ERP-POST-FREEZE-EXECUTION-FORECAST.json), [latest implementation receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7348213847). Held candidate `dcfea99b23ef738058f03d8d7e4c6ba8a18532d9`; native integration and external approval gates remain. No production authorization.
+
+---
+
+<!-- xp-foundation-native-20261130 -->
+
+**30 Nov 2026 SGT — ERP 1,074.5h → 0h (previous 1,079.5h); conditional 1,023.5h + 51h reserve; M8/8 GL3/10.** [Owner Mac XP held foundation PASS](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7281185520). XP01 16→13h; XP02 44→42h; XP03 unchanged30h; +0 scope −5 estimated future effort; actual labor/rework unknown. Gap **74.5h** to 1,000h; deadline RED. Round1 complete, full security admission false. No retained data, actual grants, posting, CI, review or Production.
+
+---
+
+<!-- acc08-http-native-20261130 -->
+
+**30 Nov 2026 SGT — ERP 1,079.5h → 0h (previous 1,081.5h); conditional 1,028.5h + 51h reserve; M8/8 GL3/10.** [Owner Mac ACC08 HTTP PASS](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7280417835). ACC08 29→27h; +0 scope −2 estimated future effort; actual labor/rework unknown. Gap **79.5h** to 1,000h; deadline RED. Actual disposable Nest/PostgreSQL synthetic report proof only; no retained data, actual grants, posting, CI, review or Production.
+
+---
+
+<!-- acc08-browser-native-20261130 -->
+
+**30 Nov 2026 SGT — ERP 1,081.5h → 0h (previous 1,084.5h); conditional 1,030.5h + 51h reserve; M8/8 GL3/10.** [Owner Mac ACC08 application PASS](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7279387925). ACC08 32→29h; +0 scope −3 estimated future effort; actual labor/rework unknown. Gap **81.5h** to 1,000h; deadline RED. Exact pin web compile and native Chromium synthetic transport; no actual HTTP/DB, grants, posting, CI, review or Production.
+
+---
+
+<!-- unified-data-native-20261130 -->
+
+**30 Nov 2026 SGT — ERP 1,084.5h → 0h (previous 1,085.5h); conditional 1,033.5h + 51h reserve; M8/8 GL3/10.** [Owner Mac 30/30 unified data receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7279041708). DATA01 20→19h; DATA02 unchanged20h; +0 scope −1 incremental estimated future effort; actual labor/rework unknown. Gap **84.5h** to 1,000h; deadline RED. No repeat credit, actual import, grants, posting, CI, review or Production.
+
+---
+
+<!-- native-acc-inf-checkpoint-20261130 -->
+
+**30 Nov 2026 SGT — Working ERP 1,085.5h → 0h (previous 1,089.5h); conditional 1,034.5h + 51h reserve; prototype 8/8, GL3/10.** [Owner Mac 21/21 receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7276803699). ACC08 33→32h, INF02 18→15h; +0 priced scope, −4 estimated future effort, no duplicate earlier artifact credit; actual labor/rework unknown. Today's target ≤1,000h: gap **85.5h**. Synthetic CSV and paired-set authentication only; app/browser, scheduler/offsite and restore gates remain. Combined data planner overlap held. No actual imports/posting/grants, CI, independent review or Production. Deadline RED.
+
+---
+
+<!-- native-data-checkpoint-20261130 -->
+
+**30 Nov 2026 SGT — Working ERP 1,089.5h → 0h (previous 1,091.5h); conditional 1,038.5h + 51h reserve; prototype 8/8, GL3/10.** [Owner Mac 48/48 receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7276697972). DATA02 22→20h, DATA01 remains20h; +0 priced scope, −2 estimated future effort; actual labor/rework unknown. Today's target ≤1,000h: gap **89.5h**. Native Node checkpoint only; no DB/API/browser, real imports, posting, grants, CI or independent review. Deadline RED.
+
+---
+
+<!-- data01-project-graph-20261130 -->
+
+**30 Nov 2026 SGT — Working ERP 1,091.5h → 0h (previous 1,093.5h); conditional 1,040.5h + 51h reserve; prototype 8/8, GL3/10.** [DATA01 source and proof](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7275538519). DATA01 22→20h, DATA02 unchanged22h; +0 priced scope, −2 verified estimated future effort; actual labor/rework unknown. Today's target ≤1,000h: gap **91.5h**. 16 isolated V8 checks and exact source/spec readback; Node/CSV/service adapters, integration and applicable validation pending. No actual imports, new grants, posting, CI, independent review or Production. Deadline RED.
+
+---
+
+<!-- single-chat-accelerated-20261130 -->
+
+**30 Nov 2026 SGT — Working ERP 1,093.5h → 0h (previous 1,100h); conditional 1,042.5h + 51h reserve; prototype 8/8, GL3/10.** [Single-chat implementation and exact evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7272330042). [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Today's target ≤1,000h: gap **93.5h**. No formal acceptance or Production.
+
+| Package | Previous | Verified estimate retired | Remaining |
+|---|---:|---:|---:|
+| DATA-01 | 23 | 1 | 22 |
+| DATA-02 | 23 | 1 | 22 |
+| ACC-08 | 34 | 1 | 33 |
+| HR-01 | 30 | 0.5 | 29.5 |
+| INF-02 | 20 | 2 | 18 |
+| INF-05 | 5 | 1 | 4 |
+| Full ERP | 1,100 | 6.5 | 1,093.5 |
+
++0 priced scope, −0 duplicate allowance, −6.5 estimated future effort from directly verified code only; actual labor/rework unknown. Five sequential source slices, 33 focused checks, exact integrated tree [0eb6b7bf](https://github.com/threeswordz/cinder-grind/commit/0eb6b7bf61785ec49ef622c608e23ce26700653d) (15 paths). XP01 separate at 5147e409, one overlapping ACC01 HTTP test to reconcile before later integration; no XP01 closure credit. No full CI, independent review, actual data/grants/posting, statutory activation or deployment. Pending app/DB/browser validation and applicable independent review. No new chat needed. Deadline RED.
+
+---
+
+<!-- accelerated-rebaseline-20261130 -->
+
+**30 Nov 2026 SGT — Working ERP 1,100h → 0h (previous 1,116h); conditional 1,049h; active business residual 12h.** Prototype 8/8, GL3/10, deadline RED. [Owner authorization and reconciliation](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7258957617). [Forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+| Remaining lane | Hours |
+|---|---:|
+| HR02 / HR03 | 1 + 4 |
+| Accounting | 360 |
+| Payroll | 165 |
+| XP | 110 |
+| SEC/INF | 160 |
+| ROLE/DATA/LAUNCH | 249 |
+| Conditional subtotal | 1049 |
+| Unallocated reserve | 51 |
+| Working total | 1100 |
+
+ROLE03 24→8h: retain exception reconciliation and 112-ID signoff administration; LAUNCH02 31h retains one DEC042 consolidated human UAT including all workflows and exceptions. −16h provisional duplicate execution forecast allowance, +0 priced scope, 0 verified runtime retirement, actual labor/rework unknown. Historical 252h optimization assumption and 51h reserve retained. No UAT acceptance or scope reduction. Targets Dec7 850h, Dec14 550h, Dec21 250h, Dec31 0h (management targets, not guarantees). Exact independent security delta and caller closure, actual accounting/payroll/HR inputs, real admin/host/data approvals remain blockers. No runtime entry inferred. Main unchanged
+
+## Historical divergent documentation branch (superseded forecast; evidence retained without duplicate credit)
+
 ## 2 Dec 2026 SGT — restricted API login native PASS
 
 **ERP forecast 980.5h + 0h scope − 2h verified estimated retirement = 978.5h remaining.** Includes 51h reserve. The gap to 950h is 28.5h, and the gap to the 7 December target is 128.5h. Technical prototype 8/8 and production readiness 3/10. Deadline RED.
