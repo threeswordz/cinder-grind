@@ -1,3 +1,4 @@
+import {createHrRevealRequest} from './hr-reveal-request';
 import { useCallback, useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -89,7 +90,7 @@ function HrPrivatePanelScope({ userId, companyId, employeeId, category, canManag
   const [openedReason,setOpenedReason]=useState<{version:number;reason:string}|null>(null);
   const [pending,setPending]=useState(false);
   const writeSending=useRef(false);
-  const operation = useRef(0);
+  const [revealRequest]=useState(createHrRevealRequest);
   // Reveals are invalidated by metadata polling; a write receipt must still
   // refresh its source. Only concealment/context teardown invalidates its UI.
   const writeOperation = useRef(0);
@@ -109,10 +110,10 @@ function HrPrivatePanelScope({ userId, companyId, employeeId, category, canManag
   // A private reveal never enters React Query, persistent storage, audit
   // output, logs or a global event. Pending responses are discarded on hide,
   // browser-tab concealment, or a Company/employee component unmount.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const hide = () => {
       if (document.visibilityState !== 'hidden') return;
-      operation.current++;
+      revealRequest.invalidate();
       writeOperation.current++;
       setBusy(false);
       setRevealed(null);
@@ -122,7 +123,7 @@ function HrPrivatePanelScope({ userId, companyId, employeeId, category, canManag
     };
     document.addEventListener('visibilitychange', hide);
     return () => {
-      operation.current++;
+      revealRequest.invalidate();
       writeOperation.current++;
       pendingWrite.current = null;
       document.removeEventListener('visibilitychange', hide);
@@ -139,23 +140,23 @@ function HrPrivatePanelScope({ userId, companyId, employeeId, category, canManag
   });
   // Revalidating permissions/source metadata invalidates any earlier reveal,
   // including a revocation that arrives while the same employee is selected.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (masked.isFetching || history.isFetching || masked.isError || history.isError) {
-      operation.current++;
+      revealRequest.invalidate();
       setBusy(false);
       setRevealed(null);
       setOpenedReason(null);
     }
   }, [masked.isFetching, history.isFetching, masked.isError, history.isError]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!revalidating) return;
-    operation.current++;
+    revealRequest.invalidate();
     setBusy(false);
     setRevealed(null);
     setOpenedReason(null);
   }, [revalidating]);
-  useLayoutEffect(()=>{operation.current++;setBusy(false);setOpenedReason(null);setRevealed(null);},[canRevealReason]);
+  useLayoutEffect(()=>{revealRequest.invalidate();setBusy(false);setOpenedReason(null);setRevealed(null);},[canRevealReason]);
 
   // A failed authority recheck or loss of manage entitlement invalidates the
   // pending private draft. Ordinary successful polling still preserves exact
@@ -168,7 +169,7 @@ function HrPrivatePanelScope({ userId, companyId, employeeId, category, canManag
 
   // Cancellation of a pending reveal must release its busy flag as well:
   // its obsolete finally block deliberately cannot modify newer state.
-  const hide = () => { operation.current++; setRevealed(null); setOpenedReason(null); setBusy(false); };
+  const hide = () => { revealRequest.invalidate(); setRevealed(null); setOpenedReason(null); setBusy(false); };
   const handleFailure = (error: unknown) => {
     if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
       hide();
@@ -179,28 +180,28 @@ function HrPrivatePanelScope({ userId, companyId, employeeId, category, canManag
   };
 
   const reveal = async (version: number) => {
-    if(metadataUnavailable||busy||saving)return;
+    if(metadataUnavailable||busy||saving||document.visibilityState!=='visible')return;
     hide();
     setNotice(null);
-    const turn = ++operation.current;
+    const turn = revealRequest.begin();
     setBusy(true);
     try {
-      const opened = await revealHrPrivate(companyId, employeeId, category, version);
-      if (turn === operation.current && opened.version === version) {
+      const opened = await revealHrPrivate(companyId, employeeId, category, version,turn);
+      if (revealRequest.accepts(turn) && document.visibilityState==='visible' && opened.version === version) {
         setRevealed(opened);
       }
     } catch (error) {
-      if (turn === operation.current) handleFailure(error);
+      if (revealRequest.accepts(turn)) handleFailure(error);
     } finally {
-      if (turn === operation.current) setBusy(false);
+      if (revealRequest.accepts(turn)) {revealRequest.finish(turn);setBusy(false);}
     }
   };
   const revealReason=async(version:number)=>{
-    if(!canRevealReason||metadataUnavailable||busy||saving)return;
-    hide();setNotice(null);const turn=++operation.current;setBusy(true);
-    try{const value=await revealHrPrivateReason(companyId,employeeId,category,version);if(turn===operation.current)setOpenedReason({version,reason:value});}
-    catch(error){if(turn===operation.current)handleFailure(error);}
-    finally{if(turn===operation.current)setBusy(false);}
+    if(!canRevealReason||metadataUnavailable||busy||saving||document.visibilityState!=='visible')return;
+    hide();setNotice(null);const turn=revealRequest.begin();setBusy(true);
+    try{const value=await revealHrPrivateReason(companyId,employeeId,category,version,turn);if(revealRequest.accepts(turn)&&document.visibilityState==='visible')setOpenedReason({version,reason:value});}
+    catch(error){if(revealRequest.accepts(turn))handleFailure(error);}
+    finally{if(revealRequest.accepts(turn)){revealRequest.finish(turn);setBusy(false);}}
   };
   const edit = (nextField: string, nextSecret: string, nextReason: string) => {
     if (saving||pendingWrite.current||metadataUnavailable||writeSending.current) return;
@@ -253,7 +254,7 @@ function HrPrivatePanelScope({ userId, companyId, employeeId, category, canManag
   const mismatch=masked.isSuccess&&history.isSuccess&&!privateMetadataConsistent(masked.data.version,history.data);
   const metadataUnavailable = revalidating || !masked.isSuccess || masked.isFetching ||
     history.isFetching || !history.isSuccess || mismatch;
-  useLayoutEffect(()=>{if(mismatch){operation.current++;setRevealed(null);setOpenedReason(null);setBusy(false);}},[mismatch]);
+  useLayoutEffect(()=>{if(mismatch){revealRequest.invalidate();setRevealed(null);setOpenedReason(null);setBusy(false);}},[mismatch]);
   return <Paper variant="outlined" sx={{ p: 2 }}>
     <Stack spacing={2}>
       <Typography variant="h6">{t[category]}</Typography>

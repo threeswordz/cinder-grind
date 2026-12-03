@@ -110,9 +110,9 @@ export async function reviseHrEmployment(companyId: string, employeeId: string, 
 }
 
 /** Explicit audited private reveal; never a query cache entry. */
-export async function revealHrEmploymentReason(companyId: string, employeeId: string, revisionId: string) {
+export async function revealHrEmploymentReason(companyId: string, employeeId: string, revisionId: string,signal?:AbortSignal) {
   const route = '/hr/companies/' + encodeURIComponent(companyId) + '/employees/' + encodeURIComponent(employeeId) + '/employment/' + encodeURIComponent(revisionId) + '/reveal';
-  return parseEmploymentReveal(await apiRequest<unknown>(route,{method:'POST',body:'{}',cache:'no-store',redirect:'error'}));
+  return parseEmploymentReveal(await apiRequest<unknown>(route,{method:'POST',body:'{}',cache:'no-store',redirect:'error',...(signal?{signal}:{})}));
 }
 
 /** Existing independently authorized identity-link endpoint. No person lookup or implicit merge. */
