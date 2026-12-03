@@ -124,7 +124,7 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
    <TextField select label={t("Fiscal period")} value={periodId} disabled={blocked||!!edit} onChange={e=>changePeriod(e.target.value)}><MenuItem value="">{t("Select period")}</MenuItem>{data.periods.map(p=><MenuItem key={p.id} value={p.id}>{day(p.startDate)} – {day(p.endDate)} / {p.closedAt?t('Locked'):t('Open')}</MenuItem>)}</TextField>
    {can('periods')&&<><TextField type="date" label={t("Start date")} InputLabelProps={{shrink:true}} value={startDate} disabled={blocked} onChange={e=>setStartDate(e.target.value)}/><TextField type="date" label={t("End date")} InputLabelProps={{shrink:true}} value={endDate} disabled={blocked} onChange={e=>setEndDate(e.target.value)}/>
     <Button disabled={blocked||!startDate||!endDate||startDate>endDate} onClick={()=>{const cmd={startDate,endDate};void run(async()=>{await accApi.createPeriod(scopeId,cmd);setStartDate('');setEndDate('');});}}>{t("Create period")}</Button>
-    {period&&!period.closedAt&&<Button color="warning" disabled={blocked||!!edit} onClick={()=>{if(!window.confirm(t("Permanently lock this synthetic period?")))return;const id=period.id;void run(async()=>{await accApi.lock(scopeId,id);});}}>{t("Lock period")}</Button>}</>}
+    {period&&!period.closedAt&&<Button color="warning" disabled={blocked||!!edit||(closeRequested&&!closeFacts)} onClick={()=>{if(!window.confirm(t("Permanently lock this synthetic period?")))return;const id=period.id,pin=closeFacts?.evidenceFingerprint;void run(async()=>{await accApi.lock(scopeId,id,pin);});}}>{t("Lock period")}</Button>}</>}
   </Stack></Paper>
   <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
    <Typography variant="subtitle1">{t("Pinned mapping registry")}</Typography>

@@ -48,7 +48,7 @@ export class Acc01SyntheticController{
  @UseGuards(CsrfGuard)
  @Header('Cache-Control','private, no-store')
  async lock(@Req() req:AuthenticatedRequest,@Param('scopeId') id:string,@Param('periodId') period:string,@Body() body:unknown){
-  input.object(body,[]);return {data:await this.scope(id).lockPeriod(auth(req),period)};
+  const v=input.object(body,['expectedEvidenceFingerprint']);return {data:await this.scope(id).lockPeriod(auth(req),period,v.expectedEvidenceFingerprint)};
  }
  @Get(':scopeId/mapping')
  @Header('Cache-Control','private, no-store')

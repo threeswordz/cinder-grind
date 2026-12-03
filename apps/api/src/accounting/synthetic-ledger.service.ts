@@ -1,5 +1,6 @@
 import {createHash as closeEvidenceHash} from 'node:crypto';
 import {closeEvidencePayload} from './close-evidence-payload';
+import {closeReviewPin,runReviewedClose} from './close-review-guard';
 import {ConflictException,NotFoundException,UnprocessableEntityException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import type {AuthenticatedUserContext} from '../auth/auth.types';
@@ -113,16 +114,23 @@ export class SyntheticLedgerService {
   });
  }
  /** One-way lock: reopening needs a separately approved policy. */
- async lockPeriod(supplied:AuthenticatedUserContext,periodId:string){
+ async lockPeriod(supplied:AuthenticatedUserContext,periodId:string,rawPin?:unknown){
   input.uuid(periodId);
+  let expected:string|undefined;
+  try{expected=closeReviewPin(rawPin);}catch{throw invalid();}
   return this.transaction(async tx=>{
    const auth=await this.actor(tx,supplied,'periods'),companyId=this.scope.companyId;
    const old=await tx.glPeriod.findFirst({where:{id:periodId,companyId}});
    if(!old)throw deny();
-   if(old.closedAt)return old;
-   const row=await tx.glPeriod.update({where:{id:old.id},data:{closedAt:new Date()}});
-   await this.audit.record({auth,entityType:'GL_SYNTHETIC_PERIOD',entityId:row.id,action:'LOCK',newValues:{closedAt:row.closedAt!.toISOString()}},tx);
-   return row;
+   try{return await runReviewedClose(expected,{
+    readFingerprint:async()=>(await this.readCloseObservation(tx,supplied,periodId)).evidenceFingerprint,
+    lock:async()=>{
+     if(old.closedAt)return old;
+     const row=await tx.glPeriod.update({where:{id:old.id},data:{closedAt:new Date()}});
+     await this.audit.record({auth,entityType:'GL_SYNTHETIC_PERIOD',entityId:row.id,action:'LOCK',newValues:{closedAt:row.closedAt!.toISOString(),...(expected===undefined?{}:{reviewedEvidenceFingerprint:expected})}},tx);
+     return row;
+    },
+   });}catch(e){if(e instanceof Error&&e.message==='GL_CLOSE_REVIEW_STALE')throw new ConflictException({code:'GL_CLOSE_REVIEW_STALE'});throw e;}
   });
  }
  /** One immutable explicit mapping at the composition-pinned revision. */
@@ -315,7 +323,9 @@ export class SyntheticLedgerService {
   * Does not decide close eligibility or change the existing lock contract. */
  async closePreflight(supplied:AuthenticatedUserContext,periodId:string){
   input.uuid(periodId);
-  return this.transaction(async tx=>{
+  return this.transaction(tx=>this.readCloseObservation(tx,supplied,periodId));
+ }
+ private async readCloseObservation(tx:Tx,supplied:AuthenticatedUserContext,periodId:string){
    const {companyId,period,lines,sealedJournals}=await this.readPeriodMovements(tx,supplied,periodId);
    const ruleRevisionId=this.scope.ruleRevisionId;
    const drafts=await tx.glJournalDraft.findMany({where:{companyId,ruleRevisionId},take:1001,
@@ -333,7 +343,6 @@ export class SyntheticLedgerService {
     const evidenceFingerprint=closeEvidenceHash('sha256').update(closeEvidencePayload({companyId,periodId,ruleRevisionId,startDate:period.startDate,endDate:period.endDate,closedAt:period.closedAt},drafts,journals,sealedJournals.flatMap(j=>j.lines))).digest('hex');
     return {...observed,evidenceFingerprint,basis:movement.basis,currencyCode:movement.currencyCode,totalDebit:movement.totalDebit,totalCredit:movement.totalCredit,balanced:movement.balanced};
    }catch{throw conflict();}
-  });
  }
  async balance(supplied:AuthenticatedUserContext,periodId:string){
   input.uuid(periodId);
