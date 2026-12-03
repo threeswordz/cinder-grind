@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
-import { readFile } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
+import { readXpCheckDatabaseCredential } from './xp-check-credential-file.mjs';
 import { readXpCheckKey, checkUuid } from './xp-check-key-file.mjs';
 import { checkEvidenceStorage, readCheckRequest } from './xp-check-worker-io.mjs';
 
@@ -34,7 +34,7 @@ try {
     Number(env.XP_CHECK_MAX_DOCUMENT_BYTES));
   key = await readXpCheckKey({ directory: env.XP_CHECK_KEY_DIRECTORY, documentsRoot: env.XP_CHECK_DOCUMENTS_ROOT,
     keyId, signerUid, apiUid });
-  const url = new URL((await readFile(join(env.CREDENTIALS_DIRECTORY, 'database-url'), 'utf8')).trim());
+  const url = new URL(await readXpCheckDatabaseCredential(env.CREDENTIALS_DIRECTORY, signerUid));
   if (url.protocol !== 'postgresql:' || decodeURIComponent(url.username) !== writerRole ||
       !url.password || url.search !== '?schema=public' || url.hash) throw new Error('XP_CHECK_WORKER_HOLD');
   db = new PrismaService({ datasourceUrl: url.href });

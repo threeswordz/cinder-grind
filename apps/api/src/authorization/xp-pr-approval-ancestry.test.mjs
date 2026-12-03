@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { hasXpApprovedDemand, xpPrApprovalSelect } from './xp-pr-approval-ancestry.ts';
 const source = () => ({ id: 'pr-a', companyId: 'co-a', approvalInstanceId: 'approval-a', cancelledAt: null,
-  approvalInstance: { id: 'approval-a', companyId: 'co-a', entityType: 'PURCHASE_REQUEST', entityId: 'pr-a', approvalState: 'APPROVED' } });
+  approvalInstance: { id: 'approval-a', companyId: 'co-a', entityType: 'PURCHASE_REQUEST', entityId: 'pr-a', approvalState: 'APPROVED', completedAt: new Date() } });
 test('canonical same-company approved demand is recognized', () => {
   assert.equal(hasXpApprovedDemand(source(), 'co-a'), true);
   assert.deepEqual(Object.keys(xpPrApprovalSelect).sort(), Object.keys(source().approvalInstance).sort());

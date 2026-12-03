@@ -87,6 +87,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const [workflowCode, setWorkflowCode] = useState('');
   const [actionComment, setActionComment] = useState('');
   const [cancellationReason, setCancellationReason] = useState('');
+  const [runMembers, setRunMembers] = useState<{projectId:string; paymentId:string; expectedReviewPin:string; paymentNumber:string; amount:string}[]>([]);
+  const [runWorkflow, setRunWorkflow] = useState('');
 
   const clearRecordInputs = () => {
     setActionComment(''); setCancellationReason(''); setAllocationTarget(''); setAllocationAmount('');
@@ -139,6 +141,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     setPaymentId('');
     setCounterparty('');
     setInitialTarget('');
+    setRunMembers([]);
+    setRunWorkflow('');
     clearRecordInputs();
   }, [projectId]);
 
@@ -450,20 +454,22 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const workflowAction = useMutation({
     mutationFn: async (action: 'submit' | 'approve' | 'reject') => {
       assertReviewedAction(action);
+      const pin = scopedDetail?.reviewPin;
+      if (!pin) throw new Error('Payment review evidence is unavailable. Reload before acting.');
       const signature =
         action +
         ':' +
         paymentId +
         ':' +
-        (action === 'submit' ? workflowCode : actionComment);
+        (action === 'submit' ? workflowCode : actionComment) + ':' + pin;
       const retry = actionKey(signature);
       let result;
       if (action === 'submit') {
-        result = await paymentApi.submit(paymentId, workflowCode, retry);
+        result = await paymentApi.submit(paymentId, workflowCode, retry, pin);
       } else if (action === 'approve') {
-        result = await paymentApi.approve(paymentId, retry, actionComment);
+        result = await paymentApi.approve(paymentId, retry, actionComment, pin);
       } else {
-        result = await paymentApi.reject(paymentId, retry, actionComment);
+        result = await paymentApi.reject(paymentId, retry, actionComment, pin);
       }
       clearActionKey(signature);
       return result;
@@ -477,11 +483,14 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const cancelPayment = useMutation({
     mutationFn: async () => {
       assertReviewedAction('cancel');
-      const signature = 'cancel:' + paymentId + ':' + cancellationReason;
+      const pin = scopedDetail?.reviewPin;
+      if (!pin) throw new Error('Payment review evidence is unavailable. Reload before acting.');
+      const signature = 'cancel:' + paymentId + ':' + cancellationReason + ':' + pin;
       const result = await paymentApi.cancel(
         paymentId,
         actionKey(signature),
         cancellationReason,
+        pin,
       );
       clearActionKey(signature);
       return result;
@@ -492,7 +501,23 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     },
   });
 
-  const busy = createPayment.isPending || saveHeader.isPending || addAllocation.isPending || removeAllocation.isPending || workflowAction.isPending || cancelPayment.isPending;
+  const runSubmit = useMutation({
+    mutationFn: async () => {
+      if (!canSubmit || !projectId || !runWorkflow || !workflows.isSuccess || workflows.isFetching ||
+          !workflows.data?.data.some(w=>w.workflowCode===runWorkflow) || !runMembers.length || runMembers.length>25 ||
+          runMembers.some(m=>m.projectId!==projectId)) throw new Error('Review each draft and select a current workflow.');
+      const members = runMembers.map(m=>({paymentId:m.paymentId,expectedReviewPin:m.expectedReviewPin})).sort((a,b)=>a.paymentId.localeCompare(b.paymentId));
+      const signature = JSON.stringify(['run-submit',projectId,runWorkflow,members]);
+      const result = await paymentApi.submitRun(projectId,{workflowCode:runWorkflow,actionKey:actionKey(signature),members});
+      clearActionKey(signature);
+      return result;
+    },
+    onSuccess: async result => {
+      setRunMembers([]);
+      await Promise.all(result.data.rows.map(row=>refreshPayment(row.id,row.projectId)));
+    },
+  });
+  const busy = runSubmit.isPending || createPayment.isPending || saveHeader.isPending || addAllocation.isPending || removeAllocation.isPending || workflowAction.isPending || cancelPayment.isPending;
   const allowed = (action: PaymentAction) => paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy,permissions},action);
 
   if (!canView) {
@@ -689,6 +714,42 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       </TextField>
 
       {detail.isLoading && paymentId ? <CircularProgress /> : null}
+
+      {canSubmit && projectId ? (
+        <Card variant="outlined">
+          <CardContent><Stack spacing={2}>
+            <Typography variant="h6">Reviewed payment submission group</Typography>
+            <Typography variant="body2" color="text.secondary">
+              Open each draft below and review its payment and allocations before adding it. Submit at most 25 reviewed outbound THB drafts together; each requires its own existing approval workflow.
+            </Typography>
+            <Button variant="outlined" disabled={busy || runMembers.length>=25 || !allowed('submit') ||
+              scopedDetail?.paymentDirection!=='OUTBOUND' || scopedDetail?.currencyCode!=='THB' || !scopedDetail?.reviewPin ||
+              runMembers.some(m=>m.paymentId===scopedDetail?.id)}
+              onClick={()=>{
+                const row=scopedDetail;
+                if (!row?.reviewPin || !allowed('submit') || row.paymentDirection!=='OUTBOUND' || row.currencyCode!=='THB') return;
+                setRunMembers(old=>old.length>=25 || old.some(m=>m.paymentId===row.id) ? old :
+                  [...old,{projectId:row.projectId,paymentId:row.id,expectedReviewPin:row.reviewPin!,paymentNumber:row.paymentNumber,amount:row.amount}]);
+              }}>Add current reviewed draft</Button>
+            {runMembers.map(m=><Stack key={m.paymentId} direction="row" spacing={1} alignItems="center">
+              <Typography>{m.paymentNumber} — THB {m.amount}</Typography>
+              <Button disabled={busy} onClick={()=>selectPayment(m.paymentId)}>Review</Button>
+              <Button disabled={busy} onClick={()=>setRunMembers(old=>old.filter(x=>x.paymentId!==m.paymentId))}>Remove</Button>
+            </Stack>)}
+            <TextField select label="Submission group workflow" value={runWorkflow} disabled={busy || workflows.isFetching}
+              onChange={event=>setRunWorkflow(event.target.value)}>
+              {(workflows.data?.data??[]).map(w=><MenuItem key={w.workflowCode} value={w.workflowCode}>{w.workflowCode}</MenuItem>)}
+            </TextField>
+            {runSubmit.isError ? <Alert severity="error">{message(runSubmit.error)} Retry the same unchanged group if the outcome is uncertain; if stale, review each draft again.</Alert> : null}
+            {runSubmit.isSuccess ? <Alert severity="success">Submission group recorded. Individual approval is still required.</Alert> : null}
+            <Button variant="contained" disabled={busy || !runMembers.length || runMembers.some(m=>m.projectId!==projectId) ||
+              !runWorkflow || !workflows.isSuccess || workflows.isFetching || !workflows.data?.data.some(w=>w.workflowCode===runWorkflow)}
+              onClick={()=>{if(window.confirm('Submit these reviewed drafts for individual approval?'))runSubmit.mutate();}}>
+              Submit reviewed group ({runMembers.length})
+            </Button>
+          </Stack></CardContent>
+        </Card>
+      ) : null}
 
       {current ? (
         <Card variant="outlined">

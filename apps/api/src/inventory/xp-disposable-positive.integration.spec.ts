@@ -16,6 +16,9 @@ import {PrismaService} from '../prisma/prisma.service';
 import {approvedPoPdfFilename} from '../procurement/purchase-order-pdf';
 import {MaterialUomService} from '../master-data/material-uom.service';
 import {receivingFixture} from './receiving-test-fixture';
+import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
+import {ProjectAccessService} from '../projects/project-access.service';
+import {withXpBudgetConsumptionLocks} from '../procurement/xp-budget-consumption-lock';
 
 @Module({imports:[AppModule,XpHeldRuntimeModule]})
 class DisposableXpApp {}
@@ -61,6 +64,42 @@ async function admitFixture(db:PrismaService){
 }
 
 type Fixture=Awaited<ReturnType<typeof receivingFixture>>;
+
+// Restricted disposable PG lock proof, not budget write authorization. Actual
+// separate Prisma transactions, fresh live synthetic role and project scope.
+async function probeXpBudgetLockContention(runtime:PrismaService,access:ProjectAccessService,f:Fixture,projectIds:readonly [string,string]){
+ const auth=await f.sessions.resolve(f.buyerChecker.session.sessionToken);
+ assert.ok(auth?.permissions.includes('budget.cost.full_view'));
+ const [a,b]=projectIds;
+ const run=(ids:readonly string[],read:()=>Promise<void>)=>withXpAuthorityRead(runtime,auth,async context=>{
+  const {tx,auth:effective}=context;
+  return withXpBudgetConsumptionLocks(context,ids,async(client,requested)=>{
+   assert.equal(client,tx);
+   const scope=await access.scopeWhere(effective,tx);
+   const visible=await tx.project.findMany({where:{AND:[scope,{companyId:effective.companyId,isActive:true,id:{in:[...requested]}}]},select:{id:true}});
+   return JSON.stringify(visible.map(p=>p.id).sort())===JSON.stringify(requested);
+  },async(client,locked)=>{
+   assert.equal(client,tx);await read();return {affectedProjectIds:locked,evidence:'synthetic lock probe'};
+  });
+ });
+ let enter!:()=>void,release!:()=>void;
+ const entered=new Promise<void>(resolve=>{enter=resolve;});
+ const gate=new Promise<void>(resolve=>{release=resolve;});
+ const first=run([a],async()=>{enter();await gate;});
+ try{
+  await Promise.race([entered,first.then(()=>{throw Error('XP_BUDGET_LOCK_FIXTURE_NOT_HELD');})]);
+  let read=false;
+  await assert.rejects(run([a],async()=>{read=true;}),/XP_BUDGET_CONSUMPTION_RETRY/);
+  assert.equal(read,false,'A conflicting transaction must not read consumption');
+  const other=await run([b],async()=>{});
+  assert.deepEqual(other.lockedProjectIds,[b]);assert.equal(other.runtimeAdmission,false);
+ }finally{release();await first;}
+ const fresh=await run([a,b],async()=>{});
+ assert.deepEqual(fresh.lockedProjectIds,[a,b].sort());assert.equal(fresh.completeBudgetAvailability,false);
+ await assert.rejects(run([a],async()=>{throw Error('XP_BUDGET_SYNTHETIC_ROLLBACK');}),/XP_BUDGET_SYNTHETIC_ROLLBACK/);
+ const afterRollback=await run([a],async()=>{});
+ assert.deepEqual(afterRollback.lockedProjectIds,[a]);
+}
 
 // The owner fixture and restricted reader must never share a database login.
  // This proves the read boundary and explicitly preserves the dormant write hold.
@@ -210,6 +249,10 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    assert.equal(permissions.length,codes.length);
    await db.rolePermission.createMany({data:permissions.map(p=>({roleId:actor.role.id,permissionId:p.id})),skipDuplicates:true});
   }
+  if(procurementOnly){
+   const permission=await db.permission.findUniqueOrThrow({where:{permissionCode:'budget.cost.full_view'}});
+   await db.rolePermission.createMany({data:[{roleId:buyerChecker.role.id,permissionId:permission.id}],skipDuplicates:true});
+  }
   await db.systemSetting.create({data:{companyId:company.id,settingKey:'PUR10_NAMED_ACTORS_V1',
    settingValue:{jai:jai.user.id,khaimook:pm.user.id,ben:buyerChecker.user.id}}});
   if(runtimeUrl){
@@ -254,6 +297,8 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
       AND NOT has_table_privilege(session_user,'public.'||name,'SELECT WITH GRANT OPTION') AS "appendOnly"
      FROM (VALUES ('xp_po_dispatch_events'),('xp_po_dispatch_attachments')) x(name) ORDER BY name`;
     assert.deepEqual(grants,[{name:'xp_po_dispatch_attachments',appendOnly:true},{name:'xp_po_dispatch_events',appendOnly:true}]);
+    await probeXpBudgetLockContention(runtime,app.get(ProjectAccessService),f,[project.id,second.id]);
+    t.diagnostic('XP_BUDGET_PROJECT_LOCK_NATIVE_PASS (contention, disjoint scope, commit and rollback release; no consumption authorization)');
    }
   }
   const base=await app.getUrl()+'/api/v1';

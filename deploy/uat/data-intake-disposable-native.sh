@@ -5,12 +5,16 @@ umask 077
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 case "${1:-master}" in
   master) fixture_tests=(data-intake-disposable-target.test.mjs) ;;
+  --canonical-master) fixture_tests=(data-master-canonical-native.test.mjs) ;;
   --opening-balances) fixture_tests=(data-opening-balance-reconcile.test.mjs) ;;
   --all) fixture_tests=(data-intake-disposable-target.test.mjs data-opening-balance-reconcile.test.mjs) ;;
   *) exit 2 ;;
 esac
 pgbin=${DATA_INTAKE_PG_BIN:-$(pg_config --bindir)}
-[[ $("$pgbin/postgres" --version) == "postgres (PostgreSQL) 17.11"* ]]
+if [[ ! -x "$pgbin/postgres" || $("$pgbin/postgres" --version) != "postgres (PostgreSQL) 17.11"* ]]; then
+  echo "DATA_INTAKE_PG17_11_UNAVAILABLE" >&2
+  exit 1
+fi
 stage=$(mktemp -d "${TMPDIR:-/tmp}/erp-data-intake.XXXXXX")
 server_pid=
 cleanup() {
@@ -24,8 +28,8 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-unset PGSERVICE PGSERVICEFILE PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGOPTIONS
-unset DATA_INTAKE_FIXTURE_DATABASE_URL DATA_INTAKE_FIXTURE_IDENTITY XP_MIGRATION_DATABASE_URL DIRECT_URL
+unset PGSERVICE PGSERVICEFILE PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGOPTIONS PGPASSFILE
+unset DATA_INTAKE_FIXTURE_DATABASE_URL DATA_INTAKE_FIXTURE_IDENTITY DATA_INTAKE_PODMAN_SERVER_ADDR DATA_INTAKE_CANONICAL_IMPORT_TEST XP_MIGRATION_DATABASE_URL DIRECT_URL
 identity=$(node -p 'require("node:crypto").randomBytes(16).toString("hex")')
 password=$(node -p 'require("node:crypto").randomBytes(24).toString("hex")')
 database=data_intake_$identity
@@ -52,8 +56,13 @@ unset password PGPASSWORD
 cd "$repo/apps/api"
 ./node_modules/.bin/prisma generate
 ./node_modules/.bin/prisma migrate deploy > "$stage/migrations.log" 2>&1 || { cat "$stage/migrations.log" >&2; exit 1; }
+if [[ "${1:-master}" == --canonical-master ]]; then
+  ./node_modules/.bin/tsc -p tsconfig.build.json
+  export NODE_ENV=test DATA_INTAKE_CANONICAL_IMPORT_TEST=YES
+fi
 cd "$repo"
 for fixture_test in "${fixture_tests[@]}"; do
   node --test "deploy/uat/$fixture_test"
 done
+if [[ "${1:-master}" == --canonical-master ]]; then printf '%s\n' DATA_CANONICAL_MASTER_NATIVE_PASS; fi
 if [[ "${1:-master}" == --all ]]; then printf '%s\n' DATA_INTAKE_CONSOLIDATED_NATIVE_PASS; fi

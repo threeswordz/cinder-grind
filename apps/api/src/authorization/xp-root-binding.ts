@@ -145,7 +145,7 @@ async function verifyXpRootProof(
  const lockedChildren=await tx.$queryRaw<{id:string}[]>`SELECT id FROM public.receiving_deliveries WHERE xp_root_id=${child.xpRootId}::uuid AND company_id=${auth.companyId}::uuid AND status<>'VOID' ORDER BY id FOR UPDATE NOWAIT`;
  const root=await tx.xpDeliveryRoot.findFirst({where:{id:child.xpRootId,companyId:auth.companyId},include:{
    purchaseOrder:{select:{id:true,companyId:true,scopeKind:true,projectId:true,poNumber:true,revisionNo:true,supplierId:true,cancelledAt:true,
-     approvalInstance:{select:{approvalState:true}},lines:{select:{id:true,allocationCompanyId:true,allocationProjectId:true,quotationAwardId:true,lineType:true,materialId:true,uomId:true,quantity:true,
+     approvalInstanceId:true,approvalInstance:{select:xpPoApprovalSelect},lines:{select:{id:true,allocationCompanyId:true,allocationProjectId:true,quotationAwardId:true,lineType:true,materialId:true,uomId:true,quantity:true,
        purchaseRequestLineId:true,rfqId:true,rfqLineId:true,supplierQuotationId:true,supplierQuotationLineId:true,
        purchaseRequestLine:{select:{materialId:true,lineType:true,uomId:true,purchaseRequest:{select:{companyId:true,projectId:true}}}},
        rfq:{select:{companyId:true,projectId:true}},
@@ -159,7 +159,7 @@ async function verifyXpRootProof(
    owners:{include:{evidence:true,document:{include:{links:{select:{entityType:true,entityId:true}}}}}},
  }});
  if(!root||!['HELD','CHECKED'].includes(root.status)||root.purchaseOrderId!==po.id||root.purchaseOrder.scopeKind!=='CONSOLIDATED'||
-    root.purchaseOrder.projectId!==null||root.purchaseOrder.cancelledAt||root.purchaseOrder.approvalInstance?.approvalState!=='APPROVED'||
+    root.purchaseOrder.projectId!==null||root.purchaseOrder.cancelledAt||!hasXpApprovedPo(root.purchaseOrder,auth.companyId)||
     root.purchaseOrder.supplierId!==root.supplierId||!root.supplier.isActive||!root.warehouse.isActive||
     !root.lines.length||!root.children.length||!same(lockedChildren.map(c=>c.id),root.children.map(c=>c.id)))deny();
  await assertXpRootCurrentOrder(tx,auth.companyId,po.poNumber,po.id);

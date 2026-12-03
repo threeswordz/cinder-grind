@@ -518,6 +518,7 @@ export type PaymentAllocation = {
 };
 
 export type PaymentDetail = {
+  reviewPin?: string;
   id: string;
   companyId: string;
   projectId: string;
@@ -700,33 +701,37 @@ export const paymentApi = {
         '/remove',
       { targetType, actionKey },
     ),
-  submit: (paymentId: string, workflowCode: string, actionKey: string) =>
+  submitRun: (projectId: string, body: {workflowCode: string; actionKey: string; members: {paymentId: string; expectedReviewPin: string}[]}) =>
+    postAction<{replayed: boolean; rows: PaymentDetail[]}>('/finance/projects/' + projectId + '/payment-run/submit', body),
+  submit: (paymentId: string, workflowCode: string, actionKey: string, expectedReviewPin?: string) =>
     postAction<PaymentDetail>(
       '/finance/payments/' + paymentId + '/submit',
-      { workflowCode, actionKey },
+      { workflowCode, actionKey, expectedReviewPin },
     ),
   approve: (
     paymentId: string,
     actionKey: string,
     comment?: string | null,
+    expectedReviewPin?: string,
   ) =>
     postAction<PaymentDetail>(
       '/finance/payments/' + paymentId + '/approve',
-      { actionKey, comment: comment ?? null },
+      { actionKey, comment: comment ?? null, expectedReviewPin },
     ),
   reject: (
     paymentId: string,
     actionKey: string,
     comment?: string | null,
+    expectedReviewPin?: string,
   ) =>
     postAction<PaymentDetail>(
       '/finance/payments/' + paymentId + '/reject',
-      { actionKey, comment: comment ?? null },
+      { actionKey, comment: comment ?? null, expectedReviewPin },
     ),
-  cancel: (paymentId: string, actionKey: string, reason: string) =>
+  cancel: (paymentId: string, actionKey: string, reason: string, expectedReviewPin?: string) =>
     postAction<PaymentDetail>(
       '/finance/payments/' + paymentId + '/cancel',
-      { actionKey, reason },
+      { actionKey, reason, expectedReviewPin },
     ),
 };
 

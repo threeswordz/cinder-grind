@@ -3,6 +3,7 @@
 // retained for contract tests. Neither exposes a CLI or production writer.
 import {requireFixtureUrl,isDataIntakeFixture,readOwnedMasterSnapshot} from './data-intake-disposable-target.mjs';
 import {executeSyntheticMasterTransaction} from './data-master-transaction.mjs';
+import {acceptsOwnedCanonicalPlan} from './data-owned-canonical-pin.mjs';
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const hold=()=>({status:'HOLD',code:'DISPOSABLE_CANONICAL_TRANSACTION_HOLD',actualImport:false,productionAuthorized:false});
 
@@ -42,7 +43,7 @@ export async function executeOwnedCanonicalMasterTransaction(input,{prisma,canon
 // fixture identity, fresh authority and scoped canonical audit writes. Do not
 // call the public independently committing create methods from this callback.
 export async function executeOwnedCanonicalMasterServiceTransaction(input,{master,context}={}){
- if(typeof master?.withOwnedCanonicalMasterCreateTransaction!=='function'||!context?.auth||
+ if(!acceptsOwnedCanonicalPlan(input)||typeof master?.withOwnedCanonicalMasterCreateTransaction!=='function'||!context?.auth||
     context.auth.companyId!==input?.expectedCompanyId||
     process.env.NODE_ENV!=='test'||process.env.DATA_INTAKE_CANONICAL_IMPORT_TEST!=='YES'||
     input?.url!==process.env.DATA_INTAKE_FIXTURE_DATABASE_URL)return hold();
