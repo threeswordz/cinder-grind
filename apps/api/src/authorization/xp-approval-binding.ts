@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { XpAuthorityReadTransaction } from './xp-authority-transaction';
 import { resolveXpAffectedRevisionScope } from './xp-allocation-source';
+import {hasXpPoApprovalAncestry,xpPoApprovalSelect} from './xp-po-approval-ancestry';
 import { assertXpApprovalEntry, XpApprovalAction, XpApprovalSource } from './xp-approval-entry';
 
 type Entity = XpApprovalSource['entityType'];
@@ -108,11 +109,11 @@ export async function bindXpConsolidatedPoApprovalSource(
  await tryLock(context,'purchase-order:'+anchor.poNumber);
  await tryLock(context,'receipt-po:'+auth.companyId+':'+anchor.poNumber);
  const family=await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,poNumber:anchor.poNumber},
-   orderBy:{revisionNo:'asc'},select:{id:true,scopeKind:true,projectId:true,supplierId:true,currencyCode:true,
-    revisionNo:true,previousRevisionId:true,cancelledAt:true,approvalInstanceId:true,createdByUserId:true,
+   orderBy:{revisionNo:'asc'},select:{id:true,companyId:true,scopeKind:true,projectId:true,supplierId:true,currencyCode:true,
+    revisionNo:true,previousRevisionId:true,cancelledAt:true,approvalInstanceId:true,approvalInstance:{select:xpPoApprovalSelect},createdByUserId:true,
     submittedByUserId:true,submittedAt:true}});
  if(!family.length||family.some((r,i)=>r.scopeKind!=='CONSOLIDATED'||r.projectId!==null||
-   r.supplierId!==anchor.supplierId||r.currencyCode!==anchor.currencyCode||
+   r.supplierId!==anchor.supplierId||r.currencyCode!==anchor.currencyCode||!hasXpPoApprovalAncestry(r,auth.companyId)||
    r.revisionNo!==i||r.previousRevisionId!==(i===0?null:family[i-1]!.id)))deny();
  const order=family.find(r=>r.id===orderId);
  // A superseded revision is never an approval target; approval of a pending
