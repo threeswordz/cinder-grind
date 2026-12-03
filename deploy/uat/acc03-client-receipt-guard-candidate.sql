@@ -2,9 +2,15 @@
 -- Source: apps/api/prisma/migrations/20261002223000_v0_6_c_payments_allocations/migration.sql, blob 75108ba538e52b865c6249a2483063b40ab9514b.
 -- Do not use on retained/production databases. The transaction always rolls back.
 -- Requires exact predecessor function and trigger; no new grants/consumer activation.
-BEGIN;
+BEGIN ISOLATION LEVEL SERIALIZABLE;
 DO $preflight$
+DECLARE token text:=current_setting('acc03_fixture.identity',true);
 BEGIN
+  IF token IS NULL OR token !~ '^[a-f0-9]{32}$'
+    OR current_database() IS DISTINCT FROM 'erp_billing_issue_r5_'||token
+    OR current_setting('server_version_num')::integer<>170011
+    OR current_setting('transaction_isolation')<>'serializable'
+  THEN RAISE EXCEPTION 'ACC03_RECEIPT_FIXTURE_IDENTITY_HOLD'; END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace

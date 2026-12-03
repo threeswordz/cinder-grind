@@ -5,6 +5,7 @@ import test from 'node:test';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {isIP} from 'node:net';
 import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
 
 const permissionCodes=['finance.client_billing.confirm','finance.client_invoice.view','documents.document.view','budget.cost.full_view'];
 function fixtureTarget(env){
@@ -138,6 +139,61 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   await assert.rejects(db.clientInvoice.update({where:{id:f.invoice.id},data:{state:'APPROVED'}}));
   await assert.rejects(db.clientInvoiceItem.update({where:{id:f.item.id},data:{amount:'1.00'}}));
   assert.equal(await db.clientReceiptAllocation.count(),0);assert.equal(await db.glJournal.count(),0);
+  // Run the exact rollback-only candidate inside the already identity-checked
+  // owned fixture. No Prisma migration, real posting, or service activation.
+  const candidate=readFileSync(new URL('./acc03-client-receipt-guard-candidate.sql',import.meta.url),'utf8');
+  const begin='BEGIN ISOLATION LEVEL SERIALIZABLE;\n';
+  const boundary='\n$preflight$;\n';
+  const end='\n$$ LANGUAGE plpgsql;\n';
+  assert.equal(candidate.split(begin).length,2);
+  const body=candidate.split(begin)[1];
+  assert.equal(body.split(boundary).length,2);
+  const [preflight,rest]=body.split(boundary);
+  assert.equal(rest.split(end).length,2);
+  const [guard,tail]=rest.split(end);
+  assert.ok(preflight.startsWith('DO $preflight$\n')&&guard.startsWith('CREATE OR REPLACE FUNCTION public.erp_client_receipt_allocation_insert_guard()'));
+  assert.ok(tail.trimEnd().endsWith('ROLLBACK;'));
+  const rollback=Error('ACC03_RECEIPT_GUARD_ROLLBACK');
+  await assert.rejects(db.$transaction(async tx=>{
+    // The fixture-level authority row is advanced before a synthetic grant.
+    const epoch=await tx.$queryRaw`SELECT public.xp_authority_epoch_advance(${f.company.id}::uuid) AS epoch`;
+    assert.equal(epoch.length,1);assert.equal(typeof epoch[0].epoch,'bigint');
+    const issuerRole=await tx.role.findFirstOrThrow({where:{companyId:f.company.id,roleCode:'FINANCE_OFFICER'}});
+    const createPermission=await tx.permission.findUniqueOrThrow({where:{permissionCode:'finance.payment.create'}});
+    await tx.rolePermission.create({data:{roleId:issuerRole.id,permissionId:createPermission.id}});
+    await tx.$executeRawUnsafe(preflight+boundary);
+    await tx.$executeRawUnsafe(guard+end);
+    const paymentDraft=async(n,amount,customerId=f.customer.id)=>tx.payment.create({data:{
+      companyId:f.company.id,projectId:f.project.id,customerId,paymentDirection:'INBOUND',
+      paymentNumber:'PAY2612-'+String(n).padStart(3,'0'),paymentDate:date('2026-12-03'),
+      currencyCode:'THB',amount,createKey:randomUUID(),createPayloadHash:'e'.repeat(64),createdByUserId:f.issuerAuth.userId,
+    }});
+    const allocate=(p,amount)=>tx.clientReceiptAllocation.create({data:{paymentId:p.id,clientInvoiceId:f.invoice.id,allocatedAmount:amount}});
+    const rejected=async(fn,code)=>{
+      await tx.$executeRawUnsafe('SAVEPOINT acc03_receipt_negative');
+      try{await assert.rejects(fn,e=>String(e?.message).includes(code));}
+      finally{await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT acc03_receipt_negative');await tx.$executeRawUnsafe('RELEASE SAVEPOINT acc03_receipt_negative');}
+    };
+    const valid=await paymentDraft(1,'90071992547409.94');
+    await rejected(()=>allocate(valid,'90071992547409.95'),'PAYMENT_ALLOCATION_EXCEEDS_PAYMENT');
+    const linked=await allocate(valid,'90071992547409.94');
+    assert.equal(linked.allocatedAmount.toFixed(2),'90071992547409.94');
+    const excess=await paymentDraft(2,'1.00');
+    await rejected(()=>allocate(excess,'0.01'),'PAYMENT_TARGET_OUTSTANDING_EXCEEDED');
+    const otherCustomer=await tx.customer.create({data:{companyId:f.company.id,customerCode:'SYN_OTHER_RECEIPT',customerName:'Synthetic other receipt customer'}});
+    const wrong=await paymentDraft(3,'1.00',otherCustomer.id);
+    await rejected(()=>allocate(wrong,'0.01'),'PAYMENT_CLIENT_TARGET_INVALID');
+    assert.equal(await tx.clientReceiptAllocation.count(),1);
+    assert.equal(await tx.glJournal.count(),0);
+    throw rollback;
+  },{isolationLevel:'Serializable',timeout:30000}),e=>e===rollback);
+  assert.equal(await db.payment.count(),0);
+  assert.equal(await db.clientReceiptAllocation.count(),0);
+  assert.equal(await db.glJournal.count(),0);
+  // The rollback must restore the old APPROVED-only database guard.
+  const restored=await db.$queryRaw`SELECT prosrc FROM pg_proc WHERE oid='public.erp_client_receipt_allocation_insert_guard()'::regprocedure`;
+  assert.equal(restored.length,1);assert.ok(restored[0].prosrc.includes('invoice_row."state" <> \'APPROVED\''));
+  console.log('ACC03_RECEIPT_GUARD_DISPOSABLE_DELTA_PASS: candidate exercised and rolled back');
   await db.userSession.update({where:{id:f.issuerAuth.sessionId},data:{revokedAt:new Date()}});
   await assert.rejects(issuance.issue(issuerContext,request),invalid('XP_AUTHORITY_DENIED'));
   assert.equal(await db.clientBillingIssuance.count(),1);
