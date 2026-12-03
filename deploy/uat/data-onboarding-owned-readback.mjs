@@ -11,7 +11,7 @@ const queries={
  employees:'SELECT id,employee_code AS "employeeCode",is_active AS "isActive" FROM public.employees WHERE company_id=$1',
  projects:'SELECT id,project_code AS "projectCode",is_active AS "isActive" FROM public.projects WHERE company_id=$1',
  roles:'SELECT id,role_code AS "roleCode",is_active AS "isActive" FROM public.roles WHERE company_id=$1',
- users:'SELECT id,employee_id AS "employeeId",is_active AS "isActive" FROM public.users WHERE company_id=$1',
+ users:'SELECT u.id,u.company_id AS "companyId",u.employee_id AS "employeeId",u.is_active AS "isActive" FROM public.users u LEFT JOIN public.employees e ON e.id=u.employee_id WHERE u.company_id=$1 OR e.company_id=$1',
  permissions:'SELECT rp.role_id AS "roleId",p.permission_code AS "permissionCode" FROM public.role_permissions rp JOIN public.roles r ON r.id=rp.role_id LEFT JOIN public.permissions p ON p.id=rp.permission_id WHERE r.company_id=$1',
  assignments:'SELECT a.company_id AS "companyId",a.user_id AS "userId",a.role_id AS "roleId" FROM public.user_roles a LEFT JOIN public.users u ON u.id=a.user_id LEFT JOIN public.roles r ON r.id=a.role_id WHERE a.company_id=$1 OR u.company_id=$1 OR r.company_id=$1',
  members:'SELECT m.project_id AS "projectId",m.employee_id AS "employeeId",m.project_role AS "projectRole",CAST(m.start_date AS text) AS "startDate",CAST(m.end_date AS text) AS "endDate",m.is_active AS "isActive" FROM public.project_members m LEFT JOIN public.projects p ON p.id=m.project_id LEFT JOIN public.employees e ON e.id=m.employee_id WHERE p.company_id=$1 OR e.company_id=$1',
@@ -28,6 +28,7 @@ async function readCompany(tx,scope){
  const companies=await tx.$queryRaw`SELECT id,company_code AS "companyCode",is_active AS "isActive" FROM public.companies WHERE id=${companyId}::uuid`;
  need(companies.length===1&&companies[0].id===companyId&&companies[0].companyCode===companyCode&&companies[0].isActive===true);
  const raw={};for(const [name,sql] of Object.entries(queries)){const rows=await tx.$queryRawUnsafe(sql.replaceAll('$1','$1::uuid')+' LIMIT 5001',companyId);need(Array.isArray(rows)&&rows.length<=5000);raw[name]=rows;}
+ need(raw.users.every(u=>u.companyId===companyId));
  const employees=index(raw.employees),projects=index(raw.projects),roles=index(raw.roles),users=index(raw.users),workflows=index(raw.workflows),steps=index(raw.steps);
  const permissions=buckets(roles),assigned=buckets(users),workflowSteps=buckets(workflows),stepRoles=buckets(steps);
  for(const p of raw.permissions){need(typeof p.permissionCode==='string');add(permissions,p.roleId,p.permissionCode);}
