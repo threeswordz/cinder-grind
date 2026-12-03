@@ -13,6 +13,7 @@ export function ownedCanonicalPlanFingerprint({identity,companyCode,expectedComp
  return createHash('sha256').update(JSON.stringify(['OWNED_CANONICAL_MASTER_PLAN_V1',identity,companyCode,expectedCompanyId,expectedPlanFingerprint,pins.map(k=>receipt[k]),kinds.map(k=>counts[k])])).digest('hex');
 }
 export function acceptsOwnedCanonicalPlan(input){
+ if(!input||typeof input!=='object')return false;
  const pin=ownedCanonicalPlanFingerprint(input);
  return pin!==null&&typeof input.expectedOwnedPlanFingerprint==='string'&&pin===input.expectedOwnedPlanFingerprint;
 }
