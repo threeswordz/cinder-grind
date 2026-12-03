@@ -65,7 +65,7 @@ unset password PGPASSWORD
 cd "$repo/apps/api"
 ./node_modules/.bin/prisma generate
 ./node_modules/.bin/prisma migrate deploy > "$stage/migrations.log" 2>&1 || { cat "$stage/migrations.log" >&2; exit 1; }
-if [[ "${1:-master}" == --canonical-master ]]; then
+if [[ "${1:-master}" == --canonical-master || "${1:-master}" == --encrypted-recovery ]]; then
   ./node_modules/.bin/tsc -p tsconfig.build.json
   export NODE_ENV=test DATA_INTAKE_CANONICAL_IMPORT_TEST=YES
 fi

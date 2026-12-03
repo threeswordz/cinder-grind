@@ -14,6 +14,10 @@ import {reconcileSyntheticPgInventory} from './synthetic-pg-inventory.mjs';
 import {encryptPairedRecoverySet,stageDecryptedPairedRecoverySet} from './encrypted-paired-recovery-set.mjs';
 import {verifySyntheticRestoreTarInventory} from './synthetic-restore-tar-inventory.mjs';
 import {assertKeylessArchiveListing} from './xp-check-keyless-archive.mjs';
+import {readOwnedMasterSnapshot} from '../uat/data-intake-disposable-target.mjs';
+import {prepareSyntheticMasterTransaction} from '../uat/data-master-transaction.mjs';
+import {ownedCanonicalPlanFingerprint} from '../uat/data-owned-canonical-pin.mjs';
+import {executeAuditedOwnedCanonicalMasterServiceTransaction as executeAudited} from '../uat/data-master-pg-transaction.mjs';
 const here=fileURLToPath(new URL('.',import.meta.url));
 const require=createRequire(new URL('../../apps/api/package.json',import.meta.url));
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -38,7 +42,22 @@ test('authenticated PostgreSQL 17.11 recovery preserves migrated synthetic datab
   // identifiable rows, exact decimals, one LOCAL document and its audit event.
   const company=await source.company.create({data:{companyCode:'SYN_RESTORE_MAIN',companyName:'Synthetic restore main'}}),foreign=await source.company.create({data:{companyCode:'SYN_RESTORE_OTHER',companyName:'Synthetic restore other'}});
   const user=await source.user.create({data:{companyId:company.id,email:'restore-fixture@example.invalid',displayName:'Synthetic restore actor',passwordHash:'fixture-only'}});
-  const customer=await source.customer.create({data:{companyId:company.id,customerCode:'C1',customerName:'Synthetic customer'}});
+  const {MasterDataService}=require('../../apps/api/dist/master-data/master-data.service.js');
+  const {AuditService}=require('../../apps/api/dist/audit/audit.service.js');
+  const {persistXpTestSession}=require('../../apps/api/dist/authorization/xp-test-session.fixture.js');
+  const auth=await persistXpTestSession(source,{sessionId:randomUUID(),userId:user.id,companyId:company.id,email:user.email,displayName:user.displayName,roleCodes:[],permissions:['master.customer.manage'],csrfTokenHash:'0'.repeat(64)});
+  const context={auth,correlationId:randomUUID()},master=new MasterDataService(source,new AuditService(source));
+  const companyCode=company.companyCode;
+  const headers={company:'companyCode,companyName,baseCurrencyCode,isActive',uom:'companyCode,uomCode,uomName,decimalPlaces,isActive',supplier:'companyCode,supplierCode,supplierName,shortName,isActive',employee:'companyCode,employeeCode,employeeName,jobTitle,isActive',material:'companyCode,materialCode,materialName,description,defaultUomCode,materialCategory,isActive',documentType:'companyCode,documentTypeCode,documentTypeName,isActive',customer:'companyCode,customerCode,customerName,isActive',status:'companyCode,entityType,statusCode,isActive',project:'companyCode,projectCode,projectName,customerCode,statusCode,contractValue,contractCurrencyCode,plannedStartDate,plannedCompletionDate,location,description,isActive',warehouse:'companyCode,warehouseCode,warehouseName,projectCode,isSiteWarehouse,location,isActive',wbs:'companyCode,projectCode,wbsCode,wbsName,parentWbsCode,isActive',costCode:'companyCode,costCode,costName,isActive',boq:'companyCode,projectCode,boqName,currencyCode',boqSection:'companyCode,projectCode,sectionCode,sectionName,sortOrder,isActive',boqItem:'companyCode,projectCode,sectionCode,itemCode,description,quantity,uomCode,rate,wbsCode,costCode,sortOrder,isActive'};
+  const csv=Object.fromEntries(Object.entries(headers).map(([k,h])=>[k,h+'\n']));csv.customer+=companyCode+',C1,Synthetic customer,true\n';
+  const {target}=await source.$transaction(tx=>readOwnedMasterSnapshot(tx,identity,companyCode,company.id),{isolationLevel:'RepeatableRead'});assert.ok(target);
+  const plan=prepareSyntheticMasterTransaction({companyCode,source:csv,target});assert.equal(plan.status,'SYNTHETIC_BATCH_PREPARED');
+  const request={url:sourceUrl,identity,companyCode,expectedCompanyId:company.id,source:csv,receipt:plan,expectedPlanFingerprint:plan.planFingerprint};request.expectedOwnedPlanFingerprint=ownedCanonicalPlanFingerprint(request);assert.ok(request.expectedOwnedPlanFingerprint);
+  const audited=await executeAudited(request,{master,context});assert.equal(audited.status,'SYNTHETIC_TRANSACTION_RECONCILED');assert.equal(audited.auditCount,1);assert.match(audited.auditFingerprint,/^[a-f0-9]{64}$/u);
+  const replay=await executeAudited({...request,expectedAuditFingerprint:audited.auditFingerprint},{master,context});assert.equal(replay.status,'SYNTHETIC_TRANSACTION_REPLAY_NOOP');assert.equal(replay.auditFingerprint,audited.auditFingerprint);
+  assert.equal((await executeAudited(request,{master,context})).status,'HOLD');assert.equal((await executeAudited({...request,expectedAuditFingerprint:'0'.repeat(64)},{master,context})).status,'HOLD');
+  const auditRow=await source.auditLog.findFirstOrThrow({where:{companyId:company.id,correlationId:context.correlationId}});assert.equal(await source.auditLog.count({where:{companyId:company.id,correlationId:context.correlationId}}),1);
+  const customer=await source.customer.findFirstOrThrow({where:{companyId:company.id,customerCode:'C1'}});assert.equal(auditRow.entityId,customer.id);
   await source.customer.create({data:{companyId:foreign.id,customerCode:'C1',customerName:'Unrelated synthetic customer'}});
   const status=await source.statusDefinition.create({data:{companyId:company.id,entityType:'PROJECT',statusCode:'OPEN',statusLabel:'Open'}});
   const project=await source.project.create({data:{companyId:company.id,customerId:customer.id,statusDefinitionId:status.id,projectCode:'P1',projectName:'Synthetic project',contractValue:'90071992547409.93',contractCurrencyCode:'THB',plannedStartDate:new Date('2026-01-01Z'),plannedCompletionDate:new Date('2026-12-31Z')}});
@@ -64,10 +83,11 @@ test('authenticated PostgreSQL 17.11 recovery preserves migrated synthetic datab
   run('tar',['--extract','--gzip','--no-same-owner','--no-same-permissions','--directory='+output,'--file='+stagedArchive],env);assert.deepEqual((await readdir(output)).sort(),expectedDocuments.map(d=>d.name).sort());
   for(const d of expectedDocuments){const path=join(output,d.name),stat=await lstat(path);assert.ok(stat.isFile()&&stat.nlink===1);assert.equal(stat.size,d.bytes);assert.equal(sha(await readFile(path)),d.sha256);}
   const metadata=await restored.document.findUniqueOrThrow({where:{id:doc.id}});assert.equal(metadata.companyId,company.id);assert.equal(metadata.storageProvider,'LOCAL');assert.equal(metadata.storageKey,storageKey);assert.equal(metadata.fileSizeBytes,body.length);assert.equal(metadata.checksum,sha(await readFile(join(output,metadata.storageKey))));
+  assert.deepEqual(await restored.auditLog.findUniqueOrThrow({where:{id:auditRow.id}}),auditRow);
   assert.equal((await restored.project.findUniqueOrThrow({where:{id:project.id}})).contractValue.toFixed(2),'90071992547409.93');assert.equal(await restored.customer.count({where:{companyId:foreign.id}}),1);
   // Deliberate same-count one-satang target corruption must fail reconciliation.
   await restored.project.update({where:{id:project.id},data:{contractValue:'90071992547409.94'}});assert.equal(reconcileSyntheticPgInventory(before,await readSyntheticPgInventory(restored,identity,'restore'),before.fingerprint).status,'HOLD');
   assert.equal(reconcileSyntheticPgInventory(before,await readSyntheticPgInventory(source,identity,'intake'),before.fingerprint).status,'SYNTHETIC_PG_INVENTORY_RECONCILED');
   console.log(JSON.stringify({status:'SYNTHETIC_PG_AUTHENTICATED_RESTORE_RECONCILED',tables:after.tableCount,rows:after.totalRows,documentObjects:2,fingerprint:before.fingerprint,runtimeAdmission:false,productionAuthorized:false}));
- }finally{key?.fill(0);await Promise.all([source.$disconnect(),restored.$disconnect()]);if(workspace)await rm(workspace,{recursive:true,force:true});}
+ }finally{key?.fill(0);try{await Promise.all([source.$disconnect(),restored.$disconnect()]);}finally{if(workspace)await rm(workspace,{recursive:true,force:true});}}
 });
