@@ -1,3 +1,4 @@
+import { withHrDownloadCustody } from './hr-download-custody';
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'node:crypto';
@@ -472,7 +473,7 @@ export class HrService {
     });
     const encrypted = await this.storage.read(initial.storageKey);
     try {
-      return await this.read(supplied, [requirement], async (tx, auth) => {
+      return await withHrDownloadCustody<{ bytes: Buffer; fileName: string; mimeType: string; fileSizeBytes: number }>(register => this.read(supplied, [requirement], async (tx, auth) => {
         const row = await fetchRow(tx);
         if (!row || row.document.storageProvider !== 'LOCAL' ||
             row.document.storageKey !== initial.storageKey ||
@@ -481,12 +482,13 @@ export class HrService {
         const opened = openHrPrivateAttachment(this.crypto, this.policy,
           { companyId, employeeId, recordId: row.id, version: row.version },
           encrypted, row.encryptedMetadata);
+        register(opened.bytes);
         await this.record(tx, auth, companyId, employeeId, 'DOCUMENT_DOWNLOAD', {
           attachmentId: row.id, version: row.version,
         });
         return { bytes: opened.bytes, fileName: opened.originalname,
           mimeType: opened.mimetype, fileSizeBytes: opened.bytes.length };
-      });
+      }));
     } finally {
       encrypted.fill(0);
     }
