@@ -69,7 +69,8 @@ type Fixture=Awaited<ReturnType<typeof receivingFixture>>;
 // separate Prisma transactions, fresh live synthetic role and project scope.
 async function probeXpBudgetLockContention(runtime:PrismaService,access:ProjectAccessService,f:Fixture,projectIds:readonly [string,string]){
  const auth=await f.sessions.resolve(f.buyerChecker.session.sessionToken);
- assert.ok(auth?.permissions.includes('budget.cost.full_view'));
+ assert.ok(auth,'The synthetic buyer-checker session must resolve');
+ assert.ok(auth.permissions.includes('budget.cost.full_view'));
  const [a,b]=projectIds;
  const run=(ids:readonly string[],read:()=>Promise<void>)=>withXpAuthorityRead(runtime,auth,async context=>{
   const {tx,auth:effective}=context;
