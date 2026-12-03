@@ -30,7 +30,8 @@ function binding(identity,scopes){
  return {entries,fingerprint};
 }
 export function pinOwnedResidualReadback({identity,scopes}={}){try{return binding(identity,scopes).fingerprint;}catch{return null;}}
-async function verifyIncidentEdges(tx,companyId){for(const sql of incidentQueries){const rows=await tx.$queryRawUnsafe(sql.replaceAll('$1','$1::uuid')+' LIMIT 1',companyId);need(Array.isArray(rows)&&rows.length===0);}}
+// Internal owned-transaction guard; caller proves the disposable fixture and Company scope first.
+export async function assertOwnedMasterIncidentEdges(tx,companyId){need(valid(companyId,UUID));for(const sql of incidentQueries){const rows=await tx.$queryRawUnsafe(sql.replaceAll('$1','$1::uuid')+' LIMIT 1',companyId);need(Array.isArray(rows)&&rows.length===0);}}
 async function verifyOriginalAudit(tx,scope,plan){
  const {expectedCompanyId:companyId,actorId,correlationId,expectedAuditFingerprint}=scope,inserted=plan.stage.inserted,count=ownedCanonicalAuditCount(inserted);need(count!==null);
  const events=await tx.auditLog.findMany({where:{companyId,correlationId},orderBy:{id:'asc'},take:count+1});need(Array.isArray(events)&&events.length===count);
@@ -49,7 +50,7 @@ export async function reconcileOwnedResidualReadback(input,{prisma}={}){
   return await prisma.$transaction(async tx=>{
    await tx.$executeRaw`SET TRANSACTION READ ONLY`;need(await isDataIntakeFixture(tx,identity));
    const companies=[];for(const {scope,plan} of entries){
-    await verifyIncidentEdges(tx,scope.expectedCompanyId);
+    await assertOwnedMasterIncidentEdges(tx,scope.expectedCompanyId);
     const observed=await readOwnedMasterSnapshot(tx,identity,scope.companyCode,scope.expectedCompanyId);need(!observed.hold);
     const data=assessSyntheticResidualState({...scope,identity,target:observed.target});need(data.status==='SYNTHETIC_RESIDUAL_TIEOUT');
     const audit=await verifyOriginalAudit(tx,scope,plan);
