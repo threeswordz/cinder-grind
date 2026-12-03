@@ -6,7 +6,7 @@ function apFixture(){
  return {snapshotId:'snapshot1',invoice:{...scope,id:'inv',sourceVersion:'iv1',state:'DRAFT',totalAmount:'10.01',lines:[{id:'l1',invoiceId:'inv',companyId:'c',projectId:'p',poLineId:'pl',receiptItemId:'ri',amount:'5.00'},{id:'l2',invoiceId:'inv',companyId:'c',projectId:'p',poLineId:'pl',receiptItemId:'ri',amount:'5.01'}]},poLines:[{...scope,id:'pl',poId:'po',sourceVersion:'pv1',scopeKind:'SINGLE_PROJECT',uomId:'u',materialId:'m',quantity:'3.0000',unitPrice:'5.0050',amount:'15.01500000'}],receiptItems:[{...scope,id:'ri',receiptId:'gr',poLineId:'pl',poId:'po',sourceVersion:'rv1',uomId:'u',materialId:'m',quantity:'2',posted:true,reversed:false}]};
 }
 function assetFixture(){
- const v={companyId:'c',equipmentId:'e',equipmentCode:'CG12345',purchaseDate:'2026-01-01',acquisitionValueTHB:'100.05',evidenceReference:'receipt-a',recordedByUserId:'u',reason:'initial'};
+ const v={companyId:'c',equipmentId:'e',equipmentCode:'CG12345',purchaseDate:'2026-01-01',acquisitionValueTHB:'100.05',evidenceReference:'receipt-a',recordedByUserId:'u',reason:'initial',recordedBaseLocation:'warehouse',createdAt:'2026-01-01T10:00:00.000Z'};
  return {snapshotId:'s',companyId:'c',equipmentId:'e',equipmentCode:'CG12345',currentVersionId:'v2',versions:[{...v,id:'v2',version:2,previousVersionId:'v1',acquisitionValueTHB:'100.06',reason:'correction'},{...v,id:'v1',version:1,previousVersionId:null}]};
 }
 function eq(a,b){if(JSON.stringify(a)!==JSON.stringify(b))throw Error('assertion: '+JSON.stringify(a)+' != '+JSON.stringify(b))}
@@ -57,3 +57,10 @@ test("asset invalid date rejected",()=>assetInvalid(s=>s.versions[0].purchaseDat
 test("asset amount precision rejected",()=>assetInvalid(s=>s.versions[0].acquisitionValueTHB='100.001'));
 test("asset missing evidence reference rejected",()=>assetInvalid(s=>s.versions[0].evidenceReference=''));
 test("asset same-version altered amount replay denied without evidence change",()=>{const s=assetFixture(),e=freeze(assetEvidence(s)),before=JSON.stringify(e);s.versions[0].acquisitionValueTHB='101';throws(()=>assertReplay(assetEvidence,s,e),'ACC_EXPANSION_EVIDENCE_CHANGED');eq(JSON.stringify(e),before)});
+test("asset canonical reason up to 1000 characters retained",()=>{const s=assetFixture();s.versions[0].reason='r'.repeat(1000);eq(assetEvidence(s).current.reason.length,1000)});
+test("asset oversized reason rejected",()=>assetInvalid(s=>s.versions[0].reason='r'.repeat(1001)));
+test("asset nullable base location preserved",()=>{const s=assetFixture();s.versions[0].recordedBaseLocation=null;eq(assetEvidence(s).current.recordedBaseLocation,null)});
+test("asset base location length checked",()=>assetInvalid(s=>s.versions[0].recordedBaseLocation='x'.repeat(301)));
+test("asset invalid source timestamp rejected",()=>assetInvalid(s=>s.versions[0].createdAt='2026-02-30T10:00:00.000Z'));
+test("asset base location drift changes replay",()=>{const s=assetFixture(),e=freeze(assetEvidence(s));s.versions[0].recordedBaseLocation='site';throws(()=>assertReplay(assetEvidence,s,e),'ACC_EXPANSION_EVIDENCE_CHANGED')});
+test("asset timestamp drift changes replay",()=>{const s=assetFixture(),e=freeze(assetEvidence(s));s.versions[0].createdAt='2026-01-01T10:00:00.001Z';throws(()=>assertReplay(assetEvidence,s,e),'ACC_EXPANSION_EVIDENCE_CHANGED')});
