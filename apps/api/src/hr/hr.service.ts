@@ -2,7 +2,7 @@ import {decodeHrPrivatePayload} from './hr-decrypted-custody';
 import {existingHrUploadReceipt,parseHrReplayReceipt} from './hr-replay-receipt';
 import { personLinkStatus } from './hr-person-link-status';
 import { settleHrUploadCustody } from './hr-upload-custody';
-import { withHrDownloadCustody } from './hr-download-custody';
+import { withHrPinnedDownload } from './hr-download-custody';
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'node:crypto';
@@ -481,36 +481,32 @@ export class HrService {
     const requirement: Requirement = { companyId, category: 'documents', action: 'view' };
     const fetchRow = (tx: Tx) => tx.hrDocumentAttachment.findFirst({
       where: { id: attachmentId, companyId, employeeId, document: { isActive: true } },
-      include: { document: { select: { storageProvider: true, storageKey: true, checksum: true } } },
+      include: { document: { select: { id:true,companyId:true,documentTypeId:true,storageProvider:true,storageKey:true,
+        checksum:true,fileSizeBytes:true,isActive:true,fileName:true,mimeType:true } } },
     });
-    const initial = await this.read(supplied, [requirement], async tx => {
-      await this.employee(tx, companyId, employeeId);
-      const found = await fetchRow(tx);
-      if (!found || found.document.storageProvider !== 'LOCAL') throw notFound();
-      return { storageKey: found.document.storageKey };
+    const initial=await this.read(supplied,[requirement],async tx=>{
+      await this.employee(tx,companyId,employeeId);
+      return fetchRow(tx);
     });
-    const encrypted = await this.storage.read(initial.storageKey);
-    try {
-      return await withHrDownloadCustody<{ bytes: Buffer; fileName: string; mimeType: string; fileSizeBytes: number }>(register => this.read(supplied, [requirement], async (tx, auth) => {
-        const row = await fetchRow(tx);
-        if (!row || row.document.storageProvider !== 'LOCAL' ||
-            row.document.storageKey !== initial.storageKey ||
-            createHash('sha256').update(encrypted).digest('hex') !== row.document.checksum)
-          throw notFound();
-        const opened = openHrPrivateAttachment(this.crypto, this.policy,
-          { companyId, employeeId, recordId: row.id, version: row.version },
-          encrypted, row.encryptedMetadata);
-        register(opened.bytes);
-        await this.record(tx, auth, companyId, employeeId, 'DOCUMENT_DOWNLOAD', {
-          attachmentId: row.id, version: row.version,
-        });
-        return { bytes: opened.bytes, fileName: opened.originalname,
-          mimeType: opened.mimetype, fileSizeBytes: opened.bytes.length };
-      }));
-    } finally {
-      encrypted.fill(0);
+    try{
+      return await withHrPinnedDownload<{bytes:Buffer;fileName:string;mimeType:string;fileSizeBytes:number}>(
+        initial,key=>this.storage.read(key),open=>this.read(supplied,[requirement],async(tx,auth)=>{
+          const row=await fetchRow(tx);
+          if(!row)throw notFound();
+          const result=open(row,encrypted=>{
+            const opened=openHrPrivateAttachment(this.crypto,this.policy,
+              {companyId,employeeId,recordId:row.id,version:row.version},encrypted,row.encryptedMetadata);
+            return {bytes:opened.bytes,fileName:opened.originalname,mimeType:opened.mimetype,fileSizeBytes:opened.bytes.length};
+          });
+          await this.record(tx,auth,companyId,employeeId,'DOCUMENT_DOWNLOAD',{attachmentId:row.id,version:row.version});
+          return result;
+        }));
+    }catch(error){
+      if(error instanceof Error&&error.message==='HR_DOWNLOAD_PIN_MISMATCH')throw notFound();
+      throw error;
     }
   }
+
 
   privateRead(supplied: AuthenticatedUserContext, companyId: string, employeeId: string, category: input.PrivateCategory, version?: number) {
     input.uuid(employeeId); input.choice(category, ['identity','bank']);
