@@ -115,35 +115,7 @@ BEGIN
             AND x.company_id=invoice_row."company_id" AND x.project_id=invoice_row."project_id"
             AND c.client_invoice_id=invoice_row."id" AND c.company_id=x.company_id AND c.project_id=x.project_id
             AND c.confirmed_by_user_id<>x.issued_by_user_id
-            AND c.snapshot_hash=x.snapshot_hash AND x.snapshot_hash ~ '^[a-f0-9]{64}
-    OR invoice_row."currency_code" <> payment_row."currency_code"
-    OR payment_row."payment_direction" <> 'INBOUND'
-    OR payment_row."customer_id" IS NULL
-    OR invoice_row."customer_id" <> payment_row."customer_id"
-  THEN
-    RAISE EXCEPTION 'PAYMENT_CLIENT_TARGET_INVALID';
-  END IF;
-
-  payment_total := erp_payment_total_allocated(payment_row."id");
-  IF payment_total + NEW."allocated_amount" > payment_row."amount" THEN
-    RAISE EXCEPTION 'PAYMENT_ALLOCATION_EXCEEDS_PAYMENT';
-  END IF;
-
-  SELECT COALESCE(SUM(a."allocated_amount"), 0)
-    INTO target_total
-  FROM "client_receipt_allocations" a
-  JOIN "payments" p ON p."id" = a."payment_id"
-  WHERE
-    a."client_invoice_id" = NEW."client_invoice_id"
-    AND p."state" IN ('DRAFT','SUBMITTED','APPROVED');
-
-  IF target_total + NEW."allocated_amount" > invoice_row."total_amount" THEN
-    RAISE EXCEPTION 'PAYMENT_TARGET_OUTSTANDING_EXCEEDED';
-  END IF;
-
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
+            AND c.snapshot_hash=x.snapshot_hash AND x.snapshot_hash ~ '^[a-f0-9]{64}$'
             AND (SELECT count(*)=1 AND COALESCE(bool_and(
                   a.actor_user_id=x.issued_by_user_id
                   AND a.new_values=jsonb_build_object('issuanceId',x.id::text,'confirmationId',c.id::text,'snapshotHash',x.snapshot_hash,'glPosted',false)
