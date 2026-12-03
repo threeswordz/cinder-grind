@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 3 Dec 2026 SGT — ACC03 held eligibility component PASS
+
+**ERP 840.5h + 0h scope − 0.5h = 840h (789h packages + 51h reserve).** ACC-03 52→51.5h. 10h ahead of Dec7 target. Standalone eligibility 5/5 actual tests and strict TypeScript PASS; [new held candidate](https://github.com/threeswordz/cinder-grind/commit/45dde3bd900c15a6199c45b757f38f96e6bcfffc), [evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7382973696). Synthetic native issuance fixture staged but unexecuted. Existing AR/payment consumer integration and database receipt allocation gates remain held; no production, actual posting, approval fabrication or formal acceptance. [Current machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+---
+
 ## 3 Dec 2026 SGT — Round 5 exact held integration; canonical forecast reconciled
 
 **ERP 856.5h + 0h scope − 16h component estimates = 840.5h remaining (789.5h packages + 51h reserve).** 9.5h ahead of 7 Dec target 850h. Prototype 8/8, GL3/10; production deadline risk RED. Five Builder histories integrated into held [candidate 65a3c224](https://github.com/threeswordz/cinder-grind/commit/65a3c22476c9df8e56adf723b02b0c39d603d71f); 100 reported component tests, no combined application/native/browser PASS or formal acceptance. [Round 5 accepted evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7382727212). The divergent documentation parents preserve earlier evidence; replayed eleven accepted checkpoints from 916.5h to 840.5h, no duplicate retirement. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
