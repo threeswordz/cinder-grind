@@ -71,3 +71,10 @@ export async function readCanonicalAp(prisma,access,auth,projectId,invoiceId){
   return {...evidence,invoiceItemPins:pins(items),priorItemPins:pins(prior),queryBasis:'SCOPED_REPEATABLE_READ_CANDIDATE',databaseCompletenessProven:false};
  },{isolationLevel:'RepeatableRead'});
 }
+
+// Re-read through a new authorized transaction; never accept stale evidence as a write token.
+export async function recheckCanonicalAp(prisma,access,auth,projectId,invoiceId,previous){
+ const current=await readCanonicalAp(prisma,access,auth,projectId,invoiceId);
+ if(JSON.stringify(current)!==JSON.stringify(previous))throw Error('ACC_EXPANSION_EVIDENCE_CHANGED');
+ return current;
+}

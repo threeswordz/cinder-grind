@@ -12,10 +12,17 @@ export async function readCanonicalAsset(prisma,access,auth,equipmentId){
   const companyId=actor.companyId;
   const equipment=await tx.equipment.findFirst({where:{id:equipmentId,companyId},select:{id:true,companyId:true,equipmentCode:true}});
   if(!equipment||equipment.id!==equipmentId||equipment.companyId!==companyId||!/^CG[0-9]{5}$/.test(equipment.equipmentCode))return invalid();
+  // Match existing asset-register current/future-open access gate; historical
+  // membership alone does not re-admit a previously assigned restricted actor.
+  const today=new Date(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())+'T00:00:00.000Z');
+  if(!Number.isFinite(today.getTime()))return invalid();
+  const active=await tx.equipmentAssignment.findMany({where:{companyId,equipmentId,OR:[{assignedTo:null},{assignedFrom:{lte:today},assignedTo:{gte:today}}]},select:{projectId:true},take:3});
+  if(!Array.isArray(active)||active.length>2||active.some(a=>!id(a?.projectId)))return invalid();
+  if(!active.length&&!access.canAccessAll(actor))return denied();
   const assignments=await tx.equipmentAssignment.findMany({where:{companyId,equipmentId},distinct:['projectId'],select:{projectId:true},orderBy:{projectId:'asc'},take:101});
   if(!Array.isArray(assignments)||assignments.length>100||assignments.some(a=>!id(a?.projectId))||new Set(assignments.map(a=>a.projectId)).size!==assignments.length)return invalid();
-  if(!assignments.length&&!access.canAccessAll(actor))return denied();
-  for(const a of assignments)await access.assertAccess(actor,a.projectId,tx);
+  if(active.some(a=>!assignments.some(h=>h.projectId===a.projectId)))return invalid();
+  for(const p of new Set([...active,...assignments].map(a=>a.projectId)))await access.assertAccess(actor,p,tx);
   // Fixed tagged-template SELECT with bound parameters, no unsafe SQL.
   const rows=await tx.$queryRaw`
    SELECT id, company_id AS "companyId", equipment_id AS "equipmentId",
@@ -39,4 +46,10 @@ export async function readCanonicalAsset(prisma,access,auth,equipmentId){
   const evidence=assetEvidence({companyId,equipmentId,equipmentCode:equipment.equipmentCode,snapshotId:equipmentId+'/'+(head??'empty'),currentVersionId:head,versions});
   return {...evidence,sourceTimestampPins:versions.map(r=>({id:r.id,createdAtExact:r.createdAtExact})).reverse(),queryBasis:'SCOPED_REPEATABLE_READ_CANDIDATE',databaseCompletenessProven:false};
  },{isolationLevel:'RepeatableRead'});
+}
+
+export async function recheckCanonicalAsset(prisma,access,auth,equipmentId,previous){
+ const current=await readCanonicalAsset(prisma,access,auth,equipmentId);
+ if(JSON.stringify(current)!==JSON.stringify(previous))throw Error('ACC_EXPANSION_EVIDENCE_CHANGED');
+ return current;
 }

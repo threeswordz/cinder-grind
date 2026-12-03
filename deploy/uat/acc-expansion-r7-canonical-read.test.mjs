@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readCanonicalAp} from '../../apps/api/src/accounting/acc02-canonical-read-adapter.mjs';
-import {readCanonicalAsset} from '../../apps/api/src/accounting/acc06-canonical-read-adapter.mjs';
+import {readCanonicalAp,recheckCanonicalAp} from '../../apps/api/src/accounting/acc02-canonical-read-adapter.mjs';
+import {readCanonicalAsset,recheckCanonicalAsset} from '../../apps/api/src/accounting/acc06-canonical-read-adapter.mjs';
 const d=()=>new Date('2026-12-01T01:02:03.123Z');
 function fixture(){
  const sc={companyId:'c',projectId:'p',supplierId:'s',currencyCode:'THB'};
@@ -12,11 +12,11 @@ function fixture(){
  const gr2={...gr,id:'r2',goodsReceiptId:'g2',quantity:'1.5',goodsReceipt:{...gr.goodsReceipt,id:'g2'}};
  const prior={...item,id:'old-i',supplierInvoiceId:'old',purchaseOrderLineId:null,goodsReceiptItemId:'r2',amount:'3.75',supplierInvoice:{...h,id:'old',state:'APPROVED'}};
  const v={id:'v1',companyId:'c',equipmentId:'e',equipmentCode:'CG12345',version:1,previousVersionId:null,purchaseDate:'2026-01-01',acquisitionValueTHB:'100.01',evidenceReference:'doc',recordedBaseLocation:null,reason:'initial',recordedByUserId:'u',createdAt:d(),createdAtExact:'2026-12-01T01:02:03.123456Z'};
- return {h,items:[item],pos:[po],linked:[gr],allGr:[{...gr,goodsReceipt:{...gr.goodsReceipt}},gr2],prior:[prior],equipment:{id:'e',companyId:'c',equipmentCode:'CG12345'},assignments:[{projectId:'historic'},{projectId:'p'}],versions:[v],session:{user:{employee:{companyId:'c',isActive:true},userRoles:[{role:{companyId:'c',isActive:true,roleCode:'FINANCE_MANAGER',rolePermissions:['finance.supplier_invoice.view','equipment.equipment.view'].map(permissionCode=>({permission:{permissionCode}}))}}]}},auth:{companyId:'c',userId:'u',sessionId:'sess',roleCodes:['FINANCE_MANAGER'],permissions:['finance.supplier_invoice.view','equipment.equipment.view']}};
+ return {h,items:[item],pos:[po],linked:[gr],allGr:[{...gr,goodsReceipt:{...gr.goodsReceipt}},gr2],prior:[prior],equipment:{id:'e',companyId:'c',equipmentCode:'CG12345'},active:[{projectId:'p'}],assignments:[{projectId:'historic'},{projectId:'p'}],versions:[v],session:{user:{employee:{companyId:'c',isActive:true},userRoles:[{role:{companyId:'c',isActive:true,roleCode:'FINANCE_MANAGER',rolePermissions:['finance.supplier_invoice.view','equipment.equipment.view'].map(permissionCode=>({permission:{permissionCode}}))}}]}},auth:{companyId:'c',userId:'u',sessionId:'sess',roleCodes:['FINANCE_MANAGER'],permissions:['finance.supplier_invoice.view','equipment.equipment.view']}};
 }
 function fake(s){
  const calls=[];const q=(name,value)=>async arg=>{calls.push([name,arg]);return value()};
- const tx={userSession:{findFirst:q('session',()=>s.session)},supplierInvoice:{findFirst:q('header',()=>s.h)},supplierInvoiceItem:{findMany:async arg=>{const prior=typeof arg.where.supplierInvoiceId==='object';calls.push([prior?'prior':'items',arg]);return prior?s.prior:s.items}},goodsReceiptItem:{findMany:async arg=>{const linked=!!arg.where.id;calls.push([linked?'linked':'allGr',arg]);return linked?s.linked:s.allGr}},purchaseOrderLine:{findMany:q('po',()=>s.pos)},equipment:{findFirst:q('equipment',()=>s.equipment)},equipmentAssignment:{findMany:q('assignments',()=>s.assignments)},$queryRaw:async(strings,...values)=>{calls.push(['versions',{sql:strings.join('?'),values}]);return s.versions}};
+ const tx={userSession:{findFirst:q('session',()=>s.session)},supplierInvoice:{findFirst:q('header',()=>s.h)},supplierInvoiceItem:{findMany:async arg=>{const prior=typeof arg.where.supplierInvoiceId==='object';calls.push([prior?'prior':'items',arg]);return prior?s.prior:s.items}},goodsReceiptItem:{findMany:async arg=>{const linked=!!arg.where.id;calls.push([linked?'linked':'allGr',arg]);return linked?s.linked:s.allGr}},purchaseOrderLine:{findMany:q('po',()=>s.pos)},equipment:{findFirst:q('equipment',()=>s.equipment)},equipmentAssignment:{findMany:async arg=>{const active=!!arg.where.OR;calls.push([active?'active':'assignments',arg]);return active?s.active:s.assignments}},$queryRaw:async(strings,...values)=>{calls.push(['versions',{sql:strings.join('?'),values}]);return s.versions}};
  const prisma={$transaction:async(fn,opts)=>{calls.push(['tx',opts]);return fn(tx)}};
  const access={assertAccess:async(a,p,t)=>{assert.equal(t,tx);calls.push(['access',p]);if(s.denyProject===p)throw Error('PROJECT_ACCESS_DENIED')},canAccessAll:()=>!!s.allAccess};
  return {calls,prisma,access};
@@ -69,14 +69,14 @@ test('AP Number input rejected',()=>apBad(s=>s.items[0].amount=5));
 test('AP GR-only link resolves PO',async()=>{const s=fixture();s.items[0].purchaseOrderLineId=null;assert.equal((await runAp(s)).current.rows[0].poLineId,'pl')});
 test('AP unlinked invoice never broad-queries sources',async()=>{const s=fixture();s.items[0].purchaseOrderLineId=null;s.items[0].goodsReceiptItemId=null;const f=fake(s),e=await runAp(s,f);assert.equal(e.current.rows[0].linkEvidence,'UNLINKED');assert.deepEqual(f.calls.map(x=>x[0]),['tx','session','access','header','items'])});
 test('AP reread deterministic and item pin drift observable',async()=>{const s=fixture(),e=await runAp(s);assert.deepEqual(await runAp(s),e);s.prior[0].updatedAt=new Date('2026-12-02T00:00:00Z');assert.notDeepEqual(await runAp(s),e)});
-test('asset historical Project checks precede exact SQL binds',async()=>{const s=fixture(),f=fake(s),e=await runAsset(s,f);assert.deepEqual(f.calls.map(x=>x[0]),['tx','session','equipment','assignments','access','access','versions']);assert.deepEqual(get(f,'equipment').where,{id:'e',companyId:'c'});assert.deepEqual(get(f,'assignments').where,{companyId:'c',equipmentId:'e'});assert.equal(get(f,'assignments').take,101);const q=get(f,'versions');assert.deepEqual(q.values,['c','e']);assert.match(q.sql,/WHERE company_id=\?::uuid AND equipment_id=\?::uuid/);assert.match(q.sql,/ORDER BY version DESC LIMIT 101/);assert.equal(e.current.acquisitionValueTHB,'100.01');assert.equal(e.sourceTimestampPins[0].createdAtExact,'2026-12-01T01:02:03.123456Z');assert.equal(e.depreciationCalculated,false);assert.equal(e.databaseCompletenessProven,false)});
+test('asset historical Project checks precede exact SQL binds',async()=>{const s=fixture(),f=fake(s),e=await runAsset(s,f);assert.deepEqual(f.calls.map(x=>x[0]),['tx','session','equipment','active','assignments','access','access','versions']);assert.deepEqual(get(f,'equipment').where,{id:'e',companyId:'c'});assert.deepEqual(get(f,'assignments').where,{companyId:'c',equipmentId:'e'});assert.equal(get(f,'assignments').take,101);const q=get(f,'versions');assert.deepEqual(q.values,['c','e']);assert.match(q.sql,/WHERE company_id=\?::uuid AND equipment_id=\?::uuid/);assert.match(q.sql,/ORDER BY version DESC LIMIT 101/);assert.equal(e.current.acquisitionValueTHB,'100.01');assert.equal(e.sourceTimestampPins[0].createdAtExact,'2026-12-01T01:02:03.123456Z');assert.equal(e.depreciationCalculated,false);assert.equal(e.databaseCompletenessProven,false)});
 test('asset historic access denial prevents version read',async()=>{const s=fixture();s.denyProject='historic';const f=fake(s);await assert.rejects(runAsset(s,f),/PROJECT_ACCESS_DENIED/);assert.ok(!f.calls.some(x=>x[0]==='versions'))});
 test('asset unauthorized live role denied',()=>assetBad(s=>{s.auth.roleCodes=['OTHER'];s.session.user.userRoles[0].role.roleCode='OTHER'}));
 test('asset revoked session before equipment',async()=>{const s=fixture();s.session=null;const f=fake(s);await assert.rejects(runAsset(s,f),/READ_DENIED/);assert.deepEqual(f.calls.map(x=>x[0]),['tx','session'])});
 test('asset foreign equipment',()=>assetBad(s=>s.equipment.companyId='x'));
 test('asset non-CG equipment',()=>assetBad(s=>s.equipment.equipmentCode='ABC'));
-test('asset no assignments requires all scope',()=>assetBad(s=>s.assignments=[]));
-test('asset no assignments with all scope',async()=>{const s=fixture();s.assignments=[];s.allAccess=true;assert.equal((await runAsset(s)).current.id,'v1')});
+test('asset no assignments requires all scope',()=>assetBad(s=>{s.active=[];s.assignments=[]}));
+test('asset no assignments with all scope',async()=>{const s=fixture();s.active=[];s.assignments=[];s.allAccess=true;assert.equal((await runAsset(s)).current.id,'v1')});
 test('asset duplicate assignment fails',()=>assetBad(s=>s.assignments.push(s.assignments[0])));
 test('asset historical scope overflow',()=>assetBad(s=>s.assignments=Array.from({length:101},(_,i)=>({projectId:'p'+i}))));
 test('asset version overflow',()=>assetBad(s=>s.versions=Array.from({length:101},(_,i)=>({...s.versions[0],id:'v'+i}))));
@@ -87,3 +87,50 @@ test('asset exact timestamp inconsistent',()=>assetBad(s=>s.versions[0].createdA
 test('asset microsecond drift observable',async()=>{const s=fixture(),e=await runAsset(s);s.versions[0].createdAtExact='2026-12-01T01:02:03.123457Z';assert.notDeepEqual(await runAsset(s),e)});
 test('asset empty register not fabricated',async()=>{const s=fixture();s.versions=[];assert.equal((await runAsset(s)).current,null)});
 test('asset multiple versions predecessor order',async()=>{const s=fixture();s.versions.unshift({...s.versions[0],id:'v2',version:2,previousVersionId:'v1',acquisitionValueTHB:'110'});const e=await runAsset(s);assert.deepEqual(e.history.map(x=>x.id),['v1','v2']);assert.equal(e.current.acquisitionValueTHB,'110.00')});
+
+test('asset current/future open predicate uses canonical Bangkok date boundary',async()=>{
+ const s=fixture(),f=fake(s);await runAsset(s,f);const a=get(f,'active');
+ assert.equal(a.take,3);assert.equal(a.where.companyId,'c');assert.equal(a.where.equipmentId,'e');
+ assert.deepEqual(a.where.OR[0],{assignedTo:null});
+ const day=a.where.OR[1].assignedFrom.lte;
+ assert.ok(day instanceof Date);assert.equal(day.toISOString().slice(0,10),new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()));
+ assert.equal(a.where.OR[1].assignedTo.gte.toISOString(),day.toISOString());
+});
+test('asset historical-only membership cannot bypass current scope gate',async()=>{
+ const s=fixture();s.active=[];const f=fake(s);await assert.rejects(runAsset(s,f),/READ_DENIED/);
+ assert.deepEqual(f.calls.map(x=>x[0]),['tx','session','equipment','active']);
+});
+test('asset historical-only all-scope actor still checks historic projects',async()=>{
+ const s=fixture();s.active=[];s.allAccess=true;s.denyProject='historic';const f=fake(s);
+ await assert.rejects(runAsset(s,f),/PROJECT_ACCESS_DENIED/);assert.ok(!f.calls.some(x=>x[0]==='versions'));
+});
+test('asset active assignment overflow is held',()=>assetBad(s=>s.active=[{projectId:'p'},{projectId:'historic'},{projectId:'p3'}]));
+test('asset active assignment absent from history is held',()=>assetBad(s=>s.active=[{projectId:'missing'}]));
+test('AP recheck uses a fresh transaction and returns exact unchanged evidence',async()=>{
+ const s=fixture(),e=await runAp(s),f=fake(s);
+ assert.deepEqual(await recheckCanonicalAp(f.prisma,f.access,s.auth,'p','inv',e),e);
+ assert.equal(f.calls[0][0],'tx');
+});
+test('AP recheck rejects altered earlier receipt without modifying old evidence',async()=>{
+ const s=fixture(),e=await runAp(s),before=JSON.stringify(e);s.allGr[1].quantity='1.6';const f=fake(s);
+ await assert.rejects(recheckCanonicalAp(f.prisma,f.access,s.auth,'p','inv',e),/EVIDENCE_CHANGED/);
+ assert.equal(JSON.stringify(e),before);
+});
+test('AP recheck revalidates revoked actor',async()=>{
+ const s=fixture(),e=await runAp(s);s.session=null;const f=fake(s);
+ await assert.rejects(recheckCanonicalAp(f.prisma,f.access,s.auth,'p','inv',e),/READ_DENIED/);
+ assert.deepEqual(f.calls.map(x=>x[0]),['tx','session']);
+});
+test('asset recheck returns exact unchanged evidence after scoped reread',async()=>{
+ const s=fixture(),e=await runAsset(s),f=fake(s);assert.deepEqual(await recheckCanonicalAsset(f.prisma,f.access,s.auth,'e',e),e);
+ assert.ok(f.calls.some(x=>x[0]==='versions'));
+});
+test('asset recheck rejects newly appended version and retains old evidence',async()=>{
+ const s=fixture(),e=await runAsset(s),before=JSON.stringify(e);
+ s.versions.unshift({...s.versions[0],id:'v2',version:2,previousVersionId:'v1'});const f=fake(s);
+ await assert.rejects(recheckCanonicalAsset(f.prisma,f.access,s.auth,'e',e),/EVIDENCE_CHANGED/);assert.equal(JSON.stringify(e),before);
+});
+test('asset recheck cannot reuse prior scope after access loss',async()=>{
+ const s=fixture(),e=await runAsset(s);s.denyProject='historic';const f=fake(s);
+ await assert.rejects(recheckCanonicalAsset(f.prisma,f.access,s.auth,'e',e),/PROJECT_ACCESS_DENIED/);assert.ok(!f.calls.some(x=>x[0]==='versions'));
+});
