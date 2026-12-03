@@ -1,3 +1,4 @@
+import {resolveActualCapture} from './hr-actual-capture-receipt';
 import { runHrRequestTransaction } from './hr-request-transaction';
 import { matchesCommittedHrRequest, resolveHrRequestReplay } from './hr-request-replay';
 import {ConflictException,NotFoundException} from '@nestjs/common';
@@ -175,14 +176,15 @@ export class SyntheticSiteLeaveService {
    const data={id:evidenceId,companyId:s.companyId,revisionId,workDate:input.day(workDate),actorUserId:auth.userId,
     requestedMinutes:facts.requestedMinutes,actualMinutes:facts.actualMinutes,excessReason:facts.excessReason,
     attendancePins:facts.attendancePins,selectedIntervals:facts.evidence};
-   const old=await tx.hrActualOvertimeEvidence.findFirst({where:{OR:[{id:evidenceId},{revisionId,workDate:data.workDate}]}});
+   // Resolve only the already-authorized request/day slot, never read another
+   // Company's evidence by a caller-supplied ID. A global ID collision on
+   // create is handled by the existing bounded rollback/conflict path.
+   const old=await tx.hrActualOvertimeEvidence.findFirst({where:{companyId:s.companyId,revisionId,workDate:data.workDate}});
    const receipt={evidenceId,revisionId,workDate,requestedMinutes:data.requestedMinutes,actualMinutes:data.actualMinutes,
     excessReason:data.excessReason,attendancePins:data.attendancePins,selectedIntervals:data.selectedIntervals,status:'EVIDENCE_ONLY' as const};
-   if(old){
-    const {createdAt:_,...saved}=old;
-    if(input.stable(saved)!==input.stable(data))throw conflict();
-    return receipt;
-   }
+   const resolution=resolveActualCapture(old,data);
+   if(resolution==='CONFLICT')throw conflict();
+   if(resolution==='EXACT_REPLAY')return receipt;
    await tx.hrActualOvertimeEvidence.create({data});
    await this.audit.record({auth,entityType:'HR_ACTUAL_OVERTIME_EVIDENCE',entityId:evidenceId,action:'CAPTURE_EVIDENCE',
     newValues:{revisionId,workDate,requestedMinutes:data.requestedMinutes,actualMinutes:data.actualMinutes,attendancePins:data.attendancePins}},tx);
