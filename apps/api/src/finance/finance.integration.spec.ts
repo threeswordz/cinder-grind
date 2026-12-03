@@ -2755,7 +2755,9 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(noEvidenceSession.status,401);await noEvidenceSession.body?.cancel();
       const evidenceResponse=await fetch(evidenceUrl,{headers:{cookie:'erp_session='+sessionToken}});
       assert.equal(evidenceResponse.status,200);assert.equal(evidenceResponse.headers.get('cache-control'),'private, no-store');
-      assert.deepEqual((await evidenceResponse.json()).data,supplierEvidence);
+      const evidenceBody: unknown = await evidenceResponse.json();
+      assert.ok(evidenceBody !== null && typeof evidenceBody === 'object' && 'data' in evidenceBody);
+      assert.deepEqual(evidenceBody.data,supplierEvidence);
       const url = (await app.getUrl()) + '/finance/projects/' + project.id + '/accounts-payable/export';
       const anonymous = await fetch(url);
       assert.equal(anonymous.status, 401);
