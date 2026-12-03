@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {assertTarget,assertCatalog} from './sec-r4-evidence.mjs';
 import {verifyDenied} from './sec05-denial-receipt.mjs';
 import {verifyReset} from './sec01-session-receipt.mjs';
+import {verifyGrant,verifyDocumentBoundary} from './sec-r5-boundaries.mjs';
 export function target(env){
  const u=new URL(env.DATABASE_URL??'');assert.ok(/^\/erp_security_r5_[a-f0-9]{12}$/.test(u.pathname),'ROUND5_TARGET_HOLD');
  u.pathname=u.pathname.replace('r5_','r4_');assertTarget({...env,DATABASE_URL:u.href});return u.pathname.slice(1).replace('r4_','r5_');
@@ -51,10 +52,10 @@ async function run(){
   await deny(roles(hr),sv,403,'PERMISSION_DENIED','You do not have permission to perform this action.','PUT',{roleIds:[]});
   await deny(roles(viewer),sa,403,'CSRF_TOKEN_INVALID','A valid CSRF token is required.','PUT',{roleIds:[replacement.id]},false);
   // New positive role replacement (not the completed password reset journey).
-  const selected=()=>db.userSession.findMany({select:{id:true,userId:true,tokenHash:true,csrfTokenHash:true,expiresAt:true,revokedAt:true}}),beforeChange=await selected(),started=new Date();
+  const selected=()=>db.userSession.findMany({select:{id:true,userId:true,tokenHash:true,csrfTokenHash:true,expiresAt:true,revokedAt:true}}),beforeChange=await selected(),beforeRoles=await db.userRole.findMany(),started=new Date();
   const changed=await call(roles(viewer),sa,'PUT',{roleIds:[replacement.id]});assert.equal(changed.status,200);await changed.text();verifyReset(beforeChange,await selected(),viewer.user.id,started,new Date());
   assert.deepEqual((await db.userRole.findMany({where:{userId:viewer.user.id},select:{roleId:true}})).map(x=>x.roleId),[replacement.id]);
-  const changes=await db.auditLog.findMany({where:{correlationId:changed.headers.get('x-correlation-id'),entityId:viewer.user.id}});assert.ok(changes.some(x=>x.action==='REPLACE_ROLES'&&x.actorUserId===admin.user.id)&&changes.some(x=>x.action==='XP_SECURITY_REVOCATION'&&x.newValues.reason==='USER_ROLES_REPLACED'));
+  const correlationId=changed.headers.get('x-correlation-id'),changes=await db.auditLog.findMany({where:{correlationId}});verifyGrant({before:beforeRoles,after:await db.userRole.findMany(),audits:changes,logs,companyId:company.id,actorId:admin.user.id,targetId:viewer.user.id,roleId:replacement.id,correlationId,path:'/api/v1'+roles(viewer)});
   for(const s of [sv,sv2])assert.equal((await call('/auth/me',s)).status,401);for(const s of [sa,sh,so])assert.equal((await call('/auth/me',s)).status,200);
   const renewed=await login(viewer);assert.equal((await call('/auth/me',renewed)).status,200);await deny('/documents/projects/'+project.id,renewed,403,'PERMISSION_DENIED','You do not have permission to perform this action.');
   const ordinary=Buffer.from('%PDF-1.4\nSynthetic ordinary document\n'),secret=Buffer.from('SYNTHETIC_PRIVATE_'+randomUUID());
@@ -62,9 +63,7 @@ async function run(){
   function form(bytes,privateDoc){const f=new FormData();f.set('documentTypeId',type.id);if(privateDoc){f.set('requestId',randomUUID());f.set('expectedVersion','0');}f.set('file',new Blob([bytes],{type:privateDoc?'text/plain':'application/pdf'}),privateDoc?'private.txt':'ordinary.pdf');return f;}
   let r=await call(projectPath,sh,'POST',form(ordinary,false));assert.equal(r.status,201);const doc=(await r.json()).data.id;
   r=await call(hrPath,sh,'POST',form(secret,true));assert.equal(r.status,201);await r.text();const attachment=await db.hrDocumentAttachment.findFirstOrThrow({where:{employeeId:hr.employee.id,version:1}});
-  r=await call(projectPath+'/'+doc+'/download',sh);assert.equal(r.status,200);assert.ok(Buffer.from(await r.arrayBuffer()).equals(ordinary));
-  r=await call(hrPath+'/'+attachment.id+'/download',sh);assert.equal(r.status,200);assert.ok(Buffer.from(await r.arrayBuffer()).equals(secret));
-  r=await call(projectPath,sh);assert.equal(r.status,200);const listing=await r.text();assert.ok(listing.includes(doc)&&!listing.includes(attachment.documentId)&&!listing.includes(secret.toString()),'PRIVATE_LIST_LEAK');
+  await verifyDocumentBoundary({listing:await call(projectPath,sh),ordinary:await call(projectPath+'/'+doc+'/download',sh),privateFile:await call(hrPath+'/'+attachment.id+'/download',sh),ordinaryId:doc,privateId:attachment.documentId,ordinaryBytes:ordinary,privateBytes:secret});
   await deny(projectPath+'/'+attachment.documentId+'/download',sh,404,'DOCUMENT_NOT_FOUND','Document not found.');
   await deny(projectPath+'/'+doc+'/download',so,404,'PROJECT_NOT_FOUND','Project not found.');
   await deny(hrPath+'/'+attachment.id+'/download',sa,403,'PERMISSION_DENIED','You do not have permission to perform this action.');
