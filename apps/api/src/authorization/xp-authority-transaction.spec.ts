@@ -198,27 +198,51 @@ test('security revocation links exact audit ID and invalidates even with zero li
       assert.deepEqual(where, { id: target, companyId: request.companyId });
       return { id: target };
     }},
-    auditLog: { create: async ({ data }: { data: Record<string, unknown> }) => {
-      calls.push('audit');
-      assert.equal(data.entityId, target);
-      assert.equal(data.action, 'XP_SECURITY_REVOCATION');
-      assert.deepEqual(data.newValues, { reason: 'PASSWORD_RESET', scope: 'USER' });
-      return { id: event };
-    }},
     userSession: { updateMany: async ({ where }: { where: Record<string, unknown> }) => {
       calls.push('sessions');
       assert.deepEqual(where, { userId: target, revokedAt: null });
       return { count: 0 };
     }},
-    $queryRaw: async (query: TemplateStringsArray, companyId: string, userId: string, eventId: string) => {
+    $queryRaw: async (query: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = query.join('?');
+      if (sql.includes('INSERT INTO public.audit_logs')) {
+        calls.push('audit');
+        assert.match(sql, /'XP_SECURITY_REVOCATION'/);
+        assert.match(sql, /transaction_timestamp\(\)/);
+        assert.match(sql, /xmin = pg_current_xact_id\(\)::xid/);
+        assert.deepEqual(values, [request.companyId, request.userId, target, 'PASSWORD_RESET', null]);
+        return [{ id: event, sameTransaction: true, exactTime: true }];
+      }
       calls.push('proof');
-      assert.match(query.join('?'), /xp_check_security_invalidate/);
-      assert.deepEqual([companyId, userId, eventId], [request.companyId, target, event]);
+      assert.match(sql, /xp_check_security_invalidate/);
+      assert.deepEqual(values, [request.companyId, target, event]);
       return [{ count: 1n }];
     },
   } as unknown as import('@prisma/client').Prisma.TransactionClient;
   await revokeXpSecurityUsers(tx, request, [target, target], 'PASSWORD_RESET');
   assert.deepEqual(calls, ['target', 'audit', 'sessions', 'proof']);
+});
+
+test('security revocation rejects missing or inexact database provenance before session writes', async () => {
+  for (const rows of [
+    [],
+    [{ id: request.userId, sameTransaction: false, exactTime: true }],
+    [{ id: request.userId, sameTransaction: true, exactTime: false }],
+    [{ id: request.userId, sameTransaction: true, exactTime: true }, { id: request.userId, sameTransaction: true, exactTime: true }],
+  ]) {
+    let reads = 0;
+    const tx = {
+      user: { findFirst: async () => ({ id: request.userId }) },
+      $queryRaw: async (query: TemplateStringsArray) => {
+        reads++;
+        assert.match(query.join('?'), /INSERT INTO public.audit_logs/);
+        return rows;
+      },
+      userSession: { updateMany: async () => assert.fail('Invalid provenance reached session writes') },
+    } as unknown as import('@prisma/client').Prisma.TransactionClient;
+    await assert.rejects(revokeXpSecurityUsers(tx, request, [request.userId], 'PASSWORD_RESET', 'synthetic-correlation'));
+    assert.equal(reads, 1);
+  }
 });
 
 test('isolated CHECK resolves identity and current grants after the Company fence', async () => {

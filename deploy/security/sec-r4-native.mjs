@@ -117,6 +117,18 @@ async function run(){
   stage='ADMIN_RESET';
   const second=await login(a.maker),administrator=await login(admin),reset='/admin/users/'+a.maker.userId+'/reset-password',replacement=randomBytes(32).toString('hex');
   const beforeReset=await snapshot(),started=new Date();const r=await call(reset,administrator,'POST',{password:replacement});check(r,204);await r.text();const ended=new Date();verifyReset(beforeReset,await snapshot(),a.maker.userId,started,ended);await audit(r,'POST',reset,administrator,'USER',a.maker.userId,'RESET_PASSWORD',{sessionsRevoked:true});
+  const resetEvents=await db.auditLog.findMany({where:{correlationId:r.headers.get('x-correlation-id'),action:'XP_SECURITY_REVOCATION'}});
+  assert.equal(resetEvents.length,1,'RESET_SECURITY_EVENT_COUNT');
+  const securityEvent=resetEvents[0];
+  assert.equal(securityEvent.companyId,a.maker.companyId,'RESET_EVENT_COMPANY');
+  assert.equal(securityEvent.actorUserId,admin.userId,'RESET_EVENT_ACTOR');
+  assert.equal(securityEvent.entityType,'USER','RESET_EVENT_ENTITY');
+  assert.equal(securityEvent.entityId,a.maker.userId,'RESET_EVENT_TARGET');
+  assert.deepEqual(securityEvent.newValues,{reason:'PASSWORD_RESET',scope:'USER'},'RESET_EVENT_PAYLOAD');
+  const fence=await db.$queryRaw`SELECT last_writer_tx AS marker FROM public.xp_company_authority_epoch WHERE company_id=${a.maker.companyId}::uuid`;
+  assert.equal(fence.length,1,'RESET_FENCE_ROW');
+  assert.equal(fence[0].marker,null,'RESET_FENCE_MARKER_NOT_CLEARED');
+  console.log('SEC_R4_ADMIN_RESET_PROVENANCE_PASS');
   stage='RESET_DENIALS';
   assert.equal(await db.userSession.count({where:{userId:a.maker.userId,revokedAt:null}}),0,'RESET_PERSISTENCE_HOLD');
   for(const s of [a.session,second]){await deny('/auth/me',s,401,'INVALID_SESSION');await deny(ap(a)+'/export',s,401,'INVALID_SESSION');}

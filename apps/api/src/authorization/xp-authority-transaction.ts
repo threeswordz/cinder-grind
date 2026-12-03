@@ -257,18 +257,24 @@ export async function revokeXpSecurityUsers(
       select: { id: true },
     });
     if (!user) denied();
-    const event = await tx.auditLog.create({
-      data: {
-        companyId: auth.companyId,
-        actorUserId: auth.userId,
-        entityType: 'USER',
-        entityId: userId,
-        action: 'XP_SECURITY_REVOCATION',
-        newValues: { reason, scope: 'USER' },
-        ...(correlationId ? { correlationId } : {}),
-      },
-      select: { id: true },
-    });
+    // The SQL invalidation gate requires the exact database transaction
+    // timestamp and inserting transaction ID. Do not round-trip either
+    // through JS Date / ORM-generated timestamps. Write only this fixed
+    // security event, with bound values, on the existing fenced tx.
+    const events = await tx.$queryRaw<{ id: string; sameTransaction: boolean; exactTime: boolean }[]>`
+      INSERT INTO public.audit_logs
+        (id, company_id, actor_user_id, entity_type, entity_id, action,
+         occurred_at, new_values, correlation_id)
+      VALUES (gen_random_uuid(), ${auth.companyId}::uuid, ${auth.userId}::uuid,
+        'USER', ${userId}::uuid, 'XP_SECURITY_REVOCATION',
+        transaction_timestamp(), jsonb_build_object('reason', ${reason}::text, 'scope', 'USER'),
+        ${correlationId ?? null}::text)
+      RETURNING id, (xmin = pg_current_xact_id()::xid) AS "sameTransaction",
+        (occurred_at = transaction_timestamp()) AS "exactTime"
+    `;
+    const event = events[0];
+    if (events.length !== 1 || !event || typeof event.id !== 'string' ||
+        event.sameTransaction !== true || event.exactTime !== true) denied();
     await tx.userSession.updateMany({
       where: { userId, revokedAt: null },
       data: { revokedAt: new Date() },
