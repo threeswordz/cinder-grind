@@ -2,7 +2,7 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { XpAuthorityReadTransaction } from './xp-authority-transaction';
 import { resolveXpAffectedRevisionScope } from './xp-allocation-source';
-import {hasXpPoApprovalAncestry,xpPoApprovalSelect} from './xp-po-approval-ancestry';
+import {hasXpPoApprovalAncestry,hasXpRevisionSourceApproval,xpPoApprovalSelect} from './xp-po-approval-ancestry';
 import {validXpSinglePoFamily} from './xp-single-po-family';
 import { assertXpApprovalEntry, XpApprovalAction, XpApprovalSource } from './xp-approval-entry';
 
@@ -116,7 +116,7 @@ export async function bindXpConsolidatedPoApprovalSource(
     revisionNo:true,previousRevisionId:true,cancelledAt:true,approvalInstanceId:true,approvalInstance:{select:xpPoApprovalSelect},createdByUserId:true,
     submittedByUserId:true,submittedAt:true}});
  if(!family.length||family.some((r,i)=>r.scopeKind!=='CONSOLIDATED'||r.projectId!==null||
-   r.supplierId!==anchor.supplierId||r.currencyCode!==anchor.currencyCode||!hasXpPoApprovalAncestry(r,auth.companyId)||
+   r.supplierId!==anchor.supplierId||r.currencyCode!==anchor.currencyCode||!hasXpPoApprovalAncestry(r,auth.companyId)||(i<family.length-1&&!hasXpRevisionSourceApproval(r,auth.companyId))||
    r.revisionNo!==i||r.previousRevisionId!==(i===0?null:family[i-1]!.id)))deny();
  const order=family.find(r=>r.id===orderId);
  // A superseded revision is never an approval target; approval of a pending

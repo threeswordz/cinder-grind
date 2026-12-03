@@ -15,3 +15,11 @@ export function hasXpPoApprovalAncestry(order:Order,companyId:string):boolean{
 export function hasXpApprovedPo(order:Order,companyId:string):boolean{
  return hasXpPoApprovalAncestry(order,companyId)&&order.approvalInstance?.approvalState==='APPROVED';
 }
+
+// Both existing PO revision commands admit only approved or retained rejected
+// sources. A draft, pending, returned or cancelled approval cannot be a
+// predecessor of a persisted revision. Do not infer current actor authority.
+export function hasXpRevisionSourceApproval(order:Order,companyId:string):boolean{
+ return hasXpPoApprovalAncestry(order,companyId)&&
+  (order.approvalInstance?.approvalState==='APPROVED'||order.approvalInstance?.approvalState==='REJECTED');
+}
