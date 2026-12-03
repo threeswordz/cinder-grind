@@ -1,3 +1,4 @@
+import { settleHrUploadCustody } from './hr-upload-custody';
 import { withHrDownloadCustody } from './hr-download-custody';
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -399,11 +400,9 @@ export class HrService {
     const version = expectedVersion + 1;
     const sealed = sealHrPrivateAttachment(this.crypto, this.policy,
       { companyId, employeeId, recordId: attachmentId, version }, file);
-    let key: string | null = null;
     try {
       const stored = await this.storage.put(sealed.encryptedBytes);
-      key = stored.storageKey;
-      const result = await this.write(supplied, companyId, requestId,
+      return await settleHrUploadCustody(attachmentId, () => this.write(supplied, companyId, requestId,
         'DOCUMENT_UPLOAD', canonical, [{ companyId, category: 'documents', action: 'manage' }],
         async (tx, auth) => {
           await this.employee(tx, companyId, employeeId);
@@ -433,17 +432,11 @@ export class HrService {
             attachmentId, version, documentId, encrypted: true,
           });
           return { id: attachmentId, version };
-        });
-      // Replays return the original receipt, not the speculative attachment.
-      // Delete only the newly created orphan ciphertext in that case.
-      if (result.id !== attachmentId) {
-        await this.storage.remove(stored.storageKey);
-        key = null;
-      }
-      return result;
-    } catch (error) {
-      if (key) await this.storage.remove(key);
-      throw error;
+        }), () => this.storage.remove(stored.storageKey),
+        // Domain conflicts/denials are definite rejections. A generic
+        // database/network failure could be a lost commit acknowledgement.
+        // Preserve encrypted custody in that case for governed reconciliation.
+        error => error instanceof ConflictException || error instanceof NotFoundException || error instanceof ForbiddenException);
     } finally {
       sealed.encryptedBytes.fill(0);
     }

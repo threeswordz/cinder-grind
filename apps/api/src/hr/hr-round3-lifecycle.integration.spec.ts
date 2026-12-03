@@ -20,6 +20,7 @@ import { DocumentStorage } from '../documents/document-storage';
 import { securityHeadersMiddleware } from '../common/security-headers';
 import { ProblemDetailsFilter } from '../common/problem-details.filter';
 import { HrPrivateCrypto } from './hr-private-crypto';
+import { HrService } from './hr.service';
 import { hrFixture, hrFacts } from './hr-test-fixture';
 import { requireHrRound3DisposableTarget } from './hr-round3-disposable-target';
 import { readCurrentAttendanceEvidence } from './attendance-evidence';
@@ -169,6 +170,33 @@ test('HR Round 3 native authenticated lifecycle delta', { timeout: 180000 }, asy
     }
     console.log('HR_R3_DOCUMENT_CUSTODY_AUDIT_PASS');
 
+    // Deliberate test-only lost acknowledgement AFTER the actual HR write
+    // transaction commits. Retrying the exact HTTP upload must recover the
+    // existing receipt without deleting the committed ciphertext object.
+    const hr=app.get(HrService) as unknown as {write:(...args:unknown[])=>Promise<{id:string;version:number}>};
+    const actualWrite=hr.write.bind(hr), lostKey=randomUUID();
+    const lostUpload=async(expected:number)=>{
+      const form=new FormData();
+      form.set('file',new Blob([new Uint8Array(bytes)],{type:'text/plain'}),fileName);
+      form.set('documentTypeId',type.id);form.set('requestId',lostKey);form.set('expectedVersion','1');
+      const res=await fetch(base+documentPath,{method:'POST',headers:{Cookie:cookie(a.hr),'x-csrf-token':a.hr.session.csrfToken},body:form,redirect:'error',signal:AbortSignal.timeout(15000)});
+      assert.equal(res.status,expected);
+      return res;
+    };
+    hr.write=async(...args)=>{await actualWrite(...args);throw new Error('SYNTHETIC_R3_LOST_COMMIT_ACK');};
+    try {await lostUpload(500);} finally {hr.write=actualWrite;}
+    const lostAttachment=await db.hrDocumentAttachment.findFirstOrThrow({where:{companyId:f.company.id,employeeId:f.legacy.id,version:2},include:{document:true}});
+    assert.equal(await db.hrReplay.count({where:{companyId:f.company.id,requestId:lostKey}}),1);
+    assert.equal((await readdir(dir)).filter(name=>/^[0-9a-f]{8}-/.test(name)).length,2);
+    const recovered=(await (await lostUpload(201)).json() as {data:{id:string;version:number}}).data;
+    assert.deepEqual(recovered,{id:lostAttachment.id,version:2});
+    assert.equal(await db.hrDocumentAttachment.count({where:{companyId:f.company.id,employeeId:f.legacy.id}}),2);
+    assert.equal((await readdir(dir)).filter(name=>/^[0-9a-f]{8}-/.test(name)).length,2);
+    const recoveredBytes=await send(base,a.hr,documentPath+'/'+lostAttachment.id+'/download',200);
+    assert.deepEqual(Buffer.from(await recoveredBytes.arrayBuffer()),bytes);
+    assert.equal(await db.auditLog.count({where:downloadAudit}),baselineAudit+3);
+    console.log('HR_R3_UPLOAD_LOST_COMMIT_CUSTODY_PASS');
+
     // A single real employment revision now interacts with the existing raw
     // attendance and disposable leave service. No leave balance/payroll inference.
     const attendance='/hr/projects/'+f.project.id+'/attendance/2026-11-16';
@@ -218,7 +246,7 @@ test('HR Round 3 native authenticated lifecycle delta', { timeout: 180000 }, asy
     await send(base,a.hr,downloadPath,401);
     await send(base,a.hr,employmentPath,401,correction);
     assert.ok((await db.userSession.findUniqueOrThrow({where:{id:a.hr.session.sessionId}})).revokedAt);
-    assert.equal(await db.auditLog.count({where:downloadAudit}),baselineAudit+2);
+    assert.equal(await db.auditLog.count({where:downloadAudit}),baselineAudit+3);
     assert.deepEqual(await financialCounts(),beforeFinancial);
     console.log('HR_R3_SESSION_REVOCATION_PASS');
     console.log('HR_R3_NATIVE_LIFECYCLE_PASS');
