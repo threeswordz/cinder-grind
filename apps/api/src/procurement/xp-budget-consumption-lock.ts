@@ -17,7 +17,7 @@ export async function withXpBudgetConsumptionLocks<T extends Tx,R>(context:Conte
  if(typeof epoch!=='bigint'||epoch<0n||!uuid.test(auth.companyId)||!auth.permissions.includes('budget.cost.full_view')||
     !ids.length||ids.some(id=>!uuid.test(id))||new Set(ids).size!==ids.length)hold();
  if(await checkScope(tx,ids)!==true)hold();
- const isolation=await tx.$queryRaw<{transaction_isolation:string}[]>`SHOW transaction_isolation`;
+ const isolation=await tx.$queryRaw<{transaction_isolation:string}[]>`SELECT pg_catalog.current_setting('transaction_isolation') AS transaction_isolation`;
  if(isolation.length!==1||isolation[0]?.transaction_isolation!=='serializable')hold();
  for(const id of ids){
   const key='xp-budget-consumption:v1:'+auth.companyId+':'+id;

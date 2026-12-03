@@ -7,7 +7,7 @@ const context=tx=>({tx,auth:{companyId:company,permissions:['budget.cost.full_vi
 function fixture(held=new Map(),name='a',isolation='serializable'){
  const calls=[];
  const tx={$queryRaw:async(strings,...values)=>{
-  if(strings.join('').startsWith('SHOW')){calls.push('isolation');return [{transaction_isolation:isolation}];}
+  if(strings.join('').includes('current_setting')){calls.push('isolation');return [{transaction_isolation:isolation}];}
   assert.match(strings.join('?'),/pg_try_advisory_xact_lock\(pg_catalog.hashtextextended\(\?,0\)\)/);
   const [key]=values;calls.push(key);
   if(held.has(key)&&held.get(key)!==name)return [{acquired:false}];
