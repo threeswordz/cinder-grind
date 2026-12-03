@@ -23,6 +23,7 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
  const t=(label:Acc01Label)=>acc01Text(language,label);
  const can=(cap:string)=>user.permissions.includes('accounting.synthetic.'+cap);
  const [periodId,setPeriodId]=useState('');
+ const [closeRequested,setCloseRequested]=useState(false);
  const [code,setCode]=useState('SYN-'),[name,setName]=useState(''),[accountType,setAccountType]=useState<AccAccount['accountType']>('ASSET');
  const [startDate,setStartDate]=useState(''),[endDate,setEndDate]=useState('');
  const [debitIds,setDebitIds]=useState<string[]>([]),[creditIds,setCreditIds]=useState<string[]>([]);
@@ -45,12 +46,14 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
  const period=data?.periods.find(p=>p.id===periodId);
  const report=useQuery({queryKey:reportKey,queryFn:async()=>{const [drafts,journals,balance]=await Promise.all([accApi.drafts(scopeId,periodId),accApi.journals(scopeId,periodId),accApi.balanceExport(scopeId,periodId)]);return {drafts,journals,balance};},enabled:!!period,retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
  const rows=report.isError?undefined:report.data;
+ const closeCheck=useQuery({queryKey:[...identity,'close-preflight',periodId],queryFn:()=>accApi.closePreflight(scopeId,periodId),enabled:false,retry:false,gcTime:0});
+ const closeFacts=closeRequested&&closeCheck.isSuccess&&!closeCheck.isFetching&&!master.isFetching&&!report.isFetching&&!report.isError&&period&&closeCheck.data.periodId===period.id&&closeCheck.data.locked===(period.closedAt!==null)?closeCheck.data:undefined;
  const draftQuery=useQuery({queryKey:[...identity,'draft',draftId],queryFn:()=>accApi.draft(scopeId,draftId),enabled:!!period&&!!draftId,retry:false,gcTime:0});
  const journalQuery=useQuery({queryKey:[...identity,'journal',journalKey],queryFn:()=>accApi.journal(scopeId,journalKey),enabled:!!period&&!!journalKey,retry:false,gcTime:0});
  const draft=draftQuery.isError?undefined:draftQuery.data;
  const journal=journalQuery.isError?undefined:journalQuery.data;
  const currentDraft=!!draft&&!!rows&&!draft.journal&&!rows.drafts.some(x=>x.sourceEventKey===draft.sourceEventKey&&(x.version>draft.version||!!x.journal));
- const refresh=async()=>{await master.refetch();if(periodId)await report.refetch();if(draftId)await draftQuery.refetch();if(journalKey)await journalQuery.refetch();};
+ const refresh=async()=>{setCloseRequested(false);await master.refetch();if(periodId)await report.refetch();if(draftId)await draftQuery.refetch();if(journalKey)await journalQuery.refetch();};
  const run=async(fn:()=>Promise<void>)=>{
   if(lock.current)return;lock.current=true;setBusy(true);setError(false);setNotice('');retry.current=fn;
   try{await fn();retry.current=null;setNotice('Recorded in synthetic scope.');await refresh();}
@@ -58,7 +61,7 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
   finally{lock.current=false;setBusy(false);}
  };
  const blocked=busy||error;
- const changePeriod=(id:string)=>{exportTurn.current++;setExportBusy(false);setExportError(false);setPeriodId(id);setDraftId('');setJournalKey('');setEdit(null);setPreview(null);setReverseDate('');setReversePeriod('');};
+ const changePeriod=(id:string)=>{setCloseRequested(false);exportTurn.current++;setExportBusy(false);setExportError(false);setPeriodId(id);setDraftId('');setJournalKey('');setEdit(null);setPreview(null);setReverseDate('');setReversePeriod('');};
  const exportReport=async()=>{
   if(!period||exportBusy||blocked||master.isFetching||report.isFetching||report.isError||document.visibilityState!=='visible')return;
   const selected=period.id,turn=++exportTurn.current;setExportBusy(true);setExportError(false);
@@ -171,6 +174,20 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
     {can('reverse')&&!journal.reversesJournalId&&!journal.reversal&&<><TextField select label={t("Reversal period")} value={reversePeriod} disabled={blocked} onChange={e=>{setReversePeriod(e.target.value);setReverseDate('');}}><MenuItem value="">{t("Select open period")}</MenuItem>{data.periods.filter(p=>!p.closedAt).map(p=><MenuItem key={p.id} value={p.id}>{day(p.startDate)} – {day(p.endDate)}</MenuItem>)}</TextField><TextField type="date" label={t("Reversal date")} InputLabelProps={{shrink:true}} value={reverseDate} disabled={blocked} onChange={e=>setReverseDate(e.target.value)}/>
      <Button color="warning" disabled={blocked||!reverseDate||!data.periods.some(p=>p.id===reversePeriod&&!p.closedAt&&reverseDate>=day(p.startDate)&&reverseDate<=day(p.endDate))} onClick={()=>{if(!window.confirm(t("Create a linked synthetic reversal?")))return;const id=journal.id,cmd={sourceEventKey:event(),periodId:reversePeriod,postingDate:reverseDate};void run(async()=>{await accApi.reverse(scopeId,id,cmd);});}}>{t("Reverse synthetic journal")}</Button></>}
    </Stack></Paper>}
+  </Stack></Paper>}
+  {period&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
+   <Typography variant="subtitle1">{t('Synthetic close observations')}</Typography>
+   <Alert severity="info">{t('Technical observations only. No accountant acceptance or authorization to close.')}</Alert>
+   <Button disabled={blocked||master.isFetching||report.isFetching||report.isError||closeCheck.isFetching} onClick={()=>{setCloseRequested(true);void closeCheck.refetch();}}>{t('Check close observations')}</Button>
+   {closeRequested&&closeCheck.isError&&<Alert severity="error">{t('Close observations unavailable.')}</Alert>}
+   {closeFacts&&!blocked&&<>
+    <Typography>{t('Latest drafts')}: {closeFacts.latestDraftCount}</Typography>
+    <Typography>{t('Latest unposted drafts')}: {closeFacts.latestUnpostedDraftCount}</Typography>
+    <Typography>{t('Sealed journals')}: {closeFacts.sealedJournalCount}</Typography>
+    <Typography>{t('Unsealed journals')}: {closeFacts.unsealedJournalCount}</Typography>
+    <Typography>{t('Debit')} THB {closeFacts.totalDebit} / {t('Credit')} THB {closeFacts.totalCredit}</Typography>
+    <Typography>{closeFacts.locked?t('Locked'):t('Open')}</Typography>
+   </>}
   </Stack></Paper>}
   {period&&rows&&!report.isFetching&&<Paper variant="outlined" sx={{p:2,overflowX:'auto'}}><Typography variant="subtitle1">{t("Period trial balance (posted journals only) — THB")}</Typography>
    <Typography variant="body2">{t("Period movements only; not an opening or closing balance.")} — {rows.balance.startDate} – {rows.balance.endDate} / {rows.balance.locked?t('Locked'):t('Open')}</Typography>

@@ -1,5 +1,13 @@
 export type Acc01Locale='en'|'th'|'zh-TW';
 const labels={
+ "Synthetic close observations":{"th":"ข้อมูลตรวจสอบการปิดรอบบัญชีทดสอบ","zh-TW":"測試結帳檢查資訊"},
+ "Technical observations only. No accountant acceptance or authorization to close.":{"th":"ข้อมูลตรวจสอบทางเทคนิคเท่านั้น ไม่ใช่การรับรองจากนักบัญชีหรืออนุมัติให้ปิดรอบบัญชี","zh-TW":"僅供技術檢查，不代表會計人員驗收或結帳授權。"},
+ "Check close observations":{"th":"ตรวจสอบข้อมูลการปิดรอบบัญชี","zh-TW":"檢查結帳資訊"},
+ "Close observations unavailable.":{"th":"ไม่สามารถเรียกข้อมูลตรวจสอบการปิดรอบบัญชี","zh-TW":"無法取得結帳檢查資訊。"},
+ "Latest drafts":{"th":"ร่างฉบับล่าสุด","zh-TW":"最新草稿"},
+ "Latest unposted drafts":{"th":"ร่างฉบับล่าสุดที่ยังไม่ลงบัญชี","zh-TW":"尚未過帳的最新草稿"},
+ "Sealed journals":{"th":"รายการบัญชีที่ปิดผนึกแล้ว","zh-TW":"已封存分錄"},
+ "Unsealed journals":{"th":"รายการบัญชีที่ยังไม่ปิดผนึก","zh-TW":"未封存分錄"},
  "Synthetic accounting (THB)": {
   "th": "บัญชีทดสอบ (THB)",
   "zh-TW": "合成測試會計（THB）"
