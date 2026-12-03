@@ -1,0 +1,146 @@
+// New ACC03 issuance delta; NOT production admission. Fresh owned migrated PG17.11 only.
+// No actual customer, document bytes, role grants, payment allocation or GL posting.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {isIP} from 'node:net';
+import {createRequire} from 'node:module';
+
+const permissionCodes=['finance.client_billing.confirm','finance.client_invoice.view','documents.document.view','budget.cost.full_view'];
+function fixtureTarget(env){
+ const identity=env.ACC03_FIXTURE_IDENTITY,address=env.ACC03_FIXTURE_PODMAN_ADDR??'127.0.0.1';
+ assert.ok(env.NODE_ENV==='test'&&env.ACC03_NATIVE_TEST==='YES'&&typeof identity==='string'&&/^[a-f0-9]{32}$/.test(identity),'ACC03_DISPOSABLE_FIXTURE_REQUIRED');
+ assert.ok(env.DATABASE_URL&&env.DATABASE_URL===env.ACC03_FIXTURE_DATABASE_URL&&!env.DIRECT_URL&&!env.XP_MIGRATION_DATABASE_URL,'ACC03_FIXTURE_URL_REQUIRED');
+ const url=new URL(env.DATABASE_URL);
+ assert.ok(url.protocol==='postgresql:'&&url.hostname==='127.0.0.1'&&url.port&&url.username&&url.password&&url.pathname==='/erp_billing_issue_r5_'+identity&&!url.hash&&['','?schema=public'].includes(url.search),'ACC03_FIXTURE_URL_INVALID');
+ assert.ok(address==='127.0.0.1'||isIP(address)===4&&/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(address),'ACC03_FIXTURE_ADDRESS_INVALID');
+ return {identity,address,db:url.pathname.slice(1)};
+}
+const invalid=(code)=>error=>error?.getResponse?.()?.code===code;
+const date=value=>new Date(value+'T00:00:00.000Z');
+test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable state and receivable classification',async()=>{
+ const target=fixtureTarget(process.env);
+ const require=createRequire(new URL('../../apps/api/package.json',import.meta.url));
+ require('reflect-metadata');
+ const {PrismaService}=require('./dist/prisma/prisma.service.js');
+ const {AuditService}=require('./dist/audit/audit.service.js');
+ const {AuthorizationService}=require('./dist/authorization/authorization.service.js');
+ const {ProjectScopeService}=require('./dist/authorization/project-scope.service.js');
+ const {ProjectAccessService}=require('./dist/projects/project-access.service.js');
+ const {ClientBillingConfirmationService}=require('./dist/finance/client-billing-confirmation.service.js');
+ const db=new PrismaService();
+ try{
+  await db.$connect();
+  const proof=await db.$queryRaw`SELECT current_database() AS db,host(inet_server_addr()) AS address,
+    current_setting('acc03_fixture.identity',true) AS identity,current_setting('acc03_fixture.podman_addr',true) AS pinned,
+    current_setting('server_version_num') AS version`;
+  assert.equal(proof.length,1);assert.equal(proof[0].db,target.db);assert.equal(proof[0].identity,target.identity);
+  assert.equal(proof[0].address,target.address);assert.equal(proof[0].version,'170011');
+  if(target.address!=='127.0.0.1')assert.equal(proof[0].pinned,target.address);
+  assert.equal(await db.company.count(),0,'FRESH_OWNED_DATABASE_REQUIRED');
+  assert.equal(await db.user.count(),0,'FRESH_OWNED_DATABASE_REQUIRED');
+  assert.equal(await db.clientBillingConfirmation.count(),0);
+  assert.equal(await db.clientBillingIssuance.count(),0);
+  const f=await db.$transaction(async tx=>{
+   const company=await tx.company.create({data:{companyCode:'SYN_ACC03',companyName:'Synthetic ACC03 fixture'}});
+   const foreign=await tx.company.create({data:{companyCode:'SYN_ACC03_FOREIGN',companyName:'Synthetic foreign fixture'}});
+   const employee=await tx.employee.create({data:{companyId:company.id,employeeCode:'BEN',employeeName:'Synthetic management'}});
+   const user=await tx.user.create({data:{companyId:company.id,employeeId:employee.id,email:'acc03-ben@example.invalid',displayName:'Synthetic management actor',passwordHash:'synthetic-not-a-login'}});
+   const role=await tx.role.create({data:{companyId:company.id,roleCode:'MANAGEMENT',roleName:'Synthetic management'}});
+   for(const permissionCode of permissionCodes){
+    const permission=await tx.permission.findUniqueOrThrow({where:{permissionCode}});
+    await tx.rolePermission.create({data:{roleId:role.id,permissionId:permission.id}});
+   }
+   await tx.userRole.create({data:{companyId:company.id,userId:user.id,roleId:role.id}});
+   const csrfTokenHash=randomBytes(32).toString('hex');
+   const session=await tx.userSession.create({data:{userId:user.id,tokenHash:randomBytes(32).toString('hex'),csrfTokenHash,expiresAt:new Date(Date.now()+300000)}});
+   const auth={sessionId:session.id,userId:user.id,companyId:company.id,email:user.email,displayName:user.displayName,roleCodes:['MANAGEMENT'],permissions:[...permissionCodes],csrfTokenHash};
+   const customer=await tx.customer.create({data:{companyId:company.id,customerCode:'SYN_C',customerName:'Synthetic customer'}});
+   const pData={companyId:company.id,customerId:customer.id,contractValue:'90071992547409.93',plannedStartDate:date('2026-01-01'),plannedCompletionDate:date('2026-12-31')};
+   const project=await tx.project.create({data:{...pData,projectCode:'SYN_P',projectName:'Synthetic project'}});
+   const unassigned=await tx.project.create({data:{...pData,projectCode:'SYN_P2',projectName:'Synthetic unassigned project'}});
+   await tx.projectMember.create({data:{projectId:project.id,employeeId:employee.id,projectRole:'Synthetic manager'}});
+   const docType=await tx.documentType.create({data:{companyId:company.id,documentTypeCode:'SYN_BILL',documentTypeName:'Synthetic billing source metadata'}});
+   const foreignType=await tx.documentType.create({data:{companyId:foreign.id,documentTypeCode:'SYN_BILL',documentTypeName:'Synthetic foreign metadata'}});
+   const makeDoc=async(cid,tid,pid)=>{
+    const d=await tx.document.create({data:{companyId:cid,documentTypeId:tid,fileName:'synthetic-metadata.pdf',storageProvider:'LOCAL',storageKey:randomUUID(),mimeType:'application/pdf',fileSizeBytes:12,uploadedByUserId:user.id,checksum:'a'.repeat(64)}});
+    if(pid)await tx.documentLink.create({data:{documentId:d.id,entityType:'PROJECT',entityId:pid,linkedByUserId:user.id}});
+    return d;
+   };
+   const doc=await makeDoc(company.id,docType.id,project.id),other=await makeDoc(company.id,docType.id,unassigned.id);
+   // Foreign document ID is represented by a valid independently owned row;
+   // use its own Company actor rather than a malformed uploader association.
+   const fe=await tx.employee.create({data:{companyId:foreign.id,employeeCode:'F',employeeName:'Synthetic foreign employee'}});
+   const fu=await tx.user.create({data:{companyId:foreign.id,employeeId:fe.id,email:'acc03-foreign@example.invalid',displayName:'Synthetic foreign actor',passwordHash:'synthetic-not-a-login'}});
+   const foreignDoc=await tx.document.create({data:{companyId:foreign.id,documentTypeId:foreignType.id,fileName:'foreign-synthetic.pdf',storageProvider:'LOCAL',storageKey:randomUUID(),mimeType:'application/pdf',fileSizeBytes:12,uploadedByUserId:fu.id,checksum:'b'.repeat(64)}});
+   const invoice=await tx.clientInvoice.create({data:{companyId:company.id,projectId:project.id,customerId:customer.id,clientInvoiceNumber:'CI2612-001',invoiceDate:date('2026-12-03'),dueDate:date('2026-12-31'),currencyCode:'THB',createKey:randomUUID(),createPayloadHash:'c'.repeat(64),createdByUserId:user.id}});
+   const item=await tx.clientInvoiceItem.create({data:{companyId:company.id,projectId:project.id,clientInvoiceId:invoice.id,lineNo:1,description:'Synthetic confirmed progress',amount:'90071992547409.93'}});
+   const issuerEmployee=await tx.employee.create({data:{companyId:company.id,employeeCode:'PORN',employeeName:'Synthetic Finance Officer'}});
+   const issuerUser=await tx.user.create({data:{companyId:company.id,employeeId:issuerEmployee.id,email:'acc03-porn@example.invalid',displayName:'Synthetic Finance Officer',passwordHash:'synthetic-not-a-login'}});
+   const issuerRole=await tx.role.create({data:{companyId:company.id,roleCode:'FINANCE_OFFICER',roleName:'Synthetic Finance Officer'}});
+   const issuePermissions=['finance.client_billing.issue','finance.client_invoice.view'];
+   for(const permissionCode of issuePermissions){
+    const permission=await tx.permission.findUniqueOrThrow({where:{permissionCode}});
+    await tx.rolePermission.create({data:{roleId:issuerRole.id,permissionId:permission.id}});
+   }
+   await tx.userRole.create({data:{companyId:company.id,userId:issuerUser.id,roleId:issuerRole.id}});
+   await tx.projectMember.create({data:{projectId:project.id,employeeId:issuerEmployee.id,projectRole:'Synthetic finance officer'}});
+   const issuerCsrf=randomBytes(32).toString('hex');
+   const issuerSession=await tx.userSession.create({data:{userId:issuerUser.id,tokenHash:randomBytes(32).toString('hex'),csrfTokenHash:issuerCsrf,expiresAt:new Date(Date.now()+300000)}});
+   const issuerAuth={sessionId:issuerSession.id,userId:issuerUser.id,companyId:company.id,email:issuerUser.email,displayName:issuerUser.displayName,roleCodes:['FINANCE_OFFICER'],permissions:issuePermissions,csrfTokenHash:issuerCsrf};
+   return {auth,issuerAuth,company,project,unassigned,invoice,item,doc,other,foreignDoc,customer};
+  });
+  const {ClientBillingIssuanceService}=require('./dist/finance/client-billing-issuance.service.js');
+  const {receivableBasis,eligibleClientReceiptTarget}=require('./dist/finance/client-billing-receivable-contract.js');
+  const access=new ProjectAccessService(db,new ProjectScopeService(new AuthorizationService()));
+  const audit=new AuditService(db);
+  const confirmation=new ClientBillingConfirmationService(db,access,audit);
+  const issuance=new ClientBillingIssuanceService(db,access,audit);
+  const context={auth:f.auth},issuerContext={auth:f.issuerAuth},selection={projectId:f.project.id,invoiceId:f.invoice.id,sourceDocumentIds:[f.doc.id]};
+  const read=()=>db.clientInvoice.findUniqueOrThrow({where:{id:f.invoice.id},include:{billingIssuances:{include:{confirmation:true}}}});
+  const confirm=async()=>{
+    const preview=await confirmation.preview(context,selection);
+    return confirmation.confirm(context,{...selection,expectedSnapshotHash:preview.snapshotHash,requestKey:randomUUID()});
+  };
+  const requestFor=pin=>({projectId:f.project.id,invoiceId:f.invoice.id,confirmationId:pin.id,expectedSnapshotHash:pin.snapshotHash,requestKey:randomUUID()});
+  const oldPin=await confirm(),oldRequest=requestFor(oldPin);
+  assert.equal(receivableBasis(await read()),'INELIGIBLE');
+  await assert.rejects(issuance.issue(context,oldRequest),invalid('CLIENT_BILLING_ISSUANCE_DENIED'));
+  await assert.rejects(issuance.issue(issuerContext,{...oldRequest,projectId:f.unassigned.id}),invalid('PROJECT_ACCESS_DENIED'));
+  // Direct state change without a transaction-bound issuance must fail.
+  await assert.rejects(db.clientInvoice.update({where:{id:f.invoice.id},data:{state:'ISSUED'}}));
+  // A changed canonical source invalidates even a well-formed old pin.
+  await db.clientInvoiceItem.update({where:{id:f.item.id},data:{amount:'90071992547409.94'}});
+  await assert.rejects(issuance.issue(issuerContext,oldRequest));
+  assert.equal(await db.clientBillingIssuance.count(),0);
+  assert.equal((await read()).state,'DRAFT');
+  const freshPin=await confirm(),request=requestFor(freshPin);
+  assert.notEqual(freshPin.snapshotHash,oldPin.snapshotHash);
+  const first=await issuance.issue(issuerContext,request);
+  assert.equal(first.status,'ISSUED');assert.equal(first.glPosted,false);
+  assert.deepEqual(await issuance.issue(issuerContext,request),first);
+  await assert.rejects(issuance.issue(issuerContext,{...request,expectedSnapshotHash:'0'.repeat(64)}),invalid('IDEMPOTENCY_KEY_REUSED'));
+  await assert.rejects(issuance.issue(issuerContext,{...request,requestKey:randomUUID()}),invalid('CLIENT_BILLING_ISSUANCE_STALE'));
+  const invoice=await read();
+  assert.equal(invoice.state,'ISSUED');assert.equal(invoice.approvalInstanceId,null);assert.equal(invoice.approvedAt,null);
+  assert.equal(invoice.billingIssuances.length,1);assert.equal(invoice.billingIssuances[0].confirmation.id,freshPin.id);
+  assert.equal(invoice.billingIssuances[0].snapshotHash,freshPin.snapshotHash);
+  assert.equal(invoice.totalAmount.toFixed(2),'90071992547409.94');
+  assert.equal(receivableBasis(invoice),'CONFIRMED_ISSUED');
+  const payment={companyId:f.company.id,projectId:f.project.id,customerId:f.customer.id,currencyCode:'THB',paymentDirection:'INBOUND'};
+  assert.equal(eligibleClientReceiptTarget(invoice,payment),true);
+  assert.equal(eligibleClientReceiptTarget(invoice,{...payment,projectId:f.unassigned.id}),false);
+  assert.equal(eligibleClientReceiptTarget(invoice,{...payment,customerId:randomUUID()}),false);
+  assert.equal(await db.clientBillingIssuance.count(),1);
+  assert.equal(await db.auditLog.count({where:{companyId:f.company.id,entityId:f.invoice.id,action:'BILLING_ISSUED',actorUserId:f.issuerAuth.userId}}),1);
+  await assert.rejects(db.clientBillingIssuance.update({where:{id:first.id},data:{snapshotHash:'f'.repeat(64)}}));
+  await assert.rejects(db.clientBillingIssuance.delete({where:{id:first.id}}));
+  await assert.rejects(db.clientInvoice.update({where:{id:f.invoice.id},data:{state:'APPROVED'}}));
+  await assert.rejects(db.clientInvoiceItem.update({where:{id:f.item.id},data:{amount:'1.00'}}));
+  assert.equal(await db.clientReceiptAllocation.count(),0);assert.equal(await db.glJournal.count(),0);
+  await db.userSession.update({where:{id:f.issuerAuth.sessionId},data:{revokedAt:new Date()}});
+  await assert.rejects(issuance.issue(issuerContext,request),invalid('XP_AUTHORITY_DENIED'));
+  assert.equal(await db.clientBillingIssuance.count(),1);
+  console.log('ACC03_CANONICAL_ISSUANCE_NATIVE_PASS: synthetic issuance and readback eligibility; operational AR/payment/GL remain held');
+ }finally{await db.$disconnect();}
+});
