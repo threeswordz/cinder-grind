@@ -250,6 +250,7 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
               userId={user.id} companyId={companyId} employeeId={employeeId} category={kind} language={language}
               refreshAuthority={() => { void Promise.all([companiesQuery.refetch(), employeesQuery.refetch()]); }}
               revalidating={companiesQuery.isFetching || employeesQuery.isFetching}
+              canRevealReason={user.permissions.includes('hr.identity.view')&&companies.some(c=>c.id===companyId&&c.categories.includes('identity')&&c.permissions.includes('hr.identity.view'))}
               canManage={user.permissions.includes('hr.' + kind + '.manage') &&
                 companies.some(company => company.id === companyId &&
                   company.permissions.includes('hr.' + kind + '.manage'))} />)}
