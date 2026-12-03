@@ -11,13 +11,15 @@ const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const hold=()=>({status:'HOLD',code:'SYNTHETIC_RECEIPT_JOURNAL_HOLD',actualImport:false,productionAuthorized:false});
 const fields=['identity','companyId','actorId','correlationId','ownedPlanFingerprint','planFingerprint','sourceFingerprint','beforeFingerprint','afterFingerprint','expectedCount'];
 function binding(value){
- need(value&&Object.keys(value).length===fields.length&&fields.every(k=>Object.hasOwn(value,k)));
+ const hasStage=Object.hasOwn(value??{},'stageFingerprint');
+ need(value&&Object.keys(value).length===fields.length+(hasStage?1:0)&&fields.every(k=>Object.hasOwn(value,k)));
  const v=Object.fromEntries(fields.map(k=>[k,value[k]]));
+ if(hasStage){need(typeof value.stageFingerprint==='string'&&SHA.test(value.stageFingerprint));v.stageFingerprint=value.stageFingerprint;}
  need(typeof v.identity==='string'&&ID.test(v.identity)&&['companyId','actorId','correlationId'].every(k=>typeof v[k]==='string'&&UUID.test(v[k]))&&fields.slice(4,9).every(k=>typeof v[k]==='string'&&SHA.test(v[k]))&&Number.isSafeInteger(v.expectedCount)&&v.expectedCount>0&&v.expectedCount<=20000);
  return v;
 }
-export function syntheticReceiptBinding(input,context){
- try{return binding({identity:input.identity,companyId:input.expectedCompanyId,actorId:context.auth.userId,correlationId:context.correlationId,ownedPlanFingerprint:input.expectedOwnedPlanFingerprint,planFingerprint:input.expectedPlanFingerprint,sourceFingerprint:input.receipt.rawSourceFingerprint,beforeFingerprint:input.receipt.beforeFingerprint,afterFingerprint:input.receipt.afterFingerprint,expectedCount:Object.values(input.receipt.inserted).reduce((a,b)=>a+b,0)});}catch{return null;}
+export function syntheticReceiptBinding(input,context,stageFingerprint){
+ try{return binding({identity:input.identity,companyId:input.expectedCompanyId,actorId:context.auth.userId,correlationId:context.correlationId,ownedPlanFingerprint:input.expectedOwnedPlanFingerprint,planFingerprint:input.expectedPlanFingerprint,sourceFingerprint:input.receipt.rawSourceFingerprint,beforeFingerprint:input.receipt.beforeFingerprint,afterFingerprint:input.receipt.afterFingerprint,expectedCount:Object.values(input.receipt.inserted).reduce((a,b)=>a+b,0),...(stageFingerprint===undefined?{}:{stageFingerprint})});}catch{return null;}
 }
 async function syncDir(path){const fd=await open(path,'r');try{await fd.sync();}finally{await fd.close();}}
 async function publish(path,name,value){
