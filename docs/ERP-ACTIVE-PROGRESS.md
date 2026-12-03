@@ -1,5 +1,79 @@
 # Construction ERP — live countdown to 0 hours
 
+## 4 Dec 2026 SGT — Round 7 integrated, current forecast
+
+**803.5h + 0h priced scope − 36.5h provisional component estimates = 767h remaining (716h packages + 51h reserve).** 83h ahead of Dec7; 217h to Dec14. Prototype 8/8; GL3/10; deadline risk RED. Eight branches, 23 Builder commits, 61 disjoint paths integrated into held [candidate 8f168664](https://github.com/threeswordz/cinder-grind/commit/8f1686643a6541a31e186c664e7178760a0a2cd3), [admission](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7385017383). No integrated app/native/browser or formal acceptance claimed. Round7 target45h, short8.5h. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+| Package | Remaining (h) |
+| --- | ---: |
+| M4-01 | 0 |
+| M4-02 | 0 |
+| M4-03 | 0 |
+| M4-04 | 0 |
+| M4-05 | 0 |
+| M4-06 | 0 |
+| M4-07 | 0 |
+| M4-08 | 0 |
+| M6-01 | 0 |
+| M6-02 | 0 |
+| M6-03 | 0 |
+| M6-04 | 0 |
+| M6-05 | 0 |
+| M7-01 | 0 |
+| M7-02 | 0 |
+| M7-03 | 0 |
+| M8-01 | 0 |
+| M8-02 | 0 |
+| M8-03 | 0 |
+| HR-01 | 2 |
+| HR-02 | 0 |
+| HR-03 | 0 |
+| HR-04 | 75 |
+| HR-05 | 30 |
+| HR-06 | 30 |
+| ACC-01 | 7 |
+| ACC-02 | 54 |
+| ACC-03 | 51.5 |
+| ACC-04 | 49.5 |
+| ACC-05 | 60 |
+| ACC-06 | 31.5 |
+| ACC-07 | 30 |
+| ACC-08 | 12.5 |
+| XP-01 | 1 |
+| XP-02 | 0.25 |
+| XP-03 | 0.75 |
+| XP-04 | 0.5 |
+| ROLE-01 | 22.5 |
+| ROLE-02 | 16 |
+| ROLE-03 | 6 |
+| ROLE-04 | 9 |
+| SEC-01 | 9.5 |
+| SEC-02 | 12 |
+| SEC-03 | 7.5 |
+| SEC-04 | 2 |
+| SEC-05 | 2 |
+| INF-01 | 19 |
+| INF-02 | 1 |
+| INF-03 | 14 |
+| INF-04 | 17 |
+| INF-05 | 3 |
+| DATA-01 | 5.5 |
+| DATA-02 | 1.5 |
+| DATA-03 | 13 |
+| DATA-04 | 20 |
+| LAUNCH-01 | 20 |
+| LAUNCH-02 | 31 |
+| LAUNCH-03 | 27 |
+| LAUNCH-04 | 10 |
+| LAUNCH-05 | 12 |
+| Package total | 716 |
+| Reserve | 51 |
+| **Total** | **767** |
+
+Shared ACC03 and XP protected writer wiring, actual accounting/payroll decisions, host and role UAT remain held. No CI/Codex/main merge/production authorization.
+
+---
+
 ## 3 Dec 2026 SGT — ACC03 held eligibility component PASS
 
 **ERP 840.5h + 0h scope − 0.5h = 840h (789h packages + 51h reserve).** ACC-03 52→51.5h. 10h ahead of Dec7 target. Standalone eligibility 5/5 actual tests and strict TypeScript PASS; [new held candidate](https://github.com/threeswordz/cinder-grind/commit/45dde3bd900c15a6199c45b757f38f96e6bcfffc), [evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7382973696). Synthetic native issuance fixture staged but unexecuted. Existing AR/payment consumer integration and database receipt allocation gates remain held; no production, actual posting, approval fabrication or formal acceptance. [Current machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
