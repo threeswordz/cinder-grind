@@ -10,13 +10,13 @@ type CashReport = {
   totals: { inflowAmount: string; outflowAmount: string; netCashFlow: string };
   rows: readonly CashRow[];
 };
-const SCALE = 1000000000000000000n;
+const SCALE = 100n;
 function units(value: string): bigint | null {
-  if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d{0,29})(?:\.\d{1,18})?$/.test(value)) return null;
+  if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d{0,29})(?:\.\d{1,2})?$/.test(value)) return null;
   const negative = value.startsWith('-');
   const [whole, fraction = ''] = (negative ? value.slice(1) : value).split('.');
   if (whole === undefined) return null;
-  const amount = BigInt(whole) * SCALE + BigInt(fraction.padEnd(18, '0'));
+  const amount = BigInt(whole) * SCALE + BigInt(fraction.padEnd(2, '0'));
   return negative ? -amount : amount;
 }
 export function reconcileCashFlow(report: CashReport): boolean {
@@ -29,7 +29,7 @@ export function reconcileCashFlow(report: CashReport): boolean {
     const amount = units(row.amount), received = units(row.inflowAmount), paid = units(row.outflowAmount);
     const signed = units(row.signedAmount), allocated = units(row.allocatedAmount), unallocated = units(row.unallocatedAmount);
     if (amount === null || received === null || paid === null || signed === null || allocated === null || unallocated === null ||
-        amount < 0n || allocated < 0n || amount - allocated !== unallocated) return false;
+        amount <= 0n || allocated < 0n || unallocated < 0n || amount - allocated !== unallocated) return false;
     if (row.paymentDirection === 'INBOUND') {
       if (received !== amount || paid !== 0n || signed !== amount) return false;
     } else if (row.paymentDirection === 'OUTBOUND') {
@@ -38,7 +38,7 @@ export function reconcileCashFlow(report: CashReport): boolean {
     let allocationTotal = 0n;
     for (const allocation of row.allocations) {
       const value = units(allocation.allocatedAmount);
-      if (value === null || value < 0n) return false;
+      if (value === null || value <= 0n) return false;
       allocationTotal += value;
     }
     if (allocationTotal !== allocated) return false;
