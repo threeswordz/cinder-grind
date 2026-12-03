@@ -701,6 +701,8 @@ export const paymentApi = {
         '/remove',
       { targetType, actionKey },
     ),
+  submitRun: (projectId: string, body: {workflowCode: string; actionKey: string; members: {paymentId: string; expectedReviewPin: string}[]}) =>
+    postAction<{replayed: boolean; rows: PaymentDetail[]}>('/finance/projects/' + projectId + '/payment-run/submit', body),
   submit: (paymentId: string, workflowCode: string, actionKey: string, expectedReviewPin?: string) =>
     postAction<PaymentDetail>(
       '/finance/payments/' + paymentId + '/submit',
