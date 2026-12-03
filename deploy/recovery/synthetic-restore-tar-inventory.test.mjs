@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {gzipSync,gunzipSync} from 'node:zlib';
+import {mkdtempSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {verifySyntheticRestoreTarInventory as verify,syntheticTarByteLimit} from './synthetic-restore-tar-inventory.mjs';
+const a='12345678-1234-4234-8234-123456789abc',b='.construction-erp-storage-ready',data=Buffer.from('synthetic'),empty=Buffer.alloc(0);
+const entry=(name,body)=>({name,bytes:body.length,sha256:createHash('sha256').update(body).digest('hex')});
+const expected=[entry(a,data),entry(b,empty)];
+function member(name,body=data,type='0'){const h=Buffer.alloc(512);h.write(name,0,100);h.write('0000600\0',100);h.write('0000000\0',108);h.write('0000000\0',116);h.write(body.length.toString(8).padStart(11,'0')+'\0',124);h.write('00000000000\0',136);h.fill(32,148,156);h.write(type,156);h.write('ustar\0',257);h.write('00',263);h.write(h.reduce((x,y)=>x+y,0).toString(8).padStart(6,'0')+'\0 ',148);return Buffer.concat([h,body,Buffer.alloc((512-body.length%512)%512)]);}
+const pack=(...parts)=>gzipSync(Buffer.concat([...parts,Buffer.alloc(1024)]));
+const valid=()=>pack(member(a),member(b,empty));
+test('actual GNU and POSIX tar/gzip flat UUID and sentinel inventories verify exact bytes',()=>{const d=mkdtempSync(join(tmpdir(),'erp-tar-inventory-'));try{writeFileSync(join(d,a),data);writeFileSync(join(d,b),empty);for(const format of ['gnu','ustar']){const file=join(d,format+'.tar.gz');const r=spawnSync('tar',['--format='+format,'--create','--gzip','--file='+file,'--directory='+d,a,b],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);assert.equal(verify(readFileSync(file),expected).status,'SYNTHETIC_TAR_INVENTORY_VERIFIED');}}finally{rmSync(d,{recursive:true,force:true});}});
+test('exact object size/hash, duplicate, unknown, missing and alias members hold',()=>{for(const archive of [pack(member(a,Buffer.from('different')),member(b,empty)),pack(member(a),member('./'+a),member(b,empty)),pack(member(a),member('unknown',empty)),pack(member(a)),pack(member(a),member(b,empty),member('extra',empty))])assert.equal(verify(archive,expected).status,'HOLD');});
+test('hidden objects after end marker, single EOF and nonzero record padding hold',()=>{const normal=gunzipSync(valid());const hidden=gzipSync(Buffer.concat([normal,member(a),Buffer.alloc(1024)]));assert.equal(verify(hidden,expected).status,'HOLD');assert.equal(verify(gzipSync(normal.subarray(0,normal.length-512)),expected).status,'HOLD');const pad=Buffer.from(normal);pad[512+data.length]=1;assert.equal(verify(gzipSync(pad),expected).status,'HOLD');});
+test('unsupported extension records, malformed header checksum and root alias fail closed',()=>{for(const archive of [pack(member('PaxHeader',data,'x'),member(a),member(b,empty)),pack(member(a,data,'2'),member(b,empty)),pack(member('.',empty,'5'),member('./',empty,'5'),member(a),member(b,empty))])assert.equal(verify(archive,expected).status,'HOLD');const bad=gunzipSync(valid());bad[0]^=1;assert.equal(verify(gzipSync(bad),expected).status,'HOLD');});
+test('bounded decompression rejects oversized zero padding or invalid expected inventory',()=>{assert.ok(syntheticTarByteLimit(expected)>0);assert.equal(verify(gzipSync(Buffer.alloc(2*1024*1024)),expected).status,'HOLD');assert.equal(verify(valid(),[...expected,expected[0]]).status,'HOLD');assert.equal(syntheticTarByteLimit([{...expected[0],bytes:2*1024*1024}]),null);});
