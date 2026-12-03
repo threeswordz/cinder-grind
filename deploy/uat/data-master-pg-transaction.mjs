@@ -4,6 +4,7 @@
 import {requireFixtureUrl,isDataIntakeFixture,readOwnedMasterSnapshot} from './data-intake-disposable-target.mjs';
 import {executeSyntheticMasterTransaction} from './data-master-transaction.mjs';
 import {acceptsOwnedCanonicalPlan} from './data-owned-canonical-pin.mjs';
+import {withOwnedCanonicalAuditProof} from './data-owned-audit-bound.mjs';
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const hold=()=>({status:'HOLD',code:'DISPOSABLE_CANONICAL_TRANSACTION_HOLD',actualImport:false,productionAuthorized:false});
 
@@ -48,4 +49,15 @@ export async function executeOwnedCanonicalMasterServiceTransaction(input,{maste
     process.env.NODE_ENV!=='test'||process.env.DATA_INTAKE_CANONICAL_IMPORT_TEST!=='YES'||
     input?.url!==process.env.DATA_INTAKE_FIXTURE_DATABASE_URL)return hold();
  return executeOwned(input,(target,work)=>master.withOwnedCanonicalMasterCreateTransaction(context,target,({tx,canonicalCreate})=>work(tx,canonicalCreate)));
+}
+
+// Additional owned fixture path: require independently retained audit evidence
+// on replay. Preserve the existing accepted canonical adapter and its callers.
+export async function executeAuditedOwnedCanonicalMasterServiceTransaction(input,{master,context}={}){
+ try{
+  const plan=structuredClone(input),ctx=structuredClone(context);
+  if(typeof master?.withOwnedCanonicalMasterCreateTransaction!=='function')return hold();
+  const audited={withOwnedCanonicalMasterCreateTransaction:(boundContext,target,work)=>master.withOwnedCanonicalMasterCreateTransaction(boundContext,target,({tx,canonicalCreate})=>withOwnedCanonicalAuditProof({tx,canonicalCreate,context:boundContext,plan,work}))};
+  return await executeOwnedCanonicalMasterServiceTransaction(plan,{master:audited,context:ctx});
+ }catch{return hold();}
 }
