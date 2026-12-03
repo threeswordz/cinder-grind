@@ -21,6 +21,7 @@ import {ProjectAccessService} from '../projects/project-access.service';
 import {withXpBudgetConsumptionLocks} from '../procurement/xp-budget-consumption-lock';
 import {discoverXpBudgetScope} from '../procurement/xp-budget-scope';
 import {assertXpBudgetTerminalApprovals} from '../procurement/xp-budget-approval-proof';
+import {proveXpRestrictedNativeIdentity} from '../procurement/xp-restricted-native-identity';
 
 @Module({imports:[AppModule,XpHeldRuntimeModule]})
 class DisposableXpApp {}
@@ -227,10 +228,23 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
  let app:Awaited<ReturnType<typeof NestFactory.create>>|undefined;
  try{
   await db.$connect();
-  await admitFixture(db);
   const signedOnly=process.env.XP_TEST_SIGNED_CHECK_ONLY==='YES';
   const procurementOnly=process.env.XP_TEST_RESTRICTED_PROCUREMENT_ONLY==='YES';
-  if(procurementOnly)assert.ok(runtimeUrl&&signedOnly&&process.env.XP_TEST_ISOLATED_CHECK_WORKER&&!process.env.XP_BROWSER_BIN,'Use the disposable restricted procurement launcher');
+  let nativeOwner:Awaited<ReturnType<typeof proveXpRestrictedNativeIdentity>>|undefined;
+  const identity=process.env.XP_TEST_IDENTITY??'';
+  const nativePort=Number(new URL(ownerUrl).port||5432);
+  if(procurementOnly){
+   assert.ok(runtimeUrl&&signedOnly&&process.env.XP_TEST_ISOLATED_CHECK_WORKER&&!process.env.XP_BROWSER_BIN&&!process.env.XP_TEST_PODMAN_SERVER_ADDR,'Use the disposable restricted procurement launcher');
+   const owner=new URL(ownerUrl),restricted=new URL(runtimeUrl);
+   assert.equal(owner.protocol,'postgresql:');assert.equal(owner.username,'postgres');assert.equal(owner.hostname,'127.0.0.1');
+   assert.equal(restricted.protocol,owner.protocol);assert.equal(restricted.username,'xp_fixture_runtime');
+   assert.equal(restricted.host,owner.host);assert.equal(restricted.pathname,owner.pathname);assert.equal(restricted.search,owner.search);
+   nativeOwner=await proveXpRestrictedNativeIdentity(db,identity,nativePort,'postgres');
+   const probe=new PrismaService({datasourceUrl:runtimeUrl});
+   try{await probe.$connect();await proveXpRestrictedNativeIdentity(probe,identity,nativePort,'xp_fixture_runtime',nativeOwner);}
+   finally{await probe.$disconnect();}
+  }
+  await admitFixture(db);
   const f=await receivingFixture(db,true);
   const {company,project,unassigned:second,buyer,buyerChecker,store,jai,pm}=f;
   await db.role.update({where:{id:jai.role.id},data:{roleCode:'PROCUREMENT_OFFICER'}});
@@ -291,6 +305,9 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    assert.equal(writer?.restricted,true);
    await assert.rejects(assertXpRuntimeRole(runtime),/XP runtime role preflight HOLD/);
    if(procurementOnly){
+    assert.ok(nativeOwner);
+    await proveXpRestrictedNativeIdentity(runtime,identity,nativePort,'xp_fixture_runtime',nativeOwner);
+    t.diagnostic('XP_RESTRICTED_NATIVE_IDENTITY_PASS (actual server and exact restricted connection; production remains held)');
     const grants=await runtime.$queryRaw<{name:string;appendOnly:boolean}[]>`
      SELECT name, has_table_privilege(session_user,'public.'||name,'SELECT')
       AND has_table_privilege(session_user,'public.'||name,'INSERT')
