@@ -34,3 +34,9 @@ export function matchesBillingIssuanceReplay(scope:BillingIssuanceScope,req:Bill
     row.confirmationId===req.confirmationId && row.issuedByUserId===scope.userId && row.requestKey===req.requestKey &&
     row.snapshotHash===req.expectedSnapshotHash;
 }
+// Re-read the durable confirmation in the same scoped transaction on replay.
+// The issuance hash is an immutable historical pin, not a recomputed draft hash.
+export function matchesBillingIssuanceReplayConfirmation(scope:BillingIssuanceScope,req:BillingIssuanceRequest,row:BillingIssuanceReplay,pin:BillingConfirmationPin|null):boolean {
+  return matchesBillingIssuanceReplay(scope,req,row) && pin!==null && !!pin.confirmedByUserId &&
+    matchesBillingIssuanceConfirmation(scope,req,pin,row.snapshotHash);
+}

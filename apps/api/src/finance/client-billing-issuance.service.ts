@@ -6,7 +6,7 @@ import type { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
-import { matchesBillingIssuanceConfirmation, matchesBillingIssuanceReplay, parseBillingIssuanceRequest } from './client-billing-issuance-contract';
+import { matchesBillingIssuanceConfirmation, matchesBillingIssuanceReplay, matchesBillingIssuanceReplayConfirmation, parseBillingIssuanceRequest } from './client-billing-issuance-contract';
 import { matchesBillingIssuanceAudit } from './client-billing-issuance-audit';
 
 type Context={auth:AuthenticatedUserContext;correlationId?:string};
@@ -38,6 +38,8 @@ export class ClientBillingIssuanceService {
       if(prior){
         if(!matchesBillingIssuanceReplay(auth,req,prior)||lock[0]?.state!=='ISSUED')throw new ConflictException({code:'IDEMPOTENCY_KEY_REUSED'});
         if(lock[0]?.approvalInstanceId!==null)stale();
+        const pin=await tx.clientBillingConfirmation.findFirst({where:{id:req.confirmationId,companyId:auth.companyId,projectId:req.projectId,clientInvoiceId:req.invoiceId},select:{id:true,companyId:true,projectId:true,clientInvoiceId:true,confirmedByUserId:true,snapshotHash:true}});
+        if(!matchesBillingIssuanceReplayConfirmation(auth,req,prior,pin))stale();
         await assertAudit(prior);
         return receipt(prior);
       }
