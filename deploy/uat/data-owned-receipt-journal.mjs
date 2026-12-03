@@ -67,3 +67,17 @@ export async function runSyntheticReceiptJournal({workspace,binding:raw,execute}
   return {...first,journalStatus:'SEALED_COMMIT_RECORDED',bindingFingerprint};
  }catch{return hold();}
 }
+
+// Read an independently retained sealed receipt without invoking the writer,
+// creating a new attempt, or treating an unresolved attempt as committed.
+// Same private-workspace trust boundary as the existing journal; the caller
+// must independently pin the returned audit fingerprint before DB readback.
+export async function readSealedSyntheticReceipt({workspace,binding:raw}={}){
+ try{
+  const v=binding(structuredClone(raw)),bindingFingerprint=hash(['SYNTHETIC_IMPORT_JOURNAL_V1',v]);
+  await checkedWorkspace(workspace,v.identity);
+  const attempt=await readRecord(workspace,v.correlationId+'.attempt.json'),commit=await readRecord(workspace,v.correlationId+'.commit.json');
+  need(attempt?.bindingFingerprint===bindingFingerprint&&commit?.bindingFingerprint===bindingFingerprint&&Object.keys(attempt).length===1&&Object.keys(commit).length===2&&typeof commit.auditFingerprint==='string'&&SHA.test(commit.auditFingerprint));
+  return {status:'SYNTHETIC_SEALED_RECEIPT_READ',bindingFingerprint,auditFingerprint:commit.auditFingerprint,auditCount:v.expectedCount,actualImport:false,productionAuthorized:false};
+ }catch{return hold();}
+}
