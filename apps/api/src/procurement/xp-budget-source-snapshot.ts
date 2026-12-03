@@ -4,6 +4,7 @@ import type {ProjectAccessService} from '../projects/project-access.service';
 import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
 import {readXpBudgetSources} from './xp-budget-source-reader';
 import {summarizeXpBudgetSources} from './xp-budget-source-totals';
+import {withXpBudgetConsumptionLocks} from './xp-budget-consumption-lock';
 
 // Internal read-only consumer; deliberately unregistered in HTTP. The actual
 // authority fence and canonical access service must both use the same tx.
@@ -19,5 +20,28 @@ export async function readXpCanonicalBudgetSnapshot(prisma:PrismaService,request
    return actual.length===ids.length&&actual.every((id,i)=>id===ids[i]);
   });
   return {snapshot,totals:summarizeXpBudgetSources(snapshot),runtimeAdmission:false as const};
+ });
+}
+
+// Separate held diagnostic entry; existing read-only snapshot remains unchanged.
+// Caller supplies the complete affected scope, including historical allocation
+// Projects. It cannot authorize a reservation or spending; every shared writer
+// still requires the Coordinator-approved row-version fence and policy basis.
+export async function readXpLockedBudgetSnapshot(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,projectIds:readonly string[]){
+ const requested=[...projectIds];
+ return withXpAuthorityRead(prisma,request,async context=>{
+  const {tx,auth}=context;
+  const checkScope=async(client:typeof tx,ids:readonly string[])=>{
+   if(client!==tx)return false;
+   const scope=await access.scopeWhere(auth,tx);
+   const visible=await tx.project.findMany({where:{AND:[scope,{companyId:auth.companyId,isActive:true,id:{in:[...ids]}}]},select:{id:true}});
+   const actual=visible.map(p=>p.id).sort();
+   return actual.length===ids.length&&actual.every((id,i)=>id===ids[i]);
+  };
+  return withXpBudgetConsumptionLocks(context,requested,checkScope,async(client,ids)=>{
+   if(client!==tx)throw Error('XP_BUDGET_CONSUMPTION_HOLD');
+   const snapshot=await readXpBudgetSources(context,ids,checkScope);
+   return {affectedProjectIds:snapshot.affectedProjectIds,evidence:{snapshot,totals:summarizeXpBudgetSources(snapshot)}};
+  });
  });
 }
