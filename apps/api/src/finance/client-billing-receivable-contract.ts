@@ -1,4 +1,5 @@
 // Shared held eligibility contract. No recognition date, GL posting or approval fabrication.
+import { matchesBillingIssuanceAudit } from './client-billing-issuance-audit';
 export type BillingConfirmationPin = {
   id: string; companyId: string; projectId: string; clientInvoiceId: string;
   confirmedByUserId: string; snapshotHash: string;
@@ -12,6 +13,8 @@ export type ReceivableInvoice = {
   id: string; companyId: string; projectId: string; customerId: string;
   currencyCode: string; state: string; approvalInstanceId: string | null;
   billingIssuances: readonly BillingIssuancePin[];
+  // Caller must query all scoped BILLING_ISSUED rows (take 2 to detect duplicates).
+  billingIssuanceAudits?: Parameters<typeof matchesBillingIssuanceAudit>[1];
 };
 export type ReceivableBasis = 'LEGACY_APPROVED' | 'CONFIRMED_ISSUED' | 'INELIGIBLE' | 'INTEGRITY_HOLD';
 const hash = /^[a-f0-9]{64}$/;
@@ -27,6 +30,7 @@ export function receivableBasis(invoice: ReceivableInvoice): ReceivableBasis {
   if (!matchesScope(pin) || !confirmation || !matchesScope(confirmation) || !confirmation.id ||
       confirmation.id !== pin.confirmationId || !confirmation.confirmedByUserId ||
       confirmation.confirmedByUserId === pin.issuedByUserId || confirmation.snapshotHash !== pin.snapshotHash) return 'INTEGRITY_HOLD';
+  if (!invoice.billingIssuanceAudits || !matchesBillingIssuanceAudit(pin, invoice.billingIssuanceAudits)) return 'INTEGRITY_HOLD';
   return 'CONFIRMED_ISSUED';
 }
 export function eligibleClientReceiptTarget(invoice: ReceivableInvoice, payment: {

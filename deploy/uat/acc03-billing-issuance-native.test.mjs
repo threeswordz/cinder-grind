@@ -98,7 +98,11 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   const confirmation=new ClientBillingConfirmationService(db,access,audit);
   const issuance=new ClientBillingIssuanceService(db,access,audit);
   const context={auth:f.auth},issuerContext={auth:f.issuerAuth},selection={projectId:f.project.id,invoiceId:f.invoice.id,sourceDocumentIds:[f.doc.id]};
-  const read=()=>db.clientInvoice.findUniqueOrThrow({where:{id:f.invoice.id},include:{billingIssuances:{include:{confirmation:true}}}});
+  const read=()=>db.$transaction(async tx=>{
+    const invoice=await tx.clientInvoice.findUniqueOrThrow({where:{id:f.invoice.id},include:{billingIssuances:{include:{confirmation:true}}}});
+    const billingIssuanceAudits=await tx.auditLog.findMany({where:{companyId:f.company.id,entityType:'CLIENT_INVOICE',entityId:f.invoice.id,action:'BILLING_ISSUED'},take:2,select:{companyId:true,entityType:true,entityId:true,action:true,actorUserId:true,newValues:true}});
+    return {...invoice,billingIssuanceAudits};
+  },{isolationLevel:'Serializable'});
   const confirm=async()=>{
     const preview=await confirmation.preview(context,selection);
     return confirmation.confirm(context,{...selection,expectedSnapshotHash:preview.snapshotHash,requestKey:randomUUID()});

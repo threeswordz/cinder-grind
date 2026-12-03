@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {receivableBasis,eligibleClientReceiptTarget} from './client-billing-receivable-contract.ts';
+import {receivableBasis,eligibleClientReceiptTarget} from '../../dist/finance/client-billing-receivable-contract.js';
 const scope={companyId:'c',projectId:'p',clientInvoiceId:'i'};
 const snapshotHash='a'.repeat(64);
 const confirmation={id:'confirm',...scope,confirmedByUserId:'ben',snapshotHash};
 const issuance={id:'issue',...scope,confirmationId:'confirm',issuedByUserId:'porn',snapshotHash,confirmation};
 const base={id:'i',companyId:'c',projectId:'p',customerId:'customer',currencyCode:'THB',approvalInstanceId:null};
-const issued={...base,state:'ISSUED',billingIssuances:[issuance]};
+const audit={companyId:'c',entityType:'CLIENT_INVOICE',entityId:'i',action:'BILLING_ISSUED',actorUserId:'porn',newValues:{issuanceId:'issue',confirmationId:'confirm',snapshotHash,glPosted:false}};
+const issued={...base,state:'ISSUED',billingIssuances:[issuance],billingIssuanceAudits:[audit]};
 const legacy={...base,state:'APPROVED',approvalInstanceId:'legacy',billingIssuances:[]};
 const payment={companyId:'c',projectId:'p',customerId:'customer',currencyCode:'THB',paymentDirection:'INBOUND'};
 test('legacy approval and issuance are mutually exclusive recognition bases',()=>{
@@ -40,4 +41,12 @@ test('payment eligibility retains exact inbound Company Project Customer THB bou
  }
  assert.equal(eligibleClientReceiptTarget({...issued,billingIssuances:[]},payment),false);
  assert.equal(eligibleClientReceiptTarget({...base,state:'DRAFT',billingIssuances:[]},payment),false);
+});
+test('missing and duplicate issuance audit evidence denies receivable and receipt eligibility',()=>{
+ for(const rows of [undefined,[],[audit,audit]]){const invoice={...issued,billingIssuanceAudits:rows};assert.equal(receivableBasis(invoice),'INTEGRITY_HOLD');assert.equal(eligibleClientReceiptTarget(invoice,payment),false);}
+});
+test('wrong audit scope, action, actor or payload denies eligibility',()=>{
+ const deny=rows=>{const invoice={...issued,billingIssuanceAudits:rows};assert.equal(receivableBasis(invoice),'INTEGRITY_HOLD');assert.equal(eligibleClientReceiptTarget(invoice,payment),false);};
+ for(const key of ['companyId','entityType','entityId','action','actorUserId'])deny([{...audit,[key]:'foreign'}]);
+ for(const delta of [{issuanceId:'other'},{confirmationId:'other'},{snapshotHash:'b'.repeat(64)},{glPosted:true},{unexpected:true}])deny([{...audit,newValues:{...audit.newValues,...delta}}]);
 });
