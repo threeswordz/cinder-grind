@@ -17,6 +17,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { AllocatedDraftTarget, runAllocatedPaymentDraft } from './allocated-payment-draft';
+import { paymentReviewPin, paymentReviewReplayPayload } from './payment-review-pin';
 
 type Db = Prisma.TransactionClient | PrismaService;
 type AuditContext = { auth: AuthenticatedUserContext; correlationId?: string };
@@ -190,8 +191,9 @@ export class PaymentService {
     });
   }
 
-  get(auth: AuthenticatedUserContext, paymentId: string) {
-    return this.visible(auth, paymentId, this.prisma);
+  async get(auth: AuthenticatedUserContext, paymentId: string) {
+    const row = await this.visible(auth, paymentId, this.prisma);
+    return { ...row, reviewPin: paymentReviewPin(row) };
   }
 
   async create(
@@ -467,7 +469,6 @@ export class PaymentService {
         const payment = await tx.payment.findUniqueOrThrow({
           where: { id: paymentId },
         });
-        this.assertDraft(payment.state);
         if (
           await this.claimReplay(
             tx,
@@ -480,6 +481,7 @@ export class PaymentService {
         ) {
           return this.visible(context.auth, paymentId, tx);
         }
+        this.assertDraft(payment.state);
 
         await this.assertTargetCapacity(
           tx,
@@ -557,7 +559,6 @@ export class PaymentService {
         const payment = await tx.payment.findUniqueOrThrow({
           where: { id: paymentId },
         });
-        this.assertDraft(payment.state);
         if (
           await this.claimReplay(
             tx,
@@ -570,6 +571,7 @@ export class PaymentService {
         ) {
           return this.visible(context.auth, paymentId, tx);
         }
+        this.assertDraft(payment.state);
 
         let found = false;
         if (targetType === 'SUPPLIER_INVOICE') {
@@ -631,6 +633,7 @@ export class PaymentService {
     paymentId: string,
     workflowCode: string,
     actionKey: string,
+    expectedReviewPin?: string,
   ) {
     return this.prisma.$transaction(
       async (tx) => {
@@ -643,10 +646,13 @@ export class PaymentService {
             actionKey,
             'PAYMENT_SUBMIT',
             paymentId,
-            [workflowCode],
+            paymentReviewReplayPayload([workflowCode], expectedReviewPin),
           )
         ) {
           return this.visible(context.auth, paymentId, tx);
+        }
+        if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
+          throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
         const current = await tx.payment.findUniqueOrThrow({
           where: { id: paymentId },
@@ -695,6 +701,7 @@ export class PaymentService {
     paymentId: string,
     actionKey: string,
     comment?: string,
+    expectedReviewPin?: string,
   ) {
     return this.prisma.$transaction(
       async (tx) => {
@@ -707,10 +714,13 @@ export class PaymentService {
             actionKey,
             'PAYMENT_APPROVE',
             paymentId,
-            [comment ?? ''],
+            paymentReviewReplayPayload([comment ?? ''], expectedReviewPin),
           )
         ) {
           return this.visible(context.auth, paymentId, tx);
+        }
+        if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
+          throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
         const current = await tx.payment.findUniqueOrThrow({
           where: { id: paymentId },
@@ -765,6 +775,7 @@ export class PaymentService {
     paymentId: string,
     actionKey: string,
     comment?: string,
+    expectedReviewPin?: string,
   ) {
     return this.prisma.$transaction(
       async (tx) => {
@@ -777,10 +788,13 @@ export class PaymentService {
             actionKey,
             'PAYMENT_REJECT',
             paymentId,
-            [comment ?? ''],
+            paymentReviewReplayPayload([comment ?? ''], expectedReviewPin),
           )
         ) {
           return this.visible(context.auth, paymentId, tx);
+        }
+        if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
+          throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
         const current = await tx.payment.findUniqueOrThrow({
           where: { id: paymentId },
@@ -830,6 +844,7 @@ export class PaymentService {
     paymentId: string,
     actionKey: string,
     reason: string,
+    expectedReviewPin?: string,
   ) {
     return this.prisma.$transaction(
       async (tx) => {
@@ -842,10 +857,13 @@ export class PaymentService {
             actionKey,
             'PAYMENT_CANCEL',
             paymentId,
-            [reason],
+            paymentReviewReplayPayload([reason], expectedReviewPin),
           )
         ) {
           return this.visible(context.auth, paymentId, tx);
+        }
+        if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
+          throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
         const current = await tx.payment.findUniqueOrThrow({
           where: { id: paymentId },

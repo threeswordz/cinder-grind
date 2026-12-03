@@ -43,6 +43,13 @@ function contextOf(r: AuthenticatedRequest) {
   };
 }
 
+function reviewPin(input: Record<string, unknown>): string | undefined {
+  if (input.expectedReviewPin === undefined) return undefined;
+  const value = input.expectedReviewPin;
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw new UnprocessableEntityException({code:'PAYMENT_REVIEW_PIN_INVALID'});
+  return value;
+}
+
 function direction(input: Record<string, unknown>): PaymentDirection {
   const value = financeString(input, 'direction', 20).toUpperCase();
   if (value !== 'OUTBOUND' && value !== 'INBOUND') {
@@ -268,6 +275,7 @@ export class PaymentController {
         paymentId,
         financeString(input, 'workflowCode', 80),
         financeString(input, 'actionKey', 120),
+        reviewPin(input),
       ),
     };
   }
@@ -288,6 +296,7 @@ export class PaymentController {
         paymentId,
         financeString(input, 'actionKey', 120),
         financeNullableString(input, 'comment', 5000) ?? undefined,
+        reviewPin(input),
       ),
     };
   }
@@ -308,6 +317,7 @@ export class PaymentController {
         paymentId,
         financeString(input, 'actionKey', 120),
         financeNullableString(input, 'comment', 5000) ?? undefined,
+        reviewPin(input),
       ),
     };
   }
@@ -328,6 +338,7 @@ export class PaymentController {
         paymentId,
         financeString(input, 'actionKey', 120),
         financeString(input, 'reason', 5000),
+        reviewPin(input),
       ),
     };
   }

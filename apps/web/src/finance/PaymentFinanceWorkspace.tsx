@@ -450,20 +450,22 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const workflowAction = useMutation({
     mutationFn: async (action: 'submit' | 'approve' | 'reject') => {
       assertReviewedAction(action);
+      const pin = scopedDetail?.reviewPin;
+      if (!pin) throw new Error('Payment review evidence is unavailable. Reload before acting.');
       const signature =
         action +
         ':' +
         paymentId +
         ':' +
-        (action === 'submit' ? workflowCode : actionComment);
+        (action === 'submit' ? workflowCode : actionComment) + ':' + pin;
       const retry = actionKey(signature);
       let result;
       if (action === 'submit') {
-        result = await paymentApi.submit(paymentId, workflowCode, retry);
+        result = await paymentApi.submit(paymentId, workflowCode, retry, pin);
       } else if (action === 'approve') {
-        result = await paymentApi.approve(paymentId, retry, actionComment);
+        result = await paymentApi.approve(paymentId, retry, actionComment, pin);
       } else {
-        result = await paymentApi.reject(paymentId, retry, actionComment);
+        result = await paymentApi.reject(paymentId, retry, actionComment, pin);
       }
       clearActionKey(signature);
       return result;
@@ -477,11 +479,14 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const cancelPayment = useMutation({
     mutationFn: async () => {
       assertReviewedAction('cancel');
-      const signature = 'cancel:' + paymentId + ':' + cancellationReason;
+      const pin = scopedDetail?.reviewPin;
+      if (!pin) throw new Error('Payment review evidence is unavailable. Reload before acting.');
+      const signature = 'cancel:' + paymentId + ':' + cancellationReason + ':' + pin;
       const result = await paymentApi.cancel(
         paymentId,
         actionKey(signature),
         cancellationReason,
+        pin,
       );
       clearActionKey(signature);
       return result;
