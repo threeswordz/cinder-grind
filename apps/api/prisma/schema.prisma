@@ -268,6 +268,7 @@ model Employee {
 
 model User {
   billingConfirmations ClientBillingConfirmation[] @relation("ClientBillingConfirmer")
+  billingIssuances ClientBillingIssuance[] @relation("ClientBillingIssuer")
   xpDispatchEvents XpPoDispatchEvent[] @relation("XpDispatchActor")
   xpPoOperations XpPoOperation[] @relation("XpPoOperationActor")
   xpCreatedRoots XpDeliveryRoot[] @relation("XpRootCreator")
@@ -3004,6 +3005,7 @@ model ClientInvoice {
   items            ClientInvoiceItem[]
   receiptAllocations ClientReceiptAllocation[]
   billingConfirmations ClientBillingConfirmation[]
+  billingIssuances ClientBillingIssuance[]
 
   @@unique([companyId, clientInvoiceNumber])
   @@unique([companyId, createdByUserId, createKey], map: "client_invoices_creator_create_key_key")
@@ -5087,5 +5089,25 @@ model ClientBillingConfirmation {
   confirmer User @relation("ClientBillingConfirmer",fields:[companyId,confirmedByUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"client_billing_confirmation_actor_fk")
   @@unique([companyId,confirmedByUserId,requestKey],map:"client_billing_confirmation_request_key")
   @@unique([companyId,projectId,clientInvoiceId,snapshotHash],map:"client_billing_confirmation_snapshot_key")
+  issuances ClientBillingIssuance[]
   @@map("client_billing_confirmations")
+}
+
+// Held ACC03 issuance, separate from historical approval actions.
+model ClientBillingIssuance {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  clientInvoiceId String @map("client_invoice_id") @db.Uuid
+  confirmationId String @map("confirmation_id") @db.Uuid
+  issuedByUserId String @map("issued_by_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.VarChar(120)
+  snapshotHash String @map("snapshot_hash") @db.VarChar(64)
+  issuedAt DateTime @default(now()) @map("issued_at") @db.Timestamptz(6)
+  invoice ClientInvoice @relation(fields:[companyId,projectId,clientInvoiceId],references:[companyId,projectId,id],onDelete:Restrict,onUpdate:Restrict,map:"client_billing_issuance_invoice_fk")
+  confirmation ClientBillingConfirmation @relation(fields:[confirmationId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"client_billing_issuance_confirmation_fk")
+  issuer User @relation("ClientBillingIssuer",fields:[companyId,issuedByUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"client_billing_issuance_actor_fk")
+  @@unique([companyId,projectId,clientInvoiceId],map:"client_billing_issuance_invoice_key")
+  @@unique([companyId,issuedByUserId,requestKey],map:"client_billing_issuance_request_key")
+  @@map("client_billing_issuances")
 }
