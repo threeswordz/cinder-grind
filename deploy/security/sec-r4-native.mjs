@@ -8,6 +8,7 @@ import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {assertTarget,assertCatalog,verifyPopulatedAp,verifyAuditPair} from './sec-r4-evidence.mjs';
 import {assertDenialEnvelope} from './sec03-denial-response.mjs';
+import {verifyExpiry,verifyReset} from './sec01-session-receipt.mjs';
 async function run(){
  const name=assertTarget(process.env),require=createRequire(new URL('../../apps/api/package.json',import.meta.url));
  require('reflect-metadata');const {NestFactory}=require('@nestjs/core');
@@ -24,7 +25,7 @@ async function run(){
   const actor=async(companyId,tag,projectId,grants)=>{
    const employee=await db.employee.create({data:{companyId,employeeCode:tag,employeeName:'Synthetic actor'}});
    const user=await db.user.create({data:{companyId,employeeId:employee.id,email:tag+'@example.invalid',displayName:'Synthetic actor',passwordHash}});
-   const role=await db.role.create({data:{companyId,roleCode:tag,roleName:tag}});
+   const role=await db.role.create({data:{companyId,roleCode:tag.toUpperCase(),roleName:tag}});
    await db.userRole.create({data:{companyId,userId:user.id,roleId:role.id}});
    await db.rolePermission.createMany({data:permissions.filter(p=>grants.includes(p.permissionCode)).map(p=>({roleId:role.id,permissionId:p.id}))});
    if(projectId)await db.projectMember.create({data:{projectId,employeeId:employee.id,projectRole:tag}});
@@ -65,14 +66,17 @@ async function run(){
   const limited=await login(outsider),a=projects[0],peer=projects[1],foreign=projects[2];
   for(const suffix of ['', '/export']){await deny(ap(a)+suffix,limited,403,'PERMISSION_DENIED');await deny(ap(peer)+suffix,a.session,403,'PROJECT_ACCESS_DENIED');await deny(ap(foreign)+suffix,a.session,404,'PROJECT_NOT_FOUND');}
   // Persist expiry in this owned synthetic DB. The original cookie and CSRF must fail.
-  const expire=await login(a.maker);assert.equal((await db.userSession.updateMany({where:{userId:a.maker.userId,tokenHash:expire.hash,revokedAt:null},data:{expiresAt:new Date(Date.now()-1000)}})).count,1);
+  const snapshot=()=>db.userSession.findMany({select:{id:true,userId:true,tokenHash:true,csrfTokenHash:true,expiresAt:true,revokedAt:true}});
+  const expire=await login(a.maker),beforeExpiry=await snapshot(),target=beforeExpiry.find(x=>x.userId===a.maker.userId&&x.tokenHash===expire.hash);assert.ok(target,'EXPIRY_TARGET_HOLD');
+  assert.equal((await db.userSession.updateMany({where:{id:target.id,userId:a.maker.userId,tokenHash:expire.hash,revokedAt:null},data:{expiresAt:new Date(Date.now()-1000)}})).count,1);verifyExpiry(beforeExpiry,await snapshot(),target.id,new Date());
   for(const path of ['/auth/me','/auth/csrf',ap(a)])await deny(path,expire,401,'INVALID_SESSION');await deny('/auth/logout',expire,401,'INVALID_SESSION','POST');
   // Canonical admin password reset, not a fabricated revokedAt update.
   const second=await login(a.maker),administrator=await login(admin),reset='/admin/users/'+a.maker.userId+'/reset-password',replacement=randomBytes(32).toString('hex');
-  const r=await call(reset,administrator,'POST',{password:replacement});check(r,204);await r.text();await audit(r,'POST',reset,administrator,'USER',a.maker.userId,'RESET_PASSWORD',{sessionsRevoked:true});
+  const beforeReset=await snapshot(),started=new Date();const r=await call(reset,administrator,'POST',{password:replacement});check(r,204);await r.text();const ended=new Date();verifyReset(beforeReset,await snapshot(),a.maker.userId,started,ended);await audit(r,'POST',reset,administrator,'USER',a.maker.userId,'RESET_PASSWORD',{sessionsRevoked:true});
   assert.equal(await db.userSession.count({where:{userId:a.maker.userId,revokedAt:null}}),0,'RESET_PERSISTENCE_HOLD');
   for(const s of [a.session,second]){await deny('/auth/me',s,401,'INVALID_SESSION');await deny(ap(a)+'/export',s,401,'INVALID_SESSION');}
   check(await call('/auth/me',peer.session),200);check(await call('/auth/me',foreign.session),200);
+  const oldLogin=await call('/auth/login',null,'POST',{email:a.maker.email,password});check(oldLogin,401);assert.ok(!oldLogin.headers.has('set-cookie'),'OLD_PASSWORD_COOKIE_HOLD');
   const fresh=await login(a.maker,replacement);check(await call(ap(a),fresh),200);
   for(const s of sessions){const response=await call('/auth/logout',s,'POST');assert.ok([204,401].includes(response.status),'CLEANUP_HOLD');assert.equal((await call('/auth/me',s)).status,401,'CLEANUP_REPLAY_HOLD');}
   assert.equal(await db.userSession.count({where:{revokedAt:null,expiresAt:{gt:new Date()}}}),0,'LIVE_SESSIONS_REMAIN');
