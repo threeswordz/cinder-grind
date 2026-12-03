@@ -1,6 +1,7 @@
 // Owned source/restore readback. Caller must supply clients for the freshly
 // created synthetic cluster only. No SQL mutation or production adapter.
 import {fingerprintSyntheticPgInventory,quoteInventoryIdentifier} from './synthetic-pg-inventory.mjs';
+import {pinSyntheticPgSequences} from './synthetic-pg-structure.mjs';
 const need=v=>{if(!v)throw Error('SYNTHETIC_PG_READBACK_HOLD');};
 export function validateSyntheticPgPair(sourceUrl,restoreUrl,identity){
  need(typeof identity==='string'&&/^[a-f0-9]{32}$/u.test(identity));
@@ -23,7 +24,7 @@ export async function readSyntheticPgInventory(db,identity,kind){
   await tx.$executeRaw`SET LOCAL bytea_output TO 'hex'`;
   await tx.$executeRaw`SET LOCAL extra_float_digits TO 3`;
   await tx.$executeRaw`SET LOCAL search_path TO pg_catalog`;
-  const relations=await tx.$queryRaw`SELECT n.nspname AS schema,c.relname AS table FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p') AND left(n.nspname,3) <> 'pg_' AND n.nspname <> 'information_schema' ORDER BY n.nspname,c.relname LIMIT 513`;
+  const relations=await tx.$queryRaw`SELECT n.nspname::text AS schema,c.relname::text AS table FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p') AND left(n.nspname,3) <> 'pg_' AND n.nspname <> 'information_schema' ORDER BY n.nspname,c.relname LIMIT 513`;
   need(relations.length>0&&relations.length<=512);const tables=[];let bytes=0;
   for(const rel of relations){
    const name=quoteInventoryIdentifier(rel.schema)+'.'+quoteInventoryIdentifier(rel.table);
@@ -38,5 +39,17 @@ export async function readSyntheticPgInventory(db,identity,kind){
    tables.push({...rel,columns:columns.map(x=>x.value),rows:rows.map(x=>x.value)});
   }
   const result=fingerprintSyntheticPgInventory(tables);need(result.status==='SYNTHETIC_PG_INVENTORY_PINNED');return result;
+ },{isolationLevel:'RepeatableRead',timeout:120000});
+}
+
+// Sequence state is non-MVCC; caller owns a quiescent disposable fixture.
+export async function readSyntheticPgSequences(db,identity,kind){
+ return db.$transaction(async tx=>{
+  await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+  await readSyntheticPgProof(tx,identity,kind);
+  const names=await tx.$queryRaw`SELECT n.nspname::text AS schema,c.relname::text AS sequence FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind='S' AND left(n.nspname,3)<>'pg_' AND n.nspname<>'information_schema' ORDER BY n.nspname,c.relname LIMIT 513`;
+  need(names.length<=512);const rows=[];
+  for(const rel of names){const name=quoteInventoryIdentifier(rel.schema)+'.'+quoteInventoryIdentifier(rel.sequence);const state=await tx.$queryRawUnsafe(`SELECT last_value::text AS "lastValue",is_called AS "isCalled" FROM ${name}`);need(state.length===1);rows.push({...rel,...state[0]});}
+  const result=pinSyntheticPgSequences(rows);need(result.status==='SYNTHETIC_PG_SEQUENCES_PINNED');return result;
  },{isolationLevel:'RepeatableRead',timeout:120000});
 }

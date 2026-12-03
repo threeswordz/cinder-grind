@@ -9,8 +9,9 @@ import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {validateSyntheticPgPair,readSyntheticPgProof,assertDistinctSyntheticPgPair,readSyntheticPgInventory} from './synthetic-pg-readback.mjs';
+import {validateSyntheticPgPair,readSyntheticPgProof,assertDistinctSyntheticPgPair,readSyntheticPgInventory,readSyntheticPgSequences} from './synthetic-pg-readback.mjs';
 import {reconcileSyntheticPgInventory} from './synthetic-pg-inventory.mjs';
+import {pinSyntheticPgSchema,compareSyntheticPgStructure} from './synthetic-pg-structure.mjs';
 import {encryptPairedRecoverySet,stageDecryptedPairedRecoverySet} from './encrypted-paired-recovery-set.mjs';
 import {verifySyntheticRestoreTarInventory} from './synthetic-restore-tar-inventory.mjs';
 import {assertKeylessArchiveListing} from './xp-check-keyless-archive.mjs';
@@ -66,6 +67,8 @@ test('authenticated PostgreSQL 17.11 recovery preserves migrated synthetic datab
   const doc=await source.document.create({data:{companyId:company.id,documentTypeId:docType.id,fileName:'fixture.txt',storageProvider:'LOCAL',storageKey,mimeType:'text/plain',fileSizeBytes:body.length,uploadedByUserId:user.id,checksum:sha(body)}});
   await source.auditLog.create({data:{companyId:company.id,entityType:'DOCUMENT',entityId:doc.id,action:'CREATE',actorUserId:user.id,newValues:{id:doc.id,storageKey,checksum:sha(body)},correlationId:randomUUID()}});
   await writeFile(join(documents,storageKey),body,{mode:0o600});await writeFile(join(documents,sentinel),sentinelBytes,{mode:0o600});const expectedDocuments=[entry(storageKey,body),entry(sentinel,sentinelBytes)];
+  const structure=async(db,kind,name)=>({schema:pinSyntheticPgSchema(run(join(pgbin,'pg_dump'),['--schema-only','--no-owner','--no-privileges','--dbname='+name],env,{maxBuffer:32*1024*1024})),sequences:await readSyntheticPgSequences(db,identity,kind)});
+  const originalStructure=await structure(source,'intake',pair.sourceDatabase);assert.equal(originalStructure.schema.status,'SYNTHETIC_PG_SCHEMA_PINNED');const expectedStructure={schemaFingerprint:originalStructure.schema.fingerprint,sequenceFingerprint:originalStructure.sequences.fingerprint};
   const before=await readSyntheticPgInventory(source,identity,'intake');assert.ok(before.entries.some(e=>e.name==='public.documents'&&e.rowCount===1));assert.ok(before.entries.some(e=>e.name==='public.companies'&&e.rowCount===2));
   const dump=join(plain,'database.dump'),archive=join(plain,'documents.tar.gz');await prove();
   run(join(pgbin,'pg_dump'),['--format=custom','--no-owner','--no-privileges','--exclude-table-data=xp_check_private.signing_keys','--file='+dump,'--dbname='+pair.sourceDatabase],env);await assertKeylessArchiveListing(run(join(pgbin,'pg_restore'),['--list',dump],env).split('\n'));
@@ -80,6 +83,8 @@ test('authenticated PostgreSQL 17.11 recovery preserves migrated synthetic datab
   run('bash',[join(here,'verify-recovery-set.sh'),staged],{...env,EXPECTED_RECOVERY_RELEASE_COMMIT:release,EXPECTED_STORAGE_DEPLOYMENT_ID:deployment});await assertKeylessArchiveListing(run(join(pgbin,'pg_restore'),['--list',stagedDump],env).split('\n'));
   await prove();empty();run(join(pgbin,'pg_restore'),['--single-transaction','--exit-on-error','--no-owner','--no-privileges','--dbname='+pair.restoreDatabase,stagedDump],env);
   const after=await readSyntheticPgInventory(restored,identity,'restore');assert.equal(reconcileSyntheticPgInventory(before,after,before.fingerprint).status,'SYNTHETIC_PG_INVENTORY_RECONCILED');assert.equal(reconcileSyntheticPgInventory(before,await readSyntheticPgInventory(source,identity,'intake'),before.fingerprint).status,'SYNTHETIC_PG_INVENTORY_RECONCILED');
+  assert.equal(compareSyntheticPgStructure(originalStructure,await structure(restored,'restore',pair.restoreDatabase),expectedStructure).status,'SYNTHETIC_PG_STRUCTURE_RECONCILED');
+  assert.equal(compareSyntheticPgStructure(originalStructure,await structure(source,'intake',pair.sourceDatabase),expectedStructure).status,'SYNTHETIC_PG_STRUCTURE_RECONCILED');
   run('tar',['--extract','--gzip','--no-same-owner','--no-same-permissions','--directory='+output,'--file='+stagedArchive],env);assert.deepEqual((await readdir(output)).sort(),expectedDocuments.map(d=>d.name).sort());
   for(const d of expectedDocuments){const path=join(output,d.name),stat=await lstat(path);assert.ok(stat.isFile()&&stat.nlink===1);assert.equal(stat.size,d.bytes);assert.equal(sha(await readFile(path)),d.sha256);}
   const metadata=await restored.document.findUniqueOrThrow({where:{id:doc.id}});assert.equal(metadata.companyId,company.id);assert.equal(metadata.storageProvider,'LOCAL');assert.equal(metadata.storageKey,storageKey);assert.equal(metadata.fileSizeBytes,body.length);assert.equal(metadata.checksum,sha(await readFile(join(output,metadata.storageKey))));
