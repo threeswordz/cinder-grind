@@ -11,6 +11,8 @@ import type { CurrentUser } from '../api/auth';
 import { getHrCompanies, getHrEmployees, getHrEmploymentHistory } from './hr-api';
 import { employmentCompanies, selectedHrCompany, selectedHrEmployee } from './hr-ui-policy';
 import { HrCreateEmployee } from './HrCreateEmployee';
+import { HrIdentityLink } from './HrIdentityLink';
+import { identityLinkSources } from './hr-lifecycle-policy';
 import { HrEmploymentRevision } from './HrEmploymentRevision';
 import { HrEmploymentEvidence } from './HrEmploymentEvidence';
 import { hasLocalAttendanceOverlap } from './hr-attendance-correction-policy';
@@ -86,6 +88,7 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
   });
   const companies = employmentCompanies(companiesQuery.data ?? []);
   const companyId = selectedHrCompany(requestedCompany, companies);
+  const linkSources=identityLinkSources(user.permissions,companiesQuery.data??[],companyId);
   const after = pageCursors[pageCursors.length - 1] ?? '';
   const employeesQuery = useQuery({
     queryKey: ['hr1-a', user.id, user.companyId, companyId, 'employees', after],
@@ -231,6 +234,12 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
           <HrEmploymentEvidence userId={user.id} companyId={companyId} employeeId={employeeId} history={historyQuery.data}
             language={language} revalidating={companiesQuery.isFetching || employeesQuery.isFetching || historyQuery.isFetching}
             refreshAuthority={()=>{void Promise.all([companiesQuery.refetch(),employeesQuery.refetch(),historyQuery.refetch()]);}}/>}
+        {companiesQuery.isSuccess && employeesQuery.isSuccess && historyQuery.isSuccess && employeeId && linkSources.length>0 &&
+          <HrIdentityLink key={JSON.stringify([user.id,user.companyId,companyId,employeeId])}
+            companyId={companyId} employeeId={employeeId} language={language}
+            sources={(companiesQuery.data??[]).filter(c=>linkSources.some(source=>source.id===c.id))}
+            revalidating={companiesQuery.isFetching||employeesQuery.isFetching||historyQuery.isFetching}
+            refresh={()=>{void Promise.all([companiesQuery.refetch(),employeesQuery.refetch(),historyQuery.refetch()]);}}/>}
         {!companiesQuery.isError && !employeesQuery.isError && employeeId &&
           (['identity', 'bank'] as const)
             .filter(kind => user.permissions.includes('hr.' + kind + '.view') &&

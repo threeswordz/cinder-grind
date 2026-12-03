@@ -1,0 +1,60 @@
+import {useLayoutEffect,useRef,useState} from 'react';
+import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography} from '@mui/material';
+import {ApiError} from '../api/client';
+import {linkHrEpisodes,type HrCompany} from './hr-api';
+import {buildIdentityLink,identityLinkSendAllowed,type IdentityLinkBody} from './hr-lifecycle-policy';
+
+type Language='en'|'th'|'zh-TW';
+const labels={
+ en:{title:'Link verified employment episodes',note:'Use only independently verified identity evidence. This records a link between existing employees, not a merge or account transfer.',source:'Source Company',employee:'Source employee UUID',reason:'Verification reason',save:'Record verified link',retry:'Retry exact link',discard:'Discard and refresh',saved:'Verified link recorded.',uncertain:'Outcome uncertain. Retry only the same link or discard and reconcile before starting again.',denied:'Access changed. Draft cleared.',rejected:'Link rejected. Refresh before starting a new draft.'},
+ th:{title:'เชื่อมโยงประวัติการจ้างที่ตรวจสอบแล้ว',note:'ใช้หลักฐานยืนยันตัวตนที่ตรวจสอบแล้วเท่านั้น เป็นการเชื่อมโยงพนักงานเดิม ไม่ใช่การรวมข้อมูลหรือโอนบัญชี',source:'บริษัทต้นทาง',employee:'UUID พนักงานต้นทาง',reason:'เหตุผลการตรวจสอบ',save:'บันทึกการเชื่อมโยง',retry:'ลองส่งข้อมูลเดิมอีกครั้ง',discard:'ทิ้งและรีเฟรช',saved:'บันทึกการเชื่อมโยงแล้ว',uncertain:'ยังไม่ทราบผล กรุณาส่งข้อมูลเดิมเท่านั้น หรือตรวจสอบก่อนเริ่มใหม่',denied:'สิทธิ์เปลี่ยนแปลง ล้างแบบร่างแล้ว',rejected:'ข้อมูลถูกปฏิเสธ กรุณารีเฟรชก่อนเริ่มใหม่'},
+ 'zh-TW':{title:'連結已核實的聘僱記錄',note:'僅使用獨立核實的身分證據。連結既有員工記錄，不會合併資料或轉移帳戶。',source:'來源公司',employee:'來源員工 UUID',reason:'核實原因',save:'記錄已核實連結',retry:'重試相同連結',discard:'捨棄並重新整理',saved:'已記錄核實連結。',uncertain:'結果未確認。僅重試相同連結，或捨棄並核對後再開始。',denied:'權限已變更，草稿已清除。',rejected:'連結遭拒，請重新整理後再開始。'},
+} satisfies Record<Language,Record<string,string>>;
+export function HrIdentityLink({companyId,employeeId,language,sources,revalidating,refresh}:{
+ companyId:string;employeeId:string;language:Language;sources:readonly HrCompany[];revalidating:boolean;refresh:()=>void;
+}){
+ const t=labels[language];
+ const [source,setSource]=useState(''),[employee,setEmployee]=useState(''),[reason,setReason]=useState('');
+ const [requestId,setRequestId]=useState(()=>crypto.randomUUID()),[pending,setPending]=useState<IdentityLinkBody|null>(null);
+ const [busy,setBusy]=useState(false),[notice,setNotice]=useState<'saved'|'uncertain'|'denied'|'rejected'|null>(null);
+ const generation=useRef(0),sending=useRef(false),submitted=useRef(false);
+ const reset=()=>{generation.current++;submitted.current=false;setSource('');setEmployee('');setReason('');setPending(null);setRequestId(crypto.randomUUID());};
+ useLayoutEffect(()=>{
+   const hide=()=>{if(document.visibilityState==='hidden'){const uncertain=submitted.current;reset();setNotice(uncertain?'uncertain':null);}};
+   document.addEventListener('visibilitychange',hide);
+   return ()=>{generation.current++;document.removeEventListener('visibilitychange',hide);};
+ },[]);
+ useLayoutEffect(()=>{
+   if(!revalidating&&source&&!sources.some(c=>c.id===source)){reset();setNotice('denied');}
+ },[source,revalidating,sources.map(c=>c.id).join(',')]);
+ const locked=busy||!!pending||revalidating;
+ const body=pending??buildIdentityLink(companyId,employeeId,source,employee,reason,requestId,sources);
+ const allowed=identityLinkSendAllowed(body,sources,revalidating);
+ const changed=()=>{setRequestId(crypto.randomUUID());setNotice(null);};
+ const save=async()=>{
+   if(!allowed||!body||sending.current||busy)return;
+   sending.current=true;submitted.current=true;setBusy(true);setPending(body);setNotice(null);const turn=generation.current;
+   try{await linkHrEpisodes(companyId,employeeId,body);if(turn===generation.current){reset();setNotice('saved');refresh();}}
+   catch(error){if(turn!==generation.current)return;
+     const status=error instanceof ApiError?error.status:undefined;
+     if(status!==undefined&&[400,401,403,404,409,422].includes(status)){reset();setNotice([401,403,404].includes(status)?'denied':'rejected');refresh();}
+     else setNotice('uncertain');
+   }finally{sending.current=false;setBusy(false);}
+ };
+ return <Paper variant="outlined" sx={{p:2}}><Stack spacing={2}>
+   <Typography variant="h6">{t.title}</Typography><Alert severity="info">{t.note}</Alert>
+   {notice&&<Alert severity={notice==='saved'?'success':'warning'}>{t[notice]}</Alert>}
+   <TextField select fullWidth size="small" label={t.source} disabled={locked} value={sources.some(c=>c.id===source)?source:''}
+     onChange={e=>{if(!locked&&!sending.current){setSource(e.target.value);setEmployee('');setReason('');changed();}}}>
+     <MenuItem value="">—</MenuItem>{sources.map(c=><MenuItem key={c.id} value={c.id}>{c.companyCode} — {c.companyName}</MenuItem>)}
+   </TextField>
+   <TextField fullWidth size="small" label={t.employee} value={employee} disabled={locked||!source} inputProps={{maxLength:36}}
+     onChange={e=>{if(!locked&&!sending.current){setEmployee(e.target.value);changed();}}}/>
+   <TextField fullWidth multiline size="small" label={t.reason} value={reason} disabled={locked||!source} inputProps={{maxLength:1000}}
+     onChange={e=>{if(!locked&&!sending.current){setReason(e.target.value);changed();}}}/>
+   <Stack direction="row" gap={1}>
+     <Button variant="contained" disabled={!allowed||busy} onClick={()=>void save()}>{pending?t.retry:t.save}</Button>
+     <Button disabled={busy||revalidating} onClick={()=>{const uncertain=!!pending;reset();setNotice(uncertain?'uncertain':null);refresh();}}>{t.discard}</Button>
+   </Stack>
+ </Stack></Paper>;
+}
