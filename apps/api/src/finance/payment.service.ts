@@ -21,6 +21,7 @@ import { paymentReviewPin, paymentReviewReplayPayload } from './payment-review-p
 import { normalizePaymentRun, executePaymentRun, paymentRunMemberKey } from './payment-run-submit';
 import { parseRunAudit, projectRunReadback } from './payment-run-readback';
 import {supplierPaymentEvidence} from './supplier-payment-evidence';
+import {paymentRunCursor,readRunPage} from './payment-run-page';
 
 type Db = Prisma.TransactionClient | PrismaService;
 type AuditContext = { auth: AuthenticatedUserContext; correlationId?: string };
@@ -760,18 +761,30 @@ export class PaymentService {
     });
   }
 
-  async recentRuns(context: AuditContext, projectId: string) {
+  async recentRuns(context: AuditContext, projectId: string, rawAfter?:unknown) {
+    let after:string|undefined;
+    try{after=paymentRunCursor(rawAfter);}catch{throw new UnprocessableEntityException({code:'PAYMENT_RUN_CURSOR_INVALID'});}
     return withXpAuthorityRead(this.prisma, context.auth, async ({tx,auth}) => {
       if (!auth.permissions.includes('finance.payment.view')) throw new ForbiddenException({code:'PERMISSION_DENIED'});
       await this.access.assertAccess(auth,projectId,tx);
-      const receipts = await tx.auditLog.findMany({
-        where:{companyId:auth.companyId,entityType:'PROJECT',entityId:projectId,action:'PAYMENT_RUN_SUBMIT'},
-        orderBy:[{occurredAt:'desc'},{id:'desc'}],take:21,
-        select:{id:true,actorUserId:true,occurredAt:true,newValues:true},
+      const scope={companyId:auth.companyId,entityType:'PROJECT',entityId:projectId,action:'PAYMENT_RUN_SUBMIT'};
+      const readPage=()=>readRunPage(after,{
+        anchor:async id=>!!await tx.auditLog.findFirst({where:{...scope,id},select:{id:true}}),
+        read:(cursor,take)=>tx.auditLog.findMany({
+          where:scope,orderBy:[{occurredAt:'desc'},{id:'desc'}],take,
+          ...(cursor===undefined?{}:{cursor:{id:cursor},skip:1}),
+          select:{id:true,actorUserId:true,occurredAt:true,newValues:true},
+        }),
       });
+      let result;
+      try{result=await readPage();}catch(e){
+        if(e instanceof Error&&e.message==='PAYMENT_RUN_CURSOR_UNAVAILABLE')throw this.notFound();
+        if(e instanceof Error&&e.message==='PAYMENT_RUN_PAGE_INVALID')throw new ConflictException({code:'PAYMENT_RUN_EVIDENCE_INVALID'});
+        throw e;
+      }
       const invalid=()=>new ConflictException({code:'PAYMENT_RUN_EVIDENCE_INVALID',detail:'Stored submission evidence cannot be reconciled.'});
       const runs=[];
-      for(const receipt of receipts.slice(0,20)){
+      for(const receipt of result.page){
         let run;
         try{run=parseRunAudit(receipt.newValues);}catch{throw invalid();}
         const keys=run.members.map(m=>paymentRunMemberKey(run.actionKey,m.paymentId));
@@ -792,7 +805,7 @@ export class PaymentService {
         try{members=projectRunReadback(auth.companyId,projectId,receipt.actorUserId,run,rows);}catch{throw invalid();}
         runs.push({id:receipt.id,submittedAt:receipt.occurredAt,workflowCode:run.workflowCode,members});
       }
-      return {projectId,runs,hasMore:receipts.length>20};
+      return {projectId,runs,hasMore:result.hasMore};
     });
   }
 

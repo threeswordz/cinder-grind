@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
   UnprocessableEntityException,
   UseGuards,
@@ -275,8 +276,9 @@ export class PaymentController {
   @UseGuards(AuthGuard, PermissionGuard)
   @RequirePermissions('finance.payment.view')
   async recentRuns(@Req() r: AuthenticatedRequest,
-    @Param('projectId', new ParseUUIDPipe({version:'4'})) projectId: string) {
-    return {data:await this.service.recentRuns(contextOf(r),projectId.toLowerCase())};
+    @Param('projectId', new ParseUUIDPipe({version:'4'})) projectId: string,
+    @Query('after') after?:unknown) {
+    return {data:await this.service.recentRuns(contextOf(r),projectId.toLowerCase(),after)};
   }
 
   @Post('projects/:projectId/payment-run/submit')

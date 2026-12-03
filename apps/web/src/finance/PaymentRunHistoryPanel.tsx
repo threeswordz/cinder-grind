@@ -5,17 +5,24 @@ import {paymentApi} from '../api/finance';
 
 export function PaymentRunHistoryPanel({projectId,busy,onReview}:{projectId:string;busy:boolean;onReview:(id:string)=>void}){
  const [selected,setSelected]=useState('');
- const query=useQuery({queryKey:['finance-payment-run-history',projectId],queryFn:()=>paymentApi.recentRuns(projectId),enabled:!!projectId,retry:false,gcTime:0,refetchOnMount:'always',refetchOnWindowFocus:true});
+ const [anchors,setAnchors]=useState<string[]>([]);
+ const after=anchors.at(-1);
+ const query=useQuery({queryKey:['finance-payment-run-history',projectId,after??''],queryFn:()=>paymentApi.recentRuns(projectId,after),enabled:!!projectId,retry:false,gcTime:0,refetchOnMount:'always',refetchOnWindowFocus:true});
  const fresh=query.isSuccess&&!query.isFetching&&query.data.data.projectId===projectId;
- const data=fresh?query.data?.data:undefined;
+ const data=fresh&&!query.data.data.runs.some(r=>r.id===after)?query.data.data:undefined;
  const current=data?.runs.find(r=>r.id===selected);
  return <Card variant="outlined"><CardContent><Stack spacing={1}>
   <Typography variant="h6">Recent payment submission groups</Typography>
   <Typography variant="body2" color="text.secondary">Recorded submission groups with current individual payment states. Not bank transfer or settlement evidence.</Typography>
   <Button disabled={busy||query.isFetching} onClick={()=>void query.refetch()}>Refresh submission history</Button>
-  {!fresh?<Alert severity={query.isError?'error':'info'}>{query.isError?'Submission history unavailable. Refresh to recheck access and evidence.':'Loading current submission history.'}</Alert>:null}
-  {data&&data.hasMore?<Alert severity="info">Showing the latest 20 submission groups only.</Alert>:null}
-  {data&&data.runs.length===0?<Typography>No recorded submission groups in this Project.</Typography>:null}
+  {!data?<Alert severity={query.isError?'error':'info'}>{query.isError||fresh?'Submission history unavailable. Refresh to recheck access and evidence.':'Loading current submission history.'}</Alert>:null}
+  <Stack direction="row" spacing={1}>
+   <Button disabled={busy||query.isFetching||!anchors.length} onClick={()=>{setSelected('');setAnchors(old=>old.slice(0,-1));}}>Newer groups</Button>
+   <Typography>Page {anchors.length+1}</Typography>
+   <Button disabled={busy||!data?.hasMore||!data.runs.length} onClick={()=>{const last=data?.runs.at(-1);if(last){setSelected('');setAnchors(old=>[...old,last.id]);}}}>Older groups</Button>
+   {anchors.length>0?<Button disabled={busy} onClick={()=>{setSelected('');setAnchors([]);}}>Latest groups</Button>:null}
+  </Stack>
+  {data&&data.runs.length===0?<Typography>{after?'No older recorded submission groups.':'No recorded submission groups in this Project.'}</Typography>:null}
   {data&&data.runs.length>0?<TextField select label="Recorded submission group" value={current?.id??''} disabled={busy} onChange={e=>setSelected(e.target.value)}>
    <MenuItem value="">Select group</MenuItem>
    {data.runs.map(r=><MenuItem key={r.id} value={r.id}>{r.submittedAt.slice(0,19).replace('T',' ')} UTC · {r.workflowCode} · {r.members.length} payments</MenuItem>)}
