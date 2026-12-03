@@ -10,13 +10,18 @@ const invalid=():never=>{throw Error('PAYMENT_RUN_HISTORY_INVALID');};
 const text=(v:unknown,max:number):v is string=>typeof v==='string'&&!!v.trim()&&v.length<=max;
 const validId=(v:unknown):v is string=>typeof v==='string'&&uuid.test(v);
 const validDate=(v:unknown):v is string=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
-export function parsePaymentRunHistory(raw:unknown,expectedProjectId:string):{data:PaymentRunHistory}{
+export function parsePaymentRunHistory(raw:unknown,expectedProjectId:string,after?:string):{data:PaymentRunHistory}{
+ if(after!==undefined&&!validId(after))return invalid();
  if(!shape(raw,['data'])||!shape(raw.data,['projectId','hasMore','runs']))return invalid();
  const d=raw.data;
  if(!validId(d.projectId)||d.projectId!==expectedProjectId||typeof d.hasMore!=='boolean'||!Array.isArray(d.runs)||d.runs.length>20||(d.hasMore&&d.runs.length!==20))return invalid();
  const groupIds=new Set<string>(),paymentIds=new Set<string>();const runs:PaymentRunHistory['runs']=[];
+ let priorTime=Infinity;
  for(const r of d.runs){
-  if(!shape(r,['id','submittedAt','workflowCode','members'])||!validId(r.id)||groupIds.has(r.id)||!validDate(r.submittedAt)||!text(r.workflowCode,80)||!Array.isArray(r.members)||r.members.length<1||r.members.length>25)return invalid();
+  if(!shape(r,['id','submittedAt','workflowCode','members'])||!validId(r.id)||r.id===after||groupIds.has(r.id)||!validDate(r.submittedAt)||!text(r.workflowCode,80)||!Array.isArray(r.members)||r.members.length<1||r.members.length>25)return invalid();
+  // Database timestamps can be more precise than serialized JS milliseconds.
+  // Reject increasing time, not UUID order within the same serialized millisecond.
+  const time=Date.parse(r.submittedAt);if(time>priorTime)return invalid();priorTime=time;
   groupIds.add(r.id);
   const members:PaymentRunHistory['runs'][number]['members']=[];
   for(const m of r.members){

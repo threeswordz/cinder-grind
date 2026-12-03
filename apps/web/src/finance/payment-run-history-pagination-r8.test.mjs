@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parsePaymentRunHistory as parse} from './payment-run-history-response.ts';
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const project=id(1),anchor=id(2),run=(n,submittedAt)=>({id:id(n),submittedAt,workflowCode:'PAY',members:[{paymentId:id(n+100),paymentNumber:'PAY-'+n,amount:'90071992547409.93',currencyCode:'THB',state:'APPROVED'}]});
+const newer='2026-12-04T00:00:00.001Z',older='2026-12-04T00:00:00.000Z';
+const page=(runs,hasMore=false)=>({data:{projectId:project,runs,hasMore}});
+test('exclusive cursor response rejects the anchor at any position and malformed cursor',()=>{const r=page([run(3,newer),run(2,older)]);assert.throws(()=>parse(r,project,anchor),/INVALID/);assert.throws(()=>parse(page([]),project,'bad'),/INVALID/);assert.deepEqual(parse(page([]),project,anchor).data.runs,[]);});
+test('descending time required but equal serialized timestamps preserve database order',()=>{const valid=page([run(3,newer),run(4,newer),run(5,older)]);assert.deepEqual(parse(valid,project,anchor),valid);assert.throws(()=>parse(page([run(3,older),run(4,newer)]),project,anchor),/INVALID/);});
+test('exact valid full page with lookahead survives unchanged; anchor cannot appear as last group',()=>{const rows=Array.from({length:20},(_,i)=>run(i+3,older));assert.deepEqual(parse(page(rows,true),project,anchor),page(rows,true));rows[19]=run(2,older);assert.throws(()=>parse(page(rows,true),project,anchor),/INVALID/);});

@@ -623,7 +623,7 @@ export type PaymentDetail = {
 
 export const paymentApi = {
   supplierEvidence: async(projectId:string,invoiceId:string)=>parseSupplierEvidence(await apiRequest<unknown>('/finance/projects/'+encodeURIComponent(projectId)+'/supplier-invoices/'+encodeURIComponent(invoiceId)+'/payment-evidence',{cache:'no-store'}),projectId,invoiceId),
-  recentRuns: async (projectId:string,after?:string) => parsePaymentRunHistory(await apiRequest<unknown>('/finance/projects/'+projectId+'/payment-runs'+(after===undefined?'':'?after='+encodeURIComponent(after)),{cache:'no-store'}),projectId),
+  recentRuns: async (projectId:string,after?:string) => parsePaymentRunHistory(await apiRequest<unknown>('/finance/projects/'+projectId+'/payment-runs'+(after===undefined?'':'?after='+encodeURIComponent(after)),{cache:'no-store'}),projectId,after),
   projects: () =>
     apiRequest<Data<FinanceProject[]>>('/finance/payment-projects'),
   workflows: () =>
