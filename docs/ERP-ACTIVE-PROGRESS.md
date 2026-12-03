@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- round2-partial-mac-browser-correction -->
+
+**ERP 919h → 0h; 868h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac partial PASS: API/web build, 18+5 tests, four actual Chromium synthetic employment journeys. ERP 923.5h +0 −4.5h =919h. Actor-switch trusted-target failure; harness-only correction at `876ebb3a6588c78daefd988df6e631633d78ba82` pending targeted browser rerun. 2.5h conditional HR hold. Gap to 7 Dec 850h:69h. [Receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7364564376) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). No native PostgreSQL/retained acceptance, final consolidated PASS or release approval.
+
+---
+
 <!-- round2-pinned-integration -->
 
 **ERP 923.5h → 0h; 872.5h package forecast + 51h reserve; M8/8 GL3/10.** Round2 five handoffs integrated at `19896635ce7dc05b2b427a97548b2b0f0c953263`; 55 exact source blob/mode matches, 86 Builder-reported new focused tests. ERP 941.5h +0 −18h =923.5h. HR additional 4h conditional on changed browser proof. Round2 target 40h not met. Gap to 7 Dec 850h:73.5h. [Coordinator receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7352874444) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). No combined runtime or production acceptance.
