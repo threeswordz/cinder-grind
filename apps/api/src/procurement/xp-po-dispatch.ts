@@ -11,6 +11,7 @@ import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
 import {bindXpPoFamily} from './xp-po-lifecycle';
 import {approvedPoPdfFilename} from './purchase-order-pdf';
 import {verifyXpDispatchReplayEvidence} from './xp-dispatch-replay-evidence';
+import {matchesXpDispatchEvent,matchesXpDispatchAckSource} from './xp-dispatch-event-integrity';
 
 type Command=Readonly<{requestKey:string;orderId:string;kind:'DISPATCH'|'ACKNOWLEDGMENT';channel:'EMAIL'|'LINE';
  recipient:string;evidenceReference:string;acknowledgesEventId?:string|null}>;
@@ -42,12 +43,20 @@ async function bindDispatch(context:XpAuthorityReadTransaction,access:ProjectAcc
   const projectIds=[...new Set(order.lines.map(l=>l.allocationProjectId))].sort();
   if(projectIds.length<2||projectIds.some(p=>!p||!bound.projectIds.includes(p)))deny();
   const projects=projectIds as string[];
+  const pdfFileName=approvedPoPdfFilename(order.poNumber,order.displayNumber,order.revisionNo);
+  const eventPin={companyId:auth.companyId,purchaseOrderId:order.id,projectIds:projects,
+   kind:input.kind,channel:input.channel,recipient:input.recipient,evidenceReference:input.evidenceReference,
+   pdfFileName:input.kind==='DISPATCH'?pdfFileName:null,acknowledgesEventId:input.ack,
+   actorUserId:auth.userId,originSessionId:auth.sessionId,requestKey:input.requestKey,bodyDigest:digest};
+  if(input.kind==='ACKNOWLEDGMENT'){
+   const sent=await tx.xpPoDispatchEvent.findFirst({where:{id:input.ack!,companyId:auth.companyId,purchaseOrderId:order.id,kind:'DISPATCH'}});
+   if(!sent||!matchesXpDispatchAckSource(sent,{id:input.ack!,companyId:auth.companyId,purchaseOrderId:order.id,projectIds:projects,pdfFileName}))deny();
+  }
   const prior=await tx.xpPoDispatchEvent.findUnique({where:{companyId_actorUserId_requestKey:{
    companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey}}});
   if(prior){
-   if(prior.purchaseOrderId!==order.id||prior.originSessionId!==auth.sessionId||prior.bodyDigest!==digest||
-    JSON.stringify(prior.projectIds)!==JSON.stringify(projects))deny();
-   return {order,projects,digest,replayId:prior.id};
+   if(!matchesXpDispatchEvent(prior,eventPin))deny();
+   return {order,projects,eventPin,replayId:prior.id};
   }
   if(input.kind==='DISPATCH'){
    if(order.cancelledAt||order.approvalInstance?.approvalState!=='APPROVED'||
@@ -55,19 +64,14 @@ async function bindDispatch(context:XpAuthorityReadTransaction,access:ProjectAcc
    const approval=await tx.approvalInstance.findFirst({where:{id:order.approvalInstanceId??'',companyId:auth.companyId,
     entityType:'PURCHASE_ORDER',entityId:order.id,approvalState:'APPROVED'},select:{completedAt:true}});
    if(!approval?.completedAt)deny();
-  }else{
-   const sent=await tx.xpPoDispatchEvent.findFirst({where:{id:input.ack!,companyId:auth.companyId,purchaseOrderId:order.id,kind:'DISPATCH'}});
-   if(!sent||JSON.stringify(sent.projectIds)!==JSON.stringify(projects))deny();
   }
   if(attachment&&!await tx.documentType.findFirst({where:{id:attachment.documentTypeId,companyId:auth.companyId,isActive:true},select:{id:true}}))deny();
-  return {order,projects,digest,replayId:null};
+  return {order,projects,eventPin,replayId:null};
 }
 async function saveDispatch(context:XpAuthorityReadTransaction,audit:AuditService,input:ReturnType<typeof normalize>,bound:Awaited<ReturnType<typeof bindDispatch>>,attachment?:Attachment,stored?:StoredDocument){
-  const {tx,auth}=context;const {order,projects,digest}=bound;
-  const saved=await tx.xpPoDispatchEvent.create({data:{companyId:auth.companyId,purchaseOrderId:order.id,projectIds:projects,
-   kind:input.kind,channel:input.channel,recipient:input.recipient,evidenceReference:input.evidenceReference,
-   pdfFileName:input.kind==='DISPATCH'?approvedPoPdfFilename(order.poNumber,order.displayNumber,order.revisionNo):null,
-   acknowledgesEventId:input.ack,actorUserId:auth.userId,originSessionId:auth.sessionId,requestKey:input.requestKey,bodyDigest:digest}});
+  const {tx,auth}=context;const {order,projects,eventPin}=bound;
+  const saved=await tx.xpPoDispatchEvent.create({data:eventPin});
+  if(!matchesXpDispatchEvent(saved,eventPin))deny();
   if(attachment&&stored){
    const doc=await tx.document.create({data:{id:randomUUID(),companyId:auth.companyId,documentTypeId:attachment.documentTypeId,fileName:attachment.fileName,mimeType:attachment.mimeType,fileSizeBytes:attachment.fileSizeBytes,checksum:attachment.checksum,storageProvider:stored.storageProvider,storageKey:stored.storageKey,uploadedByUserId:auth.userId}});
    await tx.xpPoDispatchAttachment.create({data:{eventId:saved.id,companyId:auth.companyId,purchaseOrderId:order.id,documentId:doc.id,checksum:attachment.checksum}});
