@@ -1,4 +1,5 @@
 import { apiRequest, apiUrl } from './client';
+import {parsePaymentRunHistory} from '../finance/payment-run-history-response';
 
 type Data<T> = { data: T };
 
@@ -619,13 +620,8 @@ export type PaymentDetail = {
   } | null;
 };
 
-export type PaymentRunHistory = {
-  projectId:string;
-  hasMore:boolean;
-  runs:{id:string;submittedAt:string;workflowCode:string;members:{paymentId:string;paymentNumber:string;amount:string;currencyCode:'THB';state:string}[]}[];
-};
 export const paymentApi = {
-  recentRuns: (projectId:string) => apiRequest<Data<PaymentRunHistory>>('/finance/projects/'+projectId+'/payment-runs',{cache:'no-store'}),
+  recentRuns: async (projectId:string) => parsePaymentRunHistory(await apiRequest<unknown>('/finance/projects/'+projectId+'/payment-runs',{cache:'no-store'}),projectId),
   projects: () =>
     apiRequest<Data<FinanceProject[]>>('/finance/payment-projects'),
   workflows: () =>
