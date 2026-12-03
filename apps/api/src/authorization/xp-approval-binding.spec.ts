@@ -7,8 +7,8 @@ import { bindXpApprovalSource } from './xp-approval-binding';
 const auth:AuthenticatedUserContext={sessionId:'session',userId:'checker',companyId:'company',email:'x@example.invalid',displayName:'Synthetic',
  roleCodes:['CHECKER'],permissions:['procurement.po.approve','inventory.receipt.approve'],csrfTokenHash:'synthetic'};
 function fixture(){
- const order={id:'po',poNumber:'PO1',scopeKind:'SINGLE_PROJECT',projectId:'project',supplierId:'supplier',cancelledAt:null,
- approvalInstanceId:'po-approval',createdByUserId:'maker',submittedByUserId:'submitter',submittedAt:new Date(),previousRevisionId:null};
+ const order={id:'po',companyId:'company',revisionNo:0,poNumber:'PO1',scopeKind:'SINGLE_PROJECT',projectId:'project',supplierId:'supplier',cancelledAt:null,
+ approvalInstanceId:'po-approval',approvalInstance:{id:'po-approval',companyId:'company',entityType:'PURCHASE_ORDER',entityId:'po',approvalState:'APPROVED',completedAt:new Date() as Date|null},createdByUserId:'maker',submittedByUserId:'submitter',submittedAt:new Date(),previousRevisionId:null};
  const receipt={id:'gr',projectId:'project',purchaseOrderId:'po',supplierId:'supplier',approvalInstanceId:'gr-approval',
  createdByUserId:'maker',submittedByUserId:'submitter',submittedAt:new Date(),postedAt:null,reversedAt:null,deliveryId:null as string|null};
  let family=[order];
@@ -31,8 +31,10 @@ function fixture(){
 }
 test('canonical PO and GR derive persisted makers, approval IDs and Project',async()=>{
  const f=fixture();
+ f.order.approvalInstance.approvalState='SUBMITTED';f.order.approvalInstance.completedAt=null;
  const po=await bindXpApprovalSource(f.context,f.access,'PURCHASE_ORDER','po','APPROVE');
  assert.deepEqual(po,{entityType:'PURCHASE_ORDER',entityId:'po',approvalInstanceId:'po-approval',makerUserIds:['maker','submitter'],projectIds:['project']});
+ f.order.approvalInstance.approvalState='APPROVED';f.order.approvalInstance.completedAt=new Date();
  const gr=await bindXpApprovalSource(f.context,f.access,'GOODS_RECEIPT','gr','APPROVE');
  assert.equal(gr.approvalInstanceId,'gr-approval');assert.deepEqual(gr.projectIds,['project']);
  const locks=f.calls.slice(-6);
@@ -63,4 +65,10 @@ test('contention fails before any row lock or decision; custody child locks befo
  assert.equal(denied.calls.length,1);
  const allowed=fixture();allowed.receipt.deliveryId='child';await bindXpApprovalSource(allowed.context,allowed.access,'GOODS_RECEIPT','gr','APPROVE');
  const locks=allowed.calls.slice(-3);assert.match(locks[0]!,/receiving_deliveries.*NOWAIT/);assert.match(locks[1]!,/goods_receipts/);assert.match(locks[2]!,/approval_instances/);
+});
+
+test('legacy binder rejects foreign historical approval and broken revision chain',async()=>{
+ for(const change of [(f:ReturnType<typeof fixture>)=>{f.order.approvalInstance.entityId='other';},(f:ReturnType<typeof fixture>)=>{f.order.revisionNo=2;},(f:ReturnType<typeof fixture>)=>{f.order.approvalInstance.approvalState='SUBMITTED';f.order.approvalInstance.completedAt=null;}]){
+  const f=fixture();change(f);await assert.rejects(bindXpApprovalSource(f.context,f.access,'GOODS_RECEIPT','gr','APPROVE'),{name:'ForbiddenException'});
+ }
 });
