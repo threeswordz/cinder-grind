@@ -24,6 +24,11 @@ export function verifyHrReplay(row:Replay,operation:string,canonical:Uint8Array,
 export async function existingHrUploadReceipt(row:Replay|null,canonical:()=>Uint8Array,fingerprint:(bytes:Uint8Array,keyId:string)=>{keyId:string;digest:string},expectedVersion:number,attachmentExists:(receipt:HrReceipt)=>Promise<boolean>){
  if(!row)return null;
  const receipt=verifyHrReplay(row,'DOCUMENT_UPLOAD',canonical(),fingerprint);
+ return validateHrUploadReceipt(receipt,expectedVersion,attachmentExists);
+}
+/** Same invariant for early replay and a receipt discovered inside the
+ * serialized write after preflight. The callback is transaction-local. */
+export async function validateHrUploadReceipt(receipt:HrReceipt,expectedVersion:number,attachmentExists:(receipt:HrReceipt)=>Promise<boolean>){
  if(receipt.version!==expectedVersion+1||!await attachmentExists(receipt))throw Error('HR_REPLAY_RECEIPT_INVALID');
  return receipt;
 }

@@ -1,5 +1,5 @@
 import {decodeHrPrivatePayload} from './hr-decrypted-custody';
-import {existingHrUploadReceipt,parseHrReplayReceipt} from './hr-replay-receipt';
+import {existingHrUploadReceipt,parseHrReplayReceipt,validateHrUploadReceipt} from './hr-replay-receipt';
 import { personLinkStatus } from './hr-person-link-status';
 import { settleHrUploadCustody } from './hr-upload-custody';
 import { withHrPinnedDownload } from './hr-download-custody';
@@ -87,7 +87,8 @@ export class HrService {
 
   private write(supplied: AuthenticatedUserContext, companyId: string, requestId: string, operation: string,
     body: unknown, requirements: Requirement[], action: (tx: Tx, auth: AuthenticatedUserContext) => Promise<Receipt>,
-    authorize?: (tx: Tx, auth: AuthenticatedUserContext) => Promise<void>) {
+    authorize?: (tx: Tx, auth: AuthenticatedUserContext) => Promise<void>,
+    validateReplay?: (tx:Tx,receipt:Receipt)=>Promise<Receipt>) {
     input.uuid(companyId); input.uuid(requestId);
     const createsEmployee = operation === 'EMPLOYEE_CREATE';
     // Capture canonical request authority before entering any retry.
@@ -143,7 +144,9 @@ export class HrService {
       if (previous) {
         if (previous.operation !== operation || previous.digest !== fingerprint.digest) throw conflict();
         await ensureCurrent();
-        try{return parseHrReplayReceipt(previous.receipt);}catch{throw conflict();}
+        let receipt:Receipt;
+        try{receipt=parseHrReplayReceipt(previous.receipt);}catch{throw conflict();}
+        return validateReplay?await validateReplay(tx,receipt):receipt;
       }
       const receipt = await action(tx, auth);
       await tx.hrReplay.create({ data: { companyId, actorUserId: auth.userId, requestId, operation,
@@ -400,6 +403,9 @@ export class HrService {
     const canonical = { employeeId, documentTypeId, expectedVersion,
       fileName: normalized.fileName, mimeType: normalized.mimeType,
       fileSizeBytes: file.buffer.length, fileFingerprint };
+    const attachmentExists=async(tx:Tx,receipt:Receipt)=>Boolean(await tx.hrDocumentAttachment.count({
+      where:{id:receipt.id,companyId,employeeId,version:receipt.version,document:{companyId,documentTypeId}},
+    }));
     // Existing immutable receipt: independently authorize, verify original
     // keyed body and scoped attachment before any storage side effect.
     // New requests still go through the original serialized write guard.
@@ -414,7 +420,7 @@ export class HrService {
         return await existingHrUploadReceipt(committed,
           ()=>Buffer.from(input.stable({operation:'DOCUMENT_UPLOAD',companyId,actorUserId:auth.userId,body:canonical}),'utf8'),
           (bytes,keyId)=>this.crypto.fingerprint(Buffer.isBuffer(bytes)?bytes:Buffer.from(bytes),keyId),
-          expectedVersion,async receipt=>Boolean(await tx.hrDocumentAttachment.count({where:{id:receipt.id,companyId,employeeId,version:receipt.version,document:{documentTypeId}}})));
+          expectedVersion,receipt=>attachmentExists(tx,receipt));
       }catch(error){
         if(error instanceof Error&&['HR_REPLAY_MISMATCH','HR_REPLAY_RECEIPT_INVALID'].includes(error.message))throw conflict();
         throw error;
@@ -457,6 +463,9 @@ export class HrService {
             attachmentId, version, documentId, encrypted: true,
           });
           return { id: attachmentId, version };
+        },undefined,async(tx,receipt)=>{
+          try{return await validateHrUploadReceipt(receipt,expectedVersion,value=>attachmentExists(tx,value));}
+          catch(error){if(error instanceof Error&&error.message==='HR_REPLAY_RECEIPT_INVALID')throw conflict();throw error;}
         }), () => this.storage.remove(stored.storageKey),
         // Domain conflicts/denials are definite rejections. A generic
         // database/network failure could be a lost commit acknowledgement.
