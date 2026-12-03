@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { open, readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { checkUuid } from './xp-check-key-file.mjs';
+import { strictEvidenceJson } from './sec-r7-strict-json.mjs';
 
 const sessionToken = /^[A-Za-z0-9_-]{43}$/;
 const storageKey = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -24,7 +25,9 @@ export async function readCheckRequest(input) {
       if (size > 8192) hold();
     }
     bytes = Buffer.concat(chunks, size);
-    const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    let value;
+    try { value = strictEvidenceJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes), 8192); }
+    catch { hold(); }
     if (!hasFields(value, ['companyId', 'sessionToken', 'csrfToken', 'childId', 'command']) ||
         !hasFields(value.command, ['requestKey', 'expectedRootVersion', 'reason'])) hold();
     const { companyId, childId, csrfToken, sessionToken: token, command } = value;
