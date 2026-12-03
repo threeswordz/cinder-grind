@@ -18,7 +18,7 @@ test('actual PostgreSQL canonical import: audit, exact scope, rollback and repla
  assert.equal(process.env.NODE_ENV,'test');assert.equal(process.env.DATA_INTAKE_CANONICAL_IMPORT_TEST,'YES');assert.equal(process.env.DATABASE_URL,url);assert.equal(process.env.XP_MIGRATION_DATABASE_URL,undefined);assert.equal(process.env.DIRECT_URL,undefined);requireFixtureUrl(url,identity);
  const {PrismaService}=require('../../apps/api/dist/prisma/prisma.service.js');
  const {MasterDataService}=require('../../apps/api/dist/master-data/master-data.service.js');
- const {AuditService}=require('../../apps/api/dist/audit/audit.service.js');
+ const {AuditService,sanitizeAuditValue}=require('../../apps/api/dist/audit/audit.service.js');
  const {persistXpTestSession}=require('../../apps/api/dist/authorization/xp-test-session.fixture.js');
  const db=new PrismaService({datasourceUrl:url});t.after(()=>db.$disconnect());
  assert.equal(await isDataIntakeFixture(db,identity),true);const [version]=await db.$queryRaw`SELECT current_setting('server_version_num') AS version`;assert.equal(version.version,'170011');assert.equal(await db.company.count(),0,'fresh owned database required');
@@ -44,25 +44,27 @@ test('actual PostgreSQL canonical import: audit, exact scope, rollback and repla
   const after=await snapshot();assert.equal(after.supplier.length,2);assert.deepEqual(after.supplier.find(r=>r.supplierCode==='KEEP'),initial.supplier[0]);assert.deepEqual(await snapshot(foreignCode,foreignId),other);
   const material=await db.material.findFirstOrThrow({where:{companyId,materialCode:'M1'},include:{defaultUom:true}});assert.equal(material.defaultUom.companyId,companyId);assert.equal(material.defaultUom.uomCode,'EA1');assert.notEqual(material.defaultUomId,otherUom.id);
   const rows=await db.auditLog.findMany({where:{correlationId:ctx.correlationId}});assert.equal(rows.length,4);assert.deepEqual(rows.map(r=>r.entityType).sort(),['CUSTOMER','MATERIAL','SUPPLIER','UNIT_OF_MEASURE']);
-  for(const r of rows){assert.equal(r.companyId,companyId);assert.equal(r.actorUserId,full.userId);assert.equal(r.action,'CREATE');assert.equal(r.newValues.id,r.entityId);assert.equal(r.newValues.companyId,companyId);}
+  const persisted={CUSTOMER:await db.customer.findFirstOrThrow({where:{companyId,customerCode:'C1'}}),SUPPLIER:await db.supplier.findFirstOrThrow({where:{companyId,supplierCode:'S1'}}),UNIT_OF_MEASURE:await db.unitOfMeasure.findFirstOrThrow({where:{companyId,uomCode:'EA1'}}),MATERIAL:material};
+  for(const r of rows){assert.equal(r.companyId,companyId);assert.equal(r.actorUserId,full.userId);assert.equal(r.action,'CREATE');assert.equal(r.entityId,persisted[r.entityType].id);assert.deepEqual(r.newValues,sanitizeAuditValue(persisted[r.entityType]));}
   assert.equal((await audit()).length,initialAudit.length+4);assert.deepEqual(await epochs(),initialEpochs);
  });
- const committed=await snapshot(),committedAudit=await audit();
+ const fullRows=async()=>Promise.all(['customer','supplier','unitOfMeasure','material'].map(async kind=>sorted(await db[kind].findMany({where:{companyId:{in:[companyId,foreignId]}}}))));
+ const committed=await snapshot(),committedAudit=await audit(),committedRows=await fullRows();
  await t.test('exact replay writes no rows or audit and changed source/physical target hold',async()=>{
   const replay=await execute(input,{master:service,context:ctx});assert.equal(replay.status,'SYNTHETIC_TRANSACTION_REPLAY_NOOP');assert.equal(replay.simulatedInsertCount,0);
   const reformatted=structuredClone(input);reformatted.source.supplier=reformatted.source.supplier.replaceAll('\n','\r\n');assert.equal((await execute(reformatted,{master:service,context:ctx})).status,'HOLD');
-  assert.equal((await execute({...input,expectedCompanyId:foreignId},{master:service,context:ctx})).status,'HOLD');assert.deepEqual(await snapshot(),committed);assert.deepEqual(await audit(),committedAudit);
+  assert.equal((await execute({...input,expectedCompanyId:foreignId},{master:service,context:ctx})).status,'HOLD');assert.deepEqual(await snapshot(),committed);assert.deepEqual(await audit(),committedAudit);assert.deepEqual(await fullRows(),committedRows);
  });
  await t.test('stale effective permissions and direct callback failure roll back rows AND audit',async()=>{
   const second=await plan(source('2'));assert.ok(second.expectedOwnedPlanFingerprint);
   assert.equal((await execute(second,{master:service,context:{auth:{...limited,permissions},correlationId:randomUUID()}})).status,'HOLD');
-  assert.deepEqual(await snapshot(),committed);assert.deepEqual(await audit(),committedAudit);
+  assert.deepEqual(await snapshot(),committed);assert.deepEqual(await audit(),committedAudit);assert.deepEqual(await fullRows(),committedRows);
   await assert.rejects(service.withOwnedCanonicalMasterCreateTransaction(ctx,target,async({tx,canonicalCreate})=>{await canonicalCreate('supplier',{companyCode,isActive:true,supplierCode:'ROLLBACK',supplierName:'Rollback',shortName:null});assert.equal(await tx.supplier.count({where:{companyId,supplierCode:'ROLLBACK'}}),1);assert.equal(await tx.auditLog.count({where:{companyId,correlationId:ctx.correlationId}}),5);throw Error('intentional fixture rollback');}),/intentional fixture rollback/);
-  assert.deepEqual(await snapshot(),committed);assert.deepEqual(await audit(),committedAudit);
+  assert.deepEqual(await snapshot(),committed);assert.deepEqual(await audit(),committedAudit);assert.deepEqual(await fullRows(),committedRows);
  });
  await t.test('unsupported new category, target drift and revoked session cannot write',async()=>{
   const unsupported=source('3');unsupported.employee+=`${companyCode},E3,Employee,,true\n`;const bad=await plan(unsupported);assert.equal(bad.expectedOwnedPlanFingerprint,null);assert.equal((await execute(bad,{master:service,context:ctx})).status,'HOLD');
   const second=await plan(source('2'));await db.supplier.updateMany({where:{companyId,supplierCode:'KEEP'},data:{supplierName:'Drift'}});const drift=await snapshot();assert.equal((await execute(second,{master:service,context:ctx})).status,'HOLD');assert.deepEqual(await snapshot(),drift);await db.supplier.updateMany({where:{companyId,supplierCode:'KEEP'},data:{supplierName:'Target only'}});
-  await db.userSession.update({where:{id:full.sessionId},data:{revokedAt:new Date()}});assert.equal((await execute(second,{master:service,context:ctx})).status,'HOLD');assert.deepEqual(await snapshot(),committed);assert.deepEqual(await audit(),committedAudit);assert.deepEqual(await snapshot(foreignCode,foreignId),other);assert.deepEqual(await epochs(),initialEpochs);
+  const restoredRows=await fullRows();await db.userSession.update({where:{id:full.sessionId},data:{revokedAt:new Date()}});assert.equal((await execute(second,{master:service,context:ctx})).status,'HOLD');assert.deepEqual(await snapshot(),committed);assert.deepEqual(await audit(),committedAudit);assert.deepEqual(await fullRows(),restoredRows);assert.deepEqual(await snapshot(foreignCode,foreignId),other);assert.deepEqual(await epochs(),initialEpochs);
  });
 });
