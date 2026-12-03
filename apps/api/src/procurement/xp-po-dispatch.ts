@@ -10,6 +10,7 @@ import {AuditService} from '../audit/audit.service';
 import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
 import {bindXpPoFamily} from './xp-po-lifecycle';
 import {approvedPoPdfFilename} from './purchase-order-pdf';
+import {verifyXpDispatchReplayEvidence} from './xp-dispatch-replay-evidence';
 
 type Command=Readonly<{requestKey:string;orderId:string;kind:'DISPATCH'|'ACKNOWLEDGMENT';channel:'EMAIL'|'LINE';
  recipient:string;evidenceReference:string;acknowledgesEventId?:string|null}>;
@@ -97,7 +98,19 @@ export function normalizeXpDispatchAttachment(documentTypeId:string,file:{origin
 export async function uploadXpPoDispatch(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,audit:AuditService,storage:DocumentStorage,policy:DocumentPolicyService,command:Command,documentTypeId:string,file:{originalname:string;mimetype:string;size:number;buffer:Buffer}){
  const input=normalize(command),{bytes,attachment}=normalizeXpDispatchAttachment(documentTypeId,file,policy);
  const checked=await withXpAuthorityRead(prisma,request,c=>bindDispatch(c,access,input,attachment));
- if(checked.replayId)return {id:checked.replayId};
+ const verifyReplay=async(id:string)=>{
+  const snapshot=()=>withXpAuthorityRead(prisma,request,async c=>{
+   const bound=await bindDispatch(c,access,input,attachment);
+   if(bound.replayId!==id)deny();
+   const pin=await readXpDispatchEvidenceInFence(c,bound.order.id,bound.projects,id);
+   if(!pin)deny();
+   return pin;
+  });
+  try{await verifyXpDispatchReplayEvidence(attachment,snapshot,key=>storage.read(key));}
+  catch(error){if(error instanceof Error&&error.message==='XP_DISPATCH_REPLAY_EVIDENCE_HOLD')deny();throw error;}
+  return {id};
+ };
+ if(checked.replayId)return verifyReplay(checked.replayId);
  let stored:StoredDocument|undefined,callbackReturned=false;
  try{
   stored=await storage.put(bytes);const prepared=stored;
@@ -108,7 +121,10 @@ export async function uploadXpPoDispatch(prisma:PrismaService,request:Authentica
    const saved=await saveDispatch(c,audit,input,bound,attachment,prepared);callbackReturned=true;
    return {...saved,used:true};
   });
-  if(!result.used)await storage.remove(prepared.storageKey);
+  if(!result.used){
+   await storage.remove(prepared.storageKey);stored=undefined;
+   return await verifyReplay(result.id);
+  }
   return {id:result.id};
  }catch(error){if(stored&&!callbackReturned)await storage.remove(stored.storageKey);throw error;}
 }
