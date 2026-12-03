@@ -142,6 +142,12 @@ test('ACC01 synthetic native journal persistence; exact atomic amounts, Company 
    assert.ok((await service.balance(auth,period2.id)).every(row=>row.net==='0.00'));
    await assert.rejects(service.post(auth,draftCommand));
    const next=await service.saveDraft(auth,{draftId:randomUUID(),expectedVersion:1,command:{...draftCommand,lines:draftCommand.lines.map(l=>({...l,amount:'11.00'}))}});
+   const beforeClose=await service.closePreflight(auth,period2.id);
+   assert.equal(beforeClose.latestDraftCount,1);assert.equal(beforeClose.latestUnpostedDraftCount,1);
+   assert.equal(beforeClose.sealedJournalCount,2);assert.equal(beforeClose.totalDebit,'20.02');assert.equal(beforeClose.totalCredit,'20.02');
+   assert.equal(beforeClose.closeAuthorized,false);assert.equal(beforeClose.writeCount,0);
+   await assert.rejects(service.closePreflight(auth,foreignPeriod.id));
+   await assert.rejects(service.closePreflight({...auth,companyId:b.id},period2.id));
    await assert.rejects(service.postDraft(auth,initialDraft.id,1));
    await assert.rejects(db.glJournalDraft.update({where:{id:next.id},data:{version:99}}));
    await assert.rejects(service.draftById({...auth,companyId:b.id},next.id));
@@ -154,6 +160,10 @@ test('ACC01 synthetic native journal persistence; exact atomic amounts, Company 
    await assert.rejects(service.drafts({...auth,companyId:b.id},period2.id));
    assert.equal((await service.journalBySource(auth,draftCommand.sourceEventKey)).draftRevisionId,next.id);
    assert.equal((await service.balance(auth,period2.id)).find(row=>row.accountId===debit.id)?.net,'11.00');
+   const afterClose=await service.closePreflight(auth,period2.id);
+   assert.equal(afterClose.latestDraftCount,1);assert.equal(afterClose.latestUnpostedDraftCount,0);
+   assert.equal(afterClose.sealedJournalCount,3);assert.equal(afterClose.totalDebit,'31.02');assert.equal(afterClose.totalCredit,'31.02');
+   assert.equal(afterClose.closeAuthorized,false);assert.equal(afterClose.actualFinancialClose,false);
    await assert.rejects(service.saveDraft(auth,{draftId:randomUUID(),expectedVersion:2,command:draftCommand}));
    await db.rolePermission.deleteMany({where:{roleId:role.id,permissionId:grants[2]!.id}});
    await assert.rejects(service.post(auth,command));

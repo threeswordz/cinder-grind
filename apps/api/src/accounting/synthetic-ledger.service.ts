@@ -5,6 +5,7 @@ import {PrismaService} from '../prisma/prisma.service';
 import {AuditService} from '../audit/audit.service';
 import {satangText,thbSatang,validateJournal,trialBalance,trialBalanceExport,type JournalLine} from './ledger-contract';
 import * as input from '../hr/hr-input';
+import {observeSyntheticClose} from './close-preflight';
 import {ProjectAccessService} from '../projects/project-access.service';
 import {ProjectScopeService} from '../authorization/project-scope.service';
 import {AuthorizationService} from '../authorization/authorization.service';
@@ -306,6 +307,30 @@ export class SyntheticLedgerService {
    if(journals.length>1000)throw conflict(); // never silently truncate a balance
    const lines=journals.map(j=>j.lines.map(l=>({companyId:l.companyId,accountId:l.accountId,side:input.choice(l.side,['DEBIT','CREDIT'] as const),amount:satangText(l.amountSatang)})));
    return {companyId,period,lines};
+ }
+ /** Read-only technical observations, scoped to the existing synthetic rule.
+  * All counts and canonical sealed movements use the same transaction snapshot.
+  * Does not decide close eligibility or change the existing lock contract. */
+ async closePreflight(supplied:AuthenticatedUserContext,periodId:string){
+  input.uuid(periodId);
+  return this.transaction(async tx=>{
+   const {companyId,period,lines}=await this.readPeriodMovements(tx,supplied,periodId);
+   const ruleRevisionId=this.scope.ruleRevisionId;
+   const drafts=await tx.glJournalDraft.findMany({where:{companyId,ruleRevisionId},take:1001,
+    select:{id:true,companyId:true,periodId:true,ruleRevisionId:true,sourceEventKey:true,version:true}});
+   const journals=await tx.glJournal.findMany({where:{companyId,periodId,ruleRevisionId,sourceType},take:1001,
+    select:{id:true,companyId:true,periodId:true,ruleRevisionId:true,sourceEventKey:true,sealedAt:true,draftRevisionId:true}});
+   const ids=[...new Set(lines.flatMap(j=>j.map(l=>l.accountId)))];
+   if(ids.length>1000)throw conflict();
+   const accounts=await tx.glAccount.findMany({where:{companyId,id:{in:ids}},select:{id:true,companyId:true,code:true,name:true,accountType:true}});
+   if(accounts.length!==ids.length)throw conflict();
+   try{
+    const observed=observeSyntheticClose({companyId,periodId,ruleRevisionId,closedAt:period.closedAt},drafts,journals);
+    const movement=trialBalanceExport(companyId,lines,accounts);
+    if(observed.sealedJournalCount!==movement.journalCount)throw Error('GL_CLOSE_EVIDENCE_INVALID');
+    return {...observed,basis:movement.basis,currencyCode:movement.currencyCode,totalDebit:movement.totalDebit,totalCredit:movement.totalCredit,balanced:movement.balanced};
+   }catch{throw conflict();}
+  });
  }
  async balance(supplied:AuthenticatedUserContext,periodId:string){
   input.uuid(periodId);
