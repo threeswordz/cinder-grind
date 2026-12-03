@@ -2,7 +2,8 @@ import { useLayoutEffect, useState } from 'react';
 import { Alert, Button, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
 import { ApiError } from '../api/client';
 import { revealHrEmploymentReason, type HrEmploymentHistory } from './hr-api';
-import { createEmploymentRevealGate, type EmploymentReveal } from './hr-employment-reveal-policy';
+import type {EmploymentReveal} from './hr-employment-reveal-policy';
+import {createHrRevealRequest} from './hr-reveal-request';
 
 type Language = 'en' | 'th' | 'zh-TW';
 const labels={
@@ -15,7 +16,7 @@ export function HrEmploymentEvidence(props:Props){
   return <EvidenceScope key={JSON.stringify([props.userId,props.companyId,props.employeeId,props.history.employment?.currentVersion])} {...props}/>;
 }
 function EvidenceScope({companyId,employeeId,history,language,revalidating,refreshAuthority}:Props){
-  const t=labels[language], [gate]=useState(createEmploymentRevealGate);
+  const t=labels[language], [gate]=useState(createHrRevealRequest);
   const [selected,setSelected]=useState('');
   const [revealed,setRevealed]=useState<{revisionId:string;value:EmploymentReveal}|null>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState(false);
@@ -36,14 +37,14 @@ function EvidenceScope({companyId,employeeId,history,language,revalidating,refre
     const token=gate.begin(), revisionId=selected;
     setRevealed(null);setBusy(true);setError(false);
     try {
-      const value=await revealHrEmploymentReason(companyId,employeeId,revisionId);
+      const value=await revealHrEmploymentReason(companyId,employeeId,revisionId,token);
       if(gate.accepts(token)&&visible())setRevealed({revisionId,value});
     } catch(failure) {
       if(gate.accepts(token)){
         setError(true);
         if(failure instanceof ApiError&&[401,403,404].includes(failure.status))refreshAuthority();
       }
-    } finally {if(gate.accepts(token))setBusy(false);}
+    } finally {if(gate.accepts(token)){gate.finish(token);setBusy(false);}}
   };
   if(!rows.length)return null;
   return <Paper variant="outlined" sx={{p:2}}><Stack spacing={2}>

@@ -9,11 +9,16 @@ export function readSessionCookie(cookieHeader: string | undefined): string | nu
   for (const part of cookieHeader.split(';')) {
     const trimmed = part.trim();
     const separator = trimmed.indexOf('=');
-    if (separator <= 0) continue;
-
+    if (separator < 0) {
+      if (trimmed === SESSION_COOKIE_NAME) return null;
+      continue;
+    }
+    if (separator === 0) continue;
     const name = trimmed.slice(0, separator);
-    if (name !== SESSION_COOKIE_NAME) continue;
-
+    if (name.trim() !== SESSION_COOKIE_NAME) continue;
+    // Reject noncanonical names instead of treating an ambiguous second
+    // session credential as an unrelated cookie.
+    if (name !== SESSION_COOKIE_NAME) return null;
     const value = trimmed.slice(separator + 1);
     // Duplicate session cookies are ambiguous (including identical values).
     if (sessionToken !== null || !SAFE_COOKIE_VALUE.test(value)) return null;
@@ -32,6 +37,7 @@ export function buildSessionCookie(
     throw new Error('Session token contains characters that are not cookie-safe.');
   }
 
+  if (!Number.isFinite(maxAgeSeconds)) throw new Error('Session cookie age must be finite.');
   const boundedMaxAge = Math.max(0, Math.floor(maxAgeSeconds));
   return [
     `${SESSION_COOKIE_NAME}=${token}`,

@@ -1,3 +1,5 @@
+import {assertHrCaptureReadback} from './hr-capture-readback';
+import {decodePayrollEvidence} from '../hr-payroll-canonical-input';
 import {resolveActualCapture} from './hr-actual-capture-receipt';
 import { runHrRequestTransaction } from './hr-request-transaction';
 import { matchesCommittedHrRequest, resolveHrRequestReplay } from './hr-request-replay';
@@ -117,7 +119,8 @@ export class SyntheticSiteLeaveService {
       const saved=await tx.hrActualOvertimeEvidence.findUnique({where:{revisionId_workDate:{revisionId:row.id,workDate:d.workDate}}});
       const eligible=current&&state==='APPROVED'&&row.operation!=='CANCELLATION';
       if(!saved)return {workDate,capturedMinutes:null,status:eligible?'NOT_CAPTURED' as const:'NOT_AVAILABLE' as const};
-      if(saved.companyId!==s.companyId||saved.requestedMinutes!==d.requestedOvertimeMinutes)throw conflict();
+      try{assertHrCaptureReadback(saved,{companyId:s.companyId,revisionId:row.id,actorUserId:s.maker.userId,workDate:d.workDate,requestedMinutes:d.requestedOvertimeMinutes},decodePayrollEvidence);}
+      catch{throw conflict();}
       if(!eligible)return {workDate,capturedMinutes:saved.actualMinutes,status:'HISTORICAL_REQUEST' as const};
       // Recompute validity using canonical source pins in this same snapshot.
       // Do not disclose source IDs, intervals, actor IDs or private reasons.

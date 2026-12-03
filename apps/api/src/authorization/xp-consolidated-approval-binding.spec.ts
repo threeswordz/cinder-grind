@@ -13,8 +13,11 @@ function fixture(){
  const header={companyId:company,poNumber:'PO1',scopeKind:'CONSOLIDATED',projectId:null as string|null,
   supplierId:supplier,currencyCode:'THB',cancelledAt:null,approvalInstanceId:'approval',
   createdByUserId:'maker',submittedByUserId:'submitter',submittedAt:new Date()};
- const family=[{...header,id:A,revisionNo:0,previousRevisionId:null as string|null,lines:[line(P),line(Q)]},
-  {...header,id:B,revisionNo:1,previousRevisionId:A,lines:[line(Q),line(R)]}];
+ const approval=(entityId:string,id:string,approvalState:string)=>({id,companyId:company,entityType:'PURCHASE_ORDER',entityId,approvalState,
+  completedAt:approvalState==='SUBMITTED'?null:new Date()});
+ const family=[{...header,id:A,revisionNo:0,previousRevisionId:null as string|null,approvalInstanceId:'predecessor-approval',
+  approvalInstance:approval(A,'predecessor-approval','APPROVED'),lines:[line(P),line(Q)]},
+  {...header,id:B,revisionNo:1,previousRevisionId:A,approvalInstance:approval(B,'approval','SUBMITTED'),lines:[line(Q),line(R)]}];
  const visible=[{id:P},{id:Q},{id:R}];
  const calls:string[]=[];
  let busy=false, missingLock=false;
@@ -48,6 +51,8 @@ test('missing predecessor Project, mixed kind, invalid ancestry, maker and lost 
   (f:ReturnType<typeof fixture>)=>{f.visible.shift();},
   (f:ReturnType<typeof fixture>)=>{f.family[0]!.scopeKind='SINGLE_PROJECT';},
   (f:ReturnType<typeof fixture>)=>{f.family[1]!.previousRevisionId=null;},
+  (f:ReturnType<typeof fixture>)=>{f.family[0]!.approvalInstance.approvalState='SUBMITTED';f.family[0]!.approvalInstance.completedAt=null;},
+  (f:ReturnType<typeof fixture>)=>{f.family[0]!.approvalInstance.entityId=B;},
   (f:ReturnType<typeof fixture>)=>{f.family[1]!.submittedByUserId='checker';},
   (f:ReturnType<typeof fixture>)=>{f.loseLock();},
   (f:ReturnType<typeof fixture>)=>{f.auth.permissions=[];},

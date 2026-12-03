@@ -1,6 +1,7 @@
 // Reconcile a bounded, already-extracted operational request/error slice.
 // Do not print raw log fields, identifiers or paths; no containment claim.
 import {assessRequestLogs} from './sec05-request-log-preflight.mjs';
+import {strictEvidenceJson} from './sec-r7-strict-json.mjs';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const maxBytes=2_000_000,maxRows=10_000;
 export function reconcileErrors(text){
@@ -10,7 +11,7 @@ export function reconcileErrors(text){
  const lines=text.trim().split(/\r?\n/);if(lines.length>maxRows){gaps.add('INPUT_HOLD');return result();}
  const requests=[],errors=new Map(),completed=new Map();
  for(const line of lines){
-  let x;try{x=JSON.parse(line);}catch{gaps.add('JSON_HOLD');continue;}
+  let x;try{x=strictEvidenceJson(line);}catch{gaps.add('JSON_HOLD');continue;}
   if(!x||typeof x!=='object'||Array.isArray(x)){gaps.add('RECORD_HOLD');continue;}
   if(x.event==='http.unhandled_error'){
    if(Object.keys(x).sort().join(',')!=='correlationId,errorName,event,path,timestamp'||typeof x.errorName!=='string'||!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(x.errorName)||typeof x.correlationId!=='string'||!uuid.test(x.correlationId)||typeof x.path!=='string'||!x.path.startsWith('/api/v1/')||x.path.length>2048||/[?#\s\x00-\x1f\x7f]/.test(x.path)||typeof x.timestamp!=='string'||!Number.isFinite(Date.parse(x.timestamp))||new Date(x.timestamp).toISOString()!==x.timestamp){gaps.add('ERROR_SHAPE_HOLD');continue;}

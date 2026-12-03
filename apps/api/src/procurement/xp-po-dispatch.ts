@@ -3,6 +3,7 @@ import {DocumentStorage,StoredDocument} from '../documents/document-storage';
 import {DocumentPolicyService} from '../documents/document-policy.service';
 import {XpAuthorityReadTransaction} from '../authorization/xp-authority-transaction';
 import {ConflictException,ForbiddenException} from '@nestjs/common';
+import {Prisma} from '@prisma/client';
 import {PrismaService} from '../prisma/prisma.service';
 import {AuthenticatedUserContext} from '../auth/auth.types';
 import {ProjectAccessService} from '../projects/project-access.service';
@@ -11,6 +12,8 @@ import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
 import {bindXpPoFamily} from './xp-po-lifecycle';
 import {approvedPoPdfFilename} from './purchase-order-pdf';
 import {verifyXpDispatchReplayEvidence} from './xp-dispatch-replay-evidence';
+import {matchesXpDispatchEvent,matchesXpDispatchAckSource} from './xp-dispatch-event-integrity';
+import {runXpDispatchOnce} from './xp-dispatch-transaction';
 
 type Command=Readonly<{requestKey:string;orderId:string;kind:'DISPATCH'|'ACKNOWLEDGMENT';channel:'EMAIL'|'LINE';
  recipient:string;evidenceReference:string;acknowledgesEventId?:string|null}>;
@@ -27,6 +30,13 @@ function normalize(input:Command){
  return {requestKey:input.requestKey,orderId:input.orderId,kind:input.kind,channel:input.channel,recipient,evidenceReference,ack};
 }
 
+// Map only confirmed DB transaction aborts to the existing conflict code.
+// No automatic retry and no new storage cleanup or ambiguous-commit behavior.
+function dispatchTransaction<T>(prisma:PrismaService,request:AuthenticatedUserContext,work:(c:XpAuthorityReadTransaction)=>Promise<T>):Promise<T>{
+ return runXpDispatchOnce(()=>withXpAuthorityRead(prisma,request,work),
+  error=>error instanceof Prisma.PrismaClientKnownRequestError?error:undefined,
+  ()=>new ConflictException({code:'XP_PO_RETRY',detail:'Retry the complete operation.'}));
+}
 type Attachment={documentTypeId:string;fileName:string;mimeType:string;fileSizeBytes:number;checksum:string};
 const hash=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 async function bindDispatch(context:XpAuthorityReadTransaction,access:ProjectAccessService,input:ReturnType<typeof normalize>,attachment?:Attachment){
@@ -42,12 +52,20 @@ async function bindDispatch(context:XpAuthorityReadTransaction,access:ProjectAcc
   const projectIds=[...new Set(order.lines.map(l=>l.allocationProjectId))].sort();
   if(projectIds.length<2||projectIds.some(p=>!p||!bound.projectIds.includes(p)))deny();
   const projects=projectIds as string[];
+  const pdfFileName=approvedPoPdfFilename(order.poNumber,order.displayNumber,order.revisionNo);
+  const eventPin={companyId:auth.companyId,purchaseOrderId:order.id,projectIds:projects,
+   kind:input.kind,channel:input.channel,recipient:input.recipient,evidenceReference:input.evidenceReference,
+   pdfFileName:input.kind==='DISPATCH'?pdfFileName:null,acknowledgesEventId:input.ack,
+   actorUserId:auth.userId,originSessionId:auth.sessionId,requestKey:input.requestKey,bodyDigest:digest};
+  if(input.kind==='ACKNOWLEDGMENT'){
+   const sent=await tx.xpPoDispatchEvent.findFirst({where:{id:input.ack!,companyId:auth.companyId,purchaseOrderId:order.id,kind:'DISPATCH'}});
+   if(!sent||!matchesXpDispatchAckSource(sent,{id:input.ack!,companyId:auth.companyId,purchaseOrderId:order.id,projectIds:projects,pdfFileName}))deny();
+  }
   const prior=await tx.xpPoDispatchEvent.findUnique({where:{companyId_actorUserId_requestKey:{
    companyId:auth.companyId,actorUserId:auth.userId,requestKey:input.requestKey}}});
   if(prior){
-   if(prior.purchaseOrderId!==order.id||prior.originSessionId!==auth.sessionId||prior.bodyDigest!==digest||
-    JSON.stringify(prior.projectIds)!==JSON.stringify(projects))deny();
-   return {order,projects,digest,replayId:prior.id};
+   if(!matchesXpDispatchEvent(prior,eventPin))deny();
+   return {order,projects,eventPin,replayId:prior.id};
   }
   if(input.kind==='DISPATCH'){
    if(order.cancelledAt||order.approvalInstance?.approvalState!=='APPROVED'||
@@ -55,19 +73,14 @@ async function bindDispatch(context:XpAuthorityReadTransaction,access:ProjectAcc
    const approval=await tx.approvalInstance.findFirst({where:{id:order.approvalInstanceId??'',companyId:auth.companyId,
     entityType:'PURCHASE_ORDER',entityId:order.id,approvalState:'APPROVED'},select:{completedAt:true}});
    if(!approval?.completedAt)deny();
-  }else{
-   const sent=await tx.xpPoDispatchEvent.findFirst({where:{id:input.ack!,companyId:auth.companyId,purchaseOrderId:order.id,kind:'DISPATCH'}});
-   if(!sent||JSON.stringify(sent.projectIds)!==JSON.stringify(projects))deny();
   }
   if(attachment&&!await tx.documentType.findFirst({where:{id:attachment.documentTypeId,companyId:auth.companyId,isActive:true},select:{id:true}}))deny();
-  return {order,projects,digest,replayId:null};
+  return {order,projects,eventPin,replayId:null};
 }
 async function saveDispatch(context:XpAuthorityReadTransaction,audit:AuditService,input:ReturnType<typeof normalize>,bound:Awaited<ReturnType<typeof bindDispatch>>,attachment?:Attachment,stored?:StoredDocument){
-  const {tx,auth}=context;const {order,projects,digest}=bound;
-  const saved=await tx.xpPoDispatchEvent.create({data:{companyId:auth.companyId,purchaseOrderId:order.id,projectIds:projects,
-   kind:input.kind,channel:input.channel,recipient:input.recipient,evidenceReference:input.evidenceReference,
-   pdfFileName:input.kind==='DISPATCH'?approvedPoPdfFilename(order.poNumber,order.displayNumber,order.revisionNo):null,
-   acknowledgesEventId:input.ack,actorUserId:auth.userId,originSessionId:auth.sessionId,requestKey:input.requestKey,bodyDigest:digest}});
+  const {tx,auth}=context;const {order,projects,eventPin}=bound;
+  const saved=await tx.xpPoDispatchEvent.create({data:eventPin});
+  if(!matchesXpDispatchEvent(saved,eventPin))deny();
   if(attachment&&stored){
    const doc=await tx.document.create({data:{id:randomUUID(),companyId:auth.companyId,documentTypeId:attachment.documentTypeId,fileName:attachment.fileName,mimeType:attachment.mimeType,fileSizeBytes:attachment.fileSizeBytes,checksum:attachment.checksum,storageProvider:stored.storageProvider,storageKey:stored.storageKey,uploadedByUserId:auth.userId}});
    await tx.xpPoDispatchAttachment.create({data:{eventId:saved.id,companyId:auth.companyId,purchaseOrderId:order.id,documentId:doc.id,checksum:attachment.checksum}});
@@ -81,7 +94,7 @@ async function saveDispatch(context:XpAuthorityReadTransaction,audit:AuditServic
 }
 export async function recordXpPoDispatch(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,audit:AuditService,command:Command){
  const input=normalize(command);
- return withXpAuthorityRead(prisma,request,async context=>{
+ return dispatchTransaction(prisma,request,async context=>{
   const bound=await bindDispatch(context,access,input);
   return bound.replayId?{id:bound.replayId}:saveDispatch(context,audit,input,bound);
  });
@@ -97,9 +110,9 @@ export function normalizeXpDispatchAttachment(documentTypeId:string,file:{origin
 // commit together. Never adopt an existing document or claim external delivery.
 export async function uploadXpPoDispatch(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,audit:AuditService,storage:DocumentStorage,policy:DocumentPolicyService,command:Command,documentTypeId:string,file:{originalname:string;mimetype:string;size:number;buffer:Buffer}){
  const input=normalize(command),{bytes,attachment}=normalizeXpDispatchAttachment(documentTypeId,file,policy);
- const checked=await withXpAuthorityRead(prisma,request,c=>bindDispatch(c,access,input,attachment));
+ const checked=await dispatchTransaction(prisma,request,c=>bindDispatch(c,access,input,attachment));
  const verifyReplay=async(id:string)=>{
-  const snapshot=()=>withXpAuthorityRead(prisma,request,async c=>{
+  const snapshot=()=>dispatchTransaction(prisma,request,async c=>{
    const bound=await bindDispatch(c,access,input,attachment);
    if(bound.replayId!==id)deny();
    const pin=await readXpDispatchEvidenceInFence(c,bound.order.id,bound.projects,id);
@@ -115,7 +128,7 @@ export async function uploadXpPoDispatch(prisma:PrismaService,request:Authentica
  try{
   stored=await storage.put(bytes);const prepared=stored;
   if(prepared.storageProvider!=='LOCAL'||hash(await storage.read(prepared.storageKey))!==attachment.checksum)deny();
-  const result=await withXpAuthorityRead(prisma,request,async c=>{
+  const result=await dispatchTransaction(prisma,request,async c=>{
    const bound=await bindDispatch(c,access,input,attachment);
    if(bound.replayId)return {id:bound.replayId,used:false};
    const saved=await saveDispatch(c,audit,input,bound,attachment,prepared);callbackReturned=true;
@@ -171,10 +184,10 @@ async function dispatchEvidenceSnapshot(context:XpAuthorityReadTransaction,acces
 }
 export async function downloadXpPoDispatchEvidence(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,audit:AuditService,storage:DocumentStorage,orderId:string,eventId:string){
  if(!uuid.test(orderId)||!uuid.test(eventId))deny();
- const prepared=await withXpAuthorityRead(prisma,request,c=>dispatchEvidenceSnapshot(c,access,orderId,eventId));
+ const prepared=await dispatchTransaction(prisma,request,c=>dispatchEvidenceSnapshot(c,access,orderId,eventId));
  const bytes=Buffer.from(await storage.read(prepared.storageKey));
  if(bytes.length!==prepared.fileSizeBytes||hash(bytes)!==prepared.checksum)deny();
- return withXpAuthorityRead(prisma,request,async c=>{
+ return dispatchTransaction(prisma,request,async c=>{
   const current=await dispatchEvidenceSnapshot(c,access,orderId,eventId);
   if(JSON.stringify(prepared)!==JSON.stringify(current))deny();
   await audit.record({auth:c.auth,entityType:'DOCUMENT',entityId:current.documentId,action:'DOWNLOAD',

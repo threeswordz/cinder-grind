@@ -1,5 +1,6 @@
 import {createHash as closeEvidenceHash} from 'node:crypto';
 import {closeEvidencePayload} from './close-evidence-payload';
+import {closeReviewContent} from './close-review-content';
 import {closeReviewPin,runReviewedClose} from './close-review-guard';
 import {ConflictException,NotFoundException,UnprocessableEntityException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
@@ -329,9 +330,9 @@ export class SyntheticLedgerService {
    const {companyId,period,lines,sealedJournals}=await this.readPeriodMovements(tx,supplied,periodId);
    const ruleRevisionId=this.scope.ruleRevisionId;
    const drafts=await tx.glJournalDraft.findMany({where:{companyId,ruleRevisionId},take:1001,
-    select:{id:true,companyId:true,periodId:true,ruleRevisionId:true,sourceEventKey:true,version:true,postingDate:true}});
+    select:{id:true,companyId:true,periodId:true,ruleRevisionId:true,sourceEventKey:true,version:true,postingDate:true,makerUserId:true,lines:true}});
    const journals=await tx.glJournal.findMany({where:{companyId,periodId,ruleRevisionId,sourceType},take:1001,
-    select:{id:true,companyId:true,periodId:true,ruleRevisionId:true,sourceEventKey:true,sealedAt:true,draftRevisionId:true,postingDate:true,reversesJournalId:true}});
+    select:{id:true,companyId:true,periodId:true,ruleRevisionId:true,sourceEventKey:true,sealedAt:true,draftRevisionId:true,postingDate:true,reversesJournalId:true,lines:{take:1001,select:{id:true,companyId:true,journalId:true,lineNo:true,accountId:true,projectId:true,side:true,amountSatang:true}}}});
    const ids=[...new Set(lines.flatMap(j=>j.map(l=>l.accountId)))];
    if(ids.length>1000)throw conflict();
    const accounts=await tx.glAccount.findMany({where:{companyId,id:{in:ids}},select:{id:true,companyId:true,code:true,name:true,accountType:true}});
@@ -340,7 +341,9 @@ export class SyntheticLedgerService {
     const observed=observeSyntheticClose({companyId,periodId,ruleRevisionId,closedAt:period.closedAt},drafts,journals);
     const movement=trialBalanceExport(companyId,lines,accounts);
     if(observed.sealedJournalCount!==movement.journalCount)throw Error('GL_CLOSE_EVIDENCE_INVALID');
-    const evidenceFingerprint=closeEvidenceHash('sha256').update(closeEvidencePayload({companyId,periodId,ruleRevisionId,startDate:period.startDate,endDate:period.endDate,closedAt:period.closedAt},drafts,journals,sealedJournals.flatMap(j=>j.lines))).digest('hex');
+    const original=closeEvidencePayload({companyId,periodId,ruleRevisionId,startDate:period.startDate,endDate:period.endDate,closedAt:period.closedAt},drafts,journals,sealedJournals.flatMap(j=>j.lines));
+    const content=closeReviewContent(companyId,drafts,journals,accounts);
+    const evidenceFingerprint=closeEvidenceHash('sha256').update(JSON.stringify([original,content])).digest('hex');
     return {...observed,evidenceFingerprint,basis:movement.basis,currencyCode:movement.currencyCode,totalDebit:movement.totalDebit,totalCredit:movement.totalCredit,balanced:movement.balanced};
    }catch{throw conflict();}
  }

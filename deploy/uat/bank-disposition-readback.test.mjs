@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createOwnedDispositionFixture} from './bank-disposition-fixture.mjs';
+import {reviewSyntheticCorrection} from './bank-correction-review.mjs';
+import {reconcileSyntheticBankPayments as reconcile} from './bank-reconciliation.mjs';
+import {verifyDispositionReadback as verify} from './bank-disposition-readback.mjs';
+const scope={companyCode:'SYN_COMPANY',accountCode:'SYN_BANK',currency:'THB'};
+const row=(id,reference,satang)=>({...scope,id,date:'2026-12-01',direction:'OUTBOUND',satang,reference});
+const first={...scope,fromDate:'2026-12-01',toDate:'2026-12-02',bank:[row('B1',null,'100'),row('B2',null,'200'),row('B3','PRIVATE_SYN_REFERENCE','300')],payments:[{...row('P1','R1','100'),state:'APPROVED',cancelled:false},{...row('P2','R2','200'),state:'APPROVED',cancelled:false}]};
+const middle={...first,bank:[row('B1','R1','100'),first.bank[1],first.bank[2]]};
+const last={...middle,bank:[middle.bank[0],row('B2','R2','200'),middle.bank[2]]};
+const input=(before,after)=>({before,after,pins:{before:reconcile(before).sourceFingerprint,after:reconcile(after).sourceFingerprint}});
+const inputs=[{operationId:'one',input:input(first,middle)},{operationId:'two',input:input(middle,last)}];
+const withStore=fn=>{const db=createOwnedDispositionFixture(reviewSyntheticCorrection);try{for(const r of [...inputs].reverse())db.record(r.operationId,r.input);return fn(db,db.reopen());}finally{db.close();}};
+test('actual SQLite readback rederives canonical receipts, only tip residual, no raw references in result',()=>withStore((db,stored)=>{const r=verify(inputs,stored);assert.equal(r.receiptCount,2);assert.equal(r.chains.length,1);assert.equal(r.chains[0].stepCount,2);assert.equal(r.chains[0].remainingBankCount,1);assert.equal(r.chains[0].remainingPaymentCount,0);assert.equal(r.chains[0].remainingTotals.bank.outflowSatang,'300');assert.match(r.receiptFingerprint,/^[a-f0-9]{64}$/);assert.equal(r.writeCount,0);assert.equal(r.closeAuthorized,false);assert.equal(r.actualReconciliation,false);assert(!JSON.stringify(r).includes('PRIVATE_SYN_REFERENCE'));assert.deepEqual(verify([...inputs].reverse(),[...stored].reverse()),r);assert.equal(db.read().length,2);}));
+test('tampered totals, matching candidates, exception status and authority flags fail closed',()=>withStore((db,stored)=>{for(const change of [e=>e.remainingTotals.bank.outflowSatang='0',e=>e.newExactCandidates[0].bankRow=3,e=>e.remainingExceptions.bank=[],e=>e.closeAuthorized=true,e=>e.extra=true]){const r=structuredClone(stored);change(r[1].evidence);assert.throws(()=>verify(inputs,r),/INVALID/);}assert.deepEqual(db.read(),stored);}));
+test('missing, duplicated, unexpected operation or wrong persisted pins fail closed',()=>withStore((_,stored)=>{for(const r of [stored.slice(1),[stored[0],stored[0]],[stored[0],{...stored[1],operationId:'other'}],[stored[0],{...stored[1],afterPin:'0'.repeat(64)}]])assert.throws(()=>verify(inputs,r),/INVALID/);}));
+test('stale source pins, non-reference edits and repeated input identities rejected',()=>withStore((_,stored)=>{const bad=structuredClone(inputs);bad[0].input.pins.after='0'.repeat(64);assert.throws(()=>verify(bad,stored),/INVALID/);const changed=structuredClone(inputs);changed[0].input.after.bank[0].satang='101';changed[0].input.pins.after=reconcile(changed[0].input.after).sourceFingerprint;assert.throws(()=>verify(changed,stored),/INVALID/);assert.throws(()=>verify([inputs[0],inputs[0]],stored),/INVALID/);}));

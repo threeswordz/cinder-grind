@@ -1,7 +1,9 @@
+import {decodeHrPrivatePayload} from './hr-decrypted-custody';
+import {existingHrUploadReceipt,parseHrReplayReceipt} from './hr-replay-receipt';
 import { personLinkStatus } from './hr-person-link-status';
 import { settleHrUploadCustody } from './hr-upload-custody';
 import { withHrDownloadCustody } from './hr-download-custody';
-import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
@@ -141,7 +143,7 @@ export class HrService {
       if (previous) {
         if (previous.operation !== operation || previous.digest !== fingerprint.digest) throw conflict();
         await ensureCurrent();
-        return previous.receipt as Receipt;
+        try{return parseHrReplayReceipt(previous.receipt);}catch{throw conflict();}
       }
       const receipt = await action(tx, auth);
       await tx.hrReplay.create({ data: { companyId, actorUserId: auth.userId, requestId, operation,
@@ -163,9 +165,10 @@ export class HrService {
     const bytes = Buffer.from(JSON.stringify(value), 'utf8');
     try { return this.crypto.seal(bytes, binding); } finally { bytes.fill(0); }
   }
-  private open(ciphertext: string, binding: HrPrivateBinding): Record<string, unknown> {
-    const bytes = this.crypto.open(ciphertext, binding);
-    try { return JSON.parse(bytes.toString('utf8')) as Record<string, unknown>; } finally { bytes.fill(0); }
+  private open(ciphertext:string,binding:HrPrivateBinding & {category:'identity'|'bank'|'employment-history'}):Record<string,unknown>{
+    const bytes=this.crypto.open(ciphertext,binding);
+    try{return decodeHrPrivatePayload(bytes,binding.category,input.text,input.privateValues);}
+    catch{throw new ServiceUnavailableException({code:'HR_PRIVATE_UNAVAILABLE',detail:'Private HR data is unavailable.'});}
   }
   private async employee(tx: Tx, companyId: string, employeeId: string) {
     input.uuid(employeeId);
@@ -393,27 +396,31 @@ export class HrService {
       originalname: file.originalname, mimetype: file.mimetype,
       size: file.buffer.length, buffer: file.buffer,
     });
-    // This early authorization precedes file-storage side effects. The write
-    // transaction repeats it; neither proof survives a revoke or session end.
-    await this.read(supplied, [{ companyId, category: 'documents', action: 'manage' }], async (tx, auth) => {
-      await this.employee(tx, companyId, employeeId);
-      // A committed, same-actor request may be safely retried after its
-      // Document Type is archived. The WRITE transaction rechecks persisted
-      // authorization and verifies the entire encrypted replay fingerprint
-      // before returning that receipt. Type activity is creation-only.
-      const committed = await tx.hrReplay.findUnique({
-        where: { companyId_actorUserId_requestId: {
-          companyId, actorUserId: auth.userId, requestId,
-        } },
-      });
-      if (!committed && !await tx.documentType.count({
-        where: { id: documentTypeId, companyId, isActive: true },
-      })) throw notFound();
-    });
     const fileFingerprint = createHash('sha256').update(file.buffer).digest('hex');
     const canonical = { employeeId, documentTypeId, expectedVersion,
       fileName: normalized.fileName, mimeType: normalized.mimeType,
       fileSizeBytes: file.buffer.length, fileFingerprint };
+    // Existing immutable receipt: independently authorize, verify original
+    // keyed body and scoped attachment before any storage side effect.
+    // New requests still go through the original serialized write guard.
+    const replay=await this.read(supplied,[{companyId,category:'documents',action:'manage'}],async(tx,auth)=>{
+      await this.employee(tx,companyId,employeeId);
+      const committed=await tx.hrReplay.findUnique({where:{companyId_actorUserId_requestId:{companyId,actorUserId:auth.userId,requestId}}});
+      if(!committed){
+        if(!await tx.documentType.count({where:{id:documentTypeId,companyId,isActive:true}}))throw notFound();
+        return null;
+      }
+      try{
+        return await existingHrUploadReceipt(committed,
+          ()=>Buffer.from(input.stable({operation:'DOCUMENT_UPLOAD',companyId,actorUserId:auth.userId,body:canonical}),'utf8'),
+          (bytes,keyId)=>this.crypto.fingerprint(Buffer.isBuffer(bytes)?bytes:Buffer.from(bytes),keyId),
+          expectedVersion,async receipt=>Boolean(await tx.hrDocumentAttachment.count({where:{id:receipt.id,companyId,employeeId,version:receipt.version,document:{documentTypeId}}})));
+      }catch(error){
+        if(error instanceof Error&&['HR_REPLAY_MISMATCH','HR_REPLAY_RECEIPT_INVALID'].includes(error.message))throw conflict();
+        throw error;
+      }
+    });
+    if(replay)return replay;
     const attachmentId = randomUUID(), documentId = randomUUID();
     const version = expectedVersion + 1;
     const sealed = sealHrPrivateAttachment(this.crypto, this.policy,
