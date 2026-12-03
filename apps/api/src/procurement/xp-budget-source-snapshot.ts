@@ -8,6 +8,7 @@ import {withXpBudgetConsumptionLocks} from './xp-budget-consumption-lock';
 import {bindXpPoFamily} from './xp-po-lifecycle';
 import {buildXpBudgetCandidate} from './xp-budget-candidate';
 import {projectXpBudgetReplacement} from './xp-budget-replacement';
+import {discoverXpBudgetScope} from './xp-budget-scope';
 
 // Internal read-only consumer; deliberately unregistered in HTTP. The actual
 // authority fence and canonical access service must both use the same tx.
@@ -63,7 +64,9 @@ export async function readXpLockedPoBudgetReplacement(prisma:PrismaService,reque
    const visible=await tx.project.findMany({where:{AND:[scope,{companyId:auth.companyId,isActive:true,id:{in:[...ids]}}]},select:{id:true}});
    return JSON.stringify(visible.map(p=>p.id).sort())===JSON.stringify(ids);
   };
-  return withXpBudgetConsumptionLocks(context,requested,checkScope,async(client,ids)=>{
+  const canonical=await discoverXpBudgetScope(context,orderId,checkScope);
+  if(JSON.stringify([...requested].sort())!==JSON.stringify(canonical))throw Error('XP_BUDGET_SCOPE_HOLD');
+  return withXpBudgetConsumptionLocks(context,canonical,checkScope,async(client,ids)=>{
    if(client!==tx)throw Error('XP_BUDGET_CONSUMPTION_HOLD');
    const bound=await bindXpPoFamily(context,access,orderId);
    const candidate=buildXpBudgetCandidate(auth.companyId,orderId,bound.family,ids);
