@@ -12,6 +12,29 @@ import {verifyExpiry,verifyReset} from './sec01-session-receipt.mjs';
 // Diagnostic output is restricted to fixed stages, safe assertion labels and HTTP status numbers.
 let stage='TARGET';
 let httpStatus=null;
+let serverFailure=null;
+// Record only known SQLSTATE/Prisma codes and fixed classifications, never
+// raw exception messages, query parameters, response bodies or credentials.
+function classifyServerFailure(error){
+ const meta=error?.meta;
+ const rawCode=typeof error?.code==='string'?error.code:'';
+ const rawState=typeof meta?.code==='string'?meta.code:'';
+ const detail=[error?.message,meta?.message].filter(v=>typeof v==='string').join('\n');
+ const labels=[
+  ['SECURITY_EVENT_PROVENANCE','XP security event evidence not authorized'],
+  ['WRITER_FENCE_MISSING','XP Company writer fence not advanced'],
+  ['WRITER_RETRY','XP retry from Company authority fence'],
+  ['EPOCH_ADVANCE_INVALID','XP authority epoch advance invalid'],
+  ['EPOCH_MISSING','XP authority epoch missing'],
+  ['SECURITY_TARGET','XP security invalidation target not authorized'],
+  ['SECURITY_SCOPE','XP security invalidation scope missing or ambiguous'],
+  ['SERIALIZABLE_REQUIRED','XP authority writer requires serializable'],
+  ['XID_CAST','cannot cast type xid8 to xid'],
+  ['MISSING_FUNCTION','does not exist'],
+  ['TRANSACTION_EXPIRED','Transaction already closed'],
+ ];
+ return {prismaCode:/^P[0-9]{4}$/.test(rawCode)?rawCode:null,sqlState:/^[0-9A-Z]{5}$/.test(rawState)?rawState:null,kind:labels.find(([,phrase])=>detail.includes(phrase))?.[0]??'UNCLASSIFIED'};
+}
 async function run(){
  const name=assertTarget(process.env),require=createRequire(new URL('../../apps/api/package.json',import.meta.url));
  stage='MODULE_LOAD';
@@ -54,7 +77,9 @@ async function run(){
   // Capture the real middleware output, not reconstructed request events.
   const logger={log(message,context){if(context==='Operational'&&typeof message==='string'){try{logs.push(JSON.parse(message));}catch{throw Error('OPERATIONAL_LOG_INVALID');}}},error(){},warn(){},debug(){},verbose(){},fatal(){}};
   stage='APPLICATION_START';
-  app=await NestFactory.create(AppModule,{logger});app.setGlobalPrefix('api/v1');const correlation=new CorrelationIdMiddleware(),operational=new OperationalLoggingMiddleware();app.use(correlation.use.bind(correlation));app.use(operational.use.bind(operational));app.use(securityHeadersMiddleware(false));app.useGlobalFilters(new ProblemDetailsFilter());await app.listen(0,'127.0.0.1');const base=(await app.getUrl())+'/api/v1';
+  app=await NestFactory.create(AppModule,{logger});app.setGlobalPrefix('api/v1');const correlation=new CorrelationIdMiddleware(),operational=new OperationalLoggingMiddleware();app.use(correlation.use.bind(correlation));app.use(operational.use.bind(operational));app.use(securityHeadersMiddleware(false));const filter=new ProblemDetailsFilter(),originalCatch=filter.catch.bind(filter);
+  filter.catch=(exception,host)=>{if(stage==='ADMIN_RESET')serverFailure=classifyServerFailure(exception);return originalCatch(exception,host);};
+  app.useGlobalFilters(filter);await app.listen(0,'127.0.0.1');const base=(await app.getUrl())+'/api/v1';
   const sessions=[];let requestCount=0;
   const call=async(path,s,method='GET',body)=>{const r=await fetch(base+path,{method,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000),headers:{...(s?{Cookie:s.cookie,'x-csrf-token':s.csrf}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});requestCount++;httpStatus=r.status;return r;};
   function check(r,status){assert.equal(r.status,status,'HTTP_STATUS');assert.ok(/(?:^|,)\s*no-store\s*(?:,|$)/i.test(r.headers.get('cache-control')??''),'CACHE_HOLD');}
@@ -80,12 +105,14 @@ async function run(){
   stage='AP_DENIALS';
   const limited=await login(outsider),a=projects[0],peer=projects[1],foreign=projects[2];
   for(const suffix of ['', '/export']){await deny(ap(a)+suffix,limited,403,'PERMISSION_DENIED');await deny(ap(peer)+suffix,a.session,403,'PROJECT_ACCESS_DENIED');await deny(ap(foreign)+suffix,a.session,404,'PROJECT_NOT_FOUND');}
+  console.log('SEC_R4_POPULATED_AP_AND_DENIALS_PASS');
   // Persist expiry in this owned synthetic DB. The original cookie and CSRF must fail.
   stage='SESSION_EXPIRY';
   const snapshot=()=>db.userSession.findMany({select:{id:true,userId:true,tokenHash:true,csrfTokenHash:true,expiresAt:true,revokedAt:true}});
   const expire=await login(a.maker),beforeExpiry=await snapshot(),target=beforeExpiry.find(x=>x.userId===a.maker.userId&&x.tokenHash===expire.hash);assert.ok(target,'EXPIRY_TARGET_HOLD');
   assert.equal((await db.userSession.updateMany({where:{id:target.id,userId:a.maker.userId,tokenHash:expire.hash,revokedAt:null},data:{expiresAt:new Date(Date.now()-1000)}})).count,1);verifyExpiry(beforeExpiry,await snapshot(),target.id,new Date());
   for(const path of ['/auth/me','/auth/csrf',ap(a)])await deny(path,expire,401,'INVALID_SESSION');await deny('/auth/logout',expire,401,'INVALID_SESSION','POST');
+  console.log('SEC_R4_PERSISTED_EXPIRY_PASS');
   // Canonical admin password reset, not a fabricated revokedAt update.
   stage='ADMIN_RESET';
   const second=await login(a.maker),administrator=await login(admin),reset='/admin/users/'+a.maker.userId+'/reset-password',replacement=randomBytes(32).toString('hex');
@@ -110,5 +137,5 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))ru
  const label=/^[A-Z][A-Z0-9_]{2,60}$/.test(first)?first:null;
  const code=typeof error?.code==='string'&&/^(?:P[0-9]{4}|ERR_ASSERTION|MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|ECONNREFUSED)$/.test(error.code)?error.code:null;
  const expected=typeof error?.expected==='number'&&Number.isInteger(error.expected)&&error.expected>=100&&error.expected<=599?error.expected:null;
- process.stderr.write(JSON.stringify({status:'SEC_R4_NATIVE_HOLD',stage,label,code,httpStatus,expectedHttpStatus:expected})+'\n');process.exitCode=1;
+ process.stderr.write(JSON.stringify({status:'SEC_R4_NATIVE_HOLD',stage,label,code,httpStatus,expectedHttpStatus:expected,serverFailure})+'\n');process.exitCode=1;
 });
