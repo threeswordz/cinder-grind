@@ -95,6 +95,22 @@ try{
  });
  await send('Page.enable');await send('Runtime.enable');await send('Page.navigate',{url});
  await until(()=>evaluate('Boolean(window.__financeRun)'),'Fixture did not mount',30000);
+ if(process.argv.includes('--pagination-only')){
+  await call('mount','PAGED');await seen('Page 1');await idle();
+  await select('Recorded submission group','2026-12-03 12:00:00 UTC · PAY-20 · 1 payments');
+  await seen('SYN-PAGED-20 · THB 1.01 · SUBMITTED');
+  await button('Older groups');await seen('Page 2');await idle();
+  assert.ok(!await has('SYN-PAGED-20'));
+  await select('Recorded submission group','2026-12-03 12:00:00 UTC · PAY-21 · 1 payments');
+  await seen('SYN-PAGED-21 · THB 1.01 · SUBMITTED');
+  assert.equal(await call('locationOf','button','Older groups'),null);
+  await button('Newer groups');await seen('Page 1');await idle();assert.ok(!await has('SYN-PAGED-21'));
+  await button('Older groups');await seen('Page 2');await idle();
+  await button('Latest groups');await seen('Page 1');await idle();
+  await call('mount','B');await seen('No recorded submission groups in this Project.');
+  const facts=await state();assert.equal(facts.transportError,'');assert.equal(facts.writes,0);
+  console.log('FINANCE_PAYMENT_RUN_PAGINATION_BROWSER_PASS: actual panel, explicit cursor, older/newer/latest, Project switch, no mutations');
+ }else{
  const label='Recorded submission group', option='2026-12-03 12:00:00 UTC · PAY · 2 payments';
  await seen('Recent payment submission groups');await idle();
  await select(label,option);
@@ -122,6 +138,7 @@ try{
  await call('release');await sleep(200);assert.ok(!await has('SYN-PAY-A'));assert.equal(await count('Open recorded payment'),0);
  const facts=await state();assert.equal(facts.transportError,'');assert.equal(facts.writes,0);assert.deepEqual(dialogs,[]);
  console.log('FINANCE_PAYMENT_RUN_HISTORY_BROWSER_PASS: actual React/MUI panel, Chromium, exact amount, decision state, drilldown, denied/malformed response, scope-switch race; synthetic transport only');
+ }
 }catch(e){console.error('FINANCE_PAYMENT_RUN_HISTORY_BROWSER_FAIL',String(e),stderr);throw e;}
 finally{
  if(ws)ws.close();

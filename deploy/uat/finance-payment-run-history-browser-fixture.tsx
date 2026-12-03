@@ -5,12 +5,15 @@ import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {PaymentRunHistoryPanel} from '/src/finance/PaymentRunHistoryPanel.tsx';
 const id=n=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 const projectA=id('1'),projectB=id('2'),group=id('3'),paymentA=id('4'),paymentB=id('5');
+let paged=false;
+const pageId=n=>'00000000-0000-4000-8000-'+n.toString(16).padStart(12,'0');
 let mode='normal',release=null,client=null,mountId=0,reads=0,writes=0,transportError='',opened=[];
 const root=createRoot(document.getElementById('root'));
 const response=(data,status=200)=>new Response(JSON.stringify(status===200?{data}:{code:'SYN_DENIED'}),{status,headers:{'content-type':'application/json','cache-control':'private, no-store'}});
 window.fetch=async(url,options={})=>{
  try{
-  const path=new URL(String(url),location.href).pathname.replace('/api/v1','');
+  const parsed=new URL(String(url),location.href);
+  const path=parsed.pathname.replace('/api/v1','');
   if((options.method??'GET').toUpperCase()!=='GET'){writes++;throw Error('Unexpected mutation');}
   if(options.credentials!=='include'||options.cache!=='no-store')throw Error('Unexpected transport');
   if(path!=='/finance/projects/'+projectA+'/payment-runs'&&path!=='/finance/projects/'+projectB+'/payment-runs')throw Error('Unexpected route '+path);
@@ -19,6 +22,12 @@ window.fetch=async(url,options={})=>{
   if(m==='deny')return response(null,403);
   if(m==='hold')await new Promise(resolve=>{release=resolve;});
   if(p===projectB)return response({projectId:projectB,hasMore:false,runs:[]});
+  if(paged){
+   const after=parsed.searchParams.get('after');
+   if(after!==null&&after!==pageId(20))throw Error('Unexpected pagination cursor');
+   const ids=after===null?Array.from({length:20},(_,i)=>i+1):[21];
+   return response({projectId:projectA,hasMore:after===null,runs:ids.map(n=>({id:pageId(n),submittedAt:'2026-12-03T12:00:00.000Z',workflowCode:'PAY-'+n,members:[{paymentId:pageId(n+100),paymentNumber:'SYN-PAGED-'+n,amount:'1.01',currencyCode:'THB',state:'SUBMITTED'}]}))});
+  }
   const data={projectId:m==='malformed'?projectB:projectA,hasMore:false,runs:[{id:group,submittedAt:'2026-12-03T12:00:00.000Z',workflowCode:'PAY',members:[
    {paymentId:paymentA,paymentNumber:'SYN-PAY-A',amount:'90071992547409.93',currencyCode:'THB',state:'APPROVED'},
    {paymentId:paymentB,paymentNumber:'SYN-PAY-B',amount:'1.20',currencyCode:'THB',state:'SUBMITTED'}]}]};
@@ -26,8 +35,9 @@ window.fetch=async(url,options={})=>{
  }catch(e){transportError=String(e);return response(null,500);}
 };
 function mount(which){
+ paged=which==='PAGED';
  client?.clear();client=new QueryClient({defaultOptions:{queries:{retry:false}}});
- root.render(<QueryClientProvider key={++mountId} client={client}><PaymentRunHistoryPanel projectId={which==='A'?projectA:projectB} busy={false} onReview={id=>opened.push(id)}/></QueryClientProvider>);
+ root.render(<QueryClientProvider key={++mountId} client={client}><PaymentRunHistoryPanel projectId={which==='B'?projectB:projectA} busy={false} onReview={id=>opened.push(id)}/></QueryClientProvider>);
 }
 const norm=v=>(v??'').replace(/\s+/g,' ').trim();
 const byLabel=label=>[...document.querySelectorAll('[role=combobox]')].filter(n=>(n.getAttribute('aria-labelledby')??'').split(' ').some(i=>norm(document.getElementById(i)?.textContent)===label));
