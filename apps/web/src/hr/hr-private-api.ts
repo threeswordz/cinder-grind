@@ -1,3 +1,4 @@
+import { parsePrivateCorrectionReason, privateReceiptVersion } from './hr-private-lifecycle';
 import { z } from 'zod';
 import { apiRequest } from '../api/client';
 import { safeHrPrivateValues, type HrPrivateCategory } from './hr-private-projection';
@@ -44,5 +45,14 @@ export async function updateHrPrivate(companyId: string, employeeId: string, cat
   const result = await apiRequest<unknown>(route(companyId, employeeId, category) + '/revisions', {
     method: 'POST', body: JSON.stringify(body), cache: 'no-store',
   });
-  return receipt.parse(result).data;
+  const saved=receipt.parse(result).data;
+  privateReceiptVersion(body.expectedVersion,saved.version);
+  return saved;
+}
+
+/** Independently audited correction reason, only in transient component state. */
+export async function revealHrPrivateReason(companyId:string,employeeId:string,category:HrPrivateCategory,version:number){
+  return parsePrivateCorrectionReason(await apiRequest<unknown>(route(companyId,employeeId,category)+'/reason',{
+    method:'POST',body:JSON.stringify({version}),cache:'no-store',redirect:'error',
+  }));
 }

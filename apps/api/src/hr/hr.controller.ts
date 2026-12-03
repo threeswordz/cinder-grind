@@ -109,6 +109,13 @@ export class HrController {
     return { data: await this.hr.employmentReason(auth(request), companyId, employeeId, revisionId) };
   }
 
+  @Post('companies/:companyId/employees/:employeeId/person-link/status')
+  @RequirePermissions('hr.identity.manage')
+  @UseGuards(CsrfGuard)
+  async linkStatus(@Req() request:AuthenticatedRequest,@Param('companyId') companyId:string,@Param('employeeId') employeeId:string,@Body() body:unknown){
+    return {data:await this.hr.checkPersonLink(auth(request),companyId,employeeId,body)};
+  }
+
   @Post('companies/:companyId/employees/:employeeId/person-link')
   @RequirePermissions('hr.identity.manage')
   @UseGuards(CsrfGuard)

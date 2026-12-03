@@ -1,3 +1,4 @@
+import { assertEmployeePage, assertEmploymentHistory, type IdentityLinkBody } from './hr-lifecycle-policy';
 import { z } from 'zod';
 import { apiRequest } from '../api/client';
 import type { EmploymentRevisionBody } from './hr-employment-revision-draft';
@@ -54,17 +55,17 @@ export async function getHrEmployees(companyId: string, after = ''): Promise<{
 }> {
   const route = '/hr/companies/' + encodeURIComponent(companyId) + '/employees';
   const result = await apiRequest<unknown>(route + (after ? '?after=' + encodeURIComponent(after) : ''));
-  return z.object({ data: z.object({
+  return assertEmployeePage(z.object({ data: z.object({
     items: z.array(employeeSchema).max(100),
     nextCursor: z.string().uuid().nullable(),
-  }) }).parse(result).data;
+  }) }).parse(result).data, after);
 }
 
 export async function getHrEmploymentHistory(companyId: string, employeeId: string): Promise<HrEmploymentHistory> {
   const route = '/hr/companies/' + encodeURIComponent(companyId) +
     '/employees/' + encodeURIComponent(employeeId) + '/employment';
   const result = await apiRequest<unknown>(route);
-  return z.object({ data: historySchema }).parse(result).data;
+  return assertEmploymentHistory(z.object({ data: historySchema }).parse(result).data, employeeId);
 }
 
 /** HR1-A operational enrolment only: no salary, bank, identity or payroll fields. */
@@ -108,4 +109,20 @@ export async function reviseHrEmployment(companyId: string, employeeId: string, 
 export async function revealHrEmploymentReason(companyId: string, employeeId: string, revisionId: string) {
   const route = '/hr/companies/' + encodeURIComponent(companyId) + '/employees/' + encodeURIComponent(employeeId) + '/employment/' + encodeURIComponent(revisionId) + '/reveal';
   return parseEmploymentReveal(await apiRequest<unknown>(route,{method:'POST',body:'{}',cache:'no-store',redirect:'error'}));
+}
+
+/** Existing independently authorized identity-link endpoint. No person lookup or implicit merge. */
+export async function linkHrEpisodes(companyId:string,employeeId:string,body:IdentityLinkBody) {
+  const route='/hr/companies/'+encodeURIComponent(companyId)+'/employees/'+encodeURIComponent(employeeId)+'/person-link';
+  const result=await apiRequest<unknown>(route,{method:'POST',body:JSON.stringify(body),cache:'no-store',redirect:'error'});
+  const receipt=z.object({data:z.object({id:z.string().uuid(),version:z.literal(1)}).strict()}).strict().parse(result).data;
+  if(receipt.id!==employeeId)throw Error('HR_LINK_RECEIPT_SCOPE');
+  return receipt;
+}
+
+/** Exact pair status is deliberately not an idempotent write receipt. */
+export async function checkHrPersonLink(companyId:string,employeeId:string,source:{companyId:string;employeeId:string}){
+  const route='/hr/companies/'+encodeURIComponent(companyId)+'/employees/'+encodeURIComponent(employeeId)+'/person-link/status';
+  const result=await apiRequest<unknown>(route,{method:'POST',body:JSON.stringify(source),cache:'no-store',redirect:'error'});
+  return z.object({data:z.object({status:z.enum(['LINKED','NOT_LINKED','SEPARATE_GROUPS'])}).strict()}).strict().parse(result).data.status;
 }
