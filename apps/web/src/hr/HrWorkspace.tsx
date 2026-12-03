@@ -145,6 +145,10 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
           companies.some(company => company.id === companyId &&
             company.permissions.includes('hr.employment.manage')) &&
           <HrCreateEmployee key={companyId} companyId={companyId} language={language}
+            revalidating={companiesQuery.isFetching || employeesQuery.isFetching}
+            identitySources={user.permissions.includes('hr.identity.manage') && companies.some(c=>c.id===companyId&&c.categories.includes('identity')&&c.permissions.includes('hr.identity.manage'))
+              ? (companiesQuery.data??[]).filter(c=>c.categories.includes('identity')&&c.permissions.includes('hr.identity.manage')) : []}
+            refreshAuthority={()=>{void Promise.all([companiesQuery.refetch(),employeesQuery.refetch()]);}}
             onCreated={() => {
               setRequestedEmployee('');
               setPageCursors(['']);

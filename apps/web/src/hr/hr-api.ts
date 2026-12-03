@@ -73,6 +73,7 @@ export type HrEmployeeCreate = {
   employeeCode: string;
   employeeName: string;
   jobTitle: string | null;
+  predecessor?: { companyId:string; employeeId:string; verificationReason:string };
   facts: {
     payBasis: 'MONTHLY' | 'DAILY';
     employmentForm: 'PROBATION' | 'PERMANENT' | 'FIXED_TERM' | 'TEMPORARY';
@@ -90,8 +91,8 @@ export async function createHrEmployee(companyId: string, value: HrEmployeeCreat
     method: 'POST', body: JSON.stringify(value),
   });
   return z.object({
-    data: z.object({ id: z.string().uuid(), version: z.number().int().positive() }),
-  }).parse(result).data;
+    data: z.object({ id: z.string().uuid(), version: z.literal(1) }).strict(),
+  }).strict().parse(result).data;
 }
 
 /** Append an authorized employment revision using the existing scoped endpoint. */
