@@ -236,6 +236,7 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
             refreshAuthority={()=>{void Promise.all([companiesQuery.refetch(),employeesQuery.refetch(),historyQuery.refetch()]);}}/>}
         {companiesQuery.isSuccess && employeesQuery.isSuccess && historyQuery.isSuccess && employeeId && linkSources.length>0 &&
           <HrIdentityLink key={JSON.stringify([user.id,user.companyId,companyId,employeeId])}
+            userId={user.id} homeCompanyId={user.companyId} actorPermissions={user.permissions}
             companyId={companyId} employeeId={employeeId} language={language}
             sources={(companiesQuery.data??[]).filter(c=>linkSources.some(source=>source.id===c.id))}
             revalidating={companiesQuery.isFetching||employeesQuery.isFetching||historyQuery.isFetching}

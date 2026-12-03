@@ -1,24 +1,31 @@
 import {useLayoutEffect,useRef,useState} from 'react';
+import {useQuery} from '@tanstack/react-query';
+import {sourceDirectoryAllowed,eligibleLinkDirectoryRows} from './hr-link-source-directory';
 import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography} from '@mui/material';
 import {ApiError} from '../api/client';
-import {linkHrEpisodes,type HrCompany} from './hr-api';
+import {getHrEmployees,linkHrEpisodes,type HrCompany} from './hr-api';
 import {buildIdentityLink,identityLinkSendAllowed,type IdentityLinkBody} from './hr-lifecycle-policy';
 
 type Language='en'|'th'|'zh-TW';
 const labels={
- en:{title:'Link verified employment episodes',note:'Use only independently verified identity evidence. This records a link between existing employees, not a merge or account transfer.',source:'Source Company',employee:'Source employee UUID',reason:'Verification reason',save:'Record verified link',retry:'Retry exact link',discard:'Discard and refresh',saved:'Verified link recorded.',uncertain:'Outcome uncertain. Retry only the same link or discard and reconcile before starting again.',denied:'Access changed. Draft cleared.',rejected:'Link rejected. Refresh before starting a new draft.'},
- th:{title:'เชื่อมโยงประวัติการจ้างที่ตรวจสอบแล้ว',note:'ใช้หลักฐานยืนยันตัวตนที่ตรวจสอบแล้วเท่านั้น เป็นการเชื่อมโยงพนักงานเดิม ไม่ใช่การรวมข้อมูลหรือโอนบัญชี',source:'บริษัทต้นทาง',employee:'UUID พนักงานต้นทาง',reason:'เหตุผลการตรวจสอบ',save:'บันทึกการเชื่อมโยง',retry:'ลองส่งข้อมูลเดิมอีกครั้ง',discard:'ทิ้งและรีเฟรช',saved:'บันทึกการเชื่อมโยงแล้ว',uncertain:'ยังไม่ทราบผล กรุณาส่งข้อมูลเดิมเท่านั้น หรือตรวจสอบก่อนเริ่มใหม่',denied:'สิทธิ์เปลี่ยนแปลง ล้างแบบร่างแล้ว',rejected:'ข้อมูลถูกปฏิเสธ กรุณารีเฟรชก่อนเริ่มใหม่'},
- 'zh-TW':{title:'連結已核實的聘僱記錄',note:'僅使用獨立核實的身分證據。連結既有員工記錄，不會合併資料或轉移帳戶。',source:'來源公司',employee:'來源員工 UUID',reason:'核實原因',save:'記錄已核實連結',retry:'重試相同連結',discard:'捨棄並重新整理',saved:'已記錄核實連結。',uncertain:'結果未確認。僅重試相同連結，或捨棄並核對後再開始。',denied:'權限已變更，草稿已清除。',rejected:'連結遭拒，請重新整理後再開始。'},
+ en:{pick:'Choose existing employee',next:'Next source page',first:'First source page',unavailable:'Source directory unavailable. Recheck authority.',title:'Link verified employment episodes',note:'Use only independently verified identity evidence. This records a link between existing employees, not a merge or account transfer.',source:'Source Company',employee:'Source employee UUID',reason:'Verification reason',save:'Record verified link',retry:'Retry exact link',discard:'Discard and refresh',saved:'Verified link recorded.',uncertain:'Outcome uncertain. Retry only the same link or discard and reconcile before starting again.',denied:'Access changed. Draft cleared.',rejected:'Link rejected. Refresh before starting a new draft.'},
+ th:{pick:'เลือกพนักงานเดิม',next:'หน้าถัดไป',first:'หน้าแรก',unavailable:'ไม่สามารถเข้าถึงรายชื่อ กรุณาตรวจสอบสิทธิ์',title:'เชื่อมโยงประวัติการจ้างที่ตรวจสอบแล้ว',note:'ใช้หลักฐานยืนยันตัวตนที่ตรวจสอบแล้วเท่านั้น เป็นการเชื่อมโยงพนักงานเดิม ไม่ใช่การรวมข้อมูลหรือโอนบัญชี',source:'บริษัทต้นทาง',employee:'UUID พนักงานต้นทาง',reason:'เหตุผลการตรวจสอบ',save:'บันทึกการเชื่อมโยง',retry:'ลองส่งข้อมูลเดิมอีกครั้ง',discard:'ทิ้งและรีเฟรช',saved:'บันทึกการเชื่อมโยงแล้ว',uncertain:'ยังไม่ทราบผล กรุณาส่งข้อมูลเดิมเท่านั้น หรือตรวจสอบก่อนเริ่มใหม่',denied:'สิทธิ์เปลี่ยนแปลง ล้างแบบร่างแล้ว',rejected:'ข้อมูลถูกปฏิเสธ กรุณารีเฟรชก่อนเริ่มใหม่'},
+ 'zh-TW':{pick:'選擇既有員工',next:'下一頁',first:'第一頁',unavailable:'來源員工清單不可用，請重新確認權限。',title:'連結已核實的聘僱記錄',note:'僅使用獨立核實的身分證據。連結既有員工記錄，不會合併資料或轉移帳戶。',source:'來源公司',employee:'來源員工 UUID',reason:'核實原因',save:'記錄已核實連結',retry:'重試相同連結',discard:'捨棄並重新整理',saved:'已記錄核實連結。',uncertain:'結果未確認。僅重試相同連結，或捨棄並核對後再開始。',denied:'權限已變更，草稿已清除。',rejected:'連結遭拒，請重新整理後再開始。'},
 } satisfies Record<Language,Record<string,string>>;
-export function HrIdentityLink({companyId,employeeId,language,sources,revalidating,refresh}:{
+export function HrIdentityLink({userId,homeCompanyId,actorPermissions,companyId,employeeId,language,sources,revalidating,refresh}:{
+ userId:string;homeCompanyId:string;actorPermissions:readonly string[];
  companyId:string;employeeId:string;language:Language;sources:readonly HrCompany[];revalidating:boolean;refresh:()=>void;
 }){
  const t=labels[language];
  const [source,setSource]=useState(''),[employee,setEmployee]=useState(''),[reason,setReason]=useState('');
+ const [after,setAfter]=useState('');
+ const directoryAllowed=sourceDirectoryAllowed(actorPermissions,sources.find(c=>c.id===source),revalidating);
+ const directory=useQuery({queryKey:['hr-identity-link-source',userId,homeCompanyId,companyId,employeeId,source,after],queryFn:()=>getHrEmployees(source,after),enabled:directoryAllowed,retry:false,gcTime:0,refetchOnWindowFocus:true});
+ const sourceRows=directoryAllowed&&directory.isSuccess&&!directory.isFetching?eligibleLinkDirectoryRows(directory.data.items,employeeId):[];
  const [requestId,setRequestId]=useState(()=>crypto.randomUUID()),[pending,setPending]=useState<IdentityLinkBody|null>(null);
  const [busy,setBusy]=useState(false),[notice,setNotice]=useState<'saved'|'uncertain'|'denied'|'rejected'|null>(null);
  const generation=useRef(0),sending=useRef(false),submitted=useRef(false);
- const reset=()=>{generation.current++;submitted.current=false;setSource('');setEmployee('');setReason('');setPending(null);setRequestId(crypto.randomUUID());};
+ const reset=()=>{generation.current++;submitted.current=false;setAfter('');setSource('');setEmployee('');setReason('');setPending(null);setRequestId(crypto.randomUUID());};
  useLayoutEffect(()=>{
    const hide=()=>{if(document.visibilityState==='hidden'){const uncertain=submitted.current;reset();setNotice(uncertain?'uncertain':null);}};
    document.addEventListener('visibilitychange',hide);
@@ -45,9 +52,19 @@ export function HrIdentityLink({companyId,employeeId,language,sources,revalidati
    <Typography variant="h6">{t.title}</Typography><Alert severity="info">{t.note}</Alert>
    {notice&&<Alert severity={notice==='saved'?'success':'warning'}>{t[notice]}</Alert>}
    <TextField select fullWidth size="small" label={t.source} disabled={locked} value={sources.some(c=>c.id===source)?source:''}
-     onChange={e=>{if(!locked&&!sending.current){setSource(e.target.value);setEmployee('');setReason('');changed();}}}>
+     onChange={e=>{if(!locked&&!sending.current){setSource(e.target.value);setAfter('');setEmployee('');setReason('');changed();}}}>
      <MenuItem value="">—</MenuItem>{sources.map(c=><MenuItem key={c.id} value={c.id}>{c.companyCode} — {c.companyName}</MenuItem>)}
    </TextField>
+   {directoryAllowed&&<Stack spacing={1}>
+     {directory.isError&&<Alert severity="warning">{t.unavailable}</Alert>}
+     <TextField select fullWidth size="small" label={t.pick} disabled={locked||directory.isFetching||!sourceRows.length}
+       value={sourceRows.some(row=>row.id===employee)?employee:''}
+       onChange={e=>{if(!locked&&!sending.current&&sourceRows.some(row=>row.id===e.target.value)){setEmployee(e.target.value);changed();}}}>
+       <MenuItem value="">—</MenuItem>{sourceRows.map(row=><MenuItem key={row.id} value={row.id}>{row.employeeCode} — {row.employeeName}</MenuItem>)}
+     </TextField>
+     <Stack direction="row" gap={1}><Button disabled={locked||directory.isFetching||!after} onClick={()=>setAfter('')}>{t.first}</Button>
+       <Button disabled={locked||directory.isFetching||!directory.isSuccess||!directory.data.nextCursor} onClick={()=>{if(directory.isSuccess&&directory.data.nextCursor)setAfter(directory.data.nextCursor);}}>{t.next}</Button></Stack>
+   </Stack>}
    <TextField fullWidth size="small" label={t.employee} value={employee} disabled={locked||!source} inputProps={{maxLength:36}}
      onChange={e=>{if(!locked&&!sending.current){setEmployee(e.target.value);changed();}}}/>
    <TextField fullWidth multiline size="small" label={t.reason} value={reason} disabled={locked||!source} inputProps={{maxLength:1000}}
