@@ -47,7 +47,7 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
  const report=useQuery({queryKey:reportKey,queryFn:async()=>{const [drafts,journals,balance]=await Promise.all([accApi.drafts(scopeId,periodId),accApi.journals(scopeId,periodId),accApi.balanceExport(scopeId,periodId)]);return {drafts,journals,balance};},enabled:!!period,retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
  const rows=report.isError?undefined:report.data;
  const closeCheck=useQuery({queryKey:[...identity,'close-preflight',periodId],queryFn:()=>accApi.closePreflight(scopeId,periodId),enabled:false,retry:false,gcTime:0});
- const closeFacts=closeRequested&&closeCheck.isSuccess&&!closeCheck.isFetching&&!master.isFetching&&!report.isFetching&&!report.isError&&period&&closeCheck.data.periodId===period.id&&closeCheck.data.locked===(period.closedAt!==null)?closeCheck.data:undefined;
+ const closeFacts=closeRequested&&closeCheck.isSuccess&&!closeCheck.isFetching&&master.isSuccess&&report.isSuccess&&!master.isFetching&&!report.isFetching&&master.dataUpdatedAt<=closeCheck.dataUpdatedAt&&report.dataUpdatedAt<=closeCheck.dataUpdatedAt&&period&&closeCheck.data.periodId===period.id&&closeCheck.data.locked===(period.closedAt!==null)?closeCheck.data:undefined;
  const draftQuery=useQuery({queryKey:[...identity,'draft',draftId],queryFn:()=>accApi.draft(scopeId,draftId),enabled:!!period&&!!draftId,retry:false,gcTime:0});
  const journalQuery=useQuery({queryKey:[...identity,'journal',journalKey],queryFn:()=>accApi.journal(scopeId,journalKey),enabled:!!period&&!!journalKey,retry:false,gcTime:0});
  const draft=draftQuery.isError?undefined:draftQuery.data;
