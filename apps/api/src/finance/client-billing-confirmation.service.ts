@@ -6,7 +6,7 @@ import type { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
-import { billingConfirmationReceipt, matchesBillingConfirmationReplay, parseBillingConfirmationRequest } from './client-billing-confirmation-contract';
+import { billingConfirmationReceipt, matchesBillingConfirmationReplay, parseBillingConfirmationRequest, parseBillingConfirmationSelection, type BillingConfirmationSelection } from './client-billing-confirmation-contract';
 
 type Context={auth:AuthenticatedUserContext;correlationId?:string};
 const permission='finance.client_billing.confirm';
@@ -21,7 +21,7 @@ function parse(input:unknown){try{return parseBillingConfirmationRequest(input);
 @Injectable()
 export class ClientBillingConfirmationService {
   constructor(private readonly prisma:PrismaService,private readonly access:ProjectAccessService,private readonly audit:AuditService){}
-  private async scopedSnapshot(tx:Prisma.TransactionClient,auth:AuthenticatedUserContext,req:ReturnType<typeof parse>) {
+  private async scopedSnapshot(tx:Prisma.TransactionClient,auth:AuthenticatedUserContext,req:BillingConfirmationSelection) {
     // Database computes the same hash it verifies at append time; never round
     // a DECIMAL through JS Number or trust a client-provided source snapshot.
     const docs=Prisma.sql`ARRAY[${Prisma.join(req.sourceDocumentIds.map(id=>Prisma.sql`${id}::uuid`))}]::uuid[]`;
@@ -36,7 +36,8 @@ export class ClientBillingConfirmationService {
   // Only the exact hash and safe evidence status are returned, not cost BOQ
   // content, storage keys, document bytes or unscoped source metadata.
   async preview(context:Context,input:unknown) {
-    const req=parse(input);
+    let req:BillingConfirmationSelection;
+    try{req=parseBillingConfirmationSelection(input);}catch{throw new UnprocessableEntityException({code:'CLIENT_BILLING_CONFIRMATION_INVALID'});}
     return withXpAuthorityRead(this.prisma,context.auth,async({tx,auth})=>{
       requireAuthority(auth);await this.access.assertAccess(auth,req.projectId,tx);
       const current=await this.scopedSnapshot(tx,auth,req);
