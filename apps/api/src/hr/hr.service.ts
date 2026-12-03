@@ -1,8 +1,9 @@
+import {decodeHrPrivatePayload} from './hr-decrypted-custody';
 import {existingHrUploadReceipt,parseHrReplayReceipt} from './hr-replay-receipt';
 import { personLinkStatus } from './hr-person-link-status';
 import { settleHrUploadCustody } from './hr-upload-custody';
 import { withHrDownloadCustody } from './hr-download-custody';
-import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
@@ -164,9 +165,10 @@ export class HrService {
     const bytes = Buffer.from(JSON.stringify(value), 'utf8');
     try { return this.crypto.seal(bytes, binding); } finally { bytes.fill(0); }
   }
-  private open(ciphertext: string, binding: HrPrivateBinding): Record<string, unknown> {
-    const bytes = this.crypto.open(ciphertext, binding);
-    try { return JSON.parse(bytes.toString('utf8')) as Record<string, unknown>; } finally { bytes.fill(0); }
+  private open(ciphertext:string,binding:HrPrivateBinding & {category:'identity'|'bank'|'employment-history'}):Record<string,unknown>{
+    const bytes=this.crypto.open(ciphertext,binding);
+    try{return decodeHrPrivatePayload(bytes,binding.category,input.text,input.privateValues);}
+    catch{throw new ServiceUnavailableException({code:'HR_PRIVATE_UNAVAILABLE',detail:'Private HR data is unavailable.'});}
   }
   private async employee(tx: Tx, companyId: string, employeeId: string) {
     input.uuid(employeeId);
