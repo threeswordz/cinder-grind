@@ -3,6 +3,7 @@ import {DocumentStorage,StoredDocument} from '../documents/document-storage';
 import {DocumentPolicyService} from '../documents/document-policy.service';
 import {XpAuthorityReadTransaction} from '../authorization/xp-authority-transaction';
 import {ConflictException,ForbiddenException} from '@nestjs/common';
+import {Prisma} from '@prisma/client';
 import {PrismaService} from '../prisma/prisma.service';
 import {AuthenticatedUserContext} from '../auth/auth.types';
 import {ProjectAccessService} from '../projects/project-access.service';
@@ -12,6 +13,7 @@ import {bindXpPoFamily} from './xp-po-lifecycle';
 import {approvedPoPdfFilename} from './purchase-order-pdf';
 import {verifyXpDispatchReplayEvidence} from './xp-dispatch-replay-evidence';
 import {matchesXpDispatchEvent,matchesXpDispatchAckSource} from './xp-dispatch-event-integrity';
+import {runXpDispatchOnce} from './xp-dispatch-transaction';
 
 type Command=Readonly<{requestKey:string;orderId:string;kind:'DISPATCH'|'ACKNOWLEDGMENT';channel:'EMAIL'|'LINE';
  recipient:string;evidenceReference:string;acknowledgesEventId?:string|null}>;
@@ -28,6 +30,13 @@ function normalize(input:Command){
  return {requestKey:input.requestKey,orderId:input.orderId,kind:input.kind,channel:input.channel,recipient,evidenceReference,ack};
 }
 
+// Map only confirmed DB transaction aborts to the existing conflict code.
+// No automatic retry and no new storage cleanup or ambiguous-commit behavior.
+function dispatchTransaction<T>(prisma:PrismaService,request:AuthenticatedUserContext,work:(c:XpAuthorityReadTransaction)=>Promise<T>):Promise<T>{
+ return runXpDispatchOnce(()=>withXpAuthorityRead(prisma,request,work),
+  error=>error instanceof Prisma.PrismaClientKnownRequestError?error:undefined,
+  ()=>new ConflictException({code:'XP_PO_RETRY',detail:'Retry the complete operation.'}));
+}
 type Attachment={documentTypeId:string;fileName:string;mimeType:string;fileSizeBytes:number;checksum:string};
 const hash=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 async function bindDispatch(context:XpAuthorityReadTransaction,access:ProjectAccessService,input:ReturnType<typeof normalize>,attachment?:Attachment){
@@ -85,7 +94,7 @@ async function saveDispatch(context:XpAuthorityReadTransaction,audit:AuditServic
 }
 export async function recordXpPoDispatch(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,audit:AuditService,command:Command){
  const input=normalize(command);
- return withXpAuthorityRead(prisma,request,async context=>{
+ return dispatchTransaction(prisma,request,async context=>{
   const bound=await bindDispatch(context,access,input);
   return bound.replayId?{id:bound.replayId}:saveDispatch(context,audit,input,bound);
  });
@@ -101,9 +110,9 @@ export function normalizeXpDispatchAttachment(documentTypeId:string,file:{origin
 // commit together. Never adopt an existing document or claim external delivery.
 export async function uploadXpPoDispatch(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,audit:AuditService,storage:DocumentStorage,policy:DocumentPolicyService,command:Command,documentTypeId:string,file:{originalname:string;mimetype:string;size:number;buffer:Buffer}){
  const input=normalize(command),{bytes,attachment}=normalizeXpDispatchAttachment(documentTypeId,file,policy);
- const checked=await withXpAuthorityRead(prisma,request,c=>bindDispatch(c,access,input,attachment));
+ const checked=await dispatchTransaction(prisma,request,c=>bindDispatch(c,access,input,attachment));
  const verifyReplay=async(id:string)=>{
-  const snapshot=()=>withXpAuthorityRead(prisma,request,async c=>{
+  const snapshot=()=>dispatchTransaction(prisma,request,async c=>{
    const bound=await bindDispatch(c,access,input,attachment);
    if(bound.replayId!==id)deny();
    const pin=await readXpDispatchEvidenceInFence(c,bound.order.id,bound.projects,id);
@@ -119,7 +128,7 @@ export async function uploadXpPoDispatch(prisma:PrismaService,request:Authentica
  try{
   stored=await storage.put(bytes);const prepared=stored;
   if(prepared.storageProvider!=='LOCAL'||hash(await storage.read(prepared.storageKey))!==attachment.checksum)deny();
-  const result=await withXpAuthorityRead(prisma,request,async c=>{
+  const result=await dispatchTransaction(prisma,request,async c=>{
    const bound=await bindDispatch(c,access,input,attachment);
    if(bound.replayId)return {id:bound.replayId,used:false};
    const saved=await saveDispatch(c,audit,input,bound,attachment,prepared);callbackReturned=true;
@@ -175,10 +184,10 @@ async function dispatchEvidenceSnapshot(context:XpAuthorityReadTransaction,acces
 }
 export async function downloadXpPoDispatchEvidence(prisma:PrismaService,request:AuthenticatedUserContext,access:ProjectAccessService,audit:AuditService,storage:DocumentStorage,orderId:string,eventId:string){
  if(!uuid.test(orderId)||!uuid.test(eventId))deny();
- const prepared=await withXpAuthorityRead(prisma,request,c=>dispatchEvidenceSnapshot(c,access,orderId,eventId));
+ const prepared=await dispatchTransaction(prisma,request,c=>dispatchEvidenceSnapshot(c,access,orderId,eventId));
  const bytes=Buffer.from(await storage.read(prepared.storageKey));
  if(bytes.length!==prepared.fileSizeBytes||hash(bytes)!==prepared.checksum)deny();
- return withXpAuthorityRead(prisma,request,async c=>{
+ return dispatchTransaction(prisma,request,async c=>{
   const current=await dispatchEvidenceSnapshot(c,access,orderId,eventId);
   if(JSON.stringify(prepared)!==JSON.stringify(current))deny();
   await audit.record({auth:c.auth,entityType:'DOCUMENT',entityId:current.documentId,action:'DOWNLOAD',
