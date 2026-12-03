@@ -24,10 +24,21 @@ const itemSelect={id:true,companyId:true,projectId:true,supplierInvoiceId:true,p
 const poSelect={id:true,purchaseOrderId:true,materialId:true,uomId:true,quantity:true,unitPrice:true,amount:true,updatedAt:true,purchaseOrder:{select:{id:true,companyId:true,projectId:true,supplierId:true,currencyCode:true,scopeKind:true,revisionNo:true,updatedAt:true}}};
 const grSelect={id:true,goodsReceiptId:true,purchaseOrderLineId:true,materialId:true,uomId:true,quantity:true,createdAt:true,goodsReceipt:{select:{id:true,companyId:true,projectId:true,supplierId:true,purchaseOrderId:true,updatedAt:true,postedAt:true,reversedAt:true}}};
 const query=(where,select)=>({where,select,orderBy:{id:'asc'},take:1001});
+// Accounting-only transaction boundary. Apply the database read-only mode before
+// the first source or authorization query; verify both settings on that same tx.
+// Never retry without the guard if PostgreSQL or the restricted role rejects it.
+export async function accountingReadTransaction(prisma,read){
+ return prisma.$transaction(async tx=>{
+  await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+  const settings=await tx.$queryRaw`SELECT current_setting('transaction_read_only') AS "readOnly", current_setting('transaction_isolation') AS "isolation"`;
+  if(!Array.isArray(settings)||settings.length!==1||settings[0]?.readOnly!=='on'||settings[0]?.isolation!=='repeatable read')throw Error('ACC_EXPANSION_READ_TRANSACTION_INVALID');
+  return read(tx);
+ },{isolationLevel:'RepeatableRead'});
+}
 // Internal read-only candidate. access must be trusted ProjectAccessService; no route registered.
 export async function readCanonicalAp(prisma,access,auth,projectId,invoiceId){
  if(!id(projectId)||!id(invoiceId))return invalid();
- return prisma.$transaction(async tx=>{
+ return accountingReadTransaction(prisma,async tx=>{
   const actor=await accountingReadActor(tx,auth,'finance.supplier_invoice.view');
   await access.assertAccess(actor,projectId,tx);
   const h=await tx.supplierInvoice.findFirst({where:{id:invoiceId,companyId:actor.companyId,projectId},select:invoiceSelect});
@@ -69,7 +80,7 @@ export async function readCanonicalAp(prisma,access,auth,projectId,invoiceId){
   const evidence=linkedSnapshotEvidence({current,priorSnapshotId:snapshotId,priorReceiptItems,priorRows});
   const pins=rows=>rows.map(i=>({id:i.id,updatedAt:iso(i.updatedAt)})).sort((a,b)=>a.id<b.id?-1:1);
   return {...evidence,invoiceItemPins:pins(items),priorItemPins:pins(prior),queryBasis:'SCOPED_REPEATABLE_READ_CANDIDATE',databaseCompletenessProven:false};
- },{isolationLevel:'RepeatableRead'});
+ });
 }
 
 // Re-read through a new authorized transaction; never accept stale evidence as a write token.

@@ -1,4 +1,4 @@
-import {accountingReadActor} from './acc02-canonical-read-adapter.mjs';
+import {accountingReadActor,accountingReadTransaction} from './acc02-canonical-read-adapter.mjs';
 import {assetEvidence} from './acc06-asset-register-evidence.mjs';
 const invalid=()=>{throw Error('ACC06_CANONICAL_SOURCE_INVALID')};
 const denied=()=>{throw Error('ACC_EXPANSION_READ_DENIED')};
@@ -7,7 +7,7 @@ const iso=x=>{if(!(x instanceof Date)||!Number.isFinite(x.getTime()))return inva
 // Same existing register read role/permission and historical assignment boundary.
 export async function readCanonicalAsset(prisma,access,auth,equipmentId){
  if(!id(equipmentId))return invalid();
- return prisma.$transaction(async tx=>{
+ return accountingReadTransaction(prisma,async tx=>{
   const actor=await accountingReadActor(tx,auth,'equipment.equipment.view',['PROCUREMENT_OFFICER','FINANCE_MANAGER']);
   const companyId=actor.companyId;
   const equipment=await tx.equipment.findFirst({where:{id:equipmentId,companyId},select:{id:true,companyId:true,equipmentCode:true}});
@@ -45,7 +45,7 @@ export async function readCanonicalAsset(prisma,access,auth,equipmentId){
   if(versions.some((r,i)=>r.version!==versions.length-i))return invalid();
   const evidence=assetEvidence({companyId,equipmentId,equipmentCode:equipment.equipmentCode,snapshotId:equipmentId+'/'+(head??'empty'),currentVersionId:head,versions});
   return {...evidence,sourceTimestampPins:versions.map(r=>({id:r.id,createdAtExact:r.createdAtExact})).reverse(),queryBasis:'SCOPED_REPEATABLE_READ_CANDIDATE',databaseCompletenessProven:false};
- },{isolationLevel:'RepeatableRead'});
+ });
 }
 
 export async function recheckCanonicalAsset(prisma,access,auth,equipmentId,previous){

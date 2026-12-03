@@ -343,15 +343,33 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   assert.equal(order.lines[0]!.projectName,project.projectName);
   assert.equal(order.lines[0]!.remainingReceiptQuantity,null);
   await call(buyer,path+'/submit','POST',{...key(),expectedUpdatedAt:order.updatedAt,workflowCode:f.poWorkflow.workflowCode},403);
-  await call(buyer,path,'PATCH',{...key(),expectedUpdatedAt:order.updatedAt,addAwardIds:[b.id],
-   header:{discountAmount:'0',freightAmount:'0',additionalChargeAmount:'0',vatRatePercent:'7'}});
+  const editCommand={...key(),expectedUpdatedAt:order.updatedAt,addAwardIds:[b.id],
+   header:{discountAmount:'0',freightAmount:'0',additionalChargeAmount:'0',vatRatePercent:'7'}};
+  const edited=await call<{id:string;updatedAt:string}>(buyer,path,'PATCH',editCommand);
+  const operationRows=async(requestKey:string)=>db.xpPoOperation.findMany({where:{companyId:company.id,actorUserId:buyer.user.id,requestKey}});
+  if(procurementOnly){
+   const before=await operationRows(editCommand.requestKey);assert.equal(before.length,1);
+   assert.deepEqual(before[0]!.affectedProjectIds,[project.id,second.id].sort());
+   assert.equal(before[0]!.editedVersionAt?.toISOString(),edited.updatedAt);
+   assert.deepEqual(await call(buyer,path,'PATCH',editCommand),edited);
+   await call(buyer,path,'PATCH',{...editCommand,header:{...editCommand.header,remarks:'Changed replay'}},403);
+   assert.deepEqual(await operationRows(editCommand.requestKey),before);
+  }
   const approve=async(expectedQuantities=[2,18])=>{
    order=await call<Order>(buyer,path);
    assert.deepEqual(order.lines.map(line=>Number(line.quantity)).sort((x,y)=>x-y),expectedQuantities);
-   await call(buyer,path+'/submit','POST',{...key(),expectedUpdatedAt:order.updatedAt,workflowCode:f.poWorkflow.workflowCode});
+   const submitCommand={...key(),expectedUpdatedAt:order.updatedAt,workflowCode:f.poWorkflow.workflowCode};
+   await call(buyer,path+'/submit','POST',submitCommand);
    if(runtimeUrl)await call(buyer,path+'/decision','POST',{action:'APPROVE'},403);
    const decision=await call<{approvalState:string}>(buyerChecker,path+'/decision','POST',{action:'APPROVE'});
    assert.equal(decision.approvalState,'APPROVED');
+   if(procurementOnly){
+    const before=await operationRows(submitCommand.requestKey);assert.equal(before.length,1);
+    assert.equal(before[0]!.purchaseOrderId,id);assert.equal(before[0]!.action,'SUBMIT');
+    assert.equal((await call<Saved>(buyer,path+'/submit','POST',submitCommand)).id,id);
+    await call(buyer,path+'/submit','POST',{...submitCommand,workflowCode:'Changed replay'},403);
+    assert.deepEqual(await operationRows(submitCommand.requestKey),before);
+   }
   };
   await approve();
   if(procurementOnly){
@@ -411,9 +429,18 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   const withoutDocumentPermission=await call<Array<{id:string;attachment:unknown}>>(buyer,path+'/dispatch');
   assert.equal(withoutDocumentPermission.find(e=>e.id===sent.id)?.attachment,null);
   order=await call<Order>(buyer,path);
-  ({id}=await call<Saved>(buyer,path+'/revise','POST',{...key(),expectedUpdatedAt:order.updatedAt,reason:'Synthetic successor'}));
+  const revisionCommand={...key(),expectedUpdatedAt:order.updatedAt,reason:'Synthetic successor'};
+  ({id}=await call<Saved>(buyer,path+'/revise','POST',revisionCommand));
   path=purchase+'/'+id;
   await approve();
+  if(procurementOnly){
+   const before=await operationRows(revisionCommand.requestKey);assert.equal(before.length,1);
+   assert.equal(before[0]!.purchaseOrderId,id);assert.equal(before[0]!.action,'CREATE_REVISION');
+   assert.equal((await call<Saved>(buyer,originalPath+'/revise','POST',revisionCommand)).id,id);
+   await call(buyer,originalPath+'/revise','POST',{...revisionCommand,reason:'Changed replay'},403);
+   assert.deepEqual(await operationRows(revisionCommand.requestKey),before);
+   t.diagnostic('XP_LIFECYCLE_RECEIPT_NATIVE_PASS (edit, submitted approval and historical revision exact replay; no duplicate receipt)');
+  }
   t.diagnostic('Draft minimum, second Project, approval and revision verified');
   if(!procurementOnly)await probeRestrictedXpRead(db,f,id);
   const ack={...key(),kind:'ACKNOWLEDGMENT',channel:'LINE',recipient:'Synthetic supplier',evidenceReference:'Actual synthetic acknowledgment',acknowledgesEventId:sent.id};
