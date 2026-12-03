@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+<!-- acc03-confirmation-contract -->
+
+**ERP 916h → 0h; 865h package forecast + 51h reserve; M8/8 GL3/10.** ACC03 canonical confirmation evidence candidate `a4a8a483653490a4730c35d4f5b39fb39788bcf9`, exact standalone 5/5 tests and strict typecheck PASS. ERP 916.5h +0 −0.5h =916h. New held migration, internal service and isolated native fixture are unexecuted; no issuance or AR/GL recognition or production admission. Round3 branches still at prior validated common base at checkpoint. Gap to 7 Dec 850h:66h. [Receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7367990862) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+---
+
 <!-- round2-browser-delta-pass -->
 
 **ERP 916.5h → 0h; 865.5h package forecast + 51h reserve; M8/8 GL3/10.** Owner Mac exact `876ebb3a6588c78daefd988df6e631633d78ba82`: ERP_HR_ROUND2_BROWSER_DELTA_PASS, eight actual Chromium synthetic-transport journeys PASS. Previous API/web builds and 23/23 tests reused (two harness paths only changed). ERP 919h +0 −2.5h =916.5h. Round2 net −25h; all 4h conditional HR proposals admitted across partial and final checkpoints. Gap to 7 Dec 850h:66.5h. [Receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7364699276) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json). Native PG/security/XP host, billing successor, retained UAT and independent review remain held.
