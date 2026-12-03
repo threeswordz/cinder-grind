@@ -1,3 +1,4 @@
+import { matchesCommittedHrRequest, resolveHrRequestReplay } from './hr-request-replay';
 import {ConflictException,NotFoundException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import type {AuthenticatedUserContext} from '../../auth/auth.types';
@@ -201,11 +202,6 @@ export class SyntheticSiteLeaveService {
   return this.transaction(async tx=>{
    const s=this.scope,auth=await this.actor(tx,supplied,s.maker,true),w=await this.workflow(tx);
    if(employeeId!==s.employeeId)throw deny();
-   const employee=await tx.employee.findFirst({where:{id:employeeId,companyId:s.companyId},select:{projectMembers:{where:s.projectId===null?{id:{in:[]}}:{projectId:s.projectId,isActive:true},select:{startDate:true,endDate:true}},hrEmployment:{include:{revisions:{orderBy:{version:'desc'},take:1}}}}});
-   if(!employee)throw deny();
-   const employment=employee.hrEmployment,rev=employment?.revisions[0];
-   if(!rev||rev.version!==employment?.currentVersion||rev.siteKind!==(s.projectId===null?'OFFICE':'SITE')||
-      days.some(d=>d.workDate<rev.startDate||(rev.endDate!==null&&d.workDate>rev.endDate)||s.projectId!==null&&!employee.projectMembers.some(m=>(!m.startDate||m.startDate<=d.workDate)&&(!m.endDate||m.endDate>=d.workDate))))throw deny();
    const predecessor=expectedVersion===0?null:await tx.hrWorkRequestRevision.findFirst({
     where:{requestId,version:expectedVersion,companyId:s.companyId},include:{approvalInstance:true}});
    if(command==='RESUBMISSION'&&(!predecessor||predecessor.approvalInstance.approvalState!=='RETURNED'||
@@ -214,13 +210,19 @@ export class SyntheticSiteLeaveService {
    const resubmittedFromRevisionId=command==='RESUBMISSION'?predecessor!.id:null;
    // Exact immutable revision ID doubles as the idempotency key.
    const existing=await tx.hrWorkRequestRevision.findFirst({where:{id:revisionId,companyId:s.companyId},include:{request:true,days:{orderBy:{workDate:'asc'}},approvalInstance:true}});
-   if(existing){
-    if(existing.requestId!==requestId||existing.request.employeeId!==employeeId||existing.request.kind!==s.kind||existing.projectId!==s.projectId||existing.makerUserId!==auth.userId||
-     existing.version!==expectedVersion+1||existing.operation!==operation||existing.resubmittedFromRevisionId!==resubmittedFromRevisionId||existing.leaveType!==leaveType||existing.reason!==reason||
-     existing.approvalInstance.approvalWorkflowId!==w.id||existing.days.length!==days.length||
-     existing.days.some((d,i)=>d.workDate.getTime()!==days[i]!.workDate.getTime()||d.leavePortion!==days[i]!.leavePortion||d.requestedOvertimeMinutes!==days[i]!.requestedOvertimeMinutes))throw conflict();
-    return {requestId,revisionId,version:existing.version,approvalInstanceId:existing.approvalInstanceId};
-   }
+   return resolveHrRequestReplay(existing,row=>matchesCommittedHrRequest({
+      requestId:row.requestId,employeeId:row.request.employeeId,kind:row.request.kind,projectId:row.projectId,
+      makerUserId:row.makerUserId,version:row.version,operation:row.operation,resubmittedFromRevisionId:row.resubmittedFromRevisionId,
+      leaveType:row.leaveType,reason:row.reason,workflowId:row.approvalInstance.approvalWorkflowId,days:row.days,
+    },{requestId,employeeId,kind:s.kind,projectId:s.projectId,makerUserId:auth.userId,version:expectedVersion+1,
+      operation,resubmittedFromRevisionId,leaveType,reason,workflowId:w.id,days}),
+    row=>({requestId,revisionId,version:row.version,approvalInstanceId:row.approvalInstanceId}),
+    ()=>{throw conflict();},async()=>{
+   const employee=await tx.employee.findFirst({where:{id:employeeId,companyId:s.companyId},select:{projectMembers:{where:s.projectId===null?{id:{in:[]}}:{projectId:s.projectId,isActive:true},select:{startDate:true,endDate:true}},hrEmployment:{include:{revisions:{orderBy:{version:'desc'},take:1}}}}});
+   if(!employee)throw deny();
+   const employment=employee.hrEmployment,rev=employment?.revisions[0];
+   if(!rev||rev.version!==employment?.currentVersion||rev.siteKind!==(s.projectId===null?'OFFICE':'SITE')||
+      days.some(d=>d.workDate<rev.startDate||(rev.endDate!==null&&d.workDate>rev.endDate)||s.projectId!==null&&!employee.projectMembers.some(m=>(!m.startDate||m.startDate<=d.workDate)&&(!m.endDate||m.endDate>=d.workDate))))throw deny();
    const parent=await tx.hrWorkRequest.findFirst({where:{id:requestId,companyId:s.companyId}});
    if((parent?.currentVersion??0)!==expectedVersion||parent&&(parent.kind!==s.kind||parent.employeeId!==employeeId))throw conflict();
    let employmentRevisionId=rev.id;
@@ -240,6 +242,7 @@ export class SyntheticSiteLeaveService {
    await tx.hrWorkRequest.update({where:{id:requestId},data:{currentVersion:expectedVersion+1}});
    await this.audit.record({auth,entityType,entityId:revisionId,action:command,newValues:{requestId,version:expectedVersion+1,approvalInstanceId:approval.id,resubmittedFromRevisionId}},tx);
    return {requestId,revisionId,version:expectedVersion+1,approvalInstanceId:approval.id};
+   });
   });
  }
  async decide(supplied:AuthenticatedUserContext,revisionId:string,raw:unknown){

@@ -19,6 +19,8 @@ import {receivingFixture} from './receiving-test-fixture';
 import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
 import {ProjectAccessService} from '../projects/project-access.service';
 import {withXpBudgetConsumptionLocks} from '../procurement/xp-budget-consumption-lock';
+import {discoverXpBudgetScope} from '../procurement/xp-budget-scope';
+import {assertXpBudgetTerminalApprovals} from '../procurement/xp-budget-approval-proof';
 
 @Module({imports:[AppModule,XpHeldRuntimeModule]})
 class DisposableXpApp {}
@@ -335,6 +337,27 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    assert.equal(decision.approvalState,'APPROVED');
   };
   await approve();
+  if(procurementOnly){
+   const runtime=app.get(PrismaService),access=app.get(ProjectAccessService);
+   const authority=await f.sessions.resolve(buyerChecker.session.sessionToken);assert.ok(authority);
+   await withXpAuthorityRead(runtime,authority,async context=>{
+    const {tx,auth}=context;
+    const check=async(client:typeof tx,ids:readonly string[])=>{
+     assert.equal(client,tx);
+     const scope=await access.scopeWhere(auth,tx);
+     const rows=await tx.project.findMany({where:{AND:[scope,{companyId:auth.companyId,isActive:true,id:{in:[...ids]}}]},select:{id:true}});
+     return JSON.stringify(rows.map(r=>r.id).sort())===JSON.stringify(ids);
+    };
+    const projects=await discoverXpBudgetScope(context,id,check);
+    assert.deepEqual(projects,[project.id,second.id].sort());
+    const po=await tx.purchaseOrder.findFirstOrThrow({where:{id,companyId:auth.companyId},select:{approvalInstanceId:true}});
+    assert.ok(po.approvalInstanceId);
+    const proof=await assertXpBudgetTerminalApprovals(tx,auth.companyId,[{entityType:'PURCHASE_ORDER',entityId:id,approvalInstanceId:po.approvalInstanceId}]);
+    assert.deepEqual(proof.verifiedApprovalIds,[po.approvalInstanceId]);
+    await assert.rejects(assertXpBudgetTerminalApprovals(tx,auth.companyId,[{entityType:'PURCHASE_ORDER',entityId:randomUUID(),approvalInstanceId:po.approvalInstanceId}]),/HOLD/);
+   });
+   t.diagnostic('XP_BUDGET_SCOPE_APPROVAL_NATIVE_PASS (restricted source scope and persisted terminal PO action; no budget authorization)');
+  }
   const browserActor=async(actor:Actor,journey:Record<string,unknown>)=>{
    const effective=await f.sessions.resolve(actor.session.sessionToken);assert.ok(effective);
    await runBrowser({api:base,actor:{userId:effective.userId,companyId:effective.companyId,permissions:effective.permissions,roleCodes:effective.roleCodes},

@@ -92,6 +92,9 @@ export class Acc01SyntheticController{
  @UseGuards(CsrfGuard)
  @Header('Cache-Control','private, no-store')
  async reverse(@Req() req:AuthenticatedRequest,@Param('scopeId') id:string,@Param('journalId') journalId:string,@Body() body:unknown){return {data:await this.scope(id).reverse(auth(req),journalId,body)};}
+ @Get(':scopeId/periods/:periodId/close-preflight')
+ @Header('Cache-Control','private, no-store')
+ async closePreflight(@Req() req:AuthenticatedRequest,@Param('scopeId') id:string,@Param('periodId') period:string){return {data:await this.scope(id).closePreflight(auth(req),period)};}
  @Get(':scopeId/periods/:periodId/trial-balance')
  @Header('Cache-Control','private, no-store')
  async balance(@Req() req:AuthenticatedRequest,@Param('scopeId') id:string,@Param('periodId') period:string){return {data:await this.scope(id).balance(auth(req),period)};}

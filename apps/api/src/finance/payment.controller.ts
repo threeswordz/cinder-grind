@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -257,6 +258,15 @@ export class PaymentController {
         financeString(input, 'actionKey', 120),
       ),
     };
+  }
+
+  @Get('projects/:projectId/payment-runs')
+  @Header('Cache-Control','private, no-store')
+  @UseGuards(AuthGuard, PermissionGuard)
+  @RequirePermissions('finance.payment.view')
+  async recentRuns(@Req() r: AuthenticatedRequest,
+    @Param('projectId', new ParseUUIDPipe({version:'4'})) projectId: string) {
+    return {data:await this.service.recentRuns(contextOf(r),projectId.toLowerCase())};
   }
 
   @Post('projects/:projectId/payment-run/submit')

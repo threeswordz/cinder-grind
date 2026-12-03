@@ -6,6 +6,7 @@ import { withXpCompanyAuthorityWrite } from '../authorization/xp-authority-trans
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthenticatedUserContext } from './auth.types';
 import { randomOpaqueToken, sha256Hex } from './crypto.util';
+import { sessionAuthority } from './session-authority';
 
 const DEFAULT_SESSION_TTL_HOURS = 8;
 const MAX_SESSION_TTL_HOURS = 168;
@@ -118,18 +119,7 @@ export class SessionService {
       return null;
     }
 
-    const activeRoles = session.user.userRoles
-      .map((assignment) => assignment.role)
-      .filter((role) => role.isActive);
-
-    const roleCodes = [...new Set(activeRoles.map((role) => role.roleCode))].sort();
-    const permissions = [
-      ...new Set(
-        activeRoles.flatMap((role) =>
-          role.rolePermissions.map((item) => item.permission.permissionCode),
-        ),
-      ),
-    ].sort();
+    const { roleCodes, permissions } = sessionAuthority(session.user.companyId, session.user.userRoles);
 
     return {
       sessionId: session.id,

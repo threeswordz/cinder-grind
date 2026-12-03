@@ -5,6 +5,7 @@ umask 077
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 case "${1:-master}" in
   master) fixture_tests=(data-intake-disposable-target.test.mjs) ;;
+  --encrypted-recovery) fixture_tests=(../recovery/synthetic-pg-recovery-native.test.mjs) ;;
   --canonical-master) fixture_tests=(data-master-canonical-native.test.mjs) ;;
   --opening-balances) fixture_tests=(data-opening-balance-reconcile.test.mjs) ;;
   --all) fixture_tests=(data-intake-disposable-target.test.mjs data-opening-balance-reconcile.test.mjs) ;;
@@ -29,7 +30,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 unset PGSERVICE PGSERVICEFILE PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGOPTIONS PGPASSFILE
-unset DATA_INTAKE_FIXTURE_DATABASE_URL DATA_INTAKE_FIXTURE_IDENTITY DATA_INTAKE_PODMAN_SERVER_ADDR DATA_INTAKE_CANONICAL_IMPORT_TEST XP_MIGRATION_DATABASE_URL DIRECT_URL
+unset DATA_INTAKE_FIXTURE_DATABASE_URL DATA_INTAKE_FIXTURE_IDENTITY DATA_INTAKE_PODMAN_SERVER_ADDR DATA_INTAKE_CANONICAL_IMPORT_TEST DATA_INTAKE_ENCRYPTED_RECOVERY_TEST DATA_INTAKE_RESTORE_DATABASE_URL DATA_INTAKE_RECOVERY_PG_BIN XP_MIGRATION_DATABASE_URL DIRECT_URL
 identity=$(node -p 'require("node:crypto").randomBytes(16).toString("hex")')
 password=$(node -p 'require("node:crypto").randomBytes(24).toString("hex")')
 database=data_intake_$identity
@@ -52,11 +53,19 @@ if [[ $ready != true ]]; then cat "$stage/postgres.log" >&2; exit 1; fi
 export DATA_INTAKE_FIXTURE_IDENTITY="$identity"
 export DATA_INTAKE_FIXTURE_DATABASE_URL="postgresql://postgres:$password@127.0.0.1:$port/$database?schema=public"
 export DATABASE_URL="$DATA_INTAKE_FIXTURE_DATABASE_URL"
+if [[ "${1:-master}" == --encrypted-recovery ]]; then
+  restore_database=data_restore_$identity
+  "$pgbin/createdb" "$restore_database"
+  "$pgbin/psql" -Xq -d "$restore_database" -v ON_ERROR_STOP=1 -c "ALTER DATABASE \"$restore_database\" SET data_intake_fixture.identity = '$identity'"
+  export DATA_INTAKE_RESTORE_DATABASE_URL="postgresql://postgres:$password@127.0.0.1:$port/$restore_database?schema=public"
+  export DATA_INTAKE_RECOVERY_PG_BIN="$(cd "$pgbin" && pwd -P)"
+  export NODE_ENV=test DATA_INTAKE_ENCRYPTED_RECOVERY_TEST=YES
+fi
 unset password PGPASSWORD
 cd "$repo/apps/api"
 ./node_modules/.bin/prisma generate
 ./node_modules/.bin/prisma migrate deploy > "$stage/migrations.log" 2>&1 || { cat "$stage/migrations.log" >&2; exit 1; }
-if [[ "${1:-master}" == --canonical-master ]]; then
+if [[ "${1:-master}" == --canonical-master || "${1:-master}" == --encrypted-recovery ]]; then
   ./node_modules/.bin/tsc -p tsconfig.build.json
   export NODE_ENV=test DATA_INTAKE_CANONICAL_IMPORT_TEST=YES
 fi
@@ -64,5 +73,6 @@ cd "$repo"
 for fixture_test in "${fixture_tests[@]}"; do
   node --test "deploy/uat/$fixture_test"
 done
+if [[ "${1:-master}" == --encrypted-recovery ]]; then printf '%s\n' DATA_ENCRYPTED_PG_RECOVERY_NATIVE_PASS; fi
 if [[ "${1:-master}" == --canonical-master ]]; then printf '%s\n' DATA_CANONICAL_MASTER_NATIVE_PASS; fi
 if [[ "${1:-master}" == --all ]]; then printf '%s\n' DATA_INTAKE_CONSOLIDATED_NATIVE_PASS; fi

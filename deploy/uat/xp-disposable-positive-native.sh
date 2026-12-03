@@ -27,9 +27,13 @@ if [[ $# -gt 1 || ( $mode != native && $mode != --podman ) ]]; then
 fi
 unset XP_TEST_PODMAN_SERVER_ADDR
 if [[ $mode == native ]]; then
-  pgbin=${XP_PG_BIN:-$(pg_config --bindir)}
-  if [[ $("$pgbin/postgres" --version) != "postgres (PostgreSQL) 17.11"* ]]; then
-    echo "PostgreSQL 17.11 is required for the XP fixture" >&2; exit 1
+  if [[ $procurement_only == true ]]; then
+    pgbin=$(node "$repo/deploy/uat/xp-native-pg-preflight.mjs")
+  else
+    pgbin=${XP_PG_BIN:-$(pg_config --bindir)}
+    if [[ $("$pgbin/postgres" --version) != "postgres (PostgreSQL) 17.11"* ]]; then
+      echo "PostgreSQL 17.11 is required for the XP fixture" >&2; exit 1
+    fi
   fi
 else
   podman info >/dev/null
