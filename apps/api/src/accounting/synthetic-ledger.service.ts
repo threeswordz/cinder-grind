@@ -1,7 +1,7 @@
 import {createHash as closeEvidenceHash} from 'node:crypto';
 import {closeEvidencePayload} from './close-evidence-payload';
 import {closeReviewContent} from './close-review-content';
-import {closeReviewPin,runReviewedClose} from './close-review-guard';
+import {closeReviewPin,runReviewedClose,matchesReviewedLock} from './close-review-guard';
 import {ConflictException,NotFoundException,UnprocessableEntityException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import type {AuthenticatedUserContext} from '../auth/auth.types';
@@ -124,11 +124,19 @@ export class SyntheticLedgerService {
    const old=await tx.glPeriod.findFirst({where:{id:periodId,companyId}});
    if(!old)throw deny();
    try{return await runReviewedClose(expected,{
+    readLockedReplay:async pin=>{
+     if(!old.closedAt)return undefined;
+     await this.actor(tx,supplied,'view');
+     const receipts=await tx.auditLog.findMany({where:{companyId,entityType:'GL_SYNTHETIC_PERIOD',entityId:old.id,action:'LOCK'},take:2,
+      select:{companyId:true,entityType:true,entityId:true,action:true,actorUserId:true,newValues:true}});
+     if(!matchesReviewedLock({companyId,periodId:old.id,actorUserId:auth.userId,ruleRevisionId:this.scope.ruleRevisionId,closedAt:old.closedAt},pin,receipts))throw Error('GL_CLOSE_REVIEW_STALE');
+     return old;
+    },
     readFingerprint:async()=>(await this.readCloseObservation(tx,supplied,periodId)).evidenceFingerprint,
     lock:async()=>{
      if(old.closedAt)return old;
      const row=await tx.glPeriod.update({where:{id:old.id},data:{closedAt:new Date()}});
-     await this.audit.record({auth,entityType:'GL_SYNTHETIC_PERIOD',entityId:row.id,action:'LOCK',newValues:{closedAt:row.closedAt!.toISOString(),...(expected===undefined?{}:{reviewedEvidenceFingerprint:expected})}},tx);
+     await this.audit.record({auth,entityType:'GL_SYNTHETIC_PERIOD',entityId:row.id,action:'LOCK',newValues:{closedAt:row.closedAt!.toISOString(),...(expected===undefined?{}:{reviewedEvidenceFingerprint:expected,ruleRevisionId:this.scope.ruleRevisionId})}},tx);
      return row;
     },
    });}catch(e){if(e instanceof Error&&e.message==='GL_CLOSE_REVIEW_STALE')throw new ConflictException({code:'GL_CLOSE_REVIEW_STALE'});throw e;}
