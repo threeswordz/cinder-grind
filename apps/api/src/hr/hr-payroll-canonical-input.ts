@@ -33,3 +33,6 @@ export function decodePayrollEvidence(attendancePins:unknown,selectedIntervals:u
   });
   return {attendancePins:pins,selectedIntervals:selections};
 }
+
+/** Same canonical identity validator used by the stored payroll pins. */
+export {id as isCanonicalPayrollId};
