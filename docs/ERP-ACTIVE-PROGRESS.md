@@ -1,5 +1,78 @@
 # Construction ERP — live countdown to 0 hours
 
+## 4 Dec 2026 SGT — corrected Round 8 native checkpoint PASS
+
+**739.25h + 0h scope − 3h provisional native integration estimates = 736.25h remaining (685.25h packages + 51h reserve).** 113.75h ahead of Dec7; 186.25h to Dec14. Prototype 8/8; GL3/10; deadline risk RED. [Exact corrected candidate](https://github.com/threeswordz/cinder-grind/commit/c05cd1f955f8a9e37bd80af57a6406464601bc4a), tree 1e0b85eb495e1920135fb42c2ea107fd685c0a6b. [Owner receipt and admission](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7399557131). Final Accounting/HR 27/27, fail-fast prior ACC03 native pass; no duplicate credit or formal acceptance. ACC03 51.5→49.5h, ACC08 11.75→10.75h; HR01 0 unchanged. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+| Package | Remaining (h) |
+| --- | ---: |
+| M4-01 | 0 |
+| M4-02 | 0 |
+| M4-03 | 0 |
+| M4-04 | 0 |
+| M4-05 | 0 |
+| M4-06 | 0 |
+| M4-07 | 0 |
+| M4-08 | 0 |
+| M6-01 | 0 |
+| M6-02 | 0 |
+| M6-03 | 0 |
+| M6-04 | 0 |
+| M6-05 | 0 |
+| M7-01 | 0 |
+| M7-02 | 0 |
+| M7-03 | 0 |
+| M8-01 | 0 |
+| M8-02 | 0 |
+| M8-03 | 0 |
+| HR-01 | 0 |
+| HR-02 | 0 |
+| HR-03 | 0 |
+| HR-04 | 75 |
+| HR-05 | 30 |
+| HR-06 | 30 |
+| ACC-01 | 7 |
+| ACC-02 | 52 |
+| ACC-03 | 49.5 |
+| ACC-04 | 49.25 |
+| ACC-05 | 60 |
+| ACC-06 | 30 |
+| ACC-07 | 30 |
+| ACC-08 | 10.75 |
+| XP-01 | 1 |
+| XP-02 | 1 |
+| XP-03 | 0.75 |
+| XP-04 | 0.5 |
+| ROLE-01 | 20.5 |
+| ROLE-02 | 13 |
+| ROLE-03 | 6 |
+| ROLE-04 | 9 |
+| SEC-01 | 7.5 |
+| SEC-02 | 12 |
+| SEC-03 | 6 |
+| SEC-04 | 0.5 |
+| SEC-05 | 1 |
+| INF-01 | 17 |
+| INF-02 | 1 |
+| INF-03 | 14 |
+| INF-04 | 15 |
+| INF-05 | 1 |
+| DATA-01 | 3 |
+| DATA-02 | 0.5 |
+| DATA-03 | 13 |
+| DATA-04 | 18.5 |
+| LAUNCH-01 | 20 |
+| LAUNCH-02 | 31 |
+| LAUNCH-03 | 27 |
+| LAUNCH-04 | 10 |
+| LAUNCH-05 | 12 |
+| Package subtotal | 685.25 |
+| Reserve | 51 |
+| **Total** | **736.25** |
+
+Remaining: shared XP writer/ACC03 operational integration, restricted role and Linux signer proof, browser and native adapter deltas, administrative protection, independent review and mandatory CI; no main merge or deployment.
+
+
 ## 4 Dec 2026 SGT — Round 8 integrated, current forecast
 
 **767h + 1h XP02 integration reforecast − 28.75h provisional component estimates = 739.25h remaining (688.25h packages + 51h reserve).** 110.75h ahead of Dec7; 189.25h to Dec14. Prototype 8/8; GL3/10; deadline risk RED. Eight Builder handoffs, 17 Builder commits, 10 Coordinator commits and one integration commit; 57 disjoint paths in [candidate f8428fbd](https://github.com/threeswordz/cinder-grind/commit/f8428fbdd4c0a758257b9bdd831c96f1a42eb419). [Admission](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7389001045). No integrated app/native/browser or formal package acceptance; target40h, net27.75h, short12.25h. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
