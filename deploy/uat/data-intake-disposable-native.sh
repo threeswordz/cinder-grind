@@ -9,6 +9,7 @@ case "${1:-master}" in
   --canonical-master) fixture_tests=(data-master-canonical-native.test.mjs) ;;
   --staged-mapped) fixture_tests=(data-intake-staged-mapped-native.test.mjs) ;;
   --onboarding) fixture_tests=(data-onboarding-command-native.test.mjs) ;;
+  --complete-onboarding) fixture_tests=(data-onboarding-complete-native-r14.test.mjs) ;;
   --opening-balances) fixture_tests=(data-opening-balance-reconcile.test.mjs) ;;
   --all) fixture_tests=(data-intake-disposable-target.test.mjs data-opening-balance-reconcile.test.mjs) ;;
   *) exit 2 ;;
@@ -32,7 +33,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 unset PGSERVICE PGSERVICEFILE PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGOPTIONS PGPASSFILE
-unset DATA_INTAKE_FIXTURE_DATABASE_URL DATA_INTAKE_FIXTURE_IDENTITY DATA_INTAKE_PODMAN_SERVER_ADDR DATA_INTAKE_CANONICAL_IMPORT_TEST DATA_INTAKE_ENCRYPTED_RECOVERY_TEST DATA_INTAKE_RESTORE_DATABASE_URL DATA_INTAKE_RECOVERY_PG_BIN DATA_INTAKE_ONBOARDING_TEST DATA_INTAKE_DOCUMENT_WORKSPACE XP_MIGRATION_DATABASE_URL DIRECT_URL
+unset DATA_INTAKE_FIXTURE_DATABASE_URL DATA_INTAKE_FIXTURE_IDENTITY DATA_INTAKE_PODMAN_SERVER_ADDR DATA_INTAKE_CANONICAL_IMPORT_TEST DATA_INTAKE_ENCRYPTED_RECOVERY_TEST DATA_INTAKE_RESTORE_DATABASE_URL DATA_INTAKE_RECOVERY_PG_BIN DATA_INTAKE_ONBOARDING_TEST DATA_INTAKE_DOCUMENT_WORKSPACE DATA_INTAKE_COMPLETE_ONBOARDING_TEST XP_MIGRATION_DATABASE_URL DIRECT_URL
 identity=$(node -p 'require("node:crypto").randomBytes(16).toString("hex")')
 password=$(node -p 'require("node:crypto").randomBytes(24).toString("hex")')
 database=data_intake_$identity
@@ -67,12 +68,15 @@ unset password PGPASSWORD
 cd "$repo/apps/api"
 ./node_modules/.bin/prisma generate
 ./node_modules/.bin/prisma migrate deploy > "$stage/migrations.log" 2>&1 || { cat "$stage/migrations.log" >&2; exit 1; }
-if [[ "${1:-master}" == --canonical-master || "${1:-master}" == --encrypted-recovery || "${1:-master}" == --staged-mapped ]]; then
+if [[ "${1:-master}" == --canonical-master || "${1:-master}" == --encrypted-recovery || "${1:-master}" == --staged-mapped || "${1:-master}" == --complete-onboarding ]]; then
   ./node_modules/.bin/tsc -p tsconfig.build.json
   export NODE_ENV=test DATA_INTAKE_CANONICAL_IMPORT_TEST=YES
 fi
 if [[ "${1:-master}" == --onboarding ]]; then
   export NODE_ENV=test DATA_INTAKE_ONBOARDING_TEST=YES
+fi
+if [[ "${1:-master}" == --complete-onboarding ]]; then
+  export NODE_ENV=test DATA_INTAKE_COMPLETE_ONBOARDING_TEST=YES
 fi
 cd "$repo"
 for fixture_test in "${fixture_tests[@]}"; do
@@ -83,3 +87,4 @@ if [[ "${1:-master}" == --canonical-master ]]; then printf '%s\n' DATA_CANONICAL
 if [[ "${1:-master}" == --all ]]; then printf '%s\n' DATA_INTAKE_CONSOLIDATED_NATIVE_PASS; fi
 if [[ "${1:-master}" == --staged-mapped ]]; then printf '%s\n' DATA_STAGED_MAPPED_NATIVE_PASS; fi
 if [[ "${1:-master}" == --onboarding ]]; then printf '%s\n' DATA_ONBOARDING_COMMAND_NATIVE_PASS; fi
+if [[ "${1:-master}" == --complete-onboarding ]]; then printf '%s\n' DATA_COMPLETE_ONBOARDING_NATIVE_PASS; fi

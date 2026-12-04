@@ -142,11 +142,11 @@ function preparePair(input) {
 export function pinMappedOpeningBalancePair(input) {
   try { return preparePair(input).fingerprint; } catch { return null; }
 }
-export async function reconcileMappedOpeningBalancePair(input,{prisma}={}) {
-  try {
+// Prepare only after all independently retained compare pins have been checked.
+export function prepareMappedOpeningBalancePairReadback(input) {
     const args=structuredClone(input),p=preparePair(args);
     if (p.fingerprint!==args.expectedPairFingerprint) return hold('OPENING_BALANCE_PAIR_PIN_MISMATCH');
-    return await inOwnedReadback(p.url,prisma,async tx=>{
+    return {url:p.url,read:async tx=>{
       const companies=[];
       for (const scope of p.prepared) {
         const result=await scope.read(tx);
@@ -154,7 +154,13 @@ export async function reconcileMappedOpeningBalancePair(input,{prisma}={}) {
         companies.push({companyCode:scope.args.companyCode,dimensionsMatched:result.dimensionsMatched,sourceFingerprint:result.sourceFingerprint,mappingFingerprint:result.mappingFingerprint,targetFingerprint:result.targetFingerprint});
       }
       return {status:'SYNTHETIC_OPENING_BALANCE_PAIR_RECONCILED',pairFingerprint:p.fingerprint,companies,writeCount:0,actualImport:false,productionAuthorized:false};
-    });
+    }};
+}
+export async function reconcileMappedOpeningBalancePair(input,{prisma}={}) {
+  try {
+    const p=prepareMappedOpeningBalancePairReadback(input);
+    if(p.status==='HOLD')return p;
+    return await inOwnedReadback(p.url,prisma,p.read);
   } catch { return hold('OPENING_BALANCE_PAIR_HOLD'); }
 }
 

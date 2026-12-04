@@ -42,13 +42,12 @@ async function verifyOriginalAudit(tx,scope,plan){
 }
 // All scope and independent original pins checked before a DB read. No calls
 // to the write service, no journal modifications, no lost receipt inference.
-export async function reconcileOwnedResidualReadback(input,{prisma}={}){
- try{
+export function prepareOwnedResidualReadback(input){
   const {identity,url,scopes,expectedScopeFingerprint}=structuredClone(input);
   need(process.env.NODE_ENV==='test'&&url===process.env.DATA_INTAKE_FIXTURE_DATABASE_URL);requireFixtureUrl(url,identity);
   const {entries,fingerprint}=binding(identity,scopes);need(valid(expectedScopeFingerprint,SHA)&&fingerprint===expectedScopeFingerprint);
-  return await prisma.$transaction(async tx=>{
-   await tx.$executeRaw`SET TRANSACTION READ ONLY`;need(await isDataIntakeFixture(tx,identity));
+  return async tx=>{
+   need(await isDataIntakeFixture(tx,identity));
    const companies=[];for(const {scope,plan} of entries){
     await assertOwnedMasterIncidentEdges(tx,scope.expectedCompanyId);
     const observed=await readOwnedMasterSnapshot(tx,identity,scope.companyCode,scope.expectedCompanyId);need(!observed.hold);
@@ -57,6 +56,13 @@ export async function reconcileOwnedResidualReadback(input,{prisma}={}){
     companies.push({companyKey:scope.companyKey,phase:data.phase,targetFingerprint:data.targetFingerprint,fullTargetFingerprint:data.fullTargetFingerprint,observedByKind:data.observedByKind,remainingByKind:data.remainingByKind,observedResidualCount:data.observedResidualCount,remainingResidualCount:data.remainingResidualCount,originalStageAuditFingerprint:audit.auditFingerprint,originalStageAuditCount:audit.auditCount});
    }
    return {status:'SYNTHETIC_OWNED_RESIDUAL_RECONCILED',scopeFingerprint:fingerprint,companies,checkedCompanies:companies.length,checkedRelationshipKinds:incidentQueries.length,originalStageAuditVerified:true,residualWriteProvenanceVerified:false,liveAuthorityVerified:false,actualImport:false,deferredWritesAuthorized:false,productionAuthorized:false,gl09GateClosed:false};
+  };
+}
+export async function reconcileOwnedResidualReadback(input,{prisma}={}){
+ try{
+  const read=prepareOwnedResidualReadback(input);
+  return await prisma.$transaction(async tx=>{
+   await tx.$executeRaw`SET TRANSACTION READ ONLY`;return read(tx);
   },{isolationLevel:'RepeatableRead',timeout:120000});
  }catch{return hold();}
 }
