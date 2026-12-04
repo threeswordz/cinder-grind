@@ -7,7 +7,7 @@ import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { matchesBillingIssuanceConfirmation, matchesBillingIssuanceReplay, matchesBillingIssuanceReplayConfirmation, parseBillingIssuanceRequest } from './client-billing-issuance-contract';
-import { matchesBillingIssuanceAudit } from './client-billing-issuance-audit';
+import { verifyBillingSourceReadback } from './acc03-billing-r14-readback';
 
 type Context={auth:AuthenticatedUserContext;correlationId?:string};
 const select={id:true,companyId:true,projectId:true,clientInvoiceId:true,confirmationId:true,issuedByUserId:true,requestKey:true,snapshotHash:true,issuedAt:true} as const;
@@ -28,12 +28,12 @@ export class ClientBillingIssuanceService {
       if(lock.length!==1||lock[0]?.id!==req.invoiceId)stale();
       const where={companyId_issuedByUserId_requestKey:{companyId:auth.companyId,issuedByUserId:auth.userId,requestKey:req.requestKey}};
       const prior=await tx.clientBillingIssuance.findUnique({where,select});
-      const assertAudit=async(row:Parameters<typeof matchesBillingIssuanceAudit>[0])=>{
-        const audits=await tx.auditLog.findMany({
-          where:{companyId:auth.companyId,entityType:'CLIENT_INVOICE',entityId:req.invoiceId,action:'BILLING_ISSUED'},
-          take:2,select:{companyId:true,entityType:true,entityId:true,action:true,actorUserId:true,newValues:true},
-        });
-        if(!matchesBillingIssuanceAudit(row,audits))throw new ConflictException({code:'CLIENT_BILLING_ISSUANCE_AUDIT_INVALID'});
+      const assertAudit=async(row:{id:string})=>{
+        if(!await verifyBillingSourceReadback(tx,{
+          kind:'issuance',companyId:auth.companyId,projectId:req.projectId,invoiceId:req.invoiceId,
+          confirmationId:req.confirmationId,actorUserId:auth.userId,requestKey:req.requestKey,
+          expectedSnapshotHash:req.expectedSnapshotHash,issuanceId:row.id,
+        })) throw new ConflictException({code:'CLIENT_BILLING_ISSUANCE_AUDIT_INVALID'});
       };
       if(prior){
         if(!matchesBillingIssuanceReplay(auth,req,prior)||lock[0]?.state!=='ISSUED')throw new ConflictException({code:'IDEMPOTENCY_KEY_REUSED'});
@@ -44,8 +44,13 @@ export class ClientBillingIssuanceService {
         return receipt(prior);
       }
       if(lock[0]?.state!=='DRAFT')stale();
-      const pin=await tx.clientBillingConfirmation.findFirst({where:{id:req.confirmationId,companyId:auth.companyId,projectId:req.projectId,clientInvoiceId:req.invoiceId},select:{id:true,companyId:true,projectId:true,clientInvoiceId:true,confirmedByUserId:true,snapshotHash:true}});
+      const pin=await tx.clientBillingConfirmation.findFirst({where:{id:req.confirmationId,companyId:auth.companyId,projectId:req.projectId,clientInvoiceId:req.invoiceId},select:{id:true,companyId:true,projectId:true,clientInvoiceId:true,confirmedByUserId:true,snapshotHash:true,requestKey:true,sourceDocumentIds:true}});
       if(!pin||!matchesBillingIssuanceConfirmation(auth,req,pin,pin.snapshotHash))stale();
+      if(!await verifyBillingSourceReadback(tx,{
+        kind:'confirmation',companyId:auth.companyId,projectId:req.projectId,invoiceId:req.invoiceId,
+        confirmationId:pin.id,actorUserId:pin.confirmedByUserId,requestKey:pin.requestKey,
+        expectedSnapshotHash:req.expectedSnapshotHash,sourceDocumentIds:pin.sourceDocumentIds,
+      })) throw new ConflictException({code:'CLIENT_BILLING_CONFIRMATION_AUDIT_INVALID'});
       // Insert trigger checks fresh canonical snapshot and independent authority;
       // AFTER INSERT transitions only this invoice. No second approval instance.
       const row=await tx.clientBillingIssuance.create({data:{companyId:auth.companyId,projectId:req.projectId,clientInvoiceId:req.invoiceId,confirmationId:req.confirmationId,issuedByUserId:auth.userId,requestKey:req.requestKey,snapshotHash:req.expectedSnapshotHash},select});

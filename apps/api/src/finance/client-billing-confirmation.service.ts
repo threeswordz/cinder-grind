@@ -8,6 +8,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { billingConfirmationReceipt, matchesBillingConfirmationReplay, parseBillingConfirmationRequest, parseBillingConfirmationSelection, type BillingConfirmationSelection } from './client-billing-confirmation-contract';
 
+import { verifyBillingSourceReadback } from './acc03-billing-r14-readback';
+
 type Context={auth:AuthenticatedUserContext;correlationId?:string};
 const permission='finance.client_billing.confirm';
 function requireAuthority(auth:AuthenticatedUserContext) {
@@ -53,11 +55,19 @@ export class ClientBillingConfirmationService {
         SELECT id FROM public.client_invoices WHERE company_id=${auth.companyId}::uuid AND project_id=${req.projectId}::uuid AND id=${req.invoiceId}::uuid FOR UPDATE
       `;
       if(locked.length!==1||locked[0]?.id!==req.invoiceId)stale();
+      const assertEvidence=async(confirmationId:string)=>{
+        if(!await verifyBillingSourceReadback(tx,{
+          kind:'confirmation',companyId:auth.companyId,projectId:req.projectId,invoiceId:req.invoiceId,
+          confirmationId,actorUserId:auth.userId,requestKey:req.requestKey,
+          expectedSnapshotHash:req.expectedSnapshotHash,sourceDocumentIds:req.sourceDocumentIds,
+        })) throw new ConflictException({code:'CLIENT_BILLING_CONFIRMATION_AUDIT_INVALID'});
+      };
       const where={companyId_confirmedByUserId_requestKey:{companyId:auth.companyId,confirmedByUserId:auth.userId,requestKey:req.requestKey}};
       const select={id:true,projectId:true,clientInvoiceId:true,snapshotHash:true,sourceDocumentIds:true,confirmedAt:true} as const;
       const prior=await tx.clientBillingConfirmation.findUnique({where,select});
       if(prior){
         if(!matchesBillingConfirmationReplay(prior,req))throw new ConflictException({code:'IDEMPOTENCY_KEY_REUSED'});
+        await assertEvidence(prior.id);
         return billingConfirmationReceipt(prior);
       }
       const current=await this.scopedSnapshot(tx,auth,req);
@@ -69,6 +79,7 @@ export class ClientBillingConfirmationService {
       },select});
       await this.audit.record({...context,auth,entityType:'CLIENT_INVOICE',entityId:req.invoiceId,action:'BILLING_CONFIRMATION_EVIDENCE',
         newValues:{confirmationId:record.id,snapshotHash:record.snapshotHash,arRecognized:false,issued:false}},tx);
+      await assertEvidence(record.id);
       return billingConfirmationReceipt(record);
     });
   }
