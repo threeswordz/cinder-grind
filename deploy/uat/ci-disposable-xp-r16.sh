@@ -38,8 +38,28 @@ mkdir -m 700 "$tmp/fixture"
 rc=0
 TMPDIR="$tmp/fixture" bash deploy/uat/xp-disposable-positive-native.sh --signed-check >"$tmp/xp.log" 2>&1 || rc=$?
 after="$(podman --remote=false ps -aq --filter label=erp.xp.fixture 2>/dev/null)" || die ERP_R16_XP_PODMAN_CENSUS_HOLD
-residual="$(find "$tmp/fixture" -mindepth 1 -print -quit)"
-[[ -z "$after" && -z "$residual" ]] || die ERP_R16_XP_CLEANUP_HOLD
+# Report only fixed classifications/counts, never paths, IDs, credentials or raw logs.
+# The actual cleanup acceptance rule remains unchanged.
+residual="$(find "$tmp/fixture" -mindepth 1 -print -quit)" || die ERP_R16_XP_TEMP_CENSUS_HOLD
+containers=0
+files=0
+fixture_dirs=0
+[[ -z "$after" ]] || containers=1
+[[ -z "$residual" ]] || files=1
+if [[ "$files" == 1 ]]; then
+  fixture_dirs="$(find "$tmp/fixture" -mindepth 1 -maxdepth 1 -type d -name 'erp-xp-positive.*' -printf '.' | wc -c | tr -d ' ')" || die ERP_R16_XP_TEMP_CENSUS_HOLD
+fi
+printf 'ERP_R16_XP_DIAGNOSTIC launcherExit=%d containerResidue=%d tempResidue=%d fixtureDirectories=%d\n' "$rc" "$containers" "$files" "$fixture_dirs"
+# No raw test output; count only known stage/error patterns.
+awk '
+ /^# pass [0-9]+$/ {p++; pass+=$3}
+ /^# fail [0-9]+$/ {f++; fail+=$3}
+ /^# skipped [0-9]+$/ {s++; skip+=$3}
+ /error TS[0-9]+:/ {ts++}
+ /Error: P[0-9][0-9][0-9][0-9]/ {prisma++}
+ END {printf "ERP_R16_XP_DIAGNOSTIC passSummaries=%d passed=%d failSummaries=%d failed=%d skipSummaries=%d skipped=%d typescriptErrors=%d prismaErrors=%d\n",p,pass,f,fail,s,skip,ts,prisma}
+' "$tmp/xp.log"
+[[ "$containers" == 0 && "$files" == 0 ]] || die ERP_R16_XP_CLEANUP_HOLD
 [[ "$rc" == 0 ]] || die ERP_R16_XP_EXECUTION_HOLD
 markers=(XP_ROOT_FRESH_CAPTURE_READBACK_NATIVE_PASS XP_ROOT_RETURN_READBACK_NATIVE_PASS XP_SIGNED_CHECK_RESTRICTED_NATIVE_PASS XP_SIGNED_CHECK_DELTA_CONSOLIDATED_PASS)
 for marker in "${markers[@]}"; do grep -Eq "^(# )?$marker$" "$tmp/xp.log" || die ERP_R16_XP_FIXTURE_MARKER_HOLD; done

@@ -2,7 +2,7 @@ name: ERP R16 XP signed-check prerequisite recovery (focused only)
 
 on:
   push:
-    branches: [work-native-validation-r16-20261205]
+    branches: [work-native-validation-r16-cleanup-20261205]
 
 permissions:
   contents: read
@@ -32,6 +32,9 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 24.21.0
+      - name: Verify focused transport guard regressions
+        working-directory: transport
+        run: node --test deploy/uat/ci-disposable-admission-r16.test.mjs
       - name: Admit exact XP candidate
         id: admission
         working-directory: transport
