@@ -15,6 +15,7 @@ import {EquipmentService} from './equipment.service';
 import {EquipmentAssetRegisterService} from './equipment-asset-register.service';
 import {ForbiddenException} from '@nestjs/common';
 import {EquipmentCustodyService} from './equipment-custody.service';
+import {ProjectAccessService} from '../projects/project-access.service';
 
 import {assertAssetFixtureEnvironment,assertAssetFixtureIdentity,type AssetFixtureIdentity} from './equipment-asset-register-native-admission';
 
@@ -176,7 +177,41 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
   assert.deepEqual(await custody.list(store.auth,a.id,tool.id),custodyBefore);
   assert.deepEqual(await db.auditLog.findMany({where:custodyAuditWhere,orderBy:{id:'asc'}}),custodyAuditBefore);
   console.log('EQUIPMENT_CUSTODY_ASSIGNMENT_COMPANY_DENIAL_NO_EFFECTS_PASS');
+  // Deterministic scheduling seam: the real scope check succeeds first, then
+  // genuine SessionService revocation commits before the service's lock and
+  // final authority read. No fabricated session or simulated database role.
+  const projectAccess=app.get(ProjectAccessService);
+  async function assertLateRevocation(operation:(auth:typeof store.auth)=>Promise<unknown>){
+   const session=await sessions.create(store.user);
+   const auth=await sessions.resolve(session.sessionToken);assert.ok(auth);
+   const original=projectAccess.assertAccess;
+   let revoked=false;
+   projectAccess.assertAccess=async (...args:Parameters<typeof original>)=>{
+    await original.apply(projectAccess,args);
+    if(!revoked&&args[0].sessionId===auth.sessionId){
+     revoked=true;
+     await sessions.revoke(auth);
+    }
+   };
+   try{await assert.rejects(operation(auth),custodyDenied);}
+   finally{projectAccess.assertAccess=original;}
+   assert.equal(revoked,true);
+   assert.equal(await sessions.resolve(session.sessionToken),null);
+  }
+  await assertLateRevocation(auth=>custody.returnLoan({auth},loan.id,{returnedOn:issued,conditionIn:'Good'}));
+  assert.deepEqual(await custody.list(store.auth,a.id,tool.id),custodyBefore);
+  assert.deepEqual(await db.auditLog.findMany({where:custodyAuditWhere,orderBy:{id:'asc'}}),custodyAuditBefore);
   await custody.returnLoan({auth:store.auth},loan.id,{returnedOn:issued,conditionIn:'Good'});
+  const returnedCustody=await custody.list(store.auth,a.id,tool.id);
+  assert.equal(returnedCustody.length,1);
+  assert.ok(returnedCustody[0]?.returnedOn);
+  const allCustodyAuditWhere={companyId:company.id,entityType:'EQUIPMENT_CUSTODY'};
+  const returnedAudit=await db.auditLog.findMany({where:allCustodyAuditWhere,orderBy:{id:'asc'}});
+  await assertLateRevocation(auth=>custody.checkout({auth},{equipmentId:tool.id,projectId:a.id,
+   borrowerEmployeeId:store.employee.id,siteLabel:'Denied late revocation',issuedOn:issued,dueOn:due,conditionOut:'Good'}));
+  assert.deepEqual(await custody.list(store.auth,a.id,tool.id),returnedCustody);
+  assert.deepEqual(await db.auditLog.findMany({where:allCustodyAuditWhere,orderBy:{id:'asc'}}),returnedAudit);
+  console.log('EQUIPMENT_CUSTODY_POST_LOCK_SESSION_REVOCATION_NO_EFFECTS_PASS');
   assert.equal((await req(jai,'GET',tool.id)).raw.data.currentCustody,null);
   // Exercise the local service recheck using the previously issued authority,
   // not merely the HTTP guard. This malformed assignment represents historical/

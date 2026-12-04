@@ -127,13 +127,18 @@ export class EquipmentCustodyService {
     if (input.issuedOn > custodyThailandDay(new Date())) invalid('issuedOn', 'Issue date cannot be in the future.');
     if (input.dueOn < input.issuedOn) invalid('dueOn', 'Due date cannot predate issue date.');
     return this.prisma.$transaction(async tx => {
-      const auth = await this.authorize(request.auth, 'equipment.custody.manage', tx);
+      let auth = await this.authorize(request.auth, 'equipment.custody.manage', tx);
       await this.access.assertAccess(auth, input.projectId, tx);
       // A single Equipment row lock serializes simultaneous checkout and reassignment.
       const equipment = await tx.$queryRawUnsafe<{id:string;equipment_code:string;is_active:boolean;operational_status:string}[]>(
         'SELECT id, equipment_code, is_active, operational_status FROM equipment WHERE id=$1::uuid AND company_id=$2::uuid FOR UPDATE',
         input.equipmentId, auth.companyId,
       );
+      // The Equipment lock can wait while a session, permission or Project
+      // assignment is revoked. Re-read under ReadCommitted using only the
+      // already narrowed authority; never regain a grant lost at admission.
+      auth = await this.authorize(auth, 'equipment.custody.manage', tx);
+      await this.access.assertAccess(auth, input.projectId, tx);
       const selectedEquipment = equipment[0];
       if (!selectedEquipment) throw new NotFoundException({code:'EQUIPMENT_NOT_FOUND',detail:'Equipment not found in Company.'});
       if (!selectedEquipment.is_active || selectedEquipment.operational_status !== 'AVAILABLE' ||
@@ -171,14 +176,14 @@ export class EquipmentCustodyService {
       await this.audit.record({...request,auth,entityType:'EQUIPMENT_CUSTODY',entityId:createdLoan.id,action:'CHECKOUT',
         newValues:{...input, issuedByUserId:auth.userId}},tx);
       return { id: createdLoan.id };
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   async returnLoan(context: Context, id: string, input: EquipmentCustodyReturn) {
     const request = { ...context, auth: snapshotActor(context.auth) };
     if (input.returnedOn > custodyThailandDay(new Date())) invalid('returnedOn','Return date cannot be in the future.');
     return this.prisma.$transaction(async tx => {
-      const auth = await this.authorize(request.auth,'equipment.custody.manage',tx);
+      let auth = await this.authorize(request.auth,'equipment.custody.manage',tx);
       const rows = await tx.$queryRawUnsafe<{id:string;equipment_id:string;project_id:string;issued_on:Date;returned_on:Date|null}[]>(
         'SELECT id,equipment_id,project_id,issued_on,returned_on FROM equipment_custody_loans ' +
         'WHERE id=$1::uuid AND company_id=$2::uuid',id,auth.companyId);
@@ -189,6 +194,10 @@ export class EquipmentCustodyService {
       await tx.$queryRawUnsafe('SELECT id FROM equipment WHERE id=$1::uuid FOR UPDATE', existingLoan.equipment_id);
       const locked = await tx.$queryRawUnsafe<{returned_on:Date|null;issued_on:Date}[]>(
         'SELECT returned_on,issued_on FROM equipment_custody_loans WHERE id=$1::uuid FOR UPDATE',id);
+      // Both lock acquisitions can wait. Recheck before inspecting the final
+      // loan state or mutating it, with no expansion of admission authority.
+      auth = await this.authorize(auth, 'equipment.custody.manage', tx);
+      await this.access.assertAccess(auth, existingLoan.project_id, tx);
       const lockedLoan = locked[0];
       if (!lockedLoan) throw new NotFoundException({code:'EQUIPMENT_CUSTODY_NOT_FOUND',detail:'Loan not found in Company.'});
       if (lockedLoan.returned_on) conflict('EQUIPMENT_CUSTODY_ALREADY_RETURNED','A loan can only be returned once.');
@@ -201,6 +210,6 @@ export class EquipmentCustodyService {
       await this.audit.record({...request,auth,entityType:'EQUIPMENT_CUSTODY',entityId:id,action:'RETURN',
         oldValues:{returnedOn:null},newValues:{...input,returnedByUserId:auth.userId}},tx);
       return {id,returnedOn:input.returnedOn,conditionIn:input.conditionIn};
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 }

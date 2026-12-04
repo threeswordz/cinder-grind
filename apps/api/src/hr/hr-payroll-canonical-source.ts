@@ -4,7 +4,7 @@ import {prepareSelectedPayrollSources,type SourceSelection} from './hr-payroll-s
 import {readCompanyPayrollRoster,type PayrollRosterEmployee} from './hr-payroll-roster';
 import {readCompanyPayrollAttendance} from './hr-payroll-attendance-input';
 import {readCompanyPayrollPeriodInputs} from './hr-payroll-period-input';
-import type {Prisma} from '@prisma/client';
+import type {Prisma,PrismaClient} from '@prisma/client';
 import {readCurrentAttendanceEvidence} from './attendance-evidence';
 import {confirmedPayrollPeriod,decodePayrollEvidence,isCanonicalPayrollId} from './hr-payroll-canonical-input';
 import {preparePayrollOvertimeSource,type CapturedOvertime} from './hr-payroll-source-readiness';
@@ -139,4 +139,28 @@ export function createSyntheticCompanyPeriodPayrollReadinessWorkflow(
   const attendance=await readCompanyPayrollAttendance(tx,scope,periodStart,roster,employee,member,s=>readCurrentAttendanceEvidence(tx,s));
   return readCompanyPayrollPeriodInputs(tx,scope,periodStart,attendance,employee,member);
  });
+}
+
+/** R15 owned disposable PostgreSQL entry to the existing canonical source
+ * workflow. No actual HR role/route is admitted. The Coordinator's native
+ * runner must own the database and independently verify its identity. */
+export function createOwnedCompanyPeriodPayrollReadinessWorkflow(
+ client:Pick<PrismaClient,'$transaction'>,identity:string,
+ authorizeCompany:(tx:Prisma.TransactionClient,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ authorizeEmployee:(tx:Prisma.TransactionClient,actorId:string,employee:PayrollRosterEmployee)=>Promise<boolean>,
+ authorizeMember:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
+){
+ if(process.env.NODE_ENV!=='test'||process.env.HR_PAYROLL_NATIVE_TEST!=='YES'||!(/^[a-f0-9]{32}$/.test(identity)))throw Error('HR_PAYROLL_NATIVE_NOT_ADMITTED');
+ const run=<T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>client.$transaction(async tx=>{
+  if(process.env.NODE_ENV!=='test'||process.env.HR_PAYROLL_NATIVE_TEST!=='YES')throw Error('HR_PAYROLL_NATIVE_NOT_ADMITTED');
+  await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+  const rows=await tx.$queryRaw<{name:string;role:string;identity:string|null;version:string;host:string|null;port:number|null;isolation:string;readOnly:string}[]>`
+   SELECT current_database() AS name,current_user AS role,current_setting('erp_ci.identity',true) AS identity,
+   current_setting('server_version_num') AS version,host(inet_server_addr()) AS host,inet_server_port() AS port,
+   current_setting('transaction_isolation') AS isolation,current_setting('transaction_read_only') AS "readOnly"`;
+  const r=rows[0];
+  if(rows.length!==1||!r||r.name!=='erp_hr_payroll_r15_'+identity||r.role!=='erp_ci'||r.identity!==identity||r.version!=='170011'||r.host!=='127.0.0.1'||r.port!==55432||r.isolation!=='serializable'||r.readOnly!=='on')throw Error('HR_PAYROLL_NATIVE_IDENTITY_HOLD');
+  return work(tx);
+ },{isolationLevel:'Serializable',maxWait:5000,timeout:30000});
+ return createSyntheticCompanyPeriodPayrollReadinessWorkflow(run,authorizeCompany,authorizeEmployee,authorizeMember);
 }

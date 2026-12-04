@@ -20,17 +20,17 @@ function assignment(companyId=C,roleCompany=C,roleCode=ROLE,permissions=[VIEW,MA
   return {companyId,role:{companyId:roleCompany,roleCode,isActive,rolePermissions:permissions.map(permissionCode=>({permission:{permissionCode}}))}};
 }
 type Query={where:{id:string;userId:string;user:{companyId:string}};select:{user:{select:{userRoles:{select:{companyId?:boolean}}}}}};
-type Options={beforeTransaction?:()=>void;duringLookup?:(q:Query)=>void;noSession?:boolean;employeeCompany?:string;employeeActive?:boolean};
+type Options={beforeTransaction?:()=>void;duringLookup?:(q:Query)=>void;noSession?:boolean;employeeCompany?:string;employeeActive?:boolean;duringSql?:(statement:string)=>void;requireGlobalScope?:boolean};
 function fixture(rows:ReturnType<typeof assignment>[], options:Options={}) {
   const scoped:AuthenticatedUserContext[]=[], queries:Query[]=[], auditRows:unknown[]=[];
-  const sql:{statement:string;values:unknown[]}[]=[];
+  const sql:{statement:string;values:unknown[]}[]=[], isolation:unknown[]=[];
   const tx={
     userSession:{findFirst:async(q:Query)=>{queries.push(q);options.duringLookup?.(q);
       return options.noSession?null:{user:{employee:{companyId:options.employeeCompany??C,isActive:options.employeeActive??true},userRoles:rows}};}},
     project:{findMany:async()=>[{id:P}]},projectMember:{findMany:async()=>[{employee:{id:'employee'}}]},
     equipmentAssignment:{findFirst:async()=>({id:'assignment'})},employee:{findFirst:async()=>({id:'employee'})},
     $queryRawUnsafe:async(statement:string,...values:unknown[])=>{
-      sql.push({statement,values});
+      sql.push({statement,values});options.duringSql?.(statement);
       if(statement.startsWith('SELECT id, equipment_code'))return [{id:E,equipment_code:'CG00001',is_active:true,operational_status:'AVAILABLE'}];
       if(statement.startsWith('SELECT id FROM equipment_custody_loans'))return [];
       if(statement.startsWith('INSERT INTO equipment_custody_loans'))return [{id:L}];
@@ -42,11 +42,11 @@ function fixture(rows:ReturnType<typeof assignment>[], options:Options={}) {
       throw Error('Unexpected SQL fixture call');
     },
   };
-  const prisma={...tx,$transaction:async(cb:(transaction:typeof tx)=>unknown)=>{options.beforeTransaction?.();return cb(tx);}} as unknown as PrismaService;
+  const prisma={...tx,$transaction:async(cb:(transaction:typeof tx)=>unknown,settings?:unknown)=>{isolation.push(settings);options.beforeTransaction?.();return cb(tx);}} as unknown as PrismaService;
   const access={scopeWhere:async(auth:AuthenticatedUserContext)=>{scoped.push(auth);return {companyId:auth.companyId};},
-    assertAccess:async(auth:AuthenticatedUserContext,id:string)=>{assert.equal(id,P);scoped.push(auth);}} as unknown as ProjectAccessService;
+    assertAccess:async(auth:AuthenticatedUserContext,id:string)=>{assert.equal(id,P);scoped.push(auth);if(options.requireGlobalScope&&!auth.permissions.includes(GLOBAL))throw new ForbiddenException({code:'PROJECT_ACCESS_DENIED'});}} as unknown as ProjectAccessService;
   const audit={record:async(row:unknown)=>{auditRows.push(row);}} as unknown as AuditService;
-  return {service:new EquipmentCustodyService(prisma,access,audit),scoped,queries,sql,auditRows};
+  return {service:new EquipmentCustodyService(prisma,access,audit),scoped,queries,sql,auditRows,isolation};
 }
 const denied=(error:unknown)=>error instanceof ForbiddenException && (error.getResponse() as {code?:string}).code==='EQUIPMENT_CUSTODY_DENIED';
 function noEffects(f:ReturnType<typeof fixture>){assert.equal(f.scoped.length,0);assert.equal(f.sql.length,0);assert.equal(f.auditRows.length,0);}
@@ -115,4 +115,40 @@ test('legitimate local permission-only custody policy and pinned write audit ide
   const g=fixture([assignment(C,C,'CUSTOM_CUSTODY',[MANAGE])]);
   assert.deepEqual(await g.service.returnLoan({auth:fresh},L,returned),{id:L,...returned});
   assert.equal(g.auditRows.length,1);assert.deepEqual(g.sql[0]?.values,[L,C]);
+});
+
+
+test('R15 checkout denies a session revoked during Equipment lock acquisition',async()=>{
+  const options:Options={duringSql:statement=>{if(statement.includes('FROM equipment WHERE')&&statement.includes('FOR UPDATE'))options.noSession=true;}};
+  const f=fixture([assignment()],options);
+  await assert.rejects(f.service.checkout({auth:actor()},issue),denied);
+  assert.equal(f.queries.length,2);assert.equal(f.sql.length,1);assert.equal(f.auditRows.length,0);
+  assert.deepEqual(f.isolation,[{isolationLevel:'ReadCommitted'}]);
+});
+test('R15 return denies a session revoked during final loan lock acquisition',async()=>{
+  const options:Options={duringSql:statement=>{if(statement.startsWith('SELECT returned_on,issued_on'))options.noSession=true;}};
+  const f=fixture([assignment()],options);
+  await assert.rejects(f.service.returnLoan({auth:actor()},L,returned),denied);
+  assert.equal(f.queries.length,2);assert.equal(f.sql.length,3);assert.equal(f.auditRows.length,0);
+  assert.deepEqual(f.isolation,[{isolationLevel:'ReadCommitted'}]);
+});
+test('R15 post-lock recheck denies lost manage or Project scope without a write',async()=>{
+  for(const lost of [MANAGE,GLOBAL]){
+    const rows=[assignment(C,C,ROLE,[VIEW,MANAGE,GLOBAL])];
+    const options:Options={requireGlobalScope:true,duringSql:statement=>{
+      if(statement.includes('FROM equipment WHERE')&&statement.includes('FOR UPDATE'))rows[0]!.role.rolePermissions=rows[0]!.role.rolePermissions.filter(x=>x.permission.permissionCode!==lost);
+    }};
+    const f=fixture(rows,options);
+    await assert.rejects(f.service.checkout({auth:actor()},issue),error=>error instanceof ForbiddenException && (error.getResponse() as {code?:string}).code===(lost===MANAGE?'EQUIPMENT_CUSTODY_DENIED':'PROJECT_ACCESS_DENIED'));
+    assert.equal(f.queries.length,2);assert.equal(f.sql.length,1);assert.equal(f.auditRows.length,0);
+  }
+});
+test('R15 post-lock recheck cannot regain a grant missing from initial live authority',async()=>{
+  const rows=[assignment(C,C,ROLE,[VIEW,MANAGE])];
+  const f=fixture(rows,{duringSql:statement=>{if(statement.includes('FROM equipment WHERE')&&statement.includes('FOR UPDATE'))rows[0]!.role.rolePermissions.push({permission:{permissionCode:GLOBAL}});}});
+  assert.deepEqual(await f.service.checkout({auth:actor()},issue),{id:L});
+  assert.equal(f.queries.length,2);assert.equal(f.scoped.length,2);
+  assert.deepEqual(f.scoped.map(x=>x.permissions),[[VIEW,MANAGE],[VIEW,MANAGE]]);
+  assert.deepEqual((f.auditRows[0] as {auth:AuthenticatedUserContext}).auth.permissions,[VIEW,MANAGE]);
+  assert.deepEqual(f.isolation,[{isolationLevel:'ReadCommitted'}]);
 });

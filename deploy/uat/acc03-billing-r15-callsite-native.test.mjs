@@ -1,0 +1,161 @@
+// ACC03 R15 affected compiled-service regression. Fresh owned PG17.11 only; no retained data.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {isIP} from 'node:net';
+import {createRequire} from 'node:module';
+
+const permissionCodes=['finance.client_billing.confirm','finance.client_invoice.view','documents.document.view','budget.cost.full_view','finance.ar.view'];
+function fixtureTarget(env){
+ const identity=env.ACC03_FIXTURE_IDENTITY,address=env.ACC03_FIXTURE_PODMAN_ADDR??'127.0.0.1';
+ assert.ok(env.NODE_ENV==='test'&&env.ACC03_NATIVE_TEST==='YES'&&typeof identity==='string'&&/^[a-f0-9]{32}$/.test(identity),'ACC03_DISPOSABLE_FIXTURE_REQUIRED');
+ assert.ok(env.DATABASE_URL&&env.DATABASE_URL===env.ACC03_FIXTURE_DATABASE_URL&&!env.DIRECT_URL&&!env.XP_MIGRATION_DATABASE_URL,'ACC03_FIXTURE_URL_REQUIRED');
+ const url=new URL(env.DATABASE_URL);
+ assert.ok(url.protocol==='postgresql:'&&url.hostname==='127.0.0.1'&&url.port&&url.username&&url.password&&url.pathname==='/erp_billing_r15_'+identity&&!url.hash&&['','?schema=public'].includes(url.search),'ACC03_FIXTURE_URL_INVALID');
+ assert.ok(address==='127.0.0.1'||isIP(address)===4&&/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(address),'ACC03_FIXTURE_ADDRESS_INVALID');
+ return {identity,address,db:url.pathname.slice(1)};
+}
+const invalid=(code)=>error=>error?.getResponse?.()?.code===code;
+const date=value=>new Date(value+'T00:00:00.000Z');
+test('ACC03 R15 actual service call sites: audit integrity, rollback and historical replay',async()=>{
+ const target=fixtureTarget(process.env);
+ const require=createRequire(new URL('../../apps/api/package.json',import.meta.url));
+ require('reflect-metadata');
+ const {PrismaService}=require('./dist/prisma/prisma.service.js');
+ const {AuditService}=require('./dist/audit/audit.service.js');
+ const {AuthorizationService}=require('./dist/authorization/authorization.service.js');
+ const {ProjectScopeService}=require('./dist/authorization/project-scope.service.js');
+ const {ProjectAccessService}=require('./dist/projects/project-access.service.js');
+ const {ClientBillingConfirmationService}=require('./dist/finance/client-billing-confirmation.service.js');
+ const db=new PrismaService();
+ try{
+  await db.$connect();
+  const proof=await db.$queryRaw`SELECT current_database() AS db,host(inet_server_addr()) AS address,
+    current_setting('acc03_fixture.identity',true) AS identity,current_setting('acc03_fixture.podman_addr',true) AS pinned,
+    current_setting('server_version_num') AS version`;
+  assert.equal(proof.length,1);assert.equal(proof[0].db,target.db);assert.equal(proof[0].identity,target.identity);
+  assert.equal(proof[0].address,target.address);assert.equal(proof[0].version,'170011');
+  if(target.address!=='127.0.0.1')assert.equal(proof[0].pinned,target.address);
+  assert.equal(await db.company.count(),0,'FRESH_OWNED_DATABASE_REQUIRED');
+  assert.equal(await db.user.count(),0,'FRESH_OWNED_DATABASE_REQUIRED');
+  assert.equal(await db.clientBillingConfirmation.count(),0);
+  assert.equal(await db.clientBillingIssuance.count(),0);
+  const f=await db.$transaction(async tx=>{
+   const company=await tx.company.create({data:{companyCode:'SYN_ACC03',companyName:'Synthetic ACC03 fixture'}});
+   const foreign=await tx.company.create({data:{companyCode:'SYN_ACC03_FOREIGN',companyName:'Synthetic foreign fixture'}});
+   const employee=await tx.employee.create({data:{companyId:company.id,employeeCode:'BEN',employeeName:'Synthetic management'}});
+   const user=await tx.user.create({data:{companyId:company.id,employeeId:employee.id,email:'acc03-ben@example.invalid',displayName:'Synthetic management actor',passwordHash:'synthetic-not-a-login'}});
+   const role=await tx.role.create({data:{companyId:company.id,roleCode:'MANAGEMENT',roleName:'Synthetic management'}});
+   for(const permissionCode of permissionCodes){
+    const permission=await tx.permission.findUniqueOrThrow({where:{permissionCode}});
+    await tx.rolePermission.create({data:{roleId:role.id,permissionId:permission.id}});
+   }
+   await tx.userRole.create({data:{companyId:company.id,userId:user.id,roleId:role.id}});
+   const csrfTokenHash=randomBytes(32).toString('hex');
+   const session=await tx.userSession.create({data:{userId:user.id,tokenHash:randomBytes(32).toString('hex'),csrfTokenHash,expiresAt:new Date(Date.now()+300000)}});
+   const auth={sessionId:session.id,userId:user.id,companyId:company.id,email:user.email,displayName:user.displayName,roleCodes:['MANAGEMENT'],permissions:[...permissionCodes],csrfTokenHash};
+   const customer=await tx.customer.create({data:{companyId:company.id,customerCode:'SYN_C',customerName:'Synthetic customer'}});
+   const pData={companyId:company.id,customerId:customer.id,contractValue:'90071992547409.93',plannedStartDate:date('2026-01-01'),plannedCompletionDate:date('2026-12-31')};
+   const project=await tx.project.create({data:{...pData,projectCode:'SYN_P',projectName:'Synthetic project'}});
+   const unassigned=await tx.project.create({data:{...pData,projectCode:'SYN_P2',projectName:'Synthetic unassigned project'}});
+   await tx.projectMember.create({data:{projectId:project.id,employeeId:employee.id,projectRole:'Synthetic manager'}});
+   const docType=await tx.documentType.create({data:{companyId:company.id,documentTypeCode:'SYN_BILL',documentTypeName:'Synthetic billing source metadata'}});
+   const foreignType=await tx.documentType.create({data:{companyId:foreign.id,documentTypeCode:'SYN_BILL',documentTypeName:'Synthetic foreign metadata'}});
+   const makeDoc=async(cid,tid,pid)=>{
+    const d=await tx.document.create({data:{companyId:cid,documentTypeId:tid,fileName:'synthetic-metadata.pdf',storageProvider:'LOCAL',storageKey:randomUUID(),mimeType:'application/pdf',fileSizeBytes:12,uploadedByUserId:user.id,checksum:'a'.repeat(64)}});
+    if(pid)await tx.documentLink.create({data:{documentId:d.id,entityType:'PROJECT',entityId:pid,linkedByUserId:user.id}});
+    return d;
+   };
+   const doc=await makeDoc(company.id,docType.id,project.id),other=await makeDoc(company.id,docType.id,unassigned.id);
+   // Foreign document ID is represented by a valid independently owned row;
+   // use its own Company actor rather than a malformed uploader association.
+   const fe=await tx.employee.create({data:{companyId:foreign.id,employeeCode:'F',employeeName:'Synthetic foreign employee'}});
+   const fu=await tx.user.create({data:{companyId:foreign.id,employeeId:fe.id,email:'acc03-foreign@example.invalid',displayName:'Synthetic foreign actor',passwordHash:'synthetic-not-a-login'}});
+   const foreignDoc=await tx.document.create({data:{companyId:foreign.id,documentTypeId:foreignType.id,fileName:'foreign-synthetic.pdf',storageProvider:'LOCAL',storageKey:randomUUID(),mimeType:'application/pdf',fileSizeBytes:12,uploadedByUserId:fu.id,checksum:'b'.repeat(64)}});
+   const invoice=await tx.clientInvoice.create({data:{companyId:company.id,projectId:project.id,customerId:customer.id,clientInvoiceNumber:'CI2612-001',invoiceDate:date('2026-12-03'),dueDate:date('2026-12-31'),currencyCode:'THB',createKey:randomUUID(),createPayloadHash:'c'.repeat(64),createdByUserId:user.id}});
+   const item=await tx.clientInvoiceItem.create({data:{companyId:company.id,projectId:project.id,clientInvoiceId:invoice.id,lineNo:1,description:'Synthetic confirmed progress',amount:'90071992547409.93'}});
+   const issuerEmployee=await tx.employee.create({data:{companyId:company.id,employeeCode:'PORN',employeeName:'Synthetic Finance Officer'}});
+   const issuerUser=await tx.user.create({data:{companyId:company.id,employeeId:issuerEmployee.id,email:'acc03-porn@example.invalid',displayName:'Synthetic Finance Officer',passwordHash:'synthetic-not-a-login'}});
+   const issuerRole=await tx.role.create({data:{companyId:company.id,roleCode:'FINANCE_OFFICER',roleName:'Synthetic Finance Officer'}});
+   const issuePermissions=['finance.client_billing.issue','finance.client_invoice.view'];
+   for(const permissionCode of issuePermissions){
+    const permission=await tx.permission.findUniqueOrThrow({where:{permissionCode}});
+    await tx.rolePermission.create({data:{roleId:issuerRole.id,permissionId:permission.id}});
+   }
+   await tx.userRole.create({data:{companyId:company.id,userId:issuerUser.id,roleId:issuerRole.id}});
+   await tx.projectMember.create({data:{projectId:project.id,employeeId:issuerEmployee.id,projectRole:'Synthetic finance officer'}});
+   const issuerCsrf=randomBytes(32).toString('hex');
+   const issuerSession=await tx.userSession.create({data:{userId:issuerUser.id,tokenHash:randomBytes(32).toString('hex'),csrfTokenHash:issuerCsrf,expiresAt:new Date(Date.now()+300000)}});
+   const issuerAuth={sessionId:issuerSession.id,userId:issuerUser.id,companyId:company.id,email:issuerUser.email,displayName:issuerUser.displayName,roleCodes:['FINANCE_OFFICER'],permissions:issuePermissions,csrfTokenHash:issuerCsrf};
+   return {auth,issuerAuth,company,project,unassigned,invoice,item,doc,other,foreignDoc,customer};
+  });
+  const {ClientBillingIssuanceService}=require('./dist/finance/client-billing-issuance.service.js');
+  const access=new ProjectAccessService(db,new ProjectScopeService(new AuthorizationService()));
+  const audit=new AuditService(db);
+  const confirmation=new ClientBillingConfirmationService(db,access,audit);
+  const issuance=new ClientBillingIssuanceService(db,access,audit);
+  const noAudit={async record(){}};
+  const brokenConfirmation=new ClientBillingConfirmationService(db,access,noAudit);
+  const brokenIssuance=new ClientBillingIssuanceService(db,access,noAudit);
+  const context={auth:f.auth},issuerContext={auth:f.issuerAuth};
+  const selection={projectId:f.project.id,invoiceId:f.invoice.id,sourceDocumentIds:[f.doc.id]};
+  const confirmRequest=async()=>({...selection,expectedSnapshotHash:(await confirmation.preview(context,selection)).snapshotHash,requestKey:randomUUID()});
+  const issueRequest=pin=>({projectId:f.project.id,invoiceId:f.invoice.id,confirmationId:pin.id,expectedSnapshotHash:pin.snapshotHash,requestKey:randomUUID()});
+  const state=async()=>({
+    confirmations:await db.clientBillingConfirmation.count(),
+    issuances:await db.clientBillingIssuance.count(),
+    audits:await db.auditLog.count({where:{companyId:f.company.id,entityType:'CLIENT_INVOICE',entityId:f.invoice.id}}),
+    invoice:await db.clientInvoice.findUniqueOrThrow({where:{id:f.invoice.id},select:{state:true,approvalInstanceId:true}}),
+    allocations:await db.clientReceiptAllocation.count(),journals:await db.glJournal.count()
+  });
+  const denyUnchanged=async(fn,code)=>{
+    const before=await state();
+    await assert.rejects(fn,invalid(code));
+    assert.deepEqual(await state(),before);
+  };
+  const request1=await confirmRequest();
+  // The insert must roll back if the same-transaction audit is missing.
+  await denyUnchanged(()=>brokenConfirmation.confirm(context,request1),'CLIENT_BILLING_CONFIRMATION_AUDIT_INVALID');
+  const oldPin=await confirmation.confirm(context,request1);
+  assert.deepEqual(await confirmation.confirm(context,request1),oldPin);
+  await db.clientInvoiceItem.update({where:{id:f.item.id},data:{amount:'90071992547409.94'}});
+  const request2=await confirmRequest();
+  const newPin=await confirmation.confirm(context,request2);
+  assert.notEqual(oldPin.snapshotHash,newPin.snapshotHash);
+  assert.deepEqual(await confirmation.confirm(context,request1),oldPin);
+  assert.deepEqual(await confirmation.confirm(context,request2),newPin);
+  // A duplicate historical audit must invalidate only its own confirmation pin.
+  const duplicate=async pin=>{
+    const a=await db.auditLog.findFirstOrThrow({where:{companyId:f.company.id,entityId:f.invoice.id,action:'BILLING_CONFIRMATION_EVIDENCE',newValues:{path:['confirmationId'],equals:pin.id}}});
+    await db.auditLog.create({data:{companyId:a.companyId,entityId:a.entityId,entityType:a.entityType,action:a.action,actorUserId:a.actorUserId,newValues:a.newValues}});
+  };
+  await duplicate(oldPin);
+  await denyUnchanged(()=>confirmation.confirm(context,request1),'CLIENT_BILLING_CONFIRMATION_AUDIT_INVALID');
+  assert.deepEqual(await confirmation.confirm(context,request2),newPin);
+  await db.clientInvoiceItem.update({where:{id:f.item.id},data:{amount:'90071992547409.95'}});
+  const badRequest=await confirmRequest(),badPin=await confirmation.confirm(context,badRequest);
+  await duplicate(badPin);
+  await denyUnchanged(()=>issuance.issue(issuerContext,issueRequest(badPin)),'CLIENT_BILLING_CONFIRMATION_AUDIT_INVALID');
+  await db.clientInvoiceItem.update({where:{id:f.item.id},data:{amount:'90071992547409.96'}});
+  const finalRequest=await confirmRequest(),finalPin=await confirmation.confirm(context,finalRequest);
+  const req=issueRequest(finalPin);
+  // Issuance insert plus trigger transition must roll back if issuance audit is absent.
+  await denyUnchanged(()=>brokenIssuance.issue(issuerContext,req),'CLIENT_BILLING_ISSUANCE_AUDIT_INVALID');
+  const issued=await issuance.issue(issuerContext,req);
+  assert.deepEqual(await issuance.issue(issuerContext,req),issued);
+  assert.equal((await state()).invoice.state,'ISSUED');
+  assert.equal((await state()).invoice.approvalInstanceId,null);
+  assert.equal((await state()).issuances,1);
+  await denyUnchanged(()=>issuance.issue(issuerContext,{...req,projectId:f.unassigned.id}),'PROJECT_ACCESS_DENIED');
+  await denyUnchanged(()=>issuance.issue(context,req),'CLIENT_BILLING_ISSUANCE_DENIED');
+  // The selected pin, not other historical pins, must hold up on issuance replay.
+  await duplicate(finalPin);
+  await denyUnchanged(()=>confirmation.confirm(context,finalRequest),'CLIENT_BILLING_CONFIRMATION_AUDIT_INVALID');
+  await denyUnchanged(()=>issuance.issue(issuerContext,req),'CLIENT_BILLING_ISSUANCE_AUDIT_INVALID');
+  await db.userSession.update({where:{id:f.issuerAuth.sessionId},data:{revokedAt:new Date()}});
+  await denyUnchanged(()=>issuance.issue(issuerContext,req),'XP_AUTHORITY_DENIED');
+  assert.equal((await state()).allocations,0);
+  assert.equal((await state()).journals,0);
+  console.log('ACC03_R15_CALLSITE_NATIVE_PASS: exact selected confirmation and issuance audit; rollback and replay denial');
+ }finally{await db.$disconnect();}
+});

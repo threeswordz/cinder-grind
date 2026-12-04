@@ -54,12 +54,12 @@ function HrSiteAttendanceScope({user}:{user:CurrentUser}){
    <Stack direction="row" gap={1}><Button disabled={!after} onClick={()=>changePage(null)}>{t.first}</Button><Button disabled={!projects.data?.nextAfter} onClick={()=>changePage(projects.data?.nextAfter??null)}>{t.next}</Button></Stack>
    <TextField size="small" type="date" slotProps={{inputLabel:{shrink:true}}} label={t.period} value={period} onChange={e=>{setPeriod(e.target.value);setTarget(null);}}/>
    <Button disabled={!projects.isSuccess||projects.isFetching||!selectedValid||!/^\d{4}-\d{2}-(01|16)$/.test(period)} onClick={()=>setTarget({id:selected,period})}>{t.open}</Button>
-   {target&&selectedValid&&target.id===selected&&<SitePeriod key={JSON.stringify([user.id,user.companyId,target.id,target.period])} user={user} projectId={target.id} period={target.period} language={language}/>}
+   {target&&selectedValid&&target.id===selected&&<SitePeriod key={JSON.stringify([user.id,user.companyId,target.id,target.period])} user={user} projectId={target.id} period={target.period} language={language} projectRevalidating={projects.isFetching}/>}
    </>}
  </Stack></Paper>;
 }
 
-function SitePeriod({user,projectId,period,language}:{user:CurrentUser;projectId:string;period:string;language:Language}){
+function SitePeriod({user,projectId,period,language,projectRevalidating}:{user:CurrentUser;projectId:string;period:string;language:Language;projectRevalidating:boolean}){
  const t=labels[language],route=periodRoute(projectId,period);
  const query=useQuery({queryKey:['hr02-site-period',user.id,user.companyId,projectId,period],queryFn:async()=>{
    const data=z.object({data:snapshotSchema.nullable()}).parse(await apiRequest<unknown>(route)).data;
@@ -70,7 +70,7 @@ function SitePeriod({user,projectId,period,language}:{user:CurrentUser;projectId
  return <Stack spacing={1}><Stack direction="row" gap={1}><Typography>{period} · {t.version} {query.data?.version??0} · {query.data?.state??'—'}</Typography><Button onClick={()=>void query.refetch()}>{t.refresh}</Button></Stack>
    {query.data?.reason&&<Typography variant="body2">{query.data.reason}</Typography>}
    {user.permissions.includes('hr.attendance.site.manage')&&query.data?.state!=='SUBMITTED'?
-     <SiteEditor key={query.data?.version??0} user={user} projectId={projectId} period={period} language={language} snapshot={query.data} revalidating={query.isFetching} onSaved={async()=>{await query.refetch();}}/>:
+     <SiteEditor key={query.data?.version??0} user={user} projectId={projectId} period={period} language={language} snapshot={query.data} revalidating={query.isFetching||projectRevalidating} onSaved={async()=>{await query.refetch();}}/>:
      <SiteRows rows={query.data?.lines.map(r=>({...r,employeeLabel:r.employee.employeeCode+' — '+r.employee.employeeName}))??[]} language={language}/>}
  </Stack>;
 }
@@ -87,11 +87,11 @@ function SiteEditor({user,projectId,period,language,snapshot,revalidating,onSave
  const lock=useRef(false);
  const roster=useQuery({queryKey:['hr02-site-roster',user.id,user.companyId,projectId,day,after],queryFn:async()=>page(worker).parse(await apiRequest<unknown>('/hr/projects/'+encodeURIComponent(projectId)+'/attendance-roster/'+encodeURIComponent(day)+(after?'?after='+encodeURIComponent(after):''))).data,enabled:dayValid(day,period),retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
  const allocations=useQuery({queryKey:['hr02-site-allocations',user.id,user.companyId,projectId,period],queryFn:async()=>z.object({data:z.array(allocation).max(100)}).parse(await apiRequest<unknown>(route+'/allocations')).data,retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
- const sourcesReady=siteSourcesReady(roster,allocations,dayValid(day,period));
+ const sourcesReady=!revalidating&&siteSourcesReady(roster,allocations,dayValid(day,period));
  const selected=sourcesReady?roster.data?.items.find(w=>w.id===employee):undefined;
  const applicable=allocations.data?.filter(a=>a.validFrom.slice(0,10)<=day&&a.validThrough.slice(0,10)>=day)??[];
  const changed=JSON.stringify(rows)!==JSON.stringify(initial());
- const canWrite=(action:SiteSourceAction)=>canWriteSiteSource(action,snapshot,changed,rows.length,reason,sourcesReady&&!revalidating&&!hasLocalAttendanceOverlap(rows));
+ const canWrite=(action:SiteSourceAction)=>canWriteSiteSource(action,snapshot,changed,rows.length,reason,sourcesReady&&!hasLocalAttendanceOverlap(rows));
  const resetRequest=()=>{setRequestId(crypto.randomUUID());setError(false);};
  const change=(v:DisplayLine[])=>{setRows(v);resetRequest();};
  const add=()=>{
