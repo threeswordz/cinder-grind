@@ -1,0 +1,65 @@
+name: ERP R13 affected follow-up (focused only)
+on:
+  push:
+    branches: [work-native-validation-r13-followup-20261204]
+permissions:
+  contents: read
+concurrency:
+  group: erp-r13-affected-followup
+  cancel-in-progress: false
+jobs:
+  affected-followup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+      - name: Exact candidate and generated API build
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_EVENT_NAME:-}" == push ]]
+          [[ "$GITHUB_REF" == refs/heads/work-native-validation-r13-followup-20261204 && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD^)" == b23ada1344b609e88a2a42c5a02c5e93112a7f87 ]]
+          [[ "$(git diff --name-only HEAD^ HEAD)" == .github/workflows/erp-r13-affected-followup.yml ]]
+          [[ -z "${DATABASE_URL+x}${DIRECT_URL+x}${XP_MIGRATION_DATABASE_URL+x}${PGHOST+x}${PGSERVICE+x}${PGPASSWORD+x}" ]]
+          git diff --quiet HEAD --
+          echo "ERP_R13_AFFECTED_SHA=$GITHUB_SHA TREE=$(git rev-parse 'HEAD^{tree}')"
+          pnpm install --frozen-lockfile
+          pnpm prisma:generate
+          pnpm build:api
+      - name: New accounting Nest integration fixture
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          test ! -e deploy/uat/dist && test ! -L deploy/uat/dist
+          ln -s ../../apps/api/dist deploy/uat/dist
+          trap 'rm deploy/uat/dist' EXIT
+          node --test deploy/uat/acc-expansion-r13-audited-service.test.mjs
+      - name: HR canonical wrapper affected regression
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          test ! -e apps/api/src/hr/dist && test ! -L apps/api/src/hr/dist
+          ln -s ../../dist/hr apps/api/src/hr/dist
+          trap 'rm apps/api/src/hr/dist' EXIT
+          node --test --test-name-pattern='R13 canonical attendance wrapper' apps/api/src/hr/hr-payroll-company-readiness.test.mjs
+      - name: Compiled health and combined release operator regressions
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          node --test apps/api/dist/health/health.service.spec.js apps/api/scripts/stamp-release-build.test.mjs
+          node --test deploy/infra/r13-inactive-api-build.test.mjs deploy/infra/r13-prepare-release.test.mjs deploy/infra/r13-backend-smoke.test.mjs deploy/infra/r12-production-smoke.test.mjs
+      - name: Focused-only receipt
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
+          echo 'ERP_R13_AFFECTED_FOLLOWUP_PASS; fullSuiteExecuted=false; releaseAdmission=false'
