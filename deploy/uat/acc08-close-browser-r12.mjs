@@ -124,11 +124,13 @@ try{
  await call('closeMode','lose-lock-response');await button(lockLabel);await idle();
  await until(async()=>(await state()).closedAt!==null&&await count(lockLabel)===0,'Synthetic lock readback unavailable');
  await seen('Command or refresh failed.');
+ await until(()=>enabled('Retry same command'),'Lost-response retry unavailable');
  assert.equal((await state()).lockCommits,1);
  await call('closeMode','wrong-lock-receipt');await button('Retry same command');await idle();
  await until(async()=>(await state()).writes===2&&await enabled('Retry same command'),'Wrong receipt must retain retry');
  assert.ok(!await has('Recorded in synthetic scope.'));
  await call('closeMode','normal');await button('Retry same command');await idle();await seen('Recorded in synthetic scope.');
+ await until(async()=>await count('Retry same command')===0,'Confirmed lock must clear retry');
  const facts=await state();assert.equal(facts.transportError,'');assert.equal(facts.writes,3);assert.equal(facts.lockCommits,1);
  assert.deepEqual(facts.lockBodies,Array.from({length:3},()=>({expectedEvidenceFingerprint:'a'.repeat(64)})));
  assert.deepEqual(dialogs,['Permanently lock this synthetic period?']);
