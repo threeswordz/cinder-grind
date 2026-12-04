@@ -32,7 +32,7 @@ async function exercise(scenario){
     if(scenario==='stall'){s.writeHead(200);s.write('{');return;}
     if(scenario==='redirect'){s.writeHead(302,{location:'/unexpected'}).end();return;}
     if(scenario==='oversize'){s.writeHead(200,{'content-length':65537});s.end('x'.repeat(65537));return;}
-    s.end(JSON.stringify({status:'ok',database:'ok'}));return;
+    s.end(JSON.stringify({status:'ok',database:'ok',documentStorage:'ok',release:{commit,tree}}));return;
    }
    if(q.url==='/'){s.end(scenario==='stale-index'?index+'old':index);return;}
    if(q.url==='/release.json'){s.end(scenario==='stale-marker'?'{}':marker);return;}
@@ -49,6 +49,6 @@ async function exercise(scenario){
   const elapsed=performance.now()-before;assert.deepEqual(readdirSync(tmp),[]);return {code,stdout,stderr,requests,elapsed};
  }finally{if(server){server.closeAllConnections();await new Promise(ok=>server.close(ok));}rmSync(root,{recursive:true,force:true});}
 }
-test('actual writer and smoke bind served web index and marker to fixture Git identity',async()=>{const r=await exercise('healthy');assert.equal(r.code,0);assert.deepEqual(r.requests,['/api/v1/health','/','/release.json']);assert.match(r.stdout,/backend build identity remains unverified/);});
+test('actual writer and smoke bind served web index and marker to fixture Git identity',async()=>{const r=await exercise('healthy');assert.equal(r.code,0);assert.deepEqual(r.requests,['/api/v1/health','/','/release.json']);assert.match(r.stdout,/API reported the expected compiled release identity/);});
 for(const [scenario,requests] of [['missing-local',[]],['stale-index',['/api/v1/health','/']],['stale-marker',['/api/v1/health','/','/release.json']],['untrusted',[]],['redirect',['/api/v1/health']],['oversize',['/api/v1/health']]])test(scenario+' fails closed',async()=>{const r=await exercise(scenario);assert.notEqual(r.code,0);assert.deepEqual(r.requests,requests);assert.doesNotMatch(r.stdout,/smoke checks passed/);});
 test('stalled HTTPS request terminates at intrinsic curl deadline',async()=>{const r=await exercise('stall');assert.equal(r.code,28);assert.match(r.stderr,/curl: \(28\)/);assert.ok(r.elapsed>=14000&&r.elapsed<22000);assert.deepEqual(r.requests,['/api/v1/health']);});

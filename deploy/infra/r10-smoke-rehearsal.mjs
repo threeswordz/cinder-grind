@@ -11,7 +11,7 @@ import {createServer} from 'node:https';
 import {verifyDisposableReleaseTransport} from './r11-release-transport.mjs';
 const exec=promisify(execFile);
 const sourceDir=fileURLToPath(new URL('../production/',import.meta.url));
-const pins={'smoke.sh':'85a14c7ab86cb5733d23b40493e45d6d06c55fbe','write-web-release.sh':'098eb710b5454616b6384d7409eea01b3be8a81c','common.sh':'e0bebec78a39219319bd4315fe2e42fcebe8531d','load-env.mjs':'2ce0cbbb45a9b6914dc7eb762d46757ba3120fc1','validate-env.mjs':'c7ef8ef694f94b3f2e7bc93300fcc7ab4b3e88e1'};
+const pins={'smoke.sh':'c536b565135fc0ac0c6050158bfc7fd622ae1460','write-web-release.sh':'098eb710b5454616b6384d7409eea01b3be8a81c','common.sh':'e0bebec78a39219319bd4315fe2e42fcebe8531d','load-env.mjs':'2ce0cbbb45a9b6914dc7eb762d46757ba3120fc1','validate-env.mjs':'c7ef8ef694f94b3f2e7bc93300fcc7ab4b3e88e1'};
 const scenarios=new Set(['healthy','wrong-release','unsafe-config','untrusted-tls','health-http','health-json','wrong-web','redirect','pinned-healthy','pinned-stale-asset','pinned-stale-marker','pinned-timeout','pinned-health-failure']);
 const flags={productionAuthorized:false,hostExecutionVerified:false,databaseVerified:false,rtoVerified:false};
 const blob=b=>createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
@@ -56,7 +56,7 @@ export async function rehearseDeploymentSmoke(scenario='healthy'){
    if(q.url==='/api/v1/health'){
     if(scenario==='health-http'||scenario==='pinned-health-failure'){s.writeHead(503).end();return;}
     if(scenario==='redirect'){s.writeHead(302,{location:'/unexpected'}).end();return;}
-    s.setHeader('content-type','application/json');s.end(scenario==='health-json'?'not-json':JSON.stringify({status:'ok',database:'ok'}));return;
+    s.setHeader('content-type','application/json');s.end(scenario==='health-json'?'not-json':JSON.stringify({status:'ok',database:'ok',documentStorage:'ok',release:observedSource}));return;
    }
    if(pinned){
     const path=q.url==='/'?'index.html':q.url.slice(1);
