@@ -1,8 +1,9 @@
-import {createPayrollReadinessWorkflow,createCompanyPayrollReadinessWorkflow,createCompanyRosterPayrollReadinessWorkflow,createCompanyAttendancePayrollReadinessWorkflow} from './hr-payroll-readiness-workflow';
+import {createPayrollReadinessWorkflow,createCompanyPayrollReadinessWorkflow,createCompanyRosterPayrollReadinessWorkflow,createCompanyAttendancePayrollReadinessWorkflow,createCompanyPeriodPayrollReadinessWorkflow} from './hr-payroll-readiness-workflow';
 import {readPayrollOvertimeCensus,readPayrollCompanyOvertimeCensus,type PayrollCompanyScope,type CensusScope} from './hr-payroll-census';
 import {prepareSelectedPayrollSources,type SourceSelection} from './hr-payroll-source-set';
 import {readCompanyPayrollRoster,type PayrollRosterEmployee} from './hr-payroll-roster';
 import {readCompanyPayrollAttendance} from './hr-payroll-attendance-input';
+import {readCompanyPayrollPeriodInputs} from './hr-payroll-period-input';
 import type {Prisma} from '@prisma/client';
 import {readCurrentAttendanceEvidence} from './attendance-evidence';
 import {confirmedPayrollPeriod,decodePayrollEvidence,isCanonicalPayrollId} from './hr-payroll-canonical-input';
@@ -119,5 +120,23 @@ export function createSyntheticCompanyAttendancePayrollReadinessWorkflow(
    belongs=>readPayrollCompanyOvertimeCensus(tx,scope,periodStart,
     s=>belongs(s)?member(s):Promise.resolve(false),s=>readSyntheticPayrollOvertimeCensus(tx,s,periodStart)));
   return readCompanyPayrollAttendance(tx,scope,periodStart,roster,employee,member,s=>readCurrentAttendanceEvidence(tx,s));
+ });
+}
+
+/** Same-snapshot employment dates, leave, roster, OT and attendance evidence.
+ * Source observation only; no operational payroll role or route is implied. */
+export function createSyntheticCompanyPeriodPayrollReadinessWorkflow(
+ run:<T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>Promise<T>,
+ authorizeCompany:(tx:Prisma.TransactionClient,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ authorizeEmployee:(tx:Prisma.TransactionClient,actorId:string,employee:PayrollRosterEmployee)=>Promise<boolean>,
+ authorizeMember:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
+){
+ return createCompanyPeriodPayrollReadinessWorkflow(run,authorizeCompany,async(tx,actorId,scope,periodStart)=>{
+  const employee=(s:PayrollRosterEmployee)=>authorizeEmployee(tx,actorId,s),member=(s:CensusScope)=>authorizeMember(tx,actorId,s);
+  const roster=await readCompanyPayrollRoster(tx,scope,periodStart,employee,
+   belongs=>readPayrollCompanyOvertimeCensus(tx,scope,periodStart,
+    s=>belongs(s)?member(s):Promise.resolve(false),s=>readSyntheticPayrollOvertimeCensus(tx,s,periodStart)));
+  const attendance=await readCompanyPayrollAttendance(tx,scope,periodStart,roster,employee,member,s=>readCurrentAttendanceEvidence(tx,s));
+  return readCompanyPayrollPeriodInputs(tx,scope,periodStart,attendance,employee,member);
  });
 }

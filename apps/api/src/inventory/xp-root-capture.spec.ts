@@ -68,7 +68,7 @@ function captureFixture(){
   purchaseRequestLine:{purchaseRequest:{companyId,projectId}},rfq:{companyId,projectId},supplierQuotation:{companyId,supplierId}
  });
  const order={id:id('2'),companyId,scopeKind:'CONSOLIDATED',projectId:null,currencyCode:'THB',supplierId,poNumber:'PO-TEST',
-  revisionNo:0,previousRevisionId:null,approvalInstanceId:id('9'),approvalInstance:{approvalState:'APPROVED'},
+  revisionNo:0,previousRevisionId:null,approvalInstanceId:id('9'),approvalInstance:{id:id('9'),companyId,entityType:'PURCHASE_ORDER',entityId:id('2'),approvalState:'APPROVED',completedAt:new Date('2026-11-30T01:00:00Z')},
   submittedAt:new Date('2026-11-30T00:00:00Z'),submittedByUserId:userId,cancelledAt:null,
   lines:[source(id('6'),projectA,id('a'),'18'),source(id('7'),projectB,id('b'),'2')]};
  const roots:Array<Record<string,unknown>>=[],physical:Array<Record<string,unknown>>=[],children:Array<Record<string,unknown>>=[],
@@ -76,7 +76,8 @@ function captureFixture(){
  const calls:string[]=[];
  const checker={...auth,userId:id('1'),sessionId:id('0')};
  const warehouseProjects=new Map<string,string|null>([[id('3'),null],[id('d'),projectA],[id('e'),projectB]]);
- let warehouseId=id('3'),blockedProject:string|null=null,linkedReceiptCount=0;
+ let warehouseId=id('3'),blockedProject:string|null=null,linkedReceiptCount=0,driftCaptureReadback=false;
+ const quantityRow=(r:Record<string,unknown>)=>({...r,observedQuantity:new Prisma.Decimal(String(r.observedQuantity)),goodQuantity:new Prisma.Decimal(String(r.goodQuantity))});
  const visible=[projectA,projectB];
  const tx={
   $queryRaw:async(parts:TemplateStringsArray,...args:unknown[])=>{
@@ -103,7 +104,13 @@ function captureFixture(){
   xpDeliveryRoot:{
    findFirst:async({where,include}:{where:Record<string,unknown>;include?:unknown})=>{
     const root=roots.find(x=>Object.entries(where).every(([k,v])=>x[k]===v));
-    return root?(include?{...root,children:children.filter(c=>c.xpRootId===root.id).sort((a,b)=>String(a.id).localeCompare(String(b.id)))}:root):null;
+    if(!root)return null;
+    const childRows=children.filter(c=>c.xpRootId===root.id).sort((a,b)=>String(a.id).localeCompare(String(b.id))).map(c=>({...c}));
+    const full=!!include&&'lines' in (include as object);
+    if(full){const rows=physical.filter(p=>p.rootId===root.id).map(quantityRow);
+     if(driftCaptureReadback&&rows[0])rows[0].goodQuantity=rows[0].goodQuantity.add('0.0001');
+     return {...root,lines:rows,children:childRows.map(c=>({...c,lines:allocations.filter(l=>l.deliveryId===c.id).map(quantityRow)}))};}
+    return include?{...root,children:childRows}:{...root};
    },
    updateMany:async({where,data}:{where:Record<string,unknown>;data:Record<string,unknown>})=>{
     const matching=roots.filter(x=>Object.entries(where).every(([k,v])=>x[k]===v));for(const x of matching)Object.assign(x,data);return {count:matching.length};
@@ -111,7 +118,7 @@ function captureFixture(){
    count:async({where}:{where:Record<string,unknown>})=>roots.filter(x=>Object.entries(where).every(([k,v])=>x[k]===v)).length,
    create:async({data}:{data:Record<string,unknown>})=>{roots.push({...data,status:'HELD',version:1});return data;}},
   xpDeliveryRootLine:{createMany:async({data}:{data:Array<Record<string,unknown>>})=>{physical.push(...data);return {count:data.length};}},
-  receivingDelivery:{create:async({data}:{data:Record<string,unknown>})=>{children.push({...data,status:'HELD',version:1});return data;},
+  receivingDelivery:{create:async({data}:{data:Record<string,unknown>})=>{children.push({...data,status:'HELD',version:1,checkedByUserId:null,checkedAt:null,checkNote:null,voidReason:null,supersedesId:null});return data;},
    findMany:async({where}:{where:Record<string,unknown>})=>children.filter(x=>Object.entries(where).every(([k,v])=>x[k]===v)),
    updateMany:async({where,data}:{where:Record<string,unknown>;data:Record<string,unknown>})=>{
     const matching=children.filter(x=>Object.entries(where).every(([k,v])=>x[k]===v));for(const x of matching)Object.assign(x,data);return {count:matching.length};
@@ -121,12 +128,16 @@ function captureFixture(){
    assert.deepEqual((where.deliveryId as {in:string[]}).in.slice().sort(),children.map(x=>String(x.id)).sort());
    return linkedReceiptCount;
   }},
-  receivingDeliveryLine:{createMany:async({data}:{data:Array<Record<string,unknown>>})=>{allocations.push(...data);return {count:data.length};}},
+  receivingDeliveryLine:{createMany:async({data}:{data:Array<Record<string,unknown>>})=>{allocations.push(...data.map((row,i)=>({...row,id:'fixture-line-'+(allocations.length+i+1)})));return {count:data.length};}},
   receivingDeliveryEvent:{create:async({data}:{data:Record<string,unknown>})=>{events.push(data);return data;}},
   auditLog:{create:async({data}:{data:Record<string,unknown>})=>{audits.push(data);return data;},
    findFirst:async({where}:{where:{companyId:string;actorUserId:string;entityType:string;newValues:{equals:string}}})=>audits.find(a=>a.companyId===where.companyId&&a.actorUserId===where.actorUserId&&a.entityType===where.entityType&&['RETURN','VOID'].includes(String(a.action))&&(a.newValues as Record<string,unknown>).requestKey===where.newValues.equals)??null}
  };
- const db={$transaction:async(work:(client:typeof tx)=>Promise<unknown>,opts:{isolationLevel:string})=>{assert.equal(opts.isolationLevel,'Serializable');return work(tx);}};
+ const db={$transaction:async(work:(client:typeof tx)=>Promise<unknown>,opts:{isolationLevel:string})=>{
+  assert.equal(opts.isolationLevel,'Serializable');
+  const stores=[roots,physical,children,allocations,events,audits];const before=stores.map(rows=>rows.map(row=>({...row})));
+  try{return await work(tx);}catch(error){for(let i=0;i<stores.length;i++)stores[i]!.splice(0,stores[i]!.length,...before[i]!);throw error;}
+ }};
  const access={scopeWhere:async(_auth:unknown,client:unknown)=>{assert.equal(client,tx);return {id:{in:visible}};}};
  const run=(value:unknown)=>captureXpDeliveryRoot(db as never,auth as never,access as never,value);
  const input=(requestKey:string,a:number,b:number)=>({
@@ -140,7 +151,7 @@ function captureFixture(){
  const lifecycle=(rootId:string,action:'RETURN'|'VOID',value:unknown,asChecker=false)=>changeXpRoot(db as never,(asChecker?checker:auth) as never,access as never,rootId,action,value);
  return {run,input,lifecycle,roots,physical,children,allocations,events,audits,calls,visible,projectA,projectB,
   warehouse:(p:string|null)=>{warehouseId=p??id('3');},block:(p:string|null)=>{blockedProject=p;},
-  receipts:(count:number)=>{linkedReceiptCount=count;}};
+  receipts:(count:number)=>{linkedReceiptCount=count;},drift:()=>{driftCaptureReadback=true;}};
 }
 test('central 20-unit custody creates one physical root and exact A18/B2 children; replay writes nothing',async()=>{
  const f=captureFixture(),input=f.input(id('1'),18,2);
@@ -189,7 +200,7 @@ test('busy canonical Project lock denies capture before any custody write; keys 
  assert.deepEqual(f.calls.filter(k=>k.startsWith('receiving-project:')),['receiving-project:'+f.projectA,'receiving-project:'+f.projectB]);
  f.block(null);await f.run(input);
  const keys:string[]=[];
- const context={tx:{$queryRaw:async(_parts:TemplateStringsArray,key:string)=>{keys.push(key);return [{acquired:true}];}}};
+ const context={auth:{companyId:id('a'),userId:id('b'),sessionId:id('c')},epoch:1n,tx:{$queryRaw:async(_parts:TemplateStringsArray,key:string)=>{keys.push(key);return [{acquired:true}];}}};
  await lockXpReceivingProjects(context as never,[f.projectB,f.projectA,f.projectB]);
  assert.deepEqual(keys,['receiving-project:'+f.projectA,'receiving-project:'+f.projectB]);
 });
@@ -226,4 +237,11 @@ test('replacement of a void root with a linked canonical GR denies before any ne
  await assert.rejects(f.run({...input,requestKey:id('8'),supersedesId:saved.id,expectedRootVersion:2}),ForbiddenException);
  assert.equal(f.roots.length,1);assert.equal(f.physical.length,1);assert.equal(f.children.length,2);
  assert.equal(f.events.length,4);assert.equal(f.audits.length,2);
+});
+
+test('fresh capture denies persisted physical quantity drift before success and audit',async()=>{
+ const f=captureFixture();f.drift();
+ await assert.rejects(f.run(f.input(id('1'),18,2)),ForbiddenException);
+ // Recording transaction emulates rollback; actual PostgreSQL proof is separate.
+ assert.deepEqual([f.roots.length,f.physical.length,f.children.length,f.allocations.length,f.events.length,f.audits.length],[0,0,0,0,0,0]);
 });

@@ -142,6 +142,40 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
   assert.ok(!JSON.stringify(audit).includes('1250.25'));
   assert.equal(await db.stockTransaction.count({where:{companyId:company.id}}),stockBefore);
   assert.equal(await db.supplierInvoice.count({where:{companyId:company.id}}),apBefore);
+  // Distinct R14 custody service regression, using the admitted synthetic
+  // offline-owner fixture and the previously issued Store authority.
+  const custodyBefore=await custody.list(store.auth,a.id,tool.id);
+  assert.equal(custodyBefore.length,1);
+  assert.equal(custodyBefore[0]?.id,loan.id);
+  assert.equal(custodyBefore[0]?.returnedOn,null);
+  const custodyAuditWhere={companyId:company.id,entityType:'EQUIPMENT_CUSTODY',entityId:loan.id};
+  const custodyAuditBefore=await db.auditLog.findMany({where:custodyAuditWhere,orderBy:{id:'asc'}});
+  const custodyAssignment={companyId:company.id,userId:store.user.id,roleId:store.role.id};
+  const malformedCustody=await db.userRole.updateMany({where:custodyAssignment,data:{companyId:foreign.id}});
+  assert.equal(malformedCustody.count,1);
+  const custodyDenied=(error:unknown)=>error instanceof ForbiddenException &&
+   (error.getResponse() as {code?:string}).code==='EQUIPMENT_CUSTODY_DENIED';
+  try{
+   await assert.rejects(custody.projects(store.auth),custodyDenied);
+   await assert.rejects(custody.borrowers(store.auth,a.id,issued),custodyDenied);
+   await assert.rejects(custody.list(store.auth,a.id,tool.id),custodyDenied);
+   await assert.rejects(custody.checkout({auth:store.auth},{equipmentId:tool.id,projectId:a.id,
+    borrowerEmployeeId:store.employee.id,siteLabel:'Denied synthetic retry',issuedOn:issued,dueOn:due,conditionOut:'Good'}),custodyDenied);
+   await assert.rejects(custody.returnLoan({auth:store.auth},loan.id,{returnedOn:issued,conditionIn:'Good'}),custodyDenied);
+   const custodyUrl=(await app.getUrl())+'/api/v1/equipment/custody';
+   const deniedRead=await fetch(custodyUrl+'?projectId='+a.id,{headers:{Cookie:'erp_session='+store.session.sessionToken}});
+   assert.equal(deniedRead.status,403);await deniedRead.arrayBuffer();
+   const deniedReturn=await fetch(custodyUrl+'/'+loan.id+'/return',{method:'POST',
+    headers:{Cookie:'erp_session='+store.session.sessionToken,'Content-Type':'application/json','x-csrf-token':store.session.csrfToken},
+    body:JSON.stringify({returnedOn:issued.toISOString().slice(0,10),conditionIn:'Good'})});
+   assert.equal(deniedReturn.status,403);await deniedReturn.arrayBuffer();
+  }finally{
+   const restoredCustody=await db.userRole.updateMany({where:{...custodyAssignment,companyId:foreign.id},data:{companyId:company.id}});
+   assert.equal(restoredCustody.count,1);
+  }
+  assert.deepEqual(await custody.list(store.auth,a.id,tool.id),custodyBefore);
+  assert.deepEqual(await db.auditLog.findMany({where:custodyAuditWhere,orderBy:{id:'asc'}}),custodyAuditBefore);
+  console.log('EQUIPMENT_CUSTODY_ASSIGNMENT_COMPANY_DENIAL_NO_EFFECTS_PASS');
   await custody.returnLoan({auth:store.auth},loan.id,{returnedOn:issued,conditionIn:'Good'});
   assert.equal((await req(jai,'GET',tool.id)).raw.data.currentCustody,null);
   // Exercise the local service recheck using the previously issued authority,

@@ -28,14 +28,19 @@ function prepare(input){
 }
 // Issue only at independent source/mapping preparation; retain externally.
 export function pinIntegratedOnboarding(input){try{return prepare(input).fingerprint;}catch{return null;}}
-export async function reconcileIntegratedOnboarding(input,{prisma}={}){
- try{
+export function prepareIntegratedOnboardingReadback(input){
   const args=structuredClone(input),p=prepare(args);need(typeof args.expectedIntegratedFingerprint==='string'&&p.fingerprint===args.expectedIntegratedFingerprint);
-  return await prisma.$transaction(async tx=>{
-   await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+  return async tx=>{
    const a=await p.readAuthority(tx);need(a.status==='SYNTHETIC_ONBOARDING_AUTHORITY_RECONCILED');
    const d=await p.readDocuments(tx);need(d.status==='SYNTHETIC_DOCUMENT_TIEOUT_RECONCILED'&&d.relationalProjectionVerified===true&&d.storageBytesVerified===true);
    return {status:'SYNTHETIC_INTEGRATED_ONBOARDING_RECONCILED',integratedFingerprint:p.fingerprint,checkedDatasetPairs:a.checkedDatasetPairs,documentCount:d.documentCount,authorityTargetFingerprint:a.targetFingerprint,documentSourceFingerprint:d.sourceFingerprint,documentMappingFingerprint:d.mappingFingerprint,liveSessionVerified:false,actualGrants:false,actualImport:false,businessAcceptance:false,productionAuthorized:false,gl09GateClosed:false};
+  };
+}
+export async function reconcileIntegratedOnboarding(input,{prisma}={}){
+ try{
+  const read=prepareIntegratedOnboardingReadback(input);
+  return await prisma.$transaction(async tx=>{
+   await tx.$executeRaw`SET TRANSACTION READ ONLY`;return read(tx);
   },{isolationLevel:'RepeatableRead',timeout:120000});
  }catch{return hold();}
 }

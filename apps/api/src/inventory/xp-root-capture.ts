@@ -9,6 +9,7 @@ import {bindXpPoFamily} from '../procurement/xp-po-lifecycle';
 import {receivingConditions,receivingQuantity,receivingDue,receivingVersion} from './receiving-contract';
 import {inventoryUuid} from './inventory-validation';
 import {lockXpReceivingProjects} from './xp-receiving-locks';
+import {matchesXpRootCapture} from './xp-root-capture-readback';
 
 function deny():never{throw new ForbiddenException({code:'XP_ROOT_CAPTURE_DENIED',detail:'Current authority or receiving source does not permit capture.'});}
 function conflict(code:string):never{throw new ConflictException({code});}
@@ -115,26 +116,32 @@ export async function captureXpDeliveryRoot(prisma:PrismaService,request:Authent
   }
   const rootId=randomUUID(),due=receivingDue(receivedAt);
   const physicalRows=input.physicalLines.map(p=>({...p,id:randomUUID(),companyId:auth.companyId,rootId}));
-  await tx.xpDeliveryRoot.create({data:{id:rootId,companyId:auth.companyId,purchaseOrderId:po.id,supplierId:po.supplierId,
+  const rootData={id:rootId,companyId:auth.companyId,purchaseOrderId:po.id,supplierId:po.supplierId,
    warehouseId:warehouse.id,receivedAt,poLinkDueAt:due,receiverName:input.receiverName,externalReference:input.externalReference,
-   createdByUserId:auth.userId,captureDigest:digest,captureRequestKey:input.requestKey,captureSessionId:auth.sessionId,...(predecessor?{supersedesId:predecessor.id}:{})}});
+   createdByUserId:auth.userId,captureDigest:digest,captureRequestKey:input.requestKey,captureSessionId:auth.sessionId,supersedesId:predecessor?.id??null};
+  await tx.xpDeliveryRoot.create({data:rootData});
   if((await tx.xpDeliveryRootLine.createMany({data:physicalRows})).count!==physicalRows.length)deny();
+  const expectedChildren:Parameters<typeof matchesXpRootCapture>[0]['children'][number][]=[];
   for(const projectId of [...byProject.keys()].sort()){
    const group=byProject.get(projectId)!,childId=randomUUID();
    // Child note/quality is explicit; all logical quantities come from the
    // immutable physical allocation and exact source PO line above.
-   await tx.receivingDelivery.create({data:{id:childId,companyId:auth.companyId,projectId,warehouseId:warehouse.id,
+   const childData={id:childId,companyId:auth.companyId,projectId,warehouseId:warehouse.id,
     supplierId:po.supplierId,createdByUserId:auth.userId,receivedAt,poLinkDueAt:due,receiverName:input.receiverName,
-    reason:input.reason,qualityRequired:group.some(p=>p.allocation.qualityRequired),purchaseOrderId:po.id,linkedAt:now,xpRootId:rootId}});
+    reason:input.reason,qualityRequired:group.some(p=>p.allocation.qualityRequired),purchaseOrderId:po.id,linkedAt:now,xpRootId:rootId};
+   await tx.receivingDelivery.create({data:childData});
    const lines=group.map(({allocation:a,source},i)=>({deliveryId:childId,lineNo:i+1,materialId:source.materialId!,uomId:source.uomId,
     observedQuantity:a.observedQuantity,goodQuantity:a.goodQuantity,condition:a.condition,note:a.note,purchaseOrderLineId:source.id,
     xpRootId:rootId,xpRootLineId:physicalRows[a.physicalLineNo-1]!.id}));
+   expectedChildren.push({...childData,lines});
    if((await tx.receivingDeliveryLine.createMany({data:lines})).count!==lines.length)deny();
    const snapshot=await tx.$queryRaw<{facts:Prisma.InputJsonValue}[]>`SELECT public.erp_receiving_snapshot(${childId}::uuid) AS facts`;
    if(snapshot.length!==1||!snapshot[0]?.facts)deny();
    await tx.receivingDeliveryEvent.create({data:{companyId:auth.companyId,deliveryId:childId,actorUserId:auth.userId,version:1,
     action:'CAPTURE',note:input.reason,facts:snapshot[0].facts}});
   }
+  const observed=await tx.xpDeliveryRoot.findFirst({where:{id:rootId,companyId:auth.companyId},include:{lines:true,children:{include:{lines:true}}}});
+  if(!matchesXpRootCapture({...rootData,lines:physicalRows,children:expectedChildren},observed))deny();
   await tx.auditLog.create({data:{companyId:auth.companyId,actorUserId:auth.userId,entityType:'XP_DELIVERY_ROOT',entityId:rootId,
    action:'CAPTURE',newValues:{purchaseOrderId:po.id,rootVersion:1,childCount:byProject.size,physicalLineCount:physicalRows.length,...(predecessor?{supersedesId:predecessor.id,previousRootVersion:predecessor.version}:{})}}});
   return {id:rootId};

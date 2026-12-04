@@ -21,6 +21,11 @@ export type EquipmentCustodyIssue = {
 };
 export type EquipmentCustodyReturn = { returnedOn: Date; conditionIn: string };
 
+// Capture request authority before any asynchronous admission or transaction callback.
+function snapshotActor(auth: AuthenticatedUserContext): AuthenticatedUserContext {
+  return { ...auth, roleCodes: [...auth.roleCodes], permissions: [...auth.permissions] };
+}
+
 function deny(): never {
   throw new ForbiddenException({ code: 'EQUIPMENT_CUSTODY_DENIED', detail: 'Equipment custody permission or active Employee required.' });
 }
@@ -51,7 +56,7 @@ export class EquipmentCustodyService {
           company: { isActive: true } } },
       select: { user: { select: {
         employee: { select: { companyId: true, isActive: true } },
-        userRoles: { select: { role: { select: {
+        userRoles: { select: { companyId: true, role: { select: {
           companyId: true, isActive: true, roleCode: true,
           rolePermissions: { select: { permission: { select: { permissionCode: true } } } },
         } } } },
@@ -60,6 +65,7 @@ export class EquipmentCustodyService {
     const employee = session?.user.employee;
     if (!session || !employee?.isActive || employee.companyId !== supplied.companyId) deny();
     const roles = session.user.userRoles
+      .filter(assignment => assignment.companyId === supplied.companyId)
       .map(assignment => assignment.role)
       .filter(role => role.isActive && role.companyId === supplied.companyId);
     const livePermissions = new Set(roles.flatMap(role =>
@@ -75,7 +81,7 @@ export class EquipmentCustodyService {
   }
 
   async projects(supplied: AuthenticatedUserContext) {
-    const auth = await this.authorize(supplied, 'equipment.custody.view');
+    const auth = await this.authorize(snapshotActor(supplied), 'equipment.custody.view');
     const scope = await this.access.scopeWhere(auth);
     return this.prisma.project.findMany({
       where: { AND: [scope, { isActive: true }] },
@@ -85,7 +91,7 @@ export class EquipmentCustodyService {
   }
 
   async borrowers(supplied: AuthenticatedUserContext, projectId: string, on: Date) {
-    const auth = await this.authorize(supplied, 'equipment.custody.view');
+    const auth = await this.authorize(snapshotActor(supplied), 'equipment.custody.view');
     await this.access.assertAccess(auth, projectId);
     const members = await this.prisma.projectMember.findMany({
       where: { projectId, isActive: true,
@@ -99,7 +105,7 @@ export class EquipmentCustodyService {
   }
 
   async list(supplied: AuthenticatedUserContext, projectId: string, equipmentId?: string) {
-    const auth = await this.authorize(supplied, 'equipment.custody.view');
+    const auth = await this.authorize(snapshotActor(supplied), 'equipment.custody.view');
     await this.access.assertAccess(auth, projectId);
     return this.prisma.$queryRawUnsafe<LoanRow[]>(
       'SELECT l.id, l.company_id AS "companyId", l.equipment_id AS "equipmentId", l.project_id AS "projectId", ' +
@@ -117,10 +123,11 @@ export class EquipmentCustodyService {
   }
 
   async checkout(context: Context, input: EquipmentCustodyIssue) {
+    const request = { ...context, auth: snapshotActor(context.auth) };
     if (input.issuedOn > custodyThailandDay(new Date())) invalid('issuedOn', 'Issue date cannot be in the future.');
     if (input.dueOn < input.issuedOn) invalid('dueOn', 'Due date cannot predate issue date.');
     return this.prisma.$transaction(async tx => {
-      const auth = await this.authorize(context.auth, 'equipment.custody.manage', tx);
+      const auth = await this.authorize(request.auth, 'equipment.custody.manage', tx);
       await this.access.assertAccess(auth, input.projectId, tx);
       // A single Equipment row lock serializes simultaneous checkout and reassignment.
       const equipment = await tx.$queryRawUnsafe<{id:string;equipment_code:string;is_active:boolean;operational_status:string}[]>(
@@ -161,16 +168,17 @@ export class EquipmentCustodyService {
       );
       const createdLoan = inserted[0];
       if (!createdLoan) conflict('EQUIPMENT_CUSTODY_INSERT_FAILED', 'Loan insertion returned no record.');
-      await this.audit.record({...context,auth,entityType:'EQUIPMENT_CUSTODY',entityId:createdLoan.id,action:'CHECKOUT',
+      await this.audit.record({...request,auth,entityType:'EQUIPMENT_CUSTODY',entityId:createdLoan.id,action:'CHECKOUT',
         newValues:{...input, issuedByUserId:auth.userId}},tx);
       return { id: createdLoan.id };
     });
   }
 
   async returnLoan(context: Context, id: string, input: EquipmentCustodyReturn) {
+    const request = { ...context, auth: snapshotActor(context.auth) };
     if (input.returnedOn > custodyThailandDay(new Date())) invalid('returnedOn','Return date cannot be in the future.');
     return this.prisma.$transaction(async tx => {
-      const auth = await this.authorize(context.auth,'equipment.custody.manage',tx);
+      const auth = await this.authorize(request.auth,'equipment.custody.manage',tx);
       const rows = await tx.$queryRawUnsafe<{id:string;equipment_id:string;project_id:string;issued_on:Date;returned_on:Date|null}[]>(
         'SELECT id,equipment_id,project_id,issued_on,returned_on FROM equipment_custody_loans ' +
         'WHERE id=$1::uuid AND company_id=$2::uuid',id,auth.companyId);
@@ -190,7 +198,7 @@ export class EquipmentCustodyService {
         'WHERE id=$1::uuid AND returned_on IS NULL RETURNING id',
         id,input.returnedOn,input.conditionIn,auth.userId);
       if (!updated.length) conflict('EQUIPMENT_CUSTODY_ALREADY_RETURNED','A loan can only be returned once.');
-      await this.audit.record({...context,auth,entityType:'EQUIPMENT_CUSTODY',entityId:id,action:'RETURN',
+      await this.audit.record({...request,auth,entityType:'EQUIPMENT_CUSTODY',entityId:id,action:'RETURN',
         oldValues:{returnedOn:null},newValues:{...input,returnedByUserId:auth.userId}},tx);
       return {id,returnedOn:input.returnedOn,conditionIn:input.conditionIn};
     });

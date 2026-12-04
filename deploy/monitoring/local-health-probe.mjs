@@ -20,8 +20,16 @@ async function boundedJson(stream){
 }
 function validHealth(row,ready,now){
  if(!row||typeof row!=='object'||Array.isArray(row)||row.status!=='ok'||typeof row.timestamp!=='string')return false;
- const expected=ready?'database,documentStorage,status,timestamp':'status,timestamp';
- if(Object.keys(row).sort().join(',')!==expected)return false;
+ const expected=ready?['database','documentStorage','status','timestamp']:['status','timestamp'];
+ // Prepared API builds optionally report their compiled identity on readiness.
+ // Accept only its exact public shape; this loopback probe has no independent
+ // approved-release pin and does not attest the running build or host.
+ if(ready&&Object.hasOwn(row,'release')){
+  const release=row.release,oid=v=>typeof v==='string'&&v.length===40&&/^[a-f0-9]{40}$/u.test(v);
+  if(!release||typeof release!=='object'||Array.isArray(release)||Object.keys(release).length!==2||!Object.hasOwn(release,'commit')||!Object.hasOwn(release,'tree')||!oid(release.commit)||!oid(release.tree))return false;
+  expected.push('release');
+ }
+ if(Object.keys(row).length!==expected.length||!expected.every(k=>Object.hasOwn(row,k)))return false;
  const timestamp=Date.parse(row.timestamp);
  if(!Number.isFinite(timestamp)||new Date(timestamp).toISOString()!==row.timestamp||Math.abs(now-timestamp)>300000)return false;
  return !ready||(row.database==='ok'&&row.documentStorage==='ok');

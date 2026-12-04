@@ -87,3 +87,25 @@ test('CLI emits a hold when a backup declaration stream stalls', {timeout:8000},
   }
  },
 ));
+
+const release={commit:'a'.repeat(40),tree:'b'.repeat(40)};
+test('R14 stamped readiness accepts only the exact optional release identity shape',()=>server((req,res)=>send(res,req.url.endsWith('/ready')?{...health(true),release}:health(false)),async origin=>{
+ const result=await probeLocalHealth({origin});assert.deepEqual(result,{status:'LOCAL_HEALTH_PASS',liveness:{ok:true,code:'OK'},readiness:{ok:true,code:'OK'},productionAuthorized:false});
+ // Shape compatibility is diagnostic, not verification against an independent pin.
+ assert.equal(Object.hasOwn(result,'releaseIdentityVerified'),false);
+}));
+test('R14 malformed stamped readiness is rejected without exposing supplied fields',async()=>{
+ for(const malformed of [null,[],true,'PRIVATE_MARKER',{}, {commit:release.commit}, {tree:release.tree}, {...release,commit:'A'.repeat(40)}, {...release,tree:'0'.repeat(39)}, {...release,tree:42}, {...release,commit:release.commit+'\n'}, {...release,extra:'PRIVATE_MARKER'}]){
+  await server((req,res)=>send(res,req.url.endsWith('/ready')?{...health(true),release:malformed}:health(false)),async origin=>{
+   const result=await probeLocalHealth({origin});assert.equal(result.status,'HOLD');assert.equal(result.liveness.ok,true);assert.equal(result.readiness.code,'HEALTH_RESPONSE_INVALID');assert.equal(result.productionAuthorized,false);assert.doesNotMatch(JSON.stringify(result),/PRIVATE_MARKER/);
+  });
+ }
+});
+test('R14 unknown top-level readiness fields or a release on liveness still fail closed',async()=>{
+ await server((req,res)=>send(res,req.url.endsWith('/ready')?{...health(true),release,extra:'PRIVATE_MARKER'}:{...health(false),release}),async origin=>{
+  const result=await probeLocalHealth({origin});assert.equal(result.status,'HOLD');assert.equal(result.liveness.code,'HEALTH_RESPONSE_INVALID');assert.equal(result.readiness.code,'HEALTH_RESPONSE_INVALID');assert.equal(result.productionAuthorized,false);
+ });
+});
+test('R14 unstamped readiness and CLI output remain compatible',()=>server((req,res)=>send(res,health(req.url.endsWith('/ready'))),async origin=>{
+ const child=spawn(process.execPath,[fileURLToPath(new URL('./local-health-probe.mjs',import.meta.url)),origin],{stdio:['ignore','pipe','ignore']});let stdout='';child.stdout.setEncoding('utf8').on('data',c=>stdout+=c);const [code]=await once(child,'close');assert.equal(code,0);assert.deepEqual(JSON.parse(stdout),{status:'LOCAL_HEALTH_PASS',liveness:{ok:true,code:'OK'},readiness:{ok:true,code:'OK'},productionAuthorized:false});
+}));
