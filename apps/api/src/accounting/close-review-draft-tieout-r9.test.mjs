@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {closeReviewContent as content} from './close-review-content.ts';
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const C=id(1),J=id(2),A=id(3),B=id(4),P=id(5),M=id(6),D=id(7);
+const draft={id:D,makerUserId:M,lines:[{accountId:A,projectId:P,side:'DEBIT',amount:'90071992547409.93'},{accountId:B,projectId:null,side:'CREDIT',amount:'90071992547409.93'}]};
+const journal=()=>({id:J,draftRevisionId:D,sealedAt:new Date('2026-12-04'),lines:draft.lines.map((l,i)=>({id:id(8+i),companyId:C,journalId:J,lineNo:i+1,accountId:l.accountId,projectId:l.projectId,side:l.side,amountSatang:9007199254740993n}))});
+const pin=(j=journal(),d=[draft])=>content(C,d,[j],[]);
+test('sealed draft-derived journal ties out exactly regardless of returned row order',()=>{const j=journal();const p=pin(j);assert.match(p,/9007199254740993/);j.lines.reverse();assert.equal(pin(j),p);});
+test('equal aggregate totals cannot mask altered amount, account, Project, side or line position',()=>{for(const change of [j=>j.lines.forEach(l=>l.amountSatang=100n),j=>j.lines[0].accountId=B,j=>j.lines[0].projectId=null,j=>j.lines.forEach(l=>l.side=l.side==='DEBIT'?'CREDIT':'DEBIT'),j=>j.lines[1].lineNo=3,j=>j.lines.pop(),j=>j.draftRevisionId=id(20)]){const j=journal();change(j);assert.throws(()=>pin(j),/INVALID/);}});
+test('unsealed evidence and non-draft journal remain distinct without new eligibility rules',()=>{const j=journal();j.sealedAt=null;j.lines.pop();assert.doesNotThrow(()=>pin(j));const direct=journal();direct.draftRevisionId=null;assert.doesNotThrow(()=>pin(direct,[]));});
+test('actual SQLite readback retains exact integer satang; altered balanced rows fail tie-out',()=>{const db=new DatabaseSync(':memory:');try{db.exec('CREATE TABLE line(id TEXT,companyId TEXT,journalId TEXT,lineNo INTEGER,accountId TEXT,projectId TEXT,side TEXT,amountSatang INTEGER)');const stmt=db.prepare('INSERT INTO line VALUES(?,?,?,?,?,?,?,?)');for(const l of journal().lines)stmt.run(l.id,l.companyId,l.journalId,l.lineNo,l.accountId,l.projectId,l.side,l.amountSatang);const read=db.prepare('SELECT * FROM line ORDER BY lineNo DESC');read.setReadBigInts(true);const rows=()=>read.all().map(r=>({...r,lineNo:Number(r.lineNo)}));assert.equal(pin({...journal(),lines:rows()}),pin());db.prepare('UPDATE line SET amountSatang=?').run(100n);assert.throws(()=>pin({...journal(),lines:rows()}),/INVALID/);}finally{db.close();}});
