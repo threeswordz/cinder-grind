@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {cashFlowExportReconciled as server} from './cash-flow-export-integrity.ts';
+import {reconcileCashFlow as browser} from '../../../web/src/finance/cash-flow-reconcile.ts';
+const fields=['amount','inflowAmount','outflowAmount','signedAmount','allocatedAmount','unallocatedAmount'];
+const decimal=s=>({toFixed:()=>s});
+const asServer=r=>({...r,totals:Object.fromEntries(Object.entries(r.totals).map(([k,v])=>[k,decimal(v)])),rows:r.rows.map(row=>({...row,...Object.fromEntries(fields.map(k=>[k,decimal(row[k])])),allocations:row.allocations.map(a=>({...a,allocatedAmount:decimal(a.allocatedAmount)}))}))});
+const entry=(targetType,targetId,allocatedAmount)=>({targetType,targetId,allocatedAmount});
+const fixture=()=>({baseCurrencyCode:'THB',totals:{inflowAmount:'9007199254740993.01',outflowAmount:'2.00',netCashFlow:'9007199254740991.01'},rows:[{id:'p1',currencyCode:'THB',paymentDirection:'INBOUND',amount:'9007199254740993.01',inflowAmount:'9007199254740993.01',outflowAmount:'0',signedAmount:'9007199254740993.01',allocatedAmount:'0.02',unallocatedAmount:'9007199254740992.99',settlementStatus:'PARTIALLY_ALLOCATED',allocations:[entry('CLIENT_INVOICE','i1','0.01'),entry('CLIENT_INVOICE','i2','0.01')]},{id:'p2',currencyCode:'THB',paymentDirection:'OUTBOUND',amount:'2.00',inflowAmount:'0',outflowAmount:'2.00',signedAmount:'-2.00',allocatedAmount:'2.00',unallocatedAmount:'0',settlementStatus:'FULLY_ALLOCATED',allocations:[entry('SUPPLIER_INVOICE','s1','2.00')]}]});
+const both=(r,expected)=>{assert.equal(server(asServer(r)),expected);assert.equal(browser(r),expected);};
+test('both existing report guards accept exact canonical direction and distinct targets',()=>{const r=fixture();both(r,true);r.rows[1].allocations[0].targetType='SUBCONTRACT_CERTIFICATION';both(r,true);});
+test('same amounts and totals cannot disguise duplicate or missing target identities',()=>{for(const change of [r=>r.rows[0].allocations[1].targetId='i1',r=>r.rows[0].allocations[0].targetId='',r=>delete r.rows[1].allocations[0].targetId]){const r=fixture();change(r);both(r,false);}});
+test('wrong direction or unknown allocation target type rejected despite exact totals',()=>{for(const [i,type] of [[0,'SUPPLIER_INVOICE'],[0,'SUBCONTRACT_CERTIFICATION'],[1,'CLIENT_INVOICE'],[1,'OTHER']]){const r=fixture();r.rows[i].allocations[0].targetType=type;both(r,false);}});
+test('separate Payments may allocate the same target; uniqueness is per payment only',()=>{const r=fixture();const second={...r.rows[1],id:'p3',allocations:[...r.rows[1].allocations]};r.rows.push(second);r.totals.outflowAmount='4.00';r.totals.netCashFlow='9007199254740989.01';both(r,true);});

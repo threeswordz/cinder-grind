@@ -1,4 +1,4 @@
-import {accountingReadActor,accountingReadTransaction} from './acc02-canonical-read-adapter.mjs';
+import {accountingReadActor,accountingReadTransaction,pinAccountingAuth} from './acc02-canonical-read-adapter.mjs';
 import {assetEvidence} from './acc06-asset-register-evidence.mjs';
 const invalid=()=>{throw Error('ACC06_CANONICAL_SOURCE_INVALID')};
 const denied=()=>{throw Error('ACC_EXPANSION_READ_DENIED')};
@@ -7,8 +7,9 @@ const iso=x=>{if(!(x instanceof Date)||!Number.isFinite(x.getTime()))return inva
 // Same existing register read role/permission and historical assignment boundary.
 export async function readCanonicalAsset(prisma,access,auth,equipmentId){
  if(!id(equipmentId))return invalid();
+ const pinned=pinAccountingAuth(auth);
  return accountingReadTransaction(prisma,async tx=>{
-  const actor=await accountingReadActor(tx,auth,'equipment.equipment.view',['PROCUREMENT_OFFICER','FINANCE_MANAGER']);
+  const actor=await accountingReadActor(tx,pinned,'equipment.equipment.view',['PROCUREMENT_OFFICER','FINANCE_MANAGER']);
   const companyId=actor.companyId;
   const equipment=await tx.equipment.findFirst({where:{id:equipmentId,companyId},select:{id:true,companyId:true,equipmentCode:true}});
   if(!equipment||equipment.id!==equipmentId||equipment.companyId!==companyId||!/^CG[0-9]{5}$/.test(equipment.equipmentCode))return invalid();
@@ -22,7 +23,9 @@ export async function readCanonicalAsset(prisma,access,auth,equipmentId){
   const assignments=await tx.equipmentAssignment.findMany({where:{companyId,equipmentId},distinct:['projectId'],select:{projectId:true},orderBy:{projectId:'asc'},take:101});
   if(!Array.isArray(assignments)||assignments.length>100||assignments.some(a=>!id(a?.projectId))||new Set(assignments.map(a=>a.projectId)).size!==assignments.length)return invalid();
   if(active.some(a=>!assignments.some(h=>h.projectId===a.projectId)))return invalid();
-  for(const p of new Set([...active,...assignments].map(a=>a.projectId)))await access.assertAccess(actor,p,tx);
+  const activeProjectIds=[...new Set(active.map(a=>a.projectId))].sort();
+  const historicalProjectIds=assignments.map(a=>a.projectId).sort();
+  for(const p of historicalProjectIds)await access.assertAccess(actor,p,tx);
   // Fixed tagged-template SELECT with bound parameters, no unsafe SQL.
   const rows=await tx.$queryRaw`
    SELECT id, company_id AS "companyId", equipment_id AS "equipmentId",
@@ -44,7 +47,7 @@ export async function readCanonicalAsset(prisma,access,auth,equipmentId){
   });
   if(versions.some((r,i)=>r.version!==versions.length-i))return invalid();
   const evidence=assetEvidence({companyId,equipmentId,equipmentCode:equipment.equipmentCode,snapshotId:equipmentId+'/'+(head??'empty'),currentVersionId:head,versions});
-  return {...evidence,sourceTimestampPins:versions.map(r=>({id:r.id,createdAtExact:r.createdAtExact})).reverse(),queryBasis:'SCOPED_REPEATABLE_READ_CANDIDATE',databaseCompletenessProven:false};
+  return {...evidence,activeProjectIds,historicalProjectIds,sourceTimestampPins:versions.map(r=>({id:r.id,createdAtExact:r.createdAtExact})).reverse(),queryBasis:'SCOPED_REPEATABLE_READ_CANDIDATE',databaseCompletenessProven:false};
  });
 }
 

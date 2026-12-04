@@ -625,19 +625,19 @@ export const paymentApi = {
   supplierEvidence: async(projectId:string,invoiceId:string)=>parseSupplierEvidence(await apiRequest<unknown>('/finance/projects/'+encodeURIComponent(projectId)+'/supplier-invoices/'+encodeURIComponent(invoiceId)+'/payment-evidence',{cache:'no-store'}),projectId,invoiceId),
   recentRuns: async (projectId:string,after?:string) => parsePaymentRunHistory(await apiRequest<unknown>('/finance/projects/'+projectId+'/payment-runs'+(after===undefined?'':'?after='+encodeURIComponent(after)),{cache:'no-store'}),projectId,after),
   projects: () =>
-    apiRequest<Data<FinanceProject[]>>('/finance/payment-projects'),
+    apiRequest<Data<FinanceProject[]>>('/finance/payment-projects',{cache:'no-store'}),
   workflows: () =>
     apiRequest<Data<FinanceWorkflow[]>>('/finance/payment-workflow-options'),
   options: (projectId: string) =>
     apiRequest<Data<PaymentOptions>>(
-      '/finance/projects/' + projectId + '/payment-options',
+      '/finance/projects/' + projectId + '/payment-options',{cache:'no-store'},
     ),
   list: (projectId: string) =>
     apiRequest<Data<PaymentDetail[]>>(
-      '/finance/projects/' + projectId + '/payments',
+      '/finance/projects/' + projectId + '/payments',{cache:'no-store'},
     ),
   detail: (paymentId: string) =>
-    apiRequest<Data<PaymentDetail>>('/finance/payments/' + paymentId),
+    apiRequest<Data<PaymentDetail>>('/finance/payments/' + paymentId,{cache:'no-store'}),
   create: (
     projectId: string,
     body: {

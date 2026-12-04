@@ -7,6 +7,7 @@ import {
 
 import { AuthenticatedRequest } from './auth.types';
 import { readSessionCookie } from './cookie.util';
+import { singleCredentialHeader } from './request-credentials';
 import { SessionService } from './session.service';
 
 @Injectable()
@@ -15,10 +16,8 @@ export class AuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
-    const rawCookie = request.headers.cookie;
-    // Do not select one credential from an ambiguous header representation.
-    const cookieHeader = typeof rawCookie === 'string' ? rawCookie : undefined;
-    const sessionToken = readSessionCookie(cookieHeader);
+    delete request.auth;
+    const sessionToken = readSessionCookie(singleCredentialHeader(request, 'cookie'));
 
     if (!sessionToken) {
       throw new UnauthorizedException({

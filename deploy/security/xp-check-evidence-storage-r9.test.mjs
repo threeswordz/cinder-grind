@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {mkdtemp,mkdir,writeFile,rename,rm,link,symlink} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {checkEvidenceStorage} from './xp-check-evidence-storage.mjs';
+const sentinel='.construction-erp-storage-ready',value='construction-erp-production-storage-v1:fixture',hold=e=>e.message==='XP_CHECK_WORKER_HOLD';
+async function fixture(t){const parent=await mkdtemp(join(tmpdir(),'xp-evidence-r9-'));t.after(()=>rm(parent,{recursive:true,force:true}));const root=join(parent,'docs');await mkdir(root);const key=randomUUID(),file=join(root,key),marker=join(root,sentinel),bytes=Buffer.from('synthetic evidence');await writeFile(marker,value);await writeFile(file,bytes);return {parent,root,key,file,marker,bytes,admit:(cap=1024)=>checkEvidenceStorage(root,'fixture',cap)};}
+test('actual admitted storage returns exact ordinary evidence, rejects invalid key and cap',async t=>{const f=await fixture(t),storage=await f.admit();assert.deepEqual(await storage.read(f.key),f.bytes);await assert.rejects(storage.read('../other'),hold);await assert.rejects((await f.admit(1)).read(f.key),hold);});
+test('sentinel symlink, hard link, oversized and invalid encoding fail closed',async t=>{const f=await fixture(t),alias=join(f.parent,'alias');await rename(f.marker,alias);await symlink(alias,f.marker);await assert.rejects(f.admit(),hold);await rm(f.marker);await link(alias,f.marker);await assert.rejects(f.admit(),hold);await rm(alias);for(const bytes of [Buffer.alloc(257,65),Buffer.from([255]),Buffer.from('wrong')]){await writeFile(f.marker,bytes);await assert.rejects(f.admit(),hold);}});
+test('admitted reader rejects root replacement even with matching sentinel and valid key',async t=>{const f=await fixture(t),storage=await f.admit();await rename(f.root,join(f.parent,'old'));await mkdir(f.root);await writeFile(f.marker,value);await writeFile(f.file,Buffer.from('PRIVATE_CANARY'));await assert.rejects(storage.read(f.key),hold);});
+test('admitted reader rechecks changed sentinel before returning bytes',async t=>{const f=await fixture(t),storage=await f.admit();await writeFile(f.marker,'wrong');await assert.rejects(storage.read(f.key),hold);await writeFile(f.marker,value);assert.deepEqual(await storage.read(f.key),f.bytes);});
+test('evidence hardlinks, symlinks, missing and empty files fail closed with fixed error',async t=>{const f=await fixture(t),storage=await f.admit(),alias=join(f.parent,'alias');await link(f.file,alias);await assert.rejects(storage.read(f.key),hold);await rm(f.file);await symlink(alias,f.file);await assert.rejects(storage.read(f.key),hold);await rm(f.file);await assert.rejects(storage.read(f.key),hold);await writeFile(f.file,'');await assert.rejects(storage.read(f.key),hold);});

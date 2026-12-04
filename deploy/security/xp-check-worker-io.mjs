@@ -1,11 +1,7 @@
-import { constants } from 'node:fs';
-import { open, readFile, realpath } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
 import { checkUuid } from './xp-check-key-file.mjs';
 import { strictEvidenceJson } from './sec-r7-strict-json.mjs';
 
 const sessionToken = /^[A-Za-z0-9_-]{43}$/;
-const storageKey = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function hold() { throw new Error('XP_CHECK_WORKER_HOLD'); }
 
 function hasFields(value, names) {
@@ -43,31 +39,4 @@ export async function readCheckRequest(input) {
   }
 }
 
-export async function checkEvidenceStorage(root, deploymentId, maxBytes) {
-  if (!root || !isAbsolute(root) || await realpath(root) !== resolve(root) ||
-      !/^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/.test(deploymentId ?? '') ||
-      !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 2_000_000_000) hold();
-  const sentinel = await readFile(join(root, '.construction-erp-storage-ready'), 'utf8');
-  if (sentinel.trim() !== 'construction-erp-production-storage-v1:' + deploymentId) hold();
-  return {
-    async read(key) {
-      if (typeof key !== 'string' || key.length !== 36 || !storageKey.test(key)) hold();
-      const file = await open(join(root, key), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      try {
-        const stat = await file.stat();
-        if (!stat.isFile() || stat.nlink !== 1 || stat.size < 1 || stat.size > maxBytes) hold();
-        const bytes = Buffer.alloc(stat.size + 1);
-        let offset = 0;
-        while (offset < bytes.length) {
-          const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
-          if (bytesRead === 0) break;
-          offset += bytesRead;
-        }
-        if (offset !== stat.size) hold();
-        return bytes.subarray(0, offset);
-      } finally {
-        await file.close();
-      }
-    },
-  };
-}
+export {checkEvidenceStorage} from './xp-check-evidence-storage.mjs';

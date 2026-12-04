@@ -1,6 +1,6 @@
 // DATA03/04 read-only projection of an owned synthetic fixture. Never grants roles.
 import {createHash} from 'node:crypto';
-import {isDataIntakeFixture,requireFixtureUrl} from './data-intake-disposable-target.mjs';
+import {isDataIntakeFixture,requireFixtureUrl} from './data-intake-fixture-identity.mjs';
 import {pinSyntheticOnboardingAuthority,reconcileSyntheticOnboardingAuthority} from './data-onboarding-authority-reconcile.mjs';
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u,SYN=/^SYN_[A-Z0-9_]{1,46}$/u;
 const need=v=>{if(!v)throw Error('SYNTHETIC_ONBOARDING_READBACK_HOLD');};
@@ -55,18 +55,26 @@ export function pinOwnedOnboardingMapping({identity,scopes,expectedMappingFinger
 }
 // Caller supplies observations explicitly; these are not live login attestations.
 // Return only aggregate reconciliation, never raw mapped user/permission records.
-export async function reconcileOwnedOnboardingReadback(input,{prisma}={}){
- try{
+export function prepareOwnedOnboardingReadback(input){
   const args=structuredClone(input);const {url,identity,bindings,source,scopes,expectedMappingFingerprint,expectedSourceFingerprint,expectedPhysicalMappingFingerprint}=args;
   need(process.env.NODE_ENV==='test'&&process.env.DATA_INTAKE_FIXTURE_DATABASE_URL===url);requireFixtureUrl(url,identity);
   const physical=pinOwnedOnboardingMapping(args);need(physical!==null&&physical===expectedPhysicalMappingFingerprint);
   need(typeof identity==='string'&&/^[a-f0-9]{32}$/u.test(identity)&&Array.isArray(scopes)&&scopes.length===2&&new Set(scopes.map(s=>s.companyId)).size===2&&new Set(scopes.map(s=>s.companyCode)).size===2);
   const p=pinSyntheticOnboardingAuthority({bindings,snapshots:source,side:'source'});need(p.status==='SYNTHETIC_ONBOARDING_AUTHORITY_PINNED'&&p.mappingFingerprint===expectedMappingFingerprint&&p.fingerprint===expectedSourceFingerprint);
   need(bindings.every(b=>scopes.some(s=>s.companyCode===b.targetCompanyCode)));
-  return await prisma.$transaction(async tx=>{
-   await tx.$executeRaw`SET TRANSACTION READ ONLY`;need(await isDataIntakeFixture(tx,identity));await tx.$executeRaw`SET LOCAL DateStyle TO 'ISO, YMD'`;
+  // Prepared reader still checks the fixture marker in the enclosing transaction.
+  return async tx=>{
+   need(await isDataIntakeFixture(tx,identity));await tx.$executeRaw`SET LOCAL DateStyle TO 'ISO, YMD'`;
    const target=[];for(const scope of scopes)target.push(await readCompany(tx,scope));
    return {...reconcileSyntheticOnboardingAuthority({bindings,source,target,expectedMappingFingerprint,expectedSourceFingerprint}),physicalMappingFingerprint:physical,liveSessionVerified:false};
+  };
+}
+export async function reconcileOwnedOnboardingReadback(input,{prisma}={}){
+ try{
+  const read=prepareOwnedOnboardingReadback(input);
+  return await prisma.$transaction(async tx=>{
+   await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+   return read(tx);
   },{isolationLevel:'RepeatableRead',timeout:120000});
  }catch{return hold();}
 }
