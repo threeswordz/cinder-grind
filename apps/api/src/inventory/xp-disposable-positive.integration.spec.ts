@@ -574,7 +574,30 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
     allocations:parts.map(([projectId,qty,materialId=f.material.id])=>({physicalLineNo:materials.indexOf(materialId)+1,purchaseOrderLineId:order.lines.find(line=>line.projectId===projectId&&line.materialId===materialId)!.id,
      observedQuantity:String(qty),goodQuantity:String(qty),condition:'NORMAL',note:'Synthetic bag count',qualityRequired:false}))};
    const rootId=(await call<Saved>(store,inventory+'/roots','POST',body)).id;
+   const captureSnapshot=async()=>({
+    root:await db.xpDeliveryRoot.findUniqueOrThrow({where:{id:rootId},include:{lines:{orderBy:{physicalLineNo:'asc'}},children:{orderBy:{projectId:'asc'},include:{lines:{orderBy:{lineNo:'asc'}}}}}}),
+    auditCount:await db.auditLog.count({where:{companyId:company.id,entityType:'XP_DELIVERY_ROOT',entityId:rootId,action:'CAPTURE'}})
+   });
+   const captured=await captureSnapshot();
+   assert.deepEqual([captured.root.companyId,captured.root.purchaseOrderId,captured.root.warehouseId,captured.root.createdByUserId,captured.root.status,captured.root.version],
+    [company.id,id,warehouseId,store.user.id,'HELD',1]);
+   assert.equal(captured.root.receivedAt.toISOString(),body.receivedAt);
+   assert.equal(captured.root.poLinkDueAt.getTime()-captured.root.receivedAt.getTime(),48*60*60*1000);
+   assert.equal(captured.root.captureRequestKey,body.requestKey);
+   assert.deepEqual(captured.root.lines.map(l=>[l.materialId,l.uomId,l.observedQuantity.toFixed(4),l.goodQuantity.toFixed(4)]),
+    physicalLines.map(l=>[l.materialId,l.uomId,new Prisma.Decimal(l.observedQuantity).toFixed(4),new Prisma.Decimal(l.goodQuantity).toFixed(4)]));
+   const actualAllocations=captured.root.children.flatMap(c=>c.lines.map(l=>{
+    assert.equal(c.companyId,company.id);assert.equal(c.xpRootId,rootId);assert.equal(c.purchaseOrderId,id);assert.equal(c.warehouseId,warehouseId);
+    assert.equal(c.status,'HELD');assert.equal(c.version,1);
+    assert.equal(c.projectId,order.lines.find(p=>p.id===l.purchaseOrderLineId)?.projectId);
+    const physical=captured.root.lines.find(p=>p.id===l.xpRootLineId);assert.ok(physical);assert.equal(l.xpRootId,rootId);
+    return [l.purchaseOrderLineId,physical.physicalLineNo,l.observedQuantity.toFixed(4),l.goodQuantity.toFixed(4),l.condition,l.note];
+   })).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
+   assert.deepEqual(actualAllocations,body.allocations.map(l=>[l.purchaseOrderLineId,l.physicalLineNo,new Prisma.Decimal(l.observedQuantity).toFixed(4),new Prisma.Decimal(l.goodQuantity).toFixed(4),l.condition,l.note]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+   assert.equal(captured.auditCount,1);
    assert.equal((await call<Saved>(store,inventory+'/roots','POST',body)).id,rootId);
+   assert.deepEqual(await captureSnapshot(),captured);
+   t.diagnostic('XP_ROOT_FRESH_CAPTURE_READBACK_NATIVE_PASS');
    const rootPath=inventory+'/roots/'+rootId;
    let root=await call<Root>(store,rootPath);
    assert.equal(root.status,'HELD');
