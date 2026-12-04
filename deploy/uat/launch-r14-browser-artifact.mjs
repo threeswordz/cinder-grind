@@ -73,6 +73,7 @@ async function main(args){
  if(!s.isDirectory()||s.uid!==process.getuid()||(s.mode&0o077)||await realpath(root)!==root)throw Error('UNSAFE_DIRECTORY');
  const trust={candidateSha,sourceSha,operatorMainSha,readySha256,evidenceSha256};
  const result=inspectBrowserArtifacts(await readPrivate(root,'browser-ready.json'),await readPrivate(root,'browser-evidence-private.json'),trust);
- console.log(JSON.stringify(result));if(result.gaps.length)process.exitCode=1;
+ // Historical bytes may be consistent, but must never satisfy a current-source CLI gate.
+ console.log(JSON.stringify(result));if(result.status!=='EXACT_SOURCE_ARTIFACTS_REVIEW_PENDING')process.exitCode=1;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))main(process.argv.slice(2)).catch(()=>{console.error('LAUNCH_R14_ARTIFACT_INTAKE_BLOCKED');process.exitCode=2;});
