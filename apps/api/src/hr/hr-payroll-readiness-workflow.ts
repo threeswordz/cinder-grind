@@ -101,3 +101,20 @@ export function createCompanyPayrollReadinessWorkflow<Tx>(
    return {state:'SOURCE',value:result.members.map(m=>[m.scope.employeeId,m.scope.projectId,m.rows.map(projectRow)])};
   },true);
 }
+
+/** Separate roster-bound custody. The earlier OT-only receipt remains unchanged.
+ * Receipt lookups occur only after full Company/employee/member authorization. */
+export function createCompanyRosterPayrollReadinessWorkflow<Tx>(
+ run:<T>(work:(tx:Tx)=>Promise<T>)=>Promise<T>,
+ authorize:(tx:Tx,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ read:(tx:Tx,actorId:string,scope:PayrollCompanyScope,periodStart:string)=>ReturnType<typeof import('./hr-payroll-roster').readCompanyPayrollRoster>,
+){
+ return createReadinessCustody<Tx,PayrollCompanyScope>(run,authorize,
+  s=>Object.freeze({companyId:s.companyId}),s=>isCanonicalPayrollId(s.companyId),s=>['company-roster-source-v1',s.companyId],
+  async(tx,actor,scope,period)=>{
+   const result=await read(tx,actor,scope,period.start);
+   if(result.state==='HOLD')return hold(result.reason==='PAYROLL_READINESS_DENIED'?'PAYROLL_READINESS_DENIED':'PAYROLL_READINESS_SOURCE_HOLD');
+   if(result.state!=='COMPANY_ROSTER_SOURCE_ONLY'||result.sourceCompletenessConfirmed!==false||result.calculationAuthorized!==false||result.exportAuthorized!==false||result.period.start!==period.start||result.period.end!==period.end||result.period.scheduledPayDate!==period.scheduledPayDate||!result.roster.length||result.roster.length>1000)return hold('PAYROLL_READINESS_SOURCE_HOLD');
+   return {state:'SOURCE',value:[result.roster.map(r=>[r.employeeId,r.isActive,r.employmentId,r.currentVersion,r.revisionId,r.startDate,r.endDate,r.employmentInput,r.overtimeInput,r.attendanceInput,r.payableInput]),result.members.map(m=>[m.scope.employeeId,m.scope.projectId,m.rows.map(projectRow)])]};
+  },true);
+}

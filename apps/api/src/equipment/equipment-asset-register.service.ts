@@ -12,6 +12,10 @@ type Version={id:string;version:number;previousVersionId:string|null;purchaseDat
  reason:string;recordedByUserId:string;createdAt:Date};
 type Input={expectedVersionId:string|null;purchaseDate:string|null;acquisitionValueTHB:string|null;
  evidenceReference:string;recordedBaseLocation:string|null;reason:string};
+// Capture request authority before the transaction callback can yield.
+function snapshotActor(auth:AuthenticatedUserContext):AuthenticatedUserContext {
+ return {...auth,roleCodes:[...auth.roleCodes],permissions:[...auth.permissions]};
+}
 const denied=():never=>{throw new ForbiddenException({code:'ASSET_REGISTER_DENIED'});};
 const invalid=():never=>{throw new UnprocessableEntityException({code:'ASSET_REGISTER_INPUT_INVALID'});};
 const uuid=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x);
@@ -45,6 +49,7 @@ export class EquipmentAssetRegisterService{
       employee:{select:{companyId:true,isActive:true}},
       userRoles:{
        select:{
+        companyId:true,
         role:{
          select:{
           companyId:true,isActive:true,roleCode:true,
@@ -57,7 +62,7 @@ export class EquipmentAssetRegisterService{
     }
    }
   });
-  const roles=session?.user.userRoles.map(x=>x.role).filter(r=>r.isActive&&r.companyId===supplied.companyId&&supplied.roleCodes.includes(r.roleCode))??[];
+  const roles=session?.user.userRoles.filter(x=>x.companyId===supplied.companyId).map(x=>x.role).filter(r=>r.isActive&&r.companyId===supplied.companyId&&supplied.roleCodes.includes(r.roleCode))??[];
   const codes=roles.map(r=>r.roleCode);
   const permissions=[...new Set(roles.flatMap(r=>r.rolePermissions.map(p=>p.permission.permissionCode)))].filter(p=>supplied.permissions.includes(p));
   if(!session?.user.employee?.isActive||session.user.employee.companyId!==supplied.companyId||
@@ -99,8 +104,9 @@ export class EquipmentAssetRegisterService{
   return rows;
  }
  async read(supplied:AuthenticatedUserContext,id:string){
+  const requestAuth=snapshotActor(supplied);
   return this.prisma.$transaction(async tx=>{
-   const auth=await this.actor(supplied,tx,false);
+   const auth=await this.actor(requestAuth,tx,false);
    const scope=await this.scoped(auth,id,tx,false);
    const history=await this.versions(auth,id,tx);
    const canCustody=auth.permissions.includes('equipment.custody.view');
@@ -115,10 +121,11 @@ export class EquipmentAssetRegisterService{
   },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
  }
  async set(context:Context,id:string,body:unknown){
+  const request={...context,auth:snapshotActor(context.auth)};
   const input=parse(body);
   try {
    return await this.prisma.$transaction(async tx=>{
-   const auth=await this.actor(context.auth,tx,true);
+   const auth=await this.actor(request.auth,tx,true);
    const scope=await this.scoped(auth,id,tx,true);
    const history=await this.versions(auth,id,tx);
    const prior=history[0]??null;
@@ -132,7 +139,7 @@ export class EquipmentAssetRegisterService{
     RETURNING id,version`);
    const created=rows[0]!;
    // Acquisition amounts stay in the dedicated restricted source, not generic audit payloads.
-   await this.audit.record({...context,auth,entityType:'EQUIPMENT_ASSET_REGISTER',entityId:id,action:'RECORD_VERSION',
+   await this.audit.record({...request,auth,entityType:'EQUIPMENT_ASSET_REGISTER',entityId:id,action:'RECORD_VERSION',
     newValues:{versionId:created.id,version:created.version,previousVersionId:input.expectedVersionId,financeEffect:false}},tx);
    return {...created,financeEffect:false,depreciationEffect:false};
    },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
