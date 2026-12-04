@@ -145,7 +145,7 @@ export async function reviseConsolidatedPo(prisma:PrismaService,request:Authenti
   if(inserted.id!==id)deny();
   const copied=await tx.purchaseOrderLine.createMany({data:source.lines.map(({id:_id,purchaseOrderId:_po,createdAt:_created,updatedAt:_updated,...line})=>({...line,purchaseOrderId:id}))});
   if(copied.count!==source.lines.length)deny();
-  const observed=await tx.purchaseOrderLine.findMany({where:{purchaseOrderId:id,allocationCompanyId:auth.companyId},orderBy:{lineNo:'asc'}});
+  const observed=await tx.purchaseOrderLine.findMany({where:{purchaseOrderId:id,purchaseOrder:{companyId:auth.companyId}},orderBy:{lineNo:'asc'}});
   if(!matchesXpPoRevisionCopy(source.lines,observed,source.id,id))deny();
   await receipt(context,input,'CREATE_REVISION',digest,id);
   await deps.audit.record({auth,entityType:'PURCHASE_ORDER',entityId:id,action:'CREATE_REVISION',
