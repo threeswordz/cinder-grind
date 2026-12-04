@@ -1,3 +1,4 @@
+import {createPayrollReadinessWorkflow} from './hr-payroll-readiness-workflow';
 import {readPayrollOvertimeCensus,type CensusScope} from './hr-payroll-census';
 import {prepareSelectedPayrollSources,type SourceSelection} from './hr-payroll-source-set';
 import type {Prisma} from '@prisma/client';
@@ -64,4 +65,13 @@ export async function readSyntheticPayrollOvertimeSourceSet(tx:Prisma.Transactio
 export async function readSyntheticPayrollOvertimeCensus(tx:Prisma.TransactionClient,scope:CensusScope,periodStart:string){
   if(process.env.NODE_ENV!=='test')return held('PAYROLL_ACTIVATION_HOLD');
   return readPayrollOvertimeCensus(tx,scope,periodStart,(pinned,selection)=>readSyntheticPayrollOvertimeSource(tx,pinned,selection.requestRevisionId,selection.workDate));
+}
+
+/** Synthetic source-custody entry; no Nest route, live grants or payroll state.
+ * The transaction runner must use an owned disposable Serializable fixture. */
+export function createSyntheticPayrollReadinessWorkflow(
+  run:<T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>Promise<T>,
+  authorize:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
+){
+  return createPayrollReadinessWorkflow(run,authorize,readSyntheticPayrollOvertimeCensus);
 }

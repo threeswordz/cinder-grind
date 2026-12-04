@@ -26,6 +26,23 @@ export async function readCanonicalAsset(prisma,access,auth,equipmentId){
   const activeProjectIds=[...new Set(active.map(a=>a.projectId))].sort();
   const historicalProjectIds=assignments.map(a=>a.projectId).sort();
   for(const p of historicalProjectIds)await access.assertAccess(actor,p,tx);
+  // Preserve exact assignment identity/date pins after all Project checks.
+  // Existing scope census and active gate stay unchanged; compare the row-level
+  // population with both earlier scoped queries in this same read-only tx.
+  const sourceAssignments=await tx.equipmentAssignment.findMany({where:{companyId,equipmentId},select:{id:true,companyId:true,equipmentId:true,projectId:true,assignedFrom:true,assignedTo:true,updatedAt:true},orderBy:{id:'asc'},take:1001});
+  if(!Array.isArray(sourceAssignments)||sourceAssignments.length>1000)return invalid();
+  const day=x=>{const s=iso(x);if(!s.endsWith('T00:00:00.000Z'))return invalid();return s.slice(0,10)};
+  const ids=new Set(),sourceActive=[],sourceProjects=new Set();
+  const assignmentPins=sourceAssignments.map(r=>{
+   if(!r||!id(r.id)||ids.has(r.id)||r.companyId!==companyId||r.equipmentId!==equipmentId||!historicalProjectIds.includes(r.projectId))return invalid();
+   ids.add(r.id);sourceProjects.add(r.projectId);
+   const from=day(r.assignedFrom),to=r.assignedTo===null?null:day(r.assignedTo);
+   if(to!==null&&to<from)return invalid();
+   const asOf=day(today);
+   if(to===null||(from<=asOf&&to>=asOf))sourceActive.push(r.projectId);
+   return {id:r.id,projectId:r.projectId,assignedFrom:from,assignedTo:to,updatedAt:iso(r.updatedAt)};
+  }).sort((a,b)=>a.id<b.id?-1:1);
+  if(JSON.stringify([...sourceProjects].sort())!==JSON.stringify(historicalProjectIds)||JSON.stringify(sourceActive.sort())!==JSON.stringify(active.map(a=>a.projectId).sort()))return invalid();
   // Fixed tagged-template SELECT with bound parameters, no unsafe SQL.
   const rows=await tx.$queryRaw`
    SELECT id, company_id AS "companyId", equipment_id AS "equipmentId",
@@ -47,7 +64,7 @@ export async function readCanonicalAsset(prisma,access,auth,equipmentId){
   });
   if(versions.some((r,i)=>r.version!==versions.length-i))return invalid();
   const evidence=assetEvidence({companyId,equipmentId,equipmentCode:equipment.equipmentCode,snapshotId:equipmentId+'/'+(head??'empty'),currentVersionId:head,versions});
-  return {...evidence,activeProjectIds,historicalProjectIds,sourceTimestampPins:versions.map(r=>({id:r.id,createdAtExact:r.createdAtExact})).reverse(),queryBasis:'SCOPED_REPEATABLE_READ_CANDIDATE',databaseCompletenessProven:false};
+  return {...evidence,activeProjectIds,historicalProjectIds,assignmentPins,sourceTimestampPins:versions.map(r=>({id:r.id,createdAtExact:r.createdAtExact})).reverse(),queryBasis:'SCOPED_REPEATABLE_READ_CANDIDATE',databaseCompletenessProven:false};
  });
 }
 

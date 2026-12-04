@@ -40,8 +40,20 @@ async function checkedWorkspace(path,identity){
 }
 async function readRecord(path,name){
  const file=join(path,name);let fd;try{fd=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);}catch(e){if(e.code==='ENOENT')return null;throw e;}
- try{const s=await fd.stat();need(s.isFile()&&s.uid===process.getuid()&&s.nlink===1&&!(s.mode&0o077)&&s.size<=8192);
-  const bytes=await fd.readFile();need(bytes.length===s.size);return JSON.parse(bytes.toString('utf8'));
+ try{
+  const s=await fd.stat({bigint:true});need(s.isFile()&&s.uid===BigInt(process.getuid())&&s.nlink===1n&&!(s.mode&0o077n)&&s.size>0n&&s.size<=8192n);
+  // Read at most one byte beyond the admitted length. A growing file must
+  // not turn a bounded receipt into an unbounded read or a valid prefix.
+  const bytes=Buffer.alloc(Number(s.size)+1);let length=0;
+  while(length<bytes.length){const {bytesRead}=await fd.read(bytes,length,bytes.length-length,length);if(bytesRead===0)break;length+=bytesRead;}
+  const after=await fd.stat({bigint:true}),named=await lstat(file,{bigint:true});
+  const same=t=>['dev','ino','size','uid','mode','nlink','mtimeNs','ctimeNs'].every(k=>t[k]===s[k]);
+  need(length===Number(s.size)&&same(after)&&same(named));
+  const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes.subarray(0,length)),record=JSON.parse(text);
+  // Only ENOENT denotes absence. All present records must be canonical
+  // objects emitted by publish, including the single terminal newline.
+  need(record!==null&&Object.getPrototypeOf(record)===Object.prototype&&JSON.stringify(record)+'\n'===text);
+  return record;
  }finally{await fd.close();}
 }
 function validateResult(result,v,replay){
@@ -54,7 +66,7 @@ export async function runSyntheticReceiptJournal({workspace,binding:raw,execute}
   const v=binding(structuredClone(raw)),bindingFingerprint=hash(['SYNTHETIC_IMPORT_JOURNAL_V1',v]);need(typeof execute==='function');await checkedWorkspace(workspace,v.identity);
   const prefix=v.correlationId,attemptName=prefix+'.attempt.json',commitName=prefix+'.commit.json';
   const attempt=await readRecord(workspace,attemptName),commit=await readRecord(workspace,commitName);
-  if(attempt||commit){
+  if(attempt!==null||commit!==null){
    need(attempt?.bindingFingerprint===bindingFingerprint&&commit?.bindingFingerprint===bindingFingerprint&&Object.keys(attempt).length===1&&Object.keys(commit).length===2&&typeof commit.auditFingerprint==='string'&&SHA.test(commit.auditFingerprint));
    const replay=await execute(commit.auditFingerprint);validateResult(replay,v,true);need(replay.auditFingerprint===commit.auditFingerprint);
    return {...replay,journalStatus:'SEALED_REPLAY_VERIFIED',bindingFingerprint};
