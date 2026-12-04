@@ -1,0 +1,56 @@
+name: ERP R16 XP signed-check prerequisite recovery (focused only)
+
+on:
+  push:
+    branches: [work-native-validation-r16-20261205]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: erp-disposable-pg-r16
+  cancel-in-progress: false
+
+jobs:
+  xp-signed-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout exact transport commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: transport
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+      - name: Admit exact XP candidate
+        id: admission
+        working-directory: transport
+        run: |
+          bash -n deploy/uat/ci-disposable-xp-r16.sh
+          candidate="$(node deploy/uat/ci-disposable-admission-r16.mjs candidate)"
+          printf 'candidate=%s\n' "$candidate" >> "$GITHUB_OUTPUT"
+      - name: Checkout immutable candidate separately
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.admission.outputs.candidate }}
+          path: candidate
+          persist-credentials: false
+      - name: Verify candidate and prepare missing exact PostgreSQL image
+        working-directory: transport
+        run: bash deploy/uat/ci-disposable-xp-r16.sh ../candidate prepare
+      - name: Frozen install (existing XP launcher owns generated build and migration)
+        working-directory: candidate
+        run: pnpm install --frozen-lockfile
+      - name: Execute unchanged genuine signed-check fixture
+        working-directory: transport
+        run: bash deploy/uat/ci-disposable-xp-r16.sh ../candidate run
