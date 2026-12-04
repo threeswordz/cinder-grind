@@ -15,7 +15,7 @@ const {AssetAccountingReadService}=require('./dist/accounting/asset-accounting-r
 const auth={companyId:'c',userId:'u',sessionId:'sess',email:'test@example.invalid',displayName:'Synthetic',csrfTokenHash:'synthetic',roleCodes:['FINANCE_MANAGER'],permissions:['finance.supplier_invoice.view','equipment.equipment.view']};
 const stamp='2026-12-01T00:00:00.000Z';
 async function fixture(){
- const state={amount:'90071992547409.93',asset:'100.01',assignmentCompany:'c',member:true,session:true,readOnly:true,invoiceState:'APPROVED',approvalAudit:true,assetAudit:true,auditId:'log-ap',badAssetAudit:false};
+ const state={amount:'90071992547409.93',asset:'100.01',assignmentCompany:'c',member:true,session:true,readOnly:true,invoiceState:'APPROVED',approvalAudit:true,assetAudit:true,auditId:'log-ap',badAssetAudit:false,auditActorCompany:'c'};
  const calls=[];
  const role=()=>({companyId:state.assignmentCompany,role:{companyId:'c',isActive:true,roleCode:'FINANCE_MANAGER',rolePermissions:auth.permissions.map(permissionCode=>({permission:{permissionCode}}))}});
  const tx={
@@ -36,13 +36,13 @@ async function fixture(){
   supplierInvoice:{findFirst:async q=>{assert.deepEqual(q.where,{id:'inv',companyId:'c',projectId:'p'});calls.push(q.select.approvalInstanceId?'invoice-audit-anchor':'invoice');return {id:'inv',companyId:'c',projectId:'p',supplierId:'s',currencyCode:'THB',state:state.invoiceState,totalAmount:state.amount,updatedAt:new Date(stamp),approvalInstanceId:'approval',createdByUserId:'maker',approvedByUserId:state.invoiceState==='APPROVED'?'checker':null,approvedAt:state.invoiceState==='APPROVED'?new Date(stamp):null,decidedAt:state.invoiceState==='APPROVED'?new Date(stamp):null}}},
   approvalInstance:{findFirst:async q=>{assert.deepEqual(q.where,{id:'approval',companyId:'c',entityType:'SUPPLIER_INVOICE',entityId:'inv'});calls.push('approval');return {id:'approval',companyId:'c',entityType:'SUPPLIER_INVOICE',entityId:'inv',approvalState:state.invoiceState,completedAt:state.invoiceState==='APPROVED'?new Date(stamp):null}}},
   auditLog:{findMany:async q=>{
-   assert.equal(q.take,101);assert.deepEqual(q.orderBy,{id:'asc'});
+   assert.equal(q.take,101);assert.deepEqual(q.orderBy,{id:'asc'});assert.deepEqual(q.select.actorUser,{select:{id:true,companyId:true}});
    if(q.where.entityType==='SUPPLIER_INVOICE'){
     assert.deepEqual(q.where,{companyId:'c',entityType:'SUPPLIER_INVOICE',entityId:'inv',action:'APPROVE'});assert.equal(q.select.newValues,undefined);calls.push('ap-audit');
-    return state.approvalAudit?[{id:state.auditId,companyId:'c',entityType:'SUPPLIER_INVOICE',entityId:'inv',action:'APPROVE',actorUserId:'checker',occurredAt:new Date(stamp)}]:[];
+    return state.approvalAudit?[{id:state.auditId,companyId:'c',entityType:'SUPPLIER_INVOICE',entityId:'inv',action:'APPROVE',actorUserId:'checker',actorUser:{id:'checker',companyId:state.auditActorCompany},occurredAt:new Date(stamp)}]:[];
    }
    assert.deepEqual(q.where,{companyId:'c',entityType:'EQUIPMENT_ASSET_REGISTER',entityId:'e',action:'RECORD_VERSION'});assert.equal(q.select.newValues,true);calls.push('asset-audit');
-   return state.assetAudit?[{id:'log-asset',companyId:'c',entityType:'EQUIPMENT_ASSET_REGISTER',entityId:'e',action:'RECORD_VERSION',actorUserId:'u',occurredAt:new Date(stamp),newValues:{versionId:'v1',version:1,previousVersionId:null,financeEffect:state.badAssetAudit,secret:'never expose'}}]:[];
+   return state.assetAudit?[{id:'log-asset',companyId:'c',entityType:'EQUIPMENT_ASSET_REGISTER',entityId:'e',action:'RECORD_VERSION',actorUserId:'u',actorUser:{id:'u',companyId:state.auditActorCompany},occurredAt:new Date(stamp),newValues:{versionId:'v1',version:1,previousVersionId:null,financeEffect:state.badAssetAudit,secret:'never expose'}}]:[];
   }},
   supplierInvoiceItem:{findMany:async q=>{assert.deepEqual(q.where,{companyId:'c',projectId:'p',supplierInvoiceId:'inv'});return [{id:'i',companyId:'c',projectId:'p',supplierInvoiceId:'inv',purchaseOrderLineId:null,goodsReceiptItemId:null,amount:state.amount,updatedAt:new Date(stamp)}]}},
   equipment:{findFirst:async q=>{assert.deepEqual(q.where,{id:'e',companyId:'c'});return {id:'e',companyId:'c',equipmentCode:'CG12345'}}},
@@ -90,4 +90,10 @@ use('guard and actual scoped Project authorization deny before new audit queries
  await assert.rejects(f.ap.readWithSourceAudit(auth,'p','inv'),/ACC_EXPANSION_READ_TRANSACTION_INVALID/);
  await assert.rejects(f.asset.readWithSourceAudit(auth,'e'),/ACC_EXPANSION_READ_TRANSACTION_INVALID/);
  assert.ok(!f.calls.includes('ap-audit')&&!f.calls.includes('asset-audit')&&!f.calls.includes('invoice-audit-anchor'));
+});
+use('scoped receipt with foreign linked actor denies both audited service reads',async f=>{
+ f.state.auditActorCompany='foreign';
+ await assert.rejects(f.ap.readWithSourceAudit(auth,'p','inv'),/ACC_SOURCE_AUDIT_INVALID/);
+ await assert.rejects(f.asset.readWithSourceAudit(auth,'e'),/ACC_SOURCE_AUDIT_INVALID/);
+ assert.equal(f.calls.filter(x=>x==='rollback').length,2);
 });
