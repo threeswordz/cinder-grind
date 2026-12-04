@@ -1,5 +1,75 @@
 # Construction ERP — live countdown to 0 hours
 
+## 5 Dec 2026 SGT — Round 16 affected validation and focused populated upgrade
+
+**639.25h − 3.5h = 635.75h remaining (584.75h packages + 51h reserve).** 35.75h above the Dec 7 ceiling of 600h. Accepted provisional reductions are ACC04 0.25h, DATA04 0.5h, SEC03 0.25h, INF04 0.5h, ROLE01 1h, ROLE02 0.5h and HR06 0.5h. INF04 credit covers the receipt producer correction. The physical restore gate remains open. XP03 was booked at the earlier checkpoint. XP04 0.5h and the other prior conditional allowances remain held. All eight affected stages passed. The focused PG17.11 historical witness passed with 191 retained and 40 new migrations, distinct restricted fixture identities, real backup/restore and owned cleanup. Full historical rehearsal, Mac retained-data work, physical restore, systemd signer, stable CI and independent review remain open. [Affected stages](https://github.com/threeswordz/cinder-grind/actions/runs/47397446581/job/145266648328) · [Billing and payment Chromium retry](https://github.com/threeswordz/cinder-grind/actions/runs/47399286999/job/145273039107) · [Historical upgrade and rollback](https://github.com/threeswordz/cinder-grind/actions/runs/47397711047/job/145267556804).
+
+| Package | Remaining (h) |
+| --- | ---: |
+| M4-01 | 0 |
+| M4-02 | 0 |
+| M4-03 | 0 |
+| M4-04 | 0 |
+| M4-05 | 0 |
+| M4-06 | 0 |
+| M4-07 | 0 |
+| M4-08 | 0 |
+| M6-01 | 0 |
+| M6-02 | 0 |
+| M6-03 | 0 |
+| M6-04 | 0 |
+| M6-05 | 0 |
+| M7-01 | 0 |
+| M7-02 | 0 |
+| M7-03 | 0 |
+| M8-01 | 0 |
+| M8-02 | 0 |
+| M8-03 | 0 |
+| HR-01 | 0 |
+| HR-02 | 0 |
+| HR-03 | 0 |
+| HR-04 | 58.5 |
+| HR-05 | 22 |
+| HR-06 | 28 |
+| ACC-01 | 7 |
+| ACC-02 | 40 |
+| ACC-03 | 45 |
+| ACC-04 | 42 |
+| ACC-05 | 60 |
+| ACC-06 | 21.25 |
+| ACC-07 | 30 |
+| ACC-08 | 7.75 |
+| XP-01 | 1 |
+| XP-02 | 0 |
+| XP-03 | 0 |
+| XP-04 | 30 |
+| ROLE-01 | 10 |
+| ROLE-02 | 2 |
+| ROLE-03 | 6 |
+| ROLE-04 | 9 |
+| SEC-01 | 2 |
+| SEC-02 | 12 |
+| SEC-03 | 0.75 |
+| SEC-04 | 0.5 |
+| SEC-05 | 1 |
+| INF-01 | 15 |
+| INF-02 | 1 |
+| INF-03 | 0.5 |
+| INF-04 | 14 |
+| INF-05 | 0.5 |
+| DATA-01 | 2.5 |
+| DATA-02 | 0 |
+| DATA-03 | 9.5 |
+| DATA-04 | 6.5 |
+| LAUNCH-01 | 19.5 |
+| LAUNCH-02 | 31 |
+| LAUNCH-03 | 27 |
+| LAUNCH-04 | 10 |
+| LAUNCH-05 | 12 |
+| Package subtotal | 584.75 |
+| Reserve | 51 |
+| **Total** | **635.75** |
+
 ## 5 Dec 2026 SGT — R16 genuine signed-check native PASS
 
 **639.75h − 0.5h = 639.25h remaining (588.25h packages + 51h reserve).** 39.25h above Dec7 ceiling600. Actual signed-check run 22/22, 0 fail/skip, owned container/temp cleanup, all four exact markers; release prior R13 .25 and R14 .25 XP03 forecast once. XP03 technical estimate zero only, formal acceptance and systemd signer/runtime admission held. XP04 .5 prior conditional still held, remaining 30h, no new R16 credit. [Actual Actions job](https://github.com/threeswordz/cinder-grind/actions/runs/47394925355/job/145257799471). Historical schema/role and other R16 native/browser evidence pending; no full CI, independent review, main merge, real grants/data or Production.
