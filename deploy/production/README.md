@@ -139,7 +139,7 @@ PRODUCTION_ENV_FILE=/secure/path/construction-erp-production.env \
   bash deploy/production/smoke.sh
 ```
 
-This checks only non-destructive web and health access through HTTPS. The web check requires both a 2xx response and stable Construction ERP application markers, so a default proxy/host page cannot pass. Business/UAT and final Production go/no-go remain later V1.0 gates.
+This checks only non-destructive web and health access through HTTPS. Release preparation writes the public `apps/web/dist/release.json` commit/tree marker after a successful build, before migration. Use the inactive prepared checkout; a stale marker must not be overwritten (rebuild the inactive release through the governed preparation procedure). The smoke command requires the local marker to match the approved checkout before network access, then compares the served index and marker bytes against that checkout. It still requires healthy API JSON and stable Construction ERP application markers. Curl ignores ambient `.curlrc`, allows HTTPS only, follows no redirects, uses a 5-second connection limit and 15-second total limit per request, and applies response-size limits. Confirm the host curl version supports limits for unknown-length responses (8.4 or later). The static marker and index are web evidence only: they do not prove all served assets, live API build identity, actual database identity, host readiness or business/UAT acceptance. Business/UAT and final Production go/no-go remain separate gates.
 
 ## 6. Deployment failure
 

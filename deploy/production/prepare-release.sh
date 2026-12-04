@@ -56,6 +56,8 @@ pnpm audit --prod --audit-level=high
 # host performs only non-destructive compile/type validation before migrations.
 pnpm typecheck
 pnpm build
+# Publish only the web build identity in the inactive release checkout.
+bash "$PROD_DIR/write-web-release.sh" "$REPO_ROOT/apps/web/dist" "$RELEASE_COMMIT" "$(git rev-parse 'HEAD^{tree}')"
 
 echo "Verified recovery point: $RECOVERY_POINT_REFERENCE (deployment mode: $DEPLOYMENT_MODE)"
 XP_MIGRATION_DATABASE_URL="$xp_migration_url" node apps/api/scripts/verify-xp-database-pair.mjs before-migrate
