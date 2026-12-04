@@ -18,7 +18,7 @@ import { ApiError } from '../api/client';
 import { PaymentRunPreview } from './PaymentRunPreview';
 import {paymentRunRevision,reviewedRunCommand,assertReviewedRunReceipt,formatRunSatang,type ReviewedRunMember} from './payment-run-preview';
 import { PaymentRunHistoryPanel } from './PaymentRunHistoryPanel';
-import {subscribeRuns,pendingRunState,retainRun,beginRunSend,finishRunSend,releaseRun} from './payment-run-custody';
+import {subscribeRuns,pendingRunState,retainRun,beginRunSend,finishRunSend,releaseRun,canReadPendingRun} from './payment-run-custody';
 import { paymentActionContext, freshPaymentRead, scopedPaymentRead, type PaymentAction } from './payment-action-context';
 import {
   PaymentAllocationTarget,
@@ -521,7 +521,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     },
   });
 
-  const pendingVisible=!!pending&&!!paymentRows?.length&&paymentRows.every(r=>r.companyId===pending.companyId);
+  const pendingVisible=!!pending&&canReadPendingRun(pending,projectId,paymentRows);
   const activeMembers=pending?(pendingVisible?pending.members:[]):runMembers;
   const activeWorkflow=pending?(pendingVisible?pending.workflowCode:''):runWorkflow;
   const pendingKeys=new Map<string,string>(pendingVisible&&pending?[[pending.signature,pending.actionKey]]:[]);
@@ -774,7 +774,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
               {(workflowRows??[]).map(w=><MenuItem key={w.workflowCode} value={w.workflowCode}>{w.workflowCode}</MenuItem>)}
             </TextField>
             {pending?<Alert severity="warning">An outstanding submission is retained for this authenticated workspace. Retry the exact command, or inspect recorded groups before discarding it.</Alert>:null}
-            {pendingVisible&&pending?<Button disabled={busy} onClick={()=>{if(window.confirm('Discard this outstanding retry command? This does not undo a committed submission. Inspect recorded groups before preparing a new one.')){if(releaseRun(queryClient,pending)){setRunMembers([]);setRunWorkflow('');runSubmit.reset();}}}}>Discard outstanding retry</Button>:null}
+            {pending&&!pendingVisible?<Alert severity="warning">Current member evidence is unavailable. Retained payment details are hidden.</Alert>:null}
+            {pending?<Button disabled={busy} onClick={()=>{if(window.confirm('Discard this outstanding retry command? This does not undo a committed submission. Inspect recorded groups before preparing a new one.')){if(releaseRun(queryClient,pending)){setRunMembers([]);setRunWorkflow('');runSubmit.reset();}}}}>Discard outstanding retry</Button>:null}
             {runSubmit.isError ? <Alert severity="error">{message(runSubmit.error)} Retry the same unchanged group if the outcome is uncertain; if stale, review each draft again.</Alert> : null}
             {runSubmit.isSuccess ? <Alert severity="success">Submission group recorded. Individual approval is still required.</Alert> : null}
             {activeMembers.length>0&&!groupCommand?<Alert severity="warning">Current draft evidence or workflow is unavailable or changed. Remove stale selections and review again.</Alert>:null}

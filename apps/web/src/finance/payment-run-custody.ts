@@ -44,3 +44,11 @@ export function releaseRun(owner:object,expected:PendingRun):boolean{
  if(entry?.command!==expected||entry.sending)return false;
  store.entries.delete(expected.projectId);notify(store);return true;
 }
+// Never show retained member facts just because a different payment in the
+// Project is readable. Each original member must be in the current scoped list.
+export function canReadPendingRun(command:PendingRun,projectId:string,rows:readonly {id:string;projectId:string;companyId:string}[]|undefined):boolean{
+ if(!rows||command.projectId!==projectId||!rows.length)return false;
+ const ids=new Set<string>();
+ for(const row of rows){if(!row.id||row.projectId!==projectId||row.companyId!==command.companyId||ids.has(row.id))return false;ids.add(row.id);}
+ return command.members.every(m=>ids.has(m.paymentId));
+}
