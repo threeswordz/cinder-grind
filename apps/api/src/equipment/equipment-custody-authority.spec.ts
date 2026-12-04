@@ -152,3 +152,19 @@ test('R15 post-lock recheck cannot regain a grant missing from initial live auth
   assert.deepEqual((f.auditRows[0] as {auth:AuthenticatedUserContext}).auth.permissions,[VIEW,MANAGE]);
   assert.deepEqual(f.isolation,[{isolationLevel:'ReadCommitted'}]);
 });
+
+test('R16 custody history binds both related records to the authorized loan Company',async()=>{
+  const f=fixture([assignment()]);
+  const a=actor();
+  assert.deepEqual(await f.service.list(a,P,E),[{id:L}]);
+  assert.deepEqual(await f.service.list(a,P),[{id:L}]);
+  assert.equal(f.sql.length,2);
+  for(const query of f.sql){
+    assert.match(query.statement,/JOIN equipment e ON e\.id=l\.equipment_id AND e\.company_id=l\.company_id/);
+    assert.match(query.statement,/JOIN employees b ON b\.id=l\.borrower_employee_id AND b\.company_id=l\.company_id/);
+    assert.match(query.statement,/WHERE l\.company_id=\$1::uuid AND l\.project_id=\$2::uuid/);
+  }
+  assert.deepEqual(f.sql[0]?.values,[C,P,E]);
+  assert.deepEqual(f.sql[1]?.values,[C,P]);
+  assert.equal(f.auditRows.length,0);
+});
