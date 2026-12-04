@@ -21,6 +21,7 @@ import { PaymentRunHistoryPanel } from './PaymentRunHistoryPanel';
 import {subscribeRuns,pendingRunState,retainRun,beginRunSend,finishRunSend,releaseRun,canReadPendingRun} from './payment-run-custody';
 import { paymentActionContext, freshPaymentRead, scopedPaymentRead, type PaymentAction } from './payment-action-context';
 import { requirePaymentReceipt } from './payment-command-receipt';
+import {subscribeCreates,pendingCreateState,canSendCreate,discardCreate,submitCreate,type DraftBody,type DraftInput} from './payment-create-custody';
 import {
   PaymentAllocationTarget,
   PaymentDirection,
@@ -78,7 +79,6 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('');
   const [reference, setReference] = useState('');
-  const [createKey, setCreateKey] = useState(key);
   const [initialTarget, setInitialTarget] = useState('');
 
   const [headerDate, setHeaderDate] = useState('');
@@ -97,6 +97,10 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const snapshot=useCallback(()=>pendingRunState(queryClient,projectId),[queryClient,projectId]);
   const outstanding=useSyncExternalStore(subscribe,snapshot);
   const pending=outstanding?.command;
+  const subscribeCreate=useCallback((fn:()=>void)=>subscribeCreates(queryClient,fn),[queryClient]);
+  const snapshotCreate=useCallback(()=>pendingCreateState(queryClient,projectId),[queryClient,projectId]);
+  const outstandingCreate=useSyncExternalStore(subscribeCreate,snapshotCreate);
+  const pendingCreate=outstandingCreate?.command;
 
   const clearRecordInputs = () => {
     setActionComment(''); setCancellationReason(''); setAllocationTarget(''); setAllocationAmount('');
@@ -372,36 +376,44 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     ]);
   };
 
+  const createContext={projectId,active:!!projectRows?.some(p=>p.id===projectId&&p.isActive),permissions};
+  const currentCreateContext=useRef(createContext);
+  currentCreateContext.current=createContext;
   const createPayment = useMutation({
-    mutationFn: () => {
-      if(!canCreate || !projectReadable || !optionData || !counterpartyOptions.some(choice=>choice.value===counterparty))throw new Error('Current payment options unavailable.');
-      const [kind, id] = counterparty.split(':', 2);
-      const body = {
-        direction,
-        paymentDate,
-        amount,
-        paymentMethod: paymentMethod.trim() || null,
-        reference: reference.trim() || null,
-        createKey,
-        ...(kind === 'SUPPLIER' ? { supplierId: id } : {}),
-        ...(kind === 'CUSTOMER' ? { customerId: id } : {}),
-        ...(kind === 'SUBCONTRACTOR' ? { subcontractorId: id } : {}),
+    mutationFn: ({mode,projectId:requestedProject}: {mode:'new'|'retry';projectId:string}) => {
+      if(requestedProject!==createContext.projectId)throw new Error('Payment Project changed. Review the current Project.');
+      const send=(command:NonNullable<typeof pendingCreate>)=>command.target
+        ? paymentApi.createAllocated(command.projectId,{...command.body,...command.target})
+        : paymentApi.create(command.projectId,command.body);
+      // Retry only the originally captured command, not the current form or options.
+      // The server rechecks authority and capacity if the original request did not commit.
+      if(mode==='retry')return submitCreate(queryClient,createContext,null,key,send);
+      if(!canCreate || !createContext.active || !optionData || !counterpartyOptions.some(choice=>choice.value===counterparty))throw new Error('Current payment options unavailable.');
+      const [kind,id]=counterparty.split(':',2);
+      if(!id)throw new Error('Select a current counterparty.');
+      const body:DraftBody={
+        direction,paymentDate,amount,paymentMethod:paymentMethod.trim()||null,reference:reference.trim()||null,
+        ...(kind==='SUPPLIER'?{supplierId:id}:{}),
+        ...(kind==='CUSTOMER'?{customerId:id}:{}),
+        ...(kind==='SUBCONTRACTOR'?{subcontractorId:id}:{}),
       };
-      if (initialTarget) {
-        if (!canEdit || !initialChoices.some(choice => choice.value === initialTarget)) throw new Error('Selected allocation is no longer available.');
-        const [targetType, targetId] = initialTarget.split(':', 2) as [PaymentAllocationTarget, string];
-        return paymentApi.createAllocated(projectId, { ...body, targetType, targetId }).then(result=>requirePaymentReceipt(result,{projectId}));
+      const input:DraftInput={projectId,body};
+      if(initialTarget){
+        if(!canEdit||!initialChoices.some(choice=>choice.value===initialTarget))throw new Error('Selected allocation is no longer available.');
+        const [targetType,targetId]=initialTarget.split(':',2) as [PaymentAllocationTarget,string];
+        input.target={targetType,targetId};
       }
-      return paymentApi.create(projectId, body).then(result=>requirePaymentReceipt(result,{projectId}));
+      return submitCreate(queryClient,createContext,input,key,send);
     },
-    onSuccess: async (result) => {
+    onSuccess: async result => {
       await refreshProject(result.data.projectId);
+      const current=currentCreateContext.current;
+      if(current.projectId!==result.data.projectId||!canSendCreate(current))return;
       selectPayment(result.data.id);
       setAmount('');
       setReference('');
       setPaymentMethod('');
       setInitialTarget('');
-      setCreateKey(key());
     },
   });
 
@@ -554,7 +566,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       await Promise.all(result.data.rows.map(row=>refreshPayment(row.id,row.projectId)));
     },
   });
-  const busy = !!outstanding?.sending || runSubmit.isPending || createPayment.isPending || saveHeader.isPending || addAllocation.isPending || removeAllocation.isPending || workflowAction.isPending || cancelPayment.isPending;
+  const busy = !!outstanding?.sending || !!outstandingCreate?.sending || runSubmit.isPending || createPayment.isPending || saveHeader.isPending || addAllocation.isPending || removeAllocation.isPending || workflowAction.isPending || cancelPayment.isPending;
+  const currentCreateError=canCreate&&projectReadable&&createPayment.variables?.projectId===projectId?createPayment.error:null;
   const allowed = (action: PaymentAction) => paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy,permissions},action);
 
   if (!canView) {
@@ -612,7 +625,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
         </Typography>
       </Stack>
 
-      {(createPayment.error ||
+      {(currentCreateError ||
         saveHeader.error ||
         addAllocation.error ||
         removeAllocation.error ||
@@ -620,7 +633,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
         cancelPayment.error) && (
         <Alert severity="error">
           {message(
-            createPayment.error ??
+            currentCreateError ??
               saveHeader.error ??
               addAllocation.error ??
               removeAllocation.error ??
@@ -645,7 +658,12 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
         ))}
       </TextField>
 
-      {canCreate && currentProject?.isActive && optionData && (
+      {canCreate&&projectReadable&&pendingCreate ? <Card variant="outlined"><CardContent><Stack spacing={1}>
+        <Alert severity="warning">A draft creation request is outstanding for this authenticated workspace and Project. Retry the original request, or inspect recorded payments before discarding it. Discard does not undo a committed payment.</Alert>
+        <Button disabled={busy||!canSendCreate(createContext,pendingCreate.target)} onClick={()=>createPayment.mutate({mode:'retry',projectId})}>Retry same draft creation</Button>
+        <Button disabled={busy} onClick={()=>{if(window.confirm('Discard the outstanding creation request? This does not undo a committed payment. Inspect recorded payments first.')){if(discardCreate(queryClient,pendingCreate))createPayment.reset();}}}>Discard outstanding creation request</Button>
+      </Stack></CardContent></Card>:null}
+      {canCreate && currentProject?.isActive && optionData && !pendingCreate && (
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={2}>
@@ -720,7 +738,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                   !paymentDate ||
                   !amount
                 }
-                onClick={() => createPayment.mutate()}
+                onClick={() => createPayment.mutate({mode:'new',projectId})}
               >
                 {initialTarget ? 'Create Allocated Draft Payment' : 'Create Draft Payment'}
               </Button>
