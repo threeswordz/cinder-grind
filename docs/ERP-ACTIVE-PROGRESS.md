@@ -1,5 +1,76 @@
 # Construction ERP — live countdown to 0 hours
 
+## 4 Dec 2026 SGT — Round 13 hosted native pilot PASS
+
+**677.25h − 10.75h = 666.5h remaining (615.5h packages + 51h reserve).** 33.5h below Dec4 ceiling700; 66.5h above Dec7 ceiling600. R13 10.75h of40 target, 5.75h additional conditional and prior5 held. Prototype8/8; GL3/10; deadline risk RED. [Coordinator admission](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7416136772); [actual Actions run](https://github.com/threeswordz/cinder-grind/actions/runs/47365566023). Exact integrated API build/web typecheck, equipment/SS13/ACC03 fresh PG17.11 native PASS. Component estimates only for PB1/PB2/PB4; PB8 native estimate. No formal exit, retained data, restricted signer, independent review or production authority. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+| Package | Remaining (h) |
+| --- | ---: |
+| M4-01 | 0 |
+| M4-02 | 0 |
+| M4-03 | 0 |
+| M4-04 | 0 |
+| M4-05 | 0 |
+| M4-06 | 0 |
+| M4-07 | 0 |
+| M4-08 | 0 |
+| M6-01 | 0 |
+| M6-02 | 0 |
+| M6-03 | 0 |
+| M6-04 | 0 |
+| M6-05 | 0 |
+| M7-01 | 0 |
+| M7-02 | 0 |
+| M7-03 | 0 |
+| M8-01 | 0 |
+| M8-02 | 0 |
+| M8-03 | 0 |
+| HR-01 | 0 |
+| HR-02 | 0 |
+| HR-03 | 0 |
+| HR-04 | 62 |
+| HR-05 | 23.5 |
+| HR-06 | 30 |
+| ACC-01 | 7 |
+| ACC-02 | 44 |
+| ACC-03 | 45.5 |
+| ACC-04 | 43.75 |
+| ACC-05 | 60 |
+| ACC-06 | 24 |
+| ACC-07 | 30 |
+| ACC-08 | 8.25 |
+| XP-01 | 1 |
+| XP-02 | 0 |
+| XP-03 | 0.5 |
+| XP-04 | 30 |
+| ROLE-01 | 13 |
+| ROLE-02 | 4 |
+| ROLE-03 | 6 |
+| ROLE-04 | 9 |
+| SEC-01 | 3 |
+| SEC-02 | 12 |
+| SEC-03 | 1 |
+| SEC-04 | 0.5 |
+| SEC-05 | 1 |
+| INF-01 | 16 |
+| INF-02 | 1 |
+| INF-03 | 2 |
+| INF-04 | 15 |
+| INF-05 | 1 |
+| DATA-01 | 3 |
+| DATA-02 | 0 |
+| DATA-03 | 10 |
+| DATA-04 | 8.5 |
+| LAUNCH-01 | 20 |
+| LAUNCH-02 | 31 |
+| LAUNCH-03 | 27 |
+| LAUNCH-04 | 10 |
+| LAUNCH-05 | 12 |
+| Package subtotal | 615.5 |
+| Reserve | 51 |
+| **Total** | **666.5** |
+
+
 ## 4 Dec 2026 SGT — Round 12 Podman database recovery PASS
 
 **679.5h − 2.25h previously conditional credit = 677.25h remaining (626.25h packages + 51h reserve).** 22.75h below Dec4 ceiling700; 77.25h above Dec7 ceiling600. R12 cumulative 11.5h vs35 stretch. Prototype8/8; GL3/10; deadline risk RED. [Owner receipt and admission](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7414693173); [held base](https://github.com/threeswordz/cinder-grind/commit/78adca4c40b9787585dd5c1d09aa00de85317242). Four fresh PG17.11 Podman stages PASS (data/mapped/role/xp) with explicit disposable transport overlay, six affected identity regressions PASS, prior 32/32 and two browser receipts reused. XP02 .25→0h, ROLE01 15.5→14.5h, ROLE02 6.5→5.5h. Zero remaining R12 conditional; prior conditional5 separately held. Zero hours is planning estimate, not formal acceptance. Equipment CI-specific native, affected Linux regressions, distinct Linux signer, protected writers/ACC03, accounting operational admission, backend artifact identity, actual retained data/admin/policy/UAT/review/production held. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
