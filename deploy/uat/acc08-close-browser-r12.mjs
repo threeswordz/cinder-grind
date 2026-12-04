@@ -121,14 +121,20 @@ try{
  await until(()=>enabled(lockLabel),'Reviewed lock unavailable');
  await sleep(30);await button('Refresh');await idle();await disabled(lockLabel);
  await checkReady();await button(checkLabel);await idle();await seen('Sealed journals: 1');
- await button(lockLabel);await idle();
+ await call('closeMode','lose-lock-response');await button(lockLabel);await idle();
  await until(async()=>(await state()).closedAt!==null&&await count(lockLabel)===0,'Synthetic lock readback unavailable');
- const facts=await state();assert.equal(facts.transportError,'');assert.equal(facts.writes,1);
- assert.deepEqual(facts.lockBodies,[{expectedEvidenceFingerprint:'a'.repeat(64)}]);
+ await seen('Command or refresh failed.');
+ assert.equal((await state()).lockCommits,1);
+ await call('closeMode','wrong-lock-receipt');await button('Retry same command');await idle();
+ await until(async()=>(await state()).writes===2&&await enabled('Retry same command'),'Wrong receipt must retain retry');
+ assert.ok(!await has('Recorded in synthetic scope.'));
+ await call('closeMode','normal');await button('Retry same command');await idle();await seen('Recorded in synthetic scope.');
+ const facts=await state();assert.equal(facts.transportError,'');assert.equal(facts.writes,3);assert.equal(facts.lockCommits,1);
+ assert.deepEqual(facts.lockBodies,Array.from({length:3},()=>({expectedEvidenceFingerprint:'a'.repeat(64)})));
  assert.deepEqual(dialogs,['Permanently lock this synthetic period?']);
  await mount('foreign');assert.equal(await count(checkLabel),0);assert.equal(await count(lockLabel),0);
  await mount('none');assert.equal(await count(checkLabel),0);assert.equal(await count(lockLabel),0);
- console.log('ACC08_CLOSE_BROWSER_R12_PASS: actual React/MUI over synthetic transport; consistent sealed source, mismatch/denial/stale review, exact reviewed lock request and scope negatives; no DB or actual financial close');
+ console.log('ACC08_CLOSE_BROWSER_R12_PASS: actual React/MUI over synthetic transport; consistent sealed source, mismatch/denial/stale review, exact reviewed lock request, lost response, foreign receipt held, exact replay and scope negatives; no DB or actual financial close');
 }catch(e){console.error('ACC08_CLOSE_BROWSER_R12_FAIL',String(e),stderr);throw e;}
 finally{
  if(ws)ws.close();

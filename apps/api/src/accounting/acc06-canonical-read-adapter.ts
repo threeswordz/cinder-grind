@@ -4,12 +4,13 @@ import type {AssetVersionSource} from './acc06-asset-register-evidence';
 type AssetVersionRow=Omit<AssetVersionSource,'createdAt'>&{createdAt:Date;createdAtExact:string};
 import {accountingReadActor,accountingReadTransaction,pinAccountingAuth} from './acc02-canonical-read-adapter';
 import {assetEvidence} from './acc06-asset-register-evidence';
+import {readAssetSourceAudit} from './accounting-source-audit-reader';
 const invalid=():never=>{throw Error('ACC06_CANONICAL_SOURCE_INVALID')};
 const denied=():never=>{throw Error('ACC_EXPANSION_READ_DENIED')};
 const id=(x:unknown):x is string=>typeof x==='string'&&x.length>0&&x.length<=200&&x.trim()===x;
 const iso=(x:unknown)=>{if(!(x instanceof Date)||!Number.isFinite(x.getTime()))return invalid();return x.toISOString()};
 // Same existing register read role/permission and historical assignment boundary.
-export async function readCanonicalAsset(prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,equipmentId:string){
+export async function readCanonicalAsset(prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,equipmentId:string,includeSourceAudit=false){
  if(!id(equipmentId))return invalid();
  const pinned=pinAccountingAuth(auth);
  return accountingReadTransaction(prisma,async tx=>{
@@ -68,12 +69,14 @@ export async function readCanonicalAsset(prisma:AccountingReadClient,access:Acco
   });
   if(versions.some((r,i)=>r.version!==versions.length-i))return invalid();
   const evidence=assetEvidence({companyId,equipmentId,equipmentCode:equipment.equipmentCode,snapshotId:equipmentId+'/'+(head??'empty'),currentVersionId:head,versions});
-  return {...evidence,activeProjectIds,historicalProjectIds,assignmentPins,sourceTimestampPins:versions.map(r=>({id:r.id,createdAtExact:r.createdAtExact})).reverse(),queryBasis:'SCOPED_REPEATABLE_READ_CANDIDATE',databaseCompletenessProven:false};
+  const result={...evidence,activeProjectIds,historicalProjectIds,assignmentPins,sourceTimestampPins:versions.map(r=>({id:r.id,createdAtExact:r.createdAtExact})).reverse(),queryBasis:'SCOPED_REPEATABLE_READ_CANDIDATE',databaseCompletenessProven:false};
+  // Reconcile audit receipts only after all historical Project checks and version validation.
+  return includeSourceAudit?{...result,sourceAudit:await readAssetSourceAudit(tx,companyId,equipmentId,versions)}:result;
  });
 }
 
-export async function recheckCanonicalAsset(prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,equipmentId:string,previous:unknown){
- const current=await readCanonicalAsset(prisma,access,auth,equipmentId);
+export async function recheckCanonicalAsset(prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,equipmentId:string,previous:unknown,includeSourceAudit=false){
+ const current=await readCanonicalAsset(prisma,access,auth,equipmentId,includeSourceAudit);
  if(JSON.stringify(current)!==JSON.stringify(previous))throw Error('ACC_EXPANSION_EVIDENCE_CHANGED');
  return current;
 }

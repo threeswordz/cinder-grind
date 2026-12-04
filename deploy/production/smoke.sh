@@ -23,8 +23,8 @@ web_body="$scratch/index.html"
 release_body="$scratch/release.json"
 expected_release="$scratch/expected-release.json"
 
-# Bind the expected public marker to the exact approved checkout, not to the
-# remote server's own declaration. This is web identity only, not API identity.
+# Bind the expected identities to the exact approved checkout, not to the
+# remote server's own declaration. Check the API and web separately.
 release_tree="$(git rev-parse 'HEAD^{tree}')"
 printf '{"commit":"%s","tree":"%s"}\n' "$RELEASE_COMMIT" "$release_tree" > "$expected_release"
 web_dist="$REPO_ROOT/apps/web/dist"
@@ -40,7 +40,7 @@ if [[ ! "$health_status" =~ ^2[0-9][0-9]$ ]]; then
   echo "Health endpoint returned unexpected HTTP status: $health_status"
   exit 1
 fi
-node - "$health_body" <<'NODE'
+node - "$health_body" "$expected_release" <<'NODE'
 const fs = require('node:fs');
 const path = process.argv[2];
 let payload;
@@ -50,8 +50,16 @@ try {
   process.stderr.write('Health endpoint did not return valid JSON.\n');
   process.exit(1);
 }
-if (payload?.status !== 'ok' || payload?.database !== 'ok') {
-  process.stderr.write('Health endpoint did not report status=ok and database=ok.\n');
+if (payload?.status !== 'ok' || payload?.database !== 'ok' || payload?.documentStorage !== 'ok') {
+  process.stderr.write('Health endpoint did not report status=ok, database=ok and documentStorage=ok.\n');
+  process.exit(1);
+}
+const expected = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+const release = payload.release;
+if (!release || typeof release !== 'object' || Array.isArray(release) ||
+    Object.keys(release).sort().join(',') !== 'commit,tree' ||
+    release.commit !== expected.commit || release.tree !== expected.tree) {
+  process.stderr.write('Running API release identity is missing or does not match the approved checkout.\n');
   process.exit(1);
 }
 NODE
@@ -82,4 +90,4 @@ if [[ ! "$release_status" =~ ^2[0-9][0-9]$ ]] || ! cmp -s "$release_body" "$expe
 fi
 
 echo "Production transport/process smoke checks passed."
-echo "Web index and release marker match the prepared checkout; backend build identity remains unverified."
+echo "API reported the expected compiled release identity; served web index and marker match the prepared checkout."

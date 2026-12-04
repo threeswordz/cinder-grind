@@ -668,7 +668,30 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    };
    await check();
    if(returnFirst){
-    await call(jai,rootPath+'/return','POST',{...key(),expectedRootVersion:root.version,reason:'Reconfirm physical evidence'});
+    const returnCommand={...key(),expectedRootVersion:root.version,reason:'Reconfirm physical evidence'};
+    const snapshot=async()=>({
+     root:await db.xpDeliveryRoot.findUniqueOrThrow({where:{id:rootId}}),
+     children:await db.receivingDelivery.findMany({where:{companyId:company.id,xpRootId:rootId},orderBy:{id:'asc'}}),
+     events:await db.receivingDeliveryEvent.findMany({where:{companyId:company.id,deliveryId:{in:root.children.map(c=>c.id)},action:'RETURN'},orderBy:{id:'asc'}}),
+     audits:await db.auditLog.findMany({where:{companyId:company.id,entityType:'XP_DELIVERY_ROOT',entityId:rootId,action:'RETURN'},orderBy:{id:'asc'}})
+    });
+    const beforeReturn=await snapshot();
+    assert.deepEqual(await call(jai,rootPath+'/return','POST',returnCommand),{id:rootId});
+    const afterReturn=await snapshot();
+    assert.deepEqual(afterReturn.root,{...beforeReturn.root,status:'HELD',version:beforeReturn.root.version+1});
+    assert.deepEqual(afterReturn.children.map(({updatedAt:_updated,...c})=>c),
+     beforeReturn.children.map(({updatedAt:_updated,...c})=>({...c,status:'HELD',version:c.version+1,checkedByUserId:null,checkedAt:null,checkNote:null})));
+    assert.equal(afterReturn.events.length,beforeReturn.events.length+beforeReturn.children.length);
+    assert.equal(afterReturn.audits.length,beforeReturn.audits.length+1);
+    for(const child of afterReturn.children){
+     const event=afterReturn.events.find(e=>e.deliveryId===child.id&&e.version===child.version);
+     assert.equal(event?.actorUserId,jai.user.id);assert.equal(event?.note,returnCommand.reason);
+    }
+    assert.deepEqual(await call(jai,rootPath+'/return','POST',returnCommand),{id:rootId});
+    await call(jai,rootPath+'/return','POST',{...returnCommand,reason:'Changed replay'},403);
+    await call(jai,rootPath+'/return','POST',{...returnCommand,...key()},403);
+    assert.deepEqual(await snapshot(),afterReturn,'Exact replay and denied requests must not duplicate receiving transitions');
+    t.diagnostic('XP_ROOT_RETURN_READBACK_NATIVE_PASS');
     root=await call<Root>(store,rootPath);
     assert.equal(root.status,'HELD');
     await check();

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 export const batchLimit = 1000;
+// Existing GL journal line and sealed debit/credit total constraint.
+export const canonicalJournalSatangLimit = 999999999999999999n;
 const label = /^[A-Z0-9][A-Z0-9._-]{0,49}$/;
 const eventKey = /^SYNTHETIC:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const satang = /^(0|[1-9][0-9]{0,18})$/;
@@ -14,7 +16,7 @@ export function sourceDimensions(payload) {
       payload.sourceEventKey.length !== 46 || !eventKey.test(payload.sourceEventKey) ||
       !Array.isArray(payload.rows) || payload.rows.length < 2 || payload.rows.length > batchLimit) return null;
   const rows = new Map();
-  let difference = 0n;
+  let debit = 0n, credit = 0n;
   for (const row of payload.rows) {
     if (!row || Object.keys(row).sort().join(',') !== 'accountCode,projectCode,satang,side' ||
         typeof row.accountCode !== 'string' || !label.test(row.accountCode) || row.accountCode.trim() !== row.accountCode ||
@@ -24,11 +26,12 @@ export function sourceDimensions(payload) {
         row.satang.trim() !== row.satang) return null;
     const amount = BigInt(row.satang);
     const key = dimension(row.accountCode, row.projectCode, row.side);
-    if (rows.has(key) || amount < 1n || amount > 9223372036854775807n) return null;
+    if (rows.has(key) || amount < 1n || amount > canonicalJournalSatangLimit) return null;
     rows.set(key, amount);
-    difference += row.side === 'DEBIT' ? amount : -amount;
+    if (row.side === 'DEBIT') debit += amount; else credit += amount;
+    if (debit > canonicalJournalSatangLimit || credit > canonicalJournalSatangLimit) return null;
   }
-  return difference === 0n ? rows : null;
+  return debit > 0n && debit === credit ? rows : null;
 }
 const hold = code => ({status:'HOLD',code,writeCount:0,actualImport:false,productionAuthorized:false});
 export function preflightOpeningBalanceSource(companyCode,payload) {

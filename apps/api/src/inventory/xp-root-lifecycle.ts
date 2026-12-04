@@ -9,6 +9,7 @@ import {bindXpPoFamily} from '../procurement/xp-po-lifecycle';
 import {receivingVersion} from './receiving-contract';
 import {inventoryUuid} from './inventory-validation';
 import {lockXpReceivingProjects} from './xp-receiving-locks';
+import {matchesXpRootTransition} from './xp-root-transition-readback';
 
 type Action='RETURN'|'VOID';
 type Command={requestKey:string;expectedRootVersion:number;reason:string};
@@ -59,7 +60,7 @@ export async function changeXpRoot(prisma:PrismaService,request:AuthenticatedUse
     p.operationDigest!==digest||p.originSessionId!==auth.sessionId||p.rootVersion!==input.expectedRootVersion+1)deny();
    return {id:root.id};
   }
-  if(!['HELD','CHECKED'].includes(root.status)||root.version!==input.expectedRootVersion||
+  if(!['HELD','CHECKED'].includes(root.status)||root.version!==input.expectedRootVersion||root.version>=2147483647||
    family.order.cancelledAt||family.order.approvalInstance?.approvalState!=='APPROVED'||
    family.family.some(o=>o.revisionNo>family.order.revisionNo&&o.approvalInstance?.approvalState==='APPROVED')||
    root.children.some(c=>c.status!==root.status||c.version>=2147483647)||
@@ -78,6 +79,8 @@ export async function changeXpRoot(prisma:PrismaService,request:AuthenticatedUse
    if(snapshot.length!==1||!snapshot[0]?.facts)deny();
    await tx.receivingDeliveryEvent.create({data:{companyId:auth.companyId,deliveryId:c.id,actorUserId:auth.userId,version:c.version+1,action,note:input.reason,facts:snapshot[0].facts}});
   }
+  const observed=await tx.xpDeliveryRoot.findFirst({where:{id:root.id,companyId:auth.companyId},include:{children:{orderBy:{id:'asc'}}}});
+  if(!matchesXpRootTransition(root,root.children,observed,observed?.children??[],action,input.reason))deny();
   return {id:root.id};
  });
 }

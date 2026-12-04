@@ -20,6 +20,16 @@ export class ApAccountingReadService {
     return readCanonicalAp(this.prisma, this.projects, auth, projectId, invoiceId);
   }
 
+  /** Includes operational approval and audit provenance; not recognition authority. */
+  readWithSourceAudit(auth: AuthenticatedUserContext, projectId: string, invoiceId: string): Promise<ApReadEvidence> {
+    return readCanonicalAp(this.prisma, this.projects, auth, projectId, invoiceId, true);
+  }
+
+  async recheckWithSourceAudit(auth: AuthenticatedUserContext, projectId: string, invoiceId: string,
+    previous: ApReadEvidence): Promise<ApReadEvidence> {
+    return recheckCanonicalAp(this.prisma, this.projects, auth, projectId, invoiceId, structuredClone(previous), true);
+  }
+
   async recheck(auth: AuthenticatedUserContext, projectId: string, invoiceId: string,
     previous: ApReadEvidence): Promise<ApReadEvidence> {
     // Capture the internal caller's evidence before the asynchronous source read.

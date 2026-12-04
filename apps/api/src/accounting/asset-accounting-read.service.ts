@@ -20,6 +20,16 @@ export class AssetAccountingReadService {
     return readCanonicalAsset(this.prisma, this.projects, auth, equipmentId);
   }
 
+  /** Includes register version audit provenance, never a valuation or depreciation basis. */
+  readWithSourceAudit(auth: AuthenticatedUserContext, equipmentId: string): Promise<AssetReadEvidence> {
+    return readCanonicalAsset(this.prisma, this.projects, auth, equipmentId, true);
+  }
+
+  async recheckWithSourceAudit(auth: AuthenticatedUserContext, equipmentId: string,
+    previous: AssetReadEvidence): Promise<AssetReadEvidence> {
+    return recheckCanonicalAsset(this.prisma, this.projects, auth, equipmentId, structuredClone(previous), true);
+  }
+
   async recheck(auth: AuthenticatedUserContext, equipmentId: string,
     previous: AssetReadEvidence): Promise<AssetReadEvidence> {
     const pinned = structuredClone(previous);

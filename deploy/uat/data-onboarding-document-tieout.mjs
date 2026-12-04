@@ -1,6 +1,6 @@
 // DATA04 synthetic document onboarding tie-out, not recovery or import.
 import {createHash} from 'node:crypto';
-import {mkdtemp,realpath,lstat,readdir,open,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,realpath,lstat,opendir,open,rm,writeFile} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {join,dirname,basename,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -28,21 +28,47 @@ export function pinSyntheticDocumentOnboarding({identity,source,mapping}={}){
 export async function createSyntheticDocumentWorkspace(identity){
  need(valid(ID,identity));const dir=await mkdtemp(join(await realpath(tmpdir()),'erp-syn-doc-tieout-'+identity+'-'));try{await writeFile(join(dir,'fixture.identity'),identity+'\n',{mode:0o600,flag:'wx'});return dir;}catch(e){await rm(dir,{recursive:true,force:true});throw e;}
 }
-async function readPrivate(path,maximum){
- const fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{const a=await fd.stat();need(a.isFile()&&a.uid===process.getuid()&&a.nlink===1&&!(a.mode&0o077)&&a.size<=maximum);const b=await fd.readFile();const c=await fd.stat();need(b.length===a.size&&a.size===c.size&&a.mtimeMs===c.mtimeMs&&a.ctimeMs===c.ctimeMs);return b;}finally{await fd.close();}
+// Compare nanosecond metadata and named inode, not just the initially opened
+// descriptor. At most the admitted size plus one byte is ever read per file.
+const same=(a,b)=>['dev','ino','mode','uid','gid','nlink','size','mtimeNs','ctimeNs'].every(k=>a[k]===b[k]);
+async function privateFile(path,bytes){
+ const s=await lstat(path,{bigint:true});need(s.isFile()&&s.uid===BigInt(process.getuid())&&s.nlink===1n&&!(s.mode&0o077n)&&s.size===BigInt(bytes));return s;
+}
+async function readPrivate(path,expected){
+ const fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+ try{
+  const a=await fd.stat({bigint:true});need(same(a,expected));
+  const buffer=Buffer.alloc(Number(a.size)+1);let length=0;
+  while(length<buffer.length){const {bytesRead}=await fd.read(buffer,length,buffer.length-length,length);if(bytesRead===0)break;length+=bytesRead;}
+  need(length===Number(a.size)&&same(a,await fd.stat({bigint:true}))&&same(a,await lstat(path,{bigint:true})));
+  return buffer.subarray(0,length);
+ }finally{await fd.close();}
+}
+async function checkNames(workspace,names){
+ const expected=new Set(names),seen=new Set();const dir=await opendir(workspace,{bufferSize:16});
+ for await(const entry of dir){need(expected.has(entry.name)&&!seen.has(entry.name));seen.add(entry.name);}
+ need(seen.size===expected.size);
 }
 // Target rows are a caller's synthetic relational projection (not DB attestation).
 // Require explicit type/uploader Company provenance and exact mapped identities.
-export async function reconcileSyntheticDocumentOnboarding({identity,workspace,source,mapping,target,expectedSourceFingerprint,expectedMappingFingerprint}={}){
+export async function reconcileSyntheticDocumentOnboarding(input={}){
  try{
+  // Seal the caller snapshot before the first asynchronous filesystem operation.
+  const {identity,workspace,source,mapping,target,expectedSourceFingerprint,expectedMappingFingerprint}=structuredClone(input);
   const p=pinSyntheticDocumentOnboarding({identity,source,mapping});need(p.status==='SYNTHETIC_DOCUMENT_TIEOUT_PINNED'&&p.sourceFingerprint===expectedSourceFingerprint&&p.mappingFingerprint===expectedMappingFingerprint);
-  need(typeof workspace==='string'&&resolve(workspace)===workspace&&await realpath(workspace)===workspace&&dirname(workspace)===await realpath(tmpdir())&&basename(workspace).startsWith('erp-syn-doc-tieout-'+identity+'-'));const dir=await lstat(workspace);need(dir.isDirectory()&&dir.uid===process.getuid()&&!(dir.mode&0o077));need((await readPrivate(join(workspace,'fixture.identity'),128)).toString('utf8')===identity+'\n');
+  need(typeof workspace==='string'&&resolve(workspace)===workspace&&await realpath(workspace)===workspace&&dirname(workspace)===await realpath(tmpdir())&&basename(workspace).startsWith('erp-syn-doc-tieout-'+identity+'-'));const dir=await lstat(workspace,{bigint:true});need(dir.isDirectory()&&dir.uid===BigInt(process.getuid())&&!(dir.mode&0o077n));
   need(Array.isArray(target)&&target.length===p.documentCount);const byId=new Map();for(const r of target){need(shape(r,['documentId','companyId','documentTypeCompanyId','documentTypeCode','uploaderCompanyId','uploaderId','storageProvider','storageKey','fileName','mimeType','bytes','checksum','isActive'])&&valid(UUID,r.documentId)&&!byId.has(r.documentId));byId.set(r.documentId,r);}
-  const a=sourceRows(source),b=mapRows(mapping),names=['fixture.identity',...b.map(r=>r[4])].sort(compare);need(JSON.stringify((await readdir(workspace)).sort(compare))===JSON.stringify(names));
+  const a=sourceRows(source),b=mapRows(mapping),names=['fixture.identity',...b.map(r=>r[4])];await checkNames(workspace,names);
+  const inventory=new Map();inventory.set('fixture.identity',await privateFile(join(workspace,'fixture.identity'),33));
+  for(let i=0;i<a.length;i++)inventory.set(b[i][4],await privateFile(join(workspace,b[i][4]),a[i][6]));
+  need((await readPrivate(join(workspace,'fixture.identity'),inventory.get('fixture.identity'))).toString('utf8')===identity+'\n');
   for(let i=0;i<a.length;i++){const [companyKey,documentKey,type,uploaderKey,fileName,mimeType,bytes,checksum,isActive]=a[i];const [,,companyId,documentId,storageKey,uploaderId]=b[i],r=byId.get(documentId);
    need(r&&r.companyId===companyId&&r.documentTypeCompanyId===companyId&&r.uploaderCompanyId===companyId&&r.uploaderId===uploaderId&&r.documentTypeCode===type&&r.storageProvider==='LOCAL'&&r.storageKey===storageKey&&r.fileName===fileName&&r.mimeType===mimeType&&r.bytes===bytes&&r.checksum===checksum&&r.isActive===isActive);
-   const contents=await readPrivate(join(workspace,storageKey),bytes);need(contents.length===bytes&&bytesHash(contents)===checksum);
+   const contents=await readPrivate(join(workspace,storageKey),inventory.get(storageKey));need(contents.length===bytes&&bytesHash(contents)===checksum);
   }
-  need(JSON.stringify((await readdir(workspace)).sort(compare))===JSON.stringify(names));return {status:'SYNTHETIC_DOCUMENT_TIEOUT_RECONCILED',documentCount:a.length,sourceFingerprint:p.sourceFingerprint,mappingFingerprint:p.mappingFingerprint,storageBytesVerified:true,targetMetadataAttested:false,actualImport:false,businessAcceptance:false,productionAuthorized:false,gl09GateClosed:false};
+  // Revalidate every earlier object and the workspace after the last byte read.
+  // This detects observed drift; the existing quiescent-fixture requirement remains.
+  await checkNames(workspace,names);for(const [name,before] of inventory)need(same(before,await lstat(join(workspace,name),{bigint:true})));
+  need(same(dir,await lstat(workspace,{bigint:true}))&&await realpath(workspace)===workspace);return {status:'SYNTHETIC_DOCUMENT_TIEOUT_RECONCILED',documentCount:a.length,sourceFingerprint:p.sourceFingerprint,mappingFingerprint:p.mappingFingerprint,storageBytesVerified:true,targetMetadataAttested:false,actualImport:false,businessAcceptance:false,productionAuthorized:false,gl09GateClosed:false};
  }catch{return hold();}
 }

@@ -7,6 +7,7 @@ import {acc01Text,type Acc01Locale,type Acc01Label} from './acc01-i18n';
 import {accApi} from './acc01-api';
 import {closeReviewSelection} from './acc08-close-review';
 import {reconcileCloseSources} from './acc08-close-source';
+import {submitSyntheticLock} from './acc08-lock-receipt';
 import type {AccAccount,AccCommand,AccDraft,AccLine,AccJournal} from './acc01-api';
 
 type Props={user:CurrentUser;scopeId:string;language?:Acc01Locale};
@@ -129,7 +130,7 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
    <TextField select label={t("Fiscal period")} value={periodId} disabled={blocked||!!edit} onChange={e=>changePeriod(e.target.value)}><MenuItem value="">{t("Select period")}</MenuItem>{data.periods.map(p=><MenuItem key={p.id} value={p.id}>{day(p.startDate)} – {day(p.endDate)} / {p.closedAt?t('Locked'):t('Open')}</MenuItem>)}</TextField>
    {can('periods')&&<><TextField type="date" label={t("Start date")} InputLabelProps={{shrink:true}} value={startDate} disabled={blocked} onChange={e=>setStartDate(e.target.value)}/><TextField type="date" label={t("End date")} InputLabelProps={{shrink:true}} value={endDate} disabled={blocked} onChange={e=>setEndDate(e.target.value)}/>
     <Button disabled={blocked||!startDate||!endDate||startDate>endDate} onClick={()=>{const cmd={startDate,endDate};void run(async()=>{await accApi.createPeriod(scopeId,cmd);setStartDate('');setEndDate('');});}}>{t("Create period")}</Button>
-    {period&&!period.closedAt&&<Button color="warning" disabled={blocked||!!edit||!closeLockReady} onClick={()=>{if(!closeLockReady||!window.confirm(t("Permanently lock this synthetic period?")))return;const id=period.id,pin=closeFacts?.evidenceFingerprint;void run(async()=>{await accApi.lock(scopeId,id,pin);});}}>{t("Lock period")}</Button>}</>}
+    {period&&!period.closedAt&&<Button color="warning" disabled={blocked||!!edit||!closeLockReady} onClick={()=>{if(!closeLockReady||!window.confirm(t("Permanently lock this synthetic period?")))return;const selected={...period},pin=closeFacts?.evidenceFingerprint;void run(()=>submitSyntheticLock(selected,pin,(id,expected)=>accApi.lock(scopeId,id,expected)));}}>{t("Lock period")}</Button>}</>}
   </Stack></Paper>
   <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
    <Typography variant="subtitle1">{t("Pinned mapping registry")}</Typography>

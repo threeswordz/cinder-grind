@@ -16,18 +16,40 @@ import {EquipmentAssetRegisterService} from './equipment-asset-register.service'
 import {ForbiddenException} from '@nestjs/common';
 import {EquipmentCustodyService} from './equipment-custody.service';
 
-const target=new URL(process.env.DATABASE_URL??'postgresql://invalid.invalid/');
-if(process.env.GITHUB_ACTIONS!=='true'||process.env.M4_NON_PRODUCTION_CONFIRMED!=='YES'||
- !['localhost','127.0.0.1'].includes(target.hostname)||target.pathname!=='/erp_m4_jai_asset')
- throw Error('JAI_ASSET_DISPOSABLE_DB_ONLY');
+import {assertAssetFixtureEnvironment,assertAssetFixtureIdentity,type AssetFixtureIdentity} from './equipment-asset-register-native-admission';
+
+assertAssetFixtureEnvironment(process.env);
+async function assertFreshFixture(db:PrismaService){
+ const rows=await db.$queryRaw<AssetFixtureIdentity[]>`
+  SELECT current_database()::text AS database, current_setting('server_version_num') AS version,
+   pg_has_role(session_user,c.relowner,'MEMBER') AS owner,
+   (current_user=session_user) AS "sameRole",
+   current_setting('session_replication_role') AS replication,
+   EXISTS(SELECT 1 FROM pg_trigger t WHERE t.tgrelid=c.oid
+    AND t.tgname='xp_authority_runtime_guard' AND NOT t.tgisinternal
+    AND t.tgenabled IN ('O','A')
+    AND t.tgfoid='public.xp_authority_runtime_guard()'::regprocedure) AS "guardEnabled",
+   (SELECT count(*)::int FROM public.companies) AS companies,
+   (SELECT count(*)::int FROM public.users) AS users
+  FROM pg_class c WHERE c.oid='public.user_roles'::regclass`;
+ assertAssetFixtureIdentity(rows);
+}
 test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody and live scope',async()=>{
+ // Verify actual identity and zero business population before app startup.
+ const probe=new PrismaService();
+ try{await assertFreshFixture(probe);}finally{await probe.$disconnect();}
  const prior=process.env.STORAGE_ROOT,storage=await mkdtemp(join(tmpdir(),'jai-asset-'));
  process.env.STORAGE_ROOT=storage;
  const app=await NestFactory.create(AppModule,{logger:false});
  app.setGlobalPrefix('api/v1');app.use(securityHeadersMiddleware(false));app.useGlobalFilters(new ProblemDetailsFilter());
- await app.listen(0,'127.0.0.1');
- const db=app.get(PrismaService),sessions=app.get(SessionService);
  try{
+  await app.listen(0,'127.0.0.1');
+  const db=app.get(PrismaService),sessions=app.get(SessionService);
+  await assertFreshFixture(db);
+  const grants=['equipment.equipment.view','equipment.equipment.manage','equipment.custody.view','equipment.custody.manage','projects.access_all'];
+  const ids=new Map<string,string>();
+  for(const code of grants){const p=await db.permission.findUniqueOrThrow({where:{permissionCode:code}});ids.set(code,p.id);}
+  console.log('JAI_ASSET_CI_OWNER_DISPOSABLE_IDENTITY_PASS');
   const key=randomUUID().slice(0,8);
   const company=await db.company.create({data:{companyCode:'JA-'+key,companyName:'Disposable asset'}});
   const foreign=await db.company.create({data:{companyCode:'JAF-'+key,companyName:'Foreign asset'}});
@@ -38,9 +60,6 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    return db.project.create({data:{companyId:c,customerId,projectCode:code+'-'+key,projectName:code,...fields}});
   }
   const a=await project('A'),b=await project('B'),f=await project('F',foreign.id,fc.id);
-  const grants=['equipment.equipment.view','equipment.equipment.manage','equipment.custody.view','equipment.custody.manage','projects.access_all'];
-  const ids=new Map<string,string>();
-  for(const code of grants){const p=await db.permission.findUniqueOrThrow({where:{permissionCode:code}});ids.set(code,p.id);}
   async function actor(label:string,roleCode:string,codes:string[],projects:string[],c=company.id){
    const employee=await db.employee.create({data:{companyId:c,employeeCode:label+'-'+key,employeeName:label}});
    const user=await db.user.create({data:{companyId:c,employeeId:employee.id,email:label+'-'+key+'@example.invalid',displayName:label,passwordHash:'no-login'}});
@@ -146,6 +165,20 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
   assert.equal(restored.raw.data.current.id,winner.raw.data.id);
   assert.equal(restored.raw.data.history.length,3);
   assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'EQUIPMENT_ASSET_REGISTER',entityId:tool.id}}),3);
+  // Isolate session revocation from role and Project changes: use a second
+  // previously authorized session while the original remains valid.
+  const revokedSession=await sessions.create(jai.user);
+  const revokedAuth=await sessions.resolve(revokedSession.sessionToken);assert.ok(revokedAuth);
+  const revokedActor={...jai,session:revokedSession,auth:revokedAuth};
+  assert.equal((await assetRegister.read(revokedAuth,tool.id)).canEdit,true);
+  await sessions.revoke(revokedAuth);
+  assert.equal(await sessions.resolve(revokedSession.sessionToken),null);
+  await assert.rejects(assetRegister.read(revokedAuth,tool.id),ForbiddenException);
+  await assert.rejects(assetRegister.set({auth:revokedAuth},tool.id,staleEdit),ForbiddenException);
+  assert.equal((await req(revokedActor,'GET',tool.id)).status,401);
+  assert.equal((await req(revokedActor,'POST',tool.id,staleEdit)).status,401);
+  assert.equal((await req(jai,'GET',tool.id)).raw.data.current.id,winner.raw.data.id);
+  assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'EQUIPMENT_ASSET_REGISTER',entityId:tool.id}}),3);
   await db.rolePermission.delete({where:{roleId_permissionId:{roleId:jai.role.id,permissionId:ids.get('equipment.equipment.manage')!}}});
   await assert.rejects(assetRegister.set({auth:jai.auth},tool.id,staleEdit),ForbiddenException);
   const afterRevocation=await assetRegister.read(jai.auth,tool.id);
@@ -155,6 +188,8 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
   assert.equal((await req(jai,'POST',tool.id,{...initial,expectedVersionId:winner.raw.data.id})).status,403);
   await db.projectMember.updateMany({where:{projectId:a.id,employeeId:jai.employee.id},data:{isActive:false}});
   assert.equal((await req(jai,'GET',tool.id)).status,403);
+  await assert.rejects(assetRegister.read(jai.auth,tool.id),ForbiddenException);
+  assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'EQUIPMENT_ASSET_REGISTER',entityId:tool.id}}),3);
   console.log('JAI_ASSET_NATIVE_CG_CONCURRENT_VERSION_AUDIT_SCOPE_PASS');
  }finally{
   await app.close();if(prior===undefined)delete process.env.STORAGE_ROOT;else process.env.STORAGE_ROOT=prior;

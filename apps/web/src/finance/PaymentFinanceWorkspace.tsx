@@ -20,6 +20,7 @@ import {paymentRunRevision,reviewedRunCommand,assertReviewedRunReceipt,formatRun
 import { PaymentRunHistoryPanel } from './PaymentRunHistoryPanel';
 import {subscribeRuns,pendingRunState,retainRun,beginRunSend,finishRunSend,releaseRun,canReadPendingRun} from './payment-run-custody';
 import { paymentActionContext, freshPaymentRead, scopedPaymentRead, type PaymentAction } from './payment-action-context';
+import { requirePaymentReceipt } from './payment-command-receipt';
 import {
   PaymentAllocationTarget,
   PaymentDirection,
@@ -216,7 +217,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const scopedDetail = scopedPaymentRead(detail,projectReadable,projectId,paymentId);
   const freshDetail = Boolean(scopedDetail);
   const assertReviewedAction = (action: PaymentAction) => {
-    if (!paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy:false,permissions},action)) throw new Error('Payment is no longer available for this action. Reload and review it again.');
+    if (!scopedDetail || !paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy:false,permissions},action)) throw new Error('Payment is no longer available for this action. Reload and review it again.');
+    return {projectId,paymentId,id:paymentId,companyId:scopedDetail.companyId};
   };
 
   const workflows = useQuery({
@@ -372,7 +374,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
 
   const createPayment = useMutation({
     mutationFn: () => {
-      if(!projectReadable || !optionData)throw new Error('Current payment options unavailable.');
+      if(!canCreate || !projectReadable || !optionData || !counterpartyOptions.some(choice=>choice.value===counterparty))throw new Error('Current payment options unavailable.');
       const [kind, id] = counterparty.split(':', 2);
       const body = {
         direction,
@@ -388,9 +390,9 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       if (initialTarget) {
         if (!canEdit || !initialChoices.some(choice => choice.value === initialTarget)) throw new Error('Selected allocation is no longer available.');
         const [targetType, targetId] = initialTarget.split(':', 2) as [PaymentAllocationTarget, string];
-        return paymentApi.createAllocated(projectId, { ...body, targetType, targetId });
+        return paymentApi.createAllocated(projectId, { ...body, targetType, targetId }).then(result=>requirePaymentReceipt(result,{projectId}));
       }
-      return paymentApi.create(projectId, body);
+      return paymentApi.create(projectId, body).then(result=>requirePaymentReceipt(result,{projectId}));
     },
     onSuccess: async (result) => {
       await refreshProject(result.data.projectId);
@@ -405,20 +407,21 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
 
   const saveHeader = useMutation({
     mutationFn: () => {
-      assertReviewedAction('edit');
+      const expected=assertReviewedAction('edit');
       return paymentApi.update(paymentId, {
         paymentDate: headerDate,
         amount: headerAmount,
         paymentMethod: headerMethod.trim() || null,
         reference: headerReference.trim() || null,
-      });
+      }).then(result=>requirePaymentReceipt(result,expected));
     },
     onSuccess: result => refreshPayment(result.data.id, result.data.projectId),
   });
 
   const addAllocation = useMutation({
     mutationFn: () => {
-      assertReviewedAction('edit');
+      const expected=assertReviewedAction('edit');
+      if(!allocationChoices.some(choice=>choice.value===allocationTarget))throw new Error('Selected allocation is no longer available.');
       const [targetType, targetId] = allocationTarget.split(':', 2) as [
         PaymentAllocationTarget,
         string,
@@ -433,6 +436,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
           actionKey: actionKey(signature),
         })
         .then((result) => {
+          requirePaymentReceipt(result,expected);
           clearActionKey(signature);
           return result;
         });
@@ -452,7 +456,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       allocationId: string;
       targetType: PaymentAllocationTarget;
     }) => {
-      assertReviewedAction('edit');
+      const expected=assertReviewedAction('edit');
       const signature =
         'remove:' + paymentId + ':' + targetType + ':' + allocationId;
       return paymentApi
@@ -463,6 +467,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
           actionKey(signature),
         )
         .then((result) => {
+          requirePaymentReceipt(result,expected);
           clearActionKey(signature);
           return result;
         });
@@ -472,7 +477,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
 
   const workflowAction = useMutation({
     mutationFn: async (action: 'submit' | 'approve' | 'reject') => {
-      assertReviewedAction(action);
+      const expected=assertReviewedAction(action);
       if(action==='submit'&&!workflowReady)throw new Error('Select a current approval workflow.');
       const pin = scopedDetail?.reviewPin;
       if (!pin) throw new Error('Payment review evidence is unavailable. Reload before acting.');
@@ -491,6 +496,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       } else {
         result = await paymentApi.reject(paymentId, retry, actionComment, pin);
       }
+      requirePaymentReceipt(result,expected);
       clearActionKey(signature);
       return result;
     },
@@ -502,7 +508,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
 
   const cancelPayment = useMutation({
     mutationFn: async () => {
-      assertReviewedAction('cancel');
+      const expected=assertReviewedAction('cancel');
       const pin = scopedDetail?.reviewPin;
       if (!pin) throw new Error('Payment review evidence is unavailable. Reload before acting.');
       const signature = 'cancel:' + paymentId + ':' + cancellationReason + ':' + pin;
@@ -512,6 +518,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
         cancellationReason,
         pin,
       );
+      requirePaymentReceipt(result,expected);
       clearActionKey(signature);
       return result;
     },
