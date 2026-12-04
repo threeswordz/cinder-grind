@@ -1,0 +1,58 @@
+name: ERP Round 16 historical release rehearsals only
+on:
+  push:
+    branches: [work-native-validation-r16-full-rehearsals-20261205]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17.11-alpine
+        env:
+          POSTGRES_DB: construction_erp
+          POSTGRES_USER: construction_erp
+          POSTGRES_PASSWORD: construction_erp_dev_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U construction_erp -d construction_erp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Check out exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f17f48d6861e171294a9c8f4a2db1785e00ad733
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - name: Install pinned Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+      - name: Execute existing eight historical rehearsals
+        env:
+          RELEASE_COMMIT: f17f48d6861e171294a9c8f4a2db1785e00ad733
+          EXPECTED_TREE: 857c6b6b85958fe8d9a6094dae2c17b02e270a52
+          RC_BASE_DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@127.0.0.1:5432/construction_erp?schema=public
+          RC_NON_PRODUCTION_CONFIRMED: 'YES'
+          RC_ENVIRONMENT: ci
+          RC_POSTGRES_TOOL_MODE: docker
+          RC_EXERCISE_XP_BILLING_REHEARSAL: 'YES'
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/work-native-validation-r16-full-rehearsals-20261205
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain)"
+          echo "candidate=$RELEASE_COMMIT tree=$EXPECTED_TREE"
+          node deploy/release-candidate/ci-parallel-rehearsals.mjs
