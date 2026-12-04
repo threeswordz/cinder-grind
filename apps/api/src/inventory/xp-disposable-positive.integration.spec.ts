@@ -359,7 +359,8 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    const current=await call<Order>(buyer,path);
    const priorLines=await db.purchaseOrderLine.findMany({where:{purchaseOrderId:id},orderBy:{lineNo:'asc'}});
    assert.equal(priorLines.length,2);
-   const lineId=priorLines[0]!.id;
+   const priorHeader=await db.purchaseOrder.findUniqueOrThrow({where:{id}});
+    const lineId=priorLines[0]!.id;
    const lineEdit={...key(),expectedUpdatedAt:current.updatedAt,lines:[{lineId,remarks:'Synthetic line readback'}]};
    const lineEdited=await call<{id:string;updatedAt:string}>(buyer,path,'PATCH',lineEdit);
    assert.ok(lineEdited.updatedAt>current.updatedAt);
@@ -373,6 +374,16 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    assert.equal((await operationRows(stale.requestKey)).length,0);
    assert.equal((await call<Order>(buyer,path)).updatedAt,lineEdited.updatedAt);
    t.diagnostic('XP_DRAFT_LINE_READBACK_NATIVE_PASS');
+    const lineOnlyHeader=await db.purchaseOrder.findUniqueOrThrow({where:{id}});
+    assert.deepEqual(lineOnlyHeader,{...priorHeader,updatedAt:new Date(lineEdited.updatedAt)});
+    const headerEdit={...key(),expectedUpdatedAt:lineEdited.updatedAt,header:{remarks:'Synthetic header readback',deliveryContact:null}};
+    const headerEdited=await call<{id:string;updatedAt:string}>(buyer,path,'PATCH',headerEdit);
+    assert.ok(headerEdited.updatedAt>lineEdited.updatedAt);
+    const persistedHeader=await db.purchaseOrder.findUniqueOrThrow({where:{id}});
+    assert.deepEqual(persistedHeader,{...lineOnlyHeader,...headerEdit.header,updatedAt:new Date(headerEdited.updatedAt)});
+    assert.deepEqual(await db.purchaseOrderLine.findMany({where:{purchaseOrderId:id},orderBy:{lineNo:'asc'}}),observedLines);
+    assert.equal((await operationRows(headerEdit.requestKey)).length,1);
+    t.diagnostic('XP_DRAFT_HEADER_READBACK_NATIVE_PASS');
   }
   const approve=async(expectedQuantities=[2,18])=>{
    order=await call<Order>(buyer,path);
@@ -458,7 +469,17 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
   assert.equal(withoutDocumentPermission.find(e=>e.id===sent.id)?.attachment,null);
   order=await call<Order>(buyer,path);
   const revisionCommand={...key(),expectedUpdatedAt:order.updatedAt,reason:'Synthetic successor'};
+  const predecessorHeader=procurementOnly?await db.purchaseOrder.findUniqueOrThrow({where:{id}}):null;
   ({id}=await call<Saved>(buyer,path+'/revise','POST',revisionCommand));
+  if(predecessorHeader){
+   const successor=await db.purchaseOrder.findUniqueOrThrow({where:{id}});
+   assert.deepEqual(successor,{...predecessorHeader,id,revisionNo:predecessorHeader.revisionNo+1,
+    previousRevisionId:predecessorHeader.id,revisionReason:revisionCommand.reason,createdByUserId:buyer.user.id,
+    approvalInstanceId:null,submittedByUserId:null,submittedAt:null,cancelledByUserId:null,cancelledAt:null,cancellationReason:null,
+    createdAt:successor.createdAt,updatedAt:successor.updatedAt});
+   assert.equal((await operationRows(revisionCommand.requestKey)).length,1);
+   t.diagnostic('XP_REVISION_HEADER_READBACK_NATIVE_PASS');
+  }
   path=purchase+'/'+id;
   await approve();
   if(procurementOnly){
