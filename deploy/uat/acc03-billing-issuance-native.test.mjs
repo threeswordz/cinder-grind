@@ -6,6 +6,7 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import {isIP} from 'node:net';
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
+import { verifyReceiptHttp } from './acc03-receipt-http.mjs';
 
 const permissionCodes=['finance.client_billing.confirm','finance.client_invoice.view','documents.document.view','budget.cost.full_view','finance.ar.view'];
 function fixtureTarget(env){
@@ -261,6 +262,7 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   const retained=await db.$queryRaw`SELECT p.prosrc AS source FROM pg_catalog.pg_proc p WHERE p.oid='public.erp_client_receipt_allocation_insert_guard()'::pg_catalog.regprocedure`;
   assert.equal(retained[0].source.trim(),body.trim());
   console.log('ACC03_RECEIPT_MIGRATION_DELTA_PASS: migrated guards, direct denial and synthetic lifecycle rollback');
+  await verifyReceiptHttp({db,f,target,require});
   await db.userSession.update({where:{id:f.issuerAuth.sessionId},data:{revokedAt:new Date()}});
   await assert.rejects(issuance.issue(issuerContext,request),invalid('XP_AUTHORITY_DENIED'));
   assert.equal(await db.clientBillingIssuance.count(),1);
