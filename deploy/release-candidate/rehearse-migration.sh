@@ -704,12 +704,24 @@ if [[ "$xp_billing" == true ]]; then
   printf '::add-mask::%s\n' "$runtime_password"
   upgrade_acl_pgpass="$tmp_root/upgrade-pgpass"
   native_acl_url="$(POSTGRES_RAW_URL="$upgrade_url" PGPASSFILE="$upgrade_acl_pgpass" node deploy/recovery/postgres-url.mjs)"
-  acl_target="$(PGPASSFILE="$upgrade_acl_pgpass" psql "$native_acl_url" -X -At --set=ON_ERROR_STOP=1 --command="
+  # Runner loopback is forwarded to the service container, where PostgreSQL
+  # sees its bridge address. Bind the actual connection to the runner-owned
+  # service by matching the physical cluster and just-created database OID.
+  service_id="${RC_POSTGRES_SERVICE_ID:-}"
+  [[ "$service_id" =~ ^[a-f0-9]{64}$ &&
+    "$(docker inspect --format '{{.Config.Image}}' "$service_id")" == postgres:17.11-alpine ]] ||
+    fail "XP/billing rehearsal runtime ACL requires the exact PostgreSQL service container"
+  acl_identity_query="
     SELECT current_database() || '|' || current_setting('server_version_num') || '|' ||
-      host(inet_server_addr()) || '|' || (session_user=current_user AND pg_get_userbyid(datdba)=current_user)::text
-    FROM pg_database WHERE datname=current_database()")"
-  [[ "$acl_target" == "$upgrade_database|170011|127.0.0.1|true" || "$acl_target" == "$upgrade_database|170011|::1|true" ]] ||
-    fail "XP/billing rehearsal runtime ACL requires the owned loopback PostgreSQL 17.11 database"
+      (SELECT system_identifier FROM pg_control_system())::text || '|' || oid::text
+    FROM pg_database
+    WHERE datname=current_database() AND session_user=current_user AND pg_get_userbyid(datdba)=current_user"
+  acl_target="$(PGPASSFILE="$upgrade_acl_pgpass" psql "$native_acl_url" -X -At --set=ON_ERROR_STOP=1 --command="$acl_identity_query")"
+  service_target="$(docker exec -u postgres "$service_id" psql -X -w -At --set=ON_ERROR_STOP=1 \
+    --username construction_erp --dbname "$upgrade_database" --command="$acl_identity_query")"
+  [[ "$acl_target" =~ ^${upgrade_database}\|170011\|[0-9]+\|[0-9]+$ &&
+    "$acl_target" == "$service_target" ]] ||
+    fail "XP/billing rehearsal runtime ACL target differs from the owned PostgreSQL service"
   # PostgreSQL client variables quote the names and value. The private input
   # pipe avoids passing the password as a process argument.
   {

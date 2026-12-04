@@ -517,6 +517,7 @@ jobs:
           RC_ENVIRONMENT: ci
           RC_POSTGRES_TOOL_MODE: docker
           RC_BASE_DATABASE_URL: ${{ env.DATABASE_URL }}
+          RC_POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
         run: node deploy/release-candidate/ci-parallel-rehearsals.mjs
       - name: Reset CI state before authenticated recovery fixture
         run: |
