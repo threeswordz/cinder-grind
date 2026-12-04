@@ -36,7 +36,6 @@ if [[ $mode == native ]]; then
     fi
   fi
 else
-  podman info >/dev/null
   if [[ $signed_only != true ]]; then
     test -x "${XP_BROWSER_BIN:-}" || { echo "Set XP_BROWSER_BIN to a local Chromium executable" >&2; exit 1; }
   fi
@@ -59,6 +58,15 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# In the signed Podman path, every child tool's scratch/cache directory is
+# inside the launcher-owned directory. Its existing EXIT cleanup removes
+# the whole owned tree, not arbitrary paths or other fixtures.
+if [[ $mode == --podman && $signed_only == true ]]; then
+  mkdir -m 700 "$tmp/tool-temp"
+  export TMPDIR="$tmp/tool-temp"
+fi
+if [[ $mode == --podman ]]; then podman info >/dev/null; fi
 
 unset PGSERVICE PGSERVICEFILE PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGOPTIONS
 identity=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(16).toString("hex"))')
@@ -185,8 +193,8 @@ SQL
       echo XP_ISOLATED_CHECK_WORKER_NATIVE_PASS
     fi
   else
-    node --test dist/authorization/xp-authority-transaction.spec.js dist/authorization/xp-root-binding.spec.js
-    node --test dist/inventory/xp-disposable-positive.integration.spec.js
+    node --test --test-reporter=tap dist/authorization/xp-authority-transaction.spec.js dist/authorization/xp-root-binding.spec.js
+    node --test --test-reporter=tap dist/inventory/xp-disposable-positive.integration.spec.js
     echo XP_SIGNED_CHECK_DELTA_CONSOLIDATED_PASS
   fi
 else

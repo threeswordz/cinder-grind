@@ -30,7 +30,7 @@ image_id="$(podman --remote=false image inspect --format '{{.Id}}' "$image" 2>/d
 [[ "$image_id" =~ ^(sha256:)?[0-9a-f]{64}$ ]] || die ERP_R16_XP_IMAGE_INSPECT_HOLD
 printf 'ERP_R16_XP_IMAGE_READY=%s; postgresVersionVerified=false\n' "$image_id"
 [[ "$mode" == run ]] || exit 0
-# Keep all raw fixture output private; the existing launcher validates actual
+# Keep all raw fixture output private; the launcher validates actual
 # server version, bridge address, restricted CHECK role and private keys.
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
