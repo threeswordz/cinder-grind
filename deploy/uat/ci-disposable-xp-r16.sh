@@ -59,6 +59,8 @@ awk '
  /Error: P[0-9][0-9][0-9][0-9]/ {prisma++}
  END {printf "ERP_R16_XP_DIAGNOSTIC passSummaries=%d passed=%d failSummaries=%d failed=%d skipSummaries=%d skipped=%d typescriptErrors=%d prismaErrors=%d\n",p,pass,f,fail,s,skip,ts,prisma}
 ' "$tmp/xp.log"
+# Only allowlisted codes/names from Prisma output, never raw error text or values.
+awk '/Error: P[0-9][0-9][0-9][0-9]/ {if(match($0,/P[0-9][0-9][0-9][0-9]/))print "ERP_R16_XP_PRISMA_CODE=" substr($0,RSTART,RLENGTH)} /Migration name: [0-9][0-9]/ {if(match($0,/[0-9]{14}_[a-zA-Z0-9_]+/))print "ERP_R16_XP_MIGRATION_NAME=" substr($0,RSTART,RLENGTH)} /Database error code: [0-9A-Z]+/ {if(match($0,/Database error code: [0-9A-Z]{5}/))print "ERP_R16_XP_SQLSTATE=" substr($0,RSTART+21,5)}' "$tmp/xp.log"
 [[ "$containers" == 0 && "$files" == 0 ]] || die ERP_R16_XP_CLEANUP_HOLD
 [[ "$rc" == 0 ]] || die ERP_R16_XP_EXECUTION_HOLD
 markers=(XP_ROOT_FRESH_CAPTURE_READBACK_NATIVE_PASS XP_ROOT_RETURN_READBACK_NATIVE_PASS XP_SIGNED_CHECK_RESTRICTED_NATIVE_PASS XP_SIGNED_CHECK_DELTA_CONSOLIDATED_PASS)

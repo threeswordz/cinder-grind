@@ -52,6 +52,12 @@ if ! git diff --quiet "$RC_PREVIOUS_RELEASE_COMMIT" "$RELEASE_COMMIT" -- apps/ap
   rm -f "$previous_schema_check"
 fi
 
+# Do not reuse historical PASS receipts for the new held XP/billing layer.
+# Actual populated historical row/column/catalog and rollback proof and distinct
+# runtime/migration identities are still required before this route can run.
+if [[ "$schema_mode" == migration-aware-xp-billing-* ]]; then
+  fail "XP_BILLING_HISTORICAL_RUNTIME_PAIR_AND_PRESERVATION_HOLD"
+fi
 hr_accounting_successor=false
 hr_accounting_source=NOT_APPLICABLE
 hr_accounting_history=NOT_APPLICABLE
