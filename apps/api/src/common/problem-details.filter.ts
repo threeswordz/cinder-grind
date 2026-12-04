@@ -9,7 +9,7 @@ import {
   Logger,
 } from '@nestjs/common';
 
-import { serializeOperationalEvent } from './operational-log';
+import { safeOperationalErrorName, serializeOperationalEvent } from './operational-log';
 import { monetaryPolicyException } from './monetary-policy';
 import { problemDetailsEnvelope, safeRequestPath, type HttpExceptionBody } from './problem-details-envelope';
 export { safeRequestPath } from './problem-details-envelope';
@@ -25,7 +25,7 @@ export function productionErrorLogContext(
   request: CorrelatedRequest,
 ) {
   return {
-    errorName: exception instanceof Error ? exception.name : 'UnknownError',
+    errorName: safeOperationalErrorName(exception),
     path: safeRequestPath(request.url),
     correlationId: request.correlationId ?? '',
   };
