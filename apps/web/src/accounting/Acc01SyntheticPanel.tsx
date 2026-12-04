@@ -5,6 +5,7 @@ import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography,Table,TableBody,T
 import type {CurrentUser} from '../api/auth';
 import {acc01Text,type Acc01Locale,type Acc01Label} from './acc01-i18n';
 import {accApi} from './acc01-api';
+import {closeReviewSelection} from './acc08-close-review';
 import type {AccAccount,AccCommand,AccDraft,AccLine,AccJournal} from './acc01-api';
 
 type Props={user:CurrentUser;scopeId:string;language?:Acc01Locale};
@@ -47,13 +48,14 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
  const report=useQuery({queryKey:reportKey,queryFn:async()=>{const [drafts,journals,balance]=await Promise.all([accApi.drafts(scopeId,periodId),accApi.journals(scopeId,periodId),accApi.balanceExport(scopeId,periodId)]);return {drafts,journals,balance};},enabled:!!period,retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
  const rows=report.isError?undefined:report.data;
  const closeCheck=useQuery({queryKey:[...identity,'close-preflight',periodId],queryFn:()=>accApi.closePreflight(scopeId,periodId),enabled:false,retry:false,gcTime:0});
- const closeFacts=closeRequested&&closeCheck.isSuccess&&!closeCheck.isFetching&&master.isSuccess&&report.isSuccess&&!master.isFetching&&!report.isFetching&&master.dataUpdatedAt<=closeCheck.dataUpdatedAt&&report.dataUpdatedAt<=closeCheck.dataUpdatedAt&&period&&closeCheck.data.periodId===period.id&&closeCheck.data.locked===(period.closedAt!==null)?closeCheck.data:undefined;
+ const closeSelection=closeReviewSelection(user.companyId,periodId,closeRequested,master,report,closeCheck);
+ const closeFacts=closeSelection.facts;
  const draftQuery=useQuery({queryKey:[...identity,'draft',draftId],queryFn:()=>accApi.draft(scopeId,draftId),enabled:!!period&&!!draftId,retry:false,gcTime:0});
  const journalQuery=useQuery({queryKey:[...identity,'journal',journalKey],queryFn:()=>accApi.journal(scopeId,journalKey),enabled:!!period&&!!journalKey,retry:false,gcTime:0});
  const draft=draftQuery.isError?undefined:draftQuery.data;
  const journal=journalQuery.isError?undefined:journalQuery.data;
  const currentDraft=!!draft&&!!rows&&!draft.journal&&!rows.drafts.some(x=>x.sourceEventKey===draft.sourceEventKey&&(x.version>draft.version||!!x.journal));
- const refresh=async()=>{setCloseRequested(false);await master.refetch();if(periodId)await report.refetch();if(draftId)await draftQuery.refetch();if(journalKey)await journalQuery.refetch();};
+ const refresh=async()=>{await master.refetch();if(periodId)await report.refetch();if(draftId)await draftQuery.refetch();if(journalKey)await journalQuery.refetch();};
  const run=async(fn:()=>Promise<void>)=>{
   if(lock.current)return;lock.current=true;setBusy(true);setError(false);setNotice('');retry.current=fn;
   try{await fn();retry.current=null;setNotice('Recorded in synthetic scope.');await refresh();}
@@ -124,7 +126,7 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
    <TextField select label={t("Fiscal period")} value={periodId} disabled={blocked||!!edit} onChange={e=>changePeriod(e.target.value)}><MenuItem value="">{t("Select period")}</MenuItem>{data.periods.map(p=><MenuItem key={p.id} value={p.id}>{day(p.startDate)} – {day(p.endDate)} / {p.closedAt?t('Locked'):t('Open')}</MenuItem>)}</TextField>
    {can('periods')&&<><TextField type="date" label={t("Start date")} InputLabelProps={{shrink:true}} value={startDate} disabled={blocked} onChange={e=>setStartDate(e.target.value)}/><TextField type="date" label={t("End date")} InputLabelProps={{shrink:true}} value={endDate} disabled={blocked} onChange={e=>setEndDate(e.target.value)}/>
     <Button disabled={blocked||!startDate||!endDate||startDate>endDate} onClick={()=>{const cmd={startDate,endDate};void run(async()=>{await accApi.createPeriod(scopeId,cmd);setStartDate('');setEndDate('');});}}>{t("Create period")}</Button>
-    {period&&!period.closedAt&&<Button color="warning" disabled={blocked||!!edit||(closeRequested&&!closeFacts)} onClick={()=>{if(!window.confirm(t("Permanently lock this synthetic period?")))return;const id=period.id,pin=closeFacts?.evidenceFingerprint;void run(async()=>{await accApi.lock(scopeId,id,pin);});}}>{t("Lock period")}</Button>}</>}
+    {period&&!period.closedAt&&<Button color="warning" disabled={blocked||!!edit||!closeSelection.canLock} onClick={()=>{if(!closeSelection.canLock||!window.confirm(t("Permanently lock this synthetic period?")))return;const id=period.id,pin=closeFacts?.evidenceFingerprint;void run(async()=>{await accApi.lock(scopeId,id,pin);});}}>{t("Lock period")}</Button>}</>}
   </Stack></Paper>
   <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
    <Typography variant="subtitle1">{t("Pinned mapping registry")}</Typography>
@@ -178,8 +180,8 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
   {period&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
    <Typography variant="subtitle1">{t('Synthetic close observations')}</Typography>
    <Alert severity="info">{t('Technical observations only. No accountant acceptance or authorization to close.')}</Alert>
-   <Button disabled={blocked||master.isFetching||report.isFetching||report.isError||closeCheck.isFetching} onClick={()=>{setCloseRequested(true);void closeCheck.refetch();}}>{t('Check close observations')}</Button>
-   {closeRequested&&closeCheck.isError&&<Alert severity="error">{t('Close observations unavailable.')}</Alert>}
+   <Button disabled={blocked||!closeSelection.ready||closeCheck.isFetching} onClick={()=>{if(!closeSelection.ready)return;setCloseRequested(true);void closeCheck.refetch();}}>{t('Check close observations')}</Button>
+   {closeRequested&&!closeFacts&&!closeCheck.isFetching&&<Alert severity={closeCheck.isError?'error':'warning'}>{t('Close observations unavailable.')}</Alert>}
    {closeFacts&&!blocked&&<>
     <Typography>{t('Latest drafts')}: {closeFacts.latestDraftCount}</Typography>
     <Typography>{t('Latest unposted drafts')}: {closeFacts.latestUnpostedDraftCount}</Typography>
