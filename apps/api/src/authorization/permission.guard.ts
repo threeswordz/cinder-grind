@@ -9,6 +9,7 @@ import { Reflector } from '@nestjs/core';
 
 import { AuthenticatedRequest } from '../auth/auth.types';
 import { AuthorizationService } from './authorization.service';
+import { permissionAdmission } from './permission-admission';
 import {
   REQUIRED_PERMISSIONS_KEY,
 } from './permissions.decorator';
@@ -22,22 +23,23 @@ export class PermissionGuard implements CanActivate {
 
   canActivate(context: ExecutionContext): boolean {
     const required =
-      this.reflector.getAllAndOverride<string[]>(REQUIRED_PERMISSIONS_KEY, [
+      this.reflector.getAllAndOverride<unknown>(REQUIRED_PERMISSIONS_KEY, [
         context.getHandler(),
         context.getClass(),
-      ]) ?? [];
-
-    if (required.length === 0) return true;
+      ]);
 
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
-    if (!request.auth) {
+    const auth = request.auth;
+    const decision = permissionAdmission(auth, required, permissions =>
+      auth !== undefined && this.authorization.hasEveryPermission(auth, permissions));
+    if (decision === 'AUTHENTICATION_REQUIRED') {
       throw new UnauthorizedException({
         code: 'AUTHENTICATION_REQUIRED',
         detail: 'Authentication is required.',
       });
     }
 
-    if (!this.authorization.hasEveryPermission(request.auth, required)) {
+    if (decision !== 'ALLOW') {
       throw new ForbiddenException({
         code: 'PERMISSION_DENIED',
         detail: 'You do not have permission to perform this action.',
