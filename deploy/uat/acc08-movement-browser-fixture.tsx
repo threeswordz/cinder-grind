@@ -12,7 +12,7 @@ const report={periodId:period,startDate,endDate,locked:false,syntheticOnly:true,
 const sealedJournal={id:id('8'),sourceEventKey:'SYNTHETIC:'+id('9'),postingDate:'2026-11-12',reversesJournalId:null,draftRevisionId:null};
 const fingerprint='a'.repeat(64),syntheticCsrf='synthetic-close-fixture';
 let actor='viewer',mode='normal',reportReads=0,writes=0,transportError='',release=null,client=null,mountId=0,denyMaster=false;
-let journalMismatch=false,closeMode='normal',closeReads=0,closedAt=null;
+let journalMismatch=false,closeMode='normal',closeReads=0,closedAt=null,lockCommits=0;
 const lockBodies=[];
 const periodRow=()=>({id:period,companyId:company,startDate,endDate,closedAt});
 const currentReport=()=>({...report,locked:closedAt!==null});
@@ -34,8 +34,10 @@ window.fetch=async(url,options={})=>{
    if(actor!=='closer'||method!=='POST'||route!=='/periods/'+period+'/lock')throw Error('Unexpected mutation');
    const body=JSON.parse(options.body);
    lockBodies.push(body);
-   if(closedAt!==null||journalMismatch||closeMode!=='normal'||new Headers(options.headers).get('X-CSRF-Token')!==syntheticCsrf||Object.keys(body).length!==1||body.expectedEvidenceFingerprint!==fingerprint)return response(null,409);
-   closedAt='2026-11-30T00:00:00.000Z';
+   if(journalMismatch||!['normal','lose-lock-response','wrong-lock-receipt'].includes(closeMode)||new Headers(options.headers).get('X-CSRF-Token')!==syntheticCsrf||Object.keys(body).length!==1||body.expectedEvidenceFingerprint!==fingerprint)return response(null,409);
+   if(closedAt===null){closedAt='2026-11-30T00:00:00.000Z';lockCommits++;}
+   if(closeMode==='lose-lock-response'){closeMode='normal';return response(null,503);}
+   if(closeMode==='wrong-lock-receipt')return response({...periodRow(),companyId:foreign});
    return response(periodRow());
   }
   if(route==='/accounts')return denyMaster?response(null,403):response(accounts);
@@ -84,7 +86,7 @@ window.__acc01={mount,activeLabel:'',activeIndex:0,locationOf,
  buttonEnabled:label=>buttons(label).some(el=>!el.disabled&&el.getAttribute('aria-disabled')!=='true'),
  selectText:(label,index=0)=>norm(byLabel(label)[index]?.textContent),
  table:()=>[...document.querySelectorAll('tbody tr')].map(r=>[...r.querySelectorAll('td')].map(c=>norm(c.textContent))),
- state:()=>structuredClone({downloads,reportReads,writes,transportError,pending:!!release,closeReads,lockBodies,closedAt}),
+ state:()=>structuredClone({downloads,reportReads,writes,transportError,pending:!!release,closeReads,lockBodies,closedAt,lockCommits}),
  journalMismatch:v=>{journalMismatch=v;},closeMode:v=>{closeMode=v;},
  mode:v=>{mode=v;},denyMaster:v=>{denyMaster=v;},release:()=>{const fn=release;release=null;fn?.();},
  diagnostics:()=>({actor,transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client?.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
