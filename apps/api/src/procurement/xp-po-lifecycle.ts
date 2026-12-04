@@ -1,3 +1,4 @@
+import {matchesXpPoFreshSubmission} from './xp-po-submission-readback';
 import {matchesXpPoRevisionCopy,matchesXpPoDraftLines} from './xp-po-revision-copy';
 import {hasXpPoApprovalAncestry,hasXpRevisionSourceApproval,xpPoApprovalSelect} from '../authorization/xp-po-approval-ancestry';
 import {touchXpRevisionPredecessor} from './xp-po-revision-fence';
@@ -169,10 +170,15 @@ export async function submitConsolidatedPo(prisma:PrismaService,request:Authenti
   await floors(context,bound);
   if(order.revisionNo>0)await financeGuard(context,bound);
   const instance=await deps.approvals.start({companyId:auth.companyId,entityType:'PURCHASE_ORDER',entityId:order.id,workflowCode},tx);
+  const submittedAt=new Date();
   const changed=await tx.purchaseOrder.updateMany({where:{id:order.id,companyId:auth.companyId,scopeKind:'CONSOLIDATED',
    updatedAt:order.updatedAt,approvalInstanceId:null,submittedAt:null,submittedByUserId:null,cancelledAt:null},
-   data:{approvalInstanceId:instance.id,submittedByUserId:auth.userId,submittedAt:new Date()}});
+   data:{approvalInstanceId:instance.id,submittedByUserId:auth.userId,submittedAt}});
   if(changed.count!==1)conflict('XP_PO_SOURCE_CHANGED');
+  const observed=await tx.purchaseOrder.findFirst({where:{id:order.id,companyId:auth.companyId},select:{
+   id:true,companyId:true,scopeKind:true,projectId:true,approvalInstanceId:true,submittedByUserId:true,submittedAt:true,cancelledAt:true,
+   approvalInstance:{select:{...xpPoApprovalSelect,approvalWorkflowId:true,currentStepNo:true}}}});
+  if(!matchesXpPoFreshSubmission(observed,{companyId:auth.companyId,orderId:order.id,actorUserId:auth.userId,submittedAt,instance}))deny();
   await receipt(context,input,'SUBMIT',digest,order.id);
   await deps.audit.record({auth,entityType:'PURCHASE_ORDER',entityId:order.id,action:'SUBMIT',
    newValues:{poNumber:order.poNumber,revisionNo:order.revisionNo,approvalInstanceId:instance.id,
