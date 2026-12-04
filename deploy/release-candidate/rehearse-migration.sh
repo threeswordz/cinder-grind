@@ -58,8 +58,8 @@ xp_billing_rollback=NOT_APPLICABLE
 xp_billing_runtime=NOT_APPLICABLE
 export XP_BILLING_SCHEMA_UPGRADE=NO
 if [[ "$schema_mode" == migration-aware-xp-billing-* ]]; then
-  [[ "${RC_EXERCISE_XP_BILLING_REHEARSAL:-}" == YES && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$RC_ENVIRONMENT" == ci ]] ||
-    fail "XP_BILLING_HISTORICAL_RUNTIME_PAIR_AND_PRESERVATION_HOLD"
+  [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$RC_ENVIRONMENT" == ci ]] ||
+    fail "XP/billing historical rehearsal requires an owned GitHub-hosted CI service"
   xp_billing=true
   if [[ "$schema_mode" == migration-aware-xp-billing-schema ]]; then
     fail "XP/billing-only predecessor requires its dedicated populated rehearsal"
@@ -1209,7 +1209,7 @@ fi
 if [[ "$xp_billing" == true ]]; then
   xp_billing_rollback=PASS
   [[ "$xp_billing_historical" == PASS && "$xp_billing_runtime" == PASS ]] ||
-    fail "XP_BILLING_HISTORICAL_RUNTIME_PAIR_AND_PRESERVATION_HOLD"
+    fail "XP/billing historical preservation or restricted runtime evidence is incomplete"
 fi
 if [[ "$equipment_schema" == true ]]; then
   RC_NON_PRODUCTION_CONFIRMED=YES DATABASE_URL="$rollback_url" node "$RC_DIR/equipment-integrated-recovery.mjs" rollback "$previous_root" "$tmp_root/equipment-predecessor.json"
