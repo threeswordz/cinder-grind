@@ -46,3 +46,20 @@ test('scope expansion fails closed and read error propagates without retry',asyn
  const g=fixture();const failure=Object.assign(Error('serialization failure'),{code:'40001'});let reads=0;
  await assert.rejects(lock(context(g.tx),[a],g.scope,async()=>{reads++;throw failure;}),e=>e===failure);assert.equal(reads,1);
 });
+test('scope callback cannot shrink checked lock union or mutate caller scope',async()=>{
+ const f=fixture();await assert.rejects(lock(context(f.tx),[b,a],async(tx,ids)=>{ids.pop();return true;},f.read),TypeError);assert.deepEqual(f.calls,[]);
+ const requested=[a,b];await assert.rejects(lock(context(f.tx),requested,async()=>{requested.pop();return true;},f.read),/HOLD/);assert.deepEqual(f.calls,[]);
+});
+test('company, epoch, permission and transaction drift during lock acquisition deny evidence',async()=>{
+ for(const drift of [ctx=>ctx.auth.companyId=c,ctx=>ctx.epoch++,ctx=>ctx.auth.permissions.pop(),ctx=>ctx.tx={}]){
+  const f=fixture(),ctx=context(f.tx),query=f.tx.$queryRaw;
+  f.tx.$queryRaw=async(...args)=>{const rows=await query(...args);if(args[1])drift(ctx);return rows;};
+  await assert.rejects(lock(ctx,[a,b],f.scope,f.read),/HOLD/);
+  assert.deepEqual(f.calls,['scope:'+a+','+b,'isolation','xp-budget-consumption:v1:'+company+':'+a]);
+ }
+});
+test('late read scope drift and duplicate evidence are denied; detached lock scope immutable',async()=>{
+ const f=fixture(),requested=[a,b];await assert.rejects(lock(context(f.tx),requested,f.scope,async()=>{requested.pop();return {affectedProjectIds:[a],evidence:'must not escape'};}),/HOLD/);
+ await assert.rejects(lock(context(f.tx),[a],f.scope,async()=>({affectedProjectIds:[a,a],evidence:'must not escape'})),/HOLD/);
+ const r=await lock(context(f.tx),[a,b],f.scope,f.read);assert.ok(Object.isFrozen(r.lockedProjectIds));assert.throws(()=>r.lockedProjectIds.pop(),TypeError);
+});
