@@ -89,7 +89,15 @@ export function buildRequestOperationalEvent(input: {
 }
 
 export function startupFailureReason(error: unknown): string {
-  const message = error instanceof Error ? error.message : '';
+  let message = '';
+  try {
+    if (error instanceof Error) {
+      const descriptor = Object.getOwnPropertyDescriptor(error, 'message');
+      if (descriptor && Object.hasOwn(descriptor, 'value') && typeof descriptor.value === 'string') {
+        message = descriptor.value;
+      }
+    }
+  } catch { /* Invalid exception objects cannot interrupt startup failure reporting. */ }
   if (
     message.includes('Production document storage sentinel is missing') ||
     message.includes('Production document storage sentinel is invalid') ||

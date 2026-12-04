@@ -100,3 +100,34 @@ test('startup failure reasons are classified without exposing raw messages', () 
     'startup_failed',
   );
 });
+
+test('startup classification preserves known reason codes', () => {
+  for (const message of ['Production document storage sentinel is missing', 'Production document storage sentinel is invalid', 'STORAGE_ROOT must exist and be writable']) {
+    assert.equal(startupFailureReason(new Error(message)), 'storage_sentinel_missing_or_invalid');
+  }
+  assert.equal(startupFailureReason(new Error('WEB_ORIGIN must use HTTPS')), 'web_origin_requires_https');
+  assert.equal(startupFailureReason(new Error('PRIVATE_CANARY')), 'startup_failed');
+});
+
+test('startup classification never invokes an error message accessor', () => {
+  let invoked = 0;
+  const error = new Error();
+  Object.defineProperty(error, 'message', { get() { invoked++; throw Error('PRIVATE_CANARY'); } });
+  assert.equal(startupFailureReason(error), 'startup_failed');
+  assert.equal(invoked, 0);
+});
+
+test('startup classification rejects non-string message values without coercion', () => {
+  const error = new Error();
+  let invoked = 0;
+  Object.defineProperty(error, 'message', { value: { includes() { invoked++; throw Error('PRIVATE_CANARY'); } } });
+  assert.equal(startupFailureReason(error), 'startup_failed');
+  assert.equal(invoked, 0);
+});
+
+test('startup classification fails closed for invalid exception objects', () => {
+  const { proxy, revoke } = Proxy.revocable(new Error('PRIVATE_CANARY'), {});
+  revoke();
+  assert.equal(startupFailureReason(proxy), 'startup_failed');
+  assert.equal(startupFailureReason({ message: 'WEB_ORIGIN must use HTTPS' }), 'startup_failed');
+});
