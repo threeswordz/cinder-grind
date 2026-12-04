@@ -1,3 +1,4 @@
+import {assertXpBillingRehearsalEvidence} from './xp-billing-release-contract.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -29,4 +30,18 @@ test('exact new migration inventory and historical blob preservation; no native 
  assert.throws(()=>verifyXpBillingMigrationSource(names,false));
  assert.throws(()=>verifyXpBillingMigrationSource([...names,names[0]],true));
  assert.throws(()=>verifyXpBillingMigrationSource(names,true,()=>Buffer.from('changed')));
+});
+
+test('XP/billing rehearsal evidence requires installed history, rollback and restricted HTTP on the exact tree',()=>{
+ const tree='a'.repeat(40);
+ const xpBilling={releaseTree:tree,historicalPreservation:'PASS',rollbackPreservation:'PASS',restrictedRuntimeAcceptance:'PASS'};
+ const migrationNames=Object.keys(xpBillingMigrationBlobs);
+ assert.doesNotThrow(()=>assertXpBillingRehearsalEvidence({xpBilling,migrationNames},tree,true));
+ assert.throws(()=>assertXpBillingRehearsalEvidence({migrationNames},tree,true),/receipt/);
+ assert.throws(()=>assertXpBillingRehearsalEvidence({xpBilling,migrationNames:migrationNames.slice(1)},tree,true),/Incomplete/);
+ assert.throws(()=>assertXpBillingRehearsalEvidence({xpBilling,migrationNames},'b'.repeat(40),true),/receipt/);
+ for(const key of ['historicalPreservation','rollbackPreservation','restrictedRuntimeAcceptance']){
+  assert.throws(()=>assertXpBillingRehearsalEvidence({xpBilling:{...xpBilling,[key]:'HOLD'},migrationNames},tree,true),/receipt/);
+ }
+ assert.throws(()=>assertXpBillingRehearsalEvidence({xpBilling,migrationNames},tree,false),/Unexpected/);
 });

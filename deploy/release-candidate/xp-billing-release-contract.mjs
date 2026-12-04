@@ -93,3 +93,19 @@ export function verifyXpBillingCandidateSource(){
  assert.equal(stripXpBillingSchema(schema).present,true);
  return {sourceContract:'PASS',historicalPreservation:false,releaseAdmission:false,migrations:expected.length};
 }
+
+// The original rehearsal mode continues to describe the historical schema
+// layers. Match the companion XP/billing receipt to the actual candidate tree.
+export function assertXpBillingRehearsalEvidence(evidence, expectedTree, requiresLayer) {
+ const names=evidence.migrationNames?.filter(name=>Object.hasOwn(xpBillingMigrationBlobs,name))??[];
+ if(!requiresLayer){
+  assert.equal(names.length,0,'Unexpected XP/billing rehearsal migrations');
+  assert.equal(evidence.xpBilling,undefined,'Unexpected XP/billing rehearsal receipt');
+  return;
+ }
+ assert.deepEqual(names.sort(),Object.keys(xpBillingMigrationBlobs).sort(),'Incomplete XP/billing rehearsal migrations');
+ assert.match(expectedTree,/^[a-f0-9]{40}$/,'Missing exact XP/billing release tree');
+ assert.deepEqual(evidence.xpBilling,{
+  releaseTree:expectedTree,historicalPreservation:'PASS',rollbackPreservation:'PASS',restrictedRuntimeAcceptance:'PASS',
+ },'Missing exact XP/billing historical or restricted runtime receipt');
+}

@@ -1,3 +1,4 @@
+import {assertXpBillingRehearsalEvidence,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
 import {assertSuccessorReleaseEvidence,migrationBlobs} from './successor-release-preflight.mjs';
 // CI-only controlled two-lane rehearsal scheduler. Every historical release
 // predecessor still runs the unmodified rehearsal and produces the same evidence.
@@ -149,6 +150,9 @@ export async function main() {
       const observed=(proof.migrationNames??[]).filter(n=>Object.hasOwn(migrationBlobs,n)).sort();
       if(JSON.stringify(expected)!==JSON.stringify(observed))throw Error('Missing exact successor historical delta: '+entry.name);
       assertSuccessorReleaseEvidence(proof);
+      const requiresXpBilling=Object.keys(xpBillingMigrationBlobs)
+        .some(n=>delta.includes('apps/api/prisma/migrations/'+n+'/migration.sql'));
+      assertXpBillingRehearsalEvidence(proof,git(['rev-parse','HEAD^{tree}']),requiresXpBilling);
     }
     completed=true;
   } finally {
