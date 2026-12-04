@@ -56,8 +56,11 @@ assert_xp_check_keyless_archive "$set_dir/database.dump"
 
 DATABASE_URL="$RESTORE_DATABASE_URL" DEPLOYMENT_MODE=fresh node apps/api/scripts/verify-production-target.mjs
 
-started_epoch="$(date +%s)"
-started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# Capture epoch and ISO representation in one UTC clock sample. Separate date
+# calls can straddle a second and invalidate the exact receipt duration join.
+started_sample="$(date -u '+%s %Y-%m-%dT%H:%M:%SZ')"
+read -r started_epoch started_at <<< "$started_sample"
+[[ "$started_epoch" =~ ^[0-9]+$ && "$started_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail "restore start clock sample invalid"
 
 PGPASSFILE="$restore_pgpass_file" pg_restore --exit-on-error --no-owner --no-privileges --dbname="$native_restore_database_url" < "$set_dir/database.dump"
 
@@ -107,8 +110,10 @@ if [[ -f apps/api/dist/authorization/xp-database-pair.js ]]; then
     xp_restore_fingerprint=""
   fi
 fi
-completed_epoch="$(date +%s)"
-completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+completed_sample="$(date -u '+%s %Y-%m-%dT%H:%M:%SZ')"
+read -r completed_epoch completed_at <<< "$completed_sample"
+[[ "$completed_epoch" =~ ^[0-9]+$ && "$completed_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail "restore completion clock sample invalid"
+[[ "$completed_epoch" -ge "$started_epoch" ]] || fail "restore clock moved backwards; no physical receipt produced"
 duration_seconds="$((completed_epoch - started_epoch))"
 evidence_file="$set_dir/restore-drill-evidence.json"
 
