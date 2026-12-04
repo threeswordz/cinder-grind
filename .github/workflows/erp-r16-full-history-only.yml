@@ -26,7 +26,7 @@ jobs:
       - name: Check out exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 38ae16538640b382d9d555f4d60fc2b42a966ace
+          ref: 9f892cda5d010eacd80fb9ffa189918859359023
           fetch-depth: 0
           persist-credentials: false
       - name: Install pinned pnpm
@@ -40,8 +40,8 @@ jobs:
           node-version: 24.21.0
       - name: Execute existing eight historical rehearsals
         env:
-          RELEASE_COMMIT: 38ae16538640b382d9d555f4d60fc2b42a966ace
-          EXPECTED_TREE: 560690cee0d8c858ee442d155b48f18530903c17
+          RELEASE_COMMIT: 9f892cda5d010eacd80fb9ffa189918859359023
+          EXPECTED_TREE: af3e744bada982a99c265232efbbda4546e2d031
           RC_BASE_DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@127.0.0.1:5432/construction_erp?schema=public
           RC_NON_PRODUCTION_CONFIRMED: 'YES'
           RC_ENVIRONMENT: ci
