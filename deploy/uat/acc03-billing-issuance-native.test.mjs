@@ -174,20 +174,14 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   await assert.rejects(db.clientInvoice.update({where:{id:f.invoice.id},data:{state:'APPROVED'}}));
   await assert.rejects(db.clientInvoiceItem.update({where:{id:f.item.id},data:{amount:'1.00'}}));
   assert.equal(await db.clientReceiptAllocation.count(),0);assert.equal(await db.glJournal.count(),0);
-  // Run the exact rollback-only candidate inside the already identity-checked
-  // owned fixture. No Prisma migration, real posting, or service activation.
+  // Verify the durable forward migration uses the exact previously tested insert body.
   const candidate=readFileSync(new URL('./acc03-client-receipt-guard-candidate.sql',import.meta.url),'utf8');
-  const begin='BEGIN ISOLATION LEVEL SERIALIZABLE;\n';
-  const boundary='\n$preflight$;\n';
-  const end='\n$$ LANGUAGE plpgsql;\n';
-  assert.equal(candidate.split(begin).length,2);
-  const body=candidate.split(begin)[1];
-  assert.equal(body.split(boundary).length,2);
-  const [preflight,rest]=body.split(boundary);
-  assert.equal(rest.split(end).length,2);
-  const [guard,tail]=rest.split(end);
-  assert.ok(preflight.startsWith('DO $preflight$\n')&&guard.startsWith('CREATE OR REPLACE FUNCTION public.erp_client_receipt_allocation_insert_guard()'));
-  assert.ok(tail.trimEnd().endsWith('ROLLBACK;'));
+  const body=candidate.split('CREATE OR REPLACE FUNCTION public.erp_client_receipt_allocation_insert_guard()\nRETURNS trigger AS $$\n')[1].split('\n$$ LANGUAGE plpgsql;')[0];
+  const installed=await db.$queryRaw`SELECT p.prosrc AS source,p.prosecdef AS "securityDefiner" FROM pg_catalog.pg_proc p WHERE p.oid='public.erp_client_receipt_allocation_insert_guard()'::pg_catalog.regprocedure`;
+  assert.equal(installed.length,1);assert.equal(installed[0].source.trim(),body.trim());assert.equal(installed[0].securityDefiner,false);
+  const transition=await db.$queryRaw`SELECT t.tgenabled AS enabled,t.tgtype::integer AS type,p.prosecdef AS "securityDefiner" FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid WHERE t.tgrelid='public.payments'::pg_catalog.regclass AND t.tgname='acc03_client_receipt_transition_guard'`;
+  assert.deepEqual(transition,[{enabled:'O',type:19,securityDefiner:false}]);
+  // Only synthetic payment rows and permission changes below are rolled back.
   const rollback=Error('ACC03_RECEIPT_GUARD_ROLLBACK');
   await assert.rejects(db.$transaction(async tx=>{
     // The fixture-level authority row is advanced before a synthetic grant.
@@ -196,8 +190,12 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
     const issuerRole=await tx.role.findFirstOrThrow({where:{companyId:f.company.id,roleCode:'FINANCE_OFFICER'}});
     const createPermission=await tx.permission.findUniqueOrThrow({where:{permissionCode:'finance.payment.create'}});
     await tx.rolePermission.create({data:{roleId:issuerRole.id,permissionId:createPermission.id}});
-    await tx.$executeRawUnsafe(preflight+boundary);
-    await tx.$executeRawUnsafe(guard+end);
+    const managerRole=await tx.role.findFirstOrThrow({where:{companyId:f.company.id,roleCode:'MANAGEMENT'}});
+    for(const [roleId,permissionCode] of [[issuerRole.id,'finance.payment.submit'],[managerRole.id,'finance.payment.approve']]){
+      const permission=await tx.permission.findUniqueOrThrow({where:{permissionCode}});
+      await tx.rolePermission.create({data:{roleId,permissionId:permission.id}});
+    }
+    const workflow=await tx.approvalWorkflow.create({data:{companyId:f.company.id,workflowCode:'SYN_ACC03_PAY',entityType:'PAYMENT',workflowName:'Synthetic payment',steps:{create:{stepNo:1,stepName:'Synthetic independent checker',requiredApprovals:1,stepRoles:{create:{roleId:managerRole.id}}}}}});
     const paymentDraft=async(n,amount,customerId=f.customer.id)=>tx.payment.create({data:{
       companyId:f.company.id,projectId:f.project.id,customerId,paymentDirection:'INBOUND',
       paymentNumber:'PAY2612-'+String(n).padStart(3,'0'),paymentDate:date('2026-12-03'),
@@ -223,16 +221,46 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
     await assert.rejects(payments.assertTargetCapacity(tx,wrong,'CLIENT_INVOICE',f.invoice.id,new Prisma.Decimal('0.01')),invalid('PAYMENT_CLIENT_TARGET_INVALID'));
     await rejected(()=>allocate(wrong,'0.01'),'PAYMENT_CLIENT_TARGET_INVALID');
     assert.equal(await tx.clientReceiptAllocation.count(),1);
+    const duplicate=async()=>{
+      const prior=await tx.auditLog.findFirstOrThrow({where:{companyId:f.company.id,entityId:f.invoice.id,action:'BILLING_ISSUED'}});
+      await tx.auditLog.create({data:{companyId:prior.companyId,entityId:prior.entityId,entityType:prior.entityType,action:prior.action,actorUserId:prior.actorUserId,newValues:prior.newValues}});
+    };
+    // Run direct SQL negative transitions under savepoints, without relying on
+    // service prechecks or allowing an invalid approval to be retained.
+    const denyTransition=async(state)=>{
+      await tx.$executeRawUnsafe('SAVEPOINT acc03_transition_negative');
+      try{
+        await duplicate();
+        await rejected(()=>tx.payment.update({where:{id:valid.id},data:{state}}),'PAYMENT_CLIENT_TARGET_INVALID');
+      }finally{
+        await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT acc03_transition_negative');
+        await tx.$executeRawUnsafe('RELEASE SAVEPOINT acc03_transition_negative');
+      }
+    };
+    await denyTransition('SUBMITTED');
+    const submitted=await payments.submitWithin(tx,{auth:{...f.issuerAuth,permissions:[...f.issuerAuth.permissions,'finance.payment.submit']}},valid.id,workflow.workflowCode,randomUUID());
+    assert.equal(submitted.state,'SUBMITTED');
+    await denyTransition('APPROVED');
+    const approvals=new ApprovalService(db);
+    await approvals.approve(submitted.approvalInstanceId,{...f.auth,permissions:[...f.auth.permissions,'finance.payment.approve']},f.issuerAuth.userId,'Synthetic approved receipt',async approvalTx=>{
+      const locked=await approvalTx.payment.findUniqueOrThrow({where:{id:valid.id}});
+      await payments.assertAllAllocationsValid(approvalTx,locked);
+      const decision=await payments.retainedDecisionEvidence(approvalTx,submitted.approvalInstanceId,f.auth.userId,'APPROVE');
+      await approvalTx.payment.update({where:{id:valid.id},data:{state:'APPROVED',approvedByUserId:decision.actionByUserId,approvedAt:decision.actionAt,decidedAt:decision.actionAt}});
+    },tx);
+    assert.equal((await tx.payment.findUniqueOrThrow({where:{id:valid.id}})).state,'APPROVED');
+    const settled=await ar.readAccountsReceivable(tx,f.auth,f.project.id);
+    assert.equal(settled.length,1);assert.equal(settled[0].allocatedAmount.toFixed(2),'90071992547409.94');
+    assert.equal(settled[0].outstandingAmount.toFixed(2),'0.00');
     assert.equal(await tx.glJournal.count(),0);
     throw rollback;
   },{isolationLevel:'Serializable',timeout:30000}),e=>e===rollback);
   assert.equal(await db.payment.count(),0);
   assert.equal(await db.clientReceiptAllocation.count(),0);
   assert.equal(await db.glJournal.count(),0);
-  // The rollback must restore the old APPROVED-only database guard.
-  const restored=await db.$queryRaw`SELECT prosrc FROM pg_proc WHERE oid='public.erp_client_receipt_allocation_insert_guard()'::regprocedure`;
-  assert.equal(restored.length,1);assert.ok(restored[0].prosrc.includes('invoice_row."state" <> \'APPROVED\''));
-  console.log('ACC03_RECEIPT_GUARD_DISPOSABLE_DELTA_PASS: candidate exercised and rolled back');
+  const retained=await db.$queryRaw`SELECT p.prosrc AS source FROM pg_catalog.pg_proc p WHERE p.oid='public.erp_client_receipt_allocation_insert_guard()'::pg_catalog.regprocedure`;
+  assert.equal(retained[0].source.trim(),body.trim());
+  console.log('ACC03_RECEIPT_MIGRATION_DELTA_PASS: migrated guards, direct denial and synthetic lifecycle rollback');
   await db.userSession.update({where:{id:f.issuerAuth.sessionId},data:{revokedAt:new Date()}});
   await assert.rejects(issuance.issue(issuerContext,request),invalid('XP_AUTHORITY_DENIED'));
   assert.equal(await db.clientBillingIssuance.count(),1);
@@ -245,7 +273,7 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   await assert.rejects(ar.exportAccountsReceivable(context,f.project.id),invalid('AR_ISSUANCE_INTEGRITY_HOLD'));
   assert.equal(await db.auditLog.count({where:{companyId:f.company.id,entityType:'PROJECT',entityId:f.project.id,action:'EXPORT_ACCOUNTS_RECEIVABLE'}}),exportsBefore);
   console.log('ACC03_AR_CONSUMER_DELTA_PASS: shared JSON/CSV, exact amounts and evidence hold');
-  console.log('ACC03_PAYMENT_CONSUMER_DELTA_PASS: options, locked capacity and full allocation recheck; DB guard rolled back');
+  console.log('ACC03_PAYMENT_CONSUMER_DELTA_PASS: options, locked capacity and full allocation recheck; synthetic rows rolled back');
   console.log('ACC03_CANONICAL_ISSUANCE_NATIVE_PASS: synthetic issuance and readback eligibility; operational release/payment/GL remain held');
  }finally{await db.$disconnect();}
 });
