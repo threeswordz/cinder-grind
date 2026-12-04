@@ -842,7 +842,7 @@ export const cashFlowApi = {
     return apiUrl('/finance/projects/' + encodeURIComponent(projectId) + '/cash-flow/export' + (query.toString() ? '?' + query.toString() : ''));
   },
   projects: () =>
-    apiRequest<Data<FinanceProject[]>>('/finance/cash-flow-projects'),
+    apiRequest<Data<FinanceProject[]>>('/finance/cash-flow-projects',{cache:'no-store'}),
   report: (
     projectId: string,
     filters: { fromDate?: string; toDate?: string } = {},
@@ -852,7 +852,7 @@ export const cashFlowApi = {
     if (filters.toDate) query.set('toDate', filters.toDate);
     const suffix = query.toString() ? '?' + query.toString() : '';
     return apiRequest<Data<ProjectCashFlowReport>>(
-      '/finance/projects/' + projectId + '/cash-flow' + suffix,
+      '/finance/projects/' + projectId + '/cash-flow' + suffix,{cache:'no-store'},
     );
   },
 };

@@ -24,7 +24,8 @@ import { filterFinanceBalances, isBalanceListFilter, summarizeFinanceBalances, t
 
 import { summarizeRetention, retentionBalanceAvailable } from './retention-summary';
 import {SupplierEvidencePanel} from './SupplierEvidencePanel';
-import { reconcileCashFlow } from './cash-flow-reconcile';
+import { reconcileCashFlowRegister } from './cash-flow-reconcile';
+import {freshPaymentRead} from './payment-action-context';
 
 function money(currency: string, value: string | null | undefined) {
   return currency + ' ' + (value ?? '0.00');
@@ -105,36 +106,39 @@ export function FinanceReportingWorkspace({
           : canAr
             ? clientFinanceApi.accountsReceivableProjects()
             : clientFinanceApi.accountsPayableProjects(),
-    enabled: hasAccess,
+    enabled: hasAccess,retry:false,refetchOnMount:'always',refetchOnWindowFocus:'always',
   });
+  const projectRows=freshPaymentRead(projects,hasAccess);
+  const projectReadable=!!projectRows?.some(p=>p.id===projectId);
 
   useEffect(() => {
-    const rows = projects.data?.data ?? [];
+    if(!projectRows)return;
+    const rows = projectRows;
     if (!projectId && rows[0]) setProjectId(rows[0].id);
     if (projectId && !rows.some((project) => project.id === projectId)) {
       setProjectId(rows[0]?.id ?? '');
     }
-  }, [projectId, projects.data]);
+  }, [projectId, projectRows]);
 
   const ap = useQuery({
     queryKey: ['v06e-report-ap', projectId],
     queryFn: () => clientFinanceApi.accountsPayable(projectId),
-    enabled: canAp && Boolean(projectId),
+    enabled: canAp && projectReadable,
   });
   const ar = useQuery({
     queryKey: ['v06e-report-ar', projectId],
     queryFn: () => clientFinanceApi.accountsReceivable(projectId),
-    enabled: canAr && Boolean(projectId),
+    enabled: canAr && projectReadable,
   });
   const payments = useQuery({
     queryKey: ['v06e-report-payments', projectId],
     queryFn: () => paymentApi.list(projectId),
-    enabled: canPayment && Boolean(projectId),
+    enabled: canPayment && projectReadable,retry:false,refetchOnMount:'always',refetchOnWindowFocus:'always',
   });
   const retention = useQuery({
     queryKey: ['v06e-report-retention', projectId],
     queryFn: () => retentionApi.list(projectId),
-    enabled: canRetention && Boolean(projectId),
+    enabled: canRetention && projectReadable,
   });
   const cashFlow = useQuery({
     queryKey: [
@@ -148,7 +152,7 @@ export function FinanceReportingWorkspace({
         ...(cashFromDate ? { fromDate: cashFromDate } : {}),
         ...(cashToDate ? { toDate: cashToDate } : {}),
       }),
-    enabled: canPayment && Boolean(projectId),
+    enabled: canPayment && projectReadable,retry:false,refetchOnMount:'always',refetchOnWindowFocus:'always',
   });
 
   if (!hasAccess) {
@@ -159,13 +163,14 @@ export function FinanceReportingWorkspace({
       </Alert>
     );
   }
-  if (projects.isLoading) return <CircularProgress />;
+  if(!projectRows)return projects.isError||projects.isPaused?<Alert severity="error">Finance Project access unavailable. <Button onClick={()=>void projects.refetch()}>Retry</Button></Alert>:<CircularProgress />;
 
   const reportErrors = [ap, ar, payments, retention, cashFlow].some(
     (query) => query.isError,
   );
-  const cash = cashFlow.isSuccess && !cashFlow.isFetching ? cashFlow.data.data : undefined;
-  const cashReconciled = cash !== undefined && reconcileCashFlow(cash);
+  const cash = freshPaymentRead(cashFlow,canPayment&&projectReadable);
+  const paymentRows=freshPaymentRead(payments,canPayment&&projectReadable);
+  const cashReconciled = cash !== undefined && reconcileCashFlowRegister(projectId,cash,paymentRows,cashFromDate,cashToDate);
   const apRows = canAp && ap.isSuccess ? ap.data.data : [];
   const arRows = canAr && ar.isSuccess ? ar.data.data : [];
   const visibleAp = filterFinanceBalances(apRows, invoiceSearch, balanceFilter, row => [row.supplierInvoiceNumber, row.supplierReference, row.supplier.supplierCode, row.supplier.supplierName, row.currencyCode]);
@@ -189,7 +194,7 @@ export function FinanceReportingWorkspace({
         value={projectId}
         onChange={(event) => setProjectId(event.target.value)}
       >
-        {(projects.data?.data ?? []).map((project) => (
+        {projectRows.map((project) => (
           <MenuItem key={project.id} value={project.id}>
             {project.projectCode} · {project.projectName}
             {!project.isActive ? ' · archived' : ''}
@@ -246,8 +251,8 @@ export function FinanceReportingWorkspace({
       ) : null}
 
       {canPayment && projectId && cashFlow.isFetching ? <CircularProgress size={20} /> : null}
-      {canPayment && cash && !cashReconciled ? (
-        <Alert severity="warning">Cash flow totals and payment details do not reconcile. Report and download withheld until corrected.</Alert>
+      {canPayment && projectReadable && (cashFlow.isError||payments.isError||cashFlow.isPaused||payments.isPaused||(cash&&!cashReconciled)) ? (
+        <Alert severity="warning">Cash flow and current payment register could not be reconciled. Report and download withheld. <Button onClick={()=>void Promise.all([payments.refetch(),cashFlow.refetch()])}>Refresh both</Button></Alert>
       ) : null}
       {canPayment && cash && cashReconciled ? (
         <Card variant="outlined">
@@ -453,12 +458,14 @@ export function FinanceReportingWorkspace({
           <CardContent>
             <Stack spacing={1}>
               <Typography variant="h6">Payment Register</Typography>
-              {(payments.data?.data ?? []).length === 0 ? (
+              {!paymentRows ? (
+                <Typography variant="body2" color="text.secondary">Current Payment register unavailable.</Typography>
+              ) : paymentRows.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
                   No Payments exist for this Project.
                 </Typography>
               ) : (
-                (payments.data?.data ?? []).map((row) => (
+                paymentRows.map((row) => (
                   <Stack
                     key={row.id}
                     direction={{ xs: 'column', md: 'row' }}

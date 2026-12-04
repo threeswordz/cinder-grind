@@ -55,3 +55,47 @@ export function reconcileCashFlow(report: CashReport): boolean {
   return units(report.totals.inflowAmount) === inflow && units(report.totals.outflowAmount) === outflow &&
     units(report.totals.netCashFlow) === net && net === inflow - outflow;
 }
+
+type RegisterPayment={id:string;companyId:string;projectId:string;paymentNumber:string;paymentDate:string;paymentDirection:string;currencyCode:string;amount:string;state:string;cancelledAt:string|null;
+ supplierAllocations:readonly {allocatedAmount:string;supplierInvoice:{id:string}}[];
+ clientAllocations:readonly {allocatedAmount:string;clientInvoice:{id:string}}[];
+ subcontractAllocations:readonly {allocatedAmount:string;subcontractCertification:{id:string}}[]};
+type ScopedCashReport=CashReport&{rows:readonly (CashRow&{paymentNumber:string;paymentDate:string})[]};
+function day(value:string):string|null{
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}(?:T00:00:00\.000Z)?$/.test(value))return null;
+ const date=value.slice(0,10),parsed=new Date(date+'T00:00:00.000Z');
+ return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===date?date:null;
+}
+// Match the existing cash-flow service's final-approved/non-cancelled population
+// and inclusive UI date filters. Separate reads may race; hold rather than infer
+// missing rows or claim that they form a single transactional snapshot.
+export function reconcileCashFlowRegister(projectId:string,report:ScopedCashReport,register:readonly RegisterPayment[]|undefined,fromDate:string,toDate:string):boolean{
+ if(!projectId||!register||!reconcileCashFlow(report)||(fromDate&&day(fromDate)!==fromDate)||(toDate&&day(toDate)!==toDate)||(fromDate&&toDate&&fromDate>toDate))return false;
+ const seen=new Set<string>(),companies=new Set<string>(),included=new Map<string,RegisterPayment>();
+ for(const p of register){
+  const date=day(p.paymentDate);
+  if(!p.id||seen.has(p.id)||p.projectId!==projectId||!p.companyId||!date)return false;
+  seen.add(p.id);companies.add(p.companyId);
+  if(p.state==='APPROVED'&&p.cancelledAt===null&&(!fromDate||date>=fromDate)&&(!toDate||date<=toDate)){
+   if(p.currencyCode!==report.baseCurrencyCode)return false;
+   included.set(p.id,p);
+  }
+ }
+ if(companies.size>1||included.size!==report.rows.length)return false;
+ for(const r of report.rows){
+  const p=included.get(r.id);
+  if(!p||p.paymentNumber!==r.paymentNumber||day(p.paymentDate)!==day(r.paymentDate)||p.paymentDirection!==r.paymentDirection||p.currencyCode!==r.currencyCode||units(p.amount)!==units(r.amount))return false;
+  const trace=new Map<string,bigint>();
+  for(const [type,id,amount] of [
+   ...p.supplierAllocations.map(a=>['SUPPLIER_INVOICE',a.supplierInvoice.id,a.allocatedAmount] as const),
+   ...p.clientAllocations.map(a=>['CLIENT_INVOICE',a.clientInvoice.id,a.allocatedAmount] as const),
+   ...p.subcontractAllocations.map(a=>['SUBCONTRACT_CERTIFICATION',a.subcontractCertification.id,a.allocatedAmount] as const),
+  ]){
+   const key=JSON.stringify([type,id]),value=units(amount);
+   if(!id||trace.has(key)||value===null||value<=0n)return false;
+   trace.set(key,value);
+  }
+  if(trace.size!==r.allocations.length||r.allocations.some(a=>trace.get(JSON.stringify([a.targetType,a.targetId]))!==units(a.allocatedAmount)))return false;
+ }
+ return true;
+}
