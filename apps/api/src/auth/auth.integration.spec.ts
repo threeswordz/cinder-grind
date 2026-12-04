@@ -143,3 +143,46 @@ test('authentication creates, resolves, rotates and revokes a secure session', a
     await prisma.$disconnect();
   }
 });
+
+
+test('email-only login never issues a session for ambiguous active Company identities', async () => {
+  const email = 'ambiguous@example.invalid';
+  const identity = { id: randomUUID(), companyId: randomUUID(), email, passwordHash: 'synthetic-hash' };
+  const other = { ...identity, id: randomUUID(), companyId: randomUUID() };
+  let rows = [identity, other];
+  let verified = 0;
+  let dummy = 0;
+  let issued = 0;
+  const prisma = { user: { findMany: async (query: unknown) => {
+    assert.deepEqual(query, {
+      where: { email, isActive: true, company: { isActive: true } },
+      select: { id: true, companyId: true, email: true, passwordHash: true },
+      take: 2,
+    });
+    return rows;
+  } } } as unknown as PrismaService;
+  const passwords = {
+    verify: async () => { verified++; return true; },
+    consumeVerificationCost: async () => { dummy++; },
+  } as unknown as PasswordService;
+  const sessions = { create: async (candidate: unknown) => {
+    issued++;
+    assert.deepEqual(candidate, identity);
+    return {
+      sessionToken: 'synthetic-session', csrfToken: 'synthetic-csrf', expiresAt: new Date(),
+      user: { id: identity.id, companyId: identity.companyId, email, displayName: 'Synthetic' },
+    };
+  } } as unknown as SessionService;
+  const service = new AuthService(prisma, passwords, sessions);
+  await assert.rejects(() => service.login(email, 'synthetic-password'), UnauthorizedException);
+  rows = [other, identity];
+  await assert.rejects(() => service.login(email, 'synthetic-password'), UnauthorizedException);
+  assert.equal(verified, 0);
+  assert.equal(dummy, 2);
+  assert.equal(issued, 0);
+  rows = [identity];
+  const login = await service.login(email.toUpperCase(), 'synthetic-password');
+  assert.equal(login.user.companyId, identity.companyId);
+  assert.equal(verified, 1);
+  assert.equal(issued, 1);
+});

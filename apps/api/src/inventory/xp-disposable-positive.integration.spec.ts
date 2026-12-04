@@ -354,12 +354,40 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
    assert.deepEqual(await call(buyer,path,'PATCH',editCommand),edited);
    await call(buyer,path,'PATCH',{...editCommand,header:{...editCommand.header,remarks:'Changed replay'}},403);
    assert.deepEqual(await operationRows(editCommand.requestKey),before);
+   // New line-only edit: retain existing row IDs/source/amounts. A stale
+   // fresh request must not mutate the line set or publish a receipt.
+   const current=await call<Order>(buyer,path);
+   const priorLines=await db.purchaseOrderLine.findMany({where:{purchaseOrderId:id},orderBy:{lineNo:'asc'}});
+   assert.equal(priorLines.length,2);
+   const lineId=priorLines[0]!.id;
+   const lineEdit={...key(),expectedUpdatedAt:current.updatedAt,lines:[{lineId,remarks:'Synthetic line readback'}]};
+   const lineEdited=await call<{id:string;updatedAt:string}>(buyer,path,'PATCH',lineEdit);
+   assert.ok(lineEdited.updatedAt>current.updatedAt);
+   const observedLines=await db.purchaseOrderLine.findMany({where:{purchaseOrderId:id},orderBy:{lineNo:'asc'}});
+   assert.deepEqual(observedLines.map(({updatedAt:_updated,remarks,...row})=>({...row,remarks})),
+    priorLines.map(({updatedAt:_updated,remarks,...row})=>({...row,remarks:row.id===lineId?'Synthetic line readback':remarks})));
+   assert.equal((await operationRows(lineEdit.requestKey)).length,1);
+   const stale={...key(),expectedUpdatedAt:current.updatedAt,lines:[{lineId,remarks:'Must not persist'}]};
+   await call(buyer,path,'PATCH',stale,409);
+   assert.deepEqual(await db.purchaseOrderLine.findMany({where:{purchaseOrderId:id},orderBy:{lineNo:'asc'}}),observedLines);
+   assert.equal((await operationRows(stale.requestKey)).length,0);
+   assert.equal((await call<Order>(buyer,path)).updatedAt,lineEdited.updatedAt);
+   t.diagnostic('XP_DRAFT_LINE_READBACK_NATIVE_PASS');
   }
   const approve=async(expectedQuantities=[2,18])=>{
    order=await call<Order>(buyer,path);
    assert.deepEqual(order.lines.map(line=>Number(line.quantity)).sort((x,y)=>x-y),expectedQuantities);
    const submitCommand={...key(),expectedUpdatedAt:order.updatedAt,workflowCode:f.poWorkflow.workflowCode};
    await call(buyer,path+'/submit','POST',submitCommand);
+   if(procurementOnly){
+    const submitted=await db.purchaseOrder.findUniqueOrThrow({where:{id},include:{approvalInstance:true}});
+    assert.equal(submitted.companyId,company.id);assert.equal(submitted.submittedByUserId,buyer.user.id);
+    assert.ok(submitted.submittedAt);assert.equal(submitted.approvalInstanceId,submitted.approvalInstance?.id);
+    assert.equal(submitted.approvalInstance?.companyId,company.id);assert.equal(submitted.approvalInstance?.entityType,'PURCHASE_ORDER');
+    assert.equal(submitted.approvalInstance?.entityId,id);assert.equal(submitted.approvalInstance?.approvalState,'SUBMITTED');
+    assert.equal(submitted.approvalInstance?.completedAt,null);assert.equal((await operationRows(submitCommand.requestKey)).length,1);
+    t.diagnostic('XP_FRESH_SUBMISSION_READBACK_NATIVE_PASS');
+   }
    if(runtimeUrl)await call(buyer,path+'/decision','POST',{action:'APPROVE'},403);
    const decision=await call<{approvalState:string}>(buyerChecker,path+'/decision','POST',{action:'APPROVE'});
    assert.equal(decision.approvalState,'APPROVED');

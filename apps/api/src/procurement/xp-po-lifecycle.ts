@@ -1,4 +1,5 @@
-import {matchesXpPoRevisionCopy} from './xp-po-revision-copy';
+import {matchesXpPoFreshSubmission} from './xp-po-submission-readback';
+import {matchesXpPoRevisionCopy,matchesXpPoDraftLines} from './xp-po-revision-copy';
 import {hasXpPoApprovalAncestry,hasXpRevisionSourceApproval,xpPoApprovalSelect} from '../authorization/xp-po-approval-ancestry';
 import {touchXpRevisionPredecessor} from './xp-po-revision-fence';
 import {hasXpApprovedDemand,xpPrApprovalSelect} from '../authorization/xp-pr-approval-ancestry';
@@ -169,10 +170,15 @@ export async function submitConsolidatedPo(prisma:PrismaService,request:Authenti
   await floors(context,bound);
   if(order.revisionNo>0)await financeGuard(context,bound);
   const instance=await deps.approvals.start({companyId:auth.companyId,entityType:'PURCHASE_ORDER',entityId:order.id,workflowCode},tx);
+  const submittedAt=new Date();
   const changed=await tx.purchaseOrder.updateMany({where:{id:order.id,companyId:auth.companyId,scopeKind:'CONSOLIDATED',
    updatedAt:order.updatedAt,approvalInstanceId:null,submittedAt:null,submittedByUserId:null,cancelledAt:null},
-   data:{approvalInstanceId:instance.id,submittedByUserId:auth.userId,submittedAt:new Date()}});
+   data:{approvalInstanceId:instance.id,submittedByUserId:auth.userId,submittedAt}});
   if(changed.count!==1)conflict('XP_PO_SOURCE_CHANGED');
+  const observed=await tx.purchaseOrder.findFirst({where:{id:order.id,companyId:auth.companyId},select:{
+   id:true,companyId:true,scopeKind:true,projectId:true,approvalInstanceId:true,submittedByUserId:true,submittedAt:true,cancelledAt:true,
+   approvalInstance:{select:{...xpPoApprovalSelect,approvalWorkflowId:true,currentStepNo:true}}}});
+  if(!matchesXpPoFreshSubmission(observed,{companyId:auth.companyId,orderId:order.id,actorUserId:auth.userId,submittedAt,instance}))deny();
   await receipt(context,input,'SUBMIT',digest,order.id);
   await deps.audit.record({auth,entityType:'PURCHASE_ORDER',entityId:order.id,action:'SUBMIT',
    newValues:{poNumber:order.poNumber,revisionNo:order.revisionNo,approvalInstanceId:instance.id,
@@ -301,11 +307,14 @@ export async function editConsolidatedPoDraft(prisma:PrismaService,request:Authe
   for(const id of deletes){
    if((await tx.purchaseOrderLine.deleteMany({where:{id,purchaseOrderId:order.id}})).count!==1)deny();
   }
-  if(added.length){
-   const highest=Math.max(0,...order.lines.map(l=>l.lineNo));
-   const saved=await tx.purchaseOrderLine.createMany({data:added.map((l,i)=>({...l,lineNo:highest+i+1,purchaseOrderId:order.id}))});
-   if(saved.count!==added.length)deny();
+  const highest=Math.max(0,...order.lines.map(l=>l.lineNo));
+  const newLines=added.map((l,i)=>({...l,lineNo:highest+i+1,purchaseOrderId:order.id}));
+  if(newLines.length){
+   const saved=await tx.purchaseOrderLine.createMany({data:newLines});
+   if(saved.count!==newLines.length)deny();
   }
+  const observed=await tx.purchaseOrderLine.findMany({where:{purchaseOrderId:order.id,purchaseOrder:{companyId:auth.companyId}},orderBy:{lineNo:'asc'}});
+  if(!matchesXpPoDraftLines<Prisma.Decimal>([...remaining.values(),...newLines.map(l=>({...l,id:null,expectedDelivery:null,remarks:null}))],observed,order.lines,order.id))deny();
   const affectedProjectIds=[...new Set([...bound.projectIds,...(additional?.projectIds??[])])].sort();
   const saved=await tx.xpPoOperation.create({data:{...pin,affectedProjectIds,editedVersionAt:updatedAt}});
   if(!matchesXpPoEditVersion(saved,pin,input.expectedUpdatedAt,updatedAt,affectedProjectIds))deny();

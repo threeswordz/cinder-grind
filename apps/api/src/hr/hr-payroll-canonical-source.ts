@@ -1,5 +1,5 @@
-import {createPayrollReadinessWorkflow} from './hr-payroll-readiness-workflow';
-import {readPayrollOvertimeCensus,type CensusScope} from './hr-payroll-census';
+import {createPayrollReadinessWorkflow,createCompanyPayrollReadinessWorkflow} from './hr-payroll-readiness-workflow';
+import {readPayrollOvertimeCensus,readPayrollCompanyOvertimeCensus,type PayrollCompanyScope,type CensusScope} from './hr-payroll-census';
 import {prepareSelectedPayrollSources,type SourceSelection} from './hr-payroll-source-set';
 import type {Prisma} from '@prisma/client';
 import {readCurrentAttendanceEvidence} from './attendance-evidence';
@@ -74,4 +74,16 @@ export function createSyntheticPayrollReadinessWorkflow(
   authorize:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
 ){
   return createPayrollReadinessWorkflow(run,authorize,readSyntheticPayrollOvertimeCensus);
+}
+
+/** One authorized Company-period population; member authority is distinct.
+ * No actual payroll role is implied by either synthetic callback. */
+export function createSyntheticCompanyPayrollReadinessWorkflow(
+ run:<T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>Promise<T>,
+ authorizeCompany:(tx:Prisma.TransactionClient,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ authorizeMember:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
+){
+ return createCompanyPayrollReadinessWorkflow(run,authorizeCompany,(tx,actorId,scope,periodStart)=>
+  readPayrollCompanyOvertimeCensus(tx,scope,periodStart,
+   member=>authorizeMember(tx,actorId,member),member=>readSyntheticPayrollOvertimeCensus(tx,member,periodStart)));
 }

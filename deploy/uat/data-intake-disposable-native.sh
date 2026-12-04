@@ -7,6 +7,7 @@ case "${1:-master}" in
   master) fixture_tests=(data-intake-disposable-target.test.mjs) ;;
   --encrypted-recovery) fixture_tests=(../recovery/synthetic-pg-recovery-native.test.mjs) ;;
   --canonical-master) fixture_tests=(data-master-canonical-native.test.mjs) ;;
+  --staged-mapped) fixture_tests=(data-intake-staged-mapped-native.test.mjs) ;;
   --opening-balances) fixture_tests=(data-opening-balance-reconcile.test.mjs) ;;
   --all) fixture_tests=(data-intake-disposable-target.test.mjs data-opening-balance-reconcile.test.mjs) ;;
   *) exit 2 ;;
@@ -65,7 +66,7 @@ unset password PGPASSWORD
 cd "$repo/apps/api"
 ./node_modules/.bin/prisma generate
 ./node_modules/.bin/prisma migrate deploy > "$stage/migrations.log" 2>&1 || { cat "$stage/migrations.log" >&2; exit 1; }
-if [[ "${1:-master}" == --canonical-master || "${1:-master}" == --encrypted-recovery ]]; then
+if [[ "${1:-master}" == --canonical-master || "${1:-master}" == --encrypted-recovery || "${1:-master}" == --staged-mapped ]]; then
   ./node_modules/.bin/tsc -p tsconfig.build.json
   export NODE_ENV=test DATA_INTAKE_CANONICAL_IMPORT_TEST=YES
 fi
@@ -76,3 +77,4 @@ done
 if [[ "${1:-master}" == --encrypted-recovery ]]; then printf '%s\n' DATA_ENCRYPTED_PG_RECOVERY_NATIVE_PASS; fi
 if [[ "${1:-master}" == --canonical-master ]]; then printf '%s\n' DATA_CANONICAL_MASTER_NATIVE_PASS; fi
 if [[ "${1:-master}" == --all ]]; then printf '%s\n' DATA_INTAKE_CONSOLIDATED_NATIVE_PASS; fi
+if [[ "${1:-master}" == --staged-mapped ]]; then printf '%s\n' DATA_STAGED_MAPPED_NATIVE_PASS; fi
