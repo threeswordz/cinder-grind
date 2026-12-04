@@ -9,3 +9,7 @@ test('allowlisted migration and SQLSTATE diagnostics never expose raw private va
  assert.deepEqual(safeHistoricalDiagnostic({code:'ENOENT',path:'/secret'}),['XP_BILLING_HISTORICAL_OS_CODE=ENOENT']);
  assert.deepEqual(safeHistoricalDiagnostic({stderr:'arbitrary private row'}),[]);
 });
+
+test('only exact known invoice guard diagnostics are emitted',()=>{
+ assert.deepEqual(safeHistoricalDiagnostic({stderr:'ERROR: P0001: CLIENT_INVOICE_NUMBER_PERIOD_MISMATCH\nprivate row'}),['XP_BILLING_HISTORICAL_SQLSTATE=P0001','XP_BILLING_HISTORICAL_SEED_GUARD=CLIENT_INVOICE_NUMBER_PERIOD_MISMATCH']);
+});

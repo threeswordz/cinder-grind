@@ -12,7 +12,7 @@ import {verifyXpBillingHistoricalIncrement} from './xp-billing-historical.mjs';
 import {safeHistoricalDiagnostic} from './xp-billing-historical-diagnostic.mjs';
 import {assertHistoricalTables} from './historical-snapshot.mjs';
 import {xpBillingPredecessor,verifyXpBillingCandidateSource} from './xp-billing-release-contract.mjs';
-const expectedRef='refs/heads/work-native-validation-r16-history-diagnostic-20261205';
+const expectedRef='refs/heads/work-native-validation-r16-history-seed-20261205';
 assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');assert.equal(process.env.GITHUB_EVENT_NAME,'push');assert.equal(process.env.GITHUB_REF,expectedRef);assert.equal(process.env.GITHUB_RUN_ATTEMPT,'1');
 assert.ok(!Object.keys(process.env).some(k=>/^(PG|POSTGRES_|DATABASE_|DIRECT_URL$|XP_|DOCKER_|CONTAINER_|CONTAINERS_|PODMAN_|REGISTRY_AUTH_FILE$|NODE_OPTIONS$|NODE_PATH$|PRISMA_|STORAGE_ROOT$|BASH_FUNC_|BASH_ENV$|ENV$)/.test(k)));
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
@@ -104,7 +104,7 @@ function seed(){
   INSERT INTO suppliers(id,company_id,supplier_code,supplier_name,updated_at) VALUES ('${x.supplier}','${x.c}','S1','Historical supplier',now());
   INSERT INTO projects(id,company_id,project_code,project_name,customer_id,contract_value,contract_currency_code,planned_start_date,planned_completion_date,updated_at) VALUES ('${x.p}','${x.c}','P1','Historical project','${x.customer}',123456.78,'THB','2026-01-01','2026-12-31',now());
   INSERT INTO purchase_orders(id,company_id,project_id,supplier_id,po_number,currency_code,created_by_user_id,updated_at) VALUES ('${x.po}','${x.c}','${x.p}','${x.supplier}','HIST-PO','THB','${x.u}',now());
-  INSERT INTO client_invoices(id,company_id,project_id,customer_id,client_invoice_number,invoice_date,currency_code,total_amount,state,create_key,create_payload_hash,created_by_user_id,updated_at) VALUES ('${x.invoice}','${x.c}','${x.p}','${x.customer}','HIST-INV','2026-11-20','THB',0,'DRAFT','history-key',repeat('a',64),'${x.u}',now());
+  INSERT INTO client_invoices(id,company_id,project_id,customer_id,client_invoice_number,invoice_date,currency_code,total_amount,state,create_key,create_payload_hash,created_by_user_id,updated_at) VALUES ('${x.invoice}','${x.c}','${x.p}','${x.customer}','CI2611-001','2026-11-20','THB',0,'DRAFT','history-key',repeat('a',64),'${x.u}',now());
   INSERT INTO roles(id,company_id,role_code,role_name,updated_at) VALUES ('${x.role}','${x.c}','HISTORICAL','Historical role',now());
   INSERT INTO role_permissions(id,role_id,permission_id) SELECT '${x.grant}','${x.role}',id FROM permissions ORDER BY permission_code LIMIT 1;
   INSERT INTO audit_logs(id,company_id,entity_type,entity_id,action,actor_user_id,new_values) VALUES ('${x.audit}','${x.c}','PROJECT','${x.p}','HISTORICAL_WITNESS','${x.u}','{"retained":true}'::jsonb);
@@ -138,6 +138,7 @@ try{
  stage='capture predecessor snapshot';
  const owner=client(primary),before=await snapshot(owner,undefined,false);
  assert.equal(before.migrations.length,191);assert.ok(['companies','users','projects','purchase_orders','client_invoices','role_permissions','audit_logs'].every(n=>Number(before.tables[n].count)>=2),'Populated historical rows required');
+ console.log('XP_BILLING_PREDECESSOR_POPULATED_SNAPSHOT_PASS');
  stage='pre-upgrade paired identities and dump';
  sql(primary,"CREATE ROLE "+runtime+" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+runtimePassword+"'");
  const app=client(primary,runtime,runtimePassword);await assertXpDatabasePair(owner,app,false);
@@ -150,8 +151,10 @@ try{
  const after=await snapshot(owner,before,true);
  assertHistoricalTables(before.tables,after.tables,...Array(18).fill(false),after.proof);
  assert.equal(after.migrations.length,231);for(const m of before.migrations)assert.deepEqual(after.migrations.find(n=>n.migration_name===m.migration_name),m);
+ console.log('XP_BILLING_POPULATED_HISTORY_PRESERVED_PASS');
  stage='restricted distinct login proof';
  grantMinimumHeldRole();await assertXpDatabasePair(owner,app,true);await assert.rejects(assertXpDatabasePair(owner,owner,true),/XP_DATABASE_PAIR_HOLD/);
+ console.log('XP_BILLING_DISTINCT_MINIMUM_RUNTIME_PAIR_PASS');
  stage='restore genuine predecessor';
  sql('postgres','CREATE DATABASE '+rollback);
  pod(['exec',id,'pg_restore','-U','postgres','-d',rollback,'--exit-on-error','--no-owner','--no-privileges','/tmp/erp-xp-history.dump']);

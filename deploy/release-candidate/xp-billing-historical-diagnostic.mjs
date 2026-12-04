@@ -9,6 +9,8 @@ export function safeHistoricalDiagnostic(error){
  if(prisma)out.push('XP_BILLING_HISTORICAL_PRISMA_CODE='+prisma);
  if(state)out.push('XP_BILLING_HISTORICAL_SQLSTATE='+state);
  if(migration)out.push('XP_BILLING_HISTORICAL_MIGRATION='+migration);
+ const seedGuard=raw.match(/\b(CLIENT_INVOICE_NUMBER_PERIOD_MISMATCH|CLIENT_INVOICE_INITIAL_STATE_INVALID)\b/)?.[1];
+ if(seedGuard)out.push('XP_BILLING_HISTORICAL_SEED_GUARD='+seedGuard);
  if(Number.isInteger(error?.status)&&error.status>=0&&error.status<=255)out.push('XP_BILLING_HISTORICAL_CHILD_EXIT='+error.status);
  if(error?.code==='ENOENT'||error?.code==='EACCES'||error?.code==='ETIMEDOUT')out.push('XP_BILLING_HISTORICAL_OS_CODE='+error.code);
  return out;
