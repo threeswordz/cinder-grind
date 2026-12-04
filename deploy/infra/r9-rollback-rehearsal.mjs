@@ -9,6 +9,7 @@ import {fork} from 'node:child_process';
 import {createServer} from 'node:http';
 import {verifyArtifactInventory} from './r6-release-evidence.mjs';
 import {probeLocalHealth} from '../monitoring/local-health-probe.mjs';
+import {rehearseRollbackCompatibility} from './r13-rollback-compatibility.mjs';
 const names=['release.json','migration.sql','web.txt'];
 const prefix='erp-infra-r9-rollback-';
 const deadline=3000;
@@ -85,8 +86,10 @@ export async function rehearseDisposableRollback(input){
   const previous=prepare(root,input.previous);
   completed.push('artifacts-verified');
   stage='compatibility';
-  need(readFileSync(join(current.path,'migration.sql')).equals(readFileSync(join(previous.path,'migration.sql'))),'FIXTURE_MIGRATION_BYTES_DIFFER');
-  completed.push('fixture-migration-bytes-equal');
+  const compatibility=rehearseRollbackCompatibility(readFileSync(join(previous.path,'migration.sql')),readFileSync(join(current.path,'migration.sql')));
+  need(compatibility.code!=='MIGRATION_HISTORY_HOLD','FIXTURE_MIGRATION_BYTES_DIFFER');
+  need(compatibility.status==='DISPOSABLE_ROLLBACK_OPERATOR_GIT_PASS','FIXTURE_ROLLBACK_OPERATOR_HOLD');
+  completed.push('fixture-migration-bytes-equal','fixture-rollback-operator-git-pass');
   const start=async release=>{
    readback(root,release);
    child=fork(fileURLToPath(import.meta.url),['--fixture-child'],{cwd:root,execArgv:[],env:{TMPDIR:dirname(root)},stdio:['ignore','ignore','ignore','ipc']});
@@ -110,7 +113,7 @@ export async function rehearseDisposableRollback(input){
   symlinkSync('releases/'+previous.manifest.source.commit,join(root,'next'));
   renameSync(join(root,'next'),join(root,'current'));readback(root,previous);completed.push('atomic-pointer-readback');
   stage='previous';const rollbackOrigin=await start(previous);await smoke(rollbackOrigin,previous);readback(root,previous);completed.push('previous-smoke-pass');
-  result={status:'DISPOSABLE_ROLLBACK_REHEARSAL_PASS',completed,source:previous.manifest.source,...flags};
+  result={status:'DISPOSABLE_ROLLBACK_REHEARSAL_PASS',completed,source:previous.manifest.source,compatibility,...flags};
  }catch(e){result={status:'HOLD',stage,code:typeof e.message==='string'&&/^FIXTURE_[A-Z_]+$|^POINTER_READBACK_HOLD$/u.test(e.message)?e.message:'FIXTURE_EXECUTION_HOLD',completed,...flags};}
  finally{
   try{await stop(child);}catch{result={status:'HOLD',stage:'cleanup',code:'FIXTURE_STOP_HOLD',completed,...flags};}
