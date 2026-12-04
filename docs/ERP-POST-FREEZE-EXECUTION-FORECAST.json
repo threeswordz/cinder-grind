@@ -1153,7 +1153,7 @@
   },
   "lane3SuccessorBoundary": "ACC02–08 preparation/backlog, separate runtime entry; no implied approval from ACC01",
   "authority": "Owner authorized expanded 7 bounded lanes 29 Nov; first three technical implementation, four preparation; no statutory activation, real grants/posting or Production; 30 Nov accelerated model and duplicate forecast rebaseline authorized #414 comment7258957617, gates unchanged.",
-  "deadlineRisk": "RED. 35.75h above the Dec 7 ceiling of 600h. Eight R16 affected stages and the focused populated upgrade/rollback passed. The full eight-predecessor rehearsal, restricted ERP runtime, retained host and release gates remain open.",
+  "deadlineRisk": "RED. 35.75h above the Dec 7 ceiling of 600h. All eight affected Round 16 stages, the focused populated upgrade and rollback, and all eight historical predecessors passed. The next gate is consolidated Mac validation. Host signer and restored runtime admission, stable full PR CI, independent review, and governed merge remain open.",
   "currentRelease": {
     "pr": 474,
     "head": "edac2c99ce023c9098f59a485e4a060efaca20f3",
