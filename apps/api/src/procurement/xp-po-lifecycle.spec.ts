@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import { matchesXpPoRevisionCopy } from './xp-po-revision-copy';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {ForbiddenException} from '@nestjs/common';
@@ -28,4 +30,20 @@ test('draft edit rejects source reassignment, duplicate line edits and excessive
   await assert.rejects(editConsolidatedPoDraft(db as never,request as never,{} as never,{...input,lines}),ForbiddenException);
  }
  await assert.rejects(editConsolidatedPoDraft(db as never,request as never,{} as never,{...input,header:{vatRatePercent:'100.01'}}),ForbiddenException);
+});
+
+test('revision readback accepts concrete Prisma Decimal and detects exact fractional drift',()=>{
+ const original={id:'old-line',purchaseOrderId:'old',lineNo:1,allocationCompanyId:'company',
+  allocationProjectId:'project',quotationAwardId:'award',purchaseRequestLineId:'pr',
+  rfqId:'rfq',rfqLineId:'rfql',supplierQuotationId:'quote',supplierQuotationLineId:'ql',
+  lineType:'MATERIAL',materialId:'material',materialCodeSnapshot:'M-1',description:'source',
+  uomId:'uom',uomCodeSnapshot:'EA',quantity:new Prisma.Decimal('90071992547409.1234'),
+  unitPrice:new Prisma.Decimal('1.123456'),amount:new Prisma.Decimal('90071992547409.12'),
+  wbsId:null,costCodeId:null,requiredOnSite:null,expectedDelivery:null,remarks:null};
+ const copied={...original,id:'new-line',purchaseOrderId:'new',
+  quantity:new Prisma.Decimal('90071992547409.1234'),unitPrice:new Prisma.Decimal('1.123456'),
+  amount:new Prisma.Decimal('90071992547409.12')};
+ assert.equal(matchesXpPoRevisionCopy([original],[copied],'old','new'),true);
+ assert.equal(matchesXpPoRevisionCopy([original],[{...copied,quantity:new Prisma.Decimal('90071992547409.1235')}],'old','new'),false);
+ assert.equal(matchesXpPoRevisionCopy([original],[{...copied,amount:new Prisma.Decimal('90071992547409.13')}],'old','new'),false);
 });
