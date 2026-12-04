@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {createSyntheticCompanyPayrollReadinessWorkflow as create,createSyntheticPayrollReadinessWorkflow as createSingle,createSyntheticCompanyRosterPayrollReadinessWorkflow as createRoster} from './dist/hr-payroll-canonical-source.js';
+import {createSyntheticCompanyPayrollReadinessWorkflow as create,createSyntheticPayrollReadinessWorkflow as createSingle,createSyntheticCompanyRosterPayrollReadinessWorkflow as createRoster,createSyntheticCompanyAttendancePayrollReadinessWorkflow as createAttendance} from './dist/hr-payroll-canonical-source.js';
 const previous=process.env.NODE_ENV;process.env.NODE_ENV='test';
 test.after(()=>{if(previous===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=previous;});
 const start='2026-12-01';
@@ -34,6 +34,7 @@ async function fixture(fn){
   assert.equal(db.isTransaction,true);const sql=parts.join('?');
   if(sql.includes('current_setting'))return [{level:'serializable'}];
   if(sql.includes('FROM employees e'))return db.prepare(sql.replace(/CAST\(\? AS uuid\)/g,'?')).all(...values).map(r=>({...r,isActive:r.isActive===1?true:r.isActive===0?false:r.isActive}));
+  if(sql.includes('FROM hr_attendance_batches b')&&sql.includes('employmentEmployeeId'))return db.prepare(sql.replace(/CAST\(\? AS (uuid|date)\)/g,'?')).all(...values);
   if(sql.includes('FROM hr_work_request_days')){
    const result=db.prepare(sql.replace(/CAST\(\? AS (uuid|date)\)/g,'?')).all(...values);
    if(sql.includes('SELECT q.employee_id')){populationReads++;return result;}
@@ -115,5 +116,36 @@ test('R12 canonical roster wrapper binds actual Company OT census to all master 
   const reads=f.stats().sourceReads;
   for(const requestId of [f.command.requestId,randomUUID()])assert.equal((await workflow.verify({...f.command,requestId})).reason,'PAYROLL_READINESS_DENIED');
   assert.equal(f.stats().sourceReads,reads);
+ }finally{workflow.close();}
+}));
+
+test('R13 canonical attendance wrapper binds roster, actual OT census and attendance-only scope to one receipt',()=>fixture(async f=>{
+ f.db.exec(`CREATE TABLE employees(id TEXT,company_id TEXT,is_active INTEGER);
+ CREATE TABLE hr_employments(id TEXT,company_id TEXT,employee_id TEXT,current_version INTEGER);
+ CREATE TABLE hr_employment_revisions(id TEXT,company_id TEXT,employment_id TEXT,version INTEGER,start_date TEXT,end_date TEXT);
+ CREATE TABLE hr_attendance_batches(id TEXT,company_id TEXT,project_id TEXT,scope_key TEXT,period_start TEXT,current_version INTEGER);
+ CREATE TABLE hr_attendance_revisions(id TEXT,company_id TEXT,batch_id TEXT,version INTEGER,state TEXT);
+ CREATE TABLE hr_attendance_lines(id TEXT,company_id TEXT,revision_id TEXT,employee_id TEXT,employment_revision_id TEXT,work_date TEXT);
+ CREATE TABLE roster_authority(employee TEXT,allowed INTEGER);`);
+ const a=f.add({actual:0}),b=f.add({projectId:null,kind:'LEAVE'});
+ for(const record of [a,b]){
+  const l=record.line,employmentId=randomUUID();
+  f.db.prepare('INSERT INTO employees VALUES(?,?,1)').run(l.employeeId,f.companyId);
+  f.db.prepare('INSERT INTO roster_authority VALUES(?,1)').run(l.employeeId);
+  f.db.prepare('INSERT INTO hr_employments VALUES(?,?,?,1)').run(employmentId,f.companyId,l.employeeId);
+  f.db.prepare('INSERT INTO hr_employment_revisions VALUES(?,?,?,1,?,NULL)').run(l.employmentRevisionId,f.companyId,employmentId,'2026-01-01');
+  f.db.prepare('INSERT INTO hr_attendance_batches VALUES(?,?,?,?,?,1)').run(l.batchId,f.companyId,l.sourceProjectId,l.sourceProjectId??'OFFICE',start);
+  f.db.prepare('INSERT INTO hr_attendance_revisions VALUES(?,?,?,1,?)').run(l.revisionId,f.companyId,l.batchId,'SUBMITTED');
+  f.db.prepare('INSERT INTO hr_attendance_lines VALUES(?,?,?,?,?,?)').run(l.lineId,f.companyId,l.revisionId,l.employeeId,l.employmentRevisionId,l.workDate);
+ }
+ const authorizeEmployee=async(t,actor,s)=>{assert.equal(f.db.isTransaction,true);return actor===f.actorId&&s.companyId===f.companyId&&f.db.prepare('SELECT allowed FROM roster_authority WHERE employee=?').get(s.employeeId)?.allowed===1;};
+ const workflow=createAttendance(f.run,f.companyAuth,authorizeEmployee,f.memberAuth);
+ try{
+  assert.deepEqual(await workflow.capture(f.command),expected(f.command.requestId));
+  assert.equal(f.stats().memberReads,1);assert.equal(f.stats().sourceReads,3);
+  b.line.endMinute=1081;b.line.recordedMinutes=181;
+  assert.equal((await workflow.verify(f.command)).reason,'PAYROLL_READINESS_SOURCE_CHANGED');
+  f.db.prepare('UPDATE member_authority SET allowed=0 WHERE employee=?').run(b.employeeId);
+  for(const requestId of [f.command.requestId,randomUUID()])assert.equal((await workflow.verify({...f.command,requestId})).reason,'PAYROLL_READINESS_DENIED');
  }finally{workflow.close();}
 }));
