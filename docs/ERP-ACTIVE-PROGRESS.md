@@ -1,5 +1,75 @@
 # Construction ERP — live countdown to 0 hours
 
+## 5 Dec 2026 SGT — Round 15 native cutover and SS02 PASS
+
+**645.75h − 2.5h = 643.25h remaining (592.25h packages + 51h reserve).** 43.25h above Dec7 ceiling600. R15 cumulative distinct new 6.5h; prior R14 2h conditional released once. Actual data-cutover and SS02 canonical HTTP native PASS, owned cleanup. Health failed worktree preparation; fixture correction published, HR/health retry requested. DATA01 stale remaining mirror corrected to canonical planning hours without extra credit. R14 residual .25h, R13 residual1.75h, prior5h held. Prototype8/8; GL3/10; deadline risk RED. [Admission](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7418522879); [actual Actions job](https://github.com/threeswordz/cinder-grind/actions/runs/47383233311/job/145216620906). No formal acceptance, restricted signer, real data/grants, full CI or Production.
+
+| Package | Remaining (h) |
+| --- | ---: |
+| M4-01 | 0 |
+| M4-02 | 0 |
+| M4-03 | 0 |
+| M4-04 | 0 |
+| M4-05 | 0 |
+| M4-06 | 0 |
+| M4-07 | 0 |
+| M4-08 | 0 |
+| M6-01 | 0 |
+| M6-02 | 0 |
+| M6-03 | 0 |
+| M6-04 | 0 |
+| M6-05 | 0 |
+| M7-01 | 0 |
+| M7-02 | 0 |
+| M7-03 | 0 |
+| M8-01 | 0 |
+| M8-02 | 0 |
+| M8-03 | 0 |
+| HR-01 | 0 |
+| HR-02 | 0 |
+| HR-03 | 0 |
+| HR-04 | 59.5 |
+| HR-05 | 22.5 |
+| HR-06 | 28.5 |
+| ACC-01 | 7 |
+| ACC-02 | 40.5 |
+| ACC-03 | 45 |
+| ACC-04 | 42.25 |
+| ACC-05 | 60 |
+| ACC-06 | 21.75 |
+| ACC-07 | 30 |
+| ACC-08 | 7.75 |
+| XP-01 | 1 |
+| XP-02 | 0 |
+| XP-03 | 0.5 |
+| XP-04 | 30 |
+| ROLE-01 | 11 |
+| ROLE-02 | 2.5 |
+| ROLE-03 | 6 |
+| ROLE-04 | 9 |
+| SEC-01 | 2 |
+| SEC-02 | 12 |
+| SEC-03 | 1 |
+| SEC-04 | 0.5 |
+| SEC-05 | 1 |
+| INF-01 | 15 |
+| INF-02 | 1 |
+| INF-03 | 1.5 |
+| INF-04 | 14.5 |
+| INF-05 | 0.5 |
+| DATA-01 | 2.5 |
+| DATA-02 | 0 |
+| DATA-03 | 9.5 |
+| DATA-04 | 7 |
+| LAUNCH-01 | 19.5 |
+| LAUNCH-02 | 31 |
+| LAUNCH-03 | 27 |
+| LAUNCH-04 | 10 |
+| LAUNCH-05 | 12 |
+| Package subtotal | 592.25 |
+| Reserve | 51 |
+| **Total** | **643.25** |
+
 ## 5 Dec 2026 SGT — Round 15 browser batch B PASS
 
 **648.75h − 3h = 645.75h remaining (594.75h packages + 51h reserve).** 45.75h above Dec7 ceiling600. R15 cumulative distinct new 4h; prior R14 2h conditional released once. Three real Chromium synthetic transport journeys PASS; actual disposable launch producer/consumer with 126 checks across nine actors PASS, owned cleanup, independent provenance false. R14 residual .25h, R13 residual1.75h, prior5h held. Prototype8/8; GL3/10; deadline risk RED. [Admission](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7418447385); [actual Actions job](https://github.com/threeswordz/cinder-grind/actions/runs/47382822557/job/145215171606). Remaining native validation not yet admitted; no formal acceptance, restricted signer, real data/grants, full CI or Production.
