@@ -19,6 +19,9 @@ const mapLabels={
 } satisfies Record<Language,Record<string,string>>;
 const clock=(v:number)=>String(Math.floor(v/60)).padStart(2,'0')+':'+String(v%60).padStart(2,'0');
 export function HrOfficeAttendancePanel({user,companyId,language}:{user:CurrentUser;companyId:string;language:Language}){
+  return <OfficeScope key={JSON.stringify([user.id,user.companyId,companyId])} user={user} companyId={companyId} language={language}/>;
+}
+function OfficeScope({user,companyId,language}:{user:CurrentUser;companyId:string;language:Language}){
   const [input,setInput]=useState('');
   const [period,setPeriod]=useState('');
   const t=labels[language];
@@ -59,11 +62,17 @@ function Period({user,companyId,period,language}:{user:CurrentUser;companyId:str
   const save=async()=>{
     if(!preview||!query.isSuccess||query.isFetching||stale||!reason.trim()||busy||lock.current)return;
     lock.current=true;setBusy(true);setError(false);
-    try{await saveOfficeAttendance(companyId,period,{...preview,reason:reason.trim(),requestId});reset();setFile(null);setSaved(true);await query.refetch();}
+    try{
+      const receipt=await saveOfficeAttendance(companyId,period,{...preview,reason:reason.trim(),requestId});
+      if(receipt.version!==preview.expectedVersion+1||(query.data&&receipt.id!==query.data.id))throw new Error('office attendance receipt mismatch');
+      const readback=await query.refetch();
+      if(!readback.isSuccess||readback.data?.id!==receipt.id||readback.data.version!==receipt.version)throw new Error('office attendance readback mismatch');
+      reset();setFile(null);setSaved(true);
+    }
     catch{setError(true);}
     finally{lock.current=false;setBusy(false);}
   };
-  if(query.isError)return <Alert severity="warning">{t.error}</Alert>;
+  if(query.isError)return <Stack spacing={1}><Alert severity="warning">{t.error}</Alert><Button disabled={busy||query.isFetching} onClick={()=>void query.refetch()}>{t.load}</Button></Stack>;
   if(!query.isSuccess)return <Button disabled>…</Button>;
   const rows=preview?.lines??query.data?.lines??[];
   const names=new Map(query.data?.lines.map(l=>[l.employeeId,l.employee.employeeCode+' — '+l.employee.employeeName])??[]);

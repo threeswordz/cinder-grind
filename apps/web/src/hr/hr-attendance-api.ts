@@ -9,11 +9,15 @@ export type OfficePreview=z.infer<typeof preview>;
 export type OfficeImportMapping=Record<'employeeCode'|'workDate'|'startTime'|'endTime'|'workType',string>;
 const route=(companyId:string,period:string)=>'/hr/companies/'+encodeURIComponent(companyId)+'/office-attendance/'+encodeURIComponent(period);
 export async function getOfficeAttendance(companyId:string,period:string){
-  return z.object({data:snapshot.nullable()}).parse(await apiRequest<unknown>(route(companyId,period))).data;
+  const data=z.object({data:snapshot.nullable()}).parse(await apiRequest<unknown>(route(companyId,period))).data;
+  if(data&&data.periodStart.slice(0,10)!==period)throw new Error('office attendance period mismatch');
+  return data;
 }
 export async function previewOfficeAttendance(companyId:string,period:string,csv:string,expectedVersion:number,mapping?:OfficeImportMapping){
-  return z.object({data:preview}).parse(await apiRequest<unknown>(route(companyId,period)+'/preview',
+  const data=z.object({data:preview}).parse(await apiRequest<unknown>(route(companyId,period)+'/preview',
     {method:'POST',body:JSON.stringify({csv,expectedVersion,...(mapping?{mapping}:{})})})).data;
+  if(data.expectedVersion!==expectedVersion)throw new Error('office attendance preview version mismatch');
+  return data;
 }
 export async function saveOfficeAttendance(companyId:string,period:string,value:OfficePreview&{requestId:string;reason:string}){
   return z.object({data:z.object({id:z.string().uuid(),version:z.number().int().positive()})}).parse(

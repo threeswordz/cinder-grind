@@ -19,7 +19,7 @@ const {DatabaseSync}=require('node:sqlite');
 function fixture(){
  const db=new DatabaseSync(':memory:');
  db.exec('CREATE TABLE source (kind TEXT, id TEXT, companyId TEXT, doc TEXT, PRIMARY KEY(kind,id,companyId))');
- const put=(kind,v)=>db.prepare('INSERT INTO source VALUES (?,?,?,?)').run(kind,v.id,v.companyId,JSON.stringify(v));
+ const put=(kind,v)=>db.prepare('INSERT INTO source VALUES (?,?,?,?)').run(kind,v.id,v.companyId,JSON.stringify(kind==='audit'?{...v,actorUser:{id:v.actorUserId,companyId:v.companyId}}:v));
  const ap={...inv,projectId:'p',updatedAt:stamp};
  put('invoice',ap);put('approval',approval);put('audit',apRow);put('audit',assetRow(versions[0]));put('audit',assetRow(versions[1]));
  put('audit',{...apRow,companyId:'foreign',actorUserId:'foreign-checker'});
@@ -32,9 +32,10 @@ function fixture(){
   const matched=source.filter(row=>Object.entries(q.where).every(([k,v])=>row[k]===v));
   return matched.slice(0,q.take??1).map(row=>Object.fromEntries(Object.keys(q.select).map(k=>[k,/(At)$/.test(k)&&row[k]!==null?new Date(row[k]):row[k]])));
  };
- const tx={supplierInvoice:{findFirst:async q=>{assert.equal(q.where.projectId,'p');return read('invoice',q)[0]??null}},approvalInstance:{findFirst:async q=>{assert.deepEqual(q.where,{id:'a',companyId:'c',entityType:'SUPPLIER_INVOICE',entityId:'i'});return read('approval',q)[0]??null}},auditLog:{findMany:async q=>{assert.equal(q.take,101);assert.deepEqual(q.orderBy,{id:'asc'});assert.equal(q.select.newValues,q.where.entityType==='EQUIPMENT_ASSET_REGISTER'?true:undefined);return read('audit',q)}}};
+ const tx={supplierInvoice:{findFirst:async q=>{assert.equal(q.where.projectId,'p');return read('invoice',q)[0]??null}},approvalInstance:{findFirst:async q=>{assert.deepEqual(q.where,{id:'a',companyId:'c',entityType:'SUPPLIER_INVOICE',entityId:'i'});return read('approval',q)[0]??null}},auditLog:{findMany:async q=>{assert.equal(q.take,101);assert.deepEqual(q.orderBy,{id:'asc'});assert.equal(q.select.newValues,q.where.entityType==='EQUIPMENT_ASSET_REGISTER'?true:undefined);assert.deepEqual(q.select.actorUser,{select:{id:true,companyId:true}});return read('audit',q)}}};
  db.exec('PRAGMA query_only=ON');db.exec('BEGIN');
  return {db,tx,digest,ap,close(){db.exec('ROLLBACK');db.close()}};
 }
 test('source readers execute scoped queries against read-only relational rows; no foreign receipt, no mutation',async()=>{const f=fixture();try{const before=f.digest();const a=await readApSourceAudit(f.tx,f.ap),b=await readAssetSourceAudit(f.tx,'c','e',versions);assert.equal(a.status,'SOURCE_RECORDED');assert.deepEqual(a.approvalAuditPins.map(p=>p.actorUserId),['checker']);assert.equal(b.status,'SOURCE_RECORDED');assert.equal(b.versionAuditPins.length,2);assert.ok(!JSON.stringify([a,b]).includes('foreign'));assert.equal(f.digest(),before);assert.throws(()=>f.db.exec('DELETE FROM source'),/readonly/i)}finally{f.close()}});
 test('source readers reject stale or foreign anchors before approval or audit read',async()=>{const f=fixture();try{const before=f.digest();await assert.rejects(readApSourceAudit(f.tx,{...f.ap,updatedAt:new Date('2026-12-03T00:00:00Z')}),/ACC_SOURCE_AUDIT_INVALID/);await assert.rejects(readApSourceAudit({...f.tx,supplierInvoice:{findFirst:async()=>({...f.ap,companyId:'foreign'})}},f.ap),/ACC_SOURCE_AUDIT_INVALID/);assert.equal(f.digest(),before)}finally{f.close()}});
+test('both canonical audit readers deny scoped rows with foreign, missing or mismatched linked actor',async()=>{const f=fixture();try{for(const actorUser of [null,{id:'other',companyId:'c'},{id:'checker',companyId:'foreign'}]){const tx={...f.tx,auditLog:{findMany:async q=>(await f.tx.auditLog.findMany(q)).map(r=>({...r,actorUser}))}};await assert.rejects(readApSourceAudit(tx,f.ap),/ACC_SOURCE_AUDIT_INVALID/);await assert.rejects(readAssetSourceAudit(tx,'c','e',versions),/ACC_SOURCE_AUDIT_INVALID/);}}finally{f.close()}});

@@ -19,7 +19,7 @@ import { PaymentRunPreview } from './PaymentRunPreview';
 import {paymentRunRevision,reviewedRunCommand,assertReviewedRunReceipt,formatRunSatang,type ReviewedRunMember} from './payment-run-preview';
 import { PaymentRunHistoryPanel } from './PaymentRunHistoryPanel';
 import {subscribeRuns,pendingRunState,retainRun,beginRunSend,finishRunSend,releaseRun,canReadPendingRun} from './payment-run-custody';
-import { paymentActionContext, freshPaymentRead, scopedPaymentRead, type PaymentAction } from './payment-action-context';
+import { paymentActionContext, freshPaymentRead, scopedPaymentList, scopedListedPaymentRead, type PaymentAction } from './payment-action-context';
 import { requirePaymentReceipt } from './payment-command-receipt';
 import {subscribeCreates,pendingCreateState,canSendCreate,discardCreate,submitCreate,type DraftBody,type DraftInput} from './payment-create-custody';
 import {
@@ -172,7 +172,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     enabled: projectReadable, retry:false, refetchOnMount:'always', refetchOnWindowFocus:'always',
   });
 
-  const paymentRows=freshPaymentRead(payments,projectReadable);
+  const paymentRows=scopedPaymentList(payments,projectReadable,projectId);
+  const listedPayment=paymentRows?.find(row=>row.id===paymentId);
   const optionData=freshPaymentRead(options,projectReadable);
 
   useEffect(() => {
@@ -180,8 +181,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       !initialProjectId ||
       projectId !== initialProjectId ||
       !initialPaymentId ||
-      !payments.isSuccess ||
-      payments.isFetching
+      !paymentRows
     ) {
       return;
     }
@@ -191,16 +191,14 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       resolveLinkedRecordId(
         initialPaymentId,
         projectId,
-        payments.data?.data ?? [],
+        paymentRows,
       ),
     );
   }, [
     initialProjectId,
     initialPaymentId,
     projectId,
-    payments.isSuccess,
-    payments.isFetching,
-    payments.data,
+    paymentRows,
   ]);
 
   useEffect(() => {
@@ -215,10 +213,10 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const detail = useQuery({
     queryKey: ['finance-payment', paymentId],
     queryFn: () => paymentApi.detail(paymentId),
-    enabled: projectReadable && Boolean(paymentId), retry:false, refetchOnMount:'always', refetchOnWindowFocus:'always',
+    enabled: projectReadable && Boolean(listedPayment), retry:false, refetchOnMount:'always', refetchOnWindowFocus:'always',
   });
 
-  const scopedDetail = scopedPaymentRead(detail,projectReadable,projectId,paymentId);
+  const scopedDetail = scopedListedPaymentRead(detail,projectReadable,projectId,paymentId,listedPayment);
   const freshDetail = Boolean(scopedDetail);
   const assertReviewedAction = (action: PaymentAction) => {
     if (!scopedDetail || !paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy:false,permissions},action)) throw new Error('Payment is no longer available for this action. Reload and review it again.');
@@ -753,6 +751,10 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
           onReview={selectPayment} />
       ) : null}
 
+      {projectReadable&&<Stack spacing={1}>
+        <Button disabled={busy||payments.isFetching} onClick={()=>void payments.refetch()}>Refresh recorded payments</Button>
+        {!paymentRows&&!payments.isFetching&&<Alert severity="warning">Current recorded payments unavailable. Refresh and inspect records before relying on payment evidence.</Alert>}
+      </Stack>}
       <TextField
         select
         label="Payment"
@@ -771,7 +773,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       {projectId && currentProject ? <PaymentRunHistoryPanel key={projectId} projectId={projectId} busy={busy} onReview={selectPayment} /> : null}
 
       {paymentId && detail.isFetching ? <CircularProgress /> : null}
-      {paymentId && projectReadable && (detail.isError || detail.isPaused) ? <Alert severity="error">Current payment unavailable. <Button onClick={()=>void detail.refetch()}>Retry</Button></Alert> : null}
+      {listedPayment && projectReadable && (detail.isError || detail.isPaused || (detail.isSuccess&&!detail.isFetching&&!scopedDetail)) ? <Alert severity="error">Current payment unavailable. <Button disabled={busy} onClick={()=>void detail.refetch()}>Retry</Button></Alert> : null}
 
       {canSubmit && projectReadable && paymentRows ? (
         <Card variant="outlined">

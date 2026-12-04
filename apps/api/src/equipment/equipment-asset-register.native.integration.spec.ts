@@ -149,6 +149,29 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
   assert.equal(custodyBefore.length,1);
   assert.equal(custodyBefore[0]?.id,loan.id);
   assert.equal(custodyBefore[0]?.returnedOn,null);
+  // R16: actual scoped custody history HTTP, including confidential borrower
+  // and location fields, must not be returned to another Company/Project or
+  // an actor without custody view. No parent Company or grant mutations.
+  const historyUrl=(await app.getUrl())+'/api/v1/equipment/custody?projectId='+a.id;
+  for(const suffix of ['', '&equipmentId='+tool.id]){
+   const allowed=await fetch(historyUrl+suffix,{headers:{Cookie:'erp_session='+jai.session.sessionToken}});
+   assert.equal(allowed.status,200);
+   assert.equal(allowed.headers.get('cache-control'),'private, no-store');
+   const history=await allowed.json() as {data:{id:string;borrowerName:string;siteLabel:string}[]};
+   assert.equal(history.data.length,1);
+   assert.equal(history.data[0]?.id,loan.id);
+   assert.equal(history.data[0]?.borrowerName,'Store');
+   assert.equal(history.data[0]?.siteLabel,'Block A');
+   for(const [who,status] of [[nancy,403],[other,403],[foreignActor,404]] as const){
+    const deniedResponse=await fetch(historyUrl+suffix,{headers:{Cookie:'erp_session='+who.session.sessionToken}});
+    assert.equal(deniedResponse.status,status);
+    assert.equal(deniedResponse.headers.get('cache-control'),'private, no-store');
+    const body=await deniedResponse.text();
+    assert.ok(!body.includes(loan.id)&&!body.includes(store.employee.id)&&!body.includes('Block A'));
+    assert.equal((JSON.parse(body) as {data?:unknown}).data,undefined);
+   }
+  }
+  console.log('EQUIPMENT_CUSTODY_COMPANY_SCOPED_HISTORY_CONFIDENTIALITY_PASS');
   const custodyAuditWhere={companyId:company.id,entityType:'EQUIPMENT_CUSTODY',entityId:loan.id};
   const custodyAuditBefore=await db.auditLog.findMany({where:custodyAuditWhere,orderBy:{id:'asc'}});
   const custodyAssignment={companyId:company.id,userId:store.user.id,roleId:store.role.id};

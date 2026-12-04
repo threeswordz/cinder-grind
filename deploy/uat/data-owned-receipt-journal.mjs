@@ -33,12 +33,13 @@ export async function createSyntheticReceiptWorkspace(identity){
  need(typeof identity==='string'&&ID.test(identity));const path=await mkdtemp(join(await realpath(tmpdir()),'erp-synthetic-import-journal-'+identity+'-'));
  try{await publish(path,'fixture.identity',{identity});return path;}catch(e){await rm(path,{recursive:true,force:true});throw e;}
 }
-async function checkedWorkspace(path,identity){
+const sameStat=(a,b)=>['dev','ino','size','uid','gid','mode','nlink','mtimeNs','ctimeNs'].every(k=>a[k]===b[k]);
+async function checkedWorkspace(path,identity,observations){
  need(typeof path==='string'&&resolve(path)===path&&await realpath(path)===path&&dirname(path)===await realpath(tmpdir())&&basename(path).startsWith('erp-synthetic-import-journal-'+identity+'-'));
- const d=await lstat(path);need(d.isDirectory()&&d.uid===process.getuid()&&!(d.mode&0o077));
- const m=await readRecord(path,'fixture.identity');need(m?.identity===identity&&Object.keys(m).length===1);
+ const d=await lstat(path,{bigint:true});need(d.isDirectory()&&d.uid===BigInt(process.getuid())&&!(d.mode&0o077n));
+ const m=await readRecord(path,'fixture.identity',observations);need(m?.identity===identity&&Object.keys(m).length===1);return d;
 }
-async function readRecord(path,name){
+async function readRecord(path,name,observations){
  const file=join(path,name);let fd;try{fd=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);}catch(e){if(e.code==='ENOENT')return null;throw e;}
  try{
   const s=await fd.stat({bigint:true});need(s.isFile()&&s.uid===BigInt(process.getuid())&&s.nlink===1n&&!(s.mode&0o077n)&&s.size>0n&&s.size<=8192n);
@@ -47,13 +48,12 @@ async function readRecord(path,name){
   const bytes=Buffer.alloc(Number(s.size)+1);let length=0;
   while(length<bytes.length){const {bytesRead}=await fd.read(bytes,length,bytes.length-length,length);if(bytesRead===0)break;length+=bytesRead;}
   const after=await fd.stat({bigint:true}),named=await lstat(file,{bigint:true});
-  const same=t=>['dev','ino','size','uid','mode','nlink','mtimeNs','ctimeNs'].every(k=>t[k]===s[k]);
-  need(length===Number(s.size)&&same(after)&&same(named));
+  need(length===Number(s.size)&&sameStat(s,after)&&sameStat(s,named));
   const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes.subarray(0,length)),record=JSON.parse(text);
   // Only ENOENT denotes absence. All present records must be canonical
   // objects emitted by publish, including the single terminal newline.
   need(record!==null&&Object.getPrototypeOf(record)===Object.prototype&&JSON.stringify(record)+'\n'===text);
-  return record;
+  observations?.push({file,stat:s});return record;
  }finally{await fd.close();}
 }
 function validateResult(result,v,replay){
@@ -87,9 +87,14 @@ export async function runSyntheticReceiptJournal({workspace,binding:raw,execute}
 export async function readSealedSyntheticReceipt({workspace,binding:raw}={}){
  try{
   const v=binding(structuredClone(raw)),bindingFingerprint=hash(['SYNTHETIC_IMPORT_JOURNAL_V1',v]);
-  await checkedWorkspace(workspace,v.identity);
-  const attempt=await readRecord(workspace,v.correlationId+'.attempt.json'),commit=await readRecord(workspace,v.correlationId+'.commit.json');
+  const observations=[],directory=await checkedWorkspace(workspace,v.identity,observations);
+  const attempt=await readRecord(workspace,v.correlationId+'.attempt.json',observations),commit=await readRecord(workspace,v.correlationId+'.commit.json',observations);
   need(attempt?.bindingFingerprint===bindingFingerprint&&commit?.bindingFingerprint===bindingFingerprint&&Object.keys(attempt).length===1&&Object.keys(commit).length===2&&typeof commit.auditFingerprint==='string'&&SHA.test(commit.auditFingerprint));
+  // Validate the complete pair, not merely each file at its own read time.
+  // A recovery workspace must remain quiescent; this detects observed drift
+  // without claiming an atomic filesystem snapshot or creating any receipt.
+  need(observations.length===3);for(const {file,stat} of observations)need(sameStat(stat,await lstat(file,{bigint:true})));
+  need(sameStat(directory,await lstat(workspace,{bigint:true}))&&await realpath(workspace)===workspace);
   return {status:'SYNTHETIC_SEALED_RECEIPT_READ',bindingFingerprint,auditFingerprint:commit.auditFingerprint,auditCount:v.expectedCount,actualImport:false,productionAuthorized:false};
  }catch{return hold();}
 }

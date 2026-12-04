@@ -155,6 +155,17 @@ export async function run() {
     }),error=>error?.meta?.code==='25006' || /cannot execute UPDATE in a read-only transaction/i.test(String(error?.message)));
     assert.deepEqual(await census(),before);
     console.log('ACC_R15_READ_ONLY_SCOPE_REVOCATION_PASS');
+    // R16: an otherwise scoped extra APPROVE audit row with a foreign actor
+    // must never expose that actor ID or corroborate approval. This is an
+    // offline-owner malformed synthetic source, not a normal writer path.
+    // No mutation of the existing immutable receipts or operational source.
+    await db.auditLog.create({data:{companyId:company.id,entityType:'SUPPLIER_INVOICE',entityId:invoice.id,action:'APPROVE',actorUserId:foreignReader.user.id}});
+    const malformedBefore=await census();
+    await assert.rejects(ap.readWithSourceAudit(maker.auth,a.id,invoice.id),/ACC_SOURCE_AUDIT_INVALID/);
+    await assert.rejects(ap.readWithApprovalActions(maker.auth,a.id,invoice.id),/ACC_SOURCE_AUDIT_INVALID/);
+    assert.equal((await ap.read(maker.auth,a.id,invoice.id)).current.invoiceTotal,amount);
+    assert.deepEqual(await census(),malformedBefore);
+    console.log('ACC_R16_FOREIGN_AUDIT_ACTOR_DENIAL_PASS');
   } finally { await app.close(); }
   console.log('ACC_EXPANSION_R15_NATIVE_PASS');
 }

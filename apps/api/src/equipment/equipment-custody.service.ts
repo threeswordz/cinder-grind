@@ -114,7 +114,9 @@ export class EquipmentCustodyService {
       'l.issued_on AS "issuedOn", l.due_on AS "dueOn", l.condition_out AS "conditionOut", ' +
       'l.issued_by_user_id AS "issuedByUserId", l.returned_on AS "returnedOn", ' +
       'l.condition_in AS "conditionIn", l.returned_by_user_id AS "returnedByUserId", l.created_at AS "createdAt" ' +
-      'FROM equipment_custody_loans l JOIN equipment e ON e.id=l.equipment_id JOIN employees b ON b.id=l.borrower_employee_id ' +
+      'FROM equipment_custody_loans l ' +
+      'JOIN equipment e ON e.id=l.equipment_id AND e.company_id=l.company_id ' +
+      'JOIN employees b ON b.id=l.borrower_employee_id AND b.company_id=l.company_id ' +
       'WHERE l.company_id=$1::uuid AND l.project_id=$2::uuid ' +
       (equipmentId ? 'AND l.equipment_id=$3::uuid ' : '') +
       'ORDER BY l.issued_on DESC, l.created_at DESC LIMIT 100',

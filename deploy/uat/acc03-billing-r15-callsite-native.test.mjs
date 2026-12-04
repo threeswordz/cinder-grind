@@ -11,13 +11,75 @@ function fixtureTarget(env){
  assert.ok(env.NODE_ENV==='test'&&env.ACC03_NATIVE_TEST==='YES'&&typeof identity==='string'&&/^[a-f0-9]{32}$/.test(identity),'ACC03_DISPOSABLE_FIXTURE_REQUIRED');
  assert.ok(env.DATABASE_URL&&env.DATABASE_URL===env.ACC03_FIXTURE_DATABASE_URL&&!env.DIRECT_URL&&!env.XP_MIGRATION_DATABASE_URL,'ACC03_FIXTURE_URL_REQUIRED');
  const url=new URL(env.DATABASE_URL);
- assert.ok(url.protocol==='postgresql:'&&url.hostname==='127.0.0.1'&&url.port&&url.username&&url.password&&url.pathname==='/erp_billing_r15_'+identity&&!url.hash&&['','?schema=public'].includes(url.search),'ACC03_FIXTURE_URL_INVALID');
+ assert.ok(url.protocol==='postgresql:'&&url.hostname==='127.0.0.1'&&url.port&&url.username&&url.password&&url.pathname===(env.ACC03_R16_CONSUMER_TEST==='YES'?'/erp_billing_r16_':'/erp_billing_r15_')+identity&&!url.hash&&['','?schema=public'].includes(url.search),'ACC03_FIXTURE_URL_INVALID');
  assert.ok(address==='127.0.0.1'||isIP(address)===4&&/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(address),'ACC03_FIXTURE_ADDRESS_INVALID');
  return {identity,address,db:url.pathname.slice(1)};
 }
 const invalid=(code)=>error=>error?.getResponse?.()?.code===code;
 const date=value=>new Date(value+'T00:00:00.000Z');
-test('ACC03 R15 actual service call sites: audit integrity, rollback and historical replay',async()=>{
+// R16 only: exercise consumer seams with the same real compiled services and
+// fresh isolated fixture. Do not rerun the accepted R15 scenario in this mode.
+async function verifyConsumerIntegrity({db,f,require,access,audit,confirmation,issuance}){
+ const {ClientInvoiceService}=require('./dist/finance/client-invoice.service.js');
+ const {PaymentService}=require('./dist/finance/payment.service.js');
+ const {ApprovalService}=require('./dist/approval/approval.service.js');
+ const {NumberSequenceService}=require('./dist/administration/number-sequence.service.js');
+ const {Prisma}=require('@prisma/client');
+ const ar=new ClientInvoiceService(db,access,new ApprovalService(db),audit,new NumberSequenceService(db));
+ const payments=new PaymentService(db,access,new ApprovalService(db),audit,new NumberSequenceService(db));
+ const context={auth:f.auth},issuerContext={auth:f.issuerAuth};
+ const selection={projectId:f.project.id,invoiceId:f.invoice.id,sourceDocumentIds:[f.doc.id]};
+ const confirm=async()=>confirmation.confirm(context,{...selection,expectedSnapshotHash:(await confirmation.preview(context,selection)).snapshotHash,requestKey:randomUUID()});
+ const duplicate=async pin=>{
+  const a=await db.auditLog.findFirstOrThrow({where:{companyId:f.company.id,entityId:f.invoice.id,action:'BILLING_CONFIRMATION_EVIDENCE',newValues:{path:['confirmationId'],equals:pin.id}}});
+  await db.auditLog.create({data:{companyId:a.companyId,entityId:a.entityId,entityType:a.entityType,action:a.action,actorUserId:a.actorUserId,newValues:a.newValues}});
+ };
+ const old=await confirm();
+ await db.clientInvoiceItem.update({where:{id:f.item.id},data:{amount:'90071992547409.94'}});
+ const selected=await confirm();
+ await issuance.issue(issuerContext,{projectId:f.project.id,invoiceId:f.invoice.id,confirmationId:selected.id,expectedSnapshotHash:selected.snapshotHash,requestKey:randomUUID()});
+ // Non-selected historical duplicate must not hold the selected issuance.
+ await duplicate(old);
+ const balances=await ar.accountsReceivable(f.auth,f.project.id);
+ assert.equal(balances.length,1);assert.equal(balances[0].id,f.invoice.id);
+ assert.equal(balances[0].outstandingAmount.toFixed(2),'90071992547409.94');
+ const csv=(await ar.exportAccountsReceivable(context,f.project.id)).toString('utf8');
+ assert.ok(csv.includes('90071992547409.94,0.00,90071992547409.94'));
+ assert.ok(!csv.includes(selected.snapshotHash));
+ assert.equal((await payments.options(f.auth,f.project.id)).clientInvoices[0].id,f.invoice.id);
+ const draft=async n=>db.payment.create({data:{
+  companyId:f.company.id,projectId:f.project.id,customerId:f.customer.id,paymentDirection:'INBOUND',
+  paymentNumber:'PAY2612-'+String(n).padStart(3,'0'),paymentDate:date('2026-12-03'),
+  currencyCode:'THB',amount:'1.00',createKey:randomUUID(),createPayloadHash:'e'.repeat(64),createdByUserId:f.issuerAuth.userId
+ }});
+ const p=await draft(1),other=await draft(2);
+ await db.$transaction(async tx=>{
+  await payments.assertTargetCapacity(tx,p,'CLIENT_INVOICE',f.invoice.id,new Prisma.Decimal('1.00'));
+  await tx.clientReceiptAllocation.create({data:{paymentId:p.id,clientInvoiceId:f.invoice.id,allocatedAmount:'1.00'}});
+ },{isolationLevel:'Serializable'});
+ // Corrupt only the selected confirmation audit. Issuance audit stays exact.
+ await duplicate(selected);
+ assert.equal(await db.auditLog.count({where:{companyId:f.company.id,entityId:f.invoice.id,action:'BILLING_ISSUED'}}),1);
+ const exportCount=()=>db.auditLog.count({where:{companyId:f.company.id,entityId:f.project.id,action:'EXPORT_ACCOUNTS_RECEIVABLE'}});
+ const beforeExports=await exportCount();
+ await assert.rejects(ar.accountsReceivable(f.auth,f.project.id),invalid('AR_ISSUANCE_INTEGRITY_HOLD'));
+ await assert.rejects(ar.exportAccountsReceivable(context,f.project.id),invalid('AR_ISSUANCE_INTEGRITY_HOLD'));
+ assert.equal(await exportCount(),beforeExports);
+ await assert.rejects(payments.options(f.auth,f.project.id),invalid('PAYMENT_CLIENT_TARGET_INVALID'));
+ await assert.rejects(db.$transaction(tx=>payments.assertTargetCapacity(tx,other,'CLIENT_INVOICE',f.invoice.id,new Prisma.Decimal('1.00')),{isolationLevel:'Serializable'}),invalid('PAYMENT_CLIENT_TARGET_INVALID'));
+ await assert.rejects(db.$transaction(tx=>payments.assertAllAllocationsValid(tx,p),{isolationLevel:'Serializable'}),invalid('PAYMENT_CLIENT_TARGET_INVALID'));
+ const sqlDenied=e=>String(e?.message).includes('PAYMENT_CLIENT_TARGET_INVALID');
+ await assert.rejects(db.clientReceiptAllocation.create({data:{paymentId:other.id,clientInvoiceId:f.invoice.id,allocatedAmount:'1.00'}}),sqlDenied);
+ await assert.rejects(db.payment.update({where:{id:p.id},data:{state:'SUBMITTED'}}),sqlDenied);
+ assert.equal(await db.clientReceiptAllocation.count(),1);
+ assert.equal((await db.payment.findUniqueOrThrow({where:{id:p.id}})).state,'DRAFT');
+ assert.equal((await db.payment.findUniqueOrThrow({where:{id:other.id}})).state,'DRAFT');
+ assert.equal(await db.glJournal.count(),0);
+ console.log('ACC03_R16_CONSUMER_NATIVE_PASS: selected confirmation corruption holds AR, export, payment options, capacity and SQL receipt guards');
+}
+
+const consumerMode=process.env.ACC03_R16_CONSUMER_TEST==='YES';
+test(consumerMode?'ACC03 R16 selected confirmation consumer integrity':'ACC03 R15 actual service call sites: audit integrity, rollback and historical replay',async()=>{
  const target=fixtureTarget(process.env);
  const require=createRequire(new URL('../../apps/api/package.json',import.meta.url));
  require('reflect-metadata');
@@ -94,6 +156,7 @@ test('ACC03 R15 actual service call sites: audit integrity, rollback and histori
   const audit=new AuditService(db);
   const confirmation=new ClientBillingConfirmationService(db,access,audit);
   const issuance=new ClientBillingIssuanceService(db,access,audit);
+  if(consumerMode){await verifyConsumerIntegrity({db,f,require,access,audit,confirmation,issuance});return;}
   const noAudit={async record(){}};
   const brokenConfirmation=new ClientBillingConfirmationService(db,access,noAudit);
   const brokenIssuance=new ClientBillingIssuanceService(db,access,noAudit);
