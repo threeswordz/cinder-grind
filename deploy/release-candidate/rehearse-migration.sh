@@ -400,9 +400,23 @@ for command_name in git node pnpm tar curl openssl; do
   command -v "$command_name" >/dev/null || fail "required command not found: $command_name"
 done
 
+versioned_previous=""
+rehearsal_current=""
+current_link_owned=false
+if [[ "$xp_billing" == true ]]; then
+  releases_dir="$(dirname "$REPO_ROOT")"
+  [[ "${releases_dir##*/}" == releases && "${REPO_ROOT##*/}" == "$RELEASE_COMMIT" ]] ||
+    fail "XP/billing rehearsal requires an inactive versioned candidate checkout"
+  versioned_previous="$releases_dir/$RC_PREVIOUS_RELEASE_COMMIT"
+  rehearsal_current="$(dirname "$releases_dir")/current"
+  [[ ! -e "$versioned_previous" && ! -L "$versioned_previous" && ! -e "$rehearsal_current" && ! -L "$rehearsal_current" ]] ||
+    fail "XP/billing rehearsal predecessor checkout or current pointer is already occupied"
+fi
+
+
 tmp_root="$(mktemp -d /tmp/construction-erp-v10e-migration.XXXXXX)"
 tool_dir="$tmp_root/pg-bin"
-previous_root="$tmp_root/previous-release"
+previous_root="${versioned_previous:-$tmp_root/previous-release}"
 storage_root="$tmp_root/documents"
 rollback_storage="$tmp_root/rollback-documents"
 recovery_root="$tmp_root/recovery"
@@ -543,6 +557,13 @@ cleanup_resources() {
   [[ -n "$upgrade_pgpass" ]] && rm -f "$upgrade_pgpass"
   [[ -n "$rollback_pgpass" ]] && rm -f "$rollback_pgpass"
   [[ -n "$hr_pgpass" ]] && rm -f "$hr_pgpass"
+  if [[ "$current_link_owned" == true ]]; then
+    if [[ -L "$rehearsal_current" && "$(readlink "$rehearsal_current")" == "$previous_root" ]]; then
+      rm -- "$rehearsal_current" || failed=1
+    else
+      failed=1
+    fi
+  fi
   if [[ "$previous_worktree" == "true" ]]; then
     git worktree remove --force "$previous_root" >/dev/null 2>&1 || failed=1
   fi
@@ -693,6 +714,13 @@ recovery_set="$(tail -n 1 "$tmp_root/recovery-create.log")"
 [[ -d "$recovery_set" ]] || fail "recovery set was not created"
 EXPECTED_RECOVERY_RELEASE_COMMIT="$recovery_release" bash "$recovery_tool_root/deploy/recovery/verify-recovery-set.sh" "$recovery_set"
 recovery_reference="$(basename "$recovery_set")"
+if [[ "$xp_billing" == true ]]; then
+  [[ "$(git -C "$previous_root" rev-parse HEAD)" == "$RC_PREVIOUS_RELEASE_COMMIT" ]] ||
+    fail "Previous release checkout changed before production preparation"
+  ln -sT -- "$previous_root" "$rehearsal_current"
+  current_link_owned=true
+fi
+
 
 runtime_url="$upgrade_url"
 if [[ "$xp_billing" == true ]]; then
