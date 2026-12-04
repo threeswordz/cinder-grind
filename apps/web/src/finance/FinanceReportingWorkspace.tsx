@@ -25,6 +25,7 @@ import { filterFinanceBalances, isBalanceListFilter, summarizeFinanceBalances, t
 import { summarizeRetention, retentionBalanceAvailable } from './retention-summary';
 import {SupplierEvidencePanel} from './SupplierEvidencePanel';
 import { reconcileCashFlowRegister } from './cash-flow-reconcile';
+import {reconcileCashFlowDisplay} from './cash-flow-display-readback';
 import {freshPaymentRead} from './payment-action-context';
 
 function money(currency: string, value: string | null | undefined) {
@@ -170,7 +171,7 @@ export function FinanceReportingWorkspace({
   );
   const cash = freshPaymentRead(cashFlow,canPayment&&projectReadable);
   const paymentRows=freshPaymentRead(payments,canPayment&&projectReadable);
-  const cashReconciled = cash !== undefined && reconcileCashFlowRegister(projectId,cash,paymentRows,cashFromDate,cashToDate);
+  const cashReconciled = cash !== undefined && reconcileCashFlowRegister(projectId,cash,paymentRows,cashFromDate,cashToDate) && reconcileCashFlowDisplay(cash.rows,paymentRows);
   const apRows = canAp && ap.isSuccess ? ap.data.data : [];
   const arRows = canAr && ar.isSuccess ? ar.data.data : [];
   const visibleAp = filterFinanceBalances(apRows, invoiceSearch, balanceFilter, row => [row.supplierInvoiceNumber, row.supplierReference, row.supplier.supplierCode, row.supplier.supplierName, row.currencyCode]);
