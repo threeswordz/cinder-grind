@@ -3,7 +3,7 @@ import { readFileSync, lstatSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const REF = 'refs/heads/work-native-validation-r16-history-20261205';
+export const REF = 'refs/heads/work-native-validation-r16-history-diagnostic-20261205';
 export const REQUEST = 'deploy/uat/ci-disposable-request-r16.json';
 export const HARNESS = Object.freeze(['.github/workflows/erp-disposable-pg-r16.yml', 'deploy/uat/ci-disposable-admission-r16.mjs', 'deploy/uat/ci-disposable-xp-r16.sh', 'deploy/uat/ci-disposable-admission-r16.test.mjs']);
 export const FIXTURES = Object.freeze(['deploy/uat/xp-disposable-positive-native.sh', 'apps/api/src/inventory/xp-disposable-positive.integration.spec.ts']);

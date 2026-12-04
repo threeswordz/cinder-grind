@@ -2,7 +2,7 @@ name: ERP R16 XP/billing historical upgrade and role-pair proof (focused only)
 
 on:
   push:
-    branches: [work-native-validation-r16-history-20261205]
+    branches: [work-native-validation-r16-history-diagnostic-20261205]
 
 permissions:
   contents: read
@@ -55,7 +55,7 @@ jobs:
         working-directory: candidate
         run: |
           bash -n deploy/uat/xp-disposable-positive-native.sh
-          node --test deploy/release-candidate/xp-billing-release-contract.test.mjs deploy/uat/acc03-r16-forward-migration-source.test.mjs deploy/uat/xp-r16-receipt-source.test.mjs deploy/release-candidate/xp-billing-historical.test.mjs
+          node --test deploy/release-candidate/xp-billing-release-contract.test.mjs deploy/uat/acc03-r16-forward-migration-source.test.mjs deploy/uat/xp-r16-receipt-source.test.mjs deploy/release-candidate/xp-billing-historical.test.mjs deploy/release-candidate/xp-billing-historical-diagnostic.test.mjs
       - name: Verify candidate and prepare missing exact PostgreSQL image
         working-directory: transport
         run: bash deploy/uat/ci-disposable-xp-r16.sh ../candidate prepare

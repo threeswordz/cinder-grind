@@ -9,9 +9,10 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {verifyXpBillingHistoricalIncrement} from './xp-billing-historical.mjs';
+import {safeHistoricalDiagnostic} from './xp-billing-historical-diagnostic.mjs';
 import {assertHistoricalTables} from './historical-snapshot.mjs';
 import {xpBillingPredecessor,verifyXpBillingCandidateSource} from './xp-billing-release-contract.mjs';
-const expectedRef='refs/heads/work-native-validation-r16-history-20261205';
+const expectedRef='refs/heads/work-native-validation-r16-history-diagnostic-20261205';
 assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');assert.equal(process.env.GITHUB_EVENT_NAME,'push');assert.equal(process.env.GITHUB_REF,expectedRef);assert.equal(process.env.GITHUB_RUN_ATTEMPT,'1');
 assert.ok(!Object.keys(process.env).some(k=>/^(PG|POSTGRES_|DATABASE_|DIRECT_URL$|XP_|DOCKER_|CONTAINER_|CONTAINERS_|PODMAN_|REGISTRY_AUTH_FILE$|NODE_OPTIONS$|NODE_PATH$|PRISMA_|STORAGE_ROOT$|BASH_FUNC_|BASH_ENV$|ENV$)/.test(k)));
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
@@ -26,10 +27,12 @@ const password=randomBytes(24).toString('hex'),runtimePassword=randomBytes(24).t
 const tmp=mkdtempSync(join(tmpdir(),'erp-xp-history-'));
 const previous=join(tmp,'previous');let id,port,stage='admission',worktree=false,clean=false;
 const clients=[];
-const sql=(database,statement)=>pod(['exec','-i',id,'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres','-d',database],statement);
+const sql=(database,statement)=>pod(['exec','-i',id,'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-U','postgres','-d',database],statement);
 const url=(database,login='postgres',secret=password)=>'postgresql://'+login+':'+secret+'@127.0.0.1:'+port+'/'+database+'?schema=public';
 const client=(database,login,secret)=>{const c=new PrismaClient({datasourceUrl:url(database,login,secret)});clients.push(c);return c;};
-const migrate=(schema,database)=>execFileSync('pnpm',['--filter','@construction-erp/api','exec','prisma','migrate','deploy','--schema',schema],{cwd:resolve('.'),env:{...process.env,DATABASE_URL:url(database),TMPDIR:tmp},stdio:['ignore','pipe','pipe'],timeout:240000});
+// Use the same pinned Prisma executable as the accepted XP launcher. Do not
+// depend on pnpm's argument forwarding or install dependencies in the old tree.
+const migrate=(schema,database)=>execFileSync(resolve('apps/api/node_modules/.bin/prisma'),['migrate','deploy','--schema',schema],{cwd:resolve('apps/api'),env:{...process.env,DATABASE_URL:url(database),TMPDIR:tmp},stdio:['ignore','pipe','pipe'],timeout:240000});
 const sharedOperations=[
  ['purchase_orders','SELECT'],['purchase_orders','UPDATE'],
  ['goods_receipts','SELECT'],['goods_receipts','UPDATE'],
@@ -127,7 +130,12 @@ try{
  const binding=pod(['port',id,'5432/tcp']);assert.match(binding,/^127\.0\.0\.1:[0-9]+$/);port=Number(binding.split(':')[1]);
  stage='install real predecessor migrations';
  migrate(join(previous,'apps/api/prisma/schema.prisma'),primary);
+ assert.equal(sql(primary,'SELECT count(*) FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL'),'191');
+ console.log('XP_BILLING_PREDECESSOR_191_MIGRATIONS_PASS');
+ stage='seed populated predecessor';
  seed();
+ console.log('XP_BILLING_PREDECESSOR_SEED_PASS');
+ stage='capture predecessor snapshot';
  const owner=client(primary),before=await snapshot(owner,undefined,false);
  assert.equal(before.migrations.length,191);assert.ok(['companies','users','projects','purchase_orders','client_invoices','role_permissions','audit_logs'].every(n=>Number(before.tables[n].count)>=2),'Populated historical rows required');
  stage='pre-upgrade paired identities and dump';
@@ -136,6 +144,9 @@ try{
  pod(['exec',id,'pg_dump','-U','postgres','-d',primary,'-Fc','-f','/tmp/erp-xp-history.dump']);
  stage='actual forward upgrade';
  migrate(resolve('apps/api/prisma/schema.prisma'),primary);
+ assert.equal(sql(primary,'SELECT count(*) FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL'),'231');
+ console.log('XP_BILLING_UPGRADE_231_MIGRATIONS_PASS');
+ stage='verify installed historical snapshot';
  const after=await snapshot(owner,before,true);
  assertHistoricalTables(before.tables,after.tables,...Array(18).fill(false),after.proof);
  assert.equal(after.migrations.length,231);for(const m of before.migrations)assert.deepEqual(after.migrations.find(n=>n.migration_name===m.migration_name),m);
@@ -155,11 +166,13 @@ try{
  if(error?.code==='ERR_ASSERTION')console.error('XP_BILLING_HISTORICAL_ASSERTION_HOLD');
  else if(/^XP (runtime role preflight HOLD: [A-Za-z,]+|runtime role preflight: missing or ambiguous catalog result)$/.test(error?.message??''))console.error(error.message);
  else console.error('XP_BILLING_HISTORICAL_EXECUTION_HOLD');
+ for(const line of safeHistoricalDiagnostic(error))console.error(line);
  process.exitCode=1;
 }finally{
  await Promise.allSettled(clients.map(c=>c.$disconnect()));
  if(id)try{assert.equal(pod(['inspect','--format','{{index .Config.Labels "erp.xp.fixture"}}',id]),identity);pod(['rm','-fv',id]);}catch{clean=false;process.exitCode=1;}
- if(worktree)try{git('worktree','remove',previous);}catch{clean=false;process.exitCode=1;}
- try{if(!worktree||clean)rmSync(tmp,{recursive:true,force:true});assert.equal(pod(['--remote=false','ps','-aq','--filter','label=erp.xp.fixture']),'');}catch{clean=false;process.exitCode=1;}
+ let worktreeRemoved=!worktree;
+ if(worktree)try{git('worktree','remove',previous);worktreeRemoved=true;}catch{clean=false;process.exitCode=1;}
+ try{if(worktreeRemoved)rmSync(tmp,{recursive:true,force:true});assert.equal(pod(['--remote=false','ps','-aq','--filter','label=erp.xp.fixture']),'');if(!worktreeRemoved)throw Error('owned worktree cleanup hold');console.log('XP_BILLING_HISTORICAL_OWNED_CLEANUP_PASS');}catch{clean=false;process.exitCode=1;}
 }
 if(clean&&process.exitCode!==1)console.log(JSON.stringify({status:'XP_BILLING_HISTORICAL_NATIVE_PASS',historicalMigrations:191,newMigrations:40,retainedRows:'PASS',privateKeysAbsent:true,zeroNewBusinessGrants:true,rollback:'PASS',distinctRestrictedLogin:true,syntheticMinimumAclOnly:true,fullHistoricalRehearsal:false,systemdSignerVerified:false,releaseAdmission:false,cleanup:'PASS'}));
