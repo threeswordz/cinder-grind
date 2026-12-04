@@ -122,6 +122,8 @@ GRANT SELECT (document_id, employee_id) ON public.hr_document_attachments TO :"r
 GRANT SELECT (document_id) ON public.material_request_receipts TO :"runtime_login";
 GRANT SELECT (document_id, posted_at) ON public.transfer_receipts TO :"runtime_login";
 GRANT SELECT (claim_id, evidence) ON public.subcontract_physical_submissions TO :"runtime_login";
+-- The assignment guard checks whether equipment has an open loan.
+GRANT SELECT (equipment_id, returned_on) ON public.equipment_custody_loans TO :"runtime_login";
 -- Existing approval triggers assign serialization evidence via nextval().
 GRANT USAGE ON SEQUENCE
   public.client_invoice_approval_action_order_seq, public.cost_forecast_approval_action_order_seq,

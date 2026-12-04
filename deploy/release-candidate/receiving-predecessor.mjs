@@ -1,4 +1,4 @@
-import {stripExactSuccessorSchema,verifySuccessorHistoricalIncrement} from './successor-release-preflight.mjs';
+import {stripExactSuccessorSchema,stripHistoricalSuccessorSchema,verifySuccessorHistoricalIncrement} from './successor-release-preflight.mjs';
 import {stripSs16ReleaseSchema,assertSs16SourceTree,assertSs16AppliedHistory} from './ss16-release-contract.mjs';
 import {stripSuccessorSchema,successorFlags,pur12Columns} from './purchasing-successor-schema-preparation.mjs';
 import {verifiedPur12HistoricalColumns,verifiedPur07HistoricalTables} from './purchasing-successor-historical.mjs';
@@ -42,7 +42,7 @@ export async function prepareReceivingUpgrade(databaseUrl){
   const git=async args=>(await execute('git',args,{maxBuffer:16777216})).stdout;
   const schema=await git(['show',previous+':apps/api/prisma/schema.prisma']);
   const {readFile}=await import('node:fs/promises');
-  const hrAccounting=stripExactSuccessorSchema(await readFile('apps/api/prisma/schema.prisma','utf8'));
+  const hrAccounting=stripHistoricalSuccessorSchema(await readFile('apps/api/prisma/schema.prisma','utf8'));
   assert.equal(stripExactSuccessorSchema(schema).present,false,'Pinned predecessor unexpectedly contains HR/accounting successor');
   const ss16=stripSs16ReleaseSchema(hrAccounting.text);
   assert.equal(stripSs16ReleaseSchema(schema).present,false,'Pinned predecessor unexpectedly contains SS16');

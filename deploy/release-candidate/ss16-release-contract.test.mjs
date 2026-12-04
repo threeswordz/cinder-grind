@@ -1,4 +1,5 @@
-import {stripExactSuccessorSchema} from './successor-release-preflight.mjs';
+import {stripXpBillingSchema} from './xp-billing-release-contract.mjs';
+import {stripHistoricalSuccessorSchema} from './successor-release-preflight.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
@@ -9,7 +10,7 @@ import {purchasingMode} from './purchasing-release-mode.mjs';
 import {assertHistoricalTables} from './historical-snapshot.mjs';
 import {createHash} from 'node:crypto';
 const current=readFileSync(new URL('../../apps/api/prisma/schema.prisma',import.meta.url),'utf8');
-const successor=stripExactSuccessorSchema(current);
+const successor=stripHistoricalSuccessorSchema(current);
 const schema=successor.text;
 const prior=execFileSync('git',['show',ss16Baseline+':apps/api/prisma/schema.prisma'],{encoding:'utf8'});
 test('exact SS16 model and all four relations compose without admitting historical drift',()=>{
@@ -19,7 +20,8 @@ test('exact SS16 model and all four relations compose without admitting historic
  assert.throws(()=>classifySchema(schema,prior));
  for(const bad of [schema.replace('sourceKind String @map("source_kind")','sourceKind Int @map("source_kind")'),schema.replace('  movementCorrectionRequests MovementCorrectionRequest[]\n',''),schema+'\nmodel Unexpected {\n id String @id\n}\n'])assert.throws(()=>classifySchema(prior,bad));
  if(successor.present){
-  assert.equal(classifySchema(prior,current),'migration-aware-hr-accounting-successor-ss16-schema');
+  const outer=stripXpBillingSchema(current).present?'xp-billing-':'';
+  assert.equal(classifySchema(prior,current),'migration-aware-'+outer+'hr-accounting-successor-ss16-schema');
   assert.throws(()=>classifySchema(prior,current.replace('sourceKind String @map("source_kind")','sourceKind Int @map("source_kind")')));
  }
  assert.equal(assertSs16SourceTree(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),ss16Baseline),true);

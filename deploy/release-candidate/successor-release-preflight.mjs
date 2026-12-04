@@ -1,3 +1,4 @@
+import {stripXpBillingSchema} from './xp-billing-release-contract.mjs';
 // Exact successor release admission contract; no generic schema or catalog exemption.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -93,6 +94,11 @@ export function stripExactSuccessorSchema(schema){
  // The historical SS16 full-schema blob pin remains unchanged.
  if(present)assert.equal(createHash('sha1').update('blob '+Buffer.byteLength(text)+'\0').update(text).digest('hex'),'c1a4f592034353ab61e1f0a71ceeee396ea28d52','Non-successor schema drift');
  return {text,present};
+}
+// Historical readers need the exact earlier successor layer when a later,
+// separately pinned XP/billing layer is present in the current schema.
+export function stripHistoricalSuccessorSchema(schema) {
+ return stripExactSuccessorSchema(stripXpBillingSchema(schema).text);
 }
 export function assertExactSuccessorDelta(previous,candidate){
  const before=stripExactSuccessorSchema(previous),after=stripExactSuccessorSchema(candidate);
