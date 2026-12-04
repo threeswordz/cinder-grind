@@ -1,4 +1,4 @@
-import {matchesXpPoRevisionCopy} from './xp-po-revision-copy';
+import {matchesXpPoRevisionCopy,matchesXpPoDraftLines} from './xp-po-revision-copy';
 import {hasXpPoApprovalAncestry,hasXpRevisionSourceApproval,xpPoApprovalSelect} from '../authorization/xp-po-approval-ancestry';
 import {touchXpRevisionPredecessor} from './xp-po-revision-fence';
 import {hasXpApprovedDemand,xpPrApprovalSelect} from '../authorization/xp-pr-approval-ancestry';
@@ -301,11 +301,14 @@ export async function editConsolidatedPoDraft(prisma:PrismaService,request:Authe
   for(const id of deletes){
    if((await tx.purchaseOrderLine.deleteMany({where:{id,purchaseOrderId:order.id}})).count!==1)deny();
   }
-  if(added.length){
-   const highest=Math.max(0,...order.lines.map(l=>l.lineNo));
-   const saved=await tx.purchaseOrderLine.createMany({data:added.map((l,i)=>({...l,lineNo:highest+i+1,purchaseOrderId:order.id}))});
-   if(saved.count!==added.length)deny();
+  const highest=Math.max(0,...order.lines.map(l=>l.lineNo));
+  const newLines=added.map((l,i)=>({...l,lineNo:highest+i+1,purchaseOrderId:order.id}));
+  if(newLines.length){
+   const saved=await tx.purchaseOrderLine.createMany({data:newLines});
+   if(saved.count!==newLines.length)deny();
   }
+  const observed=await tx.purchaseOrderLine.findMany({where:{purchaseOrderId:order.id,purchaseOrder:{companyId:auth.companyId}},orderBy:{lineNo:'asc'}});
+  if(!matchesXpPoDraftLines<Prisma.Decimal>([...remaining.values(),...newLines.map(l=>({...l,id:null,expectedDelivery:null,remarks:null}))],observed,order.lines,order.id))deny();
   const affectedProjectIds=[...new Set([...bound.projectIds,...(additional?.projectIds??[])])].sort();
   const saved=await tx.xpPoOperation.create({data:{...pin,affectedProjectIds,editedVersionAt:updatedAt}});
   if(!matchesXpPoEditVersion(saved,pin,input.expectedUpdatedAt,updatedAt,affectedProjectIds))deny();

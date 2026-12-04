@@ -25,3 +25,23 @@ export function matchesXpPoRevisionCopy<D extends DecimalValue<D>>(source:readon
  }
  return byLine.size===0;
 }
+
+// Draft edits retain existing line IDs, add fresh ones and remove only the
+// selected lines. No successful operation receipt before exact readback.
+type DraftLine<D extends DecimalValue<D>>=Omit<Line<D>,'id'>&{id:string|null};
+export function matchesXpPoDraftLines<D extends DecimalValue<D>>(expected:readonly DraftLine<D>[],observed:readonly Line<D>[],original:readonly Line<D>[],orderId:string):boolean{
+ if(!expected.length||expected.length!==observed.length)return false;
+ const originalIds=new Set(original.map(r=>r.id)),byLine=new Map(expected.map(r=>[r.lineNo,r]));
+ if(originalIds.size!==original.length||original.some(r=>r.purchaseOrderId!==orderId)||byLine.size!==expected.length||expected.some(r=>r.purchaseOrderId!==orderId||(r.id!==null&&!originalIds.has(r.id))))return false;
+ const retained=expected.flatMap(r=>r.id===null?[]:[r.id]);
+ if(new Set(retained).size!==retained.length)return false;
+ const seen=new Set<string>();
+ for(const row of observed){
+  const before=byLine.get(row.lineNo);
+  if(!before||!row.id||row.purchaseOrderId!==orderId||seen.has(row.id)||
+   (before.id===null?originalIds.has(row.id):row.id!==before.id)||
+   !scalars.every(k=>row[k]===before[k])||!decimals.every(k=>before[k].eq(row[k]))||!dates.every(k=>sameDate(before[k],row[k])))return false;
+  seen.add(row.id);byLine.delete(row.lineNo);
+ }
+ return byLine.size===0;
+}
