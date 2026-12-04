@@ -1,3 +1,4 @@
+import {matchesXpPoDraftHeader,matchesXpPoRevisionHeader,type PoHeaderPatch} from './xp-po-header-readback';
 import {matchesXpPoFreshSubmission} from './xp-po-submission-readback';
 import {matchesXpPoRevisionCopy,matchesXpPoDraftLines} from './xp-po-revision-copy';
 import {hasXpPoApprovalAncestry,hasXpRevisionSourceApproval,xpPoApprovalSelect} from '../authorization/xp-po-approval-ancestry';
@@ -148,6 +149,8 @@ export async function reviseConsolidatedPo(prisma:PrismaService,request:Authenti
   if(copied.count!==source.lines.length)deny();
   const observed=await tx.purchaseOrderLine.findMany({where:{purchaseOrderId:id,purchaseOrder:{companyId:auth.companyId}},orderBy:{lineNo:'asc'}});
   if(!matchesXpPoRevisionCopy(source.lines,observed,source.id,id))deny();
+  const observedHeader=await tx.purchaseOrder.findFirst({where:{id,companyId:auth.companyId}});
+  if(!matchesXpPoRevisionHeader<Prisma.Decimal>(source,observedHeader,id,auth.userId,reason))deny();
   await receipt(context,input,'CREATE_REVISION',digest,id);
   await deps.audit.record({auth,entityType:'PURCHASE_ORDER',entityId:id,action:'CREATE_REVISION',
    newValues:{previousRevisionId:source.id,revisionNo:source.revisionNo+1,poNumber:source.poNumber,
@@ -206,7 +209,7 @@ function decimal(value:unknown,scale:number,positive:boolean){
 }
 function normalizeEdit(command:EditCommand){
  const input=normalize(command);
- const header:Prisma.PurchaseOrderUncheckedUpdateManyInput={};
+ const header:PoHeaderPatch<Prisma.Decimal>={};
  const supplied=command.header??{};
  if(typeof supplied!=='object'||Array.isArray(supplied))deny();
  for(const [key,value] of Object.entries(supplied)){
@@ -315,6 +318,8 @@ export async function editConsolidatedPoDraft(prisma:PrismaService,request:Authe
   }
   const observed=await tx.purchaseOrderLine.findMany({where:{purchaseOrderId:order.id,purchaseOrder:{companyId:auth.companyId}},orderBy:{lineNo:'asc'}});
   if(!matchesXpPoDraftLines<Prisma.Decimal>([...remaining.values(),...newLines.map(l=>({...l,id:null,expectedDelivery:null,remarks:null}))],observed,order.lines,order.id))deny();
+  const observedHeader=await tx.purchaseOrder.findFirst({where:{id:order.id,companyId:auth.companyId}});
+  if(!matchesXpPoDraftHeader<Prisma.Decimal>(order,header,observedHeader,updatedAt))deny();
   const affectedProjectIds=[...new Set([...bound.projectIds,...(additional?.projectIds??[])])].sort();
   const saved=await tx.xpPoOperation.create({data:{...pin,affectedProjectIds,editedVersionAt:updatedAt}});
   if(!matchesXpPoEditVersion(saved,pin,input.expectedUpdatedAt,updatedAt,affectedProjectIds))deny();
