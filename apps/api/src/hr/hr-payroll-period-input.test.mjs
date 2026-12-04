@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {randomUUID as uuid} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
+import {readCompanyPayrollAttendance as read} from './dist/hr-payroll-attendance-input.js';
+import {readCompanyPayrollRoster} from './dist/hr-payroll-roster.js';
+import {readCurrentAttendanceEvidence} from './dist/attendance-evidence.js';
+import {readCompanyPayrollPeriodInputs as readPeriod} from './dist/hr-payroll-period-input.js';
+import {createCompanyPeriodPayrollReadinessWorkflow as create} from './dist/hr-payroll-readiness-workflow.js';
+const old=process.env.NODE_ENV;process.env.NODE_ENV='test';
+test.after(()=>{if(old===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=old;});
+const period={start:'2026-12-01',end:'2026-12-15',scheduledPayDate:'2026-12-20'},flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false};
+async function fixture(fn){
+ const db=new DatabaseSync(':memory:'),companyId=uuid(),company={companyId},members=[];
+ db.exec(`CREATE TABLE employees(id TEXT,company_id TEXT,is_active INTEGER,employee_name TEXT);
+ CREATE TABLE hr_employments(id TEXT,company_id TEXT,employee_id TEXT,current_version INTEGER);
+ CREATE TABLE hr_employment_revisions(id TEXT,company_id TEXT,employment_id TEXT,version INTEGER,start_date TEXT,end_date TEXT,ciphertext TEXT);
+ CREATE TABLE hr_attendance_batches(id TEXT,company_id TEXT,project_id TEXT,scope_key TEXT,period_start TEXT,current_version INTEGER);
+ CREATE TABLE hr_attendance_revisions(id TEXT,company_id TEXT,batch_id TEXT,version INTEGER,state TEXT,reason TEXT);
+ CREATE TABLE hr_attendance_lines(id TEXT,company_id TEXT,revision_id TEXT,employee_id TEXT,employment_revision_id TEXT,work_date TEXT,start_minute INTEGER,end_minute INTEGER,allocation_id TEXT);
+ CREATE TABLE hr_attendance_allocations(id TEXT,target_company_id TEXT,target_project_id TEXT);
+ CREATE TABLE hr_work_requests(id TEXT,company_id TEXT,employee_id TEXT,kind TEXT,current_version INTEGER);
+ CREATE TABLE hr_work_request_revisions(id TEXT,company_id TEXT,request_id TEXT,version INTEGER,operation TEXT,approval_instance_id TEXT,project_id TEXT,employment_revision_id TEXT,reason TEXT);
+ CREATE TABLE hr_work_request_days(company_id TEXT,revision_id TEXT,work_date TEXT,leave_portion TEXT,requested_overtime_minutes INTEGER);
+ CREATE TABLE approval_instances(id TEXT,company_id TEXT,entity_type TEXT,entity_id TEXT,approval_state TEXT);`);
+ let queries=0,details=0,leaveDetails=0,omitLeave=false,denyEmployee=null,denyScope=null,denyLate=false,omit=false,level='serializable',fail=false;
+ function employee(c=companyId,start='2026-01-01',end=null){const employeeId=uuid(),employmentId=uuid(),employmentRevisionId=uuid();db.prepare('INSERT INTO employees VALUES(?,?,1,?)').run(employeeId,c,'PRIVATE NAME');db.prepare('INSERT INTO hr_employments VALUES(?,?,?,1)').run(employmentId,c,employeeId);db.prepare('INSERT INTO hr_employment_revisions VALUES(?,?,?,1,?,?,?)').run(employmentRevisionId,c,employmentId,start,end,'PRIVATE CIPHERTEXT');return {employeeId,employmentRevisionId,employmentId,c};}
+ function line(e,{projectId=uuid(),day=period.start,start=480,end=720,state='SUBMITTED',current=true,allocationId=null,batchPeriod=period.start}={}){
+  let batch=db.prepare('SELECT * FROM hr_attendance_batches WHERE company_id=? AND scope_key=? AND period_start=?').get(e.c,projectId??'OFFICE',batchPeriod);
+  if(!batch){batch={id:uuid(),current_version:current?1:2};db.prepare('INSERT INTO hr_attendance_batches VALUES(?,?,?,?,?,?)').run(batch.id,e.c,projectId,projectId??'OFFICE',batchPeriod,batch.current_version);}
+  const version=current?batch.current_version:batch.current_version-1;let rev=db.prepare('SELECT * FROM hr_attendance_revisions WHERE batch_id=? AND version=?').get(batch.id,version);
+  if(!rev){rev={id:uuid()};db.prepare('INSERT INTO hr_attendance_revisions VALUES(?,?,?,?,?,?)').run(rev.id,e.c,batch.id,version,state,'PRIVATE REASON');}
+  const lineId=uuid();db.prepare('INSERT INTO hr_attendance_lines VALUES(?,?,?,?,?,?,?,?,?)').run(lineId,e.c,rev.id,e.employeeId,e.employmentRevisionId,day,start,end,allocationId);
+  return {batchId:batch.id,revisionId:rev.id,version,lineId,projectId,workDate:day,employeeId:e.employeeId,employmentRevisionId:e.employmentRevisionId};
+ }
+ function revision(e,start,end=null){const old=db.prepare('SELECT current_version FROM hr_employments WHERE id=?').get(e.employmentId).current_version,version=old+1,employmentRevisionId=uuid();db.prepare('UPDATE hr_employments SET current_version=? WHERE id=?').run(version,e.employmentId);db.prepare('INSERT INTO hr_employment_revisions VALUES(?,?,?,?,?,?,?)').run(employmentRevisionId,e.c,e.employmentId,version,start,end,'PRIVATE CIPHERTEXT');return {...e,employmentRevisionId};}
+ function leave(e,{projectId=uuid(),day=period.start,state='APPROVED',operation='REQUEST',requestId=uuid(),version=1,kind='LEAVE',portion='FULL_DAY'}={}){const requestRevisionId=uuid(),approvalId=uuid();if(version===1)db.prepare('INSERT INTO hr_work_requests VALUES(?,?,?,?,?)').run(requestId,e.c,e.employeeId,kind,version);else db.prepare('UPDATE hr_work_requests SET current_version=? WHERE id=?').run(version,requestId);db.prepare('INSERT INTO hr_work_request_revisions VALUES(?,?,?,?,?,?,?,?,?)').run(requestRevisionId,e.c,requestId,version,operation,approvalId,projectId,e.employmentRevisionId,'PRIVATE LEAVE REASON');db.prepare('INSERT INTO hr_work_request_days VALUES(?,?,?,?,NULL)').run(e.c,requestRevisionId,day,portion);db.prepare('INSERT INTO approval_instances VALUES(?,?,?,?,?)').run(approvalId,e.c,'HR_WORK_REQUEST_REVISION',requestRevisionId,state);return {requestId,requestRevisionId,approvalId,projectId};}
+ function ot(l){const {batchId,revisionId,version,lineId}=l;members.push({scope:{companyId,employeeId:l.employeeId,projectId:l.projectId},rows:[{requestRevisionId:uuid(),actualEvidenceId:uuid(),employmentRevisionId:l.employmentRevisionId,workDate:l.workDate,recordedActualMinutes:0,attendancePins:[{batchId,revisionId,version,lineId}]}]});}
+ const tx={$queryRaw:async(parts,...values)=>{assert.equal(db.isTransaction,true);let sql=parts.join('?');if(sql.includes('current_setting'))return [{level}];assert.doesNotMatch(sql,/employee_name|ciphertext|reason|pay_basis/i);const leaveDetail=sql.includes('leavePortion');if(leaveDetail)leaveDetails++;const detail=sql.includes('recordedMinutes');if(detail)details++;else if(sql.includes('hr_attendance_batches'))queries++;
+  sql=sql.replace(/CAST\(\? AS (uuid|date)\)/g,'?').replace("to_char(l.work_date, 'YYYY-MM-DD')",'l.work_date');
+  const result=db.prepare(sql).all(...values);if(sql.includes('FROM employees e'))return result.map(r=>({...r,isActive:r.isActive===1}));return (detail&&omit)||(leaveDetail&&omitLeave)?result.slice(1):result;
+ }};
+ const authorizeEmployee=async s=>{assert.equal(db.isTransaction,true);assert.ok(Object.isFrozen(s));return s.companyId===companyId&&s.employeeId!==denyEmployee;};
+ const authorizeMember=async s=>{assert.equal(db.isTransaction,true);assert.ok(Object.isFrozen(s));return s.companyId===companyId&&s.employeeId!==denyScope&&!(denyLate&&leaveDetails>0);};
+ const readOt=async belongs=>{if(!members.length)return {state:'HOLD',reason:'PAYROLL_COMPANY_CENSUS_EMPTY',calculationAuthorized:false,exportAuthorized:false};assert.ok(members.every(m=>belongs(m.scope)));return {state:'COMPANY_OVERTIME_CENSUS_ONLY',period,members,...flags};};
+ async function readInputs(t){assert.equal(t,tx);const roster=await readCompanyPayrollRoster(t,company,period.start,authorizeEmployee,readOt);const attendance=await read(t,company,period.start,roster,authorizeEmployee,authorizeMember,s=>readCurrentAttendanceEvidence(t,s));return readPeriod(t,company,period.start,attendance,authorizeEmployee,authorizeMember);}
+ async function runWork(work){db.exec('BEGIN');try{const result=await work(tx);if(fail){fail=false;throw Error('PRIVATE FAILURE');}db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}
+ const run=()=>runWork(readInputs),actorId=uuid(),command={requestId:uuid(),actorId,scope:company,periodStart:period.start};
+ const workflow=create(runWork,async(t,actor,s)=>t===tx&&actor===actorId&&s.companyId===companyId,readInputs);
+ try{await fn({db,companyId,employee,revision,leave,line,ot,members,run,workflow,command,fail(){fail=true;},stats:()=>({queries,details,leaveDetails}),omitLeave(v){omitLeave=v;},denyEmployee(v){denyEmployee=v;},denyScope(v){denyScope=v;},denyLate(v){denyLate=v;},omit(v){omit=v;},isolation(v){level=v;}});}finally{workflow.close();db.close();}
+}
+test('period date windows include historical, partial, ended and future employment without choosing eligibility; exact leave population and raw state',()=>fixture(async f=>{
+ const a=f.employee(f.companyId,'2026-11-01','2026-12-07'),b=f.revision(a,'2026-12-08'),c=f.employee(f.companyId,'2026-12-16'),d=f.employee(f.companyId,'2026-01-01','2026-11-30'),e=f.employee(),foreign=f.employee(uuid());
+ const l=f.line(a,{day:'2026-12-06'});f.ot(l);const first=f.leave(a,{day:'2026-12-06'});f.leave(b,{day:'2026-12-09',requestId:first.requestId,projectId:first.projectId,version:2,operation:'CORRECTION',state:'SUBMITTED',portion:'HALF_AM'});f.leave(e,{projectId:null,state:'APPROVED'});f.leave(foreign);f.leave(e,{day:'2026-12-16',kind:'OVERTIME'});
+ const out=await f.run();assert.equal(out.state,'COMPANY_PERIOD_INPUTS_ONLY');assert.equal(out.windows.length,5);assert.equal(out.coverage.length,4);assert.equal(out.leave.length,3);assert.equal(out.leave.find(x=>x.requestRevisionId===first.requestRevisionId).currentRevisionObserved,false);assert.ok(out.leave.some(x=>x.approvalState==='SUBMITTED'&&x.leavePortion==='HALF_AM'&&x.currentRevisionObserved));assert.equal(out.coverage.find(x=>x.employeeId===c.employeeId).recordedEmploymentWindowOverlaps,false);assert.equal(out.coverage.find(x=>x.employeeId===d.employeeId).recordedEmploymentWindowOverlaps,false);assert.ok(out.coverage.every(x=>x.effectiveEligibility==='NOT_VERIFIED'&&x.payableInput==='NOT_VERIFIED'));assert.equal(out.sourceCompletenessConfirmed,false);assert.doesNotMatch(JSON.stringify(out),/PRIVATE/);
+}));
+test('no current employment or leave is not payable completeness',()=>fixture(async f=>{
+ const a=f.employee();f.db.prepare('DELETE FROM hr_employment_revisions WHERE employment_id=?').run(a.employmentId);f.db.prepare('DELETE FROM hr_employments WHERE id=?').run(a.employmentId);const out=await f.run();assert.equal(out.state,'COMPANY_PERIOD_INPUTS_ONLY');assert.equal(out.windows.length,0);assert.deepEqual(out.coverage.map(x=>[x.recordedEmploymentWindowOverlaps,x.leaveRequestDayObserved,x.payableInput]),[[false,false,'NOT_VERIFIED']]);
+}));
+test('missing history and attendance outside pinned date window fail closed',()=>fixture(async f=>{
+ const a=f.employee(),b=f.revision(a,'2026-12-08');f.db.prepare('DELETE FROM hr_employment_revisions WHERE id=?').run(a.employmentRevisionId);assert.equal((await f.run()).reason,'PAYROLL_EMPLOYMENT_HISTORY_HOLD');f.db.prepare('INSERT INTO hr_employment_revisions VALUES(?,?,?,1,?,NULL,?)').run(a.employmentRevisionId,a.c,a.employmentId,'2026-01-01','PRIVATE CIPHERTEXT');f.line(b,{day:'2026-12-06'});assert.equal((await f.run()).reason,'PAYROLL_EMPLOYMENT_SOURCE_PIN_HOLD');
+}));
+test('foreign/missing leave approval or wrong employment pin fails closed, no silent exclusion',()=>fixture(async f=>{
+ const a=f.employee(),b=f.employee(),l=f.leave(a);f.db.prepare('UPDATE approval_instances SET company_id=? WHERE id=?').run(uuid(),l.approvalId);assert.equal((await f.run()).reason,'PAYROLL_LEAVE_SOURCE_HOLD');f.db.prepare('UPDATE approval_instances SET company_id=? WHERE id=?').run(f.companyId,l.approvalId);f.db.prepare('UPDATE hr_work_request_revisions SET employment_revision_id=? WHERE id=?').run(b.employmentRevisionId,l.requestRevisionId);assert.equal((await f.run()).reason,'PAYROLL_LEAVE_SOURCE_HOLD');f.db.prepare('UPDATE hr_work_request_revisions SET employment_revision_id=? WHERE id=?').run(a.employmentRevisionId,l.requestRevisionId);f.db.prepare('DELETE FROM approval_instances WHERE id=?').run(l.approvalId);assert.equal((await f.run()).reason,'PAYROLL_LEAVE_SOURCE_HOLD');
+}));
+test('leave-only member denial precedes leave details and late denial suppresses receipt',()=>fixture(async f=>{
+ const a=f.employee();f.leave(a);f.denyScope(a.employeeId);assert.equal((await f.run()).reason,'PAYROLL_READINESS_DENIED');assert.equal(f.stats().leaveDetails,0);f.denyScope(null);f.denyLate(true);assert.equal((await f.run()).reason,'PAYROLL_READINESS_DENIED');assert.equal(f.stats().leaveDetails,1);
+}));
+test('exact leave readback mismatch held; current cancellation is observed not entitlement',()=>fixture(async f=>{
+ const a=f.employee(),l=f.leave(a);f.leave(a,{requestId:l.requestId,projectId:l.projectId,version:2,operation:'CANCELLATION'});f.omitLeave(true);assert.equal((await f.run()).reason,'PAYROLL_LEAVE_READBACK_HOLD');f.omitLeave(false);const out=await f.run();assert.equal(out.state,'COMPANY_PERIOD_INPUTS_ONLY');assert.equal(out.leave.length,2);assert.ok(out.leave.some(x=>x.operation==='CANCELLATION'&&x.currentRevisionObserved));assert.equal(out.sourceCompletenessConfirmed,false);
+}));
+test('receipt binds historical window, leave approval and leave-only population; no identities leaked',()=>fixture(async f=>{
+ const a=f.employee(),b=f.revision(a,'2026-12-08'),l=f.leave(b,{day:'2026-12-09'});const expected={state:'SYNTHETIC_SOURCE_SNAPSHOT',requestId:f.command.requestId,...flags,postingAuthorized:false};assert.deepEqual(await f.workflow.capture(f.command),expected);assert.deepEqual(await f.workflow.verify(f.command),{...expected,state:'SYNTHETIC_SOURCE_VERIFIED'});f.db.prepare('UPDATE hr_employment_revisions SET start_date=? WHERE id=?').run('2026-01-02',a.employmentRevisionId);assert.equal((await f.workflow.verify(f.command)).reason,'PAYROLL_READINESS_SOURCE_CHANGED');f.db.prepare('UPDATE hr_employment_revisions SET start_date=? WHERE id=?').run('2026-01-01',a.employmentRevisionId);f.db.prepare('UPDATE approval_instances SET approval_state=? WHERE id=?').run('REJECTED',l.approvalId);assert.equal((await f.workflow.verify(f.command)).reason,'PAYROLL_READINESS_SOURCE_CHANGED');
+}));
+test('rollback and denied leave receipt are private; no activation outside test',()=>fixture(async f=>{
+ const a=f.employee();f.leave(a);f.fail();assert.equal((await f.workflow.capture(f.command)).reason,'PAYROLL_READINESS_TRANSACTION_HOLD');assert.equal((await f.workflow.verify(f.command)).reason,'PAYROLL_READINESS_RECEIPT_UNAVAILABLE');assert.equal((await f.workflow.capture(f.command)).state,'SYNTHETIC_SOURCE_SNAPSHOT');f.denyScope(a.employeeId);for(const requestId of [f.command.requestId,uuid()])for(const op of ['capture','verify'])assert.equal((await f.workflow[op]({...f.command,requestId})).reason,'PAYROLL_READINESS_DENIED');f.denyScope(null);process.env.NODE_ENV='production';try{assert.equal((await f.workflow.verify(f.command)).reason,'PAYROLL_ACTIVATION_HOLD');}finally{process.env.NODE_ENV='test';}
+}));
+test('unknown leave portion or approval state is a source hold, not a payroll rule',()=>fixture(async f=>{
+ const a=f.employee(),l=f.leave(a,{state:'RETURNED',portion:'HALF_PM'});assert.equal((await f.run()).state,'COMPANY_PERIOD_INPUTS_ONLY');f.db.prepare('UPDATE hr_work_request_days SET leave_portion=? WHERE revision_id=?').run('UNKNOWN',l.requestRevisionId);assert.equal((await f.run()).reason,'PAYROLL_LEAVE_SOURCE_HOLD');f.db.prepare('UPDATE hr_work_request_days SET leave_portion=? WHERE revision_id=?').run('HALF_PM',l.requestRevisionId);f.db.prepare('UPDATE approval_instances SET approval_state=? WHERE id=?').run('UNKNOWN',l.approvalId);assert.equal((await f.run()).reason,'PAYROLL_LEAVE_SOURCE_HOLD');
+}));
