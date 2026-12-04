@@ -63,12 +63,21 @@ async function native(){
   // do not stamp shared dist or replace anything in the running candidate.
   git(root,'worktree','add','--detach','--quiet',worktree,pin.commit);worktreeAdded=true;
   assertHealthCandidate(worktree,pin);
+  stage='worktree-dependencies';
   const fixtureApi=join(worktree,'apps/api'),dist=join(fixtureApi,'dist');
   cpSync(join(api,'dist'),dist,{recursive:true,errorOnExist:true,force:false});
-  symlinkSync(join(api,'node_modules'),join(fixtureApi,'node_modules'),'dir');
+  // Directory-only node_modules/ ignore rules do not ignore a directory symlink.
+  // Keep the private checkout clean without changing ignore rules or the shared install.
+  const modules=join(fixtureApi,'node_modules');
+  mkdirSync(modules,{mode:0o700});
+  for(const entry of readdirSync(join(api,'node_modules')))symlinkSync(join(api,'node_modules',entry),join(modules,entry));
+  assertHealthCandidate(worktree,pin);
+  stage='worktree-stamp';
   run(worktree,process.execPath,[join(fixtureApi,'scripts/stamp-release-build.mjs'),pin.commit,pin.tree]);
   const expected={commit:pin.commit,tree:pin.tree};
+  stage='worktree-web-marker';
   const goodMarker=prepareWeb(worktree,expected);
+  stage='worktree-wrong-pin';
   // A separate synthetic expected checkout, never a real prior release.
   // Its web marker is valid for that checkout; the real running stamped API
   // must be rejected for the mismatched commit/tree before any web request.
