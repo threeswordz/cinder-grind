@@ -3,7 +3,7 @@
 export function singleCredentialHeader(request: {
   headers: Record<string, string | string[] | undefined>;
   rawHeaders?: readonly string[];
-}, name: 'cookie' | 'x-csrf-token'): string | undefined {
+}, name: 'cookie' | 'x-csrf-token' | 'x-forwarded-for'): string | undefined {
   const normalized = request.headers[name];
   if (typeof normalized !== 'string' || !normalized) return undefined;
   const raw = request.rawHeaders;
