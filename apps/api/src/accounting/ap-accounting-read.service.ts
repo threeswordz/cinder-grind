@@ -30,6 +30,16 @@ export class ApAccountingReadService {
     return recheckCanonicalAp(this.prisma, this.projects, auth, projectId, invoiceId, structuredClone(previous), true);
   }
 
+  /** Adds bounded observed approval actions; never certifies historical workflow or recognition. */
+  readWithApprovalActions(auth: AuthenticatedUserContext, projectId: string, invoiceId: string): Promise<ApReadEvidence> {
+    return readCanonicalAp(this.prisma, this.projects, auth, projectId, invoiceId, 'approval-actions');
+  }
+
+  async recheckWithApprovalActions(auth: AuthenticatedUserContext, projectId: string, invoiceId: string,
+    previous: ApReadEvidence): Promise<ApReadEvidence> {
+    return recheckCanonicalAp(this.prisma, this.projects, auth, projectId, invoiceId, structuredClone(previous), 'approval-actions');
+  }
+
   async recheck(auth: AuthenticatedUserContext, projectId: string, invoiceId: string,
     previous: ApReadEvidence): Promise<ApReadEvidence> {
     // Capture the internal caller's evidence before the asynchronous source read.
