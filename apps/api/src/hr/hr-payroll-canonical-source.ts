@@ -1,3 +1,4 @@
+import {readPayrollOvertimeCensus,type CensusScope} from './hr-payroll-census';
 import {prepareSelectedPayrollSources,type SourceSelection} from './hr-payroll-source-set';
 import type {Prisma} from '@prisma/client';
 import * as input from './hr-input';
@@ -44,4 +45,11 @@ export async function readSyntheticPayrollOvertimeSourceSet(tx:Prisma.Transactio
   const period=confirmedPayrollPeriod(periodStart);
   if(period.start!==periodStart)return held('PAYROLL_SOURCE_SET_INVALID');
   return prepareSelectedPayrollSources(selections,period,selection=>readSyntheticPayrollOvertimeSource(tx,scope,selection.requestRevisionId,selection.workDate));
+}
+
+/** No caller-selected request IDs; enumerate the persisted scoped population.
+ * Remains internal test-only; caller must authorize exact scope first. */
+export async function readSyntheticPayrollOvertimeCensus(tx:Prisma.TransactionClient,scope:CensusScope,periodStart:string){
+  if(process.env.NODE_ENV!=='test')return {state:'HOLD' as const,reason:'PAYROLL_ACTIVATION_HOLD',calculationAuthorized:false as const,exportAuthorized:false as const};
+  return readPayrollOvertimeCensus(tx,scope,periodStart,(pinned,selection)=>readSyntheticPayrollOvertimeSource(tx,pinned,selection.requestRevisionId,selection.workDate));
 }
