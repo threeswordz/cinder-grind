@@ -3,7 +3,7 @@ type CashRow = {
   id: string; currencyCode: string; paymentDirection: string; amount: string;
   inflowAmount: string; outflowAmount: string; signedAmount: string;
   allocatedAmount: string; unallocatedAmount: string; settlementStatus: string;
-  allocations: readonly { allocatedAmount: string }[];
+  allocations: readonly { allocatedAmount: string; targetType: string; targetId: string }[];
 };
 type CashReport = {
   baseCurrencyCode: string;
@@ -36,7 +36,13 @@ export function reconcileCashFlow(report: CashReport): boolean {
       if (received !== 0n || paid !== amount || signed !== -amount) return false;
     } else return false;
     let allocationTotal = 0n;
+    const targets = new Set<string>();
     for (const allocation of row.allocations) {
+      // Match existing allocation direction and per-payment target uniqueness.
+      if(typeof allocation.targetId!=='string'||!allocation.targetId.trim()||
+        (row.paymentDirection==='INBOUND'?allocation.targetType!=='CLIENT_INVOICE':!['SUPPLIER_INVOICE','SUBCONTRACT_CERTIFICATION'].includes(allocation.targetType)))return false;
+      const identity=JSON.stringify([allocation.targetType,allocation.targetId]);
+      if(targets.has(identity))return false;targets.add(identity);
       const value = units(allocation.allocatedAmount);
       if (value === null || value <= 0n) return false;
       allocationTotal += value;
