@@ -32,3 +32,21 @@ export function preparePaymentRun(projectId: string, rows: readonly RunPayment[]
 export function formatRunSatang(satang: string) {
   const s = satang.padStart(3, '0'); return s.slice(0, -2) + '.' + s.slice(-2);
 }
+
+export type ReviewedRunMember = { projectId:string; paymentId:string; expectedReviewPin:string; paymentNumber:string; amount:string; revision:string };
+// New commands must still match the reviewed draft headers. An exact outstanding
+// command may be replayed after its members changed state; the server compares
+// the original review pins and action key atomically. Never refresh those pins here.
+export function reviewedRunCommand(projectId:string,rows:readonly RunPayment[]|undefined,members:readonly ReviewedRunMember[],workflowCode:string,workflows:readonly {workflowCode:string}[]|undefined,pendingKeys:ReadonlyMap<string,string>){
+  if(!rows||!workflows||!workflowCode||!workflows.some(w=>w.workflowCode===workflowCode)||!members.length||members.length>25||members.some(m=>m.projectId!==projectId||!m.paymentId||!(/^[a-f0-9]{64}$/).test(m.expectedReviewPin)))return null;
+  if(preparePaymentRun(projectId,rows,[]).status==='HOLD'||new Set(members.map(m=>m.paymentId)).size!==members.length)return null;
+  const payload=members.map(m=>({paymentId:m.paymentId,expectedReviewPin:m.expectedReviewPin})).sort((a,b)=>a.paymentId.localeCompare(b.paymentId));
+  const signature=JSON.stringify(['run-submit',projectId,workflowCode,payload]);
+  if(pendingKeys.has(signature)){
+    if(members.some(m=>!rows.some(r=>r.id===m.paymentId&&r.paymentDirection==='OUTBOUND'&&r.currencyCode==='THB')))return null;
+    return {signature,members:payload,kind:'RETRY' as const,draftSatang:null};
+  }
+  const prepared=preparePaymentRun(projectId,rows,members.map(m=>({id:m.paymentId,revision:m.revision})));
+  if(prepared.status!=='PREVIEW_ONLY'||prepared.draftCount!==members.length||members.some(m=>!prepared.rows.some(r=>r.id===m.paymentId&&r.paymentNumber===m.paymentNumber&&r.amount===m.amount)))return null;
+  return {signature,members:payload,kind:'NEW' as const,draftSatang:prepared.draftSatang};
+}

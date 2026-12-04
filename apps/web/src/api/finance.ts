@@ -627,7 +627,7 @@ export const paymentApi = {
   projects: () =>
     apiRequest<Data<FinanceProject[]>>('/finance/payment-projects',{cache:'no-store'}),
   workflows: () =>
-    apiRequest<Data<FinanceWorkflow[]>>('/finance/payment-workflow-options'),
+    apiRequest<Data<FinanceWorkflow[]>>('/finance/payment-workflow-options',{cache:'no-store'}),
   options: (projectId: string) =>
     apiRequest<Data<PaymentOptions>>(
       '/finance/projects/' + projectId + '/payment-options',{cache:'no-store'},

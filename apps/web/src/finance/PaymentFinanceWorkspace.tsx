@@ -16,6 +16,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '../api/client';
 import { PaymentRunPreview } from './PaymentRunPreview';
+import {paymentRunRevision,reviewedRunCommand,formatRunSatang,type ReviewedRunMember} from './payment-run-preview';
 import { PaymentRunHistoryPanel } from './PaymentRunHistoryPanel';
 import { paymentActionContext, freshPaymentRead, scopedPaymentRead, type PaymentAction } from './payment-action-context';
 import {
@@ -88,7 +89,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const [workflowCode, setWorkflowCode] = useState('');
   const [actionComment, setActionComment] = useState('');
   const [cancellationReason, setCancellationReason] = useState('');
-  const [runMembers, setRunMembers] = useState<{projectId:string; paymentId:string; expectedReviewPin:string; paymentNumber:string; amount:string}[]>([]);
+  const [runMembers, setRunMembers] = useState<ReviewedRunMember[]>([]);
   const [runWorkflow, setRunWorkflow] = useState('');
 
   const clearRecordInputs = () => {
@@ -216,13 +217,14 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const workflows = useQuery({
     queryKey: ['finance-payment-workflows'],
     queryFn: paymentApi.workflows,
-    enabled: canSubmit,
+    enabled: canView && canSubmit && projectReadable, retry:false, refetchOnMount:'always', refetchOnWindowFocus:'always',
   });
+  const workflowRows=freshPaymentRead(workflows,canView&&canSubmit&&projectReadable);
+  const workflowReady=!!workflowRows?.some(w=>w.workflowCode===workflowCode);
 
   useEffect(() => {
-    const rows = workflows.data?.data ?? [];
-    if (!workflowCode && rows[0]) setWorkflowCode(rows[0].workflowCode);
-  }, [workflowCode, workflows.data]);
+    if (!workflowCode && workflowRows?.[0]) setWorkflowCode(workflowRows[0].workflowCode);
+  }, [workflowCode, workflowRows]);
 
   useEffect(() => {
     const current = scopedDetail;
@@ -466,6 +468,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const workflowAction = useMutation({
     mutationFn: async (action: 'submit' | 'approve' | 'reject') => {
       assertReviewedAction(action);
+      if(action==='submit'&&!workflowReady)throw new Error('Select a current approval workflow.');
       const pin = scopedDetail?.reviewPin;
       if (!pin) throw new Error('Payment review evidence is unavailable. Reload before acting.');
       const signature =
@@ -513,15 +516,13 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     },
   });
 
+  const groupCommand=canSubmit&&projectReadable?reviewedRunCommand(projectId,paymentRows,runMembers,runWorkflow,workflowRows,retryKeys.current):null;
   const runSubmit = useMutation({
     mutationFn: async () => {
-      if (!canSubmit || !projectReadable || !paymentRows || !projectId || !runWorkflow || !workflows.isSuccess || workflows.isFetching ||
-          !workflows.data?.data.some(w=>w.workflowCode===runWorkflow) || !runMembers.length || runMembers.length>25 ||
-          runMembers.some(m=>m.projectId!==projectId)) throw new Error('Review each draft and select a current workflow.');
-      const members = runMembers.map(m=>({paymentId:m.paymentId,expectedReviewPin:m.expectedReviewPin})).sort((a,b)=>a.paymentId.localeCompare(b.paymentId));
-      const signature = JSON.stringify(['run-submit',projectId,runWorkflow,members]);
-      const result = await paymentApi.submitRun(projectId,{workflowCode:runWorkflow,actionKey:actionKey(signature),members});
-      clearActionKey(signature);
+      const command=canSubmit&&projectReadable?reviewedRunCommand(projectId,paymentRows,runMembers,runWorkflow,workflowRows,retryKeys.current):null;
+      if(!command)throw new Error('Review each current draft and select a current workflow.');
+      const result = await paymentApi.submitRun(projectId,{workflowCode:runWorkflow,actionKey:actionKey(command.signature),members:command.members});
+      clearActionKey(command.signature);
       return result;
     },
     onSuccess: async result => {
@@ -744,23 +745,25 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 const row=scopedDetail;
                 if (!row?.reviewPin || !allowed('submit') || row.paymentDirection!=='OUTBOUND' || row.currencyCode!=='THB') return;
                 setRunMembers(old=>old.length>=25 || old.some(m=>m.paymentId===row.id) ? old :
-                  [...old,{projectId:row.projectId,paymentId:row.id,expectedReviewPin:row.reviewPin!,paymentNumber:row.paymentNumber,amount:row.amount}]);
+                  [...old,{projectId:row.projectId,paymentId:row.id,expectedReviewPin:row.reviewPin!,paymentNumber:row.paymentNumber,amount:row.amount,revision:paymentRunRevision(row)}]);
               }}>Add current reviewed draft</Button>
             {runMembers.map(m=><Stack key={m.paymentId} direction="row" spacing={1} alignItems="center">
               <Typography>{m.paymentNumber} — THB {m.amount}</Typography>
               <Button disabled={busy} onClick={()=>selectPayment(m.paymentId)}>Review</Button>
               <Button disabled={busy} onClick={()=>setRunMembers(old=>old.filter(x=>x.paymentId!==m.paymentId))}>Remove</Button>
             </Stack>)}
-            <TextField select label="Submission group workflow" value={runWorkflow} disabled={busy || workflows.isFetching}
+            <TextField select label="Submission group workflow" value={workflowRows?.some(w=>w.workflowCode===runWorkflow)?runWorkflow:''} disabled={busy || !workflowRows}
               onChange={event=>setRunWorkflow(event.target.value)}>
-              {(workflows.data?.data??[]).map(w=><MenuItem key={w.workflowCode} value={w.workflowCode}>{w.workflowCode}</MenuItem>)}
+              {(workflowRows??[]).map(w=><MenuItem key={w.workflowCode} value={w.workflowCode}>{w.workflowCode}</MenuItem>)}
             </TextField>
             {runSubmit.isError ? <Alert severity="error">{message(runSubmit.error)} Retry the same unchanged group if the outcome is uncertain; if stale, review each draft again.</Alert> : null}
             {runSubmit.isSuccess ? <Alert severity="success">Submission group recorded. Individual approval is still required.</Alert> : null}
-            <Button variant="contained" disabled={busy || !runMembers.length || runMembers.some(m=>m.projectId!==projectId) ||
-              !runWorkflow || !workflows.isSuccess || workflows.isFetching || !workflows.data?.data.some(w=>w.workflowCode===runWorkflow)}
+            {runMembers.length>0&&!groupCommand?<Alert severity="warning">Current draft evidence or workflow is unavailable or changed. Remove stale selections and review again.</Alert>:null}
+            {groupCommand?.kind==='NEW'?<Typography>Reviewed draft total: THB {formatRunSatang(groupCommand.draftSatang)}</Typography>:null}
+            {groupCommand?.kind==='RETRY'?<Alert severity="info">Retry sends the same outstanding command and original review pins; current payment states may have changed.</Alert>:null}
+            <Button variant="contained" disabled={busy || !groupCommand}
               onClick={()=>{if(window.confirm('Submit these reviewed drafts for individual approval?'))runSubmit.mutate();}}>
-              Submit reviewed group ({runMembers.length})
+              {groupCommand?.kind==='RETRY'?'Retry same reviewed group':'Submit reviewed group'} ({runMembers.length})
             </Button>
           </Stack></CardContent>
         </Card>
@@ -947,10 +950,11 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                   <TextField
                     select
                     label="Approval workflow"
-                    value={workflowCode}
+                    value={workflowReady?workflowCode:''}
+                    disabled={!workflowRows||busy}
                     onChange={(event) => setWorkflowCode(event.target.value)}
                   >
-                    {(workflows.data?.data ?? []).map((workflow) => (
+                    {(workflowRows ?? []).map((workflow) => (
                       <MenuItem
                         key={workflow.id}
                         value={workflow.workflowCode}
@@ -961,7 +965,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                   </TextField>
                   <Button
                     variant="contained"
-                    disabled={!allowed('submit') || !workflowCode}
+                    disabled={!allowed('submit') || !workflowReady}
                     onClick={() => workflowAction.mutate('submit')}
                   >
                     Submit Payment
