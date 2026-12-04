@@ -1,5 +1,77 @@
 # Construction ERP — live countdown to 0 hours
 
+## 4 Dec 2026 SGT — Round 12 integrated, provisional forecast
+
+**688.75h + 0h new scope − 7.25h component estimates = 681.5h remaining (630.5h packages + 51h reserve).** 18.5h below Dec4 ceiling700; 81.5h above Dec7 ceiling600. Prototype8/8; GL3/10; deadline risk RED. [Admission](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7413846488); [held candidate](https://github.com/threeswordz/cinder-grind/commit/78adca4c40b9787585dd5c1d09aa00de85317242), tree 7703bf43682440bed3f998271148555408f19130. Eight heads, 10 Builder commits, 31 disjoint files, guarded ref readback. Hold additional 4.25h (XP02 .25, ACC02 1, ACC06 1, ROLE01 1, ROLE02 1) until exact prerequisite validation; prior conditional5 and reserve51 unchanged. No independent runtime/build/native/browser or formal acceptance. No duplicate credit. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+| Package | Remaining (h) |
+| --- | ---: |
+| M4-01 | 0 |
+| M4-02 | 0 |
+| M4-03 | 0 |
+| M4-04 | 0 |
+| M4-05 | 0 |
+| M4-06 | 0 |
+| M4-07 | 0 |
+| M4-08 | 0 |
+| M6-01 | 0 |
+| M6-02 | 0 |
+| M6-03 | 0 |
+| M6-04 | 0 |
+| M6-05 | 0 |
+| M7-01 | 0 |
+| M7-02 | 0 |
+| M7-03 | 0 |
+| M8-01 | 0 |
+| M8-02 | 0 |
+| M8-03 | 0 |
+| HR-01 | 0 |
+| HR-02 | 0 |
+| HR-03 | 0 |
+| HR-04 | 64.5 |
+| HR-05 | 25 |
+| HR-06 | 30 |
+| ACC-01 | 7 |
+| ACC-02 | 45 |
+| ACC-03 | 45.5 |
+| ACC-04 | 44.5 |
+| ACC-05 | 60 |
+| ACC-06 | 25 |
+| ACC-07 | 30 |
+| ACC-08 | 8.75 |
+| XP-01 | 1 |
+| XP-02 | 0.25 |
+| XP-03 | 0.5 |
+| XP-04 | 30 |
+| ROLE-01 | 15.5 |
+| ROLE-02 | 6.5 |
+| ROLE-03 | 6 |
+| ROLE-04 | 9 |
+| SEC-01 | 3 |
+| SEC-02 | 12 |
+| SEC-03 | 1 |
+| SEC-04 | 0.5 |
+| SEC-05 | 1 |
+| INF-01 | 16 |
+| INF-02 | 1 |
+| INF-03 | 2 |
+| INF-04 | 15 |
+| INF-05 | 1 |
+| DATA-01 | 3 |
+| DATA-02 | 0.5 |
+| DATA-03 | 10 |
+| DATA-04 | 10.5 |
+| LAUNCH-01 | 20 |
+| LAUNCH-02 | 31 |
+| LAUNCH-03 | 27 |
+| LAUNCH-04 | 10 |
+| LAUNCH-05 | 12 |
+| Package subtotal | 630.5 |
+| Reserve | 51 |
+| **Total** | **681.5** |
+
+Next: one consolidated affected build/component/browser and safely isolated native validation; shared runtime activation, business decisions, administrative and restricted signer/security proof, independent review, CI, real UAT and launch remain held. No production or grants.
+
 ## 4 Dec 2026 SGT — Round 11 integrated, current provisional forecast
 
 **707.5h + 2h newly priced equipment authority correction − 20.75h component estimates = 688.75h remaining (637.75h packages + 51h reserve).** Net18.75h; 11.25h below Dec4 ceiling700, 88.75h above Dec7 ceiling600. Prototype8/8; GL3/10; deadline risk RED. [Admission](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7412920873); [held candidate](https://github.com/threeswordz/cinder-grind/commit/8e99d87ed92c35ec867d25cb761e338639ac261e), tree fd3d7bcfaaf2dd99a25d9bc05e9014a216252f5d. Eight heads, 17 Builder commits, 49 disjoint files, guarded ref readback. No integrated runtime/build/native/browser or formal acceptance. No duplicate credit. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
