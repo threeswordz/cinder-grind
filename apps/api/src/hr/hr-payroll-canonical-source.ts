@@ -1,6 +1,7 @@
-import {createPayrollReadinessWorkflow,createCompanyPayrollReadinessWorkflow} from './hr-payroll-readiness-workflow';
+import {createPayrollReadinessWorkflow,createCompanyPayrollReadinessWorkflow,createCompanyRosterPayrollReadinessWorkflow} from './hr-payroll-readiness-workflow';
 import {readPayrollOvertimeCensus,readPayrollCompanyOvertimeCensus,type PayrollCompanyScope,type CensusScope} from './hr-payroll-census';
 import {prepareSelectedPayrollSources,type SourceSelection} from './hr-payroll-source-set';
+import {readCompanyPayrollRoster,type PayrollRosterEmployee} from './hr-payroll-roster';
 import type {Prisma} from '@prisma/client';
 import {readCurrentAttendanceEvidence} from './attendance-evidence';
 import {confirmedPayrollPeriod,decodePayrollEvidence,isCanonicalPayrollId} from './hr-payroll-canonical-input';
@@ -86,4 +87,19 @@ export function createSyntheticCompanyPayrollReadinessWorkflow(
  return createCompanyPayrollReadinessWorkflow(run,authorizeCompany,(tx,actorId,scope,periodStart)=>
   readPayrollCompanyOvertimeCensus(tx,scope,periodStart,
    member=>authorizeMember(tx,actorId,member),member=>readSyntheticPayrollOvertimeCensus(tx,member,periodStart)));
+}
+
+/** Explicit synthetic Company roster custody. Employee-master authority is
+ * distinct from Company and individual Project/office OT source authority. */
+export function createSyntheticCompanyRosterPayrollReadinessWorkflow(
+ run:<T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>Promise<T>,
+ authorizeCompany:(tx:Prisma.TransactionClient,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ authorizeEmployee:(tx:Prisma.TransactionClient,actorId:string,employee:PayrollRosterEmployee)=>Promise<boolean>,
+ authorizeMember:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
+){
+ return createCompanyRosterPayrollReadinessWorkflow(run,authorizeCompany,(tx,actorId,scope,periodStart)=>
+  readCompanyPayrollRoster(tx,scope,periodStart,employee=>authorizeEmployee(tx,actorId,employee),
+   belongs=>readPayrollCompanyOvertimeCensus(tx,scope,periodStart,
+    member=>belongs(member)?authorizeMember(tx,actorId,member):Promise.resolve(false),
+    member=>readSyntheticPayrollOvertimeCensus(tx,member,periodStart))));
 }
