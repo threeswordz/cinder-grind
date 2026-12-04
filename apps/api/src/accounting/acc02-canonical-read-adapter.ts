@@ -4,6 +4,7 @@ import type {ProjectAccessService} from '../projects/project-access.service';
 export type AccountingReadClient=Pick<PrismaClient,'$transaction'>;
 export type AccountingProjectAccess=Pick<ProjectAccessService,'assertAccess'|'canAccessAll'>;
 import {linkedSnapshotEvidence} from './acc02-linked-snapshot-evidence';
+import {readApSourceAudit} from './accounting-source-audit-reader';
 const invalid=():never=>{throw Error('ACC02_CANONICAL_SOURCE_INVALID')};
 const denied=():never=>{throw Error('ACC_EXPANSION_READ_DENIED')};
 const id=(x:unknown):x is string=>typeof x==='string'&&x.length>0&&x.length<=200&&x.trim()===x;
@@ -76,7 +77,7 @@ export async function accountingReadTransaction<T>(prisma:AccountingReadClient,r
  },{isolationLevel:'RepeatableRead'});
 }
 // Internal read-only candidate. access must be trusted ProjectAccessService; no route registered.
-export async function readCanonicalAp(prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,projectId:string,invoiceId:string){
+export async function readCanonicalAp(prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,projectId:string,invoiceId:string,includeSourceAudit=false){
  if(!id(projectId)||!id(invoiceId))return invalid();
  const pinned=pinAccountingAuth(auth);
  return accountingReadTransaction(prisma,async tx=>{
@@ -120,13 +121,15 @@ export async function readCanonicalAp(prisma:AccountingReadClient,access:Account
   const current={snapshotId,invoice:{...invoiceScope,id:h.id,sourceVersion:iso(h.updatedAt),state:h.state,totalAmount:decimal(h.totalAmount),lines:items.map(i=>({id:i.id,invoiceId:i.supplierInvoiceId,companyId:i.companyId,projectId:i.projectId,poLineId:i.purchaseOrderLineId,receiptItemId:i.goodsReceiptItemId,amount:decimal(i.amount)}))},poLines,receiptItems:linked.map(receipt)};
   const evidence=linkedSnapshotEvidence({current,priorSnapshotId:snapshotId,priorReceiptItems,priorRows});
   const pins=(rows:{id:string;updatedAt:Date}[])=>rows.map(i=>({id:i.id,updatedAt:iso(i.updatedAt)})).sort((a,b)=>a.id<b.id?-1:1);
-  return {...evidence,invoiceItemPins:pins(items),priorItemPins:pins(prior),queryBasis:'SCOPED_REPEATABLE_READ_CANDIDATE',databaseCompletenessProven:false};
+  const result={...evidence,invoiceItemPins:pins(items),priorItemPins:pins(prior),queryBasis:'SCOPED_REPEATABLE_READ_CANDIDATE',databaseCompletenessProven:false};
+  // Read source approval/audit only after authorization, inside this same snapshot.
+  return includeSourceAudit?{...result,sourceAudit:await readApSourceAudit(tx,h)}:result;
  });
 }
 
 // Re-read through a new authorized transaction; never accept stale evidence as a write token.
-export async function recheckCanonicalAp(prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,projectId:string,invoiceId:string,previous:unknown){
- const current=await readCanonicalAp(prisma,access,auth,projectId,invoiceId);
+export async function recheckCanonicalAp(prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,projectId:string,invoiceId:string,previous:unknown,includeSourceAudit=false){
+ const current=await readCanonicalAp(prisma,access,auth,projectId,invoiceId,includeSourceAudit);
  if(JSON.stringify(current)!==JSON.stringify(previous))throw Error('ACC_EXPANSION_EVIDENCE_CHANGED');
  return current;
 }
