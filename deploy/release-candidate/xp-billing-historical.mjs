@@ -90,6 +90,7 @@ export async function verifyXpBillingHistoricalIncrement(db,before,approved){
  assert.equal(await count(db,`SELECT count(*)::text AS n FROM (
  SELECT n.nspowner AS owner,acl.grantee FROM pg_namespace n CROSS JOIN LATERAL aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) acl WHERE n.nspname='xp_check_private'
  UNION ALL SELECT c.relowner,acl.grantee FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) acl WHERE n.nspname='xp_check_private' AND c.relname='signing_keys'
+ UNION ALL SELECT c.relowner,acl.grantee FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid CROSS JOIN LATERAL aclexplode(a.attacl) acl WHERE n.nspname='xp_check_private' AND c.relname='signing_keys' AND a.attnum>0 AND NOT a.attisdropped
  UNION ALL SELECT p.proowner,acl.grantee FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl WHERE n.nspname='xp_check_private' AND p.proname IN ('assert_mac','record_signed')
  ) grants WHERE grants.owner<>grants.grantee`),'0','Private signing material or functions granted to nonowner');
  const privateFunctions=await db.$queryRawUnsafe("SELECT p.proname,p.prosecdef FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='xp_check_private' AND p.proname IN ('assert_mac','record_signed') ORDER BY p.proname");

@@ -3,7 +3,7 @@ import { readFileSync, lstatSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const REF = 'refs/heads/work-native-validation-r16-receipt-20261205';
+export const REF = 'refs/heads/work-native-validation-r16-history-20261205';
 export const REQUEST = 'deploy/uat/ci-disposable-request-r16.json';
 export const HARNESS = Object.freeze(['.github/workflows/erp-disposable-pg-r16.yml', 'deploy/uat/ci-disposable-admission-r16.mjs', 'deploy/uat/ci-disposable-xp-r16.sh', 'deploy/uat/ci-disposable-admission-r16.test.mjs']);
 export const FIXTURES = Object.freeze(['deploy/uat/xp-disposable-positive-native.sh', 'apps/api/src/inventory/xp-disposable-positive.integration.spec.ts']);
@@ -28,19 +28,21 @@ export function admit(root,env=process.env) {
   if(!/^100644 blob [0-9a-f]{40}\t/.test(git(root,'ls-tree','HEAD','--',REQUEST))) hold('REQUEST_MODE');
   let request;
   try { const raw=readFileSync(resolve(root,REQUEST),'utf8'); if(raw.length>512) hold('REQUEST_FORMAT'); request=JSON.parse(raw); if(raw!==JSON.stringify(request)+'\n') hold('REQUEST_FORMAT'); } catch { hold('REQUEST_FORMAT'); }
-  if(!request||Object.getPrototypeOf(request)!==Object.prototype||Object.keys(request).join(',')!=='candidate,tree,stages'||!sha.test(request.candidate??'')||!sha.test(request.tree??'')||!Array.isArray(request.stages)||request.stages.length!==1||request.stages[0]!=='xp-signed-check') hold('REQUEST');
+  if(!request||Object.getPrototypeOf(request)!==Object.prototype||Object.keys(request).join(',')!=='candidate,tree,stages'||!sha.test(request.candidate??'')||!sha.test(request.tree??'')||!Array.isArray(request.stages)||request.stages.length!==1||!['xp-signed-check','xp-billing-history'].includes(request.stages[0])) hold('REQUEST');
   return {...request,transport:env.GITHUB_SHA};
 }
 export function verifyCandidate(transport,candidate,request) {
   clean(candidate);
   if(git(candidate,'rev-parse','HEAD')!==request.candidate||git(candidate,'rev-parse','HEAD^{tree}')!==request.tree||present(resolve(candidate,REQUEST))) hold('CANDIDATE');
   for(const path of HARNESS) { const entry=git(transport,'ls-tree','HEAD','--',path); if(!/^100644 blob [0-9a-f]{40}\t/.test(entry)||entry!==git(candidate,'ls-tree','HEAD','--',path)) hold('HARNESS'); }
-  for(const path of FIXTURES) if(!/^100(?:644|755) blob [0-9a-f]{40}\t/.test(git(candidate,'ls-tree','HEAD','--',path))) hold('FIXTURE');
+  const selectedFixtures=request.stages[0]==='xp-billing-history'?['deploy/release-candidate/xp-billing-historical-native.mjs','deploy/release-candidate/xp-billing-historical.mjs']:FIXTURES;
+  for(const path of selectedFixtures) if(!/^100(?:644|755) blob [0-9a-f]{40}\t/.test(git(candidate,'ls-tree','HEAD','--',path))) hold('FIXTURE');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const r=admit(process.cwd());
     if(process.argv[2]==='candidate'&&process.argv.length===3) console.log(r.candidate);
+    else if(process.argv[2]==='stage'&&process.argv.length===3) console.log(r.stages[0]);
     else if(process.argv[2]==='verify'&&process.argv.length===4) { verifyCandidate(process.cwd(),resolve(process.argv[3]),r); console.log(JSON.stringify({...r,fullSuiteExecuted:false,releaseAdmission:false})); }
     else hold('ARGUMENT');
   } catch(error) { console.error(/^ERP_R16_XP_[A-Z_]+_HOLD$/.test(error.message)?error.message:'ERP_R16_XP_ADMISSION_HOLD');process.exitCode=1; }
