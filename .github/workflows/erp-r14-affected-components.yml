@@ -1,0 +1,83 @@
+name: ERP R14 affected components (focused only)
+on:
+  push:
+    branches: [work-native-validation-r14-components-20261205]
+permissions:
+  contents: read
+concurrency:
+  group: erp-r14-affected-components
+  cancel-in-progress: false
+jobs:
+  affected-components:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+      - name: Admit exact affected candidate and compile
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_EVENT_NAME:-}" == push ]]
+          [[ "$GITHUB_REF" == refs/heads/work-native-validation-r14-components-20261205 && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD^)" == d8d037bea0fd10332b39b97075d04978698ad877 ]]
+          [[ "$(git diff --name-only HEAD^ HEAD)" == .github/workflows/erp-r14-affected-components.yml ]]
+          [[ -z "${DATABASE_URL+x}${DIRECT_URL+x}${XP_MIGRATION_DATABASE_URL+x}${PGHOST+x}${PGSERVICE+x}${PGPASSWORD+x}" ]]
+          git diff --quiet HEAD --
+          echo "ERP_R14_COMPONENT_SHA=$GITHUB_SHA TREE=$(git rev-parse 'HEAD^{tree}')"
+          pnpm install --frozen-lockfile
+          pnpm prisma:generate
+          pnpm build:api
+      - name: Finance and HR UI component lifecycle
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d)"
+          trap 'rm -rf -- "$root"' EXIT
+          cp apps/web/src/finance/{payment-create-custody.ts,payment-command-receipt.ts,payment-create-custody-r14.test.mjs} "$root/"
+          pnpm --filter @construction-erp/web exec tsc --strict --target es2022 --module node16 --noUncheckedIndexedAccess --exactOptionalPropertyTypes --outDir "$root/dist" "$root/payment-create-custody.ts" "$root/payment-command-receipt.ts"
+          cp "$root/payment-create-custody-r14.test.mjs" "$root/dist/"
+          node --test "$root/dist/payment-create-custody-r14.test.mjs" apps/web/src/hr/hr06-site-source-policy.test.mjs
+      - name: Receiving, custody and billing component deltas
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          node --test apps/api/src/inventory/xp-root-capture-readback.test.mjs apps/api/dist/inventory/xp-root-capture.spec.js apps/api/dist/equipment/equipment-custody-authority.spec.js apps/api/src/finance/acc03-billing-r14-readback.test.mjs
+      - name: Accounting component and new Nest integration
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          test ! -e deploy/uat/dist && test ! -L deploy/uat/dist
+          ln -s ../../apps/api/dist deploy/uat/dist
+          trap 'rm deploy/uat/dist' EXIT
+          node --test deploy/uat/acc-expansion-r14-approval-action.test.cjs deploy/uat/acc-expansion-r14-approval-action-service.test.mjs
+      - name: HR period and canonical wrapper deltas
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          test ! -e apps/api/src/hr/dist && test ! -L apps/api/src/hr/dist
+          ln -s ../../dist/hr apps/api/src/hr/dist
+          trap 'rm apps/api/src/hr/dist' EXIT
+          node --test apps/api/src/hr/hr-payroll-period-input.test.mjs
+          node --test --test-name-pattern='R14 canonical period wrapper' apps/api/src/hr/hr-payroll-company-readiness.test.mjs
+      - name: Data, role driver, launch artifact and harness deltas
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          node --test deploy/uat/data-onboarding-complete-readback-r14.test.mjs deploy/uat/role-r14-minimum-journey.test.mjs deploy/uat/launch-r14-browser-artifact.test.mjs deploy/uat/ci-disposable-admission-r14.test.mjs
+      - name: Monitor and paired recovery clock deltas
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          node --test deploy/monitoring/local-health-probe.test.mjs deploy/infra/r14-restore-clock.test.mjs deploy/infra/r14-stamped-health-monitor.test.mjs
+      - name: Focused-only receipt
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
+          echo 'ERP_R14_AFFECTED_COMPONENTS_PASS; fullSuiteExecuted=false; releaseAdmission=false'
