@@ -26,5 +26,26 @@ export function linkedSnapshotEvidence({current, priorSnapshotId, priorReceiptIt
  }
  for(const id of linked.keys())if(!receiptPins.has(id))return fail();
  const prior=priorInvoiceEvidence({snapshotId:priorSnapshotId,companyId:h.companyId,projectId:h.projectId,supplierId:h.supplierId,currencyCode:h.currencyCode,currentInvoiceId:h.id,poLineIds:[...po.keys()],receiptPins:[...receiptPins.values()],priorRows});
- return {current:evidence,prior,priorReceiptEvidence:normalized.sort((a,b)=>a.receiptItemId<b.receiptItemId?-1:1),sourceCompletenessVerified:false,matchApproved:false,liabilityRecognized:false,journalPosted:false};
+ // Reconcile the full scoped receipt population already fetched by the canonical
+ // adapter, separately from current invoice-linked receipts. Exact arithmetic only.
+ const units=(s,n)=>{const [w,f='']=s.split('.');return BigInt(w)*10n**BigInt(n)+BigInt(f.padEnd(n,'0'))};
+ const fmt=(v,n)=>{const digits=(v<0n?-v:v).toString().padStart(n+1,'0');return (v<0n?'-':'')+digits.slice(0,-n)+'.'+digits.slice(-n)};
+ const totals=new Map(evidence.comparisons.map(c=>[c.poLineId,{posted:0n,unposted:0n,reversed:0n,unlinkedPosted:0n,postedCount:0,unpostedCount:0,reversedCount:0}]));
+ const receiptHeaders=new Map();
+ for(const r of normalized){
+  // One GR header cannot have divergent PO/lifecycle identity across its items.
+  const header=JSON.stringify([po.get(r.poLineId).poId,r.posted,r.reversed]);
+  if(receiptHeaders.has(r.receiptId)&&receiptHeaders.get(r.receiptId)!==header)return fail();
+  receiptHeaders.set(r.receiptId,header);
+  const t=totals.get(r.poLineId),q=units(r.quantity,4);
+  if(r.reversed){t.reversed+=q;t.reversedCount++}
+  else if(!r.posted){t.unposted+=q;t.unpostedCount++}
+  else {t.posted+=q;t.postedCount++;if(!linked.has(r.receiptItemId))t.unlinkedPosted+=q}
+ }
+ const receiptReconciliation=evidence.comparisons.map(c=>{
+  const t=totals.get(c.poLineId),price=units(c.unitPrice,4),ordered=units(c.orderedQuantity,4),linkedPosted=units(c.linkedPostedQuantity,4);
+  if(t.posted!==linkedPosted+t.unlinkedPosted)return fail();
+  return {poLineId:c.poLineId,orderedQuantity:c.orderedQuantity,observedPostedQuantity:fmt(t.posted,4),linkedPostedQuantity:c.linkedPostedQuantity,otherPostedQuantity:fmt(t.unlinkedPosted,4),observedUnpostedQuantity:fmt(t.unposted,4),observedReversedQuantity:fmt(t.reversed,4),observedPostedMinusOrderedQuantity:fmt(t.posted-ordered,4),observedPostedValueAtPoPrice:fmt(t.posted*price,8),postedReceiptItemCount:t.postedCount,unpostedReceiptItemCount:t.unpostedCount,reversedReceiptItemCount:t.reversedCount,basis:'SUPPLIED_SCOPED_RECEIPTS_NOT_CONSUMPTION',availableToInvoiceDetermined:false};
+ });
+ return {current:evidence,prior,receiptReconciliation,priorReceiptEvidence:normalized.sort((a,b)=>a.receiptItemId<b.receiptItemId?-1:1),sourceCompletenessVerified:false,matchApproved:false,liabilityRecognized:false,journalPosted:false};
 }

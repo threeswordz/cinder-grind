@@ -5,6 +5,7 @@ import {readCanonicalAsset,recheckCanonicalAsset} from '../../apps/api/src/accou
 const perms=['finance.supplier_invoice.view','equipment.equipment.view'];
 const auth=()=>({sessionId:'sess',userId:'u',companyId:'c',roleCodes:['FINANCE_MANAGER'],permissions:[...perms]});
 const assignment=(companyId='c',roleCompany='c',permissions=perms)=>({companyId,role:{companyId:roleCompany,isActive:true,roleCode:'FINANCE_MANAGER',rolePermissions:permissions.map(permissionCode=>({permission:{permissionCode}}))}});
+const assignmentRows=(active,history)=>history.map((a,i)=>({id:'assignment-'+a.projectId,companyId:'c',equipmentId:'e',projectId:a.projectId,assignedFrom:new Date('2000-01-01T00:00:00Z'),assignedTo:active.some(x=>x.projectId===a.projectId)?null:new Date('2001-01-01T00:00:00Z'),updatedAt:new Date('2026-12-01T00:00:00Z')}));
 function fixture(){
  const a=auth(),s={user:{employee:{isActive:true,companyId:'c'},userRoles:[assignment()]}};
  const calls=[];let headerAmount='5',itemAmount='5',po=null;let duringGuard=()=>{},duringSession=()=>{},duringAccess=()=>{};
@@ -15,7 +16,7 @@ function fixture(){
   supplierInvoiceItem:{findMany:async q=>typeof q.where.supplierInvoiceId==='object'?[]:[{id:'i',companyId:'c',projectId:'p',supplierInvoiceId:'inv',purchaseOrderLineId:po?.id??null,goodsReceiptItemId:null,amount:itemAmount,updatedAt:stamp}]},
   purchaseOrderLine:{findMany:async()=>po?[po]:[]},goodsReceiptItem:{findMany:async()=>[]},
   equipment:{findFirst:async q=>{calls.push(['equipment',q]);return {id:'e',companyId:'c',equipmentCode:'CG12345'}}},
-  equipmentAssignment:{findMany:async q=>q.where.OR?active:history},
+  equipmentAssignment:{findMany:async q=>q.select.id?assignmentRows(active,history):q.where.OR?active:history},
   $executeRaw:async()=>{calls.push(['guard']);duringGuard()},
   $queryRaw:async strings=>strings.join('').startsWith('SELECT current_setting')?[{readOnly:'on',isolation:'repeatable read'}]:[]};
  const prisma={$transaction:async(fn,opts)=>{assert.equal(opts.isolationLevel,'RepeatableRead');return fn(tx)}};

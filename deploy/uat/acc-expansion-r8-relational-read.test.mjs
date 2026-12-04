@@ -9,7 +9,7 @@ import {readCanonicalAsset,recheckCanonicalAsset} from '../../apps/api/src/accou
 const stamp='2026-12-01T01:02:03.123Z';
 const sc={companyId:'c',projectId:'p',supplierId:'s',currencyCode:'THB'};
 const auth={companyId:'c',userId:'u',sessionId:'sess',roleCodes:['FINANCE_MANAGER'],permissions:['finance.supplier_invoice.view','equipment.equipment.view']};
-const dateFields=new Set(['updatedAt','createdAt','postedAt','reversedAt']);
+const dateFields=new Set(['updatedAt','createdAt','postedAt','reversedAt','assignedFrom','assignedTo']);
 const dates=x=>Object.fromEntries(Object.entries(x).map(([k,v])=>[k,dateFields.has(k)&&v!==null?new Date(v):v]));
 function fixture(){
  const db=new DatabaseSync(':memory:');
@@ -27,7 +27,7 @@ function fixture(){
  const gri={id:'r1',goodsReceiptId:'g1',purchaseOrderLineId:'pl',materialId:'m',uomId:'u',quantity:'2',createdAt:stamp};
  put('gri',gri);put('gri',{...gri,id:'r2',goodsReceiptId:'g2',quantity:'1.5'});put('gri',{...gri,id:'rforeign',goodsReceiptId:'gforeign',quantity:'999'});
  put('equipment',{id:'e',companyId:'c',equipmentCode:'CG12345'});put('equipment',{id:'ef',companyId:'other',equipmentCode:'CG54321'});
- put('assignment',{id:'a1',companyId:'c',equipmentId:'e',projectId:'p',assignedFrom:'2020-01-01',assignedTo:null});put('assignment',{id:'a2',companyId:'c',equipmentId:'e',projectId:'historic',assignedFrom:'2019-01-01',assignedTo:'2019-12-31'});
+ put('assignment',{id:'a1',companyId:'c',equipmentId:'e',projectId:'p',assignedFrom:'2020-01-01',assignedTo:null,updatedAt:stamp});put('assignment',{id:'a2',companyId:'c',equipmentId:'e',projectId:'historic',assignedFrom:'2019-01-01',assignedTo:'2019-12-31',updatedAt:stamp});
  const v={id:'v1',companyId:'c',equipmentId:'e',equipmentCode:'CG12345',version:1,previousVersionId:null,purchaseDate:'2026-01-01',acquisitionValueTHB:'100.01',evidenceReference:'doc',recordedBaseLocation:null,reason:'initial',recordedByUserId:'u',createdAt:stamp,createdAtExact:'2026-12-01T01:02:03.123456Z'};
  put('version',v);put('version',{...v,id:'vf',companyId:'other',equipmentId:'ef',equipmentCode:'CG54321'});
  put('session',{id:'sess',userId:'u',companyId:'c',revokedAt:null,expiresAt:'9999-12-31T00:00:00.000Z',active:true});
@@ -98,4 +98,29 @@ use('current invoice dangling source link fails and transaction rolls back',asyn
 use('R9 persisted foreign assignment Company denies AP before invoice query',async f=>{f.replace('user_role','ur',{companyId:'other'});const before=f.digest();await assert.rejects(f.ap(),/READ_DENIED/);assert.deepEqual(f.calls,['begin','set-read-only','check-read-only','session','rollback']);assert.equal(f.digest(),before)});
 use('R9 persisted foreign role Company denies asset before equipment query',async f=>{f.replace('role','fin-role',{companyId:'other'});const before=f.digest();await assert.rejects(f.asset(),/READ_DENIED/);assert.deepEqual(f.calls,['begin','set-read-only','check-read-only','session','rollback']);assert.equal(f.digest(),before)});
 use('R9 persisted permission removal rejects fresh AP evidence and leaves stored rows intact',async f=>{const old=await f.ap();f.replace('role','fin-role',{permissions:['equipment.equipment.view']});const before=f.digest();f.calls.length=0;await assert.rejects(recheckCanonicalAp(f.prisma,f.access,auth,'p','inv',old),/READ_DENIED/);assert.deepEqual(f.calls,['begin','set-read-only','check-read-only','session','rollback']);assert.equal(f.digest(),before)});
-use('R9 new accessible historical assignment invalidates asset replay with unchanged acquisition head',async f=>{const old=await f.asset();f.put('membership',{id:'mn',companyId:'c',userId:'u',projectId:'new-historic'});f.put('assignment',{id:'a3',companyId:'c',equipmentId:'e',projectId:'new-historic',assignedFrom:'2018-01-01',assignedTo:'2018-12-31'});const before=f.digest();await assert.rejects(recheckCanonicalAsset(f.prisma,f.access,auth,'e',old),/EVIDENCE_CHANGED/);const e=await f.asset();assert.equal(e.currentVersionId,old.currentVersionId);assert.deepEqual(e.historicalProjectIds,['historic','new-historic','p']);assert.equal(f.digest(),before)});
+use('R9 new accessible historical assignment invalidates asset replay with unchanged acquisition head',async f=>{const old=await f.asset();f.put('membership',{id:'mn',companyId:'c',userId:'u',projectId:'new-historic'});f.put('assignment',{id:'a3',companyId:'c',equipmentId:'e',projectId:'new-historic',assignedFrom:'2018-01-01',assignedTo:'2018-12-31',updatedAt:stamp});const before=f.digest();await assert.rejects(recheckCanonicalAsset(f.prisma,f.access,auth,'e',old),/EVIDENCE_CHANGED/);const e=await f.asset();assert.equal(e.currentVersionId,old.currentVersionId);assert.deepEqual(e.historicalProjectIds,['historic','new-historic','p']);assert.equal(f.digest(),before)});
+
+use('R10 full canonical receipts reconcile exact quantities apart from linked invoice',async f=>{
+ const before=f.digest(),e=await f.ap(),r=e.receiptReconciliation[0];
+ assert.deepEqual(r,{poLineId:'pl',orderedQuantity:'5.0000',observedPostedQuantity:'3.5000',linkedPostedQuantity:'2.0000',otherPostedQuantity:'1.5000',observedUnpostedQuantity:'0.0000',observedReversedQuantity:'0.0000',observedPostedMinusOrderedQuantity:'-1.5000',observedPostedValueAtPoPrice:'8.75000000',postedReceiptItemCount:2,unpostedReceiptItemCount:0,reversedReceiptItemCount:0,basis:'SUPPLIED_SCOPED_RECEIPTS_NOT_CONSUMPTION',availableToInvoiceDetermined:false});
+ assert.equal(e.current.invoiceTotal,'5.00');assert.equal(e.matchApproved,false);assert.equal(e.liabilityRecognized,false);assert.equal(f.digest(),before);
+});
+use('R10 reversed and unposted receipts excluded from posted value with separate totals',async f=>{
+ f.replace('gr','g2',{reversedAt:stamp});f.put('gr',{...sc,id:'g3',purchaseOrderId:'po',updatedAt:stamp,postedAt:null,reversedAt:null});f.put('gri',{id:'r3',goodsReceiptId:'g3',purchaseOrderLineId:'pl',materialId:'m',uomId:'u',quantity:'0.1234',createdAt:stamp});
+ const r=(await f.ap()).receiptReconciliation[0];assert.equal(r.observedPostedQuantity,'2.0000');assert.equal(r.observedPostedValueAtPoPrice,'5.00000000');assert.equal(r.observedUnpostedQuantity,'0.1234');assert.equal(r.observedReversedQuantity,'1.5000');assert.equal(r.reversedReceiptItemCount,1);assert.equal(r.unpostedReceiptItemCount,1);
+});
+use('R10 persisted other receipt change invalidates AP replay even when current linked quantity stable',async f=>{
+ const old=await f.ap();f.replace('gri','r2',{quantity:'2.9999'});const before=f.digest();await assert.rejects(recheckCanonicalAp(f.prisma,f.access,auth,'p','inv',old),/EVIDENCE_CHANGED/);const e=await f.ap();assert.equal(e.current.comparisons[0].linkedPostedQuantity,'2.0000');assert.equal(e.receiptReconciliation[0].observedPostedQuantity,'4.9999');assert.equal(e.receiptReconciliation[0].observedPostedValueAtPoPrice,'12.49975000');assert.equal(f.digest(),before);
+});
+use('R10 asset assignment date edit invalidates replay without changing Project population',async f=>{
+ const old=await f.asset();f.replace('assignment','a2',{assignedTo:'2019-12-30'});const before=f.digest();await assert.rejects(recheckCanonicalAsset(f.prisma,f.access,auth,'e',old),/EVIDENCE_CHANGED/);const e=await f.asset();assert.deepEqual(e.historicalProjectIds,old.historicalProjectIds);assert.equal(e.currentVersionId,old.currentVersionId);assert.equal(e.assignmentPins[1].assignedTo,'2019-12-30');assert.equal(f.digest(),before);
+});
+use('R10 asset same Project additional historical assignment is visible',async f=>{
+ const old=await f.asset();f.put('assignment',{id:'a3',companyId:'c',equipmentId:'e',projectId:'historic',assignedFrom:'2017-01-01',assignedTo:'2017-12-31',updatedAt:stamp});const e=await f.asset();assert.deepEqual(e.historicalProjectIds,old.historicalProjectIds);assert.equal(e.assignmentPins.length,3);await assert.rejects(recheckCanonicalAsset(f.prisma,f.access,auth,'e',old),/EVIDENCE_CHANGED/);
+});
+use('R10 malformed historical assignment date range fails before register read',async f=>{
+ f.replace('assignment','a2',{assignedTo:'2018-01-01'});const before=f.digest();await assert.rejects(f.asset(),/ACC06_CANONICAL_SOURCE_INVALID/);assert.ok(!f.calls.includes('versions'));assert.equal(f.digest(),before);
+});
+use('R10 assignment metadata-only update detected without changed version or dates',async f=>{
+ const old=await f.asset();f.replace('assignment','a2',{updatedAt:'2026-12-03T00:00:00.000Z'});await assert.rejects(recheckCanonicalAsset(f.prisma,f.access,auth,'e',old),/EVIDENCE_CHANGED/);
+});
