@@ -1,5 +1,76 @@
 # Construction ERP — live countdown to 0 hours
 
+## 5 Dec 2026 SGT — Round 14 new native role and onboarding PASS
+
+**653.75h − 2h = 651.75h remaining (600.75h packages + 51h reserve).** 51.75h above Dec7 ceiling600. R14 cumulative10.75h of40h stretch; new SS14/PM15 and complete onboarding PG17.11 native PASS, owned cleanup, no duplicate PB2 credit. R14 conditional2.25h, R13 residual1.75h and prior5h held. Prototype8/8; GL3/10; deadline risk RED. [Admission](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7417209841); [actual Actions run](https://github.com/threeswordz/cinder-grind/actions/runs/47373994831). No full CI, restricted signer/retained data, actual UAT or Production authorization. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+| Package | Remaining (h) |
+| --- | ---: |
+| M4-01 | 0 |
+| M4-02 | 0 |
+| M4-03 | 0 |
+| M4-04 | 0 |
+| M4-05 | 0 |
+| M4-06 | 0 |
+| M4-07 | 0 |
+| M4-08 | 0 |
+| M6-01 | 0 |
+| M6-02 | 0 |
+| M6-03 | 0 |
+| M6-04 | 0 |
+| M6-05 | 0 |
+| M7-01 | 0 |
+| M7-02 | 0 |
+| M7-03 | 0 |
+| M8-01 | 0 |
+| M8-02 | 0 |
+| M8-03 | 0 |
+| HR-01 | 0 |
+| HR-02 | 0 |
+| HR-03 | 0 |
+| HR-04 | 59.5 |
+| HR-05 | 22.5 |
+| HR-06 | 30 |
+| ACC-01 | 7 |
+| ACC-02 | 41.5 |
+| ACC-03 | 45.5 |
+| ACC-04 | 42.75 |
+| ACC-05 | 60 |
+| ACC-06 | 22.75 |
+| ACC-07 | 30 |
+| ACC-08 | 8.25 |
+| XP-01 | 1 |
+| XP-02 | 0 |
+| XP-03 | 0.5 |
+| XP-04 | 30 |
+| ROLE-01 | 12 |
+| ROLE-02 | 3 |
+| ROLE-03 | 6 |
+| ROLE-04 | 9 |
+| SEC-01 | 2.5 |
+| SEC-02 | 12 |
+| SEC-03 | 1 |
+| SEC-04 | 0.5 |
+| SEC-05 | 1 |
+| INF-01 | 15 |
+| INF-02 | 1 |
+| INF-03 | 1.5 |
+| INF-04 | 14.5 |
+| INF-05 | 0.5 |
+| DATA-01 | 3 |
+| DATA-02 | 0 |
+| DATA-03 | 9.5 |
+| DATA-04 | 7.5 |
+| LAUNCH-01 | 20 |
+| LAUNCH-02 | 31 |
+| LAUNCH-03 | 27 |
+| LAUNCH-04 | 10 |
+| LAUNCH-05 | 12 |
+| Package subtotal | 600.75 |
+| Reserve | 51 |
+| **Total** | **651.75** |
+
+
 ## 5 Dec 2026 SGT — Round 14 reusable PostgreSQL and affected components PASS
 
 **662.5h − 8.75h = 653.75h remaining (602.75h packages + 51h reserve).** 53.75h above Dec7 ceiling600. R14 12/12 handoffs, 16 Builder commits, 48 distinct paths; actual exact candidate build, web typecheck, reusable equipment custody native PASS and 117/117 affected component PASS. Residual R14 conditional4.25h, R13 residual1.75h and prior5h held. Prototype8/8; GL3/10; deadline risk RED. [Admission](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7417180325); [native equipment](https://github.com/threeswordz/cinder-grind/actions/runs/47373367288); [affected components](https://github.com/threeswordz/cinder-grind/actions/runs/47373716257); [new role/data native pending](https://github.com/threeswordz/cinder-grind/actions/runs/47373994831). No full suite, actual browser/retained data, production or formal acceptance. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
