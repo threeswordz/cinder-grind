@@ -13,7 +13,8 @@ const invoice={id:invoiceId,supplierId,supplierInvoiceNumber:'SYN-INV',supplierR
 const full=['finance.payment.view','finance.payment.create','finance.payment.edit'];
 const root=createRoot(document.getElementById('root'));
 let client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}}),mountId=0,actor='maker',permissions=full,mode='normal',transportError='',release=null,hideOptions=false,denyProjects=false;
-const requests=[],commits=new Map();
+const requests=[],paymentReads=[],commits=new Map();
+let duplicateRecordedPayment=false;
 const response=(data,status=200,detail='Synthetic denial')=>new Response(JSON.stringify(status===200?{data}:{code:'SYN_DENIED',detail}),{status,headers:{'content-type':'application/json','cache-control':'private, no-store'}});
 const visibleRows=p=>[...commits.values()].filter(x=>x.actor===actor&&x.row.projectId===p).map(x=>x.row);
 const has=p=>permissions.includes('finance.payment.'+p);
@@ -28,7 +29,11 @@ window.fetch=async(url,options={})=>{
   if(route){
    const [,p,kind]=route;if(!projects.some(x=>x.id===p))return response(null,404);
    if(method==='GET'&&kind==='payment-options')return response({baseCurrencyCode:'THB',suppliers:hideOptions?[]:[supplier],customers:[],subcontractors:[],supplierInvoices:hideOptions?[]:[invoice],clientInvoices:[],certifications:[]});
-   if(method==='GET'&&kind==='payments')return response(visibleRows(p));
+   if(method==='GET'&&kind==='payments'){
+    paymentReads.push(p);
+    const rows=visibleRows(p);
+    return response(duplicateRecordedPayment&&rows.length?[...rows,rows[0]]:rows);
+   }
    if(method==='GET'&&kind==='payment-runs')return response({projectId:p,hasMore:false,runs:[]});
    if(method==='POST'&&(kind==='payments'||kind==='payments/allocated-draft')){
     const body=JSON.parse(options.body),allocated=kind.endsWith('/allocated-draft');
@@ -77,7 +82,7 @@ function locationOf(kind,label,index=0){
 }
 window.__financeRun={mount,activeLabel:'',activeIndex:0,locationOf,text:()=>norm(document.getElementById('root').textContent),
  buttonCount:label=>buttons(label).length,buttonEnabled:label=>buttons(label).some(n=>!n.disabled&&n.getAttribute('aria-disabled')!=='true'),selectText:(label,i=0)=>norm(byLabel(label)[i]?.textContent),fieldValue:(label,i=0)=>fields(label)[i]?.value,
- state:()=>structuredClone({requests,commits:[...commits.values()].map(x=>({actor:x.actor,id:x.row.id,projectId:x.row.projectId,amount:x.row.amount,allocations:x.row.supplierAllocations.length})),transportError,pending:!!release}),
- mode:v=>{mode=v;},hideOptions:v=>{hideOptions=v;},denyProjects:v=>{denyProjects=v;},release:()=>{const fn=release;release=null;fn?.();},
+ state:()=>structuredClone({requests,paymentReads,commits:[...commits.values()].map(x=>({actor:x.actor,id:x.row.id,projectId:x.row.projectId,amount:x.row.amount,allocations:x.row.supplierAllocations.length})),transportError,pending:!!release}),
+ duplicateRecordedPayment:v=>{duplicateRecordedPayment=v;},mode:v=>{mode=v;},hideOptions:v=>{hideOptions=v;},denyProjects:v=>{denyProjects=v;},release:()=>{const fn=release;release=null;fn?.();},
  diagnostics:()=>({actor,permissions,transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
 mount();

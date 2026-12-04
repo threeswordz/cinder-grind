@@ -140,6 +140,7 @@ test(consumerMode?'ACC03 R16 selected confirmation consumer integrity':'ACC03 R1
    const issuerUser=await tx.user.create({data:{companyId:company.id,employeeId:issuerEmployee.id,email:'acc03-porn@example.invalid',displayName:'Synthetic Finance Officer',passwordHash:'synthetic-not-a-login'}});
    const issuerRole=await tx.role.create({data:{companyId:company.id,roleCode:'FINANCE_OFFICER',roleName:'Synthetic Finance Officer'}});
    const issuePermissions=['finance.client_billing.issue','finance.client_invoice.view'];
+   if(consumerMode)issuePermissions.push('finance.payment.create');
    for(const permissionCode of issuePermissions){
     const permission=await tx.permission.findUniqueOrThrow({where:{permissionCode}});
     await tx.rolePermission.create({data:{roleId:issuerRole.id,permissionId:permission.id}});

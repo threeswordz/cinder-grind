@@ -107,6 +107,29 @@ try{
  await call('mode','lost');await button(allocated);await seen('Synthetic response lost after commit');await ready(retry);await gone(allocated);
  let facts=await state();assert.equal(facts.requests.length,1);assert.equal(facts.commits.length,1);assert.equal(facts.commits[0].allocations,1);assert.equal(facts.requests[0].body.amount,'11.02');assert.equal(facts.requests[0].body.reference,'R15-ORIGINAL');assert.equal(facts.requests[0].body.targetType,'SUPPLIER_INVOICE');
  const first=facts.requests[0];
+ const refresh='Refresh recorded payments';
+ const unavailable='Current recorded payments unavailable';
+ const refreshProject=async projectId=>{
+  await idle();
+  const previous=await state();
+  await button(refresh);
+  await until(async()=>(await state()).paymentReads.length>previous.paymentReads.length,'Expected recorded payment read');
+  await idle();
+  const current=await state();
+  assert.deepEqual(current.paymentReads.slice(previous.paymentReads.length),[projectId]);
+  assert.deepEqual(current.requests,previous.requests);
+  assert.deepEqual(current.commits,previous.commits);
+ };
+ await call('duplicateRecordedPayment',true);
+ await refreshProject(first.projectId);
+ await seen(unavailable);
+ assert.ok(!await has('SYN-PAY-1'));
+ await ready(retry);
+ await call('duplicateRecordedPayment',false);
+ await refreshProject(first.projectId);
+ await seen('SYN-PAY-1');
+ assert.ok(!await has(unavailable));
+ await ready(retry);
  await select('Project',projectB);await seen('New Payment');await gone(retry);assert.equal((await state()).requests.length,1);
  await select('Project',projectA);await ready(retry);await gone(ordinary);
  await mount('noedit');await seen('A draft creation request is outstanding');assert.equal(await enabled(retry),false);
@@ -124,6 +147,7 @@ try{
  // Leave a second unresolved command, then replace authenticated workspace.
  await prepare('33.04','R15-ISOLATION',false);await call('mode','lost');await button(ordinary);await ready(retry);assert.equal((await state()).requests.length,6);
  await mount('maker',true);await gone(retry);await seen('New Payment');assert.ok(!await has('SYN-PAY-1'));facts=await state();assert.equal(facts.requests.length,6);assert.equal(facts.commits.length,3);assert.equal(facts.transportError,'');
+ console.log('PAYMENT_R16_SCOPED_RECORDED_REFRESH_BROWSER_PASS: duplicate census held and exact Project read recovered the committed draft without another write');
  console.log('PAYMENT_R15_CREATE_BROWSER_PASS: actual PaymentFinanceWorkspace Chromium pointer/keyboard events, scoped immutable allocated replay, denial, mismatched receipt, in-flight guard, explicit discard and identity replacement; synthetic transport only');
 }catch(e){console.error('PAYMENT_R15_CREATE_BROWSER_FAIL',String(e),stderr);throw e;}
 finally{
