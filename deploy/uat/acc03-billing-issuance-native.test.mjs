@@ -107,6 +107,9 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   const {ApprovalService}=require('./dist/approval/approval.service.js');
   const {NumberSequenceService}=require('./dist/administration/number-sequence.service.js');
   const ar=new ClientInvoiceService(db,access,new ApprovalService(db),audit,new NumberSequenceService(db));
+  const {PaymentService}=require('./dist/finance/payment.service.js');
+  const {Prisma}=require('@prisma/client');
+  const payments=new PaymentService(db,access,new ApprovalService(db),audit,new NumberSequenceService(db));
   const context={auth:f.auth},issuerContext={auth:f.issuerAuth},selection={projectId:f.project.id,invoiceId:f.invoice.id,sourceDocumentIds:[f.doc.id]};
   const read=()=>db.$transaction(async tx=>{
     const invoice=await tx.clientInvoice.findUniqueOrThrow({where:{id:f.invoice.id},include:{billingIssuances:{include:{confirmation:true}}}});
@@ -121,6 +124,7 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   const oldPin=await confirm(),oldRequest=requestFor(oldPin);
   assert.equal(receivableBasis(await read()),'INELIGIBLE');
   assert.deepEqual(await ar.accountsReceivable(f.auth,f.project.id),[]);
+  assert.deepEqual((await payments.options(f.auth,f.project.id)).clientInvoices,[]);
   await assert.rejects(issuance.issue(context,oldRequest),invalid('CLIENT_BILLING_ISSUANCE_DENIED'));
   await assert.rejects(issuance.issue(issuerContext,{...oldRequest,projectId:f.unassigned.id}),invalid('PROJECT_ACCESS_DENIED'));
   // Direct state change without a transaction-bound issuance must fail.
@@ -154,6 +158,11 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   assert.ok(!csv.includes(freshPin.snapshotHash));
   await assert.rejects(ar.accountsReceivable(f.auth,f.unassigned.id),invalid('PROJECT_ACCESS_DENIED'));
   await assert.rejects(ar.exportAccountsReceivable(issuerContext,f.project.id),invalid('PERMISSION_DENIED'));
+  const options=(await payments.options(f.auth,f.project.id)).clientInvoices;
+  assert.equal(options.length,1);assert.equal(options[0].id,f.invoice.id);
+  assert.equal(options[0].totalAmount.toFixed(2),'90071992547409.94');
+  assert.deepEqual(Object.keys(options[0]).sort(),['id','customerId','clientInvoiceNumber','currencyCode','totalAmount'].sort());
+  await assert.rejects(payments.options(f.auth,f.unassigned.id),invalid('PROJECT_ACCESS_DENIED'));
   const payment={companyId:f.company.id,projectId:f.project.id,customerId:f.customer.id,currencyCode:'THB',paymentDirection:'INBOUND'};
   assert.equal(eligibleClientReceiptTarget(invoice,payment),true);
   assert.equal(eligibleClientReceiptTarget(invoice,{...payment,projectId:f.unassigned.id}),false);
@@ -202,12 +211,16 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
     };
     const valid=await paymentDraft(1,'90071992547409.94');
     await rejected(()=>allocate(valid,'90071992547409.95'),'PAYMENT_ALLOCATION_EXCEEDS_PAYMENT');
+    await payments.assertTargetCapacity(tx,valid,'CLIENT_INVOICE',f.invoice.id,new Prisma.Decimal('90071992547409.94'));
     const linked=await allocate(valid,'90071992547409.94');
+    await payments.assertAllAllocationsValid(tx,valid);
     assert.equal(linked.allocatedAmount.toFixed(2),'90071992547409.94');
     const excess=await paymentDraft(2,'1.00');
+    await assert.rejects(payments.assertTargetCapacity(tx,excess,'CLIENT_INVOICE',f.invoice.id,new Prisma.Decimal('0.01')),invalid('PAYMENT_TARGET_OUTSTANDING_EXCEEDED'));
     await rejected(()=>allocate(excess,'0.01'),'PAYMENT_TARGET_OUTSTANDING_EXCEEDED');
     const otherCustomer=await tx.customer.create({data:{companyId:f.company.id,customerCode:'SYN_OTHER_RECEIPT',customerName:'Synthetic other receipt customer'}});
     const wrong=await paymentDraft(3,'1.00',otherCustomer.id);
+    await assert.rejects(payments.assertTargetCapacity(tx,wrong,'CLIENT_INVOICE',f.invoice.id,new Prisma.Decimal('0.01')),invalid('PAYMENT_CLIENT_TARGET_INVALID'));
     await rejected(()=>allocate(wrong,'0.01'),'PAYMENT_CLIENT_TARGET_INVALID');
     assert.equal(await tx.clientReceiptAllocation.count(),1);
     assert.equal(await tx.glJournal.count(),0);
@@ -228,9 +241,11 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   await db.auditLog.create({data:{companyId:priorAudit.companyId,entityId:priorAudit.entityId,entityType:priorAudit.entityType,action:priorAudit.action,actorUserId:priorAudit.actorUserId,newValues:priorAudit.newValues}});
   const exportsBefore=await db.auditLog.count({where:{companyId:f.company.id,entityType:'PROJECT',entityId:f.project.id,action:'EXPORT_ACCOUNTS_RECEIVABLE'}});
   await assert.rejects(ar.accountsReceivable(f.auth,f.project.id),invalid('AR_ISSUANCE_INTEGRITY_HOLD'));
+  await assert.rejects(payments.options(f.auth,f.project.id),invalid('PAYMENT_CLIENT_TARGET_INVALID'));
   await assert.rejects(ar.exportAccountsReceivable(context,f.project.id),invalid('AR_ISSUANCE_INTEGRITY_HOLD'));
   assert.equal(await db.auditLog.count({where:{companyId:f.company.id,entityType:'PROJECT',entityId:f.project.id,action:'EXPORT_ACCOUNTS_RECEIVABLE'}}),exportsBefore);
   console.log('ACC03_AR_CONSUMER_DELTA_PASS: shared JSON/CSV, exact amounts and evidence hold');
+  console.log('ACC03_PAYMENT_CONSUMER_DELTA_PASS: options, locked capacity and full allocation recheck; DB guard rolled back');
   console.log('ACC03_CANONICAL_ISSUANCE_NATIVE_PASS: synthetic issuance and readback eligibility; operational release/payment/GL remain held');
  }finally{await db.$disconnect();}
 });

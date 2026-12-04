@@ -23,8 +23,35 @@ import { parseRunAudit, projectRunReadback } from './payment-run-readback';
 import { verifyPaymentRunReplay } from './payment-run-replay-evidence';
 import {supplierPaymentEvidence} from './supplier-payment-evidence';
 import {paymentRunCursor,readRunPage} from './payment-run-page';
+import { eligibleClientReceiptTarget, receivableBasis, type ReceivableInvoice } from './client-billing-receivable-contract';
 
 type Db = Prisma.TransactionClient | PrismaService;
+const clientReceiptEvidence = {
+  billingIssuances: { take: 2, select: {
+    id: true, companyId: true, projectId: true, clientInvoiceId: true, confirmationId: true,
+    issuedByUserId: true, snapshotHash: true,
+    confirmation: { select: { id: true, companyId: true, projectId: true, clientInvoiceId: true,
+      confirmedByUserId: true, snapshotHash: true } },
+  } },
+} satisfies Prisma.ClientInvoiceInclude;
+type IssuanceAudit = NonNullable<ReceivableInvoice['billingIssuanceAudits']>[number];
+async function receiptAudits(db: Db, companyId: string, ids: readonly string[]) {
+  const grouped = new Map<string, IssuanceAudit[]>();
+  for (let offset = 0; offset < ids.length; offset += 500) {
+    const batch = ids.slice(offset, offset + 500);
+    const rows = await db.auditLog.findMany({
+      where: { companyId, entityType: 'CLIENT_INVOICE', action: 'BILLING_ISSUED', entityId: { in: batch } },
+      take: 2 * batch.length,
+      select: { companyId: true, entityType: true, entityId: true, action: true, actorUserId: true, newValues: true },
+    });
+    for (const row of rows) {
+      const prior = grouped.get(row.entityId) ?? [];
+      prior.push(row);
+      grouped.set(row.entityId, prior);
+    }
+  }
+  return grouped;
+}
 type AuditContext = { auth: AuthenticatedUserContext; correlationId?: string };
 
 export type PaymentDirection = 'OUTBOUND' | 'INBOUND';
@@ -91,28 +118,33 @@ export class PaymentService {
   }
 
   async options(auth: AuthenticatedUserContext, projectId: string) {
-    await this.access.assertAccess(auth, projectId);
-    const [company, project, suppliers, customers, subcontractors, supplierInvoices, clientInvoices, certifications] =
+    return this.prisma.$transaction(tx => this.readPaymentOptions(tx, auth, projectId),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
+  private async readPaymentOptions(db: Db, auth: AuthenticatedUserContext, projectId: string) {
+    await this.access.assertAccess(auth, projectId, db);
+    const [company, project, suppliers, customers, subcontractors, supplierInvoices, clientCandidates, certifications] =
       await Promise.all([
-        this.prisma.company.findUniqueOrThrow({
+        db.company.findUniqueOrThrow({
           where: { id: auth.companyId },
           select: { baseCurrencyCode: true },
         }),
-        this.prisma.project.findFirst({
+        db.project.findFirst({
           where: { id: projectId, companyId: auth.companyId, isActive: true },
           select: { id: true },
         }),
-        this.prisma.supplier.findMany({
+        db.supplier.findMany({
           where: { companyId: auth.companyId, isActive: true },
           select: { id: true, supplierCode: true, supplierName: true },
           orderBy: [{ supplierName: 'asc' }, { supplierCode: 'asc' }],
         }),
-        this.prisma.customer.findMany({
+        db.customer.findMany({
           where: { companyId: auth.companyId, isActive: true },
           select: { id: true, customerCode: true, customerName: true },
           orderBy: [{ customerName: 'asc' }, { customerCode: 'asc' }],
         }),
-        this.prisma.subcontractor.findMany({
+        db.subcontractor.findMany({
           where: { companyId: auth.companyId, isActive: true },
           select: {
             id: true,
@@ -122,7 +154,7 @@ export class PaymentService {
           },
           orderBy: [{ subcontractorName: 'asc' }, { subcontractorCode: 'asc' }],
         }),
-        this.prisma.$queryRaw<Array<{
+        db.$queryRaw<Array<{
           id: string; supplierId: string; supplierInvoiceNumber: string;
           supplierReference: string; currencyCode: string; totalAmount: Prisma.Decimal;
         }>>`
@@ -134,18 +166,12 @@ export class PaymentService {
             AND public.xp_finance_invoice_legacy_allowed(i.id,i.company_id,i.project_id,i.supplier_id)
           ORDER BY i.invoice_date ASC,i.supplier_invoice_number ASC
         `,
-        this.prisma.clientInvoice.findMany({
-          where: { companyId: auth.companyId, projectId, state: 'APPROVED', currencyCode: 'THB' },
-          select: {
-            id: true,
-            customerId: true,
-            clientInvoiceNumber: true,
-            currencyCode: true,
-            totalAmount: true,
-          },
-          orderBy: [{ invoiceDate: 'asc' }, { clientInvoiceNumber: 'asc' }],
+        db.clientInvoice.findMany({
+          where: { companyId: auth.companyId, projectId, state: { in: ['APPROVED', 'ISSUED'] }, currencyCode: 'THB' },
+          include: clientReceiptEvidence,
+          orderBy: [{ invoiceDate: 'asc' }, { clientInvoiceNumber: 'asc' }, { id: 'asc' }],
         }),
-        this.prisma.subcontractCertification.findMany({
+        db.subcontractCertification.findMany({
           where: {
             companyId: auth.companyId,
             projectId,
@@ -176,6 +202,15 @@ export class PaymentService {
         }),
       ]);
     if (!project) throw this.notFound();
+    const audits = await receiptAudits(db, auth.companyId, clientCandidates.filter(row => row.state === 'ISSUED').map(row => row.id));
+    const clientInvoices = clientCandidates.map(row => {
+      const basis = receivableBasis({ ...row, billingIssuanceAudits: audits.get(row.id) ?? [] });
+      if (basis !== 'LEGACY_APPROVED' && basis !== 'CONFIRMED_ISSUED') {
+        throw new UnprocessableEntityException({ code: 'PAYMENT_CLIENT_TARGET_INVALID', detail: 'Client invoice issuance evidence is inconsistent; options withheld.' });
+      }
+      const { id, customerId, clientInvoiceNumber, currencyCode, totalAmount } = row;
+      return { id, customerId, clientInvoiceNumber, currencyCode, totalAmount };
+    });
     return {
       baseCurrencyCode: 'THB', companyCurrencyCode: company.baseCurrencyCode, monetaryActivityAllowed: company.baseCurrencyCode === 'THB',
       suppliers,
@@ -1162,26 +1197,21 @@ export class PaymentService {
 
     if (targetType === 'CLIENT_INVOICE') {
       await tx.$queryRawUnsafe(
-        'SELECT "id" FROM "client_invoices" WHERE "id"=$1::uuid FOR UPDATE',
-        targetId,
+        'SELECT "id" FROM "client_invoices" WHERE "id"=$1::uuid AND "company_id"=$2::uuid AND "project_id"=$3::uuid FOR UPDATE',
+        targetId, payment.companyId, payment.projectId,
       );
-      const target = await tx.clientInvoice.findUnique({
-        where: { id: targetId },
+      const target = await tx.clientInvoice.findFirst({
+        where: { id: targetId, companyId: payment.companyId, projectId: payment.projectId },
+        include: clientReceiptEvidence,
       });
-      if (
-        !target ||
-        target.companyId !== payment.companyId ||
-        target.projectId !== payment.projectId ||
-        target.state !== 'APPROVED' ||
-        target.currencyCode !== payment.currencyCode ||
-        payment.paymentDirection !== 'INBOUND' ||
-        !payment.customerId ||
-        target.customerId !== payment.customerId
-      ) {
+      const audits = target?.state === 'ISSUED'
+        ? (await receiptAudits(tx, payment.companyId, [target.id])).get(target.id) ?? []
+        : [];
+      if (!target || !eligibleClientReceiptTarget({ ...target, billingIssuanceAudits: audits }, payment)) {
         throw new UnprocessableEntityException({
           code: 'PAYMENT_CLIENT_TARGET_INVALID',
           detail:
-            'Client allocation requires an approved same-Company, same-Project, same-Customer invoice in base currency.',
+            'Client allocation requires an eligible approved or evidence-bound issued same-Company, same-Project, same-Customer invoice in THB.',
         });
       }
       const rows = await tx.clientReceiptAllocation.findMany({
