@@ -1,0 +1,40 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {apApprovalAuditEvidence,assetRegisterAuditEvidence}=require('../../apps/api/dist/accounting/accounting-source-audit.js');
+const stamp=new Date('2026-12-04T00:00:00Z');
+const inv={id:'i',companyId:'c',state:'APPROVED',approvalInstanceId:'a',createdByUserId:'maker',approvedByUserId:'checker',approvedAt:stamp,decidedAt:stamp};
+const approval={id:'a',companyId:'c',entityType:'SUPPLIER_INVOICE',entityId:'i',approvalState:'APPROVED',completedAt:stamp};
+const apRow={id:'log',companyId:'c',entityType:'SUPPLIER_INVOICE',entityId:'i',action:'APPROVE',actorUserId:'checker',occurredAt:stamp,newValues:{comment:'private'}};
+const versions=[{id:'v1',version:1,previousVersionId:null,recordedByUserId:'jai'},{id:'v2',version:2,previousVersionId:'v1',recordedByUserId:'jai'}];
+const assetRow=(v)=>({id:'audit-'+v.id,companyId:'c',entityType:'EQUIPMENT_ASSET_REGISTER',entityId:'e',action:'RECORD_VERSION',actorUserId:'jai',occurredAt:stamp,newValues:{versionId:v.id,version:v.version,previousVersionId:v.previousVersionId,financeEffect:false,unrelated:'private'}});
+test('AP records canonical source without leaking comments or claiming recognition',()=>{const r=apApprovalAuditEvidence(inv,approval,[apRow]);assert.equal(r.status,'SOURCE_RECORDED');assert.equal(r.finalActionUniquelyIdentified,false);assert.equal(r.recognitionAuthorized,false);assert.equal(r.journalPosted,false);assert.ok(!JSON.stringify(r).includes('private'));});
+test('AP missing source, different audit actor or incomplete approval remain held',()=>{for(const [a,rows] of [[null,[apRow]],[approval,[]],[approval,[{...apRow,actorUserId:'other'}]],[{...approval,completedAt:null},[apRow]]])assert.equal(apApprovalAuditEvidence(inv,a,rows).status,'HOLD_MISSING_OR_UNCONFIRMED_SOURCE');});
+test('AP draft stays unapproved, intermediate actions are not final approval',()=>{const r=apApprovalAuditEvidence({...inv,state:'SUBMITTED',approvedAt:null,approvedByUserId:null,decidedAt:null}, {...approval,approvalState:'SUBMITTED',completedAt:null},[apRow]);assert.equal(r.status,'NOT_APPROVED');});
+test('AP denies foreign approval, audit identity, self approval and duplicated receipts',()=>{for(const a of [{...approval,companyId:'other'},{...approval,entityId:'other'},{...approval,id:'other'}])assert.throws(()=>apApprovalAuditEvidence(inv,a,[apRow]),/ACC_SOURCE_AUDIT_INVALID/);assert.throws(()=>apApprovalAuditEvidence({...inv,approvedByUserId:'maker'},approval,[apRow]),/INVALID/);assert.throws(()=>apApprovalAuditEvidence(inv,approval,[{...apRow,companyId:'other'}]),/INVALID/);assert.throws(()=>apApprovalAuditEvidence(inv,approval,[apRow,apRow]),/INVALID/);});
+test('asset versions reconcile in canonical order, no unrelated payload or depreciation',()=>{const r=assetRegisterAuditEvidence('c','e',versions,[assetRow(versions[1]),assetRow(versions[0])]);assert.equal(r.status,'SOURCE_RECORDED');assert.deepEqual(r.versionAuditPins.map(p=>p.audit.id),['audit-v1','audit-v2']);assert.equal(r.depreciationAuthorized,false);assert.equal(r.journalPosted,false);assert.ok(!JSON.stringify(r).includes('private'));});
+test('asset empty and missing history are distinct, never fabricate receipts',()=>{assert.equal(assetRegisterAuditEvidence('c','e',[],[]).status,'NO_REGISTER_VERSION');const r=assetRegisterAuditEvidence('c','e',versions,[assetRow(versions[0])]);assert.equal(r.status,'HOLD_MISSING_SOURCE');assert.equal(r.versionAuditPins[1].audit,null);});
+test('asset denies foreign, duplicate, orphan, altered actor or predecessor and financial effect',()=>{const row=assetRow(versions[0]);for(const bad of [{...row,companyId:'other'},{...row,entityId:'other'},{...row,actorUserId:'other'},{...row,newValues:{...row.newValues,versionId:'unknown'}},{...row,newValues:{...row.newValues,previousVersionId:'wrong'}},{...row,newValues:{...row.newValues,version:2}},{...row,newValues:{...row.newValues,financeEffect:true}}])assert.throws(()=>assetRegisterAuditEvidence('c','e',versions,[bad]),/INVALID/);assert.throws(()=>assetRegisterAuditEvidence('c','e',versions,[row,{...row,id:'another'}]),/INVALID/);});
+const {readApSourceAudit,readAssetSourceAudit}=require('../../apps/api/dist/accounting/accounting-source-audit-reader.js');
+const {DatabaseSync}=require('node:sqlite');
+function fixture(){
+ const db=new DatabaseSync(':memory:');
+ db.exec('CREATE TABLE source (kind TEXT, id TEXT, companyId TEXT, doc TEXT, PRIMARY KEY(kind,id,companyId))');
+ const put=(kind,v)=>db.prepare('INSERT INTO source VALUES (?,?,?,?)').run(kind,v.id,v.companyId,JSON.stringify(v));
+ const ap={...inv,projectId:'p',updatedAt:stamp};
+ put('invoice',ap);put('approval',approval);put('audit',apRow);put('audit',assetRow(versions[0]));put('audit',assetRow(versions[1]));
+ put('audit',{...apRow,companyId:'foreign',actorUserId:'foreign-checker'});
+ put('audit',{...assetRow(versions[0]),companyId:'foreign',actorUserId:'foreign-jai'});
+ const digest=()=>JSON.stringify(db.prepare('SELECT * FROM source ORDER BY kind,id,companyId').all());
+ const read=(kind,q)=>{
+  assert.equal(db.prepare('PRAGMA query_only').get().query_only,1);
+  assert.equal(q.where.companyId,'c');
+  const source=db.prepare('SELECT doc FROM source WHERE kind=? AND companyId=? ORDER BY id').all(kind,q.where.companyId).map(r=>JSON.parse(r.doc));
+  const matched=source.filter(row=>Object.entries(q.where).every(([k,v])=>row[k]===v));
+  return matched.slice(0,q.take??1).map(row=>Object.fromEntries(Object.keys(q.select).map(k=>[k,/(At)$/.test(k)&&row[k]!==null?new Date(row[k]):row[k]])));
+ };
+ const tx={supplierInvoice:{findFirst:async q=>{assert.equal(q.where.projectId,'p');return read('invoice',q)[0]??null}},approvalInstance:{findFirst:async q=>{assert.deepEqual(q.where,{id:'a',companyId:'c',entityType:'SUPPLIER_INVOICE',entityId:'i'});return read('approval',q)[0]??null}},auditLog:{findMany:async q=>{assert.equal(q.take,101);assert.deepEqual(q.orderBy,{id:'asc'});assert.equal(q.select.newValues,q.where.entityType==='EQUIPMENT_ASSET_REGISTER'?true:undefined);return read('audit',q)}}};
+ db.exec('PRAGMA query_only=ON');db.exec('BEGIN');
+ return {db,tx,digest,ap,close(){db.exec('ROLLBACK');db.close()}};
+}
+test('source readers execute scoped queries against read-only relational rows; no foreign receipt, no mutation',async()=>{const f=fixture();try{const before=f.digest();const a=await readApSourceAudit(f.tx,f.ap),b=await readAssetSourceAudit(f.tx,'c','e',versions);assert.equal(a.status,'SOURCE_RECORDED');assert.deepEqual(a.approvalAuditPins.map(p=>p.actorUserId),['checker']);assert.equal(b.status,'SOURCE_RECORDED');assert.equal(b.versionAuditPins.length,2);assert.ok(!JSON.stringify([a,b]).includes('foreign'));assert.equal(f.digest(),before);assert.throws(()=>f.db.exec('DELETE FROM source'),/readonly/i)}finally{f.close()}});
+test('source readers reject stale or foreign anchors before approval or audit read',async()=>{const f=fixture();try{const before=f.digest();await assert.rejects(readApSourceAudit(f.tx,{...f.ap,updatedAt:new Date('2026-12-03T00:00:00Z')}),/ACC_SOURCE_AUDIT_INVALID/);await assert.rejects(readApSourceAudit({...f.tx,supplierInvoice:{findFirst:async()=>({...f.ap,companyId:'foreign'})}},f.ap),/ACC_SOURCE_AUDIT_INVALID/);assert.equal(f.digest(),before)}finally{f.close()}});
