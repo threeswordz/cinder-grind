@@ -16,6 +16,7 @@ export const STAGES = Object.freeze({
   'browser-hr06': Object.freeze({ owner: 'PB11', kind: 'browser', files: ['deploy/uat/hr06-r15-site-source-browser.mjs', 'deploy/uat/hr06-r15-site-source-browser-fixture.tsx'] }),
   'role-ss14': Object.freeze({ owner: 'PB8', kind: 'pg', files: ['deploy/uat/role-r14-minimum-native.mjs'] }),
   'data-cutover': Object.freeze({ owner: 'PB2', kind: 'pg', files: ['deploy/uat/data-onboarding-complete-native-r14.test.mjs', 'deploy/uat/data-onboarding-cutover-command-r15.mjs'] }),
+  'hr-period': Object.freeze({ owner: 'PB4', kind: 'pg', files: ['apps/api/src/hr/hr-payroll-period-native-r15.test.mjs'] }),
   accounting: Object.freeze({ owner: 'PB6', kind: 'pg', files: ['deploy/uat/acc-expansion-r15-native.mjs'] }),
   'launch-browser': Object.freeze({ owner: 'PB12', kind: 'pg', files: ['deploy/uat/launch-r15-browser-native.mjs'] }),
   'xp-signed-check': Object.freeze({ owner: 'PB3', kind: 'xp', files: ['deploy/uat/xp-disposable-positive-native.sh', 'apps/api/src/inventory/xp-disposable-positive.integration.spec.ts'] }),
@@ -38,7 +39,7 @@ const hold = code => { throw new Error(`ERP_PG_CI_${code}_HOLD`); };
 export function admit(root, env = process.env) {
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted' || env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_REF !== REF || env.GITHUB_RUN_ATTEMPT !== '1') hold('RUNNER');
-  if (Object.keys(env).some(k => /^(PG|POSTGRES_|DATABASE_|DIRECT_URL$|XP_|DATA_INTAKE_|ACC03_|ACC_EXPANSION_|LAUNCH_R15_|ROLE_UAT_|ERP_HEALTH_|M4_NON_PRODUCTION_CONFIRMED$|DOCKER_HOST$|DOCKER_CONTEXT$|CONTAINER_HOST$|CONTAINER_CONNECTION$|PODMAN_CONNECTIONS_CONF$|CONTAINERS_CONF$|CONTAINERS_CONF_OVERRIDE$|NODE_OPTIONS$|NODE_PATH$|PRISMA_|ERP_PG_EXPECTED_|STORAGE_ROOT$|DOCUMENT_UPLOAD_TEMP_ROOT$|BASH_ENV$|ENV$)/.test(k)) || env.NODE_ENV === 'production') hold('AMBIENT');
+  if (Object.keys(env).some(k => /^(PG|POSTGRES_|DATABASE_|DIRECT_URL$|XP_|DATA_INTAKE_|ACC03_|ACC_EXPANSION_|HR_PAYROLL_|LAUNCH_R15_|ROLE_UAT_|ERP_HEALTH_|M4_NON_PRODUCTION_CONFIRMED$|DOCKER_HOST$|DOCKER_CONTEXT$|CONTAINER_HOST$|CONTAINER_CONNECTION$|PODMAN_CONNECTIONS_CONF$|CONTAINERS_CONF$|CONTAINERS_CONF_OVERRIDE$|NODE_OPTIONS$|NODE_PATH$|PRISMA_|ERP_PG_EXPECTED_|STORAGE_ROOT$|DOCUMENT_UPLOAD_TEMP_ROOT$|BASH_ENV$|ENV$)/.test(k)) || env.NODE_ENV === 'production') hold('AMBIENT');
   for (const dir of ['', 'apps/api', 'apps/web']) {
     for (const name of ['.env', '.env.local', '.env.test', '.env.test.local', '.env.production', '.env.production.local', '.env.development', '.env.development.local']) {
       if (present(resolve(root, dir, name))) hold('ENV_FILE');

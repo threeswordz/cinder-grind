@@ -94,3 +94,10 @@ test('XP stage holds without genuine Podman, before launch or success receipt',t
   const r=spawnSync('bash',['deploy/uat/ci-disposable-postgres-r15.sh','../candidate'],{cwd:f.transport,env:{...f.env,PATH:bin},encoding:'utf8'});
   assert.equal(r.status,1); assert.match(r.stderr,/XP_PREREQUISITE_HOLD/); assert.doesNotMatch(r.stdout,/STAGE_PASS|BATCH_PASS/);
 });
+test('HR period registry requires the exact PB4 fixture and denies ambient admission',t=>{
+  const path='apps/api/src/hr/hr-payroll-period-native-r15.test.mjs';
+  const f=fixture(t,['hr-period'],[path]);
+  assert.deepEqual(admit(f.transport,f.env).owners,['PB4']);
+  assert.throws(()=>verifyCandidate(f.transport,f.candidate,admit(f.transport,f.env)),/FIXTURE_HOLD/);
+  assert.throws(()=>admit(f.transport,{...f.env,HR_PAYROLL_FIXTURE_DATABASE_URL:''}),/AMBIENT_HOLD/);
+});

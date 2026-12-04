@@ -92,6 +92,7 @@ case "$stage" in
  equipment) db=erp_m4_jai_asset;;
  role-ss13|role-ss14|role-ss02) db="role_uat_$identity";;
  data-onboarding|data-cutover) db="data_intake_$identity";;
+ hr-period) db="erp_hr_payroll_r15_$identity";;
  accounting) db="erp_acc_expansion_$identity";;
  launch-browser) db="launch_r15_$identity";;
  health) db="erp_health_r15_$identity";;
@@ -165,6 +166,9 @@ NODE
 )
 pnpm prisma:migrate:deploy
 [[ "$(sql "SELECT (SELECT count(*) FROM public.companies)||'|'||(SELECT count(*) FROM public.users)")" == '0|0' ]] || die ERP_PG_CI_NONEMPTY
+if [[ "$stage" == hr-period ]]; then
+  [[ "$(sql 'SELECT count(*) FROM public.employees')" == 0 ]] || die ERP_PG_CI_NONEMPTY
+fi
 export NODE_ENV=test STORAGE_ROOT="$tmp/docs" DOCUMENT_UPLOAD_TEMP_ROOT="$tmp/uploads"
 mkdir -p "$STORAGE_ROOT" "$DOCUMENT_UPLOAD_TEMP_ROOT"
 case "$stage" in
@@ -192,6 +196,10 @@ case "$stage" in
    DATA_INTAKE_CUTOVER_SOURCE_TEST=YES DATA_INTAKE_COMPLETE_ONBOARDING_TEST=YES DATA_INTAKE_CANONICAL_IMPORT_TEST=YES DATA_INTAKE_FIXTURE_IDENTITY="$identity" DATA_INTAKE_FIXTURE_DATABASE_URL="$DATABASE_URL" node --test --test-reporter=tap deploy/uat/data-onboarding-complete-native-r14.test.mjs | tee "$tmp/test.log"
    markers=(DATA_R15_CUTOVER_SOURCE_NATIVE_PASS)
    ;;
+ hr-period)
+   HR_PAYROLL_NATIVE_TEST=YES HR_PAYROLL_FIXTURE_IDENTITY="$identity" HR_PAYROLL_FIXTURE_DATABASE_URL="$DATABASE_URL" node --test --test-reporter=tap apps/api/src/hr/hr-payroll-period-native-r15.test.mjs | tee "$tmp/test.log"
+   markers=(HR_PAYROLL_R15_OWNED_PERIOD_NATIVE_PASS)
+   ;;
  accounting)
    ACC_EXPANSION_NATIVE_TEST=YES ACC_EXPANSION_FIXTURE_DATABASE_URL="$DATABASE_URL" node deploy/uat/acc-expansion-r15-native.mjs | tee "$tmp/test.log"
    markers=(ACC_R15_OWNED_PG_IDENTITY_PASS ACC_R15_AP_CANONICAL_SOURCE_READ_PASS ACC_R15_ASSET_CANONICAL_SOURCE_READ_PASS ACC_R15_READ_ONLY_SCOPE_REVOCATION_PASS ACC_EXPANSION_R15_NATIVE_PASS)
@@ -217,7 +225,7 @@ for marker in "${markers[@]}"; do
   grep -Fq "$marker" "$tmp/test.log" || die ERP_PG_CI_FIXTURE_MARKER_HOLD
 done
 case "$stage" in
-  equipment|data-onboarding|data-cutover|receipt|billing-callsite)
+  equipment|data-onboarding|data-cutover|receipt|billing-callsite|hr-period)
     grep -Eq '^# pass [1-9][0-9]*$' "$tmp/test.log" && grep -Fxq '# fail 0' "$tmp/test.log" && grep -Fxq '# skipped 0' "$tmp/test.log" && grep -Fxq '# todo 0' "$tmp/test.log" || die ERP_PG_CI_NATIVE_RECEIPT_HOLD
     ;;
 esac
