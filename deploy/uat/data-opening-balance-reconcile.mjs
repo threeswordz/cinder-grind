@@ -158,10 +158,29 @@ export async function reconcileMappedOpeningBalancePair(input,{prisma}={}) {
   } catch { return hold('OPENING_BALANCE_PAIR_HOLD'); }
 }
 
+// Existing fixture command accepts only independently pinned compare input.
+// Connection identity comes exclusively from the owned runner environment.
+export async function runMappedOpeningBalanceFixtureInput(stream,{prisma}={}) {
+  try {
+    const url=process.env.DATA_INTAKE_FIXTURE_DATABASE_URL,identity=process.env.DATA_INTAKE_FIXTURE_IDENTITY;
+    need(process.env.NODE_ENV==='test'&&typeof identity==='string'&&/^[a-f0-9]{32}$/u.test(identity));
+    requireFixtureUrl(url,identity);
+    const chunks=[];let bytes=0;
+    for await(const chunk of stream){need(Buffer.isBuffer(chunk)||chunk instanceof Uint8Array);bytes+=chunk.byteLength;need(bytes<=1024*1024);chunks.push(chunk);}
+    const input=JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Buffer.concat(chunks)));
+    need(shape(input,['scopes','expectedPairFingerprint'])&&Array.isArray(input.scopes)&&input.scopes.length===2&&typeof input.expectedPairFingerprint==='string'&&SHA.test(input.expectedPairFingerprint));
+    const fields=['companyCode','payload','mapping','expectedSourceFingerprint','expectedMappingFingerprint','expectedTargetFingerprint'];
+    need(input.scopes.every(s=>shape(s,fields)));
+    return await reconcileMappedOpeningBalancePair({expectedPairFingerprint:input.expectedPairFingerprint,scopes:input.scopes.map(s=>({...s,url,identity,targetPinMode:'compare'}))},{prisma});
+  } catch { return hold('OPENING_BALANCE_FIXTURE_INPUT_INVALID'); }
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   let result = hold('OPENING_BALANCE_SOURCE_INVALID');
   try {
-    if ([3, 4].includes(process.argv.length) || (process.argv.length === 5 && process.argv[4] === 'fingerprint') || (process.argv.length === 6 && process.argv[4] === 'compare')) {
+    if (process.argv[2] === '--mapped-pair') {
+      if (process.argv.length === 3) result = await runMappedOpeningBalanceFixtureInput(process.stdin);
+    } else if ([3, 4].includes(process.argv.length) || (process.argv.length === 5 && process.argv[4] === 'fingerprint') || (process.argv.length === 6 && process.argv[4] === 'compare')) {
       const {readIntakeJson} = await import('./data-master-intake.mjs');
       result = await reconcileOpeningBalance({
         companyCode: process.argv[2], payload: await readIntakeJson(process.stdin),
