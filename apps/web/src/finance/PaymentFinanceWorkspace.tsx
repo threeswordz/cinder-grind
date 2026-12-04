@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Alert,
   Button,
@@ -18,6 +18,7 @@ import { ApiError } from '../api/client';
 import { PaymentRunPreview } from './PaymentRunPreview';
 import {paymentRunRevision,reviewedRunCommand,assertReviewedRunReceipt,formatRunSatang,type ReviewedRunMember} from './payment-run-preview';
 import { PaymentRunHistoryPanel } from './PaymentRunHistoryPanel';
+import {subscribeRuns,pendingRunState,retainRun,beginRunSend,finishRunSend,releaseRun} from './payment-run-custody';
 import { paymentActionContext, freshPaymentRead, scopedPaymentRead, type PaymentAction } from './payment-action-context';
 import {
   PaymentAllocationTarget,
@@ -91,6 +92,10 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const [cancellationReason, setCancellationReason] = useState('');
   const [runMembers, setRunMembers] = useState<ReviewedRunMember[]>([]);
   const [runWorkflow, setRunWorkflow] = useState('');
+  const subscribe=useCallback((fn:()=>void)=>subscribeRuns(queryClient,fn),[queryClient]);
+  const snapshot=useCallback(()=>pendingRunState(queryClient,projectId),[queryClient,projectId]);
+  const outstanding=useSyncExternalStore(subscribe,snapshot);
+  const pending=outstanding?.command;
 
   const clearRecordInputs = () => {
     setActionComment(''); setCancellationReason(''); setAllocationTarget(''); setAllocationAmount('');
@@ -516,24 +521,33 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     },
   });
 
-  const groupCommand=canSubmit&&projectReadable?reviewedRunCommand(projectId,paymentRows,runMembers,runWorkflow,workflowRows,retryKeys.current):null;
+  const pendingVisible=!!pending&&!!paymentRows?.length&&paymentRows.every(r=>r.companyId===pending.companyId);
+  const activeMembers=pending?(pendingVisible?pending.members:[]):runMembers;
+  const activeWorkflow=pending?(pendingVisible?pending.workflowCode:''):runWorkflow;
+  const pendingKeys=new Map<string,string>(pendingVisible&&pending?[[pending.signature,pending.actionKey]]:[]);
+  const groupCommand=canSubmit&&projectReadable?reviewedRunCommand(projectId,paymentRows,activeMembers,activeWorkflow,workflowRows,pendingKeys):null;
   const runSubmit = useMutation({
     mutationFn: async () => {
-      const command=canSubmit&&projectReadable?reviewedRunCommand(projectId,paymentRows,runMembers,runWorkflow,workflowRows,retryKeys.current):null;
+      const command=canSubmit&&projectReadable?reviewedRunCommand(projectId,paymentRows,activeMembers,activeWorkflow,workflowRows,pendingKeys):null;
       if(!command)throw new Error('Review each current draft and select a current workflow.');
       const companyId=paymentRows?.find(r=>r.id===command.members[0]?.paymentId)?.companyId;
       if(!companyId)throw new Error('Current payment source is unavailable.');
-      const result = await paymentApi.submitRun(projectId,{workflowCode:runWorkflow,actionKey:actionKey(command.signature),members:command.members});
-      assertReviewedRunReceipt(result,projectId,companyId,runWorkflow,runMembers);
-      clearActionKey(command.signature);
-      return result;
+      const custody=retainRun(queryClient,{projectId,companyId,workflowCode:activeWorkflow,signature:command.signature,members:activeMembers},key);
+      if(!beginRunSend(queryClient,custody))throw new Error('The outstanding group is already being submitted.');
+      let confirmed=false;
+      try{
+        const result=await paymentApi.submitRun(projectId,{workflowCode:custody.workflowCode,actionKey:custody.actionKey,members:custody.members.map(m=>({paymentId:m.paymentId,expectedReviewPin:m.expectedReviewPin})).sort((a,b)=>a.paymentId.localeCompare(b.paymentId))});
+        assertReviewedRunReceipt(result,projectId,companyId,custody.workflowCode,custody.members);
+        confirmed=true;
+        return result;
+      }finally{finishRunSend(queryClient,custody,confirmed);}
     },
     onSuccess: async result => {
       setRunMembers([]);
       await Promise.all(result.data.rows.map(row=>refreshPayment(row.id,row.projectId)));
     },
   });
-  const busy = runSubmit.isPending || createPayment.isPending || saveHeader.isPending || addAllocation.isPending || removeAllocation.isPending || workflowAction.isPending || cancelPayment.isPending;
+  const busy = !!outstanding?.sending || runSubmit.isPending || createPayment.isPending || saveHeader.isPending || addAllocation.isPending || removeAllocation.isPending || workflowAction.isPending || cancelPayment.isPending;
   const allowed = (action: PaymentAction) => paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy,permissions},action);
 
   if (!canView) {
@@ -741,32 +755,34 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
             <Typography variant="body2" color="text.secondary">
               Open each draft below and review its payment and allocations before adding it. Submit at most 25 reviewed outbound THB drafts together; each requires its own existing approval workflow.
             </Typography>
-            <Button variant="outlined" disabled={busy || runMembers.length>=25 || !allowed('submit') ||
+            <Button variant="outlined" disabled={busy || !!pending || runMembers.length>=25 || !allowed('submit') ||
               scopedDetail?.paymentDirection!=='OUTBOUND' || scopedDetail?.currencyCode!=='THB' || !scopedDetail?.reviewPin ||
               runMembers.some(m=>m.paymentId===scopedDetail?.id)}
               onClick={()=>{
                 const row=scopedDetail;
-                if (!row?.reviewPin || !allowed('submit') || row.paymentDirection!=='OUTBOUND' || row.currencyCode!=='THB') return;
+                if (pendingRunState(queryClient,projectId) || !row?.reviewPin || !allowed('submit') || row.paymentDirection!=='OUTBOUND' || row.currencyCode!=='THB') return;
                 setRunMembers(old=>old.length>=25 || old.some(m=>m.paymentId===row.id) ? old :
                   [...old,{projectId:row.projectId,paymentId:row.id,expectedReviewPin:row.reviewPin!,paymentNumber:row.paymentNumber,amount:row.amount,revision:paymentRunRevision(row)}]);
               }}>Add current reviewed draft</Button>
-            {runMembers.map(m=><Stack key={m.paymentId} direction="row" spacing={1} alignItems="center">
+            {activeMembers.map(m=><Stack key={m.paymentId} direction="row" spacing={1} alignItems="center">
               <Typography>{m.paymentNumber} — THB {m.amount}</Typography>
               <Button disabled={busy} onClick={()=>selectPayment(m.paymentId)}>Review</Button>
-              <Button disabled={busy} onClick={()=>setRunMembers(old=>old.filter(x=>x.paymentId!==m.paymentId))}>Remove</Button>
+              <Button disabled={busy||!!pending} onClick={()=>setRunMembers(old=>old.filter(x=>x.paymentId!==m.paymentId))}>Remove</Button>
             </Stack>)}
-            <TextField select label="Submission group workflow" value={workflowRows?.some(w=>w.workflowCode===runWorkflow)?runWorkflow:''} disabled={busy || !workflowRows}
+            <TextField select label="Submission group workflow" value={workflowRows?.some(w=>w.workflowCode===activeWorkflow)?activeWorkflow:''} disabled={busy || !!pending || !workflowRows}
               onChange={event=>setRunWorkflow(event.target.value)}>
               {(workflowRows??[]).map(w=><MenuItem key={w.workflowCode} value={w.workflowCode}>{w.workflowCode}</MenuItem>)}
             </TextField>
+            {pending?<Alert severity="warning">An outstanding submission is retained for this authenticated workspace. Retry the exact command, or inspect recorded groups before discarding it.</Alert>:null}
+            {pendingVisible&&pending?<Button disabled={busy} onClick={()=>{if(window.confirm('Discard this outstanding retry command? This does not undo a committed submission. Inspect recorded groups before preparing a new one.')){if(releaseRun(queryClient,pending)){setRunMembers([]);setRunWorkflow('');runSubmit.reset();}}}}>Discard outstanding retry</Button>:null}
             {runSubmit.isError ? <Alert severity="error">{message(runSubmit.error)} Retry the same unchanged group if the outcome is uncertain; if stale, review each draft again.</Alert> : null}
             {runSubmit.isSuccess ? <Alert severity="success">Submission group recorded. Individual approval is still required.</Alert> : null}
-            {runMembers.length>0&&!groupCommand?<Alert severity="warning">Current draft evidence or workflow is unavailable or changed. Remove stale selections and review again.</Alert>:null}
+            {activeMembers.length>0&&!groupCommand?<Alert severity="warning">Current draft evidence or workflow is unavailable or changed. Remove stale selections and review again.</Alert>:null}
             {groupCommand?.kind==='NEW'?<Typography>Reviewed draft total: THB {formatRunSatang(groupCommand.draftSatang)}</Typography>:null}
             {groupCommand?.kind==='RETRY'?<Alert severity="info">Retry sends the same outstanding command and original review pins; current payment states may have changed.</Alert>:null}
             <Button variant="contained" disabled={busy || !groupCommand}
               onClick={()=>{if(window.confirm('Submit these reviewed drafts for individual approval?'))runSubmit.mutate();}}>
-              {groupCommand?.kind==='RETRY'?'Retry same reviewed group':'Submit reviewed group'} ({runMembers.length})
+              {groupCommand?.kind==='RETRY'?'Retry same reviewed group':'Submit reviewed group'} ({activeMembers.length})
             </Button>
           </Stack></CardContent>
         </Card>
