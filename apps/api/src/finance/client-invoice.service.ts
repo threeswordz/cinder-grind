@@ -10,6 +10,7 @@ import { AuthenticatedUserContext } from '../auth/auth.types';
 import { invoiceExportReconciled } from './invoice-export-integrity';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { renderAccountsReceivableCsv } from './accounts-receivable-csv';
+import { receivableBasis, type ReceivableInvoice } from './client-billing-receivable-contract';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 
@@ -100,16 +101,35 @@ export class ClientInvoiceService {
   }
 
   async accountsReceivable(auth: AuthenticatedUserContext, projectId: string) {
-    return this.readAccountsReceivable(this.prisma, auth, projectId);
+    // One snapshot for invoice, issuance evidence, access scope and allocations.
+    // Keep the existing JSON authorization contract; CSV retains its live authority fence.
+    return this.prisma.$transaction(tx => this.readAccountsReceivable(tx, auth, projectId),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   private async readAccountsReceivable(db: Db, auth: AuthenticatedUserContext, projectId: string, take?: number) {
     await this.access.assertAccess(auth, projectId, db);
     const rows = await db.clientInvoice.findMany({
-      where: { companyId: auth.companyId, projectId, state: 'APPROVED' },
+      where: { companyId: auth.companyId, projectId, state: { in: ['APPROVED', 'ISSUED'] } },
       ...(take === undefined ? {} : { take }),
       select: {
         id: true,
+        companyId: true,
+        projectId: true,
+        customerId: true,
+        state: true,
+        approvalInstanceId: true,
+        billingIssuances: {
+          take: 2,
+          select: {
+            id: true, companyId: true, projectId: true, clientInvoiceId: true,
+            confirmationId: true, issuedByUserId: true, snapshotHash: true,
+            confirmation: { select: {
+              id: true, companyId: true, projectId: true, clientInvoiceId: true,
+              confirmedByUserId: true, snapshotHash: true,
+            } },
+          },
+        },
         clientInvoiceNumber: true,
         invoiceDate: true,
         dueDate: true,
@@ -130,7 +150,33 @@ export class ClientInvoiceService {
         { id: 'asc' },
       ],
     });
-    const balances = rows.map(({ receiptAllocations, ...row }) => {
+    type IssuanceAudit = NonNullable<ReceivableInvoice['billingIssuanceAudits']>[number];
+    const auditsByInvoice = new Map<string, IssuanceAudit[]>();
+    const issuedIds = rows.filter(row => row.state === 'ISSUED').map(row => row.id);
+    // Bounded batches avoid an N+1 query and unbounded duplicate audit retrieval.
+    // Missing or duplicated evidence (including overflow) holds the whole report.
+    for (let offset = 0; offset < issuedIds.length; offset += 500) {
+      const ids = issuedIds.slice(offset, offset + 500);
+      const audits = await db.auditLog.findMany({
+        where: { companyId: auth.companyId, entityType: 'CLIENT_INVOICE', action: 'BILLING_ISSUED', entityId: { in: ids } },
+        take: 2 * ids.length,
+        select: { companyId: true, entityType: true, entityId: true, action: true, actorUserId: true, newValues: true },
+      });
+      for (const audit of audits) {
+        const prior = auditsByInvoice.get(audit.entityId) ?? [];
+        prior.push(audit);
+        auditsByInvoice.set(audit.entityId, prior);
+      }
+    }
+    const balances = rows.map(source => {
+      const basis = receivableBasis({ ...source, billingIssuanceAudits: auditsByInvoice.get(source.id) ?? [] });
+      if (basis !== 'LEGACY_APPROVED' && (basis !== 'CONFIRMED_ISSUED' || source.currencyCode !== 'THB')) {
+        throw new UnprocessableEntityException({ code: 'AR_ISSUANCE_INTEGRITY_HOLD',
+          detail: 'Receivable issuance evidence is inconsistent; report withheld.' });
+      }
+      // Preserve the exact legacy public projection; never expose proof or audit pins.
+      const { id, clientInvoiceNumber, invoiceDate, dueDate, currencyCode, totalAmount, customer, receiptAllocations } = source;
+      const row = { id, clientInvoiceNumber, invoiceDate, dueDate, currencyCode, totalAmount, customer };
       const allocatedAmount = receiptAllocations.reduce(
         (sum, allocation) => sum.plus(allocation.allocatedAmount),
         new Prisma.Decimal(0),

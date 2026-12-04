@@ -7,7 +7,7 @@ import {isIP} from 'node:net';
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 
-const permissionCodes=['finance.client_billing.confirm','finance.client_invoice.view','documents.document.view','budget.cost.full_view'];
+const permissionCodes=['finance.client_billing.confirm','finance.client_invoice.view','documents.document.view','budget.cost.full_view','finance.ar.view'];
 function fixtureTarget(env){
  const identity=env.ACC03_FIXTURE_IDENTITY,address=env.ACC03_FIXTURE_PODMAN_ADDR??'127.0.0.1';
  assert.ok(env.NODE_ENV==='test'&&env.ACC03_NATIVE_TEST==='YES'&&typeof identity==='string'&&/^[a-f0-9]{32}$/.test(identity),'ACC03_DISPOSABLE_FIXTURE_REQUIRED');
@@ -103,6 +103,10 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   const audit=new AuditService(db);
   const confirmation=new ClientBillingConfirmationService(db,access,audit);
   const issuance=new ClientBillingIssuanceService(db,access,audit);
+  const {ClientInvoiceService}=require('./dist/finance/client-invoice.service.js');
+  const {ApprovalService}=require('./dist/approval/approval.service.js');
+  const {NumberSequenceService}=require('./dist/administration/number-sequence.service.js');
+  const ar=new ClientInvoiceService(db,access,new ApprovalService(db),audit,new NumberSequenceService(db));
   const context={auth:f.auth},issuerContext={auth:f.issuerAuth},selection={projectId:f.project.id,invoiceId:f.invoice.id,sourceDocumentIds:[f.doc.id]};
   const read=()=>db.$transaction(async tx=>{
     const invoice=await tx.clientInvoice.findUniqueOrThrow({where:{id:f.invoice.id},include:{billingIssuances:{include:{confirmation:true}}}});
@@ -116,6 +120,7 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   const requestFor=pin=>({projectId:f.project.id,invoiceId:f.invoice.id,confirmationId:pin.id,expectedSnapshotHash:pin.snapshotHash,requestKey:randomUUID()});
   const oldPin=await confirm(),oldRequest=requestFor(oldPin);
   assert.equal(receivableBasis(await read()),'INELIGIBLE');
+  assert.deepEqual(await ar.accountsReceivable(f.auth,f.project.id),[]);
   await assert.rejects(issuance.issue(context,oldRequest),invalid('CLIENT_BILLING_ISSUANCE_DENIED'));
   await assert.rejects(issuance.issue(issuerContext,{...oldRequest,projectId:f.unassigned.id}),invalid('PROJECT_ACCESS_DENIED'));
   // Direct state change without a transaction-bound issuance must fail.
@@ -138,6 +143,17 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   assert.equal(invoice.billingIssuances[0].snapshotHash,freshPin.snapshotHash);
   assert.equal(invoice.totalAmount.toFixed(2),'90071992547409.94');
   assert.equal(receivableBasis(invoice),'CONFIRMED_ISSUED');
+  const balances=await ar.accountsReceivable(f.auth,f.project.id);
+  assert.equal(balances.length,1);assert.equal(balances[0].id,f.invoice.id);
+  assert.equal(balances[0].totalAmount.toFixed(2),'90071992547409.94');
+  assert.equal(balances[0].allocatedAmount.toFixed(2),'0.00');
+  assert.equal(balances[0].outstandingAmount.toFixed(2),'90071992547409.94');
+  assert.deepEqual(Object.keys(balances[0]).sort(),['id','clientInvoiceNumber','invoiceDate','dueDate','currencyCode','totalAmount','customer','allocatedAmount','outstandingAmount'].sort());
+  const csv=(await ar.exportAccountsReceivable(context,f.project.id)).toString('utf8');
+  assert.ok(csv.includes('90071992547409.94,0.00,90071992547409.94'));
+  assert.ok(!csv.includes(freshPin.snapshotHash));
+  await assert.rejects(ar.accountsReceivable(f.auth,f.unassigned.id),invalid('PROJECT_ACCESS_DENIED'));
+  await assert.rejects(ar.exportAccountsReceivable(issuerContext,f.project.id),invalid('PERMISSION_DENIED'));
   const payment={companyId:f.company.id,projectId:f.project.id,customerId:f.customer.id,currencyCode:'THB',paymentDirection:'INBOUND'};
   assert.equal(eligibleClientReceiptTarget(invoice,payment),true);
   assert.equal(eligibleClientReceiptTarget(invoice,{...payment,projectId:f.unassigned.id}),false);
@@ -207,6 +223,14 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   await db.userSession.update({where:{id:f.issuerAuth.sessionId},data:{revokedAt:new Date()}});
   await assert.rejects(issuance.issue(issuerContext,request),invalid('XP_AUTHORITY_DENIED'));
   assert.equal(await db.clientBillingIssuance.count(),1);
-  console.log('ACC03_CANONICAL_ISSUANCE_NATIVE_PASS: synthetic issuance and readback eligibility; operational AR/payment/GL remain held');
+  // A duplicate durable audit is an integrity fault, never a silent omission or a second receivable.
+  const priorAudit=await db.auditLog.findFirstOrThrow({where:{companyId:f.company.id,entityId:f.invoice.id,entityType:'CLIENT_INVOICE',action:'BILLING_ISSUED'}});
+  await db.auditLog.create({data:{companyId:priorAudit.companyId,entityId:priorAudit.entityId,entityType:priorAudit.entityType,action:priorAudit.action,actorUserId:priorAudit.actorUserId,newValues:priorAudit.newValues}});
+  const exportsBefore=await db.auditLog.count({where:{companyId:f.company.id,entityType:'PROJECT',entityId:f.project.id,action:'EXPORT_ACCOUNTS_RECEIVABLE'}});
+  await assert.rejects(ar.accountsReceivable(f.auth,f.project.id),invalid('AR_ISSUANCE_INTEGRITY_HOLD'));
+  await assert.rejects(ar.exportAccountsReceivable(context,f.project.id),invalid('AR_ISSUANCE_INTEGRITY_HOLD'));
+  assert.equal(await db.auditLog.count({where:{companyId:f.company.id,entityType:'PROJECT',entityId:f.project.id,action:'EXPORT_ACCOUNTS_RECEIVABLE'}}),exportsBefore);
+  console.log('ACC03_AR_CONSUMER_DELTA_PASS: shared JSON/CSV, exact amounts and evidence hold');
+  console.log('ACC03_CANONICAL_ISSUANCE_NATIVE_PASS: synthetic issuance and readback eligibility; operational release/payment/GL remain held');
  }finally{await db.$disconnect();}
 });
