@@ -1,6 +1,7 @@
 // DATA01/02: reconcile against a synthetic Company in an owned fixture database.
 import {createRequire} from 'node:module';
-import {isIP} from 'node:net';
+import {isDataIntakeFixture,requireFixtureUrl} from './data-intake-fixture-identity.mjs';
+export {isDataIntakeFixture,requireFixtureUrl} from './data-intake-fixture-identity.mjs';
 import {pathToFileURL} from 'node:url';
 import {planMasterCsvAgainstSnapshot,readIntakeJson} from './data-master-intake.mjs';
 import {bindMasterPlan,checkMasterSourcePin} from './data-master-reconciliation-pin.mjs';
@@ -80,31 +81,6 @@ const projections = {
             LEFT JOIN public.cost_codes c ON c.id = r.cost_code_id AND c.company_id = b.company_id
             WHERE b.company_id = $1::uuid`,
 };
-
-export function requireFixtureUrl(raw, identity) {
-  const url = new URL(raw);
-  if (!identityPattern.test(identity) || url.protocol !== 'postgresql:' || url.hostname !== '127.0.0.1'
-      || !url.port || !url.username || !url.password || url.pathname !== `/data_intake_${identity}`
-      || url.hash || (url.search !== '' && url.search !== '?schema=public')) {
-    throw Error('DISPOSABLE_DATABASE_REQUIRED');
-  }
-}
-
-export async function isDataIntakeFixture(tx, identity) {
-  const [proof] = await tx.$queryRaw`
-    SELECT current_database() AS db, host(inet_server_addr()) AS address,
-           current_setting('data_intake_fixture.identity', true) AS identity,
-           current_setting('data_intake_fixture.podman_address', true) AS podman_address
-  `;
-  if (!proof || typeof identity !== 'string' || !identityPattern.test(identity) ||
-      proof.db !== `data_intake_${identity}` || proof.identity !== identity) return false;
-  const pinned = process.env.DATA_INTAKE_PODMAN_SERVER_ADDR;
-  if (pinned === undefined) return proof.address === '127.0.0.1';
-  // Explicit Podman fixture only: require independently inspected private IPv4
-  // and an exact marker installed in the newly owned database.
-  const privateAddress = isIP(pinned) === 4 && /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(pinned);
-  return privateAddress && proof.address === pinned && proof.podman_address === pinned;
-}
 
 function hold(code) {
   return {
