@@ -118,3 +118,20 @@ export function createCompanyRosterPayrollReadinessWorkflow<Tx>(
    return {state:'SOURCE',value:[result.roster.map(r=>[r.employeeId,r.isActive,r.employmentId,r.currentVersion,r.revisionId,r.startDate,r.endDate,r.employmentInput,r.overtimeInput,r.attendanceInput,r.payableInput]),result.members.map(m=>[m.scope.employeeId,m.scope.projectId,m.rows.map(projectRow)])]};
   },true);
 }
+
+/** R13 confidential roster, OT and current attendance input commitment.
+ * Source observation only; no payable completeness, durable record or grants. */
+export function createCompanyAttendancePayrollReadinessWorkflow<Tx>(
+ run:<T>(work:(tx:Tx)=>Promise<T>)=>Promise<T>,
+ authorize:(tx:Tx,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ read:(tx:Tx,actorId:string,scope:PayrollCompanyScope,periodStart:string)=>ReturnType<typeof import('./hr-payroll-attendance-input').readCompanyPayrollAttendance>,
+){
+ return createReadinessCustody<Tx,PayrollCompanyScope>(run,authorize,
+  s=>Object.freeze({companyId:s.companyId}),s=>isCanonicalPayrollId(s.companyId),s=>['company-attendance-input-v1',s.companyId],
+  async(tx,actor,scope,period)=>{
+   const result=await read(tx,actor,scope,period.start);
+   if(result.state==='HOLD')return hold(result.reason==='PAYROLL_READINESS_DENIED'?'PAYROLL_READINESS_DENIED':'PAYROLL_READINESS_SOURCE_HOLD');
+   if(result.state!=='COMPANY_ATTENDANCE_INPUTS_ONLY'||result.sourceCompletenessConfirmed!==false||result.calculationAuthorized!==false||result.exportAuthorized!==false||result.period.start!==period.start||result.period.end!==period.end||result.period.scheduledPayDate!==period.scheduledPayDate||!result.coverage.length||result.coverage.length!==result.roster.roster.length||result.coverage.length>1000||result.submitted.length+result.pending.length>10000)return hold('PAYROLL_READINESS_SOURCE_HOLD');
+   return {state:'SOURCE',value:[result.roster.roster.map(r=>[r.employeeId,r.isActive,r.employmentId,r.currentVersion,r.revisionId,r.startDate,r.endDate,r.employmentInput,r.overtimeInput,r.attendanceInput,r.payableInput]),result.roster.members.map(m=>[m.scope.employeeId,m.scope.projectId,m.rows.map(projectRow)]),result.coverage,result.submitted,result.pending]};
+  },true);
+}
