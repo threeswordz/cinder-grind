@@ -23,6 +23,7 @@ import { parseRunAudit, projectRunReadback } from './payment-run-readback';
 import { verifyPaymentRunReplay } from './payment-run-replay-evidence';
 import {supplierPaymentEvidence} from './supplier-payment-evidence';
 import {paymentRunCursor,readRunPage} from './payment-run-page';
+import { verifiedBillingConfirmationIds } from './client-billing-selected-confirmation';
 import { eligibleClientReceiptTarget, receivableBasis, type ReceivableInvoice } from './client-billing-receivable-contract';
 
 type Db = Prisma.TransactionClient | PrismaService;
@@ -203,8 +204,9 @@ export class PaymentService {
       ]);
     if (!project) throw this.notFound();
     const audits = await receiptAudits(db, auth.companyId, clientCandidates.filter(row => row.state === 'ISSUED').map(row => row.id));
+    const verified = await verifiedBillingConfirmationIds(db, auth.companyId, projectId, clientCandidates.filter(row => row.state === 'ISSUED').map(row => row.id));
     const clientInvoices = clientCandidates.map(row => {
-      const basis = receivableBasis({ ...row, billingIssuanceAudits: audits.get(row.id) ?? [] });
+      const basis = receivableBasis({ ...row, billingConfirmationVerified: verified.has(row.id), billingIssuanceAudits: audits.get(row.id) ?? [] });
       if (basis !== 'LEGACY_APPROVED' && basis !== 'CONFIRMED_ISSUED') {
         throw new UnprocessableEntityException({ code: 'PAYMENT_CLIENT_TARGET_INVALID', detail: 'Client invoice issuance evidence is inconsistent; options withheld.' });
       }
@@ -1207,7 +1209,10 @@ export class PaymentService {
       const audits = target?.state === 'ISSUED'
         ? (await receiptAudits(tx, payment.companyId, [target.id])).get(target.id) ?? []
         : [];
-      if (!target || !eligibleClientReceiptTarget({ ...target, billingIssuanceAudits: audits }, payment)) {
+      const verified = target?.state === 'ISSUED'
+        ? (await verifiedBillingConfirmationIds(tx, payment.companyId, payment.projectId, [target.id])).has(target.id)
+        : false;
+      if (!target || !eligibleClientReceiptTarget({ ...target, billingConfirmationVerified: verified, billingIssuanceAudits: audits }, payment)) {
         throw new UnprocessableEntityException({
           code: 'PAYMENT_CLIENT_TARGET_INVALID',
           detail:

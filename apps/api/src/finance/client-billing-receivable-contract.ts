@@ -14,6 +14,8 @@ export type ReceivableInvoice = {
   currencyCode: string; state: string; approvalInstanceId: string | null;
   billingIssuances: readonly BillingIssuancePin[];
   // Caller must query all scoped BILLING_ISSUED rows (take 2 to detect duplicates).
+  // True only after the selected confirmation hash and exact audit are verified in the same scoped transaction.
+  billingConfirmationVerified?: boolean;
   billingIssuanceAudits?: Parameters<typeof matchesBillingIssuanceAudit>[1];
 };
 export type ReceivableBasis = 'LEGACY_APPROVED' | 'CONFIRMED_ISSUED' | 'INELIGIBLE' | 'INTEGRITY_HOLD';
@@ -30,6 +32,7 @@ export function receivableBasis(invoice: ReceivableInvoice): ReceivableBasis {
   if (!matchesScope(pin) || !confirmation || !matchesScope(confirmation) || !confirmation.id ||
       confirmation.id !== pin.confirmationId || !confirmation.confirmedByUserId ||
       confirmation.confirmedByUserId === pin.issuedByUserId || confirmation.snapshotHash !== pin.snapshotHash) return 'INTEGRITY_HOLD';
+  if (invoice.billingConfirmationVerified !== true) return 'INTEGRITY_HOLD';
   if (!invoice.billingIssuanceAudits || !matchesBillingIssuanceAudit(pin, invoice.billingIssuanceAudits)) return 'INTEGRITY_HOLD';
   return 'CONFIRMED_ISSUED';
 }

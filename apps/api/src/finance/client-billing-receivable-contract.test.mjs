@@ -7,7 +7,7 @@ const confirmation={id:'confirm',...scope,confirmedByUserId:'ben',snapshotHash};
 const issuance={id:'issue',...scope,confirmationId:'confirm',issuedByUserId:'porn',snapshotHash,confirmation};
 const base={id:'i',companyId:'c',projectId:'p',customerId:'customer',currencyCode:'THB',approvalInstanceId:null};
 const audit={companyId:'c',entityType:'CLIENT_INVOICE',entityId:'i',action:'BILLING_ISSUED',actorUserId:'porn',newValues:{issuanceId:'issue',confirmationId:'confirm',snapshotHash,glPosted:false}};
-const issued={...base,state:'ISSUED',billingIssuances:[issuance],billingIssuanceAudits:[audit]};
+const issued={...base,state:'ISSUED',billingIssuances:[issuance],billingConfirmationVerified:true,billingIssuanceAudits:[audit]};
 const legacy={...base,state:'APPROVED',approvalInstanceId:'legacy',billingIssuances:[]};
 const payment={companyId:'c',projectId:'p',customerId:'customer',currencyCode:'THB',paymentDirection:'INBOUND'};
 test('legacy approval and issuance are mutually exclusive recognition bases',()=>{
@@ -49,4 +49,12 @@ test('wrong audit scope, action, actor or payload denies eligibility',()=>{
  const deny=rows=>{const invoice={...issued,billingIssuanceAudits:rows};assert.equal(receivableBasis(invoice),'INTEGRITY_HOLD');assert.equal(eligibleClientReceiptTarget(invoice,payment),false);};
  for(const key of ['companyId','entityType','entityId','action','actorUserId'])deny([{...audit,[key]:'foreign'}]);
  for(const delta of [{issuanceId:'other'},{confirmationId:'other'},{snapshotHash:'b'.repeat(64)},{glPosted:true},{unexpected:true}])deny([{...audit,newValues:{...audit.newValues,...delta}}]);
+});
+
+test('selected confirmation must be independently verified in the scoped transaction',()=>{
+ for(const billingConfirmationVerified of [undefined,false]){
+  const invoice={...issued,billingConfirmationVerified};
+  assert.equal(receivableBasis(invoice),'INTEGRITY_HOLD');
+  assert.equal(eligibleClientReceiptTarget(invoice,payment),false);
+ }
 });

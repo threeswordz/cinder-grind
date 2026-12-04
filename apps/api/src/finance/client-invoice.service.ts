@@ -10,6 +10,7 @@ import { AuthenticatedUserContext } from '../auth/auth.types';
 import { invoiceExportReconciled } from './invoice-export-integrity';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { renderAccountsReceivableCsv } from './accounts-receivable-csv';
+import { verifiedBillingConfirmationIds } from './client-billing-selected-confirmation';
 import { receivableBasis, type ReceivableInvoice } from './client-billing-receivable-contract';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
@@ -168,8 +169,9 @@ export class ClientInvoiceService {
         auditsByInvoice.set(audit.entityId, prior);
       }
     }
+    const verified = await verifiedBillingConfirmationIds(db, auth.companyId, projectId, issuedIds);
     const balances = rows.map(source => {
-      const basis = receivableBasis({ ...source, billingIssuanceAudits: auditsByInvoice.get(source.id) ?? [] });
+      const basis = receivableBasis({ ...source, billingConfirmationVerified: verified.has(source.id), billingIssuanceAudits: auditsByInvoice.get(source.id) ?? [] });
       if (basis !== 'LEGACY_APPROVED' && (basis !== 'CONFIRMED_ISSUED' || source.currencyCode !== 'THB')) {
         throw new UnprocessableEntityException({ code: 'AR_ISSUANCE_INTEGRITY_HOLD',
           detail: 'Receivable issuance evidence is inconsistent; report withheld.' });
