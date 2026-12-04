@@ -9,3 +9,11 @@ export function paymentActionContext(input: { projectId: string; paymentId: stri
   if (action === 'approve' || action === 'reject') return row.state === 'SUBMITTED';
   return row.state === 'APPROVED';
 }
+// A failed/background/paused read must not expose retained query data.
+export function freshPaymentRead<T>(query:{isSuccess:boolean;isFetching:boolean;isPaused:boolean;isStale?:boolean;data?:{data:T}|undefined},authorized:boolean):T|undefined {
+  return authorized&&query.isSuccess&&!query.isFetching&&!query.isPaused?query.data?.data:undefined;
+}
+export function scopedPaymentRead<T extends {id:string;projectId:string}>(query:{isSuccess:boolean;isFetching:boolean;isPaused:boolean;data?:{data:T}|undefined},authorized:boolean,projectId:string,paymentId:string):T|undefined {
+  const row=freshPaymentRead(query,authorized);
+  return projectId&&paymentId&&row?.id===paymentId&&row.projectId===projectId?row:undefined;
+}
