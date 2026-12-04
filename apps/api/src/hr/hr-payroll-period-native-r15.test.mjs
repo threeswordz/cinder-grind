@@ -14,7 +14,7 @@ assert.ok(!process.env.DIRECT_URL&&!process.env.XP_MIGRATION_DATABASE_URL,'HR_PA
 assert.ok(process.env.ERP_PG_EXPECTED_DB===name&&process.env.ERP_PG_EXPECTED_ID===identity,'HR_PAYROLL_NATIVE_RUNNER_HOLD');
 const require=createRequire(new URL('../../package.json',import.meta.url));
 const {PrismaClient}=require('@prisma/client');
-const {createOwnedCompanyPeriodPayrollReadinessWorkflow:create}=require('../../dist/hr/hr-payroll-canonical-source.js');
+const {createOwnedCompanyPeriodPayrollReadinessWorkflow:create}=require('./dist/hr/hr-payroll-canonical-source.js');
 const date=s=>new Date(s+'T00:00:00.000Z');
 const start='2026-12-01',day=date(start);
 const flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false,postingAuthorized:false};
