@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {createSyntheticCompanyPayrollReadinessWorkflow as create,createSyntheticPayrollReadinessWorkflow as createSingle} from './dist/hr-payroll-canonical-source.js';
+import {createSyntheticCompanyPayrollReadinessWorkflow as create,createSyntheticPayrollReadinessWorkflow as createSingle,createSyntheticCompanyRosterPayrollReadinessWorkflow as createRoster} from './dist/hr-payroll-canonical-source.js';
 const previous=process.env.NODE_ENV;process.env.NODE_ENV='test';
 test.after(()=>{if(previous===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=previous;});
 const start='2026-12-01';
@@ -33,6 +33,7 @@ async function fixture(fn){
  const tx={$queryRaw:async(parts,...values)=>{
   assert.equal(db.isTransaction,true);const sql=parts.join('?');
   if(sql.includes('current_setting'))return [{level:'serializable'}];
+  if(sql.includes('FROM employees e'))return db.prepare(sql.replace(/CAST\(\? AS uuid\)/g,'?')).all(...values).map(r=>({...r,isActive:r.isActive===1?true:r.isActive===0?false:r.isActive}));
   if(sql.includes('FROM hr_work_request_days')){
    const result=db.prepare(sql.replace(/CAST\(\? AS (uuid|date)\)/g,'?')).all(...values);
    if(sql.includes('SELECT q.employee_id')){populationReads++;return result;}
@@ -92,4 +93,27 @@ test('Company permission without full member authority reveals neither known nor
 test('refactored shared engine retains single-scope source and verification contract independently of Company population',()=>fixture(async f=>{
  const a=f.add();f.add();const workflow=createSingle(f.run,f.memberAuth),command={...f.command,scope:{companyId:f.companyId,employeeId:a.employeeId,projectId:a.projectId}};
  try{assert.equal((await workflow.verify(command)).reason,'PAYROLL_READINESS_RECEIPT_UNAVAILABLE');assert.deepEqual(await workflow.capture(command),expected(command.requestId));assert.deepEqual(await workflow.verify(command),{...expected(command.requestId),state:'SYNTHETIC_SOURCE_VERIFIED'});assert.equal(f.stats().populationReads,0);assert.equal(f.stats().memberReads,2);}finally{workflow.close();}
+}));
+
+test('R12 canonical roster wrapper binds actual Company OT census to all master employees, including no-OT and absent employment',()=>fixture(async f=>{
+ f.db.exec(`CREATE TABLE employees(id TEXT,company_id TEXT,is_active INTEGER);
+ CREATE TABLE hr_employments(id TEXT,company_id TEXT,employee_id TEXT,current_version INTEGER);
+ CREATE TABLE hr_employment_revisions(id TEXT,company_id TEXT,employment_id TEXT,version INTEGER,start_date TEXT,end_date TEXT);
+ CREATE TABLE roster_authority(employee TEXT,allowed INTEGER);`);
+ const a=f.add({actual:0}),b=f.add({projectId:null}),noOt=randomUUID();
+ function addRoster(employee){f.db.prepare('INSERT INTO employees VALUES(?,?,1)').run(employee,f.companyId);f.db.prepare('INSERT INTO roster_authority VALUES(?,1)').run(employee);}
+ for(const id of [a.employeeId,b.employeeId,noOt])addRoster(id);
+ let checks=0;
+ const authorizeEmployee=async(t,actor,scope)=>{assert.equal(f.db.isTransaction,true);assert.equal(actor,f.actorId);assert.equal(scope.companyId,f.companyId);checks++;return f.db.prepare('SELECT allowed FROM roster_authority WHERE employee=?').get(scope.employeeId)?.allowed===1;};
+ const workflow=createRoster(f.run,f.companyAuth,authorizeEmployee,f.memberAuth);
+ try{
+  assert.deepEqual(await workflow.capture(f.command),expected(f.command.requestId));
+  assert.equal(checks,6);assert.equal(f.stats().memberReads,2);assert.equal(f.stats().sourceReads,2);
+  const added=randomUUID();addRoster(added);
+  assert.equal((await workflow.verify(f.command)).reason,'PAYROLL_READINESS_SOURCE_CHANGED');
+  f.db.prepare('UPDATE roster_authority SET allowed=0 WHERE employee=?').run(noOt);
+  const reads=f.stats().sourceReads;
+  for(const requestId of [f.command.requestId,randomUUID()])assert.equal((await workflow.verify({...f.command,requestId})).reason,'PAYROLL_READINESS_DENIED');
+  assert.equal(f.stats().sourceReads,reads);
+ }finally{workflow.close();}
 }));
