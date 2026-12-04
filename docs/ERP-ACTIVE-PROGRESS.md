@@ -1,5 +1,75 @@
 # Construction ERP — live countdown to 0 hours
 
+## 5 Dec 2026 SGT — R16 genuine signed-check native PASS
+
+**639.75h − 0.5h = 639.25h remaining (588.25h packages + 51h reserve).** 39.25h above Dec7 ceiling600. Actual signed-check run 22/22, 0 fail/skip, owned container/temp cleanup, all four exact markers; release prior R13 .25 and R14 .25 XP03 forecast once. XP03 technical estimate zero only, formal acceptance and systemd signer/runtime admission held. XP04 .5 prior conditional still held, remaining 30h, no new R16 credit. [Actual Actions job](https://github.com/threeswordz/cinder-grind/actions/runs/47394925355/job/145257799471). Historical schema/role and other R16 native/browser evidence pending; no full CI, independent review, main merge, real grants/data or Production.
+
+| Package | Remaining (h) |
+| --- | ---: |
+| M4-01 | 0 |
+| M4-02 | 0 |
+| M4-03 | 0 |
+| M4-04 | 0 |
+| M4-05 | 0 |
+| M4-06 | 0 |
+| M4-07 | 0 |
+| M4-08 | 0 |
+| M6-01 | 0 |
+| M6-02 | 0 |
+| M6-03 | 0 |
+| M6-04 | 0 |
+| M6-05 | 0 |
+| M7-01 | 0 |
+| M7-02 | 0 |
+| M7-03 | 0 |
+| M8-01 | 0 |
+| M8-02 | 0 |
+| M8-03 | 0 |
+| HR-01 | 0 |
+| HR-02 | 0 |
+| HR-03 | 0 |
+| HR-04 | 58.5 |
+| HR-05 | 22 |
+| HR-06 | 28.5 |
+| ACC-01 | 7 |
+| ACC-02 | 40 |
+| ACC-03 | 45 |
+| ACC-04 | 42.25 |
+| ACC-05 | 60 |
+| ACC-06 | 21.25 |
+| ACC-07 | 30 |
+| ACC-08 | 7.75 |
+| XP-01 | 1 |
+| XP-02 | 0 |
+| XP-03 | 0 |
+| XP-04 | 30 |
+| ROLE-01 | 11 |
+| ROLE-02 | 2.5 |
+| ROLE-03 | 6 |
+| ROLE-04 | 9 |
+| SEC-01 | 2 |
+| SEC-02 | 12 |
+| SEC-03 | 1 |
+| SEC-04 | 0.5 |
+| SEC-05 | 1 |
+| INF-01 | 15 |
+| INF-02 | 1 |
+| INF-03 | 0.5 |
+| INF-04 | 14.5 |
+| INF-05 | 0.5 |
+| DATA-01 | 2.5 |
+| DATA-02 | 0 |
+| DATA-03 | 9.5 |
+| DATA-04 | 7 |
+| LAUNCH-01 | 19.5 |
+| LAUNCH-02 | 31 |
+| LAUNCH-03 | 27 |
+| LAUNCH-04 | 10 |
+| LAUNCH-05 | 12 |
+| Package subtotal | 588.25 |
+| Reserve | 51 |
+| **Total** | **639.25** |
+
 ## 5 Dec 2026 SGT — Round 15 final selected native stages PASS
 
 **643.25h − 3.5h = 639.75h remaining (588.75h packages + 51h reserve).** 39.75h above Dec7 ceiling600. R15 cumulative new 9h plus prior R14 2h and R13 1h, 12h total. Actual registered accounting, stamped health and canonical read-only HR period PASS with owned cleanup. All 12 selected R15 validation stages PASS; separate XP signed native prerequisite held. R14 residual .25h, R13 residual .75h, prior5h held. Prototype8/8; GL3/10; deadline risk RED. [Admission](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7418870553); [actual Actions job](https://github.com/threeswordz/cinder-grind/actions/runs/47386024893/job/145226458104). No formal acceptance, restricted signer, real data/grants, full CI or Production.
