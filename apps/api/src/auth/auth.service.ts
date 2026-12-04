@@ -3,6 +3,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { PasswordService } from './password.service';
 import { SessionService } from './session.service';
+import { resolveLoginIdentity } from './login-identity';
 
 @Injectable()
 export class AuthService {
@@ -23,20 +24,17 @@ export class AuthService {
       displayName: string;
     };
   }> {
-    const normalizedEmail = email.trim().toLowerCase();
-    const user = await this.prisma.user.findFirst({
-      where: {
-        email: normalizedEmail,
-        isActive: true,
-        company: { isActive: true },
-      },
-    });
+    const user = await resolveLoginIdentity(email, password,
+      normalizedEmail => this.prisma.user.findMany({
+        where: { email: normalizedEmail, isActive: true, company: { isActive: true } },
+        select: { id: true, companyId: true, email: true, passwordHash: true },
+        take: 2,
+      }),
+      (candidate, hash) => this.passwords.verify(candidate, hash),
+      candidate => this.passwords.consumeVerificationCost(candidate),
+    );
 
-    const valid = user
-      ? await this.passwords.verify(password, user.passwordHash)
-      : (await this.passwords.consumeVerificationCost(password), false);
-
-    if (!user || !valid) {
+    if (!user) {
       throw new UnauthorizedException({
         code: 'INVALID_CREDENTIALS',
         detail: 'Email or password is invalid.',
