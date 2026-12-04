@@ -12,6 +12,8 @@ import {ProblemDetailsFilter} from '../common/problem-details.filter';
 import {securityHeadersMiddleware} from '../common/security-headers';
 import {PrismaService} from '../prisma/prisma.service';
 import {EquipmentService} from './equipment.service';
+import {EquipmentAssetRegisterService} from './equipment-asset-register.service';
+import {ForbiddenException} from '@nestjs/common';
 import {EquipmentCustodyService} from './equipment-custody.service';
 
 const target=new URL(process.env.DATABASE_URL??'postgresql://invalid.invalid/');
@@ -123,7 +125,33 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
   assert.equal(await db.supplierInvoice.count({where:{companyId:company.id}}),apBefore);
   await custody.returnLoan({auth:store.auth},loan.id,{returnedOn:issued,conditionIn:'Good'});
   assert.equal((await req(jai,'GET',tool.id)).raw.data.currentCustody,null);
+  // Exercise the local service recheck using the previously issued authority,
+  // not merely the HTTP guard. This malformed assignment represents historical/
+  // offline-owner data and is created ONLY in the guarded disposable database.
+  const assetRegister=app.get(EquipmentAssetRegisterService);
+  const staleEdit={...initial,expectedVersionId:winner.raw.data.id};
+  const assignmentWhere={companyId:company.id,userId:jai.user.id,roleId:jai.role.id};
+  const malformed=await db.userRole.updateMany({where:assignmentWhere,data:{companyId:foreign.id}});
+  assert.equal(malformed.count,1);
+  try{
+   await assert.rejects(assetRegister.read(jai.auth,tool.id),ForbiddenException);
+   await assert.rejects(assetRegister.set({auth:jai.auth},tool.id,staleEdit),ForbiddenException);
+   assert.equal((await req(jai,'GET',tool.id)).status,403);
+  }finally{
+   const restored=await db.userRole.updateMany({where:{...assignmentWhere,companyId:foreign.id},data:{companyId:company.id}});
+   assert.equal(restored.count,1);
+  }
+  const restored=await req(jai,'GET',tool.id);
+  assert.equal(restored.status,200);
+  assert.equal(restored.raw.data.current.id,winner.raw.data.id);
+  assert.equal(restored.raw.data.history.length,3);
+  assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'EQUIPMENT_ASSET_REGISTER',entityId:tool.id}}),3);
   await db.rolePermission.delete({where:{roleId_permissionId:{roleId:jai.role.id,permissionId:ids.get('equipment.equipment.manage')!}}});
+  await assert.rejects(assetRegister.set({auth:jai.auth},tool.id,staleEdit),ForbiddenException);
+  const afterRevocation=await assetRegister.read(jai.auth,tool.id);
+  assert.equal(afterRevocation.canEdit,false);
+  assert.equal(afterRevocation.history.length,3);
+  assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'EQUIPMENT_ASSET_REGISTER',entityId:tool.id}}),3);
   assert.equal((await req(jai,'POST',tool.id,{...initial,expectedVersionId:winner.raw.data.id})).status,403);
   await db.projectMember.updateMany({where:{projectId:a.id,employeeId:jai.employee.id},data:{isActive:false}});
   assert.equal((await req(jai,'GET',tool.id)).status,403);
