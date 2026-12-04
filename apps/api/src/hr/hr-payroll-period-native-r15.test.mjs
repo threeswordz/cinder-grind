@@ -71,7 +71,7 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
      await tx.hrAttendanceBatch.update({where:{id:batch.id},data:{currentVersion:1}});
     }
     const version=projectId===null?1:2;
-    const rev=await tx.hrAttendanceRevision.create({data:{companyId:company.id,batchId:batch.id,version,state:'SUBMITTED',action:projectId===null?'OFFICE_SAVE':'SUBMIT',actorUserId:actor.id}});
+    const rev=await tx.hrAttendanceRevision.create({data:{companyId:company.id,batchId:batch.id,version,state:'SUBMITTED',action:projectId===null?'OFFICE_SAVE':'SUBMIT',actorUserId:actor.id,reason:projectId===null?'Synthetic office attendance source':null}});
     const l=await tx.hrAttendanceLine.create({data:{...facts,revisionId:rev.id}});
     await tx.hrAttendanceBatch.update({where:{id:batch.id},data:{currentVersion:version}});
     return {batchId:batch.id,revisionId:rev.id,version,lineId:l.id};

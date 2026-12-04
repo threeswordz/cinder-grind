@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 
+import { ApAccountingReadService } from './accounting/ap-accounting-read.service';
+import { AssetAccountingReadService } from './accounting/asset-accounting-read.service';
 import { AdministrationModule } from './administration/administration.module';
 import { ApprovalModule } from './approval/approval.module';
 import { AuditModule } from './audit/audit.module';
@@ -25,6 +27,7 @@ import { SubcontractsModule } from './subcontracts/subcontracts.module';
 import { WbsModule } from './wbs/wbs.module';
 
 @Module({
+  providers: [ApAccountingReadService, AssetAccountingReadService],
   imports: [
     PrismaModule,
     ProjectsModule,

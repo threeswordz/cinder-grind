@@ -6,8 +6,7 @@ import { readCanonicalAp, recheckCanonicalAp } from './acc02-canonical-read-adap
 
 export type ApReadEvidence = Awaited<ReturnType<typeof readCanonicalAp>>;
 
-/** Internal candidate only. Not registered in an application module or exposed
- * by a controller. Existing canonical readers own live authorization, read-only
+/** Internal AppModule provider, not exposed by a controller. Existing canonical readers own live authorization, read-only
  * transaction, source bounds and exact arithmetic; no recognition or posting. */
 @Injectable()
 export class ApAccountingReadService {

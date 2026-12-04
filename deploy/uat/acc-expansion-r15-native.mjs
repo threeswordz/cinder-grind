@@ -40,12 +40,9 @@ export async function run() {
   const target=fixtureTarget(process.env); // Before dependencies, connections, or writes.
   const require=createRequire(new URL('../../apps/api/package.json',import.meta.url));
   require('reflect-metadata');
-  const {Module}=require('@nestjs/common');
   const {NestFactory}=require('@nestjs/core');
   const {Prisma}=require('@prisma/client');
   const {PrismaService}=require('./dist/prisma/prisma.service.js');
-  const {PrismaModule}=require('./dist/prisma/prisma.module.js');
-  const {ProjectsModule}=require('./dist/projects/projects.module.js');
   const {AppModule}=require('./dist/app.module.js');
   const {SessionService}=require('./dist/auth/session.service.js');
   const {FinanceService}=require('./dist/finance/finance.service.js');
@@ -56,9 +53,7 @@ export async function run() {
   const {accountingReadTransaction}=require('./dist/accounting/acc02-canonical-read-adapter.js');
   const probe=new PrismaService();
   try { await assertFresh(probe,target); } finally { await probe.$disconnect(); }
-  class DisposableAccountingModule {}
-  Module({imports:[AppModule,PrismaModule,ProjectsModule],providers:[ApAccountingReadService,AssetAccountingReadService]})(DisposableAccountingModule);
-  const app=await NestFactory.createApplicationContext(DisposableAccountingModule,{logger:false,abortOnError:false});
+  const app=await NestFactory.createApplicationContext(AppModule,{logger:false,abortOnError:false});
   try {
     const db=app.get(PrismaService),sessions=app.get(SessionService),finance=app.get(FinanceService),equipment=app.get(EquipmentService),register=app.get(EquipmentAssetRegisterService);
     const ap=app.get(ApAccountingReadService),asset=app.get(AssetAccountingReadService);

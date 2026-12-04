@@ -6,7 +6,7 @@ import { readCanonicalAsset, recheckCanonicalAsset } from './acc06-canonical-rea
 
 export type AssetReadEvidence = Awaited<ReturnType<typeof readCanonicalAsset>>;
 
-/** Internal candidate only, intentionally unregistered. Read the existing
+/** Internal AppModule provider, not exposed by a controller. Read the existing
  * register and its authorized assignment history; never update equipment,
  * recognize an asset, calculate depreciation or post a journal. */
 @Injectable()
