@@ -50,3 +50,20 @@ export function reviewedRunCommand(projectId:string,rows:readonly RunPayment[]|u
   if(prepared.status!=='PREVIEW_ONLY'||prepared.draftCount!==members.length||members.some(m=>!prepared.rows.some(r=>r.id===m.paymentId&&r.paymentNumber===m.paymentNumber&&r.amount===m.amount)))return null;
   return {signature,members:payload,kind:'NEW' as const,draftSatang:prepared.draftSatang};
 }
+
+// Do not consume the outstanding command key until the returned canonical
+// member set has been checked. A malformed success response is uncertain.
+export function assertReviewedRunReceipt(raw:unknown,projectId:string,companyId:string,workflowCode:string,members:readonly ReviewedRunMember[]):void{
+ const invalid=():never=>{throw Error('PAYMENT_RUN_RESPONSE_INVALID');};
+ const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
+ if(!projectId||!companyId||!workflowCode||!members.length||members.length>25||!object(raw)||!object(raw.data)||typeof raw.data.replayed!=='boolean'||!Array.isArray(raw.data.rows)||raw.data.rows.length!==members.length)return invalid();
+ const expected=new Map(members.map(m=>[m.paymentId,m]));const approvals=new Set<string>();
+ if(expected.size!==members.length||members.some(m=>m.projectId!==projectId))return invalid();
+ for(const r of raw.data.rows){
+  if(!object(r)||typeof r.id!=='string'||!expected.has(r.id)||r.projectId!==projectId||r.companyId!==companyId||r.paymentDirection!=='OUTBOUND'||r.currencyCode!=='THB'||typeof r.amount!=='string'||typeof r.approvalInstanceId!=='string'||!r.approvalInstanceId||approvals.has(r.approvalInstanceId)||!object(r.approvalInstance)||r.approvalInstance.id!==r.approvalInstanceId||!object(r.approvalInstance.workflow)||r.approvalInstance.workflow.workflowCode!==workflowCode)return invalid();
+  const m=expected.get(r.id)!;
+  if(r.paymentNumber!==m.paymentNumber||minor(r.amount)===null||minor(r.amount)!==minor(m.amount)||typeof r.state!=='string'||(raw.data.replayed?!['SUBMITTED','APPROVED','REJECTED','CANCELLED'].includes(r.state):r.state!=='SUBMITTED'))return invalid();
+  expected.delete(r.id);approvals.add(r.approvalInstanceId);
+ }
+ if(expected.size)return invalid();
+}

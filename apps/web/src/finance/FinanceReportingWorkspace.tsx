@@ -355,7 +355,7 @@ export function FinanceReportingWorkspace({
         </Card>
       ) : null}
 
-      {canAp ? (
+      {canAp && projectReadable ? (
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={1}>
@@ -406,7 +406,7 @@ export function FinanceReportingWorkspace({
         </Card>
       ) : null}
 
-      {canAr ? (
+      {canAr && projectReadable ? (
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={1}>
@@ -453,7 +453,7 @@ export function FinanceReportingWorkspace({
         </Card>
       ) : null}
 
-      {canPayment ? (
+      {canPayment && projectReadable ? (
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={1}>
@@ -488,7 +488,7 @@ export function FinanceReportingWorkspace({
         </Card>
       ) : null}
 
-      {canRetention ? (
+      {canRetention && projectReadable ? (
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={1}>

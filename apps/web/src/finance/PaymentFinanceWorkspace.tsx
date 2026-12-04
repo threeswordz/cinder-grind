@@ -16,7 +16,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '../api/client';
 import { PaymentRunPreview } from './PaymentRunPreview';
-import {paymentRunRevision,reviewedRunCommand,formatRunSatang,type ReviewedRunMember} from './payment-run-preview';
+import {paymentRunRevision,reviewedRunCommand,assertReviewedRunReceipt,formatRunSatang,type ReviewedRunMember} from './payment-run-preview';
 import { PaymentRunHistoryPanel } from './PaymentRunHistoryPanel';
 import { paymentActionContext, freshPaymentRead, scopedPaymentRead, type PaymentAction } from './payment-action-context';
 import {
@@ -521,7 +521,10 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     mutationFn: async () => {
       const command=canSubmit&&projectReadable?reviewedRunCommand(projectId,paymentRows,runMembers,runWorkflow,workflowRows,retryKeys.current):null;
       if(!command)throw new Error('Review each current draft and select a current workflow.');
+      const companyId=paymentRows?.find(r=>r.id===command.members[0]?.paymentId)?.companyId;
+      if(!companyId)throw new Error('Current payment source is unavailable.');
       const result = await paymentApi.submitRun(projectId,{workflowCode:runWorkflow,actionKey:actionKey(command.signature),members:command.members});
+      assertReviewedRunReceipt(result,projectId,companyId,runWorkflow,runMembers);
       clearActionKey(command.signature);
       return result;
     },
