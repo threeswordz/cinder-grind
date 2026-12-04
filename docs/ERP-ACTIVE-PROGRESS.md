@@ -1,5 +1,78 @@
 # Construction ERP — live countdown to 0 hours
 
+## 4 Dec 2026 SGT — Round 9 focused Mac native PASS
+
+**708.25h + 0h scope − 4.75h incremental forecast estimates = 703.5h remaining (652.5h packages + 51h reserve).** Gap3.5h to EOD700; gap103.5h to Dec7 600h. [Owner receipt and admission](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7406238976); [exact candidate](https://github.com/threeswordz/cinder-grind/commit/b402c4c3da388c04ec3abb240bee9df773688abe), tree cf1ed7984e9a282fb17ca3cba3caf023c1cd0547. Fail-fast final PASS establishes affected API build/web typecheck, compiled guards, disposable ACC03 and Cost BOQ native checks and representative XP version-store proof; earlier test counts not supplied. ACC03 −4, XP04 −.25, SEC01 −.5; no duplicate/corrective credit or formal package acceptance. Prior conditional5h and reserve51 held. Prototype8/8; GL3/10; deadline risk RED. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+| Package | Remaining (h) |
+| --- | ---: |
+| M4-01 | 0 |
+| M4-02 | 0 |
+| M4-03 | 0 |
+| M4-04 | 0 |
+| M4-05 | 0 |
+| M4-06 | 0 |
+| M4-07 | 0 |
+| M4-08 | 0 |
+| M6-01 | 0 |
+| M6-02 | 0 |
+| M6-03 | 0 |
+| M6-04 | 0 |
+| M6-05 | 0 |
+| M7-01 | 0 |
+| M7-02 | 0 |
+| M7-03 | 0 |
+| M8-01 | 0 |
+| M8-02 | 0 |
+| M8-03 | 0 |
+| HR-01 | 0 |
+| HR-02 | 0 |
+| HR-03 | 0 |
+| HR-04 | 71 |
+| HR-05 | 30 |
+| HR-06 | 30 |
+| ACC-01 | 7 |
+| ACC-02 | 49.5 |
+| ACC-03 | 45.5 |
+| ACC-04 | 48.25 |
+| ACC-05 | 60 |
+| ACC-06 | 28.5 |
+| ACC-07 | 30 |
+| ACC-08 | 10 |
+| XP-01 | 1 |
+| XP-02 | 1 |
+| XP-03 | 0.5 |
+| XP-04 | 0.25 |
+| ROLE-01 | 18.5 |
+| ROLE-02 | 10 |
+| ROLE-03 | 6 |
+| ROLE-04 | 9 |
+| SEC-01 | 5 |
+| SEC-02 | 12 |
+| SEC-03 | 3 |
+| SEC-04 | 0.5 |
+| SEC-05 | 1 |
+| INF-01 | 17 |
+| INF-02 | 1 |
+| INF-03 | 10 |
+| INF-04 | 15 |
+| INF-05 | 1 |
+| DATA-01 | 3 |
+| DATA-02 | 0.5 |
+| DATA-03 | 11 |
+| DATA-04 | 16.5 |
+| LAUNCH-01 | 20 |
+| LAUNCH-02 | 31 |
+| LAUNCH-03 | 27 |
+| LAUNCH-04 | 10 |
+| LAUNCH-05 | 12 |
+| Package subtotal | 652.5 |
+| Reserve | 51 |
+| **Total** | **703.5** |
+
+Remaining: shared protected XP all-writer adoption, actual restricted-role and Linux signer proof, SEC02 admin enforcement, native adapters/browser, signed policy inputs, independent review, required CI, retained-data and eight-role acceptance. No production or actual grants. Do not repeat unchanged Mac checkpoint.
+
+
 ## 4 Dec 2026 SGT — Round 9 integrated, current forecast
 
 **736.25h + 0h scope − 28h provisional component estimates = 708.25h remaining (657.25h packages + 51h reserve).** Round9 target40h, short12h; gap8.25h to approved 700h EOD; gap108.25h to Dec7 600h. Prototype 8/8; GL3/10; deadline risk RED. [Exact held candidate](https://github.com/threeswordz/cinder-grind/commit/465c3a97804b260a758f153e8cb415fe85408638), tree d89fbd5a181b459194833c739f97504388697117; 13 Builder commits, 46 disjoint paths and all eight heads retained. [Admission](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7405140636); [Owner schedule](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7404264130). No independent rerun, integrated build/native/browser, operational or formal package acceptance. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
