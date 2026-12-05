@@ -1,0 +1,120 @@
+name: Historical Prisma schema capture only 8439af09
+on:
+  push:
+    branches: [work-schema-capture-8439af09-20261206]
+permissions:
+  contents: read
+concurrency:
+  group: erp-historical-schema-capture-8439af09
+  cancel-in-progress: false
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8439af09c2fe94d11dbf8f909d807f587d674859
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+      - name: Capture original and generated schemas once
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = 8439af09c2fe94d11dbf8f909d807f587d674859
+          test "$(git rev-parse HEAD^{tree})" = 892c7a85eba7b7f1748014f4cb4dd4453dc9ba87
+          test -z "$(git status --porcelain)"
+          test "$(node --version)" = v24.21.0
+          test "$(pnpm --version)" = 12.6.0
+          proof="$RUNNER_TEMP/erp-historical-schema-capture"
+          mkdir -- "$proof"
+          scratch="$(mktemp -d)"
+          trap 'rm -rf -- "$scratch"' EXIT
+          historical="$scratch/checkout"
+          git clone --shared --no-checkout "$GITHUB_WORKSPACE" "$historical"
+          cd "$historical"
+          git checkout --detach 6fe8c4c22b002f66f00593975d381a284581f058
+          test "$(git rev-parse HEAD)" = 6fe8c4c22b002f66f00593975d381a284581f058
+          test -z "$(git status --porcelain)"
+          cp apps/api/prisma/schema.prisma "$proof/source.prisma"
+          test "$(sha256sum "$proof/source.prisma" | cut -d' ' -f1)" = 5fae3a0ad18ace16be2cefe4eafcf756786f1795f10c142c301d278bd94969de
+          clean() {
+            env -i PATH="$PATH" HOME="$HOME" USER="$USER" LOGNAME="$USER" LANG=C.UTF-8 CI=true PRISMA_GENERATE_SKIP_AUTOINSTALL=true DATABASE_URL=postgresql://synthetic:synthetic@127.0.0.1:1/synthetic "$@"
+          }
+          clean pnpm install --frozen-lockfile --store-dir "$scratch/store"
+          clean pnpm --filter @construction-erp/api prisma:generate
+          test -z "$(git status --porcelain)"
+          cmp apps/api/prisma/schema.prisma "$proof/source.prisma"
+          node --input-type=module - "$proof" <<'JS'
+          import assert from 'node:assert/strict';
+          import {createRequire} from 'node:module';
+          import {readFileSync,writeFileSync,realpathSync} from 'node:fs';
+          import {join,dirname,relative,isAbsolute,sep} from 'node:path';
+          const root=realpathSync(process.cwd());
+          const req=createRequire(join(root,'apps/api/package.json'));
+          assert.equal(req('prisma/package.json').version,'6.19.3');
+          assert.equal(req('@prisma/client/package.json').version,'6.19.3');
+          const client=req.resolve('@prisma/client/package.json');
+          const schema=realpathSync(join(dirname(createRequire(client).resolve('.prisma/client/default')),'schema.prisma'));
+          const suffix=relative(root,schema);
+          assert.ok(suffix&&!isAbsolute(suffix)&&suffix!=='..'&&!suffix.startsWith('..'+sep));
+          const bytes=readFileSync(schema);
+          assert.ok(bytes.length>0&&bytes.length<=2_000_000);
+          writeFileSync(join(process.argv[2],'generated.prisma'),bytes,{flag:'wx'});
+          JS
+          cd "$proof"
+          sha256sum source.prisma generated.prisma > raw.sha256
+          cat raw.sha256
+          wc -c source.prisma generated.prisma
+          if test "$(sha256sum generated.prisma | cut -d' ' -f1)" = ed4e4621597f9edd57b4f87488cb93f9f3805d7c6ab0b81bb81eca17c621e8e0; then
+            echo PREVIOUS_GENERATED_HASH_REPRODUCED
+          else
+            echo PREVIOUS_GENERATED_HASH_DIFFERS
+          fi
+          cp source.prisma source.formatted.prisma
+          cp generated.prisma generated.formatted.prisma
+          cd "$historical"
+          format_rc=0
+          clean pnpm --filter @construction-erp/api exec prisma format --schema "$proof/source.formatted.prisma" || format_rc=1
+          clean pnpm --filter @construction-erp/api exec prisma format --schema "$proof/generated.formatted.prisma" || format_rc=1
+          validate_rc=0
+          clean pnpm --filter @construction-erp/api exec prisma validate --schema "$proof/source.prisma" || validate_rc=1
+          clean pnpm --filter @construction-erp/api exec prisma validate --schema "$proof/generated.prisma" || validate_rc=1
+          cmp apps/api/prisma/schema.prisma "$proof/source.prisma"
+          test -z "$(git status --porcelain)"
+          cd "$proof"
+          sha256sum -c raw.sha256
+          printf 'FORMAT_EXIT=%s\nVALIDATE_EXIT=%s\n' "$format_rc" "$validate_rc" | tee status.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          import difflib, hashlib, json
+          result={}
+          for name,a,b in [('raw','source.prisma','generated.prisma'),('formatted','source.formatted.prisma','generated.formatted.prisma')]:
+              x,y=Path(a).read_bytes(),Path(b).read_bytes()
+              left,right=x.decode('utf-8').splitlines(keepends=True),y.decode('utf-8').splitlines(keepends=True)
+              diff=list(difflib.unified_diff(left,right,fromfile=a,tofile=b,n=2))
+              Path(name+'.diff').write_text(''.join(diff),encoding='utf-8')
+              result[name]={'equal':x==y,'sourceBytes':len(x),'generatedBytes':len(y),'sourceSha256':hashlib.sha256(x).hexdigest(),'generatedSha256':hashlib.sha256(y).hexdigest(),'diffLines':len(diff)}
+              print(name.upper()+'_DIFF_BEGIN')
+              print(''.join(diff[:120])[:20000],end='')
+              print('\n'+name.upper()+'_DIFF_END')
+          Path('comparison.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
+          print('SCHEMA_CAPTURE_COMPARISON='+json.dumps(result,separators=(',',':')))
+          PY
+          echo HISTORICAL_SCHEMA_CAPTURE_COMPLETE
+      - name: Preserve repository-derived schema evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: historical-schema-capture-8439af09
+          path: ${{ runner.temp }}/erp-historical-schema-capture/
+          retention-days: 7
+          if-no-files-found: error
