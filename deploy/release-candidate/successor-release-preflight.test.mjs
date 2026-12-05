@@ -138,7 +138,12 @@ const acc08ReceiptCandidate='a41c1100f7518f7d6f6637eeb67f4cf512a77e0f';
 assert.equal(git('diff','--no-renames','--name-only',sec05Candidate,acc08ReceiptPredecessor,'--',...b4Paths),'');
 const acc08ReceiptDelta=[".github/workflows/validate.yml","apps/web/src/accounting/acc08-lock-receipt-r13.test.mjs","apps/web/src/accounting/acc08-lock-receipt.ts"];
 assert.deepEqual(git('diff','--no-renames','--name-only',acc08ReceiptPredecessor,acc08ReceiptCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),acc08ReceiptDelta);
-assert.equal(git('diff','--no-renames','--name-only',acc08ReceiptCandidate,'HEAD','--',...b4Paths),'');
+const artifactLayoutPredecessor='b727bb83b8eb4ee133d7cc40a63ff2efb16f0b1d';
+const artifactLayoutCandidate='f49d170f40190548398b02e8b43529ed7221f5d6';
+assert.equal(git('diff','--no-renames','--name-only',acc08ReceiptCandidate,artifactLayoutPredecessor,'--',...b4Paths),'');
+const artifactLayoutDelta=["deploy/release-candidate/prototype-material-schema-proof.test.mjs","deploy/uat/prototype-material-artifacts-native.mjs","deploy/uat/prototype-material-schema-proof.mjs"];
+assert.deepEqual(git('diff','--no-renames','--name-only',artifactLayoutPredecessor,artifactLayoutCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),artifactLayoutDelta);
+assert.equal(git('diff','--no-renames','--name-only',artifactLayoutCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
