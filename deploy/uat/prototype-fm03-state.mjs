@@ -89,6 +89,37 @@ export function fm03BrowserBinding(b,origins){
     foreign:{id:f.foreignProjectId},report:null,activity:null,actors:{REPORTER:b.actors.FOREMAN,OWNER:b.actors.KHAIMOOK,
       MANAGER:b.actors.BEN,CONFIG:b.actors.KHAIMOOK,DENIED:b.actors.STORE_SITE}}};
 }
+// The R16 authority migration fences successful login and logout exactly once
+// each. This is not permission to disregard arbitrary authority changes.
+// The historical pre-XP Mac package has no epoch table and stays unchanged.
+export function normalizeFm03SessionEpoch(before,after,companyId,freshSessions){
+  const table='xp_company_authority_epoch';
+  if(!Object.hasOwn(before,table)&&!Object.hasOwn(after,table))return;
+  const old=before[table],current=after[table];
+  demand(Array.isArray(old)&&Array.isArray(current)&&old.length===current.length&&
+    old.filter(r=>r.company_id===companyId).length===1&&current.filter(r=>r.company_id===companyId).length===1,
+    'FM03_AUTHORITY_EPOCH_SCOPE_CHANGED');
+  const a=old.find(r=>r.company_id===companyId),b=current.find(r=>r.company_id===companyId);
+  const read=r=>{
+    const bytes=r.__fm03_exact_row_json;
+    demand(typeof bytes==='string'&&Object.keys(r).sort().join(',')==='__fm03_exact_row_json,company_id,epoch,last_writer_tx',
+      'FM03_AUTHORITY_EPOCH_ROW_INVALID');
+    const raw=bytes.match(/"epoch"\s*:\s*(0|[1-9][0-9]*)(?=\s*[,}])/g);
+    demand(raw?.length===1,'FM03_AUTHORITY_EPOCH_VALUE_INVALID');
+    const value=BigInt(raw[0].split(':')[1].trim());
+    demand(JSON.parse(bytes).company_id===r.company_id&&JSON.parse(bytes).last_writer_tx===r.last_writer_tx&&
+      Number(value)===r.epoch,'FM03_AUTHORITY_EPOCH_ROW_INVALID');
+    return value;
+  };
+  demand(Number.isSafeInteger(freshSessions)&&freshSessions>0,'FM03_AUTHORITY_SESSION_COUNT_INVALID');
+  demand(read(b)-read(a)===2n*BigInt(freshSessions)&&typeof b.last_writer_tx==='string'&&
+    /^[1-9][0-9]*$/.test(b.last_writer_tx)&&b.last_writer_tx!==a.last_writer_tx,'FM03_AUTHORITY_EPOCH_UNEXPECTED_DELTA');
+  // Replace only the independently checked current synthetic Company's row.
+  // The final historical comparison still checks every other Company/row.
+  after[table]=current.map(r=>r.company_id===companyId?structuredClone(a):r)
+    .sort((x,y)=>canonical(x).localeCompare(canonical(y)));
+}
+
 export function verifyFm03JourneyPreservation(before,after,configuration,binding,result){
   const f=binding.fixture,normalized=structuredClone(after);
   for(const t of siteIssueTables)delete normalized[t];
@@ -117,6 +148,12 @@ export function verifyFm03JourneyPreservation(before,after,configuration,binding
   demand(fresh.length>0&&fresh.every(r=>r.revoked_at&&[binding.actors.FOREMAN.userId,binding.actors.KHAIMOOK.userId,
     binding.actors.BEN.userId,binding.actors.STORE_SITE.userId].includes(r.user_id)),'FM03_JOURNEY_SESSION_NOT_REVOKED');
   normalized.user_sessions=normalized.user_sessions.filter(r=>oldSessions.has(r.id));
+  normalizeFm03SessionEpoch(baseline,normalized,f.companyId,fresh.length);
+  // Report table names only, never the private row values from assert's diff.
+  for(const table of [...new Set([...Object.keys(baseline),...Object.keys(normalized)])].sort()){
+    demand(/^[a-z_]+$/.test(table),'FM03_HISTORY_TABLE_NAME_INVALID');
+    demand(canonical(normalized[table])===canonical(baseline[table]),'FM03_HISTORY_CHANGED_'+table.toUpperCase());
+  }
   assert.deepEqual(normalized,baseline,'FM03 journey changed unrelated data, prior sessions, grants or history');
   demand(after.site_issues.length===1&&after.site_issues[0].id===result.issueId&&after.site_issues[0].status==='CLOSED'&&
     after.site_issues[0].version===6&&after.site_issue_events.length===6&&after.site_issue_routings.length===1,

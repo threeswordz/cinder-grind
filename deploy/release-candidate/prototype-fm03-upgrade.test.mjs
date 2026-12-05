@@ -7,7 +7,7 @@ import {createServer} from 'node:net';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {privateInventory,verifyDocumentInventory,validUpgradeDelta,upgrade,hasSoleListenerPid} from '../uat/prototype-fm03-upgrade.mjs';
-import {verifyFm03Migration,fm03Snapshot,digest} from '../uat/prototype-fm03-state.mjs';
+import {verifyFm03Migration,fm03Snapshot,digest,normalizeFm03SessionEpoch} from '../uat/prototype-fm03-state.mjs';
 import {siteIssueCatalog} from './site-issue-catalog-contract.mjs';
 import {siteIssueTables} from './site-issue-schema-contract.mjs';
 test('explicit lsof PID/descriptor records accept exactly the recorded process',()=>{
@@ -90,4 +90,28 @@ test('database preservation retains exact PostgreSQL numeric bytes beyond JavaSc
   const changed=await read('{"id":"preserved","amount":9007199254740992.0002}');
   assert.equal(first.payments[0].amount,changed.payments[0].amount);
   assert.notEqual(digest(first),digest(changed));
+});
+
+test('FM03 R16 session epoch admits only exactly two advances per revoked fresh session',()=>{
+  const row=(company,epoch,writer)=>({company_id:company,epoch:Number(epoch),last_writer_tx:writer,
+    __fm03_exact_row_json:'{"epoch":'+epoch+',"company_id":'+JSON.stringify(company)+',"last_writer_tx":'+JSON.stringify(writer)+'}'});
+  const table='xp_company_authority_epoch',own='synthetic',foreign='foreign';
+  const before={[table]:[row(own,'9007199254740992','10'),row(foreign,'4','9')]};
+  // Ordering follows fm03Snapshot canonical rows.
+  const sortRows=v=>v[table].sort((a,b)=>JSON.stringify(Object.fromEntries(Object.entries(a).sort())).localeCompare(JSON.stringify(Object.fromEntries(Object.entries(b).sort()))));
+  sortRows(before);
+  const next={[table]:[row(own,'9007199254741010','11'),row(foreign,'4','9')]};
+  sortRows(next);
+  const valid=structuredClone(next);
+  normalizeFm03SessionEpoch(before,valid,own,9);assert.deepEqual(valid,before);
+  for(const epoch of ['9007199254741009','9007199254741011','9007199254740992']){
+    const bad={[table]:[row(own,epoch,'11'),row(foreign,'4','9')]};
+    assert.throws(()=>normalizeFm03SessionEpoch(before,bad,own,9),e=>e.safeCode==='FM03_AUTHORITY_EPOCH_UNEXPECTED_DELTA');
+  }
+  const foreignChanged={[table]:[row(own,'9007199254741010','11'),row(foreign,'5','12')]};
+  normalizeFm03SessionEpoch(before,foreignChanged,own,9);assert.notDeepEqual(foreignChanged,before);
+  assert.throws(()=>normalizeFm03SessionEpoch(before,{[table]:[]},own,9));
+  assert.throws(()=>normalizeFm03SessionEpoch(before,structuredClone(next),own,0));
+  assert.throws(()=>normalizeFm03SessionEpoch(before,{[table]:[row(own,'9007199254741010','10'),row(foreign,'4','9')]},own,9));
+  normalizeFm03SessionEpoch({}, {},own,9);
 });
