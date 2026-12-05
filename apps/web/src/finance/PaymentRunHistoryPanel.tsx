@@ -2,20 +2,22 @@ import {useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {Alert,Button,Card,CardContent,MenuItem,Stack,TextField,Typography} from '@mui/material';
 import {paymentApi} from '../api/finance';
+import {freshPaymentRead} from './payment-action-context';
 
 export function PaymentRunHistoryPanel({projectId,busy,onReview}:{projectId:string;busy:boolean;onReview:(id:string)=>void}){
  const [selected,setSelected]=useState('');
  const [anchors,setAnchors]=useState<string[]>([]);
  const after=anchors.at(-1);
  const query=useQuery({queryKey:['finance-payment-run-history',projectId,after??''],queryFn:()=>paymentApi.recentRuns(projectId,after),enabled:!!projectId,retry:false,gcTime:0,refetchOnMount:'always',refetchOnWindowFocus:true});
- const fresh=query.isSuccess&&!query.isFetching&&query.data.data.projectId===projectId;
- const data=fresh&&!query.data.data.runs.some(r=>r.id===after)?query.data.data:undefined;
+ const candidate=freshPaymentRead(query,!!projectId);
+ const data=candidate&&candidate.projectId===projectId&&!candidate.runs.some(r=>r.id===after)?candidate:undefined;
+ const unavailable=query.isError||query.isPaused|| (!!candidate&&!data);
  const current=data?.runs.find(r=>r.id===selected);
  return <Card variant="outlined"><CardContent><Stack spacing={1}>
   <Typography variant="h6">Recent payment submission groups</Typography>
   <Typography variant="body2" color="text.secondary">Recorded submission groups with current individual payment states. Not bank transfer or settlement evidence.</Typography>
   <Button disabled={busy||query.isFetching} onClick={()=>void query.refetch()}>Refresh submission history</Button>
-  {!data?<Alert severity={query.isError?'error':'info'}>{query.isError||fresh?'Submission history unavailable. Refresh to recheck access and evidence.':'Loading current submission history.'}</Alert>:null}
+  {!data?<Alert severity={unavailable?'error':'info'}>{unavailable?'Submission history unavailable. Refresh to recheck access and evidence.':'Loading current submission history.'}</Alert>:null}
   <Stack direction="row" spacing={1}>
    <Button disabled={busy||query.isFetching||!anchors.length} onClick={()=>{setSelected('');setAnchors(old=>old.slice(0,-1));}}>Newer groups</Button>
    <Typography>Page {anchors.length+1}</Typography>
@@ -29,7 +31,7 @@ export function PaymentRunHistoryPanel({projectId,busy,onReview}:{projectId:stri
   </TextField>:null}
   {current?.members.map(m=><Stack key={m.paymentId} direction="row" alignItems="center" spacing={1}>
    <Typography>{m.paymentNumber} · THB {m.amount} · {m.state}</Typography>
-   <Button disabled={busy||!fresh} onClick={()=>{if(fresh&&!busy)onReview(m.paymentId);}}>Open recorded payment</Button>
+   <Button disabled={busy||!data} onClick={()=>{if(data&&!busy)onReview(m.paymentId);}}>Open recorded payment</Button>
   </Stack>)}
  </Stack></CardContent></Card>;
 }
