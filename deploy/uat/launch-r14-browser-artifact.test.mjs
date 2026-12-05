@@ -58,3 +58,31 @@ test('actual CLI reads private producer-format files, rejects missing, symlink, 
  const reject=code=>{const r=run();assert.equal(r.status,code);assert.ok(!(r.stdout+r.stderr).includes(root));};
  try{await writeFile(ready,a,{mode:0o600});reject(2);await symlink(ready,evidence);reject(2);await unlink(evidence);await writeFile(evidence,b,{mode:0o600});const historical=run();assert.equal(historical.status,1,historical.stderr);assert.equal(JSON.parse(historical.stdout).status,'HISTORICAL_ARTIFACTS_ONLY');const ok=run(source);assert.equal(ok.status,0,ok.stderr);assert.equal(JSON.parse(ok.stdout).status,'EXACT_SOURCE_ARTIFACTS_REVIEW_PENDING');await chmod(evidence,0o644);reject(2);await chmod(evidence,0o600);await writeFile(evidence,Buffer.concat([b,Buffer.from(' ')]));reject(1);}finally{await rm(root,{recursive:true,force:true});}
 });
+
+test('actual CLI rejects receipt pair custody changes during second open',async t=>{
+ for(const mode of ['remove','replace','chmod','directory'])await t.test(mode,async()=>{
+  const parent=await mkdtemp(join(tmpdir(),'launch-r14-custody-')),root=join(parent,'receipts'),hook=join(parent,'hook.mjs');
+  const [a,b,p]=pack();
+  try{
+   const {mkdir}=await import('node:fs/promises');await mkdir(root,{mode:0o700});
+   await writeFile(join(root,'browser-ready.json'),a,{mode:0o600});await writeFile(join(root,'browser-evidence-private.json'),b,{mode:0o600});
+   // Only schedule a real filesystem change; use the actual CLI and real file descriptors.
+   await writeFile(hook,`import fs from 'node:fs/promises';
+import {syncBuiltinESMExports} from 'node:module';
+import {join,dirname} from 'node:path';
+const original=fs.open;
+fs.open=async function(path,...args){
+ if(String(path).endsWith('/browser-evidence-private.json')){
+  const root=dirname(path),ready=join(root,'browser-ready.json'),mode=${JSON.stringify(mode)};
+  if(mode==='remove')await fs.unlink(ready);
+  if(mode==='replace'){const bytes=await fs.readFile(ready);await fs.rename(ready,ready+'.old');await fs.writeFile(ready,bytes,{mode:0o600});}
+  if(mode==='chmod')await fs.chmod(ready,0o644);
+  if(mode==='directory'){await fs.rename(root,root+'.old');await fs.mkdir(root,{mode:0o700});for(const name of ['browser-ready.json','browser-evidence-private.json'])await fs.copyFile(join(root+'.old',name),join(root,name));}
+ }
+ return original.call(this,path,...args);
+};syncBuiltinESMExports();\n`,{mode:0o600});
+   const r=spawnSync(process.execPath,['--import',hook,fileURLToPath(new URL('./launch-r14-browser-artifact.mjs',import.meta.url)),root,source,p.sourceSha,p.operatorMainSha,p.readySha256,p.evidenceSha256],{encoding:'utf8'});
+   assert.equal(r.status,2,r.stdout+r.stderr);assert.equal(r.stdout,'');assert.equal(r.stderr.trim(),'LAUNCH_R14_ARTIFACT_INTAKE_BLOCKED');
+  }finally{await rm(parent,{recursive:true,force:true});}
+ });
+});
