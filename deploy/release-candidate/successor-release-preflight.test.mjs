@@ -133,7 +133,12 @@ const sec05Candidate='78ce3c03f8831b7bdb436fc09cda1de1718dd6b5';
 assert.equal(git('diff','--no-renames','--name-only',artifactSchemaCandidate,sec05Predecessor,'--',...b4Paths),'');
 const sec05Delta=[".github/workflows/validate.yml","deploy/security/sec05-denial-receipt.mjs","deploy/security/sec05-denial-receipt.test.mjs","deploy/security/sec05-incident-reconcile.test.mjs","deploy/security/sec05-request-log-preflight.mjs","deploy/security/sec05-request-log-preflight.test.mjs"];
 assert.deepEqual(git('diff','--no-renames','--name-only',sec05Predecessor,sec05Candidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),sec05Delta);
-assert.equal(git('diff','--no-renames','--name-only',sec05Candidate,'HEAD','--',...b4Paths),'');
+const acc08ReceiptPredecessor='0ccdcee1ad1a2944e9c9609f85e9cff547d4fb75';
+const acc08ReceiptCandidate='a41c1100f7518f7d6f6637eeb67f4cf512a77e0f';
+assert.equal(git('diff','--no-renames','--name-only',sec05Candidate,acc08ReceiptPredecessor,'--',...b4Paths),'');
+const acc08ReceiptDelta=[".github/workflows/validate.yml","apps/web/src/accounting/acc08-lock-receipt-r13.test.mjs","apps/web/src/accounting/acc08-lock-receipt.ts"];
+assert.deepEqual(git('diff','--no-renames','--name-only',acc08ReceiptPredecessor,acc08ReceiptCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),acc08ReceiptDelta);
+assert.equal(git('diff','--no-renames','--name-only',acc08ReceiptCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
