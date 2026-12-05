@@ -60,19 +60,25 @@ export function inspectBrowserArtifacts(readyBytes,evidenceBytes,trust){
  }
  return result(coverage);
 }
+// Bind both named receipts to the descriptor observations for the complete intake.
+// This detects observed custody drift; the operator must still keep the directory quiescent.
+const sameStat=(a,b)=>['dev','ino','size','uid','gid','mode','nlink','mtimeNs','ctimeNs'].every(k=>a[k]===b[k]);
 async function readPrivate(root,name){
- const f=await open(join(root,name),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
- try{const s=await f.stat();if(!s.isFile()||s.size>cap||s.uid!==process.getuid()||(s.mode&0o077)||s.nlink!==1)throw Error('UNSAFE_ARTIFACT');
+ const path=join(root,name),f=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+ try{const s=await f.stat({bigint:true});if(!s.isFile()||s.size>BigInt(cap)||s.uid!==BigInt(process.getuid())||(s.mode&0o077n)||s.nlink!==1n)throw Error('UNSAFE_ARTIFACT');
   const b=Buffer.alloc(cap+1);let n=0;while(n<b.length){const {bytesRead}=await f.read(b,n,b.length-n,n);if(!bytesRead)break;n+=bytesRead;}
-  if(n!==s.size||n>cap)throw Error('ARTIFACT_SIZE_CHANGED');return b.subarray(0,n);
+  if(BigInt(n)!==s.size||n>cap||!sameStat(s,await f.stat({bigint:true}))||!sameStat(s,await lstat(path,{bigint:true})))throw Error('ARTIFACT_CUSTODY_CHANGED');
+  return {path,stat:s,bytes:b.subarray(0,n)};
  }finally{await f.close();}
 }
 async function main(args){
  if(args.length!==6)throw Error('USAGE');
- const [dir,candidateSha,sourceSha,operatorMainSha,readySha256,evidenceSha256]=args,root=resolve(dir),s=await lstat(root);
- if(!s.isDirectory()||s.uid!==process.getuid()||(s.mode&0o077)||await realpath(root)!==root)throw Error('UNSAFE_DIRECTORY');
+ const [dir,candidateSha,sourceSha,operatorMainSha,readySha256,evidenceSha256]=args,root=resolve(dir),s=await lstat(root,{bigint:true});
+ if(!s.isDirectory()||s.uid!==BigInt(process.getuid())||(s.mode&0o077n)||await realpath(root)!==root)throw Error('UNSAFE_DIRECTORY');
  const trust={candidateSha,sourceSha,operatorMainSha,readySha256,evidenceSha256};
- const result=inspectBrowserArtifacts(await readPrivate(root,'browser-ready.json'),await readPrivate(root,'browser-evidence-private.json'),trust);
+ const ready=await readPrivate(root,'browser-ready.json'),evidence=await readPrivate(root,'browser-evidence-private.json');
+ const result=inspectBrowserArtifacts(ready.bytes,evidence.bytes,trust);
+ if(await realpath(root)!==root||!sameStat(ready.stat,await lstat(ready.path,{bigint:true}))||!sameStat(evidence.stat,await lstat(evidence.path,{bigint:true}))||!sameStat(s,await lstat(root,{bigint:true})))throw Error('ARTIFACT_PAIR_CUSTODY_CHANGED');
  // Historical bytes may be consistent, but must never satisfy a current-source CLI gate.
  console.log(JSON.stringify(result));if(result.status!=='EXACT_SOURCE_ARTIFACTS_REVIEW_PENDING')process.exitCode=1;
 }

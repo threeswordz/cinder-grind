@@ -396,6 +396,12 @@ jobs:
         run: node deploy/uat/v12-empty-recovery-ci.mjs
       - name: Validate workspace
         run: node deploy/uat/validate-isolated.mjs --engine docker
+      - name: Verify bounded Finance HR recovery and launch delta
+        run: |
+          node --test apps/web/src/finance/payment-run-history-pagination-r8.test.mjs
+          node --test deploy/recovery/recovery-schedule-preflight.test.mjs deploy/recovery/encrypted-copy-freshness.test.mjs deploy/uat/launch-r14-browser-artifact.test.mjs
+          node deploy/uat/finance-payment-run-history-browser.mjs
+          node deploy/uat/hr06-r16-office-source-browser.mjs
       - name: Verify synthetic actors and actual authenticated browser on isolated PostgreSQL
         run: node deploy/uat/prototype-actors-native.mjs
       - name: Verify bounded material HTTP compatibility on unique disposable PostgreSQL

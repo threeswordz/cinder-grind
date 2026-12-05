@@ -7,13 +7,17 @@ const RPO_SECONDS=86400;
 const flags={writeCount:0,captureAuthorized:false,contentAuthenticated:false,offsiteLocationVerified:false,restoreVerified:false,productionAuthorized:false};
 const hold=code=>({status:'HOLD',code,...flags});
 const disjoint=(a,b)=>a!==b&&!a.startsWith(b+'/')&&!b.startsWith(a+'/');
-export function decideCaptureSchedule(inspection,freshness,leadSeconds){
+export function decideCaptureSchedule(inspection,freshness,leadSeconds,nowMs=freshness?.evaluatedAtMs){
  if(!Number.isSafeInteger(leadSeconds)||leadSeconds<1||leadSeconds>=RPO_SECONDS)return hold('SCHEDULE_LEAD_INVALID');
  if(inspection?.status!=='CAPTURE_ROOT_INSPECTED')return hold('SCHEDULE_CAPTURE_ROOT_HOLD');
- const age=freshness?.captureAgeSeconds;
- if(!Number.isSafeInteger(age)||age<0)return hold('SCHEDULE_FRESHNESS_UNVERIFIED');
- if(freshness.status==='HOLD'&&freshness.code==='FRESHNESS_24H_EXCEEDED'&&age>=RPO_SECONDS)return {status:'CAPTURE_OVERDUE_OPERATOR_ACTION_REQUIRED',captureAgeSeconds:age,...flags};
- if(freshness.status!=='PINNED_COPY_CAPTURE_WITHIN_24H'||age>RPO_SECONDS)return hold('SCHEDULE_FRESHNESS_UNVERIFIED');
+ const within=freshness?.status==='PINNED_COPY_CAPTURE_WITHIN_24H';
+ const overdue=freshness?.status==='HOLD'&&freshness.code==='FRESHNESS_24H_EXCEEDED';
+ const captured=freshness?.capturedAtMs,evaluated=freshness?.evaluatedAtMs;
+ if((!within&&!overdue)||!Number.isSafeInteger(captured)||!Number.isSafeInteger(evaluated)||evaluated<captured||
+    freshness.captureAgeSeconds!==Math.floor((evaluated-captured)/1000)||within!==(evaluated-captured<=RPO_SECONDS*1000))return hold('SCHEDULE_FRESHNESS_UNVERIFIED');
+ if(!Number.isSafeInteger(nowMs)||nowMs<evaluated)return hold('SCHEDULE_CLOCK_INVALID');
+ const ageMs=nowMs-captured,age=Math.floor(ageMs/1000);
+ if(ageMs>RPO_SECONDS*1000)return {status:'CAPTURE_OVERDUE_OPERATOR_ACTION_REQUIRED',captureAgeSeconds:age,...flags};
  return {status:age>=RPO_SECONDS-leadSeconds?'CAPTURE_DUE_OPERATOR_ACTION_REQUIRED':'CAPTURE_NOT_DUE_BY_BYTE_PIN',captureAgeSeconds:age,secondsUntilRpo:RPO_SECONDS-age,...flags};
 }
 export async function preflightRecoverySchedule({captureRoot,copyRoot,receiptSha256,expectedFingerprint,expectedRelease,leadSeconds,nowMs}){
@@ -25,7 +29,8 @@ export async function preflightRecoverySchedule({captureRoot,copyRoot,receiptSha
  // Reinspect after potentially long streaming byte verification. Never use this as a capture lock.
  const finalInspection=await inspectCaptureRoot(captureRoot);
  if(JSON.stringify(inspection)!==JSON.stringify(finalInspection))return hold('SCHEDULE_CAPTURE_ROOT_CHANGED');
- return decideCaptureSchedule(finalInspection,freshness,leadSeconds);
+ // Assess the exact age after the final inspection, not at the earlier byte-check sample.
+ return decideCaptureSchedule(finalInspection,freshness,leadSeconds,nowMs??Date.now());
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  const [captureRoot,copyRoot,receiptSha256,expectedFingerprint,expectedRelease,lead]=process.argv.slice(2);

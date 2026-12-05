@@ -1,7 +1,7 @@
 // Actual PaymentRunHistoryPanel in an isolated synthetic browser transport.
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
+import {QueryClient,QueryClientProvider,onlineManager} from '@tanstack/react-query';
 import {PaymentRunHistoryPanel} from '/src/finance/PaymentRunHistoryPanel.tsx';
 const id=n=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 const projectA=id('1'),projectB=id('2'),group=id('3'),paymentA=id('4'),paymentB=id('5');
@@ -56,6 +56,7 @@ window.__financeRun={mount,activeLabel:'',activeIndex:0,locationOf,
  buttonCount:label=>buttons(label).length,
  selectText:(label,index=0)=>norm(byLabel(label)[index]?.textContent),
  state:()=>structuredClone({reads,writes,transportError,opened,pending:!!release}),
+ online:v=>onlineManager.setOnline(v),
  mode:v=>{mode=v;},release:()=>{const fn=release;release=null;fn?.();},
  diagnostics:()=>({transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client?.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
 mount('A');

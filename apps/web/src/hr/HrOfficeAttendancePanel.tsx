@@ -67,6 +67,13 @@ function Period({user,companyId,period,language}:{user:CurrentUser;companyId:str
       if(receipt.version!==preview.expectedVersion+1||(query.data&&receipt.id!==query.data.id))throw new Error('office attendance receipt mismatch');
       const readback=await query.refetch();
       if(!readback.isSuccess||readback.data?.id!==receipt.id||readback.data.version!==receipt.version)throw new Error('office attendance readback mismatch');
+      // A version alone is not evidence that the full confirmed source was recorded.
+      const lineKeys=(lines:OfficePreview['lines'])=>lines.map(line=>JSON.stringify([
+        line.employeeId,line.workDate.endsWith('T00:00:00.000Z')?line.workDate.slice(0,10):line.workDate,
+        line.startMinute,line.endMinute,line.workType
+      ])).sort();
+      const expected=lineKeys(preview.lines),actual=lineKeys(readback.data.lines);
+      if(expected.length!==actual.length||expected.some((key,i)=>key!==actual[i]))throw new Error('office attendance source mismatch');
       reset();setFile(null);setSaved(true);
     }
     catch{setError(true);}

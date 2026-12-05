@@ -34,3 +34,19 @@ test('missing or mismatched byte pins and future capture never imply schedule re
  assert.equal((await check({...x,nowMs:capture-1})).code,'SCHEDULE_FRESHNESS_UNVERIFIED');
  await writeFile(join(x.copyRoot,'database.enc'),'tampered');assert.equal((await check(x)).code,'SCHEDULE_FRESHNESS_UNVERIFIED');
 }));
+test('schedule uses the clock after final root inspection, not the earlier freshness sample',()=>fixture(async x=>{
+ const original=Date.now;
+ try{
+  for(const [first,last,status] of [
+   [x.nowMs-1,x.nowMs,'CAPTURE_DUE_OPERATOR_ACTION_REQUIRED'],
+   [capture+86400000,capture+86400001,'CAPTURE_OVERDUE_OPERATOR_ACTION_REQUIRED'],
+   [x.nowMs,x.nowMs-1,'HOLD'],
+  ]){
+   let samples=0;Date.now=()=>samples++===0?first:last;
+   const result=await check({...x,nowMs:undefined});
+   assert.equal(result.status,status);
+   if(status==='HOLD')assert.equal(result.code,'SCHEDULE_CLOCK_INVALID');
+   assert.equal(samples,2);assert.equal(result.captureAuthorized,false);assert.equal(result.productionAuthorized,false);
+  }
+ }finally{Date.now=original;}
+}));

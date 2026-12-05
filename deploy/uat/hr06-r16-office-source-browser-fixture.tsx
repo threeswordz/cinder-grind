@@ -25,6 +25,7 @@ window.fetch=async(url,options={})=>{
    if(readMode==='deny')return reply(null,403);
    if(active===other)return reply(null);
    const current=history.at(-1);
+   if(readMode==='wrong-lines')return reply({...current,version:current.version+1,lines:[lineView({...line,endMinute:749,workType:'Correction'})]});
    return reply(readMode==='wrong-period'?{...current,periodStart:'2026-12-16'}:current);
   }
   check(active===company&&method==='POST','Unexpected synthetic transport scope '+p);
@@ -44,6 +45,7 @@ window.fetch=async(url,options={})=>{
    if(saveMode==='wrong-id')return reply({id:foreignBatch,version:body.expectedVersion+1},201);
    if(saveMode==='wrong-version')return reply({id:batch,version:body.expectedVersion+2},201);
    if(saveMode==='no-readback')return reply({id:batch,version:body.expectedVersion+1},201);
+   if(saveMode==='wrong-lines'){readMode='wrong-lines';return reply({id:batch,version:body.expectedVersion+1},201);}
    const next={...history.at(-1),version:body.expectedVersion+1,lines:body.lines.map(lineView)};
    history.push(next);return reply({id:batch,version:next.version},201);
   }
@@ -105,6 +107,12 @@ async function run(){
   check(history.length===1&&text().includes(preview)&&!text().includes(success),'False success or lost draft '+mode);
   if(!original)original=structuredClone(writes.at(-1));else same(writes.at(-1),original,'Exact retry body changed '+mode);
  }
+ // Exact receipt identity with mismatched source must not clear the draft or report success.
+ saveMode='wrong-lines';await click(save);await seen('Version 2');await seen('The period changed. Preview the file again.');
+ await seen(failed);
+ check(history.length===1&&text().includes(preview)&&!text().includes(success)&&!enabled(save),'Mismatched recorded lines accepted');
+ same(writes.at(-1),original,'Mismatch changed retry body');
+ readMode='normal';await click('Refresh');await seen('Version 1');await until(()=>enabled(save),'Recovered exact preview not available');
  saveMode='normal';await click(save);await seen('Version 2');await seen(success);
  same(writes.at(-1),original,'Exact retry changed on success');
  check(history.length===2&&history[0].lines[0].endMinute===720&&history[1].lines[0].endMinute===750,'Incorrect immutable history');
