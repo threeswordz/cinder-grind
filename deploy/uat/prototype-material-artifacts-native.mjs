@@ -1,7 +1,7 @@
 // CI-only build-custody proof on a fresh local clone of the pinned app source.
 // No services, actors, DB, migrations or browser scenarios are run here.
 import assert from 'node:assert/strict';
-import {mkdtemp,appendFile,readFile} from 'node:fs/promises';
+import {mkdtemp,appendFile,readFile,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -12,7 +12,7 @@ import {SOURCE,API,safeEnvironment} from './prototype-actors.mjs';
 import {verifyMaterialArtifacts,artifactInventory,compareArtifactInventories} from './prototype-material-artifacts.mjs';
 const execute=promisify(execFile);
 import {assertHistoricalDependencyPath,prismaPaths} from './prototype-material-artifact-dependencies.mjs';
-import {verifySchemaBytes,verifyHistoricalSchemaLayout} from './prototype-material-schema-proof.mjs';
+import {verifySchemaBytes} from './prototype-material-schema-proof.mjs';
 async function native(){
   assert.equal(process.platform,'linux');assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.versions.node,'24.21.0');
   const root=fileURLToPath(new URL('../../',import.meta.url)),temporary=await mkdtemp(join(tmpdir(),'erp-artifact-native-')),
@@ -52,12 +52,24 @@ async function native(){
     for(const path of Object.values(generated))await assertHistoricalDependencyPath(checkout,path);
     verifySchemaBytes(await readFile(current.schema),activeSchema,'MATERIAL_ARTIFACT_ACTIVE_SCHEMA_CHANGED');
     verifySchemaBytes(await readFile(join(checkout,'apps/api/prisma/schema.prisma')),expectedSchema,'MATERIAL_ARTIFACT_HISTORICAL_SOURCE_CHANGED');
-    const schemaProof=verifyHistoricalSchemaLayout(await readFile(generated.schema),expectedSchema,'MATERIAL_ARTIFACT_HISTORICAL_SCHEMA_MISMATCH');
-    if(schemaProof==='LAYOUT_ONLY'){
-      await run('pnpm',['--filter','@construction-erp/api','exec','prisma','validate','--schema',generated.schema],checkout,env);
-      verifySchemaBytes(await readFile(join(checkout,'apps/api/prisma/schema.prisma')),expectedSchema,'MATERIAL_ARTIFACT_HISTORICAL_SOURCE_CHANGED');
-    }
-    console.log('MATERIAL_ARTIFACT_HISTORICAL_SCHEMA_PROOF='+schemaProof);
+    // Run 47556728905 proved that the historical Prisma generator emits
+    // the official formatter's bytes, not the original unformatted source.
+    // Recompute that expectation from a fresh owned copy of the pinned source.
+    // Never format the tracked source or the generated client, and never
+    // substitute a previously observed generated hash for this comparison.
+    const actualSchema=await readFile(generated.schema);
+    const formattedSource=join(temporary,'source.formatted.prisma');
+    await writeFile(formattedSource,expectedSchema,{flag:'wx',mode:0o600});
+    phase='HISTORICAL_SCHEMA_CANONICAL_FORMAT';console.log('MATERIAL_ARTIFACT_FIXTURE_PHASE='+phase);
+    await run('pnpm',['--filter','@construction-erp/api','exec','prisma','format','--schema',formattedSource],checkout,env);
+    await run('pnpm',['--filter','@construction-erp/api','exec','prisma','validate','--schema',join(checkout,'apps/api/prisma/schema.prisma')],checkout,env);
+    await run('pnpm',['--filter','@construction-erp/api','exec','prisma','validate','--schema',generated.schema],checkout,env);
+    verifySchemaBytes(await readFile(join(checkout,'apps/api/prisma/schema.prisma')),expectedSchema,'MATERIAL_ARTIFACT_HISTORICAL_SOURCE_CHANGED');
+    verifySchemaBytes(await readFile(generated.schema),actualSchema,'MATERIAL_ARTIFACT_HISTORICAL_CLIENT_CHANGED');
+    verifySchemaBytes(await readFile(current.schema),activeSchema,'MATERIAL_ARTIFACT_ACTIVE_SCHEMA_CHANGED');
+    verifySchemaBytes(actualSchema,await readFile(formattedSource),'MATERIAL_ARTIFACT_HISTORICAL_SCHEMA_MISMATCH');
+    assert.equal((await run('git',['status','--porcelain'],checkout)).stdout.trim(),'');
+    console.log('MATERIAL_ARTIFACT_HISTORICAL_SCHEMA_PROOF=PRISMA_FORMATTED_EXACT_BYTES');
     const tsc=apiRequire.resolve('typescript/bin/tsc');
     const vite=join(webRequire.resolve('vite/package.json'),'../bin/vite.js');
     for(const path of [tsc,vite])await assertHistoricalDependencyPath(checkout,path);
