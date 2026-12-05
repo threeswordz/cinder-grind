@@ -1,5 +1,75 @@
 # Construction ERP — live countdown to 0 hours
 
+## 5 Dec 2026 SGT — post-upgrade physical recovery and four-lane continuation
+
+**635.75h − 2h = 633.75h remaining (582.75h packages + 51h reserve)**, 33.75h above Dec 7 ceiling600. INF04 14→12h: conservative partial remaining-effort estimate for distinct actual post-upgrade physical restore and historical/Documents readback, not measured labor, prior preparation credit or full package acceptance. [Owner Mac receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7438832532): 2,564 archive entries, 231/231 migration checksums, 187/187 historical tables, 1,554 row hashes, 202 business tables, 16/16 Documents/checksums; isolated source and restored containers stopped. Private evidence remains on Owner Mac. Authenticated restored application/role admission, Linux signer, actual target-host recovery operation, GL07/08, human UAT and Production remain held. [Four-lane dispatch](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7438900301). PR #486 exact CI-only correction 93de539d; [full CI](https://github.com/threeswordz/cinder-grind/actions/runs/47525896070) not yet accepted. Prototype 8/8; GL3/10; risk RED. No duplicate credit or reserve draw.
+
+| Package | Remaining (h) |
+| --- | ---: |
+| M4-01 | 0 |
+| M4-02 | 0 |
+| M4-03 | 0 |
+| M4-04 | 0 |
+| M4-05 | 0 |
+| M4-06 | 0 |
+| M4-07 | 0 |
+| M4-08 | 0 |
+| M6-01 | 0 |
+| M6-02 | 0 |
+| M6-03 | 0 |
+| M6-04 | 0 |
+| M6-05 | 0 |
+| M7-01 | 0 |
+| M7-02 | 0 |
+| M7-03 | 0 |
+| M8-01 | 0 |
+| M8-02 | 0 |
+| M8-03 | 0 |
+| HR-01 | 0 |
+| HR-02 | 0 |
+| HR-03 | 0 |
+| HR-04 | 58.5 |
+| HR-05 | 22 |
+| HR-06 | 28 |
+| ACC-01 | 7 |
+| ACC-02 | 40 |
+| ACC-03 | 45 |
+| ACC-04 | 42 |
+| ACC-05 | 60 |
+| ACC-06 | 21.25 |
+| ACC-07 | 30 |
+| ACC-08 | 7.75 |
+| XP-01 | 1 |
+| XP-02 | 0 |
+| XP-03 | 0 |
+| XP-04 | 30 |
+| ROLE-01 | 10 |
+| ROLE-02 | 2 |
+| ROLE-03 | 6 |
+| ROLE-04 | 9 |
+| SEC-01 | 2 |
+| SEC-02 | 12 |
+| SEC-03 | 0.75 |
+| SEC-04 | 0.5 |
+| SEC-05 | 1 |
+| INF-01 | 15 |
+| INF-02 | 1 |
+| INF-03 | 0.5 |
+| INF-04 | 12 |
+| INF-05 | 0.5 |
+| DATA-01 | 2.5 |
+| DATA-02 | 0 |
+| DATA-03 | 9.5 |
+| DATA-04 | 6.5 |
+| LAUNCH-01 | 19.5 |
+| LAUNCH-02 | 31 |
+| LAUNCH-03 | 27 |
+| LAUNCH-04 | 10 |
+| LAUNCH-05 | 12 |
+| Package subtotal | 582.75 |
+| Reserve | 51 |
+| **Total** | **633.75** |
+
 ## 5 Dec 2026 SGT — Round 16 remote validation complete
 
 **635.75h remaining** across 584.75h of packages and 51h reserve. This is 35.75h above the Dec 7 ceiling. The hosted PostgreSQL 17.11 rehearsal passed across all eight historical predecessors. Each path passed the restricted database-pair checks, 76 authenticated runtime checks, populated preservation, copied-data readback and rollback. The job also verified eight exact predecessor receipts and owned cleanup. The [passing rehearsal job](https://github.com/threeswordz/cinder-grind/actions/runs/47406513214/job/145298402354) ran on `22911a3843e992eb6349dce14c2ad9ca43b04fa9`. The [final integration commit](https://github.com/threeswordz/cinder-grind/commit/ae5a251f85688b2d2cb5d92252b6d44d2c2bb8e5) removes the temporary opt-in and keeps the exercised hosted checks. Final tree `0503f1dc1c0e669cf8a63f0806069a04c6fd4a72`.
