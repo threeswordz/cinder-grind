@@ -82,11 +82,7 @@ jobs:
           test -z "$(git status --porcelain)"
           test "$rc" = 0
           grep -q '^MATERIAL_ARTIFACT_HISTORICAL_GENERATION_EXIT_PASS$' "$proof/native.log"
-          grep -Eq '^MATERIAL_ARTIFACT_HISTORICAL_SCHEMA_PROOF=(EXACT_BYTES|LAYOUT_ONLY) "$proof/native.log"
-          grep -q '^MATERIAL_ARTIFACT_NATIVE_PASS:' "$proof/native.log"
-          grep -q '^MATERIAL_ARTIFACT_FIXTURE_PHASE=CLEANUP$' "$proof/native.log"
-          echo HOSTED_ARTIFACT_ONLY_PASS
- "$proof/native.log"
+          grep -Eq '^MATERIAL_ARTIFACT_HISTORICAL_SCHEMA_PROOF=(EXACT_BYTES|LAYOUT_ONLY)$' "$proof/native.log"
           grep -q '^MATERIAL_ARTIFACT_NATIVE_PASS:' "$proof/native.log"
           grep -q '^MATERIAL_ARTIFACT_FIXTURE_PHASE=CLEANUP$' "$proof/native.log"
           echo HOSTED_ARTIFACT_ONLY_PASS
