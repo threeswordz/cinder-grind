@@ -6,40 +6,56 @@ import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {execFile} from 'node:child_process';
+import {createRequire} from 'node:module';
 import {promisify} from 'node:util';
 import {SOURCE,API,safeEnvironment} from './prototype-actors.mjs';
 import {verifyMaterialArtifacts,artifactInventory,compareArtifactInventories} from './prototype-material-artifacts.mjs';
 const execute=promisify(execFile);
-import {copyHistoricalArtifactDependencies,assertHistoricalDependencyPath,prismaPaths,sharedCompiler} from './prototype-material-artifact-dependencies.mjs';
+import {assertHistoricalDependencyPath,prismaPaths} from './prototype-material-artifact-dependencies.mjs';
+import {verifySchemaBytes} from './prototype-material-schema-proof.mjs';
 async function native(){
   assert.equal(process.platform,'linux');assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.versions.node,'24.21.0');
   const root=fileURLToPath(new URL('../../',import.meta.url)),temporary=await mkdtemp(join(tmpdir(),'erp-artifact-native-')),
     checkout=join(temporary,'checkout');
-  async function run(exe,args,cwd,env=safeEnvironment()){
-    return execute(exe,args,{cwd,env,timeout:180000,killSignal:'SIGKILL',maxBuffer:2097152});
+  async function run(exe,args,cwd,env=safeEnvironment(),timeout=180000){
+    return execute(exe,args,{cwd,env,timeout,killSignal:'SIGKILL',maxBuffer:2097152});
   }
   let phase='CLONE';console.log('MATERIAL_ARTIFACT_FIXTURE_PHASE='+phase);
   try{
     await run('git',['clone','--shared','--no-checkout',root,checkout],root);
     await run('git',['checkout','--detach',SOURCE],checkout);
-    phase='HISTORICAL_DEPENDENCIES';console.log('MATERIAL_ARTIFACT_FIXTURE_PHASE='+phase);
-    const historical=await copyHistoricalArtifactDependencies(root,checkout);
-    // The current generated client has a nullable PurchaseOrder.projectId;
-    // historical code requires string. Generate from the pinned historical
-    // schema in this owned copy, never in the current workspace.
+    // Use the exact historical lockfile in an owned, independent install.
+    // The Owner's bounded Linux control completed normal historical generation;
+    // do not reuse mutable generated state or a different dependency graph.
     const current=await prismaPaths(root);
-    for(const path of Object.values(historical))await assertHistoricalDependencyPath(checkout,path);
     const activeSchema=await readFile(current.schema);
     const expectedSchema=await readFile(join(checkout,'apps/api/prisma/schema.prisma'));
+    const env={...safeEnvironment(),CI:'true',PRISMA_GENERATE_SKIP_AUTOINSTALL:'true',
+      DATABASE_URL:'postgresql://synthetic:synthetic@127.0.0.1:1/synthetic'};
+    phase='HISTORICAL_FROZEN_INSTALL';console.log('MATERIAL_ARTIFACT_FIXTURE_PHASE='+phase);
+    assert.equal((await run('pnpm',['--version'],checkout,env)).stdout.trim(),'12.6.0');
+    await run('pnpm',['install','--frozen-lockfile','--store-dir',join(temporary,'store')],checkout,env,600000);
+    assert.equal((await run('git',['status','--porcelain'],checkout)).stdout.trim(),'');
+    const apiRequire=createRequire(join(checkout,'apps/api/package.json'));
+    const webRequire=createRequire(join(checkout,'apps/web/package.json'));
+    for(const [req,name,version] of [[apiRequire,'prisma','6.19.3'],[apiRequire,'@prisma/client','6.19.3'],
+      [apiRequire,'typescript','5.9.3'],[webRequire,'vite','8.3.1']]){
+      const path=req.resolve(name+'/package.json');
+      await assertHistoricalDependencyPath(checkout,path);
+      assert.equal(req(name+'/package.json').version,version);
+    }
     phase='HISTORICAL_PRISMA_GENERATE';console.log('MATERIAL_ARTIFACT_FIXTURE_PHASE='+phase);
-    await run(process.execPath,[historical.cli,'generate','--schema','prisma/schema.prisma'],join(checkout,'apps/api'),
-      {...safeEnvironment(),PRISMA_GENERATE_SKIP_AUTOINSTALL:'true'});
+    await run('pnpm',['--filter','@construction-erp/api','prisma:generate'],checkout,env,300000);
+    console.log('MATERIAL_ARTIFACT_HISTORICAL_GENERATION_EXIT_PASS');
+    phase='HISTORICAL_SCHEMA_READBACK';console.log('MATERIAL_ARTIFACT_FIXTURE_PHASE='+phase);
     const generated=await prismaPaths(checkout);
     for(const path of Object.values(generated))await assertHistoricalDependencyPath(checkout,path);
-    assert.deepEqual(await readFile(generated.schema),expectedSchema,'historical generated schema must match pinned source');
-    assert.deepEqual(await readFile(current.schema),activeSchema,'active generated schema must remain unchanged');
-    const tsc=await sharedCompiler(root,checkout,'apps/api');
-    const vite=await sharedCompiler(root,checkout,'apps/web');
+    verifySchemaBytes(await readFile(current.schema),activeSchema,'MATERIAL_ARTIFACT_ACTIVE_SCHEMA_CHANGED');
+    verifySchemaBytes(await readFile(generated.schema),expectedSchema,'MATERIAL_ARTIFACT_HISTORICAL_SCHEMA_MISMATCH');
+    console.log('MATERIAL_ARTIFACT_HISTORICAL_SCHEMA_BYTES_PASS');
+    const tsc=apiRequire.resolve('typescript/bin/tsc');
+    const vite=join(webRequire.resolve('vite/package.json'),'../bin/vite.js');
+    for(const path of [tsc,vite])await assertHistoricalDependencyPath(checkout,path);
     phase='HISTORICAL_API_BUILD';console.log('MATERIAL_ARTIFACT_FIXTURE_PHASE='+phase);
     await run(process.execPath,[tsc,'-p','tsconfig.build.json','--incremental','false','--noEmitOnError'],join(checkout,'apps/api'),
       {...safeEnvironment(),NODE_ENV:'production'});
@@ -60,6 +76,7 @@ async function native(){
     assert.throws(()=>compareArtifactInventories(changed,expected),e=>e.safeCode==='MATERIAL_COMPILED_ARTIFACT_MISMATCH');
     console.log('MATERIAL_ARTIFACT_NATIVE_PASS: complete pinned-source API/web emission matches fresh isolated outputs; nested API drift refused; no live build/process/DB modified. Not Mac loaded-memory or dependency-installation attestation.');
   }catch(e){
+    if(e.evidence)console.error('MATERIAL_ARTIFACT_SCHEMA_EVIDENCE='+JSON.stringify(e.evidence));
     if(/^[A-Z0-9_]+$/.test(e.safeCode??''))throw e;
     throw Object.assign(new Error(),{safeCode:'MATERIAL_ARTIFACT_FIXTURE_'+phase+'_FAILED'});
   }finally{
