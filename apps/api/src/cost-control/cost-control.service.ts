@@ -298,6 +298,7 @@ export class CostControlService {
       this.prisma.purchaseOrder.findMany({
         where: {
           companyId: auth.companyId,
+          scopeKind: 'SINGLE_PROJECT',
           projectId: { in: allowedIds },
           approvalInstance: {
             is: { approvalState: 'APPROVED' },
@@ -483,7 +484,9 @@ export class CostControlService {
     };
 
     const budgetsByProject = group(budgetRevisions);
-    const poByProject = group(purchaseOrders);
+    // Consolidated commitments remain outside cost control until XP04 admission.
+    const poByProject = group(purchaseOrders.flatMap(row =>
+      row.projectId === null ? [] : [{ ...row, projectId: row.projectId }]));
     const agreementsByProject = group(agreements);
     const invoicesByProject = group(supplierInvoices);
     const certificationsByProject = group(certifications);
@@ -914,6 +917,7 @@ export class CostControlService {
       this.prisma.purchaseOrder.findMany({
         where: {
           companyId: auth.companyId,
+          scopeKind: 'SINGLE_PROJECT',
           projectId,
           approvalInstance: {
             is: { approvalState: 'APPROVED' },

@@ -94,3 +94,13 @@ assert_source_storage_identity() {
   [[ -f "$sentinel" ]] || fail "Production Documents sentinel is missing: $sentinel"
   [[ "$(cat "$sentinel")" == "$expected" ]] || fail "Production Documents sentinel does not match STORAGE_DEPLOYMENT_ID"
 }
+
+# Inspect the complete custom archive TOC before sealing or restoring. The
+# parser never emits archive object names or key bytes. pg_restore failure is
+# fatal under pipefail; a missing table-data entry is required even if empty.
+assert_xp_check_keyless_archive() {
+  local archive="$1"
+  if ! LC_ALL=C pg_restore --list "$archive" | node "$RECOVERY_DIR/xp-check-keyless-archive.mjs"; then
+    fail "XP CHECK archive must exclude signing key table data"
+  fi
+}

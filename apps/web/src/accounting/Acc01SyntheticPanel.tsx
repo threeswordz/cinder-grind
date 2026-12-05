@@ -1,9 +1,13 @@
-import {useRef,useState} from 'react';
-import {useQuery} from '@tanstack/react-query';
+import {useEffect,useRef,useState} from 'react';
+import {movementCsv} from './acc08-movement-csv.mjs';
+import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography,Table,TableBody,TableCell,TableHead,TableRow} from '@mui/material';
 import type {CurrentUser} from '../api/auth';
 import {acc01Text,type Acc01Locale,type Acc01Label} from './acc01-i18n';
 import {accApi} from './acc01-api';
+import {closeReviewSelection} from './acc08-close-review';
+import {reconcileCloseSources} from './acc08-close-source';
+import {submitSyntheticLock} from './acc08-lock-receipt';
 import type {AccAccount,AccCommand,AccDraft,AccLine,AccJournal} from './acc01-api';
 
 type Props={user:CurrentUser;scopeId:string;language?:Acc01Locale};
@@ -18,9 +22,11 @@ export function Acc01SyntheticPanel(props:Props){
  return <ScopedPanel key={JSON.stringify([user.id,user.companyId,scopeId,[...user.permissions].sort(),[...user.roleCodes].sort()])} {...props}/>;
 }
 function ScopedPanel({user,scopeId,language='en'}:Props){
+ const queryClient=useQueryClient();
  const t=(label:Acc01Label)=>acc01Text(language,label);
  const can=(cap:string)=>user.permissions.includes('accounting.synthetic.'+cap);
  const [periodId,setPeriodId]=useState('');
+ const [closeRequested,setCloseRequested]=useState(false);
  const [code,setCode]=useState('SYN-'),[name,setName]=useState(''),[accountType,setAccountType]=useState<AccAccount['accountType']>('ASSET');
  const [startDate,setStartDate]=useState(''),[endDate,setEndDate]=useState('');
  const [debitIds,setDebitIds]=useState<string[]>([]),[creditIds,setCreditIds]=useState<string[]>([]);
@@ -29,12 +35,25 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
  const [reverseDate,setReverseDate]=useState(''),[reversePeriod,setReversePeriod]=useState('');
  const [busy,setBusy]=useState(false),[error,setError]=useState(false),[notice,setNotice]=useState<Acc01Label|''>('');
  const lock=useRef(false),retry=useRef<(()=>Promise<void>)|null>(null);
+ const exportTurn=useRef(0),[exportBusy,setExportBusy]=useState(false),[exportError,setExportError]=useState(false);
+ useEffect(()=>{
+  const hide=()=>{if(document.visibilityState==='hidden'){exportTurn.current++;setExportBusy(false);}};
+  document.addEventListener('visibilitychange',hide);
+  return ()=>{exportTurn.current++;document.removeEventListener('visibilitychange',hide);};
+ },[]);
  const identity=['acc01-synthetic',user.id,user.companyId,scopeId,[...user.permissions].sort().join(','),[...user.roleCodes].sort().join(',')];
- const master=useQuery({queryKey:[...identity,'master'],queryFn:async()=>{const [accounts,periods,mapping,projects]=await Promise.all([accApi.accounts(scopeId),accApi.periods(scopeId),accApi.mapping(scopeId),accApi.projects(scopeId)]);return {accounts,periods,mapping,projects};},retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
+ const masterKey=[...identity,'master'];
+ const reportKey=[...identity,'report',periodId];
+ const master=useQuery({queryKey:masterKey,queryFn:async()=>{const [accounts,periods,mapping,projects]=await Promise.all([accApi.accounts(scopeId),accApi.periods(scopeId),accApi.mapping(scopeId),accApi.projects(scopeId)]);return {accounts,periods,mapping,projects};},retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
  const data=master.isError?undefined:master.data;
  const period=data?.periods.find(p=>p.id===periodId);
- const report=useQuery({queryKey:[...identity,'report',periodId],queryFn:async()=>{const [drafts,journals,balance]=await Promise.all([accApi.drafts(scopeId,periodId),accApi.journals(scopeId,periodId),accApi.balance(scopeId,periodId)]);return {drafts,journals,balance};},enabled:!!period,retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
+ const report=useQuery({queryKey:reportKey,queryFn:async()=>{const [drafts,journals,balance]=await Promise.all([accApi.drafts(scopeId,periodId),accApi.journals(scopeId,periodId),accApi.balanceExport(scopeId,periodId)]);return {drafts,journals,balance};},enabled:!!period,retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
  const rows=report.isError?undefined:report.data;
+ const closeCheck=useQuery({queryKey:[...identity,'close-preflight',periodId],queryFn:()=>accApi.closePreflight(scopeId,periodId),enabled:false,retry:false,gcTime:0});
+ const closeSelection=closeReviewSelection(user.companyId,periodId,closeRequested,master,report,closeCheck);
+ const closeSourceReady=closeSelection.ready&&reconcileCloseSources(user.companyId,periodId,data,rows);
+ const closeLockReady=closeSourceReady&&closeSelection.canLock;
+ const closeFacts=closeSourceReady?closeSelection.facts:undefined;
  const draftQuery=useQuery({queryKey:[...identity,'draft',draftId],queryFn:()=>accApi.draft(scopeId,draftId),enabled:!!period&&!!draftId,retry:false,gcTime:0});
  const journalQuery=useQuery({queryKey:[...identity,'journal',journalKey],queryFn:()=>accApi.journal(scopeId,journalKey),enabled:!!period&&!!journalKey,retry:false,gcTime:0});
  const draft=draftQuery.isError?undefined:draftQuery.data;
@@ -48,7 +67,33 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
   finally{lock.current=false;setBusy(false);}
  };
  const blocked=busy||error;
- const changePeriod=(id:string)=>{setPeriodId(id);setDraftId('');setJournalKey('');setEdit(null);setPreview(null);setReverseDate('');setReversePeriod('');};
+ const changePeriod=(id:string)=>{setCloseRequested(false);exportTurn.current++;setExportBusy(false);setExportError(false);setPeriodId(id);setDraftId('');setJournalKey('');setEdit(null);setPreview(null);setReverseDate('');setReversePeriod('');};
+ const exportReport=async()=>{
+  if(!period||exportBusy||blocked||master.isFetching||report.isFetching||report.isError||document.visibilityState!=='visible')return;
+  const selected=period.id,turn=++exportTurn.current;setExportBusy(true);setExportError(false);
+  const masterErrorCount=master.errorUpdateCount,reportErrorCount=report.errorUpdateCount;
+  try{
+   // Fresh authorized read, not the previous cache; discard on scope/period
+   // change, unmount or tab concealment.
+   const fresh=await accApi.balanceExport(scopeId,selected);
+   if(turn!==exportTurn.current||document.visibilityState!=='visible')return;
+   // A parallel authority recheck can finish before this response. Read the
+   // current query states because the click's render may still hold old data.
+   const currentMaster=queryClient.getQueryState<typeof data>(masterKey);
+   const currentReport=queryClient.getQueryState(reportKey);
+   if(currentMaster?.status!=='success'||currentMaster.fetchStatus!=='idle'||currentMaster.errorUpdateCount!==masterErrorCount||
+      !currentMaster.data?.periods.some(item=>item.id===selected)||
+      currentReport?.status!=='success'||currentReport.fetchStatus!=='idle'||currentReport.errorUpdateCount!==reportErrorCount){
+    setExportError(true);
+    return;
+   }
+   const csv=movementCsv(fresh,selected);
+   const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+   const link=document.createElement('a');link.href=url;link.download='synthetic-period-movements-'+fresh.startDate+'-'+fresh.endDate+'.csv';
+   try{link.click();}finally{setTimeout(()=>URL.revokeObjectURL(url),0);}
+  }catch{if(turn===exportTurn.current)setExportError(true);}
+  finally{if(turn===exportTurn.current)setExportBusy(false);}
+ };
  const editCommand=(next:Partial<AccCommand>)=>{if(blocked)return;setPreview(null);setEdit(old=>old?{...old,command:{...old.command,...next}}:old);};
  const lineEdit=(i:number,next:Partial<AccLine>)=>{if(edit)editCommand({lines:edit.command.lines.map((l,j)=>i===j?{...l,...next}:l)});};
  const startDraft=(old?:AccDraft)=>{
@@ -85,7 +130,7 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
    <TextField select label={t("Fiscal period")} value={periodId} disabled={blocked||!!edit} onChange={e=>changePeriod(e.target.value)}><MenuItem value="">{t("Select period")}</MenuItem>{data.periods.map(p=><MenuItem key={p.id} value={p.id}>{day(p.startDate)} – {day(p.endDate)} / {p.closedAt?t('Locked'):t('Open')}</MenuItem>)}</TextField>
    {can('periods')&&<><TextField type="date" label={t("Start date")} InputLabelProps={{shrink:true}} value={startDate} disabled={blocked} onChange={e=>setStartDate(e.target.value)}/><TextField type="date" label={t("End date")} InputLabelProps={{shrink:true}} value={endDate} disabled={blocked} onChange={e=>setEndDate(e.target.value)}/>
     <Button disabled={blocked||!startDate||!endDate||startDate>endDate} onClick={()=>{const cmd={startDate,endDate};void run(async()=>{await accApi.createPeriod(scopeId,cmd);setStartDate('');setEndDate('');});}}>{t("Create period")}</Button>
-    {period&&!period.closedAt&&<Button color="warning" disabled={blocked||!!edit} onClick={()=>{if(!window.confirm(t("Permanently lock this synthetic period?")))return;const id=period.id;void run(async()=>{await accApi.lock(scopeId,id);});}}>{t("Lock period")}</Button>}</>}
+    {period&&!period.closedAt&&<Button color="warning" disabled={blocked||!!edit||!closeLockReady} onClick={()=>{if(!closeLockReady||!window.confirm(t("Permanently lock this synthetic period?")))return;const selected={...period},pin=closeFacts?.evidenceFingerprint;void run(()=>submitSyntheticLock(selected,pin,(id,expected)=>accApi.lock(scopeId,id,expected)));}}>{t("Lock period")}</Button>}</>}
   </Stack></Paper>
   <Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
    <Typography variant="subtitle1">{t("Pinned mapping registry")}</Typography>
@@ -136,9 +181,27 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
      <Button color="warning" disabled={blocked||!reverseDate||!data.periods.some(p=>p.id===reversePeriod&&!p.closedAt&&reverseDate>=day(p.startDate)&&reverseDate<=day(p.endDate))} onClick={()=>{if(!window.confirm(t("Create a linked synthetic reversal?")))return;const id=journal.id,cmd={sourceEventKey:event(),periodId:reversePeriod,postingDate:reverseDate};void run(async()=>{await accApi.reverse(scopeId,id,cmd);});}}>{t("Reverse synthetic journal")}</Button></>}
    </Stack></Paper>}
   </Stack></Paper>}
-  {period&&rows&&<Paper variant="outlined" sx={{p:2,overflowX:'auto'}}><Typography variant="subtitle1">{t("Period trial balance (posted journals only) — THB")}</Typography>
-   <Table size="small"><TableHead><TableRow><TableCell>{t("Account")}</TableCell><TableCell align="right">{t("Debit")}</TableCell><TableCell align="right">{t("Credit")}</TableCell><TableCell align="right">{t("Net debit − credit")}</TableCell></TableRow></TableHead><TableBody>{rows.balance.map(r=><TableRow key={r.accountId}><TableCell>{byId(r.accountId)?.code??r.accountId}</TableCell><TableCell align="right">{r.debit}</TableCell><TableCell align="right">{r.credit}</TableCell><TableCell align="right">{r.net}</TableCell></TableRow>)}</TableBody></Table>
-   {!rows.balance.length&&<Typography>{t("No posted journal activity in this scope and period.")}</Typography>}
+  {period&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
+   <Typography variant="subtitle1">{t('Synthetic close observations')}</Typography>
+   <Alert severity="info">{t('Technical observations only. No accountant acceptance or authorization to close.')}</Alert>
+   <Button disabled={blocked||!closeSourceReady||closeCheck.isFetching} onClick={()=>{if(!closeSourceReady)return;setCloseRequested(true);void closeCheck.refetch();}}>{t('Check close observations')}</Button>
+   {!closeSourceReady&&closeSelection.ready&&<Alert severity="warning">{t('Period records unavailable.')}</Alert>}
+   {closeRequested&&!closeFacts&&!closeCheck.isFetching&&<Alert severity={closeCheck.isError?'error':'warning'}>{t('Close observations unavailable.')}</Alert>}
+   {closeFacts&&!blocked&&<>
+    <Typography>{t('Latest drafts')}: {closeFacts.latestDraftCount}</Typography>
+    <Typography>{t('Latest unposted drafts')}: {closeFacts.latestUnpostedDraftCount}</Typography>
+    <Typography>{t('Sealed journals')}: {closeFacts.sealedJournalCount}</Typography>
+    <Typography>{t('Unsealed journals')}: {closeFacts.unsealedJournalCount}</Typography>
+    <Typography>{t('Debit')} THB {closeFacts.totalDebit} / {t('Credit')} THB {closeFacts.totalCredit}</Typography>
+    <Typography>{closeFacts.locked?t('Locked'):t('Open')}</Typography>
+   </>}
+  </Stack></Paper>}
+  {period&&rows&&!report.isFetching&&<Paper variant="outlined" sx={{p:2,overflowX:'auto'}}><Typography variant="subtitle1">{t("Period trial balance (posted journals only) — THB")}</Typography>
+   <Typography variant="body2">{t("Period movements only; not an opening or closing balance.")} — {rows.balance.startDate} – {rows.balance.endDate} / {rows.balance.locked?t('Locked'):t('Open')}</Typography>
+   <Button disabled={blocked||exportBusy||master.isFetching||report.isFetching} onClick={()=>void exportReport()}>{t("Export synthetic movement CSV")}</Button>
+   {exportError&&<Alert severity="error">{t("Movement export unavailable.")}</Alert>}
+   <Table size="small"><TableHead><TableRow><TableCell>{t("Account")}</TableCell><TableCell align="right">{t("Debit")}</TableCell><TableCell align="right">{t("Credit")}</TableCell><TableCell align="right">{t("Net debit − credit")}</TableCell></TableRow></TableHead><TableBody>{rows.balance.rows.map(r=><TableRow key={r.accountId}><TableCell>{r.accountCode} — {r.accountName} / {t(r.accountType)}</TableCell><TableCell align="right">{r.debit}</TableCell><TableCell align="right">{r.credit}</TableCell><TableCell align="right">{r.net}</TableCell></TableRow>)}<TableRow><TableCell>{t("Total")}</TableCell><TableCell align="right">{rows.balance.totalDebit}</TableCell><TableCell align="right">{rows.balance.totalCredit}</TableCell><TableCell align="right">0.00</TableCell></TableRow></TableBody></Table>
+   {!rows.balance.rows.length&&<Typography>{t("No posted journal activity in this scope and period.")}</Typography>}
   </Paper>}
  </Stack>;
 }

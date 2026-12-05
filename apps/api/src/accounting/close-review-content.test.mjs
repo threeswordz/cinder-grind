@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {closeReviewContent as content} from './close-review-content.ts';
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const C=id(1),J=id(2),A=id(3),B=id(4),P=id(5),M=id(6);
+const draft=()=>({id:id(7),makerUserId:M,lines:[{accountId:A,projectId:P,side:'DEBIT',amount:'90071992547409.93'},{accountId:B,projectId:null,side:'CREDIT',amount:'90071992547409.93'}]});
+const journal=()=>({id:J,sealedAt:null,lines:[{id:id(8),companyId:C,journalId:J,lineNo:1,accountId:A,projectId:P,side:'DEBIT',amountSatang:9007199254740993n}]});
+const accounts=()=>[{id:A,companyId:C,code:'A',name:'Cash',accountType:'ASSET'},{id:B,companyId:C,code:'B',name:'Payable',accountType:'LIABILITY'}];
+const pin=(d=[draft()],j=[journal()],a=accounts())=>content(C,d,j,a);
+test('exact draft line and unsealed movement contents retained beyond safe integer',()=>{const p=pin();assert.match(p,/9007199254740993/);assert.equal(p,pin([draft()],[journal()],accounts().reverse()));});
+test('same draft identity with balanced changed amount or dimensions changes review',()=>{const d=draft();d.lines.forEach(l=>l.amount='1.01');assert.notEqual(pin([d]),pin());d.lines=draft().lines;d.lines[0].projectId=null;assert.notEqual(pin([d]),pin());assert.notEqual(pin([{...draft(),makerUserId:id(9)}]),pin());});
+test('unsealed movement, sealing and account metadata changes are detectable',()=>{const j=journal();j.lines[0].amountSatang=1n;assert.notEqual(pin([draft()],[j]),pin());assert.notEqual(pin([draft()],[{...journal(),sealedAt:new Date()}]),pin());const a=accounts();a[0].name='Changed';assert.notEqual(pin([draft()],[journal()],a),pin());});
+test('invalid draft payload, unbalanced draft and duplicate identity fail closed',()=>{for(const change of [d=>d.lines[0].amount='1.001',d=>d.lines[0].amount='0.00',d=>d.lines[0].amount='1.00',d=>d.lines[0].extra=true,d=>d.lines[0].projectId='foreign']){const d=draft();change(d);assert.throws(()=>pin([d]),/INVALID/);}assert.throws(()=>pin([draft(),draft()]),/INVALID/);});
+test('foreign journal lineage, duplicate line positions and nonpositive amount fail closed',()=>{for(const extra of [{companyId:id(9)},{journalId:id(9)},{amountSatang:0n},{side:'OTHER'}]){const j=journal();Object.assign(j.lines[0],extra);assert.throws(()=>pin([draft()],[j]),/INVALID/);}const j=journal();j.lines.push({...j.lines[0],id:id(9)});assert.throws(()=>pin([draft()],[j]),/INVALID/);});

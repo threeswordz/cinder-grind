@@ -1,10 +1,15 @@
+import {createHash as closeEvidenceHash} from 'node:crypto';
+import {closeEvidencePayload} from './close-evidence-payload';
+import {closeReviewContent} from './close-review-content';
+import {closeReviewPin,runReviewedClose,matchesReviewedLock} from './close-review-guard';
 import {ConflictException,NotFoundException,UnprocessableEntityException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
 import type {AuthenticatedUserContext} from '../auth/auth.types';
 import {PrismaService} from '../prisma/prisma.service';
 import {AuditService} from '../audit/audit.service';
-import {satangText,thbSatang,validateJournal,trialBalance,type JournalLine} from './ledger-contract';
+import {satangText,thbSatang,validateJournal,trialBalance,trialBalanceExport,type JournalLine} from './ledger-contract';
 import * as input from '../hr/hr-input';
+import {observeSyntheticClose} from './close-preflight';
 import {ProjectAccessService} from '../projects/project-access.service';
 import {ProjectScopeService} from '../authorization/project-scope.service';
 import {AuthorizationService} from '../authorization/authorization.service';
@@ -110,16 +115,31 @@ export class SyntheticLedgerService {
   });
  }
  /** One-way lock: reopening needs a separately approved policy. */
- async lockPeriod(supplied:AuthenticatedUserContext,periodId:string){
+ async lockPeriod(supplied:AuthenticatedUserContext,periodId:string,rawPin?:unknown){
   input.uuid(periodId);
+  let expected:string|undefined;
+  try{expected=closeReviewPin(rawPin);}catch{throw invalid();}
   return this.transaction(async tx=>{
    const auth=await this.actor(tx,supplied,'periods'),companyId=this.scope.companyId;
    const old=await tx.glPeriod.findFirst({where:{id:periodId,companyId}});
    if(!old)throw deny();
-   if(old.closedAt)return old;
-   const row=await tx.glPeriod.update({where:{id:old.id},data:{closedAt:new Date()}});
-   await this.audit.record({auth,entityType:'GL_SYNTHETIC_PERIOD',entityId:row.id,action:'LOCK',newValues:{closedAt:row.closedAt!.toISOString()}},tx);
-   return row;
+   try{return await runReviewedClose(expected,{
+    readLockedReplay:async pin=>{
+     if(!old.closedAt)return undefined;
+     await this.actor(tx,supplied,'view');
+     const receipts=await tx.auditLog.findMany({where:{companyId,entityType:'GL_SYNTHETIC_PERIOD',entityId:old.id,action:'LOCK'},take:2,
+      select:{companyId:true,entityType:true,entityId:true,action:true,actorUserId:true,newValues:true}});
+     if(!matchesReviewedLock({companyId,periodId:old.id,actorUserId:auth.userId,ruleRevisionId:this.scope.ruleRevisionId,closedAt:old.closedAt},pin,receipts))throw Error('GL_CLOSE_REVIEW_STALE');
+     return old;
+    },
+    readFingerprint:async()=>(await this.readCloseObservation(tx,supplied,periodId)).evidenceFingerprint,
+    lock:async()=>{
+     if(old.closedAt)return old;
+     const row=await tx.glPeriod.update({where:{id:old.id},data:{closedAt:new Date()}});
+     await this.audit.record({auth,entityType:'GL_SYNTHETIC_PERIOD',entityId:row.id,action:'LOCK',newValues:{closedAt:row.closedAt!.toISOString(),...(expected===undefined?{}:{reviewedEvidenceFingerprint:expected,ruleRevisionId:this.scope.ruleRevisionId})}},tx);
+     return row;
+    },
+   });}catch(e){if(e instanceof Error&&e.message==='GL_CLOSE_REVIEW_STALE')throw new ConflictException({code:'GL_CLOSE_REVIEW_STALE'});throw e;}
   });
  }
  /** One immutable explicit mapping at the composition-pinned revision. */
@@ -297,15 +317,63 @@ export class SyntheticLedgerService {
    if(rows.length>1000)throw conflict();return rows.map(row=>({...row,postingDate:row.postingDate.toISOString().slice(0,10)}));
   });
  }
+ private async readPeriodMovements(tx:Tx,supplied:AuthenticatedUserContext,periodId:string){
+   await this.actor(tx,supplied,'view');
+   const companyId=this.scope.companyId;
+   const period=await tx.glPeriod.findFirst({where:{id:periodId,companyId},select:{id:true,startDate:true,endDate:true,closedAt:true}});
+   if(!period)throw deny();
+   const journals=await tx.glJournal.findMany({where:{companyId,periodId,ruleRevisionId:this.scope.ruleRevisionId,sourceType,sealedAt:{not:null}},take:1001,include:{lines:true}});
+   if(journals.length>1000)throw conflict(); // never silently truncate a balance
+   const lines=journals.map(j=>j.lines.map(l=>({companyId:l.companyId,accountId:l.accountId,side:input.choice(l.side,['DEBIT','CREDIT'] as const),amount:satangText(l.amountSatang)})));
+   return {companyId,period,lines,sealedJournals:journals};
+ }
+ /** Read-only technical observations, scoped to the existing synthetic rule.
+  * All counts and canonical sealed movements use the same transaction snapshot.
+  * Does not decide close eligibility or change the existing lock contract. */
+ async closePreflight(supplied:AuthenticatedUserContext,periodId:string){
+  input.uuid(periodId);
+  return this.transaction(tx=>this.readCloseObservation(tx,supplied,periodId));
+ }
+ private async readCloseObservation(tx:Tx,supplied:AuthenticatedUserContext,periodId:string){
+   const {companyId,period,lines,sealedJournals}=await this.readPeriodMovements(tx,supplied,periodId);
+   const ruleRevisionId=this.scope.ruleRevisionId;
+   const drafts=await tx.glJournalDraft.findMany({where:{companyId,ruleRevisionId},take:1001,
+    select:{id:true,companyId:true,periodId:true,ruleRevisionId:true,sourceEventKey:true,version:true,postingDate:true,makerUserId:true,lines:true}});
+   const journals=await tx.glJournal.findMany({where:{companyId,periodId,ruleRevisionId,sourceType},take:1001,
+    select:{id:true,companyId:true,periodId:true,ruleRevisionId:true,sourceEventKey:true,sealedAt:true,draftRevisionId:true,postingDate:true,reversesJournalId:true,lines:{take:1001,select:{id:true,companyId:true,journalId:true,lineNo:true,accountId:true,projectId:true,side:true,amountSatang:true}}}});
+   const ids=[...new Set(lines.flatMap(j=>j.map(l=>l.accountId)))];
+   if(ids.length>1000)throw conflict();
+   const accounts=await tx.glAccount.findMany({where:{companyId,id:{in:ids}},select:{id:true,companyId:true,code:true,name:true,accountType:true}});
+   if(accounts.length!==ids.length)throw conflict();
+   try{
+    const observed=observeSyntheticClose({companyId,periodId,ruleRevisionId,closedAt:period.closedAt},drafts,journals);
+    const movement=trialBalanceExport(companyId,lines,accounts);
+    if(observed.sealedJournalCount!==movement.journalCount)throw Error('GL_CLOSE_EVIDENCE_INVALID');
+    const original=closeEvidencePayload({companyId,periodId,ruleRevisionId,startDate:period.startDate,endDate:period.endDate,closedAt:period.closedAt},drafts,journals,sealedJournals.flatMap(j=>j.lines));
+    const content=closeReviewContent(companyId,drafts,journals,accounts);
+    const evidenceFingerprint=closeEvidenceHash('sha256').update(JSON.stringify([original,content])).digest('hex');
+    return {...observed,evidenceFingerprint,basis:movement.basis,currencyCode:movement.currencyCode,totalDebit:movement.totalDebit,totalCredit:movement.totalCredit,balanced:movement.balanced};
+   }catch{throw conflict();}
+ }
  async balance(supplied:AuthenticatedUserContext,periodId:string){
   input.uuid(periodId);
   return this.transaction(async tx=>{
-   await this.actor(tx,supplied,'view');
-   const companyId=this.scope.companyId;
-   if(!await tx.glPeriod.count({where:{id:periodId,companyId}}))throw deny();
-   const journals=await tx.glJournal.findMany({where:{companyId,periodId,ruleRevisionId:this.scope.ruleRevisionId,sourceType,sealedAt:{not:null}},take:1001,include:{lines:true}});
-   if(journals.length>1000)throw conflict(); // never silently truncate a balance
-   return trialBalance(companyId,journals.map(j=>j.lines.map(l=>({companyId:l.companyId,accountId:l.accountId,side:input.choice(l.side,['DEBIT','CREDIT'] as const),amount:satangText(l.amountSatang)}))));
+   const {companyId,lines}=await this.readPeriodMovements(tx,supplied,periodId);
+   return trialBalance(companyId,lines);
+  });
+ }
+ // Same synthetic Company-level view boundary and serializable snapshot as
+ // the existing balance; no new grants, real ledger access or write effects.
+ async balanceExport(supplied:AuthenticatedUserContext,periodId:string){
+  input.uuid(periodId);
+  return this.transaction(async tx=>{
+   const {companyId,period,lines}=await this.readPeriodMovements(tx,supplied,periodId);
+   const ids=[...new Set(lines.flatMap(j=>j.map(l=>l.accountId)))];
+   if(ids.length>1000)throw conflict();
+   const accounts=await tx.glAccount.findMany({where:{companyId,id:{in:ids}},select:{id:true,companyId:true,code:true,name:true,accountType:true}});
+   if(accounts.length!==ids.length)throw conflict();
+   return {periodId:period.id,startDate:period.startDate.toISOString().slice(0,10),endDate:period.endDate.toISOString().slice(0,10),
+    locked:period.closedAt!==null,syntheticOnly:true,...trialBalanceExport(companyId,lines,accounts)};
   });
  }
 }

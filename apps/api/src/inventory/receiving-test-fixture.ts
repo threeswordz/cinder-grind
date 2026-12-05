@@ -31,7 +31,7 @@ export async function receivingFixture(db:PrismaService,mixed=false){
   await db.rolePermission.createMany({data:permissions.map(p=>({roleId:role.id,permissionId:p.id}))});
   await db.userRole.create({data:{companyId:company.id,userId:user.id,roleId:role.id}});
   if(member)await db.projectMember.create({data:{projectId:project.id,employeeId:employee.id,projectRole:label}});
-  const session=await sessions.create(user.id),auth=await sessions.resolve(session.sessionToken);if(!auth)throw Error('Synthetic session unavailable');return {employee,user,role,session,auth,password};
+  const session=await sessions.create(user),auth=await sessions.resolve(session.sessionToken);if(!auth)throw Error('Synthetic session unavailable');return {employee,user,role,session,auth,password};
  };
  const doc=['documents.document.view','documents.document.upload','documents.document.link'];
  const store=await actor('Store',['inventory.receiving.view','inventory.receiving.capture','inventory.receiving.edit','inventory.receiving.link_po','inventory.receipt.view','inventory.receipt.create','inventory.receipt.edit','inventory.receipt.submit','inventory.receipt.reverse',...doc]);
@@ -76,5 +76,5 @@ export async function receivingFixture(db:PrismaService,mixed=false){
  });
  await orders.submit({auth:buyer.auth},po.id,poWorkflow.workflowCode);await orders.approve({auth:buyerChecker.auth},po.id,'Synthetic PO checked');
  const input=(extra={})=>({requestKey:randomUUID(),projectId:project.id,warehouseId:warehouse.id,supplierId:supplier.id,receivedAt:new Date(Date.now()-60000).toISOString(),receiverName:'Store receiver',reason:'Actual physical delivery captured',qualityRequired:false,lines:[{materialId:material.id,uomId:uom.id,observedQuantity:'4.0000',goodQuantity:'3.0000',condition:'DAMAGED',note:'One damaged item remains held'}],...extra});
- return {secondaryMaterial,company,project,unassigned,store,jai,pm,config,outsider,viewer,buyer,buyerChecker,uom,material,supplier,warehouse,documentType,receiptWorkflow,po,sessions,input,access,audit,orders};
+ return {secondaryMaterial,company,project,unassigned,store,jai,pm,config,outsider,viewer,buyer,buyerChecker,uom,material,supplier,warehouse,documentType,receiptWorkflow,po,sessions,input,access,audit,orders,procurement,sourcing,prWorkflow,poWorkflow,costCode};
 }

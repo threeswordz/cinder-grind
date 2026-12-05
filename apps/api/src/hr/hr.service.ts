@@ -1,4 +1,9 @@
-import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {decodeHrPrivatePayload} from './hr-decrypted-custody';
+import {existingHrUploadReceipt,parseHrReplayReceipt,validateHrUploadReceipt} from './hr-replay-receipt';
+import { personLinkStatus } from './hr-person-link-status';
+import { settleHrUploadCustody } from './hr-upload-custody';
+import { withHrPinnedDownload } from './hr-download-custody';
+import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
@@ -62,7 +67,7 @@ export class HrService {
     for (let attempt = 0; attempt < 5; attempt++) {
       try { return await this.prisma.$transaction(action, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }); }
       catch (error) {
-        if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2034','P2002'].includes(error.code)) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && (['P2034','P2002'].includes(error.code) || (error.code === 'P2010' && ['40001','40P01'].includes(String(error.meta?.code))))) {
           if (attempt < 4) continue;
           throw conflict();
         }
@@ -82,14 +87,46 @@ export class HrService {
 
   private write(supplied: AuthenticatedUserContext, companyId: string, requestId: string, operation: string,
     body: unknown, requirements: Requirement[], action: (tx: Tx, auth: AuthenticatedUserContext) => Promise<Receipt>,
-    authorize?: (tx: Tx, auth: AuthenticatedUserContext) => Promise<void>) {
+    authorize?: (tx: Tx, auth: AuthenticatedUserContext) => Promise<void>,
+    validateReplay?: (tx:Tx,receipt:Receipt)=>Promise<Receipt>) {
     input.uuid(companyId); input.uuid(requestId);
+    const createsEmployee = operation === 'EMPLOYEE_CREATE';
+    // Capture canonical request authority before entering any retry.
+    const original = { ...supplied, roleCodes: [...supplied.roleCodes], permissions: [...supplied.permissions] };
+    const xpCompanies = createsEmployee
+      ? [...new Set([input.uuid(original.companyId), companyId, ...requirements.map(r => input.uuid(r.companyId))])].sort()
+      : [];
     return this.transaction(async tx => {
+      // Cross-Company employee creation is an XP authority writer. Acquire
+      // every affected Company fence in canonical order BEFORE HR locks.
+      for (const target of xpCompanies) {
+        let rows: { epoch: bigint }[];
+        try {
+          rows = await tx.$queryRaw<{ epoch: bigint }[]>`
+            SELECT public.xp_authority_epoch_advance(${target}::uuid) AS epoch
+          `;
+        } catch (error) {
+          if (error instanceof Prisma.PrismaClientKnownRequestError &&
+              error.code === 'P2010' && error.meta?.code === '55000') throw notFound();
+          throw error;
+        }
+        if (rows.length !== 1 || typeof rows[0]?.epoch !== 'bigint' || rows[0].epoch <= 0n) throw notFound();
+      }
       // Shared ordering for writes, entitlement changes and cross-Company links.
       for (const target of [...new Set([companyId, ...requirements.map(r => r.companyId)])].sort()) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'hr-company:' + target}, 0))`;
       }
-      const auth = await this.actor(tx, supplied);
+      const live = await this.actor(tx, original);
+      const auth = createsEmployee ? {
+        ...live,
+        roleCodes: live.roleCodes.filter(code => original.roleCodes.includes(code)),
+        permissions: live.permissions.filter(code => original.permissions.includes(code)),
+      } : live;
+      const ensureCurrent = async () => {
+        if (createsEmployee && !await tx.userSession.count({ where: {
+          id: original.sessionId, userId: original.userId, revokedAt: null, expiresAt: { gt: new Date() },
+        } })) throw notFound();
+      };
       for (const requirement of requirements) await this.require(tx, auth, requirement);
       if (authorize) await authorize(tx, auth);
       const previous = await tx.hrReplay.findUnique({ where: { companyId_actorUserId_requestId: { companyId, actorUserId: auth.userId, requestId } } });
@@ -106,11 +143,15 @@ export class HrService {
       } finally { canonical.fill(0); }
       if (previous) {
         if (previous.operation !== operation || previous.digest !== fingerprint.digest) throw conflict();
-        return previous.receipt as Receipt;
+        await ensureCurrent();
+        let receipt:Receipt;
+        try{receipt=parseHrReplayReceipt(previous.receipt);}catch{throw conflict();}
+        return validateReplay?await validateReplay(tx,receipt):receipt;
       }
       const receipt = await action(tx, auth);
       await tx.hrReplay.create({ data: { companyId, actorUserId: auth.userId, requestId, operation,
         keyId: fingerprint.keyId, digest: fingerprint.digest, receipt } });
+      await ensureCurrent();
       return receipt;
     });
   }
@@ -127,9 +168,10 @@ export class HrService {
     const bytes = Buffer.from(JSON.stringify(value), 'utf8');
     try { return this.crypto.seal(bytes, binding); } finally { bytes.fill(0); }
   }
-  private open(ciphertext: string, binding: HrPrivateBinding): Record<string, unknown> {
-    const bytes = this.crypto.open(ciphertext, binding);
-    try { return JSON.parse(bytes.toString('utf8')) as Record<string, unknown>; } finally { bytes.fill(0); }
+  private open(ciphertext:string,binding:HrPrivateBinding & {category:'identity'|'bank'|'employment-history'}):Record<string,unknown>{
+    const bytes=this.crypto.open(ciphertext,binding);
+    try{return decodeHrPrivatePayload(bytes,binding.category,input.text,input.privateValues);}
+    catch{throw new ServiceUnavailableException({code:'HR_PRIVATE_UNAVAILABLE',detail:'Private HR data is unavailable.'});}
   }
   private async employee(tx: Tx, companyId: string, employeeId: string) {
     input.uuid(employeeId);
@@ -247,6 +289,23 @@ export class HrService {
     });
   }
 
+  /** Explicit exact-pair check. Same two Company identity-management grants
+   * as linkage; no private group IDs, enumeration or mutation. */
+  checkPersonLink(supplied:AuthenticatedUserContext,companyId:string,employeeId:string,raw:unknown){
+    input.uuid(employeeId);
+    const value=input.object(raw,['companyId','employeeId']),sourceCompanyId=input.uuid(value.companyId),sourceEmployeeId=input.uuid(value.employeeId);
+    if(sourceEmployeeId===employeeId)throw conflict();
+    return this.read(supplied,[{companyId,category:'identity',action:'manage'},{companyId:sourceCompanyId,category:'identity',action:'manage'}],async(tx,auth)=>{
+      await this.employee(tx,companyId,employeeId);await this.employee(tx,sourceCompanyId,sourceEmployeeId);
+      const rows=await tx.hrPersonLink.findMany({where:{OR:[{companyId,employeeId},{companyId:sourceCompanyId,employeeId:sourceEmployeeId}]},select:{companyId:true,employeeId:true,personId:true}});
+      const target=rows.find(row=>row.companyId===companyId&&row.employeeId===employeeId);
+      const source=rows.find(row=>row.companyId===sourceCompanyId&&row.employeeId===sourceEmployeeId);
+      const status=personLinkStatus(target?.personId??null,source?.personId??null);
+      await this.record(tx,auth,companyId,employeeId,'PERSON_LINK_STATUS_CHECK',{pairChecked:true});
+      return {status};
+    });
+  }
+
   linkEpisodes(supplied: AuthenticatedUserContext, companyId: string, employeeId: string, raw: unknown) {
     input.uuid(employeeId);
     const value = input.object(raw, ['requestId','source']);
@@ -340,36 +399,41 @@ export class HrService {
       originalname: file.originalname, mimetype: file.mimetype,
       size: file.buffer.length, buffer: file.buffer,
     });
-    // This early authorization precedes file-storage side effects. The write
-    // transaction repeats it; neither proof survives a revoke or session end.
-    await this.read(supplied, [{ companyId, category: 'documents', action: 'manage' }], async (tx, auth) => {
-      await this.employee(tx, companyId, employeeId);
-      // A committed, same-actor request may be safely retried after its
-      // Document Type is archived. The WRITE transaction rechecks persisted
-      // authorization and verifies the entire encrypted replay fingerprint
-      // before returning that receipt. Type activity is creation-only.
-      const committed = await tx.hrReplay.findUnique({
-        where: { companyId_actorUserId_requestId: {
-          companyId, actorUserId: auth.userId, requestId,
-        } },
-      });
-      if (!committed && !await tx.documentType.count({
-        where: { id: documentTypeId, companyId, isActive: true },
-      })) throw notFound();
-    });
     const fileFingerprint = createHash('sha256').update(file.buffer).digest('hex');
     const canonical = { employeeId, documentTypeId, expectedVersion,
       fileName: normalized.fileName, mimeType: normalized.mimeType,
       fileSizeBytes: file.buffer.length, fileFingerprint };
+    const attachmentExists=async(tx:Tx,receipt:Receipt)=>Boolean(await tx.hrDocumentAttachment.count({
+      where:{id:receipt.id,companyId,employeeId,version:receipt.version,document:{companyId,documentTypeId}},
+    }));
+    // Existing immutable receipt: independently authorize, verify original
+    // keyed body and scoped attachment before any storage side effect.
+    // New requests still go through the original serialized write guard.
+    const replay=await this.read(supplied,[{companyId,category:'documents',action:'manage'}],async(tx,auth)=>{
+      await this.employee(tx,companyId,employeeId);
+      const committed=await tx.hrReplay.findUnique({where:{companyId_actorUserId_requestId:{companyId,actorUserId:auth.userId,requestId}}});
+      if(!committed){
+        if(!await tx.documentType.count({where:{id:documentTypeId,companyId,isActive:true}}))throw notFound();
+        return null;
+      }
+      try{
+        return await existingHrUploadReceipt(committed,
+          ()=>Buffer.from(input.stable({operation:'DOCUMENT_UPLOAD',companyId,actorUserId:auth.userId,body:canonical}),'utf8'),
+          (bytes,keyId)=>this.crypto.fingerprint(Buffer.isBuffer(bytes)?bytes:Buffer.from(bytes),keyId),
+          expectedVersion,receipt=>attachmentExists(tx,receipt));
+      }catch(error){
+        if(error instanceof Error&&['HR_REPLAY_MISMATCH','HR_REPLAY_RECEIPT_INVALID'].includes(error.message))throw conflict();
+        throw error;
+      }
+    });
+    if(replay)return replay;
     const attachmentId = randomUUID(), documentId = randomUUID();
     const version = expectedVersion + 1;
     const sealed = sealHrPrivateAttachment(this.crypto, this.policy,
       { companyId, employeeId, recordId: attachmentId, version }, file);
-    let key: string | null = null;
     try {
       const stored = await this.storage.put(sealed.encryptedBytes);
-      key = stored.storageKey;
-      const result = await this.write(supplied, companyId, requestId,
+      return await settleHrUploadCustody(attachmentId, () => this.write(supplied, companyId, requestId,
         'DOCUMENT_UPLOAD', canonical, [{ companyId, category: 'documents', action: 'manage' }],
         async (tx, auth) => {
           await this.employee(tx, companyId, employeeId);
@@ -399,17 +463,14 @@ export class HrService {
             attachmentId, version, documentId, encrypted: true,
           });
           return { id: attachmentId, version };
-        });
-      // Replays return the original receipt, not the speculative attachment.
-      // Delete only the newly created orphan ciphertext in that case.
-      if (result.id !== attachmentId) {
-        await this.storage.remove(stored.storageKey);
-        key = null;
-      }
-      return result;
-    } catch (error) {
-      if (key) await this.storage.remove(key);
-      throw error;
+        },undefined,async(tx,receipt)=>{
+          try{return await validateHrUploadReceipt(receipt,expectedVersion,value=>attachmentExists(tx,value));}
+          catch(error){if(error instanceof Error&&error.message==='HR_REPLAY_RECEIPT_INVALID')throw conflict();throw error;}
+        }), () => this.storage.remove(stored.storageKey),
+        // Domain conflicts/denials are definite rejections. A generic
+        // database/network failure could be a lost commit acknowledgement.
+        // Preserve encrypted custody in that case for governed reconciliation.
+        error => error instanceof ConflictException || error instanceof NotFoundException || error instanceof ForbiddenException);
     } finally {
       sealed.encryptedBytes.fill(0);
     }
@@ -429,35 +490,32 @@ export class HrService {
     const requirement: Requirement = { companyId, category: 'documents', action: 'view' };
     const fetchRow = (tx: Tx) => tx.hrDocumentAttachment.findFirst({
       where: { id: attachmentId, companyId, employeeId, document: { isActive: true } },
-      include: { document: { select: { storageProvider: true, storageKey: true, checksum: true } } },
+      include: { document: { select: { id:true,companyId:true,documentTypeId:true,storageProvider:true,storageKey:true,
+        checksum:true,fileSizeBytes:true,isActive:true,fileName:true,mimeType:true } } },
     });
-    const initial = await this.read(supplied, [requirement], async tx => {
-      await this.employee(tx, companyId, employeeId);
-      const found = await fetchRow(tx);
-      if (!found || found.document.storageProvider !== 'LOCAL') throw notFound();
-      return { storageKey: found.document.storageKey };
+    const initial=await this.read(supplied,[requirement],async tx=>{
+      await this.employee(tx,companyId,employeeId);
+      return fetchRow(tx);
     });
-    const encrypted = await this.storage.read(initial.storageKey);
-    try {
-      return await this.read(supplied, [requirement], async (tx, auth) => {
-        const row = await fetchRow(tx);
-        if (!row || row.document.storageProvider !== 'LOCAL' ||
-            row.document.storageKey !== initial.storageKey ||
-            createHash('sha256').update(encrypted).digest('hex') !== row.document.checksum)
-          throw notFound();
-        const opened = openHrPrivateAttachment(this.crypto, this.policy,
-          { companyId, employeeId, recordId: row.id, version: row.version },
-          encrypted, row.encryptedMetadata);
-        await this.record(tx, auth, companyId, employeeId, 'DOCUMENT_DOWNLOAD', {
-          attachmentId: row.id, version: row.version,
-        });
-        return { bytes: opened.bytes, fileName: opened.originalname,
-          mimeType: opened.mimetype, fileSizeBytes: opened.bytes.length };
-      });
-    } finally {
-      encrypted.fill(0);
+    try{
+      return await withHrPinnedDownload<{bytes:Buffer;fileName:string;mimeType:string;fileSizeBytes:number}>(
+        initial,key=>this.storage.read(key),open=>this.read(supplied,[requirement],async(tx,auth)=>{
+          const row=await fetchRow(tx);
+          if(!row)throw notFound();
+          const result=open(row,encrypted=>{
+            const opened=openHrPrivateAttachment(this.crypto,this.policy,
+              {companyId,employeeId,recordId:row.id,version:row.version},encrypted,row.encryptedMetadata);
+            return {bytes:opened.bytes,fileName:opened.originalname,mimeType:opened.mimetype,fileSizeBytes:opened.bytes.length};
+          });
+          await this.record(tx,auth,companyId,employeeId,'DOCUMENT_DOWNLOAD',{attachmentId:row.id,version:row.version});
+          return result;
+        }));
+    }catch(error){
+      if(error instanceof Error&&error.message==='HR_DOWNLOAD_PIN_MISMATCH')throw notFound();
+      throw error;
     }
   }
+
 
   privateRead(supplied: AuthenticatedUserContext, companyId: string, employeeId: string, category: input.PrivateCategory, version?: number) {
     input.uuid(employeeId); input.choice(category, ['identity','bank']);

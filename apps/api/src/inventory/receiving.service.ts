@@ -42,7 +42,7 @@ export class ReceivingService{
   if(!await db.project.findFirst({where:{id,companyId:auth.companyId,isActive:true},select:{id:true}}))throw new NotFoundException({code:'RECEIVING_PROJECT_NOT_FOUND'});
  }
  private async find(auth:AuthenticatedUserContext,id:string,db:ReceivingDb=this.prisma){
-  const row=await db.receivingDelivery.findFirst({where:{id,companyId:auth.companyId},include});
+  const row=await db.receivingDelivery.findFirst({where:{id,companyId:auth.companyId,xpRootId:null},include});
   if(!row)throw new NotFoundException({code:'RECEIVING_DELIVERY_NOT_FOUND'});
   await this.project(auth,row.projectId,db);return row;
  }
@@ -62,7 +62,7 @@ export class ReceivingService{
  async projects(supplied:AuthenticatedUserContext){const auth=await receivingActor(supplied,this.prisma);return this.prisma.project.findMany({where:{AND:[await this.access.scopeWhere(auth),{isActive:true}]},select:{id:true,projectCode:true,projectName:true},orderBy:{id:'asc'}});}
  async list(supplied:AuthenticatedUserContext,projectId:string,after?:string){
   const auth=await receivingActor(supplied,this.prisma);await this.project(auth,projectId,this.prisma);
-  const rows=await this.prisma.receivingDelivery.findMany({where:{companyId:auth.companyId,projectId,...(after?{id:{gt:after}}:{})},orderBy:{id:'asc'},take:51,
+  const rows=await this.prisma.receivingDelivery.findMany({where:{companyId:auth.companyId,projectId,xpRootId:null,...(after?{id:{gt:after}}:{})},orderBy:{id:'asc'},take:51,
    select:{id:true,receivedAt:true,poLinkDueAt:true,linkedAt:true,status:true,version:true,receiverName:true}});
   return {items:rows.slice(0,50).map(r=>({...r,deadline:receivingDeadline(r.poLinkDueAt,r.linkedAt)})),nextCursor:rows.length>50?rows[49]!.id:null};
  }
@@ -71,20 +71,20 @@ export class ReceivingService{
  async choices(supplied:AuthenticatedUserContext,projectId:string,kind:string,after?:string){
   const auth=await receivingActor(supplied,this.prisma);await this.project(auth,projectId,this.prisma);
   const page={orderBy:{id:'asc' as const},take:101},cursor=after?{id:{gt:after}}:{};let rows:Array<{id:string;[key:string]:unknown}>;
-  if(kind==='warehouses')rows=await this.prisma.warehouse.findMany({...page,where:{...cursor,companyId:auth.companyId,isActive:true,OR:[{projectId},{projectId:null}]},select:{id:true,warehouseName:true,warehouseCode:true}});
+  if(kind==='warehouses')rows=await this.prisma.warehouse.findMany({...page,where:{...cursor,companyId:auth.companyId,isActive:true,OR:[{projectId},{projectId:null}]},select:{id:true,warehouseName:true,warehouseCode:true,projectId:true}});
   else if(kind==='suppliers')rows=await this.prisma.supplier.findMany({...page,where:{...cursor,companyId:auth.companyId,isActive:true},select:{id:true,supplierCode:true,supplierName:true}});
   else if(kind==='materials')rows=await this.prisma.material.findMany({...page,where:{...cursor,companyId:auth.companyId,isActive:true,defaultUom:{isActive:true}},select:{id:true,materialCode:true,materialName:true,defaultUomId:true}});
   else if(kind==='uoms')rows=await this.prisma.unitOfMeasure.findMany({...page,where:{...cursor,companyId:auth.companyId,isActive:true},select:{id:true,uomCode:true,uomName:true}});
   else if(kind==='orders'){
    await receivingActor(supplied,this.prisma,['inventory.receipt.view']);
-   rows=await this.prisma.purchaseOrder.findMany({...page,where:{...cursor,companyId:auth.companyId,projectId,cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}},select:{id:true,poNumber:true,supplierId:true,lines:{where:{lineType:'MATERIAL'},orderBy:{lineNo:'asc'},select:{id:true,lineNo:true,materialId:true,uomId:true,quantity:true,description:true}}}});
+   rows=await this.prisma.purchaseOrder.findMany({...page,where:{...cursor,companyId:auth.companyId,projectId,scopeKind:'SINGLE_PROJECT',cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}},select:{id:true,poNumber:true,supplierId:true,lines:{where:{lineType:'MATERIAL'},orderBy:{lineNo:'asc'},select:{id:true,lineNo:true,materialId:true,uomId:true,quantity:true,description:true}}}});
   }else return invalid('RECEIVING_CHOICE_INVALID');
   if(kind==='orders'){const current=[];for(const row of rows.slice(0,100)){const po=await this.prisma.purchaseOrder.findUniqueOrThrow({where:{id:row.id},select:{poNumber:true,revisionNo:true}});if(!await this.prisma.purchaseOrder.count({where:{companyId:auth.companyId,poNumber:po.poNumber,revisionNo:{gt:po.revisionNo},cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}}}))current.push(row);}return {items:current.slice(0,100),nextCursor:rows.length>100?rows[99]!.id:null};}
   return {items:rows.slice(0,100),nextCursor:rows.length>100?rows[99]!.id:null};
  }
  private async key(tx:Tx,auth:AuthenticatedUserContext,key:string){await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${['receiving-key',auth.companyId,auth.userId,key].join(':')},0))`;}
  private async projectLock(tx:Tx,projectId:string){await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'receiving-project:'+projectId},0))`;}
- private async prior(tx:Tx,auth:AuthenticatedUserContext,key:string,action:string,hash:string){const prior=await tx.receivingOperation.findUnique({where:{companyId_actorUserId_requestKey:{companyId:auth.companyId,actorUserId:auth.userId,requestKey:key}}});if(!prior)return null;await this.project(auth,prior.projectId,tx);if(prior.action!==action||prior.bodyDigest!==hash)conflict('RECEIVING_REPLAY_CONFLICT');return prior;}
+ private async prior(tx:Tx,auth:AuthenticatedUserContext,key:string,action:string,hash:string){const prior=await tx.receivingOperation.findUnique({where:{companyId_actorUserId_requestKey:{companyId:auth.companyId,actorUserId:auth.userId,requestKey:key}}});if(!prior)return null;await this.project(auth,prior.projectId,tx);if(prior.deliveryId)await this.find(auth,prior.deliveryId,tx);if(prior.action!==action||prior.bodyDigest!==hash)conflict('RECEIVING_REPLAY_CONFLICT');return prior;}
  private async operation(tx:Tx,context:Context,auth:AuthenticatedUserContext,action:string,key:string,hash:string,projectId:string,deliveryId:string|null,outcome:Prisma.InputJsonValue){
   await tx.receivingOperation.create({data:{companyId:auth.companyId,projectId,actorUserId:auth.userId,requestKey:key,action,bodyDigest:hash,deliveryId,outcome}});
   await this.audit.record({...context,auth,entityType:'RECEIVING_DELIVERY',entityId:deliveryId??projectId,action,newValues:outcome},tx);return outcome;
@@ -136,7 +136,7 @@ export class ReceivingService{
   for(const l of input.lines)await tx.receivingDeliveryLine.update({where:{id:l.id},data:{observedQuantity:l.observedQuantity,goodQuantity:l.goodQuantity,condition:l.condition,note:l.note}});
  });}
  private async approvedOrder(tx:Tx,auth:AuthenticatedUserContext,row:{projectId:string;supplierId:string},id:string){
-  const order=await tx.purchaseOrder.findFirst({where:{id,companyId:auth.companyId,projectId:row.projectId,supplierId:row.supplierId,cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}},include:{lines:true}});
+  const order=await tx.purchaseOrder.findFirst({where:{id,companyId:auth.companyId,projectId:row.projectId,scopeKind:'SINGLE_PROJECT',supplierId:row.supplierId,cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}},include:{lines:true}});
   if(!order||await tx.purchaseOrder.count({where:{companyId:auth.companyId,poNumber:order.poNumber,revisionNo:{gt:order.revisionNo},cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}}}))invalid('RECEIVING_PO_INVALID');return order;
  }
  async link(context:Context,id:string,value:unknown){const input=receivingLink(value);return this.command(context,id,'LINK_PO',input,async(tx,auth,row)=>{

@@ -3,6 +3,7 @@
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {matchesRoleProbeStatus} from './gl04-probe-status.mjs';
 
 const SHA=/^[a-f0-9]{40}$/;
 const UTC=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
@@ -66,9 +67,7 @@ function validActorBindings(bindings){
  }
  return new Set(tokens).size===ACTOR_FUNCTIONS.length;
 }
-const successStatus=(outcome,status)=>Number.isInteger(status)&&
- (outcome==='ALLOW'?[200,201,204].includes(status):
-  outcome==='DENY_AUTH'?[401,403,404].includes(status):[403,409].includes(status));
+
 const result=(gaps,checked)=>({
  purpose:'GL04_SYNTHETIC_ROLE_MATRIX_OFFLINE_PREFLIGHT',
  status:gaps.length?'DECLARATIONS_INCOMPLETE':'DECLARED_MATRIX_CONSISTENT_INDEPENDENT_VERIFICATION_PENDING',
@@ -141,7 +140,7 @@ export function assessRoleMatrix(input,{now=Date.now(),expectedSha}={}){
      utcTime(row.observedAt)<captured-2*60*60_000||
      utcTime(row.observedAt)>now+5*60_000)
    add('SCENARIO_PROVENANCE_OR_SCOPE_INVALID',s.id);
-  if(!successStatus(s.outcome,row.httpStatus))add('SCENARIO_OUTCOME_INVALID',s.id);
+  if(!matchesRoleProbeStatus(s.outcome,row.httpStatus))add('SCENARIO_OUTCOME_INVALID',s.id);
   const sep=row.separation;
   if(safe(sep)&&Object.keys(sep).some(k=>!separationKeys.includes(k)))
    add('UNEXPECTED_SEPARATION_FIELD',s.id);

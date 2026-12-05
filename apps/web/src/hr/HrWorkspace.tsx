@@ -11,6 +11,12 @@ import type { CurrentUser } from '../api/auth';
 import { getHrCompanies, getHrEmployees, getHrEmploymentHistory } from './hr-api';
 import { employmentCompanies, selectedHrCompany, selectedHrEmployee } from './hr-ui-policy';
 import { HrCreateEmployee } from './HrCreateEmployee';
+import { HrIdentityLink } from './HrIdentityLink';
+import { identityLinkSources } from './hr-lifecycle-policy';
+import {recordedEmploymentFacts,bangkokCalendarDay} from './hr-recorded-employment';
+import { HrEmploymentRevision } from './HrEmploymentRevision';
+import { HrEmploymentEvidence } from './HrEmploymentEvidence';
+import { hasLocalAttendanceOverlap } from './hr-attendance-correction-policy';
 import { HrPrivatePanel } from './HrPrivatePanel';
 import { HrDocumentsPanel } from './HrDocumentsPanel';
 import { HrOfficeAttendancePanel } from './HrOfficeAttendancePanel';
@@ -20,7 +26,7 @@ type Language = 'en' | 'th' | 'zh-TW';
 const labels = {
   en: {
     heading: 'Employees', language: 'Language', company: 'HR Company', employeeCode: 'Employee code',
-    employeeName: 'Employee', job: 'Job title', status: 'Status', active: 'Active',
+    employeeName: 'Employee', job: 'Job title', status: 'Employee master', recorded:'Recorded employment dates', UNAVAILABLE:'Unavailable', UNRECORDED:'No recorded revision', START_NOT_REACHED:'Recorded start not reached', END_PASSED:'Recorded end passed', WITHIN_RECORDED_DATES:'Within recorded dates', active: 'Active',
     inactive: 'Inactive', history: 'Employment history', version: 'Version',
     form: 'Employment form', basis: 'Pay basis (no salary)', site: 'Work type',
     start: 'Start', end: 'End', project: 'Project ID', created: 'Recorded',
@@ -34,7 +40,7 @@ const labels = {
   },
   th: {
     heading: 'ข้อมูลพนักงาน', language: 'ภาษา', company: 'บริษัทฝ่ายบุคคล', employeeCode: 'รหัสพนักงาน',
-    employeeName: 'ชื่อพนักงาน', job: 'ตำแหน่ง', status: 'สถานะ', active: 'ใช้งาน',
+    employeeName: 'ชื่อพนักงาน', job: 'ตำแหน่ง', status: 'สถานะทะเบียนพนักงาน', recorded:'วันที่การจ้างที่บันทึก', UNAVAILABLE:'ไม่พร้อมใช้งาน', UNRECORDED:'ยังไม่มีข้อมูลการจ้าง', START_NOT_REACHED:'ยังไม่ถึงวันเริ่มที่บันทึก', END_PASSED:'ผ่านวันสิ้นสุดที่บันทึก', WITHIN_RECORDED_DATES:'อยู่ในช่วงวันที่ที่บันทึก', active: 'ใช้งาน',
     inactive: 'ไม่ใช้งาน', history: 'ประวัติการจ้างงาน', version: 'รุ่น',
     form: 'ประเภทการจ้าง', basis: 'เกณฑ์ค่าจ้าง (ไม่แสดงจำนวนเงิน)', site: 'ประเภทงาน',
     start: 'เริ่มต้น', end: 'สิ้นสุด', project: 'รหัสโครงการ', created: 'วันที่บันทึก',
@@ -48,7 +54,7 @@ const labels = {
   },
   'zh-TW': {
     heading: '員工資料', language: '語言', company: '人事公司', employeeCode: '員工編號',
-    employeeName: '員工', job: '職稱', status: '狀態', active: '在職',
+    employeeName: '員工', job: '職稱', status: '員工主檔狀態', recorded:'已記錄的聘僱日期', UNAVAILABLE:'無法取得', UNRECORDED:'尚無聘僱修訂', START_NOT_REACHED:'未達記錄開始日', END_PASSED:'已過記錄結束日', WITHIN_RECORDED_DATES:'在記錄日期範圍內', active: '在職',
     inactive: '停用', history: '聘僱歷史', version: '版本',
     form: '聘僱形式', basis: '薪資類型（不顯示金額）', site: '工作類型',
     start: '開始', end: '結束', project: '專案代碼', created: '記錄日期',
@@ -65,6 +71,9 @@ const labels = {
 const dateOnly = (value: string | null) => value ? value.slice(0, 10) : '—';
 
 export function HrWorkspace({ user }: { user: CurrentUser }) {
+  return <HrWorkspaceScope key={JSON.stringify([user.id,user.companyId])} user={user}/>;
+}
+function HrWorkspaceScope({ user }: { user: CurrentUser }) {
   const [language, setLanguage] = useState<Language>('en');
   const [requestedCompany, setRequestedCompany] = useState('');
   const [requestedEmployee, setRequestedEmployee] = useState('');
@@ -80,6 +89,7 @@ export function HrWorkspace({ user }: { user: CurrentUser }) {
   });
   const companies = employmentCompanies(companiesQuery.data ?? []);
   const companyId = selectedHrCompany(requestedCompany, companies);
+  const linkSources=identityLinkSources(user.permissions,companiesQuery.data??[],companyId);
   const after = pageCursors[pageCursors.length - 1] ?? '';
   const employeesQuery = useQuery({
     queryKey: ['hr1-a', user.id, user.companyId, companyId, 'employees', after],
@@ -139,6 +149,10 @@ export function HrWorkspace({ user }: { user: CurrentUser }) {
           companies.some(company => company.id === companyId &&
             company.permissions.includes('hr.employment.manage')) &&
           <HrCreateEmployee key={companyId} companyId={companyId} language={language}
+            revalidating={companiesQuery.isFetching || employeesQuery.isFetching}
+            identitySources={user.permissions.includes('hr.identity.manage') && companies.some(c=>c.id===companyId&&c.categories.includes('identity')&&c.permissions.includes('hr.identity.manage'))
+              ? (companiesQuery.data??[]).filter(c=>c.categories.includes('identity')&&c.permissions.includes('hr.identity.manage')) : []}
+            refreshAuthority={()=>{void Promise.all([companiesQuery.refetch(),employeesQuery.refetch()]);}}
             onCreated={() => {
               setRequestedEmployee('');
               setPageCursors(['']);
@@ -164,16 +178,17 @@ export function HrWorkspace({ user }: { user: CurrentUser }) {
             <TableContainer><Table size="small">
               <TableHead><TableRow>
                 <TableCell>{t.employeeCode}</TableCell><TableCell>{t.employeeName}</TableCell>
-                <TableCell>{t.job}</TableCell><TableCell>{t.status}</TableCell>
+                <TableCell>{t.job}</TableCell><TableCell>{t.status}</TableCell><TableCell>{t.recorded}</TableCell>
               </TableRow></TableHead>
-              <TableBody>{employeesQuery.data.items.map(employee => <TableRow key={employee.id}
+              <TableBody>{employeesQuery.data.items.map(employee => {const facts=recordedEmploymentFacts(employee.hrEmployment,bangkokCalendarDay(new Date()));return <TableRow key={employee.id}
                 hover selected={employee.id === employeeId}
                 onClick={() => setRequestedEmployee(employee.id)}
                 sx={{ cursor: 'pointer' }}>
                 <TableCell>{employee.employeeCode}</TableCell><TableCell>{employee.employeeName}</TableCell>
                 <TableCell>{employee.jobTitle ?? '—'}</TableCell>
                 <TableCell>{employee.isActive ? t.active : t.inactive}</TableCell>
-              </TableRow>)}</TableBody>
+                <TableCell>{t[facts.state]}{facts.version!==null&&<Typography variant="caption" display="block">#{facts.version} · {facts.start} — {facts.end??'—'}</Typography>}</TableCell>
+              </TableRow>;})}</TableBody>
             </Table></TableContainer>}
           {employeesQuery.isSuccess && !employeesQuery.data.items.length &&
             <Typography sx={{ p: 2 }}>{t.empty}</Typography>}
@@ -208,6 +223,26 @@ export function HrWorkspace({ user }: { user: CurrentUser }) {
                 </TableRow>)}</TableBody>
             </Table></TableContainer>}
         </Paper>
+        {companiesQuery.isSuccess && employeesQuery.isSuccess && historyQuery.isSuccess && employeeId &&
+          user.permissions.includes('hr.employment.manage') &&
+          companies.some(company => company.id === companyId && company.permissions.includes('hr.employment.manage')) &&
+          <HrEmploymentRevision key={JSON.stringify([user.id, companyId, employeeId])}
+            companyId={companyId} employeeId={employeeId} history={historyQuery.data} language={language}
+            revalidating={companiesQuery.isFetching || employeesQuery.isFetching || historyQuery.isFetching}
+            onRefresh={() => { void Promise.all([companiesQuery.refetch(), employeesQuery.refetch(), historyQuery.refetch()]); }} />}
+        {companiesQuery.isSuccess && employeesQuery.isSuccess && historyQuery.isSuccess && employeeId &&
+          user.permissions.includes('hr.identity.view') &&
+          companies.some(company => company.id===companyId && company.categories.includes('identity') && company.permissions.includes('hr.identity.view')) &&
+          <HrEmploymentEvidence userId={user.id} companyId={companyId} employeeId={employeeId} history={historyQuery.data}
+            language={language} revalidating={companiesQuery.isFetching || employeesQuery.isFetching || historyQuery.isFetching}
+            refreshAuthority={()=>{void Promise.all([companiesQuery.refetch(),employeesQuery.refetch(),historyQuery.refetch()]);}}/>}
+        {companiesQuery.isSuccess && employeesQuery.isSuccess && historyQuery.isSuccess && employeeId && linkSources.length>0 &&
+          <HrIdentityLink key={JSON.stringify([user.id,user.companyId,companyId,employeeId])}
+            userId={user.id} homeCompanyId={user.companyId} actorPermissions={user.permissions}
+            companyId={companyId} employeeId={employeeId} language={language}
+            sources={(companiesQuery.data??[]).filter(c=>linkSources.some(source=>source.id===c.id))}
+            revalidating={companiesQuery.isFetching||employeesQuery.isFetching||historyQuery.isFetching}
+            refresh={()=>{void Promise.all([companiesQuery.refetch(),employeesQuery.refetch(),historyQuery.refetch()]);}}/>}
         {!companiesQuery.isError && !employeesQuery.isError && employeeId &&
           (['identity', 'bank'] as const)
             .filter(kind => user.permissions.includes('hr.' + kind + '.view') &&
@@ -215,8 +250,10 @@ export function HrWorkspace({ user }: { user: CurrentUser }) {
                 company.categories.includes(kind) &&
                 company.permissions.includes('hr.' + kind + '.view')))
             .map(kind => <HrPrivatePanel key={companyId + ':' + employeeId + ':' + kind}
-              companyId={companyId} employeeId={employeeId} category={kind} language={language}
+              userId={user.id} companyId={companyId} employeeId={employeeId} category={kind} language={language}
+              refreshAuthority={() => { void Promise.all([companiesQuery.refetch(), employeesQuery.refetch()]); }}
               revalidating={companiesQuery.isFetching || employeesQuery.isFetching}
+              canRevealReason={user.permissions.includes('hr.identity.view')&&companies.some(c=>c.id===companyId&&c.categories.includes('identity')&&c.permissions.includes('hr.identity.view'))}
               canManage={user.permissions.includes('hr.' + kind + '.manage') &&
                 companies.some(company => company.id === companyId &&
                   company.permissions.includes('hr.' + kind + '.manage'))} />)}
@@ -227,6 +264,7 @@ export function HrWorkspace({ user }: { user: CurrentUser }) {
             company.permissions.includes('hr.documents.view')) &&
           <HrDocumentsPanel key={companyId + ':' + employeeId} userId={user.id}
             companyId={companyId} employeeId={employeeId} language={language}
+            refreshAuthority={() => { void Promise.all([companiesQuery.refetch(), employeesQuery.refetch()]); }}
             revalidating={companiesQuery.isFetching || employeesQuery.isFetching}
             canManage={user.permissions.includes('hr.documents.manage') &&
               companies.some(company => company.id === companyId &&
@@ -351,7 +389,7 @@ const correctionLabels={
 } satisfies Record<Language,Record<string,string>>;
 type ReviewSnapshot=z.infer<typeof reviewSnapshot>;
 type CorrectionLine={employeeId:string;allocationId:string|null;workDate:string;startMinute:string;endMinute:string;workType:string;employeeLabel:string};
-function HrDirectCorrection({snapshot,route,language,revalidating,onCancel,onSaved}:{snapshot:ReviewSnapshot;route:string;language:Language;revalidating:boolean;onCancel:()=>void;onSaved:()=>Promise<void>}){
+export function HrDirectCorrection({snapshot,route,language,revalidating,onCancel,onSaved}:{snapshot:ReviewSnapshot;route:string;language:Language;revalidating:boolean;onCancel:()=>void;onSaved:()=>Promise<void>}){
   const t=correctionLabels[language];
   const initial=()=>snapshot.lines.map(r=>({employeeId:r.employeeId,allocationId:r.allocationId,workDate:r.workDate.slice(0,10),
     startMinute:String(r.startMinute),endMinute:String(r.endMinute),workType:r.workType,employeeLabel:r.employee.employeeCode+' — '+r.employee.employeeName}));
@@ -370,7 +408,7 @@ function HrDirectCorrection({snapshot,route,language,revalidating,onCancel,onSav
     startMinute:Number(r.startMinute),endMinute:Number(r.endMinute),workType:r.workType.trim()}));
   const valid=rows.length>0&&rows.length<=1000&&rows.every(r=>dayOK(r.workDate)&&/^\d{1,4}$/.test(r.startMinute)&&/^\d{1,4}$/.test(r.endMinute)&&r.workType.trim().length>0&&r.workType.trim().length<=100)&&
     lines.every(r=>r.startMinute>=0&&r.endMinute<=1440&&r.startMinute<r.endMinute)&&
-    new Set(lines.map(r=>[r.employeeId,r.workDate,r.startMinute,r.endMinute].join(':'))).size===lines.length;
+    !hasLocalAttendanceOverlap(lines);
   const changed=JSON.stringify(rows)!==JSON.stringify(initial());
   const save=async()=>{
     if(lock.current||busy||revalidating||!valid||!changed||!reason.trim())return;

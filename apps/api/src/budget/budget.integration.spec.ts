@@ -11,7 +11,7 @@ import { Prisma } from '@prisma/client';
 
 import { NumberSequenceService } from '../administration/number-sequence.service';
 import { ApprovalService } from '../approval/approval.service';
-import { AuditService } from '../audit/audit.service';
+import { AuditService, type AuditRecordInput } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { AuthorizationService } from '../authorization/authorization.service';
 import { ProjectScopeService } from '../authorization/project-scope.service';
@@ -332,6 +332,45 @@ test('V0.3-A BOQ/Budget preserves draft snapshots, approval history and reportin
       (error: unknown) => error instanceof ForbiddenException,
     );
 
+    // An audit failure after inserting the domain event must roll back both
+    // the approval action and terminal state, not leave an unaudited decision.
+    class FailingDecisionAudit extends AuditService {
+      override async record(input: AuditRecordInput, tx?: Prisma.TransactionClient) {
+        assert.ok(tx, 'decision audit must use the approval transaction');
+        await super.record(input, tx);
+        throw new Error('SYNTHETIC_DECISION_AUDIT_FAILURE');
+      }
+    }
+    const failingService = new BudgetService(
+      prisma, access, new FailingDecisionAudit(prisma),
+      new ApprovalService(prisma), new NumberSequenceService(prisma),
+    );
+    const assertDecisionRollback = async (
+      revisionId: string, decision: 'APPROVE' | 'REJECT',
+    ) => {
+      const revision = await prisma.budgetRevision.findUniqueOrThrow({ where: { id: revisionId } });
+      assert.ok(revision.approvalInstanceId);
+      const instanceId = revision.approvalInstanceId;
+      const actionsBefore = await prisma.approvalAction.count({ where: { approvalInstanceId: instanceId } });
+      const auditWhere = {
+        companyId: company.id, entityType: 'BUDGET_REVISION',
+        entityId: revisionId, action: decision === 'APPROVE' ? 'APPROVAL_APPROVE' : 'APPROVAL_REJECT',
+      };
+      const auditsBefore = await prisma.auditLog.count({ where: auditWhere });
+      await assert.rejects(
+        () => decision === 'APPROVE'
+          ? failingService.approveRevision({ auth: checkerAuth }, revisionId)
+          : failingService.rejectRevision({ auth: checkerAuth }, revisionId),
+        /SYNTHETIC_DECISION_AUDIT_FAILURE/,
+      );
+      const instance = await prisma.approvalInstance.findUniqueOrThrow({ where: { id: instanceId } });
+      assert.equal(instance.approvalState, 'SUBMITTED');
+      assert.equal(instance.completedAt, null);
+      assert.equal(await prisma.approvalAction.count({ where: { approvalInstanceId: instanceId } }), actionsBefore);
+      assert.equal(await prisma.auditLog.count({ where: auditWhere }), auditsBefore);
+    };
+    await assertDecisionRollback(draft1.id, 'APPROVE');
+
     const approved1 = await service.approveRevision(
       { auth: checkerAuth },
       draft1.id,
@@ -416,6 +455,7 @@ test('V0.3-A BOQ/Budget preserves draft snapshots, approval history and reportin
       draft3.id,
       workflow.workflowCode,
     );
+    await assertDecisionRollback(draft3.id, 'REJECT');
     const rejected3 = await service.rejectRevision(
       { auth: checkerAuth },
       draft3.id,

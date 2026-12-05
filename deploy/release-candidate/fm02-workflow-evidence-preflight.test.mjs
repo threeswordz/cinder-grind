@@ -1,5 +1,6 @@
+import {stripXpBillingSchema} from './xp-billing-release-contract.mjs';
 import {ss16MigrationNames,ss16EvidenceKeys} from './ss16-release-contract.mjs';
-import {stripExactSuccessorSchema,migrationBlobs,assertSuccessorReleaseEvidence} from './successor-release-preflight.mjs';
+import {stripHistoricalSuccessorSchema,migrationBlobs,assertSuccessorReleaseEvidence} from './successor-release-preflight.mjs';
 import {projectPreSs16TestSchema} from './historical-schema-test-projection.mjs';
 // Run the ACTUAL inline consolidated-evidence acceptance blocks, not copies.
 // Synthetic version-20 FM02 outer wrappers cover every historical predecessor.
@@ -111,7 +112,7 @@ for(const [name,tail,predecessor] of entries){
 }
 
 const candidateSchema=readFileSync(new URL('../../apps/api/prisma/schema.prisma',import.meta.url),'utf8');
-const successorLayer=stripExactSuccessorSchema(candidateSchema);
+const successorLayer=stripHistoricalSuccessorSchema(candidateSchema);
 assert.equal(successorLayer.present,true,'Exact current HR/accounting successor schema required');
 const rehearsalSource=readFileSync(new URL('./rehearse-migration.sh',import.meta.url),'utf8');
 assert.ok(rehearsalSource.includes('schema_mode="migration-aware-${schema_mode#migration-aware-hr-accounting-successor-}"'),'Rehearsal must retain inner historical receipt mode');
@@ -125,7 +126,8 @@ for(const [name,tail,predecessor] of entries){
     const classifiedMode=classifySchema(source,candidateSchema);
     const actualMode=classifySchema(source,successorLayer.text);
     assert.match(actualMode,/^migration-aware-ss16-/);
-    assert.equal(classifiedMode,'migration-aware-hr-accounting-successor-'+actualMode.slice('migration-aware-'.length),'Exact outer successor and inner SS16 classifier modes must agree');
+    const outer=stripXpBillingSchema(candidateSchema).present?'xp-billing-':'';
+    assert.equal(classifiedMode,'migration-aware-'+outer+'hr-accounting-successor-'+actualMode.slice('migration-aware-'.length),'Exact outer successor and inner SS16 classifier modes must agree');
     const purchasing=purchasingMode(actualMode);
     const pm02=pm02Mode(purchasing.prior);
     assert.deepEqual([purchasing.pur07,purchasing.pur12,purchasing.pur01,purchasing.pur04,pm02.present],[true,true,true,true,true],

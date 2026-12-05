@@ -6,7 +6,7 @@ import { AuthenticatedUserContext } from './auth.types';
 import { sha256Hex } from './crypto.util';
 import { CsrfGuard } from './csrf.guard';
 
-function contextFor(token: string | undefined): ExecutionContext {
+function contextFor(token: string | string[] | undefined): ExecutionContext {
   const raw = 'csrf-test-token';
   const auth: AuthenticatedUserContext = {
     sessionId: '00000000-0000-0000-0000-000000000001',
@@ -46,4 +46,15 @@ test('CSRF guard rejects a missing or incorrect token', () => {
     () => guard.canActivate(contextFor('wrong-token')),
     (error: unknown) => error instanceof ForbiddenException,
   );
+});
+
+test('CSRF guard rejects multiple, array-valued and joined header credentials', () => {
+  const guard = new CsrfGuard();
+  for (const value of [
+    ['csrf-test-token', 'wrong-token'],
+    ['wrong-token', 'csrf-test-token'],
+    ['csrf-test-token', 'csrf-test-token'],
+    ['csrf-test-token'],
+    'csrf-test-token, wrong-token',
+  ]) assert.throws(() => guard.canActivate(contextFor(value)), ForbiddenException);
 });

@@ -137,7 +137,7 @@ export class DocumentTargetsService {
         orderBy: [{ rfq: { rfqNumber: 'asc' } }, { createdAt: 'asc' }],
       }),
       this.prisma.purchaseOrder.findMany({
-        where: { projectId, companyId: auth.companyId },
+        where: { projectId, companyId: auth.companyId, scopeKind: 'SINGLE_PROJECT' },
         select: {
           id: true,
           poNumber: true,
@@ -150,7 +150,7 @@ export class DocumentTargetsService {
       }),
       can('inventory.receipt.view')
         ? this.prisma.goodsReceipt.findMany({
-            where: { projectId, companyId: auth.companyId },
+            where: { projectId, companyId: auth.companyId, purchaseOrder: { is: { scopeKind: 'SINGLE_PROJECT' } }, OR: [{ deliveryId: null }, { delivery: { is: { xpRootId: null } } }] },
             select: { id: true, receiptNumber: true, postedAt: true },
             orderBy: { receiptNumber: 'asc' },
           })
@@ -477,7 +477,7 @@ export class DocumentTargetsService {
 
     if (entityType === 'PURCHASE_ORDER') {
       const row = await this.prisma.purchaseOrder.findFirst({
-        where: { id: entityId, projectId, companyId: auth.companyId },
+        where: { id: entityId, projectId, companyId: auth.companyId, scopeKind: 'SINGLE_PROJECT' },
         select: { id: true },
       });
       if (!row) throw this.targetNotFound();
@@ -486,7 +486,7 @@ export class DocumentTargetsService {
 
     if (entityType === 'GOODS_RECEIPT') {
       const row = await this.prisma.goodsReceipt.findFirst({
-        where: { id: entityId, projectId, companyId: auth.companyId },
+        where: { id: entityId, projectId, companyId: auth.companyId, purchaseOrder: { is: { scopeKind: 'SINGLE_PROJECT' } }, OR: [{ deliveryId: null }, { delivery: { is: { xpRootId: null } } }] },
         select: { id: true },
       });
       if (!row) throw this.targetNotFound();
@@ -502,7 +502,7 @@ export class DocumentTargetsService {
 
     if (entityType === 'RECEIVING_DELIVERY') {
       await receivingActor(auth,this.prisma);
-      const row=await this.prisma.receivingDelivery.findFirst({where:{id:entityId,projectId,companyId:auth.companyId},select:{id:true}});
+      const row=await this.prisma.receivingDelivery.findFirst({where:{id:entityId,projectId,companyId:auth.companyId,xpRootId:null},select:{id:true}});
       if(!row)throw this.targetNotFound();
       return;
     }

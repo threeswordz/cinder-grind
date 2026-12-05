@@ -77,7 +77,7 @@ test('ACC01 synthetic native journal persistence; exact atomic amounts, Company 
    await db.userRole.create({data:{companyId:a.id,userId:actor.id,roleId:role.id}});
    const grants=await Promise.all(['view','draft','post','reverse','accounts','periods','mapping'].map(c=>db.permission.upsert({where:{permissionCode:'accounting.synthetic.'+c},create:{permissionCode:'accounting.synthetic.'+c,moduleCode:'accounting'},update:{}})));
    await db.rolePermission.createMany({data:grants.map(p=>({roleId:role.id,permissionId:p.id}))});
-   const sessions=new SessionService(db), session=await sessions.create(actor.id), auth=await sessions.resolve(session.sessionToken);
+   const sessions=new SessionService(db), session=await sessions.create(actor), auth=await sessions.resolve(session.sessionToken);
    assert.ok(auth);
    const service=new SyntheticLedgerService(db,new AuditService(db),{companyId:a.id,ruleRevisionId:rule.id});
    const command={sourceEventKey:'SYNTHETIC:'+randomUUID(),periodId:period2.id,ruleRevisionId:rule.id,postingDate:'2026-12-03',
@@ -97,7 +97,16 @@ test('ACC01 synthetic native journal persistence; exact atomic amounts, Company 
    await assert.rejects(service.createPeriod(auth,{startDate:'2027-01-15',endDate:'2027-02-15'}));
    await assert.rejects(service.lockPeriod(auth,foreignPeriod.id));
    assert.ok(!(await service.periods(auth)).some(row=>row.id===foreignPeriod.id));
-   const locked=await service.lockPeriod(auth,period3.id);
+   const review=await service.closePreflight(auth,period3.id);
+   await assert.rejects(service.lockPeriod(auth,period3.id,'0'.repeat(64)));
+   assert.equal((await db.glPeriod.findUniqueOrThrow({where:{id:period3.id}})).closedAt,null);
+   assert.equal(await db.auditLog.count({where:{companyId:a.id,entityId:period3.id,action:'LOCK'}}),0);
+   const locked=await service.lockPeriod(auth,period3.id,review.evidenceFingerprint);
+   const lockAudit=await db.auditLog.findFirstOrThrow({where:{companyId:a.id,entityId:period3.id,action:'LOCK'}});
+   assert.deepEqual(lockAudit.newValues,{closedAt:locked.closedAt?.toISOString(),reviewedEvidenceFingerprint:review.evidenceFingerprint,ruleRevisionId:rule.id});
+   assert.equal((await service.lockPeriod(auth,period3.id,review.evidenceFingerprint)).closedAt?.getTime(),locked.closedAt?.getTime());
+   assert.equal(await db.auditLog.count({where:{companyId:a.id,entityType:'GL_SYNTHETIC_PERIOD',entityId:period3.id,action:'LOCK'}}),1);
+   await assert.rejects(service.lockPeriod(auth,period3.id,'0'.repeat(64)));
    assert.ok(locked.closedAt);assert.equal((await service.lockPeriod(auth,period3.id)).closedAt?.getTime(),locked.closedAt?.getTime());
    await assert.rejects(service.preview(auth,{...command,periodId:period3.id,postingDate:'2027-01-10'}));
    const secondService=new SyntheticLedgerService(db,new AuditService(db),{companyId:a.id,ruleRevisionId:randomUUID()});
@@ -142,6 +151,14 @@ test('ACC01 synthetic native journal persistence; exact atomic amounts, Company 
    assert.ok((await service.balance(auth,period2.id)).every(row=>row.net==='0.00'));
    await assert.rejects(service.post(auth,draftCommand));
    const next=await service.saveDraft(auth,{draftId:randomUUID(),expectedVersion:1,command:{...draftCommand,lines:draftCommand.lines.map(l=>({...l,amount:'11.00'}))}});
+   const beforeClose=await service.closePreflight(auth,period2.id);
+   assert.equal(beforeClose.latestDraftCount,1);assert.equal(beforeClose.latestUnpostedDraftCount,1);
+   assert.equal(beforeClose.sealedJournalCount,2);assert.equal(beforeClose.totalDebit,'20.02');assert.equal(beforeClose.totalCredit,'20.02');
+   assert.equal(beforeClose.closeAuthorized,false);assert.equal(beforeClose.writeCount,0);
+   assert.match(beforeClose.evidenceFingerprint,/^[a-f0-9]{64}$/);
+   assert.equal((await service.closePreflight(auth,period2.id)).evidenceFingerprint,beforeClose.evidenceFingerprint);
+   await assert.rejects(service.closePreflight(auth,foreignPeriod.id));
+   await assert.rejects(service.closePreflight({...auth,companyId:b.id},period2.id));
    await assert.rejects(service.postDraft(auth,initialDraft.id,1));
    await assert.rejects(db.glJournalDraft.update({where:{id:next.id},data:{version:99}}));
    await assert.rejects(service.draftById({...auth,companyId:b.id},next.id));
@@ -154,6 +171,11 @@ test('ACC01 synthetic native journal persistence; exact atomic amounts, Company 
    await assert.rejects(service.drafts({...auth,companyId:b.id},period2.id));
    assert.equal((await service.journalBySource(auth,draftCommand.sourceEventKey)).draftRevisionId,next.id);
    assert.equal((await service.balance(auth,period2.id)).find(row=>row.accountId===debit.id)?.net,'11.00');
+   const afterClose=await service.closePreflight(auth,period2.id);
+   assert.equal(afterClose.latestDraftCount,1);assert.equal(afterClose.latestUnpostedDraftCount,0);
+   assert.equal(afterClose.sealedJournalCount,3);assert.equal(afterClose.totalDebit,'31.02');assert.equal(afterClose.totalCredit,'31.02');
+   assert.equal(afterClose.closeAuthorized,false);assert.equal(afterClose.actualFinancialClose,false);
+   assert.notEqual(afterClose.evidenceFingerprint,beforeClose.evidenceFingerprint);
    await assert.rejects(service.saveDraft(auth,{draftId:randomUUID(),expectedVersion:2,command:draftCommand}));
    await db.rolePermission.deleteMany({where:{roleId:role.id,permissionId:grants[2]!.id}});
    await assert.rejects(service.post(auth,command));

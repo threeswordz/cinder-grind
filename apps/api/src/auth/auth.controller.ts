@@ -105,7 +105,7 @@ export class AuthController {
   ) {
     response.setHeader('Cache-Control', 'no-store');
     const auth = requireAuth(request);
-    const csrfToken = await this.sessions.rotateCsrfToken(auth.sessionId);
+    const csrfToken = await this.sessions.rotateCsrfToken(auth);
     return { data: { csrfToken } };
   }
 
@@ -118,7 +118,7 @@ export class AuthController {
   ): Promise<void> {
     response.setHeader('Cache-Control', 'no-store');
     const auth = requireAuth(request);
-    await this.sessions.revoke(auth.sessionId);
+    await this.sessions.revoke(auth);
     response.setHeader(
       'Set-Cookie',
       buildClearedSessionCookie(process.env.NODE_ENV === 'production'),

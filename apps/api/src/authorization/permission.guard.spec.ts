@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   ExecutionContext,
   ForbiddenException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
@@ -11,7 +12,7 @@ import { AuthorizationService } from './authorization.service';
 import { PermissionGuard } from './permission.guard';
 
 function contextFor(
-  auth: AuthenticatedUserContext,
+  auth?: AuthenticatedUserContext,
 ): ExecutionContext {
   return {
     getHandler: () => function handler() {},
@@ -59,4 +60,19 @@ test('permission guard rejects missing permission', () => {
     () => guard.canActivate(contextFor(authWith([]))),
     (error: unknown) => error instanceof ForbiddenException,
   );
+});
+
+test('permission guard requires authentication on dynamic service-owned routes', () => {
+  const reflector = { getAllAndOverride: () => undefined } as unknown as Reflector;
+  const guard = new PermissionGuard(reflector, new AuthorizationService());
+  assert.throws(() => guard.canActivate(contextFor()), UnauthorizedException);
+  assert.equal(guard.canActivate(contextFor(authWith([]))), true);
+});
+
+test('permission guard rejects malformed explicit metadata rather than allowing a protected route', () => {
+  for (const required of [null, [], [''], 'admin.users.manage', Array(1)]) {
+    const reflector = { getAllAndOverride: () => required } as unknown as Reflector;
+    const guard = new PermissionGuard(reflector, new AuthorizationService());
+    assert.throws(() => guard.canActivate(contextFor(authWith(['admin.users.manage']))), ForbiddenException);
+  }
 });

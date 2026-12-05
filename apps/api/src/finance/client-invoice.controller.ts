@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, ParseUUIDPipe, Patch, Post, Req, StreamableFile, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
 import { AuthenticatedRequest } from '../auth/auth.types';
 import { CsrfGuard } from '../auth/csrf.guard';
@@ -58,6 +58,21 @@ export class ClientInvoiceController {
     @Param('projectId', new ParseUUIDPipe({ version: '4' })) projectId: string,
   ) {
     return { data: await this.service.accountsReceivable(authOf(r), projectId) };
+  }
+
+  @Get('projects/:projectId/accounts-receivable/export')
+  @UseGuards(AuthGuard, PermissionGuard)
+  @RequirePermissions('finance.ar.view')
+  @Header('Cache-Control', 'private, no-store')
+  async exportAccountsReceivable(
+    @Req() r: AuthenticatedRequest,
+    @Param('projectId', new ParseUUIDPipe({ version: '4' })) projectId: string,
+  ) {
+    const csv = await this.service.exportAccountsReceivable(contextOf(r), projectId.toLowerCase());
+    return new StreamableFile(csv, {
+      type: 'text/csv; charset=utf-8',
+      disposition: 'attachment; filename="accounts-receivable.csv"',
+    });
   }
 
   @Get('client-invoices/:invoiceId')

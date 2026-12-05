@@ -21,7 +21,7 @@ test('Project summary and seven-function disclosure use actual persisted HTTP au
   try{
     const catalog=await db.permission.findUniqueOrThrow({where:{permissionCode:PROJECT_SUMMARY_VIEW}});assert.equal(catalog.id,'b0130000-0000-4000-8000-000000000006');assert.equal(catalog.moduleCode,'BUDGET');assert.equal(catalog.description,'Read Project contract billed and received totals without BOQ detail');
     const f=await customerBoqFixture(db),foreign=await customerBoqFixture(db),pid=f.project.id;
-    const sessions=new SessionService(db),token=await sessions.create(f.editor.userId),outsideToken=await sessions.create(f.outsider.userId),foreignToken=await sessions.create(foreign.maker.userId);
+    const sessions=new SessionService(db),token=await sessions.create(await db.user.findUniqueOrThrow({where:{id:f.editor.userId}})),outsideToken=await sessions.create(await db.user.findUniqueOrThrow({where:{id:f.outsider.userId}})),foreignToken=await sessions.create(await db.user.findUniqueOrThrow({where:{id:foreign.maker.userId}}));
     const base=(await app.getUrl())+'/api/v1';
     const read=async(path:string,status=200,cookie=token.sessionToken)=>{const r=await fetch(base+path,{headers:{Cookie:'erp_session='+cookie}});assert.equal(r.status,status,await r.clone().text());return r;};
     async function grants(codes:string[],userId=f.editor.userId,roleCode='FUNCTION-'+randomUUID().slice(0,8)){
@@ -86,7 +86,7 @@ test('Project summary and seven-function disclosure use actual persisted HTTP au
         await db.userRole.deleteMany({where:{userId}});await db.userRole.create({data:{companyId:f.company.id,userId:userId!,roleId:functionRoles.get(name!)!}});
       }
       for(const [entityType,workflowCode,actor] of [['BUDGET_REVISION','MATRIX_INTERNAL','BEN'],['CUSTOMER_BOQ','MATRIX_CUSTOMER','NANCY']])await db.approvalWorkflow.create({data:{companyId:f.company.id,entityType:entityType!,workflowCode:workflowCode!,workflowName:workflowCode!,steps:{create:{stepNo:1,stepName:'Independent checker',requiredApprovals:1,stepRoles:{create:{roleId:functionRoles.get(actor!)!}}}}}});
-      const makerSession=await sessions.create(f.maker.userId),nancy=await sessions.create(f.checker.userId);
+      const makerSession=await sessions.create(await db.user.findUniqueOrThrow({where:{id:f.maker.userId}})),nancy=await sessions.create(await db.user.findUniqueOrThrow({where:{id:f.checker.userId}}));
       const post=async(session:typeof token,path:string,body:unknown,status=201)=>{const r=await fetch(base+path,{method:'POST',headers:{Cookie:'erp_session='+session.sessionToken,'x-csrf-token':session.csrfToken,'Content-Type':'application/json'},body:JSON.stringify(body)});assert.equal(r.status,status,await r.clone().text());return r.json() as Promise<any>;};
       await post(makerSession,'/budget/revisions/'+f.pending.id+'/submit',{workflowCode:'MATRIX_INTERNAL'});
       await post(nancy,'/budget/revisions/'+f.pending.id+'/approve',{},403);

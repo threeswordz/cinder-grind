@@ -1,5 +1,13 @@
 export type Acc01Locale='en'|'th'|'zh-TW';
 const labels={
+ "Synthetic close observations":{"th":"ข้อมูลตรวจสอบการปิดรอบบัญชีทดสอบ","zh-TW":"測試結帳檢查資訊"},
+ "Technical observations only. No accountant acceptance or authorization to close.":{"th":"ข้อมูลตรวจสอบทางเทคนิคเท่านั้น ไม่ใช่การรับรองจากนักบัญชีหรืออนุมัติให้ปิดรอบบัญชี","zh-TW":"僅供技術檢查，不代表會計人員驗收或結帳授權。"},
+ "Check close observations":{"th":"ตรวจสอบข้อมูลการปิดรอบบัญชี","zh-TW":"檢查結帳資訊"},
+ "Close observations unavailable.":{"th":"ไม่สามารถเรียกข้อมูลตรวจสอบการปิดรอบบัญชี","zh-TW":"無法取得結帳檢查資訊。"},
+ "Latest drafts":{"th":"ร่างฉบับล่าสุด","zh-TW":"最新草稿"},
+ "Latest unposted drafts":{"th":"ร่างฉบับล่าสุดที่ยังไม่ลงบัญชี","zh-TW":"尚未過帳的最新草稿"},
+ "Sealed journals":{"th":"รายการบัญชีที่ปิดผนึกแล้ว","zh-TW":"已封存分錄"},
+ "Unsealed journals":{"th":"รายการบัญชีที่ยังไม่ปิดผนึก","zh-TW":"未封存分錄"},
  "Synthetic accounting (THB)": {
   "th": "บัญชีทดสอบ (THB)",
   "zh-TW": "合成測試會計（THB）"
@@ -280,6 +288,10 @@ const labels={
   "th": "ไม่มีรายการที่ลงบัญชีในขอบเขตและรอบบัญชีนี้",
   "zh-TW": "此範圍及期間沒有已過帳分錄。"
  },
+ "Period movements only; not an opening or closing balance.": {"th":"เฉพาะความเคลื่อนไหวในงวด ไม่ใช่ยอดยกมาหรือยอดปิด","zh-TW":"僅列期間異動，非期初或期末餘額。"},
+ "Export synthetic movement CSV": {"th":"ส่งออก CSV ความเคลื่อนไหวทดสอบ","zh-TW":"匯出合成測試異動 CSV"},
+ "Movement export unavailable.": {"th":"ไม่สามารถส่งออกความเคลื่อนไหว","zh-TW":"無法匯出期間異動。"},
+ "Total": {"th":"รวม","zh-TW":"合計"},
  "ASSET": {
   "th": "สินทรัพย์",
   "zh-TW": "資產"

@@ -46,3 +46,16 @@ test('production error log context excludes exception messages and query secrets
     correlationId: 'corr-1',
   });
 });
+
+test('production error log context classifies custom exception names without leaking their content', () => {
+  const error = new Error('PRIVATE_CANARY');
+  error.name = 'PRIVATE_CANARY';
+  const request = { url: '/api/v1/documents?token=PRIVATE_CANARY', correlationId: 'synthetic' };
+  assert.deepEqual(productionErrorLogContext(error, request), {
+    errorName: 'UnknownError', path: '/api/v1/documents', correlationId: 'synthetic',
+  });
+  let invoked = false;
+  Object.defineProperty(error, 'name', { get() { invoked = true; throw Error('PRIVATE_CANARY'); } });
+  assert.equal(productionErrorLogContext(error, request).errorName, 'UnknownError');
+  assert.equal(invoked, false);
+});

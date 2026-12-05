@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {apiRequest,ApiError} from '../api/client';
+import {movementCsv} from './acc08-movement-csv.mjs';
 
 const id=z.string().uuid();
 const date=z.string().regex(/^\d{4}-\d{2}-\d{2}(?:T.*)?$/);
@@ -22,6 +23,11 @@ const journal=journalRow.extend({sourceType:z.literal('SYNTHETIC_GENERAL'),perio
  rule:z.object({ruleCode:z.string(),version:z.number().int().positive(),evidenceReference:z.literal('DISPOSABLE_NATIVE_TEST_ONLY')}),
  reversal:receipt.nullable(),lines:z.array(line.extend({lineNo:z.number().int().positive(),account:z.object({code:z.string(),name:z.string()})})).min(2).max(1000)});
 const balance=z.object({accountId:id,debit:money,credit:money,net:money});
+const movementRow=balance.extend({accountCode:z.string(),accountName:z.string(),accountType:type}).strict();
+const movementReport=z.object({periodId:id,startDate:date,endDate:date,locked:z.boolean(),syntheticOnly:z.literal(true),basis:z.literal('PERIOD_MOVEMENTS_ONLY'),currencyCode:z.literal('THB'),journalCount:z.number().int().nonnegative().max(1000),rows:z.array(movementRow).max(1000),totalDebit:money,totalCredit:money,balanced:z.literal(true)}).strict();
+export type AccMovementReport=z.infer<typeof movementReport>;
+const closeObservation=z.object({periodId:id,evidenceFingerprint:z.string().regex(/^[a-f0-9]{64}$/),syntheticOnly:z.literal(true),locked:z.boolean(),latestDraftCount:z.number().int().min(0).max(1000),latestUnpostedDraftCount:z.number().int().min(0).max(1000),sealedJournalCount:z.number().int().min(0).max(1000),unsealedJournalCount:z.number().int().min(0).max(1000),closeAuthorized:z.literal(false),actualFinancialClose:z.literal(false),writeCount:z.literal(0),basis:z.literal('PERIOD_MOVEMENTS_ONLY'),currencyCode:z.literal('THB'),totalDebit:money,totalCredit:money,balanced:z.literal(true)}).strict().refine(v=>v.latestUnpostedDraftCount<=v.latestDraftCount&&v.sealedJournalCount+v.unsealedJournalCount<=1000&&v.totalDebit===v.totalCredit&&!v.totalDebit.startsWith('-'));
+
 const preview=z.object({sourceEventKey:key,postingDate:date,debit:money,credit:money,lines:z.array(line.extend({companyId:id})).min(2).max(1000)});
 export type AccAccount=z.infer<typeof account>;
 export type AccPeriod=z.infer<typeof period>;
@@ -52,7 +58,7 @@ export const accApi={
  mapping:async(s:string)=>{try{return await read(s,'/mapping',mapping);}catch(e){if(e instanceof ApiError&&e.status===404)return null;throw e;}},
  createAccount:(s:string,b:{code:string;name:string;accountType:AccAccount['accountType']})=>write(s,'/accounts',b,account),
  createPeriod:(s:string,b:{startDate:string;endDate:string})=>write(s,'/periods',b,period),
- lock:(s:string,p:string)=>write(s,'/periods/'+segment(p)+'/lock',{},period),
+ lock:(s:string,p:string,expectedEvidenceFingerprint?:string)=>write(s,'/periods/'+segment(p)+'/lock',expectedEvidenceFingerprint===undefined?{}:{expectedEvidenceFingerprint},period),
  register:(s:string,b:{ruleCode:string;version:number;mapping:AccMapping['mapping']})=>write(s,'/mapping',b,mapping),
  preview:(s:string,b:AccCommand)=>write(s,'/preview',b,preview),
  save:(s:string,b:{draftId:string;expectedVersion:number;command:AccCommand})=>write(s,'/drafts',b,draftReceipt),
@@ -62,5 +68,7 @@ export const accApi={
  journals:(s:string,p:string)=>read(s,'/periods/'+segment(p)+'/journals',z.array(journalRow).max(1000)),
  journal:(s:string,k:string)=>read(s,'/journals/'+segment(k),journal),
  reverse:(s:string,j:string,b:{sourceEventKey:string;periodId:string;postingDate:string})=>write(s,'/journals/'+segment(j)+'/reverse',b,receipt),
+ closePreflight:async(s:string,p:string)=>{const result=await read(s,'/periods/'+segment(p)+'/close-preflight',closeObservation);if(result.periodId!==p)throw Error('ACC08_CLOSE_SCOPE_MISMATCH');return result;},
  balance:(s:string,p:string)=>read(s,'/periods/'+segment(p)+'/trial-balance',z.array(balance).max(1000)),
+ balanceExport:async(s:string,p:string)=>{const result=await read(s,'/periods/'+segment(p)+'/trial-balance-export',movementReport);movementCsv(result,p);return result;},
 };

@@ -1,3 +1,4 @@
+import {assertXpBillingRehearsalEvidence,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
 import {assertSuccessorReleaseEvidence,migrationBlobs} from './successor-release-preflight.mjs';
 // CI-only controlled two-lane rehearsal scheduler. Every historical release
 // predecessor still runs the unmodified rehearsal and produces the same evidence.
@@ -6,7 +7,7 @@ import {assertSuccessorReleaseEvidence,migrationBlobs} from './successor-release
 // predecessor worktree and recovery storage.
 // The combined evidence verifier in validate.yml remains unchanged.
 import {spawn, execFileSync} from 'node:child_process';
-import {readFileSync, writeFileSync, mkdtempSync, rmSync} from 'node:fs';
+import {readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {performance} from 'node:perf_hooks';
 import {resolve, join} from 'node:path';
@@ -119,7 +120,9 @@ export async function main() {
   let completed=false;
   try {
     await withIsolatedLanes(GROUPS,index=>{
-      const lane=join(root,'lane-'+(index+1));
+      const releases=join(root,'lane-'+(index+1),'releases');
+      mkdirSync(releases,{recursive:true});
+      const lane=join(releases,release);
       git(['worktree', 'add', '--detach',lane,release]);
       return lane;
     },async(group,lane)=>{
@@ -149,6 +152,9 @@ export async function main() {
       const observed=(proof.migrationNames??[]).filter(n=>Object.hasOwn(migrationBlobs,n)).sort();
       if(JSON.stringify(expected)!==JSON.stringify(observed))throw Error('Missing exact successor historical delta: '+entry.name);
       assertSuccessorReleaseEvidence(proof);
+      const requiresXpBilling=Object.keys(xpBillingMigrationBlobs)
+        .some(n=>delta.includes('apps/api/prisma/migrations/'+n+'/migration.sql'));
+      assertXpBillingRehearsalEvidence(proof,git(['rev-parse','HEAD^{tree}']),requiresXpBilling);
     }
     completed=true;
   } finally {

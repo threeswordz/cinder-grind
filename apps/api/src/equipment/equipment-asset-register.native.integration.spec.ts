@@ -12,20 +12,45 @@ import {ProblemDetailsFilter} from '../common/problem-details.filter';
 import {securityHeadersMiddleware} from '../common/security-headers';
 import {PrismaService} from '../prisma/prisma.service';
 import {EquipmentService} from './equipment.service';
+import {EquipmentAssetRegisterService} from './equipment-asset-register.service';
+import {ForbiddenException} from '@nestjs/common';
 import {EquipmentCustodyService} from './equipment-custody.service';
+import {ProjectAccessService} from '../projects/project-access.service';
 
-const target=new URL(process.env.DATABASE_URL??'postgresql://invalid.invalid/');
-if(process.env.GITHUB_ACTIONS!=='true'||process.env.M4_NON_PRODUCTION_CONFIRMED!=='YES'||
- !['localhost','127.0.0.1'].includes(target.hostname)||target.pathname!=='/erp_m4_jai_asset')
- throw Error('JAI_ASSET_DISPOSABLE_DB_ONLY');
+import {assertAssetFixtureEnvironment,assertAssetFixtureIdentity,type AssetFixtureIdentity} from './equipment-asset-register-native-admission';
+
+assertAssetFixtureEnvironment(process.env);
+async function assertFreshFixture(db:PrismaService){
+ const rows=await db.$queryRaw<AssetFixtureIdentity[]>`
+  SELECT current_database()::text AS database, current_setting('server_version_num') AS version,
+   pg_has_role(session_user,c.relowner,'MEMBER') AS owner,
+   (current_user=session_user) AS "sameRole",
+   current_setting('session_replication_role') AS replication,
+   EXISTS(SELECT 1 FROM pg_trigger t WHERE t.tgrelid=c.oid
+    AND t.tgname='xp_authority_runtime_guard' AND NOT t.tgisinternal
+    AND t.tgenabled IN ('O','A')
+    AND t.tgfoid='public.xp_authority_runtime_guard()'::regprocedure) AS "guardEnabled",
+   (SELECT count(*)::int FROM public.companies) AS companies,
+   (SELECT count(*)::int FROM public.users) AS users
+  FROM pg_class c WHERE c.oid='public.user_roles'::regclass`;
+ assertAssetFixtureIdentity(rows);
+}
 test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody and live scope',async()=>{
+ // Verify actual identity and zero business population before app startup.
+ const probe=new PrismaService();
+ try{await assertFreshFixture(probe);}finally{await probe.$disconnect();}
  const prior=process.env.STORAGE_ROOT,storage=await mkdtemp(join(tmpdir(),'jai-asset-'));
  process.env.STORAGE_ROOT=storage;
  const app=await NestFactory.create(AppModule,{logger:false});
  app.setGlobalPrefix('api/v1');app.use(securityHeadersMiddleware(false));app.useGlobalFilters(new ProblemDetailsFilter());
- await app.listen(0,'127.0.0.1');
- const db=app.get(PrismaService),sessions=app.get(SessionService);
  try{
+  await app.listen(0,'127.0.0.1');
+  const db=app.get(PrismaService),sessions=app.get(SessionService);
+  await assertFreshFixture(db);
+  const grants=['equipment.equipment.view','equipment.equipment.manage','equipment.custody.view','equipment.custody.manage','projects.access_all'];
+  const ids=new Map<string,string>();
+  for(const code of grants){const p=await db.permission.findUniqueOrThrow({where:{permissionCode:code}});ids.set(code,p.id);}
+  console.log('JAI_ASSET_CI_OWNER_DISPOSABLE_IDENTITY_PASS');
   const key=randomUUID().slice(0,8);
   const company=await db.company.create({data:{companyCode:'JA-'+key,companyName:'Disposable asset'}});
   const foreign=await db.company.create({data:{companyCode:'JAF-'+key,companyName:'Foreign asset'}});
@@ -36,9 +61,6 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    return db.project.create({data:{companyId:c,customerId,projectCode:code+'-'+key,projectName:code,...fields}});
   }
   const a=await project('A'),b=await project('B'),f=await project('F',foreign.id,fc.id);
-  const grants=['equipment.equipment.view','equipment.equipment.manage','equipment.custody.view','equipment.custody.manage','projects.access_all'];
-  const ids=new Map<string,string>();
-  for(const code of grants){const p=await db.permission.findUniqueOrThrow({where:{permissionCode:code}});ids.set(code,p.id);}
   async function actor(label:string,roleCode:string,codes:string[],projects:string[],c=company.id){
    const employee=await db.employee.create({data:{companyId:c,employeeCode:label+'-'+key,employeeName:label}});
    const user=await db.user.create({data:{companyId:c,employeeId:employee.id,email:label+'-'+key+'@example.invalid',displayName:label,passwordHash:'no-login'}});
@@ -46,7 +68,7 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    await db.rolePermission.createMany({data:codes.map(code=>({roleId:role.id,permissionId:ids.get(code)!})),skipDuplicates:true});
    await db.userRole.create({data:{companyId:c,userId:user.id,roleId:role.id}});
    await db.projectMember.createMany({data:projects.map(projectId=>({projectId,employeeId:employee.id,projectRole:roleCode}))});
-   const session=await sessions.create(user.id),auth=await sessions.resolve(session.sessionToken);assert.ok(auth);
+   const session=await sessions.create(user),auth=await sessions.resolve(session.sessionToken);assert.ok(auth);
    return {employee,user,role,session,auth};
   }
   const jai=await actor('Jai','PROCUREMENT_OFFICER',grants.slice(0,3),[a.id]);
@@ -121,12 +143,145 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
   assert.ok(!JSON.stringify(audit).includes('1250.25'));
   assert.equal(await db.stockTransaction.count({where:{companyId:company.id}}),stockBefore);
   assert.equal(await db.supplierInvoice.count({where:{companyId:company.id}}),apBefore);
+  // Distinct R14 custody service regression, using the admitted synthetic
+  // offline-owner fixture and the previously issued Store authority.
+  const custodyBefore=await custody.list(store.auth,a.id,tool.id);
+  assert.equal(custodyBefore.length,1);
+  assert.equal(custodyBefore[0]?.id,loan.id);
+  assert.equal(custodyBefore[0]?.returnedOn,null);
+  // R16: actual scoped custody history HTTP, including confidential borrower
+  // and location fields, must not be returned to another Company/Project or
+  // an actor without custody view. No parent Company or grant mutations.
+  const historyUrl=(await app.getUrl())+'/api/v1/equipment/custody?projectId='+a.id;
+  for(const suffix of ['', '&equipmentId='+tool.id]){
+   const allowed=await fetch(historyUrl+suffix,{headers:{Cookie:'erp_session='+jai.session.sessionToken}});
+   assert.equal(allowed.status,200);
+   assert.equal(allowed.headers.get('cache-control'),'private, no-store');
+   const history=await allowed.json() as {data:{id:string;borrowerName:string;siteLabel:string}[]};
+   assert.equal(history.data.length,1);
+   assert.equal(history.data[0]?.id,loan.id);
+   assert.equal(history.data[0]?.borrowerName,'Store');
+   assert.equal(history.data[0]?.siteLabel,'Block A');
+   for(const [who,status] of [[nancy,403],[other,403],[foreignActor,404]] as const){
+    const deniedResponse=await fetch(historyUrl+suffix,{headers:{Cookie:'erp_session='+who.session.sessionToken}});
+    assert.equal(deniedResponse.status,status);
+    assert.equal(deniedResponse.headers.get('cache-control'),'private, no-store');
+    const body=await deniedResponse.text();
+    assert.ok(!body.includes(loan.id)&&!body.includes(store.employee.id)&&!body.includes('Block A'));
+    assert.equal((JSON.parse(body) as {data?:unknown}).data,undefined);
+   }
+  }
+  console.log('EQUIPMENT_CUSTODY_COMPANY_SCOPED_HISTORY_CONFIDENTIALITY_PASS');
+  const custodyAuditWhere={companyId:company.id,entityType:'EQUIPMENT_CUSTODY',entityId:loan.id};
+  const custodyAuditBefore=await db.auditLog.findMany({where:custodyAuditWhere,orderBy:{id:'asc'}});
+  const custodyAssignment={companyId:company.id,userId:store.user.id,roleId:store.role.id};
+  const malformedCustody=await db.userRole.updateMany({where:custodyAssignment,data:{companyId:foreign.id}});
+  assert.equal(malformedCustody.count,1);
+  const custodyDenied=(error:unknown)=>error instanceof ForbiddenException &&
+   (error.getResponse() as {code?:string}).code==='EQUIPMENT_CUSTODY_DENIED';
+  try{
+   await assert.rejects(custody.projects(store.auth),custodyDenied);
+   await assert.rejects(custody.borrowers(store.auth,a.id,issued),custodyDenied);
+   await assert.rejects(custody.list(store.auth,a.id,tool.id),custodyDenied);
+   await assert.rejects(custody.checkout({auth:store.auth},{equipmentId:tool.id,projectId:a.id,
+    borrowerEmployeeId:store.employee.id,siteLabel:'Denied synthetic retry',issuedOn:issued,dueOn:due,conditionOut:'Good'}),custodyDenied);
+   await assert.rejects(custody.returnLoan({auth:store.auth},loan.id,{returnedOn:issued,conditionIn:'Good'}),custodyDenied);
+   const custodyUrl=(await app.getUrl())+'/api/v1/equipment/custody';
+   const deniedRead=await fetch(custodyUrl+'?projectId='+a.id,{headers:{Cookie:'erp_session='+store.session.sessionToken}});
+   assert.equal(deniedRead.status,403);await deniedRead.arrayBuffer();
+   const deniedReturn=await fetch(custodyUrl+'/'+loan.id+'/return',{method:'POST',
+    headers:{Cookie:'erp_session='+store.session.sessionToken,'Content-Type':'application/json','x-csrf-token':store.session.csrfToken},
+    body:JSON.stringify({returnedOn:issued.toISOString().slice(0,10),conditionIn:'Good'})});
+   assert.equal(deniedReturn.status,403);await deniedReturn.arrayBuffer();
+  }finally{
+   const restoredCustody=await db.userRole.updateMany({where:{...custodyAssignment,companyId:foreign.id},data:{companyId:company.id}});
+   assert.equal(restoredCustody.count,1);
+  }
+  assert.deepEqual(await custody.list(store.auth,a.id,tool.id),custodyBefore);
+  assert.deepEqual(await db.auditLog.findMany({where:custodyAuditWhere,orderBy:{id:'asc'}}),custodyAuditBefore);
+  console.log('EQUIPMENT_CUSTODY_ASSIGNMENT_COMPANY_DENIAL_NO_EFFECTS_PASS');
+  // Deterministic scheduling seam: the real scope check succeeds first, then
+  // genuine SessionService revocation commits before the service's lock and
+  // final authority read. No fabricated session or simulated database role.
+  const projectAccess=app.get(ProjectAccessService);
+  async function assertLateRevocation(operation:(auth:typeof store.auth)=>Promise<unknown>){
+   const session=await sessions.create(store.user);
+   const auth=await sessions.resolve(session.sessionToken);assert.ok(auth);
+   const original=projectAccess.assertAccess;
+   let revoked=false;
+   projectAccess.assertAccess=async (...args:Parameters<typeof original>)=>{
+    await original.apply(projectAccess,args);
+    if(!revoked&&args[0].sessionId===auth.sessionId){
+     revoked=true;
+     await sessions.revoke(auth);
+    }
+   };
+   try{await assert.rejects(operation(auth),custodyDenied);}
+   finally{projectAccess.assertAccess=original;}
+   assert.equal(revoked,true);
+   assert.equal(await sessions.resolve(session.sessionToken),null);
+  }
+  await assertLateRevocation(auth=>custody.returnLoan({auth},loan.id,{returnedOn:issued,conditionIn:'Good'}));
+  assert.deepEqual(await custody.list(store.auth,a.id,tool.id),custodyBefore);
+  assert.deepEqual(await db.auditLog.findMany({where:custodyAuditWhere,orderBy:{id:'asc'}}),custodyAuditBefore);
   await custody.returnLoan({auth:store.auth},loan.id,{returnedOn:issued,conditionIn:'Good'});
+  const returnedCustody=await custody.list(store.auth,a.id,tool.id);
+  assert.equal(returnedCustody.length,1);
+  assert.ok(returnedCustody[0]?.returnedOn);
+  const allCustodyAuditWhere={companyId:company.id,entityType:'EQUIPMENT_CUSTODY'};
+  const returnedAudit=await db.auditLog.findMany({where:allCustodyAuditWhere,orderBy:{id:'asc'}});
+  await assertLateRevocation(auth=>custody.checkout({auth},{equipmentId:tool.id,projectId:a.id,
+   borrowerEmployeeId:store.employee.id,siteLabel:'Denied late revocation',issuedOn:issued,dueOn:due,conditionOut:'Good'}));
+  assert.deepEqual(await custody.list(store.auth,a.id,tool.id),returnedCustody);
+  assert.deepEqual(await db.auditLog.findMany({where:allCustodyAuditWhere,orderBy:{id:'asc'}}),returnedAudit);
+  console.log('EQUIPMENT_CUSTODY_POST_LOCK_SESSION_REVOCATION_NO_EFFECTS_PASS');
   assert.equal((await req(jai,'GET',tool.id)).raw.data.currentCustody,null);
+  // Exercise the local service recheck using the previously issued authority,
+  // not merely the HTTP guard. This malformed assignment represents historical/
+  // offline-owner data and is created ONLY in the guarded disposable database.
+  const assetRegister=app.get(EquipmentAssetRegisterService);
+  const staleEdit={...initial,expectedVersionId:winner.raw.data.id};
+  const assignmentWhere={companyId:company.id,userId:jai.user.id,roleId:jai.role.id};
+  const malformed=await db.userRole.updateMany({where:assignmentWhere,data:{companyId:foreign.id}});
+  assert.equal(malformed.count,1);
+  try{
+   await assert.rejects(assetRegister.read(jai.auth,tool.id),ForbiddenException);
+   await assert.rejects(assetRegister.set({auth:jai.auth},tool.id,staleEdit),ForbiddenException);
+   assert.equal((await req(jai,'GET',tool.id)).status,403);
+  }finally{
+   const restored=await db.userRole.updateMany({where:{...assignmentWhere,companyId:foreign.id},data:{companyId:company.id}});
+   assert.equal(restored.count,1);
+  }
+  const restored=await req(jai,'GET',tool.id);
+  assert.equal(restored.status,200);
+  assert.equal(restored.raw.data.current.id,winner.raw.data.id);
+  assert.equal(restored.raw.data.history.length,3);
+  assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'EQUIPMENT_ASSET_REGISTER',entityId:tool.id}}),3);
+  // Isolate session revocation from role and Project changes: use a second
+  // previously authorized session while the original remains valid.
+  const revokedSession=await sessions.create(jai.user);
+  const revokedAuth=await sessions.resolve(revokedSession.sessionToken);assert.ok(revokedAuth);
+  const revokedActor={...jai,session:revokedSession,auth:revokedAuth};
+  assert.equal((await assetRegister.read(revokedAuth,tool.id)).canEdit,true);
+  await sessions.revoke(revokedAuth);
+  assert.equal(await sessions.resolve(revokedSession.sessionToken),null);
+  await assert.rejects(assetRegister.read(revokedAuth,tool.id),ForbiddenException);
+  await assert.rejects(assetRegister.set({auth:revokedAuth},tool.id,staleEdit),ForbiddenException);
+  assert.equal((await req(revokedActor,'GET',tool.id)).status,401);
+  assert.equal((await req(revokedActor,'POST',tool.id,staleEdit)).status,401);
+  assert.equal((await req(jai,'GET',tool.id)).raw.data.current.id,winner.raw.data.id);
+  assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'EQUIPMENT_ASSET_REGISTER',entityId:tool.id}}),3);
   await db.rolePermission.delete({where:{roleId_permissionId:{roleId:jai.role.id,permissionId:ids.get('equipment.equipment.manage')!}}});
+  await assert.rejects(assetRegister.set({auth:jai.auth},tool.id,staleEdit),ForbiddenException);
+  const afterRevocation=await assetRegister.read(jai.auth,tool.id);
+  assert.equal(afterRevocation.canEdit,false);
+  assert.equal(afterRevocation.history.length,3);
+  assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'EQUIPMENT_ASSET_REGISTER',entityId:tool.id}}),3);
   assert.equal((await req(jai,'POST',tool.id,{...initial,expectedVersionId:winner.raw.data.id})).status,403);
   await db.projectMember.updateMany({where:{projectId:a.id,employeeId:jai.employee.id},data:{isActive:false}});
   assert.equal((await req(jai,'GET',tool.id)).status,403);
+  await assert.rejects(assetRegister.read(jai.auth,tool.id),ForbiddenException);
+  assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'EQUIPMENT_ASSET_REGISTER',entityId:tool.id}}),3);
   console.log('JAI_ASSET_NATIVE_CG_CONCURRENT_VERSION_AUDIT_SCOPE_PASS');
  }finally{
   await app.close();if(prior===undefined)delete process.env.STORAGE_ROOT;else process.env.STORAGE_ROOT=prior;

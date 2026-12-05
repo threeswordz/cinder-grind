@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ ${XP_MIGRATION_DATABASE_URL+x} ]]; then
+  echo "Refusing API startup with migration credential in runtime environment." >&2
+  exit 1
+fi
 source "$(dirname "$0")/common.sh"
 
 storage_sentinel="$STORAGE_ROOT/.construction-erp-storage-ready"

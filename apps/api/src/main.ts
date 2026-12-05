@@ -8,7 +8,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { CorrelationIdMiddleware } from './common/correlation-id.middleware';
 import { corsOriginPolicy } from './common/cors-origin';
-import { serializeOperationalEvent, startupFailureReason } from './common/operational-log';
+import { safeOperationalErrorName, serializeOperationalEvent, startupFailureReason } from './common/operational-log';
 import { OperationalLoggingMiddleware } from './common/operational-logging.middleware';
 import { ProblemDetailsFilter } from './common/problem-details.filter';
 import { securityHeadersMiddleware } from './common/security-headers';
@@ -72,7 +72,7 @@ async function bootstrap(): Promise<void> {
 void bootstrap().catch((error: unknown) => {
   operationalLogger.error(
     serializeOperationalEvent('service.start.failed', {
-      errorName: error instanceof Error ? error.name : 'UnknownError',
+      errorName: safeOperationalErrorName(error),
       reason: startupFailureReason(error),
     }),
   );

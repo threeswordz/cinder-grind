@@ -52,6 +52,20 @@ if ! git diff --quiet "$RC_PREVIOUS_RELEASE_COMMIT" "$RELEASE_COMMIT" -- apps/ap
   rm -f "$previous_schema_check"
 fi
 
+xp_billing=false
+xp_billing_historical=NOT_APPLICABLE
+xp_billing_rollback=NOT_APPLICABLE
+xp_billing_runtime=NOT_APPLICABLE
+export XP_BILLING_SCHEMA_UPGRADE=NO
+if [[ "$schema_mode" == migration-aware-xp-billing-* ]]; then
+  [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$RC_ENVIRONMENT" == ci ]] ||
+    fail "XP/billing historical rehearsal requires an owned GitHub-hosted CI service"
+  xp_billing=true
+  if [[ "$schema_mode" == migration-aware-xp-billing-schema ]]; then
+    fail "XP/billing-only predecessor requires its dedicated populated rehearsal"
+  fi
+  schema_mode="migration-aware-${schema_mode#migration-aware-xp-billing-}"
+fi
 hr_accounting_successor=false
 hr_accounting_source=NOT_APPLICABLE
 hr_accounting_history=NOT_APPLICABLE
@@ -291,10 +305,16 @@ done
 mapfile -t new_migrations < <(printf '%s\n' "${new_migrations[@]}" | sort -u)
 (( ${#new_migrations[@]} > 0 )) || fail "no new forward migrations detected"
 migration_list="$(IFS=,; printf '%s' "${new_migrations[*]}")"
-node --input-type=module - "$migration_list" "$hr_accounting_successor" <<'NODE'
+node --input-type=module - "$migration_list" "$hr_accounting_successor" "$xp_billing" <<'NODE'
 import {verifySuccessorSourcePins} from './deploy/release-candidate/successor-release-preflight.mjs';
+import {verifyXpBillingCandidateSource,verifyXpBillingMigrationSource} from './deploy/release-candidate/xp-billing-release-contract.mjs';
 verifySuccessorSourcePins(process.argv[2].split(','),process.argv[3]==='true');
+verifyXpBillingMigrationSource(process.argv[2].split(','),process.argv[4]==='true');
+if(process.argv[4]==='true')verifyXpBillingCandidateSource();
 NODE
+if [[ "$xp_billing" == true && "$hr_proof" != true ]]; then
+  fail "XP/billing historical rehearsal requires the existing populated preservation path"
+fi
 if [[ "$hr_accounting_successor" == true ]]; then
   [[ "${GITHUB_ACTIONS:-}" == true && "$hr_proof" == true ]] || fail "HR/accounting successor requires historical HR proof"
   hr_accounting_source=PASS
@@ -380,9 +400,23 @@ for command_name in git node pnpm tar curl openssl; do
   command -v "$command_name" >/dev/null || fail "required command not found: $command_name"
 done
 
+versioned_previous=""
+rehearsal_current=""
+current_link_owned=false
+if [[ "$xp_billing" == true ]]; then
+  releases_dir="$(dirname "$REPO_ROOT")"
+  [[ "${releases_dir##*/}" == releases && "${REPO_ROOT##*/}" == "$RELEASE_COMMIT" ]] ||
+    fail "XP/billing rehearsal requires an inactive versioned candidate checkout"
+  versioned_previous="$releases_dir/$RC_PREVIOUS_RELEASE_COMMIT"
+  rehearsal_current="$(dirname "$releases_dir")/current"
+  [[ ! -e "$versioned_previous" && ! -L "$versioned_previous" && ! -e "$rehearsal_current" && ! -L "$rehearsal_current" ]] ||
+    fail "XP/billing rehearsal predecessor checkout or current pointer is already occupied"
+fi
+
+
 tmp_root="$(mktemp -d /tmp/construction-erp-v10e-migration.XXXXXX)"
 tool_dir="$tmp_root/pg-bin"
-previous_root="$tmp_root/previous-release"
+previous_root="${versioned_previous:-$tmp_root/previous-release}"
 storage_root="$tmp_root/documents"
 rollback_storage="$tmp_root/rollback-documents"
 recovery_root="$tmp_root/recovery"
@@ -397,6 +431,7 @@ admin_pgpass=""
 upgrade_pgpass=""
 rollback_pgpass=""
 hr_pgpass=""
+runtime_login=""
 previous_worktree=false
 created_databases=()
 
@@ -405,7 +440,7 @@ if [[ "$RC_POSTGRES_TOOL_MODE" == "docker" ]]; then
   cat > "$tool_dir/psql" <<'PSQL'
 #!/usr/bin/env bash
 set -euo pipefail
-args=(--rm --network host)
+args=(--rm -i --network host)
 if [[ -n "${PGPASSFILE:-}" ]]; then
   args+=(--volume "$PGPASSFILE:/tmp/construction-erp-pgpass:ro" --env PGPASSFILE=/tmp/construction-erp-pgpass)
 fi
@@ -514,10 +549,21 @@ cleanup_resources() {
       failed=1
     fi
   done
+  if [[ -n "$runtime_login" ]]; then
+    PGPASSFILE="$admin_pgpass" psql "$native_admin_url" --no-psqlrc --set=ON_ERROR_STOP=1 \
+      --command="DROP ROLE \"$runtime_login\"" >/dev/null 2>&1 || failed=1
+  fi
   [[ -n "$admin_pgpass" ]] && rm -f "$admin_pgpass"
   [[ -n "$upgrade_pgpass" ]] && rm -f "$upgrade_pgpass"
   [[ -n "$rollback_pgpass" ]] && rm -f "$rollback_pgpass"
   [[ -n "$hr_pgpass" ]] && rm -f "$hr_pgpass"
+  if [[ "$current_link_owned" == true ]]; then
+    if [[ -L "$rehearsal_current" && "$(readlink "$rehearsal_current")" == "$previous_root" ]]; then
+      rm -- "$rehearsal_current" || failed=1
+    else
+      failed=1
+    fi
+  fi
   if [[ "$previous_worktree" == "true" ]]; then
     git worktree remove --force "$previous_root" >/dev/null 2>&1 || failed=1
   fi
@@ -668,6 +714,79 @@ recovery_set="$(tail -n 1 "$tmp_root/recovery-create.log")"
 [[ -d "$recovery_set" ]] || fail "recovery set was not created"
 EXPECTED_RECOVERY_RELEASE_COMMIT="$recovery_release" bash "$recovery_tool_root/deploy/recovery/verify-recovery-set.sh" "$recovery_set"
 recovery_reference="$(basename "$recovery_set")"
+if [[ "$xp_billing" == true ]]; then
+  [[ "$(git -C "$previous_root" rev-parse HEAD)" == "$RC_PREVIOUS_RELEASE_COMMIT" ]] ||
+    fail "Previous release checkout changed before production preparation"
+  ln -sT -- "$previous_root" "$rehearsal_current"
+  current_link_owned=true
+fi
+
+
+runtime_url="$upgrade_url"
+if [[ "$xp_billing" == true ]]; then
+  echo "[V1.0-E migration-aware] Bind distinct disposable migration and runtime connections"
+  login="erp_rc_$run_token"
+  runtime_password="$(openssl rand -hex 24)"
+  [[ "$login" =~ ^erp_rc_[0-9a-f]{12}$ && "$runtime_password" =~ ^[0-9a-f]{48}$ ]] ||
+    fail "invalid rehearsal login identity"
+  printf '::add-mask::%s\n' "$runtime_password"
+  upgrade_acl_pgpass="$tmp_root/upgrade-pgpass"
+  native_acl_url="$(POSTGRES_RAW_URL="$upgrade_url" PGPASSFILE="$upgrade_acl_pgpass" node deploy/recovery/postgres-url.mjs)"
+  # Runner loopback is forwarded to the service container, where PostgreSQL
+  # sees its bridge address. Bind the actual connection to the runner-owned
+  # service by matching the physical cluster and just-created database OID.
+  service_id="${RC_POSTGRES_SERVICE_ID:-}"
+  [[ "$service_id" =~ ^[a-f0-9]{64}$ &&
+    "$(docker inspect --format '{{.Config.Image}}' "$service_id")" == postgres:17.11-alpine ]] ||
+    fail "XP/billing rehearsal runtime ACL requires the exact PostgreSQL service container"
+  acl_identity_query="
+    SELECT current_database() || '|' || current_setting('server_version_num') || '|' ||
+      (SELECT system_identifier FROM pg_control_system())::text || '|' || oid::text
+    FROM pg_database
+    WHERE datname=current_database() AND session_user=current_user AND pg_get_userbyid(datdba)=current_user"
+  acl_target="$(PGPASSFILE="$upgrade_acl_pgpass" psql "$native_acl_url" -X -At --set=ON_ERROR_STOP=1 --command="$acl_identity_query")"
+  service_target="$(docker exec -u postgres "$service_id" psql -X -w -At --set=ON_ERROR_STOP=1 \
+    --username construction_erp --dbname "$upgrade_database" --command="$acl_identity_query")"
+  [[ "$acl_target" =~ ^${upgrade_database}\|170011\|[0-9]+\|[0-9]+$ &&
+    "$acl_target" == "$service_target" ]] ||
+    fail "XP/billing rehearsal runtime ACL target differs from the owned PostgreSQL service"
+  # PostgreSQL client variables quote the names and value. The private input
+  # pipe avoids passing the password as a process argument.
+  {
+    printf '\\set runtime_password %s\n' "$runtime_password"
+    cat <<'SQL'
+BEGIN;
+CREATE ROLE :"runtime_login" LOGIN PASSWORD :'runtime_password'
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+REVOKE CONNECT, TEMPORARY ON DATABASE :"database_name" FROM PUBLIC;
+GRANT CONNECT ON DATABASE :"database_name" TO :"runtime_login";
+COMMIT;
+SQL
+  } | PGPASSFILE="$upgrade_acl_pgpass" psql "$native_acl_url" -X -q --set=ON_ERROR_STOP=1 \
+    --set="runtime_login=$login" --set="database_name=$upgrade_database"
+  runtime_login="$login"
+  runtime_url="$(DATABASE_URL="$upgrade_url" RUNTIME_LOGIN="$runtime_login" RUNTIME_PASSWORD="$runtime_password" node --input-type=module <<'NODE'
+const url=new URL(process.env.DATABASE_URL);
+url.username=process.env.RUNTIME_LOGIN;
+url.password=process.env.RUNTIME_PASSWORD;
+console.log(url.toString());
+NODE
+)"
+  unset runtime_password
+  printf '::add-mask::%s\n' "$runtime_url"
+
+  # The ACL includes new relations and functions. Apply the reviewed migrations
+  # offline after checking the genuine pair, then construct only the approved
+  # synthetic ACL. The real prepare-release path independently repeats the
+  # pair checks and verifies the migration status before API startup.
+  pnpm build:api
+  DATABASE_URL="$runtime_url" XP_MIGRATION_DATABASE_URL="$upgrade_url" node apps/api/scripts/verify-xp-database-pair.mjs before-migrate
+  DATABASE_URL="$upgrade_url" DEPLOYMENT_MODE=upgrade node apps/api/scripts/verify-production-target.mjs
+  DATABASE_URL="$upgrade_url" pnpm prisma:migrate:deploy
+  PGPASSFILE="$upgrade_acl_pgpass" psql "$native_acl_url" -X -q --set=ON_ERROR_STOP=1 \
+    --set="runtime_login=$runtime_login" < "$RC_DIR/xp-billing-rehearsal-runtime.sql"
+  export XP_BILLING_SCHEMA_UPGRADE=YES
+fi
 
 cat > "$production_env" <<EOF
 NODE_ENV=production
@@ -680,7 +799,7 @@ API_HOST=127.0.0.1
 API_PORT=$api_port
 WEB_ORIGIN=https://127.0.0.1:$proxy_port
 VITE_API_BASE_URL=/api/v1
-DATABASE_URL=$upgrade_url
+DATABASE_URL=$runtime_url
 STORAGE_ROOT=$storage_root
 STORAGE_DEPLOYMENT_ID=$storage_deployment_id
 DOCUMENT_UPLOAD_TEMP_ROOT=$tmp_root/uploads
@@ -697,7 +816,11 @@ chmod 600 "$production_env"
 mkdir -p "$tmp_root/uploads"
 
 echo "[V1.0-E migration-aware] Execute actual Production preparation path"
-PRODUCTION_ENV_FILE="$production_env" bash deploy/production/prepare-release.sh
+if [[ "$xp_billing" == true ]]; then
+  XP_MIGRATION_DATABASE_URL="$upgrade_url" PRODUCTION_ENV_FILE="$production_env" bash deploy/production/prepare-release.sh
+else
+  PRODUCTION_ENV_FILE="$production_env" bash deploy/production/prepare-release.sh
+fi
 
 
 
@@ -711,6 +834,7 @@ if [[ "$schema_mode" != "migration-aware-sql-only" && "$legacy_upgrade" == true 
   DATABASE_URL="$upgrade_url" node "$RC_DIR/legacy-fixture.mjs" verify "$previous_root" "$tmp_root/legacy.json" "$tmp_root/legacy-snapshot.json"
   DATABASE_URL="$upgrade_url" ERP_LEGACY_FIXTURE="$tmp_root/legacy.json" node "$RC_DIR/verify-thb-upgrade.mjs"
 fi
+if [[ "$xp_billing" == true ]]; then xp_billing_historical=PASS; fi
 if [[ "$equipment_schema" == true ]]; then
   node --test "$RC_DIR/equipment-successor-preflight.test.mjs" "$RC_DIR/equipment-successor-historical.test.mjs" "$RC_DIR/historical-snapshot.test.mjs"
   equipment_source_contract=PASS
@@ -986,6 +1110,7 @@ BOOTSTRAP_ADMIN_EMAIL="$candidate_admin_email" \
 BOOTSTRAP_ADMIN_PASSWORD='Rc-Admin-Password-2026!' \
 bash deploy/uat/runtime-acceptance.sh
 if [[ "$ss16_schema" == true ]]; then ss16_runtime=PASS; fi
+if [[ "$xp_billing" == true ]]; then xp_billing_runtime=PASS; fi
 
 echo "[V1.0-E migration-aware] Run Production-safe HTTPS smoke against upgraded previous-release data"
 openssl req -x509 -newkey rsa:2048 -nodes \
@@ -1058,6 +1183,7 @@ candidate_status=$?
 set -e
 [[ "$candidate_status" -ne 0 ]] || fail "candidate migration status unexpectedly treats pre-upgrade restore as current"
 
+export XP_BILLING_SCHEMA_UPGRADE=NO
 if [[ "$schema_mode" != "migration-aware-sql-only" ]]; then
   if [[ "$legacy_upgrade" == true ]]; then
     HR_ACCOUNTING_SUCCESSOR_UPGRADE=NO SS16_SCHEMA_UPGRADE=NO PUR07_SCHEMA_UPGRADE=NO PUR01_SCHEMA_UPGRADE=NO PUR12_SCHEMA_UPGRADE=NO PUR04_SCHEMA_UPGRADE=NO PM02_SCHEMA_UPGRADE=NO FM02_SCHEMA_UPGRADE=NO MATERIAL_UOM_STAGE_C_SCHEMA_UPGRADE=NO MATERIAL_UOM_EFFECT_SCHEMA_UPGRADE=NO MATERIAL_UOM_SCHEMA_UPGRADE=NO SUBCONTRACT_PHYSICAL_SCHEMA_UPGRADE=NO TRANSFER_SCHEMA_UPGRADE=NO RECEIVING_SCHEMA_UPGRADE=NO SITE_ISSUE_SCHEMA_UPGRADE=NO MATERIAL_PLAN_ISSUE_SCHEMA_UPGRADE=NO MATERIAL_PLAN_SCHEMA_UPGRADE=NO MATERIAL_REQUEST_SCHEMA_UPGRADE=NO HR_SCHEMA_UPGRADE=NO HR_DOCUMENT_SCHEMA_UPGRADE=NO STOCK_COUNT_SCHEMA_UPGRADE=NO DATABASE_URL="$rollback_url" node "$RC_DIR/legacy-fixture.mjs" verify "$previous_root" "$tmp_root/legacy.json" "$tmp_root/legacy-snapshot.json"
@@ -1080,6 +1206,11 @@ if [[ "$schema_mode" != "migration-aware-sql-only" ]]; then
   api_pid=""
 fi
 
+if [[ "$xp_billing" == true ]]; then
+  xp_billing_rollback=PASS
+  [[ "$xp_billing_historical" == PASS && "$xp_billing_runtime" == PASS ]] ||
+    fail "XP/billing historical preservation or restricted runtime evidence is incomplete"
+fi
 if [[ "$equipment_schema" == true ]]; then
   RC_NON_PRODUCTION_CONFIRMED=YES DATABASE_URL="$rollback_url" node "$RC_DIR/equipment-integrated-recovery.mjs" rollback "$previous_root" "$tmp_root/equipment-predecessor.json"
   equipment_paired=PASS
@@ -1123,7 +1254,8 @@ node - "$RC_EVIDENCE_FILE" "$RELEASE_COMMIT" "$RC_PREVIOUS_RELEASE_COMMIT" "$RC_
   "$ci_job" "$ci_repository" "$migration_list" "$schema_mode" "$legacy_upgrade" \
   "$equipment_schema" "$equipment_source_contract" "$equipment_historical" "$equipment_paired" "$equipment_hr_recovery" "$equipment_calendar" \
   "$ss16_schema" "$ss16_source" "$ss16_history" "$ss16_recovery" "$ss16_rollback" "$ss16_runtime" \
-  "$hr_accounting_successor" "$hr_accounting_source" "$hr_accounting_history" "$hr_accounting_rollback" <<'NODE'
+  "$hr_accounting_successor" "$hr_accounting_source" "$hr_accounting_history" "$hr_accounting_rollback" \
+  "$xp_billing" "$xp_billing_historical" "$xp_billing_rollback" "$xp_billing_runtime" "$(git rev-parse 'HEAD^{tree}')" <<'NODE'
 const { writeFileSync } = require('node:fs');
 const [
   path, releaseCommit, previousReleaseCommit, environment, recoveryReference,
@@ -1134,6 +1266,7 @@ const [
   equipmentPairedRecovery, equipmentExternalHrKeyAndDocumentRecovery, equipmentInstalledCalendarProof,
   ss16Schema,ss16SourceContract,ss16HistoricalPreservation,ss16InstalledRecovery,ss16RollbackAbsence,ss16RuntimeAcceptance,
   hrAccounting,hrAccountingSource,hrAccountingHistory,hrAccountingRollback,
+  xpBilling,xpBillingHistorical,xpBillingRollback,xpBillingRuntime,releaseTree,
 ] = process.argv.slice(2);
 const nullable = (value) => value === '' ? null : value;
 const peelPurchasing=(mode,layer)=>{
@@ -1236,6 +1369,10 @@ writeFileSync(path, JSON.stringify({
   ...(equipmentSchema === 'true' ? {equipmentSourceContractTests,equipmentHistoricalPreservation,equipmentPairedRecovery,equipmentExternalHrKeyAndDocumentRecovery,equipmentInstalledCalendarProof} : {}),
   ...(ss16.present ? {ss16SourceContract,ss16HistoricalPreservation,ss16InstalledRecovery,ss16RollbackAbsence,ss16RuntimeAcceptance} : {}),
   ...(hrAccounting==='true'?{hrAccountingSuccessor:{sourceContract:hrAccountingSource,historicalPreservation:hrAccountingHistory,rollbackAbsence:hrAccountingRollback,migrationBlobs:{"20261129050000_hr02_attendance_foundation":"a163ccc7ce292829b6ee3c5ac5daf483c8f15332","20261129060000_acc01_gl_foundation":"d5290371b6b82594509ad140b622c2ae7c4b84f3","20261129070000_hr03_request_foundation":"004646d5ef8a5d2a2d6286de77e5d5e320a9c7aa","20261129071000_hr03_return_resubmission":"59661e5dae1460e6fe3562e9876a62378c1936e2","20261129080000_acc01_draft_snapshots":"8d476063b4e2cf87ef83c47ba0238db798382b94","20261129090000_acc01_synthetic_mapping_registry":"21de33917d91192cbfd8e1926e5e65263c523816","20261129100000_hr03_actual_overtime_evidence":"377e38eec8a5432c295e5748bf767402a2d41a75"}}}:{}),
+  ...(xpBilling==='true' ? {xpBilling:{
+    releaseTree,historicalPreservation:xpBillingHistorical,rollbackPreservation:xpBillingRollback,
+    restrictedRuntimeAcceptance:xpBillingRuntime,
+  }} : {}),
   forwardOnlyNewMigrations: 'PASS',
   migrationNames: migrationList.split(',').filter(Boolean),
   freshMigration: 'PASS',

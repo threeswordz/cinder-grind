@@ -1,0 +1,58 @@
+// NANCY-07: execute pinned application services with disposable SQLite delegate seams.
+// No live grants, stock changes, finance posting, Nest bootstrap or PostgreSQL claims.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {DatabaseSync} from 'node:sqlite';
+const root=fileURLToPath(new URL('../../apps/api/src/',import.meta.url));
+const ts=createRequire(new URL('../../apps/api/package.json',import.meta.url))('typescript');
+const pins={'inventory/stock-count-schedule.service.ts':'3d8d9f5153cfc96836c3a78de861aa5077a94961','inventory/stock-count-schedule-contract.ts':'0289f4015d6a3afb69a76ccb962bfe5e41460c27','projects/project-access.service.ts':'915aa4c6933c4828f74be7aee1feebf03c080652','authorization/project-scope.service.ts':'8ede6aa4012bd26c5ecb43706e2e26acac1449bd','authorization/authorization.service.ts':'547596459d30f13f1dc8cf5a4637d8553ca4efff'};
+class FixtureException extends Error{constructor(body){super(body.code);this.body=body;}}
+const common={Injectable:()=>x=>x,...Object.fromEntries(['ConflictException','ForbiddenException','NotFoundException','UnprocessableEntityException'].map(k=>[k,class extends FixtureException{}]))};
+const loaded=new Map();
+function load(path){
+ if(loaded.has(path))return loaded.get(path);
+ const b=readFileSync(resolve(root,path));assert.equal(createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex'),pins[path]);
+ const r=ts.transpileModule(b.toString(),{fileName:path,reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}});assert.deepEqual(r.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error),[]);
+ const module={exports:{}};const require=id=>{if(id==='@nestjs/common')return common;if(id==='@prisma/client')return {Prisma:{TransactionIsolationLevel:{Serializable:'Serializable'}}};assert.ok(id.startsWith('.'));const full=resolve(root,dirname(path),id+'.ts');assert.ok(full.startsWith(root));return load(full.slice(root.length));};
+ new Function('require','module','exports',r.outputText)(require,module,module.exports);loaded.set(path,module.exports);return module.exports;
+}
+const {StockCountScheduleService}=load('inventory/stock-count-schedule.service.ts');
+const {ProjectAccessService}=load('projects/project-access.service.ts');
+const {ProjectScopeService}=load('authorization/project-scope.service.ts');
+const {AuthorizationService}=load('authorization/authorization.service.ts');
+const uuid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const company=uuid(1),project=uuid(2),warehouse=uuid(3),foreign=uuid(4),view='inventory.stock_count.view',all='projects.access_all';
+const body={materialCategory:'Cement',firstDueDate:'2026-11-29',intervalDays:14,status:'ACTIVE',reason:'Synthetic schedule'};
+function fixture(t){
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());db.exec('CREATE TABLE audit(id TEXT PRIMARY KEY, company TEXT, entity TEXT, kind TEXT, action TEXT, actor TEXT, occurred TEXT, payload TEXT); CREATE TABLE stock(id TEXT PRIMARY KEY,qty TEXT); CREATE TABLE finance(id TEXT PRIMARY KEY,amount TEXT); INSERT INTO stock VALUES (\'SYN\',\'10.0000\'); INSERT INTO finance VALUES (\'SYN\',\'25.00\');');
+ const roles={nancy:'FINANCE_MANAGER',store:'STOREKEEPER',pm:'PROJECT_MANAGER',foreman:'PROJECT_ENGINEER',other:'FINANCE_MANAGER',unassigned:'STOREKEEPER'};
+ const actors=Object.fromEntries(Object.entries(roles).map(([k,role],i)=>[k,{userId:uuid(10+i),companyId:k==='other'?foreign:company,sessionId:uuid(40+i),roleCodes:[role],permissions:k==='nancy'||k==='unassigned'?[view,all]:[view]}]));
+ const state={revoked:false,inactive:false,roleInactive:false,roleForeign:false,dropView:false,dropAll:true,wrongWarehouse:false,failAudit:false};let active=false,seq=100;const locks=[];
+ const find=(id,c)=>Object.entries(actors).find(([,a])=>a.userId===id&&a.companyId===c);
+ const tx={userSession:{async findFirst({where:w}){assert.equal(w.revokedAt,null);assert.ok(w.expiresAt.gt instanceof Date);assert.equal(w.user.isActive,true);assert.equal(w.user.company.isActive,true);const found=find(w.userId,w.user.companyId);if(!found||found[1].sessionId!==w.id||state.revoked)return null;const [k,a]=found;return {user:{employee:{companyId:a.companyId,isActive:!state.inactive},userRoles:[{role:{companyId:state.roleForeign?foreign:a.companyId,isActive:!state.roleInactive,roleCode:roles[k],rolePermissions:[...(state.dropView?[]:[view]),...(a.permissions.includes(all)&&!state.dropAll?[all]:[])].map(permissionCode=>({permission:{permissionCode}}))}}]}};}},
+ user:{async findFirst({where:w}){const found=find(w.id,w.companyId);assert.equal(w.isActive,true);return found?{employee:{id:found[1].userId,companyId:w.companyId,isActive:!state.inactive}}:null;}},
+ project:{async findFirst({where:w}){if(w.AND){const [s,p]=w.AND;return p.id===project&&s.companyId===company&&!s.id&&(!s.members||[actors.nancy.userId,actors.store.userId,actors.pm.userId,actors.foreman.userId].includes(s.members.some.employeeId))?{id:project}:null;}return w.id===project&&w.companyId===company?{id:project}:null;}},
+ warehouse:{async findFirst({where:w}){assert.deepEqual(w,{id:warehouse,companyId:company,projectId:project,isActive:true,isSiteWarehouse:true,project:{isActive:true}});return state.wrongWarehouse?null:{id:warehouse,projectId:project,warehouseCode:'SYN_SITE'};}},
+ material:{async count({where:w}){assert.equal(active,true);assert.equal(w.companyId,company);assert.equal(w.isActive,true);return ['Cement',null].includes(w.materialCategory)?1:0;}},
+ auditLog:{async findMany({where:w,take}){assert.deepEqual(w,{companyId:company,entityType:'STOCK_COUNT_SCHEDULE',entityId:warehouse,action:'SET'});assert.equal(take,5001);return db.prepare('SELECT * FROM audit WHERE company=? AND entity=? AND kind=? AND action=? ORDER BY id DESC LIMIT ?').all(w.companyId,w.entityId,w.entityType,w.action,take).map(r=>({id:r.id,action:r.action,actorUserId:r.actor,occurredAt:new Date(r.occurred),newValues:JSON.parse(r.payload)}));}},
+ async $executeRawUnsafe(sql,key){assert.equal(active,true);assert.equal(sql,'SELECT pg_advisory_xact_lock(hashtext($1))');locks.push(key);return 0;},
+ async $transaction(fn,options){assert.deepEqual(options,{isolationLevel:'Serializable',timeout:30000});assert.equal(active,false);active=true;db.exec('BEGIN');try{const result=await fn(tx);db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}finally{active=false;}}};
+ const audit={async record(e,transaction){assert.equal(active,true);assert.equal(transaction,tx);assert.equal(e.auth.userId,actors.nancy.userId);assert.equal(e.entityType,'STOCK_COUNT_SCHEDULE');assert.equal(e.entityId,warehouse);assert.equal(e.action,'SET');assert.equal(e.newValues.effect,'SITE_COUNT_CALENDAR_ONLY_NO_QUANTITY_OR_FINANCE');db.prepare('INSERT INTO audit VALUES(?,?,?,?,?,?,?,?)').run(uuid(seq++),e.auth.companyId,e.entityId,e.entityType,e.action,e.auth.userId,'2026-11-22T12:00:00.000Z',JSON.stringify(e.newValues));if(state.failAudit)throw Error('SYN_AUDIT_FAILURE');}};
+ const svc=new StockCountScheduleService(tx,new ProjectAccessService(tx,new ProjectScopeService(new AuthorizationService())),audit);
+ const snapshot=()=>JSON.stringify(['audit','stock','finance'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY id').all()));
+ return {db,actors,state,locks,snapshot,read:(role='store',asOf='2026-11-30')=>svc.read(actors[role],project,warehouse,asOf),set:(role='nancy',input=body,previous=null)=>svc.set({auth:actors[role]},project,warehouse,input,previous)};
+}
+const rejects=(fn,code)=>assert.rejects(fn,e=>e.message===code);
+const unchanged=async(f,fn,code)=>{const before=f.snapshot();await rejects(fn,code);assert.equal(f.snapshot(),before);};
+test('Nancy sets cadence, Store and PM read same persisted schedule, Nancy pauses using exact prior event',async t=>{const f=fixture(t);assert.deepEqual((await f.read()).schedules,[]);const first=await f.set();assert.equal(first.version,1);assert.equal(first.financeWriteOffAuthorized,false);const a=await f.read(),b=await f.read('pm');assert.deepEqual(a,b);assert.equal(a.schedules[0].nextDueDate,'2026-12-13');assert.equal(a.schedules[0].changedByUserId,f.actors.nancy.userId);assert.equal(a.completedPhysicalCountsAssessed,false);const id=a.schedules[0].lastEventId;await f.set('nancy',{...body,status:'PAUSED'},id);const c=await f.read();assert.equal(c.schedules[0].version,2);assert.equal(c.schedules[0].nextDueDate,null);assert.equal(f.db.prepare('SELECT count(*) n FROM audit').get().n,2);assert.equal(f.db.prepare('SELECT qty FROM stock').get().qty,'10.0000');assert.equal(f.db.prepare('SELECT amount FROM finance').get().amount,'25.00');assert.deepEqual(f.locks,Array(2).fill('stock-count-schedule:'+company+':'+warehouse+':Cement'));});
+test('Store, PM and Foreman cannot change a populated schedule; Foreman cannot read',async t=>{const f=fixture(t);await f.set();for(const role of ['store','pm','foreman'])await unchanged(f,()=>f.set(role),'COUNT_SCHEDULE_LIVE_PERMISSION_DENIED');await unchanged(f,()=>f.read('foreman'),'COUNT_SCHEDULE_LIVE_PERMISSION_DENIED');});
+test('Foreign Company and stale access_all cannot read populated schedule',async t=>{const f=fixture(t);await f.set();await unchanged(f,()=>f.read('other'),'PROJECT_NOT_FOUND');await unchanged(f,()=>f.read('unassigned'),'PROJECT_ACCESS_DENIED');});
+test('Revoked session, inactive Employee or role, foreign role and removed view deny writes and reads',async t=>{for(const key of ['revoked','inactive','roleInactive','roleForeign','dropView']){const f=fixture(t);await f.set();f.state[key]=true;await unchanged(f,()=>f.set(),'COUNT_SCHEDULE_LIVE_PERMISSION_DENIED');await unchanged(f,()=>f.read(),'COUNT_SCHEDULE_LIVE_PERMISSION_DENIED');}});
+test('Stale prior version and unknown category never append; unclassified category has independent chain',async t=>{const f=fixture(t);await f.set();await unchanged(f,()=>f.set(),'COUNT_SCHEDULE_STALE_VERSION');await unchanged(f,()=>f.set('nancy',{...body,materialCategory:'Unknown'}),'COUNT_SCHEDULE_CATEGORY_NOT_IN_MASTER');await f.set('nancy',{...body,materialCategory:null});const a=await f.read();assert.equal(a.schedules.length,2);assert.ok(a.schedules.every(x=>x.version===1));assert.equal(f.locks.at(-1),'stock-count-schedule:'+company+':'+warehouse+':<UNCATEGORIZED>');});
+test('Audit insertion failure rolls back first append and later revision with unchanged stock and finance',async t=>{const f=fixture(t);f.state.failAudit=true;await unchanged(f,()=>f.set(),'SYN_AUDIT_FAILURE');f.state.failAudit=false;await f.set();const prior=(await f.read()).schedules[0].lastEventId;f.state.failAudit=true;await unchanged(f,()=>f.set('nancy',{...body,intervalDays:7},prior),'SYN_AUDIT_FAILURE');assert.equal((await f.read()).schedules[0].intervalDays,14);});
+test('Wrong site and tampered audit chain block both readback and append',async t=>{const f=fixture(t);await f.set();f.state.wrongWarehouse=true;await unchanged(f,()=>f.read(),'COUNT_SCHEDULE_ACTIVE_SITE_WAREHOUSE_REQUIRED');await unchanged(f,()=>f.set(),'COUNT_SCHEDULE_ACTIVE_SITE_WAREHOUSE_REQUIRED');f.state.wrongWarehouse=false;const row=f.db.prepare('SELECT id,payload FROM audit').get();f.db.prepare('UPDATE audit SET payload=? WHERE id=?').run(JSON.stringify({...JSON.parse(row.payload),previousEventId:uuid(999)}),row.id);await unchanged(f,()=>f.read(),'COUNT_SCHEDULE_AUDIT_CHAIN_INVALID');await unchanged(f,()=>f.set(),'COUNT_SCHEDULE_AUDIT_CHAIN_INVALID');});

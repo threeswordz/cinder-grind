@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { access, lstat, mkdir, rm } from 'node:fs/promises';
+import { access, lstat, mkdir, rm, open } from 'node:fs/promises';
 import { constants, createReadStream, createWriteStream } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -195,4 +195,26 @@ export class DocumentUploadCleanupInterceptor implements NestInterceptor {
       };
     });
   }
+}
+
+// Read a bounded, managed temporary file without following a symlink or
+// allocating against the configurable (potentially very large) upload limit.
+export async function readBoundedUploadedDocument(file:UploadedDocumentFile,maxBytes:number):Promise<Buffer>{
+ if(!Number.isSafeInteger(maxBytes)||maxBytes<1||!Number.isSafeInteger(file.size)||file.size<1||file.size>maxBytes)throw new Error('XP_UPLOAD_SIZE_INVALID');
+ if(!file.path)throw new Error('XP_UPLOAD_TEMP_REQUIRED');
+ const fd=await open(assertManagedTempPath(file.path),constants.O_RDONLY|constants.O_NOFOLLOW);
+ try{
+  const stat=await fd.stat();
+  if(!stat.isFile()||stat.size!==file.size)throw new Error('XP_UPLOAD_SIZE_CHANGED');
+  const bytes=Buffer.alloc(file.size);
+  let offset=0;
+  while(offset<bytes.length){
+   const r=await fd.read(bytes,offset,bytes.length-offset,offset);
+   if(r.bytesRead===0)throw new Error('XP_UPLOAD_SIZE_CHANGED');
+   offset+=r.bytesRead;
+  }
+  const extra=Buffer.alloc(1);
+  if((await fd.read(extra,0,1,offset)).bytesRead!==0)throw new Error('XP_UPLOAD_SIZE_CHANGED');
+  return bytes;
+ }finally{await fd.close();}
 }

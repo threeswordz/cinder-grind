@@ -20,7 +20,7 @@ export async function materialUomFixture(db: PrismaService) {
     if (definitions.length !== permissions.length) throw Error('Missing material-UOM capability');
     await db.rolePermission.createMany({ data: definitions.map(p => ({ roleId: role.id, permissionId: p.id })) });
     await db.userRole.create({ data: { companyId, userId: user.id, roleId: role.id } });
-    const session = await sessions.create(user.id), auth = await sessions.resolve(session.sessionToken);
+    const session = await sessions.create(user), auth = await sessions.resolve(session.sessionToken);
     if (!auth) throw Error('Synthetic UOM session missing');
     return { employee: e, user, role, session, auth, password };
   }

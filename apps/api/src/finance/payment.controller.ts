@@ -2,10 +2,12 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
   UnprocessableEntityException,
   UseGuards,
@@ -41,6 +43,13 @@ function contextOf(r: AuthenticatedRequest) {
     auth: authOf(r),
     ...(r.correlationId ? { correlationId: r.correlationId } : {}),
   };
+}
+
+function reviewPin(input: Record<string, unknown>): string | undefined {
+  if (input.expectedReviewPin === undefined) return undefined;
+  const value = input.expectedReviewPin;
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw new UnprocessableEntityException({code:'PAYMENT_REVIEW_PIN_INVALID'});
+  return value;
 }
 
 function direction(input: Record<string, unknown>): PaymentDirection {
@@ -149,6 +158,28 @@ export class PaymentController {
     };
   }
 
+  @Post('projects/:projectId/payments/allocated-draft')
+  @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
+  @RequirePermissions('finance.payment.view', 'finance.payment.create', 'finance.payment.edit')
+  async createAllocated(
+    @Req() r: AuthenticatedRequest,
+    @Param('projectId', new ParseUUIDPipe({ version: '4' })) projectId: string,
+    @Body() body: unknown,
+  ) {
+    const input = financeObject(body);
+    return { data: await this.service.createAllocated(contextOf(r), projectId.toLowerCase(), {
+      direction: direction(input),
+      paymentDate: financeDate(input, 'paymentDate')!,
+      supplierId: financeUuid(input, 'supplierId', true),
+      customerId: financeUuid(input, 'customerId', true),
+      subcontractorId: financeUuid(input, 'subcontractorId', true),
+      amount: financePositiveDecimal(input, 'amount'),
+      paymentMethod: financeNullableString(input, 'paymentMethod', 120),
+      reference: financeNullableString(input, 'reference', 200),
+      createKey: financeString(input, 'createKey', 120),
+    }, { targetType: targetType(input), targetId: financeUuid(input, 'targetId')! }) };
+  }
+
   @Patch('payments/:paymentId')
   @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
   @RequirePermissions('finance.payment.view', 'finance.payment.edit')
@@ -230,6 +261,37 @@ export class PaymentController {
     };
   }
 
+  @Get('projects/:projectId/supplier-invoices/:invoiceId/payment-evidence')
+  @Header('Cache-Control','private, no-store')
+  @UseGuards(AuthGuard,PermissionGuard)
+  @RequirePermissions('finance.ap.view','finance.payment.view')
+  async supplierEvidence(@Req() r:AuthenticatedRequest,
+    @Param('projectId',new ParseUUIDPipe({version:'4'})) projectId:string,
+    @Param('invoiceId',new ParseUUIDPipe({version:'4'})) invoiceId:string) {
+    return {data:await this.service.supplierEvidence(contextOf(r),projectId.toLowerCase(),invoiceId.toLowerCase())};
+  }
+
+  @Get('projects/:projectId/payment-runs')
+  @Header('Cache-Control','private, no-store')
+  @UseGuards(AuthGuard, PermissionGuard)
+  @RequirePermissions('finance.payment.view')
+  async recentRuns(@Req() r: AuthenticatedRequest,
+    @Param('projectId', new ParseUUIDPipe({version:'4'})) projectId: string,
+    @Query('after') after?:unknown) {
+    return {data:await this.service.recentRuns(contextOf(r),projectId.toLowerCase(),after)};
+  }
+
+  @Post('projects/:projectId/payment-run/submit')
+  @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
+  @RequirePermissions('finance.payment.view', 'finance.payment.submit')
+  async submitRun(
+    @Req() r: AuthenticatedRequest,
+    @Param('projectId', new ParseUUIDPipe({version:'4'})) projectId: string,
+    @Body() body: unknown,
+  ) {
+    return {data: await this.service.submitRun(contextOf(r), projectId.toLowerCase(), body)};
+  }
+
   @Post('payments/:paymentId/submit')
   @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
   @RequirePermissions('finance.payment.view', 'finance.payment.submit')
@@ -246,6 +308,7 @@ export class PaymentController {
         paymentId,
         financeString(input, 'workflowCode', 80),
         financeString(input, 'actionKey', 120),
+        reviewPin(input),
       ),
     };
   }
@@ -266,6 +329,7 @@ export class PaymentController {
         paymentId,
         financeString(input, 'actionKey', 120),
         financeNullableString(input, 'comment', 5000) ?? undefined,
+        reviewPin(input),
       ),
     };
   }
@@ -286,6 +350,7 @@ export class PaymentController {
         paymentId,
         financeString(input, 'actionKey', 120),
         financeNullableString(input, 'comment', 5000) ?? undefined,
+        reviewPin(input),
       ),
     };
   }
@@ -306,6 +371,7 @@ export class PaymentController {
         paymentId,
         financeString(input, 'actionKey', 120),
         financeString(input, 'reason', 5000),
+        reviewPin(input),
       ),
     };
   }

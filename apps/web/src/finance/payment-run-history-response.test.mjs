@@ -1,0 +1,9 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parsePaymentRunHistory as parse} from './payment-run-history-response.ts';
+const project='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',group='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',member='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const fixture=()=>({data:{projectId:project,hasMore:false,runs:[{id:group,submittedAt:'2026-12-03T12:00:00.000Z',workflowCode:'PAY',members:[{paymentId:member,paymentNumber:'PAY-1',amount:'90071992547409.93',currencyCode:'THB',state:'APPROVED'}]}]}});
+test('exact response keeps decimal string and valid state unchanged',()=>{const r=fixture();assert.deepEqual(parse(r,project),r);assert.notEqual(parse(r,project).data,r.data);});
+test('missing data, foreign Project and extra confidential evidence fail closed',()=>{for(const r of [{},null,{data:{...fixture().data,projectId:member}},{data:{...fixture().data,actionKey:'private'}}])assert.throws(()=>parse(r,project),/PAYMENT_RUN_HISTORY_INVALID/);});
+test('invalid dates, duplicate identities, malformed amount, state and currency denied',()=>{for(const change of [r=>r.data.runs[0].submittedAt='2026-02-30',r=>r.data.runs.push(r.data.runs[0]),r=>r.data.runs[0].members.push(r.data.runs[0].members[0]),...['1.001','-1','0','1e3'].map(v=>r=>r.data.runs[0].members[0].amount=v),r=>r.data.runs[0].members[0].state='DRAFT',r=>r.data.runs[0].members[0].currencyCode='USD',r=>r.data.runs[0].members[0].approvalInstanceId=group]){const r=fixture();change(r);assert.throws(()=>parse(r,project),/PAYMENT_RUN_HISTORY_INVALID/);}});
+test('empty and bounded complete result are distinct from a truncated response',()=>{assert.deepEqual(parse({data:{projectId:project,hasMore:false,runs:[]}},project).data.runs,[]);const r=fixture();r.data.hasMore=true;assert.throws(()=>parse(r,project),/PAYMENT_RUN_HISTORY_INVALID/);});

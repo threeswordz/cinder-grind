@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Alert,
+  Button,
   Card,
   CardContent,
   Chip,
@@ -19,9 +20,57 @@ import {
   paymentApi,
   retentionApi,
 } from '../api/finance';
+import { filterFinanceBalances, isBalanceListFilter, summarizeFinanceBalances, type BalanceListFilter } from './finance-balance-summary';
+
+import { summarizeRetention, retentionBalanceAvailable } from './retention-summary';
+import {SupplierEvidencePanel} from './SupplierEvidencePanel';
+import { reconcileCashFlowRegister } from './cash-flow-reconcile';
+import {reconcileCashFlowDisplay} from './cash-flow-display-readback';
+import {freshPaymentRead} from './payment-action-context';
 
 function money(currency: string, value: string | null | undefined) {
   return currency + ' ' + (value ?? '0.00');
+}
+
+function BalanceSummary({ rows, label='approved invoices' }: { rows: Parameters<typeof summarizeFinanceBalances>[0]; label?:string }) {
+  const totals = summarizeFinanceBalances(rows);
+  if (totals === null) {
+    return <Alert severity="warning">Balance totals unavailable: the invoice response is inconsistent.</Alert>;
+  }
+  return (
+    <Stack spacing={1}>
+      {totals.map((total) => (
+        <Stack key={total.currencyCode} spacing={0.5} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1.5 }}>
+          <Typography fontWeight={600}>{total.currencyCode} · {total.count} {label}</Typography>
+          <Typography variant="body2">Invoice total: {money(total.currencyCode, total.invoiceAmount)}</Typography>
+          <Typography variant="body2">Allocated: {money(total.currencyCode, total.allocatedAmount)}</Typography>
+          <Typography variant="body2" fontWeight={600}>Outstanding: {money(total.currencyCode, total.outstandingAmount)}</Typography>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
+function RetentionSummary({ rows }: { rows: Parameters<typeof summarizeRetention>[0] }) {
+  const totals = summarizeRetention(rows);
+  if (totals === null) return <Alert severity="warning">Retention totals unavailable: inconsistent records.</Alert>;
+  return (
+    <Stack spacing={1}>
+      {totals.map(total => (
+        <Stack key={total.currencyCode} spacing={0.5}>
+          <Typography fontWeight={600}>{total.currencyCode} · {total.verifiedCount} rows with available balances</Typography>
+          {total.complete ? (
+            <Typography variant="body2">Retention balance: {money(total.currencyCode, total.verifiedSubtotal)}</Typography>
+          ) : (
+            <Alert severity="warning">
+              {total.unavailableCount} rows have unavailable balances. Full total unavailable.
+              {total.verifiedSubtotal !== null ? ' Available-balance subtotal: ' + money(total.currencyCode, total.verifiedSubtotal) : ''}
+            </Alert>
+          )}
+        </Stack>
+      ))}
+    </Stack>
+  );
 }
 
 export function FinanceReportingWorkspace({
@@ -37,6 +86,10 @@ export function FinanceReportingWorkspace({
   const [projectId, setProjectId] = useState('');
   const [cashFromDate, setCashFromDate] = useState('');
   const [cashToDate, setCashToDate] = useState('');
+  const [invoiceSearch, setInvoiceSearch] = useState('');
+  const [evidenceInvoice,setEvidenceInvoice]=useState('');
+  useEffect(()=>{setEvidenceInvoice('');},[projectId,canAp,canPayment]);
+  const [balanceFilter, setBalanceFilter] = useState<BalanceListFilter>('all');
 
   const projects = useQuery({
     queryKey: [
@@ -54,36 +107,39 @@ export function FinanceReportingWorkspace({
           : canAr
             ? clientFinanceApi.accountsReceivableProjects()
             : clientFinanceApi.accountsPayableProjects(),
-    enabled: hasAccess,
+    enabled: hasAccess,retry:false,refetchOnMount:'always',refetchOnWindowFocus:'always',
   });
+  const projectRows=freshPaymentRead(projects,hasAccess);
+  const projectReadable=!!projectRows?.some(p=>p.id===projectId);
 
   useEffect(() => {
-    const rows = projects.data?.data ?? [];
+    if(!projectRows)return;
+    const rows = projectRows;
     if (!projectId && rows[0]) setProjectId(rows[0].id);
     if (projectId && !rows.some((project) => project.id === projectId)) {
       setProjectId(rows[0]?.id ?? '');
     }
-  }, [projectId, projects.data]);
+  }, [projectId, projectRows]);
 
   const ap = useQuery({
     queryKey: ['v06e-report-ap', projectId],
     queryFn: () => clientFinanceApi.accountsPayable(projectId),
-    enabled: canAp && Boolean(projectId),
+    enabled: canAp && projectReadable,
   });
   const ar = useQuery({
     queryKey: ['v06e-report-ar', projectId],
     queryFn: () => clientFinanceApi.accountsReceivable(projectId),
-    enabled: canAr && Boolean(projectId),
+    enabled: canAr && projectReadable,
   });
   const payments = useQuery({
     queryKey: ['v06e-report-payments', projectId],
     queryFn: () => paymentApi.list(projectId),
-    enabled: canPayment && Boolean(projectId),
+    enabled: canPayment && projectReadable,retry:false,refetchOnMount:'always',refetchOnWindowFocus:'always',
   });
   const retention = useQuery({
     queryKey: ['v06e-report-retention', projectId],
     queryFn: () => retentionApi.list(projectId),
-    enabled: canRetention && Boolean(projectId),
+    enabled: canRetention && projectReadable,
   });
   const cashFlow = useQuery({
     queryKey: [
@@ -97,7 +153,7 @@ export function FinanceReportingWorkspace({
         ...(cashFromDate ? { fromDate: cashFromDate } : {}),
         ...(cashToDate ? { toDate: cashToDate } : {}),
       }),
-    enabled: canPayment && Boolean(projectId),
+    enabled: canPayment && projectReadable,retry:false,refetchOnMount:'always',refetchOnWindowFocus:'always',
   });
 
   if (!hasAccess) {
@@ -108,12 +164,18 @@ export function FinanceReportingWorkspace({
       </Alert>
     );
   }
-  if (projects.isLoading) return <CircularProgress />;
+  if(!projectRows)return projects.isError||projects.isPaused?<Alert severity="error">Finance Project access unavailable. <Button onClick={()=>void projects.refetch()}>Retry</Button></Alert>:<CircularProgress />;
 
   const reportErrors = [ap, ar, payments, retention, cashFlow].some(
     (query) => query.isError,
   );
-  const cash = cashFlow.data?.data;
+  const cash = freshPaymentRead(cashFlow,canPayment&&projectReadable);
+  const paymentRows=freshPaymentRead(payments,canPayment&&projectReadable);
+  const cashReconciled = cash !== undefined && reconcileCashFlowRegister(projectId,cash,paymentRows,cashFromDate,cashToDate) && reconcileCashFlowDisplay(cash.rows,paymentRows);
+  const apRows = canAp && ap.isSuccess ? ap.data.data : [];
+  const arRows = canAr && ar.isSuccess ? ar.data.data : [];
+  const visibleAp = filterFinanceBalances(apRows, invoiceSearch, balanceFilter, row => [row.supplierInvoiceNumber, row.supplierReference, row.supplier.supplierCode, row.supplier.supplierName, row.currencyCode]);
+  const visibleAr = filterFinanceBalances(arRows, invoiceSearch, balanceFilter, row => [row.clientInvoiceNumber, row.customer.customerCode, row.customer.customerName, row.currencyCode]);
 
   return (
     <Stack spacing={2}>
@@ -133,13 +195,34 @@ export function FinanceReportingWorkspace({
         value={projectId}
         onChange={(event) => setProjectId(event.target.value)}
       >
-        {(projects.data?.data ?? []).map((project) => (
+        {projectRows.map((project) => (
           <MenuItem key={project.id} value={project.id}>
             {project.projectCode} · {project.projectName}
             {!project.isActive ? ' · archived' : ''}
           </MenuItem>
         ))}
       </TextField>
+
+      {canAp || canAr ? (
+        <Stack spacing={1}>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
+            <TextField label="Search invoices / counterparties" value={invoiceSearch}
+              onChange={(event) => setInvoiceSearch(event.target.value)} fullWidth />
+            <TextField select label="Invoice balance" value={balanceFilter}
+              onChange={(event) => { if (isBalanceListFilter(event.target.value)) setBalanceFilter(event.target.value); }} fullWidth>
+              <MenuItem value="all">All balances</MenuItem>
+              <MenuItem value="outstanding">Positive outstanding</MenuItem>
+              <MenuItem value="settled">Zero outstanding</MenuItem>
+              <MenuItem value="negative">Negative outstanding</MenuItem>
+              <MenuItem value="invalid">Inconsistent row</MenuItem>
+            </TextField>
+            <Button onClick={() => { setInvoiceSearch(''); setBalanceFilter('all'); }}>Clear filters</Button>
+          </Stack>
+          <Typography variant="caption" color="text.secondary">
+            Filters apply only to invoice lists. Summaries and CSV downloads cover the canonical AP or AR population returned for the selected Project.
+          </Typography>
+        </Stack>
+      ) : null}
 
       {canPayment ? (
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
@@ -168,11 +251,23 @@ export function FinanceReportingWorkspace({
         </Alert>
       ) : null}
 
-      {canPayment && cash ? (
+      {canPayment && projectId && cashFlow.isFetching ? <CircularProgress size={20} /> : null}
+      {canPayment && projectReadable && (cashFlow.isError||payments.isError||cashFlow.isPaused||payments.isPaused||(cash&&!cashReconciled)) ? (
+        <Alert severity="warning">Cash flow and current payment register could not be reconciled. Report and download withheld. <Button onClick={()=>void Promise.all([payments.refetch(),cashFlow.refetch()])}>Refresh both</Button></Alert>
+      ) : null}
+      {canPayment && cash && cashReconciled ? (
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={1.5}>
-              <Typography variant="h6">Project Cash Flow</Typography>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
+                <Typography variant="h6">Project Cash Flow</Typography>
+                {projectId && cashFlow.isSuccess && !cashFlow.isFetching && (projects.data?.data ?? []).some(project => project.id === projectId) ? (
+                  <Button component="a" href={cashFlowApi.exportUrl(projectId, { fromDate: cashFromDate, toDate: cashToDate })}
+                    target="_blank" rel="noopener noreferrer">
+                    Download cash flow CSV
+                  </Button>
+                ) : null}
+              </Stack>
               <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
                 <Typography>
                   Inflow:{' '}
@@ -193,6 +288,7 @@ export function FinanceReportingWorkspace({
                   </strong>
                 </Typography>
               </Stack>
+              <Typography variant="caption" color="text.secondary">Payment totals and allocation arithmetic reconciled. This does not certify ledger or period close.</Typography>
               <Divider />
               {cash.rows.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
@@ -260,22 +356,50 @@ export function FinanceReportingWorkspace({
         </Card>
       ) : null}
 
-      {canAp ? (
+      {canAp && projectReadable ? (
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={1}>
-              <Typography variant="h6">Accounts Payable</Typography>
-              {(ap.data?.data ?? []).length === 0 ? (
+              <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
+                <Typography variant="h6">Accounts Payable</Typography>
+                {projectId && ap.isSuccess && !ap.isFetching && (projects.data?.data ?? []).some((project) => project.id === projectId) ? (
+                  <Button component="a" href={clientFinanceApi.accountsPayableExportUrl(projectId)}
+                    target="_blank" rel="noopener noreferrer">
+                    Download AP CSV
+                  </Button>
+                ) : null}
+              </Stack>
+              {ap.isSuccess && !ap.isFetching && projectId ? (
+                <>
+                  <BalanceSummary rows={ap.data.data} />
+                  <Typography variant="caption" color="text.secondary">Showing {visibleAp.length} of {apRows.length} approved invoices</Typography>
+                </>
+              ) : null}
+              {ap.isError ? (
+                <Alert severity="error">Accounts Payable unavailable.</Alert>
+              ) : !projectId ? (
+                <Typography variant="body2" color="text.secondary">Select a Project.</Typography>
+              ) : !ap.isSuccess || ap.isFetching ? (
+                <CircularProgress size={20} />
+              ) : apRows.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
                   No approved Supplier Invoice payable rows.
                 </Typography>
+              ) : visibleAp.length === 0 ? (
+                <Typography variant="body2" color="text.secondary">
+                  No invoices match the selected filters.
+                </Typography>
               ) : (
-                (ap.data?.data ?? []).map((row) => (
-                  <Typography key={row.id} variant="body2">
-                    {row.supplierInvoiceNumber} · {row.supplier.supplierName} ·{' '}
-                    {money(row.currencyCode, row.outstandingAmount)} outstanding
-                    {row.dueDate ? ' · due ' + row.dueDate.slice(0, 10) : ''}
-                  </Typography>
+                visibleAp.map((row) => (
+                  <Stack key={row.id} spacing={0.5}>
+                    <Typography variant="body2">
+                      {row.supplierInvoiceNumber} · {row.supplier.supplierName} ·{' '}
+                      {money(row.currencyCode, row.outstandingAmount)} outstanding
+                      {row.dueDate ? ' · due ' + row.dueDate.slice(0, 10) : ''}
+                    </Typography>
+                    {canPayment&&row.currencyCode==='THB'?<Button size="small" onClick={()=>setEvidenceInvoice(old=>old===row.id?'':row.id)}>{evidenceInvoice===row.id?'Hide payment evidence':'Inspect payment evidence'}</Button>:null}
+                    {canPayment&&row.currencyCode==='THB'&&evidenceInvoice===row.id?<SupplierEvidencePanel key={projectId+':'+row.id} projectId={projectId} invoiceId={row.id}/>:null}
+                  </Stack>
                 ))
               )}
             </Stack>
@@ -283,17 +407,41 @@ export function FinanceReportingWorkspace({
         </Card>
       ) : null}
 
-      {canAr ? (
+      {canAr && projectReadable ? (
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={1}>
-              <Typography variant="h6">Accounts Receivable</Typography>
-              {(ar.data?.data ?? []).length === 0 ? (
+              <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
+                <Typography variant="h6">Accounts Receivable</Typography>
+                {projectId && ar.isSuccess && !ar.isFetching && (projects.data?.data ?? []).some((project) => project.id === projectId) ? (
+                  <Button component="a" href={clientFinanceApi.accountsReceivableExportUrl(projectId)}
+                    target="_blank" rel="noopener noreferrer">
+                    Download AR CSV
+                  </Button>
+                ) : null}
+              </Stack>
+              {ar.isSuccess && !ar.isFetching && projectId ? (
+                <>
+                  <BalanceSummary rows={ar.data.data} label="receivable invoices" />
+                  <Typography variant="caption" color="text.secondary">Showing {visibleAr.length} of {arRows.length} receivable invoices</Typography>
+                </>
+              ) : null}
+              {ar.isError ? (
+                <Alert severity="error">Accounts Receivable unavailable.</Alert>
+              ) : !projectId ? (
+                <Typography variant="body2" color="text.secondary">Select a Project.</Typography>
+              ) : !ar.isSuccess || ar.isFetching ? (
+                <CircularProgress size={20} />
+              ) : arRows.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
-                  No approved Client Invoice receivable rows.
+                  No Client Invoice receivable rows.
+                </Typography>
+              ) : visibleAr.length === 0 ? (
+                <Typography variant="body2" color="text.secondary">
+                  No invoices match the selected filters.
                 </Typography>
               ) : (
-                (ar.data?.data ?? []).map((row) => (
+                visibleAr.map((row) => (
                   <Typography key={row.id} variant="body2">
                     {row.clientInvoiceNumber} · {row.customer.customerName} ·{' '}
                     {money(row.currencyCode, row.outstandingAmount)} outstanding
@@ -306,17 +454,19 @@ export function FinanceReportingWorkspace({
         </Card>
       ) : null}
 
-      {canPayment ? (
+      {canPayment && projectReadable ? (
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={1}>
               <Typography variant="h6">Payment Register</Typography>
-              {(payments.data?.data ?? []).length === 0 ? (
+              {!paymentRows ? (
+                <Typography variant="body2" color="text.secondary">Current Payment register unavailable.</Typography>
+              ) : paymentRows.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
                   No Payments exist for this Project.
                 </Typography>
               ) : (
-                (payments.data?.data ?? []).map((row) => (
+                paymentRows.map((row) => (
                   <Stack
                     key={row.id}
                     direction={{ xs: 'column', md: 'row' }}
@@ -339,25 +489,34 @@ export function FinanceReportingWorkspace({
         </Card>
       ) : null}
 
-      {canRetention ? (
+      {canRetention && projectReadable ? (
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={1}>
               <Typography variant="h6">Payable Retention</Typography>
-              {(retention.data?.data ?? []).length === 0 ? (
+              {retention.isError ? (
+                <Alert severity="error">Payable Retention unavailable.</Alert>
+              ) : !projectId ? (
+                <Typography variant="body2" color="text.secondary">Select a Project.</Typography>
+              ) : !retention.isSuccess || retention.isFetching ? (
+                <CircularProgress size={20} />
+              ) : retention.data.data.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
                   No payable retention rows.
                 </Typography>
               ) : (
-                (retention.data?.data ?? []).map((row) => (
+                <>
+                <RetentionSummary rows={retention.data.data} />
+                {retention.data.data.map((row) => (
                   <Typography key={row.id} variant="body2">
                     {row.certificationNumber} · {row.agreement.agreementNumber} ·{' '}
                     {row.financeState} ·{' '}
-                    {row.retentionBalance === null
+                    {!retentionBalanceAvailable(row)
                       ? 'balance unavailable'
                       : money(row.currencyCode, row.retentionBalance)}
                   </Typography>
-                ))
+                ))}
+                </>
               )}
             </Stack>
           </CardContent>

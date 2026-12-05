@@ -2566,3 +2566,22 @@ test('V1.2 Cost Budget availability comes from approved revisions, independent o
     }
   }
 });
+
+test('XP nullable PO direct-cost Project history excludes consolidated and null headers', async () => {
+  const empty = { findMany: async () => [] };
+  const prisma = {
+    budgetRevision: empty, subcontractAgreement: empty, supplierInvoice: empty,
+    subcontractCertification: empty, payment: empty, clientInvoice: empty,
+    directCostPosting: empty, costForecast: empty, projectVariation: empty,
+    purchaseOrder: { findMany: async (args: { where: unknown }) => {
+      assert.deepEqual(args.where,{companyId:'company',scopeKind:'SINGLE_PROJECT',projectId:{not:null}});
+      return [{projectId:null},{projectId:'legacy-project'}];
+    }},
+    project: { findMany: async (args: {where:{AND:[unknown,{OR:unknown[]}]}}) => {
+      assert.deepEqual(args.where.AND[1].OR[2],{id:{in:['legacy-project']}});
+      return [];
+    }},
+  };
+  const service=new DirectCostService(prisma as never,{scopeWhere:async()=>({companyId:'company'})} as never,{} as never,{} as never);
+  assert.deepEqual(await service.projects({companyId:'company'} as never),[]);
+});

@@ -6,12 +6,12 @@ import { AuthGuard } from './auth.guard';
 import { AuthenticatedUserContext } from './auth.types';
 import { SessionService } from './session.service';
 
-function context(cookie?: string): {
+function context(cookie?: string | string[]): {
   context: ExecutionContext;
-  request: { headers: Record<string, string>; auth?: AuthenticatedUserContext };
+  request: { headers: Record<string, string | string[]>; auth?: AuthenticatedUserContext };
 } {
   const request: {
-    headers: Record<string, string>;
+    headers: Record<string, string | string[]>;
     auth?: AuthenticatedUserContext;
   } = { headers: cookie ? { cookie } : {} };
 
@@ -60,4 +60,15 @@ test('auth guard rejects a request without a session cookie', async () => {
     () => guard.canActivate(context().context),
     (error: unknown) => error instanceof UnauthorizedException,
   );
+});
+
+test('auth guard rejects ambiguous cookies before resolving any session', async () => {
+  let resolutions = 0;
+  const guard = new AuthGuard({ resolve: async () => { resolutions++; return null; } } as unknown as SessionService);
+  const a = 'erp_session=abc_DEF-12345678901234567890';
+  const b = 'erp_session=different-12345678901234567890';
+  for (const cookie of [[a, b], [a], `${a}; ${b}`, `${a}; ${a}`]) {
+    await assert.rejects(() => guard.canActivate(context(cookie).context), UnauthorizedException);
+  }
+  assert.equal(resolutions, 0);
 });

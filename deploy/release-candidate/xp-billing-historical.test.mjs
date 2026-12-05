@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {assertHistoricalTables} from './historical-snapshot.mjs';
+import {xpBillingTables,assertXpBillingNewTableHashes} from './xp-billing-historical.mjs';
+const empty={count:'0',digest:createHash('sha256').update('').digest('hex')};
+const prior={companies:{count:'2',digest:'company-digest'},permissions:{count:'3',digest:'catalog-digest'},role_permissions:{count:'1',digest:'grant-digest'},...Object.fromEntries(['customer_boq_versions','customer_boq_edits','customer_boq_lines','customer_boq_mappings','customer_boq_replays'].map(n=>[n,empty]))};
+const epoch={count:'2',digest:'verified-epoch-digest'};
+const proof={present:true,epoch};
+const next={...prior,...Object.fromEntries(xpBillingTables.map((n,i)=>[n,i===0?epoch:empty]))};
+const verify=(a,b,p=proof)=>assertHistoricalTables(a,b,...Array(18).fill(false),p);
+test('exact populated epoch proof and fourteen empty new tables compose with old table checks',()=>{
+ verify(prior,next);
+ assert.throws(()=>verify(prior,next,{present:false}));
+ assert.throws(()=>verify(prior,{...next,xp_company_authority_epoch:{...epoch,count:'1'}}));
+ assert.throws(()=>verify(prior,{...next,client_billing_issuances:{count:'1',digest:'bad'}}));
+ assert.throws(()=>verify(prior,{...next,role_permissions:{count:'2',digest:'changed'}}));
+ assert.throws(()=>verify(prior,{...next,unapproved_table:empty}));
+ const partial={...next};delete partial.xp_root_checks;assert.throws(()=>verify(prior,partial));
+ assert.throws(()=>assertXpBillingNewTableHashes(prior,next,{present:true,epoch:empty}));
+});

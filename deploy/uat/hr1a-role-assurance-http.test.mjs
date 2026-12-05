@@ -12,16 +12,18 @@ const args={baseUrl,companyId,projectId,employeeId,actor};
 const reply=(status,data,headers={})=>new Response(data===undefined?null:JSON.stringify({data}),{status,
   headers:{'content-type':'application/json','cache-control':'private, no-store',...headers}});
 
-function fixture({mismatch=false,unexpectedPrivate=false,brokenLogout=false,wrongRoles=false,unsafeCache=false,extraPrivate=false,extraEmployment=false,emptyProject=false,denyEmployment=false,validPrivate=false,validEmployment=false,emptyPrivate=false}={}){
+function fixture({mismatch=false,unexpectedPrivate=false,brokenLogout=false,wrongRoles=false,unsafeCache=false,extraPrivate=false,extraEmployment=false,emptyProject=false,denyEmployment=false,validPrivate=false,validEmployment=false,emptyPrivate=false,retainedSession=false}={}){
   const calls=[];
+  let loggedOut=false;
   const fetchImpl=async(url,options)=>{
     const path=url.slice(baseUrl.length);
     calls.push({path,method:options.method,headers:options.headers,body:options.body,redirect:options.redirect});
     if(path==='/auth/login')return reply(201,{user:{id:mismatch?employeeId:userId,companyId},csrfToken:'csrf-fixture'},
       {'set-cookie':'erp_session='+'q'.repeat(43)+'; HttpOnly',
        ...(unsafeCache?{'cache-control':'public, max-age=60'}:{})});
+    if(path==='/auth/me'&&loggedOut&&!retainedSession)return reply(401);
     if(path==='/auth/me')return reply(200,{id:userId,companyId,email:actor.email,roleCodes:wrongRoles?['UNEXPECTED_ROLE']:['HR_TEST_ROLE']});
-    if(path==='/auth/logout')return reply(options.headers['x-csrf-token']!=='csrf-fixture'?403:brokenLogout?500:204);
+    if(path==='/auth/logout'){const status=options.headers['x-csrf-token']!=='csrf-fixture'?403:brokenLogout?500:204;loggedOut=status===204;return reply(status);}
     if(path.endsWith('/employment'))return denyEmployment?reply(404):reply(200,{employee:{id:employeeId,employeeCode:'E01',employeeName:'Synthetic',
       jobTitle:'Tester',isActive:true},employment:validEmployment?{id:'hr',currentVersion:1,revisions:[{
         id:'r',version:1,payBasis:'MONTHLY',employmentForm:'PERMANENT',siteKind:'SITE',
@@ -44,7 +46,9 @@ test('authenticated HR collector calls only GET for business endpoints and clean
   assert.equal(report.status,'BLOCKED_CONFIGURATION');
   assert.equal(report.logoutHttpStatus,204);
   assert.deepEqual(calls.filter(x=>x.method==='POST').map(x=>x.path),['/auth/login','/auth/logout']);
-  assert.equal(calls.filter(x=>x.method==='GET').length,4);
+  assert.equal(calls.filter(x=>x.method==='GET').length,5);
+  assert.equal(report.revokedSessionHttpStatus,401);
+  assert.equal(calls.at(-1).headers.Cookie,calls.find(x=>x.path==='/auth/logout').headers.Cookie);
   assert.ok(calls.every(x=>x.redirect==='error'));
   assert.equal(JSON.stringify(report).includes(actor.email),false);
   assert.equal(JSON.stringify(report).includes(actor.password),false);
@@ -56,14 +60,14 @@ test('unexpected private access for Ben fails and never exports private values',
   assert.equal(report.status,'FAIL');
   assert.ok(report.checks.some(x=>x.kind==='bank'&&x.status.startsWith('FAIL')));
   assert.equal(JSON.stringify(report).includes('12345'),false);
-  assert.equal(calls.at(-1).path,'/auth/logout');
+  assert.equal(calls.at(-1).path,'/auth/me');
 });
 test('wrong login user is rejected before HR reads; session always gets revoked',async()=>{
   const {calls,fetchImpl}=fixture({mismatch:true});
   const report=await inspectActor({...args,key:'KOH',fetchImpl});
   assert.equal(report.status,'FAIL_TRANSPORT_OR_BINDING');
   assert.equal(calls.some(x=>x.path.startsWith('/hr/')),false);
-  assert.equal(calls.at(-1).path,'/auth/logout');
+  assert.equal(calls.at(-1).path,'/auth/me');
 });
 test('logout failure is never treated as a successful check',async()=>{
   const {fetchImpl}=fixture({brokenLogout:true});
@@ -111,7 +115,7 @@ test('unexpected role combination cannot be certified as the requested function'
   const report=await inspectActor({...args,key:'KOH',fetchImpl});
   assert.equal(report.status,'FAIL_TRANSPORT_OR_BINDING');
   assert.equal(calls.some(x=>x.path.startsWith('/hr/')),false);
-  assert.equal(calls.at(-1).path,'/auth/logout');
+  assert.equal(calls.at(-1).path,'/auth/me');
 });
 
 test('existing employee without HR history or private values is BLOCKED fixture, not a false PASS',async()=>{
@@ -142,6 +146,15 @@ test('unsafe cached login is rejected but privileged session is still revoked wi
   assert.equal(report.status,'FAIL_TRANSPORT_OR_BINDING');
   assert.equal(report.logoutHttpStatus,204);
   assert.equal(calls.some(x=>x.path.startsWith('/hr/')),false);
-  assert.equal(calls.at(-1).path,'/auth/logout');
-  assert.equal(calls.at(-1).headers['x-csrf-token'],'csrf-fixture');
+  assert.equal(calls.at(-1).path,'/auth/me');
+  assert.equal(calls.find(x=>x.path==='/auth/logout').headers['x-csrf-token'],'csrf-fixture');
+});
+
+test('logout acknowledgement with a still-live original session fails assurance',async()=>{
+  const {fetchImpl,calls}=fixture({retainedSession:true,validPrivate:true,validEmployment:true});
+  const report=await inspectActor({...args,key:'KOH',fetchImpl});
+  assert.equal(report.status,'FAIL_LOGOUT_UNVERIFIED');
+  assert.equal(report.logoutHttpStatus,204);
+  assert.equal(report.revokedSessionHttpStatus,200);
+  assert.equal(calls.at(-1).headers.Cookie,calls.find(x=>x.path==='/auth/logout').headers.Cookie);
 });

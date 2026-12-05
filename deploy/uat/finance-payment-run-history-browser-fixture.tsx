@@ -1,0 +1,62 @@
+// Actual PaymentRunHistoryPanel in an isolated synthetic browser transport.
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {QueryClient,QueryClientProvider,onlineManager} from '@tanstack/react-query';
+import {PaymentRunHistoryPanel} from '/src/finance/PaymentRunHistoryPanel.tsx';
+const id=n=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
+const projectA=id('1'),projectB=id('2'),group=id('3'),paymentA=id('4'),paymentB=id('5');
+let paged=false;
+const pageId=n=>'00000000-0000-4000-8000-'+n.toString(16).padStart(12,'0');
+let mode='normal',release=null,client=null,mountId=0,reads=0,writes=0,transportError='',opened=[];
+const root=createRoot(document.getElementById('root'));
+const response=(data,status=200)=>new Response(JSON.stringify(status===200?{data}:{code:'SYN_DENIED'}),{status,headers:{'content-type':'application/json','cache-control':'private, no-store'}});
+window.fetch=async(url,options={})=>{
+ try{
+  const parsed=new URL(String(url),location.href);
+  const path=parsed.pathname.replace('/api/v1','');
+  if((options.method??'GET').toUpperCase()!=='GET'){writes++;throw Error('Unexpected mutation');}
+  if(options.credentials!=='include'||options.cache!=='no-store')throw Error('Unexpected transport');
+  if(path!=='/finance/projects/'+projectA+'/payment-runs'&&path!=='/finance/projects/'+projectB+'/payment-runs')throw Error('Unexpected route '+path);
+  reads++;
+  const p=path.includes(projectA)?projectA:projectB,m=mode;mode='normal';
+  if(m==='deny')return response(null,403);
+  if(m==='hold')await new Promise(resolve=>{release=resolve;});
+  if(p===projectB)return response({projectId:projectB,hasMore:false,runs:[]});
+  if(paged){
+   const after=parsed.searchParams.get('after');
+   if(after!==null&&after!==pageId(20))throw Error('Unexpected pagination cursor');
+   const ids=after===null?Array.from({length:20},(_,i)=>i+1):[21];
+   return response({projectId:projectA,hasMore:after===null,runs:ids.map(n=>({id:pageId(n),submittedAt:'2026-12-03T12:00:00.000Z',workflowCode:'PAY-'+n,members:[{paymentId:pageId(n+100),paymentNumber:'SYN-PAGED-'+n,amount:'1.01',currencyCode:'THB',state:'SUBMITTED'}]}))});
+  }
+  const data={projectId:m==='malformed'?projectB:projectA,hasMore:false,runs:[{id:group,submittedAt:'2026-12-03T12:00:00.000Z',workflowCode:'PAY',members:[
+   {paymentId:paymentA,paymentNumber:'SYN-PAY-A',amount:'90071992547409.93',currencyCode:'THB',state:'APPROVED'},
+   {paymentId:paymentB,paymentNumber:'SYN-PAY-B',amount:'1.20',currencyCode:'THB',state:'SUBMITTED'}]}]};
+  return response(data);
+ }catch(e){transportError=String(e);return response(null,500);}
+};
+function mount(which){
+ paged=which==='PAGED';
+ client?.clear();client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ root.render(<QueryClientProvider key={++mountId} client={client}><PaymentRunHistoryPanel projectId={which==='B'?projectB:projectA} busy={false} onReview={id=>opened.push(id)}/></QueryClientProvider>);
+}
+const norm=v=>(v??'').replace(/\s+/g,' ').trim();
+const byLabel=label=>[...document.querySelectorAll('[role=combobox]')].filter(n=>(n.getAttribute('aria-labelledby')??'').split(' ').some(i=>norm(document.getElementById(i)?.textContent)===label));
+const buttons=label=>[...document.querySelectorAll('#root button')].filter(n=>norm(n.textContent)===label);
+function locationOf(kind,label,index=0){
+ let el;
+ if(kind==='button')el=buttons(label)[index];
+ if(kind==='select')el=byLabel(label)[index];
+ if(kind==='option'){const box=byLabel(window.__financeRun.activeLabel)[window.__financeRun.activeIndex],menu=box?.getAttribute('aria-expanded')==='true'?document.getElementById(box.getAttribute('aria-controls')):null;el=[...(menu?.querySelectorAll('[role=option]')??[])].find(n=>norm(n.textContent)===label);}
+ if(!el||el.disabled||el.getAttribute('aria-disabled')==='true'||el.closest('.Mui-disabled'))return null;
+ el.scrollIntoView({block:'center',inline:'center'});const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,top=document.elementFromPoint(x,y);
+ return r.width&&r.height&&top&&(top===el||el.contains(top))?{x,y}:null;
+}
+window.__financeRun={mount,activeLabel:'',activeIndex:0,locationOf,
+ text:()=>norm(document.getElementById('root').textContent),
+ buttonCount:label=>buttons(label).length,
+ selectText:(label,index=0)=>norm(byLabel(label)[index]?.textContent),
+ state:()=>structuredClone({reads,writes,transportError,opened,pending:!!release}),
+ online:v=>onlineManager.setOnline(v),
+ mode:v=>{mode=v;},release:()=>{const fn=release;release=null;fn?.();},
+ diagnostics:()=>({transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client?.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
+mount('A');

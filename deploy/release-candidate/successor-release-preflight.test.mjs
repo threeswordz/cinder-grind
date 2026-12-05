@@ -2,12 +2,17 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {frozenPredecessor,successorRuntime,migrationBlobs,assertExactSuccessorDelta,stripExactSuccessorSchema} from './successor-release-preflight.mjs';
+import {stripXpBillingSchema,xpBillingPredecessor} from './xp-billing-release-contract.mjs';
 const path='apps/api/prisma/schema.prisma';
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trimEnd();
 const schemaAt=ref=>execFileSync('git',['show',ref+':'+path],{encoding:'utf8'});
 const before=schemaAt(frozenPredecessor),after=schemaAt(successorRuntime);
 assert.deepEqual(assertExactSuccessorDelta(before,after),{models:14,parentFields:20,migrations:7});
-assert.deepEqual(assertExactSuccessorDelta(before,readFileSync(path,'utf8')),{models:14,parentFields:20,migrations:7});
+// Validate the exact separately pinned outer layer before testing the historical layer.
+const current=stripXpBillingSchema(readFileSync(path,'utf8'));
+assert.equal(current.present,true);
+assert.equal(current.text,schemaAt(xpBillingPredecessor));
+assert.deepEqual(assertExactSuccessorDelta(before,current.text),{models:14,parentFields:20,migrations:7});
 for(const [name,blob] of Object.entries(migrationBlobs)){
  const p='apps/api/prisma/migrations/'+name+'/migration.sql';
  assert.equal(git('hash-object',p),blob);
@@ -67,7 +72,40 @@ await assert.rejects(verifySuccessorHistoricalIncrement(mock(applied.slice(1),su
 await assert.rejects(verifySuccessorHistoricalIncrement(mock(applied,successorCatalog,'1'),[],true));
 await assert.rejects(verifySuccessorHistoricalIncrement(mock([{...applied[0],checksum:'bad'},...applied.slice(1)],successorCatalog,'0'),[],true));
 assert.deepEqual(await verifySuccessorHistoricalIncrement(mock(applied,successorCatalog,'9'),applied,false),{present:false,ids:[]});
-// The already validated runtime source is exactly preserved for this release-only
-// increment. A future runtime change requires a new affected evidence binding.
-assert.equal(git('diff','--name-only',successorRuntime,'HEAD','--','apps','packages','deploy/uat','pnpm-lock.yaml'),'');
+// Preserve the original successor binding at its historical release boundary.
+const runtimePaths=['apps','packages','deploy/uat','pnpm-lock.yaml'];
+assert.equal(git('diff','--name-only',successorRuntime,xpBillingPredecessor,'--',...runtimePaths),'');
+// The original R16 remote/Mac evidence belongs only to this historical source
+// (#414 comments 7422554634, 7437600695, 7438832532). B4 is an exact bounded
+// successor, not an assertion that its changed paths already passed CI/Mac.
+const r16ValidatedRuntime='ae5a251f85688b2d2cb5d92252b6d44d2c2bb8e5';
+const r16B4Candidate='5928497d0f684bdfd14d5da934bb9822ac7674d4';
+// Guard application, deployment/recovery and validation source, excluding only
+// this binding test so its correction does not create a self-referential pin.
+const b4Paths=['apps','packages','deploy','pnpm-lock.yaml','.github/workflows/validate.yml',':(exclude)deploy/release-candidate/successor-release-preflight.test.mjs'];
+const expectedB4Delta=[
+ '.github/workflows/validate.yml',
+ 'apps/api/src/procurement/procurement-governance.integration.spec.ts',
+ 'apps/api/src/release/v0-1-release.integration.spec.ts',
+ 'apps/web/src/finance/PaymentRunHistoryPanel.tsx',
+ 'apps/web/src/finance/payment-run-history-pagination-r8.test.mjs',
+ 'apps/web/src/hr/HrOfficeAttendancePanel.tsx',
+ 'deploy/recovery/encrypted-copy-freshness.mjs',
+ 'deploy/recovery/recovery-schedule-preflight.mjs',
+ 'deploy/recovery/recovery-schedule-preflight.test.mjs',
+ 'deploy/release-candidate/ci-production-smoke-fixture.sh',
+ 'deploy/release-candidate/fm02-legacy-preflight.test.mjs',
+ 'deploy/release-candidate/schema-contract.test.mjs',
+ 'deploy/uat/finance-payment-run-history-browser-fixture.tsx',
+ 'deploy/uat/finance-payment-run-history-browser.mjs',
+ 'deploy/uat/hr06-r16-office-source-browser-fixture.tsx',
+ 'deploy/uat/launch-r14-browser-artifact.mjs',
+ 'deploy/uat/launch-r14-browser-artifact.test.mjs',
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',r16ValidatedRuntime,r16B4Candidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),expectedB4Delta.slice().sort());
+// Comparing against the pinned candidate (not just an allowlist of names)
+// rejects changed bytes, modes, removed paths or further runtime increments.
+assert.equal(git('diff','--no-renames','--name-only',r16B4Candidate,'HEAD','--',...b4Paths),'');
+// This is a source binding only. The full exact-head PR workflow, including
+// its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');

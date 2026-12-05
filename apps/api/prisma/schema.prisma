@@ -8,6 +8,7 @@ datasource db {
 }
 
 model Company {
+  xpAuthorityEpoch XpCompanyAuthorityEpoch?
   hrAttendanceBatches HrAttendanceBatch[]
   glDrafts GlJournalDraft[]
   glAccounts GlAccount[]
@@ -125,6 +126,7 @@ model Customer {
 }
 
 model Supplier {
+  xpDeliveryRoots XpDeliveryRoot[]
   receivingDeliveries ReceivingDelivery[]
   id                 String   @id @default(uuid()) @db.Uuid
   companyId          String   @map("company_id") @db.Uuid
@@ -157,6 +159,7 @@ model Supplier {
 }
 
 model UnitOfMeasure {
+  xpRootLines XpDeliveryRootLine[]
   receivingDeliveryLines ReceivingDeliveryLine[]
   materialUsagePlanLines MaterialUsagePlanLine[]
   materialRequestLines MaterialRequestLine[]
@@ -190,10 +193,12 @@ model UnitOfMeasure {
   stockCounts                   StockCount[]
   @@unique([companyId, uomCode])
   @@index([companyId, isActive])
+  @@unique([companyId, id], map: "xp_uom_company_id_key")
   @@map("units_of_measure")
 }
 
 model Material {
+  xpRootLines XpDeliveryRootLine[]
   receivingDeliveryLines ReceivingDeliveryLine[]
   materialUsagePlanLines MaterialUsagePlanLine[]
   materialRequestLines MaterialRequestLine[]
@@ -224,6 +229,7 @@ model Material {
   @@unique([companyId, materialCode])
   @@index([companyId, isActive])
   @@index([defaultUomId])
+  @@unique([companyId, id], map: "xp_material_company_id_key")
   @@map("materials")
 }
 
@@ -261,6 +267,14 @@ model Employee {
 }
 
 model User {
+  billingConfirmations ClientBillingConfirmation[] @relation("ClientBillingConfirmer")
+  billingIssuances ClientBillingIssuance[] @relation("ClientBillingIssuer")
+  xpDispatchEvents XpPoDispatchEvent[] @relation("XpDispatchActor")
+  xpPoOperations XpPoOperation[] @relation("XpPoOperationActor")
+  xpCreatedRoots XpDeliveryRoot[] @relation("XpRootCreator")
+  xpRootEvidence XpDeliveryRootEvidence[] @relation("XpRootEvidenceActor")
+  xpRootChecks XpRootCheck[] @relation("XpRootChecker")
+  xpReceivingCheckOrigins XpReceivingCheckOrigin[]
   hrAttendanceRevisions HrAttendanceRevision[] @relation("HrAttendanceActor")
   hrWorkRequestMakers HrWorkRequestRevision[] @relation("HrWorkRequestMaker")
   glDraftActors GlJournalDraft[] @relation("GlDraftActor")
@@ -639,6 +653,8 @@ model AuditLog {
   @@index([companyId, entityType, entityId])
   @@index([actorUserId, occurredAt])
   @@index([correlationId])
+  xpCheckInvalidations XpReceivingCheckInvalidation[]
+
   @@map("audit_logs")
 }
 
@@ -695,6 +711,7 @@ model SystemSetting {
 
 
 model Project {
+  xpAllocationLines PurchaseOrderLine[] @relation("XpAllocationProject")
   attendanceSendingAssignments HrAttendanceAllocation[] @relation("AttendanceSendingProject")
   attendanceReceivingAssignments HrAttendanceAllocation[] @relation("AttendanceReceivingProject")
   hrAttendanceBatches HrAttendanceBatch[]
@@ -1183,6 +1200,8 @@ model DocumentType {
 }
 
 model Document {
+  xpRootOwner XpRootDocumentOwner?
+  xpDispatchAttachment XpPoDispatchAttachment?
   poDispatchEvidence PoDispatchEvent[] @relation("PoDispatchEvidence")
   receivingEvidence ReceivingDeliveryEvidence[]
   materialRequestReceipts MaterialRequestReceipt[]
@@ -1746,6 +1765,7 @@ model SubcontractVariation {
 }
 
 model Warehouse {
+  xpDeliveryRoots XpDeliveryRoot[]
   receivingDeliveries ReceivingDelivery[]
   materialUsagePlans MaterialUsagePlan[]
   materialRequests MaterialRequest[]
@@ -1774,10 +1794,12 @@ model Warehouse {
   @@unique([companyId, warehouseCode])
   @@index([companyId, isActive])
   @@index([projectId, isActive])
+  @@unique([companyId, id], map: "xp_warehouse_company_id_key")
   @@map("warehouses")
 }
 
 model GoodsReceipt {
+  xpOriginalUnitPins XpGrOriginalUnitPin[]
   deliveryId String? @unique @map("delivery_id") @db.Uuid
   delivery ReceivingDelivery? @relation(fields: [deliveryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   id                 String    @id @default(uuid()) @db.Uuid
@@ -1794,6 +1816,8 @@ model GoodsReceipt {
   reversedByUserId   String?   @map("reversed_by_user_id") @db.Uuid
   postKey            String?   @unique @map("post_key") @db.VarChar(120)
   reversalKey        String?   @unique @map("reversal_key") @db.VarChar(120)
+  postPayloadHash String? @map("post_payload_hash") @db.VarChar(64)
+  reversalPayloadHash String? @map("reversal_payload_hash") @db.VarChar(64)
   remarks            String?   @db.Text
   reversalReason     String?   @map("reversal_reason") @db.Text
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -1823,6 +1847,7 @@ model GoodsReceipt {
 }
 
 model GoodsReceiptItem {
+  xpOriginalUnitPin XpGrOriginalUnitPin?
   id                   String   @id @default(uuid()) @db.Uuid
   goodsReceiptId       String   @map("goods_receipt_id") @db.Uuid
   lineNo               Int      @map("line_no")
@@ -2691,11 +2716,15 @@ model QuotationAward {
 }
 
 model PurchaseOrder {
+  xpDispatchEvents XpPoDispatchEvent[]
+  xpOperations XpPoOperation[]
+  xpDeliveryRoots XpDeliveryRoot[]
+  scopeKind          String    @default("SINGLE_PROJECT") @map("scope_kind") @db.VarChar(20)
   poDispatchEvents PoDispatchEvent[]
   receivingDeliveries ReceivingDelivery[]
   id                 String    @id @default(uuid()) @db.Uuid
   companyId          String    @map("company_id") @db.Uuid
-  projectId          String    @map("project_id") @db.Uuid
+  projectId          String?   @map("project_id") @db.Uuid
   supplierId         String    @map("supplier_id") @db.Uuid
   poNumber           String    @map("po_number") @db.VarChar(120)
   displayNumber      String?   @map("po_display_number") @db.VarChar(240)
@@ -2726,7 +2755,7 @@ model PurchaseOrder {
   cancellationReason String?   @map("cancellation_reason") @db.Text
 
   company          Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  project          Project           @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  project          Project?          @relation(fields: [projectId], references: [id], onDelete: Restrict)
   supplier         Supplier          @relation(fields: [supplierId], references: [id], onDelete: Restrict)
   approvalInstance ApprovalInstance? @relation(fields: [approvalInstanceId], references: [id], onDelete: Restrict)
   createdBy        User              @relation("PurchaseOrderCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
@@ -2734,7 +2763,8 @@ model PurchaseOrder {
   cancelledBy      User?             @relation("PurchaseOrderCanceller", fields: [cancelledByUserId], references: [id], onDelete: Restrict)
   previousRevision PurchaseOrder?    @relation("PurchaseOrderRevisions", fields: [previousRevisionId], references: [id], onDelete: Restrict)
   nextRevision     PurchaseOrder?    @relation("PurchaseOrderRevisions")
-  lines            PurchaseOrderLine[]
+  lines            PurchaseOrderLine[] @relation("PurchaseOrderLines")
+  xpAllocationLines PurchaseOrderLine[] @relation("XpAllocationOrder")
   goodsReceipts    GoodsReceipt[]
 
   @@unique([companyId, poNumber, revisionNo])
@@ -2743,6 +2773,7 @@ model PurchaseOrder {
   @@index([poNumber, revisionNo])
   @@index([submittedByUserId])
   @@index([cancelledByUserId])
+  @@unique([companyId, id], map: "xp_po_company_id_key")
   @@map("purchase_orders")
 }
 
@@ -2779,6 +2810,10 @@ model PoDispatchEvent {
 
 model PurchaseOrderLine {
   receivingDeliveryLines ReceivingDeliveryLine[]
+  allocationCompanyId String? @map("allocation_company_id") @db.Uuid
+  allocationProjectId String? @map("allocation_project_id") @db.Uuid
+  allocationProject Project? @relation("XpAllocationProject", fields: [allocationCompanyId, allocationProjectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_allocation_project_fk")
+  allocationOrder PurchaseOrder? @relation("XpAllocationOrder", fields: [allocationCompanyId, purchaseOrderId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_allocation_order_fk")
   id                      String   @id @default(uuid()) @db.Uuid
   purchaseOrderId         String   @map("purchase_order_id") @db.Uuid
   lineNo                  Int      @map("line_no")
@@ -2805,7 +2840,7 @@ model PurchaseOrderLine {
   createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  purchaseOrder         PurchaseOrder         @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  purchaseOrder         PurchaseOrder         @relation("PurchaseOrderLines", fields: [purchaseOrderId], references: [id], onDelete: Restrict)
   quotationAward        QuotationAward        @relation(fields: [quotationAwardId], references: [id], onDelete: Restrict)
   purchaseRequestLine   PurchaseRequestLine   @relation(fields: [purchaseRequestLineId], references: [id], onDelete: Restrict)
   rfq                   Rfq                   @relation(fields: [rfqId], references: [id], onDelete: Restrict)
@@ -2833,6 +2868,7 @@ model PurchaseOrderLine {
   @@index([costCodeId])
   @@index([requiredOnSite])
   @@index([expectedDelivery])
+  @@index([allocationCompanyId, allocationProjectId, purchaseOrderId], map: "xp_allocation_project_idx")
   @@map("purchase_order_lines")
 }
 
@@ -2968,6 +3004,8 @@ model ClientInvoice {
   rejectedBy       User?             @relation("ClientInvoiceRejector", fields: [companyId, rejectedByUserId], references: [companyId, id], onDelete: Restrict)
   items            ClientInvoiceItem[]
   receiptAllocations ClientReceiptAllocation[]
+  billingConfirmations ClientBillingConfirmation[]
+  billingIssuances ClientBillingIssuance[]
 
   @@unique([companyId, clientInvoiceNumber])
   @@unique([companyId, createdByUserId, createKey], map: "client_invoices_creator_create_key_key")
@@ -3943,6 +3981,10 @@ model ReceivingProjectPolicy {
 }
 
 model ReceivingDelivery {
+  xpRootId String? @map("xp_root_id") @db.Uuid
+  xpRoot XpDeliveryRoot? @relation(fields: [companyId, xpRootId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_child_root_fk")
+  xpVerifiedBindings XpChildVerifiedBinding[] @relation("XpBindingChild")
+  xpRootBindings XpChildVerifiedBinding[] @relation("XpBindingRootChild")
   id String @id @default(uuid()) @db.Uuid
   companyId String @map("company_id") @db.Uuid
   projectId String @map("project_id") @db.Uuid
@@ -3974,17 +4016,23 @@ model ReceivingDelivery {
   supersedes ReceivingDelivery? @relation("ReceivingReplacement", fields: [supersedesId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   replacement ReceivingDelivery? @relation("ReceivingReplacement")
   goodsReceipt GoodsReceipt?
-  lines ReceivingDeliveryLine[]
+  lines ReceivingDeliveryLine[] @relation("ReceivingDeliveryLines")
+  xpRootChildLines ReceivingDeliveryLine[] @relation("XpRootChildLine")
   evidence ReceivingDeliveryEvidence[]
   events ReceivingDeliveryEvent[]
   operations ReceivingOperation[]
   @@unique([companyId, id])
   @@index([companyId, projectId, receivedAt, id])
   @@index([companyId, projectId, poLinkDueAt])
+  @@unique([id, xpRootId], map: "xp_child_id_root_key")
+  @@unique([companyId, id, projectId], map: "xp_child_company_id_project_key")
   @@map("receiving_deliveries")
 }
 
 model ReceivingDeliveryLine {
+  xpRootId String? @map("xp_root_id") @db.Uuid
+  xpRootLineId String? @map("xp_root_line_id") @db.Uuid
+  xpRootLine XpDeliveryRootLine? @relation(fields: [xpRootId, xpRootLineId], references: [rootId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_child_root_line_fk")
   id String @id @default(uuid()) @db.Uuid
   deliveryId String @map("delivery_id") @db.Uuid
   lineNo Int @map("line_no")
@@ -3995,7 +4043,8 @@ model ReceivingDeliveryLine {
   condition String @db.VarChar(20)
   note String @db.Text
   purchaseOrderLineId String? @map("purchase_order_line_id") @db.Uuid
-  delivery ReceivingDelivery @relation(fields: [deliveryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  delivery ReceivingDelivery @relation("ReceivingDeliveryLines", fields: [deliveryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  xpRootDelivery ReceivingDelivery? @relation("XpRootChildLine", fields: [deliveryId, xpRootId], references: [id, xpRootId], onDelete: Restrict, onUpdate: Restrict, map: "xp_child_line_delivery_root_fk")
   material Material @relation(fields: [materialId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   uom UnitOfMeasure @relation(fields: [uomId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   purchaseOrderLine PurchaseOrderLine? @relation(fields: [purchaseOrderLineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -4767,4 +4816,298 @@ model HrActualOvertimeEvidence {
   actor User @relation("HrActualOvertimeActor",fields:[companyId,actorUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"hr_actual_ot_actor_fkey")
   @@unique([revisionId,workDate],map:"hr_actual_ot_revision_day_key")
   @@map("hr_actual_overtime_evidence")
+}
+
+// XP-D01 dormant authority-fence storage. No consolidated runtime admission.
+model XpCompanyAuthorityEpoch {
+  companyId String @id @map("company_id") @db.Uuid
+  epoch     BigInt @default(0)
+  lastWriterTx String? @map("last_writer_tx")
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("xp_company_authority_epoch")
+}
+
+
+// XP-D01 CHECK-01: dormant retention-safe proof. The future root check must
+// bind its exact ID/revision to this record before any route can be admitted.
+enum XpCheckSecurityScope {
+  SESSION
+  USER
+
+  @@map("xp_check_security_scope")
+}
+
+model XpReceivingCheckOrigin {
+  rootCheck XpRootCheck @relation(fields: [companyId, checkId, revisionId, checkerUserId], references: [companyId, id, revisionId, checkerUserId], onDelete: Restrict, onUpdate: Restrict, map: "xp_check_origin_root_fk")
+  checkId         String   @id @map("check_id") @db.Uuid
+  revisionId      String   @map("revision_id") @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  checkerUserId   String   @map("checker_user_id") @db.Uuid
+  originSessionId String   @map("origin_session_id") @db.Uuid
+  roleCodes       String[] @map("role_codes")
+  permissionCodes String[] @map("permission_codes")
+  projectIds      String[] @map("project_ids") @db.Uuid
+  issuedAt        DateTime @default(dbgenerated("clock_timestamp()")) @map("issued_at") @db.Timestamptz(6)
+  authorityEpoch  BigInt   @map("authority_epoch")
+
+  checker User @relation(fields: [companyId, checkerUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  invalidation XpReceivingCheckInvalidation?
+
+  @@index([companyId, checkerUserId, originSessionId], map: "xp_check_origin_subject_idx")
+  @@map("xp_receiving_check_origins")
+}
+
+model XpReceivingCheckInvalidation {
+  checkId        String               @id @map("check_id") @db.Uuid
+  securityEventId String              @map("security_event_id") @db.Uuid
+  scope          XpCheckSecurityScope
+  invalidatedAt  DateTime             @default(dbgenerated("clock_timestamp()")) @map("invalidated_at") @db.Timestamptz(6)
+  authorityEpoch BigInt               @map("authority_epoch")
+
+  origin XpReceivingCheckOrigin @relation(fields: [checkId], references: [checkId], onDelete: Restrict, onUpdate: Restrict)
+  securityEvent AuditLog @relation(fields: [securityEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([securityEventId], map: "xp_check_invalidation_event_idx")
+
+  @@map("xp_receiving_check_invalidations")
+}
+
+ // XP-D01 root identity foundation. The forward migration explicitly holds
+ // all root writes until the consolidated allocation/guard/adapter gate.
+model XpDeliveryRoot {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  purchaseOrderId String @map("purchase_order_id") @db.Uuid
+  supplierId String @map("supplier_id") @db.Uuid
+  warehouseId String @map("warehouse_id") @db.Uuid
+  receivedAt DateTime @map("received_at") @db.Timestamptz(6)
+  poLinkDueAt DateTime @map("po_link_due_at") @db.Timestamptz(6)
+  receiverName String @map("receiver_name") @db.VarChar(200)
+  externalReference String? @map("external_reference") @db.VarChar(200)
+  createdByUserId String @map("created_by_user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  captureDigest String @map("capture_digest") @db.VarChar(64)
+  captureRequestKey String @map("capture_request_key") @db.Uuid
+  captureSessionId String @map("capture_session_id") @db.Uuid
+  version Int @default(1)
+  status String @default("HELD") @db.VarChar(20)
+  supersedesId String? @unique(map: "xp_root_supersedes_key") @map("supersedes_id") @db.Uuid
+  purchaseOrder PurchaseOrder @relation(fields: [companyId, purchaseOrderId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_po_fk")
+  supplier Supplier @relation(fields: [companyId, supplierId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_supplier_fk")
+  warehouse Warehouse @relation(fields: [companyId, warehouseId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_warehouse_fk")
+  creator User @relation("XpRootCreator", fields: [companyId, createdByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_creator_fk")
+  supersedes XpDeliveryRoot? @relation("XpRootSupersession", fields: [companyId, supersedesId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_supersedes_fk")
+  replacements XpDeliveryRoot[] @relation("XpRootSupersession")
+  lines XpDeliveryRootLine[]
+  children ReceivingDelivery[]
+  owners XpRootDocumentOwner[]
+  checks XpRootCheck[]
+  @@unique([companyId, id], map: "xp_root_company_id_key")
+  @@unique([companyId, id, purchaseOrderId], map: "xp_root_company_id_revision_key")
+  @@unique([companyId, createdByUserId, captureRequestKey], map: "xp_root_capture_request_key")
+  @@map("xp_delivery_roots")
+}
+model XpDeliveryRootLine {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  rootId String @map("root_id") @db.Uuid
+  materialId String @map("material_id") @db.Uuid
+  uomId String @map("uom_id") @db.Uuid
+  physicalLineNo Int @map("physical_line_no")
+  observedQuantity Decimal @map("observed_quantity") @db.Decimal(18,4)
+  goodQuantity Decimal @map("good_quantity") @db.Decimal(18,4)
+  root XpDeliveryRoot @relation(fields: [companyId, rootId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_line_root_fk")
+  material Material @relation(fields: [companyId, materialId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_line_material_fk")
+  uom UnitOfMeasure @relation(fields: [companyId, uomId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_line_uom_fk")
+  childLines ReceivingDeliveryLine[]
+  @@unique([rootId, id], map: "xp_root_line_root_id_key")
+  @@unique([rootId, physicalLineNo], map: "xp_root_line_number_key")
+  @@map("xp_delivery_root_lines")
+}
+model XpRootDocumentOwner {
+  documentId String @id @map("document_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  rootId String @map("root_id") @db.Uuid
+  root XpDeliveryRoot @relation(fields: [companyId, rootId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_document_root_fk")
+  document Document @relation(fields: [companyId, documentId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_document_document_fk")
+  evidence XpDeliveryRootEvidence[]
+  @@unique([companyId, documentId], map: "xp_root_document_company_id_key")
+  @@unique([companyId, rootId, documentId], map: "xp_root_document_identity_key")
+  @@map("xp_root_document_owners")
+}
+model XpDeliveryRootEvidence {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  rootId String @map("root_id") @db.Uuid
+  documentId String @map("document_id") @db.Uuid
+  purpose String @db.VarChar(30)
+  checksum String @db.VarChar(64)
+  signatureConfirmed Boolean @default(false) @map("signature_confirmed")
+  requestKey String @map("request_key") @db.Uuid
+  originSessionId String @map("origin_session_id") @db.Uuid
+  operationDigest String @map("operation_digest") @db.VarChar(64)
+  recordedByUserId String @map("recorded_by_user_id") @db.Uuid
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  supersedesId String? @unique(map: "xp_root_evidence_supersedes_key") @map("supersedes_id") @db.Uuid
+  owner XpRootDocumentOwner @relation(fields: [companyId, rootId, documentId], references: [companyId, rootId, documentId], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_evidence_owner_fk")
+  actor User @relation("XpRootEvidenceActor", fields: [companyId, recordedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_evidence_actor_fk")
+  supersedes XpDeliveryRootEvidence? @relation("XpRootEvidenceSupersession", fields: [rootId, purpose, supersedesId], references: [rootId, purpose, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_evidence_supersedes_fk")
+  replacements XpDeliveryRootEvidence[] @relation("XpRootEvidenceSupersession")
+  @@unique([rootId, purpose, id], map: "xp_root_evidence_purpose_id_key")
+  @@unique([rootId, documentId, purpose], map: "xp_root_evidence_document_purpose_key")
+  @@unique([companyId, recordedByUserId, requestKey], map: "xp_root_evidence_request_key")
+  @@map("xp_delivery_root_evidence")
+}
+model XpRootCheck {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  rootId String @map("root_id") @db.Uuid
+  revisionId String @map("revision_id") @db.Uuid
+  rootVersion Int @map("root_version")
+  checkerUserId String @map("checker_user_id") @db.Uuid
+  checkedAt DateTime @default(now()) @map("checked_at") @db.Timestamptz(6)
+  evidenceDigest String @map("evidence_digest") @db.VarChar(64)
+  factsDigest String @map("facts_digest") @db.VarChar(64)
+  requestKey String @map("request_key") @db.Uuid
+  operationDigest String @map("operation_digest") @db.VarChar(64)
+  root XpDeliveryRoot @relation(fields: [companyId, rootId, revisionId], references: [companyId, id, purchaseOrderId], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_check_revision_fk")
+  checker User @relation("XpRootChecker", fields: [companyId, checkerUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_root_check_checker_fk")
+  origins XpReceivingCheckOrigin[]
+  bindings XpChildVerifiedBinding[]
+  @@unique([companyId, id, revisionId, checkerUserId], map: "xp_root_check_origin_identity_key")
+  @@unique([companyId, rootId, id], map: "xp_root_check_root_id_key")
+  @@unique([rootId, rootVersion], map: "xp_root_check_version_key")
+  @@unique([companyId, checkerUserId, requestKey], map: "xp_root_check_operation_key")
+  @@map("xp_root_checks")
+}
+model XpChildVerifiedBinding {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  rootId String @map("root_id") @db.Uuid
+  rootCheckId String @map("root_check_id") @db.Uuid
+  childId String @map("child_id") @db.Uuid
+  childVersion Int @map("child_version")
+  projectId String @map("project_id") @db.Uuid
+  lineSetDigest String @map("line_set_digest") @db.VarChar(64)
+  check XpRootCheck @relation(fields: [companyId, rootId, rootCheckId], references: [companyId, rootId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_child_binding_check_fk")
+  child ReceivingDelivery @relation("XpBindingChild", fields: [companyId, childId, projectId], references: [companyId, id, projectId], onDelete: Restrict, onUpdate: Restrict, map: "xp_child_binding_child_fk")
+  rootChild ReceivingDelivery @relation("XpBindingRootChild", fields: [childId, rootId], references: [id, xpRootId], onDelete: Restrict, onUpdate: Restrict, map: "xp_child_binding_child_root_fk")
+  @@unique([childId, childVersion], map: "xp_child_binding_version_key")
+  @@map("xp_child_verified_bindings")
+}
+
+
+// Dormant command metadata, not a second purchase or financial ledger.
+model XpPoOperation {
+  companyId String @map("company_id") @db.Uuid
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  originSessionId String @map("origin_session_id") @db.Uuid
+  action String @db.VarChar(30)
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  purchaseOrderId String @map("purchase_order_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  affectedProjectIds String[] @default([]) @map("affected_project_ids") @db.Uuid
+  editedVersionAt DateTime? @map("edited_version_at") @db.Timestamptz(6)
+  actor User @relation("XpPoOperationActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_po_operation_actor_fk")
+  purchaseOrder PurchaseOrder @relation(fields: [companyId, purchaseOrderId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict, map: "xp_po_operation_order_fk")
+  @@id([companyId, actorUserId, requestKey], map: "xp_po_operation_pk")
+  @@index([companyId, purchaseOrderId, action], map: "xp_po_operation_order_action_idx")
+  @@map("xp_po_operations")
+}
+
+
+// Separate held consolidated dispatch history; legacy Project events unchanged.
+model XpPoDispatchEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  purchaseOrderId String @map("purchase_order_id") @db.Uuid
+  projectIds String[] @map("project_ids") @db.Uuid
+  kind String @db.VarChar(30)
+  channel String @db.VarChar(20)
+  recipient String @db.VarChar(320)
+  evidenceReference String @map("evidence_reference") @db.VarChar(1200)
+  pdfFileName String? @map("pdf_file_name") @db.VarChar(255)
+  acknowledgesEventId String? @map("acknowledges_event_id") @db.Uuid
+  actorUserId String @map("actor_user_id") @db.Uuid
+  originSessionId String @map("origin_session_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  purchaseOrder PurchaseOrder @relation(fields:[companyId,purchaseOrderId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"xp_dispatch_order_fk")
+  actor User @relation("XpDispatchActor",fields:[companyId,actorUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"xp_dispatch_actor_fk")
+  acknowledges XpPoDispatchEvent? @relation("XpDispatchAck",fields:[companyId,purchaseOrderId,acknowledgesEventId],references:[companyId,purchaseOrderId,id],onDelete:Restrict,onUpdate:Restrict,map:"xp_dispatch_ack_fk")
+  acknowledgments XpPoDispatchEvent[] @relation("XpDispatchAck")
+  attachments XpPoDispatchAttachment[]
+  @@unique([companyId,purchaseOrderId,id],map:"xp_dispatch_order_event_key")
+  @@unique([companyId,actorUserId,requestKey],map:"xp_dispatch_request_key")
+  @@index([companyId,purchaseOrderId,recordedAt],map:"xp_dispatch_order_time_idx")
+  @@map("xp_po_dispatch_events")
+}
+
+ // Original-unit source facts only; never a fabricated conversion activation.
+model XpGrOriginalUnitPin {
+  receiptItemId String @id @map("receipt_item_id") @db.Uuid
+  receiptId String @map("receipt_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  materialId String @map("material_id") @db.Uuid
+  sourceUomId String @map("source_uom_id") @db.Uuid
+  sourceQuantity Decimal @map("source_quantity") @db.Decimal(18,4)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  receipt GoodsReceipt @relation(fields:[receiptId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"xp_gr_unit_receipt_fk")
+  item GoodsReceiptItem @relation(fields:[receiptItemId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"xp_gr_unit_item_fk")
+  @@index([receiptId],map:"xp_gr_unit_receipt_idx")
+  @@map("xp_gr_original_unit_pins")
+}
+
+model XpPoDispatchAttachment {
+  eventId String @id @map("event_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  purchaseOrderId String @map("purchase_order_id") @db.Uuid
+  documentId String @unique @map("document_id") @db.Uuid
+  checksum String @db.VarChar(64)
+  event XpPoDispatchEvent @relation(fields:[companyId,purchaseOrderId,eventId],references:[companyId,purchaseOrderId,id],onDelete:Restrict,onUpdate:Restrict)
+  document Document @relation(fields:[documentId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@map("xp_po_dispatch_attachments")
+}
+
+ // ACC03 held successor evidence only: this record neither issues an invoice
+ // nor establishes an AR or GL event. Existing ClientInvoice states unchanged.
+model ClientBillingConfirmation {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  clientInvoiceId String @map("client_invoice_id") @db.Uuid
+  confirmedByUserId String @map("confirmed_by_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.VarChar(120)
+  sourceDocumentIds String[] @map("source_document_ids") @db.Uuid
+  snapshot Json
+  snapshotHash String @map("snapshot_hash") @db.VarChar(64)
+  confirmedAt DateTime @default(now()) @map("confirmed_at") @db.Timestamptz(6)
+  invoice ClientInvoice @relation(fields:[companyId,projectId,clientInvoiceId],references:[companyId,projectId,id],onDelete:Restrict,onUpdate:Restrict,map:"client_billing_confirmation_invoice_fk")
+  confirmer User @relation("ClientBillingConfirmer",fields:[companyId,confirmedByUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"client_billing_confirmation_actor_fk")
+  @@unique([companyId,confirmedByUserId,requestKey],map:"client_billing_confirmation_request_key")
+  @@unique([companyId,projectId,clientInvoiceId,snapshotHash],map:"client_billing_confirmation_snapshot_key")
+  issuances ClientBillingIssuance[]
+  @@map("client_billing_confirmations")
+}
+
+// Held ACC03 issuance, separate from historical approval actions.
+model ClientBillingIssuance {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  clientInvoiceId String @map("client_invoice_id") @db.Uuid
+  confirmationId String @map("confirmation_id") @db.Uuid
+  issuedByUserId String @map("issued_by_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.VarChar(120)
+  snapshotHash String @map("snapshot_hash") @db.VarChar(64)
+  issuedAt DateTime @default(now()) @map("issued_at") @db.Timestamptz(6)
+  invoice ClientInvoice @relation(fields:[companyId,projectId,clientInvoiceId],references:[companyId,projectId,id],onDelete:Restrict,onUpdate:Restrict,map:"client_billing_issuance_invoice_fk")
+  confirmation ClientBillingConfirmation @relation(fields:[confirmationId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"client_billing_issuance_confirmation_fk")
+  issuer User @relation("ClientBillingIssuer",fields:[companyId,issuedByUserId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"client_billing_issuance_actor_fk")
+  @@unique([companyId,projectId,clientInvoiceId],map:"client_billing_issuance_invoice_key")
+  @@unique([companyId,issuedByUserId,requestKey],map:"client_billing_issuance_request_key")
+  @@map("client_billing_issuances")
 }
