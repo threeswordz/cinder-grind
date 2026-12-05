@@ -225,6 +225,7 @@ jobs:
           node --check deploy/release-candidate/hr-document-schema-contract.mjs
           node --check deploy/release-candidate/legacy-fixture.mjs
           node --test deploy/release-candidate/*.test.mjs
+          node --test deploy/security/sec05-request-log-preflight.test.mjs deploy/security/sec05-incident-reconcile.test.mjs deploy/security/sec05-denial-receipt.test.mjs
           # Root-owned source fixtures remain valid; copied ownership stays exact.
           sudo --non-interactive "$(command -v node)" --test deploy/release-candidate/prototype-browser-executable.test.mjs
 
