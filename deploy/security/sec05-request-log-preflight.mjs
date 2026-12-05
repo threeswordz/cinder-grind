@@ -2,6 +2,7 @@
 // Never output raw log records, identity, URLs, correlation IDs or secret values.
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {strictEvidenceJson} from './sec-r7-strict-json.mjs';
 const MAX_BYTES=2_000_000, MAX_ROWS=10_000;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fields=['timestamp','event','method','path','status','durationMs','correlationId'];
@@ -12,7 +13,7 @@ export function assessRequestLogs(text){
  const rows=text.trim().split(/\r?\n/);
  if(!text.trim()||rows.length>MAX_ROWS)gaps.add('INPUT_ROW_COUNT_INVALID');
  else for(const line of rows){
-  let x;try{x=JSON.parse(line);}catch{gaps.add('INVALID_JSON_RECORD');continue;}
+  let x;try{x=strictEvidenceJson(line,MAX_BYTES);}catch{gaps.add('INVALID_JSON_RECORD');continue;}
   if(!x||typeof x!=='object'||Array.isArray(x)||!['auth.login','http.request'].includes(x.event)){gaps.add('UNSUPPORTED_REQUEST_RECORD');continue;}
   const login=x.event==='auth.login',expected=login?[...fields,'outcome']:fields;
   if(Object.keys(x).length!==expected.length||expected.some(k=>!Object.hasOwn(x,k))){gaps.add('REQUEST_FIELDS_INVALID');continue;}

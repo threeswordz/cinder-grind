@@ -12,3 +12,11 @@ test('query strings, noncanonical dates, malformed IDs and invalid status fail c
 test('login outcome contradictions and duplicated correlation receipts fail closed',()=>{assert.ok(assessRequestLogs(json([{...login(1,401),outcome:'success'}])).gaps.includes('LOGIN_EVENT_INCONSISTENT'));assert.ok(assessRequestLogs(json([row(1),row(1,{status:403})])).gaps.includes('DUPLICATE_CORRELATION'));});
 test('empty, oversized, malformed and unrelated log inputs do not imply complete audit',()=>{for(const data of ['',null,'x'.repeat(2_000_001),'{bad}',json([{event:'service.start'}])])assert.equal(assessRequestLogs(data).status,'LOG_EVIDENCE_HOLD');});
 test('CLI returns nonzero and sanitized evidence for invalid input',()=>{const script=fileURLToPath(new URL('./sec05-request-log-preflight.mjs',import.meta.url));assert.throws(()=>execFileSync(process.execPath,[script],{input:json([row(1,{password:'SYNTHETIC_SECRET_567'})]),encoding:'utf8'}),e=>{assert.equal(e.status,1);assert.equal(JSON.parse(e.stdout).status,'LOG_EVIDENCE_HOLD');assert.ok(!e.stdout.includes('SYNTHETIC_SECRET_567'));return true;});});
+test('shadowed literal and escaped JSON members fail closed without exposing hidden values',()=>{
+ const valid=json([row(1)]);
+ for(const raw of [valid.replace('"status":','"status":403,"status":'),valid.replace('"status":','"\\u0073tatus":403,"status":'),valid.replace('"path":','"path":"PRIVATE_CANARY","path":')]){
+  assert.deepEqual(JSON.parse(raw),JSON.parse(valid));
+  const result=assessRequestLogs(raw);
+  assert.equal(result.status,'LOG_EVIDENCE_HOLD');assert.ok(result.gaps.includes('INVALID_JSON_RECORD'));assert.equal(result.counts.requests,0);assert.ok(!JSON.stringify(result).includes('PRIVATE_CANARY'));
+ }
+});
