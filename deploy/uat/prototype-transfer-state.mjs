@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {SOURCE,ROLES,httpClient} from './prototype-actors.mjs';
-import {FM03_GRANTS,fm03Snapshot,digest} from './prototype-fm03-state.mjs';
+import {FM03_GRANTS,fm03Snapshot,digest,normalizeObservedAuthEpoch} from './prototype-fm03-state.mjs';
 import {receivingGrantsFor,verifyReceivingDocumentFiles} from './prototype-receiving-state.mjs';
 import {transferTables} from '../release-candidate/transfer-schema-contract.mjs';
 import {transferCatalog,verifyTransferCatalog} from '../release-candidate/transfer-catalog-contract.mjs';
@@ -21,7 +21,7 @@ export const TRANSFER_GRANTS=Object.freeze({
  // This is not a new production Porn role policy or an implicit Store grant.
  PORN:['inventory.transfer.receipt_view','inventory.transfer.receive_assigned','documents.document.view','documents.document.upload','documents.document.link'],
 });
-const keys={login_rate_limit_buckets:'client_key',material_plan_issue_bindings:'issue_id',site_issue_routings:'project_id',
+const keys={xp_company_authority_epoch:'company_id',login_rate_limit_buckets:'client_key',material_plan_issue_bindings:'issue_id',site_issue_routings:'project_id',
  receiving_project_policies:'project_id',transfer_project_policies:'project_id',transfer_custodies:'transfer_id'};
 function rowKey(table,row){const v=row?.[keys[table]??'id'];demand(typeof v==='string'&&v.length>0,'TR_HISTORY_KEY_REQUIRED');return v;}
 export function transferNewRows(table,before,after){const old=new Set(before.map(r=>rowKey(table,r)));return after.filter(r=>!old.has(rowKey(table,r)));}
@@ -142,9 +142,10 @@ export async function transferBrowserBinding(db,b,c,source,origins){
   documentType:{id:c.documentTypeId},materialCode:material.materialCode,
   actors:{store:b.actors.STORE_SITE,receiver:b.actors.PORN,outsider:b.actors.FOREMAN}}};
 }
-export function verifyTransferJourneyPreservation(before,after,c,b,source,result){
+export function verifyTransferJourneyPreservation(before,after,c,b,source,result,authEpoch){
  const f=b.fixture,loginIds=['STORE_SITE','KHAIMOOK','PORN','FOREMAN'].map(k=>b.actors[k].userId),normalized=structuredClone(after),baseline=structuredClone(before);
  for(const data of [baseline,normalized])data.users=data.users.map(row=>{if(!loginIds.includes(row.id))return row;const {last_login_at,updated_at,__fm03_exact_row_json,...r}=row;return r;});
+ normalizeObservedAuthEpoch(baseline,normalized,f.companyId,loginIds,authEpoch);
  verifyTransferHistoricalRows(baseline,normalized);
  const added=t=>transferNewRows(t,baseline[t],normalized[t]);
  const counts={role_permissions:c.addedRolePermissionIds.length,warehouses:1,project_members:1,approval_workflows:1,approval_steps:1,approval_step_roles:1,

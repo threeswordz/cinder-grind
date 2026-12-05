@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {SOURCE,ROLES,httpClient} from './prototype-actors.mjs';
-import {fm03Snapshot,digest,FM03_GRANTS} from './prototype-fm03-state.mjs';
+import {fm03Snapshot,digest,FM03_GRANTS,normalizeObservedAuthEpoch} from './prototype-fm03-state.mjs';
 import {receivingGrantsFor} from './prototype-receiving-state.mjs';
 import {TRANSFER_GRANTS} from './prototype-transfer-state.mjs';
 import {SUBCONTRACT_GRANTS} from './prototype-subcontract-state.mjs';
@@ -128,10 +128,11 @@ export function uomBrowserBinding(binding,source,origins,technical){
  demand(validUomOrigins(origins.api,origins.web)&&technical?.userId===f.adminUserId&&technical.email==='proto-admin@example.invalid'&&/^[a-f0-9]{64}$/.test(technical.password??''),'UOM_BROWSER_BINDING_REFUSED');
  return {...origins,fixture:{...source,actors:{maker:b.actors.KHAIMOOK,viewer:b.actors.STORE_SITE,noConversion:b.actors.JAI,technical}}};
 }
-export function verifyUomPreservation(before,after,c,b,source){
+export function verifyUomPreservation(before,after,c,b,source,authEpoch){
  const baseline=structuredClone(before),normalized=structuredClone(after),f=b.fixture;
  const logins=['KHAIMOOK','STORE_SITE','JAI'].map(k=>b.actors[k].userId).concat(f.adminUserId);
  for(const data of [baseline,normalized])data.users=data.users.map(row=>{if(!logins.includes(row.id))return row;const {last_login_at,updated_at,__fm03_exact_row_json,...r}=row;return r;});
+ normalizeObservedAuthEpoch(baseline,normalized,f.companyId,logins,authEpoch);
  demand(sorted(Object.keys(baseline))===sorted(Object.keys(normalized)),'UOM_HISTORY_TABLE_SET_CHANGED');
  const counts={role_permissions:c.addedRolePermissionIds.length,units_of_measure:2,materials:1,material_uom_bases:1,material_uom_revisions:2,material_uom_operations:3};
  for(const [table,rows]of Object.entries(baseline)){

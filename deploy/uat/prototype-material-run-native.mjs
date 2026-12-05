@@ -17,7 +17,7 @@ import {configureReceiving,prepareReceivingSource,receivingBrowserBinding,verify
 import {executeReceivingBrowser} from './prototype-receiving-browser.mjs';
 import {executeFm03Browser} from './prototype-fm03-browser.mjs';
 import {privateInventory,verifyDocumentInventory} from './prototype-fm03-upgrade.mjs';
-import {fm03Snapshot,configureFm03,digest,fm03BrowserBinding,verifyFm03JourneyPreservation} from './prototype-fm03-state.mjs';
+import {fm03Snapshot,configureFm03,digest,fm03BrowserBinding,verifyFm03JourneyPreservation,createAuthEpochObserver} from './prototype-fm03-state.mjs';
 // One unique disposable DB for the NEW coordinator's complete API flow.
 // Never accepts a target URL, existing DB or Mac execution; no initial browser,
 // startup or 123-check actor scenarios are replayed here.
@@ -105,7 +105,7 @@ async function native(){
     // origin policy and credentials setting; Node fetch alone cannot prove it.
     app.enableCors({origin:corsOriginPolicy(env.WEB_ORIGIN),credentials:true,
       methods:['GET','POST','PATCH','PUT','DELETE','OPTIONS']});
-    app.use(securityHeadersMiddleware(false));app.useGlobalFilters(new ProblemDetailsFilter());await app.listen(31319,'127.0.0.1');
+    const authObserver=createAuthEpochObserver();app.use(authObserver.middleware);app.use(securityHeadersMiddleware(false));app.useGlobalFilters(new ProblemDetailsFilter());await app.listen(31319,'127.0.0.1');
     phase='BROWSER_CORS_CONTRACT';
     const cors=await fetch('http://127.0.0.1:31319/api/v1/auth/me',{headers:{Origin:env.WEB_ORIGIN}});
     assert.equal(cors.status,401);assert.equal(cors.headers.get('access-control-allow-origin'),env.WEB_ORIGIN);
@@ -159,7 +159,7 @@ async function native(){
     // Reuse this now-populated signed material fixture for the new FM03
     // deployment engine. No second material cycle, actor setup or database.
     phase='FM03_POPULATED_DELTA';
-    const fmBinding={...binding,configuration,nativeReceivingCommercialTerms:true},fmBefore=await fm03Snapshot(db);
+    const fmCursor=authObserver.checkpoint(),fmBinding={...binding,configuration,nativeReceivingCommercialTerms:true},fmBefore=await fm03Snapshot(db);
     phase='FM03_DOCUMENT_CUSTODY';
     verifyDocumentInventory(fmBefore.documents,await privateInventory(env.STORAGE_ROOT));
     // Reproduce a membership change after the earlier snapshot. A fresh state
@@ -186,12 +186,12 @@ async function native(){
       {api:'http://127.0.0.1:31319/api/v1',web:env.WEB_ORIGIN}),db);
     await browser.stop();browser=undefined;
     phase='FM03_POST_BROWSER_PRESERVATION';
-    verifyFm03JourneyPreservation(fmBefore,await fm03Snapshot(db),fmConfig,fmBinding,fmResult);
+    verifyFm03JourneyPreservation(fmBefore,await fm03Snapshot(db),fmConfig,fmBinding,fmResult,authObserver.since(fmCursor));
     console.log('FM03_POPULATED_ENGINE_NATIVE_PASS: existing synthetic actors, minimal exact grants, real lifecycle/unresolved/refollowup/closure/severe alert, Company/Project/actor denial, EN/TH/zh-TW and retained material/signed/private/history/session preservation. Not Mac upgrade/recovery/freeze proof.');
     // Next missing deployed slice reuses the populated material/FM03 fixture.
     // No additional actor bootstrap, material cycle or issue lifecycle replay.
     phase='RECEIVING_BASELINE_SNAPSHOT';
-    const receivingBefore=await fm03Snapshot(db);
+    const receivingCursor=authObserver.checkpoint(),receivingBefore=await fm03Snapshot(db);
     phase='RECEIVING_EXPECTED_DRIFT_REJECTION';
     await assert.rejects(configureReceiving(db,fmBinding,'0'.repeat(64)),e=>e.safeCode==='RC_CONFIGURATION_STATE_DRIFT');
     phase='RECEIVING_EXCLUSIVE_ROLE_REJECTION';
@@ -211,11 +211,11 @@ async function native(){
     const receivingResult=await executeReceivingBrowser(browser.protocol,await receivingBrowserBinding(db,fmBinding,receivingConfig,receivingSource,origins),db);
     await browser.stop();browser=undefined;
     phase='RECEIVING_PRESERVATION';
-    verifyReceivingJourneyPreservation(receivingBefore,await fm03Snapshot(db),receivingConfig,fmBinding,receivingSource,receivingResult);
+    verifyReceivingJourneyPreservation(receivingBefore,await fm03Snapshot(db),receivingConfig,fmBinding,receivingSource,receivingResult,authObserver.since(receivingCursor));
     console.log('RECEIVING_POPULATED_ENGINE_NATIVE_PASS: prior material/signed/FM03 preserved; minimal explicit configuration, actual PR/PO approval chain, same shared real-browser receiving/evidence/Jai-check/canonical-GR journey and revoked API/UI sessions. Not Mac execution, whole recovery or freeze proof.');
     // Extend this same populated target once. Keep completed source history and
     // exercise the actual configuration/API/browser code used by the Mac package.
-    phase='TRANSFER_BASELINE';const transferBefore=await fm03Snapshot(db);
+    phase='TRANSFER_BASELINE';const transferCursor=authObserver.checkpoint(),transferBefore=await fm03Snapshot(db);
     await assert.rejects(configureTransfer(db,fmBinding,'0'.repeat(64)),e=>e.safeCode==='TR_CONFIGURATION_STATE_DRIFT');
     const sharedTransferRole=await db.userRole.create({data:{companyId:fixture.companyId,userId:prepared.actors.NANCY.userId,roleId:prepared.actors.PORN.roleId}});
     try{await assert.rejects(configureTransfer(db,fmBinding,digest(await fm03Snapshot(db))),e=>e.safeCode==='TR_ROLE_MEMBERSHIP_MUST_BE_EXCLUSIVE');}
@@ -224,18 +224,18 @@ async function native(){
     phase='TRANSFER_CONFIGURATION';const transferConfig=await configureTransfer(db,fmBinding,digest(transferBefore));
     phase='TRANSFER_FAILED_SOURCE_CHECKPOINT';const transferOld=beforeTransferSchema(transferBefore);
     await createFailedTransferCheckpoint(fmBinding,transferConfig,origins);
-    const failedTransfer=await fm03Snapshot(db);
-    assert.equal(verifyFailedTransferState(transferOld,failedTransfer,transferConfig,fmBinding).failedNumberConsumed,true);
+    const failedTransfer=await fm03Snapshot(db),failedAuthEpoch=authObserver.since(transferCursor);
+    assert.equal(verifyFailedTransferState(transferOld,failedTransfer,transferConfig,fmBinding,failedAuthEpoch).failedNumberConsumed,true);
     phase='TRANSFER_CANONICAL_CONTINUATION';const transferSource=await prepareTransferContinuationSource(db,fmBinding,transferConfig,
-      {before:transferOld,stateSha256:digest(failedTransfer)},origins);
+      {before:transferOld,stateSha256:digest(failedTransfer),authEpoch:failedAuthEpoch},origins);
     assert.equal(transferSource.spentNumberPreserved,true);assert.equal(transferSource.policyReplayed,false);
     phase='TRANSFER_ACTUAL_BROWSER';browser=await startBrowser(chrome,temporary);
     const transferResult=await executeTransferBrowser(browser.protocol,await transferBrowserBinding(db,fmBinding,transferConfig,transferSource,origins),db);
     await browser.stop();browser=undefined;
-    phase='TRANSFER_PRESERVATION';verifyTransferJourneyPreservation(transferBefore,await fm03Snapshot(db),transferConfig,fmBinding,transferSource,transferResult);
+    phase='TRANSFER_PRESERVATION';verifyTransferJourneyPreservation(transferBefore,await fm03Snapshot(db),transferConfig,fmBinding,transferSource,transferResult,authObserver.since(transferCursor));
     console.log('TRANSFER_CONTINUATION_NATIVE_PASS: actual failed-create number allocation and committed policy/revoked sessions; strict old-state proof; canonical continuation uses002 without reset or policy replay, then the same real dispatch/receipt browser and full preserved history. Disposable CI only, not actual Mac continuation.');
     console.log('TRANSFER_POPULATED_ENGINE_NATIVE_PASS: completed material/FM03/receiving rows and grants preserved; exact new synthetic rights, canonical approval with zero stock, explicit Khaimook receiver assignment, real React dispatch5/receive4/outstanding1, protected evidence/locales/denials and revoked sessions. Not Mac execution or final recovery/freeze.');
-    phase='SUBCONTRACT_BASELINE';const physicalBefore=await fm03Snapshot(db);
+    phase='SUBCONTRACT_BASELINE';const physicalCursor=authObserver.checkpoint(),physicalBefore=await fm03Snapshot(db);
     await assert.rejects(configureSubcontract(db,fmBinding,'0'.repeat(64)),e=>e.safeCode==='PA_CONFIGURATION_STATE_DRIFT');
     const sharedPhysicalRole=await db.userRole.create({data:{companyId:fixture.companyId,userId:prepared.actors.NANCY.userId,roleId:prepared.actors.BEN.roleId}});
     try{await assert.rejects(configureSubcontract(db,fmBinding,digest(await fm03Snapshot(db))),e=>e.safeCode==='PA_ROLE_MEMBERSHIP_MUST_BE_EXCLUSIVE');}
@@ -248,9 +248,9 @@ async function native(){
     const physicalResult=await executePhysicalBrowser(browser.protocol,subcontractBrowserBinding(fmBinding,physicalConfig,physicalSource,origins,downloadRoot,
       {userId:fixture.adminUserId,email:'proto-admin@example.invalid',password:adminPassword}),db);
     await browser.stop();browser=undefined;
-    phase='SUBCONTRACT_PRESERVATION';verifySubcontractPreservation(physicalBefore,await fm03Snapshot(db),physicalConfig,fmBinding,physicalSource,physicalResult);
+    phase='SUBCONTRACT_PRESERVATION';verifySubcontractPreservation(physicalBefore,await fm03Snapshot(db),physicalConfig,fmBinding,physicalSource,physicalResult,authObserver.since(physicalCursor));
     console.log('SUBCONTRACT_POPULATED_ENGINE_NATIVE_PASS: prior material/FM03/receiving/partial-transfer preserved; exact synthetic grants; canonical Khaimook agreement/WO and independent Ben approvals; shared real browser capture/evidence/8 accepted/2 held/explicit731.25/certification/Nancy approval/retention36.56, locales/denials/download/retries/revocation. Disposable CI only, not Mac execution or final recovery/freeze.');
-    phase='UOM_BASELINE';const uomBefore=await fm03Snapshot(db);
+    phase='UOM_BASELINE';const uomCursor=authObserver.checkpoint(),uomBefore=await fm03Snapshot(db);
     await assert.rejects(configureUom(db,fmBinding,'0'.repeat(64)),e=>e.safeCode==='UOM_CONFIGURATION_STATE_DRIFT');
     phase='UOM_CONFIGURATION';const uomConfiguration=await configureUom(db,fmBinding,digest(uomBefore));
     await assert.rejects(configureUom(db,fmBinding,digest(await fm03Snapshot(db))),e=>e.safeCode==='UOM_CONFIGURATION_ALREADY_STARTED');
@@ -264,7 +264,7 @@ async function native(){
      const priorReadback=await verifyUomPriorProtectedReadback(db,fmBinding,origins,
        {userId:fixture.adminUserId,email:'proto-admin@example.invalid',password:adminPassword});
      assert.equal(priorReadback.priorProtectedDocumentReadbackVerified,true);
-     phase='UOM_PRESERVATION';verifyUomPreservation(uomBefore,await fm03Snapshot(db),uomConfiguration,fmBinding,uomSource);
+     phase='UOM_PRESERVATION';verifyUomPreservation(uomBefore,await fm03Snapshot(db),uomConfiguration,fmBinding,uomSource,authObserver.since(uomCursor));
      phase='UOM_CONVERTED_RECEIVING';const receipt=await convertedReceiving(db,fmBinding,uomSource,origins);
      assert.equal(receipt.convertedReceivingVerified,true);
      console.log('UOM_CONVERTED_RECEIVING_NATIVE_PASS: synthetic new material only, approved PR/PO, Jai evidence check and Khaimook GR, three good cartons posted as 60 stock pieces, prior documents/Finance/stock preserved. Not full plan/request/issue/Mac/M7 proof.');

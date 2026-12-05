@@ -6,8 +6,8 @@ import {httpClient} from './prototype-actors.mjs';
 import {verifyFailedTransferState} from './prototype-transfer-failure-state.mjs';
 import {transferSnapshot,digest,verifyTransferMigration} from './prototype-transfer-state.mjs';
 const demand=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{safeCode:code});};
-export function continuationBaseline(before,current,c,b){
- verifyFailedTransferState(before,current,c,b);
+export function continuationBaseline(before,current,c,b,authEpoch){
+ verifyFailedTransferState(before,current,c,b,authEpoch);
  const migrated=structuredClone(current);
  // The verifier has proved every original SQL row. Reconstruct the exact
  // source-migration baseline without changing any live row or spent number.
@@ -23,7 +23,7 @@ export async function prepareTransferContinuationSource(db,binding,configuration
   'TR_CONTINUATION_ORIGINS_REFUSED');
  const current=await db.$transaction(tx=>transferSnapshot(tx),{isolationLevel:'RepeatableRead',timeout:30000});
  demand(digest(current)===checkpoint?.stateSha256,'TR_CONTINUATION_FAILED_STATE_DRIFT');
- const baseline=continuationBaseline(checkpoint.before,current,c,b);
+ const baseline=continuationBaseline(checkpoint.before,current,c,b,checkpoint.authEpoch);
  const period=new Date().toISOString().slice(0,7).replace('-','');
  demand(current.number_sequences.find(r=>r.id===c.sequence.id)?.last_period_key===period,'TR_CONTINUATION_MONTH_ROLLOVER_REQUIRES_DIAGNOSIS');
  let id;

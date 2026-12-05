@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {SOURCE,ROLES,httpClient} from './prototype-actors.mjs';
-import {fm03Snapshot,digest,FM03_GRANTS} from './prototype-fm03-state.mjs';
+import {fm03Snapshot,digest,FM03_GRANTS,normalizeObservedAuthEpoch} from './prototype-fm03-state.mjs';
 import {receivingGrantsFor} from './prototype-receiving-state.mjs';
 import {TRANSFER_GRANTS,verifyTransferHistoricalRows,transferNewRows} from './prototype-transfer-state.mjs';
 import {physicalTables,physicalMigrations} from '../release-candidate/subcontract-physical-schema-contract.mjs';
@@ -129,9 +129,10 @@ export function verifySubcontractRetention(entry,b,source,cert){
   Number(cert.retained_amount)===36.56&&entry.reverses_entry_id===null&&entry.recorded_by_user_id===b.actors.NANCY.userId&&
   cert.approved_by_user_id===b.actors.NANCY.userId&&entry.recorded_at===cert.approved_at&&Boolean(cert.approved_at),'PA_CANONICAL_RETENTION_BINDING_INVALID');
 }
-export function verifySubcontractPreservation(before,after,c,b,source,result){
+export function verifySubcontractPreservation(before,after,c,b,source,result,authEpoch){
  const f=b.fixture,logins=['KHAIMOOK','BEN','PORN','NANCY','FOREMAN'].map(k=>b.actors[k].userId).concat(f.adminUserId),baseline=structuredClone(before),normalized=structuredClone(after);
  for(const data of [baseline,normalized])data.users=data.users.map(row=>{if(!logins.includes(row.id))return row;const {last_login_at,updated_at,__fm03_exact_row_json,...r}=row;return r;});
+ normalizeObservedAuthEpoch(baseline,normalized,f.companyId,logins,authEpoch);
  verifyTransferHistoricalRows(baseline,normalized);
  demand(physicalTables.every(t=>baseline[t]?.length===0),'PA_PRIOR_PHYSICAL_STATE_REFUSED');
  const added=t=>physicalTables.includes(t)?normalized[t]:transferNewRows(t,baseline[t],normalized[t]);
