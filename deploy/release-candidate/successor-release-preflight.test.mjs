@@ -163,7 +163,12 @@ const hrRegistrationBrowserCandidate='fd90b8c43bf3f87983d96dd0f4d143520893d04b';
 assert.equal(git('diff','--no-renames','--name-only',uomBrowserCandidate,hrRegistrationBrowserPredecessor,'--',...b4Paths),'');
 const hrRegistrationBrowserDelta=['deploy/uat/hr1a-employee-browser.mjs'];
 assert.deepEqual(git('diff','--no-renames','--name-only',hrRegistrationBrowserPredecessor,hrRegistrationBrowserCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),hrRegistrationBrowserDelta);
-assert.equal(git('diff','--no-renames','--name-only',hrRegistrationBrowserCandidate,'HEAD','--',...b4Paths),'');
+const recoveryDatabasePredecessor='120df34861bb51ff71dd540bfed647d3077af0e4';
+const recoveryDatabaseCandidate='c0b59bad7f09abe257c018394ff102552abe2bfd';
+assert.equal(git('diff','--no-renames','--name-only',hrRegistrationBrowserCandidate,recoveryDatabasePredecessor,'--',...b4Paths),'');
+const recoveryDatabaseDelta=['.github/workflows/validate.yml'];
+assert.deepEqual(git('diff','--no-renames','--name-only',recoveryDatabasePredecessor,recoveryDatabaseCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),recoveryDatabaseDelta);
+assert.equal(git('diff','--no-renames','--name-only',recoveryDatabaseCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
