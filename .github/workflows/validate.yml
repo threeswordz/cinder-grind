@@ -400,6 +400,7 @@ jobs:
       - name: Verify bounded Finance HR recovery and launch delta
         run: |
           node --test apps/web/src/finance/payment-run-history-pagination-r8.test.mjs
+          node --test apps/web/src/accounting/acc08-lock-receipt-r13.test.mjs
           node --test deploy/recovery/recovery-schedule-preflight.test.mjs deploy/recovery/encrypted-copy-freshness.test.mjs deploy/uat/launch-r14-browser-artifact.test.mjs
           node deploy/uat/finance-payment-run-history-browser.mjs
           node deploy/uat/hr06-r16-office-source-browser.mjs
