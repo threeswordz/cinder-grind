@@ -128,7 +128,12 @@ const artifactSchemaCandidate='5fbc62d6006d6430d6cf153ee0708b559b4fa9b4';
 assert.equal(git('diff','--no-renames','--name-only',artifactOverlayCandidate,artifactSchemaPredecessor,'--',...b4Paths),'');
 const artifactSchemaDelta=["deploy/release-candidate/prototype-material-schema-proof.test.mjs","deploy/uat/prototype-material-artifacts-native.mjs","deploy/uat/prototype-material-schema-proof.mjs"];
 assert.deepEqual(git('diff','--no-renames','--name-only',artifactSchemaPredecessor,artifactSchemaCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),artifactSchemaDelta);
-assert.equal(git('diff','--no-renames','--name-only',artifactSchemaCandidate,'HEAD','--',...b4Paths),'');
+const sec05Predecessor='4fd9ca988e9cb30db1dd197bb5aef51adbdc9acb';
+const sec05Candidate='78ce3c03f8831b7bdb436fc09cda1de1718dd6b5';
+assert.equal(git('diff','--no-renames','--name-only',artifactSchemaCandidate,sec05Predecessor,'--',...b4Paths),'');
+const sec05Delta=[".github/workflows/validate.yml","deploy/security/sec05-denial-receipt.mjs","deploy/security/sec05-denial-receipt.test.mjs","deploy/security/sec05-incident-reconcile.test.mjs","deploy/security/sec05-request-log-preflight.mjs","deploy/security/sec05-request-log-preflight.test.mjs"];
+assert.deepEqual(git('diff','--no-renames','--name-only',sec05Predecessor,sec05Candidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),sec05Delta);
+assert.equal(git('diff','--no-renames','--name-only',sec05Candidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
