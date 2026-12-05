@@ -143,7 +143,12 @@ const artifactLayoutCandidate='f49d170f40190548398b02e8b43529ed7221f5d6';
 assert.equal(git('diff','--no-renames','--name-only',acc08ReceiptCandidate,artifactLayoutPredecessor,'--',...b4Paths),'');
 const artifactLayoutDelta=["deploy/release-candidate/prototype-material-schema-proof.test.mjs","deploy/uat/prototype-material-artifacts-native.mjs","deploy/uat/prototype-material-schema-proof.mjs"];
 assert.deepEqual(git('diff','--no-renames','--name-only',artifactLayoutPredecessor,artifactLayoutCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),artifactLayoutDelta);
-assert.equal(git('diff','--no-renames','--name-only',artifactLayoutCandidate,'HEAD','--',...b4Paths),'');
+const artifactFormatterPredecessor='8439af09c2fe94d11dbf8f909d807f587d674859';
+const artifactFormatterCandidate='7addae50074bba49dc253941154c1bf0b14656f0';
+assert.equal(git('diff','--no-renames','--name-only',artifactLayoutCandidate,artifactFormatterPredecessor,'--',...b4Paths),'');
+const artifactFormatterDelta=["deploy/release-candidate/prototype-material-schema-proof.test.mjs","deploy/uat/prototype-material-artifacts-native.mjs","deploy/uat/prototype-material-schema-proof.mjs"];
+assert.deepEqual(git('diff','--no-renames','--name-only',artifactFormatterPredecessor,artifactFormatterCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),artifactFormatterDelta);
+assert.equal(git('diff','--no-renames','--name-only',artifactFormatterCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
