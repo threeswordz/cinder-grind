@@ -452,18 +452,22 @@ jobs:
           RC_BASE_DATABASE_URL: ${{ env.DATABASE_URL }}
           RC_POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
         run: node deploy/release-candidate/ci-parallel-rehearsals.mjs
-      - name: Reset CI state before authenticated recovery fixture
+      - name: Prepare a fresh CI database for authenticated recovery
+        env:
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
 
-          # The regression suite intentionally creates synthetic Document rows that
-          # do not have matching filesystem bytes. Recovery validation must exercise
-          # a coherent production-like database + Documents pair, not those test
-          # fixtures. Reset only the disposable CI database/storage after the full
-          # workspace regression has already passed.
-          printf '%s\n' 'DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;' \
-            | pnpm --filter @construction-erp/api exec prisma db execute --stdin --schema prisma/schema.prisma
+          # The regression database has synthetic document rows without file
+          # bytes and migrations own schemas beyond public. Give the paired
+          # recovery drill a clean database on this job's disposable service.
+          test "$GITHUB_ACTIONS" = true
+          [[ "$POSTGRES_SERVICE_ID" =~ ^[a-f0-9]{64}$ ]]
+          test "$DATABASE_URL" = 'postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public'
+          docker exec "$POSTGRES_SERVICE_ID" createdb --username=construction_erp --owner=construction_erp --template=template0 construction_erp_recovery_ci
+          export DATABASE_URL="${DATABASE_URL%/*}/construction_erp_recovery_ci?schema=public"
           pnpm prisma:migrate:deploy
+          printf 'DATABASE_URL=%s\n' "$DATABASE_URL" >> "$GITHUB_ENV"
 
           rm -rf "$GITHUB_WORKSPACE/storage"
           mkdir -p "$GITHUB_WORKSPACE/storage"
