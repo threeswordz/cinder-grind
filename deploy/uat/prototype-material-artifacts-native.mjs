@@ -12,7 +12,7 @@ import {SOURCE,API,safeEnvironment} from './prototype-actors.mjs';
 import {verifyMaterialArtifacts,artifactInventory,compareArtifactInventories} from './prototype-material-artifacts.mjs';
 const execute=promisify(execFile);
 import {assertHistoricalDependencyPath,prismaPaths} from './prototype-material-artifact-dependencies.mjs';
-import {verifySchemaBytes} from './prototype-material-schema-proof.mjs';
+import {verifySchemaBytes,verifyHistoricalSchemaLayout} from './prototype-material-schema-proof.mjs';
 async function native(){
   assert.equal(process.platform,'linux');assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.versions.node,'24.21.0');
   const root=fileURLToPath(new URL('../../',import.meta.url)),temporary=await mkdtemp(join(tmpdir(),'erp-artifact-native-')),
@@ -51,8 +51,13 @@ async function native(){
     const generated=await prismaPaths(checkout);
     for(const path of Object.values(generated))await assertHistoricalDependencyPath(checkout,path);
     verifySchemaBytes(await readFile(current.schema),activeSchema,'MATERIAL_ARTIFACT_ACTIVE_SCHEMA_CHANGED');
-    verifySchemaBytes(await readFile(generated.schema),expectedSchema,'MATERIAL_ARTIFACT_HISTORICAL_SCHEMA_MISMATCH');
-    console.log('MATERIAL_ARTIFACT_HISTORICAL_SCHEMA_BYTES_PASS');
+    verifySchemaBytes(await readFile(join(checkout,'apps/api/prisma/schema.prisma')),expectedSchema,'MATERIAL_ARTIFACT_HISTORICAL_SOURCE_CHANGED');
+    const schemaProof=verifyHistoricalSchemaLayout(await readFile(generated.schema),expectedSchema,'MATERIAL_ARTIFACT_HISTORICAL_SCHEMA_MISMATCH');
+    if(schemaProof==='LAYOUT_ONLY'){
+      await run('pnpm',['--filter','@construction-erp/api','exec','prisma','validate','--schema',generated.schema],checkout,env);
+      verifySchemaBytes(await readFile(join(checkout,'apps/api/prisma/schema.prisma')),expectedSchema,'MATERIAL_ARTIFACT_HISTORICAL_SOURCE_CHANGED');
+    }
+    console.log('MATERIAL_ARTIFACT_HISTORICAL_SCHEMA_PROOF='+schemaProof);
     const tsc=apiRequire.resolve('typescript/bin/tsc');
     const vite=join(webRequire.resolve('vite/package.json'),'../bin/vite.js');
     for(const path of [tsc,vite])await assertHistoricalDependencyPath(checkout,path);
