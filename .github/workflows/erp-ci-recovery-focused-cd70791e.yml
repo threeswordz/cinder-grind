@@ -1,0 +1,383 @@
+name: CI recovery database focused cd70791e
+on:
+  push:
+    branches: [work-ci-recovery-focused-cd70791e-20261206]
+permissions:
+  contents: read
+concurrency:
+  group: erp-ci-recovery-focused-cd70791e
+  cancel-in-progress: false
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.11-alpine
+        env:
+          POSTGRES_DB: construction_erp
+          POSTGRES_USER: construction_erp
+          POSTGRES_PASSWORD: construction_erp_dev_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U construction_erp -d construction_erp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      EXACT_RELEASE_COMMIT: cd70791e4a855b0704cd9bdb23b4cc9613972d3f
+      RELEASE_COMMIT: cd70791e4a855b0704cd9bdb23b4cc9613972d3f
+      DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public
+      API_HOST: 127.0.0.1
+      API_PORT: 3000
+      WEB_ORIGIN: http://localhost:5173
+      STORAGE_ROOT: ../../storage
+      VITE_API_BASE_URL: http://localhost:3000/api/v1
+      BOOTSTRAP_COMPANY_CODE: UATCI
+      BOOTSTRAP_COMPANY_NAME: Construction ERP CI UAT
+      BOOTSTRAP_ADMIN_EMAIL: uat-ci-admin@example.com
+      BOOTSTRAP_ADMIN_DISPLAY_NAME: CI UAT System Administrator
+      BOOTSTRAP_ADMIN_PASSWORD: Ci-Uat-Admin-Password-2026!
+
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: cd70791e4a855b0704cd9bdb23b4cc9613972d3f
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+      - name: Exact checkout and migrated regression database
+        env:
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = cd70791e4a855b0704cd9bdb23b4cc9613972d3f
+          test "$(git rev-parse HEAD^{tree})" = a802572307c84fb3a3a55db5c71fd0886a74aa9c
+          test -z "$(git status --porcelain)"
+          pnpm install --frozen-lockfile
+          pnpm prisma:generate
+          pnpm --filter @construction-erp/api build
+          pnpm prisma:migrate:deploy
+          test "$(docker exec "$POSTGRES_SERVICE_ID" psql -XAt -U construction_erp -d construction_erp -c "SELECT nspname FROM pg_namespace WHERE nspname = 'xp_check_private'")" = xp_check_private
+      - name: Prepare a fresh CI database for authenticated recovery
+        env:
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+
+          # The regression database has synthetic document rows without file
+          # bytes and migrations own schemas beyond public. Give the paired
+          # recovery drill a clean database on this job's disposable service.
+          test "$GITHUB_ACTIONS" = true
+          [[ "$POSTGRES_SERVICE_ID" =~ ^[a-f0-9]{64}$ ]]
+          test "$DATABASE_URL" = 'postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public'
+          docker exec "$POSTGRES_SERVICE_ID" createdb --username=construction_erp --owner=construction_erp --template=template0 construction_erp_recovery_ci
+          export DATABASE_URL="${DATABASE_URL%/*}/construction_erp_recovery_ci?schema=public"
+          pnpm prisma:migrate:deploy
+          printf 'DATABASE_URL=%s\n' "$DATABASE_URL" >> "$GITHUB_ENV"
+
+          rm -rf "$GITHUB_WORKSPACE/storage"
+          mkdir -p "$GITHUB_WORKSPACE/storage"
+          : > "$GITHUB_WORKSPACE/storage/.gitkeep"
+      - name: Verify old private schema was retained and new database migrated
+        env:
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test "$DATABASE_URL" = 'postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp_recovery_ci?schema=public'
+          for database in construction_erp construction_erp_recovery_ci; do
+            test "$(docker exec "$POSTGRES_SERVICE_ID" psql -XAt -U construction_erp -d "$database" -c "SELECT nspname FROM pg_namespace WHERE nspname = 'xp_check_private'")" = xp_check_private
+          done
+          pnpm --filter @construction-erp/api exec prisma migrate status
+      - name: Bootstrap CI UAT administrator
+        run: pnpm --filter @construction-erp/api bootstrap:admin
+      - name: Rehearse Production-mode startup restart and unsafe-config failure
+        env:
+          NODE_ENV: production
+          API_HOST: 127.0.0.1
+          API_PORT: 3001
+          WEB_ORIGIN: https://erp.example.invalid
+          STORAGE_ROOT: /tmp/construction-erp-production-documents
+          STORAGE_DEPLOYMENT_ID: ci-production
+        run: |
+          mkdir -p "$STORAGE_ROOT"
+          printf '%s\n' 'construction-erp-production-storage-v1:ci-production' > "$STORAGE_ROOT/.construction-erp-storage-ready"
+
+          start_and_stop() {
+            pnpm start:api > /tmp/construction-erp-production-api.log 2>&1 &
+            api_pid=$!
+            ready=false
+            for attempt in {1..30}; do
+              if curl --fail --silent --show-error http://127.0.0.1:3001/api/v1/health >/dev/null; then
+                ready=true
+                break
+              fi
+              if ! kill -0 "$api_pid" >/dev/null 2>&1; then
+                echo "Production-mode API exited before becoming healthy."
+                cat /tmp/construction-erp-production-api.log
+                exit 1
+              fi
+              sleep 1
+            done
+            if [[ "$ready" != "true" ]]; then
+              echo "Production-mode API did not become healthy."
+              cat /tmp/construction-erp-production-api.log
+              kill "$api_pid" >/dev/null 2>&1 || true
+              exit 1
+            fi
+            kill "$api_pid"
+            wait "$api_pid" || true
+          }
+
+          start_and_stop
+          start_and_stop
+
+          rm -f "$STORAGE_ROOT/.construction-erp-storage-ready"
+          set +e
+          timeout 5s pnpm start:api > /tmp/construction-erp-missing-storage.log 2>&1
+          missing_storage_status=$?
+          set -e
+          if [[ "$missing_storage_status" -eq 0 || "$missing_storage_status" -eq 124 ]]; then
+            echo "Production API did not fail closed when the persistent storage sentinel was missing."
+            cat /tmp/construction-erp-missing-storage.log
+            exit 1
+          fi
+          grep -q '"reason":"storage_sentinel_missing_or_invalid"' /tmp/construction-erp-missing-storage.log
+          printf '%s\n' 'construction-erp-production-storage-v1:ci-production' > "$STORAGE_ROOT/.construction-erp-storage-ready"
+
+          set +e
+          WEB_ORIGIN=http://unsafe.example.invalid timeout 5s pnpm start:api > /tmp/construction-erp-unsafe-production.log 2>&1
+          unsafe_status=$?
+          set -e
+          if [[ "$unsafe_status" -eq 0 || "$unsafe_status" -eq 124 ]]; then
+            echo "Unsafe HTTP Production origin did not fail closed."
+            cat /tmp/construction-erp-unsafe-production.log
+            exit 1
+          fi
+          grep -q '"reason":"web_origin_requires_https"' /tmp/construction-erp-unsafe-production.log
+      - name: Smoke API startup and run live acceptance
+        run: |
+          # Reuse the explicitly scoped business fixture, never the unlinked
+          # technical administrator, for Project benchmark and restored files.
+          export UAT_PROJECT_MAKER_EMAIL="uat-ci-project-maker@example.invalid"
+          export UAT_PROJECT_MAKER_PASSWORD="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+          echo "::add-mask::$UAT_PROJECT_MAKER_PASSWORD"
+          printf 'UAT_PROJECT_MAKER_EMAIL=%s\nUAT_PROJECT_MAKER_PASSWORD=%s\n' \
+            "$UAT_PROJECT_MAKER_EMAIL" "$UAT_PROJECT_MAKER_PASSWORD" >> "$GITHUB_ENV"
+
+          pnpm start:api > /tmp/construction-erp-api.log 2>&1 &
+          api_pid=$!
+          cleanup() {
+            kill "$api_pid" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          ready=false
+          for attempt in {1..30}; do
+            if curl --fail --silent --show-error http://127.0.0.1:3000/api/v1/health >/dev/null; then
+              ready=true
+              break
+            fi
+            if ! kill -0 "$api_pid" >/dev/null 2>&1; then
+              echo "API exited before becoming healthy."
+              cat /tmp/construction-erp-api.log
+              exit 1
+            fi
+            sleep 1
+          done
+
+          if [[ "$ready" != "true" ]]; then
+            echo "API did not become healthy within 30 seconds."
+            cat /tmp/construction-erp-api.log
+            exit 1
+          fi
+
+          echo "API startup smoke passed."
+          bash deploy/uat/runtime-acceptance.sh
+
+          # Regression: parser failures must still receive a server correlation
+          # ID and produce the matching request-completion operational event.
+          parser_status="$(curl --silent --show-error \
+            --dump-header /tmp/v1-0-d-parser-headers \
+            --output /tmp/v1-0-d-parser-body \
+            --write-out '%{http_code}' \
+            --header 'Content-Type: application/json' \
+            --data-binary '{"email":' \
+            http://127.0.0.1:3000/api/v1/auth/login)"
+          test "$parser_status" = "400"
+          parser_correlation="$(awk 'BEGIN { IGNORECASE=1 } /^X-Correlation-ID:/ { gsub("\\r", "", $2); print $2 }' /tmp/v1-0-d-parser-headers | tail -n 1)"
+          test -n "$parser_correlation"
+          grep -F "\"correlationId\":\"$parser_correlation\"" /tmp/construction-erp-api.log \
+            | grep -Fq '"status":400'
+
+          BENCHMARK_NON_PRODUCTION_CONFIRMED=YES \
+          BENCHMARK_ENVIRONMENT=ci \
+          BENCHMARK_BASE_URL=http://127.0.0.1:3000/api/v1 \
+          BENCHMARK_EMAIL="$UAT_PROJECT_MAKER_EMAIL" \
+          BENCHMARK_PASSWORD="$UAT_PROJECT_MAKER_PASSWORD" \
+          BENCHMARK_ITERATIONS=12 \
+          BENCHMARK_CONCURRENCY=2 \
+          node apps/api/scripts/v1-0-d-benchmark.mjs | tee /tmp/v1-0-d-benchmark.json
+          grep -q '"benchmark":"v1.0-d-representative-capacity"' /tmp/v1-0-d-benchmark.json
+      - name: Run V1.0-B paired recovery and isolated restore drill
+        run: |
+          set -euo pipefail
+
+          source_storage="$GITHUB_WORKSPACE/storage"
+          mkdir -p "$source_storage"
+          printf '%s\n' 'construction-erp-production-storage-v1:ci-recovery' > "$source_storage/.construction-erp-storage-ready"
+
+          cat > /tmp/v10-recovery-source.env <<EOF
+          NODE_ENV=production
+          RELEASE_COMMIT=$RELEASE_COMMIT
+          DATABASE_URL=$DATABASE_URL
+          STORAGE_ROOT=$source_storage
+          STORAGE_DEPLOYMENT_ID=ci-recovery
+          EOF
+          chmod 600 /tmp/v10-recovery-source.env
+
+          mkdir -p /tmp/v10-pg-bin
+          cat > /tmp/v10-pg-bin/pg_dump <<'PG_DUMP'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          docker_args=(--rm --network host)
+          if [[ -n "${PGPASSFILE:-}" ]]; then
+            docker_args+=(--volume "$PGPASSFILE:/tmp/construction-erp-pgpass:ro" --env PGPASSFILE=/tmp/construction-erp-pgpass)
+          fi
+          exec docker run "${docker_args[@]}" postgres:17.11-alpine pg_dump "$@"
+          PG_DUMP
+          cat > /tmp/v10-pg-bin/pg_restore <<'PG_RESTORE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          docker_args=(--rm -i --network host)
+          if [[ -n "${PGPASSFILE:-}" ]]; then
+            docker_args+=(--volume "$PGPASSFILE:/tmp/construction-erp-pgpass:ro" --env PGPASSFILE=/tmp/construction-erp-pgpass)
+          fi
+          exec docker run "${docker_args[@]}" postgres:17.11-alpine pg_restore "$@"
+          PG_RESTORE
+          cat > /tmp/v10-pg-bin/psql <<'PSQL'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          docker_args=(--rm --network host)
+          if [[ -n "${PGPASSFILE:-}" ]]; then
+            docker_args+=(--volume "$PGPASSFILE:/tmp/construction-erp-pgpass:ro" --env PGPASSFILE=/tmp/construction-erp-pgpass)
+          fi
+          exec docker run "${docker_args[@]}" postgres:17.11-alpine psql "$@"
+          PSQL
+          chmod +x /tmp/v10-pg-bin/pg_dump /tmp/v10-pg-bin/pg_restore /tmp/v10-pg-bin/psql
+          export PATH="/tmp/v10-pg-bin:$PATH"
+
+          bash deploy/recovery/ci-safety-regressions.sh \
+            "$source_storage" /tmp/v10-recovery-source.env
+
+          RECOVERY_ROOT=/tmp/v10-recovery-sets \
+          RECOVERY_SITE_OFFLINE_CONFIRMED=YES \
+          PRODUCTION_ENV_FILE=/tmp/v10-recovery-source.env \
+          bash deploy/recovery/create-recovery-set.sh | tee /tmp/v10-recovery-create.log
+          recovery_set="$(tail -n 1 /tmp/v10-recovery-create.log)"
+          test -d "$recovery_set"
+          bash deploy/recovery/verify-recovery-set.sh "$recovery_set"
+
+          admin_url='postgresql://construction_erp:construction_erp_dev_only@localhost:5432/postgres'
+          restore_url='postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp_restore?schema=public'
+          admin_pgpass="$(mktemp)"
+          chmod 600 "$admin_pgpass"
+          native_admin_url="$(POSTGRES_RAW_URL="$admin_url" PGPASSFILE="$admin_pgpass" node deploy/recovery/postgres-url.mjs)"
+          PGPASSFILE="$admin_pgpass" psql "$native_admin_url" --no-psqlrc --set=ON_ERROR_STOP=1 --command='CREATE DATABASE construction_erp_restore'
+          rm -f "$admin_pgpass"
+
+          RESTORE_ENVIRONMENT=drill \
+          RESTORE_DATABASE_URL="$restore_url" \
+          RESTORE_STORAGE_ROOT=/tmp/v10-restored-documents \
+          RESTORE_RUNTIME_UID="$(id -u)" \
+          RESTORE_RUNTIME_GID="$(id -g)" \
+          PRODUCTION_ENV_FILE=/tmp/v10-recovery-source.env \
+          bash deploy/recovery/restore-drill.sh "$recovery_set"
+
+          test -z "$(find /tmp/v10-restored-documents \( ! -uid "$(id -u)" -o ! -gid "$(id -g)" \) -print -quit)"
+
+          node - "$recovery_set/restore-drill-evidence.json" <<'NODE'
+          const { readFileSync } = require('node:fs');
+          const evidence = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          if (evidence.databaseRestore !== 'PASS' ||
+              evidence.migrationStatus !== 'PASS' ||
+              evidence.documentMetadataContentConsistency !== 'PASS' ||
+              evidence.documentRuntimeOwnership !== 'PASS') {
+            throw new Error('Restore drill evidence did not record all required PASS gates.');
+          }
+          if (!Number.isFinite(evidence.durationSeconds) || evidence.durationSeconds > 8 * 60 * 60) {
+            throw new Error('Restore drill exceeded the approved 8-hour RTO target.');
+          }
+          NODE
+
+          ROLLBACK_RELEASE_COMMIT="$RELEASE_COMMIT" \
+          CURRENT_RELEASE_COMMIT="$RELEASE_COMMIT" \
+          PRODUCTION_ENV_FILE=/tmp/v10-recovery-source.env \
+          bash deploy/recovery/verify-application-rollback.sh
+
+          DATABASE_URL="$restore_url" \
+          STORAGE_ROOT=/tmp/v10-restored-documents \
+          NODE_ENV=test \
+          API_HOST=127.0.0.1 \
+          API_PORT=3002 \
+          WEB_ORIGIN=http://localhost:5173 \
+          pnpm start:api > /tmp/construction-erp-restored-api.log 2>&1 &
+          restored_pid=$!
+          cleanup_restored() {
+            kill "$restored_pid" >/dev/null 2>&1 || true
+          }
+          trap cleanup_restored EXIT
+
+          restored_ready=false
+          for attempt in {1..30}; do
+            if curl --fail --silent --show-error http://127.0.0.1:3002/api/v1/health >/dev/null; then
+              restored_ready=true
+              break
+            fi
+            if ! kill -0 "$restored_pid" >/dev/null 2>&1; then
+              echo "Restored API exited before becoming healthy."
+              cat /tmp/construction-erp-restored-api.log
+              exit 1
+            fi
+            sleep 1
+          done
+          if [[ "$restored_ready" != "true" ]]; then
+            echo "Restored API did not become healthy."
+            cat /tmp/construction-erp-restored-api.log
+            exit 1
+          fi
+
+          RESTORED_API_BASE_URL=http://127.0.0.1:3002/api/v1 \
+          API_PORT=3002 \
+          DATABASE_URL="$restore_url" \
+          RESTORED_READER_EMAIL="$UAT_PROJECT_MAKER_EMAIL" \
+          RESTORED_READER_PASSWORD="$UAT_PROJECT_MAKER_PASSWORD" \
+          node apps/api/scripts/verify-restored-runtime.mjs
+
+          echo "V1.0-B isolated recovery drill and restored-runtime authentication smoke passed."
+
+          node - "$RELEASE_COMMIT" /tmp/v1-0-e-recovery.json <<'NODE'
+          const { writeFileSync } = require('node:fs');
+          const [releaseCommit, path] = process.argv.slice(2);
+          writeFileSync(path, JSON.stringify({
+            version: 1,
+            releaseCommit,
+            pairedRecoverySet: 'PASS',
+            isolatedRestore: 'PASS',
+            restoredRuntimeAuthentication: 'PASS',
+          }, null, 2) + '\n', { mode: 0o600 });
+          NODE
+      - name: Verify focused recovery receipt
+        run: |
+          set -euo pipefail
+          node -e 'const r=require("/tmp/v1-0-e-recovery.json"); if(r.releaseCommit!==process.env.RELEASE_COMMIT || r.pairedRecoverySet!=="PASS" || r.isolatedRestore!=="PASS" || r.restoredRuntimeAuthentication!=="PASS") process.exit(1);'
+          test -z "$(git status --porcelain)"
+          echo RECOVERY_DATABASE_FOCUSED_PASS
