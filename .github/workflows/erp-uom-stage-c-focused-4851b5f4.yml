@@ -1,0 +1,60 @@
+name: Stage C UOM browser focused 4851b5f4
+on:
+  push:
+    branches: [work-uom-stage-c-focused-4851b5f4-20261206]
+permissions:
+  contents: read
+concurrency:
+  group: erp-uom-stage-c-focused-4851b5f4
+  cancel-in-progress: false
+jobs:
+  uom-stage-c:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.11-alpine
+        env:
+          POSTGRES_DB: construction_erp
+          POSTGRES_USER: construction_erp
+          POSTGRES_PASSWORD: construction_erp_dev_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U construction_erp -d construction_erp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 4851b5f4109665e24819aebe3cc46d9534473169
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+      - name: Exact candidate and native prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 4851b5f4109665e24819aebe3cc46d9534473169
+          test "$(git rev-parse HEAD^{tree})" = 947d3175ba6b23a5ec4c5349001598e6348012bb
+          test -z "$(git status --porcelain)"
+          pnpm install --frozen-lockfile
+          pnpm prisma:generate
+          pnpm --filter @construction-erp/api build
+      - name: Verify only the affected Stage C UOM browser journey
+        shell: bash
+        run: |
+          set -euo pipefail
+          node deploy/uat/material-uom-browser-native.mjs --stage-c | tee "$RUNNER_TEMP/erp-uom-stage-c.log"
+          grep -q '^MATERIAL_UOM_STAGE_C_BROWSER_NATIVE_PASS:' "$RUNNER_TEMP/erp-uom-stage-c.log"
+          test -z "$(git status --porcelain)"
+          echo UOM_STAGE_C_FOCUSED_PASS
