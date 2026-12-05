@@ -32,10 +32,12 @@ export async function checkEncryptedCopyFreshness({root,receiptSha256,expectedFi
   if(receipt?.version!==1||receipt.releaseCommit!==expectedRelease)return hold('FRESHNESS_RECEIPT_INVALID');
   const captured=capturedMillis(receipt.capturedAt);
   if(!Number.isFinite(captured))return hold('FRESHNESS_RECEIPT_INVALID');
-  const age=(nowMs??Date.now())-captured;
+  const evaluatedAtMs=nowMs??Date.now();
+  const age=evaluatedAtMs-captured;
+  const clock={capturedAtMs:captured,evaluatedAtMs};
   if(age<0)return hold('FRESHNESS_CAPTURE_IN_FUTURE');
-  if(age>MAX_AGE)return {...hold('FRESHNESS_24H_EXCEEDED'),captureAgeSeconds:Math.floor(age/1000)};
-  return {status:'PINNED_COPY_CAPTURE_WITHIN_24H',captureAgeSeconds:Math.floor(age/1000),receiptSha256,expectedFingerprint,contentAuthenticated:false,offsiteLocationVerified:false,restoreVerified:false,productionAuthorized:false};
+  if(age>MAX_AGE)return {...hold('FRESHNESS_24H_EXCEEDED'),captureAgeSeconds:Math.floor(age/1000),...clock};
+  return {status:'PINNED_COPY_CAPTURE_WITHIN_24H',captureAgeSeconds:Math.floor(age/1000),...clock,receiptSha256,expectedFingerprint,contentAuthenticated:false,offsiteLocationVerified:false,restoreVerified:false,productionAuthorized:false};
  }catch{return hold('FRESHNESS_COPY_UNVERIFIED');}
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
