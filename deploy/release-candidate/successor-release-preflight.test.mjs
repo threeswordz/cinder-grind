@@ -2,12 +2,17 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {frozenPredecessor,successorRuntime,migrationBlobs,assertExactSuccessorDelta,stripExactSuccessorSchema} from './successor-release-preflight.mjs';
+import {stripXpBillingSchema,xpBillingPredecessor} from './xp-billing-release-contract.mjs';
 const path='apps/api/prisma/schema.prisma';
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trimEnd();
 const schemaAt=ref=>execFileSync('git',['show',ref+':'+path],{encoding:'utf8'});
 const before=schemaAt(frozenPredecessor),after=schemaAt(successorRuntime);
 assert.deepEqual(assertExactSuccessorDelta(before,after),{models:14,parentFields:20,migrations:7});
-assert.deepEqual(assertExactSuccessorDelta(before,readFileSync(path,'utf8')),{models:14,parentFields:20,migrations:7});
+// Validate the exact separately pinned outer layer before testing the historical layer.
+const current=stripXpBillingSchema(readFileSync(path,'utf8'));
+assert.equal(current.present,true);
+assert.equal(current.text,schemaAt(xpBillingPredecessor));
+assert.deepEqual(assertExactSuccessorDelta(before,current.text),{models:14,parentFields:20,migrations:7});
 for(const [name,blob] of Object.entries(migrationBlobs)){
  const p='apps/api/prisma/migrations/'+name+'/migration.sql';
  assert.equal(git('hash-object',p),blob);
@@ -67,7 +72,12 @@ await assert.rejects(verifySuccessorHistoricalIncrement(mock(applied.slice(1),su
 await assert.rejects(verifySuccessorHistoricalIncrement(mock(applied,successorCatalog,'1'),[],true));
 await assert.rejects(verifySuccessorHistoricalIncrement(mock([{...applied[0],checksum:'bad'},...applied.slice(1)],successorCatalog,'0'),[],true));
 assert.deepEqual(await verifySuccessorHistoricalIncrement(mock(applied,successorCatalog,'9'),applied,false),{present:false,ids:[]});
-// The already validated runtime source is exactly preserved for this release-only
-// increment. A future runtime change requires a new affected evidence binding.
-assert.equal(git('diff','--name-only',successorRuntime,'HEAD','--','apps','packages','deploy/uat','pnpm-lock.yaml'),'');
+// Preserve the original successor binding at its historical release boundary.
+// R16 is a new runtime increment with separately admitted remote and retained-Mac
+// evidence (#414 comments 7422554634 and 7437600695). Only test-only changes may
+// reuse that exact runtime tree; a later runtime change needs new affected evidence.
+const runtimePaths=['apps','packages','deploy/uat','pnpm-lock.yaml'];
+assert.equal(git('diff','--name-only',successorRuntime,xpBillingPredecessor,'--',...runtimePaths),'');
+const r16ValidatedRuntime='ae5a251f85688b2d2cb5d92252b6d44d2c2bb8e5';
+assert.equal(git('diff','--name-only',r16ValidatedRuntime,'HEAD','--',...runtimePaths),'');
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
