@@ -1,0 +1,43 @@
+name: HR1-A employee browser focused 1bd6bdf4
+on:
+  push:
+    branches: [work-hr1a-browser-focused-1bd6bdf4-20261206]
+permissions:
+  contents: read
+concurrency:
+  group: erp-hr1a-browser-focused-1bd6bdf4
+  cancel-in-progress: false
+jobs:
+  hr1a-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 1bd6bdf47760dedd3ba3f0586e2bc802de489147
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+      - name: Exact candidate and browser prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 1bd6bdf47760dedd3ba3f0586e2bc802de489147
+          test "$(git rev-parse HEAD^{tree})" = 435c8092c0595e2ea26d5344dd3527b3254d738f
+          test -z "$(git status --porcelain)"
+          pnpm install --frozen-lockfile
+      - name: Verify the HR1-A synthetic employee browser journey
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check deploy/uat/hr1a-employee-browser.mjs
+          node deploy/uat/hr1a-employee-browser.mjs | tee "$RUNNER_TEMP/erp-hr1a-browser.log"
+          grep -q '^HR1A_EMPLOYEE_BROWSER_PASS' "$RUNNER_TEMP/erp-hr1a-browser.log"
+          test -z "$(git status --porcelain)"
+          echo HR1A_BROWSER_FOCUSED_PASS
