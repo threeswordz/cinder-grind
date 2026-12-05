@@ -158,7 +158,12 @@ const uomBrowserCandidate='a51cd3df3bdac0816059b05a4fc8423d886ca387';
 assert.equal(git('diff','--no-renames','--name-only',historicalSeedCandidate,uomBrowserPredecessor,'--',...b4Paths),'');
 const uomBrowserDelta=['deploy/uat/material-uom-stage-c-browser.mjs'];
 assert.deepEqual(git('diff','--no-renames','--name-only',uomBrowserPredecessor,uomBrowserCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),uomBrowserDelta);
-assert.equal(git('diff','--no-renames','--name-only',uomBrowserCandidate,'HEAD','--',...b4Paths),'');
+const hrRegistrationBrowserPredecessor='4851b5f4109665e24819aebe3cc46d9534473169';
+const hrRegistrationBrowserCandidate='644d6556f61aa9a1d36d402487243ee4a26ea9e7';
+assert.equal(git('diff','--no-renames','--name-only',uomBrowserCandidate,hrRegistrationBrowserPredecessor,'--',...b4Paths),'');
+const hrRegistrationBrowserDelta=['deploy/uat/hr1a-employee-browser.mjs'];
+assert.deepEqual(git('diff','--no-renames','--name-only',hrRegistrationBrowserPredecessor,hrRegistrationBrowserCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),hrRegistrationBrowserDelta);
+assert.equal(git('diff','--no-renames','--name-only',hrRegistrationBrowserCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
