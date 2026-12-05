@@ -1,0 +1,62 @@
+name: Receiving and FM03 predecessor focused 78dbedba
+on:
+  push:
+    branches: [work-predecessor-focused-78dbedba-20261206]
+permissions:
+  contents: read
+concurrency:
+  group: erp-predecessor-focused-78dbedba
+  cancel-in-progress: false
+jobs:
+  predecessor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.11-alpine
+        env:
+          POSTGRES_DB: construction_erp
+          POSTGRES_USER: construction_erp
+          POSTGRES_PASSWORD: construction_erp_dev_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U construction_erp -d construction_erp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 78dbedbabf36ba09e5bef1ff793141bc78d02cd3
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+      - name: Exact candidate and native prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 78dbedbabf36ba09e5bef1ff793141bc78d02cd3
+          test "$(git rev-parse HEAD^{tree})" = 5afbcf4836d96409f94dc012a909f1f8787c24af
+          test -z "$(git status --porcelain)"
+          pnpm install --frozen-lockfile
+          pnpm prisma:generate
+          pnpm --filter @construction-erp/api build
+      - name: Corrected seed guards
+        run: node --test deploy/release-candidate/historical-predecessor-seed.test.mjs
+      - name: Receiving historical upgrade and actual browser
+        run: node deploy/uat/receiving-browser-native.mjs
+      - name: FM03 historical upgrade and actual browser
+        run: node deploy/uat/fm03-browser-native.mjs
+      - name: Verify exact source unchanged
+        run: |
+          test -z "$(git status --porcelain)"
+          echo PREDECESSOR_FOCUSED_PASS
