@@ -16,6 +16,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '../api/client';
+import {freshPaymentRead} from './payment-action-context';
+import {currentFinanceBalanceRows,summarizeFinanceBalances} from './finance-balance-summary';
 import {
   ClientInvoiceItem,
   ClientInvoiceLineInput,
@@ -176,17 +178,25 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
     if (!workflowCode && values[0]) setWorkflowCode(values[0].workflowCode);
   }, [workflowCode, workflows.data]);
 
+  const balanceProjectReadable=!!freshPaymentRead(projects,hasAccess)?.some(p=>p.id===projectId);
   const ap = useQuery({
     queryKey: ['v06b-accounts-payable', projectId],
     queryFn: () => clientFinanceApi.accountsPayable(projectId),
-    enabled: canAp && Boolean(projectId),
+    enabled: canAp && balanceProjectReadable,
+    refetchOnMount:'always',refetchOnWindowFocus:true,retry:false,gcTime:0,
   });
 
   const ar = useQuery({
     queryKey: ['v06b-accounts-receivable', projectId],
     queryFn: () => clientFinanceApi.accountsReceivable(projectId),
-    enabled: canAr && Boolean(projectId),
+    enabled: canAr && balanceProjectReadable,
+    refetchOnMount:'always',refetchOnWindowFocus:true,retry:false,gcTime:0,
   });
+
+  const apRows=currentFinanceBalanceRows(ap,canAp&&balanceProjectReadable);
+  const arRows=currentFinanceBalanceRows(ar,canAr&&balanceProjectReadable);
+  const apTotals=apRows?summarizeFinanceBalances(apRows):null;
+  const arTotals=arRows?summarizeFinanceBalances(arRows):null;
 
   const refresh = async (id = invoiceId) => {
     await Promise.all([
@@ -353,7 +363,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         <Typography variant="h5">Finance · Client Invoices & AP/AR</Typography>
         <Typography color="text.secondary">
           Project-scoped client billing and derived receivable/payable balances.
-          Payment allocation remains in V0.6-C.
+          Approved, non-cancelled payment allocations reduce the displayed outstanding balances.
         </Typography>
       </Box>
 
@@ -719,11 +729,14 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
             <Stack spacing={1}>
               <Typography variant="h6">Accounts Receivable</Typography>
               <Typography variant="body2" color="text.secondary">
-                Derived from approved Client Invoices. Allocations remain zero until V0.6-C.
+                Derived from eligible approved or issued Client Invoices and approved, non-cancelled receipt allocations.
               </Typography>
-              {ar.isPending ? <CircularProgress size={24} /> : null}
-              {ar.isError ? <Alert severity="error">{errorMessage(ar.error)}</Alert> : null}
-              {(ar.data?.data ?? []).map((row) => (
+              {!arRows ? (ar.isError||ar.isPaused||!balanceProjectReadable?<Alert severity="warning">Accounts Receivable unavailable. Refresh to verify current access and balances.</Alert>:<CircularProgress size={24}/>) : null}
+              <Button disabled={!balanceProjectReadable||ar.isFetching} onClick={()=>void ar.refetch()}>Refresh Accounts Receivable</Button>
+              {arRows&&arTotals===null?<Alert severity="warning">Balance totals unavailable: the invoice response is inconsistent.</Alert>:null}
+              {arTotals?.map(t=><Typography key={t.currencyCode} fontWeight={600}>{t.currencyCode} · {t.count} invoices · total {t.invoiceAmount} · allocated {t.allocatedAmount} · outstanding {t.outstandingAmount}</Typography>)}
+              {arRows?.length===0?<Typography>No current receivable rows.</Typography>:null}
+              {(arRows ?? []).map((row) => (
                 <Box key={row.id} sx={{ py: 1, borderBottom: 1, borderColor: 'divider' }}>
                   <Typography>
                     {row.clientInvoiceNumber} · {row.customer.customerCode} ·{' '}
@@ -745,11 +758,14 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
             <Stack spacing={1}>
               <Typography variant="h6">Accounts Payable</Typography>
               <Typography variant="body2" color="text.secondary">
-                Derived from approved Supplier Invoices. Allocations remain zero until V0.6-C.
+                Derived from approved Supplier Invoices and approved, non-cancelled payment allocations.
               </Typography>
-              {ap.isPending ? <CircularProgress size={24} /> : null}
-              {ap.isError ? <Alert severity="error">{errorMessage(ap.error)}</Alert> : null}
-              {(ap.data?.data ?? []).map((row) => (
+              {!apRows ? (ap.isError||ap.isPaused||!balanceProjectReadable?<Alert severity="warning">Accounts Payable unavailable. Refresh to verify current access and balances.</Alert>:<CircularProgress size={24}/>) : null}
+              <Button disabled={!balanceProjectReadable||ap.isFetching} onClick={()=>void ap.refetch()}>Refresh Accounts Payable</Button>
+              {apRows&&apTotals===null?<Alert severity="warning">Balance totals unavailable: the invoice response is inconsistent.</Alert>:null}
+              {apTotals?.map(t=><Typography key={t.currencyCode} fontWeight={600}>{t.currencyCode} · {t.count} invoices · total {t.invoiceAmount} · allocated {t.allocatedAmount} · outstanding {t.outstandingAmount}</Typography>)}
+              {apRows?.length===0?<Typography>No current payable rows.</Typography>:null}
+              {(apRows ?? []).map((row) => (
                 <Box key={row.id} sx={{ py: 1, borderBottom: 1, borderColor: 'divider' }}>
                   <Typography>
                     {row.supplierInvoiceNumber} · {row.supplier.supplierCode} ·{' '}

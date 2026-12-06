@@ -52,3 +52,13 @@ export function filterFinanceBalances<T extends BalanceRow>(rows: readonly T[], 
   return rows.filter(row => (status === 'all' || balanceStatus(row) === status) &&
     (!needle || labels(row).some(label => normalize(label).includes(needle))));
 }
+
+/** A current Project-authorized balance read. Failed/paused/refetching reads
+ * must not present cached invoice amounts as a current financial position. */
+export function currentFinanceBalanceRows<T extends BalanceRow>(
+ query:{isSuccess:boolean;isFetching:boolean;isPaused:boolean;data?:{data:T[]}|undefined},
+ projectReadable:boolean,
+):T[]|undefined{
+ if(!projectReadable||!query.isSuccess||query.isFetching||query.isPaused||!Array.isArray(query.data?.data))return undefined;
+ return query.data.data;
+}

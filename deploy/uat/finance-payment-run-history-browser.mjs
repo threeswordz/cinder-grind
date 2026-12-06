@@ -116,6 +116,9 @@ try{
  await select(label,option);
  await seen('SYN-PAY-A · THB 90071992547409.93 · APPROVED');
  await seen('SYN-PAY-B · THB 1.20 · SUBMITTED');
+ await seen('Recorded group total: THB 90071992547411.13');
+ await seen('APPROVED: 1 · THB 90071992547409.93');
+ await seen('SUBMITTED: 1 · THB 1.20');
  await button('Open recorded payment',1);
  assert.deepEqual((await state()).opened,['55555555-5555-4555-8555-555555555555']);
  // Exercise a genuine TanStack paused refetch with cached success data.
@@ -124,7 +127,7 @@ try{
  await until(async()=>{const d=await call('diagnostics');return d.queries.some(q=>q.status==='success'&&q.fetch==='paused');},'Expected paused successful cached query');
  await seen('Submission history unavailable.');
  assert.equal((await state()).reads,readsBeforePause,'Paused refetch must not reach transport');
- assert.ok(!await has('SYN-PAY-A'));assert.ok(!await has('SYN-PAY-B'));assert.equal(await count('Open recorded payment'),0);
+ assert.ok(!await has('SYN-PAY-A'));assert.ok(!await has('SYN-PAY-B'));assert.ok(!await has('Recorded group total:'));assert.equal(await count('Open recorded payment'),0);
  await call('online',true);await idle();await seen('SYN-PAY-A · THB 90071992547409.93 · APPROVED');
  assert.equal(await count('Open recorded payment'),2);
  await call('mode','deny');await button('Refresh submission history');await seen('Submission history unavailable.');
