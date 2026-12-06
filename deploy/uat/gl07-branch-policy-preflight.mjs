@@ -40,10 +40,10 @@ export function analyzeSnapshot(snapshot){
   const requiredStatuses=activeRules.filter(x=>x?.type==='required_status_checks')
     .flatMap(x=>Array.isArray(x.parameters?.required_status_checks)?x.parameters.required_status_checks:[]);
   if(!requiredStatuses.some(x=>x?.context===CHECK_CONTEXT))gaps.push('VALIDATE_REQUIRED_CHECK_MISSING');
-  if(!activeRules.some(x=>x?.type==='pull_request'&&
-      Number.isInteger(x.parameters?.required_approving_review_count)&&
-      x.parameters.required_approving_review_count>=1))
-     gaps.push('PR_APPROVAL_GATE_MISSING');
+  const prRules=activeRules.filter(x=>x?.type==='pull_request');
+  if(prRules.length===0)gaps.push('PR_REQUIRED_RULE_MISSING');
+  if(prRules.some(x=>x.parameters?.required_approving_review_count!==0))
+    gaps.push('SOLE_OWNER_APPROVAL_COUNT_MISMATCH');
   if(!types.includes('non_fast_forward'))gaps.push('FORCE_PUSH_BLOCK_RULE_MISSING');
   if(!types.includes('deletion'))gaps.push('BRANCH_DELETION_BLOCK_RULE_MISSING');
   if(rulesets.some(x=>!Array.isArray(x.bypass_actors)||x.bypass_actors.length>0))
