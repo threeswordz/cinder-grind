@@ -1,5 +1,87 @@
 # Construction ERP — live countdown to 0 hours
 
+## 6 Dec 2026 SGT — default-branch protection enforced
+
+**619.5h → 607.5h remaining.** SEC-02 **12h → 0h** and GL-07 **16.25h → 4.25h**. The forecast now contains **556.5h across 60 packages plus 51h contingency**, with **7.5h** left to the 23:59 SGT target of 600h. Today's net reduction from 629h is **21.5h**. Prototype technical **8/8**, official go-live **3/10**. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+- [Protect main ruleset](https://github.com/threeswordz/cinder-grind/settings/rules/28869658) is **Active** on the default branch with no bypass actors. It requires one approving review and the GitHub Actions `validate` check and blocks force pushes and deletion. GitHub shows [the check as Required and passed](https://github.com/threeswordz/cinder-grind/actions/runs/47642171259/job/146058859128?pr=487) and [blocks merging PR #487](https://github.com/threeswordz/cinder-grind/pull/487) until a reviewer with write access approves it.
+- Main remains `16b798b89e103cad24c4b79bc5b416266d1e6928`. [PR #487](https://github.com/threeswordz/cinder-grind/pull/487) remains open at `ad0137b621f63acba0f777fc0cb8064c81ff5e34` with its existing CI and DEC-022 pass. GitHub lists no collaborators with write access apart from the owner. An eligible independent approver and exact Owner merge authorization remain outstanding. HR-05 draft #488 remains stacked behind #487.
+- [ACC-01 signoff](https://github.com/threeswordz/cinder-grind/issues/469#issuecomment-7458005270) is pending, with **7h** remaining. [DATA-03/04](https://github.com/threeswordz/cinder-grind/issues/305#issuecomment-7458005038) still needs distinct effective-permission readback and signed variance evidence for the **1.5h** conditional allowance.
+
+| Workstream | Remaining (h) |
+| --- | ---: |
+| Finance & Accounting | 247.75 |
+| HR & Payroll | 104.25 |
+| Infrastructure & Data | 45.5 |
+| Roles & Launch | 124.25 |
+| Multi-project & Security | 34.75 |
+| Contingency | 51 |
+| **Total** | **607.5** |
+
+| Package | Remaining (h) |
+| --- | ---: |
+| M4-01 | 0 |
+| M4-02 | 0 |
+| M4-03 | 0 |
+| M4-04 | 0 |
+| M4-05 | 0 |
+| M4-06 | 0 |
+| M4-07 | 0 |
+| M4-08 | 0 |
+| M6-01 | 0 |
+| M6-02 | 0 |
+| M6-03 | 0 |
+| M6-04 | 0 |
+| M6-05 | 0 |
+| M7-01 | 0 |
+| M7-02 | 0 |
+| M7-03 | 0 |
+| M8-01 | 0 |
+| M8-02 | 0 |
+| M8-03 | 0 |
+| HR-01 | 0 |
+| HR-02 | 0 |
+| HR-03 | 0 |
+| HR-04 | 56.5 |
+| HR-05 | 20 |
+| HR-06 | 27.75 |
+| ACC-01 | 7 |
+| ACC-02 | 35 |
+| ACC-03 | 45 |
+| ACC-04 | 41.75 |
+| ACC-05 | 60 |
+| ACC-06 | 21.25 |
+| ACC-07 | 30 |
+| ACC-08 | 7.75 |
+| XP-01 | 1 |
+| XP-02 | 0 |
+| XP-03 | 0 |
+| XP-04 | 29.5 |
+| ROLE-01 | 10 |
+| ROLE-02 | 2 |
+| ROLE-03 | 6 |
+| ROLE-04 | 9 |
+| SEC-01 | 2 |
+| SEC-02 | 0 |
+| SEC-03 | 0.75 |
+| SEC-04 | 0.5 |
+| SEC-05 | 1 |
+| INF-01 | 15 |
+| INF-02 | 1 |
+| INF-03 | 0.5 |
+| INF-04 | 10 |
+| INF-05 | 0.5 |
+| DATA-01 | 2.5 |
+| DATA-02 | 0 |
+| DATA-03 | 9.5 |
+| DATA-04 | 6.5 |
+| LAUNCH-01 | 17.25 |
+| LAUNCH-02 | 31 |
+| LAUNCH-03 | 27 |
+| LAUNCH-04 | 10 |
+| LAUNCH-05 | 12 |
+| Package subtotal | **556.5** |
+
 ## 6 Dec 2026 SGT — Finance, HR and XP delivery checkpoint
 
 **629h → 619.5h remaining.** Verified estimated reduction **9.5h**, leaving **568.5h in 60 work packages plus the 51h reserve**. The 23:59 SGT target is 600h and the gap is **19.5h**. Prototype technical 8/8 and official go-live 3/10. [Package evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456363105) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).

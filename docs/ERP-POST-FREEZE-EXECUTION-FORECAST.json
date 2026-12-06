@@ -6,13 +6,13 @@
   "goLive": "3/10",
   "canonicalIssueBaselineHours": 1495,
   "canonicalMachineLedgerReconciliation": "Historical Event278 1614.25h minus119.25h frozen technical closure=1495h canonical issue baseline. Historical-rate comparator1317h=1495-(55+55+80)+(1+4+7). Conditional optimization assumptions252h; 1065h conditional plus51h unallocated=1116h working. Net201h comparator gap not earned retirement. Historical machine ledger immutable. Full evidentiary rebaseline remains provisional. 30 Nov: distinct 16h provisional duplicate UAT execution allowance removed; conditional1049 +51 unallocated=1100; historical comparator1317 and prior252h assumption retained separately; no earned runtime retirement. 3 Dec: reconcile divergent documentation histories using pinned Round2 accepted 916.5h (865.5+51) and 11 subsequent accepted #414 checkpoints totaling 76h; 840.5h (789.5+51) working forecast. No historical acceleration double count.",
-  "previousProvisionalHours": 621.5,
-  "previousConditionalOptimizedHours": 570.5,
+  "previousProvisionalHours": 619.5,
+  "previousConditionalOptimizedHours": 568.5,
   "newlyIdentifiedScopeHours": 0,
   "reworkHours": "not measured; separately priced additional rework zero at recorded checkpoints; repair within provisional shared allowance",
-  "estimatedRemainingWorkRetiredHours": 2,
-  "revisedProvisionalHours": 619.5,
-  "revisedConditionalOptimizedHours": 568.5,
+  "estimatedRemainingWorkRetiredHours": 12,
+  "revisedProvisionalHours": 607.5,
+  "revisedConditionalOptimizedHours": 556.5,
   "actualLaborHours": null,
   "events": [
     {
@@ -384,6 +384,26 @@
       "validation": "API build and fresh migrated PostgreSQL 17.11 scoped native test 1/1. HR05_SYNTHETIC_INDEPENDENT_CHECKER_SOURCE_PASS.",
       "basis": "Separate synthetic preparer/checker receipt binding, authorized canonical re-read, denial, concurrent same-request replay and drift holds.",
       "remainingAcceptance": "D14 independent cover/substitution and D16 actor matrix, durable period action and audit integration, bank/payroll export, hosted CI/DEC-022 and human acceptance.",
+      "newScopeHours": 0,
+      "pricedReworkHours": 0
+    },
+    {
+      "id": "2026-12-06-SEC-02-ruleset-28869658",
+      "date": "2026-12-06",
+      "package": "SEC-02",
+      "stage": "GL07",
+      "before": 12,
+      "after": 0,
+      "retired": 12,
+      "source": "16b798b89e103cad24c4b79bc5b416266d1e6928",
+      "evidence": "https://github.com/threeswordz/cinder-grind/settings/rules/28869658",
+      "enforcementEvidence": "https://github.com/threeswordz/cinder-grind/pull/487",
+      "requiredCheckEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/47642171259/job/146058859128?pr=487",
+      "validation": "GitHub saved the active default-branch ruleset with an empty bypass list, required one approving review and the GitHub Actions validate check, and blocked force pushes and deletions. PR #487 shows validate as Required and passed, and its merge control disabled because an approving review with write access is missing.",
+      "basis": "Actual GitHub settings and enforced merge control satisfy the bounded SEC-02 package exit.",
+      "remainingAcceptance": "GL-07 remaining security work, independent formal GitHub approval and exact Owner merge authorization for PR #487.",
+      "technicalExitVerified": true,
+      "formalBusinessAcceptance": false,
       "newScopeHours": 0,
       "pricedReworkHours": 0
     }
@@ -970,9 +990,15 @@
       "title": "Enforced GitHub protected-main/review controls",
       "lane": 6,
       "historicalPostFreezeBaselineHours": 15,
-      "conditionalPlanningHours": 12,
-      "classification": "UNAPPROVED_OPTIMIZATION_TARGET_NOT_VERIFIED_RETIREMENT",
-      "exit": "Actual active ruleset status plus non-bypass evidence"
+      "conditionalPlanningHours": 0,
+      "classification": "TECHNICAL_EXIT_VERIFIED",
+      "exit": "Actual active ruleset status plus non-bypass evidence",
+      "latestEvidence": [
+        "https://github.com/threeswordz/cinder-grind/settings/rules/28869658",
+        "https://github.com/threeswordz/cinder-grind/pull/487",
+        "https://github.com/threeswordz/cinder-grind/actions/runs/47642171259/job/146058859128?pr=487"
+      ],
+      "next": "Default branch ruleset active and PR review block observed. Obtain an independent GitHub approving review with write access and exact Owner authorization before PR #487 integration."
     },
     {
       "id": "SEC-03",
@@ -1201,7 +1227,7 @@
     "3": 247.75,
     "4": 104.25,
     "5": 30.5,
-    "6": 43.25,
+    "6": 31.25,
     "7": 142.75
   },
   "laneIssues": {
@@ -1215,7 +1241,7 @@
   },
   "lane3SuccessorBoundary": "ACC02–08 preparation/backlog, separate runtime entry; no implied approval from ACC01",
   "authority": "Owner authorized expanded 7 bounded lanes 29 Nov; first three technical implementation, four preparation; no statutory activation, real grants/posting or Production; 30 Nov accelerated model and duplicate forecast rebaseline authorized #414 comment7258957617, gates unchanged.",
-  "deadlineRisk": "RED — 19.5h above the 6 Dec SGT 600h target. Final 31 Dec capacity, accountable policy decisions and host/role access remain unresolved.",
+  "deadlineRisk": "RED — 7.5h above the 6 Dec SGT 600h target. Finance and Data evidence, an independent reviewer and exact merge authorization, and final delivery capacity remain outstanding.",
   "currentRelease": {
     "pr": 486,
     "head": "7d995946f8d6e445072e629acc7b20fc792a658d",
@@ -1268,11 +1294,11 @@
     }
   ],
   "latestCoordinationCycle": {
-    "previousLedgerCommit": "9f9fcbf4a014b2e96543653590b092a33e8b787e",
-    "previousWorkingHours": 621.5,
-    "revisedWorkingHours": 619.5,
+    "previousLedgerCommit": "9a206d5b937c3f546e74baa16d012b0afd09854b",
+    "previousWorkingHours": 619.5,
+    "revisedWorkingHours": 607.5,
     "newScopeHours": 0,
-    "retiredHours": 2,
+    "retiredHours": 12,
     "actualLaborHours": null,
     "correctiveReworkHours": null,
     "duplicateForecastReductionHours": 0,
@@ -1284,37 +1310,43 @@
       "deadline": "23:59",
       "timezone": "Asia/Singapore",
       "ceilingHours": 600,
-      "remainingGapHours": 19.5
+      "remainingGapHours": 7.5
     },
     "workstreamHours": {
       "finance": 247.75,
       "hr": 104.25,
       "infrastructureData": 45.5,
       "rolesLaunch": 124.25,
-      "multiProjectSecurity": 46.75
+      "multiProjectSecurity": 34.75
     },
     "packageReconciliation": [
       {
-        "package": "HR-05",
-        "before": 22,
-        "after": 20,
-        "retired": 2,
-        "source": "d5ee5ea261c071f25545a265b71781fc96b48b45",
-        "tree": "e9275f6c0ca1f87c0aedc1176aa19da222b88406",
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456568396",
-        "validation": "API build and fresh migrated PostgreSQL 17.11 scoped native test 1/1. HR05_SYNTHETIC_INDEPENDENT_CHECKER_SOURCE_PASS.",
-        "basis": "Separate synthetic preparer/checker receipt binding, authorized canonical re-read, denial, concurrent same-request replay and drift holds.",
-        "remainingAcceptance": "D14 independent cover/substitution and D16 actor matrix, durable period action and audit integration, bank/payroll export, hosted CI/DEC-022 and human acceptance.",
+        "id": "2026-12-06-SEC-02-ruleset-28869658",
+        "date": "2026-12-06",
+        "package": "SEC-02",
+        "stage": "GL07",
+        "before": 12,
+        "after": 0,
+        "retired": 12,
+        "source": "16b798b89e103cad24c4b79bc5b416266d1e6928",
+        "evidence": "https://github.com/threeswordz/cinder-grind/settings/rules/28869658",
+        "enforcementEvidence": "https://github.com/threeswordz/cinder-grind/pull/487",
+        "requiredCheckEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/47642171259/job/146058859128?pr=487",
+        "validation": "GitHub saved the active default-branch ruleset with an empty bypass list, required one approving review and the GitHub Actions validate check, and blocked force pushes and deletions. PR #487 shows validate as Required and passed, and its merge control disabled because an approving review with write access is missing.",
+        "basis": "Actual GitHub settings and enforced merge control satisfy the bounded SEC-02 package exit.",
+        "remainingAcceptance": "GL-07 remaining security work, independent formal GitHub approval and exact Owner merge authorization for PR #487.",
+        "technicalExitVerified": true,
+        "formalBusinessAcceptance": false,
         "newScopeHours": 0,
         "pricedReworkHours": 0
       }
     ],
     "evidence": [
-      "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456363105",
-      "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456243485",
+      "https://github.com/threeswordz/cinder-grind/settings/rules/28869658",
       "https://github.com/threeswordz/cinder-grind/pull/487",
-      "https://github.com/threeswordz/cinder-grind/actions/runs/47642171259",
-      "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456568396"
+      "https://github.com/threeswordz/cinder-grind/actions/runs/47642171259/job/146058859128?pr=487",
+      "https://github.com/threeswordz/cinder-grind/issues/469#issuecomment-7458005270",
+      "https://github.com/threeswordz/cinder-grind/issues/305#issuecomment-7458005038"
     ],
     "pendingConditionalRetirementHours": 5,
     "round13AdditionalConditionalRetirementHours": 0,
@@ -4444,7 +4476,7 @@
       }
     },
     "sameDayStartingForecastHours": 629,
-    "sameDayVerifiedForecastRetirementHours": 9.5,
+    "sameDayVerifiedForecastRetirementHours": 21.5,
     "followOnCandidate": {
       "package": "HR-05",
       "branch": "work-hr05-synthetic-preparer-checker-20261206",
@@ -4463,6 +4495,39 @@
       "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/47642171259",
       "independentReview": "https://github.com/threeswordz/cinder-grind/pull/487#issuecomment-7456794326",
       "priorLedgerCommit": "a40ad663e72351bbfa633dba8efa4f58f6586148"
+    },
+    "stageReconciliation": {
+      "stage": "GL07",
+      "before": 16.25,
+      "after": 4.25
+    },
+    "immediatePriorCheckpoint": {
+      "ledgerCommit": "9a206d5b937c3f546e74baa16d012b0afd09854b",
+      "previousWorkingHours": 621.5,
+      "revisedWorkingHours": 619.5,
+      "packageReconciliation": [
+        {
+          "package": "HR-05",
+          "before": 22,
+          "after": 20,
+          "retired": 2,
+          "source": "d5ee5ea261c071f25545a265b71781fc96b48b45",
+          "tree": "e9275f6c0ca1f87c0aedc1176aa19da222b88406",
+          "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456568396",
+          "validation": "API build and fresh migrated PostgreSQL 17.11 scoped native test 1/1. HR05_SYNTHETIC_INDEPENDENT_CHECKER_SOURCE_PASS.",
+          "basis": "Separate synthetic preparer/checker receipt binding, authorized canonical re-read, denial, concurrent same-request replay and drift holds.",
+          "remainingAcceptance": "D14 independent cover/substitution and D16 actor matrix, durable period action and audit integration, bank/payroll export, hosted CI/DEC-022 and human acceptance.",
+          "newScopeHours": 0,
+          "pricedReworkHours": 0
+        }
+      ],
+      "evidence": [
+        "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456363105",
+        "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456243485",
+        "https://github.com/threeswordz/cinder-grind/pull/487",
+        "https://github.com/threeswordz/cinder-grind/actions/runs/47642171259",
+        "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456568396"
+      ]
     }
   },
   "duplicateForecastReductionHours": 0,
@@ -5365,17 +5430,22 @@
     "unresolvedReviewThreads": 0,
     "draft": false,
     "mergeable": true,
-    "mainProtection": "UNPROTECTED_ADMIN_ENFORCEMENT_PENDING",
+    "mainProtection": "ACTIVE_ENFORCED",
     "formalGithubApprovingReviews": 0,
-    "verifiedGl07Gaps": [
+    "verifiedGl07Gaps": [],
+    "releaseCheckpoint": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7457850504",
+    "ruleset": "https://github.com/threeswordz/cinder-grind/settings/rules/28869658",
+    "mergeReady": false,
+    "mergeBlockedByFormalGithubApproval": true,
+    "eligibleIndependentCollaboratorsObserved": 0,
+    "resolvedBranchProtectionGaps": [
       "MAIN_BRANCH_NOT_PROTECTED",
       "NO_ACTIVE_DEFAULT_BRANCH_RULESET",
       "VALIDATE_REQUIRED_CHECK_MISSING",
       "PR_APPROVAL_GATE_MISSING",
       "FORCE_PUSH_BLOCK_RULE_MISSING",
       "BRANCH_DELETION_BLOCK_RULE_MISSING"
-    ],
-    "releaseCheckpoint": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7457850504"
+    ]
   },
   "followOnCandidate": {
     "package": "HR-05",
@@ -5390,5 +5460,28 @@
     "pr": "https://github.com/threeswordz/cinder-grind/pull/488",
     "baseBranch": "work-erp-accelerated-finance-hr-20261206",
     "releaseCheckpoint": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7457850504"
+  },
+  "mainBranchProtection": {
+    "status": "ACTIVE_ENFORCED",
+    "rulesetId": 28869658,
+    "ruleset": "https://github.com/threeswordz/cinder-grind/settings/rules/28869658",
+    "target": "DEFAULT_BRANCH",
+    "requiredApprovals": 1,
+    "requiredCheck": "validate",
+    "requiredCheckSource": "GITHUB_ACTIONS",
+    "forcePushBlocked": true,
+    "deletionBlocked": true,
+    "bypassActors": 0,
+    "verifiedAgainstMain": "16b798b89e103cad24c4b79bc5b416266d1e6928",
+    "representativePr": 487,
+    "representativePrHead": "ad0137b621f63acba0f777fc0cb8064c81ff5e34",
+    "representativePrRequiredCheckPassed": true,
+    "representativePrMergeBlockedByMissingApproval": true,
+    "evidence": [
+      "https://github.com/threeswordz/cinder-grind/settings/rules/28869658",
+      "https://github.com/threeswordz/cinder-grind/pull/487",
+      "https://github.com/threeswordz/cinder-grind/actions/runs/47642171259/job/146058859128?pr=487"
+    ],
+    "eligibleIndependentCollaboratorsObserved": 0
   }
 }
