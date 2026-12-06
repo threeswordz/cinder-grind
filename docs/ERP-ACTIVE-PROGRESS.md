@@ -1,5 +1,88 @@
 # Construction ERP — live countdown to 0 hours
 
+## 6 Dec 2026 SGT — Finance, HR and XP forecast reconciliation
+
+**629h → 621.5h remaining.** Verified estimated reduction **7.5h**, leaving **570.5h in 60 work packages plus the 51h reserve**. The 23:59 SGT target is 600h and the gap is **21.5h**. Prototype technical 8/8 and official go-live 3/10. [Package evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456363105) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+- **ACC-02 40h → 35h** for canonical, exact synthetic PO/GR/invoice matching and correction evidence. [84 focused tests plus PostgreSQL journey](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456243485).
+- **HR-04 58.5h → 56.5h** for TCJ-only effective-dated calendar evidence in the verified Company-period custody workflow. Actual dates/rosters and payroll rules are still pending.
+- **XP-04 30h → 29.5h** books the distinct prior protected PostgreSQL composition allowance. The other 5h remain held.
+- [PR #487](https://github.com/threeswordz/cinder-grind/pull/487) exact `ad0137b621f63acba0f777fc0cb8064c81ff5e34`, tree `81ce977383860535d23189574ea8d1e8fc2cea2f`, is a draft release candidate. Its [corrected full CI run](https://github.com/threeswordz/cinder-grind/actions/runs/47642171259) was pending at the ledger checkpoint. Main remains `16b798b89e103cad24c4b79bc5b416266d1e6928`. DEC-022, branch protection and exact Owner merge authorization remain pending.
+
+| Workstream | Remaining (h) |
+| --- | ---: |
+| Finance & Accounting | 247.75 |
+| HR & Payroll | 106.25 |
+| Infrastructure & Data | 45.5 |
+| Roles & Launch | 124.25 |
+| Multi-project & Security | 46.75 |
+| Contingency | 51 |
+| **Total** | **621.5** |
+
+| Package | Remaining (h) |
+| --- | ---: |
+| M4-01 | 0 |
+| M4-02 | 0 |
+| M4-03 | 0 |
+| M4-04 | 0 |
+| M4-05 | 0 |
+| M4-06 | 0 |
+| M4-07 | 0 |
+| M4-08 | 0 |
+| M6-01 | 0 |
+| M6-02 | 0 |
+| M6-03 | 0 |
+| M6-04 | 0 |
+| M6-05 | 0 |
+| M7-01 | 0 |
+| M7-02 | 0 |
+| M7-03 | 0 |
+| M8-01 | 0 |
+| M8-02 | 0 |
+| M8-03 | 0 |
+| HR-01 | 0 |
+| HR-02 | 0 |
+| HR-03 | 0 |
+| HR-04 | 56.5 |
+| HR-05 | 22 |
+| HR-06 | 27.75 |
+| ACC-01 | 7 |
+| ACC-02 | 35 |
+| ACC-03 | 45 |
+| ACC-04 | 41.75 |
+| ACC-05 | 60 |
+| ACC-06 | 21.25 |
+| ACC-07 | 30 |
+| ACC-08 | 7.75 |
+| XP-01 | 1 |
+| XP-02 | 0 |
+| XP-03 | 0 |
+| XP-04 | 29.5 |
+| ROLE-01 | 10 |
+| ROLE-02 | 2 |
+| ROLE-03 | 6 |
+| ROLE-04 | 9 |
+| SEC-01 | 2 |
+| SEC-02 | 12 |
+| SEC-03 | 0.75 |
+| SEC-04 | 0.5 |
+| SEC-05 | 1 |
+| INF-01 | 15 |
+| INF-02 | 1 |
+| INF-03 | 0.5 |
+| INF-04 | 10 |
+| INF-05 | 0.5 |
+| DATA-01 | 2.5 |
+| DATA-02 | 0 |
+| DATA-03 | 9.5 |
+| DATA-04 | 6.5 |
+| LAUNCH-01 | 17.25 |
+| LAUNCH-02 | 31 |
+| LAUNCH-03 | 27 |
+| LAUNCH-04 | 10 |
+| LAUNCH-05 | 12 |
+| Package subtotal | **570.5** |
+
 ## 6 Dec 2026 SGT — PR #486 integrated, main CI PASS
 
 **633.75h − 0.75h previously accepted B4 − 4h new conservative estimated retirement = 629h remaining (578h packages + 51h reserve)**. Last issue-only forecast633h; new reduction4h. 29h above Dec7 ceiling600. ACC04 42→41.75, HR06 28→27.75, LAUNCH01 19.5→17.25 (0.25 B4 +2 release integration), INF04 12→10 (distinct retained authenticated restore batch). [B4](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7442335468) · [MV3 historical receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7440967257) · [Governed merge](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7453256845) · [Actual main CI](https://github.com/threeswordz/cinder-grind/actions/runs/47619898681). Main 16b798b89e103cad24c4b79bc5b416266d1e6928, exact reviewed tree 072e0ab382a7a36fd751dea72ac315830435da85. Full PR CI and independent review PASS. Branch protection deferred PR486 only; actual target-host/real role admission, business policies, all 112 human acceptance and Production remain held. Prototype technical8/8; official GL3/10; deadline RED. Prior 5.5h conditional allowances remain held, reserve unchanged, no actual labor or formal package acceptance claimed. Historical machine ledger Event278 remains historical; post-freeze forecast is active, conditionalPlanningHours is the authoritative planning row, not legacy remaining mirrors.
