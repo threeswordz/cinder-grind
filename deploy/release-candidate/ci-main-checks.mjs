@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {createServer} from 'node:net';
 import {pathToFileURL} from 'node:url';
+import {prepareShortMainRuntime} from './ci-short-main-runtime.mjs';
 const need = (ok,code) => {if(!ok)throw new Error(code);};
 const run = (program,args,options={}) => execFileSync(program,args,{stdio:'inherit',...options});
 const git = (...args) => execFileSync('git',args,{encoding:'utf8'}).trim();
@@ -23,12 +24,12 @@ export function migrationInventory(root) {
   visit(root);return hash.digest('hex');
 }
 
-async function smoke() {
+async function smoke(runtimeUrl) {
   const storage=mkdtempSync(join(tmpdir(),'erp-main-smoke-'));
   writeFileSync(join(storage,'.construction-erp-storage-ready'),'construction-erp-production-storage-v1:ci-main-integration',{mode:0o600});
   const probe=createServer();await new Promise((resolve,reject)=>{probe.once('error',reject);probe.listen(0,'127.0.0.1',resolve);});
   const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
-  const child=spawn(process.execPath,['apps/api/dist/main.js'],{env:{...process.env,NODE_ENV:'production',
+  const child=spawn(process.execPath,['dist/main.js'],{cwd:'apps/api',env:{...process.env,DATABASE_URL:runtimeUrl,NODE_ENV:'production',
     API_HOST:'127.0.0.1',API_PORT:String(port),WEB_ORIGIN:'https://erp.example.invalid',
     STORAGE_ROOT:storage,STORAGE_DEPLOYMENT_ID:'ci-main-integration'},stdio:['ignore','pipe','pipe']});
   let log='',exited=false,spawnFailed=false;
@@ -74,10 +75,10 @@ async function main(){
   const inventory=migrationInventory('apps/api/prisma/migrations');
   run('pnpm',['prisma:migrate:deploy']);
   run('pnpm',['--filter','@construction-erp/api','exec','prisma','migrate','status']);
-  await smoke();
+  await smoke(prepareShortMainRuntime());
   need(sha===git('rev-parse','HEAD')&&tree===git('rev-parse','HEAD^{tree}')&&!git('status','--porcelain'),'MAIN_SOURCE_CHANGED');
   writeFileSync('/tmp/main-integration-checks.json',JSON.stringify({integratedSha:sha,tree,node:process.version,pnpm,
     runId:process.env.GITHUB_RUN_ID,attempt:process.env.GITHUB_RUN_ATTEMPT,
     frozenBuild:'PASS',freshSecurityAudit:'PASS',freshMigrationStatus:'PASS',ownedApiReady:'PASS',migrationInventorySha256:inventory})+'\n',{mode:0o600});
 }
-if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)main().catch(()=>{console.error('MAIN_INTEGRATION_CHECK_FAILED');process.exitCode=1;});
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)main().catch(error=>{const code=error instanceof Error&&/^(OWNED_API_(EXITED|NOT_READY|CLEANUP_FAILED)|SHORT_MAIN_(DISPOSABLE_RUNTIME_TARGET_REQUIRED|RESTRICTED_RUNTIME_PROVISION_FAILED))$/.test(error.message)?error.message:'UNCLASSIFIED';console.error('MAIN_INTEGRATION_CHECK_FAILED:'+code);process.exitCode=1;});

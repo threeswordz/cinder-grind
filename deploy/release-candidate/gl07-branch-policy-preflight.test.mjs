@@ -5,8 +5,8 @@ import {analyzeSnapshot,targetApplies,exampleSnapshot} from '../uat/gl07-branch-
 const activeRuleset=()=>({
  target:'branch',enforcement:'active',conditions:{ref_name:{include:['~DEFAULT_BRANCH'],exclude:[]}},
  bypass_actors:[],rules:[
-  {type:'required_status_checks',parameters:{required_status_checks:[{context:'validate'}]}},
-  {type:'pull_request',parameters:{required_approving_review_count:1}},
+  {type:'required_status_checks',parameters:{required_status_checks:[{context:'validate',integration_id:15368}]}},
+  {type:'pull_request',parameters:{required_approving_review_count:0}},
   {type:'non_fast_forward'},
   {type:'deletion'}
  ]});
@@ -40,7 +40,7 @@ test('ruleset must enforce main and cannot quietly exempt default branch',()=>{
   {...original,conditions:{ref_name:{include:['~DEFAULT_BRANCH']}}},
  ])assert.equal(targetApplies(changed),false);
 });
-test('fail closed on missing check, review, force-push and deletion prohibitions',()=>{
+test('fail closed on missing check, PR requirement, force-push and deletion prohibitions',()=>{
  for(const type of ['required_status_checks','pull_request','non_fast_forward','deletion']){
   const s=snapshot();
   s.rulesets[0].rules=s.rulesets[0].rules.filter(r=>r.type!==type);
@@ -48,6 +48,16 @@ test('fail closed on missing check, review, force-push and deletion prohibitions
   assert.equal(result.proposedPolicyMatchesReadback,false);
   assert.ok(result.gaps.length);
  }
+});
+test('sole-owner approval count must be explicit zero on every applicable PR rule',()=>{
+ for(const count of [1,-1,'0',null,undefined,0.1]){
+  const s=snapshot();
+  s.rulesets[0].rules.find(r=>r.type==='pull_request').parameters.required_approving_review_count=count;
+  assert.ok(analyzeSnapshot(s).gaps.includes('SOLE_OWNER_APPROVAL_COUNT_MISMATCH'));
+ }
+ const s=snapshot();
+ s.rulesets.push({...activeRuleset(),rules:[{type:'pull_request',parameters:{required_approving_review_count:1}}]});
+ assert.equal(analyzeSnapshot(s).proposedPolicyMatchesReadback,false);
 });
 test('no unreviewed bypass actors or unverifiable ruleset actor field',()=>{
  const s=snapshot();
