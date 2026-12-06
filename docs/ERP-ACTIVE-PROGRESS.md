@@ -1,23 +1,24 @@
 # Construction ERP — live countdown to 0 hours
 
-## 6 Dec 2026 SGT — Finance, HR and XP forecast reconciliation
+## 6 Dec 2026 SGT — Finance, HR and XP delivery checkpoint
 
-**629h → 621.5h remaining.** Verified estimated reduction **7.5h**, leaving **570.5h in 60 work packages plus the 51h reserve**. The 23:59 SGT target is 600h and the gap is **21.5h**. Prototype technical 8/8 and official go-live 3/10. [Package evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456363105) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+**629h → 619.5h remaining.** Verified estimated reduction **9.5h**, leaving **568.5h in 60 work packages plus the 51h reserve**. The 23:59 SGT target is 600h and the gap is **19.5h**. Prototype technical 8/8 and official go-live 3/10. [Package evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456363105) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
 
 - **ACC-02 40h → 35h** for canonical, exact synthetic PO/GR/invoice matching and correction evidence. [84 focused tests plus PostgreSQL journey](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456243485).
 - **HR-04 58.5h → 56.5h** for TCJ-only effective-dated calendar evidence in the verified Company-period custody workflow. Actual dates/rosters and payroll rules are still pending.
+- **HR-05 22h → 20h** for the separate synthetic preparer/checker foundation with PostgreSQL proof. Its [follow-on branch](https://github.com/threeswordz/cinder-grind/tree/work-hr05-synthetic-preparer-checker-20261206) remains separate from PR #487. [Exact evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456568396).
 - **XP-04 30h → 29.5h** books the distinct prior protected PostgreSQL composition allowance. The other 5h remain held.
 - [PR #487](https://github.com/threeswordz/cinder-grind/pull/487) exact `ad0137b621f63acba0f777fc0cb8064c81ff5e34`, tree `81ce977383860535d23189574ea8d1e8fc2cea2f`, is a draft release candidate. Its [corrected full CI run](https://github.com/threeswordz/cinder-grind/actions/runs/47642171259) was pending at the ledger checkpoint. Main remains `16b798b89e103cad24c4b79bc5b416266d1e6928`. DEC-022, branch protection and exact Owner merge authorization remain pending.
 
 | Workstream | Remaining (h) |
 | --- | ---: |
 | Finance & Accounting | 247.75 |
-| HR & Payroll | 106.25 |
+| HR & Payroll | 104.25 |
 | Infrastructure & Data | 45.5 |
 | Roles & Launch | 124.25 |
 | Multi-project & Security | 46.75 |
 | Contingency | 51 |
-| **Total** | **621.5** |
+| **Total** | **619.5** |
 
 | Package | Remaining (h) |
 | --- | ---: |
@@ -44,7 +45,7 @@
 | HR-02 | 0 |
 | HR-03 | 0 |
 | HR-04 | 56.5 |
-| HR-05 | 22 |
+| HR-05 | 20 |
 | HR-06 | 27.75 |
 | ACC-01 | 7 |
 | ACC-02 | 35 |
@@ -81,7 +82,7 @@
 | LAUNCH-03 | 27 |
 | LAUNCH-04 | 10 |
 | LAUNCH-05 | 12 |
-| Package subtotal | **570.5** |
+| Package subtotal | **568.5** |
 
 ## 6 Dec 2026 SGT — PR #486 integrated, main CI PASS
 
