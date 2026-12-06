@@ -135,7 +135,7 @@ export async function readCanonicalAp(prisma:AccountingReadClient,access:Account
    const approved=headers.filter(p=>{
     const approval=p.approvalInstance;
     if(!scope(p,h)||p.currencyCode!==currencyCode||p.scopeKind!=='SINGLE_PROJECT'||!pos.some(line=>line.purchaseOrderId===p.id&&line.purchaseOrder.revisionNo===p.revisionNo&&iso(line.purchaseOrder.updatedAt)===iso(p.updatedAt)))return invalid();
-    return p.cancelledAt===null&&p.nextRevision===null&&approval?.companyId===companyId&&approval.entityType==='PURCHASE_ORDER'&&approval.entityId===p.id&&approval.approvalState==='APPROVED'&&approval.completedAt!==null&&[p.discountAmount,p.freightAmount,p.additionalChargeAmount,p.vatRatePercent].every(v=>v!==null&&/^0(?:\\.0+)?$/.test(decimal(v)));
+    return p.cancelledAt===null&&p.nextRevision===null&&approval?.companyId===companyId&&approval.entityType==='PURCHASE_ORDER'&&approval.entityId===p.id&&approval.approvalState==='APPROVED'&&approval.completedAt!==null&&[p.discountAmount,p.freightAmount,p.additionalChargeAmount,p.vatRatePercent].every(v=>v!==null&&/^0(?:\.0+)?$/.test(decimal(v)));
    }).map(p=>p.id);
    const syntheticMatch=evaluateSyntheticExactAp({current,priorSnapshotId:snapshotId,priorReceiptItems,priorRows},result.invoiceItemPins,approved,facts);
    return {...result,syntheticMatch};

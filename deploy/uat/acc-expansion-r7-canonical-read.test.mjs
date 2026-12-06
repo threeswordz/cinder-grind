@@ -182,11 +182,22 @@ for(const [name,edit,reason] of [
  ['superseded PO',s=>s.approvedPos[0].nextRevision={id:'later'},'SOURCE_NOT_CURRENT_APPROVED_POSTED'],
  ['unapproved PO',s=>s.approvedPos[0].approvalInstance.approvalState='SUBMITTED','SOURCE_NOT_CURRENT_APPROVED_POSTED'],
  ['unknown PO adjustment',s=>s.approvedPos[0].vatRatePercent=null,'SOURCE_NOT_CURRENT_APPROVED_POSTED'],
+ ['nonzero PO adjustment',s=>s.approvedPos[0].freightAmount='0.01','SOURCE_NOT_CURRENT_APPROVED_POSTED'],
  ['GR capacity', (s,f)=>{s.h.totalAmount='7.50';s.items[0].amount='7.50';f.lines[0].quantity='3';f.lines[0].netAmount='7.50'},'CUMULATIVE_CAPACITY_EXCEEDED'],
  ['non-draft',s=>s.h.state='APPROVED','INVOICE_STATE_OUTSIDE_SYNTHETIC_SLICE'],
  ['duplicate document line',(s,f)=>{s.h.totalAmount='10';s.items.push({...s.items[0],id:'i2'});f.lines.push({...f.lines[0],invoiceLineId:'i2'})},'DUPLICATE_DOCUMENT_LINE'],
  ['aggregate GR capacity',(s,f)=>{s.h.totalAmount='10';s.items.push({...s.items[0],id:'i2'});f.lines.push({...f.lines[0],invoiceLineId:'i2',documentLineRef:'2'})},'CUMULATIVE_CAPACITY_EXCEEDED']
 ])test('ACC02 exact synthetic holds '+name,async()=>assert.equal((await exactCase(edit)).reason,reason));
+test('ACC02 exact synthetic aggregates separate receipts against one PO line',async()=>{
+ const result=await exactCase((s,facts)=>{
+  s.pos[0].quantity='3';s.pos[0].amount='7.5';
+  const other={...s.linked[0],id:'r2',goodsReceiptId:'g2',goodsReceipt:{...s.linked[0].goodsReceipt,id:'g2'}};
+  s.linked.push(other);s.allGr[1]=other;
+  s.h.totalAmount='10';s.items.push({...s.items[0],id:'i2',goodsReceiptItemId:'r2'});
+  facts.lines.push({...facts.lines[0],invoiceLineId:'i2',receiptItemId:'r2',documentLineRef:'2'});
+ });
+ assert.equal(result.reason,'CUMULATIVE_CAPACITY_EXCEEDED');
+});
 test('ACC02 exact synthetic activation denied outside test before any query',async()=>{
  const {s,facts}=exactSyntheticFixture(),f=fake(s),before=process.env.NODE_ENV;process.env.NODE_ENV='production';
  try{await assert.rejects(readCanonicalAp(f.prisma,f.access,s.auth,'p','inv',false,facts),/ACC02_SYNTHETIC_ACTIVATION_HOLD/);assert.deepEqual(f.calls,[]);}
