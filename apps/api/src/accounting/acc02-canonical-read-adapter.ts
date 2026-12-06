@@ -161,6 +161,7 @@ export async function recheckCanonicalSyntheticAp(prisma:AccountingReadClient,ac
  if(process.env.NODE_ENV!=='test')throw Error('ACC02_SYNTHETIC_ACTIVATION_HOLD');
  const pinned=structuredClone(previous);
  const current=await readCanonicalAp(prisma,access,auth,projectId,invoiceId,false,facts);
- if(!('syntheticMatch' in current)||current.syntheticMatch?.state!=='EXACT_SYNTHETIC_MATCH'||JSON.stringify(current)!==JSON.stringify(pinned))throw Error('ACC_EXPANSION_EVIDENCE_CHANGED');
+ const match='syntheticMatch' in current?current.syntheticMatch:undefined;
+ if(!match||typeof match!=='object'||!('state' in match)||match.state!=='EXACT_SYNTHETIC_MATCH'||JSON.stringify(current)!==JSON.stringify(pinned))throw Error('ACC_EXPANSION_EVIDENCE_CHANGED');
  return current;
 }

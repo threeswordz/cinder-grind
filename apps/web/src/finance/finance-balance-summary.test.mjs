@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summarizeFinanceBalances as summarize,currentFinanceBalanceRows as current } from './finance-balance-summary.ts';
+import { summarizeFinanceBalances as summarize,currentFinanceBalanceRows as current,filterFinanceBalances as filter } from './finance-balance-summary.ts';
 const row = (id, currencyCode, totalAmount, allocatedAmount, outstandingAmount) => ({id,currencyCode,totalAmount,allocatedAmount,outstandingAmount});
 test('exact aggregate above safe integer, fractional precision, and separate currencies', () => {
   assert.deepEqual(summarize([row('a','THB','9007199254740993.01','0.01','9007199254740993'),row('b','THB','0.002','0','0.002'),row('c','USD','1','1','0')]),[
@@ -22,4 +22,20 @@ test('current balance read hides cached values on permission/scope loss, failure
  for(const delta of [{isSuccess:false},{isFetching:true},{isPaused:true},{data:undefined},{data:{data:null}}])assert.equal(current({...q,...delta},true),undefined);
  assert.deepEqual(current({...q,data:{data:[]}},true),[]);
  assert.deepEqual(summarize(current(q,true)),[{currencyCode:'THB',count:1,invoiceAmount:'100.00',allocatedAmount:'40.00',outstandingAmount:'60.00'}]);
+});
+
+test('collections worklist combines due-date cutoff, outstanding amounts and counterparty search', () => {
+  const invoice = (id, dueDate, customer = 'A Corp', settled = false) => ({
+    ...row(id, 'THB', '100', settled ? '100' : '20', settled ? '0' : '80'),
+    dueDate, customer,
+  });
+  const rows = [
+    invoice('earlier', '2026-12-01'), invoice('cutoff', '2026-12-07T00:00:00.000Z'),
+    invoice('future', '2026-12-08'), invoice('undated', null),
+    invoice('settled', '2026-12-07', 'A Corp', true),
+    invoice('other', '2026-12-06', 'B Corp'),
+  ];
+  const labels = row => [row.id, row.customer];
+  assert.deepEqual(filter(rows, 'a corp', 'outstanding', labels, '2026-12-07').map(row => row.id), ['earlier', 'cutoff']);
+  assert.deepEqual(filter(rows, 'a corp', 'outstanding', labels).map(row => row.id), ['earlier', 'cutoff', 'future', 'undated']);
 });

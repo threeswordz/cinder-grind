@@ -90,6 +90,7 @@ export function FinanceReportingWorkspace({
   const [evidenceInvoice,setEvidenceInvoice]=useState('');
   useEffect(()=>{setEvidenceInvoice('');},[projectId,canAp,canPayment]);
   const [balanceFilter, setBalanceFilter] = useState<BalanceListFilter>('all');
+  const [dueThrough, setDueThrough] = useState('');
 
   const projects = useQuery({
     queryKey: [
@@ -178,8 +179,8 @@ export function FinanceReportingWorkspace({
   const apRows=currentAp??[];
   const currentAr=currentFinanceBalanceRows(ar,canAr&&projectReadable);
   const arRows=currentAr??[];
-  const visibleAp = filterFinanceBalances(apRows, invoiceSearch, balanceFilter, row => [row.supplierInvoiceNumber, row.supplierReference, row.supplier.supplierCode, row.supplier.supplierName, row.currencyCode]);
-  const visibleAr = filterFinanceBalances(arRows, invoiceSearch, balanceFilter, row => [row.clientInvoiceNumber, row.customer.customerCode, row.customer.customerName, row.currencyCode]);
+  const visibleAp = filterFinanceBalances(apRows, invoiceSearch, balanceFilter, row => [row.supplierInvoiceNumber, row.supplierReference, row.supplier.supplierCode, row.supplier.supplierName, row.currencyCode], dueThrough);
+  const visibleAr = filterFinanceBalances(arRows, invoiceSearch, balanceFilter, row => [row.clientInvoiceNumber, row.customer.customerCode, row.customer.customerName, row.currencyCode], dueThrough);
 
   return (
     <Stack spacing={2}>
@@ -220,10 +221,18 @@ export function FinanceReportingWorkspace({
               <MenuItem value="negative">Negative outstanding</MenuItem>
               <MenuItem value="invalid">Inconsistent row</MenuItem>
             </TextField>
-            <Button onClick={() => { setInvoiceSearch(''); setBalanceFilter('all'); }}>Clear filters</Button>
+            <TextField
+              type="date"
+              label="Due on or before"
+              value={dueThrough}
+              onChange={(event) => setDueThrough(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: '9999-12-31' } }}
+              fullWidth
+            />
+            <Button onClick={() => { setInvoiceSearch(''); setBalanceFilter('all'); setDueThrough(''); }}>Clear filters</Button>
           </Stack>
           <Typography variant="caption" color="text.secondary">
-            Filters apply only to invoice lists. Summaries and CSV downloads cover the canonical AP or AR population returned for the selected Project.
+            The due date filter excludes invoices with no due date. Summaries and CSV downloads cover the full AP or AR population for the selected Project.
           </Typography>
         </Stack>
       ) : null}

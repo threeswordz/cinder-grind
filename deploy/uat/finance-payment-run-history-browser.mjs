@@ -119,7 +119,16 @@ try{
  await seen('Recorded group total: THB 90071992547411.13');
  await seen('APPROVED: 1 · THB 90071992547409.93');
  await seen('SUBMITTED: 1 · THB 1.20');
- await button('Open recorded payment',1);
+ await select('Payment state','REJECTED');
+ await seen('No payments in this state.');
+ assert.equal(await count('Open recorded payment'),0);
+ await select('Payment state','SUBMITTED');
+ await seen('SYN-PAY-B · THB 1.20 · SUBMITTED');
+ assert.ok(!await has('SYN-PAY-A'));
+ assert.equal(await count('Open recorded payment'),1);
+ await seen('Recorded group total: THB 90071992547411.13');
+ await button('Open recorded payment');
+ await select('Payment state','All payment states');
  assert.deepEqual((await state()).opened,['55555555-5555-4555-8555-555555555555']);
  // Exercise a genuine TanStack paused refetch with cached success data.
  const readsBeforePause=(await state()).reads;

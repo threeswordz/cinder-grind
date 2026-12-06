@@ -28,7 +28,7 @@ test('history panel hides retained group and review action during paused or unav
  const render=(extra={},busy=false)=>{
   const query={isSuccess:true,isError:false,isFetching:false,isPaused:false,data:response,refetch:()=>{},...extra};
   let calls=0;const opened=[];const exports={};
-  const modules={'react':{useState:()=>[calls++===0?selected:[],()=>{}]},'@tanstack/react-query':{useQuery:()=>query},'@mui/material':Object.fromEntries(['Alert','Button','Card','CardContent','MenuItem','Stack','TextField','Typography'].map(k=>[k,k])),'react/jsx-runtime':{jsx,jsxs:jsx},'../api/finance':{paymentApi:{}},'./payment-action-context':{freshPaymentRead},'./payment-run-history-response':{summarizeRecordedPaymentGroup:summarize}};
+  const modules={'react':{useState:initial=>[calls++===0?selected:initial,()=>{}]},'@tanstack/react-query':{useQuery:()=>query},'@mui/material':Object.fromEntries(['Alert','Button','Card','CardContent','MenuItem','Stack','TextField','Typography'].map(k=>[k,k])),'react/jsx-runtime':{jsx,jsxs:jsx},'../api/finance':{paymentApi:{}},'./payment-action-context':{freshPaymentRead},'./payment-run-history-response':{summarizeRecordedPaymentGroup:summarize}};
   new Function('require','exports',outputText)(name=>{assert.ok(Object.hasOwn(modules,name),name);return modules[name];},exports);
   const root=exports.PaymentRunHistoryPanel({projectId:project,busy,onReview:id=>opened.push(id)});
   const nodes=[];const walk=n=>{if(Array.isArray(n))n.forEach(walk);else if(n&&typeof n==='object'){nodes.push(n);walk(n.props?.children);}};walk(root);

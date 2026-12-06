@@ -46,11 +46,17 @@ function balanceStatus(row: BalanceRow): Exclude<BalanceListFilter, 'all'> {
   return outstanding > 0n ? 'outstanding' : outstanding === 0n ? 'settled' : 'negative';
 }
 
-export function filterFinanceBalances<T extends BalanceRow>(rows: readonly T[], search: string, status: BalanceListFilter, labels: (row: T) => readonly string[]): T[] {
+export function filterFinanceBalances<T extends BalanceRow & { dueDate?: string | null }>(
+  rows: readonly T[], search: string, status: BalanceListFilter, labels: (row: T) => readonly string[], dueThrough = '',
+): T[] {
   const normalize = (value: string) => value.normalize('NFC').toLowerCase();
   const needle = normalize(search.trim());
-  return rows.filter(row => (status === 'all' || balanceStatus(row) === status) &&
-    (!needle || labels(row).some(label => normalize(label).includes(needle))));
+  return rows.filter(row => {
+    const dueDate = row.dueDate?.slice(0, 10);
+    return (!dueThrough || (dueDate && /^\d{4}-\d{2}-\d{2}$/.test(dueDate) && dueDate <= dueThrough)) &&
+      (status === 'all' || balanceStatus(row) === status) &&
+      (!needle || labels(row).some(label => normalize(label).includes(needle)));
+  });
 }
 
 /** A current Project-authorized balance read. Failed/paused/refetching reads
