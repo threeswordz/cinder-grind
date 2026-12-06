@@ -218,7 +218,30 @@ assert.deepEqual(git('diff','--no-renames','--name-only',hrCheckerCandidate,gl07
 const shortMainDiagnosticCandidate='f061fdeffa373a088b160972dda16e27850cdb9b';
 const shortMainDiagnosticDelta=["deploy/release-candidate/ci-main-integration.mjs","deploy/release-candidate/ci-main-integration.test.mjs"];
 assert.deepEqual(git('diff','--no-renames','--name-only',gl07ShortMainCandidate,shortMainDiagnosticCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),shortMainDiagnosticDelta);
-assert.equal(git('diff','--no-renames','--name-only',shortMainDiagnosticCandidate,'HEAD','--',...b4Paths),'');
+const functionalCandidate='a7c25dbe50d925f2d7496d2bb392929128596043';
+const functionalDelta=[
+  ".github/workflows/validate.yml",
+  "apps/api/src/accounting/acc02-canonical-read-adapter.mjs",
+  "apps/api/src/accounting/acc02-canonical-read-adapter.ts",
+  "apps/api/src/accounting/acc02-synthetic-exact-match.ts",
+  "apps/web/src/finance/ClientFinanceWorkspace.tsx",
+  "apps/web/src/finance/FinanceReportingWorkspace.tsx",
+  "apps/web/src/finance/PaymentRunHistoryPanel.tsx",
+  "apps/web/src/finance/finance-balance-summary.test.mjs",
+  "apps/web/src/finance/finance-balance-summary.ts",
+  "apps/web/src/finance/payment-run-history-pagination-r8.test.mjs",
+  "apps/web/src/finance/payment-run-history-response.ts",
+  "apps/web/src/hr/HrOfficeAttendancePanel.tsx",
+  "apps/web/src/hr/hr-attendance-correction-policy.test.mjs",
+  "apps/web/src/hr/hr-attendance-correction-policy.ts",
+  "deploy/uat/acc-expansion-r7-canonical-read.test.mjs",
+  "deploy/uat/acc02-exact-synthetic-native-ci.sh",
+  "deploy/uat/acc02-exact-synthetic-native.test.mjs",
+  "deploy/uat/finance-payment-run-history-browser.mjs",
+  "deploy/uat/hr06-r16-office-source-browser-fixture.tsx"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',shortMainDiagnosticCandidate,functionalCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),functionalDelta);
+assert.equal(git('diff','--no-renames','--name-only',functionalCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
