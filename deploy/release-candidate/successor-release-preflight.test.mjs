@@ -202,7 +202,20 @@ const hrCheckerDelta=[
  'apps/api/src/hr/hr-payroll-readiness-workflow.ts',
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',financeHrBoundCandidate,hrCheckerCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),hrCheckerDelta);
-assert.equal(git('diff','--no-renames','--name-only',hrCheckerCandidate,'HEAD','--',...b4Paths),'');
+// Bind the exact GL07/short-main successor without attributing predecessor evidence to it.
+const gl07ShortMainCandidate='e725d8d55560fe6f814bfd5d35f057375664a976';
+const gl07ShortMainDelta=[
+ ".github/workflows/validate.yml",
+ "deploy/release-candidate/ci-held-runtime-grants.sql",
+ "deploy/release-candidate/ci-main-checks.mjs",
+ "deploy/release-candidate/ci-short-main-runtime.mjs",
+ "deploy/release-candidate/ci-short-main-runtime.test.mjs",
+ "deploy/release-candidate/gl07-branch-policy-preflight.test.mjs",
+ "deploy/release-candidate/gl07-check-source-regression.test.mjs",
+ "deploy/uat/gl07-branch-policy-preflight.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',hrCheckerCandidate,gl07ShortMainCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),gl07ShortMainDelta);
+assert.equal(git('diff','--no-renames','--name-only',gl07ShortMainCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
