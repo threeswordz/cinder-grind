@@ -15,7 +15,7 @@ import {PurchaseOrderService} from '../procurement/purchase-order.service';
 
 // Synthetic source setup uses the existing PR → RFQ → quotation/award → approved PO services.
 // No acceptance, receiving policy, grants in retained Companies or stock is backfilled.
-export async function receivingFixture(db:PrismaService,mixed=false){
+export async function receivingFixture(db:PrismaService,mixed=false,vatRatePercent=7){
  const password=randomBytes(32).toString('hex'),passwordHash=await new PasswordService().hash(password);
  const suffix=randomUUID().slice(0,8), company=await db.company.create({data:{companyCode:'RC-'+suffix,companyName:'Synthetic receiving'}});
  const customer=await db.customer.create({data:{companyId:company.id,customerCode:'RC-C',customerName:'Synthetic customer'}});
@@ -72,7 +72,7 @@ export async function receivingFixture(db:PrismaService,mixed=false){
  // Explicit zero-value test basis is not an automatic production default.
  await orders.updateOrder({auth:buyer.auth},po.id,{
   discountAmount:new Prisma.Decimal(0),freightAmount:new Prisma.Decimal(0),
-  additionalChargeAmount:new Prisma.Decimal(0),vatRatePercent:new Prisma.Decimal(7),
+  additionalChargeAmount:new Prisma.Decimal(0),vatRatePercent:new Prisma.Decimal(vatRatePercent),
  });
  await orders.submit({auth:buyer.auth},po.id,poWorkflow.workflowCode);await orders.approve({auth:buyerChecker.auth},po.id,'Synthetic PO checked');
  const input=(extra={})=>({requestKey:randomUUID(),projectId:project.id,warehouseId:warehouse.id,supplierId:supplier.id,receivedAt:new Date(Date.now()-60000).toISOString(),receiverName:'Store receiver',reason:'Actual physical delivery captured',qualityRequired:false,lines:[{materialId:material.id,uomId:uom.id,observedQuantity:'4.0000',goodQuantity:'3.0000',condition:'DAMAGED',note:'One damaged item remains held'}],...extra});

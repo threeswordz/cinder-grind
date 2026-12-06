@@ -6,6 +6,7 @@ export type AccountingProjectAccess=Pick<ProjectAccessService,'assertAccess'|'ca
 import {linkedSnapshotEvidence} from './acc02-linked-snapshot-evidence';
 import {readApSourceAudit} from './accounting-source-audit-reader';
 import {readApApprovalActionEvidence} from './acc02-approval-action-evidence';
+import {evaluateSyntheticExactAp,type SyntheticInvoiceFacts} from './acc02-synthetic-exact-match';
 const invalid=():never=>{throw Error('ACC02_CANONICAL_SOURCE_INVALID')};
 const denied=():never=>{throw Error('ACC_EXPANSION_READ_DENIED')};
 const id=(x:unknown):x is string=>typeof x==='string'&&x.length>0&&x.length<=200&&x.trim()===x;
@@ -78,7 +79,9 @@ export async function accountingReadTransaction<T>(prisma:AccountingReadClient,r
  },{isolationLevel:'RepeatableRead'});
 }
 // Internal read-only candidate. access must be trusted ProjectAccessService; no route registered.
-export async function readCanonicalAp(prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,projectId:string,invoiceId:string,includeSourceAudit:boolean|'approval-actions'=false){
+export async function readCanonicalAp(prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,projectId:string,invoiceId:string,includeSourceAudit:boolean|'approval-actions'=false,syntheticFacts?:SyntheticInvoiceFacts){
+ if(syntheticFacts!==undefined&&(process.env.NODE_ENV!=='test'||includeSourceAudit!==false))throw Error('ACC02_SYNTHETIC_ACTIVATION_HOLD');
+ const facts=syntheticFacts===undefined?undefined:structuredClone(syntheticFacts);
  if(!id(projectId)||!id(invoiceId))return invalid();
  const pinned=pinAccountingAuth(auth);
  return accountingReadTransaction(prisma,async tx=>{
@@ -123,6 +126,20 @@ export async function readCanonicalAp(prisma:AccountingReadClient,access:Account
   const evidence=linkedSnapshotEvidence({current,priorSnapshotId:snapshotId,priorReceiptItems,priorRows});
   const pins=(rows:{id:string;updatedAt:Date}[])=>rows.map(i=>({id:i.id,updatedAt:iso(i.updatedAt)})).sort((a,b)=>a.id<b.id?-1:1);
   const result={...evidence,invoiceItemPins:pins(items),priorItemPins:pins(prior),queryBasis:'SCOPED_REPEATABLE_READ_CANDIDATE',databaseCompletenessProven:false};
+  if(facts!==undefined){
+   // Separate test-only branch: prove current approved single-Project PO headers
+   // in the SAME guarded snapshot. Missing/adjusted headers never qualify.
+   if(process.env.NODE_ENV!=='test')throw Error('ACC02_SYNTHETIC_ACTIVATION_HOLD');
+   const headerIds=unique(poLines.map(p=>p.poId));
+   const headers=headerIds.length?exact(await tx.purchaseOrder.findMany(query({id:{in:headerIds},...invoiceScope,scopeKind:'SINGLE_PROJECT'},{id:true,companyId:true,projectId:true,supplierId:true,currencyCode:true,scopeKind:true,revisionNo:true,updatedAt:true,cancelledAt:true,nextRevision:{select:{id:true}},approvalInstance:{select:{companyId:true,entityType:true,entityId:true,approvalState:true,completedAt:true}},discountAmount:true,freightAmount:true,additionalChargeAmount:true,vatRatePercent:true})),headerIds):[];
+   const approved=headers.filter(p=>{
+    const approval=p.approvalInstance;
+    if(!scope(p,h)||p.currencyCode!==currencyCode||p.scopeKind!=='SINGLE_PROJECT'||!pos.some(line=>line.purchaseOrderId===p.id&&line.purchaseOrder.revisionNo===p.revisionNo&&iso(line.purchaseOrder.updatedAt)===iso(p.updatedAt)))return invalid();
+    return p.cancelledAt===null&&p.nextRevision===null&&approval?.companyId===companyId&&approval.entityType==='PURCHASE_ORDER'&&approval.entityId===p.id&&approval.approvalState==='APPROVED'&&approval.completedAt!==null&&[p.discountAmount,p.freightAmount,p.additionalChargeAmount,p.vatRatePercent].every(v=>v!==null&&/^0(?:\.0+)?$/.test(decimal(v)));
+   }).map(p=>p.id);
+   const syntheticMatch=evaluateSyntheticExactAp({current,priorSnapshotId:snapshotId,priorReceiptItems,priorRows},result.invoiceItemPins,approved,facts);
+   return {...result,syntheticMatch};
+  }
   // Read source approval/audit only after authorization, inside this same snapshot.
   if(!includeSourceAudit)return result;
   const sourceAudit=await readApSourceAudit(tx,h);

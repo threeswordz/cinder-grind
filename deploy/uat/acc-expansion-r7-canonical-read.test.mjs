@@ -17,7 +17,7 @@ function fixture(){
 }
 function fake(s){
  const calls=[];const q=(name,value)=>async arg=>{calls.push([name,arg]);return value()};
- const tx={userSession:{findFirst:q('session',()=>s.session)},supplierInvoice:{findFirst:q('header',()=>s.h)},supplierInvoiceItem:{findMany:async arg=>{const prior=typeof arg.where.supplierInvoiceId==='object';calls.push([prior?'prior':'items',arg]);return prior?s.prior:s.items}},goodsReceiptItem:{findMany:async arg=>{const linked=!!arg.where.id;calls.push([linked?'linked':'allGr',arg]);return linked?s.linked:s.allGr}},purchaseOrderLine:{findMany:q('po',()=>s.pos)},equipment:{findFirst:q('equipment',()=>s.equipment)},equipmentAssignment:{findMany:async arg=>{if(arg.select.id){calls.push(['assignmentRows',arg]);return assignmentRows(s.active,s.assignments)}const active=!!arg.where.OR;calls.push([active?'active':'assignments',arg]);return active?s.active:s.assignments}},$executeRaw:async(strings,...values)=>{assert.equal(strings.join(''),'SET TRANSACTION READ ONLY');assert.deepEqual(values,[])},$queryRaw:async(strings,...values)=>{if(strings.join('').startsWith('SELECT current_setting')){assert.deepEqual(values,[]);return [{readOnly:'on',isolation:'repeatable read'}]}calls.push(['versions',{sql:strings.join('?'),values}]);return s.versions}};
+ const tx={userSession:{findFirst:q('session',()=>s.session)},supplierInvoice:{findFirst:q('header',()=>s.h)},supplierInvoiceItem:{findMany:async arg=>{const prior=typeof arg.where.supplierInvoiceId==='object';calls.push([prior?'prior':'items',arg]);return prior?s.prior:s.items}},goodsReceiptItem:{findMany:async arg=>{const linked=!!arg.where.id;calls.push([linked?'linked':'allGr',arg]);return linked?s.linked:s.allGr}},purchaseOrderLine:{findMany:q('po',()=>s.pos)},purchaseOrder:{findMany:q('approvedPo',()=>s.approvedPos??[])},equipment:{findFirst:q('equipment',()=>s.equipment)},equipmentAssignment:{findMany:async arg=>{if(arg.select.id){calls.push(['assignmentRows',arg]);return assignmentRows(s.active,s.assignments)}const active=!!arg.where.OR;calls.push([active?'active':'assignments',arg]);return active?s.active:s.assignments}},$executeRaw:async(strings,...values)=>{assert.equal(strings.join(''),'SET TRANSACTION READ ONLY');assert.deepEqual(values,[])},$queryRaw:async(strings,...values)=>{if(strings.join('').startsWith('SELECT current_setting')){assert.deepEqual(values,[]);return [{readOnly:'on',isolation:'repeatable read'}]}calls.push(['versions',{sql:strings.join('?'),values}]);return s.versions}};
  const prisma={$transaction:async(fn,opts)=>{calls.push(['tx',opts]);return fn(tx)}};
  const access={assertAccess:async(a,p,t)=>{assert.equal(t,tx);calls.push(['access',p]);if(s.denyProject===p)throw Error('PROJECT_ACCESS_DENIED')},canAccessAll:()=>!!s.allAccess};
  return {calls,prisma,access};
@@ -152,4 +152,54 @@ test('R10 asset rejects duplicate assignment identity even with valid Project po
  f.prisma.$transaction=(fn,opts)=>orig(tx=>{const read=tx.equipmentAssignment.findMany;tx.equipmentAssignment.findMany=async q=>{const rows=await read(q);return q.select.id?[...rows,rows[0]]:rows};return fn(tx)},opts);
  await assert.rejects(runAsset(s,f),/ACC06_CANONICAL_SOURCE_INVALID/);
  assert.ok(!f.calls.some(x=>x[0]==='versions'));
+});
+
+function exactSyntheticFixture(){
+ const s=fixture();s.prior=[];
+ s.approvedPos=[{...s.pos[0].purchaseOrder,cancelledAt:null,nextRevision:null,approvalInstance:{companyId:'c',entityType:'PURCHASE_ORDER',entityId:'po',approvalState:'APPROVED',completedAt:d()},discountAmount:'0',freightAmount:'0.00',additionalChargeAmount:'0',vatRatePercent:'0'}];
+ const at=d().toISOString(),facts={companyId:'c',projectId:'p',supplierId:'s',invoiceId:'inv',invoiceVersion:at,currencyCode:'THB',basis:'NET_EXCLUSIVE',syntheticOnly:true,lines:[{invoiceLineId:'i',invoiceLineVersion:at,documentSha256:'a'.repeat(64),documentLineRef:'1',poLineId:'pl',poVersion:'2/'+at+'/'+at,receiptItemId:'r1',receiptVersion:at+'/'+at+'/'+at+'/-',uomId:'u',quantity:'2',unitPrice:'2.5',netAmount:'5.00',tax:'0',discount:'0',freight:'0',otherAdjustment:'0'}]};
+ return {s,facts};
+}
+async function exactCase(edit=()=>{}){
+ const {s,facts}=exactSyntheticFixture();edit(s,facts);const f=fake(s);
+ const before=process.env.NODE_ENV;process.env.NODE_ENV='test';
+ try{return (await readCanonicalAp(f.prisma,f.access,s.auth,'p','inv',false,facts)).syntheticMatch;}
+ finally{if(before===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=before;}
+}
+test('ACC02 exact synthetic current PO/GR partial invoice qualifies only as observation',async()=>{
+ const r=await exactCase();assert.equal(r.state,'EXACT_SYNTHETIC_MATCH');for(const k of ['matchApproved','capacityReserved','liabilityRecognized','journalPosted','sourceCompletenessVerified'])assert.equal(r[k],false);
+});
+for(const [name,edit,reason] of [
+ ['missing independent line',(_s,f)=>f.lines=[], 'INDEPENDENT_EVIDENCE_MISSING'],
+ ['stale line',(_s,f)=>f.lines[0].invoiceLineVersion='stale','INDEPENDENT_EVIDENCE_MISSING_OR_STALE'],
+ ['foreign scope',(_s,f)=>f.companyId='other','STALE_OR_FOREIGN_INVOICE_FACTS'],
+ ['rate mismatch',(_s,f)=>f.lines[0].unitPrice='2.49','EXACT_PRICE_OR_AMOUNT_MISMATCH'],
+ ['amount mismatch',(_s,f)=>f.lines[0].quantity='1.9999','EXACT_PRICE_OR_AMOUNT_MISMATCH'],
+ ['missing tax',(_s,f)=>delete f.lines[0].tax,'UNSUPPORTED_ADJUSTMENT_BASIS'],
+ ['UOM mismatch',(_s,f)=>f.lines[0].uomId='x','UOM_MISMATCH'],
+ ['unknown prior',s=>s.prior=fixture().prior,'PRIOR_CONSUMPTION_UNKNOWN'],
+ ['cancelled PO',s=>s.approvedPos[0].cancelledAt=d(),'SOURCE_NOT_CURRENT_APPROVED_POSTED'],
+ ['superseded PO',s=>s.approvedPos[0].nextRevision={id:'later'},'SOURCE_NOT_CURRENT_APPROVED_POSTED'],
+ ['unapproved PO',s=>s.approvedPos[0].approvalInstance.approvalState='SUBMITTED','SOURCE_NOT_CURRENT_APPROVED_POSTED'],
+ ['unknown PO adjustment',s=>s.approvedPos[0].vatRatePercent=null,'SOURCE_NOT_CURRENT_APPROVED_POSTED'],
+ ['nonzero PO adjustment',s=>s.approvedPos[0].freightAmount='0.01','SOURCE_NOT_CURRENT_APPROVED_POSTED'],
+ ['GR capacity', (s,f)=>{s.h.totalAmount='7.50';s.items[0].amount='7.50';f.lines[0].quantity='3';f.lines[0].netAmount='7.50'},'CUMULATIVE_CAPACITY_EXCEEDED'],
+ ['non-draft',s=>s.h.state='APPROVED','INVOICE_STATE_OUTSIDE_SYNTHETIC_SLICE'],
+ ['duplicate document line',(s,f)=>{s.h.totalAmount='10';s.items.push({...s.items[0],id:'i2'});f.lines.push({...f.lines[0],invoiceLineId:'i2'})},'DUPLICATE_DOCUMENT_LINE'],
+ ['aggregate GR capacity',(s,f)=>{s.h.totalAmount='10';s.items.push({...s.items[0],id:'i2'});f.lines.push({...f.lines[0],invoiceLineId:'i2',documentLineRef:'2'})},'CUMULATIVE_CAPACITY_EXCEEDED']
+])test('ACC02 exact synthetic holds '+name,async()=>assert.equal((await exactCase(edit)).reason,reason));
+test('ACC02 exact synthetic aggregates separate receipts against one PO line',async()=>{
+ const result=await exactCase((s,facts)=>{
+  s.pos[0].quantity='3';s.pos[0].amount='7.5';
+  const other={...s.linked[0],id:'r2',goodsReceiptId:'g2',goodsReceipt:{...s.linked[0].goodsReceipt,id:'g2'}};
+  s.linked.push(other);s.allGr[1]=other;
+  s.h.totalAmount='10';s.items.push({...s.items[0],id:'i2',goodsReceiptItemId:'r2'});
+  facts.lines.push({...facts.lines[0],invoiceLineId:'i2',receiptItemId:'r2',documentLineRef:'2'});
+ });
+ assert.equal(result.reason,'CUMULATIVE_CAPACITY_EXCEEDED');
+});
+test('ACC02 exact synthetic activation denied outside test before any query',async()=>{
+ const {s,facts}=exactSyntheticFixture(),f=fake(s),before=process.env.NODE_ENV;process.env.NODE_ENV='production';
+ try{await assert.rejects(readCanonicalAp(f.prisma,f.access,s.auth,'p','inv',false,facts),/ACC02_SYNTHETIC_ACTIVATION_HOLD/);assert.deepEqual(f.calls,[]);}
+ finally{if(before===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=before;}
 });

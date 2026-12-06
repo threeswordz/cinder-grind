@@ -178,7 +178,22 @@ const archiveStreamCandidate='8ad55d3aabd8ecaadeb0c4be8390531f1dfc76c2';
 assert.equal(git('diff','--no-renames','--name-only',productionStartupCandidate,archiveStreamPredecessor,'--',...b4Paths),'');
 const archiveStreamDelta=['deploy/recovery/ci-safety-regressions.sh','deploy/recovery/common.sh'];
 assert.deepEqual(git('diff','--no-renames','--name-only',archiveStreamPredecessor,archiveStreamCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),archiveStreamDelta);
-assert.equal(git('diff','--no-renames','--name-only',archiveStreamCandidate,'HEAD','--',...b4Paths),'');
+const round16Main='16b798b89e103cad24c4b79bc5b416266d1e6928';
+assert.equal(git('diff','--no-renames','--name-only',archiveStreamCandidate,round16Main,'--',...b4Paths),'');
+const financeHrCandidate='724de5e23604468bfdc283f35bad16f6bc414a15';
+const financeHrDelta=[
+ 'apps/api/src/accounting/acc02-canonical-read-adapter.ts',
+ 'apps/api/src/accounting/acc02-synthetic-exact-match.ts',
+ 'apps/api/src/hr/hr-payroll-canonical-source.ts',
+ 'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs',
+ 'apps/api/src/hr/hr-payroll-readiness-workflow.ts',
+ 'apps/api/src/hr/hr-payroll-tcj-calendar.ts',
+ 'apps/api/src/inventory/receiving-test-fixture.ts',
+ 'deploy/uat/acc-expansion-r7-canonical-read.test.mjs',
+ 'deploy/uat/acc02-exact-synthetic-native.test.mjs',
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',round16Main,financeHrCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),financeHrDelta);
+assert.equal(git('diff','--no-renames','--name-only',financeHrCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
