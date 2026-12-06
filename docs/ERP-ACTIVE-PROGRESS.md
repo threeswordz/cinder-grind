@@ -1,5 +1,16 @@
 # Construction ERP — live countdown to 0 hours
 
+## 6 Dec 2026 SGT — sole-owner release evidence reconciliation
+
+**607.5h last recorded, provisional (556.5h packages + 51h reserve).** No new retirement. Revised SEC-02/GL-07 residual/rework remains unpriced; prior 12h retirement is historical under the former one-approval model. 7.5h gap to 600 before any revised residual. The 60 package hour values are unchanged.
+
+- [PR #487 merged](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7458687574) into protected main `6682ca1aaa4089618bd5afa07a0603f4ccc0c1af`; exact reviewed tree preserved. Main [run #47658643036](https://github.com/threeswordz/cinder-grind/actions/runs/47658643036) has a successful integration-check job; full validation remains in progress, no final full-main PASS claimed.
+- [Ruleset #28869658](https://github.com/threeswordz/cinder-grind/settings/rules/28869658) fresh API readback: active default branch, no bypass/exclusions, mandatory PR with **zero** formal approvals, required `validate` from integration 15368, deletion/non-fast-forward blocked. Independent DEC-022 and exact Owner authorization remain mandatory. Draft #488 is blocked with pending validate, but draft itself confounds denial attribution. No isolated enforcement test claimed; do not change settings. [GL07 correction](https://github.com/threeswordz/cinder-grind/commit/1d0aa421b5d4106e00bd7904b9d5a75dbf3d8c14) focused PASS, integration pending.
+- [PR #488](https://github.com/threeswordz/cinder-grind/pull/488) exact `b973e81247ad04b002c2c6007dd9844a19d099da`, main base, four intended paths, zero behind. [Full run #47659103996](https://github.com/threeswordz/cinder-grind/actions/runs/47659103996) in progress; no final CI or DEC-022/Owner merge claim. No duplicate HR05 credit.
+- ACC01 and DATA03/04 signoffs remain pending; no real grants, payroll activation, production or new CI dispatch.
+
+The earlier checkpoints below retain historical evidence, not current ruleset or PR status.
+
 ## 6 Dec 2026 SGT — default-branch protection enforced
 
 **619.5h → 607.5h remaining.** SEC-02 **12h → 0h** and GL-07 **16.25h → 4.25h**. The forecast now contains **556.5h across 60 packages plus 51h contingency**, with **7.5h** left to the 23:59 SGT target of 600h. Today's net reduction from 629h is **21.5h**. Prototype technical **8/8**, official go-live **3/10**. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
