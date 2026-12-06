@@ -15,6 +15,7 @@ assert.ok(process.env.ERP_PG_EXPECTED_DB===name&&process.env.ERP_PG_EXPECTED_ID=
 const require=createRequire(new URL('../../package.json',import.meta.url));
 const {PrismaClient}=require('@prisma/client');
 const {createOwnedCompanyPeriodPayrollReadinessWorkflow:create}=require('./dist/hr/hr-payroll-canonical-source.js');
+const {readSyntheticTcjCalendar}=require('./dist/hr/hr-payroll-tcj-calendar.js');
 const date=s=>new Date(s+'T00:00:00.000Z');
 const start='2026-12-01',day=date(start);
 const flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false,postingAuthorized:false};
@@ -26,7 +27,7 @@ async function admit(tx){
 }
 
 test('owned PostgreSQL canonical HR period source journey, read-only custody and denial',async()=>{
- let workflow,writeProbe;
+ let workflow,writeProbe,calendarWorkflow;
  try{
   await admit(db);
   assert.equal(await db.company.count(),0,'HR_PAYROLL_NATIVE_NOT_EMPTY');
@@ -37,8 +38,8 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
    assert.equal(await tx.company.count(),0,'HR_PAYROLL_NATIVE_NOT_EMPTY');
    assert.equal(await tx.user.count(),0,'HR_PAYROLL_NATIVE_NOT_EMPTY');
    assert.equal(await tx.employee.count(),0,'HR_PAYROLL_NATIVE_NOT_EMPTY');
-   const company=await tx.company.create({data:{companyCode:'HR-R15-A',companyName:'Synthetic A'}});
-   const foreign=await tx.company.create({data:{companyCode:'HR-R15-B',companyName:'Synthetic B'}});
+   const company=await tx.company.create({data:{companyCode:'TCJ',companyName:'Synthetic TCJ'}});
+   const foreign=await tx.company.create({data:{companyCode:'MKE',companyName:'Synthetic MKE'}});
    const actor=await tx.user.create({data:{companyId:company.id,email:'hr-r15@example.invalid',displayName:'Synthetic actor',passwordHash:'not-used'}});
    const outsider=await tx.user.create({data:{companyId:foreign.id,email:'hr-r15@example.invalid',displayName:'Synthetic outsider',passwordHash:'not-used'}});
    const customer=await tx.customer.create({data:{companyId:company.id,customerCode:'HR-R15-C',customerName:'Synthetic customer'}});
@@ -143,7 +144,45 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   assert.equal((await workflow.verify(command)).reason,'PAYROLL_READINESS_SOURCE_CHANGED');
   assert.equal((await workflow.capture(command)).reason,'PAYROLL_READINESS_SOURCE_CHANGED');
   const replacement={...command,requestId:randomUUID()};assert.deepEqual(await workflow.capture(replacement),receipt(replacement.requestId));
+
+  const calendarDays=Array.from({length:15},(_,i)=>{
+   const date=start.slice(0,8)+String(i+1).padStart(2,'0');
+   return [{projectId:null,date,kind:[5,12].includes(i)?'WEEKLY_REST':'WORK_DAY'},
+    {projectId:f.project.id,date,kind:[1,9].includes(i)?'WEEKLY_REST':'WORK_DAY'}];
+  });
+  const revisions=[
+   {companyId:f.company.id,revisionId:randomUUID(),effectiveFrom:start,effectiveUntil:'2026-12-08',days:calendarDays.slice(0,7).flat()},
+   {companyId:f.company.id,revisionId:randomUUID(),effectiveFrom:'2026-12-08',effectiveUntil:null,days:calendarDays.slice(7).flat()},
+  ];
+  let supplied=[],calendarReads=0;
+  calendarWorkflow=create(db,identity,company,employee,member,async(tx,scope)=>{
+   assert.equal(scope.companyId,f.company.id);
+   assert.deepEqual(await tx.$queryRaw`SELECT current_setting('transaction_read_only') AS "readOnly"`,[{readOnly:'on'}]);
+   calendarReads++;
+   return supplied;
+  });
+  const calendarCommand={...command,requestId:randomUUID()};
+  assert.equal((await calendarWorkflow.capture(calendarCommand)).reason,'PAYROLL_CALENDAR_EFFECTIVE_DATE_PENDING');
+  supplied=[{...revisions[0],companyId:f.foreign.id},revisions[1]];
+  assert.equal((await calendarWorkflow.capture(calendarCommand)).reason,'PAYROLL_CALENDAR_REVISION_HOLD');
+  supplied=[revisions[0],{...revisions[1],effectiveFrom:'2026-12-07'}];
+  assert.equal((await calendarWorkflow.capture(calendarCommand)).reason,'PAYROLL_CALENDAR_OVERLAP_HOLD');
+  supplied=[revisions[0],{...revisions[1],days:revisions[1].days.slice(1)}];
+  assert.equal((await calendarWorkflow.capture(calendarCommand)).reason,'PAYROLL_CALENDAR_DAY_MISSING');
+  supplied=[revisions[0],{...revisions[1],days:[...revisions[1].days,{projectId:randomUUID(),date:'2026-12-08',kind:'WORK_DAY'}]}];
+  assert.equal((await calendarWorkflow.capture(calendarCommand)).reason,'PAYROLL_CALENDAR_SCOPE_HOLD');
+  supplied=revisions;
+  assert.deepEqual(await calendarWorkflow.capture(calendarCommand),receipt(calendarCommand.requestId));
+  assert.deepEqual(await calendarWorkflow.verify(calendarCommand),{...receipt(calendarCommand.requestId),state:'SYNTHETIC_SOURCE_VERIFIED'});
+  const beforeDenied=calendarReads;
+  assert.equal((await calendarWorkflow.verify({...calendarCommand,scope:{companyId:f.foreign.id}})).reason,'PAYROLL_READINESS_DENIED');
+  assert.equal(calendarReads,beforeDenied);
+  supplied=[revisions[0],{...revisions[1],days:revisions[1].days.map((r,i)=>i===0?{...r,kind:'HOLIDAY'}:r)}];
+  assert.equal((await calendarWorkflow.verify(calendarCommand)).reason,'PAYROLL_READINESS_SOURCE_CHANGED');
+  const untouched=await readSyntheticTcjCalendar(db,f.foreign.id,undefined,async()=>assert.fail('MKE must not load TCJ evidence'));
+  assert.deepEqual(untouched,{state:'EXISTING_COMPANY_CALENDAR'});
+  console.log('HR_TCJ_EFFECTIVE_DATED_CALENDAR_SOURCE_PASS');
   assert.equal(await db.company.count(),2);assert.equal(await db.employee.count(),5);assert.equal(await db.hrActualOvertimeEvidence.count(),1);
   console.log('HR_PAYROLL_R15_OWNED_PERIOD_NATIVE_PASS');
- }finally{try{writeProbe?.close();workflow?.close();}finally{await db.$disconnect();}}
+ }finally{try{calendarWorkflow?.close();writeProbe?.close();workflow?.close();}finally{await db.$disconnect();}}
 });
