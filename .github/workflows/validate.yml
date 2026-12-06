@@ -86,6 +86,8 @@ jobs:
       - name: Build audit migrate and smoke exact main on fresh CI resources
         id: checks
         continue-on-error: true
+        env:
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
         run: node deploy/release-candidate/ci-main-checks.mjs
       - name: Verify reviewed full-PR proof and emit integration receipt
         id: proof
@@ -496,56 +498,7 @@ jobs:
           echo "::add-mask::$runtime_password"
           {
             printf "CREATE ROLE erp_ci_startup_runtime LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '%s';\n" "$runtime_password"
-            cat <<'SQL'
-          GRANT USAGE ON SCHEMA public TO erp_ci_startup_runtime;
-          GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid), public.xp_authority_epoch_advance(uuid), public.xp_check_security_invalidate(uuid,uuid,uuid,uuid,public.xp_check_security_scope) TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,public.user_roles,public.role_permissions,public.employees,public.projects,public.project_members,public.approval_workflows,public.approval_steps,public.approval_step_roles,public.permissions,public.xp_receiving_check_origins,public.xp_receiving_check_invalidations TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.purchase_orders TO erp_ci_startup_runtime;
-          GRANT UPDATE ON public.purchase_orders TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.goods_receipts TO erp_ci_startup_runtime;
-          GRANT UPDATE ON public.goods_receipts TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.approval_instances TO erp_ci_startup_runtime;
-          GRANT INSERT ON public.approval_instances TO erp_ci_startup_runtime;
-          GRANT UPDATE ON public.approval_instances TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.approval_actions TO erp_ci_startup_runtime;
-          GRANT INSERT ON public.approval_actions TO erp_ci_startup_runtime;
-          GRANT INSERT ON public.user_sessions TO erp_ci_startup_runtime;
-          GRANT UPDATE ON public.user_sessions TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.audit_logs TO erp_ci_startup_runtime;
-          GRANT INSERT ON public.audit_logs TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.purchase_order_lines TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.goods_receipt_items TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.suppliers TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.rfqs TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.rfq_lines TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.supplier_quotations TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.supplier_quotation_lines TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.quotation_awards TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.purchase_requests TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.purchase_request_lines TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.materials TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.units_of_measure TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.wbs_elements TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.cost_codes TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.warehouses TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.receiving_deliveries TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.receiving_delivery_lines TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.receiving_delivery_evidence TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.receiving_project_policies TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.documents TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.document_links TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.material_uom_receipt_source_pins TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.material_uom_activations TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.material_uom_bases TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.material_uom_revisions TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.material_uom_effect_pins TO erp_ci_startup_runtime;
-          GRANT SELECT ON public.stock_transactions TO erp_ci_startup_runtime;
-          GRANT UPDATE ON public.warehouses TO erp_ci_startup_runtime;
-          GRANT UPDATE ON public.receiving_deliveries TO erp_ci_startup_runtime;
-          GRANT UPDATE ON public.documents TO erp_ci_startup_runtime;
-          GRANT INSERT ON public.stock_transactions TO erp_ci_startup_runtime;
-          GRANT INSERT ON public.material_uom_effect_pins TO erp_ci_startup_runtime;
-          SQL
+            cat deploy/release-candidate/ci-held-runtime-grants.sql
           } | docker exec -i "$POSTGRES_SERVICE_ID" psql -Xq -v ON_ERROR_STOP=1 -U construction_erp -d construction_erp_recovery_ci
           export DATABASE_URL="postgresql://erp_ci_startup_runtime:$runtime_password@localhost:5432/construction_erp_recovery_ci?schema=public"
           echo "::add-mask::$DATABASE_URL"
