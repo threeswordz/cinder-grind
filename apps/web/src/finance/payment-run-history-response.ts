@@ -32,3 +32,23 @@ export function parsePaymentRunHistory(raw:unknown,expectedProjectId:string,afte
  }
  return {data:{projectId:d.projectId,hasMore:d.hasMore,runs}};
 }
+
+/** Current-state amounts of the selected recorded submission group only.
+ * Rejected/cancelled members remain historical amounts, never settlement. */
+export function summarizeRecordedPaymentGroup(members:readonly PaymentRunHistory['runs'][number]['members'][number][]) {
+ if(!Array.isArray(members)||members.length<1||members.length>25)return null;
+ const seen=new Set<string>();
+ const states=['SUBMITTED','APPROVED','REJECTED','CANCELLED'] as const;
+ const totals=new Map<string,{count:number;minor:bigint}>(states.map(state=>[state,{count:0,minor:0n}]));
+ let sum=0n;
+ for(const member of members){
+  if(!member||!validId(member.paymentId)||seen.has(member.paymentId)||member.currencyCode!=='THB'||typeof member.amount!=='string'||!/^(0|[1-9]\d{0,15})(\.\d{1,2})?$/.test(member.amount))return null;
+  const t=totals.get(member.state);if(!t)return null;
+  const [whole,fraction='']=member.amount.split('.');
+  const minor=BigInt(whole!)*100n+BigInt(fraction.padEnd(2,'0'));
+  if(minor<=0n)return null;
+  seen.add(member.paymentId);t.count++;t.minor+=minor;sum+=minor;
+ }
+ const format=(v:bigint)=>`${v/100n}.${(v%100n).toString().padStart(2,'0')}`;
+ return {count:members.length,amount:format(sum),states:states.map(state=>{const t=totals.get(state)!;return {state,count:t.count,amount:format(t.minor)};})};
+}

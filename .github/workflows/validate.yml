@@ -401,7 +401,9 @@ jobs:
         run: node deploy/uat/validate-isolated.mjs --engine docker
       - name: Verify bounded Finance HR recovery and launch delta
         run: |
-          node --test apps/web/src/finance/payment-run-history-pagination-r8.test.mjs
+          node --test apps/web/src/finance/payment-run-history-pagination-r8.test.mjs apps/web/src/finance/finance-balance-summary.test.mjs apps/web/src/hr/hr-attendance-correction-policy.test.mjs
+          node --test deploy/uat/acc-expansion-r7-canonical-read.test.mjs
+          bash deploy/uat/acc02-exact-synthetic-native-ci.sh
           node --test apps/web/src/accounting/acc08-lock-receipt-r13.test.mjs
           node --test deploy/recovery/recovery-schedule-preflight.test.mjs deploy/recovery/encrypted-copy-freshness.test.mjs deploy/uat/launch-r14-browser-artifact.test.mjs
           node deploy/uat/finance-payment-run-history-browser.mjs

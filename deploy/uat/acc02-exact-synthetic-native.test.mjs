@@ -27,7 +27,7 @@ test('ACC02 matches independent supplier facts against canonical PostgreSQL sour
   const { GoodsReceiptService } = require('./dist/inventory/goods-receipt.service.js');
   const { FinanceService } = require('./dist/finance/finance.service.js');
   const { receivingFixture } = require('./dist/inventory/receiving-test-fixture.js');
-  const { readCanonicalAp } = require('./dist/accounting/acc02-canonical-read-adapter.js');
+  const { readCanonicalAp,recheckCanonicalSyntheticAp } = require('./dist/accounting/acc02-canonical-read-adapter.js');
   const app = await NestFactory.createApplicationContext(AppModule, { logger: false, abortOnError: false });
   try {
     const db = app.get(PrismaService);
@@ -95,6 +95,13 @@ test('ACC02 matches independent supplier facts against canonical PostgreSQL sour
     assert.equal(positive.state, 'EXACT_SYNTHETIC_MATCH');
     for (const flag of ['matchApproved','capacityReserved','liabilityRecognized','journalPosted','sourceCompletenessVerified']) assert.equal(positive[flag], false);
     assert.deepEqual(await read(invoice.id, exact), positive);
+    const evidence=await readCanonicalAp(db,f.access,checker,projectId,invoice.id,false,exact);
+    assert.match(evidence.syntheticMatch.independentFactsSha256,/^[a-f0-9]{64}$/);
+    assert.deepEqual(await recheckCanonicalSyntheticAp(db,f.access,checker,projectId,invoice.id,evidence,exact),evidence);
+    const changedDocument={...exact,lines:[{...exact.lines[0],documentSha256:createHash('sha256').update('different synthetic supplier source').digest('hex')}]};
+    assert.equal((await read(invoice.id,changedDocument)).state,'EXACT_SYNTHETIC_MATCH');
+    await assert.rejects(recheckCanonicalSyntheticAp(db,f.access,checker,projectId,invoice.id,evidence,changedDocument),/EVIDENCE_CHANGED/);
+    await assert.rejects(recheckCanonicalSyntheticAp(db,f.access,outsider,projectId,invoice.id,evidence,exact),e=>e.getResponse?.()?.code==='PROJECT_ACCESS_DENIED');
     await assert.rejects(readCanonicalAp(db, f.access, outsider, projectId, invoice.id, false, exact), e => e.getResponse?.()?.code === 'PROJECT_ACCESS_DENIED');
     for (const [change,reason] of [[{unitPrice:'11.99'},'EXACT_PRICE_OR_AMOUNT_MISMATCH'], [{uomId:randomUUID()},'UOM_MISMATCH'], [{netAmount:'24.01'},'EXACT_PRICE_OR_AMOUNT_MISMATCH']]) {
       assert.equal((await read(invoice.id, {...exact, lines:[{...exact.lines[0],...change}]})).reason, reason);

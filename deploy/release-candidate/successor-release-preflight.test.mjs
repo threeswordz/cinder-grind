@@ -215,7 +215,56 @@ const gl07ShortMainDelta=[
  "deploy/uat/gl07-branch-policy-preflight.mjs"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',hrCheckerCandidate,gl07ShortMainCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),gl07ShortMainDelta);
-assert.equal(git('diff','--no-renames','--name-only',gl07ShortMainCandidate,'HEAD','--',...b4Paths),'');
+const shortMainDiagnosticCandidate='f061fdeffa373a088b160972dda16e27850cdb9b';
+const shortMainDiagnosticDelta=["deploy/release-candidate/ci-main-integration.mjs","deploy/release-candidate/ci-main-integration.test.mjs"];
+assert.deepEqual(git('diff','--no-renames','--name-only',gl07ShortMainCandidate,shortMainDiagnosticCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),shortMainDiagnosticDelta);
+const functionalCandidate='a7c25dbe50d925f2d7496d2bb392929128596043';
+const functionalDelta=[
+  ".github/workflows/validate.yml",
+  "apps/api/src/accounting/acc02-canonical-read-adapter.mjs",
+  "apps/api/src/accounting/acc02-canonical-read-adapter.ts",
+  "apps/api/src/accounting/acc02-synthetic-exact-match.ts",
+  "apps/web/src/finance/ClientFinanceWorkspace.tsx",
+  "apps/web/src/finance/FinanceReportingWorkspace.tsx",
+  "apps/web/src/finance/PaymentRunHistoryPanel.tsx",
+  "apps/web/src/finance/finance-balance-summary.test.mjs",
+  "apps/web/src/finance/finance-balance-summary.ts",
+  "apps/web/src/finance/payment-run-history-pagination-r8.test.mjs",
+  "apps/web/src/finance/payment-run-history-response.ts",
+  "apps/web/src/hr/HrOfficeAttendancePanel.tsx",
+  "apps/web/src/hr/hr-attendance-correction-policy.test.mjs",
+  "apps/web/src/hr/hr-attendance-correction-policy.ts",
+  "deploy/uat/acc-expansion-r7-canonical-read.test.mjs",
+  "deploy/uat/acc02-exact-synthetic-native-ci.sh",
+  "deploy/uat/acc02-exact-synthetic-native.test.mjs",
+  "deploy/uat/finance-payment-run-history-browser.mjs",
+  "deploy/uat/hr06-r16-office-source-browser-fixture.tsx"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',shortMainDiagnosticCandidate,functionalCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),functionalDelta);
+const functionalBoundCandidate='0147955760a647948f6392d9ebd5a070fbbe5db7';
+assert.equal(git('diff','--no-renames','--name-only',functionalCandidate,functionalBoundCandidate,'--',...b4Paths),'');
+const functionalFollowUp='7a9b8fe8023755fb5ab15070d8bc207f04f8dde8';
+const functionalFollowUpDelta=[
+  "apps/api/src/accounting/acc02-canonical-read-adapter.ts",
+  "apps/web/src/finance/FinanceReportingWorkspace.tsx",
+  "apps/web/src/finance/PaymentRunHistoryPanel.tsx",
+  "apps/web/src/finance/finance-balance-summary.test.mjs",
+  "apps/web/src/finance/finance-balance-summary.ts",
+  "apps/web/src/finance/payment-run-history-pagination-r8.test.mjs",
+  "apps/web/src/hr/HrOfficeAttendancePanel.tsx",
+  "deploy/uat/finance-payment-run-history-browser.mjs",
+  "deploy/uat/hr06-r16-office-source-browser-fixture.tsx",
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',functionalBoundCandidate,functionalFollowUp,'--',...b4Paths).split('\n').filter(Boolean).sort(),functionalFollowUpDelta);
+const functionalFollowUpBound='8b01bb35f4d4cfb380ef5f5b1d56398d9cda1b40';
+assert.equal(git('diff','--no-renames','--name-only',functionalFollowUp,functionalFollowUpBound,'--',...b4Paths),'');
+const paymentBrowserPointerCandidate='d2fb73e0d88927cabdc8d9fcc1433491cfa76786';
+const paymentBrowserPointerDelta=[
+  "deploy/uat/finance-payment-run-history-browser-fixture.tsx",
+  "deploy/uat/finance-payment-run-history-browser.mjs",
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',functionalFollowUpBound,paymentBrowserPointerCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),paymentBrowserPointerDelta);
+assert.equal(git('diff','--no-renames','--name-only',paymentBrowserPointerCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');

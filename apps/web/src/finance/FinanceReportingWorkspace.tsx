@@ -20,7 +20,7 @@ import {
   paymentApi,
   retentionApi,
 } from '../api/finance';
-import { filterFinanceBalances, isBalanceListFilter, summarizeFinanceBalances, type BalanceListFilter } from './finance-balance-summary';
+import { currentFinanceBalanceRows, filterFinanceBalances, isBalanceListFilter, summarizeFinanceBalances, type BalanceListFilter } from './finance-balance-summary';
 
 import { summarizeRetention, retentionBalanceAvailable } from './retention-summary';
 import {SupplierEvidencePanel} from './SupplierEvidencePanel';
@@ -90,6 +90,7 @@ export function FinanceReportingWorkspace({
   const [evidenceInvoice,setEvidenceInvoice]=useState('');
   useEffect(()=>{setEvidenceInvoice('');},[projectId,canAp,canPayment]);
   const [balanceFilter, setBalanceFilter] = useState<BalanceListFilter>('all');
+  const [dueThrough, setDueThrough] = useState('');
 
   const projects = useQuery({
     queryKey: [
@@ -125,11 +126,13 @@ export function FinanceReportingWorkspace({
     queryKey: ['v06e-report-ap', projectId],
     queryFn: () => clientFinanceApi.accountsPayable(projectId),
     enabled: canAp && projectReadable,
+    refetchOnMount:'always',refetchOnWindowFocus:true,retry:false,gcTime:0,
   });
   const ar = useQuery({
     queryKey: ['v06e-report-ar', projectId],
     queryFn: () => clientFinanceApi.accountsReceivable(projectId),
     enabled: canAr && projectReadable,
+    refetchOnMount:'always',refetchOnWindowFocus:true,retry:false,gcTime:0,
   });
   const payments = useQuery({
     queryKey: ['v06e-report-payments', projectId],
@@ -172,10 +175,12 @@ export function FinanceReportingWorkspace({
   const cash = freshPaymentRead(cashFlow,canPayment&&projectReadable);
   const paymentRows=freshPaymentRead(payments,canPayment&&projectReadable);
   const cashReconciled = cash !== undefined && reconcileCashFlowRegister(projectId,cash,paymentRows,cashFromDate,cashToDate) && reconcileCashFlowDisplay(cash.rows,paymentRows);
-  const apRows = canAp && ap.isSuccess ? ap.data.data : [];
-  const arRows = canAr && ar.isSuccess ? ar.data.data : [];
-  const visibleAp = filterFinanceBalances(apRows, invoiceSearch, balanceFilter, row => [row.supplierInvoiceNumber, row.supplierReference, row.supplier.supplierCode, row.supplier.supplierName, row.currencyCode]);
-  const visibleAr = filterFinanceBalances(arRows, invoiceSearch, balanceFilter, row => [row.clientInvoiceNumber, row.customer.customerCode, row.customer.customerName, row.currencyCode]);
+  const currentAp=currentFinanceBalanceRows(ap,canAp&&projectReadable);
+  const apRows=currentAp??[];
+  const currentAr=currentFinanceBalanceRows(ar,canAr&&projectReadable);
+  const arRows=currentAr??[];
+  const visibleAp = filterFinanceBalances(apRows, invoiceSearch, balanceFilter, row => [row.supplierInvoiceNumber, row.supplierReference, row.supplier.supplierCode, row.supplier.supplierName, row.currencyCode], dueThrough);
+  const visibleAr = filterFinanceBalances(arRows, invoiceSearch, balanceFilter, row => [row.clientInvoiceNumber, row.customer.customerCode, row.customer.customerName, row.currencyCode], dueThrough);
 
   return (
     <Stack spacing={2}>
@@ -216,10 +221,18 @@ export function FinanceReportingWorkspace({
               <MenuItem value="negative">Negative outstanding</MenuItem>
               <MenuItem value="invalid">Inconsistent row</MenuItem>
             </TextField>
-            <Button onClick={() => { setInvoiceSearch(''); setBalanceFilter('all'); }}>Clear filters</Button>
+            <TextField
+              type="date"
+              label="Due on or before"
+              value={dueThrough}
+              onChange={(event) => setDueThrough(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: '9999-12-31' } }}
+              fullWidth
+            />
+            <Button onClick={() => { setInvoiceSearch(''); setBalanceFilter('all'); setDueThrough(''); }}>Clear filters</Button>
           </Stack>
           <Typography variant="caption" color="text.secondary">
-            Filters apply only to invoice lists. Summaries and CSV downloads cover the canonical AP or AR population returned for the selected Project.
+            The due date filter excludes invoices with no due date. Summaries and CSV downloads cover the full AP or AR population for the selected Project.
           </Typography>
         </Stack>
       ) : null}
@@ -362,24 +375,24 @@ export function FinanceReportingWorkspace({
             <Stack spacing={1}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
                 <Typography variant="h6">Accounts Payable</Typography>
-                {projectId && ap.isSuccess && !ap.isFetching && (projects.data?.data ?? []).some((project) => project.id === projectId) ? (
+                {projectId && currentAp!==undefined ? (
                   <Button component="a" href={clientFinanceApi.accountsPayableExportUrl(projectId)}
                     target="_blank" rel="noopener noreferrer">
                     Download AP CSV
                   </Button>
                 ) : null}
               </Stack>
-              {ap.isSuccess && !ap.isFetching && projectId ? (
+              {currentAp!==undefined && projectId ? (
                 <>
-                  <BalanceSummary rows={ap.data.data} />
+                  <BalanceSummary rows={apRows} />
                   <Typography variant="caption" color="text.secondary">Showing {visibleAp.length} of {apRows.length} approved invoices</Typography>
                 </>
               ) : null}
-              {ap.isError ? (
+              {ap.isError||ap.isPaused ? (
                 <Alert severity="error">Accounts Payable unavailable.</Alert>
               ) : !projectId ? (
                 <Typography variant="body2" color="text.secondary">Select a Project.</Typography>
-              ) : !ap.isSuccess || ap.isFetching ? (
+              ) : currentAp===undefined ? (
                 <CircularProgress size={20} />
               ) : apRows.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
@@ -413,24 +426,24 @@ export function FinanceReportingWorkspace({
             <Stack spacing={1}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
                 <Typography variant="h6">Accounts Receivable</Typography>
-                {projectId && ar.isSuccess && !ar.isFetching && (projects.data?.data ?? []).some((project) => project.id === projectId) ? (
+                {projectId && currentAr!==undefined ? (
                   <Button component="a" href={clientFinanceApi.accountsReceivableExportUrl(projectId)}
                     target="_blank" rel="noopener noreferrer">
                     Download AR CSV
                   </Button>
                 ) : null}
               </Stack>
-              {ar.isSuccess && !ar.isFetching && projectId ? (
+              {currentAr!==undefined && projectId ? (
                 <>
-                  <BalanceSummary rows={ar.data.data} label="receivable invoices" />
+                  <BalanceSummary rows={arRows} label="receivable invoices" />
                   <Typography variant="caption" color="text.secondary">Showing {visibleAr.length} of {arRows.length} receivable invoices</Typography>
                 </>
               ) : null}
-              {ar.isError ? (
+              {ar.isError||ar.isPaused ? (
                 <Alert severity="error">Accounts Receivable unavailable.</Alert>
               ) : !projectId ? (
                 <Typography variant="body2" color="text.secondary">Select a Project.</Typography>
-              ) : !ar.isSuccess || ar.isFetching ? (
+              ) : currentAr===undefined ? (
                 <CircularProgress size={20} />
               ) : arRows.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">

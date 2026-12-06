@@ -2,6 +2,7 @@ import {useRef,useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography,Table,TableBody,TableCell,TableContainer,TableHead,TableRow} from '@mui/material';
 import type {CurrentUser} from '../api/auth';
+import {officeAttendanceReadReady} from './hr-attendance-correction-policy';
 import {getOfficeAttendance,previewOfficeAttendance,saveOfficeAttendance,type OfficePreview,type OfficeImportMapping} from './hr-attendance-api';
 
 type Language='en'|'th'|'zh-TW';
@@ -18,6 +19,21 @@ const mapLabels={
  'zh-TW':{mode:'檔案格式',normal:'標準 CSV',mapped:'指定欄位對應',hint:'輸入已配對工作區間的確切欄名。日期 YYYY-MM-DD、時間 HH:mm、員工代碼須與 ERP 相符。不會自動配對打卡紀錄。',employeeCode:'員工代碼欄',workDate:'日期欄',startTime:'上班欄',endTime:'下班欄',workType:'工作類型欄'}
 } satisfies Record<Language,Record<string,string>>;
 const clock=(v:number)=>String(Math.floor(v/60)).padStart(2,'0')+':'+String(v%60).padStart(2,'0');
+const verifySaveLabels={
+  en:'Verify previous save',
+  th:'ตรวจสอบการบันทึกครั้งก่อน',
+  'zh-TW':'驗證上次儲存',
+};
+
+function sameAttendanceLines(expected:OfficePreview['lines'],recorded:OfficePreview['lines']) {
+  const keys=(lines:OfficePreview['lines'])=>lines.map(line=>JSON.stringify([
+    line.employeeId,line.workDate.endsWith('T00:00:00.000Z')?line.workDate.slice(0,10):line.workDate,
+    line.startMinute,line.endMinute,line.workType,
+  ])).sort();
+  if(expected.length!==recorded.length)return false;
+  const actual=keys(recorded);
+  return keys(expected).every((key,i)=>key===actual[i]);
+}
 export function HrOfficeAttendancePanel({user,companyId,language}:{user:CurrentUser;companyId:string;language:Language}){
   return <OfficeScope key={JSON.stringify([user.id,user.companyId,companyId])} user={user} companyId={companyId} language={language}/>;
 }
@@ -46,41 +62,48 @@ function Period({user,companyId,period,language}:{user:CurrentUser;companyId:str
   const [preview,setPreview]=useState<OfficePreview|null>(null);
   const [reason,setReason]=useState('');
   const [requestId,setRequestId]=useState(()=>crypto.randomUUID());
+  const attemptedSave=useRef<{requestId:string;batchId:string|null}|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState(false);
   const [saved,setSaved]=useState(false);
-  const reset=()=>{setPreview(null);setReason('');setRequestId(crypto.randomUUID());setError(false);setSaved(false);};
+  const reset=()=>{attemptedSave.current=null;setPreview(null);setReason('');setRequestId(crypto.randomUUID());setError(false);setSaved(false);};
+  const readReady=officeAttendanceReadReady(query);
   const version=query.data?.version??0;
   const stale=preview!==null&&preview.expectedVersion!==version;
+  // After a lost response, only replay the identical request against a
+  // current, matching next revision. The server must confirm the receipt.
+  const attempt=attemptedSave.current;
+  const recorded=query.data;
+  const canVerifyPreviousSave=!!(readReady&&preview&&recorded&&attempt?.requestId===requestId&&
+    (attempt.batchId===null||attempt.batchId===recorded.id)&&
+    recorded.version===preview.expectedVersion+1&&sameAttendanceLines(preview.lines,recorded.lines));
   const readFile=async()=>{
-    if(!file||file.size>262144||!query.isSuccess||query.isFetching||busy||lock.current||!validMapping)return;
+    if(!file||file.size>262144||!readReady||busy||lock.current||!validMapping)return;
     lock.current=true;reset();setBusy(true);
     try{setPreview(await previewOfficeAttendance(companyId,period,await file.text(),version,mode==='mapped'?mapping:undefined));}
     catch{setError(true);}
     finally{lock.current=false;setBusy(false);}
   };
   const save=async()=>{
-    if(!preview||!query.isSuccess||query.isFetching||stale||!reason.trim()||busy||lock.current)return;
+    if(!preview||!readReady||(stale&&!canVerifyPreviousSave)||!reason.trim()||busy||lock.current)return;
     lock.current=true;setBusy(true);setError(false);
+    if(attemptedSave.current?.requestId!==requestId){
+      attemptedSave.current={requestId,batchId:recorded?.id??null};
+    }
     try{
       const receipt=await saveOfficeAttendance(companyId,period,{...preview,reason:reason.trim(),requestId});
       if(receipt.version!==preview.expectedVersion+1||(query.data&&receipt.id!==query.data.id))throw new Error('office attendance receipt mismatch');
       const readback=await query.refetch();
-      if(!readback.isSuccess||readback.data?.id!==receipt.id||readback.data.version!==receipt.version)throw new Error('office attendance readback mismatch');
+      if(!officeAttendanceReadReady(readback)||readback.data?.id!==receipt.id||readback.data.version!==receipt.version)throw new Error('office attendance readback mismatch');
       // A version alone is not evidence that the full confirmed source was recorded.
-      const lineKeys=(lines:OfficePreview['lines'])=>lines.map(line=>JSON.stringify([
-        line.employeeId,line.workDate.endsWith('T00:00:00.000Z')?line.workDate.slice(0,10):line.workDate,
-        line.startMinute,line.endMinute,line.workType
-      ])).sort();
-      const expected=lineKeys(preview.lines),actual=lineKeys(readback.data.lines);
-      if(expected.length!==actual.length||expected.some((key,i)=>key!==actual[i]))throw new Error('office attendance source mismatch');
+      if(!sameAttendanceLines(preview.lines,readback.data.lines))throw new Error('office attendance source mismatch');
       reset();setFile(null);setSaved(true);
     }
     catch{setError(true);}
     finally{lock.current=false;setBusy(false);}
   };
-  if(query.isError)return <Stack spacing={1}><Alert severity="warning">{t.error}</Alert><Button disabled={busy||query.isFetching} onClick={()=>void query.refetch()}>{t.load}</Button></Stack>;
-  if(!query.isSuccess)return <Button disabled>…</Button>;
+  if(query.isError||query.isPaused)return <Stack spacing={1}><Alert severity="warning">{t.error}</Alert><Button disabled={busy||query.isFetching} onClick={()=>void query.refetch()}>{t.load}</Button></Stack>;
+  if(!readReady)return <Button disabled>…</Button>;
   const rows=preview?.lines??query.data?.lines??[];
   const names=new Map(query.data?.lines.map(l=>[l.employeeId,l.employee.employeeCode+' — '+l.employee.employeeName])??[]);
   return <Stack spacing={2}>
@@ -93,7 +116,7 @@ function Period({user,companyId,period,language}:{user:CurrentUser;companyId:str
     {file&&<Typography variant="body2">{file.name}</Typography>}
     <Button variant="outlined" disabled={!file||busy||query.isFetching||!validMapping} onClick={()=>void readFile()}>{t.preview}</Button>
     {error&&<Alert severity="warning">{t.error}</Alert>}{saved&&<Alert severity="success">{t.saved}</Alert>}
-    {stale&&<Alert severity="warning">{t.stale}</Alert>}
+    {stale&&!canVerifyPreviousSave&&<Alert severity="warning">{t.stale}</Alert>}
     {preview&&<Alert severity="info">{t.previewTitle}</Alert>}
     {rows.length>0&&<TableContainer><Table size="small"><TableHead><TableRow>
       {[t.worker,t.day,t.start,t.end,t.work].map(x=><TableCell key={x}>{x}</TableCell>)}
@@ -101,8 +124,8 @@ function Period({user,companyId,period,language}:{user:CurrentUser;companyId:str
       <TableCell>{names.get(r.employeeId)??r.employeeId}</TableCell><TableCell>{r.workDate.slice(0,10)}</TableCell>
       <TableCell>{clock(r.startMinute)}</TableCell><TableCell>{clock(r.endMinute)}</TableCell><TableCell>{r.workType}</TableCell>
     </TableRow>)}</TableBody></Table></TableContainer>}
-    {preview&&<><TextField label={t.reason} value={reason} disabled={busy} inputProps={{maxLength:1000}} onChange={e=>{setReason(e.target.value);setRequestId(crypto.randomUUID());setError(false);}}/>
+    {preview&&<><TextField label={t.reason} value={reason} disabled={busy||stale} inputProps={{maxLength:1000}} onChange={e=>{setReason(e.target.value);setRequestId(crypto.randomUUID());setError(false);}}/>
       <Stack direction="row" gap={1}><Button onClick={reset} disabled={busy}>{t.clear}</Button>
-      <Button variant="contained" disabled={busy||query.isFetching||stale||!reason.trim()} onClick={()=>void save()}>{t.save}</Button></Stack></>}
+      <Button variant="contained" disabled={busy||query.isFetching||(stale&&!canVerifyPreviousSave)||!reason.trim()} onClick={()=>void save()}>{canVerifyPreviousSave?verifySaveLabels[language]:t.save}</Button></Stack></>}
   </Stack>;
 }
