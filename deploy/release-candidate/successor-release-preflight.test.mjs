@@ -193,7 +193,16 @@ const financeHrDelta=[
  'deploy/uat/acc02-exact-synthetic-native.test.mjs',
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',round16Main,financeHrCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),financeHrDelta);
-assert.equal(git('diff','--no-renames','--name-only',financeHrCandidate,'HEAD','--',...b4Paths),'');
+const financeHrBoundCandidate='ad0137b621f63acba0f777fc0cb8064c81ff5e34';
+assert.equal(git('diff','--no-renames','--name-only',financeHrCandidate,financeHrBoundCandidate,'--',...b4Paths),'');
+const hrCheckerCandidate='d5ee5ea261c071f25545a265b71781fc96b48b45';
+const hrCheckerDelta=[
+ 'apps/api/src/hr/hr-payroll-canonical-source.ts',
+ 'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs',
+ 'apps/api/src/hr/hr-payroll-readiness-workflow.ts',
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',financeHrBoundCandidate,hrCheckerCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),hrCheckerDelta);
+assert.equal(git('diff','--no-renames','--name-only',hrCheckerCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
