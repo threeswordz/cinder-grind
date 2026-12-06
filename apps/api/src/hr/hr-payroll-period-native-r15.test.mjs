@@ -27,7 +27,7 @@ async function admit(tx){
 }
 
 test('owned PostgreSQL canonical HR period source journey, read-only custody and denial',async()=>{
- let workflow,writeProbe,calendarWorkflow;
+ let workflow,writeProbe,calendarWorkflow,pairedWorkflow;
  try{
   await admit(db);
   assert.equal(await db.company.count(),0,'HR_PAYROLL_NATIVE_NOT_EMPTY');
@@ -182,7 +182,42 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   const untouched=await readSyntheticTcjCalendar(db,f.foreign.id,undefined,async()=>assert.fail('MKE must not load TCJ evidence'));
   assert.deepEqual(untouched,{state:'EXISTING_COMPANY_CALENDAR'});
   console.log('HR_TCJ_EFFECTIVE_DATED_CALENDAR_SOURCE_PASS');
+
+  let checkerEligible=true, revokeDuringRead=false, checkerSourceReads=0;
+  const authorizeChecker=async(tx,actorId,scope)=>checkerEligible&&actorId===f.checker.id&&scope.companyId===f.company.id&&
+   !!await tx.user.findFirst({where:{id:actorId,companyId:scope.companyId,isActive:true},select:{id:true}});
+  const pair={makerId:f.actor.id,checkerId:f.checker.id,authorizeChecker};
+  assert.throws(()=>create(db,identity,company,employee,member,undefined,{...pair,checkerId:f.actor.id}),/PAYROLL_READINESS_REVIEW_PAIR_INVALID/);
+  async function pairEmployee(tx,actorId,s){
+   if(actorId===f.actor.id)return employee(tx,actorId,s);
+   if(actorId!==f.checker.id||s.companyId!==f.company.id||!employees.has(s.employeeId))return false;
+   checkerSourceReads++;
+   if(revokeDuringRead)checkerEligible=false;
+   return !!await tx.employee.findFirst({where:{id:s.employeeId,companyId:s.companyId},select:{id:true}});
+  }
+  const pairMember=async(tx,actorId,s)=>await pairEmployee(tx,actorId,s)&&s.employeeId!==denied&&allowed.has(s.employeeId)&&allowed.get(s.employeeId)===s.projectId;
+  pairedWorkflow=create(db,identity,company,pairEmployee,pairMember,async()=>supplied,pair);
+  const preparation={...command,requestId:randomUUID()};
+  const checkerCommand={...preparation,actorId:f.checker.id};
+  supplied=revisions;
+  assert.equal((await pairedWorkflow.verify(checkerCommand)).reason,'PAYROLL_READINESS_RECEIPT_UNAVAILABLE');
+  const readCount=checkerSourceReads;
+  assert.equal((await pairedWorkflow.capture(checkerCommand)).reason,'PAYROLL_READINESS_DENIED');
+  assert.equal((await pairedWorkflow.verify(preparation)).reason,'PAYROLL_READINESS_DENIED');
+  assert.equal((await pairedWorkflow.verify({...checkerCommand,actorId:f.outsider.id})).reason,'PAYROLL_READINESS_DENIED');
+  assert.equal(checkerSourceReads,readCount);
+  const captures=await Promise.all([pairedWorkflow.capture(preparation),pairedWorkflow.capture(preparation)]);
+  for(const captured of captures)assert.deepEqual(captured,receipt(preparation.requestId));
+  assert.deepEqual(await pairedWorkflow.verify(checkerCommand),{...receipt(preparation.requestId),state:'SYNTHETIC_SOURCE_VERIFIED'});
+  checkerEligible=false;
+  assert.equal((await pairedWorkflow.verify(checkerCommand)).reason,'PAYROLL_READINESS_DENIED');
+  checkerEligible=true;revokeDuringRead=true;
+  assert.equal((await pairedWorkflow.verify(checkerCommand)).reason,'PAYROLL_READINESS_DENIED');
+  checkerEligible=true;revokeDuringRead=false;
+  supplied=[revisions[0],{...revisions[1],days:revisions[1].days.map((r,i)=>i===0?{...r,kind:'HOLIDAY'}:r)}];
+  assert.equal((await pairedWorkflow.verify(checkerCommand)).reason,'PAYROLL_READINESS_SOURCE_CHANGED');
+  console.log('HR05_SYNTHETIC_INDEPENDENT_CHECKER_SOURCE_PASS');
   assert.equal(await db.company.count(),2);assert.equal(await db.employee.count(),5);assert.equal(await db.hrActualOvertimeEvidence.count(),1);
   console.log('HR_PAYROLL_R15_OWNED_PERIOD_NATIVE_PASS');
- }finally{try{calendarWorkflow?.close();writeProbe?.close();workflow?.close();}finally{await db.$disconnect();}}
+ }finally{try{pairedWorkflow?.close();calendarWorkflow?.close();writeProbe?.close();workflow?.close();}finally{await db.$disconnect();}}
 });
