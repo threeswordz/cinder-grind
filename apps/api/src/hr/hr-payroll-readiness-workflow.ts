@@ -13,6 +13,11 @@ const equal=(a:Buffer,b:Buffer)=>a.length===b.length&&timingSafeEqual(a,b);
 const validScope=(s:CensusScope)=>isCanonicalPayrollId(s.companyId)&&isCanonicalPayrollId(s.employeeId)&&(s.projectId===null||isCanonicalPayrollId(s.projectId));
 
 type ScopedCommand<S>=Readonly<{requestId:string;actorId:string;scope:S;periodStart:string}>;
+export type SyntheticPayrollReviewPair<Tx,S>=Readonly<{
+ makerId:string;
+ checkerId:string;
+ authorizeChecker:(tx:Tx,actorId:string,scope:S)=>Promise<boolean>;
+}>;
 type Projection={state:'HOLD';reason:string}|{state:'SOURCE';value:unknown};
 const projectRow=(row:SourceOnly)=>[row.requestRevisionId,row.employmentRevisionId,row.actualEvidenceId,row.workDate,row.recordedActualMinutes,row.attendancePins.map(pin=>[pin.batchId,pin.revisionId,pin.version,pin.lineId])];
 /** Shared test-only custody; no payroll record or real role is created. */
@@ -22,8 +27,11 @@ function createReadinessCustody<Tx,S>(
  pin:(scope:S)=>S,valid:(scope:S)=>boolean,bindingParts:(scope:S)=>unknown[],
  read:(tx:Tx,actorId:string,scope:S,period:SourcePeriod)=>Promise<Projection>,
  deferReceiptLookup=false,
+ reviewPair?:SyntheticPayrollReviewPair<Tx,S>,
 ){
  if(process.env.NODE_ENV!=='test')throw Error('PAYROLL_ACTIVATION_HOLD');
+ const pair=reviewPair&&Object.freeze({...reviewPair});
+ if(pair&&(!isCanonicalPayrollId(pair.makerId)||!isCanonicalPayrollId(pair.checkerId)||pair.makerId===pair.checkerId))throw Error('PAYROLL_READINESS_REVIEW_PAIR_INVALID');
  const secret=randomBytes(32),saved=new Map<string,Snapshot>();let closed=false;
  const available=()=>!closed&&process.env.NODE_ENV==='test';
  const digest=(domain:string,value:unknown)=>{const bytes=Buffer.from(JSON.stringify(value),'utf8');try{return createHmac('sha256',secret).update(domain).update('\0').update(bytes).digest();}finally{bytes.fill(0);}};
@@ -32,15 +40,21 @@ function createReadinessCustody<Tx,S>(
   if(!available())return hold('PAYROLL_ACTIVATION_HOLD');
   const {requestId,actorId,periodStart}=command,scope=pin(command.scope);
   if(!isCanonicalPayrollId(requestId)||!isCanonicalPayrollId(actorId)||!valid(scope))return hold('PAYROLL_READINESS_SCOPE_INVALID');
+  if(pair&&actorId!==(verifyOnly?pair.checkerId:pair.makerId))return hold('PAYROLL_READINESS_DENIED');
   let period:SourcePeriod;
   try{period=confirmedPayrollPeriod(periodStart);}catch{return hold('PAYROLL_READINESS_PERIOD_INVALID');}
   if(period.start!==periodStart)return hold('PAYROLL_READINESS_PERIOD_INVALID');
-  const binding=digest('synthetic-readiness-binding-v1',[requestId,actorId,...bindingParts(scope),period.start,period.end,period.scheduledPayDate]);
+  const actorBinding=pair?[pair.makerId,pair.checkerId]:actorId;
+  const binding=digest('synthetic-readiness-binding-v1',[requestId,actorBinding,...bindingParts(scope),period.start,period.end,period.scheduledPayDate]);
+  const authorized=async(tx:Tx)=>{
+   if(!available()||!await authorize(tx,pair?.makerId??actorId,scope)||!available())return false;
+   return !pair||!verifyOnly||await pair.authorizeChecker(tx,actorId,scope)&&available();
+  };
   let source:Buffer|undefined;
   try{
    // Re-authorize even a known receipt; no unauthorized existence oracle.
    const outcome=await run(async tx=>{
-    if(!available()||!await authorize(tx,actorId,scope)||!available())return hold('PAYROLL_READINESS_DENIED');
+    if(!await authorized(tx))return hold('PAYROLL_READINESS_DENIED');
     // Company authorization alone does not grant access to every member.
     // Defer receipt existence checks until population authorization/readback.
     if(!deferReceiptLookup){
@@ -53,7 +67,7 @@ function createReadinessCustody<Tx,S>(
     if(!available())return hold('PAYROLL_ACTIVATION_HOLD');
     if(result.state==='HOLD')return hold(result.reason);
     source?.fill(0);source=digest('synthetic-readiness-source-v1',result.value);
-    if(!await authorize(tx,actorId,scope)||!available())return hold('PAYROLL_READINESS_DENIED');
+    if(!await authorized(tx))return hold('PAYROLL_READINESS_DENIED');
     return receipt(requestId,verifyOnly);
    });
    // Never publish before successful transaction completion. A retry can race
@@ -143,6 +157,7 @@ export function createCompanyPeriodPayrollReadinessWorkflow<Tx>(
  authorize:(tx:Tx,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
  read:(tx:Tx,actorId:string,scope:PayrollCompanyScope,periodStart:string)=>ReturnType<typeof import('./hr-payroll-period-input').readCompanyPayrollPeriodInputs>,
  readCalendar?:(tx:Tx,scope:PayrollCompanyScope,result:Extract<Awaited<ReturnType<typeof read>>, {state:'COMPANY_PERIOD_INPUTS_ONLY'}>)=>ReturnType<typeof readSyntheticTcjCalendar>,
+ reviewPair?:SyntheticPayrollReviewPair<Tx,PayrollCompanyScope>,
 ){
  return createReadinessCustody<Tx,PayrollCompanyScope>(run,authorize,
   s=>Object.freeze({companyId:s.companyId}),s=>isCanonicalPayrollId(s.companyId),s=>['company-period-input-v1',s.companyId],
@@ -155,5 +170,5 @@ export function createCompanyPeriodPayrollReadinessWorkflow<Tx>(
    const calendar = await readCalendar?.(tx,scope,result);
    if(calendar?.state==='HOLD')return hold(calendar.reason);
    return {state:'SOURCE',value:calendar?.state==='TCJ_DATED_CALENDAR_SOURCE_ONLY'?[...sources,calendar]:sources};
-  },true);
+  },true,reviewPair);
 }
