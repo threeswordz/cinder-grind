@@ -1,4 +1,5 @@
 import {createPayrollReadinessWorkflow,createCompanyPayrollReadinessWorkflow,createCompanyRosterPayrollReadinessWorkflow,createCompanyAttendancePayrollReadinessWorkflow,createCompanyPeriodPayrollReadinessWorkflow} from './hr-payroll-readiness-workflow';
+import type {SyntheticPayrollReviewPair} from './hr-payroll-readiness-workflow';
 import {readPayrollOvertimeCensus,readPayrollCompanyOvertimeCensus,type PayrollCompanyScope,type CensusScope} from './hr-payroll-census';
 import {prepareSelectedPayrollSources,type SourceSelection} from './hr-payroll-source-set';
 import {readCompanyPayrollRoster,type PayrollRosterEmployee} from './hr-payroll-roster';
@@ -132,6 +133,7 @@ export function createSyntheticCompanyPeriodPayrollReadinessWorkflow(
  authorizeEmployee:(tx:Prisma.TransactionClient,actorId:string,employee:PayrollRosterEmployee)=>Promise<boolean>,
  authorizeMember:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
  calendarSource?:(tx:Prisma.TransactionClient,scope:PayrollCompanyScope)=>Promise<readonly SyntheticTcjCalendarRevision[]>,
+ reviewPair?:SyntheticPayrollReviewPair<Prisma.TransactionClient,PayrollCompanyScope>,
 ){
  return createCompanyPeriodPayrollReadinessWorkflow(run,authorizeCompany,async(tx,actorId,scope,periodStart)=>{
   const employee=(s:PayrollRosterEmployee)=>authorizeEmployee(tx,actorId,s),member=(s:CensusScope)=>authorizeMember(tx,actorId,s);
@@ -140,7 +142,7 @@ export function createSyntheticCompanyPeriodPayrollReadinessWorkflow(
     s=>belongs(s)?member(s):Promise.resolve(false),s=>readSyntheticPayrollOvertimeCensus(tx,s,periodStart)));
   const attendance=await readCompanyPayrollAttendance(tx,scope,periodStart,roster,employee,member,s=>readCurrentAttendanceEvidence(tx,s));
   return readCompanyPayrollPeriodInputs(tx,scope,periodStart,attendance,employee,member);
- },calendarSource?(tx,scope,inputs)=>readSyntheticTcjCalendar(tx,scope.companyId,inputs,()=>calendarSource(tx,scope)):undefined);
+ },calendarSource?(tx,scope,inputs)=>readSyntheticTcjCalendar(tx,scope.companyId,inputs,()=>calendarSource(tx,scope)):undefined,reviewPair);
 }
 
 /** R15 owned disposable PostgreSQL entry to the existing canonical source
@@ -152,6 +154,7 @@ export function createOwnedCompanyPeriodPayrollReadinessWorkflow(
  authorizeEmployee:(tx:Prisma.TransactionClient,actorId:string,employee:PayrollRosterEmployee)=>Promise<boolean>,
  authorizeMember:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
  calendarSource?:(tx:Prisma.TransactionClient,scope:PayrollCompanyScope)=>Promise<readonly SyntheticTcjCalendarRevision[]>,
+ reviewPair?:SyntheticPayrollReviewPair<Prisma.TransactionClient,PayrollCompanyScope>,
 ){
  if(process.env.NODE_ENV!=='test'||process.env.HR_PAYROLL_NATIVE_TEST!=='YES'||!(/^[a-f0-9]{32}$/.test(identity)))throw Error('HR_PAYROLL_NATIVE_NOT_ADMITTED');
  const run=<T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>client.$transaction(async tx=>{
@@ -165,5 +168,5 @@ export function createOwnedCompanyPeriodPayrollReadinessWorkflow(
   if(rows.length!==1||!r||r.name!=='erp_hr_payroll_r15_'+identity||r.role!=='erp_ci'||r.identity!==identity||r.version!=='170011'||r.host!=='127.0.0.1'||r.port!==55432||r.isolation!=='serializable'||r.readOnly!=='on')throw Error('HR_PAYROLL_NATIVE_IDENTITY_HOLD');
   return work(tx);
  },{isolationLevel:'Serializable',maxWait:5000,timeout:30000});
- return createSyntheticCompanyPeriodPayrollReadinessWorkflow(run,authorizeCompany,authorizeEmployee,authorizeMember,calendarSource);
+ return createSyntheticCompanyPeriodPayrollReadinessWorkflow(run,authorizeCompany,authorizeEmployee,authorizeMember,calendarSource,reviewPair);
 }
