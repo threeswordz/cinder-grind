@@ -256,7 +256,15 @@ const functionalFollowUpDelta=[
   "deploy/uat/hr06-r16-office-source-browser-fixture.tsx",
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',functionalBoundCandidate,functionalFollowUp,'--',...b4Paths).split('\n').filter(Boolean).sort(),functionalFollowUpDelta);
-assert.equal(git('diff','--no-renames','--name-only',functionalFollowUp,'HEAD','--',...b4Paths),'');
+const functionalFollowUpBound='8b01bb35f4d4cfb380ef5f5b1d56398d9cda1b40';
+assert.equal(git('diff','--no-renames','--name-only',functionalFollowUp,functionalFollowUpBound,'--',...b4Paths),'');
+const paymentBrowserPointerCandidate='d2fb73e0d88927cabdc8d9fcc1433491cfa76786';
+const paymentBrowserPointerDelta=[
+  "deploy/uat/finance-payment-run-history-browser-fixture.tsx",
+  "deploy/uat/finance-payment-run-history-browser.mjs",
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',functionalFollowUpBound,paymentBrowserPointerCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),paymentBrowserPointerDelta);
+assert.equal(git('diff','--no-renames','--name-only',paymentBrowserPointerCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
