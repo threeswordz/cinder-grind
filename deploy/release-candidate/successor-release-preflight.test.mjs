@@ -168,7 +168,12 @@ const recoveryDatabaseCandidate='c0b59bad7f09abe257c018394ff102552abe2bfd';
 assert.equal(git('diff','--no-renames','--name-only',hrRegistrationBrowserCandidate,recoveryDatabasePredecessor,'--',...b4Paths),'');
 const recoveryDatabaseDelta=['.github/workflows/validate.yml'];
 assert.deepEqual(git('diff','--no-renames','--name-only',recoveryDatabasePredecessor,recoveryDatabaseCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),recoveryDatabaseDelta);
-assert.equal(git('diff','--no-renames','--name-only',recoveryDatabaseCandidate,'HEAD','--',...b4Paths),'');
+const productionStartupPredecessor='cd70791e4a855b0704cd9bdb23b4cc9613972d3f';
+const productionStartupCandidate='cdf3eff56783a81c76d664312e5128f323d05d99';
+assert.equal(git('diff','--no-renames','--name-only',recoveryDatabaseCandidate,productionStartupPredecessor,'--',...b4Paths),'');
+const productionStartupDelta=['.github/workflows/validate.yml'];
+assert.deepEqual(git('diff','--no-renames','--name-only',productionStartupPredecessor,productionStartupCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),productionStartupDelta);
+assert.equal(git('diff','--no-renames','--name-only',productionStartupCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
