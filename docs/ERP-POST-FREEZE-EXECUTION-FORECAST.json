@@ -4454,6 +4454,11 @@
       "base": "ad0137b621f63acba0f777fc0cb8064c81ff5e34",
       "status": "FOCUSED_VALIDATION_PASS_FULL_CI_NOT_DISPATCHED",
       "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456568396"
+    },
+    "releaseEvidence": {
+      "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/47642171259",
+      "independentReview": "https://github.com/threeswordz/cinder-grind/pull/487#issuecomment-7456794326",
+      "priorLedgerCommit": "a40ad663e72351bbfa633dba8efa4f58f6586148"
     }
   },
   "duplicateForecastReductionHours": 0,
@@ -5348,9 +5353,15 @@
     "source": "ad0137b621f63acba0f777fc0cb8064c81ff5e34",
     "tree": "81ce977383860535d23189574ea8d1e8fc2cea2f",
     "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/47642171259",
-    "fullCiStatusAtCheckpoint": "IN_PROGRESS",
-    "independentDec022": "PENDING",
-    "mergeAuthorized": false
+    "fullCiStatusAtCheckpoint": "PASS",
+    "independentDec022": "PASS_EXACT_HEAD_NO_FINDINGS",
+    "mergeAuthorized": false,
+    "independentReviewReceipt": "https://github.com/threeswordz/cinder-grind/pull/487#issuecomment-7456794326",
+    "independentReviewCompletedAt": "2026-12-06T11:43:29.955226Z",
+    "unresolvedReviewThreads": 0,
+    "draft": false,
+    "mergeable": true,
+    "mainProtection": "UNPROTECTED_ADMIN_ENFORCEMENT_PENDING"
   },
   "followOnCandidate": {
     "package": "HR-05",

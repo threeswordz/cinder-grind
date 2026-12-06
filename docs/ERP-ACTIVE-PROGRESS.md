@@ -8,7 +8,7 @@
 - **HR-04 58.5h → 56.5h** for TCJ-only effective-dated calendar evidence in the verified Company-period custody workflow. Actual dates/rosters and payroll rules are still pending.
 - **HR-05 22h → 20h** for the separate synthetic preparer/checker foundation with PostgreSQL proof. Its [follow-on branch](https://github.com/threeswordz/cinder-grind/tree/work-hr05-synthetic-preparer-checker-20261206) remains separate from PR #487. [Exact evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456568396).
 - **XP-04 30h → 29.5h** books the distinct prior protected PostgreSQL composition allowance. The other 5h remain held.
-- [PR #487](https://github.com/threeswordz/cinder-grind/pull/487) exact `ad0137b621f63acba0f777fc0cb8064c81ff5e34`, tree `81ce977383860535d23189574ea8d1e8fc2cea2f`, is a draft release candidate. Its [corrected full CI run](https://github.com/threeswordz/cinder-grind/actions/runs/47642171259) was pending at the ledger checkpoint. Main remains `16b798b89e103cad24c4b79bc5b416266d1e6928`. DEC-022, branch protection and exact Owner merge authorization remain pending.
+- [PR #487](https://github.com/threeswordz/cinder-grind/pull/487) exact `ad0137b621f63acba0f777fc0cb8064c81ff5e34`, tree `81ce977383860535d23189574ea8d1e8fc2cea2f`, is ready for governed integration. [Exact full CI](https://github.com/threeswordz/cinder-grind/actions/runs/47642171259) and [independent DEC-022 review](https://github.com/threeswordz/cinder-grind/pull/487#issuecomment-7456794326) both passed. Main remains `16b798b89e103cad24c4b79bc5b416266d1e6928`. Administrative main protection and exact Owner merge authorization remain pending.
 
 | Workstream | Remaining (h) |
 | --- | ---: |
