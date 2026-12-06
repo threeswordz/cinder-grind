@@ -100,7 +100,9 @@ assert_source_storage_identity() {
 # fatal under pipefail; a missing table-data entry is required even if empty.
 assert_xp_check_keyless_archive() {
   local archive="$1"
-  if ! LC_ALL=C pg_restore --list "$archive" | node "$RECOVERY_DIR/xp-check-keyless-archive.mjs"; then
+  # Stream from the host so containerized tools need no archive mount; native
+  # pg_restore accepts the same stdin transport. Keep pipefail and the full TOC.
+  if ! LC_ALL=C pg_restore --list < "$archive" | node "$RECOVERY_DIR/xp-check-keyless-archive.mjs"; then
     fail "XP CHECK archive must exclude signing key table data"
   fi
 }
