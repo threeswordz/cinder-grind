@@ -241,7 +241,22 @@ const functionalDelta=[
   "deploy/uat/hr06-r16-office-source-browser-fixture.tsx"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',shortMainDiagnosticCandidate,functionalCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),functionalDelta);
-assert.equal(git('diff','--no-renames','--name-only',functionalCandidate,'HEAD','--',...b4Paths),'');
+const functionalBoundCandidate='0147955760a647948f6392d9ebd5a070fbbe5db7';
+assert.equal(git('diff','--no-renames','--name-only',functionalCandidate,functionalBoundCandidate,'--',...b4Paths),'');
+const functionalFollowUp='7a9b8fe8023755fb5ab15070d8bc207f04f8dde8';
+const functionalFollowUpDelta=[
+  "apps/api/src/accounting/acc02-canonical-read-adapter.ts",
+  "apps/web/src/finance/FinanceReportingWorkspace.tsx",
+  "apps/web/src/finance/PaymentRunHistoryPanel.tsx",
+  "apps/web/src/finance/finance-balance-summary.test.mjs",
+  "apps/web/src/finance/finance-balance-summary.ts",
+  "apps/web/src/finance/payment-run-history-pagination-r8.test.mjs",
+  "apps/web/src/hr/HrOfficeAttendancePanel.tsx",
+  "deploy/uat/finance-payment-run-history-browser.mjs",
+  "deploy/uat/hr06-r16-office-source-browser-fixture.tsx",
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',functionalBoundCandidate,functionalFollowUp,'--',...b4Paths).split('\n').filter(Boolean).sort(),functionalFollowUpDelta);
+assert.equal(git('diff','--no-renames','--name-only',functionalFollowUp,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
