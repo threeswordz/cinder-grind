@@ -4452,8 +4452,12 @@
       "tree": "e10bcd2dca7e1a4bb4008de03a7811d0dc3f5dc7",
       "nativeSource": "d5ee5ea261c071f25545a265b71781fc96b48b45",
       "base": "ad0137b621f63acba0f777fc0cb8064c81ff5e34",
-      "status": "FOCUSED_VALIDATION_PASS_FULL_CI_NOT_DISPATCHED",
-      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456568396"
+      "status": "STACKED_DRAFT_FOCUSED_VALIDATION_PASS",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456568396",
+      "number": 488,
+      "pr": "https://github.com/threeswordz/cinder-grind/pull/488",
+      "baseBranch": "work-erp-accelerated-finance-hr-20261206",
+      "releaseCheckpoint": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7457850504"
     },
     "releaseEvidence": {
       "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/47642171259",
@@ -5361,7 +5365,17 @@
     "unresolvedReviewThreads": 0,
     "draft": false,
     "mergeable": true,
-    "mainProtection": "UNPROTECTED_ADMIN_ENFORCEMENT_PENDING"
+    "mainProtection": "UNPROTECTED_ADMIN_ENFORCEMENT_PENDING",
+    "formalGithubApprovingReviews": 0,
+    "verifiedGl07Gaps": [
+      "MAIN_BRANCH_NOT_PROTECTED",
+      "NO_ACTIVE_DEFAULT_BRANCH_RULESET",
+      "VALIDATE_REQUIRED_CHECK_MISSING",
+      "PR_APPROVAL_GATE_MISSING",
+      "FORCE_PUSH_BLOCK_RULE_MISSING",
+      "BRANCH_DELETION_BLOCK_RULE_MISSING"
+    ],
+    "releaseCheckpoint": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7457850504"
   },
   "followOnCandidate": {
     "package": "HR-05",
@@ -5370,7 +5384,11 @@
     "tree": "e10bcd2dca7e1a4bb4008de03a7811d0dc3f5dc7",
     "nativeSource": "d5ee5ea261c071f25545a265b71781fc96b48b45",
     "base": "ad0137b621f63acba0f777fc0cb8064c81ff5e34",
-    "status": "FOCUSED_VALIDATION_PASS_FULL_CI_NOT_DISPATCHED",
-    "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456568396"
+    "status": "STACKED_DRAFT_FOCUSED_VALIDATION_PASS",
+    "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7456568396",
+    "number": 488,
+    "pr": "https://github.com/threeswordz/cinder-grind/pull/488",
+    "baseBranch": "work-erp-accelerated-finance-hr-20261206",
+    "releaseCheckpoint": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7457850504"
   }
 }
