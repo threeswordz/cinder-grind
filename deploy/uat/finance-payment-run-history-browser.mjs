@@ -51,7 +51,13 @@ async function until(fn,label,ms=15000){
  throw Error(label+' '+JSON.stringify(diagnostic));
 }
 async function click(kind,label,index=0){
- const point=await until(()=>call('locationOf',kind,label,index),'Missing clickable '+kind+' '+label+' #'+index);
+ let previous=null;
+ const point=await until(async()=>{
+  const current=await call('locationOf',kind,label,index);
+  const stable=current&&previous&&Math.abs(current.x-previous.x)<1&&Math.abs(current.y-previous.y)<1;
+  previous=current;
+  return stable?current:null;
+ },'Missing stable clickable '+kind+' '+label+' #'+index);
  await send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
  await send('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount:1});
  await send('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',buttons:0,clickCount:1});
@@ -116,7 +122,19 @@ try{
  await select(label,option);
  await seen('SYN-PAY-A · THB 90071992547409.93 · APPROVED');
  await seen('SYN-PAY-B · THB 1.20 · SUBMITTED');
- await button('Open recorded payment',1);
+ await seen('Recorded group total: THB 90071992547411.13');
+ await seen('APPROVED: 1 · THB 90071992547409.93');
+ await seen('SUBMITTED: 1 · THB 1.20');
+ await select('Payment state','REJECTED');
+ await seen('No payments in this state.');
+ assert.equal(await count('Open recorded payment'),0);
+ await select('Payment state','SUBMITTED');
+ await seen('SYN-PAY-B · THB 1.20 · SUBMITTED');
+ assert.ok(!await has('SYN-PAY-A'));
+ assert.equal(await count('Open recorded payment'),1);
+ await seen('Recorded group total: THB 90071992547411.13');
+ await button('Open recorded payment');
+ await select('Payment state','All payment states');
  assert.deepEqual((await state()).opened,['55555555-5555-4555-8555-555555555555']);
  // Exercise a genuine TanStack paused refetch with cached success data.
  const readsBeforePause=(await state()).reads;
@@ -124,7 +142,7 @@ try{
  await until(async()=>{const d=await call('diagnostics');return d.queries.some(q=>q.status==='success'&&q.fetch==='paused');},'Expected paused successful cached query');
  await seen('Submission history unavailable.');
  assert.equal((await state()).reads,readsBeforePause,'Paused refetch must not reach transport');
- assert.ok(!await has('SYN-PAY-A'));assert.ok(!await has('SYN-PAY-B'));assert.equal(await count('Open recorded payment'),0);
+ assert.ok(!await has('SYN-PAY-A'));assert.ok(!await has('SYN-PAY-B'));assert.ok(!await has('Recorded group total:'));assert.equal(await count('Open recorded payment'),0);
  await call('online',true);await idle();await seen('SYN-PAY-A · THB 90071992547409.93 · APPROVED');
  assert.equal(await count('Open recorded payment'),2);
  await call('mode','deny');await button('Refresh submission history');await seen('Submission history unavailable.');

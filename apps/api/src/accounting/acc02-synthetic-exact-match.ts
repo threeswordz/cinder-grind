@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { LinkedSnapshot } from './acc02-linked-snapshot-evidence';
 
 export type SyntheticInvoiceFacts = {
@@ -33,6 +34,7 @@ export function evaluateSyntheticExactAp(snapshot:LinkedSnapshot, pins:readonly 
   if(byId.size!==facts.lines.length)return hold('DUPLICATE_LINE_EVIDENCE');
   const po=new Map(current.poLines.map(p=>[p.id,p])),gr=new Map(current.receiptItems.map(r=>[r.id,r]));
   const pinMap=new Map(pins.map(p=>[p.id,p.updatedAt])),docs=new Set<string>(),poUsed=new Map<string,bigint>(),grUsed=new Map<string,bigint>();
+  const independentPins:string[][]=[];
   for(const line of h.lines){
     const f=byId.get(line.id);
     if(!f||!pinMap.has(line.id)||f.invoiceLineVersion!==pinMap.get(line.id)||!textId(f.documentLineRef)||typeof f.documentSha256!=='string'||!/^[a-f0-9]{64}$/.test(f.documentSha256))return hold('INDEPENDENT_EVIDENCE_MISSING_OR_STALE');
@@ -50,6 +52,10 @@ export function evaluateSyntheticExactAp(snapshot:LinkedSnapshot, pins:readonly 
     const nextPo=(poUsed.get(p.id)??0n)+q,nextGr=(grUsed.get(r.id)??0n)+q;
     if(nextPo>pq||nextGr>rq)return hold('CUMULATIVE_CAPACITY_EXCEEDED');
     poUsed.set(p.id,nextPo);grUsed.set(r.id,nextGr);
+    independentPins.push([f.invoiceLineId,f.invoiceLineVersion,f.documentSha256,f.documentLineRef,f.poLineId,f.poVersion,f.receiptItemId,f.receiptVersion,f.uomId,f.quantity,f.unitPrice,f.netAmount,f.tax,f.discount,f.freight,f.otherAdjustment]);
   }
-  return {state:'EXACT_SYNTHETIC_MATCH' as const,invoiceId:h.id,invoiceVersion:h.sourceVersion,lineCount:h.lines.length,...flags};
+  // Synthetic-only observation: pin the exact independently supplied document
+  // facts as well as the canonical source versions. No approval/write token.
+  const independentFactsSha256=createHash('sha256').update(JSON.stringify(['ACC02_EXACT_SYNTHETIC_FACTS_V1',h.companyId,h.projectId,h.supplierId,h.id,h.sourceVersion,facts.currencyCode,facts.basis,independentPins.sort((a,b)=>a[0]!<b[0]!?-1:a[0]===b[0]?0:1)])).digest('hex');
+  return {state:'EXACT_SYNTHETIC_MATCH' as const,invoiceId:h.id,invoiceVersion:h.sourceVersion,lineCount:h.lines.length,independentFactsSha256,...flags};
 }

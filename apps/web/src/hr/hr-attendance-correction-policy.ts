@@ -9,3 +9,9 @@ export function hasLocalAttendanceOverlap(lines: readonly CorrectionInterval[]):
   }
   return false;
 }
+
+/** Office source reads must be current before revealing confidential lines
+ * or allowing a new preview/save. An offline-paused refetch can retain success. */
+export function officeAttendanceReadReady(query:{isSuccess:boolean;isError:boolean;isFetching:boolean;isPaused:boolean}):boolean {
+ return query.isSuccess&&!query.isError&&!query.isFetching&&!query.isPaused;
+}

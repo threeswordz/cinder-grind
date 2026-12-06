@@ -1,7 +1,7 @@
 // Real office editor and API client; synthetic server-shaped transport only.
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
+import {QueryClient,QueryClientProvider,onlineManager} from '@tanstack/react-query';
 import {HrOfficeAttendancePanel} from '/src/hr/HrOfficeAttendancePanel.tsx';
 import {setCsrfToken} from '/src/api/client.ts';
 
@@ -15,7 +15,7 @@ const reply=(data,status=200)=>new Response(JSON.stringify(status<400?{data}:{co
 const line={employeeId:worker,workDate:day,startMinute:480,endMinute:720,workType:'Existing office work'};
 const lineView=l=>({...l,employee:{employeeCode:'OFFICE-A',employeeName:'Synthetic employee',privateMarker},privateMarker});
 const history=[{id:batch,projectId:null,periodStart:period,version:1,state:'SUBMITTED',action:'OFFICE_SAVE',lines:[lineView(line)]}];
-let active=company,readMode='normal',previewMode='normal',saveMode='normal',transportError='',previews=[],writes=[];
+let active=company,readMode='normal',previewMode='normal',saveMode='normal',transportError='',previews=[],writes=[],committedRequest;
 window.fetch=async(url,options={})=>{
  try{
   const p=new URL(String(url),location.href).pathname.replace('/api/v1',''),method=options.method??'GET';
@@ -38,16 +38,22 @@ window.fetch=async(url,options={})=>{
   }
   if(p===route(company)){
    writes.push(structuredClone(body));
-   check(body.expectedVersion===history.at(-1).version&&body.reason==='Synthetic correction'&&body.lines.length===1&&body.lines[0].endMinute===750,'Wrong save body');
    check(typeof body.requestId==='string'&&body.requestId.length===36,'Missing request identity');
    same(Object.keys(body.lines[0]).sort(),['employeeId','endMinute','startMinute','workDate','workType'].sort(),'Private or unexpected line fields');
+   if(committedRequest?.requestId===body.requestId){
+    same(body,committedRequest,'Committed replay changed the request');
+    return reply({id:batch,version:body.expectedVersion+1},201);
+   }
+   check(body.expectedVersion===history.at(-1).version&&body.reason==='Synthetic correction'&&body.lines.length===1&&body.lines[0].endMinute===750,'Wrong save body');
    if(saveMode==='deny')return reply(null,403);
    if(saveMode==='wrong-id')return reply({id:foreignBatch,version:body.expectedVersion+1},201);
    if(saveMode==='wrong-version')return reply({id:batch,version:body.expectedVersion+2},201);
    if(saveMode==='no-readback')return reply({id:batch,version:body.expectedVersion+1},201);
    if(saveMode==='wrong-lines'){readMode='wrong-lines';return reply({id:batch,version:body.expectedVersion+1},201);}
    const next={...history.at(-1),version:body.expectedVersion+1,lines:body.lines.map(lineView)};
-   history.push(next);return reply({id:batch,version:next.version},201);
+   history.push(next);committedRequest=structuredClone(body);
+   if(saveMode==='lost-response')return reply(null,503);
+   return reply({id:batch,version:next.version},201);
   }
   throw Error('Unexpected synthetic transport '+p);
  }catch(e){transportError=String(e);return reply(null,500);}
@@ -110,16 +116,29 @@ async function run(){
  // Exact receipt identity with mismatched source must not clear the draft or report success.
  saveMode='wrong-lines';await click(save);await seen('Version 2');await seen('The period changed. Preview the file again.');
  await seen(failed);
- check(history.length===1&&text().includes(preview)&&!text().includes(success)&&!enabled(save),'Mismatched recorded lines accepted');
+ check(history.length===1&&text().includes(preview)&&!text().includes(success)&&!enabled(save)&&!button('Verify previous save'),'Mismatched recorded lines accepted');
  same(writes.at(-1),original,'Mismatch changed retry body');
  readMode='normal';await click('Refresh');await seen('Version 1');await until(()=>enabled(save),'Recovered exact preview not available');
- saveMode='normal';await click(save);await seen('Version 2');await seen(success);
+ saveMode='lost-response';await click(save);
+ await until(()=>history.length===2&&enabled('Refresh')&&text().includes(failed),'Committed response loss not observed');
+ check(!text().includes(success),'Lost response reported success without a receipt');
+ await click('Refresh');await seen('Version 2');
+ check(!enabled(save)&&!text().includes(success),'Refreshed revision alone bypassed receipt verification');
+ await click('Verify previous save');await seen(success);
  same(writes.at(-1),original,'Exact retry changed on success');
  check(history.length===2&&history[0].lines[0].endMinute===720&&history[1].lines[0].endMinute===750,'Incorrect immutable history');
  check(!text().includes(preview)&&!button(save)&&!text().includes(privateMarker),'Saved or private state incorrect');
  stage('EXACT_RECEIPT_READBACK_AND_RETRY');
+ stage('LOST_COMMITTED_RESPONSE_VERIFIED_WITHOUT_SECOND_REVISION');
  readMode='deny';await click('Refresh');await seen(failed);check(!text().includes('OFFICE-A'),'Denied read still exposed attendance');
  readMode='normal';await click('Refresh');await seen('Version 2');await seen('OFFICE-A');
+ const writesBeforePause=writes.length;
+ try{
+  onlineManager.setOnline(false);await click('Refresh');await seen(failed);
+  check(!text().includes('OFFICE-A')&&!button('Preview file')&&!button(save)&&writes.length===writesBeforePause,'Paused read exposed retained source or action');
+ }finally{onlineManager.setOnline(true);}
+ await seen('Version 2');await seen('OFFICE-A');
+ stage('PAUSED_CURRENT_READ_DENIAL');
  mount(other);await until(()=>!text().includes('OFFICE-A')&&!enabled('Open period'),'Old Company scope persisted');
  await open();await seen('Version 0');check(!text().includes('OFFICE-A')&&!button(save)&&history.length===2,'Foreign Company source leaked or mutated');
  stage('READ_DENIAL_AND_COMPANY_REMOUNT');

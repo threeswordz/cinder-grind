@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readCanonicalAp,recheckCanonicalAp} from '../../apps/api/src/accounting/acc02-canonical-read-adapter.mjs';
+import {readCanonicalAp,recheckCanonicalAp,recheckCanonicalSyntheticAp} from '../../apps/api/src/accounting/acc02-canonical-read-adapter.mjs';
 import {readCanonicalAsset,recheckCanonicalAsset} from '../../apps/api/src/accounting/acc06-canonical-read-adapter.mjs';
 const d=()=>new Date('2026-12-01T01:02:03.123Z');
 const assignmentRows=(active,history)=>history.map((a,i)=>({id:'assignment-'+a.projectId,companyId:'c',equipmentId:'e',projectId:a.projectId,assignedFrom:new Date('2000-01-01T00:00:00Z'),assignedTo:active.some(x=>x.projectId===a.projectId)?null:new Date('2001-01-01T00:00:00Z'),updatedAt:new Date('2026-12-01T00:00:00Z')}));
@@ -201,5 +201,30 @@ test('ACC02 exact synthetic aggregates separate receipts against one PO line',as
 test('ACC02 exact synthetic activation denied outside test before any query',async()=>{
  const {s,facts}=exactSyntheticFixture(),f=fake(s),before=process.env.NODE_ENV;process.env.NODE_ENV='production';
  try{await assert.rejects(readCanonicalAp(f.prisma,f.access,s.auth,'p','inv',false,facts),/ACC02_SYNTHETIC_ACTIVATION_HOLD/);assert.deepEqual(f.calls,[]);}
+ finally{if(before===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=before;}
+});
+
+test('ACC02 synthetic recheck binds independent document evidence, source state and current Project authority',async()=>{
+ const {s,facts}=exactSyntheticFixture(),f=fake(s),before=process.env.NODE_ENV;process.env.NODE_ENV='test';
+ try{
+  const evidence=await readCanonicalAp(f.prisma,f.access,s.auth,'p','inv',false,facts);
+  assert.equal(evidence.syntheticMatch.state,'EXACT_SYNTHETIC_MATCH');
+  assert.match(evidence.syntheticMatch.independentFactsSha256,/^[a-f0-9]{64}$/);
+  assert.deepEqual(await recheckCanonicalSyntheticAp(f.prisma,f.access,s.auth,'p','inv',evidence,facts),evidence);
+  const changed={...facts,lines:[{...facts.lines[0],documentSha256:'b'.repeat(64)}]};
+  assert.notEqual((await readCanonicalAp(f.prisma,f.access,s.auth,'p','inv',false,changed)).syntheticMatch.independentFactsSha256,evidence.syntheticMatch.independentFactsSha256);
+  await assert.rejects(recheckCanonicalSyntheticAp(f.prisma,f.access,s.auth,'p','inv',evidence,changed),/EVIDENCE_CHANGED/);
+  s.approvedPos[0].cancelledAt=d();
+  const held=await readCanonicalAp(f.prisma,f.access,s.auth,'p','inv',false,facts);
+  assert.equal(held.syntheticMatch.state,'HOLD');
+  await assert.rejects(recheckCanonicalSyntheticAp(f.prisma,f.access,s.auth,'p','inv',held,facts),/EVIDENCE_CHANGED/);
+  s.approvedPos[0].cancelledAt=null;
+  s.denyProject='p';
+  await assert.rejects(recheckCanonicalSyntheticAp(f.prisma,f.access,s.auth,'p','inv',evidence,facts),/PROJECT_ACCESS_DENIED/);
+ }finally{if(before===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=before;}
+});
+test('ACC02 synthetic recheck remains unavailable outside the test-only slice',async()=>{
+ const {s,facts}=exactSyntheticFixture(),f=fake(s),before=process.env.NODE_ENV;process.env.NODE_ENV='production';
+ try{await assert.rejects(recheckCanonicalSyntheticAp(f.prisma,f.access,s.auth,'p','inv',{},facts),/ACC02_SYNTHETIC_ACTIVATION_HOLD/);assert.deepEqual(f.calls,[]);}
  finally{if(before===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=before;}
 });
