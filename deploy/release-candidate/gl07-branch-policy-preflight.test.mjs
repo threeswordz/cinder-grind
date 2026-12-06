@@ -5,7 +5,7 @@ import {analyzeSnapshot,targetApplies,exampleSnapshot} from '../uat/gl07-branch-
 const activeRuleset=()=>({
  target:'branch',enforcement:'active',conditions:{ref_name:{include:['~DEFAULT_BRANCH'],exclude:[]}},
  bypass_actors:[],rules:[
-  {type:'required_status_checks',parameters:{required_status_checks:[{context:'validate'}]}},
+  {type:'required_status_checks',parameters:{required_status_checks:[{context:'validate',integration_id:15368}]}},
   {type:'pull_request',parameters:{required_approving_review_count:0}},
   {type:'non_fast_forward'},
   {type:'deletion'}

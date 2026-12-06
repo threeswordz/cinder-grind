@@ -20,7 +20,7 @@ The CI-registered synthetic tests execute through the existing `node --test depl
 
 - Branch protection reports `main.protected=true`.
 - An active branch ruleset targets default branch with no exclusion. All nonempty exclusion lists are conservatively flagged, including wildcard patterns, because they could exempt main and require an administrator to inspect them.
-- The active applicable rules collectively require the exact check context `validate`, an explicit pull-request rule with zero formal GitHub approving reviews on every applicable PR rule, block force pushes (`non_fast_forward`) and block branch deletion (`deletion`).
+- The active applicable rules collectively require the exact check context `validate` bound to the currently approved GitHub Actions integration ID `15368` (missing, different or conflicting sources fail closed), an explicit pull-request rule with zero formal GitHub approving reviews on every applicable PR rule, block force pushes (`non_fast_forward`) and block branch deletion (`deletion`).
 - Any bypass actors or missing bypass metadata are flagged for security/admin inspection instead of automatically whitelisted.
 
 The tool checks these source/readback attributes, **not actual enforcement in a representative blocked merge**. Even a perfect proposal returns `PROPOSED_POLICY_MATCHES_READBACK_ADMIN_ENFORCEMENT_TEST_PENDING`, never a verified GL-07 gate. Actual administrative permissions and available GitHub policy enforcement must be checked before changing settings, and an Owner-authorized admin must still test that an unvalidated PR cannot merge; independent DEC-022 review and exact-commit Owner authorization remain separate mandatory procedural release gates, not GitHub formal reviewer approvals.

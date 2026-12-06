@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 const EXPECTED_REPO='threeswordz/cinder-grind';
 const EXPECTED_BRANCH='main';
 const CHECK_CONTEXT='validate';
+const CHECK_INTEGRATION_ID=15368;
 const errors=items=>[...new Set(items)].sort();
 
 export function targetApplies(ruleset){
@@ -39,7 +40,10 @@ export function analyzeSnapshot(snapshot){
   const types=activeRules.map(x=>x?.type);
   const requiredStatuses=activeRules.filter(x=>x?.type==='required_status_checks')
     .flatMap(x=>Array.isArray(x.parameters?.required_status_checks)?x.parameters.required_status_checks:[]);
-  if(!requiredStatuses.some(x=>x?.context===CHECK_CONTEXT))gaps.push('VALIDATE_REQUIRED_CHECK_MISSING');
+  const validateChecks=requiredStatuses.filter(x=>x?.context===CHECK_CONTEXT);
+  if(validateChecks.length===0)gaps.push('VALIDATE_REQUIRED_CHECK_MISSING');
+  else if(validateChecks.some(x=>x.integration_id!==CHECK_INTEGRATION_ID))
+    gaps.push('VALIDATE_REQUIRED_CHECK_SOURCE_MISMATCH');
   const prRules=activeRules.filter(x=>x?.type==='pull_request');
   if(prRules.length===0)gaps.push('PR_REQUIRED_RULE_MISSING');
   if(prRules.some(x=>x.parameters?.required_approving_review_count!==0))
@@ -52,7 +56,7 @@ export function analyzeSnapshot(snapshot){
   return {
     purpose:'GL07_OFFLINE_GITHUB_RULESET_POLICY_PRECHECK',
     inputSource:'CALLER_SUPPLIED_READBACK_NOT_ATTESTED',
-    expectedRepository:EXPECTED_REPO,expectedBranch:EXPECTED_BRANCH,expectedCheckContext:CHECK_CONTEXT,
+    expectedRepository:EXPECTED_REPO,expectedBranch:EXPECTED_BRANCH,expectedCheckContext:CHECK_CONTEXT,expectedCheckIntegrationId:CHECK_INTEGRATION_ID,
     status:issues.length?'GOVERNANCE_READBACK_GAPS':'PROPOSED_POLICY_MATCHES_READBACK_ADMIN_ENFORCEMENT_TEST_PENDING',
     proposedPolicyMatchesReadback:issues.length===0,
     checkedActiveTargetingRulesets:rulesets.length,
