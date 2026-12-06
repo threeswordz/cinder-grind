@@ -215,7 +215,10 @@ const gl07ShortMainDelta=[
  "deploy/uat/gl07-branch-policy-preflight.mjs"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',hrCheckerCandidate,gl07ShortMainCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),gl07ShortMainDelta);
-assert.equal(git('diff','--no-renames','--name-only',gl07ShortMainCandidate,'HEAD','--',...b4Paths),'');
+const shortMainDiagnosticCandidate='f061fdeffa373a088b160972dda16e27850cdb9b';
+const shortMainDiagnosticDelta=["deploy/release-candidate/ci-main-integration.mjs","deploy/release-candidate/ci-main-integration.test.mjs"];
+assert.deepEqual(git('diff','--no-renames','--name-only',gl07ShortMainCandidate,shortMainDiagnosticCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),shortMainDiagnosticDelta);
+assert.equal(git('diff','--no-renames','--name-only',shortMainDiagnosticCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
