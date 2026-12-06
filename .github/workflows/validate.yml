@@ -477,17 +477,86 @@ jobs:
       - name: Rehearse Production-mode startup restart and unsafe-config failure
         env:
           NODE_ENV: production
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
           API_HOST: 127.0.0.1
           API_PORT: 3001
           WEB_ORIGIN: https://erp.example.invalid
           STORAGE_ROOT: /tmp/construction-erp-production-documents
           STORAGE_DEPLOYMENT_ID: ci-production
         run: |
+          set -euo pipefail
+          # The migration/backup owner is not an admissible Production API login.
+          # Reuse the held-runtime minimum from the historical native rehearsal
+          # only on this job's disposable PostgreSQL service.
+          test "$GITHUB_ACTIONS" = true
+          [[ "$POSTGRES_SERVICE_ID" =~ ^[a-f0-9]{64}$ ]]
+          test "$DATABASE_URL" = 'postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp_recovery_ci?schema=public'
+          owner_url="$DATABASE_URL"
+          runtime_password="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+          echo "::add-mask::$runtime_password"
+          {
+            printf "CREATE ROLE erp_ci_startup_runtime LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '%s';\n" "$runtime_password"
+            cat <<'SQL'
+          GRANT USAGE ON SCHEMA public TO erp_ci_startup_runtime;
+          GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid), public.xp_authority_epoch_advance(uuid), public.xp_check_security_invalidate(uuid,uuid,uuid,uuid,public.xp_check_security_scope) TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,public.user_roles,public.role_permissions,public.employees,public.projects,public.project_members,public.approval_workflows,public.approval_steps,public.approval_step_roles,public.permissions,public.xp_receiving_check_origins,public.xp_receiving_check_invalidations TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.purchase_orders TO erp_ci_startup_runtime;
+          GRANT UPDATE ON public.purchase_orders TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.goods_receipts TO erp_ci_startup_runtime;
+          GRANT UPDATE ON public.goods_receipts TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.approval_instances TO erp_ci_startup_runtime;
+          GRANT INSERT ON public.approval_instances TO erp_ci_startup_runtime;
+          GRANT UPDATE ON public.approval_instances TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.approval_actions TO erp_ci_startup_runtime;
+          GRANT INSERT ON public.approval_actions TO erp_ci_startup_runtime;
+          GRANT INSERT ON public.user_sessions TO erp_ci_startup_runtime;
+          GRANT UPDATE ON public.user_sessions TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.audit_logs TO erp_ci_startup_runtime;
+          GRANT INSERT ON public.audit_logs TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.purchase_order_lines TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.goods_receipt_items TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.suppliers TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.rfqs TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.rfq_lines TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.supplier_quotations TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.supplier_quotation_lines TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.quotation_awards TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.purchase_requests TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.purchase_request_lines TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.materials TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.units_of_measure TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.wbs_elements TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.cost_codes TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.warehouses TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.receiving_deliveries TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.receiving_delivery_lines TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.receiving_delivery_evidence TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.receiving_project_policies TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.documents TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.document_links TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.material_uom_receipt_source_pins TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.material_uom_activations TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.material_uom_bases TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.material_uom_revisions TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.material_uom_effect_pins TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.stock_transactions TO erp_ci_startup_runtime;
+          GRANT UPDATE ON public.warehouses TO erp_ci_startup_runtime;
+          GRANT UPDATE ON public.receiving_deliveries TO erp_ci_startup_runtime;
+          GRANT UPDATE ON public.documents TO erp_ci_startup_runtime;
+          GRANT INSERT ON public.stock_transactions TO erp_ci_startup_runtime;
+          GRANT INSERT ON public.material_uom_effect_pins TO erp_ci_startup_runtime;
+          SQL
+          } | docker exec -i "$POSTGRES_SERVICE_ID" psql -Xq -v ON_ERROR_STOP=1 -U construction_erp -d construction_erp_recovery_ci
+          export DATABASE_URL="postgresql://erp_ci_startup_runtime:$runtime_password@localhost:5432/construction_erp_recovery_ci?schema=public"
+          echo "::add-mask::$DATABASE_URL"
+          # Check actual catalog admission without printing raw database errors.
+          (cd apps/api && node -e 'const {PrismaClient}=require("@prisma/client");const {assertXpRuntimeRole}=require("./dist/authorization/xp-runtime-role-preflight.js");const db=new PrismaClient();(async()=>{try{await assertXpRuntimeRole(db);console.log("CI_RESTRICTED_STARTUP_ROLE_PASS")}catch{console.error("CI_RESTRICTED_STARTUP_ROLE_HOLD");process.exitCode=1}finally{await db.$disconnect()}})()')
+
           mkdir -p "$STORAGE_ROOT"
           printf '%s\n' 'construction-erp-production-storage-v1:ci-production' > "$STORAGE_ROOT/.construction-erp-storage-ready"
 
           start_and_stop() {
-            pnpm start:api > /tmp/construction-erp-production-api.log 2>&1 &
+            (cd apps/api && exec node dist/main.js) > /tmp/construction-erp-production-api.log 2>&1 &
             api_pid=$!
             ready=false
             for attempt in {1..30}; do
@@ -508,16 +577,29 @@ jobs:
               kill "$api_pid" >/dev/null 2>&1 || true
               exit 1
             fi
-            kill "$api_pid"
+            kill -TERM "$api_pid"
             wait "$api_pid" || true
+            if curl --fail --silent --max-time 2 http://127.0.0.1:3001/api/v1/health >/dev/null; then
+              echo 'Production API remained healthy after termination.'
+              exit 1
+            fi
           }
 
           start_and_stop
           start_and_stop
+          echo CI_RESTRICTED_PRODUCTION_RESTART_PASS
+
+          set +e
+          (cd apps/api && DATABASE_URL="$owner_url" timeout 5s node dist/main.js) > /tmp/construction-erp-owner-production.log 2>&1
+          owner_status=$?
+          set -e
+          test "$owner_status" -ne 0 && test "$owner_status" -ne 124
+          grep -q '"event":"service.start.failed"' /tmp/construction-erp-owner-production.log
+          echo CI_PRODUCTION_OWNER_DENIAL_PASS
 
           rm -f "$STORAGE_ROOT/.construction-erp-storage-ready"
           set +e
-          timeout 5s pnpm start:api > /tmp/construction-erp-missing-storage.log 2>&1
+          (cd apps/api && timeout 5s node dist/main.js) > /tmp/construction-erp-missing-storage.log 2>&1
           missing_storage_status=$?
           set -e
           if [[ "$missing_storage_status" -eq 0 || "$missing_storage_status" -eq 124 ]]; then
@@ -529,7 +611,7 @@ jobs:
           printf '%s\n' 'construction-erp-production-storage-v1:ci-production' > "$STORAGE_ROOT/.construction-erp-storage-ready"
 
           set +e
-          WEB_ORIGIN=http://unsafe.example.invalid timeout 5s pnpm start:api > /tmp/construction-erp-unsafe-production.log 2>&1
+          (cd apps/api && WEB_ORIGIN=http://unsafe.example.invalid timeout 5s node dist/main.js) > /tmp/construction-erp-unsafe-production.log 2>&1
           unsafe_status=$?
           set -e
           if [[ "$unsafe_status" -eq 0 || "$unsafe_status" -eq 124 ]]; then
@@ -538,6 +620,7 @@ jobs:
             exit 1
           fi
           grep -q '"reason":"web_origin_requires_https"' /tmp/construction-erp-unsafe-production.log
+          echo CI_PRODUCTION_UNSAFE_CONFIG_DENIALS_PASS
       - name: Smoke API startup and run live acceptance
         run: |
           # Reuse the explicitly scoped business fixture, never the unlinked
