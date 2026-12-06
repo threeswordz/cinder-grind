@@ -1,5 +1,75 @@
 # Construction ERP — live countdown to 0 hours
 
+## 6 Dec 2026 SGT — PR #486 integrated, main CI PASS
+
+**633.75h − 0.75h previously accepted B4 − 4h new conservative estimated retirement = 629h remaining (578h packages + 51h reserve)**. Last issue-only forecast633h; new reduction4h. 29h above Dec7 ceiling600. ACC04 42→41.75, HR06 28→27.75, LAUNCH01 19.5→17.25 (0.25 B4 +2 release integration), INF04 12→10 (distinct retained authenticated restore batch). [B4](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7442335468) · [MV3 historical receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7440967257) · [Governed merge](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7453256845) · [Actual main CI](https://github.com/threeswordz/cinder-grind/actions/runs/47619898681). Main 16b798b89e103cad24c4b79bc5b416266d1e6928, exact reviewed tree 072e0ab382a7a36fd751dea72ac315830435da85. Full PR CI and independent review PASS. Branch protection deferred PR486 only; actual target-host/real role admission, business policies, all 112 human acceptance and Production remain held. Prototype technical8/8; official GL3/10; deadline RED. Prior 5.5h conditional allowances remain held, reserve unchanged, no actual labor or formal package acceptance claimed. Historical machine ledger Event278 remains historical; post-freeze forecast is active, conditionalPlanningHours is the authoritative planning row, not legacy remaining mirrors.
+
+| Package | Remaining (h) |
+| --- | ---: |
+| M4-01 | 0 |
+| M4-02 | 0 |
+| M4-03 | 0 |
+| M4-04 | 0 |
+| M4-05 | 0 |
+| M4-06 | 0 |
+| M4-07 | 0 |
+| M4-08 | 0 |
+| M6-01 | 0 |
+| M6-02 | 0 |
+| M6-03 | 0 |
+| M6-04 | 0 |
+| M6-05 | 0 |
+| M7-01 | 0 |
+| M7-02 | 0 |
+| M7-03 | 0 |
+| M8-01 | 0 |
+| M8-02 | 0 |
+| M8-03 | 0 |
+| HR-01 | 0 |
+| HR-02 | 0 |
+| HR-03 | 0 |
+| HR-04 | 58.5 |
+| HR-05 | 22 |
+| HR-06 | 27.75 |
+| ACC-01 | 7 |
+| ACC-02 | 40 |
+| ACC-03 | 45 |
+| ACC-04 | 41.75 |
+| ACC-05 | 60 |
+| ACC-06 | 21.25 |
+| ACC-07 | 30 |
+| ACC-08 | 7.75 |
+| XP-01 | 1 |
+| XP-02 | 0 |
+| XP-03 | 0 |
+| XP-04 | 30 |
+| ROLE-01 | 10 |
+| ROLE-02 | 2 |
+| ROLE-03 | 6 |
+| ROLE-04 | 9 |
+| SEC-01 | 2 |
+| SEC-02 | 12 |
+| SEC-03 | 0.75 |
+| SEC-04 | 0.5 |
+| SEC-05 | 1 |
+| INF-01 | 15 |
+| INF-02 | 1 |
+| INF-03 | 0.5 |
+| INF-04 | 10 |
+| INF-05 | 0.5 |
+| DATA-01 | 2.5 |
+| DATA-02 | 0 |
+| DATA-03 | 9.5 |
+| DATA-04 | 6.5 |
+| LAUNCH-01 | 17.25 |
+| LAUNCH-02 | 31 |
+| LAUNCH-03 | 27 |
+| LAUNCH-04 | 10 |
+| LAUNCH-05 | 12 |
+| Package subtotal | 578 |
+| Reserve | 51 |
+| **Total** | **629** |
+
 ## 5 Dec 2026 SGT — post-upgrade physical recovery and four-lane continuation
 
 **635.75h − 2h = 633.75h remaining (582.75h packages + 51h reserve)**, 33.75h above Dec 7 ceiling600. INF04 14→12h: conservative partial remaining-effort estimate for distinct actual post-upgrade physical restore and historical/Documents readback, not measured labor, prior preparation credit or full package acceptance. [Owner Mac receipt](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7438832532): 2,564 archive entries, 231/231 migration checksums, 187/187 historical tables, 1,554 row hashes, 202 business tables, 16/16 Documents/checksums; isolated source and restored containers stopped. Private evidence remains on Owner Mac. Authenticated restored application/role admission, Linux signer, actual target-host recovery operation, GL07/08, human UAT and Production remain held. [Four-lane dispatch](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7438900301). PR #486 exact CI-only correction 93de539d; [full CI](https://github.com/threeswordz/cinder-grind/actions/runs/47525896070) not yet accepted. Prototype 8/8; GL3/10; risk RED. No duplicate credit or reserve draw.
