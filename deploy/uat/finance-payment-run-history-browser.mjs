@@ -51,7 +51,13 @@ async function until(fn,label,ms=15000){
  throw Error(label+' '+JSON.stringify(diagnostic));
 }
 async function click(kind,label,index=0){
- const point=await until(()=>call('locationOf',kind,label,index),'Missing clickable '+kind+' '+label+' #'+index);
+ let previous=null;
+ const point=await until(async()=>{
+  const current=await call('locationOf',kind,label,index);
+  const stable=current&&previous&&Math.abs(current.x-previous.x)<1&&Math.abs(current.y-previous.y)<1;
+  previous=current;
+  return stable?current:null;
+ },'Missing stable clickable '+kind+' '+label+' #'+index);
  await send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
  await send('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount:1});
  await send('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',buttons:0,clickCount:1});
