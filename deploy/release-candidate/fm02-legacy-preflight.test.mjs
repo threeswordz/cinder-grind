@@ -27,7 +27,9 @@ test('legacy historical verifier explicitly gates FM02 using the signed migratio
   assert.match(legacy,/FM02 can already be a legitimate part of a LATER predecessor/);
   assert.match(legacy,/verifySuccessorHistoricalIncrement\(prisma,before\?\.migrations,process\.env\.HR_ACCOUNTING_SUCCESSOR_UPGRADE==='YES'\)/);
   assert.match(legacy,/hrAccountingPresent:hrAccounting\.present/);
-  assert.match(legacy,/materialUomEffectApproved,materialUomStageCApproved,fm02Approved,successors\.pur07,after\.equipmentPresent,process\.env\.SS16_SCHEMA_UPGRADE==='YES',after\.hrAccountingPresent\)/);
+  assert.match(legacy,/verifyXpBillingHistoricalIncrement\(prisma,before,process\.env\.XP_BILLING_SCHEMA_UPGRADE==='YES'\)/);
+  assert.match(legacy,/hrAccountingPresent:hrAccounting\.present,xpBilling/);
+  assert.match(legacy,/materialUomEffectApproved,materialUomStageCApproved,fm02Approved,successors\.pur07,after\.equipmentPresent,process\.env\.SS16_SCHEMA_UPGRADE==='YES',after\.hrAccountingPresent,after\.xpBilling\)/);
 });
 
 test('legacy audit excludes exactly nullable FM02 progress columns while rejecting any backfill',()=>{

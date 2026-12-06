@@ -1,8 +1,9 @@
+import {stripXpBillingSchema,verifyXpBillingMigrationSource,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
-import {frozenPredecessor,migrationBlobs,stripExactSuccessorSchema,verifySuccessorSourcePins} from './successor-release-preflight.mjs';
+import {frozenPredecessor,migrationBlobs,stripHistoricalSuccessorSchema,verifySuccessorSourcePins} from './successor-release-preflight.mjs';
 import {projectPreSs16TestSchema} from './historical-schema-test-projection.mjs';
 import {assertExactEquipmentSuccessor,assertEquipmentSuccessor,assertExactCombinedEquipmentPoSuccessor,assertCombinedEquipmentPoSuccessor,expected,poCommercialHistoryMigration,migrationRoot} from './equipment-successor-preflight.mjs';
 test('exact successor adds only pinned custody, asset and Thai calendar migrations, preserves all historical blobs and Prisma schema',()=>{
@@ -70,11 +71,15 @@ test('SS16 exact current layer preserves every predecessor migration and adds on
  const additions=Object.fromEntries(Object.entries(migrationBlobs).map(([name,blob])=>[migrationRoot+name+'/migration.sql',blob]));
  assert.equal(Object.keys(additions).length,7);
  assert.ok(Object.keys(additions).every(path=>!Object.hasOwn(frozen,path)),'Successor migrations must be disjoint');
- assert.deepEqual(current,{...frozen,...additions});
- assert.equal(Object.keys(current).filter(path=>path.endsWith('/migration.sql')).length,191);
- verifySuccessorSourcePins(Object.keys(current).filter(path=>path.endsWith('/migration.sql')).map(path=>path.split('/').at(-2)),true);
  const schema=readFileSync(new URL('../../apps/api/prisma/schema.prisma',import.meta.url),'utf8');
- const outer=stripExactSuccessorSchema(schema);
+ const xpBilling=stripXpBillingSchema(schema);
+ const xpAdditions=xpBilling.present?Object.fromEntries(Object.entries(xpBillingMigrationBlobs).map(([name,blob])=>[migrationRoot+name+'/migration.sql',blob])):{};
+ assert.deepEqual(current,{...frozen,...additions,...xpAdditions});
+ const names=Object.keys(current).filter(path=>path.endsWith('/migration.sql')).map(path=>path.split('/').at(-2));
+ assert.equal(names.length,191+Object.keys(xpAdditions).length);
+ verifySuccessorSourcePins(names,true);
+ verifyXpBillingMigrationSource(names,xpBilling.present);
+ const outer=stripHistoricalSuccessorSchema(schema);
  assert.equal(outer.present,true);
  const frozenSchema=execFileSync('git',['show',frozenPredecessor+':apps/api/prisma/schema.prisma'],{encoding:'utf8'});
  assert.equal(outer.text,frozenSchema);

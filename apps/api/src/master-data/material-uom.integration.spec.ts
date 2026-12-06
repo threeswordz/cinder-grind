@@ -114,7 +114,7 @@ test('DEC-050 A actual PostgreSQL/HTTP: exact definitions, current authority, im
       await assert.rejects(f.service.prepare({ auth: f.maker.auth }, f.material.id, prepare), error => (error as any).getStatus() === 403);
       await db.employee.update({ where: { id: f.viewer.employee!.id }, data: { isActive: false } });
       await call(f.viewer, path, 403); await assert.rejects(f.service.get(f.viewer.auth, f.material.id), error => (error as any).getStatus() === 403);
-      await f.sessions.revoke(f.maker.session.sessionId); await call(f.maker, path, 401);
+      await f.sessions.revoke(f.maker.auth); await call(f.maker, path, 401);
       await assert.rejects(f.service.get(f.maker.auth, f.material.id), error => (error as any).getStatus() === 403);
     });
     assert.deepEqual(await db.material.findUniqueOrThrow({ where: { id: f.material.id } }), materialBefore);

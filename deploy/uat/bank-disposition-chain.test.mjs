@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {projectDispositionChains as chains} from './bank-disposition-chain.mjs';
+import {createOwnedDispositionFixture as create} from './bank-disposition-fixture.mjs';
+const [a,b,c,d,e]=['a','b','c','d','e'].map(x=>x.repeat(64));
+const evidence=(beforeFingerprint,afterFingerprint)=>({status:'SYNTHETIC_CORRECTION_EVIDENCE',beforeFingerprint,afterFingerprint,newExactCandidates:[{bankRow:1,paymentRow:1}],writeCount:0,actualReconciliation:false,postingAuthorized:false,closeAuthorized:false,productionAuthorized:false});
+const row=(operationId,beforePin,afterPin)=>({operationId,beforePin,afterPin,evidence:evidence(beforePin,afterPin)});
+const using=fn=>{const db=create(x=>x);try{return fn(db);}finally{db.close();}};
+test('chain order derives from pins rather than operation names or insertion order; separate roots remain distinct',()=>using(db=>{db.record('01',evidence(b,c));db.record('03',evidence(d,e));db.record('02',evidence(a,b));db.reopen();const r=db.chains();assert.equal(r.receiptCount,3);assert.deepEqual(r.chains.map(x=>[x.rootPin,x.tipPin,x.steps.map(s=>s.operationId)]),[[a,c,['02','01']],[d,e,['03']]]);assert.equal(r.actualReconciliation,false);assert.equal(r.closeAuthorized,false);}));
+test('cycle append rolls back in real SQLite and replay remains exact',()=>using(db=>{db.record('one',evidence(a,b));db.record('two',evidence(b,c));assert.throws(()=>db.record('cycle',evidence(c,a)),/CHAIN_INVALID/);assert.equal(db.reopen().length,2);assert.equal(db.record('one',evidence(a,b)).fixtureWrites,0);assert.equal(db.chains().receiptCount,2);}));
+test('fork, join, self loop, mismatched pins and false authority denied',()=>{for(const rows of [[row('1',a,b),row('2',a,c)],[row('1',a,b),row('2',c,b)],[row('1',a,a)],[{...row('1',a,b),evidence:evidence(a,c)}],[{...row('1',a,b),evidence:{...evidence(a,b),closeAuthorized:true}}],[row('1',a,b),row('1',c,d)]])assert.throws(()=>chains(rows),/CHAIN_INVALID/);});
+test('disconnected cycle cannot hide among otherwise valid receipts',()=>{assert.throws(()=>chains([row('1',a,b),row('2',b,c),row('3',d,e),row('4',e,d)]),/CHAIN_INVALID/);assert.deepEqual(chains([]).chains,[]);});

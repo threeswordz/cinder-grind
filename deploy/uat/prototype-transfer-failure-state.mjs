@@ -1,6 +1,7 @@
 // Read-only classification of the one observed SOURCE_API / TR_CREATE failure.
 // No connection, replay, sequence allocation, configuration or CLI.
 import assert from 'node:assert/strict';
+import {normalizeObservedAuthEpoch} from './prototype-fm03-state.mjs';
 import {createHash} from 'node:crypto';
 import {verifyTransferMigration,TRANSFER_GRANTS,transferNewRows} from './prototype-transfer-state.mjs';
 const demand=(ok,code)=>{if(!ok)throw Object.assign(new Error(code),{safeCode:code});};
@@ -19,7 +20,7 @@ function configured(row,record){
  }
  demand(equal(actual,expected),'TR_READBACK_CONFIGURATION_ROW_CHANGED');
 }
-export function verifyFailedTransferState(before,current,c,b){
+export function verifyFailedTransferState(before,current,c,b,authEpoch){
  const f=b.fixture,store=b.actors.STORE_SITE,khaimook=b.actors.KHAIMOOK,porn=b.actors.PORN;
  demand(c.status==='TRANSFER_SYNTHETIC_CONFIGURATION_APPLIED'&&c.productionAuthorized===false&&
   Array.isArray(c.addedRolePermissionIds)&&new Set(c.addedRolePermissionIds).size===c.addedRolePermissionIds.length,'TR_READBACK_CONFIGURATION_RECEIPT_INVALID');
@@ -60,6 +61,7 @@ export function verifyFailedTransferState(before,current,c,b){
   equal(configAudit.new_values,{syntheticOnly:true,grantMatrix:TRANSFER_GRANTS,destinationProjectId:f.unassignedProjectId,receiverEmployeeId:porn.employeeId})&&
   enableAudit?.company_id===f.companyId&&enableAudit.entity_type==='STOCK_TRANSFER'&&enableAudit.entity_id===f.projectId&&enableAudit.actor_user_id===khaimook.userId&&
   equal(enableAudit.new_values,operation.outcome),'TR_READBACK_AUDIT_DELTA_CHANGED');
+ normalizeObservedAuthEpoch(baseline,normalized,f.companyId,[store.userId,khaimook.userId],authEpoch);
  const sessions=take('user_sessions',2);
  demand(sessions.every(r=>r.revoked_at)&&equal(sessions.map(r=>r.user_id).sort(),[store.userId,khaimook.userId].sort())&&
   current.user_sessions.every(r=>r.revoked_at),'TR_READBACK_SESSIONS_NOT_EXACTLY_REVOKED');

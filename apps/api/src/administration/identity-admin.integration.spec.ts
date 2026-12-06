@@ -10,6 +10,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PasswordService } from '../auth/password.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { persistXpTestSession } from '../authorization/xp-test-session.fixture';
 import { IdentityAdminService } from './identity-admin.service';
 
 function authContext(companyId: string, userId: string): AuthenticatedUserContext {
@@ -56,7 +57,7 @@ test('user and role administration respects company boundaries and revokes sessi
       passwords,
       new AuditService(prisma),
     );
-    const auth = authContext(company.id, admin.id);
+    const auth = await persistXpTestSession(prisma, authContext(company.id, admin.id));
 
     const employee = await prisma.employee.create({
       data: {

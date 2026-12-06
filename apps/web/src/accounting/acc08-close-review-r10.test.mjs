@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {closeReviewSelection as select} from './acc08-close-review.ts';
+const amount='90071992547409.93',pin='a'.repeat(64);
+const p={id:'P',companyId:'C',closedAt:null},b={periodId:'P',locked:false,journalCount:2,totalDebit:amount,totalCredit:amount,balanced:true},v={periodId:'P',locked:false,evidenceFingerprint:pin,sealedJournalCount:2,totalDebit:amount,totalCredit:amount,balanced:true};
+const q=(data,time=1,extra={})=>({isSuccess:true,isFetching:false,isPaused:false,dataUpdatedAt:time,data,...extra});
+const master=()=>q({periods:[p]}),report=()=>q({balance:b}),review=()=>q(v,2);
+const check=(requested=true,m=master(),r=report(),c=review(),company='C',period='P')=>select(company,period,requested,m,r,c);
+test('fresh exact close observation agrees with current movement report and preserves review pin',()=>{const out=check();assert.equal(out.ready,true);assert.equal(out.canLock,true);assert.equal(out.facts,v);});
+test('pending paused denied or later scope/report refresh cannot use prior reviewed evidence',()=>{for(const extra of [{isFetching:true},{isPaused:true},{isSuccess:false},{dataUpdatedAt:3}]){assert.equal(check(true,q({periods:[p]},1,extra)).canLock,false);assert.equal(check(true,master(),q({balance:b},1,extra)).canLock,false);}for(const extra of [{isFetching:true},{isPaused:true},{isSuccess:false}])assert.equal(check(true,master(),report(),q(v,2,extra)).canLock,false);});
+test('scope, lock state, sealed count and exact monetary mismatches hold reviewed lock',()=>{for(const extra of [{periodId:'Q'},{locked:true},{sealedJournalCount:3},{totalDebit:'90071992547409.94',totalCredit:'90071992547409.94'},{balanced:false},{evidenceFingerprint:'bad'}])assert.equal(check(true,master(),report(),q({...v,...extra},2)).canLock,false);assert.equal(check(true,master(),report(),review(),'X').ready,false);assert.equal(check(true,master(),q({balance:{...b,locked:true}})).canLock,false);});
+test('legacy unreviewed command remains compatible only with current open period; requested stale review never downgrades',()=>{assert.equal(check(false).canLock,true);assert.equal(check(false,master(),q({balance:b},1,{isPaused:true})).canLock,false);assert.equal(check(true,master(),report(),q(undefined,2)).canLock,false);const locked={...p,closedAt:'2026-12-04T00:00:00.000Z'};assert.equal(check(false,q({periods:[locked]}),q({balance:{...b,locked:true}})).canLock,false);});

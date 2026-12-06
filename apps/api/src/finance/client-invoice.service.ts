@@ -1,16 +1,22 @@
 import { createHash } from 'node:crypto';
 
-import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { NumberSequenceService } from '../administration/number-sequence.service';
 import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { invoiceExportReconciled } from './invoice-export-integrity';
+import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
+import { renderAccountsReceivableCsv } from './accounts-receivable-csv';
+import { verifiedBillingConfirmationIds } from './client-billing-selected-confirmation';
+import { receivableBasis, type ReceivableInvoice } from './client-billing-receivable-contract';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 
 type Db = Prisma.TransactionClient | PrismaService;
+const AR_EXPORT_ROW_LIMIT = 10_000;
 type AuditContext = { auth: AuthenticatedUserContext; correlationId?: string };
 
 export type ClientInvoiceLineInput = { description: string; amount: Prisma.Decimal };
@@ -96,11 +102,35 @@ export class ClientInvoiceService {
   }
 
   async accountsReceivable(auth: AuthenticatedUserContext, projectId: string) {
-    await this.access.assertAccess(auth, projectId);
-    const rows = await this.prisma.clientInvoice.findMany({
-      where: { companyId: auth.companyId, projectId, state: 'APPROVED' },
+    // One snapshot for invoice, issuance evidence, access scope and allocations.
+    // Keep the existing JSON authorization contract; CSV retains its live authority fence.
+    return this.prisma.$transaction(tx => this.readAccountsReceivable(tx, auth, projectId),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
+  private async readAccountsReceivable(db: Db, auth: AuthenticatedUserContext, projectId: string, take?: number) {
+    await this.access.assertAccess(auth, projectId, db);
+    const rows = await db.clientInvoice.findMany({
+      where: { companyId: auth.companyId, projectId, state: { in: ['APPROVED', 'ISSUED'] } },
+      ...(take === undefined ? {} : { take }),
       select: {
         id: true,
+        companyId: true,
+        projectId: true,
+        customerId: true,
+        state: true,
+        approvalInstanceId: true,
+        billingIssuances: {
+          take: 2,
+          select: {
+            id: true, companyId: true, projectId: true, clientInvoiceId: true,
+            confirmationId: true, issuedByUserId: true, snapshotHash: true,
+            confirmation: { select: {
+              id: true, companyId: true, projectId: true, clientInvoiceId: true,
+              confirmedByUserId: true, snapshotHash: true,
+            } },
+          },
+        },
         clientInvoiceNumber: true,
         invoiceDate: true,
         dueDate: true,
@@ -110,7 +140,7 @@ export class ClientInvoiceService {
           select: { id: true, customerCode: true, customerName: true },
         },
         receiptAllocations: {
-          where: { payment: { state: 'APPROVED' } },
+          where: { payment: { state: 'APPROVED', cancelledAt: null } },
           select: { allocatedAmount: true },
         },
       },
@@ -118,9 +148,37 @@ export class ClientInvoiceService {
         { dueDate: 'asc' },
         { invoiceDate: 'asc' },
         { clientInvoiceNumber: 'asc' },
+        { id: 'asc' },
       ],
     });
-    return rows.map(({ receiptAllocations, ...row }) => {
+    type IssuanceAudit = NonNullable<ReceivableInvoice['billingIssuanceAudits']>[number];
+    const auditsByInvoice = new Map<string, IssuanceAudit[]>();
+    const issuedIds = rows.filter(row => row.state === 'ISSUED').map(row => row.id);
+    // Bounded batches avoid an N+1 query and unbounded duplicate audit retrieval.
+    // Missing or duplicated evidence (including overflow) holds the whole report.
+    for (let offset = 0; offset < issuedIds.length; offset += 500) {
+      const ids = issuedIds.slice(offset, offset + 500);
+      const audits = await db.auditLog.findMany({
+        where: { companyId: auth.companyId, entityType: 'CLIENT_INVOICE', action: 'BILLING_ISSUED', entityId: { in: ids } },
+        take: 2 * ids.length,
+        select: { companyId: true, entityType: true, entityId: true, action: true, actorUserId: true, newValues: true },
+      });
+      for (const audit of audits) {
+        const prior = auditsByInvoice.get(audit.entityId) ?? [];
+        prior.push(audit);
+        auditsByInvoice.set(audit.entityId, prior);
+      }
+    }
+    const verified = await verifiedBillingConfirmationIds(db, auth.companyId, projectId, issuedIds);
+    const balances = rows.map(source => {
+      const basis = receivableBasis({ ...source, billingConfirmationVerified: verified.has(source.id), billingIssuanceAudits: auditsByInvoice.get(source.id) ?? [] });
+      if (basis !== 'LEGACY_APPROVED' && (basis !== 'CONFIRMED_ISSUED' || source.currencyCode !== 'THB')) {
+        throw new UnprocessableEntityException({ code: 'AR_ISSUANCE_INTEGRITY_HOLD',
+          detail: 'Receivable issuance evidence is inconsistent; report withheld.' });
+      }
+      // Preserve the exact legacy public projection; never expose proof or audit pins.
+      const { id, clientInvoiceNumber, invoiceDate, dueDate, currencyCode, totalAmount, customer, receiptAllocations } = source;
+      const row = { id, clientInvoiceNumber, invoiceDate, dueDate, currencyCode, totalAmount, customer };
       const allocatedAmount = receiptAllocations.reduce(
         (sum, allocation) => sum.plus(allocation.allocatedAmount),
         new Prisma.Decimal(0),
@@ -129,7 +187,37 @@ export class ClientInvoiceService {
         ...row,
         allocatedAmount,
         outstandingAmount: row.totalAmount.minus(allocatedAmount),
+        allocations: receiptAllocations,
       };
+    });
+    // Bounded export path only. Keep ordinary JSON reporting available for investigation.
+    if (take !== undefined && !invoiceExportReconciled(balances)) {
+      throw new UnprocessableEntityException({
+        code: 'AR_EXPORT_INCONSISTENT',
+        detail: 'Invoice amounts or approved allocations do not reconcile; export withheld.',
+      });
+    }
+    return balances.map(({ allocations, ...row }) => row);
+  }
+
+  async exportAccountsReceivable(context: AuditContext, projectId: string): Promise<Buffer> {
+    return withXpAuthorityRead(this.prisma, context.auth, async ({ tx, auth }) => {
+      if (!auth.permissions.includes('finance.ar.view')) {
+        throw new ForbiddenException({ code: 'PERMISSION_DENIED' });
+      }
+      const rows = await this.readAccountsReceivable(tx, auth, projectId, AR_EXPORT_ROW_LIMIT + 1);
+      if (rows.length > AR_EXPORT_ROW_LIMIT) {
+        throw new UnprocessableEntityException({
+          code: 'AR_EXPORT_LIMIT_EXCEEDED',
+          detail: 'The Project has more receivable rows than this export supports.',
+        });
+      }
+      const csv = renderAccountsReceivableCsv(rows);
+      await this.audit.record({
+        ...context, auth, entityType: 'PROJECT', entityId: projectId, action: 'EXPORT_ACCOUNTS_RECEIVABLE',
+        newValues: { rowCount: rows.length, currencies: [...new Set(rows.map(row => row.currencyCode))].sort() },
+      }, tx);
+      return Buffer.from(csv, 'utf8');
     });
   }
 

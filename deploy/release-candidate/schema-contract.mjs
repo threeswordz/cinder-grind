@@ -1,3 +1,4 @@
+import {stripXpBillingSchema} from './xp-billing-release-contract.mjs';
 import {stripExactSuccessorSchema} from './successor-release-preflight.mjs';
 import {stripSs16ReleaseSchema,wrapSs16Mode} from './ss16-release-contract.mjs';
 import {classifySuccessorPreparation} from './purchasing-successor-schema-preparation.mjs';
@@ -253,6 +254,13 @@ function classifyPrePm02(previous,candidate){
 // Bounded outer layer. Preserve all pre-PM02 checks, including unchanged
 // synthetic classifier fixtures that have no PurchaseRequestLine model.
 export function classifySchema(previous,candidate){
+ const oldXp=stripXpBillingSchema(previous),nextXp=stripXpBillingSchema(candidate);
+ if(oldXp.present&&!nextXp.present)throw Error('XP/billing schema removal prohibited');
+ const prior=classifyThroughHrAccounting(oldXp.text,nextXp.text);
+ if(!oldXp.present&&nextXp.present)return prior==='migration-aware-sql-only'?'migration-aware-xp-billing-schema':'migration-aware-xp-billing-'+prior.slice('migration-aware-'.length);
+ return prior;
+}
+function classifyThroughHrAccounting(previous,candidate){
  const old=stripExactSuccessorSchema(previous),next=stripExactSuccessorSchema(candidate);
  if(old.present&&!next.present)throw Error('HR/accounting successor schema removal prohibited');
  if(!old.present&&next.present){

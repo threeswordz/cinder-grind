@@ -4,6 +4,8 @@ import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography,Table,TableBody,T
 import {z} from 'zod';
 import {apiRequest} from '../api/client';
 import type {CurrentUser} from '../api/auth';
+import {hasLocalAttendanceOverlap} from './hr-attendance-correction-policy';
+import {siteSourcesReady,canWriteSiteSource,assertSiteSourceReceipt,type SiteSourceAction} from './hr06-site-source-policy';
 
 type Language='en'|'th'|'zh-TW';
 const labels={
@@ -31,6 +33,9 @@ const dayValid=(day:string,period:string)=>{
 const clock=(m:number)=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
 
 export function HrSiteAttendancePanel({user}:{user:CurrentUser}){
+ return <HrSiteAttendanceScope key={JSON.stringify([user.id,user.companyId])} user={user}/>;
+}
+function HrSiteAttendanceScope({user}:{user:CurrentUser}){
  const [language,setLanguage]=useState<Language>('en');
  const [after,setAfter]=useState<string|null>(null);
  const [selected,setSelected]=useState('');
@@ -49,12 +54,12 @@ export function HrSiteAttendancePanel({user}:{user:CurrentUser}){
    <Stack direction="row" gap={1}><Button disabled={!after} onClick={()=>changePage(null)}>{t.first}</Button><Button disabled={!projects.data?.nextAfter} onClick={()=>changePage(projects.data?.nextAfter??null)}>{t.next}</Button></Stack>
    <TextField size="small" type="date" slotProps={{inputLabel:{shrink:true}}} label={t.period} value={period} onChange={e=>{setPeriod(e.target.value);setTarget(null);}}/>
    <Button disabled={!projects.isSuccess||projects.isFetching||!selectedValid||!/^\d{4}-\d{2}-(01|16)$/.test(period)} onClick={()=>setTarget({id:selected,period})}>{t.open}</Button>
-   {target&&selectedValid&&target.id===selected&&<SitePeriod key={user.id+':'+target.id+':'+target.period} user={user} projectId={target.id} period={target.period} language={language}/>}
+   {target&&selectedValid&&target.id===selected&&<SitePeriod key={JSON.stringify([user.id,user.companyId,target.id,target.period])} user={user} projectId={target.id} period={target.period} language={language} projectRevalidating={projects.isFetching}/>}
    </>}
  </Stack></Paper>;
 }
 
-function SitePeriod({user,projectId,period,language}:{user:CurrentUser;projectId:string;period:string;language:Language}){
+function SitePeriod({user,projectId,period,language,projectRevalidating}:{user:CurrentUser;projectId:string;period:string;language:Language;projectRevalidating:boolean}){
  const t=labels[language],route=periodRoute(projectId,period);
  const query=useQuery({queryKey:['hr02-site-period',user.id,user.companyId,projectId,period],queryFn:async()=>{
    const data=z.object({data:snapshotSchema.nullable()}).parse(await apiRequest<unknown>(route)).data;
@@ -65,7 +70,7 @@ function SitePeriod({user,projectId,period,language}:{user:CurrentUser;projectId
  return <Stack spacing={1}><Stack direction="row" gap={1}><Typography>{period} · {t.version} {query.data?.version??0} · {query.data?.state??'—'}</Typography><Button onClick={()=>void query.refetch()}>{t.refresh}</Button></Stack>
    {query.data?.reason&&<Typography variant="body2">{query.data.reason}</Typography>}
    {user.permissions.includes('hr.attendance.site.manage')&&query.data?.state!=='SUBMITTED'?
-     <SiteEditor key={query.data?.version??0} user={user} projectId={projectId} period={period} language={language} snapshot={query.data} revalidating={query.isFetching} onSaved={async()=>{await query.refetch();}}/>:
+     <SiteEditor key={query.data?.version??0} user={user} projectId={projectId} period={period} language={language} snapshot={query.data} revalidating={query.isFetching||projectRevalidating} onSaved={async()=>{await query.refetch();}}/>:
      <SiteRows rows={query.data?.lines.map(r=>({...r,employeeLabel:r.employee.employeeCode+' — '+r.employee.employeeName}))??[]} language={language}/>}
  </Stack>;
 }
@@ -80,45 +85,46 @@ function SiteEditor({user,projectId,period,language,snapshot,revalidating,onSave
  const [day,setDay]=useState(period),[after,setAfter]=useState<string|null>(null),[employee,setEmployee]=useState(''),[allocationId,setAllocationId]=useState(''),[start,setStart]=useState('480'),[end,setEnd]=useState('1020'),[work,setWork]=useState(''),[reason,setReason]=useState('');
  const [requestId,setRequestId]=useState(()=>crypto.randomUUID()),[busy,setBusy]=useState(false),[error,setError]=useState(false);
  const lock=useRef(false);
- const roster=useQuery({queryKey:['hr02-site-roster',user.id,user.companyId,projectId,day,after],queryFn:async()=>page(worker).parse(await apiRequest<unknown>('/hr/projects/'+encodeURIComponent(projectId)+'/attendance-roster/'+encodeURIComponent(day)+(after?'?after='+encodeURIComponent(after):''))).data,enabled:dayValid(day,period),retry:false,gcTime:0,refetchOnWindowFocus:true});
- const allocations=useQuery({queryKey:['hr02-site-allocations',user.id,user.companyId,projectId,period],queryFn:async()=>z.object({data:z.array(allocation).max(100)}).parse(await apiRequest<unknown>(route+'/allocations')).data,retry:false,gcTime:0,refetchOnWindowFocus:true});
- const selected=roster.data?.items.find(w=>w.id===employee);
+ const roster=useQuery({queryKey:['hr02-site-roster',user.id,user.companyId,projectId,day,after],queryFn:async()=>page(worker).parse(await apiRequest<unknown>('/hr/projects/'+encodeURIComponent(projectId)+'/attendance-roster/'+encodeURIComponent(day)+(after?'?after='+encodeURIComponent(after):''))).data,enabled:dayValid(day,period),retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
+ const allocations=useQuery({queryKey:['hr02-site-allocations',user.id,user.companyId,projectId,period],queryFn:async()=>z.object({data:z.array(allocation).max(100)}).parse(await apiRequest<unknown>(route+'/allocations')).data,retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
+ const sourcesReady=!revalidating&&siteSourcesReady(roster,allocations,dayValid(day,period));
+ const selected=sourcesReady?roster.data?.items.find(w=>w.id===employee):undefined;
  const applicable=allocations.data?.filter(a=>a.validFrom.slice(0,10)<=day&&a.validThrough.slice(0,10)>=day)??[];
  const changed=JSON.stringify(rows)!==JSON.stringify(initial());
+ const canWrite=(action:SiteSourceAction)=>canWriteSiteSource(action,snapshot,changed,rows.length,reason,sourcesReady&&!hasLocalAttendanceOverlap(rows));
  const resetRequest=()=>{setRequestId(crypto.randomUUID());setError(false);};
  const change=(v:DisplayLine[])=>{setRows(v);resetRequest();};
  const add=()=>{
-   if(!selected||!dayValid(day,period)||!/^\d{1,4}$/.test(start)||!/^\d{1,4}$/.test(end)||Number(start)>=Number(end)||Number(start)<0||Number(end)>1440||!work.trim()||work.trim().length>100||rows.length>=1000||allocationId&&!applicable.some(a=>a.id===allocationId))return;
+   if(lock.current||busy||!sourcesReady||!selected||!dayValid(day,period)||!/^\d{1,4}$/.test(start)||!/^\d{1,4}$/.test(end)||Number(start)>=Number(end)||Number(start)<0||Number(end)>1440||!work.trim()||work.trim().length>100||rows.length>=1000||allocationId&&!applicable.some(a=>a.id===allocationId))return;
    const line:DisplayLine={employeeId:selected.id,employeeLabel:selected.employeeCode+' — '+selected.employeeName,workDate:day,startMinute:Number(start),endMinute:Number(end),workType:work.trim(),allocationId:allocationId||null};
-   if(rows.some(r=>r.employeeId===line.employeeId&&r.workDate===line.workDate&&r.startMinute===line.startMinute&&r.endMinute===line.endMinute)){setError(true);return;}change([...rows,line]);
+   if(hasLocalAttendanceOverlap([...rows,line])){setError(true);return;}change([...rows,line]);
  };
- const save=async(action:'CREATE'|'EDIT'|'SUBMIT'|'RESUBMIT')=>{
-   if(lock.current||busy||revalidating||!rows.length||roster.isError||allocations.isError)return;
-   if(action==='CREATE'&&(snapshot||!changed)||action==='EDIT'&&(!snapshot||!changed||!reason.trim())||
-      action==='SUBMIT'&&(snapshot?.state!=='DRAFT'||changed)||action==='RESUBMIT'&&(snapshot?.state!=='RETURNED'||changed))return;
+ const save=async(action:SiteSourceAction)=>{
+   if(lock.current||busy||!canWrite(action))return;
    lock.current=true;setBusy(true);setError(false);
    try{
      const body={requestId,expectedVersion:snapshot?.version??0,action,...((action==='CREATE'||action==='EDIT')?{lines:rows.map(r=>wireLine.parse(r)),...(action==='EDIT'?{reason:reason.trim()}:{})}:{})};
      const result=z.object({data:z.object({id:uuid,version:z.number().int().positive()})}).parse(await apiRequest<unknown>(route,{method:'POST',body:JSON.stringify(body)}));
-     if(result.data.version!==(snapshot?.version??0)+1)throw new Error('unexpected version');
+     assertSiteSourceReceipt(snapshot,result.data);
      await onSaved();
    }catch{setError(true);}
    finally{lock.current=false;setBusy(false);}
  };
+ if(roster.isError||allocations.isError)return <Alert severity="warning">{t.error}</Alert>;
  return <Stack spacing={2}>
-   {roster.isError||allocations.isError?<Alert severity="warning">{t.error}</Alert>:<>
+   <>
    <TextField size="small" type="date" slotProps={{inputLabel:{shrink:true}}} label={t.day} value={day} disabled={busy} onChange={e=>{setDay(e.target.value);setEmployee('');setAllocationId('');setAfter(null);}}/>
    <TextField select size="small" label={t.employee} disabled={busy||!roster.isSuccess||roster.isFetching} value={selected?employee:''} onChange={e=>setEmployee(e.target.value)}><MenuItem value="">—</MenuItem>{roster.data?.items.map(w=><MenuItem key={w.id} value={w.id}>{w.employeeCode} — {w.employeeName}</MenuItem>)}</TextField>
    <Stack direction="row" gap={1}><Button disabled={busy||!after} onClick={()=>{setAfter(null);setEmployee('');}}>{t.first}</Button><Button disabled={busy||!roster.data?.nextAfter} onClick={()=>{setAfter(roster.data?.nextAfter??null);setEmployee('');}}>{t.next}</Button></Stack>
    <Stack direction={{xs:'column',sm:'row'}} gap={1}><TextField size="small" type="number" label={t.start} value={start} disabled={busy} onChange={e=>setStart(e.target.value)}/><TextField size="small" type="number" label={t.end} value={end} disabled={busy} onChange={e=>setEnd(e.target.value)}/><TextField size="small" label={t.work} value={work} disabled={busy} inputProps={{maxLength:100}} onChange={e=>setWork(e.target.value)}/></Stack>
-   <TextField select size="small" label={t.allocation} disabled={busy||!allocations.isSuccess} value={applicable.some(a=>a.id===allocationId)?allocationId:''} onChange={e=>setAllocationId(e.target.value)}><MenuItem value="">{t.same}</MenuItem>{applicable.map(a=><MenuItem key={a.id} value={a.id}>{a.targetProject.projectCode} — {a.targetProject.projectName}</MenuItem>)}</TextField>
-   <Button disabled={busy||!selected||!dayValid(day,period)||!allocations.isSuccess||roster.isFetching||allocations.isFetching||!work.trim()} onClick={add}>{t.add}</Button>
-   </>}
+   <TextField select size="small" label={t.allocation} disabled={busy||!sourcesReady} value={applicable.some(a=>a.id===allocationId)?allocationId:''} onChange={e=>setAllocationId(e.target.value)}><MenuItem value="">{t.same}</MenuItem>{applicable.map(a=><MenuItem key={a.id} value={a.id}>{a.targetProject.projectCode} — {a.targetProject.projectName}</MenuItem>)}</TextField>
+   <Button disabled={busy||!sourcesReady||!selected||!work.trim()} onClick={add}>{t.add}</Button>
+   </>
    <SiteRows rows={rows} language={language} onRemove={busy?undefined:i=>change(rows.filter((_,j)=>i!==j))}/>
    {error&&<Alert severity="warning">{t.error}</Alert>}
    {snapshot&&changed&&<TextField label={t.reason} disabled={busy} value={reason} inputProps={{maxLength:1000}} onChange={e=>{setReason(e.target.value);resetRequest();}}/>}
    {changed&&<Alert severity="info">{t.unsaved}</Alert>}
-   <Stack direction="row" gap={1}><Button variant="contained" disabled={busy||revalidating||!changed||!rows.length||!!snapshot&&!reason.trim()||roster.isError||allocations.isError} onClick={()=>void save(snapshot?'EDIT':'CREATE')}>{t.save}</Button>
-   {snapshot&&<Button variant="outlined" disabled={busy||revalidating||changed||!rows.length||roster.isError||allocations.isError} onClick={()=>void save(snapshot.state==='RETURNED'?'RESUBMIT':'SUBMIT')}>{snapshot.state==='RETURNED'?t.resubmit:t.submit}</Button>}</Stack>
+   <Stack direction="row" gap={1}><Button variant="contained" disabled={busy||!canWrite(snapshot?'EDIT':'CREATE')} onClick={()=>void save(snapshot?'EDIT':'CREATE')}>{t.save}</Button>
+   {snapshot&&<Button variant="outlined" disabled={busy||!canWrite(snapshot.state==='RETURNED'?'RESUBMIT':'SUBMIT')} onClick={()=>void save(snapshot.state==='RETURNED'?'RESUBMIT':'SUBMIT')}>{snapshot.state==='RETURNED'?t.resubmit:t.submit}</Button>}</Stack>
  </Stack>;
 }

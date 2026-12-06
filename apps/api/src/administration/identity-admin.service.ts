@@ -11,6 +11,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PasswordService } from '../auth/password.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { revokeXpSecurityUsers, withXpAuthorityAdminWrite } from '../authorization/xp-authority-transaction';
 
 type AuditContext = {
   auth: AuthenticatedUserContext;
@@ -115,7 +116,8 @@ export class IdentityAdminService {
     const email = normalizeEmail(input.email);
     const passwordHash = await this.passwords.hash(input.password);
 
-    return this.prisma.$transaction(async (tx) => {
+    return withXpAuthorityAdminWrite(this.prisma, context.auth, 'admin.users.manage', async ({ tx, auth }) => {
+      context = { ...context, auth };
       await this.assertEmployeeCompany(
         tx,
         context.auth.companyId,
@@ -191,7 +193,8 @@ export class IdentityAdminService {
       });
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    return withXpAuthorityAdminWrite(this.prisma, context.auth, 'admin.users.manage', async ({ tx, auth }) => {
+      context = { ...context, auth };
       const before = await this.findUserWithClient(
         tx,
         context.auth.companyId,
@@ -227,10 +230,7 @@ export class IdentityAdminService {
         });
 
         if (input.isActive === false) {
-          await tx.userSession.updateMany({
-            where: { userId: id, revokedAt: null },
-            data: { revokedAt: new Date() },
-          });
+          await revokeXpSecurityUsers(tx, context.auth, [id], 'USER_DEACTIVATED', context.correlationId);
         }
 
         await this.audit.record(
@@ -271,7 +271,8 @@ export class IdentityAdminService {
     validatePassword(newPassword);
     const passwordHash = await this.passwords.hash(newPassword);
 
-    await this.prisma.$transaction(async (tx) => {
+    await withXpAuthorityAdminWrite(this.prisma, context.auth, 'admin.users.manage', async ({ tx, auth }) => {
+      context = { ...context, auth };
       const existing = await this.findUserWithClient(
         tx,
         context.auth.companyId,
@@ -283,10 +284,7 @@ export class IdentityAdminService {
         where: { id },
         data: { passwordHash },
       });
-      await tx.userSession.updateMany({
-        where: { userId: id, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
+      await revokeXpSecurityUsers(tx, context.auth, [id], 'PASSWORD_RESET', context.correlationId);
 
       await this.audit.record(
         {
@@ -316,7 +314,8 @@ export class IdentityAdminService {
 
     const uniqueRoleIds = [...new Set(roleIds)];
 
-    return this.prisma.$transaction(async (tx) => {
+    return withXpAuthorityAdminWrite(this.prisma, context.auth, 'admin.users.manage', async ({ tx, auth }) => {
+      context = { ...context, auth };
       const user = await this.findUserWithClient(
         tx,
         context.auth.companyId,
@@ -348,10 +347,7 @@ export class IdentityAdminService {
         });
       }
 
-      await tx.userSession.updateMany({
-        where: { userId: id, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
+      await revokeXpSecurityUsers(tx, context.auth, [id], 'USER_ROLES_REPLACED', context.correlationId);
 
       await this.audit.record(
         {
@@ -415,29 +411,32 @@ export class IdentityAdminService {
       description?: string;
     },
   ) {
-    try {
-      const role = await this.prisma.role.create({
-        data: {
-          companyId: context.auth.companyId,
-          roleCode: input.roleCode,
-          roleName: input.roleName,
-          ...(input.description ? { description: input.description } : {}),
-        },
-      });
+    return withXpAuthorityAdminWrite(this.prisma, context.auth, 'admin.roles.manage', async ({ tx, auth }) => {
+      context = { ...context, auth };
+      try {
+        const role = await tx.role.create({
+          data: {
+            companyId: context.auth.companyId,
+            roleCode: input.roleCode,
+            roleName: input.roleName,
+            ...(input.description ? { description: input.description } : {}),
+          },
+        });
 
-      await this.audit.record({
-        ...context,
-        entityType: 'ROLE',
-        entityId: role.id,
-        action: 'CREATE',
-        newValues: role,
-      });
+        await this.audit.record({
+          ...context,
+          entityType: 'ROLE',
+          entityId: role.id,
+          action: 'CREATE',
+          newValues: role,
+        }, tx);
 
-      return role;
-    } catch (error) {
-      this.throwUniqueConflict(error, 'Role code is already in use.');
-      throw error;
-    }
+        return role;
+      } catch (error) {
+        this.throwUniqueConflict(error, 'Role code is already in use.');
+        throw error;
+      }
+    });
   }
 
   async updateRole(
@@ -449,53 +448,50 @@ export class IdentityAdminService {
       isActive?: boolean;
     },
   ) {
-    const before = await this.prisma.role.findFirst({
-      where: { id, companyId: context.auth.companyId },
-    });
-    if (!before) throw this.notFound('Role');
-
-    if (input.isActive === false) {
-      const selfAssignment = await this.prisma.userRole.findFirst({
-        where: { userId: context.auth.userId, roleId: id },
-        select: { id: true },
+    return withXpAuthorityAdminWrite(this.prisma, context.auth, 'admin.roles.manage', async ({ tx, auth }) => {
+      context = { ...context, auth };
+      const before = await tx.role.findFirst({
+        where: { id, companyId: context.auth.companyId },
       });
-      if (selfAssignment) {
-        throw new ForbiddenException({
-          code: 'SELF_ROLE_DEACTIVATION_DENIED',
-          detail: 'You cannot deactivate a Role currently assigned to your own account.',
+      if (!before) throw this.notFound('Role');
+
+      if (input.isActive === false) {
+        const selfAssignment = await tx.userRole.findFirst({
+          where: { userId: context.auth.userId, roleId: id },
+          select: { id: true },
         });
+        if (selfAssignment) {
+          throw new ForbiddenException({
+            code: 'SELF_ROLE_DEACTIVATION_DENIED',
+            detail: 'You cannot deactivate a Role currently assigned to your own account.',
+          });
+        }
       }
-    }
 
-    const after = await this.prisma.role.update({
-      where: { id },
-      data: input,
-    });
-
-    if (input.isActive === false) {
-      const users = await this.prisma.userRole.findMany({
-        where: { roleId: id },
-        select: { userId: true },
+      const after = await tx.role.update({
+        where: { id },
+        data: input,
       });
-      await this.prisma.userSession.updateMany({
-        where: {
-          userId: { in: users.map((row) => row.userId) },
-          revokedAt: null,
-        },
-        data: { revokedAt: new Date() },
-      });
-    }
 
-    await this.audit.record({
-      ...context,
-      entityType: 'ROLE',
-      entityId: id,
-      action: 'UPDATE',
-      oldValues: before,
-      newValues: after,
+      if (input.isActive === false) {
+        const users = await tx.userRole.findMany({
+          where: { roleId: id },
+          select: { userId: true },
+        });
+        await revokeXpSecurityUsers(tx, context.auth, users.map((row) => row.userId), 'ROLE_DEACTIVATED', context.correlationId);
+      }
+
+      await this.audit.record({
+        ...context,
+        entityType: 'ROLE',
+        entityId: id,
+        action: 'UPDATE',
+        oldValues: before,
+        newValues: after,
+      }, tx);
+
+      return after;
     });
-
-    return after;
   }
 
   listPermissions() {
@@ -676,7 +672,8 @@ export class IdentityAdminService {
       });
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    return withXpAuthorityAdminWrite(this.prisma, context.auth, 'admin.permissions.assign', async ({ tx, auth }) => {
+      context = { ...context, auth };
       const role = await tx.role.findFirst({
         where: { id: roleId, companyId: context.auth.companyId },
       });
@@ -724,13 +721,7 @@ export class IdentityAdminService {
         where: { roleId },
         select: { userId: true },
       });
-      await tx.userSession.updateMany({
-        where: {
-          userId: { in: users.map((row) => row.userId) },
-          revokedAt: null,
-        },
-        data: { revokedAt: new Date() },
-      });
+      await revokeXpSecurityUsers(tx, context.auth, users.map((row) => row.userId), 'ROLE_PERMISSIONS_REPLACED', context.correlationId);
 
       await this.audit.record(
         {

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {SOURCE,ROLES,httpClient} from './prototype-actors.mjs';
-import {FM03_GRANTS,fm03Snapshot,digest} from './prototype-fm03-state.mjs';
+import {FM03_GRANTS,fm03Snapshot,digest,normalizeObservedAuthEpoch} from './prototype-fm03-state.mjs';
 import {receivingTables} from '../release-candidate/receiving-schema-contract.mjs';
 import {receivingCatalog,verifyReceivingCatalog} from '../release-candidate/receiving-catalog-contract.mjs';
 export {fm03Snapshot as receivingSnapshot,digest};
@@ -13,7 +13,7 @@ const canonical=v=>JSON.stringify(v,(_k,x)=>x&&typeof x==='object'&&!Array.isArr
 // exact known non-id keys explicit; missing identities fail closed rather than
 // collapsing distinct historical rows into a first undefined-id match.
 const RECEIVING_HISTORY_KEYS=Object.freeze({
- login_rate_limit_buckets:'client_key',material_plan_issue_bindings:'issue_id',
+ xp_company_authority_epoch:'company_id',login_rate_limit_buckets:'client_key',material_plan_issue_bindings:'issue_id',
  site_issue_routings:'project_id',receiving_project_policies:'project_id',
 });
 function receivingRowKey(table,row){
@@ -185,11 +185,12 @@ export async function receivingBrowserBinding(db,b,c,source,origins){
   documentType:{id:c.documentTypeId},receiptWorkflow:c.workflows.GOODS_RECEIPT,po:source.po,
   actors:Object.fromEntries(Object.entries({store:'STORE_SITE',jai:'JAI',pm:'KHAIMOOK',outsider:'FOREMAN'}).map(([k,v])=>[k,b.actors[v]]))}};
 }
-export function verifyReceivingJourneyPreservation(before,after,c,b,source,result){
+export function verifyReceivingJourneyPreservation(before,after,c,b,source,result,authEpoch){
  const f=b.fixture,loginIds=['STORE_SITE','JAI','KHAIMOOK','BEN','FOREMAN'].map(k=>b.actors[k].userId),normalized=structuredClone(after),baseline=structuredClone(before);
  // All old rows stay exact, including the completed FM03 events, signed receipt,
  // grants, encrypted HR records and old sessions. Only User login timestamps vary.
  for(const data of [baseline,normalized])data.users=data.users.map(row=>{if(!loginIds.includes(row.id))return row;const {last_login_at,updated_at,__fm03_exact_row_json,...r}=row;return r;});
+ normalizeObservedAuthEpoch(baseline,normalized,f.companyId,loginIds,authEpoch);
  verifyReceivingHistoricalRows(baseline,normalized);
  const added=t=>receivingNewRows(t,baseline[t],normalized[t]);
  const counts={role_permissions:c.addedRolePermissionIds.length,suppliers:1,cost_codes:1,wbs_elements:1,

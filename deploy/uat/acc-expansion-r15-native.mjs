@@ -1,0 +1,175 @@
+// Fresh owned hosted PG17.11 only. Actual canonical writers -> actual Nest
+// accounting readers, without registering any new operational route/provider.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+export function fixtureTarget(env) {
+  const identity=env.ERP_PG_EXPECTED_ID;
+  assert.ok(env.NODE_ENV==='test' && env.GITHUB_ACTIONS==='true' && env.RUNNER_ENVIRONMENT==='github-hosted' && env.ACC_EXPANSION_NATIVE_TEST==='YES', 'ACC_R15_DISPOSABLE_HOST_REQUIRED');
+  assert.ok(typeof identity==='string' && /^[a-f0-9]{32}$/.test(identity), 'ACC_R15_IDENTITY_REQUIRED');
+  const db='erp_acc_expansion_'+identity;
+  assert.equal(env.ERP_PG_EXPECTED_DB,db,'ACC_R15_DATABASE_REQUIRED');
+  assert.ok(env.DATABASE_URL && env.DATABASE_URL===env.ACC_EXPANSION_FIXTURE_DATABASE_URL && !env.DIRECT_URL && !env.XP_MIGRATION_DATABASE_URL,'ACC_R15_URL_PIN_REQUIRED');
+  let u;
+  try { u=new URL(env.DATABASE_URL); } catch { throw Error('ACC_R15_URL_INVALID'); }
+  assert.ok(u.protocol==='postgresql:' && u.hostname==='127.0.0.1' && u.port==='55432' && u.username==='erp_ci' && /^[a-f0-9]{48}$/.test(u.password) && u.pathname==='/'+db && u.search==='?schema=public' && !u.hash,'ACC_R15_URL_INVALID');
+  return {identity,db};
+}
+
+export async function assertFresh(db,target) {
+  const rows=await db.$queryRaw`SELECT current_database() AS db, current_user AS role,
+    (current_user=session_user) AS "sameRole", host(inet_server_addr()) AS address, inet_server_port() AS port,
+    current_setting('erp_ci.identity',true) AS identity, current_setting('server_version_num') AS version,
+    current_setting('session_replication_role') AS replication,
+    pg_has_role(session_user,d.datdba,'MEMBER') AS owner,
+    EXISTS(SELECT 1 FROM pg_trigger t WHERE t.tgrelid='public.user_roles'::regclass
+      AND t.tgname='xp_authority_runtime_guard' AND NOT t.tgisinternal AND t.tgenabled IN ('O','A')
+      AND t.tgfoid='public.xp_authority_runtime_guard()'::regprocedure) AS "guardEnabled",
+    (SELECT count(*)::int FROM public.companies) AS companies,
+    (SELECT count(*)::int FROM public.users) AS users,
+    (SELECT count(*)::int FROM public.supplier_invoices) AS invoices,
+    (SELECT count(*)::int FROM public.equipment_asset_register_versions) AS versions,
+    (SELECT count(*)::int FROM public.gl_journals) AS journals
+    FROM pg_database d WHERE d.datname=current_database()`;
+  assert.deepEqual(rows,[{db:target.db,role:'erp_ci',sameRole:true,address:'127.0.0.1',port:55432,identity:target.identity,version:'170011',replication:'origin',owner:true,guardEnabled:true,companies:0,users:0,invoices:0,versions:0,journals:0}], 'ACC_R15_FRESH_OWNED_DATABASE_REQUIRED');
+}
+
+export async function run() {
+  const target=fixtureTarget(process.env); // Before dependencies, connections, or writes.
+  const require=createRequire(new URL('../../apps/api/package.json',import.meta.url));
+  require('reflect-metadata');
+  const {NestFactory}=require('@nestjs/core');
+  const {Prisma}=require('@prisma/client');
+  const {PrismaService}=require('./dist/prisma/prisma.service.js');
+  const {AppModule}=require('./dist/app.module.js');
+  const {SessionService}=require('./dist/auth/session.service.js');
+  const {FinanceService}=require('./dist/finance/finance.service.js');
+  const {EquipmentService}=require('./dist/equipment/equipment.service.js');
+  const {EquipmentAssetRegisterService}=require('./dist/equipment/equipment-asset-register.service.js');
+  const {ApAccountingReadService}=require('./dist/accounting/ap-accounting-read.service.js');
+  const {AssetAccountingReadService}=require('./dist/accounting/asset-accounting-read.service.js');
+  const {accountingReadTransaction}=require('./dist/accounting/acc02-canonical-read-adapter.js');
+  const probe=new PrismaService();
+  try { await assertFresh(probe,target); } finally { await probe.$disconnect(); }
+  const app=await NestFactory.createApplicationContext(AppModule,{logger:false,abortOnError:false});
+  try {
+    const db=app.get(PrismaService),sessions=app.get(SessionService),finance=app.get(FinanceService),equipment=app.get(EquipmentService),register=app.get(EquipmentAssetRegisterService);
+    const ap=app.get(ApAccountingReadService),asset=app.get(AssetAccountingReadService);
+    await assertFresh(db,target);
+    console.log('ACC_R15_OWNED_PG_IDENTITY_PASS');
+    const company=await db.company.create({data:{companyCode:'SYN_ACC_R15',companyName:'Synthetic accounting source fixture'}});
+    const foreign=await db.company.create({data:{companyCode:'SYN_ACC_R15_F',companyName:'Synthetic foreign Company'}});
+    async function project(c,code) {
+      const customer=await db.customer.create({data:{companyId:c.id,customerCode:code,customerName:'Synthetic customer'}});
+      return db.project.create({data:{companyId:c.id,customerId:customer.id,projectCode:code,projectName:'Synthetic project',contractValue:'1000.00',plannedStartDate:new Date('2026-01-01'),plannedCompletionDate:new Date('2027-12-31')}});
+    }
+    const a=await project(company,'A'),b=await project(company,'B'),f=await project(foreign,'F');
+    const apView='finance.supplier_invoice.view',assetView='equipment.equipment.view';
+    async function actor(c,label,roleCode,codes,projects) {
+      const employee=await db.employee.create({data:{companyId:c.id,employeeCode:label,employeeName:'Synthetic '+label}});
+      const user=await db.user.create({data:{companyId:c.id,employeeId:employee.id,email:label+'@example.invalid',displayName:label,passwordHash:'synthetic-not-a-login'}});
+      const role=await db.role.upsert({where:{companyId_roleCode:{companyId:c.id,roleCode}},update:{},create:{companyId:c.id,roleCode,roleName:roleCode}});
+      for (const permissionCode of codes) {
+        const permission=await db.permission.findUniqueOrThrow({where:{permissionCode}});
+        await db.rolePermission.createMany({data:[{roleId:role.id,permissionId:permission.id}],skipDuplicates:true});
+      }
+      await db.userRole.create({data:{companyId:c.id,userId:user.id,roleId:role.id}});
+      await db.projectMember.createMany({data:projects.map(p=>({projectId:p.id,employeeId:employee.id,projectRole:roleCode}))});
+      const issued=await sessions.create(user),auth=await sessions.resolve(issued.sessionToken);
+      assert.ok(auth);
+      return {user,role,auth};
+    }
+    const maker=await actor(company,'maker','FINANCE_OFFICER',[apView,'finance.supplier_invoice.create','finance.supplier_invoice.submit'],[a]);
+    const checker=await actor(company,'checker','FINANCE_MANAGER',[apView,assetView,'finance.supplier_invoice.approve'],[a]);
+    const outsider=await actor(company,'outside','FINANCE_MANAGER',[apView,assetView],[b]);
+    const foreignReader=await actor(foreign,'foreign','FINANCE_MANAGER',[apView,assetView],[f]);
+    const jai=await actor(company,'jai','PROCUREMENT_OFFICER',[assetView,'equipment.equipment.manage'],[a]);
+    const workflow=await db.approvalWorkflow.create({data:{companyId:company.id,workflowCode:'SYN_AP',workflowName:'Synthetic one-step invoice approval',entityType:'SUPPLIER_INVOICE'}});
+    const step=await db.approvalStep.create({data:{approvalWorkflowId:workflow.id,stepNo:1,stepName:'Synthetic checker',requiredApprovals:1}});
+    await db.approvalStepRole.create({data:{approvalStepId:step.id,roleId:checker.role.id}});
+    const supplier=await db.supplier.create({data:{companyId:company.id,supplierCode:'SYN_AP',supplierName:'Synthetic supplier'}});
+    const amount='90071992547409.93';
+    const invoice=await finance.createInvoice({auth:maker.auth},a.id,{supplierId:supplier.id,supplierReference:'SYN-R15',invoiceDate:new Date('2026-01-01'),createKey:randomUUID(),lines:[{description:'Synthetic unlinked source; no matching claim',amount:new Prisma.Decimal(amount)}]});
+    const draft=await ap.readWithApprovalActions(checker.auth,a.id,invoice.id);
+    assert.equal(draft.current.invoiceTotal,amount);
+    assert.equal(draft.sourceAudit.invoiceState,'DRAFT');
+    assert.equal(draft.approvalActionEvidence.status,'HOLD_MISSING_APPROVAL_SOURCE');
+    await finance.submit({auth:maker.auth},invoice.id,workflow.workflowCode,randomUUID());
+    const submitted=await ap.readWithApprovalActions(checker.auth,a.id,invoice.id);
+    assert.equal(submitted.approvalActionEvidence.status,'NOT_APPROVED');
+    await assert.rejects(ap.recheckWithApprovalActions(checker.auth,a.id,invoice.id,draft),/ACC_EXPANSION_EVIDENCE_CHANGED/);
+    const approvalKey=randomUUID(),privateComment='Synthetic approval comment not for accounting evidence';
+    await finance.approve({auth:checker.auth},invoice.id,approvalKey,privateComment);
+    const approved=await ap.readWithApprovalActions(checker.auth,a.id,invoice.id);
+    const header=await db.supplierInvoice.findUniqueOrThrow({where:{id:invoice.id}});
+    const actions=await db.approvalAction.findMany({where:{approvalInstanceId:header.approvalInstanceId}});
+    assert.equal(actions.length,1); assert.equal(actions[0].actionByUserId,checker.user.id);
+    assert.equal(approved.current.invoiceTotal,amount); assert.equal(approved.sourceAudit.status,'SOURCE_RECORDED');
+    assert.equal(approved.approvalActionEvidence.status,'TERMINAL_STEP_ACTOR_CORROBORATED');
+    assert.equal(approved.approvalActionEvidence.terminalStepActorActionId,actions[0].id);
+    assert.equal(approved.approvalActionEvidence.finalActionUniquelyIdentified,false);
+    assert.equal(approved.matchApproved,false); assert.equal(approved.liabilityRecognized,false); assert.equal(approved.journalPosted,false);
+    assert.ok(!JSON.stringify(approved).includes(privateComment));
+    await assert.rejects(ap.recheckWithApprovalActions(checker.auth,a.id,invoice.id,submitted),/ACC_EXPANSION_EVIDENCE_CHANGED/);
+    await finance.approve({auth:checker.auth},invoice.id,approvalKey,privateComment);
+    assert.deepEqual(await ap.recheckWithApprovalActions(checker.auth,a.id,invoice.id,approved),approved);
+    console.log('ACC_R15_AP_CANONICAL_SOURCE_READ_PASS');
+    const type=await equipment.createType({auth:jai.auth},{equipmentTypeCode:'SYN_T',equipmentTypeName:'Synthetic tool'});
+    const tool=await equipment.createEquipment({auth:jai.auth},{equipmentTypeId:type.id,equipmentCode:'CG00001',equipmentName:'Synthetic equipment',operationalStatus:'AVAILABLE'});
+    await equipment.assign({auth:jai.auth},tool.id,{projectId:a.id,assignedFrom:new Date('2026-01-01')});
+    const initial={expectedVersionId:null,purchaseDate:'2026-01-01',acquisitionValueTHB:'90071992547409.91',evidenceReference:'Synthetic register reference; no invoice link',recordedBaseLocation:null,reason:'Synthetic initial register version'};
+    const first=await register.set({auth:jai.auth},tool.id,initial);
+    const original=await asset.readWithSourceAudit(checker.auth,tool.id);
+    assert.equal(original.current.id,first.id); assert.equal(original.current.acquisitionValueTHB,initial.acquisitionValueTHB);
+    assert.equal(original.sourceAudit.status,'SOURCE_RECORDED');
+    const second=await register.set({auth:jai.auth},tool.id,{...initial,expectedVersionId:first.id,acquisitionValueTHB:null,reason:'Synthetic unknown value correction'});
+    const corrected=await asset.readWithSourceAudit(checker.auth,tool.id);
+    assert.equal(corrected.current.id,second.id); assert.equal(corrected.current.acquisitionValueTHB,null);
+    assert.deepEqual(corrected.history.map(v=>v.id),[first.id,second.id]);
+    assert.deepEqual(corrected.sourceAudit.versionAuditPins.map(v=>v.versionId),[first.id,second.id]);
+    assert.ok(corrected.sourceAudit.versionAuditPins.every(v=>v.audit?.actorUserId===jai.user.id));
+    assert.equal(corrected.invoiceVerified,false); assert.equal(corrected.depreciationCalculated,false); assert.equal(corrected.journalPosted,false);
+    await assert.rejects(asset.recheckWithSourceAudit(checker.auth,tool.id,original),/ACC_EXPANSION_EVIDENCE_CHANGED/);
+    assert.deepEqual(await asset.recheckWithSourceAudit(checker.auth,tool.id,corrected),corrected);
+    console.log('ACC_R15_ASSET_CANONICAL_SOURCE_READ_PASS');
+    const census=async()=>({invoice:await db.supplierInvoice.findUniqueOrThrow({where:{id:invoice.id},include:{items:true}}),actions:await db.approvalAction.findMany({where:{approvalInstanceId:header.approvalInstanceId},orderBy:{id:'asc'}}),audit:await db.auditLog.findMany({where:{companyId:company.id},orderBy:{id:'asc'}}),versions:await db.$queryRaw`SELECT id,version,acquisition_value_thb::text AS amount FROM equipment_asset_register_versions WHERE equipment_id=${tool.id}::uuid ORDER BY version`,journals:await db.glJournal.count(),drafts:await db.glJournalDraft.count(),payments:await db.payment.count(),allocations:await db.supplierPaymentAllocation.count(),stock:await db.stockTransaction.count()});
+    const before=await census();
+    assert.equal(before.journals,0); assert.equal(before.drafts,0); assert.equal(before.payments,0); assert.equal(before.allocations,0); assert.equal(before.stock,0);
+    assert.deepEqual(await ap.readWithApprovalActions(checker.auth,a.id,invoice.id),approved);
+    assert.deepEqual(await asset.readWithSourceAudit(checker.auth,tool.id),corrected);
+    const denied=code=>error=>error?.getResponse?.()?.code===code;
+    await assert.rejects(ap.readWithApprovalActions(outsider.auth,a.id,invoice.id),denied('PROJECT_ACCESS_DENIED'));
+    await assert.rejects(asset.readWithSourceAudit(outsider.auth,tool.id),denied('PROJECT_ACCESS_DENIED'));
+    await assert.rejects(ap.readWithApprovalActions(foreignReader.auth,f.id,invoice.id),/ACC02_CANONICAL_SOURCE_INVALID/);
+    await assert.rejects(asset.readWithSourceAudit(foreignReader.auth,tool.id),/ACC06_CANONICAL_SOURCE_INVALID/);
+    await sessions.revoke(checker.auth);
+    await assert.rejects(ap.readWithApprovalActions(checker.auth,a.id,invoice.id),/ACC_EXPANSION_READ_DENIED/);
+    await assert.rejects(asset.readWithSourceAudit(checker.auth,tool.id),/ACC_EXPANSION_READ_DENIED/);
+    // Exercise the actual PostgreSQL guard. Unexpected success is rolled back
+    // by the explicit throw and cannot be counted as a positive result.
+    await assert.rejects(accountingReadTransaction(db,async tx=>{
+      await tx.$executeRaw`UPDATE supplier_invoices SET supplier_reference=supplier_reference WHERE id=${invoice.id}::uuid`;
+      throw Error('ACC_R15_READ_ONLY_WRITE_UNEXPECTEDLY_SUCCEEDED');
+    }),error=>error?.meta?.code==='25006' || /cannot execute UPDATE in a read-only transaction/i.test(String(error?.message)));
+    assert.deepEqual(await census(),before);
+    console.log('ACC_R15_READ_ONLY_SCOPE_REVOCATION_PASS');
+    // R16: an otherwise scoped extra APPROVE audit row with a foreign actor
+    // must never expose that actor ID or corroborate approval. This is an
+    // offline-owner malformed synthetic source, not a normal writer path.
+    // No mutation of the existing immutable receipts or operational source.
+    await db.auditLog.create({data:{companyId:company.id,entityType:'SUPPLIER_INVOICE',entityId:invoice.id,action:'APPROVE',actorUserId:foreignReader.user.id}});
+    const malformedBefore=await census();
+    await assert.rejects(ap.readWithSourceAudit(maker.auth,a.id,invoice.id),/ACC_SOURCE_AUDIT_INVALID/);
+    await assert.rejects(ap.readWithApprovalActions(maker.auth,a.id,invoice.id),/ACC_SOURCE_AUDIT_INVALID/);
+    assert.equal((await ap.read(maker.auth,a.id,invoice.id)).current.invoiceTotal,amount);
+    assert.deepEqual(await census(),malformedBefore);
+    console.log('ACC_R16_FOREIGN_AUDIT_ACTOR_DENIAL_PASS');
+  } finally { await app.close(); }
+  console.log('ACC_EXPANSION_R15_NATIVE_PASS');
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  run().catch(error=>{ console.error(error); process.exitCode=1; });
+}

@@ -20,7 +20,7 @@ import {
   checksumUploadedDocumentFile,
 } from './document-upload-storage';
 import { DocumentStorage } from './document-storage';
-import { DOCUMENT_SOURCE_VIEW_PERMISSIONS, documentSourcePermissions, isHrPrivateDocumentSource } from './document-source-permissions';
+import { DOCUMENT_SOURCE_VIEW_PERMISSIONS, documentSourcePermissions, isHrPrivateDocumentSource, isXpRootDocumentSource } from './document-source-permissions';
 import { COST_FULL_VIEW, PROJECT_SUMMARY_VIEW, QUANTITY_VIEW } from '../budget/budget-disclosure';
 
 type DocumentSourceLink = { entityType: string; entityId: string };
@@ -222,7 +222,7 @@ export class DocumentsService {
     const permitted = rows.filter((row) =>
       // An HR-private association always defeats every generic alias,
       // including a separately forged PROJECT, WBS or transaction link.
-      row.links.every(link => !isHrPrivateDocumentSource(link.entityType)) &&
+      row.links.every(link => !isHrPrivateDocumentSource(link.entityType) && !isXpRootDocumentSource(link.entityType)) &&
       (!restrictUnclassified || row.links.some((link) => Boolean(DOCUMENT_SOURCE_VIEW_PERMISSIONS[link.entityType]))) &&
       row.links.every((link) => {
         return documentSourcePermissions(link.entityType).every((permission) => auth.permissions.includes(permission));
@@ -262,7 +262,7 @@ export class DocumentsService {
     const purchaseOrderIds = [...new Set(protectedRows.flatMap(row => row.links
       .filter(link => link.entityType === 'PURCHASE_ORDER').map(link => link.entityId)))];
     const purchaseOrders = purchaseOrderIds.length ? await db.purchaseOrder.findMany({
-      where: { id: { in: purchaseOrderIds }, companyId: auth.companyId, projectId },
+      where: { id: { in: purchaseOrderIds }, companyId: auth.companyId, projectId, scopeKind: 'SINGLE_PROJECT' },
       select: { id: true },
     }) : [];
     const accessiblePurchaseOrders = new Set(purchaseOrders.map(row => row.id));
@@ -276,7 +276,7 @@ export class DocumentsService {
 
     const deliveryIds=[...new Set(protectedRows.flatMap(row=>row.links.filter(link=>link.entityType==='RECEIVING_DELIVERY').map(link=>link.entityId)))];
     if(deliveryIds.length)await receivingActor(auth,db);
-    const deliveries=deliveryIds.length?await db.receivingDelivery.findMany({where:{id:{in:deliveryIds},companyId:auth.companyId,projectId},select:{id:true}}):[];
+    const deliveries=deliveryIds.length?await db.receivingDelivery.findMany({where:{id:{in:deliveryIds},companyId:auth.companyId,projectId,xpRootId:null},select:{id:true}}):[];
     const accessibleDeliveries=new Set(deliveries.map(row=>row.id));
 
     const receiptIds = [...new Set(protectedRows.flatMap(row => row.links.filter(link => link.entityType === 'TRANSFER_RECEIPT').map(link => link.entityId)))];

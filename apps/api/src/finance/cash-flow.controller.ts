@@ -1,10 +1,12 @@
 import {
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Query,
   Req,
+  StreamableFile,
   UnprocessableEntityException,
   UseGuards,
 } from '@nestjs/common';
@@ -87,5 +89,26 @@ export class CashFlowController {
         cashFlowPeriod(fromDate, toDate),
       ),
     };
+  }
+
+  @Get('projects/:projectId/cash-flow/export')
+  @UseGuards(AuthGuard, PermissionGuard)
+  @RequirePermissions('finance.payment.view')
+  @Header('Cache-Control', 'private, no-store')
+  async exportProjectCashFlow(
+    @Req() request: AuthenticatedRequest,
+    @Param('projectId', new ParseUUIDPipe({ version: '4' })) projectId: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+  ) {
+    const csv = await this.cashFlow.exportProjectCashFlow(
+      { auth: authOf(request), ...(request.correlationId ? { correlationId: request.correlationId } : {}) },
+      projectId.toLowerCase(),
+      cashFlowPeriod(fromDate, toDate),
+    );
+    return new StreamableFile(csv, {
+      type: 'text/csv; charset=utf-8',
+      disposition: 'attachment; filename="project-cash-flow.csv"',
+    });
   }
 }

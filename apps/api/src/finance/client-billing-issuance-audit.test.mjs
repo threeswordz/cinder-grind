@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {matchesBillingIssuanceAudit} from './client-billing-issuance-audit.ts';
+const row={id:'issue',companyId:'company',clientInvoiceId:'invoice',confirmationId:'confirm',issuedByUserId:'issuer',snapshotHash:'a'.repeat(64)};
+const value={issuanceId:row.id,confirmationId:row.confirmationId,snapshotHash:row.snapshotHash,glPosted:false};
+const audit={companyId:row.companyId,entityType:'CLIENT_INVOICE',entityId:row.clientInvoiceId,action:'BILLING_ISSUED',actorUserId:row.issuedByUserId,newValues:value};
+test('exact durable issuance audit is accepted',()=>assert.equal(matchesBillingIssuanceAudit(row,[audit]),true));
+test('missing, duplicate or contradictory audits are held',()=>{for(const a of [[],[audit,audit],[audit,{...audit,actorUserId:'other'}]])assert.equal(matchesBillingIssuanceAudit(row,a),false);});
+test('wrong company, invoice, entity, action or actor is held',()=>{for(const field of ['companyId','entityId','entityType','action','actorUserId'])assert.equal(matchesBillingIssuanceAudit(row,[{...audit,[field]:'other'}]),false);});
+test('altered issuance, confirmation, snapshot or posting claim is held',()=>{for(const delta of [{issuanceId:'other'},{confirmationId:'other'},{snapshotHash:'b'.repeat(64)},{glPosted:true},{glPosted:'false'},{extra:true}])assert.equal(matchesBillingIssuanceAudit(row,[{...audit,newValues:{...value,...delta}}]),false);});
+test('missing or ambiguous payload shape is held without invoking getters',()=>{for(const v of [null,[],{},Object.create(value),{...value,get issuanceId(){throw Error('must not execute');}},Object.fromEntries(Object.entries(value).filter(([k])=>k!=='glPosted'))])assert.equal(matchesBillingIssuanceAudit(row,[{...audit,newValues:v}]),false);});

@@ -2,6 +2,7 @@ import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 
 import { DocumentStorage } from '../documents/document-storage';
 import { PrismaService } from '../prisma/prisma.service';
+import { RELEASE_BUILD_IDENTITY, type ReleaseBuildIdentity } from './release-build-identity';
 
 export type LivenessStatus = {
   status: 'ok';
@@ -11,6 +12,7 @@ export type LivenessStatus = {
 export type HealthStatus = LivenessStatus & {
   database: 'ok';
   documentStorage: 'ok';
+  release?: ReleaseBuildIdentity;
 };
 
 @Injectable()
@@ -54,6 +56,7 @@ export class HealthService {
       status: 'ok',
       database: 'ok',
       documentStorage: 'ok',
+      ...(RELEASE_BUILD_IDENTITY ? { release: RELEASE_BUILD_IDENTITY } : {}),
       timestamp: new Date().toISOString(),
     };
   }

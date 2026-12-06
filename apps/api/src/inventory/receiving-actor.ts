@@ -9,5 +9,7 @@ export async function receivingActor(auth:AuthenticatedUserContext,db:ReceivingD
  const roles=session?.user.userRoles.filter(r=>r.role.isActive&&r.role.companyId===auth.companyId).map(r=>r.role)??[];
  const permissions=[...new Set(roles.flatMap(r=>r.rolePermissions.map(p=>p.permission.permissionCode)))];
  if(!session||![RECEIVING+'view',...extra].every(p=>auth.permissions.includes(p)&&permissions.includes(p))||!session.user.employee?.isActive||session.user.employee.companyId!==auth.companyId)throw new ForbiddenException({code:'RECEIVING_PERMISSION_DENIED'});
- return {...auth,permissions,roleCodes:roles.map(r=>r.roleCode)};
+ // Fresh authority can narrow the request, never add capabilities or roles.
+ return {...auth,permissions:permissions.filter(p=>auth.permissions.includes(p)),
+  roleCodes:[...new Set(roles.map(r=>r.roleCode).filter(code=>auth.roleCodes.includes(code)))]};
 }

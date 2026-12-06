@@ -11,6 +11,7 @@ export type AuthenticatedUserContext = {
 
 export type AuthenticatedRequest = {
   headers: Record<string, string | string[] | undefined>;
+  rawHeaders?: readonly string[];
   socket?: { remoteAddress?: string };
   correlationId?: string;
   auth?: AuthenticatedUserContext;

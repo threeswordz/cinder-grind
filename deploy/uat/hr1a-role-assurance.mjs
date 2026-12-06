@@ -4,6 +4,9 @@ import { mkdir, lstat, realpath, open, readFile } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import { resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { logoutAndVerify } from './hr1a-logout-proof.mjs';
+import { readBoundedHrResponse } from './hr1a-bounded-response.mjs';
+import { safeHrEmploymentRevision } from './hr1a-employment-revision.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sha = /^[0-9a-f]{40}$/i;
@@ -63,11 +66,7 @@ function validateData(kind, data, companyId, employeeId) {
           Object.keys(data.employment).sort().join(',') === 'currentVersion,id,revisions' &&
           typeof data.employment.id === 'string' && Number.isInteger(data.employment.currentVersion) &&
           Array.isArray(data.employment.revisions) &&
-          data.employment.revisions.every(x => plain(x) &&
-            Object.keys(x).sort().join(',') === 'createdAt,employmentForm,endDate,id,payBasis,projectId,siteKind,startDate,version' &&
-            typeof x.id === 'string' && Number.isInteger(x.version) && x.version >= 1 &&
-            typeof x.payBasis === 'string' && typeof x.employmentForm === 'string' &&
-            typeof x.siteKind === 'string' && typeof x.startDate === 'string'))))
+          data.employment.revisions.every(safeHrEmploymentRevision))))
       fail('UNSAFE_EMPLOYMENT_PROJECTION');
     if(data.employment===null || data.employment.revisions.length===0)fail('MISSING_EMPLOYMENT_FIXTURE');
   } else if (kind === 'project') {
@@ -106,12 +105,9 @@ function hasNoStore(response) {
 }
 async function responseJson(response, requireNoStore=true) {
   if(requireNoStore && !hasNoStore(response))fail('UNSAFE_CACHE_POLICY');
-  const length = Number(response.headers.get('content-length') || '0');
-  if (length > 1048576) fail('UNBOUNDED_RESPONSE');
   const media = (response.headers.get('content-type') || '').split(';',1)[0].trim().toLowerCase();
   if (media !== 'application/json' && media !== 'application/problem+json') fail('UNEXPECTED_MEDIA');
-  const body = await response.text();
-  if (body.length > 1048576) fail('UNBOUNDED_RESPONSE');
+  const body = await readBoundedHrResponse(response);
   let parsed; try { parsed=JSON.parse(body); } catch { fail('INVALID_JSON'); }
   if(!plain(parsed) || Object.keys(parsed).join(',')!=='data') fail('UNSAFE_RESPONSE_ENVELOPE');
   return parsed;
@@ -120,14 +116,14 @@ function onlyStatus(response) {
   return response.status === 403 || response.status === 404 || response.status === 401;
 }
 export async function inspectActor({baseUrl,companyId,projectId,employeeId,key,actor,fetchImpl=fetch}) {
-  const result={function:key,status:'BLOCKED',checks:[],logoutHttpStatus:null};
+  const result={function:key,status:'BLOCKED',checks:[],logoutHttpStatus:null,revokedSessionHttpStatus:null};
   let cookie,csrf;
   const request=async(path,method='GET',body) => {
     const headers={Accept:'application/json'};
     if(cookie)headers.Cookie=cookie;
     if(csrf && method!=='GET')headers['x-csrf-token']=csrf;
     if(body!==undefined)headers['Content-Type']='application/json';
-    return fetchImpl(baseUrl+path,{method,headers,redirect:'error',signal:AbortSignal.timeout(15000),
+    return fetchImpl(baseUrl+path,{method,headers,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000),
       ...(body!==undefined?{body:JSON.stringify(body)}:{})});
   };
   try {
@@ -180,9 +176,11 @@ export async function inspectActor({baseUrl,companyId,projectId,employeeId,key,a
     result.status='FAIL_TRANSPORT_OR_BINDING';
   } finally {
     if(cookie){
-      try { result.logoutHttpStatus=(await request('/auth/logout','POST')).status; }
-      catch { result.logoutHttpStatus='FAILED'; }
-      if(result.logoutHttpStatus!==204)result.status='FAIL_LOGOUT_UNVERIFIED';
+      // Reuse the exact captured cookie; never treat a cleared client cookie as server revocation.
+      const proof=await logoutAndVerify(request);
+      result.logoutHttpStatus=proof.logoutHttpStatus;
+      result.revokedSessionHttpStatus=proof.revokedSessionHttpStatus;
+      if(!proof.verified)result.status='FAIL_LOGOUT_UNVERIFIED';
     }
   }
   return result;

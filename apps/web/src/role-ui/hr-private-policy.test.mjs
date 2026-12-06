@@ -22,3 +22,18 @@ test('explicit private reveal only permits category-known string fields', () => 
   assert.ok(hrPrivateFields.identity.includes('dateOfBirth'));
   assert.ok(hrPrivateFields.bank.includes('accountHolder'));
 });
+
+test('private projection snapshots its data and rejects inherited or accessor values', () => {
+  const input = {accountNumber:'••••'};
+  const output = safeHrPrivateValues('bank', input, true);
+  input.accountNumber = 'SYNTHETIC_SECRET';
+  assert.deepEqual(output, {accountNumber:'••••'});
+  assert.throws(() => safeHrPrivateValues('bank', Object.create({salary:'PRIVATE'}), true));
+  let called = false;
+  const accessor = Object.defineProperty({}, 'accountNumber', {enumerable:true,get(){called=true;return '••••';}});
+  assert.throws(() => safeHrPrivateValues('bank', accessor, true));
+  assert.equal(called,false);
+  assert.throws(() => safeHrPrivateValues('bank', Object.defineProperty({},'accountNumber',{value:'••••'}), true));
+  assert.throws(() => safeHrPrivateValues('bank', {[Symbol('private')]:'••••'}, true));
+  assert.throws(() => safeHrPrivateValues('unknown', {}, true));
+});

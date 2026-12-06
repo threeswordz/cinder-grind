@@ -26,7 +26,7 @@ export async function hrFixture(db: PrismaService) {
     if (permissions.length !== codes.length) throw new Error('Required migrated HR fixture capabilities are absent.');
     await db.userRole.create({ data: { companyId, userId: user.id, roleId: role.id } });
     await db.rolePermission.createMany({ data: permissions.map(p => ({ roleId: role.id, permissionId: p.id })) });
-    const session = await sessions.create(user.id), auth = await sessions.resolve(session.sessionToken);
+    const session = await sessions.create(user), auth = await sessions.resolve(session.sessionToken);
     if (!auth) throw new Error('Synthetic HR session failed.');
     return { auth, session, role, user, employee };
   };

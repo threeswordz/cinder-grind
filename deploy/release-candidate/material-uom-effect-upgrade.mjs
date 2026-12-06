@@ -37,7 +37,10 @@ async function rows() {
  return out;
 }
 async function guards(){
- return db.$queryRawUnsafe(`SELECT tgname AS name FROM pg_trigger
+ return db.$queryRawUnsafe(`SELECT tgname AS name,tgrelid::regclass::text AS relation,
+   tgfoid=to_regprocedure('public.xp_gr_ledger_final_proof()') AS xp_function,
+   tgenabled='O' AND tgtype=29 AND tgdeferrable AND tginitdeferred AND tgqual IS NULL AS exact_deferred
+   FROM pg_trigger
    WHERE ((tgrelid='public.material_uom_effect_pins'::regclass)
     OR tgrelid='public.material_uom_receipt_source_pins'::regclass
     OR tgrelid='public.material_uom_reservation_pins'::regclass
@@ -54,7 +57,7 @@ async function guards(){
     OR (tgrelid='public.material_returns'::regclass AND tgname='material_uom_return_post_proof')
     OR (tgrelid='public.stock_counts'::regclass AND tgname='material_uom_stock_count_guard')
     OR (tgrelid='public.stock_transactions'::regclass AND tgname IN ('material_uom_active_movement_guard','material_uom_copy_reversal_pin','material_uom_copy_receipt_pin','material_uom_copy_issue_pin','material_uom_copy_return_pin','material_uom_copy_transfer_pin')))
-   AND NOT tgisinternal ORDER BY tgname`);
+   AND NOT tgisinternal ORDER BY tgname,tgrelid::regclass::text`);
 }
 try{
  await db.$connect();
@@ -67,7 +70,14 @@ try{
  assert.equal(before.material_uom_transfer_source_pins.count,'0','No retrospective transfer freezes');
  assert.equal(before.material_uom_activations.count,'0','No automatic material activation');
  }
- assert.deepEqual(await guards(),[{name:'material_uom_activation_guard'},{name:'material_uom_active_movement_guard'},{name:'material_uom_active_reservation_proof'},{name:'material_uom_copy_issue_pin'},{name:'material_uom_copy_receipt_pin'},{name:'material_uom_copy_return_pin'},{name:'material_uom_copy_reversal_pin'},{name:'material_uom_copy_transfer_pin'},{name:'material_uom_effect_pin_guard'},{name:'material_uom_issue_post_proof'},{name:'material_uom_issue_source_drift_guard'},{name:'material_uom_issue_source_guard'},{name:'material_uom_receipt_post_proof'},{name:'material_uom_receipt_source_drift_guard'},{name:'material_uom_receipt_source_guard'},{name:'material_uom_reservation_fulfillment_guard'},{name:'material_uom_reservation_pin_guard'},{name:'material_uom_return_post_proof'},{name:'material_uom_stock_count_guard'},{name:'material_uom_transfer_approval_guard'},{name:'material_uom_transfer_source_drift_guard'},{name:'material_uom_transfer_source_guard'}]);
+ const installedGuards=await guards();
+ const xpGuard='xp_gr_ledger_final_proof';
+ const xpBilling=process.env.XP_BILLING_SCHEMA_UPGRADE==='YES';
+ assert.deepEqual(installedGuards.filter(row=>row.name===xpGuard),
+  xpBilling?['material_uom_effect_pins','material_uom_receipt_source_pins'].map(relation=>({
+   name:xpGuard,relation,xp_function:true,exact_deferred:true,
+  })):[],'Unexpected XP goods-receipt constraint trigger contract');
+ assert.deepEqual(installedGuards.filter(row=>row.name!==xpGuard).map(({name})=>({name})),[{name:'material_uom_activation_guard'},{name:'material_uom_active_movement_guard'},{name:'material_uom_active_reservation_proof'},{name:'material_uom_copy_issue_pin'},{name:'material_uom_copy_receipt_pin'},{name:'material_uom_copy_return_pin'},{name:'material_uom_copy_reversal_pin'},{name:'material_uom_copy_transfer_pin'},{name:'material_uom_effect_pin_guard'},{name:'material_uom_issue_post_proof'},{name:'material_uom_issue_source_drift_guard'},{name:'material_uom_issue_source_guard'},{name:'material_uom_receipt_post_proof'},{name:'material_uom_receipt_source_drift_guard'},{name:'material_uom_receipt_source_guard'},{name:'material_uom_reservation_fulfillment_guard'},{name:'material_uom_reservation_pin_guard'},{name:'material_uom_return_post_proof'},{name:'material_uom_stock_count_guard'},{name:'material_uom_transfer_approval_guard'},{name:'material_uom_transfer_source_drift_guard'},{name:'material_uom_transfer_source_guard'}]);
  const sourceLocks=await db.$queryRawUnsafe(`SELECT c.relname AS name FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE tgname='material_uom_source_activation_lock' AND NOT tgisinternal ORDER BY c.relname`);
  assert.deepEqual(sourceLocks.map(x=>x.name),['goods_receipt_items','material_issue_items','material_request_lines','material_reservations','material_return_items','material_usage_plan_lines','receiving_delivery_lines','stock_counts','stock_transfer_items']);
  if(mode==='pristine'){

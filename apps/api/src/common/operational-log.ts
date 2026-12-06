@@ -1,6 +1,30 @@
 export type OperationalLogValue = string | number | boolean;
 export type OperationalLogFields = Record<string, OperationalLogValue | undefined>;
 
+// Exception names are not trusted log text: custom errors can carry arbitrary
+// sensitive values, and accessors must not execute while handling an exception.
+const SAFE_ERROR_NAMES = new Set([
+  'Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError',
+  'EvalError', 'AggregateError', 'PrismaClientKnownRequestError',
+  'PrismaClientUnknownRequestError', 'PrismaClientRustPanicError',
+  'PrismaClientInitializationError', 'PrismaClientValidationError',
+]);
+
+export function safeOperationalErrorName(error: unknown): string {
+  try {
+    if (!(error instanceof Error)) return 'UnknownError';
+    let current: object | null = error;
+    for (let depth = 0; current && depth < 16; depth++) {
+      const descriptor = Object.getOwnPropertyDescriptor(current, 'name');
+      if (descriptor) return Object.hasOwn(descriptor, 'value') &&
+        typeof descriptor.value === 'string' && SAFE_ERROR_NAMES.has(descriptor.value)
+        ? descriptor.value : 'UnknownError';
+      current = Object.getPrototypeOf(current) as object | null;
+    }
+  } catch { /* Invalid exception objects cannot disclose log fields. */ }
+  return 'UnknownError';
+}
+
 export function safeOperationalPath(url: string | undefined): string {
   if (!url) return '';
   try {
@@ -16,8 +40,16 @@ export function buildOperationalEvent(
   timestamp = new Date().toISOString(),
 ): Record<string, OperationalLogValue> {
   const compactFields: Record<string, OperationalLogValue> = {};
-  for (const [key, value] of Object.entries(fields)) {
-    if (value !== undefined) compactFields[key] = value;
+  for (const key of Object.keys(fields)) {
+    // Envelope identity is owned by the logger, never its payload.
+    if (key === 'timestamp' || key === 'event' || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    const descriptor = Object.getOwnPropertyDescriptor(fields, key);
+    if (!descriptor || !Object.hasOwn(descriptor, 'value')) continue;
+    const value: unknown = descriptor.value;
+    if (typeof value === 'string' || typeof value === 'boolean' ||
+        (typeof value === 'number' && Number.isFinite(value))) {
+      Object.defineProperty(compactFields, key, {value, enumerable: true, writable: true, configurable: true});
+    }
   }
   return { timestamp, event, ...compactFields };
 }
@@ -57,7 +89,15 @@ export function buildRequestOperationalEvent(input: {
 }
 
 export function startupFailureReason(error: unknown): string {
-  const message = error instanceof Error ? error.message : '';
+  let message = '';
+  try {
+    if (error instanceof Error) {
+      const descriptor = Object.getOwnPropertyDescriptor(error, 'message');
+      if (descriptor && Object.hasOwn(descriptor, 'value') && typeof descriptor.value === 'string') {
+        message = descriptor.value;
+      }
+    }
+  } catch { /* Invalid exception objects cannot interrupt startup failure reporting. */ }
   if (
     message.includes('Production document storage sentinel is missing') ||
     message.includes('Production document storage sentinel is invalid') ||

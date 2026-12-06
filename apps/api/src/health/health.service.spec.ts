@@ -21,6 +21,7 @@ test('readiness reports ok when PostgreSQL and document storage are available', 
   assert.equal(result.database, 'ok');
   assert.equal(result.documentStorage, 'ok');
   assert.equal(storageChecks, 1);
+  assert.equal(result.release, undefined);
   assert.match(result.timestamp, /^\d{4}-\d{2}-\d{2}T/);
 });
 

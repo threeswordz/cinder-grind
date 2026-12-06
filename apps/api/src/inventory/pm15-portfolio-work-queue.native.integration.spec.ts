@@ -60,7 +60,7 @@ test('PM15 native HTTP authorized Company portfolio, returned PR lineage, due to
     await db.rolePermission.createMany({data:codes.map(code=>({roleId:role.id,permissionId:permissionIds.get(code)!}))});
     await db.userRole.create({data:{companyId:c,userId:user.id,roleId:role.id}});
     await db.projectMember.createMany({data:projectIds.map(projectId=>({projectId,employeeId:employee.id,projectRole:roleCode}))});
-    const session=await sessions.create(user.id);
+    const session=await sessions.create(user);
     const auth={companyId:c,userId:user.id,sessionId:session.sessionId,email:user.email,
       displayName:user.displayName,roleCodes:[roleCode],permissions:codes,csrfTokenHash:'0'.repeat(64)} as AuthenticatedUserContext;
     return {user,employee,role,session,auth};

@@ -1,4 +1,4 @@
-import {stripExactSuccessorSchema,verifySuccessorHistoricalIncrement} from './successor-release-preflight.mjs';
+import {stripExactSuccessorSchema,stripHistoricalSuccessorSchema,verifySuccessorHistoricalIncrement} from './successor-release-preflight.mjs';
 import {stripSs16ReleaseSchema,assertSs16SourceTree,assertSs16AppliedHistory} from './ss16-release-contract.mjs';
 import {stripSuccessorSchema,successorFlags,pur12Columns} from './purchasing-successor-schema-preparation.mjs';
 import {verifiedPur12HistoricalColumns,verifiedPur07HistoricalTables} from './purchasing-successor-historical.mjs';
@@ -26,7 +26,9 @@ import {promisify} from 'node:util';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {resolve,join} from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {seedHistoricalPredecessor} from './historical-predecessor-seed.mjs';
+import {verifyXpBillingHistoricalIncrement} from './xp-billing-historical.mjs';
+import {safeHistoricalDiagnostic} from './xp-billing-historical-diagnostic.mjs';
 import {safeEnvironment} from '../uat/prototype-actors.mjs';
 import {stripReceivingSchema} from './receiving-schema-contract.mjs';
 import {receivingCatalog,verifyReceivingCatalog} from './receiving-catalog-contract.mjs';
@@ -38,11 +40,12 @@ export async function prepareReceivingUpgrade(databaseUrl){
  assert.ok(['127.0.0.1','localhost'].includes(u.hostname)&&Number(u.port)>0);assert.match(u.pathname,/^\/receiving_[a-f0-9]{32}$/);
  const temp=await mkdtemp(join(tmpdir(),'erp-receiving-predecessor-'));
  const {PrismaClient}=require('@prisma/client'),db=new PrismaClient({datasources:{db:{url:u.href}},log:[]});
+ let phase='SOURCE_CONTRACT';
  try{
   const git=async args=>(await execute('git',args,{maxBuffer:16777216})).stdout;
   const schema=await git(['show',previous+':apps/api/prisma/schema.prisma']);
   const {readFile}=await import('node:fs/promises');
-  const hrAccounting=stripExactSuccessorSchema(await readFile('apps/api/prisma/schema.prisma','utf8'));
+  const hrAccounting=stripHistoricalSuccessorSchema(await readFile('apps/api/prisma/schema.prisma','utf8'));
   assert.equal(stripExactSuccessorSchema(schema).present,false,'Pinned predecessor unexpectedly contains HR/accounting successor');
   const ss16=stripSs16ReleaseSchema(hrAccounting.text);
   assert.equal(stripSs16ReleaseSchema(schema).present,false,'Pinned predecessor unexpectedly contains SS16');
@@ -60,22 +63,15 @@ export async function prepareReceivingUpgrade(databaseUrl){
   await writeFile(join(temp,'schema.prisma'),schema,{mode:0o600});
   const names=(await git(['ls-tree','-r','--name-only',previous,'apps/api/prisma/migrations'])).trim().split('\n');
   for(const name of names){const rel=name.slice('apps/api/prisma/'.length),path=join(temp,rel);await mkdir(resolve(path,'..'),{recursive:true});await writeFile(path,await git(['show',previous+':'+name]),{mode:0o600});}
+  phase='HISTORICAL_MIGRATION';
   await execute('pnpm',['--filter','@construction-erp/api','exec','prisma','migrate','deploy','--schema',join(temp,'schema.prisma')],{env:{...safeEnvironment(),DATABASE_URL:u.href},timeout:120000,maxBuffer:2097152});
-  const tag=randomUUID(),company=await db.company.create({data:{companyCode:'RC-PRE-'+tag,companyName:'Synthetic populated receiving predecessor'}});
-  const customer=await db.customer.create({data:{companyId:company.id,customerCode:'PRE',customerName:'Synthetic predecessor customer'},select:{id:true}});
-  const supplier=await db.supplier.create({data:{companyId:company.id,supplierCode:'PRE',supplierName:'Synthetic predecessor supplier'},select:{id:true}});
-  const user=await db.user.create({data:{companyId:company.id,email:tag+'@example.invalid',displayName:'Synthetic predecessor',passwordHash:'unusable-synthetic-fixture'}});
-  const project=await db.project.create({data:{companyId:company.id,customerId:customer.id,projectCode:'PRE',projectName:'Preserved predecessor',contractValue:'0',plannedStartDate:new Date('2026-01-01'),plannedCompletionDate:new Date('2026-12-31')}});
-  const warehouse=await db.warehouse.create({data:{companyId:company.id,projectId:project.id,warehouseCode:'PRE',warehouseName:'Predecessor store',isSiteWarehouse:true}});
-  const po=await db.purchaseOrder.create({data:{companyId:company.id,projectId:project.id,supplierId:supplier.id,poNumber:'PRE-PO',createdByUserId:user.id},select:{id:true}});
-  // Genuine pre-existing unposted GR stays unbound. Its Project is never enabled by migration.
-  await db.goodsReceipt.create({data:{companyId:company.id,projectId:project.id,supplierId:supplier.id,purchaseOrderId:po.id,warehouseId:warehouse.id,receiptNumber:'PRE-GR',createdByUserId:user.id},select:{id:true}});
-  await db.dailySiteReport.create({data:{companyId:company.id,projectId:project.id,createdByUserId:user.id,reportDate:new Date('2026-11-14'),issues:{create:{issueText:'Retained issue observation before receiving'}}}});
-  async function snapshot(candidate,equipmentIds=[],hrAccountingIds=[]){
+  phase='HISTORICAL_SEED';
+  await seedHistoricalPredecessor(db,'receiving');
+  async function snapshot(candidate,equipmentIds=[],hrAccountingIds=[],xpProof={ids:[],columns:{}}){
    const result={},tables=await db.$queryRawUnsafe("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations' ORDER BY tablename");
    const identities=candidate&&successor.pur12?await verifiedPur12HistoricalColumns(db):{};
    if(candidate&&successor.pur07)await verifiedPur07HistoricalTables(db);
-   const addedCatalogIds=[...receivingCatalog,...transferCatalog,...physicalCatalog,...materialUomCatalog,...dec054Catalog,...fm02Catalog].map(p=>p.id).concat(equipmentIds,hrAccountingIds);
+   const addedCatalogIds=[...receivingCatalog,...transferCatalog,...physicalCatalog,...materialUomCatalog,...dec054Catalog,...fm02Catalog].map(p=>p.id).concat(equipmentIds,hrAccountingIds,xpProof.ids);
    for(const {tablename}of tables){
     assert.match(tablename,/^[a-z_]+$/);
     if(candidate&&tablename==='permissions')verifyMaterialUomCatalog(await db.$queryRawUnsafe('SELECT * FROM permissions WHERE id=ANY($1::uuid[])',materialUomCatalog.map(p=>p.id)),true);
@@ -92,17 +88,22 @@ export async function prepareReceivingUpgrade(databaseUrl){
     if(columns.includes('delivery_id'))assert.equal((await db.$queryRawUnsafe('SELECT count(*)::text AS n FROM goods_receipts WHERE delivery_id IS NOT NULL'))[0].n,'0','Historical GR receiving provenance must stay null');
     if(candidate&&current.present&&tablename==='purchase_request_lines')columns.push(...await verifiedPm02HistoricalColumns(db));
     if(candidate&&tablename==='purchase_orders')columns.push(...await verifiedPurchasingHistoricalColumns(db,purchasing));
-    if(candidate)columns.push(...(identities[tablename]??[]));
+    if(candidate)columns.push(...(identities[tablename]??[]),...(xpProof.columns[tablename]??[]));
     const [row]=await db.$queryRawUnsafe(`SELECT count(*)::text AS count,encode(sha256(convert_to(coalesce(string_agg((to_jsonb(t)-$1::text[])::text,E'\\n' ORDER BY (to_jsonb(t)-$1::text[])::text),''),'UTF8')),'hex') AS digest FROM "${tablename}" t ${filter?'WHERE id <> ALL($2::uuid[])':''}`,columns,...(filter?[addedCatalogIds]:[]));result[tablename]=row;
    }return result;
   }
   console.log('RECEIVING_PREDECESSOR_POPULATED_PASS');
+  phase='HISTORICAL_SNAPSHOT';
+  await verifyXpBillingHistoricalIncrement(db,undefined,false);
   const before=await snapshot(false);
   const beforeMigrations=await db.$queryRaw`SELECT migration_name,checksum FROM _prisma_migrations
     WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`;
+  phase='FORWARD_MIGRATION';
   await execute('pnpm',['prisma:migrate:deploy'],{env:{...safeEnvironment(),DATABASE_URL:u.href},timeout:120000,maxBuffer:2097152});
   console.log('RECEIVING_PREDECESSOR_FORWARD_MIGRATIONS_PASS');
   const afterMigrations=await db.$queryRaw`SELECT migration_name,checksum FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`;
+  phase='SUCCESSOR_HISTORY';
+  const xpProof=await verifyXpBillingHistoricalIncrement(db,{migrations:beforeMigrations},true);
   const hrAccountingProof=await verifySuccessorHistoricalIncrement(db,beforeMigrations,hrAccounting.present);
   assert.equal(hrAccountingProof.present,hrAccounting.present,'Exact HR/accounting historical increment must match schema');
   if(ss16.present)assertSs16AppliedHistory(beforeMigrations,afterMigrations);
@@ -112,7 +113,7 @@ export async function prepareReceivingUpgrade(databaseUrl){
   try {
     equipment=await verifyEquipmentHistoricalIncrement(db,beforeMigrations);
     await verifyEquipmentTriggerBindings(db,equipment.present);
-    after=await snapshot(true,equipment.ids,hrAccountingProof.ids);
+    after=await snapshot(true,equipment.ids,hrAccountingProof.ids,xpProof);
   }
   catch { console.log('RECEIVING_PREDECESSOR_CANDIDATE_SNAPSHOT_FAILED'); throw new Error('RECEIVING_PREDECESSOR_CANDIDATE_SNAPSHOT_FAILED'); }
   const extra=Object.keys(after).filter(name=>!Object.hasOwn(before,name));
@@ -120,7 +121,7 @@ export async function prepareReceivingUpgrade(databaseUrl){
   const changed=Object.keys(before).filter(name=>JSON.stringify(before[name])!==JSON.stringify(after[name]));
   if(changed.length)console.log('RECEIVING_PREDECESSOR_CHANGED_TABLES_'+changed.sort().join(','));
   try {
-    assertHistoricalTables(before,after,false,false,false,false,false,false,false,true,true,true,true,true,true,true,successor.pur07,equipment.present,ss16.present,hrAccountingProof.present);
+    assertHistoricalTables(before,after,false,false,false,false,false,false,false,true,true,true,true,true,true,true,successor.pur07,equipment.present,ss16.present,hrAccountingProof.present,xpProof);
   } catch(e) {
     const reason=String(e?.message??'');
     const code=reason.includes('Unexpected/partial schema addition')?'TABLE_ALLOWLIST'
@@ -132,5 +133,9 @@ export async function prepareReceivingUpgrade(databaseUrl){
     throw e;
   }
   console.log('RECEIVING_EXACT_FM03_PREDECESSOR_ALL_HISTORICAL_TABLES_GRANTS_AND_NULL_GR_LINK_PASS');
+ }catch(e){
+  console.error('RECEIVING_PREDECESSOR_FAILURE_PHASE='+phase);
+  for(const line of safeHistoricalDiagnostic(e))console.error(line);
+  throw e;
  }finally{await db.$disconnect();await rm(temp,{recursive:true,force:true});}
 }

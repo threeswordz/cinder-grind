@@ -15,6 +15,11 @@ done
 [[ "$RESTORE_RUNTIME_UID" =~ ^[0-9]+$ ]] || fail "RESTORE_RUNTIME_UID must be a numeric Unix uid"
 [[ "$RESTORE_RUNTIME_GID" =~ ^[0-9]+$ ]] || fail "RESTORE_RUNTIME_GID must be a numeric Unix gid"
 
+# Each drill uses a fresh private staging set. Never inherit or replace an
+# earlier PASS, including a dangling symlink at the receipt path.
+evidence_file="$set_dir/restore-drill-evidence.json"
+[[ ! -e "$evidence_file" && ! -L "$evidence_file" ]] || fail "restore receipt path is occupied; use a fresh private staging set"
+
 for command_name in pg_restore psql tar node pnpm find id chown; do
   command -v "$command_name" >/dev/null || fail "required command not found: $command_name"
 done
@@ -50,14 +55,39 @@ else
   mkdir -m 700 "$RESTORE_STORAGE_ROOT"
 fi
 
+# Pin the manifest consumed by the verifier, not whatever bytes happen to be
+# present when the drill ends. The operator must keep staged artifacts private
+# and unchanged throughout the drill.
+manifest_digest() {
+  node -e 'const fs=require("node:fs");if(!fs.lstatSync(process.argv[1]).isFile())process.exit(1);process.stdout.write(require("node:crypto").createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"))' "$set_dir/manifest.json"
+}
+verified_manifest_sha="$(manifest_digest)"
 EXPECTED_RECOVERY_RELEASE_COMMIT="$RELEASE_COMMIT" EXPECTED_STORAGE_DEPLOYMENT_ID="$STORAGE_DEPLOYMENT_ID" bash "$RECOVERY_DIR/verify-recovery-set.sh" "$set_dir"
+[[ "$(manifest_digest)" == "$verified_manifest_sha" ]] || fail "recovery manifest changed during verification"
+
+assert_xp_check_keyless_archive "$set_dir/database.dump"
 
 DATABASE_URL="$RESTORE_DATABASE_URL" DEPLOYMENT_MODE=fresh node apps/api/scripts/verify-production-target.mjs
 
-started_epoch="$(date +%s)"
-started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# Capture epoch and ISO representation in one UTC clock sample. Separate date
+# calls can straddle a second and invalidate the exact receipt duration join.
+started_sample="$(date -u '+%s %Y-%m-%dT%H:%M:%SZ')"
+read -r started_epoch started_at <<< "$started_sample"
+[[ "$started_epoch" =~ ^[0-9]+$ && "$started_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail "restore start clock sample invalid"
 
 PGPASSFILE="$restore_pgpass_file" pg_restore --exit-on-error --no-owner --no-privileges --dbname="$native_restore_database_url" < "$set_dir/database.dump"
+
+# A legacy archive may have no private schema. A successor restore must
+# contain an empty key table; never silently delete or reactivate restored keys.
+key_table_present="$(PGPASSFILE="$restore_pgpass_file" psql "$native_restore_database_url" --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT to_regclass('xp_check_private.signing_keys') IS NOT NULL")"
+case "$key_table_present" in
+  t)
+    key_count="$(PGPASSFILE="$restore_pgpass_file" psql "$native_restore_database_url" --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --command='SELECT count(*) FROM xp_check_private.signing_keys')"
+    [[ "$key_count" == 0 ]] || fail "XP CHECK restored signing key table must be empty"
+    ;;
+  f) ;; # Pre-capability release; no key table expected.
+  *) fail "XP CHECK restored signing key table state unavailable" ;;
+esac
 
 # Never preserve archive ownership implicitly. After extraction, assign the
 # explicitly configured API runtime uid/gid (or require the operator to already
@@ -79,13 +109,36 @@ ownership_mismatch="$(
 DATABASE_URL="$RESTORE_DATABASE_URL" pnpm --filter @construction-erp/api exec prisma migrate status
 DATABASE_URL="$RESTORE_DATABASE_URL" RESTORE_STORAGE_ROOT="$RESTORE_STORAGE_ROOT" node apps/api/scripts/verify-restored-documents.mjs
 
-completed_epoch="$(date +%s)"
-completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-duration_seconds="$((completed_epoch - started_epoch))"
-evidence_file="$set_dir/restore-drill-evidence.json"
+# This is physical recovery only: pg_restore deliberately strips ACLs.
+# Never claim that the owner connection proves restricted runtime readiness.
+# Run the separate XP runtime verification after separately authorized ACL reconstruction.
 
-RESTORE_STARTED_AT="$started_at" RESTORE_COMPLETED_AT="$completed_at" RESTORE_DURATION_SECONDS="$duration_seconds" RESTORE_EVIDENCE_FILE="$evidence_file" node <<'NODE'
-const { writeFileSync, chmodSync } = require('node:fs');
+# Bind the physical receipt to the actual restored database and verified
+# recovery manifest. A role without identity metadata access cannot certify XP
+# recovery; do not grant it automatically. Legacy physical evidence can still
+# be produced with an explicit HOLD for XP.
+xp_restore_fingerprint=""
+if [[ -f apps/api/dist/authorization/xp-database-pair.js ]]; then
+  if ! xp_restore_fingerprint="$(DATABASE_URL="$RESTORE_DATABASE_URL" node apps/api/scripts/verify-xp-database-pair.mjs fingerprint)"; then
+    xp_restore_fingerprint=""
+  fi
+fi
+completed_sample="$(date -u '+%s %Y-%m-%dT%H:%M:%SZ')"
+read -r completed_epoch completed_at <<< "$completed_sample"
+[[ "$completed_epoch" =~ ^[0-9]+$ && "$completed_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail "restore completion clock sample invalid"
+[[ "$completed_epoch" -ge "$started_epoch" ]] || fail "restore clock moved backwards; no physical receipt produced"
+duration_seconds="$((completed_epoch - started_epoch))"
+RESTORE_STARTED_AT="$started_at" RESTORE_COMPLETED_AT="$completed_at" RESTORE_DURATION_SECONDS="$duration_seconds" RESTORE_EVIDENCE_FILE="$evidence_file" XP_RESTORE_FINGERPRINT="$xp_restore_fingerprint" RECOVERY_MANIFEST_PATH="$set_dir/manifest.json" VERIFIED_MANIFEST_SHA="$verified_manifest_sha" node <<'NODE'
+const { writeFileSync, readFileSync, lstatSync, mkdtempSync, linkSync, rmSync } = require('node:fs');
+const { dirname, join } = require('node:path');
+const { createHash } = require('node:crypto');
+const manifest = process.env.RECOVERY_MANIFEST_PATH;
+const verifiedSha = process.env.VERIFIED_MANIFEST_SHA;
+if (!/^[a-f0-9]{64}$/.test(verifiedSha || '') || !lstatSync(manifest).isFile() ||
+    createHash('sha256').update(readFileSync(manifest)).digest('hex') !== verifiedSha) {
+  console.error('Recovery manifest changed; no physical receipt produced.');
+  process.exit(1);
+}
 const evidence = {
   version: 1,
   environment: process.env.RESTORE_ENVIRONMENT,
@@ -96,9 +149,24 @@ const evidence = {
   migrationStatus: 'PASS',
   documentMetadataContentConsistency: 'PASS',
   documentRuntimeOwnership: 'PASS',
+  xpRuntimeRoleAdmission: 'PENDING_SEPARATE_VERIFICATION',
+  xpRestoreIdentitySha256: /^[a-f0-9]{64}$/.test(process.env.XP_RESTORE_FINGERPRINT||'')?process.env.XP_RESTORE_FINGERPRINT:null,
+  recoveryManifestSha256: verifiedSha,
 };
-writeFileSync(process.env.RESTORE_EVIDENCE_FILE, JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600 });
-chmodSync(process.env.RESTORE_EVIDENCE_FILE, 0o600);
+// Publish complete private bytes on the same filesystem, without replacing
+// any existing entry or following a destination link (even on a late race).
+const target = process.env.RESTORE_EVIDENCE_FILE;
+const temporary = mkdtempSync(join(dirname(target), '.restore-drill-receipt-'));
+try {
+  const pending = join(temporary, 'receipt.json');
+  writeFileSync(pending, JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+  linkSync(pending, target);
+} catch {
+  console.error('Physical restore receipt publication failed; existing evidence was not replaced.');
+  process.exitCode = 1;
+} finally {
+  rmSync(temporary, { recursive: true, force: true });
+}
 NODE
 
 cleanup_native_postgres_auth

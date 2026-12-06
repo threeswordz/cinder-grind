@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {submitSyntheticLock} from './acc08-lock-receipt.ts';
+const period={id:'P',companyId:'C',startDate:'2026-11-01T00:00:00.000Z',endDate:'2026-11-30T00:00:00.000Z',closedAt:null};
+const closed={...period,closedAt:'2026-12-04T00:00:00.000Z'};
+const pin='a'.repeat(64);
+test('exact reviewed request and matching locked receipt, date-only representation compatible',async()=>{const calls=[];await submitSyntheticLock(period,pin,async(...args)=>{calls.push(args);return {...closed,startDate:'2026-11-01',endDate:'2026-11-30'};});assert.deepEqual(calls,[['P',pin]]);});
+test('schema-valid but foreign, wrong period, date drift or unlocked receipt is not success',async()=>{for(const change of [{id:'X'},{companyId:'X'},{startDate:'2026-10-01'},{endDate:'2026-12-01'},{closedAt:null},{closedAt:'invalid'}])await assert.rejects(submitSyntheticLock(period,pin,async()=>({...closed,...change})),/ACC08_LOCK_RECEIPT_MISMATCH/);});
+test('lost response then exact reviewed replay retains original request facts',async()=>{const calls=[];let committed=false;const send=async(...args)=>{calls.push(args);if(!committed){committed=true;throw Error('lost response');}return closed;};await assert.rejects(submitSyntheticLock(period,pin,send),/lost response/);await submitSyntheticLock(period,pin,send);assert.deepEqual(calls,[['P',pin],['P',pin]]);});
+test('legacy unreviewed lock remains supported without invented pin',async()=>{await submitSyntheticLock(period,undefined,async(id,p)=>{assert.equal(id,'P');assert.equal(p,undefined);return closed;});});
+test('matching day prefix cannot hide invalid or shifted period boundaries',async()=>{for(const change of [{startDate:'2026-11-01Tinvalid'},{startDate:'2026-11-01T01:00:00.000Z'},{endDate:'2026-11-30T00:00:00+07:00'}])await assert.rejects(submitSyntheticLock(period,pin,async()=>({...closed,...change})),/ACC08_LOCK_RECEIPT_MISMATCH/);});
+test('lock time requires an exact UTC instant rather than a date-only or normalized invalid date',async()=>{for(const closedAt of ['2026-12-04','2026-02-30T00:00:00.000Z','2026-12-04T00:00:00+07:00'])await assert.rejects(submitSyntheticLock(period,pin,async()=>({...closed,closedAt})),/ACC08_LOCK_RECEIPT_MISMATCH/);});
+test('invalid reviewed period dates hold before transport',async()=>{let sent=0;for(const changes of [{startDate:'2026-02-30'},{startDate:'2026-12-01'},{endDate:'2026-11-30Tinvalid'}])await assert.rejects(submitSyntheticLock({...period,...changes},pin,async()=>{sent++;return {...closed,...changes};}),/ACC08_LOCK_RECEIPT_MISMATCH/);assert.equal(sent,0);});

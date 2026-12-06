@@ -1,0 +1,166 @@
+import {createPayrollReadinessWorkflow,createCompanyPayrollReadinessWorkflow,createCompanyRosterPayrollReadinessWorkflow,createCompanyAttendancePayrollReadinessWorkflow,createCompanyPeriodPayrollReadinessWorkflow} from './hr-payroll-readiness-workflow';
+import {readPayrollOvertimeCensus,readPayrollCompanyOvertimeCensus,type PayrollCompanyScope,type CensusScope} from './hr-payroll-census';
+import {prepareSelectedPayrollSources,type SourceSelection} from './hr-payroll-source-set';
+import {readCompanyPayrollRoster,type PayrollRosterEmployee} from './hr-payroll-roster';
+import {readCompanyPayrollAttendance} from './hr-payroll-attendance-input';
+import {readCompanyPayrollPeriodInputs} from './hr-payroll-period-input';
+import type {Prisma,PrismaClient} from '@prisma/client';
+import {readCurrentAttendanceEvidence} from './attendance-evidence';
+import {confirmedPayrollPeriod,decodePayrollEvidence,isCanonicalPayrollId} from './hr-payroll-canonical-input';
+import {preparePayrollOvertimeSource,type CapturedOvertime} from './hr-payroll-source-readiness';
+import {assertHrCaptureReadback} from './requests/hr-capture-readback';
+
+const held=(reason:string)=>({state:'HOLD' as const,reason,calculationAuthorized:false as const,exportAuthorized:false as const});
+const validScope=(scope:CensusScope)=>isCanonicalPayrollId(scope.companyId)&&isCanonicalPayrollId(scope.employeeId)&&(scope.projectId===null||isCanonicalPayrollId(scope.projectId));
+/** Internal synthetic-only same-snapshot adapter. Caller must independently
+ * authorize this exact persisted scope. No controller, grant, payroll posting,
+ * bank export, wages or entitlement calculation. Never accept client pins. */
+export async function readSyntheticPayrollOvertimeSource(tx:Prisma.TransactionClient,scope:CensusScope,revisionId:string,workDate:string){
+  if(process.env.NODE_ENV!=='test')return held('PAYROLL_ACTIVATION_HOLD');
+  const pinned=Object.freeze({...scope});
+  if(!validScope(pinned)||!isCanonicalPayrollId(revisionId))return held('PAYROLL_SOURCE_SCOPE_INVALID');
+  const {companyId,employeeId,projectId}=pinned,id=revisionId;
+  let period:ReturnType<typeof confirmedPayrollPeriod>;
+  try{period=confirmedPayrollPeriod(workDate);}catch{return held('PAYROLL_SOURCE_PERIOD_INVALID');}
+  const date=new Date(workDate+'T00:00:00.000Z');
+  const isolation=await tx.$queryRaw<{level:string}[]>`SELECT current_setting('transaction_isolation') AS level`;
+  if(isolation.length!==1||isolation[0]?.level!=='serializable')return held('PAYROLL_SOURCE_TRANSACTION_HOLD');
+  const row=await tx.hrWorkRequestRevision.findFirst({where:{id,companyId,projectId,request:{companyId,employeeId,kind:'OVERTIME'}},
+    select:{id:true,companyId:true,projectId:true,makerUserId:true,version:true,operation:true,employmentRevisionId:true,
+      request:{select:{companyId:true,employeeId:true,kind:true,currentVersion:true}},
+      employmentRevision:{select:{id:true,companyId:true,employment:{select:{companyId:true,employeeId:true}}}},
+      approvalInstance:{select:{companyId:true,entityType:true,entityId:true,approvalState:true}},
+      days:{where:{workDate:date},select:{companyId:true,revisionId:true,workDate:true,requestedOvertimeMinutes:true}}}});
+  if(!row||row.version!==row.request.currentVersion||row.approvalInstance.approvalState!=='APPROVED'||!['REQUEST','CORRECTION'].includes(row.operation))return held('REQUEST_NOT_CURRENT_APPROVED');
+  if(row.id!==id||row.companyId!==companyId||row.projectId!==projectId||!isCanonicalPayrollId(row.makerUserId)||row.request.companyId!==companyId||row.request.employeeId!==employeeId||row.request.kind!=='OVERTIME'||row.approvalInstance.companyId!==companyId||row.approvalInstance.entityType!=='HR_WORK_REQUEST_REVISION'||row.approvalInstance.entityId!==id||row.employmentRevision.id!==row.employmentRevisionId||row.employmentRevision.companyId!==companyId||row.employmentRevision.employment.companyId!==companyId||row.employmentRevision.employment.employeeId!==employeeId)return held('PAYROLL_REQUEST_SCOPE_MISMATCH');
+  const day=row.days[0],requestedMinutes=day?.requestedOvertimeMinutes;
+  if(row.days.length!==1||requestedMinutes==null||!day||day.companyId!==companyId||day.revisionId!==id||day.workDate.getTime()!==date.getTime())return held('REQUEST_DAY_MISSING');
+  const saved=await tx.hrActualOvertimeEvidence.findUnique({where:{revisionId_workDate:{revisionId:id,workDate:date}},select:{id:true,revisionId:true,companyId:true,workDate:true,actorUserId:true,requestedMinutes:true,actualMinutes:true,excessReason:true,attendancePins:true,selectedIntervals:true}});
+  if(!saved)return held('ACTUAL_EVIDENCE_MISSING');
+  let capture:CapturedOvertime;
+  try{
+    const decoded=decodePayrollEvidence(saved.attendancePins,saved.selectedIntervals);
+    assertHrCaptureReadback(saved,{companyId,revisionId:id,actorUserId:row.makerUserId,workDate:date,requestedMinutes},()=>decoded);
+    capture={id:saved.id,revisionId:saved.revisionId,companyId:saved.companyId,workDate:saved.workDate.toISOString().slice(0,10),
+      requestedMinutes:saved.requestedMinutes,actualMinutes:saved.actualMinutes,excessReason:saved.excessReason,...decoded};
+  }catch{return held('ACTUAL_EVIDENCE_MISMATCH');}
+  const current=await readCurrentAttendanceEvidence(tx,{companyId,employeeId,sourceProjectId:projectId,workDate});
+  const prepared=preparePayrollOvertimeSource({revisionId:id,version:row.version,currentVersion:row.request.currentVersion,approvalState:row.approvalInstance.approvalState,
+    operation:row.operation,companyId,employeeId,employmentRevisionId:row.employmentRevisionId,projectId,workDate,requestedMinutes},
+    capture,current.map(line=>({...line,projectId:line.sourceProjectId})));
+  return prepared.state==='SOURCE_ONLY'?{...prepared,period}:prepared;
+}
+
+/** Selected readback only: no inferred population completeness or payroll run.
+ * Reuse the exact same caller-owned serializable transaction for every pin. */
+export async function readSyntheticPayrollOvertimeSourceSet(tx:Prisma.TransactionClient,scope:CensusScope,periodStart:string,selections:readonly SourceSelection[]){
+  if(process.env.NODE_ENV!=='test')return held('PAYROLL_ACTIVATION_HOLD');
+  const pinned=Object.freeze({...scope});
+  if(!validScope(pinned))return held('PAYROLL_SOURCE_SCOPE_INVALID');
+  let period:ReturnType<typeof confirmedPayrollPeriod>;
+  try{period=confirmedPayrollPeriod(periodStart);}catch{return held('PAYROLL_SOURCE_SET_INVALID');}
+  if(period.start!==periodStart)return held('PAYROLL_SOURCE_SET_INVALID');
+  return prepareSelectedPayrollSources(selections,period,selection=>readSyntheticPayrollOvertimeSource(tx,pinned,selection.requestRevisionId,selection.workDate));
+}
+
+/** No caller-selected request IDs; enumerate the persisted scoped population.
+ * Remains internal test-only; caller must authorize exact scope first. */
+export async function readSyntheticPayrollOvertimeCensus(tx:Prisma.TransactionClient,scope:CensusScope,periodStart:string){
+  if(process.env.NODE_ENV!=='test')return held('PAYROLL_ACTIVATION_HOLD');
+  return readPayrollOvertimeCensus(tx,scope,periodStart,(pinned,selection)=>readSyntheticPayrollOvertimeSource(tx,pinned,selection.requestRevisionId,selection.workDate));
+}
+
+/** Synthetic source-custody entry; no Nest route, live grants or payroll state.
+ * The transaction runner must use an owned disposable Serializable fixture. */
+export function createSyntheticPayrollReadinessWorkflow(
+  run:<T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>Promise<T>,
+  authorize:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
+){
+  return createPayrollReadinessWorkflow(run,authorize,readSyntheticPayrollOvertimeCensus);
+}
+
+/** One authorized Company-period population; member authority is distinct.
+ * No actual payroll role is implied by either synthetic callback. */
+export function createSyntheticCompanyPayrollReadinessWorkflow(
+ run:<T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>Promise<T>,
+ authorizeCompany:(tx:Prisma.TransactionClient,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ authorizeMember:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
+){
+ return createCompanyPayrollReadinessWorkflow(run,authorizeCompany,(tx,actorId,scope,periodStart)=>
+  readPayrollCompanyOvertimeCensus(tx,scope,periodStart,
+   member=>authorizeMember(tx,actorId,member),member=>readSyntheticPayrollOvertimeCensus(tx,member,periodStart)));
+}
+
+/** Explicit synthetic Company roster custody. Employee-master authority is
+ * distinct from Company and individual Project/office OT source authority. */
+export function createSyntheticCompanyRosterPayrollReadinessWorkflow(
+ run:<T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>Promise<T>,
+ authorizeCompany:(tx:Prisma.TransactionClient,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ authorizeEmployee:(tx:Prisma.TransactionClient,actorId:string,employee:PayrollRosterEmployee)=>Promise<boolean>,
+ authorizeMember:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
+){
+ return createCompanyRosterPayrollReadinessWorkflow(run,authorizeCompany,(tx,actorId,scope,periodStart)=>
+  readCompanyPayrollRoster(tx,scope,periodStart,employee=>authorizeEmployee(tx,actorId,employee),
+   belongs=>readPayrollCompanyOvertimeCensus(tx,scope,periodStart,
+    member=>belongs(member)?authorizeMember(tx,actorId,member):Promise.resolve(false),
+    member=>readSyntheticPayrollOvertimeCensus(tx,member,periodStart))));
+}
+
+/** Same-transaction synthetic Company roster, overtime and attendance journey.
+ * No new route, real actor grant or payroll execution is authorized. */
+export function createSyntheticCompanyAttendancePayrollReadinessWorkflow(
+ run:<T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>Promise<T>,
+ authorizeCompany:(tx:Prisma.TransactionClient,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ authorizeEmployee:(tx:Prisma.TransactionClient,actorId:string,employee:PayrollRosterEmployee)=>Promise<boolean>,
+ authorizeMember:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
+){
+ return createCompanyAttendancePayrollReadinessWorkflow(run,authorizeCompany,async(tx,actorId,scope,periodStart)=>{
+  const employee=(s:PayrollRosterEmployee)=>authorizeEmployee(tx,actorId,s),member=(s:CensusScope)=>authorizeMember(tx,actorId,s);
+  const roster=await readCompanyPayrollRoster(tx,scope,periodStart,employee,
+   belongs=>readPayrollCompanyOvertimeCensus(tx,scope,periodStart,
+    s=>belongs(s)?member(s):Promise.resolve(false),s=>readSyntheticPayrollOvertimeCensus(tx,s,periodStart)));
+  return readCompanyPayrollAttendance(tx,scope,periodStart,roster,employee,member,s=>readCurrentAttendanceEvidence(tx,s));
+ });
+}
+
+/** Same-snapshot employment dates, leave, roster, OT and attendance evidence.
+ * Source observation only; no operational payroll role or route is implied. */
+export function createSyntheticCompanyPeriodPayrollReadinessWorkflow(
+ run:<T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>Promise<T>,
+ authorizeCompany:(tx:Prisma.TransactionClient,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ authorizeEmployee:(tx:Prisma.TransactionClient,actorId:string,employee:PayrollRosterEmployee)=>Promise<boolean>,
+ authorizeMember:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
+){
+ return createCompanyPeriodPayrollReadinessWorkflow(run,authorizeCompany,async(tx,actorId,scope,periodStart)=>{
+  const employee=(s:PayrollRosterEmployee)=>authorizeEmployee(tx,actorId,s),member=(s:CensusScope)=>authorizeMember(tx,actorId,s);
+  const roster=await readCompanyPayrollRoster(tx,scope,periodStart,employee,
+   belongs=>readPayrollCompanyOvertimeCensus(tx,scope,periodStart,
+    s=>belongs(s)?member(s):Promise.resolve(false),s=>readSyntheticPayrollOvertimeCensus(tx,s,periodStart)));
+  const attendance=await readCompanyPayrollAttendance(tx,scope,periodStart,roster,employee,member,s=>readCurrentAttendanceEvidence(tx,s));
+  return readCompanyPayrollPeriodInputs(tx,scope,periodStart,attendance,employee,member);
+ });
+}
+
+/** R15 owned disposable PostgreSQL entry to the existing canonical source
+ * workflow. No actual HR role/route is admitted. The Coordinator's native
+ * runner must own the database and independently verify its identity. */
+export function createOwnedCompanyPeriodPayrollReadinessWorkflow(
+ client:Pick<PrismaClient,'$transaction'>,identity:string,
+ authorizeCompany:(tx:Prisma.TransactionClient,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ authorizeEmployee:(tx:Prisma.TransactionClient,actorId:string,employee:PayrollRosterEmployee)=>Promise<boolean>,
+ authorizeMember:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
+){
+ if(process.env.NODE_ENV!=='test'||process.env.HR_PAYROLL_NATIVE_TEST!=='YES'||!(/^[a-f0-9]{32}$/.test(identity)))throw Error('HR_PAYROLL_NATIVE_NOT_ADMITTED');
+ const run=<T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>client.$transaction(async tx=>{
+  if(process.env.NODE_ENV!=='test'||process.env.HR_PAYROLL_NATIVE_TEST!=='YES')throw Error('HR_PAYROLL_NATIVE_NOT_ADMITTED');
+  await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+  const rows=await tx.$queryRaw<{name:string;role:string;identity:string|null;version:string;host:string|null;port:number|null;isolation:string;readOnly:string}[]>`
+   SELECT current_database() AS name,current_user AS role,current_setting('erp_ci.identity',true) AS identity,
+   current_setting('server_version_num') AS version,host(inet_server_addr()) AS host,inet_server_port() AS port,
+   current_setting('transaction_isolation') AS isolation,current_setting('transaction_read_only') AS "readOnly"`;
+  const r=rows[0];
+  if(rows.length!==1||!r||r.name!=='erp_hr_payroll_r15_'+identity||r.role!=='erp_ci'||r.identity!==identity||r.version!=='170011'||r.host!=='127.0.0.1'||r.port!==55432||r.isolation!=='serializable'||r.readOnly!=='on')throw Error('HR_PAYROLL_NATIVE_IDENTITY_HOLD');
+  return work(tx);
+ },{isolationLevel:'Serializable',maxWait:5000,timeout:30000});
+ return createSyntheticCompanyPeriodPayrollReadinessWorkflow(run,authorizeCompany,authorizeEmployee,authorizeMember);
+}

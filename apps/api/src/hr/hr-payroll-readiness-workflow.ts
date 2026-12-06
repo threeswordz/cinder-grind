@@ -1,0 +1,154 @@
+import {createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
+import {confirmedPayrollPeriod,isCanonicalPayrollId} from './hr-payroll-canonical-input';
+import type {CensusScope,PayrollCompanyScope,readPayrollCompanyOvertimeCensus} from './hr-payroll-census';
+import type {SourceOnly,SourcePeriod} from './hr-payroll-source-set';
+
+type Census={state:string;reason?:string;period?:SourcePeriod;rows?:readonly SourceOnly[];observedRequestDays?:number;currentApprovedRequestDayCoverage?:boolean;sourceCompletenessConfirmed?:boolean;calculationAuthorized:false;exportAuthorized:false};
+type Snapshot={binding:Buffer;source:Buffer};
+const flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false,postingAuthorized:false} as const;
+const hold=(reason:string)=>({state:'HOLD' as const,reason,...flags});
+const receipt=(requestId:string,verifyOnly:boolean)=>Object.freeze({state:verifyOnly?'SYNTHETIC_SOURCE_VERIFIED' as const:'SYNTHETIC_SOURCE_SNAPSHOT' as const,requestId,...flags});
+const equal=(a:Buffer,b:Buffer)=>a.length===b.length&&timingSafeEqual(a,b);
+const validScope=(s:CensusScope)=>isCanonicalPayrollId(s.companyId)&&isCanonicalPayrollId(s.employeeId)&&(s.projectId===null||isCanonicalPayrollId(s.projectId));
+
+type ScopedCommand<S>=Readonly<{requestId:string;actorId:string;scope:S;periodStart:string}>;
+type Projection={state:'HOLD';reason:string}|{state:'SOURCE';value:unknown};
+const projectRow=(row:SourceOnly)=>[row.requestRevisionId,row.employmentRevisionId,row.actualEvidenceId,row.workDate,row.recordedActualMinutes,row.attendancePins.map(pin=>[pin.batchId,pin.revisionId,pin.version,pin.lineId])];
+/** Shared test-only custody; no payroll record or real role is created. */
+function createReadinessCustody<Tx,S>(
+ run:<T>(work:(tx:Tx)=>Promise<T>)=>Promise<T>,
+ authorize:(tx:Tx,actorId:string,scope:S)=>Promise<boolean>,
+ pin:(scope:S)=>S,valid:(scope:S)=>boolean,bindingParts:(scope:S)=>unknown[],
+ read:(tx:Tx,actorId:string,scope:S,period:SourcePeriod)=>Promise<Projection>,
+ deferReceiptLookup=false,
+){
+ if(process.env.NODE_ENV!=='test')throw Error('PAYROLL_ACTIVATION_HOLD');
+ const secret=randomBytes(32),saved=new Map<string,Snapshot>();let closed=false;
+ const available=()=>!closed&&process.env.NODE_ENV==='test';
+ const digest=(domain:string,value:unknown)=>{const bytes=Buffer.from(JSON.stringify(value),'utf8');try{return createHmac('sha256',secret).update(domain).update('\0').update(bytes).digest();}finally{bytes.fill(0);}};
+ const close=()=>{closed=true;secret.fill(0);for(const row of saved.values()){row.binding.fill(0);row.source.fill(0);}saved.clear();};
+ async function resolve(command:ScopedCommand<S>,verifyOnly:boolean){
+  if(!available())return hold('PAYROLL_ACTIVATION_HOLD');
+  const {requestId,actorId,periodStart}=command,scope=pin(command.scope);
+  if(!isCanonicalPayrollId(requestId)||!isCanonicalPayrollId(actorId)||!valid(scope))return hold('PAYROLL_READINESS_SCOPE_INVALID');
+  let period:SourcePeriod;
+  try{period=confirmedPayrollPeriod(periodStart);}catch{return hold('PAYROLL_READINESS_PERIOD_INVALID');}
+  if(period.start!==periodStart)return hold('PAYROLL_READINESS_PERIOD_INVALID');
+  const binding=digest('synthetic-readiness-binding-v1',[requestId,actorId,...bindingParts(scope),period.start,period.end,period.scheduledPayDate]);
+  let source:Buffer|undefined;
+  try{
+   // Re-authorize even a known receipt; no unauthorized existence oracle.
+   const outcome=await run(async tx=>{
+    if(!available()||!await authorize(tx,actorId,scope)||!available())return hold('PAYROLL_READINESS_DENIED');
+    // Company authorization alone does not grant access to every member.
+    // Defer receipt existence checks until population authorization/readback.
+    if(!deferReceiptLookup){
+     const prior=saved.get(requestId);
+     if(prior&&!equal(prior.binding,binding))return hold('PAYROLL_READINESS_REPLAY_MISMATCH');
+     if(verifyOnly&&!prior)return hold('PAYROLL_READINESS_RECEIPT_UNAVAILABLE');
+     if(!prior&&saved.size>=128)return hold('PAYROLL_READINESS_CAPACITY_HOLD');
+    }
+    const result=await read(tx,actorId,scope,period);
+    if(!available())return hold('PAYROLL_ACTIVATION_HOLD');
+    if(result.state==='HOLD')return hold(result.reason);
+    source?.fill(0);source=digest('synthetic-readiness-source-v1',result.value);
+    if(!await authorize(tx,actorId,scope)||!available())return hold('PAYROLL_READINESS_DENIED');
+    return receipt(requestId,verifyOnly);
+   });
+   // Never publish before successful transaction completion. A retry can race
+   // another capture while the transaction awaits: compare synchronously here.
+   if(outcome.state==='HOLD')return outcome;
+   if(!available()||!source)return hold('PAYROLL_ACTIVATION_HOLD');
+   const prior=saved.get(requestId);
+   if(prior){if(!equal(prior.binding,binding))return hold('PAYROLL_READINESS_REPLAY_MISMATCH');if(!equal(prior.source,source))return hold('PAYROLL_READINESS_SOURCE_CHANGED');return receipt(requestId,verifyOnly);}
+   if(verifyOnly)return hold('PAYROLL_READINESS_RECEIPT_UNAVAILABLE');
+   if(saved.size>=128)return hold('PAYROLL_READINESS_CAPACITY_HOLD');
+   saved.set(requestId,{binding:Buffer.from(binding),source:Buffer.from(source)});
+   return receipt(requestId,verifyOnly);
+  }catch{return hold('PAYROLL_READINESS_TRANSACTION_HOLD');}finally{binding.fill(0);source?.fill(0);}
+ }
+ return Object.freeze({capture:(command:ScopedCommand<S>)=>resolve(command,false),verify:(command:ScopedCommand<S>)=>resolve(command,true),close});
+}
+
+/** Existing single-scope workflow, same admitted projection and receipt. */
+export function createPayrollReadinessWorkflow<Tx>(
+ run:<T>(work:(tx:Tx)=>Promise<T>)=>Promise<T>,
+ authorize:(tx:Tx,actorId:string,scope:CensusScope)=>Promise<boolean>,
+ read:(tx:Tx,scope:CensusScope,periodStart:string)=>Promise<Census>,
+){
+ return createReadinessCustody<Tx,CensusScope>(run,authorize,
+  s=>Object.freeze({companyId:s.companyId,employeeId:s.employeeId,projectId:s.projectId}),validScope,
+  s=>[s.companyId,s.employeeId,s.projectId],async(tx,_actor,scope,period)=>{
+   const result=await read(tx,scope,period.start);
+   if(result.state!=='CURRENT_APPROVED_OVERTIME_CENSUS_ONLY'||result.calculationAuthorized!==false||result.exportAuthorized!==false||result.sourceCompletenessConfirmed!==false||result.currentApprovedRequestDayCoverage!==true||!result.rows?.length||result.rows.length!==result.observedRequestDays||result.rows.length>1000||result.period?.start!==period.start||result.period.end!==period.end||result.period.scheduledPayDate!==period.scheduledPayDate)return hold('PAYROLL_READINESS_SOURCE_HOLD');
+   if(result.rows.reduce((n,row)=>n+row.attendancePins.length,0)>10000)return hold('PAYROLL_READINESS_CAPACITY_HOLD');
+   return {state:'SOURCE',value:result.rows.map(projectRow)};
+  });
+}
+/** Company population custody reuses the same transaction/replay engine.
+ * Only the explicitly authorized persisted overtime population is committed. */
+export function createCompanyPayrollReadinessWorkflow<Tx>(
+ run:<T>(work:(tx:Tx)=>Promise<T>)=>Promise<T>,
+ authorize:(tx:Tx,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ read:(tx:Tx,actorId:string,scope:PayrollCompanyScope,periodStart:string)=>ReturnType<typeof readPayrollCompanyOvertimeCensus>,
+){
+ return createReadinessCustody<Tx,PayrollCompanyScope>(run,authorize,
+  s=>Object.freeze({companyId:s.companyId}),s=>isCanonicalPayrollId(s.companyId),s=>['company-ot-population-v1',s.companyId],
+  async(tx,actor,scope,period)=>{
+   const result=await read(tx,actor,scope,period.start);
+   if(result.state==='HOLD')return hold(result.reason==='PAYROLL_READINESS_DENIED'?'PAYROLL_READINESS_DENIED':'PAYROLL_READINESS_SOURCE_HOLD');
+   if(result.state!=='COMPANY_OVERTIME_CENSUS_ONLY'||result.sourceCompletenessConfirmed!==false||result.calculationAuthorized!==false||result.exportAuthorized!==false||result.period.start!==period.start||result.period.end!==period.end||result.period.scheduledPayDate!==period.scheduledPayDate)return hold('PAYROLL_READINESS_SOURCE_HOLD');
+   return {state:'SOURCE',value:result.members.map(m=>[m.scope.employeeId,m.scope.projectId,m.rows.map(projectRow)])};
+  },true);
+}
+
+/** Separate roster-bound custody. The earlier OT-only receipt remains unchanged.
+ * Receipt lookups occur only after full Company/employee/member authorization. */
+export function createCompanyRosterPayrollReadinessWorkflow<Tx>(
+ run:<T>(work:(tx:Tx)=>Promise<T>)=>Promise<T>,
+ authorize:(tx:Tx,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ read:(tx:Tx,actorId:string,scope:PayrollCompanyScope,periodStart:string)=>ReturnType<typeof import('./hr-payroll-roster').readCompanyPayrollRoster>,
+){
+ return createReadinessCustody<Tx,PayrollCompanyScope>(run,authorize,
+  s=>Object.freeze({companyId:s.companyId}),s=>isCanonicalPayrollId(s.companyId),s=>['company-roster-source-v1',s.companyId],
+  async(tx,actor,scope,period)=>{
+   const result=await read(tx,actor,scope,period.start);
+   if(result.state==='HOLD')return hold(result.reason==='PAYROLL_READINESS_DENIED'?'PAYROLL_READINESS_DENIED':'PAYROLL_READINESS_SOURCE_HOLD');
+   if(result.state!=='COMPANY_ROSTER_SOURCE_ONLY'||result.sourceCompletenessConfirmed!==false||result.calculationAuthorized!==false||result.exportAuthorized!==false||result.period.start!==period.start||result.period.end!==period.end||result.period.scheduledPayDate!==period.scheduledPayDate||!result.roster.length||result.roster.length>1000)return hold('PAYROLL_READINESS_SOURCE_HOLD');
+   return {state:'SOURCE',value:[result.roster.map(r=>[r.employeeId,r.isActive,r.employmentId,r.currentVersion,r.revisionId,r.startDate,r.endDate,r.employmentInput,r.overtimeInput,r.attendanceInput,r.payableInput]),result.members.map(m=>[m.scope.employeeId,m.scope.projectId,m.rows.map(projectRow)])]};
+  },true);
+}
+
+/** R13 confidential roster, OT and current attendance input commitment.
+ * Source observation only; no payable completeness, durable record or grants. */
+export function createCompanyAttendancePayrollReadinessWorkflow<Tx>(
+ run:<T>(work:(tx:Tx)=>Promise<T>)=>Promise<T>,
+ authorize:(tx:Tx,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ read:(tx:Tx,actorId:string,scope:PayrollCompanyScope,periodStart:string)=>ReturnType<typeof import('./hr-payroll-attendance-input').readCompanyPayrollAttendance>,
+){
+ return createReadinessCustody<Tx,PayrollCompanyScope>(run,authorize,
+  s=>Object.freeze({companyId:s.companyId}),s=>isCanonicalPayrollId(s.companyId),s=>['company-attendance-input-v1',s.companyId],
+  async(tx,actor,scope,period)=>{
+   const result=await read(tx,actor,scope,period.start);
+   if(result.state==='HOLD')return hold(result.reason==='PAYROLL_READINESS_DENIED'?'PAYROLL_READINESS_DENIED':'PAYROLL_READINESS_SOURCE_HOLD');
+   if(result.state!=='COMPANY_ATTENDANCE_INPUTS_ONLY'||result.sourceCompletenessConfirmed!==false||result.calculationAuthorized!==false||result.exportAuthorized!==false||result.period.start!==period.start||result.period.end!==period.end||result.period.scheduledPayDate!==period.scheduledPayDate||!result.coverage.length||result.coverage.length!==result.roster.roster.length||result.coverage.length>1000||result.submitted.length+result.pending.length>10000)return hold('PAYROLL_READINESS_SOURCE_HOLD');
+   return {state:'SOURCE',value:[result.roster.roster.map(r=>[r.employeeId,r.isActive,r.employmentId,r.currentVersion,r.revisionId,r.startDate,r.endDate,r.employmentInput,r.overtimeInput,r.attendanceInput,r.payableInput]),result.roster.members.map(m=>[m.scope.employeeId,m.scope.projectId,m.rows.map(projectRow)]),result.coverage,result.submitted,result.pending]};
+  },true);
+}
+
+/** R14 source-only receipt includes recorded employment windows and leave facts. */
+export function createCompanyPeriodPayrollReadinessWorkflow<Tx>(
+ run:<T>(work:(tx:Tx)=>Promise<T>)=>Promise<T>,
+ authorize:(tx:Tx,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ read:(tx:Tx,actorId:string,scope:PayrollCompanyScope,periodStart:string)=>ReturnType<typeof import('./hr-payroll-period-input').readCompanyPayrollPeriodInputs>,
+){
+ return createReadinessCustody<Tx,PayrollCompanyScope>(run,authorize,
+  s=>Object.freeze({companyId:s.companyId}),s=>isCanonicalPayrollId(s.companyId),s=>['company-period-input-v1',s.companyId],
+  async(tx,actor,scope,period)=>{
+   const result=await read(tx,actor,scope,period.start);
+   if(result.state==='HOLD')return hold(result.reason==='PAYROLL_READINESS_DENIED'?'PAYROLL_READINESS_DENIED':'PAYROLL_READINESS_SOURCE_HOLD');
+   if(result.state!=='COMPANY_PERIOD_INPUTS_ONLY'||result.sourceCompletenessConfirmed!==false||result.calculationAuthorized!==false||result.exportAuthorized!==false||result.period.start!==period.start||result.period.end!==period.end||result.period.scheduledPayDate!==period.scheduledPayDate||!result.coverage.length||result.coverage.length!==result.inputs.roster.roster.length||result.coverage.length>1000||result.windows.length>10000||result.leave.length>10000)return hold('PAYROLL_READINESS_SOURCE_HOLD');
+   const i=result.inputs;
+   return {state:'SOURCE',value:[i.roster.roster.map(r=>[r.employeeId,r.isActive,r.employmentId,r.currentVersion,r.revisionId,r.startDate,r.endDate,r.employmentInput,r.overtimeInput,r.attendanceInput,r.payableInput]),i.roster.members.map(m=>[m.scope.employeeId,m.scope.projectId,m.rows.map(projectRow)]),i.coverage,i.submitted,i.pending,result.windows,result.leave,result.coverage]};
+  },true);
+}

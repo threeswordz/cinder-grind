@@ -100,7 +100,7 @@ export class SupplierDeliveryCaseService {
 
   private async order(auth: AuthenticatedUserContext, id: string, db: Db) {
     const order = await db.purchaseOrder.findFirst({
-      where: { id, companyId: auth.companyId },
+      where: { id, companyId: auth.companyId, scopeKind: 'SINGLE_PROJECT' },
       select: {
         id: true, companyId: true, projectId: true, supplierId: true,
         poNumber: true, revisionNo: true, cancelledAt: true,
@@ -108,9 +108,9 @@ export class SupplierDeliveryCaseService {
         approvalInstance: { select: { approvalState: true } },
       },
     });
-    if (!order) throw new NotFoundException({ code: 'SUPPLIER_CASE_PO_NOT_FOUND' });
+    if (!order || !order.projectId) throw new NotFoundException({ code: 'SUPPLIER_CASE_PO_NOT_FOUND' });
     await this.access.assertAccess(auth, order.projectId, db);
-    return order;
+    return { ...order, projectId: order.projectId };
   }
 
   private async history(companyId: string, orderId: string, db: Db) {

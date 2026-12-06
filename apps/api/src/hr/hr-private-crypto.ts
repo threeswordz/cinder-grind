@@ -1,3 +1,4 @@
+import {openHrAuthenticatedBytes} from './hr-decrypted-custody';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 
@@ -119,7 +120,6 @@ export class HrPrivateCrypto {
 
   open(serialized: string, binding: HrPrivateBinding): Buffer {
     let key: Buffer | undefined;
-    let unauthenticated: Buffer | undefined;
     try {
       const aad = bindingBytes(binding);
       const envelope = parseEnvelope(serialized);
@@ -131,12 +131,10 @@ export class HrPrivateCrypto {
       decipher.setAAD(aad); decipher.setAuthTag(tag);
       // GCM update returns unauthenticated plaintext. Do not return it until
       // final() verifies the tag, and clear the intermediate on every exit.
-      unauthenticated = decipher.update(ciphertext);
-      const final = decipher.final();
-      return Buffer.concat([unauthenticated, final]);
+      return openHrAuthenticatedBytes(decipher,ciphertext);
     } catch {
       throw unavailable();
-    } finally { key?.fill(0); unauthenticated?.fill(0); }
+    } finally { key?.fill(0); }
   }
 
   /** A keyed fingerprint avoids a public, brute-forceable hash of identity/bank

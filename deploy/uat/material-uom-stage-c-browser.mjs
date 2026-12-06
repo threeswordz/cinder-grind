@@ -12,9 +12,17 @@ async function project(p,s,id){await until(p,s,()=>[...document.querySelectorAll
 export async function stageCBrowserFixture(db){
  const plan=await db.materialUsagePlan.findFirstOrThrow({where:{issueAllocations:{some:{materialUomPlanAllocationPin:{isNot:null}}}},orderBy:{createdAt:'desc'}});
  const request=await db.materialRequest.findFirstOrThrow({where:{lines:{some:{materialUomRequestLinePins:{some:{}}}}},orderBy:{createdAt:'desc'}});
- const users=await db.user.findMany({where:{id:{in:[plan.createdByUserId,request.createdByUserId]}}});
+ assert.notEqual(plan.companyId,request.companyId);
+ // The disposable materialRequestFixture marks its session-only identities.
+ // Bind both creators to that exact marker and their own source Company.
+ const users=await db.user.findMany({
+  where:{id:{in:[plan.createdByUserId,request.createdByUserId]},passwordHash:'synthetic-session-only'},
+  select:{id:true,companyId:true,email:true,passwordHash:true}
+ });
  assert.equal(users.length,2);for(const u of users)assert.match(u.email,/@example\.invalid$/);
- return {plan,request,actors:Object.fromEntries(users.map(u=>[u.id,{userId:u.id}]))};
+ const actors=Object.fromEntries(users.map(user=>[user.id,{userId:user.id,identity:user}]));
+ for(const row of [plan,request])assert.equal(actors[row.createdByUserId]?.identity.companyId,row.companyId);
+ return {plan,request,actors};
 }
 export async function executeMaterialUomStageCBrowser(p,{api:API,web:WEB,fixture:f},db){
  demand(process.platform==='linux'&&process.env.GITHUB_ACTIONS==='true'&&API==='http://127.0.0.1:31359/api/v1'&&WEB==='http://127.0.0.1:44359','UOM_C_ORIGINS_REFUSED');
@@ -30,9 +38,14 @@ export async function executeMaterialUomStageCBrowser(p,{api:API,web:WEB,fixture
  p.listeners.add(intercept);
  try{
   for(const [kind,row]of [['plan',f.plan],['request',f.request]]){
-   phase=kind.toUpperCase();const context=(await p.send('Target.createBrowserContext')).browserContextId;
-   const session=await sessions.create(row.createdByUserId);let s;
+   const journey=kind.toUpperCase();
+   phase=journey+'_CONTEXT_CREATE';
+   const context=(await p.send('Target.createBrowserContext')).browserContextId;
+   let session,s;
    try{
+    phase=journey+'_SESSION_CREATE';
+    session=await sessions.create(f.actors[row.createdByUserId].identity);
+    phase=journey;
     await p.send('Storage.setCookies',{browserContextId:context,cookies:[{name:'erp_session',value:session.sessionToken,url:API,httpOnly:true,sameSite:'Lax'}]});
     const target=(await p.send('Target.createTarget',{url:'about:blank',browserContextId:context})).targetId;
     s=(await p.send('Target.attachToTarget',{targetId:target,flatten:true})).sessionId;
@@ -57,9 +70,14 @@ export async function executeMaterialUomStageCBrowser(p,{api:API,web:WEB,fixture
     const route=kind==='plan'?'/inventory/material-requests/':'/inventory/material-plans/';
     demand(await evaluate(p,s,async({api,path})=>{const r=await fetch(api+path,{credentials:'include'});return [403,404].includes(r.status);},{api:API,path:route+other.id}),'UOM_C_FOREIGN_SOURCE_VISIBLE');
    }finally{
-    await db.userSession.update({where:{id:session.sessionId},data:{revokedAt:new Date()}});
-    const revoked=await fetch(API+'/auth/me',{headers:{Cookie:'erp_session='+session.sessionToken}});assert.equal(revoked.status,401);await revoked.body?.cancel();
-    await p.send('Target.disposeBrowserContext',{browserContextId:context});
+    try{
+     if(session){
+      await db.userSession.update({where:{id:session.sessionId},data:{revokedAt:new Date()}});
+      const revoked=await fetch(API+'/auth/me',{headers:{Cookie:'erp_session='+session.sessionToken}});
+      await revoked.body?.cancel();
+      demand(revoked.status===401,'UOM_C_SESSION_REVOCATION_FAILED');
+     }
+    }finally{await p.send('Target.disposeBrowserContext',{browserContextId:context});}
    }
   }
   assert.equal(await db.stockTransaction.count(),effects);assert.deepEqual(violations,[]);

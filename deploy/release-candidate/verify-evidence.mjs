@@ -1,3 +1,5 @@
+import {execFileSync} from 'node:child_process';
+import {assertXpBillingRehearsalEvidence,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
 import {assertSuccessorReleaseEvidence} from './successor-release-preflight.mjs';
 import {assertEquipmentReleaseEvidence} from './equipment-successor-historical.mjs';
 import {assertPurchasingEvidence} from './purchasing-release-mode.mjs';
@@ -41,6 +43,17 @@ if (!expected || !/^[0-9a-f]{40}$/i.test(expected)) fail('exact expected release
 
 if (rehearsal.releaseCommit !== expected || recovery.releaseCommit !== expected) {
   fail('evidence release SHA does not match the exact workflow commit');
+}
+
+const hasXpBillingEvidence=rehearsal.xpBilling!==undefined||
+  rehearsal.migrationNames?.some(name=>Object.hasOwn(xpBillingMigrationBlobs,name));
+if(hasXpBillingEvidence||process.env.GITHUB_JOB==='validate'){
+  if(!/^[a-f0-9]{40}$/.test(rehearsal.previousReleaseCommit??''))fail('Invalid predecessor for XP/billing receipt');
+  const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
+  const delta=git('diff','--name-only',rehearsal.previousReleaseCommit,expected,'--','apps/api/prisma/migrations').split('\n');
+  const requiresXpBilling=Object.keys(xpBillingMigrationBlobs)
+    .some(name=>delta.includes('apps/api/prisma/migrations/'+name+'/migration.sql'));
+  assertXpBillingRehearsalEvidence(rehearsal,git('rev-parse',expected+'^{tree}'),requiresXpBilling);
 }
 
 assertSuccessorReleaseEvidence(rehearsal);

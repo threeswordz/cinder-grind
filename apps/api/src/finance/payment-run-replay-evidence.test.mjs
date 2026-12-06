@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {verifyPaymentRunReplay as verify} from './payment-run-replay-evidence.ts';
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const scope={companyId:id(1),projectId:id(2),actorUserId:id(3)};
+const run={actionKey:'run-1',members:[{paymentId:id(4)},{paymentId:id(5)}]};
+const key=(k,id)=>'RUN:'+createHash('sha256').update(JSON.stringify(['PAYMENT_RUN_V1',k,id])).digest('hex');
+const rows=()=>[{companyId:scope.companyId,userId:scope.actorUserId,actionKey:run.actionKey,actionType:'PAYMENT_RUN_SUBMIT',entityType:'PROJECT',entityId:scope.projectId,payloadHash:'a'.repeat(64)},...run.members.map(m=>({companyId:scope.companyId,userId:scope.actorUserId,actionKey:key(run.actionKey,m.paymentId),actionType:'PAYMENT_SUBMIT',entityType:'PAYMENT',entityId:m.paymentId,payloadHash:'b'.repeat(64)}))];
+test('bounded canonical query scoped by company, actor and exact group/member keys',async()=>{let calls=0;await verify(scope,run,key,async q=>{calls++;assert.deepEqual(q.where,{companyId:scope.companyId,userId:scope.actorUserId,actionKey:{in:rows().map(r=>r.actionKey)}});assert.equal(q.take,4);assert.deepEqual(Object.keys(q.select).sort(),Object.keys(rows()[0]).sort());return rows().reverse();});assert.equal(calls,1);});
+test('missing, extra, duplicate and wrong key evidence denied',async()=>{for(const r of [rows().slice(1),[...rows(),rows()[0]],[rows()[0],rows()[1],rows()[1]],[rows()[0],rows()[1],{...rows()[2],actionKey:'wrong'}]])await assert.rejects(()=>verify(scope,run,key,async()=>r),/INVALID/);});
+test('foreign scope/actor, wrong action, entity or invalid digest denied even if adapter returns them',async()=>{for(const extra of [{companyId:id(9)},{userId:id(9)},{entityId:id(9)},{entityType:'PROJECT'},{actionType:'PAYMENT_APPROVE'},{payloadHash:'not-a-hash'}]){const r=rows();Object.assign(r[1],extra);await assert.rejects(()=>verify(scope,run,key,async()=>r),/INVALID/);}});
+test('duplicate membership, malformed identities and group/member key collision rejected before query',async()=>{let reads=0;const read=async()=>{reads++;return rows();};for(const r of [{...run,members:[]},{...run,members:[run.members[0],run.members[0]]},{...run,members:[{paymentId:'bad'}]},{...run,actionKey:key(run.actionKey,run.members[0].paymentId)}]){const derive=r.actionKey.startsWith('RUN:')?()=>r.actionKey:key;await assert.rejects(()=>verify(scope,r,derive,read),/INVALID/);}assert.equal(reads,0);});
+test('adapter failure propagates, never treats absent readback as success',async()=>{await assert.rejects(()=>verify(scope,run,key,async()=>{throw Error('connection failed');}),/connection failed/);});

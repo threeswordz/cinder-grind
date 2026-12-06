@@ -225,6 +225,7 @@ jobs:
           node --check deploy/release-candidate/hr-document-schema-contract.mjs
           node --check deploy/release-candidate/legacy-fixture.mjs
           node --test deploy/release-candidate/*.test.mjs
+          node --test deploy/security/sec05-request-log-preflight.test.mjs deploy/security/sec05-incident-reconcile.test.mjs deploy/security/sec05-denial-receipt.test.mjs
           # Root-owned source fixtures remain valid; copied ownership stays exact.
           sudo --non-interactive "$(command -v node)" --test deploy/release-candidate/prototype-browser-executable.test.mjs
 
@@ -354,82 +355,7 @@ jobs:
 
           VITE_API_BASE_URL='https://erp.example.com/api/v1' node deploy/production/validate-env.mjs
 
-          cp deploy/production/.env.example /tmp/production-smoke.env
-          sed -i "s/^RELEASE_COMMIT=.*/RELEASE_COMMIT=$RELEASE_COMMIT/" /tmp/production-smoke.env
-          sed -i 's/^RECOVERY_POINT_VERIFIED=.*/RECOVERY_POINT_VERIFIED=YES/' /tmp/production-smoke.env
-          sed -i 's/^RECOVERY_POINT_REFERENCE=.*/RECOVERY_POINT_REFERENCE=ci-verified-fresh-empty-state/' /tmp/production-smoke.env
-          mkdir -p /tmp/v10-smoke-bin
-          cat > /tmp/v10-smoke-bin/curl <<'MOCK_CURL'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          output_file=""
-          url=""
-          while [[ "$#" -gt 0 ]]; do
-            case "$1" in
-              --output)
-                output_file="$2"
-                shift 2
-                ;;
-              --write-out|--proto)
-                shift 2
-                ;;
-              --silent|--show-error)
-                shift
-                ;;
-              *)
-                url="$1"
-                shift
-                ;;
-            esac
-          done
-          if [[ -z "$output_file" || -z "$url" ]]; then
-            exit 2
-          fi
-          if [[ -n "${MOCK_CURL_LOG:-}" ]]; then
-            printf '%s\n' "$url" >> "$MOCK_CURL_LOG"
-          fi
-          if [[ "${MOCK_SMOKE_MODE:-ok}" == "redirect" ]]; then
-            printf '%s' 'redirect' > "$output_file"
-            printf '302'
-            exit 0
-          fi
-          if [[ "${MOCK_SMOKE_MODE:-ok}" == "bad-health" && "$url" == */api/v1/health ]]; then
-            printf '%s' '{"status":"degraded","database":"ok"}' > "$output_file"
-            printf '200'
-            exit 0
-          fi
-          if [[ "$url" == */api/v1/health ]]; then
-            printf '%s' '{"status":"ok","database":"ok","timestamp":"2026-10-06T00:00:00.000Z"}' > "$output_file"
-          elif [[ "${MOCK_SMOKE_MODE:-ok}" == "bad-web" ]]; then
-            printf '%s' '<!doctype html><title>Default Server</title><div>Welcome</div>' > "$output_file"
-          else
-            printf '%s' '<!doctype html><title>Construction ERP</title><div id="root"></div>' > "$output_file"
-          fi
-          printf '200'
-          MOCK_CURL
-          chmod +x /tmp/v10-smoke-bin/curl
-
-          PATH="/tmp/v10-smoke-bin:$PATH" PRODUCTION_ENV_FILE=/tmp/production-smoke.env bash deploy/production/smoke.sh
-
-          cp /tmp/production-smoke.env /tmp/production-absolute-api.env
-          sed -i 's|^VITE_API_BASE_URL=.*|VITE_API_BASE_URL=https://erp.example.com/api/v1|' /tmp/production-absolute-api.env
-          : > /tmp/v10-smoke-urls
-          PATH="/tmp/v10-smoke-bin:$PATH" MOCK_CURL_LOG=/tmp/v10-smoke-urls PRODUCTION_ENV_FILE=/tmp/production-absolute-api.env bash deploy/production/smoke.sh
-          grep -Fxq 'https://erp.example.com/api/v1/health' /tmp/v10-smoke-urls
-          grep -Fxq 'https://erp.example.com/' /tmp/v10-smoke-urls
-
-          if PATH="/tmp/v10-smoke-bin:$PATH" MOCK_SMOKE_MODE=redirect PRODUCTION_ENV_FILE=/tmp/production-smoke.env bash deploy/production/smoke.sh; then
-            echo "Redirecting Production smoke target unexpectedly passed."
-            exit 1
-          fi
-          if PATH="/tmp/v10-smoke-bin:$PATH" MOCK_SMOKE_MODE=bad-health PRODUCTION_ENV_FILE=/tmp/production-smoke.env bash deploy/production/smoke.sh; then
-            echo "Invalid Production health payload unexpectedly passed."
-            exit 1
-          fi
-          if PATH="/tmp/v10-smoke-bin:$PATH" MOCK_SMOKE_MODE=bad-web PRODUCTION_ENV_FILE=/tmp/production-smoke.env bash deploy/production/smoke.sh; then
-            echo "Default/non-ERP Production web page unexpectedly passed."
-            exit 1
-          fi
+          bash deploy/release-candidate/ci-production-smoke-fixture.sh
       - name: Generate Prisma Client
         run: pnpm prisma:generate
       - name: Validate Prisma schema
@@ -471,6 +397,13 @@ jobs:
         run: node deploy/uat/v12-empty-recovery-ci.mjs
       - name: Validate workspace
         run: node deploy/uat/validate-isolated.mjs --engine docker
+      - name: Verify bounded Finance HR recovery and launch delta
+        run: |
+          node --test apps/web/src/finance/payment-run-history-pagination-r8.test.mjs
+          node --test apps/web/src/accounting/acc08-lock-receipt-r13.test.mjs
+          node --test deploy/recovery/recovery-schedule-preflight.test.mjs deploy/recovery/encrypted-copy-freshness.test.mjs deploy/uat/launch-r14-browser-artifact.test.mjs
+          node deploy/uat/finance-payment-run-history-browser.mjs
+          node deploy/uat/hr06-r16-office-source-browser.mjs
       - name: Verify synthetic actors and actual authenticated browser on isolated PostgreSQL
         run: node deploy/uat/prototype-actors-native.mjs
       - name: Verify bounded material HTTP compatibility on unique disposable PostgreSQL
@@ -517,19 +450,24 @@ jobs:
           RC_ENVIRONMENT: ci
           RC_POSTGRES_TOOL_MODE: docker
           RC_BASE_DATABASE_URL: ${{ env.DATABASE_URL }}
+          RC_POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
         run: node deploy/release-candidate/ci-parallel-rehearsals.mjs
-      - name: Reset CI state before authenticated recovery fixture
+      - name: Prepare a fresh CI database for authenticated recovery
+        env:
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
 
-          # The regression suite intentionally creates synthetic Document rows that
-          # do not have matching filesystem bytes. Recovery validation must exercise
-          # a coherent production-like database + Documents pair, not those test
-          # fixtures. Reset only the disposable CI database/storage after the full
-          # workspace regression has already passed.
-          printf '%s\n' 'DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;' \
-            | pnpm --filter @construction-erp/api exec prisma db execute --stdin --schema prisma/schema.prisma
+          # The regression database has synthetic document rows without file
+          # bytes and migrations own schemas beyond public. Give the paired
+          # recovery drill a clean database on this job's disposable service.
+          test "$GITHUB_ACTIONS" = true
+          [[ "$POSTGRES_SERVICE_ID" =~ ^[a-f0-9]{64}$ ]]
+          test "$DATABASE_URL" = 'postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public'
+          docker exec "$POSTGRES_SERVICE_ID" createdb --username=construction_erp --owner=construction_erp --template=template0 construction_erp_recovery_ci
+          export DATABASE_URL="${DATABASE_URL%/*}/construction_erp_recovery_ci?schema=public"
           pnpm prisma:migrate:deploy
+          printf 'DATABASE_URL=%s\n' "$DATABASE_URL" >> "$GITHUB_ENV"
 
           rm -rf "$GITHUB_WORKSPACE/storage"
           mkdir -p "$GITHUB_WORKSPACE/storage"
@@ -539,17 +477,86 @@ jobs:
       - name: Rehearse Production-mode startup restart and unsafe-config failure
         env:
           NODE_ENV: production
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
           API_HOST: 127.0.0.1
           API_PORT: 3001
           WEB_ORIGIN: https://erp.example.invalid
           STORAGE_ROOT: /tmp/construction-erp-production-documents
           STORAGE_DEPLOYMENT_ID: ci-production
         run: |
+          set -euo pipefail
+          # The migration/backup owner is not an admissible Production API login.
+          # Reuse the held-runtime minimum from the historical native rehearsal
+          # only on this job's disposable PostgreSQL service.
+          test "$GITHUB_ACTIONS" = true
+          [[ "$POSTGRES_SERVICE_ID" =~ ^[a-f0-9]{64}$ ]]
+          test "$DATABASE_URL" = 'postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp_recovery_ci?schema=public'
+          owner_url="$DATABASE_URL"
+          runtime_password="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+          echo "::add-mask::$runtime_password"
+          {
+            printf "CREATE ROLE erp_ci_startup_runtime LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '%s';\n" "$runtime_password"
+            cat <<'SQL'
+          GRANT USAGE ON SCHEMA public TO erp_ci_startup_runtime;
+          GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid), public.xp_authority_epoch_advance(uuid), public.xp_check_security_invalidate(uuid,uuid,uuid,uuid,public.xp_check_security_scope) TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,public.user_roles,public.role_permissions,public.employees,public.projects,public.project_members,public.approval_workflows,public.approval_steps,public.approval_step_roles,public.permissions,public.xp_receiving_check_origins,public.xp_receiving_check_invalidations TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.purchase_orders TO erp_ci_startup_runtime;
+          GRANT UPDATE ON public.purchase_orders TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.goods_receipts TO erp_ci_startup_runtime;
+          GRANT UPDATE ON public.goods_receipts TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.approval_instances TO erp_ci_startup_runtime;
+          GRANT INSERT ON public.approval_instances TO erp_ci_startup_runtime;
+          GRANT UPDATE ON public.approval_instances TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.approval_actions TO erp_ci_startup_runtime;
+          GRANT INSERT ON public.approval_actions TO erp_ci_startup_runtime;
+          GRANT INSERT ON public.user_sessions TO erp_ci_startup_runtime;
+          GRANT UPDATE ON public.user_sessions TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.audit_logs TO erp_ci_startup_runtime;
+          GRANT INSERT ON public.audit_logs TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.purchase_order_lines TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.goods_receipt_items TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.suppliers TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.rfqs TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.rfq_lines TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.supplier_quotations TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.supplier_quotation_lines TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.quotation_awards TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.purchase_requests TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.purchase_request_lines TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.materials TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.units_of_measure TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.wbs_elements TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.cost_codes TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.warehouses TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.receiving_deliveries TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.receiving_delivery_lines TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.receiving_delivery_evidence TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.receiving_project_policies TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.documents TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.document_links TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.material_uom_receipt_source_pins TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.material_uom_activations TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.material_uom_bases TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.material_uom_revisions TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.material_uom_effect_pins TO erp_ci_startup_runtime;
+          GRANT SELECT ON public.stock_transactions TO erp_ci_startup_runtime;
+          GRANT UPDATE ON public.warehouses TO erp_ci_startup_runtime;
+          GRANT UPDATE ON public.receiving_deliveries TO erp_ci_startup_runtime;
+          GRANT UPDATE ON public.documents TO erp_ci_startup_runtime;
+          GRANT INSERT ON public.stock_transactions TO erp_ci_startup_runtime;
+          GRANT INSERT ON public.material_uom_effect_pins TO erp_ci_startup_runtime;
+          SQL
+          } | docker exec -i "$POSTGRES_SERVICE_ID" psql -Xq -v ON_ERROR_STOP=1 -U construction_erp -d construction_erp_recovery_ci
+          export DATABASE_URL="postgresql://erp_ci_startup_runtime:$runtime_password@localhost:5432/construction_erp_recovery_ci?schema=public"
+          echo "::add-mask::$DATABASE_URL"
+          # Check actual catalog admission without printing raw database errors.
+          (cd apps/api && node -e 'const {PrismaClient}=require("@prisma/client");const {assertXpRuntimeRole}=require("./dist/authorization/xp-runtime-role-preflight.js");const db=new PrismaClient();(async()=>{try{await assertXpRuntimeRole(db);console.log("CI_RESTRICTED_STARTUP_ROLE_PASS")}catch{console.error("CI_RESTRICTED_STARTUP_ROLE_HOLD");process.exitCode=1}finally{await db.$disconnect()}})()')
+
           mkdir -p "$STORAGE_ROOT"
           printf '%s\n' 'construction-erp-production-storage-v1:ci-production' > "$STORAGE_ROOT/.construction-erp-storage-ready"
 
           start_and_stop() {
-            pnpm start:api > /tmp/construction-erp-production-api.log 2>&1 &
+            (cd apps/api && exec node dist/main.js) > /tmp/construction-erp-production-api.log 2>&1 &
             api_pid=$!
             ready=false
             for attempt in {1..30}; do
@@ -570,16 +577,29 @@ jobs:
               kill "$api_pid" >/dev/null 2>&1 || true
               exit 1
             fi
-            kill "$api_pid"
+            kill -TERM "$api_pid"
             wait "$api_pid" || true
+            if curl --fail --silent --max-time 2 http://127.0.0.1:3001/api/v1/health >/dev/null; then
+              echo 'Production API remained healthy after termination.'
+              exit 1
+            fi
           }
 
           start_and_stop
           start_and_stop
+          echo CI_RESTRICTED_PRODUCTION_RESTART_PASS
+
+          set +e
+          (cd apps/api && DATABASE_URL="$owner_url" timeout 5s node dist/main.js) > /tmp/construction-erp-owner-production.log 2>&1
+          owner_status=$?
+          set -e
+          test "$owner_status" -ne 0 && test "$owner_status" -ne 124
+          grep -q '"event":"service.start.failed"' /tmp/construction-erp-owner-production.log
+          echo CI_PRODUCTION_OWNER_DENIAL_PASS
 
           rm -f "$STORAGE_ROOT/.construction-erp-storage-ready"
           set +e
-          timeout 5s pnpm start:api > /tmp/construction-erp-missing-storage.log 2>&1
+          (cd apps/api && timeout 5s node dist/main.js) > /tmp/construction-erp-missing-storage.log 2>&1
           missing_storage_status=$?
           set -e
           if [[ "$missing_storage_status" -eq 0 || "$missing_storage_status" -eq 124 ]]; then
@@ -591,7 +611,7 @@ jobs:
           printf '%s\n' 'construction-erp-production-storage-v1:ci-production' > "$STORAGE_ROOT/.construction-erp-storage-ready"
 
           set +e
-          WEB_ORIGIN=http://unsafe.example.invalid timeout 5s pnpm start:api > /tmp/construction-erp-unsafe-production.log 2>&1
+          (cd apps/api && WEB_ORIGIN=http://unsafe.example.invalid timeout 5s node dist/main.js) > /tmp/construction-erp-unsafe-production.log 2>&1
           unsafe_status=$?
           set -e
           if [[ "$unsafe_status" -eq 0 || "$unsafe_status" -eq 124 ]]; then
@@ -600,6 +620,7 @@ jobs:
             exit 1
           fi
           grep -q '"reason":"web_origin_requires_https"' /tmp/construction-erp-unsafe-production.log
+          echo CI_PRODUCTION_UNSAFE_CONFIG_DENIALS_PASS
       - name: Smoke API startup and run live acceptance
         run: |
           # Reuse the explicitly scoped business fixture, never the unlinked

@@ -454,6 +454,17 @@ test('V0.3-D Purchase Orders preserve awarded-source traceability, approval and 
     const checkerAuth = auth(company.id, checker.id, [
       approverRole.roleCode,
     ]);
+    // Synthetic fixture only: exercise the new fenced path with persisted authority.
+    const fencedCodes = ['procurement.po.approve','procurement.po.reject','inventory.receipt.approve'];
+    const fencedPermissions = await prisma.permission.findMany({
+      where:{permissionCode:{in:fencedCodes}},
+    });
+    assert.equal(fencedPermissions.length,fencedCodes.length);
+    await prisma.userRole.create({data:{companyId:company.id,userId:checker.id,roleId:approverRole.id}});
+    await prisma.rolePermission.createMany({data:fencedPermissions.map(p=>({roleId:approverRole.id,permissionId:p.id})),skipDuplicates:true});
+    await prisma.userSession.create({data:{id:checkerAuth.sessionId,userId:checker.id,
+      tokenHash:randomUUID(),csrfTokenHash:randomUUID(),expiresAt:new Date(Date.now()+3600000)}});
+    const fencedCheckerAuth = {...checkerAuth,permissions:[...checkerAuth.permissions,'inventory.receipt.approve']};
     const outsiderAuth = auth(company.id, outsider.id, [
       'PO_OUTSIDER',
     ]);
@@ -770,10 +781,12 @@ test('V0.3-D Purchase Orders preserve awarded-source traceability, approval and 
       revision.id,
       poWorkflow.workflowCode,
     );
-    const approvedRevision = await purchaseOrders.approve(
-      { auth: checkerAuth },
-      revision.id,
-      'Approved revision.',
+    await assert.rejects(
+      ()=>purchaseOrders.decideXp({auth:{...fencedCheckerAuth,sessionId:randomUUID()}},revision.id,'APPROVE'),
+      ForbiddenException,
+    );
+    const approvedRevision = await purchaseOrders.decideXp(
+      {auth:fencedCheckerAuth},revision.id,'APPROVE','Approved revision.',
     );
     assert.equal(approvedRevision.lifecycleState, 'APPROVED');
 
@@ -849,7 +862,7 @@ test('V0.3-D Purchase Orders preserve awarded-source traceability, approval and 
       () => receipts.approve({ auth: makerAuth }, first.id, 'maker-post'),
       (error: unknown) => error instanceof ForbiddenException,
     );
-    const posted = await receipts.approve({ auth: checkerAuth }, first.id, 'receipt-first');
+    const posted = await receipts.decideXp({auth:fencedCheckerAuth},first.id,'APPROVE','receipt-first');
     assert.equal(posted.stockTransactions.length, 1);
     assert.equal(posted.stockTransactions[0]?.quantity.toString(), '3');
 
@@ -902,7 +915,38 @@ test('V0.3-D Purchase Orders preserve awarded-source traceability, approval and 
       (error: unknown) => error === rollbackCurrencySuccess,
     );
 
-    const retried = await receipts.approve({ auth: checkerAuth }, first.id, 'receipt-first');
+    // XP-D01 positive legacy scope and actual database hold. This uses the
+    // existing disposable PO/GR fixture; no historical source is converted.
+    assert.equal((await prisma.purchaseOrder.findUniqueOrThrow({
+      where: { id: revision.id }, select: { scopeKind: true },
+    })).scopeKind, 'SINGLE_PROJECT');
+    const [sourceHold] = await prisma.$queryRaw<Array<{
+      po: boolean; gr: boolean; both: boolean; foreignProject: boolean;
+      foreignCompany: boolean; mismatchedLine: boolean; noSource: boolean;
+    }>>`
+      SELECT
+        public.xp_finance_legacy_source_allowed(${sourceLine.id}::uuid,NULL,${company.id}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS po,
+        public.xp_finance_legacy_source_allowed(NULL,${receiptSource.id}::uuid,${company.id}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS gr,
+        public.xp_finance_legacy_source_allowed(${sourceLine.id}::uuid,${receiptSource.id}::uuid,${company.id}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS both,
+        public.xp_finance_legacy_source_allowed(NULL,${receiptSource.id}::uuid,${company.id}::uuid,${randomUUID()}::uuid,${supplier.id}::uuid) AS "foreignProject",
+        public.xp_finance_legacy_source_allowed(NULL,${receiptSource.id}::uuid,${randomUUID()}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS "foreignCompany",
+        public.xp_finance_legacy_source_allowed(${randomUUID()}::uuid,${receiptSource.id}::uuid,${company.id}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS "mismatchedLine",
+        public.xp_finance_legacy_source_allowed(NULL,NULL,${company.id}::uuid,${project.id}::uuid,${supplier.id}::uuid) AS "noSource"
+    `;
+    assert.deepEqual(sourceHold, {po:true,gr:true,both:true,foreignProject:false,foreignCompany:false,mismatchedLine:false,noSource:true});
+    await assert.rejects(prisma.$transaction(async tx => {
+      await tx.$executeRaw`UPDATE public.purchase_orders SET scope_kind='CONSOLIDATED' WHERE id=${revision.id}::uuid`;
+      throw new Error('UNEXPECTED_SCOPE_CHANGE');
+    }), /XP_PO_SCOPE_KIND_IMMUTABLE/);
+    assert.equal((await prisma.purchaseOrder.findUniqueOrThrow({
+      where:{id:revision.id},select:{scopeKind:true},
+    })).scopeKind,'SINGLE_PROJECT');
+
+    await assert.rejects(
+      ()=>receipts.decideXp({auth:{...fencedCheckerAuth,sessionId:randomUUID()}},first.id,'APPROVE','receipt-first'),
+      ForbiddenException,
+    );
+    const retried = await receipts.decideXp({auth:fencedCheckerAuth},first.id,'APPROVE','receipt-first');
     assert.equal(retried.stockTransactions.length, 1);
 
     const postedBalance = await balances.balances(makerAuth, {

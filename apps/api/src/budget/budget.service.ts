@@ -555,7 +555,15 @@ export class BudgetService {
     auth: AuthenticatedUserContext,
     revisionId: string,
   ) {
-    const row = await this.prisma.budgetRevision.findFirst({
+    return this.getRevisionWithin(auth, revisionId, this.prisma);
+  }
+
+  private async getRevisionWithin(
+    auth: AuthenticatedUserContext,
+    revisionId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const row = await tx.budgetRevision.findFirst({
       where: {
         id: revisionId,
         companyId: auth.companyId,
@@ -603,9 +611,9 @@ export class BudgetService {
       },
     });
     if (!row) throw this.revisionNotFound();
-    await this.access.assertAccess(auth, row.projectId);
+    await this.access.assertAccess(auth, row.projectId, tx);
 
-    const approved = await this.prisma.budgetRevision.findMany({
+    const approved = await tx.budgetRevision.findMany({
       where: {
         companyId: auth.companyId,
         projectId: row.projectId,
@@ -843,29 +851,7 @@ export class BudgetService {
     revisionId: string,
     comment?: string,
   ) {
-    const revision = await this.revisionForAction(
-      context.auth,
-      revisionId,
-    );
-    const instance = await this.approvals.approve(
-      revision.approvalInstanceId,
-      context.auth,
-      revision.submittedByUserId,
-      comment,
-    );
-
-    await this.audit.record({
-      ...context,
-      entityType: 'BUDGET_REVISION',
-      entityId: revision.id,
-      action: 'APPROVAL_APPROVE',
-      newValues: {
-        approvalInstanceId: instance.id,
-        approvalState: instance.approvalState,
-      },
-    });
-
-    return this.getRevision(context.auth, revisionId);
+    return this.decideRevision(context, revisionId, 'APPROVE', comment);
   }
 
   async rejectRevision(
@@ -873,29 +859,42 @@ export class BudgetService {
     revisionId: string,
     comment?: string,
   ) {
-    const revision = await this.revisionForAction(
-      context.auth,
-      revisionId,
-    );
-    const instance = await this.approvals.reject(
-      revision.approvalInstanceId,
-      context.auth,
-      revision.submittedByUserId,
-      comment,
-    );
+    return this.decideRevision(context, revisionId, 'REJECT', comment);
+  }
 
-    await this.audit.record({
-      ...context,
-      entityType: 'BUDGET_REVISION',
-      entityId: revision.id,
-      action: 'APPROVAL_REJECT',
-      newValues: {
-        approvalInstanceId: instance.id,
-        approvalState: instance.approvalState,
-      },
-    });
+  // Keep the existing approval rules, but never commit a decision without
+  // its domain audit and scoped readback. This is not the XP spending fence.
+  private async decideRevision(
+    context: AuditContext,
+    revisionId: string,
+    decision: 'APPROVE' | 'REJECT',
+    comment?: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const revision = await this.revisionForAction(context.auth, revisionId, tx);
+      const instance = decision === 'APPROVE'
+        ? await this.approvals.approve(
+            revision.approvalInstanceId, context.auth,
+            revision.submittedByUserId, comment, undefined, tx,
+          )
+        : await this.approvals.reject(
+            revision.approvalInstanceId, context.auth,
+            revision.submittedByUserId, comment, tx,
+          );
 
-    return this.getRevision(context.auth, revisionId);
+      await this.audit.record({
+        ...context,
+        entityType: 'BUDGET_REVISION',
+        entityId: revision.id,
+        action: decision === 'APPROVE' ? 'APPROVAL_APPROVE' : 'APPROVAL_REJECT',
+        newValues: {
+          approvalInstanceId: instance.id,
+          approvalState: instance.approvalState,
+        },
+      }, tx);
+
+      return this.getRevisionWithin(context.auth, revisionId, tx);
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async summary(auth: AuthenticatedUserContext, projectId: string) {
@@ -1154,24 +1153,40 @@ export class BudgetService {
   private async revisionForAction(
     auth: AuthenticatedUserContext,
     revisionId: string,
+    tx: Prisma.TransactionClient,
   ) {
-    const revision = await this.prisma.budgetRevision.findFirst({
+    const revision = await tx.budgetRevision.findFirst({
       where: { id: revisionId, companyId: auth.companyId },
       select: {
         id: true,
         projectId: true,
         approvalInstanceId: true,
         submittedByUserId: true,
+        approvalInstance: {
+          select: {
+            id: true,
+            companyId: true,
+            entityType: true,
+            entityId: true,
+            workflow: { select: { companyId: true, entityType: true } },
+          },
+        },
       },
     });
     if (
       !revision ||
       !revision.approvalInstanceId ||
-      !revision.submittedByUserId
+      !revision.submittedByUserId ||
+      revision.approvalInstance?.id !== revision.approvalInstanceId ||
+      revision.approvalInstance?.companyId !== auth.companyId ||
+      revision.approvalInstance?.entityType !== 'BUDGET_REVISION' ||
+      revision.approvalInstance?.entityId !== revision.id ||
+      revision.approvalInstance?.workflow.companyId !== auth.companyId ||
+      revision.approvalInstance?.workflow.entityType !== 'BUDGET_REVISION'
     ) {
       throw this.revisionNotFound();
     }
-    await this.access.assertAccess(auth, revision.projectId);
+    await this.access.assertAccess(auth, revision.projectId, tx);
     return {
       ...revision,
       approvalInstanceId: revision.approvalInstanceId,

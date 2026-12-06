@@ -4,45 +4,8 @@ import { Prisma } from '@prisma/client';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 
-const SENSITIVE_KEY = /(password|token|secret|authorization|cookie|credential)/i;
-
-export function sanitizeAuditValue(value: unknown): unknown {
-  if (
-    value === null ||
-    typeof value === 'string' ||
-    typeof value === 'number' ||
-    typeof value === 'boolean'
-  ) {
-    return value;
-  }
-
-  if (typeof value === 'bigint') return value.toString();
-  if (value instanceof Date) return value.toISOString();
-  if (Buffer.isBuffer(value)) return '[BINARY]';
-
-  if (Array.isArray(value)) {
-    return value.map((item) => {
-      const sanitized = sanitizeAuditValue(item);
-      return sanitized === undefined ? null : sanitized;
-    });
-  }
-
-  if (typeof value === 'object' && value !== null) {
-    const result: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) {
-      if (SENSITIVE_KEY.test(key)) {
-        result[key] = '[REDACTED]';
-        continue;
-      }
-
-      const sanitized = sanitizeAuditValue(item);
-      if (sanitized !== undefined) result[key] = sanitized;
-    }
-    return result;
-  }
-
-  return undefined;
-}
+import { sanitizeAuditValue } from './audit-value';
+export { sanitizeAuditValue } from './audit-value';
 
 export type AuditRecordInput = {
   auth: AuthenticatedUserContext;

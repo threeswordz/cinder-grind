@@ -12,6 +12,7 @@ import { AuthenticatedUserContext } from '../auth/auth.types';
 import { AuthorizationService } from '../authorization/authorization.service';
 import { ProjectScopeService } from '../authorization/project-scope.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { persistXpTestSession } from '../authorization/xp-test-session.fixture';
 import { ProjectAccessService } from './project-access.service';
 import { ProjectsService } from './projects.service';
 
@@ -167,15 +168,15 @@ test('Project scope and Team/Contact boundaries are enforced in PostgreSQL', asy
       new AuditService(prisma),
     );
 
-    const scopedAuth = auth(company.id, scopedUser.id, [
+    const scopedAuth = await persistXpTestSession(prisma, auth(company.id, scopedUser.id, [
       'projects.project.view',
       'projects.project.create',
       'projects.project.edit',
       'projects.project.archive',
       'projects.team.view',
       'projects.team.manage',
-    ]);
-    const allAuth = auth(company.id, allUser.id, [
+    ]));
+    const allAuth = await persistXpTestSession(prisma, auth(company.id, allUser.id, [
       'projects.access_all',
       'projects.project.view',
       'projects.project.create',
@@ -183,10 +184,11 @@ test('Project scope and Team/Contact boundaries are enforced in PostgreSQL', asy
       'projects.project.archive',
       'projects.team.view',
       'projects.team.manage',
-    ]);
-    const unlinkedAuth = auth(company.id, unlinkedUser.id, [
+    ]));
+    const unlinkedAuth = await persistXpTestSession(prisma, auth(company.id, unlinkedUser.id, [
       'projects.project.view',
-    ]);
+      'projects.project.create',
+    ]));
 
     const createdByScopedUser = await service.createProject(
       { auth: scopedAuth },
@@ -216,9 +218,7 @@ test('Project scope and Team/Contact boundaries are enforced in PostgreSQL', asy
       () =>
         service.createProject(
           {
-            auth: auth(company.id, unlinkedUser.id, [
-              'projects.project.create',
-            ]),
+            auth: unlinkedAuth,
           },
           {
             projectCode: 'PU-' + suffix,

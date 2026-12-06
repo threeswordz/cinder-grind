@@ -113,19 +113,21 @@ test('FM02 release-mode consumers require exact migration and fail closed on mis
   assert.match(source,/fm02-native-catalog-assert\.sql/);
 
   const dir=mkdtempSync(join(tmpdir(),'fm02-mode-contract-'));
-  const releaseCommit='a'.repeat(40);
+  // Real historical commits: the verifier now inspects Git migration deltas in CI.
+  const releaseCommit='040395bc7b0dedd40207f91f743bc2efc1584622';
+  const previousReleaseCommit='5535dd890fd84489d76b611929e70e3422c746e8';
   const rehearsal=join(dir,'rehearsal.json'),recovery=join(dir,'recovery.json');
   try {
     writeFileSync(recovery,JSON.stringify({releaseCommit}));
     const base={version:20,releaseMode:'migration-aware-fm02-schema',
-      releaseCommit,previousReleaseCommit:releaseCommit,previousRuntimeCommit:releaseCommit,
+      releaseCommit,previousReleaseCommit,previousRuntimeCommit:previousReleaseCommit,
       boundedSchemaContract:'PASS',previousRuntimeClientBuild:'PASS',
       restoredPreviousRuntimeAuthenticationDownload:'PASS',
       migrationNames:['20261122140000_fm02_weighted_project_progress']};
     const run=body=>{
       writeFileSync(rehearsal,JSON.stringify(body));
       return spawnSync(process.execPath,[verifier.pathname,rehearsal,recovery],
-        {env:{...process.env,RELEASE_COMMIT:releaseCommit},encoding:'utf8'});
+        {env:{...process.env,GITHUB_JOB:'validate',RELEASE_COMMIT:releaseCommit},encoding:'utf8'});
     };
     let result=run(base);
     assert.notEqual(result.status,0);

@@ -1,4 +1,6 @@
-import { apiRequest } from './client';
+import { apiRequest, apiUrl } from './client';
+import {parsePaymentRunHistory} from '../finance/payment-run-history-response';
+import {parseSupplierEvidence} from '../finance/supplier-evidence-response';
 
 type Data<T> = { data: T };
 
@@ -448,6 +450,10 @@ export const clientFinanceApi = {
     apiRequest<Data<AccountsPayableRow[]>>(
       '/finance/projects/' + projectId + '/accounts-payable',
     ),
+  accountsReceivableExportUrl: (projectId: string) =>
+    apiUrl('/finance/projects/' + encodeURIComponent(projectId) + '/accounts-receivable/export'),
+  accountsPayableExportUrl: (projectId: string) =>
+    apiUrl('/finance/projects/' + encodeURIComponent(projectId) + '/accounts-payable/export'),
 };
 
 
@@ -514,6 +520,7 @@ export type PaymentAllocation = {
 };
 
 export type PaymentDetail = {
+  reviewPin?: string;
   id: string;
   companyId: string;
   projectId: string;
@@ -615,20 +622,22 @@ export type PaymentDetail = {
 };
 
 export const paymentApi = {
+  supplierEvidence: async(projectId:string,invoiceId:string)=>parseSupplierEvidence(await apiRequest<unknown>('/finance/projects/'+encodeURIComponent(projectId)+'/supplier-invoices/'+encodeURIComponent(invoiceId)+'/payment-evidence',{cache:'no-store'}),projectId,invoiceId),
+  recentRuns: async (projectId:string,after?:string) => parsePaymentRunHistory(await apiRequest<unknown>('/finance/projects/'+projectId+'/payment-runs'+(after===undefined?'':'?after='+encodeURIComponent(after)),{cache:'no-store'}),projectId,after),
   projects: () =>
-    apiRequest<Data<FinanceProject[]>>('/finance/payment-projects'),
+    apiRequest<Data<FinanceProject[]>>('/finance/payment-projects',{cache:'no-store'}),
   workflows: () =>
-    apiRequest<Data<FinanceWorkflow[]>>('/finance/payment-workflow-options'),
+    apiRequest<Data<FinanceWorkflow[]>>('/finance/payment-workflow-options',{cache:'no-store'}),
   options: (projectId: string) =>
     apiRequest<Data<PaymentOptions>>(
-      '/finance/projects/' + projectId + '/payment-options',
+      '/finance/projects/' + projectId + '/payment-options',{cache:'no-store'},
     ),
   list: (projectId: string) =>
     apiRequest<Data<PaymentDetail[]>>(
-      '/finance/projects/' + projectId + '/payments',
+      '/finance/projects/' + projectId + '/payments',{cache:'no-store'},
     ),
   detail: (paymentId: string) =>
-    apiRequest<Data<PaymentDetail>>('/finance/payments/' + paymentId),
+    apiRequest<Data<PaymentDetail>>('/finance/payments/' + paymentId,{cache:'no-store'}),
   create: (
     projectId: string,
     body: {
@@ -647,6 +656,15 @@ export const paymentApi = {
       '/finance/projects/' + projectId + '/payments',
       body,
     ),
+  createAllocated: (
+    projectId: string,
+    body: {
+      direction: PaymentDirection; paymentDate: string; amount: string; createKey: string;
+      supplierId?: string | null; customerId?: string | null; subcontractorId?: string | null;
+      paymentMethod?: string | null; reference?: string | null;
+      targetType: PaymentAllocationTarget; targetId: string;
+    },
+  ) => postAction<PaymentDetail>('/finance/projects/' + projectId + '/payments/allocated-draft', body),
   update: (
     paymentId: string,
     body: Partial<{
@@ -687,33 +705,37 @@ export const paymentApi = {
         '/remove',
       { targetType, actionKey },
     ),
-  submit: (paymentId: string, workflowCode: string, actionKey: string) =>
+  submitRun: (projectId: string, body: {workflowCode: string; actionKey: string; members: {paymentId: string; expectedReviewPin: string}[]}) =>
+    postAction<{replayed: boolean; rows: PaymentDetail[]}>('/finance/projects/' + projectId + '/payment-run/submit', body),
+  submit: (paymentId: string, workflowCode: string, actionKey: string, expectedReviewPin?: string) =>
     postAction<PaymentDetail>(
       '/finance/payments/' + paymentId + '/submit',
-      { workflowCode, actionKey },
+      { workflowCode, actionKey, expectedReviewPin },
     ),
   approve: (
     paymentId: string,
     actionKey: string,
     comment?: string | null,
+    expectedReviewPin?: string,
   ) =>
     postAction<PaymentDetail>(
       '/finance/payments/' + paymentId + '/approve',
-      { actionKey, comment: comment ?? null },
+      { actionKey, comment: comment ?? null, expectedReviewPin },
     ),
   reject: (
     paymentId: string,
     actionKey: string,
     comment?: string | null,
+    expectedReviewPin?: string,
   ) =>
     postAction<PaymentDetail>(
       '/finance/payments/' + paymentId + '/reject',
-      { actionKey, comment: comment ?? null },
+      { actionKey, comment: comment ?? null, expectedReviewPin },
     ),
-  cancel: (paymentId: string, actionKey: string, reason: string) =>
+  cancel: (paymentId: string, actionKey: string, reason: string, expectedReviewPin?: string) =>
     postAction<PaymentDetail>(
       '/finance/payments/' + paymentId + '/cancel',
-      { actionKey, reason },
+      { actionKey, reason, expectedReviewPin },
     ),
 };
 
@@ -813,8 +835,14 @@ export type ProjectCashFlowReport = {
 };
 
 export const cashFlowApi = {
+  exportUrl: (projectId: string, filters: { fromDate?: string; toDate?: string } = {}) => {
+    const query = new URLSearchParams();
+    if (filters.fromDate) query.set('fromDate', filters.fromDate);
+    if (filters.toDate) query.set('toDate', filters.toDate);
+    return apiUrl('/finance/projects/' + encodeURIComponent(projectId) + '/cash-flow/export' + (query.toString() ? '?' + query.toString() : ''));
+  },
   projects: () =>
-    apiRequest<Data<FinanceProject[]>>('/finance/cash-flow-projects'),
+    apiRequest<Data<FinanceProject[]>>('/finance/cash-flow-projects',{cache:'no-store'}),
   report: (
     projectId: string,
     filters: { fromDate?: string; toDate?: string } = {},
@@ -824,7 +852,7 @@ export const cashFlowApi = {
     if (filters.toDate) query.set('toDate', filters.toDate);
     const suffix = query.toString() ? '?' + query.toString() : '';
     return apiRequest<Data<ProjectCashFlowReport>>(
-      '/finance/projects/' + projectId + '/cash-flow' + suffix,
+      '/finance/projects/' + projectId + '/cash-flow' + suffix,{cache:'no-store'},
     );
   },
 };

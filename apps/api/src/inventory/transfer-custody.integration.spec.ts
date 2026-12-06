@@ -242,7 +242,7 @@ test('DEC-046 transfer actual HTTP: dispatch, partial destination receipt, assig
       assert.equal(await db.stockTransaction.count({ where: { stockTransferId: id } }), transferStockAfter);
       assert.equal((await db.stockTransfer.findUniqueOrThrow({ where: { id } })).reversalReason, reversal.reason);
       assert.equal(await quantity(f.warehouse.id), '10.0000'); assert.equal(await quantity(f.destinationWarehouse.id), '0.0000');
-      await f.sessions.revoke(f.viewer.auth.sessionId);
+      await f.sessions.revoke(f.viewer.auth);
       await call(f.viewer, destination, 401);
     });
     await t.test('stock consumed after approval does not create a reservation promise or origin overspend', async () => {

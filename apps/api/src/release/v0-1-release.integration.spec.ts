@@ -11,6 +11,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { AuthorizationService } from '../authorization/authorization.service';
 import { ProjectScopeService } from '../authorization/project-scope.service';
+import { persistXpTestSession } from '../authorization/xp-test-session.fixture';
 import { DocumentPolicyService } from '../documents/document-policy.service';
 import { DocumentsService } from '../documents/documents.service';
 import { LocalDocumentStorage } from '../documents/local-document-storage.service';
@@ -62,12 +63,13 @@ test('V0.1 release reference scenario works across Foundation modules', async ()
         passwordHash: 'not-used-by-release-service-test',
       },
     });
-    const adminAuth = auth(
+    const adminRequest = auth(
       company.id,
       adminUser.id,
-      ['projects.access_all'],
+      ['projects.access_all', 'master.employee.manage'],
       'V0.1 Administrator',
     );
+    const adminAuth = await persistXpTestSession(prisma, adminRequest);
 
     const audit = new AuditService(prisma);
     const master = new MasterDataService(prisma, audit);
@@ -79,6 +81,20 @@ test('V0.1 release reference scenario works across Foundation modules', async ()
         customerName: 'Factory Customer',
       },
     );
+    // A request-shaped context without a persisted session is not authority.
+    const deniedContext = { ...adminAuth, sessionId: randomUUID() };
+    const beforeDenied = await prisma.xpCompanyAuthorityEpoch.findUniqueOrThrow({ where: { companyId: company.id } });
+    await assert.rejects(
+      () => master.createEmployee({ auth: deniedContext }, {
+        employeeCode: 'DENIED-' + suffix,
+        employeeName: 'Must not persist',
+      }),
+      (error: unknown) => error instanceof ForbiddenException &&
+        (error.getResponse() as { code?: string }).code === 'XP_AUTHORITY_DENIED',
+    );
+    assert.equal(await prisma.employee.count({ where: { companyId: company.id, employeeCode: 'DENIED-' + suffix } }), 0);
+    assert.equal((await prisma.xpCompanyAuthorityEpoch.findUniqueOrThrow({ where: { companyId: company.id } })).epoch, beforeDenied.epoch);
+
     const projectManagerEmployee = await master.createEmployee(
       { auth: adminAuth },
       {
@@ -168,18 +184,18 @@ test('V0.1 release reference scenario works across Foundation modules', async ()
       'documents.document.upload',
       'documents.document.link',
     ];
-    const pmAuth = auth(
+    const pmAuth = await persistXpTestSession(prisma, auth(
       company.id,
       projectManagerUser.id,
       projectPermissions,
       'Project Manager',
-    );
-    const unassignedAuth = auth(
+    ));
+    const unassignedAuth = await persistXpTestSession(prisma, auth(
       company.id,
       unassignedUser.id,
       projectPermissions,
       'Unassigned Engineer',
-    );
+    ));
 
     const project = await projects.createProject(
       { auth: pmAuth },

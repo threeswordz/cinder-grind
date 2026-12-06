@@ -2,12 +2,17 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {frozenPredecessor,successorRuntime,migrationBlobs,assertExactSuccessorDelta,stripExactSuccessorSchema} from './successor-release-preflight.mjs';
+import {stripXpBillingSchema,xpBillingPredecessor} from './xp-billing-release-contract.mjs';
 const path='apps/api/prisma/schema.prisma';
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trimEnd();
 const schemaAt=ref=>execFileSync('git',['show',ref+':'+path],{encoding:'utf8'});
 const before=schemaAt(frozenPredecessor),after=schemaAt(successorRuntime);
 assert.deepEqual(assertExactSuccessorDelta(before,after),{models:14,parentFields:20,migrations:7});
-assert.deepEqual(assertExactSuccessorDelta(before,readFileSync(path,'utf8')),{models:14,parentFields:20,migrations:7});
+// Validate the exact separately pinned outer layer before testing the historical layer.
+const current=stripXpBillingSchema(readFileSync(path,'utf8'));
+assert.equal(current.present,true);
+assert.equal(current.text,schemaAt(xpBillingPredecessor));
+assert.deepEqual(assertExactSuccessorDelta(before,current.text),{models:14,parentFields:20,migrations:7});
 for(const [name,blob] of Object.entries(migrationBlobs)){
  const p='apps/api/prisma/migrations/'+name+'/migration.sql';
  assert.equal(git('hash-object',p),blob);
@@ -67,7 +72,113 @@ await assert.rejects(verifySuccessorHistoricalIncrement(mock(applied.slice(1),su
 await assert.rejects(verifySuccessorHistoricalIncrement(mock(applied,successorCatalog,'1'),[],true));
 await assert.rejects(verifySuccessorHistoricalIncrement(mock([{...applied[0],checksum:'bad'},...applied.slice(1)],successorCatalog,'0'),[],true));
 assert.deepEqual(await verifySuccessorHistoricalIncrement(mock(applied,successorCatalog,'9'),applied,false),{present:false,ids:[]});
-// The already validated runtime source is exactly preserved for this release-only
-// increment. A future runtime change requires a new affected evidence binding.
-assert.equal(git('diff','--name-only',successorRuntime,'HEAD','--','apps','packages','deploy/uat','pnpm-lock.yaml'),'');
+// Preserve the original successor binding at its historical release boundary.
+const runtimePaths=['apps','packages','deploy/uat','pnpm-lock.yaml'];
+assert.equal(git('diff','--name-only',successorRuntime,xpBillingPredecessor,'--',...runtimePaths),'');
+// The original R16 remote/Mac evidence belongs only to this historical source
+// (#414 comments 7422554634, 7437600695, 7438832532). B4 is an exact bounded
+// successor, not an assertion that its changed paths already passed CI/Mac.
+const r16ValidatedRuntime='ae5a251f85688b2d2cb5d92252b6d44d2c2bb8e5';
+const r16B4Candidate='5928497d0f684bdfd14d5da934bb9822ac7674d4';
+// Guard application, deployment/recovery and validation source, excluding only
+// this binding test so its correction does not create a self-referential pin.
+const b4Paths=['apps','packages','deploy','pnpm-lock.yaml','.github/workflows/validate.yml',':(exclude)deploy/release-candidate/successor-release-preflight.test.mjs'];
+const expectedB4Delta=[
+ '.github/workflows/validate.yml',
+ 'apps/api/src/procurement/procurement-governance.integration.spec.ts',
+ 'apps/api/src/release/v0-1-release.integration.spec.ts',
+ 'apps/web/src/finance/PaymentRunHistoryPanel.tsx',
+ 'apps/web/src/finance/payment-run-history-pagination-r8.test.mjs',
+ 'apps/web/src/hr/HrOfficeAttendancePanel.tsx',
+ 'deploy/recovery/encrypted-copy-freshness.mjs',
+ 'deploy/recovery/recovery-schedule-preflight.mjs',
+ 'deploy/recovery/recovery-schedule-preflight.test.mjs',
+ 'deploy/release-candidate/ci-production-smoke-fixture.sh',
+ 'deploy/release-candidate/fm02-legacy-preflight.test.mjs',
+ 'deploy/release-candidate/schema-contract.test.mjs',
+ 'deploy/uat/finance-payment-run-history-browser-fixture.tsx',
+ 'deploy/uat/finance-payment-run-history-browser.mjs',
+ 'deploy/uat/hr06-r16-office-source-browser-fixture.tsx',
+ 'deploy/uat/launch-r14-browser-artifact.mjs',
+ 'deploy/uat/launch-r14-browser-artifact.test.mjs',
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',r16ValidatedRuntime,r16B4Candidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),expectedB4Delta.slice().sort());
+// Comparing against the pinned candidate (not just an allowlist of names)
+// rejects changed bytes, modes, removed paths or further runtime increments.
+const fm03EvidenceCandidate='e0ca28b7205d0854ca796b1c0e75cfb3f3ba4800';
+const fm03Delta=["deploy/release-candidate/prototype-fm03-upgrade.test.mjs","deploy/uat/prototype-fm03-state.mjs","deploy/uat/prototype-material-run-native.mjs"];
+assert.deepEqual(git('diff','--no-renames','--name-only',r16B4Candidate,fm03EvidenceCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),fm03Delta);
+const authEpochPredecessor='6153c5937831d7335567878ee63374cf78eea6a9';
+const authEpochCandidate='c017f09b192a9e43242c5f5f62092d93d8f819b0';
+assert.equal(git('diff','--no-renames','--name-only',fm03EvidenceCandidate,authEpochPredecessor,'--',...b4Paths),'');
+const authEpochDelta=["deploy/release-candidate/prototype-fm03-upgrade.test.mjs","deploy/uat/prototype-fm03-state.mjs","deploy/uat/prototype-material-run-native.mjs","deploy/uat/prototype-receiving-state.mjs","deploy/uat/prototype-subcontract-state.mjs","deploy/uat/prototype-transfer-continuation-core.mjs","deploy/uat/prototype-transfer-failure-state.mjs","deploy/uat/prototype-transfer-state.mjs","deploy/uat/prototype-uom-state.mjs"];
+assert.deepEqual(git('diff','--no-renames','--name-only',authEpochPredecessor,authEpochCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),authEpochDelta);
+const artifactFixturePredecessor='00759835c7029d1b33b01fcc853147e848ff5d99';
+const artifactFixtureCandidate='bed5d285359859c4d8ba48eb4dfd2edb0aa0cab9';
+assert.equal(git('diff','--no-renames','--name-only',authEpochCandidate,artifactFixturePredecessor,'--',...b4Paths),'');
+const artifactFixtureDelta=['deploy/release-candidate/prototype-material-artifacts.test.mjs','deploy/uat/prototype-material-artifacts-native.mjs'];
+assert.deepEqual(git('diff','--no-renames','--name-only',artifactFixturePredecessor,artifactFixtureCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),artifactFixtureDelta);
+const artifactOverlayPredecessor='b4dd73a1363cfc0a077fcdfa55ac1db162a263cb';
+const artifactOverlayCandidate='cbb45120ed90f25b8c090ee418ed0271a4ed1b90';
+assert.equal(git('diff','--no-renames','--name-only',artifactFixtureCandidate,artifactOverlayPredecessor,'--',...b4Paths),'');
+const artifactOverlayDelta=['deploy/release-candidate/prototype-material-artifact-dependencies.test.mjs','deploy/release-candidate/prototype-material-artifacts.test.mjs','deploy/uat/prototype-material-artifact-dependencies.mjs','deploy/uat/prototype-material-artifacts-native.mjs'];
+assert.deepEqual(git('diff','--no-renames','--name-only',artifactOverlayPredecessor,artifactOverlayCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),artifactOverlayDelta);
+const artifactSchemaPredecessor='d727e4d17bc2dc98d28e4613f02b68d280a6b313';
+const artifactSchemaCandidate='5fbc62d6006d6430d6cf153ee0708b559b4fa9b4';
+assert.equal(git('diff','--no-renames','--name-only',artifactOverlayCandidate,artifactSchemaPredecessor,'--',...b4Paths),'');
+const artifactSchemaDelta=["deploy/release-candidate/prototype-material-schema-proof.test.mjs","deploy/uat/prototype-material-artifacts-native.mjs","deploy/uat/prototype-material-schema-proof.mjs"];
+assert.deepEqual(git('diff','--no-renames','--name-only',artifactSchemaPredecessor,artifactSchemaCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),artifactSchemaDelta);
+const sec05Predecessor='4fd9ca988e9cb30db1dd197bb5aef51adbdc9acb';
+const sec05Candidate='78ce3c03f8831b7bdb436fc09cda1de1718dd6b5';
+assert.equal(git('diff','--no-renames','--name-only',artifactSchemaCandidate,sec05Predecessor,'--',...b4Paths),'');
+const sec05Delta=[".github/workflows/validate.yml","deploy/security/sec05-denial-receipt.mjs","deploy/security/sec05-denial-receipt.test.mjs","deploy/security/sec05-incident-reconcile.test.mjs","deploy/security/sec05-request-log-preflight.mjs","deploy/security/sec05-request-log-preflight.test.mjs"];
+assert.deepEqual(git('diff','--no-renames','--name-only',sec05Predecessor,sec05Candidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),sec05Delta);
+const acc08ReceiptPredecessor='0ccdcee1ad1a2944e9c9609f85e9cff547d4fb75';
+const acc08ReceiptCandidate='a41c1100f7518f7d6f6637eeb67f4cf512a77e0f';
+assert.equal(git('diff','--no-renames','--name-only',sec05Candidate,acc08ReceiptPredecessor,'--',...b4Paths),'');
+const acc08ReceiptDelta=[".github/workflows/validate.yml","apps/web/src/accounting/acc08-lock-receipt-r13.test.mjs","apps/web/src/accounting/acc08-lock-receipt.ts"];
+assert.deepEqual(git('diff','--no-renames','--name-only',acc08ReceiptPredecessor,acc08ReceiptCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),acc08ReceiptDelta);
+const artifactLayoutPredecessor='b727bb83b8eb4ee133d7cc40a63ff2efb16f0b1d';
+const artifactLayoutCandidate='f49d170f40190548398b02e8b43529ed7221f5d6';
+assert.equal(git('diff','--no-renames','--name-only',acc08ReceiptCandidate,artifactLayoutPredecessor,'--',...b4Paths),'');
+const artifactLayoutDelta=["deploy/release-candidate/prototype-material-schema-proof.test.mjs","deploy/uat/prototype-material-artifacts-native.mjs","deploy/uat/prototype-material-schema-proof.mjs"];
+assert.deepEqual(git('diff','--no-renames','--name-only',artifactLayoutPredecessor,artifactLayoutCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),artifactLayoutDelta);
+const artifactFormatterPredecessor='8439af09c2fe94d11dbf8f909d807f587d674859';
+const artifactFormatterCandidate='7addae50074bba49dc253941154c1bf0b14656f0';
+assert.equal(git('diff','--no-renames','--name-only',artifactLayoutCandidate,artifactFormatterPredecessor,'--',...b4Paths),'');
+const artifactFormatterDelta=["deploy/release-candidate/prototype-material-schema-proof.test.mjs","deploy/uat/prototype-material-artifacts-native.mjs","deploy/uat/prototype-material-schema-proof.mjs"];
+assert.deepEqual(git('diff','--no-renames','--name-only',artifactFormatterPredecessor,artifactFormatterCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),artifactFormatterDelta);
+const historicalSeedPredecessor='9a7830d57cdfb186519a7f1cba519bd2a1da0e75';
+const historicalSeedCandidate='36c099deecadfcd7c7817669724fcadc268d18da';
+assert.equal(git('diff','--no-renames','--name-only',artifactFormatterCandidate,historicalSeedPredecessor,'--',...b4Paths),'');
+const historicalSeedDelta=["deploy/release-candidate/historical-predecessor-seed.mjs","deploy/release-candidate/historical-predecessor-seed.test.mjs","deploy/release-candidate/receiving-predecessor.mjs","deploy/release-candidate/site-issue-predecessor.mjs"];
+assert.deepEqual(git('diff','--no-renames','--name-only',historicalSeedPredecessor,historicalSeedCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),historicalSeedDelta);
+const uomBrowserPredecessor='78dbedbabf36ba09e5bef1ff793141bc78d02cd3';
+const uomBrowserCandidate='a51cd3df3bdac0816059b05a4fc8423d886ca387';
+assert.equal(git('diff','--no-renames','--name-only',historicalSeedCandidate,uomBrowserPredecessor,'--',...b4Paths),'');
+const uomBrowserDelta=['deploy/uat/material-uom-stage-c-browser.mjs'];
+assert.deepEqual(git('diff','--no-renames','--name-only',uomBrowserPredecessor,uomBrowserCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),uomBrowserDelta);
+const hrRegistrationBrowserPredecessor='4851b5f4109665e24819aebe3cc46d9534473169';
+const hrRegistrationBrowserCandidate='fd90b8c43bf3f87983d96dd0f4d143520893d04b';
+assert.equal(git('diff','--no-renames','--name-only',uomBrowserCandidate,hrRegistrationBrowserPredecessor,'--',...b4Paths),'');
+const hrRegistrationBrowserDelta=['deploy/uat/hr1a-employee-browser.mjs'];
+assert.deepEqual(git('diff','--no-renames','--name-only',hrRegistrationBrowserPredecessor,hrRegistrationBrowserCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),hrRegistrationBrowserDelta);
+const recoveryDatabasePredecessor='120df34861bb51ff71dd540bfed647d3077af0e4';
+const recoveryDatabaseCandidate='c0b59bad7f09abe257c018394ff102552abe2bfd';
+assert.equal(git('diff','--no-renames','--name-only',hrRegistrationBrowserCandidate,recoveryDatabasePredecessor,'--',...b4Paths),'');
+const recoveryDatabaseDelta=['.github/workflows/validate.yml'];
+assert.deepEqual(git('diff','--no-renames','--name-only',recoveryDatabasePredecessor,recoveryDatabaseCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),recoveryDatabaseDelta);
+const productionStartupPredecessor='cd70791e4a855b0704cd9bdb23b4cc9613972d3f';
+const productionStartupCandidate='cdf3eff56783a81c76d664312e5128f323d05d99';
+assert.equal(git('diff','--no-renames','--name-only',recoveryDatabaseCandidate,productionStartupPredecessor,'--',...b4Paths),'');
+const productionStartupDelta=['.github/workflows/validate.yml'];
+assert.deepEqual(git('diff','--no-renames','--name-only',productionStartupPredecessor,productionStartupCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),productionStartupDelta);
+const archiveStreamPredecessor='1c73dd80b45e805b5b253a0647da5a6ef6035272';
+const archiveStreamCandidate='8ad55d3aabd8ecaadeb0c4be8390531f1dfc76c2';
+assert.equal(git('diff','--no-renames','--name-only',productionStartupCandidate,archiveStreamPredecessor,'--',...b4Paths),'');
+const archiveStreamDelta=['deploy/recovery/ci-safety-regressions.sh','deploy/recovery/common.sh'];
+assert.deepEqual(git('diff','--no-renames','--name-only',archiveStreamPredecessor,archiveStreamCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),archiveStreamDelta);
+assert.equal(git('diff','--no-renames','--name-only',archiveStreamCandidate,'HEAD','--',...b4Paths),'');
+// This is a source binding only. The full exact-head PR workflow, including
+// its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');

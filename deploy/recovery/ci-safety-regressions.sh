@@ -348,4 +348,33 @@ expect_failure   /tmp/v10-recovery-root-symlink.log   'RECOVERY_ROOT must be out
 rm -f /tmp/v10-storage-link "$path_test_env"
 rm -rf "$external_storage"
 
+# Real custom-archive transport regression for the successor CI fixture.
+# No signing material is exported: require a disposable loopback CI database
+# and an empty signing-key table before producing the intentionally forbidden
+# TABLE DATA entry. No database rows or privileges are modified.
+(
+  test "${GITHUB_ACTIONS:-}" = true
+  test "$source_url" = 'postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp_recovery_ci?schema=public'
+  export PRODUCTION_ENV_FILE="$env_file"
+  source deploy/recovery/common.sh
+  test "$(PGPASSFILE="$source_pgpass" psql "$native_source_url" -XAt -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM xp_check_private.signing_keys')" = 0
+  archive_probe="$(mktemp -d)"
+  trap 'rm -rf "$archive_probe"' EXIT
+  PGPASSFILE="$source_pgpass" pg_dump --format=custom --schema-only --table=xp_check_private.signing_keys --dbname="$native_source_url" > "$archive_probe/keyless.dump"
+  PGPASSFILE="$source_pgpass" pg_dump --format=custom --table=xp_check_private.signing_keys --dbname="$native_source_url" > "$archive_probe/forbidden.dump"
+  # Verify the positive and negative archives contain the intended TOC entries
+  # via actual PostgreSQL tools, not a mocked parser or a missing file.
+  LC_ALL=C pg_restore --list < "$archive_probe/keyless.dump" > "$archive_probe/keyless.list"
+  LC_ALL=C pg_restore --list < "$archive_probe/forbidden.dump" > "$archive_probe/forbidden.list"
+  grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE[[:space:]]+xp_check_private[[:space:]]+signing_keys[[:space:]]' "$archive_probe/keyless.list"
+  grep -Eq '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE DATA[[:space:]]+xp_check_private[[:space:]]+signing_keys[[:space:]]' "$archive_probe/forbidden.list"
+  assert_xp_check_keyless_archive "$archive_probe/keyless.dump"
+  expect_failure "$archive_probe/denial.log" 'XP CHECK archive must exclude signing key table data' \
+    bash -c 'source deploy/recovery/common.sh; assert_xp_check_keyless_archive "$1"' _ "$archive_probe/forbidden.dump"
+  printf 'not a PostgreSQL archive\n' > "$archive_probe/invalid.dump"
+  expect_failure "$archive_probe/invalid.log" 'XP CHECK archive must exclude signing key table data' \
+    bash -c 'source deploy/recovery/common.sh; assert_xp_check_keyless_archive "$1"' _ "$archive_probe/invalid.dump"
+  echo CI_KEYLESS_ARCHIVE_STREAM_POSITIVE_AND_NEGATIVE_PASS
+)
+
 echo "V1.0-B recovery safety regressions passed."

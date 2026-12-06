@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {matchesXpPoDraftLines as matches} from './xp-po-revision-copy.ts';
+// Exact integer fixed-scale stand-in for concrete Prisma.Decimal.eq(Value).
+const d=n=>({n:BigInt(n),eq(other){return this.n===other.n;}});
+const line=(n)=>({id:'old'+n,purchaseOrderId:'po',lineNo:n,allocationCompanyId:'company',allocationProjectId:'project'+n,quotationAwardId:'award'+n,purchaseRequestLineId:'pr',rfqId:'rfq',rfqLineId:'rfql',supplierQuotationId:'quote',supplierQuotationLineId:'ql',lineType:'MATERIAL',materialId:'material',materialCodeSnapshot:'M-1',description:'source',uomId:'uom',uomCodeSnapshot:'EA',quantity:d(999999999999999999n),unitPrice:d(123456789012345678n),amount:d(123456789012345677876543210987654322n),wbsId:'wbs',costCodeId:'cost',requiredOnSite:new Date('2026-12-01T00:00:00Z'),expectedDelivery:null,remarks:null});
+const original=[line(1),line(2),line(3)];
+const expected=[{...original[0],quantity:d(100),amount:d(200),remarks:'edit'},original[2],{...line(4),id:null,requiredOnSite:null}];
+const read=()=>expected.map(r=>({...r,id:r.id??'new4',quantity:d(r.quantity.n),unitPrice:d(r.unitPrice.n),amount:d(r.amount.n),requiredOnSite:r.requiredOnSite===null?null:new Date(r.requiredOnSite)}));
+test('exact edit/remove/add with retained IDs and fresh ID accepts unordered persisted readback',()=>{assert.equal(matches(expected,read().reverse(),original,'po'),true);});
+test('equal-count changed commercial fields or exact decimal drift denies',()=>{for(const [key,value] of [['allocationCompanyId','foreign'],['allocationProjectId','other'],['quotationAwardId','other'],['uomId','other'],['quantity',d(101)],['unitPrice',d(1)],['amount',d(201)],['remarks',null],['requiredOnSite',null]]){const rows=read();rows[0][key]=value;assert.equal(matches(expected,rows,original,'po'),false,key);}});
+test('missing or replaced retained row, stale removed row and reused added ID deny',()=>{for(const mutate of [r=>r.pop(),r=>r[0].id='replacement',r=>r[2].id=original[1].id,r=>r[2]=original[1],r=>r[2].id=r[0].id,r=>r[2].purchaseOrderId='other']){const rows=read();mutate(rows);assert.equal(matches(expected,rows,original,'po'),false);}});
+test('duplicate line numbers or source identity and foreign expected order deny',()=>{assert.equal(matches([expected[0],expected[0],expected[2]],read(),original,'po'),false);assert.equal(matches(expected,read(),[original[0],original[0]],'po'),false);assert.equal(matches([{...expected[0],purchaseOrderId:'other'},...expected.slice(1)],read(),original,'po'),false);assert.equal(matches([],[],original,'po'),false);});
+test('retained no-op line shape is valid; no unexpected line accepted',()=>{assert.equal(matches(original,original,original,'po'),true);assert.equal(matches(expected,[...read(),line(5)],original,'po'),false);});

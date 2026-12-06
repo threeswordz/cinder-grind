@@ -1,0 +1,17 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parseBillingIssuanceRequest,matchesBillingIssuanceConfirmation,matchesBillingIssuanceReplay} from './client-billing-issuance-contract.ts';
+const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
+const h='a'.repeat(64), other='b'.repeat(64);
+const scope={companyId:id(1),userId:id(2)};
+const input={projectId:id(3),invoiceId:id(4),confirmationId:id(5),expectedSnapshotHash:h,requestKey:'issue-1'};
+const req=parseBillingIssuanceRequest(input);
+const pin={id:id(5),companyId:id(1),projectId:id(3),clientInvoiceId:id(4),confirmedByUserId:id(6),snapshotHash:h};
+const replay={companyId:id(1),projectId:id(3),clientInvoiceId:id(4),confirmationId:id(5),issuedByUserId:id(2),requestKey:'issue-1',snapshotHash:h};
+test('immutable exact issuance request contains identifiers only',()=>{assert.deepEqual(req,input);assert.ok(Object.isFrozen(req));assert.notEqual(req,input);});
+test('rejects client supplied amounts, state, actors, dates and extra keys',()=>{for(const x of [{amount:'1.00'},{state:'APPROVED'},{issuedByUserId:id(2)},{issuedAt:'2026-12-03'},{arRecognized:true},{currency:'THB'},{[Symbol('hidden')]:1}])assert.throws(()=>parseBillingIssuanceRequest({...input,...x}),/INVALID/);});
+test('rejects malformed or missing fields and accessors',()=>{for(const x of [null,[],{},Object.create(input),{...input,invoiceId:'bad'},{...input,expectedSnapshotHash:'A'.repeat(64)},{...input,requestKey:'x y'},{...input,requestKey:'x'.repeat(121)},{...input,get invoiceId(){throw Error('must not execute');}}])assert.throws(()=>parseBillingIssuanceRequest(x),/INVALID/);});
+test('matches exact persisted confirmation and recomputed snapshot',()=>assert.equal(matchesBillingIssuanceConfirmation(scope,req,pin,h),true));
+test('denies stale or unavailable snapshot, wrong Company, Project, invoice, confirmation or same actor',()=>{for(const p of [{id:id(9)},{companyId:id(9)},{projectId:id(9)},{clientInvoiceId:id(9)},{confirmedByUserId:scope.userId},{snapshotHash:other}])assert.equal(matchesBillingIssuanceConfirmation(scope,req,{...pin,...p},h),false);for(const v of [null,other])assert.equal(matchesBillingIssuanceConfirmation(scope,req,pin,v),false);});
+test('exact replay is distinct from draft confirmation check',()=>assert.equal(matchesBillingIssuanceReplay(scope,req,replay),true));
+test('denies replay against every mismatched binding',()=>{for(const r of [{companyId:id(9)},{projectId:id(9)},{clientInvoiceId:id(9)},{confirmationId:id(9)},{issuedByUserId:id(9)},{requestKey:'issue-2'},{snapshotHash:other}])assert.equal(matchesBillingIssuanceReplay(scope,req,{...replay,...r}),false);});
