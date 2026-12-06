@@ -11,7 +11,13 @@ const BOT = 'chatgpt-codex-connector[bot]';
 const BOT_ID = 199175422;
 const BOT_NODE_ID = 'BOT_kgDOC98s_g';
 const API = 'https://api.github.com/repos/' + REPO + '/';
-const need = (ok, code) => { if (!ok) throw new Error(code); };
+// Only this module's fixed assertion codes are diagnostic; arbitrary API/OS
+// exceptions may contain sensitive material and must never be logged.
+class IntegrationProofError extends Error {}
+const need = (ok, code) => { if (!ok) throw new IntegrationProofError(code); };
+export function proofFailureCode(error) {
+  return error instanceof IntegrationProofError ? error.message : 'UNCLASSIFIED';
+}
 const stamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? Date.parse(value) : NaN;
 
 export function integrationPush(env, event, checkout) {
@@ -32,7 +38,7 @@ export async function pages(get, path) {
     rows.push(...data);
     if (data.length < 100) return rows;
   }
-  throw new Error('PAGINATION_LIMIT');
+  throw new IntegrationProofError('PAGINATION_LIMIT');
 }
 
 // API facts, not comments supplied by the Builder, bind the actual full run,
@@ -150,7 +156,7 @@ async function reviewThreads(number) {
     need(typeof pr.reviewThreads.pageInfo?.endCursor === 'string', 'REVIEW_CURSOR_MISSING');
     cursor = pr.reviewThreads.pageInfo.endCursor;
   }
-  throw new Error('REVIEW_PAGE_LIMIT');
+  throw new IntegrationProofError('REVIEW_PAGE_LIMIT');
 }
 
 function localDependencies() {
@@ -158,17 +164,23 @@ function localDependencies() {
     ancestor:async(base,head) => {try{execFileSync('git',['merge-base','--is-ancestor',base,head],{stdio:'ignore'});return true;}catch{return false;}}};
 }
 
-export async function planIntegration(env,event,sha,dependencies) {
+export async function planIntegration(env,event,sha,dependencies,onProofFailure) {
   if (!integrationPush(env,event,sha)) return {mode:'full',reason:'FULL_EVENT_OR_INVALID_PUSH'};
   try {return {mode:'reuse',proof:await inspectIntegration({sha,before:event.before,...dependencies})};}
-  catch {return {mode:'full',reason:'FULL_PROOF_REQUIRED'};}
+  catch(error) {
+    // A diagnostic sink cannot turn a failed proof into an admitted one, or
+    // prevent the existing fail-closed full route from being selected.
+    try { onProofFailure?.(proofFailureCode(error)); } catch { /* diagnostic only */ }
+    return {mode:'full',reason:'FULL_PROOF_REQUIRED'};
+  }
 }
 
 async function cli() {
   const phase = process.argv[2]; need(['plan','finish'].includes(phase), 'INVALID_PHASE');
   const env = process.env, event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH,'utf8'));
   const sha = execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
-  const result = await planIntegration(env,event,sha,localDependencies());
+  const result = await planIntegration(env,event,sha,localDependencies(),
+    code=>console.error('MAIN_INTEGRATION_PROOF_DIAGNOSTIC:'+phase+':'+code));
   if (phase === 'plan') {
     need(env.GITHUB_OUTPUT, 'MISSING_JOB_OUTPUT');
     appendFileSync(env.GITHUB_OUTPUT,'mode=' + result.mode + '\n');
@@ -190,5 +202,5 @@ async function cli() {
   }
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  cli().catch(() => {console.error('MAIN_INTEGRATION_PROOF_UNAVAILABLE');process.exitCode=1;});
+  cli().catch(error => {console.error('MAIN_INTEGRATION_PROOF_UNAVAILABLE:'+proofFailureCode(error));process.exitCode=1;});
 }

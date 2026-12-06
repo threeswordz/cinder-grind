@@ -100,6 +100,27 @@ test('API failures never become reused success or forward arbitrary server/token
  assert.doesNotMatch(JSON.stringify(result),/secret-token/);
 });
 
+test('failed proof diagnostics identify fixed assertions and never weaken the full fallback',async()=>{
+ const cases=[
+  ['STALE_MAIN',f=>f.live.commit.sha=before],
+  ['TREE_MISMATCH',f=>f.source.tree.sha=before],
+  ['UNRESOLVED_FINDINGS',f=>f.threadState.resolved.push(false)],
+  ['EXACT_PR_BASE_RECEIPT_MISSING',f=>f.log=f.log.replace(before,head)],
+  ['UNCLASSIFIED',f=>f.dependencies.get=async()=>{throw Error('secret-token');}],
+  ['UNCLASSIFIED',f=>f.dependencies.get=async()=>{throw Error('STALE_MAIN');}],
+ ];
+ for(const [code,change] of cases){
+  const f=fixture(),seen=[];change(f);
+  assert.deepEqual(await planIntegration(env(),event(),sha,f.dependencies,c=>seen.push(c)),{mode:'full',reason:'FULL_PROOF_REQUIRED'});
+  assert.deepEqual(seen,[code]);assert.doesNotMatch(JSON.stringify(seen),/secret-token/);
+ }
+ const f=fixture();f.live.commit.sha=before;
+ assert.deepEqual(await planIntegration(env(),event(),sha,f.dependencies,()=>{throw Error('sink');}),{mode:'full',reason:'FULL_PROOF_REQUIRED'});
+ const valid=fixture(),seen=[];
+ assert.equal((await planIntegration(env(),event(),sha,valid.dependencies,c=>seen.push(c))).mode,'reuse');
+ assert.deepEqual(seen,[]);
+});
+
 test('current full PR proof is sufficient without requesting another predecessor main run',async()=>{
  const receipt=await inspect(fixture());
  assert.equal(receipt.baseSha,before);
