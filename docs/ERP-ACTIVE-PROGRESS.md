@@ -1,5 +1,24 @@
 # Construction ERP — live countdown to 0 hours
 
+## 7 Dec 2026 SGT — Finance and HR workflows integrated
+
+**607.5h → 599h remaining.** Forecast retirement **8.5h** across four packages. The provisional total contains **548h across 60 packages plus 51h contingency**. Prototype technical **8/8**, official go-live **3/10**. Revised SEC-02/GL-07 residual remains unpriced. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json)
+
+[PR #490](https://github.com/threeswordz/cinder-grind/pull/490) was squash-merged into protected main `54c232edc48c2809cd808aa8de452e538807eae9` with the exact reviewed tree `3130a6c9208b4353f9f3675e223566815141985c`. [Full PR validation](https://github.com/threeswordz/cinder-grind/actions/runs/47675556079) passed 47 steps, [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/490#issuecomment-7461569348) found no issues, and [exact Owner authorization](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7461789202) is recorded. [The automatic main integration check](https://github.com/threeswordz/cinder-grind/actions/runs/47680425755/job/146180038642) passed with fresh build, security audit, migration verification and API readiness. DEC-053 reused the full PR evidence for the identical tree.
+
+| Package | Previous | Remaining | Forecast reduction |
+| --- | ---: | ---: | ---: |
+| ACC-02 | 35h | 33h | 2h |
+| ACC-03 | 45h | 43h | 2h |
+| ACC-04 | 41.75h | 39.75h | 2h |
+| HR-06 | 27.75h | 25.25h | 2.5h |
+
+Finance and Accounting **241.75h** · HR and Payroll **101.75h** · Infrastructure and Data **45.5h** · Roles and Launch **124.25h** · Multi-project and Security **34.75h** · contingency **51h**.
+
+Next substantive priority is ACC-03 billing-to-receipt handoff and role-based allocation readback. Operational invoice-matching decisions, the signed TCJ calendar, payroll inputs and final business acceptance remain pending.
+
+Earlier checkpoints record historical releases and forecast estimates.
+
 ## 6 Dec 2026 SGT — sole-owner release evidence reconciliation
 
 **607.5h last recorded, provisional (556.5h packages + 51h reserve).** No new retirement. Revised SEC-02/GL-07 residual/rework remains unpriced; prior 12h retirement is historical under the former one-approval model. 7.5h gap to 600 before any revised residual. The 60 package hour values are unchanged.
