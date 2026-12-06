@@ -97,7 +97,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         : canAp
           ? clientFinanceApi.accountsPayableProjects()
           : clientFinanceApi.projects(),
-    enabled: hasAccess,
+    enabled: hasAccess,retry:false,refetchOnMount:'always',refetchOnWindowFocus:'always',
   });
 
   useEffect(() => {

@@ -154,3 +154,13 @@ export async function recheckCanonicalAp(prisma:AccountingReadClient,access:Acco
  if(JSON.stringify(current)!==JSON.stringify(previous))throw Error('ACC_EXPANSION_EVIDENCE_CHANGED');
  return current;
 }
+
+/** Recheck a positive synthetic observation through the existing read-only
+ * authorization transaction. A HOLD or changed source/document never verifies. */
+export async function recheckCanonicalSyntheticAp(prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,projectId:string,invoiceId:string,previous:unknown,facts:SyntheticInvoiceFacts){
+ if(process.env.NODE_ENV!=='test')throw Error('ACC02_SYNTHETIC_ACTIVATION_HOLD');
+ const pinned=structuredClone(previous);
+ const current=await readCanonicalAp(prisma,access,auth,projectId,invoiceId,false,facts);
+ if(!('syntheticMatch' in current)||current.syntheticMatch?.state!=='EXACT_SYNTHETIC_MATCH'||JSON.stringify(current)!==JSON.stringify(pinned))throw Error('ACC_EXPANSION_EVIDENCE_CHANGED');
+ return current;
+}

@@ -1,7 +1,7 @@
 // Real office editor and API client; synthetic server-shaped transport only.
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
+import {QueryClient,QueryClientProvider,onlineManager} from '@tanstack/react-query';
 import {HrOfficeAttendancePanel} from '/src/hr/HrOfficeAttendancePanel.tsx';
 import {setCsrfToken} from '/src/api/client.ts';
 
@@ -120,6 +120,13 @@ async function run(){
  stage('EXACT_RECEIPT_READBACK_AND_RETRY');
  readMode='deny';await click('Refresh');await seen(failed);check(!text().includes('OFFICE-A'),'Denied read still exposed attendance');
  readMode='normal';await click('Refresh');await seen('Version 2');await seen('OFFICE-A');
+ const writesBeforePause=writes.length;
+ try{
+  onlineManager.setOnline(false);await click('Refresh');await seen(failed);
+  check(!text().includes('OFFICE-A')&&!button('Preview file')&&!button(save)&&writes.length===writesBeforePause,'Paused read exposed retained source or action');
+ }finally{onlineManager.setOnline(true);}
+ await seen('Version 2');await seen('OFFICE-A');
+ stage('PAUSED_CURRENT_READ_DENIAL');
  mount(other);await until(()=>!text().includes('OFFICE-A')&&!enabled('Open period'),'Old Company scope persisted');
  await open();await seen('Version 0');check(!text().includes('OFFICE-A')&&!button(save)&&history.length===2,'Foreign Company source leaked or mutated');
  stage('READ_DENIAL_AND_COMPANY_REMOUNT');
