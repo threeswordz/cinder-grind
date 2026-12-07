@@ -465,7 +465,23 @@ const paymentHrCorrectionDelta=[
   "deploy/uat/payment-r15-create-browser.mjs"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',financeHrOperationalIntegrated,paymentHrCorrectionCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),paymentHrCorrectionDelta);
-assert.equal(git('diff','--no-renames','--name-only',paymentHrCorrectionCandidate,'HEAD','--',...b4Paths),'');
+const paymentDraftReviewCandidate='d9d52cb6e4554dde5eae3c46de287b46bcba7f50';
+const paymentDraftReviewDelta=[
+  "apps/api/src/finance/finance.integration.spec.ts",
+  "apps/api/src/finance/payment.controller.ts",
+  "apps/api/src/finance/payment.service.ts",
+  "apps/web/src/api/finance.ts",
+  "apps/web/src/finance/PaymentFinanceWorkspace.tsx"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',paymentHrCorrectionCandidate,paymentDraftReviewCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),paymentDraftReviewDelta);
+const paymentHeaderRefreshCandidate='06df8c45c6704210e2b7a8c09cd065014973b0b1';
+const paymentHeaderRefreshDelta=[
+  "apps/web/src/finance/PaymentFinanceWorkspace.tsx",
+  "deploy/uat/payment-r15-create-browser-fixture.tsx",
+  "deploy/uat/payment-r15-create-browser.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',paymentDraftReviewCandidate,paymentHeaderRefreshCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),paymentHeaderRefreshDelta);
+assert.equal(git('diff','--no-renames','--name-only',paymentHeaderRefreshCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
