@@ -17,7 +17,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '../api/client';
 import {freshPaymentRead} from './payment-action-context';
-import {currentFinanceBalanceRows,summarizeFinanceBalances} from './finance-balance-summary';
+import {currentFinanceBalanceRows,summarizeFinanceBalances,summarizeFinanceAging} from './finance-balance-summary';
 import {
   ClientInvoiceItem,
   ClientInvoiceLineInput,
@@ -44,6 +44,22 @@ function lineInput(line: LineDraft): ClientInvoiceLineInput {
   return { description: line.description.trim(), amount: line.amount };
 }
 
+const agingLabels = {'not-due':'Due today or later','1-30':'1–30 days overdue','31-60':'31–60 days overdue','61-90':'61–90 days overdue','91-plus':'91+ days overdue','undated':'Missing due date','invalid-date':'Invalid due date','settled':'Zero outstanding','negative':'Negative outstanding'} as const;
+
+function CurrentBalanceAging({summary}:{summary:ReturnType<typeof summarizeFinanceAging>}) {
+  if (summary===null) return <Alert severity="warning">Aging unavailable: verify the reference date and current balances.</Alert>;
+  if (!summary.length) return null;
+  return <Stack spacing={1} sx={{border:1,borderColor:'divider',p:1}}>
+    <Typography fontWeight={600}>Current balance aging</Typography>
+    {summary.map(currency=><Box key={currency.currencyCode}>
+      <Typography fontWeight={600}>{currency.currencyCode}</Typography>
+      {currency.buckets.map(bucket=><Typography key={bucket.bucket} variant="body2">
+        {agingLabels[bucket.bucket]} · {bucket.count} invoices · {bucket.outstandingAmount}
+      </Typography>)}
+    </Box>)}
+  </Stack>;
+}
+
 export function ClientFinanceWorkspace({ permissions }: Props) {
   const queryClient = useQueryClient();
   const canView = permissions.includes('finance.client_invoice.view');
@@ -57,6 +73,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   const hasAccess = canView || canAp || canAr;
 
   const [projectId, setProjectId] = useState('');
+  const [agingDate, setAgingDate] = useState('');
   const [invoiceId, setInvoiceId] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(
@@ -723,6 +740,10 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         </Card>
       ) : null}
 
+      {(canAr||canAp)&&balanceProjectReadable ? <Stack spacing={1}>
+        <TextField type="date" label="Aging reference date" value={agingDate} onChange={event=>setAgingDate(event.target.value)} slotProps={{inputLabel:{shrink:true}}}/>
+        <Typography variant="caption" color="text.secondary">Classifies current balances by due date. This is not a historical balance or bank settlement report. Choose a date to show aging.</Typography>
+      </Stack> : null}
       {canAr && projectId ? (
         <Card variant="outlined">
           <CardContent>
@@ -735,6 +756,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
               <Button disabled={!balanceProjectReadable||ar.isFetching} onClick={()=>void ar.refetch()}>Refresh Accounts Receivable</Button>
               {arRows&&arTotals===null?<Alert severity="warning">Balance totals unavailable: the invoice response is inconsistent.</Alert>:null}
               {arTotals?.map(t=><Typography key={t.currencyCode} fontWeight={600}>{t.currencyCode} · {t.count} invoices · total {t.invoiceAmount} · allocated {t.allocatedAmount} · outstanding {t.outstandingAmount}</Typography>)}
+              {agingDate&&arRows?<CurrentBalanceAging summary={summarizeFinanceAging(arRows,agingDate)}/>:null}
               {arRows?.length===0?<Typography>No current receivable rows.</Typography>:null}
               {(arRows ?? []).map((row) => (
                 <Box key={row.id} sx={{ py: 1, borderBottom: 1, borderColor: 'divider' }}>
@@ -764,6 +786,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
               <Button disabled={!balanceProjectReadable||ap.isFetching} onClick={()=>void ap.refetch()}>Refresh Accounts Payable</Button>
               {apRows&&apTotals===null?<Alert severity="warning">Balance totals unavailable: the invoice response is inconsistent.</Alert>:null}
               {apTotals?.map(t=><Typography key={t.currencyCode} fontWeight={600}>{t.currencyCode} · {t.count} invoices · total {t.invoiceAmount} · allocated {t.allocatedAmount} · outstanding {t.outstandingAmount}</Typography>)}
+              {agingDate&&apRows?<CurrentBalanceAging summary={summarizeFinanceAging(apRows,agingDate)}/>:null}
               {apRows?.length===0?<Typography>No current payable rows.</Typography>:null}
               {(apRows ?? []).map((row) => (
                 <Box key={row.id} sx={{ py: 1, borderBottom: 1, borderColor: 'divider' }}>
