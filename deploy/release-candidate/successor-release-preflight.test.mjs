@@ -292,7 +292,17 @@ const allocationFilterDelta=[
   "apps/web/src/finance/supplier-evidence-response.test.mjs"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',clientReceiptIntegrated,allocationFilterCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),allocationFilterDelta);
-assert.equal(git('diff','--no-renames','--name-only',allocationFilterCandidate,'HEAD','--',...b4Paths),'');
+const officePreviewPredecessor='3c7e4f599f15ab8857d650566dc57dc76c0f109f';
+assert.equal(git('diff','--no-renames','--name-only',allocationFilterCandidate,officePreviewPredecessor,'--',...b4Paths),'');
+const officePreviewCandidate='bbe2eb28d9df124b9a9635b6b648e830e1b608d6';
+const officePreviewDelta=[
+  "apps/web/src/hr/HrOfficeAttendancePanel.tsx",
+  "apps/web/src/hr/hr-attendance-correction-policy.test.mjs",
+  "apps/web/src/hr/hr-office-preview-diff.test.mjs",
+  "apps/web/src/hr/hr-office-preview-diff.ts"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',officePreviewPredecessor,officePreviewCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),officePreviewDelta);
+assert.equal(git('diff','--no-renames','--name-only',officePreviewCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
