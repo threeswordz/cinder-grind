@@ -346,7 +346,30 @@ const attendanceReadbackDelta=[
   "deploy/uat/hr06-r15-site-source-browser-fixture.tsx"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',invoiceReconciliationIntegrated,attendanceReadbackCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),attendanceReadbackDelta);
-assert.equal(git('diff','--no-renames','--name-only',attendanceReadbackCandidate,'HEAD','--',...b4Paths),'');
+const attendanceReadbackIntegrated='5ff3b5e15d86b825c1824b2af3dee29c3e7d41de';
+assert.equal(git('diff','--no-renames','--name-only',attendanceReadbackCandidate,attendanceReadbackIntegrated,'--',...b4Paths),'');
+const customerReceiptRegisterCandidate='79cfa5fd0b4a33a8c053636ae03cc7eab2a0bc10';
+const customerReceiptRegisterDelta=[
+  "apps/api/src/documents/documents.integration.spec.ts",
+  "apps/api/src/finance/accounts-receivable-csv.test.mjs",
+  "apps/api/src/finance/accounts-receivable-csv.ts",
+  "apps/api/src/finance/finance.integration.spec.ts",
+  "apps/api/src/finance/payment.controller.ts",
+  "apps/api/src/finance/payment.service.ts",
+  "apps/web/src/AdminConsole.tsx",
+  "apps/web/src/api/client.ts",
+  "apps/web/src/api/documents.ts",
+  "apps/web/src/api/finance.ts",
+  "apps/web/src/documents/DocumentTargetPanel.tsx",
+  "apps/web/src/finance/CustomerReceiptRegister.tsx",
+  "apps/web/src/finance/FinanceReportingWorkspace.tsx",
+  "apps/web/src/finance/PaymentFinanceWorkspace.tsx",
+  "apps/web/src/finance/customer-receipt-register.ts",
+  "deploy/uat/finance-payment-run-history-browser-fixture.tsx",
+  "deploy/uat/finance-payment-run-history-browser.mjs",
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',attendanceReadbackIntegrated,customerReceiptRegisterCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),customerReceiptRegisterDelta);
+assert.equal(git('diff','--no-renames','--name-only',customerReceiptRegisterCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
