@@ -413,7 +413,7 @@ export function FinanceReportingWorkspace({
                       {row.dueDate ? ' · due ' + row.dueDate.slice(0, 10) : ''}
                     </Typography>
                     {canPayment&&row.currencyCode==='THB'?<Button size="small" onClick={()=>setEvidenceInvoice(old=>old===row.id?'':row.id)}>{evidenceInvoice===row.id?'Hide payment evidence':'Inspect payment evidence'}</Button>:null}
-                    {canPayment&&row.currencyCode==='THB'&&evidenceInvoice===row.id?<SupplierEvidencePanel key={projectId+':'+row.id} projectId={projectId} invoiceId={row.id}/>:null}
+                    {canPayment&&row.currencyCode==='THB'&&evidenceInvoice===row.id?<SupplierEvidencePanel key={projectId+':'+row.id} projectId={projectId} invoiceId={row.id} balance={row} onRefreshBalance={()=>ap.refetch()}/>:null}
                   </Stack>
                 ))
               )}
@@ -468,7 +468,7 @@ export function FinanceReportingWorkspace({
                         <Button size="small" onClick={()=>setReceiptInvoice(open=>open===row.id?'':row.id)}>
                           {receiptInvoice===row.id?'Hide receipt allocations':'Inspect receipt allocations'}
                         </Button>
-                        {receiptInvoice===row.id && <ReceiptEvidencePanel key={projectId+':'+row.id} projectId={projectId} invoiceId={row.id}/>}
+                        {receiptInvoice===row.id && <ReceiptEvidencePanel key={projectId+':'+row.id} projectId={projectId} invoiceId={row.id} balance={row} onRefreshBalance={()=>ar.refetch()}/>}
                       </>
                     )}
                   </Stack>

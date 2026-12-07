@@ -8,7 +8,7 @@ const id=n=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.
 const projectA=id('1'),projectB=id('2'),group=id('3'),paymentA=id('4'),paymentB=id('5');
 let paged=false;
 const pageId=n=>'00000000-0000-4000-8000-'+n.toString(16).padStart(12,'0');
-let mode='normal',release=null,client=null,mountId=0,reads=0,writes=0,transportError='',opened=[];
+let mode='normal',release=null,client=null,mountId=0,reads=0,writes=0,transportError='',opened=[],balanceRefreshes=0;
 const root=createRoot(document.getElementById('root'));
 const response=(data,status=200)=>new Response(JSON.stringify(status===200?{data}:{code:'SYN_DENIED'}),{status,headers:{'content-type':'application/json','cache-control':'private, no-store'}});
 window.fetch=async(url,options={})=>{
@@ -21,8 +21,9 @@ window.fetch=async(url,options={})=>{
   if(path===prefix+'/client-invoices/'+invoice+'/receipt-evidence'||path===prefix+'/supplier-invoices/'+invoice+'/payment-evidence'){
    reads++;const m=mode;mode='normal';
    if(m==='deny')return response(null,403);
-   return response({invoiceId:invoice,projectId:projectA,currencyCode:'THB',invoiceAmount:'10.00',approvedAllocated:'4.00',pendingAllocated:'2.00',outstandingAmount:'6.00',unreservedAmount:'4.00',bankSettlementVerified:false,rows:[
-    {allocationId:id('7'),paymentId:paymentA,paymentNumber:'EVIDENCE-APPROVED',state:'APPROVED',allocatedAmount:'4.00'},
+   const changed=m==='balance-drift',approved=changed?'5.00':'4.00';
+   return response({invoiceId:invoice,projectId:projectA,currencyCode:'THB',invoiceAmount:'10.00',approvedAllocated:approved,pendingAllocated:'2.00',outstandingAmount:changed?'5.00':'6.00',unreservedAmount:changed?'3.00':'4.00',bankSettlementVerified:false,rows:[
+    {allocationId:id('7'),paymentId:paymentA,paymentNumber:'EVIDENCE-APPROVED',state:'APPROVED',allocatedAmount:approved},
     {allocationId:id('8'),paymentId:paymentB,paymentNumber:'EVIDENCE-PENDING',state:'SUBMITTED',allocatedAmount:'2.00'},
     {allocationId:id('9'),paymentId:id('a'),paymentNumber:'EVIDENCE-HISTORICAL',state:'CANCELLED',allocatedAmount:'1.00'}]});
   }
@@ -47,7 +48,8 @@ window.fetch=async(url,options={})=>{
 function mount(which){
  paged=which==='PAGED';
  client?.clear();client=new QueryClient({defaultOptions:{queries:{retry:false}}});
- root.render(<QueryClientProvider key={++mountId} client={client}>{which==='RECEIPT'?<ReceiptEvidencePanel projectId={projectA} invoiceId={id('6')}/>:which==='SUPPLIER'?<SupplierEvidencePanel projectId={projectA} invoiceId={id('6')}/>:<PaymentRunHistoryPanel projectId={which==='B'?projectB:projectA} busy={false} onReview={id=>opened.push(id)}/>}</QueryClientProvider>);
+ const evidenceProps={projectId:projectA,invoiceId:id('6'),balance:{id:id('6'),currencyCode:'THB',totalAmount:'10',allocatedAmount:'4.0',outstandingAmount:'6'},onRefreshBalance:async()=>{balanceRefreshes++;}};
+ root.render(<QueryClientProvider key={++mountId} client={client}>{which==='RECEIPT'?<ReceiptEvidencePanel {...evidenceProps}/>:which==='SUPPLIER'?<SupplierEvidencePanel {...evidenceProps}/>:<PaymentRunHistoryPanel projectId={which==='B'?projectB:projectA} busy={false} onReview={id=>opened.push(id)}/>}</QueryClientProvider>);
 }
 const norm=v=>(v??'').replace(/\s+/g,' ').trim();
 const byLabel=label=>[...document.querySelectorAll('[role=combobox]')].filter(n=>(n.getAttribute('aria-labelledby')??'').split(' ').some(i=>norm(document.getElementById(i)?.textContent)===label));
@@ -72,7 +74,7 @@ window.__financeRun={mount,activeLabel:'',activeIndex:0,locationOf,
  text:()=>norm(document.getElementById('root').textContent),
  buttonCount:label=>buttons(label).length,
  selectText:(label,index=0)=>norm(byLabel(label)[index]?.textContent),
- state:()=>structuredClone({reads,writes,transportError,opened,pending:!!release}),
+ state:()=>structuredClone({reads,writes,transportError,opened,pending:!!release,balanceRefreshes}),
  online:v=>onlineManager.setOnline(v),
  mode:v=>{mode=v;},release:()=>{const fn=release;release=null;fn?.();},
  diagnostics:()=>({transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client?.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};

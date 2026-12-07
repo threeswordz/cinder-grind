@@ -175,6 +175,12 @@ try{
     await seen('Approved allocated THB 4.00');await seen('Pending allocated THB 2.00');await seen('Outstanding THB 6.00');
   }
   await select('Allocation status','All allocations');await seen('Showing 3 of 3 allocations.');
+  await call('mode','balance-drift');await button(kind==='RECEIPT'?'Refresh receipt allocation evidence':'Refresh payment evidence');
+  await seen('Invoice balance and allocation evidence differ. Allocation details withheld.');
+  assert.ok(!await has('EVIDENCE-APPROVED'));assert.ok(!await has('Approved allocated THB'));assert.ok(!await has('Showing 3 of 3 allocations.'));
+  const refreshes=(await state()).balanceRefreshes;
+  await button('Refresh invoice and allocation evidence');await seen('Showing 3 of 3 allocations.');
+  assert.equal((await state()).balanceRefreshes,refreshes+1);await seen('Approved allocated THB 4.00');
   await call('mode','deny');await button(kind==='RECEIPT'?'Refresh receipt allocation evidence':'Refresh payment evidence');
   await seen(kind==='RECEIPT'?'Receipt allocation evidence unavailable.':'Payment evidence unavailable.');
   assert.ok(!await has('EVIDENCE-APPROVED'));assert.ok(!await has('Showing 3 of 3 allocations.'));assert.ok(!await has('Outstanding THB 6.00'));
