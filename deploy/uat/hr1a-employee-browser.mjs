@@ -130,5 +130,7 @@ try {
     await exit;
   }
   if (server?.listening) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-  await rm(temp, { recursive: true, force: true });
+  // Chromium helpers can still close profile files after the browser exits.
+  // Retry transient filesystem races only; exhausted cleanup remains fatal.
+  await rm(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
 }
