@@ -328,7 +328,25 @@ const invoiceReconciliationDelta=[
   "deploy/uat/finance-payment-run-history-browser.mjs"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',allocationOfficeIntegrated,invoiceReconciliationCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),invoiceReconciliationDelta);
-assert.equal(git('diff','--no-renames','--name-only',invoiceReconciliationCandidate,'HEAD','--',...b4Paths),'');
+const invoiceReconciliationIntegrated='57306e9d3073e20b8f2b6c7ed44cb18bb4113071';
+assert.equal(git('diff','--no-renames','--name-only',invoiceReconciliationCandidate,invoiceReconciliationIntegrated,'--',...b4Paths),'');
+const attendanceReadbackCandidate='d0ed2d382b09dec3c360457d52c0c0ad025e31a1';
+const attendanceReadbackDelta=[
+  "apps/web/src/hr/HrSiteAttendancePanel.tsx",
+  "apps/web/src/hr/HrWorkspace.tsx",
+  "apps/web/src/hr/hr-attendance-correction-policy.test.mjs",
+  "apps/web/src/hr/hr-attendance-readback.test.mjs",
+  "apps/web/src/hr/hr-attendance-readback.ts",
+  "apps/web/src/hr/hr-attendance-revision-diff.test.mjs",
+  "apps/web/src/hr/hr-attendance-revision-diff.ts",
+  "apps/web/src/hr/hr06-site-source-policy.test.mjs",
+  "apps/web/src/hr/hr06-site-source-policy.ts",
+  "deploy/uat/hr-round2-lifecycle-browser-fixture.tsx",
+  "deploy/uat/hr02-attendance-browser-fixture.tsx",
+  "deploy/uat/hr06-r15-site-source-browser-fixture.tsx"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',invoiceReconciliationIntegrated,attendanceReadbackCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),attendanceReadbackDelta);
+assert.equal(git('diff','--no-renames','--name-only',attendanceReadbackCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
