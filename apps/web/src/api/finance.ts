@@ -1,6 +1,6 @@
 import { apiRequest, apiUrl } from './client';
 import {parsePaymentRunHistory} from '../finance/payment-run-history-response';
-import {parseSupplierEvidence} from '../finance/supplier-evidence-response';
+import {parseReceiptEvidence,parseSupplierEvidence} from '../finance/supplier-evidence-response';
 
 type Data<T> = { data: T };
 
@@ -372,6 +372,11 @@ export type AccountsPayableRow = {
 };
 
 export const clientFinanceApi = {
+  receiptEvidence: async (projectId: string, invoiceId: string) =>
+    parseReceiptEvidence(await apiRequest<unknown>(
+      '/finance/projects/' + encodeURIComponent(projectId) + '/client-invoices/' + encodeURIComponent(invoiceId) + '/receipt-evidence',
+      { cache: 'no-store' },
+    ), projectId, invoiceId),
   projects: () =>
     apiRequest<Data<FinanceProject[]>>('/finance/client-invoice-projects'),
   accountsPayableProjects: () =>

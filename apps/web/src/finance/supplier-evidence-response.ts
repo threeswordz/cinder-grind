@@ -1,10 +1,10 @@
 // Reporting consumer: never infer payment settlement from invoice balance.
-export type SupplierEvidence = {invoiceId:string;projectId:string;currencyCode:'THB';invoiceAmount:string;approvedAllocated:string;pendingAllocated:string;outstandingAmount:string;unreservedAmount:string;rows:{allocationId:string;paymentId:string;paymentNumber:string;state:string;allocatedAmount:string}[];bankSettlementVerified:false};
-const fail=():never=>{throw Error('SUPPLIER_EVIDENCE_RESPONSE_INVALID');};
+export type InvoiceAllocationEvidence = {invoiceId:string;projectId:string;currencyCode:'THB';invoiceAmount:string;approvedAllocated:string;pendingAllocated:string;outstandingAmount:string;unreservedAmount:string;rows:{allocationId:string;paymentId:string;paymentNumber:string;state:string;allocatedAmount:string}[];bankSettlementVerified:false};
 const shape=(v:unknown,keys:string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
-const minor=(v:unknown):bigint=>{if(typeof v!=='string'||!/^(0|[1-9]\d{0,15})\.\d{2}$/.test(v))return fail();return BigInt(v.replace('.',''));};
 const text=(v:unknown):v is string=>typeof v==='string'&&!!v.trim()&&v.length<=120;
-export function parseSupplierEvidence(raw:unknown,projectId:string,invoiceId:string):{data:SupplierEvidence}{
+function parseInvoiceAllocationEvidence(raw:unknown,projectId:string,invoiceId:string,errorCode:string):{data:InvoiceAllocationEvidence}{
+ const fail=():never=>{throw Error(errorCode);};
+ const minor=(v:unknown):bigint=>{if(typeof v!=='string'||!/^(0|[1-9]\d{0,15})\.\d{2}$/.test(v))return fail();return BigInt(v.replace('.',''));};
  if(!shape(raw,['data'])||!shape(raw.data,['invoiceId','projectId','currencyCode','invoiceAmount','approvedAllocated','pendingAllocated','outstandingAmount','unreservedAmount','rows','bankSettlementVerified']))return fail();
  const d=raw.data;
  if(!projectId||!invoiceId||d.projectId!==projectId||d.invoiceId!==invoiceId||d.currencyCode!=='THB'||d.bankSettlementVerified!==false||!Array.isArray(d.rows)||d.rows.length>1000)return fail();
@@ -18,5 +18,13 @@ export function parseSupplierEvidence(raw:unknown,projectId:string,invoiceId:str
   if(r.state==='APPROVED')actualApproved+=amount;else if(r.state==='DRAFT'||r.state==='SUBMITTED')actualPending+=amount;
  }
  if(actualApproved!==approved||actualPending!==pending)return fail();
- return {data:d as unknown as SupplierEvidence};
+ return {data:d as unknown as InvoiceAllocationEvidence};
+}
+
+export function parseSupplierEvidence(raw:unknown,projectId:string,invoiceId:string){
+ return parseInvoiceAllocationEvidence(raw,projectId,invoiceId,'SUPPLIER_EVIDENCE_RESPONSE_INVALID');
+}
+
+export function parseReceiptEvidence(raw:unknown,projectId:string,invoiceId:string){
+ return parseInvoiceAllocationEvidence(raw,projectId,invoiceId,'RECEIPT_EVIDENCE_RESPONSE_INVALID');
 }

@@ -23,7 +23,7 @@ import {
 import { currentFinanceBalanceRows, filterFinanceBalances, isBalanceListFilter, summarizeFinanceBalances, type BalanceListFilter } from './finance-balance-summary';
 
 import { summarizeRetention, retentionBalanceAvailable } from './retention-summary';
-import {SupplierEvidencePanel} from './SupplierEvidencePanel';
+import {ReceiptEvidencePanel,SupplierEvidencePanel} from './SupplierEvidencePanel';
 import { reconcileCashFlowRegister } from './cash-flow-reconcile';
 import {reconcileCashFlowDisplay} from './cash-flow-display-readback';
 import {freshPaymentRead} from './payment-action-context';
@@ -89,6 +89,8 @@ export function FinanceReportingWorkspace({
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [evidenceInvoice,setEvidenceInvoice]=useState('');
   useEffect(()=>{setEvidenceInvoice('');},[projectId,canAp,canPayment]);
+  const [receiptInvoice,setReceiptInvoice]=useState('');
+  useEffect(()=>{setReceiptInvoice('');},[projectId,canAr,canPayment]);
   const [balanceFilter, setBalanceFilter] = useState<BalanceListFilter>('all');
   const [dueThrough, setDueThrough] = useState('');
 
@@ -455,11 +457,21 @@ export function FinanceReportingWorkspace({
                 </Typography>
               ) : (
                 visibleAr.map((row) => (
-                  <Typography key={row.id} variant="body2">
-                    {row.clientInvoiceNumber} · {row.customer.customerName} ·{' '}
-                    {money(row.currencyCode, row.outstandingAmount)} outstanding
-                    {row.dueDate ? ' · due ' + row.dueDate.slice(0, 10) : ''}
-                  </Typography>
+                  <Stack key={row.id} spacing={0.5}>
+                    <Typography variant="body2">
+                      {row.clientInvoiceNumber} · {row.customer.customerName} ·{' '}
+                      {money(row.currencyCode, row.outstandingAmount)} outstanding
+                      {row.dueDate ? ' · due ' + row.dueDate.slice(0, 10) : ''}
+                    </Typography>
+                    {canPayment && row.currencyCode==='THB' && (
+                      <>
+                        <Button size="small" onClick={()=>setReceiptInvoice(open=>open===row.id?'':row.id)}>
+                          {receiptInvoice===row.id?'Hide receipt allocations':'Inspect receipt allocations'}
+                        </Button>
+                        {receiptInvoice===row.id && <ReceiptEvidencePanel key={projectId+':'+row.id} projectId={projectId} invoiceId={row.id}/>}
+                      </>
+                    )}
+                  </Stack>
                 ))
               )}
             </Stack>

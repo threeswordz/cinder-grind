@@ -100,6 +100,7 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   });
   const {ClientBillingIssuanceService}=require('./dist/finance/client-billing-issuance.service.js');
   const {receivableBasis,eligibleClientReceiptTarget}=require('./dist/finance/client-billing-receivable-contract.js');
+  const {verifiedBillingConfirmationIds}=require('./dist/finance/client-billing-selected-confirmation.js');
   const access=new ProjectAccessService(db,new ProjectScopeService(new AuthorizationService()));
   const audit=new AuditService(db);
   const confirmation=new ClientBillingConfirmationService(db,access,audit);
@@ -115,7 +116,10 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   const read=()=>db.$transaction(async tx=>{
     const invoice=await tx.clientInvoice.findUniqueOrThrow({where:{id:f.invoice.id},include:{billingIssuances:{include:{confirmation:true}}}});
     const billingIssuanceAudits=await tx.auditLog.findMany({where:{companyId:f.company.id,entityType:'CLIENT_INVOICE',entityId:f.invoice.id,action:'BILLING_ISSUED'},take:2,select:{companyId:true,entityType:true,entityId:true,action:true,actorUserId:true,newValues:true}});
-    return {...invoice,billingIssuanceAudits};
+    const verified = invoice.state === 'ISSUED'
+      ? await verifiedBillingConfirmationIds(tx, f.company.id, f.project.id, [invoice.id])
+      : new Set();
+    return {...invoice,billingIssuanceAudits,billingConfirmationVerified:verified.has(invoice.id)};
   },{isolationLevel:'Serializable'});
   const confirm=async()=>{
     const preview=await confirmation.preview(context,selection);
@@ -175,9 +179,9 @@ test('ACC03 held issuance: separate issuer, persisted exact evidence, immutable 
   await assert.rejects(db.clientInvoice.update({where:{id:f.invoice.id},data:{state:'APPROVED'}}));
   await assert.rejects(db.clientInvoiceItem.update({where:{id:f.item.id},data:{amount:'1.00'}}));
   assert.equal(await db.clientReceiptAllocation.count(),0);assert.equal(await db.glJournal.count(),0);
-  // Verify the durable forward migration uses the exact previously tested insert body.
-  const candidate=readFileSync(new URL('./acc03-client-receipt-guard-candidate.sql',import.meta.url),'utf8');
-  const body=candidate.split('CREATE OR REPLACE FUNCTION public.erp_client_receipt_allocation_insert_guard()\nRETURNS trigger AS $$\n')[1].split('\n$$ LANGUAGE plpgsql;')[0];
+  // Verify the installed function bodies against the current forward migration.
+  const migration=readFileSync(new URL('../../apps/api/prisma/migrations/20261205014000_client_receipt_selected_confirmation_integrity/migration.sql',import.meta.url),'utf8');
+  const body=migration.split('CREATE OR REPLACE FUNCTION public.erp_client_receipt_allocation_insert_guard()\nRETURNS trigger AS $$\n')[1].split('\n$$ LANGUAGE plpgsql;')[0];
   const installed=await db.$queryRaw`SELECT p.prosrc AS source,p.prosecdef AS "securityDefiner" FROM pg_catalog.pg_proc p WHERE p.oid='public.erp_client_receipt_allocation_insert_guard()'::pg_catalog.regprocedure`;
   assert.equal(installed.length,1);assert.equal(installed[0].source.trim(),body.trim());assert.equal(installed[0].securityDefiner,false);
   const transition=await db.$queryRaw`SELECT t.tgenabled AS enabled,t.tgtype::integer AS type,p.prosecdef AS "securityDefiner" FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid WHERE t.tgrelid='public.payments'::pg_catalog.regclass AND t.tgname='acc03_client_receipt_transition_guard'`;

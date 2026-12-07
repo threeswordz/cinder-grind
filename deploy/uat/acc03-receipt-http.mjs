@@ -54,7 +54,7 @@ export async function verifyReceiptHttp({ db, f, target, require }) {
     const client = app.get(PrismaService), sessions = app.get(SessionService);
     await admit(client);
     const workflowCode = 'SYN_ACC03_HTTP';
-    await client.$transaction(async tx => {
+    const grantPaymentFixturePermissions = () => client.$transaction(async tx => {
       const rows = await tx.$queryRaw`SELECT public.xp_authority_epoch_advance(${f.company.id}::uuid) AS epoch`;
       assert.equal(rows.length, 1);
       assert.equal(typeof rows[0].epoch, 'bigint');
@@ -80,7 +80,7 @@ export async function verifyReceiptHttp({ db, f, target, require }) {
     };
     const maker = await credentials(f.issuerAuth), checker = await credentials(f.auth);
     const base = 'http://127.0.0.1:' + app.getHttpServer().address().port + '/api/v1';
-    async function call(actor, path, { body, status = body === undefined ? 200 : 201, code, csrf = true } = {}) {
+    async function call(actor, path, { body, status = body === undefined ? 200 : 201, code, csrf = true, privateRead = false } = {}) {
       const method = body === undefined ? 'GET' : 'POST';
       const response = await fetch(base + path, { method, redirect: 'error', signal: AbortSignal.timeout(15000),
         headers: { Cookie: 'erp_session=' + actor.sessionToken, ...(csrf ? { 'X-CSRF-Token': actor.csrfToken } : {}),
@@ -89,10 +89,26 @@ export async function verifyReceiptHttp({ db, f, target, require }) {
       assert.equal(response.status, status, method + ' ' + path + ' unexpected status');
       const payload = await response.json();
       if (status >= 400) { assert.equal(payload.code, code); assert.ok(!Object.hasOwn(payload, 'data')); return; }
+      if (privateRead) assert.equal(response.headers.get('cache-control'), 'private, no-store');
       return payload.data;
     }
     const path = '/finance/projects/' + f.project.id, ar = path + '/accounts-receivable';
+    const receiptPath = path + '/client-invoices/' + f.invoice.id + '/receipt-evidence';
     const amount = '90071992547409.94';
+    await call(checker, receiptPath, { status: 403, code: 'PERMISSION_DENIED' });
+    await grantPaymentFixturePermissions();
+    await call(maker, receiptPath, { status: 403, code: 'PERMISSION_DENIED' });
+    await call(checker, '/finance/projects/' + f.unassigned.id + '/client-invoices/' + f.invoice.id + '/receipt-evidence',
+      { status: 403, code: 'PROJECT_ACCESS_DENIED' });
+    await call(checker, path + '/client-invoices/' + randomUUID() + '/receipt-evidence',
+      { status: 404, code: 'CLIENT_INVOICE_NOT_FOUND' });
+    const readReceipt = () => call(checker, receiptPath, { privateRead: true });
+    const unallocated = await readReceipt();
+    assert.deepEqual(unallocated, {
+      invoiceId: f.invoice.id, projectId: f.project.id, currencyCode: 'THB', invoiceAmount: amount,
+      approvedAllocated: '0.00', pendingAllocated: '0.00', outstandingAmount: amount, unreservedAmount: amount,
+      rows: [], bankSettlementVerified: false,
+    });
     const options = await call(maker, path + '/payment-options');
     assert.equal(options.clientInvoices.length, 1);
     assert.equal(options.clientInvoices[0].id, f.invoice.id);
@@ -110,6 +126,13 @@ export async function verifyReceiptHttp({ db, f, target, require }) {
     assert.equal((await call(maker, allocated, { body: draft })).id, created.id);
     assert.equal(await client.payment.count(), 1);
     assert.equal(await client.clientReceiptAllocation.count(), 1);
+    const reserved = await readReceipt();
+    assert.equal(reserved.approvedAllocated, '0.00');
+    assert.equal(reserved.pendingAllocated, amount);
+    assert.equal(reserved.outstandingAmount, amount);
+    assert.equal(reserved.unreservedAmount, '0.00');
+    assert.equal(reserved.rows[0].state, 'DRAFT');
+    assert.equal(reserved.rows[0].paymentId, created.id);
     const payment = '/finance/payments/' + created.id;
     const review = await call(maker, payment);
     assert.match(review.reviewPin, /^[a-f0-9]{64}$/);
@@ -118,6 +141,7 @@ export async function verifyReceiptHttp({ db, f, target, require }) {
     const submitted = await call(maker, payment + '/submit', { body: submit });
     assert.equal(submitted.state, 'SUBMITTED');
     assert.equal((await call(maker, payment + '/submit', { body: submit })).approvalInstanceId, submitted.approvalInstanceId);
+    assert.deepEqual(await readReceipt(), { ...reserved, rows: [{ ...reserved.rows[0], state: 'SUBMITTED' }] });
     const reviewed = await call(checker, payment);
     assert.match(reviewed.reviewPin, /^[a-f0-9]{64}$/);
     const approve = { actionKey: randomUUID(), expectedReviewPin: reviewed.reviewPin, comment: 'Synthetic HTTP receipt' };
@@ -137,6 +161,10 @@ export async function verifyReceiptHttp({ db, f, target, require }) {
     const allocation = await client.clientReceiptAllocation.findFirstOrThrow({ where: { paymentId: created.id } });
     assert.equal(allocation.clientInvoiceId, f.invoice.id);
     assert.equal(allocation.allocatedAmount.toFixed(2), amount);
+    assert.deepEqual(await readReceipt(), {
+      ...reserved, approvedAllocated: settled[0].allocatedAmount, pendingAllocated: '0.00',
+      outstandingAmount: '0.00', rows: [{ ...reserved.rows[0], state: 'APPROVED', allocationId: allocation.id }],
+    });
     const audits = await client.auditLog.findMany({ where: { companyId: f.company.id, entityType: 'PAYMENT', entityId: created.id }, select: { action: true, actorUserId: true } });
     assert.deepEqual(audits.map(row => row.action).sort(), ['ADD_ALLOCATION', 'APPROVE', 'CREATE_DRAFT', 'SUBMIT']);
     for (const row of audits) assert.equal(row.actorUserId, row.action === 'APPROVE' ? f.auth.userId : f.issuerAuth.userId);
@@ -145,6 +173,9 @@ export async function verifyReceiptHttp({ db, f, target, require }) {
     assert.equal(await client.clientReceiptAllocation.count(), 1);
     await sessions.revoke(await sessions.resolve(maker.sessionToken));
     await call(maker, payment, { status: 401, code: 'INVALID_SESSION' });
+    await sessions.revoke(await sessions.resolve(checker.sessionToken));
+    await call(checker, receiptPath, { status: 401, code: 'INVALID_SESSION' });
+    console.log('ACC03_RECEIPT_ALLOCATION_READBACK_PASS: exact AR balances, two-permission check, scoped and revoked denials, no mutation');
     console.log('ACC03_EXISTING_RECEIPT_HTTP_JOURNEY_PASS: synthetic allocated draft, review, submit, approval, replay, AR and denial');
   } finally {
     try { if (app) await app.close(); }
