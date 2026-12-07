@@ -3,7 +3,7 @@ import {prepareSelectedPayrollSources} from './hr-payroll-source-set';
 import {confirmedPayrollPeriod} from './hr-payroll-canonical-input';
 
 export type CensusScope=Readonly<{companyId:string;employeeId:string;projectId:string|null}>;
-type CensusRow={requestRevisionId:string;workDate:string;requestId:string;version:number;currentVersion:number;operation:string;approvalState:string;approvalCompanyId:string;approvalEntityType:string;approvalEntityId:string;requestedMinutes:number|null};
+type CensusRow={requestRevisionId:string;workDate:string;requestId:string;version:number;currentVersion:number;operation:string;approvalState:string|null;approvalCompanyId:string|null;approvalEntityType:string|null;approvalEntityId:string|null;requestedMinutes:number|null};
 type Query={$queryRaw<T>(strings:TemplateStringsArray,...values:unknown[]):Promise<T>};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const held=(reason:string)=>({state:'HOLD' as const,reason,calculationAuthorized:false as const,exportAuthorized:false as const});
@@ -30,7 +30,7 @@ export async function readPayrollOvertimeCensus(tx:Query,scope:CensusScope,perio
  FROM hr_work_request_days d
  JOIN hr_work_request_revisions r ON r.id=d.revision_id AND r.company_id=d.company_id
  JOIN hr_work_requests q ON q.id=r.request_id AND q.company_id=r.company_id
- JOIN approval_instances a ON a.id=r.approval_instance_id
+ LEFT JOIN approval_instances a ON a.id=r.approval_instance_id
  WHERE q.company_id=CAST(${pinned.companyId} AS uuid) AND q.employee_id=CAST(${pinned.employeeId} AS uuid)
    AND q.kind='OVERTIME' AND r.project_id IS NOT DISTINCT FROM CAST(${pinned.projectId} AS uuid)
    AND d.work_date>=CAST(${period.start} AS date) AND d.work_date<=CAST(${period.end} AS date)
