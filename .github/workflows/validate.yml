@@ -405,6 +405,8 @@ jobs:
           node --test apps/api/src/finance/supplier-payment-evidence.test.mjs apps/web/src/finance/supplier-evidence-response.test.mjs deploy/uat/acc03-r16-forward-migration-source.test.mjs
           node --test deploy/uat/acc-expansion-r7-canonical-read.test.mjs
           bash deploy/uat/acc02-exact-synthetic-native-ci.sh
+          node --test apps/api/src/hr/hr-payroll-period-input.test.mjs
+          bash deploy/uat/hr-period-exact-synthetic-native-ci.sh
           node --test apps/web/src/accounting/acc08-lock-receipt-r13.test.mjs
           node --test deploy/recovery/recovery-schedule-preflight.test.mjs deploy/recovery/encrypted-copy-freshness.test.mjs deploy/uat/launch-r14-browser-artifact.test.mjs
           node deploy/uat/finance-payment-run-history-browser.mjs
