@@ -205,7 +205,21 @@ try{
  }
  await field('Receipt date through','2026-12-06');
  await until(async()=>await count('Open receipt RECEIPT-UNA-1')===0,'Changed period retained receipt details');
+ await call('mount','DOCUMENTS_A');await seen('SYN-PAYMENT-PROOF.pdf');
+ assert.equal(await call('locationOf','select','Target type'),null);
+ assert.equal(await count('Upload'),0);assert.equal(await count('Archive'),0);
+ await button('Download');await seen('Unable to download this document.');
+ await call('mode','deny');await button('Refresh documents');await seen('Unable to load documents for the selected target.');
+ assert.equal(await count('Download'),0);assert.ok(!await has('SYN-PAYMENT-PROOF.pdf'));
+ await button('Refresh documents');await seen('SYN-PAYMENT-PROOF.pdf');
+ await call('mode','hold');await button('Refresh documents');
+ await until(async()=>(await state()).pending,'Expected held documents request');
+ await until(async()=>!await has('SYN-PAYMENT-PROOF.pdf'),'Active refresh retained payment documents');
+ await call('mount','DOCUMENTS_B');await seen('No documents are linked to this target.');
+ await call('release');await idle();
+ assert.ok(!await has('SYN-PAYMENT-PROOF.pdf'));
  const facts=await state();assert.equal(facts.transportError,'');assert.equal(facts.writes,0);assert.deepEqual(dialogs,[]);
+ console.log('FINANCE_PAYMENT_DOCUMENTS_BROWSER_PASS: fixed receipt target, read-only controls, withdrawal, denial and scope-switch isolation');
  console.log('FINANCE_UNAPPLIED_RECEIPTS_BROWSER_PASS: exact amounts, dated scope, source link, denial and stale detail suppression');
  console.log('FINANCE_INVOICE_ALLOCATION_FILTER_BROWSER_PASS: receipt and supplier states, whole-invoice totals preserved, denied read hidden');
  console.log('FINANCE_PAYMENT_RUN_HISTORY_BROWSER_PASS: actual React/MUI panel, Chromium, exact amount, decision state, drilldown, denied/malformed response, scope-switch race; synthetic transport only');
