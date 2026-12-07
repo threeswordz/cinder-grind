@@ -6520,26 +6520,29 @@
   "pendingReleaseCandidate": {
     "number": 496,
     "pr": "https://github.com/threeswordz/cinder-grind/pull/496",
-    "source": "1a00f5eda63511186010a0c4d1b18a86b6ef0f91",
-    "tree": "61e2b03fb58eebb542143383f7765d3adf54f21f",
+    "source": "b77a9debb42e97b9c1f56a8965bfdd54ffd2f028",
+    "tree": "fae55e0a81b1f99948a0d3fde5be97568e78072b",
     "base": "503ace9e3b037cf4964223dc32b3896bf89e4d40",
     "draft": true,
     "mergeAuthorized": false,
-    "status": "STABLE_DRAFT_AUTOMATIC_FULL_CI_IN_PROGRESS",
-    "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/47878672566",
+    "status": "CORRECTED_DRAFT_AUTOMATIC_FULL_CI_IN_PROGRESS",
+    "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/47881529188",
     "retiredHours": 0,
-    "focusedRegression": "Historical exact component helper evidence 23/23; 30 source/test/harness paths and 1 binding; consolidated browser, API/web and native checks pending."
+    "focusedRegression": "Prior candidate workspace validation PASS; ACC02 and HR period SQLite/native PostgreSQL PASS. Finance browser failed on missing no-store. Corrected production retention and HR allocation read paths, improved transport diagnostics and recovered-control assertions; new exact-head executable evidence pending.",
+    "priorSource": "1a00f5eda63511186010a0c4d1b18a86b6ef0f91",
+    "priorFullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/47878672566",
+    "priorFullCiResult": "FAIL_RETENTION_BROWSER_TRANSPORT_NO_STORE"
   },
   "followOnCandidate": {
     "package": "Finance / HR consolidated",
     "branch": "work-hr-office-preview-details-20261208",
     "number": 496,
     "pr": "https://github.com/threeswordz/cinder-grind/pull/496",
-    "source": "1a00f5eda63511186010a0c4d1b18a86b6ef0f91",
-    "tree": "61e2b03fb58eebb542143383f7765d3adf54f21f",
+    "source": "b77a9debb42e97b9c1f56a8965bfdd54ffd2f028",
+    "tree": "fae55e0a81b1f99948a0d3fde5be97568e78072b",
     "base": "503ace9e3b037cf4964223dc32b3896bf89e4d40",
-    "status": "STABLE_DRAFT_AUTOMATIC_FULL_CI_IN_PROGRESS",
-    "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/47878672566",
+    "status": "CORRECTED_DRAFT_AUTOMATIC_FULL_CI_IN_PROGRESS",
+    "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/47881529188",
     "retiredHours": 0,
     "previousCheckpoint": {
       "package": "Finance / HR consolidated",
@@ -6589,6 +6592,17 @@
         "pr": "https://github.com/threeswordz/cinder-grind/pull/495",
         "priorSource": "145a3234cc511c0f991b7206ef1538cf845db8c4"
       }
+    },
+    "priorSource": "1a00f5eda63511186010a0c4d1b18a86b6ef0f91",
+    "priorFullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/47878672566",
+    "stagedSeparateDevelopment": {
+      "package": "ACC02/03",
+      "branch": "work-finance-counterparty-balances-20261208",
+      "source": "cdaebd09f6939af85c3313f9f51d290aa020e26c",
+      "tree": "fe7de90933f404c116b049edbaecaf59d6d0f5a4",
+      "base": "1a00f5eda63511186010a0c4d1b18a86b6ef0f91",
+      "status": "STAGED_RECONCILE_AFTER_496_INTEGRATION",
+      "retiredHours": 0
     }
   },
   "mainBranchProtection": {
