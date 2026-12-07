@@ -22,9 +22,15 @@ const uuid=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{
 const date=(s:string)=>new Date(s+'T00:00:00.000Z');
 function parse(body:unknown):Input{
  if(!body||typeof body!=='object'||Array.isArray(body))return invalid();
- const b=body as Record<string,unknown>;
  const keys=['expectedVersionId','purchaseDate','acquisitionValueTHB','evidenceReference','recordedBaseLocation','reason'];
- if(Object.keys(b).length!==keys.length||Object.keys(b).some(k=>!keys.includes(k)))return invalid();
+ if(Object.keys(body).length!==keys.length||Object.keys(body).some(k=>!keys.includes(k)))return invalid();
+ // Validate a detached data-only snapshot, not mutable caller-owned fields.
+ const b:Record<string,unknown>={};
+ for(const key of keys){
+  const field=Object.getOwnPropertyDescriptor(body,key);
+  if(!field||!('value' in field))return invalid();
+  b[key]=field.value;
+ }
  if(b.expectedVersionId!==null&&!uuid(b.expectedVersionId))return invalid();
  if(b.purchaseDate!==null&&(typeof b.purchaseDate!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(b.purchaseDate)||
    !Number.isFinite(date(b.purchaseDate).getTime())||date(b.purchaseDate).toISOString().slice(0,10)!==b.purchaseDate||
@@ -34,7 +40,7 @@ function parse(body:unknown):Input{
  const nonempty=(x:unknown,max:number):x is string=>typeof x==='string'&&x.length>0&&x.length<=max&&x.trim()===x;
  if(!nonempty(b.evidenceReference,500)||!nonempty(b.reason,1000)||
    (b.recordedBaseLocation!==null&&!nonempty(b.recordedBaseLocation,300)))return invalid();
- return b as Input;
+ return Object.freeze(b) as Input;
 }
 @Injectable()
 export class EquipmentAssetRegisterService{
@@ -137,7 +143,20 @@ export class EquipmentAssetRegisterService{
     VALUES(${auth.companyId}::uuid,${id}::uuid,${scope.equipment.equipmentCode},${(prior?.version??0)+1},${input.expectedVersionId}::uuid,
      ${input.purchaseDate}::date,${input.acquisitionValueTHB}::decimal,${input.evidenceReference},${input.recordedBaseLocation},${input.reason},${auth.userId}::uuid)
     RETURNING id,version`);
-   const created=rows[0]!;
+   const created=rows[0];
+   const expectedVersion=(prior?.version??0)+1;
+   if(rows.length!==1||!created||!uuid(created.id)||created.version!==expectedVersion)
+    throw new ConflictException({code:'ASSET_REGISTER_READBACK_MISMATCH'});
+   const retained=await this.versions(auth,id,tx);
+   const head=retained[0];
+   const amount=input.acquisitionValueTHB===null?null:new Prisma.Decimal(input.acquisitionValueTHB).toFixed(2);
+   if(retained.length!==history.length+1||!head||head.id!==created.id||head.version!==expectedVersion||
+    head.previousVersionId!==input.expectedVersionId||
+    (head.purchaseDate?.toISOString().slice(0,10)??null)!==input.purchaseDate||
+    head.acquisitionValueTHB!==amount||head.evidenceReference!==input.evidenceReference||
+    head.recordedBaseLocation!==input.recordedBaseLocation||head.reason!==input.reason||
+    head.recordedByUserId!==auth.userId)
+    throw new ConflictException({code:'ASSET_REGISTER_READBACK_MISMATCH'});
    // Acquisition amounts stay in the dedicated restricted source, not generic audit payloads.
    await this.audit.record({...request,auth,entityType:'EQUIPMENT_ASSET_REGISTER',entityId:id,action:'RECORD_VERSION',
     newValues:{versionId:created.id,version:created.version,previousVersionId:input.expectedVersionId,financeEffect:false}},tx);
