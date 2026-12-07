@@ -417,7 +417,32 @@ assert.deepEqual(git('diff','--no-renames','--name-only','1a00f5eda63511186010a0
 assert.equal(git('diff','--no-renames','--name-only',uncachedEvidenceCandidate,'b77a9debb42e97b9c1f56a8965bfdd54ffd2f028','--',...b4Paths),'');
 const browserCleanupCandidate='3782e8e75ac16de808edce5bd37c6c6ba22f0d62';
 assert.deepEqual(git('diff','--no-renames','--name-only','b77a9debb42e97b9c1f56a8965bfdd54ffd2f028',browserCleanupCandidate,'--',...b4Paths).split('\n').filter(Boolean),['deploy/uat/hr1a-employee-browser.mjs']);
-assert.equal(git('diff','--no-renames','--name-only',browserCleanupCandidate,'HEAD','--',...b4Paths),'');
+const financeHrIntegrated='7c3dfe0cd335371f5c2eeeca909142097e003261';
+assert.equal(git('diff','--no-renames','--name-only',browserCleanupCandidate,financeHrIntegrated,'--',...b4Paths),'');
+const financeHrOperationalSuccessor='df82b2cbca98fa888a3725a20cd58ee868083877';
+const financeHrOperationalDelta=[
+  "apps/api/src/accounting/acc02-exact-capacity.test.mjs",
+  "apps/api/src/accounting/acc02-exact-capacity.ts",
+  "apps/api/src/accounting/acc02-synthetic-exact-match.ts",
+  "apps/api/src/finance/finance.integration.spec.ts",
+  "apps/api/src/finance/finance.service.ts",
+  "apps/api/src/hr/hr-payroll-calendar-sources.test.mjs",
+  "apps/api/src/hr/hr-payroll-calendar-sources.ts",
+  "apps/api/src/hr/hr-payroll-period-input.test.mjs",
+  "apps/api/src/hr/hr-payroll-tcj-calendar.ts",
+  "apps/web/src/finance/FinanceReportingWorkspace.tsx",
+  "apps/web/src/finance/cash-flow-monthly.test.mjs",
+  "apps/web/src/finance/cash-flow-monthly.ts",
+  "apps/web/src/finance/counterparty-balances.test.mjs",
+  "apps/web/src/finance/counterparty-balances.ts",
+  "apps/web/src/finance/finance-balance-summary.test.mjs",
+  "deploy/uat/acc02-exact-synthetic-native-ci.sh",
+  "deploy/uat/acc02-exact-synthetic-native.test.mjs",
+  "deploy/uat/bank-exception-handoff.mjs",
+  "deploy/uat/bank-exception-handoff.test.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',financeHrIntegrated,financeHrOperationalSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),financeHrOperationalDelta);
+assert.equal(git('diff','--no-renames','--name-only',financeHrOperationalSuccessor,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
