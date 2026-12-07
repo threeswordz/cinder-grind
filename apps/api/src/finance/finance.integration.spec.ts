@@ -2680,6 +2680,31 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       where: { companyId: company.id, entityType: 'PAYMENT', entityId: winningPayment.id, action: 'ADD_ALLOCATION' },
     }), auditBeforeDuplicate);
 
+    // Supplier corrections must preserve the committed allocation when a
+    // failure occurs after replacement insertion but before audit completion.
+    const supplierOriginal=retainedAllocations[0]!;
+    const failedAuditKey=randomUUID();
+    const originalAuditRecord=audit.record.bind(audit);
+    audit.record=async(...args:Parameters<typeof originalAuditRecord>)=>{
+      if(args[0].entityId===winningPayment.id&&args[0].action==='REPLACE_ALLOCATION')
+        throw Error('Synthetic allocation audit failure');
+      return originalAuditRecord(...args);
+    };
+    try {
+      await assert.rejects(()=>payments.replaceAllocation({auth:makerAuth},winningPayment.id,
+        'SUPPLIER_INVOICE',supplierOriginal.id,new Decimal('55.00'),failedAuditKey),/Synthetic allocation audit failure/);
+    } finally { audit.record=originalAuditRecord; }
+    assert.deepEqual((await prisma.supplierPaymentAllocation.findMany({where:{paymentId:winningPayment.id}}))
+      .map(row=>[row.id,row.allocatedAmount.toFixed(2)]),[[supplierOriginal.id,'60.00']]);
+    assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,userId:maker.id,actionKey:failedAuditKey}}),0);
+    const supplierCorrection=await payments.replaceAllocation({auth:makerAuth},winningPayment.id,
+      'SUPPLIER_INVOICE',supplierOriginal.id,new Decimal('55.00'),failedAuditKey);
+    assert.equal(supplierCorrection.supplierAllocations.length,1);
+    assert.equal(supplierCorrection.supplierAllocations[0]!.allocatedAmount.toFixed(2),'55.00');
+    const supplierRestored=await payments.replaceAllocation({auth:makerAuth},winningPayment.id,
+      'SUPPLIER_INVOICE',supplierCorrection.supplierAllocations[0]!.id,new Decimal('60.00'),randomUUID());
+    assert.equal(supplierRestored.supplierAllocations[0]!.allocatedAmount.toFixed(2),'60.00');
+
     const apBeforeApproval = await supplierFinance.accountsPayable(
       makerAuth,
       project.id,
