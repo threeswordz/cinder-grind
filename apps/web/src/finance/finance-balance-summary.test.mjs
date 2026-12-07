@@ -43,3 +43,5 @@ test('collections worklist combines due-date cutoff, outstanding amounts and cou
 import './finance-aging.test.mjs';
 
 import './retention-summary.test.mjs';
+
+import './counterparty-balances.test.mjs';
