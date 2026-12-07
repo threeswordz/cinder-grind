@@ -78,3 +78,14 @@ test('rollback and denied leave receipt are private; no activation outside test'
 test('unknown leave portion or approval state is a source hold, not a payroll rule',()=>fixture(async f=>{
  const a=f.employee(),l=f.leave(a,{state:'RETURNED',portion:'HALF_PM'});assert.equal((await f.run()).state,'COMPANY_PERIOD_INPUTS_ONLY');f.db.prepare('UPDATE hr_work_request_days SET leave_portion=? WHERE revision_id=?').run('UNKNOWN',l.requestRevisionId);assert.equal((await f.run()).reason,'PAYROLL_LEAVE_SOURCE_HOLD');f.db.prepare('UPDATE hr_work_request_days SET leave_portion=? WHERE revision_id=?').run('HALF_PM',l.requestRevisionId);f.db.prepare('UPDATE approval_instances SET approval_state=? WHERE id=?').run('UNKNOWN',l.approvalId);assert.equal((await f.run()).reason,'PAYROLL_LEAVE_SOURCE_HOLD');
 }));
+
+import './hr-payroll-day-sources.test.mjs';
+test('current period source read observes employee-day coexistence without payable eligibility or leaking it into the receipt',()=>fixture(async f=>{
+ const a=f.employee(),l=f.line(a,{day:period.start});f.ot(l);
+ f.members[0].rows[0].recordedActualMinutes=30;
+ f.leave(a,{projectId:l.projectId,day:period.start});
+ const out=await f.run();assert.equal(out.state,'COMPANY_PERIOD_INPUTS_ONLY');
+ assert.equal(out.daySources.length,1);
+ assert.deepEqual(out.daySources[0],{employeeId:a.employeeId,workDate:period.start,submittedIntervals:1,recordedSubmittedMinutes:240,pendingIntervals:0,actualOvertimeSources:1,positiveActualOvertimeSources:1,currentApprovedFullDayLeave:1,currentApprovedHalfDayLeave:0,currentCancellationDays:0,otherCurrentLeaveDays:0,historicalLeaveDays:0,fullDayLeaveAndSubmittedAttendanceObserved:true,approvedLeaveAndPositiveActualOvertimeObserved:true,payableInput:'NOT_VERIFIED'});
+ assert.deepEqual(await f.workflow.capture(f.command),{state:'SYNTHETIC_SOURCE_SNAPSHOT',requestId:f.command.requestId,...flags,postingAuthorized:false});
+}));

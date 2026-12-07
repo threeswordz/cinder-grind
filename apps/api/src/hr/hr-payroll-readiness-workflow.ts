@@ -166,7 +166,7 @@ export function createCompanyPeriodPayrollReadinessWorkflow<Tx>(
    if(result.state==='HOLD')return hold(result.reason==='PAYROLL_READINESS_DENIED'?'PAYROLL_READINESS_DENIED':'PAYROLL_READINESS_SOURCE_HOLD');
    if(result.state!=='COMPANY_PERIOD_INPUTS_ONLY'||result.sourceCompletenessConfirmed!==false||result.calculationAuthorized!==false||result.exportAuthorized!==false||result.period.start!==period.start||result.period.end!==period.end||result.period.scheduledPayDate!==period.scheduledPayDate||!result.coverage.length||result.coverage.length!==result.inputs.roster.roster.length||result.coverage.length>1000||result.windows.length>10000||result.leave.length>10000)return hold('PAYROLL_READINESS_SOURCE_HOLD');
    const i=result.inputs;
-   const sources = [i.roster.roster.map(r=>[r.employeeId,r.isActive,r.employmentId,r.currentVersion,r.revisionId,r.startDate,r.endDate,r.employmentInput,r.overtimeInput,r.attendanceInput,r.payableInput]),i.roster.members.map(m=>[m.scope.employeeId,m.scope.projectId,m.rows.map(projectRow)]),i.coverage,i.submitted,i.pending,result.windows,result.leave,result.coverage];
+   const sources = [i.roster.roster.map(r=>[r.employeeId,r.isActive,r.employmentId,r.currentVersion,r.revisionId,r.startDate,r.endDate,r.employmentInput,r.overtimeInput,r.attendanceInput,r.payableInput]),i.roster.members.map(m=>[m.scope.employeeId,m.scope.projectId,m.rows.map(projectRow)]),i.coverage,i.submitted,i.pending,result.windows,result.leave,result.coverage,result.daySources];
    const calendar = await readCalendar?.(tx,scope,result);
    if(calendar?.state==='HOLD')return hold(calendar.reason);
    return {state:'SOURCE',value:calendar?.state==='TCJ_DATED_CALENDAR_SOURCE_ONLY'?[...sources,calendar]:sources};
