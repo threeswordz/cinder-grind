@@ -442,7 +442,30 @@ const financeHrOperationalDelta=[
   "deploy/uat/bank-exception-handoff.test.mjs"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',financeHrIntegrated,financeHrOperationalSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),financeHrOperationalDelta);
-assert.equal(git('diff','--no-renames','--name-only',financeHrOperationalSuccessor,'HEAD','--',...b4Paths),'');
+const financeHrOperationalIntegrated='6fecdd29f7c0a4101372b1c402de666a586863af';
+assert.equal(git('diff','--no-renames','--name-only',financeHrOperationalSuccessor,financeHrOperationalIntegrated,'--',...b4Paths),'');
+const paymentHrCorrectionCandidate='051a78d62f33c8d8abd004f4b9ad29ebbd9410af';
+const paymentHrCorrectionDelta=[
+  "apps/api/src/equipment/equipment-asset-register-authority.spec.ts",
+  "apps/api/src/equipment/equipment-asset-register.service.ts",
+  "apps/api/src/finance/finance.integration.spec.ts",
+  "apps/api/src/finance/finance.service.ts",
+  "apps/api/src/finance/payment.controller.ts",
+  "apps/api/src/finance/payment.service.ts",
+  "apps/api/src/hr/hr-payroll-census.test.mjs",
+  "apps/api/src/hr/hr-payroll-census.ts",
+  "apps/api/src/hr/hr-payroll-source-set.test.mjs",
+  "apps/api/src/hr/hr-payroll-source-set.ts",
+  "apps/web/src/api/finance.ts",
+  "apps/web/src/finance/PaymentFinanceWorkspace.tsx",
+  "apps/web/src/finance/finance-balance-summary.test.mjs",
+  "apps/web/src/finance/payment-command-receipt-r13.test.mjs",
+  "apps/web/src/finance/payment-command-receipt.ts",
+  "deploy/uat/payment-r15-create-browser-fixture.tsx",
+  "deploy/uat/payment-r15-create-browser.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',financeHrOperationalIntegrated,paymentHrCorrectionCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),paymentHrCorrectionDelta);
+assert.equal(git('diff','--no-renames','--name-only',paymentHrCorrectionCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
