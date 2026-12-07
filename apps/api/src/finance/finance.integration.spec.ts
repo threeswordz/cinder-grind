@@ -3062,13 +3062,13 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     // the winner's replacement or leave a replay receipt.
     const contestedId=correctedBack.clientAllocations[0]!.id;
     const competingKeys=[randomUUID(),randomUUID()];
-    const competing=await Promise.allSettled(competingKeys.map((actionKey,i)=>
+    const competingCorrections=await Promise.allSettled(competingKeys.map((actionKey,i)=>
       payments.replaceAllocation({auth:makerAuth},inbound.id,'CLIENT_INVOICE',contestedId,
         new Decimal(i===0?'46.00':'47.00'),actionKey),
     ));
-    assert.equal(competing.filter(result=>result.status==='fulfilled').length,1);
-    const loserIndex=competing.findIndex(result=>result.status==='rejected');
-    const loser=competing[loserIndex];
+    assert.equal(competingCorrections.filter(result=>result.status==='fulfilled').length,1);
+    const loserIndex=competingCorrections.findIndex(result=>result.status==='rejected');
+    const loser=competingCorrections[loserIndex];
     assert.ok(loser?.status==='rejected'&&loser.reason instanceof NotFoundException);
     assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,userId:maker.id,actionKey:competingKeys[loserIndex]!}}),0);
     const afterRace=await prisma.clientReceiptAllocation.findMany({where:{paymentId:inbound.id}});
