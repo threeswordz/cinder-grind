@@ -909,26 +909,35 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 <Stack spacing={2}>
                   <Divider />
                   <Typography variant="subtitle1">Draft header</Typography>
+                  {!headerReviewCurrent ? <Alert severity="warning">Current payment review evidence is unavailable. Refresh and review the draft before saving.</Alert> : null}
+                  <Button variant="text" disabled={busy} onClick={() => {
+                    saveHeader.reset();
+                    void refreshPayment(current.id,current.projectId);
+                  }}>Refresh draft header</Button>
                   <TextField
                     type="date"
                     label="Payment date"
                     value={headerDate}
+                    disabled={busy||!headerReviewCurrent}
                     onChange={(event) => setHeaderDate(event.target.value)}
                     InputLabelProps={{ shrink: true }}
                   />
                   <TextField
                     label="Amount"
                     value={headerAmount}
+                    disabled={busy||!headerReviewCurrent}
                     onChange={(event) => setHeaderAmount(event.target.value)}
                   />
                   <TextField
                     label="Payment method"
                     value={headerMethod}
+                    disabled={busy||!headerReviewCurrent}
                     onChange={(event) => setHeaderMethod(event.target.value)}
                   />
                   <TextField
                     label="Reference"
                     value={headerReference}
+                    disabled={busy||!headerReviewCurrent}
                     onChange={(event) => setHeaderReference(event.target.value)}
                   />
                   <Button

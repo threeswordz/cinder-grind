@@ -99,7 +99,7 @@ try{
  const enabled=label=>call('buttonEnabled',label);
  const ready=label=>until(()=>enabled(label),'Button not enabled '+label);
  const gone=label=>until(async()=>await count(label)===0,'Button still present '+label);
- async function fill(label,value){await click('field',label);await send('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA',modifiers:2,windowsVirtualKeyCode:65,commands:['selectAll']});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',modifiers:2,windowsVirtualKeyCode:65});await send('Input.insertText',{text:value});await until(async()=>await call('fieldValue',label)===value,'Field readback '+label);}
+ async function fill(label,value,index=0){await click('field',label,index);await send('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA',modifiers:2,windowsVirtualKeyCode:65,commands:['selectAll']});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',modifiers:2,windowsVirtualKeyCode:65});await send('Input.insertText',{text:value});await until(async()=>await call('fieldValue',label,index)===value,'Field readback '+label);}
  const projectA='SYN-A · Alpha',projectB='SYN-B · Beta';
  async function mount(kind,newIdentity=false){await call('mount',kind,newIdentity);if(kind==='none')await seen('Payment access requires finance.payment.view.');else{await seen('Payments & Allocations');await idle();await until(async()=>await call('selectText','Project')===projectA,'Expected default Project A');}}
  async function prepare(amount,reference,target){await seen('New Payment');await idle();await select('Counterparty','Supplier · SYN-S · Supplier');await fill('Amount · THB',amount);await fill('Payment method','Transfer');await fill('Reference',reference);if(target)await select('Allocate entire draft amount to (optional)','SYN-INV · THB 500.00');await ready(target?allocated:ordinary);}
@@ -164,6 +164,21 @@ try{
  await seen('SYN-INV · REF · THB 10.02');await ready('Correct amount');
  facts=await state();assert.equal(facts.correctionCount,1);assert.deepEqual(facts.correctionRequests,Array.from({length:4},()=>firstCorrection));
  console.log('PAYMENT_ALLOCATION_CORRECTION_RECOVERY_BROWSER_PASS: immutable exact correction replay after lost response, refreshed allocation, remount, permission withdrawal, wrong receipt and in-flight denial');
+ // Verify draft header requires current review evidence and rejects a stale write.
+ const headerSave='Save Draft Header',headerRefresh='Refresh draft header',pid=facts.commits[0].id;
+ await seen('Draft header');await seen('Current payment review evidence is unavailable');
+ assert.equal(await enabled(headerSave),false);
+ await call('setHeaderPin',pid,'first');await button(headerRefresh);await idle();await ready(headerSave);
+ // Reference appears once in the creation form and once in the draft editor.
+ await fill('Reference','HEADER-STALE',1);await call('setHeaderPin',pid,'next');
+ await button(headerSave);await seen('Synthetic stale draft header');
+ let headerFacts=await state();assert.equal(headerFacts.headerRequests.length,1);assert.equal(headerFacts.headerRequests[0].body.expectedReviewPin,'a'.repeat(64));
+ await button(headerRefresh);await idle();await ready(headerSave);
+ await until(async()=>await call('fieldValue','Reference',1)==='R15-ORIGINAL','Refreshed canonical draft reference');
+ await fill('Reference','HEADER-REVIEWED',1);await button(headerSave);await idle();
+ await until(async()=>await call('fieldValue','Reference',1)==='HEADER-REVIEWED','Updated draft reference');
+ headerFacts=await state();assert.equal(headerFacts.headerRequests.length,2);assert.equal(headerFacts.headerRequests[1].body.expectedReviewPin,'b'.repeat(64));assert.equal(headerFacts.headerRequests[1].body.reference,'HEADER-REVIEWED');
+ console.log('PAYMENT_DRAFT_HEADER_REVIEW_BROWSER_PASS: missing evidence denial, stale pin rejection, explicit refresh and reviewed edit');
  await call('hideOptions',false);await select('Project',projectB);await idle();await prepare('22.03','R15-DISCARD',false);
  await call('mode','lost');await button(ordinary);await seen('Synthetic response lost after commit');await ready(discard);await button(discard);await gone(retry);await seen('New Payment');
  facts=await state();assert.equal(facts.requests.length,5);assert.equal(facts.commits.length,2);assert.notEqual(facts.requests[4].body.createKey,first.body.createKey);assert.equal(facts.requests[4].projectId,'33333333-3333-4333-8333-333333333333');assert.deepEqual(dialogs,['Discard the outstanding creation request? This does not undo a committed payment. Inspect recorded payments first.']);
