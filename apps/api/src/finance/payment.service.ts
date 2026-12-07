@@ -17,6 +17,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { AllocatedDraftTarget, runAllocatedPaymentDraft } from './allocated-payment-draft';
+import { renderUnappliedReceiptsCsv, type UnappliedReceiptExportRow } from './accounts-receivable-csv';
 import { paymentReviewPin, paymentReviewReplayPayload } from './payment-review-pin';
 import { normalizePaymentRun, executePaymentRun, paymentRunMemberKey } from './payment-run-submit';
 import { parseRunAudit, projectRunReadback } from './payment-run-readback';
@@ -54,6 +55,13 @@ async function receiptAudits(db: Db, companyId: string, ids: readonly string[]) 
   return grouped;
 }
 type AuditContext = { auth: AuthenticatedUserContext; correlationId?: string };
+type CustomerReceiptRegister = {
+  projectId: string;
+  fromDate: string;
+  toDate: string;
+  currencyCode: 'THB';
+  items: (UnappliedReceiptExportRow & { id: string })[];
+};
 
 export type PaymentDirection = 'OUTBOUND' | 'INBOUND';
 export type PaymentAllocationTarget =
@@ -234,6 +242,24 @@ export class PaymentService {
   }
 
   async unappliedCustomerReceipts(request: AuthenticatedUserContext, projectId: string, fromDate: Date, toDate: Date) {
+    return this.withCustomerReceiptRegister(request, projectId, fromDate, toDate, report => report);
+  }
+
+  async exportUnappliedCustomerReceipts(context: AuditContext, projectId: string, fromDate: Date, toDate: Date) {
+    return this.withCustomerReceiptRegister(context.auth, projectId, fromDate, toDate, async (report, tx, auth) => {
+      const csv = renderUnappliedReceiptsCsv(report.items);
+      await this.audit.record({
+        ...context, auth, entityType: 'PROJECT', entityId: projectId, action: 'EXPORT_UNAPPLIED_CUSTOMER_RECEIPTS',
+        newValues: { rowCount: report.items.length, currencyCode: report.currencyCode, fromDate: report.fromDate, toDate: report.toDate },
+      }, tx);
+      return Buffer.from(csv, 'utf8');
+    });
+  }
+
+  private async withCustomerReceiptRegister<T>(
+    request: AuthenticatedUserContext, projectId: string, fromDate: Date, toDate: Date,
+    useReport: (report: CustomerReceiptRegister, tx: Prisma.TransactionClient, auth: AuthenticatedUserContext) => T | Promise<T>,
+  ) {
     if (fromDate > toDate) throw new UnprocessableEntityException({ code: 'RECEIPT_DATE_RANGE_INVALID' });
     const limit = 500;
     return withXpAuthorityRead(this.prisma, request, async ({ tx, auth }) => {
@@ -268,7 +294,7 @@ export class PaymentService {
           detail: 'The receipt or allocation limit was exceeded. Select a shorter date range.',
         });
       }
-      const items = [];
+      const items: CustomerReceiptRegister['items'] = [];
       for (const receipt of receipts) {
         const { id, paymentNumber, paymentDate, amount, customerId, customer, clientAllocations, _count } = receipt;
         if (!customerId || !customer || !amount.isPositive() || _count.supplierAllocations ||
@@ -285,10 +311,10 @@ export class PaymentService {
           receiptAmount: amount.toFixed(2), allocatedAmount: allocated.toFixed(2), unappliedAmount: unapplied.toFixed(2),
         });
       }
-      return {
+      return useReport({
         projectId, fromDate: fromDate.toISOString().slice(0, 10), toDate: toDate.toISOString().slice(0, 10),
-        currencyCode: 'THB' as const, items,
-      };
+        currencyCode: 'THB', items,
+      }, tx, auth);
     });
   }
 

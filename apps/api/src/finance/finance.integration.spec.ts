@@ -2051,6 +2051,7 @@ test('V0.6-C routes retain explicit Payment permissions', () => {
     ['submitRun', ['finance.payment.view', 'finance.payment.submit']],
     ['recentRuns', ['finance.payment.view']],
     ['unappliedCustomerReceipts', ['finance.ar.view', 'finance.payment.view']],
+    ['exportUnappliedCustomerReceipts', ['finance.ar.view', 'finance.payment.view']],
     ['supplierEvidence', ['finance.ap.view','finance.payment.view']],
     ['approve', ['finance.payment.view', 'finance.payment.approve']],
     ['reject', ['finance.payment.view', 'finance.payment.reject']],
@@ -3151,6 +3152,23 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
         [item.id, item.receiptAmount, item.allocatedAmount, item.unappliedAmount]), [
         [unapplied.id, '3.07', '0.00', '3.07'], [partial.id, '20.05', '8.06', '11.99'],
       ]);
+      const exportUrl = receiptUrl.replace('?', '/export?');
+      assert.equal((await fetch(exportUrl)).status, 401);
+      const exported = await fetch(exportUrl, { headers });
+      assert.equal(exported.status, 200);
+      assert.equal(exported.headers.get('cache-control'), 'private, no-store');
+      assert.equal(exported.headers.get('content-disposition'), 'attachment; filename="unapplied-customer-receipts.csv"');
+      const receiptsCsv = await exported.text();
+      assert.match(receiptsCsv, /,"THB",3\.07,0\.00,3\.07\r\n/);
+      assert.match(receiptsCsv, /,"THB",20\.05,8\.06,11\.99\r\n/);
+      const exportAudits = await prisma.auditLog.findMany({
+        where: { companyId: company.id, entityId: project.id, action: 'EXPORT_UNAPPLIED_CUSTOMER_RECEIPTS' },
+      });
+      assert.equal(exportAudits.length, 1);
+      assert.equal(exportAudits[0]?.actorUserId, maker.id);
+      assert.deepEqual(exportAudits[0]?.newValues, {
+        rowCount: 2, currencyCode: 'THB', fromDate: '2026-10-04', toDate: '2026-10-04',
+      });
       for (const receipt of [partial, unapplied]) {
         await payments.cancel({ auth: makerAuth }, receipt.id, randomUUID(), 'Synthetic receipt worklist cancellation');
       }
@@ -3177,6 +3195,7 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     });
     await assert.rejects(() => clientFinance.exportAccountsReceivable({ auth: arAuth }, project.id), ForbiddenException);
     await assert.rejects(() => payments.unappliedCustomerReceipts(receiptAuth, project.id, receiptDate, receiptDate), ForbiddenException);
+    await assert.rejects(() => payments.exportUnappliedCustomerReceipts({ auth: receiptAuth }, project.id, receiptDate, receiptDate), ForbiddenException);
     const arExports = await prisma.auditLog.findMany({
       where: { companyId: company.id, action: 'EXPORT_ACCOUNTS_RECEIVABLE' },
     });

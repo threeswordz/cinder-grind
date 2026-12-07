@@ -52,7 +52,11 @@ export function CustomerReceiptRegister({ projectId, onOpenSource }: {
         <Alert severity="warning">{limit ? 'Receipt register limit exceeded. Select a shorter date range.' : 'Current unapplied receipts are unavailable.'}</Alert>
       )}
       {report && report.items.length === 0 && <Typography variant="body2">No unapplied receipts in this period.</Typography>}
-      {total && <Typography fontWeight={600}>{total.count} receipts · THB {total.outstandingAmount} unapplied</Typography>}
+      {report && total && <Stack direction={{ xs: 'column', sm: 'row' }} alignItems="flex-start" spacing={1}>
+        <Typography fontWeight={600}>{total.count} receipts · THB {total.outstandingAmount} unapplied</Typography>
+        <Button component="a" target="_blank" rel="noopener noreferrer"
+          href={paymentApi.unappliedCustomerReceiptsExportUrl(projectId, report.fromDate, report.toDate)}>Download receipt CSV</Button>
+      </Stack>}
       {report?.items.map(item => (
         <Stack key={item.id} spacing={0.5}>
           <Typography variant="body2">{item.paymentNumber} · {item.paymentDate} · {item.customer.customerCode} — {item.customer.customerName}</Typography>

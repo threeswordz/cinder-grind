@@ -189,6 +189,10 @@ try{
  assert.equal(await call('locationOf','button','Find receipts'),null);
  await field('Receipt date from','2026-12-01');await field('Receipt date through','2026-12-07');
  await button('Find receipts');await seen('THB 90071992547408.91 unapplied');
+ const csvLink=()=>evaluate("[...document.querySelectorAll('#root a')].find(a=>a.textContent==='Download receipt CSV')?.href ?? null");
+ const csvUrl=new URL(await csvLink());
+ assert.equal(csvUrl.pathname,'/api/v1/finance/projects/11111111-1111-4111-8111-111111111111/unapplied-customer-receipts/export');
+ assert.equal(csvUrl.search,'?fromDate=2026-12-01&toDate=2026-12-07');
  await button('Open receipt RECEIPT-UNA-1');
  assert.deepEqual((await state()).opened.at(-1),{
   sectionKey:'payments', projectId:'11111111-1111-4111-8111-111111111111', recordId:'44444444-4444-4444-8444-444444444444',
@@ -196,6 +200,7 @@ try{
  for(const mode of ['malformed','deny']){
   await call('mode',mode);await button('Refresh receipts');await seen('Current unapplied receipts are unavailable.');
   assert.equal(await count('Open receipt RECEIPT-UNA-1'),0);
+  assert.equal(await csvLink(),null);
   await button('Refresh receipts');await seen('THB 90071992547408.91 unapplied');
  }
  await field('Receipt date through','2026-12-06');
