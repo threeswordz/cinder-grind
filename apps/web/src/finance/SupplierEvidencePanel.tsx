@@ -4,8 +4,9 @@ import {useState} from 'react';
 import {filterInvoiceAllocations,isAllocationEvidenceFilter,type AllocationEvidenceFilter} from './invoice-allocation-filter';
 import {clientFinanceApi,paymentApi} from '../api/finance';
 import {freshPaymentRead} from './payment-action-context';
+import {reconcileInvoiceAllocationBalance,type InvoiceBalanceRead} from './supplier-evidence-response';
 
-type Props={projectId:string;invoiceId:string};
+type Props={projectId:string;invoiceId:string;balance:InvoiceBalanceRead;onRefreshBalance:()=>Promise<unknown>};
 
 export function SupplierEvidencePanel(props:Props){
  return <InvoiceEvidencePanel {...props} kind="supplier"/>;
@@ -15,11 +16,13 @@ export function ReceiptEvidencePanel(props:Props){
  return <InvoiceEvidencePanel {...props} kind="client"/>;
 }
 
-function InvoiceEvidencePanel({projectId,invoiceId,kind}:Props&{kind:'supplier'|'client'}){
+function InvoiceEvidencePanel({projectId,invoiceId,kind,balance,onRefreshBalance}:Props&{kind:'supplier'|'client'}){
  const read=kind==='supplier'?paymentApi.supplierEvidence:clientFinanceApi.receiptEvidence;
  const label=kind==='supplier'?'Payment':'Receipt allocation';
  const query=useQuery({queryKey:['invoice-allocation-evidence',kind,projectId,invoiceId],queryFn:()=>read(projectId,invoiceId),retry:false,gcTime:0,refetchOnMount:'always',refetchOnWindowFocus:true});
- const data=freshPaymentRead(query,true);
+ const current=freshPaymentRead(query,true);
+ const mismatch=!!current&&!reconcileInvoiceAllocationBalance(projectId,balance,current);
+ const data=mismatch?undefined:current;
  const [filter,setFilter]=useState<AllocationEvidenceFilter>('all');
  const [search,setSearch]=useState('');
  const visibleRows=data?filterInvoiceAllocations(data.rows,filter,search):[];
@@ -28,7 +31,8 @@ function InvoiceEvidencePanel({projectId,invoiceId,kind}:Props&{kind:'supplier'|
   <Typography fontWeight={600}>{kind==='supplier'?'Supplier payment evidence':'Customer receipt allocation evidence'}</Typography>
   <Alert severity="info">Approved allocations and pending reservations are separate. Bank settlement is not verified.</Alert>
   <Button size="small" disabled={query.isFetching} onClick={()=>void query.refetch()}>Refresh {label.toLowerCase()} evidence</Button>
-  {!data?<Alert severity={unavailable?'error':'info'}>{unavailable?label+' evidence unavailable.':'Loading current '+label.toLowerCase()+' evidence.'}</Alert>:<>
+  {mismatch?<Alert severity="warning">Invoice balance and allocation evidence differ. Allocation details withheld. <Button onClick={()=>void Promise.all([onRefreshBalance(),query.refetch()])}>Refresh invoice and allocation evidence</Button></Alert>:!data?<Alert severity={unavailable?'error':'info'}>{unavailable?label+' evidence unavailable.':'Loading current '+label.toLowerCase()+' evidence.'}</Alert>:<>
+   <Typography variant="caption" color="text.secondary">Approved amounts agree with the current invoice balance. Bank settlement is not verified.</Typography>
    <Typography>Invoice THB {data.invoiceAmount}</Typography>
    <Typography>Approved allocated THB {data.approvedAllocated}</Typography>
    <Typography>Pending allocated THB {data.pendingAllocated}</Typography>

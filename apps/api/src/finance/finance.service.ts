@@ -14,6 +14,7 @@ import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { invoiceExportReconciled } from './invoice-export-integrity';
+import { approvedInvoicePaymentWhere } from './supplier-payment-evidence';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
@@ -239,7 +240,9 @@ export class FinanceService {
   }
 
   async accountsPayable(auth: AuthenticatedUserContext, projectId: string) {
-    return this.readAccountsPayable(this.prisma, auth, projectId);
+    // Scope, invoices and approved allocations must be observed in one snapshot.
+    return this.prisma.$transaction(tx => this.readAccountsPayable(tx, auth, projectId),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   private async readAccountsPayable(db: FinanceDb, auth: AuthenticatedUserContext, projectId: string, take?: number) {
@@ -259,7 +262,7 @@ export class FinanceService {
           select: { id: true, supplierCode: true, supplierName: true },
         },
         paymentAllocations: {
-          where: { payment: { state: 'APPROVED', cancelledAt: null } },
+          where: approvedInvoicePaymentWhere,
           select: { allocatedAmount: true },
         },
       },

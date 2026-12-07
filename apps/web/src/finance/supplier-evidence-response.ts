@@ -28,3 +28,17 @@ export function parseSupplierEvidence(raw:unknown,projectId:string,invoiceId:str
 export function parseReceiptEvidence(raw:unknown,projectId:string,invoiceId:string){
  return parseInvoiceAllocationEvidence(raw,projectId,invoiceId,'RECEIPT_EVIDENCE_RESPONSE_INVALID');
 }
+
+export type InvoiceBalanceRead = {id:string;currencyCode:string;totalAmount:string;allocatedAmount:string;outstandingAmount:string};
+const balanceMinor=(value:string):bigint|null=>{
+ if(typeof value!=='string'||!/^(0|[1-9]\d{0,15})(\.\d{1,2})?$/.test(value))return null;
+ const [whole,fraction='']=value.split('.');
+ return BigInt(whole!)*100n+BigInt(fraction.padEnd(2,'0'));
+};
+/** Cross-check separate current authorized snapshots, without implying bank settlement.
+ * A stale or changed balance must not be presented as reconciled evidence. */
+export function reconcileInvoiceAllocationBalance(projectId:string,balance:InvoiceBalanceRead,evidence:InvoiceAllocationEvidence):boolean{
+ if(!projectId||balance.id!==evidence.invoiceId||projectId!==evidence.projectId||balance.currencyCode!=='THB'||evidence.currencyCode!=='THB')return false;
+ const pairs=[[balance.totalAmount,evidence.invoiceAmount],[balance.allocatedAmount,evidence.approvedAllocated],[balance.outstandingAmount,evidence.outstandingAmount]] as const;
+ return pairs.every(([left,right])=>{const a=balanceMinor(left),b=balanceMinor(right);return a!==null&&b!==null&&a===b;});
+}
