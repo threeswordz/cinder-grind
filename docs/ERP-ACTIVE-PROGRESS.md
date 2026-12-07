@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 8 Dec 2026 SGT — PR #496 governed integration PASS; 582h remaining
+
+**586h → 582h provisional** (4h estimated retirement; 531h across 60 planning rows + 51h reserve). ACC-02 31.5→30.75h, ACC-03 38→37.25h, HR-04 conditional planning 56.5→55h (separate residual overlay 58.5→57h), HR-06 21.25→20.25h. Finance 232.75→231.25h; HR 97.75→95.25h. Credit distinct current AP/AR/retention evidence, selected invoice allocation evidence, employee-day and Project/office source reconciliation, exact office interval changes and authorized allocation readback. Exclude earlier preview/readback/search, test/harness repair, actual payroll computation, posting and formal acceptance. Gap to 550h: **32h**; deadline RED.
+
+[PR #496](https://github.com/threeswordz/cinder-grind/pull/496), [full CI](https://github.com/threeswordz/cinder-grind/actions/runs/47884041316) 47/47, [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/496#issuecomment-7492114601) clean, [Owner-authorized squash](https://github.com/threeswordz/cinder-grind/commit/7c3dfe0cd335371f5c2eeeca909142097e003261) and [automatic DEC-053](https://github.com/threeswordz/cinder-grind/actions/runs/47892657124) PASS, preserved artifact 16092581446. Full fallback skipped. Exact 19-path successor union `df82b2cbca98fa888a3725a20cd58ee868083877`, historical binding `e2aa5936332241240e2af7091b33655aefe05196`; combined validation pending. No new Mac/duplicate manual CI, new grants, production, actual labor measurement or new formal acceptance.
+
 ## 8 Dec 2026 SGT — #496 independent DEC-022 PASS; Owner merge gate
 
 Exact candidate `bcb476275e3c5269b405fa3f31684e81a0b7fdbe` full CI 47/47 and [independent Codex review](https://github.com/threeswordz/cinder-grind/pull/496#issuecomment-7492114601) completed with zero findings. GitHub mergeable; exact base unchanged `503ace9e3b037cf4964223dc32b3896bf89e4d40`. Separate Owner exact merge authorization still required. 586h unchanged (51h reserve); 19-file successor preserved. No new CI, Mac or production action.
