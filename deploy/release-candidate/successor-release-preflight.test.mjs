@@ -414,7 +414,10 @@ const uncachedEvidenceDelta=[
   "deploy/uat/finance-payment-run-history-browser.mjs"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only','1a00f5eda63511186010a0c4d1b18a86b6ef0f91',uncachedEvidenceCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),uncachedEvidenceDelta);
-assert.equal(git('diff','--no-renames','--name-only',uncachedEvidenceCandidate,'HEAD','--',...b4Paths),'');
+assert.equal(git('diff','--no-renames','--name-only',uncachedEvidenceCandidate,'b77a9debb42e97b9c1f56a8965bfdd54ffd2f028','--',...b4Paths),'');
+const browserCleanupCandidate='3782e8e75ac16de808edce5bd37c6c6ba22f0d62';
+assert.deepEqual(git('diff','--no-renames','--name-only','b77a9debb42e97b9c1f56a8965bfdd54ffd2f028',browserCleanupCandidate,'--',...b4Paths).split('\n').filter(Boolean),['deploy/uat/hr1a-employee-browser.mjs']);
+assert.equal(git('diff','--no-renames','--name-only',browserCleanupCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
