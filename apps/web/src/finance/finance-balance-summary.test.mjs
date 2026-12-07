@@ -39,3 +39,5 @@ test('collections worklist combines due-date cutoff, outstanding amounts and cou
   assert.deepEqual(filter(rows, 'a corp', 'outstanding', labels, '2026-12-07').map(row => row.id), ['earlier', 'cutoff']);
   assert.deepEqual(filter(rows, 'a corp', 'outstanding', labels).map(row => row.id), ['earlier', 'cutoff', 'future', 'undated']);
 });
+
+import './finance-aging.test.mjs';

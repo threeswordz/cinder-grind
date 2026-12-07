@@ -89,3 +89,14 @@ test('current period source read observes employee-day coexistence without payab
  assert.deepEqual(out.daySources[0],{employeeId:a.employeeId,workDate:period.start,submittedIntervals:1,recordedSubmittedMinutes:240,pendingIntervals:0,actualOvertimeSources:1,positiveActualOvertimeSources:1,currentApprovedFullDayLeave:1,currentApprovedHalfDayLeave:0,currentCancellationDays:0,otherCurrentLeaveDays:0,historicalLeaveDays:0,fullDayLeaveAndSubmittedAttendanceObserved:true,approvedLeaveAndPositiveActualOvertimeObserved:true,payableInput:'NOT_VERIFIED'});
  assert.deepEqual(await f.workflow.capture(f.command),{state:'SYNTHETIC_SOURCE_SNAPSHOT',requestId:f.command.requestId,...flags,postingAuthorized:false});
 }));
+
+import './hr-payroll-project-sources.test.mjs';
+test('period source groups office and Project raw attendance, without monetary or posting authority',()=>fixture(async f=>{
+ const a=f.employee(),site=f.line(a,{day:period.start,start:480,end:720});
+ f.line(a,{projectId:null,day:period.start,start:780,end:900});f.ot(site);
+ const out=await f.run();assert.equal(out.state,'COMPANY_PERIOD_INPUTS_ONLY');
+ assert.deepEqual(out.projectSources,[
+  {projectId:null,observedWorkerCount:1,submittedIntervals:1,rawSubmittedMinutes:120,pendingIntervals:0,actualOvertimeSources:0,positiveActualOvertimeSources:0,costAllocationAuthorized:false},
+  {projectId:site.projectId,observedWorkerCount:1,submittedIntervals:1,rawSubmittedMinutes:240,pendingIntervals:0,actualOvertimeSources:1,positiveActualOvertimeSources:0,costAllocationAuthorized:false}]);
+ assert.deepEqual(await f.workflow.capture(f.command),{state:'SYNTHETIC_SOURCE_SNAPSHOT',requestId:f.command.requestId,...flags,postingAuthorized:false});
+}));
