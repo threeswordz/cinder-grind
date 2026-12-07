@@ -11,3 +11,11 @@ export function assertAttendanceReviewReadback(prior:AttendanceReadbackSnapshot,
  const actual=keys(recorded.lines);
  if(!keys(expectedLines).every((key,i)=>key===actual[i]))throw Error('HR_ATTENDANCE_REVIEW_READBACK_MISMATCH');
 }
+
+/** Confirm a site action without accepting a receipt alone or changing payroll rules. */
+export function assertSiteAttendanceReadback(prior:AttendanceReadbackSnapshot|null,projectId:string,period:string,receipt:{id:string;version:number},recorded:AttendanceReadbackSnapshot|null,action:'CREATE'|'EDIT'|'SUBMIT'|'RESUBMIT',reason:string|null,expectedLines:readonly AttendanceReadbackLine[]):void{
+ const state=action==='CREATE'?'DRAFT':action==='EDIT'?prior?.state:'SUBMITTED';
+ if(receipt.version!==(prior?.version??0)+1||(prior!==null&&receipt.id!==prior.id)||!recorded||recorded.id!==receipt.id||!matchesAttendanceReviewScope(recorded,projectId,period,receipt.version)||recorded.action!==action||recorded.state!==state||recorded.reason!==reason||expectedLines.length!==recorded.lines.length)throw Error('HR_SITE_ATTENDANCE_READBACK_MISMATCH');
+ const actual=keys(recorded.lines);
+ if(!keys(expectedLines).every((key,i)=>key===actual[i]))throw Error('HR_SITE_ATTENDANCE_READBACK_MISMATCH');
+}

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {siteSourcesReady,canWriteSiteSource,assertSiteSourceReceipt} from './hr06-site-source-policy.ts';
-const ok={isSuccess:true,isFetching:false,isError:false};
+const ok={isSuccess:true,isFetching:false,isError:false,isPaused:false};
 const draft={id:'synthetic-batch',version:2,state:'DRAFT'};
 const returned={...draft,state:'RETURNED'};
 const submitted={...draft,state:'SUBMITTED'};
 test('both current queries and valid day are required',()=>{
   assert.equal(siteSourcesReady(ok,ok,true),true);
-  for(const denied of [{...ok,isError:true},{...ok,isFetching:true},{...ok,isSuccess:false}]){
+  for(const denied of [{...ok,isError:true},{...ok,isFetching:true},{...ok,isSuccess:false},{...ok,isPaused:true}]){
     assert.equal(siteSourcesReady(denied,ok,true),false);
     assert.equal(siteSourcesReady(ok,denied,true),false);
   }

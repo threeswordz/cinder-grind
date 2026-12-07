@@ -41,7 +41,7 @@ window.fetch=async(url,options={})=>{
   if(p==='/auth/csrf')return reply({csrfToken:'synthetic-csrf'});
   const selected=actor.companyId===company?project:otherProject;
   if(p==='/hr/attendance/site-projects'&&method==='GET')return source('projects',page([actor.companyId===company?projectView:otherView]));
-  if(p===route(selected)&&method==='GET')return reply(selected===project?current():null);
+  if(p===route(selected)&&method==='GET'){check(options.cache==='no-store','Site attendance read must be current');return reply(selected===project?current():null);}
   if(p===route(selected)+'/allocations'&&method==='GET'){
    check(actor.manage,'Read-only actor requested allocations');return source('allocations',[]);
   }
@@ -56,6 +56,7 @@ window.fetch=async(url,options={})=>{
    check(typeof body.requestId==='string'&&body.requestId.length===36,'Missing request identity');
    if(postMode==='deny')return reply(null,403);
    if(postMode==='wrong-id')return reply({id:otherProject,version:body.expectedVersion+1},201);
+   if(postMode==='wrong-readback')return reply({id:batch,version:body.expectedVersion+1},201);
    if(body.action==='CREATE'||body.action==='EDIT'){
     check(body.action==='CREATE'?!current():current()?.state==='RETURNED','Wrong draft lifecycle');
     check(body.lines.length===1&&body.lines[0].employeeId===worker&&body.lines[0].workDate===day&&body.lines[0].allocationId===null,'Wrong source line');
@@ -145,7 +146,9 @@ async function run(){
  await click('Save draft snapshot');await seen('Version 1 · DRAFT');await ready();
  postMode='wrong-id';await click('Submit period');await seen(failure);
  check(current().version===1,'Wrong receipt mutated synthetic history');
- const first=structuredClone(attempts.at(-1));postMode='deny';await click('Submit period');await seen(failure);
+ const first=structuredClone(attempts.at(-1));postMode='wrong-readback';await click('Submit period');await seen(failure);
+ check(current().version===1,'Unconfirmed receipt advanced site history');same(attempts.at(-1),first,'Unconfirmed receipt changed retry body');
+ postMode='deny';await click('Submit period');await seen(failure);
  check(current().version===1,'Denied submit mutated history');same(attempts.at(-1),first,'Denial changed exact retry body');
  postMode='normal';await click('Submit period');await seen('Version 2 · SUBMITTED');
  same(attempts.at(-1),first,'Success changed exact retry body');
