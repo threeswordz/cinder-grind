@@ -24,6 +24,7 @@ import { currentFinanceBalanceRows, filterFinanceBalances, isBalanceListFilter, 
 
 import { summarizeRetention, retentionBalanceAvailable } from './retention-summary';
 import { summarizeCounterpartyBalances } from './counterparty-balances';
+import { summarizeCashFlowMonths } from './cash-flow-monthly';
 import {ReceiptEvidencePanel,SupplierEvidencePanel} from './SupplierEvidencePanel';
 import { reconcileCashFlowRegister } from './cash-flow-reconcile';
 import {reconcileCashFlowDisplay} from './cash-flow-display-readback';
@@ -65,6 +66,22 @@ function CounterpartyBalanceSummary({ groups, label }: { groups: ReturnType<type
       <Typography variant="body2">Positive outstanding {group.positiveOutstanding} · {group.openCount} invoices</Typography>
       <Typography variant="body2">Negative outstanding {group.negativeOutstanding} · {group.negativeCount} invoices</Typography>
       <Typography variant="body2">Net {group.netOutstanding} · {group.settledCount} zero-balance invoices</Typography>
+    </Stack>)}
+  </Stack>;
+}
+
+function MonthlyCashFlow({ currencyCode, rows }: {currencyCode:string;rows:Parameters<typeof summarizeCashFlowMonths>[1]}) {
+  const months=summarizeCashFlowMonths(currencyCode,rows);
+  if(months===null)return <Alert severity="warning">Monthly payment summary unavailable: inconsistent evidence.</Alert>;
+  if(!months.length)return null;
+  return <Stack spacing={1}>
+    <Typography fontWeight={600}>Monthly payment movements</Typography>
+    <Typography variant="caption" color="text.secondary">Only final approved non-cancelled payments within the selected dates. Allocation status is not bank settlement; partial months are not full-period balances.</Typography>
+    {months.map(m=><Stack key={m.month} spacing={0.5} sx={{border:1,borderColor:'divider',p:1}}>
+      <Typography fontWeight={600}>{m.month} · {m.currencyCode}</Typography>
+      <Typography variant="body2">Inflow {m.inflow} · {m.inCount} receipts · allocated {m.allocatedIn} · unallocated {m.unallocatedIn}</Typography>
+      <Typography variant="body2">Outflow {m.outflow} · {m.outCount} payments · allocated {m.allocatedOut} · unallocated {m.unallocatedOut}</Typography>
+      <Typography variant="body2">Net movement {m.net}</Typography>
     </Stack>)}
   </Stack>;
 }
@@ -324,6 +341,7 @@ export function FinanceReportingWorkspace({
                 </Typography>
               </Stack>
               <Typography variant="caption" color="text.secondary">Payment totals and allocation arithmetic reconciled. This does not certify ledger or period close.</Typography>
+              <MonthlyCashFlow currencyCode={cash.baseCurrencyCode} rows={cash.rows} />
               <Divider />
               {cash.rows.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">

@@ -45,3 +45,5 @@ import './finance-aging.test.mjs';
 import './retention-summary.test.mjs';
 
 import './counterparty-balances.test.mjs';
+
+import './cash-flow-monthly.test.mjs';
