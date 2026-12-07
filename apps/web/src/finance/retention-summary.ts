@@ -37,3 +37,16 @@ export function retentionBalanceAvailable(row: RetentionSummaryRow): boolean {
   const summary = summarizeRetention([row]);
   return summary?.[0]?.complete === true;
 }
+
+// Cached data is not current evidence while access or either scoped read is unresolved.
+type RetentionRead<T> = {isSuccess:boolean;isFetching:boolean;isPaused:boolean;data?:{data:T}|undefined};
+export function currentRetentionEvidence<T extends RetentionSummaryRow>(
+  authorized:boolean, projectId:string, projects:RetentionRead<readonly {id:string}[]>, retention:RetentionRead<T[]>,
+) {
+  if (!authorized || !projectId || !projects.isSuccess || projects.isFetching || projects.isPaused ||
+      !Array.isArray(projects.data?.data) || !projects.data.data.some(p=>p.id===projectId) ||
+      !retention.isSuccess || retention.isFetching || retention.isPaused || !Array.isArray(retention.data?.data)) return undefined;
+  const rows=retention.data.data;
+  const summary=summarizeRetention(rows);
+  return summary===null?undefined:{rows,summary};
+}
