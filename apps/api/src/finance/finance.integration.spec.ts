@@ -2744,6 +2744,9 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     const supplierEvidence=await payments.supplierEvidence({auth:evidenceAuth},project.id,supplierApproved.id);
     assert.equal(supplierEvidence.approvedAllocated,'60.00');
     assert.equal(supplierEvidence.outstandingAmount,'40.00');
+    assert.equal(supplierEvidence.invoiceAmount,apAfterRow.totalAmount.toFixed(2));
+    assert.equal(supplierEvidence.approvedAllocated,apAfterRow.allocatedAmount.toFixed(2));
+    assert.equal(supplierEvidence.outstandingAmount,apAfterRow.outstandingAmount.toFixed(2));
     assert.equal(supplierEvidence.bankSettlementVerified,false);
     assert.ok(supplierEvidence.rows.some(r=>r.paymentId===winningPayment.id&&r.state==='APPROVED'));
     await assert.rejects(()=>payments.supplierEvidence({auth:exportAuth},project.id,supplierApproved.id),ForbiddenException);
@@ -2853,6 +2856,8 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.equal(apCancelledRow.outstandingAmount.toFixed(2), '100.00');
     const afterCancelEvidence=await payments.supplierEvidence({auth:evidenceAuth},project.id,supplierApproved.id);
     assert.equal(afterCancelEvidence.approvedAllocated,'0.00');assert.equal(afterCancelEvidence.outstandingAmount,'100.00');
+    assert.equal(afterCancelEvidence.approvedAllocated,apCancelledRow.allocatedAmount.toFixed(2));
+    assert.equal(afterCancelEvidence.outstandingAmount,apCancelledRow.outstandingAmount.toFixed(2));
     assert.ok(afterCancelEvidence.rows.some(r=>r.paymentId===winningPayment.id&&r.state==='CANCELLED'));
     assert.equal(afterCancelEvidence.bankSettlementVerified,false);
     const cancelledCsv = String(await supplierFinance.exportAccountsPayable({ auth: exportAuth }, project.id));

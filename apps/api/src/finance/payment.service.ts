@@ -21,7 +21,7 @@ import { paymentReviewPin, paymentReviewReplayPayload } from './payment-review-p
 import { normalizePaymentRun, executePaymentRun, paymentRunMemberKey } from './payment-run-submit';
 import { parseRunAudit, projectRunReadback } from './payment-run-readback';
 import { verifyPaymentRunReplay } from './payment-run-replay-evidence';
-import {supplierPaymentEvidence} from './supplier-payment-evidence';
+import {approvedInvoicePaymentWhere,supplierPaymentEvidence} from './supplier-payment-evidence';
 import {paymentRunCursor,readRunPage} from './payment-run-page';
 import { verifiedBillingConfirmationIds } from './client-billing-selected-confirmation';
 import { eligibleClientReceiptTarget, receivableBasis, type ReceivableInvoice } from './client-billing-receivable-contract';
@@ -787,7 +787,8 @@ export class PaymentService {
       if(!['finance.ap.view','finance.payment.view'].every(p=>auth.permissions.includes(p)))throw new ForbiddenException({code:'PERMISSION_DENIED'});
       await this.access.assertAccess(auth,projectId,tx);
       const target=await tx.supplierInvoice.findFirst({where:{id:invoiceId,companyId:auth.companyId,projectId,state:'APPROVED',currencyCode:'THB'},
-        select:{id:true,companyId:true,projectId:true,supplierId:true,currencyCode:true,state:true,totalAmount:true}});
+        select:{id:true,companyId:true,projectId:true,supplierId:true,currencyCode:true,state:true,totalAmount:true,
+          paymentAllocations:{where:approvedInvoicePaymentWhere,take:1001,select:{allocatedAmount:true}}}});
       if(!target)throw this.notFound();
       const [source]=await tx.$queryRaw<Array<{allowed:boolean}>>`
         SELECT public.xp_finance_invoice_legacy_allowed(${target.id}::uuid,${auth.companyId}::uuid,${projectId}::uuid,${target.supplierId}::uuid) AS allowed
@@ -795,7 +796,13 @@ export class PaymentService {
       if(source?.allowed!==true)throw this.notFound();
       const rows=await tx.supplierPaymentAllocation.findMany({where:{supplierInvoiceId:target.id},take:1001,orderBy:{id:'asc'},
         select:{id:true,supplierInvoiceId:true,allocatedAmount:true,payment:{select:{id:true,companyId:true,projectId:true,supplierId:true,paymentDirection:true,currencyCode:true,state:true,amount:true,paymentNumber:true,cancelledAt:true}}}});
-      try{return supplierPaymentEvidence(target,rows);}catch{throw new ConflictException({code:'SUPPLIER_PAYMENT_EVIDENCE_INVALID',detail:'Stored supplier allocation evidence cannot be reconciled.'});}
+      try{
+        // Independently read the same approved-allocation projection used by AP,
+        // inside the existing fenced transaction. Never compare separate snapshots.
+        if(target.paymentAllocations.length>1000)throw Error('SUPPLIER_PAYMENT_EVIDENCE_INVALID');
+        const approvedAllocated=target.paymentAllocations.reduce((sum,row)=>sum.plus(row.allocatedAmount),new Prisma.Decimal(0));
+        return supplierPaymentEvidence({...target,approvedAllocated},rows);
+      }catch{throw new ConflictException({code:'SUPPLIER_PAYMENT_EVIDENCE_INVALID',detail:'Stored supplier allocation evidence cannot be reconciled.'});}
     });
   }
 

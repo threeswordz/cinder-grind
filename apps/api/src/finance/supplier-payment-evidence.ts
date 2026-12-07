@@ -3,7 +3,8 @@ type Amount = {toString():string};
 type Target = {id:string;companyId:string;projectId:string;currencyCode:string;totalAmount:Amount};
 type Payment = {id:string;companyId:string;projectId:string;paymentDirection:string;currencyCode:string;state:string;amount:Amount;paymentNumber:string;cancelledAt:Date|null};
 type Allocation = {id:string;allocatedAmount:Amount};
-export type SupplierTarget = Target & {supplierId:string;state:string};
+export const approvedInvoicePaymentWhere = {payment:{state:'APPROVED',cancelledAt:null}} as const;
+export type SupplierTarget = Target & {supplierId:string;state:string;approvedAllocated:Amount};
 export type SupplierAllocation = Allocation & {supplierInvoiceId:string;payment:Payment & {supplierId:string|null}};
 type ReceiptTarget = Target & {customerId:string;approvedAllocated:Amount};
 type ReceiptAllocation = Allocation & {clientInvoiceId:string;payment:Payment & {customerId:string|null}};
@@ -33,9 +34,11 @@ function invoiceAllocationEvidence(target:Target,counterpartyId:string,direction
 export function supplierPaymentEvidence(target:SupplierTarget,allocations:readonly SupplierAllocation[]){
  const invalid=():never=>{throw Error('SUPPLIER_PAYMENT_EVIDENCE_INVALID');};
  if(target.state!=='APPROVED')return invalid();
- return invoiceAllocationEvidence(target,target.supplierId,'OUTBOUND',allocations.map(row=>({
+ const evidence=invoiceAllocationEvidence(target,target.supplierId,'OUTBOUND',allocations.map(row=>({
   ...row,invoiceId:row.supplierInvoiceId,counterpartyId:row.payment.supplierId,
  })),invalid);
+ if(minor(evidence.approvedAllocated,invalid)!==minor(target.approvedAllocated,invalid))return invalid();
+ return evidence;
 }
 
 export function clientReceiptEvidence(target:ReceiptTarget,allocations:readonly ReceiptAllocation[]){
