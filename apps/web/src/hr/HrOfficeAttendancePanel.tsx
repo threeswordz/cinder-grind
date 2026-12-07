@@ -3,7 +3,7 @@ import {useQuery} from '@tanstack/react-query';
 import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography,Table,TableBody,TableCell,TableContainer,TableHead,TableRow} from '@mui/material';
 import type {CurrentUser} from '../api/auth';
 import {officeAttendanceReadReady} from './hr-attendance-correction-policy';
-import {officePreviewDiff} from './hr-office-preview-diff';
+import {officePreviewChanges,officePreviewDiff} from './hr-office-preview-diff';
 import {getOfficeAttendance,previewOfficeAttendance,saveOfficeAttendance,type OfficePreview,type OfficeImportMapping} from './hr-attendance-api';
 
 type Language='en'|'th'|'zh-TW';
@@ -113,6 +113,7 @@ function Period({user,companyId,period,language}:{user:CurrentUser;companyId:str
   if(!readReady)return <Button disabled>…</Button>;
   const rows=preview?.lines??query.data?.lines??[];
   const diff=preview&&!stale?officePreviewDiff(query.data?.lines??[],preview.lines):null;
+  const changes=preview&&!stale?officePreviewChanges(query.data?.lines??[],preview.lines):null;
   const d=diffLabels[language];
   const names=new Map(query.data?.lines.map(l=>[l.employeeId,l.employee.employeeCode+' — '+l.employee.employeeName])??[]);
   return <Stack spacing={2}>
@@ -131,6 +132,15 @@ function Period({user,companyId,period,language}:{user:CurrentUser;companyId:str
       <Typography fontWeight={600}>{d.title}</Typography>
       <Typography>{d.added}: {diff.added} · {d.removed}: {diff.removed} · {d.unchanged}: {diff.unchanged}</Typography>
       <Typography variant="caption" color="text.secondary">{d.note}</Typography>
+      {changes&&([['removed',changes.removed],['added',changes.added]] as const).map(([kind,lines])=>lines.length>0&&<TableContainer key={kind}>
+        <Typography fontWeight={600}>{d[kind]}: {lines.length}</Typography>
+        <Table size="small" aria-label={d[kind]}><TableHead><TableRow>
+          {[t.worker,t.day,t.start,t.end,t.work].map(x=><TableCell key={x}>{x}</TableCell>)}
+        </TableRow></TableHead><TableBody>{lines.map((r,i)=><TableRow key={i}>
+          <TableCell>{names.get(r.employeeId)??r.employeeId}</TableCell><TableCell>{r.workDate.slice(0,10)}</TableCell>
+          <TableCell>{clock(r.startMinute)}</TableCell><TableCell>{clock(r.endMinute)}</TableCell><TableCell>{r.workType}</TableCell>
+        </TableRow>)}</TableBody></Table>
+      </TableContainer>)}
     </Stack></Paper>}
     {rows.length>0&&<TableContainer><Table size="small"><TableHead><TableRow>
       {[t.worker,t.day,t.start,t.end,t.work].map(x=><TableCell key={x}>{x}</TableCell>)}
