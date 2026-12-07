@@ -211,10 +211,12 @@ try{
  await until(async()=>await count('Revoke selected allocation')===0,'Refresh retained allocation mutation controls');
  assert.equal(await count('Create allocation'),0);assert.ok(!await has('aaaaaaaa'));
  await call('release');await idle();await seen('Select allocation');
+ await until(()=>call('locationOf','button','Revoke selected allocation'),'Recovered allocation control not enabled');
  for(const mode of ['allocation-deny','allocation-mismatch']){
   await call('mode',mode);await button('Refresh');await seen('Request failed or access changed.');
   assert.equal(await count('Revoke selected allocation'),0);assert.equal(await count('Create allocation'),0);assert.ok(!await has('aaaaaaaa'));
-  await button('Refresh');await seen('Select allocation');
+  await button('Refresh');await idle();await seen('Select allocation');
+  await until(()=>call('locationOf','button','Revoke selected allocation'),'Recovered allocation control not enabled');
  }
  const beforeDenied=(await state()).reads;
  await call('mount','HR_ALLOCATION_DENIED');await until(async()=>!await has('Attendance allocation administration'),'Unauthorized HR allocation panel visible');

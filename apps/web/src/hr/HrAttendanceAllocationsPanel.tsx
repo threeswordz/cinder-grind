@@ -27,7 +27,7 @@ export function HrAttendanceAllocationsPanel({user,sourceCompanyId,companies,lan
  const lock=useRef(false);
  const change=()=>{setRequestId(crypto.randomUUID());setError(false);setSaved(false);};
  const reset=()=>{setChosen('');setAfter(null);setReference('');change();};
- const getProjects=async(id:string,cursor:string|null)=>page(project).parse(await apiRequest<unknown>(url(id)+'/attendance-allocation-projects'+(cursor?'?after='+encodeURIComponent(cursor):''))).data;
+ const getProjects=async(id:string,cursor:string|null)=>page(project).parse(await apiRequest<unknown>(url(id)+'/attendance-allocation-projects'+(cursor?'?after='+encodeURIComponent(cursor):''),{cache:'no-store'})).data;
  const manage=user.permissions.includes('hr.attendance.allocation.manage');
  const sourceAllowed=manage&&allowed.some(c=>c.id===sourceCompanyId),targetAllowed=manage&&allowed.some(c=>c.id===targetCompany);
  const sp=useQuery({queryKey:['hr02-allocation-projects',user.id,user.companyId,sourceCompanyId,sa],queryFn:()=>getProjects(sourceCompanyId,sa),enabled:sourceAllowed,retry:false,gcTime:0,refetchInterval:15000,refetchOnWindowFocus:true});
@@ -39,7 +39,7 @@ export function HrAttendanceAllocationsPanel({user,sourceCompanyId,companies,lan
  const route=url(sourceCompanyId)+'/projects/'+encodeURIComponent(source)+'/attendance-allocations';
  const entries=useQuery({queryKey:['hr02-allocations',user.id,user.companyId,sourceCompanyId,source,targetCompany,target,after],queryFn:async()=>{
   const q=new URLSearchParams({targetCompanyId:targetCompany,targetProjectId:target});if(after)q.set('after',after);
-  const result=page(allocation).parse(await apiRequest<unknown>(route+'?'+q.toString())).data;
+  const result=page(allocation).parse(await apiRequest<unknown>(route+'?'+q.toString(),{cache:'no-store'})).data;
   if(result.items.some(r=>r.sourceCompanyId!==sourceCompanyId||r.sourceProjectId!==source||r.targetCompanyId!==targetCompany||r.targetProjectId!==target))throw new Error('scope mismatch');
   return result;
  },enabled:scoped,retry:false,gcTime:0,refetchInterval:15000,refetchOnWindowFocus:true});
