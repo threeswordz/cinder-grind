@@ -302,7 +302,16 @@ const officePreviewDelta=[
   "apps/web/src/hr/hr-office-preview-diff.ts"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',officePreviewPredecessor,officePreviewCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),officePreviewDelta);
-assert.equal(git('diff','--no-renames','--name-only',officePreviewCandidate,'HEAD','--',...b4Paths),'');
+const allocationOfficeBrowserPredecessor='9f02b0547e720ea63c825f34d9796e89660a9c8f';
+assert.equal(git('diff','--no-renames','--name-only',officePreviewCandidate,allocationOfficeBrowserPredecessor,'--',...b4Paths),'');
+const allocationOfficeBrowserCandidate='4dae6e0419c8136cd8859bb917f9f3cd8e3f49c5';
+const allocationOfficeBrowserDelta=[
+  "deploy/uat/finance-payment-run-history-browser-fixture.tsx",
+  "deploy/uat/finance-payment-run-history-browser.mjs",
+  "deploy/uat/hr06-r16-office-source-browser-fixture.tsx"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',allocationOfficeBrowserPredecessor,allocationOfficeBrowserCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),allocationOfficeBrowserDelta);
+assert.equal(git('diff','--no-renames','--name-only',allocationOfficeBrowserCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
