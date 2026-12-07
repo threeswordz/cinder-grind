@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 7 Dec 2026 SGT — customer receipt traceability integrated
+
+**599h → 597h remaining** (2h ACC-03 retirement; 546h across 60 packages + 51h contingency). Finance 239.75h, HR 101.75h, Infrastructure/Data 45.5h, Roles/Launch 124.25h, Multi-project/Security 34.75h. Prototype technical 8/8; official go-live 3/10. Revised SEC-02/GL07 residual remains unpriced. Actual labor unknown.
+
+[PR #491](https://github.com/threeswordz/cinder-grind/pull/491) exact head `c8166c1b16636b5b440fad28e5ba4b87053771b7` passed [full CI](https://github.com/threeswordz/cinder-grind/actions/runs/47724938444) and [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/491#issuecomment-7468989276), was squash merged with [Owner authorization](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7469730115) to main `47feb851b33aeded99a901b411c60671a04f612b` with identical tree `832f91da916cd054b95490da9d109896b0199427`, and [automatic DEC-053 integration](https://github.com/threeswordz/cinder-grind/actions/runs/47734971054) passed (receipt artifact 16023621323; full fallback skipped). ACC-03 43h → 41h for canonical receipt allocation readback. No production, real grants or formal business acceptance. Target today ≤550h; gap 47h. Remaining business and payroll policy decisions are preserved.
+
 ## 7 Dec 2026 SGT — Finance and HR workflows integrated
 
 **607.5h → 599h remaining.** Forecast retirement **8.5h** across four packages. The provisional total contains **548h across 60 packages plus 51h contingency**. Prototype technical **8/8**, official go-live **3/10**. Revised SEC-02/GL-07 residual remains unpriced. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json)
