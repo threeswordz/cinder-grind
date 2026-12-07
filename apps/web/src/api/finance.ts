@@ -798,10 +798,11 @@ export type RetentionRow = {
 
 export const retentionApi = {
   projects: () =>
-    apiRequest<Data<FinanceProject[]>>('/finance/retention-projects'),
+    apiRequest<Data<FinanceProject[]>>('/finance/retention-projects', { cache: 'no-store' }),
   list: (projectId: string) =>
     apiRequest<Data<RetentionRow[]>>(
       '/finance/projects/' + projectId + '/retention',
+      { cache: 'no-store' },
     ),
 };
 

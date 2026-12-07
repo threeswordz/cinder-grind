@@ -22,7 +22,7 @@ window.fetch=async(url,options={})=>{
   const parsed=new URL(String(url),location.href);
   const path=parsed.pathname.replace('/api/v1','');
   if((options.method??'GET').toUpperCase()!=='GET'){writes++;throw Error('Unexpected mutation');}
-  if(options.credentials!=='include'||options.cache!=='no-store')throw Error('Unexpected transport');
+  if(options.credentials!=='include'||options.cache!=='no-store')throw Error('Unexpected transport for '+path+'; cache='+String(options.cache));
   const invoice=id('6'),prefix='/finance/projects/'+projectA;
   const documents='/documents/projects/'+projectA+'/targets/PAYMENT/';
   if(path==='/hr/companies/'+hrCompanyA+'/attendance-allocation-projects'||path==='/hr/companies/'+hrCompanyB+'/attendance-allocation-projects'){
