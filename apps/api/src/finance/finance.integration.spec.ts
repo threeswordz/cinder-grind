@@ -5,6 +5,7 @@ import test from 'node:test';
 import {
   ConflictException,
   ForbiddenException,
+  NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -2095,6 +2096,7 @@ test('V0.6-C routes retain explicit Payment permissions', () => {
     ['update', ['finance.payment.view', 'finance.payment.edit']],
     ['addAllocation', ['finance.payment.view', 'finance.payment.edit']],
     ['removeAllocation', ['finance.payment.view', 'finance.payment.edit']],
+    ['replaceAllocation', ['finance.payment.view', 'finance.payment.edit']],
     ['submit', ['finance.payment.view', 'finance.payment.submit']],
     ['submitRun', ['finance.payment.view', 'finance.payment.submit']],
     ['recentRuns', ['finance.payment.view']],
@@ -3019,6 +3021,42 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.notEqual(restoredAllocation.clientAllocations[0]!.id, removedClientAllocation.id);
     assert.equal((await removeClientAllocation()).clientAllocations[0]!.id, restoredAllocation.clientAllocations[0]!.id);
 
+    const originalAllocation = restoredAllocation.clientAllocations[0]!;
+    const failedCorrectionKey = randomUUID();
+    await assert.rejects(() => payments.replaceAllocation(
+      {auth:makerAuth},inbound.id,'CLIENT_INVOICE',originalAllocation.id,new Decimal('50.01'),failedCorrectionKey,
+    ), (error:unknown)=>error instanceof ConflictException &&
+      (error.getResponse() as {code?:string}).code==='PAYMENT_ALLOCATION_EXCEEDS_PAYMENT');
+    const afterFailedCorrection = await prisma.clientReceiptAllocation.findMany({where:{paymentId:inbound.id}});
+    assert.deepEqual(afterFailedCorrection.map(row=>[row.id,row.allocatedAmount.toFixed(2)]),[[originalAllocation.id,'50.00']]);
+    assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,userId:maker.id,actionKey:failedCorrectionKey}}),0);
+    const correctionKey=randomUUID();
+    const correct = () => payments.replaceAllocation(
+      {auth:makerAuth},inbound.id,'CLIENT_INVOICE',originalAllocation.id,new Decimal('45.00'),correctionKey,
+    );
+    const corrected=await correct();
+    assert.equal(corrected.clientAllocations.length,1);
+    const replacement=corrected.clientAllocations[0]!;
+    assert.notEqual(replacement.id,originalAllocation.id);
+    assert.equal(replacement.clientInvoiceId,clientApproved.id);
+    assert.equal(replacement.allocatedAmount.toFixed(2),'45.00');
+    assert.equal((await correct()).clientAllocations[0]!.id,replacement.id);
+    await assert.rejects(()=>payments.replaceAllocation(
+      {auth:makerAuth},inbound.id,'CLIENT_INVOICE',originalAllocation.id,new Decimal('44.00'),correctionKey,
+    ),ConflictException);
+    await assert.rejects(()=>payments.replaceAllocation(
+      {auth:makerAuth},inbound.id,'CLIENT_INVOICE',originalAllocation.id,new Decimal('44.00'),randomUUID(),
+    ),NotFoundException);
+    const corrections=await prisma.auditLog.findMany({where:{companyId:company.id,entityType:'PAYMENT',entityId:inbound.id,action:'REPLACE_ALLOCATION'}});
+    assert.equal(corrections.length,1);
+    assert.deepEqual(corrections[0]!.oldValues,{targetType:'CLIENT_INVOICE',targetId:clientApproved.id,allocationId:originalAllocation.id,amount:'50.00'});
+    assert.deepEqual(corrections[0]!.newValues,{targetType:'CLIENT_INVOICE',targetId:clientApproved.id,allocationId:replacement.id,amount:'45.00'});
+    // Restore the original fixture settlement amount through the same atomic operation.
+    const correctedBack=await payments.replaceAllocation(
+      {auth:makerAuth},inbound.id,'CLIENT_INVOICE',replacement.id,new Decimal('50.00'),randomUUID(),
+    );
+    assert.equal(correctedBack.clientAllocations[0]!.allocatedAmount.toFixed(2),'50.00');
+
     await payments.submit(
       { auth: makerAuth },
       inbound.id,
@@ -3032,6 +3070,10 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       'Approved client receipt',
     );
     assert.equal(approvedReceipt.state, 'APPROVED');
+    await assert.rejects(()=>payments.replaceAllocation(
+      {auth:makerAuth},inbound.id,'CLIENT_INVOICE',correctedBack.clientAllocations[0]!.id,new Decimal('49.00'),randomUUID(),
+    ),ConflictException);
+
     await assert.rejects(
       () =>
         prisma.$executeRawUnsafe(
