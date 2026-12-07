@@ -58,6 +58,15 @@ test('historical, pending, or cancellation evidence holds for revision policy ra
 test('invalid persisted approval scope fails closed before source read',()=>fixture(async f=>{
  f.add({approvalCompanyId:randomUUID()});assert.equal((await census(f.tx,f.scope,period.start,f.read)).reason,'PAYROLL_CENSUS_ROW_INVALID');assert.equal(f.calls,0);
 }));
+test('missing approval is a source hold, never an empty or partial overtime census',()=>fixture(async f=>{
+ const missing=f.add({actual:0});
+ f.db.prepare('DELETE FROM approval_instances WHERE id=?').run(missing.approval);
+ const first=await census(f.tx,f.scope,period.start,f.read);
+ assert.equal(first.reason,'PAYROLL_CENSUS_ROW_INVALID');assert.equal(Object.hasOwn(first,'rows'),false);assert.equal(f.calls,0);
+ f.add({day:'2026-12-02',actual:60});
+ const mixed=await census(f.tx,f.scope,period.start,f.read);
+ assert.equal(mixed.reason,'PAYROLL_CENSUS_ROW_INVALID');assert.equal(Object.hasOwn(mixed,'rows'),false);assert.equal(f.calls,0);
+}));
 test('empty census is not a complete pay period or zero payable hours',()=>fixture(async f=>{
  const r=await census(f.tx,f.scope,period.start,f.read);assert.equal(r.state,'NO_CURRENT_APPROVED_OVERTIME_DAYS');assert.equal(r.sourceCompletenessConfirmed,false);assert.equal(r.calculationAuthorized,false);assert.equal(f.calls,0);
 }));
