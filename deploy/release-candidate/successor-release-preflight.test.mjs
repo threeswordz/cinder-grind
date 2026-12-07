@@ -282,7 +282,36 @@ const clientReceiptEvidenceDelta=[
   "deploy/uat/acc03-receipt-http.mjs",
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',functionalIntegrated,clientReceiptEvidenceCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),clientReceiptEvidenceDelta);
-assert.equal(git('diff','--no-renames','--name-only',clientReceiptEvidenceCandidate,'HEAD','--',...b4Paths),'');
+const clientReceiptIntegrated='47feb851b33aeded99a901b411c60671a04f612b';
+assert.equal(git('diff','--no-renames','--name-only',clientReceiptEvidenceCandidate,clientReceiptIntegrated,'--',...b4Paths),'');
+const allocationFilterCandidate='531d594d1eb73c2551819c7db93939aa201b7fed';
+const allocationFilterDelta=[
+  "apps/web/src/finance/SupplierEvidencePanel.tsx",
+  "apps/web/src/finance/invoice-allocation-filter.test.mjs",
+  "apps/web/src/finance/invoice-allocation-filter.ts",
+  "apps/web/src/finance/supplier-evidence-response.test.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',clientReceiptIntegrated,allocationFilterCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),allocationFilterDelta);
+const officePreviewPredecessor='3c7e4f599f15ab8857d650566dc57dc76c0f109f';
+assert.equal(git('diff','--no-renames','--name-only',allocationFilterCandidate,officePreviewPredecessor,'--',...b4Paths),'');
+const officePreviewCandidate='bbe2eb28d9df124b9a9635b6b648e830e1b608d6';
+const officePreviewDelta=[
+  "apps/web/src/hr/HrOfficeAttendancePanel.tsx",
+  "apps/web/src/hr/hr-attendance-correction-policy.test.mjs",
+  "apps/web/src/hr/hr-office-preview-diff.test.mjs",
+  "apps/web/src/hr/hr-office-preview-diff.ts"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',officePreviewPredecessor,officePreviewCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),officePreviewDelta);
+const allocationOfficeBrowserPredecessor='9f02b0547e720ea63c825f34d9796e89660a9c8f';
+assert.equal(git('diff','--no-renames','--name-only',officePreviewCandidate,allocationOfficeBrowserPredecessor,'--',...b4Paths),'');
+const allocationOfficeBrowserCandidate='4dae6e0419c8136cd8859bb917f9f3cd8e3f49c5';
+const allocationOfficeBrowserDelta=[
+  "deploy/uat/finance-payment-run-history-browser-fixture.tsx",
+  "deploy/uat/finance-payment-run-history-browser.mjs",
+  "deploy/uat/hr06-r16-office-source-browser-fixture.tsx"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',allocationOfficeBrowserPredecessor,allocationOfficeBrowserCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),allocationOfficeBrowserDelta);
+assert.equal(git('diff','--no-renames','--name-only',allocationOfficeBrowserCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');

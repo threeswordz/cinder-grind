@@ -3,6 +3,7 @@ import {useQuery} from '@tanstack/react-query';
 import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography,Table,TableBody,TableCell,TableContainer,TableHead,TableRow} from '@mui/material';
 import type {CurrentUser} from '../api/auth';
 import {officeAttendanceReadReady} from './hr-attendance-correction-policy';
+import {officePreviewDiff} from './hr-office-preview-diff';
 import {getOfficeAttendance,previewOfficeAttendance,saveOfficeAttendance,type OfficePreview,type OfficeImportMapping} from './hr-attendance-api';
 
 type Language='en'|'th'|'zh-TW';
@@ -24,6 +25,12 @@ const verifySaveLabels={
   th:'ตรวจสอบการบันทึกครั้งก่อน',
   'zh-TW':'驗證上次儲存',
 };
+
+const diffLabels={
+ en:{title:'Changes to recorded attendance intervals',added:'Added',removed:'Removed',unchanged:'Unchanged',note:'A corrected interval is counted as one removal and one addition. These are raw interval counts, not payroll amounts.'},
+ th:{title:'การเปลี่ยนแปลงช่วงเวลาทำงานที่บันทึกไว้',added:'เพิ่ม',removed:'ลบ',unchanged:'ไม่เปลี่ยนแปลง',note:'ช่วงเวลาที่แก้ไขนับเป็นการลบหนึ่งรายการและเพิ่มหนึ่งรายการ เป็นจำนวนช่วงเวลา ไม่ใช่ยอดเงินเดือน'},
+ 'zh-TW':{title:'已記錄出勤時段的變更',added:'新增',removed:'移除',unchanged:'未變更',note:'更正一個時段計為移除及新增各一筆。此為原始時段筆數，並非薪資金額。'}
+} satisfies Record<Language,Record<string,string>>;
 
 function sameAttendanceLines(expected:OfficePreview['lines'],recorded:OfficePreview['lines']) {
   const keys=(lines:OfficePreview['lines'])=>lines.map(line=>JSON.stringify([
@@ -105,6 +112,8 @@ function Period({user,companyId,period,language}:{user:CurrentUser;companyId:str
   if(query.isError||query.isPaused)return <Stack spacing={1}><Alert severity="warning">{t.error}</Alert><Button disabled={busy||query.isFetching} onClick={()=>void query.refetch()}>{t.load}</Button></Stack>;
   if(!readReady)return <Button disabled>…</Button>;
   const rows=preview?.lines??query.data?.lines??[];
+  const diff=preview&&!stale?officePreviewDiff(query.data?.lines??[],preview.lines):null;
+  const d=diffLabels[language];
   const names=new Map(query.data?.lines.map(l=>[l.employeeId,l.employee.employeeCode+' — '+l.employee.employeeName])??[]);
   return <Stack spacing={2}>
     <Stack direction="row" justifyContent="space-between"><Typography>{period} · {t.version} {version}</Typography><Button disabled={busy} onClick={()=>void query.refetch()}>{t.load}</Button></Stack>
@@ -118,6 +127,11 @@ function Period({user,companyId,period,language}:{user:CurrentUser;companyId:str
     {error&&<Alert severity="warning">{t.error}</Alert>}{saved&&<Alert severity="success">{t.saved}</Alert>}
     {stale&&!canVerifyPreviousSave&&<Alert severity="warning">{t.stale}</Alert>}
     {preview&&<Alert severity="info">{t.previewTitle}</Alert>}
+    {diff&&<Paper variant="outlined" sx={{p:1.5}}><Stack spacing={0.5}>
+      <Typography fontWeight={600}>{d.title}</Typography>
+      <Typography>{d.added}: {diff.added} · {d.removed}: {diff.removed} · {d.unchanged}: {diff.unchanged}</Typography>
+      <Typography variant="caption" color="text.secondary">{d.note}</Typography>
+    </Stack></Paper>}
     {rows.length>0&&<TableContainer><Table size="small"><TableHead><TableRow>
       {[t.worker,t.day,t.start,t.end,t.work].map(x=><TableCell key={x}>{x}</TableCell>)}
     </TableRow></TableHead><TableBody>{rows.map((r,i)=><TableRow key={i}>

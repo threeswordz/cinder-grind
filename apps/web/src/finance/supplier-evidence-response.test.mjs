@@ -10,3 +10,5 @@ test('receipt evidence shares exact response validation and rejects the wrong in
  assert.deepEqual(parseReceiptEvidence(response,'P','I'),response);
  assert.throws(()=>parseReceiptEvidence(response,'P','other'),/RECEIPT_EVIDENCE_RESPONSE_INVALID/);
 });
+
+import './invoice-allocation-filter.test.mjs';

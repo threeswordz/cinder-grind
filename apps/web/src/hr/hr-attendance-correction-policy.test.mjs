@@ -18,3 +18,5 @@ test('office attendance read hides retained success during a paused or active re
  assert.equal(officeAttendanceReadReady(ready),true);
  for(const changed of [{isSuccess:false},{isError:true},{isFetching:true},{isPaused:true}])assert.equal(officeAttendanceReadReady({...ready,...changed}),false);
 });
+
+import './hr-office-preview-diff.test.mjs';
