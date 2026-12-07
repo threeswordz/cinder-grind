@@ -311,7 +311,24 @@ const allocationOfficeBrowserDelta=[
   "deploy/uat/hr06-r16-office-source-browser-fixture.tsx"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',allocationOfficeBrowserPredecessor,allocationOfficeBrowserCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),allocationOfficeBrowserDelta);
-assert.equal(git('diff','--no-renames','--name-only',allocationOfficeBrowserCandidate,'HEAD','--',...b4Paths),'');
+const allocationOfficeIntegrated='1e345c976a2ba615ffedc242e2ef1c8e9457a693';
+assert.equal(git('diff','--no-renames','--name-only',allocationOfficeBrowserCandidate,allocationOfficeIntegrated,'--',...b4Paths),'');
+const invoiceReconciliationCandidate='c37958d0df033bb10fbed7c743fb1765123a6c5e';
+const invoiceReconciliationDelta=[
+  "apps/api/src/finance/finance.integration.spec.ts",
+  "apps/api/src/finance/finance.service.ts",
+  "apps/api/src/finance/payment.service.ts",
+  "apps/api/src/finance/supplier-payment-evidence.test.mjs",
+  "apps/api/src/finance/supplier-payment-evidence.ts",
+  "apps/web/src/finance/FinanceReportingWorkspace.tsx",
+  "apps/web/src/finance/SupplierEvidencePanel.tsx",
+  "apps/web/src/finance/supplier-evidence-response.test.mjs",
+  "apps/web/src/finance/supplier-evidence-response.ts",
+  "deploy/uat/finance-payment-run-history-browser-fixture.tsx",
+  "deploy/uat/finance-payment-run-history-browser.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',allocationOfficeIntegrated,invoiceReconciliationCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),invoiceReconciliationDelta);
+assert.equal(git('diff','--no-renames','--name-only',invoiceReconciliationCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
