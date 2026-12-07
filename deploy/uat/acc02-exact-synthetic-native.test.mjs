@@ -93,6 +93,10 @@ test('ACC02 matches independent supplier facts against canonical PostgreSQL sour
     assert.notEqual(exact.lines[0].documentSha256, over.lines[0].documentSha256);
     const positive = await read(invoice.id, exact);
     assert.equal(positive.state, 'EXACT_SYNTHETIC_MATCH');
+    assert.deepEqual(positive.quantityReadback.receiptItems,[{id:gr.id,sourceQuantity:'4.0000',currentInvoiceQuantity:'2.0000',sourceMinusCurrentInvoiceQuantity:'2.0000',invoiceLineCount:1,poLineId}]);
+    assert.deepEqual(positive.quantityReadback.poLines,[{id:poLineId,sourceQuantity:po.quantity.toFixed(4),currentInvoiceQuantity:'2.0000',sourceMinusCurrentInvoiceQuantity:po.quantity.minus(2).toFixed(4),invoiceLineCount:1}]);
+    assert.equal(positive.quantityReadback.capacityReserved,false);
+    assert.equal(positive.quantityReadback.availableToInvoiceDetermined,false);
     for (const flag of ['matchApproved','capacityReserved','liabilityRecognized','journalPosted','sourceCompletenessVerified']) assert.equal(positive[flag], false);
     assert.deepEqual(await read(invoice.id, exact), positive);
     const evidence=await readCanonicalAp(db,f.access,checker,projectId,invoice.id,false,exact);
