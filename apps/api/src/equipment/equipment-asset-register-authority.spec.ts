@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {ForbiddenException} from '@nestjs/common';
+import {ConflictException,ForbiddenException,UnprocessableEntityException} from '@nestjs/common';
 import type {AuthenticatedUserContext} from '../auth/auth.types';
 import type {AuditService} from '../audit/audit.service';
 import type {PrismaService} from '../prisma/prisma.service';
@@ -24,7 +24,7 @@ function assignment(companyId=COMPANY,roleCompany=COMPANY,roleCode=PROCUREMENT,
 }
 type Query={where:{id:string;userId:string;user:{companyId:string;isActive:boolean;company:{isActive:boolean}}};
  select:{user:{select:{userRoles:{select:{companyId?:boolean}}}}}};
-type Options={beforeTransaction?:()=>void;duringLookup?:(query:Query)=>void;noSession?:boolean;employeeCompany?:string};
+type Options={beforeTransaction?:()=>void;duringLookup?:(query:Query)=>void;noSession?:boolean;employeeCompany?:string;sql?:(query:unknown,call:number)=>unknown[]};
 function fixture(rows:ReturnType<typeof assignment>[],options:Options={}){
  const scoped:AuthenticatedUserContext[]=[];
  const queries:Query[]=[];
@@ -37,7 +37,7 @@ function fixture(rows:ReturnType<typeof assignment>[],options:Options={}){
   equipment:{findFirst:async()=>{equipmentReads++;return {id:ASSET,equipmentCode:'CG00001',equipmentName:'Synthetic',isActive:true};}},
   equipmentAssignment:{findMany:async()=>[{projectId:PROJECT,assignedFrom:new Date('2000-01-01'),assignedTo:null,
    project:{id:PROJECT,projectCode:'P',projectName:'Synthetic'}}]},
-  $queryRaw:async()=>{sqlCalls++;return [];},
+  $queryRaw:async(query:unknown)=>{sqlCalls++;return options.sql?.(query,sqlCalls)??[];},
  };
  const prisma={$transaction:async(callback:(transaction:typeof tx)=>unknown)=>{
   options.beforeTransaction?.();return callback(tx);
@@ -107,4 +107,57 @@ test('valid local role permissions and session/employee restrictions retain exis
   await assert.rejects(h.service.read(actor(),ASSET),denied);
   assert.equal(h.counts().equipmentReads,0);
  }
+});
+
+const versionId='00000000-0000-4000-8000-000000000001';
+const exactInput={...validInput,purchaseDate:'2026-01-01',acquisitionValueTHB:'9007199254740993.1'};
+function retainedHead(){
+ return {id:versionId,version:1,previousVersionId:null,purchaseDate:new Date('2026-01-01T00:00:00Z'),
+  acquisitionValueTHB:'9007199254740993.10',evidenceReference:exactInput.evidenceReference,
+  recordedBaseLocation:null,reason:exactInput.reason,recordedByUserId:'user',createdAt:new Date()};
+}
+test('asset write snapshots inputs and matches exact persisted decimal and source before audit',async()=>{
+ const body={...exactInput};
+ const f=fixture([assignment()],{
+  beforeTransaction:()=>{body.acquisitionValueTHB='0';body.reason='Changed after validation';},
+  sql:(query,call)=>{
+   if(call===3){
+    const values=(query as {values:unknown[]}).values;
+    assert.ok(values.includes(exactInput.acquisitionValueTHB));
+    assert.ok(values.includes(exactInput.reason));
+    assert.ok(!values.includes(body.reason));
+    return [{id:versionId,version:1}];
+   }
+   return call===4?[retainedHead()]:[];
+  }
+ });
+ assert.deepEqual(await f.service.set({auth:actor()},ASSET,body),
+  {id:versionId,version:1,financeEffect:false,depreciationEffect:false});
+ assert.equal(f.counts().audits,1);
+});
+test('asset write rejects missing, duplicate, wrong version or mismatched retained evidence before audit',async()=>{
+ const receipt={id:versionId,version:1};
+ const cases=[
+  {insert:[],retained:[]},
+  {insert:[receipt,receipt],retained:[retainedHead()]},
+  {insert:[{...receipt,version:2}],retained:[retainedHead()]},
+  {insert:[receipt],retained:[]},
+  {insert:[receipt],retained:[{...retainedHead(),acquisitionValueTHB:'0.00'}]},
+  {insert:[receipt],retained:[{...retainedHead(),reason:'Different retained reason'}]},
+  {insert:[receipt],retained:[{...retainedHead(),recordedByUserId:'other'}]},
+ ];
+ for(const item of cases){
+  const f=fixture([assignment()],{sql:(_query,call)=>call===3?item.insert:call===4?item.retained:[]});
+  await assert.rejects(f.service.set({auth:actor()},ASSET,{...exactInput}),e=>
+   e instanceof ConflictException&&(e.getResponse() as {code?:string}).code==='ASSET_REGISTER_READBACK_MISMATCH');
+  assert.equal(f.counts().audits,0);
+ }
+});
+test('asset write rejects accessor fields before transaction',async()=>{
+ const f=fixture([assignment()]);
+ const body={...validInput};
+ Object.defineProperty(body,'reason',{enumerable:true,get:()=>{throw new Error('must not invoke accessor');}});
+ await assert.rejects(f.service.set({auth:actor()},ASSET,body),e=>
+  e instanceof UnprocessableEntityException&&(e.getResponse() as {code?:string}).code==='ASSET_REGISTER_INPUT_INVALID');
+ assert.deepEqual(f.counts(),{equipmentReads:0,sqlCalls:0,audits:0});
 });
