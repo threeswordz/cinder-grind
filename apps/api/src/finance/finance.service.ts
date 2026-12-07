@@ -595,7 +595,7 @@ export class FinanceService {
     this.assertDateOrder(input.invoiceDate, input.dueDate);
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const visible = await this.visibleInvoice(context.auth, invoiceId, tx);
+        await this.visibleInvoice(context.auth, invoiceId, tx);
         await this.lockInvoice(context.auth.companyId, invoiceId, tx);
         const current = await tx.supplierInvoice.findFirst({
           where: { id: invoiceId, companyId: context.auth.companyId },
@@ -626,9 +626,9 @@ export class FinanceService {
             entityId: invoiceId,
             action: 'UPDATE_DRAFT',
             oldValues: {
-              supplierReference: visible.supplierReference,
-              invoiceDate: visible.invoiceDate,
-              dueDate: visible.dueDate,
+              supplierReference: current.supplierReference,
+              invoiceDate: current.invoiceDate,
+              dueDate: current.dueDate,
             },
             newValues: {
               supplierReference: updated.supplierReference,
@@ -661,8 +661,9 @@ export class FinanceService {
     input: SupplierInvoiceLineInput,
   ) {
     return this.prisma.$transaction(async (tx) => {
-      const invoice = await this.visibleInvoice(context.auth, invoiceId, tx);
+      await this.visibleInvoice(context.auth, invoiceId, tx);
       await this.lockInvoice(context.auth.companyId, invoiceId, tx);
+      const invoice = await this.visibleInvoice(context.auth, invoiceId, tx);
       this.assertDraft(invoice.state);
       await this.assertLineReferences(
         tx,
@@ -714,19 +715,27 @@ export class FinanceService {
     input: SupplierInvoiceLineUpdate,
   ) {
     return this.prisma.$transaction(async (tx) => {
+      const visibleItem = await tx.supplierInvoiceItem.findFirst({
+        where: {
+          id: itemId,
+          supplierInvoice: { companyId: context.auth.companyId },
+        },
+      });
+      if (!visibleItem) throw this.lineNotFound();
+      await this.access.assertAccess(context.auth, visibleItem.projectId, tx);
+      await this.lockInvoice(context.auth.companyId, visibleItem.supplierInvoiceId, tx);
+      // Never merge omitted fields or decide Draft eligibility from the pre-lock read.
       const item = await tx.supplierInvoiceItem.findFirst({
         where: {
           id: itemId,
+          supplierInvoiceId: visibleItem.supplierInvoiceId,
           supplierInvoice: { companyId: context.auth.companyId },
         },
         include: { supplierInvoice: true },
       });
       if (!item) throw this.lineNotFound();
       await this.access.assertAccess(context.auth, item.projectId, tx);
-      await this.lockInvoice(context.auth.companyId, item.supplierInvoiceId, tx);
-      const invoice = await tx.supplierInvoice.findUniqueOrThrow({
-        where: { id: item.supplierInvoiceId },
-      });
+      const invoice = item.supplierInvoice;
       this.assertDraft(invoice.state);
       const merged: SupplierInvoiceLineInput = {
         description: input.description ?? item.description,
@@ -793,16 +802,26 @@ export class FinanceService {
     itemId: string,
   ) {
     return this.prisma.$transaction(async (tx) => {
+      const visibleItem = await tx.supplierInvoiceItem.findFirst({
+        where: {
+          id: itemId,
+          supplierInvoice: { companyId: context.auth.companyId },
+        },
+      });
+      if (!visibleItem) throw this.lineNotFound();
+      await this.access.assertAccess(context.auth, visibleItem.projectId, tx);
+      await this.lockInvoice(context.auth.companyId, visibleItem.supplierInvoiceId, tx);
+      // Never merge omitted fields or decide Draft eligibility from the pre-lock read.
       const item = await tx.supplierInvoiceItem.findFirst({
         where: {
           id: itemId,
+          supplierInvoiceId: visibleItem.supplierInvoiceId,
           supplierInvoice: { companyId: context.auth.companyId },
         },
         include: { supplierInvoice: true },
       });
       if (!item) throw this.lineNotFound();
       await this.access.assertAccess(context.auth, item.projectId, tx);
-      await this.lockInvoice(context.auth.companyId, item.supplierInvoiceId, tx);
       this.assertDraft(item.supplierInvoice.state);
       await tx.supplierInvoiceItem.delete({ where: { id: itemId } });
       await this.audit.record(
