@@ -3,6 +3,7 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {QueryClient,QueryClientProvider,onlineManager} from '@tanstack/react-query';
 import {PaymentRunHistoryPanel} from '/src/finance/PaymentRunHistoryPanel.tsx';
+import {ReceiptEvidencePanel,SupplierEvidencePanel} from '/src/finance/SupplierEvidencePanel.tsx';
 const id=n=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 const projectA=id('1'),projectB=id('2'),group=id('3'),paymentA=id('4'),paymentB=id('5');
 let paged=false;
@@ -16,6 +17,15 @@ window.fetch=async(url,options={})=>{
   const path=parsed.pathname.replace('/api/v1','');
   if((options.method??'GET').toUpperCase()!=='GET'){writes++;throw Error('Unexpected mutation');}
   if(options.credentials!=='include'||options.cache!=='no-store')throw Error('Unexpected transport');
+  const invoice=id('6'),prefix='/finance/projects/'+projectA;
+  if(path===prefix+'/client-invoices/'+invoice+'/receipt-evidence'||path===prefix+'/supplier-invoices/'+invoice+'/payment-evidence'){
+   reads++;const m=mode;mode='normal';
+   if(m==='deny')return response(null,403);
+   return response({invoiceId:invoice,projectId:projectA,currencyCode:'THB',invoiceAmount:'10.00',approvedAllocated:'4.00',pendingAllocated:'2.00',outstandingAmount:'6.00',unreservedAmount:'4.00',bankSettlementVerified:false,rows:[
+    {allocationId:id('7'),paymentId:paymentA,paymentNumber:'EVIDENCE-APPROVED',state:'APPROVED',allocatedAmount:'4.00'},
+    {allocationId:id('8'),paymentId:paymentB,paymentNumber:'EVIDENCE-PENDING',state:'SUBMITTED',allocatedAmount:'2.00'},
+    {allocationId:id('9'),paymentId:id('a'),paymentNumber:'EVIDENCE-HISTORICAL',state:'CANCELLED',allocatedAmount:'1.00'}]});
+  }
   if(path!=='/finance/projects/'+projectA+'/payment-runs'&&path!=='/finance/projects/'+projectB+'/payment-runs')throw Error('Unexpected route '+path);
   reads++;
   const p=path.includes(projectA)?projectA:projectB,m=mode;mode='normal';
@@ -37,7 +47,7 @@ window.fetch=async(url,options={})=>{
 function mount(which){
  paged=which==='PAGED';
  client?.clear();client=new QueryClient({defaultOptions:{queries:{retry:false}}});
- root.render(<QueryClientProvider key={++mountId} client={client}><PaymentRunHistoryPanel projectId={which==='B'?projectB:projectA} busy={false} onReview={id=>opened.push(id)}/></QueryClientProvider>);
+ root.render(<QueryClientProvider key={++mountId} client={client}>{which==='RECEIPT'?<ReceiptEvidencePanel projectId={projectA} invoiceId={id('6')}/>:which==='SUPPLIER'?<SupplierEvidencePanel projectId={projectA} invoiceId={id('6')}/>:<PaymentRunHistoryPanel projectId={which==='B'?projectB:projectA} busy={false} onReview={id=>opened.push(id)}/>}</QueryClientProvider>);
 }
 const norm=v=>(v??'').replace(/\s+/g,' ').trim();
 const byLabel=label=>[...document.querySelectorAll('[role=combobox]')].filter(n=>(n.getAttribute('aria-labelledby')??'').split(' ').some(i=>norm(document.getElementById(i)?.textContent)===label));

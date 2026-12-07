@@ -103,6 +103,7 @@ async function run(){
  previewMode='wrong-version';await click('Preview file');await seen(failed);
  check(!text().includes(preview)&&!button(save)&&writes.length===0,'Wrong-version preview admitted');
  previewMode='normal';await click('Preview file');await seen(preview);
+ await seen('Changes to recorded attendance intervals');await seen('Added: 1 · Removed: 1 · Unchanged: 0');
  check(!enabled(save),'Reasonless save admitted');
  await field('Reason for recording or correction','Synthetic correction');
  stage('WRONG_PERIOD_AND_PREVIEW_VERSION_DENIAL');
@@ -117,6 +118,7 @@ async function run(){
  saveMode='wrong-lines';await click(save);await seen('Version 2');await seen('The period changed. Preview the file again.');
  await seen(failed);
  check(history.length===1&&text().includes(preview)&&!text().includes(success)&&!enabled(save)&&!button('Verify previous save'),'Mismatched recorded lines accepted');
+ check(!text().includes('Changes to recorded attendance intervals'),'Stale source comparison visible');
  same(writes.at(-1),original,'Mismatch changed retry body');
  readMode='normal';await click('Refresh');await seen('Version 1');await until(()=>enabled(save),'Recovered exact preview not available');
  saveMode='lost-response';await click(save);
@@ -128,6 +130,7 @@ async function run(){
  same(writes.at(-1),original,'Exact retry changed on success');
  check(history.length===2&&history[0].lines[0].endMinute===720&&history[1].lines[0].endMinute===750,'Incorrect immutable history');
  check(!text().includes(preview)&&!button(save)&&!text().includes(privateMarker),'Saved or private state incorrect');
+ check(!text().includes('Changes to recorded attendance intervals'),'Saved preview comparison persisted');
  stage('EXACT_RECEIPT_READBACK_AND_RETRY');
  stage('LOST_COMMITTED_RESPONSE_VERIFIED_WITHOUT_SECOND_REVISION');
  readMode='deny';await click('Refresh');await seen(failed);check(!text().includes('OFFICE-A'),'Denied read still exposed attendance');

@@ -163,7 +163,24 @@ try{
  assert.equal(await count('Open recorded payment'),0);
  await call('mount','B');await seen('No recorded submission groups in this Project.');
  await call('release');await sleep(200);assert.ok(!await has('SYN-PAY-A'));assert.equal(await count('Open recorded payment'),0);
+ for(const kind of ['RECEIPT','SUPPLIER']){
+  await call('mount',kind);await seen('Showing 3 of 3 allocations.');await idle();
+  await seen('EVIDENCE-APPROVED');await seen('EVIDENCE-PENDING');await seen('EVIDENCE-HISTORICAL');
+  for(const [choice,visible,hidden] of [
+   ['Pending reservations','EVIDENCE-PENDING',['EVIDENCE-APPROVED','EVIDENCE-HISTORICAL']],
+   ['Rejected or cancelled','EVIDENCE-HISTORICAL',['EVIDENCE-APPROVED','EVIDENCE-PENDING']],
+   ['Approved allocations','EVIDENCE-APPROVED',['EVIDENCE-PENDING','EVIDENCE-HISTORICAL']]]){
+    await select('Allocation status',choice);await seen('Showing 1 of 3 allocations.');await seen(visible);
+    for(const marker of hidden)assert.ok(!await has(marker));
+    await seen('Approved allocated THB 4.00');await seen('Pending allocated THB 2.00');await seen('Outstanding THB 6.00');
+  }
+  await select('Allocation status','All allocations');await seen('Showing 3 of 3 allocations.');
+  await call('mode','deny');await button(kind==='RECEIPT'?'Refresh receipt allocation evidence':'Refresh payment evidence');
+  await seen(kind==='RECEIPT'?'Receipt allocation evidence unavailable.':'Payment evidence unavailable.');
+  assert.ok(!await has('EVIDENCE-APPROVED'));assert.ok(!await has('Showing 3 of 3 allocations.'));assert.ok(!await has('Outstanding THB 6.00'));
+ }
  const facts=await state();assert.equal(facts.transportError,'');assert.equal(facts.writes,0);assert.deepEqual(dialogs,[]);
+ console.log('FINANCE_INVOICE_ALLOCATION_FILTER_BROWSER_PASS: receipt and supplier states, whole-invoice totals preserved, denied read hidden');
  console.log('FINANCE_PAYMENT_RUN_HISTORY_BROWSER_PASS: actual React/MUI panel, Chromium, exact amount, decision state, drilldown, denied/malformed response, scope-switch race; synthetic transport only');
  }
 }catch(e){console.error('FINANCE_PAYMENT_RUN_HISTORY_BROWSER_FAIL',String(e),stderr);throw e;}
