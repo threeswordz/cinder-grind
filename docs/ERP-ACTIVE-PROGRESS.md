@@ -1,5 +1,9 @@
 # Construction ERP — live countdown to 0 hours
 
+## 8 Dec 2026 SGT — #496 independent DEC-022 PASS; Owner merge gate
+
+Exact candidate `bcb476275e3c5269b405fa3f31684e81a0b7fdbe` full CI 47/47 and [independent Codex review](https://github.com/threeswordz/cinder-grind/pull/496#issuecomment-7492114601) completed with zero findings. GitHub mergeable; exact base unchanged `503ace9e3b037cf4964223dc32b3896bf89e4d40`. Separate Owner exact merge authorization still required. 586h unchanged (51h reserve); 19-file successor preserved. No new CI, Mac or production action.
+
 ## 8 Dec 2026 SGT — #496 full CI PASS, independent review pending
 
 Exact candidate `bcb476275e3c5269b405fa3f31684e81a0b7fdbe` [full CI #47884041316](https://github.com/threeswordz/cinder-grind/actions/runs/47884041316) PASS 47/47; marked ready for independent DEC-022. No review acceptance or merge authorization yet. 586h unchanged (51h reserve). Separate 19-path successor `ee6d62aa341e18aff09d0bdbfe7f3725d8dfeefe` preserved; bank referral and supplier invoice locking increments staged, integrated validation pending. No manual duplicate CI, Mac or production action.
