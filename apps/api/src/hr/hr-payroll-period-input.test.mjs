@@ -7,6 +7,7 @@ import {readCompanyPayrollRoster} from '../../dist/hr/hr-payroll-roster.js';
 import {readCurrentAttendanceEvidence} from '../../dist/hr/attendance-evidence.js';
 import {readCompanyPayrollPeriodInputs as readPeriod} from '../../dist/hr/hr-payroll-period-input.js';
 import {createCompanyPeriodPayrollReadinessWorkflow as create} from '../../dist/hr/hr-payroll-readiness-workflow.js';
+import {readSyntheticTcjCalendar} from '../../dist/hr/hr-payroll-tcj-calendar.js';
 const old=process.env.NODE_ENV;process.env.NODE_ENV='test';
 test.after(()=>{if(old===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=old;});
 const period={start:'2026-12-01',end:'2026-12-15',scheduledPayDate:'2026-12-20'},flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false};
@@ -99,4 +100,18 @@ test('period source groups office and Project raw attendance, without monetary o
   {projectId:null,observedWorkerCount:1,submittedIntervals:1,rawSubmittedMinutes:120,pendingIntervals:0,actualOvertimeSources:0,positiveActualOvertimeSources:0,costAllocationAuthorized:false},
   {projectId:site.projectId,observedWorkerCount:1,submittedIntervals:1,rawSubmittedMinutes:240,pendingIntervals:0,actualOvertimeSources:1,positiveActualOvertimeSources:0,costAllocationAuthorized:false}]);
  assert.deepEqual(await f.workflow.capture(f.command),{state:'SYNTHETIC_SOURCE_SNAPSHOT',requestId:f.command.requestId,...flags,postingAuthorized:false});
+}));
+
+import './hr-payroll-calendar-sources.test.mjs';
+test('calendar adapter reconciles canonical office and Project sources with explicit location-day roster',()=>fixture(async f=>{
+ const a=f.employee(),site=f.line(a,{day:period.start,start:480,end:720});
+ f.line(a,{projectId:null,day:period.start,start:780,end:900});f.ot(site);f.leave(a,{projectId:site.projectId,day:period.start});
+ const out=await f.run();assert.equal(out.state,'COMPANY_PERIOD_INPUTS_ONLY');
+ const revisionId=uuid(),days=Array.from({length:15},(_,i)=>{const date=period.start.slice(0,8)+String(i+1).padStart(2,'0');return [{projectId:null,date,kind:i===0?'WEEKLY_REST':'WORK_DAY'},{projectId:site.projectId,date,kind:i===0?'HOLIDAY':'WORK_DAY'}];}).flat();
+ const tx={company:{findUnique:async()=>({id:f.companyId,companyCode:'TCJ',isActive:true})}};
+ const result=await readSyntheticTcjCalendar(tx,f.companyId,out,async()=>[{companyId:f.companyId,revisionId,effectiveFrom:period.start,effectiveUntil:null,days}]);
+ assert.equal(result.state,'TCJ_DATED_CALENDAR_SOURCE_ONLY');assert.equal(result.observed.length,30);assert.equal(result.sourceDays.length,2);
+ const office=result.sourceDays.find(r=>r.projectId===null),project=result.sourceDays.find(r=>r.projectId===site.projectId);
+ assert.equal(office.calendarKind,'WEEKLY_REST');assert.equal(office.rawSubmittedMinutes,120);assert.equal(project.calendarKind,'HOLIDAY');assert.equal(project.rawSubmittedMinutes,240);assert.equal(project.actualOvertimeSources,1);assert.equal(project.approvedLeaveSources,1);
+ assert.ok(result.sourceDays.every(r=>r.payableInput==='NOT_VERIFIED'&&r.calendarRevisionId===revisionId));assert.doesNotMatch(JSON.stringify(result),/PRIVATE/);
 }));
