@@ -22,3 +22,5 @@ test('office attendance read hides retained success during a paused or active re
 import './hr-office-preview-diff.test.mjs';
 
 import './hr-attendance-readback.test.mjs';
+
+import './hr-attendance-revision-diff.test.mjs';

@@ -18,6 +18,7 @@ import { HrEmploymentRevision } from './HrEmploymentRevision';
 import { HrEmploymentEvidence } from './HrEmploymentEvidence';
 import { hasLocalAttendanceOverlap } from './hr-attendance-correction-policy';
 import {assertAttendanceReviewReadback,matchesAttendanceReviewScope} from './hr-attendance-readback';
+import {attendanceRevisionDiff,sameAttendanceBatch} from './hr-attendance-revision-diff';
 import { HrPrivatePanel } from './HrPrivatePanel';
 import { HrDocumentsPanel } from './HrDocumentsPanel';
 import { HrOfficeAttendancePanel } from './HrOfficeAttendancePanel';
@@ -290,6 +291,15 @@ const reviewLabels={
   th:{title:'ตรวจสอบเวลาทำงานไซต์',project:'โครงการ',period:'วันเริ่มงวด (วันที่ 1 หรือ 16)',open:'เปิด',refresh:'รีเฟรช',history:'ประวัติการแก้ไข',current:'รุ่นปัจจุบัน',older:'รุ่นเก่ากว่า',newest:'รุ่นล่าสุด',none:'ยังไม่มีข้อมูลเวลาทำงาน',error:'ไม่สามารถเข้าถึงข้อมูลหรือสิทธิ์เปลี่ยนแปลง',reason:'เหตุผลที่ส่งคืน',send:'ส่งคืนไซต์เพื่อแก้ไข',returned:'บันทึกการส่งคืนแล้ว',worker:'พนักงาน',day:'วันที่',start:'เข้า',end:'ออก',work:'ประเภทงาน',destination:'โครงการที่จัดสรร',version:'รุ่น',state:'สถานะ'},
   'zh-TW':{title:'工地出勤審查',project:'專案',period:'期間開始日（1 日或 16 日）',open:'開啟',refresh:'重新整理',history:'修訂歷史',current:'目前版本',older:'較早版本',newest:'最新版本',none:'尚無出勤記錄。',error:'出勤資料無法使用或存取權限已變更。',reason:'退回原因',send:'退回工地更正',returned:'已記錄退回。',worker:'員工',day:'日期',start:'上班',end:'下班',work:'工作類型',destination:'分配目的地',version:'版本',state:'狀態'},
 } satisfies Record<Language,Record<string,string>>;
+const revisionDiffLabels={
+ en:{history:'Selected revision to current revision',draft:'Recorded revision to proposed correction',added:'Added',removed:'Removed',unchanged:'Unchanged',minutes:'Raw minutes before → after',note:'Changed intervals count as a removal and addition. Raw time is not payable time.'},
+ th:{history:'เปรียบเทียบรุ่นที่เลือกกับรุ่นปัจจุบัน',draft:'เปรียบเทียบข้อมูลเดิมกับรายการแก้ไข',added:'เพิ่ม',removed:'ลบ',unchanged:'ไม่เปลี่ยนแปลง',minutes:'นาทีดิบ ก่อน → หลัง',note:'ช่วงเวลาที่เปลี่ยนแปลงนับเป็นการลบและเพิ่ม ไม่ใช่เวลาที่ใช้คำนวณค่าจ้าง'},
+ 'zh-TW':{history:'所選版本與目前版本比較',draft:'已記錄版本與擬更正版本比較',added:'新增',removed:'移除',unchanged:'未變更',minutes:'原始分鐘數 更正前 → 後',note:'變更時段計為移除及新增各一筆。原始時間並非計薪時間。'}
+} satisfies Record<Language,Record<string,string>>;
+function AttendanceRevisionImpact({diff,language,kind}:{diff:ReturnType<typeof attendanceRevisionDiff>;language:Language;kind:'history'|'draft'}){
+ const t=revisionDiffLabels[language];
+ return <Paper variant="outlined" sx={{p:1.5}}><Stack spacing={0.5}><Typography fontWeight={600}>{t[kind]}</Typography><Typography>{t.added}: {diff.added} · {t.removed}: {diff.removed} · {t.unchanged}: {diff.unchanged}</Typography><Typography>{t.minutes}: {diff.beforeMinutes} → {diff.afterMinutes}</Typography><Typography variant="caption" color="text.secondary">{t.note}</Typography></Stack></Paper>;
+}
 const reviewProjectPage=z.object({data:z.object({items:z.array(z.object({id:z.string().uuid(),projectCode:z.string(),projectName:z.string()})).max(100),nextAfter:z.string().uuid().nullable()})});
 function HrAttendanceReview({user,companyId,language}:{user:CurrentUser;companyId:string;language:Language}){
   const t=reviewLabels[language];
@@ -343,7 +353,9 @@ function HrAttendanceReviewPeriod({user,companyId,projectId,period,language,proj
   const previous=useQuery({queryKey:[...key,'version',version],queryFn:()=>readSnapshot(route+'/history/'+version,version??undefined),
     enabled:version!==null&&current.isSuccess&&current.data!==null,retry:false,gcTime:0,refetchOnWindowFocus:true});
   const clock=(m:number)=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
-  const snapshot=version===null?current.data:previous.data;
+  const historicalMismatch=!!(version!==null&&current.data&&previous.data&&!sameAttendanceBatch(previous.data,current.data));
+  const snapshot=version===null?current.data:!historicalMismatch&&previous.isSuccess&&!previous.isFetching?previous.data:null;
+  const comparison=version!==null&&snapshot&&current.data&&!current.isFetching&&!projectRevalidating?attendanceRevisionDiff(snapshot.lines,current.data.lines):null;
   const selectVersion=(v:number|null)=>{setCorrectionVersion(null);setVersion(v);setReason('');setRequestId(crypto.randomUUID());setError(false);setReturned(false);};
   const submitReturn=async()=>{
     if(returnLock.current||busy||projectRevalidating||correctionVersion!==null||version!==null||!current.isSuccess||current.isFetching||current.isPaused||current.data?.state!=='SUBMITTED'||reasonVersion!==current.data.version||!reason.trim())return;
@@ -369,6 +381,8 @@ function HrAttendanceReviewPeriod({user,companyId,projectId,period,language,proj
     </Stack>)}
     <Stack direction="row" gap={1}><Button disabled={before===null||busy} onClick={()=>setBefore(null)}>{t.newest}</Button>
       <Button disabled={!history.data?.nextBefore||busy} onClick={()=>setBefore(history.data?.nextBefore??null)}>{t.older}</Button></Stack>
+    {historicalMismatch&&<Alert severity="warning">{t.error}</Alert>}
+    {comparison&&<AttendanceRevisionImpact diff={comparison} language={language} kind="history"/>}
     {snapshot&&<><Typography>{t.version} {snapshot.version} · {t.state}: {snapshot.state}</Typography>
       {snapshot.reason&&<Typography variant="body2">{snapshot.reason}</Typography>}
       <TableContainer><Table size="small"><TableHead><TableRow>{[t.worker,t.day,t.start,t.end,t.work,t.destination].map(v=><TableCell key={v}>{v}</TableCell>)}</TableRow></TableHead>
@@ -442,6 +456,7 @@ export function HrDirectCorrection({snapshot,route,language,revalidating,onCance
       <Stack direction="row" gap={1}><Button disabled={busy||rows.length<=1} onClick={()=>change(rows.filter((_,j)=>i!==j))}>{t.remove}</Button>
         <Button disabled={busy||rows.length>=1000} onClick={()=>change([...rows,{...r}])}>{t.add}</Button></Stack>
     </Stack>)}
+    {valid&&changed&&!revalidating&&<AttendanceRevisionImpact diff={attendanceRevisionDiff(snapshot.lines,lines)} language={language} kind="draft"/>}
     {!valid&&<Alert severity="warning">{t.invalid}</Alert>}{!changed&&<Typography variant="body2">{t.noChange}</Typography>}
     {failed&&<Alert severity="warning">{t.failed}</Alert>}
     <TextField label={t.reason} disabled={busy} value={reason} inputProps={{maxLength:1000}} onChange={e=>{setReason(e.target.value);setRequestId(crypto.randomUUID());setFailed(false);}}/>

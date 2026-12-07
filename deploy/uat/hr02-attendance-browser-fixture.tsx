@@ -320,10 +320,12 @@ async function run(){
  await click(reviewTitle,'Direct HR correction');
  await input(reviewTitle,'End (minutes)','740');
  await input(reviewTitle,'Correction reason','Synthetic reviewed correction');
+ await until(()=>panel(reviewTitle)?.textContent.includes('Raw minutes before → after: 250 → 260')&&panel(reviewTitle)?.textContent.includes('Added: 1 · Removed: 1 · Unchanged: 0'),'Correction impact absent');
  await click(reviewTitle,'Confirm corrected snapshot');
  await until(()=>panel(reviewTitle)?.textContent.includes('Version 6 · State: SUBMITTED'),'HR correction absent');
  await click(reviewTitle,'Version 2');
  await until(()=>panel(reviewTitle)?.textContent.includes('12:00'),'Historical interval not preserved');
+ await until(()=>panel(reviewTitle)?.textContent.includes('Selected revision to current revision')&&panel(reviewTitle)?.textContent.includes('Raw minutes before → after: 240 → 260'),'Historical comparison absent');
  check(!button(reviewTitle,'Direct HR correction'),'Historical revision editable');
  await click(reviewTitle,'Current version');
  await until(()=>panel(reviewTitle)?.textContent.includes('12:20'),'Corrected current interval not visible');
