@@ -2982,6 +2982,30 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
         ),
       (error: unknown) => error instanceof ConflictException,
     );
+    const removedClientAllocation = inboundReplay.clientAllocations[0]!;
+    const removalKey = randomUUID();
+    const removeClientAllocation = () => payments.removeAllocation(
+      { auth: makerAuth }, inbound.id, 'CLIENT_INVOICE', removedClientAllocation.id, removalKey,
+    );
+    assert.equal((await removeClientAllocation()).clientAllocations.length, 0);
+    assert.equal((await removeClientAllocation()).clientAllocations.length, 0);
+    const removalAudits = await prisma.auditLog.findMany({
+      where: { companyId: company.id, entityType: 'PAYMENT', entityId: inbound.id, action: 'REMOVE_ALLOCATION' },
+    });
+    assert.equal(removalAudits.length, 1);
+    assert.deepEqual(removalAudits[0]!.oldValues, {
+      targetType: 'CLIENT_INVOICE', allocationId: removedClientAllocation.id,
+      targetId: clientApproved.id, amount: '50.00',
+    });
+    // Released Draft capacity can be reserved again under a new action key.
+    const restoredAllocation = await payments.addAllocation({ auth: makerAuth }, inbound.id, {
+      targetType: 'CLIENT_INVOICE', targetId: clientApproved.id,
+      amount: new Decimal('50.00'), actionKey: randomUUID(),
+    });
+    assert.equal(restoredAllocation.clientAllocations.length, 1);
+    assert.notEqual(restoredAllocation.clientAllocations[0]!.id, removedClientAllocation.id);
+    assert.equal((await removeClientAllocation()).clientAllocations[0]!.id, restoredAllocation.clientAllocations[0]!.id);
+
     await payments.submit(
       { auth: makerAuth },
       inbound.id,
