@@ -104,8 +104,10 @@ export async function apiRequest<T>(
 
 export async function apiDownload(
   path: string,
+  options?: { cache?: RequestCache; signal?: AbortSignal },
 ): Promise<{ blob: Blob; fileName: string | null }> {
   const response = await fetch(apiBaseUrl + path, {
+    ...options,
     method: 'GET',
     headers: { Accept: '*/*' },
     credentials: 'include',

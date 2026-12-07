@@ -4,6 +4,8 @@ import {createRoot} from 'react-dom/client';
 import {QueryClient,QueryClientProvider,onlineManager} from '@tanstack/react-query';
 import {PaymentRunHistoryPanel} from '/src/finance/PaymentRunHistoryPanel.tsx';
 import {ReceiptEvidencePanel,SupplierEvidencePanel} from '/src/finance/SupplierEvidencePanel.tsx';
+import {CustomerReceiptRegister} from '/src/finance/CustomerReceiptRegister.tsx';
+import {DocumentTargetPanel} from '/src/documents/DocumentTargetPanel.tsx';
 const id=n=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 const projectA=id('1'),projectB=id('2'),group=id('3'),paymentA=id('4'),paymentB=id('5');
 let paged=false;
@@ -18,6 +20,25 @@ window.fetch=async(url,options={})=>{
   if((options.method??'GET').toUpperCase()!=='GET'){writes++;throw Error('Unexpected mutation');}
   if(options.credentials!=='include'||options.cache!=='no-store')throw Error('Unexpected transport');
   const invoice=id('6'),prefix='/finance/projects/'+projectA;
+  const documents='/documents/projects/'+projectA+'/targets/PAYMENT/';
+  if(path===documents+paymentA+'/'+id('7')+'/download')return response(null,403);
+  if(path===documents+paymentA||path===documents+paymentB){
+   reads++;const m=mode;mode='normal';
+   if(m==='deny')return response(null,403);
+   if(m==='hold')await new Promise(resolve=>{release=resolve;});
+   return response(path===documents+paymentA?[{id:id('7'),fileName:'SYN-PAYMENT-PROOF.pdf',mimeType:'application/pdf',
+    fileSizeBytes:1024,isActive:true,documentType:{documentTypeName:'Receipt evidence'}}]:[]);
+  }
+  if(path===prefix+'/unapplied-customer-receipts'){
+   reads++;const m=mode;mode='normal';
+   if(m==='deny')return response(null,403);
+   const fromDate=parsed.searchParams.get('fromDate'),toDate=parsed.searchParams.get('toDate');
+   if(fromDate!=='2026-12-01'||toDate!=='2026-12-07')throw Error('Unexpected receipt period');
+   return response({projectId:m==='malformed'?projectB:projectA,fromDate,toDate,currencyCode:'THB',items:[{
+    id:paymentA,paymentNumber:'RECEIPT-UNA-1',paymentDate:'2026-12-07',customer:{customerCode:'C01',customerName:'Example Customer'},
+    receiptAmount:'90071992547409.93',allocatedAmount:'1.02',unappliedAmount:'90071992547408.91',
+   }]});
+  }
   if(path===prefix+'/client-invoices/'+invoice+'/receipt-evidence'||path===prefix+'/supplier-invoices/'+invoice+'/payment-evidence'){
    reads++;const m=mode;mode='normal';
    if(m==='deny')return response(null,403);
@@ -49,14 +70,19 @@ function mount(which){
  paged=which==='PAGED';
  client?.clear();client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const evidenceProps={projectId:projectA,invoiceId:id('6'),balance:{id:id('6'),currencyCode:'THB',totalAmount:'10',allocatedAmount:'4.0',outstandingAmount:'6'},onRefreshBalance:async()=>{balanceRefreshes++;}};
- root.render(<QueryClientProvider key={++mountId} client={client}>{which==='RECEIPT'?<ReceiptEvidencePanel {...evidenceProps}/>:which==='SUPPLIER'?<SupplierEvidencePanel {...evidenceProps}/>:<PaymentRunHistoryPanel projectId={which==='B'?projectB:projectA} busy={false} onReview={id=>opened.push(id)}/>}</QueryClientProvider>);
+ const documents=which==='DOCUMENTS_A'||which==='DOCUMENTS_B';
+ root.render(<QueryClientProvider key={++mountId} client={client}>{documents
+  ? <DocumentTargetPanel projectId={projectA} fixedTarget={{entityType:'PAYMENT',id:which==='DOCUMENTS_A'?paymentA:paymentB,title:'Payment documents'}} canUpload={false} canArchive={false}/>
+  : which==='REGISTER'?<CustomerReceiptRegister projectId={projectA} onOpenSource={target=>opened.push(target)}/>:which==='RECEIPT'?<ReceiptEvidencePanel {...evidenceProps}/>:which==='SUPPLIER'?<SupplierEvidencePanel {...evidenceProps}/>:<PaymentRunHistoryPanel projectId={which==='B'?projectB:projectA} busy={false} onReview={id=>opened.push(id)}/>}</QueryClientProvider>);
 }
 const norm=v=>(v??'').replace(/\s+/g,' ').trim();
 const byLabel=label=>[...document.querySelectorAll('[role=combobox]')].filter(n=>(n.getAttribute('aria-labelledby')??'').split(' ').some(i=>norm(document.getElementById(i)?.textContent)===label));
 const buttons=label=>[...document.querySelectorAll('#root button')].filter(n=>norm(n.textContent)===label);
+const fields=label=>[...document.querySelectorAll('#root input')].filter(input=>[...input.labels].some(n=>norm(n.textContent)===label));
 function locationOf(kind,label,index=0){
  let el;
  if(kind==='button')el=buttons(label)[index];
+ if(kind==='field')el=fields(label)[index];
  if(kind==='select')el=byLabel(label)[index];
  if(kind==='option'){const box=byLabel(window.__financeRun.activeLabel)[window.__financeRun.activeIndex],menu=box?.getAttribute('aria-expanded')==='true'?document.getElementById(box.getAttribute('aria-controls')):null;el=[...(menu?.querySelectorAll('[role=option]')??[])].find(n=>norm(n.textContent)===label);}
  if(!el||el.disabled||el.getAttribute('aria-disabled')==='true'||el.closest('.Mui-disabled'))return null;
@@ -74,6 +100,11 @@ window.__financeRun={mount,activeLabel:'',activeIndex:0,locationOf,
  text:()=>norm(document.getElementById('root').textContent),
  buttonCount:label=>buttons(label).length,
  selectText:(label,index=0)=>norm(byLabel(label)[index]?.textContent),
+ setField:(label,value,index=0)=>{
+  const input=fields(label)[index];
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value);
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+ },
  state:()=>structuredClone({reads,writes,transportError,opened,pending:!!release,balanceRefreshes}),
  online:v=>onlineManager.setOnline(v),
  mode:v=>{mode=v;},release:()=>{const fn=release;release=null;fn?.();},

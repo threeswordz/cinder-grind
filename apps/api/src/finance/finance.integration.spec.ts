@@ -2050,6 +2050,8 @@ test('V0.6-C routes retain explicit Payment permissions', () => {
     ['submit', ['finance.payment.view', 'finance.payment.submit']],
     ['submitRun', ['finance.payment.view', 'finance.payment.submit']],
     ['recentRuns', ['finance.payment.view']],
+    ['unappliedCustomerReceipts', ['finance.ar.view', 'finance.payment.view']],
+    ['exportUnappliedCustomerReceipts', ['finance.ar.view', 'finance.payment.view']],
     ['supplierEvidence', ['finance.ap.view','finance.payment.view']],
     ['approve', ['finance.payment.view', 'finance.payment.approve']],
     ['reject', ['finance.payment.view', 'finance.payment.reject']],
@@ -3111,16 +3113,80 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
         { headers: { cookie: 'erp_session=' + arToken } });
       assert.equal(invalidPeriod.status, 422);
       await invalidPeriod.body?.cancel();
+
+      const receiptUrl = (await arApp.getUrl()) + '/finance/projects/' + project.id + '/unapplied-customer-receipts' + dateQuery;
+      const headers = { cookie: 'erp_session=' + arToken };
+      const readReceipts = async () => {
+        const response = await fetch(receiptUrl, { headers });
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('cache-control'), 'private, no-store');
+        const result = await response.json() as { data: Awaited<ReturnType<PaymentService['unappliedCustomerReceipts']>> };
+        return result.data;
+      };
+      assert.equal((await fetch(receiptUrl)).status, 401);
+      assert.deepEqual((await readReceipts()).items, [], 'Fully applied receipts do not enter the worklist');
+
+      const partial = await payments.create({ auth: makerAuth }, project.id, {
+        direction: 'INBOUND', customerId: customer.id, paymentDate: new Date('2026-10-04'),
+        amount: new Decimal('20.05'), createKey: randomUUID(),
+      });
+      const unapplied = await payments.create({ auth: makerAuth }, project.id, {
+        direction: 'INBOUND', customerId: customer.id, paymentDate: new Date('2026-10-04'),
+        amount: new Decimal('3.07'), createKey: randomUUID(),
+      });
+      await payments.addAllocation({ auth: makerAuth }, partial.id, {
+        targetType: 'CLIENT_INVOICE', targetId: clientApproved.id, amount: new Decimal('8.06'), actionKey: randomUUID(),
+      });
+      for (const receipt of [partial, unapplied]) {
+        await payments.submit({ auth: makerAuth }, receipt.id, paymentWorkflow.workflowCode, randomUUID());
+      }
+      assert.deepEqual((await readReceipts()).items, [], 'Submitted receipts do not enter the worklist');
+      for (const receipt of [partial, unapplied]) {
+        await payments.approve({ auth: checkerAuth }, receipt.id, randomUUID(), 'Synthetic receipt worklist');
+      }
+      const { items, ...scope } = await readReceipts();
+      assert.deepEqual(scope, {
+        projectId: project.id, currencyCode: 'THB', fromDate: '2026-10-04', toDate: '2026-10-04',
+      });
+      assert.deepEqual(items.map(item =>
+        [item.id, item.receiptAmount, item.allocatedAmount, item.unappliedAmount]), [
+        [unapplied.id, '3.07', '0.00', '3.07'], [partial.id, '20.05', '8.06', '11.99'],
+      ]);
+      const exportUrl = receiptUrl.replace('?', '/export?');
+      assert.equal((await fetch(exportUrl)).status, 401);
+      const exported = await fetch(exportUrl, { headers });
+      assert.equal(exported.status, 200);
+      assert.equal(exported.headers.get('cache-control'), 'private, no-store');
+      assert.equal(exported.headers.get('content-disposition'), 'attachment; filename="unapplied-customer-receipts.csv"');
+      const receiptsCsv = await exported.text();
+      assert.match(receiptsCsv, /,"THB",3\.07,0\.00,3\.07\r\n/);
+      assert.match(receiptsCsv, /,"THB",20\.05,8\.06,11\.99\r\n/);
+      const exportAudits = await prisma.auditLog.findMany({
+        where: { companyId: company.id, entityId: project.id, action: 'EXPORT_UNAPPLIED_CUSTOMER_RECEIPTS' },
+      });
+      assert.equal(exportAudits.length, 1);
+      assert.equal(exportAudits[0]?.actorUserId, maker.id);
+      assert.deepEqual(exportAudits[0]?.newValues, {
+        rowCount: 2, currencyCode: 'THB', fromDate: '2026-10-04', toDate: '2026-10-04',
+      });
+      for (const receipt of [partial, unapplied]) {
+        await payments.cancel({ auth: makerAuth }, receipt.id, randomUUID(), 'Synthetic receipt worklist cancellation');
+      }
+      assert.deepEqual((await readReceipts()).items, [], 'Cancelled receipts leave the worklist');
     } finally {
       await arApp.close();
     }
     const cashService = new CashFlowService(prisma, access, audit);
     const cashAuth = { ...arAuth, permissions: ['finance.payment.view'] };
+    const receiptAuth = { ...arAuth, roleCodes: [makerRole.roleCode], permissions: ['finance.ar.view', 'finance.payment.view'] };
+    const receiptDate = new Date('2026-10-04');
+    await assert.rejects(() => payments.unappliedCustomerReceipts(cashAuth, project.id, receiptDate, receiptDate), ForbiddenException);
     const arMembership = { projectId: project.id, employeeId: makerEmployee.id };
     await prisma.projectMember.updateMany({ where: arMembership, data: { isActive: false } });
     try {
       await assert.rejects(() => clientFinance.exportAccountsReceivable({ auth: arAuth }, project.id), ForbiddenException);
       await assert.rejects(() => cashService.exportProjectCashFlow({ auth: cashAuth }, project.id), ForbiddenException);
+      await assert.rejects(() => payments.unappliedCustomerReceipts(receiptAuth, project.id, receiptDate, receiptDate), ForbiddenException);
     } finally {
       await prisma.projectMember.updateMany({ where: arMembership, data: { isActive: true } });
     }
@@ -3128,6 +3194,8 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       where: { roleId_permissionId: { roleId: makerRole.id, permissionId: arPermission.id } },
     });
     await assert.rejects(() => clientFinance.exportAccountsReceivable({ auth: arAuth }, project.id), ForbiddenException);
+    await assert.rejects(() => payments.unappliedCustomerReceipts(receiptAuth, project.id, receiptDate, receiptDate), ForbiddenException);
+    await assert.rejects(() => payments.exportUnappliedCustomerReceipts({ auth: receiptAuth }, project.id, receiptDate, receiptDate), ForbiddenException);
     const arExports = await prisma.auditLog.findMany({
       where: { companyId: company.id, action: 'EXPORT_ACCOUNTS_RECEIVABLE' },
     });

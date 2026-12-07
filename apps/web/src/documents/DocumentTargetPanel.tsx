@@ -1,9 +1,10 @@
-import { ChangeEvent, FormEvent, useMemo, useState } from 'react';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
   Card,
   CardContent,
+  CircularProgress,
   MenuItem,
   Stack,
   TextField,
@@ -26,22 +27,36 @@ export function DocumentTargetPanel({
   projectId,
   canUpload,
   canArchive,
+  fixedTarget,
 }: {
   projectId: string;
   canUpload: boolean;
   canArchive: boolean;
+  fixedTarget?: { entityType: DocumentTargetType; id: string; title: string };
 }) {
   const queryClient = useQueryClient();
-  const [entityType, setEntityType] =
+  const [selectedType, setEntityType] =
     useState<DocumentTargetType>('WBS');
-  const [entityId, setEntityId] = useState('');
+  const [selectedId, setEntityId] = useState('');
+  const entityType = fixedTarget?.entityType ?? selectedType;
+  const entityId = fixedTarget?.id ?? selectedId;
   const [documentTypeId, setDocumentTypeId] = useState('');
   const [file, setFile] = useState<File | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const downloadRequest = useRef<AbortController | null>(null);
+  const [downloadError, setDownloadError] = useState(false);
+  useEffect(() => {
+    setDownloadError(false);
+    return () => {
+      downloadRequest.current?.abort();
+      downloadRequest.current = null;
+    };
+  }, [projectId, entityType, entityId]);
 
   const options = useQuery({
     queryKey: ['documents', 'target-options', projectId],
     queryFn: () => documentsApi.targetOptions(projectId),
-    enabled: Boolean(projectId),
+    enabled: Boolean(projectId && !fixedTarget),
   });
   const targetDocuments = useQuery({
     queryKey: [
@@ -54,7 +69,10 @@ export function DocumentTargetPanel({
     queryFn: () =>
       documentsApi.targetDocuments(projectId, entityType, entityId),
     enabled: Boolean(projectId && entityId),
+    ...(fixedTarget ? { retry: false, gcTime: 0, refetchOnWindowFocus: 'always' as const } : {}),
   });
+  const current = targetDocuments.isSuccess && !targetDocuments.isFetching && !targetDocuments.isPaused;
+  const rows = !fixedTarget || current ? targetDocuments.data?.data ?? [] : [];
   const typeOptions = useQuery({
     queryKey: ['documents', 'type-options'],
     queryFn: documentsApi.typeOptions,
@@ -176,10 +194,7 @@ export function DocumentTargetPanel({
     onSuccess: async () => {
       setFile(null);
       setDocumentTypeId('');
-      const input = document.getElementById(
-        'target-document-file',
-      ) as HTMLInputElement | null;
-      if (input) input.value = '';
+      if (fileInput.current) fileInput.current.value = '';
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: [
@@ -225,28 +240,31 @@ export function DocumentTargetPanel({
   });
 
   async function download(documentId: string, fallbackName: string) {
-    const result = await documentsApi.downloadTargetDocument(
-      projectId,
-      entityType,
-      entityId,
-      documentId,
-    );
-    const url = URL.createObjectURL(result.blob);
+    downloadRequest.current?.abort();
+    const request = new AbortController();
+    downloadRequest.current = request;
+    setDownloadError(false);
     try {
+      const result = await documentsApi.downloadTargetDocument(projectId, entityType, entityId, documentId, request.signal);
+      if (request.signal.aborted) return;
+      const url = URL.createObjectURL(result.blob);
       const anchor = window.document.createElement('a');
       anchor.href = url;
       anchor.download = result.fileName ?? fallbackName;
       window.document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch {
+      if (!request.signal.aborted) setDownloadError(true);
     } finally {
-      URL.revokeObjectURL(url);
+      if (downloadRequest.current === request) downloadRequest.current = null;
     }
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (projectId && entityId && documentTypeId && file) {
+    if (canUpload && projectId && entityId && documentTypeId && file && (!fixedTarget || current)) {
       upload.mutate();
     }
   }
@@ -257,7 +275,8 @@ export function DocumentTargetPanel({
 
   return (
     <Stack spacing={2}>
-      <Typography variant="h6">Project / Transaction Documents</Typography>
+      <Typography variant="h6">{fixedTarget?.title ?? 'Project / Transaction Documents'}</Typography>
+      {!fixedTarget && <>
       <Typography variant="body2" color="text.secondary">
         Documents remain Project-owned for access control while also referencing the selected WBS, Activity, Procurement, Inventory, Finance or Subcontract transaction.
       </Typography>
@@ -311,20 +330,25 @@ export function DocumentTargetPanel({
           ))}
         </TextField>
       </Stack>
+      </>}
 
-      {targetDocuments.isError ? (
+      {fixedTarget && <Button sx={{ alignSelf: 'flex-start' }} disabled={targetDocuments.isFetching}
+        onClick={() => void targetDocuments.refetch()}>Refresh documents</Button>}
+      {fixedTarget && targetDocuments.isFetching && <CircularProgress size={20} aria-label="Loading documents" />}
+      {targetDocuments.isError || targetDocuments.isPaused ? (
         <Alert severity="error">
           Unable to load documents for the selected target.
         </Alert>
       ) : null}
+      {downloadError && <Alert severity="error">Unable to download this document.</Alert>}
 
-      {entityId && (targetDocuments.data?.data ?? []).length === 0 ? (
+      {entityId && (!fixedTarget || current) && rows.length === 0 ? (
         <Alert severity="info">
           No documents are linked to this target.
         </Alert>
       ) : null}
 
-      {(targetDocuments.data?.data ?? []).map((row) => (
+      {rows.map((row) => (
         <Card key={row.id} variant="outlined">
           <CardContent>
             <Stack
@@ -367,7 +391,7 @@ export function DocumentTargetPanel({
         </Card>
       ))}
 
-      {canUpload && entityId ? (
+      {canUpload && entityId && (!fixedTarget || current) ? (
         <Card variant="outlined">
           <CardContent>
             <Stack component="form" spacing={2} onSubmit={submit}>
@@ -396,7 +420,8 @@ export function DocumentTargetPanel({
                 ))}
               </TextField>
               <input
-                id="target-document-file"
+                ref={fileInput}
+                aria-label="Document file"
                 type="file"
                 onChange={chooseFile}
                 required
