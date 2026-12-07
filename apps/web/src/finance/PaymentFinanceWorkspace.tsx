@@ -87,6 +87,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const [headerAmount, setHeaderAmount] = useState('');
   const [headerMethod, setHeaderMethod] = useState('');
   const [headerReference, setHeaderReference] = useState('');
+  const [headerReview,setHeaderReview]=useState<{id:string;projectId:string;companyId:string;pin:string}|null>(null);
 
   const [allocationTarget, setAllocationTarget] = useState('');
   const [allocationAmount, setAllocationAmount] = useState('');
@@ -250,7 +251,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
 
   useEffect(() => {
     const current = scopedDetail;
-    if (!current) return;
+    if (!current) {setHeaderReview(null);return;}
+    setHeaderReview(current.reviewPin&&/^[a-f0-9]{64}$/.test(current.reviewPin)?{id:current.id,projectId:current.projectId,companyId:current.companyId,pin:current.reviewPin}:null);
     setHeaderDate(dateValue(current.paymentDate));
     setHeaderAmount(current.amount);
     setHeaderMethod(current.paymentMethod ?? '');
@@ -429,10 +431,13 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     },
   });
 
+  const headerReviewCurrent=!!headerReview&&headerReview.id===paymentId&&headerReview.projectId===projectId&&headerReview.companyId===scopedDetail?.companyId&&headerReview.pin===scopedDetail?.reviewPin;
   const saveHeader = useMutation({
     mutationFn: () => {
       const expected=assertReviewedAction('edit');
+      if(!headerReviewCurrent||!headerReview)throw new Error('Payment draft changed. Reload and review the header before saving.');
       return paymentApi.update(paymentId, {
+        expectedReviewPin:headerReview.pin,
         paymentDate: headerDate,
         amount: headerAmount,
         paymentMethod: headerMethod.trim() || null,
@@ -928,7 +933,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                   />
                   <Button
                     variant="outlined"
-                    disabled={!allowed('edit')}
+                    disabled={!allowed('edit')||!headerReviewCurrent}
                     onClick={() => saveHeader.mutate()}
                   >
                     Save Draft Header

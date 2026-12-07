@@ -690,6 +690,7 @@ export const paymentApi = {
       amount: string;
       paymentMethod: string | null;
       reference: string | null;
+      expectedReviewPin: string;
     }>,
   ) =>
     apiRequest<Data<PaymentDetail>>('/finance/payments/' + paymentId, {

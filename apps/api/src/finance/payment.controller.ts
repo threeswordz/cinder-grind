@@ -253,7 +253,7 @@ export class PaymentController {
     };
     financeNonEmpty(data);
     return {
-      data: await this.service.update(contextOf(r), paymentId, data),
+      data: await this.service.update(contextOf(r), paymentId, data, reviewPin(input)),
     };
   }
 

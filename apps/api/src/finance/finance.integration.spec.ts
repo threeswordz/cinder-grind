@@ -3495,7 +3495,12 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     const runKey = randomUUID();
     const runInput = {workflowCode:paymentWorkflow.workflowCode,actionKey:runKey,members:runMembers};
     // Change the second member after review: the first member and all replay/audit writes must roll back.
-    await payments.update({auth:makerAuth},runMembers[1]!.paymentId,{reference:'Changed after run review'});
+    const reviewedHeader=runMembers[1]!;
+    await payments.update({auth:makerAuth},reviewedHeader.paymentId,{reference:'Changed after run review'},reviewedHeader.expectedReviewPin);
+    const headerAuditBefore=await prisma.auditLog.count({where:{companyId:company.id,entityType:'PAYMENT',entityId:reviewedHeader.paymentId,action:'UPDATE_DRAFT'}});
+    await assert.rejects(()=>payments.update({auth:makerAuth},reviewedHeader.paymentId,{reference:'Stale overwrite'},reviewedHeader.expectedReviewPin),ConflictException);
+    assert.equal((await payments.get(runAuth,reviewedHeader.paymentId)).reference,'Changed after run review');
+    assert.equal(await prisma.auditLog.count({where:{companyId:company.id,entityType:'PAYMENT',entityId:reviewedHeader.paymentId,action:'UPDATE_DRAFT'}}),headerAuditBefore);
     await assert.rejects(()=>payments.submitRun({auth:runAuth},project.id,runInput),ConflictException);
     assert.equal(await prisma.payment.count({where:{id:{in:runMembers.map(m=>m.paymentId)},state:'DRAFT',approvalInstanceId:null}}),2);
     assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,userId:maker.id,actionKey:runKey}}),0);

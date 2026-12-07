@@ -533,12 +533,16 @@ export class PaymentService {
     context: AuditContext,
     paymentId: string,
     input: PaymentDraftUpdate,
+    expectedReviewPin?: string,
   ) {
     return this.prisma.$transaction(
       async (tx) => {
         await this.visible(context.auth, paymentId, tx);
         await this.lockPayment(context.auth.companyId, paymentId, tx);
         const current = await this.visible(context.auth, paymentId, tx);
+        if (expectedReviewPin !== undefined && paymentReviewPin(current) !== expectedReviewPin) {
+          throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
+        }
         this.assertDraft(current.state);
         if (input.amount) this.assertAmount(input.amount);
         const nextDate = input.paymentDate ?? current.paymentDate;
