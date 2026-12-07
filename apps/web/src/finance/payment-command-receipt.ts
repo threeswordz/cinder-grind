@@ -21,17 +21,19 @@ export function requireAllocationCorrectionReceipt<T extends {data:Row}>(result:
  const invalid=():never=>{throw Error('PAYMENT_ALLOCATION_CORRECTION_RECEIPT_INVALID');};
  const row=result.data as Row & Record<string,unknown>;
  const collections=[['supplierAllocations','supplierInvoice'],['clientAllocations','clientInvoice'],['subcontractAllocations','subcontractCertification']] as const;
- const selected=expected.targetType==='SUPPLIER_INVOICE'?0:expected.targetType==='CLIENT_INVOICE'?1:2;
+ const selected=expected.targetType==='SUPPLIER_INVOICE'?0:expected.targetType==='CLIENT_INVOICE'?1:expected.targetType==='SUBCONTRACT_CERTIFICATION'?2:-1;
  const amount=minor(expected.amount);
- if(!expected.allocationId||!expected.targetId||amount===null||amount<=0n)return invalid();
- const seen=new Set<string>();let matches=0;
+ if(selected<0||!expected.allocationId||!expected.targetId||amount===null||amount<=0n)return invalid();
+ const seen=new Set<string>(),targets=new Set<string>();let matches=0;
  for(const [i,[key,targetKey]] of collections.entries()){
-  const list=row[key];if(!Array.isArray(list))return invalid();
+  const list=row[key];if(!Array.isArray(list)||(i!==selected&&list.length!==0))return invalid();
   for(const entry of list){
-   if(!entry||typeof entry.id!=='string'||!entry.id||seen.has(entry.id)||entry.id===expected.allocationId)return invalid();
-   seen.add(entry.id);
-   if(i===selected&&entry[targetKey]?.id===expected.targetId){
-    if(minor(entry.allocatedAmount)!==amount)return invalid();
+   const targetId=entry?.[targetKey]?.id,units=minor(entry?.allocatedAmount);
+   if(!entry||typeof entry.id!=='string'||!entry.id||seen.has(entry.id)||entry.id===expected.allocationId||
+      typeof targetId!=='string'||!targetId||targets.has(targetId)||units===null||units<=0n)return invalid();
+   seen.add(entry.id);targets.add(targetId);
+   if(targetId===expected.targetId){
+    if(units!==amount)return invalid();
     matches++;
    }
   }

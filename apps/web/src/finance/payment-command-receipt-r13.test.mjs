@@ -78,3 +78,22 @@ test('draft allocation ceiling uses exact satang and restores only original row 
   {...row,paymentDirection:'INBOUND',customerId:'C'},{...row,supplierAllocations:[{...row.supplierAllocations[0],allocatedAmount:'-1'}]}])
   assert.equal(readDraftAllocationCapacity(bad),null);
 });
+
+test('correction receipt rejects unrelated invalid allocations and retains exact command for retry',async()=>{
+ const command={...expected,targetType:'CLIENT_INVOICE',targetId:'T',allocationId:'OLD',amount:'45'};
+ const good=goodReceipt(),other={id:'OTHER',allocatedAmount:'1.00',clientInvoice:{id:'U'}};
+ const valid={data:{...good.data,clientAllocations:[...good.data.clientAllocations,other]}};
+ assert.equal(correction(valid,command),valid);
+ for(const bad of [{...other,allocatedAmount:'0'},{...other,allocatedAmount:'1.001'},{...other,clientInvoice:{id:''}},
+   {...other,clientInvoice:{id:'T'}},{...other,id:'NEW'},{...other,id:'OLD'}]){
+  assert.throws(()=>correction({data:{...good.data,clientAllocations:[...good.data.clientAllocations,bad]}},command),/RECEIPT_INVALID/);
+ }
+ const mixed={data:{...good.data,supplierAllocations:[{id:'S',allocatedAmount:'1',supplierInvoice:{id:'X'}}]}};
+ assert.throws(()=>correction(mixed,command),/RECEIPT_INVALID/);
+ assert.throws(()=>correction(good,{...command,targetType:'UNKNOWN'}),/RECEIPT_INVALID/);
+ const owner={};
+ await assert.rejects(submitCorrection(owner,ctx(),input(),()=> 'key-1',async()=>mixed),/RECEIPT_INVALID/);
+ assert.equal(pending(owner).command.actionKey,'key-1');
+ await submitCorrection(owner,ctx(),null,()=>{throw Error('new key');},async()=>valid);
+ assert.equal(pending(owner),undefined);
+});
