@@ -264,7 +264,25 @@ const paymentBrowserPointerDelta=[
   "deploy/uat/finance-payment-run-history-browser.mjs",
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',functionalFollowUpBound,paymentBrowserPointerCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),paymentBrowserPointerDelta);
-assert.equal(git('diff','--no-renames','--name-only',paymentBrowserPointerCandidate,'HEAD','--',...b4Paths),'');
+const functionalIntegrated='54c232edc48c2809cd808aa8de452e538807eae9';
+assert.equal(git('diff','--no-renames','--name-only',paymentBrowserPointerCandidate,functionalIntegrated,'--',...b4Paths),'');
+const clientReceiptEvidenceCandidate='46c72972cd9f72f495b7358d63c1cf3c46aa9f0c';
+const clientReceiptEvidenceDelta=[
+  ".github/workflows/validate.yml",
+  "apps/api/src/finance/client-invoice.controller.ts",
+  "apps/api/src/finance/client-invoice.service.ts",
+  "apps/api/src/finance/supplier-payment-evidence.test.mjs",
+  "apps/api/src/finance/supplier-payment-evidence.ts",
+  "apps/web/src/api/finance.ts",
+  "apps/web/src/finance/FinanceReportingWorkspace.tsx",
+  "apps/web/src/finance/SupplierEvidencePanel.tsx",
+  "apps/web/src/finance/supplier-evidence-response.test.mjs",
+  "apps/web/src/finance/supplier-evidence-response.ts",
+  "deploy/uat/acc03-billing-issuance-native.test.mjs",
+  "deploy/uat/acc03-receipt-http.mjs",
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',functionalIntegrated,clientReceiptEvidenceCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),clientReceiptEvidenceDelta);
+assert.equal(git('diff','--no-renames','--name-only',clientReceiptEvidenceCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');

@@ -60,6 +60,18 @@ export class ClientInvoiceController {
     return { data: await this.service.accountsReceivable(authOf(r), projectId) };
   }
 
+  @Get('projects/:projectId/client-invoices/:invoiceId/receipt-evidence')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(AuthGuard, PermissionGuard)
+  @RequirePermissions('finance.ar.view', 'finance.payment.view')
+  async receiptEvidence(
+    @Req() r: AuthenticatedRequest,
+    @Param('projectId', new ParseUUIDPipe({ version: '4' })) projectId: string,
+    @Param('invoiceId', new ParseUUIDPipe({ version: '4' })) invoiceId: string,
+  ) {
+    return { data: await this.service.receiptEvidence(authOf(r), projectId.toLowerCase(), invoiceId.toLowerCase()) };
+  }
+
   @Get('projects/:projectId/accounts-receivable/export')
   @UseGuards(AuthGuard, PermissionGuard)
   @RequirePermissions('finance.ar.view')

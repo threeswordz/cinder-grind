@@ -12,6 +12,7 @@ import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { renderAccountsReceivableCsv } from './accounts-receivable-csv';
 import { verifiedBillingConfirmationIds } from './client-billing-selected-confirmation';
 import { receivableBasis, type ReceivableInvoice } from './client-billing-receivable-contract';
+import { clientReceiptEvidence } from './supplier-payment-evidence';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 
@@ -108,10 +109,13 @@ export class ClientInvoiceService {
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
-  private async readAccountsReceivable(db: Db, auth: AuthenticatedUserContext, projectId: string, take?: number) {
+  private async readAccountsReceivable(db: Db, auth: AuthenticatedUserContext, projectId: string, take?: number, invoiceId?: string) {
     await this.access.assertAccess(auth, projectId, db);
     const rows = await db.clientInvoice.findMany({
-      where: { companyId: auth.companyId, projectId, state: { in: ['APPROVED', 'ISSUED'] } },
+      where: {
+        companyId: auth.companyId, projectId, state: { in: ['APPROVED', 'ISSUED'] },
+        ...(invoiceId === undefined ? {} : { id: invoiceId, currencyCode: 'THB' }),
+      },
       ...(take === undefined ? {} : { take }),
       select: {
         id: true,
@@ -141,6 +145,7 @@ export class ClientInvoiceService {
         },
         receiptAllocations: {
           where: { payment: { state: 'APPROVED', cancelledAt: null } },
+          ...(invoiceId === undefined ? {} : { take: 1001 }),
           select: { allocatedAmount: true },
         },
       },
@@ -198,6 +203,39 @@ export class ClientInvoiceService {
       });
     }
     return balances.map(({ allocations, ...row }) => row);
+  }
+
+  async receiptEvidence(authenticated: AuthenticatedUserContext, projectId: string, invoiceId: string) {
+    return withXpAuthorityRead(this.prisma, authenticated, async ({ tx, auth }) => {
+      if (!['finance.ar.view', 'finance.payment.view'].every(permission => auth.permissions.includes(permission))) {
+        throw new ForbiddenException({ code: 'PERMISSION_DENIED' });
+      }
+      const [invoice] = await this.readAccountsReceivable(tx, auth, projectId, undefined, invoiceId);
+      if (!invoice) throw this.notFound();
+      const rows = await tx.clientReceiptAllocation.findMany({
+        where: { clientInvoiceId: invoice.id },
+        orderBy: { id: 'asc' },
+        take: 1001,
+        select: {
+          id: true, clientInvoiceId: true, allocatedAmount: true,
+          payment: { select: {
+            id: true, companyId: true, projectId: true, customerId: true, paymentDirection: true,
+            currencyCode: true, state: true, amount: true, paymentNumber: true, cancelledAt: true,
+          } },
+        },
+      });
+      try {
+        return clientReceiptEvidence({
+          id: invoice.id, companyId: auth.companyId, projectId, customerId: invoice.customer.id,
+          currencyCode: invoice.currencyCode, totalAmount: invoice.totalAmount, approvedAllocated: invoice.allocatedAmount,
+        }, rows);
+      } catch {
+        throw new ConflictException({
+          code: 'CLIENT_RECEIPT_EVIDENCE_INVALID',
+          detail: 'Stored receipt allocation evidence cannot be reconciled.',
+        });
+      }
+    });
   }
 
   async exportAccountsReceivable(context: AuditContext, projectId: string): Promise<Buffer> {
