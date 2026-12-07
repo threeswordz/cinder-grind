@@ -26,3 +26,21 @@ export function renderAccountsReceivableCsv(rows: readonly ReceivableExportRow[]
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
+
+export type UnappliedReceiptExportRow = {
+  paymentNumber: string;
+  paymentDate: string;
+  customer: { customerCode: string; customerName: string };
+  receiptAmount: string;
+  allocatedAmount: string;
+  unappliedAmount: string;
+};
+
+export function renderUnappliedReceiptsCsv(rows: readonly UnappliedReceiptExportRow[]): string {
+  const lines = ['Receipt,Customer code,Customer,Receipt date,Currency,Receipt amount,Invoice allocated amount,Unapplied amount'];
+  for (const row of rows) {
+    const labels = [row.paymentNumber, row.customer.customerCode, row.customer.customerName, row.paymentDate, 'THB'];
+    lines.push([...labels.map(csvText), row.receiptAmount, row.allocatedAmount, row.unappliedAmount].join(','));
+  }
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}

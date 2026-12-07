@@ -130,7 +130,7 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           key: 'finance-reports',
           label: 'Finance Reports',
           permission: '__finance_reports__',
-          content: <FinanceReportingWorkspace permissions={user.permissions} />,
+          content: <FinanceReportingWorkspace permissions={user.permissions} onOpenSource={openSource} />,
         },
         {
           key: 'purchase-orders',

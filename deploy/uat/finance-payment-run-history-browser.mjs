@@ -185,7 +185,42 @@ try{
   await seen(kind==='RECEIPT'?'Receipt allocation evidence unavailable.':'Payment evidence unavailable.');
   assert.ok(!await has('EVIDENCE-APPROVED'));assert.ok(!await has('Showing 3 of 3 allocations.'));assert.ok(!await has('Outstanding THB 6.00'));
  }
+ await call('mount','REGISTER');await seen('Unapplied customer receipts');
+ assert.equal(await call('locationOf','button','Find receipts'),null);
+ await field('Receipt date from','2026-12-01');await field('Receipt date through','2026-12-07');
+ await button('Find receipts');await seen('THB 90071992547408.91 unapplied');
+ const csvLink=()=>evaluate("[...document.querySelectorAll('#root a')].find(a=>a.textContent==='Download receipt CSV')?.href ?? null");
+ const csvUrl=new URL(await csvLink());
+ assert.equal(csvUrl.pathname,'/api/v1/finance/projects/11111111-1111-4111-8111-111111111111/unapplied-customer-receipts/export');
+ assert.equal(csvUrl.search,'?fromDate=2026-12-01&toDate=2026-12-07');
+ await button('Open receipt RECEIPT-UNA-1');
+ assert.deepEqual((await state()).opened.at(-1),{
+  sectionKey:'payments', projectId:'11111111-1111-4111-8111-111111111111', recordId:'44444444-4444-4444-8444-444444444444',
+ });
+ for(const mode of ['malformed','deny']){
+  await call('mode',mode);await button('Refresh receipts');await seen('Current unapplied receipts are unavailable.');
+  assert.equal(await count('Open receipt RECEIPT-UNA-1'),0);
+  assert.equal(await csvLink(),null);
+  await button('Refresh receipts');await seen('THB 90071992547408.91 unapplied');
+ }
+ await field('Receipt date through','2026-12-06');
+ await until(async()=>await count('Open receipt RECEIPT-UNA-1')===0,'Changed period retained receipt details');
+ await call('mount','DOCUMENTS_A');await seen('SYN-PAYMENT-PROOF.pdf');
+ assert.equal(await call('locationOf','select','Target type'),null);
+ assert.equal(await count('Upload'),0);assert.equal(await count('Archive'),0);
+ await button('Download');await seen('Unable to download this document.');
+ await call('mode','deny');await button('Refresh documents');await seen('Unable to load documents for the selected target.');
+ assert.equal(await count('Download'),0);assert.ok(!await has('SYN-PAYMENT-PROOF.pdf'));
+ await button('Refresh documents');await seen('SYN-PAYMENT-PROOF.pdf');
+ await call('mode','hold');await button('Refresh documents');
+ await until(async()=>(await state()).pending,'Expected held documents request');
+ await until(async()=>!await has('SYN-PAYMENT-PROOF.pdf'),'Active refresh retained payment documents');
+ await call('mount','DOCUMENTS_B');await seen('No documents are linked to this target.');
+ await call('release');await idle();
+ assert.ok(!await has('SYN-PAYMENT-PROOF.pdf'));
  const facts=await state();assert.equal(facts.transportError,'');assert.equal(facts.writes,0);assert.deepEqual(dialogs,[]);
+ console.log('FINANCE_PAYMENT_DOCUMENTS_BROWSER_PASS: fixed receipt target, read-only controls, withdrawal, denial and scope-switch isolation');
+ console.log('FINANCE_UNAPPLIED_RECEIPTS_BROWSER_PASS: exact amounts, dated scope, source link, denial and stale detail suppression');
  console.log('FINANCE_INVOICE_ALLOCATION_FILTER_BROWSER_PASS: receipt and supplier states, whole-invoice totals preserved, denied read hidden');
  console.log('FINANCE_PAYMENT_RUN_HISTORY_BROWSER_PASS: actual React/MUI panel, Chromium, exact amount, decision state, drilldown, denied/malformed response, scope-switch race; synthetic transport only');
  }

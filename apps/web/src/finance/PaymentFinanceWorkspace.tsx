@@ -15,6 +15,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '../api/client';
+import { DocumentTargetPanel } from '../documents/DocumentTargetPanel';
 import { PaymentRunPreview } from './PaymentRunPreview';
 import {paymentRunRevision,reviewedRunCommand,assertReviewedRunReceipt,formatRunSatang,type ReviewedRunMember} from './payment-run-preview';
 import { PaymentRunHistoryPanel } from './PaymentRunHistoryPanel';
@@ -69,6 +70,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
 
   const [projectId, setProjectId] = useState('');
   const [paymentId, setPaymentId] = useState('');
+  const [documentsForPayment, setDocumentsForPayment] = useState('');
   const appliedProjectSourceLink = useRef('');
   const appliedPaymentSourceLink = useRef('');
   const [direction, setDirection] = useState<PaymentDirection>('OUTBOUND');
@@ -352,6 +354,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       queryClient.invalidateQueries({queryKey:['supplier-payment-evidence',scope]}),
       queryClient.invalidateQueries({queryKey:['v06e-report-ap',scope]}),
       queryClient.invalidateQueries({queryKey:['v06e-report-payments',scope]}),
+      queryClient.invalidateQueries({queryKey:['finance-unapplied-receipts',scope]}),
       queryClient.invalidateQueries({queryKey:['v06e-report-cash-flow',scope]}),
       queryClient.invalidateQueries({
         queryKey: ['finance-payment-options', scope],
@@ -838,6 +841,19 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                       ? 'Subcontractor · ' + current.subcontractor.subcontractorName
                       : 'No counterparty'}
               </Typography>
+
+              {permissions.includes('documents.document.view') && <>
+                <Button sx={{ alignSelf: 'flex-start' }} onClick={() => {
+                  setDocumentsForPayment(open => open === current.id ? '' : current.id);
+                }}>{documentsForPayment === current.id ? 'Hide payment documents' : 'View payment documents'}</Button>
+                {documentsForPayment === current.id && <DocumentTargetPanel
+                  key={current.projectId + ':' + current.id}
+                  projectId={current.projectId}
+                  fixedTarget={{ entityType: 'PAYMENT', id: current.id, title: 'Payment documents' }}
+                  canUpload={permissions.includes('documents.document.upload') && permissions.includes('documents.document.link')}
+                  canArchive={false}
+                />}
+              </>}
 
               {draft && canEdit ? (
                 <Stack spacing={2}>

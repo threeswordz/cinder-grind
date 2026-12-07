@@ -191,6 +191,7 @@ export const documentsApi = {
         entityType +
         '/' +
         entityId,
+      { cache: 'no-store' },
     ),
   uploadTargetDocument: (
     projectId: string,
@@ -217,6 +218,7 @@ export const documentsApi = {
     entityType: DocumentTargetType,
     entityId: string,
     documentId: string,
+    signal?: AbortSignal,
   ) =>
     apiDownload(
       '/documents/projects/' +
@@ -228,6 +230,7 @@ export const documentsApi = {
         '/' +
         documentId +
         '/download',
+      { cache: 'no-store', ...(signal ? { signal } : {}) },
     ),
   setTargetDocumentActive: (
     projectId: string,
