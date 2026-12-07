@@ -166,12 +166,17 @@ try{
  for(const kind of ['RECEIPT','SUPPLIER']){
   await call('mount',kind);await seen('Showing 3 of 3 allocations.');await idle();
   await seen('EVIDENCE-APPROVED');await seen('EVIDENCE-PENDING');await seen('EVIDENCE-HISTORICAL');
+  const approvedSubtotal='APPROVED · 1 allocations · 1 payments · THB 4.00',pendingSubtotal='SUBMITTED · 1 allocations · 1 payments · THB 2.00',historicalSubtotal='CANCELLED · 1 allocations · 1 payments · THB 1.00';
+  for(const subtotal of [approvedSubtotal,pendingSubtotal,historicalSubtotal])await seen(subtotal);
   for(const [choice,visible,hidden] of [
    ['Pending reservations','EVIDENCE-PENDING',['EVIDENCE-APPROVED','EVIDENCE-HISTORICAL']],
    ['Rejected or cancelled','EVIDENCE-HISTORICAL',['EVIDENCE-APPROVED','EVIDENCE-PENDING']],
    ['Approved allocations','EVIDENCE-APPROVED',['EVIDENCE-PENDING','EVIDENCE-HISTORICAL']]]){
     await select('Allocation status',choice);await seen('Showing 1 of 3 allocations.');await seen(visible);
     for(const marker of hidden)assert.ok(!await has(marker));
+    const expected=choice==='Pending reservations'?pendingSubtotal:choice==='Rejected or cancelled'?historicalSubtotal:approvedSubtotal;
+    await seen(expected);
+    for(const subtotal of [approvedSubtotal,pendingSubtotal,historicalSubtotal])if(subtotal!==expected)assert.ok(!await has(subtotal));
     await seen('Approved allocated THB 4.00');await seen('Pending allocated THB 2.00');await seen('Outstanding THB 6.00');
   }
   await select('Allocation status','All allocations');await seen('Showing 3 of 3 allocations.');
@@ -183,8 +188,17 @@ try{
   assert.equal((await state()).balanceRefreshes,refreshes+1);await seen('Approved allocated THB 4.00');
   await call('mode','deny');await button(kind==='RECEIPT'?'Refresh receipt allocation evidence':'Refresh payment evidence');
   await seen(kind==='RECEIPT'?'Receipt allocation evidence unavailable.':'Payment evidence unavailable.');
-  assert.ok(!await has('EVIDENCE-APPROVED'));assert.ok(!await has('Showing 3 of 3 allocations.'));assert.ok(!await has('Outstanding THB 6.00'));
+  assert.ok(!await has('EVIDENCE-APPROVED'));assert.ok(!await has('Showing 3 of 3 allocations.'));assert.ok(!await has('Outstanding THB 6.00'));assert.ok(!await has('Selected allocation evidence by state'));
  }
+ await call('mount','RETENTION');await seen('SYN-RET-A');await seen('THB Verified balance: 90071992547409.93');
+ await call('mode','deny');await button('Refresh retention evidence');await seen('Current payable retention evidence unavailable.');
+ assert.ok(!await has('SYN-RET-A'));assert.ok(!await has('THB Verified balance:'));
+ await button('Refresh retention evidence');await seen('SYN-RET-A');
+ await call('mode','hold');await button('Refresh retention evidence');await until(async()=>(await state()).pending,'Expected held retention read');
+ await seen('Current payable retention evidence unavailable.');assert.ok(!await has('SYN-RET-A'));assert.ok(!await has('THB Verified balance:'));
+ await select('Project','RET-B · Retention B');await seen('No retained Subcontract Certification amount exists for this Project.');
+ await call('release');await idle();assert.ok(!await has('SYN-RET-A'));assert.ok(!await has('THB Verified balance:'));
+ await call('mount','RETENTION_DENIED');await seen('Retention visibility requires finance.retention.view.');assert.ok(!await has('SYN-RET-A'));
  await call('mount','REGISTER');await seen('Unapplied customer receipts');
  assert.equal(await call('locationOf','button','Find receipts'),null);
  await field('Receipt date from','2026-12-01');await field('Receipt date through','2026-12-07');
