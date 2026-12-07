@@ -2636,6 +2636,35 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     const losingPayment =
       concurrent[0]!.status === 'fulfilled' ? competing : outbound;
 
+    // A fresh key for an already reserved target is a business conflict, not
+    // an implicit adjustment or database constraint error. No replay or audit
+    // receipt may survive the rejected transaction.
+    const duplicateAllocationKey = randomUUID();
+    const auditBeforeDuplicate = await prisma.auditLog.count({
+      where: { companyId: company.id, entityType: 'PAYMENT', entityId: winningPayment.id, action: 'ADD_ALLOCATION' },
+    });
+    await assert.rejects(
+      () => payments.addAllocation({ auth: makerAuth }, winningPayment.id, {
+        targetType: 'SUPPLIER_INVOICE',
+        targetId: supplierApproved.id,
+        amount: new Decimal('1.00'),
+        actionKey: duplicateAllocationKey,
+      }),
+      (error: unknown) => error instanceof ConflictException &&
+        (error.getResponse() as {code?:string}).code === 'PAYMENT_ALLOCATION_ALREADY_EXISTS',
+    );
+    const retainedAllocations = await prisma.supplierPaymentAllocation.findMany({
+      where: { paymentId: winningPayment.id, supplierInvoiceId: supplierApproved.id },
+    });
+    assert.equal(retainedAllocations.length, 1);
+    assert.equal(retainedAllocations[0]!.allocatedAmount.toFixed(2), '60.00');
+    assert.equal(await prisma.financeActionReplay.count({
+      where: { companyId: company.id, userId: maker.id, actionKey: duplicateAllocationKey },
+    }), 0);
+    assert.equal(await prisma.auditLog.count({
+      where: { companyId: company.id, entityType: 'PAYMENT', entityId: winningPayment.id, action: 'ADD_ALLOCATION' },
+    }), auditBeforeDuplicate);
+
     const apBeforeApproval = await supplierFinance.accountsPayable(
       makerAuth,
       project.id,
