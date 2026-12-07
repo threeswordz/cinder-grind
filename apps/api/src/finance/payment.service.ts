@@ -233,6 +233,65 @@ export class PaymentService {
     });
   }
 
+  async unappliedCustomerReceipts(request: AuthenticatedUserContext, projectId: string, fromDate: Date, toDate: Date) {
+    if (fromDate > toDate) throw new UnprocessableEntityException({ code: 'RECEIPT_DATE_RANGE_INVALID' });
+    const limit = 500;
+    return withXpAuthorityRead(this.prisma, request, async ({ tx, auth }) => {
+      if (!['finance.ar.view', 'finance.payment.view'].every(permission => auth.permissions.includes(permission))) {
+        throw new ForbiddenException({ code: 'PERMISSION_DENIED' });
+      }
+      await this.access.assertAccess(auth, projectId, tx);
+      const receipts = await tx.payment.findMany({
+        where: {
+          companyId: auth.companyId, projectId, paymentDirection: 'INBOUND',
+          state: 'APPROVED', cancelledAt: null, currencyCode: 'THB',
+          paymentDate: { gte: fromDate, lte: toDate },
+        },
+        orderBy: [{ paymentDate: 'desc' }, { paymentNumber: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+        select: {
+          id: true, paymentNumber: true, paymentDate: true, amount: true, customerId: true,
+          customer: { select: { customerCode: true, customerName: true } },
+          _count: { select: { supplierAllocations: true, subcontractAllocations: true } },
+          clientAllocations: {
+            select: {
+              allocatedAmount: true,
+              clientInvoice: { select: { companyId: true, projectId: true, customerId: true, currencyCode: true } },
+            },
+            take: limit + 1,
+          },
+        },
+      });
+      if (receipts.length > limit || receipts.some(receipt => receipt.clientAllocations.length > limit)) {
+        throw new UnprocessableEntityException({
+          code: 'RECEIPT_REGISTER_LIMIT',
+          detail: 'The receipt or allocation limit was exceeded. Select a shorter date range.',
+        });
+      }
+      const items = [];
+      for (const receipt of receipts) {
+        const { id, paymentNumber, paymentDate, amount, customerId, customer, clientAllocations, _count } = receipt;
+        if (!customerId || !customer || !amount.isPositive() || _count.supplierAllocations ||
+            _count.subcontractAllocations || clientAllocations.some(({ clientInvoice, allocatedAmount }) =>
+              clientInvoice.companyId !== auth.companyId || clientInvoice.projectId !== projectId ||
+              clientInvoice.customerId !== customerId || clientInvoice.currencyCode !== 'THB' || !allocatedAmount.isPositive())) {
+          throw new ConflictException({ code: 'RECEIPT_REGISTER_INCONSISTENT' });
+        }
+        const allocated = clientAllocations.reduce((sum, row) => sum.plus(row.allocatedAmount), new Prisma.Decimal(0));
+        const unapplied = amount.minus(allocated);
+        if (unapplied.isNegative()) throw new ConflictException({ code: 'RECEIPT_REGISTER_INCONSISTENT' });
+        if (!unapplied.isZero()) items.push({
+          id, paymentNumber, paymentDate: paymentDate.toISOString().slice(0, 10), customer,
+          receiptAmount: amount.toFixed(2), allocatedAmount: allocated.toFixed(2), unappliedAmount: unapplied.toFixed(2),
+        });
+      }
+      return {
+        projectId, fromDate: fromDate.toISOString().slice(0, 10), toDate: toDate.toISOString().slice(0, 10),
+        currencyCode: 'THB' as const, items,
+      };
+    });
+  }
+
   async get(auth: AuthenticatedUserContext, paymentId: string) {
     const row = await this.visible(auth, paymentId, this.prisma);
     return { ...row, reviewPin: paymentReviewPin(row) };

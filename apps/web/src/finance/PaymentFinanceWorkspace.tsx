@@ -352,6 +352,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       queryClient.invalidateQueries({queryKey:['supplier-payment-evidence',scope]}),
       queryClient.invalidateQueries({queryKey:['v06e-report-ap',scope]}),
       queryClient.invalidateQueries({queryKey:['v06e-report-payments',scope]}),
+      queryClient.invalidateQueries({queryKey:['finance-unapplied-receipts',scope]}),
       queryClient.invalidateQueries({queryKey:['v06e-report-cash-flow',scope]}),
       queryClient.invalidateQueries({
         queryKey: ['finance-payment-options', scope],

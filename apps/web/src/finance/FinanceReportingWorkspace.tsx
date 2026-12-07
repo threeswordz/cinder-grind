@@ -27,6 +27,8 @@ import {ReceiptEvidencePanel,SupplierEvidencePanel} from './SupplierEvidencePane
 import { reconcileCashFlowRegister } from './cash-flow-reconcile';
 import {reconcileCashFlowDisplay} from './cash-flow-display-readback';
 import {freshPaymentRead} from './payment-action-context';
+import { CustomerReceiptRegister } from './CustomerReceiptRegister';
+import type { SourceLinkTarget } from '../role-ui/source-link-policy';
 
 function money(currency: string, value: string | null | undefined) {
   return currency + ' ' + (value ?? '0.00');
@@ -75,8 +77,10 @@ function RetentionSummary({ rows }: { rows: Parameters<typeof summarizeRetention
 
 export function FinanceReportingWorkspace({
   permissions,
+  onOpenSource,
 }: {
   permissions: string[];
+  onOpenSource?: ((target: SourceLinkTarget) => void) | undefined;
 }) {
   const canAp = permissions.includes('finance.ap.view');
   const canAr = permissions.includes('finance.ar.view');
@@ -474,6 +478,9 @@ export function FinanceReportingWorkspace({
                   </Stack>
                 ))
               )}
+              {canPayment && projectId && <><Divider />
+                <CustomerReceiptRegister key={projectId} projectId={projectId} onOpenSource={onOpenSource} />
+              </>}
             </Stack>
           </CardContent>
         </Card>
