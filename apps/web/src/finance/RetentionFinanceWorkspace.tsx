@@ -14,6 +14,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 
 import { retentionApi } from '../api/finance';
+import { currentRetentionEvidence, retentionBalanceAvailable } from './retention-summary';
 import {
   canOpenSourceLink,
   sourceLinkTarget,
@@ -34,6 +35,7 @@ export function RetentionFinanceWorkspace({
     queryKey: ['finance-retention-projects'],
     queryFn: retentionApi.projects,
     enabled: canView,
+    retry: false, gcTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: true,
   });
 
   useEffect(() => {
@@ -44,11 +46,15 @@ export function RetentionFinanceWorkspace({
     }
   }, [projectId, projects.data]);
 
+  const readableProjects = projects.isSuccess && !projects.isFetching && !projects.isPaused ? projects.data?.data ?? [] : [];
+  const projectReadable = readableProjects.some(project => project.id === projectId);
   const retention = useQuery({
     queryKey: ['finance-retention', projectId],
     queryFn: () => retentionApi.list(projectId),
-    enabled: canView && Boolean(projectId),
+    enabled: canView && projectReadable,
+    retry: false, gcTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: true,
   });
+  const evidence = currentRetentionEvidence(canView, projectId, projects, retention);
 
   if (!canView) {
     return (
@@ -58,6 +64,10 @@ export function RetentionFinanceWorkspace({
     );
   }
   if (projects.isLoading) return <CircularProgress />;
+  if (projects.isError || projects.isPaused) return <Alert severity="error">
+    Unable to verify current Project access.
+    <Button onClick={() => void projects.refetch()}>Retry</Button>
+  </Alert>;
 
   return (
     <Stack spacing={2}>
@@ -73,10 +83,11 @@ export function RetentionFinanceWorkspace({
       <TextField
         select
         label="Project"
-        value={projectId}
+        value={projectReadable ? projectId : ''}
+        disabled={projects.isFetching || !readableProjects.length}
         onChange={(event) => setProjectId(event.target.value)}
       >
-        {(projects.data?.data ?? []).map((project) => (
+        {readableProjects.map((project) => (
           <MenuItem key={project.id} value={project.id}>
             {project.projectCode} · {project.projectName}
             {!project.isActive ? ' · archived' : ''}
@@ -84,16 +95,27 @@ export function RetentionFinanceWorkspace({
         ))}
       </TextField>
 
-      {retention.isError ? (
-        <Alert severity="error">Unable to load payable retention evidence.</Alert>
-      ) : null}
-      {!retention.isFetching && (retention.data?.data ?? []).length === 0 ? (
-        <Alert severity="info">
-          No retained Subcontract Certification amount exists for this Project.
+      <Button variant="outlined" disabled={!projectReadable || retention.isFetching} onClick={() => void retention.refetch()}>
+        Refresh retention evidence
+      </Button>
+      {!evidence ? (
+        <Alert severity={retention.isError || retention.isPaused ? 'error' : 'info'}>
+          Current payable retention evidence unavailable. Prior rows and totals withheld.
         </Alert>
-      ) : null}
+      ) : evidence.rows.length === 0 ? (
+        <Alert severity="info">No retained Subcontract Certification amount exists for this Project.</Alert>
+      ) : (
+        <Stack spacing={1}>
+          {evidence.summary.map(total => (
+            <Alert key={total.currencyCode} severity={total.complete ? 'info' : 'warning'}>
+              {total.currencyCode} {total.complete ? 'Verified balance' : 'Partial verified subtotal'}: {total.verifiedSubtotal ?? 'Unavailable'}
+              {' · '}{total.verifiedCount} verified · {total.unavailableCount} unavailable
+            </Alert>
+          ))}
+        </Stack>
+      )}
 
-      {(retention.data?.data ?? []).map((row) => (
+      {(evidence?.rows ?? []).map((row) => (
         <Card key={row.id} variant="outlined">
           <CardContent>
             <Stack spacing={1}>
@@ -152,7 +174,7 @@ export function RetentionFinanceWorkspace({
               ) : (
                 <Typography variant="body2">
                   Withheld {row.currencyCode} {row.retainedAmount} · Balance{' '}
-                  {row.currencyCode} {row.retentionBalance ?? '—'}
+                  {row.currencyCode} {retentionBalanceAvailable(row) ? row.retentionBalance : 'Unverified'}
                 </Typography>
               )}
               {row.retentionLedgerEntries.map((entry) => (

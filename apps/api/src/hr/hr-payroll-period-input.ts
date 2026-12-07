@@ -2,6 +2,8 @@ import type {CensusScope,PayrollCompanyScope} from './hr-payroll-census';
 import type {PayrollRosterEmployee} from './hr-payroll-roster';
 import type {readCompanyPayrollAttendance} from './hr-payroll-attendance-input';
 import {confirmedPayrollPeriod,isCanonicalPayrollId as id} from './hr-payroll-canonical-input';
+import {observePayrollDaySources} from './hr-payroll-day-sources';
+import {reconcilePayrollProjectSources} from './hr-payroll-project-sources';
 type Query={$queryRaw<T>(strings:TemplateStringsArray,...values:unknown[]):Promise<T>};
 type Inputs=Awaited<ReturnType<typeof readCompanyPayrollAttendance>>;
 type Employment={employeeId:string;employmentId:string;currentVersion:number;revisionId:string;version:number;startDate:string;endDate:string|null};
@@ -88,5 +90,9 @@ export async function readCompanyPayrollPeriodInputs(tx:Query,company:PayrollCom
  for(const s of employeeScopes)if(!await authorizeEmployee(s))return hold('PAYROLL_READINESS_DENIED');
  const windows=history.map(h=>({...h,overlapsPeriod:h.startDate<=period.end&&(h.endDate===null||h.endDate>=period.start)}));
  const overlap=new Set(windows.filter(h=>h.overlapsPeriod).map(h=>h.employeeId)),observedLeave=new Set(leave.map(l=>l.employeeId));
- return {state:'COMPANY_PERIOD_INPUTS_ONLY' as const,period,inputs,windows,leave:leave.map(l=>({employeeId:l.employeeId,requestId:l.requestId,requestRevisionId:l.requestRevisionId,currentVersion:l.currentVersion,version:l.version,projectId:l.projectId,employmentRevisionId:l.employmentRevisionId,operation:l.operation,approvalId:l.approvalId,approvalState:l.approvalState,workDate:l.workDate,leavePortion:l.leavePortion,currentRevisionObserved:l.version===l.currentVersion})),coverage:employeeScopes.map(s=>({employeeId:s.employeeId,recordedEmploymentWindowOverlaps:overlap.has(s.employeeId),leaveRequestDayObserved:observedLeave.has(s.employeeId),effectiveEligibility:'NOT_VERIFIED' as const,payableInput:'NOT_VERIFIED' as const})),sourceCompletenessConfirmed:false as const,calculationAuthorized:false as const,exportAuthorized:false as const};
+ const leaveRows=leave.map(l=>({employeeId:l.employeeId,requestId:l.requestId,requestRevisionId:l.requestRevisionId,currentVersion:l.currentVersion,version:l.version,projectId:l.projectId,employmentRevisionId:l.employmentRevisionId,operation:l.operation,approvalId:l.approvalId,approvalState:l.approvalState,workDate:l.workDate,leavePortion:l.leavePortion,currentRevisionObserved:l.version===l.currentVersion}));
+ const daySources=observePayrollDaySources(inputs.submitted,inputs.pending,inputs.roster.members,leaveRows);
+ const projectSources=reconcilePayrollProjectSources(companyId,inputs.submitted,inputs.pending,inputs.roster.members);
+ if(projectSources===null)return hold('PAYROLL_PROJECT_SOURCE_RECONCILIATION_HOLD');
+ return {state:'COMPANY_PERIOD_INPUTS_ONLY' as const,period,inputs,windows,leave:leaveRows,daySources,projectSources,coverage:employeeScopes.map(s=>({employeeId:s.employeeId,recordedEmploymentWindowOverlaps:overlap.has(s.employeeId),leaveRequestDayObserved:observedLeave.has(s.employeeId),effectiveEligibility:'NOT_VERIFIED' as const,payableInput:'NOT_VERIFIED' as const})),sourceCompletenessConfirmed:false as const,calculationAuthorized:false as const,exportAuthorized:false as const};
 }

@@ -22,3 +22,5 @@ test('current AP/AR and allocation evidence require exact matching scope and amo
  const zero={...data,invoiceAmount:'10.00',approvedAllocated:'0.00',outstandingAmount:'10.00'};
  assert.equal(reconcile('P',{...balance,totalAmount:'10',allocatedAmount:'0',outstandingAmount:'10.0'},zero),true);
 });
+
+import './invoice-allocation-subtotals.test.mjs';

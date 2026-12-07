@@ -104,6 +104,10 @@ async function run(){
  check(!text().includes(preview)&&!button(save)&&writes.length===0,'Wrong-version preview admitted');
  previewMode='normal';await click('Preview file');await seen(preview);
  await seen('Changes to recorded attendance intervals');await seen('Added: 1 · Removed: 1 · Unchanged: 0');
+ const detailCells=kind=>[...document.querySelectorAll('#root table[aria-label="'+kind+'"] tbody tr')].map(row=>[...row.querySelectorAll('td')].map(cell=>norm(cell.textContent)));
+ same(detailCells('Removed'),[['OFFICE-A — Synthetic employee',day,'08:00','12:00','Existing office work']],'Removed interval details differ from recorded source');
+ same(detailCells('Added'),[['OFFICE-A — Synthetic employee',day,'08:00','12:30','Correction']],'Added interval details differ from preview source');
+ check(!text().includes(privateMarker),'Private field rendered in preview comparison');
  check(!enabled(save),'Reasonless save admitted');
  await field('Reason for recording or correction','Synthetic correction');
  stage('WRONG_PERIOD_AND_PREVIEW_VERSION_DENIAL');
@@ -118,7 +122,7 @@ async function run(){
  saveMode='wrong-lines';await click(save);await seen('Version 2');await seen('The period changed. Preview the file again.');
  await seen(failed);
  check(history.length===1&&text().includes(preview)&&!text().includes(success)&&!enabled(save)&&!button('Verify previous save'),'Mismatched recorded lines accepted');
- check(!text().includes('Changes to recorded attendance intervals'),'Stale source comparison visible');
+ check(!text().includes('Changes to recorded attendance intervals')&&detailCells('Removed').length===0&&detailCells('Added').length===0,'Stale source comparison visible');
  same(writes.at(-1),original,'Mismatch changed retry body');
  readMode='normal';await click('Refresh');await seen('Version 1');await until(()=>enabled(save),'Recovered exact preview not available');
  saveMode='lost-response';await click(save);

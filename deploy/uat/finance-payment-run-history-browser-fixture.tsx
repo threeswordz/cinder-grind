@@ -6,8 +6,12 @@ import {PaymentRunHistoryPanel} from '/src/finance/PaymentRunHistoryPanel.tsx';
 import {ReceiptEvidencePanel,SupplierEvidencePanel} from '/src/finance/SupplierEvidencePanel.tsx';
 import {CustomerReceiptRegister} from '/src/finance/CustomerReceiptRegister.tsx';
 import {DocumentTargetPanel} from '/src/documents/DocumentTargetPanel.tsx';
+import {RetentionFinanceWorkspace} from '/src/finance/RetentionFinanceWorkspace.tsx';
+import {HrAttendanceAllocationsPanel} from '/src/hr/HrAttendanceAllocationsPanel.tsx';
 const id=n=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
 const projectA=id('1'),projectB=id('2'),group=id('3'),paymentA=id('4'),paymentB=id('5');
+const hrCompanyA=id('c'),hrCompanyB=id('d'),hrSource=id('e'),hrTarget=id('f'),hrAllocation=id('a'),hrActor=id('b');
+const hrCompanies=[{id:hrCompanyA,companyCode:'HR-A',companyName:'Sending company',categories:[],permissions:['hr.employment.view']},{id:hrCompanyB,companyCode:'HR-B',companyName:'Receiving company',categories:[],permissions:['hr.employment.view']}];
 let paged=false;
 const pageId=n=>'00000000-0000-4000-8000-'+n.toString(16).padStart(12,'0');
 let mode='normal',release=null,client=null,mountId=0,reads=0,writes=0,transportError='',opened=[],balanceRefreshes=0;
@@ -18,9 +22,29 @@ window.fetch=async(url,options={})=>{
   const parsed=new URL(String(url),location.href);
   const path=parsed.pathname.replace('/api/v1','');
   if((options.method??'GET').toUpperCase()!=='GET'){writes++;throw Error('Unexpected mutation');}
-  if(options.credentials!=='include'||options.cache!=='no-store')throw Error('Unexpected transport');
+  if(options.credentials!=='include'||options.cache!=='no-store')throw Error('Unexpected transport for '+path+'; cache='+String(options.cache));
   const invoice=id('6'),prefix='/finance/projects/'+projectA;
   const documents='/documents/projects/'+projectA+'/targets/PAYMENT/';
+  if(path==='/hr/companies/'+hrCompanyA+'/attendance-allocation-projects'||path==='/hr/companies/'+hrCompanyB+'/attendance-allocation-projects'){
+   reads++;
+   const source=path.includes(hrCompanyA);
+   return response({items:[{id:source?hrSource:hrTarget,projectCode:source?'HR-SOURCE':'HR-TARGET',projectName:source?'Sending site':'Receiving site',isActive:true}],nextAfter:null});
+  }
+  if(path==='/hr/companies/'+hrCompanyA+'/projects/'+hrSource+'/attendance-allocations'){
+   reads++;
+   if(parsed.searchParams.get('targetCompanyId')!==hrCompanyB||parsed.searchParams.get('targetProjectId')!==hrTarget)throw Error('Unexpected HR allocation scope');
+   const m=mode;mode='normal';
+   if(m==='allocation-deny')return response(null,403);
+   if(m==='allocation-hold')await new Promise(resolve=>{release=resolve;});
+   return response({items:[{id:hrAllocation,sourceCompanyId:hrCompanyA,sourceProjectId:hrSource,targetCompanyId:hrCompanyB,targetProjectId:m==='allocation-mismatch'?hrSource:hrTarget,validFrom:'2026-12-01',validThrough:'2026-12-31',revokedAt:null}],nextAfter:null});
+  }
+  if(path==='/finance/retention-projects')return response([{id:projectA,projectCode:'RET-A',projectName:'Retention A',isActive:true},{id:projectB,projectCode:'RET-B',projectName:'Retention B',isActive:true}]);
+  if(path==='/finance/projects/'+projectA+'/retention'||path==='/finance/projects/'+projectB+'/retention'){
+   reads++;const m=mode;mode='normal';
+   if(m==='deny')return response(null,403);
+   if(m==='hold')await new Promise(resolve=>{release=resolve;});
+   return response(path.includes(projectB)?[]:[{id:id('b'),certificationNumber:'SYN-RET-A',agreement:{agreementNumber:'SYN-AGR',subcontractor:{subcontractorCode:'SYN-SUB',subcontractorName:'Synthetic subcontractor'}},financeState:'ACTIVE',currencyCode:'THB',baseCurrencyCode:'THB',retainedAmount:'90071992547409.93',retentionBalance:'90071992547409.93',retentionLedgerEntries:[],reversalReason:null}]);
+  }
   if(path===documents+paymentA+'/'+id('7')+'/download')return response(null,403);
   if(path===documents+paymentA||path===documents+paymentB){
    reads++;const m=mode;mode='normal';
@@ -73,7 +97,7 @@ function mount(which){
  const documents=which==='DOCUMENTS_A'||which==='DOCUMENTS_B';
  root.render(<QueryClientProvider key={++mountId} client={client}>{documents
   ? <DocumentTargetPanel projectId={projectA} fixedTarget={{entityType:'PAYMENT',id:which==='DOCUMENTS_A'?paymentA:paymentB,title:'Payment documents'}} canUpload={false} canArchive={false}/>
-  : which==='REGISTER'?<CustomerReceiptRegister projectId={projectA} onOpenSource={target=>opened.push(target)}/>:which==='RECEIPT'?<ReceiptEvidencePanel {...evidenceProps}/>:which==='SUPPLIER'?<SupplierEvidencePanel {...evidenceProps}/>:<PaymentRunHistoryPanel projectId={which==='B'?projectB:projectA} busy={false} onReview={id=>opened.push(id)}/>}</QueryClientProvider>);
+  : which==='HR_ALLOCATION'||which==='HR_ALLOCATION_DENIED'?<HrAttendanceAllocationsPanel user={{id:hrActor,companyId:hrCompanyA,email:'hr-synthetic@example.invalid',displayName:'Synthetic HR',roleCodes:[],permissions:which==='HR_ALLOCATION'?['hr.attendance.allocation.manage']:[]}} sourceCompanyId={hrCompanyA} companies={hrCompanies} language="en"/>:which==='RETENTION'||which==='RETENTION_DENIED'?<RetentionFinanceWorkspace permissions={which==='RETENTION'?['finance.retention.view']:[]}/>:which==='REGISTER'?<CustomerReceiptRegister projectId={projectA} onOpenSource={target=>opened.push(target)}/>:which==='RECEIPT'?<ReceiptEvidencePanel {...evidenceProps}/>:which==='SUPPLIER'?<SupplierEvidencePanel {...evidenceProps}/>:<PaymentRunHistoryPanel projectId={which==='B'?projectB:projectA} busy={false} onReview={id=>opened.push(id)}/>}</QueryClientProvider>);
 }
 const norm=v=>(v??'').replace(/\s+/g,' ').trim();
 const byLabel=label=>[...document.querySelectorAll('[role=combobox]')].filter(n=>(n.getAttribute('aria-labelledby')??'').split(' ').some(i=>norm(document.getElementById(i)?.textContent)===label));
