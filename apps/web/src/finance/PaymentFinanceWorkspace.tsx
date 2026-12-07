@@ -21,7 +21,7 @@ import {paymentRunRevision,reviewedRunCommand,assertReviewedRunReceipt,formatRun
 import { PaymentRunHistoryPanel } from './PaymentRunHistoryPanel';
 import {subscribeRuns,pendingRunState,retainRun,beginRunSend,finishRunSend,releaseRun,canReadPendingRun} from './payment-run-custody';
 import { paymentActionContext, freshPaymentRead, scopedPaymentList, scopedListedPaymentRead, type PaymentAction } from './payment-action-context';
-import { requirePaymentReceipt, requireAllocationCorrectionReceipt } from './payment-command-receipt';
+import { requirePaymentReceipt, subscribeCorrections, pendingCorrectionState, canRetryCorrection, discardCorrection, submitCorrection, type CorrectionInput } from './payment-command-receipt';
 import {subscribeCreates,pendingCreateState,canSendCreate,discardCreate,submitCreate,type DraftBody,type DraftInput} from './payment-create-custody';
 import {
   PaymentAllocationTarget,
@@ -223,8 +223,15 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
 
   const scopedDetail = scopedListedPaymentRead(detail,projectReadable,projectId,paymentId,listedPayment);
   const freshDetail = Boolean(scopedDetail);
+  const correctionContext={companyId:scopedDetail?.companyId??'',projectId,paymentId,fresh:freshDetail,
+    draft:scopedDetail?.state==='DRAFT'&&scopedDetail.cancelledAt===null,permissions};
+  const subscribeCorrection=useCallback((fn:()=>void)=>subscribeCorrections(queryClient,fn),[queryClient]);
+  const snapshotCorrection=useCallback(()=>pendingCorrectionState(queryClient,listedPayment?.companyId??'',projectId,paymentId),
+    [queryClient,listedPayment?.companyId,projectId,paymentId]);
+  const outstandingCorrection=useSyncExternalStore(subscribeCorrection,snapshotCorrection);
+  const pendingCorrection=outstandingCorrection?.command;
   const assertReviewedAction = (action: PaymentAction) => {
-    if (!scopedDetail || !paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy:false,permissions},action)) throw new Error('Payment is no longer available for this action. Reload and review it again.');
+    if (pendingCorrection || !scopedDetail || !paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy:false,permissions},action)) throw new Error('Payment is no longer available for this action. Reload and review it again.');
     return {projectId,paymentId,id:paymentId,companyId:scopedDetail.companyId};
   };
 
@@ -465,29 +472,29 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   });
 
   const replaceAllocation=useMutation({
-    mutationFn:(command:NonNullable<typeof allocationCorrection>)=>{
-      const expected=assertReviewedAction('edit');
-      if(command.projectId!==expected.projectId||command.paymentId!==expected.id)
-        throw new Error('Payment scope changed. Review the current allocation.');
-      const row=scopedDetail!;
-      const candidates=command.targetType==='SUPPLIER_INVOICE'?row.supplierAllocations:
-        command.targetType==='CLIENT_INVOICE'?row.clientAllocations:row.subcontractAllocations;
-      const selected=candidates.find(a=>a.id===command.allocationId);
-      if(!selected)throw new Error('Allocation is no longer current. Reload and review it.');
-      const targetId='supplierInvoice' in selected?selected.supplierInvoice.id:
-        'clientInvoice' in selected?selected.clientInvoice.id:selected.subcontractCertification.id;
-      const signature=JSON.stringify(['replace',expected.companyId,command.projectId,command.paymentId,command.targetType,command.allocationId,command.amount]);
-      return paymentApi.replaceAllocation(command.paymentId,command.allocationId,{
-        targetType:command.targetType,amount:command.amount,actionKey:actionKey(signature),
-      }).then(result=>{
-        requireAllocationCorrectionReceipt(result,{...expected,targetId,targetType:command.targetType,
-          allocationId:command.allocationId,amount:command.amount});
-        clearActionKey(signature);
-        return result;
-      });
+    mutationFn:({mode,command}:{mode:'new';command:NonNullable<typeof allocationCorrection>}|{mode:'retry';command:typeof pendingCorrection})=>{
+      if(!command||command.projectId!==projectId||command.paymentId!==paymentId)
+        throw new Error('Payment scope changed. Reload and review it.');
+      let input:CorrectionInput|null=null;
+      if(mode==='new'){
+        const expected=assertReviewedAction('edit');
+        const row=scopedDetail!;
+        const candidates=command.targetType==='SUPPLIER_INVOICE'?row.supplierAllocations:
+          command.targetType==='CLIENT_INVOICE'?row.clientAllocations:row.subcontractAllocations;
+        const selected=candidates.find(a=>a.id===command.allocationId);
+        if(!selected)throw new Error('Allocation is no longer current. Reload and review it.');
+        const targetId='supplierInvoice' in selected?selected.supplierInvoice.id:
+          'clientInvoice' in selected?selected.clientInvoice.id:selected.subcontractCertification.id;
+        input={companyId:expected.companyId,projectId,paymentId,allocationId:command.allocationId,
+          targetType:command.targetType,targetId,amount:command.amount};
+      }else if(command!==pendingCorrection)throw new Error('Outstanding correction changed. Review again.');
+      return submitCorrection(queryClient,correctionContext,input,key,c=>paymentApi.replaceAllocation(
+        c.paymentId,c.allocationId,{targetType:c.targetType,amount:c.amount,actionKey:c.actionKey},
+      ));
     },
-    onSuccess:async(result,command)=>{
-      setAllocationCorrection(current=>current?.projectId===command.projectId&&current.paymentId===command.paymentId&&current.allocationId===command.allocationId?null:current);
+    onSuccess:async(result,variables)=>{
+      const command=variables.command;
+      setAllocationCorrection(current=>current?.projectId===command?.projectId&&current?.paymentId===command?.paymentId&&current?.allocationId===command?.allocationId?null:current);
       await refreshPayment(result.data.id,result.data.projectId);
     },
   });
@@ -576,10 +583,11 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const activeMembers=pending?(pendingVisible?pending.members:[]):runMembers;
   const activeWorkflow=pending?(pendingVisible?pending.workflowCode:''):runWorkflow;
   const pendingKeys=new Map<string,string>(pendingVisible&&pending?[[pending.signature,pending.actionKey]]:[]);
-  const groupCommand=canSubmit&&projectReadable?reviewedRunCommand(projectId,paymentRows,activeMembers,activeWorkflow,workflowRows,pendingKeys):null;
+  const correctionsBlockRun=!pending&&activeMembers.some(m=>{const row=paymentRows?.find(p=>p.id===m.paymentId);return !!row&&!!pendingCorrectionState(queryClient,row.companyId,projectId,row.id);});
+  const groupCommand=canSubmit&&projectReadable&&!correctionsBlockRun?reviewedRunCommand(projectId,paymentRows,activeMembers,activeWorkflow,workflowRows,pendingKeys):null;
   const runSubmit = useMutation({
     mutationFn: async () => {
-      const command=canSubmit&&projectReadable?reviewedRunCommand(projectId,paymentRows,activeMembers,activeWorkflow,workflowRows,pendingKeys):null;
+      const command=canSubmit&&projectReadable&&!correctionsBlockRun?reviewedRunCommand(projectId,paymentRows,activeMembers,activeWorkflow,workflowRows,pendingKeys):null;
       if(!command)throw new Error('Review each current draft and select a current workflow.');
       const companyId=paymentRows?.find(r=>r.id===command.members[0]?.paymentId)?.companyId;
       if(!companyId)throw new Error('Current payment source is unavailable.');
@@ -598,10 +606,10 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       await Promise.all(result.data.rows.map(row=>refreshPayment(row.id,row.projectId)));
     },
   });
-  const busy = !!outstanding?.sending || !!outstandingCreate?.sending || runSubmit.isPending || createPayment.isPending || saveHeader.isPending || addAllocation.isPending || replaceAllocation.isPending || removeAllocation.isPending || workflowAction.isPending || cancelPayment.isPending;
+  const busy = !!outstandingCorrection?.sending || !!outstanding?.sending || !!outstandingCreate?.sending || runSubmit.isPending || createPayment.isPending || saveHeader.isPending || addAllocation.isPending || replaceAllocation.isPending || removeAllocation.isPending || workflowAction.isPending || cancelPayment.isPending;
   const currentCreateError=canCreate&&projectReadable&&createPayment.variables?.projectId===projectId?createPayment.error:null;
-  const currentCorrectionError=canEdit&&projectReadable&&replaceAllocation.variables?.projectId===projectId&&replaceAllocation.variables?.paymentId===paymentId?replaceAllocation.error:null;
-  const allowed = (action: PaymentAction) => paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy,permissions},action);
+  const currentCorrectionError=canEdit&&projectReadable&&replaceAllocation.variables?.command?.projectId===projectId&&replaceAllocation.variables?.command?.paymentId===paymentId?replaceAllocation.error:null;
+  const allowed = (action: PaymentAction) => !pendingCorrection && paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy,permissions},action);
 
   if (!canView) {
     return (
@@ -927,6 +935,14 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
 
               <Divider />
               <Typography variant="subtitle1">Allocations</Typography>
+              {pendingCorrection && canRetryCorrection(correctionContext) ? <Alert severity="warning">
+                <Stack spacing={1}>
+                  <Typography variant="body2">An allocation correction to {pendingCorrection.amount} {current.currencyCode} has an unconfirmed response. Retry the same request, or refresh and inspect the recorded allocations before discarding it.</Typography>
+                  <Button disabled={busy} onClick={()=>replaceAllocation.mutate({mode:'retry',command:pendingCorrection})}>Retry same allocation correction</Button>
+                  <Button disabled={busy} onClick={()=>{if(window.confirm('Discard the outstanding correction? This does not undo a committed change. Inspect the current allocations first.')){if(discardCorrection(queryClient,pendingCorrection)){setAllocationCorrection(null);replaceAllocation.reset();}}}}>Discard outstanding correction</Button>
+                  <Button disabled={busy} onClick={()=>void refreshPayment(current.id,current.projectId)}>Refresh payment</Button>
+                </Stack>
+              </Alert> : null}
               {allAllocations.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
                   No allocations. A Payment may remain partially or wholly
@@ -985,7 +1001,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                         Open certification
                       </Button>
                     ) : null}
-                    {draft && canEdit ? (
+                    {draft && canEdit && !pendingCorrection ? (
                       allocationCorrection?.projectId===current.projectId&&
                       allocationCorrection.paymentId===current.id&&
                       allocationCorrection.allocationId===allocation.id ? (
@@ -997,7 +1013,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                             inputProps={{inputMode:'decimal'}}/>
                           <Button size="small" variant="contained"
                             disabled={!allowed('edit')||!allocationCorrection.amount.trim()}
-                            onClick={()=>replaceAllocation.mutate({...allocationCorrection,amount:allocationCorrection.amount.trim()})}>
+                            onClick={()=>replaceAllocation.mutate({mode:'new',command:{...allocationCorrection,amount:allocationCorrection.amount.trim()}})}>
                             Save correction
                           </Button>
                           <Button size="small" disabled={busy} onClick={()=>setAllocationCorrection(null)}>Cancel</Button>

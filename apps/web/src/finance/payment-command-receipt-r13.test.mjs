@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {requirePaymentReceipt as check,requireAllocationCorrectionReceipt as correction} from './payment-command-receipt.ts';
+import {requirePaymentReceipt as check,requireAllocationCorrectionReceipt as correction,submitCorrection,pendingCorrectionState,discardCorrection,subscribeCorrections} from './payment-command-receipt.ts';
 const expected={projectId:'P',id:'A',companyId:'C'};
 const receipt={data:{...expected,state:'SUBMITTED'}};
 test('exact existing payment identity retains original result and accepts later canonical state on replay',()=>{assert.equal(check(receipt,expected),receipt);const later={data:{...receipt.data,state:'APPROVED'}};assert.equal(check(later,expected),later);});
@@ -19,4 +19,43 @@ test('allocation correction confirms exact target, new identity and monetary amo
   }
   assert.throws(()=>correction({data:{...good.data,companyId:'D'}},command),/PAYMENT_COMMAND_RECEIPT_SCOPE_MISMATCH/);
  }
+});
+
+const ctx=(overrides={})=>({companyId:'C',projectId:'P',paymentId:'A',fresh:true,draft:true,permissions:['finance.payment.view','finance.payment.edit'],...overrides});
+const input=()=>({companyId:'C',projectId:'P',paymentId:'A',allocationId:'OLD',targetType:'CLIENT_INVOICE',targetId:'T',amount:'45'});
+const pending=owner=>pendingCorrectionState(owner,'C','P','A');
+const goodReceipt=()=>({data:{...expected,state:'APPROVED',supplierAllocations:[],clientAllocations:[{id:'NEW',allocatedAmount:'45.00',clientInvoice:{id:'T'}}],subcontractAllocations:[]}});
+test('lost response retains detached exact command; retry after refresh and later state uses original ID and key',async()=>{
+ const owner={},draft=input(),calls=[],states=[];const stop=subscribeCorrections(owner,()=>states.push(pending(owner)?.sending??null));
+ await assert.rejects(submitCorrection(owner,ctx(),draft,()=> 'key-1',async c=>{calls.push(c);throw Error('lost');}),/lost/);
+ draft.amount='99';draft.allocationId='OTHER';const retained=pending(owner).command;
+ assert.ok(Object.isFrozen(retained));assert.equal(retained.amount,'45');assert.equal(retained.allocationId,'OLD');
+ await submitCorrection(owner,ctx({draft:false}),null,()=>{throw Error('new key');},async c=>{calls.push(c);return goodReceipt();});
+ assert.equal(calls[0],calls[1]);assert.equal(pending(owner),undefined);assert.deepEqual(states,[true,false,true,null]);stop();
+});
+test('outstanding correction rejects new command, scope and permission loss; no unauthorized send',async()=>{
+ const owner={};await assert.rejects(submitCorrection(owner,ctx(),input(),()=> 'key-1',async()=>{throw Error('lost');}));
+ const original=pending(owner).command;let sent=0;const send=async()=>{sent++;return goodReceipt();};
+ for(const delta of [{fresh:false},{permissions:[]},{permissions:['finance.payment.view']}])
+  await assert.rejects(submitCorrection(owner,ctx(delta),null,()=> 'key-2',send),/NOT_AUTHORIZED/);
+ for(const delta of [{companyId:'D'},{projectId:'Q'},{paymentId:'B'}])
+  await assert.rejects(submitCorrection(owner,ctx(delta),null,()=> 'key-2',send),/NO_RETRY/);
+ await assert.rejects(submitCorrection(owner,ctx(),input(),()=> 'key-2',send),/OUTSTANDING/);
+ assert.equal(sent,0);assert.equal(pending(owner).command,original);assert.equal(pending({}),undefined);
+});
+test('in-flight retry and discard rejected; wrong receipt retains command; explicit discard does not send',async()=>{
+ const owner={};let resolve;
+ const first=submitCorrection(owner,ctx(),input(),()=> 'key-1',()=>new Promise(r=>{resolve=r;}));
+ const original=pending(owner).command;
+ assert.equal(discardCorrection(owner,original),false);
+ await assert.rejects(submitCorrection(owner,ctx(),null,()=> 'key-2',async()=>goodReceipt()),/IN_FLIGHT/);
+ resolve({data:{...goodReceipt().data,clientAllocations:[]}});await assert.rejects(first,/RECEIPT_INVALID/);
+ assert.equal(pending(owner).command,original);assert.equal(pending(owner).sending,false);
+ assert.equal(discardCorrection(owner,original),true);assert.equal(pending(owner),undefined);
+});
+test('new correction requires a fresh Draft, exact scope and valid positive decimal',async()=>{
+ let sends=0;const send=async()=>{sends++;return goodReceipt();};
+ for(const [context,command] of [[ctx({draft:false}),input()],[ctx({paymentId:'B'}),input()],[ctx(),{...input(),amount:'0'}],[ctx(),{...input(),amount:'1.001'}],[ctx(),{...input(),targetType:'UNKNOWN'}]])
+  await assert.rejects(submitCorrection({},context,command,()=> 'key',send),/SCOPE_OR_STATE_MISMATCH|INPUT_INVALID/);
+ assert.equal(sends,0);
 });

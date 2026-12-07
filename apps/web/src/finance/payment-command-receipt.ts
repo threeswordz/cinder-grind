@@ -39,3 +39,57 @@ export function requireAllocationCorrectionReceipt<T extends {data:Row}>(result:
  if(matches!==1)return invalid();
  return result;
 }
+
+// In-memory custody of an explicit correction command only. Never auto-send.
+export type CorrectionCommand=Readonly<{companyId:string;projectId:string;paymentId:string;allocationId:string;targetType:CorrectionTarget;targetId:string;amount:string;actionKey:string}>;
+export type CorrectionInput=Omit<CorrectionCommand,'actionKey'>;
+type CorrectionContext={companyId:string;projectId:string;paymentId:string;fresh:boolean;draft:boolean;permissions:readonly string[]};
+type CorrectionState=Readonly<{command:CorrectionCommand;sending:boolean}>;
+type CorrectionStore={entries:Map<string,CorrectionState>;listeners:Set<()=>void>};
+const corrections=new WeakMap<object,CorrectionStore>();
+const scope=(value:Pick<CorrectionCommand,'companyId'|'projectId'|'paymentId'>)=>JSON.stringify([value.companyId,value.projectId,value.paymentId]);
+function correctionStore(owner:object):CorrectionStore{
+ let store=corrections.get(owner);
+ if(!store){store={entries:new Map(),listeners:new Set()};corrections.set(owner,store);}
+ return store;
+}
+function notifyCorrections(store:CorrectionStore){for(const listener of [...store.listeners])listener();}
+export function subscribeCorrections(owner:object,listener:()=>void){
+ const store=correctionStore(owner);store.listeners.add(listener);return ()=>{store.listeners.delete(listener);};
+}
+export function pendingCorrectionState(owner:object,companyId:string,projectId:string,paymentId:string){
+ if(!companyId||!projectId||!paymentId)return undefined;
+ return corrections.get(owner)?.entries.get(scope({companyId,projectId,paymentId}));
+}
+export function canRetryCorrection(context:CorrectionContext){
+ return Boolean(context.companyId&&context.projectId&&context.paymentId&&context.fresh&&
+  context.permissions.includes('finance.payment.view')&&context.permissions.includes('finance.payment.edit'));
+}
+export function discardCorrection(owner:object,command:CorrectionCommand){
+ const store=correctionStore(owner),key=scope(command),state=store.entries.get(key);
+ if(!state||state.command!==command||state.sending)return false;
+ store.entries.delete(key);notifyCorrections(store);return true;
+}
+export async function submitCorrection<R extends {data:Row}>(owner:object,context:CorrectionContext,input:CorrectionInput|null,makeKey:()=>string,send:(command:CorrectionCommand)=>Promise<R>):Promise<R>{
+ if(!canRetryCorrection(context))throw Error('PAYMENT_CORRECTION_NOT_AUTHORIZED');
+ const store=correctionStore(owner),key=scope(context),old=store.entries.get(key);
+ if(old?.sending)throw Error('PAYMENT_CORRECTION_IN_FLIGHT');
+ if(input&&old)throw Error('PAYMENT_CORRECTION_OUTSTANDING');
+ if(!input&&!old)throw Error('PAYMENT_CORRECTION_NO_RETRY');
+ if(input&&(scope(input)!==key||!context.draft))throw Error('PAYMENT_CORRECTION_SCOPE_OR_STATE_MISMATCH');
+ if(input&&(!input.allocationId||!input.targetId||!['SUPPLIER_INVOICE','CLIENT_INVOICE','SUBCONTRACT_CERTIFICATION'].includes(input.targetType)||(minor(input.amount)??0n)<=0n))throw Error('PAYMENT_CORRECTION_INPUT_INVALID');
+ const command:CorrectionCommand=old?.command??Object.freeze({...input!,actionKey:makeKey()});
+ if(!command.actionKey)throw Error('PAYMENT_CORRECTION_KEY_REQUIRED');
+ store.entries.set(key,Object.freeze({command,sending:true}));notifyCorrections(store);
+ let confirmed=false;
+ try{
+  const receipt=requireAllocationCorrectionReceipt(await send(command),{...command,id:command.paymentId});
+  confirmed=true;return receipt;
+ }finally{
+  const current=store.entries.get(key);
+  if(current?.command===command&&current.sending){
+   if(confirmed)store.entries.delete(key);else store.entries.set(key,Object.freeze({command,sending:false}));
+   notifyCorrections(store);
+  }
+ }
+}
