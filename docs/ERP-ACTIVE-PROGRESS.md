@@ -1,5 +1,9 @@
 # Construction ERP — live countdown to 0 hours
 
+## 8 Dec 2026 SGT — #496 full CI PASS, independent review pending
+
+Exact candidate `bcb476275e3c5269b405fa3f31684e81a0b7fdbe` [full CI #47884041316](https://github.com/threeswordz/cinder-grind/actions/runs/47884041316) PASS 47/47; marked ready for independent DEC-022. No review acceptance or merge authorization yet. 586h unchanged (51h reserve). Separate 19-path successor `ee6d62aa341e18aff09d0bdbfe7f3725d8dfeefe` preserved; bank referral and supplier invoice locking increments staged, integrated validation pending. No manual duplicate CI, Mac or production action.
+
 ## 8 Dec 2026 SGT — #496 Chromium cleanup correction
 
 **586h unchanged**, 36h gap, 51h reserve. [Prior CI](https://github.com/threeswordz/cinder-grind/actions/runs/47881529188) passed bounded Finance/HR and HR1-A functional assertions, then failed with `ENOTEMPTY` on temporary Chromium profile cleanup. Exact source-only harness correction adds bounded `rm` retries; exhaustion remains fatal. Corrected candidate `bcb476275e3c5269b405fa3f31684e81a0b7fdbe`, tree `5743dc6a623ee86c1c0b178f885cca2dc3530f21`; [one automatic full CI](https://github.com/threeswordz/cinder-grind/actions/runs/47884041316) running. No previous proof promoted to full new-head admission. Separate staged ten-file Finance and HR source batch `e2b9c5ac7500131ebb5fe7569142239b04e9fa07` remains preserved pending integration. No manual duplicate dispatch, Mac, grants, posting or Production.

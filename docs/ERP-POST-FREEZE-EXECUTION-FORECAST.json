@@ -6523,15 +6523,17 @@
     "source": "bcb476275e3c5269b405fa3f31684e81a0b7fdbe",
     "tree": "5743dc6a623ee86c1c0b178f885cca2dc3530f21",
     "base": "503ace9e3b037cf4964223dc32b3896bf89e4d40",
-    "draft": true,
+    "draft": false,
     "mergeAuthorized": false,
-    "status": "BROWSER_CLEANUP_CORRECTED_DRAFT_AUTOMATIC_FULL_CI_IN_PROGRESS",
+    "status": "FULL_CI_PASS_READY_FOR_INDEPENDENT_DEC022",
     "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/47884041316",
     "retiredHours": 0,
     "focusedRegression": "Prior head bounded Finance/HR native and browser PASS, HR1A employee browser functional PASS; cleanup ENOTEMPTY caused full gate failure. Bounded recursive profile removal retry with terminal cleanup failure still fatal. New exact-head executable proof pending.",
     "priorSource": "b77a9debb42e97b9c1f56a8965bfdd54ffd2f028",
     "priorFullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/47881529188",
-    "priorFullCiResult": "FAIL_HR1A_CHROMIUM_PROFILE_CLEANUP_ENOTEMPTY_AFTER_FUNCTIONAL_PASS"
+    "priorFullCiResult": "FAIL_HR1A_CHROMIUM_PROFILE_CLEANUP_ENOTEMPTY_AFTER_FUNCTIONAL_PASS",
+    "fullCiResult": "PASS_47_OF_47",
+    "independentReview": "PENDING"
   },
   "followOnCandidate": {
     "package": "Finance / HR consolidated",
@@ -6541,7 +6543,7 @@
     "source": "bcb476275e3c5269b405fa3f31684e81a0b7fdbe",
     "tree": "5743dc6a623ee86c1c0b178f885cca2dc3530f21",
     "base": "503ace9e3b037cf4964223dc32b3896bf89e4d40",
-    "status": "BROWSER_CLEANUP_CORRECTED_DRAFT_AUTOMATIC_FULL_CI_IN_PROGRESS",
+    "status": "FULL_CI_PASS_READY_FOR_INDEPENDENT_DEC022",
     "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/47884041316",
     "retiredHours": 0,
     "previousCheckpoint": {
@@ -6598,10 +6600,10 @@
     "stagedSeparateDevelopment": {
       "package": "ACC02/03/04/08; HR04/ACC07",
       "branch": "work-finance-counterparty-balances-20261208",
-      "source": "e2b9c5ac7500131ebb5fe7569142239b04e9fa07",
-      "tree": "dc785760d3089194caabd406cc20f9a83a7a7aa2",
+      "source": "ee6d62aa341e18aff09d0bdbfe7f3725d8dfeefe",
+      "tree": "2a6a8644aa82ae9c85bc15a9a1512e3cdfd5fd46",
       "base": "1a00f5eda63511186010a0c4d1b18a86b6ef0f91",
-      "status": "STAGED_RECONCILE_AFTER_496_INTEGRATION",
+      "status": "STAGED_19_PATHS_RECONCILE_AFTER_496_INTEGRATION",
       "retiredHours": 0
     }
   },
