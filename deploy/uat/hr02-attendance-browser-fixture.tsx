@@ -26,7 +26,7 @@ const check=(v,m)=>{if(!v)throw Error(m);};
 const same=(a,b,m)=>check(JSON.stringify(a)===JSON.stringify(b),m);
 const page=items=>({items,nextAfter:null});
 const reply=(data,status=200)=>new Response(JSON.stringify(status<400?{data}:{code:'SYNTHETIC_DENIAL',detail:'Fixture denial'}),{status,headers:{'content-type':'application/json'}});
-let history=[],officeSnapshot=null,allocation=null,actor='site',requests=[],returnAttempts=[],returnBadReceipt=true,previewCalls=0,officeSaves=0;
+let history=[],officeSnapshot=null,allocation=null,actor='site',requests=[],returnAttempts=[],returnBadReceipt=true,returnWrongIdentity=true,previewCalls=0,officeSaves=0;
 let transportError='';
 const current=()=>history.at(-1)??null;
 const projectScope=()=>({id:batch,projectId:project,periodStart:period});
@@ -57,6 +57,7 @@ window.fetch=async(url,options={})=>{
       check(actor==='hr'&&current().state==='SUBMITTED'&&body.reason==='Synthetic return','Wrong return');
       returnAttempts.push(body.requestId);
       if(returnBadReceipt){returnBadReceipt=false;return reply({id:batch,version:99},201);}
+      if(returnWrongIdentity){returnWrongIdentity=false;return reply({id:officeBatch,version:current().version+1},201);}
       const next=send('RETURNED','RETURN',body.reason,current().lines);
       return reply({id:batch,version:next.version},201);
     }
@@ -300,8 +301,11 @@ async function run(){
  await until(()=>panel(reviewTitle)?.textContent.includes('Attendance unavailable or access changed.'),'Malformed return receipt not rejected');
  check(history.length===2,'Malformed receipt changed fixture history');
  await click(reviewTitle,'Return to site for correction');
+ await until(()=>panel(reviewTitle)?.textContent.includes('Attendance unavailable or access changed.'),'Wrong identity receipt not rejected');
+ check(history.length===2&&!panel(reviewTitle)?.textContent.includes('Return recorded.'),'Wrong identity confirmed return');
+ await click(reviewTitle,'Return to site for correction');
  await until(()=>panel(reviewTitle)?.textContent.includes('Version 3 · State: RETURNED'),'Return readback absent');
- same(returnAttempts,[returnAttempts[0],returnAttempts[0]],'Retry did not preserve exact return request ID');
+ same(returnAttempts,[returnAttempts[0],returnAttempts[0],returnAttempts[0]],'Retry did not preserve exact return request ID');
 
  mount('site');await openSite();
  await until(()=>panel(siteTitle)?.textContent.includes('Synthetic return'),'Return reason not visible to site');
@@ -316,10 +320,12 @@ async function run(){
  await click(reviewTitle,'Direct HR correction');
  await input(reviewTitle,'End (minutes)','740');
  await input(reviewTitle,'Correction reason','Synthetic reviewed correction');
+ await until(()=>panel(reviewTitle)?.textContent.includes('Raw minutes before → after: 250 → 260')&&panel(reviewTitle)?.textContent.includes('Added: 1 · Removed: 1 · Unchanged: 0'),'Correction impact absent');
  await click(reviewTitle,'Confirm corrected snapshot');
  await until(()=>panel(reviewTitle)?.textContent.includes('Version 6 · State: SUBMITTED'),'HR correction absent');
  await click(reviewTitle,'Version 2');
  await until(()=>panel(reviewTitle)?.textContent.includes('12:00'),'Historical interval not preserved');
+ await until(()=>panel(reviewTitle)?.textContent.includes('Selected revision to current revision')&&panel(reviewTitle)?.textContent.includes('Raw minutes before → after: 240 → 260'),'Historical comparison absent');
  check(!button(reviewTitle,'Direct HR correction'),'Historical revision editable');
  await click(reviewTitle,'Current version');
  await until(()=>panel(reviewTitle)?.textContent.includes('12:20'),'Corrected current interval not visible');

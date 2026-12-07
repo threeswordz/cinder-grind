@@ -1,9 +1,9 @@
 /** UI preflight only. The server remains authoritative for live access, roster and lifecycle. */
-export type SiteSourceQuery = { isSuccess:boolean; isFetching:boolean; isError:boolean };
+export type SiteSourceQuery = { isSuccess:boolean; isFetching:boolean; isError:boolean; isPaused:boolean };
 export type SiteSourceAction = 'CREATE'|'EDIT'|'SUBMIT'|'RESUBMIT';
 export type SiteSourceSnapshot = { id:string; version:number; state:'DRAFT'|'RETURNED'|'SUBMITTED' };
 export function siteSourcesReady(roster:SiteSourceQuery,allocations:SiteSourceQuery,dayValid:boolean):boolean {
-  return dayValid && [roster,allocations].every(q=>q.isSuccess&&!q.isFetching&&!q.isError);
+  return dayValid && [roster,allocations].every(q=>q.isSuccess&&!q.isFetching&&!q.isError&&!q.isPaused);
 }
 export function canWriteSiteSource(action:SiteSourceAction,snapshot:SiteSourceSnapshot|null,changed:boolean,lineCount:number,reason:string,ready:boolean):boolean {
   if(!ready||lineCount<1||lineCount>1000)return false;

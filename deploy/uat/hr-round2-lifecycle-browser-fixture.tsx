@@ -17,6 +17,7 @@ const revision=version=>({id:version.toString(16).padStart(8,'0')+'-0000-4000-80
 let revisions=[revision(1)],actor=actorA,mode='success',canManage=true,attempts=[],attendanceAttempts=[],transportError='',committed=new Map(),held=null;
 let badDocumentPage=true,documentReads=0;
 let correctionSaved=0,revealMode='success',revealCalls=0,revealHeld=null,revealRefresh=0;
+let correctionReadback=null,correctionReadbackWrong=true;
 const check=(value,message)=>{if(!value)throw Error(message);};
 const reply=(data,status=200)=>new Response(JSON.stringify(status<400?{data}:{code:'SYN_DENIED',detail:'Synthetic result'}),{status,headers:{'content-type':'application/json','cache-control':'private, no-store'}});
 window.fetch=async(url,options={})=>{
@@ -57,11 +58,18 @@ window.fetch=async(url,options={})=>{
    if(revealMode==='held')return new Promise(resolve=>{revealHeld=()=>resolve(reply({reason:'SYN-LATE-SECRET',hiringApprovalReference:'SYN-LATE-REF'}));});
    return reply({reason:'SYN-PRIVATE-REASON',hiringApprovalReference:'SYN-PRIVATE-REF'});
   }
+  if(p===attendanceRoute&&method==='GET'){
+   check(options.cache==='no-store','Correction readback must be current');
+   check(!!correctionReadback,'Missing canonical correction');
+   if(correctionReadbackWrong){correctionReadbackWrong=false;return reply({...correctionReadback,lines:correctionReadback.lines.map((l,i)=>i===0?{...l,endMinute:119}:l)});}
+   return reply(correctionReadback);
+  }
   if(p===attendanceRoute&&method==='POST'){
    check(new Headers(options.headers).get('X-CSRF-Token')==='synthetic-csrf','Missing correction CSRF');
    const body=JSON.parse(options.body);attendanceAttempts.push(body);
    check(body.action==='HR_CORRECT'&&body.expectedVersion===1&&body.reason==='Synthetic correction'&&body.lines.length===2,'Unexpected correction body');
    check(body.lines[0].startMinute===60&&body.lines[0].endMinute===120&&body.lines[1].startMinute===120&&body.lines[1].endMinute===180,'Expected touching intervals');
+   correctionReadback={id:batch,projectId:project,periodStart:'2026-12-01',version:2,state:'SUBMITTED',action:'HR_CORRECT',reason:body.reason,createdAt:'2026-12-01T00:00:00Z',lines:body.lines.map(l=>({...l,allocation:null,employee:{employeeCode:'SYN-E01',employeeName:'Synthetic Employee'}}))};
    return reply({id:batch,version:2},201);
   }
   throw Error('Unexpected synthetic route '+method+' '+p);
@@ -159,7 +167,11 @@ async function main(){
  await until(()=>text().includes('Check dates, time intervals')&&buttons('Confirm corrected snapshot')[0]?.disabled,'Partial overlap not blocked');
  check(attendanceAttempts.length===0,'Invalid overlapping correction was sent');
  await input(startFields()[1],'120');await click('Confirm corrected snapshot');
- await until(()=>correctionSaved===1&&attendanceAttempts.length===1,'Valid touching correction did not complete');mark('ATTENDANCE_OVERLAP');
+ await until(()=>text().includes('Correction rejected or response uncertain')&&attendanceAttempts.length===1,'Wrong same-version readback did not hold');
+ check(correctionSaved===0,'Wrong readback confirmed correction');
+ await click('Confirm corrected snapshot');
+ await until(()=>correctionSaved===1&&attendanceAttempts.length===2,'Exact correction retry did not complete');
+ check(JSON.stringify(attendanceAttempts[0])===JSON.stringify(attendanceAttempts[1]),'Correction retry changed request');mark('ATTENDANCE_OVERLAP');
  stage='EMPLOYMENT_EVIDENCE_REVEAL';
  const evidenceHistory={employee:employeeRow,employment:{id:employment,currentVersion:1,revisions:[revision(1)]}};
  const evidenceDraw=(revalidating=false)=>root.render(<HrEmploymentEvidence userId={actor} companyId={company} employeeId={employee} history={evidenceHistory} language="en" revalidating={revalidating} refreshAuthority={()=>{revealRefresh++;}}/>);
