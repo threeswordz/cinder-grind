@@ -5,6 +5,7 @@ import {z} from 'zod';
 import {apiRequest} from '../api/client';
 import type {CurrentUser} from '../api/auth';
 import {hasLocalAttendanceOverlap} from './hr-attendance-correction-policy';
+import {assertSiteAttendanceReadback,matchesAttendanceReviewScope} from './hr-attendance-readback';
 import {siteSourcesReady,canWriteSiteSource,assertSiteSourceReceipt,type SiteSourceAction} from './hr06-site-source-policy';
 
 type Language='en'|'th'|'zh-TW';
@@ -18,7 +19,7 @@ const project=z.object({id:uuid,projectCode:z.string(),projectName:z.string()});
 const worker=z.object({id:uuid,employeeCode:z.string(),employeeName:z.string()});
 const page=<T extends z.ZodTypeAny>(item:T)=>z.object({data:z.object({items:z.array(item).max(100),nextAfter:uuid.nullable()})});
 const wireLine=z.object({employeeId:uuid,workDate:z.string(),startMinute:z.number().int().min(0).max(1439),endMinute:z.number().int().min(1).max(1440),workType:z.string().max(100),allocationId:uuid.nullable()});
-const snapshotSchema=z.object({id:uuid,version:z.number().int().positive(),projectId:uuid,periodStart:z.string(),state:z.enum(['DRAFT','SUBMITTED','RETURNED']),reason:z.string().nullable(),lines:z.array(wireLine.extend({employee:z.object({employeeCode:z.string(),employeeName:z.string()})})).max(1000)});
+const snapshotSchema=z.object({id:uuid,version:z.number().int().positive(),projectId:uuid,periodStart:z.string(),state:z.enum(['DRAFT','SUBMITTED','RETURNED']),action:z.enum(['CREATE','EDIT','SUBMIT','RETURN','RESUBMIT','HR_CORRECT']),reason:z.string().nullable(),lines:z.array(wireLine.extend({employee:z.object({employeeCode:z.string(),employeeName:z.string()})})).max(1000)});
 const allocation=z.object({id:uuid,validFrom:z.string(),validThrough:z.string(),targetProject:z.object({projectCode:z.string(),projectName:z.string()})});
 type Snapshot=z.infer<typeof snapshotSchema>;
 type Line=z.infer<typeof wireLine>;
@@ -49,7 +50,7 @@ function HrSiteAttendanceScope({user}:{user:CurrentUser}){
  return <Paper variant="outlined" sx={{p:2}}><Stack spacing={2}>
    <Typography variant="h6">{t.title}</Typography><Alert severity="info">{t.raw}</Alert>
    <TextField select size="small" label={t.language} value={language} onChange={e=>setLanguage(e.target.value as Language)}><MenuItem value="en">English</MenuItem><MenuItem value="th">ไทย</MenuItem><MenuItem value="zh-TW">繁體中文</MenuItem></TextField>
-   {projects.isError?<Alert severity="warning">{t.error}</Alert>:<>
+   {projects.isError||projects.isPaused?<Alert severity="warning">{t.error}</Alert>:<>
    <TextField select size="small" label={t.project} value={selectedValid?selected:''} onChange={e=>{setSelected(e.target.value);setTarget(null);}}><MenuItem value="">—</MenuItem>{projects.data?.items.map(p=><MenuItem key={p.id} value={p.id}>{p.projectCode} — {p.projectName}</MenuItem>)}</TextField>
    <Stack direction="row" gap={1}><Button disabled={!after} onClick={()=>changePage(null)}>{t.first}</Button><Button disabled={!projects.data?.nextAfter} onClick={()=>changePage(projects.data?.nextAfter??null)}>{t.next}</Button></Stack>
    <TextField size="small" type="date" slotProps={{inputLabel:{shrink:true}}} label={t.period} value={period} onChange={e=>{setPeriod(e.target.value);setTarget(null);}}/>
@@ -62,10 +63,10 @@ function HrSiteAttendanceScope({user}:{user:CurrentUser}){
 function SitePeriod({user,projectId,period,language,projectRevalidating}:{user:CurrentUser;projectId:string;period:string;language:Language;projectRevalidating:boolean}){
  const t=labels[language],route=periodRoute(projectId,period);
  const query=useQuery({queryKey:['hr02-site-period',user.id,user.companyId,projectId,period],queryFn:async()=>{
-   const data=z.object({data:snapshotSchema.nullable()}).parse(await apiRequest<unknown>(route)).data;
-   if(data&&(data.projectId!==projectId||data.periodStart.slice(0,10)!==period))throw new Error('scope mismatch');return data;
+   const data=z.object({data:snapshotSchema.nullable()}).parse(await apiRequest<unknown>(route,{cache:'no-store'})).data;
+   if(!matchesAttendanceReviewScope(data,projectId,period))throw new Error('scope mismatch');return data;
  },retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
- if(query.isError)return <Alert severity="warning">{t.error}</Alert>;
+ if(query.isError||query.isPaused)return <Stack spacing={1}><Alert severity="warning">{t.error}</Alert><Button onClick={()=>void query.refetch()}>{t.refresh}</Button></Stack>;
  if(!query.isSuccess)return <Typography>…</Typography>;
  return <Stack spacing={1}><Stack direction="row" gap={1}><Typography>{period} · {t.version} {query.data?.version??0} · {query.data?.state??'—'}</Typography><Button onClick={()=>void query.refetch()}>{t.refresh}</Button></Stack>
    {query.data?.reason&&<Typography variant="body2">{query.data.reason}</Typography>}
@@ -106,11 +107,13 @@ function SiteEditor({user,projectId,period,language,snapshot,revalidating,onSave
      const body={requestId,expectedVersion:snapshot?.version??0,action,...((action==='CREATE'||action==='EDIT')?{lines:rows.map(r=>wireLine.parse(r)),...(action==='EDIT'?{reason:reason.trim()}:{})}:{})};
      const result=z.object({data:z.object({id:uuid,version:z.number().int().positive()})}).parse(await apiRequest<unknown>(route,{method:'POST',body:JSON.stringify(body)}));
      assertSiteSourceReceipt(snapshot,result.data);
+     const recorded=z.object({data:snapshotSchema.nullable()}).parse(await apiRequest<unknown>(route,{cache:'no-store'})).data;
+     assertSiteAttendanceReadback(snapshot,projectId,period,result.data,recorded,action,action==='EDIT'?reason.trim():null,rows);
      await onSaved();
    }catch{setError(true);}
    finally{lock.current=false;setBusy(false);}
  };
- if(roster.isError||allocations.isError)return <Alert severity="warning">{t.error}</Alert>;
+ if(roster.isError||allocations.isError||roster.isPaused||allocations.isPaused)return <Alert severity="warning">{t.error}</Alert>;
  return <Stack spacing={2}>
    <>
    <TextField size="small" type="date" slotProps={{inputLabel:{shrink:true}}} label={t.day} value={day} disabled={busy} onChange={e=>{setDay(e.target.value);setEmployee('');setAllocationId('');setAfter(null);}}/>

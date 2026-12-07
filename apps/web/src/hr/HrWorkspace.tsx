@@ -17,6 +17,8 @@ import {recordedEmploymentFacts,bangkokCalendarDay} from './hr-recorded-employme
 import { HrEmploymentRevision } from './HrEmploymentRevision';
 import { HrEmploymentEvidence } from './HrEmploymentEvidence';
 import { hasLocalAttendanceOverlap } from './hr-attendance-correction-policy';
+import {assertAttendanceReviewReadback,matchesAttendanceReviewScope} from './hr-attendance-readback';
+import {attendanceRevisionDiff,sameAttendanceBatch} from './hr-attendance-revision-diff';
 import { HrPrivatePanel } from './HrPrivatePanel';
 import { HrDocumentsPanel } from './HrDocumentsPanel';
 import { HrOfficeAttendancePanel } from './HrOfficeAttendancePanel';
@@ -277,7 +279,7 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
 const reviewVersion=z.number().int().positive();
 const reviewMeta=z.object({version:reviewVersion,state:z.enum(['DRAFT','SUBMITTED','RETURNED']),
   action:z.enum(['CREATE','EDIT','SUBMIT','RETURN','RESUBMIT','HR_CORRECT']),reason:z.string().nullable(),createdAt:z.string()});
-const reviewSnapshot=reviewMeta.extend({projectId:z.string().uuid(),periodStart:z.string(),lines:z.array(z.object({
+const reviewSnapshot=reviewMeta.extend({id:z.string().uuid(),projectId:z.string().uuid(),periodStart:z.string(),lines:z.array(z.object({
   employeeId:z.string().uuid(),allocationId:z.string().uuid().nullable(),
   employee:z.object({employeeCode:z.string(),employeeName:z.string()}),workDate:z.string(),
   startMinute:z.number().int().min(0).max(1439),endMinute:z.number().int().min(1).max(1440),workType:z.string(),
@@ -289,6 +291,15 @@ const reviewLabels={
   th:{title:'ตรวจสอบเวลาทำงานไซต์',project:'โครงการ',period:'วันเริ่มงวด (วันที่ 1 หรือ 16)',open:'เปิด',refresh:'รีเฟรช',history:'ประวัติการแก้ไข',current:'รุ่นปัจจุบัน',older:'รุ่นเก่ากว่า',newest:'รุ่นล่าสุด',none:'ยังไม่มีข้อมูลเวลาทำงาน',error:'ไม่สามารถเข้าถึงข้อมูลหรือสิทธิ์เปลี่ยนแปลง',reason:'เหตุผลที่ส่งคืน',send:'ส่งคืนไซต์เพื่อแก้ไข',returned:'บันทึกการส่งคืนแล้ว',worker:'พนักงาน',day:'วันที่',start:'เข้า',end:'ออก',work:'ประเภทงาน',destination:'โครงการที่จัดสรร',version:'รุ่น',state:'สถานะ'},
   'zh-TW':{title:'工地出勤審查',project:'專案',period:'期間開始日（1 日或 16 日）',open:'開啟',refresh:'重新整理',history:'修訂歷史',current:'目前版本',older:'較早版本',newest:'最新版本',none:'尚無出勤記錄。',error:'出勤資料無法使用或存取權限已變更。',reason:'退回原因',send:'退回工地更正',returned:'已記錄退回。',worker:'員工',day:'日期',start:'上班',end:'下班',work:'工作類型',destination:'分配目的地',version:'版本',state:'狀態'},
 } satisfies Record<Language,Record<string,string>>;
+const revisionDiffLabels={
+ en:{history:'Selected revision to current revision',draft:'Recorded revision to proposed correction',added:'Added',removed:'Removed',unchanged:'Unchanged',minutes:'Raw minutes before → after',note:'Changed intervals count as a removal and addition. Raw time is not payable time.'},
+ th:{history:'เปรียบเทียบรุ่นที่เลือกกับรุ่นปัจจุบัน',draft:'เปรียบเทียบข้อมูลเดิมกับรายการแก้ไข',added:'เพิ่ม',removed:'ลบ',unchanged:'ไม่เปลี่ยนแปลง',minutes:'นาทีดิบ ก่อน → หลัง',note:'ช่วงเวลาที่เปลี่ยนแปลงนับเป็นการลบและเพิ่ม ไม่ใช่เวลาที่ใช้คำนวณค่าจ้าง'},
+ 'zh-TW':{history:'所選版本與目前版本比較',draft:'已記錄版本與擬更正版本比較',added:'新增',removed:'移除',unchanged:'未變更',minutes:'原始分鐘數 更正前 → 後',note:'變更時段計為移除及新增各一筆。原始時間並非計薪時間。'}
+} satisfies Record<Language,Record<string,string>>;
+function AttendanceRevisionImpact({diff,language,kind}:{diff:ReturnType<typeof attendanceRevisionDiff>;language:Language;kind:'history'|'draft'}){
+ const t=revisionDiffLabels[language];
+ return <Paper variant="outlined" sx={{p:1.5}}><Stack spacing={0.5}><Typography fontWeight={600}>{t[kind]}</Typography><Typography>{t.added}: {diff.added} · {t.removed}: {diff.removed} · {t.unchanged}: {diff.unchanged}</Typography><Typography>{t.minutes}: {diff.beforeMinutes} → {diff.afterMinutes}</Typography><Typography variant="caption" color="text.secondary">{t.note}</Typography></Stack></Paper>;
+}
 const reviewProjectPage=z.object({data:z.object({items:z.array(z.object({id:z.string().uuid(),projectCode:z.string(),projectName:z.string()})).max(100),nextAfter:z.string().uuid().nullable()})});
 function HrAttendanceReview({user,companyId,language}:{user:CurrentUser;companyId:string;language:Language}){
   const t=reviewLabels[language];
@@ -303,7 +314,7 @@ function HrAttendanceReview({user,companyId,language}:{user:CurrentUser;companyI
   const page=(cursor:string|null)=>{setAfter(cursor);setProject('');setTarget(null);};
   return <Paper variant="outlined" sx={{p:2}}><Stack spacing={2}>
     <Typography variant="h6">{t.title}</Typography>
-    {projects.isError?<Alert severity="warning">{t.error}</Alert>:<>
+    {projects.isError||projects.isPaused?<Alert severity="warning">{t.error}</Alert>:<>
       <Stack direction={{xs:'column',sm:'row'}} gap={1}>
         <TextField select fullWidth size="small" label={t.project} value={selected?project:''} disabled={!projects.isSuccess||projects.isFetching} onChange={e=>{setProject(e.target.value);setTarget(null);}}>
           <MenuItem value="">—</MenuItem>{projects.data?.items.map(p=><MenuItem key={p.id} value={p.id}>{p.projectCode} — {p.projectName}</MenuItem>)}
@@ -312,11 +323,11 @@ function HrAttendanceReview({user,companyId,language}:{user:CurrentUser;companyI
         <Button disabled={!selected||!projects.isSuccess||projects.isFetching||!/^\d{4}-\d{2}-(01|16)$/.test(period)} onClick={()=>setTarget({project,period})}>{t.open}</Button>
       </Stack>
       <Stack direction="row" gap={1}><Button disabled={!after||projects.isFetching} onClick={()=>page(null)}>{labels[language].previous}</Button><Button disabled={!projects.data?.nextAfter||projects.isFetching} onClick={()=>page(projects.data?.nextAfter??null)}>{labels[language].next}</Button></Stack>
-      {target&&selected&&target.project===project&&<HrAttendanceReviewPeriod key={companyId+':'+target.project+':'+target.period} user={user} companyId={companyId} projectId={target.project} period={target.period} language={language}/>}
+      {target&&selected&&target.project===project&&<HrAttendanceReviewPeriod key={companyId+':'+target.project+':'+target.period} user={user} companyId={companyId} projectId={target.project} period={target.period} language={language} projectRevalidating={projects.isFetching}/>}
     </>}
   </Stack></Paper>;
 }
-function HrAttendanceReviewPeriod({user,companyId,projectId,period,language}:{user:CurrentUser;companyId:string;projectId:string;period:string;language:Language}){
+function HrAttendanceReviewPeriod({user,companyId,projectId,period,language,projectRevalidating}:{user:CurrentUser;companyId:string;projectId:string;period:string;language:Language;projectRevalidating:boolean}){
   const t=reviewLabels[language];
   const [version,setVersion]=useState<number|null>(null);
   const [before,setBefore]=useState<number|null>(null);
@@ -330,27 +341,35 @@ function HrAttendanceReviewPeriod({user,companyId,projectId,period,language}:{us
   const returnLock=useRef(false);
   const route='/hr/companies/'+encodeURIComponent(companyId)+'/projects/'+encodeURIComponent(projectId)+'/attendance/'+encodeURIComponent(period);
   const key=['hr02-review',user.id,user.companyId,companyId,projectId,period];
-  const current=useQuery({queryKey:[...key,'current'],queryFn:async()=>z.object({data:reviewSnapshot.nullable()}).parse(await apiRequest<unknown>(route)).data,
+  const readSnapshot=async(path:string,selectedVersion?:number)=>{
+    const data=z.object({data:reviewSnapshot.nullable()}).parse(await apiRequest<unknown>(path,{cache:'no-store'})).data;
+    if(!matchesAttendanceReviewScope(data,projectId,period,selectedVersion))throw Error('HR_ATTENDANCE_REVIEW_SCOPE_MISMATCH');
+    return data;
+  };
+  const current=useQuery({queryKey:[...key,'current'],queryFn:()=>readSnapshot(route),
     retry:false,gcTime:0,refetchInterval:15000,refetchOnWindowFocus:true});
   const history=useQuery({queryKey:[...key,'history',before],queryFn:async()=>z.object({data:reviewHistory}).parse(await apiRequest<unknown>(route+'/history'+(before===null?'':'?before='+before))).data,
     enabled:current.isSuccess&&current.data!==null,retry:false,gcTime:0,refetchOnWindowFocus:true});
-  const previous=useQuery({queryKey:[...key,'version',version],queryFn:async()=>z.object({data:reviewSnapshot.nullable()}).parse(await apiRequest<unknown>(route+'/history/'+version)).data,
+  const previous=useQuery({queryKey:[...key,'version',version],queryFn:()=>readSnapshot(route+'/history/'+version,version??undefined),
     enabled:version!==null&&current.isSuccess&&current.data!==null,retry:false,gcTime:0,refetchOnWindowFocus:true});
   const clock=(m:number)=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
-  const snapshot=version===null?current.data:previous.data;
+  const historicalMismatch=!!(version!==null&&current.data&&previous.data&&!sameAttendanceBatch(previous.data,current.data));
+  const snapshot=version===null?current.data:!historicalMismatch&&previous.isSuccess&&!previous.isFetching?previous.data:null;
+  const comparison=version!==null&&snapshot&&current.data&&!current.isFetching&&!projectRevalidating?attendanceRevisionDiff(snapshot.lines,current.data.lines):null;
   const selectVersion=(v:number|null)=>{setCorrectionVersion(null);setVersion(v);setReason('');setRequestId(crypto.randomUUID());setError(false);setReturned(false);};
   const submitReturn=async()=>{
-    if(returnLock.current||busy||correctionVersion!==null||version!==null||!current.isSuccess||current.isFetching||current.data?.state!=='SUBMITTED'||reasonVersion!==current.data.version||!reason.trim())return;
+    if(returnLock.current||busy||projectRevalidating||correctionVersion!==null||version!==null||!current.isSuccess||current.isFetching||current.isPaused||current.data?.state!=='SUBMITTED'||reasonVersion!==current.data.version||!reason.trim())return;
     returnLock.current=true;setBusy(true);setError(false);setReturned(false);
     try{
       const receipt=z.object({data:z.object({id:z.string().uuid(),version:reviewVersion})}).parse(await apiRequest<unknown>(route,{method:'POST',body:JSON.stringify({requestId,expectedVersion:current.data.version,action:'RETURN',reason:reason.trim()})}));
-      if(receipt.data.version!==current.data.version+1)throw new Error('unexpected revision');
+      const recorded=await readSnapshot(route);
+      assertAttendanceReviewReadback(current.data,receipt.data,recorded,'RETURN',reason.trim(),current.data.lines);
       setReason('');setRequestId(crypto.randomUUID());setReturned(true);setBefore(null);
       await Promise.all([current.refetch(),history.refetch()]);
     }catch{setError(true);await current.refetch();}
     finally{returnLock.current=false;setBusy(false);}
   };
-  if(current.isError||history.isError||previous.isError)return <Alert severity="warning">{t.error}</Alert>;
+  if(current.isError||history.isError||previous.isError||current.isPaused||history.isPaused||previous.isPaused)return <Stack spacing={1}><Alert severity="warning">{t.error}</Alert><Button disabled={busy} onClick={()=>{void current.refetch();void history.refetch();if(version!==null)void previous.refetch();}}>{t.refresh}</Button></Stack>;
   if(!current.isSuccess)return <CircularProgress size={24}/>;
   if(!current.data)return <Typography>{t.none}</Typography>;
   return <Stack spacing={2}>
@@ -362,6 +381,8 @@ function HrAttendanceReviewPeriod({user,companyId,projectId,period,language}:{us
     </Stack>)}
     <Stack direction="row" gap={1}><Button disabled={before===null||busy} onClick={()=>setBefore(null)}>{t.newest}</Button>
       <Button disabled={!history.data?.nextBefore||busy} onClick={()=>setBefore(history.data?.nextBefore??null)}>{t.older}</Button></Stack>
+    {historicalMismatch&&<Alert severity="warning">{t.error}</Alert>}
+    {comparison&&<AttendanceRevisionImpact diff={comparison} language={language} kind="history"/>}
     {snapshot&&<><Typography>{t.version} {snapshot.version} · {t.state}: {snapshot.state}</Typography>
       {snapshot.reason&&<Typography variant="body2">{snapshot.reason}</Typography>}
       <TableContainer><Table size="small"><TableHead><TableRow>{[t.worker,t.day,t.start,t.end,t.work,t.destination].map(v=><TableCell key={v}>{v}</TableCell>)}</TableRow></TableHead>
@@ -370,13 +391,13 @@ function HrAttendanceReviewPeriod({user,companyId,projectId,period,language}:{us
         <TableCell>{r.allocation?r.allocation.targetCompanyId+' / '+r.allocation.targetProjectId:'—'}</TableCell></TableRow>)}</TableBody></Table></TableContainer></>}
     {error&&<Alert severity="warning">{t.error}</Alert>}{returned&&<Alert severity="success">{t.returned}</Alert>}
     {version===null&&current.data.state==='SUBMITTED'&&correctionVersion===null&&<><TextField label={t.reason} value={reason} disabled={busy} inputProps={{maxLength:1000}} onChange={e=>{setReason(e.target.value);setReasonVersion(current.data?.version??null);setRequestId(crypto.randomUUID());setError(false);}}/>
-      <Button variant="contained" disabled={busy||current.isFetching||reasonVersion!==current.data.version||!reason.trim()} onClick={()=>void submitReturn()}>{t.send}</Button></>}
+      <Button variant="contained" disabled={busy||projectRevalidating||current.isFetching||reasonVersion!==current.data.version||!reason.trim()} onClick={()=>void submitReturn()}>{t.send}</Button></>}
     {version===null&&current.data.state==='SUBMITTED'&&user.permissions.includes('hr.attendance.correct')&&correctionVersion===null&&
-      <Button variant="outlined" disabled={busy||current.isFetching} onClick={()=>{setReason('');setReturned(false);setCorrectionVersion(current.data?.version??null);}}>{correctionLabels[language].open}</Button>}
+      <Button variant="outlined" disabled={busy||projectRevalidating||current.isFetching} onClick={()=>{setReason('');setReturned(false);setCorrectionVersion(current.data?.version??null);}}>{correctionLabels[language].open}</Button>}
     {version===null&&correctionVersion!==null&&user.permissions.includes('hr.attendance.correct')&&
       (current.data.version!==correctionVersion||current.data.state!=='SUBMITTED'?
         <Alert severity="warning" action={<Button onClick={()=>setCorrectionVersion(null)}>{correctionLabels[language].cancel}</Button>}>{correctionLabels[language].stale}</Alert>:
-        <HrDirectCorrection key={correctionVersion} snapshot={current.data} route={route} language={language} revalidating={current.isFetching}
+        <HrDirectCorrection key={correctionVersion} snapshot={current.data} route={route} language={language} revalidating={current.isFetching||projectRevalidating}
           onCancel={()=>setCorrectionVersion(null)} onSaved={async()=>{await Promise.all([current.refetch(),history.refetch()]);setCorrectionVersion(null);}}/>)}
 
   </Stack>;
@@ -416,7 +437,8 @@ export function HrDirectCorrection({snapshot,route,language,revalidating,onCance
     try{
       const result=z.object({data:z.object({id:z.string().uuid(),version:z.number().int().positive()})}).parse(await apiRequest<unknown>(route,{method:'POST',
         body:JSON.stringify({requestId,expectedVersion:snapshot.version,action:'HR_CORRECT',reason:reason.trim(),lines})}));
-      if(result.data.version!==snapshot.version+1)throw new Error('unexpected revision');
+      const recorded=z.object({data:reviewSnapshot.nullable()}).parse(await apiRequest<unknown>(route,{cache:'no-store'})).data;
+      assertAttendanceReviewReadback(snapshot,result.data,recorded,'HR_CORRECT',reason.trim(),lines);
       await onSaved();
     }catch{setFailed(true);}
     finally{lock.current=false;setBusy(false);}
@@ -434,6 +456,7 @@ export function HrDirectCorrection({snapshot,route,language,revalidating,onCance
       <Stack direction="row" gap={1}><Button disabled={busy||rows.length<=1} onClick={()=>change(rows.filter((_,j)=>i!==j))}>{t.remove}</Button>
         <Button disabled={busy||rows.length>=1000} onClick={()=>change([...rows,{...r}])}>{t.add}</Button></Stack>
     </Stack>)}
+    {valid&&changed&&!revalidating&&<AttendanceRevisionImpact diff={attendanceRevisionDiff(snapshot.lines,lines)} language={language} kind="draft"/>}
     {!valid&&<Alert severity="warning">{t.invalid}</Alert>}{!changed&&<Typography variant="body2">{t.noChange}</Typography>}
     {failed&&<Alert severity="warning">{t.failed}</Alert>}
     <TextField label={t.reason} disabled={busy} value={reason} inputProps={{maxLength:1000}} onChange={e=>{setReason(e.target.value);setRequestId(crypto.randomUUID());setFailed(false);}}/>
