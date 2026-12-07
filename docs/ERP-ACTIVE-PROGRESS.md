@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 8 Dec 2026 SGT — PR #495 integrated; 586h remaining
+
+**589.5h → 586h provisional** (3.5h estimated retirement, 535h across 60 packages plus 51h reserve). ACC-03 40→38h; ACC-04 38.75→37.75h; ACC-08 7.75→7.25h. Finance/GL06 236.25→232.75h. Distinct dated receipt register, fixed-target payment documents and audited CSV evidence, shared work counted once. No actual labor measurement, formal acceptance, posting or production. Gap to 550h: **36h**; deadline RED.
+
+[PR #495](https://github.com/threeswordz/cinder-grind/pull/495), [full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/47851415184), [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/495#issuecomment-7489866125), [equal-tree Owner-authorized squash](https://github.com/threeswordz/cinder-grind/commit/503ace9e3b037cf4964223dc32b3896bf89e4d40) and [automatic DEC-053](https://github.com/threeswordz/cinder-grind/actions/runs/47875934870) PASS, artifact 16086030287. Successor [exact union](https://github.com/threeswordz/cinder-grind/commit/186fe02c8c8ec4c2ece1a821c7c788dc17bee15b) preserves 26 paths atop new main; executable focused validation and further browser/native registration pending. No credit for successor. No redundant full CI or Mac validation.
+
 ## 7 Dec 2026 SGT — HR attendance readback and revision comparison integrated
 
 **592.5h → 589.5h provisional remaining** (3h reduction, 538.5h across 60 packages plus 51h contingency). HR-06 **24.25h → 21.25h** and HR/GL05 **100.75h → 97.75h**. Canonical attendance readback now verifies the mutation receipt and raw interval content, and HR can compare immutable revisions and proposed corrections. Named-role privacy and acceptance, HR-to-Finance reconciliation and payroll business inputs remain open. Gap to the 550h target is **39.5h**. The 31 December deadline remains red.
