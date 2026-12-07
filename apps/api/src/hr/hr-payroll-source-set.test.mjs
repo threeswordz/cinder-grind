@@ -12,8 +12,34 @@ test('invalid, duplicate, cross-period or empty selection performs no source rea
  let calls=0;for(const selections of [[],[a,a],[{...a,workDate:'2026-12-16'}],[{...a,workDate:'2026-02-30'}]])assert.equal((await prepare(selections,period,async()=>{calls++;return x;})).state,'HOLD');assert.equal(calls,0);
 });
 test('held member returns no partial source set or payroll conclusion',async()=>{
- const result=await prepare([a,b],period,async row=>row===a?x:{state:'HOLD',reason:'stale',calculationAuthorized:false,exportAuthorized:false});assert.equal(result.reason,'PAYROLL_SOURCE_SET_MEMBER_HOLD');assert.equal(Object.hasOwn(result,'rows'),false);
+ const result=await prepare([a,b],period,async row=>row.requestRevisionId===a.requestRevisionId?x:{state:'HOLD',reason:'stale',calculationAuthorized:false,exportAuthorized:false});assert.equal(result.reason,'PAYROLL_SOURCE_SET_MEMBER_HOLD');assert.equal(Object.hasOwn(result,'rows'),false);
 });
 test('duplicate evidence, shared source pin or mismatched member holds, never totals minutes',async()=>{
- for(const patch of [{actualEvidenceId:x.actualEvidenceId},{attendancePins:x.attendancePins},{requestRevisionId:a.requestRevisionId},{workDate:a.workDate},{period:{...period,end:'2026-12-31'}},{recordedActualMinutes:1441},{calculationAuthorized:true}])assert.equal((await prepare([a,b],period,async row=>row===a?x:{...y,...patch})).state,'HOLD');
+ for(const patch of [{actualEvidenceId:x.actualEvidenceId},{attendancePins:x.attendancePins},{requestRevisionId:a.requestRevisionId},{workDate:a.workDate},{period:{...period,end:'2026-12-31'}},{recordedActualMinutes:1441},{calculationAuthorized:true}])assert.equal((await prepare([a,b],period,async row=>row.requestRevisionId===a.requestRevisionId?x:{...y,...patch})).state,'HOLD');
+});
+
+test('in-flight selection and pay-period edits cannot change the original manifest',async()=>{
+ const first={...a},second={...b},requestedPeriod={...period},selection=[first,second],seen=[];
+ const result=await prepare(selection,requestedPeriod,async row=>{
+  seen.push({...row});assert.ok(Object.isFrozen(row));
+  if(row.requestRevisionId===a.requestRevisionId){
+   second.requestRevisionId=randomUUID();second.workDate='2026-12-14';
+   requestedPeriod.end='2026-12-31';selection.length=0;
+   assert.throws(()=>{row.workDate='2026-12-09';},TypeError);
+   return x;
+  }
+  return y;
+ });
+ assert.equal(result.state,'SELECTED_SOURCES_ONLY');assert.deepEqual(seen,[a,b]);assert.deepEqual(result.period,period);
+ assert.deepEqual(result.rows.map(row=>row.requestRevisionId),[a.requestRevisionId,b.requestRevisionId]);
+});
+test('malformed selection or source response holds without publishing partial evidence',async()=>{
+ let calls=0;
+ for(const selections of [[null],[{...a,workDate:1}],[{...a,requestRevisionId:{toString:()=>a.requestRevisionId}}]])
+  assert.equal((await prepare(selections,period,async()=>{calls++;return x;})).reason,'PAYROLL_SOURCE_SET_INVALID');
+ assert.equal(calls,0);
+ for(const malformed of [null,{...y,state:'UNKNOWN'},{...y,period:null},{...y,attendancePins:null},{...y,attendancePins:[null]}]){
+  const result=await prepare([a,b],period,async row=>row.requestRevisionId===a.requestRevisionId?x:malformed);
+  assert.equal(result.state,'HOLD');assert.equal(Object.hasOwn(result,'rows'),false);
+ }
 });
