@@ -708,39 +708,39 @@ export class PaymentService {
         }
         this.assertDraft(payment.state);
 
-        let found = false;
+        let removed: { targetId: string; amount: string } | undefined;
         if (targetType === 'SUPPLIER_INVOICE') {
           const row = await tx.supplierPaymentAllocation.findFirst({
             where: { id: allocationId, paymentId },
           });
           if (row) {
-            await tx.supplierPaymentAllocation.delete({
+            const deleted = await tx.supplierPaymentAllocation.delete({
               where: { id: allocationId },
             });
-            found = true;
+            removed = { targetId: deleted.supplierInvoiceId, amount: deleted.allocatedAmount.toFixed(2) };
           }
         } else if (targetType === 'CLIENT_INVOICE') {
           const row = await tx.clientReceiptAllocation.findFirst({
             where: { id: allocationId, paymentId },
           });
           if (row) {
-            await tx.clientReceiptAllocation.delete({
+            const deleted = await tx.clientReceiptAllocation.delete({
               where: { id: allocationId },
             });
-            found = true;
+            removed = { targetId: deleted.clientInvoiceId, amount: deleted.allocatedAmount.toFixed(2) };
           }
         } else {
           const row = await tx.subcontractPaymentAllocation.findFirst({
             where: { id: allocationId, paymentId },
           });
           if (row) {
-            await tx.subcontractPaymentAllocation.delete({
+            const deleted = await tx.subcontractPaymentAllocation.delete({
               where: { id: allocationId },
             });
-            found = true;
+            removed = { targetId: deleted.subcontractCertificationId, amount: deleted.allocatedAmount.toFixed(2) };
           }
         }
-        if (!found) {
+        if (!removed) {
           throw new NotFoundException({
             code: 'PAYMENT_ALLOCATION_NOT_FOUND',
             detail: 'Payment allocation was not found.',
@@ -753,7 +753,7 @@ export class PaymentService {
             entityType: 'PAYMENT',
             entityId: paymentId,
             action: 'REMOVE_ALLOCATION',
-            oldValues: { targetType, allocationId },
+            oldValues: { targetType, allocationId, ...removed },
           },
           tx,
         );
@@ -787,6 +787,7 @@ export class PaymentService {
   ) {
     await this.visible(context.auth, paymentId, tx);
     await this.lockPayment(context.auth.companyId, paymentId, tx);
+    const current = await this.visible(context.auth, paymentId, tx);
     if (
       await this.claimReplay(
         tx,
@@ -800,10 +801,9 @@ export class PaymentService {
       if (!allowReplay) throw new ConflictException({code:'PAYMENT_RUN_MEMBER_ALREADY_REPLAYED'});
       return this.visible(context.auth, paymentId, tx);
     }
-    if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
+    if (expectedReviewPin !== undefined && paymentReviewPin(current) !== expectedReviewPin) {
       throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
     }
-    const current = await this.visible(context.auth, paymentId, tx);
     this.assertDraft(current.state);
     await this.assertAllAllocationsValid(tx, current);
     const instance = await this.approvals.start(
@@ -958,6 +958,7 @@ export class PaymentService {
       async (tx) => {
         await this.visible(context.auth, paymentId, tx);
         await this.lockPayment(context.auth.companyId, paymentId, tx);
+        const current = await this.visible(context.auth, paymentId, tx);
         if (
           await this.claimReplay(
             tx,
@@ -970,10 +971,9 @@ export class PaymentService {
         ) {
           return this.visible(context.auth, paymentId, tx);
         }
-        if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
+        if (expectedReviewPin !== undefined && paymentReviewPin(current) !== expectedReviewPin) {
           throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
-        const current = await this.visible(context.auth, paymentId, tx);
         this.assertSubmitted(current);
         await this.approvals.approve(
           current.approvalInstanceId!,
@@ -1030,6 +1030,7 @@ export class PaymentService {
       async (tx) => {
         await this.visible(context.auth, paymentId, tx);
         await this.lockPayment(context.auth.companyId, paymentId, tx);
+        const current = await this.visible(context.auth, paymentId, tx);
         if (
           await this.claimReplay(
             tx,
@@ -1042,10 +1043,9 @@ export class PaymentService {
         ) {
           return this.visible(context.auth, paymentId, tx);
         }
-        if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
+        if (expectedReviewPin !== undefined && paymentReviewPin(current) !== expectedReviewPin) {
           throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
-        const current = await this.visible(context.auth, paymentId, tx);
         this.assertSubmitted(current);
         await this.approvals.reject(
           current.approvalInstanceId!,
@@ -1097,6 +1097,7 @@ export class PaymentService {
       async (tx) => {
         await this.visible(context.auth, paymentId, tx);
         await this.lockPayment(context.auth.companyId, paymentId, tx);
+        const current = await this.visible(context.auth, paymentId, tx);
         if (
           await this.claimReplay(
             tx,
@@ -1109,10 +1110,9 @@ export class PaymentService {
         ) {
           return this.visible(context.auth, paymentId, tx);
         }
-        if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
+        if (expectedReviewPin !== undefined && paymentReviewPin(current) !== expectedReviewPin) {
           throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
-        const current = await this.visible(context.auth, paymentId, tx);
         if (current.state !== 'APPROVED') {
           throw new ConflictException({
             code: 'PAYMENT_NOT_APPROVED',
