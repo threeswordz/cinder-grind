@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 7 Dec 2026 SGT — Finance allocation review and HR attendance preview integrated
+
+**597h → 595h provisional remaining** (2h conservative forecast retirement; 544h across 60 packages + 51h contingency). ACC-02 33 → 32.5h, ACC-03 41 → 40.5h, HR-06 25.25 → 24.25h. Finance 238.75h; HR 100.75h; other workstreams unchanged. Shared Finance UI allocated once, 0.5h each AP/AR; HR raw interval comparison 1h. No actual labor measurement, no duplicate credit for prior readback or replay. Revised SEC-02/GL07 residual unpriced; prototype technical 8/8, official GL 3/10, human acceptance outstanding.
+
+[PR #492](https://github.com/threeswordz/cinder-grind/pull/492) [full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/47736895113), [clean DEC-022](https://github.com/threeswordz/cinder-grind/pull/492#issuecomment-7471137570), [exact Owner authorization](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7473455470), integrated main `1e345c976a2ba615ffedc242e2ef1c8e9457a693` (tree `c3f8d9114c4be2cebd2c945267c2a4a1194bc3c8`), [automatic DEC-053 PASS](https://github.com/threeswordz/cinder-grind/actions/runs/47761284735) receipt 16034780301. New target gap 45h to ≤550h today. No production, new grants, posting or statutory activation. Operational business inputs and acceptance still required.
+
 ## 7 Dec 2026 SGT — customer receipt traceability integrated
 
 **599h → 597h remaining** (2h ACC-03 retirement; 546h across 60 packages + 51h contingency). Finance 239.75h, HR 101.75h, Infrastructure/Data 45.5h, Roles/Launch 124.25h, Multi-project/Security 34.75h. Prototype technical 8/8; official go-live 3/10. Revised SEC-02/GL07 residual remains unpriced. Actual labor unknown.
