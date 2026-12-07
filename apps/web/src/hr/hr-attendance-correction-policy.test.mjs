@@ -24,3 +24,5 @@ import './hr-office-preview-diff.test.mjs';
 import './hr-attendance-readback.test.mjs';
 
 import './hr-attendance-revision-diff.test.mjs';
+
+import './hr-allocation-read.test.mjs';
