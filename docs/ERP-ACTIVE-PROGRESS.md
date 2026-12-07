@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 7 Dec 2026 SGT — HR attendance readback and revision comparison integrated
+
+**592.5h → 589.5h provisional remaining** (3h reduction, 538.5h across 60 packages plus 51h contingency). HR-06 **24.25h → 21.25h** and HR/GL05 **100.75h → 97.75h**. Canonical attendance readback now verifies the mutation receipt and raw interval content, and HR can compare immutable revisions and proposed corrections. Named-role privacy and acceptance, HR-to-Finance reconciliation and payroll business inputs remain open. Gap to the 550h target is **39.5h**. The 31 December deadline remains red.
+
+[PR #494](https://github.com/threeswordz/cinder-grind/pull/494) passed [full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/47816624245) and [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/494#issuecomment-7482602321). The Owner authorized the exact reviewed head `0bf57e4dbe718502c80b189a7127d8487f55db11`, and the [squash on main](https://github.com/threeswordz/cinder-grind/commit/5ff3b5e15d86b825c1824b2af3dee29c3e7d41de) has identical tree `8952ba4a4374b03d404fba9bbc68aa584e67c1e1`. [Automatic DEC-053 integration](https://github.com/threeswordz/cinder-grind/actions/runs/47850851324) passed with receipt artifact 16074605416. [Finance draft #495](https://github.com/threeswordz/cinder-grind/pull/495) preserves the 17 staged Finance paths and passed the exact historical preflight and CSV 4/4. Its automatic full PR gate is pending and has no forecast retirement. Human UAT follows freeze, and Production authorization remains pending.
+
 ## 7 Dec 2026 SGT — Finance invoice and allocation reconciliation integrated
 
 **595h → 592.5h provisional remaining** (2.5h estimate retirement, 541.5h across 60 packages plus 51h contingency). ACC-02 32.5 → 31.5h, ACC-03 40.5 → 40h, ACC-04 39.75 → 38.75h. Finance 236.25h. AP reads balances and allocations together, the AP/AR worklists withhold inconsistent evidence, and supplier payment evidence ties to the canonical payable on approval and cancellation. Shared UI work is counted once. Operational matching, bank reconciliation, accounting decisions and business acceptance remain open. Revised SEC-02/GL07 remains unpriced.
