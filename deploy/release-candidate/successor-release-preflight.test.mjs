@@ -369,7 +369,43 @@ const customerReceiptRegisterDelta=[
   "deploy/uat/finance-payment-run-history-browser.mjs",
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',attendanceReadbackIntegrated,customerReceiptRegisterCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),customerReceiptRegisterDelta);
-assert.equal(git('diff','--no-renames','--name-only',customerReceiptRegisterCandidate,'HEAD','--',...b4Paths),'');
+const customerReceiptRegisterIntegrated='503ace9e3b037cf4964223dc32b3896bf89e4d40';
+assert.equal(git('diff','--no-renames','--name-only',customerReceiptRegisterCandidate,customerReceiptRegisterIntegrated,'--',...b4Paths),'');
+const financeHrSourceCandidate='845fbee708f1db5cd0d26fd2c7f826bf041e84ae';
+const financeHrSourceDelta=[
+  ".github/workflows/validate.yml",
+  "apps/api/src/hr/hr-payroll-day-sources.test.mjs",
+  "apps/api/src/hr/hr-payroll-day-sources.ts",
+  "apps/api/src/hr/hr-payroll-period-input.test.mjs",
+  "apps/api/src/hr/hr-payroll-period-input.ts",
+  "apps/api/src/hr/hr-payroll-project-sources.test.mjs",
+  "apps/api/src/hr/hr-payroll-project-sources.ts",
+  "apps/api/src/hr/hr-payroll-readiness-workflow.ts",
+  "apps/web/src/finance/ClientFinanceWorkspace.tsx",
+  "apps/web/src/finance/RetentionFinanceWorkspace.tsx",
+  "apps/web/src/finance/SupplierEvidencePanel.tsx",
+  "apps/web/src/finance/finance-aging.test.mjs",
+  "apps/web/src/finance/finance-balance-summary.test.mjs",
+  "apps/web/src/finance/finance-balance-summary.ts",
+  "apps/web/src/finance/invoice-allocation-subtotals.test.mjs",
+  "apps/web/src/finance/invoice-allocation-subtotals.ts",
+  "apps/web/src/finance/retention-summary.test.mjs",
+  "apps/web/src/finance/retention-summary.ts",
+  "apps/web/src/finance/supplier-evidence-response.test.mjs",
+  "apps/web/src/hr/HrAttendanceAllocationsPanel.tsx",
+  "apps/web/src/hr/HrOfficeAttendancePanel.tsx",
+  "apps/web/src/hr/hr-allocation-read.test.mjs",
+  "apps/web/src/hr/hr-allocation-read.ts",
+  "apps/web/src/hr/hr-attendance-correction-policy.test.mjs",
+  "apps/web/src/hr/hr-office-preview-diff.test.mjs",
+  "apps/web/src/hr/hr-office-preview-diff.ts",
+  "deploy/uat/finance-payment-run-history-browser-fixture.tsx",
+  "deploy/uat/finance-payment-run-history-browser.mjs",
+  "deploy/uat/hr-period-exact-synthetic-native-ci.sh",
+  "deploy/uat/hr06-r16-office-source-browser-fixture.tsx"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',customerReceiptRegisterIntegrated,financeHrSourceCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),financeHrSourceDelta);
+assert.equal(git('diff','--no-renames','--name-only',financeHrSourceCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
