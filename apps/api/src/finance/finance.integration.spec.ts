@@ -429,6 +429,12 @@ test('V0.6-A Supplier Invoice preserves Project scope, approval history, totals 
     assert.equal(approved.state, 'APPROVED');
     assert.equal(approved.approvalInstance?.approvalState, 'APPROVED');
     assert.equal(approved.approvedByUserId, checker.id);
+    const retainedSupplierApproval = approved.approvalInstance!.actions.find(
+      row => row.action === 'APPROVE' && row.actionByUserId === checker.id,
+    );
+    assert.ok(retainedSupplierApproval);
+    assert.equal(approved.approvedAt?.getTime(), retainedSupplierApproval.actionAt.getTime());
+    assert.equal(approved.decidedAt?.getTime(), retainedSupplierApproval.actionAt.getTime());
 
     const approvedReplay = await finance.approve(
       { auth: checkerAuth },
@@ -510,6 +516,13 @@ test('V0.6-A Supplier Invoice preserves Project scope, approval history, totals 
     assert.equal(rejected.state, 'REJECTED');
     assert.equal(rejected.approvalInstance?.approvalState, 'REJECTED');
     assert.equal(rejected.rejectedByUserId, checker.id);
+    const retainedSupplierRejection = rejected.approvalInstance!.actions.find(
+      row => row.action === 'REJECT' && row.actionByUserId === checker.id,
+    );
+    assert.ok(retainedSupplierRejection);
+    assert.equal(rejected.rejectedAt?.getTime(), retainedSupplierRejection.actionAt.getTime());
+    assert.equal(rejected.decidedAt?.getTime(), retainedSupplierRejection.actionAt.getTime());
+    assert.equal(rejected.rejectionReason, retainedSupplierRejection.comment);
     assert.equal(
       rejected.rejectionReason,
       'Rejected with retained decision history',
