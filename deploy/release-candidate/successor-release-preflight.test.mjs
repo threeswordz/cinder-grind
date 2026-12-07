@@ -282,7 +282,17 @@ const clientReceiptEvidenceDelta=[
   "deploy/uat/acc03-receipt-http.mjs",
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',functionalIntegrated,clientReceiptEvidenceCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),clientReceiptEvidenceDelta);
-assert.equal(git('diff','--no-renames','--name-only',clientReceiptEvidenceCandidate,'HEAD','--',...b4Paths),'');
+const clientReceiptIntegrated='47feb851b33aeded99a901b411c60671a04f612b';
+assert.equal(git('diff','--no-renames','--name-only',clientReceiptEvidenceCandidate,clientReceiptIntegrated,'--',...b4Paths),'');
+const allocationFilterCandidate='531d594d1eb73c2551819c7db93939aa201b7fed';
+const allocationFilterDelta=[
+  "apps/web/src/finance/SupplierEvidencePanel.tsx",
+  "apps/web/src/finance/invoice-allocation-filter.test.mjs",
+  "apps/web/src/finance/invoice-allocation-filter.ts",
+  "apps/web/src/finance/supplier-evidence-response.test.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',clientReceiptIntegrated,allocationFilterCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),allocationFilterDelta);
+assert.equal(git('diff','--no-renames','--name-only',allocationFilterCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
