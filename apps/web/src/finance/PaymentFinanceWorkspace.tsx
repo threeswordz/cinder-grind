@@ -90,6 +90,9 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
 
   const [allocationTarget, setAllocationTarget] = useState('');
   const [allocationAmount, setAllocationAmount] = useState('');
+  const [allocationCorrection,setAllocationCorrection]=useState<{
+    projectId:string;paymentId:string;allocationId:string;targetType:PaymentAllocationTarget;amount:string;
+  }|null>(null);
   const [workflowCode, setWorkflowCode] = useState('');
   const [actionComment, setActionComment] = useState('');
   const [cancellationReason, setCancellationReason] = useState('');
@@ -105,7 +108,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const pendingCreate=outstandingCreate?.command;
 
   const clearRecordInputs = () => {
-    setActionComment(''); setCancellationReason(''); setAllocationTarget(''); setAllocationAmount('');
+    setActionComment(''); setCancellationReason(''); setAllocationTarget(''); setAllocationAmount(''); setAllocationCorrection(null);
   };
   const selectPayment = (id: string) => { clearRecordInputs(); setPaymentId(id); };
 
@@ -461,6 +464,30 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     },
   });
 
+  const replaceAllocation=useMutation({
+    mutationFn:(command:NonNullable<typeof allocationCorrection>)=>{
+      const expected=assertReviewedAction('edit');
+      if(command.projectId!==expected.projectId||command.paymentId!==expected.id)
+        throw new Error('Payment scope changed. Review the current allocation.');
+      const row=scopedDetail!;
+      const candidates=command.targetType==='SUPPLIER_INVOICE'?row.supplierAllocations:
+        command.targetType==='CLIENT_INVOICE'?row.clientAllocations:row.subcontractAllocations;
+      if(!candidates.some(a=>a.id===command.allocationId))throw new Error('Allocation is no longer current. Reload and review it.');
+      const signature=JSON.stringify(['replace',expected.companyId,command.projectId,command.paymentId,command.targetType,command.allocationId,command.amount]);
+      return paymentApi.replaceAllocation(command.paymentId,command.allocationId,{
+        targetType:command.targetType,amount:command.amount,actionKey:actionKey(signature),
+      }).then(result=>{
+        requirePaymentReceipt(result,expected);
+        clearActionKey(signature);
+        return result;
+      });
+    },
+    onSuccess:async(result,command)=>{
+      setAllocationCorrection(current=>current?.projectId===command.projectId&&current.paymentId===command.paymentId&&current.allocationId===command.allocationId?null:current);
+      await refreshPayment(result.data.id,result.data.projectId);
+    },
+  });
+
   const removeAllocation = useMutation({
     mutationFn: ({
       allocationId,
@@ -567,8 +594,9 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       await Promise.all(result.data.rows.map(row=>refreshPayment(row.id,row.projectId)));
     },
   });
-  const busy = !!outstanding?.sending || !!outstandingCreate?.sending || runSubmit.isPending || createPayment.isPending || saveHeader.isPending || addAllocation.isPending || removeAllocation.isPending || workflowAction.isPending || cancelPayment.isPending;
+  const busy = !!outstanding?.sending || !!outstandingCreate?.sending || runSubmit.isPending || createPayment.isPending || saveHeader.isPending || addAllocation.isPending || replaceAllocation.isPending || removeAllocation.isPending || workflowAction.isPending || cancelPayment.isPending;
   const currentCreateError=canCreate&&projectReadable&&createPayment.variables?.projectId===projectId?createPayment.error:null;
+  const currentCorrectionError=canEdit&&projectReadable&&replaceAllocation.variables?.projectId===projectId&&replaceAllocation.variables?.paymentId===paymentId?replaceAllocation.error:null;
   const allowed = (action: PaymentAction) => paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy,permissions},action);
 
   if (!canView) {
@@ -629,6 +657,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       {(currentCreateError ||
         saveHeader.error ||
         addAllocation.error ||
+        currentCorrectionError ||
         removeAllocation.error ||
         workflowAction.error ||
         cancelPayment.error) && (
@@ -637,6 +666,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
             currentCreateError ??
               saveHeader.error ??
               addAllocation.error ??
+              currentCorrectionError ??
               removeAllocation.error ??
               workflowAction.error ??
               cancelPayment.error,
@@ -950,6 +980,33 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                       >
                         Open certification
                       </Button>
+                    ) : null}
+                    {draft && canEdit ? (
+                      allocationCorrection?.projectId===current.projectId&&
+                      allocationCorrection.paymentId===current.id&&
+                      allocationCorrection.allocationId===allocation.id ? (
+                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                          <TextField size="small" label="Correct allocation amount"
+                            value={allocationCorrection.amount}
+                            disabled={busy}
+                            onChange={event=>setAllocationCorrection(previous=>previous?{...previous,amount:event.target.value}:previous)}
+                            inputProps={{inputMode:'decimal'}}/>
+                          <Button size="small" variant="contained"
+                            disabled={!allowed('edit')||!allocationCorrection.amount.trim()}
+                            onClick={()=>replaceAllocation.mutate({...allocationCorrection,amount:allocationCorrection.amount.trim()})}>
+                            Save correction
+                          </Button>
+                          <Button size="small" disabled={busy} onClick={()=>setAllocationCorrection(null)}>Cancel</Button>
+                        </Stack>
+                      ) : (
+                        <Button size="small" disabled={!allowed('edit')}
+                          onClick={()=>{replaceAllocation.reset();setAllocationCorrection({
+                            projectId:current.projectId,paymentId:current.id,allocationId:allocation.id,
+                            targetType:allocation.targetType,amount:allocation.amount,
+                          });}}>
+                          Correct amount
+                        </Button>
+                      )
                     ) : null}
                     {draft && canEdit ? (
                       <Button
