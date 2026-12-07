@@ -141,6 +141,29 @@ try{
  await call('mode','hold');await button(retry);await until(async()=>(await state()).pending,'Expected held request');await until(async()=>!await enabled(retry),'Concurrent retry not disabled');assert.equal(await enabled(discard),false);
  assert.equal((await state()).requests.length,4);await call('release');await gone(retry);await idle();await seen('SYN-PAY-1');await seen('SYN-INV · REF · THB 11.02');
  facts=await state();assert.equal(facts.commits.length,1);assert.deepEqual(facts.requests,Array.from({length:4},()=>first));
+ // New correction uses the same mounted Finance workspace and real Chromium.
+ const correctionRetry='Retry same allocation correction',correctionDiscard='Discard outstanding correction';
+ await ready('Correct amount');await button('Correct amount');
+ await fill('Correct allocation amount','10.02');await call('mode','lost');await button('Save correction');
+ await seen('Synthetic correction response lost after commit');await ready(correctionRetry);
+ const firstCorrection=(await state()).correctionRequests[0];
+ assert.equal(firstCorrection.body.amount,'10.02');assert.equal((await state()).correctionCount,1);
+ assert.equal(await enabled('Remove'),false);
+ // The immutable original row is absent after the canonical read, yet replay
+ // must retain its original identity and action key across the remount.
+ await button('Refresh payment');await idle();await seen('SYN-INV · REF · THB 10.02');await ready(correctionRetry);
+ await select('Project',projectB);await gone(correctionRetry);
+ await select('Project',projectA);await idle();await ready(correctionRetry);
+ await mount('viewer');await gone(correctionRetry);await gone(correctionDiscard);
+ await mount('maker');await ready(correctionRetry);
+ await call('mode','deny');await button(correctionRetry);await seen('Synthetic correction denied');await ready(correctionRetry);
+ await call('mode','wrong');await button(correctionRetry);await seen('PAYMENT_ALLOCATION_CORRECTION_RECEIPT_INVALID');await ready(correctionRetry);
+ await call('mode','hold');await button(correctionRetry);await until(async()=>(await state()).pending,'Expected held correction');
+ await until(async()=>!await enabled(correctionRetry),'Concurrent correction retry enabled');
+ assert.equal(await enabled(correctionDiscard),false);await call('release');await gone(correctionRetry);await idle();
+ await seen('SYN-INV · REF · THB 10.02');await ready('Correct amount');
+ facts=await state();assert.equal(facts.correctionCount,1);assert.deepEqual(facts.correctionRequests,Array.from({length:4},()=>firstCorrection));
+ console.log('PAYMENT_ALLOCATION_CORRECTION_RECOVERY_BROWSER_PASS: immutable exact correction replay after lost response, refreshed allocation, remount, permission withdrawal, wrong receipt and in-flight denial');
  await call('hideOptions',false);await select('Project',projectB);await idle();await prepare('22.03','R15-DISCARD',false);
  await call('mode','lost');await button(ordinary);await seen('Synthetic response lost after commit');await ready(discard);await button(discard);await gone(retry);await seen('New Payment');
  facts=await state();assert.equal(facts.requests.length,5);assert.equal(facts.commits.length,2);assert.notEqual(facts.requests[4].body.createKey,first.body.createKey);assert.equal(facts.requests[4].projectId,'33333333-3333-4333-8333-333333333333');assert.deepEqual(dialogs,['Discard the outstanding creation request? This does not undo a committed payment. Inspect recorded payments first.']);
