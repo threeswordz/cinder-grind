@@ -21,7 +21,7 @@ import {paymentRunRevision,reviewedRunCommand,assertReviewedRunReceipt,formatRun
 import { PaymentRunHistoryPanel } from './PaymentRunHistoryPanel';
 import {subscribeRuns,pendingRunState,retainRun,beginRunSend,finishRunSend,releaseRun,canReadPendingRun} from './payment-run-custody';
 import { paymentActionContext, freshPaymentRead, scopedPaymentList, scopedListedPaymentRead, type PaymentAction } from './payment-action-context';
-import { requirePaymentReceipt } from './payment-command-receipt';
+import { requirePaymentReceipt, requireAllocationCorrectionReceipt } from './payment-command-receipt';
 import {subscribeCreates,pendingCreateState,canSendCreate,discardCreate,submitCreate,type DraftBody,type DraftInput} from './payment-create-custody';
 import {
   PaymentAllocationTarget,
@@ -472,12 +472,16 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       const row=scopedDetail!;
       const candidates=command.targetType==='SUPPLIER_INVOICE'?row.supplierAllocations:
         command.targetType==='CLIENT_INVOICE'?row.clientAllocations:row.subcontractAllocations;
-      if(!candidates.some(a=>a.id===command.allocationId))throw new Error('Allocation is no longer current. Reload and review it.');
+      const selected=candidates.find(a=>a.id===command.allocationId);
+      if(!selected)throw new Error('Allocation is no longer current. Reload and review it.');
+      const targetId='supplierInvoice' in selected?selected.supplierInvoice.id:
+        'clientInvoice' in selected?selected.clientInvoice.id:selected.subcontractCertification.id;
       const signature=JSON.stringify(['replace',expected.companyId,command.projectId,command.paymentId,command.targetType,command.allocationId,command.amount]);
       return paymentApi.replaceAllocation(command.paymentId,command.allocationId,{
         targetType:command.targetType,amount:command.amount,actionKey:actionKey(signature),
       }).then(result=>{
-        requirePaymentReceipt(result,expected);
+        requireAllocationCorrectionReceipt(result,{...expected,targetId,targetType:command.targetType,
+          allocationId:command.allocationId,amount:command.amount});
         clearActionKey(signature);
         return result;
       });
