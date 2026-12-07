@@ -26,12 +26,30 @@ export function prepareSyntheticBankExceptionHandoff(envelope, review) {
     referred.add(key);
   }
   const rows = exceptions.map(e => ({ ...e, referred: referred.has(`${e.side}:${e.row}`) }));
+  // Referral custody does not resolve an exception. Preserve directional
+  // amounts for both pending and referred work without netting either side.
+  const bucket = () => ({count:0,INBOUND:0n,OUTBOUND:0n});
+  const work = {bank:{referred:bucket(),pending:bucket()},payments:{referred:bucket(),pending:bucket()}};
+  for (const row of rows) {
+    const source = envelope[row.side][row.row-1];
+    const group = work[row.side][row.referred?'referred':'pending'];
+    group.count++;
+    group[source.direction] += BigInt(source.satang);
+  }
+  const serial = g => ({count:g.count,inflowSatang:g.INBOUND.toString(),outflowSatang:g.OUTBOUND.toString(),netSatang:(g.INBOUND-g.OUTBOUND).toString()});
+  const referralWork = Object.fromEntries(Object.entries(work).map(([side,g])=>[side,{referred:serial(g.referred),pending:serial(g.pending)}]));
+  for(const side of ['bank','payments']){
+    const expected=receipt.totals[side==='bank'?'unresolvedBank':'unresolvedPayments'];
+    const g=work[side];
+    if((g.referred.INBOUND+g.pending.INBOUND).toString()!==expected.inflowSatang||
+       (g.referred.OUTBOUND+g.pending.OUTBOUND).toString()!==expected.outflowSatang)return hold('REFERRAL_AMOUNT_RECONCILIATION_HOLD');
+  }
   const pendingCount = rows.length - referred.size;
   return {
     status: rows.length === 0 ? 'NO_EXCEPTIONS' : pendingCount ? 'REFERRAL_INCOMPLETE' : 'SYNTHETIC_HANDOFF_PREPARED',
     sourceFingerprint: receipt.sourceFingerprint,
     exceptionCount: rows.length, referredCount: referred.size, pendingCount,
-    exceptions: rows, unresolvedTotals: { bank: receipt.totals.unresolvedBank, payments: receipt.totals.unresolvedPayments },
+    exceptions: rows, unresolvedTotals: { bank: receipt.totals.unresolvedBank, payments: receipt.totals.unresolvedPayments }, referralWork,
     ...flags,
   };
 }

@@ -77,6 +77,7 @@ NODE
 )
 pnpm prisma:migrate:deploy
 [[ "$(sql "SELECT (SELECT count(*) FROM public.companies)||'|'||(SELECT count(*) FROM public.users)")" == '0|0' ]] || die ACC02_CI_NONEMPTY
+node --test apps/api/src/accounting/acc02-exact-capacity.test.mjs
 node --test --test-reporter=tap deploy/uat/acc02-exact-synthetic-native.test.mjs | tee "$tmp/test.log"
 grep -Fq 'ACC02_EXACT_SYNTHETIC_POSTGRES_PASS' "$tmp/test.log" &&
 grep -Fxq '# pass 1' "$tmp/test.log" && grep -Fxq '# fail 0' "$tmp/test.log" &&

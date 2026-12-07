@@ -23,6 +23,8 @@ import {
 import { currentFinanceBalanceRows, filterFinanceBalances, isBalanceListFilter, summarizeFinanceBalances, type BalanceListFilter } from './finance-balance-summary';
 
 import { summarizeRetention, retentionBalanceAvailable } from './retention-summary';
+import { summarizeCounterpartyBalances } from './counterparty-balances';
+import { summarizeCashFlowMonths } from './cash-flow-monthly';
 import {ReceiptEvidencePanel,SupplierEvidencePanel} from './SupplierEvidencePanel';
 import { reconcileCashFlowRegister } from './cash-flow-reconcile';
 import {reconcileCashFlowDisplay} from './cash-flow-display-readback';
@@ -51,6 +53,37 @@ function BalanceSummary({ rows, label='approved invoices' }: { rows: Parameters<
       ))}
     </Stack>
   );
+}
+
+function CounterpartyBalanceSummary({ groups, label }: { groups: ReturnType<typeof summarizeCounterpartyBalances>; label: string }) {
+  if(groups===null)return <Alert severity="warning">Counterparty balances unavailable: inconsistent invoice evidence.</Alert>;
+  if(groups.length===0)return null;
+  return <Stack spacing={1}>
+    <Typography fontWeight={600}>{label} · current filtered invoices</Typography>
+    <Typography variant="caption" color="text.secondary">Positive and negative outstanding balances are shown separately. Net is informational, not an offset, settlement or posting instruction.</Typography>
+    {groups.map(group=><Stack key={JSON.stringify([group.partyId,group.currencyCode])} spacing={0.5} sx={{border:1,borderColor:'divider',p:1}}>
+      <Typography variant="body2" fontWeight={600}>{group.code} · {group.name} · {group.currencyCode}</Typography>
+      <Typography variant="body2">Positive outstanding {group.positiveOutstanding} · {group.openCount} invoices</Typography>
+      <Typography variant="body2">Negative outstanding {group.negativeOutstanding} · {group.negativeCount} invoices</Typography>
+      <Typography variant="body2">Net {group.netOutstanding} · {group.settledCount} zero-balance invoices</Typography>
+    </Stack>)}
+  </Stack>;
+}
+
+function MonthlyCashFlow({ currencyCode, rows }: {currencyCode:string;rows:Parameters<typeof summarizeCashFlowMonths>[1]}) {
+  const months=summarizeCashFlowMonths(currencyCode,rows);
+  if(months===null)return <Alert severity="warning">Monthly payment summary unavailable: inconsistent evidence.</Alert>;
+  if(!months.length)return null;
+  return <Stack spacing={1}>
+    <Typography fontWeight={600}>Monthly payment movements</Typography>
+    <Typography variant="caption" color="text.secondary">Only final approved non-cancelled payments within the selected dates. Allocation status is not bank settlement; partial months are not full-period balances.</Typography>
+    {months.map(m=><Stack key={m.month} spacing={0.5} sx={{border:1,borderColor:'divider',p:1}}>
+      <Typography fontWeight={600}>{m.month} · {m.currencyCode}</Typography>
+      <Typography variant="body2">Inflow {m.inflow} · {m.inCount} receipts · allocated {m.allocatedIn} · unallocated {m.unallocatedIn}</Typography>
+      <Typography variant="body2">Outflow {m.outflow} · {m.outCount} payments · allocated {m.allocatedOut} · unallocated {m.unallocatedOut}</Typography>
+      <Typography variant="body2">Net movement {m.net}</Typography>
+    </Stack>)}
+  </Stack>;
 }
 
 function RetentionSummary({ rows }: { rows: Parameters<typeof summarizeRetention>[0] }) {
@@ -308,6 +341,7 @@ export function FinanceReportingWorkspace({
                 </Typography>
               </Stack>
               <Typography variant="caption" color="text.secondary">Payment totals and allocation arithmetic reconciled. This does not certify ledger or period close.</Typography>
+              <MonthlyCashFlow currencyCode={cash.baseCurrencyCode} rows={cash.rows} />
               <Divider />
               {cash.rows.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
@@ -391,6 +425,7 @@ export function FinanceReportingWorkspace({
               {currentAp!==undefined && projectId ? (
                 <>
                   <BalanceSummary rows={apRows} />
+                  <CounterpartyBalanceSummary label="Supplier balances" groups={summarizeCounterpartyBalances(apRows,row=>({id:row.supplier.id,code:row.supplier.supplierCode,name:row.supplier.supplierName}))===null?null:summarizeCounterpartyBalances(visibleAp,row=>({id:row.supplier.id,code:row.supplier.supplierCode,name:row.supplier.supplierName}))} />
                   <Typography variant="caption" color="text.secondary">Showing {visibleAp.length} of {apRows.length} approved invoices</Typography>
                 </>
               ) : null}
@@ -442,6 +477,7 @@ export function FinanceReportingWorkspace({
               {currentAr!==undefined && projectId ? (
                 <>
                   <BalanceSummary rows={arRows} label="receivable invoices" />
+                  <CounterpartyBalanceSummary label="Customer balances" groups={summarizeCounterpartyBalances(arRows,row=>({id:row.customer.id,code:row.customer.customerCode,name:row.customer.customerName}))===null?null:summarizeCounterpartyBalances(visibleAr,row=>({id:row.customer.id,code:row.customer.customerCode,name:row.customer.customerName}))} />
                   <Typography variant="caption" color="text.secondary">Showing {visibleAr.length} of {arRows.length} receivable invoices</Typography>
                 </>
               ) : null}

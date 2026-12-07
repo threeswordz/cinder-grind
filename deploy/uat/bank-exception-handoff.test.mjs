@@ -50,3 +50,30 @@ test('CLI exit codes distinguish prepared, incomplete, invalid without leaking m
   assert.equal(run(JSON.stringify({ envelope: e, review: review(e) })).status, 2);
   const invalid = run('{"PRIVATE":'); assert.equal(invalid.status, 1); assert(!invalid.stdout.includes('PRIVATE'));
 });
+
+test('pending and referred amounts reconcile independently by side and direction; referral never settles an exception',()=>{
+ const e=envelope();
+ e.bank.push(bank('B3','UNMATCHED','OUTBOUND'));
+ e.payments.push(payment('P3','UNMATCHED-PAY','INBOUND'));
+ const result=prepare(e,review(e,[all[0],{side:'payments',row:3}]));
+ const huge='9007199254740993',minus='-'+huge;
+ assert.equal(result.status,'REFERRAL_INCOMPLETE');
+ assert.equal(result.pendingCount,2);
+ assert.deepEqual(result.referralWork,{
+  bank:{referred:{count:1,inflowSatang:huge,outflowSatang:'0',netSatang:huge},pending:{count:1,inflowSatang:'0',outflowSatang:huge,netSatang:minus}},
+  payments:{referred:{count:1,inflowSatang:huge,outflowSatang:'0',netSatang:huge},pending:{count:1,inflowSatang:'0',outflowSatang:huge,netSatang:minus}}
+ });
+ assert.deepEqual(result.unresolvedTotals,{bank:{inflowSatang:huge,outflowSatang:huge,netSatang:'0'},payments:{inflowSatang:huge,outflowSatang:huge,netSatang:'0'}});
+ assert.equal(result.actualReconciliation,false);assert.equal(result.closeAuthorized,false);
+ assert.ok(!JSON.stringify(result).includes('UNMATCHED'));
+});
+test('all referred work still preserves unresolved monetary totals, exact empty handoff has zero counts',()=>{
+ const e=envelope(),r=prepare(e,review(e,all));
+ assert.equal(r.status,'SYNTHETIC_HANDOFF_PREPARED');
+ assert.equal(r.referralWork.bank.pending.count,0);
+ assert.equal(r.referralWork.payments.pending.count,0);
+ assert.equal(r.referralWork.bank.referred.inflowSatang,r.unresolvedTotals.bank.inflowSatang);
+ assert.equal(r.referralWork.payments.referred.outflowSatang,r.unresolvedTotals.payments.outflowSatang);
+ const exact={...e,bank:[e.bank[0]],payments:[e.payments[0]]},empty=prepare(exact,review(exact));
+ for(const g of Object.values(empty.referralWork))for(const b of Object.values(g))assert.deepEqual(b,{count:0,inflowSatang:'0',outflowSatang:'0',netSatang:'0'});
+});

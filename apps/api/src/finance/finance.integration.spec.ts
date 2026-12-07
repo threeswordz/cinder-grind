@@ -337,6 +337,41 @@ test('V0.6-A Supplier Invoice preserves Project scope, approval history, totals 
       (error: unknown) => error instanceof UnprocessableEntityException,
     );
 
+    // Hold a pre-lock edit while submission commits. The waiter must decide
+    // against the locked current row, rather than rely on a trigger error.
+    const intercepted = finance as unknown as {
+      lockInvoice: (companyId: string, invoiceId: string, tx: Prisma.TransactionClient) => Promise<void>;
+    };
+    const originalLock = intercepted.lockInvoice.bind(finance);
+    for (const edit of ['add','update','delete'] as const) {
+      const race = await finance.createInvoice({auth:makerAuth},project.id,{
+        ...draftInput,createKey:randomUUID(),supplierReference:'RACE-'+edit+'-'+suffix,
+      });
+      let signal!:()=>void,release!:()=>void;
+      const entered=new Promise<void>(resolve=>{signal=resolve;});
+      const permit=new Promise<void>(resolve=>{release=resolve;});
+      let intercept=true;
+      intercepted.lockInvoice=async(companyId,invoiceId,tx)=>{
+        if(invoiceId===race.id&&intercept){intercept=false;signal();await permit;}
+        await originalLock(companyId,invoiceId,tx);
+      };
+      const pending=(edit==='add'?finance.addLine({auth:makerAuth},race.id,draftInput.lines[0]!):
+        edit==='update'?finance.updateLine({auth:makerAuth},race.items[0]!.id,{description:'Must not edit submitted line'}):
+        finance.deleteLine({auth:makerAuth},race.items[0]!.id)).then(()=>({error:null}),(error:unknown)=>({error}));
+      try {
+        await Promise.race([entered,pending.then(()=>{throw Error('Draft edit did not reach lock');})]);
+        await finance.submit({auth:makerAuth},race.id,workflow.workflowCode,randomUUID());
+      } finally {release();intercepted.lockInvoice=originalLock;}
+      const outcome=await pending;
+      assert.ok(outcome.error instanceof ConflictException);
+      assert.equal((outcome.error.getResponse() as {code:string}).code,'SUPPLIER_INVOICE_NOT_DRAFT');
+      const after=await finance.getInvoice(makerAuth,race.id);
+      assert.equal(after.state,'SUBMITTED');
+      assert.equal(after.totalAmount.toFixed(2),'200.00');
+      assert.deepEqual(after.items.map(i=>[i.id,i.description,i.amount.toFixed(2)]),race.items.map(i=>[i.id,i.description,i.amount.toFixed(2)]));
+      assert.equal(await prisma.auditLog.count({where:{entityId:race.id,action:{in:['ADD_LINE','UPDATE_LINE','DELETE_LINE']}}}),0);
+    }
+
     const submitted = await finance.submit(
       { auth: makerAuth },
       created.id,

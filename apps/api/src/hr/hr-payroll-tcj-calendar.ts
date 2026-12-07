@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { isCanonicalPayrollId } from './hr-payroll-canonical-input';
+import { reconcileCalendarSources } from './hr-payroll-calendar-sources';
 import type { readCompanyPayrollPeriodInputs } from './hr-payroll-period-input';
 
 type PeriodInputs = Extract<Awaited<ReturnType<typeof readCompanyPayrollPeriodInputs>>, {state:'COMPANY_PERIOD_INPUTS_ONLY'}>;
@@ -80,5 +81,7 @@ export async function readSyntheticTcjCalendar(
     }
     if (value === inputs.period.end) break;
   }
-  return {state:'TCJ_DATED_CALENDAR_SOURCE_ONLY' as const, observed};
+  const sourceDays = reconcileCalendarSources(observed,inputs.inputs.submitted,inputs.inputs.pending,inputs.inputs.roster.members,inputs.leave);
+  if(sourceDays===null)return hold('PAYROLL_CALENDAR_SOURCE_RECONCILIATION_HOLD');
+  return {state:'TCJ_DATED_CALENDAR_SOURCE_ONLY' as const, observed, sourceDays};
 }
