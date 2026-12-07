@@ -1,5 +1,9 @@
 # Construction ERP — live countdown to 0 hours
 
+## 8 Dec 2026 SGT — #496 Chromium cleanup correction
+
+**586h unchanged**, 36h gap, 51h reserve. [Prior CI](https://github.com/threeswordz/cinder-grind/actions/runs/47881529188) passed bounded Finance/HR and HR1-A functional assertions, then failed with `ENOTEMPTY` on temporary Chromium profile cleanup. Exact source-only harness correction adds bounded `rm` retries; exhaustion remains fatal. Corrected candidate `bcb476275e3c5269b405fa3f31684e81a0b7fdbe`, tree `5743dc6a623ee86c1c0b178f885cca2dc3530f21`; [one automatic full CI](https://github.com/threeswordz/cinder-grind/actions/runs/47884041316) running. No previous proof promoted to full new-head admission. Separate staged ten-file Finance and HR source batch `e2b9c5ac7500131ebb5fe7569142239b04e9fa07` remains preserved pending integration. No manual duplicate dispatch, Mac, grants, posting or Production.
+
 ## 8 Dec 2026 SGT — #496 exact corrective candidate
 
 **586h unchanged**, gap 36h. [Prior CI](https://github.com/threeswordz/cinder-grind/actions/runs/47878672566) failed at Finance/HR browser delta because retention GET omitted required `cache: 'no-store'`. Workspace validation, ACC02 exact native, HR period SQLite and owned PostgreSQL native passed on the prior head. Corrected retention and HR allocation GET cache policy and strict browser recovery checks; exact source binding retained. Corrected head `b77a9debb42e97b9c1f56a8965bfdd54ffd2f028`, tree `fae55e0a81b1f99948a0d3fde5be97568e78072b`; [one automatic CI](https://github.com/threeswordz/cinder-grind/actions/runs/47881529188) running. Prior green evidence is not full corrected-candidate admission. No Mac or manual duplicate dispatch. Separate ACC02/03 counterparty reporting commit `cdaebd09f6939af85c3313f9f51d290aa020e26c` remains staged on old #496 base; reconcile only after integration. No forecast credit, real grants, postings or Production.
