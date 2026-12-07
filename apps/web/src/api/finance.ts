@@ -1,5 +1,6 @@
 import { apiRequest, apiUrl } from './client';
 import {parsePaymentRunHistory} from '../finance/payment-run-history-response';
+import { parseCustomerReceiptRegister } from '../finance/customer-receipt-register';
 import {parseReceiptEvidence,parseSupplierEvidence} from '../finance/supplier-evidence-response';
 
 type Data<T> = { data: T };
@@ -626,7 +627,19 @@ export type PaymentDetail = {
   } | null;
 };
 
+function customerReceiptRegisterPath(projectId: string, fromDate: string, toDate: string, csv = false) {
+  const query = new URLSearchParams({ fromDate, toDate });
+  return '/finance/projects/' + encodeURIComponent(projectId) +
+    '/unapplied-customer-receipts' + (csv ? '/export' : '') + '?' + query;
+}
+
 export const paymentApi = {
+  unappliedCustomerReceipts: async (projectId: string, fromDate: string, toDate: string) => {
+    const path = customerReceiptRegisterPath(projectId, fromDate, toDate);
+    return parseCustomerReceiptRegister(await apiRequest<unknown>(path, { cache: 'no-store' }), projectId, fromDate, toDate);
+  },
+  unappliedCustomerReceiptsExportUrl: (projectId: string, fromDate: string, toDate: string) =>
+    apiUrl(customerReceiptRegisterPath(projectId, fromDate, toDate, true)),
   supplierEvidence: async(projectId:string,invoiceId:string)=>parseSupplierEvidence(await apiRequest<unknown>('/finance/projects/'+encodeURIComponent(projectId)+'/supplier-invoices/'+encodeURIComponent(invoiceId)+'/payment-evidence',{cache:'no-store'}),projectId,invoiceId),
   recentRuns: async (projectId:string,after?:string) => parsePaymentRunHistory(await apiRequest<unknown>('/finance/projects/'+projectId+'/payment-runs'+(after===undefined?'':'?after='+encodeURIComponent(after)),{cache:'no-store'}),projectId,after),
   projects: () =>

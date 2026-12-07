@@ -538,6 +538,43 @@ test('Project Documents enforce scope, safe storage and metadata boundaries', as
     );
     assert.deepEqual(afterArchive.bytes, source.buffer);
 
+    const receiptPermissions = await prisma.permission.findMany({
+      where: { permissionCode: { in: ['finance.payment.create', 'finance.payment.view'] } },
+      select: { id: true },
+    });
+    assert.equal(receiptPermissions.length, 2);
+    const receiptRole = await prisma.role.create({
+      data: {
+        companyId: company.id, roleCode: 'DOC-PAY-' + suffix, roleName: 'Synthetic payment document fixture',
+        rolePermissions: { create: receiptPermissions.map(({ id }) => ({ permissionId: id })) },
+      },
+    });
+    await prisma.userRole.create({ data: { companyId: company.id, userId: scopedUser.id, roleId: receiptRole.id } });
+    const receipt = await prisma.payment.create({
+      data: {
+        companyId: company.id, projectId: project.id, customerId: customer.id, paymentNumber: 'PAY2612-001',
+        paymentDirection: 'INBOUND', paymentDate: new Date('2026-12-07'), amount: '2.75', currencyCode: 'THB',
+        createKey: randomUUID(), createPayloadHash: '0'.repeat(64), createdByUserId: scopedUser.id,
+      },
+    });
+    const paymentReader = auth(company.id, scopedUser.id, [...permissions, 'finance.payment.view']);
+    const receiptFile = uploadFile('synthetic-receipt-evidence.pdf');
+    const receiptDocument = await targets.upload(
+      { auth: paymentReader }, project.id, 'PAYMENT', receipt.id, type.id, receiptFile,
+    );
+    assert.deepEqual(
+      (await targets.list(paymentReader, project.id, 'PAYMENT', receipt.id)).map(row => row.id),
+      [receiptDocument.id],
+    );
+    assert.deepEqual(
+      (await targets.download(paymentReader, project.id, 'PAYMENT', receipt.id, receiptDocument.id)).bytes,
+      receiptFile.buffer,
+    );
+    await assert.rejects(() => targets.list(scoped, project.id, 'PAYMENT', receipt.id), ForbiddenException);
+    await assert.rejects(() => targets.download(scoped, project.id, 'PAYMENT', receipt.id, receiptDocument.id), ForbiddenException);
+    await assert.rejects(() => targets.list(other, otherProject.id, 'PAYMENT', receipt.id));
+    await assert.rejects(() => targets.list(paymentReader, otherProject.id, 'PAYMENT', receipt.id));
+
     await assert.rejects(
       () => storage.read('../outside'),
       (error: unknown) => error instanceof UnprocessableEntityException,

@@ -9,6 +9,7 @@ import {
   Post,
   Query,
   Req,
+  StreamableFile,
   UnprocessableEntityException,
   UseGuards,
 } from '@nestjs/common';
@@ -120,6 +121,44 @@ export class PaymentController {
     projectId: string,
   ) {
     return { data: await this.service.list(authOf(r), projectId) };
+  }
+
+  @Get('projects/:projectId/unapplied-customer-receipts')
+  @UseGuards(AuthGuard, PermissionGuard)
+  @RequirePermissions('finance.ar.view', 'finance.payment.view')
+  @Header('Cache-Control', 'private, no-store')
+  async unappliedCustomerReceipts(
+    @Req() r: AuthenticatedRequest,
+    @Param('projectId', new ParseUUIDPipe({ version: '4' })) projectId: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+  ) {
+    const period = { fromDate, toDate };
+    return { data: await this.service.unappliedCustomerReceipts(
+      authOf(r), projectId.toLowerCase(),
+      financeDate(period, 'fromDate')!, financeDate(period, 'toDate')!,
+    ) };
+  }
+
+  @Get('projects/:projectId/unapplied-customer-receipts/export')
+  @UseGuards(AuthGuard, PermissionGuard)
+  @RequirePermissions('finance.ar.view', 'finance.payment.view')
+  @Header('Cache-Control', 'private, no-store')
+  async exportUnappliedCustomerReceipts(
+    @Req() r: AuthenticatedRequest,
+    @Param('projectId', new ParseUUIDPipe({ version: '4' })) projectId: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+  ) {
+    const period = { fromDate, toDate };
+    const csv = await this.service.exportUnappliedCustomerReceipts(
+      contextOf(r), projectId.toLowerCase(),
+      financeDate(period, 'fromDate')!, financeDate(period, 'toDate')!,
+    );
+    return new StreamableFile(csv, {
+      type: 'text/csv; charset=utf-8',
+      disposition: 'attachment; filename="unapplied-customer-receipts.csv"',
+    });
   }
 
   @Get('payments/:paymentId')
