@@ -763,6 +763,71 @@ export class PaymentService {
     );
   }
 
+  // Replace one Draft allocation atomically. The existing database prohibits
+  // in-place allocation updates: retain both identities in the audit receipt.
+  async replaceAllocation(
+    context: AuditContext,
+    paymentId: string,
+    targetType: PaymentAllocationTarget,
+    allocationId: string,
+    amount: Prisma.Decimal,
+    actionKey: string,
+  ) {
+    this.assertTargetType(targetType);
+    this.assertAmount(amount);
+    return this.prisma.$transaction(async tx => {
+      await this.visible(context.auth, paymentId, tx);
+      await this.lockPayment(context.auth.companyId, paymentId, tx);
+      const payment = await this.visible(context.auth, paymentId, tx);
+      if (await this.claimReplay(tx, context.auth, actionKey,
+        'PAYMENT_REPLACE_' + targetType, paymentId, [allocationId, amount.toFixed(2)])) {
+        return this.visible(context.auth, paymentId, tx);
+      }
+      this.assertDraft(payment.state);
+      const supplier = targetType === 'SUPPLIER_INVOICE'
+        ? payment.supplierAllocations.find(row => row.id === allocationId) : undefined;
+      const client = targetType === 'CLIENT_INVOICE'
+        ? payment.clientAllocations.find(row => row.id === allocationId) : undefined;
+      const subcontract = targetType === 'SUBCONTRACT_CERTIFICATION'
+        ? payment.subcontractAllocations.find(row => row.id === allocationId) : undefined;
+      const old = supplier ?? client ?? subcontract;
+      const targetId = supplier?.supplierInvoiceId ?? client?.clientInvoiceId ?? subcontract?.subcontractCertificationId;
+      if (!old || !targetId) throw new NotFoundException({code:'PAYMENT_ALLOCATION_NOT_FOUND'});
+      if (old.allocatedAmount.equals(amount)) throw new ConflictException({code:'PAYMENT_ALLOCATION_AMOUNT_UNCHANGED'});
+      const total = await this.totalAllocated(tx, paymentId);
+      if (total.minus(old.allocatedAmount).plus(amount).greaterThan(payment.amount)) {
+        throw new ConflictException({code:'PAYMENT_ALLOCATION_EXCEEDS_PAYMENT',
+          detail:'Cumulative allocations cannot exceed the Payment amount.'});
+      }
+      // One canonical row per Payment/target; exclude that row from target
+      // reservations while holding the same target lock as ordinary allocation.
+      await this.assertTargetCapacity(tx, payment, targetType, targetId, amount, paymentId);
+      let replacementId: string;
+      if (supplier) {
+        await tx.supplierPaymentAllocation.delete({where:{id:allocationId}});
+        replacementId = (await tx.supplierPaymentAllocation.create({
+          data:{paymentId,supplierInvoiceId:targetId,allocatedAmount:amount},
+        })).id;
+      } else if (client) {
+        await tx.clientReceiptAllocation.delete({where:{id:allocationId}});
+        replacementId = (await tx.clientReceiptAllocation.create({
+          data:{paymentId,clientInvoiceId:targetId,allocatedAmount:amount},
+        })).id;
+      } else {
+        await tx.subcontractPaymentAllocation.delete({where:{id:allocationId}});
+        replacementId = (await tx.subcontractPaymentAllocation.create({
+          data:{paymentId,subcontractCertificationId:targetId,allocatedAmount:amount},
+        })).id;
+      }
+      await this.audit.record({
+        ...context, entityType:'PAYMENT', entityId:paymentId, action:'REPLACE_ALLOCATION',
+        oldValues:{targetType,targetId,allocationId,amount:old.allocatedAmount.toFixed(2)},
+        newValues:{targetType,targetId,allocationId:replacementId,amount:amount.toFixed(2)},
+      },tx);
+      return this.visible(context.auth, paymentId, tx);
+    },{isolationLevel:Prisma.TransactionIsolationLevel.ReadCommitted});
+  }
+
   async submit(
     context: AuditContext,
     paymentId: string,
