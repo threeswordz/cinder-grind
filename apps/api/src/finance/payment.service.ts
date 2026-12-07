@@ -538,9 +538,7 @@ export class PaymentService {
       async (tx) => {
         await this.visible(context.auth, paymentId, tx);
         await this.lockPayment(context.auth.companyId, paymentId, tx);
-        const current = await tx.payment.findUniqueOrThrow({
-          where: { id: paymentId },
-        });
+        const current = await this.visible(context.auth, paymentId, tx);
         this.assertDraft(current.state);
         if (input.amount) this.assertAmount(input.amount);
         const nextDate = input.paymentDate ?? current.paymentDate;
@@ -593,9 +591,7 @@ export class PaymentService {
       async (tx) => {
         await this.visible(context.auth, paymentId, tx);
         await this.lockPayment(context.auth.companyId, paymentId, tx);
-        const payment = await tx.payment.findUniqueOrThrow({
-          where: { id: paymentId },
-        });
+        const payment = await this.visible(context.auth, paymentId, tx);
         if (
           await this.claimReplay(
             tx,
@@ -609,6 +605,20 @@ export class PaymentService {
           return this.visible(context.auth, paymentId, tx);
         }
         this.assertDraft(payment.state);
+        // The canonical allocation tables allow one row per Payment and target.
+        // Exact action replay is handled above; a different action must not
+        // leak a database uniqueness error or change the original allocation.
+        const duplicate = input.targetType === 'SUPPLIER_INVOICE'
+          ? payment.supplierAllocations.some(row => row.supplierInvoiceId === input.targetId)
+          : input.targetType === 'CLIENT_INVOICE'
+            ? payment.clientAllocations.some(row => row.clientInvoiceId === input.targetId)
+            : payment.subcontractAllocations.some(row => row.subcontractCertificationId === input.targetId);
+        if (duplicate) {
+          throw new ConflictException({
+            code: 'PAYMENT_ALLOCATION_ALREADY_EXISTS',
+            detail: 'Payment already has an allocation to this target.',
+          });
+        }
 
         await this.assertTargetCapacity(
           tx,
@@ -683,9 +693,7 @@ export class PaymentService {
       async (tx) => {
         await this.visible(context.auth, paymentId, tx);
         await this.lockPayment(context.auth.companyId, paymentId, tx);
-        const payment = await tx.payment.findUniqueOrThrow({
-          where: { id: paymentId },
-        });
+        const payment = await this.visible(context.auth, paymentId, tx);
         if (
           await this.claimReplay(
             tx,
@@ -795,9 +803,7 @@ export class PaymentService {
     if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
       throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
     }
-    const current = await tx.payment.findUniqueOrThrow({
-      where: { id: paymentId },
-    });
+    const current = await this.visible(context.auth, paymentId, tx);
     this.assertDraft(current.state);
     await this.assertAllAllocationsValid(tx, current);
     const instance = await this.approvals.start(
@@ -967,9 +973,7 @@ export class PaymentService {
         if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
           throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
-        const current = await tx.payment.findUniqueOrThrow({
-          where: { id: paymentId },
-        });
+        const current = await this.visible(context.auth, paymentId, tx);
         this.assertSubmitted(current);
         await this.approvals.approve(
           current.approvalInstanceId!,
@@ -1041,9 +1045,7 @@ export class PaymentService {
         if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
           throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
-        const current = await tx.payment.findUniqueOrThrow({
-          where: { id: paymentId },
-        });
+        const current = await this.visible(context.auth, paymentId, tx);
         this.assertSubmitted(current);
         await this.approvals.reject(
           current.approvalInstanceId!,
@@ -1110,9 +1112,7 @@ export class PaymentService {
         if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
           throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
-        const current = await tx.payment.findUniqueOrThrow({
-          where: { id: paymentId },
-        });
+        const current = await this.visible(context.auth, paymentId, tx);
         if (current.state !== 'APPROVED') {
           throw new ConflictException({
             code: 'PAYMENT_NOT_APPROVED',
@@ -1234,11 +1234,11 @@ export class PaymentService {
   ) {
     if (targetType === 'SUPPLIER_INVOICE') {
       await tx.$queryRawUnsafe(
-        'SELECT "id" FROM "supplier_invoices" WHERE "id"=$1::uuid FOR UPDATE',
-        targetId,
+        'SELECT "id" FROM "supplier_invoices" WHERE "id"=$1::uuid AND "company_id"=$2::uuid AND "project_id"=$3::uuid FOR UPDATE',
+        targetId, payment.companyId, payment.projectId,
       );
-      const target = await tx.supplierInvoice.findUnique({
-        where: { id: targetId },
+      const target = await tx.supplierInvoice.findFirst({
+        where: { id: targetId, companyId: payment.companyId, projectId: payment.projectId },
       });
       if (
         !target ||
@@ -1334,11 +1334,11 @@ export class PaymentService {
     }
 
     await tx.$queryRawUnsafe(
-      'SELECT "id" FROM "subcontract_certifications" WHERE "id"=$1::uuid FOR UPDATE',
-      targetId,
+      'SELECT "id" FROM "subcontract_certifications" WHERE "id"=$1::uuid AND "company_id"=$2::uuid AND "project_id"=$3::uuid FOR UPDATE',
+      targetId, payment.companyId, payment.projectId,
     );
-    const target = await tx.subcontractCertification.findUnique({
-      where: { id: targetId },
+    const target = await tx.subcontractCertification.findFirst({
+      where: { id: targetId, companyId: payment.companyId, projectId: payment.projectId },
       include: { agreement: { select: { subcontractorId: true } } },
     });
     if (
