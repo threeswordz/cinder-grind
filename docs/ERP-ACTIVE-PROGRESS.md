@@ -1,5 +1,9 @@
 # Construction ERP — live countdown to 0 hours
 
+## 8 Dec 2026 SGT — consolidated Finance/HR draft #496
+
+**586h provisional unchanged**, gap 36h, 51h reserve retained. [Successor PR #496](https://github.com/threeswordz/cinder-grind/pull/496) exact head `1a00f5eda63511186010a0c4d1b18a86b6ef0f91`, tree `61e2b03fb58eebb542143383f7765d3adf54f21f`, base `503ace9e3b037cf4964223dc32b3896bf89e4d40`. Thirty source/test/harness paths plus exact historical binding. Registered compiled period SQLite regression and owned PostgreSQL HR native fixture in existing mandatory bounded CI step; extended Chromium for allocation denial, mismatched scope, pending withdrawal and recovery. Existing isolated helper results 23/23 are historical component evidence only. [Single automatic full PR CI](https://github.com/threeswordz/cinder-grind/actions/runs/47878672566) running; no executable results yet on new combined head. Independent DEC-022, separate Owner authorization and DEC-053 integration remain required before credit. No Mac, production, grant or policy activation. No parallel release PR opened; older historical PRs left untouched.
+
 ## 8 Dec 2026 SGT — PR #495 integrated; 586h remaining
 
 **589.5h → 586h provisional** (3.5h estimated retirement, 535h across 60 packages plus 51h reserve). ACC-03 40→38h; ACC-04 38.75→37.75h; ACC-08 7.75→7.25h. Finance/GL06 236.25→232.75h. Distinct dated receipt register, fixed-target payment documents and audited CSV evidence, shared work counted once. No actual labor measurement, formal acceptance, posting or production. Gap to 550h: **36h**; deadline RED.
