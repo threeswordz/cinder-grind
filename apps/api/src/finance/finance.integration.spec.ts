@@ -3057,6 +3057,28 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     );
     assert.equal(correctedBack.clientAllocations[0]!.allocatedAmount.toFixed(2),'50.00');
 
+    // Concurrent corrections of the same immutable allocation: only one
+    // transaction may consume the original row; the loser must not delete
+    // the winner's replacement or leave a replay receipt.
+    const contestedId=correctedBack.clientAllocations[0]!.id;
+    const competingKeys=[randomUUID(),randomUUID()];
+    const competing=await Promise.allSettled(competingKeys.map((actionKey,i)=>
+      payments.replaceAllocation({auth:makerAuth},inbound.id,'CLIENT_INVOICE',contestedId,
+        new Decimal(i===0?'46.00':'47.00'),actionKey),
+    ));
+    assert.equal(competing.filter(result=>result.status==='fulfilled').length,1);
+    const loserIndex=competing.findIndex(result=>result.status==='rejected');
+    const loser=competing[loserIndex];
+    assert.ok(loser?.status==='rejected'&&loser.reason instanceof NotFoundException);
+    assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,userId:maker.id,actionKey:competingKeys[loserIndex]!}}),0);
+    const afterRace=await prisma.clientReceiptAllocation.findMany({where:{paymentId:inbound.id}});
+    assert.equal(afterRace.length,1);
+    assert.notEqual(afterRace[0]!.id,contestedId);
+    assert.equal(afterRace[0]!.allocatedAmount.toFixed(2),loserIndex===0?'47.00':'46.00');
+    const finalCorrection=await payments.replaceAllocation({auth:makerAuth},inbound.id,
+      'CLIENT_INVOICE',afterRace[0]!.id,new Decimal('50.00'),randomUUID());
+    assert.equal(finalCorrection.clientAllocations[0]!.allocatedAmount.toFixed(2),'50.00');
+
     await payments.submit(
       { auth: makerAuth },
       inbound.id,
@@ -3071,7 +3093,7 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     );
     assert.equal(approvedReceipt.state, 'APPROVED');
     await assert.rejects(()=>payments.replaceAllocation(
-      {auth:makerAuth},inbound.id,'CLIENT_INVOICE',correctedBack.clientAllocations[0]!.id,new Decimal('49.00'),randomUUID(),
+      {auth:makerAuth},inbound.id,'CLIENT_INVOICE',finalCorrection.clientAllocations[0]!.id,new Decimal('49.00'),randomUUID(),
     ),ConflictException);
 
     await assert.rejects(
