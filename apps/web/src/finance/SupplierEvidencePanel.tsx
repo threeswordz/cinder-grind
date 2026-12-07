@@ -1,5 +1,7 @@
 import {useQuery} from '@tanstack/react-query';
-import {Alert,Button,Paper,Stack,Typography} from '@mui/material';
+import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography} from '@mui/material';
+import {useState} from 'react';
+import {filterInvoiceAllocations,isAllocationEvidenceFilter,type AllocationEvidenceFilter} from './invoice-allocation-filter';
 import {clientFinanceApi,paymentApi} from '../api/finance';
 import {freshPaymentRead} from './payment-action-context';
 
@@ -18,6 +20,9 @@ function InvoiceEvidencePanel({projectId,invoiceId,kind}:Props&{kind:'supplier'|
  const label=kind==='supplier'?'Payment':'Receipt allocation';
  const query=useQuery({queryKey:['invoice-allocation-evidence',kind,projectId,invoiceId],queryFn:()=>read(projectId,invoiceId),retry:false,gcTime:0,refetchOnMount:'always',refetchOnWindowFocus:true});
  const data=freshPaymentRead(query,true);
+ const [filter,setFilter]=useState<AllocationEvidenceFilter>('all');
+ const [search,setSearch]=useState('');
+ const visibleRows=data?filterInvoiceAllocations(data.rows,filter,search):[];
  const unavailable=query.isError||query.isPaused;
  return <Paper variant="outlined" sx={{p:1.5}}><Stack spacing={1}>
   <Typography fontWeight={600}>{kind==='supplier'?'Supplier payment evidence':'Customer receipt allocation evidence'}</Typography>
@@ -29,8 +34,18 @@ function InvoiceEvidencePanel({projectId,invoiceId,kind}:Props&{kind:'supplier'|
    <Typography>Pending allocated THB {data.pendingAllocated}</Typography>
    <Typography>Outstanding THB {data.outstandingAmount}</Typography>
    <Typography>Unreserved THB {data.unreservedAmount}</Typography>
-   {data.rows.length===0&&<Typography>No recorded allocations.</Typography>}
-   {data.rows.map(r=><Typography key={r.allocationId} variant="body2">{r.paymentNumber} · {r.state} · THB {r.allocatedAmount}</Typography>)}
+   <Stack direction={{xs:'column',sm:'row'}} spacing={1}>
+    <TextField select size="small" label="Allocation status" value={filter} onChange={e=>{if(isAllocationEvidenceFilter(e.target.value))setFilter(e.target.value);}} sx={{minWidth:180}}>
+     <MenuItem value="all">All allocations</MenuItem>
+     <MenuItem value="approved">Approved allocations</MenuItem>
+     <MenuItem value="pending">Pending reservations</MenuItem>
+     <MenuItem value="historical">Rejected or cancelled</MenuItem>
+    </TextField>
+    <TextField size="small" label="Search payment number" value={search} onChange={e=>setSearch(e.target.value)}/>
+   </Stack>
+   <Typography variant="caption" color="text.secondary">Showing {visibleRows.length} of {data.rows.length} allocations. Invoice balances above include all applicable allocations.</Typography>
+   {data.rows.length===0?<Typography>No recorded allocations.</Typography>:visibleRows.length===0?<Typography>No allocations match the filters.</Typography>:null}
+   {visibleRows.map(r=><Typography key={r.allocationId} variant="body2">{r.paymentNumber} · {r.state} · THB {r.allocatedAmount}</Typography>)}
   </>}
  </Stack></Paper>;
 }
