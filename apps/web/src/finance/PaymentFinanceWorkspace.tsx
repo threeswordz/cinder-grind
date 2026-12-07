@@ -21,7 +21,7 @@ import {paymentRunRevision,reviewedRunCommand,assertReviewedRunReceipt,formatRun
 import { PaymentRunHistoryPanel } from './PaymentRunHistoryPanel';
 import {subscribeRuns,pendingRunState,retainRun,beginRunSend,finishRunSend,releaseRun,canReadPendingRun} from './payment-run-custody';
 import { paymentActionContext, freshPaymentRead, scopedPaymentList, scopedListedPaymentRead, type PaymentAction } from './payment-action-context';
-import { requirePaymentReceipt, subscribeCorrections, pendingCorrectionState, canRetryCorrection, discardCorrection, submitCorrection, type CorrectionInput } from './payment-command-receipt';
+import { requirePaymentReceipt, subscribeCorrections, pendingCorrectionState, canRetryCorrection, discardCorrection, submitCorrection, readDraftAllocationCapacity, withinDraftAllocationCapacity, formatAllocationMinor, type CorrectionInput } from './payment-command-receipt';
 import {subscribeCreates,pendingCreateState,canSendCreate,discardCreate,submitCreate,type DraftBody,type DraftInput} from './payment-create-custody';
 import {
   PaymentAllocationTarget,
@@ -223,6 +223,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
 
   const scopedDetail = scopedListedPaymentRead(detail,projectReadable,projectId,paymentId,listedPayment);
   const freshDetail = Boolean(scopedDetail);
+  const allocationCapacity=useMemo(()=>scopedDetail?readDraftAllocationCapacity(scopedDetail):null,[scopedDetail]);
   const correctionContext={companyId:scopedDetail?.companyId??'',projectId,paymentId,fresh:freshDetail,
     draft:scopedDetail?.state==='DRAFT'&&scopedDetail.cancelledAt===null,permissions};
   const subscribeCorrection=useCallback((fn:()=>void)=>subscribeCorrections(queryClient,fn),[queryClient]);
@@ -289,11 +290,11 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const allocationChoices = useMemo(() => {
     const data = optionData;
     const current = scopedDetail;
-    if (!data || !current) return [];
+    if (!data || !current || !allocationCapacity) return [];
 
     if (current.paymentDirection === 'INBOUND' && current.customerId) {
       return data.clientInvoices
-        .filter((invoice) => invoice.customerId === current.customerId)
+        .filter((invoice) => invoice.customerId === current.customerId && invoice.currencyCode===current.currencyCode && !allocationCapacity.targets.has('CLIENT_INVOICE:'+invoice.id))
         .map((invoice) => ({
           value: 'CLIENT_INVOICE:' + invoice.id,
           label:
@@ -306,7 +307,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     }
     if (current.supplierId) {
       return data.supplierInvoices
-        .filter((invoice) => invoice.supplierId === current.supplierId)
+        .filter((invoice) => invoice.supplierId === current.supplierId && invoice.currencyCode===current.currencyCode && !allocationCapacity.targets.has('SUPPLIER_INVOICE:'+invoice.id))
         .map((invoice) => ({
           value: 'SUPPLIER_INVOICE:' + invoice.id,
           label:
@@ -323,7 +324,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       return data.certifications
         .filter(
           (certification) =>
-            certification.agreement.subcontractorId === current.subcontractorId,
+            certification.agreement.subcontractorId === current.subcontractorId && certification.currencyCode===current.currencyCode && !allocationCapacity.targets.has('SUBCONTRACT_CERTIFICATION:'+certification.id),
         )
         .map((certification) => ({
           value: 'SUBCONTRACT_CERTIFICATION:' + certification.id,
@@ -336,7 +337,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
         }));
     }
     return [];
-  }, [scopedDetail, optionData]);
+  }, [scopedDetail, optionData, allocationCapacity]);
 
   // Only a currently loaded, scoped source can be selected for atomic allocation.
   const initialChoices = useMemo(() => {
@@ -445,6 +446,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     mutationFn: () => {
       const expected=assertReviewedAction('edit');
       if(!allocationChoices.some(choice=>choice.value===allocationTarget))throw new Error('Selected allocation is no longer available.');
+      if(!withinDraftAllocationCapacity(allocationCapacity,allocationAmount))throw new Error('Allocation exceeds the current payment amount or is invalid.');
       const [targetType, targetId] = allocationTarget.split(':', 2) as [
         PaymentAllocationTarget,
         string,
@@ -478,6 +480,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       let input:CorrectionInput|null=null;
       if(mode==='new'){
         const expected=assertReviewedAction('edit');
+        if(!withinDraftAllocationCapacity(allocationCapacity,command.amount,command.allocationId))throw new Error('Correction exceeds the current payment amount or is invalid.');
         const row=scopedDetail!;
         const candidates=command.targetType==='SUPPLIER_INVOICE'?row.supplierAllocations:
           command.targetType==='CLIENT_INVOICE'?row.clientAllocations:row.subcontractAllocations;
@@ -935,6 +938,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
 
               <Divider />
               <Typography variant="subtitle1">Allocations</Typography>
+              {draft ? allocationCapacity ? <Typography variant="body2">Remaining payment amount to allocate: {current.currencyCode} {formatAllocationMinor(allocationCapacity.remaining)} (invoice capacity checked on save)</Typography> : <Alert severity="warning">Current allocation amounts could not be reconciled. Reload before editing.</Alert> : null}
               {pendingCorrection && canRetryCorrection(correctionContext) ? <Alert severity="warning">
                 <Stack spacing={1}>
                   <Typography variant="body2">An allocation correction to {pendingCorrection.amount} {current.currencyCode} has an unconfirmed response. Retry the same request, or refresh and inspect the recorded allocations before discarding it.</Typography>
@@ -1012,14 +1016,14 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                             onChange={event=>setAllocationCorrection(previous=>previous?{...previous,amount:event.target.value}:previous)}
                             inputProps={{inputMode:'decimal'}}/>
                           <Button size="small" variant="contained"
-                            disabled={!allowed('edit')||!allocationCorrection.amount.trim()}
+                            disabled={!allowed('edit')||!withinDraftAllocationCapacity(allocationCapacity,allocationCorrection.amount.trim(),allocation.id)}
                             onClick={()=>replaceAllocation.mutate({mode:'new',command:{...allocationCorrection,amount:allocationCorrection.amount.trim()}})}>
                             Save correction
                           </Button>
                           <Button size="small" disabled={busy} onClick={()=>setAllocationCorrection(null)}>Cancel</Button>
                         </Stack>
                       ) : (
-                        <Button size="small" disabled={!allowed('edit')}
+                        <Button size="small" disabled={!allowed('edit')||!allocationCapacity}
                           onClick={()=>{replaceAllocation.reset();setAllocationCorrection({
                             projectId:current.projectId,paymentId:current.id,allocationId:allocation.id,
                             targetType:allocation.targetType,amount:allocation.amount,
@@ -1074,8 +1078,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                     variant="outlined"
                     disabled={
                       !allowed('edit') ||
-                      !allocationTarget ||
-                      !allocationAmount
+                      !allocationChoices.some(choice=>choice.value===allocationTarget) ||
+                      !withinDraftAllocationCapacity(allocationCapacity,allocationAmount)
                     }
                     onClick={() => addAllocation.mutate()}
                   >

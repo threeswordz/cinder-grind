@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {requirePaymentReceipt as check,requireAllocationCorrectionReceipt as correction,submitCorrection,pendingCorrectionState,discardCorrection,subscribeCorrections} from './payment-command-receipt.ts';
+import {requirePaymentReceipt as check,requireAllocationCorrectionReceipt as correction,submitCorrection,pendingCorrectionState,discardCorrection,subscribeCorrections,readDraftAllocationCapacity,withinDraftAllocationCapacity,formatAllocationMinor} from './payment-command-receipt.ts';
 const expected={projectId:'P',id:'A',companyId:'C'};
 const receipt={data:{...expected,state:'SUBMITTED'}};
 test('exact existing payment identity retains original result and accepts later canonical state on replay',()=>{assert.equal(check(receipt,expected),receipt);const later={data:{...receipt.data,state:'APPROVED'}};assert.equal(check(later,expected),later);});
@@ -58,4 +58,23 @@ test('new correction requires a fresh Draft, exact scope and valid positive deci
  for(const [context,command] of [[ctx({draft:false}),input()],[ctx({paymentId:'B'}),input()],[ctx(),{...input(),amount:'0'}],[ctx(),{...input(),amount:'1.001'}],[ctx(),{...input(),targetType:'UNKNOWN'}]])
   await assert.rejects(submitCorrection({},context,command,()=> 'key',send),/SCOPE_OR_STATE_MISMATCH|INPUT_INVALID/);
  assert.equal(sends,0);
+});
+
+test('draft allocation ceiling uses exact satang and restores only original row capacity when correcting',()=>{
+ const row={state:'DRAFT',amount:'9007199254740993.01',currencyCode:'THB',paymentDirection:'OUTBOUND',
+ supplierId:'S',customerId:null,subcontractorId:null,supplierAllocations:[{id:'OLD',allocatedAmount:'9007199254740992.99',supplierInvoice:{id:'T'}}],clientAllocations:[],subcontractAllocations:[]};
+ const cap=readDraftAllocationCapacity(row);
+ assert.equal(formatAllocationMinor(cap.remaining),'0.02');assert.equal(formatAllocationMinor(cap.allocated),'9007199254740992.99');
+ assert.ok(cap.targets.has('SUPPLIER_INVOICE:T'));
+ assert.equal(withinDraftAllocationCapacity(cap,'0.02'),true);
+ assert.equal(withinDraftAllocationCapacity(cap,'0.03'),false);
+ assert.equal(withinDraftAllocationCapacity(cap,'9007199254740993.01','OLD'),true);
+ assert.equal(withinDraftAllocationCapacity(cap,'9007199254740993.02','OLD'),false);
+ assert.equal(withinDraftAllocationCapacity(cap,'9007199254740992.99','OLD'),false);
+ assert.equal(withinDraftAllocationCapacity(cap,'1','UNKNOWN'),false);
+ for(const invalid of ['0','-1','1.001','1e0',''])assert.equal(withinDraftAllocationCapacity(cap,invalid),false);
+ for(const bad of [{...row,state:'APPROVED'},{...row,amount:'1'},{...row,supplierAllocations:[...row.supplierAllocations,...row.supplierAllocations]},
+  {...row,supplierAllocations:[...row.supplierAllocations,{...row.supplierAllocations[0],id:'OTHER'}]},
+  {...row,paymentDirection:'INBOUND',customerId:'C'},{...row,supplierAllocations:[{...row.supplierAllocations[0],allocatedAmount:'-1'}]}])
+  assert.equal(readDraftAllocationCapacity(bad),null);
 });

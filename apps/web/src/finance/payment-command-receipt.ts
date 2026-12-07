@@ -93,3 +93,43 @@ export async function submitCorrection<R extends {data:Row}>(owner:object,contex
   }
  }
 }
+
+// Exact local payment ceiling only, never a claim about target capacity.
+type AllocationRecord={id:string;allocatedAmount:string};
+type DraftAllocationRead={state:string;amount:string;currencyCode:string;paymentDirection:string;
+ supplierId:string|null;customerId:string|null;subcontractorId:string|null;
+ supplierAllocations:readonly (AllocationRecord&{supplierInvoice:{id:string}})[];
+ clientAllocations:readonly (AllocationRecord&{clientInvoice:{id:string}})[];
+ subcontractAllocations:readonly (AllocationRecord&{subcontractCertification:{id:string}})[]};
+export function readDraftAllocationCapacity(row:DraftAllocationRead){
+ const amount=minor(row.amount);
+ if(row.state!=='DRAFT'||amount===null||amount<=0n||!row.currencyCode)return null;
+ const selected=row.paymentDirection==='INBOUND'&&row.customerId&&!row.supplierId&&!row.subcontractorId?'CLIENT_INVOICE':
+  row.paymentDirection==='OUTBOUND'&&!row.customerId&&row.supplierId&&!row.subcontractorId?'SUPPLIER_INVOICE':
+  row.paymentDirection==='OUTBOUND'&&!row.customerId&&!row.supplierId&&row.subcontractorId?'SUBCONTRACT_CERTIFICATION':null;
+ if(!selected||!Array.isArray(row.supplierAllocations)||!Array.isArray(row.clientAllocations)||!Array.isArray(row.subcontractAllocations))return null;
+ const amounts=new Map<string,bigint>(),targets=new Set<string>();
+ const rows=[
+  ...row.supplierAllocations.map(a=>({id:a?.id,amount:a?.allocatedAmount,type:'SUPPLIER_INVOICE',targetId:a?.supplierInvoice?.id})),
+  ...row.clientAllocations.map(a=>({id:a?.id,amount:a?.allocatedAmount,type:'CLIENT_INVOICE',targetId:a?.clientInvoice?.id})),
+  ...row.subcontractAllocations.map(a=>({id:a?.id,amount:a?.allocatedAmount,type:'SUBCONTRACT_CERTIFICATION',targetId:a?.subcontractCertification?.id})),
+ ];
+ let total=0n;
+ for(const entry of rows){
+  const units=minor(entry.amount),target=entry.type+':'+entry.targetId;
+  if(!entry.id||!entry.targetId||entry.type!==selected||units===null||units<=0n||amounts.has(entry.id)||targets.has(target))return null;
+  amounts.set(entry.id,units);targets.add(target);total+=units;
+ }
+ if(total>amount)return null;
+ return {remaining:amount-total,allocated:total,amounts,targets};
+}
+export function withinDraftAllocationCapacity(capacity:ReturnType<typeof readDraftAllocationCapacity>,value:string,replaceId?:string){
+ const amount=minor(value);
+ if(!capacity||amount===null||amount<=0n)return false;
+ if(replaceId!==undefined){
+  const previous=capacity.amounts.get(replaceId);
+  return previous!==undefined&&amount!==previous&&amount<=capacity.remaining+previous;
+ }
+ return amount<=capacity.remaining;
+}
+export function formatAllocationMinor(value:bigint){return (value/100n).toString()+'.'+(value%100n).toString().padStart(2,'0');}
