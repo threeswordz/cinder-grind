@@ -405,7 +405,16 @@ const financeHrSourceDelta=[
   "deploy/uat/hr06-r16-office-source-browser-fixture.tsx"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',customerReceiptRegisterIntegrated,financeHrSourceCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),financeHrSourceDelta);
-assert.equal(git('diff','--no-renames','--name-only',financeHrSourceCandidate,'HEAD','--',...b4Paths),'');
+assert.equal(git('diff','--no-renames','--name-only',financeHrSourceCandidate,'1a00f5eda63511186010a0c4d1b18a86b6ef0f91','--',...b4Paths),'');
+const uncachedEvidenceCandidate='1de5b4d2f537dcf6691c6cb104b9ea4f55b700fb';
+const uncachedEvidenceDelta=[
+  "apps/web/src/api/finance.ts",
+  "apps/web/src/hr/HrAttendanceAllocationsPanel.tsx",
+  "deploy/uat/finance-payment-run-history-browser-fixture.tsx",
+  "deploy/uat/finance-payment-run-history-browser.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only','1a00f5eda63511186010a0c4d1b18a86b6ef0f91',uncachedEvidenceCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),uncachedEvidenceDelta);
+assert.equal(git('diff','--no-renames','--name-only',uncachedEvidenceCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
