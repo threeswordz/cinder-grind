@@ -518,7 +518,16 @@ const financeHrCompanyDelta=[
   "apps/web/src/finance/finance-balance-summary.test.mjs"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',paymentDecimalCorrectionCandidate,financeHrCompanySuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),financeHrCompanyDelta);
-assert.equal(git('diff','--no-renames','--name-only',financeHrCompanySuccessor,'HEAD','--',...b4Paths),'');
+const financeScopedBalancesCandidate='429a1bd040d997898843c00cafaaa7d877de50f4';
+const financeScopedBalancesDelta=[
+  "apps/api/src/finance/client-invoice.service.ts",
+  "apps/api/src/finance/finance.service.ts",
+  "apps/api/src/finance/invoice-export-integrity.test.mjs",
+  "apps/api/src/finance/invoice-export-integrity.ts",
+  "apps/api/src/finance/supplier-payment-evidence.test.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',financeHrCompanySuccessor,financeScopedBalancesCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),financeScopedBalancesDelta);
+assert.equal(git('diff','--no-renames','--name-only',financeScopedBalancesCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
