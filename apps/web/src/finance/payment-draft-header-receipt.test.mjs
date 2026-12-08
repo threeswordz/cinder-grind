@@ -13,3 +13,14 @@ test('stale, malformed or substituted values never acknowledge the save',()=>{
   assert.throws(()=>check({data:{...row,...patch}},command),/could not be confirmed/);
  assert.throws(()=>check({data:{...row,paymentDate:'2026-02-30'}},{...command,paymentDate:'2026-02-30'}),/could not be confirmed/);
 });
+
+test('accepted decimal spellings acknowledge only the same exact canonical amount',()=>{
+ for(const [input,amount] of [['.50','0.50'],['01.00','1.00'],['+1.','1.00'],['1.000','1.00'],['5e-1','0.50'],['900719925474099301e-2','9007199254740993.01']]){
+  const receipt={data:{...row,amount}};
+  assert.equal(check(receipt,{...command,amount:input}),receipt);
+ }
+ for(const input of ['.501','1e-3','1e99999999999999999999','10000000000000000','-1','0','NaN','Infinity','1x']){
+  assert.throws(()=>check({data:{...row,amount:'1.00'}},{...command,amount:input}),/could not be confirmed/);
+ }
+ assert.throws(()=>check({data:{...row,amount:'0.51'}},{...command,amount:'.50'}),/could not be confirmed/);
+});
