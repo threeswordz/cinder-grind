@@ -1013,11 +1013,19 @@ test('V0.6-B Client Invoice preserves scope, maker-checker, retained history and
       { auth: makerAuth },
       draft.id,
       { invoiceDate: new Date('2026-10-15T00:00:00.000Z') },
+      draft.reviewPin,
     );
     assert.equal(
       samePeriodDateEdit.invoiceDate.toISOString().slice(0, 10),
       '2026-10-15',
     );
+    assert.match(draft.reviewPin,/^[a-f0-9]{64}$/);
+    assert.notEqual(samePeriodDateEdit.reviewPin,draft.reviewPin);
+    const staleInvoiceKey=randomUUID();
+    await assert.rejects(()=>clientFinance.update({auth:makerAuth},draft.id,{dueDate:new Date('2026-10-30T00:00:00Z')},draft.reviewPin),e=>e instanceof ConflictException&&JSON.stringify(e.getResponse()).includes('CLIENT_INVOICE_REVIEW_STALE'));
+    await assert.rejects(()=>clientFinance.submit({auth:makerAuth},draft.id,clientWorkflow.workflowCode,staleInvoiceKey,draft.reviewPin),e=>e instanceof ConflictException&&JSON.stringify(e.getResponse()).includes('CLIENT_INVOICE_REVIEW_STALE'));
+    assert.equal((await clientFinance.get(makerAuth,draft.id)).reviewPin,samePeriodDateEdit.reviewPin);
+    assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,actionKey:staleInvoiceKey}}),0);
     await assert.rejects(
       () =>
         clientFinance.update(

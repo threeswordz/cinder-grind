@@ -232,6 +232,10 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   const apTotals=apRows?summarizeFinanceBalances(apRows):null;
   const arTotals=arRows?summarizeFinanceBalances(arRows):null;
 
+  const requireReviewPin=(row:ClientInvoiceDetail)=>{
+    if(typeof row.reviewPin!=='string'||!/^[a-f0-9]{64}$/.test(row.reviewPin))throw Error('Current invoice review evidence is unavailable. Refresh and review again.');
+    return row.reviewPin;
+  };
   const refresh = async (id = invoiceId,scope=projectId) => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['v06b-client-invoices', scope] }),
@@ -265,7 +269,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   const saveHeader = useMutation({
     mutationFn: () => {
       const expected=reviewedAction('edit');
-      return clientFinanceApi.update(expected.id,{invoiceDate:headerInvoiceDate,dueDate:headerDueDate||null}).then(result=>requireClientInvoiceReceipt(result,expected));
+      return clientFinanceApi.update(expected.id,{invoiceDate:headerInvoiceDate,dueDate:headerDueDate||null,expectedReviewPin:requireReviewPin(expected)}).then(result=>requireClientInvoiceReceipt(result,expected));
     },
     onSuccess: result => refresh(result.data.id,result.data.projectId),
   });
@@ -302,11 +306,13 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   const submit = useMutation({
     mutationFn: () => {
       const expected=reviewedAction('submit');
+      const expectedReviewPin=requireReviewPin(expected);
       if(!workflowRows?.some(w=>w.workflowCode===workflowCode))throw Error('Current approval workflow is unavailable.');
       const signature = JSON.stringify([
         'client-invoice',
         'submit',
         invoiceId,
+        expectedReviewPin,
         workflowCode,
       ]);
       workflowActionSignature.current = signature;
@@ -314,6 +320,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         invoiceId,
         workflowCode,
         retryActionKey(signature),
+        expectedReviewPin,
       ).then(result=>requireClientInvoiceReceipt(result,expected));
     },
     onSuccess: async result => {
@@ -325,10 +332,12 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   const approve = useMutation({
     mutationFn: () => {
       const expected=reviewedAction('approve');
+      const expectedReviewPin=requireReviewPin(expected);
       const signature = JSON.stringify([
         'client-invoice',
         'approve',
         invoiceId,
+        expectedReviewPin,
         comment || null,
       ]);
       workflowActionSignature.current = signature;
@@ -336,6 +345,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         invoiceId,
         retryActionKey(signature),
         comment || null,
+        expectedReviewPin,
       ).then(result=>requireClientInvoiceReceipt(result,expected));
     },
     onSuccess: async result => {
@@ -348,10 +358,12 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   const reject = useMutation({
     mutationFn: () => {
       const expected=reviewedAction('reject');
+      const expectedReviewPin=requireReviewPin(expected);
       const signature = JSON.stringify([
         'client-invoice',
         'reject',
         invoiceId,
+        expectedReviewPin,
         comment || null,
       ]);
       workflowActionSignature.current = signature;
@@ -359,6 +371,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         invoiceId,
         retryActionKey(signature),
         comment || null,
+        expectedReviewPin,
       ).then(result=>requireClientInvoiceReceipt(result,expected));
     },
     onSuccess: async result => {
@@ -396,6 +409,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
     approve.isPending ||
     reject.isPending;
   const reviewed=!!current&&reviewedDraft===current;
+  const reviewPinReady=reviewed&&typeof current?.reviewPin==='string'&&/^[a-f0-9]{64}$/.test(current.reviewPin);
   const mutationError =
     createInvoice.error ||
     saveHeader.error ||
@@ -625,7 +639,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                   sx={{ flex: 1 }}
                 />
                 {canEdit && isDraft ? (
-                  <Button disabled={busy||!reviewed} onClick={() => saveHeader.mutate()}>
+                  <Button disabled={busy||!reviewPinReady} onClick={() => saveHeader.mutate()}>
                     Save header
                   </Button>
                 ) : null}
@@ -731,7 +745,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                   </TextField>
                   <Button
                     variant="contained"
-                    disabled={busy||!reviewed||!workflowRows?.some(w=>w.workflowCode===workflowCode)}
+                    disabled={busy||!reviewPinReady||!workflowRows?.some(w=>w.workflowCode===workflowCode)}
                     onClick={() => submit.mutate()}
                   >
                     Submit
@@ -752,7 +766,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                     {canApprove ? (
                       <Button
                         variant="contained"
-                        disabled={busy||!reviewed}
+                        disabled={busy||!reviewPinReady}
                         onClick={() => approve.mutate()}
                       >
                         Approve
@@ -761,7 +775,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                     {canReject ? (
                       <Button
                         color="error"
-                        disabled={busy||!reviewed}
+                        disabled={busy||!reviewPinReady}
                         onClick={() => reject.mutate()}
                       >
                         Reject

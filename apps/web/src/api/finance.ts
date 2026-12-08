@@ -318,6 +318,7 @@ export type ClientInvoiceDetail = Omit<
   ClientInvoiceListItem,
   'approvalInstance' | '_count'
 > & {
+  reviewPin?:string;
   project: FinanceProject;
   createdBy: { id: string; displayName: string };
   submittedBy: { id: string; displayName: string } | null;
@@ -414,7 +415,7 @@ export const clientFinanceApi = {
     ),
   update: (
     invoiceId: string,
-    body: Partial<{ invoiceDate: string; dueDate: string | null }>,
+    body: Partial<{ invoiceDate: string; dueDate: string | null; expectedReviewPin:string }>,
   ) =>
     apiRequest<Data<ClientInvoiceDetail>>('/finance/client-invoices/' + invoiceId, {
       method: 'PATCH',
@@ -435,20 +436,20 @@ export const clientFinanceApi = {
       '/finance/client-invoice-items/' + itemId,
       { method: 'DELETE' },
     ),
-  submit: (invoiceId: string, workflowCode: string, actionKey: string) =>
+  submit: (invoiceId: string, workflowCode: string, actionKey: string, expectedReviewPin?:string) =>
     postAction<ClientInvoiceDetail>(
       '/finance/client-invoices/' + invoiceId + '/submit',
-      { workflowCode, actionKey },
+      { workflowCode, actionKey, ...(expectedReviewPin===undefined?{}:{expectedReviewPin}) },
     ),
-  approve: (invoiceId: string, actionKey: string, comment?: string | null) =>
+  approve: (invoiceId: string, actionKey: string, comment?: string | null, expectedReviewPin?:string) =>
     postAction<ClientInvoiceDetail>(
       '/finance/client-invoices/' + invoiceId + '/approve',
-      { actionKey, comment: comment ?? null },
+      { actionKey, comment: comment ?? null, ...(expectedReviewPin===undefined?{}:{expectedReviewPin}) },
     ),
-  reject: (invoiceId: string, actionKey: string, comment?: string | null) =>
+  reject: (invoiceId: string, actionKey: string, comment?: string | null, expectedReviewPin?:string) =>
     postAction<ClientInvoiceDetail>(
       '/finance/client-invoices/' + invoiceId + '/reject',
-      { actionKey, comment: comment ?? null },
+      { actionKey, comment: comment ?? null, ...(expectedReviewPin===undefined?{}:{expectedReviewPin}) },
     ),
   accountsReceivable: (projectId: string) =>
     apiRequest<Data<AccountsReceivableRow[]>>(
