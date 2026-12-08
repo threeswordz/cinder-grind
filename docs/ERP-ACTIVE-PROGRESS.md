@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 9 Dec 2026 SGT — PR #499 governed integration PASS; 570h remaining
+
+**574h → 570h provisional** (4h verified estimated remaining effort retired; 519h across 60 planning rows + 51h reserve). ACC-04 34.25→31.25h; HR-04 conditional 53.5→52.5h (separate residual 55.5→54.5h). Finance 224.75→221.75h; HR 93.75→92.75h. Distinct add/remove allocation command custody and browser recovery, decimal-compatible receipt acknowledgment and selected overtime revision identity consistency. No duplicate editing/replacement credit, actual bank settlement, payable calculation or formal acceptance. Gap to 500h: **70h**. Deadline RED.
+
+[PR #499](https://github.com/threeswordz/cinder-grind/pull/499), [full CI](https://github.com/threeswordz/cinder-grind/actions/runs/48019000865) 47/47, [independent DEC022](https://github.com/threeswordz/cinder-grind/pull/499#issuecomment-7510190255) clean, [main](https://github.com/threeswordz/cinder-grind/commit/ec5ea40fde8d1b2874796bdd83b30424194809f2), [automatic DEC053](https://github.com/threeswordz/cinder-grind/actions/runs/48100131286) PASS, receipt artifact 16183674298, full fallback skipped. Successor 6095c74f forward reconciled, 19 paths including historical binding, new AP/AR scope guard exact helper 5/5 PASS and strict TypeScript PASS; full application/native/independent review pending. No duplicate CI, Mac, real posting/payroll or Production. Actual labor unknown.
+
 ## 8 Dec 2026 SGT — PR #498 governed integration PASS; 574h remaining
 
 **579h → 574h provisional** (5h estimated retirement; 523h across 60 planning rows + 51h reserve). ACC-02 29.5→28.75h, ACC-04 37.25→34.25h, ACC-06 21.25→20.75h, HR-04 conditional 54.25→53.5h (separate residual 56.25→55.5h). Finance 229→224.75h; HR 94.5→93.75h. Distinct supplier invoice approval readback, atomic allocation correction/replay, pinned draft header editing, asset readback and selected payroll evidence only. No duplicate prior credit, unmerged successor credit, actual posting, payroll computation or formal acceptance. Gap to 550h: **24h**. Deadline RED.
