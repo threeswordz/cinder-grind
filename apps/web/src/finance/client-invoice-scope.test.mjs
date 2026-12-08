@@ -33,3 +33,18 @@ test('unchanged background read preserves the same reviewed draft without granti
  for(const changed of [{...next,reviewPin:'b'.repeat(64)},{...next,reviewPin:undefined},{...next,reviewPin:'bad'},{...next,id:'J'},{...next,companyId:'D'},{...next,projectId:'Q'},{...next,customerId:'V'},{...next,state:'SUBMITTED'}])assert.equal(sameReview(saved,changed),false);
  assert.equal(sameReview(null,next),false);
 });
+
+import {currentSupplierInvoice as supplierDetail,sameSupplierInvoiceReview as sameSupplierReview} from './supplier-invoice-scope.ts';
+test('supplier detail requires current authorized scope; equivalent refreshed pin retains draft identity',()=>{
+ const listed={id:'S',companyId:'C',projectId:'P',supplierId:'V',supplier:{id:'V'},state:'DRAFT'};
+ const item={id:'L',companyId:'C',projectId:'P',supplierInvoiceId:'S'};
+ const first={...listed,project:{id:'P'},items:[item],reviewPin:'a'.repeat(64)};
+ const read=(value,patch={})=>supplierDetail({...query(value),...patch},true,'P','S',listed);
+ assert.equal(read(first),first);
+ assert.equal(sameSupplierReview(first,read({...first,items:[{...item}]})),true);
+ for(const patch of [{isFetching:true},{isPaused:true},{isSuccess:false}]){assert.equal(read(first,patch),undefined);assert.equal(sameSupplierReview(first,read(first,patch)),false);}
+ assert.equal(supplierDetail(query(first),false,'P','S',listed),undefined);
+ assert.equal(supplierDetail(query(first),true,'P','S',undefined),undefined);
+ for(const row of [{...first,companyId:'other'},{...first,projectId:'other'},{...first,supplierId:'other'},{...first,items:[{...item,supplierInvoiceId:'other'}]},{...first,items:[item,item]}])assert.equal(read(row),undefined);
+ for(const row of [{...first,reviewPin:'b'.repeat(64)},{...first,reviewPin:undefined},{...first,state:'SUBMITTED'}])assert.equal(sameSupplierReview(first,read(row)),false);
+});
