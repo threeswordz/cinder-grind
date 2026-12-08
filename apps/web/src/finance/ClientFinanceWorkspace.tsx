@@ -17,7 +17,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '../api/client';
 import {freshPaymentRead} from './payment-action-context';
-import {currentClientInvoiceRegister,currentClientInvoiceDetail,clientInvoiceAction,requireClientInvoiceReceipt} from './client-invoice-scope';
+import {currentClientInvoiceRegister,currentClientInvoiceDetail,clientInvoiceAction,requireClientInvoiceReceipt,sameClientInvoiceReview} from './client-invoice-scope';
 import {currentFinanceBalanceRows,summarizeFinanceBalances,summarizeFinanceAging} from './finance-balance-summary';
 import {
   ClientInvoiceItem,
@@ -181,7 +181,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
 
   const current=currentClientInvoiceDetail(detail,canView&&!!selectedProject,projectId,invoiceId,listedInvoice);
   useEffect(() => {
-    if (!current) return;
+    if (!current || reviewedDraft===current || sameClientInvoiceReview(reviewedDraft,current)) return;
     setReviewedDraft(current);
     setHeaderInvoiceDate(dateValue(current.invoiceDate));
     setHeaderDueDate(dateValue(current.dueDate));
@@ -193,7 +193,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         ]),
       ),
     );
-  }, [current]);
+  }, [current,reviewedDraft]);
 
   const workflows = useQuery({
     queryKey: ['v06b-client-workflows'],
@@ -210,7 +210,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   const balanceProjectReadable=!!selectedProject;
   const createReady=canView&&canCreate&&selectedProject?.isActive===true&&!!currentOptions?.customers.some(c=>c.id===customerId);
   const reviewedAction=(action:'edit'|'submit'|'approve'|'reject')=>{
-    if(!current||reviewedDraft!==current||!clientInvoiceAction(current,permissions,action))throw Error('Current invoice evidence is unavailable. Refresh and review again.');
+    if(!current||!sameClientInvoiceReview(reviewedDraft,current)||!clientInvoiceAction(current,permissions,action))throw Error('Current invoice evidence is unavailable. Refresh and review again.');
     return current;
   };
   const ap = useQuery({
@@ -408,7 +408,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
     submit.isPending ||
     approve.isPending ||
     reject.isPending;
-  const reviewed=!!current&&reviewedDraft===current;
+  const reviewed=sameClientInvoiceReview(reviewedDraft,current);
   const reviewPinReady=reviewed&&typeof current?.reviewPin==='string'&&/^[a-f0-9]{64}$/.test(current.reviewPin);
   const mutationError =
     createInvoice.error ||

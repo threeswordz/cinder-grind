@@ -24,3 +24,10 @@ export function clientInvoiceAction(row:Identity|undefined,permissions:readonly 
 export function requireClientInvoiceReceipt<T extends {data:Detail}>(result:T,expected:Identity):T{
  if(!result?.data||!validDetail(result.data,expected))throw Error('CLIENT_INVOICE_RECEIPT_SCOPE_MISMATCH');return result;
 }
+
+/** A background read can temporarily withhold current evidence; only a valid,
+ * identical persisted review version may preserve an existing editable draft.
+ * The caller must still require a fresh current row for every action. */
+export function sameClientInvoiceReview(previous:(Identity&{reviewPin?:string|null})|null|undefined,current:(Identity&{reviewPin?:string|null})|null|undefined):boolean{
+ return !!previous&&!!current&&typeof current.reviewPin==='string'&&/^[a-f0-9]{64}$/.test(current.reviewPin)&&previous.reviewPin===current.reviewPin&&previous.id===current.id&&previous.companyId===current.companyId&&previous.projectId===current.projectId&&previous.customerId===current.customerId&&previous.state===current.state;
+}
