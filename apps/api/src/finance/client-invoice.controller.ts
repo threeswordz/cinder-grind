@@ -127,7 +127,7 @@ export class ClientInvoiceController {
   @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
   @RequirePermissions('finance.client_invoice.edit')
   async addLine(@Req() r:AuthenticatedRequest,@Param('invoiceId',new ParseUUIDPipe({version:'4'})) invoiceId:string,@Body() body:unknown) {
-    return {data:await this.service.addLine(contextOf(r),invoiceId,line(body))};
+    const x=financeObject(body); return {data:await this.service.addLine(contextOf(r),invoiceId,line(x),reviewPin(x))};
   }
 
   @Patch('client-invoice-items/:itemId')
@@ -137,14 +137,15 @@ export class ClientInvoiceController {
     const x=financeObject(body); const data={
       ...(x.description!==undefined?{description:financeString(x,'description',500)}:{}),
       ...(x.amount!==undefined?{amount:financePositiveDecimal(x,'amount')}:{}),
-    }; financeNonEmpty(data); return {data:await this.service.updateLine(contextOf(r),itemId,data)};
+    }; financeNonEmpty(data); return {data:await this.service.updateLine(contextOf(r),itemId,data,reviewPin(x))};
   }
 
   @Delete('client-invoice-items/:itemId')
   @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
   @RequirePermissions('finance.client_invoice.edit')
-  async deleteLine(@Req() r:AuthenticatedRequest,@Param('itemId',new ParseUUIDPipe({version:'4'})) itemId:string) {
-    return {data:await this.service.deleteLine(contextOf(r),itemId)};
+  async deleteLine(@Req() r:AuthenticatedRequest,@Param('itemId',new ParseUUIDPipe({version:'4'})) itemId:string,@Body() body?:unknown) {
+    const expected=body===undefined?undefined:reviewPin(financeObject(body));
+    return {data:await this.service.deleteLine(contextOf(r),itemId,expected)};
   }
 
   @Post('client-invoices/:invoiceId/submit')

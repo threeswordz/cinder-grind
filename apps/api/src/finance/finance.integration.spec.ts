@@ -1099,6 +1099,32 @@ test('V0.6-B Client Invoice preserves scope, maker-checker, retained history and
         dateRaceAfter.dueDate.getTime() >= dateRaceAfter.invoiceDate.getTime(),
     );
 
+    // Exact review pins serialize draft line editing without inventing a new
+    // financial policy. A stale command must leave both lines and totals intact.
+    const pinnedLineBase=await clientFinance.get(makerAuth,dateRaceDraft.id);
+    const pinnedLineRace=await Promise.allSettled([
+      clientFinance.addLine({auth:makerAuth},dateRaceDraft.id,{description:'Reviewed addition A',amount:new Decimal('1.00')},pinnedLineBase.reviewPin),
+      clientFinance.addLine({auth:makerAuth},dateRaceDraft.id,{description:'Reviewed addition B',amount:new Decimal('2.00')},pinnedLineBase.reviewPin),
+    ]);
+    assert.equal(pinnedLineRace.filter(result=>result.status==='fulfilled').length,1);
+    const staleLineRace=pinnedLineRace.find(result=>result.status==='rejected');
+    assert.ok(staleLineRace?.status==='rejected'&&staleLineRace.reason instanceof ConflictException&&JSON.stringify(staleLineRace.reason.getResponse()).includes('CLIENT_INVOICE_REVIEW_STALE'));
+    const pinnedLineAdded=await clientFinance.get(makerAuth,dateRaceDraft.id);
+    const addedLine=pinnedLineAdded.items.find(line=>!pinnedLineBase.items.some(old=>old.id===line.id));
+    assert.ok(addedLine);
+    assert.notEqual(pinnedLineAdded.reviewPin,pinnedLineBase.reviewPin);
+    const isStaleReview=(error:unknown)=>error instanceof ConflictException&&JSON.stringify(error.getResponse()).includes('CLIENT_INVOICE_REVIEW_STALE');
+    await assert.rejects(()=>clientFinance.updateLine({auth:makerAuth},addedLine.id,{description:'Stale change'},pinnedLineBase.reviewPin),isStaleReview);
+    await assert.rejects(()=>clientFinance.deleteLine({auth:makerAuth},addedLine.id,pinnedLineBase.reviewPin),isStaleReview);
+    assert.equal((await clientFinance.get(makerAuth,dateRaceDraft.id)).reviewPin,pinnedLineAdded.reviewPin);
+    const pinnedLineEdited=await clientFinance.updateLine({auth:makerAuth},addedLine.id,{description:'Reviewed edit',amount:new Decimal('3.00')},pinnedLineAdded.reviewPin);
+    assert.notEqual(pinnedLineEdited.reviewPin,pinnedLineAdded.reviewPin);
+    assert.equal(pinnedLineEdited.totalAmount.toFixed(2),'9.00');
+    await assert.rejects(()=>clientFinance.deleteLine({auth:makerAuth},addedLine.id,pinnedLineAdded.reviewPin),isStaleReview);
+    const pinnedLineRemoved=await clientFinance.deleteLine({auth:makerAuth},addedLine.id,pinnedLineEdited.reviewPin);
+    assert.equal(pinnedLineRemoved.totalAmount.toFixed(2),'6.00');
+    assert.equal(pinnedLineRemoved.items.length,1);
+
     const lineSubmissionRaceDraft = await clientFinance.create(
       { auth: makerAuth },
       project.id,

@@ -385,11 +385,12 @@ export class ClientInvoiceService {
     });
   }
 
-  async addLine(context: AuditContext, invoiceId: string, input: ClientInvoiceLineInput) {
+  async addLine(context: AuditContext, invoiceId: string, input: ClientInvoiceLineInput, expectedReviewPin?:string) {
     this.assertLine(input);
     return this.prisma.$transaction(async (tx) => {
       await this.visible(context.auth, invoiceId, tx);
       await this.lock(context.auth.companyId, invoiceId, tx);
+      if(expectedReviewPin!==undefined)this.assertReviewPin(await this.visible(context.auth,invoiceId,tx),expectedReviewPin);
       const current = await tx.clientInvoice.findFirst({
         where: { id: invoiceId, companyId: context.auth.companyId },
       });
@@ -405,12 +406,13 @@ export class ClientInvoiceService {
     });
   }
 
-  async updateLine(context: AuditContext, itemId: string, input: ClientInvoiceLineUpdate) {
+  async updateLine(context: AuditContext, itemId: string, input: ClientInvoiceLineUpdate, expectedReviewPin?:string) {
     return this.prisma.$transaction(async (tx) => {
       const visibleItem = await tx.clientInvoiceItem.findFirst({ where: { id: itemId, clientInvoice: { companyId: context.auth.companyId } } });
       if (!visibleItem) throw this.notFound();
       await this.access.assertAccess(context.auth, visibleItem.projectId, tx);
       await this.lock(context.auth.companyId, visibleItem.clientInvoiceId, tx);
+      if(expectedReviewPin!==undefined)this.assertReviewPin(await this.visible(context.auth,visibleItem.clientInvoiceId,tx),expectedReviewPin);
       const item = await tx.clientInvoiceItem.findFirst({
         where: { id: itemId, clientInvoice: { companyId: context.auth.companyId } },
         include: { clientInvoice: true },
@@ -428,12 +430,13 @@ export class ClientInvoiceService {
     });
   }
 
-  async deleteLine(context: AuditContext, itemId: string) {
+  async deleteLine(context: AuditContext, itemId: string, expectedReviewPin?:string) {
     return this.prisma.$transaction(async (tx) => {
       const visibleItem = await tx.clientInvoiceItem.findFirst({ where: { id: itemId, clientInvoice: { companyId: context.auth.companyId } } });
       if (!visibleItem) throw this.notFound();
       await this.access.assertAccess(context.auth, visibleItem.projectId, tx);
       await this.lock(context.auth.companyId, visibleItem.clientInvoiceId, tx);
+      if(expectedReviewPin!==undefined)this.assertReviewPin(await this.visible(context.auth,visibleItem.clientInvoiceId,tx),expectedReviewPin);
       const item = await tx.clientInvoiceItem.findFirst({
         where: { id: itemId, clientInvoice: { companyId: context.auth.companyId } },
         include: { clientInvoice: true },

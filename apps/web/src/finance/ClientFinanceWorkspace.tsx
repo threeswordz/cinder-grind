@@ -278,7 +278,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
     mutationFn: ({id,line}:{id:string;line:LineDraft})=>{
       const expected=reviewedAction('edit');
       if(!expected.items.some(item=>item.id===id))throw Error('Current invoice line is unavailable.');
-      return clientFinanceApi.updateLine(id,lineInput(line)).then(result=>requireClientInvoiceReceipt(result,expected));
+      return clientFinanceApi.updateLine(id,{...lineInput(line),expectedReviewPin:requireReviewPin(expected)}).then(result=>requireClientInvoiceReceipt(result,expected));
     },
     onSuccess: result => refresh(result.data.id,result.data.projectId),
   });
@@ -286,7 +286,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   const addLine = useMutation({
     mutationFn: () => {
       const expected=reviewedAction('edit');
-      return clientFinanceApi.addLine(expected.id,lineInput(newLine)).then(result=>requireClientInvoiceReceipt(result,expected));
+      return clientFinanceApi.addLine(expected.id,{...lineInput(newLine),expectedReviewPin:requireReviewPin(expected)}).then(result=>requireClientInvoiceReceipt(result,expected));
     },
     onSuccess: async result => {
       setNewLine(emptyLine());
@@ -298,7 +298,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
     mutationFn: (id:string)=>{
       const expected=reviewedAction('edit');
       if(!expected.items.some(item=>item.id===id))throw Error('Current invoice line is unavailable.');
-      return clientFinanceApi.deleteLine(id).then(result=>requireClientInvoiceReceipt(result,expected));
+      return clientFinanceApi.deleteLine(id,requireReviewPin(expected)).then(result=>requireClientInvoiceReceipt(result,expected));
     },
     onSuccess: result => refresh(result.data.id,result.data.projectId),
   });
@@ -624,7 +624,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                   type="date"
                   label="Invoice date"
                   value={headerInvoiceDate}
-                  disabled={busy||!reviewed||!canEdit||!isDraft}
+                  disabled={busy||!reviewPinReady||!canEdit||!isDraft}
                   onChange={(event) => setHeaderInvoiceDate(event.target.value)}
                   InputLabelProps={{ shrink: true }}
                   sx={{ flex: 1 }}
@@ -633,7 +633,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                   type="date"
                   label="Due date"
                   value={headerDueDate}
-                  disabled={busy||!reviewed||!canEdit||!isDraft}
+                  disabled={busy||!reviewPinReady||!canEdit||!isDraft}
                   onChange={(event) => setHeaderDueDate(event.target.value)}
                   InputLabelProps={{ shrink: true }}
                   sx={{ flex: 1 }}
@@ -645,6 +645,8 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                 ) : null}
               </Stack>
 
+              <Button disabled={busy} onClick={()=>void refresh(current.id,current.projectId)}>Refresh invoice review</Button>
+              {!reviewPinReady?<Alert severity="warning">Current invoice review evidence is unavailable. Refresh before changing this invoice.</Alert>:null}
               <Divider />
               <Typography variant="subtitle1">Retained invoice lines</Typography>
               {current.items.map((line) => {
@@ -657,7 +659,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                     <TextField
                       label={'Line ' + line.lineNo + ' description'}
                       value={draft.description}
-                      disabled={busy||!reviewed||!canEdit||!isDraft}
+                      disabled={busy||!reviewPinReady||!canEdit||!isDraft}
                       onChange={(event) =>
                         setLineDrafts((all) => ({
                           ...all,
@@ -669,7 +671,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                     <TextField
                       label="Amount"
                       value={draft.amount}
-                      disabled={busy||!reviewed||!canEdit||!isDraft}
+                      disabled={busy||!reviewPinReady||!canEdit||!isDraft}
                       onChange={(event) =>
                         setLineDrafts((all) => ({
                           ...all,
@@ -681,14 +683,14 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                     {canEdit && isDraft ? (
                       <>
                         <Button
-                          disabled={busy||!reviewed}
+                          disabled={busy||!reviewPinReady}
                           onClick={() => saveLine.mutate({ id: line.id, line: draft })}
                         >
                           Save
                         </Button>
                         <Button
                           color="error"
-                          disabled={busy||!reviewed}
+                          disabled={busy||!reviewPinReady}
                           onClick={() => deleteLine.mutate(line.id)}
                         >
                           Delete
@@ -718,7 +720,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                     sx={{ flex: 1 }}
                   />
                   <Button
-                    disabled={busy || !reviewed || !newLine.description.trim() || !newLine.amount}
+                    disabled={busy || !reviewPinReady || !newLine.description.trim() || !newLine.amount}
                     onClick={() => addLine.mutate()}
                   >
                     Add line

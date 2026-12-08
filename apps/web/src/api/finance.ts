@@ -421,20 +421,20 @@ export const clientFinanceApi = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
-  addLine: (invoiceId: string, body: ClientInvoiceLineInput) =>
+  addLine: (invoiceId: string, body: ClientInvoiceLineInput & {expectedReviewPin?:string}) =>
     postAction<ClientInvoiceDetail>(
       '/finance/client-invoices/' + invoiceId + '/items',
       body,
     ),
-  updateLine: (itemId: string, body: Partial<ClientInvoiceLineInput>) =>
+  updateLine: (itemId: string, body: Partial<ClientInvoiceLineInput> & {expectedReviewPin?:string}) =>
     apiRequest<Data<ClientInvoiceDetail>>(
       '/finance/client-invoice-items/' + itemId,
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
-  deleteLine: (itemId: string) =>
+  deleteLine: (itemId: string, expectedReviewPin?:string) =>
     apiRequest<Data<ClientInvoiceDetail>>(
       '/finance/client-invoice-items/' + itemId,
-      { method: 'DELETE' },
+      { method: 'DELETE', ...(expectedReviewPin===undefined?{}:{body:JSON.stringify({expectedReviewPin})}) },
     ),
   submit: (invoiceId: string, workflowCode: string, actionKey: string, expectedReviewPin?:string) =>
     postAction<ClientInvoiceDetail>(
