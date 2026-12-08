@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {clientInvoiceReviewPin as pin,clientInvoiceReviewReplayPayload as payload} from './client-invoice-review-pin.ts';
+const date=new Date('2026-12-08T00:00:00Z');
+const line=(id,lineNo)=>({id,companyId:'C',projectId:'P',clientInvoiceId:'I',lineNo,description:'Work',amount:'12.34'});
+const row=()=>({id:'I',companyId:'C',projectId:'P',customerId:'U',clientInvoiceNumber:'CI2612-001',currencyCode:'THB',state:'DRAFT',invoiceDate:date,dueDate:null,totalAmount:'24.68',updatedAt:date,createdByUserId:'M',approvalInstanceId:null,items:[line('L1',1),line('L2',2)],approvalInstance:null});
+test('review pin is deterministic and independent of line query ordering',()=>{const a=row(),b=row();b.items.reverse();assert.match(pin(a),/^[a-f0-9]{64}$/);assert.equal(pin(a),pin(b));});
+test('changed scope, invoice dates, line content or exact amount invalidates the reviewed invoice',()=>{const a=row();for(const mutate of [b=>b.projectId='OTHER',b=>b.customerId='OTHER',b=>b.dueDate=date,b=>b.items[0].amount='12.35',b=>b.items[0].description='Different',b=>b.items[0].lineNo=3,b=>b.items.pop(),b=>b.totalAmount='24.69']){const b=row();mutate(b);assert.notEqual(pin(a),pin(b));}});
+test('approval step and retained decision evidence change the pin even with identical header timestamp',()=>{const a={...row(),state:'SUBMITTED',approvalInstanceId:'W',approvalInstance:{id:'W',approvalState:'SUBMITTED',currentStepNo:1,workflow:{workflowCode:'FLOW'},actions:[]}};const b=structuredClone(a);b.approvalInstance.actions.push({id:'A',approvalInstanceId:'W',approvalStepId:'S',action:'APPROVE',actionAt:date,actionByUserId:'X',comment:null,approvalStep:{id:'S',stepNo:1}});assert.notEqual(pin(a),pin(b));const c=structuredClone(b);c.approvalInstance.currentStepNo=2;assert.notEqual(pin(b),pin(c));});
+test('pinned commands bind their exact review while legacy replay hashes remain unchanged',()=>{const p=['FLOW'];assert.equal(payload(p),p);assert.deepEqual(payload(p,'a'),['FLOW','CLIENT_INVOICE_REVIEW_V1','a']);assert.notDeepEqual(payload(p,'a'),payload(p,'b'));});

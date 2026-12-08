@@ -31,3 +31,5 @@ test('supplier evidence reconciles the independently read canonical approved pay
  for(const approvedAllocated of ['0','1.02','1.001','-1']) assert.throws(()=>evidence({...target,approvedAllocated},rows),/SUPPLIER_PAYMENT_EVIDENCE_INVALID/);
  assert.equal(evidence({...target,approvedAllocated:'0'},[a('3','CANCELLED','3')]).outstandingAmount,target.totalAmount);
 });
+
+import './client-invoice-review-pin.test.mjs';
