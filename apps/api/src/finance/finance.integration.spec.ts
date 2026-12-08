@@ -239,11 +239,12 @@ test('V0.6-A Supplier Invoice preserves Project scope, approval history, totals 
       prisma,
       new ProjectScopeService(new AuthorizationService()),
     );
+    const supplierReviewAudit = new AuditService(prisma);
     const finance = new FinanceService(
       prisma,
       access,
       new ApprovalService(prisma),
-      new AuditService(prisma),
+      supplierReviewAudit,
       new NumberSequenceService(prisma),
     );
     const makerAuth = auth(company.id, maker.id);
@@ -547,12 +548,36 @@ test('V0.6-A Supplier Invoice preserves Project scope, approval history, totals 
       workflow.workflowCode,
       randomUUID(),
     );
+    const rejectionReview = await finance.getInvoice(checkerAuth,rejectedDraft.id);
+    const rejectionKey = randomUUID();
+    const rejectionComment = 'Rejected with retained decision history';
+    const originalReviewAudit = supplierReviewAudit.record.bind(supplierReviewAudit);
+    supplierReviewAudit.record=async(...args:Parameters<typeof originalReviewAudit>)=>{
+      if(args[0].entityId===rejectedDraft.id&&args[0].action==='REJECT')throw Error('Synthetic supplier rejection audit failure');
+      return originalReviewAudit(...args);
+    };
+    try {
+      await assert.rejects(()=>finance.reject({auth:checkerAuth},rejectedDraft.id,rejectionKey,rejectionComment,rejectionReview.reviewPin),/Synthetic supplier rejection audit failure/);
+    } finally {supplierReviewAudit.record=originalReviewAudit;}
+    const afterRejectedAudit=await finance.getInvoice(checkerAuth,rejectedDraft.id);
+    assert.equal(afterRejectedAudit.state,'SUBMITTED');
+    assert.equal(afterRejectedAudit.reviewPin,rejectionReview.reviewPin);
+    assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,actionKey:rejectionKey}}),0);
+    assert.equal(await prisma.approvalAction.count({where:{approvalInstanceId:rejectionReview.approvalInstanceId!,action:'REJECT'}}),0);
+    assert.equal(await prisma.auditLog.count({where:{entityId:rejectedDraft.id,action:'REJECT'}}),0);
     const rejected = await finance.reject(
       { auth: checkerAuth },
       rejectedDraft.id,
-      randomUUID(),
-      'Rejected with retained decision history',
+      rejectionKey,
+      rejectionComment,
+      rejectionReview.reviewPin,
     );
+    const replayRejected=await finance.reject({auth:checkerAuth},rejectedDraft.id,rejectionKey,rejectionComment,rejectionReview.reviewPin);
+    assert.equal(replayRejected.state,'REJECTED');
+    assert.equal(replayRejected.approvalInstanceId,rejected.approvalInstanceId);
+    assert.equal(await prisma.approvalAction.count({where:{approvalInstanceId:rejectionReview.approvalInstanceId!,action:'REJECT'}}),1);
+    assert.equal(await prisma.auditLog.count({where:{entityId:rejectedDraft.id,action:'REJECT'}}),1);
+    await assert.rejects(()=>finance.reject({auth:checkerAuth},rejectedDraft.id,rejectionKey,'Changed comment',rejectionReview.reviewPin),(error:unknown)=>error instanceof ConflictException);
     assert.equal(rejected.state, 'REJECTED');
     assert.equal(rejected.approvalInstance?.approvalState, 'REJECTED');
     assert.equal(rejected.rejectedByUserId, checker.id);
