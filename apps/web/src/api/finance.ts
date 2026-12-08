@@ -121,6 +121,7 @@ export type SupplierInvoiceDetail = Omit<
   SupplierInvoiceListItem,
   'approvalInstance' | '_count'
 > & {
+  reviewPin?: string;
   project: FinanceProject;
   supplier: {
     id: string;
@@ -243,28 +244,30 @@ export const financeApi = {
       '/finance/supplier-invoice-items/' + itemId,
       { method: 'DELETE' },
     ),
-  submit: (invoiceId: string, workflowCode: string, actionKey: string) =>
+  submit: (invoiceId: string, workflowCode: string, actionKey: string, expectedReviewPin?: string) =>
     postAction<SupplierInvoiceDetail>(
       '/finance/supplier-invoices/' + invoiceId + '/submit',
-      { workflowCode, actionKey },
+      { workflowCode, actionKey, expectedReviewPin },
     ),
   approve: (
     invoiceId: string,
     actionKey: string,
     comment?: string | null,
+    expectedReviewPin?: string,
   ) =>
     postAction<SupplierInvoiceDetail>(
       '/finance/supplier-invoices/' + invoiceId + '/approve',
-      { actionKey, comment: comment ?? null },
+      { actionKey, comment: comment ?? null, expectedReviewPin },
     ),
   reject: (
     invoiceId: string,
     actionKey: string,
     comment?: string | null,
+    expectedReviewPin?: string,
   ) =>
     postAction<SupplierInvoiceDetail>(
       '/finance/supplier-invoices/' + invoiceId + '/reject',
-      { actionKey, comment: comment ?? null },
+      { actionKey, comment: comment ?? null, expectedReviewPin },
     ),
 };
 

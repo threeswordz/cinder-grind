@@ -14,6 +14,7 @@ import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { invoiceExportReconciled, approvedAllocationScopeMatches } from './invoice-export-integrity';
+import { supplierInvoiceReviewPin, supplierInvoiceReviewReplayPayload } from './supplier-invoice-review-pin';
 import { approvedInvoicePaymentWhere } from './supplier-payment-evidence';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
@@ -236,7 +237,10 @@ export class FinanceService {
   }
 
   async getInvoice(auth: AuthenticatedUserContext, invoiceId: string) {
-    return this.visibleInvoice(auth, invoiceId, this.prisma);
+    return this.prisma.$transaction(async tx => {
+      const invoice = await this.visibleInvoice(auth, invoiceId, tx);
+      return { ...invoice, reviewPin: supplierInvoiceReviewPin(invoice) };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   async accountsPayable(auth: AuthenticatedUserContext, projectId: string) {
@@ -850,6 +854,7 @@ export class FinanceService {
     invoiceId: string,
     workflowCode: string,
     actionKey: string,
+    expectedReviewPin?: string,
   ) {
     return this.prisma.$transaction(
       async (tx) => {
@@ -863,10 +868,13 @@ export class FinanceService {
             actionKey,
             'SUPPLIER_INVOICE_SUBMIT',
             invoiceId,
-            [workflowCode],
+            supplierInvoiceReviewReplayPayload([workflowCode], expectedReviewPin),
           )
         ) {
           return this.visibleInvoice(context.auth, invoiceId, tx);
+        }
+        if (expectedReviewPin !== undefined && supplierInvoiceReviewPin(current) !== expectedReviewPin) {
+          throw new ConflictException({ code: 'SUPPLIER_INVOICE_REVIEW_STALE', detail: 'Refresh and review the current invoice before acting.' });
         }
         this.assertDraft(current.state);
         if (current.items.length === 0) {
@@ -939,6 +947,7 @@ export class FinanceService {
     invoiceId: string,
     actionKey: string,
     comment?: string,
+    expectedReviewPin?: string,
   ) {
     return this.prisma.$transaction(
       async (tx) => {
@@ -952,10 +961,13 @@ export class FinanceService {
             actionKey,
             'SUPPLIER_INVOICE_APPROVE',
             invoiceId,
-            [comment ?? ''],
+            supplierInvoiceReviewReplayPayload([comment ?? ''], expectedReviewPin),
           )
         ) {
           return this.visibleInvoice(context.auth, invoiceId, tx);
+        }
+        if (expectedReviewPin !== undefined && supplierInvoiceReviewPin(current) !== expectedReviewPin) {
+          throw new ConflictException({ code: 'SUPPLIER_INVOICE_REVIEW_STALE', detail: 'Refresh and review the current invoice before acting.' });
         }
         this.assertSubmitted(current);
         await this.lockInvoiceSources(tx, current);
@@ -1002,6 +1014,7 @@ export class FinanceService {
     invoiceId: string,
     actionKey: string,
     comment?: string,
+    expectedReviewPin?: string,
   ) {
     return this.prisma.$transaction(
       async (tx) => {
@@ -1015,10 +1028,13 @@ export class FinanceService {
             actionKey,
             'SUPPLIER_INVOICE_REJECT',
             invoiceId,
-            [comment ?? ''],
+            supplierInvoiceReviewReplayPayload([comment ?? ''], expectedReviewPin),
           )
         ) {
           return this.visibleInvoice(context.auth, invoiceId, tx);
+        }
+        if (expectedReviewPin !== undefined && supplierInvoiceReviewPin(current) !== expectedReviewPin) {
+          throw new ConflictException({ code: 'SUPPLIER_INVOICE_REVIEW_STALE', detail: 'Refresh and review the current invoice before acting.' });
         }
         this.assertSubmitted(current);
         await this.approvals.reject(

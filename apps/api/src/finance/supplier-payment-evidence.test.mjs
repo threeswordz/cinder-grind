@@ -35,3 +35,5 @@ test('supplier evidence reconciles the independently read canonical approved pay
 import './client-invoice-review-pin.test.mjs';
 
 import './invoice-export-integrity.test.mjs';
+
+import './supplier-invoice-review-pin.test.mjs';

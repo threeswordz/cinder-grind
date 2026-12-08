@@ -11,6 +11,7 @@ import {
   Req,
   StreamableFile,
   UseGuards,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 
 import { AuthGuard } from '../auth/auth.guard';
@@ -48,6 +49,15 @@ function contextOf(request: AuthenticatedRequest) {
       ? { correlationId: request.correlationId }
       : {}),
   };
+}
+
+function reviewPin(input: Record<string, unknown>): string | undefined {
+  const pin = input.expectedReviewPin;
+  if (pin === undefined) return undefined;
+  if (typeof pin !== 'string' || !/^[a-f0-9]{64}$/.test(pin)) {
+    throw new UnprocessableEntityException({ code: 'SUPPLIER_INVOICE_REVIEW_PIN_INVALID' });
+  }
+  return pin;
 }
 
 function lineInput(value: unknown, prefix = 'line'): SupplierInvoiceLineInput {
@@ -321,6 +331,7 @@ export class FinanceController {
         invoiceId,
         financeString(input, 'workflowCode', 80),
         financeString(input, 'actionKey', 120),
+        reviewPin(input),
       ),
     };
   }
@@ -340,6 +351,7 @@ export class FinanceController {
         invoiceId,
         financeString(input, 'actionKey', 120),
         financeNullableString(input, 'comment', 5000) ?? undefined,
+        reviewPin(input),
       ),
     };
   }
@@ -359,6 +371,7 @@ export class FinanceController {
         invoiceId,
         financeString(input, 'actionKey', 120),
         financeNullableString(input, 'comment', 5000) ?? undefined,
+        reviewPin(input),
       ),
     };
   }

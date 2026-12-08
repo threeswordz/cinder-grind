@@ -342,12 +342,24 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     onSuccess: () => refreshInvoice(),
   });
 
+  const reviewPin = detail.data?.data?.reviewPin;
+  const reviewReady = canView && detail.isSuccess && !detail.isFetching && !detail.isPaused &&
+    detail.data?.data.id === invoiceId && detail.data?.data.projectId === projectId &&
+    typeof reviewPin === 'string' && /^[a-f0-9]{64}$/.test(reviewPin);
+  const requireReviewPin = () => {
+    if (!reviewReady || !reviewPin) throw Error('Refresh and review the current supplier invoice.');
+    return reviewPin;
+  };
+
   const submitInvoice = useMutation({
     mutationFn: () => {
+      const expectedReviewPin = requireReviewPin();
+      if (!canSubmit) throw Error('Invoice workflow permission unavailable.');
       const signature = JSON.stringify([
         'supplier-invoice',
         'submit',
         invoiceId,
+        expectedReviewPin,
         workflowCode,
       ]);
       workflowActionSignature.current = signature;
@@ -355,6 +367,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
         invoiceId,
         workflowCode,
         retryActionKey(signature),
+        expectedReviewPin,
       );
     },
     onSuccess: async () => {
@@ -365,10 +378,13 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
 
   const approveInvoice = useMutation({
     mutationFn: () => {
+      const expectedReviewPin = requireReviewPin();
+      if (!canApprove) throw Error('Invoice workflow permission unavailable.');
       const signature = JSON.stringify([
         'supplier-invoice',
         'approve',
         invoiceId,
+        expectedReviewPin,
         actionComment || null,
       ]);
       workflowActionSignature.current = signature;
@@ -376,6 +392,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
         invoiceId,
         retryActionKey(signature),
         actionComment || null,
+        expectedReviewPin,
       );
     },
     onSuccess: async () => {
@@ -387,10 +404,13 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
 
   const rejectInvoice = useMutation({
     mutationFn: () => {
+      const expectedReviewPin = requireReviewPin();
+      if (!canReject) throw Error('Invoice workflow permission unavailable.');
       const signature = JSON.stringify([
         'supplier-invoice',
         'reject',
         invoiceId,
+        expectedReviewPin,
         actionComment || null,
       ]);
       workflowActionSignature.current = signature;
@@ -398,6 +418,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
         invoiceId,
         retryActionKey(signature),
         actionComment || null,
+        expectedReviewPin,
       );
     },
     onSuccess: async () => {
@@ -1280,7 +1301,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                     </TextField>
                     <Button
                       variant="contained"
-                      disabled={busy || !workflowCode}
+                      disabled={busy || !workflowCode || !reviewReady}
                       onClick={() => submitInvoice.mutate()}
                     >
                       Submit for Approval
@@ -1301,7 +1322,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                       {canApprove ? (
                         <Button
                           variant="contained"
-                          disabled={busy}
+                          disabled={busy || !reviewReady}
                           onClick={() => approveInvoice.mutate()}
                         >
                           Approve
@@ -1311,7 +1332,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                         <Button
                           color="error"
                           variant="outlined"
-                          disabled={busy}
+                          disabled={busy || !reviewReady}
                           onClick={() => rejectInvoice.mutate()}
                         >
                           Reject
