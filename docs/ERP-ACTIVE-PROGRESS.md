@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 8 Dec 2026 SGT — PR #498 governed integration PASS; 574h remaining
+
+**579h → 574h provisional** (5h estimated retirement; 523h across 60 planning rows + 51h reserve). ACC-02 29.5→28.75h, ACC-04 37.25→34.25h, ACC-06 21.25→20.75h, HR-04 conditional 54.25→53.5h (separate residual 56.25→55.5h). Finance 229→224.75h; HR 94.5→93.75h. Distinct supplier invoice approval readback, atomic allocation correction/replay, pinned draft header editing, asset readback and selected payroll evidence only. No duplicate prior credit, unmerged successor credit, actual posting, payroll computation or formal acceptance. Gap to 550h: **24h**. Deadline RED.
+
+[PR #498](https://github.com/threeswordz/cinder-grind/pull/498), [full CI](https://github.com/threeswordz/cinder-grind/actions/runs/47976795749) 47/47, [independent DEC022](https://github.com/threeswordz/cinder-grind/pull/498#issuecomment-7507254286) clean, [merged main](https://github.com/threeswordz/cinder-grind/commit/9e7ef2cff971077d3b4a5729fb8eb0c1f8da8854), [automatic DEC053](https://github.com/threeswordz/cinder-grind/actions/runs/47996540762) PASS, artifact 16138333502, full fallback skipped. Successor 97e9c3a6: 11 paths, zero behind main, full candidate validation pending. No Mac replay, manual CI, real grants or Production. Actual labor unknown.
+
 ## 8 Dec 2026 SGT — PR #497 governed integration PASS; 579h remaining
 
 **582h → 579h provisional** (3h estimated retirement; 528h across 60 planning rows + 51h reserve). ACC-02 30.75→29.5h, ACC-04 37.75→37.25h, ACC-08 7.25→6.75h, HR-04 conditional 55→54.25h (separate residual 57→56.25h). Finance 231.25→229h; HR 95.25→94.5h. Distinct parent-locked supplier draft recheck and incremental capacity, directional bank exception conservation, counterparty/monthly cash reports and calendar source reconciliation only; no duplicate matching/calendar credits, settlement, payable computation or business acceptance. Gap to 550h: **29h**. Deadline RED.
