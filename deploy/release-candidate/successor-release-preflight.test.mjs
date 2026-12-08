@@ -527,7 +527,10 @@ const financeScopedBalancesDelta=[
   "apps/api/src/finance/supplier-payment-evidence.test.mjs"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',financeHrCompanySuccessor,financeScopedBalancesCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),financeScopedBalancesDelta);
-assert.equal(git('diff','--no-renames','--name-only',financeScopedBalancesCandidate,'HEAD','--',...b4Paths),'');
+assert.equal(git('diff','--no-renames','--name-only',financeScopedBalancesCandidate,'6095c74f7000e627a701fe2d2b11fe689dcc684a','--',...b4Paths),'');
+const clientInvoiceReviewCorrection='d267428b254df76c794b4c88f488e1dd8188c0d4';
+assert.deepEqual(git('diff','--no-renames','--name-only','6095c74f7000e627a701fe2d2b11fe689dcc684a',clientInvoiceReviewCorrection,'--',...b4Paths).split('\n').filter(Boolean).sort(),["apps/web/src/finance/ClientFinanceWorkspace.tsx","apps/web/src/finance/client-invoice-scope.test.mjs","apps/web/src/finance/client-invoice-scope.ts"]);
+assert.equal(git('diff','--no-renames','--name-only',clientInvoiceReviewCorrection,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
