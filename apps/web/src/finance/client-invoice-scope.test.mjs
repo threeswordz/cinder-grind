@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {currentClientInvoiceRegister as register,currentClientInvoiceDetail as detail,clientInvoiceAction as action,requireClientInvoiceReceipt as receipt} from './client-invoice-scope.ts';
+import {currentClientInvoiceRegister as register,currentClientInvoiceDetail as detail,clientInvoiceAction as action,requireClientInvoiceReceipt as receipt,sameClientInvoiceReview as sameReview} from './client-invoice-scope.ts';
 const row={id:'I',companyId:'C',projectId:'P',customerId:'U',customer:{id:'U'},state:'DRAFT'};
 const line={id:'L',companyId:'C',projectId:'P',clientInvoiceId:'I'};
 const full={...row,project:{id:'P'},items:[line]};
@@ -23,4 +23,13 @@ test('action permissions and state are checked separately; valid later receipt r
  assert.equal(action({...row,state:'SUBMITTED'},permissions,'approve'),true);assert.equal(action(undefined,permissions,'edit'),false);
  assert.equal(action(row,['finance.client_invoice.edit'],'edit'),false);
  const response={data:{...full,state:'APPROVED'}};assert.equal(receipt(response,row),response);
+});
+
+test('unchanged background read preserves the same reviewed draft without granting actions while evidence is unavailable',()=>{
+ const saved={...full,reviewPin:'a'.repeat(64)};
+ const next={...saved,items:[{...line}]};
+ assert.equal(sameReview(saved,detail({...query(next),isFetching:true},true,'P','I',row)),false);
+ assert.equal(sameReview(saved,detail(query(next),true,'P','I',row)),true);
+ for(const changed of [{...next,reviewPin:'b'.repeat(64)},{...next,reviewPin:undefined},{...next,reviewPin:'bad'},{...next,id:'J'},{...next,companyId:'D'},{...next,projectId:'Q'},{...next,customerId:'V'},{...next,state:'SUBMITTED'}])assert.equal(sameReview(saved,changed),false);
+ assert.equal(sameReview(null,next),false);
 });
