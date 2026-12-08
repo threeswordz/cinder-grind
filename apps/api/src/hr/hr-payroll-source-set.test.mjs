@@ -43,3 +43,21 @@ test('malformed selection or source response holds without publishing partial ev
   assert.equal(result.state,'HOLD');assert.equal(Object.hasOwn(result,'rows'),false);
  }
 });
+
+test('selected attendance pins preserve persisted revision identity across every member',async()=>{
+ const first=x.attendancePins[0];
+ const candidate=patch=>({...y,attendancePins:[{...first,lineId:randomUUID(),...patch}]});
+ for(const patch of [{batchId:randomUUID()},{version:first.version+1},{revisionId:randomUUID()}]){
+  const result=await prepare([a,b],period,async row=>row.requestRevisionId===a.requestRevisionId?x:candidate(patch));
+  assert.equal(result.reason,'PAYROLL_SOURCE_SET_CONFLICTING_REVISION_PIN');
+  assert.equal(Object.hasOwn(result,'rows'),false);
+ }
+ const within={...x,attendancePins:[first,{...first,lineId:randomUUID(),version:first.version+1}]};
+ assert.equal((await prepare([a],period,async()=>within)).reason,'PAYROLL_SOURCE_SET_CONFLICTING_REVISION_PIN');
+ for(const patch of [{},{revisionId:randomUUID(),version:first.version+1}]){
+  const result=await prepare([a,b],period,async row=>row.requestRevisionId===a.requestRevisionId?x:candidate(patch));
+  assert.equal(result.state,'SELECTED_SOURCES_ONLY');
+  assert.equal(result.rows.length,2);
+  assert.equal(result.calculationAuthorized,false);
+ }
+});

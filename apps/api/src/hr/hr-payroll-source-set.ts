@@ -23,6 +23,9 @@ export async function prepareSelectedPayrollSources(selections:readonly SourceSe
  const ordered=pinned.sort((a,b)=>a.workDate.localeCompare(b.workDate)||a.requestRevisionId.localeCompare(b.requestRevisionId));
  if(ordered.some((row,i)=>i>0&&row.requestRevisionId===ordered[i-1]!.requestRevisionId&&row.workDate===ordered[i-1]!.workDate))return held('PAYROLL_SOURCE_SET_INVALID');
  const rows:SourceOnly[]=[],evidence=new Set<string>(),lineOwners=new Set<string>();
+ // The persisted revision PK and unique (batchId, version) must agree across all source members.
+ // Distinct lines and distinct versions remain permitted; no payroll eligibility inference.
+ const revisionIdentities=new Map<string,string>(),batchVersionIdentities=new Map<string,string>();
  for(const selection of ordered){
   const result=await read(selection);
   if(result?.state==='HOLD')return held('PAYROLL_SOURCE_SET_MEMBER_HOLD');
@@ -31,6 +34,11 @@ export async function prepareSelectedPayrollSources(selections:readonly SourceSe
   // twice and not interpreted as a business rule forbidding multiple requests.
   for(const pin of result.attendancePins){
    if(!pin||![pin.batchId,pin.revisionId,pin.lineId].every(id)||!Number.isSafeInteger(pin.version)||pin.version<1||lineOwners.has(pin.lineId))return held('PAYROLL_SOURCE_SET_SHARED_PIN_HOLD');
+   const batchVersion=pin.batchId+':'+pin.version;
+   const priorRevision=revisionIdentities.get(pin.revisionId),priorBatchVersion=batchVersionIdentities.get(batchVersion);
+   if((priorRevision!==undefined&&priorRevision!==batchVersion)||(priorBatchVersion!==undefined&&priorBatchVersion!==pin.revisionId))return held('PAYROLL_SOURCE_SET_CONFLICTING_REVISION_PIN');
+   revisionIdentities.set(pin.revisionId,batchVersion);
+   batchVersionIdentities.set(batchVersion,pin.revisionId);
    lineOwners.add(pin.lineId);
   }
   evidence.add(result.actualEvidenceId);

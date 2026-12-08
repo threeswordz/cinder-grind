@@ -481,7 +481,25 @@ const paymentHeaderRefreshDelta=[
   "deploy/uat/payment-r15-create-browser.mjs"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',paymentDraftReviewCandidate,paymentHeaderRefreshCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),paymentHeaderRefreshDelta);
-assert.equal(git('diff','--no-renames','--name-only',paymentHeaderRefreshCandidate,'HEAD','--',...b4Paths),'');
+const paymentAllocationIntegrated='9e7ef2cff971077d3b4a5729fb8eb0c1f8da8854';
+assert.equal(git('diff','--no-renames','--name-only',paymentHeaderRefreshCandidate,paymentAllocationIntegrated,'--',...b4Paths),'');
+const paymentAllocationRecoveryCandidate='acc093bd6f9c39a461d10959e3884e42dadf4339';
+const paymentAllocationRecoveryDelta=[
+  "apps/api/src/hr/hr-payroll-source-set.test.mjs",
+  "apps/api/src/hr/hr-payroll-source-set.ts",
+  "apps/web/src/finance/PaymentFinanceWorkspace.tsx",
+  "apps/web/src/finance/finance-balance-summary.test.mjs",
+  "apps/web/src/finance/payment-allocation-command.test.mjs",
+  "apps/web/src/finance/payment-allocation-command.ts",
+  "apps/web/src/finance/payment-draft-header-receipt.test.mjs",
+  "apps/web/src/finance/payment-draft-header-receipt.ts"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',paymentAllocationIntegrated,paymentAllocationRecoveryCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),paymentAllocationRecoveryDelta);
+const paymentAllocationBrowserCandidate='ba466621e4eac5733c48181a70f5e92055da8ed2';
+assert.deepEqual(git('diff','--no-renames','--name-only',paymentAllocationRecoveryCandidate,paymentAllocationBrowserCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),["deploy/uat/payment-r15-create-browser-fixture.tsx","deploy/uat/payment-r15-create-browser.mjs"]);
+const paymentDecimalCorrectionCandidate='9fd85300670b5b56d93573c5b878ad3a1d091b9e';
+assert.deepEqual(git('diff','--no-renames','--name-only',paymentAllocationBrowserCandidate,paymentDecimalCorrectionCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),['apps/web/src/finance/payment-draft-header-receipt.test.mjs','apps/web/src/finance/payment-draft-header-receipt.ts']);
+assert.equal(git('diff','--no-renames','--name-only',paymentDecimalCorrectionCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');

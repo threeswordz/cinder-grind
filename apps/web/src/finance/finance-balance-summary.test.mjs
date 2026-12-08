@@ -49,3 +49,7 @@ import './counterparty-balances.test.mjs';
 import './cash-flow-monthly.test.mjs';
 
 import './payment-command-receipt-r13.test.mjs';
+
+import './payment-draft-header-receipt.test.mjs';
+
+import './payment-allocation-command.test.mjs';
