@@ -850,8 +850,9 @@ export class FinanceService {
   ) {
     return this.prisma.$transaction(
       async (tx) => {
-        const visible = await this.visibleInvoice(context.auth, invoiceId, tx);
+        await this.visibleInvoice(context.auth, invoiceId, tx);
         await this.lockInvoice(context.auth.companyId, invoiceId, tx);
+        const current = await this.visibleInvoice(context.auth, invoiceId, tx);
         if (
           await this.claimReplay(
             tx,
@@ -864,10 +865,6 @@ export class FinanceService {
         ) {
           return this.visibleInvoice(context.auth, invoiceId, tx);
         }
-        const current = await tx.supplierInvoice.findUniqueOrThrow({
-          where: { id: invoiceId },
-          include: { items: true },
-        });
         this.assertDraft(current.state);
         if (current.items.length === 0) {
           throw new UnprocessableEntityException({
@@ -942,8 +939,9 @@ export class FinanceService {
   ) {
     return this.prisma.$transaction(
       async (tx) => {
-        const visible = await this.visibleInvoice(context.auth, invoiceId, tx);
+        await this.visibleInvoice(context.auth, invoiceId, tx);
         await this.lockInvoice(context.auth.companyId, invoiceId, tx);
+        const current = await this.visibleInvoice(context.auth, invoiceId, tx);
         if (
           await this.claimReplay(
             tx,
@@ -956,10 +954,6 @@ export class FinanceService {
         ) {
           return this.visibleInvoice(context.auth, invoiceId, tx);
         }
-        const current = await tx.supplierInvoice.findUniqueOrThrow({
-          where: { id: invoiceId },
-          include: { items: true },
-        });
         this.assertSubmitted(current);
         await this.lockInvoiceSources(tx, current);
         await this.revalidateInvoiceSources(tx, current);
@@ -969,14 +963,16 @@ export class FinanceService {
           current.createdByUserId,
           comment,
           async (approvalTx) => {
-            const now = new Date();
+            const decision = await this.retainedDecisionEvidence(
+              approvalTx, current.approvalInstanceId!, context.auth.userId, 'APPROVE',
+            );
             await approvalTx.supplierInvoice.update({
               where: { id: invoiceId },
               data: {
                 state: 'APPROVED',
-                approvedByUserId: context.auth.userId,
-                approvedAt: now,
-                decidedAt: now,
+                approvedByUserId: decision.actionByUserId,
+                approvedAt: decision.actionAt,
+                decidedAt: decision.actionAt,
               },
             });
           },
@@ -1006,8 +1002,9 @@ export class FinanceService {
   ) {
     return this.prisma.$transaction(
       async (tx) => {
-        const visible = await this.visibleInvoice(context.auth, invoiceId, tx);
+        await this.visibleInvoice(context.auth, invoiceId, tx);
         await this.lockInvoice(context.auth.companyId, invoiceId, tx);
+        const current = await this.visibleInvoice(context.auth, invoiceId, tx);
         if (
           await this.claimReplay(
             tx,
@@ -1020,9 +1017,6 @@ export class FinanceService {
         ) {
           return this.visibleInvoice(context.auth, invoiceId, tx);
         }
-        const current = await tx.supplierInvoice.findUniqueOrThrow({
-          where: { id: invoiceId },
-        });
         this.assertSubmitted(current);
         await this.approvals.reject(
           current.approvalInstanceId!,
@@ -1031,15 +1025,17 @@ export class FinanceService {
           comment,
           tx,
         );
-        const now = new Date();
+        const decision = await this.retainedDecisionEvidence(
+          tx, current.approvalInstanceId!, context.auth.userId, 'REJECT',
+        );
         await tx.supplierInvoice.update({
           where: { id: invoiceId },
           data: {
             state: 'REJECTED',
-            rejectedByUserId: context.auth.userId,
-            rejectedAt: now,
-            decidedAt: now,
-            rejectionReason: comment ?? null,
+            rejectedByUserId: decision.actionByUserId,
+            rejectedAt: decision.actionAt,
+            decidedAt: decision.actionAt,
+            rejectionReason: decision.comment,
           },
         });
         await this.audit.record(
@@ -1056,6 +1052,35 @@ export class FinanceService {
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
+  }
+
+  private async retainedDecisionEvidence(
+    tx: Prisma.TransactionClient,
+    approvalInstanceId: string,
+    actorUserId: string,
+    action: 'APPROVE' | 'REJECT',
+  ) {
+    const instance = await tx.approvalInstance.findUniqueOrThrow({
+      where: { id: approvalInstanceId },
+      select: { approvalWorkflowId: true, currentStepNo: true },
+    });
+    const step = await tx.approvalStep.findFirstOrThrow({
+      where: {
+        approvalWorkflowId: instance.approvalWorkflowId,
+        stepNo: instance.currentStepNo,
+      },
+      select: { id: true },
+    });
+    return tx.approvalAction.findFirstOrThrow({
+      where: {
+        approvalInstanceId,
+        approvalStepId: step.id,
+        action,
+        actionByUserId: actorUserId,
+      },
+      orderBy: [{ actionAt: 'desc' }, { id: 'desc' }],
+      select: { actionByUserId: true, actionAt: true, comment: true },
+    });
   }
 
   private async lockInvoiceSources(
@@ -1083,8 +1108,8 @@ export class FinanceService {
     tx: Prisma.TransactionClient,
     invoice: Prisma.SupplierInvoiceGetPayload<{ include: { items: true } }>,
   ) {
-    // Final approval runs in the same SERIALIZABLE transaction that holds the
-    // Supplier Invoice row lock. Re-read every mutable source reference here so
+    // Final approval runs in the same transaction that holds the
+    // Supplier Invoice row and ordered source advisory locks. Re-read every mutable source reference here so
     // a Draft submitted against valid sources cannot be approved after those
     // sources have become invalid.
     for (const line of invoice.items) {

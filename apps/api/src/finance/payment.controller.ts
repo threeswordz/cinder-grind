@@ -253,7 +253,7 @@ export class PaymentController {
     };
     financeNonEmpty(data);
     return {
-      data: await this.service.update(contextOf(r), paymentId, data),
+      data: await this.service.update(contextOf(r), paymentId, data, reviewPin(input)),
     };
   }
 
@@ -298,6 +298,22 @@ export class PaymentController {
         financeString(input, 'actionKey', 120),
       ),
     };
+  }
+
+  @Post('payments/:paymentId/allocations/:allocationId/replace')
+  @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
+  @RequirePermissions('finance.payment.view', 'finance.payment.edit')
+  async replaceAllocation(
+    @Req() r: AuthenticatedRequest,
+    @Param('paymentId', new ParseUUIDPipe({ version: '4' })) paymentId: string,
+    @Param('allocationId', new ParseUUIDPipe({ version: '4' })) allocationId: string,
+    @Body() body: unknown,
+  ) {
+    const input = financeObject(body);
+    return {data:await this.service.replaceAllocation(
+      contextOf(r), paymentId, targetType(input), allocationId,
+      financePositiveDecimal(input,'amount'), financeString(input,'actionKey',120),
+    )};
   }
 
   @Get('projects/:projectId/supplier-invoices/:invoiceId/payment-evidence')

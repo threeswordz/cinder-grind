@@ -5,6 +5,7 @@ import test from 'node:test';
 import {
   ConflictException,
   ForbiddenException,
+  NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -429,6 +430,12 @@ test('V0.6-A Supplier Invoice preserves Project scope, approval history, totals 
     assert.equal(approved.state, 'APPROVED');
     assert.equal(approved.approvalInstance?.approvalState, 'APPROVED');
     assert.equal(approved.approvedByUserId, checker.id);
+    const retainedSupplierApproval = approved.approvalInstance!.actions.find(
+      row => row.action === 'APPROVE' && row.actionByUserId === checker.id,
+    );
+    assert.ok(retainedSupplierApproval);
+    assert.equal(approved.approvedAt?.getTime(), retainedSupplierApproval.actionAt.getTime());
+    assert.equal(approved.decidedAt?.getTime(), retainedSupplierApproval.actionAt.getTime());
 
     const approvedReplay = await finance.approve(
       { auth: checkerAuth },
@@ -510,6 +517,13 @@ test('V0.6-A Supplier Invoice preserves Project scope, approval history, totals 
     assert.equal(rejected.state, 'REJECTED');
     assert.equal(rejected.approvalInstance?.approvalState, 'REJECTED');
     assert.equal(rejected.rejectedByUserId, checker.id);
+    const retainedSupplierRejection = rejected.approvalInstance!.actions.find(
+      row => row.action === 'REJECT' && row.actionByUserId === checker.id,
+    );
+    assert.ok(retainedSupplierRejection);
+    assert.equal(rejected.rejectedAt?.getTime(), retainedSupplierRejection.actionAt.getTime());
+    assert.equal(rejected.decidedAt?.getTime(), retainedSupplierRejection.actionAt.getTime());
+    assert.equal(rejected.rejectionReason, retainedSupplierRejection.comment);
     assert.equal(
       rejected.rejectionReason,
       'Rejected with retained decision history',
@@ -2082,6 +2096,7 @@ test('V0.6-C routes retain explicit Payment permissions', () => {
     ['update', ['finance.payment.view', 'finance.payment.edit']],
     ['addAllocation', ['finance.payment.view', 'finance.payment.edit']],
     ['removeAllocation', ['finance.payment.view', 'finance.payment.edit']],
+    ['replaceAllocation', ['finance.payment.view', 'finance.payment.edit']],
     ['submit', ['finance.payment.view', 'finance.payment.submit']],
     ['submitRun', ['finance.payment.view', 'finance.payment.submit']],
     ['recentRuns', ['finance.payment.view']],
@@ -2636,6 +2651,60 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     const losingPayment =
       concurrent[0]!.status === 'fulfilled' ? competing : outbound;
 
+    // A fresh key for an already reserved target is a business conflict, not
+    // an implicit adjustment or database constraint error. No replay or audit
+    // receipt may survive the rejected transaction.
+    const duplicateAllocationKey = randomUUID();
+    const auditBeforeDuplicate = await prisma.auditLog.count({
+      where: { companyId: company.id, entityType: 'PAYMENT', entityId: winningPayment.id, action: 'ADD_ALLOCATION' },
+    });
+    await assert.rejects(
+      () => payments.addAllocation({ auth: makerAuth }, winningPayment.id, {
+        targetType: 'SUPPLIER_INVOICE',
+        targetId: supplierApproved.id,
+        amount: new Decimal('1.00'),
+        actionKey: duplicateAllocationKey,
+      }),
+      (error: unknown) => error instanceof ConflictException &&
+        (error.getResponse() as {code?:string}).code === 'PAYMENT_ALLOCATION_ALREADY_EXISTS',
+    );
+    const retainedAllocations = await prisma.supplierPaymentAllocation.findMany({
+      where: { paymentId: winningPayment.id, supplierInvoiceId: supplierApproved.id },
+    });
+    assert.equal(retainedAllocations.length, 1);
+    assert.equal(retainedAllocations[0]!.allocatedAmount.toFixed(2), '60.00');
+    assert.equal(await prisma.financeActionReplay.count({
+      where: { companyId: company.id, userId: maker.id, actionKey: duplicateAllocationKey },
+    }), 0);
+    assert.equal(await prisma.auditLog.count({
+      where: { companyId: company.id, entityType: 'PAYMENT', entityId: winningPayment.id, action: 'ADD_ALLOCATION' },
+    }), auditBeforeDuplicate);
+
+    // Supplier corrections must preserve the committed allocation when a
+    // failure occurs after replacement insertion but before audit completion.
+    const supplierOriginal=retainedAllocations[0]!;
+    const failedAuditKey=randomUUID();
+    const originalAuditRecord=audit.record.bind(audit);
+    audit.record=async(...args:Parameters<typeof originalAuditRecord>)=>{
+      if(args[0].entityId===winningPayment.id&&args[0].action==='REPLACE_ALLOCATION')
+        throw Error('Synthetic allocation audit failure');
+      return originalAuditRecord(...args);
+    };
+    try {
+      await assert.rejects(()=>payments.replaceAllocation({auth:makerAuth},winningPayment.id,
+        'SUPPLIER_INVOICE',supplierOriginal.id,new Decimal('55.00'),failedAuditKey),/Synthetic allocation audit failure/);
+    } finally { audit.record=originalAuditRecord; }
+    assert.deepEqual((await prisma.supplierPaymentAllocation.findMany({where:{paymentId:winningPayment.id}}))
+      .map(row=>[row.id,row.allocatedAmount.toFixed(2)]),[[supplierOriginal.id,'60.00']]);
+    assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,userId:maker.id,actionKey:failedAuditKey}}),0);
+    const supplierCorrection=await payments.replaceAllocation({auth:makerAuth},winningPayment.id,
+      'SUPPLIER_INVOICE',supplierOriginal.id,new Decimal('55.00'),failedAuditKey);
+    assert.equal(supplierCorrection.supplierAllocations.length,1);
+    assert.equal(supplierCorrection.supplierAllocations[0]!.allocatedAmount.toFixed(2),'55.00');
+    const supplierRestored=await payments.replaceAllocation({auth:makerAuth},winningPayment.id,
+      'SUPPLIER_INVOICE',supplierCorrection.supplierAllocations[0]!.id,new Decimal('60.00'),randomUUID());
+    assert.equal(supplierRestored.supplierAllocations[0]!.allocatedAmount.toFixed(2),'60.00');
+
     const apBeforeApproval = await supplierFinance.accountsPayable(
       makerAuth,
       project.id,
@@ -2953,6 +3022,88 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
         ),
       (error: unknown) => error instanceof ConflictException,
     );
+    const removedClientAllocation = inboundReplay.clientAllocations[0]!;
+    const removalKey = randomUUID();
+    const removeClientAllocation = () => payments.removeAllocation(
+      { auth: makerAuth }, inbound.id, 'CLIENT_INVOICE', removedClientAllocation.id, removalKey,
+    );
+    assert.equal((await removeClientAllocation()).clientAllocations.length, 0);
+    assert.equal((await removeClientAllocation()).clientAllocations.length, 0);
+    const removalAudits = await prisma.auditLog.findMany({
+      where: { companyId: company.id, entityType: 'PAYMENT', entityId: inbound.id, action: 'REMOVE_ALLOCATION' },
+    });
+    assert.equal(removalAudits.length, 1);
+    assert.deepEqual(removalAudits[0]!.oldValues, {
+      targetType: 'CLIENT_INVOICE', allocationId: removedClientAllocation.id,
+      targetId: clientApproved.id, amount: '50.00',
+    });
+    // Released Draft capacity can be reserved again under a new action key.
+    const restoredAllocation = await payments.addAllocation({ auth: makerAuth }, inbound.id, {
+      targetType: 'CLIENT_INVOICE', targetId: clientApproved.id,
+      amount: new Decimal('50.00'), actionKey: randomUUID(),
+    });
+    assert.equal(restoredAllocation.clientAllocations.length, 1);
+    assert.notEqual(restoredAllocation.clientAllocations[0]!.id, removedClientAllocation.id);
+    assert.equal((await removeClientAllocation()).clientAllocations[0]!.id, restoredAllocation.clientAllocations[0]!.id);
+
+    const originalAllocation = restoredAllocation.clientAllocations[0]!;
+    const failedCorrectionKey = randomUUID();
+    await assert.rejects(() => payments.replaceAllocation(
+      {auth:makerAuth},inbound.id,'CLIENT_INVOICE',originalAllocation.id,new Decimal('50.01'),failedCorrectionKey,
+    ), (error:unknown)=>error instanceof ConflictException &&
+      (error.getResponse() as {code?:string}).code==='PAYMENT_ALLOCATION_EXCEEDS_PAYMENT');
+    const afterFailedCorrection = await prisma.clientReceiptAllocation.findMany({where:{paymentId:inbound.id}});
+    assert.deepEqual(afterFailedCorrection.map(row=>[row.id,row.allocatedAmount.toFixed(2)]),[[originalAllocation.id,'50.00']]);
+    assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,userId:maker.id,actionKey:failedCorrectionKey}}),0);
+    const correctionKey=randomUUID();
+    const correct = () => payments.replaceAllocation(
+      {auth:makerAuth},inbound.id,'CLIENT_INVOICE',originalAllocation.id,new Decimal('45.00'),correctionKey,
+    );
+    const corrected=await correct();
+    assert.equal(corrected.clientAllocations.length,1);
+    const replacement=corrected.clientAllocations[0]!;
+    assert.notEqual(replacement.id,originalAllocation.id);
+    assert.equal(replacement.clientInvoiceId,clientApproved.id);
+    assert.equal(replacement.allocatedAmount.toFixed(2),'45.00');
+    assert.equal((await correct()).clientAllocations[0]!.id,replacement.id);
+    await assert.rejects(()=>payments.replaceAllocation(
+      {auth:makerAuth},inbound.id,'CLIENT_INVOICE',originalAllocation.id,new Decimal('44.00'),correctionKey,
+    ),ConflictException);
+    await assert.rejects(()=>payments.replaceAllocation(
+      {auth:makerAuth},inbound.id,'CLIENT_INVOICE',originalAllocation.id,new Decimal('44.00'),randomUUID(),
+    ),NotFoundException);
+    const corrections=await prisma.auditLog.findMany({where:{companyId:company.id,entityType:'PAYMENT',entityId:inbound.id,action:'REPLACE_ALLOCATION'}});
+    assert.equal(corrections.length,1);
+    assert.deepEqual(corrections[0]!.oldValues,{targetType:'CLIENT_INVOICE',targetId:clientApproved.id,allocationId:originalAllocation.id,amount:'50.00'});
+    assert.deepEqual(corrections[0]!.newValues,{targetType:'CLIENT_INVOICE',targetId:clientApproved.id,allocationId:replacement.id,amount:'45.00'});
+    // Restore the original fixture settlement amount through the same atomic operation.
+    const correctedBack=await payments.replaceAllocation(
+      {auth:makerAuth},inbound.id,'CLIENT_INVOICE',replacement.id,new Decimal('50.00'),randomUUID(),
+    );
+    assert.equal(correctedBack.clientAllocations[0]!.allocatedAmount.toFixed(2),'50.00');
+
+    // Concurrent corrections of the same immutable allocation: only one
+    // transaction may consume the original row; the loser must not delete
+    // the winner's replacement or leave a replay receipt.
+    const contestedId=correctedBack.clientAllocations[0]!.id;
+    const competingKeys=[randomUUID(),randomUUID()];
+    const competingCorrections=await Promise.allSettled(competingKeys.map((actionKey,i)=>
+      payments.replaceAllocation({auth:makerAuth},inbound.id,'CLIENT_INVOICE',contestedId,
+        new Decimal(i===0?'46.00':'47.00'),actionKey),
+    ));
+    assert.equal(competingCorrections.filter(result=>result.status==='fulfilled').length,1);
+    const loserIndex=competingCorrections.findIndex(result=>result.status==='rejected');
+    const loser=competingCorrections[loserIndex];
+    assert.ok(loser?.status==='rejected'&&loser.reason instanceof NotFoundException);
+    assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,userId:maker.id,actionKey:competingKeys[loserIndex]!}}),0);
+    const afterRace=await prisma.clientReceiptAllocation.findMany({where:{paymentId:inbound.id}});
+    assert.equal(afterRace.length,1);
+    assert.notEqual(afterRace[0]!.id,contestedId);
+    assert.equal(afterRace[0]!.allocatedAmount.toFixed(2),loserIndex===0?'47.00':'46.00');
+    const finalCorrection=await payments.replaceAllocation({auth:makerAuth},inbound.id,
+      'CLIENT_INVOICE',afterRace[0]!.id,new Decimal('50.00'),randomUUID());
+    assert.equal(finalCorrection.clientAllocations[0]!.allocatedAmount.toFixed(2),'50.00');
+
     await payments.submit(
       { auth: makerAuth },
       inbound.id,
@@ -2966,6 +3117,10 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       'Approved client receipt',
     );
     assert.equal(approvedReceipt.state, 'APPROVED');
+    await assert.rejects(()=>payments.replaceAllocation(
+      {auth:makerAuth},inbound.id,'CLIENT_INVOICE',finalCorrection.clientAllocations[0]!.id,new Decimal('49.00'),randomUUID(),
+    ),ConflictException);
+
     await assert.rejects(
       () =>
         prisma.$executeRawUnsafe(
@@ -3340,7 +3495,12 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     const runKey = randomUUID();
     const runInput = {workflowCode:paymentWorkflow.workflowCode,actionKey:runKey,members:runMembers};
     // Change the second member after review: the first member and all replay/audit writes must roll back.
-    await payments.update({auth:makerAuth},runMembers[1]!.paymentId,{reference:'Changed after run review'});
+    const reviewedHeader=runMembers[1]!;
+    await payments.update({auth:makerAuth},reviewedHeader.paymentId,{reference:'Changed after run review'},reviewedHeader.expectedReviewPin);
+    const headerAuditBefore=await prisma.auditLog.count({where:{companyId:company.id,entityType:'PAYMENT',entityId:reviewedHeader.paymentId,action:'UPDATE_DRAFT'}});
+    await assert.rejects(()=>payments.update({auth:makerAuth},reviewedHeader.paymentId,{reference:'Stale overwrite'},reviewedHeader.expectedReviewPin),ConflictException);
+    assert.equal((await payments.get(runAuth,reviewedHeader.paymentId)).reference,'Changed after run review');
+    assert.equal(await prisma.auditLog.count({where:{companyId:company.id,entityType:'PAYMENT',entityId:reviewedHeader.paymentId,action:'UPDATE_DRAFT'}}),headerAuditBefore);
     await assert.rejects(()=>payments.submitRun({auth:runAuth},project.id,runInput),ConflictException);
     assert.equal(await prisma.payment.count({where:{id:{in:runMembers.map(m=>m.paymentId)},state:'DRAFT',approvalInstanceId:null}}),2);
     assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,userId:maker.id,actionKey:runKey}}),0);

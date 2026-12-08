@@ -13,7 +13,8 @@ const invoice={id:invoiceId,supplierId,supplierInvoiceNumber:'SYN-INV',supplierR
 const full=['finance.payment.view','finance.payment.create','finance.payment.edit'];
 const root=createRoot(document.getElementById('root'));
 let client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}}),mountId=0,actor='maker',permissions=full,mode='normal',transportError='',release=null,hideOptions=false,denyProjects=false;
-const requests=[],paymentReads=[],commits=new Map();
+const requests=[],paymentReads=[],commits=new Map(),correctionRequests=[],corrections=new Map(),headerRequests=[];
+const headerPin='a'.repeat(64),nextHeaderPin='b'.repeat(64);
 let duplicateRecordedPayment=false;
 const response=(data,status=200,detail='Synthetic denial')=>new Response(JSON.stringify(status===200?{data}:{code:'SYN_DENIED',detail}),{status,headers:{'content-type':'application/json','cache-control':'private, no-store'}});
 const visibleRows=p=>[...commits.values()].filter(x=>x.actor===actor&&x.row.projectId===p).map(x=>x.row);
@@ -56,6 +57,42 @@ window.fetch=async(url,options={})=>{
     return response(row);
    }
   }
+  const correction=path.match(/^\/finance\/payments\/([^/]+)\/allocations\/([^/]+)\/replace$/);
+  if(method==='POST'&&correction){
+   const [,pid,allocationId]=correction,body=JSON.parse(options.body);
+   correctionRequests.push({actor,paymentId:pid,allocationId,body});
+   if(!has('edit')||new Headers(options.headers).get('X-CSRF-Token')!==csrf)return response(null,403);
+   const row=[...commits.values()].find(x=>x.actor===actor&&x.row.id===pid)?.row;
+   if(!row)return response(null,404);
+   if(JSON.stringify(Object.keys(body).sort())!==JSON.stringify(['actionKey','amount','targetType'])||
+      body.targetType!=='SUPPLIER_INVOICE'||typeof body.actionKey!=='string'||!body.actionKey||!/^[0-9]+\.\d{2}$/.test(body.amount))throw Error('Unexpected correction payload');
+   const k=actor+':'+body.actionKey,signature=JSON.stringify([pid,allocationId,body]),prior=corrections.get(k);
+   if(prior&&prior!==signature)return response(null,409,'Different original correction');
+   const m=mode;mode='normal';
+   if(m==='deny')return response(null,403,'Synthetic correction denied');
+   if(!prior){
+    const old=row.supplierAllocations.find(x=>x.id===allocationId);
+    if(row.state!=='DRAFT'||!old)return response(null,409,'Original allocation changed');
+    row.supplierAllocations=row.supplierAllocations.map(x=>x.id===allocationId?{...x,id:crypto.randomUUID(),allocatedAmount:body.amount}:x);
+    corrections.set(k,signature);
+   }
+   if(m==='lost')return response(null,503,'Synthetic correction response lost after commit');
+   if(m==='wrong')return response({...row,supplierAllocations:row.supplierAllocations.map(x=>({...x,allocatedAmount:'0.01'}))});
+   if(m==='hold')await new Promise(resolve=>{release=resolve;});
+   return response(row);
+  }
+  const header=path.match(/^\/finance\/payments\/([^/]+)$/);
+  if(method==='PATCH'&&header){
+   const row=[...commits.values()].find(x=>x.actor===actor&&x.row.id===header[1])?.row,body=JSON.parse(options.body);
+   headerRequests.push({paymentId:header[1],body});
+   if(!has('edit')||new Headers(options.headers).get('X-CSRF-Token')!==csrf)return response(null,403);
+   if(!row)return response(null,404);
+   if(JSON.stringify(Object.keys(body).sort())!==JSON.stringify(['amount','expectedReviewPin','paymentDate','paymentMethod','reference']))throw Error('Unexpected draft header payload');
+   if(!row.reviewPin||body.expectedReviewPin!==row.reviewPin)return response(null,409,'Synthetic stale draft header');
+   if(row.state!=='DRAFT'||body.amount!==row.amount||body.paymentMethod!==row.paymentMethod)throw Error('Unexpected draft header mutation');
+   row.reference=body.reference;row.paymentDate=body.paymentDate;row.reviewPin=nextHeaderPin;
+   return response(row);
+  }
   if(method==='GET'&&path.startsWith('/finance/payments/')){
    const row=[...commits.values()].find(x=>x.actor===actor&&x.row.id===path.split('/').at(-1))?.row;
    return row?response(row):response(null,404);
@@ -82,7 +119,8 @@ function locationOf(kind,label,index=0){
 }
 window.__financeRun={mount,activeLabel:'',activeIndex:0,locationOf,text:()=>norm(document.getElementById('root').textContent),
  buttonCount:label=>buttons(label).length,buttonEnabled:label=>buttons(label).some(n=>!n.disabled&&n.getAttribute('aria-disabled')!=='true'),selectText:(label,i=0)=>norm(byLabel(label)[i]?.textContent),fieldValue:(label,i=0)=>fields(label)[i]?.value,
- state:()=>structuredClone({requests,paymentReads,commits:[...commits.values()].map(x=>({actor:x.actor,id:x.row.id,projectId:x.row.projectId,amount:x.row.amount,allocations:x.row.supplierAllocations.length})),transportError,pending:!!release}),
+ state:()=>structuredClone({requests,paymentReads,headerRequests,correctionRequests,correctionCount:corrections.size,commits:[...commits.values()].map(x=>({actor:x.actor,id:x.row.id,projectId:x.row.projectId,amount:x.row.amount,allocations:x.row.supplierAllocations.length})),transportError,pending:!!release}),
+ setHeaderPin:(pid,which)=>{const row=[...commits.values()].find(x=>x.actor===actor&&x.row.id===pid)?.row;if(!row)throw Error('Missing synthetic payment');row.reviewPin=which==='first'?headerPin:nextHeaderPin;},
  duplicateRecordedPayment:v=>{duplicateRecordedPayment=v;},mode:v=>{mode=v;},hideOptions:v=>{hideOptions=v;},denyProjects:v=>{denyProjects=v;},release:()=>{const fn=release;release=null;fn?.();},
  diagnostics:()=>({actor,permissions,transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
 mount();

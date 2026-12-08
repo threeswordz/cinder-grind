@@ -533,14 +533,16 @@ export class PaymentService {
     context: AuditContext,
     paymentId: string,
     input: PaymentDraftUpdate,
+    expectedReviewPin?: string,
   ) {
     return this.prisma.$transaction(
       async (tx) => {
         await this.visible(context.auth, paymentId, tx);
         await this.lockPayment(context.auth.companyId, paymentId, tx);
-        const current = await tx.payment.findUniqueOrThrow({
-          where: { id: paymentId },
-        });
+        const current = await this.visible(context.auth, paymentId, tx);
+        if (expectedReviewPin !== undefined && paymentReviewPin(current) !== expectedReviewPin) {
+          throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
+        }
         this.assertDraft(current.state);
         if (input.amount) this.assertAmount(input.amount);
         const nextDate = input.paymentDate ?? current.paymentDate;
@@ -593,9 +595,7 @@ export class PaymentService {
       async (tx) => {
         await this.visible(context.auth, paymentId, tx);
         await this.lockPayment(context.auth.companyId, paymentId, tx);
-        const payment = await tx.payment.findUniqueOrThrow({
-          where: { id: paymentId },
-        });
+        const payment = await this.visible(context.auth, paymentId, tx);
         if (
           await this.claimReplay(
             tx,
@@ -609,6 +609,20 @@ export class PaymentService {
           return this.visible(context.auth, paymentId, tx);
         }
         this.assertDraft(payment.state);
+        // The canonical allocation tables allow one row per Payment and target.
+        // Exact action replay is handled above; a different action must not
+        // leak a database uniqueness error or change the original allocation.
+        const duplicate = input.targetType === 'SUPPLIER_INVOICE'
+          ? payment.supplierAllocations.some(row => row.supplierInvoiceId === input.targetId)
+          : input.targetType === 'CLIENT_INVOICE'
+            ? payment.clientAllocations.some(row => row.clientInvoiceId === input.targetId)
+            : payment.subcontractAllocations.some(row => row.subcontractCertificationId === input.targetId);
+        if (duplicate) {
+          throw new ConflictException({
+            code: 'PAYMENT_ALLOCATION_ALREADY_EXISTS',
+            detail: 'Payment already has an allocation to this target.',
+          });
+        }
 
         await this.assertTargetCapacity(
           tx,
@@ -683,9 +697,7 @@ export class PaymentService {
       async (tx) => {
         await this.visible(context.auth, paymentId, tx);
         await this.lockPayment(context.auth.companyId, paymentId, tx);
-        const payment = await tx.payment.findUniqueOrThrow({
-          where: { id: paymentId },
-        });
+        const payment = await this.visible(context.auth, paymentId, tx);
         if (
           await this.claimReplay(
             tx,
@@ -700,39 +712,39 @@ export class PaymentService {
         }
         this.assertDraft(payment.state);
 
-        let found = false;
+        let removed: { targetId: string; amount: string } | undefined;
         if (targetType === 'SUPPLIER_INVOICE') {
           const row = await tx.supplierPaymentAllocation.findFirst({
             where: { id: allocationId, paymentId },
           });
           if (row) {
-            await tx.supplierPaymentAllocation.delete({
+            const deleted = await tx.supplierPaymentAllocation.delete({
               where: { id: allocationId },
             });
-            found = true;
+            removed = { targetId: deleted.supplierInvoiceId, amount: deleted.allocatedAmount.toFixed(2) };
           }
         } else if (targetType === 'CLIENT_INVOICE') {
           const row = await tx.clientReceiptAllocation.findFirst({
             where: { id: allocationId, paymentId },
           });
           if (row) {
-            await tx.clientReceiptAllocation.delete({
+            const deleted = await tx.clientReceiptAllocation.delete({
               where: { id: allocationId },
             });
-            found = true;
+            removed = { targetId: deleted.clientInvoiceId, amount: deleted.allocatedAmount.toFixed(2) };
           }
         } else {
           const row = await tx.subcontractPaymentAllocation.findFirst({
             where: { id: allocationId, paymentId },
           });
           if (row) {
-            await tx.subcontractPaymentAllocation.delete({
+            const deleted = await tx.subcontractPaymentAllocation.delete({
               where: { id: allocationId },
             });
-            found = true;
+            removed = { targetId: deleted.subcontractCertificationId, amount: deleted.allocatedAmount.toFixed(2) };
           }
         }
-        if (!found) {
+        if (!removed) {
           throw new NotFoundException({
             code: 'PAYMENT_ALLOCATION_NOT_FOUND',
             detail: 'Payment allocation was not found.',
@@ -745,7 +757,7 @@ export class PaymentService {
             entityType: 'PAYMENT',
             entityId: paymentId,
             action: 'REMOVE_ALLOCATION',
-            oldValues: { targetType, allocationId },
+            oldValues: { targetType, allocationId, ...removed },
           },
           tx,
         );
@@ -753,6 +765,71 @@ export class PaymentService {
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
+  }
+
+  // Replace one Draft allocation atomically. The existing database prohibits
+  // in-place allocation updates: retain both identities in the audit receipt.
+  async replaceAllocation(
+    context: AuditContext,
+    paymentId: string,
+    targetType: PaymentAllocationTarget,
+    allocationId: string,
+    amount: Prisma.Decimal,
+    actionKey: string,
+  ) {
+    this.assertTargetType(targetType);
+    this.assertAmount(amount);
+    return this.prisma.$transaction(async tx => {
+      await this.visible(context.auth, paymentId, tx);
+      await this.lockPayment(context.auth.companyId, paymentId, tx);
+      const payment = await this.visible(context.auth, paymentId, tx);
+      if (await this.claimReplay(tx, context.auth, actionKey,
+        'PAYMENT_REPLACE_' + targetType, paymentId, [allocationId, amount.toFixed(2)])) {
+        return this.visible(context.auth, paymentId, tx);
+      }
+      this.assertDraft(payment.state);
+      const supplier = targetType === 'SUPPLIER_INVOICE'
+        ? payment.supplierAllocations.find(row => row.id === allocationId) : undefined;
+      const client = targetType === 'CLIENT_INVOICE'
+        ? payment.clientAllocations.find(row => row.id === allocationId) : undefined;
+      const subcontract = targetType === 'SUBCONTRACT_CERTIFICATION'
+        ? payment.subcontractAllocations.find(row => row.id === allocationId) : undefined;
+      const old = supplier ?? client ?? subcontract;
+      const targetId = supplier?.supplierInvoiceId ?? client?.clientInvoiceId ?? subcontract?.subcontractCertificationId;
+      if (!old || !targetId) throw new NotFoundException({code:'PAYMENT_ALLOCATION_NOT_FOUND'});
+      if (old.allocatedAmount.equals(amount)) throw new ConflictException({code:'PAYMENT_ALLOCATION_AMOUNT_UNCHANGED'});
+      const total = await this.totalAllocated(tx, paymentId);
+      if (total.minus(old.allocatedAmount).plus(amount).greaterThan(payment.amount)) {
+        throw new ConflictException({code:'PAYMENT_ALLOCATION_EXCEEDS_PAYMENT',
+          detail:'Cumulative allocations cannot exceed the Payment amount.'});
+      }
+      // One canonical row per Payment/target; exclude that row from target
+      // reservations while holding the same target lock as ordinary allocation.
+      await this.assertTargetCapacity(tx, payment, targetType, targetId, amount, paymentId);
+      let replacementId: string;
+      if (supplier) {
+        await tx.supplierPaymentAllocation.delete({where:{id:allocationId}});
+        replacementId = (await tx.supplierPaymentAllocation.create({
+          data:{paymentId,supplierInvoiceId:targetId,allocatedAmount:amount},
+        })).id;
+      } else if (client) {
+        await tx.clientReceiptAllocation.delete({where:{id:allocationId}});
+        replacementId = (await tx.clientReceiptAllocation.create({
+          data:{paymentId,clientInvoiceId:targetId,allocatedAmount:amount},
+        })).id;
+      } else {
+        await tx.subcontractPaymentAllocation.delete({where:{id:allocationId}});
+        replacementId = (await tx.subcontractPaymentAllocation.create({
+          data:{paymentId,subcontractCertificationId:targetId,allocatedAmount:amount},
+        })).id;
+      }
+      await this.audit.record({
+        ...context, entityType:'PAYMENT', entityId:paymentId, action:'REPLACE_ALLOCATION',
+        oldValues:{targetType,targetId,allocationId,amount:old.allocatedAmount.toFixed(2)},
+        newValues:{targetType,targetId,allocationId:replacementId,amount:amount.toFixed(2)},
+      },tx);
+      return this.visible(context.auth, paymentId, tx);
+    },{isolationLevel:Prisma.TransactionIsolationLevel.ReadCommitted});
   }
 
   async submit(
@@ -779,6 +856,7 @@ export class PaymentService {
   ) {
     await this.visible(context.auth, paymentId, tx);
     await this.lockPayment(context.auth.companyId, paymentId, tx);
+    const current = await this.visible(context.auth, paymentId, tx);
     if (
       await this.claimReplay(
         tx,
@@ -792,12 +870,9 @@ export class PaymentService {
       if (!allowReplay) throw new ConflictException({code:'PAYMENT_RUN_MEMBER_ALREADY_REPLAYED'});
       return this.visible(context.auth, paymentId, tx);
     }
-    if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
+    if (expectedReviewPin !== undefined && paymentReviewPin(current) !== expectedReviewPin) {
       throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
     }
-    const current = await tx.payment.findUniqueOrThrow({
-      where: { id: paymentId },
-    });
     this.assertDraft(current.state);
     await this.assertAllAllocationsValid(tx, current);
     const instance = await this.approvals.start(
@@ -952,6 +1027,7 @@ export class PaymentService {
       async (tx) => {
         await this.visible(context.auth, paymentId, tx);
         await this.lockPayment(context.auth.companyId, paymentId, tx);
+        const current = await this.visible(context.auth, paymentId, tx);
         if (
           await this.claimReplay(
             tx,
@@ -964,12 +1040,9 @@ export class PaymentService {
         ) {
           return this.visible(context.auth, paymentId, tx);
         }
-        if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
+        if (expectedReviewPin !== undefined && paymentReviewPin(current) !== expectedReviewPin) {
           throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
-        const current = await tx.payment.findUniqueOrThrow({
-          where: { id: paymentId },
-        });
         this.assertSubmitted(current);
         await this.approvals.approve(
           current.approvalInstanceId!,
@@ -1026,6 +1099,7 @@ export class PaymentService {
       async (tx) => {
         await this.visible(context.auth, paymentId, tx);
         await this.lockPayment(context.auth.companyId, paymentId, tx);
+        const current = await this.visible(context.auth, paymentId, tx);
         if (
           await this.claimReplay(
             tx,
@@ -1038,12 +1112,9 @@ export class PaymentService {
         ) {
           return this.visible(context.auth, paymentId, tx);
         }
-        if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
+        if (expectedReviewPin !== undefined && paymentReviewPin(current) !== expectedReviewPin) {
           throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
-        const current = await tx.payment.findUniqueOrThrow({
-          where: { id: paymentId },
-        });
         this.assertSubmitted(current);
         await this.approvals.reject(
           current.approvalInstanceId!,
@@ -1095,6 +1166,7 @@ export class PaymentService {
       async (tx) => {
         await this.visible(context.auth, paymentId, tx);
         await this.lockPayment(context.auth.companyId, paymentId, tx);
+        const current = await this.visible(context.auth, paymentId, tx);
         if (
           await this.claimReplay(
             tx,
@@ -1107,12 +1179,9 @@ export class PaymentService {
         ) {
           return this.visible(context.auth, paymentId, tx);
         }
-        if (expectedReviewPin !== undefined && paymentReviewPin(await this.visible(context.auth, paymentId, tx)) !== expectedReviewPin) {
+        if (expectedReviewPin !== undefined && paymentReviewPin(current) !== expectedReviewPin) {
           throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
-        const current = await tx.payment.findUniqueOrThrow({
-          where: { id: paymentId },
-        });
         if (current.state !== 'APPROVED') {
           throw new ConflictException({
             code: 'PAYMENT_NOT_APPROVED',
@@ -1234,11 +1303,11 @@ export class PaymentService {
   ) {
     if (targetType === 'SUPPLIER_INVOICE') {
       await tx.$queryRawUnsafe(
-        'SELECT "id" FROM "supplier_invoices" WHERE "id"=$1::uuid FOR UPDATE',
-        targetId,
+        'SELECT "id" FROM "supplier_invoices" WHERE "id"=$1::uuid AND "company_id"=$2::uuid AND "project_id"=$3::uuid FOR UPDATE',
+        targetId, payment.companyId, payment.projectId,
       );
-      const target = await tx.supplierInvoice.findUnique({
-        where: { id: targetId },
+      const target = await tx.supplierInvoice.findFirst({
+        where: { id: targetId, companyId: payment.companyId, projectId: payment.projectId },
       });
       if (
         !target ||
@@ -1334,11 +1403,11 @@ export class PaymentService {
     }
 
     await tx.$queryRawUnsafe(
-      'SELECT "id" FROM "subcontract_certifications" WHERE "id"=$1::uuid FOR UPDATE',
-      targetId,
+      'SELECT "id" FROM "subcontract_certifications" WHERE "id"=$1::uuid AND "company_id"=$2::uuid AND "project_id"=$3::uuid FOR UPDATE',
+      targetId, payment.companyId, payment.projectId,
     );
-    const target = await tx.subcontractCertification.findUnique({
-      where: { id: targetId },
+    const target = await tx.subcontractCertification.findFirst({
+      where: { id: targetId, companyId: payment.companyId, projectId: payment.projectId },
       include: { agreement: { select: { subcontractorId: true } } },
     });
     if (

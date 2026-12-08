@@ -690,6 +690,7 @@ export const paymentApi = {
       amount: string;
       paymentMethod: string | null;
       reference: string | null;
+      expectedReviewPin: string;
     }>,
   ) =>
     apiRequest<Data<PaymentDetail>>('/finance/payments/' + paymentId, {
@@ -722,6 +723,15 @@ export const paymentApi = {
         allocationId +
         '/remove',
       { targetType, actionKey },
+    ),
+  replaceAllocation: (
+    paymentId: string,
+    allocationId: string,
+    body: {targetType: PaymentAllocationTarget; amount: string; actionKey: string},
+  ) =>
+    postAction<PaymentDetail>(
+      '/finance/payments/' + paymentId + '/allocations/' + allocationId + '/replace',
+      body,
     ),
   submitRun: (projectId: string, body: {workflowCode: string; actionKey: string; members: {paymentId: string; expectedReviewPin: string}[]}) =>
     postAction<{replayed: boolean; rows: PaymentDetail[]}>('/finance/projects/' + projectId + '/payment-run/submit', body),
