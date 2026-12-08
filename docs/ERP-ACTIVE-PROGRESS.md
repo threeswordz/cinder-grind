@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 8 Dec 2026 SGT — PR #497 governed integration PASS; 579h remaining
+
+**582h → 579h provisional** (3h estimated retirement; 528h across 60 planning rows + 51h reserve). ACC-02 30.75→29.5h, ACC-04 37.75→37.25h, ACC-08 7.25→6.75h, HR-04 conditional 55→54.25h (separate residual 57→56.25h). Finance 231.25→229h; HR 95.25→94.5h. Distinct parent-locked supplier draft recheck and incremental capacity, directional bank exception conservation, counterparty/monthly cash reports and calendar source reconciliation only; no duplicate matching/calendar credits, settlement, payable computation or business acceptance. Gap to 550h: **29h**. Deadline RED.
+
+[PR #497](https://github.com/threeswordz/cinder-grind/pull/497), [full CI](https://github.com/threeswordz/cinder-grind/actions/runs/47894197437) 47/47, [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/497#issuecomment-7493657964) clean, [merged main](https://github.com/threeswordz/cinder-grind/commit/6fecdd29f7c0a4101372b1c402de666a586863af), [automatic DEC-053](https://github.com/threeswordz/cinder-grind/actions/runs/47903405633) PASS with artifact 16098885456; full main fallback skipped. Successor af36ff68: 18 paths, zero behind main, full candidate validation pending. No Mac replay, manual CI, real grants, posting, payroll activation or Production. Actual labor unknown.
+
 ## 8 Dec 2026 SGT — PR #496 governed integration PASS; 582h remaining
 
 **586h → 582h provisional** (4h estimated retirement; 531h across 60 planning rows + 51h reserve). ACC-02 31.5→30.75h, ACC-03 38→37.25h, HR-04 conditional planning 56.5→55h (separate residual overlay 58.5→57h), HR-06 21.25→20.25h. Finance 232.75→231.25h; HR 97.75→95.25h. Credit distinct current AP/AR/retention evidence, selected invoice allocation evidence, employee-day and Project/office source reconciliation, exact office interval changes and authorized allocation readback. Exclude earlier preview/readback/search, test/harness repair, actual payroll computation, posting and formal acceptance. Gap to 550h: **32h**; deadline RED.
