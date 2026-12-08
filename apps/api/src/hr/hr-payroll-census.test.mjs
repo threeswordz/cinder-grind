@@ -76,3 +76,5 @@ test('wrong isolation or non-start period fail before census query or source rea
 test('bounded census never truncates to an apparently complete population',()=>fixture(async f=>{
  f.db.exec('BEGIN');for(let i=0;i<1001;i++)f.add({missing:true});f.db.exec('COMMIT');assert.equal((await census(f.tx,f.scope,period.start,f.read)).reason,'PAYROLL_CENSUS_BOUND_HOLD');assert.equal(f.calls,0);
 }));
+
+import './hr-payroll-company-pin-reconciliation.test.mjs';

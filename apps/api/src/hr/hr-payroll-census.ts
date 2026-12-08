@@ -1,6 +1,7 @@
 import type {SourcePeriod,SourceSelection,SourceOnly,SourceHold} from './hr-payroll-source-set';
 import {prepareSelectedPayrollSources} from './hr-payroll-source-set';
 import {confirmedPayrollPeriod} from './hr-payroll-canonical-input';
+import {reconcileCompanyOvertimePins} from './hr-payroll-company-pin-reconciliation';
 
 export type CensusScope=Readonly<{companyId:string;employeeId:string;projectId:string|null}>;
 type CensusRow={requestRevisionId:string;workDate:string;requestId:string;version:number;currentVersion:number;operation:string;approvalState:string|null;approvalCompanyId:string|null;approvalEntityType:string|null;approvalEntityId:string|null;requestedMinutes:number|null};
@@ -114,6 +115,8 @@ export async function readPayrollCompanyOvertimeCensus(
   }
   members.push({scope,rows:result.rows});
  }
+ const pinHold=reconcileCompanyOvertimePins(companyId,members);
+ if(pinHold)return held(pinHold);
  // Recheck every member after all source reads; never publish a partial group.
  for(const {scope} of ordered)if(!await authorize(scope))return held('PAYROLL_READINESS_DENIED');
  return {state:'COMPANY_OVERTIME_CENSUS_ONLY' as const,period,members,observedRequestDays:population.length,
