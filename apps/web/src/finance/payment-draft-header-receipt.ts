@@ -1,7 +1,19 @@
 type Header={paymentDate:string;amount:string;paymentMethod:string|null;reference:string|null};
 type Receipt=Header & {state:string;reviewPin?:string;cancelledAt:string|null};
-const minor=(value:unknown)=>typeof value==='string'&&/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/.test(value)
- ? BigInt(value.split('.')[0]!)*100n+BigInt((value.split('.')[1]??'').padEnd(2,'0')):null;
+const minor=(value:unknown):bigint|null=>{
+ if(typeof value!=='string')return null;
+ const match=/^\+?(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(value);
+ if(!match)return null;
+ const whole=match[1]??'',fraction=match[2]??'';
+ const digits=(whole+fraction).replace(/^0+/,'');
+ if(!digits)return null;
+ const exponent=Number(match[3]??'0');
+ if(!Number.isSafeInteger(exponent))return null;
+ const significant=digits.replace(/0+$/,'');
+ const shift=exponent-fraction.length+2+digits.length-significant.length;
+ if(!Number.isSafeInteger(shift)||shift<0||significant.length+shift>18)return null;
+ return BigInt(significant)*10n**BigInt(shift);
+};
 function day(value:unknown):string|null {
  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}(?:T00:00:00\.000Z)?$/.test(value))return null;
  const date=value.slice(0,10),ms=Date.parse(date+'T00:00:00.000Z');

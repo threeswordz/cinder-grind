@@ -497,7 +497,9 @@ const paymentAllocationRecoveryDelta=[
 assert.deepEqual(git('diff','--no-renames','--name-only',paymentAllocationIntegrated,paymentAllocationRecoveryCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),paymentAllocationRecoveryDelta);
 const paymentAllocationBrowserCandidate='ba466621e4eac5733c48181a70f5e92055da8ed2';
 assert.deepEqual(git('diff','--no-renames','--name-only',paymentAllocationRecoveryCandidate,paymentAllocationBrowserCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),["deploy/uat/payment-r15-create-browser-fixture.tsx","deploy/uat/payment-r15-create-browser.mjs"]);
-assert.equal(git('diff','--no-renames','--name-only',paymentAllocationBrowserCandidate,'HEAD','--',...b4Paths),'');
+const paymentDecimalCorrectionCandidate='9fd85300670b5b56d93573c5b878ad3a1d091b9e';
+assert.deepEqual(git('diff','--no-renames','--name-only',paymentAllocationBrowserCandidate,paymentDecimalCorrectionCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),['apps/web/src/finance/payment-draft-header-receipt.test.mjs','apps/web/src/finance/payment-draft-header-receipt.ts']);
+assert.equal(git('diff','--no-renames','--name-only',paymentDecimalCorrectionCandidate,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
