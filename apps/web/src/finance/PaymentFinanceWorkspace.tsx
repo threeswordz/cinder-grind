@@ -22,6 +22,7 @@ import { PaymentRunHistoryPanel } from './PaymentRunHistoryPanel';
 import {subscribeRuns,pendingRunState,retainRun,beginRunSend,finishRunSend,releaseRun,canReadPendingRun} from './payment-run-custody';
 import { paymentActionContext, freshPaymentRead, scopedPaymentList, scopedListedPaymentRead, type PaymentAction } from './payment-action-context';
 import { requirePaymentReceipt, subscribeCorrections, pendingCorrectionState, canRetryCorrection, discardCorrection, submitCorrection, readDraftAllocationCapacity, withinDraftAllocationCapacity, formatAllocationMinor, type CorrectionInput } from './payment-command-receipt';
+import { requireDraftHeaderReceipt } from './payment-draft-header-receipt';
 import {subscribeCreates,pendingCreateState,canSendCreate,discardCreate,submitCreate,type DraftBody,type DraftInput} from './payment-create-custody';
 import {
   PaymentAllocationTarget,
@@ -436,13 +437,16 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     mutationFn: () => {
       const expected=assertReviewedAction('edit');
       if(!headerReviewCurrent||!headerReview)throw new Error('Payment draft changed. Reload and review the header before saving.');
-      return paymentApi.update(paymentId, {
-        expectedReviewPin:headerReview.pin,
+      const command={
         paymentDate: headerDate,
         amount: headerAmount,
         paymentMethod: headerMethod.trim() || null,
         reference: headerReference.trim() || null,
-      }).then(result=>requirePaymentReceipt(result,expected));
+      };
+      return paymentApi.update(paymentId, {
+        expectedReviewPin:headerReview.pin,
+        ...command,
+      }).then(result=>requireDraftHeaderReceipt(requirePaymentReceipt(result,expected),command));
     },
     onSuccess: result => refreshPayment(result.data.id, result.data.projectId),
   });
