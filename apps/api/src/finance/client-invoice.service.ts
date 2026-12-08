@@ -8,7 +8,7 @@ import { NumberSequenceService } from '../administration/number-sequence.service
 import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
-import { invoiceExportReconciled } from './invoice-export-integrity';
+import { invoiceExportReconciled, approvedAllocationScopeMatches } from './invoice-export-integrity';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { renderAccountsReceivableCsv } from './accounts-receivable-csv';
 import { verifiedBillingConfirmationIds } from './client-billing-selected-confirmation';
@@ -147,7 +147,7 @@ export class ClientInvoiceService {
         receiptAllocations: {
           where: { payment: { state: 'APPROVED', cancelledAt: null } },
           ...(invoiceId === undefined ? {} : { take: 1001 }),
-          select: { allocatedAmount: true },
+          select: { id:true, clientInvoiceId:true, allocatedAmount:true, payment:{select:{id:true,companyId:true,projectId:true,customerId:true,currencyCode:true,paymentDirection:true,state:true,cancelledAt:true}} },
         },
       },
       orderBy: [
@@ -185,6 +185,9 @@ export class ClientInvoiceService {
       // Preserve the exact legacy public projection; never expose proof or audit pins.
       const { id, clientInvoiceNumber, invoiceDate, dueDate, currencyCode, totalAmount, customer, receiptAllocations } = source;
       const row = { id, clientInvoiceNumber, invoiceDate, dueDate, currencyCode, totalAmount, customer };
+      if(!approvedAllocationScopeMatches({id,companyId:auth.companyId,projectId,counterpartyId:customer.id,currencyCode,direction:'INBOUND'},receiptAllocations.map(a=>({id:a.id,invoiceId:a.clientInvoiceId,payment:{...a.payment,counterpartyId:a.payment.customerId}})))){
+        throw new UnprocessableEntityException({code:'AR_ALLOCATION_SCOPE_HOLD',detail:'Approved receipt allocation scope is inconsistent; balance withheld.'});
+      }
       const allocatedAmount = receiptAllocations.reduce(
         (sum, allocation) => sum.plus(allocation.allocatedAmount),
         new Prisma.Decimal(0),

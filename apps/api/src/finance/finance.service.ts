@@ -13,7 +13,7 @@ import { NumberSequenceService } from '../administration/number-sequence.service
 import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
-import { invoiceExportReconciled } from './invoice-export-integrity';
+import { invoiceExportReconciled, approvedAllocationScopeMatches } from './invoice-export-integrity';
 import { approvedInvoicePaymentWhere } from './supplier-payment-evidence';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
@@ -263,7 +263,7 @@ export class FinanceService {
         },
         paymentAllocations: {
           where: approvedInvoicePaymentWhere,
-          select: { allocatedAmount: true },
+          select: { id:true, supplierInvoiceId:true, allocatedAmount:true, payment:{select:{id:true,companyId:true,projectId:true,supplierId:true,currencyCode:true,paymentDirection:true,state:true,cancelledAt:true}} },
         },
       },
       orderBy: [
@@ -274,6 +274,9 @@ export class FinanceService {
       ],
     });
     const balances = rows.map(({ paymentAllocations, ...row }) => {
+      if(!approvedAllocationScopeMatches({id:row.id,companyId:auth.companyId,projectId,counterpartyId:row.supplier.id,currencyCode:row.currencyCode,direction:'OUTBOUND'},paymentAllocations.map(a=>({id:a.id,invoiceId:a.supplierInvoiceId,payment:{...a.payment,counterpartyId:a.payment.supplierId}})))){
+        throw new UnprocessableEntityException({code:'AP_ALLOCATION_SCOPE_HOLD',detail:'Approved payment allocation scope is inconsistent; balance withheld.'});
+      }
       const allocatedAmount = paymentAllocations.reduce(
         (sum, allocation) => sum.plus(allocation.allocatedAmount),
         new Prisma.Decimal(0),
