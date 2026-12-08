@@ -53,3 +53,5 @@ import './payment-command-receipt-r13.test.mjs';
 import './payment-draft-header-receipt.test.mjs';
 
 import './payment-allocation-command.test.mjs';
+
+import './client-invoice-scope.test.mjs';
