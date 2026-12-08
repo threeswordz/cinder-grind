@@ -598,6 +598,7 @@ export class FinanceService {
     context: AuditContext,
     invoiceId: string,
     input: SupplierInvoiceDraftUpdate,
+    expectedReviewPin?: string,
   ) {
     this.assertDateOrder(input.invoiceDate, input.dueDate);
     try {
@@ -609,6 +610,7 @@ export class FinanceService {
         });
         if (!current) throw this.notFound();
         this.assertDraft(current.state);
+        if(expectedReviewPin!==undefined)this.assertReviewPin(await this.visibleInvoice(context.auth,invoiceId,tx),expectedReviewPin);
         const invoiceDate = input.invoiceDate ?? current.invoiceDate;
         const dueDate =
           input.dueDate === undefined ? current.dueDate : input.dueDate;
@@ -666,12 +668,14 @@ export class FinanceService {
     context: AuditContext,
     invoiceId: string,
     input: SupplierInvoiceLineInput,
+    expectedReviewPin?: string,
   ) {
     return this.prisma.$transaction(async (tx) => {
       await this.visibleInvoice(context.auth, invoiceId, tx);
       await this.lockInvoice(context.auth.companyId, invoiceId, tx);
       const invoice = await this.visibleInvoice(context.auth, invoiceId, tx);
       this.assertDraft(invoice.state);
+      this.assertReviewPin(invoice,expectedReviewPin);
       await this.assertLineReferences(
         tx,
         invoice.companyId,
@@ -720,6 +724,7 @@ export class FinanceService {
     context: AuditContext,
     itemId: string,
     input: SupplierInvoiceLineUpdate,
+    expectedReviewPin?: string,
   ) {
     return this.prisma.$transaction(async (tx) => {
       const visibleItem = await tx.supplierInvoiceItem.findFirst({
@@ -744,6 +749,7 @@ export class FinanceService {
       await this.access.assertAccess(context.auth, item.projectId, tx);
       const invoice = item.supplierInvoice;
       this.assertDraft(invoice.state);
+      if(expectedReviewPin!==undefined)this.assertReviewPin(await this.visibleInvoice(context.auth,invoice.id,tx),expectedReviewPin);
       const merged: SupplierInvoiceLineInput = {
         description: input.description ?? item.description,
         amount: input.amount ?? item.amount,
@@ -807,6 +813,7 @@ export class FinanceService {
   async deleteLine(
     context: AuditContext,
     itemId: string,
+    expectedReviewPin?: string,
   ) {
     return this.prisma.$transaction(async (tx) => {
       const visibleItem = await tx.supplierInvoiceItem.findFirst({
@@ -830,6 +837,7 @@ export class FinanceService {
       if (!item) throw this.lineNotFound();
       await this.access.assertAccess(context.auth, item.projectId, tx);
       this.assertDraft(item.supplierInvoice.state);
+      if(expectedReviewPin!==undefined)this.assertReviewPin(await this.visibleInvoice(context.auth,item.supplierInvoiceId,tx),expectedReviewPin);
       await tx.supplierInvoiceItem.delete({ where: { id: itemId } });
       await this.audit.record(
         {
@@ -1475,6 +1483,10 @@ export class FinanceService {
         detail: 'Due date must not be earlier than invoice date.',
       });
     }
+  }
+
+  private assertReviewPin(invoice:Parameters<typeof supplierInvoiceReviewPin>[0],expectedReviewPin?:string) {
+    if(expectedReviewPin!==undefined&&supplierInvoiceReviewPin(invoice)!==expectedReviewPin)throw new ConflictException({code:'SUPPLIER_INVOICE_REVIEW_STALE',detail:'Refresh and review the current invoice before acting.'});
   }
 
   private assertDraft(state: string) {

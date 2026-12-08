@@ -321,11 +321,12 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
   };
   const saveHeader = useMutation({
     mutationFn: () => {
-      requireDraftEdit();
+      const row=requireDraftEdit();
       return financeApi.update(invoiceId, {
         supplierReference: headerReference,
         invoiceDate: headerInvoiceDate,
         dueDate: headerDueDate || null,
+        expectedReviewPin:row.reviewPin!,
       });
     },
     onSuccess: () => refreshInvoice(),
@@ -341,13 +342,13 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     }) => {
       const row=requireDraftEdit();
       if(!row.items.some(item=>item.id===itemId))throw Error('Invoice line is unavailable.');
-      return financeApi.updateLine(itemId, asInput(draft));
+      return financeApi.updateLine(itemId,{...asInput(draft),expectedReviewPin:row.reviewPin!});
     },
     onSuccess: () => refreshInvoice(),
   });
 
   const addLine = useMutation({
-    mutationFn: () => {requireDraftEdit();return financeApi.addLine(invoiceId, asInput(newLine));},
+    mutationFn: () => {const row=requireDraftEdit();return financeApi.addLine(invoiceId,{...asInput(newLine),expectedReviewPin:row.reviewPin!});},
     onSuccess: async () => {
       setNewLine(emptyLine());
       await refreshInvoice();
@@ -358,7 +359,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     mutationFn: (itemId:string) => {
       const row=requireDraftEdit();
       if(!row.items.some(item=>item.id===itemId))throw Error('Invoice line is unavailable.');
-      return financeApi.deleteLine(itemId);
+      return financeApi.deleteLine(itemId,row.reviewPin);
     },
     onSuccess: () => refreshInvoice(),
   });

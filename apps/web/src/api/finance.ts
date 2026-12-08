@@ -220,29 +220,30 @@ export const financeApi = {
       supplierReference: string;
       invoiceDate: string;
       dueDate: string | null;
+      expectedReviewPin: string;
     }>,
   ) =>
     apiRequest<Data<SupplierInvoiceDetail>>(
       '/finance/supplier-invoices/' + invoiceId,
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
-  addLine: (invoiceId: string, body: SupplierInvoiceLineInput) =>
+  addLine: (invoiceId: string, body: SupplierInvoiceLineInput & {expectedReviewPin?:string}) =>
     postAction<SupplierInvoiceDetail>(
       '/finance/supplier-invoices/' + invoiceId + '/items',
       body,
     ),
   updateLine: (
     itemId: string,
-    body: Partial<SupplierInvoiceLineInput>,
+    body: Partial<SupplierInvoiceLineInput> & {expectedReviewPin?:string},
   ) =>
     apiRequest<Data<SupplierInvoiceDetail>>(
       '/finance/supplier-invoice-items/' + itemId,
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
-  deleteLine: (itemId: string) =>
+  deleteLine: (itemId: string, expectedReviewPin?:string) =>
     apiRequest<Data<SupplierInvoiceDetail>>(
       '/finance/supplier-invoice-items/' + itemId,
-      { method: 'DELETE' },
+      { method: 'DELETE', ...(expectedReviewPin===undefined?{}:{body:JSON.stringify({expectedReviewPin})}) },
     ),
   submit: (invoiceId: string, workflowCode: string, actionKey: string, expectedReviewPin?: string) =>
     postAction<SupplierInvoiceDetail>(

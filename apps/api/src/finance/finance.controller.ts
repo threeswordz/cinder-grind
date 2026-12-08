@@ -240,6 +240,7 @@ export class FinanceController {
         contextOf(request),
         invoiceId,
         data,
+        reviewPin(input),
       ),
     };
   }
@@ -257,6 +258,7 @@ export class FinanceController {
         contextOf(request),
         invoiceId,
         lineInput(body),
+        reviewPin(financeObject(body)),
       ),
     };
   }
@@ -300,7 +302,7 @@ export class FinanceController {
     };
     financeNonEmpty(data);
     return {
-      data: await this.finance.updateLine(contextOf(request), itemId, data),
+      data: await this.finance.updateLine(contextOf(request), itemId, data, reviewPin(input)),
     };
   }
 
@@ -310,9 +312,11 @@ export class FinanceController {
   async deleteLine(
     @Req() request: AuthenticatedRequest,
     @Param('itemId', new ParseUUIDPipe({ version: '4' })) itemId: string,
+    @Body() body?: unknown,
   ) {
+    const expected=body===undefined?undefined:reviewPin(financeObject(body));
     return {
-      data: await this.finance.deleteLine(contextOf(request), itemId),
+      data: await this.finance.deleteLine(contextOf(request), itemId, expected),
     };
   }
 

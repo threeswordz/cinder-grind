@@ -381,11 +381,25 @@ test('V0.6-A Supplier Invoice preserves Project scope, approval history, totals 
     const oldReview = await finance.getInvoice(makerAuth,pinnedDraft.id);
     assert.match(oldReview.reviewPin,/^[a-f0-9]{64}$/);
     await finance.updateLine({auth:makerAuth},pinnedDraft.items[0]!.id,{description:'Updated after review'});
-    const freshReview=await finance.getInvoice(makerAuth,pinnedDraft.id);
+    let freshReview=await finance.getInvoice(makerAuth,pinnedDraft.id);
     assert.notEqual(freshReview.reviewPin,oldReview.reviewPin);
     const submitPinKey=randomUUID();
     const staleSupplierReview=(error:unknown)=>error instanceof ConflictException &&
       (error.getResponse() as {code:string}).code==='SUPPLIER_INVOICE_REVIEW_STALE';
+    const originalLine=pinnedDraft.items[0]!;
+    const lineInputForPin={description:'Pinned temporary line',amount:originalLine.amount,purchaseOrderLineId:originalLine.purchaseOrderLineId,goodsReceiptItemId:originalLine.goodsReceiptItemId,wbsId:originalLine.wbsId,costCodeId:originalLine.costCodeId};
+    await assert.rejects(()=>finance.updateInvoice({auth:makerAuth},pinnedDraft.id,{supplierReference:'STALE-'+suffix},oldReview.reviewPin),staleSupplierReview);
+    await assert.rejects(()=>finance.addLine({auth:makerAuth},pinnedDraft.id,lineInputForPin,oldReview.reviewPin),staleSupplierReview);
+    await assert.rejects(()=>finance.updateLine({auth:makerAuth},originalLine.id,{description:'Stale edit'},oldReview.reviewPin),staleSupplierReview);
+    await assert.rejects(()=>finance.deleteLine({auth:makerAuth},originalLine.id,oldReview.reviewPin),staleSupplierReview);
+    assert.equal((await finance.getInvoice(makerAuth,pinnedDraft.id)).reviewPin,freshReview.reviewPin);
+    assert.equal(await prisma.auditLog.count({where:{entityId:pinnedDraft.id,action:{in:['UPDATE_DRAFT','ADD_LINE','DELETE_LINE']}}}),0);
+    await finance.updateInvoice({auth:makerAuth},pinnedDraft.id,{supplierReference:'PINNED-EDIT-'+suffix},freshReview.reviewPin);
+    const afterHeader=await finance.getInvoice(makerAuth,pinnedDraft.id);
+    assert.notEqual(afterHeader.reviewPin,freshReview.reviewPin);
+    await finance.updateLine({auth:makerAuth},originalLine.id,{description:'Current pinned line'},afterHeader.reviewPin);
+    freshReview=await finance.getInvoice(makerAuth,pinnedDraft.id);
+    assert.notEqual(freshReview.reviewPin,afterHeader.reviewPin);
     await assert.rejects(()=>finance.submit({auth:makerAuth},pinnedDraft.id,workflow.workflowCode,submitPinKey,oldReview.reviewPin),staleSupplierReview);
     assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,actionKey:submitPinKey}}),0);
     assert.equal(await prisma.auditLog.count({where:{entityId:pinnedDraft.id,action:'SUBMIT'}}),0);
