@@ -225,7 +225,8 @@ test('ACC08 export guard rejects overallocated and unknown-direction derived rep
 });
 
 test('ACC04 Round6 inconsistent canonical cash-flow is withheld from JSON and portfolio consumers',async()=>{
- const row={...source({id:'bad',amount:new Prisma.Decimal('10'),supplierAllocations:[{allocatedAmount:new Prisma.Decimal('10.01'),supplierInvoice:{id:'si',supplierInvoiceNumber:'SI-1',supplierReference:'R'}}]}),projectId:'p'};
+ const row={...source({id:'bad',amount:new Prisma.Decimal('10'),supplier:{id:'s',supplierCode:'S',supplierName:'Supplier'}}),companyId:'c',projectId:'p',supplierId:'s',customerId:null,subcontractorId:null,
+ supplierAllocations:[{paymentId:'bad',supplierInvoiceId:'si',allocatedAmount:new Prisma.Decimal('10.01'),supplierInvoice:{id:'si',companyId:'c',projectId:'p',currencyCode:'SGD',supplierId:'s',supplierInvoiceNumber:'SI-1',supplierReference:'R'}}]};
  const db={company:{findUniqueOrThrow:async()=>({baseCurrencyCode:'SGD'})},payment:{findMany:async()=>[row]},project:{findMany:async()=>[{id:'p'}]}} as unknown as PrismaService;
  const access={assertAccess:async()=>undefined,scopeWhere:async()=>({})} as unknown as ProjectAccessService;
  const auth={companyId:'c'} as AuthenticatedUserContext;
@@ -236,4 +237,41 @@ test('ACC04 Round6 inconsistent canonical cash-flow is withheld from JSON and po
  row.supplierAllocations[0]!.allocatedAmount=new Prisma.Decimal('10');
  assert.equal((await service.projectCashFlow(auth,'p')).totals.outflowAmount.toFixed(2),'10.00');
  assert.equal((await service.portfolioProjectCashFlows(auth,['p']))[0]?.totals.outflowAmount.toFixed(2),'10.00');
+});
+
+test('ACC04 cash flow withholds cross-scope persisted allocation evidence from single Project and portfolio reads',async()=>{
+ const supplier={id:'s',supplierCode:'S',supplierName:'Supplier'};
+ const customer={id:'cu',customerCode:'CU',customerName:'Customer'};
+ const subcontractor={id:'sc',subcontractorCode:'SC',subcontractorName:'Subcontractor'};
+ const anchor={companyId:'c',projectId:'p',currencyCode:'SGD'};
+ const make=()=>({
+  ...source({id:'pay',supplier}),
+  companyId:'c',projectId:'p',supplierId:'s' as string|null,customerId:null as string|null,subcontractorId:null as string|null,
+  supplierAllocations:[{paymentId:'pay',supplierInvoiceId:'si',allocatedAmount:new Prisma.Decimal('10'),supplierInvoice:{...anchor,id:'si',supplierId:'s',supplierInvoiceNumber:'SI-1',supplierReference:'R'}}],
+  clientAllocations:[] as {paymentId:string;clientInvoiceId:string;allocatedAmount:Prisma.Decimal;clientInvoice:typeof anchor&{id:string;customerId:string;clientInvoiceNumber:string}}[],
+  subcontractAllocations:[] as {paymentId:string;subcontractCertificationId:string;allocatedAmount:Prisma.Decimal;subcontractCertification:typeof anchor&{id:string;certificationNumber:string;agreement:{subcontractorId:string}}}[],
+ });
+ let row=make();
+ const db={company:{findUniqueOrThrow:async()=>({baseCurrencyCode:'SGD'})},payment:{findMany:async()=>[row]},project:{findMany:async()=>[{id:'p'}]}} as unknown as PrismaService;
+ const access={assertAccess:async()=>undefined,scopeWhere:async()=>({})} as unknown as ProjectAccessService;
+ const auth={companyId:'c'} as AuthenticatedUserContext;
+ const service=new CashFlowService(db,access);
+ const held=(e:unknown)=>e instanceof UnprocessableEntityException&&(e.getResponse() as {code?:string}).code==='CASH_FLOW_REPORT_INCONSISTENT';
+ const verifyHeld=async()=>{await assert.rejects(()=>service.projectCashFlow(auth,'p'),held);await assert.rejects(()=>service.portfolioProjectCashFlows(auth,['p']),held);};
+ const verifyValid=async()=>{const report=await service.projectCashFlow(auth,'p');assert.equal(report.rows[0]?.allocatedAmount.toFixed(2),'10.00');assert.equal((await service.portfolioProjectCashFlows(auth,['p'])).length,1);assert.equal(Object.hasOwn(report.rows[0]!,'companyId'),false);assert.equal(Object.hasOwn(report.rows[0]!.allocations[0]!,'paymentId'),false);};
+ await verifyValid();
+ for(const alter of [(r:ReturnType<typeof make>)=>r.supplierAllocations[0]!.paymentId='other',
+  (r:ReturnType<typeof make>)=>r.supplierAllocations[0]!.supplierInvoiceId='other',
+  (r:ReturnType<typeof make>)=>r.supplierAllocations[0]!.supplierInvoice.companyId='other',
+  (r:ReturnType<typeof make>)=>r.supplierAllocations[0]!.supplierInvoice.projectId='other',
+  (r:ReturnType<typeof make>)=>r.supplierAllocations[0]!.supplierInvoice.currencyCode='THB',
+  (r:ReturnType<typeof make>)=>r.supplierAllocations[0]!.supplierInvoice.supplierId='other']){
+  row=make();alter(row);await verifyHeld();
+ }
+ row=make();row.supplier=null;row.supplierId=null;row.customer=customer;row.customerId='cu';row.paymentDirection='INBOUND';row.supplierAllocations=[];
+ row.clientAllocations=[{paymentId:'pay',clientInvoiceId:'ci',allocatedAmount:new Prisma.Decimal('10'),clientInvoice:{...anchor,id:'ci',customerId:'cu',clientInvoiceNumber:'CI-1'}}];
+ await verifyValid();row.clientAllocations[0]!.clientInvoice.customerId='other';await verifyHeld();
+ row=make();row.supplier=null;row.supplierId=null;row.subcontractor=subcontractor;row.subcontractorId='sc';row.supplierAllocations=[];
+ row.subcontractAllocations=[{paymentId:'pay',subcontractCertificationId:'cert',allocatedAmount:new Prisma.Decimal('10'),subcontractCertification:{...anchor,id:'cert',certificationNumber:'CERT-1',agreement:{subcontractorId:'sc'}}}];
+ await verifyValid();row.subcontractAllocations[0]!.subcontractCertification.agreement.subcontractorId='other';await verifyHeld();
 });
