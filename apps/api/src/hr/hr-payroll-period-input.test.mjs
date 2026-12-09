@@ -160,3 +160,22 @@ test('synthetic employee-day draft preserves distinct location minutes and flags
  assert.deepEqual(joined.rows[0].days[0].locations.map(x=>[x.projectId,x.recordedSubmittedMinutes,x.recordedActualOvertimeMinutes]),[[null,120,800],[site,240,700]]);
  assert.equal(joined.calculationAuthorized,false);
 });
+
+test('dated draft location preserves observed leave portions and exact revision state without assigning pay',()=>{
+ const employeeId=uuid(),revisionId=uuid(),site=uuid(),date=period.start;
+ const make=(projectId,leavePortion,operation,approvalState,currentRevisionObserved)=>({employeeId,workDate:date,projectId,requestRevisionId:uuid(),employmentRevisionId:revisionId,leavePortion,operation,approvalState,currentRevisionObserved});
+ const approved=make(site,'HALF_AM','REQUEST','APPROVED',true);
+ const historical=make(site,'FULL_DAY','REQUEST','APPROVED',false);
+ const cancellation=make(null,'HALF_PM','CANCELLATION','APPROVED',true);
+ const pending=make(null,'HALF_AM','CORRECTION','SUBMITTED',true);
+ const draft=prepareSyntheticPayrollDraftInputs(period,[{employeeId}],[{employeeId,revisionId,startDate:date,endDate:null}],[],[],[],[pending,cancellation,historical,approved]);
+ const day=draft.rows[0].days[0],siteRows=day.locationSources.find(x=>x.projectId===site).leaveObservations,officeRows=day.locationSources.find(x=>x.projectId===null).leaveObservations;
+ const find=(rows,l)=>rows.find(x=>x.requestRevisionId===l.requestRevisionId);
+ assert.deepEqual(find(siteRows,approved),{requestRevisionId:approved.requestRevisionId,employmentRevisionId:revisionId,leavePortion:'HALF_AM',currentRevisionObserved:true,operation:'REQUEST',approvalState:'APPROVED',currentApprovedNonCancellation:true});
+ assert.equal(find(siteRows,historical).currentApprovedNonCancellation,false);assert.equal(find(siteRows,historical).leavePortion,'FULL_DAY');
+ assert.equal(find(officeRows,cancellation).currentApprovedNonCancellation,false);assert.equal(find(officeRows,pending).approvalState,'SUBMITTED');
+ assert.deepEqual(day.currentApprovedLeaveRevisionIds,[approved.requestRevisionId]);assert.ok(day.reviewReasons.includes('UNRESOLVED_CURRENT_LEAVE_OBSERVED'));
+ const joined=reconcileSyntheticDraftCalendar(draft,[{projectId:null,date,kind:'WORK_DAY',revisionId:uuid()},{projectId:site,date,kind:'HOLIDAY',revisionId:uuid()}]);
+ assert.deepEqual(joined.rows[0].days[0].locations.find(x=>x.projectId===site).leaveObservations,siteRows);
+ assert.equal(day.payableInput,'NOT_VERIFIED');assert.equal(draft.calculationAuthorized,false);assert.equal(joined.postingAuthorized,false);
+});
