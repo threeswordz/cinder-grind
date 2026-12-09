@@ -239,11 +239,12 @@ test('V0.6-A Supplier Invoice preserves Project scope, approval history, totals 
       prisma,
       new ProjectScopeService(new AuthorizationService()),
     );
+    const supplierReviewAudit = new AuditService(prisma);
     const finance = new FinanceService(
       prisma,
       access,
       new ApprovalService(prisma),
-      new AuditService(prisma),
+      supplierReviewAudit,
       new NumberSequenceService(prisma),
     );
     const makerAuth = auth(company.id, maker.id);
@@ -372,6 +373,61 @@ test('V0.6-A Supplier Invoice preserves Project scope, approval history, totals 
       assert.deepEqual(after.items.map(i=>[i.id,i.description,i.amount.toFixed(2)]),race.items.map(i=>[i.id,i.description,i.amount.toFixed(2)]));
       assert.equal(await prisma.auditLog.count({where:{entityId:race.id,action:{in:['ADD_LINE','UPDATE_LINE','DELETE_LINE']}}}),0);
     }
+
+    // Exercise the new review fence against real persisted source, approval and replay rows.
+    const pinnedDraft = await finance.createInvoice({auth:makerAuth},project.id,{
+      ...draftInput, createKey:randomUUID(), supplierReference:'PINNED-'+suffix,
+    });
+    const oldReview = await finance.getInvoice(makerAuth,pinnedDraft.id);
+    assert.match(oldReview.reviewPin,/^[a-f0-9]{64}$/);
+    await finance.updateLine({auth:makerAuth},pinnedDraft.items[0]!.id,{description:'Updated after review'});
+    let freshReview=await finance.getInvoice(makerAuth,pinnedDraft.id);
+    assert.notEqual(freshReview.reviewPin,oldReview.reviewPin);
+    const submitPinKey=randomUUID();
+    const staleSupplierReview=(error:unknown)=>error instanceof ConflictException &&
+      (error.getResponse() as {code:string}).code==='SUPPLIER_INVOICE_REVIEW_STALE';
+    const originalLine=pinnedDraft.items[0]!;
+    const lineInputForPin={description:'Pinned temporary line',amount:originalLine.amount,purchaseOrderLineId:originalLine.purchaseOrderLineId,goodsReceiptItemId:originalLine.goodsReceiptItemId,wbsId:originalLine.wbsId,costCodeId:originalLine.costCodeId};
+    const editAuditWhere={entityId:pinnedDraft.id,action:{in:['UPDATE_DRAFT','UPDATE_LINE','ADD_LINE','DELETE_LINE']}};
+    const editAuditBefore=await prisma.auditLog.count({where:editAuditWhere});
+    await assert.rejects(()=>finance.updateInvoice({auth:makerAuth},pinnedDraft.id,{supplierReference:'STALE-'+suffix},oldReview.reviewPin),staleSupplierReview);
+    await assert.rejects(()=>finance.addLine({auth:makerAuth},pinnedDraft.id,lineInputForPin,oldReview.reviewPin),staleSupplierReview);
+    await assert.rejects(()=>finance.updateLine({auth:makerAuth},originalLine.id,{description:'Stale edit'},oldReview.reviewPin),staleSupplierReview);
+    await assert.rejects(()=>finance.deleteLine({auth:makerAuth},originalLine.id,oldReview.reviewPin),staleSupplierReview);
+    assert.equal((await finance.getInvoice(makerAuth,pinnedDraft.id)).reviewPin,freshReview.reviewPin);
+    assert.equal(await prisma.auditLog.count({where:editAuditWhere}),editAuditBefore);
+    await finance.updateInvoice({auth:makerAuth},pinnedDraft.id,{supplierReference:'PINNED-EDIT-'+suffix},freshReview.reviewPin);
+    const afterHeader=await finance.getInvoice(makerAuth,pinnedDraft.id);
+    assert.notEqual(afterHeader.reviewPin,freshReview.reviewPin);
+    await finance.updateLine({auth:makerAuth},originalLine.id,{description:'Current pinned line'},afterHeader.reviewPin);
+    freshReview=await finance.getInvoice(makerAuth,pinnedDraft.id);
+    assert.notEqual(freshReview.reviewPin,afterHeader.reviewPin);
+    await assert.rejects(()=>finance.submit({auth:makerAuth},pinnedDraft.id,workflow.workflowCode,submitPinKey,oldReview.reviewPin),staleSupplierReview);
+    assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,actionKey:submitPinKey}}),0);
+    assert.equal(await prisma.auditLog.count({where:{entityId:pinnedDraft.id,action:'SUBMIT'}}),0);
+    assert.equal((await finance.getInvoice(makerAuth,pinnedDraft.id)).reviewPin,freshReview.reviewPin);
+    const pinnedSubmission=await finance.submit({auth:makerAuth},pinnedDraft.id,workflow.workflowCode,submitPinKey,freshReview.reviewPin);
+    assert.equal(pinnedSubmission.state,'SUBMITTED');
+    const submittedReview=await finance.getInvoice(makerAuth,pinnedDraft.id);
+    assert.notEqual(submittedReview.reviewPin,freshReview.reviewPin);
+    const submittedReplay=await finance.submit({auth:makerAuth},pinnedDraft.id,workflow.workflowCode,submitPinKey,freshReview.reviewPin);
+    assert.equal(submittedReplay.approvalInstanceId,pinnedSubmission.approvalInstanceId);
+    await assert.rejects(()=>finance.submit({auth:makerAuth},pinnedDraft.id,workflow.workflowCode,submitPinKey,submittedReview.reviewPin),(error:unknown)=>error instanceof ConflictException);
+    assert.equal(await prisma.auditLog.count({where:{entityId:pinnedDraft.id,action:'SUBMIT'}}),1);
+    for(const action of ['approve','reject'] as const){
+      const staleKey=randomUUID();
+      await assert.rejects(()=>finance[action]({auth:checkerAuth},pinnedDraft.id,staleKey,'Stale review',freshReview.reviewPin),staleSupplierReview);
+      assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,actionKey:staleKey}}),0);
+    }
+    assert.equal((await finance.getInvoice(makerAuth,pinnedDraft.id)).reviewPin,submittedReview.reviewPin);
+    await assert.rejects(()=>finance.approve({auth:auth(company.id,maker.id,[role.roleCode])},pinnedDraft.id,randomUUID(),'Self approval',submittedReview.reviewPin),(error:unknown)=>error instanceof ForbiddenException);
+    const pinnedApproveKey=randomUUID();
+    const pinnedApproved=await finance.approve({auth:checkerAuth},pinnedDraft.id,pinnedApproveKey,'Reviewed approval',submittedReview.reviewPin);
+    assert.equal(pinnedApproved.state,'APPROVED');
+    const pinnedApproveReplay=await finance.approve({auth:checkerAuth},pinnedDraft.id,pinnedApproveKey,'Reviewed approval',submittedReview.reviewPin);
+    assert.equal(pinnedApproveReplay.approvalInstanceId,pinnedApproved.approvalInstanceId);
+    assert.equal(await prisma.approvalAction.count({where:{approvalInstanceId:pinnedApproved.approvalInstanceId!,action:'APPROVE'}}),1);
+    assert.equal(await prisma.auditLog.count({where:{entityId:pinnedDraft.id,action:'APPROVE'}}),1);
 
     const submitted = await finance.submit(
       { auth: makerAuth },
@@ -508,12 +564,36 @@ test('V0.6-A Supplier Invoice preserves Project scope, approval history, totals 
       workflow.workflowCode,
       randomUUID(),
     );
+    const rejectionReview = await finance.getInvoice(checkerAuth,rejectedDraft.id);
+    const rejectionKey = randomUUID();
+    const rejectionComment = 'Rejected with retained decision history';
+    const originalReviewAudit = supplierReviewAudit.record.bind(supplierReviewAudit);
+    supplierReviewAudit.record=async(...args:Parameters<typeof originalReviewAudit>)=>{
+      if(args[0].entityId===rejectedDraft.id&&args[0].action==='REJECT')throw Error('Synthetic supplier rejection audit failure');
+      return originalReviewAudit(...args);
+    };
+    try {
+      await assert.rejects(()=>finance.reject({auth:checkerAuth},rejectedDraft.id,rejectionKey,rejectionComment,rejectionReview.reviewPin),/Synthetic supplier rejection audit failure/);
+    } finally {supplierReviewAudit.record=originalReviewAudit;}
+    const afterRejectedAudit=await finance.getInvoice(checkerAuth,rejectedDraft.id);
+    assert.equal(afterRejectedAudit.state,'SUBMITTED');
+    assert.equal(afterRejectedAudit.reviewPin,rejectionReview.reviewPin);
+    assert.equal(await prisma.financeActionReplay.count({where:{companyId:company.id,actionKey:rejectionKey}}),0);
+    assert.equal(await prisma.approvalAction.count({where:{approvalInstanceId:rejectionReview.approvalInstanceId!,action:'REJECT'}}),0);
+    assert.equal(await prisma.auditLog.count({where:{entityId:rejectedDraft.id,action:'REJECT'}}),0);
     const rejected = await finance.reject(
       { auth: checkerAuth },
       rejectedDraft.id,
-      randomUUID(),
-      'Rejected with retained decision history',
+      rejectionKey,
+      rejectionComment,
+      rejectionReview.reviewPin,
     );
+    const replayRejected=await finance.reject({auth:checkerAuth},rejectedDraft.id,rejectionKey,rejectionComment,rejectionReview.reviewPin);
+    assert.equal(replayRejected.state,'REJECTED');
+    assert.equal(replayRejected.approvalInstanceId,rejected.approvalInstanceId);
+    assert.equal(await prisma.approvalAction.count({where:{approvalInstanceId:rejectionReview.approvalInstanceId!,action:'REJECT'}}),1);
+    assert.equal(await prisma.auditLog.count({where:{entityId:rejectedDraft.id,action:'REJECT'}}),1);
+    await assert.rejects(()=>finance.reject({auth:checkerAuth},rejectedDraft.id,rejectionKey,'Changed comment',rejectionReview.reviewPin),(error:unknown)=>error instanceof ConflictException);
     assert.equal(rejected.state, 'REJECTED');
     assert.equal(rejected.approvalInstance?.approvalState, 'REJECTED');
     assert.equal(rejected.rejectedByUserId, checker.id);

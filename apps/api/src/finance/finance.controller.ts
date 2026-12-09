@@ -11,6 +11,7 @@ import {
   Req,
   StreamableFile,
   UseGuards,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 
 import { AuthGuard } from '../auth/auth.guard';
@@ -48,6 +49,15 @@ function contextOf(request: AuthenticatedRequest) {
       ? { correlationId: request.correlationId }
       : {}),
   };
+}
+
+function reviewPin(input: Record<string, unknown>): string | undefined {
+  const pin = input.expectedReviewPin;
+  if (pin === undefined) return undefined;
+  if (typeof pin !== 'string' || !/^[a-f0-9]{64}$/.test(pin)) {
+    throw new UnprocessableEntityException({ code: 'SUPPLIER_INVOICE_REVIEW_PIN_INVALID' });
+  }
+  return pin;
 }
 
 function lineInput(value: unknown, prefix = 'line'): SupplierInvoiceLineInput {
@@ -230,6 +240,7 @@ export class FinanceController {
         contextOf(request),
         invoiceId,
         data,
+        reviewPin(input),
       ),
     };
   }
@@ -247,6 +258,7 @@ export class FinanceController {
         contextOf(request),
         invoiceId,
         lineInput(body),
+        reviewPin(financeObject(body)),
       ),
     };
   }
@@ -290,7 +302,7 @@ export class FinanceController {
     };
     financeNonEmpty(data);
     return {
-      data: await this.finance.updateLine(contextOf(request), itemId, data),
+      data: await this.finance.updateLine(contextOf(request), itemId, data, reviewPin(input)),
     };
   }
 
@@ -300,9 +312,11 @@ export class FinanceController {
   async deleteLine(
     @Req() request: AuthenticatedRequest,
     @Param('itemId', new ParseUUIDPipe({ version: '4' })) itemId: string,
+    @Body() body?: unknown,
   ) {
+    const expected=body===undefined?undefined:reviewPin(financeObject(body));
     return {
-      data: await this.finance.deleteLine(contextOf(request), itemId),
+      data: await this.finance.deleteLine(contextOf(request), itemId, expected),
     };
   }
 
@@ -321,6 +335,7 @@ export class FinanceController {
         invoiceId,
         financeString(input, 'workflowCode', 80),
         financeString(input, 'actionKey', 120),
+        reviewPin(input),
       ),
     };
   }
@@ -340,6 +355,7 @@ export class FinanceController {
         invoiceId,
         financeString(input, 'actionKey', 120),
         financeNullableString(input, 'comment', 5000) ?? undefined,
+        reviewPin(input),
       ),
     };
   }
@@ -359,6 +375,7 @@ export class FinanceController {
         invoiceId,
         financeString(input, 'actionKey', 120),
         financeNullableString(input, 'comment', 5000) ?? undefined,
+        reviewPin(input),
       ),
     };
   }

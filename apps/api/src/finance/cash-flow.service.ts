@@ -12,6 +12,46 @@ import { ProjectAccessService } from '../projects/project-access.service';
 type CashFlowDb = Prisma.TransactionClient | PrismaService;
 const CASH_FLOW_EXPORT_ROW_LIMIT = 10_000;
 
+// Keep the proof fields internal: a Payment FK alone does not establish that
+// an allocation target belongs to the same Company, Project or counterparty.
+const cashFlowPaymentSelect = {
+  id:true, companyId:true, projectId:true, paymentNumber:true, paymentDirection:true,
+  paymentDate:true, amount:true, currencyCode:true, paymentMethod:true, reference:true,
+  state:true, cancelledAt:true, supplierId:true, customerId:true, subcontractorId:true,
+  supplier:{select:{id:true,supplierCode:true,supplierName:true}},
+  customer:{select:{id:true,customerCode:true,customerName:true}},
+  subcontractor:{select:{id:true,subcontractorCode:true,subcontractorName:true}},
+  supplierAllocations:{select:{paymentId:true,supplierInvoiceId:true,allocatedAmount:true,supplierInvoice:{select:{
+    id:true,companyId:true,projectId:true,currencyCode:true,supplierId:true,supplierInvoiceNumber:true,supplierReference:true,
+  }}}},
+  clientAllocations:{select:{paymentId:true,clientInvoiceId:true,allocatedAmount:true,clientInvoice:{select:{
+    id:true,companyId:true,projectId:true,currencyCode:true,customerId:true,clientInvoiceNumber:true,
+  }}}},
+  subcontractAllocations:{select:{paymentId:true,subcontractCertificationId:true,allocatedAmount:true,subcontractCertification:{select:{
+    id:true,companyId:true,projectId:true,currencyCode:true,certificationNumber:true,agreement:{select:{subcontractorId:true}},
+  }}}},
+} as const satisfies Prisma.PaymentSelect;
+type CashFlowPayment = Prisma.PaymentGetPayload<{select:typeof cashFlowPaymentSelect}>;
+
+function assertCashFlowSourceScope(payments:readonly CashFlowPayment[],companyId:string,projectIds:ReadonlySet<string>) {
+  const invalid=()=>{throw new UnprocessableEntityException({code:'CASH_FLOW_REPORT_INCONSISTENT',detail:'Payment allocation scope cannot be reconciled; report withheld.'});};
+  for(const p of payments){
+    if(p.state!=='APPROVED'||p.cancelledAt!==null)continue;
+    if(p.companyId!==companyId||!projectIds.has(p.projectId))invalid();
+    const matches=(paymentId:string,targetId:string,target:{id:string;companyId:string;projectId:string;currencyCode:string})=>
+      paymentId===p.id&&targetId===target.id&&target.companyId===p.companyId&&target.projectId===p.projectId&&target.currencyCode===p.currencyCode;
+    for(const a of p.supplierAllocations){
+      if(!matches(a.paymentId,a.supplierInvoiceId,a.supplierInvoice)||p.paymentDirection!=='OUTBOUND'||!p.supplierId||a.supplierInvoice.supplierId!==p.supplierId||p.supplier?.id!==p.supplierId)invalid();
+    }
+    for(const a of p.clientAllocations){
+      if(!matches(a.paymentId,a.clientInvoiceId,a.clientInvoice)||p.paymentDirection!=='INBOUND'||!p.customerId||a.clientInvoice.customerId!==p.customerId||p.customer?.id!==p.customerId)invalid();
+    }
+    for(const a of p.subcontractAllocations){
+      if(!matches(a.paymentId,a.subcontractCertificationId,a.subcontractCertification)||p.paymentDirection!=='OUTBOUND'||!p.subcontractorId||a.subcontractCertification.agreement.subcontractorId!==p.subcontractorId||p.subcontractor?.id!==p.subcontractorId)invalid();
+    }
+  }
+}
+
 export type CashFlowPeriod = {
   fromDate?: Date;
   toDateExclusive?: Date;
@@ -253,63 +293,11 @@ export class CashFlowService {
           state: { in: ['APPROVED', 'CANCELLED'] },
           ...(paymentDate ? { paymentDate } : {}),
         },
-        select: {
-          id: true,
-          projectId: true,
-          paymentNumber: true,
-          paymentDirection: true,
-          paymentDate: true,
-          amount: true,
-          currencyCode: true,
-          paymentMethod: true,
-          reference: true,
-          state: true,
-          cancelledAt: true,
-          supplier: {
-            select: { id: true, supplierCode: true, supplierName: true },
-          },
-          customer: {
-            select: { id: true, customerCode: true, customerName: true },
-          },
-          subcontractor: {
-            select: {
-              id: true,
-              subcontractorCode: true,
-              subcontractorName: true,
-            },
-          },
-          supplierAllocations: {
-            select: {
-              allocatedAmount: true,
-              supplierInvoice: {
-                select: {
-                  id: true,
-                  supplierInvoiceNumber: true,
-                  supplierReference: true,
-                },
-              },
-            },
-          },
-          clientAllocations: {
-            select: {
-              allocatedAmount: true,
-              clientInvoice: {
-                select: { id: true, clientInvoiceNumber: true },
-              },
-            },
-          },
-          subcontractAllocations: {
-            select: {
-              allocatedAmount: true,
-              subcontractCertification: {
-                select: { id: true, certificationNumber: true },
-              },
-            },
-          },
-        },
+        select: cashFlowPaymentSelect,
       }),
     ]);
 
+    assertCashFlowSourceScope(payments,auth.companyId,new Set(allowedIds));
     return allowedIds.map((projectId) => {
       const result = deriveProjectCashFlow(
         payments.filter((payment) => payment.projectId === projectId),
@@ -369,59 +357,7 @@ export class CashFlowService {
           ...(paymentDate ? { paymentDate } : {}),
         },
         ...(exportLimit === undefined ? {} : { take: exportLimit + 1 }),
-        select: {
-          id: true,
-          paymentNumber: true,
-          paymentDirection: true,
-          paymentDate: true,
-          amount: true,
-          currencyCode: true,
-          paymentMethod: true,
-          reference: true,
-          state: true,
-          cancelledAt: true,
-          supplier: {
-            select: { id: true, supplierCode: true, supplierName: true },
-          },
-          customer: {
-            select: { id: true, customerCode: true, customerName: true },
-          },
-          subcontractor: {
-            select: {
-              id: true,
-              subcontractorCode: true,
-              subcontractorName: true,
-            },
-          },
-          supplierAllocations: {
-            select: {
-              allocatedAmount: true,
-              supplierInvoice: {
-                select: {
-                  id: true,
-                  supplierInvoiceNumber: true,
-                  supplierReference: true,
-                },
-              },
-            },
-          },
-          clientAllocations: {
-            select: {
-              allocatedAmount: true,
-              clientInvoice: {
-                select: { id: true, clientInvoiceNumber: true },
-              },
-            },
-          },
-          subcontractAllocations: {
-            select: {
-              allocatedAmount: true,
-              subcontractCertification: {
-                select: { id: true, certificationNumber: true },
-              },
-            },
-          },
-        },
+        select: cashFlowPaymentSelect,
         orderBy: [{ paymentDate: 'asc' }, { paymentNumber: 'asc' }, { id: 'asc' }],
       }),
     ]);
@@ -429,6 +365,7 @@ export class CashFlowService {
     if (exportLimit !== undefined && payments.length > exportLimit) {
       throw new UnprocessableEntityException({ code: 'CASH_FLOW_EXPORT_LIMIT_EXCEEDED' });
     }
+    assertCashFlowSourceScope(payments,auth.companyId,new Set([projectId]));
     return deriveProjectCashFlow(payments, company.baseCurrencyCode);
   }
 

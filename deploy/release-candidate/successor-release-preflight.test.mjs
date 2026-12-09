@@ -530,7 +530,27 @@ assert.deepEqual(git('diff','--no-renames','--name-only',financeHrCompanySuccess
 assert.equal(git('diff','--no-renames','--name-only',financeScopedBalancesCandidate,'6095c74f7000e627a701fe2d2b11fe689dcc684a','--',...b4Paths),'');
 const clientInvoiceReviewCorrection='d267428b254df76c794b4c88f488e1dd8188c0d4';
 assert.deepEqual(git('diff','--no-renames','--name-only','6095c74f7000e627a701fe2d2b11fe689dcc684a',clientInvoiceReviewCorrection,'--',...b4Paths).split('\n').filter(Boolean).sort(),["apps/web/src/finance/ClientFinanceWorkspace.tsx","apps/web/src/finance/client-invoice-scope.test.mjs","apps/web/src/finance/client-invoice-scope.ts"]);
-assert.equal(git('diff','--no-renames','--name-only',clientInvoiceReviewCorrection,'HEAD','--',...b4Paths),'');
+const pr500Integrated='53f805e2b87d147f8300c1278176f947941d6461';
+assert.equal(git('diff','--no-renames','--name-only',clientInvoiceReviewCorrection,pr500Integrated,'--',...b4Paths),'');
+const supplierPayrollSuccessor='80791a0205bc7db8450ecab5c77020a8157ca455';
+const supplierPayrollDelta=[
+  "apps/api/src/finance/cash-flow.service.ts",
+  "apps/api/src/finance/cash-flow.spec.ts",
+  "apps/api/src/finance/finance.controller.ts",
+  "apps/api/src/finance/finance.integration.spec.ts",
+  "apps/api/src/finance/finance.service.ts",
+  "apps/api/src/finance/supplier-invoice-review-pin.test.mjs",
+  "apps/api/src/finance/supplier-invoice-review-pin.ts",
+  "apps/api/src/finance/supplier-payment-evidence.test.mjs",
+  "apps/api/src/hr/hr-payroll-period-input.test.mjs",
+  "apps/api/src/hr/hr-payroll-period-input.ts",
+  "apps/web/src/api/finance.ts",
+  "apps/web/src/finance/FinanceWorkspace.tsx",
+  "apps/web/src/finance/client-invoice-scope.test.mjs",
+  "apps/web/src/finance/supplier-invoice-scope.ts"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',pr500Integrated,supplierPayrollSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),supplierPayrollDelta);
+assert.equal(git('diff','--no-renames','--name-only',supplierPayrollSuccessor,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');

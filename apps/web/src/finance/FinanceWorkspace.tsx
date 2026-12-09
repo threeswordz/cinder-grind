@@ -20,9 +20,11 @@ import {
 } from '@tanstack/react-query';
 
 import { ApiError } from '../api/client';
+import {currentSupplierInvoice,currentSupplierInvoiceRegister,sameSupplierInvoiceReview} from './supplier-invoice-scope';
 import {
   financeApi,
   SupplierInvoiceItem,
+  SupplierInvoiceDetail,
   SupplierInvoiceLineInput,
 } from '../api/finance';
 import {
@@ -119,6 +121,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
   const [createKey, setCreateKey] = useState(key);
   const [createLines, setCreateLines] = useState<LineDraft[]>([emptyLine()]);
 
+  const [reviewedDraft,setReviewedDraft]=useState<SupplierInvoiceDetail|null>(null);
   const [headerReference, setHeaderReference] = useState('');
   const [headerInvoiceDate, setHeaderInvoiceDate] = useState('');
   const [headerDueDate, setHeaderDueDate] = useState('');
@@ -149,6 +152,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     queryKey: ['finance-projects'],
     queryFn: financeApi.projects,
     enabled: canView,
+    refetchOnWindowFocus: 'always',
   });
 
   useEffect(() => {
@@ -196,6 +200,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     queryKey: ['finance-supplier-invoices', projectId],
     queryFn: () => financeApi.list(projectId),
     enabled: canView && Boolean(projectId),
+    refetchOnWindowFocus: 'always',
   });
 
   useEffect(() => {
@@ -239,6 +244,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     queryKey: ['finance-supplier-invoice', invoiceId],
     queryFn: () => financeApi.detail(invoiceId),
     enabled: canView && Boolean(invoiceId),
+    refetchOnWindowFocus: 'always',
   });
 
   const workflows = useQuery({
@@ -252,9 +258,14 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     if (!workflowCode && values[0]) setWorkflowCode(values[0].workflowCode);
   }, [workflowCode, workflows.data]);
 
+  const projectReadable=canView&&projects.isSuccess&&!projects.isFetching&&!projects.isPaused&&!!projects.data?.data.some(p=>p.id===projectId);
+  const currentRegister=currentSupplierInvoiceRegister(invoices,projectReadable,projectId);
+  const listedInvoice=currentRegister?.find(row=>row.id===invoiceId);
+  const current=currentSupplierInvoice(detail,projectReadable,projectId,invoiceId,listedInvoice);
+  useEffect(()=>{setReviewedDraft(null);setNewLine(emptyLine());setActionComment('');},[projectId,invoiceId]);
   useEffect(() => {
-    const current = detail.data?.data;
-    if (!current) return;
+    if (!current || reviewedDraft===current || sameSupplierInvoiceReview(reviewedDraft,current)) return;
+    setReviewedDraft(current);
     setHeaderReference(current.supplierReference);
     setHeaderInvoiceDate(dateValue(current.invoiceDate));
     setHeaderDueDate(dateValue(current.dueDate));
@@ -263,7 +274,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
         current.items.map((line) => [line.id, editDraft(line)]),
       ),
     );
-  }, [detail.data]);
+  }, [current,reviewedDraft]);
 
   const refreshProject = async () => {
     await queryClient.invalidateQueries({
@@ -308,13 +319,20 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     },
   });
 
+  const requireDraftEdit=()=>{
+    if(!canEdit||!current||current.state!=='DRAFT'||!sameSupplierInvoiceReview(reviewedDraft,current))throw Error('Refresh and review the current supplier invoice before editing.');
+    return current;
+  };
   const saveHeader = useMutation({
-    mutationFn: () =>
-      financeApi.update(invoiceId, {
+    mutationFn: () => {
+      const row=requireDraftEdit();
+      return financeApi.update(invoiceId, {
         supplierReference: headerReference,
         invoiceDate: headerInvoiceDate,
         dueDate: headerDueDate || null,
-      }),
+        expectedReviewPin:row.reviewPin!,
+      });
+    },
     onSuccess: () => refreshInvoice(),
   });
 
@@ -325,12 +343,16 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     }: {
       itemId: string;
       draft: LineDraft;
-    }) => financeApi.updateLine(itemId, asInput(draft)),
+    }) => {
+      const row=requireDraftEdit();
+      if(!row.items.some(item=>item.id===itemId))throw Error('Invoice line is unavailable.');
+      return financeApi.updateLine(itemId,{...asInput(draft),expectedReviewPin:row.reviewPin!});
+    },
     onSuccess: () => refreshInvoice(),
   });
 
   const addLine = useMutation({
-    mutationFn: () => financeApi.addLine(invoiceId, asInput(newLine)),
+    mutationFn: () => {const row=requireDraftEdit();return financeApi.addLine(invoiceId,{...asInput(newLine),expectedReviewPin:row.reviewPin!});},
     onSuccess: async () => {
       setNewLine(emptyLine());
       await refreshInvoice();
@@ -338,16 +360,30 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
   });
 
   const deleteLine = useMutation({
-    mutationFn: financeApi.deleteLine,
+    mutationFn: (itemId:string) => {
+      const row=requireDraftEdit();
+      if(!row.items.some(item=>item.id===itemId))throw Error('Invoice line is unavailable.');
+      return financeApi.deleteLine(itemId,row.reviewPin);
+    },
     onSuccess: () => refreshInvoice(),
   });
 
+  const reviewPin = current?.reviewPin;
+  const reviewReady = sameSupplierInvoiceReview(reviewedDraft,current);
+  const requireReviewPin = () => {
+    if (!reviewReady || !reviewPin) throw Error('Refresh and review the current supplier invoice.');
+    return reviewPin;
+  };
+
   const submitInvoice = useMutation({
     mutationFn: () => {
+      const expectedReviewPin = requireReviewPin();
+      if (!canSubmit || current?.state!=='DRAFT') throw Error('Invoice workflow permission or draft state unavailable.');
       const signature = JSON.stringify([
         'supplier-invoice',
         'submit',
         invoiceId,
+        expectedReviewPin,
         workflowCode,
       ]);
       workflowActionSignature.current = signature;
@@ -355,6 +391,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
         invoiceId,
         workflowCode,
         retryActionKey(signature),
+        expectedReviewPin,
       );
     },
     onSuccess: async () => {
@@ -365,10 +402,13 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
 
   const approveInvoice = useMutation({
     mutationFn: () => {
+      const expectedReviewPin = requireReviewPin();
+      if (!canApprove || current?.state!=='SUBMITTED') throw Error('Invoice workflow permission or submitted state unavailable.');
       const signature = JSON.stringify([
         'supplier-invoice',
         'approve',
         invoiceId,
+        expectedReviewPin,
         actionComment || null,
       ]);
       workflowActionSignature.current = signature;
@@ -376,6 +416,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
         invoiceId,
         retryActionKey(signature),
         actionComment || null,
+        expectedReviewPin,
       );
     },
     onSuccess: async () => {
@@ -387,10 +428,13 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
 
   const rejectInvoice = useMutation({
     mutationFn: () => {
+      const expectedReviewPin = requireReviewPin();
+      if (!canReject || current?.state!=='SUBMITTED') throw Error('Invoice workflow permission or submitted state unavailable.');
       const signature = JSON.stringify([
         'supplier-invoice',
         'reject',
         invoiceId,
+        expectedReviewPin,
         actionComment || null,
       ]);
       workflowActionSignature.current = signature;
@@ -398,6 +442,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
         invoiceId,
         retryActionKey(signature),
         actionComment || null,
+        expectedReviewPin,
       );
     },
     onSuccess: async () => {
@@ -407,7 +452,6 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     },
   });
 
-  const current = detail.data?.data;
   const createPoOptions = useMemo(
     () =>
       (options.data?.data.purchaseOrderLines ?? []).filter(
@@ -789,7 +833,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                 onChange={(event) => setInvoiceId(event.target.value)}
                 fullWidth
               >
-                {(invoices.data?.data ?? []).map((invoice) => (
+                {(currentRegister ?? []).map((invoice) => (
                   <MenuItem key={invoice.id} value={invoice.id}>
                     {invoice.supplierInvoiceNumber} ·{' '}
                     {invoice.supplier.supplierCode} ·{' '}
@@ -847,7 +891,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                   <TextField
                     label="Supplier reference"
                     value={headerReference}
-                    disabled={!canEdit || !draft}
+                    disabled={!canEdit || !draft || !reviewReady}
                     onChange={(event) =>
                       setHeaderReference(event.target.value)
                     }
@@ -857,7 +901,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                     type="date"
                     label="Invoice date"
                     value={headerInvoiceDate}
-                    disabled={!canEdit || !draft}
+                    disabled={!canEdit || !draft || !reviewReady}
                     onChange={(event) =>
                       setHeaderInvoiceDate(event.target.value)
                     }
@@ -868,7 +912,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                     type="date"
                     label="Due date"
                     value={headerDueDate}
-                    disabled={!canEdit || !draft}
+                    disabled={!canEdit || !draft || !reviewReady}
                     onChange={(event) => setHeaderDueDate(event.target.value)}
                     InputLabelProps={{ shrink: true }}
                     sx={{ flex: 1 }}
@@ -877,7 +921,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                 {canEdit && draft ? (
                   <Button
                     variant="outlined"
-                    disabled={busy}
+                    disabled={busy || !reviewReady}
                     onClick={() => saveHeader.mutate()}
                   >
                     Save Invoice Header
@@ -960,7 +1004,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                         <TextField
                           label="Description"
                           value={values.description}
-                          disabled={!canEdit || !draft}
+                          disabled={!canEdit || !draft || !reviewReady}
                           onChange={(event) =>
                             setLineDrafts((all) => ({
                               ...all,
@@ -975,7 +1019,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                         <TextField
                           label="Amount"
                           value={values.amount}
-                          disabled={!canEdit || !draft}
+                          disabled={!canEdit || !draft || !reviewReady}
                           onChange={(event) =>
                             setLineDrafts((all) => ({
                               ...all,
@@ -996,7 +1040,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                           select
                           label="PO line"
                           value={values.purchaseOrderLineId}
-                          disabled={!canEdit || !draft}
+                          disabled={!canEdit || !draft || !reviewReady}
                           onChange={(event) =>
                             setLineDrafts((all) => ({
                               ...all,
@@ -1021,7 +1065,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                           select
                           label="Goods Receipt item"
                           value={values.goodsReceiptItemId}
-                          disabled={!canEdit || !draft}
+                          disabled={!canEdit || !draft || !reviewReady}
                           onChange={(event) =>
                             setLineDrafts((all) => ({
                               ...all,
@@ -1050,7 +1094,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                           select
                           label="WBS"
                           value={values.wbsId}
-                          disabled={!canEdit || !draft}
+                          disabled={!canEdit || !draft || !reviewReady}
                           onChange={(event) =>
                             setLineDrafts((all) => ({
                               ...all,
@@ -1073,7 +1117,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                           select
                           label="Cost Code"
                           value={values.costCodeId}
-                          disabled={!canEdit || !draft}
+                          disabled={!canEdit || !draft || !reviewReady}
                           onChange={(event) =>
                             setLineDrafts((all) => ({
                               ...all,
@@ -1097,7 +1141,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                         <Stack direction="row" spacing={1}>
                           <Button
                             variant="outlined"
-                            disabled={busy}
+                            disabled={busy || !reviewReady}
                             onClick={() =>
                               saveLine.mutate({
                                 itemId: line.id,
@@ -1109,7 +1153,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                           </Button>
                           <Button
                             color="error"
-                            disabled={busy}
+                            disabled={busy || !reviewReady}
                             onClick={() => deleteLine.mutate(line.id)}
                           >
                             Remove line
@@ -1242,7 +1286,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                     <Button
                       variant="outlined"
                       disabled={
-                        busy ||
+                        busy || !reviewReady ||
                         !newLine.description.trim() ||
                         !newLine.amount
                       }
@@ -1280,7 +1324,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                     </TextField>
                     <Button
                       variant="contained"
-                      disabled={busy || !workflowCode}
+                      disabled={busy || !workflowCode || !reviewReady}
                       onClick={() => submitInvoice.mutate()}
                     >
                       Submit for Approval
@@ -1301,7 +1345,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                       {canApprove ? (
                         <Button
                           variant="contained"
-                          disabled={busy}
+                          disabled={busy || !reviewReady}
                           onClick={() => approveInvoice.mutate()}
                         >
                           Approve
@@ -1311,7 +1355,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                         <Button
                           color="error"
                           variant="outlined"
-                          disabled={busy}
+                          disabled={busy || !reviewReady}
                           onClick={() => rejectInvoice.mutate()}
                         >
                           Reject
