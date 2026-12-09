@@ -6,7 +6,7 @@ const scope={companyId:'C',projectId:'P',counterpartyId:'S',currencyCode:'THB'};
 const payment={...scope,id:'PAY',direction:'OUTBOUND',state:'APPROVED',cancelledAt:null,amount:'60',approvalId:'A',approvalActionId:'ACT',approvalWorkflowId:'WF',approvalStepNo:1,approvedAt:'2026-12-09T00:00:00.000Z',approvalCompletedAt:'2026-12-09T00:00:00.000Z',makerId:'M',checkerId:'N'};
 const mapping={companyId:'C',revisionId:'R',fixtureOnly:true,debitAccountId:'D',creditAccountId:'K',direction:'OUTBOUND'};
 const a={...scope,id:'A1',paymentId:'PAY',invoiceId:'I1',kind:'AP',amount:'60'};
-const invoice={...scope,id:'I1',kind:'AP',basis:'APPROVED',amount:'100',approvedAllocated:'60'};
+const invoice={...scope,id:'I1',kind:'AP',basis:'APPROVED',basisEvidence:{type:'APPROVAL_REFERENCE',approvalInstanceId:null},amount:'100',approvedAllocated:'60'};
 const date=s=>new Date(s+'T00:00:00Z');
 const period={id:'PER',companyId:'C',startDate:date('2026-12-01'),endDate:date('2026-12-31'),closedAt:null};
 const rule={id:'R',companyId:'C',ruleCode:'SYNTHETIC-TEST',version:1,sourceType:'SYNTHETIC_GENERAL',evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY',syntheticMapping:{debitAccountIds:['D'],creditAccountIds:['K']}};

@@ -53,13 +53,13 @@ async function readSettlementWith<T>(prisma:PrismaService,access:ProjectAccessSe
   const ids=[...new Set(byPayment.map(a=>a.invoiceId))].sort(),invoices:Invoice[]=[],byInvoice:Allocation[]=[];
   for(const id of ids){
    if(kind==='AP'){
-    const i=await tx.supplierInvoice.findFirst({where:{id,companyId,projectId,supplierId:counterpartyId,state:'APPROVED',currencyCode:'THB'},select:{id:true,companyId:true,projectId:true,supplierId:true,state:true,currencyCode:true,totalAmount:true,paymentAllocations:{where:approvedInvoicePaymentWhere,take:1001,select:{allocatedAmount:true}}}});
+    const i=await tx.supplierInvoice.findFirst({where:{id,companyId,projectId,supplierId:counterpartyId,state:'APPROVED',currencyCode:'THB'},select:{id:true,companyId:true,projectId:true,supplierId:true,state:true,currencyCode:true,totalAmount:true,approvalInstanceId:true,paymentAllocations:{where:approvedInvoicePaymentWhere,take:1001,select:{allocatedAmount:true}}}});
     if(!i)return hold();
     const allowed=await tx.$queryRaw<{allowed:boolean}[]>`SELECT public.xp_finance_invoice_legacy_allowed(${id}::uuid,${companyId}::uuid,${projectId}::uuid,${counterpartyId}::uuid) AS allowed`;
     if(allowed.length!==1||allowed[0]?.allowed!==true)return hold();
     const rows=await tx.supplierPaymentAllocation.findMany({where:{supplierInvoiceId:id},take:1001,select:{id:true,paymentId:true,supplierInvoiceId:true,allocatedAmount:true,payment:{select:paymentFields}}});
     const evidence=supplierPaymentEvidence({...i,approvedAllocated:approvedTotal(i.paymentAllocations)},rows);
-    invoices.push({...scope,id,kind,basis:'APPROVED',amount:evidence.invoiceAmount,approvedAllocated:evidence.approvedAllocated});
+    invoices.push({...scope,id,kind,basis:'APPROVED',basisEvidence:{type:'APPROVAL_REFERENCE',approvalInstanceId:i.approvalInstanceId},amount:evidence.invoiceAmount,approvedAllocated:evidence.approvedAllocated});
     for(const a of rows){if(a.paymentId!==a.payment.id)return hold();if(a.payment.state==='APPROVED')byInvoice.push({...scope,kind,id:a.id,paymentId:a.paymentId,invoiceId:a.supplierInvoiceId,amount:a.allocatedAmount.toFixed()});}
    }else{
     const i=await tx.clientInvoice.findFirst({where:{id,companyId,projectId,customerId:counterpartyId,currencyCode:'THB'},select:{id:true,companyId:true,projectId:true,customerId:true,state:true,currencyCode:true,totalAmount:true,approvalInstanceId:true,
@@ -72,7 +72,13 @@ async function readSettlementWith<T>(prisma:PrismaService,access:ProjectAccessSe
     if(basis!=='LEGACY_APPROVED'&&basis!=='CONFIRMED_ISSUED')return hold();
     const rows=await tx.clientReceiptAllocation.findMany({where:{clientInvoiceId:id},take:1001,select:{id:true,paymentId:true,clientInvoiceId:true,allocatedAmount:true,payment:{select:paymentFields}}});
     const evidence=clientReceiptEvidence({...i,approvedAllocated:approvedTotal(i.receiptAllocations)},rows);
-    invoices.push({...scope,id,kind,basis,amount:evidence.invoiceAmount,approvedAllocated:evidence.approvedAllocated});
+    const issued=i.billingIssuances[0];
+    let basisEvidence:Invoice['basisEvidence'];
+    if(basis==='CONFIRMED_ISSUED'){
+     if(!issued?.confirmation)return hold();
+     basisEvidence={type:'CONFIRMED_ISSUED',issuanceId:issued.id,confirmationId:issued.confirmationId,confirmedByUserId:issued.confirmation.confirmedByUserId,issuedByUserId:issued.issuedByUserId,snapshotHash:issued.snapshotHash};
+    }else basisEvidence={type:'APPROVAL_REFERENCE',approvalInstanceId:i.approvalInstanceId};
+    invoices.push({...scope,id,kind,basis,basisEvidence,amount:evidence.invoiceAmount,approvedAllocated:evidence.approvedAllocated});
     for(const a of rows){if(a.paymentId!==a.payment.id)return hold();if(a.payment.state==='APPROVED')byInvoice.push({...scope,kind,id:a.id,paymentId:a.paymentId,invoiceId:a.clientInvoiceId,amount:a.allocatedAmount.toFixed()});}
    }
    if(byInvoice.length>10000)return hold();
