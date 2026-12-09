@@ -37,3 +37,5 @@ import './client-invoice-review-pin.test.mjs';
 import './invoice-export-integrity.test.mjs';
 
 import './supplier-invoice-review-pin.test.mjs';
+
+import '../accounting/settlement-draft-preview.test.mjs';
