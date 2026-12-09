@@ -147,13 +147,24 @@ test('employee-level draft input preserves exact sources and exposes unresolved 
 test('synthetic employee-day draft preserves distinct location minutes and flags impossible recorded actual totals without authorizing pay',()=>{
  const employeeId=uuid(),revisionId=uuid(),site=uuid(),date=period.start;
  const roster=[{employeeId}],windows=[{employeeId,revisionId,startDate:date,endDate:null}];
- const submitted=[{employeeId,workDate:date,employmentRevisionId:revisionId,lineId:uuid(),sourceProjectId:null,recordedMinutes:120},{employeeId,workDate:date,employmentRevisionId:revisionId,lineId:uuid(),sourceProjectId:site,recordedMinutes:240}];
- const overtime=[{scope:{employeeId,projectId:null},rows:[{actualEvidenceId:uuid(),employmentRevisionId:revisionId,workDate:date,recordedActualMinutes:800}]},{scope:{employeeId,projectId:site},rows:[{actualEvidenceId:uuid(),employmentRevisionId:revisionId,workDate:date,recordedActualMinutes:700}]}];
+ const submitted=[{employeeId,workDate:date,employmentRevisionId:revisionId,batchId:uuid(),revisionId:uuid(),version:1,lineId:uuid(),sourceProjectId:null,startMinute:0,endMinute:120,recordedMinutes:120},{employeeId,workDate:date,employmentRevisionId:revisionId,batchId:uuid(),revisionId:uuid(),version:1,lineId:uuid(),sourceProjectId:site,startMinute:120,endMinute:360,recordedMinutes:240}];
+ const pin=({batchId,revisionId,version,lineId})=>({batchId,revisionId,version,lineId});
+ const overtime=[{scope:{employeeId,projectId:null},rows:[{actualEvidenceId:uuid(),requestRevisionId:uuid(),employmentRevisionId:revisionId,workDate:date,recordedActualMinutes:800,attendancePins:[pin(submitted[0])]}]},{scope:{employeeId,projectId:site},rows:[{actualEvidenceId:uuid(),requestRevisionId:uuid(),employmentRevisionId:revisionId,workDate:date,recordedActualMinutes:700,attendancePins:[pin(submitted[1])]}]}];
  const draft=prepareSyntheticPayrollDraftInputs(period,roster,windows,submitted,[],overtime,[]);
  assert.equal(draft.state,'SYNTHETIC_PAYROLL_DRAFT_INPUTS_ONLY');
  const day=draft.rows[0].days[0];assert.equal(day.recordedSubmittedMinutes,360);assert.equal(day.recordedActualOvertimeMinutes,1500);
  assert.deepEqual(day.locationSources.map(x=>[x.projectId,x.recordedSubmittedMinutes,x.recordedActualOvertimeMinutes]),[[null,120,800],[site,240,700]]);
  assert.ok(day.reviewReasons.includes('ACTUAL_OVERTIME_MINUTES_RECONCILIATION_REQUIRED'));
+ const office=day.locationSources.find(x=>x.projectId===null);
+ assert.deepEqual(office.submittedObservations,[{...pin(submitted[0]),employmentRevisionId:revisionId,startMinute:0,endMinute:120,recordedMinutes:120}]);
+ assert.deepEqual(office.actualOvertimeObservations,[{...overtime[0].rows[0],projectId:null}]);
+ const changed=structuredClone(overtime);changed[0].rows[0].attendancePins[0].revisionId=uuid();
+ assert.equal(prepareSyntheticPayrollDraftInputs(period,roster,windows,submitted,[],changed,[]),null);
+ const foreign=structuredClone(overtime);foreign[0].rows[0].attendancePins=[pin(submitted[1])];
+ assert.equal(prepareSyntheticPayrollDraftInputs(period,roster,windows,submitted,[],foreign,[]),null);
+ const returned={employeeId,workDate:date,employmentRevisionId:revisionId,batchId:uuid(),revisionId:uuid(),version:2,lineId:uuid(),projectId:null,state:'RETURNED'};
+ const pendingDraft=prepareSyntheticPayrollDraftInputs(period,roster,windows,submitted,[returned],overtime,[]);
+ assert.deepEqual(pendingDraft.rows[0].days[0].locationSources.find(x=>x.projectId===null).pendingObservations,[{...pin(returned),employmentRevisionId:revisionId,state:'RETURNED'}]);
  assert.equal(day.payableInput,'NOT_VERIFIED');assert.equal(draft.calculationAuthorized,false);assert.equal(draft.postingAuthorized,false);
  const next=draft.rows[0].days[1];assert.equal(next.recordedActualOvertimeMinutes,0);assert.deepEqual(next.locationSources,[]);
  const joined=reconcileSyntheticDraftCalendar(draft,[{projectId:null,date,kind:'WORK_DAY',revisionId:uuid()},{projectId:site,date,kind:'HOLIDAY',revisionId:uuid()}]);
