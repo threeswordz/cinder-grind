@@ -1,0 +1,17 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {previewSyntheticSettlementDraft as preview} from './settlement-draft-preview.ts';
+const scope={companyId:'C',projectId:'P',counterpartyId:'S',currencyCode:'THB'};
+const payment={...scope,id:'PAY',direction:'OUTBOUND',state:'APPROVED',cancelledAt:null,amount:'100.01',approvalId:'A',makerId:'M',checkerId:'N'};
+const mapping={companyId:'C',revisionId:'R',fixtureOnly:true,debitAccountId:'D',creditAccountId:'K',direction:'OUTBOUND'};
+const a={...scope,id:'A1',paymentId:'PAY',invoiceId:'I1',kind:'AP',amount:'60.01'};
+const b={...scope,id:'A2',paymentId:'PAY',invoiceId:'I2',kind:'AP',amount:'40'};
+const prior={...a,id:'A0',paymentId:'OTHER',amount:'5'};
+const invoices=[{...scope,id:'I1',kind:'AP',basis:'APPROVED',amount:'80',approvedAllocated:'65.01'},{...scope,id:'I2',kind:'AP',basis:'APPROVED',amount:'40',approvedAllocated:'40'}];
+function run(fn){const old=process.env.NODE_ENV;process.env.NODE_ENV='test';try{return fn();}finally{if(old===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=old;}}
+const call=(p=payment,rows=[a,b],back=[a,b,prior],inv=invoices,m=mapping)=>preview(p,rows,back,inv,m);
+test('fully allocated AP draft ties both source populations and uses explicit fixture rule only',()=>run(()=>{const out=call();assert.equal(out.totalDebit,'100.01');assert.equal(out.totalCredit,'100.01');assert.deepEqual(out.lines.map(x=>[x.side,x.accountId,x.amount]),[['DEBIT','D','100.01'],['CREDIT','K','100.01']]);assert.deepEqual(out.source.allocationPins.map(x=>x.allocationId),['A1','A2']);assert.deepEqual(call(payment,[b,a],[prior,b,a]),out);assert.equal(out.postingAuthorized,false);assert.equal(out.journalPosted,false);assert.equal(out.bankSettlementVerified,false);}));
+test('AR requires explicit inbound mapping and admitted invoice basis',()=>run(()=>{const rows=[a,b,prior].map(x=>({...x,kind:'AR'}));const targets=invoices.map((x,i)=>({...x,kind:'AR',basis:i?'CONFIRMED_ISSUED':'LEGACY_APPROVED'}));const p={...payment,direction:'INBOUND'},m={...mapping,direction:'INBOUND'};assert.equal(call(p,rows.slice(0,2),rows,targets,m).source.direction,'INBOUND');assert.throws(()=>call(p,rows.slice(0,2),rows,targets,mapping),/HOLD/);assert.throws(()=>call(p,rows.slice(0,2),rows,targets.map(x=>({...x,basis:'APPROVED'})),m),/HOLD/);}));
+test('stale, omitted, duplicate and inconsistent source populations hold',()=>run(()=>{for(const [rows,back] of [[[a],[a,b,prior]],[[a,b],[a,b]],[[a,b],[a,b,prior,prior]],[[a,b],[{...a,amount:'60.02'},b,prior]],[[a,{...b,projectId:'Q'}],[a,b,prior]],[[a,b],[a,b,prior,{...a,id:'UNSEEN',amount:'0.01'}]]])assert.throws(()=>call(payment,rows,back),/HOLD/);}));
+test('unapproved, cancelled, maker-checker overlap, wrong scope and nonfixture mapping hold',()=>run(()=>{for(const p of [{...payment,state:'DRAFT'},{...payment,cancelledAt:new Date()},{...payment,checkerId:'M'},{...payment,currencyCode:'USD'},{...payment,amount:'100.02'},{...payment,amount:'100.001'}])assert.throws(()=>call(p),/HOLD/);for(const m of [{...mapping,fixtureOnly:false},{...mapping,companyId:'X'},{...mapping,creditAccountId:'D'}])assert.throws(()=>call(payment,[a,b],[a,b,prior],invoices,m),/HOLD/);}));
+test('non-test activation is denied',()=>{const old=process.env.NODE_ENV;process.env.NODE_ENV='production';try{assert.throws(()=>call(),/HOLD/);}finally{if(old===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=old;}});
