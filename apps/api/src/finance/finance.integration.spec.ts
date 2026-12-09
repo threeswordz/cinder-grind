@@ -29,6 +29,7 @@ import { FinanceController } from './finance.controller';
 import { FinanceService } from './finance.service';
 import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
+import { readSyntheticSettlementDraft } from '../accounting/settlement-draft-reader';
 
 function auth(
   companyId: string,
@@ -2969,6 +2970,21 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.equal(supplierEvidence.outstandingAmount,apAfterRow.outstandingAmount.toFixed(2));
     assert.equal(supplierEvidence.bankSettlementVerified,false);
     assert.ok(supplierEvidence.rows.some(r=>r.paymentId===winningPayment.id&&r.state==='APPROVED'));
+    const settlementFixture={companyId:company.id,projectId:project.id,paymentId:winningPayment.id,mapping:{companyId:company.id,revisionId:randomUUID(),fixtureOnly:true as const,debitAccountId:randomUUID(),creditAccountId:randomUUID(),direction:'OUTBOUND' as const}};
+    const readSettlement=(fixture=settlementFixture,actor=evidenceAuth)=>readSyntheticSettlementDraft(prisma,access,actor,fixture);
+    const settlementEnv=process.env.NODE_ENV;
+    process.env.NODE_ENV='test';
+    try{
+      const draft=await readSettlement();
+      assert.equal(draft.totalDebit,'60.00');
+      assert.equal(draft.totalCredit,'60.00');
+      assert.equal(draft.source.paymentId,winningPayment.id);
+      assert.equal(draft.source.allocationPins[0]?.invoiceId,supplierApproved.id);
+      assert.equal(draft.journalPosted,false);
+      await assert.rejects(()=>readSettlement(settlementFixture,exportAuth),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      await assert.rejects(()=>readSettlement({...settlementFixture,paymentId:losingPayment.id}),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      await assert.rejects(()=>readSettlement({...settlementFixture,projectId:otherProject.id}));
+    }finally{if(settlementEnv===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=settlementEnv;}
     await assert.rejects(()=>payments.supplierEvidence({auth:exportAuth},project.id,supplierApproved.id),ForbiddenException);
     const app = await NestFactory.create(AppModule, { logger: false });
     try {
@@ -3231,6 +3247,16 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       'Approved client receipt',
     );
     assert.equal(approvedReceipt.state, 'APPROVED');
+    const receiptSettlementEnv=process.env.NODE_ENV;
+    process.env.NODE_ENV='test';
+    try{
+      // Existing live maker permission is independently intersected in the fence.
+      const receiptAuth={...evidenceAuth,permissions:['finance.ar.view','finance.payment.view']};
+      const receiptDraft=await readSyntheticSettlementDraft(prisma,access,receiptAuth,{...settlementFixture,paymentId:approvedReceipt.id,mapping:{...settlementFixture.mapping,direction:'INBOUND'}});
+      assert.equal(receiptDraft.totalDebit,'50.00');
+      assert.equal(receiptDraft.source.allocationPins[0]?.invoiceId,clientApproved.id);
+      assert.equal(receiptDraft.postingAuthorized,false);
+    }finally{if(receiptSettlementEnv===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=receiptSettlementEnv;}
     await assert.rejects(()=>payments.replaceAllocation(
       {auth:makerAuth},inbound.id,'CLIENT_INVOICE',finalCorrection.clientAllocations[0]!.id,new Decimal('49.00'),randomUUID(),
     ),ConflictException);
