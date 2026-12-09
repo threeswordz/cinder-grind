@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {previewSyntheticSettlementDraft as preview} from './settlement-draft-preview.ts';
 import {reconcileSyntheticSettlementLedgerBoundary as reconcile} from './settlement-ledger-boundary.ts';
 const scope={companyId:'C',projectId:'P',counterpartyId:'S',currencyCode:'THB'};
-const payment={...scope,id:'PAY',direction:'OUTBOUND',state:'APPROVED',cancelledAt:null,amount:'60',approvalId:'A',makerId:'M',checkerId:'N'};
+const payment={...scope,id:'PAY',direction:'OUTBOUND',state:'APPROVED',cancelledAt:null,amount:'60',approvalId:'A',approvalActionId:'ACT',approvalWorkflowId:'WF',approvalStepNo:1,approvedAt:'2026-12-09T00:00:00.000Z',approvalCompletedAt:'2026-12-09T00:00:00.000Z',makerId:'M',checkerId:'N'};
 const mapping={companyId:'C',revisionId:'R',fixtureOnly:true,debitAccountId:'D',creditAccountId:'K',direction:'OUTBOUND'};
 const a={...scope,id:'A1',paymentId:'PAY',invoiceId:'I1',kind:'AP',amount:'60'};
 const invoice={...scope,id:'I1',kind:'AP',basis:'APPROVED',amount:'100',approvedAllocated:'60'};

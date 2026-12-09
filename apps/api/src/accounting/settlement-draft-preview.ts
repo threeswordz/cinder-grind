@@ -3,7 +3,7 @@
 import {createHash} from 'node:crypto';
 type Direction='INBOUND'|'OUTBOUND';
 type Scope={companyId:string;projectId:string;counterpartyId:string;currencyCode:string};
-type Payment=Scope&{id:string;direction:Direction;state:string;cancelledAt:Date|null;amount:string;approvalId:string;makerId:string;checkerId:string};
+type Payment=Scope&{id:string;direction:Direction;state:string;cancelledAt:Date|null;amount:string;approvalId:string;approvalActionId:string;approvalWorkflowId:string;approvalStepNo:number;approvedAt:string;approvalCompletedAt:string;makerId:string;checkerId:string};
 type Allocation=Scope&{id:string;paymentId:string;invoiceId:string;kind:'AP'|'AR';amount:string};
 type Invoice=Scope&{id:string;kind:'AP'|'AR';basis:'APPROVED'|'LEGACY_APPROVED'|'CONFIRMED_ISSUED';amount:string;approvedAllocated:string};
 type Mapping={companyId:string;revisionId:string;fixtureOnly:true;debitAccountId:string;creditAccountId:string;direction:Direction};
@@ -11,13 +11,14 @@ const fail=():never=>{throw Error('SYNTHETIC_SETTLEMENT_DRAFT_HOLD');};
 const id=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=200&&v.trim()===v;
 function minor(v:string,allowZero=false){if(typeof v!=='string'||!/^(0|[1-9][0-9]{0,15})(\.[0-9]{1,2})?$/.test(v))return fail();const [w,f='']=v.split('.');const n=BigInt(w!)*100n+BigInt(f.padEnd(2,'0'));if(n===0n&&!allowZero)return fail();return n;}
 function money(n:bigint){return (n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');}
+const timestamp=(v:unknown)=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
 const same=(a:Scope,b:Scope)=>a.companyId===b.companyId&&a.projectId===b.projectId&&a.counterpartyId===b.counterpartyId&&a.currencyCode===b.currencyCode;
 /** Inputs are independently observed fixture populations, not a public request.
  * Restrict to fully allocated approved AP/AR payment cases; unapplied receipts
  * and subcontract settlement need explicit separate accounting decisions. */
 export function previewSyntheticSettlementDraft(payment:Payment,byPayment:readonly Allocation[],byInvoice:readonly Allocation[],invoices:readonly Invoice[],mapping:Mapping){
  if(process.env.NODE_ENV!=='test')return fail();
- if(![payment.id,payment.companyId,payment.projectId,payment.counterpartyId,payment.approvalId,payment.makerId,payment.checkerId,mapping.revisionId,mapping.debitAccountId,mapping.creditAccountId].every(id)||payment.makerId===payment.checkerId||payment.currencyCode!=='THB'||payment.state!=='APPROVED'||payment.cancelledAt!==null||!['INBOUND','OUTBOUND'].includes(payment.direction)||mapping.fixtureOnly!==true||mapping.companyId!==payment.companyId||mapping.direction!==payment.direction||mapping.debitAccountId===mapping.creditAccountId)return fail();
+ if(![payment.id,payment.companyId,payment.projectId,payment.counterpartyId,payment.approvalId,payment.approvalActionId,payment.approvalWorkflowId,payment.makerId,payment.checkerId,mapping.revisionId,mapping.debitAccountId,mapping.creditAccountId].every(id)||!Number.isSafeInteger(payment.approvalStepNo)||payment.approvalStepNo<1||!timestamp(payment.approvedAt)||!timestamp(payment.approvalCompletedAt)||payment.makerId===payment.checkerId||payment.currencyCode!=='THB'||payment.state!=='APPROVED'||payment.cancelledAt!==null||!['INBOUND','OUTBOUND'].includes(payment.direction)||mapping.fixtureOnly!==true||mapping.companyId!==payment.companyId||mapping.direction!==payment.direction||mapping.debitAccountId===mapping.creditAccountId)return fail();
  if(!Array.isArray(byPayment)||!Array.isArray(byInvoice)||!Array.isArray(invoices)||byPayment.length<1||byPayment.length>1000||byInvoice.length>10000||invoices.length>1000)return fail();
  const kind=payment.direction==='OUTBOUND'?'AP':'AR',total=minor(payment.amount);
  const targets=new Map<string,Invoice>(),readback=new Map<string,Allocation>(),sums=new Map<string,bigint>(),paymentTargets=new Set<string>();
@@ -39,13 +40,13 @@ export function previewSyntheticSettlementDraft(payment:Payment,byPayment:readon
  // ordering and exact minor-unit normalization make equivalent reads replayable.
  const ordered=<T extends {id:string}>(rows:readonly T[])=>[...rows].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
  const reviewPin=createHash('sha256').update(JSON.stringify([
-  'SYNTHETIC_SETTLEMENT_DRAFT_V1',payment.companyId,payment.projectId,payment.counterpartyId,payment.currencyCode,payment.id,payment.direction,payment.approvalId,payment.makerId,payment.checkerId,money(total),
+  'SYNTHETIC_SETTLEMENT_DRAFT_V2',payment.companyId,payment.projectId,payment.counterpartyId,payment.currencyCode,payment.id,payment.direction,payment.approvalId,payment.approvalActionId,payment.approvalWorkflowId,payment.approvalStepNo,payment.approvedAt,payment.approvalCompletedAt,payment.makerId,payment.checkerId,money(total),
   mapping.revisionId,mapping.debitAccountId,mapping.creditAccountId,
   ordered(invoices).map(i=>[i.id,i.kind,i.basis,money(minor(i.amount)),money(minor(i.approvedAllocated,true))]),
   ordered(byInvoice).map(a=>[a.id,a.paymentId,a.invoiceId,a.kind,money(minor(a.amount))]),pins,
  ])).digest('hex');
  const lines=[{companyId:payment.companyId,projectId:payment.projectId,accountId:mapping.debitAccountId,side:'DEBIT' as const,amount:money(total)},{companyId:payment.companyId,projectId:payment.projectId,accountId:mapping.creditAccountId,side:'CREDIT' as const,amount:money(total)}];
- return {state:'SYNTHETIC_SETTLEMENT_DRAFT_ONLY' as const,source:{paymentId:payment.id,approvalId:payment.approvalId,direction:payment.direction,ruleRevisionId:mapping.revisionId,allocationPins:pins,reviewPin},currencyCode:'THB' as const,lines,totalDebit:money(total),totalCredit:money(total),bankSettlementVerified:false as const,postingAuthorized:false as const,journalPosted:false as const};
+ return {state:'SYNTHETIC_SETTLEMENT_DRAFT_ONLY' as const,source:{paymentId:payment.id,approvalId:payment.approvalId,approvalActionId:payment.approvalActionId,direction:payment.direction,ruleRevisionId:mapping.revisionId,allocationPins:pins,reviewPin},currencyCode:'THB' as const,lines,totalDebit:money(total),totalCredit:money(total),bankSettlementVerified:false as const,postingAuthorized:false as const,journalPosted:false as const};
 }
 
 /** Test-only review fence for a freshly re-read preview. No posting operation. */

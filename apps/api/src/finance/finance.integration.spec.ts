@@ -2982,6 +2982,8 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(draft.source.allocationPins[0]?.invoiceId,supplierApproved.id);
       assert.equal(draft.journalPosted,false);
       assert.match(draft.source.reviewPin,/^[a-f0-9]{64}$/);
+      const retainedDecision=await prisma.approvalAction.findFirstOrThrow({where:{approvalInstanceId:draft.source.approvalId,action:'APPROVE',paymentDecisionOrder:{not:null}}});
+      assert.equal(draft.source.approvalActionId,retainedDecision.id);
       const verifySettlement=(fixture=settlementFixture,actor=evidenceAuth,pin=draft.source.reviewPin)=>verifyCurrentSyntheticSettlementDraft(prisma,access,actor,fixture,pin);
       const reviewed=await verifySettlement();
       assert.equal(reviewed.state,'SYNTHETIC_SETTLEMENT_REVIEW_VERIFIED');
@@ -3017,6 +3019,10 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
         await assert.rejects(()=>verifyCurrentSyntheticSettlementLedgerBoundary(prisma,access,ledgerAuth,ledgerFixture,{...selection,fixturePostingDate:'2026-12-10'},boundary.reviewPin),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
         await assert.rejects(()=>readSyntheticSettlementLedgerBoundary(prisma,access,ledgerAuth,{...ledgerFixture,mapping:{...ledgerFixture.mapping,debitAccountId:credit.id,creditAccountId:debit.id}},selection),/BOUNDARY_HOLD/);
         await assert.rejects(()=>readSyntheticSettlementLedgerBoundary(prisma,access,evidenceAuth,ledgerFixture,selection),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+        await prisma.rolePermission.deleteMany({where:{roleId:makerRole.id,permissionId:ledgerPermission.id}});
+        await assert.rejects(()=>verifyCurrentSyntheticSettlementLedgerBoundary(prisma,access,ledgerAuth,ledgerFixture,selection,boundary.reviewPin),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+        await prisma.rolePermission.create({data:{roleId:makerRole.id,permissionId:ledgerPermission.id}});
+        assert.deepEqual(await verifyCurrentSyntheticSettlementLedgerBoundary(prisma,access,ledgerAuth,ledgerFixture,selection,boundary.reviewPin),replay);
         await prisma.glPeriod.update({where:{id:period.id},data:{closedAt:new Date()}});
         await assert.rejects(()=>verifyCurrentSyntheticSettlementLedgerBoundary(prisma,access,ledgerAuth,ledgerFixture,selection,boundary.reviewPin),/BOUNDARY_HOLD/);
         assert.deepEqual(await count(),beforeLedger);

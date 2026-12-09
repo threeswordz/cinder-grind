@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {previewSyntheticSettlementDraft as preview,verifySyntheticSettlementDraftReview as verify} from './settlement-draft-preview.ts';
 const scope={companyId:'C',projectId:'P',counterpartyId:'S',currencyCode:'THB'};
-const payment={...scope,id:'PAY',direction:'OUTBOUND',state:'APPROVED',cancelledAt:null,amount:'100.01',approvalId:'A',makerId:'M',checkerId:'N'};
+const payment={...scope,id:'PAY',direction:'OUTBOUND',state:'APPROVED',cancelledAt:null,amount:'100.01',approvalId:'A',approvalActionId:'ACT',approvalWorkflowId:'WF',approvalStepNo:1,approvedAt:'2026-12-09T00:00:00.000Z',approvalCompletedAt:'2026-12-09T00:00:00.000Z',makerId:'M',checkerId:'N'};
 const mapping={companyId:'C',revisionId:'R',fixtureOnly:true,debitAccountId:'D',creditAccountId:'K',direction:'OUTBOUND'};
 const a={...scope,id:'A1',paymentId:'PAY',invoiceId:'I1',kind:'AP',amount:'60.01'};
 const b={...scope,id:'A2',paymentId:'PAY',invoiceId:'I2',kind:'AP',amount:'40'};
@@ -33,4 +33,10 @@ test('review identity binds canonical sources and mapping, not just unchanged jo
  }
  assert.throws(()=>verify('bad',original),/HOLD/);
  assert.throws(()=>verify(pin,{...original,postingAuthorized:true}),/HOLD/);
+}));
+
+test('retained approval action and workflow identity changes invalidate the previous review even at equal totals',()=>run(()=>{
+ const original=call();assert.equal(original.source.approvalActionId,'ACT');
+ for(const patch of [{approvalActionId:'ACT-2'},{approvalWorkflowId:'WF-2'},{approvalStepNo:2},{approvedAt:'2026-12-09T00:00:01.000Z'},{approvalCompletedAt:'2026-12-09T00:00:01.000Z'}]){const fresh=call({...payment,...patch});assert.equal(fresh.totalDebit,original.totalDebit);assert.throws(()=>verify(original.source.reviewPin,fresh),/HOLD/);}
+ for(const patch of [{approvalActionId:''},{approvalWorkflowId:''},{approvalStepNo:0},{approvedAt:'2026-12-09'},{approvalCompletedAt:'invalid'}])assert.throws(()=>call({...payment,...patch}),/HOLD/);
 }));

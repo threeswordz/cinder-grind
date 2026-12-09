@@ -42,7 +42,8 @@ async function readSettlementWith<T>(prisma:PrismaService,access:ProjectAccessSe
   const approval=payment.approvalInstance;
   if(!approval||approval.id!==payment.approvalInstanceId||approval.companyId!==companyId||approval.entityType!=='PAYMENT'||approval.entityId!==paymentId||approval.approvalState!=='APPROVED'||!approval.completedAt)return hold();
   const actions=await tx.approvalAction.findMany({where:{approvalInstanceId:approval.id,approvalStep:{approvalWorkflowId:approval.approvalWorkflowId,stepNo:approval.currentStepNo},action:'APPROVE',actionByUserId:payment.approvedByUserId,paymentDecisionOrder:{not:null}},take:2,select:{id:true,actionAt:true,actionByUser:{select:{id:true,companyId:true}}}});
-  if(actions.length!==1||actions[0]?.actionAt.getTime()!==payment.approvedAt.getTime()||actions[0]?.actionByUser.id!==payment.approvedByUserId||actions[0]?.actionByUser.companyId!==companyId)return hold();
+  const decision=actions[0];
+  if(actions.length!==1||!decision||decision.actionAt.getTime()!==payment.approvedAt.getTime()||decision.actionByUser.id!==payment.approvedByUserId||decision.actionByUser.companyId!==companyId)return hold();
   const direction=mapping.direction,kind=direction==='OUTBOUND'?'AP':'AR';
   const counterpartyId=kind==='AP'?payment.supplierId:payment.customerId;
   if(!counterpartyId||(kind==='AP'?payment.customerId!==null||payment.clientAllocations.length:payment.supplierId!==null||payment.supplierAllocations.length))return hold();
@@ -76,7 +77,7 @@ async function readSettlementWith<T>(prisma:PrismaService,access:ProjectAccessSe
    }
    if(byInvoice.length>10000)return hold();
   }
-  const draft=previewSyntheticSettlementDraft({...scope,id:paymentId,direction,state:payment.state,cancelledAt:payment.cancelledAt,amount:payment.amount.toFixed(),approvalId:approval.id,makerId:payment.createdByUserId,checkerId:payment.approvedByUserId},byPayment,byInvoice,invoices,mapping);
+  const draft=previewSyntheticSettlementDraft({...scope,id:paymentId,direction,state:payment.state,cancelledAt:payment.cancelledAt,amount:payment.amount.toFixed(),approvalId:approval.id,approvalActionId:decision.id,approvalWorkflowId:approval.approvalWorkflowId,approvalStepNo:approval.currentStepNo,approvedAt:payment.approvedAt.toISOString(),approvalCompletedAt:approval.completedAt.toISOString(),makerId:payment.createdByUserId,checkerId:payment.approvedByUserId},byPayment,byInvoice,invoices,mapping);
   return finish(tx,auth,draft);
  });
 }
