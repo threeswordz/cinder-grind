@@ -8,6 +8,8 @@ import { receivableBasis } from '../finance/client-billing-receivable-contract';
 import { verifiedBillingConfirmationIds } from '../finance/client-billing-selected-confirmation';
 import { previewSyntheticSettlementDraft, verifySyntheticSettlementDraftReview } from './settlement-draft-preview';
 
+import { reconcileSyntheticSettlementLedgerBoundary } from './settlement-ledger-boundary';
+
 type Mapping=Parameters<typeof previewSyntheticSettlementDraft>[4];
 type Allocation=Parameters<typeof previewSyntheticSettlementDraft>[1][number];
 type Invoice=Parameters<typeof previewSyntheticSettlementDraft>[3][number];
@@ -21,7 +23,7 @@ const approvedTotal=(rows:readonly {allocatedAmount:Prisma.Decimal}[])=>{
 };
 /** Disposable composition only, never registered with runtime DI or a route.
  * Fixture allowlist plus current fenced permissions; no write or bank proof. */
-export async function readSyntheticSettlementDraft(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture){
+async function readSettlementWith<T>(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture,finish:(tx:Prisma.TransactionClient,auth:AuthenticatedUserContext,draft:ReturnType<typeof previewSyntheticSettlementDraft>)=>Promise<T>){
  if(process.env.NODE_ENV!=='test'||request.companyId!==fixture.companyId||fixture.mapping.companyId!==fixture.companyId||fixture.mapping.fixtureOnly!==true)return hold();
  const {companyId,projectId,paymentId}=fixture;
  const mapping=Object.freeze({...fixture.mapping});
@@ -74,7 +76,27 @@ export async function readSyntheticSettlementDraft(prisma:PrismaService,access:P
    }
    if(byInvoice.length>10000)return hold();
   }
-  return previewSyntheticSettlementDraft({...scope,id:paymentId,direction,state:payment.state,cancelledAt:payment.cancelledAt,amount:payment.amount.toFixed(),approvalId:approval.id,makerId:payment.createdByUserId,checkerId:payment.approvedByUserId},byPayment,byInvoice,invoices,mapping);
+  const draft=previewSyntheticSettlementDraft({...scope,id:paymentId,direction,state:payment.state,cancelledAt:payment.cancelledAt,amount:payment.amount.toFixed(),approvalId:approval.id,makerId:payment.createdByUserId,checkerId:payment.approvedByUserId},byPayment,byInvoice,invoices,mapping);
+  return finish(tx,auth,draft);
+ });
+}
+
+export function readSyntheticSettlementDraft(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture){
+ return readSettlementWith(prisma,access,request,fixture,async(_tx,_auth,draft)=>draft);
+}
+
+/** Read persisted fixture GL rule, period and accounts within the same
+ * authority-fenced source transaction. No writer, route or new grant. */
+export function readSyntheticSettlementLedgerBoundary(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture,selection:Readonly<{periodId:string;fixturePostingDate:string}>){
+ const {companyId,projectId}=fixture,{periodId,fixturePostingDate}=selection;
+ const revisionId=fixture.mapping.revisionId,accountIds=[fixture.mapping.debitAccountId,fixture.mapping.creditAccountId];
+ return readSettlementWith(prisma,access,request,fixture,async(tx,auth,draft)=>{
+  if(!auth.permissions.includes('accounting.synthetic.view'))return hold();
+  const period=await tx.glPeriod.findFirst({where:{id:periodId,companyId},select:{id:true,companyId:true,startDate:true,endDate:true,closedAt:true}});
+  const rule=await tx.glRuleRevision.findFirst({where:{id:revisionId,companyId,sourceType:'SYNTHETIC_GENERAL',evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY'},select:{id:true,companyId:true,ruleCode:true,version:true,sourceType:true,evidenceReference:true,syntheticMapping:true}});
+  const accounts=await tx.glAccount.findMany({where:{id:{in:accountIds},companyId,isActive:true},take:3,select:{id:true,companyId:true,code:true,accountType:true,isActive:true}});
+  if(!period||!rule)return hold();
+  return reconcileSyntheticSettlementLedgerBoundary(draft,companyId,projectId,periodId,fixturePostingDate,period,rule,accounts);
  });
 }
 

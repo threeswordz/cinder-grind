@@ -39,3 +39,5 @@ import './invoice-export-integrity.test.mjs';
 import './supplier-invoice-review-pin.test.mjs';
 
 import '../accounting/settlement-draft-preview.test.mjs';
+
+import '../accounting/settlement-ledger-boundary.test.mjs';
