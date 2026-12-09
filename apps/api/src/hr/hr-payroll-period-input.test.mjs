@@ -115,3 +115,13 @@ test('calendar adapter reconciles canonical office and Project sources with expl
  assert.equal(office.calendarKind,'WEEKLY_REST');assert.equal(office.rawSubmittedMinutes,120);assert.equal(project.calendarKind,'HOLIDAY');assert.equal(project.rawSubmittedMinutes,240);assert.equal(project.actualOvertimeSources,1);assert.equal(project.approvedLeaveSources,1);
  assert.ok(result.sourceDays.every(r=>r.payableInput==='NOT_VERIFIED'&&r.calendarRevisionId===revisionId));assert.doesNotMatch(JSON.stringify(result),/PRIVATE/);
 }));
+
+ test('leave revision identity is stable across dates and duplicate request versions are withheld',()=>fixture(async f=>{
+ const a=f.employee(),first=f.leave(a,{day:'2026-12-01'});
+ f.db.prepare('INSERT INTO hr_work_request_days VALUES(?,?,?,?,NULL)').run(f.companyId,first.requestRevisionId,'2026-12-02','HALF_AM');
+ const valid=await f.run();assert.equal(valid.state,'COMPANY_PERIOD_INPUTS_ONLY');assert.equal(valid.leave.length,2);
+ const second=f.leave(a,{requestId:first.requestId,projectId:first.projectId,version:2,operation:'CORRECTION',day:'2026-12-03'});
+ assert.equal((await f.run()).state,'COMPANY_PERIOD_INPUTS_ONLY');
+ f.db.prepare('UPDATE hr_work_request_revisions SET version=1 WHERE id=?').run(second.requestRevisionId);
+ assert.equal((await f.run()).reason,'PAYROLL_LEAVE_IDENTITY_HOLD');
+ }));

@@ -388,12 +388,14 @@ test('V0.6-A Supplier Invoice preserves Project scope, approval history, totals 
       (error.getResponse() as {code:string}).code==='SUPPLIER_INVOICE_REVIEW_STALE';
     const originalLine=pinnedDraft.items[0]!;
     const lineInputForPin={description:'Pinned temporary line',amount:originalLine.amount,purchaseOrderLineId:originalLine.purchaseOrderLineId,goodsReceiptItemId:originalLine.goodsReceiptItemId,wbsId:originalLine.wbsId,costCodeId:originalLine.costCodeId};
+    const editAuditWhere={entityId:pinnedDraft.id,action:{in:['UPDATE_DRAFT','UPDATE_LINE','ADD_LINE','DELETE_LINE']}};
+    const editAuditBefore=await prisma.auditLog.count({where:editAuditWhere});
     await assert.rejects(()=>finance.updateInvoice({auth:makerAuth},pinnedDraft.id,{supplierReference:'STALE-'+suffix},oldReview.reviewPin),staleSupplierReview);
     await assert.rejects(()=>finance.addLine({auth:makerAuth},pinnedDraft.id,lineInputForPin,oldReview.reviewPin),staleSupplierReview);
     await assert.rejects(()=>finance.updateLine({auth:makerAuth},originalLine.id,{description:'Stale edit'},oldReview.reviewPin),staleSupplierReview);
     await assert.rejects(()=>finance.deleteLine({auth:makerAuth},originalLine.id,oldReview.reviewPin),staleSupplierReview);
     assert.equal((await finance.getInvoice(makerAuth,pinnedDraft.id)).reviewPin,freshReview.reviewPin);
-    assert.equal(await prisma.auditLog.count({where:{entityId:pinnedDraft.id,action:{in:['UPDATE_DRAFT','ADD_LINE','DELETE_LINE']}}}),0);
+    assert.equal(await prisma.auditLog.count({where:editAuditWhere}),editAuditBefore);
     await finance.updateInvoice({auth:makerAuth},pinnedDraft.id,{supplierReference:'PINNED-EDIT-'+suffix},freshReview.reviewPin);
     const afterHeader=await finance.getInvoice(makerAuth,pinnedDraft.id);
     assert.notEqual(afterHeader.reviewPin,freshReview.reviewPin);

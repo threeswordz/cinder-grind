@@ -81,8 +81,17 @@ export async function readCompanyPayrollPeriodInputs(tx:Query,company:PayrollCom
  WHERE q.company_id=CAST(${companyId} AS uuid) AND q.kind='LEAVE' AND d.work_date>=CAST(${period.start} AS date) AND d.work_date<=CAST(${period.end} AS date)
  ORDER BY q.employee_id,q.id,r.version,d.work_date LIMIT 10001`;
  if(leave.length!==population.length)return hold('PAYROLL_LEAVE_READBACK_HOLD');
+ // A request revision may cover several dates, but cannot change its identity,
+ // approval lineage or version between those days. Different revisions must
+ // not share a version or approval instance. Do not infer effective leave.
+ const requests=new Map<string,string>(), revisions=new Map<string,string>(), revisionVersions=new Map<string,string>(), approvals=new Map<string,string>();
  for(const l of leave){const k=dayKey(l),p=days.get(k);
   if(!p||p.employeeId!==l.employeeId||p.projectId!==l.projectId||![l.requestId,l.approvalId].every(id)||!version(l.version)||!version(l.currentVersion)||l.version>l.currentVersion||!['REQUEST','CORRECTION','CANCELLATION'].includes(l.operation)||l.approvalCompanyId!==companyId||l.approvalEntityType!=='HR_WORK_REQUEST_REVISION'||l.approvalEntityId!==l.requestRevisionId||l.approvalState===null||!['SUBMITTED','APPROVED','REJECTED','RETURNED','CANCELLED'].includes(l.approvalState)||!covers(l.employeeId,l.employmentRevisionId,l.workDate)||l.leavePortion===null||!['FULL_DAY','HALF_AM','HALF_PM'].includes(l.leavePortion)||l.requestedMinutes!==null)return hold('PAYROLL_LEAVE_SOURCE_HOLD');
+  const request=JSON.stringify([l.employeeId,l.currentVersion]);
+  const revision=JSON.stringify([l.requestId,l.employeeId,l.version,l.currentVersion,l.projectId,l.employmentRevisionId,l.operation,l.approvalId,l.approvalState]);
+  const revisionVersion=JSON.stringify([l.requestId,l.version]);
+  if((requests.has(l.requestId)&&requests.get(l.requestId)!==request)||(revisions.has(l.requestRevisionId)&&revisions.get(l.requestRevisionId)!==revision)||(revisionVersions.has(revisionVersion)&&revisionVersions.get(revisionVersion)!==l.requestRevisionId)||(approvals.has(l.approvalId)&&approvals.get(l.approvalId)!==l.requestRevisionId))return hold('PAYROLL_LEAVE_IDENTITY_HOLD');
+  requests.set(l.requestId,request);revisions.set(l.requestRevisionId,revision);revisionVersions.set(revisionVersion,l.requestRevisionId);approvals.set(l.approvalId,l.requestRevisionId);
   days.delete(k);
  }
  if(days.size)return hold('PAYROLL_LEAVE_READBACK_HOLD');
