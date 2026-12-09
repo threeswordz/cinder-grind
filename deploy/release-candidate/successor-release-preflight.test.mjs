@@ -584,7 +584,11 @@ const settlementLedgerDelta=[
   "apps/api/src/finance/supplier-payment-evidence.test.mjs"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',pr503Integrated,settlementLedgerSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),settlementLedgerDelta);
-assert.equal(git('diff','--no-renames','--name-only',settlementLedgerSuccessor,'HEAD','--',...b4Paths),'');
+const settlementLedgerBound='5139ba9787b999ad88448e4083b004d81b19faf0';
+assert.equal(git('diff','--no-renames','--name-only',settlementLedgerSuccessor,settlementLedgerBound,'--',...b4Paths),'');
+const financeBrowserStartupCorrection='d4491cc335cfdf3e39b89398d0a4f7e5c54e830d';
+assert.deepEqual(git('diff','--no-renames','--name-only',settlementLedgerBound,financeBrowserStartupCorrection,'--',...b4Paths).split('\n').filter(Boolean),['deploy/uat/finance-payment-run-history-browser.mjs']);
+assert.equal(git('diff','--no-renames','--name-only',financeBrowserStartupCorrection,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
