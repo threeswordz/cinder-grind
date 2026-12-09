@@ -8,6 +8,7 @@ import {readCurrentAttendanceEvidence} from '../../dist/hr/attendance-evidence.j
 import {readCompanyPayrollPeriodInputs as readPeriod} from '../../dist/hr/hr-payroll-period-input.js';
 import {createCompanyPeriodPayrollReadinessWorkflow as create} from '../../dist/hr/hr-payroll-readiness-workflow.js';
 import {readSyntheticTcjCalendar} from '../../dist/hr/hr-payroll-tcj-calendar.js';
+import {reconcileSyntheticDraftCalendar} from '../../dist/hr/hr-payroll-draft-inputs.js';
 const old=process.env.NODE_ENV;process.env.NODE_ENV='test';
 test.after(()=>{if(old===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=old;});
 const period={start:'2026-12-01',end:'2026-12-15',scheduledPayDate:'2026-12-20'},flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false};
@@ -113,6 +114,11 @@ test('calendar adapter reconciles canonical office and Project sources with expl
  assert.equal(result.state,'TCJ_DATED_CALENDAR_SOURCE_ONLY');assert.equal(result.observed.length,30);assert.equal(result.sourceDays.length,2);
  const office=result.sourceDays.find(r=>r.projectId===null),project=result.sourceDays.find(r=>r.projectId===site.projectId);
  assert.equal(office.calendarKind,'WEEKLY_REST');assert.equal(office.rawSubmittedMinutes,120);assert.equal(project.calendarKind,'HOLIDAY');assert.equal(project.rawSubmittedMinutes,240);assert.equal(project.actualOvertimeSources,1);assert.equal(project.approvedLeaveSources,1);
+ const joined=reconcileSyntheticDraftCalendar(out.draftInputs,result.observed);
+ assert.equal(joined.state,'SYNTHETIC_DRAFT_CALENDAR_OBSERVATIONS_ONLY');const day=joined.rows[0].days[0];assert.equal(day.locations.length,2);
+ assert.equal(day.locations.find(x=>x.projectId===null).calendarKind,'WEEKLY_REST');const projectSource=day.locations.find(x=>x.projectId===site.projectId);assert.equal(projectSource.calendarKind,'HOLIDAY');assert.deepEqual(projectSource.submittedLineIds,[site.lineId]);assert.equal(projectSource.actualEvidenceIds.length,1);assert.equal(projectSource.leaveRevisionIds.length,1);
+ assert.equal(joined.rows[0].days[1].calendarObservation,'NO_SOURCE_LOCATION_OBSERVED');assert.deepEqual(joined.rows[0].days[1].locations,[]);assert.equal(joined.calculationAuthorized,false);
+ assert.equal(reconcileSyntheticDraftCalendar(out.draftInputs,result.observed.filter(x=>x.projectId!==site.projectId)),null);assert.equal(reconcileSyntheticDraftCalendar(out.draftInputs,[...result.observed,result.observed[0]]),null);
  assert.ok(result.sourceDays.every(r=>r.payableInput==='NOT_VERIFIED'&&r.calendarRevisionId===revisionId));assert.doesNotMatch(JSON.stringify(result),/PRIVATE/);
 }));
 
@@ -125,3 +131,15 @@ test('calendar adapter reconciles canonical office and Project sources with expl
  f.db.prepare('UPDATE hr_work_request_revisions SET version=1 WHERE id=?').run(second.requestRevisionId);
  assert.equal((await f.run()).reason,'PAYROLL_LEAVE_IDENTITY_HOLD');
  }));
+
+test('employee-level draft input preserves exact sources and exposes unresolved observations without calculating payroll',()=>fixture(async f=>{
+ const a=f.employee(),b=f.employee(f.companyId,'2026-12-16');const projectId=uuid();
+ const l=f.line(a,{projectId,day:period.start,start:480,end:720});f.ot(l);f.line(a,{projectId:uuid(),day:'2026-12-02',state:'DRAFT'});
+ const approved=f.leave(a,{projectId,day:period.start,portion:'FULL_DAY'});const extra=f.leave(a,{projectId,day:period.start,portion:'HALF_AM'});f.leave(a,{projectId,day:'2026-12-02',state:'SUBMITTED',portion:'HALF_PM'});
+ const out=await f.run();assert.equal(out.state,'COMPANY_PERIOD_INPUTS_ONLY');const draft=out.draftInputs;
+ assert.equal(draft.state,'SYNTHETIC_PAYROLL_DRAFT_INPUTS_ONLY');assert.equal(draft.calculationAuthorized,false);assert.equal(draft.exportAuthorized,false);assert.equal(draft.postingAuthorized,false);assert.equal(draft.rows.length,2);
+ const worker=draft.rows.find(r=>r.employeeId===a.employeeId);assert.equal(worker.days.length,15);
+ const d=worker.days[0];assert.deepEqual(d.submittedLineIds,[l.lineId]);assert.equal(d.recordedSubmittedMinutes,240);assert.deepEqual(d.currentApprovedLeaveRevisionIds,[approved.requestRevisionId,extra.requestRevisionId].sort());assert.equal(d.actualOvertime.length,1);assert.equal(d.actualOvertime[0].recordedActualMinutes,0);assert.ok(d.reviewReasons.includes('OVERLAPPING_APPROVED_LEAVE_PORTIONS_OBSERVED'));assert.ok(d.reviewReasons.includes('FULL_DAY_LEAVE_AND_ATTENDANCE_OBSERVED'));assert.equal(d.payableInput,'NOT_VERIFIED');
+ assert.ok(worker.days[1].reviewReasons.includes('UNSUBMITTED_ATTENDANCE_OBSERVED'));assert.ok(worker.days[1].reviewReasons.includes('UNRESOLVED_CURRENT_LEAVE_OBSERVED'));assert.ok(worker.days[2].reviewReasons.includes('NO_SOURCE_OBSERVED'));
+ assert.ok(draft.rows.find(r=>r.employeeId===b.employeeId).days.every(d=>d.reviewReasons.includes('NO_RECORDED_EMPLOYMENT_WINDOW')&&d.payableInput==='NOT_VERIFIED'));assert.doesNotMatch(JSON.stringify(draft),/PRIVATE/);
+}));

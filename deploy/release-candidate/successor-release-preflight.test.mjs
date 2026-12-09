@@ -561,7 +561,17 @@ const settlementDraftDelta=[
   "apps/api/src/finance/supplier-payment-evidence.test.mjs"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',pr501Integrated,settlementDraftSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),settlementDraftDelta);
-assert.equal(git('diff','--no-renames','--name-only',settlementDraftSuccessor,'HEAD','--',...b4Paths),'');
+const pr502Integrated='92e40096f1337582654e301b6bed907954ce4f31';
+assert.equal(git('diff','--no-renames','--name-only',settlementDraftSuccessor,pr502Integrated,'--',...b4Paths),'');
+const payrollDraftSuccessor='a41dc9a01f6dc8da5889632694ca32b5b7bbe312';
+const payrollDraftDelta=[
+  "apps/api/src/hr/hr-payroll-draft-inputs.ts",
+  "apps/api/src/hr/hr-payroll-period-input.test.mjs",
+  "apps/api/src/hr/hr-payroll-period-input.ts",
+  "apps/api/src/hr/hr-payroll-readiness-workflow.ts"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',pr502Integrated,payrollDraftSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),payrollDraftDelta);
+assert.equal(git('diff','--no-renames','--name-only',payrollDraftSuccessor,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
