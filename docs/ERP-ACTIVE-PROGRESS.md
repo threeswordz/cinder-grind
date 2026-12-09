@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 9 Dec 2026 SGT — PR #500 governed integration PASS; 565.25h remaining
+
+**570h → 565.25h provisional** (4.75h estimated effort retired, 514.25h across 60 planning rows + 51h reserve). ACC-02 28.75→28h; ACC-03 37.25→34.25h; HR-04 conditional 52.5→51.5h (separate residual 54.5→53.5h). Finance 221.75→218h; HR 92.75→91.75h. Distinct client invoice review/action pins and AP/AR allocation scope, Company-wide overtime pin reconciliation. No P2 rework credit, duplicate aging, actual posting, payable calculation or formal acceptance. Gap to 500h: **65.25h**. Deadline RED.
+
+[PR #500](https://github.com/threeswordz/cinder-grind/pull/500), [full CI](https://github.com/threeswordz/cinder-grind/actions/runs/48118932811) 47/47, [independent DEC022](https://github.com/threeswordz/cinder-grind/pull/500#issuecomment-7525109769) zero findings, [main](https://github.com/threeswordz/cinder-grind/commit/53f805e2b87d147f8300c1278176f947941d6461) identical tree, [automatic DEC053](https://github.com/threeswordz/cinder-grind/actions/runs/48296793696) PASS; receipt artifact 16280752475, full fallback skipped. Successor [9da07ec6](https://github.com/threeswordz/cinder-grind/commit/9da07ec620601ac7096c9c612db75438ce7a3e11) forward-reconciled, 15 paths, zero behind main; combined CI/native/browser pending. Supplier stale-edit audit proof and payroll leave identity reconciliation staged. No duplicate CI, Mac, posting, payroll activation or Production. Actual labor unknown.
+
 ## 9 Dec 2026 SGT — PR #499 governed integration PASS; 570h remaining
 
 **574h → 570h provisional** (4h verified estimated remaining effort retired; 519h across 60 planning rows + 51h reserve). ACC-04 34.25→31.25h; HR-04 conditional 53.5→52.5h (separate residual 55.5→54.5h). Finance 224.75→221.75h; HR 93.75→92.75h. Distinct add/remove allocation command custody and browser recovery, decimal-compatible receipt acknowledgment and selected overtime revision identity consistency. No duplicate editing/replacement credit, actual bank settlement, payable calculation or formal acceptance. Gap to 500h: **70h**. Deadline RED.
