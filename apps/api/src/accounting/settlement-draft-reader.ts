@@ -23,13 +23,13 @@ const approvedTotal=(rows:readonly {allocatedAmount:Prisma.Decimal}[])=>{
 };
 /** Disposable composition only, never registered with runtime DI or a route.
  * Fixture allowlist plus current fenced permissions; no write or bank proof. */
-async function readSettlementWith<T>(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture,finish:(tx:Prisma.TransactionClient,auth:AuthenticatedUserContext,draft:ReturnType<typeof previewSyntheticSettlementDraft>)=>Promise<T>){
+async function readSettlementWith<T>(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture,finish:(tx:Prisma.TransactionClient,auth:AuthenticatedUserContext,draft:ReturnType<typeof previewSyntheticSettlementDraft>)=>Promise<T>,requireLedger=false){
  if(process.env.NODE_ENV!=='test'||request.companyId!==fixture.companyId||fixture.mapping.companyId!==fixture.companyId||fixture.mapping.fixtureOnly!==true)return hold();
  const {companyId,projectId,paymentId}=fixture;
  const mapping=Object.freeze({...fixture.mapping});
  return withXpAuthorityRead(prisma,request,async({tx,auth})=>{
   const permission=mapping.direction==='OUTBOUND'?'finance.ap.view':'finance.ar.view';
-  if(!auth.permissions.includes('finance.payment.view')||!auth.permissions.includes(permission))return hold();
+  if(!auth.permissions.includes('finance.payment.view')||!auth.permissions.includes(permission)||(requireLedger&&!auth.permissions.includes('accounting.synthetic.view')))return hold();
   await access.assertAccess(auth,projectId,tx);
   const company=await tx.company.findFirst({where:{id:companyId,isActive:true,baseCurrencyCode:'THB'},select:{id:true}});
   if(!company)return hold();
@@ -97,7 +97,7 @@ export function readSyntheticSettlementLedgerBoundary(prisma:PrismaService,acces
   const accounts=await tx.glAccount.findMany({where:{id:{in:accountIds},companyId,isActive:true},take:3,select:{id:true,companyId:true,code:true,accountType:true,isActive:true}});
   if(!period||!rule)return hold();
   return reconcileSyntheticSettlementLedgerBoundary(draft,companyId,projectId,periodId,fixturePostingDate,period,rule,accounts);
- });
+ },true);
 }
 
 /** Re-resolve current persisted sources and authorization; never accept a
