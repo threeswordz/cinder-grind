@@ -20,7 +20,7 @@ import {
 } from '@tanstack/react-query';
 
 import { ApiError } from '../api/client';
-import {currentSupplierInvoice,sameSupplierInvoiceReview} from './supplier-invoice-scope';
+import {currentSupplierInvoice,currentSupplierInvoiceRegister,sameSupplierInvoiceReview} from './supplier-invoice-scope';
 import {
   financeApi,
   SupplierInvoiceItem,
@@ -152,6 +152,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     queryKey: ['finance-projects'],
     queryFn: financeApi.projects,
     enabled: canView,
+    refetchOnWindowFocus: 'always',
   });
 
   useEffect(() => {
@@ -199,6 +200,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     queryKey: ['finance-supplier-invoices', projectId],
     queryFn: () => financeApi.list(projectId),
     enabled: canView && Boolean(projectId),
+    refetchOnWindowFocus: 'always',
   });
 
   useEffect(() => {
@@ -242,6 +244,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     queryKey: ['finance-supplier-invoice', invoiceId],
     queryFn: () => financeApi.detail(invoiceId),
     enabled: canView && Boolean(invoiceId),
+    refetchOnWindowFocus: 'always',
   });
 
   const workflows = useQuery({
@@ -256,7 +259,8 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
   }, [workflowCode, workflows.data]);
 
   const projectReadable=canView&&projects.isSuccess&&!projects.isFetching&&!projects.isPaused&&!!projects.data?.data.some(p=>p.id===projectId);
-  const listedInvoice=invoices.isSuccess&&!invoices.isFetching&&!invoices.isPaused?invoices.data?.data.find(row=>row.id===invoiceId):undefined;
+  const currentRegister=currentSupplierInvoiceRegister(invoices,projectReadable,projectId);
+  const listedInvoice=currentRegister?.find(row=>row.id===invoiceId);
   const current=currentSupplierInvoice(detail,projectReadable,projectId,invoiceId,listedInvoice);
   useEffect(()=>{setReviewedDraft(null);setNewLine(emptyLine());setActionComment('');},[projectId,invoiceId]);
   useEffect(() => {
@@ -374,7 +378,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
   const submitInvoice = useMutation({
     mutationFn: () => {
       const expectedReviewPin = requireReviewPin();
-      if (!canSubmit) throw Error('Invoice workflow permission unavailable.');
+      if (!canSubmit || current?.state!=='DRAFT') throw Error('Invoice workflow permission or draft state unavailable.');
       const signature = JSON.stringify([
         'supplier-invoice',
         'submit',
@@ -399,7 +403,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
   const approveInvoice = useMutation({
     mutationFn: () => {
       const expectedReviewPin = requireReviewPin();
-      if (!canApprove) throw Error('Invoice workflow permission unavailable.');
+      if (!canApprove || current?.state!=='SUBMITTED') throw Error('Invoice workflow permission or submitted state unavailable.');
       const signature = JSON.stringify([
         'supplier-invoice',
         'approve',
@@ -425,7 +429,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
   const rejectInvoice = useMutation({
     mutationFn: () => {
       const expectedReviewPin = requireReviewPin();
-      if (!canReject) throw Error('Invoice workflow permission unavailable.');
+      if (!canReject || current?.state!=='SUBMITTED') throw Error('Invoice workflow permission or submitted state unavailable.');
       const signature = JSON.stringify([
         'supplier-invoice',
         'reject',
@@ -829,7 +833,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
                 onChange={(event) => setInvoiceId(event.target.value)}
                 fullWidth
               >
-                {(invoices.data?.data ?? []).map((invoice) => (
+                {(currentRegister ?? []).map((invoice) => (
                   <MenuItem key={invoice.id} value={invoice.id}>
                     {invoice.supplierInvoiceNumber} ·{' '}
                     {invoice.supplier.supplierCode} ·{' '}

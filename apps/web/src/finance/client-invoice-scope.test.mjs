@@ -34,7 +34,7 @@ test('unchanged background read preserves the same reviewed draft without granti
  assert.equal(sameReview(null,next),false);
 });
 
-import {currentSupplierInvoice as supplierDetail,sameSupplierInvoiceReview as sameSupplierReview} from './supplier-invoice-scope.ts';
+import {currentSupplierInvoice as supplierDetail,currentSupplierInvoiceRegister as supplierRegister,sameSupplierInvoiceReview as sameSupplierReview} from './supplier-invoice-scope.ts';
 test('supplier detail requires current authorized scope; equivalent refreshed pin retains draft identity',()=>{
  const listed={id:'S',companyId:'C',projectId:'P',supplierId:'V',supplier:{id:'V'},state:'DRAFT'};
  const item={id:'L',companyId:'C',projectId:'P',supplierInvoiceId:'S'};
@@ -48,3 +48,15 @@ test('supplier detail requires current authorized scope; equivalent refreshed pi
  for(const row of [{...first,companyId:'other'},{...first,projectId:'other'},{...first,supplierId:'other'},{...first,items:[{...item,supplierInvoiceId:'other'}]},{...first,items:[item,item]}])assert.equal(read(row),undefined);
  for(const row of [{...first,reviewPin:'b'.repeat(64)},{...first,reviewPin:undefined},{...first,state:'SUBMITTED'}])assert.equal(sameSupplierReview(first,read(row)),false);
 });
+
+ test('supplier register withholds stale, unauthorized, duplicate and mixed Company or Project rows',()=>{
+ const row={id:'S',companyId:'C',projectId:'P',supplierId:'V',supplier:{id:'V'},state:'DRAFT'};
+ const read=(rows,patch={})=>supplierRegister({...query(rows),...patch},true,'P');
+ assert.deepEqual(read([row,{...row,id:'S2'}]),[row,{...row,id:'S2'}]);
+ assert.deepEqual(read([]),[]);
+ for(const patch of [{isFetching:true},{isPaused:true},{isSuccess:false}])assert.equal(read([row],patch),undefined);
+ assert.equal(supplierRegister(query([row]),false,'P'),undefined);
+ for(const bad of [null,{...row,id:''},{...row,companyId:''},{...row,projectId:'Q'},{...row,supplierId:'X'}])assert.equal(read([bad]),undefined);
+ assert.equal(read([row,row]),undefined);
+ assert.equal(read([row,{...row,id:'S2',companyId:'D'}]),undefined);
+ });
