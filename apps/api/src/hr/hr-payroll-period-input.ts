@@ -4,6 +4,7 @@ import type {readCompanyPayrollAttendance} from './hr-payroll-attendance-input';
 import {confirmedPayrollPeriod,isCanonicalPayrollId as id} from './hr-payroll-canonical-input';
 import {observePayrollDaySources} from './hr-payroll-day-sources';
 import {reconcilePayrollProjectSources} from './hr-payroll-project-sources';
+import {prepareSyntheticPayrollDraftInputs} from './hr-payroll-draft-inputs';
 type Query={$queryRaw<T>(strings:TemplateStringsArray,...values:unknown[]):Promise<T>};
 type Inputs=Awaited<ReturnType<typeof readCompanyPayrollAttendance>>;
 type Employment={employeeId:string;employmentId:string;currentVersion:number;revisionId:string;version:number;startDate:string;endDate:string|null};
@@ -103,5 +104,7 @@ export async function readCompanyPayrollPeriodInputs(tx:Query,company:PayrollCom
  const daySources=observePayrollDaySources(inputs.submitted,inputs.pending,inputs.roster.members,leaveRows);
  const projectSources=reconcilePayrollProjectSources(companyId,inputs.submitted,inputs.pending,inputs.roster.members);
  if(projectSources===null)return hold('PAYROLL_PROJECT_SOURCE_RECONCILIATION_HOLD');
- return {state:'COMPANY_PERIOD_INPUTS_ONLY' as const,period,inputs,windows,leave:leaveRows,daySources,projectSources,coverage:employeeScopes.map(s=>({employeeId:s.employeeId,recordedEmploymentWindowOverlaps:overlap.has(s.employeeId),leaveRequestDayObserved:observedLeave.has(s.employeeId),effectiveEligibility:'NOT_VERIFIED' as const,payableInput:'NOT_VERIFIED' as const})),sourceCompletenessConfirmed:false as const,calculationAuthorized:false as const,exportAuthorized:false as const};
+ const draftInputs=prepareSyntheticPayrollDraftInputs(period,inputs.roster.roster,windows,inputs.submitted,inputs.pending,inputs.roster.members,leaveRows);
+ if(draftInputs===null)return hold('PAYROLL_DRAFT_INPUT_RECONCILIATION_HOLD');
+ return {state:'COMPANY_PERIOD_INPUTS_ONLY' as const,period,inputs,windows,leave:leaveRows,daySources,projectSources,draftInputs,coverage:employeeScopes.map(s=>({employeeId:s.employeeId,recordedEmploymentWindowOverlaps:overlap.has(s.employeeId),leaveRequestDayObserved:observedLeave.has(s.employeeId),effectiveEligibility:'NOT_VERIFIED' as const,payableInput:'NOT_VERIFIED' as const})),sourceCompletenessConfirmed:false as const,calculationAuthorized:false as const,exportAuthorized:false as const};
 }
