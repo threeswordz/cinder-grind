@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 9 Dec 2026 SGT — PR #502 governed integration PASS; 556.75h remaining
+
+**560.25h → 556.75h provisional** (3.5h estimated remaining effort retired, 505.75h across 60 planning rows + 51h reserve). ACC-04 31.25→27.75h; Finance 214→210.5h. Distinct test-only AP/AR canonical settlement source reconciliation and exact review protection. No duplicate prior payment custody credit, bank confirmation, operational posting, actual labor or formal acceptance. ACC-01 accounting configuration/acceptance residual remains unchanged. Gap to 500h: **56.75h**. Deadline RED.
+
+[PR #502](https://github.com/threeswordz/cinder-grind/pull/502), [full CI](https://github.com/threeswordz/cinder-grind/actions/runs/48314031532) 47/47, [DEC022](https://github.com/threeswordz/cinder-grind/pull/502#issuecomment-7553768876) zero findings, [Owner authorization](https://github.com/threeswordz/cinder-grind/pull/502#issuecomment-7553848204), [main](https://github.com/threeswordz/cinder-grind/commit/92e40096f1337582654e301b6bed907954ce4f31) identical tree, [automatic DEC053](https://github.com/threeswordz/cinder-grind/actions/runs/48321330915) PASS; receipt artifact 16294722364, full fallback skipped. [Draft PR #503](https://github.com/threeswordz/cinder-grind/pull/503) exact d7cc80f8544cc55b49e1e2a91b41378747b813e2, five paths, zero behind main. Isolated exact payroll helper 5/5 focused tests and strict typecheck PASS; combined application/native proof pending. No duplicate CI, Mac, actual payroll activation or Production.
+
 ## 9 Dec 2026 SGT — PR #501 governed integration PASS; 560.25h remaining
 
 **565.25h → 560.25h provisional** (5h estimated remaining effort retired, 509.25h across 60 planning rows + 51h reserve). ACC-02 28→25h; ACC-08 6.75→5.75h; HR-04 conditional 51.5→50.5h (separate residual 53.5→52.5h). Finance 218→214h; HR 91.75→90.75h. Distinct supplier invoice review/action integrity, cash-flow scope checks and leave revision identity. No duplicate previous locking/AP allocation or overtime credit, actual posting, payroll computation or formal business acceptance. Gap to 500h: **60.25h**. Deadline RED.
