@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 9 Dec 2026 SGT — PR #501 governed integration PASS; 560.25h remaining
+
+**565.25h → 560.25h provisional** (5h estimated remaining effort retired, 509.25h across 60 planning rows + 51h reserve). ACC-02 28→25h; ACC-08 6.75→5.75h; HR-04 conditional 51.5→50.5h (separate residual 53.5→52.5h). Finance 218→214h; HR 91.75→90.75h. Distinct supplier invoice review/action integrity, cash-flow scope checks and leave revision identity. No duplicate previous locking/AP allocation or overtime credit, actual posting, payroll computation or formal business acceptance. Gap to 500h: **60.25h**. Deadline RED.
+
+[PR #501](https://github.com/threeswordz/cinder-grind/pull/501), [full CI](https://github.com/threeswordz/cinder-grind/actions/runs/48297500990) 47/47, [DEC022](https://github.com/threeswordz/cinder-grind/pull/501#issuecomment-7551943423) zero findings, [Owner authorization](https://github.com/threeswordz/cinder-grind/pull/501#issuecomment-7552697568), [main](https://github.com/threeswordz/cinder-grind/commit/bc48b13162e0b9968dd0b0e95797fe348d10cfa6) identical tree, [automatic DEC053](https://github.com/threeswordz/cinder-grind/actions/runs/48313597259) PASS; receipt artifact 16290243303, full fallback skipped. [Draft PR #502](https://github.com/threeswordz/cinder-grind/pull/502) exact cfbd5ebe4d47cc5e02314f500849a99eb3c9add0, six paths, zero behind main, automatic CI pending. Synthetic AP/AR settlement draft and exact review binding only; no bank confirmation, operational posting or new grants. No duplicate CI, Mac or Production. Actual labor unknown.
+
 ## 9 Dec 2026 SGT — PR #500 governed integration PASS; 565.25h remaining
 
 **570h → 565.25h provisional** (4.75h estimated effort retired, 514.25h across 60 planning rows + 51h reserve). ACC-02 28.75→28h; ACC-03 37.25→34.25h; HR-04 conditional 52.5→51.5h (separate residual 54.5→53.5h). Finance 221.75→218h; HR 92.75→91.75h. Distinct client invoice review/action pins and AP/AR allocation scope, Company-wide overtime pin reconciliation. No P2 rework credit, duplicate aging, actual posting, payable calculation or formal acceptance. Gap to 500h: **65.25h**. Deadline RED.
