@@ -8,7 +8,7 @@ import {readCurrentAttendanceEvidence} from '../../dist/hr/attendance-evidence.j
 import {readCompanyPayrollPeriodInputs as readPeriod} from '../../dist/hr/hr-payroll-period-input.js';
 import {createCompanyPeriodPayrollReadinessWorkflow as create} from '../../dist/hr/hr-payroll-readiness-workflow.js';
 import {readSyntheticTcjCalendar} from '../../dist/hr/hr-payroll-tcj-calendar.js';
-import {reconcileSyntheticDraftCalendar} from '../../dist/hr/hr-payroll-draft-inputs.js';
+import {prepareSyntheticPayrollDraftInputs,reconcileSyntheticDraftCalendar} from '../../dist/hr/hr-payroll-draft-inputs.js';
 const old=process.env.NODE_ENV;process.env.NODE_ENV='test';
 test.after(()=>{if(old===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=old;});
 const period={start:'2026-12-01',end:'2026-12-15',scheduledPayDate:'2026-12-20'},flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false};
@@ -143,3 +143,20 @@ test('employee-level draft input preserves exact sources and exposes unresolved 
  assert.ok(worker.days[1].reviewReasons.includes('UNSUBMITTED_ATTENDANCE_OBSERVED'));assert.ok(worker.days[1].reviewReasons.includes('UNRESOLVED_CURRENT_LEAVE_OBSERVED'));assert.ok(worker.days[2].reviewReasons.includes('NO_SOURCE_OBSERVED'));
  assert.ok(draft.rows.find(r=>r.employeeId===b.employeeId).days.every(d=>d.reviewReasons.includes('NO_RECORDED_EMPLOYMENT_WINDOW')&&d.payableInput==='NOT_VERIFIED'));assert.doesNotMatch(JSON.stringify(draft),/PRIVATE/);
 }));
+
+test('synthetic employee-day draft preserves distinct location minutes and flags impossible recorded actual totals without authorizing pay',()=>{
+ const employeeId=uuid(),revisionId=uuid(),site=uuid(),date=period.start;
+ const roster=[{employeeId}],windows=[{employeeId,revisionId,startDate:date,endDate:null}];
+ const submitted=[{employeeId,workDate:date,employmentRevisionId:revisionId,lineId:uuid(),sourceProjectId:null,recordedMinutes:120},{employeeId,workDate:date,employmentRevisionId:revisionId,lineId:uuid(),sourceProjectId:site,recordedMinutes:240}];
+ const overtime=[{scope:{employeeId,projectId:null},rows:[{actualEvidenceId:uuid(),employmentRevisionId:revisionId,workDate:date,recordedActualMinutes:800}]},{scope:{employeeId,projectId:site},rows:[{actualEvidenceId:uuid(),employmentRevisionId:revisionId,workDate:date,recordedActualMinutes:700}]}];
+ const draft=prepareSyntheticPayrollDraftInputs(period,roster,windows,submitted,[],overtime,[]);
+ assert.equal(draft.state,'SYNTHETIC_PAYROLL_DRAFT_INPUTS_ONLY');
+ const day=draft.rows[0].days[0];assert.equal(day.recordedSubmittedMinutes,360);assert.equal(day.recordedActualOvertimeMinutes,1500);
+ assert.deepEqual(day.locationSources.map(x=>[x.projectId,x.recordedSubmittedMinutes,x.recordedActualOvertimeMinutes]),[[null,120,800],[site,240,700]]);
+ assert.ok(day.reviewReasons.includes('ACTUAL_OVERTIME_MINUTES_RECONCILIATION_REQUIRED'));
+ assert.equal(day.payableInput,'NOT_VERIFIED');assert.equal(draft.calculationAuthorized,false);assert.equal(draft.postingAuthorized,false);
+ const next=draft.rows[0].days[1];assert.equal(next.recordedActualOvertimeMinutes,0);assert.deepEqual(next.locationSources,[]);
+ const joined=reconcileSyntheticDraftCalendar(draft,[{projectId:null,date,kind:'WORK_DAY',revisionId:uuid()},{projectId:site,date,kind:'HOLIDAY',revisionId:uuid()}]);
+ assert.deepEqual(joined.rows[0].days[0].locations.map(x=>[x.projectId,x.recordedSubmittedMinutes,x.recordedActualOvertimeMinutes]),[[null,120,800],[site,240,700]]);
+ assert.equal(joined.calculationAuthorized,false);
+});
