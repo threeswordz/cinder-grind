@@ -1,10 +1,12 @@
 import {confirmedPayrollPeriod,isCanonicalPayrollId as id} from './hr-payroll-canonical-input';
 type Day={employeeId:string;workDate:string};
 type Window={employeeId:string;revisionId:string;startDate:string;endDate:string|null};
-type Attendance=Day&{lineId:string;employmentRevisionId:string};
-type Submitted=Attendance&{recordedMinutes:number;sourceProjectId:string|null};
-type Pending=Attendance&{projectId:string|null};
-type Overtime={scope:{employeeId:string;projectId:string|null};rows:readonly {actualEvidenceId:string;employmentRevisionId:string;workDate:string;recordedActualMinutes:number}[]};
+type AttendancePin={batchId:string;revisionId:string;version:number;lineId:string};
+type Attendance=Day&AttendancePin&{employmentRevisionId:string};
+type Submitted=Attendance&{recordedMinutes:number;sourceProjectId:string|null;startMinute:number;endMinute:number};
+type Pending=Attendance&{projectId:string|null;state:string};
+type ActualOvertime={actualEvidenceId:string;employmentRevisionId:string;requestRevisionId:string;workDate:string;recordedActualMinutes:number;attendancePins:readonly AttendancePin[]};
+type Overtime={scope:{employeeId:string;projectId:string|null};rows:readonly ActualOvertime[]};
 type Leave=Day&{projectId:string|null;requestRevisionId:string;employmentRevisionId:string;currentRevisionObserved:boolean;operation:string;approvalState:string|null;leavePortion:string|null};
 const sorted=(v:Iterable<string>)=>[...v].sort();
 const key=(employeeId:string,workDate:string)=>JSON.stringify([employeeId,workDate]);
@@ -25,7 +27,7 @@ export function prepareSyntheticPayrollDraftInputs(period:ReturnType<typeof conf
   if(!ids.has(v.employeeId)||!id(v.revisionId)||byWindow.has(v.revisionId)||!dayValid(v.startDate)||(v.endDate!==null&&(!dayValid(v.endDate)||v.endDate<v.startDate)))return null;
   byWindow.set(v.revisionId,v);const rows=employeeWindows.get(v.employeeId)??[];rows.push(v);employeeWindows.set(v.employeeId,rows);
  }
- type Group={submitted:Submitted[];pending:Pending[];overtime:{actualEvidenceId:string;recordedActualMinutes:number;projectId:string|null}[];leave:Leave[]};
+ type Group={submitted:Submitted[];pending:Pending[];overtime:(ActualOvertime&{projectId:string|null})[];leave:Leave[]};
  const groups=new Map<string,Group>(),seenLines=new Set<string>(),seenOt=new Set<string>(),seenLeave=new Set<string>();
  const get=(e:string,d:string,r:string)=>{
   const v=byWindow.get(r);
@@ -34,9 +36,19 @@ export function prepareSyntheticPayrollDraftInputs(period:ReturnType<typeof conf
  };
  const location=(v:unknown)=>v===null||id(v);
  const minute=(v:number,min:number)=>Number.isSafeInteger(v)&&v>=min&&v<=1440;
- for(const l of submitted){const g=get(l.employeeId,l.workDate,l.employmentRevisionId);if(!g||!id(l.lineId)||seenLines.has(l.lineId)||!location(l.sourceProjectId)||!minute(l.recordedMinutes,1))return null;seenLines.add(l.lineId);g.submitted.push(l);}
- for(const l of pending){const g=get(l.employeeId,l.workDate,l.employmentRevisionId);if(!g||!id(l.lineId)||seenLines.has(l.lineId)||!location(l.projectId))return null;seenLines.add(l.lineId);g.pending.push(l);}
- for(const m of overtime)for(const l of m.rows){const g=get(m.scope.employeeId,l.workDate,l.employmentRevisionId);if(!g||!id(l.actualEvidenceId)||seenOt.has(l.actualEvidenceId)||seenOt.size>=10000||!location(m.scope.projectId)||!minute(l.recordedActualMinutes,0))return null;seenOt.add(l.actualEvidenceId);g.overtime.push({actualEvidenceId:l.actualEvidenceId,recordedActualMinutes:l.recordedActualMinutes,projectId:m.scope.projectId});}
+ const validPin=(p:AttendancePin)=>[p.batchId,p.revisionId,p.lineId].every(id)&&Number.isSafeInteger(p.version)&&p.version>0;
+ const pin=(p:AttendancePin)=>({batchId:p.batchId,revisionId:p.revisionId,version:p.version,lineId:p.lineId});
+ const submittedById=new Map<string,Submitted>();
+ const byLine=<T extends {lineId:string}>(a:T,b:T)=>a.lineId<b.lineId?-1:a.lineId>b.lineId?1:0;
+ for(const l of submitted){const g=get(l.employeeId,l.workDate,l.employmentRevisionId);if(!g||!id(l.lineId)||seenLines.has(l.lineId)||!location(l.sourceProjectId)||!validPin(l)||!minute(l.recordedMinutes,1)||!minute(l.startMinute,0)||!minute(l.endMinute,1)||l.endMinute-l.startMinute!==l.recordedMinutes)return null;seenLines.add(l.lineId);submittedById.set(l.lineId,l);g.submitted.push(l);}
+ for(const l of pending){const g=get(l.employeeId,l.workDate,l.employmentRevisionId);if(!g||!id(l.lineId)||seenLines.has(l.lineId)||!location(l.projectId)||!validPin(l)||!['DRAFT','RETURNED'].includes(l.state))return null;seenLines.add(l.lineId);g.pending.push(l);}
+ const usedOtPins=new Set<string>();
+ for(const m of overtime)for(const l of m.rows){
+  const g=get(m.scope.employeeId,l.workDate,l.employmentRevisionId);
+  if(!g||!id(l.actualEvidenceId)||!id(l.requestRevisionId)||seenOt.has(l.actualEvidenceId)||seenOt.size>=10000||!location(m.scope.projectId)||!minute(l.recordedActualMinutes,0)||!l.attendancePins.length||l.attendancePins.length>1440)return null;
+  for(const p of l.attendancePins){const a=submittedById.get(p.lineId);if(!validPin(p)||!a||usedOtPins.has(p.lineId)||a.batchId!==p.batchId||a.revisionId!==p.revisionId||a.version!==p.version||a.employeeId!==m.scope.employeeId||a.sourceProjectId!==m.scope.projectId||a.workDate!==l.workDate||a.employmentRevisionId!==l.employmentRevisionId)return null;usedOtPins.add(p.lineId);}
+  seenOt.add(l.actualEvidenceId);g.overtime.push({actualEvidenceId:l.actualEvidenceId,requestRevisionId:l.requestRevisionId,employmentRevisionId:l.employmentRevisionId,workDate:l.workDate,recordedActualMinutes:l.recordedActualMinutes,attendancePins:l.attendancePins.map(pin).sort(byLine),projectId:m.scope.projectId});
+ }
  for(const l of leave){const g=get(l.employeeId,l.workDate,l.employmentRevisionId),k=JSON.stringify([l.requestRevisionId,l.workDate]);if(!g||!id(l.requestRevisionId)||seenLeave.has(k)||!location(l.projectId)||!['FULL_DAY','HALF_AM','HALF_PM'].includes(l.leavePortion??''))return null;seenLeave.add(k);g.leave.push(l);}
  const rows=sorted(ids).map(employeeId=>({employeeId,days:days.map(workDate=>{
   const revisionIds=sorted((employeeWindows.get(employeeId)??[]).filter(v=>v.startDate<=workDate&&(v.endDate===null||v.endDate>=workDate)).map(v=>v.revisionId));
@@ -62,8 +74,11 @@ export function prepareSyntheticPayrollDraftInputs(period:ReturnType<typeof conf
    const actual=g.overtime.filter(l=>l.projectId===projectId);
    return {projectId,submittedLineIds:sorted(attendance.map(l=>l.lineId)),
     recordedSubmittedMinutes:attendance.reduce((sum,l)=>sum+l.recordedMinutes,0),
+    submittedObservations:attendance.map(l=>({...pin(l),employmentRevisionId:l.employmentRevisionId,startMinute:l.startMinute,endMinute:l.endMinute,recordedMinutes:l.recordedMinutes})).sort(byLine),
+    pendingObservations:g.pending.filter(l=>l.projectId===projectId).map(l=>({...pin(l),employmentRevisionId:l.employmentRevisionId,state:l.state})).sort(byLine),
     pendingLineIds:sorted(g.pending.filter(l=>l.projectId===projectId).map(l=>l.lineId)),
     actualEvidenceIds:sorted(actual.map(l=>l.actualEvidenceId)),
+    actualOvertimeObservations:actual.slice().sort((a,b)=>a.actualEvidenceId<b.actualEvidenceId?-1:a.actualEvidenceId>b.actualEvidenceId?1:0),
     recordedActualOvertimeMinutes:actual.reduce((sum,l)=>sum+l.recordedActualMinutes,0),
     leaveRevisionIds:sorted(g.leave.filter(l=>l.projectId===projectId).map(l=>l.requestRevisionId)),
     // Preserve the observed portion and revision at its own location, including
