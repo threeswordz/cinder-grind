@@ -6,7 +6,7 @@ import type { ProjectAccessService } from '../projects/project-access.service';
 import { approvedInvoicePaymentWhere, supplierPaymentEvidence, clientReceiptEvidence } from '../finance/supplier-payment-evidence';
 import { receivableBasis } from '../finance/client-billing-receivable-contract';
 import { verifiedBillingConfirmationIds } from '../finance/client-billing-selected-confirmation';
-import { previewSyntheticSettlementDraft } from './settlement-draft-preview';
+import { previewSyntheticSettlementDraft, verifySyntheticSettlementDraftReview } from './settlement-draft-preview';
 
 type Mapping=Parameters<typeof previewSyntheticSettlementDraft>[4];
 type Allocation=Parameters<typeof previewSyntheticSettlementDraft>[1][number];
@@ -76,4 +76,11 @@ export async function readSyntheticSettlementDraft(prisma:PrismaService,access:P
   }
   return previewSyntheticSettlementDraft({...scope,id:paymentId,direction,state:payment.state,cancelledAt:payment.cancelledAt,amount:payment.amount.toFixed(),approvalId:approval.id,makerId:payment.createdByUserId,checkerId:payment.approvedByUserId},byPayment,byInvoice,invoices,mapping);
  });
+}
+
+/** Re-resolve current persisted sources and authorization; never accept a
+ * caller-supplied preview as proof. Disposable test-only review, no posting. */
+export async function verifyCurrentSyntheticSettlementDraft(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture,expectedReviewPin:string){
+ const current=await readSyntheticSettlementDraft(prisma,access,request,fixture);
+ return verifySyntheticSettlementDraftReview(expectedReviewPin,current);
 }

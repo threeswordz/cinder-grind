@@ -29,7 +29,7 @@ import { FinanceController } from './finance.controller';
 import { FinanceService } from './finance.service';
 import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
-import { readSyntheticSettlementDraft } from '../accounting/settlement-draft-reader';
+import { readSyntheticSettlementDraft, verifyCurrentSyntheticSettlementDraft } from '../accounting/settlement-draft-reader';
 
 function auth(
   companyId: string,
@@ -2981,6 +2981,14 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(draft.source.paymentId,winningPayment.id);
       assert.equal(draft.source.allocationPins[0]?.invoiceId,supplierApproved.id);
       assert.equal(draft.journalPosted,false);
+      assert.match(draft.source.reviewPin,/^[a-f0-9]{64}$/);
+      const verifySettlement=(fixture=settlementFixture,actor=evidenceAuth,pin=draft.source.reviewPin)=>verifyCurrentSyntheticSettlementDraft(prisma,access,actor,fixture,pin);
+      const reviewed=await verifySettlement();
+      assert.equal(reviewed.state,'SYNTHETIC_SETTLEMENT_REVIEW_VERIFIED');
+      assert.equal(reviewed.journalPosted,false);
+      await assert.rejects(()=>verifySettlement({...settlementFixture,mapping:{...settlementFixture.mapping,revisionId:randomUUID()}}),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      await assert.rejects(()=>verifySettlement(settlementFixture,exportAuth),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      await assert.rejects(()=>verifySettlement(settlementFixture,evidenceAuth,'0'.repeat(64)),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(()=>readSettlement(settlementFixture,exportAuth),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(()=>readSettlement({...settlementFixture,paymentId:losingPayment.id}),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(()=>readSettlement({...settlementFixture,projectId:otherProject.id}));
