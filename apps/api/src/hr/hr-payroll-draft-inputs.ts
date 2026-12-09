@@ -2,16 +2,17 @@ import {confirmedPayrollPeriod,isCanonicalPayrollId as id} from './hr-payroll-ca
 type Day={employeeId:string;workDate:string};
 type Window={employeeId:string;revisionId:string;startDate:string;endDate:string|null};
 type Attendance=Day&{lineId:string;employmentRevisionId:string};
-type Submitted=Attendance&{recordedMinutes:number};
-type Overtime={scope:{employeeId:string};rows:readonly {actualEvidenceId:string;employmentRevisionId:string;workDate:string;recordedActualMinutes:number}[]};
-type Leave=Day&{requestRevisionId:string;employmentRevisionId:string;currentRevisionObserved:boolean;operation:string;approvalState:string|null;leavePortion:string|null};
+type Submitted=Attendance&{recordedMinutes:number;sourceProjectId:string|null};
+type Pending=Attendance&{projectId:string|null};
+type Overtime={scope:{employeeId:string;projectId:string|null};rows:readonly {actualEvidenceId:string;employmentRevisionId:string;workDate:string;recordedActualMinutes:number}[]};
+type Leave=Day&{projectId:string|null;requestRevisionId:string;employmentRevisionId:string;currentRevisionObserved:boolean;operation:string;approvalState:string|null;leavePortion:string|null};
 const sorted=(v:Iterable<string>)=>[...v].sort();
 const key=(employeeId:string,workDate:string)=>JSON.stringify([employeeId,workDate]);
 const dayValid=(v:string)=>{try{confirmedPayrollPeriod(v);return true;}catch{return false;}};
 /** Internal disposable draft input inventory, not a wage calculation. Includes
  * every roster employee/day, even when no source is observed. No absence,
  * effective employment, leave entitlement or payable minutes are inferred. */
-export function prepareSyntheticPayrollDraftInputs(period:ReturnType<typeof confirmedPayrollPeriod>,employees:readonly {employeeId:string}[],windows:readonly Window[],submitted:readonly Submitted[],pending:readonly Attendance[],overtime:readonly Overtime[],leave:readonly Leave[]){
+export function prepareSyntheticPayrollDraftInputs(period:ReturnType<typeof confirmedPayrollPeriod>,employees:readonly {employeeId:string}[],windows:readonly Window[],submitted:readonly Submitted[],pending:readonly Pending[],overtime:readonly Overtime[],leave:readonly Leave[]){
  if(process.env.NODE_ENV!=='test')return null;
  let canonical:ReturnType<typeof confirmedPayrollPeriod>;try{canonical=confirmedPayrollPeriod(period.start);}catch{return null;}
  if(canonical.start!==period.start||canonical.end!==period.end||canonical.scheduledPayDate!==period.scheduledPayDate||!employees.length||employees.length>1000||windows.length>10000||submitted.length+pending.length>10000||leave.length>10000||overtime.length>1000)return null;
@@ -24,18 +25,19 @@ export function prepareSyntheticPayrollDraftInputs(period:ReturnType<typeof conf
   if(!ids.has(v.employeeId)||!id(v.revisionId)||byWindow.has(v.revisionId)||!dayValid(v.startDate)||(v.endDate!==null&&(!dayValid(v.endDate)||v.endDate<v.startDate)))return null;
   byWindow.set(v.revisionId,v);const rows=employeeWindows.get(v.employeeId)??[];rows.push(v);employeeWindows.set(v.employeeId,rows);
  }
- type Group={submitted:Submitted[];pending:Attendance[];overtime:{actualEvidenceId:string;recordedActualMinutes:number}[];leave:Leave[]};
+ type Group={submitted:Submitted[];pending:Pending[];overtime:{actualEvidenceId:string;recordedActualMinutes:number;projectId:string|null}[];leave:Leave[]};
  const groups=new Map<string,Group>(),seenLines=new Set<string>(),seenOt=new Set<string>(),seenLeave=new Set<string>();
  const get=(e:string,d:string,r:string)=>{
   const v=byWindow.get(r);
   if(!ids.has(e)||!dateSet.has(d)||!v||v.employeeId!==e||d<v.startDate||(v.endDate!==null&&d>v.endDate))return null;
   const k=key(e,d);let g=groups.get(k);if(!g){g={submitted:[],pending:[],overtime:[],leave:[]};groups.set(k,g);}return g;
  };
+ const location=(v:unknown)=>v===null||id(v);
  const minute=(v:number,min:number)=>Number.isSafeInteger(v)&&v>=min&&v<=1440;
- for(const l of submitted){const g=get(l.employeeId,l.workDate,l.employmentRevisionId);if(!g||!id(l.lineId)||seenLines.has(l.lineId)||!minute(l.recordedMinutes,1))return null;seenLines.add(l.lineId);g.submitted.push(l);}
- for(const l of pending){const g=get(l.employeeId,l.workDate,l.employmentRevisionId);if(!g||!id(l.lineId)||seenLines.has(l.lineId))return null;seenLines.add(l.lineId);g.pending.push(l);}
- for(const m of overtime)for(const l of m.rows){const g=get(m.scope.employeeId,l.workDate,l.employmentRevisionId);if(!g||!id(l.actualEvidenceId)||seenOt.has(l.actualEvidenceId)||seenOt.size>=10000||!minute(l.recordedActualMinutes,0))return null;seenOt.add(l.actualEvidenceId);g.overtime.push({actualEvidenceId:l.actualEvidenceId,recordedActualMinutes:l.recordedActualMinutes});}
- for(const l of leave){const g=get(l.employeeId,l.workDate,l.employmentRevisionId),k=JSON.stringify([l.requestRevisionId,l.workDate]);if(!g||!id(l.requestRevisionId)||seenLeave.has(k)||!['FULL_DAY','HALF_AM','HALF_PM'].includes(l.leavePortion??''))return null;seenLeave.add(k);g.leave.push(l);}
+ for(const l of submitted){const g=get(l.employeeId,l.workDate,l.employmentRevisionId);if(!g||!id(l.lineId)||seenLines.has(l.lineId)||!location(l.sourceProjectId)||!minute(l.recordedMinutes,1))return null;seenLines.add(l.lineId);g.submitted.push(l);}
+ for(const l of pending){const g=get(l.employeeId,l.workDate,l.employmentRevisionId);if(!g||!id(l.lineId)||seenLines.has(l.lineId)||!location(l.projectId))return null;seenLines.add(l.lineId);g.pending.push(l);}
+ for(const m of overtime)for(const l of m.rows){const g=get(m.scope.employeeId,l.workDate,l.employmentRevisionId);if(!g||!id(l.actualEvidenceId)||seenOt.has(l.actualEvidenceId)||seenOt.size>=10000||!location(m.scope.projectId)||!minute(l.recordedActualMinutes,0))return null;seenOt.add(l.actualEvidenceId);g.overtime.push({actualEvidenceId:l.actualEvidenceId,recordedActualMinutes:l.recordedActualMinutes,projectId:m.scope.projectId});}
+ for(const l of leave){const g=get(l.employeeId,l.workDate,l.employmentRevisionId),k=JSON.stringify([l.requestRevisionId,l.workDate]);if(!g||!id(l.requestRevisionId)||seenLeave.has(k)||!location(l.projectId)||!['FULL_DAY','HALF_AM','HALF_PM'].includes(l.leavePortion??''))return null;seenLeave.add(k);g.leave.push(l);}
  const rows=sorted(ids).map(employeeId=>({employeeId,days:days.map(workDate=>{
   const revisionIds=sorted((employeeWindows.get(employeeId)??[]).filter(v=>v.startDate<=workDate&&(v.endDate===null||v.endDate>=workDate)).map(v=>v.revisionId));
   const g=groups.get(key(employeeId,workDate))??{submitted:[],pending:[],overtime:[],leave:[]};
@@ -51,7 +53,35 @@ export function prepareSyntheticPayrollDraftInputs(period:ReturnType<typeof conf
   if(!g.submitted.length&&!g.pending.length&&!g.overtime.length&&!g.leave.length)reviewReasons.push('NO_SOURCE_OBSERVED');
   const recordedSubmittedMinutes=g.submitted.reduce((sum,l)=>sum+l.recordedMinutes,0);
   if(recordedSubmittedMinutes>1440)reviewReasons.push('ATTENDANCE_MINUTES_RECONCILIATION_REQUIRED');
-  return {workDate,employmentRevisionIds:revisionIds,submittedLineIds:sorted(g.submitted.map(l=>l.lineId)),pendingLineIds:sorted(g.pending.map(l=>l.lineId)),recordedSubmittedMinutes,actualOvertime:g.overtime.slice().sort((a,b)=>a.actualEvidenceId<b.actualEvidenceId?-1:a.actualEvidenceId>b.actualEvidenceId?1:0),currentApprovedLeaveRevisionIds:sorted(approved.map(l=>l.requestRevisionId)),otherObservedLeaveRevisionIds:sorted(g.leave.filter(l=>!approved.includes(l)).map(l=>l.requestRevisionId)),reviewReasons,payableInput:'NOT_VERIFIED' as const};
+  const observedLocations=[...new Set([...g.submitted.map(l=>l.sourceProjectId),...g.pending.map(l=>l.projectId),...g.overtime.map(l=>l.projectId),...g.leave.map(l=>l.projectId)])].sort((a,b)=>(a??'').localeCompare(b??''));
+  const locationSources=observedLocations.map(projectId=>({projectId,submittedLineIds:sorted(g.submitted.filter(l=>l.sourceProjectId===projectId).map(l=>l.lineId)),pendingLineIds:sorted(g.pending.filter(l=>l.projectId===projectId).map(l=>l.lineId)),actualEvidenceIds:sorted(g.overtime.filter(l=>l.projectId===projectId).map(l=>l.actualEvidenceId)),leaveRevisionIds:sorted(g.leave.filter(l=>l.projectId===projectId).map(l=>l.requestRevisionId))}));
+  return {workDate,employmentRevisionIds:revisionIds,locationSources,submittedLineIds:sorted(g.submitted.map(l=>l.lineId)),pendingLineIds:sorted(g.pending.map(l=>l.lineId)),recordedSubmittedMinutes,actualOvertime:g.overtime.slice().sort((a,b)=>a.actualEvidenceId<b.actualEvidenceId?-1:a.actualEvidenceId>b.actualEvidenceId?1:0),currentApprovedLeaveRevisionIds:sorted(approved.map(l=>l.requestRevisionId)),otherObservedLeaveRevisionIds:sorted(g.leave.filter(l=>!approved.includes(l)).map(l=>l.requestRevisionId)),reviewReasons,payableInput:'NOT_VERIFIED' as const};
  })}));
  return {state:'SYNTHETIC_PAYROLL_DRAFT_INPUTS_ONLY' as const,period:{...canonical},rows,sourceCompletenessConfirmed:false as const,calculationAuthorized:false as const,exportAuthorized:false as const,postingAuthorized:false as const};
+}
+
+/** Join only observed source locations to an explicit dated calendar. No default
+ * work location is assigned to employees with no source evidence. */
+export function reconcileSyntheticDraftCalendar(draft:NonNullable<ReturnType<typeof prepareSyntheticPayrollDraftInputs>>,calendar:readonly {projectId:string|null;date:string;kind:'WORK_DAY'|'WEEKLY_REST'|'HOLIDAY';revisionId:string}[]){
+ if(process.env.NODE_ENV!=='test'||draft.state!=='SYNTHETIC_PAYROLL_DRAFT_INPUTS_ONLY'||calendar.length>16000)return null;
+ const k=(projectId:string|null,date:string)=>JSON.stringify([projectId,date]);
+ const map=new Map<string,typeof calendar[number]>();
+ for(const day of calendar){
+  if((day.projectId!==null&&!id(day.projectId))||!id(day.revisionId)||!dayValid(day.date)||day.date<draft.period.start||day.date>draft.period.end||!['WORK_DAY','WEEKLY_REST','HOLIDAY'].includes(day.kind)||map.has(k(day.projectId,day.date)))return null;
+  map.set(k(day.projectId,day.date),day);
+ }
+ const rows=[];
+ for(const worker of draft.rows){
+  const days=[];
+  for(const day of worker.days){
+   const locations=[];
+   for(const source of day.locationSources){
+    const c=map.get(k(source.projectId,day.workDate));if(!c)return null;
+    locations.push({...source,calendarKind:c.kind,calendarRevisionId:c.revisionId});
+   }
+   days.push({workDate:day.workDate,locations,calendarObservation:locations.length?'OBSERVED_SOURCE_LOCATIONS_ONLY' as const:'NO_SOURCE_LOCATION_OBSERVED' as const,payableInput:'NOT_VERIFIED' as const});
+  }
+  rows.push({employeeId:worker.employeeId,days});
+ }
+ return {state:'SYNTHETIC_DRAFT_CALENDAR_OBSERVATIONS_ONLY' as const,rows,calculationAuthorized:false as const,postingAuthorized:false as const};
 }

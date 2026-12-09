@@ -8,6 +8,7 @@ import {readCurrentAttendanceEvidence} from '../../dist/hr/attendance-evidence.j
 import {readCompanyPayrollPeriodInputs as readPeriod} from '../../dist/hr/hr-payroll-period-input.js';
 import {createCompanyPeriodPayrollReadinessWorkflow as create} from '../../dist/hr/hr-payroll-readiness-workflow.js';
 import {readSyntheticTcjCalendar} from '../../dist/hr/hr-payroll-tcj-calendar.js';
+import {reconcileSyntheticDraftCalendar} from '../../dist/hr/hr-payroll-draft-inputs.js';
 const old=process.env.NODE_ENV;process.env.NODE_ENV='test';
 test.after(()=>{if(old===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=old;});
 const period={start:'2026-12-01',end:'2026-12-15',scheduledPayDate:'2026-12-20'},flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false};
@@ -113,6 +114,11 @@ test('calendar adapter reconciles canonical office and Project sources with expl
  assert.equal(result.state,'TCJ_DATED_CALENDAR_SOURCE_ONLY');assert.equal(result.observed.length,30);assert.equal(result.sourceDays.length,2);
  const office=result.sourceDays.find(r=>r.projectId===null),project=result.sourceDays.find(r=>r.projectId===site.projectId);
  assert.equal(office.calendarKind,'WEEKLY_REST');assert.equal(office.rawSubmittedMinutes,120);assert.equal(project.calendarKind,'HOLIDAY');assert.equal(project.rawSubmittedMinutes,240);assert.equal(project.actualOvertimeSources,1);assert.equal(project.approvedLeaveSources,1);
+ const joined=reconcileSyntheticDraftCalendar(out.draftInputs,result.observed);
+ assert.equal(joined.state,'SYNTHETIC_DRAFT_CALENDAR_OBSERVATIONS_ONLY');const day=joined.rows[0].days[0];assert.equal(day.locations.length,2);
+ assert.equal(day.locations.find(x=>x.projectId===null).calendarKind,'WEEKLY_REST');const projectSource=day.locations.find(x=>x.projectId===site.projectId);assert.equal(projectSource.calendarKind,'HOLIDAY');assert.deepEqual(projectSource.submittedLineIds,[site.lineId]);assert.equal(projectSource.actualEvidenceIds.length,1);assert.equal(projectSource.leaveRevisionIds.length,1);
+ assert.equal(joined.rows[0].days[1].calendarObservation,'NO_SOURCE_LOCATION_OBSERVED');assert.deepEqual(joined.rows[0].days[1].locations,[]);assert.equal(joined.calculationAuthorized,false);
+ assert.equal(reconcileSyntheticDraftCalendar(out.draftInputs,result.observed.filter(x=>x.projectId!==site.projectId)),null);assert.equal(reconcileSyntheticDraftCalendar(out.draftInputs,[...result.observed,result.observed[0]]),null);
  assert.ok(result.sourceDays.every(r=>r.payableInput==='NOT_VERIFIED'&&r.calendarRevisionId===revisionId));assert.doesNotMatch(JSON.stringify(result),/PRIVATE/);
 }));
 
