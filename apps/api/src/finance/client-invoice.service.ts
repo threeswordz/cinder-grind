@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import {clientInvoiceReviewPin,clientInvoiceReviewReplayPayload} from './client-invoice-review-pin';
 
 import { ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -7,7 +8,7 @@ import { NumberSequenceService } from '../administration/number-sequence.service
 import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
-import { invoiceExportReconciled } from './invoice-export-integrity';
+import { invoiceExportReconciled, approvedAllocationScopeMatches } from './invoice-export-integrity';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { renderAccountsReceivableCsv } from './accounts-receivable-csv';
 import { verifiedBillingConfirmationIds } from './client-billing-selected-confirmation';
@@ -146,7 +147,7 @@ export class ClientInvoiceService {
         receiptAllocations: {
           where: { payment: { state: 'APPROVED', cancelledAt: null } },
           ...(invoiceId === undefined ? {} : { take: 1001 }),
-          select: { allocatedAmount: true },
+          select: { id:true, clientInvoiceId:true, allocatedAmount:true, payment:{select:{id:true,companyId:true,projectId:true,customerId:true,currencyCode:true,paymentDirection:true,state:true,cancelledAt:true}} },
         },
       },
       orderBy: [
@@ -184,6 +185,9 @@ export class ClientInvoiceService {
       // Preserve the exact legacy public projection; never expose proof or audit pins.
       const { id, clientInvoiceNumber, invoiceDate, dueDate, currencyCode, totalAmount, customer, receiptAllocations } = source;
       const row = { id, clientInvoiceNumber, invoiceDate, dueDate, currencyCode, totalAmount, customer };
+      if(!approvedAllocationScopeMatches({id,companyId:auth.companyId,projectId,counterpartyId:customer.id,currencyCode,direction:'INBOUND'},receiptAllocations.map(a=>({id:a.id,invoiceId:a.clientInvoiceId,payment:{...a.payment,counterpartyId:a.payment.customerId}})))){
+        throw new UnprocessableEntityException({code:'AR_ALLOCATION_SCOPE_HOLD',detail:'Approved receipt allocation scope is inconsistent; balance withheld.'});
+      }
       const allocatedAmount = receiptAllocations.reduce(
         (sum, allocation) => sum.plus(allocation.allocatedAmount),
         new Prisma.Decimal(0),
@@ -358,10 +362,11 @@ export class ClientInvoiceService {
     }
   }
 
-  async update(context: AuditContext, invoiceId: string, input: ClientInvoiceDraftUpdate) {
+  async update(context: AuditContext, invoiceId: string, input: ClientInvoiceDraftUpdate, expectedReviewPin?:string) {
     return this.prisma.$transaction(async (tx) => {
       await this.visible(context.auth, invoiceId, tx);
       await this.lock(context.auth.companyId, invoiceId, tx);
+      if(expectedReviewPin!==undefined)this.assertReviewPin(await this.visible(context.auth,invoiceId,tx),expectedReviewPin);
       const current = await tx.clientInvoice.findFirst({
         where: { id: invoiceId, companyId: context.auth.companyId },
       });
@@ -383,11 +388,12 @@ export class ClientInvoiceService {
     });
   }
 
-  async addLine(context: AuditContext, invoiceId: string, input: ClientInvoiceLineInput) {
+  async addLine(context: AuditContext, invoiceId: string, input: ClientInvoiceLineInput, expectedReviewPin?:string) {
     this.assertLine(input);
     return this.prisma.$transaction(async (tx) => {
       await this.visible(context.auth, invoiceId, tx);
       await this.lock(context.auth.companyId, invoiceId, tx);
+      if(expectedReviewPin!==undefined)this.assertReviewPin(await this.visible(context.auth,invoiceId,tx),expectedReviewPin);
       const current = await tx.clientInvoice.findFirst({
         where: { id: invoiceId, companyId: context.auth.companyId },
       });
@@ -403,12 +409,13 @@ export class ClientInvoiceService {
     });
   }
 
-  async updateLine(context: AuditContext, itemId: string, input: ClientInvoiceLineUpdate) {
+  async updateLine(context: AuditContext, itemId: string, input: ClientInvoiceLineUpdate, expectedReviewPin?:string) {
     return this.prisma.$transaction(async (tx) => {
       const visibleItem = await tx.clientInvoiceItem.findFirst({ where: { id: itemId, clientInvoice: { companyId: context.auth.companyId } } });
       if (!visibleItem) throw this.notFound();
       await this.access.assertAccess(context.auth, visibleItem.projectId, tx);
       await this.lock(context.auth.companyId, visibleItem.clientInvoiceId, tx);
+      if(expectedReviewPin!==undefined)this.assertReviewPin(await this.visible(context.auth,visibleItem.clientInvoiceId,tx),expectedReviewPin);
       const item = await tx.clientInvoiceItem.findFirst({
         where: { id: itemId, clientInvoice: { companyId: context.auth.companyId } },
         include: { clientInvoice: true },
@@ -426,12 +433,13 @@ export class ClientInvoiceService {
     });
   }
 
-  async deleteLine(context: AuditContext, itemId: string) {
+  async deleteLine(context: AuditContext, itemId: string, expectedReviewPin?:string) {
     return this.prisma.$transaction(async (tx) => {
       const visibleItem = await tx.clientInvoiceItem.findFirst({ where: { id: itemId, clientInvoice: { companyId: context.auth.companyId } } });
       if (!visibleItem) throw this.notFound();
       await this.access.assertAccess(context.auth, visibleItem.projectId, tx);
       await this.lock(context.auth.companyId, visibleItem.clientInvoiceId, tx);
+      if(expectedReviewPin!==undefined)this.assertReviewPin(await this.visible(context.auth,visibleItem.clientInvoiceId,tx),expectedReviewPin);
       const item = await tx.clientInvoiceItem.findFirst({
         where: { id: itemId, clientInvoice: { companyId: context.auth.companyId } },
         include: { clientInvoice: true },
@@ -444,11 +452,12 @@ export class ClientInvoiceService {
     });
   }
 
-  async submit(context: AuditContext, invoiceId: string, workflowCode: string, actionKey: string) {
+  async submit(context: AuditContext, invoiceId: string, workflowCode: string, actionKey: string, expectedReviewPin?:string) {
     return this.prisma.$transaction(async (tx) => {
       await this.visible(context.auth, invoiceId, tx);
       await this.lock(context.auth.companyId, invoiceId, tx);
-      if (await this.claimReplay(tx, context.auth, actionKey, 'CLIENT_INVOICE_SUBMIT', invoiceId, [workflowCode])) return this.visible(context.auth, invoiceId, tx);
+      if (await this.claimReplay(tx, context.auth, actionKey, 'CLIENT_INVOICE_SUBMIT', invoiceId, clientInvoiceReviewReplayPayload([workflowCode],expectedReviewPin))) return this.visible(context.auth, invoiceId, tx);
+      if(expectedReviewPin!==undefined)this.assertReviewPin(await this.visible(context.auth,invoiceId,tx),expectedReviewPin);
       const current = await tx.clientInvoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { items: true } });
       this.assertDraft(current.state);
       if (!current.items.length) throw new UnprocessableEntityException({ code: 'CLIENT_INVOICE_LINES_REQUIRED', detail: 'A Client Invoice requires at least one line before submission.' });
@@ -461,11 +470,12 @@ export class ClientInvoiceService {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
-  async approve(context: AuditContext, invoiceId: string, actionKey: string, comment?: string) {
+  async approve(context: AuditContext, invoiceId: string, actionKey: string, comment?: string, expectedReviewPin?:string) {
     return this.prisma.$transaction(async (tx) => {
       await this.visible(context.auth, invoiceId, tx);
       await this.lock(context.auth.companyId, invoiceId, tx);
-      if (await this.claimReplay(tx, context.auth, actionKey, 'CLIENT_INVOICE_APPROVE', invoiceId, [comment ?? ''])) return this.visible(context.auth, invoiceId, tx);
+      if (await this.claimReplay(tx, context.auth, actionKey, 'CLIENT_INVOICE_APPROVE', invoiceId, clientInvoiceReviewReplayPayload([comment ?? ''],expectedReviewPin))) return this.visible(context.auth, invoiceId, tx);
+      if(expectedReviewPin!==undefined)this.assertReviewPin(await this.visible(context.auth,invoiceId,tx),expectedReviewPin);
       const current = await tx.clientInvoice.findUniqueOrThrow({ where: { id: invoiceId } });
       this.assertSubmitted(current);
       await this.approvals.approve(current.approvalInstanceId!, context.auth, current.createdByUserId, comment, async (approvalTx) => {
@@ -490,11 +500,12 @@ export class ClientInvoiceService {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
-  async reject(context: AuditContext, invoiceId: string, actionKey: string, comment?: string) {
+  async reject(context: AuditContext, invoiceId: string, actionKey: string, comment?: string, expectedReviewPin?:string) {
     return this.prisma.$transaction(async (tx) => {
       await this.visible(context.auth, invoiceId, tx);
       await this.lock(context.auth.companyId, invoiceId, tx);
-      if (await this.claimReplay(tx, context.auth, actionKey, 'CLIENT_INVOICE_REJECT', invoiceId, [comment ?? ''])) return this.visible(context.auth, invoiceId, tx);
+      if (await this.claimReplay(tx, context.auth, actionKey, 'CLIENT_INVOICE_REJECT', invoiceId, clientInvoiceReviewReplayPayload([comment ?? ''],expectedReviewPin))) return this.visible(context.auth, invoiceId, tx);
+      if(expectedReviewPin!==undefined)this.assertReviewPin(await this.visible(context.auth,invoiceId,tx),expectedReviewPin);
       const current = await tx.clientInvoice.findUniqueOrThrow({ where: { id: invoiceId } });
       this.assertSubmitted(current);
       await this.approvals.reject(current.approvalInstanceId!, context.auth, current.createdByUserId, comment, tx);
@@ -589,7 +600,11 @@ export class ClientInvoiceService {
     });
     if (!row) throw this.notFound();
     await this.access.assertAccess(auth, row.projectId, db);
-    return row;
+    return {...row,reviewPin:clientInvoiceReviewPin(row)};
+  }
+
+  private assertReviewPin(row:{reviewPin:string},expected:string){
+    if(row.reviewPin!==expected)throw new ConflictException({code:'CLIENT_INVOICE_REVIEW_STALE',detail:'Invoice content or approval changed. Refresh and review before acting.'});
   }
 
   private async lock(companyId: string, id: string, tx: Prisma.TransactionClient) {

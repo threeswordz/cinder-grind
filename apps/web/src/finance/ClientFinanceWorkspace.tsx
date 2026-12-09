@@ -17,9 +17,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '../api/client';
 import {freshPaymentRead} from './payment-action-context';
+import {currentClientInvoiceRegister,currentClientInvoiceDetail,clientInvoiceAction,requireClientInvoiceReceipt,sameClientInvoiceReview} from './client-invoice-scope';
 import {currentFinanceBalanceRows,summarizeFinanceBalances,summarizeFinanceAging} from './finance-balance-summary';
 import {
   ClientInvoiceItem,
+  ClientInvoiceDetail,
   ClientInvoiceLineInput,
   clientFinanceApi,
 } from '../api/finance';
@@ -82,6 +84,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   const [dueDate, setDueDate] = useState('');
   const [createKey, setCreateKey] = useState(actionKey);
   const [createLines, setCreateLines] = useState<LineDraft[]>([emptyLine()]);
+  const [reviewedDraft,setReviewedDraft]=useState<ClientInvoiceDetail|null>(null);
   const [headerInvoiceDate, setHeaderInvoiceDate] = useState('');
   const [headerDueDate, setHeaderDueDate] = useState('');
   const [lineDrafts, setLineDrafts] = useState<Record<string, LineDraft>>({});
@@ -117,61 +120,69 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
     enabled: hasAccess,retry:false,refetchOnMount:'always',refetchOnWindowFocus:'always',
   });
 
+  const projectRows=freshPaymentRead(projects,hasAccess);
   useEffect(() => {
-    const values = projects.data?.data ?? [];
+    if(!projectRows)return;
+    const values = projectRows;
     if (!projectId && values[0]) setProjectId(values[0].id);
     if (projectId && !values.some((project) => project.id === projectId)) {
       setProjectId(values[0]?.id ?? '');
     }
-  }, [projectId, projects.data]);
+  }, [projectId, projectRows]);
 
   useEffect(() => {
     setInvoiceId('');
     setCustomerId('');
   }, [projectId]);
+  useEffect(()=>{setNewLine(emptyLine());setComment('');setReviewedDraft(null);},[projectId,invoiceId]);
 
-  const selectedProject = (projects.data?.data ?? []).find(
+  const selectedProject = projectRows?.find(
     (project) => project.id === projectId,
   );
 
   const options = useQuery({
     queryKey: ['v06b-client-options', projectId],
     queryFn: () => clientFinanceApi.options(projectId),
-    enabled: canView && Boolean(projectId) && selectedProject?.isActive === true,
+    enabled: canView && selectedProject?.isActive === true, retry:false,refetchOnMount:'always',refetchOnWindowFocus:'always',
   });
 
+  const currentOptions=freshPaymentRead(options,canView&&selectedProject?.isActive===true);
   useEffect(() => {
-    const customers = options.data?.data.customers ?? [];
+    if(!currentOptions)return;
+    const customers = currentOptions.customers;
     if (!customerId && customers[0]) setCustomerId(customers[0].id);
     if (customerId && !customers.some((customer) => customer.id === customerId)) {
       setCustomerId(customers[0]?.id ?? '');
     }
-  }, [customerId, options.data]);
+  }, [customerId, currentOptions]);
 
   const invoices = useQuery({
     queryKey: ['v06b-client-invoices', projectId],
     queryFn: () => clientFinanceApi.list(projectId),
-    enabled: canView && Boolean(projectId),
+    enabled: canView && !!selectedProject,retry:false,refetchOnMount:'always',refetchOnWindowFocus:'always',
   });
 
+  const invoiceRows=currentClientInvoiceRegister(invoices,canView&&!!selectedProject,projectId);
+  const listedInvoice=invoiceRows?.find(row=>row.id===invoiceId);
   useEffect(() => {
-    if (invoices.isFetching) return;
-    const values = invoices.data?.data ?? [];
+    if (!invoiceRows) return;
+    const values = invoiceRows;
     if (!invoiceId && values[0]) setInvoiceId(values[0].id);
     if (invoiceId && !values.some((invoice) => invoice.id === invoiceId)) {
       setInvoiceId(values[0]?.id ?? '');
     }
-  }, [invoiceId, invoices.data, invoices.isFetching]);
+  }, [invoiceId, invoiceRows]);
 
   const detail = useQuery({
     queryKey: ['v06b-client-invoice', invoiceId],
     queryFn: () => clientFinanceApi.detail(invoiceId),
-    enabled: canView && Boolean(invoiceId),
+    enabled: canView && !!listedInvoice,retry:false,refetchOnMount:'always',refetchOnWindowFocus:'always',
   });
 
+  const current=currentClientInvoiceDetail(detail,canView&&!!selectedProject,projectId,invoiceId,listedInvoice);
   useEffect(() => {
-    const current = detail.data?.data;
-    if (!current) return;
+    if (!current || reviewedDraft===current || sameClientInvoiceReview(reviewedDraft,current)) return;
+    setReviewedDraft(current);
     setHeaderInvoiceDate(dateValue(current.invoiceDate));
     setHeaderDueDate(dateValue(current.dueDate));
     setLineDrafts(
@@ -182,20 +193,26 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         ]),
       ),
     );
-  }, [detail.data]);
+  }, [current,reviewedDraft]);
 
   const workflows = useQuery({
     queryKey: ['v06b-client-workflows'],
     queryFn: clientFinanceApi.workflows,
-    enabled: canSubmit,
+    enabled: canView&&canSubmit&&!!selectedProject,retry:false,refetchOnMount:'always',refetchOnWindowFocus:'always',
   });
 
+  const workflowRows=freshPaymentRead(workflows,canView&&canSubmit&&!!selectedProject);
   useEffect(() => {
-    const values = workflows.data?.data ?? [];
-    if (!workflowCode && values[0]) setWorkflowCode(values[0].workflowCode);
-  }, [workflowCode, workflows.data]);
+    if(!workflowRows)return;
+    if(!workflowRows.some(w=>w.workflowCode===workflowCode))setWorkflowCode(workflowRows[0]?.workflowCode??'');
+  }, [workflowCode, workflowRows]);
 
-  const balanceProjectReadable=!!freshPaymentRead(projects,hasAccess)?.some(p=>p.id===projectId);
+  const balanceProjectReadable=!!selectedProject;
+  const createReady=canView&&canCreate&&selectedProject?.isActive===true&&!!currentOptions?.customers.some(c=>c.id===customerId);
+  const reviewedAction=(action:'edit'|'submit'|'approve'|'reject')=>{
+    if(!current||!sameClientInvoiceReview(reviewedDraft,current)||!clientInvoiceAction(current,permissions,action))throw Error('Current invoice evidence is unavailable. Refresh and review again.');
+    return current;
+  };
   const ap = useQuery({
     queryKey: ['v06b-accounts-payable', projectId],
     queryFn: () => clientFinanceApi.accountsPayable(projectId),
@@ -215,68 +232,87 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   const apTotals=apRows?summarizeFinanceBalances(apRows):null;
   const arTotals=arRows?summarizeFinanceBalances(arRows):null;
 
-  const refresh = async (id = invoiceId) => {
+  const requireReviewPin=(row:ClientInvoiceDetail)=>{
+    if(typeof row.reviewPin!=='string'||!/^[a-f0-9]{64}$/.test(row.reviewPin))throw Error('Current invoice review evidence is unavailable. Refresh and review again.');
+    return row.reviewPin;
+  };
+  const refresh = async (id = invoiceId,scope=projectId) => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['v06b-client-invoices', projectId] }),
+      queryClient.invalidateQueries({ queryKey: ['v06b-client-invoices', scope] }),
       queryClient.invalidateQueries({ queryKey: ['v06b-client-invoice', id] }),
-      queryClient.invalidateQueries({ queryKey: ['v06b-client-options', projectId] }),
-      queryClient.invalidateQueries({ queryKey: ['v06b-accounts-payable', projectId] }),
-      queryClient.invalidateQueries({ queryKey: ['v06b-accounts-receivable', projectId] }),
+      queryClient.invalidateQueries({ queryKey: ['v06b-client-options', scope] }),
+      queryClient.invalidateQueries({ queryKey: ['v06b-accounts-payable', scope] }),
+      queryClient.invalidateQueries({ queryKey: ['v06b-accounts-receivable', scope] }),
     ]);
   };
 
   const createInvoice = useMutation({
-    mutationFn: () =>
-      clientFinanceApi.create(projectId, {
+    mutationFn: () => {
+      if(!createReady)throw Error('Current customer or Project is unavailable. Refresh and review again.');
+      return clientFinanceApi.create(projectId, {
         customerId,
         invoiceDate,
         dueDate: dueDate || null,
         createKey,
         lines: createLines.map(lineInput),
-      }),
+      }).then(result=>requireClientInvoiceReceipt(result,{...result.data,projectId,customerId}));
+    },
     onSuccess: async (result) => {
       setInvoiceId(result.data.id);
       setCreateKey(actionKey());
       setDueDate('');
       setCreateLines([emptyLine()]);
-      await refresh(result.data.id);
+      await refresh(result.data.id,result.data.projectId);
     },
   });
 
   const saveHeader = useMutation({
-    mutationFn: () =>
-      clientFinanceApi.update(invoiceId, {
-        invoiceDate: headerInvoiceDate,
-        dueDate: headerDueDate || null,
-      }),
-    onSuccess: () => refresh(),
+    mutationFn: () => {
+      const expected=reviewedAction('edit');
+      return clientFinanceApi.update(expected.id,{invoiceDate:headerInvoiceDate,dueDate:headerDueDate||null,expectedReviewPin:requireReviewPin(expected)}).then(result=>requireClientInvoiceReceipt(result,expected));
+    },
+    onSuccess: result => refresh(result.data.id,result.data.projectId),
   });
 
   const saveLine = useMutation({
-    mutationFn: ({ id, line }: { id: string; line: LineDraft }) =>
-      clientFinanceApi.updateLine(id, lineInput(line)),
-    onSuccess: () => refresh(),
+    mutationFn: ({id,line}:{id:string;line:LineDraft})=>{
+      const expected=reviewedAction('edit');
+      if(!expected.items.some(item=>item.id===id))throw Error('Current invoice line is unavailable.');
+      return clientFinanceApi.updateLine(id,{...lineInput(line),expectedReviewPin:requireReviewPin(expected)}).then(result=>requireClientInvoiceReceipt(result,expected));
+    },
+    onSuccess: result => refresh(result.data.id,result.data.projectId),
   });
 
   const addLine = useMutation({
-    mutationFn: () => clientFinanceApi.addLine(invoiceId, lineInput(newLine)),
-    onSuccess: async () => {
+    mutationFn: () => {
+      const expected=reviewedAction('edit');
+      return clientFinanceApi.addLine(expected.id,{...lineInput(newLine),expectedReviewPin:requireReviewPin(expected)}).then(result=>requireClientInvoiceReceipt(result,expected));
+    },
+    onSuccess: async result => {
       setNewLine(emptyLine());
-      await refresh();
+      await refresh(result.data.id,result.data.projectId);
     },
   });
 
   const deleteLine = useMutation({
-    mutationFn: clientFinanceApi.deleteLine,
-    onSuccess: () => refresh(),
+    mutationFn: (id:string)=>{
+      const expected=reviewedAction('edit');
+      if(!expected.items.some(item=>item.id===id))throw Error('Current invoice line is unavailable.');
+      return clientFinanceApi.deleteLine(id,requireReviewPin(expected)).then(result=>requireClientInvoiceReceipt(result,expected));
+    },
+    onSuccess: result => refresh(result.data.id,result.data.projectId),
   });
 
   const submit = useMutation({
     mutationFn: () => {
+      const expected=reviewedAction('submit');
+      const expectedReviewPin=requireReviewPin(expected);
+      if(!workflowRows?.some(w=>w.workflowCode===workflowCode))throw Error('Current approval workflow is unavailable.');
       const signature = JSON.stringify([
         'client-invoice',
         'submit',
         invoiceId,
+        expectedReviewPin,
         workflowCode,
       ]);
       workflowActionSignature.current = signature;
@@ -284,20 +320,24 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         invoiceId,
         workflowCode,
         retryActionKey(signature),
-      );
+        expectedReviewPin,
+      ).then(result=>requireClientInvoiceReceipt(result,expected));
     },
-    onSuccess: async () => {
+    onSuccess: async result => {
       clearWorkflowRetryKey();
-      await refresh();
+      await refresh(result.data.id,result.data.projectId);
     },
   });
 
   const approve = useMutation({
     mutationFn: () => {
+      const expected=reviewedAction('approve');
+      const expectedReviewPin=requireReviewPin(expected);
       const signature = JSON.stringify([
         'client-invoice',
         'approve',
         invoiceId,
+        expectedReviewPin,
         comment || null,
       ]);
       workflowActionSignature.current = signature;
@@ -305,21 +345,25 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         invoiceId,
         retryActionKey(signature),
         comment || null,
-      );
+        expectedReviewPin,
+      ).then(result=>requireClientInvoiceReceipt(result,expected));
     },
-    onSuccess: async () => {
+    onSuccess: async result => {
       clearWorkflowRetryKey();
       setComment('');
-      await refresh();
+      await refresh(result.data.id,result.data.projectId);
     },
   });
 
   const reject = useMutation({
     mutationFn: () => {
+      const expected=reviewedAction('reject');
+      const expectedReviewPin=requireReviewPin(expected);
       const signature = JSON.stringify([
         'client-invoice',
         'reject',
         invoiceId,
+        expectedReviewPin,
         comment || null,
       ]);
       workflowActionSignature.current = signature;
@@ -327,12 +371,13 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         invoiceId,
         retryActionKey(signature),
         comment || null,
-      );
+        expectedReviewPin,
+      ).then(result=>requireClientInvoiceReceipt(result,expected));
     },
-    onSuccess: async () => {
+    onSuccess: async result => {
       clearWorkflowRetryKey();
       setComment('');
-      await refresh();
+      await refresh(result.data.id,result.data.projectId);
     },
   });
 
@@ -352,7 +397,6 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
     );
   }
 
-  const current = detail.data?.data;
   const isDraft = current?.state === 'DRAFT';
   const isSubmitted = current?.state === 'SUBMITTED';
   const busy =
@@ -364,6 +408,8 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
     submit.isPending ||
     approve.isPending ||
     reject.isPending;
+  const reviewed=sameClientInvoiceReview(reviewedDraft,current);
+  const reviewPinReady=reviewed&&typeof current?.reviewPin==='string'&&/^[a-f0-9]{64}$/.test(current.reviewPin);
   const mutationError =
     createInvoice.error ||
     saveHeader.error ||
@@ -391,11 +437,12 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
       <TextField
         select
         label="Project"
-        value={projectId}
-        onChange={(event) => setProjectId(event.target.value)}
+        value={selectedProject?projectId:''}
+        disabled={busy||!projectRows}
+        onChange={(event) => {setInvoiceId('');setCustomerId('');setProjectId(event.target.value);}}
         fullWidth
       >
-        {(projects.data?.data ?? []).map((project) => (
+        {(projectRows ?? []).map((project) => (
           <MenuItem key={project.id} value={project.id}>
             {project.projectCode} · {project.projectName}
             {project.isActive ? '' : ' · Archived'}
@@ -403,9 +450,10 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         ))}
       </TextField>
 
-      {canView && options.data ? (
+      {!projectRows ? <Alert severity="warning">Current Finance Project access unavailable. <Button disabled={busy} onClick={()=>void projects.refetch()}>Refresh projects</Button></Alert>:null}
+      {canView && currentOptions ? (
         <Alert severity="info">
-          Finance currency: {options.data.data.baseCurrencyCode}. Client Invoice
+          Finance currency: {currentOptions.baseCurrencyCode}. Client Invoice
           lines are generic descriptions and amounts; no FX, tax/VAT or detailed
           progress-billing method is introduced in V0.6-B.
         </Alert>
@@ -418,7 +466,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         </Alert>
       ) : null}
 
-      {canCreate && projectId && selectedProject?.isActive ? (
+      {canView&&canCreate && projectId && selectedProject?.isActive ? (
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={2}>
@@ -427,11 +475,12 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                 <TextField
                   select
                   label="Customer"
-                  value={customerId}
+                  value={currentOptions?.customers.some(c=>c.id===customerId)?customerId:''}
+                  disabled={busy||!currentOptions}
                   onChange={(event) => setCustomerId(event.target.value)}
                   sx={{ flex: 2 }}
                 >
-                  {(options.data?.data.customers ?? []).map((customer) => (
+                  {(currentOptions?.customers ?? []).map((customer) => (
                     <MenuItem key={customer.id} value={customer.id}>
                       {customer.customerCode} · {customer.customerName}
                     </MenuItem>
@@ -509,7 +558,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                   variant="contained"
                   disabled={
                     busy ||
-                    !customerId ||
+                    !createReady ||
                     !invoiceDate ||
                     createLines.some((line) => !line.description.trim() || !line.amount)
                   }
@@ -523,21 +572,23 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         </Card>
       ) : null}
 
-      {canView && projectId ? (
+      {canView && selectedProject ? (
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={2}>
               <Typography variant="h6">Client Invoice Register</Typography>
-              {invoices.isPending ? <CircularProgress size={24} /> : null}
+              {!invoiceRows?<Alert severity="warning">Current invoice register unavailable. <Button disabled={busy} onClick={()=>void invoices.refetch()}>Refresh invoices</Button></Alert>:null}
+              {invoiceRows?.length===0?<Typography>No current invoices.</Typography>:null}
               {invoices.isError ? <Alert severity="error">{errorMessage(invoices.error)}</Alert> : null}
               <TextField
                 select
                 label="Client Invoice"
-                value={invoiceId}
+                value={listedInvoice?invoiceId:''}
+                disabled={busy||!invoiceRows}
                 onChange={(event) => setInvoiceId(event.target.value)}
                 fullWidth
               >
-                {(invoices.data?.data ?? []).map((invoice) => (
+                {(invoiceRows ?? []).map((invoice) => (
                   <MenuItem key={invoice.id} value={invoice.id}>
                     {invoice.clientInvoiceNumber} · {invoice.customer.customerCode} ·{' '}
                     {invoice.state} · {invoice.currencyCode} {invoice.totalAmount}
@@ -549,6 +600,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         </Card>
       ) : null}
 
+      {listedInvoice&&!current?<Alert severity="warning">Current invoice evidence unavailable. <Button disabled={busy} onClick={()=>void refresh(invoiceId,projectId)}>Refresh invoice</Button></Alert>:null}
       {current ? (
         <Card variant="outlined">
           <CardContent>
@@ -572,7 +624,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                   type="date"
                   label="Invoice date"
                   value={headerInvoiceDate}
-                  disabled={!canEdit || !isDraft}
+                  disabled={busy||!reviewPinReady||!canEdit||!isDraft}
                   onChange={(event) => setHeaderInvoiceDate(event.target.value)}
                   InputLabelProps={{ shrink: true }}
                   sx={{ flex: 1 }}
@@ -581,18 +633,20 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                   type="date"
                   label="Due date"
                   value={headerDueDate}
-                  disabled={!canEdit || !isDraft}
+                  disabled={busy||!reviewPinReady||!canEdit||!isDraft}
                   onChange={(event) => setHeaderDueDate(event.target.value)}
                   InputLabelProps={{ shrink: true }}
                   sx={{ flex: 1 }}
                 />
                 {canEdit && isDraft ? (
-                  <Button disabled={busy} onClick={() => saveHeader.mutate()}>
+                  <Button disabled={busy||!reviewPinReady} onClick={() => saveHeader.mutate()}>
                     Save header
                   </Button>
                 ) : null}
               </Stack>
 
+              <Button disabled={busy} onClick={()=>void refresh(current.id,current.projectId)}>Refresh invoice review</Button>
+              {!reviewPinReady?<Alert severity="warning">Current invoice review evidence is unavailable. Refresh before changing this invoice.</Alert>:null}
               <Divider />
               <Typography variant="subtitle1">Retained invoice lines</Typography>
               {current.items.map((line) => {
@@ -605,7 +659,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                     <TextField
                       label={'Line ' + line.lineNo + ' description'}
                       value={draft.description}
-                      disabled={!canEdit || !isDraft}
+                      disabled={busy||!reviewPinReady||!canEdit||!isDraft}
                       onChange={(event) =>
                         setLineDrafts((all) => ({
                           ...all,
@@ -617,7 +671,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                     <TextField
                       label="Amount"
                       value={draft.amount}
-                      disabled={!canEdit || !isDraft}
+                      disabled={busy||!reviewPinReady||!canEdit||!isDraft}
                       onChange={(event) =>
                         setLineDrafts((all) => ({
                           ...all,
@@ -629,14 +683,14 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                     {canEdit && isDraft ? (
                       <>
                         <Button
-                          disabled={busy}
+                          disabled={busy||!reviewPinReady}
                           onClick={() => saveLine.mutate({ id: line.id, line: draft })}
                         >
                           Save
                         </Button>
                         <Button
                           color="error"
-                          disabled={busy}
+                          disabled={busy||!reviewPinReady}
                           onClick={() => deleteLine.mutate(line.id)}
                         >
                           Delete
@@ -666,7 +720,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                     sx={{ flex: 1 }}
                   />
                   <Button
-                    disabled={busy || !newLine.description.trim() || !newLine.amount}
+                    disabled={busy || !reviewPinReady || !newLine.description.trim() || !newLine.amount}
                     onClick={() => addLine.mutate()}
                   >
                     Add line
@@ -680,11 +734,12 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                   <TextField
                     select
                     label="Approval workflow"
-                    value={workflowCode}
+                    value={workflowRows?.some(w=>w.workflowCode===workflowCode)?workflowCode:''}
+                    disabled={busy||!workflowRows}
                     onChange={(event) => setWorkflowCode(event.target.value)}
                     sx={{ flex: 1 }}
                   >
-                    {(workflows.data?.data ?? []).map((workflow) => (
+                    {(workflowRows ?? []).map((workflow) => (
                       <MenuItem key={workflow.id} value={workflow.workflowCode}>
                         {workflow.workflowName}
                       </MenuItem>
@@ -692,7 +747,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                   </TextField>
                   <Button
                     variant="contained"
-                    disabled={busy || !workflowCode}
+                    disabled={busy||!reviewPinReady||!workflowRows?.some(w=>w.workflowCode===workflowCode)}
                     onClick={() => submit.mutate()}
                   >
                     Submit
@@ -713,7 +768,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                     {canApprove ? (
                       <Button
                         variant="contained"
-                        disabled={busy}
+                        disabled={busy||!reviewPinReady}
                         onClick={() => approve.mutate()}
                       >
                         Approve
@@ -722,7 +777,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                     {canReject ? (
                       <Button
                         color="error"
-                        disabled={busy}
+                        disabled={busy||!reviewPinReady}
                         onClick={() => reject.mutate()}
                       >
                         Reject

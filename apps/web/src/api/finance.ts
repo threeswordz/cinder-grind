@@ -318,6 +318,7 @@ export type ClientInvoiceDetail = Omit<
   ClientInvoiceListItem,
   'approvalInstance' | '_count'
 > & {
+  reviewPin?:string;
   project: FinanceProject;
   createdBy: { id: string; displayName: string };
   submittedBy: { id: string; displayName: string } | null;
@@ -379,23 +380,25 @@ export const clientFinanceApi = {
       { cache: 'no-store' },
     ), projectId, invoiceId),
   projects: () =>
-    apiRequest<Data<FinanceProject[]>>('/finance/client-invoice-projects'),
+    apiRequest<Data<FinanceProject[]>>('/finance/client-invoice-projects',{cache:'no-store'}),
   accountsPayableProjects: () =>
-    apiRequest<Data<FinanceProject[]>>('/finance/accounts-payable-projects'),
+    apiRequest<Data<FinanceProject[]>>('/finance/accounts-payable-projects',{cache:'no-store'}),
   accountsReceivableProjects: () =>
-    apiRequest<Data<FinanceProject[]>>('/finance/accounts-receivable-projects'),
+    apiRequest<Data<FinanceProject[]>>('/finance/accounts-receivable-projects',{cache:'no-store'}),
   workflows: () =>
-    apiRequest<Data<FinanceWorkflow[]>>('/finance/client-invoice-workflow-options'),
+    apiRequest<Data<FinanceWorkflow[]>>('/finance/client-invoice-workflow-options',{cache:'no-store'}),
   options: (projectId: string) =>
     apiRequest<Data<ClientInvoiceOptions>>(
       '/finance/projects/' + projectId + '/client-invoice-options',
+      {cache:'no-store'},
     ),
   list: (projectId: string) =>
     apiRequest<Data<ClientInvoiceListItem[]>>(
       '/finance/projects/' + projectId + '/client-invoices',
+      {cache:'no-store'},
     ),
   detail: (invoiceId: string) =>
-    apiRequest<Data<ClientInvoiceDetail>>('/finance/client-invoices/' + invoiceId),
+    apiRequest<Data<ClientInvoiceDetail>>('/finance/client-invoices/' + invoiceId,{cache:'no-store'}),
   create: (
     projectId: string,
     body: {
@@ -412,49 +415,51 @@ export const clientFinanceApi = {
     ),
   update: (
     invoiceId: string,
-    body: Partial<{ invoiceDate: string; dueDate: string | null }>,
+    body: Partial<{ invoiceDate: string; dueDate: string | null; expectedReviewPin:string }>,
   ) =>
     apiRequest<Data<ClientInvoiceDetail>>('/finance/client-invoices/' + invoiceId, {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
-  addLine: (invoiceId: string, body: ClientInvoiceLineInput) =>
+  addLine: (invoiceId: string, body: ClientInvoiceLineInput & {expectedReviewPin?:string}) =>
     postAction<ClientInvoiceDetail>(
       '/finance/client-invoices/' + invoiceId + '/items',
       body,
     ),
-  updateLine: (itemId: string, body: Partial<ClientInvoiceLineInput>) =>
+  updateLine: (itemId: string, body: Partial<ClientInvoiceLineInput> & {expectedReviewPin?:string}) =>
     apiRequest<Data<ClientInvoiceDetail>>(
       '/finance/client-invoice-items/' + itemId,
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
-  deleteLine: (itemId: string) =>
+  deleteLine: (itemId: string, expectedReviewPin?:string) =>
     apiRequest<Data<ClientInvoiceDetail>>(
       '/finance/client-invoice-items/' + itemId,
-      { method: 'DELETE' },
+      { method: 'DELETE', ...(expectedReviewPin===undefined?{}:{body:JSON.stringify({expectedReviewPin})}) },
     ),
-  submit: (invoiceId: string, workflowCode: string, actionKey: string) =>
+  submit: (invoiceId: string, workflowCode: string, actionKey: string, expectedReviewPin?:string) =>
     postAction<ClientInvoiceDetail>(
       '/finance/client-invoices/' + invoiceId + '/submit',
-      { workflowCode, actionKey },
+      { workflowCode, actionKey, ...(expectedReviewPin===undefined?{}:{expectedReviewPin}) },
     ),
-  approve: (invoiceId: string, actionKey: string, comment?: string | null) =>
+  approve: (invoiceId: string, actionKey: string, comment?: string | null, expectedReviewPin?:string) =>
     postAction<ClientInvoiceDetail>(
       '/finance/client-invoices/' + invoiceId + '/approve',
-      { actionKey, comment: comment ?? null },
+      { actionKey, comment: comment ?? null, ...(expectedReviewPin===undefined?{}:{expectedReviewPin}) },
     ),
-  reject: (invoiceId: string, actionKey: string, comment?: string | null) =>
+  reject: (invoiceId: string, actionKey: string, comment?: string | null, expectedReviewPin?:string) =>
     postAction<ClientInvoiceDetail>(
       '/finance/client-invoices/' + invoiceId + '/reject',
-      { actionKey, comment: comment ?? null },
+      { actionKey, comment: comment ?? null, ...(expectedReviewPin===undefined?{}:{expectedReviewPin}) },
     ),
   accountsReceivable: (projectId: string) =>
     apiRequest<Data<AccountsReceivableRow[]>>(
       '/finance/projects/' + projectId + '/accounts-receivable',
+      {cache:'no-store'},
     ),
   accountsPayable: (projectId: string) =>
     apiRequest<Data<AccountsPayableRow[]>>(
       '/finance/projects/' + projectId + '/accounts-payable',
+      {cache:'no-store'},
     ),
   accountsReceivableExportUrl: (projectId: string) =>
     apiUrl('/finance/projects/' + encodeURIComponent(projectId) + '/accounts-receivable/export'),

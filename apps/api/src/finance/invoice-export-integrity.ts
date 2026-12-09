@@ -35,3 +35,21 @@ export function invoiceExportReconciled(rows: readonly InvoiceExportEvidence[]):
   }
   return true;
 }
+
+// Preserve legacy currency and investigation arithmetic, but never include an
+// allocation from a different invoice, Company, Project, counterparty or
+// payment direction in the scoped balance. Proof metadata is not returned.
+type BalanceScope = {id:string;companyId:string;projectId:string;counterpartyId:string;currencyCode:string;direction:'INBOUND'|'OUTBOUND'};
+type ScopedAllocation = {id:string;invoiceId:string;payment:{id:string;companyId:string;projectId:string;counterpartyId:string|null;currencyCode:string;paymentDirection:string;state:string;cancelledAt:Date|null}};
+export function approvedAllocationScopeMatches(target:BalanceScope, allocations:readonly ScopedAllocation[]):boolean {
+  const seen=new Set<string>();
+  for(const a of allocations){
+    const p=a.payment;
+    if(!a.id||seen.has(a.id)||a.invoiceId!==target.id||!p.id||
+       p.companyId!==target.companyId||p.projectId!==target.projectId||
+       p.counterpartyId!==target.counterpartyId||p.currencyCode!==target.currencyCode||
+       p.paymentDirection!==target.direction||p.state!=='APPROVED'||p.cancelledAt!==null)return false;
+    seen.add(a.id);
+  }
+  return true;
+}

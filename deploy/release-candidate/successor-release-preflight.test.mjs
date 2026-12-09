@@ -499,7 +499,38 @@ const paymentAllocationBrowserCandidate='ba466621e4eac5733c48181a70f5e92055da8ed
 assert.deepEqual(git('diff','--no-renames','--name-only',paymentAllocationRecoveryCandidate,paymentAllocationBrowserCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),["deploy/uat/payment-r15-create-browser-fixture.tsx","deploy/uat/payment-r15-create-browser.mjs"]);
 const paymentDecimalCorrectionCandidate='9fd85300670b5b56d93573c5b878ad3a1d091b9e';
 assert.deepEqual(git('diff','--no-renames','--name-only',paymentAllocationBrowserCandidate,paymentDecimalCorrectionCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),['apps/web/src/finance/payment-draft-header-receipt.test.mjs','apps/web/src/finance/payment-draft-header-receipt.ts']);
-assert.equal(git('diff','--no-renames','--name-only',paymentDecimalCorrectionCandidate,'HEAD','--',...b4Paths),'');
+const financeHrCompanySuccessor='9c26ef82b59720fbc237fd8c12074ab85f12ce72';
+const financeHrCompanyDelta=[
+  "apps/api/src/finance/client-invoice-review-pin.test.mjs",
+  "apps/api/src/finance/client-invoice-review-pin.ts",
+  "apps/api/src/finance/client-invoice.controller.ts",
+  "apps/api/src/finance/client-invoice.service.ts",
+  "apps/api/src/finance/finance.integration.spec.ts",
+  "apps/api/src/finance/supplier-payment-evidence.test.mjs",
+  "apps/api/src/hr/hr-payroll-census.test.mjs",
+  "apps/api/src/hr/hr-payroll-census.ts",
+  "apps/api/src/hr/hr-payroll-company-pin-reconciliation.test.mjs",
+  "apps/api/src/hr/hr-payroll-company-pin-reconciliation.ts",
+  "apps/web/src/api/finance.ts",
+  "apps/web/src/finance/ClientFinanceWorkspace.tsx",
+  "apps/web/src/finance/client-invoice-scope.test.mjs",
+  "apps/web/src/finance/client-invoice-scope.ts",
+  "apps/web/src/finance/finance-balance-summary.test.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',paymentDecimalCorrectionCandidate,financeHrCompanySuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),financeHrCompanyDelta);
+const financeScopedBalancesCandidate='429a1bd040d997898843c00cafaaa7d877de50f4';
+const financeScopedBalancesDelta=[
+  "apps/api/src/finance/client-invoice.service.ts",
+  "apps/api/src/finance/finance.service.ts",
+  "apps/api/src/finance/invoice-export-integrity.test.mjs",
+  "apps/api/src/finance/invoice-export-integrity.ts",
+  "apps/api/src/finance/supplier-payment-evidence.test.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',financeHrCompanySuccessor,financeScopedBalancesCandidate,'--',...b4Paths).split('\n').filter(Boolean).sort(),financeScopedBalancesDelta);
+assert.equal(git('diff','--no-renames','--name-only',financeScopedBalancesCandidate,'6095c74f7000e627a701fe2d2b11fe689dcc684a','--',...b4Paths),'');
+const clientInvoiceReviewCorrection='d267428b254df76c794b4c88f488e1dd8188c0d4';
+assert.deepEqual(git('diff','--no-renames','--name-only','6095c74f7000e627a701fe2d2b11fe689dcc684a',clientInvoiceReviewCorrection,'--',...b4Paths).split('\n').filter(Boolean).sort(),["apps/web/src/finance/ClientFinanceWorkspace.tsx","apps/web/src/finance/client-invoice-scope.test.mjs","apps/web/src/finance/client-invoice-scope.ts"]);
+assert.equal(git('diff','--no-renames','--name-only',clientInvoiceReviewCorrection,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
