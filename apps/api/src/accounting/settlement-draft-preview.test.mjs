@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {previewSyntheticSettlementDraft as preview} from './settlement-draft-preview.ts';
+import {previewSyntheticSettlementDraft as preview,verifySyntheticSettlementDraftReview as verify} from './settlement-draft-preview.ts';
 const scope={companyId:'C',projectId:'P',counterpartyId:'S',currencyCode:'THB'};
 const payment={...scope,id:'PAY',direction:'OUTBOUND',state:'APPROVED',cancelledAt:null,amount:'100.01',approvalId:'A',makerId:'M',checkerId:'N'};
 const mapping={companyId:'C',revisionId:'R',fixtureOnly:true,debitAccountId:'D',creditAccountId:'K',direction:'OUTBOUND'};
@@ -15,3 +15,22 @@ test('AR requires explicit inbound mapping and admitted invoice basis',()=>run((
 test('stale, omitted, duplicate and inconsistent source populations hold',()=>run(()=>{for(const [rows,back] of [[[a],[a,b,prior]],[[a,b],[a,b]],[[a,b],[a,b,prior,prior]],[[a,b],[{...a,amount:'60.02'},b,prior]],[[a,{...b,projectId:'Q'}],[a,b,prior]],[[a,b],[a,b,prior,{...a,id:'UNSEEN',amount:'0.01'}]]])assert.throws(()=>call(payment,rows,back),/HOLD/);}));
 test('unapproved, cancelled, maker-checker overlap, wrong scope and nonfixture mapping hold',()=>run(()=>{for(const p of [{...payment,state:'DRAFT'},{...payment,cancelledAt:new Date()},{...payment,checkerId:'M'},{...payment,currencyCode:'USD'},{...payment,amount:'100.02'},{...payment,amount:'100.001'}])assert.throws(()=>call(p),/HOLD/);for(const m of [{...mapping,fixtureOnly:false},{...mapping,companyId:'X'},{...mapping,creditAccountId:'D'}])assert.throws(()=>call(payment,[a,b],[a,b,prior],invoices,m),/HOLD/);}));
 test('non-test activation is denied',()=>{const old=process.env.NODE_ENV;process.env.NODE_ENV='production';try{assert.throws(()=>call(),/HOLD/);}finally{if(old===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=old;}});
+
+test('equal totals cannot conceal duplicate payment/invoice allocation pairs',()=>run(()=>{
+ const split={...a,id:'A3',amount:'20.01'},first={...a,amount:'40'};
+ assert.throws(()=>call(payment,[first,split,b],[first,split,b,prior]),/HOLD/);
+ const other={...prior,id:'A4',amount:'2'},priorSplit={...prior,amount:'3'};
+ assert.throws(()=>call(payment,[a,b],[a,b,other,priorSplit]),/HOLD/);
+}));
+test('review identity binds canonical sources and mapping, not just unchanged journal amounts',()=>run(()=>{
+ const original=call(),pin=original.source.reviewPin;
+ assert.match(pin,/^[a-f0-9]{64}$/);
+ assert.equal(verify(pin,call(payment,[b,a],[prior,b,a],[...invoices].reverse())).state,'SYNTHETIC_SETTLEMENT_REVIEW_VERIFIED');
+ const normalized={...b,amount:'40.00'};
+ assert.equal(call(payment,[a,normalized],[a,normalized,prior]).source.reviewPin,pin);
+ for(const changed of [call({...payment,approvalId:'A-NEW'}),call({...payment,checkerId:'NEW'}),call(payment,[a,b],[a,b,{...prior,id:'A-NEW'}]),call(payment,[a,b],[a,b,prior],invoices.map((i,n)=>n===0?{...i,amount:'90'}:i)),call(payment,[a,b],[a,b,prior],invoices,{...mapping,revisionId:'R-NEW'}),call(payment,[a,b],[a,b,prior],invoices,{...mapping,debitAccountId:'D-NEW'})]){
+  assert.equal(changed.totalDebit,original.totalDebit);assert.notEqual(changed.source.reviewPin,pin);assert.throws(()=>verify(pin,changed),/HOLD/);
+ }
+ assert.throws(()=>verify('bad',original),/HOLD/);
+ assert.throws(()=>verify(pin,{...original,postingAuthorized:true}),/HOLD/);
+}));
