@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 9 Dec 2026 SGT — PR #503 governed integration PASS; 552.75h remaining
+
+**556.75h → 552.75h provisional** (4h estimated remaining effort retired; 501.75h across 60 planning rows + 51h reserve). HR-04 conditional 50.5→46.5h, residual 52.5→48.5h; HR total 90.75→86.75h. Distinct employee/day payroll draft preparation and observed-location calendar reconciliation, no previously retired source-collection credit, actual pay calculation or formal acceptance. Gap to 500h: **52.75h**. Deadline RED.
+
+[PR #503](https://github.com/threeswordz/cinder-grind/pull/503), [full CI](https://github.com/threeswordz/cinder-grind/actions/runs/48322055028) 47/47, [DEC022](https://github.com/threeswordz/cinder-grind/pull/503#issuecomment-7555335837) zero findings, [Owner authorization](https://github.com/threeswordz/cinder-grind/pull/503#issuecomment-7556895151), [main](https://github.com/threeswordz/cinder-grind/commit/798fd3b3c4e2d8cbb70338106faaee7a6a0b51c1) identical tree, [automatic DEC053](https://github.com/threeswordz/cinder-grind/actions/runs/48341380158) PASS; receipt artifact 16304460353, full fallback skipped. [Draft PR #504](https://github.com/threeswordz/cinder-grind/pull/504) exact 5139ba9787b999ad88448e4083b004d81b19faf0, eight paths, zero behind main. Exact GL boundary helper isolated synthetic smoke 5/5 PASS; combined application/native proof pending. No duplicate CI, Mac, actual payroll activation or posting, governance change or Production.
+
 ## 9 Dec 2026 SGT — PR #502 governed integration PASS; 556.75h remaining
 
 **560.25h → 556.75h provisional** (3.5h estimated remaining effort retired, 505.75h across 60 planning rows + 51h reserve). ACC-04 31.25→27.75h; Finance 214→210.5h. Distinct test-only AP/AR canonical settlement source reconciliation and exact review protection. No duplicate prior payment custody credit, bank confirmation, operational posting, actual labor or formal acceptance. ACC-01 accounting configuration/acceptance residual remains unchanged. Gap to 500h: **56.75h**. Deadline RED.
