@@ -65,7 +65,15 @@ export function prepareSyntheticPayrollDraftInputs(period:ReturnType<typeof conf
     pendingLineIds:sorted(g.pending.filter(l=>l.projectId===projectId).map(l=>l.lineId)),
     actualEvidenceIds:sorted(actual.map(l=>l.actualEvidenceId)),
     recordedActualOvertimeMinutes:actual.reduce((sum,l)=>sum+l.recordedActualMinutes,0),
-    leaveRevisionIds:sorted(g.leave.filter(l=>l.projectId===projectId).map(l=>l.requestRevisionId))};
+    leaveRevisionIds:sorted(g.leave.filter(l=>l.projectId===projectId).map(l=>l.requestRevisionId)),
+    // Preserve the observed portion and revision at its own location, including
+    // pending, historical and cancelled evidence. This is not paid leave.
+    leaveObservations:g.leave.filter(l=>l.projectId===projectId).map(l=>({
+     requestRevisionId:l.requestRevisionId,employmentRevisionId:l.employmentRevisionId,
+     leavePortion:l.leavePortion,currentRevisionObserved:l.currentRevisionObserved,
+     operation:l.operation,approvalState:l.approvalState,
+     currentApprovedNonCancellation:approved.includes(l),
+    })).sort((a,b)=>a.requestRevisionId<b.requestRevisionId?-1:a.requestRevisionId>b.requestRevisionId?1:0)};
   });
   return {workDate,employmentRevisionIds:revisionIds,locationSources,submittedLineIds:sorted(g.submitted.map(l=>l.lineId)),pendingLineIds:sorted(g.pending.map(l=>l.lineId)),recordedSubmittedMinutes,recordedActualOvertimeMinutes,actualOvertime:g.overtime.slice().sort((a,b)=>a.actualEvidenceId<b.actualEvidenceId?-1:a.actualEvidenceId>b.actualEvidenceId?1:0),currentApprovedLeaveRevisionIds:sorted(approved.map(l=>l.requestRevisionId)),otherObservedLeaveRevisionIds:sorted(g.leave.filter(l=>!approved.includes(l)).map(l=>l.requestRevisionId)),reviewReasons,payableInput:'NOT_VERIFIED' as const};
  })}));
