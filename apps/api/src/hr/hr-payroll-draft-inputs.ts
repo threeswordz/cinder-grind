@@ -105,18 +105,41 @@ export function reconcileSyntheticDraftCalendar(draft:NonNullable<ReturnType<typ
   if((day.projectId!==null&&!id(day.projectId))||!id(day.revisionId)||!dayValid(day.date)||day.date<draft.period.start||day.date>draft.period.end||!['WORK_DAY','WEEKLY_REST','HOLIDAY'].includes(day.kind)||map.has(k(day.projectId,day.date)))return null;
   map.set(k(day.projectId,day.date),day);
  }
+ // Period review is a reconciliation of recorded evidence, not a payroll rule.
+ // Mixed calendar kinds on one date remain distinct location observations.
  const rows=[];
  for(const worker of draft.rows){
   const days=[];
+  const byKind=new Map<string,{calendarKind:'WORK_DAY'|'WEEKLY_REST'|'HOLIDAY';locationDays:number;recordedSubmittedMinutes:number;recordedActualOvertimeMinutes:number;submittedLines:number;pendingLines:number;currentApprovedLeaveObservations:number}>();
+  let recordedSubmittedMinutes=0,recordedActualOvertimeMinutes=0,unobservedDays=0;
+  const reviewDays:{workDate:string;reasons:string[]}[]=[];
   for(const day of worker.days){
    const locations=[];
+   let attendance=0,overtime=0;
    for(const source of day.locationSources){
     const c=map.get(k(source.projectId,day.workDate));if(!c)return null;
     locations.push({...source,calendarKind:c.kind,calendarRevisionId:c.revisionId});
+    let totals=byKind.get(c.kind);
+    if(!totals){totals={calendarKind:c.kind,locationDays:0,recordedSubmittedMinutes:0,recordedActualOvertimeMinutes:0,submittedLines:0,pendingLines:0,currentApprovedLeaveObservations:0};byKind.set(c.kind,totals);}
+    totals.locationDays++;
+    totals.recordedSubmittedMinutes+=source.recordedSubmittedMinutes;
+    totals.recordedActualOvertimeMinutes+=source.recordedActualOvertimeMinutes;
+    totals.submittedLines+=source.submittedLineIds.length;
+    totals.pendingLines+=source.pendingLineIds.length;
+    totals.currentApprovedLeaveObservations+=source.leaveObservations.filter(l=>l.currentApprovedNonCancellation).length;
+    attendance+=source.recordedSubmittedMinutes;
+    overtime+=source.recordedActualOvertimeMinutes;
    }
+   if(attendance!==day.recordedSubmittedMinutes||overtime!==day.recordedActualOvertimeMinutes)return null;
+   recordedSubmittedMinutes+=attendance;recordedActualOvertimeMinutes+=overtime;
+   if(!locations.length)unobservedDays++;
+   const reasons=sorted(new Set([...day.reviewReasons,...(new Set(locations.map(l=>l.calendarKind)).size>1?['MULTIPLE_CALENDAR_KINDS_OBSERVED']:[])]));
+   if(reasons.length)reviewDays.push({workDate:day.workDate,reasons});
    days.push({workDate:day.workDate,locations,calendarObservation:locations.length?'OBSERVED_SOURCE_LOCATIONS_ONLY' as const:'NO_SOURCE_LOCATION_OBSERVED' as const,payableInput:'NOT_VERIFIED' as const});
   }
-  rows.push({employeeId:worker.employeeId,days});
+  const calendarTotals=[...byKind.values()].sort((a,b)=>a.calendarKind.localeCompare(b.calendarKind));
+  if(calendarTotals.reduce((n,v)=>n+v.recordedSubmittedMinutes,0)!==recordedSubmittedMinutes||calendarTotals.reduce((n,v)=>n+v.recordedActualOvertimeMinutes,0)!==recordedActualOvertimeMinutes)return null;
+  rows.push({employeeId:worker.employeeId,days,periodReview:{calendarDays:days.length,unobservedDays,observedDays:days.length-unobservedDays,recordedSubmittedMinutes,recordedActualOvertimeMinutes,calendarTotals,reviewDays,payableInput:'NOT_VERIFIED' as const}});
  }
  return {state:'SYNTHETIC_DRAFT_CALENDAR_OBSERVATIONS_ONLY' as const,rows,calculationAuthorized:false as const,postingAuthorized:false as const};
 }
