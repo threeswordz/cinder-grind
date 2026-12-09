@@ -106,3 +106,10 @@ export async function verifyCurrentSyntheticSettlementDraft(prisma:PrismaService
  const current=await readSyntheticSettlementDraft(prisma,access,request,fixture);
  return verifySyntheticSettlementDraftReview(expectedReviewPin,current);
 }
+
+/** Re-read settlement and fixture GL facts in one current authority fence. */
+export async function verifyCurrentSyntheticSettlementLedgerBoundary(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture,selection:Readonly<{periodId:string;fixturePostingDate:string}>,expectedReviewPin:string){
+ const current=await readSyntheticSettlementLedgerBoundary(prisma,access,request,fixture,selection);
+ if(typeof expectedReviewPin!=='string'||!/^[a-f0-9]{64}$/.test(expectedReviewPin)||current.reviewPin!==expectedReviewPin)return hold();
+ return {state:'SYNTHETIC_SETTLEMENT_LEDGER_BOUNDARY_VERIFIED' as const,reviewPin:current.reviewPin,postingAuthorized:false as const,journalPosted:false as const,bankSettlementVerified:false as const};
+}

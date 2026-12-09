@@ -29,7 +29,7 @@ import { FinanceController } from './finance.controller';
 import { FinanceService } from './finance.service';
 import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
-import { readSyntheticSettlementDraft, verifyCurrentSyntheticSettlementDraft } from '../accounting/settlement-draft-reader';
+import { readSyntheticSettlementDraft, verifyCurrentSyntheticSettlementDraft, readSyntheticSettlementLedgerBoundary, verifyCurrentSyntheticSettlementLedgerBoundary } from '../accounting/settlement-draft-reader';
 
 function auth(
   companyId: string,
@@ -2990,6 +2990,10 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       await assert.rejects(()=>verifySettlement(settlementFixture,exportAuth),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(()=>verifySettlement(settlementFixture,evidenceAuth,'0'.repeat(64)),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(()=>readSettlement(settlementFixture,exportAuth),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      // Existing Finance permissions do not grant synthetic ledger visibility.
+      const ledgerSelection={periodId:randomUUID(),fixturePostingDate:'2026-12-09'};
+      await assert.rejects(()=>readSyntheticSettlementLedgerBoundary(prisma,access,evidenceAuth,settlementFixture,ledgerSelection),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      await assert.rejects(()=>verifyCurrentSyntheticSettlementLedgerBoundary(prisma,access,evidenceAuth,settlementFixture,ledgerSelection,draft.source.reviewPin),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(()=>readSettlement({...settlementFixture,paymentId:losingPayment.id}),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(()=>readSettlement({...settlementFixture,projectId:otherProject.id}));
     }finally{if(settlementEnv===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=settlementEnv;}
