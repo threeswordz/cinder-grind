@@ -3096,6 +3096,10 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.equal(afterCancelEvidence.outstandingAmount,apCancelledRow.outstandingAmount.toFixed(2));
     assert.ok(afterCancelEvidence.rows.some(r=>r.paymentId===winningPayment.id&&r.state==='CANCELLED'));
     assert.equal(afterCancelEvidence.bankSettlementVerified,false);
+    const cancelledSettlementEnv=process.env.NODE_ENV;
+    process.env.NODE_ENV='test';
+    try{await assert.rejects(()=>readSettlement(),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);}
+    finally{if(cancelledSettlementEnv===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=cancelledSettlementEnv;}
     const cancelledCsv = String(await supplierFinance.exportAccountsPayable({ auth: exportAuth }, project.id));
     assert.match(cancelledCsv, /,"THB",100\.00,0\.00,100\.00\r\n/);
     await prisma.rolePermission.delete({
@@ -3251,7 +3255,8 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     process.env.NODE_ENV='test';
     try{
       // Existing live maker permission is independently intersected in the fence.
-      const receiptAuth={...evidenceAuth,permissions:['finance.ar.view','finance.payment.view']};
+      const receiptSession=await prisma.userSession.create({data:{userId:maker.id,tokenHash:sha256Hex(randomOpaqueToken()),csrfTokenHash:'b'.repeat(64),expiresAt:new Date(Date.now()+60_000)}});
+      const receiptAuth={...evidenceAuth,sessionId:receiptSession.id,csrfTokenHash:receiptSession.csrfTokenHash,permissions:['finance.ar.view','finance.payment.view']};
       const receiptDraft=await readSyntheticSettlementDraft(prisma,access,receiptAuth,{...settlementFixture,paymentId:approvedReceipt.id,mapping:{...settlementFixture.mapping,direction:'INBOUND'}});
       assert.equal(receiptDraft.totalDebit,'50.00');
       assert.equal(receiptDraft.source.allocationPins[0]?.invoiceId,clientApproved.id);
