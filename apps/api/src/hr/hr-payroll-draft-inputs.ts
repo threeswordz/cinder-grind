@@ -54,8 +54,20 @@ export function prepareSyntheticPayrollDraftInputs(period:ReturnType<typeof conf
   const recordedSubmittedMinutes=g.submitted.reduce((sum,l)=>sum+l.recordedMinutes,0);
   if(recordedSubmittedMinutes>1440)reviewReasons.push('ATTENDANCE_MINUTES_RECONCILIATION_REQUIRED');
   const observedLocations=[...new Set([...g.submitted.map(l=>l.sourceProjectId),...g.pending.map(l=>l.projectId),...g.overtime.map(l=>l.projectId),...g.leave.map(l=>l.projectId)])].sort((a,b)=>(a??'').localeCompare(b??''));
-  const locationSources=observedLocations.map(projectId=>({projectId,submittedLineIds:sorted(g.submitted.filter(l=>l.sourceProjectId===projectId).map(l=>l.lineId)),pendingLineIds:sorted(g.pending.filter(l=>l.projectId===projectId).map(l=>l.lineId)),actualEvidenceIds:sorted(g.overtime.filter(l=>l.projectId===projectId).map(l=>l.actualEvidenceId)),leaveRevisionIds:sorted(g.leave.filter(l=>l.projectId===projectId).map(l=>l.requestRevisionId))}));
-  return {workDate,employmentRevisionIds:revisionIds,locationSources,submittedLineIds:sorted(g.submitted.map(l=>l.lineId)),pendingLineIds:sorted(g.pending.map(l=>l.lineId)),recordedSubmittedMinutes,actualOvertime:g.overtime.slice().sort((a,b)=>a.actualEvidenceId<b.actualEvidenceId?-1:a.actualEvidenceId>b.actualEvidenceId?1:0),currentApprovedLeaveRevisionIds:sorted(approved.map(l=>l.requestRevisionId)),otherObservedLeaveRevisionIds:sorted(g.leave.filter(l=>!approved.includes(l)).map(l=>l.requestRevisionId)),reviewReasons,payableInput:'NOT_VERIFIED' as const};
+  // Keep recorded attendance and actual OT separate; neither is payable time.
+  const recordedActualOvertimeMinutes=g.overtime.reduce((sum,l)=>sum+l.recordedActualMinutes,0);
+  if(recordedActualOvertimeMinutes>1440)reviewReasons.push('ACTUAL_OVERTIME_MINUTES_RECONCILIATION_REQUIRED');
+  const locationSources=observedLocations.map(projectId=>{
+   const attendance=g.submitted.filter(l=>l.sourceProjectId===projectId);
+   const actual=g.overtime.filter(l=>l.projectId===projectId);
+   return {projectId,submittedLineIds:sorted(attendance.map(l=>l.lineId)),
+    recordedSubmittedMinutes:attendance.reduce((sum,l)=>sum+l.recordedMinutes,0),
+    pendingLineIds:sorted(g.pending.filter(l=>l.projectId===projectId).map(l=>l.lineId)),
+    actualEvidenceIds:sorted(actual.map(l=>l.actualEvidenceId)),
+    recordedActualOvertimeMinutes:actual.reduce((sum,l)=>sum+l.recordedActualMinutes,0),
+    leaveRevisionIds:sorted(g.leave.filter(l=>l.projectId===projectId).map(l=>l.requestRevisionId))};
+  });
+  return {workDate,employmentRevisionIds:revisionIds,locationSources,submittedLineIds:sorted(g.submitted.map(l=>l.lineId)),pendingLineIds:sorted(g.pending.map(l=>l.lineId)),recordedSubmittedMinutes,recordedActualOvertimeMinutes,actualOvertime:g.overtime.slice().sort((a,b)=>a.actualEvidenceId<b.actualEvidenceId?-1:a.actualEvidenceId>b.actualEvidenceId?1:0),currentApprovedLeaveRevisionIds:sorted(approved.map(l=>l.requestRevisionId)),otherObservedLeaveRevisionIds:sorted(g.leave.filter(l=>!approved.includes(l)).map(l=>l.requestRevisionId)),reviewReasons,payableInput:'NOT_VERIFIED' as const};
  })}));
  return {state:'SYNTHETIC_PAYROLL_DRAFT_INPUTS_ONLY' as const,period:{...canonical},rows,sourceCompletenessConfirmed:false as const,calculationAuthorized:false as const,exportAuthorized:false as const,postingAuthorized:false as const};
 }
