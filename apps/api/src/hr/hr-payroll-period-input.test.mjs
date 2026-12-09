@@ -169,7 +169,14 @@ test('synthetic employee-day draft preserves distinct location minutes and flags
  const next=draft.rows[0].days[1];assert.equal(next.recordedActualOvertimeMinutes,0);assert.deepEqual(next.locationSources,[]);
  const joined=reconcileSyntheticDraftCalendar(draft,[{projectId:null,date,kind:'WORK_DAY',revisionId:uuid()},{projectId:site,date,kind:'HOLIDAY',revisionId:uuid()}]);
  assert.deepEqual(joined.rows[0].days[0].locations.map(x=>[x.projectId,x.recordedSubmittedMinutes,x.recordedActualOvertimeMinutes]),[[null,120,800],[site,240,700]]);
- assert.equal(joined.calculationAuthorized,false);
+ const summary=joined.rows[0].periodReview;
+ assert.equal(summary.calendarDays,15);assert.equal(summary.unobservedDays,14);assert.equal(summary.observedDays,1);
+ assert.equal(summary.recordedSubmittedMinutes,360);assert.equal(summary.recordedActualOvertimeMinutes,1500);
+ assert.deepEqual(summary.calendarTotals,[{calendarKind:'HOLIDAY',locationDays:1,recordedSubmittedMinutes:240,recordedActualOvertimeMinutes:700,submittedLines:1,pendingLines:0,currentApprovedLeaveObservations:0},{calendarKind:'WORK_DAY',locationDays:1,recordedSubmittedMinutes:120,recordedActualOvertimeMinutes:800,submittedLines:1,pendingLines:0,currentApprovedLeaveObservations:0}]);
+ assert.ok(summary.reviewDays[0].reasons.includes('MULTIPLE_CALENDAR_KINDS_OBSERVED'));assert.ok(summary.reviewDays[0].reasons.includes('ACTUAL_OVERTIME_MINUTES_RECONCILIATION_REQUIRED'));
+ assert.equal(summary.payableInput,'NOT_VERIFIED');assert.equal(joined.calculationAuthorized,false);
+ const corrupt=structuredClone(draft);corrupt.rows[0].days[0].recordedSubmittedMinutes++;
+ assert.equal(reconcileSyntheticDraftCalendar(corrupt,[{projectId:null,date,kind:'WORK_DAY',revisionId:uuid()},{projectId:site,date,kind:'HOLIDAY',revisionId:uuid()}]),null);
 });
 
 test('dated draft location preserves observed leave portions and exact revision state without assigning pay',()=>{
