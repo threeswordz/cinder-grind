@@ -625,7 +625,9 @@ const correctionDelta=[
   "deploy/uat/payment-r15-create-browser.mjs"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',financePayrollIntegrated,correctionSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),correctionDelta);
-assert.equal(git('diff','--no-renames','--name-only',correctionSuccessor,'HEAD','--',...b4Paths),'');
+const correctionValidationRegistration='f210938de90b512491f22b6f772583c4d03e8812';
+assert.deepEqual(git('diff','--no-renames','--name-only',correctionSuccessor,correctionValidationRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
+assert.equal(git('diff','--no-renames','--name-only',correctionValidationRegistration,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
