@@ -8675,11 +8675,11 @@
     "source": "8c566d2d670ea17377d6a945c1b96853b3236d98",
     "tree": "b221f00a93794aa586b1ada517cf3c7ad3fcbfd2",
     "base": "dadbac91358ba42e4bc9fd505d34bee8ca0bc0c3",
-    "status": "DRAFT_FULL_CI_IN_PROGRESS",
+    "status": "FULL_CI_DEC022_PASS_OWNER_AUTHORIZATION_PENDING",
     "number": 508,
     "pr": "https://github.com/threeswordz/cinder-grind/pull/508",
     "retiredHours": 0,
-    "focusedValidation": "Bounded Finance/HR and registered Chromium stages passed. Historical predecessor rehearsal and full run still pending at evidence readback.",
+    "focusedValidation": "Exact PR plan 5/5 and validate 47/47 passed, including affected native and registered Chromium stages.",
     "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/48573735423",
     "stagedSuccessors": [
       {
@@ -8695,14 +8695,28 @@
       {
         "package": "ACC-04",
         "branch": "work-bank-statement-continuity-20261210",
-        "source": "753ddd50342a928758b9a728683d885c461d70c7",
-        "tree": "ba6e328a7530aafc24bcb90ed0c14506d14742af",
-        "status": "STAGED_FOCUSED_PASS",
-        "validation": "25 affected bank and CLI tests passed. Consolidated candidate CI admission pending.",
+        "source": "f77a7e5650304b52e812d4aaaeeb9ffc28841f5a",
+        "tree": "7619833a42e1d923f714c3344cb98373e64638e7",
+        "status": "STAGED_FOCUSED_AND_NATIVE_PASS",
+        "validation": "36 focused checks and owned PostgreSQL 17.11 series workflow after 231 migrations.",
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7591418244",
+        "retiredHours": 0
+      },
+      {
+        "package": "Consolidated HR-04 / ACC-07 and ACC-04 preflight",
+        "branch": "work-hr-bank-successor-preflight-20261210",
+        "source": "4a2bdd8e4164a45ee4f3f7c7922cf4be9cfca5aa",
+        "tree": "931444a4d393aafd8a37d36cbf8272134e5d81ef",
+        "status": "STAGED_PRIOR_TO_PREDECESSOR_INTEGRATION",
+        "validation": "17 verified source blobs plus CI registration. Hosted exact-candidate CI remains pending.",
         "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7591418244",
         "retiredHours": 0
       }
     ],
+    "fullCiResult": "PASS_47_OF_47",
+    "independentReview": "PASS_EXACT_HEAD_ZERO_FINDINGS",
+    "independentReviewReceipt": "https://github.com/threeswordz/cinder-grind/pull/508#issuecomment-7591591312",
+    "mergeAuthorized": false,
     "previousCheckpoint": {
       "package": "ACC-04 mapped bank correction and immutable disposition readback",
       "branch": "work-bank-disposition-integrated-20261210",

@@ -1,12 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
-## 10 Dec 2026 SGT — HR and bank successors validated locally
+## 10 Dec 2026 SGT — PR #508 passes release checks; consolidated successor staged
 
 **537.75h remaining** (486.75h across 60 planning rows + 51h reserve), **37.75h to 500h**, zero hours retired in this checkpoint.
 
+- [PR #508](https://github.com/threeswordz/cinder-grind/pull/508) passed [full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/48573735423) and [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/508#issuecomment-7591591312) on `8c566d2d670ea17377d6a945c1b96853b3236d98`. Exact Owner merge authorization and DEC-053 remain pending.
 - [HR-04 / ACC-07](https://github.com/threeswordz/cinder-grind/commit/73503b7c08eb7c9acf34e7f025091db13b8f62db) preserves employment-revision lineage through the synthetic D13 rehearsal. API build, 49 focused tests and the PostgreSQL 17.11 journey passed.
-- [ACC-04](https://github.com/threeswordz/cinder-grind/commit/753ddd50342a928758b9a728683d885c461d70c7) verifies balance continuity across consecutively pinned synthetic statements. All 25 focused tests passed.
-- [PR #508](https://github.com/threeswordz/cinder-grind/pull/508) passed the affected Finance/HR and Chromium steps. [Full CI](https://github.com/threeswordz/cinder-grind/actions/runs/48573735423) was at the historical predecessor rehearsal at this checkpoint. Independent DEC-022, exact Owner authorization and DEC-053 remain pending.
+- [ACC-04](https://github.com/threeswordz/cinder-grind/commit/f77a7e5650304b52e812d4aaaeeb9ffc28841f5a) verifies continuity for consecutive bank statements in one read-only canonical Payment snapshot. 36 focused tests and the PostgreSQL 17.11 journey passed.
+- [Consolidated preflight](https://github.com/threeswordz/cinder-grind/commit/4a2bdd8e4164a45ee4f3f7c7922cf4be9cfca5aa) preserves 17 exact source files and stages test registration for the next existing CI run. Admission follows governed predecessor integration.
 
 [Coordinator evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7591418244) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
 
