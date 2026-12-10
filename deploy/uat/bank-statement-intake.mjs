@@ -5,6 +5,7 @@ import {reconcileSyntheticBankPayments,readSyntheticBankEnvelope} from './bank-r
 const MAX_BYTES=8*1024*1024,MAX_ROWS=10000;
 const COLUMNS=['id','date','direction','satang','reference'];
 const SHA=/^[a-f0-9]{64}$/u;
+const SIGNED_SATANG=/^(?:0|-?[1-9][0-9]{0,17})$/u;
 const hold=(code,row=0)=>({status:'HOLD',issues:[{code,side:'bank',row}],writeCount:0,actualReconciliation:false,postingAuthorized:false,productionAuthorized:false});
 function exactKeys(value,keys){return value!==null&&typeof value==='object'&&!Array.isArray(value)&&(Object.getPrototypeOf(value)===Object.prototype||Object.getPrototypeOf(value)===null)&&Reflect.ownKeys(value).length===keys.length&&keys.every(k=>{const d=Object.getOwnPropertyDescriptor(value,k);return d?.enumerable&&Object.hasOwn(d,'value');});}
 export function parseMappedBankCsv(input,scope){
@@ -32,15 +33,33 @@ export function parseMappedBankCsv(input,scope){
  return header===undefined?hold('BANK_CSV_HEADER'):{rows};
 }
 export function reconcileMappedBankStatement(payload,{expectedFingerprint}={}){
- if(!exactKeys(payload,['companyCode','accountCode','currency','fromDate','toDate','bankCsv','payments']))return hold('BANK_CSV_ENVELOPE_INVALID');
- const {companyCode,accountCode,currency,fromDate,toDate,bankCsv,payments}=payload;
+ const keys=['companyCode','accountCode','currency','fromDate','toDate','bankCsv','payments'];
+ const hasBalances=payload!=null&&Object.hasOwn(payload,'statementBalances');
+ if(hasBalances)keys.push('statementBalances');
+ if(!exactKeys(payload,keys))return hold('BANK_CSV_ENVELOPE_INVALID');
+ const {companyCode,accountCode,currency,fromDate,toDate,bankCsv,payments,statementBalances}=payload;
  if(expectedFingerprint!==undefined&&(typeof expectedFingerprint!=='string'||!SHA.test(expectedFingerprint)))return hold('BANK_STATEMENT_PIN_INVALID');
+ let balancePin;
+ if(hasBalances){
+  if(!exactKeys(statementBalances,['openingSatang','closingSatang']))return hold('BANK_BALANCE_CONTROL_INVALID');
+  const {openingSatang,closingSatang}=statementBalances;
+  if(![openingSatang,closingSatang].every(value=>typeof value==='string'&&SIGNED_SATANG.test(value)))return hold('BANK_BALANCE_CONTROL_INVALID');
+  balancePin=[openingSatang,closingSatang];
+ }
  const parsed=parseMappedBankCsv(bankCsv,{companyCode,accountCode,currency});if(parsed.status==='HOLD')return parsed;
  const result=reconcileSyntheticBankPayments({companyCode,accountCode,currency,fromDate,toDate,bank:parsed.rows,payments});if(result.status==='HOLD')return result;
+ if(balancePin){
+  const [opening,closing]=balancePin.map(BigInt);
+  if(opening+BigInt(result.totals.bank.netSatang)!==closing)return hold('BANK_BALANCE_CONTROL_MISMATCH');
+ }
  const csvFingerprint=createHash('sha256').update(bankCsv,'utf8').digest('hex');
- const statementFingerprint=createHash('sha256').update(JSON.stringify(['SYNTHETIC_MAPPED_BANK_V1',csvFingerprint,result.sourceFingerprint])).digest('hex');
+ const fingerprintInput=balancePin
+  ? ['SYNTHETIC_MAPPED_BANK_BALANCE_V1',csvFingerprint,result.sourceFingerprint,...balancePin]
+  : ['SYNTHETIC_MAPPED_BANK_V1',csvFingerprint,result.sourceFingerprint];
+ const statementFingerprint=createHash('sha256').update(JSON.stringify(fingerprintInput)).digest('hex');
  if(expectedFingerprint!==undefined&&statementFingerprint!==expectedFingerprint)return hold('BANK_STATEMENT_PIN_MISMATCH');
- return {...result,csvFingerprint,statementFingerprint,pinStatus:expectedFingerprint===undefined?'CREATED':'MATCHED'};
+ return {...result,csvFingerprint,statementFingerprint,pinStatus:expectedFingerprint===undefined?'CREATED':'MATCHED',
+  ...(balancePin?{balanceControlStatus:'MATCHED'}:{})};
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  let result=hold('BANK_CSV_ENVELOPE_INVALID');try{if(process.argv.length===2||process.argv.length===3)result=reconcileMappedBankStatement(await readSyntheticBankEnvelope(process.stdin),{expectedFingerprint:process.argv[2]});}catch{}

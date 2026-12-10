@@ -10,6 +10,18 @@ function fixture(rows=[row()],proof={db:'data_intake_'+identity,address:'127.0.0
 test('canonical selected Payment snapshot is exact and detached, read-only marker first',async()=>{
  const {tx,calls}=fixture(),p=payload();const result=await read(tx,p,identity);assert.deepEqual(calls,['readonly','marker','company','project','payments']);assert.equal(result.status,'SYNTHETIC_EXACT_CANDIDATES_ONLY');assert.equal(result.totals.matched.inflowSatang,'9007199254740993');assert.equal(result.accountAssignmentVerified,false);assert.equal(result.statementCompletenessVerified,false);assert.equal(result.actualReconciliation,false);assert(!JSON.stringify(result).includes(id.toUpperCase()));assert.equal((await read(fixture().tx,p,identity,result.snapshotFingerprint)).pinStatus,'MATCHED');
 });
+test('declared balances bind to the selected Payment snapshot before any handoff', async () => {
+ const statementBalances = {openingSatang: '7', closingSatang: '9007199254741000'};
+ const p = {...payload(), statementBalances};
+ const observed = await read(fixture().tx, p, identity);
+ assert.equal(observed.balanceControlStatus, 'MATCHED');
+ assert.equal(observed.statementCompletenessVerified, false);
+ assert.equal((await read(fixture().tx, p, identity, observed.snapshotFingerprint)).pinStatus, 'MATCHED');
+ const changed = {...p, statementBalances: {openingSatang: '8', closingSatang: '9007199254741001'}};
+ assert.equal((await read(fixture().tx, changed, identity, observed.snapshotFingerprint)).issues[0].code, 'BANK_SNAPSHOT_PIN_MISMATCH');
+ const mismatch = {...p, statementBalances: {...statementBalances, closingSatang: '0'}};
+ assert.equal((await run({payload: mismatch, url: 'invalid', identity})).issues[0].code, 'BANK_SNAPSHOT_INPUT_INVALID');
+});
 test('foreign, missing, repeated or changed selection cannot be substituted',async()=>{
  for(const rows of [[],[row({companyId:'foreign'})],[row({projectId:'foreign'})],[row({id:'foreign'})],[row(),row()]])assert.equal((await read(fixture(rows).tx,payload(),identity)).issues[0].code,'BANK_SNAPSHOT_SELECTION_MISMATCH');
  const p=payload(),pin=(await read(fixture().tx,p,identity)).snapshotFingerprint;

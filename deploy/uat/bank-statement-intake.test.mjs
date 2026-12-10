@@ -15,6 +15,24 @@ test('independent pin binds both exact mapped CSV bytes and the canonical paymen
  assert.equal(run({...f,bankCsv:f.bankCsv.replaceAll('\n','\r\n')},{expectedFingerprint:pin}).issues[0].code,'BANK_STATEMENT_PIN_MISMATCH');
  assert.equal(run({...f,payments:[payment({satang:'9007199254740994'})]},{expectedFingerprint:pin}).issues[0].code,'BANK_STATEMENT_PIN_MISMATCH');assert.equal(run(f,{expectedFingerprint:'bad'}).issues[0].code,'BANK_STATEMENT_PIN_INVALID');
 });
+test('declared statement balances reconcile exact signed satang and bind to the preview pin', () => {
+ const statementBalances = {openingSatang: '-100', closingSatang: '9007199254740893'};
+ const payload = fixture({statementBalances});
+ const preview = run(payload);
+ assert.equal(preview.balanceControlStatus, 'MATCHED');
+ assert.equal(preview.actualReconciliation, false);
+ assert.equal(preview.postingAuthorized, false);
+ assert.equal(run(payload, {expectedFingerprint: preview.statementFingerprint}).pinStatus, 'MATCHED');
+ const shifted = {...payload, statementBalances: {openingSatang: '-99', closingSatang: '9007199254740894'}};
+ assert.equal(run(shifted, {expectedFingerprint: preview.statementFingerprint}).issues[0].code, 'BANK_STATEMENT_PIN_MISMATCH');
+ const bad = {...payload, statementBalances: {...statementBalances, closingSatang: '9007199254740892'}};
+ assert.equal(run(bad).issues[0].code, 'BANK_BALANCE_CONTROL_MISMATCH');
+ for (const invalid of [null, {openingSatang: '0'}, {...statementBalances, openingSatang: '-0'}, {...statementBalances, openingSatang: 0}]) {
+  assert.equal(run({...payload, statementBalances: invalid}).issues[0].code, 'BANK_BALANCE_CONTROL_INVALID');
+ }
+ assert.notEqual(preview.statementFingerprint, run(fixture()).statementFingerprint);
+ assert.equal(run(fixture()).balanceControlStatus, undefined);
+});
 test('malformed, duplicate, extra and missing headers or rows hold with sanitized physical row positions',()=>{
  for(const [csv,code] of [[header.replace('reference','satang'),'BANK_CSV_HEADER'],[header+',secret','BANK_CSV_HEADER'],[header+'\nB1,2026-12-01','BANK_CSV_ROW_WIDTH'],[header+'\nB1,2026-12-01,INBOUND,100,"PRIVATE"x','BANK_CSV_SYNTAX'],[header+'\nB1,2026-12-01,INBOUND,100,"PRIVATE\n"','BANK_CSV_SYNTAX']]){
   const r=run(fixture({bankCsv:csv}));assert.equal(r.status,'HOLD');assert.equal(r.issues[0].code,code);assert(!JSON.stringify(r).includes('PRIVATE'));
