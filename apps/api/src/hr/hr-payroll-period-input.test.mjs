@@ -301,3 +301,28 @@ test('canonical period readback reconciles private employee and Project cost sou
  try{assert.equal((await drifted.capture(f.command)).reason,'PAYROLL_COST_SOURCE_RECONCILIATION_HOLD');}finally{drifted.close();}
 }));
 
+
+import './hr-payroll-cost-selection.test.mjs';
+import {reviewSyntheticPayrollCostSelection} from '../../dist/hr/hr-payroll-cost-selection.js';
+test('disposable D13 rehearsal uses canonical period observations and never authorizes payable time',()=>fixture(async f=>{
+ const e=f.employee(),p=uuid();
+ const a=f.line(e,{projectId:null,start:480,end:600});
+ f.ot(a);
+ const b=f.line(e,{projectId:p,start:600,end:840});
+ const input=await f.run();assert.equal(input.state,'COMPANY_PERIOD_INPUTS_ONLY');
+ const choices=[];
+ for(const employee of input.draftInputs.rows)for(const day of employee.days)for(const loc of day.locationSources){
+  const scope={employeeId:employee.employeeId,workDate:day.workDate,projectId:loc.projectId};
+  for(const line of loc.submittedObservations)choices.push({...scope,kind:'ATTENDANCE',sourceId:line.lineId,decision:'OBSERVE'});
+  for(const ot of loc.actualOvertimeObservations)choices.push({...scope,kind:'ACTUAL_OVERTIME',sourceId:ot.actualEvidenceId,decision:'OBSERVE'});
+ }
+ assert.equal(choices.length,3);
+ const out=reviewSyntheticPayrollCostSelection(input.draftInputs,choices);
+ assert.equal(out.state,'SYNTHETIC_COST_SOURCE_SELECTION_ONLY');
+ assert.equal(out.rows.find(x=>x.projectId===null).observedAttendance[0].lineId,a.lineId);
+ assert.equal(out.rows.find(x=>x.projectId===p).observedAttendance[0].lineId,b.lineId);
+ assert.equal(out.rows.find(x=>x.projectId===null).observedOvertime[0].recordedActualMinutes,0);
+ assert.equal(out.costAllocationAuthorized,false);
+ assert.equal(out.postingAuthorized,false);
+ assert.equal(reviewSyntheticPayrollCostSelection(input.draftInputs,choices.slice(1)),null);
+}));
