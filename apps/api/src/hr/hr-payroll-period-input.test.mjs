@@ -49,7 +49,7 @@ async function fixture(fn){
  async function runWork(work){db.exec('BEGIN');try{const result=await work(tx);if(fail){fail=false;throw Error('PRIVATE FAILURE');}db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}
  const run=()=>runWork(readInputs),actorId=uuid(),command={requestId:uuid(),actorId,scope:company,periodStart:period.start};
  const workflow=create(runWork,async(t,actor,s)=>t===tx&&actor===actorId&&s.companyId===companyId,readInputs);
- try{await fn({db,companyId,employee,revision,leave,line,ot,members,run,workflow,command,fail(){fail=true;},stats:()=>({queries,details,leaveDetails}),omitLeave(v){omitLeave=v;},denyEmployee(v){denyEmployee=v;},denyScope(v){denyScope=v;},denyLate(v){denyLate=v;},omit(v){omit=v;},isolation(v){level=v;}});}finally{workflow.close();db.close();}
+ try{await fn({db,companyId,employee,revision,leave,line,ot,members,run,runWork,readInputs,workflow,command,fail(){fail=true;},stats:()=>({queries,details,leaveDetails}),omitLeave(v){omitLeave=v;},denyEmployee(v){denyEmployee=v;},denyScope(v){denyScope=v;},denyLate(v){denyLate=v;},omit(v){omit=v;},isolation(v){level=v;}});}finally{workflow.close();db.close();}
 }
 test('period date windows include historical, partial, ended and future employment without choosing eligibility; exact leave population and raw state',()=>fixture(async f=>{
  const a=f.employee(f.companyId,'2026-11-01','2026-12-07'),b=f.revision(a,'2026-12-08'),c=f.employee(f.companyId,'2026-12-16'),d=f.employee(f.companyId,'2026-01-01','2026-11-30'),e=f.employee(),foreign=f.employee(uuid());
@@ -173,6 +173,42 @@ test('dated draft preserves the exact leave approval lineage across revisions', 
  const refreshed = await f.run();
  assert.equal(refreshed.draftInputs.rows[0].days[0].locationSources[0].leaveObservations
   .find(row => row.requestRevisionId === current.requestRevisionId).approvalId, replacement);
+}));
+
+test('paired payroll review binds a correction to one exact predecessor and retains the original receipt', () => fixture(async f => {
+ const employee = f.employee();
+ const originalLeave = f.leave(employee, {projectId: null});
+ const makerId = f.command.actorId;
+ const checkerId = uuid();
+ let checkerAllowed = true;
+ const workflow = create(f.runWork, async (_tx, actor, scope) => actor === makerId && scope.companyId === f.companyId,
+  f.readInputs, undefined, {
+   makerId, checkerId,
+   authorizeChecker: async (_tx, actor, scope) => checkerAllowed && actor === checkerId && scope.companyId === f.companyId,
+  });
+ const correction = {...f.command, requestId: uuid(), supersedesRequestId: f.command.requestId};
+ const candidate = {...correction, requestId: uuid()};
+ const checkerCommand = {...correction, actorId: checkerId};
+ try {
+  assert.equal((await f.workflow.capture(correction)).reason, 'PAYROLL_READINESS_CORRECTION_INVALID');
+  assert.equal((await workflow.capture({...correction, supersedesRequestId: correction.requestId})).reason, 'PAYROLL_READINESS_CORRECTION_INVALID');
+  assert.equal((await workflow.capture(correction)).reason, 'PAYROLL_READINESS_PREDECESSOR_UNAVAILABLE');
+  assert.equal((await workflow.capture(f.command)).state, 'SYNTHETIC_SOURCE_SNAPSHOT');
+  assert.equal((await workflow.capture(correction)).reason, 'PAYROLL_READINESS_CORRECTION_UNCHANGED');
+  assert.equal((await workflow.capture({...correction, scope: {companyId: uuid()}})).reason, 'PAYROLL_READINESS_DENIED');
+  f.leave(employee, {projectId: null, requestId: originalLeave.requestId, version: 2, operation: 'CORRECTION', portion: 'HALF_PM'});
+  const captured = {state: 'SYNTHETIC_SOURCE_SNAPSHOT', requestId: correction.requestId,
+   supersedesRequestId: f.command.requestId, ...flags, postingAuthorized: false};
+  assert.deepEqual(await workflow.capture(correction), captured);
+  assert.deepEqual(await workflow.capture(correction), captured);
+  assert.equal((await workflow.capture(candidate)).reason, 'PAYROLL_READINESS_CORRECTION_CONFLICT');
+  assert.equal((await workflow.capture(f.command)).reason, 'PAYROLL_READINESS_SUPERSEDED');
+  assert.equal((await workflow.verify(correction)).reason, 'PAYROLL_READINESS_DENIED');
+  assert.equal((await workflow.verify({...checkerCommand, supersedesRequestId: uuid()})).reason, 'PAYROLL_READINESS_REPLAY_MISMATCH');
+  assert.deepEqual(await workflow.verify(checkerCommand), {...captured, state: 'SYNTHETIC_SOURCE_VERIFIED'});
+  checkerAllowed = false;
+  assert.equal((await workflow.verify(checkerCommand)).reason, 'PAYROLL_READINESS_DENIED');
+ } finally { workflow.close(); }
 }));
 
 test('synthetic employee-day draft preserves distinct location minutes and flags impossible recorded actual totals without authorizing pay',()=>{

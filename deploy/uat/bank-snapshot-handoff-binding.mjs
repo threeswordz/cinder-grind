@@ -9,5 +9,6 @@ export function bindSnapshotHandoff(snapshot, expectedFingerprint, envelope, rev
   const handoff = prepare(envelope, review);
   if (handoff.status === 'HOLD') return {...handoff,closeAuthorized:false};
   if (handoff.sourceFingerprint !== snapshot.sourceFingerprint) return hold('BANK_HANDOFF_SOURCE_MISMATCH');
-  return {...handoff,snapshotFingerprint:snapshot.snapshotFingerprint,statementFingerprint:snapshot.statementFingerprint,pinStatus:'MATCHED',snapshotScope:'EXPLICIT_SELECTED_PAYMENT_IDS_ONLY',accountAssignmentVerified:false,statementCompletenessVerified:false,writeCount:0,actualReconciliation:false,postingAuthorized:false,closeAuthorized:false,productionAuthorized:false};
+  return {...handoff,snapshotFingerprint:snapshot.snapshotFingerprint,statementFingerprint:snapshot.statementFingerprint,pinStatus:'MATCHED',snapshotScope:'EXPLICIT_SELECTED_PAYMENT_IDS_ONLY',accountAssignmentVerified:false,statementCompletenessVerified:false,writeCount:0,actualReconciliation:false,postingAuthorized:false,closeAuthorized:false,productionAuthorized:false,
+    ...(snapshot.balanceControlStatus==='MATCHED'?{balanceControlStatus:'MATCHED'}:{})};
 }
