@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import {
   Alert,
   Box,
@@ -16,6 +16,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '../api/client';
+import {canRetryInvoiceAction,discardInvoiceAction,pendingInvoiceAction,sendInvoiceAction,subscribeInvoiceActions,type InvoiceAction,type InvoiceActionContext,type InvoiceScope} from './invoice-workflow-command';
 import {freshPaymentRead} from './payment-action-context';
 import {currentClientInvoiceRegister,currentClientInvoiceDetail,clientInvoiceAction,requireClientInvoiceReceipt,sameClientInvoiceReview} from './client-invoice-scope';
 import {currentFinanceBalanceRows,summarizeFinanceBalances,summarizeFinanceAging} from './finance-balance-summary';
@@ -92,23 +93,6 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   const [workflowCode, setWorkflowCode] = useState('');
   const [comment, setComment] = useState('');
 
-  const retryActionKeys = useRef(new Map<string, string>());
-  const workflowActionSignature = useRef<string | null>(null);
-
-  const retryActionKey = (signature: string) => {
-    const existing = retryActionKeys.current.get(signature);
-    if (existing) return existing;
-    const key = actionKey();
-    retryActionKeys.current.set(signature, key);
-    return key;
-  };
-
-  const clearWorkflowRetryKey = () => {
-    if (!workflowActionSignature.current) return;
-    retryActionKeys.current.delete(workflowActionSignature.current);
-    workflowActionSignature.current = null;
-  };
-
   const projects = useQuery({
     queryKey: ['v06b-finance-projects', canView, canAr, canAp],
     queryFn: () =>
@@ -180,6 +164,11 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   });
 
   const current=currentClientInvoiceDetail(detail,canView&&!!selectedProject,projectId,invoiceId,listedInvoice);
+  const workflowScope:InvoiceScope={kind:'client',companyId:current?.companyId??'',projectId,invoiceId,partyId:current?.customerId??''};
+  const workflowContext:InvoiceActionContext={...workflowScope,fresh:!!current,reviewed:sameClientInvoiceReview(reviewedDraft,current),state:current?.state,reviewPin:current?.reviewPin,approvalId:current?.approvalInstance?.id??null,permissions};
+  const subscribeWorkflow=useCallback((notify:()=>void)=>subscribeInvoiceActions(queryClient,notify),[queryClient]);
+  const snapshotWorkflow=useCallback(()=>pendingInvoiceAction(queryClient,{kind:'client',companyId:current?.companyId??'',projectId,invoiceId,partyId:current?.customerId??''}),[queryClient,current?.companyId,projectId,invoiceId,current?.customerId]);
+  const outstandingWorkflow=useSyncExternalStore(subscribeWorkflow,snapshotWorkflow);
   useEffect(() => {
     if (!current || reviewedDraft===current || sameClientInvoiceReview(reviewedDraft,current)) return;
     setReviewedDraft(current);
@@ -210,7 +199,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   const balanceProjectReadable=!!selectedProject;
   const createReady=canView&&canCreate&&selectedProject?.isActive===true&&!!currentOptions?.customers.some(c=>c.id===customerId);
   const reviewedAction=(action:'edit'|'submit'|'approve'|'reject')=>{
-    if(!current||!sameClientInvoiceReview(reviewedDraft,current)||!clientInvoiceAction(current,permissions,action))throw Error('Current invoice evidence is unavailable. Refresh and review again.');
+    if(outstandingWorkflow||!current||!sameClientInvoiceReview(reviewedDraft,current)||!clientInvoiceAction(current,permissions,action))throw Error('Current invoice evidence is unavailable. Refresh and review again.');
     return current;
   };
   const ap = useQuery({
@@ -303,80 +292,18 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
     onSuccess: result => refresh(result.data.id,result.data.projectId),
   });
 
-  const submit = useMutation({
-    mutationFn: () => {
-      const expected=reviewedAction('submit');
-      const expectedReviewPin=requireReviewPin(expected);
-      if(!workflowRows?.some(w=>w.workflowCode===workflowCode))throw Error('Current approval workflow is unavailable.');
-      const signature = JSON.stringify([
-        'client-invoice',
-        'submit',
-        invoiceId,
-        expectedReviewPin,
-        workflowCode,
-      ]);
-      workflowActionSignature.current = signature;
-      return clientFinanceApi.submit(
-        invoiceId,
-        workflowCode,
-        retryActionKey(signature),
-        expectedReviewPin,
-      ).then(result=>requireClientInvoiceReceipt(result,expected));
+  const workflowAction=useMutation({
+    mutationFn:(action:InvoiceAction|null)=>{
+      if(action==='submit'&&!workflowRows?.some(w=>w.workflowCode===workflowCode))throw Error('Current approval workflow is unavailable.');
+      const input=action===null?null:{...workflowScope,action,argument:action==='submit'?workflowCode:comment||null,expectedReviewPin:current?.reviewPin??'',approvalId:workflowContext.approvalId};
+      return sendInvoiceAction(queryClient,workflowContext,input,actionKey,command=>{
+        if(command.action==='submit')return clientFinanceApi.submit(command.invoiceId,command.argument!,command.actionKey,command.expectedReviewPin);
+        if(command.action==='approve')return clientFinanceApi.approve(command.invoiceId,command.actionKey,command.argument,command.expectedReviewPin);
+        return clientFinanceApi.reject(command.invoiceId,command.actionKey,command.argument,command.expectedReviewPin);
+      });
     },
-    onSuccess: async result => {
-      clearWorkflowRetryKey();
-      await refresh(result.data.id,result.data.projectId);
-    },
-  });
-
-  const approve = useMutation({
-    mutationFn: () => {
-      const expected=reviewedAction('approve');
-      const expectedReviewPin=requireReviewPin(expected);
-      const signature = JSON.stringify([
-        'client-invoice',
-        'approve',
-        invoiceId,
-        expectedReviewPin,
-        comment || null,
-      ]);
-      workflowActionSignature.current = signature;
-      return clientFinanceApi.approve(
-        invoiceId,
-        retryActionKey(signature),
-        comment || null,
-        expectedReviewPin,
-      ).then(result=>requireClientInvoiceReceipt(result,expected));
-    },
-    onSuccess: async result => {
-      clearWorkflowRetryKey();
-      setComment('');
-      await refresh(result.data.id,result.data.projectId);
-    },
-  });
-
-  const reject = useMutation({
-    mutationFn: () => {
-      const expected=reviewedAction('reject');
-      const expectedReviewPin=requireReviewPin(expected);
-      const signature = JSON.stringify([
-        'client-invoice',
-        'reject',
-        invoiceId,
-        expectedReviewPin,
-        comment || null,
-      ]);
-      workflowActionSignature.current = signature;
-      return clientFinanceApi.reject(
-        invoiceId,
-        retryActionKey(signature),
-        comment || null,
-        expectedReviewPin,
-      ).then(result=>requireClientInvoiceReceipt(result,expected));
-    },
-    onSuccess: async result => {
-      clearWorkflowRetryKey();
-      setComment('');
+    onSuccess:async result=>{
+      if(result.data.id===invoiceId&&result.data.projectId===projectId)setComment('');
       await refresh(result.data.id,result.data.projectId);
     },
   });
@@ -405,20 +332,16 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
     saveLine.isPending ||
     addLine.isPending ||
     deleteLine.isPending ||
-    submit.isPending ||
-    approve.isPending ||
-    reject.isPending;
+    workflowAction.isPending || outstandingWorkflow?.sending===true;
   const reviewed=sameClientInvoiceReview(reviewedDraft,current);
-  const reviewPinReady=reviewed&&typeof current?.reviewPin==='string'&&/^[a-f0-9]{64}$/.test(current.reviewPin);
+  const reviewPinReady=!outstandingWorkflow&&reviewed&&typeof current?.reviewPin==='string'&&/^[a-f0-9]{64}$/.test(current.reviewPin);
   const mutationError =
     createInvoice.error ||
     saveHeader.error ||
     saveLine.error ||
     addLine.error ||
     deleteLine.error ||
-    submit.error ||
-    approve.error ||
-    reject.error;
+    workflowAction.error;
 
   return (
     <Stack spacing={3}>
@@ -729,7 +652,18 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
               ) : null}
 
               <Divider />
-              {isDraft && canSubmit ? (
+              {outstandingWorkflow ? (
+                <Alert severity="warning">
+                  <Stack spacing={1}>
+                    <Typography variant="body2">An invoice action is unconfirmed. Refresh its current status or retry the original request before starting another action.</Typography>
+                    <Button disabled={busy||!canRetryInvoiceAction(workflowContext,outstandingWorkflow.command)} onClick={()=>workflowAction.mutate(null)}>Retry original invoice action</Button>
+                    <Button disabled={busy} onClick={()=>void refresh(current.id,current.projectId)}>Refresh invoice status</Button>
+                    <Button disabled={busy} onClick={()=>{if(window.confirm('Discard the outstanding invoice request? A recorded invoice action will remain in effect.')&&discardInvoiceAction(queryClient,outstandingWorkflow.command))workflowAction.reset();}}>Discard outstanding invoice request</Button>
+                  </Stack>
+                </Alert>
+              ) : null}
+
+              {!outstandingWorkflow&&isDraft && canSubmit ? (
                 <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
                   <TextField
                     select
@@ -748,14 +682,14 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                   <Button
                     variant="contained"
                     disabled={busy||!reviewPinReady||!workflowRows?.some(w=>w.workflowCode===workflowCode)}
-                    onClick={() => submit.mutate()}
+                    onClick={() => workflowAction.mutate('submit')}
                   >
                     Submit
                   </Button>
                 </Stack>
               ) : null}
 
-              {isSubmitted && (canApprove || canReject) ? (
+              {!outstandingWorkflow&&isSubmitted && (canApprove || canReject) ? (
                 <Stack spacing={1}>
                   <TextField
                     label="Approval comment"
@@ -769,7 +703,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                       <Button
                         variant="contained"
                         disabled={busy||!reviewPinReady}
-                        onClick={() => approve.mutate()}
+                        onClick={() => workflowAction.mutate('approve')}
                       >
                         Approve
                       </Button>
@@ -778,7 +712,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                       <Button
                         color="error"
                         disabled={busy||!reviewPinReady}
-                        onClick={() => reject.mutate()}
+                        onClick={() => workflowAction.mutate('reject')}
                       >
                         Reject
                       </Button>
