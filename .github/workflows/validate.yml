@@ -412,6 +412,7 @@ jobs:
           node --test apps/web/src/finance/payment-cancellation-command.test.mjs deploy/uat/bank-statement-intake.test.mjs deploy/uat/bank-disposable-snapshot.test.mjs deploy/uat/bank-disposable-handoff.test.mjs deploy/uat/bank-snapshot-handoff-binding.test.mjs
           node deploy/uat/finance-payment-run-history-browser.mjs
           node deploy/uat/hr06-r16-office-source-browser.mjs
+          node --test deploy/uat/bank-mapped-correction-review.test.mjs deploy/uat/bank-disposition-fixture.test.mjs deploy/uat/bank-disposition-chain.test.mjs deploy/uat/bank-disposition-chain-canonical.test.mjs deploy/uat/bank-disposition-readback.test.mjs deploy/uat/bank-mapped-disposition-readback.test.mjs
           node deploy/uat/payment-r15-create-browser.mjs
       - name: Verify synthetic actors and actual authenticated browser on isolated PostgreSQL
         run: node deploy/uat/prototype-actors-native.mjs
