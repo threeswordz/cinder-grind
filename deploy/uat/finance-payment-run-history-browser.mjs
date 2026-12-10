@@ -14,7 +14,9 @@ const chrome=['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/A
 assert.ok(chrome,'Actual Chromium required for Finance run browser proof');
 const temporary=await mkdtemp(path.join(os.tmpdir(),'erp-finance-run-browser-'));
 const harness=await readFile(new URL('./finance-payment-run-history-browser-fixture.tsx',import.meta.url),'utf8');
-const vite=await createServer({root,configFile:false,server:{host:'127.0.0.1',port:0,hmr:false},plugins:[{
+// The virtual TSX fixture is not an HTML scan entry. Prebundle its generated JSX
+// runtimes before navigation so late discovery cannot reload the fixture mid-startup.
+const vite=await createServer({root,configFile:false,optimizeDeps:{include:['react/jsx-runtime','react/jsx-dev-runtime']},server:{host:'127.0.0.1',port:0,hmr:false},plugins:[{
  name:'finance-run-history-browser-fixture',
  configureServer(server){server.middlewares.use((req,res,next)=>{
   if(req.url!=='/__financeRun-synthetic')return next();
@@ -26,7 +28,7 @@ const vite=await createServer({root,configFile:false,server:{host:'127.0.0.1',po
 }]});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let child,ws,stderr='',seq=0,dialogError='';
-const pending=new Map(),dialogs=[];
+const pending=new Map(),dialogs=[],startupErrors=[];
 const allowedDialogs=new Set();
 function send(method,params={}){
  return new Promise((resolve,reject)=>{
@@ -48,7 +50,7 @@ async function until(fn,label,ms=15000){
   await sleep(80);
  }
  const diagnostic=await evaluate('window.__financeRun?.diagnostics()').catch(()=>null);
- throw Error(label+' '+JSON.stringify(diagnostic));
+ throw Error(label+' '+JSON.stringify({fixture:diagnostic??null,startupErrors}));
 }
 async function click(kind,label,index=0){
  let previous=null;
@@ -94,6 +96,9 @@ try{
  ws.addEventListener('message',event=>{
   const m=JSON.parse(event.data);
   if(m.id){const p=pending.get(m.id);if(!p)return;pending.delete(m.id);clearTimeout(p.timer);if(m.error)p.reject(Error(m.error.message));else p.resolve(m.result);return;}
+  if(m.method==='Runtime.exceptionThrown'&&startupErrors.length<12){
+   startupErrors.push(m.params.exceptionDetails?.exception?.description??m.params.exceptionDetails?.text??'Runtime exception');
+  }
   if(m.method==='Page.javascriptDialogOpening'){
    const text=m.params.message;dialogs.push(text);if(!allowedDialogs.has(text))dialogError='Unexpected dialog '+text;
    void send('Page.handleJavaScriptDialog',{accept:allowedDialogs.has(text)}).catch(e=>{dialogError=String(e);});

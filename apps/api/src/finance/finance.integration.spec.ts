@@ -29,7 +29,7 @@ import { FinanceController } from './finance.controller';
 import { FinanceService } from './finance.service';
 import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
-import { readSyntheticSettlementDraft, verifyCurrentSyntheticSettlementDraft } from '../accounting/settlement-draft-reader';
+import { readSyntheticSettlementDraft, verifyCurrentSyntheticSettlementDraft, readSyntheticSettlementLedgerBoundary, verifyCurrentSyntheticSettlementLedgerBoundary } from '../accounting/settlement-draft-reader';
 
 function auth(
   companyId: string,
@@ -2982,6 +2982,8 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(draft.source.allocationPins[0]?.invoiceId,supplierApproved.id);
       assert.equal(draft.journalPosted,false);
       assert.match(draft.source.reviewPin,/^[a-f0-9]{64}$/);
+      const retainedDecision=await prisma.approvalAction.findFirstOrThrow({where:{approvalInstanceId:draft.source.approvalId,action:'APPROVE',paymentDecisionOrder:{not:null}}});
+      assert.equal(draft.source.approvalActionId,retainedDecision.id);
       const verifySettlement=(fixture=settlementFixture,actor=evidenceAuth,pin=draft.source.reviewPin)=>verifyCurrentSyntheticSettlementDraft(prisma,access,actor,fixture,pin);
       const reviewed=await verifySettlement();
       assert.equal(reviewed.state,'SYNTHETIC_SETTLEMENT_REVIEW_VERIFIED');
@@ -2990,6 +2992,43 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       await assert.rejects(()=>verifySettlement(settlementFixture,exportAuth),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(()=>verifySettlement(settlementFixture,evidenceAuth,'0'.repeat(64)),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(()=>readSettlement(settlementFixture,exportAuth),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      // Existing Finance permissions do not grant synthetic ledger visibility.
+      const ledgerSelection={periodId:randomUUID(),fixturePostingDate:'2026-12-09'};
+      await assert.rejects(()=>readSyntheticSettlementLedgerBoundary(prisma,access,evidenceAuth,settlementFixture,ledgerSelection),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      await assert.rejects(()=>verifyCurrentSyntheticSettlementLedgerBoundary(prisma,access,evidenceAuth,settlementFixture,ledgerSelection,draft.source.reviewPin),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      // Only the isolated test Company receives the temporary synthetic view
+      // assignment. No operational permission seed or role mapping changes.
+      const ledgerPermission=await prisma.permission.upsert({where:{permissionCode:'accounting.synthetic.view'},create:{permissionCode:'accounting.synthetic.view',moduleCode:'accounting'},update:{}});
+      await prisma.rolePermission.create({data:{roleId:makerRole.id,permissionId:ledgerPermission.id}});
+      try{
+        const ledgerAuth={...evidenceAuth,permissions:[...evidenceAuth.permissions,'accounting.synthetic.view']};
+        const debit=await prisma.glAccount.create({data:{companyId:company.id,code:'SYN-AP',name:'Synthetic payable',accountType:'LIABILITY'}});
+        const credit=await prisma.glAccount.create({data:{companyId:company.id,code:'SYN-CASH',name:'Synthetic cash',accountType:'ASSET'}});
+        const rule=await prisma.glRuleRevision.create({data:{companyId:company.id,ruleCode:'SYNTHETIC-SETTLEMENT',version:1,sourceType:'SYNTHETIC_GENERAL',evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY',syntheticMapping:{debitAccountIds:[debit.id],creditAccountIds:[credit.id]}}});
+        const period=await prisma.glPeriod.create({data:{companyId:company.id,startDate:new Date('2026-12-01'),endDate:new Date('2026-12-31')}});
+        const ledgerFixture={...settlementFixture,mapping:{...settlementFixture.mapping,revisionId:rule.id,debitAccountId:debit.id,creditAccountId:credit.id}};
+        const selection={periodId:period.id,fixturePostingDate:'2026-12-09'};
+        const count=()=>Promise.all([prisma.glJournal.count({where:{companyId:company.id}}),prisma.glJournalDraft.count({where:{companyId:company.id}})]);
+        const beforeLedger=await count();
+        const boundary=await readSyntheticSettlementLedgerBoundary(prisma,access,ledgerAuth,ledgerFixture,selection);
+        assert.equal(boundary.state,'SYNTHETIC_SETTLEMENT_LEDGER_BOUNDARY_ONLY');
+        assert.equal(boundary.totalDebit,'60.00');assert.equal(boundary.totalCredit,'60.00');
+        assert.equal(boundary.sourcePaymentId,winningPayment.id);assert.equal(boundary.postingAuthorized,false);
+        const replay=await verifyCurrentSyntheticSettlementLedgerBoundary(prisma,access,ledgerAuth,ledgerFixture,selection,boundary.reviewPin);
+        assert.equal(replay.state,'SYNTHETIC_SETTLEMENT_LEDGER_BOUNDARY_VERIFIED');
+        await assert.rejects(()=>verifyCurrentSyntheticSettlementLedgerBoundary(prisma,access,ledgerAuth,ledgerFixture,{...selection,fixturePostingDate:'2026-12-10'},boundary.reviewPin),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+        await assert.rejects(()=>readSyntheticSettlementLedgerBoundary(prisma,access,ledgerAuth,{...ledgerFixture,mapping:{...ledgerFixture.mapping,debitAccountId:credit.id,creditAccountId:debit.id}},selection),/BOUNDARY_HOLD/);
+        await assert.rejects(()=>readSyntheticSettlementLedgerBoundary(prisma,access,evidenceAuth,ledgerFixture,selection),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+        await prisma.rolePermission.deleteMany({where:{roleId:makerRole.id,permissionId:ledgerPermission.id}});
+        await assert.rejects(()=>verifyCurrentSyntheticSettlementLedgerBoundary(prisma,access,ledgerAuth,ledgerFixture,selection,boundary.reviewPin),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+        await prisma.rolePermission.create({data:{roleId:makerRole.id,permissionId:ledgerPermission.id}});
+        assert.deepEqual(await verifyCurrentSyntheticSettlementLedgerBoundary(prisma,access,ledgerAuth,ledgerFixture,selection,boundary.reviewPin),replay);
+        await prisma.glPeriod.update({where:{id:period.id},data:{closedAt:new Date()}});
+        await assert.rejects(()=>verifyCurrentSyntheticSettlementLedgerBoundary(prisma,access,ledgerAuth,ledgerFixture,selection,boundary.reviewPin),/BOUNDARY_HOLD/);
+        assert.deepEqual(await count(),beforeLedger);
+      }finally{
+        await prisma.rolePermission.deleteMany({where:{roleId:makerRole.id,permissionId:ledgerPermission.id}});
+      }
       await assert.rejects(()=>readSettlement({...settlementFixture,paymentId:losingPayment.id}),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(()=>readSettlement({...settlementFixture,projectId:otherProject.id}));
     }finally{if(settlementEnv===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=settlementEnv;}
@@ -3269,6 +3308,33 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(receiptDraft.totalDebit,'50.00');
       assert.equal(receiptDraft.source.allocationPins[0]?.invoiceId,clientApproved.id);
       assert.equal(receiptDraft.postingAuthorized,false);
+      // Independently exercise inbound ledger mapping, not the outbound rule.
+      // All assignments and GL records belong to this disposable test Company.
+      const permission=await prisma.permission.findUniqueOrThrow({where:{permissionCode:'accounting.synthetic.view'}});
+      await prisma.rolePermission.create({data:{roleId:makerRole.id,permissionId:permission.id}});
+      try{
+        const ledgerAuth={...receiptAuth,permissions:[...receiptAuth.permissions,'accounting.synthetic.view']};
+        const cash=await prisma.glAccount.findUniqueOrThrow({where:{companyId_code:{companyId:company.id,code:'SYN-CASH'}}});
+        const receivable=await prisma.glAccount.create({data:{companyId:company.id,code:'SYN-AR',name:'Synthetic receivable',accountType:'ASSET'}});
+        const inboundRule=await prisma.glRuleRevision.create({data:{companyId:company.id,ruleCode:'SYNTHETIC-RECEIPT',version:1,sourceType:'SYNTHETIC_GENERAL',evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY',syntheticMapping:{debitAccountIds:[cash.id],creditAccountIds:[receivable.id]}}});
+        const period=await prisma.glPeriod.create({data:{companyId:company.id,startDate:new Date('2027-01-01'),endDate:new Date('2027-01-31')}});
+        const selection={periodId:period.id,fixturePostingDate:'2027-01-05'};
+        const fixture={...settlementFixture,paymentId:approvedReceipt.id,mapping:{...settlementFixture.mapping,direction:'INBOUND' as const,revisionId:inboundRule.id,debitAccountId:cash.id,creditAccountId:receivable.id}};
+        const count=()=>Promise.all([prisma.glJournal.count({where:{companyId:company.id}}),prisma.glJournalDraft.count({where:{companyId:company.id}})]);
+        const before=await count();
+        const observed=await readSyntheticSettlementLedgerBoundary(prisma,access,ledgerAuth,fixture,selection);
+        assert.equal(observed.totalDebit,'50.00');assert.equal(observed.totalCredit,'50.00');
+        assert.equal(observed.sourcePaymentId,approvedReceipt.id);assert.equal(observed.ruleRevisionId,inboundRule.id);
+        assert.equal(observed.postingAuthorized,false);assert.equal(observed.bankSettlementVerified,false);
+        const verify=(f=fixture,actor=ledgerAuth)=>verifyCurrentSyntheticSettlementLedgerBoundary(prisma,access,actor,f,selection,observed.reviewPin);
+        assert.equal((await verify()).state,'SYNTHETIC_SETTLEMENT_LEDGER_BOUNDARY_VERIFIED');
+        await assert.rejects(()=>verify({...fixture,projectId:otherProject.id}));
+        await assert.rejects(()=>verify(fixture,{...ledgerAuth,permissions:['finance.ap.view','finance.payment.view','accounting.synthetic.view']}),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+        await assert.rejects(()=>verify({...fixture,mapping:{...fixture.mapping,debitAccountId:receivable.id,creditAccountId:cash.id}}),/BOUNDARY_HOLD/);
+        assert.deepEqual(await count(),before);
+      }finally{
+        await prisma.rolePermission.deleteMany({where:{roleId:makerRole.id,permissionId:permission.id}});
+      }
     }finally{if(receiptSettlementEnv===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=receiptSettlementEnv;}
     await assert.rejects(()=>payments.replaceAllocation(
       {auth:makerAuth},inbound.id,'CLIENT_INVOICE',finalCorrection.clientAllocations[0]!.id,new Decimal('49.00'),randomUUID(),

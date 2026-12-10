@@ -571,7 +571,24 @@ const payrollDraftDelta=[
   "apps/api/src/hr/hr-payroll-readiness-workflow.ts"
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',pr502Integrated,payrollDraftSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),payrollDraftDelta);
-assert.equal(git('diff','--no-renames','--name-only',payrollDraftSuccessor,'HEAD','--',...b4Paths),'');
+const pr503Integrated='798fd3b3c4e2d8cbb70338106faaee7a6a0b51c1';
+assert.equal(git('diff','--no-renames','--name-only',payrollDraftSuccessor,pr503Integrated,'--',...b4Paths),'');
+const settlementLedgerSuccessor='201cff01b2f278e5f6df8f45d99892d7c33307f0';
+const settlementLedgerDelta=[
+  "apps/api/src/accounting/settlement-draft-preview.test.mjs",
+  "apps/api/src/accounting/settlement-draft-preview.ts",
+  "apps/api/src/accounting/settlement-draft-reader.ts",
+  "apps/api/src/accounting/settlement-ledger-boundary.test.mjs",
+  "apps/api/src/accounting/settlement-ledger-boundary.ts",
+  "apps/api/src/finance/finance.integration.spec.ts",
+  "apps/api/src/finance/supplier-payment-evidence.test.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',pr503Integrated,settlementLedgerSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),settlementLedgerDelta);
+const settlementLedgerBound='5139ba9787b999ad88448e4083b004d81b19faf0';
+assert.equal(git('diff','--no-renames','--name-only',settlementLedgerSuccessor,settlementLedgerBound,'--',...b4Paths),'');
+const financeBrowserStartupCorrection='d4491cc335cfdf3e39b89398d0a4f7e5c54e830d';
+assert.deepEqual(git('diff','--no-renames','--name-only',settlementLedgerBound,financeBrowserStartupCorrection,'--',...b4Paths).split('\n').filter(Boolean),['deploy/uat/finance-payment-run-history-browser.mjs']);
+assert.equal(git('diff','--no-renames','--name-only',financeBrowserStartupCorrection,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
