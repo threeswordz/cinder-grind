@@ -271,3 +271,33 @@ test('dated draft location preserves observed leave portions and exact revision 
 });
 
 import './hr-payroll-cost-source.test.mjs';
+import {prepareSyntheticPayrollCostSources} from '../../dist/hr/hr-payroll-cost-source.js';
+
+test('canonical period readback reconciles private employee and Project cost sources before readiness custody',()=>fixture(async f=>{
+ const a=f.employee(),b=f.employee(),p=uuid(),leaveOnly=uuid();
+ const office=f.line(a,{projectId:null,start:480,end:600});
+ f.ot(office);
+ f.line(a,{projectId:p,start:600,end:840});
+ f.line(b,{projectId:p,start:480,end:780});
+ f.leave(a,{projectId:leaveOnly,day:'2026-12-02',portion:'HALF_AM'});
+ const observed=await f.run();
+ assert.equal(observed.state,'COMPANY_PERIOD_INPUTS_ONLY');
+ const cost=prepareSyntheticPayrollCostSources(observed.draftInputs,observed.projectSources);
+ assert.equal(cost.state,'SYNTHETIC_PAYROLL_COST_SOURCE_ONLY');
+ assert.equal(cost.locations.find(x=>x.projectId===p).recordedSubmittedMinutes,540);
+ assert.equal(cost.locations.find(x=>x.projectId===p).observedWorkerCount,2);
+ assert.equal(cost.locations.find(x=>x.projectId===null).actualOvertimeSources,1);
+ assert.equal(cost.locations.find(x=>x.projectId===leaveOnly).approvedLeaveObservations,1);
+ assert.equal(cost.costAllocationAuthorized,false);
+ assert.equal(cost.postingAuthorized,false);
+ const receipt=await f.workflow.capture(f.command);
+ assert.equal(receipt.state,'SYNTHETIC_SOURCE_SNAPSHOT');
+ assert.doesNotMatch(JSON.stringify(receipt),new RegExp([a.employeeId,b.employeeId,p,leaveOnly,'PRIVATE'].join('|')));
+ const drifted=create(f.runWork,async(_tx,actor,s)=>actor===f.command.actorId&&s.companyId===f.companyId,async tx=>{
+  const read=await f.readInputs(tx);
+  assert.equal(read.state,'COMPANY_PERIOD_INPUTS_ONLY');
+  return {...read,projectSources:read.projectSources.map(x=>x.projectId===p?{...x,rawSubmittedMinutes:x.rawSubmittedMinutes+1}:x)};
+ });
+ try{assert.equal((await drifted.capture(f.command)).reason,'PAYROLL_COST_SOURCE_RECONCILIATION_HOLD');}finally{drifted.close();}
+}));
+
