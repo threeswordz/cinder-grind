@@ -8675,11 +8675,34 @@
     "source": "8c566d2d670ea17377d6a945c1b96853b3236d98",
     "tree": "b221f00a93794aa586b1ada517cf3c7ad3fcbfd2",
     "base": "dadbac91358ba42e4bc9fd505d34bee8ca0bc0c3",
-    "status": "DRAFT_AUTOMATIC_FULL_CI_PENDING",
+    "status": "DRAFT_FULL_CI_IN_PROGRESS",
     "number": 508,
     "pr": "https://github.com/threeswordz/cinder-grind/pull/508",
     "retiredHours": 0,
-    "focusedValidation": "Nine exact staged paths readback verified; affected helper and browser registered, native/browser/full CI pending.",
+    "focusedValidation": "Bounded Finance/HR and registered Chromium stages passed. Historical predecessor rehearsal and full run still pending at evidence readback.",
+    "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/48573735423",
+    "stagedSuccessors": [
+      {
+        "package": "HR-04 / ACC-07",
+        "branch": "work-hr-payroll-cost-source-20261210",
+        "source": "73503b7c08eb7c9acf34e7f025091db13b8f62db",
+        "tree": "4536340b64e516e249cfba3556880e06dd25489a",
+        "status": "STAGED_FOCUSED_AND_NATIVE_PASS",
+        "validation": "API build, 49 focused tests, PostgreSQL 17.11 native journey after 231 migrations.",
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7591418244",
+        "retiredHours": 0
+      },
+      {
+        "package": "ACC-04",
+        "branch": "work-bank-statement-continuity-20261210",
+        "source": "753ddd50342a928758b9a728683d885c461d70c7",
+        "tree": "ba6e328a7530aafc24bcb90ed0c14506d14742af",
+        "status": "STAGED_FOCUSED_PASS",
+        "validation": "25 affected bank and CLI tests passed. Consolidated candidate CI admission pending.",
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7591418244",
+        "retiredHours": 0
+      }
+    ],
     "previousCheckpoint": {
       "package": "ACC-04 mapped bank correction and immutable disposition readback",
       "branch": "work-bank-disposition-integrated-20261210",

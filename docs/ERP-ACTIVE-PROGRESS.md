@@ -1,5 +1,15 @@
 # Construction ERP — live countdown to 0 hours
 
+## 10 Dec 2026 SGT — HR and bank successors validated locally
+
+**537.75h remaining** (486.75h across 60 planning rows + 51h reserve), **37.75h to 500h**, zero hours retired in this checkpoint.
+
+- [HR-04 / ACC-07](https://github.com/threeswordz/cinder-grind/commit/73503b7c08eb7c9acf34e7f025091db13b8f62db) preserves employment-revision lineage through the synthetic D13 rehearsal. API build, 49 focused tests and the PostgreSQL 17.11 journey passed.
+- [ACC-04](https://github.com/threeswordz/cinder-grind/commit/753ddd50342a928758b9a728683d885c461d70c7) verifies balance continuity across consecutively pinned synthetic statements. All 25 focused tests passed.
+- [PR #508](https://github.com/threeswordz/cinder-grind/pull/508) passed the affected Finance/HR and Chromium steps. [Full CI](https://github.com/threeswordz/cinder-grind/actions/runs/48573735423) was at the historical predecessor rehearsal at this checkpoint. Independent DEC-022, exact Owner authorization and DEC-053 remain pending.
+
+[Coordinator evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7591418244) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
 ## 10 Dec 2026 SGT — PR #507 governed integration passed; #508 admitted
 
 **540.25h → 537.75h** (486.75h across 60 planning rows + 51h reserve). ACC-04 20.25h → 17.75h; Finance 203h → 200.5h. Gap to 500h **37.75h**. Deadline RED. Distinct mapped reference-correction balance invariance and exact CSV lineage (0.75h), immutable mapped disposition transaction and normalized-alias/fork/replay denial (1h), independent mapped chain tip-only residual and tamper-denial readback (0.75h). Excludes previously retired opening/closing arithmetic, source-pin custody, normalized exception handoff, payment command recovery and settlement mapping. No operational reconciliation, posting, or harness-registration credit.
