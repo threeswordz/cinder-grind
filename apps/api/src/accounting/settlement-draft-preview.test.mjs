@@ -14,6 +14,25 @@ function run(fn){const old=process.env.NODE_ENV;process.env.NODE_ENV='test';try{
 const call=(p=payment,rows=[a,b],back=[a,b,prior],inv=invoices,m=mapping)=>preview(p,rows,back,inv,m);
 test('fully allocated AP draft ties both source populations and uses explicit fixture rule only',()=>run(()=>{const out=call();assert.equal(out.totalDebit,'100.01');assert.equal(out.totalCredit,'100.01');assert.deepEqual(out.lines.map(x=>[x.side,x.accountId,x.amount]),[['DEBIT','D','100.01'],['CREDIT','K','100.01']]);assert.deepEqual(out.source.allocationPins.map(x=>x.allocationId),['A1','A2']);assert.deepEqual(call(payment,[b,a],[prior,b,a]),out);assert.equal(out.postingAuthorized,false);assert.equal(out.journalPosted,false);assert.equal(out.bankSettlementVerified,false);}));
 test('AR requires explicit inbound mapping and admitted invoice basis',()=>run(()=>{const rows=[a,b,prior].map(x=>({...x,kind:'AR'}));const targets=invoices.map((x,i)=>({...x,kind:'AR',basis:i?'CONFIRMED_ISSUED':'LEGACY_APPROVED',basisEvidence:i?issued:legacy}));const p={...payment,direction:'INBOUND'},m={...mapping,direction:'INBOUND'};assert.equal(call(p,rows.slice(0,2),rows,targets,m).source.direction,'INBOUND');assert.throws(()=>call(p,rows.slice(0,2),rows,targets,mapping),/HOLD/);assert.throws(()=>call(p,rows.slice(0,2),rows,targets.map(x=>({...x,basis:'APPROVED'})),m),/HOLD/);}));
+test('AP and AR reconcile the selected payment, other approved allocations and remaining balance per invoice', () => run(() => {
+ const expected = [
+  {invoiceId: 'I1', invoiceAmount: '80.00', selectedPaymentAllocated: '60.01', otherApprovedAllocated: '5.00', approvedAllocated: '65.01', outstandingAmount: '14.99'},
+  {invoiceId: 'I2', invoiceAmount: '40.00', selectedPaymentAllocated: '40.00', otherApprovedAllocated: '0.00', approvedAllocated: '40.00', outstandingAmount: '0.00'},
+ ];
+ const ap = call(payment, [b, a], [prior, b, a], [...invoices].reverse());
+ assert.deepEqual(ap.invoiceBalances, expected);
+ const receipts = [a, b, prior].map(row => ({...row, kind: 'AR'}));
+ const receivables = invoices.map(row => ({...row, kind: 'AR', basis: 'CONFIRMED_ISSUED', basisEvidence: issued}));
+ const ar = call({...payment, direction: 'INBOUND'}, receipts.slice(0, 2), receipts, receivables, {...mapping, direction: 'INBOUND'});
+ assert.deepEqual(ar.invoiceBalances, expected);
+ assert.equal(ar.bankSettlementVerified, false);
+ const corrected = call(payment, [a, b], [a, b, {...prior, amount: '5.01'}], [
+  {...invoices[0], approvedAllocated: '65.02'}, invoices[1],
+ ]);
+ assert.equal(corrected.invoiceBalances[0].outstandingAmount, '14.98');
+ assert.equal(corrected.totalDebit, ap.totalDebit);
+ assert.throws(() => verify(ap.source.reviewPin, corrected), /HOLD/);
+}));
 test('stale, omitted, duplicate and inconsistent source populations hold',()=>run(()=>{for(const [rows,back] of [[[a],[a,b,prior]],[[a,b],[a,b]],[[a,b],[a,b,prior,prior]],[[a,b],[{...a,amount:'60.02'},b,prior]],[[a,{...b,projectId:'Q'}],[a,b,prior]],[[a,b],[a,b,prior,{...a,id:'UNSEEN',amount:'0.01'}]]])assert.throws(()=>call(payment,rows,back),/HOLD/);}));
 test('unapproved, cancelled, maker-checker overlap, wrong scope and nonfixture mapping hold',()=>run(()=>{for(const p of [{...payment,state:'DRAFT'},{...payment,cancelledAt:new Date()},{...payment,checkerId:'M'},{...payment,currencyCode:'USD'},{...payment,amount:'100.02'},{...payment,amount:'100.001'}])assert.throws(()=>call(p),/HOLD/);for(const m of [{...mapping,fixtureOnly:false},{...mapping,companyId:'X'},{...mapping,creditAccountId:'D'}])assert.throws(()=>call(payment,[a,b],[a,b,prior],invoices,m),/HOLD/);}));
 test('non-test activation is denied',()=>{const old=process.env.NODE_ENV;process.env.NODE_ENV='production';try{assert.throws(()=>call(),/HOLD/);}finally{if(old===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=old;}});
