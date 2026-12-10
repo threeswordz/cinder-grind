@@ -2980,6 +2980,14 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(draft.totalCredit,'60.00');
       assert.equal(draft.source.paymentId,winningPayment.id);
       assert.equal(draft.source.allocationPins[0]?.invoiceId,supplierApproved.id);
+      assert.deepEqual(draft.invoiceBalances, [{
+        invoiceId: supplierApproved.id,
+        invoiceAmount: supplierEvidence.invoiceAmount,
+        selectedPaymentAllocated: '60.00',
+        otherApprovedAllocated: '0.00',
+        approvedAllocated: supplierEvidence.approvedAllocated,
+        outstandingAmount: supplierEvidence.outstandingAmount,
+      }]);
       assert.equal(draft.journalPosted,false);
       assert.match(draft.source.reviewPin,/^[a-f0-9]{64}$/);
       const retainedDecision=await prisma.approvalAction.findFirstOrThrow({where:{approvalInstanceId:draft.source.approvalId,action:'APPROVE',paymentDecisionOrder:{not:null}}});
@@ -3307,6 +3315,14 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       const receiptDraft=await readSyntheticSettlementDraft(prisma,access,receiptAuth,{...settlementFixture,paymentId:approvedReceipt.id,mapping:{...settlementFixture.mapping,direction:'INBOUND'}});
       assert.equal(receiptDraft.totalDebit,'50.00');
       assert.equal(receiptDraft.source.allocationPins[0]?.invoiceId,clientApproved.id);
+      assert.deepEqual(receiptDraft.invoiceBalances, [{
+        invoiceId: clientApproved.id,
+        invoiceAmount: '150.00',
+        selectedPaymentAllocated: '50.00',
+        otherApprovedAllocated: '0.00',
+        approvedAllocated: '50.00',
+        outstandingAmount: '100.00',
+      }]);
       assert.equal(receiptDraft.postingAuthorized,false);
       // Independently exercise inbound ledger mapping, not the outbound rule.
       // All assignments and GL records belong to this disposable test Company.

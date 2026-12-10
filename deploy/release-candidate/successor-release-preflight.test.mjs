@@ -588,7 +588,20 @@ const settlementLedgerBound='5139ba9787b999ad88448e4083b004d81b19faf0';
 assert.equal(git('diff','--no-renames','--name-only',settlementLedgerSuccessor,settlementLedgerBound,'--',...b4Paths),'');
 const financeBrowserStartupCorrection='d4491cc335cfdf3e39b89398d0a4f7e5c54e830d';
 assert.deepEqual(git('diff','--no-renames','--name-only',settlementLedgerBound,financeBrowserStartupCorrection,'--',...b4Paths).split('\n').filter(Boolean),['deploy/uat/finance-payment-run-history-browser.mjs']);
-assert.equal(git('diff','--no-renames','--name-only',financeBrowserStartupCorrection,'HEAD','--',...b4Paths),'');
+const settlementLedgerReviewed='cd935da8947aec557bc5d977eaa1a579d088eba8';
+assert.equal(git('diff','--no-renames','--name-only',financeBrowserStartupCorrection,settlementLedgerReviewed,'--',...b4Paths),'');
+const settlementLedgerIntegrated='39c3ff05f6cdf1fa85385f747850d6dfc605874b';
+assert.equal(git('rev-parse',`${settlementLedgerReviewed}^{tree}`),git('rev-parse',`${settlementLedgerIntegrated}^{tree}`));
+const financePayrollSuccessor='63aa9467fca192399b57d84b6de9e680222c53b6';
+const financePayrollDelta=[
+  'apps/api/src/accounting/settlement-draft-preview.test.mjs',
+  'apps/api/src/accounting/settlement-draft-preview.ts',
+  'apps/api/src/finance/finance.integration.spec.ts',
+  'apps/api/src/hr/hr-payroll-draft-inputs.ts',
+  'apps/api/src/hr/hr-payroll-period-input.test.mjs',
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',settlementLedgerIntegrated,financePayrollSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),financePayrollDelta);
+assert.equal(git('diff','--no-renames','--name-only',financePayrollSuccessor,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
