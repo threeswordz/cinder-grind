@@ -12,3 +12,19 @@ test('mapped correction binds both raw CSV and normalized snapshots, preserves u
 test('same normalized facts but changed CSV bytes cannot reuse original statement pins',()=>{const r=input();r.after={...after,bankCsv:after.bankCsv.replaceAll('\n','\r\n')};assert.equal(reconcile(r.after).sourceFingerprint,reconcile(after).sourceFingerprint);assert.equal(review(r).status,'HOLD');const fresh=review(input(before,r.after));assert.equal(fresh.status,'SYNTHETIC_MAPPED_CORRECTION_EVIDENCE');assert.notEqual(fresh.evidenceFingerprint,review(input()).evidenceFingerprint);});
 test('altered monetary facts or removed rows remain held even with freshly computed pins',()=>{for(const b of [{...after,bankCsv:after.bankCsv.replace('OUTBOUND,100,','OUTBOUND,101,')},{...after,bankCsv:after.bankCsv.split('B2,')[0]}])assert.equal(review(input(before,b)).status,'HOLD');});
 test('missing, malformed, swapped pins and no newly matched row denied',()=>{const r=input();for(const v of [{...r,statementPins:{}},{...r,statementPins:{before:r.statementPins.after,after:r.statementPins.before}},{...r,extra:true},input(before,before)])assert.equal(review(v).status,'HOLD');});
+test('reference-only corrections preserve the declared opening and closing balance facts',()=>{
+ const balances={openingSatang:'9007199254741093',closingSatang:'0'};
+ const prior={...before,statementBalances:balances};
+ const revised={...after,statementBalances:{...balances}};
+ const ok=review(input(prior,revised));
+ assert.equal(ok.status,'SYNTHETIC_MAPPED_CORRECTION_EVIDENCE');
+ assert.equal(ok.actualReconciliation,false);assert.equal(ok.closeAuthorized,false);
+ const shifted={...after,statementBalances:{openingSatang:'9007199254741094',closingSatang:'1'}};
+ assert.equal(reconcile(shifted).balanceControlStatus,'MATCHED');
+ for(const [a,b] of [[prior,shifted],[prior,after],[before,revised]]){
+  const denied=review(input(a,b));
+  assert.equal(denied.status,'HOLD');
+  assert.equal(denied.issues[0].code,'BANK_MAPPED_CORRECTION_BALANCES_CHANGED');
+  assert.equal(denied.writeCount,0);assert.equal(denied.closeAuthorized,false);
+ }
+});
