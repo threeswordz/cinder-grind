@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 10 Dec 2026 SGT — PR #507 governed integration passed; #508 admitted
+
+**540.25h → 537.75h** (486.75h across 60 planning rows + 51h reserve). ACC-04 20.25h → 17.75h; Finance 203h → 200.5h. Gap to 500h **37.75h**. Deadline RED. Distinct mapped reference-correction balance invariance and exact CSV lineage (0.75h), immutable mapped disposition transaction and normalized-alias/fork/replay denial (1h), independent mapped chain tip-only residual and tamper-denial readback (0.75h). Excludes previously retired opening/closing arithmetic, source-pin custody, normalized exception handoff, payment command recovery and settlement mapping. No operational reconciliation, posting, or harness-registration credit.
+
+[PR #507](https://github.com/threeswordz/cinder-grind/pull/507) · [Full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/48563808950) · [Independent review](https://github.com/threeswordz/cinder-grind/pull/507#issuecomment-7589763718) · [Owner authorization](https://github.com/threeswordz/cinder-grind/pull/507#issuecomment-7589978199) · [Integrated main](https://github.com/threeswordz/cinder-grind/commit/dadbac91358ba42e4bc9fd505d34bee8ca0bc0c3) · [DEC-053 14/14](https://github.com/threeswordz/cinder-grind/actions/runs/48572864942) · [Receipt 16418865790](https://github.com/threeswordz/cinder-grind/actions/runs/48572864942/artifacts/16418865790).
+
+[PR #508](https://github.com/threeswordz/cinder-grind/pull/508) forward-reconciles nine exact AP/AR source files and registers the helper and browser validation in the existing workflow. Full CI and independent review pending. No early forecast credit. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
 ## 10 Dec 2026 SGT — PR #506 governed integration passed
 
 **546.25h → 540.25h** (489.25h across 60 planning rows + 51h reserve). ACC-04 23.75h → 20.25h; HR-05 20h → 17.5h. Finance 206.5h → 203h; HR 84.25h → 81.75h. Gap to 500h **40.25h**. Deadline RED. Distinct bank balance control, cancellation recovery and synthetic correction lineage only; no operational settlement, payroll computation, statutory activation, posting or acceptance credit.
