@@ -227,6 +227,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   };
   const refresh = async (id = invoiceId,scope=projectId) => {
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['v06b-finance-projects', canView, canAr, canAp], exact:true }),
       queryClient.invalidateQueries({ queryKey: ['v06b-client-invoices', scope] }),
       queryClient.invalidateQueries({ queryKey: ['v06b-client-invoice', id] }),
       queryClient.invalidateQueries({ queryKey: ['v06b-client-options', scope] }),

@@ -137,7 +137,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     queryKey: ['finance-projects'],
     queryFn: financeApi.projects,
     enabled: canView,
-    refetchOnWindowFocus: 'always',
+    retry:false, refetchOnMount:'always', refetchOnWindowFocus: 'always',
   });
 
   useEffect(() => {
@@ -185,7 +185,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     queryKey: ['finance-supplier-invoices', projectId],
     queryFn: () => financeApi.list(projectId),
     enabled: canView && Boolean(projectId),
-    refetchOnWindowFocus: 'always',
+    retry:false, refetchOnMount:'always', refetchOnWindowFocus: 'always',
   });
 
   useEffect(() => {
@@ -229,7 +229,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
     queryKey: ['finance-supplier-invoice', invoiceId],
     queryFn: () => financeApi.detail(invoiceId),
     enabled: canView && Boolean(invoiceId),
-    refetchOnWindowFocus: 'always',
+    retry:false, refetchOnMount:'always', refetchOnWindowFocus: 'always',
   });
 
   const workflows = useQuery({
@@ -273,6 +273,7 @@ export function FinanceWorkspace({ permissions, initialProjectId, initialInvoice
 
   const refreshInvoice = async (id = invoiceId,scope=projectId) => {
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['finance-projects'], exact:true }),
       queryClient.invalidateQueries({
         queryKey: ['finance-supplier-invoice', id],
       }),

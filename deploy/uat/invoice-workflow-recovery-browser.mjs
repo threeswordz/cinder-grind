@@ -107,7 +107,9 @@ try{
   const first=facts.requests[0];assert.equal(first.kind,kind);assert.equal(first.action,action);assert.equal(first.body.expectedReviewPin,'a'.repeat(64));assert.ok(first.body.actionKey);
   if(action==='submit'){assert.equal(first.body.workflowCode,'SYN-WF');await call('advance');}
   else assert.equal(first.body.comment,null);
-  await button(refresh);await idle();await seen(action==='reject'?'REJECTED':'APPROVED');await ready(retry);
+  const readsBefore=(await state()).projectReads;
+  await button(refresh);await until(async()=>(await state()).projectReads>readsBefore,'Refresh did not recheck Project access');await idle();await seen(action==='reject'?'REJECTED':'APPROVED');await ready(retry);
+  assert.deepEqual((await state()).requests,[first]);
   await select('Project','SYN-B · Beta');await idle();await gone(retry);
   await select('Project','SYN-A · Alpha');await idle();await ready(retry);
   await call('remount',false);await until(async()=>await call('renderedAuthority')===false,'Permission remount incomplete');await idle();await seen('An invoice action is unconfirmed');assert.equal(await enabled(retry),false);

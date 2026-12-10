@@ -178,26 +178,31 @@ function postAction<T>(path: string, body: Record<string, unknown>) {
 }
 
 export const financeApi = {
-  projects: () => apiRequest<Data<FinanceProject[]>>('/finance/projects'),
+  projects: () => apiRequest<Data<FinanceProject[]>>('/finance/projects', {cache:'no-store'}),
   workflows: () =>
     apiRequest<Data<FinanceWorkflow[]>>(
       '/finance/supplier-invoice-workflow-options',
+      {cache:'no-store'},
     ),
   options: (projectId: string) =>
     apiRequest<Data<SupplierInvoiceOptions>>(
       '/finance/projects/' + projectId + '/supplier-invoice-options',
+      {cache:'no-store'},
     ),
   invoiceOptions: (invoiceId: string) =>
     apiRequest<Data<SupplierInvoiceOptions>>(
       '/finance/supplier-invoices/' + invoiceId + '/options',
+      {cache:'no-store'},
     ),
   list: (projectId: string) =>
     apiRequest<Data<SupplierInvoiceListItem[]>>(
       '/finance/projects/' + projectId + '/supplier-invoices',
+      {cache:'no-store'},
     ),
   detail: (invoiceId: string) =>
     apiRequest<Data<SupplierInvoiceDetail>>(
       '/finance/supplier-invoices/' + invoiceId,
+      {cache:'no-store'},
     ),
   create: (
     projectId: string,

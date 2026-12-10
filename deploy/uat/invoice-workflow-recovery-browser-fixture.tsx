@@ -11,13 +11,13 @@ const projects=[{id:'project-a',projectCode:'SYN-A',projectName:'Alpha',isActive
 const supplier={id:'supplier',supplierCode:'SYN-S',supplierName:'Supplier'},customer={id:'customer',customerCode:'SYN-C',customerName:'Customer'};
 const workflow={id:'workflow',workflowCode:'SYN-WF',workflowName:'Synthetic workflow'},actor={id:'maker',displayName:'Synthetic maker'},checker={id:'checker',displayName:'Synthetic checker'},csrf='synthetic-invoice';
 const ts='2026-12-10T00:00:00Z',pin='a'.repeat(64);
-let client,kind='supplier',action='submit',row,requests=[],commits=0,mode='normal',transportError='',release=null,permissions=[],mountId=0,original=null;
+let client,kind='supplier',action='submit',row,requests=[],commits=0,mode='normal',transportError='',release=null,permissions=[],mountId=0,original=null,projectReads=0;
 const response=(data,status=200,detail='Synthetic denial')=>new Response(JSON.stringify(status===200?{data}:{code:'SYN_DENIED',detail}),{status,headers:{'content-type':'application/json','cache-control':'private, no-store'}});
 const has=a=>permissions.includes('finance.'+kind+'_invoice.'+a);
 function approval(state){return {id:'approval',approvalState:state,currentStepNo:state==='SUBMITTED'?1:null,startedAt:ts,completedAt:state==='SUBMITTED'?null:ts,workflow,actions:[]};}
 function advance(state,p){row.state=state;row.reviewPin=p.repeat(64);row.approvalInstanceId='approval';row.approvalInstance=approval(state);row.submittedAt=ts;row.submittedBy=actor;if(state==='APPROVED'){row.approvedAt=ts;row.approvedBy=checker;}if(state==='REJECTED'){row.rejectedAt=ts;row.rejectedBy=checker;}}
 function start(k,a){
- kind=k;action=a;client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});requests=[];commits=0;mode='normal';transportError='';release=null;original=null;
+ kind=k;action=a;client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});requests=[];commits=0;mode='normal';transportError='';release=null;original=null;projectReads=0;
  row={id:kind+'-invoice',companyId:'company',projectId:'project-a',project:projects[0],currencyCode:'THB',totalAmount:'100.00',state:'DRAFT',reviewPin:pin,approvalInstanceId:null,approvalInstance:null,invoiceDate:ts,dueDate:null,createdAt:ts,updatedAt:ts,createdBy:actor,submittedAt:null,submittedBy:null,approvedAt:null,approvedBy:null,rejectedAt:null,rejectedBy:null,rejectionReason:null,_count:{items:1},...(kind==='supplier'?{supplierId:supplier.id,supplier,supplierInvoiceNumber:'SYN-SI',supplierReference:'SYN-REF'}:{customerId:customer.id,customer,clientInvoiceNumber:'SYN-CI'}),items:[{id:'line',companyId:'company',projectId:'project-a',lineNo:1,description:'Synthetic line',amount:'100.00',...(kind==='supplier'?{supplierInvoiceId:kind+'-invoice',purchaseOrderLineId:null,goodsReceiptItemId:null,wbsId:null,costCodeId:null,wbs:null,costCode:null,purchaseOrderLine:null,goodsReceiptItem:null}:{clientInvoiceId:kind+'-invoice'})}]};
  if(action!=='submit')advance('SUBMITTED','a');
  remount(true);
@@ -30,7 +30,8 @@ window.fetch=async(url,opts={})=>{
   if(opts.credentials!=='include')throw Error('Unexpected credentials');
   if(!has('view'))return response(null,403);
   if(method==='GET'){
-   if(path===(kind==='supplier'?'/finance/projects':'/finance/client-invoice-projects'))return response(projects);
+   if(opts.cache!=='no-store')throw Error('Finance read must bypass HTTP cache: '+path);
+   if(path===(kind==='supplier'?'/finance/projects':'/finance/client-invoice-projects')){projectReads++;return response(projects);}
    if(path==='/finance/'+kind+'-invoice-workflow-options')return has('submit')?response([workflow]):response(null,403);
    for(const p of projects){
     if(path==='/finance/projects/'+p.id+'/'+kind+'-invoice-options')return response(options());
@@ -66,5 +67,5 @@ function locationOf(kind,label,index=0){
  if(!el||el.disabled||el.getAttribute('aria-disabled')==='true'||el.closest('.Mui-disabled'))return null;
  el.scrollIntoView({block:'center',inline:'center'});const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,top=document.elementFromPoint(x,y);return r.width&&r.height&&top&&(top===el||el.contains(top))?{x,y}:null;
 }
-window.__financeRun={start,remount,renderedAuthority:()=>document.querySelector('[data-authorized]')?.getAttribute('data-authorized')==='true',activeLabel:'',activeIndex:0,locationOf,text:()=>norm(document.getElementById('root').textContent),buttonCount:label=>buttons(label).length,buttonEnabled:label=>buttons(label).some(n=>!n.disabled&&n.getAttribute('aria-disabled')!=='true'),selectText:(label,i=0)=>norm(byLabel(label)[i]?.textContent),state:()=>structuredClone({requests,commits,transportError,pending:!!release}),mode:v=>{mode=v;},advance:()=>advance('APPROVED','c'),release:()=>{const fn=release;release=null;fn?.();},diagnostics:()=>({kind,action,transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
+window.__financeRun={start,remount,renderedAuthority:()=>document.querySelector('[data-authorized]')?.getAttribute('data-authorized')==='true',activeLabel:'',activeIndex:0,locationOf,text:()=>norm(document.getElementById('root').textContent),buttonCount:label=>buttons(label).length,buttonEnabled:label=>buttons(label).some(n=>!n.disabled&&n.getAttribute('aria-disabled')!=='true'),selectText:(label,i=0)=>norm(byLabel(label)[i]?.textContent),state:()=>structuredClone({requests,commits,projectReads,transportError,pending:!!release}),mode:v=>{mode=v;},advance:()=>advance('APPROVED','c'),release:()=>{const fn=release;release=null;fn?.();},diagnostics:()=>({kind,action,transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
 start('supplier','submit');
