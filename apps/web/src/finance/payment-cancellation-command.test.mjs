@@ -9,7 +9,7 @@ const input = () => ({...scope, reason: '  Duplicate payment  ', expectedReviewP
 const context = (overrides = {}) => ({...scope, permissions, fresh: true, paymentState: 'APPROVED', cancelledAt: null, ...overrides});
 const receipt = (overrides = {}) => ({data: {
   id: scope.paymentId, projectId: scope.projectId, companyId: scope.companyId,
-  state: 'CANCELLED', cancelledAt, cancellationReason: 'Duplicate payment', reviewPin: 'b'.repeat(64), ...overrides,
+  state: 'CANCELLED', cancelledAt, cancellationReason: 'Duplicate payment', ...overrides,
 }});
 
 test('a lost response is recovered with the original cancellation after a fresh cancelled read', async () => {
@@ -54,7 +54,7 @@ test('only a matching terminal receipt releases custody and sending blocks concu
   await assert.rejects(() => sendCancellation(owner, context(), null, () => 'new', async () => receipt()), /already/);
   resolve(receipt({cancellationReason: 'Other reason'}));
   await assert.rejects(first, /did not confirm/);
-  for (const invalid of [{state: 'APPROVED'}, {cancelledAt: null}, {companyId: 'foreign'}, {reviewPin: 'a'.repeat(64)}]) {
+  for (const invalid of [{state: 'APPROVED'}, {cancelledAt: null}, {companyId: 'foreign'}, {projectId: 'foreign'}]) {
     await assert.rejects(() => sendCancellation(owner, context(), null, () => 'new', async () => receipt(invalid)), /did not confirm/);
     assert.equal(pendingCancellation(owner, scope).command, pending);
   }

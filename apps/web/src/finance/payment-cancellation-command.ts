@@ -11,7 +11,7 @@ type Context = Scope & {
 };
 type Receipt = {data: {
   id: string; companyId: string; projectId: string; state: string;
-  cancelledAt: string | null; cancellationReason: string | null; reviewPin?: string;
+  cancelledAt: string | null; cancellationReason: string | null;
 }};
 const stores = new WeakMap<object, Store>();
 const scopeKey = (scope: Scope) => JSON.stringify([scope.companyId, scope.projectId, scope.paymentId]);
@@ -85,8 +85,7 @@ export async function sendCancellation<R extends Receipt>(
     const row = result?.data;
     if (!row || row.id !== command.paymentId || row.companyId !== command.companyId ||
         row.projectId !== command.projectId || row.state !== 'CANCELLED' || !cancelled(row.cancelledAt) ||
-        row.cancellationReason !== command.reason || !row.reviewPin || !pinPattern.test(row.reviewPin) ||
-        row.reviewPin === command.expectedReviewPin) {
+        row.cancellationReason !== command.reason) {
       throw new Error('The response did not confirm this cancellation. Refresh or retry the original request.');
     }
     confirmed = true;

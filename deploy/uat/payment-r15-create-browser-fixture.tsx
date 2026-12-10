@@ -141,8 +141,9 @@ window.fetch=async(url,options={})=>{
    }
    const m=mode;mode='normal';
    if(m==='lost')return response(null,503,'Synthetic cancellation response lost after commit');
-   if(m==='wrong')return response({...row,cancellationReason:'Different cancellation'});
-   return response(row);
+   const {reviewPin,...receipt}=row;
+   if(m==='wrong')return response({...receipt,cancellationReason:'Different cancellation'});
+   return response(receipt);
   }
   if(method==='GET'&&path.startsWith('/finance/payments/')){
    const row=[...commits.values()].find(x=>x.actor===actor&&x.row.id===path.split('/').at(-1))?.row;
