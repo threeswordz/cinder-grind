@@ -4,11 +4,11 @@ import {DatabaseSync} from 'node:sqlite';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {projectDispositionChains} from './bank-disposition-chain.mjs';
-const sha=/^[a-f0-9]{64}$/;
+import {projectDispositionChains,dispositionIdentity} from './bank-disposition-chain.mjs';
 const key=/^[A-Za-z0-9_-]{1,120}$/;
 const fail=code=>{throw Error(code);};
-export function createOwnedDispositionFixture(reviewCorrection){
+export function createOwnedDispositionFixture(reviewCorrection,mode='normalized'){
+ if(mode!=='normalized'&&mode!=='mapped')return fail('CORRECTION_EVIDENCE_REQUIRED');
  const dir=mkdtempSync(join(tmpdir(),'erp-bank-disposition-'));
  const path=join(dir,'fixture.sqlite');
  let db;
@@ -25,23 +25,24 @@ export function createOwnedDispositionFixture(reviewCorrection){
   record(operationId,input){
    alive();if(typeof operationId!=='string'||!key.test(operationId))return fail('OPERATION_ID_INVALID');
    const r=reviewCorrection(input);
-   if(r?.status!=='SYNTHETIC_CORRECTION_EVIDENCE'||typeof r.beforeFingerprint!=='string'||!sha.test(r.beforeFingerprint)||typeof r.afterFingerprint!=='string'||!sha.test(r.afterFingerprint)||r.beforeFingerprint===r.afterFingerprint||r.actualReconciliation!==false||r.postingAuthorized!==false||r.closeAuthorized!==false||r.productionAuthorized!==false||r.writeCount!==0||!Array.isArray(r.newExactCandidates)||r.newExactCandidates.length===0)return fail('CORRECTION_EVIDENCE_REQUIRED');
+   let identity;try{identity=dispositionIdentity(r,mode);}catch{return fail('CORRECTION_EVIDENCE_REQUIRED');}
+   const {beforePin,afterPin}=identity;
    const evidence=JSON.stringify(r);
    db.exec('BEGIN IMMEDIATE');
    try{
     const old=db.prepare('SELECT before_pin,after_pin,evidence FROM receipt WHERE operation_id=?').get(operationId);
-    if(old){if(old.before_pin!==r.beforeFingerprint||old.after_pin!==r.afterFingerprint||old.evidence!==evidence)fail('OPERATION_REPLAY_CONFLICT');projectDispositionChains(read());db.exec('COMMIT');return {replayed:true,fixtureWrites:0,actualReconciliation:false};}
-    if(db.prepare('SELECT 1 FROM receipt WHERE before_pin=? OR after_pin=?').get(r.beforeFingerprint,r.afterFingerprint))fail('CORRECTION_ALREADY_RECORDED');
-    projectDispositionChains([...read(),{operationId,beforePin:r.beforeFingerprint,afterPin:r.afterFingerprint,evidence:r}]);
-    db.prepare('INSERT INTO receipt(operation_id,before_pin,after_pin,evidence) VALUES(?,?,?,?)').run(operationId,r.beforeFingerprint,r.afterFingerprint,evidence);
+    if(old){if(old.before_pin!==beforePin||old.after_pin!==afterPin||old.evidence!==evidence)fail('OPERATION_REPLAY_CONFLICT');projectDispositionChains(read(),mode);db.exec('COMMIT');return {replayed:true,fixtureWrites:0,actualReconciliation:false};}
+    if(db.prepare('SELECT 1 FROM receipt WHERE before_pin=? OR after_pin=?').get(beforePin,afterPin))fail('CORRECTION_ALREADY_RECORDED');
+    projectDispositionChains([...read(),{operationId,beforePin:beforePin,afterPin:afterPin,evidence:r}],mode);
+    db.prepare('INSERT INTO receipt(operation_id,before_pin,after_pin,evidence) VALUES(?,?,?,?)').run(operationId,beforePin,afterPin,evidence);
     const persisted=db.prepare('SELECT evidence FROM receipt WHERE operation_id=?').get(operationId);
     if(persisted?.evidence!==evidence)fail('FIXTURE_READBACK_MISMATCH');
     db.exec('COMMIT');return {replayed:false,fixtureWrites:1,actualReconciliation:false};
    }catch(e){db.exec('ROLLBACK');throw e;}
   },
   read,
-  chains(){return projectDispositionChains(read());},
-  reopen(){alive();db.close();open();const rows=read();projectDispositionChains(rows);return rows;},
+  chains(){return projectDispositionChains(read(),mode);},
+  reopen(){alive();db.close();open();const rows=read();projectDispositionChains(rows,mode);return rows;},
   close(){if(!closed){closed=true;try{db.close();}finally{rmSync(dir,{recursive:true,force:true});}}},
  };
 }
