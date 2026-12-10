@@ -627,7 +627,23 @@ const correctionDelta=[
 assert.deepEqual(git('diff','--no-renames','--name-only',financePayrollIntegrated,correctionSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),correctionDelta);
 const correctionValidationRegistration='f210938de90b512491f22b6f772583c4d03e8812';
 assert.deepEqual(git('diff','--no-renames','--name-only',correctionSuccessor,correctionValidationRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
-assert.equal(git('diff','--no-renames','--name-only',correctionValidationRegistration,'HEAD','--',...b4Paths),'');
+const correctionReviewed='36ca3f9583d04032bd0efeeeecab621b9d727eba';
+assert.equal(git('diff','--no-renames','--name-only',correctionValidationRegistration,correctionReviewed,'--',...b4Paths),'');
+const correctionIntegrated='cea815720bdf8f2814d3bc1ab2e841ce20adf887';
+assert.equal(git('rev-parse',`${correctionReviewed}^{tree}`),git('rev-parse',`${correctionIntegrated}^{tree}`));
+const mappedBankSuccessor='b5751d67119b1875c5e0459d43126ce363bd7271';
+const mappedBankDelta=[
+  "deploy/uat/bank-disposition-chain.mjs",
+  "deploy/uat/bank-disposition-fixture.mjs",
+  "deploy/uat/bank-disposition-readback.mjs",
+  "deploy/uat/bank-mapped-correction-review.mjs",
+  "deploy/uat/bank-mapped-correction-review.test.mjs",
+  "deploy/uat/bank-mapped-disposition-readback.test.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',correctionIntegrated,mappedBankSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),mappedBankDelta);
+const mappedBankValidation='66856db363ccb119854dff0a06af1b71cb703e7a';
+assert.deepEqual(git('diff','--no-renames','--name-only',mappedBankSuccessor,mappedBankValidation,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
+assert.equal(git('diff','--no-renames','--name-only',mappedBankValidation,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
