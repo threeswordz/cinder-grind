@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {requireFixtureUrl,isDataIntakeFixture} from './data-intake-disposable-target.mjs';
 import {reconcileMappedBankStatement,parseMappedBankCsv} from './bank-statement-intake.mjs';
-import {readSyntheticBankEnvelope,reconcileSyntheticBankPayments} from './bank-reconciliation.mjs';
+import {readSyntheticBankEnvelope} from './bank-reconciliation.mjs';
 import {prepareSyntheticBankExceptionHandoff} from './bank-exception-handoff.mjs';
 import {bindSnapshotHandoff} from './bank-snapshot-handoff-binding.mjs';
 const hold=code=>({status:'HOLD',issues:[{code,side:'snapshot',row:0}],writeCount:0,actualReconciliation:false,postingAuthorized:false,productionAuthorized:false});
@@ -13,13 +13,13 @@ const synthetic=/^SYN_[A-Z0-9_]{1,46}$/u;
 const sha=/^[0-9a-f]{64}$/u;
 function validInput(p,pin){
  const keys=['companyCode','accountCode','currency','projectId','fromDate','toDate','bankCsv','paymentIds'];
+ if(p!=null&&Object.hasOwn(p,'statementBalances'))keys.push('statementBalances');
  if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).length!==keys.length||!keys.every(k=>Object.hasOwn(p,k)))return false;
  if(typeof p.companyCode!=='string'||!synthetic.test(p.companyCode)||typeof p.accountCode!=='string'||!synthetic.test(p.accountCode)||typeof p.projectId!=='string'||!uuid.test(p.projectId))return false;
  if(!Array.isArray(p.paymentIds)||p.paymentIds.length>10000||!p.paymentIds.every(x=>typeof x==='string'&&uuid.test(x))||new Set(p.paymentIds).size!==p.paymentIds.length)return false;
  if(pin!==undefined&&(typeof pin!=='string'||!sha.test(pin)))return false;
- const {companyCode,accountCode,currency,fromDate,toDate,bankCsv}=p;
- const parsed=parseMappedBankCsv(bankCsv,{companyCode,accountCode,currency});
- return parsed.status!=='HOLD'&&reconcileSyntheticBankPayments({companyCode,accountCode,currency,fromDate,toDate,bank:parsed.rows,payments:[]}).status!=='HOLD';
+ const {projectId,paymentIds,...statement}=p;
+ return reconcileMappedBankStatement({...statement,payments:[]}).status!=='HOLD';
 }
 function satang(decimal){
  const s=decimal.toFixed();if(!/^(?:0|[1-9][0-9]{0,15})(?:\.[0-9]{1,2})?$/u.test(s))return null;
