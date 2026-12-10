@@ -14,8 +14,9 @@ assert.ok(!process.env.DIRECT_URL&&!process.env.XP_MIGRATION_DATABASE_URL,'HR_PA
 assert.ok(process.env.ERP_PG_EXPECTED_DB===name&&process.env.ERP_PG_EXPECTED_ID===identity,'HR_PAYROLL_NATIVE_RUNNER_HOLD');
 const require=createRequire(new URL('../../package.json',import.meta.url));
 const {PrismaClient}=require('@prisma/client');
-const {createOwnedCompanyPeriodPayrollReadinessWorkflow:create}=require('./dist/hr/hr-payroll-canonical-source.js');
+const {createOwnedCompanyPeriodPayrollReadinessWorkflow:create,readSyntheticCompanyPayrollPeriodSources}=require('./dist/hr/hr-payroll-canonical-source.js');
 const {readSyntheticTcjCalendar}=require('./dist/hr/hr-payroll-tcj-calendar.js');
+const {rehearseSyntheticPayrollCostSources}=require('./dist/hr/hr-payroll-cost-rehearsal.js');
 const date=s=>new Date(s+'T00:00:00.000Z');
 const start='2026-12-01',day=date(start);
 const flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false,postingAuthorized:false};
@@ -77,7 +78,7 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
     await tx.hrAttendanceBatch.update({where:{id:batch.id},data:{currentVersion:version}});
     return {batchId:batch.id,revisionId:rev.id,version,lineId:l.id};
    }
-   const pin=await line(ot,project.id);await line(attendance,null);
+   const pin=await line(ot,project.id),officePin=await line(attendance,null);
    async function request(e,kind,projectId){
     const q=await tx.hrWorkRequest.create({data:{companyId:company.id,employeeId:e.id,kind,currentVersion:0}}),id=randomUUID();
     const a=await tx.approvalInstance.create({data:{companyId:company.id,approvalWorkflowId:approvalWorkflow.id,entityType:'HR_WORK_REQUEST_REVISION',entityId:id,currentStepNo:1,approvalState:'SUBMITTED'}});
@@ -89,8 +90,8 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
     return {requestId:q.id,revisionId:id};
    }
    const o=await request(ot,'OVERTIME',project.id),l=await request(leave,'LEAVE',null);
-   await tx.hrActualOvertimeEvidence.create({data:{companyId:company.id,revisionId:o.revisionId,workDate:day,actorUserId:actor.id,requestedMinutes:90,actualMinutes:0,attendancePins:[pin],selectedIntervals:[]}});
-   return {company,foreign,actor,outsider,project,approvalWorkflow,checker,step,ot,leave,attendance,missing,foreignEmployee,l};
+   const actual=await tx.hrActualOvertimeEvidence.create({data:{companyId:company.id,revisionId:o.revisionId,workDate:day,actorUserId:actor.id,requestedMinutes:90,actualMinutes:0,attendancePins:[pin],selectedIntervals:[]}});
+   return {company,foreign,actor,outsider,project,approvalWorkflow,checker,step,ot,leave,attendance,missing,foreignEmployee,l,pin,officePin,actualId:actual.id};
   },{isolationLevel:'Serializable',timeout:30000});
   // Explicit synthetic fixture authority, backed by same-transaction actor and employee readback.
   // Not an approved payroll role/category matrix or session/grant proof.
@@ -112,6 +113,32 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   denied=f.leave.id;
   for(const requestId of [command.requestId,randomUUID()])for(const op of ['capture','verify'])assert.equal((await workflow[op]({...command,requestId})).reason,'PAYROLL_READINESS_DENIED');
   denied=null;
+  const readCostInputs=()=>db.$transaction(async tx=>{
+   await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+   await admit(tx);
+   assert.equal(await company(tx,f.actor.id,command.scope),true);
+   return readSyntheticCompanyPayrollPeriodSources(tx,command.scope,start,
+    scope=>employee(tx,f.actor.id,scope),scope=>member(tx,f.actor.id,scope));
+  },{isolationLevel:'Serializable'});
+  const costInputs=await readCostInputs();
+  assert.equal(costInputs.state,'COMPANY_PERIOD_INPUTS_ONLY');
+  const site={employeeId:f.ot.id,projectId:f.project.id,workDate:start};
+  const choices=[
+   {...site,kind:'ATTENDANCE',sourceId:f.pin.lineId,decision:'HOLD'},
+   {...site,kind:'ACTUAL_OVERTIME',sourceId:f.actualId,decision:'HOLD'},
+   {employeeId:f.attendance.id,projectId:null,workDate:start,kind:'ATTENDANCE',sourceId:f.officePin.lineId,decision:'OBSERVE'},
+  ];
+  const rehearse=choices=>rehearseSyntheticPayrollCostSources(costInputs.draftInputs,costInputs.projectSources,choices);
+  assert.deepEqual(rehearse(choices),{
+   state:'SYNTHETIC_COST_REHEARSAL_RECONCILED',
+   counts:{observedAttendance:1,heldAttendance:1,observedOvertime:0,heldOvertime:1,observedZeroOvertime:0,heldZeroOvertime:1},
+   ...flags,payableInputVerified:false,costAllocationAuthorized:false,
+  });
+  assert.equal(rehearse(choices.map((choice,index)=>index===0?{...choice,sourceId:randomUUID()}:choice)).reason,'SOURCE_DISPOSITION_HOLD');
+  denied=f.leave.id;
+  assert.equal((await readCostInputs()).reason,'PAYROLL_READINESS_DENIED');
+  denied=null;
+  console.log('HR_D13_COST_SOURCE_REHEARSAL_NATIVE_PASS');
   // Database-enforced read-only, not a mock transaction failure.
   let writeError;
   writeProbe=create(db,identity,async(tx,actorId,s)=>{
