@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 10 Dec 2026 SGT — PR #504 governed integration passed
+
+**552.75h → 550.25h** (499.25h across 60 planning rows and 51h reserve). ACC-04 27.75h → 25.25h and Finance 210.5h → 208h. The 2.5h decrease covers persisted synthetic GL period, rule and account checks, exact approval readback, and native AP/AR linkage and denials. Gap to 500h **50.25h**. Deadline RED.
+
+[PR #504](https://github.com/threeswordz/cinder-grind/pull/504) · [Full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/48345429372) · [Independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/504#issuecomment-7579471188) · [Owner authorization](https://github.com/threeswordz/cinder-grind/pull/504#issuecomment-7579674133) · [Integrated main](https://github.com/threeswordz/cinder-grind/commit/39c3ff05f6cdf1fa85385f747850d6dfc605874b) · [Automatic DEC-053](https://github.com/threeswordz/cinder-grind/actions/runs/48502800141) · [Receipt 16380239839](https://github.com/threeswordz/cinder-grind/actions/runs/48502800141/artifacts/16380239839).
+
+The Finance and HR successor combines per-invoice settlement balances with dated payroll sources and exact leave approval lineage. API build and 40 focused tests passed, along with the affected PostgreSQL 17.11 journeys. Full CI is pending on the governed candidate and no estimate was retired for it. [PR #505](https://github.com/threeswordz/cinder-grind/pull/505) · [CI](https://github.com/threeswordz/cinder-grind/actions/runs/48504015328) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
 ## 9 Dec 2026 SGT — PR #503 governed integration PASS; 552.75h remaining
 
 **556.75h → 552.75h provisional** (4h estimated remaining effort retired; 501.75h across 60 planning rows + 51h reserve). HR-04 conditional 50.5→46.5h, residual 52.5→48.5h; HR total 90.75→86.75h. Distinct employee/day payroll draft preparation and observed-location calendar reconciliation, no previously retired source-collection credit, actual pay calculation or formal acceptance. Gap to 500h: **52.75h**. Deadline RED.
