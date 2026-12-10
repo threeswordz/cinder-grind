@@ -144,6 +144,37 @@ test('employee-level draft input preserves exact sources and exposes unresolved 
  assert.ok(draft.rows.find(r=>r.employeeId===b.employeeId).days.every(d=>d.reviewReasons.includes('NO_RECORDED_EMPLOYMENT_WINDOW')&&d.payableInput==='NOT_VERIFIED'));assert.doesNotMatch(JSON.stringify(draft),/PRIVATE/);
 }));
 
+test('dated draft preserves the exact leave approval lineage across revisions', () => fixture(async f => {
+ const worker = f.employee();
+ const previous = f.leave(worker, {projectId: null, portion: 'FULL_DAY'});
+ const current = f.leave(worker, {
+  projectId: null, requestId: previous.requestId, version: 2, operation: 'CORRECTION', portion: 'HALF_PM',
+ });
+ const out = await f.run();
+ assert.equal(out.state, 'COMPANY_PERIOD_INPUTS_ONLY');
+ const date = period.start;
+ const [joined] = reconcileSyntheticDraftCalendar(out.draftInputs, [
+  {projectId: null, date, kind: 'WORK_DAY', revisionId: uuid()},
+ ]).rows;
+ const observations = joined.days[0].locations[0].leaveObservations;
+ for (const [source, version, approved] of [[previous, 1, false], [current, 2, true]]) {
+  const row = observations.find(item => item.requestRevisionId === source.requestRevisionId);
+  assert.equal(row.requestId, source.requestId);
+  assert.equal(row.approvalId, source.approvalId);
+  assert.equal(row.version, version);
+  assert.equal(row.currentVersion, 2);
+  assert.equal(row.currentApprovedNonCancellation, approved);
+ }
+ assert.equal((await f.workflow.capture(f.command)).state, 'SYNTHETIC_SOURCE_SNAPSHOT');
+ const replacement = uuid();
+ f.db.prepare('UPDATE approval_instances SET id = ? WHERE id = ?').run(replacement, current.approvalId);
+ f.db.prepare('UPDATE hr_work_request_revisions SET approval_instance_id = ? WHERE id = ?').run(replacement, current.requestRevisionId);
+ assert.equal((await f.workflow.verify(f.command)).reason, 'PAYROLL_READINESS_SOURCE_CHANGED');
+ const refreshed = await f.run();
+ assert.equal(refreshed.draftInputs.rows[0].days[0].locationSources[0].leaveObservations
+  .find(row => row.requestRevisionId === current.requestRevisionId).approvalId, replacement);
+}));
+
 test('synthetic employee-day draft preserves distinct location minutes and flags impossible recorded actual totals without authorizing pay',()=>{
  const employeeId=uuid(),revisionId=uuid(),site=uuid(),date=period.start;
  const roster=[{employeeId}],windows=[{employeeId,revisionId,startDate:date,endDate:null}];
@@ -181,7 +212,10 @@ test('synthetic employee-day draft preserves distinct location minutes and flags
 
 test('dated draft location preserves observed leave portions and exact revision state without assigning pay',()=>{
  const employeeId=uuid(),revisionId=uuid(),site=uuid(),date=period.start;
- const make=(projectId,leavePortion,operation,approvalState,currentRevisionObserved)=>({employeeId,workDate:date,projectId,requestRevisionId:uuid(),employmentRevisionId:revisionId,leavePortion,operation,approvalState,currentRevisionObserved});
+ const make=(projectId,leavePortion,operation,approvalState,currentRevisionObserved)=>({
+  employeeId,workDate:date,projectId,requestId:uuid(),requestRevisionId:uuid(),version:currentRevisionObserved?2:1,currentVersion:2,
+  employmentRevisionId:revisionId,approvalId:uuid(),leavePortion,operation,approvalState,currentRevisionObserved,
+ });
  const approved=make(site,'HALF_AM','REQUEST','APPROVED',true);
  const historical=make(site,'FULL_DAY','REQUEST','APPROVED',false);
  const cancellation=make(null,'HALF_PM','CANCELLATION','APPROVED',true);
@@ -189,11 +223,13 @@ test('dated draft location preserves observed leave portions and exact revision 
  const draft=prepareSyntheticPayrollDraftInputs(period,[{employeeId}],[{employeeId,revisionId,startDate:date,endDate:null}],[],[],[],[pending,cancellation,historical,approved]);
  const day=draft.rows[0].days[0],siteRows=day.locationSources.find(x=>x.projectId===site).leaveObservations,officeRows=day.locationSources.find(x=>x.projectId===null).leaveObservations;
  const find=(rows,l)=>rows.find(x=>x.requestRevisionId===l.requestRevisionId);
- assert.deepEqual(find(siteRows,approved),{requestRevisionId:approved.requestRevisionId,employmentRevisionId:revisionId,leavePortion:'HALF_AM',currentRevisionObserved:true,operation:'REQUEST',approvalState:'APPROVED',currentApprovedNonCancellation:true});
+ assert.deepEqual(find(siteRows,approved),{requestId:approved.requestId,requestRevisionId:approved.requestRevisionId,version:2,currentVersion:2,employmentRevisionId:revisionId,approvalId:approved.approvalId,leavePortion:'HALF_AM',currentRevisionObserved:true,operation:'REQUEST',approvalState:'APPROVED',currentApprovedNonCancellation:true});
  assert.equal(find(siteRows,historical).currentApprovedNonCancellation,false);assert.equal(find(siteRows,historical).leavePortion,'FULL_DAY');
  assert.equal(find(officeRows,cancellation).currentApprovedNonCancellation,false);assert.equal(find(officeRows,pending).approvalState,'SUBMITTED');
  assert.deepEqual(day.currentApprovedLeaveRevisionIds,[approved.requestRevisionId]);assert.ok(day.reviewReasons.includes('UNRESOLVED_CURRENT_LEAVE_OBSERVED'));
  const joined=reconcileSyntheticDraftCalendar(draft,[{projectId:null,date,kind:'WORK_DAY',revisionId:uuid()},{projectId:site,date,kind:'HOLIDAY',revisionId:uuid()}]);
  assert.deepEqual(joined.rows[0].days[0].locations.find(x=>x.projectId===site).leaveObservations,siteRows);
+ assert.equal(prepareSyntheticPayrollDraftInputs(period,[{employeeId}],[{employeeId,revisionId,startDate:date,endDate:null}],[],[],[],[{...approved,approvalId:'invalid'}]),null);
+ assert.equal(prepareSyntheticPayrollDraftInputs(period,[{employeeId}],[{employeeId,revisionId,startDate:date,endDate:null}],[],[],[],[{...approved,version:1}]),null);
  assert.equal(day.payableInput,'NOT_VERIFIED');assert.equal(draft.calculationAuthorized,false);assert.equal(joined.postingAuthorized,false);
 });

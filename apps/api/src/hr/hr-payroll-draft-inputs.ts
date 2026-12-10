@@ -7,7 +7,19 @@ type Submitted=Attendance&{recordedMinutes:number;sourceProjectId:string|null;st
 type Pending=Attendance&{projectId:string|null;state:string};
 type ActualOvertime={actualEvidenceId:string;employmentRevisionId:string;requestRevisionId:string;workDate:string;recordedActualMinutes:number;attendancePins:readonly AttendancePin[]};
 type Overtime={scope:{employeeId:string;projectId:string|null};rows:readonly ActualOvertime[]};
-type Leave=Day&{projectId:string|null;requestRevisionId:string;employmentRevisionId:string;currentRevisionObserved:boolean;operation:string;approvalState:string|null;leavePortion:string|null};
+type Leave = Day & {
+ projectId: string | null;
+ requestId: string;
+ requestRevisionId: string;
+ version: number;
+ currentVersion: number;
+ employmentRevisionId: string;
+ approvalId: string;
+ currentRevisionObserved: boolean;
+ operation: string;
+ approvalState: string | null;
+ leavePortion: string | null;
+};
 const sorted=(v:Iterable<string>)=>[...v].sort();
 const key=(employeeId:string,workDate:string)=>JSON.stringify([employeeId,workDate]);
 const dayValid=(v:string)=>{try{confirmedPayrollPeriod(v);return true;}catch{return false;}};
@@ -49,7 +61,15 @@ export function prepareSyntheticPayrollDraftInputs(period:ReturnType<typeof conf
   for(const p of l.attendancePins){const a=submittedById.get(p.lineId);if(!validPin(p)||!a||usedOtPins.has(p.lineId)||a.batchId!==p.batchId||a.revisionId!==p.revisionId||a.version!==p.version||a.employeeId!==m.scope.employeeId||a.sourceProjectId!==m.scope.projectId||a.workDate!==l.workDate||a.employmentRevisionId!==l.employmentRevisionId)return null;usedOtPins.add(p.lineId);}
   seenOt.add(l.actualEvidenceId);g.overtime.push({actualEvidenceId:l.actualEvidenceId,requestRevisionId:l.requestRevisionId,employmentRevisionId:l.employmentRevisionId,workDate:l.workDate,recordedActualMinutes:l.recordedActualMinutes,attendancePins:l.attendancePins.map(pin).sort(byLine),projectId:m.scope.projectId});
  }
- for(const l of leave){const g=get(l.employeeId,l.workDate,l.employmentRevisionId),k=JSON.stringify([l.requestRevisionId,l.workDate]);if(!g||!id(l.requestRevisionId)||seenLeave.has(k)||!location(l.projectId)||!['FULL_DAY','HALF_AM','HALF_PM'].includes(l.leavePortion??''))return null;seenLeave.add(k);g.leave.push(l);}
+ for (const l of leave) {
+  const g = get(l.employeeId, l.workDate, l.employmentRevisionId);
+  const k = JSON.stringify([l.requestRevisionId, l.workDate]);
+  if (!g || ![l.requestId, l.requestRevisionId, l.approvalId].every(id) || seenLeave.has(k) || !location(l.projectId) ||
+      !Number.isSafeInteger(l.version) || !Number.isSafeInteger(l.currentVersion) || l.version < 1 || l.version > l.currentVersion ||
+      l.currentRevisionObserved !== (l.version === l.currentVersion) || !['FULL_DAY','HALF_AM','HALF_PM'].includes(l.leavePortion ?? '')) return null;
+  seenLeave.add(k);
+  g.leave.push(l);
+ }
  const rows=sorted(ids).map(employeeId=>({employeeId,days:days.map(workDate=>{
   const revisionIds=sorted((employeeWindows.get(employeeId)??[]).filter(v=>v.startDate<=workDate&&(v.endDate===null||v.endDate>=workDate)).map(v=>v.revisionId));
   const g=groups.get(key(employeeId,workDate))??{submitted:[],pending:[],overtime:[],leave:[]};
@@ -84,7 +104,8 @@ export function prepareSyntheticPayrollDraftInputs(period:ReturnType<typeof conf
     // Preserve the observed portion and revision at its own location, including
     // pending, historical and cancelled evidence. This is not paid leave.
     leaveObservations:g.leave.filter(l=>l.projectId===projectId).map(l=>({
-     requestRevisionId:l.requestRevisionId,employmentRevisionId:l.employmentRevisionId,
+     requestId:l.requestId,requestRevisionId:l.requestRevisionId,version:l.version,currentVersion:l.currentVersion,
+     employmentRevisionId:l.employmentRevisionId,approvalId:l.approvalId,
      leavePortion:l.leavePortion,currentRevisionObserved:l.currentRevisionObserved,
      operation:l.operation,approvalState:l.approvalState,
      currentApprovedNonCancellation:approved.includes(l),
