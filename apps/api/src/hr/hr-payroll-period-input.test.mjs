@@ -269,3 +269,5 @@ test('dated draft location preserves observed leave portions and exact revision 
  assert.equal(prepareSyntheticPayrollDraftInputs(period,[{employeeId}],[{employeeId,revisionId,startDate:date,endDate:null}],[],[],[],[{...approved,version:1}]),null);
  assert.equal(day.payableInput,'NOT_VERIFIED');assert.equal(draft.calculationAuthorized,false);assert.equal(joined.postingAuthorized,false);
 });
+
+import './hr-payroll-cost-source.test.mjs';
