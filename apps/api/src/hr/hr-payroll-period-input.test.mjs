@@ -303,6 +303,8 @@ test('canonical period readback reconciles private employee and Project cost sou
 
 
 import './hr-payroll-cost-selection.test.mjs';
+import './hr-payroll-cost-conservation.test.mjs';
+import {reconcileSyntheticPayrollCostSelection} from '../../dist/hr/hr-payroll-cost-conservation.js';
 import {reviewSyntheticPayrollCostSelection} from '../../dist/hr/hr-payroll-cost-selection.js';
 test('disposable D13 rehearsal uses canonical period observations and never authorizes payable time',()=>fixture(async f=>{
  const e=f.employee(),p=uuid();
@@ -324,5 +326,11 @@ test('disposable D13 rehearsal uses canonical period observations and never auth
  assert.equal(out.rows.find(x=>x.projectId===null).observedOvertime[0].recordedActualMinutes,0);
  assert.equal(out.costAllocationAuthorized,false);
  assert.equal(out.postingAuthorized,false);
+ const census=prepareSyntheticPayrollCostSources(input.draftInputs,input.projectSources);
+ assert.ok(census);
+ assert.equal(reconcileSyntheticPayrollCostSelection(out,census),true);
+ const tampered=structuredClone(out);
+ tampered.rows.find(x=>x.projectId===null).observedOvertime.pop();
+ assert.equal(reconcileSyntheticPayrollCostSelection(tampered,census),false);
  assert.equal(reviewSyntheticPayrollCostSelection(input.draftInputs,choices.slice(1)),null);
 }));
