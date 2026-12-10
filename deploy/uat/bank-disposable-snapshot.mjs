@@ -4,6 +4,7 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {requireFixtureUrl,isDataIntakeFixture} from './data-intake-disposable-target.mjs';
 import {reconcileMappedBankStatement,parseMappedBankCsv} from './bank-statement-intake.mjs';
+import {reconcileMappedBankStatementSeries} from './bank-statement-continuity.mjs';
 import {readSyntheticBankEnvelope} from './bank-reconciliation.mjs';
 import {prepareSyntheticBankExceptionHandoff} from './bank-exception-handoff.mjs';
 import {bindSnapshotHandoff} from './bank-snapshot-handoff-binding.mjs';
@@ -25,11 +26,7 @@ function satang(decimal){
  const s=decimal.toFixed();if(!/^(?:0|[1-9][0-9]{0,15})(?:\.[0-9]{1,2})?$/u.test(s))return null;
  const [whole,frac='']=s.split('.');return (BigInt(whole)*100n+BigInt(frac.padEnd(2,'0'))).toString();
 }
-// Internal test seam: only invoked in a read-only repeatable-read transaction after fixture proof.
-export async function readSelectedPaymentSnapshot(tx,p,identity,expectedFingerprint,handoff){
- if(handoff!==undefined&&(typeof expectedFingerprint!=='string'||!sha.test(expectedFingerprint)))return hold('BANK_HANDOFF_PIN_REQUIRED');
- await tx.$executeRaw`SET TRANSACTION READ ONLY`;
- if(!await isDataIntakeFixture(tx,identity))return hold('DISPOSABLE_DATABASE_REQUIRED');
+async function readSelectedPaymentRows(tx,p){
  const company=await tx.company.findFirst({where:{companyCode:p.companyCode,isActive:true,baseCurrencyCode:'THB'},select:{id:true}});
  if(!company)return hold('BANK_SNAPSHOT_SCOPE_UNAVAILABLE');
  const project=await tx.project.findFirst({where:{id:p.projectId,companyId:company.id},select:{id:true}});
@@ -44,6 +41,15 @@ export async function readSelectedPaymentSnapshot(tx,p,identity,expectedFingerpr
   if(amount===null)return hold('BANK_SNAPSHOT_AMOUNT_INVALID');
   payments.push({id:row.id.toUpperCase(),companyCode:p.companyCode,accountCode:p.accountCode,currency:row.currencyCode,date:row.paymentDate.toISOString().slice(0,10),direction:row.paymentDirection,satang:amount,reference:row.reference,state:row.state,cancelled:row.cancelledAt!==null});
  }
+ return payments;
+}
+// Internal test seam: only invoked in a read-only repeatable-read transaction after fixture proof.
+export async function readSelectedPaymentSnapshot(tx,p,identity,expectedFingerprint,handoff){
+ if(handoff!==undefined&&(typeof expectedFingerprint!=='string'||!sha.test(expectedFingerprint)))return hold('BANK_HANDOFF_PIN_REQUIRED');
+ await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+ if(!await isDataIntakeFixture(tx,identity))return hold('DISPOSABLE_DATABASE_REQUIRED');
+ const payments=await readSelectedPaymentRows(tx,p);
+ if(!Array.isArray(payments))return payments;
  const {projectId,paymentIds,...statement}=p;
  const result=reconcileMappedBankStatement({...statement,payments});
  if(result.status==='HOLD')return result;
@@ -65,12 +71,53 @@ export async function prepareDisposableBankExceptionHandoff(input){
 }
 async function runDisposableSnapshot({url,identity,payload,expectedFingerprint},handoff){
  if(!validInput(payload,expectedFingerprint))return hold('BANK_SNAPSHOT_INPUT_INVALID');
+ return withFixtureSnapshot(url,identity,tx=>readSelectedPaymentSnapshot(tx,payload,identity,expectedFingerprint,handoff));
+}
+
+/** Read every explicit statement selection from the same owned PostgreSQL snapshot. */
+export async function reconcileDisposableBankStatementSeries({url,identity,payload,expectedFingerprint}){
+ const keys=['companyCode','accountCode','currency','projectId','fromDate','toDate','statements'];
+ const statementKeys=['fromDate','toDate','bankCsv','paymentIds','statementBalances','expectedFingerprint'];
+ const shaped=(value,fields)=>value&&typeof value==='object'&&!Array.isArray(value)&&
+  Reflect.ownKeys(value).length===fields.length&&fields.every(key=>Object.hasOwn(value,key));
+ if(!shaped(payload,keys)||typeof payload.fromDate!=='string'||typeof payload.toDate!=='string'||
+    !Array.isArray(payload.statements)||!payload.statements.length||
+    (expectedFingerprint!==undefined&&(typeof expectedFingerprint!=='string'||!sha.test(expectedFingerprint))))return hold('BANK_SERIES_SNAPSHOT_INPUT_INVALID');
+ const {companyCode,accountCode,currency,projectId,fromDate,toDate,statements}=payload;
+ const scope={companyCode,accountCode,currency,projectId};
+ const selections=[];
+ for(const entry of statements){
+  if(!shaped(entry,statementKeys)||typeof entry.expectedFingerprint!=='string'||!sha.test(entry.expectedFingerprint))return hold('BANK_SERIES_SNAPSHOT_INPUT_INVALID');
+  const {expectedFingerprint:statementPin,...statement}=entry;
+  const selection={...scope,...statement};
+  if(!validInput(selection))return hold('BANK_SERIES_SNAPSHOT_INPUT_INVALID');
+  selections.push({selection,statementPin});
+ }
+ return withFixtureSnapshot(url,identity,async tx=>{
+  await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+  if(!await isDataIntakeFixture(tx,identity))return hold('DISPOSABLE_DATABASE_REQUIRED');
+  const canonical=[];
+  for(const {selection,statementPin} of selections){
+   const payments=await readSelectedPaymentRows(tx,selection);
+   if(!Array.isArray(payments))return payments;
+   canonical.push({fromDate:selection.fromDate,toDate:selection.toDate,bankCsv:selection.bankCsv,
+    statementBalances:selection.statementBalances,payments,expectedFingerprint:statementPin});
+  }
+  const result=reconcileMappedBankStatementSeries({companyCode,accountCode,currency,fromDate,toDate,statements:canonical});
+  if(result.status==='HOLD')return result;
+  const snapshotFingerprint=createHash('sha256').update(JSON.stringify(['SYNTHETIC_SELECTED_PAYMENT_SERIES_V1',projectId,result.seriesFingerprint])).digest('hex');
+  if(expectedFingerprint!==undefined&&snapshotFingerprint!==expectedFingerprint)return hold('BANK_SERIES_SNAPSHOT_PIN_MISMATCH');
+  return {...result,snapshotFingerprint,pinStatus:expectedFingerprint===undefined?'CREATED':'MATCHED',snapshotScope:'EXPLICIT_SELECTED_PAYMENT_IDS_ONLY'};
+ });
+}
+
+async function withFixtureSnapshot(url,identity,work){
  try{requireFixtureUrl(url,identity);}catch{return hold('DISPOSABLE_DATABASE_REQUIRED');}
  let db;
  try{
   const require=createRequire(new URL('../../apps/api/package.json',import.meta.url));
   const {PrismaClient}=require('@prisma/client');db=new PrismaClient({datasourceUrl:url,log:[]});
-  return await db.$transaction(tx=>readSelectedPaymentSnapshot(tx,payload,identity,expectedFingerprint,handoff),{isolationLevel:'RepeatableRead'});
+  return await db.$transaction(work,{isolationLevel:'RepeatableRead'});
  }catch{return hold('BANK_SNAPSHOT_UNAVAILABLE');}finally{await db?.$disconnect().catch(()=>{});}
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
