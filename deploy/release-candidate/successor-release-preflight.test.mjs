@@ -601,7 +601,31 @@ const financePayrollDelta=[
   'apps/api/src/hr/hr-payroll-period-input.test.mjs',
 ];
 assert.deepEqual(git('diff','--no-renames','--name-only',settlementLedgerIntegrated,financePayrollSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),financePayrollDelta);
-assert.equal(git('diff','--no-renames','--name-only',financePayrollSuccessor,'HEAD','--',...b4Paths),'');
+const financePayrollReviewed='db71c0785c75da9586ff62e6cfafd25f293cdf9c';
+assert.equal(git('diff','--no-renames','--name-only',financePayrollSuccessor,financePayrollReviewed,'--',...b4Paths),'');
+const financePayrollIntegrated='4dabddc8a395e4878f529b67a36e794ab627b849';
+assert.equal(git('rev-parse',`${financePayrollReviewed}^{tree}`),git('rev-parse',`${financePayrollIntegrated}^{tree}`));
+const correctionSuccessor='ca3ed17bdc78b14bea0c8dbdd01d34338add59ca';
+const correctionDelta=[
+  "apps/api/src/finance/finance.integration.spec.ts",
+  "apps/api/src/hr/hr-payroll-period-input.test.mjs",
+  "apps/api/src/hr/hr-payroll-period-native-r15.test.mjs",
+  "apps/api/src/hr/hr-payroll-readiness-workflow.ts",
+  "apps/web/src/finance/PaymentFinanceWorkspace.tsx",
+  "apps/web/src/finance/payment-cancellation-command.test.mjs",
+  "apps/web/src/finance/payment-cancellation-command.ts",
+  "deploy/uat/bank-disposable-handoff.test.mjs",
+  "deploy/uat/bank-disposable-native.test.mjs",
+  "deploy/uat/bank-disposable-snapshot.mjs",
+  "deploy/uat/bank-disposable-snapshot.test.mjs",
+  "deploy/uat/bank-snapshot-handoff-binding.mjs",
+  "deploy/uat/bank-statement-intake.mjs",
+  "deploy/uat/bank-statement-intake.test.mjs",
+  "deploy/uat/payment-r15-create-browser-fixture.tsx",
+  "deploy/uat/payment-r15-create-browser.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',financePayrollIntegrated,correctionSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),correctionDelta);
+assert.equal(git('diff','--no-renames','--name-only',correctionSuccessor,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
