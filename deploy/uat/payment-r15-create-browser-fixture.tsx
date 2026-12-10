@@ -10,10 +10,11 @@ const company=id('1'),a=id('2'),b=id('3'),supplierId=id('4'),invoiceId=id('5'),m
 const projects=[{id:a,projectCode:'SYN-A',projectName:'Alpha',isActive:true},{id:b,projectCode:'SYN-B',projectName:'Beta',isActive:true}];
 const supplier={id:supplierId,supplierCode:'SYN-S',supplierName:'Supplier'};
 const invoice={id:invoiceId,supplierId,supplierInvoiceNumber:'SYN-INV',supplierReference:'REF',currencyCode:'THB',totalAmount:'500.00'};
-const full=['finance.payment.view','finance.payment.create','finance.payment.edit'];
+const full=['finance.payment.view','finance.payment.create','finance.payment.edit','finance.payment.cancel'];
 const root=createRoot(document.getElementById('root'));
 let client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}}),mountId=0,actor='maker',permissions=full,mode='normal',transportError='',release=null,hideOptions=false,denyProjects=false;
 const requests=[],paymentReads=[],commits=new Map(),correctionRequests=[],corrections=new Map(),headerRequests=[],allocationRequests=[],allocationCommands=new Map();
+const cancellationRequests=[],cancellations=new Map();
 const headerPin='a'.repeat(64),nextHeaderPin='b'.repeat(64);
 let duplicateRecordedPayment=false;
 const response=(data,status=200,detail='Synthetic denial')=>new Response(JSON.stringify(status===200?{data}:{code:'SYN_DENIED',detail}),{status,headers:{'content-type':'application/json','cache-control':'private, no-store'}});
@@ -122,6 +123,28 @@ window.fetch=async(url,options={})=>{
    row.reference=body.reference;row.paymentDate=body.paymentDate;row.reviewPin=nextHeaderPin;
    return response(row);
   }
+  const cancellation=path.match(/^\/finance\/payments\/([^/]+)\/cancel$/);
+  if(method==='POST'&&cancellation){
+   const [,pid]=cancellation,body=JSON.parse(options.body);
+   cancellationRequests.push({actor,paymentId:pid,body});
+   if(!has('cancel')||new Headers(options.headers).get('X-CSRF-Token')!==csrf)return response(null,403);
+   const row=[...commits.values()].find(x=>x.actor===actor&&x.row.id===pid)?.row;
+   if(!row)return response(null,404);
+   if(JSON.stringify(Object.keys(body).sort())!==JSON.stringify(['actionKey','expectedReviewPin','reason'])||
+      typeof body.actionKey!=='string'||!body.actionKey||typeof body.reason!=='string'||!body.reason.trim())throw Error('Unexpected cancellation payload');
+   const k=actor+':'+body.actionKey,signature=JSON.stringify([pid,body]),previous=cancellations.get(k);
+   if(previous&&previous!==signature)return response(null,409,'Different original cancellation');
+   if(!previous){
+    if(row.state!=='APPROVED'||row.reviewPin!==body.expectedReviewPin)return response(null,409,'Payment changed');
+    row.state='CANCELLED';row.cancelledAt='2026-12-10T10:00:00Z';row.reviewPin='d'.repeat(64);
+    row.cancellationReason=body.reason.trim();cancellations.set(k,signature);
+   }
+   const m=mode;mode='normal';
+   if(m==='lost')return response(null,503,'Synthetic cancellation response lost after commit');
+   const {reviewPin,...receipt}=row;
+   if(m==='wrong')return response({...receipt,cancellationReason:'Different cancellation'});
+   return response(receipt);
+  }
   if(method==='GET'&&path.startsWith('/finance/payments/')){
    const row=[...commits.values()].find(x=>x.actor===actor&&x.row.id===path.split('/').at(-1))?.row;
    return row?response(row):response(null,404);
@@ -138,7 +161,7 @@ function mount(kind='maker',newIdentity=false){
 const norm=v=>(v??'').replace(/\s+/g,' ').trim();
 const byLabel=label=>[...document.querySelectorAll('[role=combobox]')].filter(n=>(n.getAttribute('aria-labelledby')??'').split(' ').some(i=>norm(document.getElementById(i)?.textContent)===label));
 const buttons=label=>[...document.querySelectorAll('#root button')].filter(n=>norm(n.textContent)===label);
-const fields=label=>[...document.querySelectorAll('#root input:not([aria-hidden=true])')].filter(n=>[...(n.labels??[])].some(l=>norm(l.textContent)===label));
+const fields=label=>[...document.querySelectorAll('#root input:not([aria-hidden=true]), #root textarea:not([aria-hidden=true])')].filter(n=>[...(n.labels??[])].some(l=>norm(l.textContent)===label));
 function locationOf(kind,label,index=0){
  let el=kind==='button'?buttons(label)[index]:kind==='select'?byLabel(label)[index]:kind==='field'?fields(label)[index]:null;
  if(kind==='option'){const box=byLabel(window.__financeRun.activeLabel)[window.__financeRun.activeIndex],menu=box?.getAttribute('aria-expanded')==='true'?document.getElementById(box.getAttribute('aria-controls')):null;el=[...(menu?.querySelectorAll('[role=option]')??[])].find(n=>norm(n.textContent)===label);}
@@ -148,8 +171,9 @@ function locationOf(kind,label,index=0){
 }
 window.__financeRun={mount,activeLabel:'',activeIndex:0,locationOf,text:()=>norm(document.getElementById('root').textContent),
  buttonCount:label=>buttons(label).length,buttonEnabled:label=>buttons(label).some(n=>!n.disabled&&n.getAttribute('aria-disabled')!=='true'),selectText:(label,i=0)=>norm(byLabel(label)[i]?.textContent),fieldValue:(label,i=0)=>fields(label)[i]?.value,
- state:()=>structuredClone({requests,paymentReads,headerRequests,correctionRequests,correctionCount:corrections.size,allocationRequests,allocationCommandCount:allocationCommands.size,commits:[...commits.values()].map(x=>({actor:x.actor,id:x.row.id,projectId:x.row.projectId,amount:x.row.amount,allocations:x.row.supplierAllocations.length})),transportError,pending:!!release}),
+ state:()=>structuredClone({requests,paymentReads,headerRequests,correctionRequests,correctionCount:corrections.size,allocationRequests,allocationCommandCount:allocationCommands.size,cancellationRequests,cancellationCount:cancellations.size,commits:[...commits.values()].map(x=>({actor:x.actor,id:x.row.id,projectId:x.row.projectId,amount:x.row.amount,allocations:x.row.supplierAllocations.length})),transportError,pending:!!release}),
  setHeaderPin:(pid,which)=>{const row=[...commits.values()].find(x=>x.actor===actor&&x.row.id===pid)?.row;if(!row)throw Error('Missing synthetic payment');row.reviewPin=which==='first'?headerPin:nextHeaderPin;},
+ approveForCancellation:pid=>{const row=[...commits.values()].find(x=>x.actor===actor&&x.row.id===pid)?.row;if(!row)throw Error('Missing synthetic payment');row.reviewPin='c'.repeat(64);row.state='APPROVED';row.approvedAt='2026-12-10T09:00:00Z';},
  duplicateRecordedPayment:v=>{duplicateRecordedPayment=v;},mode:v=>{mode=v;},hideOptions:v=>{hideOptions=v;},denyProjects:v=>{denyProjects=v;},release:()=>{const fn=release;release=null;fn?.();},
  diagnostics:()=>({actor,permissions,transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
 mount();

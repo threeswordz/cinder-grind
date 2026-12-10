@@ -409,8 +409,10 @@ jobs:
           bash deploy/uat/hr-period-exact-synthetic-native-ci.sh
           node --test apps/web/src/accounting/acc08-lock-receipt-r13.test.mjs
           node --test deploy/recovery/recovery-schedule-preflight.test.mjs deploy/recovery/encrypted-copy-freshness.test.mjs deploy/uat/launch-r14-browser-artifact.test.mjs
+          node --test apps/web/src/finance/payment-cancellation-command.test.mjs deploy/uat/bank-statement-intake.test.mjs deploy/uat/bank-disposable-snapshot.test.mjs deploy/uat/bank-disposable-handoff.test.mjs deploy/uat/bank-snapshot-handoff-binding.test.mjs
           node deploy/uat/finance-payment-run-history-browser.mjs
           node deploy/uat/hr06-r16-office-source-browser.mjs
+          node deploy/uat/payment-r15-create-browser.mjs
       - name: Verify synthetic actors and actual authenticated browser on isolated PostgreSQL
         run: node deploy/uat/prototype-actors-native.mjs
       - name: Verify bounded material HTTP compatibility on unique disposable PostgreSQL

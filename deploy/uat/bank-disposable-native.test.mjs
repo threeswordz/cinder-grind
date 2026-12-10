@@ -58,6 +58,13 @@ test('canonical Payment approval, selected bank reconciliation, foreign scope an
   const receipt=await run();assert.equal(receipt.status,'SYNTHETIC_EXACT_CANDIDATES_ONLY');assert.equal(receipt.totals.matched.inflowSatang,'9007199254740993');assert.equal(receipt.accountAssignmentVerified,false);assert.equal(receipt.statementCompletenessVerified,false);assert.equal(receipt.writeCount,0);
   const expectedFingerprint=receipt.snapshotFingerprint;
   assert.equal((await run({expectedFingerprint})).pinStatus,'MATCHED');
+  const controlled={...payload,statementBalances:{openingSatang:'-100',closingSatang:'9007199254740893'}};
+  const controlledReceipt=await run({payload:controlled});
+  assert.equal(controlledReceipt.balanceControlStatus,'MATCHED');
+  assert.equal(controlledReceipt.statementCompletenessVerified,false);
+  assert.equal((await run({payload:controlled,expectedFingerprint:controlledReceipt.snapshotFingerprint})).pinStatus,'MATCHED');
+  assert.equal((await run({payload:controlled,expectedFingerprint})).issues[0].code,'BANK_SNAPSHOT_PIN_MISMATCH');
+  assert.equal((await run({payload:{...controlled,statementBalances:{openingSatang:'-100',closingSatang:'9007199254740892'}}})).issues[0].code,'BANK_SNAPSHOT_INPUT_INVALID');
   assert.equal((await run({payload:{...payload,projectId:other.id}})).issues[0].code,'BANK_SNAPSHOT_SELECTION_MISMATCH');
   assert.equal((await run({payload:{...payload,paymentIds:[randomUUID()]}})).issues[0].code,'BANK_SNAPSHOT_SELECTION_MISMATCH');
   assert.equal((await run({payload:{...payload,companyCode:'SYN_OTHER'}})).issues[0].code,'BANK_SNAPSHOT_SCOPE_UNAVAILABLE');

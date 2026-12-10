@@ -13,3 +13,14 @@ test('fresh selected snapshot binds handoff without accepting caller-supplied ro
  assert.equal((await read(fixture(),payload,identity,undefined,{review})).issues[0].code,'BANK_HANDOFF_PIN_REQUIRED');
  assert.equal((await prepare({payload,identity,expectedFingerprint:undefined})).issues[0].code,'BANK_HANDOFF_PIN_REQUIRED');
 });
+test('exception handoff retains the verified arithmetic check with the exact snapshot', async () => {
+ const withBalances = {...payload, statementBalances: {openingSatang: '-20', closingSatang: '80'}};
+ const initial = await read(fixture(), withBalances, identity);
+ const review = {sourceFingerprint: initial.sourceFingerprint, referrals: [{side: 'bank', row: 1}, {side: 'payments', row: 1}]};
+ const result = await read(fixture(), withBalances, identity, initial.snapshotFingerprint, {review});
+ assert.equal(result.status, 'SYNTHETIC_HANDOFF_PREPARED');
+ assert.equal(result.balanceControlStatus, 'MATCHED');
+ assert.equal(result.statementCompletenessVerified, false);
+ assert.equal(result.closeAuthorized, false);
+ assert.equal((await read(fixture(), payload, identity, initial.snapshotFingerprint, {review})).issues[0].code, 'BANK_SNAPSHOT_PIN_MISMATCH');
+});

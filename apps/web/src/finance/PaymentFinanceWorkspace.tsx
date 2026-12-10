@@ -24,6 +24,7 @@ import { paymentActionContext, freshPaymentRead, scopedPaymentList, scopedListed
 import { requirePaymentReceipt, subscribeCorrections, pendingCorrectionState, canRetryCorrection, discardCorrection, submitCorrection, readDraftAllocationCapacity, withinDraftAllocationCapacity, formatAllocationMinor, type CorrectionInput } from './payment-command-receipt';
 import { requireDraftHeaderReceipt } from './payment-draft-header-receipt';
 import { subscribeAllocationCommands, pendingAllocationCommand, canRetryAllocationCommand, discardAllocationCommand, sendAllocationCommand, type AllocationInput, type AllocationCommand } from './payment-allocation-command';
+import { canRetryCancellation, discardCancellation, pendingCancellation, sendCancellation, subscribeCancellations, type CancellationCommand, type CancellationInput } from './payment-cancellation-command';
 import {subscribeCreates,pendingCreateState,canSendCreate,discardCreate,submitCreate,type DraftBody,type DraftInput} from './payment-create-custody';
 import {
   PaymentAllocationTarget,
@@ -238,8 +239,18 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const snapshotAllocation=useCallback(()=>pendingAllocationCommand(queryClient,listedPayment?.companyId??'',projectId,paymentId),[queryClient,listedPayment?.companyId,projectId,paymentId]);
   const outstandingAllocation=useSyncExternalStore(subscribeAllocation,snapshotAllocation);
   const pendingAllocation=outstandingAllocation?.command;
+  const cancellationContext = {
+    companyId: scopedDetail?.companyId ?? '', projectId, paymentId, fresh: freshDetail, permissions,
+    paymentState: scopedDetail?.state, cancelledAt: scopedDetail?.cancelledAt,
+  };
+  const subscribeCancellation = useCallback((notify: () => void) => subscribeCancellations(queryClient, notify), [queryClient]);
+  const snapshotCancellation = useCallback(() => pendingCancellation(queryClient, {
+    companyId: listedPayment?.companyId ?? '', projectId, paymentId,
+  }), [queryClient, listedPayment?.companyId, projectId, paymentId]);
+  const outstandingCancellation = useSyncExternalStore(subscribeCancellation, snapshotCancellation);
+  const cancellation = outstandingCancellation?.command;
   const assertReviewedAction = (action: PaymentAction) => {
-    if (pendingCorrection || pendingAllocation || !scopedDetail || !paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy:false,permissions},action)) throw new Error('Payment is no longer available for this action. Reload and review it again.');
+    if (pendingCorrection || pendingAllocation || cancellation || !scopedDetail || !paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy:false,permissions},action)) throw new Error('Payment is no longer available for this action. Reload and review it again.');
     return {projectId,paymentId,id:paymentId,companyId:scopedDetail.companyId};
   };
 
@@ -547,20 +558,20 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   });
 
   const cancelPayment = useMutation({
-    mutationFn: async () => {
-      const expected=assertReviewedAction('cancel');
-      const pin = scopedDetail?.reviewPin;
-      if (!pin) throw new Error('Payment review evidence is unavailable. Reload before acting.');
-      const signature = 'cancel:' + paymentId + ':' + cancellationReason + ':' + pin;
-      const result = await paymentApi.cancel(
-        paymentId,
-        actionKey(signature),
-        cancellationReason,
-        pin,
-      );
-      requirePaymentReceipt(result,expected);
-      clearActionKey(signature);
-      return result;
+    mutationFn: (request: ({mode: 'NEW'} | {mode: 'RETRY'; command: CancellationCommand}) & {projectId: string; paymentId: string}) => {
+      if (request.projectId !== projectId || request.paymentId !== paymentId) throw new Error('Payment selection changed. Review it again.');
+      let input: CancellationInput | null = null;
+      if (request.mode === 'RETRY') {
+        if (request.command !== cancellation) throw new Error('The outstanding cancellation changed. Review it again.');
+      } else {
+        const expected = assertReviewedAction('cancel');
+        const pin = scopedDetail?.reviewPin;
+        if (!pin) throw new Error('Payment review evidence is unavailable. Reload before acting.');
+        input = {companyId: expected.companyId, projectId, paymentId, reason: cancellationReason, expectedReviewPin: pin};
+      }
+      return sendCancellation(queryClient, cancellationContext, input, key, command => paymentApi.cancel(
+        command.paymentId, command.actionKey, command.reason, command.expectedReviewPin,
+      ));
     },
     onSuccess: async result => {
       setCancellationReason('');
@@ -595,11 +606,12 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       await Promise.all(result.data.rows.map(row=>refreshPayment(row.id,row.projectId)));
     },
   });
-  const busy = !!outstandingAllocation?.sending || !!outstandingCorrection?.sending || !!outstanding?.sending || !!outstandingCreate?.sending || runSubmit.isPending || createPayment.isPending || saveHeader.isPending || allocationMutation.isPending || replaceAllocation.isPending || workflowAction.isPending || cancelPayment.isPending;
+  const busy = !!outstandingCancellation?.sending || !!outstandingAllocation?.sending || !!outstandingCorrection?.sending || !!outstanding?.sending || !!outstandingCreate?.sending || runSubmit.isPending || createPayment.isPending || saveHeader.isPending || allocationMutation.isPending || replaceAllocation.isPending || workflowAction.isPending || cancelPayment.isPending;
   const currentCreateError=canCreate&&projectReadable&&createPayment.variables?.projectId===projectId?createPayment.error:null;
   const currentAllocationError=canEdit&&projectReadable&&allocationMutation.variables?.projectId===projectId&&allocationMutation.variables?.paymentId===paymentId?allocationMutation.error:null;
   const currentCorrectionError=canEdit&&projectReadable&&replaceAllocation.variables?.command?.projectId===projectId&&replaceAllocation.variables?.command?.paymentId===paymentId?replaceAllocation.error:null;
-  const allowed = (action: PaymentAction) => !pendingCorrection && !pendingAllocation && paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy,permissions},action);
+  const currentCancellationError = canCancel && freshDetail && cancelPayment.variables?.projectId === projectId && cancelPayment.variables?.paymentId === paymentId ? cancelPayment.error : null;
+  const allowed = (action: PaymentAction) => !pendingCorrection && !pendingAllocation && !cancellation && paymentActionContext({projectId,paymentId,row:scopedDetail,fresh:freshDetail,busy,permissions},action);
 
   if (!canView) {
     return (
@@ -661,7 +673,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
         currentAllocationError ||
         currentCorrectionError ||
         workflowAction.error ||
-        cancelPayment.error) && (
+        currentCancellationError) && (
         <Alert severity="error">
           {message(
             currentCreateError ??
@@ -669,7 +681,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
               currentAllocationError ??
               currentCorrectionError ??
               workflowAction.error ??
-              cancelPayment.error,
+              currentCancellationError,
           )}
         </Alert>
       )}
@@ -1153,7 +1165,20 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 </Stack>
               ) : null}
 
-              {current.state === 'APPROVED' && canCancel ? (
+              {cancellation && canRetryCancellation(cancellationContext) ? (
+                <Alert severity="warning">
+                  <Stack spacing={1}>
+                    <Typography variant="body2">The cancellation response is unconfirmed. Refresh the payment or retry the original request.</Typography>
+                    <Button disabled={busy} onClick={() => cancelPayment.mutate({mode: 'RETRY', command: cancellation, projectId, paymentId})}>Retry same cancellation</Button>
+                    <Button disabled={busy} onClick={() => void refreshPayment(current.id, current.projectId)}>Refresh cancellation status</Button>
+                    <Button disabled={busy} onClick={() => {
+                      if (window.confirm('Discard the outstanding cancellation request? A recorded cancellation will remain in effect.') && discardCancellation(queryClient, cancellation)) cancelPayment.reset();
+                    }}>Discard outstanding cancellation</Button>
+                  </Stack>
+                </Alert>
+              ) : null}
+
+              {current.state === 'APPROVED' && canCancel && !cancellation ? (
                 <Stack spacing={2}>
                   <Divider />
                   <TextField
@@ -1171,7 +1196,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                     disabled={
                       !allowed('cancel') || !cancellationReason.trim()
                     }
-                    onClick={() => cancelPayment.mutate()}
+                    onClick={() => cancelPayment.mutate({mode: 'NEW', projectId, paymentId})}
                   >
                     Cancel Approved Payment
                   </Button>

@@ -3110,14 +3110,39 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       (error: unknown) => error instanceof ConflictException,
     );
 
+    const cancellationReview = await payments.get(makerAuth, winningPayment.id);
+    const cancellationKey = randomUUID();
+    const cancellationReason = 'Payment voided and will be re-issued.';
+    await assert.rejects(() => payments.cancel(
+      {auth: makerAuth}, winningPayment.id, cancellationKey, cancellationReason, '0'.repeat(64),
+    ), error => error instanceof ConflictException &&
+      (error.getResponse() as {code?: string}).code === 'PAYMENT_REVIEW_STALE');
     const cancelled = await payments.cancel(
       { auth: makerAuth },
       winningPayment.id,
-      randomUUID(),
-      'Payment voided and will be re-issued.',
+      cancellationKey,
+      cancellationReason,
+      cancellationReview.reviewPin,
     );
     assert.equal(cancelled.state, 'CANCELLED');
+    assert.equal(cancelled.cancellationReason, cancellationReason);
+    assert.notEqual((await payments.get(makerAuth, cancelled.id)).reviewPin, cancellationReview.reviewPin);
     assert.equal(cancelled.supplierAllocations.length, 1);
+    const replayedCancellation = await payments.cancel(
+      {auth: makerAuth}, winningPayment.id, cancellationKey, cancellationReason, cancellationReview.reviewPin,
+    );
+    assert.equal(replayedCancellation.id, cancelled.id);
+    assert.equal(replayedCancellation.cancellationReason, cancelled.cancellationReason);
+    assert.deepEqual(replayedCancellation.cancelledAt, cancelled.cancelledAt);
+    await assert.rejects(() => payments.cancel(
+      {auth: makerAuth}, winningPayment.id, cancellationKey, 'Different reason', cancellationReview.reviewPin,
+    ), error => error instanceof ConflictException &&
+      (error.getResponse() as {code?: string}).code === 'IDEMPOTENCY_KEY_REUSED');
+    const cancellationActions = await prisma.auditLog.findMany({
+      where: {companyId: company.id, entityId: cancelled.id, entityType: 'PAYMENT', action: 'CANCEL'},
+      select: {actorUserId: true, newValues: true},
+    });
+    assert.deepEqual(cancellationActions, [{actorUserId: maker.id, newValues: {reason: cancellationReason}}]);
     await assert.rejects(
       () =>
         prisma.$executeRawUnsafe(

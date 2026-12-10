@@ -6,14 +6,17 @@ import {reconcileSyntheticDraftCalendar} from './hr-payroll-draft-inputs';
 import type {readSyntheticTcjCalendar} from './hr-payroll-tcj-calendar';
 
 type Census={state:string;reason?:string;period?:SourcePeriod;rows?:readonly SourceOnly[];observedRequestDays?:number;currentApprovedRequestDayCoverage?:boolean;sourceCompletenessConfirmed?:boolean;calculationAuthorized:false;exportAuthorized:false};
-type Snapshot={binding:Buffer;source:Buffer};
+type Snapshot={binding:Buffer;source:Buffer;lineageScope:Buffer|undefined};
 const flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false,postingAuthorized:false} as const;
 const hold=(reason:string)=>({state:'HOLD' as const,reason,...flags});
-const receipt=(requestId:string,verifyOnly:boolean)=>Object.freeze({state:verifyOnly?'SYNTHETIC_SOURCE_VERIFIED' as const:'SYNTHETIC_SOURCE_SNAPSHOT' as const,requestId,...flags});
+const receipt=(requestId:string,verifyOnly:boolean,supersedesRequestId?:string)=>Object.freeze({
+ state:verifyOnly?'SYNTHETIC_SOURCE_VERIFIED' as const:'SYNTHETIC_SOURCE_SNAPSHOT' as const,
+ requestId,...(supersedesRequestId===undefined?{}:{supersedesRequestId}),...flags,
+});
 const equal=(a:Buffer,b:Buffer)=>a.length===b.length&&timingSafeEqual(a,b);
 const validScope=(s:CensusScope)=>isCanonicalPayrollId(s.companyId)&&isCanonicalPayrollId(s.employeeId)&&(s.projectId===null||isCanonicalPayrollId(s.projectId));
 
-type ScopedCommand<S>=Readonly<{requestId:string;actorId:string;scope:S;periodStart:string}>;
+type ScopedCommand<S>=Readonly<{requestId:string;actorId:string;scope:S;periodStart:string;supersedesRequestId?:string}>;
 export type SyntheticPayrollReviewPair<Tx,S>=Readonly<{
  makerId:string;
  checkerId:string;
@@ -33,20 +36,29 @@ function createReadinessCustody<Tx,S>(
  if(process.env.NODE_ENV!=='test')throw Error('PAYROLL_ACTIVATION_HOLD');
  const pair=reviewPair&&Object.freeze({...reviewPair});
  if(pair&&(!isCanonicalPayrollId(pair.makerId)||!isCanonicalPayrollId(pair.checkerId)||pair.makerId===pair.checkerId))throw Error('PAYROLL_READINESS_REVIEW_PAIR_INVALID');
- const secret=randomBytes(32),saved=new Map<string,Snapshot>();let closed=false;
+ const secret=randomBytes(32),saved=new Map<string,Snapshot>(),correctedReceipts=new Set<string>();let closed=false;
  const available=()=>!closed&&process.env.NODE_ENV==='test';
  const digest=(domain:string,value:unknown)=>{const bytes=Buffer.from(JSON.stringify(value),'utf8');try{return createHmac('sha256',secret).update(domain).update('\0').update(bytes).digest();}finally{bytes.fill(0);}};
- const close=()=>{closed=true;secret.fill(0);for(const row of saved.values()){row.binding.fill(0);row.source.fill(0);}saved.clear();};
+ const close=()=>{
+  closed=true;
+  secret.fill(0);
+  for(const row of saved.values()){row.binding.fill(0);row.source.fill(0);row.lineageScope?.fill(0);}
+  saved.clear();
+  correctedReceipts.clear();
+ };
  async function resolve(command:ScopedCommand<S>,verifyOnly:boolean){
   if(!available())return hold('PAYROLL_ACTIVATION_HOLD');
-  const {requestId,actorId,periodStart}=command,scope=pin(command.scope);
+  const {requestId,actorId,periodStart,supersedesRequestId}=command,scope=pin(command.scope);
   if(!isCanonicalPayrollId(requestId)||!isCanonicalPayrollId(actorId)||!valid(scope))return hold('PAYROLL_READINESS_SCOPE_INVALID');
   if(pair&&actorId!==(verifyOnly?pair.checkerId:pair.makerId))return hold('PAYROLL_READINESS_DENIED');
+  if(supersedesRequestId!==undefined&&(!pair||!isCanonicalPayrollId(supersedesRequestId)||supersedesRequestId===requestId))return hold('PAYROLL_READINESS_CORRECTION_INVALID');
   let period:SourcePeriod;
   try{period=confirmedPayrollPeriod(periodStart);}catch{return hold('PAYROLL_READINESS_PERIOD_INVALID');}
   if(period.start!==periodStart)return hold('PAYROLL_READINESS_PERIOD_INVALID');
   const actorBinding=pair?[pair.makerId,pair.checkerId]:actorId;
-  const binding=digest('synthetic-readiness-binding-v1',[requestId,actorBinding,...bindingParts(scope),period.start,period.end,period.scheduledPayDate]);
+  const scopedPeriod=[actorBinding,...bindingParts(scope),period.start,period.end,period.scheduledPayDate];
+  const lineageScope=pair?digest('synthetic-readiness-lineage-v1',scopedPeriod):undefined;
+  const binding=digest('synthetic-readiness-binding-v1',[requestId,...scopedPeriod,supersedesRequestId??null]);
   const authorized=async(tx:Tx)=>{
    if(!available()||!await authorize(tx,pair?.makerId??actorId,scope)||!available())return false;
    return !pair||!verifyOnly||await pair.authorizeChecker(tx,actorId,scope)&&available();
@@ -69,19 +81,33 @@ function createReadinessCustody<Tx,S>(
     if(result.state==='HOLD')return hold(result.reason);
     source?.fill(0);source=digest('synthetic-readiness-source-v1',result.value);
     if(!await authorized(tx))return hold('PAYROLL_READINESS_DENIED');
-    return receipt(requestId,verifyOnly);
+    return receipt(requestId,verifyOnly,supersedesRequestId);
    });
    // Never publish before successful transaction completion. A retry can race
    // another capture while the transaction awaits: compare synchronously here.
    if(outcome.state==='HOLD')return outcome;
    if(!available()||!source)return hold('PAYROLL_ACTIVATION_HOLD');
    const prior=saved.get(requestId);
-   if(prior){if(!equal(prior.binding,binding))return hold('PAYROLL_READINESS_REPLAY_MISMATCH');if(!equal(prior.source,source))return hold('PAYROLL_READINESS_SOURCE_CHANGED');return receipt(requestId,verifyOnly);}
+   if(prior){
+    if(!equal(prior.binding,binding))return hold('PAYROLL_READINESS_REPLAY_MISMATCH');
+    if(correctedReceipts.has(requestId))return hold('PAYROLL_READINESS_SUPERSEDED');
+    if(!equal(prior.source,source))return hold('PAYROLL_READINESS_SOURCE_CHANGED');
+    return receipt(requestId,verifyOnly,supersedesRequestId);
+   }
    if(verifyOnly)return hold('PAYROLL_READINESS_RECEIPT_UNAVAILABLE');
    if(saved.size>=128)return hold('PAYROLL_READINESS_CAPACITY_HOLD');
-   saved.set(requestId,{binding:Buffer.from(binding),source:Buffer.from(source)});
-   return receipt(requestId,verifyOnly);
-  }catch{return hold('PAYROLL_READINESS_TRANSACTION_HOLD');}finally{binding.fill(0);source?.fill(0);}
+   // Publish a correction only after reauthorization, full source readback
+   // and successful transaction completion. Each receipt has at most one successor.
+   if(supersedesRequestId!==undefined){
+    const predecessor=saved.get(supersedesRequestId);
+    if(!lineageScope||!predecessor?.lineageScope||!equal(lineageScope,predecessor.lineageScope))return hold('PAYROLL_READINESS_PREDECESSOR_UNAVAILABLE');
+    if(correctedReceipts.has(supersedesRequestId))return hold('PAYROLL_READINESS_CORRECTION_CONFLICT');
+    if(equal(predecessor.source,source))return hold('PAYROLL_READINESS_CORRECTION_UNCHANGED');
+   }
+   saved.set(requestId,{binding:Buffer.from(binding),source:Buffer.from(source),lineageScope:lineageScope&&Buffer.from(lineageScope)});
+   if(supersedesRequestId!==undefined)correctedReceipts.add(supersedesRequestId);
+   return receipt(requestId,verifyOnly,supersedesRequestId);
+  }catch{return hold('PAYROLL_READINESS_TRANSACTION_HOLD');}finally{binding.fill(0);source?.fill(0);lineageScope?.fill(0);}
  }
  return Object.freeze({capture:(command:ScopedCommand<S>)=>resolve(command,false),verify:(command:ScopedCommand<S>)=>resolve(command,true),close});
 }
