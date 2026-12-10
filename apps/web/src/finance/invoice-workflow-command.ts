@@ -5,7 +5,7 @@ export type InvoiceActionCommand = Readonly<InvoiceActionInput & {actionKey:stri
 export type InvoiceActionContext = InvoiceScope & {fresh:boolean;reviewed:boolean;state:string|undefined;reviewPin:string|undefined;approvalId:string|null;permissions:readonly string[]};
 type Entry=Readonly<{command:InvoiceActionCommand;sending:boolean}>;
 type Store={entries:Map<string,Entry>;listeners:Set<()=>void>};
-type Row={id:string;companyId:string;projectId:string;state:string;reviewPin?:string;project:{id:string};supplierId?:string;supplier?:{id:string};customerId?:string;customer?:{id:string};approvalInstanceId:string|null;approvalInstance:{id:string;workflow:{workflowCode:string}}|null;items:readonly {id:string;companyId:string;projectId:string;supplierInvoiceId?:string;clientInvoiceId?:string}[]};
+type Row={id:string;companyId:string;projectId:string;state:string;reviewPin?:string;project:{id:string};supplierId?:string;supplier?:{id:string};customerId?:string;customer?:{id:string};approvalInstanceId:string|null;approvalInstance:{id:string;approvalState:string;workflow:{workflowCode:string}}|null;items:readonly {id:string;companyId:string;projectId:string;supplierInvoiceId?:string;clientInvoiceId?:string}[]};
 const stores=new WeakMap<object,Store>();
 const scopeKey=(s:InvoiceScope)=>JSON.stringify([s.kind,s.companyId,s.projectId,s.invoiceId,s.partyId]);
 const pin=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -22,7 +22,7 @@ export function canRetryInvoiceAction(c:InvoiceActionContext,command:InvoiceActi
 }
 export function discardInvoiceAction(owner:object,command:InvoiceActionCommand){const s=store(owner),k=scopeKey(command),entry=s.entries.get(k);if(entry?.command!==command||entry.sending)return false;s.entries.delete(k);notify(s);return true;}
 function receiptMatches(row:Row|undefined,c:InvoiceActionCommand){
- if(!row||row.id!==c.invoiceId||row.companyId!==c.companyId||row.projectId!==c.projectId||row.project?.id!==c.projectId||!pin(row.reviewPin)||row.reviewPin===c.expectedReviewPin||!row.approvalInstance?.id||row.approvalInstanceId!==row.approvalInstance.id||!Array.isArray(row.items))return false;
+ if(!row||row.id!==c.invoiceId||row.companyId!==c.companyId||row.projectId!==c.projectId||row.project?.id!==c.projectId||!pin(row.reviewPin)||row.reviewPin===c.expectedReviewPin||!row.approvalInstance?.id||row.approvalInstanceId!==row.approvalInstance.id||row.approvalInstance.approvalState!==row.state||!Array.isArray(row.items))return false;
  if(c.kind==='supplier'?(row.supplierId!==c.partyId||row.supplier?.id!==c.partyId):(row.customerId!==c.partyId||row.customer?.id!==c.partyId))return false;
  if(c.action==='submit'?row.approvalInstance.workflow?.workflowCode!==c.argument:row.approvalInstance.id!==c.approvalId)return false;
  if(c.action==='reject'?row.state!=='REJECTED':!['SUBMITTED','APPROVED','REJECTED'].includes(row.state))return false;
