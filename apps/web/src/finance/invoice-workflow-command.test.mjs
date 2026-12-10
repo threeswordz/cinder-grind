@@ -5,7 +5,7 @@ const p='a'.repeat(64),q='b'.repeat(64);
 const scope=(kind='supplier')=>({kind,companyId:'C',projectId:'P',invoiceId:'I',partyId:'V'});
 const context=(kind='supplier',overrides={})=>({...scope(kind),fresh:true,reviewed:true,state:'DRAFT',reviewPin:p,approvalId:null,permissions:['view','submit','approve','reject'].map(a=>'finance.'+kind+'_invoice.'+a),...overrides});
 const input=(kind='supplier',overrides={})=>({...scope(kind),action:'submit',argument:'WF',expectedReviewPin:p,approvalId:null,...overrides});
-const receipt=(kind='supplier',overrides={})=>({data:{id:'I',companyId:'C',projectId:'P',project:{id:'P'},state:'SUBMITTED',reviewPin:q,approvalInstance:{id:'A',workflow:{workflowCode:'WF'}},...(kind==='supplier'?{supplierId:'V',supplier:{id:'V'}}:{customerId:'V',customer:{id:'V'}}),items:[{id:'L',companyId:'C',projectId:'P',[kind==='supplier'?'supplierInvoiceId':'clientInvoiceId']:'I'}],...overrides}});
+const receipt=(kind='supplier',overrides={})=>({data:{id:'I',companyId:'C',projectId:'P',project:{id:'P'},state:'SUBMITTED',reviewPin:q,approvalInstanceId:'A',approvalInstance:{id:'A',workflow:{workflowCode:'WF'}},...(kind==='supplier'?{supplierId:'V',supplier:{id:'V'}}:{customerId:'V',customer:{id:'V'}}),items:[{id:'L',companyId:'C',projectId:'P',[kind==='supplier'?'supplierInvoiceId':'clientInvoiceId']:'I'}],...overrides}});
 for(const kind of ['supplier','client'])test(kind+' lost submit response recovers original command after state/pin advances',async()=>{
  const owner={},draft=input(kind),sent=[];let updates=0;const off=subscribe(owner,()=>updates++);
  await assert.rejects(()=>send(owner,context(kind),draft,()=> 'original',async c=>{sent.push(c);throw Error('lost');}),/lost/);
@@ -36,4 +36,16 @@ test('reject requires a rejected receipt; concurrent send and discard denied',as
  const owner={},c=context('supplier',{state:'SUBMITTED',approvalId:'A'}),i=input('supplier',{action:'reject',argument:null,approvalId:'A'});let resolve;
  const first=send(owner,c,i,()=> 'k',()=>new Promise(done=>{resolve=done;}));const command=pending(owner,scope()).command;assert.equal(discard(owner,command),false);await assert.rejects(()=>send(owner,c,null,()=> 'new',async()=>assert.fail()),/already/);resolve(receipt());await assert.rejects(first,/did not confirm/);
  await send(owner,{...c,state:'REJECTED',reviewPin:q},null,()=>assert.fail(),async()=>receipt('supplier',{state:'REJECTED'}));assert.equal(pending(owner,scope()),undefined);
+});
+
+for(const kind of ['supplier','client'])for(const action of ['submit','approve','reject'])test(`${kind} ${action}: contradictory approval instance receipt cannot release custody`,async()=>{
+ const owner={},scope={kind,companyId:'C',projectId:'P',invoiceId:'I',partyId:'V'};
+ const context={...scope,fresh:true,reviewed:true,state:action==='submit'?'DRAFT':'SUBMITTED',reviewPin:p,approvalId:action==='submit'?null:'A',permissions:['finance.'+kind+'_invoice.view','finance.'+kind+'_invoice.'+action]};
+ const input={...scope,action,argument:action==='submit'?'WF':null,expectedReviewPin:p,approvalId:context.approvalId};
+ const row={id:'I',companyId:'C',projectId:'P',project:{id:'P'},state:action==='reject'?'REJECTED':'SUBMITTED',reviewPin:q,approvalInstanceId:'WRONG',approvalInstance:{id:'A',workflow:{workflowCode:'WF'}},...(kind==='supplier'?{supplierId:'V',supplier:{id:'V'}}:{customerId:'V',customer:{id:'V'}}),items:[]};
+ await assert.rejects(()=>send(owner,context,input,()=> 'original',async()=>({data:row})),/did not confirm/);
+ const command=pending(owner,scope).command;
+ for(const bad of [null,undefined])await assert.rejects(()=>send(owner,context,null,()=>assert.fail('new key'),async()=>({data:{...row,approvalInstanceId:bad}})),/did not confirm/);
+ await send(owner,context,null,()=>assert.fail('new key'),async c=>{assert.equal(c,command);return {data:{...row,approvalInstanceId:'A'}};});
+ assert.equal(pending(owner,scope),undefined);
 });
