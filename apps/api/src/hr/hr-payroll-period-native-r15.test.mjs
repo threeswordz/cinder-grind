@@ -216,6 +216,22 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   checkerEligible=true;revokeDuringRead=false;
   supplied=[revisions[0],{...revisions[1],days:revisions[1].days.map((r,i)=>i===0?{...r,kind:'HOLIDAY'}:r)}];
   assert.equal((await pairedWorkflow.verify(checkerCommand)).reason,'PAYROLL_READINESS_SOURCE_CHANGED');
+  const corrections = [randomUUID(), randomUUID()].map(requestId => ({
+   ...preparation, requestId, supersedesRequestId: preparation.requestId,
+  }));
+  const corrected = await Promise.all(corrections.map(correction => pairedWorkflow.capture(correction)));
+  const admitted = corrected.findIndex(result => result.state === 'SYNTHETIC_SOURCE_SNAPSHOT');
+  assert.notEqual(admitted, -1);
+  const winningCorrection = corrections[admitted];
+  const correctedReceipt = {...receipt(winningCorrection.requestId), supersedesRequestId: preparation.requestId};
+  assert.deepEqual(corrected[admitted], correctedReceipt);
+  assert.equal(corrected[1-admitted].reason, 'PAYROLL_READINESS_CORRECTION_CONFLICT');
+  assert.deepEqual(await pairedWorkflow.capture(winningCorrection), correctedReceipt);
+  assert.deepEqual(await pairedWorkflow.verify({...winningCorrection, actorId: f.checker.id}), {
+   ...correctedReceipt, state: 'SYNTHETIC_SOURCE_VERIFIED',
+  });
+  supplied = revisions;
+  assert.equal((await pairedWorkflow.verify(checkerCommand)).reason, 'PAYROLL_READINESS_SUPERSEDED');
   console.log('HR05_SYNTHETIC_INDEPENDENT_CHECKER_SOURCE_PASS');
   assert.equal(await db.company.count(),2);assert.equal(await db.employee.count(),5);assert.equal(await db.hrActualOvertimeEvidence.count(),1);
   console.log('HR_PAYROLL_R15_OWNED_PERIOD_NATIVE_PASS');
