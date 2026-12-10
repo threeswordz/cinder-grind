@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 10 Dec 2026 SGT — PR #505 governed integration passed
+
+**550.25h → 546.25h** (495.25h across 60 planning rows + 51h reserve). ACC-04 25.25h → 23.75h; HR-04 46.5h → 44h. Finance 208h → 206.5h; HR 86.75h → 84.25h. Gap to 500h **46.25h**. Deadline RED. Distinct invoice balance readback and dated payroll input/calendar reconciliation only; no payroll calculation, operational posting, bank settlement or business acceptance credit.
+
+[PR #505](https://github.com/threeswordz/cinder-grind/pull/505) · [Full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/48504015328) · [Independent review](https://github.com/threeswordz/cinder-grind/pull/505#issuecomment-7582614731) · [Owner authorization](https://github.com/threeswordz/cinder-grind/pull/505#issuecomment-7587225594) · [Integrated main](https://github.com/threeswordz/cinder-grind/commit/4dabddc8a395e4878f529b67a36e794ab627b849) · [DEC-053 14/14](https://github.com/threeswordz/cinder-grind/actions/runs/48554180408) · [Receipt 16409801772](https://github.com/threeswordz/cinder-grind/actions/runs/48554180408/artifacts/16409801772).
+
+[PR #506](https://github.com/threeswordz/cinder-grind/pull/506) forward reconciles the previously focused-tested payroll correction, bank balance and payment cancellation recovery successor; exact source binding and existing CI step registration added. Full candidate CI and independent DEC-022 pending. No forecast credit before governed integration. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
 ## 10 Dec 2026 SGT — PR #504 governed integration passed
 
 **552.75h → 550.25h** (499.25h across 60 planning rows and 51h reserve). ACC-04 27.75h → 25.25h and Finance 210.5h → 208h. The 2.5h decrease covers persisted synthetic GL period, rule and account checks, exact approval readback, and native AP/AR linkage and denials. Gap to 500h **50.25h**. Deadline RED.
