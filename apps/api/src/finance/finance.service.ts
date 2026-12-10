@@ -879,7 +879,7 @@ export class FinanceService {
             supplierInvoiceReviewReplayPayload([workflowCode], expectedReviewPin),
           )
         ) {
-          return this.visibleInvoice(context.auth, invoiceId, tx);
+          return this.workflowReceipt(context.auth, invoiceId, tx);
         }
         if (expectedReviewPin !== undefined && supplierInvoiceReviewPin(current) !== expectedReviewPin) {
           throw new ConflictException({ code: 'SUPPLIER_INVOICE_REVIEW_STALE', detail: 'Refresh and review the current invoice before acting.' });
@@ -944,7 +944,7 @@ export class FinanceService {
           },
           tx,
         );
-        return this.visibleInvoice(context.auth, invoiceId, tx);
+        return this.workflowReceipt(context.auth, invoiceId, tx);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
@@ -972,7 +972,7 @@ export class FinanceService {
             supplierInvoiceReviewReplayPayload([comment ?? ''], expectedReviewPin),
           )
         ) {
-          return this.visibleInvoice(context.auth, invoiceId, tx);
+          return this.workflowReceipt(context.auth, invoiceId, tx);
         }
         if (expectedReviewPin !== undefined && supplierInvoiceReviewPin(current) !== expectedReviewPin) {
           throw new ConflictException({ code: 'SUPPLIER_INVOICE_REVIEW_STALE', detail: 'Refresh and review the current invoice before acting.' });
@@ -1011,7 +1011,7 @@ export class FinanceService {
           },
           tx,
         );
-        return this.visibleInvoice(context.auth, invoiceId, tx);
+        return this.workflowReceipt(context.auth, invoiceId, tx);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
@@ -1039,7 +1039,7 @@ export class FinanceService {
             supplierInvoiceReviewReplayPayload([comment ?? ''], expectedReviewPin),
           )
         ) {
-          return this.visibleInvoice(context.auth, invoiceId, tx);
+          return this.workflowReceipt(context.auth, invoiceId, tx);
         }
         if (expectedReviewPin !== undefined && supplierInvoiceReviewPin(current) !== expectedReviewPin) {
           throw new ConflictException({ code: 'SUPPLIER_INVOICE_REVIEW_STALE', detail: 'Refresh and review the current invoice before acting.' });
@@ -1075,10 +1075,17 @@ export class FinanceService {
           },
           tx,
         );
-        return this.visibleInvoice(context.auth, invoiceId, tx);
+        return this.workflowReceipt(context.auth, invoiceId, tx);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
+  }
+
+  // Workflow replay and fresh success must return the same exact current review
+  // receipt as a scoped GET, without a second transaction or widened access.
+  private async workflowReceipt(auth: AuthenticatedUserContext, invoiceId: string, tx: FinanceDb) {
+    const invoice = await this.visibleInvoice(auth, invoiceId, tx);
+    return { ...invoice, reviewPin: supplierInvoiceReviewPin(invoice) };
   }
 
   private async retainedDecisionEvidence(
