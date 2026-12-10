@@ -12,6 +12,11 @@ export function reviewMappedBankCorrection(input){
  const before=reconcileMappedBankStatement(input.before,{expectedFingerprint:input.statementPins.before});
  const after=reconcileMappedBankStatement(input.after,{expectedFingerprint:input.statementPins.after});
  if(before.status==='HOLD'||after.status==='HOLD')return hold('BANK_MAPPED_CORRECTION_STATEMENT_INVALID');
+ // Balance declarations are monetary source facts, not reference corrections.
+ const priorBalance=input.before.statementBalances, revisedBalance=input.after.statementBalances;
+ if((priorBalance===undefined)!==(revisedBalance===undefined)||
+    (priorBalance!==undefined&&(priorBalance.openingSatang!==revisedBalance.openingSatang||priorBalance.closingSatang!==revisedBalance.closingSatang)))
+  return hold('BANK_MAPPED_CORRECTION_BALANCES_CHANGED');
  const normalize=({companyCode,accountCode,currency,fromDate,toDate,bankCsv,payments})=>({companyCode,accountCode,currency,fromDate,toDate,bank:parseMappedBankCsv(bankCsv,{companyCode,accountCode,currency}).rows,payments});
  const correction=reviewSyntheticCorrection({before:normalize(input.before),after:normalize(input.after),pins:{before:before.sourceFingerprint,after:after.sourceFingerprint}});
  if(correction.status==='HOLD')return correction;
