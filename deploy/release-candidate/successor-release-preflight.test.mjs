@@ -737,8 +737,17 @@ assert.equal(git('rev-parse',`${accountingConsolidated}:.github/workflows/valida
 const priorWorkflow=git('show',accountingConsolidated+':.github/workflows/validate.yml')+'\n';
 const workflowAnchor='          bash deploy/uat/acc06-asset-period-native-ci.sh\n';
 assert.equal(priorWorkflow.split(workflowAnchor).length,2);
-assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),priorWorkflow.replace(workflowAnchor,workflowAnchor+'          NODE_ENV=test node --test deploy/uat/tax-evidence.test.mjs\n'));
-assert.deepEqual(git('diff','--no-renames','--name-only',accountingConsolidated,'HEAD','--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
+const accountingRegistration='216b2c72a2db72a66ff40d68dfa1cc3d06e7cd67';
+assert.equal(git('show',accountingRegistration+':.github/workflows/validate.yml')+'\n',priorWorkflow.replace(workflowAnchor,workflowAnchor+'          NODE_ENV=test node --test deploy/uat/tax-evidence.test.mjs\n'));
+assert.deepEqual(git('diff','--no-renames','--name-only',accountingConsolidated,accountingRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
+const taxBindingSource='1d2bc660a97bdee8823b6293d48e537d388f6bfb';
+const taxBindingPaths=['deploy/uat/tax-source-binding.mjs','deploy/uat/tax-source-binding.test.mjs'];
+assert.deepEqual(git('diff','--no-renames','--name-only',accountingRegistration,taxBindingSource,'--',...b4Paths).split('\n').filter(Boolean).sort(),taxBindingPaths);
+const taxBindingPriorWorkflow=git('show',taxBindingSource+':.github/workflows/validate.yml')+'\n';
+const taxBindingAnchor='          NODE_ENV=test node --test deploy/uat/tax-evidence.test.mjs\n';
+assert.equal(taxBindingPriorWorkflow.split(taxBindingAnchor).length,2);
+assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),taxBindingPriorWorkflow.replace(taxBindingAnchor,taxBindingAnchor+'          NODE_ENV=test node --test deploy/uat/tax-source-binding.test.mjs\n'));
+assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingSource,'HEAD','--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
