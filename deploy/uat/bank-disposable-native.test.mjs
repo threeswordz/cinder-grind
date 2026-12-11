@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import test from 'node:test';
 import {requireFixtureUrl,isDataIntakeFixture} from './data-intake-disposable-target.mjs';
-import {reconcileDisposableBankStatement} from './bank-disposable-snapshot.mjs';
+import {reconcileDisposableBankStatement,reconcileDisposableBankStatementSeries} from './bank-disposable-snapshot.mjs';
 const require=createRequire(new URL('../../apps/api/package.json',import.meta.url));
 const {Prisma}=require('@prisma/client');
 const {PrismaService}=require('./dist/prisma/prisma.service.js');
@@ -52,6 +52,9 @@ test('canonical Payment approval, selected bank reconciliation, foreign scope an
   await service.submit(makerContext,draft.id,workflow.workflowCode,randomUUID());
   const approved=await service.approve(checkerContext,draft.id,randomUUID(),'Synthetic approval');
   assert.equal(approved.state,'APPROVED');
+  const next=await service.create(makerContext,project.id,{direction:'INBOUND',paymentDate:new Date('2026-12-03'),customerId:customer.id,amount:new Prisma.Decimal('50.00'),reference:'SYN-NEXT',createKey:randomUUID()});
+  await service.submit(makerContext,next.id,workflow.workflowCode,randomUUID());
+  assert.equal((await service.approve(checkerContext,next.id,randomUUID(),'Synthetic next approval')).state,'APPROVED');
   const payload={companyCode,accountCode:'SYN_BANK',currency:'THB',projectId:project.id,fromDate:'2026-12-01',toDate:'2026-12-02',bankCsv:'id,date,direction,satang,reference\nB1,2026-12-01,INBOUND,9007199254740993,SYN-REFERENCE\n',paymentIds:[approved.id]};
   const run=(overrides={})=>reconcileDisposableBankStatement({url,identity,payload,...overrides});
   const before={payments:await prisma.payment.count(),audit:await prisma.auditLog.count(),journals:await prisma.glJournal.count()};
@@ -68,12 +71,34 @@ test('canonical Payment approval, selected bank reconciliation, foreign scope an
   assert.equal((await run({payload:{...payload,projectId:other.id}})).issues[0].code,'BANK_SNAPSHOT_SELECTION_MISMATCH');
   assert.equal((await run({payload:{...payload,paymentIds:[randomUUID()]}})).issues[0].code,'BANK_SNAPSHOT_SELECTION_MISMATCH');
   assert.equal((await run({payload:{...payload,companyCode:'SYN_OTHER'}})).issues[0].code,'BANK_SNAPSHOT_SCOPE_UNAVAILABLE');
+  const nextStatement={...controlled,fromDate:'2026-12-03',toDate:'2026-12-03',
+   bankCsv:'id,date,direction,satang,reference\nB2,2026-12-03,INBOUND,5000,SYN-NEXT\n',paymentIds:[next.id],
+   statementBalances:{openingSatang:'9007199254740893',closingSatang:'9007199254745893'}};
+  const nextReceipt=await run({payload:nextStatement});
+  const pinStatement=({companyCode,accountCode,currency,projectId,...statement},receipt)=>({...statement,expectedFingerprint:receipt.statementFingerprint});
+  const series={companyCode,accountCode:payload.accountCode,currency:'THB',projectId:project.id,fromDate:payload.fromDate,toDate:nextStatement.toDate,
+   statements:[pinStatement(controlled,controlledReceipt),pinStatement(nextStatement,nextReceipt)]};
+  const runSeries=(options={})=>reconcileDisposableBankStatementSeries({url,identity,payload:series,...options});
+  const seriesReceipt=await runSeries();
+  assert.equal(seriesReceipt.status,'SYNTHETIC_SERIES_VERIFIED');
+  assert.equal(seriesReceipt.counts.exactCandidates,2);
+  assert.equal(seriesReceipt.totals.matched.inflowSatang,'9007199254745993');
+  assert.equal(seriesReceipt.closingSatang,'9007199254745893');
+  assert.equal(seriesReceipt.writeCount,0);
+  assert.equal(seriesReceipt.closeAuthorized,false);
+  assert.equal((await runSeries({expectedFingerprint:seriesReceipt.snapshotFingerprint})).pinStatus,'MATCHED');
+  assert.equal((await runSeries({payload:{...series,projectId:other.id}})).issues[0].code,'BANK_SNAPSHOT_SELECTION_MISMATCH');
+  assert.equal((await runSeries({expectedFingerprint:'0'.repeat(64)})).issues[0].code,'BANK_SERIES_SNAPSHOT_PIN_MISMATCH');
+  assert.ok(!JSON.stringify(seriesReceipt).includes(approved.id));
+  assert.ok(!JSON.stringify(seriesReceipt).includes('SYN-NEXT'));
   assert.deepEqual({payments:await prisma.payment.count(),audit:await prisma.auditLog.count(),journals:await prisma.glJournal.count()},before);
   await service.cancel(makerContext,approved.id,randomUUID(),'Synthetic cancellation');
   const afterCancel=await prisma.auditLog.count();
   assert.equal((await run({expectedFingerprint})).issues[0].code,'BANK_SNAPSHOT_PIN_MISMATCH');
+  assert.equal((await runSeries({expectedFingerprint:seriesReceipt.snapshotFingerprint})).issues[0].code,'BANK_STATEMENT_PIN_MISMATCH');
   const cancelled=await run();assert.equal(cancelled.status,'SYNTHETIC_CANDIDATE_EXCEPTIONS');assert.equal(cancelled.counts.excludedPayments,1);assert.equal(cancelled.counts.exactCandidates,0);
   assert.equal(await prisma.payment.count(),before.payments);assert.equal(await prisma.auditLog.count(),afterCancel);assert.equal(await prisma.glJournal.count(),before.journals);
   console.log('ACC04_SELECTED_PAYMENT_NATIVE_PASS');
+  console.log('ACC04_SELECTED_PAYMENT_SERIES_NATIVE_PASS');
  }finally{await prisma.$disconnect();}
 });

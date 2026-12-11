@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Affected HR period native proof within the existing consolidated CI job only.
+# Affected HR period and optional bank series proof in one owned CI container.
 # No retained database, external host, production activation or deployment.
 set -euo pipefail
 umask 077
 die(){ printf '%s\n' "$1" >&2; exit 1; }
-[[ "$#" == 0 && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]] || die HR_PERIOD_CI_HOST_HOLD
+[[ ( "$#" == 0 || ( "$#" == 1 && "${1:-}" == --bank-series ) ) &&
+   "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]] || die HR_PERIOD_CI_HOST_HOLD
 [[ "$(node -v)" == v24.21.0 && "$(pnpm -v)" == 12.6.0 ]] || die HR_PERIOD_CI_TOOLCHAIN_HOLD
 cd "$(git rev-parse --show-toplevel)"
 [[ "$(pwd -P)" == "$(cd "${GITHUB_WORKSPACE:?}" && pwd -P)" ]] || die HR_PERIOD_CI_WORKSPACE_HOLD
@@ -82,3 +83,21 @@ node --test --test-reporter=tap apps/api/src/hr/hr-payroll-period-native-r15.tes
 grep -Fq 'HR_PAYROLL_R15_OWNED_PERIOD_NATIVE_PASS' "$tmp/test.log" &&
 grep -Fxq '# pass 1' "$tmp/test.log" && grep -Fxq '# fail 0' "$tmp/test.log" &&
 grep -Fxq '# skipped 0' "$tmp/test.log" && grep -Fxq '# todo 0' "$tmp/test.log" || die HR_PERIOD_CI_TEST_RECEIPT_HOLD
+
+if [[ "${1:-}" == --bank-series ]]; then
+  grep -Fxq '# HR_D13_COST_SOURCE_REHEARSAL_NATIVE_PASS' "$tmp/test.log" || die HR_PERIOD_CI_COST_REHEARSAL_HOLD
+  bank_db="data_intake_$identity"
+  sql "CREATE DATABASE \"$bank_db\" TEMPLATE template0"
+  db="$bank_db"
+  sql "ALTER DATABASE \"$db\" SET data_intake_fixture.identity TO '$identity'"
+  [[ "$(sql "SELECT current_database()||'|'||current_user||'|'||current_setting('server_version_num')||'|'||host(inet_server_addr())||'|'||inet_server_port()||'|'||current_setting('data_intake_fixture.identity',true)")" == "$db|erp_ci|170011|127.0.0.1|$port|$identity" ]] || die HR_PERIOD_CI_BANK_TARGET_HOLD
+  unset DATA_INTAKE_PODMAN_SERVER_ADDR
+  export DATA_INTAKE_FIXTURE_DATABASE_URL="postgresql://erp_ci:$password@127.0.0.1:$port/$db?schema=public"
+  export DATA_INTAKE_FIXTURE_IDENTITY="$identity"
+  printf '::add-mask::%s\n' "$DATA_INTAKE_FIXTURE_DATABASE_URL"
+  DATABASE_URL="$DATA_INTAKE_FIXTURE_DATABASE_URL" pnpm prisma:migrate:deploy
+  node --test --test-reporter=tap deploy/uat/bank-disposable-native.test.mjs | tee "$tmp/bank-test.log"
+  grep -Fxq '# ACC04_SELECTED_PAYMENT_SERIES_NATIVE_PASS' "$tmp/bank-test.log" &&
+  grep -Fxq '# pass 1' "$tmp/bank-test.log" && grep -Fxq '# fail 0' "$tmp/bank-test.log" &&
+  grep -Fxq '# skipped 0' "$tmp/bank-test.log" && grep -Fxq '# todo 0' "$tmp/bank-test.log" || die HR_PERIOD_CI_BANK_RECEIPT_HOLD
+fi

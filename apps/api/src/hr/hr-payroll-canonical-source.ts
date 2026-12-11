@@ -125,6 +125,22 @@ export function createSyntheticCompanyAttendancePayrollReadinessWorkflow(
  });
 }
 
+/** Caller authorizes the Company before reading within the same synthetic transaction. */
+export async function readSyntheticCompanyPayrollPeriodSources(
+ tx:Prisma.TransactionClient,
+ scope:PayrollCompanyScope,
+ periodStart:string,
+ authorizeEmployee:(employee:PayrollRosterEmployee)=>Promise<boolean>,
+ authorizeMember:(member:CensusScope)=>Promise<boolean>,
+){
+ if(process.env.NODE_ENV!=='test')return {...held('PAYROLL_ACTIVATION_HOLD'),sourceCompletenessConfirmed:false as const};
+ const roster=await readCompanyPayrollRoster(tx,scope,periodStart,authorizeEmployee,
+  belongs=>readPayrollCompanyOvertimeCensus(tx,scope,periodStart,
+   member=>belongs(member)?authorizeMember(member):Promise.resolve(false),member=>readSyntheticPayrollOvertimeCensus(tx,member,periodStart)));
+ const attendance=await readCompanyPayrollAttendance(tx,scope,periodStart,roster,authorizeEmployee,authorizeMember,member=>readCurrentAttendanceEvidence(tx,member));
+ return readCompanyPayrollPeriodInputs(tx,scope,periodStart,attendance,authorizeEmployee,authorizeMember);
+}
+
 /** Same-snapshot employment dates, leave, roster, OT and attendance evidence.
  * Source observation only; no operational payroll role or route is implied. */
 export function createSyntheticCompanyPeriodPayrollReadinessWorkflow(
@@ -135,14 +151,10 @@ export function createSyntheticCompanyPeriodPayrollReadinessWorkflow(
  calendarSource?:(tx:Prisma.TransactionClient,scope:PayrollCompanyScope)=>Promise<readonly SyntheticTcjCalendarRevision[]>,
  reviewPair?:SyntheticPayrollReviewPair<Prisma.TransactionClient,PayrollCompanyScope>,
 ){
- return createCompanyPeriodPayrollReadinessWorkflow(run,authorizeCompany,async(tx,actorId,scope,periodStart)=>{
-  const employee=(s:PayrollRosterEmployee)=>authorizeEmployee(tx,actorId,s),member=(s:CensusScope)=>authorizeMember(tx,actorId,s);
-  const roster=await readCompanyPayrollRoster(tx,scope,periodStart,employee,
-   belongs=>readPayrollCompanyOvertimeCensus(tx,scope,periodStart,
-    s=>belongs(s)?member(s):Promise.resolve(false),s=>readSyntheticPayrollOvertimeCensus(tx,s,periodStart)));
-  const attendance=await readCompanyPayrollAttendance(tx,scope,periodStart,roster,employee,member,s=>readCurrentAttendanceEvidence(tx,s));
-  return readCompanyPayrollPeriodInputs(tx,scope,periodStart,attendance,employee,member);
- },calendarSource?(tx,scope,inputs)=>readSyntheticTcjCalendar(tx,scope.companyId,inputs,()=>calendarSource(tx,scope)):undefined,reviewPair);
+ return createCompanyPeriodPayrollReadinessWorkflow(run,authorizeCompany,(tx,actorId,scope,periodStart)=>
+  readSyntheticCompanyPayrollPeriodSources(tx,scope,periodStart,
+   employee=>authorizeEmployee(tx,actorId,employee),member=>authorizeMember(tx,actorId,member)),
+  calendarSource?(tx,scope,inputs)=>readSyntheticTcjCalendar(tx,scope.companyId,inputs,()=>calendarSource(tx,scope)):undefined,reviewPair);
 }
 
 /** R15 owned disposable PostgreSQL entry to the existing canonical source

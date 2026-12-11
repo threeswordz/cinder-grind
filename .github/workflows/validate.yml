@@ -406,10 +406,10 @@ jobs:
           node --test deploy/uat/acc-expansion-r7-canonical-read.test.mjs
           bash deploy/uat/acc02-exact-synthetic-native-ci.sh
           node --test apps/api/src/hr/hr-payroll-period-input.test.mjs
-          bash deploy/uat/hr-period-exact-synthetic-native-ci.sh
+          bash deploy/uat/hr-period-exact-synthetic-native-ci.sh --bank-series
           node --test apps/web/src/accounting/acc08-lock-receipt-r13.test.mjs
           node --test deploy/recovery/recovery-schedule-preflight.test.mjs deploy/recovery/encrypted-copy-freshness.test.mjs deploy/uat/launch-r14-browser-artifact.test.mjs
-          node --test apps/web/src/finance/payment-cancellation-command.test.mjs deploy/uat/bank-statement-intake.test.mjs deploy/uat/bank-disposable-snapshot.test.mjs deploy/uat/bank-disposable-handoff.test.mjs deploy/uat/bank-snapshot-handoff-binding.test.mjs
+          node --test apps/web/src/finance/payment-cancellation-command.test.mjs deploy/uat/bank-statement-intake.test.mjs deploy/uat/bank-statement-continuity.test.mjs deploy/uat/bank-disposable-snapshot.test.mjs deploy/uat/bank-disposable-handoff.test.mjs deploy/uat/bank-snapshot-handoff-binding.test.mjs
           node deploy/uat/finance-payment-run-history-browser.mjs
           node deploy/uat/hr06-r16-office-source-browser.mjs
           node --test deploy/uat/bank-mapped-correction-review.test.mjs deploy/uat/bank-disposition-fixture.test.mjs deploy/uat/bank-disposition-chain.test.mjs deploy/uat/bank-disposition-chain-canonical.test.mjs deploy/uat/bank-disposition-readback.test.mjs deploy/uat/bank-mapped-disposition-readback.test.mjs

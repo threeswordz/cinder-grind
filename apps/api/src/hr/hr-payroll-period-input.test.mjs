@@ -269,3 +269,91 @@ test('dated draft location preserves observed leave portions and exact revision 
  assert.equal(prepareSyntheticPayrollDraftInputs(period,[{employeeId}],[{employeeId,revisionId,startDate:date,endDate:null}],[],[],[],[{...approved,version:1}]),null);
  assert.equal(day.payableInput,'NOT_VERIFIED');assert.equal(draft.calculationAuthorized,false);assert.equal(joined.postingAuthorized,false);
 });
+
+import './hr-payroll-cost-source.test.mjs';
+import {prepareSyntheticPayrollCostSources} from '../../dist/hr/hr-payroll-cost-source.js';
+
+test('canonical period readback reconciles private employee and Project cost sources before readiness custody',()=>fixture(async f=>{
+ const a=f.employee(),b=f.employee(),p=uuid(),leaveOnly=uuid();
+ const office=f.line(a,{projectId:null,start:480,end:600});
+ f.ot(office);
+ f.line(a,{projectId:p,start:600,end:840});
+ f.line(b,{projectId:p,start:480,end:780});
+ f.leave(a,{projectId:leaveOnly,day:'2026-12-02',portion:'HALF_AM'});
+ const observed=await f.run();
+ assert.equal(observed.state,'COMPANY_PERIOD_INPUTS_ONLY');
+ const cost=prepareSyntheticPayrollCostSources(observed.draftInputs,observed.projectSources);
+ assert.equal(cost.state,'SYNTHETIC_PAYROLL_COST_SOURCE_ONLY');
+ assert.equal(cost.locations.find(x=>x.projectId===p).recordedSubmittedMinutes,540);
+ assert.equal(cost.locations.find(x=>x.projectId===p).observedWorkerCount,2);
+ assert.equal(cost.locations.find(x=>x.projectId===null).actualOvertimeSources,1);
+ assert.equal(cost.locations.find(x=>x.projectId===leaveOnly).approvedLeaveObservations,1);
+ assert.equal(cost.costAllocationAuthorized,false);
+ assert.equal(cost.postingAuthorized,false);
+ const receipt=await f.workflow.capture(f.command);
+ assert.equal(receipt.state,'SYNTHETIC_SOURCE_SNAPSHOT');
+ assert.doesNotMatch(JSON.stringify(receipt),new RegExp([a.employeeId,b.employeeId,p,leaveOnly,'PRIVATE'].join('|')));
+ const drifted=create(f.runWork,async(_tx,actor,s)=>actor===f.command.actorId&&s.companyId===f.companyId,async tx=>{
+  const read=await f.readInputs(tx);
+  assert.equal(read.state,'COMPANY_PERIOD_INPUTS_ONLY');
+  return {...read,projectSources:read.projectSources.map(x=>x.projectId===p?{...x,rawSubmittedMinutes:x.rawSubmittedMinutes+1}:x)};
+ });
+ try{assert.equal((await drifted.capture(f.command)).reason,'PAYROLL_COST_SOURCE_RECONCILIATION_HOLD');}finally{drifted.close();}
+}));
+
+
+import './hr-payroll-cost-selection.test.mjs';
+import './hr-payroll-cost-conservation.test.mjs';
+import './hr-payroll-cost-lineage.test.mjs';
+import {rehearseSyntheticPayrollCostSources} from '../../dist/hr/hr-payroll-cost-rehearsal.js';
+import {verifySyntheticPayrollCostLineage} from '../../dist/hr/hr-payroll-cost-lineage.js';
+import {reconcileSyntheticPayrollCostSelection} from '../../dist/hr/hr-payroll-cost-conservation.js';
+import {reviewSyntheticPayrollCostSelection} from '../../dist/hr/hr-payroll-cost-selection.js';
+test('disposable D13 rehearsal uses canonical period observations and never authorizes payable time',()=>fixture(async f=>{
+ const e=f.employee(),p=uuid();
+ const a=f.line(e,{projectId:null,start:480,end:600});
+ f.ot(a);
+ const b=f.line(e,{projectId:p,start:600,end:840});
+ const input=await f.run();assert.equal(input.state,'COMPANY_PERIOD_INPUTS_ONLY');
+ const choices=[];
+ for(const employee of input.draftInputs.rows)for(const day of employee.days)for(const loc of day.locationSources){
+  const scope={employeeId:employee.employeeId,workDate:day.workDate,projectId:loc.projectId};
+  for(const line of loc.submittedObservations)choices.push({...scope,kind:'ATTENDANCE',sourceId:line.lineId,decision:'OBSERVE'});
+  for(const ot of loc.actualOvertimeObservations)choices.push({...scope,kind:'ACTUAL_OVERTIME',sourceId:ot.actualEvidenceId,decision:'OBSERVE'});
+ }
+ assert.equal(choices.length,3);
+ const out=reviewSyntheticPayrollCostSelection(input.draftInputs,choices);
+ assert.equal(out.state,'SYNTHETIC_COST_SOURCE_SELECTION_ONLY');
+ assert.equal(out.rows.find(x=>x.projectId===null).observedAttendance[0].lineId,a.lineId);
+ assert.equal(out.rows.find(x=>x.projectId===p).observedAttendance[0].lineId,b.lineId);
+ assert.equal(out.rows.find(x=>x.projectId===null).observedOvertime[0].recordedActualMinutes,0);
+ assert.equal(out.costAllocationAuthorized,false);
+ assert.equal(out.postingAuthorized,false);
+ const census=prepareSyntheticPayrollCostSources(input.draftInputs,input.projectSources);
+ assert.ok(census);
+ assert.equal(reconcileSyntheticPayrollCostSelection(out,census),true);
+ assert.equal(verifySyntheticPayrollCostLineage(input.draftInputs,out),true);
+ const substituted=structuredClone(out);
+ substituted.rows.find(x=>x.projectId===p).observedAttendance[0].lineId=uuid();
+ assert.equal(reconcileSyntheticPayrollCostSelection(substituted,census),true);
+ assert.equal(verifySyntheticPayrollCostLineage(input.draftInputs,substituted),false);
+ const tampered=structuredClone(out);
+ tampered.rows.find(x=>x.projectId===null).observedOvertime.pop();
+ assert.equal(reconcileSyntheticPayrollCostSelection(tampered,census),false);
+ assert.equal(reviewSyntheticPayrollCostSelection(input.draftInputs,choices.slice(1)),null);
+ const reconciled=rehearseSyntheticPayrollCostSources(input.draftInputs,input.projectSources,choices);
+ assert.equal(reconciled.state,'SYNTHETIC_COST_REHEARSAL_RECONCILED');
+ assert.deepEqual(reconciled.counts,{observedAttendance:2,heldAttendance:0,observedOvertime:1,heldOvertime:0,observedZeroOvertime:1,heldZeroOvertime:0});
+ for(const flag of ['sourceCompletenessConfirmed','payableInputVerified','costAllocationAuthorized','calculationAuthorized','exportAuthorized','postingAuthorized'])assert.equal(reconciled[flag],false);
+ for(const id of [e.employeeId,p,a.lineId,b.lineId])assert.ok(!JSON.stringify(reconciled).includes(id));
+ const held=choices.map(choice=>({...choice,decision:'HOLD'}));
+ const heldResult=rehearseSyntheticPayrollCostSources(input.draftInputs,input.projectSources,held);
+ assert.equal(heldResult.state,'SYNTHETIC_COST_REHEARSAL_RECONCILED');
+ assert.deepEqual(heldResult.counts,{observedAttendance:0,heldAttendance:2,observedOvertime:0,heldOvertime:1,observedZeroOvertime:0,heldZeroOvertime:1});
+ assert.equal(rehearseSyntheticPayrollCostSources(input.draftInputs,input.projectSources,choices.slice(1)).reason,'SOURCE_DISPOSITION_HOLD');
+ const drift=input.projectSources.map(row=>({...row,rawSubmittedMinutes:row.rawSubmittedMinutes+1}));
+ assert.equal(rehearseSyntheticPayrollCostSources(input.draftInputs,drift,choices).reason,'CENSUS_RECONCILIATION_HOLD');
+ const before=process.env.NODE_ENV;
+ try{process.env.NODE_ENV='production';assert.equal(rehearseSyntheticPayrollCostSources(input.draftInputs,input.projectSources,choices).reason,'NON_TEST_EXECUTION');}
+ finally{if(before===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=before;}
+}));
