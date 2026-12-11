@@ -357,3 +357,38 @@ test('disposable D13 rehearsal uses canonical period observations and never auth
  try{process.env.NODE_ENV='production';assert.equal(rehearseSyntheticPayrollCostSources(input.draftInputs,input.projectSources,choices).reason,'NON_TEST_EXECUTION');}
  finally{if(before===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=before;}
 }));
+
+test('employee-day draft holds overlapping submitted clock intervals even below 24h; adjacent and separate days are not overlaps',()=>{
+ const employeeId=uuid(),revisionId=uuid(),site=uuid(),otherSite=uuid(),date=period.start;
+ const roster=[{employeeId}],windows=[{employeeId,revisionId,startDate:date,endDate:null}];
+ const interval=(sourceProjectId,startMinute,endMinute,workDate=date)=>({employeeId,workDate,employmentRevisionId:revisionId,batchId:uuid(),revisionId:uuid(),version:1,lineId:uuid(),sourceProjectId,startMinute,endMinute,recordedMinutes:endMinute-startMinute});
+ const reason='OVERLAPPING_SUBMITTED_ATTENDANCE_INTERVALS_OBSERVED';
+ const prepare=lines=>prepareSyntheticPayrollDraftInputs(period,roster,windows,lines,[],[],[]);
+ for(const lines of [
+  [interval(null,480,720),interval(site,660,780)],
+  [interval(site,480,720),interval(site,540,600)],
+  [interval(site,480,600),interval(otherSite,480,600)],
+  [interval(site,480,900),interval(otherSite,500,510),interval(null,800,850)],
+ ]){
+  const draft=prepare(lines);
+  assert.ok(draft);
+  const day=draft.rows[0].days[0];
+  assert.equal(day.reviewReasons.filter(x=>x===reason).length,1);
+  assert.equal(day.recordedSubmittedMinutes,lines.reduce((n,x)=>n+x.recordedMinutes,0));
+  assert.ok(day.recordedSubmittedMinutes<1440);
+  assert.equal(day.payableInput,'NOT_VERIFIED');
+  assert.equal(draft.calculationAuthorized,false);
+  assert.equal(draft.postingAuthorized,false);
+  const choices=lines.map(l=>({employeeId,workDate:date,projectId:l.sourceProjectId,kind:'ATTENDANCE',sourceId:l.lineId,decision:'OBSERVE'}));
+  assert.equal(reviewSyntheticPayrollCostSelection(draft,choices),null);
+  const held=reviewSyntheticPayrollCostSelection(draft,choices.map(c=>({...c,decision:'HOLD'})));
+  assert.equal(held.rows.flatMap(x=>x.heldAttendance).length,lines.length);
+  assert.equal(held.costAllocationAuthorized,false);
+  assert.deepEqual(prepare([...lines].reverse()),draft);
+ }
+ const adjacent=[interval(null,480,600),interval(site,600,720),interval(otherSite,480,600,'2026-12-02')];
+ const draft=prepare(adjacent);
+ assert.ok(draft.rows[0].days.slice(0,2).every(d=>!d.reviewReasons.includes(reason)));
+ const choices=adjacent.map(l=>({employeeId,workDate:l.workDate,projectId:l.sourceProjectId,kind:'ATTENDANCE',sourceId:l.lineId,decision:'OBSERVE'}));
+ assert.equal(reviewSyntheticPayrollCostSelection(draft,choices).state,'SYNTHETIC_COST_SOURCE_SELECTION_ONLY');
+});
