@@ -1,5 +1,14 @@
 # Construction ERP — live countdown to 0 hours
 
+## 11 Dec 2026 SGT — PR #510 in validation; payroll, invoice and asset successor staged
+
+**531.25h remaining**, including 480.25h across the planning rows and the 51h reserve. The gap to 500h is **31.25h**, with **0h newly retired** at this checkpoint.
+
+- [PR #510](https://github.com/threeswordz/cinder-grind/pull/510) at `8ed0cd9c7cf28887cd1450b3cb7af40448d03640` continues its [original validation](https://github.com/threeswordz/cinder-grind/actions/runs/48804331091). DEC-022, exact-commit Owner authorization and DEC-053 follow.
+- [Consolidated successor](https://github.com/threeswordz/cinder-grind/commit/66b9384ce7d38fc0dc1f0ad81bba1408c2306e24) adds overlap and disposition checks for recorded payroll inputs, recovery of unconfirmed client invoice creation and a synthetic asset-period proposal. The API build, web typecheck, 54 payroll tests, owned PostgreSQL 17.11 payroll journey, seven Chromium workflows, nine asset tests and source preflight passed. Hosted validation for the new asset proposal is pending.
+
+[Coordination issue and Owner business inputs](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7624612082) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
 ## 11 Dec 2026 SGT — PR #509 governed integration passed; ACC-05/06 consolidated
 
 **535.75h → 531.25h** (480.25h across 60 planning rows + 51h reserve). HR-04 44h → 43h; ACC-07 30h → 28h; ACC-04 17.75h → 16.25h. Gap to 500h **31.25h**. Deadline RED. Conservative 4.5h provisional reduction: employment-revision source binding (1h), D13 source disposition, lineage and conservation (2h), contiguous bank periods/carry and single canonical Payment snapshot (1.5h). No prior source inventory, single statement arithmetic, mapped disposition, harness registration, payable calculation, GL posting or formal business acceptance credit. HR-04 stale `remaining` mirror (46h) reconciled to authoritative 44h before this 1h reduction; no extra retirement.

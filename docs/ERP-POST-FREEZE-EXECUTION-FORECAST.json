@@ -1,5 +1,85 @@
 {
   "date": "2026-12-11",
+  "acceleratedDeliveryCheckpoint": {
+    "date": "2026-12-11",
+    "timeZone": "Asia/Singapore",
+    "targetDeadline": "2026-12-11T23:59:00+08:00",
+    "trackedBaselineHours": 531.25,
+    "targetHours": 500,
+    "remainingHours": 531.25,
+    "remainingPackageHours": 480.25,
+    "reserveHours": 51,
+    "newlyRetiredHours": 0,
+    "targetGapHours": 31.25,
+    "hoursPendingGovernedIntegration": true,
+    "coordinationEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7624612082",
+    "proposedPackageReductions": [
+      {
+        "package": "ACC-05",
+        "hours": 8
+      },
+      {
+        "package": "HR-04",
+        "hours": 8
+      },
+      {
+        "package": "ACC-07",
+        "hours": 6
+      },
+      {
+        "package": "ACC-06",
+        "hours": 5
+      },
+      {
+        "package": "ACC-03",
+        "hours": 4.25
+      }
+    ],
+    "currentMain": {
+      "source": "47c04315361614bebf3cb1d15cf944ccda59a5a1",
+      "lastIntegratedPr": 509,
+      "dec053": "https://github.com/threeswordz/cinder-grind/actions/runs/48799683942",
+      "receiptArtifactId": 16530035782
+    },
+    "releaseCandidate": {
+      "number": 510,
+      "url": "https://github.com/threeswordz/cinder-grind/pull/510",
+      "head": "8ed0cd9c7cf28887cd1450b3cb7af40448d03640",
+      "tree": "22d4b73dde069c9cccd7db8d2f468f604b09eb45",
+      "base": "47c04315361614bebf3cb1d15cf944ccda59a5a1",
+      "fullCi": {
+        "url": "https://github.com/threeswordz/cinder-grind/actions/runs/48804331091",
+        "status": "in_progress",
+        "passedSteps": 34
+      },
+      "independentReview": "PENDING",
+      "exactOwnerMergeAuthorization": false,
+      "dec053": "PENDING_MERGE"
+    },
+    "successor": {
+      "branch": "work-hr04-acc07-overlap-reconciliation-20261211",
+      "base": "8ed0cd9c7cf28887cd1450b3cb7af40448d03640",
+      "head": "66b9384ce7d38fc0dc1f0ad81bba1408c2306e24",
+      "tree": "10c990c2468d9a5af1cb6f7167fdfbf72189e063",
+      "sourceCommits": {
+        "payrollOverlap": "8be3df10627f45d9c333c030d716bfe7fd033dca",
+        "payrollDisposition": "9f5a8f68ecb4a97c48e445d4aa071dab615c6b24",
+        "invoiceCreationRecovery": "4a9e0af7cbe3ff432f18d807d6fa3107a1f0695d",
+        "assetProposal": "d7b6533ff1fb039fc838a3d765024aa141f38281"
+      },
+      "localValidation": {
+        "apiBuild": "PASS",
+        "webTypecheck": "PASS",
+        "payrollTests": 54,
+        "payrollNativePostgres17_11": "PASS",
+        "invoiceChromiumScenarios": 7,
+        "assetTests": 9,
+        "sourcePreflight": "PASS"
+      },
+      "hostedAssetProposal": "PENDING",
+      "releaseStatus": "STAGED_PENDING_PREDECESSOR_INTEGRATION"
+    }
+  },
   "scope": "proposed remaining effort, not measured labor or formal acceptance",
   "frozenMain": "d517b88c9eff001fd829599eb638214896164f0f",
   "prototypeTechnical": "8/8",
