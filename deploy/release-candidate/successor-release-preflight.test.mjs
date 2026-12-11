@@ -752,7 +752,33 @@ assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingSource,taxBin
 const taxNativeFinanceFixture='c529714163c75c760978600d81d920e9a000640f';
 assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingRegistration,taxNativeFinanceFixture,'--',...b4Paths).split('\n').filter(Boolean),['apps/api/src/finance/finance.integration.spec.ts']);
 assert.equal(git('rev-parse',taxNativeFinanceFixture+':apps/api/src/finance/finance.integration.spec.ts'),'b05124c45f1dd185f61b1f510bbb4e34fc03e9d1');
-assert.equal(git('diff','--no-renames','--name-only',taxNativeFinanceFixture,'HEAD','--',...b4Paths),'');
+const taxAssetCandidate='8ed0cd9c7cf28887cd1450b3cb7af40448d03640';
+assert.equal(git('diff','--no-renames','--name-only',taxNativeFinanceFixture,taxAssetCandidate,'--',...b4Paths),'');
+
+const successorBlobs = {
+  'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': '72d144111f9548708893977e53c33b03b97218fc',
+  'apps/api/src/hr/hr-payroll-cost-lineage.test.mjs': 'b5eec2905134caceaa9de5e3ce6d01f066435a15',
+  'apps/api/src/hr/hr-payroll-cost-lineage.ts': 'd092f028c23dd38401f2b323fef385635d4b872b',
+  'apps/api/src/hr/hr-payroll-cost-rehearsal.ts': 'f03c6f520bd7b98d564c9969cd9be7a88540eb2a',
+  'apps/api/src/hr/hr-payroll-draft-inputs.ts': '1adde913aa16c93e431e469aa3ad95bafd982780',
+  'apps/api/src/hr/hr-payroll-period-input.test.mjs': '736b98f9394f5fc0b035db761de6f11fe1d85daf',
+  'apps/web/src/AdminConsole.tsx': '187058fc2824e93bc605b4cc3b04e9abef86cf01',
+  'apps/web/src/api/finance.ts': '18a0e82aaaccb9c5194aedf63f50474d31328078',
+  'apps/web/src/finance/ClientFinanceWorkspace.tsx': '98c64cab87e682436ee578e6aba42799517b8a44',
+  'apps/web/src/finance/client-invoice-create.ts': '58b5158df99f76bcb584c14e704ade55a032c75f',
+  'deploy/uat/asset-period-reconciliation.mjs': 'cfcdd369a6a36f7f4dc89716ad78dcaffae02d18',
+  'deploy/uat/asset-period-reconciliation.test.mjs': '4a04cfe8a00f99869c703db1dcb5cd76dab8ac40',
+  'deploy/uat/invoice-workflow-recovery-browser-fixture.tsx': 'c875c7936985117e5f7f48fb21dab23bc3a3eb3e',
+  'deploy/uat/invoice-workflow-recovery-browser.mjs': 'fed30b9c60d9182b7474761c567f47bfb0cfe86e',
+};
+assert.deepEqual(
+  git('diff','--no-renames','--name-only',taxAssetCandidate,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
+  Object.keys(successorBlobs).sort(),
+);
+for (const [file, blob] of Object.entries(successorBlobs)) {
+  assert.equal(git('rev-parse', `HEAD:${file}`), blob, file);
+  assert.equal(git('hash-object', file), blob, file);
+}
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
