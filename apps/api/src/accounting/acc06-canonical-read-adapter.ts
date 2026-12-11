@@ -87,7 +87,7 @@ export async function recheckCanonicalAsset(prisma:AccountingReadClient,access:A
  return current;
 }
 
-type AssetPeriodCensusRow={companyId:string;equipmentId:string;equipmentCode:string;currentVersionId:string|null;cutoffVersionId:string|null;cutoffAmount:string|null;cutoffPurchaseDate:string|null};
+type AssetPeriodCensusRow={companyId:string;equipmentId:string;equipmentCode:string;currentVersionId:string|null;cutoffVersionId:string|null;cutoffAmount:string|null;cutoffPurchaseDate:string|null;versionCount:number;currentTimestamp:string|null;cutoffTimestamp:string|null};
 const periodHold=():never=>{throw Error('ACC06_SYNTHETIC_PERIOD_SOURCE_HOLD');};
 const exactCutoff=(s:unknown):s is string=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(s)&&s>='1900-01-01'&&Number.isFinite(Date.parse(s.slice(0,23)+'Z'))&&new Date(s.slice(0,23)+'Z').toISOString()===s.slice(0,23)+'Z';
 // Disposable source input only. No endpoint, no posting or accounting-date decision.
@@ -105,17 +105,24 @@ export async function readSyntheticAssetPeriodSources(prisma:AccountingReadClien
   const census=await tx.$queryRaw<AssetPeriodCensusRow[]>`
    SELECT e.company_id AS "companyId", e.id AS "equipmentId", e.equipment_code AS "equipmentCode",
     tip.id AS "currentVersionId", selected.id AS "cutoffVersionId",
-    selected.acquisition_value_thb::text AS "cutoffAmount", selected.purchase_date::text AS "cutoffPurchaseDate"
+    selected.acquisition_value_thb::text AS "cutoffAmount", selected.purchase_date::text AS "cutoffPurchaseDate",
+    counts.n AS "versionCount",
+    to_char(tip.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "currentTimestamp",
+    to_char(selected.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "cutoffTimestamp"
    FROM equipment e
    LEFT JOIN LATERAL (
-    SELECT v.id FROM equipment_asset_register_versions v
+    SELECT v.id,v.created_at FROM equipment_asset_register_versions v
     WHERE v.company_id=e.company_id AND v.equipment_id=e.id ORDER BY v.version DESC LIMIT 1
    ) tip ON TRUE
    LEFT JOIN LATERAL (
-    SELECT v.id,v.acquisition_value_thb,v.purchase_date FROM equipment_asset_register_versions v
+    SELECT v.id,v.acquisition_value_thb,v.purchase_date,v.created_at FROM equipment_asset_register_versions v
     WHERE v.company_id=e.company_id AND v.equipment_id=e.id AND v.created_at<=${cutoff}::timestamptz
     ORDER BY v.version DESC LIMIT 1
    ) selected ON TRUE
+   CROSS JOIN LATERAL (
+    SELECT count(*)::int AS n FROM equipment_asset_register_versions v
+    WHERE v.company_id=e.company_id AND v.equipment_id=e.id
+   ) counts
    WHERE e.company_id=${companyId}::uuid AND e.equipment_code ~ '^CG[0-9]{5}$'
    ORDER BY e.id LIMIT 101
   `;
@@ -124,7 +131,7 @@ export async function readSyntheticAssetPeriodSources(prisma:AccountingReadClien
   for(const row of census){
    if(!row||row.companyId!==companyId||!id(row.equipmentId)||!/^CG[0-9]{5}$/.test(row.equipmentCode))return periodHold();
    const snapshot=await readAssetInTransaction(tx,access,actor,row.equipmentId,false);
-   if(snapshot.equipmentCode!==row.equipmentCode||snapshot.currentVersionId!==row.currentVersionId)return periodHold();
+   if(snapshot.equipmentCode!==row.equipmentCode||snapshot.currentVersionId!==row.currentVersionId||snapshot.history.length!==row.versionCount||(snapshot.sourceTimestampPins.at(-1)?.createdAtExact??null)!==row.currentTimestamp)return periodHold();
    snapshots.push(snapshot);
   }
   return {scope:{fixture:'DISPOSABLE_ASSET_PERIOD_ONLY' as const,companyId,cutoff},census,snapshots};

@@ -303,11 +303,17 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    assert.equal(observed.cutoffVersionId,id);
    assert.equal(observed.cutoffAmount,'1250.25');
    assert.equal(observed.cutoffPurchaseDate,'2026-01-01');
+   assert.equal(observed.versionCount,3);
+   assert.equal(observed.cutoffTimestamp,cutoff);
+   assert.equal(observed.currentTimestamp,result.snapshots.find(s=>s.equipmentId===tool.id)?.sourceTimestampPins.at(-1)?.createdAtExact);
+   assert.equal(result.census.find(r=>r.equipmentId===unassigned.id)?.versionCount,0);
    assert.equal(result.census.find(r=>r.equipmentId===unassigned.id)?.cutoffVersionId,null);
    assert.equal(result.snapshots.find(s=>s.equipmentId===tool.id)?.sourceTimestampPins[0]?.createdAtExact,cutoff);
    const {reconcileSyntheticAssetPeriod}=require(join(__dirname,'../../../../deploy/uat/asset-period-reconciliation.mjs')) as {reconcileSyntheticAssetPeriod:(scope:unknown,census:unknown,snapshots:unknown)=>unknown};
    assert.deepEqual(reconcileSyntheticAssetPeriod(result.scope,result.census,result.snapshots),{
     state:'SYNTHETIC_ASSET_PERIOD_OBSERVATION_ONLY',assetCount:2,noVersion:1,missingAmount:0,zeroAmount:0,positiveAmount:1,missingPurchaseDate:0,recordedAmountSatang:'125025',databaseCompletenessProven:false,recognitionAuthorized:false,depreciationCalculated:false,postingAuthorized:false,journalPosted:false});
+   const tampered=structuredClone(result);tampered.census.find(r=>r.equipmentId===tool.id)!.versionCount++;
+   assert.throws(()=>reconcileSyntheticAssetPeriod(tampered.scope,tampered.census,tampered.snapshots),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
    await assert.rejects(readSyntheticAssetPeriodSources(db,projectAccess,jai.auth,company.id,cutoff),/ACC_EXPANSION_READ_DENIED/);
    await assert.rejects(readSyntheticAssetPeriodSources(db,projectAccess,foreignActor.auth,company.id,cutoff),/ACC06_SYNTHETIC_PERIOD_SOURCE_HOLD/);
    process.env.NODE_ENV='production';

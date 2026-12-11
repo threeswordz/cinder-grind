@@ -10,20 +10,21 @@ export function reconcileSyntheticAssetPeriod(scope,census,snapshots){
  const expected=new Map(),codes=new Set();
  for(const e of census){
   if(!e||e.companyId!==scope.companyId||!id(e.equipmentId)||!/^CG[0-9]{5}$/.test(e.equipmentCode)||expected.has(e.equipmentId)||codes.has(e.equipmentCode)||!(e.currentVersionId===null||id(e.currentVersionId))||!(e.cutoffVersionId===null||id(e.cutoffVersionId))||!amount(e.cutoffAmount)||!day(e.cutoffPurchaseDate)||e.cutoffVersionId===null&&(e.cutoffAmount!==null||e.cutoffPurchaseDate!==null))return hold();
+  if(!Number.isSafeInteger(e.versionCount)||e.versionCount<0||e.versionCount>100||(e.versionCount===0)!==(e.currentVersionId===null)||(e.currentVersionId===null?e.currentTimestamp!==null:!instant(e.currentTimestamp))||(e.cutoffVersionId===null?e.cutoffTimestamp!==null:!instant(e.cutoffTimestamp)||e.cutoffTimestamp>scope.cutoff))return hold();
   expected.set(e.equipmentId,e);codes.add(e.equipmentCode);
  }
  const seen=new Set(),versions=new Set();let noVersion=0,missingAmount=0,zeroAmount=0,positiveAmount=0,missingPurchaseDate=0,total=0n;
  for(const s of snapshots){
   const e=expected.get(s?.equipmentId);
-  if(!e||seen.has(s.equipmentId)||s.companyId!==scope.companyId||s.equipmentCode!==e.equipmentCode||s.currentVersionId!==e.currentVersionId||s.snapshotId!==s.equipmentId+'/'+(s.currentVersionId??'empty')||s.acquisitionBasis!=='OPERATOR_RECORDED_NOT_INVOICE_VERIFIED'||s.invoiceVerified!==false||s.depreciationCalculated!==false||s.journalPosted!==false||s.databaseCompletenessProven!==false||!Array.isArray(s.history)||!Array.isArray(s.sourceTimestampPins)||s.history.length>100||s.sourceTimestampPins.length!==s.history.length)return hold();
-  seen.add(s.equipmentId);let previous=null,previousTime=null,selected=null;
+  if(!e||seen.has(s.equipmentId)||s.companyId!==scope.companyId||s.equipmentCode!==e.equipmentCode||s.currentVersionId!==e.currentVersionId||s.snapshotId!==s.equipmentId+'/'+(s.currentVersionId??'empty')||s.acquisitionBasis!=='OPERATOR_RECORDED_NOT_INVOICE_VERIFIED'||s.invoiceVerified!==false||s.depreciationCalculated!==false||s.journalPosted!==false||s.databaseCompletenessProven!==false||!Array.isArray(s.history)||!Array.isArray(s.sourceTimestampPins)||s.history.length!==e.versionCount||s.sourceTimestampPins.length!==s.history.length)return hold();
+  seen.add(s.equipmentId);let previous=null,previousTime=null,selected=null,selectedTime=null;
   for(let i=0;i<s.history.length;i++){
    const v=s.history[i],p=s.sourceTimestampPins[i];
    if(!v||!p||!id(v.id)||versions.has(v.id)||v.version!==i+1||v.previousVersionId!==previous||p.id!==v.id||!instant(p.createdAtExact)||p.createdAtExact.slice(0,23)+'Z'!==v.createdAt||previousTime!==null&&p.createdAtExact<previousTime||!amount(v.acquisitionValueTHB)||!day(v.purchaseDate))return hold();
-   versions.add(v.id);previous=v.id;previousTime=p.createdAtExact;if(p.createdAtExact<=scope.cutoff)selected=v;
+   versions.add(v.id);previous=v.id;previousTime=p.createdAtExact;if(p.createdAtExact<=scope.cutoff){selected=v;selectedTime=p.createdAtExact;}
   }
   const tip=s.history.at(-1)??null;
-  if(previous!==s.currentVersionId||JSON.stringify(tip)!==JSON.stringify(s.current)||(selected?.id??null)!==e.cutoffVersionId||(selected?.acquisitionValueTHB??null)!==e.cutoffAmount||(selected?.purchaseDate??null)!==e.cutoffPurchaseDate)return hold();
+  if(previous!==s.currentVersionId||previousTime!==e.currentTimestamp||selectedTime!==e.cutoffTimestamp||JSON.stringify(tip)!==JSON.stringify(s.current)||(selected?.id??null)!==e.cutoffVersionId||(selected?.acquisitionValueTHB??null)!==e.cutoffAmount||(selected?.purchaseDate??null)!==e.cutoffPurchaseDate)return hold();
   if(!selected){noVersion++;continue;}
   if(selected.purchaseDate===null)missingPurchaseDate++;
   if(selected.acquisitionValueTHB===null){missingAmount++;continue;}
