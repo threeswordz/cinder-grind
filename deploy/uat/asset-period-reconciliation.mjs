@@ -1,0 +1,35 @@
+// Disposable acquisition-source observation only. A cutoff is a recorded-time
+// fixture input, never an accounting recognition or depreciation date.
+const hold=()=>{throw Error('SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD');};
+const id=x=>typeof x==='string'&&x.length>0&&x.length<=500&&x.trim()===x;
+const instant=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(x)&&Number.isFinite(Date.parse(x.slice(0,23)+'Z'))&&new Date(x.slice(0,23)+'Z').toISOString()===x.slice(0,23)+'Z';
+const amount=x=>x===null||typeof x==='string'&&/^(0|[1-9]\d{0,15})\.\d{2}$/.test(x);
+const day=x=>x===null||typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
+export function reconcileSyntheticAssetPeriod(scope,census,snapshots){
+ if(process.env.NODE_ENV!=='test'||scope?.fixture!=='DISPOSABLE_ASSET_PERIOD_ONLY'||!id(scope.companyId)||!instant(scope.cutoff)||!Array.isArray(census)||!Array.isArray(snapshots)||census.length>1000||snapshots.length!==census.length)return hold();
+ const expected=new Map(),codes=new Set();
+ for(const e of census){
+  if(!e||e.companyId!==scope.companyId||!id(e.equipmentId)||!/^CG[0-9]{5}$/.test(e.equipmentCode)||expected.has(e.equipmentId)||codes.has(e.equipmentCode)||!(e.currentVersionId===null||id(e.currentVersionId))||!(e.cutoffVersionId===null||id(e.cutoffVersionId))||!amount(e.cutoffAmount)||!day(e.cutoffPurchaseDate)||e.cutoffVersionId===null&&(e.cutoffAmount!==null||e.cutoffPurchaseDate!==null))return hold();
+  expected.set(e.equipmentId,e);codes.add(e.equipmentCode);
+ }
+ const seen=new Set(),versions=new Set();let noVersion=0,missingAmount=0,zeroAmount=0,positiveAmount=0,missingPurchaseDate=0,total=0n;
+ for(const s of snapshots){
+  const e=expected.get(s?.equipmentId);
+  if(!e||seen.has(s.equipmentId)||s.companyId!==scope.companyId||s.equipmentCode!==e.equipmentCode||s.currentVersionId!==e.currentVersionId||s.snapshotId!==s.equipmentId+'/'+(s.currentVersionId??'empty')||s.acquisitionBasis!=='OPERATOR_RECORDED_NOT_INVOICE_VERIFIED'||s.invoiceVerified!==false||s.depreciationCalculated!==false||s.journalPosted!==false||s.databaseCompletenessProven!==false||!Array.isArray(s.history)||!Array.isArray(s.sourceTimestampPins)||s.history.length>100||s.sourceTimestampPins.length!==s.history.length)return hold();
+  seen.add(s.equipmentId);let previous=null,previousTime=null,selected=null;
+  for(let i=0;i<s.history.length;i++){
+   const v=s.history[i],p=s.sourceTimestampPins[i];
+   if(!v||!p||!id(v.id)||versions.has(v.id)||v.version!==i+1||v.previousVersionId!==previous||p.id!==v.id||!instant(p.createdAtExact)||p.createdAtExact.slice(0,23)+'Z'!==v.createdAt||previousTime!==null&&p.createdAtExact<previousTime||!amount(v.acquisitionValueTHB)||!day(v.purchaseDate))return hold();
+   versions.add(v.id);previous=v.id;previousTime=p.createdAtExact;if(p.createdAtExact<=scope.cutoff)selected=v;
+  }
+  const tip=s.history.at(-1)??null;
+  if(previous!==s.currentVersionId||JSON.stringify(tip)!==JSON.stringify(s.current)||(selected?.id??null)!==e.cutoffVersionId||(selected?.acquisitionValueTHB??null)!==e.cutoffAmount||(selected?.purchaseDate??null)!==e.cutoffPurchaseDate)return hold();
+  if(!selected){noVersion++;continue;}
+  if(selected.purchaseDate===null)missingPurchaseDate++;
+  if(selected.acquisitionValueTHB===null){missingAmount++;continue;}
+  const satang=BigInt(selected.acquisitionValueTHB.replace('.',''));total+=satang;
+  if(satang===0n)zeroAmount++;else positiveAmount++;
+ }
+ if(seen.size!==expected.size||noVersion+missingAmount+zeroAmount+positiveAmount!==expected.size)return hold();
+ return {state:'SYNTHETIC_ASSET_PERIOD_OBSERVATION_ONLY',assetCount:seen.size,noVersion,missingAmount,zeroAmount,positiveAmount,missingPurchaseDate,recordedAmountSatang:total.toString(),databaseCompletenessProven:false,recognitionAuthorized:false,depreciationCalculated:false,postingAuthorized:false,journalPosted:false};
+}
