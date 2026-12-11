@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 11 Dec 2026 SGT — PR #508 governed integration passed; #509 admitted
+
+**537.75h → 535.75h** (484.75h across 60 planning rows + 51h reserve). ACC-02 25h → 24h; ACC-03 34.25h → 33.25h; Finance 200.5h → 198.5h. Gap to 500h **35.75h**. Deadline RED. Conservative 2h provisional reduction for distinct original invoice command custody and exact receipt recovery across supplier/client workspaces, including lost response, Project switch, remount and current authority. Shared helper effort allocated once; excludes prior pins, backend replay/stale denial, allocation readback, CI registration and business acceptance.
+
+[PR #508](https://github.com/threeswordz/cinder-grind/pull/508) · [Full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/48573735423) · [Independent review](https://github.com/threeswordz/cinder-grind/pull/508#issuecomment-7591591312) · [Owner authorization and tree evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7621234024) · [DEC-053 14/14](https://github.com/threeswordz/cinder-grind/actions/runs/48787246217) · [Receipt 16523047583](https://github.com/threeswordz/cinder-grind/actions/runs/48787246217/artifacts/16523047583).
+
+[Draft PR #509](https://github.com/threeswordz/cinder-grind/pull/509) preserves the exact 20-path payroll/bank successor; [single automatic CI](https://github.com/threeswordz/cinder-grind/actions/runs/48788184522) in progress. No early credit, operational posting, new grants, statutory activation or Production. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
 ## 10 Dec 2026 SGT — PR #508 passes release checks; consolidated successor staged
 
 **537.75h remaining** (486.75h across 60 planning rows + 51h reserve), **37.75h to 500h**, zero hours retired in this checkpoint.
