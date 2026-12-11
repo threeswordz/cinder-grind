@@ -1,3 +1,4 @@
+import type {Prisma} from '@prisma/client';
 import type {AuthenticatedUserContext} from '../auth/auth.types';
 import type {AccountingReadClient,AccountingProjectAccess} from './acc02-canonical-read-adapter';
 import type {AssetVersionSource} from './acc06-asset-register-evidence';
@@ -15,6 +16,12 @@ export async function readCanonicalAsset(prisma:AccountingReadClient,access:Acco
  const pinned=pinAccountingAuth(auth);
  return accountingReadTransaction(prisma,async tx=>{
   const actor=await accountingReadActor(tx,pinned,'equipment.equipment.view',['PROCUREMENT_OFFICER','FINANCE_MANAGER']);
+  return readAssetInTransaction(tx,access,actor,equipmentId,includeSourceAudit);
+ });
+}
+
+// Private shared read; callers must establish the existing actor and guarded transaction.
+async function readAssetInTransaction(tx:Prisma.TransactionClient,access:AccountingProjectAccess,actor:AuthenticatedUserContext,equipmentId:string,includeSourceAudit=false){
   const companyId=actor.companyId;
   const equipment=await tx.equipment.findFirst({where:{id:equipmentId,companyId},select:{id:true,companyId:true,equipmentCode:true}});
   if(!equipment||equipment.id!==equipmentId||equipment.companyId!==companyId||!/^CG[0-9]{5}$/.test(equipment.equipmentCode))return invalid();
@@ -72,11 +79,61 @@ export async function readCanonicalAsset(prisma:AccountingReadClient,access:Acco
   const result={...evidence,activeProjectIds,historicalProjectIds,assignmentPins,sourceTimestampPins:versions.map(r=>({id:r.id,createdAtExact:r.createdAtExact})).reverse(),queryBasis:'SCOPED_REPEATABLE_READ_CANDIDATE',databaseCompletenessProven:false};
   // Reconcile audit receipts only after all historical Project checks and version validation.
   return includeSourceAudit?{...result,sourceAudit:await readAssetSourceAudit(tx,companyId,equipmentId,versions)}:result;
- });
 }
 
 export async function recheckCanonicalAsset(prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,equipmentId:string,previous:unknown,includeSourceAudit=false){
  const current=await readCanonicalAsset(prisma,access,auth,equipmentId,includeSourceAudit);
  if(JSON.stringify(current)!==JSON.stringify(previous))throw Error('ACC_EXPANSION_EVIDENCE_CHANGED');
  return current;
+}
+
+type AssetPeriodCensusRow={companyId:string;equipmentId:string;equipmentCode:string;currentVersionId:string|null;cutoffVersionId:string|null;cutoffAmount:string|null;cutoffPurchaseDate:string|null;versionCount:number;currentTimestamp:string|null;cutoffTimestamp:string|null};
+const periodHold=():never=>{throw Error('ACC06_SYNTHETIC_PERIOD_SOURCE_HOLD');};
+const exactCutoff=(s:unknown):s is string=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(s)&&s>='1900-01-01'&&Number.isFinite(Date.parse(s.slice(0,23)+'Z'))&&new Date(s.slice(0,23)+'Z').toISOString()===s.slice(0,23)+'Z';
+// Disposable source input only. No endpoint, no posting or accounting-date decision.
+// Require an already-authorized all-Project reader; never omit inaccessible assets
+// from the census. Independent lateral source selection and full histories
+// are obtained in ONE guarded repeatable-read transaction.
+export async function readSyntheticAssetPeriodSources(prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,companyId:string,cutoff:string){
+ if(process.env.NODE_ENV!=='test'||!id(companyId)||!exactCutoff(cutoff))return periodHold();
+ const pinned=pinAccountingAuth(auth);
+ if(pinned.companyId!==companyId)return periodHold();
+ return accountingReadTransaction(prisma,async tx=>{
+  if(process.env.NODE_ENV!=='test')return periodHold();
+  const actor=await accountingReadActor(tx,pinned,'equipment.equipment.view',['PROCUREMENT_OFFICER','FINANCE_MANAGER']);
+  if(actor.companyId!==companyId||!access.canAccessAll(actor))return denied();
+  const census=await tx.$queryRaw<AssetPeriodCensusRow[]>`
+   SELECT e.company_id AS "companyId", e.id AS "equipmentId", e.equipment_code AS "equipmentCode",
+    tip.id AS "currentVersionId", selected.id AS "cutoffVersionId",
+    selected.acquisition_value_thb::text AS "cutoffAmount", selected.purchase_date::text AS "cutoffPurchaseDate",
+    counts.n AS "versionCount",
+    to_char(tip.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "currentTimestamp",
+    to_char(selected.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "cutoffTimestamp"
+   FROM equipment e
+   LEFT JOIN LATERAL (
+    SELECT v.id,v.created_at FROM equipment_asset_register_versions v
+    WHERE v.company_id=e.company_id AND v.equipment_id=e.id ORDER BY v.version DESC LIMIT 1
+   ) tip ON TRUE
+   LEFT JOIN LATERAL (
+    SELECT v.id,v.acquisition_value_thb,v.purchase_date,v.created_at FROM equipment_asset_register_versions v
+    WHERE v.company_id=e.company_id AND v.equipment_id=e.id AND v.created_at<=${cutoff}::timestamptz
+    ORDER BY v.version DESC LIMIT 1
+   ) selected ON TRUE
+   CROSS JOIN LATERAL (
+    SELECT count(*)::int AS n FROM equipment_asset_register_versions v
+    WHERE v.company_id=e.company_id AND v.equipment_id=e.id
+   ) counts
+   WHERE e.company_id=${companyId}::uuid AND e.equipment_code ~ '^CG[0-9]{5}$'
+   ORDER BY e.id LIMIT 101
+  `;
+  if(!Array.isArray(census)||census.length>100||new Set(census.map(r=>r?.equipmentId)).size!==census.length||new Set(census.map(r=>r?.equipmentCode)).size!==census.length)return periodHold();
+  const snapshots:Awaited<ReturnType<typeof readAssetInTransaction>>[]=[];
+  for(const row of census){
+   if(!row||row.companyId!==companyId||!id(row.equipmentId)||!/^CG[0-9]{5}$/.test(row.equipmentCode))return periodHold();
+   const snapshot=await readAssetInTransaction(tx,access,actor,row.equipmentId,false);
+   if(snapshot.equipmentCode!==row.equipmentCode||snapshot.currentVersionId!==row.currentVersionId||snapshot.history.length!==row.versionCount||(snapshot.sourceTimestampPins.at(-1)?.createdAtExact??null)!==row.currentTimestamp)return periodHold();
+   snapshots.push(snapshot);
+  }
+  return {scope:{fixture:'DISPOSABLE_ASSET_PERIOD_ONLY' as const,companyId,cutoff},census,snapshots};
+ });
 }

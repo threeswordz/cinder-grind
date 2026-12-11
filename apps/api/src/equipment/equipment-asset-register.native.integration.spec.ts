@@ -16,6 +16,7 @@ import {EquipmentAssetRegisterService} from './equipment-asset-register.service'
 import {ForbiddenException} from '@nestjs/common';
 import {EquipmentCustodyService} from './equipment-custody.service';
 import {ProjectAccessService} from '../projects/project-access.service';
+import {readSyntheticAssetPeriodSources} from '../accounting/acc06-canonical-read-adapter';
 
 import {assertAssetFixtureEnvironment,assertAssetFixtureIdentity,type AssetFixtureIdentity} from './equipment-asset-register-native-admission';
 
@@ -283,6 +284,42 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
   await assert.rejects(assetRegister.read(jai.auth,tool.id),ForbiddenException);
   assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'EQUIPMENT_ASSET_REGISTER',entityId:tool.id}}),3);
   console.log('JAI_ASSET_NATIVE_CG_CONCURRENT_VERSION_AUDIT_SCOPE_PASS');
+  // Preserve prior role checks. Only the admitted isolated native journey
+  // creates this all-Project Finance test actor.
+  const globalFinance=await actor('GlobalFinance','FINANCE_MANAGER',['equipment.equipment.view','projects.access_all'],[]);
+  const firstTimestamp=await db.$queryRaw<{exact:string}[]>`
+   SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS exact
+   FROM equipment_asset_register_versions WHERE id=${id}::uuid AND company_id=${company.id}::uuid`;
+  assert.equal(firstTimestamp.length,1);
+  const cutoff=firstTimestamp[0]!.exact;
+  const previousEnv=process.env.NODE_ENV;
+  try{
+   process.env.NODE_ENV='test';
+   const result=await readSyntheticAssetPeriodSources(db,projectAccess,globalFinance.auth,company.id,cutoff);
+   assert.equal(result.census.length,2);
+   assert.equal(result.snapshots.length,2);
+   const observed=result.census.find(r=>r.equipmentId===tool.id)!;
+   assert.equal(observed.currentVersionId,winner.raw.data.id);
+   assert.equal(observed.cutoffVersionId,id);
+   assert.equal(observed.cutoffAmount,'1250.25');
+   assert.equal(observed.cutoffPurchaseDate,'2026-01-01');
+   assert.equal(observed.versionCount,3);
+   assert.equal(observed.cutoffTimestamp,cutoff);
+   assert.equal(observed.currentTimestamp,result.snapshots.find(s=>s.equipmentId===tool.id)?.sourceTimestampPins.at(-1)?.createdAtExact);
+   assert.equal(result.census.find(r=>r.equipmentId===unassigned.id)?.versionCount,0);
+   assert.equal(result.census.find(r=>r.equipmentId===unassigned.id)?.cutoffVersionId,null);
+   assert.equal(result.snapshots.find(s=>s.equipmentId===tool.id)?.sourceTimestampPins[0]?.createdAtExact,cutoff);
+   const {reconcileSyntheticAssetPeriod}=require(join(__dirname,'../../../../deploy/uat/asset-period-reconciliation.mjs')) as {reconcileSyntheticAssetPeriod:(scope:unknown,census:unknown,snapshots:unknown)=>unknown};
+   assert.deepEqual(reconcileSyntheticAssetPeriod(result.scope,result.census,result.snapshots),{
+    state:'SYNTHETIC_ASSET_PERIOD_OBSERVATION_ONLY',assetCount:2,noVersion:1,missingAmount:0,zeroAmount:0,positiveAmount:1,missingPurchaseDate:0,recordedAmountSatang:'125025',databaseCompletenessProven:false,recognitionAuthorized:false,depreciationCalculated:false,postingAuthorized:false,journalPosted:false});
+   const tampered=structuredClone(result);tampered.census.find(r=>r.equipmentId===tool.id)!.versionCount++;
+   assert.throws(()=>reconcileSyntheticAssetPeriod(tampered.scope,tampered.census,tampered.snapshots),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
+   await assert.rejects(readSyntheticAssetPeriodSources(db,projectAccess,jai.auth,company.id,cutoff),/ACC_EXPANSION_READ_DENIED/);
+   await assert.rejects(readSyntheticAssetPeriodSources(db,projectAccess,foreignActor.auth,company.id,cutoff),/ACC06_SYNTHETIC_PERIOD_SOURCE_HOLD/);
+   process.env.NODE_ENV='production';
+   await assert.rejects(readSyntheticAssetPeriodSources(db,projectAccess,globalFinance.auth,company.id,cutoff),/ACC06_SYNTHETIC_PERIOD_SOURCE_HOLD/);
+  }finally{if(previousEnv===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=previousEnv;}
+  console.log('ACC06_SYNTHETIC_PERIOD_CANONICAL_SOURCE_PASS');
  }finally{
   await app.close();if(prior===undefined)delete process.env.STORAGE_ROOT;else process.env.STORAGE_ROOT=prior;
   await rm(storage,{recursive:true,force:true});

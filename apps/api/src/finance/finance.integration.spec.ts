@@ -31,6 +31,52 @@ import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
 import { readSyntheticSettlementDraft, verifyCurrentSyntheticSettlementDraft, readSyntheticSettlementLedgerBoundary, verifyCurrentSyntheticSettlementLedgerBoundary } from '../accounting/settlement-draft-reader';
 
+import { readSyntheticTaxSource } from '../accounting/acc05-synthetic-tax-source';
+
+// Called only by the existing owned-disposable Finance integration suite.
+// Expected recorded amounts/dates are fixture constants, not copied from
+// the observation. Explicit illustrative components are never statutory rates.
+async function assertBoundTaxFixture(
+  prisma:PrismaService,access:ProjectAccessService,actor:AuthenticatedUserContext,
+  projectId:string,sourceKind:'SUPPLIER_INVOICE'|'CLIENT_INVOICE'|'PAYMENT',sourceId:string,
+  component:'INPUT_VAT'|'OUTPUT_VAT'|'WHT_OUT'|'WHT_IN',expectedRecordedAmount:string,
+  expectedRecordedDate:string,expectedDirection:'OUTBOUND'|'INBOUND'|null,
+){
+  const selection={fixture:'DISPOSABLE_TAX_SOURCE_ONLY' as const,companyId:actor.companyId,projectId,sourceKind,sourceId};
+  const source=await readSyntheticTaxSource(prisma,access,actor,selection);
+  assert.deepEqual(await readSyntheticTaxSource(prisma,access,actor,selection),source);
+  assert.equal(source.recordedAmount,expectedRecordedAmount);
+  assert.equal(source.recordedDate,expectedRecordedDate);
+  assert.equal(source.direction,expectedDirection);
+  assert.equal(source.sourceApprovalCorroborated,true);
+  const {projectBoundSyntheticTaxEvidence:project}=require('../../../../deploy/uat/tax-source-binding.mjs') as {
+    projectBoundSyntheticTaxEvidence:(scope:unknown,rules:unknown,facts:unknown,observations:unknown)=>{
+      uniqueCount:number;selectedSourceCount:number;replayCount:number;
+      totals:Record<string,{componentSatang:string}>;postingAuthorized:boolean;
+      taxPointEstablished:boolean;taxBaseEstablished:boolean;filingAuthorized:boolean;
+      settlementVerified:boolean;databaseCompletenessProven:boolean;
+    };
+  };
+  const scope={fixture:'DISPOSABLE_TAX_EVIDENCE_ONLY',companyId:actor.companyId};
+  const rule={id:'fixture-rule-'+component,companyId:actor.companyId,component,sourceKind,version:1,from:'2026-01-01',to:null,evidenceReference:'DISPOSABLE_RULE_FIXTURE_ONLY'};
+  const vat=component==='INPUT_VAT'||component==='OUTPUT_VAT';
+  const fact={companyId:actor.companyId,projectId,sourceKind,sourceId,sourceRevisionId:source.sourceRevisionId,sourceState:'APPROVED',currencyCode:'THB',component,documentEvidenceId:'synthetic-document-only',fixtureDate:'2026-06-01',ruleId:rule.id,base:'10.00',componentAmount:'1.23',gross:vat?'11.23':'10.00',net:vat?null:'8.77',correctionOf:null,expectedRecordedAmount,expectedRecordedDate,expectedDirection};
+  const result=project(scope,[rule],[source],[fact,{...fact}]);
+  assert.equal(result.uniqueCount,1);
+  assert.equal(result.selectedSourceCount,1);
+  assert.equal(result.replayCount,1);
+  assert.equal(result.totals[component]?.componentSatang,'123');
+  assert.equal(result.postingAuthorized,false);
+  assert.equal(result.taxPointEstablished,false);
+  assert.equal(result.taxBaseEstablished,false);
+  assert.equal(result.filingAuthorized,false);
+  assert.equal(result.settlementVerified,false);
+  assert.equal(result.databaseCompletenessProven,false);
+  for(const bad of [{...fact,sourceRevisionId:'0'.repeat(64)},{...fact,expectedRecordedAmount:'0.01'},{...fact,expectedRecordedDate:'2026-01-01'},{...fact,projectId:randomUUID()}]){
+    assert.throws(()=>project(scope,[rule],[source],[bad]),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
+  }
+}
+
 function auth(
   companyId: string,
   userId: string,
@@ -3013,6 +3059,19 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     const settlementEnv=process.env.NODE_ENV;
     process.env.NODE_ENV='test';
     try{
+      // ACC05: reuse these actual, approved disposable Finance records rather
+      // than inventing a second tax ledger or granting new permissions.
+      const taxMakerAuth={...evidenceAuth,roleCodes:[makerRole.roleCode],permissions:['finance.ap.view','finance.ar.view','finance.payment.view']};
+      const taxCheckerSession=await prisma.userSession.create({data:{userId:checker.id,tokenHash:sha256Hex(randomOpaqueToken()),csrfTokenHash:'d'.repeat(64),expiresAt:new Date(Date.now()+60_000)}});
+      const taxCheckerAuth={...checkerAuth,sessionId:taxCheckerSession.id,csrfTokenHash:taxCheckerSession.csrfTokenHash,permissions:['finance.supplier_invoice.view']};
+      await assertBoundTaxFixture(prisma,access,taxCheckerAuth,project.id,'SUPPLIER_INVOICE',supplierApproved.id,'INPUT_VAT','100.00','2026-10-02',null);
+      await assertBoundTaxFixture(prisma,access,taxMakerAuth,project.id,'CLIENT_INVOICE',clientApproved.id,'OUTPUT_VAT','150.00','2026-10-02',null);
+      await assertBoundTaxFixture(prisma,access,taxMakerAuth,project.id,'PAYMENT',winningPayment.id,'WHT_OUT','60.00','2026-10-03','OUTBOUND');
+      const taxSelection={fixture:'DISPOSABLE_TAX_SOURCE_ONLY' as const,companyId:company.id,projectId:project.id,sourceKind:'PAYMENT' as const,sourceId:winningPayment.id};
+      await assert.rejects(()=>readSyntheticTaxSource(prisma,access,{...taxMakerAuth,permissions:['finance.payment.view']},taxSelection),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+      await assert.rejects(()=>readSyntheticTaxSource(prisma,access,taxMakerAuth,{...taxSelection,companyId:randomUUID()}),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+      await assert.rejects(()=>readSyntheticTaxSource(prisma,access,taxMakerAuth,{...taxSelection,sourceId:losingPayment.id}),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+      await assert.rejects(()=>readSyntheticTaxSource(prisma,access,taxMakerAuth,{...taxSelection,projectId:otherProject.id}));
       const draft=await readSettlement();
       assert.equal(draft.totalDebit,'60.00');
       assert.equal(draft.totalCredit,'60.00');
@@ -3216,7 +3275,10 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.equal(afterCancelEvidence.bankSettlementVerified,false);
     const cancelledSettlementEnv=process.env.NODE_ENV;
     process.env.NODE_ENV='test';
-    try{await assert.rejects(()=>readSettlement(),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);}
+    try{
+      await assert.rejects(()=>readSettlement(),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      await assert.rejects(()=>readSyntheticTaxSource(prisma,access,{...evidenceAuth,roleCodes:[makerRole.roleCode]},{fixture:'DISPOSABLE_TAX_SOURCE_ONLY',companyId:company.id,projectId:project.id,sourceKind:'PAYMENT',sourceId:winningPayment.id}),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+    }
     finally{if(cancelledSettlementEnv===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=cancelledSettlementEnv;}
     const cancelledCsv = String(await supplierFinance.exportAccountsPayable({ auth: exportAuth }, project.id));
     assert.match(cancelledCsv, /,"THB",100\.00,0\.00,100\.00\r\n/);
@@ -3375,6 +3437,8 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       // Existing live maker permission is independently intersected in the fence.
       const receiptSession=await prisma.userSession.create({data:{userId:maker.id,tokenHash:sha256Hex(randomOpaqueToken()),csrfTokenHash:'b'.repeat(64),expiresAt:new Date(Date.now()+60_000)}});
       const receiptAuth={...evidenceAuth,sessionId:receiptSession.id,csrfTokenHash:receiptSession.csrfTokenHash,permissions:['finance.ar.view','finance.payment.view']};
+      await assertBoundTaxFixture(prisma,access,{...receiptAuth,roleCodes:[makerRole.roleCode]},project.id,'PAYMENT',approvedReceipt.id,'WHT_IN','50.00','2026-10-04','INBOUND');
+      console.log('ACC05_SYNTHETIC_CANONICAL_TAX_SOURCE_BINDING_PASS');
       const receiptDraft=await readSyntheticSettlementDraft(prisma,access,receiptAuth,{...settlementFixture,paymentId:approvedReceipt.id,mapping:{...settlementFixture.mapping,direction:'INBOUND'}});
       assert.equal(receiptDraft.totalDebit,'50.00');
       assert.equal(receiptDraft.source.allocationPins[0]?.invoiceId,clientApproved.id);

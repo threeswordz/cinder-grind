@@ -705,7 +705,54 @@ assert.deepEqual(
   git('diff','--no-renames','--name-only',consolidatedSource,consolidatedValidation,'--',...b4Paths).split('\n').filter(Boolean).sort(),
   ['.github/workflows/validate.yml','deploy/uat/hr-period-exact-synthetic-native-ci.sh'],
 );
-assert.equal(git('diff','--no-renames','--name-only',consolidatedValidation,'HEAD','--',...b4Paths),'');
+const payrollBankReviewedCandidate='c3e23809b4d87b2fcf8ac87d1995869e0a30af44';
+assert.equal(git('diff','--no-renames','--name-only',consolidatedValidation,payrollBankReviewedCandidate,'--',...b4Paths),'');
+const payrollBankIntegrated='47c04315361614bebf3cb1d15cf944ccda59a5a1';
+assert.equal(git('rev-parse',`${payrollBankReviewedCandidate}^{tree}`),git('rev-parse',`${payrollBankIntegrated}^{tree}`));
+// DEC-053 integration receipt remains an external release admission gate.
+const assetPeriodSource='95086c0230d1c0d1e7770e546f5df2fffa5882db';
+const assetPeriodPaths=[
+  'apps/api/src/accounting/acc06-canonical-read-adapter.ts',
+  'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts',
+  'deploy/uat/asset-period-reconciliation.mjs',
+  'deploy/uat/asset-period-reconciliation.test.mjs',
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',payrollBankReviewedCandidate,assetPeriodSource,'--',...b4Paths).split('\n').filter(Boolean).sort(),assetPeriodPaths);
+const assetPeriodValidation='f08cfa14706356e71bdf203130d3d7f6f6d733dc';
+assert.deepEqual(git('diff','--no-renames','--name-only',assetPeriodSource,assetPeriodValidation,'--',...b4Paths).split('\n').filter(Boolean).sort(),['.github/workflows/validate.yml','deploy/uat/acc06-asset-period-native-ci.sh']);
+const taxEvidenceSource='ca5212214dd211b314b1c2abe750092ab6154b59';
+const taxEvidencePaths=[
+  'apps/api/src/accounting/acc05-synthetic-tax-source.ts',
+  'deploy/uat/tax-evidence.mjs',
+  'deploy/uat/tax-evidence.test.mjs',
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',payrollBankReviewedCandidate,taxEvidenceSource,'--',...b4Paths).split('\n').filter(Boolean).sort(),taxEvidencePaths);
+const accountingConsolidated='3e8848e2ddf34c54eef2c3749ba1aaf6df2c0332';
+assert.deepEqual(git('diff','--no-renames','--name-only',payrollBankIntegrated,accountingConsolidated,'--',...b4Paths).split('\n').filter(Boolean).sort(),[...assetPeriodPaths,...taxEvidencePaths,'.github/workflows/validate.yml','deploy/uat/acc06-asset-period-native-ci.sh'].sort());
+for(const [source,paths] of [[assetPeriodValidation,[...assetPeriodPaths,'deploy/uat/acc06-asset-period-native-ci.sh']],[taxEvidenceSource,taxEvidencePaths]]){
+  for(const file of paths)assert.equal(git('rev-parse',`${accountingConsolidated}:${file}`),git('rev-parse',`${source}:${file}`),file);
+}
+assert.equal(git('rev-parse',`${accountingConsolidated}:.github/workflows/validate.yml`),git('rev-parse',`${assetPeriodValidation}:.github/workflows/validate.yml`));
+// Allow only the exact new focused test invocation in this registered workflow.
+const priorWorkflow=git('show',accountingConsolidated+':.github/workflows/validate.yml')+'\n';
+const workflowAnchor='          bash deploy/uat/acc06-asset-period-native-ci.sh\n';
+assert.equal(priorWorkflow.split(workflowAnchor).length,2);
+const accountingRegistration='216b2c72a2db72a66ff40d68dfa1cc3d06e7cd67';
+assert.equal(git('show',accountingRegistration+':.github/workflows/validate.yml')+'\n',priorWorkflow.replace(workflowAnchor,workflowAnchor+'          NODE_ENV=test node --test deploy/uat/tax-evidence.test.mjs\n'));
+assert.deepEqual(git('diff','--no-renames','--name-only',accountingConsolidated,accountingRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
+const taxBindingSource='1d2bc660a97bdee8823b6293d48e537d388f6bfb';
+const taxBindingPaths=['deploy/uat/tax-source-binding.mjs','deploy/uat/tax-source-binding.test.mjs'];
+assert.deepEqual(git('diff','--no-renames','--name-only',accountingRegistration,taxBindingSource,'--',...b4Paths).split('\n').filter(Boolean).sort(),taxBindingPaths);
+const taxBindingPriorWorkflow=git('show',taxBindingSource+':.github/workflows/validate.yml')+'\n';
+const taxBindingAnchor='          NODE_ENV=test node --test deploy/uat/tax-evidence.test.mjs\n';
+assert.equal(taxBindingPriorWorkflow.split(taxBindingAnchor).length,2);
+assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),taxBindingPriorWorkflow.replace(taxBindingAnchor,taxBindingAnchor+'          NODE_ENV=test node --test deploy/uat/tax-source-binding.test.mjs\n'));
+const taxBindingRegistration='d63ba448aedf3a555d286b7f2fe745dbc6a1744f';
+assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingSource,taxBindingRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
+const taxNativeFinanceFixture='c529714163c75c760978600d81d920e9a000640f';
+assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingRegistration,taxNativeFinanceFixture,'--',...b4Paths).split('\n').filter(Boolean),['apps/api/src/finance/finance.integration.spec.ts']);
+assert.equal(git('rev-parse',taxNativeFinanceFixture+':apps/api/src/finance/finance.integration.spec.ts'),'b05124c45f1dd185f61b1f510bbb4e34fc03e9d1');
+assert.equal(git('diff','--no-renames','--name-only',taxNativeFinanceFixture,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
