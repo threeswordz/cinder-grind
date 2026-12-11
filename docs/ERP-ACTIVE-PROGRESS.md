@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 11 Dec 2026 SGT — PR #509 governed integration passed; ACC-05/06 consolidated
+
+**535.75h → 531.25h** (480.25h across 60 planning rows + 51h reserve). HR-04 44h → 43h; ACC-07 30h → 28h; ACC-04 17.75h → 16.25h. Gap to 500h **31.25h**. Deadline RED. Conservative 4.5h provisional reduction: employment-revision source binding (1h), D13 source disposition, lineage and conservation (2h), contiguous bank periods/carry and single canonical Payment snapshot (1.5h). No prior source inventory, single statement arithmetic, mapped disposition, harness registration, payable calculation, GL posting or formal business acceptance credit. HR-04 stale `remaining` mirror (46h) reconciled to authoritative 44h before this 1h reduction; no extra retirement.
+
+[PR #509](https://github.com/threeswordz/cinder-grind/pull/509) · [Full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/48788184522) · [Independent review](https://github.com/threeswordz/cinder-grind/pull/509#issuecomment-7622782502) · [Owner gate and tree evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7623191946) · [DEC-053 14/14](https://github.com/threeswordz/cinder-grind/actions/runs/48799683942) · [Receipt 16530035782](https://github.com/threeswordz/cinder-grind/actions/runs/48799683942/artifacts/16530035782).
+
+[Consolidated ACC-05/06 successor](https://github.com/threeswordz/cinder-grind/commit/216b2c72a2db72a66ff40d68dfa1cc3d06e7cd67) preserves exact tax and asset source blobs on main 47c04315; new combined TypeScript/native validation and tax-source composition pending. No early credit, no new grants, statutory activation or Production. [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
 ## 11 Dec 2026 SGT — PR #508 governed integration passed; #509 admitted
 
 **537.75h → 535.75h** (484.75h across 60 planning rows + 51h reserve). ACC-02 25h → 24h; ACC-03 34.25h → 33.25h; Finance 200.5h → 198.5h. Gap to 500h **35.75h**. Deadline RED. Conservative 2h provisional reduction for distinct original invoice command custody and exact receipt recovery across supplier/client workspaces, including lost response, Project switch, remount and current authority. Shared helper effort allocated once; excludes prior pins, backend replay/stale denial, allocation readback, CI registration and business acceptance.
