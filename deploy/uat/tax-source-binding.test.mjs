@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {projectBoundSyntheticTaxEvidence as run} from './tax-source-binding.mjs';
+const companyId='00000000-0000-0000-0000-000000000001',projectId='00000000-0000-0000-0000-000000000002',sourceId='00000000-0000-0000-0000-000000000003';
+const scope={fixture:'DISPOSABLE_TAX_EVIDENCE_ONLY',companyId};
+const kinds={INPUT_VAT:['SUPPLIER_INVOICE',null],OUTPUT_VAT:['CLIENT_INVOICE',null],WHT_OUT:['PAYMENT','OUTBOUND'],WHT_IN:['PAYMENT','INBOUND']};
+const fixture=(component='INPUT_VAT',id=sourceId)=>{
+ const [sourceKind,direction]=kinds[component];
+ const source={companyId,projectId,sourceId:id,sourceKind,sourceRevisionId:'a'.repeat(64),sourceState:'APPROVED',currencyCode:'THB',recordedAmount:'123.45',recordedDate:'2026-01-02',direction,sourceApprovalCorroborated:true,taxPointEstablished:false,taxBaseEstablished:false,taxDocumentVerified:false,settlementVerified:false,postingAuthorized:false,filingAuthorized:false};
+ const rule={id:'rule-'+component,companyId,component,sourceKind,version:1,from:'2026-01-01',to:null,evidenceReference:'DISPOSABLE_RULE_FIXTURE_ONLY'};
+ const fact={companyId,projectId,sourceId:id,sourceKind,sourceRevisionId:source.sourceRevisionId,sourceState:'APPROVED',currencyCode:'THB',component,documentEvidenceId:'fixture',fixtureDate:'2026-06-01',ruleId:rule.id,base:'100.00',componentAmount:'7.00',gross:component.includes('VAT')?'107.00':'100.00',net:component.includes('VAT')?null:'93.00',correctionOf:null,expectedRecordedAmount:source.recordedAmount,expectedRecordedDate:source.recordedDate,expectedDirection:direction};
+ return {source,rule,fact};
+};
+const deny=(rules,sources,facts,sc=scope)=>assert.throws(()=>run(sc,rules,sources,facts),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
+test('four source kinds/directions bind without inferring tax base or date',()=>{
+ const xs=Object.keys(kinds).map((c,i)=>fixture(c,'00000000-0000-0000-0000-00000000000'+(3+i)));
+ const r=run(scope,xs.map(x=>x.rule),xs.map(x=>x.source),xs.map(x=>x.fact));
+ assert.equal(r.uniqueCount,4);assert.equal(r.selectedSourceCount,4);assert.equal(r.totals.INPUT_VAT.grossSatang,'10700');
+ for(const k of ['databaseCompletenessProven','taxBaseEstablished','taxPointEstablished','taxDocumentVerified','settlementVerified','statutoryCalculation','postingAuthorized','filingAuthorized'])assert.equal(r[k],false);
+});
+test('source pins reject mismatched identity, revision, scope, amount, date and direction',()=>{
+ const {rule,source,fact}=fixture();
+ for(const patch of [{projectId:sourceId},{sourceId:projectId},{sourceRevisionId:'b'.repeat(64)},{expectedRecordedAmount:'123.46'},{expectedRecordedDate:'2026-01-03'},{expectedDirection:'OUTBOUND'},{sourceState:'DRAFT'},{currencyCode:'USD'}])deny([rule],[source],[{...fact,...patch}]);
+ const w=fixture('WHT_OUT');deny([w.rule],[{...w.source,direction:'INBOUND'}],[w.fact]);
+});
+test('duplicate and unused sources, missing observation, and foreign Company fail closed',()=>{
+ const {rule,source,fact}=fixture();deny([rule],[source,source],[fact]);deny([rule],[source],[]);deny([rule],[],[fact]);deny([rule],[{...source,companyId:projectId}],[fact]);
+ const r=run(scope,[rule],[source],[fact,{...fact}]);assert.equal(r.uniqueCount,1);assert.equal(r.replayCount,1);
+});
+test('authority flags, malformed observations and non-test context fail closed',()=>{
+ const {rule,source,fact}=fixture();
+ for(const patch of [{sourceApprovalCorroborated:false},{taxPointEstablished:true},{taxDocumentVerified:true},{taxBaseEstablished:true},{settlementVerified:true},{postingAuthorized:true},{filingAuthorized:true},{recordedDate:'2026-02-30'},{recordedAmount:'0.00'},{sourceRevisionId:'short'}])deny([rule],[{...source,...patch}],[fact]);
+ deny([rule],[source],[fact],{...scope,fixture:'operational'});const old=process.env.NODE_ENV;try{process.env.NODE_ENV='production';deny([rule],[source],[fact]);}finally{process.env.NODE_ENV=old;}
+});
