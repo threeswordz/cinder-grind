@@ -59,13 +59,15 @@
     "successor": {
       "branch": "work-hr04-acc07-overlap-reconciliation-20261211",
       "base": "8ed0cd9c7cf28887cd1450b3cb7af40448d03640",
-      "head": "66b9384ce7d38fc0dc1f0ad81bba1408c2306e24",
-      "tree": "10c990c2468d9a5af1cb6f7167fdfbf72189e063",
+      "head": "ff1a3ab47b955eb0a354ad4aa043b74e3c3e1a79",
+      "tree": "b2f2695f5bebf795844fd91e7ca2b284cff1498c",
       "sourceCommits": {
         "payrollOverlap": "8be3df10627f45d9c333c030d716bfe7fd033dca",
         "payrollDisposition": "9f5a8f68ecb4a97c48e445d4aa071dab615c6b24",
         "invoiceCreationRecovery": "4a9e0af7cbe3ff432f18d807d6fa3107a1f0695d",
-        "assetProposal": "d7b6533ff1fb039fc838a3d765024aa141f38281"
+        "assetProposal": "d7b6533ff1fb039fc838a3d765024aa141f38281",
+        "taxSnapshot": "b6c9d80d3625b63dacd9fcd4b4fb10f6c6f5478d",
+        "invoiceCreateReceipt": "ff1a3ab47b955eb0a354ad4aa043b74e3c3e1a79"
       },
       "localValidation": {
         "apiBuild": "PASS",
@@ -74,10 +76,16 @@
         "payrollNativePostgres17_11": "PASS",
         "invoiceChromiumScenarios": 7,
         "assetTests": 9,
-        "sourcePreflight": "PASS"
+        "sourcePreflight": "PASS",
+        "taxTests": 10,
+        "financeNativePostgres17_11": "PASS",
+        "clientInvoiceNativePostgres17_11": "PASS"
       },
       "hostedAssetProposal": "PENDING",
-      "releaseStatus": "STAGED_PENDING_PREDECESSOR_INTEGRATION"
+      "releaseStatus": "STAGED_PENDING_PREDECESSOR_INTEGRATION",
+      "technicalEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7624776502",
+      "commitsAhead": 7,
+      "pathsChanged": 17
     }
   },
   "scope": "proposed remaining effort, not measured labor or formal acceptance",
