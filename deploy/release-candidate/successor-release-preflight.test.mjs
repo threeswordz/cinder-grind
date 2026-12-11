@@ -643,7 +643,28 @@ const mappedBankDelta=[
 assert.deepEqual(git('diff','--no-renames','--name-only',correctionIntegrated,mappedBankSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),mappedBankDelta);
 const mappedBankValidation='66856db363ccb119854dff0a06af1b71cb703e7a';
 assert.deepEqual(git('diff','--no-renames','--name-only',mappedBankSuccessor,mappedBankValidation,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
-assert.equal(git('diff','--no-renames','--name-only',mappedBankValidation,'HEAD','--',...b4Paths),'');
+const mappedBankReviewed='ed41c3943a3c075f335e44e1784aad1e41919f92';
+assert.equal(git('diff','--no-renames','--name-only',mappedBankValidation,mappedBankReviewed,'--',...b4Paths),'');
+const mappedBankIntegrated='dadbac91358ba42e4bc9fd505d34bee8ca0bc0c3';
+assert.equal(git('rev-parse',`${mappedBankReviewed}^{tree}`),git('rev-parse',`${mappedBankIntegrated}^{tree}`));
+const invoiceRecoveryStaged='51215040fbbf52a334d260d6d70f06d05bf77edd';
+const invoiceRecoveryDelta=[
+  "apps/api/src/finance/finance.integration.spec.ts",
+  "apps/api/src/finance/finance.service.ts",
+  "apps/web/src/api/finance.ts",
+  "apps/web/src/finance/ClientFinanceWorkspace.tsx",
+  "apps/web/src/finance/FinanceWorkspace.tsx",
+  "apps/web/src/finance/invoice-workflow-command.test.mjs",
+  "apps/web/src/finance/invoice-workflow-command.ts",
+  "deploy/uat/invoice-workflow-recovery-browser-fixture.tsx",
+  "deploy/uat/invoice-workflow-recovery-browser.mjs"
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',mappedBankIntegrated,invoiceRecoveryStaged,'--',...b4Paths).split('\n').filter(Boolean).sort(),invoiceRecoveryDelta);
+const invoiceRecoveryReconciled='8e1ed557662906ae46d290d5d51d0f7e034dfcc5';
+assert.equal(git('rev-parse',`${invoiceRecoveryStaged}^{tree}`),git('rev-parse',`${invoiceRecoveryReconciled}^{tree}`));
+const invoiceRecoveryRegistration='c086ef439f6a720a6f3043148d21ccf2516ce032';
+assert.deepEqual(git('diff','--no-renames','--name-only',invoiceRecoveryReconciled,invoiceRecoveryRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
+assert.equal(git('diff','--no-renames','--name-only',invoiceRecoveryRegistration,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
