@@ -49,12 +49,18 @@
       "base": "47c04315361614bebf3cb1d15cf944ccda59a5a1",
       "fullCi": {
         "url": "https://github.com/threeswordz/cinder-grind/actions/runs/48804331091",
-        "status": "in_progress",
-        "passedSteps": 34
+        "status": "SUCCESS",
+        "planSteps": 5,
+        "passedSteps": 47,
+        "exactIdentityVerified": true
       },
-      "independentReview": "PENDING",
+      "independentReview": "PASS_EXACT_HEAD_ZERO_FINDINGS",
       "exactOwnerMergeAuthorization": false,
-      "dec053": "PENDING_MERGE"
+      "dec053": "PENDING_MERGE",
+      "independentReviewReceipt": "https://github.com/threeswordz/cinder-grind/pull/510#issuecomment-7625298395",
+      "independentReviewReactionId": 739008539,
+      "state": "AWAITING_EXACT_OWNER_AUTHORIZATION",
+      "mergeGateEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7625380544"
     },
     "successor": {
       "branch": "work-hr04-acc07-overlap-reconciliation-20261211",

@@ -1,10 +1,10 @@
 # Construction ERP — live countdown to 0 hours
 
-## 11 Dec 2026 SGT — PR #510 in validation; payroll, invoice and asset successor staged
+## 11 Dec 2026 SGT — PR #510 passed CI and DEC-022; Owner merge approval pending
 
 **531.25h remaining**, including 480.25h across the planning rows and the 51h reserve. The gap to 500h is **31.25h**, with **0h newly retired** at this checkpoint.
 
-- [PR #510](https://github.com/threeswordz/cinder-grind/pull/510) at `8ed0cd9c7cf28887cd1450b3cb7af40448d03640` continues its [original validation](https://github.com/threeswordz/cinder-grind/actions/runs/48804331091). DEC-022, exact-commit Owner authorization and DEC-053 follow.
+- [PR #510](https://github.com/threeswordz/cinder-grind/pull/510) at `8ed0cd9c7cf28887cd1450b3cb7af40448d03640` passed [full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/48804331091) and [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/510#issuecomment-7625298395) with zero findings. [Exact Owner merge authorization](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7625380544) is pending. DEC-053 follows the authorized merge.
 - [Consolidated successor](https://github.com/threeswordz/cinder-grind/commit/ff1a3ab47b955eb0a354ad4aa043b74e3c3e1a79) checks payroll overlap and source dispositions, recovers unconfirmed invoice creation, binds selected tax components to one canonical read snapshot and stages a synthetic asset-period proposal. API build, web typecheck, 54 payroll cases, 10 tax checks, nine asset checks, seven Chromium workflows, three owned PostgreSQL 17.11 journeys and source preflight passed. Hosted validation for the new asset proposal is pending. [Technical evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7624776502).
 
 [Coordination issue and Owner business inputs](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7624612082) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
