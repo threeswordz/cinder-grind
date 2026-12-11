@@ -1,0 +1,72 @@
+import {createHash} from 'node:crypto';
+import type {Prisma} from '@prisma/client';
+import type {AuthenticatedUserContext} from '../auth/auth.types';
+import {accountingReadActor,accountingReadTransaction,pinAccountingAuth,type AccountingReadClient,type AccountingProjectAccess} from './acc02-canonical-read-adapter';
+
+type Kind='SUPPLIER_INVOICE'|'CLIENT_INVOICE'|'PAYMENT';
+type Selection=Readonly<{fixture:'DISPOSABLE_TAX_SOURCE_ONLY';companyId:string;projectId:string;sourceKind:Kind;sourceId:string}>;
+type Row={id:string;companyId:string;projectId:string;state:string;currencyCode:string;amount:string;sourceDate:string;updatedAtExact:string;approvalInstanceId:string|null;creatorId:string;approverId:string|null;approvedAtExact:string|null;direction:string|null;cancelled:boolean;supplierId:string|null;customerId:string|null;subcontractorId:string|null};
+const hold=():never=>{throw Error('ACC05_SYNTHETIC_TAX_SOURCE_HOLD');};
+const uuid=(s:unknown):s is string=>typeof s==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(s);
+const exact=(s:unknown):s is string=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(s)&&Number.isFinite(Date.parse(s.slice(0,23)+'Z'))&&new Date(s.slice(0,23)+'Z').toISOString()===s.slice(0,23)+'Z';
+const day=(s:unknown):s is string=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+const approvalPermission=(kind:Kind)=>kind==='SUPPLIER_INVOICE'?'finance.supplier_invoice.view':kind==='CLIENT_INVOICE'?'finance.ar.view':'finance.payment.view';
+
+// A selected source observation, not a tax invoice, tax point or settlement.
+// Deliberately holds ISSUED, cancelled and subcontract variants until their
+// distinct evidence contracts are admitted. No public route or DI registration.
+export async function readSyntheticTaxSource(prisma:AccountingReadClient,access:AccountingProjectAccess,request:AuthenticatedUserContext,input:Selection){
+ if(process.env.NODE_ENV!=='test'||!input||input.fixture!=='DISPOSABLE_TAX_SOURCE_ONLY'||!['SUPPLIER_INVOICE','CLIENT_INVOICE','PAYMENT'].includes(input.sourceKind)||![input.companyId,input.projectId,input.sourceId].every(uuid))return hold();
+ const selection=Object.freeze({...input}),auth=pinAccountingAuth(request);
+ if(auth.companyId!==selection.companyId)return hold();
+ const {companyId,projectId,sourceKind,sourceId}=selection;
+ return accountingReadTransaction(prisma,async tx=>{
+  if(process.env.NODE_ENV!=='test')return hold();
+  const actor=await accountingReadActor(tx,auth,approvalPermission(sourceKind));
+  await access.assertAccess(actor,projectId,tx);
+  const rows=await readRows(tx,selection);
+  const row=rows[0];
+  if(rows.length!==1||!row||row.id!==sourceId||row.companyId!==companyId||row.projectId!==projectId||row.state!=='APPROVED'||row.currencyCode!=='THB'||row.cancelled!==false||!uuid(row.approvalInstanceId)||!uuid(row.creatorId)||!uuid(row.approverId)||row.creatorId===row.approverId||!exact(row.updatedAtExact)||!exact(row.approvedAtExact)||!day(row.sourceDate)||typeof row.amount!=='string'||!/^(0|[1-9]\d{0,15})\.\d{2}$/.test(row.amount)||row.amount==='0.00')return hold();
+  if(sourceKind==='SUPPLIER_INVOICE'){
+   if(!uuid(row.supplierId)||row.customerId!==null||row.subcontractorId!==null||row.direction!==null)return hold();
+   const allowed=await tx.$queryRaw<{allowed:boolean}[]>`SELECT public.xp_finance_invoice_legacy_allowed(${sourceId}::uuid,${companyId}::uuid,${projectId}::uuid,${row.supplierId}::uuid) AS allowed`;
+   if(allowed.length!==1||allowed[0]?.allowed!==true)return hold();
+  }else if(sourceKind==='CLIENT_INVOICE'){
+   if(!uuid(row.customerId)||row.supplierId!==null||row.subcontractorId!==null||row.direction!==null)return hold();
+  }else{
+   const outbound=row.direction==='OUTBOUND',inbound=row.direction==='INBOUND';
+   if((!outbound&&!inbound)||row.subcontractorId!==null||(outbound?(!uuid(row.supplierId)||row.customerId!==null||!actor.permissions.includes('finance.ap.view')):(!uuid(row.customerId)||row.supplierId!==null||!actor.permissions.includes('finance.ar.view'))))return hold();
+  }
+  const approval=await tx.approvalInstance.findFirst({where:{id:row.approvalInstanceId,companyId,entityType:sourceKind,entityId:sourceId,approvalState:'APPROVED'},select:{id:true,companyId:true,entityType:true,entityId:true,approvalState:true,completedAt:true,approvalWorkflowId:true,currentStepNo:true,workflow:{select:{id:true,companyId:true,entityType:true}}}});
+  if(!approval||approval.id!==row.approvalInstanceId||approval.companyId!==companyId||approval.entityType!==sourceKind||approval.entityId!==sourceId||approval.approvalState!=='APPROVED'||!approval.completedAt||!uuid(approval.approvalWorkflowId)||!Number.isSafeInteger(approval.currentStepNo)||approval.currentStepNo<1||approval.workflow.id!==approval.approvalWorkflowId||approval.workflow.companyId!==companyId||approval.workflow.entityType!==sourceKind)return hold();
+  const actions=await tx.approvalAction.findMany({where:{approvalInstanceId:approval.id,action:'APPROVE',actionByUserId:row.approverId,approvalStep:{approvalWorkflowId:approval.approvalWorkflowId,stepNo:approval.currentStepNo}},select:{id:true,approvalInstanceId:true,actionByUserId:true,actionAt:true,actionByUser:{select:{id:true,companyId:true}}},take:2});
+  const action=actions[0];
+  if(actions.length!==1||!action||!uuid(action.id)||action.approvalInstanceId!==approval.id||action.actionByUserId!==row.approverId||action.actionByUser.id!==row.approverId||action.actionByUser.companyId!==companyId||action.actionAt.toISOString()!==row.approvedAtExact.slice(0,23)+'Z')return hold();
+  const sourceRevisionId=createHash('sha256').update(JSON.stringify(['ACC05_SOURCE_V1',companyId,projectId,sourceKind,sourceId,row.updatedAtExact,row.approvedAtExact,row.amount,row.sourceDate,row.direction,row.supplierId,row.customerId,approval.id,approval.approvalWorkflowId,approval.currentStepNo,approval.completedAt.toISOString(),action.id])).digest('hex');
+  return {companyId,projectId,sourceKind,sourceId,sourceRevisionId,sourceState:'APPROVED' as const,currencyCode:'THB' as const,recordedAmount:row.amount,recordedDate:row.sourceDate,direction:row.direction,sourceApprovalCorroborated:true as const,taxPointEstablished:false as const,taxBaseEstablished:false as const,taxDocumentVerified:false as const,settlementVerified:false as const,postingAuthorized:false as const,filingAuthorized:false as const};
+ });
+}
+async function readRows(tx:Prisma.TransactionClient,s:Selection):Promise<Row[]>{
+ const {companyId,projectId,sourceId}=s;
+ // Fixed SQL branches, bound IDs and exact timestamp precision. No dynamic table
+ // interpolation. Source date and total are observations only.
+ if(s.sourceKind==='SUPPLIER_INVOICE')return tx.$queryRaw<Row[]>`
+ SELECT id,company_id AS "companyId",project_id AS "projectId",state,currency_code AS "currencyCode",total_amount::text AS amount,invoice_date::text AS "sourceDate",
+ to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtExact",approval_instance_id AS "approvalInstanceId",created_by_user_id AS "creatorId",approved_by_user_id AS "approverId",to_char(approved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "approvedAtExact",
+ NULL::text AS direction,false AS cancelled,supplier_id AS "supplierId",NULL::uuid AS "customerId",NULL::uuid AS "subcontractorId"
+ FROM supplier_invoices WHERE company_id=${companyId}::uuid AND project_id=${projectId}::uuid AND id=${sourceId}::uuid
+ `;
+ if(s.sourceKind==='CLIENT_INVOICE')return tx.$queryRaw<Row[]>`
+ SELECT id,company_id AS "companyId",project_id AS "projectId",state,currency_code AS "currencyCode",total_amount::text AS amount,invoice_date::text AS "sourceDate",
+ to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtExact",approval_instance_id AS "approvalInstanceId",created_by_user_id AS "creatorId",approved_by_user_id AS "approverId",to_char(approved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "approvedAtExact",
+ NULL::text AS direction,false AS cancelled,NULL::uuid AS "supplierId",customer_id AS "customerId",NULL::uuid AS "subcontractorId"
+ FROM client_invoices WHERE company_id=${companyId}::uuid AND project_id=${projectId}::uuid AND id=${sourceId}::uuid
+ `;
+ if(s.sourceKind==='PAYMENT')return tx.$queryRaw<Row[]>`
+ SELECT id,company_id AS "companyId",project_id AS "projectId",state,currency_code AS "currencyCode",amount::text,payment_date::text AS "sourceDate",
+ to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtExact",approval_instance_id AS "approvalInstanceId",created_by_user_id AS "creatorId",approved_by_user_id AS "approverId",to_char(approved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "approvedAtExact",
+ payment_direction AS direction,(cancelled_at IS NOT NULL) AS cancelled,supplier_id AS "supplierId",customer_id AS "customerId",subcontractor_id AS "subcontractorId"
+ FROM payments WHERE company_id=${companyId}::uuid AND project_id=${projectId}::uuid AND id=${sourceId}::uuid
+ `;
+ return hold();
+}
