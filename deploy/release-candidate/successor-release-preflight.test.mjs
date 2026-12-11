@@ -747,7 +747,12 @@ const taxBindingPriorWorkflow=git('show',taxBindingSource+':.github/workflows/va
 const taxBindingAnchor='          NODE_ENV=test node --test deploy/uat/tax-evidence.test.mjs\n';
 assert.equal(taxBindingPriorWorkflow.split(taxBindingAnchor).length,2);
 assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),taxBindingPriorWorkflow.replace(taxBindingAnchor,taxBindingAnchor+'          NODE_ENV=test node --test deploy/uat/tax-source-binding.test.mjs\n'));
-assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingSource,'HEAD','--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
+const taxBindingRegistration='d63ba448aedf3a555d286b7f2fe745dbc6a1744f';
+assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingSource,taxBindingRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
+const taxNativeFinanceFixture='c529714163c75c760978600d81d920e9a000640f';
+assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingRegistration,taxNativeFinanceFixture,'--',...b4Paths).split('\n').filter(Boolean),['apps/api/src/finance/finance.integration.spec.ts']);
+assert.equal(git('rev-parse',taxNativeFinanceFixture+':apps/api/src/finance/finance.integration.spec.ts'),'b05124c45f1dd185f61b1f510bbb4e34fc03e9d1');
+assert.equal(git('diff','--no-renames','--name-only',taxNativeFinanceFixture,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
