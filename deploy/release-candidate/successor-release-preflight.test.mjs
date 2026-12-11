@@ -664,7 +664,48 @@ const invoiceRecoveryReconciled='8e1ed557662906ae46d290d5d51d0f7e034dfcc5';
 assert.equal(git('rev-parse',`${invoiceRecoveryStaged}^{tree}`),git('rev-parse',`${invoiceRecoveryReconciled}^{tree}`));
 const invoiceRecoveryRegistration='c086ef439f6a720a6f3043148d21ccf2516ce032';
 assert.deepEqual(git('diff','--no-renames','--name-only',invoiceRecoveryReconciled,invoiceRecoveryRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
-assert.equal(git('diff','--no-renames','--name-only',invoiceRecoveryRegistration,'HEAD','--',...b4Paths),'');
+const invoiceRecoveryReviewed='8c566d2d670ea17377d6a945c1b96853b3236d98';
+assert.equal(git('diff','--no-renames','--name-only',invoiceRecoveryRegistration,invoiceRecoveryReviewed,'--',...b4Paths),'');
+
+const payrollCostSource='73503b7c08eb7c9acf34e7f025091db13b8f62db';
+const bankSeriesSource='f77a7e5650304b52e812d4aaaeeb9ffc28841f5a';
+const payrollCostPaths=[
+  'apps/api/src/hr/hr-payroll-canonical-source.ts',
+  'apps/api/src/hr/hr-payroll-cost-conservation.test.mjs',
+  'apps/api/src/hr/hr-payroll-cost-conservation.ts',
+  'apps/api/src/hr/hr-payroll-cost-lineage.test.mjs',
+  'apps/api/src/hr/hr-payroll-cost-lineage.ts',
+  'apps/api/src/hr/hr-payroll-cost-rehearsal.ts',
+  'apps/api/src/hr/hr-payroll-cost-selection.test.mjs',
+  'apps/api/src/hr/hr-payroll-cost-selection.ts',
+  'apps/api/src/hr/hr-payroll-cost-source.test.mjs',
+  'apps/api/src/hr/hr-payroll-cost-source.ts',
+  'apps/api/src/hr/hr-payroll-period-input.test.mjs',
+  'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs',
+  'apps/api/src/hr/hr-payroll-readiness-workflow.ts',
+];
+const bankSeriesPaths=[
+  'deploy/uat/bank-disposable-native.test.mjs',
+  'deploy/uat/bank-disposable-snapshot.mjs',
+  'deploy/uat/bank-statement-continuity.mjs',
+  'deploy/uat/bank-statement-continuity.test.mjs',
+];
+const consolidatedSource='e2d5e95fa8f94c5f2a8b655dc4550353fe15fdd2';
+assert.deepEqual(
+  git('diff','--no-renames','--name-only',invoiceRecoveryReviewed,consolidatedSource,'--',...b4Paths).split('\n').filter(Boolean).sort(),
+  [...payrollCostPaths,...bankSeriesPaths].sort(),
+);
+for(const [source,paths] of [[payrollCostSource,payrollCostPaths],[bankSeriesSource,bankSeriesPaths]]){
+  for(const file of paths){
+    assert.equal(git('rev-parse',`${consolidatedSource}:${file}`),git('rev-parse',`${source}:${file}`),file);
+  }
+}
+const consolidatedValidation='4a2bdd8e4164a45ee4f3f7c7922cf4be9cfca5aa';
+assert.deepEqual(
+  git('diff','--no-renames','--name-only',consolidatedSource,consolidatedValidation,'--',...b4Paths).split('\n').filter(Boolean).sort(),
+  ['.github/workflows/validate.yml','deploy/uat/hr-period-exact-synthetic-native-ci.sh'],
+);
+assert.equal(git('diff','--no-renames','--name-only',consolidatedValidation,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
