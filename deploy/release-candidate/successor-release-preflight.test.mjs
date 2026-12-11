@@ -705,7 +705,21 @@ assert.deepEqual(
   git('diff','--no-renames','--name-only',consolidatedSource,consolidatedValidation,'--',...b4Paths).split('\n').filter(Boolean).sort(),
   ['.github/workflows/validate.yml','deploy/uat/hr-period-exact-synthetic-native-ci.sh'],
 );
-assert.equal(git('diff','--no-renames','--name-only',consolidatedValidation,'HEAD','--',...b4Paths),'');
+const payrollBankReviewedCandidate='c3e23809b4d87b2fcf8ac87d1995869e0a30af44';
+assert.equal(git('diff','--no-renames','--name-only',consolidatedValidation,payrollBankReviewedCandidate,'--',...b4Paths),'');
+// Staged on the exact PR509 candidate. Verify its governed integrated tree
+// separately after DEC-053 and before admission on protected main.
+const assetPeriodSource='95086c0230d1c0d1e7770e546f5df2fffa5882db';
+const assetPeriodPaths=[
+  'apps/api/src/accounting/acc06-canonical-read-adapter.ts',
+  'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts',
+  'deploy/uat/asset-period-reconciliation.mjs',
+  'deploy/uat/asset-period-reconciliation.test.mjs',
+];
+assert.deepEqual(git('diff','--no-renames','--name-only',payrollBankReviewedCandidate,assetPeriodSource,'--',...b4Paths).split('\n').filter(Boolean).sort(),assetPeriodPaths);
+const assetPeriodValidation='f08cfa14706356e71bdf203130d3d7f6f6d733dc';
+assert.deepEqual(git('diff','--no-renames','--name-only',assetPeriodSource,assetPeriodValidation,'--',...b4Paths).split('\n').filter(Boolean).sort(),['.github/workflows/validate.yml','deploy/uat/acc06-asset-period-native-ci.sh']);
+assert.equal(git('diff','--no-renames','--name-only',assetPeriodValidation,'HEAD','--',...b4Paths),'');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
