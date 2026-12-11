@@ -766,12 +766,12 @@ const successorBlobs = {
   'apps/api/src/hr/hr-payroll-period-input.test.mjs': '736b98f9394f5fc0b035db761de6f11fe1d85daf',
   'apps/web/src/AdminConsole.tsx': '187058fc2824e93bc605b4cc3b04e9abef86cf01',
   'apps/web/src/api/finance.ts': '18a0e82aaaccb9c5194aedf63f50474d31328078',
-  'apps/web/src/finance/ClientFinanceWorkspace.tsx': '98c64cab87e682436ee578e6aba42799517b8a44',
+  'apps/web/src/finance/ClientFinanceWorkspace.tsx': 'ed43faf0b71cab5aee5f66c233d9a00bc6ea0ec4',
   'apps/web/src/finance/client-invoice-create.ts': '58b5158df99f76bcb584c14e704ade55a032c75f',
   'deploy/uat/asset-period-reconciliation.mjs': 'cfcdd369a6a36f7f4dc89716ad78dcaffae02d18',
   'deploy/uat/asset-period-reconciliation.test.mjs': '4a04cfe8a00f99869c703db1dcb5cd76dab8ac40',
   'deploy/uat/invoice-workflow-recovery-browser-fixture.tsx': 'c875c7936985117e5f7f48fb21dab23bc3a3eb3e',
-  'deploy/uat/invoice-workflow-recovery-browser.mjs': 'fed30b9c60d9182b7474761c567f47bfb0cfe86e',
+  'deploy/uat/invoice-workflow-recovery-browser.mjs': '7cedf55d0fd8bf7afbe492aff72613a7fb4d3b92',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',taxAssetCandidate,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

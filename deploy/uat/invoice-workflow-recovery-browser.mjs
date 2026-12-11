@@ -126,7 +126,7 @@ try{
  await idle();
  await click('input','Line 1 description');
  await send('Input.insertText',{text:'New client draft'});
- await click('input','Amount');
+ await click('input','Line 1 amount');
  await send('Input.insertText',{text:'37.25'});
  await call('mode','lost');
  await button('Create Draft');

@@ -475,7 +475,7 @@ export function ClientFinanceWorkspace({ companyId, userId, permissions }: Props
                     sx={{ flex: 3 }}
                   />
                   <TextField
-                    label="Amount"
+                    label={'Line ' + (index + 1) + ' amount'}
                     value={line.amount}
                     onChange={(event) =>
                       setCreateLines((rows) =>
