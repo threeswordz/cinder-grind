@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reconcileSyntheticAssetPeriod as run} from './asset-period-reconciliation.mjs';
+import {prepareSyntheticDepreciationPeriod, reconcileSyntheticAssetPeriod as run} from './asset-period-reconciliation.mjs';
 const companyId='fixture-company',scope={fixture:'DISPOSABLE_ASSET_PERIOD_ONLY',companyId,cutoff:'2026-12-01T00:00:00.000001Z'};
 const version=(id,version,previousVersionId,acquisitionValueTHB,purchaseDate,createdAt)=>({id,version,previousVersionId,acquisitionValueTHB,purchaseDate,createdAt:createdAt.slice(0,23)+'Z'});
 function fixture(){
@@ -17,3 +17,53 @@ test('same amount cannot substitute a distinct cutoff version; stale current den
 test('amount and date disagreement, malformed money and broken predecessor denied',()=>{deny(f=>f.census[0].cutoffAmount='0.00');deny(f=>f.census[0].cutoffPurchaseDate='2021-01-01');deny(f=>f.snapshots[0].history[0].acquisitionValueTHB='1e3');deny(f=>f.snapshots[0].history[1].previousVersionId=null);});
 test('no inferred completeness, accounting authority or non-test access',()=>{deny(f=>f.snapshots[0].invoiceVerified=true);deny(f=>f.snapshots[0].databaseCompletenessProven=true);deny(f=>f.scope.fixture='operational');const saved=process.env.NODE_ENV;try{process.env.NODE_ENV='production';assert.throws(()=>execute(fixture()),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);}finally{process.env.NODE_ENV=saved;}});
 test('independent census pins exact selected and current timestamps and history cardinality',()=>{deny(f=>f.snapshots[0].sourceTimestampPins[0].createdAtExact='2026-12-01T00:00:00.000000Z');deny(f=>f.snapshots[0].sourceTimestampPins[1].createdAtExact='2026-12-01T00:00:00.000003Z');deny(f=>f.census[0].versionCount=3);deny(f=>f.census[3].currentTimestamp='2026-12-01T00:00:00.000000Z');deny(f=>f.census[0].cutoffTimestamp=null);});
+
+function proposalFixture() {
+  const data = fixture();
+  return {
+    ...data,
+    basis: {
+      companyId, equipmentId: 'a', sourceVersionId: 'a1', sourceRecordedAt: scope.cutoff,
+      revisionId: 'fixture-basis', approvalReference: 'fixture-basis-approval', methodReference: 'fixture-method',
+      currencyCode: 'THB', readyDate: '2026-12-01', usefulLifeMonths: 12, costTHB: '120.00', residualTHB: '20.00',
+    },
+    period: { id: 'fixture-period', companyId, startDate: '2026-12-01', endDate: '2026-12-31', closedAt: null },
+    allocation: { basisRevisionId: 'fixture-basis', periodId: 'fixture-period', approvalReference: 'fixture-allocation-approval', currencyCode: 'THB', amountTHB: '12.00' },
+  };
+}
+
+const prepare = ({scope, census, snapshots, basis, period, allocation}) =>
+  prepareSyntheticDepreciationPeriod(scope, census, snapshots, basis, period, allocation);
+
+test('supplied basis and allocation create a stable proposal from the exact cutoff version', () => {
+  const data = proposalFixture();
+  const proposal = prepare(data);
+  assert.deepEqual(proposal, {
+    state: 'SYNTHETIC_DEPRECIATION_PERIOD_PROPOSAL_ONLY',
+    sourceEventKey: JSON.stringify([companyId, 'a', 'fixture-basis', 'fixture-period']),
+    sourceVersionId: 'a1', sourceRecordedAt: scope.cutoff,
+    basisApprovalReference: 'fixture-basis-approval', allocationApprovalReference: 'fixture-allocation-approval',
+    allocatedSatang: '1200', recognitionAuthorized: false, depreciationCalculated: false,
+    postingAuthorized: false, journalPosted: false,
+  });
+  assert.deepEqual(prepare(data), proposal);
+  assert.equal(prepare({...data, allocation: {...data.allocation, amountTHB: '0.00'}}).allocatedSatang, '0');
+});
+
+test('holds stale, foreign, closed or incomplete proposal evidence without inferring a basis or amount', () => {
+  const data = proposalFixture();
+  for (const change of [
+    {basis: {...data.basis, sourceVersionId: 'a2'}},
+    {basis: {...data.basis, sourceRecordedAt: '2026-12-01T00:00:00.000000Z'}},
+    {basis: {...data.basis, readyDate: '2027-01-01'}},
+    {basis: {...data.basis, costTHB: null}},
+    {basis: {...data.basis, approvalReference: ''}},
+    {basis: {...data.basis, usefulLifeMonths: 0}},
+    {period: {...data.period, companyId: 'other'}},
+    {period: {...data.period, closedAt: '2026-12-31T00:00:00Z'}},
+    {allocation: {...data.allocation, basisRevisionId: 'other'}},
+    {allocation: {...data.allocation, periodId: 'other'}},
+    {allocation: {...data.allocation, amountTHB: '100.01'}},
+    {allocation: {...data.allocation, amountTHB: null}},
+  ]) assert.throws(() => prepare({...data, ...change}), /SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
+});

@@ -34,3 +34,42 @@ export function reconcileSyntheticAssetPeriod(scope,census,snapshots){
  if(seen.size!==expected.size||noVersion+missingAmount+zeroAmount+positiveAmount!==expected.size)return hold();
  return {state:'SYNTHETIC_ASSET_PERIOD_OBSERVATION_ONLY',assetCount:seen.size,noVersion,missingAmount,zeroAmount,positiveAmount,missingPurchaseDate,recordedAmountSatang:total.toString(),databaseCompletenessProven:false,recognitionAuthorized:false,depreciationCalculated:false,postingAuthorized:false,journalPosted:false};
 }
+
+function satang(value) {
+  return typeof value === 'string' && amount(value) ? BigInt(value.replace('.', '')) : null;
+}
+
+// Rehearse a single period proposal using independently supplied accounting
+// basis and allocation evidence. The asset register is a provenance anchor.
+export function prepareSyntheticDepreciationPeriod(scope, census, snapshots, basis, period, allocation) {
+  reconcileSyntheticAssetPeriod(scope, census, snapshots);
+  const expected = census.find(row => row.equipmentId === basis?.equipmentId);
+  if (!expected?.cutoffVersionId || basis.companyId !== scope.companyId ||
+      basis.sourceVersionId !== expected.cutoffVersionId || basis.sourceRecordedAt !== expected.cutoffTimestamp ||
+      !id(basis.revisionId) || !id(basis.approvalReference) || !id(basis.methodReference) || basis.currencyCode !== 'THB' ||
+      !basis.readyDate || !day(basis.readyDate) || !Number.isSafeInteger(basis.usefulLifeMonths) || basis.usefulLifeMonths < 1) return hold();
+  if (!period || !id(period.id) || period.companyId !== scope.companyId || period.closedAt !== null ||
+      !period.startDate || !day(period.startDate) || !period.endDate || !day(period.endDate) ||
+      period.startDate > period.endDate || period.endDate < basis.readyDate) return hold();
+  if (!allocation || allocation.basisRevisionId !== basis.revisionId || allocation.periodId !== period.id ||
+      !id(allocation.approvalReference) || allocation.currencyCode !== basis.currencyCode) return hold();
+
+  const cost = satang(basis.costTHB);
+  const residual = satang(basis.residualTHB);
+  const allocated = satang(allocation.amountTHB);
+  if (cost === null || residual === null || allocated === null || residual > cost || allocated > cost - residual) return hold();
+
+  return {
+    state: 'SYNTHETIC_DEPRECIATION_PERIOD_PROPOSAL_ONLY',
+    sourceEventKey: JSON.stringify([scope.companyId, basis.equipmentId, basis.revisionId, period.id]),
+    sourceVersionId: expected.cutoffVersionId,
+    sourceRecordedAt: expected.cutoffTimestamp,
+    basisApprovalReference: basis.approvalReference,
+    allocationApprovalReference: allocation.approvalReference,
+    allocatedSatang: allocated.toString(),
+    recognitionAuthorized: false,
+    depreciationCalculated: false,
+    postingAuthorized: false,
+    journalPosted: false,
+  };
+}
