@@ -1,5 +1,18 @@
 # Construction ERP — live countdown to 0 hours
 
+## 11 Dec 2026 SGT — PR #510 integrated; consolidated PR #511 in CI
+
+**531.25h → 527.25h**, including 476.25h in package estimates and the 51h reserve. **4h** retired after governed integration. **27.25h** to 500h.
+
+| Package | Before | After | Verified technical increment |
+| --- | ---: | ---: | --- |
+| ACC-05 | 60h | 57.5h | Canonical selected approved-source and revision binding plus four-component synthetic tax evidence on the native Finance lifecycle. |
+| ACC-06 | 20.75h | 19.25h | Company asset census and independent recorded-time cutoff reconciliation on canonical PostgreSQL histories. |
+
+GL06 Finance **195h → 191h**. [PR #510](https://github.com/threeswordz/cinder-grind/pull/510) merged to `e445c754108ae018e406046b67d96060e9ed5821` with its reviewed tree. [PR CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/48804331091) · [Independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/510#issuecomment-7625298395) · [DEC-053 plan 5/5 and integration 14/14](https://github.com/threeswordz/cinder-grind/actions/runs/48815882216) · [Receipt 16538985884](https://github.com/threeswordz/cinder-grind/actions/runs/48815882216/artifacts/16538985884).
+
+[Draft PR #511](https://github.com/threeswordz/cinder-grind/pull/511) at `94c93a463513d1329a458d86a2f0ed7cf6d6cda5` preserves the staged 17-path tree. [Its original full CI](https://github.com/threeswordz/cinder-grind/actions/runs/48816366965) includes the outstanding asset proposal's hosted native checks. Independent DEC-022, exact-commit Owner authorization and DEC-053 remain required for #511. [Coordination and evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7625850117) · [Owner business inputs](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7624612082) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
 ## 11 Dec 2026 SGT — PR #510 passed CI and DEC-022; Owner merge approval pending
 
 **531.25h remaining**, including 480.25h across the planning rows and the 51h reserve. The gap to 500h is **31.25h**, with **0h newly retired** at this checkpoint.
