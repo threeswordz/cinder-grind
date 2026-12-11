@@ -31,7 +31,7 @@ import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
 import { readSyntheticSettlementDraft, verifyCurrentSyntheticSettlementDraft, readSyntheticSettlementLedgerBoundary, verifyCurrentSyntheticSettlementLedgerBoundary } from '../accounting/settlement-draft-reader';
 
-import { readSyntheticTaxSource } from '../accounting/acc05-synthetic-tax-source';
+import { readSyntheticTaxSource, readSyntheticTaxSourceSet } from '../accounting/acc05-synthetic-tax-source';
 
 // Called only by the existing owned-disposable Finance integration suite.
 // Expected recorded amounts/dates are fixture constants, not copied from
@@ -75,6 +75,7 @@ async function assertBoundTaxFixture(
   for(const bad of [{...fact,sourceRevisionId:'0'.repeat(64)},{...fact,expectedRecordedAmount:'0.01'},{...fact,expectedRecordedDate:'2026-01-01'},{...fact,projectId:randomUUID()}]){
     assert.throws(()=>project(scope,[rule],[source],[bad]),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
   }
+  return { source, rule, fact, project, scope };
 }
 
 function auth(
@@ -3065,9 +3066,21 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       const taxCheckerSession=await prisma.userSession.create({data:{userId:checker.id,tokenHash:sha256Hex(randomOpaqueToken()),csrfTokenHash:'d'.repeat(64),expiresAt:new Date(Date.now()+60_000)}});
       const taxCheckerAuth={...checkerAuth,sessionId:taxCheckerSession.id,csrfTokenHash:taxCheckerSession.csrfTokenHash,permissions:['finance.supplier_invoice.view']};
       await assertBoundTaxFixture(prisma,access,taxCheckerAuth,project.id,'SUPPLIER_INVOICE',supplierApproved.id,'INPUT_VAT','100.00','2026-10-02',null);
-      await assertBoundTaxFixture(prisma,access,taxMakerAuth,project.id,'CLIENT_INVOICE',clientApproved.id,'OUTPUT_VAT','150.00','2026-10-02',null);
-      await assertBoundTaxFixture(prisma,access,taxMakerAuth,project.id,'PAYMENT',winningPayment.id,'WHT_OUT','60.00','2026-10-03','OUTBOUND');
+      const vat = await assertBoundTaxFixture(prisma,access,taxMakerAuth,project.id,'CLIENT_INVOICE',clientApproved.id,'OUTPUT_VAT','150.00','2026-10-02',null);
+      const wht = await assertBoundTaxFixture(prisma,access,taxMakerAuth,project.id,'PAYMENT',winningPayment.id,'WHT_OUT','60.00','2026-10-03','OUTBOUND');
       const taxSelection={fixture:'DISPOSABLE_TAX_SOURCE_ONLY' as const,companyId:company.id,projectId:project.id,sourceKind:'PAYMENT' as const,sourceId:winningPayment.id};
+      const clientSelection = {...taxSelection, sourceKind:'CLIENT_INVOICE' as const, sourceId:clientApproved.id};
+      const selected = [clientSelection,taxSelection];
+      const observations = await readSyntheticTaxSourceSet(prisma,access,taxMakerAuth,selected);
+      assert.deepEqual(observations,[vat.source,wht.source]);
+      const projection = vat.project(vat.scope,[vat.rule,wht.rule],observations,[vat.fact,wht.fact]);
+      assert.equal(projection.selectedSourceCount,2);
+      assert.equal(projection.totals.OUTPUT_VAT?.componentSatang,'123');
+      assert.equal(projection.totals.WHT_OUT?.componentSatang,'123');
+      assert.equal(projection.postingAuthorized,false);
+      await assert.rejects(()=>readSyntheticTaxSourceSet(prisma,access,taxMakerAuth,[clientSelection,clientSelection]),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+      await assert.rejects(()=>readSyntheticTaxSourceSet(prisma,access,taxMakerAuth,[clientSelection,{...taxSelection,sourceId:losingPayment.id}]),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+      await assert.rejects(()=>readSyntheticTaxSourceSet(prisma,access,{...taxMakerAuth,permissions:['finance.ar.view','finance.payment.view']},selected),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
       await assert.rejects(()=>readSyntheticTaxSource(prisma,access,{...taxMakerAuth,permissions:['finance.payment.view']},taxSelection),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
       await assert.rejects(()=>readSyntheticTaxSource(prisma,access,taxMakerAuth,{...taxSelection,companyId:randomUUID()}),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
       await assert.rejects(()=>readSyntheticTaxSource(prisma,access,taxMakerAuth,{...taxSelection,sourceId:losingPayment.id}),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
