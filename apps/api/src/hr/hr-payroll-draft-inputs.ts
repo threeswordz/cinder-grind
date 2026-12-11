@@ -85,6 +85,15 @@ export function prepareSyntheticPayrollDraftInputs(period:ReturnType<typeof conf
   if(!g.submitted.length&&!g.pending.length&&!g.overtime.length&&!g.leave.length)reviewReasons.push('NO_SOURCE_OBSERVED');
   const recordedSubmittedMinutes=g.submitted.reduce((sum,l)=>sum+l.recordedMinutes,0);
   if(recordedSubmittedMinutes>1440)reviewReasons.push('ATTENDANCE_MINUTES_RECONCILIATION_REQUIRED');
+  // Preserve raw minutes; even a total below 24h can double-observe a clock
+  // interval across office/site or two sites. This is a review hold, not a
+  // decision about which source is payable or how to allocate shared time.
+  const orderedIntervals=[...g.submitted].sort((a,b)=>a.startMinute-b.startMinute||a.endMinute-b.endMinute);
+  let latestEnd=-1;
+  for(const interval of orderedIntervals){
+   if(interval.startMinute<latestEnd){reviewReasons.push('OVERLAPPING_SUBMITTED_ATTENDANCE_INTERVALS_OBSERVED');break;}
+   latestEnd=Math.max(latestEnd,interval.endMinute);
+  }
   const observedLocations=[...new Set([...g.submitted.map(l=>l.sourceProjectId),...g.pending.map(l=>l.projectId),...g.overtime.map(l=>l.projectId),...g.leave.map(l=>l.projectId)])].sort((a,b)=>(a??'').localeCompare(b??''));
   // Keep recorded attendance and actual OT separate; neither is payable time.
   const recordedActualOvertimeMinutes=g.overtime.reduce((sum,l)=>sum+l.recordedActualMinutes,0);

@@ -12,16 +12,47 @@ const exact=(s:unknown):s is string=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}T\d
 const day=(s:unknown):s is string=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
 const approvalPermission=(kind:Kind)=>kind==='SUPPLIER_INVOICE'?'finance.supplier_invoice.view':kind==='CLIENT_INVOICE'?'finance.ar.view':'finance.payment.view';
 
+function pinTaxSelection(input: Selection, companyId: string): Selection {
+ if (!input || input.fixture !== 'DISPOSABLE_TAX_SOURCE_ONLY' ||
+     !['SUPPLIER_INVOICE','CLIENT_INVOICE','PAYMENT'].includes(input.sourceKind) ||
+     input.companyId !== companyId || ![input.companyId,input.projectId,input.sourceId].every(uuid)) return hold();
+ return Object.freeze({ ...input });
+}
+
 // A selected source observation, not a tax invoice, tax point or settlement.
 // Deliberately holds ISSUED, cancelled and subcontract variants until their
 // distinct evidence contracts are admitted. No public route or DI registration.
 export async function readSyntheticTaxSource(prisma:AccountingReadClient,access:AccountingProjectAccess,request:AuthenticatedUserContext,input:Selection){
- if(process.env.NODE_ENV!=='test'||!input||input.fixture!=='DISPOSABLE_TAX_SOURCE_ONLY'||!['SUPPLIER_INVOICE','CLIENT_INVOICE','PAYMENT'].includes(input.sourceKind)||![input.companyId,input.projectId,input.sourceId].every(uuid))return hold();
- const selection=Object.freeze({...input}),auth=pinAccountingAuth(request);
- if(auth.companyId!==selection.companyId)return hold();
- const {companyId,projectId,sourceKind,sourceId}=selection;
- return accountingReadTransaction(prisma,async tx=>{
+ if (process.env.NODE_ENV !== 'test') return hold();
+ const auth = pinAccountingAuth(request);
+ const selection = pinTaxSelection(input, auth.companyId);
+ return accountingReadTransaction(prisma, tx => readTaxObservation(tx, access, auth, selection));
+}
+
+/** A bounded fixture registers multiple components from one repeatable-read
+ * image. A denied, missing or contradictory source withholds the whole set. */
+export async function readSyntheticTaxSourceSet(
+ prisma: AccountingReadClient,
+ access: AccountingProjectAccess,
+ request: AuthenticatedUserContext,
+ inputs: readonly Selection[],
+) {
+ if (process.env.NODE_ENV !== 'test' || !Array.isArray(inputs) || inputs.length === 0 || inputs.length > 32) return hold();
+ const auth = pinAccountingAuth(request);
+ const selections = inputs.map(input => pinTaxSelection(input, auth.companyId));
+ const identities = new Set(selections.map(input => `${input.sourceKind}/${input.sourceId}`));
+ if (identities.size !== selections.length) return hold();
+
+ return accountingReadTransaction(prisma, async tx => {
+  const observations = [];
+  for (const selection of selections) observations.push(await readTaxObservation(tx, access, auth, selection));
+  return observations;
+ });
+}
+
+async function readTaxObservation(tx: Prisma.TransactionClient, access: AccountingProjectAccess, auth: AuthenticatedUserContext, selection: Selection) {
   if(process.env.NODE_ENV!=='test')return hold();
+  const {companyId,projectId,sourceKind,sourceId}=selection;
   const actor=await accountingReadActor(tx,auth,approvalPermission(sourceKind));
   await access.assertAccess(actor,projectId,tx);
   const rows=await readRows(tx,selection);
@@ -44,7 +75,6 @@ export async function readSyntheticTaxSource(prisma:AccountingReadClient,access:
   if(actions.length!==1||!action||!uuid(action.id)||action.approvalInstanceId!==approval.id||action.actionByUserId!==row.approverId||action.actionByUser.id!==row.approverId||action.actionByUser.companyId!==companyId||action.actionAt.toISOString()!==row.approvedAtExact.slice(0,23)+'Z')return hold();
   const sourceRevisionId=createHash('sha256').update(JSON.stringify(['ACC05_SOURCE_V1',companyId,projectId,sourceKind,sourceId,row.updatedAtExact,row.approvedAtExact,row.amount,row.sourceDate,row.direction,row.supplierId,row.customerId,approval.id,approval.approvalWorkflowId,approval.currentStepNo,approval.completedAt.toISOString(),action.id])).digest('hex');
   return {companyId,projectId,sourceKind,sourceId,sourceRevisionId,sourceState:'APPROVED' as const,currencyCode:'THB' as const,recordedAmount:row.amount,recordedDate:row.sourceDate,direction:row.direction,sourceApprovalCorroborated:true as const,taxPointEstablished:false as const,taxBaseEstablished:false as const,taxDocumentVerified:false as const,settlementVerified:false as const,postingAuthorized:false as const,filingAuthorized:false as const};
- });
 }
 async function readRows(tx:Prisma.TransactionClient,s:Selection):Promise<Row[]>{
  const {companyId,projectId,sourceId}=s;

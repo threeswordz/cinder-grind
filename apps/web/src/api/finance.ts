@@ -415,10 +415,10 @@ export const clientFinanceApi = {
       invoiceDate: string;
       dueDate?: string | null;
       createKey: string;
-      lines: ClientInvoiceLineInput[];
+      lines: readonly Readonly<ClientInvoiceLineInput>[];
     },
   ) =>
-    postAction<ClientInvoiceDetail>(
+    postAction<ClientInvoiceDetail & { createKey: string }>(
       '/finance/projects/' + projectId + '/client-invoices',
       body,
     ),

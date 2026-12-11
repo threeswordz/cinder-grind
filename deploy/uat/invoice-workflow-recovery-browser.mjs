@@ -121,6 +121,51 @@ try{
   facts=await state();assert.equal(facts.commits,1);assert.deepEqual(facts.requests,[first,first,first]);assert.equal(facts.transportError,'');
   console.log('INVOICE_WORKFLOW_RECOVERY_BROWSER_PASS '+kind+' '+action);
  }
+
+ await call('start','client','create');
+ await idle();
+ await click('input','Line 1 description');
+ await send('Input.insertText',{text:'New client draft'});
+ await click('input','Amount');
+ await send('Input.insertText',{text:'37.25'});
+ await call('mode','lost');
+ await button('Create Draft');
+ await seen('Synthetic invoice creation response lost after commit');
+ const retryCreate='Retry original invoice creation';
+ const discardCreate='Discard outstanding invoice creation';
+ await ready(retryCreate);
+ const firstCreate=(await state()).requests[0];
+ assert.ok(firstCreate.body.createKey);
+ await gone('Create Draft');
+ await select('Project','SYN-B · Beta');
+ await gone(retryCreate);
+ await select('Project','SYN-A · Alpha');
+ await ready(retryCreate);
+ await call('remount',false);
+ await until(async()=>await call('renderedAuthority')===false,'Create permission remount incomplete');
+ await seen('A Client Invoice creation request is unconfirmed');
+ assert.equal(await enabled(retryCreate),false);
+ await call('remount',true);
+ await ready(retryCreate);
+ assert.deepEqual((await state()).requests,[firstCreate]);
+ await call('mode','wrong');
+ await button(retryCreate);
+ await seen('The response did not confirm this Client Invoice creation');
+ await ready(retryCreate);
+ await call('mode','hold');
+ await button(retryCreate);
+ await until(async()=>(await state()).pending,'Expected held invoice creation replay');
+ assert.equal(await enabled(retryCreate),false);
+ assert.equal(await enabled(discardCreate),false);
+ await call('release');
+ await gone(retryCreate);
+ await idle();
+ await seen('SYN-NEW');
+ const createFacts=await state();
+ assert.equal(createFacts.commits,1);
+ assert.deepEqual(createFacts.requests,[firstCreate,firstCreate,firstCreate]);
+ assert.equal(createFacts.transportError,'');
+ console.log('INVOICE_WORKFLOW_RECOVERY_BROWSER_PASS client create');
  assert.deepEqual(dialogs,[]);
 }catch(e){console.error('INVOICE_WORKFLOW_RECOVERY_BROWSER_FAIL',String(e),stderr);throw e;}
 finally{
