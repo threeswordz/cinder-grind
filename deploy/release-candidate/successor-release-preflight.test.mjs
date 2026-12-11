@@ -755,7 +755,7 @@ assert.equal(git('rev-parse',taxNativeFinanceFixture+':apps/api/src/finance/fina
 const taxAssetCandidate='8ed0cd9c7cf28887cd1450b3cb7af40448d03640';
 assert.equal(git('diff','--no-renames','--name-only',taxNativeFinanceFixture,taxAssetCandidate,'--',...b4Paths),'');
 
-const payrollInvoiceSuccessor = '94c93a463513d1329a458d86a2f0ed7cf6d6cda5';
+const payrollInvoiceSuccessor = 'f40ccc17aee9742384e02b5ebb2b7e5aa104ba7e';
 const successorBlobs = {
   'apps/api/src/accounting/acc05-synthetic-tax-source.ts': 'c05614d041ab64e1a037887790072f5625343f6d',
   'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': '72d144111f9548708893977e53c33b03b97218fc',
@@ -767,12 +767,12 @@ const successorBlobs = {
   'apps/api/src/hr/hr-payroll-period-input.test.mjs': '736b98f9394f5fc0b035db761de6f11fe1d85daf',
   'apps/web/src/AdminConsole.tsx': '187058fc2824e93bc605b4cc3b04e9abef86cf01',
   'apps/web/src/api/finance.ts': '18a0e82aaaccb9c5194aedf63f50474d31328078',
-  'apps/web/src/finance/ClientFinanceWorkspace.tsx': '98c64cab87e682436ee578e6aba42799517b8a44',
+  'apps/web/src/finance/ClientFinanceWorkspace.tsx': 'ed43faf0b71cab5aee5f66c233d9a00bc6ea0ec4',
   'apps/web/src/finance/client-invoice-create.ts': '58b5158df99f76bcb584c14e704ade55a032c75f',
   'deploy/uat/asset-period-reconciliation.mjs': 'cfcdd369a6a36f7f4dc89716ad78dcaffae02d18',
   'deploy/uat/asset-period-reconciliation.test.mjs': '4a04cfe8a00f99869c703db1dcb5cd76dab8ac40',
   'deploy/uat/invoice-workflow-recovery-browser-fixture.tsx': 'c875c7936985117e5f7f48fb21dab23bc3a3eb3e',
-  'deploy/uat/invoice-workflow-recovery-browser.mjs': 'fed30b9c60d9182b7474761c567f47bfb0cfe86e',
+  'deploy/uat/invoice-workflow-recovery-browser.mjs': '7cedf55d0fd8bf7afbe492aff72613a7fb4d3b92',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',taxAssetCandidate,payrollInvoiceSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),
@@ -782,9 +782,12 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
   assert.equal(git('rev-parse', `${payrollInvoiceSuccessor}:${file}`), blob, file);
 }
 
-const accountingReviewBlobs = {
+const successorReviewBlobs = {
   'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': 'dfb08e45c00843f46ab862316d3f7e8e3c5b6d96',
   'apps/api/src/finance/finance.integration.spec.ts': '9c80f09029c7950e510accda5e41c4595d441a33',
+  'apps/api/src/hr/hr-payroll-cost-rehearsal.ts': '15f0b8b23b1853ddc21539b13fda84ae8ab2779d',
+  'apps/api/src/hr/hr-payroll-period-input.test.mjs': '9a3e96e8d18182f2b9211f9537395ab584972eb4',
+  'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': '88eeeb1727692a0ff7f68c8c6ef8c4b98caf361a',
   'deploy/uat/asset-period-reconciliation.mjs': 'd1d2ba026966fe6f02318a689c5f15d581c74864',
   'deploy/uat/asset-period-reconciliation.test.mjs': '07d41d0ff670f4b577ece2d7231654c3a2b5abff',
   'deploy/uat/tax-source-binding.mjs': 'a4117e89c535d452b626f3fd12b49f6b8d5492fd',
@@ -792,9 +795,9 @@ const accountingReviewBlobs = {
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
-  Object.keys(accountingReviewBlobs).sort(),
+  Object.keys(successorReviewBlobs).sort(),
 );
-for (const [file, blob] of Object.entries(accountingReviewBlobs)) {
+for (const [file, blob] of Object.entries(successorReviewBlobs)) {
   assert.equal(git('rev-parse', `HEAD:${file}`), blob, file);
   assert.equal(git('hash-object', file), blob, file);
 }
