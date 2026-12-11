@@ -49,13 +49,19 @@ async function assertBoundTaxFixture(
   assert.equal(source.recordedDate,expectedRecordedDate);
   assert.equal(source.direction,expectedDirection);
   assert.equal(source.sourceApprovalCorroborated,true);
-  const {projectBoundSyntheticTaxEvidence:project}=require('../../../../deploy/uat/tax-source-binding.mjs') as {
-    projectBoundSyntheticTaxEvidence:(scope:unknown,rules:unknown,facts:unknown,observations:unknown)=>{
+  const {
+    projectBoundSyntheticTaxEvidence:project,
+    prepareSyntheticTaxEvidenceReview:prepareReview,
+    verifySyntheticTaxEvidenceReview:verifyReview,
+  }=require('../../../../deploy/uat/tax-source-binding.mjs') as {
+    projectBoundSyntheticTaxEvidence:(scope:unknown,rules:unknown,observations:unknown,facts:unknown)=>{
       uniqueCount:number;selectedSourceCount:number;replayCount:number;
       totals:Record<string,{componentSatang:string}>;postingAuthorized:boolean;
       taxPointEstablished:boolean;taxBaseEstablished:boolean;filingAuthorized:boolean;
       settlementVerified:boolean;databaseCompletenessProven:boolean;
     };
+    prepareSyntheticTaxEvidenceReview:(scope:unknown,rules:unknown,observations:unknown,facts:unknown)=>{reviewPin:string};
+    verifySyntheticTaxEvidenceReview:(scope:unknown,rules:unknown,observations:unknown,facts:unknown,reviewPin:string)=>unknown;
   };
   const scope={fixture:'DISPOSABLE_TAX_EVIDENCE_ONLY',companyId:actor.companyId};
   const rule={id:'fixture-rule-'+component,companyId:actor.companyId,component,sourceKind,version:1,from:'2026-01-01',to:null,evidenceReference:'DISPOSABLE_RULE_FIXTURE_ONLY'};
@@ -75,7 +81,7 @@ async function assertBoundTaxFixture(
   for(const bad of [{...fact,sourceRevisionId:'0'.repeat(64)},{...fact,expectedRecordedAmount:'0.01'},{...fact,expectedRecordedDate:'2026-01-01'},{...fact,projectId:randomUUID()}]){
     assert.throws(()=>project(scope,[rule],[source],[bad]),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
   }
-  return { source, rule, fact, project, scope };
+  return { source, rule, fact, project, scope, prepareReview, verifyReview };
 }
 
 function auth(
@@ -3069,6 +3075,7 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     const settlementFixture={companyId:company.id,projectId:project.id,paymentId:winningPayment.id,mapping:{companyId:company.id,revisionId:randomUUID(),fixtureOnly:true as const,debitAccountId:randomUUID(),creditAccountId:randomUUID(),direction:'OUTBOUND' as const}};
     const readSettlement=(fixture=settlementFixture,actor=evidenceAuth)=>readSyntheticSettlementDraft(prisma,access,actor,fixture);
     const settlementEnv=process.env.NODE_ENV;
+    let verifyCurrentTaxReview: (()=>Promise<unknown>) | undefined;
     process.env.NODE_ENV='test';
     try{
       // ACC05: reuse these actual, approved disposable Finance records rather
@@ -3089,6 +3096,20 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(projection.totals.OUTPUT_VAT?.componentSatang,'123');
       assert.equal(projection.totals.WHT_OUT?.componentSatang,'123');
       assert.equal(projection.postingAuthorized,false);
+      const rules = [vat.rule, wht.rule];
+      const facts = [vat.fact, wht.fact];
+      const {reviewPin} = vat.prepareReview(vat.scope,rules,observations,facts);
+      verifyCurrentTaxReview = async () => {
+        const current = await readSyntheticTaxSourceSet(prisma,access,taxMakerAuth,selected);
+        return vat.verifyReview(vat.scope,rules,current,facts,reviewPin);
+      };
+      assert.deepEqual(await verifyCurrentTaxReview(),{
+        state:'SYNTHETIC_TAX_EVIDENCE_REVIEW_VERIFIED',reviewPin,selectedSourceCount:2,
+        postingAuthorized:false,filingAuthorized:false,certificateIssued:false,
+      });
+      assert.throws(()=>vat.verifyReview(vat.scope,rules,observations,[
+        {...vat.fact,documentEvidenceId:'substitute-document'},wht.fact,
+      ],reviewPin),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
       await assert.rejects(()=>readSyntheticTaxSourceSet(prisma,access,taxMakerAuth,[clientSelection,clientSelection]),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
       await assert.rejects(()=>readSyntheticTaxSourceSet(prisma,access,taxMakerAuth,[clientSelection,{...taxSelection,sourceId:losingPayment.id}]),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
       await assert.rejects(()=>readSyntheticTaxSourceSet(prisma,access,{...taxMakerAuth,permissions:['finance.ar.view','finance.payment.view']},selected),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
@@ -3302,6 +3323,8 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     try{
       await assert.rejects(()=>readSettlement(),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(()=>readSyntheticTaxSource(prisma,access,{...evidenceAuth,roleCodes:[makerRole.roleCode]},{fixture:'DISPOSABLE_TAX_SOURCE_ONLY',companyId:company.id,projectId:project.id,sourceKind:'PAYMENT',sourceId:winningPayment.id}),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+      assert.ok(verifyCurrentTaxReview);
+      await assert.rejects(verifyCurrentTaxReview,/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
     }
     finally{if(cancelledSettlementEnv===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=cancelledSettlementEnv;}
     const cancelledCsv = String(await supplierFinance.exportAccountsPayable({ auth: exportAuth }, project.id));

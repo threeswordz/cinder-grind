@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareSyntheticDepreciationPeriod, reconcileSyntheticAssetPeriod as run} from './asset-period-reconciliation.mjs';
+import {
+  prepareSyntheticDepreciationPeriod,
+  reconcileSyntheticAssetPeriod as run,
+  reconcileSyntheticDepreciationSeries,
+} from './asset-period-reconciliation.mjs';
 const companyId='fixture-company',scope={fixture:'DISPOSABLE_ASSET_PERIOD_ONLY',companyId,cutoff:'2026-12-01T00:00:00.000001Z'};
 const version=(id,version,previousVersionId,acquisitionValueTHB,purchaseDate,createdAt)=>({id,version,previousVersionId,acquisitionValueTHB,purchaseDate,createdAt:createdAt.slice(0,23)+'Z'});
 function fixture(){
@@ -66,4 +70,58 @@ test('holds stale, foreign, closed or incomplete proposal evidence without infer
     {allocation: {...data.allocation, amountTHB: '100.01'}},
     {allocation: {...data.allocation, amountTHB: null}},
   ]) assert.throws(() => prepare({...data, ...change}), /SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
+});
+
+function seriesFixture() {
+  const data = proposalFixture();
+  const initial = { period: data.period, allocation: { ...data.allocation, amountTHB: '60.01' } };
+  const next = {
+    period: { ...data.period, id: 'second', startDate: '2027-01-01', endDate: '2027-01-31' },
+    allocation: { ...data.allocation, periodId: 'second', amountTHB: '39.98' },
+  };
+  return { ...data, entries: [next, initial] };
+}
+
+const reconcileSeries = ({ scope, census, snapshots, basis, entries }) =>
+  reconcileSyntheticDepreciationSeries(scope, census, snapshots, basis, entries);
+
+test('reconciles supplied periods chronologically with exact allocations and independent source events', () => {
+  const data = seriesFixture();
+  const receipt = reconcileSeries(data);
+  assert.deepEqual(receipt, {
+    state: 'SYNTHETIC_DEPRECIATION_SERIES_RECONCILED',
+    periods: data.entries.slice().reverse().map(({ period, allocation }) => ({
+      periodId: period.id,
+      startDate: period.startDate,
+      endDate: period.endDate,
+      proposal: prepare({ ...data, period, allocation }),
+    })),
+    allocatedSatang: '9999',
+    unallocatedSatang: '1',
+    recognitionAuthorized: false,
+    depreciationCalculated: false,
+    postingAuthorized: false,
+    journalPosted: false,
+  });
+  assert.deepEqual(reconcileSeries({ ...data, entries: data.entries.slice().reverse() }), receipt);
+  data.entries[0].allocation.amountTHB = '39.99';
+  assert.equal(reconcileSeries(data).unallocatedSatang, '0');
+});
+
+test('holds a series with overlap, duplicate period identity or an exhausted basis', () => {
+  const denySeries = (change) => {
+    const data = seriesFixture();
+    change(data, data.entries[0], data.entries[1]);
+    assert.throws(() => reconcileSeries(data), /SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
+  };
+  denySeries((_, next, initial) => { next.period.startDate = initial.period.endDate; });
+  denySeries((_, next, initial) => {
+    next.period.id = initial.period.id;
+    next.allocation.periodId = initial.period.id;
+  });
+  denySeries((_, next) => { next.allocation.amountTHB = '40.00'; });
+  denySeries((_, next) => { next.allocation.basisRevisionId = 'stale-basis'; });
+  denySeries((_, next) => { next.period.closedAt = '2027-01-31T00:00:00Z'; });
+  denySeries(data => { data.entries = [undefined]; });
+  denySeries(data => { data.entries = []; });
 });

@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {projectBoundSyntheticTaxEvidence as run} from './tax-source-binding.mjs';
+import {
+  prepareSyntheticTaxEvidenceReview,
+  projectBoundSyntheticTaxEvidence as run,
+  verifySyntheticTaxEvidenceReview,
+} from './tax-source-binding.mjs';
 const companyId='00000000-0000-0000-0000-000000000001',projectId='00000000-0000-0000-0000-000000000002',sourceId='00000000-0000-0000-0000-000000000003';
 const scope={fixture:'DISPOSABLE_TAX_EVIDENCE_ONLY',companyId};
 const kinds={INPUT_VAT:['SUPPLIER_INVOICE',null],OUTPUT_VAT:['CLIENT_INVOICE',null],WHT_OUT:['PAYMENT','OUTBOUND'],WHT_IN:['PAYMENT','INBOUND']};
@@ -31,4 +35,42 @@ test('authority flags, malformed observations and non-test context fail closed',
  const {rule,source,fact}=fixture();
  for(const patch of [{sourceApprovalCorroborated:false},{taxPointEstablished:true},{taxDocumentVerified:true},{taxBaseEstablished:true},{settlementVerified:true},{postingAuthorized:true},{filingAuthorized:true},{recordedDate:'2026-02-30'},{recordedAmount:'0.00'},{sourceRevisionId:'short'}])deny([rule],[{...source,...patch}],[fact]);
  deny([rule],[source],[fact],{...scope,fixture:'operational'});const old=process.env.NODE_ENV;try{process.env.NODE_ENV='production';deny([rule],[source],[fact]);}finally{process.env.NODE_ENV=old;}
+});
+
+test('review remains stable across input order and exact delivery retries', () => {
+  const input = fixture();
+  const output = fixture('OUTPUT_VAT', '00000000-0000-0000-0000-000000000004');
+  const review = prepareSyntheticTaxEvidenceReview(scope, [input.rule, output.rule],
+    [input.source, output.source], [input.fact, output.fact]);
+  assert.match(review.reviewPin, /^[a-f0-9]{64}$/);
+  assert.deepEqual(verifySyntheticTaxEvidenceReview(scope, [output.rule, input.rule],
+    [output.source, input.source], [output.fact, input.fact, { ...input.fact }], review.reviewPin), {
+    state: 'SYNTHETIC_TAX_EVIDENCE_REVIEW_VERIFIED',
+    reviewPin: review.reviewPin,
+    selectedSourceCount: 2,
+    postingAuthorized: false,
+    filingAuthorized: false,
+    certificateIssued: false,
+  });
+});
+
+test('withholds a review when selected evidence changes even if amounts and totals match', () => {
+  const { source, rule, fact } = fixture();
+  const review = prepareSyntheticTaxEvidenceReview(scope, [rule], [source], [fact]);
+  const changedRevision = 'b'.repeat(64);
+  const changes = [
+    { rules: [rule], sources: [source], facts: [{ ...fact, documentEvidenceId: 'replacement' }] },
+    { rules: [{ ...rule, from: '2026-02-01' }], sources: [source], facts: [fact] },
+    {
+      rules: [rule],
+      sources: [{ ...source, sourceRevisionId: changedRevision }],
+      facts: [{ ...fact, sourceRevisionId: changedRevision }],
+    },
+  ];
+  for (const { rules, sources, facts } of changes) {
+    assert.deepEqual(run(scope, rules, sources, facts).totals, review.totals);
+    assert.throws(() => verifySyntheticTaxEvidenceReview(scope, rules, sources, facts, review.reviewPin),
+      /ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
+  }
+  assert.throws(() => prepareSyntheticTaxEvidenceReview(scope, [rule], [], []), /ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
 });
