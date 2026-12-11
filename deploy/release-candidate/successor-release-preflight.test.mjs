@@ -758,7 +758,7 @@ assert.equal(git('diff','--no-renames','--name-only',taxNativeFinanceFixture,tax
 const successorBlobs = {
   'apps/api/src/accounting/acc05-synthetic-tax-source.ts': 'c05614d041ab64e1a037887790072f5625343f6d',
   'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': '72d144111f9548708893977e53c33b03b97218fc',
-  'apps/api/src/finance/finance.integration.spec.ts': '201826fb490737dcfd8c02dc45d5c60aa3b11e3f',
+  'apps/api/src/finance/finance.integration.spec.ts': '47682d47ea376164451a95e6dbf75c12e1f72810',
   'apps/api/src/hr/hr-payroll-cost-lineage.test.mjs': 'b5eec2905134caceaa9de5e3ce6d01f066435a15',
   'apps/api/src/hr/hr-payroll-cost-lineage.ts': 'd092f028c23dd38401f2b323fef385635d4b872b',
   'apps/api/src/hr/hr-payroll-cost-rehearsal.ts': 'f03c6f520bd7b98d564c9969cd9be7a88540eb2a',

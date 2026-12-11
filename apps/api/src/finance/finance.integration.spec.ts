@@ -1949,6 +1949,17 @@ test('V0.6-B Client Invoice preserves scope, maker-checker, retained history and
       clientFinance.create({ auth: makerAuth }, project.id, createRaceInput),
     ]);
     assert.equal(createRaceA.id, createRaceB.id);
+    const createReplay = await clientFinance.create({ auth: makerAuth }, project.id, createRaceInput);
+    assert.deepEqual(
+      { id: createReplay.id, key: createReplay.createKey, actor: createReplay.createdBy.id,
+        companyId: createReplay.companyId, projectId: createReplay.projectId, customerId: createReplay.customerId },
+      { id: createRaceA.id, key: createRaceKey, actor: maker.id,
+        companyId: company.id, projectId: project.id, customerId: customer.id },
+    );
+    await assert.rejects(
+      () => clientFinance.create({ auth: makerAuth }, project.id, { ...createRaceInput, customerId: otherCustomer.id }),
+      ConflictException,
+    );
 
     // Number allocation now participates in the caller's transaction. Simulate
     // a losing create transaction that has already allocated in a later month:
