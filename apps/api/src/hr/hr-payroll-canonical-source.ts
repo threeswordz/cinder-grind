@@ -3,7 +3,7 @@ import type {SyntheticPayrollReviewPair} from './hr-payroll-readiness-workflow';
 import {readPayrollOvertimeCensus,readPayrollCompanyOvertimeCensus,type PayrollCompanyScope,type CensusScope} from './hr-payroll-census';
 import {prepareSelectedPayrollSources,type SourceSelection} from './hr-payroll-source-set';
 import {readCompanyPayrollRoster,type PayrollRosterEmployee} from './hr-payroll-roster';
-import {readCompanyPayrollAttendance} from './hr-payroll-attendance-input';
+import {readCompanyPayrollAttendance,readCompanyPayrollAttendanceHoldReview} from './hr-payroll-attendance-input';
 import {readCompanyPayrollPeriodInputs} from './hr-payroll-period-input';
 import {readSyntheticTcjCalendar,type SyntheticTcjCalendarRevision} from './hr-payroll-tcj-calendar';
 import type {Prisma,PrismaClient} from '@prisma/client';
@@ -242,6 +242,41 @@ export function createOwnedCompanyPayrollLedgerReview(
     sourceDecisions, suppliedCosts, attributions, debits, ledger.balancingCredit.amountTHB, glSource.pin,
    ])).digest('hex');
    return expectedPin === undefined || expectedPin === reviewPin ? { ...receipt, reviewPin } : null;
+  });
+ };
+}
+
+/** Owned synthetic review only. This does not admit the denied attendance
+ * observations into the payroll readiness or ledger workflow. */
+export function createOwnedCompanyPayrollAttendanceHoldReview(
+ client:Pick<PrismaClient,'$transaction'>,identity:string,
+ authorizeCompany:(tx:Prisma.TransactionClient,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ authorizeEmployee:(tx:Prisma.TransactionClient,actorId:string,employee:PayrollRosterEmployee)=>Promise<boolean>,
+ authorizeMember:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
+){
+ const run=ownedPayrollReadTransaction(client,identity);
+ return async (input:Readonly<{
+  fixture:'DISPOSABLE_PAYROLL_ATTENDANCE_HOLD_REVIEW_ONLY';
+  actorId:string;scope:PayrollCompanyScope;periodStart:string;
+  holds:Parameters<typeof readCompanyPayrollAttendanceHoldReview>[8];
+ }>,expectedPin?:string)=>{
+  if(input?.fixture!=='DISPOSABLE_PAYROLL_ATTENDANCE_HOLD_REVIEW_ONLY'||
+     !isCanonicalPayrollId(input.actorId)||!isCanonicalPayrollId(input.scope?.companyId)||
+     !Array.isArray(input.holds)||input.holds.length===0||input.holds.length>10000||
+     (expectedPin!==undefined&&(typeof expectedPin!=='string'||!/^[a-f0-9]{64}$/.test(expectedPin))))return null;
+  const {actorId,scope,periodStart,holds}=structuredClone(input);
+  Object.freeze(scope);
+  return run(async tx=>{
+   if(!await authorizeCompany(tx,actorId,scope))return null;
+   const employee=(member:PayrollRosterEmployee)=>authorizeEmployee(tx,actorId,member);
+   const member=(source:CensusScope)=>authorizeMember(tx,actorId,source);
+   const roster=await readCompanyPayrollRoster(tx,scope,periodStart,employee,
+    belongs=>readPayrollCompanyOvertimeCensus(tx,scope,periodStart,
+     source=>belongs(source)?member(source):Promise.resolve(false),
+     source=>readSyntheticPayrollOvertimeCensus(tx,source,periodStart)));
+   const receipt=await readCompanyPayrollAttendanceHoldReview(tx,scope,periodStart,roster,employee,member,
+    source=>readCurrentAttendanceEvidence(tx,source),actorId,holds,expectedPin);
+   return receipt&&await authorizeCompany(tx,actorId,scope)?receipt:null;
   });
  };
 }
