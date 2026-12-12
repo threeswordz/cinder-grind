@@ -209,12 +209,30 @@
         "number": 514,
         "url": "https://github.com/threeswordz/cinder-grind/pull/514",
         "branch": "work-payroll-asset-review-integrated-20261212",
-        "head": "caf31fb3dcdbdce67a54e331bb7730caa9b2d41d",
+        "head": "a8e5d5b8329681ee0c5e155131e29f005ad458f9",
         "base": "6b215abce9a4bb5d30c16e5f6d60ba837a4c3159",
-        "tree": "8211c275e94c8fbde1c9564d1edba1179776c03d",
-        "pathsChanged": 9,
+        "tree": null,
+        "pathsChanged": 11,
         "retiredHours": 0,
-        "status": "DRAFT_ADMITTED"
+        "status": "DRAFT_CORRECTED_HEAD_CI_RUNNING",
+        "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48978811121",
+        "previousTree": "067e33071a13bb2f231966922978db6d468f44de",
+        "previousHead": "6ccfb11793eaf1caa46f759dd19921454949b45d",
+        "preflightBlob": "74c384c6940cda06e9d7c35c3c8aeab93f8f20b5",
+        "ciHistory": [
+          {
+            "head": "caf31fb3dcdbdce67a54e331bb7730caa9b2d41d",
+            "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48977367606",
+            "status": "FAILED_BROWSER_INPUT_LOCATOR"
+          },
+          {
+            "head": "6ccfb11793eaf1caa46f759dd19921454949b45d",
+            "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48978443411",
+            "status": "FAILED_PREFLIGHT_STALE_BLOB_PINS"
+          }
+        ],
+        "focusedChromiumAssertions": 8,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652267960"
       },
       "admittedFromStaging": {
         "branch": "work-hr-payroll-review-evidence-20261212",
@@ -231,7 +249,21 @@
         "status": "STAGED_LOCALLY_VALIDATED",
         "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7651253856"
       },
-      "stagedAfterActiveCandidate": null,
+      "stagedAfterActiveCandidate": {
+        "branch": "work-acc06-depreciation-ledger-review-20261212",
+        "head": "2fee08caefcb91006402143baa40a8a6216d97d8",
+        "tree": "788c5e57ab0403e1260f3edb2d3acaccb6de4361",
+        "base": "6ccfb11793eaf1caa46f759dd19921454949b45d",
+        "packages": [
+          "ACC-06"
+        ],
+        "pathsChanged": 2,
+        "status": "STAGED_ISOLATED_JS_ONLY_NATIVE_AND_PIN_RECONCILIATION_PENDING",
+        "retiredHours": 0,
+        "isolatedCoreChecks": 13,
+        "isolatedV8Cases": 17,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652242441"
+      },
       "previousCandidate": {
         "number": 513,
         "url": "https://github.com/threeswordz/cinder-grind/pull/513",
@@ -245,6 +277,12 @@
         "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48971217660",
         "main": "6b215abce9a4bb5d30c16e5f6d60ba837a4c3159",
         "dec053": "https://github.com/threeswordz/cinder-grind/actions/runs/48975915953"
+      },
+      "latestDevelopmentCheckpoint": {
+        "remainingHours": 508,
+        "newlyRetiredHours": 0,
+        "gap": 8,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652267960"
       }
     }
   },
