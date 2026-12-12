@@ -305,7 +305,10 @@ test('canonical period readback reconciles private employee and Project cost sou
 import './hr-payroll-cost-selection.test.mjs';
 import './hr-payroll-cost-conservation.test.mjs';
 import './hr-payroll-cost-lineage.test.mjs';
-import {rehearseSyntheticPayrollCostSources} from '../../dist/hr/hr-payroll-cost-rehearsal.js';
+import {
+ reconcileSyntheticPayrollCostAttributions,
+ rehearseSyntheticPayrollCostSources,
+} from '../../dist/hr/hr-payroll-cost-rehearsal.js';
 import {verifySyntheticPayrollCostLineage} from '../../dist/hr/hr-payroll-cost-lineage.js';
 import {reconcileSyntheticPayrollCostSelection} from '../../dist/hr/hr-payroll-cost-conservation.js';
 import {reviewSyntheticPayrollCostSelection} from '../../dist/hr/hr-payroll-cost-selection.js';
@@ -350,6 +353,32 @@ test('disposable D13 rehearsal uses canonical period observations and never auth
  const heldResult=rehearseSyntheticPayrollCostSources(input.draftInputs,input.projectSources,held);
  assert.equal(heldResult.state,'SYNTHETIC_COST_REHEARSAL_RECONCILED');
  assert.deepEqual(heldResult.counts,{observedAttendance:0,heldAttendance:2,observedOvertime:0,heldOvertime:1,observedZeroOvertime:0,heldZeroOvertime:1});
+ const costFixture={
+  fixture:'DISPOSABLE_PAYROLL_COST_ATTRIBUTION_ONLY',period:input.draftInputs.period,
+  costs:[{employeeId:e.employeeId,suppliedTHB:'9999999999999999.99',unassignedTHB:'0.01'}],
+  attributions:[
+   {employeeId:e.employeeId,workDate:period.start,projectId:null,kind:'ATTENDANCE',sourceId:a.lineId,suppliedTHB:'9000000000000000.01'},
+   {employeeId:e.employeeId,workDate:period.start,projectId:p,kind:'ATTENDANCE',sourceId:b.lineId,suppliedTHB:'999999999999999.97'},
+  ],
+ };
+ const attribute=(cost=costFixture,selection=choices)=>reconcileSyntheticPayrollCostAttributions(
+  input.draftInputs,input.projectSources,selection,cost,
+ );
+ const costReview=attribute();
+ assert.deepEqual(costReview,{
+  state:'SYNTHETIC_COST_ATTRIBUTION_REHEARSAL_RECONCILED',workerCount:1,attributionCount:2,
+  attributedSatang:'999999999999999998',unassignedSatang:'1',
+  sourceCompletenessConfirmed:false,payableInputVerified:false,costAllocationAuthorized:false,
+  calculationAuthorized:false,exportAuthorized:false,postingAuthorized:false,
+ });
+ for(const member of [e.employeeId,p,a.lineId,b.lineId])assert.ok(!JSON.stringify(costReview).includes(member));
+ assert.equal(attribute(costFixture,held),null);
+ assert.equal(attribute({...costFixture,attributions:[...costFixture.attributions,costFixture.attributions[0]]}),null);
+ assert.equal(attribute({...costFixture,attributions:[
+  {...costFixture.attributions[0],projectId:p},costFixture.attributions[1],
+ ]}),null);
+ assert.equal(attribute({...costFixture,costs:[{...costFixture.costs[0],unassignedTHB:'0.00'}]}),null);
+ assert.equal(attribute({...costFixture,period:{...costFixture.period,end:'2026-12-31'}}),null);
  assert.equal(rehearseSyntheticPayrollCostSources(input.draftInputs,input.projectSources,choices.slice(1)).reason,'SOURCE_DISPOSITION_HOLD');
  const drift=input.projectSources.map(row=>({...row,rawSubmittedMinutes:row.rawSubmittedMinutes+1}));
  assert.equal(rehearseSyntheticPayrollCostSources(input.draftInputs,drift,choices).reason,'CENSUS_RECONCILIATION_HOLD');

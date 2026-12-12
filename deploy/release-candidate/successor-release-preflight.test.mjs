@@ -755,6 +755,7 @@ assert.equal(git('rev-parse',taxNativeFinanceFixture+':apps/api/src/finance/fina
 const taxAssetCandidate='8ed0cd9c7cf28887cd1450b3cb7af40448d03640';
 assert.equal(git('diff','--no-renames','--name-only',taxNativeFinanceFixture,taxAssetCandidate,'--',...b4Paths),'');
 
+const payrollInvoiceSuccessor = '58ebfa22b2fe330d1926e4a7d0ab68423c9d086a';
 const successorBlobs = {
   'apps/api/src/accounting/acc05-synthetic-tax-source.ts': 'c05614d041ab64e1a037887790072f5625343f6d',
   'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': '72d144111f9548708893977e53c33b03b97218fc',
@@ -775,10 +776,30 @@ const successorBlobs = {
   'deploy/uat/invoice-workflow-recovery-browser.mjs': '7cedf55d0fd8bf7afbe492aff72613a7fb4d3b92',
 };
 assert.deepEqual(
-  git('diff','--no-renames','--name-only',taxAssetCandidate,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
+  git('diff','--no-renames','--name-only',taxAssetCandidate,payrollInvoiceSuccessor,'--',...b4Paths).split('\n').filter(Boolean).sort(),
   Object.keys(successorBlobs).sort(),
 );
 for (const [file, blob] of Object.entries(successorBlobs)) {
+  assert.equal(git('rev-parse', `${payrollInvoiceSuccessor}:${file}`), blob, file);
+}
+
+const successorReviewBlobs = {
+  'apps/api/src/accounting/acc06-canonical-read-adapter.ts': 'f16dab6ebbd3967dea1613c1d56d8261f411d984',
+  'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': 'f877363e808269f79623247df314963a30d92132',
+  'apps/api/src/finance/finance.integration.spec.ts': '9c80f09029c7950e510accda5e41c4595d441a33',
+  'apps/api/src/hr/hr-payroll-cost-rehearsal.ts': '15f0b8b23b1853ddc21539b13fda84ae8ab2779d',
+  'apps/api/src/hr/hr-payroll-period-input.test.mjs': '9a3e96e8d18182f2b9211f9537395ab584972eb4',
+  'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': '88eeeb1727692a0ff7f68c8c6ef8c4b98caf361a',
+  'deploy/uat/asset-period-reconciliation.mjs': 'b971d6b7cf6f2c4348923989a833110fa648d9f0',
+  'deploy/uat/asset-period-reconciliation.test.mjs': '888218057b06c8756ab4f8a481949718130f1cf1',
+  'deploy/uat/tax-source-binding.mjs': 'a4117e89c535d452b626f3fd12b49f6b8d5492fd',
+  'deploy/uat/tax-source-binding.test.mjs': 'e3e17ad28937705e32cad9f413d4c02b6810bf69',
+};
+assert.deepEqual(
+  git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
+  Object.keys(successorReviewBlobs).sort(),
+);
+for (const [file, blob] of Object.entries(successorReviewBlobs)) {
   assert.equal(git('rev-parse', `HEAD:${file}`), blob, file);
   assert.equal(git('hash-object', file), blob, file);
 }

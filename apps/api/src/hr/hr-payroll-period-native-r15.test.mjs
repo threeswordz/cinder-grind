@@ -16,7 +16,7 @@ const require=createRequire(new URL('../../package.json',import.meta.url));
 const {PrismaClient}=require('@prisma/client');
 const {createOwnedCompanyPeriodPayrollReadinessWorkflow:create,readSyntheticCompanyPayrollPeriodSources}=require('./dist/hr/hr-payroll-canonical-source.js');
 const {readSyntheticTcjCalendar}=require('./dist/hr/hr-payroll-tcj-calendar.js');
-const {rehearseSyntheticPayrollCostSources}=require('./dist/hr/hr-payroll-cost-rehearsal.js');
+const {reconcileSyntheticPayrollCostAttributions,rehearseSyntheticPayrollCostSources}=require('./dist/hr/hr-payroll-cost-rehearsal.js');
 const date=s=>new Date(s+'T00:00:00.000Z');
 const start='2026-12-01',day=date(start);
 const flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false,postingAuthorized:false};
@@ -135,6 +135,29 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
    ...flags,payableInputVerified:false,costAllocationAuthorized:false,
   });
   assert.equal(rehearse(choices.map((choice,index)=>index===0?{...choice,sourceId:randomUUID()}:choice)).reason,'SOURCE_DISPOSITION_HOLD');
+  const costFixture={
+   fixture:'DISPOSABLE_PAYROLL_COST_ATTRIBUTION_ONLY',period:costInputs.draftInputs.period,
+   costs:costInputs.draftInputs.rows.map(({employeeId})=>({
+    employeeId,
+    suppliedTHB:employeeId===f.attendance.id?'120.01':'0.00',
+    unassignedTHB:employeeId===f.attendance.id?'0.01':'0.00',
+   })),
+   attributions:[{
+    employeeId:f.attendance.id,projectId:null,workDate:start,kind:'ATTENDANCE',
+    sourceId:f.officePin.lineId,suppliedTHB:'120.00',
+   }],
+  };
+  const attribute=fixture=>reconcileSyntheticPayrollCostAttributions(
+   costInputs.draftInputs,costInputs.projectSources,choices,fixture,
+  );
+  assert.deepEqual(attribute(costFixture),{
+   state:'SYNTHETIC_COST_ATTRIBUTION_REHEARSAL_RECONCILED',
+   workerCount:costFixture.costs.length,attributionCount:1,attributedSatang:'12000',unassignedSatang:'1',
+   ...flags,payableInputVerified:false,costAllocationAuthorized:false,
+  });
+  assert.equal(attribute({...costFixture,attributions:[{
+   ...costFixture.attributions[0],...site,sourceId:f.pin.lineId,
+  }]}),null);
   denied=f.leave.id;
   assert.equal((await readCostInputs()).reason,'PAYROLL_READINESS_DENIED');
   denied=null;

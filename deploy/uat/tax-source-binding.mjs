@@ -1,5 +1,6 @@
 // Test-only binding of explicitly selected canonical observations to synthetic tax facts.
 // Recorded amount/date are independent pins, NOT tax base, tax point or settlement.
+import { createHash } from 'node:crypto';
 import {projectSyntheticTaxEvidence} from './tax-evidence.mjs';
 const hold=()=>{throw Error('ACC05_SYNTHETIC_SOURCE_BINDING_HOLD');};
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(x);
@@ -25,4 +26,43 @@ export function projectBoundSyntheticTaxEvidence(scope,rules,observations,facts)
  if(used.size!==sources.size)return hold();
  const projected=projectSyntheticTaxEvidence(scope,rules,facts);
  return {...projected,selectedSourceCount:sources.size,selectedSourceBinding:'MATCHED_SUPPLIED_OBSERVATIONS_ONLY',databaseCompletenessProven:false,taxBaseEstablished:false,taxDocumentVerified:false,settlementVerified:false};
+}
+
+function sortedEvidenceRows(rows) {
+  return [...new Set(rows.map(row => JSON.stringify(row)))].sort();
+}
+
+export function prepareSyntheticTaxEvidenceReview(scope, rules, observations, facts) {
+  const projection = projectBoundSyntheticTaxEvidence(scope, rules, observations, facts);
+  if (projection.selectedSourceCount === 0) return hold();
+  const sourceRows = sortedEvidenceRows(observations.map(source => [
+    source.projectId, source.sourceKind, source.sourceId, source.sourceRevisionId,
+    source.recordedDate, source.recordedAmount, source.direction,
+  ]));
+  const ruleRows = sortedEvidenceRows(rules.map(rule => [
+    rule.id, rule.component, rule.sourceKind, rule.version, rule.from, rule.to,
+  ]));
+  const factRows = sortedEvidenceRows(facts.map(fact => [
+    fact.sourceKind, fact.sourceId, fact.sourceRevisionId, fact.component, fact.ruleId,
+    fact.documentEvidenceId, fact.fixtureDate, fact.base, fact.componentAmount, fact.gross, fact.net,
+  ]));
+  const reviewPin = createHash('sha256').update(JSON.stringify([
+    'ACC05_SYNTHETIC_TAX_REVIEW_V1', scope.companyId, sourceRows, ruleRows, factRows,
+  ])).digest('hex');
+  return { ...projection, reviewPin };
+}
+
+// Callers must supply a fresh canonical source set under current authority.
+export function verifySyntheticTaxEvidenceReview(scope, rules, currentObservations, facts, expectedReviewPin) {
+  if (!revision(expectedReviewPin)) return hold();
+  const current = prepareSyntheticTaxEvidenceReview(scope, rules, currentObservations, facts);
+  if (current.reviewPin !== expectedReviewPin) return hold();
+  return {
+    state: 'SYNTHETIC_TAX_EVIDENCE_REVIEW_VERIFIED',
+    reviewPin: current.reviewPin,
+    selectedSourceCount: current.selectedSourceCount,
+    postingAuthorized: false,
+    filingAuthorized: false,
+    certificateIssued: false,
+  };
 }
