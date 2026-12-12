@@ -364,3 +364,56 @@ export function reconcileSyntheticDepreciationLedgerReview(evidence, periodDecis
     postingAuthorized: false, journalPosted: false,
   };
 }
+
+/** Bind the disposable ledger review to selected rule revisions and active accounts
+ * read by the guarded native adapter in the same transaction as asset evidence.
+ * The supplied mapping approval remains fixture evidence, not an authority grant.
+ */
+export function reconcileCanonicalSyntheticDepreciationLedgerReview(evidence, periodDecisions, fixture, expectedPin) {
+  const source = evidence?.ledgerSource;
+  if (!source || source.companyId !== evidence.scope?.companyId ||
+      !Array.isArray(source.rules) || source.rules.length < 1 || source.rules.length > 100 ||
+      !Array.isArray(source.accounts) || source.accounts.length < 2 || source.accounts.length > 200 ||
+      !Array.isArray(fixture?.mappings) ||
+      (expectedPin !== undefined && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) return hold();
+  const rules = new Map();
+  const accounts = new Map();
+  for (const account of source.accounts) {
+    if (!account || !id(account.id) || accounts.has(account.id) ||
+        !/^SYN-[A-Z0-9-]+$/.test(account.code) || !id(account.accountType)) return hold();
+    accounts.set(account.id, account);
+  }
+  const requiredAccounts = new Set();
+  for (const rule of source.rules) {
+    if (!rule || !id(rule.id) || rules.has(rule.id) ||
+        !/^SYNTHETIC(?:-[A-Z0-9-]+)?$/.test(rule.ruleCode) ||
+        !Number.isSafeInteger(rule.version) || rule.version < 1 ||
+        !accounts.has(rule.expenseAccountId) || !accounts.has(rule.accumulatedAccountId) ||
+        rule.expenseAccountId === rule.accumulatedAccountId) return hold();
+    rules.set(rule.id, rule);
+    requiredAccounts.add(rule.expenseAccountId);
+    requiredAccounts.add(rule.accumulatedAccountId);
+  }
+  if (requiredAccounts.size !== accounts.size) return hold();
+  const usedRules = new Set();
+  for (const mapping of fixture.mappings) {
+    const rule = rules.get(mapping?.revisionId);
+    if (!rule || mapping.expenseAccountId !== rule.expenseAccountId ||
+        mapping.accumulatedAccountId !== rule.accumulatedAccountId) return hold();
+    usedRules.add(rule.id);
+  }
+  if (usedRules.size !== rules.size) return hold();
+  const ledger = reconcileSyntheticDepreciationLedgerReview(evidence, periodDecisions, fixture);
+  const rulePins = [...rules.values()].map(rule => [
+    rule.id, rule.ruleCode, rule.version, rule.expenseAccountId, rule.accumulatedAccountId,
+  ]).sort((a,b) => a[0].localeCompare(b[0]));
+  const accountPins = [...accounts.values()].map(account => [
+    account.id, account.code, account.accountType,
+  ]).sort((a,b) => a[0].localeCompare(b[0]));
+  const reviewPin = createHash('sha256').update(JSON.stringify([
+    'ACC06_CANONICAL_SYNTHETIC_DEPRECIATION_LEDGER_REVIEW_V1', source.companyId,
+    ledger.reviewPin, rulePins, accountPins,
+  ])).digest('hex');
+  if (expectedPin !== undefined && expectedPin !== reviewPin) return hold();
+  return { ...ledger, state: 'SYNTHETIC_DEPRECIATION_LEDGER_CANONICAL_REVIEW_ONLY', reviewPin };
+}
