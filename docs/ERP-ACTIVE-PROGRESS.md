@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 12 Dec 2026 SGT — PR #513 integrated, PR #514 admitted
+
+**513.25h → 508h** after 5.25h evidence-backed remaining-work retirement, with 457h package forecast and 51h reserve. **8h** to 500h. GL06 Accounting 178.5h → 173.25h; HR unchanged at 79.25h. ACC-03 31.75→30.5h, ACC-06 14.5→12.5h, ACC-07 25→23h. Remaining work estimates only, not measured labor or formal acceptance.
+
+[PR #513](https://github.com/threeswordz/cinder-grind/pull/513) integrated as `6b215abce9a4bb5d30c16e5f6d60ba837a4c3159`. [Exact CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/48971217660), [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/513#issuecomment-7651625663) and [DEC-053 plan 5/5 and integration 14/14](https://github.com/threeswordz/cinder-grind/actions/runs/48975915953) passed; [receipt 16617821253](https://github.com/threeswordz/cinder-grind/actions/runs/48975915953/artifacts/16617821253). [Package evidence and reconciliation](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652050570) · [Machine forecast](./ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+[Draft PR #514](https://github.com/threeswordz/cinder-grind/pull/514) preserves nine validated paths at `caf31fb3dcdbdce67a54e331bb7730caa9b2d41d`, tree `8211c275e94c8fbde1c9564d1edba1179776c03d`, on exact main. HR-04 explicit attendance holds, ACC-06 cumulative asset basis, ACC-07 guarded canonical payroll/GL evidence; prior focused/native pass. One full hosted CI, independent review, exact Owner authorization and DEC-053 remain. Zero credit for staging. No production, operational policy activation, new grants or real posting.
+
 ## 12 Dec 2026 SGT — PR #512 integrated, PR #513 admitted
 
 **520.25h → 513.25h** after 7h of verified remaining work retirement. **13.25h** to 500h, with 462.25h in packages and a 51h reserve.
