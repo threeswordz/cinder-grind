@@ -764,6 +764,7 @@ const successorBlobs = {
   'apps/api/src/hr/hr-payroll-cost-rehearsal.ts': 'f03c6f520bd7b98d564c9969cd9be7a88540eb2a',
   'apps/api/src/hr/hr-payroll-draft-inputs.ts': '1adde913aa16c93e431e469aa3ad95bafd982780',
   'apps/api/src/hr/hr-payroll-period-input.test.mjs': '736b98f9394f5fc0b035db761de6f11fe1d85daf',
+  'apps/api/src/inventory/material-plan.integration.spec.ts': 'fff4e0a2b295825d9b71cc4e4e663ddce6a7b4ec',
   'apps/web/src/AdminConsole.tsx': '187058fc2824e93bc605b4cc3b04e9abef86cf01',
   'apps/web/src/api/finance.ts': '18a0e82aaaccb9c5194aedf63f50474d31328078',
   'apps/web/src/finance/ClientFinanceWorkspace.tsx': 'ed43faf0b71cab5aee5f66c233d9a00bc6ea0ec4',
