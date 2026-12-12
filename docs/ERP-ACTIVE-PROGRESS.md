@@ -1,5 +1,9 @@
 # Construction ERP — live countdown to 0 hours
 
+## 12 Dec 2026 SGT — PR #514 full CI PASS; independent review running
+
+**508h → 508h**, 8h to 500h, zero retirement until governed integration. [Exact-head CI](https://github.com/threeswordz/cinder-grind/actions/runs/48978811121) passed plan 5/5 and validate 47/47 at `a8e5d5b8329681ee0c5e155131e29f005ad458f9`. PR marked ready and [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/514#issuecomment-7652767269) running; Owner exact-head authorization follows a clean review. Nine-path staged HR-04/ACC-06 successor preserved; 20/20 source pins read back successfully, native validation pending. [Coordination evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652770787). No production, new grants, posting or duplicate validation.
+
 ## 12 Dec 2026 SGT — HR-04 attendance review staged
 
 **508h → 508h**, 8h to 500h. [PR #514 CI](https://github.com/threeswordz/cinder-grind/actions/runs/48978811121) plan 5/5, validation 34/46 observed steps passed, historical predecessor rehearsal running. [Consolidated nine-path successor](https://github.com/threeswordz/cinder-grind/commit/28739c0bb0dd0b510012ab69ac41071b97d4a80d) includes ACC-06 and an isolated canonical HR-04 overlap hold review, keeping normal payroll overlap rejection intact. Exact attendance module blob transpiled in Node 22; 22/22 isolated checks passed with synthetic query and copied helper adapters. Full repository typecheck, owned PostgreSQL and source pin readback pending. [Coordination evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652687984). No additional CI, operational activation, production or forecast retirement.
