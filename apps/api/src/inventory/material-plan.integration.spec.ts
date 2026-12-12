@@ -69,7 +69,12 @@ test('MP-AC-01–06 foundation authenticates quantity-only plans and immutable i
   });
   await t.test('concurrent independent work packages cannot multiply approved Cost BOQ quantity',async()=>{
    const a=(await call(f.store,'',201,f.input('4','PACKAGE-B'))).data,b=(await call(f.store,'',201,f.input('4','PACKAGE-C'))).data;
-   const submitted=await Promise.all([a,b].map(async p=>(await call(f.store,'/'+p.id+'/submit',201,{requestKey:randomUUID(),expectedVersion:p.version})).data));
+   // Prepare both submissions before racing the approvals that consume the allowance.
+   const submitted=[];
+   for(const plan of [a,b]){
+    const result=await call(f.store,'/'+plan.id+'/submit',201,{requestKey:randomUUID(),expectedVersion:plan.version});
+    submitted.push(result.data);
+   }
    const results=await Promise.all(submitted.map(p=>fetch(root+'/'+p.id+'/decision',{method:'POST',headers:{Cookie:'erp_session='+f.manager.session.sessionToken,'x-csrf-token':f.manager.session.csrfToken,'Content-Type':'application/json'},body:JSON.stringify({requestKey:randomUUID(),expectedVersion:p.version,decision:'APPROVE',comment:'Concurrent source allocation'})})));
    assert.deepEqual(results.map(r=>r.status).sort(),[201,409]);
    const approved=await db.materialUsagePlanRevision.findMany({where:{status:'APPROVED',plan:{companyId:f.company.id}},select:{planId:true,revisionNo:true,lines:{select:{quantity:true}}},orderBy:{revisionNo:'desc'}});
