@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // Disposable acquisition-source observation only. A cutoff is a recorded-time
 // fixture input, never an accounting recognition or depreciation date.
 const hold=()=>{throw Error('SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD');};
@@ -114,6 +116,36 @@ export function reconcileSyntheticDepreciationSeries(scope, census, snapshots, b
     unallocatedSatang: (context.depreciableSatang - allocatedSatang).toString(),
     recognitionAuthorized: false,
     depreciationCalculated: false,
+    postingAuthorized: false,
+    journalPosted: false,
+  };
+}
+
+// The caller supplies allocations only. Period state and dates come from
+// the same canonical observation as the asset history.
+export function prepareSyntheticDepreciationSeriesReview(evidence, basis, allocations) {
+  if (!Array.isArray(evidence?.periods) || !Array.isArray(allocations) ||
+      allocations.length !== evidence.periods.length || allocations.length > 100) return hold();
+  const periodsById = new Map(evidence.periods.map(period => [period?.id, period]));
+  const entries = allocations.map(allocation => ({ allocation, period: periodsById.get(allocation?.periodId) }));
+  const series = reconcileSyntheticDepreciationSeries(evidence.scope, evidence.census, evidence.snapshots, basis, entries);
+  const source = evidence.census.find(row => row.equipmentId === basis.equipmentId);
+  const reviewPin = createHash('sha256').update(JSON.stringify([
+    'ACC06_SYNTHETIC_DEPRECIATION_SERIES_REVIEW_V1', evidence.scope.cutoff,
+    source.equipmentCode, source.cutoffAmount, source.cutoffPurchaseDate,
+    basis.methodReference, basis.readyDate, basis.usefulLifeMonths, basis.costTHB, basis.residualTHB,
+    series,
+  ])).digest('hex');
+  return { ...series, reviewPin };
+}
+
+export function verifySyntheticDepreciationSeriesReview(currentEvidence, basis, allocations, expectedReviewPin) {
+  if (typeof expectedReviewPin !== 'string' || !/^[0-9a-f]{64}$/.test(expectedReviewPin)) return hold();
+  const current = prepareSyntheticDepreciationSeriesReview(currentEvidence, basis, allocations);
+  if (current.reviewPin !== expectedReviewPin) return hold();
+  return {
+    state: 'SYNTHETIC_DEPRECIATION_SERIES_REVIEW_VERIFIED',
+    reviewPin: current.reviewPin,
     postingAuthorized: false,
     journalPosted: false,
   };

@@ -784,13 +784,14 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
-  'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': 'dfb08e45c00843f46ab862316d3f7e8e3c5b6d96',
+  'apps/api/src/accounting/acc06-canonical-read-adapter.ts': 'f16dab6ebbd3967dea1613c1d56d8261f411d984',
+  'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': 'f877363e808269f79623247df314963a30d92132',
   'apps/api/src/finance/finance.integration.spec.ts': '9c80f09029c7950e510accda5e41c4595d441a33',
   'apps/api/src/hr/hr-payroll-cost-rehearsal.ts': '15f0b8b23b1853ddc21539b13fda84ae8ab2779d',
   'apps/api/src/hr/hr-payroll-period-input.test.mjs': '9a3e96e8d18182f2b9211f9537395ab584972eb4',
   'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': '88eeeb1727692a0ff7f68c8c6ef8c4b98caf361a',
-  'deploy/uat/asset-period-reconciliation.mjs': 'd1d2ba026966fe6f02318a689c5f15d581c74864',
-  'deploy/uat/asset-period-reconciliation.test.mjs': '07d41d0ff670f4b577ece2d7231654c3a2b5abff',
+  'deploy/uat/asset-period-reconciliation.mjs': 'b971d6b7cf6f2c4348923989a833110fa648d9f0',
+  'deploy/uat/asset-period-reconciliation.test.mjs': '888218057b06c8756ab4f8a481949718130f1cf1',
   'deploy/uat/tax-source-binding.mjs': 'a4117e89c535d452b626f3fd12b49f6b8d5492fd',
   'deploy/uat/tax-source-binding.test.mjs': 'e3e17ad28937705e32cad9f413d4c02b6810bf69',
 };
