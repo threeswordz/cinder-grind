@@ -175,9 +175,19 @@
         "base": "6b475a99e20b1477d1fb30b0a865c2b311403b78",
         "tree": "0d5a38304da9d702987fd63a12943fddf7843b9f",
         "pathsChanged": 11,
-        "status": "DRAFT_HOSTED_VALIDATION_STARTED",
+        "status": "FULL_CI_DEC022_PASS_AWAITING_EXACT_OWNER_MERGE_AUTHORIZATION",
         "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48954075230",
-        "retiredHours": 0
+        "retiredHours": 0,
+        "fullCi": "PASS_47_OF_47",
+        "plan": "PASS_5_OF_5",
+        "independentReview": {
+          "head": "b2f7ef52e4552d3acfd127ab5fa16ab2bc41719d",
+          "url": "https://github.com/threeswordz/cinder-grind/pull/512#issuecomment-7649237909",
+          "findings": 0,
+          "unresolvedThreads": 0,
+          "cleanReactionId": 741461152
+        },
+        "coordinationEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7649264952"
       }
     },
     "currentTarget": {
@@ -201,9 +211,19 @@
         "base": "6b475a99e20b1477d1fb30b0a865c2b311403b78",
         "tree": "0d5a38304da9d702987fd63a12943fddf7843b9f",
         "pathsChanged": 11,
-        "status": "DRAFT_HOSTED_VALIDATION_STARTED",
+        "status": "FULL_CI_DEC022_PASS_AWAITING_EXACT_OWNER_MERGE_AUTHORIZATION",
         "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48954075230",
-        "retiredHours": 0
+        "retiredHours": 0,
+        "fullCi": "PASS_47_OF_47",
+        "plan": "PASS_5_OF_5",
+        "independentReview": {
+          "head": "b2f7ef52e4552d3acfd127ab5fa16ab2bc41719d",
+          "url": "https://github.com/threeswordz/cinder-grind/pull/512#issuecomment-7649237909",
+          "findings": 0,
+          "unresolvedThreads": 0,
+          "cleanReactionId": 741461152
+        },
+        "coordinationEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7649264952"
       },
       "stagedAfterActiveCandidate": {
         "branch": "work-acc07-payroll-ledger-review-20261212",
