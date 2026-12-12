@@ -14,7 +14,12 @@ assert.ok(!process.env.DIRECT_URL&&!process.env.XP_MIGRATION_DATABASE_URL,'HR_PA
 assert.ok(process.env.ERP_PG_EXPECTED_DB===name&&process.env.ERP_PG_EXPECTED_ID===identity,'HR_PAYROLL_NATIVE_RUNNER_HOLD');
 const require=createRequire(new URL('../../package.json',import.meta.url));
 const {PrismaClient}=require('@prisma/client');
-const {createOwnedCompanyPeriodPayrollReadinessWorkflow:create,createOwnedCompanyPayrollLedgerReview,readSyntheticCompanyPayrollPeriodSources}=require('./dist/hr/hr-payroll-canonical-source.js');
+const {
+ createOwnedCompanyPeriodPayrollReadinessWorkflow:create,
+ createOwnedCompanyPayrollAttendanceHoldReview,
+ createOwnedCompanyPayrollLedgerReview,
+ readSyntheticCompanyPayrollPeriodSources,
+}=require('./dist/hr/hr-payroll-canonical-source.js');
 const {readSyntheticTcjCalendar}=require('./dist/hr/hr-payroll-tcj-calendar.js');
 const {reconcileSyntheticPayrollCostAttributions,reconcileSyntheticPayrollLedgerReview,rehearseSyntheticPayrollCostSources}=require('./dist/hr/hr-payroll-cost-rehearsal.js');
 const date=s=>new Date(s+'T00:00:00.000Z');
@@ -369,6 +374,84 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   supplied = revisions;
   assert.equal((await pairedWorkflow.verify(checkerCommand)).reason, 'PAYROLL_READINESS_SUPERSEDED');
   console.log('HR05_SYNTHETIC_INDEPENDENT_CHECKER_SOURCE_PASS');
+
+  // Append through the existing office lifecycle, including the migration's
+  // immutable history and current-version checks. Earlier journeys use v1.
+  const overlappingRevision = await db.$transaction(async tx => {
+   await admit(tx);
+   const prior = await tx.hrAttendanceBatch.findUniqueOrThrow({where:{id:f.officePin.batchId}});
+   assert.equal(prior.currentVersion, f.officePin.version);
+   const version = prior.currentVersion + 1;
+   const revision = await tx.hrAttendanceRevision.create({data:{
+    companyId:f.company.id, batchId:prior.id, version, state:'SUBMITTED',
+    action:'OFFICE_SAVE', actorUserId:f.actor.id, reason:'Synthetic overlap review fixture',
+   }});
+   const lines = [];
+   for(const [startMinute,endMinute] of [[900,1080],[1050,1110]]) {
+    lines.push(await tx.hrAttendanceLine.create({data:{
+     companyId:f.company.id, revisionId:revision.id, employeeId:f.attendance.id,
+     employmentRevisionId:f.attendance.revisionId, workDate:day,
+     startMinute, endMinute, workType:'synthetic',
+    }}));
+   }
+   await tx.hrAttendanceBatch.update({where:{id:prior.id},data:{currentVersion:version}});
+   return {revision,lines};
+  },{isolationLevel:'Serializable'});
+  assert.equal((await readCostInputs()).reason,'PAYROLL_PERIOD_INPUT_HOLD');
+  assert.equal((await workflow.capture({...command,requestId:randomUUID()})).reason,'PAYROLL_READINESS_SOURCE_HOLD');
+
+  const companyWhere = {companyId:f.company.id};
+  const rowCounts = () => Promise.all([
+   db.hrAttendanceRevision.count({where:companyWhere}),
+   db.hrAttendanceLine.count({where:companyWhere}),
+   db.hrActualOvertimeEvidence.count({where:companyWhere}),
+   db.glJournalDraft.count({where:companyWhere}),
+   db.glJournal.count({where:companyWhere}),
+  ]);
+  const beforeReview = await rowCounts();
+  let revokeDuringHoldRead = false, holdCompanyAllowed = true;
+  const reviewCurrentHolds = createOwnedCompanyPayrollAttendanceHoldReview(db, identity,
+   async (tx, actorId, scope) => {
+    assert.deepEqual(await tx.$queryRaw`SELECT current_setting('transaction_read_only') AS "readOnly", current_setting('transaction_isolation') AS isolation`,
+     [{readOnly:'on',isolation:'serializable'}]);
+    return holdCompanyAllowed && await company(tx,actorId,scope);
+   }, employee, async (tx,actorId,scope) => {
+    if(revokeDuringHoldRead)holdCompanyAllowed = false;
+    return member(tx,actorId,scope);
+   });
+  const holds = overlappingRevision.lines.map(({id,revisionId}) => ({
+   lineId:id, revisionId, reference:'synthetic overlap disposition',
+  }));
+  const holdCommand = {
+   fixture:'DISPOSABLE_PAYROLL_ATTENDANCE_HOLD_REVIEW_ONLY',
+   actorId:f.actor.id, scope:command.scope, periodStart:start, holds,
+  };
+  const holdReceipt = await reviewCurrentHolds(holdCommand);
+  assert.match(holdReceipt?.reviewPin??'',/^[a-f0-9]{64}$/);
+  assert.deepEqual(holdReceipt,{
+   state:'SYNTHETIC_CANONICAL_ATTENDANCE_HOLD_REVIEW_ONLY',
+   overlappingDays:1, heldSources:2, overlappingClockMinutes:30, duplicateObservedMinutes:30,
+   reviewPin:holdReceipt.reviewPin, payableInputVerified:false, ...flags,
+  });
+  assert.deepEqual(await reviewCurrentHolds({...holdCommand,holds:holds.toReversed()},holdReceipt.reviewPin),holdReceipt);
+  for(const invalidHolds of [
+   holds.slice(1),
+   [{...holds[0],revisionId:f.officePin.revisionId},holds[1]],
+   [...holds,{lineId:f.pin.lineId,revisionId:f.pin.revisionId,reference:'unrelated attendance'}],
+   [holds[0],holds[0],holds[1]],
+  ])assert.equal(await reviewCurrentHolds({...holdCommand,holds:invalidHolds}),null);
+  assert.equal(await reviewCurrentHolds(holdCommand,'0'.repeat(64)),null);
+  assert.equal(await reviewCurrentHolds({...holdCommand,actorId:f.outsider.id},holdReceipt.reviewPin),null);
+  assert.equal(await reviewCurrentHolds({...holdCommand,scope:{companyId:f.foreign.id}},holdReceipt.reviewPin),null);
+  denied=f.attendance.id;
+  assert.equal(await reviewCurrentHolds(holdCommand,holdReceipt.reviewPin),null);
+  denied=null;
+  revokeDuringHoldRead=true;
+  assert.equal(await reviewCurrentHolds(holdCommand,holdReceipt.reviewPin),null);
+  assert.equal(holdCompanyAllowed,false);
+  assert.deepEqual(await rowCounts(),beforeReview);
+  console.log('HR04_CANONICAL_ATTENDANCE_OVERLAP_NATIVE_PASS');
+
   assert.equal(await db.company.count(),2);assert.equal(await db.employee.count(),5);assert.equal(await db.hrActualOvertimeEvidence.count(),1);
   console.log('HR_PAYROLL_R15_OWNED_PERIOD_NATIVE_PASS');
  }finally{try{pairedWorkflow?.close();calendarWorkflow?.close();writeProbe?.close();workflow?.close();}finally{await db.$disconnect();}}
