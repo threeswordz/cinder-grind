@@ -214,7 +214,7 @@
         "tree": null,
         "pathsChanged": 11,
         "retiredHours": 0,
-        "status": "DRAFT_CORRECTED_HEAD_RECOVERY_GATE_PASS_CI_RUNNING",
+        "status": "DRAFT_CORRECTED_HEAD_HISTORICAL_REHEARSAL_RUNNING",
         "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48978811121",
         "previousTree": "067e33071a13bb2f231966922978db6d468f44de",
         "previousHead": "6ccfb11793eaf1caa46f759dd19921454949b45d",
@@ -232,7 +232,7 @@
           }
         ],
         "focusedChromiumAssertions": 8,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652356374"
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652687984"
       },
       "admittedFromStaging": {
         "branch": "work-hr-payroll-review-evidence-20261212",
@@ -251,18 +251,22 @@
       },
       "stagedAfterActiveCandidate": {
         "branch": "work-acc06-depreciation-ledger-review-20261212",
-        "head": "c14656fb42e08a3fbfd401e7a0af78bf9f71dcac",
-        "tree": "4d9778ce62ec02c532b3aa6e63afa1510c5be331",
+        "head": "28739c0bb0dd0b510012ab69ac41071b97d4a80d",
+        "tree": null,
         "base": "a8e5d5b8329681ee0c5e155131e29f005ad458f9",
         "packages": [
-          "ACC-06"
+          "ACC-06",
+          "HR-04"
         ],
-        "pathsChanged": 5,
-        "status": "STAGED_CANONICAL_SOURCE_AND_NATIVE_FIXTURE_ADAPTED_V8_PASS_NATIVE_EXECUTION_PENDING",
+        "pathsChanged": 9,
+        "status": "STAGED_CANONICAL_ASSET_AND_ATTENDANCE_REVIEW_FOCUSED_ISOLATED_PASS_NATIVE_PENDING",
         "retiredHours": 0,
         "isolatedCoreChecks": 13,
         "isolatedV8Cases": 20,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652356374"
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652687984",
+        "isolatedNodeAttendanceChecks": 22,
+        "sourcePinCount": 20,
+        "sourcePinReadbackPending": true
       },
       "previousCandidate": {
         "number": 513,
@@ -282,7 +286,7 @@
         "remainingHours": 508,
         "newlyRetiredHours": 0,
         "gap": 8,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652356374"
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652687984"
       }
     }
   },
