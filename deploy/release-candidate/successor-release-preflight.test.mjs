@@ -784,9 +784,10 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
-  'apps/api/src/hr/hr-payroll-draft-inputs.ts': 'e80e8df872337793b99e522619669e587eb66e72',
+  'apps/api/src/hr/hr-payroll-attendance-input.ts': 'fc854eaf58e823cbbc08d4f6057dd6002b8f88cb',
+  'apps/api/src/hr/hr-payroll-draft-inputs.ts': 'c10670d8d9b74fa84b6dd615cb7ff8cefa2fa1af',
   'apps/api/src/hr/hr-payroll-ledger-review-source.ts': '40b81532b28ce844635b5aadcf573ef32fdc7ac0',
-  'apps/api/src/hr/hr-payroll-canonical-source.ts': 'c667efa6b584069d4dabe1580274cba080fe157d',
+  'apps/api/src/hr/hr-payroll-canonical-source.ts': '5304522ce41d9a431997206e8ec8ca5ce15c337c',
   'deploy/uat/invoice-workflow-recovery-browser.mjs': '61561e73046725d1b6370e9a9b3b882fa58cc71f',
   'deploy/uat/invoice-workflow-recovery-browser-fixture.tsx': 'cc0a6e68f578f61c4e9ffd9fc70ff33e8f82fee3',
   'apps/web/src/finance/ClientFinanceWorkspace.tsx': '1e12e259fce939057938708b4e9bf8cc110fb990',
@@ -797,7 +798,7 @@ const successorReviewBlobs = {
   'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': 'e360279f52943bb028e5132768998b85e9ae02f0',
   'apps/api/src/finance/finance.integration.spec.ts': '763ce22d89247d1eee2453c93643f2ce032140ec',
   'apps/api/src/hr/hr-payroll-cost-rehearsal.ts': '3a4f277f5987e195accda14cab74145cd20c0b9d',
-  'apps/api/src/hr/hr-payroll-period-input.test.mjs': '964e43d4e7d2ed819fe521f44f88c22a435b69e9',
+  'apps/api/src/hr/hr-payroll-period-input.test.mjs': '23b069235dff9a90a64fe20362dcc822921fb31d',
   'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': '4edfaaab531e79a0928abf5a7245ddb086d1a639',
   'deploy/uat/asset-period-reconciliation.mjs': '7a62acbe0a7c476b25b31645e9894ce0a4001bbf',
   'deploy/uat/asset-period-reconciliation.test.mjs': '1411493e7baddb2572a08b318c42d35b73f15227',
