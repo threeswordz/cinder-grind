@@ -19,6 +19,10 @@ import { ApiError } from '../api/client';
 import {canRetryInvoiceAction,discardInvoiceAction,pendingInvoiceAction,sendInvoiceAction,subscribeInvoiceActions,type InvoiceAction,type InvoiceActionContext,type InvoiceScope} from './invoice-workflow-command';
 import {freshPaymentRead} from './payment-action-context';
 import {currentClientInvoiceRegister,currentClientInvoiceDetail,clientInvoiceAction,requireClientInvoiceReceipt,sameClientInvoiceReview} from './client-invoice-scope';
+import {
+  canSendClientInvoiceCreate, discardClientInvoiceCreate, pendingClientInvoiceCreate,
+  sendClientInvoiceCreate, subscribeClientInvoiceCreates,
+} from './client-invoice-create';
 import {currentFinanceBalanceRows,summarizeFinanceBalances,summarizeFinanceAging} from './finance-balance-summary';
 import {
   ClientInvoiceItem,
@@ -27,7 +31,7 @@ import {
   clientFinanceApi,
 } from '../api/finance';
 
-type Props = { permissions: string[] };
+type Props = { companyId: string; userId: string; permissions: string[] };
 type LineDraft = { description: string; amount: string };
 
 const emptyLine = (): LineDraft => ({ description: '', amount: '' });
@@ -63,7 +67,7 @@ function CurrentBalanceAging({summary}:{summary:ReturnType<typeof summarizeFinan
   </Stack>;
 }
 
-export function ClientFinanceWorkspace({ permissions }: Props) {
+export function ClientFinanceWorkspace({ companyId, userId, permissions }: Props) {
   const queryClient = useQueryClient();
   const canView = permissions.includes('finance.client_invoice.view');
   const canCreate = permissions.includes('finance.client_invoice.create');
@@ -83,7 +87,6 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
     new Date().toISOString().slice(0, 10),
   );
   const [dueDate, setDueDate] = useState('');
-  const [createKey, setCreateKey] = useState(actionKey);
   const [createLines, setCreateLines] = useState<LineDraft[]>([emptyLine()]);
   const [reviewedDraft,setReviewedDraft]=useState<ClientInvoiceDetail|null>(null);
   const [headerInvoiceDate, setHeaderInvoiceDate] = useState('');
@@ -197,6 +200,10 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   }, [workflowCode, workflowRows]);
 
   const balanceProjectReadable=!!selectedProject;
+  const createContext = { companyId, userId, projectId, active: selectedProject?.isActive === true, permissions };
+  const subscribeCreate = useCallback((notify: () => void) => subscribeClientInvoiceCreates(queryClient, notify), [queryClient]);
+  const snapshotCreate = useCallback(() => pendingClientInvoiceCreate(queryClient, { companyId, userId, projectId }), [queryClient, companyId, userId, projectId]);
+  const outstandingCreate = useSyncExternalStore(subscribeCreate, snapshotCreate);
   const createReady=canView&&canCreate&&selectedProject?.isActive===true&&!!currentOptions?.customers.some(c=>c.id===customerId);
   const reviewedAction=(action:'edit'|'submit'|'approve'|'reject')=>{
     if(outstandingWorkflow||!current||!sameClientInvoiceReview(reviewedDraft,current)||!clientInvoiceAction(current,permissions,action))throw Error('Current invoice evidence is unavailable. Refresh and review again.');
@@ -237,21 +244,27 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   };
 
   const createInvoice = useMutation({
-    mutationFn: () => {
-      if(!createReady)throw Error('Current customer or Project is unavailable. Refresh and review again.');
-      return clientFinanceApi.create(projectId, {
+    mutationFn: (mode: 'create' | 'retry') => {
+      if (mode === 'create' && !createReady) throw Error('Current customer or Project is unavailable. Refresh and review again.');
+      const draft = mode === 'retry' ? null : {
         customerId,
         invoiceDate,
         dueDate: dueDate || null,
-        createKey,
         lines: createLines.map(lineInput),
-      }).then(result=>requireClientInvoiceReceipt(result,{...result.data,projectId,customerId}));
+      };
+      return sendClientInvoiceCreate(queryClient, createContext, draft, actionKey, command =>
+        clientFinanceApi.create(command.projectId, {
+          customerId: command.customerId, invoiceDate: command.invoiceDate, dueDate: command.dueDate,
+          lines: command.lines, createKey: command.createKey,
+        }),
+      );
     },
     onSuccess: async (result) => {
-      setInvoiceId(result.data.id);
-      setCreateKey(actionKey());
-      setDueDate('');
-      setCreateLines([emptyLine()]);
+      if (result.data.projectId === projectId) {
+        setInvoiceId(result.data.id);
+        setDueDate('');
+        setCreateLines([emptyLine()]);
+      }
       await refresh(result.data.id,result.data.projectId);
     },
   });
@@ -329,6 +342,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
   const isSubmitted = current?.state === 'SUBMITTED';
   const busy =
     createInvoice.isPending ||
+    outstandingCreate?.sending === true ||
     saveHeader.isPending ||
     saveLine.isPending ||
     addLine.isPending ||
@@ -390,7 +404,24 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
         </Alert>
       ) : null}
 
-      {canView&&canCreate && projectId && selectedProject?.isActive ? (
+      {canView && selectedProject && outstandingCreate ? (
+        <Alert severity="warning">
+          A Client Invoice creation request is unconfirmed. Retry the original request or check the invoice register before discarding it.
+          <Stack direction="row" spacing={1}>
+            <Button disabled={busy || !canSendClientInvoiceCreate(createContext)} onClick={() => createInvoice.mutate('retry')}>
+              Retry original invoice creation
+            </Button>
+            <Button disabled={busy} onClick={() => {
+              if (window.confirm('Discard the outstanding invoice creation request? A created invoice will remain in the register.') &&
+                  discardClientInvoiceCreate(queryClient, outstandingCreate.command)) createInvoice.reset();
+            }}>
+              Discard outstanding invoice creation
+            </Button>
+          </Stack>
+        </Alert>
+      ) : null}
+
+      {canView&&canCreate && projectId && selectedProject?.isActive && !outstandingCreate ? (
         <Card variant="outlined">
           <CardContent>
             <Stack spacing={2}>
@@ -444,7 +475,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                     sx={{ flex: 3 }}
                   />
                   <TextField
-                    label="Amount"
+                    label={'Line ' + (index + 1) + ' amount'}
                     value={line.amount}
                     onChange={(event) =>
                       setCreateLines((rows) =>
@@ -486,7 +517,7 @@ export function ClientFinanceWorkspace({ permissions }: Props) {
                     !invoiceDate ||
                     createLines.some((line) => !line.description.trim() || !line.amount)
                   }
-                  onClick={() => createInvoice.mutate()}
+                  onClick={() => createInvoice.mutate('create')}
                 >
                   Create Draft
                 </Button>

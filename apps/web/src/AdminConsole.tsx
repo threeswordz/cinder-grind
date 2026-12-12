@@ -104,7 +104,7 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           key: 'client-finance',
           label: 'Client Finance',
           permission: '__client_finance__',
-          content: <ClientFinanceWorkspace permissions={user.permissions} />,
+          content: <ClientFinanceWorkspace companyId={user.companyId} userId={user.id} permissions={user.permissions} />,
         },
         {
           key: 'payments',

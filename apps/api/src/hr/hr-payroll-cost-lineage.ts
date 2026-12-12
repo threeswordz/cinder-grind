@@ -1,3 +1,4 @@
+import type {reviewSyntheticPayrollCostSelection} from './hr-payroll-cost-selection';
 // Disposable D13 verification: bind the selected partition to canonical observations.
 type Pin={lineId:string;batchId:string;revisionId:string;version:number};
 type Attendance=Pin&{employmentRevisionId:string;recordedMinutes:number};
@@ -30,4 +31,43 @@ export function verifySyntheticPayrollCostLineage(draft:Draft,selection:Selectio
   if(!equalSet(a.map(attendance),[...row.observedAttendance,...row.heldAttendance].map(attendance))||!equalSet(o.map(overtime),[...row.observedOvertime,...row.heldOvertime].map(overtime)))return false;
  }
  return rows.size===0;
+}
+
+// Independent disposition verification: a conserved union is insufficient if a
+// source has been silently moved between OBSERVE and HOLD. Check the original
+// explicit choices, canonical review reasons and OT predecessor disposition.
+type DecisionDraft=Parameters<typeof reviewSyntheticPayrollCostSelection>[0];
+type DecisionSelection=NonNullable<ReturnType<typeof reviewSyntheticPayrollCostSelection>>;
+type Decisions=Parameters<typeof reviewSyntheticPayrollCostSelection>[1];
+const decisionKey=(employeeId:string,workDate:string,projectId:string|null,kind:string,id:string)=>JSON.stringify([employeeId,workDate,projectId,kind,id]);
+export function verifySyntheticPayrollCostDispositions(draft:DecisionDraft,selection:DecisionSelection,choices:Decisions):boolean{
+ if(process.env.NODE_ENV!=='test'||draft.state!=='SYNTHETIC_PAYROLL_DRAFT_INPUTS_ONLY'||selection.state!=='SYNTHETIC_COST_SOURCE_SELECTION_ONLY'||draft.sourceCompletenessConfirmed!==false||draft.calculationAuthorized!==false||draft.exportAuthorized!==false||draft.postingAuthorized!==false||selection.sourceCompletenessConfirmed!==false||selection.payableInputVerified!==false||selection.costAllocationAuthorized!==false||selection.calculationAuthorized!==false||selection.exportAuthorized!==false||selection.postingAuthorized!==false||!Array.isArray(choices)||choices.length>20000)return false;
+ if(draft.period.start!==selection.period.start||draft.period.end!==selection.period.end||draft.period.scheduledPayDate!==selection.period.scheduledPayDate)return false;
+ const expected=new Map<string,'OBSERVE'|'HOLD'>();
+ for(const c of choices){
+  if(!c||!['ATTENDANCE','ACTUAL_OVERTIME'].includes(c.kind)||!['OBSERVE','HOLD'].includes(c.decision))return false;
+  const k=decisionKey(c.employeeId,c.workDate,c.projectId,c.kind,c.sourceId);
+  if(expected.has(k))return false;expected.set(k,c.decision);
+ }
+ const locations=new Map<string,readonly string[]>();
+ for(const employee of draft.rows)for(const day of employee.days)for(const location of day.locationSources){
+  const k=scope(employee.employeeId,day.workDate,location.projectId);
+  if(locations.has(k))return false;locations.set(k,day.reviewReasons);
+ }
+ const consume=(k:string,decision:'OBSERVE'|'HOLD')=>{
+  if(expected.get(k)!==decision)return false;
+  expected.delete(k);return true;
+ };
+ for(const r of selection.rows){
+  const k=scope(r.employeeId,r.workDate,r.projectId),reasons=locations.get(k);
+  if(!reasons||!equalSet(reasons,r.reviewReasons)||reasons.length&&(r.observedAttendance.length||r.observedOvertime.length))return false;
+  locations.delete(k);
+  const observed=new Set(r.observedAttendance.map(pin));
+  const key=(kind:string,id:string)=>decisionKey(r.employeeId,r.workDate,r.projectId,kind,id);
+  for(const a of r.observedAttendance)if(!consume(key('ATTENDANCE',a.lineId),'OBSERVE'))return false;
+  for(const a of r.heldAttendance)if(!consume(key('ATTENDANCE',a.lineId),'HOLD'))return false;
+  for(const o of r.observedOvertime)if(!consume(key('ACTUAL_OVERTIME',o.actualEvidenceId),'OBSERVE')||!o.attendancePins.length||o.attendancePins.some(p=>!observed.has(pin(p))))return false;
+  for(const o of r.heldOvertime)if(!consume(key('ACTUAL_OVERTIME',o.actualEvidenceId),'HOLD'))return false;
+ }
+ return locations.size===0&&expected.size===0;
 }

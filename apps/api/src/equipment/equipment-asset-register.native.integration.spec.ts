@@ -309,11 +309,36 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    assert.equal(result.census.find(r=>r.equipmentId===unassigned.id)?.versionCount,0);
    assert.equal(result.census.find(r=>r.equipmentId===unassigned.id)?.cutoffVersionId,null);
    assert.equal(result.snapshots.find(s=>s.equipmentId===tool.id)?.sourceTimestampPins[0]?.createdAtExact,cutoff);
-   const {reconcileSyntheticAssetPeriod}=require(join(__dirname,'../../../../deploy/uat/asset-period-reconciliation.mjs')) as {reconcileSyntheticAssetPeriod:(scope:unknown,census:unknown,snapshots:unknown)=>unknown};
+   const {reconcileSyntheticAssetPeriod, prepareSyntheticDepreciationPeriod}=require(join(__dirname,'../../../../deploy/uat/asset-period-reconciliation.mjs')) as {
+    reconcileSyntheticAssetPeriod:(scope:unknown,census:unknown,snapshots:unknown)=>unknown;
+    prepareSyntheticDepreciationPeriod:(scope:unknown,census:unknown,snapshots:unknown,basis:unknown,period:unknown,allocation:unknown)=>unknown;
+   };
    assert.deepEqual(reconcileSyntheticAssetPeriod(result.scope,result.census,result.snapshots),{
     state:'SYNTHETIC_ASSET_PERIOD_OBSERVATION_ONLY',assetCount:2,noVersion:1,missingAmount:0,zeroAmount:0,positiveAmount:1,missingPurchaseDate:0,recordedAmountSatang:'125025',databaseCompletenessProven:false,recognitionAuthorized:false,depreciationCalculated:false,postingAuthorized:false,journalPosted:false});
    const tampered=structuredClone(result);tampered.census.find(r=>r.equipmentId===tool.id)!.versionCount++;
    assert.throws(()=>reconcileSyntheticAssetPeriod(tampered.scope,tampered.census,tampered.snapshots),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
+   const period = await db.glPeriod.create({data:{companyId:company.id,startDate:new Date('2026-01-01'),endDate:new Date('2026-01-31')}});
+   const periodEvidence = {id:period.id,companyId:period.companyId,startDate:'2026-01-01',endDate:'2026-01-31',closedAt:period.closedAt};
+   const basis = {
+    companyId:company.id,equipmentId:tool.id,sourceVersionId:id,sourceRecordedAt:cutoff,revisionId:'fixture-basis',
+    approvalReference:'fixture-basis-approval',methodReference:'fixture-method',currencyCode:'THB',
+    readyDate:'2026-01-01',usefulLifeMonths:12,costTHB:'120.00',residualTHB:'20.00',
+   };
+   const allocation = {basisRevisionId:basis.revisionId,periodId:period.id,approvalReference:'fixture-allocation-approval',currencyCode:'THB',amountTHB:'12.00'};
+   const propose = (candidatePeriod: typeof periodEvidence) =>
+    prepareSyntheticDepreciationPeriod(result.scope,result.census,result.snapshots,basis,candidatePeriod,allocation);
+   const proposal = {
+    state:'SYNTHETIC_DEPRECIATION_PERIOD_PROPOSAL_ONLY',
+    sourceEventKey:JSON.stringify([company.id,tool.id,basis.revisionId,period.id]),
+    sourceVersionId:id,sourceRecordedAt:cutoff,basisApprovalReference:basis.approvalReference,allocationApprovalReference:allocation.approvalReference,
+    allocatedSatang:'1200',recognitionAuthorized:false,depreciationCalculated:false,postingAuthorized:false,journalPosted:false,
+   };
+   assert.deepEqual(propose(periodEvidence),proposal);
+   assert.deepEqual(propose(periodEvidence),proposal);
+   const closed = await db.glPeriod.update({where:{id:period.id},data:{closedAt:new Date('2026-02-01')}});
+   assert.throws(()=>propose({...periodEvidence,closedAt:closed.closedAt}),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
+   assert.equal(await db.glJournal.count({where:{companyId:company.id}}),0);
+   assert.equal(await db.glJournalDraft.count({where:{companyId:company.id}}),0);
    await assert.rejects(readSyntheticAssetPeriodSources(db,projectAccess,jai.auth,company.id,cutoff),/ACC_EXPANSION_READ_DENIED/);
    await assert.rejects(readSyntheticAssetPeriodSources(db,projectAccess,foreignActor.auth,company.id,cutoff),/ACC06_SYNTHETIC_PERIOD_SOURCE_HOLD/);
    process.env.NODE_ENV='production';

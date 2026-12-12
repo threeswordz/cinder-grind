@@ -19,10 +19,10 @@ function advance(state,p){row.state=state;row.reviewPin=p.repeat(64);row.approva
 function start(k,a){
  kind=k;action=a;client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});requests=[];commits=0;mode='normal';transportError='';release=null;original=null;projectReads=0;
  row={id:kind+'-invoice',companyId:'company',projectId:'project-a',project:projects[0],currencyCode:'THB',totalAmount:'100.00',state:'DRAFT',reviewPin:pin,approvalInstanceId:null,approvalInstance:null,invoiceDate:ts,dueDate:null,createdAt:ts,updatedAt:ts,createdBy:actor,submittedAt:null,submittedBy:null,approvedAt:null,approvedBy:null,rejectedAt:null,rejectedBy:null,rejectionReason:null,_count:{items:1},...(kind==='supplier'?{supplierId:supplier.id,supplier,supplierInvoiceNumber:'SYN-SI',supplierReference:'SYN-REF'}:{customerId:customer.id,customer,clientInvoiceNumber:'SYN-CI'}),items:[{id:'line',companyId:'company',projectId:'project-a',lineNo:1,description:'Synthetic line',amount:'100.00',...(kind==='supplier'?{supplierInvoiceId:kind+'-invoice',purchaseOrderLineId:null,goodsReceiptItemId:null,wbsId:null,costCodeId:null,wbs:null,costCode:null,purchaseOrderLine:null,goodsReceiptItem:null}:{clientInvoiceId:kind+'-invoice'})}]};
- if(action!=='submit')advance('SUBMITTED','a');
+ if(action!=='submit'&&action!=='create')advance('SUBMITTED','a');
  remount(true);
 }
-function remount(authorized){permissions=['view','edit',...(authorized?[action]:[])].map(a=>'finance.'+kind+'_invoice.'+a);setCsrfToken(csrf);const Workspace=kind==='supplier'?FinanceWorkspace:ClientFinanceWorkspace;root.render(<QueryClientProvider client={client}><div data-authorized={String(authorized)}><Workspace key={++mountId} permissions={permissions}/></div></QueryClientProvider>);}
+function remount(authorized){permissions=['view','edit',...(authorized?[action]:[])].map(a=>'finance.'+kind+'_invoice.'+a);setCsrfToken(csrf);root.render(<QueryClientProvider client={client}><div data-authorized={String(authorized)}>{kind==='supplier'?<FinanceWorkspace key={++mountId} permissions={permissions}/>:<ClientFinanceWorkspace key={++mountId} companyId="company" userId={actor.id} permissions={permissions}/>}</div></QueryClientProvider>);}
 const options=()=>kind==='supplier'?{baseCurrencyCode:'THB',suppliers:[supplier],wbs:[],costCodes:[],purchaseOrderLines:[],goodsReceiptItems:[]}:{baseCurrencyCode:'THB',customers:[customer]};
 window.fetch=async(url,opts={})=>{
  try{
@@ -39,6 +39,25 @@ window.fetch=async(url,opts={})=>{
    }
    if(path===base+row.id)return response(row);
    if(kind==='supplier'&&path===base+row.id+'/options')return response(options());
+  }
+  if(method==='POST'&&kind==='client'&&action==='create'&&path==='/finance/projects/project-a/client-invoices'){
+   const body=JSON.parse(opts.body);
+   requests.push({kind,action,body});
+   if(!has('create')||new Headers(opts.headers).get('X-CSRF-Token')!==csrf)return response(null,403);
+   if(!body.createKey||body.customerId!==customer.id||!/^\d{4}-\d{2}-\d{2}$/.test(body.invoiceDate)||body.dueDate!==null||
+      JSON.stringify(body.lines)!==JSON.stringify([{description:'New client draft',amount:'37.25'}]))throw Error('Unexpected original create command');
+   const signature=JSON.stringify(body);
+   if(original!==null&&signature!==original)return response(null,409,'Original command changed');
+   if(original===null){
+    original=signature;commits++;
+    const id='created-invoice';
+    row={...row,id,createKey:body.createKey,clientInvoiceNumber:'SYN-NEW',totalAmount:'37.25',items:[{...row.items[0],clientInvoiceId:id,...body.lines[0]}]};
+   }
+   const result=mode;mode='normal';
+   if(result==='lost')return response(null,503,'Synthetic invoice creation response lost after commit');
+   if(result==='wrong')return response({...row,createKey:'different-request'});
+   if(result==='hold')await new Promise(resolve=>{release=resolve;});
+   return response(row);
   }
   if(method==='POST'&&path===base+row.id+'/'+action){
    const body=JSON.parse(opts.body);
@@ -62,7 +81,7 @@ const norm=v=>(v??'').replace(/\s+/g,' ').trim();
 const byLabel=label=>[...document.querySelectorAll('[role=combobox]')].filter(n=>(n.getAttribute('aria-labelledby')??'').split(' ').some(i=>norm(document.getElementById(i)?.textContent)===label));
 const buttons=label=>[...document.querySelectorAll('#root button')].filter(n=>norm(n.textContent)===label);
 function locationOf(kind,label,index=0){
- let el=kind==='button'?buttons(label)[index]:kind==='select'?byLabel(label)[index]:null;
+ let el=kind==='button'?buttons(label)[index]:kind==='select'?byLabel(label)[index]:kind==='input'?[...document.querySelectorAll('label')].find(n=>norm(n.textContent)===label)?.control:null;
  if(kind==='option'){const box=byLabel(window.__financeRun.activeLabel)[window.__financeRun.activeIndex],menu=box?.getAttribute('aria-expanded')==='true'?document.getElementById(box.getAttribute('aria-controls')):null;el=[...(menu?.querySelectorAll('[role=option]')??[])].find(n=>norm(n.textContent)===label);}
  if(!el||el.disabled||el.getAttribute('aria-disabled')==='true'||el.closest('.Mui-disabled'))return null;
  el.scrollIntoView({block:'center',inline:'center'});const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,top=document.elementFromPoint(x,y);return r.width&&r.height&&top&&(top===el||el.contains(top))?{x,y}:null;
