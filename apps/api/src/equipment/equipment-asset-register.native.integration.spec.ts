@@ -311,7 +311,8 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    assert.equal(result.snapshots.find(s=>s.equipmentId===tool.id)?.sourceTimestampPins[0]?.createdAtExact,cutoff);
    const {reconcileSyntheticAssetPeriod, prepareSyntheticDepreciationPeriod, reconcileSyntheticDepreciationSeries,
     prepareSyntheticDepreciationSeriesReview, verifySyntheticDepreciationSeriesReview,
-    prepareSyntheticDepreciationBatchReview, verifySyntheticDepreciationBatchReview}=require(join(__dirname,'../../../../deploy/uat/asset-period-reconciliation.mjs')) as {
+    prepareSyntheticDepreciationBatchReview, verifySyntheticDepreciationBatchReview,
+    reconcileSyntheticDepreciationRegisterReview}=require(join(__dirname,'../../../../deploy/uat/asset-period-reconciliation.mjs')) as {
     reconcileSyntheticAssetPeriod:(scope:unknown,census:unknown,snapshots:unknown)=>unknown;
     prepareSyntheticDepreciationPeriod:(scope:unknown,census:unknown,snapshots:unknown,basis:unknown,period:unknown,allocation:unknown)=>unknown;
     reconcileSyntheticDepreciationSeries:(scope:unknown,census:unknown,snapshots:unknown,basis:unknown,entries:unknown)=>{
@@ -324,6 +325,7 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
     verifySyntheticDepreciationSeriesReview:(evidence:unknown,basis:unknown,allocations:unknown,pin:string)=>unknown;
     prepareSyntheticDepreciationBatchReview:(evidence:unknown,decisions:unknown)=>{reviewPin:string};
     verifySyntheticDepreciationBatchReview:(evidence:unknown,decisions:unknown,pin:string)=>unknown;
+    reconcileSyntheticDepreciationRegisterReview:(evidence:unknown,decisions:unknown,pin?:string)=>{reviewPin:string;allocatedSatang:string};
    };
    assert.deepEqual(reconcileSyntheticAssetPeriod(result.scope,result.census,result.snapshots),{
     state:'SYNTHETIC_ASSET_PERIOD_OBSERVATION_ONLY',assetCount:2,noVersion:1,missingAmount:0,zeroAmount:0,positiveAmount:1,missingPurchaseDate:0,recordedAmountSatang:'125025',databaseCompletenessProven:false,recognitionAuthorized:false,depreciationCalculated:false,postingAuthorized:false,journalPosted:false});
@@ -407,6 +409,16 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
     allocatedSatang:'1200',reviewPin:batch.reviewPin,recognitionAuthorized:false,
     depreciationCalculated:false,postingAuthorized:false,journalPosted:false,
    });
+   const registerDecisions=[
+    {periodId:period.id,decisions:batchDecisions},
+    {periodId:nextPeriod.id,decisions:batchDecisions.map(decision=>
+     decision.kind==='PROPOSE'?{...decision,allocation:nextAllocation}:decision)},
+   ];
+   const register=reconcileSyntheticDepreciationRegisterReview(await readReviewEvidence(ledgerActor),registerDecisions);
+   assert.equal(register.allocatedSatang,'10000');
+   assert.deepEqual(reconcileSyntheticDepreciationRegisterReview(
+    await readReviewEvidence(ledgerActor),registerDecisions.slice().reverse(),register.reviewPin,
+   ),register);
    const closed = await db.glPeriod.update({where:{id:period.id},data:{closedAt:new Date('2026-02-01')}});
    assert.throws(()=>propose({...periodEvidence,closedAt:closed.closedAt}),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
    assert.throws(()=>reconcile({...periodEvidence,closedAt:closed.closedAt}),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
@@ -417,6 +429,9 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    const closedBatchEvidence=await readReviewEvidence(ledgerActor,[period.id]);
    assert.throws(()=>verifySyntheticDepreciationBatchReview(
     closedBatchEvidence,batchDecisions,batch.reviewPin,
+   ),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
+   assert.throws(()=>reconcileSyntheticDepreciationRegisterReview(
+    afterClose,registerDecisions,register.reviewPin,
    ),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
    await db.rolePermission.delete({where:{roleId_permissionId:{roleId:globalFinance.role.id,permissionId:ledgerPermission.id}}});
    await assert.rejects(readReviewEvidence(ledgerActor),/ACC_EXPANSION_READ_DENIED/);

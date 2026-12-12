@@ -1,4 +1,5 @@
 import {confirmedPayrollPeriod,isCanonicalPayrollId as id} from './hr-payroll-canonical-input';
+import {createHash} from 'node:crypto';
 type Day={employeeId:string;workDate:string};
 type Window={employeeId:string;revisionId:string;startDate:string;endDate:string|null};
 type AttendancePin={batchId:string;revisionId:string;version:number;lineId:string};
@@ -23,6 +24,32 @@ type Leave = Day & {
 const sorted=(v:Iterable<string>)=>[...v].sort();
 const key=(employeeId:string,workDate:string)=>JSON.stringify([employeeId,workDate]);
 const dayValid=(v:string)=>{try{confirmedPayrollPeriod(v);return true;}catch{return false;}};
+
+function attendanceClockCoverage(intervals: readonly Pick<Submitted, 'startMinute' | 'endMinute'>[]) {
+ const changes = new Map<number, number>();
+ for (const { startMinute, endMinute } of intervals) {
+  changes.set(startMinute, (changes.get(startMinute) ?? 0) + 1);
+  changes.set(endMinute, (changes.get(endMinute) ?? 0) - 1);
+ }
+ let coveredMinutes = 0;
+ let overlappingClockMinutes = 0;
+ let duplicateObservedMinutes = 0;
+ let active = 0;
+ let previous = 0;
+ const overlaps: {startMinute: number; endMinute: number; observations: number}[] = [];
+ for (const [minute, change] of [...changes].sort(([a], [b]) => a - b)) {
+  const duration = minute - previous;
+  if (active > 0) coveredMinutes += duration;
+  if (active > 1) {
+   overlappingClockMinutes += duration;
+   duplicateObservedMinutes += (active - 1) * duration;
+   overlaps.push({ startMinute: previous, endMinute: minute, observations: active });
+  }
+  active += change;
+  previous = minute;
+ }
+ return { coveredMinutes, overlappingClockMinutes, duplicateObservedMinutes, overlaps };
+}
 /** Internal disposable draft input inventory, not a wage calculation. Includes
  * every roster employee/day, even when no source is observed. No absence,
  * effective employment, leave entitlement or payable minutes are inferred. */
@@ -88,12 +115,8 @@ export function prepareSyntheticPayrollDraftInputs(period:ReturnType<typeof conf
   // Preserve raw minutes; even a total below 24h can double-observe a clock
   // interval across office/site or two sites. This is a review hold, not a
   // decision about which source is payable or how to allocate shared time.
-  const orderedIntervals=[...g.submitted].sort((a,b)=>a.startMinute-b.startMinute||a.endMinute-b.endMinute);
-  let latestEnd=-1;
-  for(const interval of orderedIntervals){
-   if(interval.startMinute<latestEnd){reviewReasons.push('OVERLAPPING_SUBMITTED_ATTENDANCE_INTERVALS_OBSERVED');break;}
-   latestEnd=Math.max(latestEnd,interval.endMinute);
-  }
+  const attendanceCoverage = attendanceClockCoverage(g.submitted);
+  if (attendanceCoverage.overlappingClockMinutes > 0) reviewReasons.push('OVERLAPPING_SUBMITTED_ATTENDANCE_INTERVALS_OBSERVED');
   const observedLocations=[...new Set([...g.submitted.map(l=>l.sourceProjectId),...g.pending.map(l=>l.projectId),...g.overtime.map(l=>l.projectId),...g.leave.map(l=>l.projectId)])].sort((a,b)=>(a??'').localeCompare(b??''));
   // Keep recorded attendance and actual OT separate; neither is payable time.
   const recordedActualOvertimeMinutes=g.overtime.reduce((sum,l)=>sum+l.recordedActualMinutes,0);
@@ -120,9 +143,62 @@ export function prepareSyntheticPayrollDraftInputs(period:ReturnType<typeof conf
      currentApprovedNonCancellation:approved.includes(l),
     })).sort((a,b)=>a.requestRevisionId<b.requestRevisionId?-1:a.requestRevisionId>b.requestRevisionId?1:0)};
   });
-  return {workDate,employmentRevisionIds:revisionIds,locationSources,submittedLineIds:sorted(g.submitted.map(l=>l.lineId)),pendingLineIds:sorted(g.pending.map(l=>l.lineId)),recordedSubmittedMinutes,recordedActualOvertimeMinutes,actualOvertime:g.overtime.slice().sort((a,b)=>a.actualEvidenceId<b.actualEvidenceId?-1:a.actualEvidenceId>b.actualEvidenceId?1:0),currentApprovedLeaveRevisionIds:sorted(approved.map(l=>l.requestRevisionId)),otherObservedLeaveRevisionIds:sorted(g.leave.filter(l=>!approved.includes(l)).map(l=>l.requestRevisionId)),reviewReasons,payableInput:'NOT_VERIFIED' as const};
+  return {workDate,employmentRevisionIds:revisionIds,locationSources,submittedLineIds:sorted(g.submitted.map(l=>l.lineId)),pendingLineIds:sorted(g.pending.map(l=>l.lineId)),recordedSubmittedMinutes,attendanceCoverage,recordedActualOvertimeMinutes,actualOvertime:g.overtime.slice().sort((a,b)=>a.actualEvidenceId<b.actualEvidenceId?-1:a.actualEvidenceId>b.actualEvidenceId?1:0),currentApprovedLeaveRevisionIds:sorted(approved.map(l=>l.requestRevisionId)),otherObservedLeaveRevisionIds:sorted(g.leave.filter(l=>!approved.includes(l)).map(l=>l.requestRevisionId)),reviewReasons,payableInput:'NOT_VERIFIED' as const};
  })}));
  return {state:'SYNTHETIC_PAYROLL_DRAFT_INPUTS_ONLY' as const,period:{...canonical},rows,sourceCompletenessConfirmed:false as const,calculationAuthorized:false as const,exportAuthorized:false as const,postingAuthorized:false as const};
+}
+
+type OverlapHold = Readonly<{
+ lineId: string;
+ revisionId: string;
+ reference: string;
+}>;
+
+/** Verify explicit holds on every current source involved in clock overlap.
+ * The receipt contains counts and a pin. It leaves payable time unresolved. */
+export function reconcileSyntheticPayrollAttendanceHolds(
+ draft: NonNullable<ReturnType<typeof prepareSyntheticPayrollDraftInputs>>,
+ holds: readonly OverlapHold[],
+ expectedPin?: string,
+) {
+ if (process.env.NODE_ENV !== 'test' || draft?.state !== 'SYNTHETIC_PAYROLL_DRAFT_INPUTS_ONLY' ||
+     draft.sourceCompletenessConfirmed !== false || draft.calculationAuthorized !== false ||
+     draft.exportAuthorized !== false || draft.postingAuthorized !== false ||
+     !Array.isArray(holds) || !holds.length || holds.length > 10000 ||
+     (expectedPin !== undefined && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) return null;
+ const remaining = new Map<string, OverlapHold>();
+ for (const hold of holds) {
+  if (!hold || !id(hold.lineId) || !id(hold.revisionId) || remaining.has(hold.lineId) ||
+      typeof hold.reference !== 'string' || !hold.reference.length || hold.reference.length > 200 ||
+      hold.reference.trim() !== hold.reference) return null;
+  remaining.set(hold.lineId, hold);
+ }
+
+ const pins: string[] = [];
+ let overlappingDays = 0;
+ for (const worker of draft.rows) for (const day of worker.days) {
+  const observations = day.locationSources.flatMap(location => location.submittedObservations.map(line => ({ ...line, projectId: location.projectId })));
+  const coverage = attendanceClockCoverage(observations);
+  if (JSON.stringify(coverage) !== JSON.stringify(day.attendanceCoverage)) return null;
+  if (!coverage.overlaps.length) continue;
+  overlappingDays++;
+  for (const line of observations) {
+   if (!coverage.overlaps.some(span => line.startMinute < span.endMinute && span.startMinute < line.endMinute)) continue;
+   const hold = remaining.get(line.lineId);
+   if (!hold || hold.revisionId !== line.revisionId) return null;
+   remaining.delete(line.lineId);
+   pins.push(JSON.stringify([worker.employeeId, day.workDate, line.projectId, line.lineId, line.batchId,
+    line.revisionId, line.version, line.employmentRevisionId, line.startMinute, line.endMinute, hold.reference]));
+  }
+ }
+ if (remaining.size) return null;
+ const reviewPin = createHash('sha256').update(JSON.stringify(['HR04_ATTENDANCE_HOLD_V1', draft.period, pins.sort()])).digest('hex');
+ if (expectedPin !== undefined && expectedPin !== reviewPin) return null;
+ return {
+  state: 'SYNTHETIC_ATTENDANCE_HOLDS_RECONCILED' as const,
+  overlappingDays, heldSources: pins.length, reviewPin, payableInputVerified: false as const,
+  calculationAuthorized: false as const, exportAuthorized: false as const, postingAuthorized: false as const,
+ };
 }
 
 /** Join only observed source locations to an explicit dated calendar. No default
