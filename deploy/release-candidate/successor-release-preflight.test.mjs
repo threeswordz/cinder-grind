@@ -784,6 +784,8 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
+  'apps/api/src/hr/hr-payroll-ledger-review-source.ts': '40b81532b28ce844635b5aadcf573ef32fdc7ac0',
+  'apps/api/src/hr/hr-payroll-canonical-source.ts': 'c667efa6b584069d4dabe1580274cba080fe157d',
   'deploy/uat/invoice-workflow-recovery-browser.mjs': '11124aede4aa92f3c641cfaa94fb0705c6b7f572',
   'deploy/uat/invoice-workflow-recovery-browser-fixture.tsx': 'df10ed1e374e8094c68caa294428bbb7d353fa07',
   'apps/web/src/finance/ClientFinanceWorkspace.tsx': '1e12e259fce939057938708b4e9bf8cc110fb990',
@@ -795,7 +797,7 @@ const successorReviewBlobs = {
   'apps/api/src/finance/finance.integration.spec.ts': '763ce22d89247d1eee2453c93643f2ce032140ec',
   'apps/api/src/hr/hr-payroll-cost-rehearsal.ts': '3a4f277f5987e195accda14cab74145cd20c0b9d',
   'apps/api/src/hr/hr-payroll-period-input.test.mjs': '7b652d4ba461d5b812c7c9d02b7a12e576932146',
-  'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': '225a213ef464d6972ade2e22dabc37e068f81606',
+  'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': '4edfaaab531e79a0928abf5a7245ddb086d1a639',
   'deploy/uat/asset-period-reconciliation.mjs': '8de572f48a8a7f9ad95bc9e7fec53ee0e99772d9',
   'deploy/uat/asset-period-reconciliation.test.mjs': '727e2274eb5f4f858b6b4d27e324fb98c5074d61',
   'deploy/uat/tax-source-binding.mjs': 'a4117e89c535d452b626f3fd12b49f6b8d5492fd',

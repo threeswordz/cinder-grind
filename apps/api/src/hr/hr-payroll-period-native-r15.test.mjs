@@ -14,7 +14,7 @@ assert.ok(!process.env.DIRECT_URL&&!process.env.XP_MIGRATION_DATABASE_URL,'HR_PA
 assert.ok(process.env.ERP_PG_EXPECTED_DB===name&&process.env.ERP_PG_EXPECTED_ID===identity,'HR_PAYROLL_NATIVE_RUNNER_HOLD');
 const require=createRequire(new URL('../../package.json',import.meta.url));
 const {PrismaClient}=require('@prisma/client');
-const {createOwnedCompanyPeriodPayrollReadinessWorkflow:create,readSyntheticCompanyPayrollPeriodSources}=require('./dist/hr/hr-payroll-canonical-source.js');
+const {createOwnedCompanyPeriodPayrollReadinessWorkflow:create,createOwnedCompanyPayrollLedgerReview,readSyntheticCompanyPayrollPeriodSources}=require('./dist/hr/hr-payroll-canonical-source.js');
 const {readSyntheticTcjCalendar}=require('./dist/hr/hr-payroll-tcj-calendar.js');
 const {reconcileSyntheticPayrollCostAttributions,reconcileSyntheticPayrollLedgerReview,rehearseSyntheticPayrollCostSources}=require('./dist/hr/hr-payroll-cost-rehearsal.js');
 const date=s=>new Date(s+'T00:00:00.000Z');
@@ -201,6 +201,47 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   assert.equal(review({...ledger,debitLines:[
    {...ledger.debitLines[0],kind:'PROJECT',projectId:f.project.id},ledger.debitLines[1],
   ]}),null);
+  const glPeriod=await db.glPeriod.create({
+   data:{companyId:f.company.id,startDate:date('2026-12-01'),endDate:date('2026-12-31')},
+  });
+  const reviewCurrentLedger=createOwnedCompanyPayrollLedgerReview(db,identity,company,employee,member);
+  const currentLedgerCommand={
+   fixture:'DISPOSABLE_PAYROLL_LEDGER_CUSTODY_ONLY',
+   actorId:f.actor.id,scope:{companyId:f.company.id},periodStart:start,
+   gl:{periodId:glPeriod.id,ruleId:rule.id,fixtureDate:'2026-12-20'},
+   choices,costs:costFixture,ledger,
+  };
+  const currentLedger=await reviewCurrentLedger(currentLedgerCommand);
+  assert.match(currentLedger?.reviewPin??'',/^[a-f0-9]{64}$/);
+  assert.deepEqual(currentLedger,{...ledgerReceipt,reviewPin:currentLedger.reviewPin});
+  assert.deepEqual(await reviewCurrentLedger({
+   ...currentLedgerCommand,choices:choices.toReversed(),
+   ledger:{...ledger,debitLines:ledger.debitLines.toReversed()},
+  },currentLedger.reviewPin),currentLedger);
+  assert.equal(await reviewCurrentLedger({...currentLedgerCommand,actorId:f.outsider.id},currentLedger.reviewPin),null);
+  assert.equal(await reviewCurrentLedger({
+   ...currentLedgerCommand,gl:{...currentLedgerCommand.gl,fixtureDate:'2027-01-01'},
+  },currentLedger.reviewPin),null);
+  const shifted={
+   ...currentLedgerCommand,
+   costs:{...costFixture,
+    costs:costFixture.costs.map(cost=>cost.employeeId===f.attendance.id?{...cost,unassignedTHB:'0.02'}:cost),
+    attributions:[{...costFixture.attributions[0],suppliedTHB:'119.99'}],
+   },
+   ledger:{...ledger,debitLines:[
+    {...ledger.debitLines[0],amountTHB:'119.99'},{...ledger.debitLines[1],amountTHB:'0.02'},
+   ]},
+  };
+  assert.equal((await reviewCurrentLedger(shifted))?.debitSatang,'12001');
+  assert.equal(await reviewCurrentLedger(shifted,currentLedger.reviewPin),null);
+  denied=f.leave.id;
+  assert.equal(await reviewCurrentLedger(currentLedgerCommand,currentLedger.reviewPin),null);
+  denied=null;
+  await db.glAccount.update({where:{id:debitAccount.id},data:{isActive:false}});
+  assert.equal(await reviewCurrentLedger(currentLedgerCommand,currentLedger.reviewPin),null);
+  await db.glAccount.update({where:{id:debitAccount.id},data:{isActive:true}});
+  await db.glPeriod.update({where:{id:glPeriod.id},data:{closedAt:date('2027-01-01')}});
+  assert.equal(await reviewCurrentLedger(currentLedgerCommand,currentLedger.reviewPin),null);
   assert.equal(await db.glJournal.count({where:{companyId:f.company.id}}),0);
   assert.equal(await db.glJournalDraft.count({where:{companyId:f.company.id}}),0);
   denied=f.leave.id;
