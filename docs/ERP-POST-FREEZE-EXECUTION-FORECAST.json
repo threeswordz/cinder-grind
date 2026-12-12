@@ -204,6 +204,20 @@
         "status": "DRAFT_HOSTED_VALIDATION_STARTED",
         "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48954075230",
         "retiredHours": 0
+      },
+      "stagedAfterActiveCandidate": {
+        "branch": "work-acc07-payroll-ledger-review-20261212",
+        "head": "1ae2e4d14770d6318422e0125fcce6f614d41a8f",
+        "tree": "74ef3dbbd3b466d6e6c5c2dc6a1d95e172ad4bcf",
+        "base": "b2f7ef52e4552d3acfd127ab5fa16ab2bc41719d",
+        "packages": [
+          "ACC-03",
+          "ACC-07"
+        ],
+        "pathsChanged": 11,
+        "retiredHours": 0,
+        "status": "STAGED_LOCALLY_VALIDATED",
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7648752557"
       }
     }
   },

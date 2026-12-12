@@ -8,6 +8,8 @@
 
 [Draft PR #512](https://github.com/threeswordz/cinder-grind/pull/512) preserves all 11 tested successor paths on the new base. [Hosted validation](https://github.com/threeswordz/cinder-grind/actions/runs/48954075230) is running. Independent review, exact Owner merge and DEC-053 follow before the next forecast reduction.
 
+[Staged ACC-03 and ACC-07 follow-on](https://github.com/threeswordz/cinder-grind/commit/1ae2e4d14770d6318422e0125fcce6f614d41a8f) combines read-only Client Invoice creation recovery and a confidential synthetic payroll ledger review. Focused Chromium and PostgreSQL checks passed. [Exact staged evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7648752557).
+
 ## 12 Dec 2026 SGT — PR #511 ready for Owner authorization
 
 **527.25h remaining**, including 476.25h in packages and 51h reserve. **27.25h** to 500h. **0h** newly retired.
