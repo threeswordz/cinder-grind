@@ -768,6 +768,7 @@ test('V0.6-B routes retain explicit Client Invoice and AP-AR permissions', () =>
     ['workflows', ['finance.client_invoice.submit']],
     ['options', ['finance.client_invoice.view']],
     ['list', ['finance.client_invoice.view']],
+    ['creationReceipt', ['finance.client_invoice.view', 'finance.client_invoice.create']],
     ['accountsReceivableProjects', ['finance.ar.view']],
     ['accountsReceivable', ['finance.ar.view']],
     ['exportAccountsReceivable', ['finance.ar.view']],
@@ -1962,6 +1963,16 @@ test('V0.6-B Client Invoice preserves scope, maker-checker, retained history and
       { id: createRaceA.id, key: createRaceKey, actor: maker.id,
         companyId: company.id, projectId: project.id, customerId: customer.id },
     );
+    const creationReceipt = await clientFinance.creationReceipt(makerAuth, project.id, createRaceKey);
+    assert.equal(creationReceipt?.id, createRaceA.id);
+    assert.equal(creationReceipt?.createKey, createRaceKey);
+    assert.equal(creationReceipt?.createdBy.id, maker.id);
+    assert.equal(await clientFinance.creationReceipt(makerAuth, project.id, randomUUID()), null);
+    assert.equal(await clientFinance.creationReceipt(checkerAuth, project.id, createRaceKey), null);
+    await assert.rejects(() => clientFinance.creationReceipt(outsiderAuth, project.id, createRaceKey));
+    assert.equal(await prisma.clientInvoice.count({
+      where: { companyId: company.id, projectId: project.id, createKey: createRaceKey },
+    }), 1);
     await assert.rejects(
       () => clientFinance.create({ auth: makerAuth }, project.id, { ...createRaceInput, customerId: otherCustomer.id }),
       ConflictException,

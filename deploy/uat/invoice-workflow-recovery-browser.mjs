@@ -122,16 +122,20 @@ try{
   console.log('INVOICE_WORKFLOW_RECOVERY_BROWSER_PASS '+kind+' '+action);
  }
 
- await call('start','client','create');
- await idle();
- await click('input','Line 1 description');
- await send('Input.insertText',{text:'New client draft'});
- await click('input','Line 1 amount');
- await send('Input.insertText',{text:'37.25'});
- await call('mode','lost');
- await button('Create Draft');
- await seen('Synthetic invoice creation response lost after commit');
+ const createWithLostResponse=async()=>{
+  await call('start','client','create');
+  await idle();
+  await click('input','Line 1 description');
+  await send('Input.insertText',{text:'New client draft'});
+  await click('input','Line 1 amount');
+  await send('Input.insertText',{text:'37.25'});
+  await call('mode','lost');
+  await button('Create Draft');
+  await seen('Synthetic invoice creation response lost after commit');
+ };
+ await createWithLostResponse();
  const retryCreate='Retry original invoice creation';
+ const checkCreate='Check original invoice creation';
  const discardCreate='Discard outstanding invoice creation';
  await ready(retryCreate);
  const firstCreate=(await state()).requests[0];
@@ -145,6 +149,7 @@ try{
  await until(async()=>await call('renderedAuthority')===false,'Create permission remount incomplete');
  await seen('A Client Invoice creation request is unconfirmed');
  assert.equal(await enabled(retryCreate),false);
+ assert.equal(await enabled(checkCreate),false);
  await call('remount',true);
  await ready(retryCreate);
  assert.deepEqual((await state()).requests,[firstCreate]);
@@ -165,6 +170,24 @@ try{
  assert.equal(createFacts.commits,1);
  assert.deepEqual(createFacts.requests,[firstCreate,firstCreate,firstCreate]);
  assert.equal(createFacts.transportError,'');
+ await createWithLostResponse();
+ const originalCheck=(await state()).requests[0];
+ await call('mode','missing');
+ await button(checkCreate);
+ await seen('The original creation is still unconfirmed');
+ await ready(retryCreate);
+ await call('mode','wrong');
+ await button(checkCreate);
+ await seen('The response did not confirm this Client Invoice creation');
+ await ready(checkCreate);
+ await button(checkCreate);
+ await gone(checkCreate);
+ await idle();
+ await seen('SYN-NEW');
+ const checkFacts=await state();
+ assert.equal(checkFacts.commits,1);
+ assert.deepEqual(checkFacts.requests,[originalCheck]);
+ assert.equal(checkFacts.transportError,'');
  console.log('INVOICE_WORKFLOW_RECOVERY_BROWSER_PASS client create');
  assert.deepEqual(dialogs,[]);
 }catch(e){console.error('INVOICE_WORKFLOW_RECOVERY_BROWSER_FAIL',String(e),stderr);throw e;}

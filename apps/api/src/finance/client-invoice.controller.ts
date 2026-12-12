@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Header, Param, ParseUUIDPipe, Patch, Post, Req, StreamableFile, UnprocessableEntityException, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, ParseUUIDPipe, Patch, Post, Query, Req, StreamableFile, UnprocessableEntityException, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
 import { AuthenticatedRequest } from '../auth/auth.types';
 import { CsrfGuard } from '../auth/csrf.guard';
@@ -47,6 +47,18 @@ export class ClientInvoiceController {
   @RequirePermissions('finance.client_invoice.view')
   async list(@Req() r: AuthenticatedRequest, @Param('projectId',new ParseUUIDPipe({version:'4'})) projectId:string) {
     return { data: await this.service.list(authOf(r),projectId) };
+  }
+
+  @Get('projects/:projectId/client-invoice-creation-receipt')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(AuthGuard, PermissionGuard)
+  @RequirePermissions('finance.client_invoice.view', 'finance.client_invoice.create')
+  async creationReceipt(
+    @Req() r: AuthenticatedRequest,
+    @Param('projectId', new ParseUUIDPipe({ version: '4' })) projectId: string,
+    @Query('createKey') createKey: unknown,
+  ) {
+    return { data: await this.service.creationReceipt(authOf(r), projectId, financeString({ createKey }, 'createKey', 120)) };
   }
 
   @Get('accounts-receivable-projects')

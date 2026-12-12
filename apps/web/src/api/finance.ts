@@ -408,6 +408,11 @@ export const clientFinanceApi = {
     ),
   detail: (invoiceId: string) =>
     apiRequest<Data<ClientInvoiceDetail>>('/finance/client-invoices/' + invoiceId,{cache:'no-store'}),
+  creationReceipt: (projectId: string, createKey: string) =>
+    apiRequest<Data<(ClientInvoiceDetail & { createKey: string }) | null>>(
+      '/finance/projects/' + projectId + '/client-invoice-creation-receipt?' + new URLSearchParams({ createKey }),
+      { cache: 'no-store' },
+    ),
   create: (
     projectId: string,
     body: {
