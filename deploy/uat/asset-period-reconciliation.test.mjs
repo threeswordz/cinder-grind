@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   prepareSyntheticDepreciationPeriod,
+  prepareSyntheticDepreciationBatchReview,
   prepareSyntheticDepreciationSeriesReview,
   reconcileSyntheticAssetPeriod as run,
   reconcileSyntheticDepreciationSeries,
   verifySyntheticDepreciationSeriesReview,
+  verifySyntheticDepreciationBatchReview,
 } from './asset-period-reconciliation.mjs';
 const companyId='fixture-company',scope={fixture:'DISPOSABLE_ASSET_PERIOD_ONLY',companyId,cutoff:'2026-12-01T00:00:00.000001Z'};
 const version=(id,version,previousVersionId,acquisitionValueTHB,purchaseDate,createdAt)=>({id,version,previousVersionId,acquisitionValueTHB,purchaseDate,createdAt:createdAt.slice(0,23)+'Z'});
@@ -150,4 +152,43 @@ test('verifies exact period, allocation and basis evidence even when totals stay
   assert.throws(() => verify(evidence, { ...data.basis, costTHB: '130.00', residualTHB: '30.00' }, allocations), held);
   assert.throws(() => verify(evidence, data.basis, changedAllocations), held);
   assert.throws(() => verify(evidence, data.basis, allocations.slice(1)), held);
+});
+
+test('reconciles explicit proposals and holds for every observed asset in one open period', () => {
+  const data = proposalFixture();
+  const evidence = { ...data, periods: [data.period] };
+  const scopePin = source => ({
+    equipmentId: source.equipmentId, sourceVersionId: source.cutoffVersionId, sourceRecordedAt: source.cutoffTimestamp,
+  });
+  const decisions = data.census.map(source => {
+    if (source.equipmentId !== 'a' && source.equipmentId !== 'e') {
+      return { ...scopePin(source), kind: 'HOLD', reviewReference: 'fixture-hold' };
+    }
+    return {
+      ...scopePin(source), kind: 'PROPOSE',
+      basis: { ...data.basis, ...scopePin(source), revisionId: 'basis-' + source.equipmentId },
+      allocation: { ...data.allocation, basisRevisionId: 'basis-' + source.equipmentId },
+    };
+  });
+  const receipt = prepareSyntheticDepreciationBatchReview(evidence, decisions);
+  assert.deepEqual(receipt, {
+    state: 'SYNTHETIC_DEPRECIATION_BATCH_REVIEW_ONLY', assetCount: 5, proposalCount: 2, heldCount: 3,
+    allocatedSatang: '2400', reviewPin: receipt.reviewPin, recognitionAuthorized: false,
+    depreciationCalculated: false, postingAuthorized: false, journalPosted: false,
+  });
+  assert.deepEqual(verifySyntheticDepreciationBatchReview(evidence, decisions.toReversed(), receipt.reviewPin), receipt);
+  const held = /SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/;
+  assert.throws(() => prepareSyntheticDepreciationBatchReview(evidence, decisions.slice(1)), held);
+  assert.throws(() => prepareSyntheticDepreciationBatchReview(evidence, [...decisions.slice(1), decisions[1]]), held);
+  assert.throws(() => prepareSyntheticDepreciationBatchReview(evidence, [
+    { ...decisions[0], sourceVersionId: 'stale' }, ...decisions.slice(1),
+  ]), held);
+  assert.throws(() => prepareSyntheticDepreciationBatchReview(evidence, decisions.map(decision =>
+    decision.kind === 'HOLD' ? { ...decision, allocation: data.allocation } : decision)), held);
+  const changed = decisions.map(decision => decision.kind === 'PROPOSE' ? {
+    ...decision, allocation: { ...decision.allocation, amountTHB: decision.equipmentId === 'a' ? '13.00' : '11.00' },
+  } : decision);
+  assert.throws(() => verifySyntheticDepreciationBatchReview(evidence, changed, receipt.reviewPin), held);
+  const afterClose = { ...evidence, periods: [{ ...data.period, closedAt: '2027-01-01T00:00:00Z' }] };
+  assert.throws(() => verifySyntheticDepreciationBatchReview(afterClose, decisions, receipt.reviewPin), held);
 });
