@@ -312,7 +312,7 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    const {reconcileSyntheticAssetPeriod, prepareSyntheticDepreciationPeriod, reconcileSyntheticDepreciationSeries,
     prepareSyntheticDepreciationSeriesReview, verifySyntheticDepreciationSeriesReview,
     prepareSyntheticDepreciationBatchReview, verifySyntheticDepreciationBatchReview,
-    reconcileSyntheticDepreciationRegisterReview}=require(join(__dirname,'../../../../deploy/uat/asset-period-reconciliation.mjs')) as {
+    reconcileSyntheticDepreciationRegisterReview,reconcileCanonicalSyntheticDepreciationLedgerReview}=require(join(__dirname,'../../../../deploy/uat/asset-period-reconciliation.mjs')) as {
     reconcileSyntheticAssetPeriod:(scope:unknown,census:unknown,snapshots:unknown)=>unknown;
     prepareSyntheticDepreciationPeriod:(scope:unknown,census:unknown,snapshots:unknown,basis:unknown,period:unknown,allocation:unknown)=>unknown;
     reconcileSyntheticDepreciationSeries:(scope:unknown,census:unknown,snapshots:unknown,basis:unknown,entries:unknown)=>{
@@ -326,6 +326,7 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
     prepareSyntheticDepreciationBatchReview:(evidence:unknown,decisions:unknown)=>{reviewPin:string};
     verifySyntheticDepreciationBatchReview:(evidence:unknown,decisions:unknown,pin:string)=>unknown;
     reconcileSyntheticDepreciationRegisterReview:(evidence:unknown,decisions:unknown,pin?:string)=>{reviewPin:string;allocatedSatang:string};
+    reconcileCanonicalSyntheticDepreciationLedgerReview:(evidence:unknown,decisions:unknown,fixture:unknown,pin?:string)=>{reviewPin:string;debitSatang:string;creditSatang:string;postingAuthorized:boolean;journalPosted:boolean};
    };
    assert.deepEqual(reconcileSyntheticAssetPeriod(result.scope,result.census,result.snapshots),{
     state:'SYNTHETIC_ASSET_PERIOD_OBSERVATION_ONLY',assetCount:2,noVersion:1,missingAmount:0,zeroAmount:0,positiveAmount:1,missingPurchaseDate:0,recordedAmountSatang:'125025',databaseCompletenessProven:false,recognitionAuthorized:false,depreciationCalculated:false,postingAuthorized:false,journalPosted:false});
@@ -419,10 +420,52 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    assert.deepEqual(reconcileSyntheticDepreciationRegisterReview(
     await readReviewEvidence(ledgerActor),registerDecisions.slice().reverse(),register.reviewPin,
    ),register);
+   // Canonical, explicitly selected synthetic rule/account evidence must agree with
+   // every independent ledger line. No operational depreciation or posting.
+   const expense=await db.glAccount.create({data:{companyId:company.id,code:'SYN-ASSET-EXPENSE',name:'Synthetic depreciation expense',accountType:'EXPENSE'}});
+   const accumulated=await db.glAccount.create({data:{companyId:company.id,code:'SYN-ASSET-ACCUMULATED',name:'Synthetic accumulated depreciation',accountType:'ASSET'}});
+   const ledgerRule=await db.glRuleRevision.create({data:{
+    companyId:company.id,ruleCode:'SYNTHETIC-ASSET-DEPRECIATION',version:1,sourceType:'SYNTHETIC_GENERAL',
+    evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY',
+    syntheticMapping:{debitAccountIds:[expense.id],creditAccountIds:[accumulated.id]},
+   }});
+   const readLedgerEvidence=(auth:typeof globalFinance.auth,ruleIds=[ledgerRule.id])=>
+    readSyntheticAssetPeriodSources(db,projectAccess,auth,company.id,cutoff,selectedPeriods,ruleIds);
+   const ledgerFixture={
+    fixture:'DISPOSABLE_ASSET_LEDGER_REVIEW_ONLY',companyId:company.id,reviewReference:'fixture-ledger-review',
+    mappings:[{equipmentId:tool.id,revisionId:ledgerRule.id,approvalReference:'fixture-mapping-approval',
+     expenseAccountId:expense.id,accumulatedAccountId:accumulated.id}],
+    lines:[allocation,nextAllocation].flatMap(item=>[
+     {periodId:item.periodId,equipmentId:tool.id,side:'DEBIT',accountId:expense.id,amountTHB:item.amountTHB,
+      basisRevisionId:basis.revisionId,allocationApprovalReference:item.approvalReference,mappingRevisionId:ledgerRule.id},
+     {periodId:item.periodId,equipmentId:tool.id,side:'CREDIT',accountId:accumulated.id,amountTHB:item.amountTHB,
+      basisRevisionId:basis.revisionId,allocationApprovalReference:item.approvalReference,mappingRevisionId:ledgerRule.id},
+    ]),
+   };
+   const ledger=reconcileCanonicalSyntheticDepreciationLedgerReview(await readLedgerEvidence(ledgerActor),registerDecisions,ledgerFixture);
+   assert.equal(ledger.debitSatang,'10000');assert.equal(ledger.creditSatang,'10000');
+   assert.equal(ledger.postingAuthorized,false);assert.equal(ledger.journalPosted,false);
+   assert.deepEqual(reconcileCanonicalSyntheticDepreciationLedgerReview(
+    await readLedgerEvidence(ledgerActor),registerDecisions.slice().reverse(),
+    {...ledgerFixture,lines:ledgerFixture.lines.slice().reverse()},ledger.reviewPin),ledger);
+   const changedLines=ledgerFixture.lines.map(line=>({...line,amountTHB:line.periodId===period.id?'13.00':'87.00'}));
+   const canonicalLedgerEvidence=await readLedgerEvidence(ledgerActor);
+   assert.throws(()=>reconcileCanonicalSyntheticDepreciationLedgerReview(
+    canonicalLedgerEvidence,registerDecisions,{...ledgerFixture,lines:changedLines},ledger.reviewPin,
+   ),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
+   await assert.rejects(readLedgerEvidence(ledgerActor,[ledgerRule.id,ledgerRule.id]),/ACC06_SYNTHETIC_PERIOD_SOURCE_HOLD/);
+   await assert.rejects(readLedgerEvidence(globalFinance.auth),/ACC_EXPANSION_READ_DENIED/);
+   await db.glAccount.update({where:{id:expense.id},data:{isActive:false}});
+   await assert.rejects(readLedgerEvidence(ledgerActor),/ACC06_SYNTHETIC_PERIOD_SOURCE_HOLD/);
+   await db.glAccount.update({where:{id:expense.id},data:{isActive:true}});
    const closed = await db.glPeriod.update({where:{id:period.id},data:{closedAt:new Date('2026-02-01')}});
    assert.throws(()=>propose({...periodEvidence,closedAt:closed.closedAt}),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
    assert.throws(()=>reconcile({...periodEvidence,closedAt:closed.closedAt}),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
    const afterClose=await readReviewEvidence(ledgerActor);
+   const closedLedgerEvidence=await readLedgerEvidence(ledgerActor);
+   assert.throws(()=>reconcileCanonicalSyntheticDepreciationLedgerReview(
+    closedLedgerEvidence,registerDecisions,ledgerFixture,ledger.reviewPin,
+   ),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
    assert.throws(()=>verifySyntheticDepreciationSeriesReview(
     afterClose,basis,suppliedAllocations,reviewed.reviewPin,
    ),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
@@ -435,6 +478,7 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    ),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
    await db.rolePermission.delete({where:{roleId_permissionId:{roleId:globalFinance.role.id,permissionId:ledgerPermission.id}}});
    await assert.rejects(readReviewEvidence(ledgerActor),/ACC_EXPANSION_READ_DENIED/);
+   await assert.rejects(readLedgerEvidence(ledgerActor),/ACC_EXPANSION_READ_DENIED/);
    assert.equal(await db.glJournal.count({where:{companyId:company.id}}),0);
    assert.equal(await db.glJournalDraft.count({where:{companyId:company.id}}),0);
    await assert.rejects(readSyntheticAssetPeriodSources(db,projectAccess,jai.auth,company.id,cutoff),/ACC_EXPANSION_READ_DENIED/);

@@ -7,6 +7,8 @@ import {
   reconcileSyntheticAssetPeriod as run,
   reconcileSyntheticDepreciationSeries,
   reconcileSyntheticDepreciationRegisterReview,
+  reconcileSyntheticDepreciationLedgerReview,
+  reconcileCanonicalSyntheticDepreciationLedgerReview,
   verifySyntheticDepreciationSeriesReview,
   verifySyntheticDepreciationBatchReview,
 } from './asset-period-reconciliation.mjs';
@@ -233,4 +235,164 @@ test('holds cross-period spend above one asset basis even with unchanged registe
   assert.throws(() => reconcileSyntheticDepreciationRegisterReview(
     { ...evidence, periods: [{ ...next, startDate: data.period.endDate }, data.period] }, entries,
   ), held);
+});
+
+
+function ledgerFixture() {
+  const data = proposalFixture();
+  const next = { ...data.period, id: 'next', startDate: '2027-01-01', endDate: '2027-01-31' };
+  const evidence = { ...data, periods: [next, data.period] };
+  const periodDecisions = [data.period, next].map(period => ({
+    periodId: period.id,
+    decisions: data.census.map(source => {
+      const pin = { equipmentId: source.equipmentId, sourceVersionId: source.cutoffVersionId,
+        sourceRecordedAt: source.cutoffTimestamp };
+      if (!['a', 'e'].includes(source.equipmentId)) return { ...pin, kind: 'HOLD', reviewReference: 'fixture-hold' };
+      const revisionId = 'basis-' + source.equipmentId;
+      return { ...pin, kind: 'PROPOSE', basis: { ...data.basis, ...pin, revisionId },
+        allocation: { ...data.allocation, basisRevisionId: revisionId, periodId: period.id,
+          approvalReference: 'allocation-' + period.id + '-' + source.equipmentId,
+          amountTHB: period.id === 'next' ? (source.equipmentId === 'a' ? '10.00' : '0.00') :
+            (source.equipmentId === 'a' ? '12.00' : '13.00') } };
+    }),
+  }));
+  const mappings = ['a', 'e'].map(equipmentId => ({
+    equipmentId, revisionId: 'mapping-' + equipmentId, approvalReference: 'fixture-approval-' + equipmentId,
+    expenseAccountId: 'fixture-expense-' + equipmentId, accumulatedAccountId: 'fixture-accumulated-' + equipmentId,
+  }));
+  const lines = periodDecisions.flatMap(({ periodId, decisions }) => decisions
+    .filter(decision => decision.kind === 'PROPOSE' && decision.allocation.amountTHB !== '0.00')
+    .flatMap(decision => {
+      const mapping = mappings.find(row => row.equipmentId === decision.equipmentId);
+      return ['DEBIT', 'CREDIT'].map(side => ({
+        periodId, equipmentId: decision.equipmentId, side,
+        accountId: side === 'DEBIT' ? mapping.expenseAccountId : mapping.accumulatedAccountId,
+        amountTHB: decision.allocation.amountTHB, basisRevisionId: decision.basis.revisionId,
+        allocationApprovalReference: decision.allocation.approvalReference, mappingRevisionId: mapping.revisionId,
+      }));
+    }));
+  return { evidence, periodDecisions, fixture: { fixture: 'DISPOSABLE_ASSET_LEDGER_REVIEW_ONLY',
+    companyId, reviewReference: 'fixture-ledger-review', mappings, lines } };
+}
+
+test('reconciles independent depreciation ledger lines by period, asset, basis and mapping; no lines for zero or holds', () => {
+  const { evidence, periodDecisions, fixture: review } = ledgerFixture();
+  const receipt = reconcileSyntheticDepreciationLedgerReview(evidence, periodDecisions, review);
+  assert.deepEqual(receipt, {
+    state: 'SYNTHETIC_DEPRECIATION_LEDGER_REVIEW_ONLY', periodCount: 2, assetCount: 5,
+    lineCount: 6, debitSatang: '3500', creditSatang: '3500', reviewPin: receipt.reviewPin,
+    recognitionAuthorized: false, depreciationCalculated: false, postingAuthorized: false, journalPosted: false,
+  });
+  assert.match(receipt.reviewPin, /^[a-f0-9]{64}$/);
+  assert.deepEqual(reconcileSyntheticDepreciationLedgerReview(
+    { ...evidence, periods: evidence.periods.toReversed() }, periodDecisions.toReversed(),
+    { ...review, mappings: review.mappings.toReversed(), lines: review.lines.toReversed() }, receipt.reviewPin), receipt);
+});
+
+test('holds depreciation ledger substitutions, missing or duplicate lines, held assets, wrong account and foreign mapping', () => {
+  const { evidence, periodDecisions, fixture: review } = ledgerFixture();
+  const held = /SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/;
+  const changes = [
+    value => { value.companyId = 'other'; },
+    value => { value.lines.pop(); },
+    value => { value.lines[1] = structuredClone(value.lines[0]); },
+    value => { value.lines[0].accountId = 'wrong'; },
+    value => { value.lines[0].equipmentId = 'd'; },
+    value => { value.lines[0].periodId = 'next'; },
+    value => { value.lines[0].basisRevisionId = 'other'; },
+    value => { value.lines[0].allocationApprovalReference = 'other'; },
+    value => { value.lines[0].mappingRevisionId = 'other'; },
+    value => { value.mappings[0].accumulatedAccountId = value.mappings[0].expenseAccountId; },
+    value => { value.mappings.push({ ...value.mappings[0], equipmentId: 'd' }); },
+    value => {
+      // Swap both debit/credit amounts across two assets: the total stays the same.
+      for (const line of value.lines.filter(row => row.periodId === 'fixture-period')) {
+        line.amountTHB = line.equipmentId === 'a' ? '13.00' : '12.00';
+      }
+    },
+  ];
+  for (const change of changes) {
+    const modified = structuredClone(review);
+    change(modified);
+    assert.throws(() => reconcileSyntheticDepreciationLedgerReview(evidence, periodDecisions, modified), held);
+  }
+});
+
+test('ledger review replay requires exact register, approval references, mappings and current open periods', () => {
+  const { evidence, periodDecisions, fixture: review } = ledgerFixture();
+  const { reviewPin } = reconcileSyntheticDepreciationLedgerReview(evidence, periodDecisions, review);
+  const held = /SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/;
+  const changed = structuredClone(review);
+  changed.mappings[0].approvalReference = 'revised-approval';
+  assert.throws(() => reconcileSyntheticDepreciationLedgerReview(evidence, periodDecisions, changed, reviewPin), held);
+  assert.throws(() => reconcileSyntheticDepreciationLedgerReview(evidence, periodDecisions,
+    { ...review, reviewReference: 'new-review' }, reviewPin), held);
+  assert.throws(() => reconcileSyntheticDepreciationLedgerReview(
+    { ...evidence, periods: evidence.periods.map(period => ({ ...period, closedAt: '2027-02-01T00:00:00Z' })) },
+    periodDecisions, review, reviewPin), held);
+});
+
+function canonicalLedgerFixture() {
+  const { evidence, periodDecisions, fixture } = ledgerFixture();
+  const ledgerSource = {
+    companyId,
+    rules: fixture.mappings.map(mapping => ({
+      id: mapping.revisionId, ruleCode: 'SYNTHETIC-DEPRECIATION', version: 1,
+      expenseAccountId: mapping.expenseAccountId, accumulatedAccountId: mapping.accumulatedAccountId,
+    })),
+    accounts: fixture.mappings.flatMap((mapping, index) => [
+      { id: mapping.expenseAccountId, code: 'SYN-EXPENSE-' + index, accountType: 'EXPENSE' },
+      { id: mapping.accumulatedAccountId, code: 'SYN-ACCUMULATED-' + index, accountType: 'ASSET' },
+    ]),
+  };
+  return { evidence: { ...evidence, ledgerSource }, periodDecisions, fixture };
+}
+
+test('canonical depreciation ledger review binds observed rule and account identity and is order independent', () => {
+  const { evidence, periodDecisions, fixture: review } = canonicalLedgerFixture();
+  const result = reconcileCanonicalSyntheticDepreciationLedgerReview(evidence, periodDecisions, review);
+  assert.equal(result.state, 'SYNTHETIC_DEPRECIATION_LEDGER_CANONICAL_REVIEW_ONLY');
+  assert.equal(result.debitSatang, '3500');
+  assert.equal(result.creditSatang, '3500');
+  assert.equal(result.postingAuthorized, false);
+  assert.equal(result.journalPosted, false);
+  const ledgerSource = { ...evidence.ledgerSource, rules: evidence.ledgerSource.rules.toReversed(), accounts: evidence.ledgerSource.accounts.toReversed() };
+  assert.deepEqual(reconcileCanonicalSyntheticDepreciationLedgerReview({ ...evidence, ledgerSource }, periodDecisions.toReversed(), {
+    ...review, mappings: review.mappings.toReversed(), lines: review.lines.toReversed(),
+  }, result.reviewPin), result);
+});
+
+test('canonical ledger source must be complete, company scoped, synthetic, and agree with fixture mapping', () => {
+  const { evidence, periodDecisions, fixture: review } = canonicalLedgerFixture();
+  const held = /SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/;
+  for (const change of [
+    value => { value.ledgerSource = undefined; },
+    value => { value.ledgerSource.companyId = 'foreign'; },
+    value => { value.ledgerSource.rules.pop(); },
+    value => { value.ledgerSource.accounts.pop(); },
+    value => { value.ledgerSource.accounts.push({ id: 'unexpected', code: 'SYN-EXTRA', accountType: 'EXPENSE' }); },
+    value => { value.ledgerSource.accounts[0].code = 'REAL-EXPENSE'; },
+    value => { value.ledgerSource.rules[0].ruleCode = 'OPERATIONAL'; },
+    value => { value.ledgerSource.rules[0].version = 0; },
+    value => { value.ledgerSource.rules[0].expenseAccountId = value.ledgerSource.rules[1].expenseAccountId; },
+  ]) {
+    const changed = structuredClone(evidence);
+    change(changed);
+    assert.throws(() => reconcileCanonicalSyntheticDepreciationLedgerReview(changed, periodDecisions, review), held);
+  }
+});
+
+test('canonical ledger replay pins rule version and account classification, not just total amounts', () => {
+  const { evidence, periodDecisions, fixture: review } = canonicalLedgerFixture();
+  const { reviewPin } = reconcileCanonicalSyntheticDepreciationLedgerReview(evidence, periodDecisions, review);
+  const held = /SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/;
+  for (const change of [
+    value => { value.ledgerSource.rules[0].version++; },
+    value => { value.ledgerSource.accounts[0].code = 'SYN-REVISED-EXPENSE'; },
+    value => { value.ledgerSource.accounts[0].accountType = 'ASSET'; },
+  ]) {
+    const changed = structuredClone(evidence);
+    change(changed);
+    assert.throws(() => reconcileCanonicalSyntheticDepreciationLedgerReview(changed, periodDecisions, review, reviewPin), held);
+  }
 });
