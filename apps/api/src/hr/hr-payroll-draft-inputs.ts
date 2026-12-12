@@ -25,7 +25,7 @@ const sorted=(v:Iterable<string>)=>[...v].sort();
 const key=(employeeId:string,workDate:string)=>JSON.stringify([employeeId,workDate]);
 const dayValid=(v:string)=>{try{confirmedPayrollPeriod(v);return true;}catch{return false;}};
 
-function attendanceClockCoverage(intervals: readonly Pick<Submitted, 'startMinute' | 'endMinute'>[]) {
+export function attendanceClockCoverage(intervals: readonly Pick<Submitted, 'startMinute' | 'endMinute'>[]) {
  const changes = new Map<number, number>();
  for (const { startMinute, endMinute } of intervals) {
   changes.set(startMinute, (changes.get(startMinute) ?? 0) + 1);
