@@ -94,14 +94,22 @@ const exactCutoff=(s:unknown):s is string=>typeof s==='string'&&/^\d{4}-\d{2}-\d
 // Require an already-authorized all-Project reader; never omit inaccessible assets
 // from the census. Independent lateral source selection and full histories
 // are obtained in ONE guarded repeatable-read transaction.
-export async function readSyntheticAssetPeriodSources(prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,companyId:string,cutoff:string){
- if(process.env.NODE_ENV!=='test'||!id(companyId)||!exactCutoff(cutoff))return periodHold();
+export async function readSyntheticAssetPeriodSources(
+ prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,
+ companyId:string,cutoff:string,periodIds:readonly string[]=[],
+){
+ if(process.env.NODE_ENV!=='test'||!id(companyId)||!exactCutoff(cutoff)||
+    !Array.isArray(periodIds)||periodIds.length>100)return periodHold();
+ const selectedPeriods=[...periodIds];
+ if(!selectedPeriods.every(periodId=>typeof periodId==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(periodId))||
+    new Set(selectedPeriods).size!==selectedPeriods.length)return periodHold();
  const pinned=pinAccountingAuth(auth);
  if(pinned.companyId!==companyId)return periodHold();
  return accountingReadTransaction(prisma,async tx=>{
   if(process.env.NODE_ENV!=='test')return periodHold();
   const actor=await accountingReadActor(tx,pinned,'equipment.equipment.view',['PROCUREMENT_OFFICER','FINANCE_MANAGER']);
   if(actor.companyId!==companyId||!access.canAccessAll(actor))return denied();
+  if(selectedPeriods.length&&!actor.permissions.includes('accounting.synthetic.view'))return denied();
   const census=await tx.$queryRaw<AssetPeriodCensusRow[]>`
    SELECT e.company_id AS "companyId", e.id AS "equipmentId", e.equipment_code AS "equipmentCode",
     tip.id AS "currentVersionId", selected.id AS "cutoffVersionId",
@@ -134,6 +142,16 @@ export async function readSyntheticAssetPeriodSources(prisma:AccountingReadClien
    if(snapshot.equipmentCode!==row.equipmentCode||snapshot.currentVersionId!==row.currentVersionId||snapshot.history.length!==row.versionCount||(snapshot.sourceTimestampPins.at(-1)?.createdAtExact??null)!==row.currentTimestamp)return periodHold();
    snapshots.push(snapshot);
   }
-  return {scope:{fixture:'DISPOSABLE_ASSET_PERIOD_ONLY' as const,companyId,cutoff},census,snapshots};
+  const evidence={scope:{fixture:'DISPOSABLE_ASSET_PERIOD_ONLY' as const,companyId,cutoff},census,snapshots};
+  if(!selectedPeriods.length)return evidence;
+  const periods=await tx.glPeriod.findMany({
+   where:{companyId,id:{in:selectedPeriods}},
+   select:{id:true,companyId:true,startDate:true,endDate:true,closedAt:true},
+   orderBy:{id:'asc'},
+  });
+  if(periods.length!==selectedPeriods.length)return periodHold();
+  return {...evidence,periods:periods.map(period=>({
+   ...period,startDate:iso(period.startDate).slice(0,10),endDate:iso(period.endDate).slice(0,10),
+  }))};
  });
 }

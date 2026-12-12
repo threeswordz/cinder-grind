@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // Disposable acquisition-source observation only. A cutoff is a recorded-time
 // fixture input, never an accounting recognition or depreciation date.
 const hold=()=>{throw Error('SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD');};
@@ -39,36 +41,111 @@ function satang(value) {
   return typeof value === 'string' && amount(value) ? BigInt(value.replace('.', '')) : null;
 }
 
-// Rehearse a single period proposal using independently supplied accounting
-// basis and allocation evidence. The asset register is a provenance anchor.
-export function prepareSyntheticDepreciationPeriod(scope, census, snapshots, basis, period, allocation) {
+function readDepreciationBasis(scope, census, snapshots, basis) {
   reconcileSyntheticAssetPeriod(scope, census, snapshots);
   const expected = census.find(row => row.equipmentId === basis?.equipmentId);
   if (!expected?.cutoffVersionId || basis.companyId !== scope.companyId ||
       basis.sourceVersionId !== expected.cutoffVersionId || basis.sourceRecordedAt !== expected.cutoffTimestamp ||
       !id(basis.revisionId) || !id(basis.approvalReference) || !id(basis.methodReference) || basis.currencyCode !== 'THB' ||
       !basis.readyDate || !day(basis.readyDate) || !Number.isSafeInteger(basis.usefulLifeMonths) || basis.usefulLifeMonths < 1) return hold();
-  if (!period || !id(period.id) || period.companyId !== scope.companyId || period.closedAt !== null ||
+  const cost = satang(basis.costTHB);
+  const residual = satang(basis.residualTHB);
+  if (cost === null || residual === null || residual > cost) return hold();
+
+  return { source: expected, depreciableSatang: cost - residual };
+}
+
+function preparePeriod(context, basis, period, allocation) {
+  if (!period || !id(period.id) || period.companyId !== basis.companyId || period.closedAt !== null ||
       !period.startDate || !day(period.startDate) || !period.endDate || !day(period.endDate) ||
       period.startDate > period.endDate || period.endDate < basis.readyDate) return hold();
   if (!allocation || allocation.basisRevisionId !== basis.revisionId || allocation.periodId !== period.id ||
       !id(allocation.approvalReference) || allocation.currencyCode !== basis.currencyCode) return hold();
 
-  const cost = satang(basis.costTHB);
-  const residual = satang(basis.residualTHB);
   const allocated = satang(allocation.amountTHB);
-  if (cost === null || residual === null || allocated === null || residual > cost || allocated > cost - residual) return hold();
+  if (allocated === null || allocated > context.depreciableSatang) return hold();
 
   return {
     state: 'SYNTHETIC_DEPRECIATION_PERIOD_PROPOSAL_ONLY',
-    sourceEventKey: JSON.stringify([scope.companyId, basis.equipmentId, basis.revisionId, period.id]),
-    sourceVersionId: expected.cutoffVersionId,
-    sourceRecordedAt: expected.cutoffTimestamp,
+    sourceEventKey: JSON.stringify([basis.companyId, basis.equipmentId, basis.revisionId, period.id]),
+    sourceVersionId: context.source.cutoffVersionId,
+    sourceRecordedAt: context.source.cutoffTimestamp,
     basisApprovalReference: basis.approvalReference,
     allocationApprovalReference: allocation.approvalReference,
     allocatedSatang: allocated.toString(),
     recognitionAuthorized: false,
     depreciationCalculated: false,
+    postingAuthorized: false,
+    journalPosted: false,
+  };
+}
+
+// Both entry points use supplied accounting evidence and the same recorded
+// asset version. They never calculate individual depreciation amounts.
+export function prepareSyntheticDepreciationPeriod(scope, census, snapshots, basis, period, allocation) {
+  const context = readDepreciationBasis(scope, census, snapshots, basis);
+  return preparePeriod(context, basis, period, allocation);
+}
+
+export function reconcileSyntheticDepreciationSeries(scope, census, snapshots, basis, entries) {
+  const context = readDepreciationBasis(scope, census, snapshots, basis);
+  if (!Array.isArray(entries) || entries.length === 0) return hold();
+
+  const periodIds = new Set();
+  const periods = [];
+  let allocatedSatang = 0n;
+  for (const entry of entries) {
+    const proposal = preparePeriod(context, basis, entry?.period, entry?.allocation);
+    const { id: periodId, startDate, endDate } = entry.period;
+    if (periodIds.has(periodId)) return hold();
+    periodIds.add(periodId);
+    allocatedSatang += BigInt(proposal.allocatedSatang);
+    if (allocatedSatang > context.depreciableSatang) return hold();
+    periods.push({ periodId, startDate, endDate, proposal });
+  }
+
+  periods.sort((left, right) => left.startDate.localeCompare(right.startDate));
+  for (let i = 1; i < periods.length; i++) {
+    if (periods[i].startDate <= periods[i - 1].endDate) return hold();
+  }
+
+  return {
+    state: 'SYNTHETIC_DEPRECIATION_SERIES_RECONCILED',
+    periods,
+    allocatedSatang: allocatedSatang.toString(),
+    unallocatedSatang: (context.depreciableSatang - allocatedSatang).toString(),
+    recognitionAuthorized: false,
+    depreciationCalculated: false,
+    postingAuthorized: false,
+    journalPosted: false,
+  };
+}
+
+// The caller supplies allocations only. Period state and dates come from
+// the same canonical observation as the asset history.
+export function prepareSyntheticDepreciationSeriesReview(evidence, basis, allocations) {
+  if (!Array.isArray(evidence?.periods) || !Array.isArray(allocations) ||
+      allocations.length !== evidence.periods.length || allocations.length > 100) return hold();
+  const periodsById = new Map(evidence.periods.map(period => [period?.id, period]));
+  const entries = allocations.map(allocation => ({ allocation, period: periodsById.get(allocation?.periodId) }));
+  const series = reconcileSyntheticDepreciationSeries(evidence.scope, evidence.census, evidence.snapshots, basis, entries);
+  const source = evidence.census.find(row => row.equipmentId === basis.equipmentId);
+  const reviewPin = createHash('sha256').update(JSON.stringify([
+    'ACC06_SYNTHETIC_DEPRECIATION_SERIES_REVIEW_V1', evidence.scope.cutoff,
+    source.equipmentCode, source.cutoffAmount, source.cutoffPurchaseDate,
+    basis.methodReference, basis.readyDate, basis.usefulLifeMonths, basis.costTHB, basis.residualTHB,
+    series,
+  ])).digest('hex');
+  return { ...series, reviewPin };
+}
+
+export function verifySyntheticDepreciationSeriesReview(currentEvidence, basis, allocations, expectedReviewPin) {
+  if (typeof expectedReviewPin !== 'string' || !/^[0-9a-f]{64}$/.test(expectedReviewPin)) return hold();
+  const current = prepareSyntheticDepreciationSeriesReview(currentEvidence, basis, allocations);
+  if (current.reviewPin !== expectedReviewPin) return hold();
+  return {
+    state: 'SYNTHETIC_DEPRECIATION_SERIES_REVIEW_VERIFIED',
+    reviewPin: current.reviewPin,
     postingAuthorized: false,
     journalPosted: false,
   };
