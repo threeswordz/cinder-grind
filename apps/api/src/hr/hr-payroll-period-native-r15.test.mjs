@@ -16,7 +16,7 @@ const require=createRequire(new URL('../../package.json',import.meta.url));
 const {PrismaClient}=require('@prisma/client');
 const {createOwnedCompanyPeriodPayrollReadinessWorkflow:create,readSyntheticCompanyPayrollPeriodSources}=require('./dist/hr/hr-payroll-canonical-source.js');
 const {readSyntheticTcjCalendar}=require('./dist/hr/hr-payroll-tcj-calendar.js');
-const {reconcileSyntheticPayrollCostAttributions,rehearseSyntheticPayrollCostSources}=require('./dist/hr/hr-payroll-cost-rehearsal.js');
+const {reconcileSyntheticPayrollCostAttributions,reconcileSyntheticPayrollLedgerReview,rehearseSyntheticPayrollCostSources}=require('./dist/hr/hr-payroll-cost-rehearsal.js');
 const date=s=>new Date(s+'T00:00:00.000Z');
 const start='2026-12-01',day=date(start);
 const flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false,postingAuthorized:false};
@@ -158,6 +158,51 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   assert.equal(attribute({...costFixture,attributions:[{
    ...costFixture.attributions[0],...site,sourceId:f.pin.lineId,
   }]}),null);
+  const debitAccount=await db.glAccount.create({
+   data:{companyId:f.company.id,code:'SYN-PAYROLL-DEBIT',name:'Synthetic payroll debit',accountType:'EXPENSE'},
+  });
+  const creditAccount=await db.glAccount.create({
+   data:{companyId:f.company.id,code:'SYN-PAYROLL-CREDIT',name:'Synthetic payroll credit',accountType:'LIABILITY'},
+  });
+  const ruleRow=await db.glRuleRevision.create({
+   data:{
+    companyId:f.company.id,ruleCode:'SYNTHETIC-PAYROLL',version:1,sourceType:'SYNTHETIC_GENERAL',
+    evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY',
+    syntheticMapping:{debitAccountIds:[debitAccount.id],creditAccountIds:[creditAccount.id]},
+   },
+  });
+  const ruleEvidence=await db.glRuleRevision.findFirstOrThrow({
+   where:{companyId:f.company.id,id:ruleRow.id,sourceType:'SYNTHETIC_GENERAL',evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY'},
+   select:{id:true,syntheticMapping:true},
+  });
+  const rule={
+   id:ruleEvidence.id,debitAccountIds:ruleEvidence.syntheticMapping.debitAccountIds,
+   creditAccountId:ruleEvidence.syntheticMapping.creditAccountIds[0],
+  };
+  const ledger={
+   fixture:'DISPOSABLE_PAYROLL_LEDGER_REVIEW_ONLY',period:costFixture.period,ruleRevisionId:rule.id,
+   debitLines:[
+    {kind:'OFFICE',projectId:null,accountId:debitAccount.id,amountTHB:'120.00'},
+    {kind:'UNASSIGNED',projectId:null,accountId:debitAccount.id,amountTHB:'0.01'},
+   ],
+   balancingCredit:{accountId:creditAccount.id,amountTHB:'120.01'},
+  };
+  const review=proposed=>reconcileSyntheticPayrollLedgerReview(
+   costInputs.draftInputs,costInputs.projectSources,choices,costFixture,proposed,rule,
+  );
+  const ledgerReceipt=review(ledger);
+  assert.deepEqual(ledgerReceipt,{
+   state:'SYNTHETIC_PAYROLL_LEDGER_REVIEW_RECONCILED',debitSatang:'12001',creditSatang:'12001',
+   debitLineCount:2,journalPosted:false,...flags,payableInputVerified:false,costAllocationAuthorized:false,
+  });
+  for(const privateId of [f.attendance.id,f.officePin.lineId,rule.id,debitAccount.id,creditAccount.id]){
+   assert.ok(!JSON.stringify(ledgerReceipt).includes(privateId));
+  }
+  assert.equal(review({...ledger,debitLines:[
+   {...ledger.debitLines[0],kind:'PROJECT',projectId:f.project.id},ledger.debitLines[1],
+  ]}),null);
+  assert.equal(await db.glJournal.count({where:{companyId:f.company.id}}),0);
+  assert.equal(await db.glJournalDraft.count({where:{companyId:f.company.id}}),0);
   denied=f.leave.id;
   assert.equal((await readCostInputs()).reason,'PAYROLL_READINESS_DENIED');
   denied=null;

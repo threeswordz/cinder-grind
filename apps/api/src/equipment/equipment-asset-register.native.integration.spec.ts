@@ -310,7 +310,8 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    assert.equal(result.census.find(r=>r.equipmentId===unassigned.id)?.cutoffVersionId,null);
    assert.equal(result.snapshots.find(s=>s.equipmentId===tool.id)?.sourceTimestampPins[0]?.createdAtExact,cutoff);
    const {reconcileSyntheticAssetPeriod, prepareSyntheticDepreciationPeriod, reconcileSyntheticDepreciationSeries,
-    prepareSyntheticDepreciationSeriesReview, verifySyntheticDepreciationSeriesReview}=require(join(__dirname,'../../../../deploy/uat/asset-period-reconciliation.mjs')) as {
+    prepareSyntheticDepreciationSeriesReview, verifySyntheticDepreciationSeriesReview,
+    prepareSyntheticDepreciationBatchReview, verifySyntheticDepreciationBatchReview}=require(join(__dirname,'../../../../deploy/uat/asset-period-reconciliation.mjs')) as {
     reconcileSyntheticAssetPeriod:(scope:unknown,census:unknown,snapshots:unknown)=>unknown;
     prepareSyntheticDepreciationPeriod:(scope:unknown,census:unknown,snapshots:unknown,basis:unknown,period:unknown,allocation:unknown)=>unknown;
     reconcileSyntheticDepreciationSeries:(scope:unknown,census:unknown,snapshots:unknown,basis:unknown,entries:unknown)=>{
@@ -321,6 +322,8 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
     };
     prepareSyntheticDepreciationSeriesReview:(evidence:unknown,basis:unknown,allocations:unknown)=>{reviewPin:string};
     verifySyntheticDepreciationSeriesReview:(evidence:unknown,basis:unknown,allocations:unknown,pin:string)=>unknown;
+    prepareSyntheticDepreciationBatchReview:(evidence:unknown,decisions:unknown)=>{reviewPin:string};
+    verifySyntheticDepreciationBatchReview:(evidence:unknown,decisions:unknown,pin:string)=>unknown;
    };
    assert.deepEqual(reconcileSyntheticAssetPeriod(result.scope,result.census,result.snapshots),{
     state:'SYNTHETIC_ASSET_PERIOD_OBSERVATION_ONLY',assetCount:2,noVersion:1,missingAmount:0,zeroAmount:0,positiveAmount:1,missingPurchaseDate:0,recordedAmountSatang:'125025',databaseCompletenessProven:false,recognitionAuthorized:false,depreciationCalculated:false,postingAuthorized:false,journalPosted:false});
@@ -392,12 +395,28 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
     state:'SYNTHETIC_DEPRECIATION_SERIES_REVIEW_VERIFIED',reviewPin:reviewed.reviewPin,
     postingAuthorized:false,journalPosted:false,
    });
+   const batchDecisions=[
+    {kind:'PROPOSE',equipmentId:tool.id,sourceVersionId:id,sourceRecordedAt:cutoff,basis,allocation},
+    {kind:'HOLD',equipmentId:unassigned.id,sourceVersionId:null,sourceRecordedAt:null,reviewReference:'no-cutoff-source-observed'},
+   ];
+   const batch=prepareSyntheticDepreciationBatchReview(await readReviewEvidence(ledgerActor,[period.id]),batchDecisions);
+   assert.deepEqual(verifySyntheticDepreciationBatchReview(
+    await readReviewEvidence(ledgerActor,[period.id]),batchDecisions.slice().reverse(),batch.reviewPin,
+   ),{
+    state:'SYNTHETIC_DEPRECIATION_BATCH_REVIEW_ONLY',assetCount:2,proposalCount:1,heldCount:1,
+    allocatedSatang:'1200',reviewPin:batch.reviewPin,recognitionAuthorized:false,
+    depreciationCalculated:false,postingAuthorized:false,journalPosted:false,
+   });
    const closed = await db.glPeriod.update({where:{id:period.id},data:{closedAt:new Date('2026-02-01')}});
    assert.throws(()=>propose({...periodEvidence,closedAt:closed.closedAt}),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
    assert.throws(()=>reconcile({...periodEvidence,closedAt:closed.closedAt}),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
    const afterClose=await readReviewEvidence(ledgerActor);
    assert.throws(()=>verifySyntheticDepreciationSeriesReview(
     afterClose,basis,suppliedAllocations,reviewed.reviewPin,
+   ),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
+   const closedBatchEvidence=await readReviewEvidence(ledgerActor,[period.id]);
+   assert.throws(()=>verifySyntheticDepreciationBatchReview(
+    closedBatchEvidence,batchDecisions,batch.reviewPin,
    ),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
    await db.rolePermission.delete({where:{roleId_permissionId:{roleId:globalFinance.role.id,permissionId:ledgerPermission.id}}});
    await assert.rejects(readReviewEvidence(ledgerActor),/ACC_EXPANSION_READ_DENIED/);

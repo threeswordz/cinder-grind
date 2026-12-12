@@ -43,7 +43,10 @@ function satang(value) {
 
 function readDepreciationBasis(scope, census, snapshots, basis) {
   reconcileSyntheticAssetPeriod(scope, census, snapshots);
-  const expected = census.find(row => row.equipmentId === basis?.equipmentId);
+  return resolveDepreciationBasis(scope, census.find(row => row.equipmentId === basis?.equipmentId), basis);
+}
+
+function resolveDepreciationBasis(scope, expected, basis) {
   if (!expected?.cutoffVersionId || basis.companyId !== scope.companyId ||
       basis.sourceVersionId !== expected.cutoffVersionId || basis.sourceRecordedAt !== expected.cutoffTimestamp ||
       !id(basis.revisionId) || !id(basis.approvalReference) || !id(basis.methodReference) || basis.currencyCode !== 'THB' ||
@@ -55,10 +58,14 @@ function readDepreciationBasis(scope, census, snapshots, basis) {
   return { source: expected, depreciableSatang: cost - residual };
 }
 
+function openPeriod(companyId, period) {
+  return !!period && id(period.id) && period.companyId === companyId && period.closedAt === null &&
+    !!period.startDate && day(period.startDate) && !!period.endDate && day(period.endDate) &&
+    period.startDate <= period.endDate;
+}
+
 function preparePeriod(context, basis, period, allocation) {
-  if (!period || !id(period.id) || period.companyId !== basis.companyId || period.closedAt !== null ||
-      !period.startDate || !day(period.startDate) || !period.endDate || !day(period.endDate) ||
-      period.startDate > period.endDate || period.endDate < basis.readyDate) return hold();
+  if (!openPeriod(basis.companyId, period) || period.endDate < basis.readyDate) return hold();
   if (!allocation || allocation.basisRevisionId !== basis.revisionId || allocation.periodId !== period.id ||
       !id(allocation.approvalReference) || allocation.currencyCode !== basis.currencyCode) return hold();
 
@@ -149,4 +156,66 @@ export function verifySyntheticDepreciationSeriesReview(currentEvidence, basis, 
     postingAuthorized: false,
     journalPosted: false,
   };
+}
+
+// Verify one supplied proposal or hold per asset observed in this Company
+// and period. A held asset never receives an inferred zero allocation.
+export function prepareSyntheticDepreciationBatchReview(evidence, decisions) {
+  const censusReceipt = reconcileSyntheticAssetPeriod(evidence?.scope, evidence?.census, evidence?.snapshots);
+  const selectedPeriod = evidence.periods?.[0];
+  if (!Array.isArray(evidence.periods) || evidence.periods.length !== 1 ||
+      !openPeriod(evidence.scope.companyId, selectedPeriod) ||
+      !Array.isArray(decisions) || decisions.length !== censusReceipt.assetCount ||
+      decisions.length === 0 || decisions.length > 100) return hold();
+
+  const remaining = new Map(evidence.census.map(source => [source.equipmentId, source]));
+  const reviewRows = [];
+  let heldCount = 0;
+  let allocatedSatang = 0n;
+  for (const decision of decisions) {
+    const source = remaining.get(decision?.equipmentId);
+    if (!source || decision.sourceVersionId !== source.cutoffVersionId ||
+        decision.sourceRecordedAt !== source.cutoffTimestamp) return hold();
+    remaining.delete(source.equipmentId);
+
+    const sourcePin = [source.equipmentId, source.equipmentCode, source.cutoffVersionId,
+      source.cutoffTimestamp, source.cutoffAmount, source.cutoffPurchaseDate];
+    if (decision.kind === 'HOLD') {
+      if (!id(decision.reviewReference) || decision.basis !== undefined || decision.allocation !== undefined) return hold();
+      heldCount++;
+      reviewRows.push([sourcePin, decision.kind, decision.reviewReference]);
+    } else {
+      const { basis, allocation } = decision;
+      if (decision.kind !== 'PROPOSE' || basis?.equipmentId !== source.equipmentId) return hold();
+      const proposal = preparePeriod(resolveDepreciationBasis(evidence.scope, source, basis), basis, selectedPeriod, allocation);
+      allocatedSatang += BigInt(proposal.allocatedSatang);
+      reviewRows.push([sourcePin, decision.kind, proposal, basis.methodReference, basis.readyDate,
+        basis.usefulLifeMonths, basis.costTHB, basis.residualTHB]);
+    }
+  }
+
+  reviewRows.sort(([left], [right]) => left[0].localeCompare(right[0]));
+  const reviewPin = createHash('sha256').update(JSON.stringify([
+    'ACC06_SYNTHETIC_DEPRECIATION_BATCH_REVIEW_V1', evidence.scope.companyId, evidence.scope.cutoff,
+    selectedPeriod.id, selectedPeriod.startDate, selectedPeriod.endDate, reviewRows,
+  ])).digest('hex');
+  return {
+    state: 'SYNTHETIC_DEPRECIATION_BATCH_REVIEW_ONLY',
+    assetCount: censusReceipt.assetCount,
+    proposalCount: censusReceipt.assetCount - heldCount,
+    heldCount,
+    allocatedSatang: allocatedSatang.toString(),
+    reviewPin,
+    recognitionAuthorized: false,
+    depreciationCalculated: false,
+    postingAuthorized: false,
+    journalPosted: false,
+  };
+}
+
+export function verifySyntheticDepreciationBatchReview(currentEvidence, decisions, expectedReviewPin) {
+  if (typeof expectedReviewPin !== 'string' || !/^[0-9a-f]{64}$/.test(expectedReviewPin)) return hold();
+  const current = prepareSyntheticDepreciationBatchReview(currentEvidence, decisions);
+  if (current.reviewPin !== expectedReviewPin) return hold();
+  return current;
 }

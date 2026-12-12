@@ -307,6 +307,7 @@ import './hr-payroll-cost-conservation.test.mjs';
 import './hr-payroll-cost-lineage.test.mjs';
 import {
  reconcileSyntheticPayrollCostAttributions,
+ reconcileSyntheticPayrollLedgerReview,
  rehearseSyntheticPayrollCostSources,
 } from '../../dist/hr/hr-payroll-cost-rehearsal.js';
 import {verifySyntheticPayrollCostLineage} from '../../dist/hr/hr-payroll-cost-lineage.js';
@@ -379,6 +380,37 @@ test('disposable D13 rehearsal uses canonical period observations and never auth
  ]}),null);
  assert.equal(attribute({...costFixture,costs:[{...costFixture.costs[0],unassignedTHB:'0.00'}]}),null);
  assert.equal(attribute({...costFixture,period:{...costFixture.period,end:'2026-12-31'}}),null);
+ const rule={id:uuid(),debitAccountIds:[uuid(),uuid()],creditAccountId:uuid()};
+ const ledger={
+  fixture:'DISPOSABLE_PAYROLL_LEDGER_REVIEW_ONLY',period:costFixture.period,ruleRevisionId:rule.id,
+  debitLines:[
+   {kind:'OFFICE',projectId:null,accountId:rule.debitAccountIds[0],amountTHB:'9000000000000000.01'},
+   {kind:'PROJECT',projectId:p,accountId:rule.debitAccountIds[1],amountTHB:'999999999999999.97'},
+   {kind:'UNASSIGNED',projectId:null,accountId:rule.debitAccountIds[0],amountTHB:'0.01'},
+  ],
+  balancingCredit:{accountId:rule.creditAccountId,amountTHB:'9999999999999999.99'},
+ };
+ const ledgerReview=(proposed=ledger,selectedRule=rule,selection=choices)=>
+  reconcileSyntheticPayrollLedgerReview(input.draftInputs,input.projectSources,selection,costFixture,proposed,selectedRule);
+ const acceptedLedger=ledgerReview();
+ assert.deepEqual(acceptedLedger,{
+  state:'SYNTHETIC_PAYROLL_LEDGER_REVIEW_RECONCILED',debitSatang:'999999999999999999',
+  creditSatang:'999999999999999999',debitLineCount:3,journalPosted:false,
+  sourceCompletenessConfirmed:false,payableInputVerified:false,costAllocationAuthorized:false,
+  calculationAuthorized:false,exportAuthorized:false,postingAuthorized:false,
+ });
+ assert.deepEqual(ledgerReview({...ledger,debitLines:ledger.debitLines.toReversed()}),acceptedLedger);
+ for(const privateId of [e.employeeId,p,a.lineId,b.lineId,rule.id,...rule.debitAccountIds,rule.creditAccountId]){
+  assert.ok(!JSON.stringify(acceptedLedger).includes(privateId));
+ }
+ const [office,project,residual]=ledger.debitLines;
+ assert.equal(ledgerReview({...ledger,debitLines:[{...office,amountTHB:'9000000000000000.00'},project,{...residual,amountTHB:'0.02'}]}),null);
+ assert.equal(ledgerReview({...ledger,debitLines:[office,{...project,projectId:uuid()},residual]}),null);
+ assert.equal(ledgerReview({...ledger,debitLines:[office,project,office]}),null);
+ assert.equal(ledgerReview({...ledger,debitLines:[office,project,{...residual,accountId:uuid()}]}),null);
+ assert.equal(ledgerReview({...ledger,balancingCredit:{...ledger.balancingCredit,amountTHB:'9999999999999999.98'}}),null);
+ assert.equal(ledgerReview(ledger,{...rule,id:uuid()}),null);
+ assert.equal(ledgerReview(ledger,rule,held),null);
  assert.equal(rehearseSyntheticPayrollCostSources(input.draftInputs,input.projectSources,choices.slice(1)).reason,'SOURCE_DISPOSITION_HOLD');
  const drift=input.projectSources.map(row=>({...row,rawSubmittedMinutes:row.rawSubmittedMinutes+1}));
  assert.equal(rehearseSyntheticPayrollCostSources(input.draftInputs,drift,choices).reason,'CENSUS_RECONCILIATION_HOLD');

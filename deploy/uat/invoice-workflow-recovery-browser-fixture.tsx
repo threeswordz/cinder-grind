@@ -26,13 +26,22 @@ function remount(authorized){permissions=['view','edit',...(authorized?[action]:
 const options=()=>kind==='supplier'?{baseCurrencyCode:'THB',suppliers:[supplier],wbs:[],costCodes:[],purchaseOrderLines:[],goodsReceiptItems:[]}:{baseCurrencyCode:'THB',customers:[customer]};
 window.fetch=async(url,opts={})=>{
  try{
-  const path=new URL(String(url),location.href).pathname.replace('/api/v1',''),method=(opts.method??'GET').toUpperCase(),base='/finance/'+kind+'-invoices/';
+  const requestUrl=new URL(String(url),location.href);
+  const path=requestUrl.pathname.replace('/api/v1',''),method=(opts.method??'GET').toUpperCase(),base='/finance/'+kind+'-invoices/';
   if(opts.credentials!=='include')throw Error('Unexpected credentials');
   if(!has('view'))return response(null,403);
   if(method==='GET'){
    if(opts.cache!=='no-store')throw Error('Finance read must bypass HTTP cache: '+path);
    if(path===(kind==='supplier'?'/finance/projects':'/finance/client-invoice-projects')){projectReads++;return response(projects);}
    if(path==='/finance/'+kind+'-invoice-workflow-options')return has('submit')?response([workflow]):response(null,403);
+   if(kind==='client'&&path==='/finance/projects/project-a/client-invoice-creation-receipt'){
+    if(!has('create'))return response(null,403);
+    if(requestUrl.searchParams.get('createKey')!==row.createKey)throw Error('Original creation receipt key changed');
+    const result=mode;mode='normal';
+    if(result==='missing')return response(null);
+    if(result==='wrong')return response({...row,createKey:'different-request'});
+    return response(row);
+   }
    for(const p of projects){
     if(path==='/finance/projects/'+p.id+'/'+kind+'-invoice-options')return response(options());
     if(path==='/finance/projects/'+p.id+'/'+kind+'-invoices')return response(p.id===row.projectId?[row]:[]);
