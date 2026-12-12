@@ -126,9 +126,13 @@ try{
   await call('start','client','create');
   await idle();
   await click('input','Line 1 description');
+  await until(()=>call('inputFocused','Line 1 description'),'Description input did not receive pointer focus');
   await send('Input.insertText',{text:'New client draft'});
+  await until(async()=>await call('inputValue','Line 1 description')==='New client draft','Description input readback mismatch');
   await click('input','Line 1 amount');
+  await until(()=>call('inputFocused','Line 1 amount'),'Amount input did not receive pointer focus');
   await send('Input.insertText',{text:'37.25'});
+  await until(async()=>await call('inputValue','Line 1 amount')==='37.25','Amount input readback mismatch');
   await call('mode','lost');
   await button('Create Draft');
   await seen('Synthetic invoice creation response lost after commit');
