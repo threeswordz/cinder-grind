@@ -8,6 +8,7 @@ import {
   reconcileSyntheticDepreciationSeries,
   reconcileSyntheticDepreciationRegisterReview,
   reconcileSyntheticDepreciationLedgerReview,
+  reconcileCanonicalSyntheticDepreciationLedgerReview,
   verifySyntheticDepreciationSeriesReview,
   verifySyntheticDepreciationBatchReview,
 } from './asset-period-reconciliation.mjs';
@@ -329,4 +330,69 @@ test('ledger review replay requires exact register, approval references, mapping
   assert.throws(() => reconcileSyntheticDepreciationLedgerReview(
     { ...evidence, periods: evidence.periods.map(period => ({ ...period, closedAt: '2027-02-01T00:00:00Z' })) },
     periodDecisions, review, reviewPin), held);
+});
+
+function canonicalLedgerFixture() {
+  const { evidence, periodDecisions, fixture } = ledgerFixture();
+  const ledgerSource = {
+    companyId,
+    rules: fixture.mappings.map(mapping => ({
+      id: mapping.revisionId, ruleCode: 'SYNTHETIC-DEPRECIATION', version: 1,
+      expenseAccountId: mapping.expenseAccountId, accumulatedAccountId: mapping.accumulatedAccountId,
+    })),
+    accounts: fixture.mappings.flatMap((mapping, index) => [
+      { id: mapping.expenseAccountId, code: 'SYN-EXPENSE-' + index, accountType: 'EXPENSE' },
+      { id: mapping.accumulatedAccountId, code: 'SYN-ACCUMULATED-' + index, accountType: 'ASSET' },
+    ]),
+  };
+  return { evidence: { ...evidence, ledgerSource }, periodDecisions, fixture };
+}
+
+test('canonical depreciation ledger review binds observed rule and account identity and is order independent', () => {
+  const { evidence, periodDecisions, fixture: review } = canonicalLedgerFixture();
+  const result = reconcileCanonicalSyntheticDepreciationLedgerReview(evidence, periodDecisions, review);
+  assert.equal(result.state, 'SYNTHETIC_DEPRECIATION_LEDGER_CANONICAL_REVIEW_ONLY');
+  assert.equal(result.debitSatang, '3500');
+  assert.equal(result.creditSatang, '3500');
+  assert.equal(result.postingAuthorized, false);
+  assert.equal(result.journalPosted, false);
+  const ledgerSource = { ...evidence.ledgerSource, rules: evidence.ledgerSource.rules.toReversed(), accounts: evidence.ledgerSource.accounts.toReversed() };
+  assert.deepEqual(reconcileCanonicalSyntheticDepreciationLedgerReview({ ...evidence, ledgerSource }, periodDecisions.toReversed(), {
+    ...review, mappings: review.mappings.toReversed(), lines: review.lines.toReversed(),
+  }, result.reviewPin), result);
+});
+
+test('canonical ledger source must be complete, company scoped, synthetic, and agree with fixture mapping', () => {
+  const { evidence, periodDecisions, fixture: review } = canonicalLedgerFixture();
+  const held = /SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/;
+  for (const change of [
+    value => { value.ledgerSource = undefined; },
+    value => { value.ledgerSource.companyId = 'foreign'; },
+    value => { value.ledgerSource.rules.pop(); },
+    value => { value.ledgerSource.accounts.pop(); },
+    value => { value.ledgerSource.accounts.push({ id: 'unexpected', code: 'SYN-EXTRA', accountType: 'EXPENSE' }); },
+    value => { value.ledgerSource.accounts[0].code = 'REAL-EXPENSE'; },
+    value => { value.ledgerSource.rules[0].ruleCode = 'OPERATIONAL'; },
+    value => { value.ledgerSource.rules[0].version = 0; },
+    value => { value.ledgerSource.rules[0].expenseAccountId = value.ledgerSource.rules[1].expenseAccountId; },
+  ]) {
+    const changed = structuredClone(evidence);
+    change(changed);
+    assert.throws(() => reconcileCanonicalSyntheticDepreciationLedgerReview(changed, periodDecisions, review), held);
+  }
+});
+
+test('canonical ledger replay pins rule version and account classification, not just total amounts', () => {
+  const { evidence, periodDecisions, fixture: review } = canonicalLedgerFixture();
+  const { reviewPin } = reconcileCanonicalSyntheticDepreciationLedgerReview(evidence, periodDecisions, review);
+  const held = /SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/;
+  for (const change of [
+    value => { value.ledgerSource.rules[0].version++; },
+    value => { value.ledgerSource.accounts[0].code = 'SYN-REVISED-EXPENSE'; },
+    value => { value.ledgerSource.accounts[0].accountType = 'ASSET'; },
+  ]) {
+    const changed = structuredClone(evidence);
+    change(changed);
+    assert.throws(() => reconcileCanonicalSyntheticDepreciationLedgerReview(changed, periodDecisions, review, reviewPin), held);
+  }
 });
