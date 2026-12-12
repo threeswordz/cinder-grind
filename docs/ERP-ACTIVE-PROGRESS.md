@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 12 Dec 2026 SGT — PR #511 ready for Owner authorization
+
+**527.25h remaining**, including 476.25h in packages and 51h reserve. **27.25h** to 500h. **0h** newly retired.
+
+[PR #511](https://github.com/threeswordz/cinder-grind/pull/511) at `58ebfa22b2fe330d1926e4a7d0ab68423c9d086a` passed [CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/48908104900) and [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/511#issuecomment-7648357684) with zero findings and no unresolved threads. Exact Owner authorization and DEC-053 are pending.
+
+[Successor `1937e3cb`](https://github.com/threeswordz/cinder-grind/commit/1937e3cb5e4ce22c54d446768425624fa5a81afe) reads the selected GL periods in the asset source transaction and verifies the depreciation review against current evidence. API build, 12 asset checks, source preflight and the affected PostgreSQL 17.11 payroll and asset journeys passed. The [coordination record](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7648463403) has the exact evidence and the remaining gates.
+
 ## 12 Dec 2026 SGT — target shortfall recorded; PR #511 corrected and validating
 
 At the 11 December 23:59 SGT cutoff the verified forecast was **527.25h**, **27.25h** above 500h. PR #510 retired 4h from the 531.25h baseline. [Deadline and release evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7640341293).

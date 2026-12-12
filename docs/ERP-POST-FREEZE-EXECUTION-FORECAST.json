@@ -88,8 +88,8 @@
         "financeNativePostgres17_11": "PASS",
         "clientInvoiceNativePostgres17_11": "PASS"
       },
-      "hostedAssetProposal": "PASS_ON_PREVIOUS_HEAD_NEW_EXACT_CI_RUNNING",
-      "releaseStatus": "DRAFT_CORRECTED_HEAD_FULL_CI_RUNNING",
+      "hostedAssetProposal": "PASS_ON_EXACT_HEAD",
+      "releaseStatus": "FULL_CI_DEC022_PASS_AWAITING_EXACT_OWNER_MERGE_AUTHORIZATION",
       "technicalEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7624776502",
       "commitsAhead": 7,
       "pathsChanged": 17,
@@ -101,9 +101,9 @@
         "base": "e445c754108ae018e406046b67d96060e9ed5821",
         "tree": "1df46617d6e7a1d91f528445c7965d5b30b51a65",
         "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48908104900",
-        "status": "DRAFT_CORRECTED_HEAD_FULL_CI_RUNNING",
+        "status": "FULL_CI_DEC022_PASS_AWAITING_EXACT_OWNER_MERGE_AUTHORIZATION",
         "pathsChanged": 18,
-        "hostedAssetProposal": "PASS_ON_PREVIOUS_HEAD_NEW_EXACT_CI_RUNNING",
+        "hostedAssetProposal": "PASS_ON_EXACT_HEAD",
         "retiredHours": 0,
         "ciHistory": [
           {
@@ -116,7 +116,20 @@
             "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48819281313",
             "status": "FAILED_HISTORICAL_MATERIAL_PLAN_SUBMISSION_CONTENTION_AFTER_HOSTED_INVOICE_AND_ASSET_PASS"
           }
-        ]
+        ],
+        "exactCI": {
+          "url": "https://github.com/threeswordz/cinder-grind/actions/runs/48908104900",
+          "planPassed": 5,
+          "validatePassed": 47
+        },
+        "independentReview": {
+          "url": "https://github.com/threeswordz/cinder-grind/pull/511#issuecomment-7648357684",
+          "head": "58ebfa22b2fe330d1926e4a7d0ab68423c9d086a",
+          "findings": 0,
+          "unresolvedThreads": 0,
+          "cleanReactionId": 741377743
+        },
+        "coordinationEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7648463403"
       }
     },
     "deadlineOutcome": {
@@ -131,10 +144,37 @@
     },
     "followOnAfterDeadline": {
       "branch": "work-acc05-acc06-review-20261211",
-      "head": "5e300c9b4e280e74a0caec0058f4e49318499688",
-      "tree": "9b486c8b17be138a7459b56fa7040b188dcdabaa",
-      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7640341293",
-      "forecastCreditHours": 0
+      "head": "1937e3cb5e4ce22c54d446768425624fa5a81afe",
+      "tree": "0d5a38304da9d702987fd63a12943fddf7843b9f",
+      "previousHead": "40f83a7d1ca5726b15301eb76517403935cf5e40",
+      "predecessor": "58ebfa22b2fe330d1926e4a7d0ab68423c9d086a",
+      "packages": [
+        "ACC-05",
+        "ACC-06",
+        "ACC-07"
+      ],
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7648463403",
+      "forecastCreditHours": 0,
+      "validation": {
+        "apiBuild": "PASS",
+        "affectedAssetTests": 12,
+        "sourcePreflight": "PASS",
+        "postgresVersion": "17.11",
+        "migrations": 231,
+        "payrollJourney": "PASS",
+        "assetJourney": "PASS",
+        "hostedFullCI": "PENDING_ADMISSION"
+      }
+    },
+    "currentTarget": {
+      "date": "2026-12-12",
+      "timeZone": "Asia/Singapore",
+      "targetDeadline": "2026-12-12T23:59:00+08:00",
+      "remainingHours": 527.25,
+      "targetHours": 500,
+      "targetGapHours": 27.25,
+      "newlyRetiredHours": 0,
+      "coordinationEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7648463403"
     }
   },
   "scope": "proposed remaining effort, not measured labor or formal acceptance",
@@ -9713,9 +9753,9 @@
       "base": "e445c754108ae018e406046b67d96060e9ed5821",
       "tree": "1df46617d6e7a1d91f528445c7965d5b30b51a65",
       "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48908104900",
-      "status": "DRAFT_CORRECTED_HEAD_FULL_CI_RUNNING",
+      "status": "FULL_CI_DEC022_PASS_AWAITING_EXACT_OWNER_MERGE_AUTHORIZATION",
       "pathsChanged": 18,
-      "hostedAssetProposal": "PASS_ON_PREVIOUS_HEAD_NEW_EXACT_CI_RUNNING",
+      "hostedAssetProposal": "PASS_ON_EXACT_HEAD",
       "retiredHours": 0,
       "ciHistory": [
         {
@@ -9728,7 +9768,20 @@
           "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48819281313",
           "status": "FAILED_HISTORICAL_MATERIAL_PLAN_SUBMISSION_CONTENTION_AFTER_HOSTED_INVOICE_AND_ASSET_PASS"
         }
-      ]
+      ],
+      "exactCI": {
+        "url": "https://github.com/threeswordz/cinder-grind/actions/runs/48908104900",
+        "planPassed": 5,
+        "validatePassed": 47
+      },
+      "independentReview": {
+        "url": "https://github.com/threeswordz/cinder-grind/pull/511#issuecomment-7648357684",
+        "head": "58ebfa22b2fe330d1926e4a7d0ab68423c9d086a",
+        "findings": 0,
+        "unresolvedThreads": 0,
+        "cleanReactionId": 741377743
+      },
+      "coordinationEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7648463403"
     }
   },
   "mainBranchProtection": {
