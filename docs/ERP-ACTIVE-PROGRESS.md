@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 12 Dec 2026 SGT — PR #514 corrected; forecast unchanged
+
+**508h → 508h**, 8h to 500h, zero new retirement. 457h packages plus 51h reserve. PR #514's original CI failed on an existing invoice input locator; focused Chromium correction passed 8 relevant assertions. The following run stopped at the exact source gate because two blob pins had not been refreshed. Both pins are corrected and preserved in [candidate `a8e5d5b`](https://github.com/threeswordz/cinder-grind/commit/a8e5d5b8329681ee0c5e155131e29f005ad458f9); [automatic exact-head validation](https://github.com/threeswordz/cinder-grind/actions/runs/48978811121) running. Full application browser pass remains pending. [Coordination correction](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652267960).
+
+[Staged ACC-06 ledger review](https://github.com/threeswordz/cinder-grind/commit/2fee08caefcb91006402143baa40a8a6216d97d8) adds period/asset/line reconciliation of explicitly supplied disposable depreciation ledger evidence. 13 isolated core and 17 combined adapted V8 checks passed, not native Node/PostgreSQL proof. Successor pin reconciliation, native checks and governed admission remain. No new operational accounting authority, no production or Mac validation.
+
 ## 12 Dec 2026 SGT — PR #513 integrated, PR #514 admitted
 
 **513.25h → 508h** after 5.25h evidence-backed remaining-work retirement, with 457h package forecast and 51h reserve. **8h** to 500h. GL06 Accounting 178.5h → 173.25h; HR unchanged at 79.25h. ACC-03 31.75→30.5h, ACC-06 14.5→12.5h, ACC-07 25→23h. Remaining work estimates only, not measured labor or formal acceptance.
