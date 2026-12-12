@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 12 Dec 2026 SGT — PR #511 integrated, PR #512 admitted
+
+**527.25h → 520.25h** after 7h of evidence-backed remaining work retirement. **20.25h** to 500h, with 469.25h in packages and a 51h reserve. HR **80.75h → 79.25h** and Accounting **191h → 185.5h**.
+
+[PR #511](https://github.com/threeswordz/cinder-grind/pull/511) squash-merged as `6b475a99e20b1477d1fb30b0a865c2b311403b78` with the reviewed PR tree. [Exact CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/48908104900), [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/511#issuecomment-7648357684) and [automatic DEC-053 integration](https://github.com/threeswordz/cinder-grind/actions/runs/48953782109) passed with [receipt 16608037636](https://github.com/threeswordz/cinder-grind/actions/runs/48953782109/artifacts/16608037636). [Per-package reconciliation](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7648594378).
+
+[Draft PR #512](https://github.com/threeswordz/cinder-grind/pull/512) preserves all 11 tested successor paths on the new base. [Hosted validation](https://github.com/threeswordz/cinder-grind/actions/runs/48954075230) is running. Independent review, exact Owner merge and DEC-053 follow before the next forecast reduction.
+
 ## 12 Dec 2026 SGT — PR #511 ready for Owner authorization
 
 **527.25h remaining**, including 476.25h in packages and 51h reserve. **27.25h** to 500h. **0h** newly retired.
