@@ -8,7 +8,7 @@ import {readCurrentAttendanceEvidence} from '../../dist/hr/attendance-evidence.j
 import {readCompanyPayrollPeriodInputs as readPeriod} from '../../dist/hr/hr-payroll-period-input.js';
 import {createCompanyPeriodPayrollReadinessWorkflow as create} from '../../dist/hr/hr-payroll-readiness-workflow.js';
 import {readSyntheticTcjCalendar} from '../../dist/hr/hr-payroll-tcj-calendar.js';
-import {prepareSyntheticPayrollDraftInputs,reconcileSyntheticDraftCalendar} from '../../dist/hr/hr-payroll-draft-inputs.js';
+import {prepareSyntheticPayrollDraftInputs,reconcileSyntheticDraftCalendar,reconcileSyntheticPayrollAttendanceHolds} from '../../dist/hr/hr-payroll-draft-inputs.js';
 const old=process.env.NODE_ENV;process.env.NODE_ENV='test';
 test.after(()=>{if(old===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=old;});
 const period={start:'2026-12-01',end:'2026-12-15',scheduledPayDate:'2026-12-20'},flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false};
@@ -452,4 +452,41 @@ test('employee-day draft holds overlapping submitted clock intervals even below 
  assert.ok(draft.rows[0].days.slice(0,2).every(d=>!d.reviewReasons.includes(reason)));
  const choices=adjacent.map(l=>({employeeId,workDate:l.workDate,projectId:l.sourceProjectId,kind:'ATTENDANCE',sourceId:l.lineId,decision:'OBSERVE'}));
  assert.equal(reviewSyntheticPayrollCostSelection(draft,choices).state,'SYNTHETIC_COST_SOURCE_SELECTION_ONLY');
+});
+
+test('documents exact overlap spans and independently verifies every held attendance source',()=>{
+ const employeeId=uuid(),employmentRevisionId=uuid(),site=uuid(),otherSite=uuid();
+ const interval=(sourceProjectId,startMinute,endMinute)=>({
+  employeeId,workDate:period.start,employmentRevisionId,sourceProjectId,startMinute,endMinute,
+  recordedMinutes:endMinute-startMinute,batchId:uuid(),revisionId:uuid(),version:1,lineId:uuid(),
+ });
+ const lines=[interval(null,480,600),interval(site,510,570),interval(otherSite,540,620),interval(site,750,810)];
+ const prepare=rows=>prepareSyntheticPayrollDraftInputs(period,[{employeeId}],[
+  {employeeId,revisionId:employmentRevisionId,startDate:period.start,endDate:null},
+ ],rows,[],[],[]);
+ const draft=prepare(lines);
+ const day=draft.rows[0].days[0];
+ assert.equal(day.recordedSubmittedMinutes,320);
+ assert.deepEqual(day.attendanceCoverage,{
+  coveredMinutes:200,overlappingClockMinutes:90,duplicateObservedMinutes:120,
+  overlaps:[
+   {startMinute:510,endMinute:540,observations:2},
+   {startMinute:540,endMinute:570,observations:3},
+   {startMinute:570,endMinute:600,observations:2},
+  ],
+ });
+ const holds=lines.slice(0,3).map(({lineId,revisionId})=>({lineId,revisionId,reference:'synthetic review'}));
+ const receipt=reconcileSyntheticPayrollAttendanceHolds(draft,holds);
+ assert.deepEqual(receipt,{
+  state:'SYNTHETIC_ATTENDANCE_HOLDS_RECONCILED',overlappingDays:1,heldSources:3,reviewPin:receipt.reviewPin,
+  payableInputVerified:false,calculationAuthorized:false,exportAuthorized:false,postingAuthorized:false,
+ });
+ assert.deepEqual(reconcileSyntheticPayrollAttendanceHolds(prepare(lines.toReversed()),holds.toReversed(),receipt.reviewPin),receipt);
+ assert.equal(reconcileSyntheticPayrollAttendanceHolds(draft,holds.slice(1)),null);
+ assert.equal(reconcileSyntheticPayrollAttendanceHolds(draft,[...holds,{...holds[0],lineId:lines[3].lineId,revisionId:lines[3].revisionId}]),null);
+ assert.equal(reconcileSyntheticPayrollAttendanceHolds(draft,[{...holds[0],revisionId:uuid()},...holds.slice(1)]),null);
+ const shifted=prepare([{...lines[0],startMinute:481,endMinute:601},...lines.slice(1)]);
+ assert.equal(reconcileSyntheticPayrollAttendanceHolds(shifted,holds,receipt.reviewPin),null);
+ const changedReference=[{...holds[0],reference:'different review'},...holds.slice(1)];
+ assert.equal(reconcileSyntheticPayrollAttendanceHolds(draft,changedReference,receipt.reviewPin),null);
 });
