@@ -103,6 +103,17 @@ export class ClientInvoiceService {
     return this.visible(auth, invoiceId, this.prisma);
   }
 
+  async creationReceipt(auth: AuthenticatedUserContext, projectId: string, createKey: string) {
+    return this.prisma.$transaction(async tx => {
+      await this.access.assertAccess(auth, projectId, tx);
+      const invoice = await tx.clientInvoice.findFirst({
+        where: { companyId: auth.companyId, projectId, createdByUserId: auth.userId, createKey },
+        select: { id: true },
+      });
+      return invoice ? this.visible(auth, invoice.id, tx) : null;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
   async accountsReceivable(auth: AuthenticatedUserContext, projectId: string) {
     // One snapshot for invoice, issuance evidence, access scope and allocations.
     // Keep the existing JSON authorization contract; CSV retains its live authority fence.

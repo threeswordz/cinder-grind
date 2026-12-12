@@ -244,20 +244,25 @@ export function ClientFinanceWorkspace({ companyId, userId, permissions }: Props
   };
 
   const createInvoice = useMutation({
-    mutationFn: (mode: 'create' | 'retry') => {
+    mutationFn: (mode: 'create' | 'retry' | 'check') => {
       if (mode === 'create' && !createReady) throw Error('Current customer or Project is unavailable. Refresh and review again.');
-      const draft = mode === 'retry' ? null : {
+      const draft = mode === 'create' ? {
         customerId,
         invoiceDate,
         dueDate: dueDate || null,
         lines: createLines.map(lineInput),
-      };
-      return sendClientInvoiceCreate(queryClient, createContext, draft, actionKey, command =>
-        clientFinanceApi.create(command.projectId, {
+      } : null;
+      return sendClientInvoiceCreate(queryClient, createContext, draft, actionKey, async command => {
+        if (mode === 'check') {
+          const { data } = await clientFinanceApi.creationReceipt(command.projectId, command.createKey);
+          if (!data) throw Error('The original creation is still unconfirmed. You can check again or retry the original request.');
+          return { data };
+        }
+        return clientFinanceApi.create(command.projectId, {
           customerId: command.customerId, invoiceDate: command.invoiceDate, dueDate: command.dueDate,
           lines: command.lines, createKey: command.createKey,
-        }),
-      );
+        });
+      });
     },
     onSuccess: async (result) => {
       if (result.data.projectId === projectId) {
@@ -406,8 +411,11 @@ export function ClientFinanceWorkspace({ companyId, userId, permissions }: Props
 
       {canView && selectedProject && outstandingCreate ? (
         <Alert severity="warning">
-          A Client Invoice creation request is unconfirmed. Retry the original request or check the invoice register before discarding it.
+          A Client Invoice creation request is unconfirmed.
           <Stack direction="row" spacing={1}>
+            <Button disabled={busy || !canSendClientInvoiceCreate(createContext)} onClick={() => createInvoice.mutate('check')}>
+              Check original invoice creation
+            </Button>
             <Button disabled={busy || !canSendClientInvoiceCreate(createContext)} onClick={() => createInvoice.mutate('retry')}>
               Retry original invoice creation
             </Button>

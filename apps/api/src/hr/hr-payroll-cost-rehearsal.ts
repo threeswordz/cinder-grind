@@ -124,3 +124,85 @@ export function reconcileSyntheticPayrollCostAttributions(draft:Draft,census:Cen
   ...restrictions,
  };
 }
+
+type FixtureLedgerLine = Readonly<{
+ kind: 'PROJECT' | 'OFFICE' | 'UNASSIGNED';
+ projectId: string | null;
+ accountId: string;
+ amountTHB: string;
+}>;
+
+type FixtureLedgerDraft = Readonly<{
+ fixture: 'DISPOSABLE_PAYROLL_LEDGER_REVIEW_ONLY';
+ period: Draft['period'];
+ ruleRevisionId: string;
+ debitLines: readonly FixtureLedgerLine[];
+ balancingCredit: Readonly<{accountId: string; amountTHB: string}>;
+}>;
+
+type FixtureLedgerRule = Readonly<{
+ id: string;
+ debitAccountIds: readonly string[];
+ creditAccountId: string;
+}>;
+
+const ledgerIdentity = (value: unknown): value is string =>
+ typeof value === 'string' && value.length > 0 && value.length <= 200 && value.trim() === value;
+const ledgerGroup = (kind: FixtureLedgerLine['kind'], projectId: string | null) =>
+ JSON.stringify([kind, projectId]);
+
+/** Reconcile Finance's supplied fixture draft to the same observed payroll
+ * sources. Return company totals only. Account selection, payable amounts
+ * and operational entries remain outside the rehearsal. */
+export function reconcileSyntheticPayrollLedgerReview(
+ draft: Draft, census: Census, choices: Choices, fixture: Fixture,
+ ledger: FixtureLedgerDraft, rule: FixtureLedgerRule,
+) {
+ const costs = reconcileSyntheticPayrollCostAttributions(draft, census, choices, fixture);
+ if (costs?.state !== 'SYNTHETIC_COST_ATTRIBUTION_REHEARSAL_RECONCILED') return costs;
+ if (ledger?.fixture !== 'DISPOSABLE_PAYROLL_LEDGER_REVIEW_ONLY' || !ledger.period ||
+     ledger.period.start !== draft.period.start || ledger.period.end !== draft.period.end ||
+     ledger.period.scheduledPayDate !== draft.period.scheduledPayDate || !ledgerIdentity(ledger.ruleRevisionId) ||
+     !Array.isArray(ledger.debitLines) || ledger.debitLines.length > fixture.attributions.length + 1 ||
+     rule?.id !== ledger.ruleRevisionId || !Array.isArray(rule.debitAccountIds) ||
+     rule.debitAccountIds.length === 0 || rule.debitAccountIds.length > 1000 ||
+     !rule.debitAccountIds.every(ledgerIdentity) || !ledgerIdentity(rule.creditAccountId) ||
+     ledger.balancingCredit?.accountId !== rule.creditAccountId) return null;
+ const debitAccounts = new Set(rule.debitAccountIds);
+ if (debitAccounts.size !== rule.debitAccountIds.length || debitAccounts.has(rule.creditAccountId)) return null;
+
+ const expected = new Map<string, bigint>();
+ for (const entry of fixture.attributions) {
+  const value = satang(entry.suppliedTHB);
+  if (value === null) return null;
+  if (value === 0n) continue;
+  const group = ledgerGroup(entry.projectId === null ? 'OFFICE' : 'PROJECT', entry.projectId);
+  expected.set(group, (expected.get(group) ?? 0n) + value);
+ }
+ const unassignedSatang = BigInt(costs.unassignedSatang);
+ if (unassignedSatang > 0n) expected.set(ledgerGroup('UNASSIGNED', null), unassignedSatang);
+ if (!expected.size || expected.size !== ledger.debitLines.length) return null;
+
+ let debitSatang = 0n;
+ for (const line of ledger.debitLines) {
+  if (!line || !debitAccounts.has(line.accountId) ||
+      (line.kind === 'PROJECT' ? !ledgerIdentity(line.projectId) : line.projectId !== null)) return null;
+  const group = ledgerGroup(line.kind, line.projectId);
+  const amount = satang(line.amountTHB);
+  if (amount === null || expected.get(group) !== amount) return null;
+  expected.delete(group);
+  debitSatang += amount;
+ }
+
+ const creditSatang = satang(ledger.balancingCredit.amountTHB);
+ if (expected.size || creditSatang !== debitSatang ||
+     debitSatang !== BigInt(costs.attributedSatang) + unassignedSatang) return null;
+ return {
+  state: 'SYNTHETIC_PAYROLL_LEDGER_REVIEW_RECONCILED' as const,
+  debitSatang: debitSatang.toString(),
+  creditSatang: creditSatang.toString(),
+  debitLineCount: ledger.debitLines.length,
+  journalPosted: false as const,
+  ...restrictions,
+ };
+}
