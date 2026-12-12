@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {randomUUID as uuid} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {readCompanyPayrollAttendance as read} from '../../dist/hr/hr-payroll-attendance-input.js';
+import {readCompanyPayrollAttendance as read,readCompanyPayrollAttendanceHoldReview as reviewHolds} from '../../dist/hr/hr-payroll-attendance-input.js';
 import {readCompanyPayrollRoster} from '../../dist/hr/hr-payroll-roster.js';
 import {readCurrentAttendanceEvidence} from '../../dist/hr/attendance-evidence.js';
 import {readCompanyPayrollPeriodInputs as readPeriod} from '../../dist/hr/hr-payroll-period-input.js';
@@ -25,7 +25,7 @@ async function fixture(fn){
  CREATE TABLE hr_work_request_revisions(id TEXT,company_id TEXT,request_id TEXT,version INTEGER,operation TEXT,approval_instance_id TEXT,project_id TEXT,employment_revision_id TEXT,reason TEXT);
  CREATE TABLE hr_work_request_days(company_id TEXT,revision_id TEXT,work_date TEXT,leave_portion TEXT,requested_overtime_minutes INTEGER);
  CREATE TABLE approval_instances(id TEXT,company_id TEXT,entity_type TEXT,entity_id TEXT,approval_state TEXT);`);
- let queries=0,details=0,leaveDetails=0,omitLeave=false,denyEmployee=null,denyScope=null,denyLate=false,omit=false,level='serializable',fail=false;
+ let queries=0,details=0,leaveDetails=0,omitLeave=false,denyEmployee=null,denyScope=null,denyLate=false,omit=false,level='serializable',readOnly='on',fail=false;
  function employee(c=companyId,start='2026-01-01',end=null){const employeeId=uuid(),employmentId=uuid(),employmentRevisionId=uuid();db.prepare('INSERT INTO employees VALUES(?,?,1,?)').run(employeeId,c,'PRIVATE NAME');db.prepare('INSERT INTO hr_employments VALUES(?,?,?,1)').run(employmentId,c,employeeId);db.prepare('INSERT INTO hr_employment_revisions VALUES(?,?,?,1,?,?,?)').run(employmentRevisionId,c,employmentId,start,end,'PRIVATE CIPHERTEXT');return {employeeId,employmentRevisionId,employmentId,c};}
  function line(e,{projectId=uuid(),day=period.start,start=480,end=720,state='SUBMITTED',current=true,allocationId=null,batchPeriod=period.start}={}){
   let batch=db.prepare('SELECT * FROM hr_attendance_batches WHERE company_id=? AND scope_key=? AND period_start=?').get(e.c,projectId??'OFFICE',batchPeriod);
@@ -38,7 +38,7 @@ async function fixture(fn){
  function revision(e,start,end=null){const old=db.prepare('SELECT current_version FROM hr_employments WHERE id=?').get(e.employmentId).current_version,version=old+1,employmentRevisionId=uuid();db.prepare('UPDATE hr_employments SET current_version=? WHERE id=?').run(version,e.employmentId);db.prepare('INSERT INTO hr_employment_revisions VALUES(?,?,?,?,?,?,?)').run(employmentRevisionId,e.c,e.employmentId,version,start,end,'PRIVATE CIPHERTEXT');return {...e,employmentRevisionId};}
  function leave(e,{projectId=uuid(),day=period.start,state='APPROVED',operation='REQUEST',requestId=uuid(),version=1,kind='LEAVE',portion='FULL_DAY'}={}){const requestRevisionId=uuid(),approvalId=uuid();if(version===1)db.prepare('INSERT INTO hr_work_requests VALUES(?,?,?,?,?)').run(requestId,e.c,e.employeeId,kind,version);else db.prepare('UPDATE hr_work_requests SET current_version=? WHERE id=?').run(version,requestId);db.prepare('INSERT INTO hr_work_request_revisions VALUES(?,?,?,?,?,?,?,?,?)').run(requestRevisionId,e.c,requestId,version,operation,approvalId,projectId,e.employmentRevisionId,'PRIVATE LEAVE REASON');db.prepare('INSERT INTO hr_work_request_days VALUES(?,?,?,?,NULL)').run(e.c,requestRevisionId,day,portion);db.prepare('INSERT INTO approval_instances VALUES(?,?,?,?,?)').run(approvalId,e.c,'HR_WORK_REQUEST_REVISION',requestRevisionId,state);return {requestId,requestRevisionId,approvalId,projectId};}
  function ot(l){const {batchId,revisionId,version,lineId}=l;members.push({scope:{companyId,employeeId:l.employeeId,projectId:l.projectId},rows:[{requestRevisionId:uuid(),actualEvidenceId:uuid(),employmentRevisionId:l.employmentRevisionId,workDate:l.workDate,recordedActualMinutes:0,attendancePins:[{batchId,revisionId,version,lineId}]}]});}
- const tx={$queryRaw:async(parts,...values)=>{assert.equal(db.isTransaction,true);let sql=parts.join('?');if(sql.includes('current_setting'))return [{level}];assert.doesNotMatch(sql,/employee_name|ciphertext|reason|pay_basis/i);const leaveDetail=sql.includes('leavePortion');if(leaveDetail)leaveDetails++;const detail=sql.includes('recordedMinutes');if(detail)details++;else if(sql.includes('hr_attendance_batches'))queries++;
+ const tx={$queryRaw:async(parts,...values)=>{assert.equal(db.isTransaction,true);let sql=parts.join('?');if(sql.includes('current_setting'))return [{level,...(sql.includes('transaction_read_only')?{readOnly}:{})}];assert.doesNotMatch(sql,/employee_name|ciphertext|reason|pay_basis/i);const leaveDetail=sql.includes('leavePortion');if(leaveDetail)leaveDetails++;const detail=sql.includes('recordedMinutes');if(detail)details++;else if(sql.includes('hr_attendance_batches'))queries++;
   sql=sql.replace(/CAST\(\? AS (uuid|date)\)/g,'?').replace("to_char(l.work_date, 'YYYY-MM-DD')",'l.work_date');
   const result=db.prepare(sql).all(...values);if(sql.includes('FROM employees e'))return result.map(r=>({...r,isActive:r.isActive===1}));return (detail&&omit)||(leaveDetail&&omitLeave)?result.slice(1):result;
  }};
@@ -48,8 +48,12 @@ async function fixture(fn){
  async function readInputs(t){assert.equal(t,tx);const roster=await readCompanyPayrollRoster(t,company,period.start,authorizeEmployee,readOt);const attendance=await read(t,company,period.start,roster,authorizeEmployee,authorizeMember,s=>readCurrentAttendanceEvidence(t,s));return readPeriod(t,company,period.start,attendance,authorizeEmployee,authorizeMember);}
  async function runWork(work){db.exec('BEGIN');try{const result=await work(tx);if(fail){fail=false;throw Error('PRIVATE FAILURE');}db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}
  const run=()=>runWork(readInputs),actorId=uuid(),command={requestId:uuid(),actorId,scope:company,periodStart:period.start};
+ const review=(holds,pin,reviewActor=actorId)=>runWork(async t=>{
+  const roster=await readCompanyPayrollRoster(t,company,period.start,authorizeEmployee,readOt);
+  return reviewHolds(t,company,period.start,roster,authorizeEmployee,authorizeMember,s=>readCurrentAttendanceEvidence(t,s),reviewActor,holds,pin);
+ });
  const workflow=create(runWork,async(t,actor,s)=>t===tx&&actor===actorId&&s.companyId===companyId,readInputs);
- try{await fn({db,companyId,employee,revision,leave,line,ot,members,run,runWork,readInputs,workflow,command,fail(){fail=true;},stats:()=>({queries,details,leaveDetails}),omitLeave(v){omitLeave=v;},denyEmployee(v){denyEmployee=v;},denyScope(v){denyScope=v;},denyLate(v){denyLate=v;},omit(v){omit=v;},isolation(v){level=v;}});}finally{workflow.close();db.close();}
+ try{await fn({db,companyId,employee,revision,leave,line,ot,members,run,runWork,readInputs,workflow,command,review,readOnly(v){readOnly=v;},fail(){fail=true;},stats:()=>({queries,details,leaveDetails}),omitLeave(v){omitLeave=v;},denyEmployee(v){denyEmployee=v;},denyScope(v){denyScope=v;},denyLate(v){denyLate=v;},omit(v){omit=v;},isolation(v){level=v;}});}finally{workflow.close();db.close();}
 }
 test('period date windows include historical, partial, ended and future employment without choosing eligibility; exact leave population and raw state',()=>fixture(async f=>{
  const a=f.employee(f.companyId,'2026-11-01','2026-12-07'),b=f.revision(a,'2026-12-08'),c=f.employee(f.companyId,'2026-12-16'),d=f.employee(f.companyId,'2026-01-01','2026-11-30'),e=f.employee(),foreign=f.employee(uuid());
@@ -490,3 +494,37 @@ test('documents exact overlap spans and independently verifies every held attend
  const changedReference=[{...holds[0],reference:'different review'},...holds.slice(1)];
  assert.equal(reconcileSyntheticPayrollAttendanceHolds(draft,changedReference,receipt.reviewPin),null);
 });
+
+test('canonical attendance overlap review returns only an exact held-source receipt, never readiness',()=>fixture(async f=>{
+ const e=f.employee();
+ const a=f.line(e,{projectId:null,start:480,end:600});
+ const b=f.line(e,{start:510,end:570});
+ const c=f.line(e,{start:540,end:620});
+ const d=f.line(e,{start:750,end:810});
+ const holds=[a,b,c].map(({lineId,revisionId})=>({lineId,revisionId,reference:'fixture source hold'}));
+ assert.equal((await f.run()).state,'HOLD');
+ const receipt=await f.review(holds);
+ assert.deepEqual(receipt,{
+  state:'SYNTHETIC_CANONICAL_ATTENDANCE_HOLD_REVIEW_ONLY',
+  overlappingDays:1,heldSources:3,overlappingClockMinutes:90,duplicateObservedMinutes:120,reviewPin:receipt.reviewPin,
+  payableInputVerified:false,sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false,postingAuthorized:false,
+ });
+ assert.match(receipt.reviewPin,/^[a-f0-9]{64}$/);
+ assert.doesNotMatch(JSON.stringify(receipt),/PRIVATE|fixture source hold/);
+ for(const source of [a,b,c,d])assert.ok(!JSON.stringify(receipt).includes(source.lineId));
+ assert.deepEqual(await f.review(holds.toReversed(),receipt.reviewPin),receipt);
+ for(const invalid of [holds.slice(1),[...holds,holds[0]], [...holds,{lineId:d.lineId,revisionId:d.revisionId,reference:'unrelated'}],
+  [{...holds[0],revisionId:uuid()},...holds.slice(1)]])assert.equal(await f.review(invalid),null);
+ assert.equal(await f.review(holds,receipt.reviewPin,uuid()),null);
+ assert.equal(await f.review([{...holds[0],reference:'different'},...holds.slice(1)],receipt.reviewPin),null);
+ f.readOnly('off');assert.equal(await f.review(holds),null);f.readOnly('on');
+ f.isolation('read committed');assert.equal(await f.review(holds),null);f.isolation('serializable');
+ f.denyScope(e.employeeId);assert.equal(await f.review(holds),null);f.denyScope(null);
+ f.denyEmployee(e.employeeId);assert.equal(await f.review(holds),null);f.denyEmployee(null);
+ f.omit(true);assert.equal(await f.review(holds),null);f.omit(false);
+ f.db.prepare('UPDATE hr_attendance_lines SET start_minute=?,end_minute=? WHERE id=?').run(481,601,a.lineId);
+ assert.equal(await f.review(holds,receipt.reviewPin),null);
+ assert.ok(await f.review(holds));
+ assert.equal((await f.run()).state,'HOLD');
+ process.env.NODE_ENV='production';try{assert.equal(await f.review(holds),null);}finally{process.env.NODE_ENV='test';}
+}));
