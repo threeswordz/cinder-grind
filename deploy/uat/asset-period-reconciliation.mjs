@@ -272,3 +272,95 @@ export function reconcileSyntheticDepreciationRegisterReview(evidence, periodDec
     recognitionAuthorized: false, depreciationCalculated: false, postingAuthorized: false, journalPosted: false,
   };
 }
+
+function reconcileAssetLedgerLines(companyId, periodDecisions, fixture, register) {
+  if (!fixture || fixture.fixture !== 'DISPOSABLE_ASSET_LEDGER_REVIEW_ONLY' ||
+      fixture.companyId !== companyId || !id(fixture.reviewReference) ||
+      !Array.isArray(fixture.mappings) || fixture.mappings.length > 100 ||
+      !Array.isArray(fixture.lines) || fixture.lines.length > 20000) return hold();
+
+  const mappings = new Map();
+  for (const mapping of fixture.mappings) {
+    if (!mapping || !id(mapping.equipmentId) || mappings.has(mapping.equipmentId) ||
+        !id(mapping.revisionId) || !id(mapping.approvalReference) ||
+        !id(mapping.expenseAccountId) || !id(mapping.accumulatedAccountId) ||
+        mapping.expenseAccountId === mapping.accumulatedAccountId) return hold();
+    mappings.set(mapping.equipmentId, mapping);
+  }
+
+  const usedMappings = new Set();
+  const expected = new Map();
+  let allocated = 0n;
+  for (const { periodId, decisions } of periodDecisions) {
+    for (const decision of decisions) {
+      if (decision.kind === 'HOLD') continue;
+      const mapping = mappings.get(decision.equipmentId);
+      if (!mapping) return hold();
+      usedMappings.add(decision.equipmentId);
+      const amount = satang(decision.allocation.amountTHB);
+      if (amount === null) return hold();
+      allocated += amount;
+      if (amount === 0n) continue;
+      for (const [side, accountId] of [
+        ['DEBIT', mapping.expenseAccountId], ['CREDIT', mapping.accumulatedAccountId],
+      ]) {
+        const key = JSON.stringify([periodId, decision.equipmentId, side]);
+        if (expected.has(key)) return hold();
+        expected.set(key, {
+          accountId, amount, basisRevisionId: decision.basis.revisionId,
+          allocationApprovalReference: decision.allocation.approvalReference,
+          mappingRevisionId: mapping.revisionId,
+        });
+      }
+    }
+  }
+  if (usedMappings.size !== mappings.size || allocated.toString() !== register.allocatedSatang ||
+      fixture.lines.length !== expected.size) return hold();
+
+  const lines = [];
+  let debit = 0n;
+  let credit = 0n;
+  for (const line of fixture.lines) {
+    if (!line) return hold();
+    const key = JSON.stringify([line.periodId, line.equipmentId, line.side]);
+    const want = expected.get(key);
+    const amount = satang(line.amountTHB);
+    if (!want || amount === null || amount !== want.amount || line.accountId !== want.accountId ||
+        line.basisRevisionId !== want.basisRevisionId ||
+        line.allocationApprovalReference !== want.allocationApprovalReference ||
+        line.mappingRevisionId !== want.mappingRevisionId) return hold();
+    expected.delete(key);
+    if (line.side === 'DEBIT') debit += amount;
+    else credit += amount;
+    lines.push([key, line.accountId, amount.toString(), line.basisRevisionId,
+      line.allocationApprovalReference, line.mappingRevisionId]);
+  }
+  if (expected.size !== 0 || debit !== allocated || credit !== allocated) return hold();
+
+  const mappingPins = [...mappings.values()].map(mapping => [
+    mapping.equipmentId, mapping.revisionId, mapping.approvalReference,
+    mapping.expenseAccountId, mapping.accumulatedAccountId,
+  ]).sort((a, b) => a[0].localeCompare(b[0]));
+  lines.sort((a, b) => a[0].localeCompare(b[0]));
+  return { mappingPins, lines, debitSatang: debit.toString(), creditSatang: credit.toString() };
+}
+
+/** Fixture-only independent ledger evidence; no account inference or posting. */
+export function reconcileSyntheticDepreciationLedgerReview(evidence, periodDecisions, fixture, expectedPin) {
+  if (expectedPin !== undefined && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin))) return hold();
+  const register = reconcileSyntheticDepreciationRegisterReview(evidence, periodDecisions);
+  const result = reconcileAssetLedgerLines(evidence.scope.companyId, periodDecisions, fixture, register);
+  const reviewPin = createHash('sha256').update(JSON.stringify([
+    'ACC06_SYNTHETIC_DEPRECIATION_LEDGER_REVIEW_V1', register.reviewPin,
+    fixture.reviewReference, result.mappingPins, result.lines,
+  ])).digest('hex');
+  if (expectedPin !== undefined && reviewPin !== expectedPin) return hold();
+  return {
+    state: 'SYNTHETIC_DEPRECIATION_LEDGER_REVIEW_ONLY',
+    periodCount: register.periodCount, assetCount: register.assetCount,
+    lineCount: result.lines.length, debitSatang: result.debitSatang,
+    creditSatang: result.creditSatang, reviewPin,
+    recognitionAuthorized: false, depreciationCalculated: false,
+    postingAuthorized: false, journalPosted: false,
+  };
+}
