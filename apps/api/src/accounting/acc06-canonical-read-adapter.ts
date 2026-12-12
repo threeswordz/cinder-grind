@@ -96,11 +96,13 @@ const exactCutoff=(s:unknown):s is string=>typeof s==='string'&&/^\d{4}-\d{2}-\d
 // are obtained in ONE guarded repeatable-read transaction.
 export async function readSyntheticAssetPeriodSources(
  prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,
- companyId:string,cutoff:string,periodIds:readonly string[]=[],
+ companyId:string,cutoff:string,periodIds:readonly string[]=[],ledgerRuleIds:readonly string[]=[],
 ){
  if(process.env.NODE_ENV!=='test'||!id(companyId)||!exactCutoff(cutoff)||
-    !Array.isArray(periodIds)||periodIds.length>100)return periodHold();
+    !Array.isArray(periodIds)||periodIds.length>100||!Array.isArray(ledgerRuleIds)||ledgerRuleIds.length>100)return periodHold();
  const selectedPeriods=[...periodIds];
+ const selectedRules=[...ledgerRuleIds];
+ if(selectedRules.length&&(!selectedPeriods.length||!selectedRules.every(ruleId=>typeof ruleId==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ruleId))||new Set(selectedRules).size!==selectedRules.length))return periodHold();
  if(!selectedPeriods.every(periodId=>typeof periodId==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(periodId))||
     new Set(selectedPeriods).size!==selectedPeriods.length)return periodHold();
  const pinned=pinAccountingAuth(auth);
@@ -150,8 +152,35 @@ export async function readSyntheticAssetPeriodSources(
    orderBy:{id:'asc'},
   });
   if(periods.length!==selectedPeriods.length)return periodHold();
-  return {...evidence,periods:periods.map(period=>({
+  const periodEvidence={...evidence,periods:periods.map(period=>({
    ...period,startDate:iso(period.startDate).slice(0,10),endDate:iso(period.endDate).slice(0,10),
   }))};
+  if(!selectedRules.length)return periodEvidence;
+  // Only explicitly selected disposable rules; no inferred accounting policy.
+  const revisions=await tx.glRuleRevision.findMany({
+   where:{companyId,id:{in:selectedRules},sourceType:'SYNTHETIC_GENERAL',evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY'},
+   select:{id:true,ruleCode:true,version:true,syntheticMapping:true},orderBy:{id:'asc'},
+  });
+  if(revisions.length!==selectedRules.length)return periodHold();
+  const accountIds=new Set<string>();
+  const rules=revisions.map(revision=>{
+   const mapping=revision.syntheticMapping;
+   if(!/^SYNTHETIC(?:-[A-Z0-9-]+)?$/.test(revision.ruleCode)||!Number.isSafeInteger(revision.version)||revision.version<1||
+      !mapping||typeof mapping!=='object'||Array.isArray(mapping)||Object.keys(mapping).length!==2||
+      !Array.isArray(mapping.debitAccountIds)||mapping.debitAccountIds.length!==1||
+      !Array.isArray(mapping.creditAccountIds)||mapping.creditAccountIds.length!==1)return periodHold();
+   const expenseAccountId=mapping.debitAccountIds[0],accumulatedAccountId=mapping.creditAccountIds[0];
+   if(typeof expenseAccountId!=='string'||typeof accumulatedAccountId!=='string'||
+      ![expenseAccountId,accumulatedAccountId].every(value=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value))||
+      expenseAccountId===accumulatedAccountId)return periodHold();
+   accountIds.add(expenseAccountId);accountIds.add(accumulatedAccountId);
+   return {id:revision.id,ruleCode:revision.ruleCode,version:revision.version,expenseAccountId,accumulatedAccountId};
+  });
+  const accounts=await tx.glAccount.findMany({
+   where:{companyId,id:{in:[...accountIds]},isActive:true},
+   select:{id:true,code:true,accountType:true},orderBy:{id:'asc'},
+  });
+  if(accounts.length!==accountIds.size||accounts.some(account=>!/^SYN-[A-Z0-9-]+$/.test(account.code)))return periodHold();
+  return {...periodEvidence,ledgerSource:{companyId,rules,accounts}};
  });
 }
