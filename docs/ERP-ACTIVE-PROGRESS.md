@@ -1,5 +1,9 @@
 # Construction ERP — live countdown to 0 hours
 
+## 12 Dec 2026 SGT — HR-04 attendance review staged
+
+**508h → 508h**, 8h to 500h. [PR #514 CI](https://github.com/threeswordz/cinder-grind/actions/runs/48978811121) plan 5/5, validation 34/46 observed steps passed, historical predecessor rehearsal running. [Consolidated nine-path successor](https://github.com/threeswordz/cinder-grind/commit/28739c0bb0dd0b510012ab69ac41071b97d4a80d) includes ACC-06 and an isolated canonical HR-04 overlap hold review, keeping normal payroll overlap rejection intact. Exact attendance module blob transpiled in Node 22; 22/22 isolated checks passed with synthetic query and copied helper adapters. Full repository typecheck, owned PostgreSQL and source pin readback pending. [Coordination evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652687984). No additional CI, operational activation, production or forecast retirement.
+
 ## 12 Dec 2026 SGT — PR #514 recovery gate passes; canonical asset ledger staged
 
 **508h → 508h**, 8h to 500h, no retirement before integration. [Exact PR #514 run](https://github.com/threeswordz/cinder-grind/actions/runs/48978811121) passes plan, source-integrity, workspace and bounded Finance/HR recovery/launch delta; remaining validation running. [Five-path staged ACC-06 successor](https://github.com/threeswordz/cinder-grind/commit/c14656fb42e08a3fbfd401e7a0af78bf9f71dcac) now binds synthetic asset ledger reviews to selected stored rule revisions and active accounts in the same guarded read transaction. Native regression cases written, 20/20 adapted isolated V8 pure-source cases passed, exact pins updated. Native build/DB execution and governed admission pending. [Coordination evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652356374). No production, operational posting, duplicate CI or Mac validation.
