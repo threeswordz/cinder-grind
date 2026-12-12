@@ -1,6 +1,8 @@
 import {createHash} from 'node:crypto';
 import type {Prisma} from '@prisma/client';
 import type {AuthenticatedUserContext} from '../auth/auth.types';
+import {receivableBasis} from '../finance/client-billing-receivable-contract';
+import {verifiedBillingConfirmationIds} from '../finance/client-billing-selected-confirmation';
 import {accountingReadActor,accountingReadTransaction,pinAccountingAuth,type AccountingReadClient,type AccountingProjectAccess} from './acc02-canonical-read-adapter';
 
 type Kind='SUPPLIER_INVOICE'|'CLIENT_INVOICE'|'PAYMENT';
@@ -11,6 +13,10 @@ const uuid=(s:unknown):s is string=>typeof s==='string'&&/^[0-9a-f]{8}(?:-[0-9a-
 const exact=(s:unknown):s is string=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(s)&&Number.isFinite(Date.parse(s.slice(0,23)+'Z'))&&new Date(s.slice(0,23)+'Z').toISOString()===s.slice(0,23)+'Z';
 const day=(s:unknown):s is string=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
 const approvalPermission=(kind:Kind)=>kind==='SUPPLIER_INVOICE'?'finance.supplier_invoice.view':kind==='CLIENT_INVOICE'?'finance.ar.view':'finance.payment.view';
+const observationLimits={
+ taxPointEstablished:false,taxBaseEstablished:false,taxDocumentVerified:false,
+ settlementVerified:false,postingAuthorized:false,filingAuthorized:false,
+} as const;
 
 function pinTaxSelection(input: Selection, companyId: string): Selection {
  if (!input || input.fixture !== 'DISPOSABLE_TAX_SOURCE_ONLY' ||
@@ -20,8 +26,8 @@ function pinTaxSelection(input: Selection, companyId: string): Selection {
 }
 
 // A selected source observation, not a tax invoice, tax point or settlement.
-// Deliberately holds ISSUED, cancelled and subcontract variants until their
-// distinct evidence contracts are admitted. No public route or DI registration.
+// Legacy approval and confirmed billing issuance use their own evidence.
+// Cancelled and subcontract sources remain outside this disposable path.
 export async function readSyntheticTaxSource(prisma:AccountingReadClient,access:AccountingProjectAccess,request:AuthenticatedUserContext,input:Selection){
  if (process.env.NODE_ENV !== 'test') return hold();
  const auth = pinAccountingAuth(request);
@@ -57,7 +63,9 @@ async function readTaxObservation(tx: Prisma.TransactionClient, access: Accounti
   await access.assertAccess(actor,projectId,tx);
   const rows=await readRows(tx,selection);
   const row=rows[0];
-  if(rows.length!==1||!row||row.id!==sourceId||row.companyId!==companyId||row.projectId!==projectId||row.state!=='APPROVED'||row.currencyCode!=='THB'||row.cancelled!==false||!uuid(row.approvalInstanceId)||!uuid(row.creatorId)||!uuid(row.approverId)||row.creatorId===row.approverId||!exact(row.updatedAtExact)||!exact(row.approvedAtExact)||!day(row.sourceDate)||typeof row.amount!=='string'||!/^(0|[1-9]\d{0,15})\.\d{2}$/.test(row.amount)||row.amount==='0.00')return hold();
+  if(rows.length!==1||!row||row.id!==sourceId||row.companyId!==companyId||row.projectId!==projectId||row.currencyCode!=='THB'||row.cancelled!==false||!uuid(row.creatorId)||!exact(row.updatedAtExact)||!day(row.sourceDate)||typeof row.amount!=='string'||!/^(0|[1-9]\d{0,15})\.\d{2}$/.test(row.amount)||row.amount==='0.00')return hold();
+  if(sourceKind==='CLIENT_INVOICE'&&row.state==='ISSUED')return readIssuedBillingObservation(tx,row);
+  if(row.state!=='APPROVED'||!uuid(row.approvalInstanceId)||!uuid(row.approverId)||row.creatorId===row.approverId||!exact(row.approvedAtExact))return hold();
   if(sourceKind==='SUPPLIER_INVOICE'){
    if(!uuid(row.supplierId)||row.customerId!==null||row.subcontractorId!==null||row.direction!==null)return hold();
    const allowed=await tx.$queryRaw<{allowed:boolean}[]>`SELECT public.xp_finance_invoice_legacy_allowed(${sourceId}::uuid,${companyId}::uuid,${projectId}::uuid,${row.supplierId}::uuid) AS allowed`;
@@ -74,8 +82,36 @@ async function readTaxObservation(tx: Prisma.TransactionClient, access: Accounti
   const action=actions[0];
   if(actions.length!==1||!action||!uuid(action.id)||action.approvalInstanceId!==approval.id||action.actionByUserId!==row.approverId||action.actionByUser.id!==row.approverId||action.actionByUser.companyId!==companyId||action.actionAt.toISOString()!==row.approvedAtExact.slice(0,23)+'Z')return hold();
   const sourceRevisionId=createHash('sha256').update(JSON.stringify(['ACC05_SOURCE_V1',companyId,projectId,sourceKind,sourceId,row.updatedAtExact,row.approvedAtExact,row.amount,row.sourceDate,row.direction,row.supplierId,row.customerId,approval.id,approval.approvalWorkflowId,approval.currentStepNo,approval.completedAt.toISOString(),action.id])).digest('hex');
-  return {companyId,projectId,sourceKind,sourceId,sourceRevisionId,sourceState:'APPROVED' as const,currencyCode:'THB' as const,recordedAmount:row.amount,recordedDate:row.sourceDate,direction:row.direction,sourceApprovalCorroborated:true as const,taxPointEstablished:false as const,taxBaseEstablished:false as const,taxDocumentVerified:false as const,settlementVerified:false as const,postingAuthorized:false as const,filingAuthorized:false as const};
+  return {companyId,projectId,sourceKind,sourceId,sourceRevisionId,sourceState:'APPROVED' as const,currencyCode:'THB' as const,recordedAmount:row.amount,recordedDate:row.sourceDate,direction:row.direction,sourceApprovalCorroborated:true as const,...observationLimits};
 }
+
+async function readIssuedBillingObservation(tx:Prisma.TransactionClient,row:Row){
+ const {id:sourceId,companyId,projectId,customerId}=row;
+ if(!uuid(customerId)||row.approvalInstanceId!==null||row.approverId!==null||row.approvedAtExact!==null)return hold();
+ const invoice=await tx.clientInvoice.findFirst({
+  where:{id:sourceId,companyId,projectId,customerId,state:'ISSUED',currencyCode:'THB'},
+  select:{id:true,companyId:true,projectId:true,customerId:true,state:true,currencyCode:true,approvalInstanceId:true,
+   billingIssuances:{take:2,select:{id:true,companyId:true,projectId:true,clientInvoiceId:true,confirmationId:true,
+    issuedByUserId:true,snapshotHash:true,confirmation:{select:{id:true,companyId:true,projectId:true,clientInvoiceId:true,confirmedByUserId:true,snapshotHash:true}}}}},
+ });
+ if(!invoice)return hold();
+ const verified=await verifiedBillingConfirmationIds(tx,companyId,projectId,[sourceId]);
+ const audits=await tx.auditLog.findMany({
+  where:{companyId,entityType:'CLIENT_INVOICE',entityId:sourceId,action:'BILLING_ISSUED'},take:2,
+  select:{id:true,companyId:true,entityType:true,entityId:true,action:true,actorUserId:true,newValues:true},
+ });
+ if(receivableBasis({...invoice,billingConfirmationVerified:verified.has(sourceId),billingIssuanceAudits:audits})!=='CONFIRMED_ISSUED')return hold();
+ const issuance=invoice.billingIssuances[0], audit=audits[0];
+ if(!issuance?.confirmation||!audit)return hold();
+ const sourceRevisionId=createHash('sha256').update(JSON.stringify([
+  'ACC05_ISSUED_BILLING_SOURCE_V1',companyId,projectId,sourceId,customerId,row.updatedAtExact,row.amount,row.sourceDate,
+  issuance.id,issuance.confirmationId,issuance.issuedByUserId,issuance.confirmation.confirmedByUserId,issuance.snapshotHash,audit.id,
+ ])).digest('hex');
+ return {companyId,projectId,sourceKind:'CLIENT_INVOICE' as const,sourceId,sourceRevisionId,sourceState:'ISSUED' as const,
+  currencyCode:'THB' as const,recordedAmount:row.amount,recordedDate:row.sourceDate,direction:null,
+  sourceApprovalCorroborated:false as const,sourceIssuanceCorroborated:true as const,...observationLimits};
+}
+
 async function readRows(tx:Prisma.TransactionClient,s:Selection):Promise<Row[]>{
  const {companyId,projectId,sourceId}=s;
  // Fixed SQL branches, bound IDs and exact timestamp precision. No dynamic table

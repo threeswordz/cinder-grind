@@ -802,8 +802,11 @@ const successorReviewBlobs = {
   'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': '4edfaaab531e79a0928abf5a7245ddb086d1a639',
   'deploy/uat/asset-period-reconciliation.mjs': '7a62acbe0a7c476b25b31645e9894ce0a4001bbf',
   'deploy/uat/asset-period-reconciliation.test.mjs': '1411493e7baddb2572a08b318c42d35b73f15227',
-  'deploy/uat/tax-source-binding.mjs': 'a4117e89c535d452b626f3fd12b49f6b8d5492fd',
-  'deploy/uat/tax-source-binding.test.mjs': 'e3e17ad28937705e32cad9f413d4c02b6810bf69',
+  'deploy/uat/tax-source-binding.mjs': '19f9724139f1e6f2ee5cacc54b094cce82fd2ad4',
+  'deploy/uat/tax-source-binding.test.mjs': '4a5158914cb2e0a5dca9c5df4addb34289ab6cf2',
+  'apps/api/src/accounting/acc05-synthetic-tax-source.ts': '7165c30b5903dd774ce64490aadfc26c12af0905',
+  'deploy/uat/acc03-billing-r15-callsite-native.test.mjs': 'a9b0c2655aaafb38db99041c62cca87eb6009450',
+  'deploy/uat/tax-evidence.mjs': '272666425697ab3172fc31e824be4155e010b54d',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

@@ -25,6 +25,7 @@ async function verifyConsumerIntegrity({db,f,require,access,audit,confirmation,i
  const {ApprovalService}=require('./dist/approval/approval.service.js');
  const {NumberSequenceService}=require('./dist/administration/number-sequence.service.js');
  const {Prisma}=require('@prisma/client');
+ const {readSyntheticTaxSource}=require('./dist/accounting/acc05-synthetic-tax-source.js');
  const ar=new ClientInvoiceService(db,access,new ApprovalService(db),audit,new NumberSequenceService(db));
  const payments=new PaymentService(db,access,new ApprovalService(db),audit,new NumberSequenceService(db));
  const context={auth:f.auth},issuerContext={auth:f.issuerAuth};
@@ -47,6 +48,20 @@ async function verifyConsumerIntegrity({db,f,require,access,audit,confirmation,i
  assert.ok(csv.includes('90071992547409.94,0.00,90071992547409.94'));
  assert.ok(!csv.includes(selected.snapshotHash));
  assert.equal((await payments.options(f.auth,f.project.id)).clientInvoices[0].id,f.invoice.id);
+ const taxSelection={fixture:'DISPOSABLE_TAX_SOURCE_ONLY',companyId:f.company.id,projectId:f.project.id,
+  sourceKind:'CLIENT_INVOICE',sourceId:f.invoice.id};
+ const readTax=()=>readSyntheticTaxSource(db,access,f.auth,taxSelection);
+ const tax=await readTax();
+ assert.equal(tax.sourceState,'ISSUED');
+ assert.equal(tax.recordedAmount,'90071992547409.94');
+ assert.equal(tax.recordedDate,'2026-12-03');
+ assert.equal(tax.sourceIssuanceCorroborated,true);
+ assert.equal(tax.sourceApprovalCorroborated,false);
+ assert.equal(tax.taxPointEstablished,false);
+ assert.equal(tax.postingAuthorized,false);
+ assert.match(tax.sourceRevisionId,/^[a-f0-9]{64}$/);
+ assert.deepEqual(await readTax(),tax);
+ await assert.rejects(readSyntheticTaxSource(db,access,f.auth,{...taxSelection,companyId:randomUUID()}),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
  const draft=async n=>db.payment.create({data:{
   companyId:f.company.id,projectId:f.project.id,customerId:f.customer.id,paymentDirection:'INBOUND',
   paymentNumber:'PAY2612-'+String(n).padStart(3,'0'),paymentDate:date('2026-12-03'),
@@ -63,6 +78,7 @@ async function verifyConsumerIntegrity({db,f,require,access,audit,confirmation,i
  const exportCount=()=>db.auditLog.count({where:{companyId:f.company.id,entityId:f.project.id,action:'EXPORT_ACCOUNTS_RECEIVABLE'}});
  const beforeExports=await exportCount();
  await assert.rejects(ar.accountsReceivable(f.auth,f.project.id),invalid('AR_ISSUANCE_INTEGRITY_HOLD'));
+ await assert.rejects(readTax(),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
  await assert.rejects(ar.exportAccountsReceivable(context,f.project.id),invalid('AR_ISSUANCE_INTEGRITY_HOLD'));
  assert.equal(await exportCount(),beforeExports);
  await assert.rejects(payments.options(f.auth,f.project.id),invalid('PAYMENT_CLIENT_TARGET_INVALID'));

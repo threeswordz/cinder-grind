@@ -27,6 +27,24 @@ test('source pins reject mismatched identity, revision, scope, amount, date and 
  for(const patch of [{projectId:sourceId},{sourceId:projectId},{sourceRevisionId:'b'.repeat(64)},{expectedRecordedAmount:'123.46'},{expectedRecordedDate:'2026-01-03'},{expectedDirection:'OUTBOUND'},{sourceState:'DRAFT'},{currencyCode:'USD'}])deny([rule],[source],[{...fact,...patch}]);
  const w=fixture('WHT_OUT');deny([w.rule],[{...w.source,direction:'INBOUND'}],[w.fact]);
 });
+test('confirmed issuance supports output evidence while preserving the distinct approval path',()=>{
+ const {source,rule,fact}=fixture('OUTPUT_VAT');
+ const issued={...source,sourceState:'ISSUED',sourceApprovalCorroborated:false,sourceIssuanceCorroborated:true};
+ const issuedFact={...fact,sourceState:'ISSUED'};
+ const review=prepareSyntheticTaxEvidenceReview(scope,[rule],[issued],[issuedFact]);
+ assert.equal(review.totals.OUTPUT_VAT.grossSatang,'10700');
+ assert.equal(review.statutoryCalculation,false);
+ assert.equal(review.taxPointEstablished,false);
+ assert.equal(review.filingAuthorized,false);
+ assert.notEqual(review.reviewPin,prepareSyntheticTaxEvidenceReview(scope,[rule],[source],[fact]).reviewPin);
+ assert.equal(verifySyntheticTaxEvidenceReview(scope,[rule],[issued],[issuedFact],review.reviewPin).selectedSourceCount,1);
+ deny([rule],[{...issued,sourceIssuanceCorroborated:false}],[issuedFact]);
+ deny([rule],[{...issued,sourceApprovalCorroborated:true}],[issuedFact]);
+ deny([rule],[issued],[fact]);
+ const inbound=fixture('WHT_IN');
+ deny([inbound.rule],[{...inbound.source,sourceState:'ISSUED',sourceApprovalCorroborated:false,sourceIssuanceCorroborated:true}],
+  [{...inbound.fact,sourceState:'ISSUED'}]);
+});
 test('duplicate and unused sources, missing observation, and foreign Company fail closed',()=>{
  const {rule,source,fact}=fixture();deny([rule],[source,source],[fact]);deny([rule],[source],[]);deny([rule],[],[fact]);deny([rule],[{...source,companyId:projectId}],[fact]);
  const r=run(scope,[rule],[source],[fact,{...fact}]);assert.equal(r.uniqueCount,1);assert.equal(r.replayCount,1);
