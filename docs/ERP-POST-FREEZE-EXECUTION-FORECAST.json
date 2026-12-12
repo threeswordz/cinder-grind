@@ -214,7 +214,7 @@
         "tree": null,
         "pathsChanged": 11,
         "retiredHours": 0,
-        "status": "DRAFT_CORRECTED_HEAD_HISTORICAL_REHEARSAL_RUNNING",
+        "status": "FULL_CI_PASS_INDEPENDENT_DEC022_RUNNING",
         "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48978811121",
         "previousTree": "067e33071a13bb2f231966922978db6d468f44de",
         "previousHead": "6ccfb11793eaf1caa46f759dd19921454949b45d",
@@ -232,7 +232,11 @@
           }
         ],
         "focusedChromiumAssertions": 8,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652687984"
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652770787",
+        "fullRunStatus": "PASS",
+        "fullValidationSteps": 47,
+        "independentReview": "RUNNING",
+        "independentReviewReceipt": "https://github.com/threeswordz/cinder-grind/pull/514#issuecomment-7652767269"
       },
       "admittedFromStaging": {
         "branch": "work-hr-payroll-review-evidence-20261212",
@@ -266,7 +270,9 @@
         "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652687984",
         "isolatedNodeAttendanceChecks": 22,
         "sourcePinCount": 20,
-        "sourcePinReadbackPending": true
+        "sourcePinReadbackPending": false,
+        "sourcePinReadbackPassed": 20,
+        "sourcePinReadbackEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652723729"
       },
       "previousCandidate": {
         "number": 513,
@@ -286,7 +292,7 @@
         "remainingHours": 508,
         "newlyRetiredHours": 0,
         "gap": 8,
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652687984"
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652770787"
       }
     }
   },
