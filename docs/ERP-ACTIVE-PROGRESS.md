@@ -1,5 +1,9 @@
 # Construction ERP — live countdown to 0 hours
 
+## 12 Dec 2026 SGT — PR #514 recovery gate passes; canonical asset ledger staged
+
+**508h → 508h**, 8h to 500h, no retirement before integration. [Exact PR #514 run](https://github.com/threeswordz/cinder-grind/actions/runs/48978811121) passes plan, source-integrity, workspace and bounded Finance/HR recovery/launch delta; remaining validation running. [Five-path staged ACC-06 successor](https://github.com/threeswordz/cinder-grind/commit/c14656fb42e08a3fbfd401e7a0af78bf9f71dcac) now binds synthetic asset ledger reviews to selected stored rule revisions and active accounts in the same guarded read transaction. Native regression cases written, 20/20 adapted isolated V8 pure-source cases passed, exact pins updated. Native build/DB execution and governed admission pending. [Coordination evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652356374). No production, operational posting, duplicate CI or Mac validation.
+
 ## 12 Dec 2026 SGT — PR #514 corrected; forecast unchanged
 
 **508h → 508h**, 8h to 500h, zero new retirement. 457h packages plus 51h reserve. PR #514's original CI failed on an existing invoice input locator; focused Chromium correction passed 8 relevant assertions. The following run stopped at the exact source gate because two blob pins had not been refreshed. Both pins are corrected and preserved in [candidate `a8e5d5b`](https://github.com/threeswordz/cinder-grind/commit/a8e5d5b8329681ee0c5e155131e29f005ad458f9); [automatic exact-head validation](https://github.com/threeswordz/cinder-grind/actions/runs/48978811121) running. Full application browser pass remains pending. [Coordination correction](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7652267960).
