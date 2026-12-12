@@ -232,6 +232,21 @@
         "status": "STAGED_LOCALLY_VALIDATED",
         "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7648909390",
         "previousHead": "1ae2e4d14770d6318422e0125fcce6f614d41a8f"
+      },
+      "stagedAfterActiveCandidate": {
+        "branch": "work-hr-payroll-review-evidence-20261212",
+        "head": "f80c88de01e92728b98d52ceacffe5598a140f6c",
+        "tree": "8211c275e94c8fbde1c9564d1edba1179776c03d",
+        "base": "234ec432c2cd41ebf0d1a8dc95b8fab1c7785fa4",
+        "pathsChanged": 9,
+        "packages": [
+          "HR-04",
+          "ACC-06",
+          "ACC-07"
+        ],
+        "retiredHours": 0,
+        "status": "STAGED_LOCALLY_VALIDATED",
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7651253856"
       }
     }
   },

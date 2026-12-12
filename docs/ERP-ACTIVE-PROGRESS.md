@@ -8,6 +8,8 @@
 
 [Draft PR #513](https://github.com/threeswordz/cinder-grind/pull/513) preserves all 14 staged paths on the new base. [Hosted validation](https://github.com/threeswordz/cinder-grind/actions/runs/48971217660) has started. Independent review, exact Owner authorization and DEC-053 follow before the next retirement.
 
+[Staged follow-on](https://github.com/threeswordz/cinder-grind/commit/f80c88de01e92728b98d52ceacffe5598a140f6c) adds explicit attendance holds, current payroll and GL review evidence, and cumulative asset basis checks. Focused and owned PostgreSQL validation passed. [Source and scope details](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7651253856).
+
 ## 12 Dec 2026 SGT — PR #511 integrated, PR #512 admitted
 
 **527.25h → 520.25h** after 7h of evidence-backed remaining work retirement. **20.25h** to 500h, with 469.25h in packages and a 51h reserve. HR **80.75h → 79.25h** and Accounting **191h → 185.5h**.
