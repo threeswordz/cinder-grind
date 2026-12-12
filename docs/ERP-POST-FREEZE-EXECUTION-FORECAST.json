@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-11",
+  "date": "2026-12-12",
   "acceleratedDeliveryCheckpoint": {
     "date": "2026-12-11",
     "timeZone": "Asia/Singapore",
@@ -88,8 +88,8 @@
         "financeNativePostgres17_11": "PASS",
         "clientInvoiceNativePostgres17_11": "PASS"
       },
-      "hostedAssetProposal": "RUNNING_IN_FULL_PR_CI",
-      "releaseStatus": "DRAFT_FULL_CI_RUNNING",
+      "hostedAssetProposal": "PASS_ON_PREVIOUS_HEAD_NEW_EXACT_CI_RUNNING",
+      "releaseStatus": "DRAFT_CORRECTED_HEAD_FULL_CI_RUNNING",
       "technicalEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7624776502",
       "commitsAhead": 7,
       "pathsChanged": 17,
@@ -97,15 +97,44 @@
         "number": 511,
         "url": "https://github.com/threeswordz/cinder-grind/pull/511",
         "branch": "work-hr04-acc07-integrated-20261211",
-        "head": "94c93a463513d1329a458d86a2f0ed7cf6d6cda5",
+        "head": "58ebfa22b2fe330d1926e4a7d0ab68423c9d086a",
         "base": "e445c754108ae018e406046b67d96060e9ed5821",
-        "tree": "b2f2695f5bebf795844fd91e7ca2b284cff1498c",
-        "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48816366965",
-        "status": "DRAFT_FULL_CI_RUNNING",
-        "pathsChanged": 17,
-        "hostedAssetProposal": "RUNNING_IN_FULL_PR_CI",
-        "retiredHours": 0
+        "tree": "1df46617d6e7a1d91f528445c7965d5b30b51a65",
+        "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48908104900",
+        "status": "DRAFT_CORRECTED_HEAD_FULL_CI_RUNNING",
+        "pathsChanged": 18,
+        "hostedAssetProposal": "PASS_ON_PREVIOUS_HEAD_NEW_EXACT_CI_RUNNING",
+        "retiredHours": 0,
+        "ciHistory": [
+          {
+            "head": "94c93a463513d1329a458d86a2f0ed7cf6d6cda5",
+            "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48816366965",
+            "status": "FAILED_CLIENT_DRAFT_AMOUNT_LOCATOR"
+          },
+          {
+            "head": "f40ccc17aee9742384e02b5ebb2b7e5aa104ba7e",
+            "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48819281313",
+            "status": "FAILED_HISTORICAL_MATERIAL_PLAN_SUBMISSION_CONTENTION_AFTER_HOSTED_INVOICE_AND_ASSET_PASS"
+          }
+        ]
       }
+    },
+    "deadlineOutcome": {
+      "measuredAtCutoff": "2026-12-11T23:59:00+08:00",
+      "targetMet": false,
+      "remainingHours": 527.25,
+      "targetGapHours": 27.25,
+      "retiredFromBaselineHours": 4,
+      "lastIntegratedPr": 510,
+      "lastIntegratedMain": "e445c754108ae018e406046b67d96060e9ed5821",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7640341293"
+    },
+    "followOnAfterDeadline": {
+      "branch": "work-acc05-acc06-review-20261211",
+      "head": "5e300c9b4e280e74a0caec0058f4e49318499688",
+      "tree": "9b486c8b17be138a7459b56fa7040b188dcdabaa",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7640341293",
+      "forecastCreditHours": 0
     }
   },
   "scope": "proposed remaining effort, not measured labor or formal acceptance",
@@ -2465,7 +2494,7 @@
   },
   "lane3SuccessorBoundary": "ACC02–08 preparation/backlog, separate runtime entry; no implied approval from ACC01",
   "authority": "Owner authorized expanded 7 bounded lanes 29 Nov; first three technical implementation, four preparation; no statutory activation, real grants/posting or Production; 30 Nov accelerated model and duplicate forecast rebaseline authorized #414 comment7258957617, gates unchanged.",
-  "deadlineRisk": "RED — 527.25h provisional (476.25h packages + 51h reserve), 27.25h to 500h. SEC-02 residual unpriced. Business-policy, human acceptance and Production gates remain open.",
+  "deadlineRisk": "11 Dec 23:59 SGT target MISSED at 527.25h, 27.25h to 500h. 476.25h package forecast plus 51h reserve. Final deadline RED; business-policy and human acceptance gates open.",
   "currentRelease": {
     "pr": 510,
     "head": "8ed0cd9c7cf28887cd1450b3cb7af40448d03640",
@@ -9680,14 +9709,26 @@
       "number": 511,
       "url": "https://github.com/threeswordz/cinder-grind/pull/511",
       "branch": "work-hr04-acc07-integrated-20261211",
-      "head": "94c93a463513d1329a458d86a2f0ed7cf6d6cda5",
+      "head": "58ebfa22b2fe330d1926e4a7d0ab68423c9d086a",
       "base": "e445c754108ae018e406046b67d96060e9ed5821",
-      "tree": "b2f2695f5bebf795844fd91e7ca2b284cff1498c",
-      "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48816366965",
-      "status": "DRAFT_FULL_CI_RUNNING",
-      "pathsChanged": 17,
-      "hostedAssetProposal": "RUNNING_IN_FULL_PR_CI",
-      "retiredHours": 0
+      "tree": "1df46617d6e7a1d91f528445c7965d5b30b51a65",
+      "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48908104900",
+      "status": "DRAFT_CORRECTED_HEAD_FULL_CI_RUNNING",
+      "pathsChanged": 18,
+      "hostedAssetProposal": "PASS_ON_PREVIOUS_HEAD_NEW_EXACT_CI_RUNNING",
+      "retiredHours": 0,
+      "ciHistory": [
+        {
+          "head": "94c93a463513d1329a458d86a2f0ed7cf6d6cda5",
+          "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48816366965",
+          "status": "FAILED_CLIENT_DRAFT_AMOUNT_LOCATOR"
+        },
+        {
+          "head": "f40ccc17aee9742384e02b5ebb2b7e5aa104ba7e",
+          "run": "https://github.com/threeswordz/cinder-grind/actions/runs/48819281313",
+          "status": "FAILED_HISTORICAL_MATERIAL_PLAN_SUBMISSION_CONTENTION_AFTER_HOSTED_INVOICE_AND_ASSET_PASS"
+        }
+      ]
     }
   },
   "mainBranchProtection": {

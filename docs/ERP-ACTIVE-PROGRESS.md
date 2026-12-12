@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 12 Dec 2026 SGT — target shortfall recorded; PR #511 corrected and validating
+
+At the 11 December 23:59 SGT cutoff the verified forecast was **527.25h**, **27.25h** above 500h. PR #510 retired 4h from the 531.25h baseline. [Deadline and release evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7640341293).
+
+[PR #511](https://github.com/threeswordz/cinder-grind/pull/511) is at `58ebfa22b2fe330d1926e4a7d0ab68423c9d086a`. The previous run passed hosted invoice recovery and the asset proposal before a historical Material Plan test received a documented serialization conflict in concurrent setup. The correction sequences setup submissions and preserves the concurrent approvals and quantity bound. All 16 affected checks passed on an owned PostgreSQL 17.11 instance with 231 migrations. The [current full CI](https://github.com/threeswordz/cinder-grind/actions/runs/48908104900), independent DEC-022 and subsequent exact Owner gate determine release admission.
+
+[A published follow-on](https://github.com/threeswordz/cinder-grind/commit/5e300c9b4e280e74a0caec0058f4e49318499688) adds tax-review source binding, multi-period asset allocations and synthetic payroll cost attribution. **0h** retired from the staged work. [Owner business inputs](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7624612082).
+
 ## 11 Dec 2026 SGT — PR #510 integrated; consolidated PR #511 in CI
 
 **531.25h → 527.25h**, including 476.25h in package estimates and the 51h reserve. **4h** retired after governed integration. **27.25h** to 500h.
