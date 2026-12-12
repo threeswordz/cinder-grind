@@ -11,6 +11,9 @@ import {readCurrentAttendanceEvidence} from './attendance-evidence';
 import {confirmedPayrollPeriod,decodePayrollEvidence,isCanonicalPayrollId} from './hr-payroll-canonical-input';
 import {preparePayrollOvertimeSource,type CapturedOvertime} from './hr-payroll-source-readiness';
 import {assertHrCaptureReadback} from './requests/hr-capture-readback';
+import {createHash} from 'node:crypto';
+import {reconcileSyntheticPayrollLedgerReview} from './hr-payroll-cost-rehearsal';
+import {readSyntheticPayrollGlReviewSource,type SyntheticPayrollGlSelection} from './hr-payroll-ledger-review-source';
 
 const held=(reason:string)=>({state:'HOLD' as const,reason,calculationAuthorized:false as const,exportAuthorized:false as const});
 const validScope=(scope:CensusScope)=>isCanonicalPayrollId(scope.companyId)&&isCanonicalPayrollId(scope.employeeId)&&(scope.projectId===null||isCanonicalPayrollId(scope.projectId));
@@ -168,8 +171,14 @@ export function createOwnedCompanyPeriodPayrollReadinessWorkflow(
  calendarSource?:(tx:Prisma.TransactionClient,scope:PayrollCompanyScope)=>Promise<readonly SyntheticTcjCalendarRevision[]>,
  reviewPair?:SyntheticPayrollReviewPair<Prisma.TransactionClient,PayrollCompanyScope>,
 ){
+ return createSyntheticCompanyPeriodPayrollReadinessWorkflow(
+  ownedPayrollReadTransaction(client,identity),authorizeCompany,authorizeEmployee,authorizeMember,calendarSource,reviewPair,
+ );
+}
+
+function ownedPayrollReadTransaction(client:Pick<PrismaClient,'$transaction'>,identity:string) {
  if(process.env.NODE_ENV!=='test'||process.env.HR_PAYROLL_NATIVE_TEST!=='YES'||!(/^[a-f0-9]{32}$/.test(identity)))throw Error('HR_PAYROLL_NATIVE_NOT_ADMITTED');
- const run=<T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>client.$transaction(async tx=>{
+ return <T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>client.$transaction(async tx=>{
   if(process.env.NODE_ENV!=='test'||process.env.HR_PAYROLL_NATIVE_TEST!=='YES')throw Error('HR_PAYROLL_NATIVE_NOT_ADMITTED');
   await tx.$executeRaw`SET TRANSACTION READ ONLY`;
   const rows=await tx.$queryRaw<{name:string;role:string;identity:string|null;version:string;host:string|null;port:number|null;isolation:string;readOnly:string}[]>`
@@ -180,5 +189,59 @@ export function createOwnedCompanyPeriodPayrollReadinessWorkflow(
   if(rows.length!==1||!r||r.name!=='erp_hr_payroll_r15_'+identity||r.role!=='erp_ci'||r.identity!==identity||r.version!=='170011'||r.host!=='127.0.0.1'||r.port!==55432||r.isolation!=='serializable'||r.readOnly!=='on')throw Error('HR_PAYROLL_NATIVE_IDENTITY_HOLD');
   return work(tx);
  },{isolationLevel:'Serializable',maxWait:5000,timeout:30000});
- return createSyntheticCompanyPeriodPayrollReadinessWorkflow(run,authorizeCompany,authorizeEmployee,authorizeMember,calendarSource,reviewPair);
+}
+
+type LedgerReview = Parameters<typeof reconcileSyntheticPayrollLedgerReview>;
+type LedgerReviewCommand = Readonly<{
+ fixture: 'DISPOSABLE_PAYROLL_LEDGER_CUSTODY_ONLY';
+ actorId: string;
+ scope: PayrollCompanyScope;
+ periodStart: string;
+ gl: SyntheticPayrollGlSelection;
+ choices: LedgerReview[2];
+ costs: LedgerReview[3];
+ ledger: LedgerReview[4];
+}>;
+
+const orderedPins = (rows: readonly unknown[][]) => rows.map(row => JSON.stringify(row)).sort();
+
+/** Re-read payroll and ledger inputs in one owned snapshot. Return only an
+ * aggregate fixture receipt. Current business roles and posting are separate. */
+export function createOwnedCompanyPayrollLedgerReview(
+ client: Pick<PrismaClient, '$transaction'>, identity: string,
+ authorizeCompany: (tx: Prisma.TransactionClient, actorId: string, scope: PayrollCompanyScope) => Promise<boolean>,
+ authorizeEmployee: (tx: Prisma.TransactionClient, actorId: string, employee: PayrollRosterEmployee) => Promise<boolean>,
+ authorizeMember: (tx: Prisma.TransactionClient, actorId: string, scope: CensusScope) => Promise<boolean>,
+) {
+ const run = ownedPayrollReadTransaction(client, identity);
+ return async (input: LedgerReviewCommand, expectedPin?: string) => {
+  if (input?.fixture !== 'DISPOSABLE_PAYROLL_LEDGER_CUSTODY_ONLY' ||
+      !isCanonicalPayrollId(input.actorId) || !isCanonicalPayrollId(input.scope?.companyId) ||
+      (expectedPin !== undefined && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) return null;
+  const { actorId, scope, periodStart, gl, choices, costs, ledger } = structuredClone(input);
+  return run(async tx => {
+   if (!await authorizeCompany(tx, actorId, scope)) return null;
+   const payroll = await readSyntheticCompanyPayrollPeriodSources(tx, scope, periodStart,
+    employee => authorizeEmployee(tx, actorId, employee), member => authorizeMember(tx, actorId, member));
+   if (payroll.state !== 'COMPANY_PERIOD_INPUTS_ONLY') return null;
+   const glSource = await readSyntheticPayrollGlReviewSource(tx, scope.companyId, gl);
+   if (!glSource) return null;
+   const receipt = reconcileSyntheticPayrollLedgerReview(payroll.draftInputs, payroll.projectSources, choices, costs, ledger, glSource.rule);
+   if (receipt?.state !== 'SYNTHETIC_PAYROLL_LEDGER_REVIEW_RECONCILED') return null;
+
+   const sourceDecisions = orderedPins(choices.map(row => [
+    row.employeeId, row.workDate, row.projectId, row.kind, row.sourceId, row.decision,
+   ]));
+   const suppliedCosts = orderedPins(costs.costs.map(row => [row.employeeId, row.suppliedTHB, row.unassignedTHB]));
+   const attributions = orderedPins(costs.attributions.map(row => [
+    row.employeeId, row.workDate, row.projectId, row.kind, row.sourceId, row.suppliedTHB,
+   ]));
+   const debits = orderedPins(ledger.debitLines.map(row => [row.kind, row.projectId, row.accountId, row.amountTHB]));
+   const reviewPin = createHash('sha256').update(JSON.stringify([
+    'ACC07_OWNED_LEDGER_REVIEW_V1', scope.companyId, actorId, payroll.draftInputs,
+    sourceDecisions, suppliedCosts, attributions, debits, ledger.balancingCredit.amountTHB, glSource.pin,
+   ])).digest('hex');
+   return expectedPin === undefined || expectedPin === reviewPin ? { ...receipt, reviewPin } : null;
+  });
+ };
 }

@@ -219,3 +219,56 @@ export function verifySyntheticDepreciationBatchReview(currentEvidence, decision
   if (current.reviewPin !== expectedReviewPin) return hold();
   return current;
 }
+
+// Cross-check multiple already reconciled period batches against one supplied
+// basis per asset. Independent period totals cannot spend that basis twice.
+export function reconcileSyntheticDepreciationRegisterReview(evidence, periodDecisions, expectedPin) {
+  if (!Array.isArray(evidence?.periods) || evidence.periods.length < 2 || evidence.periods.length > 100 ||
+      !Array.isArray(periodDecisions) || periodDecisions.length !== evidence.periods.length ||
+      (expectedPin !== undefined && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) return hold();
+  if (evidence.periods.some(period => !openPeriod(evidence.scope?.companyId, period))) return hold();
+  const periods = evidence.periods.toSorted((left, right) => left.startDate.localeCompare(right.startDate));
+  if (periods.some((period, index) => index > 0 && period.startDate <= periods[index - 1].endDate)) return hold();
+  const decisionsByPeriod = new Map(periodDecisions.map(item => [item?.periodId, item?.decisions]));
+  if (decisionsByPeriod.size !== periods.length) return hold();
+
+  const assetBalances = new Map();
+  const batchPins = [];
+  let proposals = 0;
+  let holds = 0;
+  let allocatedSatang = 0n;
+  for (const period of periods) {
+    const decisions = decisionsByPeriod.get(period.id);
+    const batch = prepareSyntheticDepreciationBatchReview({ ...evidence, periods: [period] }, decisions);
+    decisionsByPeriod.delete(period.id);
+    batchPins.push(batch.reviewPin);
+    proposals += batch.proposalCount;
+    holds += batch.heldCount;
+    allocatedSatang += BigInt(batch.allocatedSatang);
+
+    for (const decision of decisions) {
+      if (decision.kind === 'HOLD') continue;
+      const { basis, allocation } = decision;
+      const basisPin = JSON.stringify([basis.sourceVersionId, basis.sourceRecordedAt, basis.revisionId,
+        basis.approvalReference, basis.methodReference, basis.readyDate, basis.usefulLifeMonths,
+        basis.costTHB, basis.residualTHB]);
+      const balance = assetBalances.get(basis.equipmentId) ?? {
+        basisPin, remaining: satang(basis.costTHB) - satang(basis.residualTHB),
+      };
+      if (balance.basisPin !== basisPin) return hold();
+      balance.remaining -= satang(allocation.amountTHB);
+      if (balance.remaining < 0n) return hold();
+      assetBalances.set(basis.equipmentId, balance);
+    }
+  }
+
+  const reviewPin = createHash('sha256').update(JSON.stringify([
+    'ACC06_SYNTHETIC_DEPRECIATION_REGISTER_REVIEW_V1', batchPins,
+  ])).digest('hex');
+  if (expectedPin !== undefined && expectedPin !== reviewPin) return hold();
+  return {
+    state: 'SYNTHETIC_DEPRECIATION_REGISTER_REVIEW_ONLY', periodCount: periods.length, assetCount: evidence.census.length,
+    proposalCount: proposals, heldCount: holds, allocatedSatang: allocatedSatang.toString(), reviewPin,
+    recognitionAuthorized: false, depreciationCalculated: false, postingAuthorized: false, journalPosted: false,
+  };
+}

@@ -6,6 +6,7 @@ import {
   prepareSyntheticDepreciationSeriesReview,
   reconcileSyntheticAssetPeriod as run,
   reconcileSyntheticDepreciationSeries,
+  reconcileSyntheticDepreciationRegisterReview,
   verifySyntheticDepreciationSeriesReview,
   verifySyntheticDepreciationBatchReview,
 } from './asset-period-reconciliation.mjs';
@@ -191,4 +192,45 @@ test('reconciles explicit proposals and holds for every observed asset in one op
   assert.throws(() => verifySyntheticDepreciationBatchReview(evidence, changed, receipt.reviewPin), held);
   const afterClose = { ...evidence, periods: [{ ...data.period, closedAt: '2027-01-01T00:00:00Z' }] };
   assert.throws(() => verifySyntheticDepreciationBatchReview(afterClose, decisions, receipt.reviewPin), held);
+});
+
+test('holds cross-period spend above one asset basis even with unchanged register totals', () => {
+  const data = proposalFixture();
+  const next = { ...data.period, id: 'next', startDate: '2027-01-01', endDate: '2027-01-31' };
+  const evidence = { ...data, periods: [next, data.period] };
+  const batch = (period, a, e) => ({
+    periodId: period.id,
+    decisions: data.census.map(source => {
+      const pin = {
+        equipmentId: source.equipmentId, sourceVersionId: source.cutoffVersionId, sourceRecordedAt: source.cutoffTimestamp,
+      };
+      if (source.equipmentId !== 'a' && source.equipmentId !== 'e') return { ...pin, kind: 'HOLD', reviewReference: 'fixture-hold' };
+      const revisionId = 'basis-' + source.equipmentId;
+      return {
+        ...pin, kind: 'PROPOSE', basis: { ...data.basis, ...pin, revisionId },
+        allocation: { ...data.allocation, periodId: period.id, basisRevisionId: revisionId, amountTHB: source.equipmentId === 'a' ? a : e },
+      };
+    }),
+  });
+  const entries = [batch(data.period, '60.00', '10.00'), batch(next, '40.00', '30.00')];
+  const receipt = reconcileSyntheticDepreciationRegisterReview(evidence, entries);
+  assert.deepEqual(receipt, {
+    state: 'SYNTHETIC_DEPRECIATION_REGISTER_REVIEW_ONLY', periodCount: 2, assetCount: 5,
+    proposalCount: 4, heldCount: 6, allocatedSatang: '14000', reviewPin: receipt.reviewPin,
+    recognitionAuthorized: false, depreciationCalculated: false, postingAuthorized: false, journalPosted: false,
+  });
+  assert.deepEqual(reconcileSyntheticDepreciationRegisterReview(
+    { ...evidence, periods: evidence.periods.toReversed() }, entries.toReversed(), receipt.reviewPin,
+  ), receipt);
+  const held = /SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/;
+  assert.throws(() => reconcileSyntheticDepreciationRegisterReview(evidence, [entries[0], batch(next, '41.00', '29.00')]), held);
+  const changedBasis = structuredClone(entries);
+  const revised = changedBasis[1].decisions.find(row => row.equipmentId === 'a');
+  revised.basis.costTHB = '121.00';
+  revised.basis.residualTHB = '21.00';
+  assert.throws(() => reconcileSyntheticDepreciationRegisterReview(evidence, changedBasis), held);
+  assert.throws(() => reconcileSyntheticDepreciationRegisterReview(evidence, entries.slice(1)), held);
+  assert.throws(() => reconcileSyntheticDepreciationRegisterReview(
+    { ...evidence, periods: [{ ...next, startDate: data.period.endDate }, data.period] }, entries,
+  ), held);
 });

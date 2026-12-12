@@ -89,11 +89,28 @@ window.fetch=async(url,opts={})=>{
 const norm=v=>(v??'').replace(/\s+/g,' ').trim();
 const byLabel=label=>[...document.querySelectorAll('[role=combobox]')].filter(n=>(n.getAttribute('aria-labelledby')??'').split(' ').some(i=>norm(document.getElementById(i)?.textContent)===label));
 const buttons=label=>[...document.querySelectorAll('#root button')].filter(n=>norm(n.textContent)===label);
+function inputControl(label,index=0){
+ const controls=[...document.querySelectorAll('#root label')].filter(n=>norm(n.textContent)===label)
+  .map(n=>n.control).filter(n=>n instanceof HTMLInputElement||n instanceof HTMLTextAreaElement);
+ return [...new Set(controls)].filter(n=>n.getClientRects().length&&getComputedStyle(n).visibility==='visible')[index]??null;
+}
+function clickableInputPoint(el){
+ const r=el.getBoundingClientRect(),left=Math.max(0,r.left),right=Math.min(innerWidth,r.right),
+  top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);
+ if(right<=left||bottom<=top)return null;
+ for(const [fx,fy] of [[.5,.5],[.25,.5],[.75,.5],[.5,.25],[.5,.75],[.25,.25],[.75,.75],[.25,.75],[.75,.25]]){
+  const x=left+(right-left)*fx,y=top+(bottom-top)*fy,hit=document.elementFromPoint(x,y);
+  if(hit&&(hit===el||el.contains(hit)||hit.closest('label')?.control===el))return {x,y};
+ }
+ return null;
+}
 function locationOf(kind,label,index=0){
- let el=kind==='button'?buttons(label)[index]:kind==='select'?byLabel(label)[index]:kind==='input'?[...document.querySelectorAll('label')].find(n=>norm(n.textContent)===label)?.control:null;
+ let el=kind==='button'?buttons(label)[index]:kind==='select'?byLabel(label)[index]:kind==='input'?inputControl(label,index):null;
  if(kind==='option'){const box=byLabel(window.__financeRun.activeLabel)[window.__financeRun.activeIndex],menu=box?.getAttribute('aria-expanded')==='true'?document.getElementById(box.getAttribute('aria-controls')):null;el=[...(menu?.querySelectorAll('[role=option]')??[])].find(n=>norm(n.textContent)===label);}
  if(!el||el.disabled||el.getAttribute('aria-disabled')==='true'||el.closest('.Mui-disabled'))return null;
- el.scrollIntoView({block:'center',inline:'center'});const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,top=document.elementFromPoint(x,y);return r.width&&r.height&&top&&(top===el||el.contains(top))?{x,y}:null;
+ el.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+ if(kind==='input')return clickableInputPoint(el);
+ const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,top=document.elementFromPoint(x,y);return r.width&&r.height&&top&&(top===el||el.contains(top))?{x,y}:null;
 }
-window.__financeRun={start,remount,renderedAuthority:()=>document.querySelector('[data-authorized]')?.getAttribute('data-authorized')==='true',activeLabel:'',activeIndex:0,locationOf,text:()=>norm(document.getElementById('root').textContent),buttonCount:label=>buttons(label).length,buttonEnabled:label=>buttons(label).some(n=>!n.disabled&&n.getAttribute('aria-disabled')!=='true'),selectText:(label,i=0)=>norm(byLabel(label)[i]?.textContent),state:()=>structuredClone({requests,commits,projectReads,transportError,pending:!!release}),mode:v=>{mode=v;},advance:()=>advance('APPROVED','c'),release:()=>{const fn=release;release=null;fn?.();},diagnostics:()=>({kind,action,transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
+window.__financeRun={start,remount,renderedAuthority:()=>document.querySelector('[data-authorized]')?.getAttribute('data-authorized')==='true',activeLabel:'',activeIndex:0,locationOf,inputFocused:(label,index=0)=>{const el=inputControl(label,index);return !!el&&document.activeElement===el;},inputValue:(label,index=0)=>inputControl(label,index)?.value??null,text:()=>norm(document.getElementById('root').textContent),buttonCount:label=>buttons(label).length,buttonEnabled:label=>buttons(label).some(n=>!n.disabled&&n.getAttribute('aria-disabled')!=='true'),selectText:(label,i=0)=>norm(byLabel(label)[i]?.textContent),state:()=>structuredClone({requests,commits,projectReads,transportError,pending:!!release}),mode:v=>{mode=v;},advance:()=>advance('APPROVED','c'),release:()=>{const fn=release;release=null;fn?.();},diagnostics:()=>({kind,action,transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
 start('supplier','submit');
