@@ -201,6 +201,7 @@ type LedgerReviewCommand = Readonly<{
  choices: LedgerReview[2];
  costs: LedgerReview[3];
  ledger: LedgerReview[4];
+ debitMappings?: LedgerReview[6];
 }>;
 
 const orderedPins = (rows: readonly unknown[][]) => rows.map(row => JSON.stringify(row)).sort();
@@ -218,7 +219,7 @@ export function createOwnedCompanyPayrollLedgerReview(
   if (input?.fixture !== 'DISPOSABLE_PAYROLL_LEDGER_CUSTODY_ONLY' ||
       !isCanonicalPayrollId(input.actorId) || !isCanonicalPayrollId(input.scope?.companyId) ||
       (expectedPin !== undefined && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) return null;
-  const { actorId, scope, periodStart, gl, choices, costs, ledger } = structuredClone(input);
+  const { actorId, scope, periodStart, gl, choices, costs, ledger, debitMappings } = structuredClone(input);
   return run(async tx => {
    if (!await authorizeCompany(tx, actorId, scope)) return null;
    const payroll = await readSyntheticCompanyPayrollPeriodSources(tx, scope, periodStart,
@@ -226,7 +227,9 @@ export function createOwnedCompanyPayrollLedgerReview(
    if (payroll.state !== 'COMPANY_PERIOD_INPUTS_ONLY') return null;
    const glSource = await readSyntheticPayrollGlReviewSource(tx, scope.companyId, gl);
    if (!glSource) return null;
-   const receipt = reconcileSyntheticPayrollLedgerReview(payroll.draftInputs, payroll.projectSources, choices, costs, ledger, glSource.rule);
+   const receipt = reconcileSyntheticPayrollLedgerReview(
+    payroll.draftInputs, payroll.projectSources, choices, costs, ledger, glSource.rule, debitMappings,
+   );
    if (receipt?.state !== 'SYNTHETIC_PAYROLL_LEDGER_REVIEW_RECONCILED') return null;
 
    const sourceDecisions = orderedPins(choices.map(row => [
@@ -237,9 +240,12 @@ export function createOwnedCompanyPayrollLedgerReview(
     row.employeeId, row.workDate, row.projectId, row.kind, row.sourceId, row.suppliedTHB,
    ]));
    const debits = orderedPins(ledger.debitLines.map(row => [row.kind, row.projectId, row.accountId, row.amountTHB]));
+   const mappingPins = debitMappings?.map(row => [row.kind, row.projectId, row.accountId]);
    const reviewPin = createHash('sha256').update(JSON.stringify([
-    'ACC07_OWNED_LEDGER_REVIEW_V1', scope.companyId, actorId, payroll.draftInputs,
+    mappingPins ? 'ACC07_OWNED_LEDGER_REVIEW_V2' : 'ACC07_OWNED_LEDGER_REVIEW_V1',
+    scope.companyId, actorId, payroll.draftInputs,
     sourceDecisions, suppliedCosts, attributions, debits, ledger.balancingCredit.amountTHB, glSource.pin,
+    ...(mappingPins ? [orderedPins(mappingPins)] : []),
    ])).digest('hex');
    return expectedPin === undefined || expectedPin === reviewPin ? { ...receipt, reviewPin } : null;
   });

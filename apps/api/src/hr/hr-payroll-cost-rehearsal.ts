@@ -132,6 +132,8 @@ type FixtureLedgerLine = Readonly<{
  amountTHB: string;
 }>;
 
+export type FixturePayrollDebitMapping = Omit<FixtureLedgerLine, 'amountTHB'>;
+
 type FixtureLedgerDraft = Readonly<{
  fixture: 'DISPOSABLE_PAYROLL_LEDGER_REVIEW_ONLY';
  period: Draft['period'];
@@ -157,6 +159,7 @@ const ledgerGroup = (kind: FixtureLedgerLine['kind'], projectId: string | null) 
 export function reconcileSyntheticPayrollLedgerReview(
  draft: Draft, census: Census, choices: Choices, fixture: Fixture,
  ledger: FixtureLedgerDraft, rule: FixtureLedgerRule,
+ debitMappings?: readonly FixturePayrollDebitMapping[],
 ) {
  const costs = reconcileSyntheticPayrollCostAttributions(draft, census, choices, fixture);
  if (costs?.state !== 'SYNTHETIC_COST_ATTRIBUTION_REHEARSAL_RECONCILED') return costs;
@@ -183,13 +186,25 @@ export function reconcileSyntheticPayrollLedgerReview(
  if (unassignedSatang > 0n) expected.set(ledgerGroup('UNASSIGNED', null), unassignedSatang);
  if (!expected.size || expected.size !== ledger.debitLines.length) return null;
 
+ const accountByGroup = new Map<string, string>();
+ if (debitMappings !== undefined) {
+  if (!Array.isArray(debitMappings) || debitMappings.length !== expected.size) return null;
+  for (const mapping of debitMappings) {
+   if (!mapping || !debitAccounts.has(mapping.accountId)) return null;
+   const group = ledgerGroup(mapping.kind, mapping.projectId);
+   if (!expected.has(group) || accountByGroup.has(group)) return null;
+   accountByGroup.set(group, mapping.accountId);
+  }
+ }
+
  let debitSatang = 0n;
  for (const line of ledger.debitLines) {
   if (!line || !debitAccounts.has(line.accountId) ||
       (line.kind === 'PROJECT' ? !ledgerIdentity(line.projectId) : line.projectId !== null)) return null;
   const group = ledgerGroup(line.kind, line.projectId);
   const amount = satang(line.amountTHB);
-  if (amount === null || expected.get(group) !== amount) return null;
+  if (amount === null || expected.get(group) !== amount ||
+      (debitMappings !== undefined && accountByGroup.get(group) !== line.accountId)) return null;
   expected.delete(group);
   debitSatang += amount;
  }
