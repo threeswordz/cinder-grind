@@ -429,3 +429,17 @@ test('holds draft preparation on conflicting mapping or closed period', () => {
   assert.throws(() => prepareCanonicalSyntheticDepreciationJournalDraft(
     { ...evidence, periods }, periodDecisions, draftInput), held);
 });
+
+test('prepares and independently reviews a journal draft for one open period', () => {
+  const { evidence, periodDecisions, fixture: { lines, ...draftInput } } = canonicalLedgerFixture();
+  const period = evidence.periods.find(item => item.id === 'fixture-period');
+  const singlePeriodEvidence = { ...evidence, periods: [period] };
+  const decisions = periodDecisions.filter(item => item.periodId === period.id);
+  const draft = prepareCanonicalSyntheticDepreciationJournalDraft(singlePeriodEvidence, decisions, draftInput);
+  assert.equal(draft.periodCount, 1);
+  assert.equal(draft.debitSatang, '2500');
+  assert.equal(draft.creditSatang, '2500');
+  assert.equal(draft.lineCount, 4);
+  assert.equal(reconcileCanonicalSyntheticDepreciationLedgerReview(singlePeriodEvidence, decisions,
+    { ...draftInput, lines: lines.filter(line => line.periodId === period.id) }, draft.reviewPin).reviewPin, draft.reviewPin);
+});

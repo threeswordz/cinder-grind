@@ -223,7 +223,11 @@ export function verifySyntheticDepreciationBatchReview(currentEvidence, decision
 // Cross-check multiple already reconciled period batches against one supplied
 // basis per asset. Independent period totals cannot spend that basis twice.
 export function reconcileSyntheticDepreciationRegisterReview(evidence, periodDecisions, expectedPin) {
-  if (!Array.isArray(evidence?.periods) || evidence.periods.length < 2 || evidence.periods.length > 100 ||
+  return depreciationRegisterReview(evidence, periodDecisions, expectedPin, 2);
+}
+
+function depreciationRegisterReview(evidence, periodDecisions, expectedPin, minimumPeriods) {
+  if (!Array.isArray(evidence?.periods) || evidence.periods.length < minimumPeriods || evidence.periods.length > 100 ||
       !Array.isArray(periodDecisions) || periodDecisions.length !== evidence.periods.length ||
       (expectedPin !== undefined && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) return hold();
   if (evidence.periods.some(period => !openPeriod(evidence.scope?.companyId, period))) return hold();
@@ -353,9 +357,9 @@ export function reconcileSyntheticDepreciationLedgerReview(evidence, periodDecis
   return syntheticDepreciationLedgerReview(evidence, periodDecisions, fixture, expectedPin, false);
 }
 
-function syntheticDepreciationLedgerReview(evidence, periodDecisions, fixture, expectedPin, prepareDraft) {
+function syntheticDepreciationLedgerReview(evidence, periodDecisions, fixture, expectedPin, prepareDraft, minimumPeriods = 2) {
   if (expectedPin !== undefined && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin))) return hold();
-  const register = reconcileSyntheticDepreciationRegisterReview(evidence, periodDecisions);
+  const register = depreciationRegisterReview(evidence, periodDecisions, undefined, minimumPeriods);
   const { expected, mappingPins, allocated } = prepareAssetLedgerLines(evidence.scope.companyId, periodDecisions, fixture, register);
   const suppliedLines = prepareDraft
     ? [...expected.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([, line]) => line)
@@ -425,7 +429,7 @@ function canonicalSyntheticDepreciationLedger(evidence, periodDecisions, fixture
     usedRules.add(rule.id);
   }
   if (usedRules.size !== rules.size) return hold();
-  const ledger = syntheticDepreciationLedgerReview(evidence, periodDecisions, fixture, undefined, prepareDraft);
+  const ledger = syntheticDepreciationLedgerReview(evidence, periodDecisions, fixture, undefined, prepareDraft, 1);
   const rulePins = [...rules.values()].map(rule => [
     rule.id, rule.ruleCode, rule.version, rule.expenseAccountId, rule.accumulatedAccountId,
   ]).sort((a,b) => a[0].localeCompare(b[0]));
