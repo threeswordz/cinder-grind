@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 13 Dec 2026 SGT — PR #516 integrated; 498.5h remaining
+
+**499h → 498.5h**. HR-04 **39h → 38.5h**, HR stage **76.75h → 76.25h**. The 0.5h reduction closes the outstanding PostgreSQL acceptance for the canonical overlap hold review. The prior wrapper and overlap classification were credited in earlier releases. **447.5h in packages + 51h reserve = 498.5h**, with **48.5h to 450h** by 23:59 SGT. Full completion remains at risk for 30 and 31 December.
+
+[PR #516](https://github.com/threeswordz/cinder-grind/pull/516) passed [full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/48988748914), [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/516#issuecomment-7654799068) with zero findings and [DEC-053](https://github.com/threeswordz/cinder-grind/actions/runs/49044248826) with receipt [16646950285](https://github.com/threeswordz/cinder-grind/actions/runs/49044248826/artifacts/16646950285). Reviewed-tree integration is recorded on main `0fd94b1197653dcc72d9e8eac2268479fe65b896`. [Evidence and scope](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7662652657).
+
+[Draft #517](https://github.com/threeswordz/cinder-grind/pull/517) at `ce74539370317bd4a671171dc2b7a8148d106003` binds synthetic output-tax evidence to confirmed billing issuance. [Exact full CI](https://github.com/threeswordz/cinder-grind/actions/runs/49044564409) was running at this checkpoint. Independent DEC-022, exact Owner authorization and DEC-053 remain. This candidate contributes 0h at this checkpoint. Formal business acceptance and real payroll and tax policy remain open.
+
 ## 12 Dec 2026 SGT — PR #515 integrated; 499h remaining
 
 **502h → 499h.** 3h retired, 448h package forecast + 51h reserve. The 500h threshold is met. **49h remains to reach 450h by 23:59 SGT on 13 December.** ACC-06 **11→9h** for selected canonical rule and active account custody and per-asset ledger reconciliation. HR-04 **40→39h** for the guarded attendance hold review and aggregate replay. Native PostgreSQL proof of the new hold wrapper is in the next release candidate.
