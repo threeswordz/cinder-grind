@@ -784,6 +784,9 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
+  'apps/api/src/accounting/settlement-draft-reader.ts': 'e22a308a6beb68d02fbdb59ec7d23738183c67fa',
+  'apps/api/src/accounting/settlement-ledger-boundary.ts': '33efc0a741c601a87ecb0f3ba851d4e66f6193c5',
+  'apps/api/src/accounting/settlement-ledger-boundary.test.mjs': 'b30d3f0de22fc901be46041774df399d7655a225',
   'apps/api/src/hr/hr-payroll-attendance-input.ts': 'fc854eaf58e823cbbc08d4f6057dd6002b8f88cb',
   'apps/api/src/hr/hr-payroll-draft-inputs.ts': 'c10670d8d9b74fa84b6dd615cb7ff8cefa2fa1af',
   'apps/api/src/hr/hr-payroll-ledger-review-source.ts': '40b81532b28ce844635b5aadcf573ef32fdc7ac0',
@@ -796,7 +799,7 @@ const successorReviewBlobs = {
   'apps/api/src/finance/client-invoice.controller.ts': '9e845dc2ee5707925a4ef344de4e8a6f28f15b5c',
   'apps/api/src/accounting/acc06-canonical-read-adapter.ts': 'a022455cfd735fd0f685532f8c7d394d4de08cb2',
   'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': 'd978b87219d316f6931316fe92547393e1a9f208',
-  'apps/api/src/finance/finance.integration.spec.ts': '763ce22d89247d1eee2453c93643f2ce032140ec',
+  'apps/api/src/finance/finance.integration.spec.ts': '5675ef995117dfbdcb052a6b387c7e73f78967f1',
   'apps/api/src/hr/hr-payroll-cost-rehearsal.ts': '1d2ab0d38f0d316b922a0981c8c11969859b602b',
   'apps/api/src/hr/hr-payroll-period-input.test.mjs': '80e81c58989a93ba999ac56302f65f41762f2ae9',
   'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': '7f130a8e0b2dc7f7c738fa1098a5034c53fa0bac',

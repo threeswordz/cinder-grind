@@ -29,7 +29,14 @@ import { FinanceController } from './finance.controller';
 import { FinanceService } from './finance.service';
 import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
-import { readSyntheticSettlementDraft, verifyCurrentSyntheticSettlementDraft, readSyntheticSettlementLedgerBoundary, verifyCurrentSyntheticSettlementLedgerBoundary } from '../accounting/settlement-draft-reader';
+import {
+  readSyntheticSettlementDraft,
+  verifyCurrentSyntheticSettlementDraft,
+  readSyntheticSettlementLedgerBoundary,
+  verifyCurrentSyntheticSettlementLedgerBoundary,
+  reviewCurrentSyntheticSettlementJournalDraft,
+} from '../accounting/settlement-draft-reader';
+import type { SyntheticSettlementJournalDraft } from '../accounting/settlement-ledger-boundary';
 
 import { readSyntheticTaxSource, readSyntheticTaxSourceSet } from '../accounting/acc05-synthetic-tax-source';
 
@@ -3532,6 +3539,32 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
         await assert.rejects(()=>verify({...fixture,projectId:otherProject.id}));
         await assert.rejects(()=>verify(fixture,{...ledgerAuth,permissions:['finance.ap.view','finance.payment.view','accounting.synthetic.view']}),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
         await assert.rejects(()=>verify({...fixture,mapping:{...fixture.mapping,debitAccountId:receivable.id,creditAccountId:cash.id}}),/BOUNDARY_HOLD/);
+        const proposed: SyntheticSettlementJournalDraft = {
+          fixture: 'DISPOSABLE_SETTLEMENT_JOURNAL_DRAFT_ONLY',
+          draftId: randomUUID(),
+          paymentId: approvedReceipt.id,
+          periodId: period.id,
+          fixturePostingDate: selection.fixturePostingDate,
+          ruleRevisionId: inboundRule.id,
+          boundaryReviewPin: observed.reviewPin,
+          currencyCode: 'THB',
+          lines: [
+            {lineId: randomUUID(), companyId: company.id, projectId: project.id, accountId: cash.id, side: 'DEBIT', amount: '50.00'},
+            {lineId: randomUUID(), companyId: company.id, projectId: project.id, accountId: receivable.id, side: 'CREDIT', amount: '50.00'},
+          ],
+        };
+        const reviewJournal = (candidate = proposed, expectedPin?: string, actor = ledgerAuth) =>
+          reviewCurrentSyntheticSettlementJournalDraft(prisma, access, actor, fixture, selection, candidate, expectedPin);
+        const review = await reviewJournal();
+        assert.equal(review.state, 'SYNTHETIC_SETTLEMENT_JOURNAL_DRAFT_RECONCILED');
+        assert.equal(review.lineCount, 2);
+        assert.equal(review.postingAuthorized, false);
+        assert.equal(review.bankSettlementVerified, false);
+        assert.deepEqual(await reviewJournal({...proposed, lines: [...proposed.lines].reverse()}, review.reviewPin), review);
+        await assert.rejects(() => reviewJournal({
+          ...proposed, lines: proposed.lines.map(line => ({...line, accountId: line.side === 'DEBIT' ? receivable.id : cash.id})),
+        }, review.reviewPin), /JOURNAL_DRAFT_HOLD/);
+        await assert.rejects(() => reviewJournal(proposed, review.reviewPin, receiptAuth), /SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
         assert.deepEqual(await count(),before);
       }finally{
         await prisma.rolePermission.deleteMany({where:{roleId:makerRole.id,permissionId:permission.id}});

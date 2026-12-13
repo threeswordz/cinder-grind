@@ -8,7 +8,11 @@ import { receivableBasis } from '../finance/client-billing-receivable-contract';
 import { verifiedBillingConfirmationIds } from '../finance/client-billing-selected-confirmation';
 import { previewSyntheticSettlementDraft, verifySyntheticSettlementDraftReview } from './settlement-draft-preview';
 
-import { reconcileSyntheticSettlementLedgerBoundary } from './settlement-ledger-boundary';
+import {
+  reconcileSyntheticSettlementJournalDraft,
+  reconcileSyntheticSettlementLedgerBoundary,
+  type SyntheticSettlementJournalDraft,
+} from './settlement-ledger-boundary';
 
 type Mapping=Parameters<typeof previewSyntheticSettlementDraft>[4];
 type Allocation=Parameters<typeof previewSyntheticSettlementDraft>[1][number];
@@ -92,9 +96,20 @@ export function readSyntheticSettlementDraft(prisma:PrismaService,access:Project
  return readSettlementWith(prisma,access,request,fixture,async(_tx,_auth,draft)=>draft);
 }
 
-/** Read persisted fixture GL rule, period and accounts within the same
- * authority-fenced source transaction. No writer, route or new grant. */
-export function readSyntheticSettlementLedgerBoundary(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture,selection:Readonly<{periodId:string;fixturePostingDate:string}>){
+type LedgerSelection = Readonly<{ periodId: string; fixturePostingDate: string }>;
+
+/** Read persisted fixture GL rule, period and accounts within the same authority fence. */
+function readSettlementLedgerWith<T>(
+  prisma: PrismaService,
+  access: ProjectAccessService,
+  request: AuthenticatedUserContext,
+  fixture: Fixture,
+  selection: LedgerSelection,
+  finish: (
+    draft: ReturnType<typeof previewSyntheticSettlementDraft>,
+    boundary: ReturnType<typeof reconcileSyntheticSettlementLedgerBoundary>,
+  ) => T,
+) {
  const {companyId,projectId}=fixture,{periodId,fixturePostingDate}=selection;
  const revisionId=fixture.mapping.revisionId,accountIds=[fixture.mapping.debitAccountId,fixture.mapping.creditAccountId];
  return readSettlementWith(prisma,access,request,fixture,async(tx,auth,draft)=>{
@@ -103,8 +118,27 @@ export function readSyntheticSettlementLedgerBoundary(prisma:PrismaService,acces
   const rule=await tx.glRuleRevision.findFirst({where:{id:revisionId,companyId,sourceType:'SYNTHETIC_GENERAL',evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY'},select:{id:true,companyId:true,ruleCode:true,version:true,sourceType:true,evidenceReference:true,syntheticMapping:true}});
   const accounts=await tx.glAccount.findMany({where:{id:{in:accountIds},companyId,isActive:true},take:3,select:{id:true,companyId:true,code:true,accountType:true,isActive:true}});
   if(!period||!rule)return hold();
-  return reconcileSyntheticSettlementLedgerBoundary(draft,companyId,projectId,periodId,fixturePostingDate,period,rule,accounts);
+  const boundary = reconcileSyntheticSettlementLedgerBoundary(
+    draft, companyId, projectId, periodId, fixturePostingDate, period, rule, accounts,
+  );
+  return finish(draft, boundary);
  },true);
+}
+
+export function readSyntheticSettlementLedgerBoundary(
+  prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
+  fixture: Fixture, selection: LedgerSelection,
+) {
+  return readSettlementLedgerWith(prisma, access, request, fixture, selection, (_draft, boundary) => boundary);
+}
+
+export function reviewCurrentSyntheticSettlementJournalDraft(
+  prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
+  fixture: Fixture, selection: LedgerSelection, proposed: SyntheticSettlementJournalDraft,
+  expectedReviewPin?: string,
+) {
+  return readSettlementLedgerWith(prisma, access, request, fixture, selection, (draft, boundary) =>
+    reconcileSyntheticSettlementJournalDraft(draft, boundary, proposed, expectedReviewPin));
 }
 
 /** Re-resolve current persisted sources and authorization; never accept a
