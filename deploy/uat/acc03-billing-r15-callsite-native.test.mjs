@@ -4,6 +4,7 @@ import test from 'node:test';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {isIP} from 'node:net';
 import {createRequire} from 'node:module';
+import {reconcileSyntheticTaxLedgerEvidence} from './tax-source-binding.mjs';
 
 const permissionCodes=['finance.client_billing.confirm','finance.client_invoice.view','documents.document.view','budget.cost.full_view','finance.ar.view'];
 function fixtureTarget(env){
@@ -62,6 +63,27 @@ async function verifyConsumerIntegrity({db,f,require,access,audit,confirmation,i
  assert.match(tax.sourceRevisionId,/^[a-f0-9]{64}$/);
  assert.deepEqual(await readTax(),tax);
  await assert.rejects(readSyntheticTaxSource(db,access,f.auth,{...taxSelection,companyId:randomUUID()}),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+ const taxScope={fixture:'DISPOSABLE_TAX_EVIDENCE_ONLY',companyId:f.company.id};
+ const taxRule={id:'fixture-output-rule',companyId:f.company.id,component:'OUTPUT_VAT',
+  sourceKind:'CLIENT_INVOICE',version:1,from:'2026-12-01',to:'2026-12-31',
+  evidenceReference:'DISPOSABLE_RULE_FIXTURE_ONLY'};
+ const taxFact={companyId:f.company.id,projectId:f.project.id,sourceKind:'CLIENT_INVOICE',
+  sourceId:f.invoice.id,sourceRevisionId:tax.sourceRevisionId,sourceState:'ISSUED',currencyCode:'THB',
+  component:'OUTPUT_VAT',ruleId:taxRule.id,documentEvidenceId:f.doc.id,fixtureDate:'2026-12-03',
+  base:'90071992547409.00',componentAmount:'0.94',gross:'90071992547409.94',net:null,correctionOf:null,
+  expectedRecordedAmount:tax.recordedAmount,expectedRecordedDate:tax.recordedDate,expectedDirection:null};
+ const taxLine={companyId:f.company.id,projectId:f.project.id,entryId:randomUUID(),sourceKind:'CLIENT_INVOICE',
+  sourceId:f.invoice.id,sourceRevisionId:tax.sourceRevisionId,component:'OUTPUT_VAT',ruleId:taxRule.id,
+  documentEvidenceId:f.doc.id,currencyCode:'THB',componentAmount:'0.94'};
+ const taxLedger={fixture:'DISPOSABLE_TAX_LEDGER_ONLY',companyId:f.company.id,lines:[taxLine]};
+ const taxReview=reconcileSyntheticTaxLedgerEvidence(taxScope,[taxRule],[await readTax()],[taxFact],taxLedger);
+ assert.equal(taxReview.matchedLineCount,1);
+ assert.equal(taxReview.totals.OUTPUT_VAT.componentSatang,'94');
+ assert.equal(taxReview.journalPosted,false);
+ assert.deepEqual(reconcileSyntheticTaxLedgerEvidence(
+  taxScope,[taxRule],[await readTax()],[taxFact],taxLedger,taxReview.reviewPin),taxReview);
+ assert.throws(()=>reconcileSyntheticTaxLedgerEvidence(taxScope,[taxRule],[tax],[taxFact],
+  {...taxLedger,lines:[{...taxLine,projectId:randomUUID()}]},taxReview.reviewPin),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
  const draft=async n=>db.payment.create({data:{
   companyId:f.company.id,projectId:f.project.id,customerId:f.customer.id,paymentDirection:'INBOUND',
   paymentNumber:'PAY2612-'+String(n).padStart(3,'0'),paymentDate:date('2026-12-03'),
