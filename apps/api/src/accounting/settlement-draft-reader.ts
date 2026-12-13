@@ -143,6 +143,68 @@ export async function reviewCurrentSyntheticSettlementJournalDraft(
   });
 }
 
+const persistedJournalHold = (): never => { throw Error('SYNTHETIC_PERSISTED_SETTLEMENT_JOURNAL_HOLD'); };
+
+/** Reconcile the selected, current saved revision to the Payment in the same authority snapshot. */
+export async function reviewPersistedSyntheticSettlementJournalDraft(
+  prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
+  fixture: Fixture, selection: LedgerSelection, draftId: string, expectedReviewPin?: string,
+) {
+  const pinned = pinSettlementFixture(request, fixture);
+  const selectedPeriod = Object.freeze({...selection});
+  const {companyId, paymentId} = pinned;
+  const sourceEventKey = `SYNTHETIC:${paymentId}`;
+
+  return withXpAuthorityRead(prisma, request, async ({tx, auth}) => {
+    const {draft, boundary} = await readFencedSettlementLedger(tx, auth, access, pinned, selectedPeriod);
+    const saved = await tx.glJournalDraft.findFirst({
+      where: {companyId, sourceEventKey}, orderBy: {version: 'desc'},
+      select: {id: true, version: true, periodId: true, ruleRevisionId: true, postingDate: true,
+        makerUserId: true, lines: true, journal: {select: {id: true}}},
+    });
+    if (!saved || saved.id !== draftId || saved.periodId !== boundary.periodId ||
+        saved.ruleRevisionId !== boundary.ruleRevisionId ||
+        saved.postingDate.toISOString() !== `${boundary.fixturePostingDate}T00:00:00.000Z` ||
+        saved.journal || !Array.isArray(saved.lines) || saved.lines.length !== draft.lines.length) {
+      return persistedJournalHold();
+    }
+    const posted = await tx.glJournal.findUnique({
+      where: {companyId_sourceEventKey: {companyId, sourceEventKey}}, select: {id: true},
+    });
+    const saves = await tx.auditLog.findMany({
+      where: {companyId, entityType: 'GL_SYNTHETIC_DRAFT', entityId: saved.id, action: 'SAVE'},
+      take: 2, select: {id: true, actorUserId: true, newValues: true},
+    });
+    const audit = saves[0];
+    const evidence = audit?.newValues;
+    if (posted || saves.length !== 1 || !audit || audit.actorUserId !== saved.makerUserId ||
+        !evidence || typeof evidence !== 'object' || Array.isArray(evidence) ||
+        evidence.sourceEventKey !== sourceEventKey || evidence.version !== saved.version) {
+      return persistedJournalHold();
+    }
+    const lines = saved.lines.map<SyntheticSettlementJournalDraft['lines'][number]>((line, index) => {
+      if (!line || typeof line !== 'object' || Array.isArray(line) ||
+          typeof line.projectId !== 'string' || typeof line.accountId !== 'string' ||
+          typeof line.amount !== 'string' || (line.side !== 'DEBIT' && line.side !== 'CREDIT')) {
+        return persistedJournalHold();
+      }
+      return {companyId, lineId: `${saved.id}_${index + 1}`, projectId: line.projectId,
+        accountId: line.accountId, side: line.side, amount: line.amount};
+    });
+    const review = reconcileSyntheticSettlementJournalDraft(draft, boundary, {
+      ...selectedPeriod, fixture: 'DISPOSABLE_SETTLEMENT_JOURNAL_DRAFT_ONLY',
+      draftId: saved.id, paymentId, ruleRevisionId: saved.ruleRevisionId,
+      currencyCode: 'THB', boundaryReviewPin: boundary.reviewPin, lines,
+    });
+    const reviewPin = createHash('sha256').update(JSON.stringify([
+      'SYNTHETIC_PERSISTED_SETTLEMENT_JOURNAL_V1', review.reviewPin, sourceEventKey,
+      saved.version, saved.makerUserId, audit.id,
+    ])).digest('hex');
+    if (expectedReviewPin !== undefined && expectedReviewPin !== reviewPin) return persistedJournalHold();
+    return {...review, reviewPin, draftId: saved.id, draftVersion: saved.version};
+  });
+}
+
 type SettlementJournalEntry = Readonly<{fixture: Fixture; proposed: SyntheticSettlementJournalDraft}>;
 const batchHold = (): never => { throw Error('SYNTHETIC_SETTLEMENT_JOURNAL_BATCH_HOLD'); };
 const maxBatchPayments = 20;
