@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import type { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
@@ -8,7 +9,11 @@ import { receivableBasis } from '../finance/client-billing-receivable-contract';
 import { verifiedBillingConfirmationIds } from '../finance/client-billing-selected-confirmation';
 import { previewSyntheticSettlementDraft, verifySyntheticSettlementDraftReview } from './settlement-draft-preview';
 
-import { reconcileSyntheticSettlementLedgerBoundary } from './settlement-ledger-boundary';
+import {
+  reconcileSyntheticSettlementJournalDraft,
+  reconcileSyntheticSettlementLedgerBoundary,
+  type SyntheticSettlementJournalDraft,
+} from './settlement-ledger-boundary';
 
 type Mapping=Parameters<typeof previewSyntheticSettlementDraft>[4];
 type Allocation=Parameters<typeof previewSyntheticSettlementDraft>[1][number];
@@ -21,13 +26,17 @@ const approvedTotal=(rows:readonly {allocatedAmount:Prisma.Decimal}[])=>{
  if(rows.length>1000)return hold();
  return rows.reduce((n,r)=>n.plus(r.allocatedAmount),new Prisma.Decimal(0));
 };
-/** Disposable composition only, never registered with runtime DI or a route.
- * Fixture allowlist plus current fenced permissions; no write or bank proof. */
-async function readSettlementWith<T>(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture,finish:(tx:Prisma.TransactionClient,auth:AuthenticatedUserContext,draft:ReturnType<typeof previewSyntheticSettlementDraft>)=>Promise<T>,requireLedger=false){
+function pinSettlementFixture(request: AuthenticatedUserContext, fixture: Fixture): Fixture {
  if(process.env.NODE_ENV!=='test'||request.companyId!==fixture.companyId||fixture.mapping.companyId!==fixture.companyId||fixture.mapping.fixtureOnly!==true)return hold();
- const {companyId,projectId,paymentId}=fixture;
- const mapping=Object.freeze({...fixture.mapping});
- return withXpAuthorityRead(prisma,request,async({tx,auth})=>{
+ return Object.freeze({...fixture, mapping:Object.freeze({...fixture.mapping})});
+}
+
+/** Disposable composition only. Call inside the current Company authority transaction. */
+async function readFencedSettlementDraft(
+  tx: Prisma.TransactionClient, auth: AuthenticatedUserContext, access: ProjectAccessService,
+  fixture: Fixture, requireLedger: boolean,
+) {
+  const {companyId,projectId,paymentId,mapping}=fixture;
   const permission=mapping.direction==='OUTBOUND'?'finance.ap.view':'finance.ar.view';
   if(!auth.permissions.includes('finance.payment.view')||!auth.permissions.includes(permission)||(requireLedger&&!auth.permissions.includes('accounting.synthetic.view')))return hold();
   await access.assertAccess(auth,projectId,tx);
@@ -83,28 +92,166 @@ async function readSettlementWith<T>(prisma:PrismaService,access:ProjectAccessSe
    }
    if(byInvoice.length>10000)return hold();
   }
-  const draft=previewSyntheticSettlementDraft({...scope,id:paymentId,direction,state:payment.state,cancelledAt:payment.cancelledAt,amount:payment.amount.toFixed(),approvalId:approval.id,approvalActionId:decision.id,approvalWorkflowId:approval.approvalWorkflowId,approvalStepNo:approval.currentStepNo,approvedAt:payment.approvedAt.toISOString(),approvalCompletedAt:approval.completedAt.toISOString(),makerId:payment.createdByUserId,checkerId:payment.approvedByUserId},byPayment,byInvoice,invoices,mapping);
-  return finish(tx,auth,draft);
- });
+  return previewSyntheticSettlementDraft({...scope,id:paymentId,direction,state:payment.state,cancelledAt:payment.cancelledAt,amount:payment.amount.toFixed(),approvalId:approval.id,approvalActionId:decision.id,approvalWorkflowId:approval.approvalWorkflowId,approvalStepNo:approval.currentStepNo,approvedAt:payment.approvedAt.toISOString(),approvalCompletedAt:approval.completedAt.toISOString(),makerId:payment.createdByUserId,checkerId:payment.approvedByUserId},byPayment,byInvoice,invoices,mapping);
 }
 
-export function readSyntheticSettlementDraft(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture){
- return readSettlementWith(prisma,access,request,fixture,async(_tx,_auth,draft)=>draft);
+export async function readSyntheticSettlementDraft(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture){
+ const pinned = pinSettlementFixture(request, fixture);
+ return withXpAuthorityRead(prisma, request, ({tx, auth}) => readFencedSettlementDraft(tx, auth, access, pinned, false));
 }
 
-/** Read persisted fixture GL rule, period and accounts within the same
- * authority-fenced source transaction. No writer, route or new grant. */
-export function readSyntheticSettlementLedgerBoundary(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture,selection:Readonly<{periodId:string;fixturePostingDate:string}>){
- const {companyId,projectId}=fixture,{periodId,fixturePostingDate}=selection;
- const revisionId=fixture.mapping.revisionId,accountIds=[fixture.mapping.debitAccountId,fixture.mapping.creditAccountId];
- return readSettlementWith(prisma,access,request,fixture,async(tx,auth,draft)=>{
-  if(!auth.permissions.includes('accounting.synthetic.view'))return hold();
+type LedgerSelection = Readonly<{ periodId: string; fixturePostingDate: string }>;
+
+/** Read the persisted fixture GL rule, period and accounts in the same snapshot as the Payment. */
+async function readFencedSettlementLedger(
+  tx: Prisma.TransactionClient, auth: AuthenticatedUserContext, access: ProjectAccessService,
+  fixture: Fixture, selection: LedgerSelection,
+) {
+  const {companyId,projectId}=fixture,{periodId,fixturePostingDate}=selection;
+  const revisionId=fixture.mapping.revisionId,accountIds=[fixture.mapping.debitAccountId,fixture.mapping.creditAccountId];
+  const draft = await readFencedSettlementDraft(tx, auth, access, fixture, true);
   const period=await tx.glPeriod.findFirst({where:{id:periodId,companyId},select:{id:true,companyId:true,startDate:true,endDate:true,closedAt:true}});
   const rule=await tx.glRuleRevision.findFirst({where:{id:revisionId,companyId,sourceType:'SYNTHETIC_GENERAL',evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY'},select:{id:true,companyId:true,ruleCode:true,version:true,sourceType:true,evidenceReference:true,syntheticMapping:true}});
   const accounts=await tx.glAccount.findMany({where:{id:{in:accountIds},companyId,isActive:true},take:3,select:{id:true,companyId:true,code:true,accountType:true,isActive:true}});
   if(!period||!rule)return hold();
-  return reconcileSyntheticSettlementLedgerBoundary(draft,companyId,projectId,periodId,fixturePostingDate,period,rule,accounts);
- },true);
+  const boundary = reconcileSyntheticSettlementLedgerBoundary(
+    draft, companyId, projectId, periodId, fixturePostingDate, period, rule, accounts,
+  );
+  return {draft, boundary};
+}
+
+export async function readSyntheticSettlementLedgerBoundary(
+  prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
+  fixture: Fixture, selection: LedgerSelection,
+) {
+  const pinned = pinSettlementFixture(request, fixture);
+  const selectedPeriod = Object.freeze({...selection});
+  return withXpAuthorityRead(prisma, request, async ({tx, auth}) =>
+    (await readFencedSettlementLedger(tx, auth, access, pinned, selectedPeriod)).boundary);
+}
+
+export async function reviewCurrentSyntheticSettlementJournalDraft(
+  prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
+  fixture: Fixture, selection: LedgerSelection, proposed: SyntheticSettlementJournalDraft,
+  expectedReviewPin?: string,
+) {
+  const pinned = pinSettlementFixture(request, fixture);
+  const selectedPeriod = Object.freeze({...selection});
+  return withXpAuthorityRead(prisma, request, async ({tx, auth}) => {
+    const {draft, boundary} = await readFencedSettlementLedger(tx, auth, access, pinned, selectedPeriod);
+    return reconcileSyntheticSettlementJournalDraft(draft, boundary, proposed, expectedReviewPin);
+  });
+}
+
+const persistedJournalHold = (): never => { throw Error('SYNTHETIC_PERSISTED_SETTLEMENT_JOURNAL_HOLD'); };
+
+/** Reconcile the selected, current saved revision to the Payment in the same authority snapshot. */
+export async function reviewPersistedSyntheticSettlementJournalDraft(
+  prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
+  fixture: Fixture, selection: LedgerSelection, draftId: string, expectedReviewPin?: string,
+) {
+  const pinned = pinSettlementFixture(request, fixture);
+  const selectedPeriod = Object.freeze({...selection});
+  const {companyId, paymentId} = pinned;
+  const sourceEventKey = `SYNTHETIC:${paymentId}`;
+
+  return withXpAuthorityRead(prisma, request, async ({tx, auth}) => {
+    const {draft, boundary} = await readFencedSettlementLedger(tx, auth, access, pinned, selectedPeriod);
+    const saved = await tx.glJournalDraft.findFirst({
+      where: {companyId, sourceEventKey}, orderBy: {version: 'desc'},
+      select: {id: true, version: true, periodId: true, ruleRevisionId: true, postingDate: true,
+        makerUserId: true, lines: true, journal: {select: {id: true}}},
+    });
+    if (!saved || saved.id !== draftId || saved.periodId !== boundary.periodId ||
+        saved.ruleRevisionId !== boundary.ruleRevisionId ||
+        saved.postingDate.toISOString() !== `${boundary.fixturePostingDate}T00:00:00.000Z` ||
+        saved.journal || !Array.isArray(saved.lines) || saved.lines.length !== draft.lines.length) {
+      return persistedJournalHold();
+    }
+    const posted = await tx.glJournal.findUnique({
+      where: {companyId_sourceEventKey: {companyId, sourceEventKey}}, select: {id: true},
+    });
+    const saves = await tx.auditLog.findMany({
+      where: {companyId, entityType: 'GL_SYNTHETIC_DRAFT', entityId: saved.id, action: 'SAVE'},
+      take: 2, select: {id: true, actorUserId: true, newValues: true},
+    });
+    const audit = saves[0];
+    const evidence = audit?.newValues;
+    if (posted || saves.length !== 1 || !audit || audit.actorUserId !== saved.makerUserId ||
+        !evidence || typeof evidence !== 'object' || Array.isArray(evidence) ||
+        evidence.sourceEventKey !== sourceEventKey || evidence.version !== saved.version) {
+      return persistedJournalHold();
+    }
+    const lines = saved.lines.map<SyntheticSettlementJournalDraft['lines'][number]>((line, index) => {
+      if (!line || typeof line !== 'object' || Array.isArray(line) ||
+          typeof line.projectId !== 'string' || typeof line.accountId !== 'string' ||
+          typeof line.amount !== 'string' || (line.side !== 'DEBIT' && line.side !== 'CREDIT')) {
+        return persistedJournalHold();
+      }
+      return {companyId, lineId: `${saved.id}_${index + 1}`, projectId: line.projectId,
+        accountId: line.accountId, side: line.side, amount: line.amount};
+    });
+    const review = reconcileSyntheticSettlementJournalDraft(draft, boundary, {
+      ...selectedPeriod, fixture: 'DISPOSABLE_SETTLEMENT_JOURNAL_DRAFT_ONLY',
+      draftId: saved.id, paymentId, ruleRevisionId: saved.ruleRevisionId,
+      currencyCode: 'THB', boundaryReviewPin: boundary.reviewPin, lines,
+    });
+    const reviewPin = createHash('sha256').update(JSON.stringify([
+      'SYNTHETIC_PERSISTED_SETTLEMENT_JOURNAL_V1', review.reviewPin, sourceEventKey,
+      saved.version, saved.makerUserId, audit.id,
+    ])).digest('hex');
+    if (expectedReviewPin !== undefined && expectedReviewPin !== reviewPin) return persistedJournalHold();
+    return {...review, reviewPin, draftId: saved.id, draftVersion: saved.version};
+  });
+}
+
+type SettlementJournalEntry = Readonly<{fixture: Fixture; proposed: SyntheticSettlementJournalDraft}>;
+const batchHold = (): never => { throw Error('SYNTHETIC_SETTLEMENT_JOURNAL_BATCH_HOLD'); };
+const maxBatchPayments = 20;
+
+/** Review one explicit Project and period selection atomically, with one proposed draft per Payment. */
+export async function reviewCurrentSyntheticSettlementJournalBatch(
+  prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
+  projectId: string, selection: LedgerSelection, entries: readonly SettlementJournalEntry[],
+  expectedReviewPin?: string,
+) {
+  if (process.env.NODE_ENV !== 'test' || !Array.isArray(entries) ||
+      entries.length < 1 || entries.length > maxBatchPayments) return batchHold();
+  const selectedPeriod = Object.freeze({...selection});
+  const paymentIds = new Set<string>();
+  const draftIds = new Set<string>();
+  const selected = entries.map(({fixture, proposed}: SettlementJournalEntry) => {
+    const pinned = pinSettlementFixture(request, fixture);
+    if (pinned.projectId !== projectId || proposed?.paymentId !== pinned.paymentId ||
+        paymentIds.has(pinned.paymentId) || draftIds.has(proposed.draftId) ||
+        !Array.isArray(proposed.lines) || proposed.lines.length !== 2) return batchHold();
+    paymentIds.add(pinned.paymentId);
+    draftIds.add(proposed.draftId);
+    return {pinned, proposed: {...proposed, lines: proposed.lines.map(line => ({...line}))}};
+  });
+  selected.sort((left, right) => left.pinned.paymentId < right.pinned.paymentId ? -1 : 1);
+
+  return withXpAuthorityRead(prisma, request, async ({tx, auth}) => {
+    let totalSatang = 0n;
+    const pins: string[] = [];
+    for (const {pinned, proposed} of selected) {
+      const {draft, boundary} = await readFencedSettlementLedger(tx, auth, access, pinned, selectedPeriod);
+      const review = reconcileSyntheticSettlementJournalDraft(draft, boundary, proposed);
+      totalSatang += BigInt(review.totalDebit.replace('.', ''));
+      pins.push(review.reviewPin);
+    }
+    const reviewPin = createHash('sha256').update(JSON.stringify([
+      'SYNTHETIC_SETTLEMENT_JOURNAL_BATCH_V1', auth.companyId, projectId,
+      selectedPeriod.periodId, selectedPeriod.fixturePostingDate, pins,
+    ])).digest('hex');
+    if (expectedReviewPin !== undefined && expectedReviewPin !== reviewPin) return batchHold();
+    const total = `${totalSatang / 100n}.${(totalSatang % 100n).toString().padStart(2, '0')}`;
+    return {
+      state: 'SYNTHETIC_SETTLEMENT_JOURNAL_BATCH_RECONCILED' as const,
+      reviewPin, draftCount: pins.length, totalDebit: total, totalCredit: total,
+      bankSettlementVerified: false as const, postingAuthorized: false as const, journalPosted: false as const,
+    };
+  });
 }
 
 /** Re-resolve current persisted sources and authorization; never accept a

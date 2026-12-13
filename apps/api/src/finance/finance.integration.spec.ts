@@ -29,7 +29,17 @@ import { FinanceController } from './finance.controller';
 import { FinanceService } from './finance.service';
 import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
-import { readSyntheticSettlementDraft, verifyCurrentSyntheticSettlementDraft, readSyntheticSettlementLedgerBoundary, verifyCurrentSyntheticSettlementLedgerBoundary } from '../accounting/settlement-draft-reader';
+import {
+  readSyntheticSettlementDraft,
+  verifyCurrentSyntheticSettlementDraft,
+  readSyntheticSettlementLedgerBoundary,
+  verifyCurrentSyntheticSettlementLedgerBoundary,
+  reviewCurrentSyntheticSettlementJournalDraft,
+  reviewCurrentSyntheticSettlementJournalBatch,
+  reviewPersistedSyntheticSettlementJournalDraft,
+} from '../accounting/settlement-draft-reader';
+import type { SyntheticSettlementJournalDraft } from '../accounting/settlement-ledger-boundary';
+import { SyntheticLedgerService } from '../accounting/synthetic-ledger.service';
 
 import { readSyntheticTaxSource, readSyntheticTaxSourceSet } from '../accounting/acc05-synthetic-tax-source';
 
@@ -3532,6 +3542,32 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
         await assert.rejects(()=>verify({...fixture,projectId:otherProject.id}));
         await assert.rejects(()=>verify(fixture,{...ledgerAuth,permissions:['finance.ap.view','finance.payment.view','accounting.synthetic.view']}),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
         await assert.rejects(()=>verify({...fixture,mapping:{...fixture.mapping,debitAccountId:receivable.id,creditAccountId:cash.id}}),/BOUNDARY_HOLD/);
+        const proposed: SyntheticSettlementJournalDraft = {
+          fixture: 'DISPOSABLE_SETTLEMENT_JOURNAL_DRAFT_ONLY',
+          draftId: randomUUID(),
+          paymentId: approvedReceipt.id,
+          periodId: period.id,
+          fixturePostingDate: selection.fixturePostingDate,
+          ruleRevisionId: inboundRule.id,
+          boundaryReviewPin: observed.reviewPin,
+          currencyCode: 'THB',
+          lines: [
+            {lineId: randomUUID(), companyId: company.id, projectId: project.id, accountId: cash.id, side: 'DEBIT', amount: '50.00'},
+            {lineId: randomUUID(), companyId: company.id, projectId: project.id, accountId: receivable.id, side: 'CREDIT', amount: '50.00'},
+          ],
+        };
+        const reviewJournal = (candidate = proposed, expectedPin?: string, actor = ledgerAuth) =>
+          reviewCurrentSyntheticSettlementJournalDraft(prisma, access, actor, fixture, selection, candidate, expectedPin);
+        const review = await reviewJournal();
+        assert.equal(review.state, 'SYNTHETIC_SETTLEMENT_JOURNAL_DRAFT_RECONCILED');
+        assert.equal(review.lineCount, 2);
+        assert.equal(review.postingAuthorized, false);
+        assert.equal(review.bankSettlementVerified, false);
+        assert.deepEqual(await reviewJournal({...proposed, lines: [...proposed.lines].reverse()}, review.reviewPin), review);
+        await assert.rejects(() => reviewJournal({
+          ...proposed, lines: proposed.lines.map(line => ({...line, accountId: line.side === 'DEBIT' ? receivable.id : cash.id})),
+        }, review.reviewPin), /JOURNAL_DRAFT_HOLD/);
+        await assert.rejects(() => reviewJournal(proposed, review.reviewPin, receiptAuth), /SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
         assert.deepEqual(await count(),before);
       }finally{
         await prisma.rolePermission.deleteMany({where:{roleId:makerRole.id,permissionId:permission.id}});
@@ -3990,6 +4026,108 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     assert.ok(auditRows.some((row) => row.action === 'SUBMIT'));
     assert.ok(auditRows.some((row) => row.action === 'APPROVE'));
     assert.ok(auditRows.some((row) => row.action === 'CANCEL'));
+
+    // Use the already fully allocated draft and the previously approved receipt.
+    // Each proposed journal is supplied independently of the reviewed line amounts.
+    await payments.submit({auth: makerAuth}, allocated.id, paymentWorkflow.workflowCode, randomUUID());
+    const secondReceipt = await payments.approve({auth: checkerAuth}, allocated.id, randomUUID(), 'Disposable journal batch receipt');
+    assert.equal(secondReceipt.state, 'APPROVED');
+    const syntheticLedgerPermission = await prisma.permission.findUniqueOrThrow({where: {permissionCode: 'accounting.synthetic.view'}});
+    const syntheticDraftPermission = await prisma.permission.upsert({
+      where: {permissionCode: 'accounting.synthetic.draft'},
+      create: {permissionCode: 'accounting.synthetic.draft', moduleCode: 'accounting'}, update: {},
+    });
+    const batchPermissions = [arPermission.id, syntheticLedgerPermission.id, syntheticDraftPermission.id];
+    await prisma.rolePermission.createMany({data: batchPermissions.map(permissionId => ({roleId: makerRole.id, permissionId}))});
+    const batchEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'test';
+    try {
+      const scope = {companyId: company.id, projectId: project.id};
+      const batchAuth = {...receiptAuth, permissions: [...receiptAuth.permissions, 'accounting.synthetic.view', 'accounting.synthetic.draft']};
+      const rule = await prisma.glRuleRevision.findFirstOrThrow({where: {companyId: company.id, ruleCode: 'SYNTHETIC-RECEIPT'}});
+      const period = await prisma.glPeriod.findFirstOrThrow({where: {companyId: company.id, startDate: new Date('2027-01-01')}});
+      const accounts = await prisma.glAccount.findMany({where: {companyId: company.id, code: {in: ['SYN-CASH', 'SYN-AR']}}});
+      const debitAccountId = accounts.find(account => account.code === 'SYN-CASH')!.id;
+      const creditAccountId = accounts.find(account => account.code === 'SYN-AR')!.id;
+      const selection = {periodId: period.id, fixturePostingDate: '2027-01-05'};
+      const entries: Array<Parameters<typeof reviewCurrentSyntheticSettlementJournalBatch>[5][number]> = [];
+      for (const {paymentId, amount} of [
+        {paymentId: approvedReceipt.id, amount: '50.00'}, {paymentId: secondReceipt.id, amount: '15.00'},
+      ]) {
+        const fixture = {
+          ...scope, paymentId,
+          mapping: {companyId: company.id, revisionId: rule.id, debitAccountId, creditAccountId,
+            direction: 'INBOUND' as const, fixtureOnly: true as const},
+        };
+        const boundary = await readSyntheticSettlementLedgerBoundary(prisma, access, batchAuth, fixture, selection);
+        const proposed: SyntheticSettlementJournalDraft = {
+          ...selection, paymentId, draftId: randomUUID(), ruleRevisionId: rule.id, currencyCode: 'THB',
+          fixture: 'DISPOSABLE_SETTLEMENT_JOURNAL_DRAFT_ONLY', boundaryReviewPin: boundary.reviewPin,
+          lines: [
+            {...scope, lineId: randomUUID(), accountId: debitAccountId, side: 'DEBIT', amount},
+            {...scope, lineId: randomUUID(), accountId: creditAccountId, side: 'CREDIT', amount},
+          ],
+        };
+        entries.push({fixture, proposed});
+      }
+      const journalCount = () => Promise.all([
+        prisma.glJournal.count({where: {companyId: company.id}}),
+        prisma.glJournalDraft.count({where: {companyId: company.id}}),
+      ]);
+      const before = await journalCount();
+      const batch = (input = entries, pin?: string) =>
+        reviewCurrentSyntheticSettlementJournalBatch(prisma, access, batchAuth, project.id, selection, input, pin);
+      const reviewedBatch = await batch();
+      assert.equal(reviewedBatch.draftCount, 2);
+      assert.equal(reviewedBatch.totalDebit, '65.00');
+      assert.equal(reviewedBatch.totalCredit, '65.00');
+      assert.equal(reviewedBatch.postingAuthorized, false);
+      assert.deepEqual(await batch([...entries].reverse(), reviewedBatch.reviewPin), reviewedBatch);
+      await assert.rejects(() => batch([entries[0]!, entries[0]!]), /JOURNAL_BATCH_HOLD/);
+      await assert.rejects(() => batch([entries[0]!], reviewedBatch.reviewPin), /JOURNAL_BATCH_HOLD/);
+      assert.deepEqual(await journalCount(), before);
+
+      const ledger = new SyntheticLedgerService(prisma, new AuditService(prisma), {
+        companyId: company.id, ruleRevisionId: rule.id, projectIds: [project.id],
+      });
+      const save = (expectedVersion: number, amount: string) => ledger.saveDraft(batchAuth, {
+        draftId: randomUUID(), expectedVersion,
+        command: {sourceEventKey: `SYNTHETIC:${secondReceipt.id}`, periodId: period.id,
+          ruleRevisionId: rule.id, postingDate: selection.fixturePostingDate, lines: [
+            {projectId: project.id, accountId: debitAccountId, side: 'DEBIT', amount},
+            {projectId: project.id, accountId: creditAccountId, side: 'CREDIT', amount},
+          ]},
+      });
+      const persisted = (id: string, pin?: string, fixture = entries[1]!.fixture) =>
+        reviewPersistedSyntheticSettlementJournalDraft(prisma, access, batchAuth, fixture, selection, id, pin);
+      const first = await save(0, '15.00');
+      const firstReview = await persisted(first.id);
+      assert.equal(firstReview.draftVersion, 1);
+      assert.equal(firstReview.totalDebit, '15.00');
+      assert.equal(firstReview.journalPosted, false);
+      assert.deepEqual(await persisted(first.id, firstReview.reviewPin), firstReview);
+      await assert.rejects(() => persisted(first.id, undefined, entries[0]!.fixture), /PERSISTED_SETTLEMENT_JOURNAL_HOLD/);
+
+      const mismatched = await save(1, '14.99');
+      await assert.rejects(() => persisted(first.id, firstReview.reviewPin), /PERSISTED_SETTLEMENT_JOURNAL_HOLD/);
+      await assert.rejects(() => persisted(mismatched.id), /SETTLEMENT_JOURNAL_DRAFT_HOLD/);
+      const corrected = await save(2, '15.00');
+      await assert.rejects(() => persisted(corrected.id, firstReview.reviewPin), /PERSISTED_SETTLEMENT_JOURNAL_HOLD/);
+      const correctedReview = await persisted(corrected.id);
+      assert.equal(correctedReview.draftVersion, 3);
+      assert.equal(correctedReview.totalCredit, '15.00');
+      assert.equal(correctedReview.postingAuthorized, false);
+      const afterSaves = [before[0], before[1] + 3];
+      assert.deepEqual(await journalCount(), afterSaves);
+      await payments.cancel({auth: makerAuth}, secondReceipt.id, randomUUID(), 'Disposable journal batch stale source');
+      await assert.rejects(() => batch(entries, reviewedBatch.reviewPin), /SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      await assert.rejects(() => persisted(corrected.id, correctedReview.reviewPin), /SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      assert.deepEqual(await journalCount(), afterSaves);
+    } finally {
+      if (batchEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = batchEnv;
+      await prisma.rolePermission.deleteMany({where: {roleId: makerRole.id, permissionId: {in: batchPermissions}}});
+    }
   } finally {
     await prisma.$disconnect();
   }
