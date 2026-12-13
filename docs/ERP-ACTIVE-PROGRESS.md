@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 13 Dec 2026 SGT — PR #517 integrated; 497.5h remaining
+
+**498.5h → 497.5h.** ACC-05 **54.25h → 53.25h** and Accounting **166.75h → 165.75h**. The 1h estimate reduction covers the newly integrated read-only evidence path for confirmed billing issuance and the exact audit/revision binding. **446.5h in packages + 51h reserve = 497.5h**, with **47.5h to 450h** by 23:59 SGT. Both December completion dates remain at risk while operational policy, named-role acceptance and Production gates remain open.
+
+[PR #517](https://github.com/threeswordz/cinder-grind/pull/517) passed [full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/49044564409), [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/517#issuecomment-7663120226) with zero findings and [DEC-053](https://github.com/threeswordz/cinder-grind/actions/runs/49084933211) plan 5/5 and integration 14/14. [Receipt 16663803258](https://github.com/threeswordz/cinder-grind/actions/runs/49084933211/artifacts/16663803258) binds tested `ce74539370317bd4a671171dc2b7a8148d106003` to main `c29b6178befbbb2c86358e87401e2ff656a9bc74` and the identical source tree.
+
+[Draft PR #518](https://github.com/threeswordz/cinder-grind/pull/518) at `b465493806d0b2fd4350c80fba2af2b644ab81cb` carries the exact 11-path tax-ledger, depreciation draft and payroll debit-account evidence successor. It passed 37 focused tax and depreciation assertions locally on the preserved tree. [The required full CI](https://github.com/threeswordz/cinder-grind/actions/runs/49085750327) is running; independent review, exact Owner authorization and DEC-053 follow. The staged candidate contributes 0h at this checkpoint.
+
 ## 13 Dec 2026 SGT — PR #516 integrated; 498.5h remaining
 
 **499h → 498.5h**. HR-04 **39h → 38.5h**, HR stage **76.75h → 76.25h**. The 0.5h reduction closes the outstanding PostgreSQL acceptance for the canonical overlap hold review. The prior wrapper and overlap classification were credited in earlier releases. **447.5h in packages + 51h reserve = 498.5h**, with **48.5h to 450h** by 23:59 SGT. Full completion remains at risk for 30 and 31 December.
