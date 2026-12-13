@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 14 Dec 2026 SGT — PR #519 integrated; 492h remaining
+
+**494h → 492h.** ACC-03 **30.5h → 29.75h** and ACC-04 **16.25h → 15h**; Accounting **162.25h → 160.25h**. Conservative 2h estimated future-effort retirement covers independent settlement journal-line comparison, selected Project/period batch review, and current saved synthetic revision plus SAVE audit custody. Shared AP/AR implementation counted once; no credit for prior reconciliation, CI execution time, operational posting or human UAT. **441h package work + 51h reserve = 492h**, **42h to 450h**. The 13 December 23:59 SGT target was missed at 494h; the verified #519 receipt was created at 00:01 SGT on 14 December. Both completion deadlines remain RED.
+
+[PR #519](https://github.com/threeswordz/cinder-grind/pull/519) passed [full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/49125498390), [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/519#issuecomment-7675127312) with zero findings, and [DEC-053](https://github.com/threeswordz/cinder-grind/actions/runs/49131159178) plan 5/5 and integration 14/14. [Receipt 16682894447](https://github.com/threeswordz/cinder-grind/actions/runs/49131159178/artifacts/16682894447) was downloaded and SHA256 verified; it binds tested `477542b450c4a84cbf8073fa9775a665e4025faf` to main `3096e38078e68f35f0719e81a4bdf0accebfa998` and tree `a61ce80c03a8b0a8649d79fc13e4c714ec109732`. The prior full PR suite was reused, not repeated on main. Fresh build, audit, migrations and API startup passed.
+
+Follow-on `42c7261c34e4b6acefc97542579be41349cc5477` remains a local Work-session commit not found in GitHub. Preserve/recover and publish it before forward reconciliation; do not duplicate its work. No credit for this successor. No Production, real posting, grants or formal business acceptance.
+
 ## 13 Dec 2026 SGT — PR #518 integrated and 494h remaining
 
 **497.5h → 494h.** Retired 3.5h of estimated package effort. ACC-05 **53.25h → 52.25h**, ACC-06 **9h → 7.5h**, and ACC-07 **20h → 19h**. Accounting **165.75h → 162.25h**. **443h of package work + 51h reserve = 494h remaining**, with **44h to 450h**. The verified reductions cover the synthetic tax entry match, balanced unposted depreciation drafts, and exact payroll debit-account group mapping. Operational policy and business acceptance remain gated.
