@@ -72,3 +72,42 @@ export function verifySyntheticTaxEvidenceReview(scope, rules, currentObservatio
     certificateIssued: false,
   };
 }
+
+/** Match an independently supplied disposable ledger extract to the reviewed tax facts. */
+export function reconcileSyntheticTaxLedgerEvidence(scope, rules, observations, facts, ledger, expectedPin) {
+  const review = prepareSyntheticTaxEvidenceReview(scope, rules, observations, facts);
+  if (ledger?.fixture !== 'DISPOSABLE_TAX_LEDGER_ONLY' || ledger.companyId !== scope.companyId ||
+      !Array.isArray(ledger.lines) || ledger.lines.length !== review.uniqueCount ||
+      (expectedPin !== undefined && !revision(expectedPin))) return hold();
+
+  const lineKey = row => JSON.stringify([row.sourceKind, row.sourceId, row.component]);
+  // The tax projection rejects conflicting versions and considers exact repeats once.
+  const remaining = new Map(facts.map(fact => [lineKey(fact), fact]));
+  const entryIds = new Set();
+  const matchedLines = [];
+  for (const line of ledger.lines) {
+    if (!line || line.companyId !== scope.companyId || !uuid(line.entryId) || entryIds.has(line.entryId)) return hold();
+    const identity = lineKey(line);
+    const fact = remaining.get(identity);
+    if (!fact || line.projectId !== fact.projectId || line.sourceRevisionId !== fact.sourceRevisionId ||
+        line.ruleId !== fact.ruleId || line.documentEvidenceId !== fact.documentEvidenceId ||
+        line.currencyCode !== fact.currencyCode || line.componentAmount !== fact.componentAmount) return hold();
+    entryIds.add(line.entryId);
+    remaining.delete(identity);
+    matchedLines.push([identity, line.entryId, line.projectId, line.sourceRevisionId,
+      line.ruleId, line.documentEvidenceId, line.componentAmount]);
+  }
+  if (remaining.size !== 0) return hold();
+
+  const reviewPin = createHash('sha256').update(JSON.stringify([
+    'ACC05_SYNTHETIC_TAX_LEDGER_REVIEW_V1', review.reviewPin, sortedEvidenceRows(matchedLines),
+  ])).digest('hex');
+  if (expectedPin !== undefined && reviewPin !== expectedPin) return hold();
+  return {
+    ...review,
+    state: 'SYNTHETIC_TAX_LEDGER_EVIDENCE_MATCHED',
+    matchedLineCount: matchedLines.length,
+    taxEvidenceReviewPin: review.reviewPin,
+    reviewPin,
+  };
+}

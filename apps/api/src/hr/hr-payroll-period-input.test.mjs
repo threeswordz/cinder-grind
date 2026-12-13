@@ -408,6 +408,22 @@ test('disposable D13 rehearsal uses canonical period observations and never auth
   assert.ok(!JSON.stringify(acceptedLedger).includes(privateId));
  }
  const [office,project,residual]=ledger.debitLines;
+ const debitMappings=[
+  {kind:'OFFICE',projectId:null,accountId:office.accountId},
+  {kind:'PROJECT',projectId:p,accountId:project.accountId},
+  {kind:'UNASSIGNED',projectId:null,accountId:residual.accountId},
+ ];
+ const reviewMapped=(proposal,mappings)=>reconcileSyntheticPayrollLedgerReview(
+  input.draftInputs,input.projectSources,choices,costFixture,proposal,rule,mappings,
+ );
+ assert.deepEqual(reviewMapped(ledger,debitMappings.toReversed()),acceptedLedger);
+ const switched={
+  ...ledger,debitLines:[{...office,accountId:project.accountId},{...project,accountId:office.accountId},residual],
+ };
+ assert.deepEqual(ledgerReview(switched),acceptedLedger);
+ assert.equal(reviewMapped(switched,debitMappings),null);
+ assert.equal(reviewMapped(ledger,[debitMappings[0],debitMappings[0],debitMappings[2]]),null);
+ assert.equal(reviewMapped(ledger,debitMappings.slice(1)),null);
  assert.equal(ledgerReview({...ledger,debitLines:[{...office,amountTHB:'9000000000000000.00'},project,{...residual,amountTHB:'0.02'}]}),null);
  assert.equal(ledgerReview({...ledger,debitLines:[office,{...project,projectId:uuid()},residual]}),null);
  assert.equal(ledgerReview({...ledger,debitLines:[office,project,office]}),null);

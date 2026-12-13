@@ -223,6 +223,40 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
    ...currentLedgerCommand,choices:choices.toReversed(),
    ledger:{...ledger,debitLines:ledger.debitLines.toReversed()},
   },currentLedger.reviewPin),currentLedger);
+  const residualAccount=await db.glAccount.create({
+   data:{companyId:f.company.id,code:'SYN-PAYROLL-RESIDUAL',name:'Synthetic payroll residual debit',accountType:'EXPENSE'},
+  });
+  const mappedRule=await db.glRuleRevision.create({data:{
+   companyId:f.company.id,ruleCode:'SYNTHETIC-PAYROLL',version:2,sourceType:'SYNTHETIC_GENERAL',
+   evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY',
+   syntheticMapping:{debitAccountIds:[debitAccount.id,residualAccount.id],creditAccountIds:[creditAccount.id]},
+  }});
+  const debitMappings=[
+   {kind:'OFFICE',projectId:null,accountId:debitAccount.id},
+   {kind:'UNASSIGNED',projectId:null,accountId:residualAccount.id},
+  ];
+  const mappedLines=[
+   ledger.debitLines[0],
+   {...ledger.debitLines[1],accountId:residualAccount.id},
+  ];
+  const mappedCommand={
+   ...currentLedgerCommand,
+   gl:{...currentLedgerCommand.gl,ruleId:mappedRule.id},
+   ledger:{...ledger,ruleRevisionId:mappedRule.id,debitLines:mappedLines},
+   debitMappings,
+  };
+  const mappedReview=await reviewCurrentLedger(mappedCommand);
+  assert.match(mappedReview?.reviewPin??'',/^[a-f0-9]{64}$/);
+  assert.deepEqual(mappedReview,{...ledgerReceipt,reviewPin:mappedReview.reviewPin});
+  assert.deepEqual(await reviewCurrentLedger({
+   ...mappedCommand,debitMappings:debitMappings.toReversed(),
+  },mappedReview.reviewPin),mappedReview);
+  assert.equal(await reviewCurrentLedger({...mappedCommand,debitMappings:undefined},mappedReview.reviewPin),null);
+  assert.equal(await reviewCurrentLedger({...mappedCommand,ledger:{...mappedCommand.ledger,debitLines:[
+   {...mappedLines[0],accountId:residualAccount.id},{...mappedLines[1],accountId:debitAccount.id},
+  ]}}),null);
+  assert.ok(!JSON.stringify(mappedReview).includes(residualAccount.id));
+  console.log('ACC07_SYNTHETIC_DEBIT_GROUP_CUSTODY_NATIVE_PASS');
   assert.equal(await reviewCurrentLedger({...currentLedgerCommand,actorId:f.outsider.id},currentLedger.reviewPin),null);
   assert.equal(await reviewCurrentLedger({
    ...currentLedgerCommand,gl:{...currentLedgerCommand.gl,fixtureDate:'2027-01-01'},

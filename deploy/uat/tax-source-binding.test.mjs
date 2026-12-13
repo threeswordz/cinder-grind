@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   prepareSyntheticTaxEvidenceReview,
   projectBoundSyntheticTaxEvidence as run,
+  reconcileSyntheticTaxLedgerEvidence,
   verifySyntheticTaxEvidenceReview,
 } from './tax-source-binding.mjs';
 const companyId='00000000-0000-0000-0000-000000000001',projectId='00000000-0000-0000-0000-000000000002',sourceId='00000000-0000-0000-0000-000000000003';
@@ -91,4 +92,42 @@ test('withholds a review when selected evidence changes even if amounts and tota
       /ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
   }
   assert.throws(() => prepareSyntheticTaxEvidenceReview(scope, [rule], [], []), /ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
+});
+
+test('reconciles a disposable ledger extract for all four components and binds exact entries', () => {
+  const fixtures = Object.keys(kinds).map((component, index) =>
+    fixture(component, '00000000-0000-0000-0000-00000000000' + (3 + index)));
+  const rules = fixtures.map(row => row.rule);
+  const observations = fixtures.map(row => row.source);
+  const facts = fixtures.map(row => row.fact);
+  const lines = facts.map((fact, index) => ({
+    companyId, projectId: fact.projectId, sourceKind: fact.sourceKind, sourceId: fact.sourceId,
+    sourceRevisionId: fact.sourceRevisionId, component: fact.component, ruleId: fact.ruleId,
+    documentEvidenceId: fact.documentEvidenceId, currencyCode: 'THB', componentAmount: fact.componentAmount,
+    entryId: '00000000-0000-0000-0000-00000000001' + index,
+  }));
+  const ledger = { fixture: 'DISPOSABLE_TAX_LEDGER_ONLY', companyId, lines };
+  const receipt = reconcileSyntheticTaxLedgerEvidence(scope, rules, observations, facts, ledger);
+  assert.equal(receipt.state, 'SYNTHETIC_TAX_LEDGER_EVIDENCE_MATCHED');
+  assert.equal(receipt.matchedLineCount, 4);
+  assert.equal(receipt.postingAuthorized, false);
+  assert.equal(receipt.filingAuthorized, false);
+  assert.equal(reconcileSyntheticTaxLedgerEvidence(scope, rules.toReversed(), observations.toReversed(),
+    [...facts.toReversed(), facts[0]], { ...ledger, lines: lines.toReversed() }, receipt.reviewPin).matchedLineCount, 4);
+
+  for (const change of [
+    rows => { rows[0].projectId = sourceId; },
+    rows => { rows[0].sourceRevisionId = 'b'.repeat(64); },
+    rows => { rows[0].documentEvidenceId = 'foreign-evidence'; },
+    rows => { rows[0].ruleId = rows[1].ruleId; },
+    rows => { rows[0].entryId = rows[1].entryId; },
+    rows => { rows[0].entryId = companyId; },
+    rows => { rows[0].componentAmount = '6.00'; rows[1].componentAmount = '8.00'; },
+    rows => { rows.pop(); },
+  ]) {
+    const changed = structuredClone(lines);
+    change(changed);
+    assert.throws(() => reconcileSyntheticTaxLedgerEvidence(scope, rules, observations, facts,
+      { ...ledger, lines: changed }, receipt.reviewPin), /ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
+  }
 });
