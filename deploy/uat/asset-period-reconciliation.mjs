@@ -273,11 +273,10 @@ export function reconcileSyntheticDepreciationRegisterReview(evidence, periodDec
   };
 }
 
-function reconcileAssetLedgerLines(companyId, periodDecisions, fixture, register) {
+function prepareAssetLedgerLines(companyId, periodDecisions, fixture, register) {
   if (!fixture || fixture.fixture !== 'DISPOSABLE_ASSET_LEDGER_REVIEW_ONLY' ||
       fixture.companyId !== companyId || !id(fixture.reviewReference) ||
-      !Array.isArray(fixture.mappings) || fixture.mappings.length > 100 ||
-      !Array.isArray(fixture.lines) || fixture.lines.length > 20000) return hold();
+      !Array.isArray(fixture.mappings) || fixture.mappings.length > 100) return hold();
 
   const mappings = new Map();
   for (const mapping of fixture.mappings) {
@@ -307,29 +306,37 @@ function reconcileAssetLedgerLines(companyId, periodDecisions, fixture, register
         const key = JSON.stringify([periodId, decision.equipmentId, side]);
         if (expected.has(key)) return hold();
         expected.set(key, {
-          accountId, amount, basisRevisionId: decision.basis.revisionId,
+          periodId, equipmentId: decision.equipmentId, side, accountId,
+          amountTHB: decision.allocation.amountTHB, basisRevisionId: decision.basis.revisionId,
           allocationApprovalReference: decision.allocation.approvalReference,
           mappingRevisionId: mapping.revisionId,
         });
       }
     }
   }
-  if (usedMappings.size !== mappings.size || allocated.toString() !== register.allocatedSatang ||
-      fixture.lines.length !== expected.size) return hold();
+  if (usedMappings.size !== mappings.size || allocated.toString() !== register.allocatedSatang) return hold();
+  const mappingPins = [...mappings.values()].map(mapping => [
+    mapping.equipmentId, mapping.revisionId, mapping.approvalReference,
+    mapping.expenseAccountId, mapping.accumulatedAccountId,
+  ]).sort((a, b) => a[0].localeCompare(b[0]));
+  return { expected, mappingPins, allocated };
+}
 
+function reconcileAssetLedgerLines(expected, allocated, suppliedLines) {
+  if (!Array.isArray(suppliedLines) || suppliedLines.length !== expected.size) return hold();
   const lines = [];
   let debit = 0n;
   let credit = 0n;
-  for (const line of fixture.lines) {
+  for (const line of suppliedLines) {
     if (!line) return hold();
     const key = JSON.stringify([line.periodId, line.equipmentId, line.side]);
     const want = expected.get(key);
-    const amount = satang(line.amountTHB);
-    if (!want || amount === null || amount !== want.amount || line.accountId !== want.accountId ||
+    if (!want || line.amountTHB !== want.amountTHB || line.accountId !== want.accountId ||
         line.basisRevisionId !== want.basisRevisionId ||
         line.allocationApprovalReference !== want.allocationApprovalReference ||
         line.mappingRevisionId !== want.mappingRevisionId) return hold();
     expected.delete(key);
+    const amount = satang(want.amountTHB);
     if (line.side === 'DEBIT') debit += amount;
     else credit += amount;
     lines.push([key, line.accountId, amount.toString(), line.basisRevisionId,
@@ -337,22 +344,26 @@ function reconcileAssetLedgerLines(companyId, periodDecisions, fixture, register
   }
   if (expected.size !== 0 || debit !== allocated || credit !== allocated) return hold();
 
-  const mappingPins = [...mappings.values()].map(mapping => [
-    mapping.equipmentId, mapping.revisionId, mapping.approvalReference,
-    mapping.expenseAccountId, mapping.accumulatedAccountId,
-  ]).sort((a, b) => a[0].localeCompare(b[0]));
   lines.sort((a, b) => a[0].localeCompare(b[0]));
-  return { mappingPins, lines, debitSatang: debit.toString(), creditSatang: credit.toString() };
+  return { lines, debitSatang: debit.toString(), creditSatang: credit.toString() };
 }
 
 /** Fixture-only independent ledger evidence; no account inference or posting. */
 export function reconcileSyntheticDepreciationLedgerReview(evidence, periodDecisions, fixture, expectedPin) {
+  return syntheticDepreciationLedgerReview(evidence, periodDecisions, fixture, expectedPin, false);
+}
+
+function syntheticDepreciationLedgerReview(evidence, periodDecisions, fixture, expectedPin, prepareDraft) {
   if (expectedPin !== undefined && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin))) return hold();
   const register = reconcileSyntheticDepreciationRegisterReview(evidence, periodDecisions);
-  const result = reconcileAssetLedgerLines(evidence.scope.companyId, periodDecisions, fixture, register);
+  const { expected, mappingPins, allocated } = prepareAssetLedgerLines(evidence.scope.companyId, periodDecisions, fixture, register);
+  const suppliedLines = prepareDraft
+    ? [...expected.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([, line]) => line)
+    : fixture.lines;
+  const result = reconcileAssetLedgerLines(expected, allocated, suppliedLines);
   const reviewPin = createHash('sha256').update(JSON.stringify([
     'ACC06_SYNTHETIC_DEPRECIATION_LEDGER_REVIEW_V1', register.reviewPin,
-    fixture.reviewReference, result.mappingPins, result.lines,
+    fixture.reviewReference, mappingPins, result.lines,
   ])).digest('hex');
   if (expectedPin !== undefined && reviewPin !== expectedPin) return hold();
   return {
@@ -362,6 +373,7 @@ export function reconcileSyntheticDepreciationLedgerReview(evidence, periodDecis
     creditSatang: result.creditSatang, reviewPin,
     recognitionAuthorized: false, depreciationCalculated: false,
     postingAuthorized: false, journalPosted: false,
+    ...(prepareDraft ? { lines: suppliedLines } : {}),
   };
 }
 
@@ -370,6 +382,16 @@ export function reconcileSyntheticDepreciationLedgerReview(evidence, periodDecis
  * The supplied mapping approval remains fixture evidence, not an authority grant.
  */
 export function reconcileCanonicalSyntheticDepreciationLedgerReview(evidence, periodDecisions, fixture, expectedPin) {
+  return canonicalSyntheticDepreciationLedger(evidence, periodDecisions, fixture, expectedPin, false);
+}
+
+/** Prepare an unposted journal draft from the selected disposable rules and allocations. */
+export function prepareCanonicalSyntheticDepreciationJournalDraft(evidence, periodDecisions, fixture) {
+  if (!fixture || Object.hasOwn(fixture, 'lines')) return hold();
+  return canonicalSyntheticDepreciationLedger(evidence, periodDecisions, fixture, undefined, true);
+}
+
+function canonicalSyntheticDepreciationLedger(evidence, periodDecisions, fixture, expectedPin, prepareDraft) {
   const source = evidence?.ledgerSource;
   if (!source || source.companyId !== evidence.scope?.companyId ||
       !Array.isArray(source.rules) || source.rules.length < 1 || source.rules.length > 100 ||
@@ -403,7 +425,7 @@ export function reconcileCanonicalSyntheticDepreciationLedgerReview(evidence, pe
     usedRules.add(rule.id);
   }
   if (usedRules.size !== rules.size) return hold();
-  const ledger = reconcileSyntheticDepreciationLedgerReview(evidence, periodDecisions, fixture);
+  const ledger = syntheticDepreciationLedgerReview(evidence, periodDecisions, fixture, undefined, prepareDraft);
   const rulePins = [...rules.values()].map(rule => [
     rule.id, rule.ruleCode, rule.version, rule.expenseAccountId, rule.accumulatedAccountId,
   ]).sort((a,b) => a[0].localeCompare(b[0]));
@@ -415,5 +437,8 @@ export function reconcileCanonicalSyntheticDepreciationLedgerReview(evidence, pe
     ledger.reviewPin, rulePins, accountPins,
   ])).digest('hex');
   if (expectedPin !== undefined && expectedPin !== reviewPin) return hold();
-  return { ...ledger, state: 'SYNTHETIC_DEPRECIATION_LEDGER_CANONICAL_REVIEW_ONLY', reviewPin };
+  const state = prepareDraft
+    ? 'SYNTHETIC_DEPRECIATION_JOURNAL_DRAFT_ONLY'
+    : 'SYNTHETIC_DEPRECIATION_LEDGER_CANONICAL_REVIEW_ONLY';
+  return { ...ledger, state, reviewPin };
 }
