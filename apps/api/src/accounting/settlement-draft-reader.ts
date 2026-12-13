@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import type { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
@@ -25,13 +26,17 @@ const approvedTotal=(rows:readonly {allocatedAmount:Prisma.Decimal}[])=>{
  if(rows.length>1000)return hold();
  return rows.reduce((n,r)=>n.plus(r.allocatedAmount),new Prisma.Decimal(0));
 };
-/** Disposable composition only, never registered with runtime DI or a route.
- * Fixture allowlist plus current fenced permissions; no write or bank proof. */
-async function readSettlementWith<T>(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture,finish:(tx:Prisma.TransactionClient,auth:AuthenticatedUserContext,draft:ReturnType<typeof previewSyntheticSettlementDraft>)=>Promise<T>,requireLedger=false){
+function pinSettlementFixture(request: AuthenticatedUserContext, fixture: Fixture): Fixture {
  if(process.env.NODE_ENV!=='test'||request.companyId!==fixture.companyId||fixture.mapping.companyId!==fixture.companyId||fixture.mapping.fixtureOnly!==true)return hold();
- const {companyId,projectId,paymentId}=fixture;
- const mapping=Object.freeze({...fixture.mapping});
- return withXpAuthorityRead(prisma,request,async({tx,auth})=>{
+ return Object.freeze({...fixture, mapping:Object.freeze({...fixture.mapping})});
+}
+
+/** Disposable composition only. Call inside the current Company authority transaction. */
+async function readFencedSettlementDraft(
+  tx: Prisma.TransactionClient, auth: AuthenticatedUserContext, access: ProjectAccessService,
+  fixture: Fixture, requireLedger: boolean,
+) {
+  const {companyId,projectId,paymentId,mapping}=fixture;
   const permission=mapping.direction==='OUTBOUND'?'finance.ap.view':'finance.ar.view';
   if(!auth.permissions.includes('finance.payment.view')||!auth.permissions.includes(permission)||(requireLedger&&!auth.permissions.includes('accounting.synthetic.view')))return hold();
   await access.assertAccess(auth,projectId,tx);
@@ -87,33 +92,24 @@ async function readSettlementWith<T>(prisma:PrismaService,access:ProjectAccessSe
    }
    if(byInvoice.length>10000)return hold();
   }
-  const draft=previewSyntheticSettlementDraft({...scope,id:paymentId,direction,state:payment.state,cancelledAt:payment.cancelledAt,amount:payment.amount.toFixed(),approvalId:approval.id,approvalActionId:decision.id,approvalWorkflowId:approval.approvalWorkflowId,approvalStepNo:approval.currentStepNo,approvedAt:payment.approvedAt.toISOString(),approvalCompletedAt:approval.completedAt.toISOString(),makerId:payment.createdByUserId,checkerId:payment.approvedByUserId},byPayment,byInvoice,invoices,mapping);
-  return finish(tx,auth,draft);
- });
+  return previewSyntheticSettlementDraft({...scope,id:paymentId,direction,state:payment.state,cancelledAt:payment.cancelledAt,amount:payment.amount.toFixed(),approvalId:approval.id,approvalActionId:decision.id,approvalWorkflowId:approval.approvalWorkflowId,approvalStepNo:approval.currentStepNo,approvedAt:payment.approvedAt.toISOString(),approvalCompletedAt:approval.completedAt.toISOString(),makerId:payment.createdByUserId,checkerId:payment.approvedByUserId},byPayment,byInvoice,invoices,mapping);
 }
 
-export function readSyntheticSettlementDraft(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture){
- return readSettlementWith(prisma,access,request,fixture,async(_tx,_auth,draft)=>draft);
+export async function readSyntheticSettlementDraft(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture){
+ const pinned = pinSettlementFixture(request, fixture);
+ return withXpAuthorityRead(prisma, request, ({tx, auth}) => readFencedSettlementDraft(tx, auth, access, pinned, false));
 }
 
 type LedgerSelection = Readonly<{ periodId: string; fixturePostingDate: string }>;
 
-/** Read persisted fixture GL rule, period and accounts within the same authority fence. */
-function readSettlementLedgerWith<T>(
-  prisma: PrismaService,
-  access: ProjectAccessService,
-  request: AuthenticatedUserContext,
-  fixture: Fixture,
-  selection: LedgerSelection,
-  finish: (
-    draft: ReturnType<typeof previewSyntheticSettlementDraft>,
-    boundary: ReturnType<typeof reconcileSyntheticSettlementLedgerBoundary>,
-  ) => T,
+/** Read the persisted fixture GL rule, period and accounts in the same snapshot as the Payment. */
+async function readFencedSettlementLedger(
+  tx: Prisma.TransactionClient, auth: AuthenticatedUserContext, access: ProjectAccessService,
+  fixture: Fixture, selection: LedgerSelection,
 ) {
- const {companyId,projectId}=fixture,{periodId,fixturePostingDate}=selection;
- const revisionId=fixture.mapping.revisionId,accountIds=[fixture.mapping.debitAccountId,fixture.mapping.creditAccountId];
- return readSettlementWith(prisma,access,request,fixture,async(tx,auth,draft)=>{
-  if(!auth.permissions.includes('accounting.synthetic.view'))return hold();
+  const {companyId,projectId}=fixture,{periodId,fixturePostingDate}=selection;
+  const revisionId=fixture.mapping.revisionId,accountIds=[fixture.mapping.debitAccountId,fixture.mapping.creditAccountId];
+  const draft = await readFencedSettlementDraft(tx, auth, access, fixture, true);
   const period=await tx.glPeriod.findFirst({where:{id:periodId,companyId},select:{id:true,companyId:true,startDate:true,endDate:true,closedAt:true}});
   const rule=await tx.glRuleRevision.findFirst({where:{id:revisionId,companyId,sourceType:'SYNTHETIC_GENERAL',evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY'},select:{id:true,companyId:true,ruleCode:true,version:true,sourceType:true,evidenceReference:true,syntheticMapping:true}});
   const accounts=await tx.glAccount.findMany({where:{id:{in:accountIds},companyId,isActive:true},take:3,select:{id:true,companyId:true,code:true,accountType:true,isActive:true}});
@@ -121,24 +117,79 @@ function readSettlementLedgerWith<T>(
   const boundary = reconcileSyntheticSettlementLedgerBoundary(
     draft, companyId, projectId, periodId, fixturePostingDate, period, rule, accounts,
   );
-  return finish(draft, boundary);
- },true);
+  return {draft, boundary};
 }
 
-export function readSyntheticSettlementLedgerBoundary(
+export async function readSyntheticSettlementLedgerBoundary(
   prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
   fixture: Fixture, selection: LedgerSelection,
 ) {
-  return readSettlementLedgerWith(prisma, access, request, fixture, selection, (_draft, boundary) => boundary);
+  const pinned = pinSettlementFixture(request, fixture);
+  const selectedPeriod = Object.freeze({...selection});
+  return withXpAuthorityRead(prisma, request, async ({tx, auth}) =>
+    (await readFencedSettlementLedger(tx, auth, access, pinned, selectedPeriod)).boundary);
 }
 
-export function reviewCurrentSyntheticSettlementJournalDraft(
+export async function reviewCurrentSyntheticSettlementJournalDraft(
   prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
   fixture: Fixture, selection: LedgerSelection, proposed: SyntheticSettlementJournalDraft,
   expectedReviewPin?: string,
 ) {
-  return readSettlementLedgerWith(prisma, access, request, fixture, selection, (draft, boundary) =>
-    reconcileSyntheticSettlementJournalDraft(draft, boundary, proposed, expectedReviewPin));
+  const pinned = pinSettlementFixture(request, fixture);
+  const selectedPeriod = Object.freeze({...selection});
+  return withXpAuthorityRead(prisma, request, async ({tx, auth}) => {
+    const {draft, boundary} = await readFencedSettlementLedger(tx, auth, access, pinned, selectedPeriod);
+    return reconcileSyntheticSettlementJournalDraft(draft, boundary, proposed, expectedReviewPin);
+  });
+}
+
+type SettlementJournalEntry = Readonly<{fixture: Fixture; proposed: SyntheticSettlementJournalDraft}>;
+const batchHold = (): never => { throw Error('SYNTHETIC_SETTLEMENT_JOURNAL_BATCH_HOLD'); };
+const maxBatchPayments = 20;
+
+/** Review one explicit Project and period selection atomically, with one proposed draft per Payment. */
+export async function reviewCurrentSyntheticSettlementJournalBatch(
+  prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
+  projectId: string, selection: LedgerSelection, entries: readonly SettlementJournalEntry[],
+  expectedReviewPin?: string,
+) {
+  if (process.env.NODE_ENV !== 'test' || !Array.isArray(entries) ||
+      entries.length < 1 || entries.length > maxBatchPayments) return batchHold();
+  const selectedPeriod = Object.freeze({...selection});
+  const paymentIds = new Set<string>();
+  const draftIds = new Set<string>();
+  const selected = entries.map(({fixture, proposed}: SettlementJournalEntry) => {
+    const pinned = pinSettlementFixture(request, fixture);
+    if (pinned.projectId !== projectId || proposed?.paymentId !== pinned.paymentId ||
+        paymentIds.has(pinned.paymentId) || draftIds.has(proposed.draftId) ||
+        !Array.isArray(proposed.lines) || proposed.lines.length !== 2) return batchHold();
+    paymentIds.add(pinned.paymentId);
+    draftIds.add(proposed.draftId);
+    return {pinned, proposed: {...proposed, lines: proposed.lines.map(line => ({...line}))}};
+  });
+  selected.sort((left, right) => left.pinned.paymentId < right.pinned.paymentId ? -1 : 1);
+
+  return withXpAuthorityRead(prisma, request, async ({tx, auth}) => {
+    let totalSatang = 0n;
+    const pins: string[] = [];
+    for (const {pinned, proposed} of selected) {
+      const {draft, boundary} = await readFencedSettlementLedger(tx, auth, access, pinned, selectedPeriod);
+      const review = reconcileSyntheticSettlementJournalDraft(draft, boundary, proposed);
+      totalSatang += BigInt(review.totalDebit.replace('.', ''));
+      pins.push(review.reviewPin);
+    }
+    const reviewPin = createHash('sha256').update(JSON.stringify([
+      'SYNTHETIC_SETTLEMENT_JOURNAL_BATCH_V1', auth.companyId, projectId,
+      selectedPeriod.periodId, selectedPeriod.fixturePostingDate, pins,
+    ])).digest('hex');
+    if (expectedReviewPin !== undefined && expectedReviewPin !== reviewPin) return batchHold();
+    const total = `${totalSatang / 100n}.${(totalSatang % 100n).toString().padStart(2, '0')}`;
+    return {
+      state: 'SYNTHETIC_SETTLEMENT_JOURNAL_BATCH_RECONCILED' as const,
+      reviewPin, draftCount: pins.length, totalDebit: total, totalCredit: total,
+      bankSettlementVerified: false as const, postingAuthorized: false as const, journalPosted: false as const,
+    };
+  });
 }
 
 /** Re-resolve current persisted sources and authorization; never accept a
