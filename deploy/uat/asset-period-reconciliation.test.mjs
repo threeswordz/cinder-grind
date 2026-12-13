@@ -9,6 +9,7 @@ import {
   reconcileSyntheticDepreciationRegisterReview,
   reconcileSyntheticDepreciationLedgerReview,
   reconcileCanonicalSyntheticDepreciationLedgerReview,
+  prepareCanonicalSyntheticDepreciationJournalDraft,
   verifySyntheticDepreciationSeriesReview,
   verifySyntheticDepreciationBatchReview,
 } from './asset-period-reconciliation.mjs';
@@ -395,4 +396,36 @@ test('canonical ledger replay pins rule version and account classification, not 
     change(changed);
     assert.throws(() => reconcileCanonicalSyntheticDepreciationLedgerReview(changed, periodDecisions, review, reviewPin), held);
   }
+});
+
+test('prepares balanced, deterministic journal lines for positive allocations and binds independent review', () => {
+  const { evidence, periodDecisions, fixture: { lines, ...draftInput } } = canonicalLedgerFixture();
+  const draft = prepareCanonicalSyntheticDepreciationJournalDraft(evidence, periodDecisions, draftInput);
+  assert.equal(draft.state, 'SYNTHETIC_DEPRECIATION_JOURNAL_DRAFT_ONLY');
+  assert.equal(draft.debitSatang, '3500');
+  assert.equal(draft.creditSatang, '3500');
+  assert.equal(draft.postingAuthorized, false);
+  assert.equal(draft.journalPosted, false);
+  assert.equal(draft.depreciationCalculated, false);
+  assert.equal(draft.lineCount, 6);
+  assert.deepEqual(new Set(draft.lines.map(JSON.stringify)), new Set(lines.map(JSON.stringify)));
+  const reordered = periodDecisions.toReversed().map(entry => ({ ...entry, decisions: entry.decisions.toReversed() }));
+  assert.deepEqual(prepareCanonicalSyntheticDepreciationJournalDraft(evidence, reordered,
+    { ...draftInput, mappings: draftInput.mappings.toReversed() }), draft);
+  const review = reconcileCanonicalSyntheticDepreciationLedgerReview(
+    evidence, periodDecisions, { ...draftInput, lines }, draft.reviewPin);
+  assert.equal(review.reviewPin, draft.reviewPin);
+});
+
+test('holds draft preparation on conflicting mapping or closed period', () => {
+  const { evidence, periodDecisions, fixture: { lines, ...draftInput } } = canonicalLedgerFixture();
+  const held = /SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/;
+  assert.throws(() => prepareCanonicalSyntheticDepreciationJournalDraft(
+    evidence, periodDecisions, { ...draftInput, lines }), held);
+  const mappings = draftInput.mappings.map(mapping => ({ ...mapping, expenseAccountId: 'wrong' }));
+  assert.throws(() => prepareCanonicalSyntheticDepreciationJournalDraft(
+    evidence, periodDecisions, { ...draftInput, mappings }), held);
+  const periods = evidence.periods.map(period => ({ ...period, closedAt: '2027-02-01T00:00:00Z' }));
+  assert.throws(() => prepareCanonicalSyntheticDepreciationJournalDraft(
+    { ...evidence, periods }, periodDecisions, draftInput), held);
 });

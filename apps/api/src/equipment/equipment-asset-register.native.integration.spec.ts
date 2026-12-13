@@ -312,7 +312,8 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    const {reconcileSyntheticAssetPeriod, prepareSyntheticDepreciationPeriod, reconcileSyntheticDepreciationSeries,
     prepareSyntheticDepreciationSeriesReview, verifySyntheticDepreciationSeriesReview,
     prepareSyntheticDepreciationBatchReview, verifySyntheticDepreciationBatchReview,
-    reconcileSyntheticDepreciationRegisterReview,reconcileCanonicalSyntheticDepreciationLedgerReview}=require(join(__dirname,'../../../../deploy/uat/asset-period-reconciliation.mjs')) as {
+    reconcileSyntheticDepreciationRegisterReview,reconcileCanonicalSyntheticDepreciationLedgerReview,
+    prepareCanonicalSyntheticDepreciationJournalDraft}=require(join(__dirname,'../../../../deploy/uat/asset-period-reconciliation.mjs')) as {
     reconcileSyntheticAssetPeriod:(scope:unknown,census:unknown,snapshots:unknown)=>unknown;
     prepareSyntheticDepreciationPeriod:(scope:unknown,census:unknown,snapshots:unknown,basis:unknown,period:unknown,allocation:unknown)=>unknown;
     reconcileSyntheticDepreciationSeries:(scope:unknown,census:unknown,snapshots:unknown,basis:unknown,entries:unknown)=>{
@@ -327,6 +328,7 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
     verifySyntheticDepreciationBatchReview:(evidence:unknown,decisions:unknown,pin:string)=>unknown;
     reconcileSyntheticDepreciationRegisterReview:(evidence:unknown,decisions:unknown,pin?:string)=>{reviewPin:string;allocatedSatang:string};
     reconcileCanonicalSyntheticDepreciationLedgerReview:(evidence:unknown,decisions:unknown,fixture:unknown,pin?:string)=>{reviewPin:string;debitSatang:string;creditSatang:string;postingAuthorized:boolean;journalPosted:boolean};
+    prepareCanonicalSyntheticDepreciationJournalDraft:(evidence:unknown,decisions:unknown,fixture:unknown)=>{reviewPin:string;lines:unknown[];debitSatang:string;creditSatang:string;journalPosted:boolean};
    };
    assert.deepEqual(reconcileSyntheticAssetPeriod(result.scope,result.census,result.snapshots),{
     state:'SYNTHETIC_ASSET_PERIOD_OBSERVATION_ONLY',assetCount:2,noVersion:1,missingAmount:0,zeroAmount:0,positiveAmount:1,missingPurchaseDate:0,recordedAmountSatang:'125025',databaseCompletenessProven:false,recognitionAuthorized:false,depreciationCalculated:false,postingAuthorized:false,journalPosted:false});
@@ -442,14 +444,21 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
       basisRevisionId:basis.revisionId,allocationApprovalReference:item.approvalReference,mappingRevisionId:ledgerRule.id},
     ]),
    };
-   const ledger=reconcileCanonicalSyntheticDepreciationLedgerReview(await readLedgerEvidence(ledgerActor),registerDecisions,ledgerFixture);
+   const canonicalLedgerEvidence=await readLedgerEvidence(ledgerActor);
+   const { lines: independentlyPreparedLines, ...draftInput }=ledgerFixture;
+   const draft=prepareCanonicalSyntheticDepreciationJournalDraft(canonicalLedgerEvidence,registerDecisions,draftInput);
+   assert.deepEqual(new Set(draft.lines.map(line=>JSON.stringify(line))),
+    new Set(independentlyPreparedLines.map(line=>JSON.stringify(line))));
+   assert.equal(draft.debitSatang,'10000');assert.equal(draft.creditSatang,'10000');
+   assert.equal(draft.journalPosted,false);
+   const ledger=reconcileCanonicalSyntheticDepreciationLedgerReview(
+    canonicalLedgerEvidence,registerDecisions,ledgerFixture,draft.reviewPin);
    assert.equal(ledger.debitSatang,'10000');assert.equal(ledger.creditSatang,'10000');
    assert.equal(ledger.postingAuthorized,false);assert.equal(ledger.journalPosted,false);
    assert.deepEqual(reconcileCanonicalSyntheticDepreciationLedgerReview(
     await readLedgerEvidence(ledgerActor),registerDecisions.slice().reverse(),
     {...ledgerFixture,lines:ledgerFixture.lines.slice().reverse()},ledger.reviewPin),ledger);
    const changedLines=ledgerFixture.lines.map(line=>({...line,amountTHB:line.periodId===period.id?'13.00':'87.00'}));
-   const canonicalLedgerEvidence=await readLedgerEvidence(ledgerActor);
    assert.throws(()=>reconcileCanonicalSyntheticDepreciationLedgerReview(
     canonicalLedgerEvidence,registerDecisions,{...ledgerFixture,lines:changedLines},ledger.reviewPin,
    ),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
