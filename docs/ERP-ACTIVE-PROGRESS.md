@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 14 Dec 2026 SGT — PR #520 integrated and 491.5h remaining
+
+**492h → 491.5h.** ACC-04 **15h → 14.5h**, ACC-03 **29.75h**, Accounting **160.25h → 159.75h**. The 0.5h estimate reduction covers mixed AP/AR current saved-revision reconciliation in one disposable Company, Project and period snapshot, including separate THB direction totals and rejection of stale or unauthorized evidence. Shared batch work is credited once under ACC-04. **440.5h package work + 51h reserve = 491.5h**, **41.5h to 450h**. The 13 December 23:59 SGT checkpoint was missed at 494h. Both December completion dates remain RED.
+
+[PR #520](https://github.com/threeswordz/cinder-grind/pull/520) passed [full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/49138050777) and [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/520#issuecomment-7677210546) with zero findings and zero review threads. [Exact Owner authorization](https://github.com/threeswordz/cinder-grind/pull/520#issuecomment-7677389823) preceded the governed squash to `645e1f524268d735483cb55534356fb6a99a1aa3`. [DEC-053](https://github.com/threeswordz/cinder-grind/actions/runs/49144164300) passed plan 5/5 and integration 14/14. The downloaded [receipt 16688569199](https://github.com/threeswordz/cinder-grind/actions/runs/49144164300/artifacts/16688569199) matched the artifact checksum and bound the exact candidate `30e64ac6f44872cbbfc33cb8980cc0ecc3992b91` to the integrated main and identical tree `f8733730533564641dbd39406aba90fe6eb66ecd`. Fresh build, audit, migrations and API readiness passed. The main workflow reused the full PR evidence.
+
+Operational posting rules, bank settlement, named-role UAT and Production approval remain open.
+
 ## 14 Dec 2026 SGT — PR #519 integrated; 492h remaining
 
 **494h → 492h.** ACC-03 **30.5h → 29.75h** and ACC-04 **16.25h → 15h**; Accounting **162.25h → 160.25h**. Conservative 2h estimated future-effort retirement covers independent settlement journal-line comparison, selected Project/period batch review, and current saved synthetic revision plus SAVE audit custody. Shared AP/AR implementation counted once; no credit for prior reconciliation, CI execution time, operational posting or human UAT. **441h package work + 51h reserve = 492h**, **42h to 450h**. The 13 December 23:59 SGT target was missed at 494h; the verified #519 receipt was created at 00:01 SGT on 14 December. Both completion deadlines remain RED.
