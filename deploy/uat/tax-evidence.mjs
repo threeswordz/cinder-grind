@@ -20,7 +20,8 @@ export function projectSyntheticTaxEvidence(scope,rules,facts){
  }
  const records=new Map(),sourceComponents=new Map();let replayCount=0;
  for(const f of facts){
-  if(!f||f.companyId!==scope.companyId||!id(f.projectId)||!id(f.sourceId)||!id(f.sourceRevisionId)||!id(f.documentEvidenceId)||f.currencyCode!=='THB'||f.sourceState!=='APPROVED'||!Object.hasOwn(sourceKinds,f.component)||f.sourceKind!==sourceKinds[f.component]||!day(f.fixtureDate)||!id(f.ruleId)||f.correctionOf!==null)return hold();
+  if(!f||f.companyId!==scope.companyId||!id(f.projectId)||!id(f.sourceId)||!id(f.sourceRevisionId)||!id(f.documentEvidenceId)||f.currencyCode!=='THB'||!Object.hasOwn(sourceKinds,f.component)||f.sourceKind!==sourceKinds[f.component]||!day(f.fixtureDate)||!id(f.ruleId)||f.correctionOf!==null)return hold();
+  if(f.sourceState!=='APPROVED'&&(f.sourceState!=='ISSUED'||f.component!=='OUTPUT_VAT'))return hold();
   const r=registry.get(f.ruleId);if(!r||r.component!==f.component||r.sourceKind!==f.sourceKind||f.fixtureDate<r.from||r.to!==null&&f.fixtureDate>r.to)return hold();
   const base=money(f.base),component=money(f.componentAmount),gross=money(f.gross);
   if(base<=0n||component>base)return hold();
@@ -31,7 +32,7 @@ export function projectSyntheticTaxEvidence(scope,rules,facts){
   if(vat&&f.net!==null)return hold();
   const identity=key(scope.companyId,f.sourceKind,f.sourceId,f.sourceRevisionId,f.component,r.id);
   const family=key(scope.companyId,f.sourceKind,f.sourceId,f.component);
-  const payload=key(f.projectId,f.documentEvidenceId,f.fixtureDate,f.base,f.componentAmount,f.gross,f.net);
+  const payload=key(f.projectId,f.sourceState,f.documentEvidenceId,f.fixtureDate,f.base,f.componentAmount,f.gross,f.net);
   if(records.has(identity)){if(records.get(identity).payload!==payload)return hold();replayCount++;continue;}
   // A different revision/rule for an existing source needs a separately
   // approved correction contract. Never count it as a new tax fact.

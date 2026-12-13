@@ -10,11 +10,16 @@ const amount=x=>typeof x==='string'&&/^(0|[1-9]\d{0,15})\.\d{2}$/.test(x)&&x!=='
 const kinds={INPUT_VAT:['SUPPLIER_INVOICE',null],OUTPUT_VAT:['CLIENT_INVOICE',null],WHT_OUT:['PAYMENT','OUTBOUND'],WHT_IN:['PAYMENT','INBOUND']};
 const key=x=>JSON.stringify([x.companyId,x.sourceKind,x.sourceId]);
 const flags=['taxPointEstablished','taxBaseEstablished','taxDocumentVerified','settlementVerified','postingAuthorized','filingAuthorized'];
+function sourceCorroborated(source){
+ if(source.sourceState==='APPROVED')return source.sourceApprovalCorroborated===true&&source.sourceIssuanceCorroborated!==true;
+ return source.sourceState==='ISSUED'&&source.sourceKind==='CLIENT_INVOICE'&&source.direction===null&&
+  source.sourceApprovalCorroborated===false&&source.sourceIssuanceCorroborated===true;
+}
 export function projectBoundSyntheticTaxEvidence(scope,rules,observations,facts){
  if(process.env.NODE_ENV!=='test'||scope?.fixture!=='DISPOSABLE_TAX_EVIDENCE_ONLY'||!uuid(scope.companyId)||!Array.isArray(observations)||!Array.isArray(facts)||observations.length>1000||facts.length>1000)return hold();
  const sources=new Map(),used=new Set();
  for(const s of observations){
-  if(!s||s.companyId!==scope.companyId||!uuid(s.projectId)||!uuid(s.sourceId)||!revision(s.sourceRevisionId)||s.sourceState!=='APPROVED'||s.currencyCode!=='THB'||s.sourceApprovalCorroborated!==true||!flags.every(k=>s[k]===false)||!amount(s.recordedAmount)||!day(s.recordedDate)||!Object.values(kinds).some(([kind,direction])=>s.sourceKind===kind&&s.direction===direction)||sources.has(key(s)))return hold();
+  if(!s||s.companyId!==scope.companyId||!uuid(s.projectId)||!uuid(s.sourceId)||!revision(s.sourceRevisionId)||s.currencyCode!=='THB'||!sourceCorroborated(s)||!flags.every(k=>s[k]===false)||!amount(s.recordedAmount)||!day(s.recordedDate)||!Object.values(kinds).some(([kind,direction])=>s.sourceKind===kind&&s.direction===direction)||sources.has(key(s)))return hold();
   sources.set(key(s),s);
  }
  for(const f of facts){
@@ -38,6 +43,7 @@ export function prepareSyntheticTaxEvidenceReview(scope, rules, observations, fa
   const sourceRows = sortedEvidenceRows(observations.map(source => [
     source.projectId, source.sourceKind, source.sourceId, source.sourceRevisionId,
     source.recordedDate, source.recordedAmount, source.direction,
+    ...(source.sourceState==='ISSUED'?['ISSUED']:[]),
   ]));
   const ruleRows = sortedEvidenceRows(rules.map(rule => [
     rule.id, rule.component, rule.sourceKind, rule.version, rule.from, rule.to,
