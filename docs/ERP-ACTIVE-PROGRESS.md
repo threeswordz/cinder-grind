@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 13 Dec 2026 SGT — PR #518 integrated and 494h remaining
+
+**497.5h → 494h.** Retired 3.5h of estimated package effort. ACC-05 **53.25h → 52.25h**, ACC-06 **9h → 7.5h**, and ACC-07 **20h → 19h**. Accounting **165.75h → 162.25h**. **443h of package work + 51h reserve = 494h remaining**, with **44h to 450h**. The verified reductions cover the synthetic tax entry match, balanced unposted depreciation drafts, and exact payroll debit-account group mapping. Operational policy and business acceptance remain gated.
+
+[PR #518](https://github.com/threeswordz/cinder-grind/pull/518) passed [full CI 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/49085750327), [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/518#issuecomment-7674293725) with zero findings, and [DEC-053](https://github.com/threeswordz/cinder-grind/actions/runs/49124589897) plan 5/5 and integration 14/14. [Verified receipt 16680636486](https://github.com/threeswordz/cinder-grind/actions/runs/49124589897/artifacts/16680636486) binds the reviewed head `b465493806d0b2fd4350c80fba2af2b644ab81cb` to main `ccd31223d66ffa6e55e5eeedb45ef600e470e26b` and identical tree `09f146749e50d64c0f606a4c1953f963c755a0a5`.
+
+[Draft PR #519](https://github.com/threeswordz/cinder-grind/pull/519) advances the five-path ACC-03/04 settlement-journal successor at `477542b450c4a84cbf8073fa9775a665e4025faf` against integrated main. [Exact CI](https://github.com/threeswordz/cinder-grind/actions/runs/49125498390) started. Forecast retirement follows its governed integration.
+
 ## 13 Dec 2026 SGT — PR #517 integrated; 497.5h remaining
 
 **498.5h → 497.5h.** ACC-05 **54.25h → 53.25h** and Accounting **166.75h → 165.75h**. The 1h estimate reduction covers the newly integrated read-only evidence path for confirmed billing issuance and the exact audit/revision binding. **446.5h in packages + 51h reserve = 497.5h**, with **47.5h to 450h** by 23:59 SGT. Both December completion dates remain at risk while operational policy, named-role acceptance and Production gates remain open.
