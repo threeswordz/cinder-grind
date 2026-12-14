@@ -423,6 +423,33 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   assert.equal((await pairedWorkflow.verify(checkerCommand)).reason, 'PAYROLL_READINESS_SUPERSEDED');
   console.log('HR05_SYNTHETIC_INDEPENDENT_CHECKER_SOURCE_PASS');
 
+  const correctionChecker = {...winningCorrection, actorId: f.checker.id};
+  assert.equal((await pairedWorkflow.lock(correctionChecker)).reason, 'PAYROLL_READINESS_SOURCE_CHANGED');
+  supplied = [revisions[0], {...revisions[1], days: revisions[1].days.map((r, i) => i === 0 ? {...r, kind: 'HOLIDAY'} : r)}];
+  revokeDuringRead = true;
+  assert.equal((await pairedWorkflow.lock(correctionChecker)).reason, 'PAYROLL_READINESS_DENIED');
+  checkerEligible = true;
+  revokeDuringRead = false;
+  const competingPreparation = {...preparation, requestId: randomUUID()};
+  assert.deepEqual(await pairedWorkflow.capture(competingPreparation), receipt(competingPreparation.requestId));
+  const competingChecker = {...competingPreparation, actorId: f.checker.id};
+  const locks = await Promise.all([pairedWorkflow.lock(correctionChecker), pairedWorkflow.lock(competingChecker)]);
+  const locked = locks.findIndex(result => result.state === 'SYNTHETIC_SOURCE_LOCKED');
+  assert.notEqual(locked, -1);
+  assert.equal(locks[1 - locked].reason, 'PAYROLL_READINESS_PERIOD_LOCKED');
+  const chosen = [correctionChecker, competingChecker][locked];
+  const expectedLock = {
+   ...receipt(chosen.requestId),
+   ...(chosen.supersedesRequestId === undefined ? {} : {supersedesRequestId: chosen.supersedesRequestId}),
+   state: 'SYNTHETIC_SOURCE_LOCKED',
+  };
+  assert.deepEqual(locks[locked], expectedLock);
+  assert.deepEqual(await pairedWorkflow.lock(chosen), expectedLock);
+  assert.equal((await pairedWorkflow.capture({
+   ...preparation, requestId: randomUUID(), supersedesRequestId: chosen.requestId,
+  })).reason, 'PAYROLL_READINESS_PERIOD_LOCKED');
+  console.log('HR05_SYNTHETIC_REVIEWED_PERIOD_LOCK_NATIVE_PASS');
+
   // Append through the existing office lifecycle, including the migration's
   // immutable history and current-version checks. Earlier journeys use v1.
   const overlappingRevision = await db.$transaction(async tx => {
