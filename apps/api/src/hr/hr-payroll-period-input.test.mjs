@@ -215,6 +215,36 @@ test('paired payroll review binds a correction to one exact predecessor and reta
  } finally { workflow.close(); }
 }));
 
+test('only a successful checker read can lock the exact Company-period source receipt', () => fixture(async f => {
+ const employee = f.employee();
+ const leave = f.leave(employee, {projectId: null});
+ const checkerId = uuid();
+ const checker = {...f.command, actorId: checkerId};
+ const competing = {...f.command, requestId: uuid()};
+ const workflow = create(f.runWork, async (_tx, actor, scope) =>
+  actor === f.command.actorId && scope.companyId === f.companyId, f.readInputs, undefined, {
+   makerId: f.command.actorId, checkerId,
+   authorizeChecker: async (_tx, actor, scope) => actor === checkerId && scope.companyId === f.companyId,
+  });
+ try {
+  assert.equal((await f.workflow.lock(f.command)).reason, 'PAYROLL_READINESS_DENIED');
+  assert.equal((await workflow.lock(checker)).reason, 'PAYROLL_READINESS_RECEIPT_UNAVAILABLE');
+  assert.equal((await workflow.capture(f.command)).state, 'SYNTHETIC_SOURCE_SNAPSHOT');
+  assert.equal((await workflow.lock(f.command)).reason, 'PAYROLL_READINESS_DENIED');
+  f.fail();
+  assert.equal((await workflow.lock(checker)).reason, 'PAYROLL_READINESS_TRANSACTION_HOLD');
+  assert.equal((await workflow.capture(competing)).state, 'SYNTHETIC_SOURCE_SNAPSHOT');
+  const expected = {state: 'SYNTHETIC_SOURCE_LOCKED', requestId: f.command.requestId, ...flags, postingAuthorized: false};
+  assert.deepEqual(await workflow.lock(checker), expected);
+  assert.deepEqual(await workflow.lock(checker), expected);
+  assert.equal((await workflow.lock({...competing, actorId: checkerId})).reason, 'PAYROLL_READINESS_PERIOD_LOCKED');
+  assert.equal((await workflow.capture({...f.command, requestId: uuid()})).reason, 'PAYROLL_READINESS_PERIOD_LOCKED');
+  f.leave(employee, {projectId: null, requestId: leave.requestId, version: 2, operation: 'CORRECTION', portion: 'HALF_PM'});
+  assert.equal((await workflow.lock(checker)).reason, 'PAYROLL_READINESS_SOURCE_CHANGED');
+  assert.equal((await workflow.capture({...competing, requestId: uuid(), supersedesRequestId: f.command.requestId})).reason, 'PAYROLL_READINESS_PERIOD_LOCKED');
+ } finally { workflow.close(); }
+}));
+
 test('synthetic employee-day draft preserves distinct location minutes and flags impossible recorded actual totals without authorizing pay',()=>{
  const employeeId=uuid(),revisionId=uuid(),site=uuid(),date=period.start;
  const roster=[{employeeId}],windows=[{employeeId,revisionId,startDate:date,endDate:null}];
