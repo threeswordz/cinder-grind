@@ -88,7 +88,7 @@ export function verifySyntheticSettlementDraftReview(expectedReviewPin:string, f
  * Each input is a freshly resolved preview from the same authority snapshot.
  * Invoice amounts and approved totals are counted once, not once per payment. */
 export function reconcileSyntheticSettlementBatchInvoices(drafts: readonly ReturnType<typeof previewSyntheticSettlementDraft>[]) {
- if(process.env.NODE_ENV!=='test'||!Array.isArray(drafts)||drafts.length<1||drafts.length>20)return fail();
+ if(process.env.NODE_ENV!=='test'||!Array.isArray(drafts as unknown)||drafts.length<1||drafts.length>20)return fail();
  const rows=new Map<string,{kind:'AP'|'AR';invoiceId:string;amount:bigint;approved:bigint;selected:bigint}>();
  const payments=new Set<string>();
  let companyId:string|undefined,projectId:string|undefined;
