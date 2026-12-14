@@ -4082,6 +4082,11 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(reviewedBatch.draftCount, 2);
       assert.equal(reviewedBatch.totalDebit, '65.00');
       assert.equal(reviewedBatch.totalCredit, '65.00');
+      assert.deepEqual(reviewedBatch.invoiceBalances.find(row => row.invoiceId === receiptSource.id), {
+        kind: 'AR', invoiceId: receiptSource.id, invoiceAmount: '20.00', selectedBatchAllocated: '15.00',
+        otherApprovedAllocated: '0.00', approvedAllocated: '15.00', outstandingAmount: '5.00',
+      });
+      assert.equal(reviewedBatch.invoiceBalances.find(row => row.invoiceId === clientApproved.id)?.selectedBatchAllocated, '50.00');
       assert.equal(reviewedBatch.postingAuthorized, false);
       assert.deepEqual(await batch([...entries].reverse(), reviewedBatch.reviewPin), reviewedBatch);
       await assert.rejects(() => batch([entries[0]!, entries[0]!]), /JOURNAL_BATCH_HOLD/);
@@ -4137,6 +4142,10 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(mixed.totalCredit, '25.00');
       assert.equal(mixed.outboundTotal, '10.00');
       assert.equal(mixed.inboundTotal, '15.00');
+      assert.equal(mixed.invoiceBalances.length, 2);
+      assert.equal(mixed.invoiceBalances.find(row => row.kind === 'AP')?.invoiceId, supplierApproved.id);
+      assert.equal(mixed.invoiceBalances.find(row => row.kind === 'AP')?.selectedBatchAllocated, '10.00');
+      assert.equal(mixed.invoiceBalances.find(row => row.kind === 'AR')?.selectedBatchAllocated, '15.00');
       assert.equal(mixed.journalPosted, false);
       assert.deepEqual(await savedBatch([...savedEntries].reverse(), mixed.reviewPin), mixed);
       await assert.rejects(() => savedBatch([savedEntries[0]!, savedEntries[0]!]), /PERSISTED_SETTLEMENT_JOURNAL_BATCH_HOLD/);

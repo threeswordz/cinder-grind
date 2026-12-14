@@ -83,3 +83,41 @@ export function verifySyntheticSettlementDraftReview(expectedReviewPin:string, f
  if(process.env.NODE_ENV!=='test'||typeof expectedReviewPin!=='string'||!/^[a-f0-9]{64}$/.test(expectedReviewPin)||fresh.state!=='SYNTHETIC_SETTLEMENT_DRAFT_ONLY'||fresh.source.reviewPin!==expectedReviewPin||fresh.postingAuthorized!==false||fresh.journalPosted!==false||fresh.bankSettlementVerified!==false)return fail();
  return {state:'SYNTHETIC_SETTLEMENT_REVIEW_VERIFIED' as const,reviewPin:expectedReviewPin,postingAuthorized:false as const,journalPosted:false as const};
 }
+
+/** Reconcile distinct invoice balances across a selected disposable payment batch.
+ * Each input is a freshly resolved preview from the same authority snapshot.
+ * Invoice amounts and approved totals are counted once, not once per payment. */
+export function reconcileSyntheticSettlementBatchInvoices(drafts: readonly ReturnType<typeof previewSyntheticSettlementDraft>[]) {
+ if(process.env.NODE_ENV!=='test'||!Array.isArray(drafts)||drafts.length<1||drafts.length>20)return fail();
+ const rows=new Map<string,{kind:'AP'|'AR';invoiceId:string;amount:bigint;approved:bigint;selected:bigint}>();
+ const payments=new Set<string>();
+ let companyId:string|undefined,projectId:string|undefined;
+ for(const draft of drafts){
+  if(draft.state!=='SYNTHETIC_SETTLEMENT_DRAFT_ONLY'||draft.postingAuthorized!==false||draft.journalPosted!==false||draft.bankSettlementVerified!==false||draft.currencyCode!=='THB'||payments.has(draft.source.paymentId))return fail();
+  payments.add(draft.source.paymentId);
+  const line=draft.lines[0];
+  if(!line||!['INBOUND','OUTBOUND'].includes(draft.source.direction))return fail();
+  companyId??=line.companyId;projectId??=line.projectId;
+  if(draft.lines.some(l=>l.companyId!==companyId||l.projectId!==projectId))return fail();
+  const kind=draft.source.direction==='OUTBOUND'?'AP':'AR';
+  let selectedTotal=0n;
+  const seen=new Set<string>();
+  for(const balance of draft.invoiceBalances){
+   const {invoiceId}=balance;
+   if(!id(invoiceId)||seen.has(invoiceId))return fail();
+   seen.add(invoiceId);
+   const amount=minor(balance.invoiceAmount),approved=minor(balance.approvedAllocated,true),selected=minor(balance.selectedPaymentAllocated);
+   if(selected>approved||approved>amount||minor(balance.otherApprovedAllocated,true)!==approved-selected||minor(balance.outstandingAmount,true)!==amount-approved)return fail();
+   const key=JSON.stringify([kind,invoiceId]),prior=rows.get(key);
+   if(prior&&(prior.amount!==amount||prior.approved!==approved||prior.selected+selected>approved))return fail();
+   rows.set(key,{kind,invoiceId,amount,approved,selected:(prior?.selected??0n)+selected});
+   selectedTotal+=selected;
+  }
+  if(selectedTotal!==minor(draft.totalDebit)||selectedTotal!==minor(draft.totalCredit))return fail();
+ }
+ return [...rows.entries()].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([,row])=>({
+  kind:row.kind,invoiceId:row.invoiceId,invoiceAmount:money(row.amount),
+  selectedBatchAllocated:money(row.selected),otherApprovedAllocated:money(row.approved-row.selected),
+  approvedAllocated:money(row.approved),outstandingAmount:money(row.amount-row.approved),
+ }));
+}
