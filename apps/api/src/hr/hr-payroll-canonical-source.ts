@@ -220,6 +220,7 @@ export function createOwnedCompanyPayrollLedgerReview(
       !isCanonicalPayrollId(input.actorId) || !isCanonicalPayrollId(input.scope?.companyId) ||
       (expectedPin !== undefined && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) return null;
   const { actorId, scope, periodStart, gl, choices, costs, ledger, debitMappings } = structuredClone(input);
+  Object.freeze(scope);
   return run(async tx => {
    if (!await authorizeCompany(tx, actorId, scope)) return null;
    const payroll = await readSyntheticCompanyPayrollPeriodSources(tx, scope, periodStart,
@@ -247,7 +248,8 @@ export function createOwnedCompanyPayrollLedgerReview(
     sourceDecisions, suppliedCosts, attributions, debits, ledger.balancingCredit.amountTHB, glSource.pin,
     ...(mappingPins ? [orderedPins(mappingPins)] : []),
    ])).digest('hex');
-   return expectedPin === undefined || expectedPin === reviewPin ? { ...receipt, reviewPin } : null;
+   if (expectedPin !== undefined && expectedPin !== reviewPin) return null;
+   return await authorizeCompany(tx, actorId, scope) ? { ...receipt, reviewPin } : null;
   });
  };
 }
