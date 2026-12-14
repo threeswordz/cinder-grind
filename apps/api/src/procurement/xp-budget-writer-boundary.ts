@@ -21,7 +21,11 @@ export async function prepareXpBudgetWriter<T,E>(context:Context<T>,lockedProjec
  const pinned=Object.freeze({tx,epoch,auth:Object.freeze({companyId})});
  const unchanged=()=>{if(context.tx!==tx||context.epoch!==epoch||context.auth.companyId!==companyId||!same(lockedProjectIds,ids))hold();};
  const initial=await adapter.readPins(tx,companyId,ids);unchanged();
- const advanced=await advanceXpBudgetWriterFence(pinned,ids,initial,adapter);unchanged();
+ const advanced=await advanceXpBudgetWriterFence(pinned,ids,initial,{
+  advance:async(client,pin)=>{
+   unchanged();const rows=await adapter.advance(client,pin);unchanged();return rows;
+  },
+ });unchanged();
  const evidence=await adapter.readEvidence(tx,ids);unchanged();
  if(!same(evidence.affectedProjectIds,ids))hold();
  // A second canonical read verifies the same transaction can see exactly the

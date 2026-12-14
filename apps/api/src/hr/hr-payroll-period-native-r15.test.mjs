@@ -219,6 +219,20 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   const currentLedger=await reviewCurrentLedger(currentLedgerCommand);
   assert.match(currentLedger?.reviewPin??'',/^[a-f0-9]{64}$/);
   assert.deepEqual(currentLedger,{...ledgerReceipt,reviewPin:currentLedger.reviewPin});
+  // A Company permission decision can fail at receipt time even after the
+  // initial decision and all canonical payroll/ledger reads succeeded.
+  for(const expectedPin of [undefined,currentLedger.reviewPin]){
+   const checks=[];
+   const denyLate=createOwnedCompanyPayrollLedgerReview(db,identity,async(tx,actorId,s)=>{
+    checks.push({frozen:Object.isFrozen(s),companyId:s.companyId});
+    return await company(tx,actorId,s)&&checks.length===1;
+   },employee,member);
+   assert.equal(await denyLate(currentLedgerCommand,expectedPin),null);
+   assert.deepEqual(checks,[
+    {frozen:true,companyId:f.company.id},{frozen:true,companyId:f.company.id},
+   ]);
+  }
+  assert.deepEqual(await reviewCurrentLedger(currentLedgerCommand,currentLedger.reviewPin),currentLedger);
   assert.deepEqual(await reviewCurrentLedger({
    ...currentLedgerCommand,choices:choices.toReversed(),
    ledger:{...ledger,debitLines:ledger.debitLines.toReversed()},
