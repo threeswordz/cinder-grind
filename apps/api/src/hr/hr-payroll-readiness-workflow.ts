@@ -10,8 +10,14 @@ type Census={state:string;reason?:string;period?:SourcePeriod;rows?:readonly Sou
 type Snapshot={binding:Buffer;source:Buffer;lineageScope:Buffer|undefined};
 const flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false,postingAuthorized:false} as const;
 const hold=(reason:string)=>({state:'HOLD' as const,reason,...flags});
-const receipt=(requestId:string,verifyOnly:boolean,supersedesRequestId?:string)=>Object.freeze({
- state:verifyOnly?'SYNTHETIC_SOURCE_VERIFIED' as const:'SYNTHETIC_SOURCE_SNAPSHOT' as const,
+const receiptStates = {
+ capture: 'SYNTHETIC_SOURCE_SNAPSHOT',
+ verify: 'SYNTHETIC_SOURCE_VERIFIED',
+ lock: 'SYNTHETIC_SOURCE_LOCKED',
+} as const;
+type ReadinessOperation = keyof typeof receiptStates;
+const receipt=(requestId:string,operation:ReadinessOperation,supersedesRequestId?:string)=>Object.freeze({
+ state:receiptStates[operation],
  requestId,...(supersedesRequestId===undefined?{}:{supersedesRequestId}),...flags,
 });
 const equal=(a:Buffer,b:Buffer)=>a.length===b.length&&timingSafeEqual(a,b);
@@ -38,6 +44,7 @@ function createReadinessCustody<Tx,S>(
  const pair=reviewPair&&Object.freeze({...reviewPair});
  if(pair&&(!isCanonicalPayrollId(pair.makerId)||!isCanonicalPayrollId(pair.checkerId)||pair.makerId===pair.checkerId))throw Error('PAYROLL_READINESS_REVIEW_PAIR_INVALID');
  const secret=randomBytes(32),saved=new Map<string,Snapshot>(),correctedReceipts=new Set<string>();let closed=false;
+ const periodLocks = new Map<string, string>();
  const available=()=>!closed&&process.env.NODE_ENV==='test';
  const digest=(domain:string,value:unknown)=>{const bytes=Buffer.from(JSON.stringify(value),'utf8');try{return createHmac('sha256',secret).update(domain).update('\0').update(bytes).digest();}finally{bytes.fill(0);}};
  const close=()=>{
@@ -46,11 +53,14 @@ function createReadinessCustody<Tx,S>(
   for(const row of saved.values()){row.binding.fill(0);row.source.fill(0);row.lineageScope?.fill(0);}
   saved.clear();
   correctedReceipts.clear();
+  periodLocks.clear();
  };
- async function resolve(command:ScopedCommand<S>,verifyOnly:boolean){
+ async function resolve(command:ScopedCommand<S>,operation:ReadinessOperation){
   if(!available())return hold('PAYROLL_ACTIVATION_HOLD');
+  const verifyOnly = operation !== 'capture';
   const {requestId,actorId,periodStart,supersedesRequestId}=command,scope=pin(command.scope);
   if(!isCanonicalPayrollId(requestId)||!isCanonicalPayrollId(actorId)||!valid(scope))return hold('PAYROLL_READINESS_SCOPE_INVALID');
+  if(operation === 'lock' && !pair)return hold('PAYROLL_READINESS_DENIED');
   if(pair&&actorId!==(verifyOnly?pair.checkerId:pair.makerId))return hold('PAYROLL_READINESS_DENIED');
   if(supersedesRequestId!==undefined&&(!pair||!isCanonicalPayrollId(supersedesRequestId)||supersedesRequestId===requestId))return hold('PAYROLL_READINESS_CORRECTION_INVALID');
   let period:SourcePeriod;
@@ -82,18 +92,24 @@ function createReadinessCustody<Tx,S>(
     if(result.state==='HOLD')return hold(result.reason);
     source?.fill(0);source=digest('synthetic-readiness-source-v1',result.value);
     if(!await authorized(tx))return hold('PAYROLL_READINESS_DENIED');
-    return receipt(requestId,verifyOnly,supersedesRequestId);
+    return receipt(requestId,operation,supersedesRequestId);
    });
    // Never publish before successful transaction completion. A retry can race
    // another capture while the transaction awaits: compare synchronously here.
    if(outcome.state==='HOLD')return outcome;
    if(!available()||!source)return hold('PAYROLL_ACTIVATION_HOLD');
+   // A synthetic period lock is published only after a committed checker read.
+   // Check and set without awaiting so competing calls cannot choose two receipts.
+   const periodKey = lineageScope?.toString('hex');
+   const lockedRequestId = periodKey === undefined ? undefined : periodLocks.get(periodKey);
+   if(lockedRequestId !== undefined && lockedRequestId !== requestId)return hold('PAYROLL_READINESS_PERIOD_LOCKED');
    const prior=saved.get(requestId);
    if(prior){
     if(!equal(prior.binding,binding))return hold('PAYROLL_READINESS_REPLAY_MISMATCH');
     if(correctedReceipts.has(requestId))return hold('PAYROLL_READINESS_SUPERSEDED');
     if(!equal(prior.source,source))return hold('PAYROLL_READINESS_SOURCE_CHANGED');
-    return receipt(requestId,verifyOnly,supersedesRequestId);
+    if(operation === 'lock' && periodKey !== undefined)periodLocks.set(periodKey, requestId);
+    return outcome;
    }
    if(verifyOnly)return hold('PAYROLL_READINESS_RECEIPT_UNAVAILABLE');
    if(saved.size>=128)return hold('PAYROLL_READINESS_CAPACITY_HOLD');
@@ -107,10 +123,15 @@ function createReadinessCustody<Tx,S>(
    }
    saved.set(requestId,{binding:Buffer.from(binding),source:Buffer.from(source),lineageScope:lineageScope&&Buffer.from(lineageScope)});
    if(supersedesRequestId!==undefined)correctedReceipts.add(supersedesRequestId);
-   return receipt(requestId,verifyOnly,supersedesRequestId);
+   return outcome;
   }catch{return hold('PAYROLL_READINESS_TRANSACTION_HOLD');}finally{binding.fill(0);source?.fill(0);lineageScope?.fill(0);}
  }
- return Object.freeze({capture:(command:ScopedCommand<S>)=>resolve(command,false),verify:(command:ScopedCommand<S>)=>resolve(command,true),close});
+ return Object.freeze({
+  capture: (command: ScopedCommand<S>) => resolve(command, 'capture'),
+  verify: (command: ScopedCommand<S>) => resolve(command, 'verify'),
+  lock: (command: ScopedCommand<S>) => resolve(command, 'lock'),
+  close,
+ });
 }
 
 /** Existing single-scope workflow, same admitted projection and receipt. */

@@ -11,7 +11,7 @@ const hold=():never=>{throw Error('XP_BUDGET_CONSUMPTION_HOLD');};
 // extend it after a budget read; restart the entire transaction instead.
 export async function withXpBudgetConsumptionLocks<T extends Tx,R>(context:Context<T>,projectIds:readonly string[],
  checkScope:(tx:T,ids:readonly string[])=>Promise<boolean>,
- read:(tx:T,ids:readonly string[])=>Promise<{affectedProjectIds:readonly string[];evidence:R}>) {
+ read:(tx:T,ids:readonly string[],assertUnchanged:()=>void)=>Promise<{affectedProjectIds:readonly string[];evidence:R}>) {
  const {tx,auth,epoch}=context,companyId=auth.companyId;
  const ids=Object.freeze([...projectIds].sort());
  if(typeof epoch!=='bigint'||epoch<0n||!uuid.test(companyId)||!auth.permissions.includes('budget.cost.full_view')||
@@ -34,7 +34,7 @@ export async function withXpBudgetConsumptionLocks<T extends Tx,R>(context:Conte
   unchanged();
   if(rows.length!==1||rows[0]?.acquired!==true)throw Error('XP_BUDGET_CONSUMPTION_RETRY');
  }
- const result=await read(tx,ids);unchanged();
+ const result=await read(tx,ids,unchanged);unchanged();
  if(!Array.isArray(result.affectedProjectIds)||new Set(result.affectedProjectIds).size!==result.affectedProjectIds.length||
     result.affectedProjectIds.some(id=>!ids.includes(id)))hold();
  // Evidence only. No authorization/commit/reservation or lock release here;
