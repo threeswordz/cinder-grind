@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 14 Dec 2026 SGT — PR #521 integrated; 491.25h remaining; PR #522 queued
+
+**491.5h → 491.25h.** ACC-07 **19h → 18.75h**, Accounting **159.75h → 159.5h**. Conservative 0.25h estimate for distinct native-tested late Company authorization denial at payroll-to-GL receipt time (fresh and replay), counted once under ACC-07; XP rework gets no credit and XP-04 remains 0.25h with actual all-writer admission held. **440.25h package work + 51h reserve = 491.25h**, **41.25h to 450h on 16 December**. Prior 13 December cutoff missed at 494h. Deadline RED; actual labor unknown.
+
+[PR #521](https://github.com/threeswordz/cinder-grind/pull/521) full CI 47/47 and [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/521#issuecomment-7685661971) zero findings. Integrated main `6a74a8cce9d12b64f98811a2ff30de4e925b512f`, reviewed tree `e6867560b2ec4c447d87d0329fcf0e138875be83` identical. [DEC-053](https://github.com/threeswordz/cinder-grind/actions/runs/49241636307) 5/5 plan and 14/14 integration PASS; downloaded [receipt](https://github.com/threeswordz/cinder-grind/actions/runs/49241636307/artifacts/16729960666) SHA256 verified against GitHub metadata and exact candidate/base/full run/attempt, fresh build, audit, migration and API readiness. No repeat full suite on main.
+
+[Draft PR #522](https://github.com/threeswordz/cinder-grind/pull/522) forward-reconciles the native-tested HR-05/XP-04 tree `abe8a1bd1fc94007634bc03ea42cb7fecc4dbfd2` onto integrated main without force-push; exact head `f5c16e9d7322ce504a3104368f08ee2b19aa47c6`, one ahead/zero behind, eight paths. [One full CI](https://github.com/threeswordz/cinder-grind/actions/runs/49243882825) queued. No candidate credit before integration. No payroll activation, real posting, new grants, named-role acceptance or Production authorization.
+
 ## 14 Dec 2026 SGT — PR #520 integrated and 491.5h remaining
 
 **492h → 491.5h.** ACC-04 **15h → 14.5h**, ACC-03 **29.75h**, Accounting **160.25h → 159.75h**. The 0.5h estimate reduction covers mixed AP/AR current saved-revision reconciliation in one disposable Company, Project and period snapshot, including separate THB direction totals and rejection of stale or unauthorized evidence. Shared batch work is credited once under ACC-04. **440.5h package work + 51h reserve = 491.5h**, **41.5h to 450h**. The 13 December 23:59 SGT checkpoint was missed at 494h. Both December completion dates remain RED.
