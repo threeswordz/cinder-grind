@@ -13,10 +13,25 @@ export async function prepareHeldProtectedBudget<T extends Tx, E>(
   checkScope: (tx: T, ids: readonly string[]) => Promise<boolean>,
   readEvidence: (tx: T, ids: readonly string[]) => Promise<{ affectedProjectIds: readonly string[]; value: E }>,
 ) {
-  const locked = await withXpBudgetConsumptionLocks(context, completeProjectIds, checkScope, async (tx, ids) => {
-    const prepared = await prepareXpBudgetWriter({ tx, auth: context.auth, epoch: context.epoch }, ids, {
+  const locked = await withXpBudgetConsumptionLocks(context, completeProjectIds, checkScope, async (tx, ids, assertUnchanged) => {
+    // The version store can await several queries inside a single adapter call.
+    // Recheck the original authority and complete locked set around each query.
+    const guardedQueries: Tx = {
+      async $queryRaw<Result>(query: TemplateStringsArray, ...values: unknown[]): Promise<Result> {
+        assertUnchanged();
+        const result = await tx.$queryRaw<Result>(query, ...values);
+        assertUnchanged();
+        return result;
+      },
+    };
+    const prepared = await prepareXpBudgetWriter({ tx: guardedQueries, auth: context.auth, epoch: context.epoch }, ids, {
       ...heldXpBudgetVersionStore,
-      readEvidence,
+      readEvidence: async (_queries, projects) => {
+        assertUnchanged();
+        const evidence = await readEvidence(tx, projects);
+        assertUnchanged();
+        return evidence;
+      },
     });
     return { affectedProjectIds: ids, evidence: prepared };
   });

@@ -784,6 +784,7 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
+  'apps/api/package.json': 'cca86951265fe6a460d89a1e1969a98206b5153e',
   'apps/api/src/accounting/settlement-draft-reader.ts': '130d4242b6f0f92925780bbff98386ed320470ca',
   'apps/api/src/accounting/settlement-ledger-boundary.ts': '33efc0a741c601a87ecb0f3ba851d4e66f6193c5',
   'apps/api/src/accounting/settlement-ledger-boundary.test.mjs': 'b30d3f0de22fc901be46041774df399d7655a225',
@@ -804,6 +805,9 @@ const successorReviewBlobs = {
   'apps/api/src/hr/hr-payroll-period-input.test.mjs': 'a3bbe5009c5305adadd238b8ef15174feee5b5d0',
   'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': '64850bf8718b2c0fedf4045b8171b0d7961b085e',
   'apps/api/src/hr/hr-payroll-readiness-workflow.ts': 'efb8c345019dddc964ba89a9bbc78b44e143711c',
+  'apps/api/src/procurement/xp-budget-consumption-lock.ts': '7bf0a3528e8a660e4e9bead3dea300e128f039fd',
+  'apps/api/src/procurement/xp-budget-protected-preflight.test.mjs': 'ea443a099e809cca03ffab93ecb9d4818e312e22',
+  'apps/api/src/procurement/xp-budget-protected-preflight.ts': '337b18e970f4a6cd38c1d74170624928fce50981',
   'apps/api/src/procurement/xp-budget-writer-boundary.ts': '8ed7d1edc513224f7b00ff03d0647f630bcf634c',
   'apps/api/src/procurement/xp-budget-writer-cas-drift.test.mjs': '66955cc5ca5dabecdc9ef4c18a6a71e86024a240',
   'apps/api/src/procurement/xp-budget-writer-fence-contract.ts': 'dc0617559482d7d3972bb5423a3c2c54478f2322',
