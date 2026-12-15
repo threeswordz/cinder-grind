@@ -121,3 +121,35 @@ export function reconcileSyntheticSettlementBatchInvoices(drafts: readonly Retur
   approvedAllocated:money(row.approved),outstandingAmount:money(row.amount-row.approved),
  }));
 }
+
+/** Gross debit/credit movements for the selected, reconciled disposable drafts.
+ * This is not an operational trial balance, opening balance or posting command. */
+export function reconcileSyntheticSettlementBatchAccounts(drafts: readonly ReturnType<typeof previewSyntheticSettlementDraft>[]) {
+ const invoices = reconcileSyntheticSettlementBatchInvoices(drafts);
+ const accounts = new Map<string, {debit: bigint; credit: bigint}>();
+ let outbound = 0n, inbound = 0n;
+ for (const draft of drafts) {
+  const debit = draft.lines.find(line => line.side === 'DEBIT');
+  const credit = draft.lines.find(line => line.side === 'CREDIT');
+  if (draft.lines.length !== 2 || !debit || !credit || !id(debit.accountId) || !id(credit.accountId) ||
+      debit.accountId === credit.accountId || minor(debit.amount) !== minor(draft.totalDebit) ||
+      minor(credit.amount) !== minor(draft.totalCredit)) return fail();
+  const amount = minor(draft.totalDebit);
+  if (draft.source.direction === 'OUTBOUND') outbound += amount;
+  else inbound += amount;
+  for (const line of [debit, credit]) {
+   const row = accounts.get(line.accountId) ?? {debit: 0n, credit: 0n};
+   if (line.side === 'DEBIT') row.debit += amount;
+   else row.credit += amount;
+   accounts.set(line.accountId, row);
+  }
+ }
+ const total = outbound + inbound;
+ if (invoices.reduce((sum, row) => sum + minor(row.selectedBatchAllocated), 0n) !== total ||
+     [...accounts.values()].reduce((sum, row) => sum + row.debit, 0n) !== total ||
+     [...accounts.values()].reduce((sum, row) => sum + row.credit, 0n) !== total) return fail();
+ const accountMovements = [...accounts.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  .map(([accountId, row]) => ({accountId, debit: money(row.debit), credit: money(row.credit)}));
+ return {invoiceBalances: invoices, accountMovements, outboundTotal: money(outbound),
+  inboundTotal: money(inbound), totalDebit: money(total), totalCredit: money(total)};
+}
