@@ -221,3 +221,52 @@ export function reconcileSyntheticPayrollLedgerReview(
   ...restrictions,
  };
 }
+
+export type SyntheticPayrollStatementFixture = Readonly<{
+ fixture: 'DISPOSABLE_PAYROLL_STATEMENT_TOTALS_ONLY';
+ period: Draft['period'];
+ rows: readonly Readonly<{
+  employeeId: string;
+  grossTHB: string;
+  employeeDeductionsTHB: string;
+  netTHB: string;
+  employerChargesTHB: string;
+ }>[];
+}>;
+
+/** Independently supplied arithmetic evidence only. No wage, tax, contribution,
+ * allowance, entitlement or payment policy is derived here. No individual
+ * amounts or worker identifiers leave the review. */
+export function reconcileSyntheticPayrollStatementTotals(costs: Fixture, statement: SyntheticPayrollStatementFixture) {
+ if (process.env.NODE_ENV !== 'test' || costs?.fixture !== 'DISPOSABLE_PAYROLL_COST_ATTRIBUTION_ONLY' ||
+     statement?.fixture !== 'DISPOSABLE_PAYROLL_STATEMENT_TOTALS_ONLY' || !costs.period || !statement.period ||
+     statement.period.start !== costs.period.start || statement.period.end !== costs.period.end ||
+     statement.period.scheduledPayDate !== costs.period.scheduledPayDate ||
+     !Array.isArray(costs.costs as unknown) || !Array.isArray(statement.rows as unknown) ||
+     costs.costs.length < 1 || costs.costs.length > 1000 || costs.costs.length !== statement.rows.length) return null;
+ const population = new Map<string, bigint>();
+ for (const cost of costs.costs) {
+  if (!cost || !ledgerIdentity(cost.employeeId) || population.has(cost.employeeId)) return null;
+  const amount = satang(cost.suppliedTHB);
+  if (amount === null) return null;
+  population.set(cost.employeeId, amount);
+ }
+ let gross = 0n, deductions = 0n, net = 0n, employerCharges = 0n, employerCost = 0n;
+ for (const row of statement.rows) {
+  if (!row || !population.has(row.employeeId)) return null;
+  const g = satang(row.grossTHB), d = satang(row.employeeDeductionsTHB);
+  const n = satang(row.netTHB), e = satang(row.employerChargesTHB);
+  if (g === null || d === null || n === null || e === null ||
+      d + n !== g || g + e !== population.get(row.employeeId)) return null;
+  population.delete(row.employeeId);
+  gross += g; deductions += d; net += n; employerCharges += e; employerCost += g + e;
+ }
+ if (population.size || deductions + net !== gross || gross + employerCharges !== employerCost) return null;
+ return {
+  state: 'SYNTHETIC_PAYROLL_STATEMENT_TOTALS_RECONCILED' as const,
+  workerCount: statement.rows.length, grossSatang: gross.toString(),
+  employeeDeductionsSatang: deductions.toString(), netSatang: net.toString(),
+  employerChargesSatang: employerCharges.toString(), employerCostSatang: employerCost.toString(),
+  ...restrictions, payslipIssued: false as const, bankExportCreated: false as const,
+ };
+}

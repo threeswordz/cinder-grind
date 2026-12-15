@@ -12,7 +12,7 @@ import {confirmedPayrollPeriod,decodePayrollEvidence,isCanonicalPayrollId} from 
 import {preparePayrollOvertimeSource,type CapturedOvertime} from './hr-payroll-source-readiness';
 import {assertHrCaptureReadback} from './requests/hr-capture-readback';
 import {createHash} from 'node:crypto';
-import {reconcileSyntheticPayrollLedgerReview} from './hr-payroll-cost-rehearsal';
+import {reconcileSyntheticPayrollLedgerReview,reconcileSyntheticPayrollStatementTotals,type SyntheticPayrollStatementFixture} from './hr-payroll-cost-rehearsal';
 import {readSyntheticPayrollGlReviewSource,type SyntheticPayrollGlSelection} from './hr-payroll-ledger-review-source';
 
 const held=(reason:string)=>({state:'HOLD' as const,reason,calculationAuthorized:false as const,exportAuthorized:false as const});
@@ -202,6 +202,7 @@ type LedgerReviewCommand = Readonly<{
  costs: LedgerReview[3];
  ledger: LedgerReview[4];
  debitMappings?: LedgerReview[6];
+ statement?: SyntheticPayrollStatementFixture;
 }>;
 
 const orderedPins = (rows: readonly unknown[][]) => rows.map(row => JSON.stringify(row)).sort();
@@ -219,7 +220,7 @@ export function createOwnedCompanyPayrollLedgerReview(
   if (input?.fixture !== 'DISPOSABLE_PAYROLL_LEDGER_CUSTODY_ONLY' ||
       !isCanonicalPayrollId(input.actorId) || !isCanonicalPayrollId(input.scope?.companyId) ||
       (expectedPin !== undefined && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) return null;
-  const { actorId, scope, periodStart, gl, choices, costs, ledger, debitMappings } = structuredClone(input);
+  const { actorId, scope, periodStart, gl, choices, costs, ledger, debitMappings, statement } = structuredClone(input);
   Object.freeze(scope);
   return run(async tx => {
    if (!await authorizeCompany(tx, actorId, scope)) return null;
@@ -233,6 +234,11 @@ export function createOwnedCompanyPayrollLedgerReview(
    );
    if (receipt?.state !== 'SYNTHETIC_PAYROLL_LEDGER_REVIEW_RECONCILED') return null;
 
+   const statementTotals = statement === undefined ? undefined : reconcileSyntheticPayrollStatementTotals(costs, statement);
+   if (statementTotals === null || (statementTotals && statementTotals.employerCostSatang !== receipt.debitSatang)) return null;
+   const statementPins = statement === undefined ? undefined : orderedPins(statement.rows.map(row => [
+    row.employeeId, row.grossTHB, row.employeeDeductionsTHB, row.netTHB, row.employerChargesTHB,
+   ]));
    const sourceDecisions = orderedPins(choices.map(row => [
     row.employeeId, row.workDate, row.projectId, row.kind, row.sourceId, row.decision,
    ]));
@@ -243,13 +249,16 @@ export function createOwnedCompanyPayrollLedgerReview(
    const debits = orderedPins(ledger.debitLines.map(row => [row.kind, row.projectId, row.accountId, row.amountTHB]));
    const mappingPins = debitMappings?.map(row => [row.kind, row.projectId, row.accountId]);
    const reviewPin = createHash('sha256').update(JSON.stringify([
-    mappingPins ? 'ACC07_OWNED_LEDGER_REVIEW_V2' : 'ACC07_OWNED_LEDGER_REVIEW_V1',
+    statementPins ? 'ACC07_OWNED_LEDGER_STATEMENT_REVIEW_V3' : mappingPins ? 'ACC07_OWNED_LEDGER_REVIEW_V2' : 'ACC07_OWNED_LEDGER_REVIEW_V1',
     scope.companyId, actorId, payroll.draftInputs,
     sourceDecisions, suppliedCosts, attributions, debits, ledger.balancingCredit.amountTHB, glSource.pin,
     ...(mappingPins ? [orderedPins(mappingPins)] : []),
+    ...(statementPins ? [statementPins, statementTotals] : []),
    ])).digest('hex');
    if (expectedPin !== undefined && expectedPin !== reviewPin) return null;
-   return await authorizeCompany(tx, actorId, scope) ? { ...receipt, reviewPin } : null;
+   return await authorizeCompany(tx, actorId, scope) ? {
+    ...receipt, reviewPin, ...(statementTotals ? {statementTotals} : {}),
+   } : null;
   });
  };
 }
