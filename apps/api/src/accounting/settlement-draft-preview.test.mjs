@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {previewSyntheticSettlementDraft as preview,verifySyntheticSettlementDraftReview as verify} from './settlement-draft-preview.ts';
+import {previewSyntheticSettlementDraft as preview,verifySyntheticSettlementDraftReview as verify,reconcileSyntheticSettlementBatchInvoices as batchInvoices} from './settlement-draft-preview.ts';
 const scope={companyId:'C',projectId:'P',counterpartyId:'S',currencyCode:'THB'};
 const payment={...scope,id:'PAY',direction:'OUTBOUND',state:'APPROVED',cancelledAt:null,amount:'100.01',approvalId:'A',approvalActionId:'ACT',approvalWorkflowId:'WF',approvalStepNo:1,approvedAt:'2026-12-09T00:00:00.000Z',approvalCompletedAt:'2026-12-09T00:00:00.000Z',makerId:'M',checkerId:'N'};
 const mapping={companyId:'C',revisionId:'R',fixtureOnly:true,debitAccountId:'D',creditAccountId:'K',direction:'OUTBOUND'};
@@ -73,4 +73,26 @@ test('review pins retain exact invoice basis evidence even when financial amount
   assert.equal(fresh.totalDebit,original.totalDebit);assert.throws(()=>verify(original.source.reviewPin,fresh),/HOLD/);
  }
  for(const e of [legacy,{...issued,snapshotHash:'bad'},{...issued,issuedByUserId:issued.confirmedByUserId},undefined])assert.throws(()=>call(p,rows.slice(0,2),rows,[targets[0],{...targets[1],basisEvidence:e}],m),/HOLD/);
+}));
+
+test('batch reconciliation counts a shared invoice once and separates selected and other approved allocations',()=>run(()=>{
+ const first=call();
+ const second=call({...payment,id:'OTHER',amount:'5'},[prior],[a,prior],[invoices[0]]);
+ const expected=[
+  {kind:'AP',invoiceId:'I1',invoiceAmount:'80.00',selectedBatchAllocated:'65.01',otherApprovedAllocated:'0.00',approvedAllocated:'65.01',outstandingAmount:'14.99'},
+  {kind:'AP',invoiceId:'I2',invoiceAmount:'40.00',selectedBatchAllocated:'40.00',otherApprovedAllocated:'0.00',approvedAllocated:'40.00',outstandingAmount:'0.00'},
+ ];
+ assert.deepEqual(batchInvoices([first,second]),expected);
+ assert.deepEqual(batchInvoices([second,first]),expected);
+ assert.equal(batchInvoices([first])[0].otherApprovedAllocated,'5.00');
+ const inconsistent=call({...payment,id:'OTHER',amount:'5'},[prior],[{...a,amount:'60.02'},prior],[{...invoices[0],approvedAllocated:'65.02'}]);
+ assert.throws(()=>batchInvoices([first,inconsistent]),/HOLD/);
+ assert.throws(()=>batchInvoices([first,first]),/HOLD/);
+ const distinctOverallocated={...second,source:{...second.source,paymentId:'DIFFERENT'},invoiceBalances:[{...second.invoiceBalances[0],selectedPaymentAllocated:'6.00',otherApprovedAllocated:'59.01'}],totalDebit:'6.00',totalCredit:'6.00'};
+ assert.throws(()=>batchInvoices([first,distinctOverallocated]),/HOLD/);
+ const arRows=[a,b,prior].map(row=>({...row,kind:'AR'}));
+ const ar=call({...payment,id:'AR-PAY',direction:'INBOUND'},arRows.slice(0,2).map(row=>({...row,paymentId:'AR-PAY'})),arRows.map(row=>row.paymentId==='PAY'?{...row,paymentId:'AR-PAY'}:row),invoices.map(row=>({...row,kind:'AR',basis:'LEGACY_APPROVED'})),{...mapping,direction:'INBOUND'});
+ const mixed=batchInvoices([first,ar]);
+ assert.equal(mixed.length,4);
+ assert.deepEqual(mixed.map(row=>row.kind),['AP','AP','AR','AR']);
 }));
