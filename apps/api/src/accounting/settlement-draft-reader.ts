@@ -4,11 +4,10 @@ import type { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { ProjectAccessService } from '../projects/project-access.service';
-import { satangText, thbSatang } from './ledger-contract';
 import { approvedInvoicePaymentWhere, supplierPaymentEvidence, clientReceiptEvidence } from '../finance/supplier-payment-evidence';
 import { receivableBasis } from '../finance/client-billing-receivable-contract';
 import { verifiedBillingConfirmationIds } from '../finance/client-billing-selected-confirmation';
-import { previewSyntheticSettlementDraft, verifySyntheticSettlementDraftReview, reconcileSyntheticSettlementBatchInvoices } from './settlement-draft-preview';
+import { previewSyntheticSettlementDraft, verifySyntheticSettlementDraftReview, reconcileSyntheticSettlementBatchAccounts } from './settlement-draft-preview';
 
 import {
   reconcileSyntheticSettlementJournalDraft,
@@ -241,26 +240,23 @@ export async function reviewCurrentSyntheticSettlementJournalBatch(
   selected.sort((left, right) => left.pinned.paymentId < right.pinned.paymentId ? -1 : 1);
 
   return withXpAuthorityRead(prisma, request, async ({tx, auth}) => {
-    let totalSatang = 0n;
     const pins: string[] = [];
     const drafts: ReturnType<typeof previewSyntheticSettlementDraft>[] = [];
     for (const {pinned, proposed} of selected) {
       const {draft, boundary} = await readFencedSettlementLedger(tx, auth, access, pinned, selectedPeriod);
       const review = reconcileSyntheticSettlementJournalDraft(draft, boundary, proposed);
-      totalSatang += BigInt(review.totalDebit.replace('.', ''));
       pins.push(review.reviewPin);
       drafts.push(draft);
     }
-    const invoiceBalances = reconcileSyntheticSettlementBatchInvoices(drafts);
+    const summary = reconcileSyntheticSettlementBatchAccounts(drafts);
     const reviewPin = createHash('sha256').update(JSON.stringify([
-      'SYNTHETIC_SETTLEMENT_JOURNAL_BATCH_V2', auth.companyId, projectId,
-      selectedPeriod.periodId, selectedPeriod.fixturePostingDate, pins, invoiceBalances,
+      'SYNTHETIC_SETTLEMENT_JOURNAL_BATCH_V3', auth.companyId, projectId,
+      selectedPeriod.periodId, selectedPeriod.fixturePostingDate, pins, summary,
     ])).digest('hex');
     if (expectedReviewPin !== undefined && expectedReviewPin !== reviewPin) return batchHold();
-    const total = `${totalSatang / 100n}.${(totalSatang % 100n).toString().padStart(2, '0')}`;
     return {
       state: 'SYNTHETIC_SETTLEMENT_JOURNAL_BATCH_RECONCILED' as const,
-      reviewPin, draftCount: pins.length, totalDebit: total, totalCredit: total, invoiceBalances,
+      reviewPin, draftCount: pins.length, ...summary,
       bankSettlementVerified: false as const, postingAuthorized: false as const, journalPosted: false as const,
     };
   });
@@ -292,29 +288,22 @@ export async function reviewPersistedSyntheticSettlementJournalBatch(
   }).sort((left, right) => left.pinned.paymentId.localeCompare(right.pinned.paymentId));
 
   return withXpAuthorityRead(prisma, request, async ({tx, auth}) => {
-    let outbound = 0n;
-    let inbound = 0n;
     const pins: string[] = [];
     const drafts: ReturnType<typeof previewSyntheticSettlementDraft>[] = [];
     for (const {pinned, draftId} of selected) {
       const {review, draft} = await readFencedPersistedSettlementJournalDraft(tx, auth, access, pinned, selectedPeriod, draftId);
-      const amount = thbSatang(review.totalDebit);
-      if (pinned.mapping.direction === 'OUTBOUND') outbound += amount;
-      else inbound += amount;
       pins.push(review.reviewPin);
       drafts.push(draft);
     }
-    const invoiceBalances = reconcileSyntheticSettlementBatchInvoices(drafts);
+    const summary = reconcileSyntheticSettlementBatchAccounts(drafts);
     const reviewPin = createHash('sha256').update(JSON.stringify([
-      'SYNTHETIC_PERSISTED_SETTLEMENT_JOURNAL_BATCH_V2', auth.companyId, projectId,
-      selectedPeriod.periodId, selectedPeriod.fixturePostingDate, pins, invoiceBalances,
+      'SYNTHETIC_PERSISTED_SETTLEMENT_JOURNAL_BATCH_V3', auth.companyId, projectId,
+      selectedPeriod.periodId, selectedPeriod.fixturePostingDate, pins, summary,
     ])).digest('hex');
     if (expectedReviewPin !== undefined && expectedReviewPin !== reviewPin) return savedBatchHold();
-    const total = satangText(outbound + inbound);
     return {
       state: 'SYNTHETIC_PERSISTED_SETTLEMENT_JOURNAL_BATCH_RECONCILED' as const,
-      reviewPin, draftCount: pins.length, totalDebit: total, totalCredit: total,
-      outboundTotal: satangText(outbound), inboundTotal: satangText(inbound), invoiceBalances,
+      reviewPin, draftCount: pins.length, ...summary,
       bankSettlementVerified: false as const, postingAuthorized: false as const, journalPosted: false as const,
     };
   });

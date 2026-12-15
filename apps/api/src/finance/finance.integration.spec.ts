@@ -4082,6 +4082,10 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(reviewedBatch.draftCount, 2);
       assert.equal(reviewedBatch.totalDebit, '65.00');
       assert.equal(reviewedBatch.totalCredit, '65.00');
+      assert.equal(reviewedBatch.inboundTotal, '65.00');
+      assert.equal(reviewedBatch.outboundTotal, '0.00');
+      assert.deepEqual(reviewedBatch.accountMovements.find(row => row.accountId === debitAccountId), {accountId: debitAccountId, debit: '65.00', credit: '0.00'});
+      assert.deepEqual(reviewedBatch.accountMovements.find(row => row.accountId === creditAccountId), {accountId: creditAccountId, debit: '0.00', credit: '65.00'});
       assert.deepEqual(reviewedBatch.invoiceBalances.find(row => row.invoiceId === receiptSource.id), {
         kind: 'AR', invoiceId: receiptSource.id, invoiceAmount: '20.00', selectedBatchAllocated: '15.00',
         otherApprovedAllocated: '0.00', approvedAllocated: '15.00', outstandingAmount: '5.00',
@@ -4142,6 +4146,10 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(mixed.totalCredit, '25.00');
       assert.equal(mixed.outboundTotal, '10.00');
       assert.equal(mixed.inboundTotal, '15.00');
+      assert.equal(mixed.accountMovements.length, 3);
+      assert.deepEqual(mixed.accountMovements.find(row => row.accountId === debitAccountId), {accountId: debitAccountId, debit: '15.00', credit: '10.00'});
+      assert.deepEqual(mixed.accountMovements.find(row => row.accountId === payableAccount.id), {accountId: payableAccount.id, debit: '10.00', credit: '0.00'});
+      assert.deepEqual(mixed.accountMovements.find(row => row.accountId === creditAccountId), {accountId: creditAccountId, debit: '0.00', credit: '15.00'});
       assert.equal(mixed.invoiceBalances.length, 2);
       assert.equal(mixed.invoiceBalances.find(row => row.kind === 'AP')?.invoiceId, supplierApproved.id);
       assert.equal(mixed.invoiceBalances.find(row => row.kind === 'AP')?.selectedBatchAllocated, '10.00');

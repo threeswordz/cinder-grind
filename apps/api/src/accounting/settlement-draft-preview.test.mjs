@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {previewSyntheticSettlementDraft as preview,verifySyntheticSettlementDraftReview as verify,reconcileSyntheticSettlementBatchInvoices as batchInvoices} from './settlement-draft-preview.ts';
+import {previewSyntheticSettlementDraft as preview,verifySyntheticSettlementDraftReview as verify,reconcileSyntheticSettlementBatchInvoices as batchInvoices,reconcileSyntheticSettlementBatchAccounts as batchAccounts} from './settlement-draft-preview.ts';
 const scope={companyId:'C',projectId:'P',counterpartyId:'S',currencyCode:'THB'};
 const payment={...scope,id:'PAY',direction:'OUTBOUND',state:'APPROVED',cancelledAt:null,amount:'100.01',approvalId:'A',approvalActionId:'ACT',approvalWorkflowId:'WF',approvalStepNo:1,approvedAt:'2026-12-09T00:00:00.000Z',approvalCompletedAt:'2026-12-09T00:00:00.000Z',makerId:'M',checkerId:'N'};
 const mapping={companyId:'C',revisionId:'R',fixtureOnly:true,debitAccountId:'D',creditAccountId:'K',direction:'OUTBOUND'};
@@ -95,4 +95,24 @@ test('batch reconciliation counts a shared invoice once and separates selected a
  const mixed=batchInvoices([first,ar]);
  assert.equal(mixed.length,4);
  assert.deepEqual(mixed.map(row=>row.kind),['AP','AP','AR','AR']);
+}));
+
+test('batch account movements preserve gross debit and credit instead of netting shared cash',()=>run(()=>{
+ const ap=call(payment,[a,b],[a,b,prior],invoices,{...mapping,debitAccountId:'AP',creditAccountId:'CASH'});
+ const rows=[a,b,prior].map(row=>({...row,kind:'AR',paymentId:row.paymentId==='PAY'?'RECEIPT':row.paymentId}));
+ const ar=call({...payment,id:'RECEIPT',direction:'INBOUND'},rows.slice(0,2),rows,invoices.map(row=>({...row,kind:'AR',basis:'LEGACY_APPROVED'})),{...mapping,direction:'INBOUND',debitAccountId:'CASH',creditAccountId:'AR'});
+ const actual=batchAccounts([ap,ar]);
+ assert.deepEqual(actual.accountMovements,[
+  {accountId:'AP',debit:'100.01',credit:'0.00'},
+  {accountId:'AR',debit:'0.00',credit:'100.01'},
+  {accountId:'CASH',debit:'100.01',credit:'100.01'},
+ ]);
+ assert.equal(actual.outboundTotal,'100.01');
+ assert.equal(actual.inboundTotal,'100.01');
+ assert.equal(actual.totalDebit,'200.02');
+ assert.equal(actual.totalCredit,'200.02');
+ assert.deepEqual(batchAccounts([ar,ap]),actual);
+ for(const lines of [[{...ap.lines[0],amount:'100.00'},ap.lines[1]],[ap.lines[0],{...ap.lines[1],accountId:'AP'}],[...ap.lines,ap.lines[0]]]){
+  assert.throws(()=>batchAccounts([{...ap,lines},ar]),/HOLD/);
+ }
 }));
