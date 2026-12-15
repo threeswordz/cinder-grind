@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 16 Dec 2026 SGT — PR #524 integrated; 489.5h remaining
+
+**490h → 489.5h.** ACC-04 **13.75h → 13.25h**, Accounting **158.75h → 158.25h**; ACC-03 remains 29.75h. Conservative 0.5h estimated distinct selected proposed/saved synthetic journal batch account-movement reconciliation: exact gross debit/credit per account including both sides of shared cash, separate AP/AR movement totals, invoice allocation conservation, malformed-line denial and V3 review binding. Existing focused and native Finance assertions passed in exact CI. Count shared work once under ACC-04; exclude prior invoice-level tie-out, ordinary release work, operational posting and business acceptance. **438.5h packages + 51h reserve = 489.5h; 39.5h gap to 450h by 16 Dec.** Actual labor unknown; deadline RED.
+
+[PR #524](https://github.com/threeswordz/cinder-grind/pull/524) exact `f374a61321d1100ffaae505861653f402eaf03f5`, [full CI](https://github.com/threeswordz/cinder-grind/actions/runs/49554426847) 47/47, [independent DEC-022](https://github.com/threeswordz/cinder-grind/pull/524#issuecomment-7740086286) zero findings and [Owner authorization](https://github.com/threeswordz/cinder-grind/pull/524#issuecomment-7741141946). Main `8c9963280aa5983c6215184f8a45ee5557353fd3`, equal tree `4a51395f930fe4ce93bfd0b96ad290c9e6b8d6c4`; [DEC-053](https://github.com/threeswordz/cinder-grind/actions/runs/49583523263) plan 5/5 and integration 14/14 PASS. [Receipt 16901621785](https://github.com/threeswordz/cinder-grind/actions/runs/49583523263/artifacts/16901621785) downloaded ZIP sha256:d7fe561634c31a848de5933ab508bb9e86ab4c595fddeec65ded48a33bd96e21 matched metadata; exact candidate/main/base/tree/full run and attempt verified. Fresh build, audit, migrations and API readiness PASS; no repeat full main.
+
+Next: consolidated HR-04/05 and ACC-07 authorized payroll preparation; statutory/payable policy, operational posting, actual grants, UAT and Production remain held.
+
 ## 15 Dec 2026 SGT — PR #523 integrated; 490h remaining
 
 **490.75h → 490h.** ACC-04 **14.5h → 13.75h**, Accounting **159.5h → 158.75h**; ACC-03 remains 29.75h. Conservative 0.75h estimated distinct shared-invoice reconciliation across proposed and persisted synthetic journal batches, with exact THB balance split, contradictory population/over-allocation denial, AP/AR identity and V2 review pins. Count shared work once; no credit for previous batch evidence, source-binding rework or operational posting. **439h packages + 51h reserve = 490h; 40h gap to 450h by 16 Dec.** Actual labor unknown; deadline RED.
