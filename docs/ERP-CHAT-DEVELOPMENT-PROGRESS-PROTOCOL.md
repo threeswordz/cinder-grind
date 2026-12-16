@@ -51,3 +51,20 @@ No credit for duplicate tests; no Production authorization inferred.
 - Full zero will require **all 60 package exits, prototype 8/8, GL 10/10, no unpriced mandatory gaps, independent review and actual authorized full Production use**. The 31 December deadline remains RED with no additional software engineers.
 
 **Governance:** Preserve DEC-008/022/042/053/054 and exact Company/Project rights; full CI, Ready, protected-main merge, retained-user grants and Production remain Owner/independent gates.
+
+## Usage-conserving operating model — 16 December 2026
+
+Owner adopted this operating model effective immediately to preserve ChatGPT/Codex usage without reducing the 112 requirements or eight-real-role scope. This is a coordination protocol, not a change to protected release rules, source, production authority, or the official deadline.
+
+| Work type | Primary execution route | Rule |
+| --- | --- | --- |
+| Planning, requirements clarification, routine coordination | ChatGPT Instant (Owner selects model when available) | Use the live GitHub checkpoint; keep exchanges concise; do not perform repeated status-only checks. |
+| Functional implementation | ChatGPT/Codex development | Consolidate coherent functional acceptance increments in isolated stable candidates; use focused tests while building; avoid micro-fix PRs, duplicate branch writers and unnecessary context reload. |
+| Mandatory automated validation | GitHub CI | One necessary full run per exact stable admitted candidate; reuse matching existing evidence. Do not retrigger full CI merely for status or review. |
+| Independent review | GitHub Codex | DEC-022 exact-head independent findings/review; never self-approve. |
+| Native validation | Mac | Only a genuinely unsatisfied native test that cannot be satisfied by existing CI or available development environment. |
+| Decisions and merge authorization | Owner | Consolidate business/policy decisions and request exact-commit authorization only after applicable release gates. No inferred authorization for real grants, payroll, accounting posting or Production. |
+
+**First checkpoint:** verified `488.75h` (437.75h package work + 51h reserve), 16 December 2026. Observe evidence-backed forecast retirement during 17–23 December SGT and recalculate calendar capacity; do not treat elapsed chat time, token usage, candidate-only work or CI waiting as retired engineering effort. Proposed 35h/week planning rate and March/April 2027 target dates are provisional, not a change to the approved 31 December 2026 deadline. Preserve the current ledger until actual governed evidence supports retirement or authorized reforecasting.
+
+**Handoff discipline:** Read #414 and current forecast first, execute the next substantive unblocked package, record exact source/proof once, and stop only for a genuine Owner, independent review or access gate. Do not keep a session alive solely for polling. Continue independent work on the staged successor where coherent and authorized. Model choice and allowance remain user/account controlled; do not claim an automatic model switch, unlimited development usage, or background execution.
