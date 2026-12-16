@@ -12,7 +12,7 @@ import {confirmedPayrollPeriod,decodePayrollEvidence,isCanonicalPayrollId} from 
 import {preparePayrollOvertimeSource,type CapturedOvertime} from './hr-payroll-source-readiness';
 import {assertHrCaptureReadback} from './requests/hr-capture-readback';
 import {createHash} from 'node:crypto';
-import {reconcileSyntheticPayrollLedgerReview,reconcileSyntheticPayrollStatementTotals,type SyntheticPayrollStatementFixture} from './hr-payroll-cost-rehearsal';
+import {reconcileSyntheticPayrollLedgerReview,reconcileSyntheticPayrollStatementTotals,reconcileSyntheticPayrollOutputControls,type SyntheticPayrollStatementFixture,type SyntheticPayrollOutputControlFixture} from './hr-payroll-cost-rehearsal';
 import {readSyntheticPayrollGlReviewSource,type SyntheticPayrollGlSelection} from './hr-payroll-ledger-review-source';
 
 const held=(reason:string)=>({state:'HOLD' as const,reason,calculationAuthorized:false as const,exportAuthorized:false as const});
@@ -203,6 +203,7 @@ type LedgerReviewCommand = Readonly<{
  ledger: LedgerReview[4];
  debitMappings?: LedgerReview[6];
  statement?: SyntheticPayrollStatementFixture;
+ outputControls?: SyntheticPayrollOutputControlFixture;
 }>;
 
 const orderedPins = (rows: readonly unknown[][]) => rows.map(row => JSON.stringify(row)).sort();
@@ -220,7 +221,7 @@ export function createOwnedCompanyPayrollLedgerReview(
   if (input?.fixture !== 'DISPOSABLE_PAYROLL_LEDGER_CUSTODY_ONLY' ||
       !isCanonicalPayrollId(input.actorId) || !isCanonicalPayrollId(input.scope?.companyId) ||
       (expectedPin !== undefined && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) return null;
-  const { actorId, scope, periodStart, gl, choices, costs, ledger, debitMappings, statement } = structuredClone(input);
+  const { actorId, scope, periodStart, gl, choices, costs, ledger, debitMappings, statement, outputControls } = structuredClone(input);
   Object.freeze(scope);
   return run(async tx => {
    if (!await authorizeCompany(tx, actorId, scope)) return null;
@@ -236,6 +237,14 @@ export function createOwnedCompanyPayrollLedgerReview(
 
    const statementTotals = statement === undefined ? undefined : reconcileSyntheticPayrollStatementTotals(costs, statement);
    if (statementTotals === null || (statementTotals && statementTotals.employerCostSatang !== receipt.debitSatang)) return null;
+   if (outputControls !== undefined && statement === undefined) return null;
+   const outputTotals = outputControls === undefined || statement === undefined ? undefined :
+    reconcileSyntheticPayrollOutputControls(costs, statement, outputControls);
+   if (outputTotals === null) return null;
+   const outputPins = outputControls === undefined ? undefined : [
+    orderedPins(outputControls.componentRows.map(row => [row.employeeId, row.evidenceId, row.kind, row.amountTHB])),
+    orderedPins(outputControls.paymentRows.map(row => [row.employeeId, row.evidenceId, row.amountTHB])),
+   ];
    const statementPins = statement === undefined ? undefined : orderedPins(statement.rows.map(row => [
     row.employeeId, row.grossTHB, row.employeeDeductionsTHB, row.netTHB, row.employerChargesTHB,
    ]));
@@ -249,15 +258,17 @@ export function createOwnedCompanyPayrollLedgerReview(
    const debits = orderedPins(ledger.debitLines.map(row => [row.kind, row.projectId, row.accountId, row.amountTHB]));
    const mappingPins = debitMappings?.map(row => [row.kind, row.projectId, row.accountId]);
    const reviewPin = createHash('sha256').update(JSON.stringify([
-    statementPins ? 'ACC07_OWNED_LEDGER_STATEMENT_REVIEW_V3' : mappingPins ? 'ACC07_OWNED_LEDGER_REVIEW_V2' : 'ACC07_OWNED_LEDGER_REVIEW_V1',
+    outputPins ? 'HR05_OWNED_LEDGER_OUTPUT_CONTROL_REVIEW_V4' : statementPins ? 'ACC07_OWNED_LEDGER_STATEMENT_REVIEW_V3' : mappingPins ? 'ACC07_OWNED_LEDGER_REVIEW_V2' : 'ACC07_OWNED_LEDGER_REVIEW_V1',
     scope.companyId, actorId, payroll.draftInputs,
     sourceDecisions, suppliedCosts, attributions, debits, ledger.balancingCredit.amountTHB, glSource.pin,
     ...(mappingPins ? [orderedPins(mappingPins)] : []),
     ...(statementPins ? [statementPins, statementTotals] : []),
+    ...(outputPins ? [outputPins, outputTotals] : []),
    ])).digest('hex');
    if (expectedPin !== undefined && expectedPin !== reviewPin) return null;
    return await authorizeCompany(tx, actorId, scope) ? {
     ...receipt, reviewPin, ...(statementTotals ? {statementTotals} : {}),
+    ...(outputTotals ? {outputTotals} : {}),
    } : null;
   });
  };

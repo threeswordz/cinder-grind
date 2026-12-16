@@ -342,6 +342,7 @@ import './hr-payroll-cost-lineage.test.mjs';
 import {
  reconcileSyntheticPayrollCostAttributions,
  reconcileSyntheticPayrollStatementTotals,
+ reconcileSyntheticPayrollOutputControls,
  reconcileSyntheticPayrollLedgerReview,
  rehearseSyntheticPayrollCostSources,
 } from '../../dist/hr/hr-payroll-cost-rehearsal.js';
@@ -591,3 +592,74 @@ test('canonical attendance overlap review returns only an exact held-source rece
  assert.equal((await f.run()).state,'HOLD');
  process.env.NODE_ENV='production';try{assert.equal(await f.review(holds),null);}finally{process.env.NODE_ENV='test';}
 }));
+
+
+test('independent synthetic component and payment controls conserve each worker, including explicit zero rows',()=>{
+ const period={start:'2026-12-01',end:'2026-12-15',scheduledPayDate:'2026-12-20'};
+ const costs={fixture:'DISPOSABLE_PAYROLL_COST_ATTRIBUTION_ONLY',period,costs:[
+  {employeeId:'synthetic-a',suppliedTHB:'120.01',unassignedTHB:'120.01'},
+  {employeeId:'synthetic-b',suppliedTHB:'51.00',unassignedTHB:'51.00'},
+  {employeeId:'synthetic-zero',suppliedTHB:'0.00',unassignedTHB:'0.00'},
+ ],attributions:[]};
+ const statement={fixture:'DISPOSABLE_PAYROLL_STATEMENT_TOTALS_ONLY',period,rows:[
+  {employeeId:'synthetic-a',grossTHB:'110.01',employeeDeductionsTHB:'10.01',netTHB:'100.00',employerChargesTHB:'10.00'},
+  {employeeId:'synthetic-b',grossTHB:'50.00',employeeDeductionsTHB:'5.00',netTHB:'45.00',employerChargesTHB:'1.00'},
+  {employeeId:'synthetic-zero',grossTHB:'0.00',employeeDeductionsTHB:'0.00',netTHB:'0.00',employerChargesTHB:'0.00'},
+ ]};
+ const controls={fixture:'DISPOSABLE_PAYROLL_OUTPUT_CONTROL_ONLY',period,componentRows:[
+  {employeeId:'synthetic-a',evidenceId:'a-earn-1',kind:'GROSS',amountTHB:'100.00'},
+  {employeeId:'synthetic-a',evidenceId:'a-earn-2',kind:'GROSS',amountTHB:'10.01'},
+  {employeeId:'synthetic-a',evidenceId:'a-deduct',kind:'EMPLOYEE_DEDUCTION',amountTHB:'10.01'},
+  {employeeId:'synthetic-a',evidenceId:'a-charge',kind:'EMPLOYER_CHARGE',amountTHB:'10.00'},
+  {employeeId:'synthetic-b',evidenceId:'b-earn',kind:'GROSS',amountTHB:'50.00'},
+  {employeeId:'synthetic-b',evidenceId:'b-deduct',kind:'EMPLOYEE_DEDUCTION',amountTHB:'5.00'},
+  {employeeId:'synthetic-b',evidenceId:'b-charge',kind:'EMPLOYER_CHARGE',amountTHB:'1.00'},
+  {employeeId:'synthetic-zero',evidenceId:'zero-earn',kind:'GROSS',amountTHB:'0.00'},
+  {employeeId:'synthetic-zero',evidenceId:'zero-deduct',kind:'EMPLOYEE_DEDUCTION',amountTHB:'0.00'},
+  {employeeId:'synthetic-zero',evidenceId:'zero-charge',kind:'EMPLOYER_CHARGE',amountTHB:'0.00'},
+ ],paymentRows:[
+  {employeeId:'synthetic-a',evidenceId:'pay-a',amountTHB:'100.00'},
+  {employeeId:'synthetic-b',evidenceId:'pay-b',amountTHB:'45.00'},
+  {employeeId:'synthetic-zero',evidenceId:'pay-zero',amountTHB:'0.00'},
+ ]};
+ const check=(input=controls)=>reconcileSyntheticPayrollOutputControls(costs,statement,input);
+ const receipt=check();
+ assert.equal(receipt.state,'SYNTHETIC_PAYROLL_OUTPUT_CONTROLS_RECONCILED');
+ assert.equal(receipt.componentCount,10);assert.equal(receipt.paymentControlCount,3);assert.equal(receipt.zeroNetCount,1);
+ assert.equal(receipt.netSatang,'14500');assert.equal(receipt.employerCostSatang,'17101');
+ for(const key of ['calculationAuthorized','exportAuthorized','postingAuthorized','payslipIssued','bankExportCreated','paymentAuthorized'])assert.equal(receipt[key],false);
+ for(const id of ['synthetic-a','synthetic-b','synthetic-zero','a-earn-1','pay-a'])assert.ok(!JSON.stringify(receipt).includes(id));
+ assert.deepEqual(check({...controls,componentRows:controls.componentRows.toReversed(),paymentRows:controls.paymentRows.toReversed()}),receipt);
+ for(const mutate of [
+  c=>{c.componentRows.pop();},c=>{c.componentRows[1].evidenceId=c.componentRows[0].evidenceId;},
+  c=>{c.componentRows[0].kind='UNKNOWN';},c=>{c.componentRows[0].amountTHB='100.001';},
+  c=>{c.componentRows[0].amountTHB='99.99';c.componentRows[4].amountTHB='50.01';},
+  c=>{c.componentRows[0].employeeId='foreign';},c=>{c.paymentRows.pop();},
+  c=>{c.paymentRows[1].evidenceId=c.paymentRows[0].evidenceId;},
+  c=>{c.paymentRows[1].employeeId=c.paymentRows[0].employeeId;},
+  c=>{c.paymentRows[0].amountTHB='99.99';c.paymentRows[1].amountTHB='45.01';},
+  c=>{c.period={...period,scheduledPayDate:'2026-12-21'};},
+ ]){const changed=structuredClone(controls);mutate(changed);assert.equal(check(changed),null);}
+});
+
+test('synthetic output control uses exact satang beyond safe JS integer and holds unapproved execution',()=>{
+ const period={start:'2026-12-01',end:'2026-12-15',scheduledPayDate:'2026-12-20'};
+ const costs={fixture:'DISPOSABLE_PAYROLL_COST_ATTRIBUTION_ONLY',period,costs:[
+  {employeeId:'synthetic-a',suppliedTHB:'9999999999999999.99',unassignedTHB:'9999999999999999.99'},
+ ],attributions:[]};
+ const statement={fixture:'DISPOSABLE_PAYROLL_STATEMENT_TOTALS_ONLY',period,rows:[
+  {employeeId:'synthetic-a',grossTHB:'9999999999999999.98',employeeDeductionsTHB:'0.01',netTHB:'9999999999999999.97',employerChargesTHB:'0.01'},
+ ]};
+ const controls={fixture:'DISPOSABLE_PAYROLL_OUTPUT_CONTROL_ONLY',period,componentRows:[
+  {employeeId:'synthetic-a',evidenceId:'earn-1',kind:'GROSS',amountTHB:'9999999999999999.97'},
+  {employeeId:'synthetic-a',evidenceId:'earn-2',kind:'GROSS',amountTHB:'0.01'},
+  {employeeId:'synthetic-a',evidenceId:'deduction',kind:'EMPLOYEE_DEDUCTION',amountTHB:'0.01'},
+  {employeeId:'synthetic-a',evidenceId:'charge',kind:'EMPLOYER_CHARGE',amountTHB:'0.01'},
+ ],paymentRows:[{employeeId:'synthetic-a',evidenceId:'payment',amountTHB:'9999999999999999.97'}]};
+ const check=()=>reconcileSyntheticPayrollOutputControls(costs,statement,controls);
+ assert.equal(check().netSatang,'999999999999999997');
+ assert.equal(check().employerCostSatang,'999999999999999999');
+ const saved=process.env.NODE_ENV;
+ try{process.env.NODE_ENV='production';assert.equal(check(),null);}
+ finally{if(saved===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=saved;}
+});

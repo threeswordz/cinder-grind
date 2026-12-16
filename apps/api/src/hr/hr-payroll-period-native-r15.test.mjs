@@ -296,6 +296,46 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   assert.equal(await reviewCurrentLedger({...statementCommand,statement:{...statement,rows:statement.rows.map(row=>row.employeeId===f.attendance.id?{...row,employerChargesTHB:'10.01'}:row)}}),null);
   assert.equal(await reviewCurrentLedger({...statementCommand,actorId:f.outsider.id},statementReview.reviewPin),null);
   assert.ok(!JSON.stringify(statementReview).includes(f.attendance.id));
+  const outputControls={
+   fixture:'DISPOSABLE_PAYROLL_OUTPUT_CONTROL_ONLY',period:costFixture.period,
+   componentRows:costFixture.costs.flatMap(cost=>[
+    {employeeId:cost.employeeId,evidenceId:randomUUID(),kind:'GROSS',amountTHB:cost.employeeId===f.attendance.id?'100.00':'0.00'},
+    {employeeId:cost.employeeId,evidenceId:randomUUID(),kind:'EMPLOYEE_DEDUCTION',amountTHB:cost.employeeId===f.attendance.id?'10.01':'0.00'},
+    {employeeId:cost.employeeId,evidenceId:randomUUID(),kind:'EMPLOYER_CHARGE',amountTHB:cost.employeeId===f.attendance.id?'10.00':'0.00'},
+    ...(cost.employeeId===f.attendance.id?[{employeeId:cost.employeeId,evidenceId:randomUUID(),kind:'GROSS',amountTHB:'10.01'}]:[]),
+   ]),
+   paymentRows:costFixture.costs.map(cost=>({
+    employeeId:cost.employeeId,evidenceId:randomUUID(),amountTHB:cost.employeeId===f.attendance.id?'100.00':'0.00',
+   })),
+  };
+  const outputCommand={...statementCommand,outputControls};
+  const outputReview=await reviewCurrentLedger(outputCommand);
+  assert.match(outputReview?.reviewPin??'',/^[a-f0-9]{64}$/);
+  assert.equal(outputReview.outputTotals.state,'SYNTHETIC_PAYROLL_OUTPUT_CONTROLS_RECONCILED');
+  assert.equal(outputReview.outputTotals.netSatang,'10000');
+  assert.equal(outputReview.outputTotals.zeroNetCount,costFixture.costs.length-1);
+  assert.equal(outputReview.outputTotals.paymentAuthorized,false);
+  assert.equal(outputReview.outputTotals.payslipIssued,false);
+  assert.equal(outputReview.outputTotals.bankExportCreated,false);
+  assert.deepEqual(await reviewCurrentLedger({...outputCommand,outputControls:{...outputControls,
+   componentRows:outputControls.componentRows.toReversed(),paymentRows:outputControls.paymentRows.toReversed()}},outputReview.reviewPin),outputReview);
+  assert.equal(await reviewCurrentLedger(statementCommand,outputReview.reviewPin),null);
+  assert.equal(await reviewCurrentLedger({...outputCommand,statement:undefined}),null);
+  const replacedOutput={...outputControls,componentRows:outputControls.componentRows.map((row,index)=>index===0?{...row,evidenceId:randomUUID()}:row)};
+  assert.equal((await reviewCurrentLedger({...outputCommand,outputControls:replacedOutput}))?.outputTotals.netSatang,'10000');
+  assert.equal(await reviewCurrentLedger({...outputCommand,outputControls:replacedOutput},outputReview.reviewPin),null);
+  assert.equal(await reviewCurrentLedger({...outputCommand,outputControls:{...outputControls,paymentRows:outputControls.paymentRows.slice(1)}}),null);
+  assert.equal(await reviewCurrentLedger({...outputCommand,actorId:f.outsider.id},outputReview.reviewPin),null);
+  for(const privateId of [f.attendance.id,...outputControls.componentRows.map(row=>row.evidenceId),...outputControls.paymentRows.map(row=>row.evidenceId)])assert.ok(!JSON.stringify(outputReview).includes(privateId));
+  for(const expectedPin of [undefined,outputReview.reviewPin]){
+   const checks=[];
+   const denyLateOutput=createOwnedCompanyPayrollLedgerReview(db,identity,async(tx,actorId,s)=>{
+    checks.push(s.companyId);return await company(tx,actorId,s)&&checks.length===1;
+   },employee,member);
+   assert.equal(await denyLateOutput(outputCommand,expectedPin),null);
+   assert.deepEqual(checks,[f.company.id,f.company.id]);
+  }
+  console.log('HR05_SYNTHETIC_OUTPUT_CONTROL_CUSTODY_NATIVE_PASS');
   console.log('ACC07_SYNTHETIC_STATEMENT_COST_CUSTODY_NATIVE_PASS');
   console.log('ACC07_SYNTHETIC_DEBIT_GROUP_CUSTODY_NATIVE_PASS');
   assert.equal(await reviewCurrentLedger({...currentLedgerCommand,actorId:f.outsider.id},currentLedger.reviewPin),null);
