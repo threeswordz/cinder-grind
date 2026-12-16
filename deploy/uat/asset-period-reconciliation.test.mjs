@@ -9,6 +9,7 @@ import {
   reconcileSyntheticDepreciationRegisterReview,
   reconcileSyntheticDepreciationLedgerReview,
   reconcileCanonicalSyntheticDepreciationLedgerReview,
+  reconcileCanonicalSyntheticDepreciationControls,
   prepareCanonicalSyntheticDepreciationJournalDraft,
   verifySyntheticDepreciationSeriesReview,
   verifySyntheticDepreciationBatchReview,
@@ -442,4 +443,38 @@ test('prepares and independently reviews a journal draft for one open period', (
   assert.equal(draft.lineCount, 4);
   assert.equal(reconcileCanonicalSyntheticDepreciationLedgerReview(singlePeriodEvidence, decisions,
     { ...draftInput, lines: lines.filter(line => line.periodId === period.id) }, draft.reviewPin).reviewPin, draft.reviewPin);
+});
+
+test('independent period/account gross controls and asset basis balances match the canonical journal evidence', () => {
+ const {evidence,periodDecisions,fixture:ledger}=canonicalLedgerFixture();
+ const control={fixture:'DISPOSABLE_DEPRECIATION_CONTROL_ONLY',companyId,
+  accountRows:[
+   {periodId:'fixture-period',accountId:'fixture-expense-a',lineCount:1,debitSatang:'1200',creditSatang:'0'},
+   {periodId:'fixture-period',accountId:'fixture-accumulated-a',lineCount:1,debitSatang:'0',creditSatang:'1200'},
+   {periodId:'fixture-period',accountId:'fixture-expense-e',lineCount:1,debitSatang:'1300',creditSatang:'0'},
+   {periodId:'fixture-period',accountId:'fixture-accumulated-e',lineCount:1,debitSatang:'0',creditSatang:'1300'},
+   {periodId:'next',accountId:'fixture-expense-a',lineCount:1,debitSatang:'1000',creditSatang:'0'},
+   {periodId:'next',accountId:'fixture-accumulated-a',lineCount:1,debitSatang:'0',creditSatang:'1000'},
+  ],
+  assetRows:[
+   {equipmentId:'a',basisRevisionId:'basis-a',basisSatang:'10000',allocatedSatang:'2200',remainingSatang:'7800'},
+   {equipmentId:'e',basisRevisionId:'basis-e',basisSatang:'10000',allocatedSatang:'1300',remainingSatang:'8700'},
+  ],
+ };
+ const check=(c=control,pin)=>reconcileCanonicalSyntheticDepreciationControls(evidence,periodDecisions,ledger,c,pin);
+ const receipt=check();
+ assert.equal(receipt.state,'SYNTHETIC_DEPRECIATION_CONTROLS_MATCHED');
+ assert.equal(receipt.accountControlCount,6);assert.equal(receipt.assetControlCount,2);
+ assert.equal(receipt.postingAuthorized,false);assert.equal(receipt.depreciationCalculated,false);
+ assert.deepEqual(reconcileCanonicalSyntheticDepreciationControls(evidence,periodDecisions.toReversed(),
+  {...ledger,lines:ledger.lines.toReversed()}, {...control,accountRows:control.accountRows.toReversed(),assetRows:control.assetRows.toReversed()},
+  receipt.reviewPin),receipt);
+ for(const mutate of [
+  c=>{c.companyId='foreign';},c=>{c.accountRows.pop();},c=>{c.accountRows[1]=c.accountRows[0];},
+  c=>{c.accountRows[0].debitSatang='1300';c.accountRows[2].debitSatang='1200';},
+  c=>{c.accountRows[0].lineCount=2;},c=>{c.assetRows.pop();},c=>{c.assetRows[1]=c.assetRows[0];},
+  c=>{c.assetRows[0].remainingSatang='7801';},c=>{c.assetRows[0].basisRevisionId='stale';},
+  c=>{c.assetRows.push({...c.assetRows[0],equipmentId:'d'});},
+ ]){const changed=structuredClone(control);mutate(changed);assert.throws(()=>check(changed),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);}
+ assert.throws(()=>check(control,'f'.repeat(64)),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
 });

@@ -4,7 +4,7 @@ import test from 'node:test';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {isIP} from 'node:net';
 import {createRequire} from 'node:module';
-import {reconcileSyntheticTaxLedgerEvidence} from './tax-source-binding.mjs';
+import {reconcileSyntheticTaxLedgerEvidence,reconcileSyntheticTaxPeriodControls} from './tax-source-binding.mjs';
 
 const permissionCodes=['finance.client_billing.confirm','finance.client_invoice.view','documents.document.view','budget.cost.full_view','finance.ar.view'];
 function fixtureTarget(env){
@@ -84,6 +84,16 @@ async function verifyConsumerIntegrity({db,f,require,access,audit,confirmation,i
   taxScope,[taxRule],[await readTax()],[taxFact],taxLedger,taxReview.reviewPin),taxReview);
  assert.throws(()=>reconcileSyntheticTaxLedgerEvidence(taxScope,[taxRule],[tax],[taxFact],
   {...taxLedger,lines:[{...taxLine,projectId:randomUUID()}]},taxReview.reviewPin),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
+ const taxControls={fixture:'DISPOSABLE_TAX_PERIOD_CONTROL_ONLY',companyId:f.company.id,rows:[{
+  fixtureMonth:'2026-12',projectId:f.project.id,component:'OUTPUT_VAT',count:1,
+  baseSatang:'9007199254740900',componentSatang:'94',grossSatang:'9007199254740994',
+ }]};
+ const controlledTax=reconcileSyntheticTaxPeriodControls(taxScope,[taxRule],[await readTax()],[taxFact],taxLedger,taxControls);
+ assert.equal(controlledTax.controlCount,1); assert.equal(controlledTax.filingAuthorized,false);
+ assert.deepEqual(reconcileSyntheticTaxPeriodControls(taxScope,[taxRule],[await readTax()],[taxFact],taxLedger,
+  taxControls,controlledTax.reviewPin),controlledTax);
+ assert.throws(()=>reconcileSyntheticTaxPeriodControls(taxScope,[taxRule],[tax],[taxFact],taxLedger,
+  {...taxControls,rows:[{...taxControls.rows[0],fixtureMonth:'2026-11'}]}),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
  const draft=async n=>db.payment.create({data:{
   companyId:f.company.id,projectId:f.project.id,customerId:f.customer.id,paymentDirection:'INBOUND',
   paymentNumber:'PAY2612-'+String(n).padStart(3,'0'),paymentDate:date('2026-12-03'),

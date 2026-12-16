@@ -446,3 +446,71 @@ function canonicalSyntheticDepreciationLedger(evidence, periodDecisions, fixture
     : 'SYNTHETIC_DEPRECIATION_LEDGER_CANONICAL_REVIEW_ONLY';
   return { ...ledger, state, reviewPin };
 }
+
+/** Independently supplied gross account movements and remaining supplied asset
+ * basis. This reconciles a selected, unposted fixture only, not a trial balance
+ * or a depreciation calculation. Held assets acquire no inferred basis. */
+export function reconcileCanonicalSyntheticDepreciationControls(evidence, periodDecisions, fixture, control, expectedPin) {
+  const review = reconcileCanonicalSyntheticDepreciationLedgerReview(evidence, periodDecisions, fixture);
+  if (control?.fixture !== 'DISPOSABLE_DEPRECIATION_CONTROL_ONLY' ||
+      control.companyId !== evidence.scope.companyId || !Array.isArray(control.accountRows) ||
+      control.accountRows.length > review.lineCount || !Array.isArray(control.assetRows) ||
+      control.assetRows.length > review.assetCount ||
+      (expectedPin !== undefined && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) return hold();
+
+  const accounts = new Map();
+  const accountKey = row => JSON.stringify([row.periodId, row.accountId]);
+  for (const line of fixture.lines) {
+    const identity = accountKey(line);
+    const group = accounts.get(identity) ?? { lineCount: 0, debit: 0n, credit: 0n };
+    group.lineCount++;
+    if (line.side === 'DEBIT') group.debit += satang(line.amountTHB);
+    else group.credit += satang(line.amountTHB);
+    accounts.set(identity, group);
+  }
+  const assets = new Map();
+  for (const entry of periodDecisions) {
+    for (const decision of entry.decisions) {
+      if (decision.kind === 'HOLD') continue;
+      const basis = satang(decision.basis.costTHB) - satang(decision.basis.residualTHB);
+      const group = assets.get(decision.equipmentId) ?? { basisRevisionId: decision.basis.revisionId, basis, allocated: 0n };
+      // The register review has proved a consistent basis across periods.
+      group.allocated += satang(decision.allocation.amountTHB);
+      assets.set(decision.equipmentId, group);
+    }
+  }
+  if (control.accountRows.length !== accounts.size || control.assetRows.length !== assets.size) return hold();
+  const accountPins = [], assetPins = [];
+  for (const row of control.accountRows) {
+    if (!row) return hold();
+    const identity = accountKey(row);
+    const group = accounts.get(identity);
+    if (!group || row.lineCount !== group.lineCount || row.debitSatang !== group.debit.toString() ||
+        row.creditSatang !== group.credit.toString()) return hold();
+    accounts.delete(identity);
+    accountPins.push([identity, row.lineCount, row.debitSatang, row.creditSatang]);
+  }
+  for (const row of control.assetRows) {
+    const group = assets.get(row?.equipmentId);
+    if (!group || row.basisRevisionId !== group.basisRevisionId || row.basisSatang !== group.basis.toString() ||
+        row.allocatedSatang !== group.allocated.toString() ||
+        row.remainingSatang !== (group.basis - group.allocated).toString()) return hold();
+    assets.delete(row.equipmentId);
+    assetPins.push([row.equipmentId, row.basisRevisionId, row.basisSatang, row.allocatedSatang, row.remainingSatang]);
+  }
+  if (accounts.size !== 0 || assets.size !== 0) return hold();
+  accountPins.sort((a,b) => a[0].localeCompare(b[0]));
+  assetPins.sort((a,b) => a[0].localeCompare(b[0]));
+  const reviewPin = createHash('sha256').update(JSON.stringify([
+    'ACC06_SYNTHETIC_DEPRECIATION_CONTROL_V1', review.reviewPin, accountPins, assetPins,
+  ])).digest('hex');
+  if (expectedPin !== undefined && expectedPin !== reviewPin) return hold();
+  return {
+    ...review,
+    state: 'SYNTHETIC_DEPRECIATION_CONTROLS_MATCHED',
+    accountControlCount: accountPins.length,
+    assetControlCount: assetPins.length,
+    ledgerReviewPin: review.reviewPin,
+    reviewPin,
+  };
+}

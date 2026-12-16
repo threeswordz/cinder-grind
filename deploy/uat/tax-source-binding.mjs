@@ -111,3 +111,51 @@ export function reconcileSyntheticTaxLedgerEvidence(scope, rules, observations, 
     reviewPin,
   };
 }
+
+/** Reconcile an independent, disposable control extract for the explicitly
+ * selected ledger. The fixture month is not a statutory tax or filing period. */
+export function reconcileSyntheticTaxPeriodControls(scope, rules, observations, facts, ledger, control, expectedPin) {
+  const matched = reconcileSyntheticTaxLedgerEvidence(scope, rules, observations, facts, ledger);
+  if (control?.fixture !== 'DISPOSABLE_TAX_PERIOD_CONTROL_ONLY' || control.companyId !== scope.companyId ||
+      !Array.isArray(control.rows) || control.rows.length > matched.uniqueCount ||
+      (expectedPin !== undefined && !revision(expectedPin))) return hold();
+
+  const groupKey = row => JSON.stringify([row.fixtureMonth, row.projectId, row.component]);
+  const groups = new Map();
+  // Upstream reconciliation has already denied conflicting revisions and
+  // checked the exact amounts. Only the identical replay is deduplicated.
+  const unique = new Map(facts.map(f => [JSON.stringify([f.sourceKind, f.sourceId, f.component]), f]));
+  if (unique.size !== matched.uniqueCount) return hold();
+  for (const fact of unique.values()) {
+    const identity = groupKey({ fixtureMonth: fact.fixtureDate.slice(0, 7), projectId: fact.projectId, component: fact.component });
+    const group = groups.get(identity) ?? { count: 0, base: 0n, component: 0n, gross: 0n };
+    group.count++;
+    group.base += BigInt(fact.base.replace('.', ''));
+    group.component += BigInt(fact.componentAmount.replace('.', ''));
+    group.gross += BigInt(fact.gross.replace('.', ''));
+    groups.set(identity, group);
+  }
+  if (control.rows.length !== groups.size) return hold();
+  const controlPins = [];
+  for (const row of control.rows) {
+    if (!row) return hold();
+    const identity = groupKey(row);
+    const group = groups.get(identity);
+    if (!group || row.count !== group.count || row.baseSatang !== group.base.toString() ||
+        row.componentSatang !== group.component.toString() || row.grossSatang !== group.gross.toString()) return hold();
+    groups.delete(identity);
+    controlPins.push([identity, row.count, row.baseSatang, row.componentSatang, row.grossSatang]);
+  }
+  if (groups.size !== 0) return hold();
+  const reviewPin = createHash('sha256').update(JSON.stringify([
+    'ACC05_SYNTHETIC_TAX_PERIOD_CONTROL_V1', matched.reviewPin, sortedEvidenceRows(controlPins),
+  ])).digest('hex');
+  if (expectedPin !== undefined && expectedPin !== reviewPin) return hold();
+  return {
+    ...matched,
+    state: 'SYNTHETIC_TAX_PERIOD_CONTROLS_MATCHED',
+    controlCount: controlPins.length,
+    ledgerReviewPin: matched.reviewPin,
+    reviewPin,
+  };
+}
