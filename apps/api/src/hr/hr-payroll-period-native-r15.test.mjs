@@ -270,6 +270,33 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
    {...mappedLines[0],accountId:residualAccount.id},{...mappedLines[1],accountId:debitAccount.id},
   ]}}),null);
   assert.ok(!JSON.stringify(mappedReview).includes(residualAccount.id));
+  const statement={
+   fixture:'DISPOSABLE_PAYROLL_STATEMENT_TOTALS_ONLY',period:costFixture.period,
+   rows:costFixture.costs.map(cost=>({
+    employeeId:cost.employeeId,
+    grossTHB:cost.employeeId===f.attendance.id?'110.01':'0.00',
+    employeeDeductionsTHB:cost.employeeId===f.attendance.id?'10.01':'0.00',
+    netTHB:cost.employeeId===f.attendance.id?'100.00':'0.00',
+    employerChargesTHB:cost.employeeId===f.attendance.id?'10.00':'0.00',
+   })),
+  };
+  const statementCommand={...mappedCommand,statement};
+  const statementReview=await reviewCurrentLedger(statementCommand);
+  assert.match(statementReview?.reviewPin??'',/^[a-f0-9]{64}$/);
+  assert.equal(statementReview.statementTotals.state,'SYNTHETIC_PAYROLL_STATEMENT_TOTALS_RECONCILED');
+  assert.equal(statementReview.statementTotals.employerCostSatang,'12001');
+  assert.equal(statementReview.statementTotals.netSatang,'10000');
+  assert.equal(statementReview.statementTotals.payslipIssued,false);
+  assert.equal(statementReview.statementTotals.bankExportCreated,false);
+  assert.deepEqual(await reviewCurrentLedger({...statementCommand,statement:{...statement,rows:statement.rows.toReversed()}},statementReview.reviewPin),statementReview);
+  assert.equal(await reviewCurrentLedger(mappedCommand,statementReview.reviewPin),null);
+  const differentStatement={...statement,rows:statement.rows.map(row=>row.employeeId===f.attendance.id?{...row,employeeDeductionsTHB:'10.02',netTHB:'99.99'}:row)};
+  assert.equal((await reviewCurrentLedger({...statementCommand,statement:differentStatement}))?.statementTotals.netSatang,'9999');
+  assert.equal(await reviewCurrentLedger({...statementCommand,statement:differentStatement},statementReview.reviewPin),null);
+  assert.equal(await reviewCurrentLedger({...statementCommand,statement:{...statement,rows:statement.rows.map(row=>row.employeeId===f.attendance.id?{...row,employerChargesTHB:'10.01'}:row)}}),null);
+  assert.equal(await reviewCurrentLedger({...statementCommand,actorId:f.outsider.id},statementReview.reviewPin),null);
+  assert.ok(!JSON.stringify(statementReview).includes(f.attendance.id));
+  console.log('ACC07_SYNTHETIC_STATEMENT_COST_CUSTODY_NATIVE_PASS');
   console.log('ACC07_SYNTHETIC_DEBIT_GROUP_CUSTODY_NATIVE_PASS');
   assert.equal(await reviewCurrentLedger({...currentLedgerCommand,actorId:f.outsider.id},currentLedger.reviewPin),null);
   assert.equal(await reviewCurrentLedger({

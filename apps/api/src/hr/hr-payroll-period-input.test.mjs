@@ -341,6 +341,7 @@ import './hr-payroll-cost-conservation.test.mjs';
 import './hr-payroll-cost-lineage.test.mjs';
 import {
  reconcileSyntheticPayrollCostAttributions,
+ reconcileSyntheticPayrollStatementTotals,
  reconcileSyntheticPayrollLedgerReview,
  rehearseSyntheticPayrollCostSources,
 } from '../../dist/hr/hr-payroll-cost-rehearsal.js';
@@ -414,6 +415,22 @@ test('disposable D13 rehearsal uses canonical period observations and never auth
  ]}),null);
  assert.equal(attribute({...costFixture,costs:[{...costFixture.costs[0],unassignedTHB:'0.00'}]}),null);
  assert.equal(attribute({...costFixture,period:{...costFixture.period,end:'2026-12-31'}}),null);
+ const statement={
+  fixture:'DISPOSABLE_PAYROLL_STATEMENT_TOTALS_ONLY',period:costFixture.period,
+  rows:[{employeeId:e.employeeId,grossTHB:'9999999999999999.98',employeeDeductionsTHB:'0.01',netTHB:'9999999999999999.97',employerChargesTHB:'0.01'}],
+ };
+ const statementResult=reconcileSyntheticPayrollStatementTotals(costFixture,statement);
+ assert.equal(statementResult.state,'SYNTHETIC_PAYROLL_STATEMENT_TOTALS_RECONCILED');
+ assert.equal(statementResult.employerCostSatang,'999999999999999999');
+ assert.equal(statementResult.netSatang,'999999999999999997');
+ assert.equal(statementResult.payslipIssued,false);
+ assert.equal(statementResult.bankExportCreated,false);
+ assert.ok(!JSON.stringify(statementResult).includes(e.employeeId));
+ for(const patch of [{netTHB:'9999999999999999.96'},{employerChargesTHB:'0.02'},{employeeId:uuid()},{employeeDeductionsTHB:'-0.01'},{grossTHB:'1.001'}]){
+  assert.equal(reconcileSyntheticPayrollStatementTotals(costFixture,{...statement,rows:[{...statement.rows[0],...patch}]}),null);
+ }
+ assert.equal(reconcileSyntheticPayrollStatementTotals(costFixture,{...statement,rows:[]}),null);
+ assert.equal(reconcileSyntheticPayrollStatementTotals(costFixture,{...statement,period:{...statement.period,end:'2026-12-31'}}),null);
  const rule={id:uuid(),debitAccountIds:[uuid(),uuid()],creditAccountId:uuid()};
  const ledger={
   fixture:'DISPOSABLE_PAYROLL_LEDGER_REVIEW_ONLY',period:costFixture.period,ruleRevisionId:rule.id,
