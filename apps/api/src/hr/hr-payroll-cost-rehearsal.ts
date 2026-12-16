@@ -270,3 +270,77 @@ export function reconcileSyntheticPayrollStatementTotals(costs: Fixture, stateme
   ...restrictions, payslipIssued: false as const, bankExportCreated: false as const,
  };
 }
+
+type SyntheticPayrollComponentKind = 'GROSS' | 'EMPLOYEE_DEDUCTION' | 'EMPLOYER_CHARGE';
+export type SyntheticPayrollOutputControlFixture = Readonly<{
+ fixture: 'DISPOSABLE_PAYROLL_OUTPUT_CONTROL_ONLY';
+ period: Draft['period'];
+ componentRows: readonly Readonly<{
+  employeeId: string;
+  evidenceId: string;
+  kind: SyntheticPayrollComponentKind;
+  amountTHB: string;
+ }>[];
+ paymentRows: readonly Readonly<{
+  employeeId: string;
+  evidenceId: string;
+  amountTHB: string;
+ }>[];
+}>;
+
+/** Reconcile independently supplied synthetic component and net-payment
+ * controls per worker, including explicit zero controls. This is not a
+ * payslip, bank format, payment instruction, withholding or wage formula. */
+export function reconcileSyntheticPayrollOutputControls(
+ costs: Fixture, statement: SyntheticPayrollStatementFixture, controls: SyntheticPayrollOutputControlFixture,
+) {
+ const totals = reconcileSyntheticPayrollStatementTotals(costs, statement);
+ if (!totals || controls?.fixture !== 'DISPOSABLE_PAYROLL_OUTPUT_CONTROL_ONLY' || !controls.period ||
+     controls.period.start !== statement.period.start || controls.period.end !== statement.period.end ||
+     controls.period.scheduledPayDate !== statement.period.scheduledPayDate ||
+     !Array.isArray(controls.componentRows) || controls.componentRows.length > 10000 ||
+     !Array.isArray(controls.paymentRows) || controls.paymentRows.length !== statement.rows.length) return null;
+
+ const workers = new Map(statement.rows.map(row => [row.employeeId, {
+  row, amounts: {GROSS: 0n, EMPLOYEE_DEDUCTION: 0n, EMPLOYER_CHARGE: 0n},
+  kinds: new Set<SyntheticPayrollComponentKind>(),
+ }]));
+ const componentIds = new Set<string>();
+ for (const line of controls.componentRows) {
+  const worker = workers.get(line?.employeeId);
+  if (!worker || !ledgerIdentity(line.evidenceId) || componentIds.has(line.evidenceId) ||
+      (line.kind !== 'GROSS' && line.kind !== 'EMPLOYEE_DEDUCTION' && line.kind !== 'EMPLOYER_CHARGE')) return null;
+  const amount = satang(line.amountTHB);
+  if (amount === null) return null;
+  componentIds.add(line.evidenceId);
+  const kind: SyntheticPayrollComponentKind = line.kind;
+  worker.amounts[kind] += amount;
+  worker.kinds.add(kind);
+ }
+ for (const {row, amounts, kinds} of workers.values()) {
+  if (kinds.size !== 3 || amounts.GROSS !== satang(row.grossTHB) ||
+      amounts.EMPLOYEE_DEDUCTION !== satang(row.employeeDeductionsTHB) ||
+      amounts.EMPLOYER_CHARGE !== satang(row.employerChargesTHB)) return null;
+ }
+ const paymentIds = new Set<string>();
+ let net = 0n, zeroNetCount = 0;
+ for (const line of controls.paymentRows) {
+  const worker = workers.get(line?.employeeId);
+  // A component evidence row cannot also serve as an independent payment control.
+  if (!worker || !ledgerIdentity(line.evidenceId) || componentIds.has(line.evidenceId) ||
+      paymentIds.has(line.evidenceId)) return null;
+  const amount = satang(line.amountTHB);
+  if (amount === null || amount !== satang(worker.row.netTHB)) return null;
+  workers.delete(line.employeeId);
+  paymentIds.add(line.evidenceId);
+  net += amount;
+  if (amount === 0n) zeroNetCount++;
+ }
+ if (workers.size !== 0 || net.toString() !== totals.netSatang) return null;
+ return {
+  ...totals,
+  state: 'SYNTHETIC_PAYROLL_OUTPUT_CONTROLS_RECONCILED' as const,
+  componentCount: componentIds.size, paymentControlCount: paymentIds.size, zeroNetCount,
+  paymentAuthorized: false as const,
+ };
+}
