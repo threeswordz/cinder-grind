@@ -19,5 +19,14 @@ test('malformed manifests cannot claim coverage, duplicate paths or traverse fil
 });
 test('published reviewed inventory includes core and policy-dependent sources and remains explicitly incomplete',()=>{
  const m=JSON.parse(readFileSync(new URL('./xp-budget-writer-inventory.json',import.meta.url),'utf8'));
- const r=check(m,()=>{throw Error('no local repository');});assert.equal(r.results.length,12);assert.equal(r.results.filter(x=>x.category==='core').length,7);assert.equal(r.reviewedSourceMatch,false);assert.equal(r.coverageComplete,false);
+ const r=check(m,()=>{throw Error('no local repository');});assert.equal(r.results.length,16);assert.equal(r.results.filter(x=>x.category==='core').length,11);assert.equal(r.reviewedSourceMatch,false);assert.equal(r.coverageComplete,false);
+});
+
+test('shared approval, cancellation effect, consolidated draft creation and subcontract drafts are explicit reviewed paths',()=>{
+ const m=JSON.parse(readFileSync(new URL('./xp-budget-writer-inventory.json',import.meta.url),'utf8'));
+ for(const [path,anchors] of [["apps/api/src/approval/approval.service.ts",["async start(","async approve(","async reject(","async cancel(","async returnHrRequest("]],["apps/api/src/procurement/po-reviewed-cancellation-effect.ts",["function applyReviewedPoCancellation("]],["apps/api/src/procurement/xp-po-create.ts",["function createConsolidatedPo("]],["apps/api/src/subcontracts/subcontracts.service.ts",["async createAgreement(","async updateAgreement("]]]){
+  const e=m.entries.find(x=>x.path===path);assert.ok(e);assert.equal(e.category,'core');
+  assert.ok(anchors.every(a=>e.anchors.includes(a)));
+ }
+ assert.equal(m.coverageComplete,false);
 });

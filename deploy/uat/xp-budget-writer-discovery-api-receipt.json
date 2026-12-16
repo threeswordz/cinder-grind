@@ -1,0 +1,2044 @@
+{
+  "schema": "xp-budget-api-source-discovery-v1",
+  "reviewedCommit": "87a01dad9a56386b7130f41b78fc0b8381eb5306",
+  "appsTree": "b7c1e0aaa644d0332e183c2bbb3c444551b1901a",
+  "sourceSelection": "Tracked blobs under apps/api/src ending in .ts, excluding .spec.ts, .test.ts and .d.ts; includes further fixture/verification naming conventions rather than silently excluding them.",
+  "sourceEntriesSha256": "c719547515178922b2198ba4d03066f2488e2eb729b990934a11a3def1e9f2f0",
+  "sourceEntriesSerialization": "UTF-8 compact JSON array of {path,mode,type,blob}, lexically sorted by path, no trailing newline",
+  "toolBlob": "94666bec8f26be1527a1c22d29520ae032a6577b",
+  "sourceFilesVerified": 428,
+  "sourceHashDiscrepancies": 0,
+  "uniqueCandidates": 136,
+  "signalCounts": {
+    "DIRECT_MODEL_MUTATION": 18,
+    "SHARED_APPROVAL_CALL": 22,
+    "RAW_EXECUTION_CHANNEL": 99,
+    "MODEL_REFERENCE_WITH_MUTATION": 91,
+    "POSSIBLE_SQL_MUTATION_OR_DDL": 71
+  },
+  "directCandidateDisposition": [
+    {
+      "path": "apps/api/src/approval/approval.service.ts",
+      "blob": "3e136f19f86e73a8ce17d59145b848e88bbe7079",
+      "disposition": "NEW_MINIMUM_INVENTORY_WRITER"
+    },
+    {
+      "path": "apps/api/src/budget/budget.service.ts",
+      "blob": "393b075483b777f03e4d187aebbf202eef178a43",
+      "disposition": "PREVIOUS_MINIMUM_INVENTORY_WRITER"
+    },
+    {
+      "path": "apps/api/src/cost-control/direct-cost.service.ts",
+      "blob": "1ad254653f43e2d450540341898579a5f8362203",
+      "disposition": "PREVIOUS_MINIMUM_INVENTORY_WRITER"
+    },
+    {
+      "path": "apps/api/src/cost-control/forecast.service.ts",
+      "blob": "c2786b9232bf2675784f3669dd2b3cebbb0093cb",
+      "disposition": "PREVIOUS_MINIMUM_INVENTORY_WRITER"
+    },
+    {
+      "path": "apps/api/src/cost-control/project-variation.service.ts",
+      "blob": "924836cbfe43a2c8a30b331de1094ddad8584cd1",
+      "disposition": "PREVIOUS_MINIMUM_INVENTORY_WRITER"
+    },
+    {
+      "path": "apps/api/src/finance/finance.service.ts",
+      "blob": "b5b3a956f5f10bd1cab7fcf4405f97c5e640922a",
+      "disposition": "PREVIOUS_MINIMUM_INVENTORY_WRITER"
+    },
+    {
+      "path": "apps/api/src/finance/payment.service.ts",
+      "blob": "bac1f0a9cc5f881456fa4d63b9cde6f484c5b230",
+      "disposition": "PREVIOUS_MINIMUM_INVENTORY_WRITER"
+    },
+    {
+      "path": "apps/api/src/inventory/movement-correction-posted.native.m6.ts",
+      "blob": "cdf1a8719750b3588f201063011c9d705826ea1b",
+      "disposition": "VERIFICATION_OR_FIXTURE_BYPASS_REVIEW_REQUIRED"
+    },
+    {
+      "path": "apps/api/src/procurement/po-reviewed-cancellation-effect.ts",
+      "blob": "00e3c9a7836d1f657c81077f0c65e152222eed50",
+      "disposition": "NEW_MINIMUM_INVENTORY_WRITER"
+    },
+    {
+      "path": "apps/api/src/procurement/purchase-order.service.ts",
+      "blob": "19d0ae4055ffde070f10e27fd1528758d14855ea",
+      "disposition": "PREVIOUS_MINIMUM_INVENTORY_WRITER"
+    },
+    {
+      "path": "apps/api/src/procurement/xp-po-create.ts",
+      "blob": "1b296ee89358fd2b76dfd47ffa122a443d195217",
+      "disposition": "NEW_MINIMUM_INVENTORY_WRITER"
+    },
+    {
+      "path": "apps/api/src/procurement/xp-po-lifecycle.ts",
+      "blob": "c3c3d01a3c81a3945538b29fa51378476bca056b",
+      "disposition": "PREVIOUS_MINIMUM_INVENTORY_WRITER"
+    },
+    {
+      "path": "apps/api/src/release/thb-upgrade-verification.ts",
+      "blob": "780a70458c3135182ca2c2132136c0c98f699734",
+      "disposition": "VERIFICATION_OR_FIXTURE_BYPASS_REVIEW_REQUIRED"
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontract-physical-test-fixture.ts",
+      "blob": "840c3487392dbdf0eb353c51f184eb5390d1f0cd",
+      "disposition": "VERIFICATION_OR_FIXTURE_BYPASS_REVIEW_REQUIRED"
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontracts-certification.service.ts",
+      "blob": "1195753859be3a86dbcd46ac9a862aca7ba85a8e",
+      "disposition": "PREVIOUS_MINIMUM_INVENTORY_WRITER"
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontracts-variation.service.ts",
+      "blob": "91b6de3f196832d2bea2951ce00c1e3e6607643c",
+      "disposition": "PREVIOUS_MINIMUM_INVENTORY_WRITER"
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontracts-workflow.service.ts",
+      "blob": "c6eb6764b4a7e327485c30a03fe6bc3ca76dee34",
+      "disposition": "PREVIOUS_MINIMUM_INVENTORY_WRITER"
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontracts.service.ts",
+      "blob": "d37a5feb5f511a68132f9838ff916e419ed151d7",
+      "disposition": "NEW_MINIMUM_INVENTORY_WRITER"
+    }
+  ],
+  "additionalDispositionNotes": {
+    "apps/api/src/approval/approval.service.ts": "Generic approvalInstance/action writes; caller and final approval callback must participate in exact domain fence review.",
+    "apps/api/src/procurement/po-reviewed-cancellation-effect.ts": "Shared cancellation effect changes canonical approved commitment; both callers require complete union/fence proof.",
+    "apps/api/src/procurement/xp-po-create.ts": "Consolidated draft creation changes persisted family discovery, even before approval; held entry remains unchanged.",
+    "apps/api/src/subcontracts/subcontracts.service.ts": "Agreement draft create/update, core-family candidate; no policy or spending admission inferred.",
+    "apps/api/src/inventory/movement-correction-posted.native.m6.ts": "Native test uses direct approval attempts; retain for bypass review.",
+    "apps/api/src/release/thb-upgrade-verification.ts": "Verification helper attempts direct protected writes under assert.rejects; not presumed runtime writer or safe bypass.",
+    "apps/api/src/subcontracts/subcontract-physical-test-fixture.ts": "Fixture seeds direct agreement model; retain separate native/bypass review."
+  },
+  "candidates": [
+    {
+      "path": "apps/api/src/accounting/acc02-canonical-read-adapter.ts",
+      "blob": "2b2f11f8d56f195b05dfd5cef6dd404e7743c7c7",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine",
+        "supplierInvoice",
+        "supplierInvoiceItem"
+      ]
+    },
+    {
+      "path": "apps/api/src/accounting/acc05-synthetic-tax-source.ts",
+      "blob": "7165c30b5903dd774ce64490aadfc26c12af0905",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "supplierInvoice",
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/accounting/acc06-canonical-read-adapter.ts",
+      "blob": "a022455cfd735fd0f685532f8c7d394d4de08cb2",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/accounting/settlement-draft-preview.ts",
+      "blob": "cadd1a34c5f29d18019a72459099c7467de8b84d",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/accounting/settlement-draft-reader.ts",
+      "blob": "243da57da42a4fa4df92528ec9e2cf210c67ac86",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "supplierInvoice",
+        "payment",
+        "supplierPaymentAllocation",
+        "clientReceiptAllocation"
+      ]
+    },
+    {
+      "path": "apps/api/src/administration/administration.service.ts",
+      "blob": "f3b0351afaabd9db922f31834e2c14c9d7799065",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/administration/approval-admin.service.ts",
+      "blob": "45c45d2c84d169dc625e425fffb95d918e16c3d7",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/administration/identity-admin.service.ts",
+      "blob": "64ef4a66cdb06dbe7c5994c6e56a812dc40381d8",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/administration/number-sequence.service.ts",
+      "blob": "14118ec80f753576d053d82de5f836e6e611a2e2",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/approval/approval.service.ts",
+      "blob": "3e136f19f86e73a8ce17d59145b848e88bbe7079",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [
+        "approvalInstance",
+        "approvalAction"
+      ],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "budgetRevision"
+      ]
+    },
+    {
+      "path": "apps/api/src/auth/login-rate-limit.service.ts",
+      "blob": "5fc3cd75a2bc067fd2a34b80c3bc754012987bd7",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/authorization/xp-allocation-source.ts",
+      "blob": "66c4ed892ab7bcbcba1333b07492f84dfa278081",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/authorization/xp-approval-binding.ts",
+      "blob": "9cb68afe83e6c9b91ec61fbaf679a585b3373224",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/authorization/xp-approval-entry.ts",
+      "blob": "7eeddb9ff0a7dcd7ce95b815cc80085fbda58114",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/authorization/xp-authority-transaction.ts",
+      "blob": "160b3e288fc54337eb1a623ccb3328fe6f957401",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/authorization/xp-budget-version-store.ts",
+      "blob": "e741f8b8f7d72dc2dd1f36badecfd00cec9cd20e",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/authorization/xp-database-pair.ts",
+      "blob": "16abcfc20e09d6123c9ea7b9a41e36894b64da5f",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/authorization/xp-read-projections.ts",
+      "blob": "3c5fb41ff200afb5db28f4094d019bdcd51e773f",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/authorization/xp-root-binding.ts",
+      "blob": "a1a70af04ff7fb16517737f06f7798b64492f501",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/authorization/xp-runtime-role-preflight.ts",
+      "blob": "bbbe37690282aa83728d32b906c800b59437f17e",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/authorization/xp-runtime.controller.ts",
+      "blob": "efbf981c68f1519c0b3fb7325e91f3a084007ff0",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/authorization/xp-signed-check-executor.ts",
+      "blob": "bb38a654bbfb80f44ace2cd40d7ff546ae06eff8",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder"
+      ]
+    },
+    {
+      "path": "apps/api/src/budget/budget-disclosure.ts",
+      "blob": "d4ae4341d84e6d2127a3815100772811b8333077",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/budget/budget.service.ts",
+      "blob": "393b075483b777f03e4d187aebbf202eef178a43",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [
+        "budgetRevision",
+        "budgetRevisionLine"
+      ],
+      "referencedModels": [
+        "approvalInstance",
+        "budgetRevision",
+        "budgetRevisionLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/budget/customer-boq-test-fixture.ts",
+      "blob": "46f7b641a673b7f191fc600dca8b365f48028814",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "budgetRevisionLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/budget/customer-boq.controller.ts",
+      "blob": "9ab3e8fb5be354c45ea25735958f5cd04edee9b3",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/budget/customer-boq.service.ts",
+      "blob": "3fa22601b344ee5c3563e36f48bd7d882c330d6b",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "budgetRevision"
+      ]
+    },
+    {
+      "path": "apps/api/src/cost-control/cost-control.service.ts",
+      "blob": "b78b6ae0335d63590dd16ec10495c556275b6fb5",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "budgetRevision",
+        "purchaseOrder",
+        "purchaseOrderLine",
+        "subcontractAgreement",
+        "subcontractCertification",
+        "directCostPosting",
+        "costForecast",
+        "projectVariation",
+        "supplierInvoice",
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/cost-control/direct-cost.service.ts",
+      "blob": "1ad254653f43e2d450540341898579a5f8362203",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [
+        "directCostPosting"
+      ],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "budgetRevision",
+        "purchaseOrder",
+        "subcontractAgreement",
+        "subcontractCertification",
+        "directCostPosting",
+        "costForecast",
+        "projectVariation",
+        "supplierInvoice",
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/cost-control/forecast.service.ts",
+      "blob": "c2786b9232bf2675784f3669dd2b3cebbb0093cb",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [
+        "costForecast",
+        "costForecastLine"
+      ],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "costForecast",
+        "costForecastLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/cost-control/project-variation.service.ts",
+      "blob": "924836cbfe43a2c8a30b331de1094ddad8584cd1",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [
+        "projectVariation"
+      ],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "projectVariation"
+      ]
+    },
+    {
+      "path": "apps/api/src/documents/document-targets.service.ts",
+      "blob": "9dcf3a5102e8dc02d199ef81ffb9af728b92788b",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "budgetRevision",
+        "purchaseOrder",
+        "subcontractAgreement",
+        "subcontractWorkOrder",
+        "subcontractVariation",
+        "subcontractCertification",
+        "supplierInvoice",
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/documents/documents.service.ts",
+      "blob": "ced67ffa3c49c1fc4951283df4bb0b29575f3752",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder"
+      ]
+    },
+    {
+      "path": "apps/api/src/equipment/equipment-asset-register.service.ts",
+      "blob": "225bad4fd660261aaf382c012c2d58c1e4504a2f",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/equipment/equipment-custody.service.ts",
+      "blob": "124f8e525a87a127c061a19ea87a87820e4bc65e",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/finance/acc03-billing-r14-readback.ts",
+      "blob": "d1220ccd40b6c5c8d18a5c327e9170a3fb2fe61a",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/finance/cash-flow.service.ts",
+      "blob": "b89d197966390b3fb2b89d33e68f8107117c7943",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "subcontractCertification",
+        "supplierInvoice",
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/finance/client-billing-confirmation.service.ts",
+      "blob": "92f7298a5f81c0735ba1884bd292d8d4843db8f3",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/finance/client-billing-issuance.service.ts",
+      "blob": "384107974069075762f7edbf90d602d65030a577",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/finance/client-billing-selected-confirmation.ts",
+      "blob": "4c595f49a4b83baf9aca73495dc12992e37d7a9e",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/finance/client-invoice-review-pin.ts",
+      "blob": "53c591fe94077504f81153161d41c7f3225cda2c",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/finance/client-invoice.controller.ts",
+      "blob": "9e845dc2ee5707925a4ef344de4e8a6f28f15b5c",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/finance/client-invoice.service.ts",
+      "blob": "b208cd2af3bbfed0798c6c7d3aee92f3fd918f03",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "payment",
+        "clientReceiptAllocation"
+      ]
+    },
+    {
+      "path": "apps/api/src/finance/finance.service.ts",
+      "blob": "b5b3a956f5f10bd1cab7fcf4405f97c5e640922a",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [
+        "supplierInvoice",
+        "supplierInvoiceItem"
+      ],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "purchaseOrder",
+        "purchaseOrderLine",
+        "supplierInvoice",
+        "supplierInvoiceItem",
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/finance/payment-review-pin.ts",
+      "blob": "1c4bf212fb683ef1157de2ae164a8f3c9d0b7acc",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "subcontractCertification",
+        "supplierInvoice"
+      ]
+    },
+    {
+      "path": "apps/api/src/finance/payment-run-readback.ts",
+      "blob": "a63be0981b6a8c6a1b354bb75d09f1c50406ba95",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/finance/payment-run-replay-evidence.ts",
+      "blob": "d51a1529d0c4692f84f2bb7b8e053885e7d87cf0",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/finance/payment.controller.ts",
+      "blob": "5a510f3758a55b976e6eaa2283986fe0b18add3b",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/finance/payment.service.ts",
+      "blob": "bac1f0a9cc5f881456fa4d63b9cde6f484c5b230",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [
+        "payment",
+        "supplierPaymentAllocation",
+        "clientReceiptAllocation",
+        "subcontractPaymentAllocation"
+      ],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "subcontractCertification",
+        "supplierInvoice",
+        "payment",
+        "supplierPaymentAllocation",
+        "clientReceiptAllocation",
+        "subcontractPaymentAllocation"
+      ]
+    },
+    {
+      "path": "apps/api/src/finance/supplier-invoice-review-pin.ts",
+      "blob": "39b193914e21e90a73b2a9eef47a608debcc3079",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/finance/supplier-payment-evidence.ts",
+      "blob": "104107815efa575c66c5180d5fbd05f19a92d7fb",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/health/health.service.ts",
+      "blob": "8e1b89e05efed1c3d3ff4bad18abd0fbec8990a5",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/hr/attendance-evidence.ts",
+      "blob": "d336eede2aeec5656ba5409b03d748ea1ce214a3",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/hr/hr-payroll-attendance-input.ts",
+      "blob": "fc854eaf58e823cbbc08d4f6057dd6002b8f88cb",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/hr/hr-payroll-canonical-source.ts",
+      "blob": "b96538913db0fffe0c421f007d9d327b818a761d",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/hr/hr-payroll-census.ts",
+      "blob": "a86a3bfbd3155bcebf8424c8c11a4447de9b6a1d",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/hr/hr-payroll-cost-rehearsal.ts",
+      "blob": "45f99a0b5738f8675ed8a6aed9f9232f6a857bd6",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/hr/hr-payroll-period-input.ts",
+      "blob": "7846d18e8ad31ce76543197c1633a858ee7fbcd2",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/hr/hr-payroll-roster.ts",
+      "blob": "3edc1a6e37cfe88ef4e6d25b2a7c5f96815fd0c6",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/hr/hr.service.ts",
+      "blob": "72ba8890044cfb0d528705c5b06670919ee425d1",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/hr/requests/canonical-actual-overtime-link.ts",
+      "blob": "2e604858b240e2933859bf68f98ea9728266d9c5",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/hr/requests/synthetic-site-leave.service.ts",
+      "blob": "40e4a689e8e2b2802e30899947e5ef0baeef04d5",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/goods-receipt.service.ts",
+      "blob": "63f6000d0ca9cfbcfceb772470fe55028ef5e47c",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine",
+        "supplierInvoice",
+        "supplierInvoiceItem"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/inventory-quantity.service.ts",
+      "blob": "cbd12c6f934c965e0251dbb1e93dabe6217819e9",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/inventory/inventory-report.service.ts",
+      "blob": "a1eecc78fa082040c3b28e6e2feec7a18ea8a113",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/inventory/inventory.service.ts",
+      "blob": "0216f5a4d9107e1db44eb92aa69dde0d052253c7",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/inventory/m6-parallel-03-ss16-native-proof.ts",
+      "blob": "357c3a867234a6cbbd6f64b75ab027511536f7ee",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/material-code-request.service.ts",
+      "blob": "840cd65a881df468c1c1b2801cffc87e423105f7",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/inventory/material-issue.service.ts",
+      "blob": "9c1c97d5a3414e4cb5e9222c687a43c6f80b2cb8",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/material-plan-issue-locks.ts",
+      "blob": "f07030cab54d87b113fe1a162a3550bf4c8d6433",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/inventory/material-plan-issue.service.ts",
+      "blob": "6fd7d08c805acaaf952fc4b19bdf0ccf2f7cbef6",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/material-plan-test-fixture.ts",
+      "blob": "db6c88d34a50e32d1711bf9533c5cc356ec5922a",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "budgetRevisionLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/material-plan.service.ts",
+      "blob": "cf6e0b4e7ecb9161d291ababc79f7e6392f2a996",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "budgetRevision",
+        "budgetRevisionLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/material-request.service.ts",
+      "blob": "cca025063372ef3786bdacceaec6db43fbf947ab",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/inventory/material-reservation.service.ts",
+      "blob": "76d15eecb753a06e9ea976c3c437678fa675c32d",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/inventory/material-return.service.ts",
+      "blob": "5b7d4be16c42c57dfaee40ff11ef4a5c6f742556",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/material-uom-active-source.ts",
+      "blob": "666beb75d43323bc4b9eddc3b31dadefe6244659",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/inventory/material-uom-stock-dimension.ts",
+      "blob": "1498b30c671297dd67ecb67ff0305722ccde0354",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/inventory/movement-correction-posted.native.m6.ts",
+      "blob": "cdf1a8719750b3588f201063011c9d705826ea1b",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [
+        "approvalInstance",
+        "approvalAction"
+      ],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/movement-correction.service.ts",
+      "blob": "32cabdf50d7329f95eb5f204208287bab04984ee",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/receiving.service.ts",
+      "blob": "00a5b17aac0532b93baf3d82fa1d0da30a23dc74",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/stock-balance.service.ts",
+      "blob": "5d7cc3b744f5d88bf1a6bb1dc404bc7fa45ef916",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/inventory/stock-count-schedule.service.ts",
+      "blob": "3d8d9f5153cfc96836c3a78de861aa5077a94961",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/inventory/stock-count.service.ts",
+      "blob": "ba60da5ca76c696ba9d4c63033fa27dbde296590",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/inventory/stock-loss-case.service.ts",
+      "blob": "c7b63af68776e1bb9593c5980a53c3e8edae2aad",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/inventory/stock-minimum.service.ts",
+      "blob": "4dfa8b6b1147026ed42f92c9b5264435c9ddc197",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine",
+        "subcontractWorkOrder",
+        "subcontractCertification"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/stock-transfer.service.ts",
+      "blob": "2d0d749b2ee9b7c971e3d499bc195eed90bd4dac",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/transfer-custody-test-fixture.ts",
+      "blob": "9c14acc33122b11ccb03b7358f062e8af97b549a",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/transfer-custody.service.ts",
+      "blob": "3520a35bbbe4ce525f7e4c56e3a85f57b3483c2d",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/xp-receiving-project-lock-contract.ts",
+      "blob": "ca93372b2c2b9d29cf3ced7579ff0e8521e767ab",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/inventory/xp-root-capture.ts",
+      "blob": "ff41a67c28d4d832a646281e2c45966a08a2d3ba",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/xp-root-evidence.ts",
+      "blob": "bd33e3c2abca77dcb1210d49b9010c9ca75f0690",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/inventory/xp-root-lifecycle.ts",
+      "blob": "ef1648c5eea4a495a90dddef2c199361e3feeb15",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/master-data/master-data.service.ts",
+      "blob": "84482e9935082dd47a1b4863e4e629888401596f",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/master-data/material-uom-effect-pin.ts",
+      "blob": "18913cbb9223da424b67cf1edfac1fb95532cee8",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/master-data/material-uom.service.ts",
+      "blob": "8da047425ad262aff8284ebf11734a5b666c09c3",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/procurement/po-reviewed-cancellation-effect.ts",
+      "blob": "00e3c9a7836d1f657c81077f0c65e152222eed50",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [
+        "purchaseOrder"
+      ],
+      "referencedModels": [
+        "purchaseOrder"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/procurement.service.ts",
+      "blob": "b007298cfcb8530a005579bc4b56f5af93498880",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/purchase-order-cancellation-case.service.ts",
+      "blob": "d74f49e56ec83b47d9cb4cbd984408c25e484f36",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine",
+        "supplierInvoice",
+        "supplierInvoiceItem"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/purchase-order-pdf.ts",
+      "blob": "20f093a32beefeb5413b6bde6cd83377948fde36",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/purchase-order-pur07.service.ts",
+      "blob": "5af003a7efce1a4739248a0b730e147d04430c01",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/purchase-order-unicode-pdf.ts",
+      "blob": "79c03532502312a06ac9badfb49c8eb113745311",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/purchase-order.service.ts",
+      "blob": "19d0ae4055ffde070f10e27fd1528758d14855ea",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine",
+        "supplierInvoice",
+        "supplierInvoiceItem"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/sourcing.service.ts",
+      "blob": "918419f70dfd6eb93e8d4e98f130fc969c99fa08",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/supplier-delivery-case.service.ts",
+      "blob": "dd9b315785fa957e1400b0337455260d867f3d09",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/xp-budget-approval-proof.ts",
+      "blob": "f615feb6d0d223ee7c7d3f011112dbc5cb12cf6c",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/xp-budget-candidate.ts",
+      "blob": "23321548c54bbe73cda25166354e6151bfd71430",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/xp-budget-consumption-lock.ts",
+      "blob": "7bf0a3528e8a660e4e9bead3dea300e128f039fd",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/procurement/xp-budget-protected-preflight.ts",
+      "blob": "337b18e970f4a6cd38c1d74170624928fce50981",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/procurement/xp-budget-scope.ts",
+      "blob": "7c16888a6db86b376e5c7d68867bef57e4e8aef4",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/xp-budget-source-reader.ts",
+      "blob": "fcfb089919d46511a20016c4f661d987401359b2",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "budgetRevision",
+        "budgetRevisionLine",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/xp-budget-sources.ts",
+      "blob": "a785021f537ee8139159f11ccce74d883d7079ca",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "budgetRevision"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/xp-po-cancellation.ts",
+      "blob": "31a0e0e8d9bf07a5628132185fdab4444d7bb0ef",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine",
+        "supplierInvoice",
+        "supplierInvoiceItem"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/xp-po-commercial.ts",
+      "blob": "bbb03991c1a9922d013a86b16e4db97858a97e40",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/xp-po-create.ts",
+      "blob": "1b296ee89358fd2b76dfd47ffa122a443d195217",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "referencedModels": [
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/xp-po-dispatch.ts",
+      "blob": "3b7cfb91b2c8620ce8c36a0cc98ce31e278e87b1",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/xp-po-lifecycle.ts",
+      "blob": "c3c3d01a3c81a3945538b29fa51378476bca056b",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine",
+        "supplierInvoice",
+        "supplierInvoiceItem"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/xp-po-pdf.ts",
+      "blob": "1a0426bbac78aa580f7d836b32a78ba76f01ef18",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/xp-po-revision-fence.ts",
+      "blob": "63647321f2f35868ed314a6f7dadf7449079f9b5",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder"
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/xp-restricted-native-identity.ts",
+      "blob": "b3ea5e60c02d56fbc54402f7bd1a90e994a4fc22",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/projects/project-closeout.service.ts",
+      "blob": "bd3b122f90d0aa2c55fc0f02cc4e7b5c272fd52d",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/projects/projects.service.ts",
+      "blob": "ee7dade126fe0507beaa2004ac7773d7fb1c33ad",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/release/thb-upgrade-verification.ts",
+      "blob": "780a70458c3135182ca2c2132136c0c98f699734",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [
+        "purchaseOrder",
+        "supplierInvoice",
+        "supplierInvoiceItem"
+      ],
+      "referencedModels": [
+        "budgetRevision",
+        "purchaseOrder",
+        "subcontractCertification",
+        "directCostPosting",
+        "supplierInvoice",
+        "supplierInvoiceItem"
+      ]
+    },
+    {
+      "path": "apps/api/src/reporting/reporting.service.ts",
+      "blob": "afa091556db684ddb534301e42deb296bf235fda",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder"
+      ]
+    },
+    {
+      "path": "apps/api/src/scheduling/project-progress-plan.service.ts",
+      "blob": "1a57cf6227f11796bad21a688dbc162388c8256a",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "budgetRevision",
+        "budgetRevisionLine"
+      ]
+    },
+    {
+      "path": "apps/api/src/scheduling/scheduling-progress.service.ts",
+      "blob": "d5c81f6547cf10d8a53b84a80f0aca68b8b3b06e",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance"
+      ]
+    },
+    {
+      "path": "apps/api/src/site-execution/site-issue.service.ts",
+      "blob": "ab5019a8b7a5f1a1034205c8164974e6e8558822",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": []
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontract-physical-test-fixture.ts",
+      "blob": "840c3487392dbdf0eb353c51f184eb5390d1f0cd",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [
+        "subcontractAgreement"
+      ],
+      "referencedModels": [
+        "subcontractAgreement"
+      ]
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontracts-certification.controller.ts",
+      "blob": "484916852bbf738ce46e4cbb5ca97415df097228",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalAction",
+        "payment"
+      ]
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontracts-certification.service.ts",
+      "blob": "1195753859be3a86dbcd46ac9a862aca7ba85a8e",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [
+        "subcontractCertification"
+      ],
+      "referencedModels": [
+        "approvalInstance",
+        "subcontractAgreement",
+        "subcontractVariation",
+        "subcontractCertification",
+        "payment",
+        "subcontractPaymentAllocation"
+      ]
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontracts-claims.service.ts",
+      "blob": "6c45c7ef7421af5367720c7570057778d2f63e80",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "subcontractAgreement",
+        "subcontractWorkOrder",
+        "subcontractVariation",
+        "subcontractCertification"
+      ]
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontracts-physical.service.ts",
+      "blob": "4a721dc8d1824848b809446fdc568756f47294d0",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "subcontractAgreement"
+      ]
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontracts-variation.controller.ts",
+      "blob": "1910c8eaf1ced3fa7a11cf5eb3cd97683212ae76",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalAction"
+      ]
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontracts-variation.service.ts",
+      "blob": "91b6de3f196832d2bea2951ce00c1e3e6607643c",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [
+        "subcontractVariation"
+      ],
+      "referencedModels": [
+        "approvalInstance",
+        "subcontractAgreement",
+        "subcontractWorkOrder",
+        "subcontractVariation",
+        "subcontractCertification"
+      ]
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontracts-workflow.service.ts",
+      "blob": "c6eb6764b4a7e327485c30a03fe6bc3ca76dee34",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL",
+        "SHARED_APPROVAL_CALL"
+      ],
+      "directModels": [
+        "subcontractAgreement",
+        "subcontractAgreementVersion",
+        "subcontractWorkOrder"
+      ],
+      "referencedModels": [
+        "approvalInstance",
+        "subcontractAgreement",
+        "subcontractAgreementVersion",
+        "subcontractWorkOrder",
+        "subcontractVariation",
+        "subcontractCertification"
+      ]
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontracts.service.ts",
+      "blob": "d37a5feb5f511a68132f9838ff916e419ed151d7",
+      "kind": "SOURCE_OR_SCRIPT",
+      "signals": [
+        "DIRECT_MODEL_MUTATION",
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL",
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [
+        "subcontractAgreement"
+      ],
+      "referencedModels": [
+        "subcontractAgreement"
+      ]
+    }
+  ],
+  "coverageComplete": false,
+  "runtimeAdmission": false,
+  "remaining": [
+    "Disposition non-direct and raw execution candidates; trace exact caller/final callback scope and lock order.",
+    "Scan remaining tracked source classes, Prisma migrations/seed, deployment/tool scripts and actual DDL/ACL direct-SQL bypasses.",
+    "Complete native all-writer admission only with explicit Owner-approved policy and existing release gates."
+  ]
+}

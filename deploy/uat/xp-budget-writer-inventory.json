@@ -1,5 +1,5 @@
 {
-  "reviewedBase": "eb7e29b8526e92b9ff8144178493ff391885deae",
+  "reviewedBase": "87a01dad9a56386b7130f41b78fc0b8381eb5306",
   "coverageComplete": false,
   "entries": [
     {
@@ -123,6 +123,43 @@
         "async submit(",
         "async submitWithin(",
         "async reject("
+      ]
+    },
+    {
+      "path": "apps/api/src/approval/approval.service.ts",
+      "blob": "3e136f19f86e73a8ce17d59145b848e88bbe7079",
+      "category": "core",
+      "anchors": [
+        "async start(",
+        "async approve(",
+        "async reject(",
+        "async cancel(",
+        "async returnHrRequest("
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/po-reviewed-cancellation-effect.ts",
+      "blob": "00e3c9a7836d1f657c81077f0c65e152222eed50",
+      "category": "core",
+      "anchors": [
+        "function applyReviewedPoCancellation("
+      ]
+    },
+    {
+      "path": "apps/api/src/procurement/xp-po-create.ts",
+      "blob": "1b296ee89358fd2b76dfd47ffa122a443d195217",
+      "category": "core",
+      "anchors": [
+        "function createConsolidatedPo("
+      ]
+    },
+    {
+      "path": "apps/api/src/subcontracts/subcontracts.service.ts",
+      "blob": "d37a5feb5f511a68132f9838ff916e419ed151d7",
+      "category": "core",
+      "anchors": [
+        "async createAgreement(",
+        "async updateAgreement("
       ]
     }
   ]
