@@ -4,6 +4,7 @@ import {
   prepareSyntheticTaxEvidenceReview,
   projectBoundSyntheticTaxEvidence as run,
   reconcileSyntheticTaxLedgerEvidence,
+  reconcileSyntheticTaxPeriodControls,
   verifySyntheticTaxEvidenceReview,
 } from './tax-source-binding.mjs';
 const companyId='00000000-0000-0000-0000-000000000001',projectId='00000000-0000-0000-0000-000000000002',sourceId='00000000-0000-0000-0000-000000000003';
@@ -130,4 +131,39 @@ test('reconciles a disposable ledger extract for all four components and binds e
     assert.throws(() => reconcileSyntheticTaxLedgerEvidence(scope, rules, observations, facts,
       { ...ledger, lines: changed }, receipt.reviewPin), /ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
   }
+});
+
+test('reconciles independent project/month/component controls without inferring tax points or netting VAT/WHT', () => {
+ const xs=[fixture('INPUT_VAT'),fixture('INPUT_VAT','00000000-0000-0000-0000-000000000004'),
+  fixture('OUTPUT_VAT','00000000-0000-0000-0000-000000000005'),
+  fixture('WHT_OUT','00000000-0000-0000-0000-000000000006')];
+ const otherProject='00000000-0000-0000-0000-000000000007';
+ xs[1].source.projectId=otherProject; xs[1].fact.projectId=otherProject; xs[1].fact.fixtureDate='2026-07-01';
+ const rules=[xs[0].rule,xs[2].rule,xs[3].rule], observations=xs.map(x=>x.source), facts=xs.map(x=>x.fact);
+ const ledger={fixture:'DISPOSABLE_TAX_LEDGER_ONLY',companyId,lines:facts.map((f,i)=>({
+  companyId,projectId:f.projectId,sourceKind:f.sourceKind,sourceId:f.sourceId,sourceRevisionId:f.sourceRevisionId,
+  component:f.component,ruleId:f.ruleId,documentEvidenceId:f.documentEvidenceId,currencyCode:'THB',
+  componentAmount:f.componentAmount,entryId:'00000000-0000-0000-0000-00000000002'+i,
+ }))};
+ const controls={fixture:'DISPOSABLE_TAX_PERIOD_CONTROL_ONLY',companyId,rows:[
+  {fixtureMonth:'2026-06',projectId,component:'INPUT_VAT',count:1,baseSatang:'10000',componentSatang:'700',grossSatang:'10700'},
+  {fixtureMonth:'2026-07',projectId:otherProject,component:'INPUT_VAT',count:1,baseSatang:'10000',componentSatang:'700',grossSatang:'10700'},
+  {fixtureMonth:'2026-06',projectId,component:'OUTPUT_VAT',count:1,baseSatang:'10000',componentSatang:'700',grossSatang:'10700'},
+  {fixtureMonth:'2026-06',projectId,component:'WHT_OUT',count:1,baseSatang:'10000',componentSatang:'700',grossSatang:'10000'},
+ ]};
+ const check=(c=controls,pin)=>reconcileSyntheticTaxPeriodControls(scope,rules,observations,facts,ledger,c,pin);
+ const receipt=check();
+ assert.equal(receipt.state,'SYNTHETIC_TAX_PERIOD_CONTROLS_MATCHED');
+ assert.equal(receipt.controlCount,4); assert.equal(receipt.taxPointEstablished,false);
+ assert.equal(receipt.filingAuthorized,false); assert.equal(receipt.journalPosted,false);
+ assert.equal(reconcileSyntheticTaxPeriodControls(scope,rules.toReversed(),observations.toReversed(),
+  [...facts.toReversed(),facts[0]],{...ledger,lines:ledger.lines.toReversed()},
+  {...controls,rows:controls.rows.toReversed()},receipt.reviewPin).reviewPin,receipt.reviewPin);
+ for(const mutate of [
+  c=>{c.companyId=sourceId;},c=>{c.rows.pop();},c=>{c.rows[1]=c.rows[0];},
+  c=>{c.rows[1].fixtureMonth='2026-06';},c=>{c.rows[1].projectId=projectId;},
+  c=>{c.rows[0].componentSatang='699';c.rows[1].componentSatang='701';},
+  c=>{c.rows[0].baseSatang='010000';},c=>{c.rows[0].count=2;},
+ ]){const changed=structuredClone(controls);mutate(changed);assert.throws(()=>check(changed),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);}
+ assert.throws(()=>check(controls,'f'.repeat(64)),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
 });
