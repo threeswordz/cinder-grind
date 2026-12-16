@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 16 Dec 2026 SGT — PR #526 integrated; 487.75h remaining
+
+**488.75h → 487.75h.** ACC-05 **52.25h → 51.75h**; ACC-06 **7.5h → 7h**; Accounting **157.5h → 156.5h**. Conservative 0.5h each for distinct independently supplied tax group totals and asset period/account movements and basis/balance control acceptance. Exclude previously credited canonical source, ledger matching and depreciation allocation, ordinary release work and policy activation. No statutory periods, formulas, real postings, filing or formal acceptance. **436.75h packages + 51h reserve = 487.75h; 37.75h gap to 450h.** Actual labor unknown; deadline RED.
+
+[PR #526](https://github.com/threeswordz/cinder-grind/pull/526) exact `2f50fb5421bfe4e70792b06d127305b8aafa3572`, [full CI](https://github.com/threeswordz/cinder-grind/actions/runs/49805023112) 47/47, [DEC-022](https://github.com/threeswordz/cinder-grind/pull/526#issuecomment-7774523924) zero findings, [Owner authorization and merge receipt](https://github.com/threeswordz/cinder-grind/pull/526#issuecomment-7774842074). Main `403b7c260196341596f7908fd16a2afe26069bf2`, equal tree `1d4458bd30d203c57de6847affb3899a175c8f83`; [DEC-053](https://github.com/threeswordz/cinder-grind/actions/runs/49823340914) plan 5/5 and integration 14/14 PASS. [Receipt 17012237497](https://github.com/threeswordz/cinder-grind/actions/runs/49823340914/artifacts/17012237497) downloaded ZIP sha256:b97424582056dd27c1c48be963546fa0a97c0de348a1beae4953cc0f47e3ad64 matched metadata; exact main/candidate/base/tree/full run/attempt and fresh build/audit/migrations/API readiness verified. No repeat full main.
+
+Next: forward-reconcile staged HR-04/05 output controls; HR-04 38.5h, HR-05 17h unchanged. Policy holds #469/#470 remain. No candidate credit, new grants, human UAT or Production.
+
 ## 16 Dec 2026 SGT — PR #525 integrated; 488.75h remaining
 
 **489.5h → 488.75h.** ACC-07 **18.75h → 18h**, Accounting **158.25h → 157.5h**; HR-04 38.5h and HR-05 17h unchanged. Conservative 0.75h distinct synthetic statement-to-reviewed employer cost and GL debit acceptance: exact per-worker gross/deduction/net/employer-charge conservation, population and precision denial, aggregate-only return, native reordered replay and V3 stale/omitted statement denial. Count common work once under ACC-07; exclude previously credited cost allocation, debit mapping, HR source custody and ordinary validation. No statutory formula, payslip, bank export or actual posting. **437.75h packages + 51h reserve = 488.75h; 38.75h gap to 450h.** Actual labor unknown; deadline RED.
