@@ -7,7 +7,7 @@ import { prepareHeldProtectedBudget } from './xp-budget-protected-preflight';
 type Tx = { $queryRaw<T = unknown>(query: TemplateStringsArray, ...values: unknown[]): PromiseLike<T> };
 type Context<T extends Tx> = Readonly<{tx:T;auth:{companyId:string;permissions:readonly string[]};epoch:bigint}>;
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const hold=():never=>{throw Error('XP_BUDGET_WRITER_SCOPE_HOLD');};
+function hold():never{throw Error('XP_BUDGET_WRITER_SCOPE_HOLD');}
 const same=(a:unknown,b:readonly string[]):a is readonly string[]=>Array.isArray(a)&&a.length===b.length&&a.every((id,i)=>id===b[i]);
 
 export async function openHeldBudgetWriterScope<T extends Tx,E>(

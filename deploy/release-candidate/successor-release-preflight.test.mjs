@@ -790,7 +790,7 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 
 const successorReviewBlobs = {
   '.github/workflows/validate.yml': 'd6610a7d09b167f7bd62b2df56dd5cddb65b8889',
-  'apps/api/src/procurement/xp-budget-writer-scope.ts': '5fb37f6f1370c177f780009e804cba9b4770eaed',
+  'apps/api/src/procurement/xp-budget-writer-scope.ts': 'c23a49e45b17f0e9c275b08f769ecc40ca7b2eb9',
   'deploy/uat/xp-budget-writer-guard-candidate.sql': '35715855f88fcfcc78c3cfc3926696bfab441939',
   'deploy/uat/xp-budget-writer-guard-fixtures.mjs': '52d3e3a361782229fe8bac78fc793fb7946db201',
   'deploy/uat/xp-budget-writer-guard-native.mjs': '0841d2007c287310fd05f1ceae7a264e1d32c95c',
