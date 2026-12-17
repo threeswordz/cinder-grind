@@ -2571,14 +2571,17 @@
       "after": 29.5,
       "retired": 0,
       "basis": "Pre-merge technical evidence only. XP 30.5h unchanged. 436h plus 51h reserve = 487h. PR527 HR-05 already credited once.",
-      "source": "bb11918056c2c46a1fa5df58f2eb6bfdcf66f50e",
+      "source": "aac6050d98ffe721bde645e73808db7b90713db0",
       "main": "b5ee0b79af962544f9930eb5f48007947a3898d6",
       "evidence": "https://github.com/threeswordz/cinder-grind/pull/528",
-      "validation": "13 focused tests passed. Verified 237 SQL blobs and reconciled 136 candidates from pinned API selection. Repeated output identical. Altered bytes denied.",
+      "validation": "13 focused tests passed. Verified 237 SQL blobs and reconciled 136 candidates from pinned API selection. Repeated output identical. Altered bytes denied. Bound all nine XP files in successor test. 45/45 delta identities verified. Final full CI 47/47 PASS; independent DEC-022 completed without findings. Await exact Owner authorization and DEC-053.",
       "remainingAcceptance": "Semantic review, other source classes, runtime fencing, native denial/race/rollback, Owner policy and release gates outstanding.",
       "formalBusinessAcceptance": false,
       "newScopeHours": 0,
-      "pricedReworkHours": 0
+      "pricedReworkHours": 0,
+      "preflightPredecessor": "bb11918056c2c46a1fa5df58f2eb6bfdcf66f50e",
+      "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/49940820941",
+      "independentReview": "https://github.com/threeswordz/cinder-grind/pull/528#issuecomment-7791471084"
     }
   ],
   "packages": [
