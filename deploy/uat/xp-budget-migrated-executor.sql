@@ -21,8 +21,8 @@ GRANT CONNECT ON DATABASE :"fixture_database" TO xp_budget_executor,xp_budget_or
 GRANT USAGE ON SCHEMA public TO xp_budget_executor,xp_budget_ordinary;
 -- Neither role owns tables, is a member of the other role, or may provision roles.
 -- Ordinary connections have no protected writer or CAS/scope EXECUTE grants.
-GRANT SELECT ON public.client_invoices,public.purchase_orders,public.approval_instances TO xp_budget_ordinary;
--- Executor is dedicated to the two fixed internal submission commands, NOT
+GRANT SELECT ON public.client_invoices,public.supplier_invoices,public.purchase_orders,public.approval_instances TO xp_budget_ordinary;
+-- Executor is dedicated to the three fixed internal submission commands, NOT
 -- issued to the general API or to any ordinary database session.
 GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid),
  public.xp_project_budget_version_read(uuid,uuid),
@@ -37,12 +37,17 @@ GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,
  public.quotation_awards,public.units_of_measure,public.materials,public.wbs_elements,public.cost_codes,
  public.client_invoices,public.client_invoice_items,public.approval_workflows,
  public.approval_steps,public.approval_step_roles,public.approval_instances,public.approval_actions,
- public.finance_action_replays,public.audit_logs TO xp_budget_executor;
+ public.finance_action_replays,public.audit_logs,
+ public.supplier_invoices,public.supplier_invoice_items,public.goods_receipts,public.goods_receipt_items,
+ public.subcontract_agreements,public.subcontract_variations,public.subcontract_certifications,
+ public.payments,public.supplier_payment_allocations,public.subcontract_payment_allocations,
+ public.direct_cost_postings,public.project_variations,public.cost_forecasts,public.cost_forecast_lines
+ TO xp_budget_executor;
 -- Only submission columns, not general status/amount/approval decision edits.
 GRANT UPDATE (approval_instance_id,submitted_by_user_id,submitted_at,currency_code,updated_at)
  ON public.purchase_orders TO xp_budget_executor;
 GRANT UPDATE (state,approval_instance_id,submitted_by_user_id,submitted_at,updated_at)
- ON public.client_invoices TO xp_budget_executor;
+ ON public.client_invoices,public.supplier_invoices TO xp_budget_executor;
 GRANT INSERT ON public.approval_instances,public.audit_logs,public.finance_action_replays TO xp_budget_executor;
 -- The already migrated DEC-033 THB provenance functions use FOR SHARE
 -- on these four source tables (including recursive PO award/quotation reads).
@@ -79,7 +84,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $guard$
 BEGIN
  IF session_user<>'xp_budget_executor' THEN RETURN NEW; END IF;
  IF TG_TABLE_NAME='approval_instances' THEN
-   IF NEW.entity_type NOT IN ('CLIENT_INVOICE','PURCHASE_ORDER')
+   IF NEW.entity_type NOT IN ('CLIENT_INVOICE','SUPPLIER_INVOICE','PURCHASE_ORDER')
       OR NEW.approval_state<>'SUBMITTED' OR NEW.completed_at IS NOT NULL
       OR NOT EXISTS(SELECT 1 FROM public.approval_workflows w JOIN public.approval_steps st ON st.approval_workflow_id=w.id
         WHERE w.id=NEW.approval_workflow_id AND w.company_id=NEW.company_id AND w.entity_type=NEW.entity_type AND w.is_active
@@ -89,6 +94,11 @@ BEGIN
    IF OLD.state<>'DRAFT' OR NEW.state<>'SUBMITTED' OR OLD.approval_instance_id IS NOT NULL OR NEW.submitted_at IS NULL
       OR NEW.submitted_by_user_id IS NULL OR NOT EXISTS(SELECT 1 FROM public.approval_instances a WHERE a.id=NEW.approval_instance_id
         AND a.company_id=NEW.company_id AND a.entity_type='CLIENT_INVOICE' AND a.entity_id=NEW.id AND a.approval_state='SUBMITTED')
+   THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_SUBMISSION_SHAPE_HOLD'; END IF;
+ ELSIF TG_TABLE_NAME='supplier_invoices' THEN
+   IF OLD.state<>'DRAFT' OR NEW.state<>'SUBMITTED' OR OLD.approval_instance_id IS NOT NULL OR NEW.submitted_at IS NULL
+      OR NEW.submitted_by_user_id IS NULL OR NOT EXISTS(SELECT 1 FROM public.approval_instances a WHERE a.id=NEW.approval_instance_id
+        AND a.company_id=NEW.company_id AND a.entity_type='SUPPLIER_INVOICE' AND a.entity_id=NEW.id AND a.approval_state='SUBMITTED')
    THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_SUBMISSION_SHAPE_HOLD'; END IF;
  ELSIF TG_TABLE_NAME='purchase_orders' THEN
    IF OLD.approval_instance_id IS NOT NULL OR OLD.submitted_at IS NOT NULL OR NEW.submitted_at IS NULL
@@ -106,6 +116,8 @@ CREATE TRIGGER xp_budget_submission_shape BEFORE INSERT ON public.approval_insta
 FOR EACH ROW EXECUTE FUNCTION public.xp_budget_submission_shape();
 CREATE TRIGGER xp_budget_submission_shape BEFORE UPDATE ON public.client_invoices
 FOR EACH ROW EXECUTE FUNCTION public.xp_budget_submission_shape();
+CREATE TRIGGER xp_budget_submission_shape BEFORE UPDATE ON public.supplier_invoices
+FOR EACH ROW EXECUTE FUNCTION public.xp_budget_submission_shape();
 CREATE TRIGGER xp_budget_submission_shape BEFORE UPDATE ON public.purchase_orders
 FOR EACH ROW EXECUTE FUNCTION public.xp_budget_submission_shape();
 CREATE FUNCTION public.xp_budget_submission_reciprocal() RETURNS trigger
@@ -113,6 +125,8 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $guard$
 BEGIN
  IF session_user='xp_budget_executor' AND NOT (
    (NEW.entity_type='CLIENT_INVOICE' AND EXISTS(SELECT 1 FROM public.client_invoices i
+    WHERE i.id=NEW.entity_id AND i.company_id=NEW.company_id AND i.approval_instance_id=NEW.id AND i.state='SUBMITTED'))
+   OR (NEW.entity_type='SUPPLIER_INVOICE' AND EXISTS(SELECT 1 FROM public.supplier_invoices i
     WHERE i.id=NEW.entity_id AND i.company_id=NEW.company_id AND i.approval_instance_id=NEW.id AND i.state='SUBMITTED'))
    OR (NEW.entity_type='PURCHASE_ORDER' AND EXISTS(SELECT 1 FROM public.purchase_orders p
     WHERE p.id=NEW.entity_id AND p.company_id=NEW.company_id AND p.approval_instance_id=NEW.id AND p.submitted_at IS NOT NULL))

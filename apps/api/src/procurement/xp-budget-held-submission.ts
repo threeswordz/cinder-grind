@@ -2,6 +2,8 @@
 // transaction, not a separate simulation. Only the independently marked
 // migrated disposable DB and the dedicated executor can enter the lane.
 import { ForbiddenException } from '@nestjs/common';
+import { CostControlService, sumCostControlDecimals } from '../cost-control/cost-control.service';
+import { Prisma } from '@prisma/client';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead, type XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
@@ -10,7 +12,7 @@ import { readXpBudgetSources } from './xp-budget-source-reader';
 import { summarizeXpBudgetSources } from './xp-budget-source-totals';
 import { openHeldBudgetWriterScope } from './xp-budget-writer-scope';
 
-type Command = 'finance.client_invoice.submit' | 'procurement.po.submit';
+type Command = 'finance.client_invoice.submit' | 'finance.supplier_invoice.submit' | 'procurement.po.submit';
 function hold(): never {
   throw new ForbiddenException({ code: 'XP_BUDGET_PROTECTED_SUBMISSION_HOLD', detail: 'Protected submission not available.' });
 }
@@ -61,7 +63,30 @@ export async function withHeldXpBudgetSubmission<T>(
       const totals = summarizeXpBudgetSources(snapshot);
       if (totals.projects.length !== locked.length ||
           totals.projects.some(p => p.currencyCode !== 'THB' || !locked.includes(p.projectId))) hold();
-      return { affectedProjectIds: affected, value: totals };
+      // The existing Cost Control calculation is the canonical source for
+      // recognized actual and remaining commitments. Reuse it under precisely
+      // the same transaction and locked project set; never infer spendability.
+      // Its current approved semantics explicitly omit consolidated orders.
+      const headIds = snapshot.familyHeads.map(h => h.orderId);
+      const heads = await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,id:{in:headIds}},select:{id:true,scopeKind:true}});
+      if (heads.length !== headIds.length || heads.some(h => h.scopeKind !== 'SINGLE_PROJECT')) hold();
+      const report = await new CostControlService(prisma, access).readHeldBudgetCostExposure(tx, auth, locked);
+      if (report.length !== locked.length) hold();
+      const costExposure = locked.map(projectId => {
+        const row = report.find(r=>r.projectId===projectId);
+        const source = totals.projects.find(r=>r.projectId===projectId);
+        if (!row || !source || row.baseCurrencyCode !== 'THB' || !row.budgetBaseline.current ||
+            !row.totals.revisedBudget.eq(source.approvedBudgetLineTotal) ||
+            !row.procurementCommitted.eq(source.approvedPoLineTotal)) return hold();
+        const actualPlusRemaining = sumCostControlDecimals([row.totals.actualCost,row.totals.remainingCommitment]);
+        const unconsumedBaseline = sumCostControlDecimals([row.totals.revisedBudget,actualPlusRemaining.negated()]);
+        return {projectId,currencyCode:'THB' as const,revisedBudget:row.totals.revisedBudget.toFixed(),
+          recognizedActual:row.totals.actualCost.toFixed(),remainingCommitment:row.totals.remainingCommitment.toFixed(),
+          actualPlusRemaining:actualPlusRemaining.toFixed(),unconsumedBaseline:unconsumedBaseline.toFixed(),
+          forecastCost:row.totals.forecastCost.toFixed(),forecastVariance:row.totals.variance.toFixed(),
+          spendAdmission:false as const};
+      });
+      return { affectedProjectIds: affected, value: {...totals,costExposure} };
     });
     const result = await submit(scope);
     return { result, budgetEvidence: receipt.evidence, transactionId: receipt.transactionId,

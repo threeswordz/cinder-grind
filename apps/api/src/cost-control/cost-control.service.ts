@@ -238,12 +238,33 @@ export class CostControlService {
     auth: AuthenticatedUserContext,
     projectIds: string[],
   ) {
+    const rows = await this.readPortfolioProjectTotals(this.prisma, auth, projectIds);
+    // Preserve the existing portfolio API shape; the additional breakdown is
+    // for the protected internal budget transaction only.
+    return rows.map(({ procurementCommitted: _procurement, ...row }) => row);
+  }
+
+  /** Internal same-snapshot use only. No new route, operational grant or
+   * admission decision. The caller must own the Company and Project fences. */
+  async readHeldBudgetCostExposure(tx: Prisma.TransactionClient, auth: AuthenticatedUserContext, projectIds: readonly string[]) {
+    if (process.env.NODE_ENV !== 'test' || !auth.permissions.includes('budget.cost.full_view')) {
+      throw new Error('XP_BUDGET_COST_EXPOSURE_HOLD');
+    }
+    for (const id of projectIds) await this.access.assertAccess(auth, id, tx);
+    return this.readPortfolioProjectTotals(tx, auth, [...projectIds]);
+  }
+
+  private async readPortfolioProjectTotals(
+    db: Prisma.TransactionClient,
+    auth: AuthenticatedUserContext,
+    projectIds: string[],
+  ) {
     assertCostReportDisclosure(auth);
     const requestedIds = [...new Set(projectIds)];
     if (requestedIds.length === 0) return [];
 
-    const scope = await this.access.scopeWhere(auth);
-    const projects = await this.prisma.project.findMany({
+    const scope = await this.access.scopeWhere(auth, db);
+    const projects = await db.project.findMany({
       where: {
         AND: [
           scope,
@@ -272,11 +293,11 @@ export class CostControlService {
       clientInvoices,
       forecasts,
     ] = await Promise.all([
-      this.prisma.company.findUniqueOrThrow({
+      db.company.findUniqueOrThrow({
         where: { id: auth.companyId },
         select: { baseCurrencyCode: true },
       }),
-      this.prisma.budgetRevision.findMany({
+      db.budgetRevision.findMany({
         where: {
           companyId: auth.companyId,
           projectId: { in: allowedIds },
@@ -295,7 +316,7 @@ export class CostControlService {
           lines: { select: { amount: true } },
         },
       }),
-      this.prisma.purchaseOrder.findMany({
+      db.purchaseOrder.findMany({
         where: {
           companyId: auth.companyId,
           scopeKind: 'SINGLE_PROJECT',
@@ -320,7 +341,7 @@ export class CostControlService {
           },
         },
       }),
-      this.prisma.subcontractAgreement.findMany({
+      db.subcontractAgreement.findMany({
         where: {
           companyId: auth.companyId,
           projectId: { in: allowedIds },
@@ -341,7 +362,7 @@ export class CostControlService {
           },
         },
       }),
-      this.prisma.supplierInvoice.findMany({
+      db.supplierInvoice.findMany({
         where: {
           companyId: auth.companyId,
           projectId: { in: allowedIds },
@@ -377,7 +398,7 @@ export class CostControlService {
           },
         },
       }),
-      this.prisma.subcontractCertification.findMany({
+      db.subcontractCertification.findMany({
         where: {
           companyId: auth.companyId,
           projectId: { in: allowedIds },
@@ -391,7 +412,7 @@ export class CostControlService {
           currencyCode: true,
         },
       }),
-      this.prisma.payment.findMany({
+      db.payment.findMany({
         where: {
           companyId: auth.companyId,
           projectId: { in: allowedIds },
@@ -411,7 +432,7 @@ export class CostControlService {
           },
         },
       }),
-      this.prisma.directCostPosting.findMany({
+      db.directCostPosting.findMany({
         where: {
           companyId: auth.companyId,
           projectId: { in: allowedIds },
@@ -423,7 +444,7 @@ export class CostControlService {
           currencyCode: true,
         },
       }),
-      this.prisma.projectVariation.findMany({
+      db.projectVariation.findMany({
         where: {
           companyId: auth.companyId,
           projectId: { in: allowedIds },
@@ -437,7 +458,7 @@ export class CostControlService {
           reversesVariationId: true,
         },
       }),
-      this.prisma.clientInvoice.findMany({
+      db.clientInvoice.findMany({
         where: {
           companyId: auth.companyId,
           projectId: { in: allowedIds },
@@ -449,7 +470,7 @@ export class CostControlService {
           currencyCode: true,
         },
       }),
-      this.prisma.costForecast.findMany({
+      db.costForecast.findMany({
         where: {
           companyId: auth.companyId,
           projectId: { in: allowedIds },
@@ -797,6 +818,7 @@ export class CostControlService {
         projectId: project.id,
         baseCurrencyCode: company.baseCurrencyCode,
         budgetBaseline: { original: budgetSelection.original !== null, current: budgetSelection.current !== null },
+        procurementCommitted,
         totals: {
           originalBudget,
           revisedBudget,
