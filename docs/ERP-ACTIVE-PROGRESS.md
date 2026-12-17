@@ -1,5 +1,9 @@
 # Construction ERP — live countdown to 0 hours
 
+## 17 Dec 2026 SGT — PR #529 forward correction; no forecast change
+
+**487h remain, XP-04 29.5h unchanged.** Initial [run 50004004759](https://github.com/threeswordz/cinder-grind/actions/runs/50004004759) stopped at API build TS18046 before native proof. Corrected exact head `29dec3fc26e105aac313b289111c0fee7b6e0853`, tree `61c088d0e4c3febb3dc0fba1c1d1b27a8b6935ee`; only scope helper termination and exact preflight blob pin changed, guard SQL/fixture/native runner/workflow unchanged. Focused 6/6 PASS; [replacement full CI 50004499743](https://github.com/threeswordz/cinder-grind/actions/runs/50004499743) admitted and API build/material-plan PostgreSQL PASS; remaining validation in progress. No same-head rerun, extra dispatch or Mac run. [Correction evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7799172867); [14 pinned outside-inventory source reviews](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7799210623) identify clientInvoice/clientInvoiceItem discovery gap and unresolved shared approval families. No actual runtime admission: separate protected function execution capability and receipt lifecycle must be proved; the synthetic DML+CAS role is not an operational grant. No hours retired.
+
 ## 17 Dec 2026 SGT — PR #529 held XP-04 guard; 487h unchanged
 
 **487h → 487h.** XP-04 **29.5h → 29.5h**; XP 30.5h; **436h packages + 51h reserve = 487h; gap to 450h 37h.** No credit before validated integration and distinct remaining-work retirement. Deadline RED.
