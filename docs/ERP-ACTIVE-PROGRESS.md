@@ -1,5 +1,13 @@
 # Construction ERP — live countdown to 0 hours
 
+## 17 Dec 2026 SGT — PR #528 integrated; 487h unchanged
+
+**487h → 487h.** XP-04 **29.5h → 29.5h**; XP **30.5h → 30.5h**; HR-04 38.5h and HR-05 16.25h unchanged. **436h packages + 51h reserve = 487h; 37h gap to 450h.** No new earned work-hours; estimate unchanged. The prior #527 HR-05 0.75h credit is retained exactly once. Actual labor unknown; deadline RED. No actual runtime admission, human UAT, grants or Production.
+
+[PR #528](https://github.com/threeswordz/cinder-grind/pull/528) exact `aac6050d98ffe721bde645e73808db7b90713db0`, [full CI](https://github.com/threeswordz/cinder-grind/actions/runs/49940820941) 47/47, [DEC-022](https://github.com/threeswordz/cinder-grind/pull/528#issuecomment-7791471084) zero findings and no threads, [Owner authorization and merge](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7798567584). Main `d7eeed7da503e7e57daaa00f6038ef11656dfeb8`, equal tree `b7948f041ba09186135f0f76897de1ca0f74aedf`; [DEC-053](https://github.com/threeswordz/cinder-grind/actions/runs/50000434063) plan 5/5 and integration 14/14 PASS. [Receipt 17090642480](https://github.com/threeswordz/cinder-grind/actions/runs/50000434063/artifacts/17090642480) downloaded ZIP sha256:da346020c2ed8cec214c1d5a670bb74578164ddd499d44b75fc678a981e46810 matched metadata; exact main/candidate/base/tree/full run and attempt verified with fresh build/audit/migration/API readiness. No duplicate full main or Mac validation.
+
+Next consolidated XP-04 runtime enforcement: disposition semantic writers and SQL/ACL bypasses, preserve all approved restrictions, acquire consistent transactional fence/lock in authorized write paths, prove denial/race/rollback in disposable PostgreSQL, then a single exact full PR CI and independent DEC-022. All-writer coverage and runtime admission remain false; no new policy authority.
+
 ## 16 Dec 2026 SGT — PR #527 integrated; 487h remaining
 
 **487.75h → 487h.** HR-04 **38.5h unchanged**; HR-05 **17h → 16.25h**; HR **75.75h → 75h**. Conservative 0.75h estimated distinct independently supplied synthetic component and net-payment output controls, explicit zero controls, cross-stream evidence uniqueness, and exact V4 replay. Exclude prior ACC-07 statement controls, payroll source custody, maker-checker/locking, corrective rework and ordinary release work. **436h packages + 51h reserve = 487h; 37h gap to 450h.** Actual labor unknown; deadline RED. No real payroll, statutory calculation, payment, export, UAT or Production.
