@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {assertAllowanceUpgrade} from './hr-allowance-upgrade-evidence.mjs';
+const key='public.hr_payroll_allowance_sources';
+const row={rows:1,digest:'a'.repeat(64)},empty={rows:0,digest:'b'.repeat(64)};
+const before={'public.employees':row};
+const after={...before,[key]:empty};
+test('preserves populated historical fingerprint and admits only empty allowance table',()=>assert.deepEqual(assertAllowanceUpgrade(before,after),{historicalTables:1,preserved:true,newTableEmpty:true}));
+test('rejects equal-count historical content drift',()=>assert.throws(()=>assertAllowanceUpgrade(before,{...after,'public.employees':{...row,digest:'c'.repeat(64)}})));
+test('rejects missing or unexpected table',()=>{assert.throws(()=>assertAllowanceUpgrade(before,{[key]:empty}));assert.throws(()=>assertAllowanceUpgrade(before,{...after,'public.unexpected':empty}));});
+test('rejects preexisting or populated allowance source',()=>{assert.throws(()=>assertAllowanceUpgrade(after,after));assert.throws(()=>assertAllowanceUpgrade(before,{...after,[key]:row}));});
+test('rejects empty predecessor and malformed fingerprints',()=>{assert.throws(()=>assertAllowanceUpgrade({}, {[key]:empty}));assert.throws(()=>assertAllowanceUpgrade({'public.employees':empty},{'public.employees':empty,[key]:empty}));assert.throws(()=>assertAllowanceUpgrade(before,{...after,[key]:{rows:0,digest:'bad'}}));});
