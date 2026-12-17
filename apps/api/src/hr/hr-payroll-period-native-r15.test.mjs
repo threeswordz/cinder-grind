@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,randomBytes} from 'node:crypto';
 import {createRequire} from 'node:module';
 import test from 'node:test';
 
@@ -18,8 +18,11 @@ const {
  createOwnedCompanyPeriodPayrollReadinessWorkflow:create,
  createOwnedCompanyPayrollAttendanceHoldReview,
  createOwnedCompanyPayrollLedgerReview,
+ createOwnedMonthlyAllowanceCalculation,
  readSyntheticCompanyPayrollPeriodSources,
 }=require('./dist/hr/hr-payroll-canonical-source.js');
+const {HrPrivateCrypto}=require('./dist/hr/hr-private-crypto.js');
+const {ApprovalService}=require('./dist/approval/approval.service.js');
 const {readSyntheticTcjCalendar}=require('./dist/hr/hr-payroll-tcj-calendar.js');
 const {reconcileSyntheticPayrollCostAttributions,reconcileSyntheticPayrollLedgerReview,rehearseSyntheticPayrollCostSources}=require('./dist/hr/hr-payroll-cost-rehearsal.js');
 const date=s=>new Date(s+'T00:00:00.000Z');
@@ -118,6 +121,59 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   denied=f.leave.id;
   for(const requestId of [command.requestId,randomUUID()])for(const op of ['capture','verify'])assert.equal((await workflow[op]({...command,requestId})).reason,'PAYROLL_READINESS_DENIED');
   denied=null;
+  // Actual migrated encrypted DEC-049 source, linked to the immutable
+  // employee employment revision and independent existing ApprovalService.
+  const privateRoot=randomBytes(32).toString('base64');
+  const allowanceCrypto=new HrPrivateCrypto(()=>({HR_PRIVATE_KEYS:JSON.stringify({fixture:privateRoot}),HR_PRIVATE_ACTIVE_KEY_ID:'fixture'}));
+  const allowance=createOwnedMonthlyAllowanceCalculation(db,identity,allowanceCrypto,company,employee,member);
+  const selected={companyId:f.company.id,employeeId:f.attendance.id};
+  const payPeriod='2026-11-16';
+  assert.equal((await allowance(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
+  const seedSource=async(target,version,position,priorPayouts=[],approve=true,historyComplete=true)=>db.$transaction(async tx=>{
+    await admit(tx);
+    const service=new ApprovalService(db);
+    const workflow=await tx.approvalWorkflow.upsert({where:{companyId_workflowCode:{companyId:f.company.id,workflowCode:'HR-R15-ALLOWANCE'}},
+      create:{companyId:f.company.id,workflowCode:'HR-R15-ALLOWANCE',entityType:'HR_PAYROLL_ALLOWANCE_SOURCE',workflowName:'Disposable only',
+        steps:{create:[{stepNo:1,stepName:'Independent fixture approval',requiredApprovals:1,stepRoles:{create:[{roleId:(await tx.userRole.findFirstOrThrow({where:{userId:f.checker.id}})).roleId}]}}]}},
+      update:{}});
+    const sourceId=randomUUID(),instance=await service.start({companyId:f.company.id,workflowCode:workflow.workflowCode,
+      entityType:'HR_PAYROLL_ALLOWANCE_SOURCE',entityId:sourceId},tx);
+    const plaintext=Buffer.from(JSON.stringify({position,historyCompleteForEarnedMonth:historyComplete,
+      historyEvidenceReference:'Disposable reviewed opening/payout source',priorPayouts}));
+    let ciphertext;
+    try{ciphertext=allowanceCrypto.seal(plaintext,{companyId:f.company.id,employeeId:target.id,category:'payroll-allowance',recordId:sourceId,version});}
+    finally{plaintext.fill(0);}
+    await tx.$executeRaw`INSERT INTO public.hr_payroll_allowance_sources
+      (id,company_id,employee_id,employment_revision_id,approval_instance_id,maker_user_id,version,earned_month,scheduled_pay_date,effective_from,ciphertext)
+      VALUES(${sourceId}::uuid,${f.company.id}::uuid,${target.id}::uuid,${target.revisionId}::uuid,${instance.id}::uuid,
+      ${f.actor.id}::uuid,${version},'2026-11-01'::date,'2026-12-05'::date,'2026-11-01'::date,${ciphertext})`;
+    if(approve)await service.approve(instance.id,{companyId:f.company.id,userId:f.checker.id,roleCodes:['HR_R15_SYNTHETIC_CHECKER'],permissions:[]},f.actor.id,'Disposable allowance approval',undefined,tx);
+    return {sourceId,approvalId:instance.id};
+  },{isolationLevel:'Serializable'});
+  const retained=await seedSource(f.attendance,1,'PICKUP_DRIVER');
+  const computed=await allowance(f.actor.id,selected,payPeriod);
+  assert.equal(computed.state,'CONFIRMED_FIXED_MONTHLY_ALLOWANCES_CALCULATED');
+  assert.equal(computed.retainedSourceVerified,true);assert.equal(computed.operationalPayoutHistoryVerified,false);
+  assert.deepEqual(computed.lines.map(line=>line.amountTHB),['300.00','600.00']);
+  assert.equal(computed.totalTHB,'900.00');assert.equal(computed.calculationAdmission,false);
+  assert.deepEqual(await allowance(f.actor.id,selected,payPeriod),computed);
+  assert.equal((await allowance(f.actor.id,selected,'2026-11-01')).state,'MONTHLY_ALLOWANCE_NOT_DUE_THIS_PERIOD');
+  assert.equal((await allowance(f.outsider.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_DENIED');
+  denied=f.attendance.id;
+  assert.equal((await allowance(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_DENIED');
+  denied=null;
+  const wrongKey=new HrPrivateCrypto(()=>({HR_PRIVATE_KEYS:JSON.stringify({fixture:randomBytes(32).toString('base64')}),HR_PRIVATE_ACTIVE_KEY_ID:'fixture'}));
+  const wrong=createOwnedMonthlyAllowanceCalculation(db,identity,wrongKey,company,employee,member);
+  assert.equal((await wrong(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD');
+  await assert.rejects(db.$executeRaw`UPDATE public.hr_payroll_allowance_sources SET ciphertext='changed' WHERE id=${retained.sourceId}::uuid`,/HR_ALLOWANCE_SOURCE_IMMUTABLE/);
+  await assert.rejects(db.$executeRaw`DELETE FROM public.hr_payroll_allowance_sources WHERE id=${retained.sourceId}::uuid`,/HR_ALLOWANCE_SOURCE_IMMUTABLE/);
+  await seedSource(f.leave,1,'PICKUP_DRIVER',[{earnedMonth:'2026-11',kind:'TELEPHONE',payoutId:randomUUID()}]);
+  assert.equal((await allowance(f.actor.id,{companyId:f.company.id,employeeId:f.leave.id},payPeriod)).reason,'MONTHLY_ALLOWANCE_ALREADY_PAID_HOLD');
+  // A second effective instruction with unresolved approval is visible as an
+  // ambiguity, not a silent override or second payout.
+  await seedSource(f.attendance,2,'FOREMAN',[],false);
+  assert.equal((await allowance(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
+  console.log('HR_DEC049_RETAINED_ALLOWANCE_NATIVE_PASS');
   const readCostInputs=()=>db.$transaction(async tx=>{
    await tx.$executeRaw`SET TRANSACTION READ ONLY`;
    await admit(tx);

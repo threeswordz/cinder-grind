@@ -79,7 +79,9 @@ NODE
 pnpm prisma:migrate:deploy
 [[ "$(sql "SELECT (SELECT count(*) FROM public.companies)||'|'||(SELECT count(*) FROM public.users)")" == '0|0' ]] || die HR_PERIOD_CI_NONEMPTY
 [[ "$(sql 'SELECT count(*) FROM public.employees')" == 0 ]] || die HR_PERIOD_CI_NONEMPTY
+node --test apps/api/src/hr/hr-payroll-confirmed-monthly-allowances.test.mjs
 node --test --test-reporter=tap apps/api/src/hr/hr-payroll-period-native-r15.test.mjs | tee "$tmp/test.log"
+grep -Fq 'HR_DEC049_RETAINED_ALLOWANCE_NATIVE_PASS' "$tmp/test.log" &&
 grep -Fq 'HR_PAYROLL_R15_OWNED_PERIOD_NATIVE_PASS' "$tmp/test.log" &&
 grep -Fxq '# pass 1' "$tmp/test.log" && grep -Fxq '# fail 0' "$tmp/test.log" &&
 grep -Fxq '# skipped 0' "$tmp/test.log" && grep -Fxq '# todo 0' "$tmp/test.log" || die HR_PERIOD_CI_TEST_RECEIPT_HOLD
