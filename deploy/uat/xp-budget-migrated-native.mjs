@@ -93,10 +93,30 @@ try {
     const projectOver=await extra('XP-D02-PROJECT-OVER',900,mapped);
     const unmapped=await extra('XP-D02-UNMAPPED',1,{});
     const linkedPending=await extra('XP-D02-LINKED',25,mapped,{purchaseOrderLineId:approvedLine.id});
-    // Persist an already-submitted linked invoice before the existing PO revision
-    // makes that old PO line non-current for newly submitted invoices.
+    // Persist a linked reservation on the financially locked PO; its remaining commitment covers it.
     await supplierFinance.submit(ctx(buyer),linkedPending.id,sw.workflowCode,randomUUID());
-    const draft=await f.orders.revise(ctx(buyer),f.po.id,'Synthetic revision');
+    await assert.rejects(f.orders.revise(ctx(buyer),f.po.id,'Locked synthetic revision'),
+      err=>err.getResponse?.()?.code==='PO_REVISION_FINANCE_SOURCE_LOCKED');
+    // Independent approved demand and award for the eligible revision.
+    const today=new Date(new Date().toISOString().slice(0,10)+'T00:00:00.000Z');
+    const later=new Date(today.getTime()+14*86400000);
+    const pr=await f.procurement.createRequest(ctx(buyer),f.project.id,'Independent XP revision demand');
+    const line=await f.procurement.createLine(ctx(buyer),pr.id,{lineType:'MATERIAL',materialId:f.material.id,
+      quantity:new Prisma.Decimal(10),uomId:f.uom.id,wbsId:wbs.id,costCodeId:f.costCode.id,requiredOnSite:later});
+    await f.procurement.submitRequest(ctx(buyer),pr.id,f.prWorkflow.workflowCode);
+    await f.procurement.approveRequest(ctx(f.buyerChecker.auth),pr.id,'Independent demand approval');
+    const rfq=await f.sourcing.createRfq(ctx(buyer),f.project.id,{closingDate:later,lines:[{purchaseRequestLineId:line.id,quantity:new Prisma.Decimal(10)}]});
+    await f.sourcing.inviteSupplier(ctx(buyer),rfq.id,f.supplier.id);
+    const quote=await f.sourcing.createQuotation(ctx(buyer),rfq.id,f.supplier.id,{quotationDate:today,supplierReference:'XP-REV-Q'});
+    const rfqLine=(await f.sourcing.getRfq(buyer,rfq.id)).lines[0];
+    const quoted=await f.sourcing.upsertQuotationLine(ctx(buyer),quote.id,rfqLine.id,{quantity:new Prisma.Decimal(10),unitPrice:new Prisma.Decimal(12)});
+    const award=await f.sourcing.selectAward(ctx(buyer),rfqLine.id,quoted.id,'Independent revision award');
+    const eligible=await f.orders.createOrder(ctx(buyer),f.project.id,[award.id],'Independent XP revision PO');
+    await f.orders.updateOrder(ctx(buyer),eligible.id,{discountAmount:new Prisma.Decimal(0),freightAmount:new Prisma.Decimal(0),
+      additionalChargeAmount:new Prisma.Decimal(0),vatRatePercent:new Prisma.Decimal(0)});
+    await f.orders.submit(ctx(buyer),eligible.id,f.poWorkflow.workflowCode);
+    await f.orders.approve(ctx(f.buyerChecker.auth),eligible.id,'Independent revision PO approval');
+    const draft=await f.orders.revise(ctx(buyer),eligible.id,'Synthetic revision');
     // A separate assigned project intentionally lacks an approved cost budget.
     await owner.projectMember.create({data:{projectId:f.unassigned.id,employeeId:f.buyer.employee.id,projectRole:'Buyer'}});
     const missingBudget=await finance.create(ctx(buyer),f.unassigned.id,{customerId:customer.id,invoiceDate:new Date('2026-12-17'),
@@ -105,7 +125,7 @@ try {
       createKey:randomUUID(),lines:[{description:'Synthetic invoice',amount:new Prisma.Decimal(50)}]});
     writeFileSync(evidenceFile,JSON.stringify({buyerSession:f.buyer.session.sessionToken,
       outsiderSession:f.outsider.session.sessionToken,company:f.company.id,project:f.project.id,unassigned:f.unassigned.id,
-      originalPo:f.po.id,po:draft.id,invoice:invoice.id,supplier:supplier.id,categoryOver:categoryOver.id,projectOver:projectOver.id,unmapped:unmapped.id,linkedPending:linkedPending.id,missingBudget:missingBudget.id,poWorkflow:f.poWorkflow.workflowCode,invoiceWorkflow:fw.workflowCode,supplierWorkflow:sw.workflowCode}),{mode:0o600});
+      originalPo:eligible.id,po:draft.id,invoice:invoice.id,supplier:supplier.id,categoryOver:categoryOver.id,projectOver:projectOver.id,unmapped:unmapped.id,linkedPending:linkedPending.id,missingBudget:missingBudget.id,poWorkflow:f.poWorkflow.workflowCode,invoiceWorkflow:fw.workflowCode,supplierWorkflow:sw.workflowCode}),{mode:0o600});
     console.log('XP_BUDGET_MIGRATED_SEED_PASS');
   } else {
     assert.equal(process.argv[2],'exercise');
@@ -165,12 +185,12 @@ try {
     const inv=await finance.submitHeldXpBudget(ctx(buyer),e.invoice,e.invoiceWorkflow,key,identity);
     assert.equal(inv.result.state,'SUBMITTED');assert.equal(inv.result.approvalInstance.approvalState,'SUBMITTED');
     assert.equal(inv.budgetEvidence.projects[0].approvedBudgetLineTotal,'1000.00000000');
-    assert.equal(inv.budgetEvidence.projects[0].approvedPoLineTotal,'120.00000000');
+    assert.equal(inv.budgetEvidence.projects[0].approvedPoLineTotal,'240.00000000');
     assert.equal(inv.completeBudgetAvailability,false);assert.equal(inv.runtimeAdmission,false);
     const cost=inv.budgetEvidence.costExposure[0];
     assert.equal(cost.revisedBudget,'1000');assert.equal(cost.recognizedActual,'50');
-    assert.equal(cost.remainingCommitment,'90');assert.equal(cost.actualPlusRemaining,'140');
-    assert.equal(cost.unconsumedBaseline,'860');assert.equal(cost.spendAdmission,false);
+    assert.equal(cost.remainingCommitment,'210');assert.equal(cost.actualPlusRemaining,'260');
+    assert.equal(cost.unconsumedBaseline,'740');assert.equal(cost.spendAdmission,false);
     const supplierKey=randomUUID();
     await assert.rejects(supplierFinance.submitHeldXpBudget(ctx(outsider),e.supplier,e.supplierWorkflow,supplierKey,identity),
       err=>err.getResponse?.()?.code==='PROJECT_ACCESS_DENIED');
@@ -183,7 +203,7 @@ try {
     assert.equal(sup.result.state,'SUBMITTED');assert.equal(sup.result.approvalInstance.approvalState,'SUBMITTED');
     assert.deepEqual(sup.budgetEvidence.costExposure,inv.budgetEvidence.costExposure);
     assert.equal(sup.reservationEvidence[0].pendingReservation,'15');
-    assert.equal(sup.reservationEvidence[0].exposure,'155');
+    assert.equal(sup.reservationEvidence[0].exposure,'275');
     const beforeRejectedVersion=await version(),beforeRejectedReceipts=await receipts();
     for(const [invoiceId,code,detail] of [[e.categoryOver,'XP_BUDGET_D02_LIMIT_EXCEEDED','category'],[e.projectOver,'XP_BUDGET_D02_LIMIT_EXCEEDED','Project'],[e.unmapped,'XP_BUDGET_D02_SOURCE_HOLD','mapping']]){
       const rejectedKey=randomUUID();
@@ -196,10 +216,10 @@ try {
     assert.equal(await version(),beforeRejectedVersion);assert.equal(await receipts(),beforeRejectedReceipts);
     const order=await po.submitHeldXpBudget(ctx(buyer),e.po,e.poWorkflow,identity);
     assert.equal(order.result.lifecycleState,'SUBMITTED');
-    assert.equal(order.budgetEvidence.projects[0].approvedPoLineTotal,'120.00000000');
+    assert.equal(order.budgetEvidence.projects[0].approvedPoLineTotal,'240.00000000');
     assert.equal(order.completeBudgetAvailability,false);
     assert.equal(order.reservationEvidence[0].pendingReservation,'15');
-    assert.equal(order.reservationEvidence[0].exposure,'155');
+    assert.equal(order.reservationEvidence[0].exposure,'275');
     assert.equal(await version(),v+3n);assert.equal(await receipts(),n+3);
     const approvals=await owner.approvalInstance.findMany({where:{entityId:{in:[e.invoice,e.po,e.supplier]},companyId:e.company}});
     assert.equal(approvals.length,3);assert.ok(approvals.every(a=>a.approvalState==='SUBMITTED'));
