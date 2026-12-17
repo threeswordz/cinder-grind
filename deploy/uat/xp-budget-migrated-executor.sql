@@ -44,6 +44,31 @@ GRANT UPDATE (approval_instance_id,submitted_by_user_id,submitted_at,currency_co
 GRANT UPDATE (state,approval_instance_id,submitted_by_user_id,submitted_at,updated_at)
  ON public.client_invoices TO xp_budget_executor;
 GRANT INSERT ON public.approval_instances,public.audit_logs,public.finance_action_replays TO xp_budget_executor;
+-- The already migrated DEC-033 THB provenance functions use FOR SHARE
+-- on these four source tables (including recursive PO award/quotation reads).
+-- PostgreSQL requires UPDATE on at least one column for that lock. No actual
+-- mutation is permitted: a row trigger below denies even no-op DML by this
+-- login. Do not broaden source fields or skip the existing provenance check.
+GRANT UPDATE (updated_at) ON public.companies,public.projects,public.supplier_quotations TO xp_budget_executor;
+GRANT UPDATE (selected_at) ON public.quotation_awards TO xp_budget_executor;
+CREATE FUNCTION public.xp_budget_lock_only_reject() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $guard$
+BEGIN
+ IF session_user='xp_budget_executor' THEN
+  RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_LOCK_ONLY_SOURCE_HOLD';
+ END IF;
+ RETURN NEW;
+END;
+$guard$;
+CREATE TRIGGER aaa_xp_budget_lock_only BEFORE UPDATE ON public.companies
+FOR EACH ROW EXECUTE FUNCTION public.xp_budget_lock_only_reject();
+CREATE TRIGGER aaa_xp_budget_lock_only BEFORE UPDATE ON public.projects
+FOR EACH ROW EXECUTE FUNCTION public.xp_budget_lock_only_reject();
+CREATE TRIGGER aaa_xp_budget_lock_only BEFORE UPDATE ON public.supplier_quotations
+FOR EACH ROW EXECUTE FUNCTION public.xp_budget_lock_only_reject();
+CREATE TRIGGER aaa_xp_budget_lock_only BEFORE UPDATE ON public.quotation_awards
+FOR EACH ROW EXECUTE FUNCTION public.xp_budget_lock_only_reject();
+REVOKE ALL ON FUNCTION public.xp_budget_lock_only_reject() FROM PUBLIC;
 -- No grants on scopes or version rows; no approval action creation, posting,
 -- deletes, truncate, supplier payments or arbitrary monetary update privileges.
 -- Constrain even the dedicated executor to submission lifecycle shapes. The

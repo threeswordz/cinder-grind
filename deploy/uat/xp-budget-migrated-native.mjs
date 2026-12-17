@@ -111,6 +111,15 @@ try {
     // The executor can update only designated columns; even these fail if
     // it bypasses the transaction fence.
     await denied(tx(executor,t=>t.$executeRaw`UPDATE client_invoices SET total_amount=999 WHERE id=${e.invoice}::uuid`));
+    // DEC-033 lock-only grants must permit genuine provenance row locks, but
+    // never let the dedicated executor edit the source value or even timestamp.
+    const refs=await owner.purchaseOrderLine.findFirstOrThrow({where:{purchaseOrderId:e.po},select:{quotationAwardId:true,supplierQuotationId:true}});
+    for(const [table,column,id] of [['companies','updated_at',e.company],['projects','updated_at',e.project],
+      ['supplier_quotations','updated_at',refs.supplierQuotationId],['quotation_awards','selected_at',refs.quotationAwardId]]){
+      // Identifiers come exclusively from the closed literal list above. Values bound.
+      assert.equal((await tx(executor,t=>t.$queryRawUnsafe('SELECT id FROM public.'+table+' WHERE id=$1::uuid FOR SHARE',id))).length,1);
+      await assert.rejects(tx(executor,t=>t.$executeRawUnsafe('UPDATE public.'+table+' SET '+column+'='+column+' WHERE id=$1::uuid',id)),/XP_BUDGET_LOCK_ONLY_SOURCE_HOLD/);
+    }
     await assert.rejects(tx(executor,t=>t.$executeRaw`UPDATE client_invoices SET state=state WHERE id=${e.invoice}::uuid`),/XP_BUDGET_WRITER_SCOPE_HOLD/);
     const key=randomUUID();
     await assert.rejects(finance.submitHeldXpBudget(ctx(outsider),e.invoice,e.invoiceWorkflow,key,identity),err=>err.getResponse?.()?.code==='PROJECT_ACCESS_DENIED');

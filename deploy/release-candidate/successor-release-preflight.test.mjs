@@ -795,8 +795,8 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 
 const successorReviewBlobs = {
   'deploy/uat/xp-budget-migrated-native-ci.sh': '63fd06c6fcd4b6066f14ccd2f23e573321b2113b',
-  'deploy/uat/xp-budget-migrated-native.mjs': '1e47b5eb0c5518ce4b5f99bddad90233ef118709',
-  'deploy/uat/xp-budget-migrated-executor.sql': '52fb6368b102b926b88ad815d89c918c6c6fbfb8',
+  'deploy/uat/xp-budget-migrated-native.mjs': '8812c8a6dccaa74a4477260ae4f0df9bb86eb6f8',
+  'deploy/uat/xp-budget-migrated-executor.sql': 'f134948b95e9499aac13327514390b05a3f1fd80',
   'apps/api/src/procurement/xp-budget-held-submission.ts': '3fc83998136aa0bd3cd975ef17630392345e3934',
   'apps/api/src/procurement/purchase-order.service.ts': '902aa5558770beda444cfefcb5ed7280e4a97316',
   '.github/workflows/validate.yml': 'b64bf52e34863585f10798a9d737e38ea70dedcf',
