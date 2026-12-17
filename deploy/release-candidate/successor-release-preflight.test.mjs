@@ -784,6 +784,15 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
+  'deploy/uat/xp-budget-targeted-sql-discovery-receipt.json': '2a2ad0d2556d5e86e99d621e9ecb37b4872bfa4b',
+  'deploy/uat/xp-budget-writer-discovery-api-receipt.json': 'f1ec8c629660a7c4566092bb09a94c7c77ee90d9',
+  'deploy/uat/xp-budget-writer-discovery.mjs': '94666bec8f26be1527a1c22d29520ae032a6577b',
+  'deploy/uat/xp-budget-writer-discovery.test.mjs': '70836a9913171a77c61154f210271f1dc9bb974d',
+  'deploy/uat/xp-budget-writer-inventory.json': '00207e2a0ac9d4218810494126e1e25e8779beaf',
+  'deploy/uat/xp-budget-writer-inventory.test.mjs': '711e63b0549a6bae58d8903b0298ba405c3f940d',
+  'deploy/uat/xp-budget-writer-queue.json': '96e9ed5687825951a25900a4407c1fd2ea087922',
+  'deploy/uat/xp-budget-writer-reconcile.mjs': 'cccc2d37791fde299641e118cd68109b50c86515',
+  'deploy/uat/xp-budget-writer-reconcile.test.mjs': '1eea83d2f93fd82cac0113c02f25e8e359562f53',
   'apps/api/package.json': 'cca86951265fe6a460d89a1e1969a98206b5153e',
   'apps/api/src/accounting/settlement-draft-preview.test.mjs': '7f6e46911a42a65b2d0b5a5fe50f9693180d7d57',
   'apps/api/src/accounting/settlement-draft-preview.ts': 'cadd1a34c5f29d18019a72459099c7467de8b84d',

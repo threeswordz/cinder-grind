@@ -1,0 +1,1301 @@
+{
+  "schema": "xp-budget-targeted-sql-discovery-v1",
+  "reviewedCommit": "b5ee0b79af962544f9930eb5f48007947a3898d6",
+  "reviewedTree": "ebb2fdf7d4280de119be129759c4800d61256276",
+  "scannerBlob": "94666bec8f26be1527a1c22d29520ae032a6577b",
+  "sourceSelection": "Tracked apps/api/prisma/migrations directories containing _xp_ in the name and all deployment .sql/.psql blobs; filename selection is incomplete, not a proof of other SQL safety.",
+  "selectedFiles": 41,
+  "verifiedBlobCount": 41,
+  "selectionSha256": "9899c7116674df0fde77043210225eb44e8aab61437a31d5480e253bc5cbc351",
+  "lexicalReviewCounts": {
+    "ACL_CHANGE": 26,
+    "SECURITY_DEFINER": 15,
+    "TRIGGER_CHANGE": 22,
+    "LOCKING": 18,
+    "ROLE_OR_SESSION_CHANGE": 23,
+    "FUNCTION_DDL": 27,
+    "DYNAMIC_EXECUTION": 7
+  },
+  "sourceRows": [
+    {
+      "path": "apps/api/prisma/migrations/20261130010000_xp_authority_epoch_foundation/migration.sql",
+      "mode": "100644",
+      "blob": "c1291f12603249b9d140d8911e00c1bd26bc8580",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          86,
+          87
+        ],
+        "SECURITY_DEFINER": [
+          19,
+          59,
+          73
+        ],
+        "TRIGGER_CHANGE": [
+          25,
+          47,
+          50
+        ],
+        "LOCKING": [
+          5,
+          65
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          19,
+          30,
+          59,
+          73
+        ],
+        "FUNCTION_DDL": [
+          18,
+          29,
+          58,
+          72
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130020000_xp_receiving_check_origin/migration.sql",
+      "mode": "100644",
+      "blob": "cb792c56f613b66513235e50394153638e46c21f",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          143,
+          144
+        ],
+        "SECURITY_DEFINER": [
+          64,
+          111
+        ],
+        "TRIGGER_CHANGE": [
+          47,
+          49,
+          51,
+          53
+        ],
+        "LOCKING": [
+          71,
+          122
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          42,
+          64,
+          111
+        ],
+        "FUNCTION_DDL": [
+          41,
+          61,
+          109
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130030000_xp_authority_writer_guards/migration.sql",
+      "mode": "100644",
+      "blob": "eff29169281319255f8b9a1c46a31f340cd2cd6f",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          162
+        ],
+        "SECURITY_DEFINER": [
+          27,
+          47,
+          66,
+          108
+        ],
+        "TRIGGER_CHANGE": [
+          157,
+          158
+        ],
+        "DYNAMIC_EXECUTION": [
+          157,
+          158
+        ],
+        "LOCKING": [
+          55
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          8,
+          27,
+          47,
+          66,
+          108
+        ],
+        "FUNCTION_DDL": [
+          7,
+          26,
+          46,
+          65,
+          107
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130040000_xp_authority_commit_proof/migration.sql",
+      "mode": "100644",
+      "blob": "579530ddf9bfc2e4ef176d32cfb8998787c1af90",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          51,
+          77
+        ],
+        "SECURITY_DEFINER": [
+          39,
+          81
+        ],
+        "TRIGGER_CHANGE": [
+          46,
+          75
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          12,
+          39,
+          63,
+          81
+        ],
+        "FUNCTION_DDL": [
+          11,
+          38,
+          62,
+          79
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130050000_xp_finance_legacy_scope_hold/migration.sql",
+      "mode": "100644",
+      "blob": "d1c0efc0194b0ff7cfe6a78fd0ad290d436b1263",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder",
+        "purchaseOrderLine",
+        "supplierInvoice",
+        "supplierInvoiceItem"
+      ],
+      "lexicalReviewAnchors": {
+        "TRIGGER_CHANGE": [
+          21,
+          58,
+          75
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          13,
+          27,
+          46,
+          64
+        ],
+        "FUNCTION_DDL": [
+          12,
+          26,
+          45,
+          63
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130060000_xp_finance_payment_source_hold/migration.sql",
+      "mode": "100644",
+      "blob": "a7e375b2910dbfb6111b907cf53f29163cfae24d",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "supplierInvoice",
+        "supplierInvoiceItem",
+        "payment",
+        "supplierPaymentAllocation"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          50
+        ],
+        "TRIGGER_CHANGE": [
+          30,
+          47
+        ],
+        "LOCKING": [
+          22
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          5,
+          19,
+          34
+        ],
+        "FUNCTION_DDL": [
+          4,
+          18,
+          33
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130070000_xp_receiving_root_identity/migration.sql",
+      "mode": "100644",
+      "blob": "7abdb3de3acbf662ea2c49ac175f07987b1b49d9",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          148,
+          187
+        ],
+        "TRIGGER_CHANGE": [
+          149,
+          150,
+          165,
+          167,
+          185
+        ],
+        "DYNAMIC_EXECUTION": [
+          148,
+          149,
+          150
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          142,
+          154,
+          174
+        ],
+        "FUNCTION_DDL": [
+          141,
+          153,
+          173
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130080000_xp_preserve_legacy_receiving_snapshot/migration.sql",
+      "mode": "100644",
+      "blob": "12e8d201b8629379d68583f6a5b81bb50daff4b3",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {
+        "FUNCTION_DDL": [
+          16
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130090000_xp_allocation_identity_pins/migration.sql",
+      "mode": "100644",
+      "blob": "33e0051d8abb0243b4fa722a60251b1cd2a72202",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "lexicalReviewAnchors": {},
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130100000_xp_root_document_proof/migration.sql",
+      "mode": "100644",
+      "blob": "bde384bf7ece1547d215cfe19699860b08105a2b",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          91
+        ],
+        "SECURITY_DEFINER": [
+          21,
+          65
+        ],
+        "TRIGGER_CHANGE": [
+          12,
+          13,
+          57,
+          59,
+          61,
+          85,
+          87,
+          89
+        ],
+        "DYNAMIC_EXECUTION": [
+          12,
+          13
+        ],
+        "LOCKING": [
+          27,
+          73
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          5,
+          21,
+          65
+        ],
+        "FUNCTION_DDL": [
+          4,
+          20,
+          64
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130110000_xp_root_check_operation_receipt/migration.sql",
+      "mode": "100644",
+      "blob": "7f23d7a16be1341960b97752d224b8fb3671632f",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          2
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130120000_xp_root_check_final_proof/migration.sql",
+      "mode": "100644",
+      "blob": "d365c483f078d2088f49c47c03917bf777afe502",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrderLine"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          2,
+          97
+        ],
+        "SECURITY_DEFINER": [
+          7
+        ],
+        "TRIGGER_CHANGE": [
+          94
+        ],
+        "DYNAMIC_EXECUTION": [
+          94
+        ],
+        "LOCKING": [
+          27
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          7
+        ],
+        "FUNCTION_DDL": [
+          6
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130130000_xp_root_capture_immutability/migration.sql",
+      "mode": "100644",
+      "blob": "c6a470c64cf8fd584b22bc511e2880f56442a6c6",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          89
+        ],
+        "SECURITY_DEFINER": [
+          6
+        ],
+        "TRIGGER_CHANGE": [
+          86
+        ],
+        "DYNAMIC_EXECUTION": [
+          86
+        ],
+        "LOCKING": [
+          14,
+          41,
+          75
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          6
+        ],
+        "FUNCTION_DDL": [
+          5
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130140000_xp_gr_ledger_final_proof/migration.sql",
+      "mode": "100644",
+      "blob": "0fa8a5977f57b71514f6decf23415c234e129a47",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          156
+        ],
+        "SECURITY_DEFINER": [
+          5,
+          109
+        ],
+        "TRIGGER_CHANGE": [
+          153
+        ],
+        "DYNAMIC_EXECUTION": [
+          153
+        ],
+        "LOCKING": [
+          16
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          5,
+          109
+        ],
+        "FUNCTION_DDL": [
+          4,
+          108
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130150000_xp_po_operation_receipt/migration.sql",
+      "mode": "100644",
+      "blob": "31a1d6deb03ab539ee047cf2af9532cbcc9572fa",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          21
+        ],
+        "TRIGGER_CHANGE": [
+          22,
+          24,
+          26,
+          28
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130160000_xp_po_lifecycle_receipts/migration.sql",
+      "mode": "100644",
+      "blob": "59ed88d4592ca6625c2df8277029f503f54af727",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {},
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130170000_xp_po_dispatch_evidence/migration.sql",
+      "mode": "100644",
+      "blob": "1789c113999d841c93cd9a044b3bbd7733692e8f",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          23
+        ],
+        "TRIGGER_CHANGE": [
+          24,
+          25,
+          26,
+          27
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130180000_xp_po_integrity_proof/migration.sql",
+      "mode": "100644",
+      "blob": "728c913b8eaabffc622aae79c3c8c3638b354be9",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          111
+        ],
+        "TRIGGER_CHANGE": [
+          46,
+          74,
+          76,
+          109
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          5,
+          50,
+          80
+        ],
+        "FUNCTION_DDL": [
+          4,
+          49,
+          79
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130190000_xp_root_capture_receipt/migration.sql",
+      "mode": "100644",
+      "blob": "7d2ebf93832bd9fa990bb567d9a4a3129972d2eb",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {},
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130200000_xp_root_evidence_receipt/migration.sql",
+      "mode": "100644",
+      "blob": "ed54cf094f8e7829a5fb26ec2d3ab8f37b0c1b51",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {},
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130210000_xp_legacy_guard_compatibility/migration.sql",
+      "mode": "100644",
+      "blob": "f51c396cd657bd40365d2423ef8b9e9ad8438be5",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "lexicalReviewAnchors": {
+        "LOCKING": [
+          342,
+          501,
+          818,
+          838,
+          852,
+          907
+        ],
+        "FUNCTION_DDL": [
+          102,
+          256,
+          468,
+          661,
+          719,
+          779,
+          848,
+          933
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130220000_xp_nullable_header_held/migration.sql",
+      "mode": "100644",
+      "blob": "46d07dd0d03286bd43da99d8935904498f3e7c6a",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder"
+      ],
+      "lexicalReviewAnchors": {},
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130223000_xp_legacy_acl_branch_isolation/migration.sql",
+      "mode": "100644",
+      "blob": "b25d84cff99d1039cccaad9d2f3b8a6a02413e26",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "lexicalReviewAnchors": {
+        "FUNCTION_DDL": [
+          35,
+          105
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130230000_xp_gr_mixed_uom_proof/migration.sql",
+      "mode": "100644",
+      "blob": "f1b48b532f247e0e262b4ac65703ea16aa01bb30",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          224
+        ],
+        "SECURITY_DEFINER": [
+          111
+        ],
+        "LOCKING": [
+          16,
+          122
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          111
+        ],
+        "FUNCTION_DDL": [
+          110
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130231000_xp_gr_original_unit_pin/migration.sql",
+      "mode": "100644",
+      "blob": "5ee1b4cf24d89baeca7e9c2ba9245aea0d168a6e",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          17,
+          293
+        ],
+        "SECURITY_DEFINER": [
+          28,
+          169,
+          286
+        ],
+        "TRIGGER_CHANGE": [
+          18,
+          20,
+          22,
+          24,
+          49,
+          291
+        ],
+        "LOCKING": [
+          33,
+          34,
+          64,
+          180
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          28,
+          169,
+          286
+        ],
+        "FUNCTION_DDL": [
+          27,
+          168,
+          285
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130232000_xp_gr_terminal_replay/migration.sql",
+      "mode": "100644",
+      "blob": "4c522b6ec291f867cbf903c941d022f80cf3cb88",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          29
+        ],
+        "TRIGGER_CHANGE": [
+          27
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          8
+        ],
+        "FUNCTION_DDL": [
+          7
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261130233000_xp_dispatch_hold_trigger_order/migration.sql",
+      "mode": "100644",
+      "blob": "a8791e346855b2207f3990ddb9c1339e923524c8",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {
+        "TRIGGER_CHANGE": [
+          3
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261201001000_xp_po_edit_receipts/migration.sql",
+      "mode": "100644",
+      "blob": "196d453367172e6b2f6ed25c6d19ef3e31824a32",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          49
+        ],
+        "TRIGGER_CHANGE": [
+          47
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          19
+        ],
+        "FUNCTION_DDL": [
+          18
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261201002000_xp_po_dispatch_attachments/migration.sql",
+      "mode": "100644",
+      "blob": "c42af61e478588eb6673d3737d09407c9ed6d958",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          8,
+          69
+        ],
+        "SECURITY_DEFINER": [
+          14,
+          46
+        ],
+        "TRIGGER_CHANGE": [
+          9,
+          10,
+          11,
+          12,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68
+        ],
+        "LOCKING": [
+          18
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          14,
+          40,
+          46
+        ],
+        "FUNCTION_DDL": [
+          14,
+          40,
+          46
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261201003000_xp_root_lifecycle_receipts/migration.sql",
+      "mode": "100644",
+      "blob": "decf4b99c7d6d9a18c039939afbfc69a73be9c52",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          69
+        ],
+        "SECURITY_DEFINER": [
+          23,
+          55
+        ],
+        "TRIGGER_CHANGE": [
+          50,
+          67
+        ],
+        "LOCKING": [
+          29
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          23,
+          55
+        ],
+        "FUNCTION_DDL": [
+          22,
+          54
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261201004000_xp_po_scope_guard_order/migration.sql",
+      "mode": "100644",
+      "blob": "35c233160d5a56d33db757544b60973ddc31e1d2",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder"
+      ],
+      "lexicalReviewAnchors": {
+        "TRIGGER_CHANGE": [
+          3
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261201005000_xp_incomplete_draft_minimum/migration.sql",
+      "mode": "100644",
+      "blob": "5c21901bd156339e1cc8fc0ba65e5f9b37c8637c",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "lexicalReviewAnchors": {
+        "ROLE_OR_SESSION_CHANGE": [
+          6
+        ],
+        "FUNCTION_DDL": [
+          5
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261201010000_xp_receiving_snapshot_scope/migration.sql",
+      "mode": "100644",
+      "blob": "21c669b6a58649da42fa42d6ffb9f23b3d314b68",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "lexicalReviewAnchors": {
+        "LOCKING": [
+          29,
+          84
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          5
+        ],
+        "FUNCTION_DDL": [
+          4,
+          25
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261201120000_xp_check_origin_provenance/migration.sql",
+      "mode": "100644",
+      "blob": "4cfe1fd66fcd308c046367edd18d68ddf17eb744",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          2,
+          106
+        ],
+        "SECURITY_DEFINER": [
+          9
+        ],
+        "LOCKING": [
+          28
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          9
+        ],
+        "FUNCTION_DDL": [
+          6
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "apps/api/prisma/migrations/20261202120000_xp_private_check_capability/migration.sql",
+      "mode": "100644",
+      "blob": "cafbead5f5f0a5c392a4220655d5e052b635801b",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          5,
+          16,
+          18,
+          53,
+          104
+        ],
+        "SECURITY_DEFINER": [
+          21,
+          64
+        ],
+        "DYNAMIC_EXECUTION": [
+          41
+        ],
+        "LOCKING": [
+          30,
+          79,
+          89
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          21,
+          64
+        ],
+        "FUNCTION_DDL": [
+          20,
+          60
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "deploy/release-candidate/ci-held-runtime-grants.sql",
+      "mode": "100644",
+      "blob": "d3f421d35559fc41c007eef57e8b6317db81f7ad",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "purchaseOrder",
+        "purchaseOrderLine"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "deploy/release-candidate/fm02-native-catalog-assert.sql",
+      "mode": "100644",
+      "blob": "7229cfb376aa8268bc790d5a2f111ea00f3c7570",
+      "signals": [],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {},
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "deploy/release-candidate/xp-billing-rehearsal-runtime.sql",
+      "mode": "100644",
+      "blob": "9e156ad79c5e159a5936d31701784794a2f8e079",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "budgetRevision",
+        "budgetRevisionLine",
+        "purchaseOrder",
+        "purchaseOrderLine",
+        "subcontractAgreement",
+        "subcontractAgreementVersion",
+        "subcontractWorkOrder",
+        "subcontractVariation",
+        "subcontractCertification",
+        "directCostPosting",
+        "costForecast",
+        "costForecastLine",
+        "projectVariation",
+        "supplierInvoice",
+        "supplierInvoiceItem",
+        "payment",
+        "supplierPaymentAllocation",
+        "clientReceiptAllocation",
+        "subcontractPaymentAllocation"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          5,
+          7,
+          8,
+          13,
+          49,
+          66,
+          70,
+          118,
+          119,
+          121,
+          122,
+          123,
+          124,
+          126,
+          128
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "deploy/uat/acc03-client-receipt-guard-candidate.sql",
+      "mode": "100644",
+      "blob": "629fa8fe0aadc3df49c56dc7578bac63be97d2fc",
+      "signals": [
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "payment",
+        "clientReceiptAllocation"
+      ],
+      "lexicalReviewAnchors": {
+        "LOCKING": [
+          33,
+          42,
+          91,
+          100
+        ],
+        "FUNCTION_DDL": [
+          80
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "deploy/uat/xp-budget-version-store-candidate.sql",
+      "mode": "100644",
+      "blob": "b1da083fdb802874666ef97e11b8cdad37b33b87",
+      "signals": [
+        "RAW_EXECUTION_CHANNEL"
+      ],
+      "directModels": [],
+      "referencedModels": [],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          101,
+          102
+        ],
+        "SECURITY_DEFINER": [
+          35,
+          74,
+          86
+        ],
+        "TRIGGER_CHANGE": [
+          42,
+          62,
+          65
+        ],
+        "LOCKING": [
+          22
+        ],
+        "ROLE_OR_SESSION_CHANGE": [
+          35,
+          47,
+          74,
+          86
+        ],
+        "FUNCTION_DDL": [
+          34,
+          46,
+          72,
+          84
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    },
+    {
+      "path": "deploy/uat/xp-restricted-runtime-fixture.sql",
+      "mode": "100644",
+      "blob": "16e4538894c1a4636d415ecb8b66b9eb51a7e4db",
+      "signals": [
+        "MODEL_REFERENCE_WITH_MUTATION",
+        "POSSIBLE_SQL_MUTATION_OR_DDL"
+      ],
+      "directModels": [],
+      "referencedModels": [
+        "approvalInstance",
+        "approvalAction",
+        "purchaseOrder",
+        "purchaseOrderLine",
+        "supplierInvoice",
+        "supplierInvoiceItem"
+      ],
+      "lexicalReviewAnchors": {
+        "ACL_CHANGE": [
+          13,
+          14,
+          15,
+          18,
+          19,
+          20,
+          22,
+          23,
+          36,
+          39,
+          40,
+          49,
+          51,
+          52,
+          53
+        ]
+      },
+      "disposition": "REVIEW_REQUIRED_NOT_ADMITTED"
+    }
+  ],
+  "coverageComplete": false,
+  "runtimeAdmission": false,
+  "limitations": [
+    "Lexical anchors can match comments or miss multiline SQL and dynamic identifiers. Absence of a signal is not an accepted disposition.",
+    "Remaining historical migrations, Prisma schema and seed scripts, privileged paths, all non-direct and raw API candidates and actual native grants/catalog behavior need review.",
+    "No SQL executed, no migration modified or created, no ACL or business rule changed, and no all-writer or native admission claimed."
+  ],
+  "totalTrackedSqlBlobs": 237,
+  "unselectedTrackedSqlBlobs": 196,
+  "lexicalReviewMethod": {
+    "lineNumberBase": 1,
+    "matchMode": "case-insensitive, single-line; comments not stripped",
+    "patterns": {
+      "ACL_CHANGE": "\\b(?:GRANT|REVOKE)\\b",
+      "SECURITY_DEFINER": "\\bSECURITY\\s+DEFINER\\b",
+      "TRIGGER_CHANGE": "\\b(?:CREATE|ALTER|DROP)\\s+(?:CONSTRAINT\\s+)?TRIGGER\\b|\\b(?:ENABLE|DISABLE)\\s+TRIGGER\\b",
+      "DYNAMIC_EXECUTION": "\\bEXECUTE\\s+(?:format\\s*\\(|[\\x27\\x22]|IMMEDIATE\\b)",
+      "LOCKING": "\\b(?:FOR\\s+(?:NO\\s+KEY\\s+)?UPDATE|FOR\\s+SHARE|pg_advisory_[a-z_]+|LOCK\\s+TABLE)\\b",
+      "ROLE_OR_SESSION_CHANGE": "\\b(?:SET\\s+(?:LOCAL\\s+)?(?:ROLE|SESSION|search_path)|set_config\\s*\\(|RESET\\s+ROLE)\\b",
+      "FUNCTION_DDL": "\\b(?:CREATE(?:\\s+OR\\s+REPLACE)?|ALTER|DROP)\\s+FUNCTION\\b"
+    }
+  }
+}
