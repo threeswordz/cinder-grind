@@ -2691,6 +2691,45 @@
       "formalBusinessAcceptance": false,
       "newScopeHours": 0,
       "pricedReworkHours": 0
+    },
+    {
+      "id": "2026-12-17-HR04-DEC049-ALLOWANCE-STAGING",
+      "date": "2026-12-17",
+      "package": "HR-04",
+      "stage": "HR",
+      "before": 38.5,
+      "after": 38.5,
+      "retired": 0,
+      "basis": "Implemented staged confirmed fixed monthly telephone and vehicle allowance computation covering all seven DEC-049 position rates and exact explicitly approved entitlement/date evidence; no inferred rate, proration, role stacking, or duplicate payouts. Focused tests 5/5 and TypeScript overlay compile PASS. Actual persisted entitlement/role source, payroll period integration and statutory/payable rules pending.",
+      "remainingAcceptance": "Forward-reconcile after XP-04 release, actual authorized entitlement source and computation/draft/GL integration, native and governance. No credit.",
+      "source": "6a42bc6856f7df401197ef34c782223ae83dc807",
+      "tree": "58f260e004166deebd67fd329deb728f3cca4b36",
+      "base": "33f86165572416884e1843878e0c4e810206ae53",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7806996204",
+      "formalBusinessAcceptance": false,
+      "newScopeHours": 0,
+      "pricedReworkHours": 0
+    },
+    {
+      "id": "2026-12-17-PR530-XP04-DEC033-ROW-LOCK-FORWARD-CORRECTION",
+      "date": "2026-12-17",
+      "package": "XP-04",
+      "stage": "XP",
+      "before": 29.5,
+      "after": 29.5,
+      "retired": 0,
+      "basis": "Initial full CI reached actual migrated seed, preliminary denials and rollback, failed at shared approval INSERT because DEC-033 existing provenance FOR SHARE on Companies lacked lock privilege. Narrow existing source lock privileges plus actual UPDATE denial trigger and test on Companies/Projects/quotation/award; 3-file forward correction. No successful operational submission claimed.",
+      "remainingAcceptance": "Corrected full CI native migrated proof, independent DEC-022, Owner exact SHA authorization and DEC-053; complete availability/all-writer operational activation remain held.",
+      "source": "eb2665bfca5f810bbe805f9c6a977a6390049607",
+      "tree": "60bfdf3583ea31ac22c22ccf7bf74a1b822b7b83",
+      "base": "33f86165572416884e1843878e0c4e810206ae53",
+      "priorSource": "63fe4c12a416bbbf2338b6f99cd97d6136964bf8",
+      "priorFullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/50059275286",
+      "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/50060922289",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7807054554",
+      "formalBusinessAcceptance": false,
+      "newScopeHours": 0,
+      "pricedReworkHours": 0
     }
   ],
   "packages": [
@@ -3030,7 +3069,7 @@
       "head": "0a2bdfbfed14978acbf080fb07aff5648e7d31ba",
       "latestEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/49044248826",
       "latestForecastBasis": "Close the distinct native acceptance residual carried forward from #515. The owned PostgreSQL 17.11 fixture proves ordinary payroll admission remains held, exact aggregate replay and denial for stale or incomplete evidence, scope/actor denial and revocation, serializable read-only custody and stable attendance, overtime and journal rows. Excludes the previously credited wrapper and overlap classification, plus routine CI/release work.",
-      "next": "Approved effective dated Office/Project calendar and payable formulas/statutory inputs; actual protected computation and payroll-to-GL draft controls, not repeated overlap validation."
+      "next": "Forward-reconcile staged DEC-049 fixed monthly allowance computation; bind actual approved employee-effective entitlement/payout source, protected payroll computation and draft GL controls. Accountant-approved dated statutory/payable rules remain required."
     },
     {
       "id": "HR-05",
@@ -12007,22 +12046,22 @@
     "number": 530,
     "pr": "https://github.com/threeswordz/cinder-grind/pull/530",
     "branch": "work-xp04-migrated-submission-20261217",
-    "source": "63fe4c12a416bbbf2338b6f99cd97d6136964bf8",
-    "tree": "98aaf2aba900bdbbc5b7b6b2bfefafcc741f433d",
+    "source": "eb2665bfca5f810bbe805f9c6a977a6390049607",
+    "tree": "60bfdf3583ea31ac22c22ccf7bf74a1b822b7b83",
     "base": "33f86165572416884e1843878e0c4e810206ae53",
-    "status": "DRAFT_MIGRATED_SUBMISSION_FULL_CI_QUEUED_NATIVE_PENDING",
+    "status": "DRAFT_MIGRATED_SUBMISSION_DEC033_LOCK_CORRECTION",
     "retiredHours": 0,
     "coverageComplete": false,
     "runtimeAdmission": false,
     "completeBudgetAvailability": false,
-    "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/50059275286",
-    "fullCiResult": "QUEUED",
+    "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/50060922289",
+    "fullCiResult": "QUEUED_OR_IN_PROGRESS",
     "independentReview": "PENDING_FULL_CI",
     "mergeAuthorized": false,
     "productionAuthorized": false,
     "focusedTests": "PASS_12_OF_12_AND_TS_OVERLAY_COMPILE",
-    "nativeValidation": "PENDING_HOSTED_MIGRATED_NATIVE",
-    "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7806836434",
+    "nativeValidation": "PRIOR_ACTUAL_MIGRATED_SEED_PASS_ACL_FAILURE_CORRECTED_NATIVE_PENDING",
+    "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7807054554",
     "predecessor": {
       "package": "XP-04",
       "base": "d7eeed7da503e7e57daaa00f6038ef11656dfeb8",
@@ -12529,9 +12568,19 @@
     },
     "hr04Preparation": {
       "remainingHours": 38.5,
-      "status": "EFFECTIVE_CALENDAR_PAYABLE_RULE_AND_STATUTORY_SOURCE_PREREQUISITES_RECONCILED_NO_IMPLEMENTATION_CREDIT",
-      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7806836434"
-    }
+      "status": "STAGED_DEC049_FIXED_MONTHLY_ALLOWANCE_COMPUTATION_NOT_RELEASE_CANDIDATE",
+      "branch": "work-hr04-dec049-allowance-computation-20261217",
+      "source": "6a42bc6856f7df401197ef34c782223ae83dc807",
+      "tree": "58f260e004166deebd67fd329deb728f3cca4b36",
+      "base": "33f86165572416884e1843878e0c4e810206ae53",
+      "focusedTests": "PASS_5_OF_5_AND_TS_OVERLAY_COMPILE",
+      "retiredHours": 0,
+      "fullCi": "NOT_REQUESTED",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7806996204"
+    },
+    "priorSource": "63fe4c12a416bbbf2338b6f99cd97d6136964bf8",
+    "priorFullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/50059275286",
+    "priorFullCiResult": "FAIL_STEP_21_DEC033_COMPANY_FOR_SHARE_42501"
   },
   "mainBranchProtection": {
     "status": "ACTIVE_SOLE_OWNER_READBACK_ENFORCEMENT_RECONCILIATION_PENDING",
