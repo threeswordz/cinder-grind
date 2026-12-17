@@ -2561,6 +2561,24 @@
       "formalBusinessAcceptance": false,
       "newScopeHours": 0,
       "pricedReworkHours": 0
+    },
+    {
+      "id": "2026-12-17-PR528-XP-04-PREPARATION",
+      "date": "2026-12-17",
+      "package": "XP-04",
+      "stage": "XP",
+      "before": 29.5,
+      "after": 29.5,
+      "retired": 0,
+      "basis": "Pre-merge technical evidence only. XP 30.5h unchanged. 436h plus 51h reserve = 487h. PR527 HR-05 already credited once.",
+      "source": "bb11918056c2c46a1fa5df58f2eb6bfdcf66f50e",
+      "main": "b5ee0b79af962544f9930eb5f48007947a3898d6",
+      "evidence": "https://github.com/threeswordz/cinder-grind/pull/528",
+      "validation": "13 focused tests passed. Verified 237 SQL blobs and reconciled 136 candidates from pinned API selection. Repeated output identical. Altered bytes denied.",
+      "remainingAcceptance": "Semantic review, other source classes, runtime fencing, native denial/race/rollback, Owner policy and release gates outstanding.",
+      "formalBusinessAcceptance": false,
+      "newScopeHours": 0,
+      "pricedReworkHours": 0
     }
   ],
   "packages": [
