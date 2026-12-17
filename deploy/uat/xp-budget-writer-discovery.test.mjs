@@ -17,6 +17,10 @@ test('direct Prisma changes and shared approval calls are both candidates',()=>{
  assert.deepEqual(detect("tx.approvalInstance?.update({})").directModels,['approvalInstance']);
  assert.deepEqual(detect("db.purchaseOrderLine.createManyAndReturn({})").directModels,['purchaseOrderLine']);
 });
+test('client invoice header and line writes are direct candidates, not merely shared approval calls',()=>{
+ assert.deepEqual(detect('tx.clientInvoice.update({}); tx.clientInvoiceItem.createMany({});').directModels,['clientInvoice','clientInvoiceItem']);
+ assert.ok(detect('UPDATE public.client_invoice_items SET amount=0').signals.includes('POSSIBLE_SQL_MUTATION_OR_DDL'));
+});
 test('raw SQL, historical DDL, generic execution and nested mutations are distinct signals',()=>{
  assert.ok(detect('UPDATE public.approval_instances SET approval_state=1').signals.includes('POSSIBLE_SQL_MUTATION_OR_DDL'));
  assert.ok(detect('ALTER TABLE public.budget_revision_lines ADD COLUMN x int').signals.includes('POSSIBLE_SQL_MUTATION_OR_DDL'));
