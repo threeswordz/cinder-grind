@@ -1,3 +1,4 @@
+import type { XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
 import {createHash as closeEvidenceHash} from 'node:crypto';
 import {closeEvidencePayload} from './close-evidence-payload';
 import {closeReviewContent} from './close-review-content';
@@ -223,8 +224,17 @@ export class SyntheticLedgerService {
  }
  /** Append immutable non-ledger draft versions, replay only identical normalized facts. */
  async saveDraft(supplied:AuthenticatedUserContext,raw:unknown){
+  return this.transaction(tx=>this.saveDraftInTransaction(tx,supplied,raw));
+ }
+ /** Internal disposable settlement composition; the enclosing authority
+  * fence must already own this Serializable transaction. No route admits it. */
+ async saveFencedDraft(scope:XpAuthorityReadTransaction,raw:unknown){
+  if(process.env.NODE_ENV!=='test'||!scope.auth.permissions.includes('accounting.synthetic.draft')||
+     scope.auth.companyId!==this.scope.companyId||typeof scope.epoch!=='bigint'||scope.epoch<0n)throw deny();
+  return this.saveDraftInTransaction(scope.tx,scope.auth,raw);
+ }
+ private async saveDraftInTransaction(tx:Tx,supplied:AuthenticatedUserContext,raw:unknown){
   const v=input.object(raw,['draftId','expectedVersion','command']),id=input.uuid(v.draftId),version=input.integer(v.expectedVersion)+1,c=this.parse(v.command);
-  return this.transaction(async tx=>{
    const auth=await this.actor(tx,supplied,'draft'),companyId=this.scope.companyId,lines=this.draftLines(c);
    await this.validateProjects(tx,auth,c);
    const old=await tx.glJournalDraft.findFirst({where:{id,companyId}});
@@ -239,7 +249,6 @@ export class SyntheticLedgerService {
    const row=await tx.glJournalDraft.create({data:{id,companyId,sourceEventKey:c.sourceEventKey,version,periodId:c.periodId,ruleRevisionId:c.ruleRevisionId,postingDate:c.postingDate,makerUserId:auth.userId,lines}});
    await this.audit.record({auth,entityType:'GL_SYNTHETIC_DRAFT',entityId:id,action:'SAVE',newValues:{sourceEventKey:c.sourceEventKey,version}},tx);
    return {id:row.id,version:row.version,sourceEventKey:row.sourceEventKey};
-  });
  }
  async draftById(supplied:AuthenticatedUserContext,draftId:string){
   input.uuid(draftId);
