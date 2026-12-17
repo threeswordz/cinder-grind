@@ -2647,7 +2647,10 @@
       "semanticSourceReview": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7799210623",
       "formalBusinessAcceptance": false,
       "newScopeHours": 0,
-      "pricedReworkHours": 0
+      "pricedReworkHours": 0,
+      "nativeValidation": "PASS_REGISTERED_FAIL_FAST_GROUP_STEP_21_LOG_MARKER_PENDING",
+      "nativeEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7799316068",
+      "nativeRun": "https://github.com/threeswordz/cinder-grind/actions/runs/50004499743/job/154138603515"
     }
   ],
   "packages": [
@@ -11885,7 +11888,7 @@
     "retiredHours": 0,
     "coverageComplete": false,
     "runtimeAdmission": false,
-    "fullCiResult": "IN_PROGRESS_API_BUILD_AND_MATERIAL_PLAN_PASS",
+    "fullCiResult": "IN_PROGRESS_REGISTERED_NATIVE_STEP_PASS",
     "independentReview": "PENDING_FULL_CI",
     "mergeAuthorized": false,
     "productionAuthorized": false,
@@ -12370,13 +12373,15 @@
     "semanticDispositionComplete": false,
     "representativeGuardedTableClasses": 23,
     "nativeRawDenialAttemptsPlanned": 92,
-    "nativeValidation": "PENDING_HOSTED_EXACT_HEAD_CI",
+    "nativeValidation": "PASS_REGISTERED_FAIL_FAST_GROUP_STEP_21_LOG_MARKER_PENDING",
     "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/50004499743",
     "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7799172867",
     "priorSource": "18b2ae99a3edf0816424850526075bcfef04fd64",
     "priorFullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/50004004759",
     "priorFullCiResult": "FAIL_TS18046_BEFORE_NATIVE",
-    "semanticSourceReview": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7799210623"
+    "semanticSourceReview": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7799210623",
+    "nativeEvidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7799316068",
+    "nativeRun": "https://github.com/threeswordz/cinder-grind/actions/runs/50004499743/job/154138603515"
   },
   "mainBranchProtection": {
     "status": "ACTIVE_SOLE_OWNER_READBACK_ENFORCEMENT_RECONCILIATION_PENDING",
