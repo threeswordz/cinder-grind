@@ -751,7 +751,12 @@ const xp04PriorWorkflow=git('show',xp04GuardPredecessor+':.github/workflows/vali
 const xp04GuardAnchor='          NODE_ENV=test node --test deploy/uat/tax-source-binding.test.mjs\n';
 assert.equal(xp04PriorWorkflow,taxBindingPriorWorkflow.replace(taxBindingAnchor,taxBindingAnchor+xp04GuardAnchor));
 assert.equal(xp04PriorWorkflow.split(xp04GuardAnchor).length,2);
-assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),xp04PriorWorkflow.replace(xp04GuardAnchor,xp04GuardAnchor+'          node --test deploy/uat/xp-budget-writer-guard.test.mjs\n          node deploy/uat/xp-budget-writer-guard-native.mjs --engine docker\n'));
+const xp04MigratedPredecessor='33f86165572416884e1843878e0c4e810206ae53';
+const xp04GuardWorkflow=git('show',xp04MigratedPredecessor+':.github/workflows/validate.yml')+'\n';
+assert.equal(xp04GuardWorkflow,xp04PriorWorkflow.replace(xp04GuardAnchor,xp04GuardAnchor+'          node --test deploy/uat/xp-budget-writer-guard.test.mjs\n          node deploy/uat/xp-budget-writer-guard-native.mjs --engine docker\n'));
+const xp04MigratedAnchor='          node deploy/uat/xp-budget-writer-guard-native.mjs --engine docker\n';
+assert.equal(xp04GuardWorkflow.split(xp04MigratedAnchor).length,2);
+assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),xp04GuardWorkflow.replace(xp04MigratedAnchor,xp04MigratedAnchor+'          node --test deploy/uat/xp-budget-writer-discovery.test.mjs\n          bash deploy/uat/xp-budget-migrated-native-ci.sh\n'));
 const taxBindingRegistration='d63ba448aedf3a555d286b7f2fe745dbc6a1744f';
 assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingSource,taxBindingRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
 const taxNativeFinanceFixture='c529714163c75c760978600d81d920e9a000640f';
@@ -789,7 +794,12 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
-  '.github/workflows/validate.yml': 'd6610a7d09b167f7bd62b2df56dd5cddb65b8889',
+  'deploy/uat/xp-budget-migrated-native-ci.sh': '63fd06c6fcd4b6066f14ccd2f23e573321b2113b',
+  'deploy/uat/xp-budget-migrated-native.mjs': '8812c8a6dccaa74a4477260ae4f0df9bb86eb6f8',
+  'deploy/uat/xp-budget-migrated-executor.sql': 'f134948b95e9499aac13327514390b05a3f1fd80',
+  'apps/api/src/procurement/xp-budget-held-submission.ts': '3fc83998136aa0bd3cd975ef17630392345e3934',
+  'apps/api/src/procurement/purchase-order.service.ts': '902aa5558770beda444cfefcb5ed7280e4a97316',
+  '.github/workflows/validate.yml': 'b64bf52e34863585f10798a9d737e38ea70dedcf',
   'apps/api/src/procurement/xp-budget-writer-scope.ts': 'c23a49e45b17f0e9c275b08f769ecc40ca7b2eb9',
   'deploy/uat/xp-budget-writer-guard-candidate.sql': '35715855f88fcfcc78c3cfc3926696bfab441939',
   'deploy/uat/xp-budget-writer-guard-fixtures.mjs': '52d3e3a361782229fe8bac78fc793fb7946db201',
@@ -797,8 +807,8 @@ const successorReviewBlobs = {
   'deploy/uat/xp-budget-writer-guard.test.mjs': 'fe3999fd93bdfec105f3871f4195829add4d9095',
   'deploy/uat/xp-budget-targeted-sql-discovery-receipt.json': '2a2ad0d2556d5e86e99d621e9ecb37b4872bfa4b',
   'deploy/uat/xp-budget-writer-discovery-api-receipt.json': 'f1ec8c629660a7c4566092bb09a94c7c77ee90d9',
-  'deploy/uat/xp-budget-writer-discovery.mjs': '94666bec8f26be1527a1c22d29520ae032a6577b',
-  'deploy/uat/xp-budget-writer-discovery.test.mjs': '70836a9913171a77c61154f210271f1dc9bb974d',
+  'deploy/uat/xp-budget-writer-discovery.mjs': 'b91d9422c2c3692b43b6ed7109a9466e4b719e7a',
+  'deploy/uat/xp-budget-writer-discovery.test.mjs': '2cba63e8d84c56cac0d3ba2de3b450c4bd98140c',
   'deploy/uat/xp-budget-writer-inventory.json': '00207e2a0ac9d4218810494126e1e25e8779beaf',
   'deploy/uat/xp-budget-writer-inventory.test.mjs': '711e63b0549a6bae58d8903b0298ba405c3f940d',
   'deploy/uat/xp-budget-writer-queue.json': '96e9ed5687825951a25900a4407c1fd2ea087922',
@@ -818,7 +828,7 @@ const successorReviewBlobs = {
   'deploy/uat/invoice-workflow-recovery-browser-fixture.tsx': 'cc0a6e68f578f61c4e9ffd9fc70ff33e8f82fee3',
   'apps/web/src/finance/ClientFinanceWorkspace.tsx': '1e12e259fce939057938708b4e9bf8cc110fb990',
   'apps/web/src/api/finance.ts': '0990afb6d1aaf95dcc216f438206b7a474ef4d1b',
-  'apps/api/src/finance/client-invoice.service.ts': 'b208cd2af3bbfed0798c6c7d3aee92f3fd918f03',
+  'apps/api/src/finance/client-invoice.service.ts': 'a093dceb05fa6ab07fa1a6ec37f483f6a33ed8ef',
   'apps/api/src/finance/client-invoice.controller.ts': '9e845dc2ee5707925a4ef344de4e8a6f28f15b5c',
   'apps/api/src/accounting/acc06-canonical-read-adapter.ts': 'a022455cfd735fd0f685532f8c7d394d4de08cb2',
   'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': 'a73364a31c75f6a50b781ec12de57a933d215518',

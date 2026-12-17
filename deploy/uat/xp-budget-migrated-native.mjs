@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { readFileSync, writeFileSync } from 'node:fs';
+const require = createRequire(new URL('../../apps/api/package.json', import.meta.url));
+require('reflect-metadata');
+const { Prisma } = require('@prisma/client');
+const { PrismaService } = require('./dist/prisma/prisma.service.js');
+const { receivingFixture } = require('./dist/inventory/receiving-test-fixture.js');
+const { ClientInvoiceService } = require('./dist/finance/client-invoice.service.js');
+const { PurchaseOrderService } = require('./dist/procurement/purchase-order.service.js');
+const { BudgetService } = require('./dist/budget/budget.service.js');
+const { ApprovalService } = require('./dist/approval/approval.service.js');
+const { AuditService } = require('./dist/audit/audit.service.js');
+const { NumberSequenceService } = require('./dist/administration/number-sequence.service.js');
+const { ProjectAccessService } = require('./dist/projects/project-access.service.js');
+const { ProjectScopeService } = require('./dist/authorization/project-scope.service.js');
+const { AuthorizationService } = require('./dist/authorization/authorization.service.js');
+const { SessionService } = require('./dist/auth/session.service.js');
+const identity=process.env.ERP_XP_BUDGET_TEST_ID;
+assert.ok(process.env.NODE_ENV==='test' && /^[a-f0-9]{32}$/.test(identity??''));
+assert.ok(!process.env.DIRECT_URL&&!process.env.XP_MIGRATION_DATABASE_URL);
+const name='erp_xp_budget_'+identity;
+function connection(role, url){
+  const u=new URL(url);
+  assert.equal(u.protocol,'postgresql:');assert.equal(u.host,'127.0.0.1:55436');
+  assert.equal(u.username,role);assert.match(u.password,/^[a-f0-9]{48}$/);
+  assert.equal(u.pathname,'/'+name);assert.equal(u.search,'?schema=public');assert.equal(u.hash,'');
+  return new PrismaService({datasourceUrl:url});
+}
+const owner=connection('erp_ci',process.env.DATABASE_URL);
+const clients=[owner];
+const dbIdentity=async (db,role)=>{
+  assert.deepEqual(await db.$queryRaw`SELECT current_database() AS db,current_user AS role,session_user AS session,
+    current_setting('xp_budget_fixture.identity',true) AS identity,current_setting('server_version_num') AS version,
+    host(inet_server_addr()) AS host,inet_server_port() AS port`,[
+    {db:name,role,session:role,identity,version:'170011',host:'127.0.0.1',port:55436}
+  ]);
+};
+function services(db){
+  const access=new ProjectAccessService(db,new ProjectScopeService(new AuthorizationService()));
+  const audit=new AuditService(db),approvals=new ApprovalService(db),numbers=new NumberSequenceService(db);
+  return {finance:new ClientInvoiceService(db,access,approvals,audit,numbers),
+    po:new PurchaseOrderService(db,access,audit,approvals,numbers),
+    budget:new BudgetService(db,access,audit,approvals,numbers), approvals};
+}
+const ctx=auth=>({auth});
+const evidenceFile=process.env.ERP_XP_BUDGET_FIXTURE_FILE;
+try {
+  await dbIdentity(owner,'erp_ci');
+  const migrations=await owner.$queryRaw`SELECT count(*)::int AS n FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`;
+  assert.ok(migrations[0].n>0);
+  if(process.argv[2]==='seed'){
+    assert.equal(await owner.company.count(),0);
+    const f=await receivingFixture(owner,false,0);
+    const {finance,budget}=services(owner);
+    const codes=['finance.client_invoice.submit','budget.cost.full_view'];
+    const perms=await owner.permission.findMany({where:{permissionCode:{in:codes}}});
+    assert.equal(perms.length,codes.length);
+    await owner.rolePermission.createMany({data:[f.buyer,f.outsider].flatMap(a=>perms.map(p=>({roleId:a.role.id,permissionId:p.id})))});
+    const buyer=await f.sessions.resolve(f.buyer.session.sessionToken);assert.ok(buyer);
+    const customer=await owner.customer.findFirstOrThrow({where:{companyId:f.company.id}});
+    const workflow=async(type)=>owner.approvalWorkflow.create({data:{companyId:f.company.id,workflowCode:'XP-'+type,workflowName:'Synthetic '+type,entityType:type,
+      steps:{create:[{stepNo:1,stepName:'Independent approval',requiredApprovals:1,stepRoles:{create:[{roleId:f.buyerChecker.role.id}]}}]}}});
+    const bw=await workflow('BUDGET_REVISION'),fw=await workflow('CLIENT_INVOICE');
+    await owner.numberSequence.create({data:{companyId:f.company.id,entityType:'BUDGET_REVISION',sequenceCode:'BUDGET_REVISION',formatTemplate:'BRYYMM-###',resetRule:'MONTHLY'}});
+    const boq=await budget.createBoq(ctx(buyer),f.project.id,'Synthetic XP budget');
+    const section=await budget.createSection(ctx(buyer),boq.id,{sectionCode:'01',sectionName:'Materials',sortOrder:1});
+    const wbs=await owner.wbsElement.findFirstOrThrow({where:{projectId:f.project.id}});
+    await budget.createItem(ctx(buyer),boq.id,{sectionId:section.id,itemCode:'MAT',description:'Synthetic cost budget',
+      quantity:new Prisma.Decimal(100),rate:new Prisma.Decimal(10),uomId:f.uom.id,wbsId:wbs.id,costCodeId:f.costCode.id,sortOrder:1});
+    const revision=await budget.createRevisionDraft(ctx(buyer),f.project.id,'Synthetic source only');
+    await budget.submitRevision(ctx(buyer),revision.id,bw.workflowCode);
+    await budget.approveRevision(ctx(f.buyerChecker.auth),revision.id,'Independent synthetic approval');
+    const b=await owner.budgetRevision.findUniqueOrThrow({where:{id:revision.id},include:{approvalInstance:true}});
+    assert.equal(b.currencyCode,'THB');assert.equal(b.approvalInstance.approvalState,'APPROVED');
+    const draft=await f.orders.revise(ctx(buyer),f.po.id,'Synthetic revision');
+    // A separate assigned project intentionally lacks an approved cost budget.
+    await owner.projectMember.create({data:{projectId:f.unassigned.id,employeeId:f.buyer.employee.id,projectRole:'Buyer'}});
+    const missingBudget=await finance.create(ctx(buyer),f.unassigned.id,{customerId:customer.id,invoiceDate:new Date('2026-12-17'),
+      createKey:randomUUID(),lines:[{description:'No approved budget source',amount:new Prisma.Decimal(25)}]});
+    const invoice=await finance.create(ctx(buyer),f.project.id,{customerId:customer.id,invoiceDate:new Date('2026-12-17'),
+      createKey:randomUUID(),lines:[{description:'Synthetic invoice',amount:new Prisma.Decimal(50)}]});
+    writeFileSync(evidenceFile,JSON.stringify({buyerSession:f.buyer.session.sessionToken,
+      outsiderSession:f.outsider.session.sessionToken,company:f.company.id,project:f.project.id,unassigned:f.unassigned.id,
+      originalPo:f.po.id,po:draft.id,invoice:invoice.id,missingBudget:missingBudget.id,poWorkflow:f.poWorkflow.workflowCode,invoiceWorkflow:fw.workflowCode}),{mode:0o600});
+    console.log('XP_BUDGET_MIGRATED_SEED_PASS');
+  } else {
+    assert.equal(process.argv[2],'exercise');
+    const e=JSON.parse(readFileSync(evidenceFile,'utf8'));
+    const executor=connection('xp_budget_executor',process.env.ERP_XP_BUDGET_EXECUTOR_URL);
+    const ordinary=connection('xp_budget_ordinary',process.env.ERP_XP_BUDGET_ORDINARY_URL);
+    clients.push(executor,ordinary);await dbIdentity(executor,'xp_budget_executor');await dbIdentity(ordinary,'xp_budget_ordinary');
+    const buyer=await new SessionService(owner).resolve(e.buyerSession);
+    const outsider=await new SessionService(owner).resolve(e.outsiderSession);assert.ok(buyer&&outsider);
+    const {finance,po}=services(executor);
+    const version=async()=> (await owner.$queryRaw`SELECT version FROM xp_project_budget_versions WHERE company_id=${e.company}::uuid AND project_id=${e.project}::uuid`)[0].version;
+    const receipts=async()=> (await owner.$queryRaw`SELECT count(*)::int AS n FROM xp_budget_writer_scopes`)[0].n;
+    const v=await version(),n=await receipts();
+    const missingVersion=async()=> (await owner.$queryRaw`SELECT version FROM xp_project_budget_versions WHERE company_id=${e.company}::uuid AND project_id=${e.unassigned}::uuid`)[0].version;
+    const mv=await missingVersion();
+    // Ordinary client cannot impersonate executor, call primitives, or mutate
+    // the guarded tables. Use concrete rows, not no-op queries.
+    const tx=(db,fn)=>db.$transaction(fn,{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+    const denied=(promise)=>assert.rejects(promise,err=>/42501|permission denied/i.test(String(err?.message)));
+    await denied(tx(ordinary,t=>t.$queryRaw`SELECT * FROM xp_project_budget_version_advance(${e.company}::uuid,${e.project}::uuid,${v})`));
+    await denied(tx(ordinary,t=>t.$queryRaw`SELECT * FROM xp_budget_writer_scope_open(${e.company}::uuid,ARRAY[${e.project}::uuid])`));
+    await denied(tx(ordinary,t=>t.$executeRawUnsafe('SET ROLE xp_budget_executor')));
+    await denied(tx(ordinary,t=>t.$executeRaw`UPDATE client_invoices SET state='SUBMITTED' WHERE id=${e.invoice}::uuid`));
+    await denied(tx(ordinary,t=>t.$executeRaw`UPDATE purchase_orders SET submitted_at=now() WHERE id=${e.po}::uuid`));
+    // The executor can update only designated columns; even these fail if
+    // it bypasses the transaction fence.
+    await denied(tx(executor,t=>t.$executeRaw`UPDATE client_invoices SET total_amount=999 WHERE id=${e.invoice}::uuid`));
+    // DEC-033 lock-only grants must permit genuine provenance row locks, but
+    // never let the dedicated executor edit the source value or even timestamp.
+    const refs=await owner.purchaseOrderLine.findFirstOrThrow({where:{purchaseOrderId:e.po},select:{quotationAwardId:true,supplierQuotationId:true}});
+    for(const [table,column,id] of [['companies','updated_at',e.company],['projects','updated_at',e.project],
+      ['supplier_quotations','updated_at',refs.supplierQuotationId],['quotation_awards','selected_at',refs.quotationAwardId]]){
+      // Identifiers come exclusively from the closed literal list above. Values bound.
+      assert.equal((await tx(executor,t=>t.$queryRawUnsafe('SELECT id FROM public.'+table+' WHERE id=$1::uuid FOR SHARE',id))).length,1);
+      await assert.rejects(tx(executor,t=>t.$executeRawUnsafe('UPDATE public.'+table+' SET '+column+'='+column+' WHERE id=$1::uuid',id)),/XP_BUDGET_LOCK_ONLY_SOURCE_HOLD/);
+    }
+    await assert.rejects(tx(executor,t=>t.$executeRaw`UPDATE client_invoices SET state=state WHERE id=${e.invoice}::uuid`),/XP_BUDGET_WRITER_SCOPE_HOLD/);
+    const key=randomUUID();
+    await assert.rejects(finance.submitHeldXpBudget(ctx(outsider),e.invoice,e.invoiceWorkflow,key,identity),err=>err.getResponse?.()?.code==='PROJECT_ACCESS_DENIED');
+    await assert.rejects(finance.submitHeldXpBudget(ctx(buyer),e.missingBudget,e.invoiceWorkflow,randomUUID(),identity),/XP_BUDGET_SOURCE_HOLD/);
+    assert.equal(await missingVersion(),mv);
+    assert.equal((await owner.clientInvoice.findUniqueOrThrow({where:{id:e.missingBudget}})).state,'DRAFT');
+    // Even a trusted executor that intentionally opens a receipt must not use
+    // its column privileges for final approval or unrelated shared approvals.
+    await assert.rejects(tx(executor,async t=>{
+      await t.$queryRaw`SELECT * FROM xp_project_budget_version_advance(${e.company}::uuid,${e.project}::uuid,${v})`;
+      await t.$queryRaw`SELECT * FROM xp_budget_writer_scope_open(${e.company}::uuid,ARRAY[${e.project}::uuid])`;
+      await t.$executeRaw`UPDATE client_invoices SET state='APPROVED' WHERE id=${e.invoice}::uuid`;
+    }));
+    assert.equal(await version(),v);assert.equal(await receipts(),n);
+    await assert.rejects(finance.submitHeldXpBudget(ctx(buyer),e.invoice,'ABSENT_WORKFLOW',key,identity),err=>err.getResponse?.()?.code==='APPROVAL_WORKFLOW_NOT_AVAILABLE');
+    assert.equal(await version(),v);assert.equal(await receipts(),n);
+    assert.equal(await owner.financeActionReplay.count({where:{actionKey:key}}),0);
+    assert.equal((await owner.clientInvoice.findUniqueOrThrow({where:{id:e.invoice}})).state,'DRAFT');
+    const inv=await finance.submitHeldXpBudget(ctx(buyer),e.invoice,e.invoiceWorkflow,key,identity);
+    assert.equal(inv.result.state,'SUBMITTED');assert.equal(inv.result.approvalInstance.approvalState,'SUBMITTED');
+    assert.equal(inv.budgetEvidence.projects[0].approvedBudgetLineTotal,'1000.00000000');
+    assert.equal(inv.budgetEvidence.projects[0].approvedPoLineTotal,'120.00000000');
+    assert.equal(inv.completeBudgetAvailability,false);assert.equal(inv.runtimeAdmission,false);
+    const order=await po.submitHeldXpBudget(ctx(buyer),e.po,e.poWorkflow,identity);
+    assert.equal(order.result.lifecycleState,'SUBMITTED');
+    assert.equal(order.budgetEvidence.projects[0].approvedPoLineTotal,'120.00000000');
+    assert.equal(order.completeBudgetAvailability,false);
+    assert.equal(await version(),v+2n);assert.equal(await receipts(),n+2);
+    const approvals=await owner.approvalInstance.findMany({where:{entityId:{in:[e.invoice,e.po]},companyId:e.company}});
+    assert.equal(approvals.length,2);assert.ok(approvals.every(a=>a.approvalState==='SUBMITTED'));
+    assert.equal(await owner.approvalAction.count({where:{approvalInstanceId:{in:approvals.map(a=>a.id)}}}),0);
+    assert.equal(await owner.auditLog.count({where:{entityId:{in:[e.invoice,e.po]},action:'SUBMIT'}}),2);
+    const prior=await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.originalPo},include:{approvalInstance:true}});
+    assert.equal(prior.approvalInstance.approvalState,'APPROVED');
+    assert.equal(await owner.glJournal.count(),0);assert.equal(await owner.payment.count(),0);
+    assert.equal(await missingVersion(),mv);
+    console.log(JSON.stringify({status:'XP_BUDGET_MIGRATED_SUBMISSION_PASS',migrations:migrations[0].n,finance:true,procurement:true,sharedApproval:true,protectedOrdinaryDenials:true,rollback:true,completeBudgetAvailability:false,runtimeAdmission:false,productionAuthorized:false}));
+  }
+} finally { await Promise.all(clients.map(db=>db.$disconnect())); }

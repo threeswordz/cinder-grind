@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Affected XP_BUDGET_MIGRATED native proof within the existing consolidated CI job only.
+# No retained database, external host, production activation or deployment.
+set -euo pipefail
+umask 077
+die(){ printf '%s\n' "$1" >&2; exit 1; }
+[[ "$#" == 0 && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]] || die XP_BUDGET_MIGRATED_CI_HOST_HOLD
+[[ "$(node -v)" == v24.21.0 && "$(pnpm -v)" == 12.6.0 ]] || die XP_BUDGET_MIGRATED_CI_TOOLCHAIN_HOLD
+cd "$(git rev-parse --show-toplevel)"
+[[ "$(pwd -P)" == "$(cd "${GITHUB_WORKSPACE:?}" && pwd -P)" ]] || die XP_BUDGET_MIGRATED_CI_WORKSPACE_HOLD
+identity="$(openssl rand -hex 16)"
+password="$(openssl rand -hex 24)"
+executor_password="$(openssl rand -hex 24)"
+ordinary_password="$(openssl rand -hex 24)"
+[[ "$identity" =~ ^[a-f0-9]{32}$ && "$password" =~ ^[a-f0-9]{48}$ ]] || die XP_BUDGET_MIGRATED_CI_RANDOM_HOLD
+[[ "$executor_password" =~ ^[a-f0-9]{48}$ && "$ordinary_password" =~ ^[a-f0-9]{48}$ ]] || die XP_BUDGET_MIGRATED_RANDOM_HOLD
+printf '::add-mask::%s\n' "$password" "$executor_password" "$ordinary_password"
+name="erp-ci-xp-budget-$identity"
+db="erp_xp_budget_$identity"
+port=55436
+cid=""
+tmp="$(mktemp -d)"
+cleanup(){
+  local rc=$? owner found
+  trap - EXIT
+  if [[ -z "$cid" ]]; then
+    found="$(docker inspect --format '{{.Id}}' "$name" 2>/dev/null)" || found=""
+    cid="$found"
+  fi
+  if [[ -n "$cid" ]]; then
+    owner="$(docker inspect --format '{{index .Config.Labels "erp.ci.owner"}}' "$cid" 2>/dev/null)" || owner=""
+    if [[ "$cid" =~ ^[a-f0-9]{64}$ && "$owner" == "$identity" ]]; then
+      docker rm -fv "$cid" >/dev/null || rc=1
+      if docker inspect "$cid" >/dev/null 2>&1; then rc=1; fi
+    else
+      rc=1
+    fi
+  fi
+  rm -rf -- "$tmp" || rc=1
+  [[ ! -e "$tmp" && ! -L "$tmp" ]] || rc=1
+  if [[ "$rc" == 0 ]]; then printf 'XP_BUDGET_MIGRATED_AFFECTED_NATIVE_CI_PASS; cleanup=owned; productionAuthorized=false\n'; fi
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# Same loopback, random credentials, image/version and owned-cleanup model
+# as accepted R15/R16 hosted disposable PostgreSQL fixtures.
+cid="$(docker run --detach --name "$name" --label "erp.ci.owner=$identity" --network host \
+  -e POSTGRES_USER=erp_ci -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB="$db" \
+  postgres:17.11-alpine -c listen_addresses=127.0.0.1 -c port="$port")"
+[[ "$cid" =~ ^[a-f0-9]{64}$ && "$(docker inspect --format '{{index .Config.Labels "erp.ci.owner"}}' "$cid")" == "$identity" ]] || die XP_BUDGET_MIGRATED_CI_OWNERSHIP_HOLD
+sql(){ docker exec -e PGPASSWORD="$password" "$cid" psql -X -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U erp_ci -d "$db" -Atc "$1"; }
+ready=false
+for i in $(seq 1 90); do
+  if sql 'SELECT 1' >/dev/null 2>&1; then ready=true; break; fi
+  sleep 1
+done
+[[ "$ready" == true ]] || die XP_BUDGET_MIGRATED_CI_START_TIMEOUT
+[[ "$(sql "SELECT current_database()||'|'||current_user||'|'||current_setting('server_version_num')||'|'||host(inet_server_addr())||'|'||inet_server_port()")" == "$db|erp_ci|170011|127.0.0.1|$port" ]] || die XP_BUDGET_MIGRATED_CI_IDENTITY_HOLD
+sql "ALTER DATABASE \"$db\" SET xp_budget_fixture.identity TO '$identity'" >/dev/null
+[[ "$(sql "SELECT current_setting('xp_budget_fixture.identity',true)")" == "$identity" ]] || die XP_BUDGET_MIGRATED_CI_MARKER_HOLD
+unset DIRECT_URL XP_MIGRATION_DATABASE_URL SHADOW_DATABASE_URL ERP_LEGACY_FIXTURE
+export DATABASE_URL="postgresql://erp_ci:$password@127.0.0.1:$port/$db?schema=public"
+printf '::add-mask::%s\n' "$DATABASE_URL"
+export ERP_XP_BUDGET_TEST_ID="$identity" NODE_ENV=test ERP_XP_BUDGET_FIXTURE_FILE="$tmp/fixture.json" STORAGE_ROOT="$tmp/docs" DOCUMENT_UPLOAD_TEMP_ROOT="$tmp/uploads"
+mkdir -p "$STORAGE_ROOT" "$DOCUMENT_UPLOAD_TEMP_ROOT"
+# Verify the actual application client's target before migrating anything.
+(
+ cd apps/api
+ node --input-type=commonjs <<'NODE'
+const {PrismaClient}=require('@prisma/client');
+const db=new PrismaClient();
+(async()=>{
+ const rows=await db.$queryRaw`SELECT current_database() AS db, current_user AS role, current_setting('xp_budget_fixture.identity',true) AS identity, current_setting('server_version_num') AS version, host(inet_server_addr()) AS address, inet_server_port() AS port`;
+ const r=rows[0],id=process.env.ERP_XP_BUDGET_TEST_ID;
+ if(rows.length!==1||!r||r.db!=='erp_xp_budget_'+id||r.role!=='erp_ci'||r.identity!==id||r.version!=='170011'||r.address!=='127.0.0.1'||r.port!==55436)throw Error('XP_BUDGET_MIGRATED_CI_PRISMA_IDENTITY_HOLD');
+})().catch(()=>{console.error('XP_BUDGET_MIGRATED_CI_PRISMA_IDENTITY_HOLD');process.exitCode=1;}).finally(()=>db.$disconnect());
+NODE
+)
+pnpm prisma:migrate:deploy
+[[ "$(sql "SELECT (SELECT count(*) FROM public.companies)||'|'||(SELECT count(*) FROM public.users)")" == '0|0' ]] || die XP_BUDGET_MIGRATED_CI_NONEMPTY
+# Seed via actual services BEFORE installing rollback-only held SQL in this
+# verified isolated DB. The only durable effects live inside the owned fixture.
+node deploy/uat/xp-budget-migrated-native.mjs seed
+install_candidate(){
+  local file="$1" expected="$2"
+  [[ "$(git hash-object "$file")" == "$expected" && "$(tail -n 1 "$file")" == 'ROLLBACK;' ]] || die XP_BUDGET_CANDIDATE_BLOB_HOLD
+  sed '$s/^ROLLBACK;$/COMMIT;/' "$file" | docker exec -i -e PGPASSWORD="$password" "$cid" psql -X -w -v ON_ERROR_STOP=1 -v fixture_identity="$identity" -h 127.0.0.1 -p "$port" -U erp_ci -d "$db" >/dev/null
+}
+install_candidate deploy/uat/xp-budget-version-store-candidate.sql b1da083fdb802874666ef97e11b8cdad37b33b87
+install_candidate deploy/uat/xp-budget-writer-guard-candidate.sql 35715855f88fcfcc78c3cfc3926696bfab441939
+docker exec -i -e PGPASSWORD="$password" "$cid" psql -X -w -v ON_ERROR_STOP=1 -v fixture_identity="$identity" -v fixture_database="$db" -v executor_password="$executor_password" -v ordinary_password="$ordinary_password" -h 127.0.0.1 -p "$port" -U erp_ci -d "$db" < deploy/uat/xp-budget-migrated-executor.sql >/dev/null
+[[ "$(sql "SELECT count(*) FROM pg_trigger WHERE tgname='xp_budget_domain_writer_guard' AND NOT tgisinternal")" == 23 ]] || die XP_BUDGET_MIGRATED_INSTALL_HOLD
+export ERP_XP_BUDGET_EXECUTOR_URL="postgresql://xp_budget_executor:$executor_password@127.0.0.1:$port/$db?schema=public"
+export ERP_XP_BUDGET_ORDINARY_URL="postgresql://xp_budget_ordinary:$ordinary_password@127.0.0.1:$port/$db?schema=public"
+printf '::add-mask::%s\n' "$ERP_XP_BUDGET_EXECUTOR_URL" "$ERP_XP_BUDGET_ORDINARY_URL"
+node deploy/uat/xp-budget-migrated-native.mjs exercise | tee "$tmp/test.log"
+grep -Fq '"status":"XP_BUDGET_MIGRATED_SUBMISSION_PASS"' "$tmp/test.log" || die XP_BUDGET_MIGRATED_TEST_RECEIPT_HOLD
