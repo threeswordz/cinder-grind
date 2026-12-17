@@ -1,5 +1,11 @@
 # Construction ERP — live countdown to 0 hours
 
+## 17 Dec 2026 SGT — PR #529 held XP-04 guard; 487h unchanged
+
+**487h → 487h.** XP-04 **29.5h → 29.5h**; XP 30.5h; **436h packages + 51h reserve = 487h; gap to 450h 37h.** No credit before validated integration and distinct remaining-work retirement. Deadline RED.
+
+[Draft PR #529](https://github.com/threeswordz/cinder-grind/pull/529) exact `18b2ae99a3edf0816424850526075bcfef04fd64`, tree `7f8ad9908739f12ebbd37819c0d6b0f253932233`, parent `d7eeed7da503e7e57daaa00f6038ef11656dfeb8` (one ahead, zero behind, seven paths). Held PostgreSQL top-level xid8 CAS marker and frozen Company/Project receipt, old/new row and parent/PO family/approval/allocation checks for 23 mapped representative table classes, direct DML/TRUNCATE guards. One fixture-native matrix adds 92 raw denial attempts plus scoped effects, rollback and race. Application scope-opening reuses the existing held fence and evidence/readback. Local focused 6/6 PASS and Node syntax PASS; [automatic full exact-head CI](https://github.com/threeswordz/cinder-grind/actions/runs/50004004759) admitted/in progress; native proof pending. No duplicate CI, no Mac. [#414 evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7799104607). No actual migrated-schema admission, production deploy or operational grants. Remaining: semantic/all-writer/ACL bypass closure, actual migrated schema and domain write paths, approved spend availability/policy and acceptance. DEC-022 after full green then exact Owner authorization and DEC-053.
+
 ## 17 Dec 2026 SGT — PR #528 integrated; 487h unchanged
 
 **487h → 487h.** XP-04 **29.5h → 29.5h**; XP **30.5h → 30.5h**; HR-04 38.5h and HR-05 16.25h unchanged. **436h packages + 51h reserve = 487h; 37h gap to 450h.** No new earned work-hours; estimate unchanged. The prior #527 HR-05 0.75h credit is retained exactly once. Actual labor unknown; deadline RED. No actual runtime admission, human UAT, grants or Production.

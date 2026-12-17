@@ -2605,6 +2605,27 @@
       "formalBusinessAcceptance": false,
       "newScopeHours": 0,
       "pricedReworkHours": 0
+    },
+    {
+      "id": "2026-12-17-PR529-XP-04-HELD-GUARD-DRAFT",
+      "date": "2026-12-17",
+      "package": "XP-04",
+      "stage": "XP",
+      "before": 29.5,
+      "after": 29.5,
+      "retired": 0,
+      "basis": "Consolidated held SQL domain writer guard and application transaction scope registration, seven-path exact successor. Representative 23 table classes; local focused 6/6, native direct denial/positive/rollback/race test registered in automatic full CI. Candidate not integrated; no forecast credit.",
+      "remainingAcceptance": "Hosted native and full CI; independent DEC-022; exact Owner authorization and DEC-053. Complete semantic/ACL bypass disposition, actual migrated-schema and runtime writer integration, approved budget availability and spending policy, role/acceptance evidence. No operational grants, actual admission or production.",
+      "source": "18b2ae99a3edf0816424850526075bcfef04fd64",
+      "tree": "7f8ad9908739f12ebbd37819c0d6b0f253932233",
+      "base": "d7eeed7da503e7e57daaa00f6038ef11656dfeb8",
+      "pr": "https://github.com/threeswordz/cinder-grind/pull/529",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7799104607",
+      "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/50004004759",
+      "validation": "Local source-only focused tests 6/6 PASS; syntax checks PASS; exact full CI in progress admitted. No Mac or duplicate CI.",
+      "formalBusinessAcceptance": false,
+      "newScopeHours": 0,
+      "pricedReworkHours": 0
     }
   ],
   "packages": [
@@ -11838,12 +11859,12 @@
   "followOnCandidate": {
     "package": "XP-04",
     "base": "d7eeed7da503e7e57daaa00f6038ef11656dfeb8",
-    "status": "RUNTIME_ENFORCEMENT_PREPARATION_REQUIRED",
+    "status": "DRAFT_FULL_CI_IN_PROGRESS_HELD_GUARD",
     "retiredHours": 0,
     "coverageComplete": false,
     "runtimeAdmission": false,
-    "fullCiResult": "NOT_REQUESTED",
-    "independentReview": "PENDING_CONSOLIDATED_CANDIDATE",
+    "fullCiResult": "IN_PROGRESS",
+    "independentReview": "PENDING_FULL_CI",
     "mergeAuthorized": false,
     "productionAuthorized": false,
     "predecessor": {
@@ -12317,7 +12338,19 @@
           }
         }
       }
-    }
+    },
+    "number": 529,
+    "pr": "https://github.com/threeswordz/cinder-grind/pull/529",
+    "branch": "work-xp04-domain-guard-20261217",
+    "source": "18b2ae99a3edf0816424850526075bcfef04fd64",
+    "tree": "7f8ad9908739f12ebbd37819c0d6b0f253932233",
+    "focusedTests": "PASS_6_OF_6",
+    "semanticDispositionComplete": false,
+    "representativeGuardedTableClasses": 23,
+    "nativeRawDenialAttemptsPlanned": 92,
+    "nativeValidation": "PENDING_HOSTED_EXACT_HEAD_CI",
+    "fullCi": "https://github.com/threeswordz/cinder-grind/actions/runs/50004004759",
+    "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7799104607"
   },
   "mainBranchProtection": {
     "status": "ACTIVE_SOLE_OWNER_READBACK_ENFORCEMENT_RECONCILIATION_PENDING",
