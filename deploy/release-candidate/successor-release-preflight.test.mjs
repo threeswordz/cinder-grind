@@ -746,7 +746,12 @@ assert.deepEqual(git('diff','--no-renames','--name-only',accountingRegistration,
 const taxBindingPriorWorkflow=git('show',taxBindingSource+':.github/workflows/validate.yml')+'\n';
 const taxBindingAnchor='          NODE_ENV=test node --test deploy/uat/tax-evidence.test.mjs\n';
 assert.equal(taxBindingPriorWorkflow.split(taxBindingAnchor).length,2);
-assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),taxBindingPriorWorkflow.replace(taxBindingAnchor,taxBindingAnchor+'          NODE_ENV=test node --test deploy/uat/tax-source-binding.test.mjs\n'));
+const xp04GuardPredecessor='d7eeed7da503e7e57daaa00f6038ef11656dfeb8';
+const xp04PriorWorkflow=git('show',xp04GuardPredecessor+':.github/workflows/validate.yml')+'\n';
+const xp04GuardAnchor='          NODE_ENV=test node --test deploy/uat/tax-source-binding.test.mjs\n';
+assert.equal(xp04PriorWorkflow,taxBindingPriorWorkflow.replace(taxBindingAnchor,taxBindingAnchor+xp04GuardAnchor));
+assert.equal(xp04PriorWorkflow.split(xp04GuardAnchor).length,2);
+assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),xp04PriorWorkflow.replace(xp04GuardAnchor,xp04GuardAnchor+'          node --test deploy/uat/xp-budget-writer-guard.test.mjs\n          node deploy/uat/xp-budget-writer-guard-native.mjs --engine docker\n'));
 const taxBindingRegistration='d63ba448aedf3a555d286b7f2fe745dbc6a1744f';
 assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingSource,taxBindingRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
 const taxNativeFinanceFixture='c529714163c75c760978600d81d920e9a000640f';
@@ -784,6 +789,12 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
+  '.github/workflows/validate.yml': 'd6610a7d09b167f7bd62b2df56dd5cddb65b8889',
+  'apps/api/src/procurement/xp-budget-writer-scope.ts': 'c23a49e45b17f0e9c275b08f769ecc40ca7b2eb9',
+  'deploy/uat/xp-budget-writer-guard-candidate.sql': '35715855f88fcfcc78c3cfc3926696bfab441939',
+  'deploy/uat/xp-budget-writer-guard-fixtures.mjs': '52d3e3a361782229fe8bac78fc793fb7946db201',
+  'deploy/uat/xp-budget-writer-guard-native.mjs': '0841d2007c287310fd05f1ceae7a264e1d32c95c',
+  'deploy/uat/xp-budget-writer-guard.test.mjs': 'fe3999fd93bdfec105f3871f4195829add4d9095',
   'deploy/uat/xp-budget-targeted-sql-discovery-receipt.json': '2a2ad0d2556d5e86e99d621e9ecb37b4872bfa4b',
   'deploy/uat/xp-budget-writer-discovery-api-receipt.json': 'f1ec8c629660a7c4566092bb09a94c7c77ee90d9',
   'deploy/uat/xp-budget-writer-discovery.mjs': '94666bec8f26be1527a1c22d29520ae032a6577b',
