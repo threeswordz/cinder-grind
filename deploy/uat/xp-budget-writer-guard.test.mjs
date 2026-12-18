@@ -20,7 +20,9 @@ const schema=read('../../apps/api/prisma/schema.prisma');
 const blob=s=>createHash('sha1').update(`blob ${Buffer.byteLength(s)}\0`).update(s).digest('hex');
 
 test('guard fixture table and required column inventory matches the actual pinned Prisma schema',()=>{
- assert.equal(blob(schema),'aa49c4c724d47cddab37a8dd70085cfaee0febca');
+ // DEC-049 adds an HR-only allowance source and inverse relations; the
+ // mapped guard table and required column assertions below remain mandatory.
+ assert.equal(blob(schema),'d92338bb0ed25f522799d782836b59947faa6e77');
  const tableList=guard.match(/FOREACH tbl IN ARRAY ARRAY\[([^\]]+)\] LOOP/)[1];
  assert.deepEqual([...tableList.matchAll(/'([^']+)'/g)].map(x=>x[1]).sort(),[...tables].sort());
  for(const [table,entry] of Object.entries(guardedTables)){
