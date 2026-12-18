@@ -21,3 +21,20 @@ export function assertAllowanceUpgrade(before,after){
   assert.equal(after[table].rows,0,'new allowance source must be empty');
   return {historicalTables:Object.keys(before).length,preserved:true,newTableEmpty:true};
 }
+
+// Adapt the existing PostgreSQL snapshot runner's exact count/digest format.
+// Reject unsafe integer conversions and noncanonical names before comparison.
+export function assertAllowanceSnapshotUpgrade(before,after){
+  const normalize=snapshot=>{
+    assert.ok(snapshot && snapshot.tables && typeof snapshot.tables==='object');
+    return Object.fromEntries(Object.entries(snapshot.tables).map(([name,value])=>{
+      assert.match(name,/^[a-z_]+$/);
+      assert.equal(typeof value.count,'string');
+      assert.match(value.count,/^(0|[1-9][0-9]*)$/);
+      const rows=Number(value.count);
+      assert.ok(Number.isSafeInteger(rows));
+      return ['public.'+name,{rows,digest:value.digest}];
+    }));
+  };
+  return assertAllowanceUpgrade(normalize(before),normalize(after));
+}
