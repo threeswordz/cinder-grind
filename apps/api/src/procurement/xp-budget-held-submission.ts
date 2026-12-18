@@ -3,7 +3,7 @@
 // migrated disposable DB and the dedicated executor can enter the lane.
 import { ForbiddenException } from '@nestjs/common';
 import { CostControlService, sumCostControlDecimals } from '../cost-control/cost-control.service';
-import { Prisma } from '@prisma/client';
+import { validD02DecisionTransition } from './xp-budget-decision-transition';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead, type XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
@@ -14,7 +14,7 @@ import { summarizeXpBudgetSources } from './xp-budget-source-totals';
 import { openHeldBudgetWriterScope } from './xp-budget-writer-scope';
 
 type SubmissionCommand = 'finance.client_invoice.submit' | 'finance.supplier_invoice.submit' | 'procurement.po.submit';
-type Command = SubmissionCommand | 'finance.supplier_invoice.reject';
+type Command = SubmissionCommand | 'finance.supplier_invoice.reject' | 'procurement.po.approve' | 'procurement.po.cancel';
 type Discover = (scope: XpAuthorityReadTransaction) => Promise<readonly string[]>;
 type Effect<T> = (scope: XpAuthorityReadTransaction) => Promise<T>;
 function hold(): never {
@@ -41,6 +41,21 @@ export function withHeldXpBudgetSupplierRejection<T>(
   return withHeldXpBudgetMutation(prisma,access,request,identity,'finance.supplier_invoice.reject',discover,reject);
 }
 
+// Fixed, non-routed PO decision compositions. Separate fixture principals
+// are intentionally not provisioned by the existing submission/rejector ACL.
+export function withHeldXpBudgetPoAmendmentApproval<T>(
+ prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,
+ identity:string,discover:Discover,approve:Effect<T>,
+) {
+ return withHeldXpBudgetMutation(prisma,access,request,identity,'procurement.po.approve',discover,approve);
+}
+export function withHeldXpBudgetPoCancellation<T>(
+ prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,
+ identity:string,discover:Discover,cancel:Effect<T>,
+) {
+ return withHeldXpBudgetMutation(prisma,access,request,identity,'procurement.po.cancel',discover,cancel);
+}
+
 async function withHeldXpBudgetMutation<T>(
   prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,
   identity:string,command:Command,discover:Discover,effect:Effect<T>,
@@ -60,7 +75,10 @@ async function withHeldXpBudgetMutation<T>(
     `;
     const row = target[0];
     const rejection=command==='finance.supplier_invoice.reject';
-    const requiredRole=rejection?'xp_budget_rejector':'xp_budget_executor';
+    const cancellation=command==='procurement.po.cancel';
+    const amendment=command==='procurement.po.approve';
+    const decision=rejection?'REJECTION':cancellation?'CANCELLATION':amendment?'AMENDMENT_APPROVAL':null;
+    const requiredRole=rejection?'xp_budget_rejector':cancellation?'xp_budget_po_canceller':amendment?'xp_budget_po_amender':'xp_budget_executor';
     if (target.length !== 1 || !row || row.db !== 'erp_xp_budget_'+identity ||
       row.role !== requiredRole || row.session !== row.role || row.marker !== identity ||
       row.version !== '170011' || row.safe !== true ||
@@ -113,22 +131,16 @@ async function withHeldXpBudgetMutation<T>(
       const report = await new CostControlService(prisma, access).readHeldBudgetCategoryExposure(tx, auth, projectId);
       return enforceD02AfterHeldSubmission(scope, snapshot, report, projectId);
     }));
-    const beforeReservationEvidence=rejection?await readReservations():[];
+    const beforeReservationEvidence=decision?await readReservations():[];
     const result = await effect(scope);
-    // Rejection must release only reservation, never recognized actual or
-    // approved commitment, and must not introduce exposure in another category.
+    // Both numerical and domain evidence are read after the real mutation;
+    // an invalid terminal decision, new exposure, or changed budget rolls
+    // back the approval/cancellation, audit, CAS and writer scope together.
     const reservationEvidence = command === 'finance.client_invoice.submit' ? [] : await readReservations();
-    if(rejection)for(const prior of beforeReservationEvidence){
-      const after=reservationEvidence.find(x=>x.projectId===prior.projectId);
-      if(!after||after.approvedBudget!==prior.approvedBudget||after.recognizedActual!==prior.recognizedActual||
-         after.remainingCommitment!==prior.remainingCommitment||after.categories.length!==prior.categories.length||
-         new Prisma.Decimal(after.pendingReservation).greaterThan(prior.pendingReservation)||
-         prior.categories.some(c=>{const next=after.categories.find(x=>x.category===c.category);return !next||
-           next.approvedBudget!==c.approvedBudget||next.recognizedActual!==c.recognizedActual||
-           next.remainingCommitment!==c.remainingCommitment||new Prisma.Decimal(next.pendingReservation).greaterThan(c.pendingReservation);}))hold();
-    }
+    if(decision&&!validD02DecisionTransition(beforeReservationEvidence,reservationEvidence,decision))hold();
     return { result, budgetEvidence: receipt.evidence, beforeReservationEvidence, reservationEvidence, transactionId: receipt.transactionId,
       writerFenceOpened: true as const, completeBudgetAvailability: false as const, runtimeAdmission: false as const };
   });
 }
+
 

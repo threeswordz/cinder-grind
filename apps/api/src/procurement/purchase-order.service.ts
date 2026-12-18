@@ -11,7 +11,7 @@ import { NumberSequenceService } from '../administration/number-sequence.service
 import { APPROVAL_STATE, ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
-import { withHeldXpBudgetSubmission } from './xp-budget-held-submission';
+import { withHeldXpBudgetSubmission, withHeldXpBudgetPoAmendmentApproval } from './xp-budget-held-submission';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { bindXpApprovalSource, bindXpConsolidatedPoApprovalSource } from '../authorization/xp-approval-binding';
 import { assertXpPoCommercial } from './xp-po-commercial';
@@ -989,20 +989,23 @@ export class PurchaseOrderService {
   // have the same canonical scope; consolidated families remain held.
   submitHeldXpBudget(context: AuditContext, orderId: string, workflowCode: string, identity: string) {
     return withHeldXpBudgetSubmission(this.prisma, this.access, context.auth, identity, 'procurement.po.submit',
-      async ({tx, auth}) => {
-        const order = await tx.purchaseOrder.findFirst({where:{id:orderId,companyId:auth.companyId,scopeKind:'SINGLE_PROJECT'}});
-        assertLegacyHeader(order);
-        const family = await tx.purchaseOrder.findMany({
-          where:{companyId:auth.companyId,poNumber:order.poNumber},
-          select:{projectId:true,scopeKind:true,lines:{select:{allocationCompanyId:true,allocationProjectId:true}}},
-        });
-        if (!family.length || family.some(r => r.projectId !== order.projectId || r.scopeKind !== 'SINGLE_PROJECT' ||
-            r.lines.some(l => l.allocationCompanyId !== null || l.allocationProjectId !== null))) {
-          throw new ConflictException({code:'XP_BUDGET_PO_FAMILY_SCOPE_HOLD',detail:'Protected submission requires the entire single-Project family.'});
-        }
-        return [order.projectId];
-      },
+      scope=>this.heldPoFamilyProjects(scope,orderId),
       ({tx, auth}) => this.submitInTransaction(tx, {...context, auth}, orderId, workflowCode));
+  }
+
+  async heldPoFamilyProjects(scope: import('../authorization/xp-authority-transaction').XpAuthorityReadTransaction,orderId:string) {
+    const {tx,auth}=scope;
+    const order = await tx.purchaseOrder.findFirst({where:{id:orderId,companyId:auth.companyId,scopeKind:'SINGLE_PROJECT'}});
+    assertLegacyHeader(order);
+    const family = await tx.purchaseOrder.findMany({
+      where:{companyId:auth.companyId,poNumber:order.poNumber},
+      select:{projectId:true,scopeKind:true,lines:{select:{allocationCompanyId:true,allocationProjectId:true}}},
+    });
+    if (!family.length || family.some(r => r.projectId !== order.projectId || r.scopeKind !== 'SINGLE_PROJECT' ||
+        r.lines.some(l => l.allocationCompanyId !== null || l.allocationProjectId !== null))) {
+      throw new ConflictException({code:'XP_BUDGET_PO_FAMILY_SCOPE_HOLD',detail:'Protected PO command requires the entire single-Project family.'});
+    }
+    return [order.projectId];
   }
 
   private async submitInTransaction(tx: Prisma.TransactionClient, context: AuditContext, orderId: string, workflowCode: string) {
@@ -1242,7 +1245,31 @@ export class PurchaseOrderService {
   // Internal candidate entry, not registered on the legacy HTTP controller.
   // Consolidated scope remains held by the canonical binder. No new grant.
   async decideXp(context: AuditContext, orderId: string, action: XpApprovalAction, comment?: string) {
-    return withXpAuthorityRead(this.prisma, context.auth, async (scope) => {
+    return withXpAuthorityRead(this.prisma, context.auth, scope=>this.decideXpInTransaction(context,orderId,action,comment,scope));
+  }
+
+  // Actual final amendment approval; a non-final workflow step is rejected
+  // and rolled back, as are first approvals and ambiguous family lineages.
+  approveHeldXpBudgetAmendment(context:AuditContext,orderId:string,identity:string,comment?:string) {
+    return withHeldXpBudgetPoAmendmentApproval(this.prisma,this.access,context.auth,identity,
+      scope=>this.heldPoFamilyProjects(scope,orderId),async scope=>{
+        const {tx,auth}=scope;
+        const source=await tx.purchaseOrder.findFirst({where:{companyId:auth.companyId,id:orderId,scopeKind:'SINGLE_PROJECT'},
+          include:{approvalInstance:true,nextRevision:{select:{id:true}}}});
+        if(!source||source.revisionNo<1||source.cancelledAt||source.nextRevision||
+          source.approvalInstance?.approvalState!=='SUBMITTED'||
+          !await tx.purchaseOrder.findFirst({where:{companyId:auth.companyId,poNumber:source.poNumber,
+            revisionNo:{lt:source.revisionNo},cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}},select:{id:true}})){
+          throw new ConflictException({code:'XP_BUDGET_AMENDMENT_SOURCE_HOLD'});
+        }
+        const result=await this.decideXpInTransaction(context,orderId,'APPROVE',comment,scope);
+        if(result.lifecycleState!=='APPROVED')throw new ConflictException({code:'XP_BUDGET_FINAL_AMENDMENT_APPROVAL_REQUIRED'});
+        return result;
+      });
+  }
+
+  private async decideXpInTransaction(context:AuditContext,orderId:string,action:XpApprovalAction,comment:string|undefined,
+    scope:import('../authorization/xp-authority-transaction').XpAuthorityReadTransaction) {
       const {tx,auth}=scope;
       const bound=await bindXpApprovalSource(scope,this.access,'PURCHASE_ORDER',orderId,action);
       const effective={...context,auth};
@@ -1265,7 +1292,6 @@ export class PurchaseOrderService {
         action:action==='APPROVE'?'APPROVAL_APPROVE':'APPROVAL_REJECT',
         newValues:{approvalInstanceId:instance.id,approvalState:instance.approvalState}},tx);
       return this.getOrder(auth,order.id,tx);
-    });
   }
 
   // Internal only. Not registered on a controller. The database allocation
@@ -2196,3 +2222,4 @@ export class PurchaseOrderService {
     });
   }
 }
+
