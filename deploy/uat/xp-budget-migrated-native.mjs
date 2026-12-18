@@ -92,6 +92,12 @@ try {
     const categoryOver=await extra('XP-D02-CATEGORY-OVER',400,mapped);
     const projectOver=await extra('XP-D02-PROJECT-OVER',900,mapped);
     const unmapped=await extra('XP-D02-UNMAPPED',1,{});
+    // Real Finance domain rejection retained as historical evidence before
+    // executor provisioning. It must not become spendable merely from a state
+    // label: the protected reader corroborates the exact approval action.
+    const rejectedHistory=await extra('XP-D02-REJECTED-HISTORY',400,mapped);
+    await supplierFinance.submit(ctx(buyer),rejectedHistory.id,sw.workflowCode,randomUUID());
+    await supplierFinance.reject(ctx(f.buyerChecker.auth),rejectedHistory.id,randomUUID(),'Independent synthetic rejection');
     const linkedPending=await extra('XP-D02-LINKED',25,mapped,{purchaseOrderLineId:approvedLine.id});
     // Persist a linked reservation on the financially locked PO; its remaining commitment covers it.
     await supplierFinance.submit(ctx(buyer),linkedPending.id,sw.workflowCode,randomUUID());
@@ -125,7 +131,7 @@ try {
       createKey:randomUUID(),lines:[{description:'Synthetic invoice',amount:new Prisma.Decimal(50)}]});
     writeFileSync(evidenceFile,JSON.stringify({buyerSession:f.buyer.session.sessionToken,
       outsiderSession:f.outsider.session.sessionToken,company:f.company.id,project:f.project.id,unassigned:f.unassigned.id,
-      originalPo:eligible.id,po:draft.id,invoice:invoice.id,supplier:supplier.id,categoryOver:categoryOver.id,projectOver:projectOver.id,unmapped:unmapped.id,linkedPending:linkedPending.id,missingBudget:missingBudget.id,poWorkflow:f.poWorkflow.workflowCode,invoiceWorkflow:fw.workflowCode,supplierWorkflow:sw.workflowCode}),{mode:0o600});
+      originalPo:eligible.id,po:draft.id,invoice:invoice.id,supplier:supplier.id,categoryOver:categoryOver.id,projectOver:projectOver.id,unmapped:unmapped.id,rejectedHistory:rejectedHistory.id,linkedPending:linkedPending.id,missingBudget:missingBudget.id,poWorkflow:f.poWorkflow.workflowCode,invoiceWorkflow:fw.workflowCode,supplierWorkflow:sw.workflowCode}),{mode:0o600});
     console.log('XP_BUDGET_MIGRATED_SEED_PASS');
   } else {
     assert.equal(process.argv[2],'exercise');
@@ -204,6 +210,10 @@ try {
     assert.deepEqual(sup.budgetEvidence.costExposure,inv.budgetEvidence.costExposure);
     assert.equal(sup.reservationEvidence[0].pendingReservation,'15');
     assert.equal(sup.reservationEvidence[0].exposure,'275');
+    const historical=await owner.supplierInvoice.findUniqueOrThrow({where:{id:e.rejectedHistory},include:{approvalInstance:true}});
+    assert.equal(historical.state,'REJECTED');assert.equal(historical.approvalInstance.approvalState,'REJECTED');
+    assert.equal(await owner.approvalAction.count({where:{approvalInstanceId:historical.approvalInstanceId,action:'REJECT',actionByUserId:historical.rejectedByUserId}}),1);
+    assert.equal(historical.totalAmount.toFixed(),'400');
     const beforeRejectedVersion=await version(),beforeRejectedReceipts=await receipts();
     for(const [invoiceId,code,detail] of [[e.categoryOver,'XP_BUDGET_D02_LIMIT_EXCEEDED','category'],[e.projectOver,'XP_BUDGET_D02_LIMIT_EXCEEDED','Project'],[e.unmapped,'XP_BUDGET_D02_SOURCE_HOLD','mapping']]){
       const rejectedKey=randomUUID();
@@ -232,3 +242,4 @@ try {
     console.log(JSON.stringify({status:'XP_BUDGET_MIGRATED_SUBMISSION_PASS',migrations:migrations[0].n,finance:true,supplierInvoice:true,costExposure:true,d02BoundedReservation:true,categoryAndProjectDenial:true,linkedNoDoubleCount:true,procurement:true,sharedApproval:true,protectedOrdinaryDenials:true,rollback:true,completeBudgetAvailability:false,runtimeAdmission:false,productionAuthorized:false}));
   }
 } finally { await Promise.all(clients.map(db=>db.$disconnect())); }
+
