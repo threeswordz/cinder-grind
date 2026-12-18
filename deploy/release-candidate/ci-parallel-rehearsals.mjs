@@ -1,3 +1,4 @@
+import {allowanceMigration,assertAllowanceRehearsalEvidence} from './hr-allowance-release-contract.mjs';
 import {assertXpBillingRehearsalEvidence,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
 import {assertSuccessorReleaseEvidence,migrationBlobs} from './successor-release-preflight.mjs';
 // CI-only controlled two-lane rehearsal scheduler. Every historical release
@@ -154,7 +155,9 @@ export async function main() {
       assertSuccessorReleaseEvidence(proof);
       const requiresXpBilling=Object.keys(xpBillingMigrationBlobs)
         .some(n=>delta.includes('apps/api/prisma/migrations/'+n+'/migration.sql'));
-      assertXpBillingRehearsalEvidence(proof,git(['rev-parse','HEAD^{tree}']),requiresXpBilling);
+      const tree=git(['rev-parse','HEAD^{tree}']);
+      assertXpBillingRehearsalEvidence(proof,tree,requiresXpBilling);
+      assertAllowanceRehearsalEvidence(proof,tree,delta.includes('apps/api/prisma/migrations/'+allowanceMigration+'/migration.sql'));
     }
     completed=true;
   } finally {

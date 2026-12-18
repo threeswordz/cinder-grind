@@ -1,3 +1,4 @@
+import {verifyAllowanceHistoricalIncrement} from './hr-allowance-historical.mjs';
 import {verifyXpBillingHistoricalIncrement} from './xp-billing-historical.mjs';
 import {verifySuccessorHistoricalIncrement} from './successor-release-preflight.mjs';
 import {assertSs16AppliedHistory} from './ss16-release-contract.mjs';
@@ -86,6 +87,7 @@ async function snapshot(before) {
   const equipment=await verifyEquipmentHistoricalIncrement(db,before?.migrations);
   const hrAccounting=await verifySuccessorHistoricalIncrement(db,before?.migrations,process.env.HR_ACCOUNTING_SUCCESSOR_UPGRADE==='YES');
   const xpBilling=await verifyXpBillingHistoricalIncrement(db,before,process.env.XP_BILLING_SCHEMA_UPGRADE==='YES');
+  const allowance=await verifyAllowanceHistoricalIncrement(db,before,process.env.HR_ALLOWANCE_SCHEMA_UPGRADE==='YES');
   const tables = await db.$queryRaw`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations' ORDER BY tablename`;
   const catalog = await db.permission.findMany({where:{id:{in:knownCatalog.map(p=>p.id)}}});
   const present = catalog.map(p=>p.id).sort();
@@ -147,7 +149,7 @@ async function snapshot(before) {
     hashes[name]=row;
   }
   const migrations=await db.$queryRaw`SELECT migration_name,checksum FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`;
-  return {tables:hashes,columns,catalogPresent:present,migrations,equipmentPresent:equipment.present,hrAccountingPresent:hrAccounting.present,xpBilling};
+  return {tables:hashes,columns,catalogPresent:present,migrations,equipmentPresent:equipment.present,hrAccountingPresent:hrAccounting.present,xpBilling,allowance};
 }
 
 async function service(){
@@ -171,7 +173,7 @@ try {
       after.tables,
       process.env.HR_SCHEMA_UPGRADE === 'YES',
       process.env.HR_DOCUMENT_SCHEMA_UPGRADE === 'YES',
-      stockCountApproved, materialRequestApproved,materialPlanApproved,planIssueApproved,siteIssueApproved,receivingApproved,transferApproved,physicalApproved,materialUomApproved,materialUomEffectApproved,materialUomStageCApproved,fm02Approved,successors.pur07,after.equipmentPresent,process.env.SS16_SCHEMA_UPGRADE==='YES',after.hrAccountingPresent,after.xpBilling,
+      stockCountApproved, materialRequestApproved,materialPlanApproved,planIssueApproved,siteIssueApproved,receivingApproved,transferApproved,physicalApproved,materialUomApproved,materialUomEffectApproved,materialUomStageCApproved,fm02Approved,successors.pur07,after.equipmentPresent,process.env.SS16_SCHEMA_UPGRADE==='YES',after.hrAccountingPresent,after.xpBilling,after.allowance,
       );
     }
     for(const migration of before.migrations)assert.deepEqual(after.migrations.find(m=>m.migration_name===migration.migration_name),migration);

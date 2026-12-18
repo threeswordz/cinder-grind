@@ -38,3 +38,16 @@ export function verifyAllowanceCandidateSource(){
  assert.equal(git('hash-object',migrationPath),allowanceMigrationBlob);
  return verifyAllowanceMigration(readFileSync(migrationPath));
 }
+
+export function verifyAllowanceMigrationSource(names,expectedNew,read=readFileSync){
+ const selected=names.filter(n=>n===allowanceMigration);
+ assert.equal(selected.length,expectedNew?1:0,'Missing, duplicate or unexpected HR allowance migration');
+ if(expectedNew)verifyAllowanceMigration(read(migrationPath));
+}
+export function assertAllowanceRehearsalEvidence(evidence,expectedTree,requiresLayer){
+ const selected=evidence.migrationNames?.filter(n=>n===allowanceMigration)??[];
+ assert.equal(selected.length,requiresLayer?1:0,'Unexpected or missing allowance rehearsal migration');
+ if(!requiresLayer){assert.equal(evidence.hrAllowance,undefined,'Unexpected allowance receipt');return;}
+ assert.match(expectedTree,/^[a-f0-9]{40}$/);
+ assert.deepEqual(evidence.hrAllowance,{releaseTree:expectedTree,migrationBlob:allowanceMigrationBlob,historicalPreservation:'PASS',rollbackAbsence:'PASS'},'Exact HR allowance historical/rollback receipt required');
+}
