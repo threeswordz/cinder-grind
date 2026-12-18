@@ -79,6 +79,14 @@ const models=[
   "supplier_invoice_items"
  ],
  [
+  "clientInvoice",
+  "client_invoices"
+ ],
+ [
+  "clientInvoiceItem",
+  "client_invoice_items"
+ ],
+ [
   "payment",
   "payments"
  ],

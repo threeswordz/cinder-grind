@@ -76,12 +76,20 @@ const db=new PrismaClient();
 })().catch(()=>{console.error('HR_PERIOD_CI_PRISMA_IDENTITY_HOLD');process.exitCode=1;}).finally(()=>db.$disconnect());
 NODE
 )
-pnpm prisma:migrate:deploy
+# Prove the exact source delta before installing the predecessor schema.
+node --test deploy/release-candidate/hr-allowance-release-contract.test.mjs
+node --input-type=module -e "import {verifyAllowanceCandidateSource} from './deploy/release-candidate/hr-allowance-release-contract.mjs'; verifyAllowanceCandidateSource()"
+mkdir -p "$tmp/predecessor"
+git archive 1e2d03519020226aa3b28cc56ede1545df47f36a apps/api/prisma | tar -x -C "$tmp/predecessor"
+pnpm --filter @construction-erp/api exec prisma migrate deploy --schema "$tmp/predecessor/apps/api/prisma/schema.prisma"
+export HR_ALLOWANCE_UPGRADE_PROOF=YES HR_ALLOWANCE_CI_CONTAINER="$cid"
 [[ "$(sql "SELECT (SELECT count(*) FROM public.companies)||'|'||(SELECT count(*) FROM public.users)")" == '0|0' ]] || die HR_PERIOD_CI_NONEMPTY
 [[ "$(sql 'SELECT count(*) FROM public.employees')" == 0 ]] || die HR_PERIOD_CI_NONEMPTY
 node --test deploy/uat/hr-allowance-upgrade-evidence.test.mjs
 node --test apps/api/src/hr/hr-payroll-confirmed-monthly-allowances.test.mjs
 node --test --test-reporter=tap apps/api/src/hr/hr-payroll-period-native-r15.test.mjs | tee "$tmp/test.log"
+grep -Fq 'HR_DEC049_POPULATED_UPGRADE_NATIVE_PASS' "$tmp/test.log" &&
+grep -Fq 'HR_DEC049_ENCRYPTED_RECOVERY_NATIVE_PASS' "$tmp/test.log" &&
 grep -Fq 'HR_DEC049_RETAINED_ALLOWANCE_NATIVE_PASS' "$tmp/test.log" &&
 grep -Fq 'HR_PAYROLL_R15_OWNED_PERIOD_NATIVE_PASS' "$tmp/test.log" &&
 grep -Fxq '# pass 1' "$tmp/test.log" && grep -Fxq '# fail 0' "$tmp/test.log" &&

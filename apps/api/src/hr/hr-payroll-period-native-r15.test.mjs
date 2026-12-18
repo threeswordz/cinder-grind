@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import {randomUUID,randomBytes} from 'node:crypto';
 import {createRequire} from 'node:module';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {captureAllowanceSnapshot,assertAllowanceSnapshotUpgrade} from '../../../../deploy/uat/hr-allowance-upgrade-evidence.mjs';
+import {verifyAllowanceCandidateSource} from '../../../../deploy/release-candidate/hr-allowance-release-contract.mjs';
 import test from 'node:test';
 
 // Owned hosted loopback stage only; never a retained database or actual HR grant.
@@ -30,9 +34,9 @@ const start='2026-12-01',day=date(start);
 const flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false,postingAuthorized:false};
 const receipt=id=>({state:'SYNTHETIC_SOURCE_SNAPSHOT',requestId:id,...flags});
 const db=new PrismaClient();
-async function admit(tx){
+async function admit(tx,expectedIdentity=identity){
  const rows=await tx.$queryRaw`SELECT current_database() AS name,current_user AS role,current_setting('erp_ci.identity',true) AS identity,current_setting('server_version_num') AS version,host(inet_server_addr()) AS host,inet_server_port() AS port`;
- assert.deepEqual(rows,[{name,role:'erp_ci',identity,version:'170011',host:'127.0.0.1',port:55432}],'HR_PAYROLL_NATIVE_IDENTITY_HOLD');
+ assert.deepEqual(rows,[{name:'erp_hr_payroll_r15_'+expectedIdentity,role:'erp_ci',identity:expectedIdentity,version:'170011',host:'127.0.0.1',port:55432}],'HR_PAYROLL_NATIVE_IDENTITY_HOLD');
 }
 
 test('owned PostgreSQL canonical HR period source journey, read-only custody and denial',async()=>{
@@ -101,6 +105,18 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
    const actual=await tx.hrActualOvertimeEvidence.create({data:{companyId:company.id,revisionId:o.revisionId,workDate:day,actorUserId:actor.id,requestedMinutes:90,actualMinutes:0,attendancePins:[pin],selectedIntervals:[]}});
    return {company,foreign,actor,outsider,project,approvalWorkflow,checker,step,ot,leave,attendance,missing,foreignEmployee,l,pin,officePin,actualId:actual.id};
   },{isolationLevel:'Serializable',timeout:30000});
+  // The affected hosted lane actually seeded the exact integrated predecessor.
+  // Migrate forward only after the committed historical graph is captured.
+  const upgradeProof=process.env.HR_ALLOWANCE_UPGRADE_PROOF==='YES';
+  if(upgradeProof){
+   const checksum=verifyAllowanceCandidateSource();
+   const before=await captureAllowanceSnapshot(db,admit);
+   try{execFileSync('pnpm',['prisma:migrate:deploy'],{cwd:fileURLToPath(new URL('../../../../',import.meta.url)),stdio:'pipe'});}
+   catch{throw Error('HR_ALLOWANCE_FORWARD_MIGRATION_HOLD');}
+   const after=await captureAllowanceSnapshot(db,admit);
+   assertAllowanceSnapshotUpgrade(before,after,checksum);
+   console.log('HR_DEC049_POPULATED_UPGRADE_NATIVE_PASS');
+  }
   // Explicit synthetic fixture authority, backed by same-transaction actor and employee readback.
   // Not an approved payroll role/category matrix or session/grant proof.
   const employees=new Set([f.ot.id,f.leave.id,f.attendance.id,f.missing.id]);
@@ -165,6 +181,39 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   const wrongKey=new HrPrivateCrypto(()=>({HR_PRIVATE_KEYS:JSON.stringify({fixture:randomBytes(32).toString('base64')}),HR_PRIVATE_ACTIVE_KEY_ID:'fixture'}));
   const wrong=createOwnedMonthlyAllowanceCalculation(db,identity,wrongKey,company,employee,member);
   assert.equal((await wrong(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD');
+  if(upgradeProof){
+   const cid=process.env.HR_ALLOWANCE_CI_CONTAINER??'';
+   assert.match(cid,/^[a-f0-9]{64}$/);
+   assert.equal(execFileSync('docker',['inspect','--format','{{index .Config.Labels "erp.ci.owner"}}',cid],{encoding:'utf8'}).trim(),identity);
+   const recoveredIdentity=randomBytes(16).toString('hex');
+   const recoveredName='erp_hr_payroll_r15_'+recoveredIdentity;
+   // The dump remains inside the owned ephemeral container. Neither private
+   // key nor database row contents are printed or written to CI artifacts.
+   const archive='/tmp/hr-allowance-'+identity+'.dump';
+   const pg=(program,args)=>{
+    try{execFileSync('docker',['exec','-e','PGPASSWORD',cid,program,...args],{env:{...process.env,PGPASSWORD:decodeURIComponent(url.password)},stdio:'pipe'});}
+    catch{throw Error('HR_ALLOWANCE_OWNED_RECOVERY_HOLD');}
+   };
+   const connection=['-h','127.0.0.1','-p','55432','-U','erp_ci','-w'];
+   const original=await captureAllowanceSnapshot(db,admit);
+   pg('pg_dump',[...connection,'-Fc','-f',archive,'-d',name]);
+   pg('psql',[...connection,'-X','-v','ON_ERROR_STOP=1','-d',name,'-c','CREATE DATABASE "'+recoveredName+'" TEMPLATE template0']);
+   pg('psql',[...connection,'-X','-v','ON_ERROR_STOP=1','-d',name,'-c','ALTER DATABASE "'+recoveredName+'" SET erp_ci.identity TO \''+recoveredIdentity+'\'']);
+   pg('pg_restore',[...connection,'--exit-on-error','-d',recoveredName,archive]);
+   const recoveredUrl=new URL(url);recoveredUrl.pathname='/'+recoveredName;
+   const recoveredDb=new PrismaClient({datasources:{db:{url:recoveredUrl.href}}});
+   try{
+    const recoveredAdmit=tx=>admit(tx,recoveredIdentity);
+    assert.deepEqual(await captureAllowanceSnapshot(recoveredDb,recoveredAdmit),original,'Restored historical or encrypted source fingerprint drift');
+    const recover=createOwnedMonthlyAllowanceCalculation(recoveredDb,recoveredIdentity,allowanceCrypto,company,employee,member);
+    assert.deepEqual(await recover(f.actor.id,selected,payPeriod),computed);
+    const recoverWrong=createOwnedMonthlyAllowanceCalculation(recoveredDb,recoveredIdentity,wrongKey,company,employee,member);
+    assert.equal((await recoverWrong(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD');
+    assert.equal((await recover(f.outsider.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_DENIED');
+    await assert.rejects(recoveredDb.$executeRaw`UPDATE public.hr_payroll_allowance_sources SET ciphertext='changed' WHERE id=${retained.sourceId}::uuid`,/HR_ALLOWANCE_SOURCE_IMMUTABLE/);
+    console.log('HR_DEC049_ENCRYPTED_RECOVERY_NATIVE_PASS');
+   }finally{await recoveredDb.$disconnect();}
+  }
   await assert.rejects(db.$executeRaw`UPDATE public.hr_payroll_allowance_sources SET ciphertext='changed' WHERE id=${retained.sourceId}::uuid`,/HR_ALLOWANCE_SOURCE_IMMUTABLE/);
   await assert.rejects(db.$executeRaw`DELETE FROM public.hr_payroll_allowance_sources WHERE id=${retained.sourceId}::uuid`,/HR_ALLOWANCE_SOURCE_IMMUTABLE/);
   await seedSource(f.leave,1,'PICKUP_DRIVER',[{earnedMonth:'2026-11',kind:'TELEPHONE',payoutId:randomUUID()}]);

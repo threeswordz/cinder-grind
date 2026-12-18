@@ -11,6 +11,7 @@ import { NumberSequenceService } from '../administration/number-sequence.service
 import { APPROVAL_STATE, ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { withHeldXpBudgetSubmission } from './xp-budget-held-submission';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { bindXpApprovalSource, bindXpConsolidatedPoApprovalSource } from '../authorization/xp-approval-binding';
 import { assertXpPoCommercial } from './xp-po-commercial';
@@ -980,8 +981,31 @@ export class PurchaseOrderService {
     orderId: string,
     workflowCode: string,
   ) {
-    return this.prisma.$transaction(
-      async (tx) => {
+    return this.prisma.$transaction(tx => this.submitInTransaction(tx, context, orderId, workflowCode),
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  // Held single-Project submission only. Every historical family member must
+  // have the same canonical scope; consolidated families remain held.
+  submitHeldXpBudget(context: AuditContext, orderId: string, workflowCode: string, identity: string) {
+    return withHeldXpBudgetSubmission(this.prisma, this.access, context.auth, identity, 'procurement.po.submit',
+      async ({tx, auth}) => {
+        const order = await tx.purchaseOrder.findFirst({where:{id:orderId,companyId:auth.companyId,scopeKind:'SINGLE_PROJECT'}});
+        assertLegacyHeader(order);
+        const family = await tx.purchaseOrder.findMany({
+          where:{companyId:auth.companyId,poNumber:order.poNumber},
+          select:{projectId:true,scopeKind:true,lines:{select:{allocationCompanyId:true,allocationProjectId:true}}},
+        });
+        if (!family.length || family.some(r => r.projectId !== order.projectId || r.scopeKind !== 'SINGLE_PROJECT' ||
+            r.lines.some(l => l.allocationCompanyId !== null || l.allocationProjectId !== null))) {
+          throw new ConflictException({code:'XP_BUDGET_PO_FAMILY_SCOPE_HOLD',detail:'Protected submission requires the entire single-Project family.'});
+        }
+        return [order.projectId];
+      },
+      ({tx, auth}) => this.submitInTransaction(tx, {...context, auth}, orderId, workflowCode));
+  }
+
+  private async submitInTransaction(tx: Prisma.TransactionClient, context: AuditContext, orderId: string, workflowCode: string) {
         const order = await tx.purchaseOrder.findFirst({
           where: {
             id: orderId,
@@ -1080,9 +1104,6 @@ export class PurchaseOrderService {
           ...updated,
           lifecycleState: approvalInstance.approvalState,
         };
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
   }
 
   async approve(
