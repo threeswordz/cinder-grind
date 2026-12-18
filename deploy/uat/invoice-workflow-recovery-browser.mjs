@@ -66,7 +66,7 @@ async function select(label,value,index=0){
 const has=async text=>(await call('text')).includes(text);
 const seen=text=>until(()=>has(text),'Missing rendered '+text);
 const state=()=>call('state');
-const idle=()=>until(async()=>{const d=await call('diagnostics');if(d.transportError)throw Error(d.transportError);return d.queries.every(q=>q.fetch==='idle');},'Queries did not settle');
+const idle=()=>until(async()=>{const d=await call('diagnostics');if(d.transportError)throw Error(d.transportError);return d.renderedMount&&d.queries.some(q=>q.status==='success')&&d.queries.every(q=>q.fetch==='idle');},'Current mount and queries did not settle');
 const count=label=>call('buttonCount',label);
 try{
  await vite.listen();
@@ -122,15 +122,28 @@ try{
   console.log('INVOICE_WORKFLOW_RECOVERY_BROWSER_PASS '+kind+' '+action);
  }
 
+ // Re-resolve the visible creation control and dispatch only actual pointer
+ // events. A layout change between scroll/hit-test and dispatch can move
+ // the target; never insert text unless the exact current input has focus.
+ const focusInput=async label=>{
+  for(let attempt=0;attempt<3;attempt++){
+   await click('input',label);
+   const end=Date.now()+750;
+   while(Date.now()<end){
+    if(await call('inputFocused',label))return;
+    await sleep(80);
+   }
+  }
+  throw Error(label+' did not receive pointer focus '+JSON.stringify(await call('diagnostics')));
+ };
  const createWithLostResponse=async()=>{
   await call('start','client','create');
   await idle();
-  await click('input','Line 1 description');
-  await until(()=>call('inputFocused','Line 1 description'),'Description input did not receive pointer focus');
+  await seen('Create Draft Client Invoice');
+  await focusInput('Line 1 description');
   await send('Input.insertText',{text:'New client draft'});
   await until(async()=>await call('inputValue','Line 1 description')==='New client draft','Description input readback mismatch');
-  await click('input','Line 1 amount');
-  await until(()=>call('inputFocused','Line 1 amount'),'Amount input did not receive pointer focus');
+  await focusInput('Line 1 amount');
   await send('Input.insertText',{text:'37.25'});
   await until(async()=>await call('inputValue','Line 1 amount')==='37.25','Amount input readback mismatch');
   await call('mode','lost');
