@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
+import { AuditService } from '../audit/audit.service';
+import { SyntheticLedgerService } from './synthetic-ledger.service';
+import { settlementBatchCommandPin } from './settlement-batch-command';
 import type { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -306,6 +309,75 @@ export async function reviewPersistedSyntheticSettlementJournalBatch(
       reviewPin, draftCount: pins.length, ...summary,
       bankSettlementVerified: false as const, postingAuthorized: false as const, journalPosted: false as const,
     };
+  });
+}
+
+type SettlementDraftSave = Readonly<{
+  fixture: Fixture;
+  draftId: string;
+  expectedVersion: number;
+  expectedBoundaryReviewPin: string;
+}>;
+
+const saveBatchHold = (): never => { throw Error('SYNTHETIC_SETTLEMENT_BATCH_SAVE_HOLD'); };
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** Actual atomic, append-only GL draft preparation from persisted approved
+ * AP/AR source evidence. No caller-supplied journal amounts, no posting and
+ * no bank clearance assertion. A stale source, scope, period or revision
+ * aborts the entire batch including SAVE audit rows. Test-only composition. */
+export async function saveCurrentSyntheticSettlementJournalBatch(
+  prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
+  projectId: string, selection: LedgerSelection, entries: readonly SettlementDraftSave[],
+) {
+  if (process.env.NODE_ENV !== 'test' || !uuid.test(projectId) ||
+      !Array.isArray(entries) || entries.length < 1 || entries.length > maxBatchPayments) return saveBatchHold();
+  const selectedPeriod = Object.freeze({...selection});
+  const paymentIds = new Set<string>(), draftIds = new Set<string>();
+  const selected = entries.map(e => {
+    if (!e || !uuid.test(e.draftId) || !Number.isSafeInteger(e.expectedVersion) ||
+        e.expectedVersion < 0 || e.expectedVersion >= 2147483647 ||
+        !/^[0-9a-f]{64}$/.test(e.expectedBoundaryReviewPin)) return saveBatchHold();
+    const pinned = pinSettlementFixture(request,e.fixture);
+    if (!uuid.test(pinned.paymentId) || pinned.projectId !== projectId ||
+        paymentIds.has(pinned.paymentId) || draftIds.has(e.draftId)) return saveBatchHold();
+    paymentIds.add(pinned.paymentId); draftIds.add(e.draftId);
+    return {...e,pinned};
+  }).sort((a,b)=>a.pinned.paymentId.localeCompare(b.pinned.paymentId));
+  return withXpAuthorityRead(prisma,request,async scope => {
+    const {tx,auth}=scope;
+    if (!auth.permissions.includes('accounting.synthetic.draft')) return saveBatchHold();
+    const commandPin=settlementBatchCommandPin(auth.companyId,auth.userId,projectId,selectedPeriod.periodId,selectedPeriod.fixturePostingDate,
+      selected.map(({pinned,draftId,expectedVersion,expectedBoundaryReviewPin})=>({paymentId:pinned.paymentId,draftId,expectedVersion,expectedBoundaryReviewPin})));
+    const sources=[];
+    // Resolve the complete selected batch before the first write.
+    for (const entry of selected) {
+      const {draft,boundary}=await readFencedSettlementLedger(tx,auth,access,entry.pinned,selectedPeriod);
+      if (boundary.reviewPin !== entry.expectedBoundaryReviewPin) return saveBatchHold();
+      sources.push({entry,draft,boundary});
+    }
+    const receipts=[];
+    for (const {entry,draft,boundary} of sources) {
+      const ledger = new SyntheticLedgerService(prisma,new AuditService(prisma),{
+        companyId:auth.companyId,ruleRevisionId:boundary.ruleRevisionId,projectIds:[projectId],
+      });
+      const saved=await ledger.saveFencedDraft(scope,commandPin,{
+        draftId:entry.draftId,expectedVersion:entry.expectedVersion,
+        command:{sourceEventKey:'SYNTHETIC:'+entry.pinned.paymentId,
+          periodId:boundary.periodId,ruleRevisionId:boundary.ruleRevisionId,postingDate:boundary.fixturePostingDate,
+          lines:draft.lines.map(({accountId,projectId,side,amount})=>({accountId,projectId,side,amount}))},
+      });
+      // Latest retained revision, exact audit and source readback in this tx.
+      const readback=await readFencedPersistedSettlementJournalDraft(tx,auth,access,entry.pinned,selectedPeriod,saved.id);
+      if (readback.review.draftVersion!==saved.version || readback.draft.source.reviewPin!==draft.source.reviewPin) return saveBatchHold();
+      receipts.push({paymentId:entry.pinned.paymentId,draftId:saved.id,draftVersion:saved.version,reviewPin:readback.review.reviewPin});
+    }
+    const summary=reconcileSyntheticSettlementBatchAccounts(sources.map(s=>s.draft));
+    const batchPin=createHash('sha256').update(JSON.stringify([
+      'SYNTHETIC_SETTLEMENT_BATCH_SAVE_V2',commandPin,receipts,summary,
+    ])).digest('hex');
+    return {state:'SYNTHETIC_SETTLEMENT_DRAFT_BATCH_SAVED' as const,reviewPin:batchPin,receipts,...summary,
+      bankSettlementVerified:false as const,postingAuthorized:false as const,journalPosted:false as const};
   });
 }
 

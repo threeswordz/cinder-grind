@@ -13,7 +13,10 @@ import { readXpBudgetSources } from './xp-budget-source-reader';
 import { summarizeXpBudgetSources } from './xp-budget-source-totals';
 import { openHeldBudgetWriterScope } from './xp-budget-writer-scope';
 
-type Command = 'finance.client_invoice.submit' | 'finance.supplier_invoice.submit' | 'procurement.po.submit';
+type SubmissionCommand = 'finance.client_invoice.submit' | 'finance.supplier_invoice.submit' | 'procurement.po.submit';
+type Command = SubmissionCommand | 'finance.supplier_invoice.reject';
+type Discover = (scope: XpAuthorityReadTransaction) => Promise<readonly string[]>;
+type Effect<T> = (scope: XpAuthorityReadTransaction) => Promise<T>;
 function hold(): never {
   throw new ForbiddenException({ code: 'XP_BUDGET_PROTECTED_SUBMISSION_HOLD', detail: 'Protected submission not available.' });
 }
@@ -22,11 +25,25 @@ function hold(): never {
 // command bodies are deliberately restricted to internal draft submission.
 // The first Company fence and live actor/role/session read precede all scope
 // discovery; a failed budget/evidence/ACL/domain check rolls back EVERYTHING.
-export async function withHeldXpBudgetSubmission<T>(
+export function withHeldXpBudgetSubmission<T>(
   prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
-  identity: string, command: Command,
-  discover: (scope: XpAuthorityReadTransaction) => Promise<readonly string[]>,
-  submit: (scope: XpAuthorityReadTransaction) => Promise<T>,
+  identity: string, command: SubmissionCommand, discover: Discover, submit: Effect<T>,
+) {
+  return withHeldXpBudgetMutation(prisma,access,request,identity,command,discover,submit);
+}
+
+// Separate fixture login and fixed command; never grant decision privileges to
+// the original submission executor or expose a new HTTP entry point.
+export function withHeldXpBudgetSupplierRejection<T>(
+  prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,
+  identity:string,discover:Discover,reject:Effect<T>,
+) {
+  return withHeldXpBudgetMutation(prisma,access,request,identity,'finance.supplier_invoice.reject',discover,reject);
+}
+
+async function withHeldXpBudgetMutation<T>(
+  prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,
+  identity:string,command:Command,discover:Discover,effect:Effect<T>,
 ) {
   if (process.env.NODE_ENV !== 'test' || !/^[a-f0-9]{32}$/.test(identity)) hold();
   return withXpAuthorityRead(prisma, request, async scope => {
@@ -42,8 +59,10 @@ export async function withHeldXpBudgetSubmission<T>(
       WHERE r.rolname=current_user AND d.datname=current_database()
     `;
     const row = target[0];
+    const rejection=command==='finance.supplier_invoice.reject';
+    const requiredRole=rejection?'xp_budget_rejector':'xp_budget_executor';
     if (target.length !== 1 || !row || row.db !== 'erp_xp_budget_'+identity ||
-      row.role !== 'xp_budget_executor' || row.session !== row.role || row.marker !== identity ||
+      row.role !== requiredRole || row.session !== row.role || row.marker !== identity ||
       row.version !== '170011' || row.safe !== true ||
       !auth.permissions.includes(command) || !auth.permissions.includes('budget.cost.full_view')) hold();
     const ids = Object.freeze([...(await discover(scope))].sort());
@@ -89,16 +108,27 @@ export async function withHeldXpBudgetSubmission<T>(
       });
       return { affectedProjectIds: affected, value: {...totals,costExposure} };
     });
-    const result = await submit(scope);
-    // Client invoices recognize revenue, not a spending reservation. For the
-    // two spending commands, assess the persisted SUBMITTED rows after domain
-    // write but before commit; a limit failure rolls back the entire command.
-    const reservationEvidence = command === 'finance.client_invoice.submit' ? [] : await Promise.all(ids.map(async projectId => {
+    const readReservations=()=>Promise.all(ids.map(async projectId => {
       const snapshot = await readXpBudgetSources(scope, ids, checkScope);
       const report = await new CostControlService(prisma, access).readHeldBudgetCategoryExposure(tx, auth, projectId);
       return enforceD02AfterHeldSubmission(scope, snapshot, report, projectId);
     }));
-    return { result, budgetEvidence: receipt.evidence, reservationEvidence, transactionId: receipt.transactionId,
+    const beforeReservationEvidence=rejection?await readReservations():[];
+    const result = await effect(scope);
+    // Rejection must release only reservation, never recognized actual or
+    // approved commitment, and must not introduce exposure in another category.
+    const reservationEvidence = command === 'finance.client_invoice.submit' ? [] : await readReservations();
+    if(rejection)for(const prior of beforeReservationEvidence){
+      const after=reservationEvidence.find(x=>x.projectId===prior.projectId);
+      if(!after||after.approvedBudget!==prior.approvedBudget||after.recognizedActual!==prior.recognizedActual||
+         after.remainingCommitment!==prior.remainingCommitment||after.categories.length!==prior.categories.length||
+         new Prisma.Decimal(after.pendingReservation).greaterThan(prior.pendingReservation)||
+         prior.categories.some(c=>{const next=after.categories.find(x=>x.category===c.category);return !next||
+           next.approvedBudget!==c.approvedBudget||next.recognizedActual!==c.recognizedActual||
+           next.remainingCommitment!==c.remainingCommitment||new Prisma.Decimal(next.pendingReservation).greaterThan(c.pendingReservation);}))hold();
+    }
+    return { result, budgetEvidence: receipt.evidence, beforeReservationEvidence, reservationEvidence, transactionId: receipt.transactionId,
       writerFenceOpened: true as const, completeBudgetAvailability: false as const, runtimeAdmission: false as const };
   });
 }
+

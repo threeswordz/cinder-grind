@@ -38,6 +38,7 @@ import {
   reviewCurrentSyntheticSettlementJournalBatch,
   reviewPersistedSyntheticSettlementJournalDraft,
   reviewPersistedSyntheticSettlementJournalBatch,
+  saveCurrentSyntheticSettlementJournalBatch,
 } from '../accounting/settlement-draft-reader';
 import type { SyntheticSettlementJournalDraft } from '../accounting/settlement-ledger-boundary';
 import { SyntheticLedgerService } from '../accounting/synthetic-ledger.service';
@@ -4178,11 +4179,65 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(revisedBatch.totalDebit, mixed.totalDebit);
       const afterSaves = [before[0], before[1] + 4];
       assert.deepEqual(await journalCount(), afterSaves);
+      // The next coherent batch now persists its own draft lines directly
+      // from the current approved AP/AR sources, in one transaction.
+      const commands = await Promise.all([
+        {fixture: payableFixture, expectedVersion: 1},
+        {fixture: entries[1]!.fixture, expectedVersion: 3},
+      ].map(async entry => ({...entry, draftId: randomUUID(),
+        expectedBoundaryReviewPin: (await readSyntheticSettlementLedgerBoundary(prisma, access, batchAuth, entry.fixture, selection)).reviewPin
+      })));
+      commands.sort((a,b)=>a.fixture.paymentId.localeCompare(b.fixture.paymentId));
+      const batchSave = (input=commands, actor=batchAuth) =>
+        saveCurrentSyntheticSettlementJournalBatch(prisma,access,actor,project.id,selection,input);
+      const draftSaveAuditCount=()=>prisma.auditLog.count({where:{companyId:company.id,entityType:'GL_SYNTHETIC_DRAFT',action:'SAVE'}});
+      const saveAuditBefore=await draftSaveAuditCount();
+      await assert.rejects(()=>batchSave([commands[0]!,{...commands[1]!,expectedVersion:commands[1]!.expectedVersion+1}]));
+      assert.deepEqual(await journalCount(),afterSaves);
+      assert.equal(await draftSaveAuditCount(),saveAuditBefore);
+      await assert.rejects(()=>batchSave([commands[0]!,{...commands[1]!,expectedBoundaryReviewPin:'0'.repeat(64)}]),/BATCH_SAVE_HOLD/);
+      await assert.rejects(()=>batchSave([commands[0]!,commands[0]!]),/BATCH_SAVE_HOLD/);
+      await assert.rejects(()=>batchSave(commands,{...batchAuth,permissions:batchAuth.permissions.filter(code=>code!=='accounting.synthetic.draft')}),/BATCH_SAVE_HOLD/);
+      const committedBatch=await batchSave();
+      assert.equal(committedBatch.state,'SYNTHETIC_SETTLEMENT_DRAFT_BATCH_SAVED');
+      assert.equal(committedBatch.totalDebit,'25.00');assert.equal(committedBatch.totalCredit,'25.00');
+      assert.equal(committedBatch.postingAuthorized,false);assert.equal(committedBatch.bankSettlementVerified,false);
+      assert.equal(committedBatch.receipts.length,2);
+      assert.deepEqual(await batchSave([...commands].reverse()),committedBatch);
+      assert.deepEqual(await journalCount(),[afterSaves[0],afterSaves[1]!+2]);
+      assert.equal(await draftSaveAuditCount(),saveAuditBefore+2);
+      await assert.rejects(()=>savedBatch(revisedEntries,revisedBatch.reviewPin),/PERSISTED_SETTLEMENT_JOURNAL_HOLD/);
+      // A batch member cannot be replayed alone or joined to a different batch.
+      await assert.rejects(()=>batchSave([commands[0]!]));
+      await assert.rejects(()=>batchSave([commands[0]!,{...commands[1]!,draftId:randomUUID(),expectedVersion:commands[1]!.expectedVersion+1}]));
+      assert.deepEqual(await journalCount(),[afterSaves[0],afterSaves[1]!+2]);
+      assert.equal(await draftSaveAuditCount(),saveAuditBefore+2);
+
+      // Two competing batches use the SAME expected latest versions but
+      // distinct new draft IDs. At most one complete transaction can win.
+      const contenders=[0,1].map(()=>commands.map(c=>({...c,draftId:randomUUID(),expectedVersion:c.expectedVersion+1})));
+      const competing=await Promise.allSettled(contenders.map(c=>batchSave(c)));
+      const winnerIndex=competing.findIndex(r=>r.status==='fulfilled');
+      assert.equal(competing.filter(r=>r.status==='fulfilled').length,1);
+      assert.equal(competing.filter(r=>r.status==='rejected').length,1);
+      const winner=competing[winnerIndex]!;
+      assert.equal(winner.status,'fulfilled');
+      if(winner.status!=='fulfilled')throw Error('SETTLEMENT_BATCH_RACE_HOLD');
+      const losingIds=contenders[1-winnerIndex]!.map(c=>c.draftId);
+      assert.equal(await prisma.glJournalDraft.count({where:{companyId:company.id,id:{in:losingIds}}}),0);
+      assert.equal(await prisma.auditLog.count({where:{companyId:company.id,entityType:'GL_SYNTHETIC_DRAFT',action:'SAVE',entityId:{in:losingIds}}}),0);
+      assert.deepEqual(await batchSave([...contenders[winnerIndex]!].reverse()),winner.value);
+      await assert.rejects(()=>batchSave(contenders[1-winnerIndex]!));
+      assert.deepEqual(await journalCount(),[afterSaves[0],afterSaves[1]!+4]);
+      assert.equal(await draftSaveAuditCount(),saveAuditBefore+4);
+      const latestSaved=contenders[winnerIndex]!.map(c=>({fixture:c.fixture,draftId:c.draftId}));
+      assert.equal((await savedBatch(latestSaved)).totalDebit,'25.00');
       await payments.cancel({auth: makerAuth}, secondReceipt.id, randomUUID(), 'Disposable journal batch stale source');
       await assert.rejects(() => batch(entries, reviewedBatch.reviewPin), /SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(() => persisted(corrected.id, correctedReview.reviewPin), /SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(() => savedBatch(revisedEntries, revisedBatch.reviewPin), /SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
-      assert.deepEqual(await journalCount(), afterSaves);
+      await assert.rejects(()=>batchSave(),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      assert.deepEqual(await journalCount(), [afterSaves[0],afterSaves[1]!+4]);
     } finally {
       if (batchEnv === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = batchEnv;
