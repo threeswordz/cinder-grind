@@ -819,7 +819,7 @@ const successorReviewBlobs = {
   'apps/api/package.json': 'cca86951265fe6a460d89a1e1969a98206b5153e',
   'apps/api/src/accounting/settlement-draft-preview.test.mjs': '7f6e46911a42a65b2d0b5a5fe50f9693180d7d57',
   'apps/api/src/accounting/settlement-draft-preview.ts': 'cadd1a34c5f29d18019a72459099c7467de8b84d',
-  'apps/api/src/accounting/settlement-draft-reader.ts': '243da57da42a4fa4df92528ec9e2cf210c67ac86',
+  'apps/api/src/accounting/settlement-draft-reader.ts': '11b6cf5c81b66701c5343c101af40bf57495e4f1',
   'apps/api/src/accounting/settlement-ledger-boundary.ts': '33efc0a741c601a87ecb0f3ba851d4e66f6193c5',
   'apps/api/src/accounting/settlement-ledger-boundary.test.mjs': 'b30d3f0de22fc901be46041774df399d7655a225',
   'apps/api/src/hr/hr-payroll-attendance-input.ts': 'fc854eaf58e823cbbc08d4f6057dd6002b8f88cb',
@@ -834,7 +834,7 @@ const successorReviewBlobs = {
   'apps/api/src/finance/client-invoice.controller.ts': '9e845dc2ee5707925a4ef344de4e8a6f28f15b5c',
   'apps/api/src/accounting/acc06-canonical-read-adapter.ts': 'a022455cfd735fd0f685532f8c7d394d4de08cb2',
   'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': 'a73364a31c75f6a50b781ec12de57a933d215518',
-  'apps/api/src/finance/finance.integration.spec.ts': '4abe0c0b9fd104e2b120d1f04a5765b947593581',
+  'apps/api/src/finance/finance.integration.spec.ts': 'f7241174bc582f0cf85384eb2b1f25d9ac8ce23a',
   'apps/api/src/hr/hr-payroll-cost-rehearsal.ts': 'aee675777312bf8a91579b7fbe5a01c7cc19cc8e',
   'apps/api/src/hr/hr-payroll-period-input.test.mjs': '9e556e3429916f447718eaf9e7563bd782618a38',
   'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': '0911f404a1fb16c38a78c8a7757d95a1607cf813',
@@ -854,6 +854,9 @@ const successorReviewBlobs = {
   'deploy/uat/tax-evidence.mjs': '272666425697ab3172fc31e824be4155e010b54d',
   'apps/api/src/cost-control/cost-control.service.ts': '125a817aab3cf639e2188d0bfdd22b1ad416e602',
   'apps/api/src/finance/finance.service.ts': '5b43a7553feee7cf7f5ef0a469ca413724960799',
+  'apps/api/src/accounting/settlement-batch-command.ts': 'a0339ca31b21ceb19601bdd7bcdf7dcccf80f6c3',
+  'deploy/release-candidate/settlement-batch-command.test.mjs': '97e915b1fbcda539b1c89f5d591de915b10b0174',
+  'apps/api/src/accounting/synthetic-ledger.service.ts': '92504593ea19fb87138ae01b46df4eb6f0f93f49',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
