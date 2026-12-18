@@ -77,7 +77,7 @@ NODE
 )
 pnpm prisma:migrate:deploy
 [[ "$(sql "SELECT (SELECT count(*) FROM public.companies)||'|'||(SELECT count(*) FROM public.users)")" == '0|0' ]] || die ACC06_CI_NONEMPTY
-node --test deploy/uat/asset-period-reconciliation.test.mjs
+node --test deploy/uat/asset-period-reconciliation.test.mjs apps/api/src/accounting/reviewed-journal-draft-command.test.mjs
 node --test --test-reporter=tap apps/api/dist/equipment/equipment-asset-register.native.integration.spec.js | tee "$tmp/test.log"
 grep -Fxq '# ACC06_SYNTHETIC_PERIOD_CANONICAL_SOURCE_PASS' "$tmp/test.log" &&
 grep -Fxq '# pass 1' "$tmp/test.log" && grep -Fxq '# fail 0' "$tmp/test.log" &&
