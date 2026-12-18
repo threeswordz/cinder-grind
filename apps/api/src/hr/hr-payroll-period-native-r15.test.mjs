@@ -17,7 +17,7 @@ const {PrismaClient}=require('@prisma/client');
 const {
  createOwnedCompanyPeriodPayrollReadinessWorkflow:create,
  createOwnedCompanyPayrollAttendanceHoldReview,
- createOwnedCompanyPayrollLedgerReview,
+ createOwnedCompanyPayrollLedgerReview,saveCurrentSyntheticPayrollJournalDraft,
  readSyntheticCompanyPayrollPeriodSources,
 }=require('./dist/hr/hr-payroll-canonical-source.js');
 const {readSyntheticTcjCalendar}=require('./dist/hr/hr-payroll-tcj-calendar.js');
@@ -270,6 +270,34 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
    {...mappedLines[0],accountId:residualAccount.id},{...mappedLines[1],accountId:debitAccount.id},
   ]}}),null);
   assert.ok(!JSON.stringify(mappedReview).includes(residualAccount.id));
+  // Use an already existing roster employee for the dedicated disposable
+  // actor's live session; no extra payroll population or operational grant.
+  await db.user.update({where:{id:f.actor.id},data:{employeeId:f.attendance.id}});
+  const draftRole=await db.role.create({data:{companyId:f.company.id,roleCode:'SYNTHETIC_PAYROLL_DRAFT',roleName:'Synthetic payroll draft'}});
+  for(const permissionCode of ['accounting.synthetic.view','accounting.synthetic.draft']){
+   const p=await db.permission.upsert({where:{permissionCode},update:{},create:{permissionCode,moduleCode:'accounting'}});
+   await db.rolePermission.create({data:{roleId:draftRole.id,permissionId:p.id}});
+  }
+  await db.userRole.create({data:{companyId:f.company.id,userId:f.actor.id,roleId:draftRole.id}});
+  const session=await db.userSession.create({data:{userId:f.actor.id,tokenHash:randomUUID(),csrfTokenHash:'a'.repeat(64),expiresAt:new Date(Date.now()+3600000)}});
+  const draftAuth={companyId:f.company.id,userId:f.actor.id,sessionId:session.id,email:f.actor.email,displayName:f.actor.displayName,
+   roleCodes:[draftRole.roleCode],permissions:['accounting.synthetic.view','accounting.synthetic.draft'],csrfTokenHash:session.csrfTokenHash};
+  const draftTarget={periodId:glPeriod.id,ruleId:mappedRule.id,draftId:randomUUID(),expectedVersion:0,fixturePostingDate:mappedCommand.gl.fixtureDate};
+  const savePayroll=(input=mappedCommand,target=draftTarget,pin=mappedReview.reviewPin,auth=draftAuth)=>
+   saveCurrentSyntheticPayrollJournalDraft(db,identity,auth,input,target,pin,company,employee,member);
+  const draftAuditCount=()=>db.auditLog.count({where:{companyId:f.company.id,entityType:'GL_SYNTHETIC_DRAFT',action:'SAVE'}});
+  const priorDraftAudits=await draftAuditCount();
+  await assert.rejects(savePayroll(mappedCommand,draftTarget,'0'.repeat(64)),/ACC07_SYNTHETIC_PAYROLL_DRAFT_HOLD/);
+  await assert.rejects(savePayroll(mappedCommand,{...draftTarget,expectedVersion:2}));
+  await assert.rejects(savePayroll(mappedCommand,draftTarget,mappedReview.reviewPin,{...draftAuth,permissions:['accounting.synthetic.view']}));
+  assert.equal(await db.glJournalDraft.count({where:{companyId:f.company.id}}),0);assert.equal(await draftAuditCount(),priorDraftAudits);
+  const savedPayroll=await savePayroll();
+  assert.equal(savedPayroll.receipts.length,1);assert.equal(savedPayroll.journalPosted,false);
+  assert.deepEqual(await savePayroll({...mappedCommand,debitMappings:debitMappings.toReversed(),
+   ledger:{...mappedCommand.ledger,debitLines:mappedCommand.ledger.debitLines.toReversed()}}),savedPayroll);
+  await assert.rejects(savePayroll(mappedCommand,{...draftTarget,draftId:randomUUID()}));
+  assert.equal(await draftAuditCount(),priorDraftAudits+1);
+  assert.equal(await db.glJournalDraft.count({where:{companyId:f.company.id}}),1);
   const statement={
    fixture:'DISPOSABLE_PAYROLL_STATEMENT_TOTALS_ONLY',period:costFixture.period,
    rows:costFixture.costs.map(cost=>({
@@ -366,7 +394,7 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   await db.glPeriod.update({where:{id:glPeriod.id},data:{closedAt:date('2027-01-01')}});
   assert.equal(await reviewCurrentLedger(currentLedgerCommand,currentLedger.reviewPin),null);
   assert.equal(await db.glJournal.count({where:{companyId:f.company.id}}),0);
-  assert.equal(await db.glJournalDraft.count({where:{companyId:f.company.id}}),0);
+  assert.equal(await db.glJournalDraft.count({where:{companyId:f.company.id}}),1);
   denied=f.leave.id;
   assert.equal((await readCostInputs()).reason,'PAYROLL_READINESS_DENIED');
   denied=null;
@@ -601,3 +629,4 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   console.log('HR_PAYROLL_R15_OWNED_PERIOD_NATIVE_PASS');
  }finally{try{pairedWorkflow?.close();calendarWorkflow?.close();writeProbe?.close();workflow?.close();}finally{await db.$disconnect();}}
 });
+

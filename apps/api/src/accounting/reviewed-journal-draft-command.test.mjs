@@ -1,0 +1,33 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {prepareReviewedJournalDraftCommands as prepare} from './reviewed-journal-draft-command.ts';
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const target=(period,rule,draft,version=0)=>({periodId:id(period),ruleId:id(rule),draftId:id(draft),expectedVersion:version,fixturePostingDate:'2026-12-18'});
+const pair=(p,r,amount,project=null)=>[
+ {periodId:id(p),ruleId:id(r),accountId:id(7),projectId:project,side:'DEBIT',amountTHB:amount},
+ {periodId:id(p),ruleId:id(r),accountId:id(8),projectId:null,side:'CREDIT',amountTHB:amount},
+];
+const a=target(1,2,3),b=target(4,2,5),lines=[...pair(1,2,'12.00'),...pair(4,2,'88')],pin='a'.repeat(64);
+const asset=(l=lines,t=[a,b],p=pin)=>prepare('ASSET',id(11),id(12),p,'REGISTER',l,t);
+test('complete multi-period asset drafts, normalized exact amount and stable replay order',()=>{
+ const x=asset();assert.equal(x.commands.length,2);assert.deepEqual(asset(lines.toReversed(),[b,a]),x);
+ assert.equal(x.commands[1].command.lines[0].amount,'88.00');
+ assert.match(x.commandPin,/^[0-9a-f]{64}$/);
+ const changed=asset(lines,[{...a,expectedVersion:1,draftId:id(10)},b],'b'.repeat(64));
+ assert.notEqual(changed.commandPin,x.commandPin);
+ assert.equal(changed.commands[0].command.sourceEventKey,x.commands[0].command.sourceEventKey);
+});
+test('partial membership, repeated partition, draft ID collision and cross-period imbalance deny',()=>{
+ for(const t of [[a],[a,a],[a,{...b,draftId:a.draftId}]])assert.throws(()=>asset(lines,t),/HOLD/);
+ assert.throws(()=>asset([lines[0],{...lines[1],amountTHB:'12.01'},...lines.slice(2)]),/HOLD/);
+ assert.throws(()=>asset(lines,[{...a,fixturePostingDate:'2026-02-30'},b]),/HOLD/);
+});
+test('payroll project and company balancing credit persist as distinct exact line facts',()=>{
+ const l=pair(1,2,'120.01',id(9));
+ const x=prepare('PAYROLL',id(11),id(12),pin,'2026-12-01',l,[a]);
+ assert.equal(x.commands[0].command.lines.find(r=>r.side==='DEBIT').projectId,id(9));
+ assert.equal(x.commands[0].command.lines.find(r=>r.side==='CREDIT').projectId,null);
+ assert.notEqual(x.commands[0].command.sourceEventKey,prepare('PAYROLL',id(11),id(12),pin,'2026-12-16',l,[a]).commands[0].command.sourceEventKey);
+ assert.notEqual(x.commandPin,prepare('PAYROLL',id(11),id(13),pin,'2026-12-01',l,[a]).commandPin);
+ for(const amount of ['0','1.001','NaN','-1','92233720368547758.08'])assert.throws(()=>prepare('PAYROLL',id(11),id(12),pin,'2026-12-01',pair(1,2,amount),[a]),/HOLD/);
+});

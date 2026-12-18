@@ -16,6 +16,7 @@ import {EquipmentAssetRegisterService} from './equipment-asset-register.service'
 import {ForbiddenException} from '@nestjs/common';
 import {EquipmentCustodyService} from './equipment-custody.service';
 import {ProjectAccessService} from '../projects/project-access.service';
+import {saveCurrentSyntheticAssetDraftSeries} from '../accounting/acc06-fenced-draft';
 import {readSyntheticAssetPeriodSources} from '../accounting/acc06-canonical-read-adapter';
 
 import {assertAssetFixtureEnvironment,assertAssetFixtureIdentity,type AssetFixtureIdentity} from './equipment-asset-register-native-admission';
@@ -485,6 +486,28 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    await db.glAccount.update({where:{id:expense.id},data:{isActive:false}});
    await assert.rejects(readLedgerEvidence(ledgerActor),/ACC06_SYNTHETIC_PERIOD_SOURCE_HOLD/);
    await db.glAccount.update({where:{id:expense.id},data:{isActive:true}});
+   // Actual atomic persistence of both reviewed periods. A late invalid
+   // revision must roll back every draft and SAVE receipt.
+   const draftPermission=await db.permission.upsert({where:{permissionCode:'accounting.synthetic.draft'},update:{},
+    create:{permissionCode:'accounting.synthetic.draft',moduleCode:'accounting'}});
+   await db.rolePermission.create({data:{roleId:globalFinance.role.id,permissionId:draftPermission.id}});
+   const draftActor=await sessions.resolve(globalFinance.session.sessionToken);
+   assert.ok(draftActor);
+   const targets=[period,nextPeriod].map(p=>({periodId:p.id,ruleId:ledgerRule.id,draftId:randomUUID(),expectedVersion:0,
+    fixturePostingDate:p.startDate.toISOString().slice(0,10)})).sort((a,b)=>a.periodId.localeCompare(b.periodId));
+   const save=(entries=targets,pin=draft.reviewPin)=>saveCurrentSyntheticAssetDraftSeries(db,projectAccess,draftActor,cutoff,entries,registerDecisions,draftInput,pin);
+   const auditCount=()=>db.auditLog.count({where:{companyId:company.id,entityType:'GL_SYNTHETIC_DRAFT',action:'SAVE'}});
+   const priorSaves=await auditCount();
+   await assert.rejects(save(targets,'0'.repeat(64)),/ACC06_SYNTHETIC_ASSET_DRAFT_HOLD/);
+   await assert.rejects(save([targets[0]!,{...targets[1]!,expectedVersion:4}]));
+   assert.equal(await db.glJournalDraft.count({where:{companyId:company.id}}),0);
+   assert.equal(await auditCount(),priorSaves);
+   const saved=await save();assert.equal(saved.receipts.length,2);assert.equal(saved.journalPosted,false);
+   assert.deepEqual(await save(targets.slice().reverse()),saved);
+   assert.equal(await db.glJournalDraft.count({where:{companyId:company.id}}),2);
+   assert.equal(await auditCount(),priorSaves+2);
+   await assert.rejects(save([{...targets[0]!,draftId:randomUUID()},targets[1]!]));
+   assert.equal(await auditCount(),priorSaves+2);
    const closed = await db.glPeriod.update({where:{id:period.id},data:{closedAt:new Date('2026-02-01')}});
    assert.throws(()=>propose({...periodEvidence,closedAt:closed.closedAt}),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
    assert.throws(()=>reconcile({...periodEvidence,closedAt:closed.closedAt}),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
@@ -507,7 +530,8 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    await assert.rejects(readReviewEvidence(ledgerActor),/ACC_EXPANSION_READ_DENIED/);
    await assert.rejects(readLedgerEvidence(ledgerActor),/ACC_EXPANSION_READ_DENIED/);
    assert.equal(await db.glJournal.count({where:{companyId:company.id}}),0);
-   assert.equal(await db.glJournalDraft.count({where:{companyId:company.id}}),0);
+   assert.equal(await db.glJournalDraft.count({where:{companyId:company.id}}),2);
+   await assert.rejects(save());
    await assert.rejects(readSyntheticAssetPeriodSources(db,projectAccess,jai.auth,company.id,cutoff),/ACC_EXPANSION_READ_DENIED/);
    await assert.rejects(readSyntheticAssetPeriodSources(db,projectAccess,foreignActor.auth,company.id,cutoff),/ACC06_SYNTHETIC_PERIOD_SOURCE_HOLD/);
    process.env.NODE_ENV='production';
@@ -519,3 +543,4 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
   await rm(storage,{recursive:true,force:true});
  }
 });
+

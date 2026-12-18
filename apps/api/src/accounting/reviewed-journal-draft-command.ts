@@ -1,0 +1,50 @@
+// Pure command binding for disposable, source-reviewed asset/payroll drafts.
+// A complete period/rule partition is required, not caller supplied totals.
+import {createHash} from 'node:crypto';
+export type ReviewedLine=Readonly<{periodId:string;ruleId:string;accountId:string;projectId:string|null;side:'DEBIT'|'CREDIT';amountTHB:string}>;
+export type DraftTarget=Readonly<{periodId:string;ruleId:string;draftId:string;expectedVersion:number;fixturePostingDate:string}>;
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const hold=():never=>{throw Error('SYNTHETIC_REVIEWED_DRAFT_COMMAND_HOLD');};
+const group=(periodId:string,ruleId:string)=>periodId+'/'+ruleId;
+const day=(v:string)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+const normalized=(value:string)=>{
+ if(typeof value!=='string'||!/^\d{1,17}(?:\.\d{1,2})?$/.test(value))return hold();
+ const [whole,fraction='']=value.split('.'),n=BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'));
+ if(n<=0n||n>9223372036854775807n)return hold();
+ return {n,text:(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0')};
+};
+export function prepareReviewedJournalDraftCommands(kind:'ASSET'|'PAYROLL',companyId:string,actorId:string,reviewPin:string,sourceKey:string,
+ lines:readonly ReviewedLine[],targets:readonly DraftTarget[]){
+ if(!['ASSET','PAYROLL'].includes(kind)||(kind==='ASSET'?sourceKey!=='REGISTER':!day(sourceKey))||!uuid.test(companyId)||!uuid.test(actorId)||!/^[a-f0-9]{64}$/.test(reviewPin)||
+  !Array.isArray(lines)||lines.length<2||lines.length>10000||!Array.isArray(targets)||!targets.length||targets.length>100)return hold();
+ const byGroup=new Map<string,{accountId:string;projectId:string|null;side:'DEBIT'|'CREDIT';amount:string;n:bigint}[]>();
+ for(const line of lines){
+  if(!line||![line.periodId,line.ruleId,line.accountId].every(x=>uuid.test(x))||
+     (line.projectId!==null&&!uuid.test(line.projectId))||!['DEBIT','CREDIT'].includes(line.side))return hold();
+  const key=group(line.periodId,line.ruleId),arr=byGroup.get(key)??[],amount=normalized(line.amountTHB);
+  arr.push({accountId:line.accountId,projectId:line.projectId,side:line.side,amount:amount.text,n:amount.n});
+  byGroup.set(key,arr);
+ }
+ const ids=new Set<string>();
+ const commands=[...targets].sort((a,b)=>group(a.periodId,a.ruleId).localeCompare(group(b.periodId,b.ruleId))).map(t=>{
+  if(!t||![t.periodId,t.ruleId,t.draftId].every(x=>uuid.test(x))||ids.has(t.draftId)||
+    !Number.isSafeInteger(t.expectedVersion)||t.expectedVersion<0||t.expectedVersion>=2147483647||!day(t.fixturePostingDate))return hold();
+  ids.add(t.draftId);
+  const key=group(t.periodId,t.ruleId),rows=byGroup.get(key);
+  if(!rows||rows.length<2||rows.length>1000)return hold();
+  byGroup.delete(key);
+  const debit=rows.filter(l=>l.side==='DEBIT').reduce((sum,l)=>sum+l.n,0n);
+  const credit=rows.filter(l=>l.side==='CREDIT').reduce((sum,l)=>sum+l.n,0n);
+  if(debit<=0n||debit!==credit||debit>9223372036854775807n)return hold();
+  // Stable source-event identity across draft revision/review changes. The
+  // caller cannot create a second event by supplying a different UUID.
+  const h=createHash('sha256').update(JSON.stringify(['SYNTHETIC_REVIEWED_SOURCE_V1',kind,companyId,sourceKey,t.periodId,t.ruleId])).digest('hex');
+  const eventId=h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
+  return {draftId:t.draftId,expectedVersion:t.expectedVersion,command:{sourceEventKey:'SYNTHETIC:'+eventId,
+   periodId:t.periodId,ruleRevisionId:t.ruleId,postingDate:t.fixturePostingDate,
+   lines:rows.map(({n,...l})=>l).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))}};
+ });
+ if(byGroup.size)return hold();
+ const commandPin=createHash('sha256').update(JSON.stringify(['SYNTHETIC_REVIEWED_JOURNAL_COMMAND_V1',kind,companyId,actorId,reviewPin,commands])).digest('hex');
+ return {commands,commandPin};
+}
