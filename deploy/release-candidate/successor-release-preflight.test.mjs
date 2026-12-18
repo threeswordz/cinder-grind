@@ -801,7 +801,7 @@ const successorReviewBlobs = {
   'apps/api/src/procurement/xp-budget-d02-reservation.ts': '88d6dcac75a8b75aaf749a83d9faf81df9baa6de',
   'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': 'bb3d266d051f15f20fa309fb66852d1d90c893f1',
   'apps/api/src/procurement/purchase-order.service.ts': '902aa5558770beda444cfefcb5ed7280e4a97316',
-  '.github/workflows/validate.yml': '22033a8bd4c080cf747d872d1f07783f99ae9a8e',
+  '.github/workflows/validate.yml': 'b64bf52e34863585f10798a9d737e38ea70dedcf',
   'apps/api/src/procurement/xp-budget-writer-scope.ts': 'c23a49e45b17f0e9c275b08f769ecc40ca7b2eb9',
   'deploy/uat/xp-budget-writer-guard-candidate.sql': '35715855f88fcfcc78c3cfc3926696bfab441939',
   'deploy/uat/xp-budget-writer-guard-fixtures.mjs': '52d3e3a361782229fe8bac78fc793fb7946db201',
@@ -855,7 +855,7 @@ const successorReviewBlobs = {
   'apps/api/src/cost-control/cost-control.service.ts': '125a817aab3cf639e2188d0bfdd22b1ad416e602',
   'apps/api/src/finance/finance.service.ts': '5b43a7553feee7cf7f5ef0a469ca413724960799',
   'apps/api/src/accounting/settlement-batch-command.ts': 'a0339ca31b21ceb19601bdd7bcdf7dcccf80f6c3',
-  'apps/api/src/accounting/settlement-batch-command.test.mjs': '11cb4850209d4fac492c857ceda9518f4d5fd101',
+  'deploy/release-candidate/settlement-batch-command.test.mjs': '97e915b1fbcda539b1c89f5d591de915b10b0174',
   'apps/api/src/accounting/synthetic-ledger.service.ts': '92504593ea19fb87138ae01b46df4eb6f0f93f49',
 };
 assert.deepEqual(

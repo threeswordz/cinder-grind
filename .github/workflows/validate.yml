@@ -403,7 +403,6 @@ jobs:
         run: |
           node --test apps/web/src/finance/payment-run-history-pagination-r8.test.mjs apps/web/src/finance/finance-balance-summary.test.mjs apps/web/src/hr/hr-attendance-correction-policy.test.mjs
           node --test apps/api/src/finance/supplier-payment-evidence.test.mjs apps/web/src/finance/supplier-evidence-response.test.mjs deploy/uat/acc03-r16-forward-migration-source.test.mjs
-          node --test apps/api/src/accounting/settlement-batch-command.test.mjs
           node --test deploy/uat/acc-expansion-r7-canonical-read.test.mjs
           bash deploy/uat/acc02-exact-synthetic-native-ci.sh
           bash deploy/uat/acc06-asset-period-native-ci.sh

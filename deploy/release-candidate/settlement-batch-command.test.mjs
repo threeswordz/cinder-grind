@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {settlementBatchCommandPin as pin} from './settlement-batch-command.ts';
+import {settlementBatchCommandPin as pin} from '../../apps/api/src/accounting/settlement-batch-command.ts';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const [company,actor,project,period]=[1,2,3,4].map(id);
 const date='2026-12-01';
