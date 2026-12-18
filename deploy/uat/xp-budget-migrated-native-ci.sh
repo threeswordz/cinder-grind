@@ -8,6 +8,7 @@ die(){ printf '%s\n' "$1" >&2; exit 1; }
 [[ "$(node -v)" == v24.21.0 && "$(pnpm -v)" == 12.6.0 ]] || die XP_BUDGET_MIGRATED_CI_TOOLCHAIN_HOLD
 cd "$(git rev-parse --show-toplevel)"
 [[ "$(pwd -P)" == "$(cd "${GITHUB_WORKSPACE:?}" && pwd -P)" ]] || die XP_BUDGET_MIGRATED_CI_WORKSPACE_HOLD
+NODE_ENV=test node --test apps/api/src/procurement/xp-budget-d02-reservation.test.mjs
 identity="$(openssl rand -hex 16)"
 password="$(openssl rand -hex 24)"
 executor_password="$(openssl rand -hex 24)"

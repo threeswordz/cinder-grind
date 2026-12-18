@@ -794,10 +794,12 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
-  'deploy/uat/xp-budget-migrated-native-ci.sh': '63fd06c6fcd4b6066f14ccd2f23e573321b2113b',
-  'deploy/uat/xp-budget-migrated-native.mjs': '8812c8a6dccaa74a4477260ae4f0df9bb86eb6f8',
-  'deploy/uat/xp-budget-migrated-executor.sql': 'f134948b95e9499aac13327514390b05a3f1fd80',
-  'apps/api/src/procurement/xp-budget-held-submission.ts': '3fc83998136aa0bd3cd975ef17630392345e3934',
+  'deploy/uat/xp-budget-migrated-native-ci.sh': '793ad64f558ab6d4174ea9ebed0fee1f5c6036ac',
+  'deploy/uat/xp-budget-migrated-native.mjs': '9a28f38c1c8d6486346aa23cadf5890fdc937512',
+  'deploy/uat/xp-budget-migrated-executor.sql': '060f48aa1363c25181f3b657aa3148434030ce64',
+  'apps/api/src/procurement/xp-budget-held-submission.ts': '151fe9a2cfc90f9b09dca82ecced88e16737bd7f',
+  'apps/api/src/procurement/xp-budget-d02-reservation.ts': '88d6dcac75a8b75aaf749a83d9faf81df9baa6de',
+  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': 'bb3d266d051f15f20fa309fb66852d1d90c893f1',
   'apps/api/src/procurement/purchase-order.service.ts': '902aa5558770beda444cfefcb5ed7280e4a97316',
   '.github/workflows/validate.yml': 'b64bf52e34863585f10798a9d737e38ea70dedcf',
   'apps/api/src/procurement/xp-budget-writer-scope.ts': 'c23a49e45b17f0e9c275b08f769ecc40ca7b2eb9',
@@ -850,6 +852,8 @@ const successorReviewBlobs = {
   'apps/api/src/accounting/acc05-synthetic-tax-source.ts': '7165c30b5903dd774ce64490aadfc26c12af0905',
   'deploy/uat/acc03-billing-r15-callsite-native.test.mjs': 'f2982fdb60d2ffc2038a8d419a9fefb0d6531196',
   'deploy/uat/tax-evidence.mjs': '272666425697ab3172fc31e824be4155e010b54d',
+  'apps/api/src/cost-control/cost-control.service.ts': '125a817aab3cf639e2188d0bfdd22b1ad416e602',
+  'apps/api/src/finance/finance.service.ts': '5b43a7553feee7cf7f5ef0a469ca413724960799',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
