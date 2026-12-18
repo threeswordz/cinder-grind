@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import type {Prisma} from '@prisma/client';
+import {taxPaymentAllocationPin,type TaxPaymentAllocation} from './acc05-payment-allocation-pin';
 import type {AuthenticatedUserContext} from '../auth/auth.types';
 import {receivableBasis} from '../finance/client-billing-receivable-contract';
 import {verifiedBillingConfirmationIds} from '../finance/client-billing-selected-confirmation';
@@ -81,8 +82,29 @@ async function readTaxObservation(tx: Prisma.TransactionClient, access: Accounti
   const actions=await tx.approvalAction.findMany({where:{approvalInstanceId:approval.id,action:'APPROVE',actionByUserId:row.approverId,approvalStep:{approvalWorkflowId:approval.approvalWorkflowId,stepNo:approval.currentStepNo}},select:{id:true,approvalInstanceId:true,actionByUserId:true,actionAt:true,actionByUser:{select:{id:true,companyId:true}}},take:2});
   const action=actions[0];
   if(actions.length!==1||!action||!uuid(action.id)||action.approvalInstanceId!==approval.id||action.actionByUserId!==row.approverId||action.actionByUser.id!==row.approverId||action.actionByUser.companyId!==companyId||action.actionAt.toISOString()!==row.approvedAtExact.slice(0,23)+'Z')return hold();
-  const sourceRevisionId=createHash('sha256').update(JSON.stringify(['ACC05_SOURCE_V1',companyId,projectId,sourceKind,sourceId,row.updatedAtExact,row.approvedAtExact,row.amount,row.sourceDate,row.direction,row.supplierId,row.customerId,approval.id,approval.approvalWorkflowId,approval.currentStepNo,approval.completedAt.toISOString(),action.id])).digest('hex');
-  return {companyId,projectId,sourceKind,sourceId,sourceRevisionId,sourceState:'APPROVED' as const,currencyCode:'THB' as const,recordedAmount:row.amount,recordedDate:row.sourceDate,direction:row.direction,sourceApprovalCorroborated:true as const,...observationLimits};
+  const allocationEvidence=sourceKind==='PAYMENT'?await readPaymentAllocationEvidence(tx,row):null;
+  const sourceRevisionId=createHash('sha256').update(JSON.stringify([allocationEvidence?'ACC05_PAYMENT_SOURCE_V2':'ACC05_SOURCE_V1',companyId,projectId,sourceKind,sourceId,row.updatedAtExact,row.approvedAtExact,row.amount,row.sourceDate,row.direction,row.supplierId,row.customerId,approval.id,approval.approvalWorkflowId,approval.currentStepNo,approval.completedAt.toISOString(),action.id,...(allocationEvidence?[allocationEvidence.pin]:[])])).digest('hex');
+  return {companyId,projectId,sourceKind,sourceId,sourceRevisionId,sourceState:'APPROVED' as const,currencyCode:'THB' as const,recordedAmount:row.amount,recordedDate:row.sourceDate,direction:row.direction,sourceApprovalCorroborated:true as const,...(allocationEvidence?{paymentAllocationEvidence:allocationEvidence}:{}),...observationLimits};
+}
+
+// Read both possible allocation tables in the same authorized transaction as
+// the selected Payment. Do not filter out a wrong Company/Project/party row;
+// the complete selected set must agree with the parent, or the whole read holds.
+async function readPaymentAllocationEvidence(tx:Prisma.TransactionClient,row:Row){
+ const {companyId,projectId,id:paymentId,direction,amount}=row;
+ const counterpartyId=direction==='OUTBOUND'?row.supplierId:row.customerId;
+ if((direction!=='OUTBOUND'&&direction!=='INBOUND')||!uuid(counterpartyId))return hold();
+ const payment=await tx.payment.findFirst({where:{companyId,projectId,id:paymentId,state:'APPROVED',cancelledAt:null},select:{
+  id:true,supplierAllocations:{take:1001,select:{id:true,paymentId:true,allocatedAmount:true,supplierInvoice:{select:{id:true,companyId:true,projectId:true,supplierId:true,currencyCode:true,totalAmount:true,state:true}}}},
+  clientAllocations:{take:1001,select:{id:true,paymentId:true,allocatedAmount:true,clientInvoice:{select:{id:true,companyId:true,projectId:true,customerId:true,currencyCode:true,totalAmount:true,state:true}}}},
+  subcontractAllocations:{take:1,select:{id:true}},
+ }});
+ if(!payment||payment.subcontractAllocations.length||payment.supplierAllocations.length+payment.clientAllocations.length>1000)return hold();
+ const rows:TaxPaymentAllocation[]=[
+  ...payment.supplierAllocations.map(a=>({id:a.id,paymentId:a.paymentId,kind:'SUPPLIER' as const,invoiceId:a.supplierInvoice.id,companyId:a.supplierInvoice.companyId,projectId:a.supplierInvoice.projectId,counterpartyId:a.supplierInvoice.supplierId,currencyCode:a.supplierInvoice.currencyCode,amount:a.allocatedAmount.toFixed(2),invoiceAmount:a.supplierInvoice.totalAmount.toFixed(2),invoiceState:a.supplierInvoice.state})),
+  ...payment.clientAllocations.map(a=>({id:a.id,paymentId:a.paymentId,kind:'CLIENT' as const,invoiceId:a.clientInvoice.id,companyId:a.clientInvoice.companyId,projectId:a.clientInvoice.projectId,counterpartyId:a.clientInvoice.customerId,currencyCode:a.clientInvoice.currencyCode,amount:a.allocatedAmount.toFixed(2),invoiceAmount:a.clientInvoice.totalAmount.toFixed(2),invoiceState:a.clientInvoice.state})),
+ ];
+ return taxPaymentAllocationPin({companyId,projectId,paymentId,direction,counterpartyId,amount},rows);
 }
 
 async function readIssuedBillingObservation(tx:Prisma.TransactionClient,row:Row){

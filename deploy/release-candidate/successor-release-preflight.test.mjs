@@ -834,7 +834,7 @@ const successorReviewBlobs = {
   'apps/api/src/finance/client-invoice.controller.ts': '9e845dc2ee5707925a4ef344de4e8a6f28f15b5c',
   'apps/api/src/accounting/acc06-canonical-read-adapter.ts': 'a022455cfd735fd0f685532f8c7d394d4de08cb2',
   'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': 'a73364a31c75f6a50b781ec12de57a933d215518',
-  'apps/api/src/finance/finance.integration.spec.ts': 'f7241174bc582f0cf85384eb2b1f25d9ac8ce23a',
+  'apps/api/src/finance/finance.integration.spec.ts': 'bb028d83729bdcfeada5b49f93375579feb051c5',
   'apps/api/src/hr/hr-payroll-cost-rehearsal.ts': 'aee675777312bf8a91579b7fbe5a01c7cc19cc8e',
   'apps/api/src/hr/hr-payroll-period-input.test.mjs': '9e556e3429916f447718eaf9e7563bd782618a38',
   'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': '0911f404a1fb16c38a78c8a7757d95a1607cf813',
@@ -849,7 +849,7 @@ const successorReviewBlobs = {
   'deploy/uat/asset-period-reconciliation.test.mjs': '9c8f80e675cdde3e7812119ba9046b8ad531caf8',
   'deploy/uat/tax-source-binding.mjs': 'd9157b618002cc78e053ab14ebdf85f2a0f0a353',
   'deploy/uat/tax-source-binding.test.mjs': '128624962b92ae621d73534c2ac38a1e592c87bd',
-  'apps/api/src/accounting/acc05-synthetic-tax-source.ts': '7165c30b5903dd774ce64490aadfc26c12af0905',
+  'apps/api/src/accounting/acc05-synthetic-tax-source.ts': '74181506fead0338c195146e3ea4fbcde1045625',
   'deploy/uat/acc03-billing-r15-callsite-native.test.mjs': 'f2982fdb60d2ffc2038a8d419a9fefb0d6531196',
   'deploy/uat/tax-evidence.mjs': '272666425697ab3172fc31e824be4155e010b54d',
   'apps/api/src/cost-control/cost-control.service.ts': '125a817aab3cf639e2188d0bfdd22b1ad416e602',
@@ -857,6 +857,8 @@ const successorReviewBlobs = {
   'apps/api/src/accounting/settlement-batch-command.ts': 'a0339ca31b21ceb19601bdd7bcdf7dcccf80f6c3',
   'deploy/release-candidate/settlement-batch-command.test.mjs': '97e915b1fbcda539b1c89f5d591de915b10b0174',
   'apps/api/src/accounting/synthetic-ledger.service.ts': '92504593ea19fb87138ae01b46df4eb6f0f93f49',
+  'apps/api/src/accounting/acc05-payment-allocation-pin.ts': 'ed11c85a649bf45bf615c89109736903583759ef',
+  'apps/api/src/accounting/acc05-payment-allocation-pin.test.mjs': '95d4fa1b2e34d7c4fe6921bed1ab59aa087ae648',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

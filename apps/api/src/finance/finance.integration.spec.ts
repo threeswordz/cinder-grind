@@ -61,6 +61,14 @@ async function assertBoundTaxFixture(
   assert.equal(source.recordedDate,expectedRecordedDate);
   assert.equal(source.direction,expectedDirection);
   assert.equal(source.sourceApprovalCorroborated,true);
+  if(sourceKind==='PAYMENT'){
+    assert.ok('paymentAllocationEvidence' in source&&source.paymentAllocationEvidence);
+    assert.match(source.paymentAllocationEvidence.pin,/^[a-f0-9]{64}$/);
+    assert.equal(source.paymentAllocationEvidence.recordedAllocatedAmount,expectedRecordedAmount);
+    assert.equal(source.paymentAllocationEvidence.recordedUnallocatedAmount,'0.00');
+    assert.ok(source.paymentAllocationEvidence.allocationCount>0);
+    assert.equal(source.paymentAllocationEvidence.settlementVerified,false);
+  }
   const {
     projectBoundSyntheticTaxEvidence:project,
     prepareSyntheticTaxEvidenceReview:prepareReview,
