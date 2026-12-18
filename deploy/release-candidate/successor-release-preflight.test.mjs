@@ -751,7 +751,12 @@ const xp04PriorWorkflow=git('show',xp04GuardPredecessor+':.github/workflows/vali
 const xp04GuardAnchor='          NODE_ENV=test node --test deploy/uat/tax-source-binding.test.mjs\n';
 assert.equal(xp04PriorWorkflow,taxBindingPriorWorkflow.replace(taxBindingAnchor,taxBindingAnchor+xp04GuardAnchor));
 assert.equal(xp04PriorWorkflow.split(xp04GuardAnchor).length,2);
-assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),xp04PriorWorkflow.replace(xp04GuardAnchor,xp04GuardAnchor+'          node --test deploy/uat/xp-budget-writer-guard.test.mjs\n          node deploy/uat/xp-budget-writer-guard-native.mjs --engine docker\n'));
+const xp04MigratedPredecessor='33f86165572416884e1843878e0c4e810206ae53';
+const xp04GuardWorkflow=git('show',xp04MigratedPredecessor+':.github/workflows/validate.yml')+'\n';
+assert.equal(xp04GuardWorkflow,xp04PriorWorkflow.replace(xp04GuardAnchor,xp04GuardAnchor+'          node --test deploy/uat/xp-budget-writer-guard.test.mjs\n          node deploy/uat/xp-budget-writer-guard-native.mjs --engine docker\n'));
+const xp04MigratedAnchor='          node deploy/uat/xp-budget-writer-guard-native.mjs --engine docker\n';
+assert.equal(xp04GuardWorkflow.split(xp04MigratedAnchor).length,2);
+assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),xp04GuardWorkflow.replace(xp04MigratedAnchor,xp04MigratedAnchor+'          node --test deploy/uat/xp-budget-writer-discovery.test.mjs\n          bash deploy/uat/xp-budget-migrated-native-ci.sh\n'));
 const taxBindingRegistration='d63ba448aedf3a555d286b7f2fe745dbc6a1744f';
 assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingSource,taxBindingRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
 const taxNativeFinanceFixture='c529714163c75c760978600d81d920e9a000640f';
@@ -789,7 +794,14 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
-  '.github/workflows/validate.yml': 'd6610a7d09b167f7bd62b2df56dd5cddb65b8889',
+  'deploy/uat/xp-budget-migrated-native-ci.sh': '793ad64f558ab6d4174ea9ebed0fee1f5c6036ac',
+  'deploy/uat/xp-budget-migrated-native.mjs': '9a28f38c1c8d6486346aa23cadf5890fdc937512',
+  'deploy/uat/xp-budget-migrated-executor.sql': '060f48aa1363c25181f3b657aa3148434030ce64',
+  'apps/api/src/procurement/xp-budget-held-submission.ts': '151fe9a2cfc90f9b09dca82ecced88e16737bd7f',
+  'apps/api/src/procurement/xp-budget-d02-reservation.ts': '88d6dcac75a8b75aaf749a83d9faf81df9baa6de',
+  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': 'bb3d266d051f15f20fa309fb66852d1d90c893f1',
+  'apps/api/src/procurement/purchase-order.service.ts': '902aa5558770beda444cfefcb5ed7280e4a97316',
+  '.github/workflows/validate.yml': '22033a8bd4c080cf747d872d1f07783f99ae9a8e',
   'apps/api/src/procurement/xp-budget-writer-scope.ts': 'c23a49e45b17f0e9c275b08f769ecc40ca7b2eb9',
   'deploy/uat/xp-budget-writer-guard-candidate.sql': '35715855f88fcfcc78c3cfc3926696bfab441939',
   'deploy/uat/xp-budget-writer-guard-fixtures.mjs': '52d3e3a361782229fe8bac78fc793fb7946db201',
@@ -797,8 +809,8 @@ const successorReviewBlobs = {
   'deploy/uat/xp-budget-writer-guard.test.mjs': 'fe3999fd93bdfec105f3871f4195829add4d9095',
   'deploy/uat/xp-budget-targeted-sql-discovery-receipt.json': '2a2ad0d2556d5e86e99d621e9ecb37b4872bfa4b',
   'deploy/uat/xp-budget-writer-discovery-api-receipt.json': 'f1ec8c629660a7c4566092bb09a94c7c77ee90d9',
-  'deploy/uat/xp-budget-writer-discovery.mjs': '94666bec8f26be1527a1c22d29520ae032a6577b',
-  'deploy/uat/xp-budget-writer-discovery.test.mjs': '70836a9913171a77c61154f210271f1dc9bb974d',
+  'deploy/uat/xp-budget-writer-discovery.mjs': 'b91d9422c2c3692b43b6ed7109a9466e4b719e7a',
+  'deploy/uat/xp-budget-writer-discovery.test.mjs': '2cba63e8d84c56cac0d3ba2de3b450c4bd98140c',
   'deploy/uat/xp-budget-writer-inventory.json': '00207e2a0ac9d4218810494126e1e25e8779beaf',
   'deploy/uat/xp-budget-writer-inventory.test.mjs': '711e63b0549a6bae58d8903b0298ba405c3f940d',
   'deploy/uat/xp-budget-writer-queue.json': '96e9ed5687825951a25900a4407c1fd2ea087922',
@@ -807,7 +819,7 @@ const successorReviewBlobs = {
   'apps/api/package.json': 'cca86951265fe6a460d89a1e1969a98206b5153e',
   'apps/api/src/accounting/settlement-draft-preview.test.mjs': '7f6e46911a42a65b2d0b5a5fe50f9693180d7d57',
   'apps/api/src/accounting/settlement-draft-preview.ts': 'cadd1a34c5f29d18019a72459099c7467de8b84d',
-  'apps/api/src/accounting/settlement-draft-reader.ts': '93393e079662a77174eab633f3c410b4ecdbbca8',
+  'apps/api/src/accounting/settlement-draft-reader.ts': '11b6cf5c81b66701c5343c101af40bf57495e4f1',
   'apps/api/src/accounting/settlement-ledger-boundary.ts': '33efc0a741c601a87ecb0f3ba851d4e66f6193c5',
   'apps/api/src/accounting/settlement-ledger-boundary.test.mjs': 'b30d3f0de22fc901be46041774df399d7655a225',
   'apps/api/src/hr/hr-payroll-attendance-input.ts': 'fc854eaf58e823cbbc08d4f6057dd6002b8f88cb',
@@ -818,11 +830,11 @@ const successorReviewBlobs = {
   'deploy/uat/invoice-workflow-recovery-browser-fixture.tsx': 'cc0a6e68f578f61c4e9ffd9fc70ff33e8f82fee3',
   'apps/web/src/finance/ClientFinanceWorkspace.tsx': '1e12e259fce939057938708b4e9bf8cc110fb990',
   'apps/web/src/api/finance.ts': '0990afb6d1aaf95dcc216f438206b7a474ef4d1b',
-  'apps/api/src/finance/client-invoice.service.ts': 'b208cd2af3bbfed0798c6c7d3aee92f3fd918f03',
+  'apps/api/src/finance/client-invoice.service.ts': 'a093dceb05fa6ab07fa1a6ec37f483f6a33ed8ef',
   'apps/api/src/finance/client-invoice.controller.ts': '9e845dc2ee5707925a4ef344de4e8a6f28f15b5c',
   'apps/api/src/accounting/acc06-canonical-read-adapter.ts': 'a022455cfd735fd0f685532f8c7d394d4de08cb2',
   'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': 'a73364a31c75f6a50b781ec12de57a933d215518',
-  'apps/api/src/finance/finance.integration.spec.ts': '780056a0848a7e8b72c7ea62bde10136c2b5394a',
+  'apps/api/src/finance/finance.integration.spec.ts': 'f7241174bc582f0cf85384eb2b1f25d9ac8ce23a',
   'apps/api/src/hr/hr-payroll-cost-rehearsal.ts': 'aee675777312bf8a91579b7fbe5a01c7cc19cc8e',
   'apps/api/src/hr/hr-payroll-period-input.test.mjs': '9e556e3429916f447718eaf9e7563bd782618a38',
   'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': '0911f404a1fb16c38a78c8a7757d95a1607cf813',
@@ -840,7 +852,11 @@ const successorReviewBlobs = {
   'apps/api/src/accounting/acc05-synthetic-tax-source.ts': '7165c30b5903dd774ce64490aadfc26c12af0905',
   'deploy/uat/acc03-billing-r15-callsite-native.test.mjs': 'f2982fdb60d2ffc2038a8d419a9fefb0d6531196',
   'deploy/uat/tax-evidence.mjs': '272666425697ab3172fc31e824be4155e010b54d',
-  'apps/api/src/accounting/synthetic-ledger.service.ts': '7b06867785027a9ba71140d1464196466669fb2f',
+  'apps/api/src/cost-control/cost-control.service.ts': '125a817aab3cf639e2188d0bfdd22b1ad416e602',
+  'apps/api/src/finance/finance.service.ts': '5b43a7553feee7cf7f5ef0a469ca413724960799',
+  'apps/api/src/accounting/settlement-batch-command.ts': 'a0339ca31b21ceb19601bdd7bcdf7dcccf80f6c3',
+  'apps/api/src/accounting/settlement-batch-command.test.mjs': '11cb4850209d4fac492c857ceda9518f4d5fd101',
+  'apps/api/src/accounting/synthetic-ledger.service.ts': '92504593ea19fb87138ae01b46df4eb6f0f93f49',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

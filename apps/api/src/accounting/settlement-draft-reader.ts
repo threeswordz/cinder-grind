@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { SyntheticLedgerService } from './synthetic-ledger.service';
+import { settlementBatchCommandPin } from './settlement-batch-command';
 import type { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -346,6 +347,8 @@ export async function saveCurrentSyntheticSettlementJournalBatch(
   return withXpAuthorityRead(prisma,request,async scope => {
     const {tx,auth}=scope;
     if (!auth.permissions.includes('accounting.synthetic.draft')) return saveBatchHold();
+    const commandPin=settlementBatchCommandPin(auth.companyId,auth.userId,projectId,selectedPeriod.periodId,selectedPeriod.fixturePostingDate,
+      selected.map(({pinned,draftId,expectedVersion,expectedBoundaryReviewPin})=>({paymentId:pinned.paymentId,draftId,expectedVersion,expectedBoundaryReviewPin})));
     const sources=[];
     // Resolve the complete selected batch before the first write.
     for (const entry of selected) {
@@ -358,7 +361,7 @@ export async function saveCurrentSyntheticSettlementJournalBatch(
       const ledger = new SyntheticLedgerService(prisma,new AuditService(prisma),{
         companyId:auth.companyId,ruleRevisionId:boundary.ruleRevisionId,projectIds:[projectId],
       });
-      const saved=await ledger.saveFencedDraft(scope,{
+      const saved=await ledger.saveFencedDraft(scope,commandPin,{
         draftId:entry.draftId,expectedVersion:entry.expectedVersion,
         command:{sourceEventKey:'SYNTHETIC:'+entry.pinned.paymentId,
           periodId:boundary.periodId,ruleRevisionId:boundary.ruleRevisionId,postingDate:boundary.fixturePostingDate,
@@ -371,7 +374,7 @@ export async function saveCurrentSyntheticSettlementJournalBatch(
     }
     const summary=reconcileSyntheticSettlementBatchAccounts(sources.map(s=>s.draft));
     const batchPin=createHash('sha256').update(JSON.stringify([
-      'SYNTHETIC_SETTLEMENT_BATCH_SAVE_V1',auth.companyId,projectId,selectedPeriod,receipts,summary,
+      'SYNTHETIC_SETTLEMENT_BATCH_SAVE_V2',commandPin,receipts,summary,
     ])).digest('hex');
     return {state:'SYNTHETIC_SETTLEMENT_DRAFT_BATCH_SAVED' as const,reviewPin:batchPin,receipts,...summary,
       bankSettlementVerified:false as const,postingAuthorized:false as const,journalPosted:false as const};

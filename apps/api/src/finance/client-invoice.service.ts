@@ -9,6 +9,7 @@ import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { invoiceExportReconciled, approvedAllocationScopeMatches } from './invoice-export-integrity';
+import { withHeldXpBudgetSubmission } from '../procurement/xp-budget-held-submission';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { renderAccountsReceivableCsv } from './accounts-receivable-csv';
 import { verifiedBillingConfirmationIds } from './client-billing-selected-confirmation';
@@ -464,7 +465,18 @@ export class ClientInvoiceService {
   }
 
   async submit(context: AuditContext, invoiceId: string, workflowCode: string, actionKey: string, expectedReviewPin?:string) {
-    return this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(tx => this.submitInTransaction(tx, context, invoiceId, workflowCode, actionKey, expectedReviewPin),
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  // Internal held lane only; not a controller action or a production flag.
+  submitHeldXpBudget(context: AuditContext, invoiceId: string, workflowCode: string, actionKey: string, identity: string, expectedReviewPin?: string) {
+    return withHeldXpBudgetSubmission(this.prisma, this.access, context.auth, identity, 'finance.client_invoice.submit',
+      async ({tx, auth}) => [(await this.visible(auth, invoiceId, tx)).projectId],
+      ({tx, auth}) => this.submitInTransaction(tx, {...context, auth}, invoiceId, workflowCode, actionKey, expectedReviewPin));
+  }
+
+  private async submitInTransaction(tx: Prisma.TransactionClient, context: AuditContext, invoiceId: string, workflowCode: string, actionKey: string, expectedReviewPin?: string) {
       await this.visible(context.auth, invoiceId, tx);
       await this.lock(context.auth.companyId, invoiceId, tx);
       if (await this.claimReplay(tx, context.auth, actionKey, 'CLIENT_INVOICE_SUBMIT', invoiceId, clientInvoiceReviewReplayPayload([workflowCode],expectedReviewPin))) return this.visible(context.auth, invoiceId, tx);
@@ -478,7 +490,6 @@ export class ClientInvoiceService {
       await tx.clientInvoice.update({ where: { id: invoiceId }, data: { state: 'SUBMITTED', approvalInstanceId: instance.id, submittedByUserId: context.auth.userId, submittedAt: new Date() } });
       await this.audit.record({ ...context, entityType: 'CLIENT_INVOICE', entityId: invoiceId, action: 'SUBMIT', newValues: { workflowCode, approvalInstanceId: instance.id } }, tx);
       return this.visible(context.auth, invoiceId, tx);
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async approve(context: AuditContext, invoiceId: string, actionKey: string, comment?: string, expectedReviewPin?:string) {

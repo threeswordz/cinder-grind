@@ -1,3 +1,4 @@
+import { withHeldXpBudgetSubmission } from '../procurement/xp-budget-held-submission';
 import { createHash } from 'node:crypto';
 
 import {
@@ -864,8 +865,22 @@ export class FinanceService {
     actionKey: string,
     expectedReviewPin?: string,
   ) {
-    return this.prisma.$transaction(
-      async (tx) => {
+    return this.prisma.$transaction(tx => this.submitInTransaction(tx, context, invoiceId, workflowCode, actionKey, expectedReviewPin),
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  // Held, non-routed Supplier Invoice submission; same transaction and
+  // canonical approval command as the existing API. No approval or posting.
+  submitHeldXpBudget(context: AuditContext, invoiceId: string, workflowCode: string, actionKey: string, identity: string, expectedReviewPin?: string) {
+    return withHeldXpBudgetSubmission(this.prisma, this.access, context.auth, identity, 'finance.supplier_invoice.submit',
+      async ({tx, auth}) => {
+        const invoice = await this.visibleInvoice(auth, invoiceId, tx);
+        return [invoice.projectId];
+      },
+      ({tx, auth}) => this.submitInTransaction(tx, {...context, auth}, invoiceId, workflowCode, actionKey, expectedReviewPin));
+  }
+
+  private async submitInTransaction(tx: Prisma.TransactionClient, context: AuditContext, invoiceId: string, workflowCode: string, actionKey: string, expectedReviewPin?: string) {
         await this.visibleInvoice(context.auth, invoiceId, tx);
         await this.lockInvoice(context.auth.companyId, invoiceId, tx);
         const current = await this.visibleInvoice(context.auth, invoiceId, tx);
@@ -945,9 +960,6 @@ export class FinanceService {
           tx,
         );
         return this.workflowReceipt(context.auth, invoiceId, tx);
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
   }
 
   async approve(

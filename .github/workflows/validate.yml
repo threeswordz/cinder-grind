@@ -403,6 +403,7 @@ jobs:
         run: |
           node --test apps/web/src/finance/payment-run-history-pagination-r8.test.mjs apps/web/src/finance/finance-balance-summary.test.mjs apps/web/src/hr/hr-attendance-correction-policy.test.mjs
           node --test apps/api/src/finance/supplier-payment-evidence.test.mjs apps/web/src/finance/supplier-evidence-response.test.mjs deploy/uat/acc03-r16-forward-migration-source.test.mjs
+          node --test apps/api/src/accounting/settlement-batch-command.test.mjs
           node --test deploy/uat/acc-expansion-r7-canonical-read.test.mjs
           bash deploy/uat/acc02-exact-synthetic-native-ci.sh
           bash deploy/uat/acc06-asset-period-native-ci.sh
@@ -410,6 +411,8 @@ jobs:
           NODE_ENV=test node --test deploy/uat/tax-source-binding.test.mjs
           node --test deploy/uat/xp-budget-writer-guard.test.mjs
           node deploy/uat/xp-budget-writer-guard-native.mjs --engine docker
+          node --test deploy/uat/xp-budget-writer-discovery.test.mjs
+          bash deploy/uat/xp-budget-migrated-native-ci.sh
           node --test apps/api/src/hr/hr-payroll-period-input.test.mjs
           bash deploy/uat/hr-period-exact-synthetic-native-ci.sh --bank-series
           node --test apps/web/src/accounting/acc08-lock-receipt-r13.test.mjs

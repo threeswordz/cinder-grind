@@ -228,12 +228,13 @@ export class SyntheticLedgerService {
  }
  /** Internal disposable settlement composition; the enclosing authority
   * fence must already own this Serializable transaction. No route admits it. */
- async saveFencedDraft(scope:XpAuthorityReadTransaction,raw:unknown){
+ async saveFencedDraft(scope:XpAuthorityReadTransaction,batchCommandPin:string,raw:unknown){
   if(process.env.NODE_ENV!=='test'||!scope.auth.permissions.includes('accounting.synthetic.draft')||
-     scope.auth.companyId!==this.scope.companyId||typeof scope.epoch!=='bigint'||scope.epoch<0n)throw deny();
-  return this.saveDraftInTransaction(scope.tx,scope.auth,raw);
+     scope.auth.companyId!==this.scope.companyId||typeof scope.epoch!=='bigint'||scope.epoch<0n||
+     typeof batchCommandPin!=='string'||!/^[0-9a-f]{64}$/.test(batchCommandPin))throw deny();
+  return this.saveDraftInTransaction(scope.tx,scope.auth,raw,batchCommandPin);
  }
- private async saveDraftInTransaction(tx:Tx,supplied:AuthenticatedUserContext,raw:unknown){
+ private async saveDraftInTransaction(tx:Tx,supplied:AuthenticatedUserContext,raw:unknown,batchCommandPin?:string){
   const v=input.object(raw,['draftId','expectedVersion','command']),id=input.uuid(v.draftId),version=input.integer(v.expectedVersion)+1,c=this.parse(v.command);
    const auth=await this.actor(tx,supplied,'draft'),companyId=this.scope.companyId,lines=this.draftLines(c);
    await this.validateProjects(tx,auth,c);
@@ -241,13 +242,18 @@ export class SyntheticLedgerService {
    if(old){
     if(old.makerUserId!==auth.userId||old.version!==version||old.sourceEventKey!==c.sourceEventKey||old.periodId!==c.periodId||old.ruleRevisionId!==c.ruleRevisionId||
       old.postingDate.getTime()!==c.postingDate.getTime()||input.stable(old.lines)!==input.stable(lines))throw conflict();
+    const saves=await tx.auditLog.findMany({where:{companyId,entityType:'GL_SYNTHETIC_DRAFT',entityId:id,action:'SAVE'},take:2,
+      select:{actorUserId:true,newValues:true}});
+    const evidence=saves[0]?.newValues;
+    if(saves.length!==1||saves[0]?.actorUserId!==auth.userId||!evidence||typeof evidence!=='object'||Array.isArray(evidence)||
+      evidence.sourceEventKey!==c.sourceEventKey||evidence.version!==version||evidence.batchCommandPin!==batchCommandPin)throw conflict();
     return {id:old.id,version:old.version,sourceEventKey:old.sourceEventKey};
    }
    const last=await tx.glJournalDraft.findFirst({where:{companyId,sourceEventKey:c.sourceEventKey},orderBy:{version:'desc'}});
    if((last?.version??0)!==version-1||last&&last.makerUserId!==auth.userId||await tx.glJournal.count({where:{companyId,sourceEventKey:c.sourceEventKey}}))throw conflict();
    await this.validate(tx,c);
    const row=await tx.glJournalDraft.create({data:{id,companyId,sourceEventKey:c.sourceEventKey,version,periodId:c.periodId,ruleRevisionId:c.ruleRevisionId,postingDate:c.postingDate,makerUserId:auth.userId,lines}});
-   await this.audit.record({auth,entityType:'GL_SYNTHETIC_DRAFT',entityId:id,action:'SAVE',newValues:{sourceEventKey:c.sourceEventKey,version}},tx);
+   await this.audit.record({auth,entityType:'GL_SYNTHETIC_DRAFT',entityId:id,action:'SAVE',newValues:{sourceEventKey:c.sourceEventKey,version,...(batchCommandPin===undefined?{}:{batchCommandPin})}},tx);
    return {id:row.id,version:row.version,sourceEventKey:row.sourceEventKey};
  }
  async draftById(supplied:AuthenticatedUserContext,draftId:string){
