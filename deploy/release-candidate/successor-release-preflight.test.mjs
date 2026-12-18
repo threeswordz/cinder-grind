@@ -839,7 +839,7 @@ const successorReviewBlobs = {
   'apps/api/src/finance/client-invoice.controller.ts': '9e845dc2ee5707925a4ef344de4e8a6f28f15b5c',
   'apps/api/src/accounting/acc06-canonical-read-adapter.ts': 'a022455cfd735fd0f685532f8c7d394d4de08cb2',
   'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': 'a73364a31c75f6a50b781ec12de57a933d215518',
-  'apps/api/src/finance/finance.integration.spec.ts': 'f7241174bc582f0cf85384eb2b1f25d9ac8ce23a',
+  'apps/api/src/finance/finance.integration.spec.ts': '6522948dae9ad7b350d44f6143b6d28e9a83c684',
   'apps/api/src/hr/hr-payroll-cost-rehearsal.ts': 'aee675777312bf8a91579b7fbe5a01c7cc19cc8e',
   'apps/api/src/hr/hr-payroll-period-input.test.mjs': '9e556e3429916f447718eaf9e7563bd782618a38',
   'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': 'b63b028a17193592c09a5b5b114b928d592b9932',
