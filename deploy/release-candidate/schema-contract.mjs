@@ -1,3 +1,4 @@
+import {stripHrAllowanceSchema} from './hr-allowance-release-contract.mjs';
 import {stripXpBillingSchema} from './xp-billing-release-contract.mjs';
 import {stripExactSuccessorSchema} from './successor-release-preflight.mjs';
 import {stripSs16ReleaseSchema,wrapSs16Mode} from './ss16-release-contract.mjs';
@@ -254,6 +255,13 @@ function classifyPrePm02(previous,candidate){
 // Bounded outer layer. Preserve all pre-PM02 checks, including unchanged
 // synthetic classifier fixtures that have no PurchaseRequestLine model.
 export function classifySchema(previous,candidate){
+ const oldAllowance=stripHrAllowanceSchema(previous),nextAllowance=stripHrAllowanceSchema(candidate);
+ if(oldAllowance.present&&!nextAllowance.present)throw Error('HR allowance schema removal prohibited');
+ const prior=classifyThroughXpBilling(oldAllowance.text,nextAllowance.text);
+ if(!oldAllowance.present&&nextAllowance.present)return prior==='migration-aware-sql-only'?'migration-aware-hr-allowance-schema':'migration-aware-hr-allowance-'+prior.slice('migration-aware-'.length);
+ return prior;
+}
+function classifyThroughXpBilling(previous,candidate){
  const oldXp=stripXpBillingSchema(previous),nextXp=stripXpBillingSchema(candidate);
  if(oldXp.present&&!nextXp.present)throw Error('XP/billing schema removal prohibited');
  const prior=classifyThroughHrAccounting(oldXp.text,nextXp.text);

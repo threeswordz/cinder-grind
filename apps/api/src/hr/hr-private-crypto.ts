@@ -9,7 +9,7 @@ import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } f
 export type HrPrivateBinding = {
   companyId: string;
   employeeId: string;
-  category: 'identity' | 'bank' | 'document' | 'employment-history';
+  category: 'identity' | 'bank' | 'document' | 'employment-history' | 'payroll-allowance';
   recordId: string;
   version: number;
 };
@@ -18,7 +18,7 @@ type Environment = { HR_PRIVATE_KEYS?: string | undefined; HR_PRIVATE_ACTIVE_KEY
 type Envelope = { v: 1; k: string; n: string; t: string; c: string };
 const KEY_ID = /^[A-Za-z0-9_-]{1,32}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const CATEGORIES = new Set(['identity', 'bank', 'document', 'employment-history']);
+const CATEGORIES = new Set(['identity', 'bank', 'document', 'employment-history', 'payroll-allowance']);
 // A cryptographic resource bound, not a replacement for upload/type/field limits.
 const MAX_BYTES = 16 * 1024 * 1024;
 const SALT = Buffer.from('construction-erp/hr-private/v1', 'utf8');

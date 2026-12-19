@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {frozenPredecessor,successorRuntime,migrationBlobs,assertExactSuccessorDelta,stripExactSuccessorSchema} from './successor-release-preflight.mjs';
+import {stripHrAllowanceSchema,verifyAllowanceCandidateSource} from './hr-allowance-release-contract.mjs';
 import {stripXpBillingSchema,xpBillingPredecessor} from './xp-billing-release-contract.mjs';
 const path='apps/api/prisma/schema.prisma';
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trimEnd();
@@ -9,7 +10,10 @@ const schemaAt=ref=>execFileSync('git',['show',ref+':'+path],{encoding:'utf8'});
 const before=schemaAt(frozenPredecessor),after=schemaAt(successorRuntime);
 assert.deepEqual(assertExactSuccessorDelta(before,after),{models:14,parentFields:20,migrations:7});
 // Validate the exact separately pinned outer layer before testing the historical layer.
-const current=stripXpBillingSchema(readFileSync(path,'utf8'));
+const allowance=stripHrAllowanceSchema(readFileSync(path,'utf8'));
+assert.equal(allowance.present,true);
+verifyAllowanceCandidateSource();
+const current=stripXpBillingSchema(allowance.text);
 assert.equal(current.present,true);
 assert.equal(current.text,schemaAt(xpBillingPredecessor));
 assert.deepEqual(assertExactSuccessorDelta(before,current.text),{models:14,parentFields:20,migrations:7});
@@ -794,6 +798,7 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
+  'deploy/release-candidate/fm02-legacy-preflight.test.mjs': 'bf2b3b63c232a90e785f28d6aac3909b1cc552b4',
   'deploy/uat/xp-budget-migrated-native-ci.sh': '793ad64f558ab6d4174ea9ebed0fee1f5c6036ac',
   'deploy/uat/xp-budget-migrated-native.mjs': '9a28f38c1c8d6486346aa23cadf5890fdc937512',
   'deploy/uat/xp-budget-migrated-executor.sql': '060f48aa1363c25181f3b657aa3148434030ce64',
@@ -806,7 +811,7 @@ const successorReviewBlobs = {
   'deploy/uat/xp-budget-writer-guard-candidate.sql': '35715855f88fcfcc78c3cfc3926696bfab441939',
   'deploy/uat/xp-budget-writer-guard-fixtures.mjs': '52d3e3a361782229fe8bac78fc793fb7946db201',
   'deploy/uat/xp-budget-writer-guard-native.mjs': '0841d2007c287310fd05f1ceae7a264e1d32c95c',
-  'deploy/uat/xp-budget-writer-guard.test.mjs': 'fe3999fd93bdfec105f3871f4195829add4d9095',
+  'deploy/uat/xp-budget-writer-guard.test.mjs': '1ae0b8e7f9a78abc39807b8b5c25ce52e2ce53a6',
   'deploy/uat/xp-budget-targeted-sql-discovery-receipt.json': '2a2ad0d2556d5e86e99d621e9ecb37b4872bfa4b',
   'deploy/uat/xp-budget-writer-discovery-api-receipt.json': 'f1ec8c629660a7c4566092bb09a94c7c77ee90d9',
   'deploy/uat/xp-budget-writer-discovery.mjs': 'b91d9422c2c3692b43b6ed7109a9466e4b719e7a',
@@ -825,7 +830,7 @@ const successorReviewBlobs = {
   'apps/api/src/hr/hr-payroll-attendance-input.ts': 'fc854eaf58e823cbbc08d4f6057dd6002b8f88cb',
   'apps/api/src/hr/hr-payroll-draft-inputs.ts': 'c10670d8d9b74fa84b6dd615cb7ff8cefa2fa1af',
   'apps/api/src/hr/hr-payroll-ledger-review-source.ts': '40b81532b28ce844635b5aadcf573ef32fdc7ac0',
-  'apps/api/src/hr/hr-payroll-canonical-source.ts': 'b96538913db0fffe0c421f007d9d327b818a761d',
+  'apps/api/src/hr/hr-payroll-canonical-source.ts': 'fe56eb499cd1c5cc1a13ec0d55927eabf7e4cf8b',
   'deploy/uat/invoice-workflow-recovery-browser.mjs': '61561e73046725d1b6370e9a9b3b882fa58cc71f',
   'deploy/uat/invoice-workflow-recovery-browser-fixture.tsx': 'cc0a6e68f578f61c4e9ffd9fc70ff33e8f82fee3',
   'apps/web/src/finance/ClientFinanceWorkspace.tsx': '1e12e259fce939057938708b4e9bf8cc110fb990',
@@ -834,10 +839,10 @@ const successorReviewBlobs = {
   'apps/api/src/finance/client-invoice.controller.ts': '9e845dc2ee5707925a4ef344de4e8a6f28f15b5c',
   'apps/api/src/accounting/acc06-canonical-read-adapter.ts': 'a022455cfd735fd0f685532f8c7d394d4de08cb2',
   'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': 'a73364a31c75f6a50b781ec12de57a933d215518',
-  'apps/api/src/finance/finance.integration.spec.ts': 'f7241174bc582f0cf85384eb2b1f25d9ac8ce23a',
+  'apps/api/src/finance/finance.integration.spec.ts': '6522948dae9ad7b350d44f6143b6d28e9a83c684',
   'apps/api/src/hr/hr-payroll-cost-rehearsal.ts': 'aee675777312bf8a91579b7fbe5a01c7cc19cc8e',
   'apps/api/src/hr/hr-payroll-period-input.test.mjs': '9e556e3429916f447718eaf9e7563bd782618a38',
-  'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': '0911f404a1fb16c38a78c8a7757d95a1607cf813',
+  'apps/api/src/hr/hr-payroll-period-native-r15.test.mjs': 'b63b028a17193592c09a5b5b114b928d592b9932',
   'apps/api/src/hr/hr-payroll-readiness-workflow.ts': 'efb8c345019dddc964ba89a9bbc78b44e143711c',
   'apps/api/src/procurement/xp-budget-consumption-lock.ts': '7bf0a3528e8a660e4e9bead3dea300e128f039fd',
   'apps/api/src/procurement/xp-budget-protected-preflight.test.mjs': 'ea443a099e809cca03ffab93ecb9d4818e312e22',
@@ -854,6 +859,37 @@ const successorReviewBlobs = {
   'deploy/uat/tax-evidence.mjs': '272666425697ab3172fc31e824be4155e010b54d',
   'apps/api/src/cost-control/cost-control.service.ts': '125a817aab3cf639e2188d0bfdd22b1ad416e602',
   'apps/api/src/finance/finance.service.ts': '5b43a7553feee7cf7f5ef0a469ca413724960799',
+  'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
+  'apps/api/prisma/schema.prisma': 'd92338bb0ed25f522799d782836b59947faa6e77',
+  'apps/api/src/hr/hr-payroll-confirmed-monthly-allowances.test.mjs': 'ce65ff321c71d704a3a42e2a4242a67124a47be5',
+  'apps/api/src/hr/hr-payroll-confirmed-monthly-allowances.ts': '14a3630abdbead0ff22a12a3e48f764d419b993c',
+  'apps/api/src/hr/hr-payroll-monthly-allowance-source.ts': '2134d7009efae46111da899392034f50956b7c30',
+  'apps/api/src/hr/hr-private-crypto.ts': '345d401bc160f42c751ffd994620d3855c8bb3a9',
+  'deploy/release-candidate/hr-allowance-release-contract.mjs': 'a7d04b79086445d6e5437895ddb7f21ea47af4f6',
+  'deploy/release-candidate/hr-allowance-release-contract.test.mjs': 'df2fe5d50b606017446434d0159a80206e376b91',
+  'deploy/uat/hr-allowance-upgrade-evidence.mjs': 'f3050404212e3deb5b9681f5669443f6a6632a41',
+  'deploy/uat/hr-allowance-upgrade-evidence.test.mjs': '94528cb76f6bf2b7bc1c6022753b595a54bf2cbb',
+  'deploy/uat/hr-period-exact-synthetic-native-ci.sh': 'e6535d2e7e7ae9aa9f74879e4899b0be3c2ee5dd',
+  'deploy/release-candidate/hr-allowance-historical.mjs': '7b8e7923c25ac7e76b3a0baf8170f28729a2761f',
+  'deploy/release-candidate/schema-contract.mjs': '8a9d7832946d8afc7ffb583668e618697de1889e',
+  'deploy/release-candidate/historical-schema-test-projection.mjs': 'aed91034aa8f625fde0d32396640826540c34103',
+  'deploy/release-candidate/xp-billing-release-contract.mjs': '46e6a47884f0fa3e69c75e0240b7cee16e21a9c7',
+  'deploy/release-candidate/xp-billing-release-contract.test.mjs': '3c94b6187d10174e63c61f8f11c24de003bb9111',
+  'deploy/release-candidate/historical-snapshot.mjs': 'f09659f2588c3d3a35c46287ee01e6fdc22bee83',
+  'deploy/release-candidate/hr-upgrade.mjs': '7b8c38e739b2c1d31d7a79253ceda7c4da070594',
+  'deploy/release-candidate/legacy-fixture.mjs': '29a2c8e8c868b1d2d0818985eb396112706fec92',
+  'deploy/release-candidate/rehearse-migration.sh': '08dacdb1e40cd5e6728a96fa566c0d661794634f',
+  'deploy/release-candidate/verify-evidence.mjs': 'c1749857921c6e686ddb1e092e7f86c62a6c42f0',
+  'deploy/release-candidate/ci-parallel-rehearsals.mjs': 'f2ae44ed0e616be06ab6703245ef3c8fad74d78b',
+  'deploy/release-candidate/hr-allowance-historical.test.mjs': '21516eb1f94374c86c7ccee9c9165afebeacf351',
+  'deploy/release-candidate/site-issue-predecessor.mjs': 'a3250f4fb4385d20b7ed1ea1e32a816fd530bc93',
+  'deploy/release-candidate/receiving-predecessor.mjs': '32e6a0e5a033dad4667771fc7c7ab26a75f2aa03',
+  'deploy/release-candidate/successor-release-preflight.mjs': '0c9e4c8cce7b923ea7542a2c21ba3d7f4331f2ba',
+  'deploy/release-candidate/ss16-release-contract.test.mjs': '02c7f57e3af0356e837883662ce8926636fa421b',
+  'deploy/release-candidate/fm02-workflow-evidence-preflight.test.mjs': '8fd3b7a3f81f60a9d4d46692da9abf2917067a3a',
+  'deploy/release-candidate/equipment-successor-preflight.test.mjs': 'cbbb2e5856f21050fa722aa149cb210cfe5fd673',
+  'deploy/release-candidate/ss16-release-contract.mjs': '0098ab82a8f36197bf8c2631708414b4b0d35921',
+  'deploy/release-candidate/hr-allowance-classification.test.mjs': 'a76f3bb8fd31e3578fec4ea009472bf197cf87f7',
   'apps/api/src/accounting/settlement-batch-command.ts': 'a0339ca31b21ceb19601bdd7bcdf7dcccf80f6c3',
   'deploy/release-candidate/settlement-batch-command.test.mjs': '97e915b1fbcda539b1c89f5d591de915b10b0174',
   'apps/api/src/accounting/synthetic-ledger.service.ts': '92504593ea19fb87138ae01b46df4eb6f0f93f49',
@@ -869,3 +905,4 @@ for (const [file, blob] of Object.entries(successorReviewBlobs)) {
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
+

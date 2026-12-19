@@ -1,4 +1,5 @@
 import {execFileSync} from 'node:child_process';
+import {allowanceMigration,assertAllowanceRehearsalEvidence} from './hr-allowance-release-contract.mjs';
 import {assertXpBillingRehearsalEvidence,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
 import {assertSuccessorReleaseEvidence} from './successor-release-preflight.mjs';
 import {assertEquipmentReleaseEvidence} from './equipment-successor-historical.mjs';
@@ -47,13 +48,16 @@ if (rehearsal.releaseCommit !== expected || recovery.releaseCommit !== expected)
 
 const hasXpBillingEvidence=rehearsal.xpBilling!==undefined||
   rehearsal.migrationNames?.some(name=>Object.hasOwn(xpBillingMigrationBlobs,name));
-if(hasXpBillingEvidence||process.env.GITHUB_JOB==='validate'){
+const hasAllowanceEvidence=rehearsal.hrAllowance!==undefined||rehearsal.migrationNames?.includes(allowanceMigration);
+if(hasXpBillingEvidence||hasAllowanceEvidence||process.env.GITHUB_JOB==='validate'){
   if(!/^[a-f0-9]{40}$/.test(rehearsal.previousReleaseCommit??''))fail('Invalid predecessor for XP/billing receipt');
   const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
   const delta=git('diff','--name-only',rehearsal.previousReleaseCommit,expected,'--','apps/api/prisma/migrations').split('\n');
   const requiresXpBilling=Object.keys(xpBillingMigrationBlobs)
     .some(name=>delta.includes('apps/api/prisma/migrations/'+name+'/migration.sql'));
-  assertXpBillingRehearsalEvidence(rehearsal,git('rev-parse',expected+'^{tree}'),requiresXpBilling);
+  const tree=git('rev-parse',expected+'^{tree}');
+  assertXpBillingRehearsalEvidence(rehearsal,tree,requiresXpBilling);
+  assertAllowanceRehearsalEvidence(rehearsal,tree,delta.includes('apps/api/prisma/migrations/'+allowanceMigration+'/migration.sql'));
 }
 
 assertSuccessorReleaseEvidence(rehearsal);

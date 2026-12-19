@@ -25,6 +25,7 @@ model Company {
   hrCompanyAccess HrCompanyAccess[]
   hrEmployments HrEmployment[]
   hrEmploymentRevisions HrEmploymentRevision[]
+  hrPayrollAllowanceSources HrPayrollAllowanceSource[]
   hrPrivateRevisions HrPrivateRevision[]
   hrDocumentAttachments HrDocumentAttachment[]
   hrPersonLinks HrPersonLink[]
@@ -240,6 +241,7 @@ model Employee {
   receivedMaterialRequestReceipts MaterialRequestReceipt[] @relation("MaterialRequestRecipient")
   issuedMaterialRequestReceipts MaterialRequestReceipt[] @relation("MaterialRequestIssuer")
   hrEmployment HrEmployment?
+  hrPayrollAllowanceSources HrPayrollAllowanceSource[]
   hrPrivateRevisions HrPrivateRevision[]
   hrDocumentAttachments HrDocumentAttachment[]
   hrPersonLink HrPersonLink?
@@ -311,6 +313,7 @@ model User {
   hrAccessSubjects HrCompanyAccess[] @relation("HrAccessSubject")
   hrAccessChanges HrCompanyAccess[] @relation("HrAccessActor")
   hrEmploymentRevisions HrEmploymentRevision[] @relation("HrEmploymentActor")
+  hrPayrollAllowanceSources HrPayrollAllowanceSource[] @relation("HrAllowanceMaker")
   hrPrivateRevisions HrPrivateRevision[] @relation("HrPrivateActor")
   hrDocumentAttachments HrDocumentAttachment[] @relation("HrDocumentActor")
   hrPeople HrPerson[] @relation("HrPersonActor")
@@ -572,6 +575,7 @@ model ApprovalStepRole {
 
 model ApprovalInstance {
   hrWorkRequestRevision HrWorkRequestRevision?
+  hrPayrollAllowanceSource HrPayrollAllowanceSource?
   movementCorrectionRequest MovementCorrectionRequest? @relation("MovementCorrectionDecision")
   sourceCancellationRequests MovementCorrectionRequest[] @relation("MovementCorrectionOriginalApproval")
   materialPlanIssueAuthorization MaterialPlanIssueAuthorization?
@@ -3455,6 +3459,7 @@ model HrEmployment {
 }
 
 model HrEmploymentRevision {
+  hrPayrollAllowanceSources HrPayrollAllowanceSource[]
   attendanceLines HrAttendanceLine[]
   workRequestRevisions HrWorkRequestRevision[]
   id String @id @default(uuid()) @db.Uuid
@@ -3477,6 +3482,31 @@ model HrEmploymentRevision {
   @@unique([employmentId, version])
   @@index([companyId, projectId])
   @@map("hr_employment_revisions")
+}
+
+// DEC-049 bounded source custody; no payroll runtime grant or payment.
+model HrPayrollAllowanceSource {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  employmentRevisionId String @map("employment_revision_id") @db.Uuid
+  approvalInstanceId String @unique(map: "hr_allowance_approval_key") @map("approval_instance_id") @db.Uuid
+  makerUserId String @map("maker_user_id") @db.Uuid
+  version Int
+  earnedMonth DateTime @map("earned_month") @db.Date
+  scheduledPayDate DateTime @map("scheduled_pay_date") @db.Date
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  effectiveThrough DateTime? @map("effective_through") @db.Date
+  ciphertext String @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, map: "hr_allowance_company_fkey")
+  employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, map: "hr_allowance_employee_fkey")
+  employmentRevision HrEmploymentRevision @relation(fields: [employmentRevisionId], references: [id], onDelete: Restrict, map: "hr_allowance_employment_fkey")
+  approvalInstance ApprovalInstance @relation(fields: [approvalInstanceId], references: [id], onDelete: Restrict, map: "hr_allowance_approval_fkey")
+  maker User @relation("HrAllowanceMaker",fields: [companyId, makerUserId], references: [companyId, id], onDelete: Restrict, map: "hr_allowance_maker_fkey")
+  @@unique([companyId, employeeId, earnedMonth, version], map: "hr_allowance_month_version_key")
+  @@index([companyId, employeeId, scheduledPayDate], map: "hr_allowance_pay_date_idx")
+  @@map("hr_payroll_allowance_sources")
 }
 
 model HrPrivateRevision {

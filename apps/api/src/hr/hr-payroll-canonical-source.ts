@@ -1,3 +1,5 @@
+import { readConfirmedMonthlyAllowanceSource } from './hr-payroll-monthly-allowance-source';
+import type { HrPrivateCrypto } from './hr-private-crypto';
 import {createPayrollReadinessWorkflow,createCompanyPayrollReadinessWorkflow,createCompanyRosterPayrollReadinessWorkflow,createCompanyAttendancePayrollReadinessWorkflow,createCompanyPeriodPayrollReadinessWorkflow} from './hr-payroll-readiness-workflow';
 import type {SyntheticPayrollReviewPair} from './hr-payroll-readiness-workflow';
 import {readPayrollOvertimeCensus,readPayrollCompanyOvertimeCensus,type PayrollCompanyScope,type CensusScope} from './hr-payroll-census';
@@ -189,6 +191,26 @@ function ownedPayrollReadTransaction(client:Pick<PrismaClient,'$transaction'>,id
   if(rows.length!==1||!r||r.name!=='erp_hr_payroll_r15_'+identity||r.role!=='erp_ci'||r.identity!==identity||r.version!=='170011'||r.host!=='127.0.0.1'||r.port!==55432||r.isolation!=='serializable'||r.readOnly!=='on')throw Error('HR_PAYROLL_NATIVE_IDENTITY_HOLD');
   return work(tx);
  },{isolationLevel:'Serializable',maxWait:5000,timeout:30000});
+}
+
+/** Retained employee-specific DEC-049 allowance calculation in the same
+ * owned payroll source custody. Never exposes a production permission or
+ * makes the resulting component a payable payroll run. */
+export function createOwnedMonthlyAllowanceCalculation(
+ client:Pick<PrismaClient,'$transaction'>,identity:string,crypto:HrPrivateCrypto,
+ authorizeCompany:(tx:Prisma.TransactionClient,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ authorizeEmployee:(tx:Prisma.TransactionClient,actorId:string,employee:PayrollRosterEmployee)=>Promise<boolean>,
+ authorizeMember:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
+){
+ const run=ownedPayrollReadTransaction(client,identity);
+ return (actorId:string,scope:PayrollRosterEmployee,periodStart:string)=>run(async tx=>{
+  const pinned=Object.freeze({...scope});
+  if(!isCanonicalPayrollId(actorId)||!isCanonicalPayrollId(pinned.companyId)||!isCanonicalPayrollId(pinned.employeeId)||
+     !await authorizeCompany(tx,actorId,{companyId:pinned.companyId}))return {state:'MONTHLY_ALLOWANCE_HOLD' as const,
+       reason:'MONTHLY_ALLOWANCE_SOURCE_DENIED',calculationAdmission:false as const,exportAuthorized:false as const,postingAuthorized:false as const};
+  return readConfirmedMonthlyAllowanceSource(tx,pinned,periodStart,s=>authorizeEmployee(tx,actorId,s),
+    s=>authorizeMember(tx,actorId,s),crypto);
+ });
 }
 
 type LedgerReview = Parameters<typeof reconcileSyntheticPayrollLedgerReview>;

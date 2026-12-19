@@ -1,3 +1,5 @@
+import {stripHrAllowanceSchema} from './hr-allowance-release-contract.mjs';
+import {verifyAllowanceHistoricalIncrement} from './hr-allowance-historical.mjs';
 import {stripExactSuccessorSchema,stripHistoricalSuccessorSchema,verifySuccessorHistoricalIncrement} from './successor-release-preflight.mjs';
 import {stripSs16ReleaseSchema,assertSs16SourceTree,assertSs16AppliedHistory} from './ss16-release-contract.mjs';
 import {stripSuccessorSchema,successorFlags,pur12Columns} from './purchasing-successor-schema-preparation.mjs';
@@ -45,7 +47,9 @@ export async function prepareReceivingUpgrade(databaseUrl){
   const git=async args=>(await execute('git',args,{maxBuffer:16777216})).stdout;
   const schema=await git(['show',previous+':apps/api/prisma/schema.prisma']);
   const {readFile}=await import('node:fs/promises');
-  const hrAccounting=stripHistoricalSuccessorSchema(await readFile('apps/api/prisma/schema.prisma','utf8'));
+  const allowance=stripHrAllowanceSchema(await readFile('apps/api/prisma/schema.prisma','utf8'));
+  assert.equal(stripHrAllowanceSchema(schema).present,false,'Pinned predecessor unexpectedly contains HR allowance source');
+  const hrAccounting=stripHistoricalSuccessorSchema(allowance.text);
   assert.equal(stripExactSuccessorSchema(schema).present,false,'Pinned predecessor unexpectedly contains HR/accounting successor');
   const ss16=stripSs16ReleaseSchema(hrAccounting.text);
   assert.equal(stripSs16ReleaseSchema(schema).present,false,'Pinned predecessor unexpectedly contains SS16');
@@ -95,6 +99,7 @@ export async function prepareReceivingUpgrade(databaseUrl){
   console.log('RECEIVING_PREDECESSOR_POPULATED_PASS');
   phase='HISTORICAL_SNAPSHOT';
   await verifyXpBillingHistoricalIncrement(db,undefined,false);
+  await verifyAllowanceHistoricalIncrement(db,undefined,false);
   const before=await snapshot(false);
   const beforeMigrations=await db.$queryRaw`SELECT migration_name,checksum FROM _prisma_migrations
     WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`;
@@ -104,6 +109,8 @@ export async function prepareReceivingUpgrade(databaseUrl){
   const afterMigrations=await db.$queryRaw`SELECT migration_name,checksum FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`;
   phase='SUCCESSOR_HISTORY';
   const xpProof=await verifyXpBillingHistoricalIncrement(db,{migrations:beforeMigrations},true);
+  const allowanceProof=await verifyAllowanceHistoricalIncrement(db,{migrations:beforeMigrations},allowance.present);
+  assert.equal(allowanceProof.present,allowance.present,'Exact allowance historical increment must match schema');
   const hrAccountingProof=await verifySuccessorHistoricalIncrement(db,beforeMigrations,hrAccounting.present);
   assert.equal(hrAccountingProof.present,hrAccounting.present,'Exact HR/accounting historical increment must match schema');
   if(ss16.present)assertSs16AppliedHistory(beforeMigrations,afterMigrations);
@@ -121,7 +128,7 @@ export async function prepareReceivingUpgrade(databaseUrl){
   const changed=Object.keys(before).filter(name=>JSON.stringify(before[name])!==JSON.stringify(after[name]));
   if(changed.length)console.log('RECEIVING_PREDECESSOR_CHANGED_TABLES_'+changed.sort().join(','));
   try {
-    assertHistoricalTables(before,after,false,false,false,false,false,false,false,true,true,true,true,true,true,true,successor.pur07,equipment.present,ss16.present,hrAccountingProof.present,xpProof);
+    assertHistoricalTables(before,after,false,false,false,false,false,false,false,true,true,true,true,true,true,true,successor.pur07,equipment.present,ss16.present,hrAccountingProof.present,xpProof,allowanceProof);
   } catch(e) {
     const reason=String(e?.message??'');
     const code=reason.includes('Unexpected/partial schema addition')?'TABLE_ALLOWLIST'
