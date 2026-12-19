@@ -5,7 +5,7 @@ import type {ProjectAccessService} from '../projects/project-access.service';
 import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
 import {readFencedSyntheticAssetPeriodSources} from './acc06-canonical-read-adapter';
 import {saveReviewedJournalDrafts} from './reviewed-journal-draft-save';
-import type {DraftTarget,ReviewedLine} from './reviewed-journal-draft-command';
+import {assertReviewedAssetPostingDates,type DraftTarget,type ReviewedLine} from './reviewed-journal-draft-command';
 
 type Prepared={reviewPin:string;lines:{periodId:string;mappingRevisionId:string;accountId:string;side:'DEBIT'|'CREDIT';amountTHB:string}[];journalPosted:false};
 // Fixed internal entry. Persist only a source-reviewed synthetic proposal;
@@ -24,7 +24,8 @@ export async function saveCurrentSyntheticAssetDraftSeries(prisma:PrismaService,
    prepareCanonicalSyntheticDepreciationJournalDraft:(e:unknown,d:unknown,f:unknown)=>Prepared;
   };
   const draft=prepareCanonicalSyntheticDepreciationJournalDraft(evidence,pinned.decisions,pinned.fixture);
-  if(draft.reviewPin!==expectedReviewPin)throw Error('ACC06_SYNTHETIC_ASSET_DRAFT_HOLD');
+  if(draft.reviewPin!==expectedReviewPin||!('periods' in evidence)||!Array.isArray(evidence.periods))throw Error('ACC06_SYNTHETIC_ASSET_DRAFT_HOLD');
+  assertReviewedAssetPostingDates(evidence.periods,pinned.targets);
   const lines:ReviewedLine[]=draft.lines.map(l=>({periodId:l.periodId,ruleId:l.mappingRevisionId,
    accountId:l.accountId,projectId:null,side:l.side,amountTHB:l.amountTHB}));
   return saveReviewedJournalDrafts(prisma,scope,'ASSET',draft.reviewPin,'REGISTER',lines,pinned.targets);

@@ -1,5 +1,6 @@
 import {assertXpBillingRehearsalEvidence} from './xp-billing-release-contract.mjs';
 import test from 'node:test';
+import {stripHrAllowanceSchema} from './hr-allowance-release-contract.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
@@ -8,7 +9,7 @@ import {classifySchema} from './schema-contract.mjs';
 import {GROUPS} from './ci-parallel-rehearsals.mjs';
 const path='apps/api/prisma/schema.prisma';
 const schemaAt=ref=>execFileSync('git',['show',ref+':'+path],{encoding:'utf8'});
-const before=schemaAt(xpBillingPredecessor),after=readFileSync(path,'utf8');
+const before=schemaAt(xpBillingPredecessor),after=stripHrAllowanceSchema(readFileSync(path,'utf8')).text;
 test('exact outer layer projects back to original historical bytes and composes with every frozen predecessor',()=>{
  assert.deepEqual(stripXpBillingSchema(after),{text:before,present:true});
  assert.equal(classifySchema(before,after),'migration-aware-xp-billing-schema');

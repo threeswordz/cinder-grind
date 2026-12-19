@@ -1,3 +1,4 @@
+import {stripHrAllowanceSchema} from './hr-allowance-release-contract.mjs';
 import {stripXpBillingSchema} from './xp-billing-release-contract.mjs';
 // Exact successor release admission contract; no generic schema or catalog exemption.
 import assert from 'node:assert/strict';
@@ -98,7 +99,7 @@ export function stripExactSuccessorSchema(schema){
 // Historical readers need the exact earlier successor layer when a later,
 // separately pinned XP/billing layer is present in the current schema.
 export function stripHistoricalSuccessorSchema(schema) {
- return stripExactSuccessorSchema(stripXpBillingSchema(schema).text);
+ return stripExactSuccessorSchema(stripXpBillingSchema(stripHrAllowanceSchema(schema).text).text);
 }
 export function assertExactSuccessorDelta(previous,candidate){
  const before=stripExactSuccessorSchema(previous),after=stripExactSuccessorSchema(candidate);

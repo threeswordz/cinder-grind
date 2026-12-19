@@ -499,6 +499,10 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    const auditCount=()=>db.auditLog.count({where:{companyId:company.id,entityType:'GL_SYNTHETIC_DRAFT',action:'SAVE'}});
    const priorSaves=await auditCount();
    await assert.rejects(save(targets,'0'.repeat(64)),/ACC06_SYNTHETIC_ASSET_DRAFT_HOLD/);
+   // A different, otherwise valid in-period date is not in the reviewed fixture.
+   const shiftedDate=new Date(targets[0]!.fixturePostingDate+'T00:00:00.000Z');
+   shiftedDate.setUTCDate(shiftedDate.getUTCDate()+1);
+   await assert.rejects(save([{...targets[0]!,fixturePostingDate:shiftedDate.toISOString().slice(0,10)},targets[1]!]),/SYNTHETIC_REVIEWED_DRAFT_COMMAND_HOLD/);
    await assert.rejects(save([targets[0]!,{...targets[1]!,expectedVersion:4}]));
    assert.equal(await db.glJournalDraft.count({where:{companyId:company.id}}),0);
    assert.equal(await auditCount(),priorSaves);
@@ -543,4 +547,3 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
   await rm(storage,{recursive:true,force:true});
  }
 });
-

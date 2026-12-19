@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareReviewedJournalDraftCommands as prepare} from './reviewed-journal-draft-command.ts';
+import {prepareReviewedJournalDraftCommands as prepare,assertReviewedAssetPostingDates} from './reviewed-journal-draft-command.ts';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const target=(period,rule,draft,version=0)=>({periodId:id(period),ruleId:id(rule),draftId:id(draft),expectedVersion:version,fixturePostingDate:'2026-12-18'});
 const pair=(p,r,amount,project=null)=>[
@@ -30,4 +30,12 @@ test('payroll project and company balancing credit persist as distinct exact lin
  assert.notEqual(x.commands[0].command.sourceEventKey,prepare('PAYROLL',id(11),id(12),pin,'2026-12-16',l,[a]).commands[0].command.sourceEventKey);
  assert.notEqual(x.commandPin,prepare('PAYROLL',id(11),id(13),pin,'2026-12-01',l,[a]).commandPin);
  for(const amount of ['0','1.001','NaN','-1','92233720368547758.08'])assert.throws(()=>prepare('PAYROLL',id(11),id(12),pin,'2026-12-01',pair(1,2,amount),[a]),/HOLD/);
+});
+
+test('asset save binds synthetic date to each reviewed canonical period, not just arbitrary in-period date',()=>{
+ const periods=[{id:a.periodId,startDate:a.fixturePostingDate},{id:b.periodId,startDate:b.fixturePostingDate}];
+ assert.doesNotThrow(()=>assertReviewedAssetPostingDates(periods,[b,a]));
+ for(const targets of [[a],[a,{...b,fixturePostingDate:'2026-12-19'}],[a,{...b,periodId:id(99)}]])
+  assert.throws(()=>assertReviewedAssetPostingDates(periods,targets),/HOLD/);
+ assert.throws(()=>assertReviewedAssetPostingDates([periods[0],periods[0]],[a,b]),/HOLD/);
 });

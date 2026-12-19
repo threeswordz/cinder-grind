@@ -9,7 +9,7 @@ const group=(periodId:string,ruleId:string)=>periodId+'/'+ruleId;
 const day=(v:string)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
 const normalized=(value:string)=>{
  if(typeof value!=='string'||!/^\d{1,17}(?:\.\d{1,2})?$/.test(value))return hold();
- const [whole,fraction='']=value.split('.'),n=BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'));
+ const [whole,fraction='']=value.split('.'),n=BigInt(whole!)*100n+BigInt(fraction.padEnd(2,'0'));
  if(n<=0n||n>9223372036854775807n)return hold();
  return {n,text:(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0')};
 };
@@ -47,4 +47,16 @@ export function prepareReviewedJournalDraftCommands(kind:'ASSET'|'PAYROLL',compa
  if(byGroup.size)return hold();
  const commandPin=createHash('sha256').update(JSON.stringify(['SYNTHETIC_REVIEWED_JOURNAL_COMMAND_V1',kind,companyId,actorId,reviewPin,commands])).digest('hex');
  return {commands,commandPin};
+}
+
+// The asset fixture reviews exact canonical GL period dates. The held save
+// must not accept a different date within that period merely because the
+// generic draft command would accept it. This is only a synthetic anchor,
+// not an operational depreciation posting-date policy.
+export function assertReviewedAssetPostingDates(periods:readonly Readonly<{id:string;startDate:string}>[],targets:readonly DraftTarget[]):void {
+ if(!Array.isArray(periods)||!periods.length||!Array.isArray(targets)||!targets.length||
+    periods.some(p=>!p||!uuid.test(p.id)||!day(p.startDate))||new Set(periods.map(p=>p.id)).size!==periods.length)return hold();
+ const dates=new Map(periods.map(p=>[p.id,p.startDate]));
+ if(targets.some(t=>!t||dates.get(t.periodId)!==t.fixturePostingDate)||
+    new Set(targets.map(t=>t.periodId)).size!==dates.size)return hold();
 }
