@@ -61,6 +61,10 @@ try {
     await owner.rolePermission.createMany({data:[f.buyer,f.outsider].flatMap(a=>perms.map(p=>({roleId:a.role.id,permissionId:p.id})))});
     const rejectionPermission=await owner.permission.findUniqueOrThrow({where:{permissionCode:'finance.supplier_invoice.reject'}});
     const costPermission=perms.find(p=>p.permissionCode==='budget.cost.full_view');
+    const poApprovePermission=await owner.permission.findUniqueOrThrow({where:{permissionCode:'procurement.po.approve'}});
+    // Give the outside actor the action capability, but intentionally no
+    // Project membership or approval-step role, to isolate scope denial.
+    await owner.rolePermission.create({data:{roleId:f.outsider.role.id,permissionId:poApprovePermission.id}});
     await owner.rolePermission.createMany({data:[... [f.buyer,f.outsider,f.buyerChecker].map(a=>({roleId:a.role.id,permissionId:rejectionPermission.id})),
       {roleId:f.buyerChecker.role.id,permissionId:costPermission.id}],skipDuplicates:true});
     const buyer=await f.sessions.resolve(f.buyer.session.sessionToken);assert.ok(buyer);
@@ -127,6 +131,8 @@ try {
     await f.orders.submit(ctx(buyer),eligible.id,f.poWorkflow.workflowCode);
     await f.orders.approve(ctx(f.buyerChecker.auth),eligible.id,'Independent revision PO approval');
     const draft=await f.orders.revise(ctx(buyer),eligible.id,'Synthetic revision');
+    const draftLine=await owner.purchaseOrderLine.findFirstOrThrow({where:{purchaseOrderId:draft.id}});
+    await f.orders.updateLine(ctx(buyer),draftLine.id,{quantity:new Prisma.Decimal(8)});
     // A separate assigned project intentionally lacks an approved cost budget.
     await owner.projectMember.create({data:{projectId:f.unassigned.id,employeeId:f.buyer.employee.id,projectRole:'Buyer'}});
     const missingBudget=await finance.create(ctx(buyer),f.unassigned.id,{customerId:customer.id,invoiceDate:new Date('2026-12-17'),
@@ -143,7 +149,8 @@ try {
     const executor=connection('xp_budget_executor',process.env.ERP_XP_BUDGET_EXECUTOR_URL);
     const ordinary=connection('xp_budget_ordinary',process.env.ERP_XP_BUDGET_ORDINARY_URL);
     const rejector=connection('xp_budget_rejector',process.env.ERP_XP_BUDGET_REJECTOR_URL);
-    clients.push(executor,ordinary,rejector);await dbIdentity(executor,'xp_budget_executor');await dbIdentity(ordinary,'xp_budget_ordinary');await dbIdentity(rejector,'xp_budget_rejector');
+    const amender=connection('xp_budget_po_amender',process.env.ERP_XP_BUDGET_AMENDER_URL);
+    clients.push(executor,ordinary,rejector,amender);await dbIdentity(amender,'xp_budget_po_amender');await dbIdentity(executor,'xp_budget_executor');await dbIdentity(ordinary,'xp_budget_ordinary');await dbIdentity(rejector,'xp_budget_rejector');
     const buyer=await new SessionService(owner).resolve(e.buyerSession);
     const outsider=await new SessionService(owner).resolve(e.outsiderSession);assert.ok(buyer&&outsider);
     const checker=await new SessionService(owner).resolve(e.checkerSession);assert.ok(checker);
@@ -320,7 +327,60 @@ try {
     assert.equal(await owner.financeActionReplay.count({where:{actionKey:rejectKey}}),1);
     assert.equal(await owner.auditLog.count({where:{entityId:e.supplier,action:'REJECT'}}),1);
     assert.equal((await owner.supplierInvoice.findUniqueOrThrow({where:{id:e.linkedPending}})).state,'SUBMITTED');
+    // A genuine reviewed revision replaces the earlier approved commitment of
+    // 120 THB with 96 THB, without touching actuals or duplicating commitment.
+    const amendment=services(amender).po;
+    await denied(tx(executor,t=>t.$executeRawUnsafe('SET ROLE xp_budget_po_amender')));
+    await denied(tx(rejector,t=>t.$executeRawUnsafe('SET ROLE xp_budget_po_amender')));
+    await denied(tx(amender,t=>t.$executeRaw`UPDATE purchase_order_lines SET quantity=999 WHERE purchase_order_id=${e.po}::uuid`));
+    assert.equal((await tx(amender,t=>t.$queryRaw`SELECT id FROM purchase_orders WHERE id=${e.po}::uuid FOR UPDATE NOWAIT`)).length,1);
+    await assert.rejects(tx(amender,t=>t.$executeRaw`UPDATE purchase_orders SET updated_at=updated_at WHERE id=${e.po}::uuid`),/XP_BUDGET_AMENDMENT_HEADER_LOCK_ONLY/);
+    const current=await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.po},include:{approvalInstance:true}});
+    const actionCount=await owner.approvalAction.count({where:{approvalInstanceId:current.approvalInstanceId}});
+    const auditCount=await owner.auditLog.count({where:{entityId:e.po,action:'APPROVAL_APPROVE'}});
+    // Missing the decisive action fails even inside a genuine scope receipt.
+    await assert.rejects(tx(amender,async t=>{
+      await t.$queryRaw`SELECT * FROM xp_project_budget_version_advance(${e.company}::uuid,${e.project}::uuid,${v+4n})`;
+      await t.$queryRaw`SELECT * FROM xp_budget_writer_scope_open(${e.company}::uuid,ARRAY[${e.project}::uuid])`;
+      await t.$executeRaw`UPDATE approval_instances SET approval_state='APPROVED',completed_at=now() WHERE id=${current.approvalInstanceId}::uuid`;
+    }),/XP_BUDGET_AMENDMENT_SHAPE_HOLD/);
+    const step=await owner.approvalStep.findFirstOrThrow({where:{approvalWorkflowId:current.approvalInstance.approvalWorkflowId,stepNo:current.approvalInstance.currentStepNo}});
+    // The permitted action alone also cannot commit; the deferred guard
+    // requires the terminal decision and both same-transaction audit receipts.
+    await assert.rejects(tx(amender,async t=>{
+      await t.$queryRaw`SELECT * FROM xp_project_budget_version_advance(${e.company}::uuid,${e.project}::uuid,${v+4n})`;
+      await t.$queryRaw`SELECT * FROM xp_budget_writer_scope_open(${e.company}::uuid,ARRAY[${e.project}::uuid])`;
+      await t.$executeRaw`INSERT INTO approval_actions(id,approval_instance_id,approval_step_id,action,action_by_user_id,action_at,comment)
+        VALUES(${randomUUID()}::uuid,${current.approvalInstanceId}::uuid,${step.id}::uuid,'APPROVE',${checker.userId}::uuid,now(),'Unpaired action')`;
+    }),/XP_BUDGET_AMENDMENT_RECIPROCAL_HOLD/);
+    await assert.rejects(amendment.approveHeldXpBudgetAmendment(ctx(buyer),e.po,identity,'Maker must not approve'),
+      err=>err.getResponse?.()?.code==='XP_APPROVAL_ENTRY_DENIED');
+    await assert.rejects(amendment.approveHeldXpBudgetAmendment(ctx(outsider),e.po,identity,'Outside Project'),
+      err=>err.getResponse?.()?.code==='PROJECT_ACCESS_DENIED');
+    assert.equal(await version(),v+4n);assert.equal(await receipts(),n+4);
+    assert.equal(await owner.approvalAction.count({where:{approvalInstanceId:current.approvalInstanceId}}),actionCount);
+    assert.equal(await owner.auditLog.count({where:{entityId:e.po,action:'APPROVAL_APPROVE'}}),auditCount);
+    const race=await Promise.allSettled([1,2].map(()=>amendment.approveHeldXpBudgetAmendment(ctx(checker),e.po,identity,'Independent protected amendment')));
+    const winners=race.filter(r=>r.status==='fulfilled'),losers=race.filter(r=>r.status==='rejected');
+    assert.equal(winners.length,1);assert.equal(losers.length,1);
+    const amended=winners[0].value;
+    assert.equal(amended.result.lifecycleState,'APPROVED');
+    assert.equal(amended.beforeReservationEvidence[0].remainingCommitment,'210');
+    assert.equal(amended.beforeReservationEvidence[0].pendingReservation,'0');
+    assert.equal(amended.reservationEvidence[0].pendingReservation,'0');
+    assert.equal(amended.reservationEvidence[0].remainingCommitment,'186');
+    assert.equal(amended.reservationEvidence[0].recognizedActual,'50');
+    assert.equal(amended.reservationEvidence[0].exposure,'236');
+    assert.equal(amended.runtimeAdmission,false);
+    assert.equal((await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.originalPo},include:{approvalInstance:true}})).approvalInstance.approvalState,'APPROVED');
+    assert.equal(await owner.approvalAction.count({where:{approvalInstanceId:current.approvalInstanceId,action:'APPROVE'}}),actionCount+1);
+    assert.equal(await owner.auditLog.count({where:{entityId:e.po,action:'APPROVAL_APPROVE'}}),auditCount+1);
+    assert.equal(await version(),v+5n);assert.equal(await receipts(),n+5);
+    await assert.rejects(amendment.approveHeldXpBudgetAmendment(ctx(checker),e.po,identity,'Duplicate protected amendment'),
+      err=>err.getResponse?.()?.code==='XP_BUDGET_AMENDMENT_SOURCE_HOLD');
+    assert.equal(await version(),v+5n);assert.equal(await receipts(),n+5);
+    assert.equal(await owner.approvalAction.count({where:{approvalInstanceId:current.approvalInstanceId,action:'APPROVE'}}),actionCount+1);
     assert.equal(await owner.glJournal.count(),0);assert.equal(await owner.payment.count(),0);
-    console.log(JSON.stringify({status:'XP_BUDGET_MIGRATED_SUBMISSION_PASS',migrations:migrations[0].n,finance:true,supplierInvoice:true,costExposure:true,d02BoundedReservation:true,categoryAndProjectDenial:true,linkedNoDoubleCount:true,supplierRejectionRelease:true,rejectionRollback:true,procurement:true,sharedApproval:true,protectedOrdinaryDenials:true,rollback:true,completeBudgetAvailability:false,runtimeAdmission:false,productionAuthorized:false}));
+    console.log(JSON.stringify({status:'XP_BUDGET_MIGRATED_SUBMISSION_PASS',migrations:migrations[0].n,finance:true,supplierInvoice:true,costExposure:true,d02BoundedReservation:true,categoryAndProjectDenial:true,linkedNoDoubleCount:true,supplierRejectionRelease:true,rejectionRollback:true,atomicAmendmentReplacement:true,amendmentConcurrency:true,procurement:true,sharedApproval:true,protectedOrdinaryDenials:true,rollback:true,completeBudgetAvailability:false,runtimeAdmission:false,productionAuthorized:false}));
   }
 } finally { await Promise.all(clients.map(db=>db.$disconnect())); }
