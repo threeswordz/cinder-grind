@@ -146,6 +146,11 @@ GRANT UPDATE (state,rejected_by_user_id,rejected_at,decided_at,rejection_reason,
  ON public.supplier_invoices TO xp_budget_rejector;
 GRANT UPDATE (approval_state,completed_at) ON public.approval_instances TO xp_budget_rejector;
 GRANT INSERT ON public.approval_actions,public.audit_logs,public.finance_action_replays TO xp_budget_rejector;
+-- Existing invoker-rights SS16 guards run on every approval update, including
+-- a supplier invoice. Permit only the four lookup/order columns they read;
+-- never grant the disposable rejector movement request payloads or DML.
+GRANT SELECT (id,approval_instance_id,source_approval_instance_id,source_posted_at)
+ ON public.movement_correction_requests TO xp_budget_rejector;
 CREATE FUNCTION public.xp_budget_rejection_shape() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $guard$
 BEGIN
@@ -263,6 +268,15 @@ BEGIN
  OR has_column_privilege('xp_budget_rejector','public.supplier_invoices','total_amount','UPDATE')
  OR has_table_privilege('xp_budget_rejector','public.xp_budget_writer_scopes','INSERT,UPDATE,DELETE,TRUNCATE')
  OR has_table_privilege('xp_budget_rejector','public.xp_project_budget_versions','INSERT,UPDATE,DELETE,TRUNCATE')
+ OR has_table_privilege('xp_budget_rejector','public.movement_correction_requests','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+ OR has_any_column_privilege('xp_budget_rejector','public.movement_correction_requests','INSERT,UPDATE')
+ OR (SELECT array_agg(a.attname::text ORDER BY a.attname::text)
+       FROM pg_attribute a WHERE a.attrelid='public.movement_correction_requests'::regclass
+        AND a.attnum>0 AND NOT a.attisdropped
+        AND has_column_privilege('xp_budget_rejector',a.attrelid,a.attnum,'SELECT'))
+    IS DISTINCT FROM ARRAY['approval_instance_id','id','source_approval_instance_id','source_posted_at']::text[]
+ OR has_any_column_privilege('xp_budget_ordinary','public.movement_correction_requests','SELECT,INSERT,UPDATE')
+ OR has_any_column_privilege('xp_budget_executor','public.movement_correction_requests','SELECT,INSERT,UPDATE')
  THEN RAISE EXCEPTION 'XP_BUDGET_EXECUTOR_ACL_HOLD'; END IF;
 END;
 $acl$;

@@ -250,6 +250,15 @@ try {
     await denied(tx(ordinary,t=>t.$executeRawUnsafe('SET ROLE xp_budget_rejector')));
     await denied(tx(executor,t=>t.$executeRawUnsafe('SET ROLE xp_budget_rejector')));
     await denied(tx(rejector,t=>t.$executeRaw`UPDATE supplier_invoices SET total_amount=999 WHERE id=${e.supplier}::uuid`));
+    // SS16's original-approval guards need only four lookup/order columns.
+    // Prove exact read capability and refusal of payload reads and DML.
+    assert.deepEqual(await tx(rejector,t=>t.$queryRaw`SELECT id,approval_instance_id,source_approval_instance_id,source_posted_at
+      FROM movement_correction_requests WHERE false`),[]);
+    await denied(tx(rejector,t=>t.$queryRaw`SELECT reason FROM movement_correction_requests WHERE false`));
+    await denied(tx(rejector,t=>t.$executeRaw`UPDATE movement_correction_requests SET source_posted_at=NULL WHERE false`));
+    await denied(tx(rejector,t=>t.$executeRaw`DELETE FROM movement_correction_requests WHERE false`));
+    await denied(tx(executor,t=>t.$queryRaw`SELECT id FROM movement_correction_requests WHERE false`));
+    await denied(tx(ordinary,t=>t.$queryRaw`SELECT id FROM movement_correction_requests WHERE false`));
     // The historical invoice header trigger runs before the budget guards.
     // Prove its denial separately, then supply valid header metadata to
     // isolate the scope fence and the reciprocal rejection-shape guard.
