@@ -59,6 +59,10 @@ try {
     const perms=await owner.permission.findMany({where:{permissionCode:{in:codes}}});
     assert.equal(perms.length,codes.length);
     await owner.rolePermission.createMany({data:[f.buyer,f.outsider].flatMap(a=>perms.map(p=>({roleId:a.role.id,permissionId:p.id})))});
+    const rejectionPermission=await owner.permission.findUniqueOrThrow({where:{permissionCode:'finance.supplier_invoice.reject'}});
+    const costPermission=perms.find(p=>p.permissionCode==='budget.cost.full_view');
+    await owner.rolePermission.createMany({data:[... [f.buyer,f.outsider,f.buyerChecker].map(a=>({roleId:a.role.id,permissionId:rejectionPermission.id})),
+      {roleId:f.buyerChecker.role.id,permissionId:costPermission.id}],skipDuplicates:true});
     const buyer=await f.sessions.resolve(f.buyer.session.sessionToken);assert.ok(buyer);
     const customer=await owner.customer.findFirstOrThrow({where:{companyId:f.company.id}});
     const workflow=async(type)=>owner.approvalWorkflow.create({data:{companyId:f.company.id,workflowCode:'XP-'+type,workflowName:'Synthetic '+type,entityType:type,
@@ -92,6 +96,12 @@ try {
     const categoryOver=await extra('XP-D02-CATEGORY-OVER',400,mapped);
     const projectOver=await extra('XP-D02-PROJECT-OVER',900,mapped);
     const unmapped=await extra('XP-D02-UNMAPPED',1,{});
+    // Real Finance domain rejection retained as historical evidence before
+    // executor provisioning. It must not become spendable merely from a state
+    // label: the protected reader corroborates the exact approval action.
+    const rejectedHistory=await extra('XP-D02-REJECTED-HISTORY',400,mapped);
+    await supplierFinance.submit(ctx(buyer),rejectedHistory.id,sw.workflowCode,randomUUID());
+    await supplierFinance.reject(ctx(f.buyerChecker.auth),rejectedHistory.id,randomUUID(),'Independent synthetic rejection');
     const linkedPending=await extra('XP-D02-LINKED',25,mapped,{purchaseOrderLineId:approvedLine.id});
     // Persist a linked reservation on the financially locked PO; its remaining commitment covers it.
     await supplierFinance.submit(ctx(buyer),linkedPending.id,sw.workflowCode,randomUUID());
@@ -123,18 +133,21 @@ try {
       createKey:randomUUID(),lines:[{description:'No approved budget source',amount:new Prisma.Decimal(25)}]});
     const invoice=await finance.create(ctx(buyer),f.project.id,{customerId:customer.id,invoiceDate:new Date('2026-12-17'),
       createKey:randomUUID(),lines:[{description:'Synthetic invoice',amount:new Prisma.Decimal(50)}]});
-    writeFileSync(evidenceFile,JSON.stringify({buyerSession:f.buyer.session.sessionToken,
+    writeFileSync(evidenceFile,JSON.stringify({buyerSession:f.buyer.session.sessionToken,checkerSession:f.buyerChecker.session.sessionToken,
       outsiderSession:f.outsider.session.sessionToken,company:f.company.id,project:f.project.id,unassigned:f.unassigned.id,
-      originalPo:eligible.id,po:draft.id,invoice:invoice.id,supplier:supplier.id,categoryOver:categoryOver.id,projectOver:projectOver.id,unmapped:unmapped.id,linkedPending:linkedPending.id,missingBudget:missingBudget.id,poWorkflow:f.poWorkflow.workflowCode,invoiceWorkflow:fw.workflowCode,supplierWorkflow:sw.workflowCode}),{mode:0o600});
+      originalPo:eligible.id,po:draft.id,invoice:invoice.id,supplier:supplier.id,categoryOver:categoryOver.id,projectOver:projectOver.id,unmapped:unmapped.id,rejectedHistory:rejectedHistory.id,linkedPending:linkedPending.id,missingBudget:missingBudget.id,poWorkflow:f.poWorkflow.workflowCode,invoiceWorkflow:fw.workflowCode,supplierWorkflow:sw.workflowCode}),{mode:0o600});
     console.log('XP_BUDGET_MIGRATED_SEED_PASS');
   } else {
     assert.equal(process.argv[2],'exercise');
     const e=JSON.parse(readFileSync(evidenceFile,'utf8'));
     const executor=connection('xp_budget_executor',process.env.ERP_XP_BUDGET_EXECUTOR_URL);
     const ordinary=connection('xp_budget_ordinary',process.env.ERP_XP_BUDGET_ORDINARY_URL);
-    clients.push(executor,ordinary);await dbIdentity(executor,'xp_budget_executor');await dbIdentity(ordinary,'xp_budget_ordinary');
+    const rejector=connection('xp_budget_rejector',process.env.ERP_XP_BUDGET_REJECTOR_URL);
+    clients.push(executor,ordinary,rejector);await dbIdentity(executor,'xp_budget_executor');await dbIdentity(ordinary,'xp_budget_ordinary');await dbIdentity(rejector,'xp_budget_rejector');
     const buyer=await new SessionService(owner).resolve(e.buyerSession);
     const outsider=await new SessionService(owner).resolve(e.outsiderSession);assert.ok(buyer&&outsider);
+    const checker=await new SessionService(owner).resolve(e.checkerSession);assert.ok(checker);
+    const rejection=services(rejector).supplierFinance;
     const {finance,po,supplierFinance}=services(executor);
     const version=async()=> (await owner.$queryRaw`SELECT version FROM xp_project_budget_versions WHERE company_id=${e.company}::uuid AND project_id=${e.project}::uuid`)[0].version;
     const receipts=async()=> (await owner.$queryRaw`SELECT count(*)::int AS n FROM xp_budget_writer_scopes`)[0].n;
@@ -204,6 +217,10 @@ try {
     assert.deepEqual(sup.budgetEvidence.costExposure,inv.budgetEvidence.costExposure);
     assert.equal(sup.reservationEvidence[0].pendingReservation,'15');
     assert.equal(sup.reservationEvidence[0].exposure,'275');
+    const historical=await owner.supplierInvoice.findUniqueOrThrow({where:{id:e.rejectedHistory},include:{approvalInstance:true}});
+    assert.equal(historical.state,'REJECTED');assert.equal(historical.approvalInstance.approvalState,'REJECTED');
+    assert.equal(await owner.approvalAction.count({where:{approvalInstanceId:historical.approvalInstanceId,action:'REJECT',actionByUserId:historical.rejectedByUserId}}),1);
+    assert.equal(historical.totalAmount.toFixed(),'400');
     const beforeRejectedVersion=await version(),beforeRejectedReceipts=await receipts();
     for(const [invoiceId,code,detail] of [[e.categoryOver,'XP_BUDGET_D02_LIMIT_EXCEEDED','category'],[e.projectOver,'XP_BUDGET_D02_LIMIT_EXCEEDED','Project'],[e.unmapped,'XP_BUDGET_D02_SOURCE_HOLD','mapping']]){
       const rejectedKey=randomUUID();
@@ -229,6 +246,81 @@ try {
     assert.equal(prior.approvalInstance.approvalState,'APPROVED');
     assert.equal(await owner.glJournal.count(),0);assert.equal(await owner.payment.count(),0);
     assert.equal(await missingVersion(),mv);
-    console.log(JSON.stringify({status:'XP_BUDGET_MIGRATED_SUBMISSION_PASS',migrations:migrations[0].n,finance:true,supplierInvoice:true,costExposure:true,d02BoundedReservation:true,categoryAndProjectDenial:true,linkedNoDoubleCount:true,procurement:true,sharedApproval:true,protectedOrdinaryDenials:true,rollback:true,completeBudgetAvailability:false,runtimeAdmission:false,productionAuthorized:false}));
+    // The decision-specific login is not an ordinary or submission executor.
+    await denied(tx(ordinary,t=>t.$executeRawUnsafe('SET ROLE xp_budget_rejector')));
+    await denied(tx(executor,t=>t.$executeRawUnsafe('SET ROLE xp_budget_rejector')));
+    await denied(tx(rejector,t=>t.$executeRaw`UPDATE supplier_invoices SET total_amount=999 WHERE id=${e.supplier}::uuid`));
+    // SS16's original-approval guards need only four lookup/order columns.
+    // Prove exact read capability and refusal of payload reads and DML.
+    assert.deepEqual(await tx(rejector,t=>t.$queryRaw`SELECT id,approval_instance_id,source_approval_instance_id,source_posted_at
+      FROM movement_correction_requests WHERE false`),[]);
+    await denied(tx(rejector,t=>t.$queryRaw`SELECT reason FROM movement_correction_requests WHERE false`));
+    await denied(tx(rejector,t=>t.$executeRaw`UPDATE movement_correction_requests SET source_posted_at=NULL WHERE false`));
+    await denied(tx(rejector,t=>t.$executeRaw`DELETE FROM movement_correction_requests WHERE false`));
+    await denied(tx(executor,t=>t.$queryRaw`SELECT id FROM movement_correction_requests WHERE false`));
+    await denied(tx(ordinary,t=>t.$queryRaw`SELECT id FROM movement_correction_requests WHERE false`));
+    // The deferred MPI receipt trigger reads the complete linked authorization
+    // row, even for non-MPI actions, before returning when no row matches.
+    // The pinned SELECT list permits this lookup only; no mutation or new
+    // authorization, and no equivalent access for other fixture logins.
+    assert.deepEqual(await tx(rejector,t=>t.$queryRaw`SELECT * FROM material_plan_issue_authorizations WHERE false`),[]);
+    await denied(tx(rejector,t=>t.$executeRaw`UPDATE material_plan_issue_authorizations SET mode=mode WHERE false`));
+    await denied(tx(rejector,t=>t.$executeRaw`DELETE FROM material_plan_issue_authorizations WHERE false`));
+    await denied(tx(executor,t=>t.$queryRaw`SELECT id FROM material_plan_issue_authorizations WHERE false`));
+    await denied(tx(ordinary,t=>t.$queryRaw`SELECT id FROM material_plan_issue_authorizations WHERE false`));
+    // The historical invoice header trigger runs before the budget guards.
+    // Prove its denial separately, then supply valid header metadata to
+    // isolate the scope fence and the reciprocal rejection-shape guard.
+    await assert.rejects(tx(rejector,t=>t.$executeRaw`UPDATE supplier_invoices SET state='REJECTED' WHERE id=${e.supplier}::uuid`),/SUPPLIER_INVOICE_REJECTION_METADATA_INVALID/);
+    const rawRejection=t=>t.$executeRaw`UPDATE supplier_invoices
+      SET state='REJECTED',rejected_by_user_id=${checker.userId}::uuid,
+        rejected_at=CURRENT_TIMESTAMP,decided_at=CURRENT_TIMESTAMP,rejection_reason='Unpaired raw rejection'
+      WHERE id=${e.supplier}::uuid`;
+    await assert.rejects(tx(rejector,rawRejection),/XP_BUDGET_WRITER_SCOPE_HOLD/);
+    await assert.rejects(tx(rejector,async t=>{
+      await t.$queryRaw`SELECT * FROM xp_project_budget_version_advance(${e.company}::uuid,${e.project}::uuid,${v+3n})`;
+      await t.$queryRaw`SELECT * FROM xp_budget_writer_scope_open(${e.company}::uuid,ARRAY[${e.project}::uuid])`;
+      await rawRejection(t);
+    }),/XP_BUDGET_REJECTION_SHAPE_HOLD/);
+    assert.equal(await version(),v+3n);assert.equal(await receipts(),n+3);
+    assert.equal((await owner.supplierInvoice.findUniqueOrThrow({where:{id:e.supplier}})).state,'SUBMITTED');
+    assert.equal(await owner.approvalAction.count({where:{approvalInstanceId:sup.result.approvalInstanceId}}),0);
+    assert.equal(await owner.auditLog.count({where:{entityId:e.supplier,action:'REJECT'}}),0);
+    const rejectKey=randomUUID(),pin=sup.result.reviewPin,reason='Independent held rejection';
+    assert.match(pin,/^[a-f0-9]{64}$/);
+    const failureCodes=[[supplierFinance,checker,pin,'XP_BUDGET_PROTECTED_SUBMISSION_HOLD'],
+      [rejection,outsider,pin,'PROJECT_ACCESS_DENIED'],[rejection,checker,'0'.repeat(64),'SUPPLIER_INVOICE_REVIEW_STALE'],
+      [rejection,buyer,pin,'MAKER_CHECKER_VIOLATION']];
+    for(const [service,actor,reviewPin,code] of failureCodes){
+      await assert.rejects(service.rejectHeldXpBudget(ctx(actor),e.supplier,rejectKey,identity,reviewPin,reason),err=>err.getResponse?.()?.code===code);
+      assert.equal(await version(),v+3n);assert.equal(await receipts(),n+3);
+      assert.equal(await owner.financeActionReplay.count({where:{actionKey:rejectKey}}),0);
+      assert.equal(await owner.approvalAction.count({where:{approvalInstanceId:sup.result.approvalInstanceId}}),0);
+      assert.equal(await owner.auditLog.count({where:{entityId:e.supplier,action:'REJECT'}}),0);
+      assert.equal((await owner.supplierInvoice.findUniqueOrThrow({where:{id:e.supplier}})).state,'SUBMITTED');
+    }
+    await assert.rejects(rejection.submitHeldXpBudget(ctx(buyer),e.categoryOver,e.supplierWorkflow,randomUUID(),identity),err=>err.getResponse?.()?.code==='XP_BUDGET_PROTECTED_SUBMISSION_HOLD');
+    const released=await rejection.rejectHeldXpBudget(ctx(checker),e.supplier,rejectKey,identity,pin,reason);
+    assert.equal(released.result.state,'REJECTED');assert.equal(released.result.approvalInstance.approvalState,'REJECTED');
+    assert.equal(released.beforeReservationEvidence[0].pendingReservation,'15');
+    assert.equal(released.reservationEvidence[0].pendingReservation,'0');
+    assert.equal(released.reservationEvidence[0].recognizedActual,'50');
+    assert.equal(released.reservationEvidence[0].remainingCommitment,'210');
+    assert.equal(released.reservationEvidence[0].exposure,'260');
+    assert.equal(released.runtimeAdmission,false);
+    const retained=await owner.supplierInvoice.findUniqueOrThrow({where:{id:e.supplier},include:{approvalInstance:true}});
+    assert.equal(retained.totalAmount.toFixed(),'15');assert.equal(retained.rejectedByUserId,checker.userId);
+    assert.equal(retained.rejectionReason,reason);assert.equal(retained.approvalInstance.approvalState,'REJECTED');
+    assert.equal(await owner.approvalAction.count({where:{approvalInstanceId:retained.approvalInstanceId,action:'REJECT',actionByUserId:checker.userId}}),1);
+    assert.equal(await owner.auditLog.count({where:{entityId:e.supplier,action:'REJECT',actorUserId:checker.userId}}),1);
+    assert.equal(await owner.financeActionReplay.count({where:{actionKey:rejectKey}}),1);
+    assert.equal(await version(),v+4n);assert.equal(await receipts(),n+4);
+    await assert.rejects(rejection.rejectHeldXpBudget(ctx(checker),e.supplier,rejectKey,identity,pin,reason),err=>err.getResponse?.()?.code==='SUPPLIER_INVOICE_NOT_SUBMITTED');
+    assert.equal(await version(),v+4n);assert.equal(await receipts(),n+4);
+    assert.equal(await owner.financeActionReplay.count({where:{actionKey:rejectKey}}),1);
+    assert.equal(await owner.auditLog.count({where:{entityId:e.supplier,action:'REJECT'}}),1);
+    assert.equal((await owner.supplierInvoice.findUniqueOrThrow({where:{id:e.linkedPending}})).state,'SUBMITTED');
+    assert.equal(await owner.glJournal.count(),0);assert.equal(await owner.payment.count(),0);
+    console.log(JSON.stringify({status:'XP_BUDGET_MIGRATED_SUBMISSION_PASS',migrations:migrations[0].n,finance:true,supplierInvoice:true,costExposure:true,d02BoundedReservation:true,categoryAndProjectDenial:true,linkedNoDoubleCount:true,supplierRejectionRelease:true,rejectionRollback:true,procurement:true,sharedApproval:true,protectedOrdinaryDenials:true,rollback:true,completeBudgetAvailability:false,runtimeAdmission:false,productionAuthorized:false}));
   }
 } finally { await Promise.all(clients.map(db=>db.$disconnect())); }

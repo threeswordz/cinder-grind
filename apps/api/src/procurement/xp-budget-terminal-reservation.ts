@@ -1,0 +1,48 @@
+// A zero reservation is not evidence of a terminal decision. These predicates
+// are used only by the held D02 reader with persisted, same-transaction facts.
+type Decision = Readonly<{ action: string; actorId: string; actorCompanyId: string;
+  stepWorkflowId: string; workflowCompanyId: string; workflowEntityType: string; stepNo: number; actionAt: Date }>;
+type Terminal = Readonly<{ companyId: string; entityType: string; workflowId: string; stepNo: number;
+  completedAt: Date | null; action: 'REJECT' | 'CANCEL'; makerId: string | null;
+  decisions: readonly Decision[] }>;
+const time = (d: unknown) => d instanceof Date && Number.isFinite(d.getTime()) ? d.getTime() : NaN;
+
+export function terminalReservationDecision(input: Terminal): Decision | null {
+  const d = input.decisions[0];
+  if (input.decisions.length !== 1 || !d || !input.companyId || !input.workflowId ||
+      !Number.isSafeInteger(input.stepNo) || input.stepNo < 1 || !input.makerId ||
+      d.action !== input.action || !d.actorId || d.actorCompanyId !== input.companyId ||
+      d.stepWorkflowId !== input.workflowId || d.workflowCompanyId !== input.companyId ||
+      d.workflowEntityType !== input.entityType || d.stepNo !== input.stepNo ||
+      !(time(d.actionAt) <= time(input.completedAt)) ||
+      (input.action === 'REJECT' && d.actorId === input.makerId)) return null;
+  return d;
+}
+
+export function supplierRejectionReleases(input: Readonly<{
+  decision: Decision | null; rejectedBy: string | null; rejectedAt: Date | null;
+  decidedAt: Date | null; approvedBy: string | null; approvedAt: Date | null;
+}>): boolean {
+  return !!input.decision && input.decision.action === 'REJECT' && input.rejectedBy === input.decision.actorId &&
+    time(input.rejectedAt) === time(input.decision.actionAt) && time(input.decidedAt) === time(input.rejectedAt) &&
+    input.approvedBy === null && input.approvedAt === null;
+}
+
+export function poCancellationReleases(input: Readonly<{
+  state: string; cancelledBy: string | null; cancelledAt: Date | null; reason: string | null;
+  decision: Decision | null;
+  audits: readonly Readonly<{ actorUserId: string | null; oldValues: unknown; newValues: unknown }>[];
+}>): boolean {
+  const a = input.audits[0];
+  if (input.audits.length !== 1 || !a || !input.cancelledBy || !input.reason?.trim() ||
+      !Number.isFinite(time(input.cancelledAt)) || a.actorUserId !== input.cancelledBy ||
+      !a.oldValues || typeof a.oldValues !== 'object' || Array.isArray(a.oldValues) ||
+      !a.newValues || typeof a.newValues !== 'object' || Array.isArray(a.newValues)) return false;
+  const old = a.oldValues as Record<string, unknown>, next = a.newValues as Record<string, unknown>;
+  const expectedState = input.state === 'CANCELLED' ? 'SUBMITTED' : input.state;
+  if (old.lifecycleState !== expectedState || next.lifecycleState !== 'CANCELLED' ||
+      next.cancelledAt !== input.cancelledAt!.toISOString() || next.cancellationReason !== input.reason) return false;
+  if (input.state === 'APPROVED') return input.decision === null;
+  return input.state === 'CANCELLED' && !!input.decision && input.decision.action === 'CANCEL' &&
+    input.decision.actorId === input.cancelledBy && time(input.decision.actionAt) <= time(input.cancelledAt);
+}

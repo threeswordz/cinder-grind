@@ -1,4 +1,4 @@
-import { withHeldXpBudgetSubmission } from '../procurement/xp-budget-held-submission';
+import { withHeldXpBudgetSubmission, withHeldXpBudgetSupplierRejection } from '../procurement/xp-budget-held-submission';
 import { createHash } from 'node:crypto';
 
 import {
@@ -1037,7 +1037,32 @@ export class FinanceService {
     expectedReviewPin?: string,
   ) {
     return this.prisma.$transaction(
-      async (tx) => {
+      tx => this.rejectInTransaction(tx, context, invoiceId, actionKey, comment, expectedReviewPin),
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  // A single reviewed, submitted source. Already terminal retries fail before
+  // opening any new budget version/scope. The retained public replay contract
+  // above is unchanged; no routed permission or operational effect is added.
+  rejectHeldXpBudget(context:AuditContext,invoiceId:string,actionKey:string,identity:string,expectedReviewPin:string,comment?:string) {
+    return withHeldXpBudgetSupplierRejection(this.prisma,this.access,context.auth,identity,
+      async ({tx,auth})=>{
+        const current=await this.visibleInvoice(auth,invoiceId,tx);
+        this.assertSubmitted(current);
+        if(!/^[a-f0-9]{64}$/.test(expectedReviewPin)||supplierInvoiceReviewPin(current)!==expectedReviewPin)
+          throw new ConflictException({code:'SUPPLIER_INVOICE_REVIEW_STALE'});
+        return [current.projectId];
+      },
+      async ({tx,auth})=>{
+        const result=await this.rejectInTransaction(tx,{...context,auth},invoiceId,actionKey,comment,expectedReviewPin);
+        if(result.state!=='REJECTED'||result.approvalInstance?.approvalState!=='REJECTED')
+          throw new ConflictException({code:'XP_BUDGET_REJECTION_OUTCOME_HOLD'});
+        return result;
+      });
+  }
+
+  private async rejectInTransaction(tx:Prisma.TransactionClient,context:AuditContext,invoiceId:string,actionKey:string,comment?:string,expectedReviewPin?:string) {
         await this.visibleInvoice(context.auth, invoiceId, tx);
         await this.lockInvoice(context.auth.companyId, invoiceId, tx);
         const current = await this.visibleInvoice(context.auth, invoiceId, tx);
@@ -1088,9 +1113,6 @@ export class FinanceService {
           tx,
         );
         return this.workflowReceipt(context.auth, invoiceId, tx);
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
   }
 
   // Workflow replay and fresh success must return the same exact current review

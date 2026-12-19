@@ -10,6 +10,7 @@ import type { CostControlService } from '../cost-control/cost-control.service';
 import { sumCostControlDecimals, remainingCostCommitment } from '../cost-control/cost-control.service';
 import type { XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
 import type { readXpBudgetSources } from './xp-budget-source-reader';
+import {poCancellationReleases,supplierRejectionReleases,terminalReservationDecision} from './xp-budget-terminal-reservation';
 
 type D = Prisma.Decimal;
 type Snapshot = Awaited<ReturnType<typeof readXpBudgetSources<Prisma.TransactionClient>>>;
@@ -39,6 +40,17 @@ function reciprocal(a:Approval,id:string,companyId:string,type:string,state:stri
 }
 function nonzero(a:D|null) {return a===null||!a.isZero();}
 
+async function terminalDecision(tx:Prisma.TransactionClient,a:NonNullable<Approval>&{id:string;approvalWorkflowId:string;currentStepNo:number},makerId:string|null,action:'REJECT'|'CANCEL') {
+  const decisions=await tx.approvalAction.findMany({where:{approvalInstanceId:a.id,action},take:2,
+    select:{action:true,actionByUserId:true,actionAt:true,actionByUser:{select:{companyId:true}},approvalStep:{select:{approvalWorkflowId:true,stepNo:true,workflow:{select:{companyId:true,entityType:true}}}}}});
+  const result=terminalReservationDecision({companyId:a.companyId,entityType:a.entityType,workflowId:a.approvalWorkflowId,stepNo:a.currentStepNo,
+    completedAt:a.completedAt,action,makerId,decisions:decisions.map(d=>({action:d.action,actorId:d.actionByUserId,
+      actionAt:d.actionAt,actorCompanyId:d.actionByUser.companyId,stepWorkflowId:d.approvalStep.approvalWorkflowId,
+      workflowCompanyId:d.approvalStep.workflow.companyId,workflowEntityType:d.approvalStep.workflow.entityType,stepNo:d.approvalStep.stepNo}))});
+  if(!result)hold('Missing or contradictory terminal approval evidence.');
+  return result!;
+}
+
 // The submitted PO itself supplies historical/current reservation evidence.
 // For an amendment, keep the previous approved exposure until decision and
 // reserve only positive incremental exposure per stable lineage. No release
@@ -63,10 +75,10 @@ export async function enforceD02AfterHeldSubmission(
     tx.directCostPosting.findMany({where:{...projectScope,state:'SUBMITTED'}}),
     tx.purchaseOrder.findMany({
       where:{companyId,OR:[{projectId},{lines:{some:{allocationProjectId:projectId}}}],
-        approvalInstance:{is:{approvalState:{in:['APPROVED','SUBMITTED']}}}},
+        approvalInstanceId:{not:null}},
       include:{approvalInstance:true,lines:true},
     }),
-    tx.supplierInvoice.findMany({where:{...projectScope,state:{in:['APPROVED','SUBMITTED']}},
+    tx.supplierInvoice.findMany({where:{...projectScope,OR:[{state:{not:'DRAFT'}},{approvalInstanceId:{not:null}}]},
       include:{approvalInstance:true,items:{include:{
         purchaseOrderLine:{include:{purchaseOrder:true}},
         goodsReceiptItem:{include:{purchaseOrderLine:{include:{purchaseOrder:true}}}},
@@ -80,12 +92,25 @@ export async function enforceD02AfterHeldSubmission(
   const pendingFamilies=new Set<string>(),usedAward=new Map<string,string>();
   for(const order of orders){
     const state=order.approvalInstance?.approvalState;
-    if(state!=='APPROVED'&&state!=='SUBMITTED')hold('Unknown order approval state.');
+    if(state!=='APPROVED'&&state!=='SUBMITTED'&&state!=='REJECTED'&&state!=='CANCELLED')hold('Unknown order approval state.');
     reciprocal(order.approvalInstance,order.id,companyId,'PURCHASE_ORDER',state!);
     if(order.scopeKind!=='SINGLE_PROJECT'||order.projectId!==projectId||
       order.currencyCode!=='THB'||order.lines.some(l=>l.allocationCompanyId!==null||l.allocationProjectId!==null)) hold('Consolidated or unresolved purchase order scope.');
     const head=heads.get(order.poNumber);
-    if(order.cancelledAt!==null){if(state==='SUBMITTED')hold('Cancelled submitted order is ambiguous.');continue;}
+    if(order.cancelledAt!==null){
+      if(state!=='APPROVED'&&state!=='CANCELLED')hold('Cancelled order has ambiguous approval.');
+      const decision=state==='CANCELLED'?await terminalDecision(tx,order.approvalInstance!,order.submittedByUserId,'CANCEL'):null;
+      const audits=await tx.auditLog.findMany({where:{companyId,entityType:'PURCHASE_ORDER',entityId:order.id,action:'CANCEL'},take:2,
+        select:{actorUserId:true,oldValues:true,newValues:true}});
+      if(!poCancellationReleases({state:state!,cancelledBy:order.cancelledByUserId,cancelledAt:order.cancelledAt,
+        reason:order.cancellationReason,decision,audits}))hold('Missing or contradictory reviewed PO cancellation evidence.');
+      continue;
+    }
+    if(state==='CANCELLED')hold('Cancelled approval without a cancelled order.');
+    if(state==='REJECTED'){
+      await terminalDecision(tx,order.approvalInstance!,order.submittedByUserId,'REJECT');
+      continue;
+    }
     if(state==='APPROVED'&&head?.orderId!==order.id)continue;
     if(state==='SUBMITTED'){
       if(pendingFamilies.has(order.poNumber)||head?.cancelled||
@@ -119,7 +144,15 @@ export async function enforceD02AfterHeldSubmission(
   const approvedLinked=new Map<string,D>(),pendingLinked=new Map<string,D>(),reserved=new Map<string,D>();
   for(const invoice of invoices){
     if(invoice.currencyCode!=='THB')hold('Unapproved currency basis.');
+    if(invoice.state!=='APPROVED'&&invoice.state!=='SUBMITTED'&&invoice.state!=='REJECTED')hold('Unknown supplier invoice approval state.');
     reciprocal(invoice.approvalInstance,invoice.id,companyId,'SUPPLIER_INVOICE',invoice.state);
+    if(invoice.state==='REJECTED'){
+      const decision=await terminalDecision(tx,invoice.approvalInstance!,invoice.createdByUserId,'REJECT');
+      if(!supplierRejectionReleases({decision,rejectedBy:invoice.rejectedByUserId,rejectedAt:invoice.rejectedAt,
+        decidedAt:invoice.decidedAt,approvedBy:invoice.approvedByUserId,approvedAt:invoice.approvedAt}))
+        hold('Missing or contradictory supplier invoice rejection evidence.');
+      continue;
+    }
     if(!invoice.items.length||!sumCostControlDecimals(invoice.items.map(i=>i.amount)).eq(invoice.totalAmount))hold('Supplier invoice amount does not reconcile.');
     for(const item of invoice.items){
       validAmount(item.amount);

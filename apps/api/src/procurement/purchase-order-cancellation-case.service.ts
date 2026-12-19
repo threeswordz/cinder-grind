@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
+import { withHeldXpBudgetPoCancellation } from './xp-budget-held-submission';
 import { PurchaseOrderService } from './purchase-order.service';
 import {
   Pur10PolicyError, planPur10Decision, assertPur10ReadyToCancel, type Pur10Action, type Pur10Actor,
@@ -12,6 +13,7 @@ import {
 
 type Tx = Prisma.TransactionClient;
 type Context = { auth: AuthenticatedUserContext; correlationId?: string };
+type CancellationAttestation={supplierAgreementEvidence:string;supplierAgreed:boolean;noDepositOrPenalty:boolean;noDeliveryOrInvoice:boolean};
 const ENTITY = 'PURCHASE_ORDER_CANCELLATION';
 const SETTING = 'PUR10_NAMED_ACTORS_V1';
 const ACTIONS: readonly Pur10Action[] = [
@@ -304,14 +306,27 @@ export class PurchaseOrderCancellationCaseService {
    * All receipt, invoice and delivery evidence must be absent; exception cases
    * remain blocked pending their separate Ben/Nancy/Accounting decisions.
    */
-  async finalize(context: Context, orderId: string,
-    expectedVersion: number, expectedPreviousEventId: string,
-    attestation: {
-      supplierAgreementEvidence: string;
-      supplierAgreed: boolean;
-      noDepositOrPenalty: boolean;
-      noDeliveryOrInvoice: boolean;
-    }) {
+  async finalize(context:Context,orderId:string,expectedVersion:number,expectedPreviousEventId:string,attestation:CancellationAttestation) {
+    this.assertFinalizationInput(expectedVersion,expectedPreviousEventId,attestation);
+    return this.reviewedTransaction(tx=>this.finalizeInTransaction(context,orderId,expectedVersion,expectedPreviousEventId,attestation,tx));
+  }
+
+  // Internal test-only protected variant; full PUR10 replay, source locks,
+  // named Ben confirmation, evidence and existing cancellation effect run
+  // under the same Company/project writer transaction. No route or grant.
+  finalizeHeldXpBudget(context:Context,orderId:string,expectedVersion:number,expectedPreviousEventId:string,
+    attestation:CancellationAttestation,identity:string) {
+    this.assertFinalizationInput(expectedVersion,expectedPreviousEventId,attestation);
+    return withHeldXpBudgetPoCancellation(this.prisma,this.access,context.auth,identity,
+      scope=>this.orders.heldPoFamilyProjects(scope,orderId),
+      async ({tx,auth})=>{
+        const result=await this.finalizeInTransaction({...context,auth},orderId,expectedVersion,expectedPreviousEventId,attestation,tx);
+        if(!result.poCancelled)throw new ConflictException({code:'XP_BUDGET_CANCELLATION_EFFECT_HOLD'});
+        return result;
+      });
+  }
+
+  private assertFinalizationInput(expectedVersion:number,expectedPreviousEventId:string,attestation:CancellationAttestation) {
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 ||
         !uuid(expectedPreviousEventId) ||
         typeof attestation.supplierAgreementEvidence !== 'string' ||
@@ -322,7 +337,10 @@ export class PurchaseOrderCancellationCaseService {
         !attestation.noDepositOrPenalty || !attestation.noDeliveryOrInvoice)
       return fail('PUR10_EXPLICIT_BEN_SUPPLIER_AND_NO_EXCEPTION_ATTESTATION_REQUIRED');
 
-    return this.reviewedTransaction(async tx => {
+  }
+
+  private async finalizeInTransaction(context:Context,orderId:string,expectedVersion:number,expectedPreviousEventId:string,
+    attestation:CancellationAttestation,tx:Tx) {
       // Case lock before any receipt/Finance locks. Competing finalizers or
       // stage updates to the same PO cannot both observe an earlier version.
       await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))',
@@ -433,7 +451,6 @@ export class PurchaseOrderCancellationCaseService {
         poCancelled: cancelled.lifecycleState === 'CANCELLED',
         financePosted: false,
       };
-    });
   }
 
 }
