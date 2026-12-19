@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,randomBytes} from 'node:crypto';
 import {createRequire} from 'node:module';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {captureAllowanceSnapshot,assertAllowanceSnapshotUpgrade} from '../../../../deploy/uat/hr-allowance-upgrade-evidence.mjs';
+import {verifyAllowanceCandidateSource} from '../../../../deploy/release-candidate/hr-allowance-release-contract.mjs';
 import test from 'node:test';
 
 // Owned hosted loopback stage only; never a retained database or actual HR grant.
@@ -18,8 +22,11 @@ const {
  createOwnedCompanyPeriodPayrollReadinessWorkflow:create,
  createOwnedCompanyPayrollAttendanceHoldReview,
  createOwnedCompanyPayrollLedgerReview,
+ createOwnedMonthlyAllowanceCalculation,
  readSyntheticCompanyPayrollPeriodSources,
 }=require('./dist/hr/hr-payroll-canonical-source.js');
+const {HrPrivateCrypto}=require('./dist/hr/hr-private-crypto.js');
+const {ApprovalService}=require('./dist/approval/approval.service.js');
 const {readSyntheticTcjCalendar}=require('./dist/hr/hr-payroll-tcj-calendar.js');
 const {reconcileSyntheticPayrollCostAttributions,reconcileSyntheticPayrollLedgerReview,rehearseSyntheticPayrollCostSources}=require('./dist/hr/hr-payroll-cost-rehearsal.js');
 const date=s=>new Date(s+'T00:00:00.000Z');
@@ -27,9 +34,9 @@ const start='2026-12-01',day=date(start);
 const flags={sourceCompletenessConfirmed:false,calculationAuthorized:false,exportAuthorized:false,postingAuthorized:false};
 const receipt=id=>({state:'SYNTHETIC_SOURCE_SNAPSHOT',requestId:id,...flags});
 const db=new PrismaClient();
-async function admit(tx){
+async function admit(tx,expectedIdentity=identity){
  const rows=await tx.$queryRaw`SELECT current_database() AS name,current_user AS role,current_setting('erp_ci.identity',true) AS identity,current_setting('server_version_num') AS version,host(inet_server_addr()) AS host,inet_server_port() AS port`;
- assert.deepEqual(rows,[{name,role:'erp_ci',identity,version:'170011',host:'127.0.0.1',port:55432}],'HR_PAYROLL_NATIVE_IDENTITY_HOLD');
+ assert.deepEqual(rows,[{name:'erp_hr_payroll_r15_'+expectedIdentity,role:'erp_ci',identity:expectedIdentity,version:'170011',host:'127.0.0.1',port:55432}],'HR_PAYROLL_NATIVE_IDENTITY_HOLD');
 }
 
 test('owned PostgreSQL canonical HR period source journey, read-only custody and denial',async()=>{
@@ -98,6 +105,18 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
    const actual=await tx.hrActualOvertimeEvidence.create({data:{companyId:company.id,revisionId:o.revisionId,workDate:day,actorUserId:actor.id,requestedMinutes:90,actualMinutes:0,attendancePins:[pin],selectedIntervals:[]}});
    return {company,foreign,actor,outsider,project,approvalWorkflow,checker,step,ot,leave,attendance,missing,foreignEmployee,l,pin,officePin,actualId:actual.id};
   },{isolationLevel:'Serializable',timeout:30000});
+  // The affected hosted lane actually seeded the exact integrated predecessor.
+  // Migrate forward only after the committed historical graph is captured.
+  const upgradeProof=process.env.HR_ALLOWANCE_UPGRADE_PROOF==='YES';
+  if(upgradeProof){
+   const checksum=verifyAllowanceCandidateSource();
+   const before=await captureAllowanceSnapshot(db,admit);
+   try{execFileSync('pnpm',['prisma:migrate:deploy'],{cwd:fileURLToPath(new URL('../../../../',import.meta.url)),stdio:'pipe'});}
+   catch{throw Error('HR_ALLOWANCE_FORWARD_MIGRATION_HOLD');}
+   const after=await captureAllowanceSnapshot(db,admit);
+   assertAllowanceSnapshotUpgrade(before,after,checksum);
+   console.log('HR_DEC049_POPULATED_UPGRADE_NATIVE_PASS');
+  }
   // Explicit synthetic fixture authority, backed by same-transaction actor and employee readback.
   // Not an approved payroll role/category matrix or session/grant proof.
   const employees=new Set([f.ot.id,f.leave.id,f.attendance.id,f.missing.id]);
@@ -118,6 +137,92 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   denied=f.leave.id;
   for(const requestId of [command.requestId,randomUUID()])for(const op of ['capture','verify'])assert.equal((await workflow[op]({...command,requestId})).reason,'PAYROLL_READINESS_DENIED');
   denied=null;
+  // Actual migrated encrypted DEC-049 source, linked to the immutable
+  // employee employment revision and independent existing ApprovalService.
+  const privateRoot=randomBytes(32).toString('base64');
+  const allowanceCrypto=new HrPrivateCrypto(()=>({HR_PRIVATE_KEYS:JSON.stringify({fixture:privateRoot}),HR_PRIVATE_ACTIVE_KEY_ID:'fixture'}));
+  const allowance=createOwnedMonthlyAllowanceCalculation(db,identity,allowanceCrypto,company,employee,member);
+  const selected={companyId:f.company.id,employeeId:f.attendance.id};
+  const payPeriod='2026-11-16';
+  assert.equal((await allowance(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
+  const seedSource=async(target,version,position,priorPayouts=[],approve=true,historyComplete=true)=>db.$transaction(async tx=>{
+    await admit(tx);
+    const service=new ApprovalService(db);
+    const workflow=await tx.approvalWorkflow.upsert({where:{companyId_workflowCode:{companyId:f.company.id,workflowCode:'HR-R15-ALLOWANCE'}},
+      create:{companyId:f.company.id,workflowCode:'HR-R15-ALLOWANCE',entityType:'HR_PAYROLL_ALLOWANCE_SOURCE',workflowName:'Disposable only',
+        steps:{create:[{stepNo:1,stepName:'Independent fixture approval',requiredApprovals:1,stepRoles:{create:[{roleId:(await tx.userRole.findFirstOrThrow({where:{userId:f.checker.id}})).roleId}]}}]}},
+      update:{}});
+    const sourceId=randomUUID(),instance=await service.start({companyId:f.company.id,workflowCode:workflow.workflowCode,
+      entityType:'HR_PAYROLL_ALLOWANCE_SOURCE',entityId:sourceId},tx);
+    const plaintext=Buffer.from(JSON.stringify({position,historyCompleteForEarnedMonth:historyComplete,
+      historyEvidenceReference:'Disposable reviewed opening/payout source',priorPayouts}));
+    let ciphertext;
+    try{ciphertext=allowanceCrypto.seal(plaintext,{companyId:f.company.id,employeeId:target.id,category:'payroll-allowance',recordId:sourceId,version});}
+    finally{plaintext.fill(0);}
+    await tx.$executeRaw`INSERT INTO public.hr_payroll_allowance_sources
+      (id,company_id,employee_id,employment_revision_id,approval_instance_id,maker_user_id,version,earned_month,scheduled_pay_date,effective_from,ciphertext)
+      VALUES(${sourceId}::uuid,${f.company.id}::uuid,${target.id}::uuid,${target.revisionId}::uuid,${instance.id}::uuid,
+      ${f.actor.id}::uuid,${version},'2026-11-01'::date,'2026-12-05'::date,'2026-11-01'::date,${ciphertext})`;
+    if(approve)await service.approve(instance.id,{companyId:f.company.id,userId:f.checker.id,roleCodes:['HR_R15_SYNTHETIC_CHECKER'],permissions:[]},f.actor.id,'Disposable allowance approval',undefined,tx);
+    return {sourceId,approvalId:instance.id};
+  },{isolationLevel:'Serializable'});
+  const retained=await seedSource(f.attendance,1,'PICKUP_DRIVER');
+  const computed=await allowance(f.actor.id,selected,payPeriod);
+  assert.equal(computed.state,'CONFIRMED_FIXED_MONTHLY_ALLOWANCES_CALCULATED');
+  assert.equal(computed.retainedSourceVerified,true);assert.equal(computed.operationalPayoutHistoryVerified,false);
+  assert.deepEqual(computed.lines.map(line=>line.amountTHB),['300.00','600.00']);
+  assert.equal(computed.totalTHB,'900.00');assert.equal(computed.calculationAdmission,false);
+  assert.deepEqual(await allowance(f.actor.id,selected,payPeriod),computed);
+  assert.equal((await allowance(f.actor.id,selected,'2026-11-01')).state,'MONTHLY_ALLOWANCE_NOT_DUE_THIS_PERIOD');
+  assert.equal((await allowance(f.outsider.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_DENIED');
+  denied=f.attendance.id;
+  assert.equal((await allowance(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_DENIED');
+  denied=null;
+  const wrongKey=new HrPrivateCrypto(()=>({HR_PRIVATE_KEYS:JSON.stringify({fixture:randomBytes(32).toString('base64')}),HR_PRIVATE_ACTIVE_KEY_ID:'fixture'}));
+  const wrong=createOwnedMonthlyAllowanceCalculation(db,identity,wrongKey,company,employee,member);
+  assert.equal((await wrong(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD');
+  if(upgradeProof){
+   const cid=process.env.HR_ALLOWANCE_CI_CONTAINER??'';
+   assert.match(cid,/^[a-f0-9]{64}$/);
+   assert.equal(execFileSync('docker',['inspect','--format','{{index .Config.Labels "erp.ci.owner"}}',cid],{encoding:'utf8'}).trim(),identity);
+   const recoveredIdentity=randomBytes(16).toString('hex');
+   const recoveredName='erp_hr_payroll_r15_'+recoveredIdentity;
+   // The dump remains inside the owned ephemeral container. Neither private
+   // key nor database row contents are printed or written to CI artifacts.
+   const archive='/tmp/hr-allowance-'+identity+'.dump';
+   const pg=(program,args)=>{
+    try{execFileSync('docker',['exec','-e','PGPASSWORD',cid,program,...args],{env:{...process.env,PGPASSWORD:decodeURIComponent(url.password)},stdio:'pipe'});}
+    catch{throw Error('HR_ALLOWANCE_OWNED_RECOVERY_HOLD');}
+   };
+   const connection=['-h','127.0.0.1','-p','55432','-U','erp_ci','-w'];
+   const original=await captureAllowanceSnapshot(db,admit);
+   pg('pg_dump',[...connection,'-Fc','-f',archive,'-d',name]);
+   pg('psql',[...connection,'-X','-v','ON_ERROR_STOP=1','-d',name,'-c','CREATE DATABASE "'+recoveredName+'" TEMPLATE template0']);
+   pg('psql',[...connection,'-X','-v','ON_ERROR_STOP=1','-d',name,'-c','ALTER DATABASE "'+recoveredName+'" SET erp_ci.identity TO \''+recoveredIdentity+'\'']);
+   pg('pg_restore',[...connection,'--exit-on-error','-d',recoveredName,archive]);
+   const recoveredUrl=new URL(url);recoveredUrl.pathname='/'+recoveredName;
+   const recoveredDb=new PrismaClient({datasources:{db:{url:recoveredUrl.href}}});
+   try{
+    const recoveredAdmit=tx=>admit(tx,recoveredIdentity);
+    assert.deepEqual(await captureAllowanceSnapshot(recoveredDb,recoveredAdmit),original,'Restored historical or encrypted source fingerprint drift');
+    const recover=createOwnedMonthlyAllowanceCalculation(recoveredDb,recoveredIdentity,allowanceCrypto,company,employee,member);
+    assert.deepEqual(await recover(f.actor.id,selected,payPeriod),computed);
+    const recoverWrong=createOwnedMonthlyAllowanceCalculation(recoveredDb,recoveredIdentity,wrongKey,company,employee,member);
+    assert.equal((await recoverWrong(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD');
+    assert.equal((await recover(f.outsider.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_DENIED');
+    await assert.rejects(recoveredDb.$executeRaw`UPDATE public.hr_payroll_allowance_sources SET ciphertext='changed' WHERE id=${retained.sourceId}::uuid`,/HR_ALLOWANCE_SOURCE_IMMUTABLE/);
+    console.log('HR_DEC049_ENCRYPTED_RECOVERY_NATIVE_PASS');
+   }finally{await recoveredDb.$disconnect();}
+  }
+  await assert.rejects(db.$executeRaw`UPDATE public.hr_payroll_allowance_sources SET ciphertext='changed' WHERE id=${retained.sourceId}::uuid`,/HR_ALLOWANCE_SOURCE_IMMUTABLE/);
+  await assert.rejects(db.$executeRaw`DELETE FROM public.hr_payroll_allowance_sources WHERE id=${retained.sourceId}::uuid`,/HR_ALLOWANCE_SOURCE_IMMUTABLE/);
+  await seedSource(f.leave,1,'PICKUP_DRIVER',[{earnedMonth:'2026-11',kind:'TELEPHONE',payoutId:randomUUID()}]);
+  assert.equal((await allowance(f.actor.id,{companyId:f.company.id,employeeId:f.leave.id},payPeriod)).reason,'MONTHLY_ALLOWANCE_ALREADY_PAID_HOLD');
+  // A second effective instruction with unresolved approval is visible as an
+  // ambiguity, not a silent override or second payout.
+  await seedSource(f.attendance,2,'FOREMAN',[],false);
+  assert.equal((await allowance(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
+  console.log('HR_DEC049_RETAINED_ALLOWANCE_NATIVE_PASS');
   const readCostInputs=()=>db.$transaction(async tx=>{
    await tx.$executeRaw`SET TRANSACTION READ ONLY`;
    await admit(tx);

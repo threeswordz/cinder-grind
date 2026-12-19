@@ -32,3 +32,14 @@ test('exact decimal comparisons reject malformed amounts and fractional excess',
  assert.equal(valid([before],[project(exposure('60','0','10','100','70.000'))],'AMENDMENT_APPROVAL'),true);
  assert.equal(valid([before],[project(exposure('60','0','10','100','NaN'))],'AMENDMENT_APPROVAL'),false);
 });
+
+test('internally inconsistent totals or omitted category exposure cannot authorize a terminal decision',()=>{
+ const before=project(exposure('40','20'));
+ const replaced=project(exposure('61','0','10','100','70'));
+ assert.equal(valid([before],[replaced],'AMENDMENT_APPROVAL'),false);
+ const after=project(exposure('60','0'));
+ assert.equal(valid([before],[{...after,categories:[{...after.categories[0],remainingCommitment:'59',exposure:'69'}]}],'AMENDMENT_APPROVAL'),false);
+ assert.equal(valid([{...before,projectId:''}],[{...after,projectId:''}],'AMENDMENT_APPROVAL'),false);
+ const over=project(exposure('90','20'));
+ assert.equal(valid([over],[after],'CANCELLATION'),false);
+});

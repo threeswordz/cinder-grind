@@ -142,5 +142,3 @@ async function withHeldXpBudgetMutation<T>(
       writerFenceOpened: true as const, completeBudgetAvailability: false as const, runtimeAdmission: false as const };
   });
 }
-
-

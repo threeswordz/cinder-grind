@@ -15,6 +15,25 @@ function compare(a:string,b:string):number|null {
  const left=x[0]*10n**BigInt(scale-x[1]),right=y[0]*10n**BigInt(scale-y[1]);
  return left===right?0:left>right?1:-1;
 }
+// Reconcile every observed exposure independently. A forged/stale total or
+// dropped category cannot legitimize a replacement even when it decreases.
+function sumsTo(values:readonly string[],total:string):boolean {
+ const parts=[...values,total].map(amount);
+ if(parts.some(p=>p===null))return false;
+ const scale=Math.max(...parts.map(p=>p![1]));
+ const exact=parts.map(p=>p![0]*10n**BigInt(scale-p![1]));
+ return exact.slice(0,-1).reduce((sum,n)=>sum+n,0n)===exact.at(-1);
+}
+const fields=['approvedBudget','recognizedActual','remainingCommitment','pendingReservation','exposure'] as const;
+function consistent(e:Exposure):boolean {
+ return sumsTo([e.recognizedActual,e.remainingCommitment,e.pendingReservation],e.exposure)&&
+  compare(e.exposure,e.approvedBudget)!==null&&compare(e.exposure,e.approvedBudget)!<=0;
+}
+function complete(p:Project):boolean {
+ return !!p.projectId&&p.categories.length>0&&consistent(p)&&
+  p.categories.every(c=>!!c.category&&consistent(c))&&
+  fields.every(f=>sumsTo(p.categories.map(c=>c[f]),p[f]));
+}
 const same=(a:string,b:string)=>compare(a,b)===0;
 const nonincrease=(a:string,b:string)=>{const c=compare(a,b);return c!==null&&c<=0;};
 function admissible(before:Exposure,after:Exposure,decision:Decision){
@@ -29,7 +48,7 @@ export function validD02DecisionTransition(before:readonly Project[],after:reado
   new Set(before.map(p=>p.projectId)).size!==before.length||new Set(after.map(p=>p.projectId)).size!==after.length)return false;
  return before.every(prior=>{
   const next=after.find(p=>p.projectId===prior.projectId);
-  return !!next&&admissible(prior,next,decision)&&prior.categories.length===next.categories.length&&
+  return !!next&&complete(prior)&&complete(next)&&admissible(prior,next,decision)&&prior.categories.length===next.categories.length&&
    new Set(prior.categories.map(c=>c.category)).size===prior.categories.length&&
    new Set(next.categories.map(c=>c.category)).size===next.categories.length&&prior.categories.every(c=>{
     const row=next.categories.find(r=>r.category===c.category);

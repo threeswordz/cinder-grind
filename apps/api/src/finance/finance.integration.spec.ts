@@ -4231,11 +4231,14 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.deepEqual(await journalCount(),[afterSaves[0],afterSaves[1]!+4]);
       assert.equal(await draftSaveAuditCount(),saveAuditBefore+4);
       const latestSaved=contenders[winnerIndex]!.map(c=>({fixture:c.fixture,draftId:c.draftId}));
-      assert.equal((await savedBatch(latestSaved)).totalDebit,'25.00');
+      const latestReview=await savedBatch(latestSaved);
+      assert.equal(latestReview.totalDebit,'25.00');
       await payments.cancel({auth: makerAuth}, secondReceipt.id, randomUUID(), 'Disposable journal batch stale source');
       await assert.rejects(() => batch(entries, reviewedBatch.reviewPin), /SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(() => persisted(corrected.id, correctedReview.reviewPin), /SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
-      await assert.rejects(() => savedBatch(revisedEntries, revisedBatch.reviewPin), /SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      // Use latest immutable batch members: superseded draft IDs can fail before
+      // the cancelled payment is inspected, depending on random payment ID order.
+      await assert.rejects(() => savedBatch(latestSaved, latestReview.reviewPin), /SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(()=>batchSave(),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       assert.deepEqual(await journalCount(), [afterSaves[0],afterSaves[1]!+4]);
     } finally {

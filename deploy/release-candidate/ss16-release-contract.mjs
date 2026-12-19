@@ -1,3 +1,4 @@
+import {stripHrAllowanceSchema,allowanceMigration,allowanceMigrationBlob,verifyAllowanceMigrationSource} from './hr-allowance-release-contract.mjs';
 import {stripXpBillingSchema,verifyXpBillingMigrationSource,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
 import {stripExactSuccessorSchema,migrationBlobs,verifySuccessorSourcePins} from './successor-release-preflight.mjs';
 // Exact SS16 successor admission, not a generalized schema relaxation.
@@ -88,14 +89,17 @@ export function assertSs16SourceTree(candidate,predecessor){
  assert.equal(git(['rev-parse','HEAD']).trim(),candidate);
  const current=inventory(candidate),previous=inventory(predecessor),baseline=inventory(ss16Baseline);
  assert.equal(Object.keys(baseline).filter(p=>p.endsWith('/migration.sql')).length,177);
- const xpBilling=stripXpBillingSchema(git(['show',candidate+':'+schemaPath]));
+ const allowance=stripHrAllowanceSchema(git(['show',candidate+':'+schemaPath]));
+ const xpBilling=stripXpBillingSchema(allowance.text);
  const successor=stripExactSuccessorSchema(xpBilling.text);
  const expected={...baseline,...Object.fromEntries(ss16MigrationNames.map(name=>[root+name+'/migration.sql',ss16MigrationPins[name]])),
   ...(successor.present?Object.fromEntries(Object.entries(migrationBlobs).map(([name,sha])=>[root+name+'/migration.sql',sha])):{}),
-  ...(xpBilling.present?Object.fromEntries(Object.entries(xpBillingMigrationBlobs).map(([name,sha])=>[root+name+'/migration.sql',sha])):{})};
+  ...(xpBilling.present?Object.fromEntries(Object.entries(xpBillingMigrationBlobs).map(([name,sha])=>[root+name+'/migration.sql',sha])):{}),
+  ...(allowance.present?{[root+allowanceMigration+'/migration.sql']:allowanceMigrationBlob}:{})};
  const names=Object.keys(current).filter(p=>p.endsWith('/migration.sql')).map(p=>p.split('/').at(-2));
  verifySuccessorSourcePins(names,successor.present);
  verifyXpBillingMigrationSource(names,xpBilling.present);
+ verifyAllowanceMigrationSource(names,allowance.present);
  assert.deepEqual(current,expected,'Current full migration inventory drift');
  assert.ok(Object.keys(previous).every(p=>baseline[p]===previous[p]),'Historical migration drift');
  assert.ok(ss16MigrationNames.every(n=>!Object.hasOwn(previous,root+n+'/migration.sql')),'SS16 already installed in historical source');

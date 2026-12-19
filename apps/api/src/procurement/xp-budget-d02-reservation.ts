@@ -215,4 +215,3 @@ export async function enforceD02AfterHeldSubmission(
     pendingReservation:reservations.toFixed(),exposure:projected.toFixed(),categories,decision:'WITHIN_BOUNDED_LIMITS' as const,
     runtimeAdmission:false as const,exceptionApplied:false as const};
 }
-

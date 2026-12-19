@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {Prisma} from '@prisma/client';
 import {enforceD02AfterHeldSubmission as enforce} from '../../dist/procurement/xp-budget-d02-reservation.js';
+import {validD02DecisionTransition} from '../../dist/procurement/xp-budget-decision-transition.js';
 const D=x=>new Prisma.Decimal(x), dim={wbsId:'w',costCodeId:'mat'};
 const now=new Date('2026-12-17T10:00:00.000Z');
 const approval=(id,entityType,approvalState)=>({id:'approval-'+id,approvalWorkflowId:'workflow',currentStepNo:1,companyId:'c',entityType,entityId:id,approvalState,completedAt:approvalState==='SUBMITTED'?null:now});
@@ -40,3 +41,16 @@ test('rejection or reviewed cancellation releases only the pending amendment, no
 test('nonzero commercial extras and unsupported subcontract exposure fail closed',async()=>{const f=fixture();f.orders[0].vatRatePercent=D(7);await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','VAT'));const g=fixture();g.tx.subcontractAgreement.count=async()=>1;await assert.rejects(g.run(),error('XP_BUDGET_D02_SOURCE_HOLD','Subcontract'));});
 test('hold inconsistent canonical detail and reciprocal approval evidence',async()=>{const f=fixture();f.report.dimensionBreakdown[0].remainingCommitment.total=D(91);await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','reconcile'));const g=fixture();g.invoices[0].approvalInstance.entityId='other';await assert.rejects(g.run(),error('XP_BUDGET_D02_SOURCE_HOLD','approval'));});
 
+
+test('actual before/after reservation reader exchanges only the approved amendment commitment',async()=>{
+ for(const [amount,expectedPending,expectedRemaining,expectedExposure] of [[150,'45','120','185'],[80,'15','50','115']]){
+  const f=fixture();f.amend(amount);const before=await f.run();assert.equal(before.pendingReservation,expectedPending);
+  const next=f.orders[1];next.approvalInstance=approval('next','PURCHASE_ORDER','APPROVED');
+  f.snapshot.familyHeads[0]={poNumber:'P1',orderId:'next',revisionNo:2,cancelled:false};
+  f.snapshot.commitments[0]={projectId:'p',orderId:'next',quotationAwardId:'award',line:{...dim,amount:String(amount)}};
+  f.report.totals.remainingCommitment.total=D(expectedRemaining);
+  f.report.dimensionBreakdown[0].remainingCommitment.total=D(expectedRemaining);
+  const after=await f.run();assert.equal(after.remainingCommitment,expectedRemaining);assert.equal(after.pendingReservation,'15');assert.equal(after.exposure,expectedExposure);
+  assert.equal(validD02DecisionTransition([before],[after],'AMENDMENT_APPROVAL'),true);
+ }
+});
