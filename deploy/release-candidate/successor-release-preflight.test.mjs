@@ -800,7 +800,7 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 const successorReviewBlobs = {
   'deploy/release-candidate/fm02-legacy-preflight.test.mjs': 'bf2b3b63c232a90e785f28d6aac3909b1cc552b4',
   'deploy/uat/xp-budget-migrated-native-ci.sh': 'c9708e7dd03514fead4b318cb3da68039e5186ca',
-  'deploy/uat/xp-budget-migrated-native.mjs': 'd7b3c75221b60eb202df8fe0d379a933eef08752',
+  'deploy/uat/xp-budget-migrated-native.mjs': '48f9b66f41bc58a9f32df95f0b68eb48366f5806',
   'deploy/uat/xp-budget-migrated-executor.sql': '5b3861246a42d019639406af3be5a027befcfa6c',
   'apps/api/src/procurement/xp-budget-held-submission.ts': '0694b6343a2647fe6542b09a4c9b87225639b0b7',
   'apps/api/src/procurement/xp-budget-d02-reservation.ts': '43054f400e252b38e4eca5e189e617fdd0e45eff',

@@ -250,7 +250,24 @@ try {
     await denied(tx(ordinary,t=>t.$executeRawUnsafe('SET ROLE xp_budget_rejector')));
     await denied(tx(executor,t=>t.$executeRawUnsafe('SET ROLE xp_budget_rejector')));
     await denied(tx(rejector,t=>t.$executeRaw`UPDATE supplier_invoices SET total_amount=999 WHERE id=${e.supplier}::uuid`));
-    await assert.rejects(tx(rejector,t=>t.$executeRaw`UPDATE supplier_invoices SET state='REJECTED' WHERE id=${e.supplier}::uuid`),/XP_BUDGET_(REJECTION_SHAPE|WRITER_SCOPE)_HOLD/);
+    // The historical invoice header trigger runs before the budget guards.
+    // Prove its denial separately, then supply valid header metadata to
+    // isolate the scope fence and the reciprocal rejection-shape guard.
+    await assert.rejects(tx(rejector,t=>t.$executeRaw`UPDATE supplier_invoices SET state='REJECTED' WHERE id=${e.supplier}::uuid`),/SUPPLIER_INVOICE_REJECTION_METADATA_INVALID/);
+    const rawRejection=t=>t.$executeRaw`UPDATE supplier_invoices
+      SET state='REJECTED',rejected_by_user_id=${checker.userId}::uuid,
+        rejected_at=CURRENT_TIMESTAMP,decided_at=CURRENT_TIMESTAMP,rejection_reason='Unpaired raw rejection'
+      WHERE id=${e.supplier}::uuid`;
+    await assert.rejects(tx(rejector,rawRejection),/XP_BUDGET_WRITER_SCOPE_HOLD/);
+    await assert.rejects(tx(rejector,async t=>{
+      await t.$queryRaw`SELECT * FROM xp_project_budget_version_advance(${e.company}::uuid,${e.project}::uuid,${v+3n})`;
+      await t.$queryRaw`SELECT * FROM xp_budget_writer_scope_open(${e.company}::uuid,ARRAY[${e.project}::uuid])`;
+      await rawRejection(t);
+    }),/XP_BUDGET_REJECTION_SHAPE_HOLD/);
+    assert.equal(await version(),v+3n);assert.equal(await receipts(),n+3);
+    assert.equal((await owner.supplierInvoice.findUniqueOrThrow({where:{id:e.supplier}})).state,'SUBMITTED');
+    assert.equal(await owner.approvalAction.count({where:{approvalInstanceId:sup.result.approvalInstanceId}}),0);
+    assert.equal(await owner.auditLog.count({where:{entityId:e.supplier,action:'REJECT'}}),0);
     const rejectKey=randomUUID(),pin=sup.result.reviewPin,reason='Independent held rejection';
     assert.match(pin,/^[a-f0-9]{64}$/);
     const failureCodes=[[supplierFinance,checker,pin,'XP_BUDGET_PROTECTED_SUBMISSION_HOLD'],
