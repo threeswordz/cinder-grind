@@ -259,6 +259,15 @@ try {
     await denied(tx(rejector,t=>t.$executeRaw`DELETE FROM movement_correction_requests WHERE false`));
     await denied(tx(executor,t=>t.$queryRaw`SELECT id FROM movement_correction_requests WHERE false`));
     await denied(tx(ordinary,t=>t.$queryRaw`SELECT id FROM movement_correction_requests WHERE false`));
+    // The deferred MPI receipt trigger reads the complete linked authorization
+    // row, even for non-MPI actions, before returning when no row matches.
+    // The pinned SELECT list permits this lookup only; no mutation or new
+    // authorization, and no equivalent access for other fixture logins.
+    assert.deepEqual(await tx(rejector,t=>t.$queryRaw`SELECT * FROM material_plan_issue_authorizations WHERE false`),[]);
+    await denied(tx(rejector,t=>t.$executeRaw`UPDATE material_plan_issue_authorizations SET mode=mode WHERE false`));
+    await denied(tx(rejector,t=>t.$executeRaw`DELETE FROM material_plan_issue_authorizations WHERE false`));
+    await denied(tx(executor,t=>t.$queryRaw`SELECT id FROM material_plan_issue_authorizations WHERE false`));
+    await denied(tx(ordinary,t=>t.$queryRaw`SELECT id FROM material_plan_issue_authorizations WHERE false`));
     // The historical invoice header trigger runs before the budget guards.
     // Prove its denial separately, then supply valid header metadata to
     // isolate the scope fence and the reciprocal rejection-shape guard.

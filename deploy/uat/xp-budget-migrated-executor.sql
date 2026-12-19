@@ -151,6 +151,14 @@ GRANT INSERT ON public.approval_actions,public.audit_logs,public.finance_action_
 -- never grant the disposable rejector movement request payloads or DML.
 GRANT SELECT (id,approval_instance_id,source_approval_instance_id,source_posted_at)
  ON public.movement_correction_requests TO xp_budget_rejector;
+-- mpi_action_receipt runs at commit for every approval action. The existing
+-- invoker-rights function SELECTs the entire authorization row to determine
+-- whether the action is an MPI action. Pin the current nine read columns,
+-- not a table-wide grant (future columns must not be admitted implicitly).
+-- No authorization row is created for the supplier rejection.
+GRANT SELECT (id,issue_id,sequence,mode,body_digest,approval_instance_id,
+ workflow_digest,created_by_user_id,created_at)
+ ON public.material_plan_issue_authorizations TO xp_budget_rejector;
 CREATE FUNCTION public.xp_budget_rejection_shape() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $guard$
 BEGIN
@@ -277,6 +285,15 @@ BEGIN
     IS DISTINCT FROM ARRAY['approval_instance_id','id','source_approval_instance_id','source_posted_at']::text[]
  OR has_any_column_privilege('xp_budget_ordinary','public.movement_correction_requests','SELECT,INSERT,UPDATE')
  OR has_any_column_privilege('xp_budget_executor','public.movement_correction_requests','SELECT,INSERT,UPDATE')
+ OR has_table_privilege('xp_budget_rejector','public.material_plan_issue_authorizations','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+ OR has_any_column_privilege('xp_budget_rejector','public.material_plan_issue_authorizations','INSERT,UPDATE')
+ OR (SELECT array_agg(a.attname::text ORDER BY a.attname::text)
+       FROM pg_attribute a WHERE a.attrelid='public.material_plan_issue_authorizations'::regclass
+        AND a.attnum>0 AND NOT a.attisdropped
+        AND has_column_privilege('xp_budget_rejector',a.attrelid,a.attnum,'SELECT'))
+    IS DISTINCT FROM ARRAY['approval_instance_id','body_digest','created_at','created_by_user_id','id','issue_id','mode','sequence','workflow_digest']::text[]
+ OR has_any_column_privilege('xp_budget_ordinary','public.material_plan_issue_authorizations','SELECT,INSERT,UPDATE')
+ OR has_any_column_privilege('xp_budget_executor','public.material_plan_issue_authorizations','SELECT,INSERT,UPDATE')
  THEN RAISE EXCEPTION 'XP_BUDGET_EXECUTOR_ACL_HOLD'; END IF;
 END;
 $acl$;
