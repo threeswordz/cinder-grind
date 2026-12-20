@@ -402,6 +402,14 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   assert.deepEqual(await savePayroll({...mappedCommand,debitMappings:debitMappings.toReversed(),
    ledger:{...mappedCommand.ledger,debitLines:mappedCommand.ledger.debitLines.toReversed()}}),savedPayroll);
   await assert.rejects(savePayroll(mappedCommand,{...draftTarget,draftId:randomUUID()}));
+  // An independently valid alternative mapping for this SAME company/payroll
+  // period must not open a second version-1 source event. No duplicate cost.
+  const alternateRule=await db.glRuleRevision.create({data:{companyId:f.company.id,ruleCode:'SYNTHETIC-PAYROLL',version:3,sourceType:'SYNTHETIC_GENERAL',evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY',
+   syntheticMapping:{debitAccountIds:[debitAccount.id,residualAccount.id],creditAccountIds:[creditAccount.id]}}});
+  const alternateCommand={...mappedCommand,gl:{...mappedCommand.gl,ruleId:alternateRule.id},ledger:{...mappedCommand.ledger,ruleRevisionId:alternateRule.id}};
+  const alternateReview=await reviewCurrentLedger(alternateCommand);assert.match(alternateReview?.reviewPin??'',/^[a-f0-9]{64}$/);
+  const alternateTarget={...draftTarget,ruleId:alternateRule.id,draftId:randomUUID()};
+  await assert.rejects(savePayroll(alternateCommand,alternateTarget,alternateReview.reviewPin));
   assert.equal(await draftAuditCount(),priorDraftAudits+1);
   assert.equal(await db.glJournalDraft.count({where:{companyId:f.company.id}}),1);
   const statement={

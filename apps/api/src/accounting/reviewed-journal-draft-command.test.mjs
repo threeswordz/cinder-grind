@@ -29,6 +29,10 @@ test('payroll project and company balancing credit persist as distinct exact lin
  assert.equal(x.commands[0].command.lines.find(r=>r.side==='CREDIT').projectId,null);
  assert.notEqual(x.commands[0].command.sourceEventKey,prepare('PAYROLL',id(11),id(12),pin,'2026-12-16',l,[a]).commands[0].command.sourceEventKey);
  assert.notEqual(x.commandPin,prepare('PAYROLL',id(11),id(13),pin,'2026-12-01',l,[a]).commandPin);
+ const remapped=prepare('PAYROLL',id(11),id(12),pin,'2026-12-01',pair(4,6,'120.01',id(9)),[target(4,6,21)]);
+ assert.equal(remapped.commands[0].command.sourceEventKey,x.commands[0].command.sourceEventKey,'a changed rule/GL period cannot create a second payroll source');
+ assert.notEqual(remapped.commandPin,x.commandPin);
+ assert.throws(()=>prepare('PAYROLL',id(11),id(12),pin,'2026-12-01',lines,[a,b]),/HOLD/);
  for(const amount of ['0','1.001','NaN','-1','92233720368547758.08'])assert.throws(()=>prepare('PAYROLL',id(11),id(12),pin,'2026-12-01',pair(1,2,amount),[a]),/HOLD/);
 });
 

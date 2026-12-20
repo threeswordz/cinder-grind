@@ -16,7 +16,8 @@ const normalized=(value:string)=>{
 export function prepareReviewedJournalDraftCommands(kind:'ASSET'|'PAYROLL',companyId:string,actorId:string,reviewPin:string,sourceKey:string,
  lines:readonly ReviewedLine[],targets:readonly DraftTarget[]){
  if(!['ASSET','PAYROLL'].includes(kind)||(kind==='ASSET'?sourceKey!=='REGISTER':!day(sourceKey))||!uuid.test(companyId)||!uuid.test(actorId)||!/^[a-f0-9]{64}$/.test(reviewPin)||
-  !Array.isArray(lines)||lines.length<2||lines.length>10000||!Array.isArray(targets)||!targets.length||targets.length>100)return hold();
+  !Array.isArray(lines)||lines.length<2||lines.length>10000||!Array.isArray(targets)||!targets.length||targets.length>100||
+  (kind==='PAYROLL'&&targets.length!==1))return hold();
  const byGroup=new Map<string,{accountId:string;projectId:string|null;side:'DEBIT'|'CREDIT';amount:string;n:bigint}[]>();
  for(const line of lines){
   if(!line||![line.periodId,line.ruleId,line.accountId].every(x=>uuid.test(x))||
@@ -36,9 +37,13 @@ export function prepareReviewedJournalDraftCommands(kind:'ASSET'|'PAYROLL',compa
   const debit=rows.filter(l=>l.side==='DEBIT').reduce((sum,l)=>sum+l.n,0n);
   const credit=rows.filter(l=>l.side==='CREDIT').reduce((sum,l)=>sum+l.n,0n);
   if(debit<=0n||debit!==credit||debit>9223372036854775807n)return hold();
-  // Stable source-event identity across draft revision/review changes. The
-  // caller cannot create a second event by supplying a different UUID.
-  const h=createHash('sha256').update(JSON.stringify(['SYNTHETIC_REVIEWED_SOURCE_V1',kind,companyId,sourceKey,t.periodId,t.ruleId])).digest('hex');
+  // One reviewed payroll population per Company/payroll period. A fresh
+  // GL rule or alternate target period is mapping metadata, not a new
+  // payroll source event; allow only the existing append-only version chain.
+  // Asset register proposals retain their distinct period/rule partitions.
+  const sourceIdentity=kind==='PAYROLL'?['SYNTHETIC_REVIEWED_PAYROLL_SOURCE_V2',companyId,sourceKey]:
+   ['SYNTHETIC_REVIEWED_SOURCE_V1',kind,companyId,sourceKey,t.periodId,t.ruleId];
+  const h=createHash('sha256').update(JSON.stringify(sourceIdentity)).digest('hex');
   const eventId=h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
   return {draftId:t.draftId,expectedVersion:t.expectedVersion,command:{sourceEventKey:'SYNTHETIC:'+eventId,
    periodId:t.periodId,ruleRevisionId:t.ruleId,postingDate:t.fixturePostingDate,
