@@ -10,6 +10,8 @@ import type { CostControlService } from '../cost-control/cost-control.service';
 import { sumCostControlDecimals, remainingCostCommitment } from '../cost-control/cost-control.service';
 import type { XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
 import type { readXpBudgetSources } from './xp-budget-source-reader';
+import {assertHeldBudgetRevision} from './xp-budget-revision-evidence';
+import {readHeldSubcontractExposure} from './xp-budget-subcontract-exposure';
 import {poCancellationReleases,poRejectionReleases,supplierRejectionReleases,terminalReservationDecision} from './xp-budget-terminal-reservation';
 
 type D = Prisma.Decimal;
@@ -60,21 +62,23 @@ export async function enforceD02AfterHeldSubmission(
 ) {
   const {tx,auth}=scope, companyId=auth.companyId;
   const projectScope={companyId,projectId};
+  const lockedProjects=new Set(snapshot.budgets.map(b=>b.projectId));
   const budget=snapshot.budgets.find(b=>b.projectId===projectId);
   if(!budget||budget.currencyCode!=='THB'||report.baseCurrencyCode!=='THB') hold('Missing approved THB Cost BOQ.');
+  await assertHeldBudgetRevision(tx,companyId,projectId,budget!);
   const limits=new Map<string,D>();
   for(const line of budget!.lines){const amount=new Prisma.Decimal(line.amount);validAmount(amount);increment(limits,category(line),amount);}
   const budgetTotal=sumCostControlDecimals([...limits.values()]);
   if(!budgetTotal.eq(report.totals.revisedBudget))hold('Category budget does not reconcile to the canonical project total.');
-  // Current Cost Control does not allocate subcontract certifications/ceiling
-  // by category. Never admit another spend on a project with such exposure
-  // until the agreement/WO/certification lifecycle is fully integrated.
+  // Reallocate only exactly qualified subcontract exposure from the canonical
+  // unallocated report bucket. Submitted certifications consume (not duplicate)
+  // their mapped WO commitment. Unresolved families remain held.
   const [subcontracts,unallocatedDirect,pendingDirect,orders,invoices]=await Promise.all([
-    tx.subcontractAgreement.count({where:{...projectScope,approvalState:{in:['APPROVED','SUBMITTED']},cancelledAt:null}}),
+    readHeldSubcontractExposure(tx,companyId,projectId),
     tx.directCostPosting.count({where:{...projectScope,state:{in:['APPROVED','SUBMITTED']},wbsId:null}}),
     tx.directCostPosting.findMany({where:{...projectScope,state:'SUBMITTED'}}),
     tx.purchaseOrder.findMany({
-      where:{companyId,OR:[{projectId},{lines:{some:{allocationProjectId:projectId}}}],
+      where:{companyId,OR:[{projectId},{lines:{some:{allocationProjectId:projectId}}},{poNumber:{in:snapshot.familyHeads.map(h=>h.poNumber)}}],
         approvalInstanceId:{not:null}},
       include:{approvalInstance:true,lines:true},
     }),
@@ -85,17 +89,26 @@ export async function enforceD02AfterHeldSubmission(
       }}}},
     ),
   ]);
-  if(subcontracts||unallocatedDirect) hold('Subcontract or unmapped direct cost exposure requires the remaining writer integration.');
+  if(unallocatedDirect) hold('Unmapped direct cost exposure requires the remaining writer integration.');
   const heads=new Map(snapshot.familyHeads.map(h=>[h.poNumber,h]));
   const current=new Map<string,{category:string;amount:D}>();
   const anticipated=new Map<string,{category:string;amount:D}>();
   const pendingFamilies=new Set<string>(),usedAward=new Map<string,string>();
+  const allAwardOwners=new Map<string,string>();
   for(const order of orders){
     const state=order.approvalInstance?.approvalState;
     if(state!=='APPROVED'&&state!=='SUBMITTED'&&state!=='REJECTED'&&state!=='CANCELLED')hold('Unknown order approval state.');
     reciprocal(order.approvalInstance,order.id,companyId,'PURCHASE_ORDER',state!);
-    if(order.scopeKind!=='SINGLE_PROJECT'||order.projectId!==projectId||
-      order.currencyCode!=='THB'||order.lines.some(l=>l.allocationCompanyId!==null||l.allocationProjectId!==null)) hold('Consolidated or unresolved purchase order scope.');
+    if(order.companyId!==companyId||order.currencyCode!=='THB'||!order.lines.length)hold('Unresolved purchase order scope.');
+    const consolidated=order.scopeKind==='CONSOLIDATED';
+    if(consolidated ? order.projectId!==null||new Set(order.lines.map(l=>l.allocationProjectId)).size<2||
+      order.lines.some(l=>l.allocationCompanyId!==companyId||!l.allocationProjectId||!lockedProjects.has(l.allocationProjectId)) :
+      order.scopeKind!=='SINGLE_PROJECT'||!order.projectId||!lockedProjects.has(order.projectId)||
+      order.lines.some(l=>l.allocationCompanyId!==null||l.allocationProjectId!==null)) hold('Unresolved or unlocked purchase order scope.');
+    // Existing consolidated cancellation has a different evidence contract.
+    // Do not interpret single-Project PUR10 case evidence as that authority.
+    if(consolidated&&order.cancelledAt!==null)hold('Consolidated cancellation requires its own protected evidence.');
+    if(!consolidated&&order.projectId!==projectId)continue;
     const head=heads.get(order.poNumber);
     if(order.cancelledAt!==null){
       if(state!=='APPROVED'&&state!=='CANCELLED')hold('Cancelled order has ambiguous approval.');
@@ -133,7 +146,16 @@ export async function enforceD02AfterHeldSubmission(
     if([order.discountAmount,order.freightAmount,order.additionalChargeAmount,order.vatRatePercent].some(nonzero))
       hold('VAT, freight, discount or extra charge requires approved accounting allocation.');
     const target=state==='APPROVED'?current:anticipated;
+    const rowAwards=new Set<string>();
     for(const line of order.lines){
+      const allocation=consolidated?line.allocationProjectId:order.projectId;
+      const identity=JSON.stringify([order.poNumber,allocation]);
+      const owner=allAwardOwners.get(line.quotationAwardId);
+      if(rowAwards.has(line.quotationAwardId)||(owner!==undefined&&owner!==identity))hold('Ambiguous cross-Project reservation lineage.');
+      rowAwards.add(line.quotationAwardId);allAwardOwners.set(line.quotationAwardId,identity);
+    }
+    for(const line of order.lines){
+      if(consolidated&&line.allocationProjectId!==projectId)continue;
       const key=JSON.stringify([order.poNumber,line.quotationAwardId]),dim=category(line);
       const owner=usedAward.get(line.quotationAwardId);
       if(target.has(key)||(owner!==undefined&&owner!==order.poNumber)||!limits.has(dim))hold('Ambiguous or unmapped PO reservation lineage.');
@@ -176,7 +198,9 @@ export async function enforceD02AfterHeldSubmission(
       const line=direct??received;
       if(line){
         const po=line.purchaseOrder,key=JSON.stringify([po.poNumber,line.quotationAwardId]),approved=current.get(key);
-        if(po.companyId!==companyId||po.projectId!==projectId||po.scopeKind!=='SINGLE_PROJECT'||
+        if(po.companyId!==companyId||
+          (po.scopeKind==='SINGLE_PROJECT'?po.projectId!==projectId||line.allocationCompanyId!==null||line.allocationProjectId!==null:
+          po.scopeKind!=='CONSOLIDATED'||po.projectId!==null||line.allocationCompanyId!==companyId||line.allocationProjectId!==projectId)||
           !approved||approved.category!==dim||category(line)!==dim)hold('Expense has no stable current approved PO lineage/category.');
         increment(invoice.state==='APPROVED'?approvedLinked:pendingLinked,key,item.amount);
       }else if(invoice.state==='SUBMITTED')increment(reserved,dim,item.amount);
@@ -202,14 +226,23 @@ export async function enforceD02AfterHeldSubmission(
     increment(reserved,line.category,positive(sub(max(future,pending),base)));
   }
   for(const [key,line] of anticipated)if(!current.has(key))increment(reserved,line.category,line.amount);
+  const subcontractActual=sumCostControlDecimals([...subcontracts.values()].map(r=>r.actual));
+  const subcontractRemaining=sumCostControlDecimals([...subcontracts.values()].map(r=>r.remaining));
+  if(!subcontractActual.eq(report.totals.actualCost.subcontract??zero())||
+     !subcontractRemaining.eq(report.totals.remainingCommitment.subcontract??zero()))hold('Subcontract source totals do not reconcile to canonical report.');
   const rows=new Map<string,{actual:D;remaining:D}>();
   for(const row of report.dimensionBreakdown){
-    const actual=row.actualCost.total,left=row.remainingCommitment.total;
+    const actual=sub(row.actualCost.total,row.actualCost.subcontract??zero()),left=sub(row.remainingCommitment.total,row.remainingCommitment.subcontract??zero());
     if(actual.isZero()&&left.isZero()&&row.revisedBudget.isZero())continue;
     const dim=category({wbsId:row.wbs?.id??null,costCodeId:row.costCode?.id??null});
     if(rows.has(dim)||!limits.has(dim)||!row.revisedBudget.eq(limits.get(dim)!))hold('Unmapped or inconsistent canonical exposure category.');
     if(actual.isNegative()||left.isNegative()||!left.eq(remaining.get(dim)??zero()))hold('Canonical remaining commitment does not reconcile.');
     rows.set(dim,{actual,remaining:left});
+  }
+  for(const [dim,exposure] of subcontracts){
+    if(!limits.has(dim))hold('Subcontract has no approved Cost BOQ category.');
+    const prior=rows.get(dim)??{actual:zero(),remaining:zero()};
+    rows.set(dim,{actual:add(prior.actual,exposure.actual),remaining:add(prior.remaining,exposure.remaining)});
   }
   const actualTotal=sumCostControlDecimals([...rows.values()].map(r=>r.actual));
   const remainingTotal=sumCostControlDecimals([...rows.values()].map(r=>r.remaining));

@@ -1,0 +1,104 @@
+// Bounded held read of fully allocated subcontract ceilings. Never prorate
+// an unallocated agreement or a partial claim; keep unsupported states held.
+import {ConflictException} from '@nestjs/common';
+import {Prisma} from '@prisma/client';
+import {sumCostControlDecimals,remainingCostCommitment} from '../cost-control/cost-control.service';
+
+type D=Prisma.Decimal;
+const zero=()=>new Prisma.Decimal(0);
+const sum=(v:D[])=>sumCostControlDecimals(v);
+const hold=(detail:string):never=>{throw new ConflictException({code:'XP_BUDGET_D02_SOURCE_HOLD',detail:'Subcontract: '+detail});};
+type Approval={id:string;companyId:string;entityType:string;entityId:string;approvalState:string;completedAt:Date|null}|null;
+type Source={id:string;companyId:string;projectId:string;approvalInstanceId:string|null;approvalInstance:Approval};
+type Version=Source&{agreementId:string;versionNo:number;approvalState:string;originalValue:D;currencyCode:string};
+type WorkOrder=Source&{agreementId:string;approvalState:string;amount:D;wbsElementId:string|null;costCodeId:string|null};
+type Variation=Source&{agreementId:string;state:string;currencyCode:string;valueDelta:D};
+type Certification=Source&{agreementId:string;state:string;currencyCode:string;certifiedGross:D;claimId:string;assessmentId:string;
+  claim:{id:string;companyId:string;projectId:string;agreementId:string;currencyCode:string;lines:readonly {
+    id:string;companyId:string;projectId:string;agreementId:string;claimId:string;workOrderId:string|null;amount:D}[]};
+  assessment:{id:string;companyId:string;projectId:string;agreementId:string;claimId:string;assessedAmount:D}};
+type Agreement={id:string;companyId:string;projectId:string;approvalState:string;cancelledAt:Date|null;originalValue:D;currencyCode:string;
+  versions:readonly Version[];workOrders:readonly WorkOrder[];variations:readonly Variation[];certifications:readonly Certification[]};
+function amount(x:D,negative=false){if(!x.isFinite()||(!negative&&x.isNegative()))hold('invalid amount');}
+function reciprocal(row:Source,companyId:string,projectId:string,type:string,state:string){
+ const a=row.approvalInstance;
+ if(row.companyId!==companyId||row.projectId!==projectId||!a||a.id!==row.approvalInstanceId||a.companyId!==companyId||
+   a.entityType!==type||a.entityId!==row.id||a.approvalState!==state||
+   (state==='APPROVED'?!(a.completedAt instanceof Date)||!Number.isFinite(a.completedAt.getTime()):a.completedAt!==null))
+   hold('non-reciprocal approval source');
+}
+export function allocateHeldSubcontractExposure(companyId:string,projectId:string,agreements:readonly Agreement[]){
+ const categories=new Map<string,{actual:D;remaining:D}>();
+ const ids=new Set<string>(),seenClaims=new Set<string>(),seenLines=new Set<string>();
+ function unique(id:string){if(!id||ids.has(id))hold('duplicate source');ids.add(id);}
+ const scope=(r:{companyId:string;projectId:string;agreementId:string},aid:string)=>r.companyId===companyId&&r.projectId===projectId&&r.agreementId===aid;
+ for(const a of agreements){
+  unique(a.id);
+  if(a.companyId!==companyId||a.projectId!==projectId||a.currencyCode!=='THB'||a.cancelledAt||a.approvalState!=='APPROVED')
+    hold('unresolved agreement lifecycle');
+  amount(a.originalValue);
+  if(a.versions.some(v=>v.approvalState!=='APPROVED'))hold('pending agreement revision');
+  for(const v of a.versions){unique(v.id);if(!scope(v,a.id))hold('foreign agreement version');reciprocal(v,companyId,projectId,'SUBCONTRACT_AGREEMENT','APPROVED');}
+  const head=[...a.versions].sort((x,y)=>y.versionNo-x.versionNo)[0];
+  if(!head||head.currencyCode!=='THB'||!head.originalValue.eq(a.originalValue))hold('agreement version mismatch');
+  const changes:D[]=[];
+  for(const v of a.variations){
+   unique(v.id);
+   if(!scope(v,a.id)||v.currencyCode!=='THB'||v.state!=='APPROVED')hold('pending or unresolved variation');
+   reciprocal(v,companyId,projectId,'SUBCONTRACT_VARIATION','APPROVED');amount(v.valueDelta,true);changes.push(v.valueDelta);
+  }
+  const ceiling=sum([a.originalValue,...changes]);amount(ceiling);
+  const orders=new Map<string,{category:string;value:D;actual:D;pending:D}>();
+  for(const w of a.workOrders){
+   unique(w.id);
+   if(!scope(w,a.id)||w.approvalState!=='APPROVED'||!w.wbsElementId||!w.costCodeId)hold('pending or unmapped work order');
+   reciprocal(w,companyId,projectId,'SUBCONTRACT_WORK_ORDER','APPROVED');amount(w.amount);
+   orders.set(w.id,{category:JSON.stringify([w.wbsElementId,w.costCodeId]),value:w.amount,actual:zero(),pending:zero()});
+  }
+  if(!sum([...orders.values()].map(w=>w.value)).eq(ceiling))hold('ceiling is not fully allocated to approved work orders');
+  for(const c of a.certifications){
+   unique(c.id);
+   if(!scope(c,a.id)||c.currencyCode!=='THB'||!['APPROVED','SUBMITTED'].includes(c.state))hold('unresolved certification');
+   reciprocal(c,companyId,projectId,'SUBCONTRACT_CERTIFICATION',c.state);
+   amount(c.certifiedGross);
+   const claim=c.claim,assessment=c.assessment;
+   if(!scope(claim,a.id)||claim.currencyCode!=='THB'||claim.id!==c.claimId||seenClaims.has(claim.id)||
+      !scope(assessment,a.id)||assessment.id!==c.assessmentId||assessment.claimId!==claim.id||
+      !assessment.assessedAmount.eq(c.certifiedGross)||!claim.lines.length||
+      !sum(claim.lines.map(l=>l.amount)).eq(c.certifiedGross))hold('certification has no exact reviewed work-order allocation');
+   seenClaims.add(claim.id);
+   for(const l of claim.lines){
+    if(!scope(l,a.id)||l.claimId!==claim.id||seenLines.has(l.id))hold('duplicate or foreign claim line');
+    seenLines.add(l.id);amount(l.amount);
+    const w=l.workOrderId&&orders.get(l.workOrderId);
+    if(!w)return hold('unmapped certification claim line');
+    const key=c.state==='APPROVED'?'actual':'pending';
+    w[key]=sum([w[key],l.amount]);
+   }
+  }
+  for(const w of orders.values()){
+   if(sum([w.actual,w.pending]).gt(w.value))hold('work-order certification exceeds mapped commitment');
+   const row=categories.get(w.category)??{actual:zero(),remaining:zero()};
+   row.actual=sum([row.actual,w.actual]);
+   // Submitted certifications are within the existing remaining commitment,
+   // not an additional commitment; they cannot be counted twice.
+   row.remaining=sum([row.remaining,remainingCostCommitment(w.value,w.actual)]);
+   categories.set(w.category,row);
+  }
+ }
+ return categories;
+}
+
+export async function readHeldSubcontractExposure(tx:Prisma.TransactionClient, companyId:string,projectId:string){
+ const agreements=await tx.subcontractAgreement.findMany({where:{companyId,projectId,OR:[
+   {approvalState:{in:['APPROVED','SUBMITTED']},cancelledAt:null},
+   {certifications:{some:{state:{in:['APPROVED','SUBMITTED']},reversedAt:null}}},
+ ]},include:{
+   versions:{where:{approvalState:{in:['APPROVED','SUBMITTED']}},include:{approvalInstance:true}},
+   workOrders:{where:{approvalState:{in:['APPROVED','SUBMITTED']}},include:{approvalInstance:true}},
+   variations:{where:{state:{in:['APPROVED','SUBMITTED']},reversedAt:null},include:{approvalInstance:true}},
+   certifications:{where:{state:{in:['APPROVED','SUBMITTED']},reversedAt:null},include:{
+     approvalInstance:true,claim:{include:{lines:true}},assessment:true}},
+ }});
+ return allocateHeldSubcontractExposure(companyId,projectId,agreements);
+}

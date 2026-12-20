@@ -42,7 +42,8 @@ GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,
  public.approval_steps,public.approval_step_roles,public.approval_instances,public.approval_actions,
  public.finance_action_replays,public.audit_logs,
  public.supplier_invoices,public.supplier_invoice_items,public.goods_receipts,public.goods_receipt_items,
- public.subcontract_agreements,public.subcontract_variations,public.subcontract_certifications,public.subcontract_work_orders,
+ public.subcontract_agreements,public.subcontract_agreement_versions,public.subcontract_variations,public.subcontract_certifications,public.subcontract_work_orders,
+ public.subcontract_claims,public.subcontract_claim_lines,public.subcontract_claim_assessments,
  public.payments,public.supplier_payment_allocations,public.subcontract_payment_allocations,
  public.direct_cost_postings,public.project_variations,public.cost_forecasts,public.cost_forecast_lines
  TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller;

@@ -103,6 +103,7 @@ export ERP_XP_BUDGET_AMENDER_URL="postgresql://xp_budget_po_amender:$amender_pas
 export ERP_XP_BUDGET_CANCELLER_URL="postgresql://xp_budget_po_canceller:$canceller_password@127.0.0.1:$port/$db?schema=public"
 printf '::add-mask::%s\n' "$ERP_XP_BUDGET_EXECUTOR_URL" "$ERP_XP_BUDGET_ORDINARY_URL" "$ERP_XP_BUDGET_REJECTOR_URL" "$ERP_XP_BUDGET_AMENDER_URL" "$ERP_XP_BUDGET_CANCELLER_URL"
 node deploy/uat/xp-budget-migrated-native.mjs exercise | tee "$tmp/test.log"
+grep -Fq '"status":"XP_BUDGET_MAPPED_SUBCONTRACT_REVISED_LIMIT_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_MAPPED_SUBCONTRACT_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_MIGRATED_SUBMISSION_PASS"' "$tmp/test.log" || die XP_BUDGET_MIGRATED_TEST_RECEIPT_HOLD
 
 

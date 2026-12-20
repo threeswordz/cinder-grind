@@ -799,12 +799,12 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 
 const successorReviewBlobs = {
   'deploy/release-candidate/fm02-legacy-preflight.test.mjs': 'bf2b3b63c232a90e785f28d6aac3909b1cc552b4',
-  'deploy/uat/xp-budget-migrated-native-ci.sh': '16eef61a39ba361344bc72d4608ba9d722143508',
-  'deploy/uat/xp-budget-migrated-native.mjs': '095f1bc60e78ba90a5354ae6697db2d9617b1404',
-  'deploy/uat/xp-budget-migrated-executor.sql': 'fdcd256eee12b6396e703242c51a8fa2d76e7613',
-  'apps/api/src/procurement/xp-budget-held-submission.ts': '45d62b327ad932e00eb75c91e052d053e17eb6b5',
-  'apps/api/src/procurement/xp-budget-d02-reservation.ts': 'dc6df5964f52d4216144f71c1de0de308f52e467',
-  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': '5aa2cbe8380b1757d304387a3f90e551fdfda3b6',
+  'deploy/uat/xp-budget-migrated-native-ci.sh': '988fc95276ef91f83b4664fcabbcc3d2bfaf6730',
+  'deploy/uat/xp-budget-migrated-native.mjs': '2e5a5c1b752c8b211066d031423a36e85e41ce67',
+  'deploy/uat/xp-budget-migrated-executor.sql': 'b26b5cad7d9392b8bb89ed20b3e8695ca2e4dde5',
+  'apps/api/src/procurement/xp-budget-held-submission.ts': '6c925ddba1ec50e451885e430baa9c0a53f8573a',
+  'apps/api/src/procurement/xp-budget-d02-reservation.ts': '62093a209f8b3daba0ec9afa1522f633964aeaf0',
+  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': 'fa800b642ab4894849b800b7d1cc89963812b16e',
   'apps/api/src/procurement/purchase-order.service.ts': '64b094c9e63e04d87317e699f905a3588b75a08b',
   '.github/workflows/validate.yml': 'b64bf52e34863585f10798a9d737e38ea70dedcf',
   'apps/api/src/procurement/xp-budget-writer-scope.ts': 'c23a49e45b17f0e9c275b08f769ecc40ca7b2eb9',
@@ -857,7 +857,7 @@ const successorReviewBlobs = {
   'apps/api/src/accounting/acc05-synthetic-tax-source.ts': 'f9aaee2898a0a640d2f34814423fb6f9e311c5db',
   'deploy/uat/acc03-billing-r15-callsite-native.test.mjs': 'f2982fdb60d2ffc2038a8d419a9fefb0d6531196',
   'deploy/uat/tax-evidence.mjs': '272666425697ab3172fc31e824be4155e010b54d',
-  'apps/api/src/cost-control/cost-control.service.ts': '125a817aab3cf639e2188d0bfdd22b1ad416e602',
+  'apps/api/src/cost-control/cost-control.service.ts': '9bb097aa604f534b19520d34a9305d6f09ec515f',
   'apps/api/src/finance/finance.service.ts': 'dc7d1937f0a46f7f36feeea75d775c151344b89d',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
   'apps/api/prisma/schema.prisma': 'd92338bb0ed25f522799d782836b59947faa6e77',
@@ -906,6 +906,9 @@ const successorReviewBlobs = {
   'apps/api/src/accounting/reviewed-journal-draft-save.ts': 'b7e7c6ec17f5de8663f84c9fcef8df16caaac0cc',
   'apps/api/src/finance/payment.service.ts': '50af272c09fb3b99895174ac318406bd6d4a3e2f',
   'deploy/uat/acc06-asset-period-native-ci.sh': '26fea9bfa68931d8aaf464fbcd3d29093f69513d',
+  'apps/api/src/procurement/xp-budget-project-closure.ts': '4487dcd16520844e21be96c9d11e3438626a341c',
+  'apps/api/src/procurement/xp-budget-revision-evidence.ts': '0f431301d108eb1cf426329acd08b2d2d125b164',
+  'apps/api/src/procurement/xp-budget-subcontract-exposure.ts': '7ba101b3acd52b3b128d2705b8fe502c60467efe',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

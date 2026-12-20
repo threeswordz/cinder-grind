@@ -11,6 +11,7 @@ const { FinanceService } = require('./dist/finance/finance.service.js');
 const { ClientInvoiceService } = require('./dist/finance/client-invoice.service.js');
 const { PurchaseOrderService } = require('./dist/procurement/purchase-order.service.js');
 const { PurchaseOrderCancellationCaseService } = require('./dist/procurement/purchase-order-cancellation-case.service.js');
+const { SubcontractsWorkflowService } = require('./dist/subcontracts/subcontracts-workflow.service.js');
 const { BudgetService } = require('./dist/budget/budget.service.js');
 const { ApprovalService } = require('./dist/approval/approval.service.js');
 const { AuditService } = require('./dist/audit/audit.service.js');
@@ -160,7 +161,42 @@ try {
       createKey:randomUUID(),lines:[{description:'No approved budget source',amount:new Prisma.Decimal(25)}]});
     const invoice=await finance.create(ctx(buyer),f.project.id,{customerId:customer.id,invoiceDate:new Date('2026-12-17'),
       createKey:randomUUID(),lines:[{description:'Synthetic invoice',amount:new Prisma.Decimal(50)}]});
-    writeFileSync(evidenceFile,JSON.stringify({buyerSession:f.buyer.session.sessionToken,checkerSession:f.buyerChecker.session.sessionToken,
+    // Distinct Project: actual approved Cost BOQ revision and fully mapped
+    // subcontract/work order, exercised at the end without another DB/CI run.
+    let mappedSubcontract=null;
+    if(mode==='seed'){
+      const project=await owner.project.create({data:{companyId:f.company.id,customerId:customer.id,projectCode:'XP-D04',projectName:'Synthetic mapped subcontract',
+        contractValue:'1000',plannedStartDate:new Date('2026-01-01'),plannedCompletionDate:new Date('2027-12-31')}});
+      await owner.projectMember.createMany({data:[f.buyer,f.buyerChecker].map(actor=>({projectId:project.id,employeeId:actor.employee.id,projectRole:'Synthetic XP scope'}))});
+      const dimension=await owner.wbsElement.create({data:{projectId:project.id,wbsCode:'SC',wbsName:'Mapped subcontract'}});
+      const boq2=await budget.createBoq(ctx(buyer),project.id,'Synthetic mapped Cost BOQ');
+      const sec=await budget.createSection(ctx(buyer),boq2.id,{sectionCode:'01',sectionName:'Subcontract',sortOrder:1});
+      const item=await budget.createItem(ctx(buyer),boq2.id,{sectionId:sec.id,itemCode:'SC',description:'Mapped subcontract budget',
+        quantity:new Prisma.Decimal(1),rate:new Prisma.Decimal(140),uomId:f.uom.id,wbsId:dimension.id,costCodeId:f.costCode.id,sortOrder:1});
+      const prior=await budget.createRevisionDraft(ctx(buyer),project.id,'Original 140');
+      await budget.submitRevision(ctx(buyer),prior.id,bw.workflowCode);
+      await budget.approveRevision(ctx(reviewedChecker),prior.id,'Independent original');
+      await budget.updateItem(ctx(buyer),item.id,{rate:new Prisma.Decimal(150)});
+      const revised=await budget.createRevisionDraft(ctx(buyer),project.id,'Revised 150');
+      await budget.submitRevision(ctx(buyer),revised.id,bw.workflowCode);
+      await budget.approveRevision(ctx(reviewedChecker),revised.id,'Independent revision');
+      const subcontractor=await owner.subcontractor.create({data:{companyId:f.company.id,subcontractorCode:'XP-SC',subcontractorName:'Synthetic mapped subcontractor'}});
+      const agreement=await owner.subcontractAgreement.create({data:{companyId:f.company.id,projectId:project.id,subcontractorId:subcontractor.id,
+        agreementNumber:'XP-D04-AGREEMENT',originalValue:'100.00',currencyCode:'THB',scopeOfWork:'Synthetic fully mapped scope',createdByUserId:buyer.userId}});
+      const agreementWorkflow=await workflow('SUBCONTRACT_AGREEMENT'),woWorkflow=await workflow('SUBCONTRACT_WORK_ORDER');
+      const work=new SubcontractsWorkflowService(owner,new ProjectAccessService(owner,new ProjectScopeService(new AuthorizationService())),new ApprovalService(owner),new AuditService(owner));
+      await work.submitInitialAgreement(ctx(buyer),agreement.id,agreementWorkflow.workflowCode,randomUUID());
+      await work.approveInitialAgreement(ctx(reviewedChecker),agreement.id,randomUUID(),'Independent agreement approval');
+      const wo=await work.createWorkOrder(ctx(buyer),agreement.id,{scopeOfWork:'Entire mapped commitment',amount:'100.00',wbsElementId:dimension.id,costCodeId:f.costCode.id});
+      await work.submitWorkOrder(ctx(buyer),wo.id,woWorkflow.workflowCode,randomUUID());
+      await work.approveWorkOrder(ctx(reviewedChecker),wo.id,randomUUID(),'Independent WO approval');
+      const create=async(amount,reference)=>supplierFinance.createInvoice(ctx(buyer),project.id,{
+        supplierId:f.supplier.id,supplierReference:reference,invoiceDate:new Date('2026-12-17'),createKey:randomUUID(),
+        lines:[{description:reference,amount:new Prisma.Decimal(amount),wbsId:dimension.id,costCodeId:f.costCode.id}]});
+      const exact=await create(50,'XP-D04-EXACT'),over=await create(1,'XP-D04-OVER');
+      mappedSubcontract={project:project.id,agreement:agreement.id,wo:wo.id,prior:prior.id,revised:revised.id,exact:exact.id,over:over.id};
+    }
+    writeFileSync(evidenceFile,JSON.stringify({mappedSubcontract,buyerSession:f.buyer.session.sessionToken,checkerSession:f.buyerChecker.session.sessionToken,
       outsiderSession:f.outsider.session.sessionToken,pmSession:f.pm.session.sessionToken,company:f.company.id,project:f.project.id,unassigned:f.unassigned.id,
       originalPo:eligible.id,po:draft.id,invoice:invoice.id,supplier:supplier.id,categoryOver:categoryOver.id,projectOver:projectOver.id,unmapped:unmapped.id,rejectedHistory:rejectedHistory.id,linkedPending:linkedPending.id,missingBudget:missingBudget.id,poWorkflow:f.poWorkflow.workflowCode,invoiceWorkflow:fw.workflowCode,supplierWorkflow:sw.workflowCode}),{mode:0o600});
     console.log('XP_BUDGET_MIGRATED_SEED_PASS');
@@ -522,6 +558,23 @@ try {
     await assert.rejects(protectedCase.finalizeHeldXpBudget(ctx(checker),e.po,approved.version,approved.expectedPreviousEventId,attestation,identity));
     assert.equal(await version(),v+6n);assert.equal(await receipts(),n+6);
     assert.equal(await owner.glJournal.count(),0);assert.equal(await owner.payment.count(),0);
+    const mapped=e.mappedSubcontract;
+    assert.ok(mapped);
+    const mappedVersion=async()=> (await owner.$queryRaw`SELECT version FROM xp_project_budget_versions WHERE company_id=${e.company}::uuid AND project_id=${mapped.project}::uuid`)[0].version;
+    const mvBefore=await mappedVersion(), receiptsBefore=await receipts();
+    const exact=await supplierFinance.submitHeldXpBudget(ctx(buyer),mapped.exact,e.supplierWorkflow,randomUUID(),identity);
+    const mappedExposure=exact.reservationEvidence.find(r=>r.projectId===mapped.project);
+    assert.equal(mappedExposure.approvedBudget,'150');assert.equal(mappedExposure.remainingCommitment,'100');
+    assert.equal(mappedExposure.pendingReservation,'50');assert.equal(mappedExposure.exposure,'150');
+    assert.equal(await mappedVersion(),mvBefore+1n);assert.equal(await receipts(),receiptsBefore+1);
+    const overKey=randomUUID();
+    await assert.rejects(supplierFinance.submitHeldXpBudget(ctx(buyer),mapped.over,e.supplierWorkflow,overKey,identity),
+      err=>err.getResponse?.()?.code==='XP_BUDGET_D02_LIMIT_EXCEEDED');
+    assert.equal((await owner.supplierInvoice.findUniqueOrThrow({where:{id:mapped.over}})).state,'DRAFT');
+    assert.equal(await owner.financeActionReplay.count({where:{actionKey:overKey}}),0);
+    assert.equal(await mappedVersion(),mvBefore+1n);assert.equal(await receipts(),receiptsBefore+1);
+    assert.equal((await owner.subcontractWorkOrder.findUniqueOrThrow({where:{id:mapped.wo}})).amount.toFixed(),'100');
+    console.log(JSON.stringify({status:'XP_BUDGET_MAPPED_SUBCONTRACT_REVISED_LIMIT_NATIVE_PASS',originalBudget:'140',revisedBudget:'150',remaining:'100',pending:'50',excessRolledBack:true}));
     console.log(JSON.stringify({status:'XP_BUDGET_MIGRATED_SUBMISSION_PASS',migrations:migrations[0].n,finance:true,supplierInvoice:true,costExposure:true,d02BoundedReservation:true,categoryAndProjectDenial:true,linkedNoDoubleCount:true,supplierRejectionRelease:true,rejectionRollback:true,atomicAmendmentReplacement:true,amendmentConcurrency:true,protectedCancellationRelease:true,cancellationConcurrency:true,cancellationRollback:true,procurement:true,sharedApproval:true,protectedOrdinaryDenials:true,rollback:true,completeBudgetAvailability:false,runtimeAdmission:false,productionAuthorized:false}));
   }
 } finally { await Promise.all(clients.map(db=>db.$disconnect())); }
