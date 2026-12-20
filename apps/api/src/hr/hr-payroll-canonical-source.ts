@@ -14,6 +14,11 @@ import {confirmedPayrollPeriod,decodePayrollEvidence,isCanonicalPayrollId} from 
 import {preparePayrollOvertimeSource,type CapturedOvertime} from './hr-payroll-source-readiness';
 import {assertHrCaptureReadback} from './requests/hr-capture-readback';
 import {createHash} from 'node:crypto';
+import type {PrismaService} from '../prisma/prisma.service';
+import type {AuthenticatedUserContext} from '../auth/auth.types';
+import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
+import {saveReviewedJournalDrafts} from '../accounting/reviewed-journal-draft-save';
+import type {DraftTarget,ReviewedLine} from '../accounting/reviewed-journal-draft-command';
 import {reconcileSyntheticPayrollLedgerReview,reconcileSyntheticPayrollStatementTotals,reconcileSyntheticPayrollOutputControls,type SyntheticPayrollStatementFixture,type SyntheticPayrollOutputControlFixture} from './hr-payroll-cost-rehearsal';
 import {readSyntheticPayrollGlReviewSource,type SyntheticPayrollGlSelection} from './hr-payroll-ledger-review-source';
 
@@ -183,14 +188,19 @@ function ownedPayrollReadTransaction(client:Pick<PrismaClient,'$transaction'>,id
  return <T>(work:(tx:Prisma.TransactionClient)=>Promise<T>)=>client.$transaction(async tx=>{
   if(process.env.NODE_ENV!=='test'||process.env.HR_PAYROLL_NATIVE_TEST!=='YES')throw Error('HR_PAYROLL_NATIVE_NOT_ADMITTED');
   await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+  await assertOwnedPayrollIdentity(tx,identity,'on');
+  return work(tx);
+ },{isolationLevel:'Serializable',maxWait:5000,timeout:30000});
+}
+
+async function assertOwnedPayrollIdentity(tx:Prisma.TransactionClient,identity:string,readOnly:'on'|'off'){
+ if(process.env.NODE_ENV!=='test'||process.env.HR_PAYROLL_NATIVE_TEST!=='YES'||!(/^[a-f0-9]{32}$/.test(identity)))throw Error('HR_PAYROLL_NATIVE_NOT_ADMITTED');
   const rows=await tx.$queryRaw<{name:string;role:string;identity:string|null;version:string;host:string|null;port:number|null;isolation:string;readOnly:string}[]>`
    SELECT current_database() AS name,current_user AS role,current_setting('erp_ci.identity',true) AS identity,
    current_setting('server_version_num') AS version,host(inet_server_addr()) AS host,inet_server_port() AS port,
    current_setting('transaction_isolation') AS isolation,current_setting('transaction_read_only') AS "readOnly"`;
   const r=rows[0];
-  if(rows.length!==1||!r||r.name!=='erp_hr_payroll_r15_'+identity||r.role!=='erp_ci'||r.identity!==identity||r.version!=='170011'||r.host!=='127.0.0.1'||r.port!==55432||r.isolation!=='serializable'||r.readOnly!=='on')throw Error('HR_PAYROLL_NATIVE_IDENTITY_HOLD');
-  return work(tx);
- },{isolationLevel:'Serializable',maxWait:5000,timeout:30000});
+  if(rows.length!==1||!r||r.name!=='erp_hr_payroll_r15_'+identity||r.role!=='erp_ci'||r.identity!==identity||r.version!=='170011'||r.host!=='127.0.0.1'||r.port!==55432||r.isolation!=='serializable'||r.readOnly!==readOnly)throw Error('HR_PAYROLL_NATIVE_IDENTITY_HOLD');
 }
 
 /** Retained employee-specific DEC-049 allowance calculation in the same
@@ -240,12 +250,21 @@ export function createOwnedCompanyPayrollLedgerReview(
 ) {
  const run = ownedPayrollReadTransaction(client, identity);
  return async (input: LedgerReviewCommand, expectedPin?: string) => {
+  const pinned=structuredClone(input);
+  return run(tx=>readCurrentPayrollLedgerReview(tx,pinned,expectedPin,authorizeCompany,authorizeEmployee,authorizeMember));
+ };
+}
+
+type CompanyAuthorization=(tx:Prisma.TransactionClient,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>;
+type EmployeeAuthorization=(tx:Prisma.TransactionClient,actorId:string,employee:PayrollRosterEmployee)=>Promise<boolean>;
+type MemberAuthorization=(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>;
+async function readCurrentPayrollLedgerReview(tx:Prisma.TransactionClient,input:LedgerReviewCommand,expectedPin:string|undefined,
+ authorizeCompany:CompanyAuthorization,authorizeEmployee:EmployeeAuthorization,authorizeMember:MemberAuthorization){
   if (input?.fixture !== 'DISPOSABLE_PAYROLL_LEDGER_CUSTODY_ONLY' ||
       !isCanonicalPayrollId(input.actorId) || !isCanonicalPayrollId(input.scope?.companyId) ||
       (expectedPin !== undefined && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) return null;
   const { actorId, scope, periodStart, gl, choices, costs, ledger, debitMappings, statement, outputControls } = structuredClone(input);
   Object.freeze(scope);
-  return run(async tx => {
    if (!await authorizeCompany(tx, actorId, scope)) return null;
    const payroll = await readSyntheticCompanyPayrollPeriodSources(tx, scope, periodStart,
     employee => authorizeEmployee(tx, actorId, employee), member => authorizeMember(tx, actorId, member));
@@ -292,9 +311,36 @@ export function createOwnedCompanyPayrollLedgerReview(
     ...receipt, reviewPin, ...(statementTotals ? {statementTotals} : {}),
     ...(outputTotals ? {outputTotals} : {}),
    } : null;
-  });
- };
 }
+
+// Fixed test-only custody composition: live session/employee/GL draft
+// capability plus the owned R15 DB, canonical source and selected explicit
+// debit mapping are all re-admitted before any immutable draft is stored.
+export async function saveCurrentSyntheticPayrollJournalDraft(prisma:PrismaService,identity:string,request:AuthenticatedUserContext,
+ input:LedgerReviewCommand,target:DraftTarget,expectedReviewPin:string,
+ authorizeCompany:CompanyAuthorization,authorizeEmployee:EmployeeAuthorization,authorizeMember:MemberAuthorization){
+ if(process.env.NODE_ENV!=='test'||!input||!target||!input.debitMappings||!/^[a-f0-9]{64}$/.test(expectedReviewPin))
+  throw Error('ACC07_SYNTHETIC_PAYROLL_DRAFT_HOLD');
+ const pinned=structuredClone({input,target});
+ return withXpAuthorityRead(prisma,request,async scope=>{
+  const {tx,auth}=scope,{input:command,target:selection}=pinned;
+  await assertOwnedPayrollIdentity(tx,identity,'off');
+  if(auth.userId!==command.actorId||auth.companyId!==command.scope.companyId||
+    !auth.permissions.includes('accounting.synthetic.draft')||!auth.permissions.includes('accounting.synthetic.view')||
+    selection.periodId!==command.gl.periodId||selection.ruleId!==command.gl.ruleId||
+    selection.fixturePostingDate!==command.gl.fixtureDate)throw Error('ACC07_SYNTHETIC_PAYROLL_DRAFT_HOLD');
+  const review=await readCurrentPayrollLedgerReview(tx,command,expectedReviewPin,authorizeCompany,authorizeEmployee,authorizeMember);
+  if(!review||review.reviewPin!==expectedReviewPin)throw Error('ACC07_SYNTHETIC_PAYROLL_DRAFT_HOLD');
+  const lines:ReviewedLine[]=[
+   ...command.ledger.debitLines.map(l=>({periodId:selection.periodId,ruleId:selection.ruleId,accountId:l.accountId,
+    projectId:l.projectId,side:'DEBIT' as const,amountTHB:l.amountTHB})),
+   {periodId:selection.periodId,ruleId:selection.ruleId,accountId:command.ledger.balancingCredit.accountId,
+    projectId:null,side:'CREDIT',amountTHB:command.ledger.balancingCredit.amountTHB},
+  ];
+  return saveReviewedJournalDrafts(prisma,scope,'PAYROLL',review.reviewPin,command.periodStart,lines,[selection]);
+ });
+}
+
 
 /** Owned synthetic review only. This does not admit the denied attendance
  * observations into the payroll readiness or ledger workflow. */

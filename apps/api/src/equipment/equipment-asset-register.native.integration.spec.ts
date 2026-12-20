@@ -16,6 +16,7 @@ import {EquipmentAssetRegisterService} from './equipment-asset-register.service'
 import {ForbiddenException} from '@nestjs/common';
 import {EquipmentCustodyService} from './equipment-custody.service';
 import {ProjectAccessService} from '../projects/project-access.service';
+import {saveCurrentSyntheticAssetDraftSeries} from '../accounting/acc06-fenced-draft';
 import {readSyntheticAssetPeriodSources} from '../accounting/acc06-canonical-read-adapter';
 
 import {assertAssetFixtureEnvironment,assertAssetFixtureIdentity,type AssetFixtureIdentity} from './equipment-asset-register-native-admission';
@@ -485,6 +486,66 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    await db.glAccount.update({where:{id:expense.id},data:{isActive:false}});
    await assert.rejects(readLedgerEvidence(ledgerActor),/ACC06_SYNTHETIC_PERIOD_SOURCE_HOLD/);
    await db.glAccount.update({where:{id:expense.id},data:{isActive:true}});
+   // Actual atomic persistence of both reviewed periods. A late invalid
+   // revision must roll back every draft and SAVE receipt.
+   const draftPermission=await db.permission.upsert({where:{permissionCode:'accounting.synthetic.draft'},update:{},
+    create:{permissionCode:'accounting.synthetic.draft',moduleCode:'accounting'}});
+   await db.rolePermission.create({data:{roleId:globalFinance.role.id,permissionId:draftPermission.id}});
+   const draftActor=await sessions.resolve(globalFinance.session.sessionToken);
+   assert.ok(draftActor);
+   const targets=[period,nextPeriod].map(p=>({periodId:p.id,ruleId:ledgerRule.id,draftId:randomUUID(),expectedVersion:0,
+    fixturePostingDate:p.startDate.toISOString().slice(0,10)})).sort((a,b)=>a.periodId.localeCompare(b.periodId));
+   const save=(entries=targets,pin=draft.reviewPin)=>saveCurrentSyntheticAssetDraftSeries(db,projectAccess,draftActor,cutoff,entries,registerDecisions,draftInput,pin);
+   const auditCount=()=>db.auditLog.count({where:{companyId:company.id,entityType:'GL_SYNTHETIC_DRAFT',action:'SAVE'}});
+   const priorSaves=await auditCount();
+   await assert.rejects(save(targets,'0'.repeat(64)),/ACC06_SYNTHETIC_ASSET_DRAFT_HOLD/);
+   // A different, otherwise valid in-period date is not in the reviewed fixture.
+   const shiftedDate=new Date(targets[0]!.fixturePostingDate+'T00:00:00.000Z');
+   shiftedDate.setUTCDate(shiftedDate.getUTCDate()+1);
+   await assert.rejects(save([{...targets[0]!,fixturePostingDate:shiftedDate.toISOString().slice(0,10)},targets[1]!]),/SYNTHETIC_REVIEWED_DRAFT_COMMAND_HOLD/);
+   await assert.rejects(save([targets[0]!,{...targets[1]!,expectedVersion:4}]));
+   assert.equal(await db.glJournalDraft.count({where:{companyId:company.id}}),0);
+   assert.equal(await auditCount(),priorSaves);
+   const saved=await save();assert.equal(saved.receipts.length,2);assert.equal(saved.journalPosted,false);
+   assert.deepEqual(await save(targets.slice().reverse()),saved);
+   assert.equal(await db.glJournalDraft.count({where:{companyId:company.id}}),2);
+   assert.equal(await auditCount(),priorSaves+2);
+   await assert.rejects(save([{...targets[0]!,draftId:randomUUID()},targets[1]!]));
+   assert.equal(await auditCount(),priorSaves+2);
+   // A new standalone reviewed period is individually valid but cannot
+   // consume the same basis again outside the existing persisted series.
+   const thirdPeriod=await db.glPeriod.create({data:{companyId:company.id,startDate:new Date('2026-03-01'),endDate:new Date('2026-03-31')}});
+   const thirdDecisions=[{periodId:thirdPeriod.id,decisions:batchDecisions.map(d=>d.kind==='PROPOSE'?
+    {...d,allocation:{...d.allocation,periodId:thirdPeriod.id,amountTHB:'1.00'}}:d)}];
+   const thirdEvidence=await readSyntheticAssetPeriodSources(db,projectAccess,ledgerActor,company.id,cutoff,[thirdPeriod.id],[ledgerRule.id]);
+   const thirdDraft=prepareCanonicalSyntheticDepreciationJournalDraft(thirdEvidence,thirdDecisions,draftInput);
+   assert.equal(thirdDraft.debitSatang,'100');
+   await assert.rejects(saveCurrentSyntheticAssetDraftSeries(db,projectAccess,draftActor,cutoff,
+    [{periodId:thirdPeriod.id,ruleId:ledgerRule.id,draftId:randomUUID(),expectedVersion:0,fixturePostingDate:'2026-03-01'}],
+    thirdDecisions,draftInput,thirdDraft.reviewPin),/ACC06_SYNTHETIC_ASSET_SERIES_CUSTODY_HOLD/);
+   assert.equal(await auditCount(),priorSaves+2);
+   // Reallocate the same intact basis across the same reviewed periods;
+   // retain both old drafts, and require the precise prior batch evidence.
+   const correctedDecisions=registerDecisions.map(entry=>({...entry,decisions:entry.decisions.map(decision=>
+    decision.kind==='PROPOSE'?{...decision,allocation:{...decision.allocation,amountTHB:entry.periodId===period.id?'13.00':'87.00'}}:decision)}));
+   const correctedDraft=prepareCanonicalSyntheticDepreciationJournalDraft(canonicalLedgerEvidence,correctedDecisions,draftInput);
+   assert.equal(correctedDraft.debitSatang,'10000');assert.equal(correctedDraft.creditSatang,'10000');
+   const replacementTargets=targets.map(t=>({...t,draftId:randomUUID(),expectedVersion:1,previous:{draftId:t.draftId,commandPin:saved.commandPin}}));
+   const correct=(entries=replacementTargets)=>saveCurrentSyntheticAssetDraftSeries(db,projectAccess,draftActor,cutoff,entries,correctedDecisions,draftInput,correctedDraft.reviewPin);
+   await assert.rejects(correct([replacementTargets[0]!,{...replacementTargets[1]!,previous:{...replacementTargets[1]!.previous,commandPin:'0'.repeat(64)}}]),/SYNTHETIC_REVIEWED_DRAFT_PREDECESSOR_HOLD/);
+   assert.equal(await db.glJournalDraft.count({where:{companyId:company.id}}),2);
+   assert.equal(await auditCount(),priorSaves+2);
+   const corrected=await correct();assert.equal(corrected.receipts.length,2);assert.equal(corrected.journalPosted,false);
+   assert.deepEqual(await correct(replacementTargets.slice().reverse()),corrected);
+   for(const t of replacementTargets){
+    const old=await db.glJournalDraft.findUniqueOrThrow({where:{id:t.previous.draftId}});
+    const next=await db.glJournalDraft.findUniqueOrThrow({where:{id:t.draftId}});
+    assert.equal(old.version,1);assert.equal(next.version,2);assert.equal(old.sourceEventKey,next.sourceEventKey);
+    const previousAmount=t.periodId===period.id?'12.00':'88.00',newAmount=t.periodId===period.id?'13.00':'87.00';
+    assert.ok(JSON.stringify(old.lines).includes(previousAmount));assert.ok(JSON.stringify(next.lines).includes(newAmount));
+   }
+   await assert.rejects(save()); // stale old version is not current
+   assert.equal(await auditCount(),priorSaves+4);
    const closed = await db.glPeriod.update({where:{id:period.id},data:{closedAt:new Date('2026-02-01')}});
    assert.throws(()=>propose({...periodEvidence,closedAt:closed.closedAt}),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
    assert.throws(()=>reconcile({...periodEvidence,closedAt:closed.closedAt}),/SYNTHETIC_ASSET_PERIOD_EVIDENCE_HOLD/);
@@ -507,7 +568,9 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    await assert.rejects(readReviewEvidence(ledgerActor),/ACC_EXPANSION_READ_DENIED/);
    await assert.rejects(readLedgerEvidence(ledgerActor),/ACC_EXPANSION_READ_DENIED/);
    assert.equal(await db.glJournal.count({where:{companyId:company.id}}),0);
-   assert.equal(await db.glJournalDraft.count({where:{companyId:company.id}}),0);
+   assert.equal(await db.glJournalDraft.count({where:{companyId:company.id}}),4);
+   await assert.rejects(correct());
+   await assert.rejects(save());
    await assert.rejects(readSyntheticAssetPeriodSources(db,projectAccess,jai.auth,company.id,cutoff),/ACC_EXPANSION_READ_DENIED/);
    await assert.rejects(readSyntheticAssetPeriodSources(db,projectAccess,foreignActor.auth,company.id,cutoff),/ACC06_SYNTHETIC_PERIOD_SOURCE_HOLD/);
    process.env.NODE_ENV='production';

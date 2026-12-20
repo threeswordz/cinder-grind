@@ -10,6 +10,15 @@ const amount=x=>typeof x==='string'&&/^(0|[1-9]\d{0,15})\.\d{2}$/.test(x)&&x!=='
 const kinds={INPUT_VAT:['SUPPLIER_INVOICE',null],OUTPUT_VAT:['CLIENT_INVOICE',null],WHT_OUT:['PAYMENT','OUTBOUND'],WHT_IN:['PAYMENT','INBOUND']};
 const key=x=>JSON.stringify([x.companyId,x.sourceKind,x.sourceId]);
 const flags=['taxPointEstablished','taxBaseEstablished','taxDocumentVerified','settlementVerified','postingAuthorized','filingAuthorized'];
+// An allocation pin documents observed membership, not a tax base or bank
+// settlement. Unallocated payments are held by this selected fixture path.
+function exactPaymentAllocation(s,f){
+ const e=s.paymentAllocationEvidence;
+ if(s.sourceKind!=='PAYMENT')return e===undefined&&f.expectedPaymentAllocationPin===undefined;
+ return !!e&&revision(e.pin)&&Number.isSafeInteger(e.allocationCount)&&e.allocationCount>0&&e.allocationCount<=1000&&
+  e.recordedAllocatedAmount===s.recordedAmount&&e.recordedUnallocatedAmount==='0.00'&&e.settlementVerified===false&&
+  f.expectedPaymentAllocationPin===e.pin;
+}
 function sourceCorroborated(source){
  if(source.sourceState==='APPROVED')return source.sourceApprovalCorroborated===true&&source.sourceIssuanceCorroborated!==true;
  return source.sourceState==='ISSUED'&&source.sourceKind==='CLIENT_INVOICE'&&source.direction===null&&
@@ -25,7 +34,7 @@ export function projectBoundSyntheticTaxEvidence(scope,rules,observations,facts)
  for(const f of facts){
   if(!f||!Object.hasOwn(kinds,f.component))return hold();
   const s=sources.get(key(f)),[kind,direction]=kinds[f.component];
-  if(!s||f.companyId!==scope.companyId||f.projectId!==s.projectId||f.sourceRevisionId!==s.sourceRevisionId||f.sourceKind!==kind||s.direction!==direction||f.sourceState!==s.sourceState||f.currencyCode!==s.currencyCode||f.expectedRecordedAmount!==s.recordedAmount||f.expectedRecordedDate!==s.recordedDate||f.expectedDirection!==s.direction)return hold();
+  if(!s||f.companyId!==scope.companyId||f.projectId!==s.projectId||f.sourceRevisionId!==s.sourceRevisionId||f.sourceKind!==kind||s.direction!==direction||f.sourceState!==s.sourceState||f.currencyCode!==s.currencyCode||f.expectedRecordedAmount!==s.recordedAmount||f.expectedRecordedDate!==s.recordedDate||f.expectedDirection!==s.direction||!exactPaymentAllocation(s,f))return hold();
   used.add(key(s));
  }
  if(used.size!==sources.size)return hold();
@@ -44,6 +53,7 @@ export function prepareSyntheticTaxEvidenceReview(scope, rules, observations, fa
     source.projectId, source.sourceKind, source.sourceId, source.sourceRevisionId,
     source.recordedDate, source.recordedAmount, source.direction,
     ...(source.sourceState==='ISSUED'?['ISSUED']:[]),
+    ...(source.sourceKind==='PAYMENT'?[source.paymentAllocationEvidence.pin,source.paymentAllocationEvidence.allocationCount]:[]),
   ]));
   const ruleRows = sortedEvidenceRows(rules.map(rule => [
     rule.id, rule.component, rule.sourceKind, rule.version, rule.from, rule.to,
@@ -51,9 +61,10 @@ export function prepareSyntheticTaxEvidenceReview(scope, rules, observations, fa
   const factRows = sortedEvidenceRows(facts.map(fact => [
     fact.sourceKind, fact.sourceId, fact.sourceRevisionId, fact.component, fact.ruleId,
     fact.documentEvidenceId, fact.fixtureDate, fact.base, fact.componentAmount, fact.gross, fact.net,
+    ...(fact.sourceKind==='PAYMENT'?[fact.expectedPaymentAllocationPin]:[]),
   ]));
   const reviewPin = createHash('sha256').update(JSON.stringify([
-    'ACC05_SYNTHETIC_TAX_REVIEW_V1', scope.companyId, sourceRows, ruleRows, factRows,
+    'ACC05_SYNTHETIC_TAX_REVIEW_V2', scope.companyId, sourceRows, ruleRows, factRows,
   ])).digest('hex');
   return { ...projection, reviewPin };
 }

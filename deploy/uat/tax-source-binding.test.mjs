@@ -15,6 +15,7 @@ const fixture=(component='INPUT_VAT',id=sourceId)=>{
  const source={companyId,projectId,sourceId:id,sourceKind,sourceRevisionId:'a'.repeat(64),sourceState:'APPROVED',currencyCode:'THB',recordedAmount:'123.45',recordedDate:'2026-01-02',direction,sourceApprovalCorroborated:true,taxPointEstablished:false,taxBaseEstablished:false,taxDocumentVerified:false,settlementVerified:false,postingAuthorized:false,filingAuthorized:false};
  const rule={id:'rule-'+component,companyId,component,sourceKind,version:1,from:'2026-01-01',to:null,evidenceReference:'DISPOSABLE_RULE_FIXTURE_ONLY'};
  const fact={companyId,projectId,sourceId:id,sourceKind,sourceRevisionId:source.sourceRevisionId,sourceState:'APPROVED',currencyCode:'THB',component,documentEvidenceId:'fixture',fixtureDate:'2026-06-01',ruleId:rule.id,base:'100.00',componentAmount:'7.00',gross:component.includes('VAT')?'107.00':'100.00',net:component.includes('VAT')?null:'93.00',correctionOf:null,expectedRecordedAmount:source.recordedAmount,expectedRecordedDate:source.recordedDate,expectedDirection:direction};
+ if(sourceKind==='PAYMENT'){source.paymentAllocationEvidence={pin:'c'.repeat(64),allocationCount:1,recordedAllocatedAmount:source.recordedAmount,recordedUnallocatedAmount:'0.00',settlementVerified:false};fact.expectedPaymentAllocationPin=source.paymentAllocationEvidence.pin;}
  return {source,rule,fact};
 };
 const deny=(rules,sources,facts,sc=scope)=>assert.throws(()=>run(sc,rules,sources,facts),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
@@ -166,4 +167,17 @@ test('reconciles independent project/month/component controls without inferring 
   c=>{c.rows[0].baseSatang='010000';},c=>{c.rows[0].count=2;},
  ]){const changed=structuredClone(controls);mutate(changed);assert.throws(()=>check(changed),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);}
  assert.throws(()=>check(controls,'f'.repeat(64)),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
+});
+
+test('WHT review requires exact fully allocated recorded evidence; neither payment total nor a stale membership pin suffices',()=>{
+ const {rule,source,fact}=fixture('WHT_OUT');
+ const review=prepareSyntheticTaxEvidenceReview(scope,[rule],[source],[fact]);
+ for(const paymentAllocationEvidence of [undefined,{...source.paymentAllocationEvidence,pin:'d'.repeat(64)},
+  {...source.paymentAllocationEvidence,allocationCount:0},{...source.paymentAllocationEvidence,recordedAllocatedAmount:'100.00',recordedUnallocatedAmount:'23.45'},
+  {...source.paymentAllocationEvidence,settlementVerified:true}])deny([rule],[{...source,paymentAllocationEvidence}],[fact]);
+ deny([rule],[source],[{...fact,expectedPaymentAllocationPin:undefined}]);
+ const latest={...source,paymentAllocationEvidence:{...source.paymentAllocationEvidence,pin:'d'.repeat(64)}};
+ const updated={...fact,expectedPaymentAllocationPin:latest.paymentAllocationEvidence.pin};
+ assert.notEqual(prepareSyntheticTaxEvidenceReview(scope,[rule],[latest],[updated]).reviewPin,review.reviewPin);
+ assert.throws(()=>verifySyntheticTaxEvidenceReview(scope,[rule],[latest],[updated],review.reviewPin),/HOLD/);
 });
