@@ -29,7 +29,7 @@ function fixture(){
  supplierInvoice:{findMany:async({where})=>{assert.ok(where.OR);return invoices;}},
  approvalAction:{findMany:async({where})=>[{action:where.action,actionByUserId:'checker',actionAt:now,actionByUser:{companyId:'c'},approvalStep:{approvalWorkflowId:'workflow',stepNo:1,workflow:{companyId:'c',entityType:where.approvalInstanceId==='approval-p'?'SUPPLIER_INVOICE':'PURCHASE_ORDER'}}}]},
  auditLog:{findMany:async()=>[{actorUserId:'checker',oldValues:{lifecycleState:'SUBMITTED'},newValues:{lifecycleState:'CANCELLED',cancelledAt:now.toISOString(),cancellationReason:'Reviewed'}}]}};
- const amend=(amount,mapping=dim)=>orders.push({...po,id:'next',revisionNo:2,approvalInstance:approval('next','PURCHASE_ORDER','SUBMITTED'),lines:[{...line,...mapping,id:'next-line',amount:D(amount)}]});
+ const amend=(amount,mapping=dim)=>orders.push({...po,id:'next',revisionNo:2,previousRevisionId:'po',approvalInstance:approval('next','PURCHASE_ORDER','SUBMITTED'),lines:[{...line,...mapping,id:'next-line',amount:D(amount)}]});
  return {tx,orders,invoices,invoice,amend,snapshot,report,run:()=>enforce({tx,auth:{companyId:'c'}},snapshot,report,'p')};
 }
 const error=(code,detail)=>e=>e.getResponse?.().code===code&&e.getResponse?.().detail.includes(detail);
@@ -76,4 +76,16 @@ test('approved cancellation releases an unconsumed commitment only with complete
  caseRows=events;const after=await f.run();assert.equal(after.remainingCommitment,'0');assert.equal(after.recognizedActual,'20');assert.equal(after.pendingReservation,'15');assert.equal(after.exposure,'35');assert.equal(validD02DecisionTransition([before],[after],'CANCELLATION'),true);
  caseRows=events.map((e,i)=>i===3?{...e,newValues:{...e.newValues,projectId:'other'}}:e);
  await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','cancellation evidence'));
+});
+
+test('pending amendment reserves against the exact current approved predecessor, not a skipped or foreign source',async()=>{
+ for(const edit of [{previousRevisionId:'foreign'},{previousRevisionId:null},{revisionNo:3}]){
+  const f=fixture();f.amend(150);Object.assign(f.orders[1],edit);
+  await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','predecessor'));
+ }
+});
+test('amendment reservation rejects category excess independently of Project excess, without offsetting its existing approved commitment',async()=>{
+ const f=fixture();f.amend(470);await assert.rejects(f.run(),error('XP_BUDGET_D02_LIMIT_EXCEEDED','category'));
+ const g=fixture();g.amend(1000);await assert.rejects(g.run(),error('XP_BUDGET_D02_LIMIT_EXCEEDED','Project'));
+ const ok=fixture();ok.amend(465);const r=await ok.run();assert.equal(r.remainingCommitment,'90');assert.equal(r.pendingReservation,'360');assert.equal(r.exposure,'500');
 });

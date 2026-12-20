@@ -121,7 +121,8 @@ export async function enforceD02AfterHeldSubmission(
     if(state==='APPROVED'&&head?.orderId!==order.id)continue;
     if(state==='SUBMITTED'){
       if(pendingFamilies.has(order.poNumber)||head?.cancelled||
-         (head&&order.revisionNo<=head.revisionNo))hold('Ambiguous pending purchase order family.');
+         (head&&(order.revisionNo!==head.revisionNo+1||order.previousRevisionId!==head.orderId)))
+        hold('Ambiguous pending purchase order family or amendment predecessor.');
       pendingFamilies.add(order.poNumber);
     }
     if([order.discountAmount,order.freightAmount,order.additionalChargeAmount,order.vatRatePercent].some(nonzero))

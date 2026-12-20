@@ -53,7 +53,8 @@ try {
   await dbIdentity(owner,'erp_ci');
   const migrations=await owner.$queryRaw`SELECT count(*)::int AS n FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`;
   assert.ok(migrations[0].n>0);
-  if(process.argv[2]==='seed'){
+  if(['seed','seed-excess'].includes(process.argv[2])){
+    const excess=process.argv[2]==='seed-excess';
     assert.equal(await owner.company.count(),0);
     const f=await receivingFixture(owner,false,0);
     const {finance,budget,supplierFinance}=services(owner);
@@ -140,7 +141,7 @@ try {
     await f.orders.approve(ctx(reviewedChecker),eligible.id,'Independent revision PO approval');
     const draft=await f.orders.revise(ctx(buyer),eligible.id,'Synthetic revision');
     const draftLine=await owner.purchaseOrderLine.findFirstOrThrow({where:{purchaseOrderId:draft.id}});
-    await f.orders.updateLine(ctx(buyer),draftLine.id,{quantity:new Prisma.Decimal(8)});
+    await f.orders.updateLine(ctx(buyer),draftLine.id,{quantity:new Prisma.Decimal(8),...(excess?{unitPrice:new Prisma.Decimal(60)}:{})});
     // A separate assigned project intentionally lacks an approved cost budget.
     await owner.projectMember.create({data:{projectId:f.unassigned.id,employeeId:f.buyer.employee.id,projectRole:'Buyer'}});
     const missingBudget=await finance.create(ctx(buyer),f.unassigned.id,{customerId:customer.id,invoiceDate:new Date('2026-12-17'),
@@ -151,6 +152,26 @@ try {
       outsiderSession:f.outsider.session.sessionToken,pmSession:f.pm.session.sessionToken,company:f.company.id,project:f.project.id,unassigned:f.unassigned.id,
       originalPo:eligible.id,po:draft.id,invoice:invoice.id,supplier:supplier.id,categoryOver:categoryOver.id,projectOver:projectOver.id,unmapped:unmapped.id,rejectedHistory:rejectedHistory.id,linkedPending:linkedPending.id,missingBudget:missingBudget.id,poWorkflow:f.poWorkflow.workflowCode,invoiceWorkflow:fw.workflowCode,supplierWorkflow:sw.workflowCode}),{mode:0o600});
     console.log('XP_BUDGET_MIGRATED_SEED_PASS');
+  } else if(process.argv[2]==='exercise-excess'){
+    const e=JSON.parse(readFileSync(evidenceFile,'utf8'));
+    const executor=connection('xp_budget_executor',process.env.ERP_XP_BUDGET_EXECUTOR_URL);
+    clients.push(executor);await dbIdentity(executor,'xp_budget_executor');
+    const buyer=await new SessionService(owner).resolve(e.buyerSession);assert.ok(buyer);
+    const version=async()=> (await owner.$queryRaw`SELECT version FROM xp_project_budget_versions WHERE company_id=${e.company}::uuid AND project_id=${e.project}::uuid`)[0].version;
+    const receipts=async()=> (await owner.$queryRaw`SELECT count(*)::int AS n FROM xp_budget_writer_scopes`)[0].n;
+    const v=await version(),n=await receipts();
+    const prior=await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.originalPo},include:{approvalInstance:true,lines:true}});
+    const draft=await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.po},include:{lines:true}});
+    assert.equal(prior.approvalInstance.approvalState,'APPROVED');assert.equal(prior.lines[0].amount.toFixed(),'120');
+    assert.equal(draft.lines[0].amount.toFixed(),'480');assert.equal(draft.approvalInstanceId,null);
+    await assert.rejects(services(executor).po.submitHeldXpBudget(ctx(buyer),e.po,e.poWorkflow,identity),
+      err=>err.getResponse?.()?.code==='XP_BUDGET_D02_LIMIT_EXCEEDED'&&err.getResponse?.()?.detail.includes('category'));
+    assert.deepEqual(await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.po},include:{lines:true}}),draft);
+    assert.deepEqual(await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.originalPo},include:{approvalInstance:true,lines:true}}),prior);
+    assert.equal(await owner.approvalInstance.count({where:{entityId:e.po,companyId:e.company}}),0);
+    assert.equal(await owner.auditLog.count({where:{entityId:e.po,action:'SUBMIT'}}),0);
+    assert.equal(await version(),v);assert.equal(await receipts(),n);
+    console.log(JSON.stringify({status:'XP_BUDGET_AMENDMENT_EXCESS_NATIVE_PASS',migrations:migrations[0].n,oldCommitment:'120',attemptedReplacement:'480',categoryDenial:true,priorRetained:true,atomicRollback:true,runtimeAdmission:false,productionAuthorized:false}));
   } else {
     assert.equal(process.argv[2],'exercise');
     const e=JSON.parse(readFileSync(evidenceFile,'utf8'));
