@@ -799,13 +799,13 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 
 const successorReviewBlobs = {
   'deploy/release-candidate/fm02-legacy-preflight.test.mjs': 'bf2b3b63c232a90e785f28d6aac3909b1cc552b4',
-  'deploy/uat/xp-budget-migrated-native-ci.sh': '793ad64f558ab6d4174ea9ebed0fee1f5c6036ac',
-  'deploy/uat/xp-budget-migrated-native.mjs': '9a28f38c1c8d6486346aa23cadf5890fdc937512',
-  'deploy/uat/xp-budget-migrated-executor.sql': '060f48aa1363c25181f3b657aa3148434030ce64',
-  'apps/api/src/procurement/xp-budget-held-submission.ts': '151fe9a2cfc90f9b09dca82ecced88e16737bd7f',
-  'apps/api/src/procurement/xp-budget-d02-reservation.ts': '88d6dcac75a8b75aaf749a83d9faf81df9baa6de',
-  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': 'bb3d266d051f15f20fa309fb66852d1d90c893f1',
-  'apps/api/src/procurement/purchase-order.service.ts': '902aa5558770beda444cfefcb5ed7280e4a97316',
+  'deploy/uat/xp-budget-migrated-native-ci.sh': 'c9708e7dd03514fead4b318cb3da68039e5186ca',
+  'deploy/uat/xp-budget-migrated-native.mjs': 'ef751445c63ad7e0cc487b8e86f19cde446310dd',
+  'deploy/uat/xp-budget-migrated-executor.sql': '423bfedf643f082583c8ce2327ab7ae4c018b94c',
+  'apps/api/src/procurement/xp-budget-held-submission.ts': '0694b6343a2647fe6542b09a4c9b87225639b0b7',
+  'apps/api/src/procurement/xp-budget-d02-reservation.ts': '43054f400e252b38e4eca5e189e617fdd0e45eff',
+  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': '4d8b1581bc7541f389d3f7774693d8502aabfec5',
+  'apps/api/src/procurement/purchase-order.service.ts': '28b34c7661183cc10a7e2090833eeab57be9c124',
   '.github/workflows/validate.yml': 'b64bf52e34863585f10798a9d737e38ea70dedcf',
   'apps/api/src/procurement/xp-budget-writer-scope.ts': 'c23a49e45b17f0e9c275b08f769ecc40ca7b2eb9',
   'deploy/uat/xp-budget-writer-guard-candidate.sql': '35715855f88fcfcc78c3cfc3926696bfab441939',
@@ -858,7 +858,7 @@ const successorReviewBlobs = {
   'deploy/uat/acc03-billing-r15-callsite-native.test.mjs': 'f2982fdb60d2ffc2038a8d419a9fefb0d6531196',
   'deploy/uat/tax-evidence.mjs': '272666425697ab3172fc31e824be4155e010b54d',
   'apps/api/src/cost-control/cost-control.service.ts': '125a817aab3cf639e2188d0bfdd22b1ad416e602',
-  'apps/api/src/finance/finance.service.ts': '5b43a7553feee7cf7f5ef0a469ca413724960799',
+  'apps/api/src/finance/finance.service.ts': 'dc7d1937f0a46f7f36feeea75d775c151344b89d',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
   'apps/api/prisma/schema.prisma': 'd92338bb0ed25f522799d782836b59947faa6e77',
   'apps/api/src/hr/hr-payroll-confirmed-monthly-allowances.test.mjs': 'ce65ff321c71d704a3a42e2a4242a67124a47be5',
@@ -893,6 +893,11 @@ const successorReviewBlobs = {
   'apps/api/src/accounting/settlement-batch-command.ts': 'a0339ca31b21ceb19601bdd7bcdf7dcccf80f6c3',
   'deploy/release-candidate/settlement-batch-command.test.mjs': '97e915b1fbcda539b1c89f5d591de915b10b0174',
   'apps/api/src/accounting/synthetic-ledger.service.ts': '92504593ea19fb87138ae01b46df4eb6f0f93f49',
+  'apps/api/src/procurement/purchase-order-cancellation-case.service.ts': '45a139511bdd637e6fd64d050cf0cea1e02953a1',
+  'apps/api/src/procurement/xp-budget-decision-transition.test.mjs': '25996997c1ae6480079c2afab57f7a9ca67bf1ad',
+  'apps/api/src/procurement/xp-budget-decision-transition.ts': '5f2a1b2570b843bcd43b4ec8b8d873f65cffb2e3',
+  'apps/api/src/procurement/xp-budget-terminal-reservation.test.mjs': '82e5d3e41ffc25aaa426e5edcf636d0de17462e1',
+  'apps/api/src/procurement/xp-budget-terminal-reservation.ts': 'd3d8e1e357e6b24c5bc5f11d4c693b99e18e1f20',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
@@ -905,4 +910,3 @@ for (const [file, blob] of Object.entries(successorReviewBlobs)) {
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
-
