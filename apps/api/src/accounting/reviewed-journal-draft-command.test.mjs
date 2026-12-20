@@ -13,7 +13,7 @@ test('complete multi-period asset drafts, normalized exact amount and stable rep
  const x=asset();assert.equal(x.commands.length,2);assert.deepEqual(asset(lines.toReversed(),[b,a]),x);
  assert.equal(x.commands[1].command.lines[0].amount,'88.00');
  assert.match(x.commandPin,/^[0-9a-f]{64}$/);
- const changed=asset(lines,[{...a,expectedVersion:1,draftId:id(10)},b],'b'.repeat(64));
+ const changed=asset(lines,[{...a,expectedVersion:1,draftId:id(10),previous:{draftId:a.draftId,commandPin:x.commandPin}},b],'b'.repeat(64));
  assert.notEqual(changed.commandPin,x.commandPin);
  assert.equal(changed.commands[0].command.sourceEventKey,x.commands[0].command.sourceEventKey);
 });
@@ -42,4 +42,20 @@ test('asset save binds synthetic date to each reviewed canonical period, not jus
  for(const targets of [[a],[a,{...b,fixturePostingDate:'2026-12-19'}],[a,{...b,periodId:id(99)}]])
   assert.throws(()=>assertReviewedAssetPostingDates(periods,targets),/HOLD/);
  assert.throws(()=>assertReviewedAssetPostingDates([periods[0],periods[0]],[a,b]),/HOLD/);
+});
+
+test('asset source is stable across reviewed remapping and split rule partitions hold',()=>{
+ const x=asset();
+ const remap=asset([...pair(1,6,'12.00'),...pair(4,2,'88')],[target(1,6,22),b]);
+ assert.equal(remap.commands[0].command.sourceEventKey,x.commands[0].command.sourceEventKey);
+ assert.throws(()=>asset([...lines,...pair(1,6,'12.00')],[a,b,target(1,6,22)]),/HOLD/);
+});
+test('reviewed replacement requires the exact predecessor ID and command pin',()=>{
+ const v=asset(),replacement={...a,draftId:id(21),expectedVersion:1};
+ for(const previous of [undefined,{draftId:a.draftId,commandPin:'bad'},{draftId:replacement.draftId,commandPin:v.commandPin}])
+  assert.throws(()=>asset(lines,[{...replacement,previous},b]),/HOLD/);
+ const next=asset(lines,[{...replacement,previous:{draftId:a.draftId,commandPin:v.commandPin}},b]);
+ const other=asset(lines,[{...replacement,previous:{draftId:a.draftId,commandPin:pin}},b]);
+ assert.notEqual(next.commandPin,other.commandPin);
+ assert.equal(next.commands[0].command.sourceEventKey,v.commands[0].command.sourceEventKey);
 });

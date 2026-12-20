@@ -2,7 +2,7 @@
 // A complete period/rule partition is required, not caller supplied totals.
 import {createHash} from 'node:crypto';
 export type ReviewedLine=Readonly<{periodId:string;ruleId:string;accountId:string;projectId:string|null;side:'DEBIT'|'CREDIT';amountTHB:string}>;
-export type DraftTarget=Readonly<{periodId:string;ruleId:string;draftId:string;expectedVersion:number;fixturePostingDate:string}>;
+export type DraftTarget=Readonly<{periodId:string;ruleId:string;draftId:string;expectedVersion:number;fixturePostingDate:string;previous?:Readonly<{draftId:string;commandPin:string}>}>;
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const hold=():never=>{throw Error('SYNTHETIC_REVIEWED_DRAFT_COMMAND_HOLD');};
 const group=(periodId:string,ruleId:string)=>periodId+'/'+ruleId;
@@ -13,6 +13,14 @@ const normalized=(value:string)=>{
  if(n<=0n||n>9223372036854775807n)return hold();
  return {n,text:(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0')};
 };
+function sourceEventKey(identity:readonly string[]){
+ const h=createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+ return 'SYNTHETIC:'+h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
+}
+export function reviewedAssetRegisterEventKey(companyId:string,periodId:string){
+ if(!uuid.test(companyId)||!uuid.test(periodId))return hold();
+ return sourceEventKey(['SYNTHETIC_REVIEWED_ASSET_SOURCE_V2',companyId,'REGISTER',periodId]);
+}
 export function prepareReviewedJournalDraftCommands(kind:'ASSET'|'PAYROLL',companyId:string,actorId:string,reviewPin:string,sourceKey:string,
  lines:readonly ReviewedLine[],targets:readonly DraftTarget[]){
  if(!['ASSET','PAYROLL'].includes(kind)||(kind==='ASSET'?sourceKey!=='REGISTER':!day(sourceKey))||!uuid.test(companyId)||!uuid.test(actorId)||!/^[a-f0-9]{64}$/.test(reviewPin)||
@@ -26,10 +34,16 @@ export function prepareReviewedJournalDraftCommands(kind:'ASSET'|'PAYROLL',compa
   arr.push({accountId:line.accountId,projectId:line.projectId,side:line.side,amount:amount.text,n:amount.n});
   byGroup.set(key,arr);
  }
- const ids=new Set<string>();
+ const ids=new Set<string>(),assetPeriods=new Set<string>();
  const commands=[...targets].sort((a,b)=>group(a.periodId,a.ruleId).localeCompare(group(b.periodId,b.ruleId))).map(t=>{
   if(!t||![t.periodId,t.ruleId,t.draftId].every(x=>uuid.test(x))||ids.has(t.draftId)||
     !Number.isSafeInteger(t.expectedVersion)||t.expectedVersion<0||t.expectedVersion>=2147483647||!day(t.fixturePostingDate))return hold();
+  if(t.expectedVersion===0?t.previous!==undefined:
+    (!t.previous||!uuid.test(t.previous.draftId)||t.previous.draftId===t.draftId||!/^[a-f0-9]{64}$/.test(t.previous.commandPin)))return hold();
+  // A persisted asset register draft owns the entire selected period.
+  // Alternative or split rule mappings cannot create parallel versions.
+  if(kind==='ASSET'&&assetPeriods.has(t.periodId))return hold();
+  assetPeriods.add(t.periodId);
   ids.add(t.draftId);
   const key=group(t.periodId,t.ruleId),rows=byGroup.get(key);
   if(!rows||rows.length<2||rows.length>1000)return hold();
@@ -40,17 +54,15 @@ export function prepareReviewedJournalDraftCommands(kind:'ASSET'|'PAYROLL',compa
   // One reviewed payroll population per Company/payroll period. A fresh
   // GL rule or alternate target period is mapping metadata, not a new
   // payroll source event; allow only the existing append-only version chain.
-  // Asset register proposals retain their distinct period/rule partitions.
-  const sourceIdentity=kind==='PAYROLL'?['SYNTHETIC_REVIEWED_PAYROLL_SOURCE_V2',companyId,sourceKey]:
-   ['SYNTHETIC_REVIEWED_SOURCE_V1',kind,companyId,sourceKey,t.periodId,t.ruleId];
-  const h=createHash('sha256').update(JSON.stringify(sourceIdentity)).digest('hex');
-  const eventId=h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
-  return {draftId:t.draftId,expectedVersion:t.expectedVersion,command:{sourceEventKey:'SYNTHETIC:'+eventId,
+  // Asset register custody is one reviewed register per Company/GL period.
+  const eventKey=kind==='PAYROLL'?sourceEventKey(['SYNTHETIC_REVIEWED_PAYROLL_SOURCE_V2',companyId,sourceKey]):
+   reviewedAssetRegisterEventKey(companyId,t.periodId);
+  return {draftId:t.draftId,expectedVersion:t.expectedVersion,...(t.previous?{previous:{draftId:t.previous.draftId,commandPin:t.previous.commandPin}}:{}),command:{sourceEventKey:eventKey,
    periodId:t.periodId,ruleRevisionId:t.ruleId,postingDate:t.fixturePostingDate,
    lines:rows.map(({n,...l})=>l).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))}};
  });
  if(byGroup.size)return hold();
- const commandPin=createHash('sha256').update(JSON.stringify(['SYNTHETIC_REVIEWED_JOURNAL_COMMAND_V1',kind,companyId,actorId,reviewPin,commands])).digest('hex');
+ const commandPin=createHash('sha256').update(JSON.stringify(['SYNTHETIC_REVIEWED_JOURNAL_COMMAND_V2',kind,companyId,actorId,reviewPin,commands])).digest('hex');
  return {commands,commandPin};
 }
 

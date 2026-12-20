@@ -412,6 +412,35 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   await assert.rejects(savePayroll(alternateCommand,alternateTarget,alternateReview.reviewPin));
   assert.equal(await draftAuditCount(),priorDraftAudits+1);
   assert.equal(await db.glJournalDraft.count({where:{companyId:f.company.id}}),1);
+  // Rehearse an explicitly supplied Project attendance attribution as an
+  // unposted payrollReplacement. No D13 policy; the canonical source and amount
+  // are reviewed independently, and live Project membership is required.
+  const projectChoices=choices.map((c,i)=>i===0?{...c,decision:'OBSERVE'}:c);
+  const projectCosts={...costFixture,costs:costFixture.costs.map(c=>c.employeeId===f.ot.id?{...c,suppliedTHB:'12.34'}:c),
+   attributions:[...costFixture.attributions,{...site,kind:'ATTENDANCE',sourceId:f.pin.lineId,suppliedTHB:'12.34'}]};
+  const projectCommand={...mappedCommand,choices:projectChoices,costs:projectCosts,
+   debitMappings:[...debitMappings,{kind:'PROJECT',projectId:f.project.id,accountId:debitAccount.id}],
+   ledger:{...mappedCommand.ledger,debitLines:[...mappedLines,{kind:'PROJECT',projectId:f.project.id,accountId:debitAccount.id,amountTHB:'12.34'}],
+    balancingCredit:{accountId:creditAccount.id,amountTHB:'132.35'}}};
+  const projectReview=await reviewCurrentLedger(projectCommand);
+  assert.equal(projectReview?.debitSatang,'13235');assert.equal(projectReview.creditSatang,'13235');
+  const payrollReplacement={...draftTarget,draftId:randomUUID(),expectedVersion:1,previous:{draftId:draftTarget.draftId,commandPin:savedPayroll.commandPin}};
+  await assert.rejects(savePayroll(projectCommand,payrollReplacement,projectReview.reviewPin)); // actor has no Project membership
+  const projectMember=await db.projectMember.create({data:{projectId:f.project.id,employeeId:f.attendance.id,projectRole:'Synthetic ledger fixture'}});
+  await assert.rejects(savePayroll(projectCommand,{...payrollReplacement,previous:{...payrollReplacement.previous,commandPin:'0'.repeat(64)}},projectReview.reviewPin),/SYNTHETIC_REVIEWED_DRAFT_PREDECESSOR_HOLD/);
+  assert.equal(await draftAuditCount(),priorDraftAudits+1);
+  const correctedPayroll=await savePayroll(projectCommand,payrollReplacement,projectReview.reviewPin);
+  assert.equal(correctedPayroll.receipts[0].version,2);assert.equal(correctedPayroll.journalPosted,false);
+  assert.deepEqual(await savePayroll(projectCommand,payrollReplacement,projectReview.reviewPin),correctedPayroll);
+  const originalDraft=await db.glJournalDraft.findUniqueOrThrow({where:{id:draftTarget.draftId}});
+  const newDraft=await db.glJournalDraft.findUniqueOrThrow({where:{id:payrollReplacement.draftId}});
+  assert.equal(originalDraft.version,1);assert.equal(newDraft.version,2);assert.equal(originalDraft.sourceEventKey,newDraft.sourceEventKey);
+  assert.ok(newDraft.lines.some(l=>l.projectId===f.project.id&&l.amount==='12.34'&&l.side==='DEBIT'));
+  for(const privateId of [f.attendance.id,f.ot.id,f.pin.lineId,f.officePin.lineId])assert.ok(!JSON.stringify(newDraft.lines).includes(privateId));
+  await assert.rejects(savePayroll()); // superseded original
+  await db.projectMember.update({where:{id:projectMember.id},data:{isActive:false}});
+  await assert.rejects(savePayroll(projectCommand,payrollReplacement,projectReview.reviewPin)); // revoked scope, even on replay
+  assert.equal(await draftAuditCount(),priorDraftAudits+2);
   const statement={
    fixture:'DISPOSABLE_PAYROLL_STATEMENT_TOTALS_ONLY',period:costFixture.period,
    rows:costFixture.costs.map(cost=>({
@@ -508,7 +537,7 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   await db.glPeriod.update({where:{id:glPeriod.id},data:{closedAt:date('2027-01-01')}});
   assert.equal(await reviewCurrentLedger(currentLedgerCommand,currentLedger.reviewPin),null);
   assert.equal(await db.glJournal.count({where:{companyId:f.company.id}}),0);
-  assert.equal(await db.glJournalDraft.count({where:{companyId:f.company.id}}),1);
+  assert.equal(await db.glJournalDraft.count({where:{companyId:f.company.id}}),2);
   denied=f.leave.id;
   assert.equal((await readCostInputs()).reason,'PAYROLL_READINESS_DENIED');
   denied=null;

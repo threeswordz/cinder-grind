@@ -5,7 +5,7 @@ import type {ProjectAccessService} from '../projects/project-access.service';
 import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
 import {readFencedSyntheticAssetPeriodSources} from './acc06-canonical-read-adapter';
 import {saveReviewedJournalDrafts} from './reviewed-journal-draft-save';
-import {assertReviewedAssetPostingDates,type DraftTarget,type ReviewedLine} from './reviewed-journal-draft-command';
+import {assertReviewedAssetPostingDates,reviewedAssetRegisterEventKey,type DraftTarget,type ReviewedLine} from './reviewed-journal-draft-command';
 
 type Prepared={reviewPin:string;lines:{periodId:string;mappingRevisionId:string;accountId:string;side:'DEBIT'|'CREDIT';amountTHB:string}[];journalPosted:false};
 // Fixed internal entry. Persist only a source-reviewed synthetic proposal;
@@ -26,6 +26,18 @@ export async function saveCurrentSyntheticAssetDraftSeries(prisma:PrismaService,
   const draft=prepareCanonicalSyntheticDepreciationJournalDraft(evidence,pinned.decisions,pinned.fixture);
   if(draft.reviewPin!==expectedReviewPin||!('periods' in evidence)||!Array.isArray(evidence.periods))throw Error('ACC06_SYNTHETIC_ASSET_DRAFT_HOLD');
   assertReviewedAssetPostingDates(evidence.periods,pinned.targets);
+  // The reviewed series conserves cost less residual over the complete
+  // submitted selection. A new disjoint period must not consume that same
+  // basis again outside the existing persisted register custody.
+  const companyPeriods=await scope.tx.glPeriod.findMany({where:{companyId:scope.auth.companyId},
+   select:{id:true},take:1001});
+  if(companyPeriods.length>1000)throw Error('ACC06_SYNTHETIC_ASSET_SERIES_CUSTODY_HOLD');
+  const sourceKeys=new Map(companyPeriods.map(p=>[reviewedAssetRegisterEventKey(scope.auth.companyId,p.id),p.id]));
+  const existing=await scope.tx.glJournalDraft.findMany({where:{companyId:scope.auth.companyId,sourceEventKey:{in:[...sourceKeys.keys()]}},
+   distinct:['sourceEventKey','periodId'],select:{sourceEventKey:true,periodId:true},take:101});
+  if(existing.length>100||existing.some(row=>sourceKeys.get(row.sourceEventKey)!==row.periodId||!periodIds.includes(row.periodId)))
+   throw Error('ACC06_SYNTHETIC_ASSET_SERIES_CUSTODY_HOLD');
+
   const lines:ReviewedLine[]=draft.lines.map(l=>({periodId:l.periodId,ruleId:l.mappingRevisionId,
    accountId:l.accountId,projectId:null,side:l.side,amountTHB:l.amountTHB}));
   return saveReviewedJournalDrafts(prisma,scope,'ASSET',draft.reviewPin,'REGISTER',lines,pinned.targets);
