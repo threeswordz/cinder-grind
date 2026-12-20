@@ -800,11 +800,11 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 const successorReviewBlobs = {
   'deploy/release-candidate/fm02-legacy-preflight.test.mjs': 'bf2b3b63c232a90e785f28d6aac3909b1cc552b4',
   'deploy/uat/xp-budget-migrated-native-ci.sh': '16eef61a39ba361344bc72d4608ba9d722143508',
-  'deploy/uat/xp-budget-migrated-native.mjs': 'a44494972f4b899c90c1f0ab644c115cff3a92e0',
+  'deploy/uat/xp-budget-migrated-native.mjs': '095f1bc60e78ba90a5354ae6697db2d9617b1404',
   'deploy/uat/xp-budget-migrated-executor.sql': 'fdcd256eee12b6396e703242c51a8fa2d76e7613',
   'apps/api/src/procurement/xp-budget-held-submission.ts': '45d62b327ad932e00eb75c91e052d053e17eb6b5',
-  'apps/api/src/procurement/xp-budget-d02-reservation.ts': '206894f46328dcd90cd07a700cdde1e979bdc09c',
-  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': 'e142bff7d82593b43aaf67cba42514eddc55b840',
+  'apps/api/src/procurement/xp-budget-d02-reservation.ts': 'dc6df5964f52d4216144f71c1de0de308f52e467',
+  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': '5aa2cbe8380b1757d304387a3f90e551fdfda3b6',
   'apps/api/src/procurement/purchase-order.service.ts': '64b094c9e63e04d87317e699f905a3588b75a08b',
   '.github/workflows/validate.yml': 'b64bf52e34863585f10798a9d737e38ea70dedcf',
   'apps/api/src/procurement/xp-budget-writer-scope.ts': 'c23a49e45b17f0e9c275b08f769ecc40ca7b2eb9',
@@ -897,7 +897,7 @@ const successorReviewBlobs = {
   'apps/api/src/procurement/xp-budget-decision-transition.test.mjs': '54fc36be7a316ffc81a039ab6bbc647fc01daa37',
   'apps/api/src/procurement/xp-budget-decision-transition.ts': '4fadb62a0a940c50704c112bcaa2f16af150bb87',
   'apps/api/src/procurement/xp-budget-terminal-reservation.test.mjs': '8f497ad29bbc8cd30b29cafe77b3c1f05bdfda9a',
-  'apps/api/src/procurement/xp-budget-terminal-reservation.ts': '020324e542b95a8008233779c728c7cf494a44b5',
+  'apps/api/src/procurement/xp-budget-terminal-reservation.ts': 'f985caeda1265052cff3b600fe1f14dde9a594b4',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

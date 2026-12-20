@@ -10,7 +10,7 @@ import type { CostControlService } from '../cost-control/cost-control.service';
 import { sumCostControlDecimals, remainingCostCommitment } from '../cost-control/cost-control.service';
 import type { XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
 import type { readXpBudgetSources } from './xp-budget-source-reader';
-import {poCancellationReleases,supplierRejectionReleases,terminalReservationDecision} from './xp-budget-terminal-reservation';
+import {poCancellationReleases,poRejectionReleases,supplierRejectionReleases,terminalReservationDecision} from './xp-budget-terminal-reservation';
 
 type D = Prisma.Decimal;
 type Snapshot = Awaited<ReturnType<typeof readXpBudgetSources<Prisma.TransactionClient>>>;
@@ -115,7 +115,12 @@ export async function enforceD02AfterHeldSubmission(
     }
     if(state==='CANCELLED')hold('Cancelled approval without a cancelled order.');
     if(state==='REJECTED'){
-      await terminalDecision(tx,order.approvalInstance!,order.submittedByUserId,'REJECT');
+      const decision=await terminalDecision(tx,order.approvalInstance!,order.submittedByUserId,'REJECT');
+      const audits=await tx.auditLog.findMany({where:{companyId,entityType:'PURCHASE_ORDER',entityId:order.id,action:'APPROVAL_REJECT'},take:2,
+        select:{actorUserId:true,actorUser:{select:{companyId:true}},occurredAt:true,newValues:true}});
+      if(!poRejectionReleases({decision,companyId,approvalInstanceId:order.approvalInstance!.id,
+        audits:audits.map(a=>({actorUserId:a.actorUserId,actorCompanyId:a.actorUser.companyId,occurredAt:a.occurredAt,newValues:a.newValues}))}))
+        hold('Missing or contradictory PO rejection audit evidence.');
       continue;
     }
     if(state==='APPROVED'&&head?.orderId!==order.id)continue;

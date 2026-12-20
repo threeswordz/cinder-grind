@@ -29,6 +29,24 @@ export function supplierRejectionReleases(input: Readonly<{
     input.approvedBy === null && input.approvedAt === null;
 }
 
+// A rejected PO has no separate header decision columns. The ordinary PO
+// rejection audit must corroborate the exact immutable approval action,
+// instance and Company, rather than allowing a state label to release spend.
+export function poRejectionReleases(input: Readonly<{
+  decision: Decision|null; companyId:string; approvalInstanceId:string;
+  audits:readonly Readonly<{actorUserId:string;actorCompanyId:string;occurredAt:Date;newValues:unknown}>[];
+}>): boolean {
+  const a=input.audits[0], d=input.decision;
+  if(!d||d.action!=='REJECT'||d.actorCompanyId!==input.companyId||!input.approvalInstanceId||
+    input.audits.length!==1||!a||a.actorUserId!==d.actorId||a.actorCompanyId!==input.companyId||
+    // PostgreSQL now() is the transaction start; action and audit can
+    // legitimately share that instant even when completedAt is later.
+    !Number.isFinite(time(a.occurredAt))||!(time(a.occurredAt)>=time(d.actionAt))||
+    !a.newValues||typeof a.newValues!=='object'||Array.isArray(a.newValues))return false;
+  const values=a.newValues as Record<string,unknown>;
+  return values.approvalInstanceId===input.approvalInstanceId&&values.approvalState==='REJECTED';
+}
+
 // An APPROVED PO keeps its approval instance approved on cancellation. A
 // generic CANCEL audit alone therefore cannot establish independent PUR10
 // authority. Reconcile the immutable case chain, exact source and supplier

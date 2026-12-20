@@ -28,7 +28,9 @@ function fixture(){
  purchaseOrder:{findMany:async({where})=>{assert.deepEqual(where.approvalInstanceId,{not:null});return orders;}},
  supplierInvoice:{findMany:async({where})=>{assert.ok(where.OR);return invoices;}},
  approvalAction:{findMany:async({where})=>[{action:where.action,actionByUserId:'checker',actionAt:now,actionByUser:{companyId:'c'},approvalStep:{approvalWorkflowId:'workflow',stepNo:1,workflow:{companyId:'c',entityType:where.approvalInstanceId==='approval-p'?'SUPPLIER_INVOICE':'PURCHASE_ORDER'}}}]},
- auditLog:{findMany:async()=>[{actorUserId:'checker',oldValues:{lifecycleState:'SUBMITTED'},newValues:{lifecycleState:'CANCELLED',cancelledAt:now.toISOString(),cancellationReason:'Reviewed'}}]}};
+ auditLog:{findMany:async({where})=>where.action==='APPROVAL_REJECT'?
+  [{actorUserId:'checker',actorUser:{companyId:'c'},occurredAt:now,newValues:{approvalInstanceId:'approval-next',approvalState:'REJECTED'}}]:
+  [{actorUserId:'checker',oldValues:{lifecycleState:'SUBMITTED'},newValues:{lifecycleState:'CANCELLED',cancelledAt:now.toISOString(),cancellationReason:'Reviewed'}}]}};
  const amend=(amount,mapping=dim)=>orders.push({...po,id:'next',revisionNo:2,previousRevisionId:'po',approvalInstance:approval('next','PURCHASE_ORDER','SUBMITTED'),lines:[{...line,...mapping,id:'next-line',amount:D(amount)}]});
  return {tx,orders,invoices,invoice,amend,snapshot,report,run:()=>enforce({tx,auth:{companyId:'c'}},snapshot,report,'p')};
 }
@@ -88,4 +90,19 @@ test('amendment reservation rejects category excess independently of Project exc
  const f=fixture();f.amend(470);await assert.rejects(f.run(),error('XP_BUDGET_D02_LIMIT_EXCEEDED','category'));
  const g=fixture();g.amend(1000);await assert.rejects(g.run(),error('XP_BUDGET_D02_LIMIT_EXCEEDED','Project'));
  const ok=fixture();ok.amend(465);const r=await ok.run();assert.equal(r.remainingCommitment,'90');assert.equal(r.pendingReservation,'360');assert.equal(r.exposure,'500');
+});
+
+test('PO rejection may release only with one reciprocal scoped audit bound to the terminal decision',async()=>{
+ const correct={actorUserId:'checker',actorUser:{companyId:'c'},occurredAt:now,newValues:{approvalInstanceId:'approval-next',approvalState:'REJECTED'}};
+ for(const audits of [[],[correct,correct],[{...correct,actorUserId:'maker'}],[{...correct,actorUser:{companyId:'foreign'}}],
+   [{...correct,newValues:{...correct.newValues,approvalInstanceId:'wrong'}}],[{...correct,newValues:{...correct.newValues,approvalState:'APPROVED'}}],
+   [{...correct,occurredAt:new Date(now.getTime()-1)}]]){
+   const f=fixture();f.amend(150);f.orders[1].approvalInstance=approval('next','PURCHASE_ORDER','REJECTED');
+   f.tx.auditLog.findMany=async()=>audits;
+   await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','rejection audit'));
+ }
+});
+test('PO rejection accepts the same transaction action/audit timestamp even if completion is later',async()=>{
+ const f=fixture();f.amend(150);f.orders[1].approvalInstance={...approval('next','PURCHASE_ORDER','REJECTED'),completedAt:new Date(now.getTime()+1)};
+ const evidence=await f.run();assert.equal(evidence.remainingCommitment,'90');assert.equal(evidence.pendingReservation,'15');
 });

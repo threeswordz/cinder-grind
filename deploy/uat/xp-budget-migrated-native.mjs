@@ -53,8 +53,8 @@ try {
   await dbIdentity(owner,'erp_ci');
   const migrations=await owner.$queryRaw`SELECT count(*)::int AS n FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`;
   assert.ok(migrations[0].n>0);
-  if(['seed','seed-excess'].includes(process.argv[2])){
-    const excess=process.argv[2]==='seed-excess';
+  if(['seed','seed-excess','seed-excess-approval','seed-po-rejected','seed-po-rejected-missing-audit'].includes(process.argv[2])){
+    const mode=process.argv[2],excess=mode.startsWith('seed-excess'),rejected=mode.startsWith('seed-po-rejected');
     assert.equal(await owner.company.count(),0);
     const f=await receivingFixture(owner,false,0);
     const {finance,budget,supplierFinance}=services(owner);
@@ -141,7 +141,19 @@ try {
     await f.orders.approve(ctx(reviewedChecker),eligible.id,'Independent revision PO approval');
     const draft=await f.orders.revise(ctx(buyer),eligible.id,'Synthetic revision');
     const draftLine=await owner.purchaseOrderLine.findFirstOrThrow({where:{purchaseOrderId:draft.id}});
-    await f.orders.updateLine(ctx(buyer),draftLine.id,{quantity:new Prisma.Decimal(8),...(excess?{unitPrice:new Prisma.Decimal(60)}:{})});
+    await f.orders.updateLine(ctx(buyer),draftLine.id,{quantity:new Prisma.Decimal(8),...(excess?{unitPrice:new Prisma.Decimal(60)}:rejected?{unitPrice:new Prisma.Decimal(20)}:{})});
+    if(mode==='seed-excess-approval'||rejected){
+      // Existing submitted history from before protected admission. An
+      // over-limit approval must still deny without changing that history.
+      await f.orders.submit(ctx(buyer),draft.id,f.poWorkflow.workflowCode);
+      if(mode==='seed-po-rejected')await f.orders.reject(ctx(reviewedChecker),draft.id,'Independent rejected amendment');
+      if(mode==='seed-po-rejected-missing-audit'){
+        const saved=await owner.purchaseOrder.findUniqueOrThrow({where:{id:draft.id}});
+        // Deliberately simulate historical incomplete PO evidence using the
+        // actual shared approval domain, without its matching PO audit.
+        await services(owner).approvals.reject(saved.approvalInstanceId,reviewedChecker,buyer.userId,'Orphaned historical PO rejection');
+      }
+    }
     // A separate assigned project intentionally lacks an approved cost budget.
     await owner.projectMember.create({data:{projectId:f.unassigned.id,employeeId:f.buyer.employee.id,projectRole:'Buyer'}});
     const missingBudget=await finance.create(ctx(buyer),f.unassigned.id,{customerId:customer.id,invoiceDate:new Date('2026-12-17'),
@@ -152,6 +164,48 @@ try {
       outsiderSession:f.outsider.session.sessionToken,pmSession:f.pm.session.sessionToken,company:f.company.id,project:f.project.id,unassigned:f.unassigned.id,
       originalPo:eligible.id,po:draft.id,invoice:invoice.id,supplier:supplier.id,categoryOver:categoryOver.id,projectOver:projectOver.id,unmapped:unmapped.id,rejectedHistory:rejectedHistory.id,linkedPending:linkedPending.id,missingBudget:missingBudget.id,poWorkflow:f.poWorkflow.workflowCode,invoiceWorkflow:fw.workflowCode,supplierWorkflow:sw.workflowCode}),{mode:0o600});
     console.log('XP_BUDGET_MIGRATED_SEED_PASS');
+  } else if(['exercise-excess-approval','exercise-po-rejected','exercise-po-rejected-missing-audit'].includes(process.argv[2])){
+    const mode=process.argv[2],e=JSON.parse(readFileSync(evidenceFile,'utf8'));
+    const approving=mode==='exercise-excess-approval';
+    const actor=connection(approving?'xp_budget_po_amender':'xp_budget_executor',
+      approving?process.env.ERP_XP_BUDGET_AMENDER_URL:process.env.ERP_XP_BUDGET_EXECUTOR_URL);
+    clients.push(actor);await dbIdentity(actor,approving?'xp_budget_po_amender':'xp_budget_executor');
+    const buyer=await new SessionService(owner).resolve(e.buyerSession),checker=await new SessionService(owner).resolve(e.checkerSession);assert.ok(buyer&&checker);
+    const version=async()=> (await owner.$queryRaw`SELECT version FROM xp_project_budget_versions WHERE company_id=${e.company}::uuid AND project_id=${e.project}::uuid`)[0].version;
+    const receipts=async()=> (await owner.$queryRaw`SELECT count(*)::int AS n FROM xp_budget_writer_scopes`)[0].n;
+    const v=await version(),n=await receipts();
+    const prior=await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.originalPo},include:{approvalInstance:true,lines:true}});
+    const draft=await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.po},include:{approvalInstance:true,lines:true}});
+    const readDraft=()=>owner.purchaseOrder.findUniqueOrThrow({where:{id:e.po},include:{approvalInstance:true,lines:true}});
+    const readPrior=()=>owner.purchaseOrder.findUniqueOrThrow({where:{id:e.originalPo},include:{approvalInstance:true,lines:true}});
+    assert.equal(prior.approvalInstance.approvalState,'APPROVED');assert.equal(prior.lines[0].amount.toFixed(),'120');
+    const priorActionCount=await owner.approvalAction.count({where:{approvalInstanceId:draft.approvalInstanceId}});
+    if(approving){
+      assert.equal(draft.approvalInstance.approvalState,'SUBMITTED');assert.equal(draft.lines[0].amount.toFixed(),'480');
+      await assert.rejects(services(actor).po.approveHeldXpBudgetAmendment(ctx(checker),e.po,identity,'Over-limit final approval'),
+        err=>err.getResponse?.()?.code==='XP_BUDGET_D02_LIMIT_EXCEEDED'&&err.getResponse?.()?.detail.includes('category'));
+      assert.deepEqual(await readDraft(),draft);assert.deepEqual(await readPrior(),prior);
+      assert.equal(await owner.approvalAction.count({where:{approvalInstanceId:draft.approvalInstanceId}}),priorActionCount);
+      assert.equal(await owner.auditLog.count({where:{entityId:e.po,action:'APPROVAL_APPROVE'}}),0);
+      assert.equal(await version(),v);assert.equal(await receipts(),n);
+      console.log(JSON.stringify({status:'XP_BUDGET_AMENDMENT_EXCESS_APPROVAL_NATIVE_PASS',migrations:migrations[0].n,categoryDenial:true,priorRetained:true,atomicRollback:true,runtimeAdmission:false}));
+    }else{
+      assert.equal(draft.approvalInstance.approvalState,'REJECTED');assert.equal(draft.lines[0].amount.toFixed(),'160');assert.equal(priorActionCount,1);
+      const auditCount=await owner.auditLog.count({where:{entityId:e.po,entityType:'PURCHASE_ORDER',action:'APPROVAL_REJECT'}});
+      const key=randomUUID(),submit=()=>services(actor).supplierFinance.submitHeldXpBudget(ctx(buyer),e.supplier,e.supplierWorkflow,key,identity);
+      if(mode==='exercise-po-rejected'){
+        assert.equal(auditCount,1);const result=await submit();
+        assert.equal(result.reservationEvidence[0].remainingCommitment,'210');assert.equal(result.reservationEvidence[0].recognizedActual,'50');
+        assert.equal(result.reservationEvidence[0].pendingReservation,'15');assert.equal(result.reservationEvidence[0].exposure,'275');
+        assert.equal(await version(),v+1n);assert.equal(await receipts(),n+1);
+      }else{
+        assert.equal(auditCount,0);await assert.rejects(submit(),err=>err.getResponse?.()?.code==='XP_BUDGET_D02_SOURCE_HOLD'&&err.getResponse?.()?.detail.includes('PO rejection audit'));
+        assert.equal((await owner.supplierInvoice.findUniqueOrThrow({where:{id:e.supplier}})).state,'DRAFT');
+        assert.equal(await owner.financeActionReplay.count({where:{actionKey:key}}),0);assert.equal(await version(),v);assert.equal(await receipts(),n);
+      }
+      assert.deepEqual(await readDraft(),draft);assert.deepEqual(await readPrior(),prior);
+      console.log(JSON.stringify({status:'XP_BUDGET_PO_REJECTION_AUDIT_NATIVE_PASS',mode,migrations:migrations[0].n,priorRetained:true,missingAuditDenied:mode!=='exercise-po-rejected',runtimeAdmission:false}));
+    }
   } else if(process.argv[2]==='exercise-excess'){
     const e=JSON.parse(readFileSync(evidenceFile,'utf8'));
     const executor=connection('xp_budget_executor',process.env.ERP_XP_BUDGET_EXECUTOR_URL);
