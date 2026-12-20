@@ -1,6 +1,6 @@
 # ERP functional-delivery register — 20 December 2026 SGT
 
-**Latest forecast (20 December SGT): 454.5h provisional, 403.5h defined + 51h reserve.** See the current checkpoint at the end for the nine residual estimates and mandatory pending gates. Earlier totals below are historical.
+**Latest forecast (20 December SGT): 453.75h provisional, 402.75h defined + 51h reserve.** See the current checkpoint at the end for the nine residual estimates and mandatory pending gates. Earlier totals below are historical.
 
 Status: planning-only allocation of the existing forecast; no scope, runtime entry, review or release gate change. Canonical source: [ERP-POST-FREEZE-EXECUTION-FORECAST.json](ERP-POST-FREEZE-EXECUTION-FORECAST.json), blob 3ec0653c729a6383dfceda1c8286ddc47615a3d9, dated 19 December. 60 original packages; 34 positive; 26 zero forecast rows remain in canonical file and are not reopened or declared formally accepted. **98 measurable deliverables, 427h allocated + 51h unchanged contingency = 478h.** Target 450h; 28h candidate allocation below, not earned credit or guaranteed forecast. Actual labour unknown (null). All hours are provisional remaining effort, not elapsed time. Canonical `conditionalPlanningHours` is the basis; historical `remaining` fields are not summed. Parent totals verified exactly. Scope: all 112 requirements and eight roles, prototype technical 8/8 and GL 3/10 as canonical checkpoint; human UAT deferred/unaccepted, no production authorization.
 
@@ -425,3 +425,15 @@ The existing accounting successor 7b03c34374104ab01356ccf4b7adb584a60d91fd (loca
 - #535 is integrated: [full-main DEC-053 fallback 47/47](https://github.com/threeswordz/cinder-grind/actions/runs/50613321173), fixture-only zero functional credit. One active release at a time, XP staged until #536 verified integration.
 
 **Held**: approved VAT/WHT dated parameters and compensating tax rules; actual bank reversal/settlement verification, approved depreciation method/disposal/opening, D13/payable/operational payroll, operational financial posting and retained grants; XP broader subcontract/WO/consolidated source families and exact DEC-047 exception. No new authority presumed. Human acceptance deferred per DEC-042 to integrated frozen non-Production prototype; GL remains 3/10.
+
+
+## Additional same-day XP functional delivery — latest superseding residual
+
+[e2325d3528fdc8f13756aba74f621b3b81541f5f](https://github.com/threeswordz/cinder-grind/commit/e2325d3528fdc8f13756aba74f621b3b81541f5f), exact tree `5ebf4e50516d25cd4f80988a26e984351a403899`, [#414 evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7886720764), [canonical forecast](https://github.com/threeswordz/cinder-grind/blob/805596d1b77c137fe0581e31eebdee7dadb97ba7/docs/ERP-POST-FREEZE-EXECUTION-FORECAST.json), blob `a90252abbdb3864191e2c93bd74168768e89662c`. Source now refuses PO terminal rejection unless exact retained REJECTED approval, independent action and scoped PO rejection audit (same actor/instance/company) match. Valid action/audit clock semantics respect PostgreSQL same-transaction timestamp. API build, 23/23 focused, 100 current source pins. New native 17.11/232-migration cases: pre-existing submitted over-limit replacement 480 rejected at final approval, old120 retained and no approval/action/audit/CAS/writer scope effects; genuine independently rejected PO plus reciprocal audit accepts subsequent bounded supplier submission (actual50, remaining210, pending15, exposure275), while actual terminal rejection action without reciprocal PO audit denies with zero effects. Owned cleanup; final affected native PO audits rerun under corrected transaction clock guard; no repeat of previous cancellation/normal amendment journey or Mac/full XP CI.
+
+| Deliverable | Previous checkpoint h | New remaining h | Additional reduction h | Residual |
+|---|---:|---:|---:|---|
+| XP-04-D02 | 0.5 | 0 | 0.5 | Within-limit and over-limit actual native submission/final-approval evidence; mandatory governed release gates pending separately. |
+| XP-04-D03 | 0.5 | 0.25 | 0.25 | Direct protected rejection replay/path proof remains; no duplicate prior #534 credit. |
+
+Other seven targeted residuals unchanged. Nine slices 28→3.75h, 24.25h provisional estimated work no longer needed. XP-04 25.5→15.75h; ACC-05 51.75→46h; ACC-06 7→3.25h; ACC-07 18→13h. Lane 5 16.75h; Lane 3 140.5h. **478→453.75h = 402.75 defined +51 contingency**; 3.75h above target. Formal integration/UAT not claimed, no repeat credit at DEC-053, actual labour unknown, scope unchanged, no Production. #536 is sole active full PR CI; XP exact head still staged pending accounting integration.
