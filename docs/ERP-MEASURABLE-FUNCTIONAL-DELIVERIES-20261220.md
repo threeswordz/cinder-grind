@@ -437,3 +437,20 @@ The existing accounting successor 7b03c34374104ab01356ccf4b7adb584a60d91fd (loca
 | XP-04-D03 | 0.5 | 0.25 | 0.25 | Direct protected rejection replay/path proof remains; no duplicate prior #534 credit. |
 
 Other seven targeted residuals unchanged. Nine slices 28→3.75h, 24.25h provisional estimated work no longer needed. XP-04 25.5→15.75h; ACC-05 51.75→46h; ACC-06 7→3.25h; ACC-07 18→13h. Lane 5 16.75h; Lane 3 140.5h. **478→453.75h = 402.75 defined +51 contingency**; 3.75h above target. Formal integration/UAT not claimed, no repeat credit at DEC-053, actual labour unknown, scope unchanged, no Production. #536 is sole active full PR CI; XP exact head still staged pending accounting integration.
+
+
+## XP-04 mapped exposure and approved budget qualification — 20 Dec 2026 SGT
+
+[Exact staged source 76f58fbfe6c2de2e5026e06d2f9e8571321b868d](https://github.com/threeswordz/cinder-grind/commit/76f58fbfe6c2de2e5026e06d2f9e8571321b868d), tree `4cd4aa764cd543ba9b4dbeb0f69585b146aed417`, forward integration `9945615076400c041ec74602d47a70475ac148ba` onto main `c673044f29a50946c0245f04ee4370fb77278637`. [#414 evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7888594094); [canonical forecast](https://github.com/threeswordz/cinder-grind/blob/77615421ee409b8cc92efb0d9981d806f8f6565d/docs/ERP-POST-FREEZE-EXECUTION-FORECAST.json).
+
+| Deliverable | Previous h | Provisional remaining h | Distinct source effort re-estimate h | Functional evidence and still-required work |
+|---|---:|---:|---:|---|
+| XP-04-D03 | 0.25 | 0.25 | 0 | Prior reciprocal rejection retained; direct protected rejection command/replay remains. |
+| XP-04-D04 | 6 | 4 | 2 | Fully mapped approved agreement/WO, reviewed exact claim certification and remaining commitment; pending within mapped WO not duplicated; reject unsupported allocation and inconsistent total. Focused tests pass; actual migration proof registered, family writer admission/concurrency/cancellation/amendment still held. |
+| XP-04-D05 | 5 | 3 | 2 | Actual transitive project-set closure, authorization before locks, exact held approved PO line allocation and linked expense/pending amount, moved/foreign source denial. Focused tests pass; protected consolidated writer decisions, native multi-project race/rollback and unsupported cost components remain. |
+| XP-04-D06 | 3.5 | 3 | 0.5 | Latest reviewed Cost BOQ revision exact line and scoped approval/action/audit source, absent/stale/incorrect evidence held. Actual 140→150 approval and excess native proof registered, pending; authorized exception scope still held. |
+| XP-04-D07 | 1 | 1 | 0 | Owner/role acceptance remains deferred to frozen prototype. |
+
+XP-04-D01/D02 remain 0h for previously proven bounded implementation. Parent XP-04 **15.75→11.25h**. Lane 5 **16.75→12.25h**. Provisional **453.75→449.25h**, 398.25 defined work + unchanged 51 contingency. 4.5h source-effort re-estimate only; no new formal integrated retirement for #537, no measured labour, no hours for CI, no duplicate accounting/cancellation/amendment credit. Forecast has reached 450 provisionally; 7.75h remains to 441.5. Full technical/native acceptance outstanding and rework costs may change forecast.
+
+API build PASS, 29/29 focused tests, 111 exact pin readbacks, native fixture and shell syntax PASS. Native actual new cases not yet run to completion; local Prisma execution was safety-blocked, hosted exact candidate full CI [50638369343](https://github.com/threeswordz/cinder-grind/actions/runs/50638369343) in progress. [PR #537](https://github.com/threeswordz/cinder-grind/pull/537) draft, fresh DEC-022 then exact Owner authorization and DEC-053 required. No new permission/grant, statutory or exception policy or Production authorization. #536 DEC-053 full-main 47/47 PASS confirmed: 14.5 previously credited accounting hours now integrated with formal UAT still deferred; no extra subtraction. Governed comparison 463.5h; remaining staged source estimate 14.25h. Other deliverables and contingency unchanged.
