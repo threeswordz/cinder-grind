@@ -44,6 +44,7 @@ import type { SyntheticSettlementJournalDraft } from '../accounting/settlement-l
 import { SyntheticLedgerService } from '../accounting/synthetic-ledger.service';
 
 import { readSyntheticTaxSource, readSyntheticTaxSourceSet } from '../accounting/acc05-synthetic-tax-source';
+import { taxPaymentAllocationPin } from '../accounting/acc05-payment-allocation-pin';
 
 // Called only by the existing owned-disposable Finance integration suite.
 // Expected recorded amounts/dates are fixture constants, not copied from
@@ -3114,9 +3115,17 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       const taxMakerAuth={...evidenceAuth,roleCodes:[makerRole.roleCode],permissions:['finance.ap.view','finance.ar.view','finance.payment.view']};
       const taxCheckerSession=await prisma.userSession.create({data:{userId:checker.id,tokenHash:sha256Hex(randomOpaqueToken()),csrfTokenHash:'d'.repeat(64),expiresAt:new Date(Date.now()+60_000)}});
       const taxCheckerAuth={...checkerAuth,sessionId:taxCheckerSession.id,csrfTokenHash:taxCheckerSession.csrfTokenHash,permissions:['finance.supplier_invoice.view']};
-      await assertBoundTaxFixture(prisma,access,taxCheckerAuth,project.id,'SUPPLIER_INVOICE',supplierApproved.id,'INPUT_VAT','100.00','2026-10-02',null);
+      const supplierTax = await assertBoundTaxFixture(prisma,access,taxCheckerAuth,project.id,'SUPPLIER_INVOICE',supplierApproved.id,'INPUT_VAT','100.00','2026-10-02',null);
       const vat = await assertBoundTaxFixture(prisma,access,taxMakerAuth,project.id,'CLIENT_INVOICE',clientApproved.id,'OUTPUT_VAT','150.00','2026-10-02',null);
       const wht = await assertBoundTaxFixture(prisma,access,taxMakerAuth,project.id,'PAYMENT',winningPayment.id,'WHT_OUT','60.00','2026-10-03','OUTBOUND');
+      // Independently authorized invoice observation must be part of the
+      // payment pin, even if the allocation amount and invoice ID are unchanged.
+      const allocation=await prisma.supplierPaymentAllocation.findFirstOrThrow({where:{paymentId:winningPayment.id,supplierInvoiceId:supplierApproved.id}});
+      const allocationScope={companyId:company.id,projectId:project.id,paymentId:winningPayment.id,direction:'OUTBOUND' as const,counterpartyId:supplierApproved.supplierId,amount:'60.00'};
+      const allocationFact={id:allocation.id,paymentId:winningPayment.id,kind:'SUPPLIER' as const,invoiceId:supplierApproved.id,companyId:company.id,projectId:project.id,counterpartyId:supplierApproved.supplierId,currencyCode:'THB',amount:'60.00',invoiceAmount:'100.00',invoiceState:'APPROVED',invoiceSourceRevision:supplierTax.source.sourceRevisionId};
+      const exactAllocationPin=taxPaymentAllocationPin(allocationScope,[allocationFact]);
+      assert.deepEqual(wht.source.paymentAllocationEvidence,exactAllocationPin);
+      assert.notEqual(taxPaymentAllocationPin(allocationScope,[{...allocationFact,invoiceSourceRevision:'0'.repeat(64)}]).pin,exactAllocationPin.pin);
       const taxSelection={fixture:'DISPOSABLE_TAX_SOURCE_ONLY' as const,companyId:company.id,projectId:project.id,sourceKind:'PAYMENT' as const,sourceId:winningPayment.id};
       const clientSelection = {...taxSelection, sourceKind:'CLIENT_INVOICE' as const, sourceId:clientApproved.id};
       const selected = [clientSelection,taxSelection];

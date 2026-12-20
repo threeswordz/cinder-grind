@@ -18,6 +18,10 @@ const observationLimits={
  taxPointEstablished:false,taxBaseEstablished:false,taxDocumentVerified:false,
  settlementVerified:false,postingAuthorized:false,filingAuthorized:false,
 } as const;
+type TaxObservation = Readonly<{companyId:string;projectId:string;sourceKind:Kind;sourceId:string;sourceRevisionId:string;
+ sourceState:'APPROVED'|'ISSUED';currencyCode:'THB';recordedAmount:string;recordedDate:string;direction:string|null;
+ sourceApprovalCorroborated:boolean;sourceIssuanceCorroborated?:true;
+ paymentAllocationEvidence?:ReturnType<typeof taxPaymentAllocationPin>} & typeof observationLimits>;
 
 function pinTaxSelection(input: Selection, companyId: string): Selection {
  if (!input || input.fixture !== 'DISPOSABLE_TAX_SOURCE_ONLY' ||
@@ -62,6 +66,14 @@ async function readTaxObservation(tx: Prisma.TransactionClient, access: Accounti
   const {companyId,projectId,sourceKind,sourceId}=selection;
   const actor=await accountingReadActor(tx,auth,approvalPermission(sourceKind));
   await access.assertAccess(actor,projectId,tx);
+  return readAuthorizedTaxObservation(tx,actor,selection);
+}
+
+// Internal only: linked invoices use the already rehydrated payment actor's
+// AP/AR view, same Company/Project and repeatable-read image. They are never
+// returned as independent invoice observations to a payment-only caller.
+async function readAuthorizedTaxObservation(tx:Prisma.TransactionClient,actor:AuthenticatedUserContext,selection:Selection):Promise<TaxObservation>{
+  const {companyId,projectId,sourceKind,sourceId}=selection;
   const rows=await readRows(tx,selection);
   const row=rows[0];
   if(rows.length!==1||!row||row.id!==sourceId||row.companyId!==companyId||row.projectId!==projectId||row.currencyCode!=='THB'||row.cancelled!==false||!uuid(row.creatorId)||!exact(row.updatedAtExact)||!day(row.sourceDate)||typeof row.amount!=='string'||!/^(0|[1-9]\d{0,15})\.\d{2}$/.test(row.amount)||row.amount==='0.00')return hold();
@@ -82,15 +94,15 @@ async function readTaxObservation(tx: Prisma.TransactionClient, access: Accounti
   const actions=await tx.approvalAction.findMany({where:{approvalInstanceId:approval.id,action:'APPROVE',actionByUserId:row.approverId,approvalStep:{approvalWorkflowId:approval.approvalWorkflowId,stepNo:approval.currentStepNo}},select:{id:true,approvalInstanceId:true,actionByUserId:true,actionAt:true,actionByUser:{select:{id:true,companyId:true}}},take:2});
   const action=actions[0];
   if(actions.length!==1||!action||!uuid(action.id)||action.approvalInstanceId!==approval.id||action.actionByUserId!==row.approverId||action.actionByUser.id!==row.approverId||action.actionByUser.companyId!==companyId||action.actionAt.toISOString()!==row.approvedAtExact.slice(0,23)+'Z')return hold();
-  const allocationEvidence=sourceKind==='PAYMENT'?await readPaymentAllocationEvidence(tx,row):null;
-  const sourceRevisionId=createHash('sha256').update(JSON.stringify([allocationEvidence?'ACC05_PAYMENT_SOURCE_V2':'ACC05_SOURCE_V1',companyId,projectId,sourceKind,sourceId,row.updatedAtExact,row.approvedAtExact,row.amount,row.sourceDate,row.direction,row.supplierId,row.customerId,approval.id,approval.approvalWorkflowId,approval.currentStepNo,approval.completedAt.toISOString(),action.id,...(allocationEvidence?[allocationEvidence.pin]:[])])).digest('hex');
+  const allocationEvidence=sourceKind==='PAYMENT'?await readPaymentAllocationEvidence(tx,row,actor):null;
+  const sourceRevisionId=createHash('sha256').update(JSON.stringify([allocationEvidence?'ACC05_PAYMENT_SOURCE_V3':'ACC05_SOURCE_V1',companyId,projectId,sourceKind,sourceId,row.updatedAtExact,row.approvedAtExact,row.amount,row.sourceDate,row.direction,row.supplierId,row.customerId,approval.id,approval.approvalWorkflowId,approval.currentStepNo,approval.completedAt.toISOString(),action.id,...(allocationEvidence?[allocationEvidence.pin]:[])])).digest('hex');
   return {companyId,projectId,sourceKind,sourceId,sourceRevisionId,sourceState:'APPROVED' as const,currencyCode:'THB' as const,recordedAmount:row.amount,recordedDate:row.sourceDate,direction:row.direction,sourceApprovalCorroborated:true as const,...(allocationEvidence?{paymentAllocationEvidence:allocationEvidence}:{}),...observationLimits};
 }
 
 // Read both possible allocation tables in the same authorized transaction as
 // the selected Payment. Do not filter out a wrong Company/Project/party row;
 // the complete selected set must agree with the parent, or the whole read holds.
-async function readPaymentAllocationEvidence(tx:Prisma.TransactionClient,row:Row){
+async function readPaymentAllocationEvidence(tx:Prisma.TransactionClient,row:Row,actor:AuthenticatedUserContext){
  const {companyId,projectId,id:paymentId,direction,amount}=row;
  const counterpartyId=direction==='OUTBOUND'?row.supplierId:row.customerId;
  if((direction!=='OUTBOUND'&&direction!=='INBOUND')||!uuid(counterpartyId))return hold();
@@ -100,10 +112,23 @@ async function readPaymentAllocationEvidence(tx:Prisma.TransactionClient,row:Row
   subcontractAllocations:{take:1,select:{id:true}},
  }});
  if(!payment||payment.subcontractAllocations.length||payment.supplierAllocations.length+payment.clientAllocations.length>1000)return hold();
- const rows:TaxPaymentAllocation[]=[
+ const rawRows=[
   ...payment.supplierAllocations.map(a=>({id:a.id,paymentId:a.paymentId,kind:'SUPPLIER' as const,invoiceId:a.supplierInvoice.id,companyId:a.supplierInvoice.companyId,projectId:a.supplierInvoice.projectId,counterpartyId:a.supplierInvoice.supplierId,currencyCode:a.supplierInvoice.currencyCode,amount:a.allocatedAmount.toFixed(2),invoiceAmount:a.supplierInvoice.totalAmount.toFixed(2),invoiceState:a.supplierInvoice.state})),
   ...payment.clientAllocations.map(a=>({id:a.id,paymentId:a.paymentId,kind:'CLIENT' as const,invoiceId:a.clientInvoice.id,companyId:a.clientInvoice.companyId,projectId:a.clientInvoice.projectId,counterpartyId:a.clientInvoice.customerId,currencyCode:a.clientInvoice.currencyCode,amount:a.allocatedAmount.toFixed(2),invoiceAmount:a.clientInvoice.totalAmount.toFixed(2),invoiceState:a.clientInvoice.state})),
  ];
+ const rows:TaxPaymentAllocation[]=[];
+ for(const allocation of rawRows){
+  // Revalidate exact reciprocal approval or issued billing evidence before
+  // the allocation becomes a reviewed tax-source observation. Same total,
+  // state, and invoice ID are insufficient when the underlying revision changed.
+  if(allocation.companyId!==companyId||allocation.projectId!==projectId||allocation.counterpartyId!==counterpartyId||
+     allocation.kind!==(direction==='OUTBOUND'?'SUPPLIER':'CLIENT')||
+     !actor.permissions.includes(direction==='OUTBOUND'?'finance.ap.view':'finance.ar.view'))return hold();
+  const verified=await readAuthorizedTaxObservation(tx,actor,{fixture:'DISPOSABLE_TAX_SOURCE_ONLY',companyId,projectId,
+    sourceKind:allocation.kind==='SUPPLIER'?'SUPPLIER_INVOICE':'CLIENT_INVOICE',sourceId:allocation.invoiceId});
+  if(verified.recordedAmount!==allocation.invoiceAmount||verified.sourceState!==allocation.invoiceState)return hold();
+  rows.push({...allocation,invoiceSourceRevision:verified.sourceRevisionId});
+ }
  return taxPaymentAllocationPin({companyId,projectId,paymentId,direction,counterpartyId,amount},rows);
 }
 
