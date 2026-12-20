@@ -56,3 +56,36 @@ export function validD02DecisionTransition(before:readonly Project[],after:reado
    });
  });
 }
+
+// Match the monetary source family, not only the aggregate exposure. An
+// unrelated PO must not release capacity to make a target decision appear safe.
+type FamilyHead = Readonly<{poNumber:string;orderId:string;revisionNo:number;cancelled:boolean;currencyCode:string;lineCount:number;approvalInstanceId:string}>;
+type Commitment = Readonly<{orderId:string;revisionNo:number;projectId:string;currencyCode:string;quotationAwardId:string;line:Readonly<{id:string;amount:string;wbsId:string|null;costCodeId:string|null}>}>;
+type FamilySnapshot = Readonly<{familyHeads:readonly FamilyHead[];commitments:readonly Commitment[];affectedProjectIds:readonly string[]}>;
+export function validD02PoFamilyTransition(before:FamilySnapshot,after:FamilySnapshot,targetId:string,decision:'CANCELLATION'|'AMENDMENT_APPROVAL'):boolean {
+ const target=after.familyHeads.find(h=>h.orderId===targetId);
+ if(!targetId||!target||before.familyHeads.length!==after.familyHeads.length||
+    new Set(before.familyHeads.map(h=>h.poNumber)).size!==before.familyHeads.length||
+    new Set(after.familyHeads.map(h=>h.poNumber)).size!==after.familyHeads.length||
+    new Set(before.familyHeads.map(h=>h.orderId)).size!==before.familyHeads.length||
+    new Set(after.familyHeads.map(h=>h.orderId)).size!==after.familyHeads.length)return false;
+ const prior=before.familyHeads.find(h=>h.poNumber===target.poNumber);
+ if(!prior||prior.cancelled||prior.currencyCode!==target.currencyCode||target.currencyCode!=='THB')return false;
+ const sameRows=(a:readonly unknown[],b:readonly unknown[])=>JSON.stringify(a.map(v=>JSON.stringify(v)).sort())===JSON.stringify(b.map(v=>JSON.stringify(v)).sort());
+ if(!sameRows(before.affectedProjectIds,after.affectedProjectIds)||
+    !sameRows(before.familyHeads.filter(h=>h.poNumber!==target.poNumber),after.familyHeads.filter(h=>h.poNumber!==target.poNumber))||
+    !sameRows(before.commitments.filter(c=>c.orderId!==prior.orderId),after.commitments.filter(c=>c.orderId!==targetId)))return false;
+ const oldLines=before.commitments.filter(c=>c.orderId===prior.orderId),newLines=after.commitments.filter(c=>c.orderId===targetId);
+ if(!oldLines.length||oldLines.length!==prior.lineCount)return false;
+ if(decision==='CANCELLATION')return target.cancelled&&target.orderId===prior.orderId&&target.revisionNo===prior.revisionNo&&
+    target.approvalInstanceId===prior.approvalInstanceId&&target.lineCount===prior.lineCount&&newLines.length===0;
+ if(decision!=='AMENDMENT_APPROVAL'||target.cancelled||target.orderId===prior.orderId||target.revisionNo!==prior.revisionNo+1||
+    target.approvalInstanceId===prior.approvalInstanceId||newLines.length!==target.lineCount||!newLines.length)return false;
+ // The existing bounded D02 contract holds removed or remapped lineage;
+ // retain that rule here and tie each old award to its new revision.
+ return oldLines.every(old=>{
+   const next=newLines.find(n=>n.quotationAwardId===old.quotationAwardId);
+   return !!next&&old.projectId===next.projectId&&old.currencyCode===next.currencyCode&&
+     old.line.wbsId===next.line.wbsId&&old.line.costCodeId===next.line.costCodeId;
+ });
+}

@@ -14,9 +14,11 @@ password="$(openssl rand -hex 24)"
 executor_password="$(openssl rand -hex 24)"
 ordinary_password="$(openssl rand -hex 24)"
 rejector_password="$(openssl rand -hex 24)"
+amender_password="$(openssl rand -hex 24)"
+canceller_password="$(openssl rand -hex 24)"
 [[ "$identity" =~ ^[a-f0-9]{32}$ && "$password" =~ ^[a-f0-9]{48}$ ]] || die XP_BUDGET_MIGRATED_CI_RANDOM_HOLD
-[[ "$executor_password" =~ ^[a-f0-9]{48}$ && "$ordinary_password" =~ ^[a-f0-9]{48}$ && "$rejector_password" =~ ^[a-f0-9]{48}$ ]] || die XP_BUDGET_MIGRATED_RANDOM_HOLD
-printf '::add-mask::%s\n' "$password" "$executor_password" "$ordinary_password" "$rejector_password"
+[[ "$executor_password" =~ ^[a-f0-9]{48}$ && "$ordinary_password" =~ ^[a-f0-9]{48}$ && "$rejector_password" =~ ^[a-f0-9]{48}$ && "$amender_password" =~ ^[a-f0-9]{48}$ && "$canceller_password" =~ ^[a-f0-9]{48}$ ]] || die XP_BUDGET_MIGRATED_RANDOM_HOLD
+printf '::add-mask::%s\n' "$password" "$executor_password" "$ordinary_password" "$rejector_password" "$amender_password" "$canceller_password"
 name="erp-ci-xp-budget-$identity"
 db="erp_xp_budget_$identity"
 port=55436
@@ -92,14 +94,24 @@ install_candidate(){
 }
 install_candidate deploy/uat/xp-budget-version-store-candidate.sql b1da083fdb802874666ef97e11b8cdad37b33b87
 install_candidate deploy/uat/xp-budget-writer-guard-candidate.sql 35715855f88fcfcc78c3cfc3926696bfab441939
-docker exec -i -e PGPASSWORD="$password" "$cid" psql -X -w -v ON_ERROR_STOP=1 -v fixture_identity="$identity" -v fixture_database="$db" -v executor_password="$executor_password" -v ordinary_password="$ordinary_password" -v rejector_password="$rejector_password" -h 127.0.0.1 -p "$port" -U erp_ci -d "$db" < deploy/uat/xp-budget-migrated-executor.sql >/dev/null
+docker exec -i -e PGPASSWORD="$password" "$cid" psql -X -w -v ON_ERROR_STOP=1 -v fixture_identity="$identity" -v fixture_database="$db" -v executor_password="$executor_password" -v ordinary_password="$ordinary_password" -v rejector_password="$rejector_password" -v amender_password="$amender_password" -v canceller_password="$canceller_password" -h 127.0.0.1 -p "$port" -U erp_ci -d "$db" < deploy/uat/xp-budget-migrated-executor.sql >/dev/null
 [[ "$(sql "SELECT count(*) FROM pg_trigger WHERE tgname='xp_budget_domain_writer_guard' AND NOT tgisinternal")" == 23 ]] || die XP_BUDGET_MIGRATED_INSTALL_HOLD
 export ERP_XP_BUDGET_EXECUTOR_URL="postgresql://xp_budget_executor:$executor_password@127.0.0.1:$port/$db?schema=public"
 export ERP_XP_BUDGET_ORDINARY_URL="postgresql://xp_budget_ordinary:$ordinary_password@127.0.0.1:$port/$db?schema=public"
 export ERP_XP_BUDGET_REJECTOR_URL="postgresql://xp_budget_rejector:$rejector_password@127.0.0.1:$port/$db?schema=public"
-printf '::add-mask::%s\n' "$ERP_XP_BUDGET_EXECUTOR_URL" "$ERP_XP_BUDGET_ORDINARY_URL" "$ERP_XP_BUDGET_REJECTOR_URL"
+export ERP_XP_BUDGET_AMENDER_URL="postgresql://xp_budget_po_amender:$amender_password@127.0.0.1:$port/$db?schema=public"
+export ERP_XP_BUDGET_CANCELLER_URL="postgresql://xp_budget_po_canceller:$canceller_password@127.0.0.1:$port/$db?schema=public"
+printf '::add-mask::%s\n' "$ERP_XP_BUDGET_EXECUTOR_URL" "$ERP_XP_BUDGET_ORDINARY_URL" "$ERP_XP_BUDGET_REJECTOR_URL" "$ERP_XP_BUDGET_AMENDER_URL" "$ERP_XP_BUDGET_CANCELLER_URL"
 node deploy/uat/xp-budget-migrated-native.mjs exercise | tee "$tmp/test.log"
+grep -Fq '"status":"XP_BUDGET_MAPPED_SUBCONTRACT_REVISED_LIMIT_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_MAPPED_SUBCONTRACT_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_MIGRATED_SUBMISSION_PASS"' "$tmp/test.log" || die XP_BUDGET_MIGRATED_TEST_RECEIPT_HOLD
 
 
 grep -Fq '"supplierRejectionRelease":true' "$tmp/test.log" || die XP_BUDGET_MIGRATED_REJECTION_RECEIPT_HOLD
+
+grep -Fq '"atomicAmendmentReplacement":true' "$tmp/test.log" || die XP_BUDGET_MIGRATED_AMENDMENT_RECEIPT_HOLD
+grep -Fq '"amendmentConcurrency":true' "$tmp/test.log" || die XP_BUDGET_MIGRATED_AMENDMENT_CONCURRENCY_HOLD
+
+grep -Fq '"protectedCancellationRelease":true' "$tmp/test.log" || die XP_BUDGET_MIGRATED_CANCELLATION_RECEIPT_HOLD
+grep -Fq '"cancellationConcurrency":true' "$tmp/test.log" || die XP_BUDGET_MIGRATED_CANCELLATION_CONCURRENCY_HOLD
+grep -Fq '"cancellationRollback":true' "$tmp/test.log" || die XP_BUDGET_MIGRATED_CANCELLATION_ROLLBACK_HOLD

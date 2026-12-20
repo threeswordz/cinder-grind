@@ -21,7 +21,27 @@ test('pending PO cancellation requires exact retained approval action and review
  const input={state:'CANCELLED',cancelledBy:'checker',cancelledAt:later,reason:'Reviewed',decision:cancel,audits:[audit]};
  assert.equal(poCancellationReleases(input),true);
  for(const change of [{decision:null},{audits:[]},{audits:[audit,audit]},{reason:'Changed'},{state:'REJECTED'},{cancelledBy:'other'},{cancelledAt:t}])assert.equal(poCancellationReleases({...input,...change}),false);
- const approved={...input,state:'APPROVED',decision:null,audits:[{...audit,oldValues:{lifecycleState:'APPROVED'}}]};
+ const evidence='Supplier confirmed withdrawal of all quantities';
+ const reason='PUR10 verified Ben cancellation; supplier evidence: '+evidence;
+ const source={companyId:'company',projectId:'project',orderId:'order',poNumber:'PO1',revisionNo:2};
+ const base={...source,caseId:'00000000-0000-4000-8000-000000000001',orderUpdatedAt:t.toISOString(),makerUserId:'jai'};
+ const events=[['PROPOSE','jai','PM_PENDING',null,null],['PM_FORWARD','pm','BEN_PENDING','pm',null],['BEN_APPROVE','checker','BEN_APPROVED','pm','checker'],['FINALIZE','checker','FINALIZED','pm','checker']].map(([action,actorUserId,status,pmUserId,benUserId],i)=>({
+  id:'event-'+i,action,actorUserId,actorCompanyId:'company',newValues:{...base,status,pmUserId,benUserId,version:i+1,
+   previousEventId:i?'event-'+(i-1):null,effect:i===3?'PO_CANCELLED':'NO_PO_CHANGE',
+   ...(i===3?{poCancelled:true,financePosted:false,supplierAgreed:true,noDepositOrPenalty:true,noDeliveryOrInvoice:true,supplierAgreementEvidence:evidence}:{})}
+ }));
+ const approved={...input,state:'APPROVED',decision:null,reason,audits:[{...audit,oldValues:{lifecycleState:'APPROVED'},newValues:{...audit.newValues,cancellationReason:reason}}],reviewedCase:{...source,events}};
  assert.equal(poCancellationReleases(approved),true);
  assert.equal(poCancellationReleases({...approved,decision:cancel}),false);
+ assert.equal(poCancellationReleases({...approved,reviewedCase:undefined}),false,'generic audit cannot release an approved commitment');
+ assert.equal(poCancellationReleases({...approved,reviewedCase:{...source,events:[...events].reverse()}}),true,'explicit chain, not retrieval order');
+ for(const changed of [events.slice(0,3),[...events,events[0]],events.map((e,i)=>i===1?{...e,actorCompanyId:'foreign'}:e),
+  events.map((e,i)=>i===2?{...e,newValues:{...e.newValues,pmUserId:'wrong'}}:e),
+  events.map((e,i)=>i===3?{...e,newValues:{...e.newValues,previousEventId:'wrong'}}:e),
+  events.map((e,i)=>i===3?{...e,newValues:{...e.newValues,supplierAgreementEvidence:'Different supplier agreement'}}:e),
+  events.map((e,i)=>i===3?{...e,newValues:{...e.newValues,noDeliveryOrInvoice:false}}:e),
+  events.map((e,i)=>i===3?{...e,newValues:{...e.newValues,financePosted:true}}:e),
+  events.map(e=>({...e,newValues:{...e.newValues,orderId:'other'}})),
+  events.map(e=>({...e,newValues:{...e.newValues,caseId:'malformed'}}))])
+  assert.equal(poCancellationReleases({...approved,reviewedCase:{...source,events:changed}}),false);
 });

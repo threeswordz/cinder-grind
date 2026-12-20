@@ -1251,15 +1251,17 @@ export class PurchaseOrderService {
   // Actual final amendment approval; a non-final workflow step is rejected
   // and rolled back, as are first approvals and ambiguous family lineages.
   approveHeldXpBudgetAmendment(context:AuditContext,orderId:string,identity:string,comment?:string) {
-    return withHeldXpBudgetPoAmendmentApproval(this.prisma,this.access,context.auth,identity,
+    return withHeldXpBudgetPoAmendmentApproval(this.prisma,this.access,context.auth,identity,orderId,
       scope=>this.heldPoFamilyProjects(scope,orderId),async scope=>{
         const {tx,auth}=scope;
         const source=await tx.purchaseOrder.findFirst({where:{companyId:auth.companyId,id:orderId,scopeKind:'SINGLE_PROJECT'},
           include:{approvalInstance:true,nextRevision:{select:{id:true}}}});
         if(!source||source.revisionNo<1||source.cancelledAt||source.nextRevision||
           source.approvalInstance?.approvalState!=='SUBMITTED'||
-          !await tx.purchaseOrder.findFirst({where:{companyId:auth.companyId,poNumber:source.poNumber,
-            revisionNo:{lt:source.revisionNo},cancelledAt:null,approvalInstance:{approvalState:'APPROVED'}},select:{id:true}})){
+          !source.previousRevisionId||!await tx.purchaseOrder.findFirst({where:{id:source.previousRevisionId,companyId:auth.companyId,
+            projectId:source.projectId,poNumber:source.poNumber,scopeKind:'SINGLE_PROJECT',currencyCode:'THB',
+            revisionNo:source.revisionNo-1,cancelledAt:null,approvalInstance:{approvalState:'APPROVED',
+              companyId:auth.companyId,entityType:'PURCHASE_ORDER',entityId:source.previousRevisionId,completedAt:{not:null}}},select:{id:true}})){
           throw new ConflictException({code:'XP_BUDGET_AMENDMENT_SOURCE_HOLD'});
         }
         const result=await this.decideXpInTransaction(context,orderId,'APPROVE',comment,scope);

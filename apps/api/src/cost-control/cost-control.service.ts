@@ -854,14 +854,14 @@ export class CostControlService {
   }
 
   /** Owned XP-04 lane: reuse the identical detailed report on the fenced tx. */
-  async readHeldBudgetCategoryExposure(tx: Prisma.TransactionClient, auth: AuthenticatedUserContext, projectId: string) {
+  async readHeldBudgetCategoryExposure(tx: Prisma.TransactionClient, auth: AuthenticatedUserContext, projectId: string, approvedOrderIds?: readonly string[]) {
     if (process.env.NODE_ENV !== 'test' || !auth.permissions.includes('budget.cost.full_view')) {
       throw new Error('XP_BUDGET_COST_EXPOSURE_HOLD');
     }
-    return this.readProjectCostControl(tx, auth, projectId, {});
+    return this.readProjectCostControl(tx, auth, projectId, {}, approvedOrderIds);
   }
 
-  private async readProjectCostControl(db: Prisma.TransactionClient, auth: AuthenticatedUserContext, projectId: string, filters: CostControlFilters) {
+  private async readProjectCostControl(db: Prisma.TransactionClient, auth: AuthenticatedUserContext, projectId: string, filters: CostControlFilters, heldApprovedOrderIds?: readonly string[]) {
     assertCostReportDisclosure(auth);
     await this.access.assertAccess(auth, projectId, db);
 
@@ -951,8 +951,7 @@ export class CostControlService {
       db.purchaseOrder.findMany({
         where: {
           companyId: auth.companyId,
-          scopeKind: 'SINGLE_PROJECT',
-          projectId,
+          ...(heldApprovedOrderIds === undefined ? { scopeKind: 'SINGLE_PROJECT' as const, projectId } : { id: { in: [...heldApprovedOrderIds] } }),
           approvalInstance: {
             is: { approvalState: 'APPROVED' },
           },
@@ -960,6 +959,8 @@ export class CostControlService {
         select: {
           id: true,
           poNumber: true,
+          scopeKind: true,
+          projectId: true,
           currencyCode: true,
           revisionNo: true,
           cancelledAt: true,
@@ -970,6 +971,8 @@ export class CostControlService {
               wbsId: true,
               costCodeId: true,
               quotationAwardId: true,
+              allocationCompanyId: true,
+              allocationProjectId: true,
             },
           },
         },
@@ -1232,7 +1235,12 @@ export class CostControlService {
     );
 
     const currentPurchaseOrders =
-      selectCurrentApprovedPurchaseOrders(approvedPurchaseOrders);
+      selectCurrentApprovedPurchaseOrders(approvedPurchaseOrders).map(order => ({
+        ...order,
+        lines: heldApprovedOrderIds === undefined ? order.lines : order.lines.filter(line =>
+          order.scopeKind === 'SINGLE_PROJECT' ? order.projectId === projectId :
+          line.allocationCompanyId === auth.companyId && line.allocationProjectId === projectId),
+      }));
     let procurementCommitted = new Prisma.Decimal(0);
     for (const order of currentPurchaseOrders) {
       this.assertBaseCurrency('Procurement commitment', order.currencyCode, company.baseCurrencyCode);

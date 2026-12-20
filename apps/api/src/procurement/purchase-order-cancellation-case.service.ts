@@ -317,7 +317,7 @@ export class PurchaseOrderCancellationCaseService {
   finalizeHeldXpBudget(context:Context,orderId:string,expectedVersion:number,expectedPreviousEventId:string,
     attestation:CancellationAttestation,identity:string) {
     this.assertFinalizationInput(expectedVersion,expectedPreviousEventId,attestation);
-    return withHeldXpBudgetPoCancellation(this.prisma,this.access,context.auth,identity,
+    return withHeldXpBudgetPoCancellation(this.prisma,this.access,context.auth,identity,orderId,
       scope=>this.orders.heldPoFamilyProjects(scope,orderId),
       async ({tx,auth})=>{
         const result=await this.finalizeInTransaction({...context,auth},orderId,expectedVersion,expectedPreviousEventId,attestation,tx);

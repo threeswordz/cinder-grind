@@ -3,7 +3,7 @@
 // migrated disposable DB and the dedicated executor can enter the lane.
 import { ForbiddenException } from '@nestjs/common';
 import { CostControlService, sumCostControlDecimals } from '../cost-control/cost-control.service';
-import { validD02DecisionTransition } from './xp-budget-decision-transition';
+import { validD02DecisionTransition, validD02PoFamilyTransition } from './xp-budget-decision-transition';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead, type XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
@@ -11,6 +11,7 @@ import { ProjectAccessService } from '../projects/project-access.service';
 import { enforceD02AfterHeldSubmission } from './xp-budget-d02-reservation';
 import { readXpBudgetSources } from './xp-budget-source-reader';
 import { summarizeXpBudgetSources } from './xp-budget-source-totals';
+import { discoverXpBudgetProjectClosure } from './xp-budget-project-closure';
 import { openHeldBudgetWriterScope } from './xp-budget-writer-scope';
 
 type SubmissionCommand = 'finance.client_invoice.submit' | 'finance.supplier_invoice.submit' | 'procurement.po.submit';
@@ -45,20 +46,20 @@ export function withHeldXpBudgetSupplierRejection<T>(
 // are intentionally not provisioned by the existing submission/rejector ACL.
 export function withHeldXpBudgetPoAmendmentApproval<T>(
  prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,
- identity:string,discover:Discover,approve:Effect<T>,
+ identity:string,orderId:string,discover:Discover,approve:Effect<T>,
 ) {
- return withHeldXpBudgetMutation(prisma,access,request,identity,'procurement.po.approve',discover,approve);
+ return withHeldXpBudgetMutation(prisma,access,request,identity,'procurement.po.approve',discover,approve,orderId);
 }
 export function withHeldXpBudgetPoCancellation<T>(
  prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,
- identity:string,discover:Discover,cancel:Effect<T>,
+ identity:string,orderId:string,discover:Discover,cancel:Effect<T>,
 ) {
- return withHeldXpBudgetMutation(prisma,access,request,identity,'procurement.po.cancel',discover,cancel);
+ return withHeldXpBudgetMutation(prisma,access,request,identity,'procurement.po.cancel',discover,cancel,orderId);
 }
 
 async function withHeldXpBudgetMutation<T>(
   prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,
-  identity:string,command:Command,discover:Discover,effect:Effect<T>,
+  identity:string,command:Command,discover:Discover,effect:Effect<T>,targetOrderId?:string,
 ) {
   if (process.env.NODE_ENV !== 'test' || !/^[a-f0-9]{32}$/.test(identity)) hold();
   return withXpAuthorityRead(prisma, request, async scope => {
@@ -83,7 +84,10 @@ async function withHeldXpBudgetMutation<T>(
       row.role !== requiredRole || row.session !== row.role || row.marker !== identity ||
       row.version !== '170011' || row.safe !== true ||
       !auth.permissions.includes(command) || !auth.permissions.includes('budget.cost.full_view')) hold();
-    const ids = Object.freeze([...(await discover(scope))].sort());
+    const ids = await discoverXpBudgetProjectClosure(scope, await discover(scope), async id=>{
+      await access.assertAccess(auth,id,tx);
+      if(!await tx.project.findFirst({where:{id,companyId:auth.companyId,isActive:true},select:{id:true}}))hold();
+    });
     const checkScope = async (_tx: typeof tx, projects: readonly string[]) => {
       if (_tx !== tx || !projects.length) return false;
       for (const id of projects) {
@@ -104,40 +108,45 @@ async function withHeldXpBudgetMutation<T>(
       // The existing Cost Control calculation is the canonical source for
       // recognized actual and remaining commitments. Reuse it under precisely
       // the same transaction and locked project set; never infer spendability.
-      // Its current approved semantics explicitly omit consolidated orders.
-      const headIds = snapshot.familyHeads.map(h => h.orderId);
-      const heads = await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,id:{in:headIds}},select:{id:true,scopeKind:true}});
-      if (heads.length !== headIds.length || heads.some(h => h.scopeKind !== 'SINGLE_PROJECT')) hold();
-      const report = await new CostControlService(prisma, access).readHeldBudgetCostExposure(tx, auth, locked);
-      if (report.length !== locked.length) hold();
-      const costExposure = locked.map(projectId => {
-        const row = report.find(r=>r.projectId===projectId);
+      // All approved source families must be inside the same locked scope.
+      // Only the internal report receives exact selected approved head IDs;
+      // the ordinary UI/portfolio query remains unchanged.
+      const costExposure = await Promise.all(locked.map(async projectId => {
+        const row = await new CostControlService(prisma, access).readHeldBudgetCategoryExposure(tx, auth, projectId,
+          snapshot.familyHeads.map(h=>h.orderId));
         const source = totals.projects.find(r=>r.projectId===projectId);
-        if (!row || !source || row.baseCurrencyCode !== 'THB' || !row.budgetBaseline.current ||
+        if (!source || row.baseCurrencyCode !== 'THB' || !row.budgetBaseline.current ||
             !row.totals.revisedBudget.eq(source.approvedBudgetLineTotal) ||
-            !row.procurementCommitted.eq(source.approvedPoLineTotal)) return hold();
-        const actualPlusRemaining = sumCostControlDecimals([row.totals.actualCost,row.totals.remainingCommitment]);
+            !row.totals.committedCost.procurement.eq(source.approvedPoLineTotal)) return hold();
+        const actualPlusRemaining = sumCostControlDecimals([row.totals.actualCost.total,row.totals.remainingCommitment.total]);
         const unconsumedBaseline = sumCostControlDecimals([row.totals.revisedBudget,actualPlusRemaining.negated()]);
         return {projectId,currencyCode:'THB' as const,revisedBudget:row.totals.revisedBudget.toFixed(),
-          recognizedActual:row.totals.actualCost.toFixed(),remainingCommitment:row.totals.remainingCommitment.toFixed(),
+          recognizedActual:row.totals.actualCost.total.toFixed(),remainingCommitment:row.totals.remainingCommitment.total.toFixed(),
           actualPlusRemaining:actualPlusRemaining.toFixed(),unconsumedBaseline:unconsumedBaseline.toFixed(),
           forecastCost:row.totals.forecastCost.toFixed(),forecastVariance:row.totals.variance.toFixed(),
           spendAdmission:false as const};
-      });
+      }));
       return { affectedProjectIds: affected, value: {...totals,costExposure} };
     });
-    const readReservations=()=>Promise.all(ids.map(async projectId => {
-      const snapshot = await readXpBudgetSources(scope, ids, checkScope);
-      const report = await new CostControlService(prisma, access).readHeldBudgetCategoryExposure(tx, auth, projectId);
-      return enforceD02AfterHeldSubmission(scope, snapshot, report, projectId);
-    }));
-    const beforeReservationEvidence=decision?await readReservations():[];
+    const readReservations=async()=>{
+      const snapshot=await readXpBudgetSources(scope,ids,checkScope);
+      const evidence=await Promise.all(ids.map(async projectId=>{
+        const report=await new CostControlService(prisma,access).readHeldBudgetCategoryExposure(tx,auth,projectId,snapshot.familyHeads.map(h=>h.orderId));
+        return enforceD02AfterHeldSubmission(scope,snapshot,report,projectId);
+      }));
+      return {snapshot,evidence};
+    };
+    const before=decision?await readReservations():null;
+    const beforeReservationEvidence=before?.evidence??[];
     const result = await effect(scope);
     // Both numerical and domain evidence are read after the real mutation;
     // an invalid terminal decision, new exposure, or changed budget rolls
     // back the approval/cancellation, audit, CAS and writer scope together.
-    const reservationEvidence = command === 'finance.client_invoice.submit' ? [] : await readReservations();
+    const after=command==='finance.client_invoice.submit'?null:await readReservations();
+    const reservationEvidence=after?.evidence??[];
     if(decision&&!validD02DecisionTransition(beforeReservationEvidence,reservationEvidence,decision))hold();
+    if((decision==='CANCELLATION'||decision==='AMENDMENT_APPROVAL')&&
+       (!before||!after||!targetOrderId||!validD02PoFamilyTransition(before.snapshot,after.snapshot,targetOrderId,decision)))hold();
     return { result, budgetEvidence: receipt.evidence, beforeReservationEvidence, reservationEvidence, transactionId: receipt.transactionId,
       writerFenceOpened: true as const, completeBudgetAvailability: false as const, runtimeAdmission: false as const };
   });
