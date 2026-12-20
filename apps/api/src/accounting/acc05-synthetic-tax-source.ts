@@ -152,20 +152,22 @@ export async function readSyntheticCancelledPaymentEvidence(prisma:AccountingRea
  return accountingReadTransaction(prisma,async tx=>{
   const actor=await accountingReadActor(tx,auth,'finance.payment.view');
   await access.assertAccess(actor,selected.projectId,tx);
-  const historical=await readAuthorizedTaxObservation(tx,actor,selected,prior.paymentUpdatedAtExact);
-  if(historical.sourceRevisionId!==prior.sourceRevisionId||historical.recordedAmount!==prior.recordedAmount||
-   historical.recordedDate!==prior.recordedDate||historical.direction!==prior.direction||
-   JSON.stringify(historical.paymentAllocationEvidence)!==JSON.stringify(prior.paymentAllocationEvidence))return hold();
   const cancelled=await tx.payment.findFirst({where:{id:selected.sourceId,companyId:selected.companyId,projectId:selected.projectId,state:'CANCELLED'},
    select:{id:true,cancelledByUserId:true,cancelledAt:true,cancellationReason:true,approvedAt:true}});
   if(!cancelled||!uuid(cancelled.cancelledByUserId)||!cancelled.cancelledAt||!cancelled.approvedAt||
    cancelled.cancelledAt<cancelled.approvedAt||Date.parse(prior.paymentUpdatedAtExact!.slice(0,23)+'Z')>cancelled.cancelledAt.getTime()||
    !cancelled.cancellationReason)return hold();
   const audits=await tx.auditLog.findMany({where:{companyId:selected.companyId,entityType:'PAYMENT',entityId:selected.sourceId,action:'CANCEL'},
-   take:2,select:{id:true,actorUserId:true,newValues:true,occurredAt:true}});
-  const audit=audits[0],values=audit?.newValues;
+   take:2,select:{id:true,actorUserId:true,oldValues:true,newValues:true,occurredAt:true}});
+  const audit=audits[0],values=audit?.newValues,old=audit?.oldValues;
   if(audits.length!==1||!audit||!uuid(audit.id)||audit.actorUserId!==cancelled.cancelledByUserId||
-   !values||typeof values!=='object'||Array.isArray(values)||values.reason!==cancelled.cancellationReason)return hold();
+   !values||typeof values!=='object'||Array.isArray(values)||values.reason!==cancelled.cancellationReason||
+   !old||typeof old!=='object'||Array.isArray(old)||old.state!=='APPROVED'||
+   old.updatedAtExact!==prior.paymentUpdatedAtExact)return hold();
+  const historical=await readAuthorizedTaxObservation(tx,actor,selected,old.updatedAtExact);
+  if(historical.sourceRevisionId!==prior.sourceRevisionId||historical.recordedAmount!==prior.recordedAmount||
+   historical.recordedDate!==prior.recordedDate||historical.direction!==prior.direction||
+   JSON.stringify(historical.paymentAllocationEvidence)!==JSON.stringify(prior.paymentAllocationEvidence))return hold();
   const allocation=historical.paymentAllocationEvidence!;
   const cancellationPin=createHash('sha256').update(JSON.stringify(['ACC05_CANCELLED_PAYMENT_EVIDENCE_V1',selected.companyId,
    selected.projectId,selected.sourceId,prior.sourceRevisionId,allocation.pin,cancelled.cancelledAt.toISOString(),

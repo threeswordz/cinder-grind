@@ -3136,6 +3136,9 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
        assert.equal(evidence.allocationPin,exactAllocationPin.pin);
        assert.equal(evidence.retainedRecordedAllocatedAmount,'60.00');
        assert.equal(evidence.recordedActiveAllocationAmount,'0.00');
+       const retainedCancellation=await prisma.auditLog.findFirstOrThrow({where:{companyId:company.id,entityType:'PAYMENT',entityId:winningPayment.id,action:'CANCEL'}});
+       assert.deepEqual(retainedCancellation.oldValues,{state:'APPROVED',updatedAtExact:wht.source.paymentUpdatedAtExact});
+       await assert.rejects(()=>readSyntheticCancelledPaymentEvidence(prisma,access,taxMakerAuth,taxSelection,{...wht.source,paymentUpdatedAtExact:'2026-10-03T00:00:00.000000Z'}),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
        assert.equal(evidence.taxAdjustmentAuthorized,false);assert.equal(evidence.bankReversalVerified,false);
        await assert.rejects(()=>readSyntheticCancelledPaymentEvidence(prisma,access,taxMakerAuth,taxSelection,{...wht.source,sourceRevisionId:'0'.repeat(64)}),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
        await assert.rejects(()=>readSyntheticCancelledPaymentEvidence(prisma,access,taxMakerAuth,{...taxSelection,projectId:otherProject.id},wht.source),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
