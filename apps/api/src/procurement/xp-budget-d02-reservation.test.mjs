@@ -54,3 +54,26 @@ test('actual before/after reservation reader exchanges only the approved amendme
   assert.equal(validD02DecisionTransition([before],[after],'AMENDMENT_APPROVAL'),true);
  }
 });
+
+test('approved cancellation releases an unconsumed commitment only with complete reciprocal PUR10 case',async()=>{
+ const f=fixture();
+ // Independent unconsumed PO; recognized actual remains outside this family.
+ f.invoices.splice(0,f.invoices.length);f.invoice('b','APPROVED',20);f.invoice('p','SUBMITTED',15);
+ f.report.totals.actualCost.total=D(20);f.report.dimensionBreakdown[0].actualCost.total=D(20);
+ f.report.totals.remainingCommitment.total=D(120);f.report.dimensionBreakdown[0].remainingCommitment.total=D(120);
+ const before=await f.run();assert.equal(before.exposure,'155');
+ const supplierAgreementEvidence='Supplier confirmed withdrawal';
+ const reason='PUR10 verified Ben cancellation; supplier evidence: '+supplierAgreementEvidence;
+ Object.assign(f.orders[0],{cancelledAt:now,cancelledByUserId:'checker',cancellationReason:reason});
+ f.snapshot.familyHeads[0].cancelled=true;f.snapshot.commitments=[];
+ f.report.totals.remainingCommitment.total=D(0);f.report.dimensionBreakdown[0].remainingCommitment.total=D(0);
+ const audit={actorUserId:'checker',oldValues:{lifecycleState:'APPROVED'},newValues:{lifecycleState:'CANCELLED',cancelledAt:now.toISOString(),cancellationReason:reason}};
+ const source={companyId:'c',projectId:'p',orderId:'po',poNumber:'P1',revisionNo:1,caseId:'case',orderUpdatedAt:now.toISOString(),makerUserId:'jai'};
+ const events=[['PROPOSE','jai','PM_PENDING',null,null],['PM_FORWARD','pm','BEN_PENDING','pm',null],['BEN_APPROVE','checker','BEN_APPROVED','pm','checker'],['FINALIZE','checker','FINALIZED','pm','checker']].map(([action,actorUserId,status,pmUserId,benUserId],i)=>({id:'e'+i,action,actorUserId,actorUser:{companyId:'c'},newValues:{...source,status,pmUserId,benUserId,version:i+1,previousEventId:i?'e'+(i-1):null,effect:i===3?'PO_CANCELLED':'NO_PO_CHANGE',...(i===3?{poCancelled:true,financePosted:false,supplierAgreed:true,noDepositOrPenalty:true,noDeliveryOrInvoice:true,supplierAgreementEvidence}:{})}}));
+ let caseRows=[];
+ f.tx.auditLog.findMany=async({where})=>where.entityType==='PURCHASE_ORDER'?[audit]:caseRows;
+ await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','cancellation evidence'));
+ caseRows=events;const after=await f.run();assert.equal(after.remainingCommitment,'0');assert.equal(after.recognizedActual,'20');assert.equal(after.pendingReservation,'15');assert.equal(after.exposure,'35');assert.equal(validD02DecisionTransition([before],[after],'CANCELLATION'),true);
+ caseRows=events.map((e,i)=>i===3?{...e,newValues:{...e.newValues,projectId:'other'}}:e);
+ await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','cancellation evidence'));
+});

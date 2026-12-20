@@ -102,8 +102,15 @@ export async function enforceD02AfterHeldSubmission(
       const decision=state==='CANCELLED'?await terminalDecision(tx,order.approvalInstance!,order.submittedByUserId,'CANCEL'):null;
       const audits=await tx.auditLog.findMany({where:{companyId,entityType:'PURCHASE_ORDER',entityId:order.id,action:'CANCEL'},take:2,
         select:{actorUserId:true,oldValues:true,newValues:true}});
+      const caseEvents=state==='APPROVED'?await tx.auditLog.findMany({
+        where:{companyId,entityType:'PURCHASE_ORDER_CANCELLATION',entityId:order.id},take:5,
+        select:{id:true,action:true,actorUserId:true,actorUser:{select:{companyId:true}},newValues:true},
+      }):[];
       if(!poCancellationReleases({state:state!,cancelledBy:order.cancelledByUserId,cancelledAt:order.cancelledAt,
-        reason:order.cancellationReason,decision,audits}))hold('Missing or contradictory reviewed PO cancellation evidence.');
+        reason:order.cancellationReason,decision,audits,reviewedCase:{companyId,projectId,orderId:order.id,
+          poNumber:order.poNumber,revisionNo:order.revisionNo,events:caseEvents.map(e=>({
+            id:e.id,action:e.action,actorUserId:e.actorUserId,actorCompanyId:e.actorUser.companyId,newValues:e.newValues,
+          }))}}))hold('Missing or contradictory reviewed PO cancellation evidence.');
       continue;
     }
     if(state==='CANCELLED')hold('Cancelled approval without a cancelled order.');

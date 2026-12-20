@@ -1,5 +1,5 @@
 -- Owned migrated fixture only. Not a migration or retained ERP grant.
--- Invoke with psql -v fixture_identity -v executor_password -v ordinary_password -v rejector_password -v amender_password.
+-- Invoke with psql -v fixture_identity -v executor_password -v ordinary_password -v rejector_password -v amender_password -v canceller_password.
 BEGIN;
 SELECT set_config('xp_budget_fixture.expected_identity', :'fixture_identity', true);
 DO $guard$
@@ -17,10 +17,11 @@ CREATE ROLE xp_budget_executor LOGIN PASSWORD :'executor_password' NOSUPERUSER N
 CREATE ROLE xp_budget_rejector LOGIN PASSWORD :'rejector_password' NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS NOREPLICATION;
 CREATE ROLE xp_budget_ordinary LOGIN PASSWORD :'ordinary_password' NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS NOREPLICATION;
 CREATE ROLE xp_budget_po_amender LOGIN PASSWORD :'amender_password' NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS NOREPLICATION;
+CREATE ROLE xp_budget_po_canceller LOGIN PASSWORD :'canceller_password' NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS NOREPLICATION;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE CONNECT,TEMPORARY ON DATABASE :"fixture_database" FROM PUBLIC;
-GRANT CONNECT ON DATABASE :"fixture_database" TO xp_budget_executor,xp_budget_ordinary,xp_budget_rejector,xp_budget_po_amender;
-GRANT USAGE ON SCHEMA public TO xp_budget_executor,xp_budget_ordinary,xp_budget_rejector,xp_budget_po_amender;
+GRANT CONNECT ON DATABASE :"fixture_database" TO xp_budget_executor,xp_budget_ordinary,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller;
+GRANT USAGE ON SCHEMA public TO xp_budget_executor,xp_budget_ordinary,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller;
 -- Neither role owns tables, is a member of the other role, or may provision roles.
 -- Ordinary connections have no protected writer or CAS/scope EXECUTE grants.
 GRANT SELECT ON public.client_invoices,public.supplier_invoices,public.purchase_orders,public.approval_instances TO xp_budget_ordinary;
@@ -29,7 +30,7 @@ GRANT SELECT ON public.client_invoices,public.supplier_invoices,public.purchase_
 GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid),
  public.xp_project_budget_version_read(uuid,uuid),
  public.xp_project_budget_version_advance(uuid,uuid,bigint),
- public.xp_budget_writer_scope_open(uuid,uuid[]) TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender;
+ public.xp_budget_writer_scope_open(uuid,uuid[]) TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller;
 GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,
  public.user_roles,public.role_permissions,public.permissions,public.employees,
  public.projects,public.project_members,public.customers,public.suppliers,
@@ -44,7 +45,7 @@ GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,
  public.subcontract_agreements,public.subcontract_variations,public.subcontract_certifications,public.subcontract_work_orders,
  public.payments,public.supplier_payment_allocations,public.subcontract_payment_allocations,
  public.direct_cost_postings,public.project_variations,public.cost_forecasts,public.cost_forecast_lines
- TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender;
+ TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller;
 -- Only submission columns, not general status/amount/approval decision edits.
 GRANT UPDATE (approval_instance_id,submitted_by_user_id,submitted_at,currency_code,updated_at)
  ON public.purchase_orders TO xp_budget_executor;
@@ -56,12 +57,12 @@ GRANT INSERT ON public.approval_instances,public.audit_logs,public.finance_actio
 -- PostgreSQL requires UPDATE on at least one column for that lock. No actual
 -- mutation is permitted: a row trigger below denies even no-op DML by this
 -- login. Do not broaden source fields or skip the existing provenance check.
-GRANT UPDATE (updated_at) ON public.companies,public.projects,public.supplier_quotations TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender;
-GRANT UPDATE (selected_at) ON public.quotation_awards TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender;
+GRANT UPDATE (updated_at) ON public.companies,public.projects,public.supplier_quotations TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller;
+GRANT UPDATE (selected_at) ON public.quotation_awards TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller;
 CREATE FUNCTION public.xp_budget_lock_only_reject() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog AS $guard$
 BEGIN
- IF session_user IN ('xp_budget_executor','xp_budget_rejector','xp_budget_po_amender') THEN
+ IF session_user IN ('xp_budget_executor','xp_budget_rejector','xp_budget_po_amender','xp_budget_po_canceller') THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_LOCK_ONLY_SOURCE_HOLD';
  END IF;
  RETURN NEW;
@@ -367,6 +368,67 @@ $amend$;
 CREATE CONSTRAINT TRIGGER xp_budget_amendment_reciprocal AFTER INSERT ON public.approval_actions
  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.xp_budget_amendment_reciprocal();
 REVOKE ALL ON FUNCTION public.xp_budget_amendment_target(uuid),public.xp_budget_amendment_shape(),public.xp_budget_amendment_reciprocal() FROM PUBLIC;
+-- Fixed isolated PUR10 finalization principal. No approval-state, amount,
+-- Finance, receipt, workflow, settings or ordinary user mutation privileges.
+GRANT SELECT (id,company_id,setting_key,setting_value) ON public.system_settings TO xp_budget_po_canceller;
+GRANT SELECT (id,company_id,purchase_order_id) ON public.receiving_deliveries TO xp_budget_po_canceller;
+GRANT UPDATE (cancelled_by_user_id,cancelled_at,cancellation_reason,updated_at) ON public.purchase_orders TO xp_budget_po_canceller;
+GRANT INSERT ON public.audit_logs TO xp_budget_po_canceller;
+CREATE FUNCTION public.xp_budget_cancellation_shape() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $cancel$
+BEGIN
+ IF session_user<>'xp_budget_po_canceller' THEN RETURN NEW; END IF;
+ IF TG_TABLE_NAME='purchase_orders' THEN
+   IF OLD.cancelled_at IS NOT NULL OR OLD.cancelled_by_user_id IS NOT NULL OR OLD.cancellation_reason IS NOT NULL
+     OR NEW.cancelled_at IS NULL OR NEW.cancelled_by_user_id IS NULL OR NEW.cancellation_reason IS NULL
+     OR OLD.scope_kind<>'SINGLE_PROJECT' OR OLD.currency_code<>'THB'
+     OR NOT EXISTS(SELECT 1 FROM public.approval_instances a WHERE a.id=OLD.approval_instance_id AND a.entity_id=OLD.id AND a.company_id=OLD.company_id AND a.entity_type='PURCHASE_ORDER' AND a.approval_state='APPROVED')
+     OR EXISTS(SELECT 1 FROM public.purchase_orders p WHERE p.company_id=OLD.company_id AND p.po_number=OLD.po_number AND p.revision_no>OLD.revision_no)
+     OR EXISTS(SELECT 1 FROM public.purchase_orders p JOIN public.goods_receipts gr ON gr.purchase_order_id=p.id WHERE p.company_id=OLD.company_id AND p.po_number=OLD.po_number)
+     OR EXISTS(SELECT 1 FROM public.purchase_orders p JOIN public.receiving_deliveries d ON d.purchase_order_id=p.id WHERE p.company_id=OLD.company_id AND p.po_number=OLD.po_number)
+     OR EXISTS(SELECT 1 FROM public.purchase_orders p JOIN public.purchase_order_lines l ON l.purchase_order_id=p.id JOIN public.supplier_invoice_items i ON i.purchase_order_line_id=l.id WHERE p.company_id=OLD.company_id AND p.po_number=OLD.po_number)
+     OR NOT EXISTS(SELECT 1 FROM public.audit_logs ben JOIN public.system_settings s ON s.company_id=ben.company_id AND s.setting_key='PUR10_NAMED_ACTORS_V1'
+       WHERE ben.company_id=OLD.company_id AND ben.entity_type='PURCHASE_ORDER_CANCELLATION' AND ben.entity_id=OLD.id AND ben.action='BEN_APPROVE'
+        AND ben.actor_user_id=NEW.cancelled_by_user_id AND s.setting_value->>'ben'=ben.actor_user_id::text
+        AND ben.new_values->>'status'='BEN_APPROVED' AND ben.new_values->>'orderId'=OLD.id::text
+        AND (ben.new_values->>'orderUpdatedAt')::timestamptz=date_trunc('milliseconds',OLD.updated_at))
+   THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_CANCELLATION_SHAPE_HOLD'; END IF;
+ ELSIF TG_TABLE_NAME='audit_logs' THEN
+   IF NOT ((NEW.entity_type='PURCHASE_ORDER' AND NEW.action='CANCEL') OR (NEW.entity_type='PURCHASE_ORDER_CANCELLATION' AND NEW.action='FINALIZE'))
+    OR NOT EXISTS(SELECT 1 FROM public.purchase_orders p WHERE p.id=NEW.entity_id AND p.company_id=NEW.company_id
+      AND p.cancelled_at IS NOT NULL AND p.cancelled_by_user_id=NEW.actor_user_id AND p.xmin=pg_current_xact_id()::xid)
+   THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_CANCELLATION_SHAPE_HOLD'; END IF;
+ ELSE RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_CANCELLATION_SHAPE_HOLD'; END IF;
+ RETURN NEW;
+END;
+$cancel$;
+CREATE TRIGGER xp_budget_cancellation_shape BEFORE UPDATE ON public.purchase_orders
+ FOR EACH ROW EXECUTE FUNCTION public.xp_budget_cancellation_shape();
+CREATE TRIGGER xp_budget_cancellation_shape BEFORE INSERT ON public.audit_logs
+ FOR EACH ROW EXECUTE FUNCTION public.xp_budget_cancellation_shape();
+CREATE FUNCTION public.xp_budget_cancellation_reciprocal() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $cancel$
+BEGIN
+ IF session_user<>'xp_budget_po_canceller' THEN RETURN NULL; END IF;
+ IF (SELECT count(*) FROM public.audit_logs a WHERE a.company_id=NEW.company_id AND a.entity_id=NEW.id AND a.actor_user_id=NEW.cancelled_by_user_id AND a.entity_type='PURCHASE_ORDER' AND a.action='CANCEL' AND a.xmin=pg_current_xact_id()::xid AND a.old_values->>'lifecycleState'='APPROVED' AND a.new_values->>'lifecycleState'='CANCELLED' AND (a.new_values->>'cancelledAt')::timestamptz=NEW.cancelled_at AND a.new_values->>'cancellationReason'=NEW.cancellation_reason)<>1
+ OR (SELECT count(*) FROM public.audit_logs f JOIN public.audit_logs b ON b.id::text=f.new_values->>'previousEventId' AND b.company_id=f.company_id AND b.entity_id=f.entity_id AND b.entity_type='PURCHASE_ORDER_CANCELLATION' AND b.action='BEN_APPROVE'
+  WHERE f.company_id=NEW.company_id AND f.entity_id=NEW.id AND f.entity_type='PURCHASE_ORDER_CANCELLATION' AND f.action='FINALIZE' AND f.actor_user_id=NEW.cancelled_by_user_id AND b.actor_user_id=f.actor_user_id AND f.xmin=pg_current_xact_id()::xid
+   AND f.new_values->>'status'='FINALIZED' AND f.new_values->>'caseId'=b.new_values->>'caseId'
+   AND f.new_values->>'orderId'=NEW.id::text AND f.new_values->>'companyId'=NEW.company_id::text AND f.new_values->>'projectId'=NEW.project_id::text
+   AND f.new_values->>'poNumber'=NEW.po_number AND (f.new_values->>'revisionNo')::int=NEW.revision_no
+   AND f.new_values->>'version'='4' AND b.new_values->>'version'='3'
+   AND f.new_values->>'makerUserId'=b.new_values->>'makerUserId' AND f.new_values->>'pmUserId'=b.new_values->>'pmUserId' AND f.new_values->>'benUserId'=b.new_values->>'benUserId'
+   AND f.new_values->>'orderUpdatedAt'=b.new_values->>'orderUpdatedAt' AND f.new_values->>'effect'='PO_CANCELLED'
+   AND f.new_values->'poCancelled'='true'::jsonb AND f.new_values->'financePosted'='false'::jsonb AND f.new_values->'supplierAgreed'='true'::jsonb
+   AND f.new_values->'noDepositOrPenalty'='true'::jsonb AND f.new_values->'noDeliveryOrInvoice'='true'::jsonb
+   AND NEW.cancellation_reason='PUR10 verified Ben cancellation; supplier evidence: '||(f.new_values->>'supplierAgreementEvidence'))<>1
+ THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_CANCELLATION_RECIPROCAL_HOLD'; END IF;
+ RETURN NULL;
+END;
+$cancel$;
+CREATE CONSTRAINT TRIGGER xp_budget_cancellation_reciprocal AFTER UPDATE ON public.purchase_orders
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.xp_budget_cancellation_reciprocal();
+REVOKE ALL ON FUNCTION public.xp_budget_cancellation_shape(),public.xp_budget_cancellation_reciprocal() FROM PUBLIC;
 DO $acl$
 BEGIN
  IF has_function_privilege('xp_budget_ordinary','public.xp_project_budget_version_advance(uuid,uuid,bigint)','EXECUTE')
@@ -433,6 +495,18 @@ BEGIN
     IS DISTINCT FROM ARRAY['approval_instance_id','body_digest','created_at','created_by_user_id','id','issue_id','mode','sequence','workflow_digest']::text[]
  OR has_table_privilege('xp_budget_po_amender','public.xp_project_budget_versions','INSERT,UPDATE,DELETE,TRUNCATE')
  OR has_table_privilege('xp_budget_po_amender','public.xp_budget_writer_scopes','INSERT,UPDATE,DELETE,TRUNCATE')
+ OR EXISTS(SELECT 1 FROM unnest(ARRAY['xp_budget_ordinary','xp_budget_executor','xp_budget_rejector','xp_budget_po_amender']) AS r(role) WHERE pg_has_role(r.role,'xp_budget_po_canceller','MEMBER') OR pg_has_role('xp_budget_po_canceller',r.role,'MEMBER'))
+ OR has_table_privilege('xp_budget_po_canceller','public.purchase_orders','INSERT,UPDATE,DELETE,TRUNCATE')
+ OR (SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a WHERE a.attrelid='public.purchase_orders'::regclass AND a.attnum>0 AND NOT a.attisdropped AND has_column_privilege('xp_budget_po_canceller',a.attrelid,a.attnum,'UPDATE')) IS DISTINCT FROM ARRAY['cancellation_reason','cancelled_at','cancelled_by_user_id','updated_at']::text[]
+ OR has_any_column_privilege('xp_budget_po_canceller','public.purchase_order_lines','INSERT,UPDATE')
+ OR has_any_column_privilege('xp_budget_po_canceller','public.approval_instances','INSERT,UPDATE')
+ OR has_any_column_privilege('xp_budget_po_canceller','public.approval_actions','INSERT,UPDATE')
+ OR has_any_column_privilege('xp_budget_po_canceller','public.supplier_invoices','INSERT,UPDATE')
+ OR has_any_column_privilege('xp_budget_po_canceller','public.goods_receipts','INSERT,UPDATE')
+ OR has_any_column_privilege('xp_budget_po_canceller','public.system_settings','INSERT,UPDATE')
+ OR has_table_privilege('xp_budget_po_canceller','public.audit_logs','UPDATE,DELETE,TRUNCATE')
+ OR has_table_privilege('xp_budget_po_canceller','public.xp_budget_writer_scopes','INSERT,UPDATE,DELETE,TRUNCATE')
+ OR has_table_privilege('xp_budget_po_canceller','public.xp_project_budget_versions','INSERT,UPDATE,DELETE,TRUNCATE')
  THEN RAISE EXCEPTION 'XP_BUDGET_EXECUTOR_ACL_HOLD'; END IF;
 END;
 $acl$;

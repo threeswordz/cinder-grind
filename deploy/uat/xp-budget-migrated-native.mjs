@@ -10,6 +10,7 @@ const { receivingFixture } = require('./dist/inventory/receiving-test-fixture.js
 const { FinanceService } = require('./dist/finance/finance.service.js');
 const { ClientInvoiceService } = require('./dist/finance/client-invoice.service.js');
 const { PurchaseOrderService } = require('./dist/procurement/purchase-order.service.js');
+const { PurchaseOrderCancellationCaseService } = require('./dist/procurement/purchase-order-cancellation-case.service.js');
 const { BudgetService } = require('./dist/budget/budget.service.js');
 const { ApprovalService } = require('./dist/approval/approval.service.js');
 const { AuditService } = require('./dist/audit/audit.service.js');
@@ -41,8 +42,9 @@ const dbIdentity=async (db,role)=>{
 function services(db){
   const access=new ProjectAccessService(db,new ProjectScopeService(new AuthorizationService()));
   const audit=new AuditService(db),approvals=new ApprovalService(db),numbers=new NumberSequenceService(db);
-  return {supplierFinance:new FinanceService(db,access,approvals,audit,numbers),finance:new ClientInvoiceService(db,access,approvals,audit,numbers),
-    po:new PurchaseOrderService(db,access,audit,approvals,numbers),
+  const po=new PurchaseOrderService(db,access,audit,approvals,numbers);
+  return {cancellation:new PurchaseOrderCancellationCaseService(db,access,po),supplierFinance:new FinanceService(db,access,approvals,audit,numbers),finance:new ClientInvoiceService(db,access,approvals,audit,numbers),
+    po,
     budget:new BudgetService(db,access,audit,approvals,numbers), approvals};
 }
 const ctx=auth=>({auth});
@@ -67,7 +69,13 @@ try {
     await owner.rolePermission.create({data:{roleId:f.outsider.role.id,permissionId:poApprovePermission.id}});
     await owner.rolePermission.createMany({data:[... [f.buyer,f.outsider,f.buyerChecker].map(a=>({roleId:a.role.id,permissionId:rejectionPermission.id})),
       {roleId:f.buyerChecker.role.id,permissionId:costPermission.id}],skipDuplicates:true});
-    const buyer=await f.sessions.resolve(f.buyer.session.sessionToken);assert.ok(buyer);
+    // Isolated named actors only, never retained ERP grants.
+    for(const [actor,roleCode] of [[f.buyer,'PROCUREMENT_OFFICER'],[f.pm,'PROJECT_MANAGER'],[f.buyerChecker,'MANAGEMENT']])
+      await owner.role.update({where:{id:actor.role.id},data:{roleCode}});
+    const viewPermission=await owner.permission.findUniqueOrThrow({where:{permissionCode:'procurement.po.view'}});
+    await owner.rolePermission.create({data:{roleId:f.pm.role.id,permissionId:viewPermission.id}});
+    await owner.systemSetting.create({data:{companyId:f.company.id,settingKey:'PUR10_NAMED_ACTORS_V1',settingValue:{jai:f.buyer.user.id,khaimook:f.pm.user.id,ben:f.buyerChecker.user.id}}});
+    const buyer=await f.sessions.resolve(f.buyer.session.sessionToken);const reviewedChecker=await f.sessions.resolve(f.buyerChecker.session.sessionToken);assert.ok(buyer&&reviewedChecker);
     const customer=await owner.customer.findFirstOrThrow({where:{companyId:f.company.id}});
     const workflow=async(type)=>owner.approvalWorkflow.create({data:{companyId:f.company.id,workflowCode:'XP-'+type,workflowName:'Synthetic '+type,entityType:type,
       steps:{create:[{stepNo:1,stepName:'Independent approval',requiredApprovals:1,stepRoles:{create:[{roleId:f.buyerChecker.role.id}]}}]}}});
@@ -83,7 +91,7 @@ try {
       quantity:new Prisma.Decimal(50),rate:new Prisma.Decimal(10),uomId:f.uom.id,wbsId:wbs.id,costCodeId:other.id,sortOrder:2});
     const revision=await budget.createRevisionDraft(ctx(buyer),f.project.id,'Synthetic source only');
     await budget.submitRevision(ctx(buyer),revision.id,bw.workflowCode);
-    await budget.approveRevision(ctx(f.buyerChecker.auth),revision.id,'Independent synthetic approval');
+    await budget.approveRevision(ctx(reviewedChecker),revision.id,'Independent synthetic approval');
     const b=await owner.budgetRevision.findUniqueOrThrow({where:{id:revision.id},include:{approvalInstance:true}});
     assert.equal(b.currencyCode,'THB');assert.equal(b.approvalInstance.approvalState,'APPROVED');
     const approvedLine=await owner.purchaseOrderLine.findFirstOrThrow({where:{purchaseOrderId:f.po.id}});
@@ -92,7 +100,7 @@ try {
         {description:'Linked recognized actual',amount:new Prisma.Decimal(30),purchaseOrderLineId:approvedLine.id,wbsId:wbs.id,costCodeId:f.costCode.id},
         {description:'Independent recognized actual',amount:new Prisma.Decimal(20),wbsId:wbs.id,costCodeId:f.costCode.id}]});
     await supplierFinance.submit(ctx(buyer),actual.id,sw.workflowCode,randomUUID());
-    await supplierFinance.approve(ctx(f.buyerChecker.auth),actual.id,randomUUID(),'Independent synthetic supplier actual');
+    await supplierFinance.approve(ctx(reviewedChecker),actual.id,randomUUID(),'Independent synthetic supplier actual');
     const supplier=await supplierFinance.createInvoice(ctx(buyer),f.project.id,{supplierId:f.supplier.id,supplierReference:'XP-SYN-PENDING',
       invoiceDate:new Date('2026-12-17'),createKey:randomUUID(),lines:[{description:'Pending independent expense',amount:new Prisma.Decimal(15),wbsId:wbs.id,costCodeId:f.costCode.id}]});
     const extra=async(reference,amount,dimensions,link={})=>supplierFinance.createInvoice(ctx(buyer),f.project.id,{supplierId:f.supplier.id,supplierReference:reference,invoiceDate:new Date('2026-12-17'),createKey:randomUUID(),lines:[{description:reference,amount:new Prisma.Decimal(amount),...dimensions,...link}]});
@@ -105,7 +113,7 @@ try {
     // label: the protected reader corroborates the exact approval action.
     const rejectedHistory=await extra('XP-D02-REJECTED-HISTORY',400,mapped);
     await supplierFinance.submit(ctx(buyer),rejectedHistory.id,sw.workflowCode,randomUUID());
-    await supplierFinance.reject(ctx(f.buyerChecker.auth),rejectedHistory.id,randomUUID(),'Independent synthetic rejection');
+    await supplierFinance.reject(ctx(reviewedChecker),rejectedHistory.id,randomUUID(),'Independent synthetic rejection');
     const linkedPending=await extra('XP-D02-LINKED',25,mapped,{purchaseOrderLineId:approvedLine.id});
     // Persist a linked reservation on the financially locked PO; its remaining commitment covers it.
     await supplierFinance.submit(ctx(buyer),linkedPending.id,sw.workflowCode,randomUUID());
@@ -118,7 +126,7 @@ try {
     const line=await f.procurement.createLine(ctx(buyer),pr.id,{lineType:'MATERIAL',materialId:f.material.id,
       quantity:new Prisma.Decimal(10),uomId:f.uom.id,wbsId:wbs.id,costCodeId:f.costCode.id,requiredOnSite:later});
     await f.procurement.submitRequest(ctx(buyer),pr.id,f.prWorkflow.workflowCode);
-    await f.procurement.approveRequest(ctx(f.buyerChecker.auth),pr.id,'Independent demand approval');
+    await f.procurement.approveRequest(ctx(reviewedChecker),pr.id,'Independent demand approval');
     const rfq=await f.sourcing.createRfq(ctx(buyer),f.project.id,{closingDate:later,lines:[{purchaseRequestLineId:line.id,quantity:new Prisma.Decimal(10)}]});
     await f.sourcing.inviteSupplier(ctx(buyer),rfq.id,f.supplier.id);
     const quote=await f.sourcing.createQuotation(ctx(buyer),rfq.id,f.supplier.id,{quotationDate:today,supplierReference:'XP-REV-Q'});
@@ -129,7 +137,7 @@ try {
     await f.orders.updateOrder(ctx(buyer),eligible.id,{discountAmount:new Prisma.Decimal(0),freightAmount:new Prisma.Decimal(0),
       additionalChargeAmount:new Prisma.Decimal(0),vatRatePercent:new Prisma.Decimal(0)});
     await f.orders.submit(ctx(buyer),eligible.id,f.poWorkflow.workflowCode);
-    await f.orders.approve(ctx(f.buyerChecker.auth),eligible.id,'Independent revision PO approval');
+    await f.orders.approve(ctx(reviewedChecker),eligible.id,'Independent revision PO approval');
     const draft=await f.orders.revise(ctx(buyer),eligible.id,'Synthetic revision');
     const draftLine=await owner.purchaseOrderLine.findFirstOrThrow({where:{purchaseOrderId:draft.id}});
     await f.orders.updateLine(ctx(buyer),draftLine.id,{quantity:new Prisma.Decimal(8)});
@@ -140,7 +148,7 @@ try {
     const invoice=await finance.create(ctx(buyer),f.project.id,{customerId:customer.id,invoiceDate:new Date('2026-12-17'),
       createKey:randomUUID(),lines:[{description:'Synthetic invoice',amount:new Prisma.Decimal(50)}]});
     writeFileSync(evidenceFile,JSON.stringify({buyerSession:f.buyer.session.sessionToken,checkerSession:f.buyerChecker.session.sessionToken,
-      outsiderSession:f.outsider.session.sessionToken,company:f.company.id,project:f.project.id,unassigned:f.unassigned.id,
+      outsiderSession:f.outsider.session.sessionToken,pmSession:f.pm.session.sessionToken,company:f.company.id,project:f.project.id,unassigned:f.unassigned.id,
       originalPo:eligible.id,po:draft.id,invoice:invoice.id,supplier:supplier.id,categoryOver:categoryOver.id,projectOver:projectOver.id,unmapped:unmapped.id,rejectedHistory:rejectedHistory.id,linkedPending:linkedPending.id,missingBudget:missingBudget.id,poWorkflow:f.poWorkflow.workflowCode,invoiceWorkflow:fw.workflowCode,supplierWorkflow:sw.workflowCode}),{mode:0o600});
     console.log('XP_BUDGET_MIGRATED_SEED_PASS');
   } else {
@@ -150,7 +158,8 @@ try {
     const ordinary=connection('xp_budget_ordinary',process.env.ERP_XP_BUDGET_ORDINARY_URL);
     const rejector=connection('xp_budget_rejector',process.env.ERP_XP_BUDGET_REJECTOR_URL);
     const amender=connection('xp_budget_po_amender',process.env.ERP_XP_BUDGET_AMENDER_URL);
-    clients.push(executor,ordinary,rejector,amender);await dbIdentity(amender,'xp_budget_po_amender');await dbIdentity(executor,'xp_budget_executor');await dbIdentity(ordinary,'xp_budget_ordinary');await dbIdentity(rejector,'xp_budget_rejector');
+    const canceller=connection('xp_budget_po_canceller',process.env.ERP_XP_BUDGET_CANCELLER_URL);
+    clients.push(executor,ordinary,rejector,amender,canceller);await dbIdentity(canceller,'xp_budget_po_canceller');await dbIdentity(amender,'xp_budget_po_amender');await dbIdentity(executor,'xp_budget_executor');await dbIdentity(ordinary,'xp_budget_ordinary');await dbIdentity(rejector,'xp_budget_rejector');
     const buyer=await new SessionService(owner).resolve(e.buyerSession);
     const outsider=await new SessionService(owner).resolve(e.outsiderSession);assert.ok(buyer&&outsider);
     const checker=await new SessionService(owner).resolve(e.checkerSession);assert.ok(checker);
@@ -380,7 +389,48 @@ try {
       err=>err.getResponse?.()?.code==='XP_BUDGET_AMENDMENT_SOURCE_HOLD');
     assert.equal(await version(),v+5n);assert.equal(await receipts(),n+5);
     assert.equal(await owner.approvalAction.count({where:{approvalInstanceId:current.approvalInstanceId,action:'APPROVE'}}),actionCount+1);
+    // The amended latest approved PO has no invoices/receipts. Carry the
+    // genuine independent PUR10 decisions into the protected finalizer.
+    const pm=await new SessionService(owner).resolve(e.pmSession);assert.ok(pm);
+    const caseService=services(owner).cancellation;
+    const proposal=await caseService.transition(ctx(buyer),e.po,'PROPOSE',0,null,'Supplier confirmed cancellation request');
+    const forwarded=await caseService.transition(ctx(pm),e.po,'PM_FORWARD',proposal.version,proposal.expectedPreviousEventId,'Independent site check; nothing delivered');
+    const approved=await caseService.transition(ctx(checker),e.po,'BEN_APPROVE',forwarded.version,forwarded.expectedPreviousEventId,'Independent management approval');
+    const attestation={supplierAgreementEvidence:'Confirmed supplier withdrawal of all remaining items',supplierAgreed:true,noDepositOrPenalty:true,noDeliveryOrInvoice:true};
+    const protectedCase=services(canceller).cancellation;
+    await denied(tx(executor,t=>t.$executeRawUnsafe('SET ROLE xp_budget_po_canceller')));
+    await denied(tx(amender,t=>t.$executeRawUnsafe('SET ROLE xp_budget_po_canceller')));
+    await denied(tx(canceller,t=>t.$executeRaw`UPDATE purchase_order_lines SET quantity=999 WHERE purchase_order_id=${e.po}::uuid`));
+    await denied(tx(canceller,t=>t.$executeRaw`UPDATE approval_instances SET approval_state='REJECTED' WHERE id=${current.approvalInstanceId}::uuid`));
+    // Genuine scope and Ben review are insufficient without reciprocal
+    // same-transaction source and finalization audits.
+    await assert.rejects(tx(canceller,async t=>{
+      await t.$queryRaw`SELECT * FROM xp_project_budget_version_advance(${e.company}::uuid,${e.project}::uuid,${v+5n})`;
+      await t.$queryRaw`SELECT * FROM xp_budget_writer_scope_open(${e.company}::uuid,ARRAY[${e.project}::uuid])`;
+      await t.$executeRaw`UPDATE purchase_orders SET cancelled_at=now(),cancelled_by_user_id=${checker.userId}::uuid,cancellation_reason='Unpaired raw cancellation' WHERE id=${e.po}::uuid`;
+    }),/XP_BUDGET_CANCELLATION_RECIPROCAL_HOLD/);
+    await assert.rejects(protectedCase.finalizeHeldXpBudget(ctx(buyer),e.po,approved.version,approved.expectedPreviousEventId,attestation,identity));
+    await assert.rejects(async()=>protectedCase.finalizeHeldXpBudget(ctx(checker),e.po,approved.version,approved.expectedPreviousEventId,{...attestation,noDeliveryOrInvoice:false},identity),err=>err.getResponse?.()?.code==='PUR10_EXPLICIT_BEN_SUPPLIER_AND_NO_EXCEPTION_ATTESTATION_REQUIRED');
+    await assert.rejects(protectedCase.finalizeHeldXpBudget(ctx(checker),e.po,approved.version,randomUUID(),attestation,identity));
+    assert.equal(await version(),v+5n);assert.equal(await receipts(),n+5);
+    assert.equal((await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.po}})).cancelledAt,null);
+    assert.equal(await owner.auditLog.count({where:{entityId:e.po,entityType:'PURCHASE_ORDER_CANCELLATION'}}),3);
+    const cancelRace=await Promise.allSettled([1,2].map(()=>protectedCase.finalizeHeldXpBudget(ctx(checker),e.po,approved.version,approved.expectedPreviousEventId,attestation,identity)));
+    const cancelWinners=cancelRace.filter(r=>r.status==='fulfilled');assert.equal(cancelWinners.length,1,JSON.stringify(cancelRace.filter(r=>r.status==='rejected').map(r=>String(r.reason))));
+    assert.equal(cancelRace.filter(r=>r.status==='rejected').length,1);
+    const cancelled=cancelWinners[0].value;
+    assert.equal(cancelled.result.status,'FINALIZED');assert.equal(cancelled.result.poCancelled,true);assert.equal(cancelled.result.financePosted,false);
+    assert.equal(cancelled.beforeReservationEvidence[0].remainingCommitment,'186');assert.equal(cancelled.reservationEvidence[0].remainingCommitment,'90');
+    assert.equal(cancelled.reservationEvidence[0].recognizedActual,'50');assert.equal(cancelled.reservationEvidence[0].pendingReservation,'0');assert.equal(cancelled.reservationEvidence[0].exposure,'140');
+    assert.equal(cancelled.runtimeAdmission,false);
+    assert.equal((await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.po},include:{approvalInstance:true}})).approvalInstance.approvalState,'APPROVED');
+    assert.equal((await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.originalPo}})).cancelledAt,null);
+    assert.equal(await owner.auditLog.count({where:{entityId:e.po,entityType:'PURCHASE_ORDER_CANCELLATION',action:'FINALIZE'}}),1);
+    assert.equal(await owner.auditLog.count({where:{entityId:e.po,entityType:'PURCHASE_ORDER',action:'CANCEL'}}),1);
+    assert.equal(await version(),v+6n);assert.equal(await receipts(),n+6);
+    await assert.rejects(protectedCase.finalizeHeldXpBudget(ctx(checker),e.po,approved.version,approved.expectedPreviousEventId,attestation,identity));
+    assert.equal(await version(),v+6n);assert.equal(await receipts(),n+6);
     assert.equal(await owner.glJournal.count(),0);assert.equal(await owner.payment.count(),0);
-    console.log(JSON.stringify({status:'XP_BUDGET_MIGRATED_SUBMISSION_PASS',migrations:migrations[0].n,finance:true,supplierInvoice:true,costExposure:true,d02BoundedReservation:true,categoryAndProjectDenial:true,linkedNoDoubleCount:true,supplierRejectionRelease:true,rejectionRollback:true,atomicAmendmentReplacement:true,amendmentConcurrency:true,procurement:true,sharedApproval:true,protectedOrdinaryDenials:true,rollback:true,completeBudgetAvailability:false,runtimeAdmission:false,productionAuthorized:false}));
+    console.log(JSON.stringify({status:'XP_BUDGET_MIGRATED_SUBMISSION_PASS',migrations:migrations[0].n,finance:true,supplierInvoice:true,costExposure:true,d02BoundedReservation:true,categoryAndProjectDenial:true,linkedNoDoubleCount:true,supplierRejectionRelease:true,rejectionRollback:true,atomicAmendmentReplacement:true,amendmentConcurrency:true,protectedCancellationRelease:true,cancellationConcurrency:true,cancellationRollback:true,procurement:true,sharedApproval:true,protectedOrdinaryDenials:true,rollback:true,completeBudgetAvailability:false,runtimeAdmission:false,productionAuthorized:false}));
   }
 } finally { await Promise.all(clients.map(db=>db.$disconnect())); }
