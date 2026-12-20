@@ -410,7 +410,9 @@ CREATE FUNCTION public.xp_budget_cancellation_reciprocal() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $cancel$
 BEGIN
  IF session_user<>'xp_budget_po_canceller' THEN RETURN NULL; END IF;
- IF (SELECT count(*) FROM public.audit_logs a WHERE a.company_id=NEW.company_id AND a.entity_id=NEW.id AND a.actor_user_id=NEW.cancelled_by_user_id AND a.entity_type='PURCHASE_ORDER' AND a.action='CANCEL' AND a.xmin=pg_current_xact_id()::xid AND a.old_values->>'lifecycleState'='APPROVED' AND a.new_values->>'lifecycleState'='CANCELLED' AND (a.new_values->>'cancelledAt')::timestamptz=NEW.cancelled_at AND a.new_values->>'cancellationReason'=NEW.cancellation_reason)<>1
+ IF (SELECT count(*) FROM public.audit_logs a WHERE a.company_id=NEW.company_id AND a.entity_id=NEW.id AND a.entity_type='PURCHASE_ORDER' AND a.action='CANCEL')<>1
+ OR (SELECT count(*) FROM public.audit_logs a WHERE a.company_id=NEW.company_id AND a.entity_id=NEW.id AND a.entity_type='PURCHASE_ORDER_CANCELLATION' AND a.action='FINALIZE')<>1
+ OR (SELECT count(*) FROM public.audit_logs a WHERE a.company_id=NEW.company_id AND a.entity_id=NEW.id AND a.actor_user_id=NEW.cancelled_by_user_id AND a.entity_type='PURCHASE_ORDER' AND a.action='CANCEL' AND a.xmin=pg_current_xact_id()::xid AND a.old_values->>'lifecycleState'='APPROVED' AND a.new_values->>'lifecycleState'='CANCELLED' AND (a.new_values->>'cancelledAt')::timestamptz=NEW.cancelled_at AND a.new_values->>'cancellationReason'=NEW.cancellation_reason)<>1
  OR (SELECT count(*) FROM public.audit_logs f JOIN public.audit_logs b ON b.id::text=f.new_values->>'previousEventId' AND b.company_id=f.company_id AND b.entity_id=f.entity_id AND b.entity_type='PURCHASE_ORDER_CANCELLATION' AND b.action='BEN_APPROVE'
   WHERE f.company_id=NEW.company_id AND f.entity_id=NEW.id AND f.entity_type='PURCHASE_ORDER_CANCELLATION' AND f.action='FINALIZE' AND f.actor_user_id=NEW.cancelled_by_user_id AND b.actor_user_id=f.actor_user_id AND f.xmin=pg_current_xact_id()::xid
    AND f.new_values->>'status'='FINALIZED' AND f.new_values->>'caseId'=b.new_values->>'caseId'
@@ -504,6 +506,9 @@ BEGIN
  OR has_any_column_privilege('xp_budget_po_canceller','public.supplier_invoices','INSERT,UPDATE')
  OR has_any_column_privilege('xp_budget_po_canceller','public.goods_receipts','INSERT,UPDATE')
  OR has_any_column_privilege('xp_budget_po_canceller','public.system_settings','INSERT,UPDATE')
+ OR has_any_column_privilege('xp_budget_po_canceller','public.receiving_deliveries','INSERT,UPDATE')
+ OR has_table_privilege('xp_budget_po_canceller','public.receiving_deliveries','SELECT,DELETE,TRUNCATE')
+ OR (SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a WHERE a.attrelid='public.receiving_deliveries'::regclass AND a.attnum>0 AND NOT a.attisdropped AND has_column_privilege('xp_budget_po_canceller',a.attrelid,a.attnum,'SELECT')) IS DISTINCT FROM ARRAY['company_id','id','purchase_order_id']::text[]
  OR has_table_privilege('xp_budget_po_canceller','public.audit_logs','UPDATE,DELETE,TRUNCATE')
  OR has_table_privilege('xp_budget_po_canceller','public.xp_budget_writer_scopes','INSERT,UPDATE,DELETE,TRUNCATE')
  OR has_table_privilege('xp_budget_po_canceller','public.xp_project_budget_versions','INSERT,UPDATE,DELETE,TRUNCATE')

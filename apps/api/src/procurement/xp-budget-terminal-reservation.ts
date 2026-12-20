@@ -6,6 +6,7 @@ type Terminal = Readonly<{ companyId: string; entityType: string; workflowId: st
   completedAt: Date | null; action: 'REJECT' | 'CANCEL'; makerId: string | null;
   decisions: readonly Decision[] }>;
 const time = (d: unknown) => d instanceof Date && Number.isFinite(d.getTime()) ? d.getTime() : NaN;
+const uuid = (value:unknown):value is string=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
 export function terminalReservationDecision(input: Terminal): Decision | null {
   const d = input.decisions[0];
@@ -59,8 +60,8 @@ function reviewedCancellationMatches(input: ReviewedCancellation | undefined,
         typeof values!=='object' || Array.isArray(values)) return false;
     const v=values as Record<string,unknown>;
     if (index===0) {caseId=v.caseId; reviewedAt=v.orderUpdatedAt;}
-    if (typeof caseId!=='string' || !caseId || typeof reviewedAt!=='string' ||
-        !Number.isFinite(Date.parse(reviewedAt)) || Date.parse(reviewedAt)>time(cancelledAt) ||
+    if (!uuid(caseId) || typeof reviewedAt!=='string' ||
+        !Number.isFinite(Date.parse(reviewedAt)) || new Date(reviewedAt).toISOString()!==reviewedAt || Date.parse(reviewedAt)>time(cancelledAt) ||
         v.caseId!==caseId || v.orderUpdatedAt!==reviewedAt || v.companyId!==input.companyId ||
         v.projectId!==input.projectId || v.orderId!==input.orderId || v.poNumber!==input.poNumber ||
         v.revisionNo!==input.revisionNo || v.version!==index+1 || v.previousEventId!==previous ||

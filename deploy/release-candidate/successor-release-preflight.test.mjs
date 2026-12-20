@@ -801,10 +801,10 @@ const successorReviewBlobs = {
   'deploy/release-candidate/fm02-legacy-preflight.test.mjs': 'bf2b3b63c232a90e785f28d6aac3909b1cc552b4',
   'deploy/uat/xp-budget-migrated-native-ci.sh': '16eef61a39ba361344bc72d4608ba9d722143508',
   'deploy/uat/xp-budget-migrated-native.mjs': 'd60ad10d67b282ccbccf5cc7b458b6cfdac2b2c6',
-  'deploy/uat/xp-budget-migrated-executor.sql': 'af1ffd902815665c971f6d81a13ccf2ea6591aa0',
+  'deploy/uat/xp-budget-migrated-executor.sql': 'fdcd256eee12b6396e703242c51a8fa2d76e7613',
   'apps/api/src/procurement/xp-budget-held-submission.ts': '0694b6343a2647fe6542b09a4c9b87225639b0b7',
   'apps/api/src/procurement/xp-budget-d02-reservation.ts': '058860342bfc0de3c83e5c4abba228b566efcfcd',
-  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': '8667a075efbf0c8859a19a7b9d89b76648b4a6ce',
+  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': '24997cf52a82294311d6cbb3eb147e8e09d0c02f',
   'apps/api/src/procurement/purchase-order.service.ts': '28b34c7661183cc10a7e2090833eeab57be9c124',
   '.github/workflows/validate.yml': 'b64bf52e34863585f10798a9d737e38ea70dedcf',
   'apps/api/src/procurement/xp-budget-writer-scope.ts': 'c23a49e45b17f0e9c275b08f769ecc40ca7b2eb9',
@@ -896,8 +896,8 @@ const successorReviewBlobs = {
   'apps/api/src/procurement/purchase-order-cancellation-case.service.ts': '45a139511bdd637e6fd64d050cf0cea1e02953a1',
   'apps/api/src/procurement/xp-budget-decision-transition.test.mjs': '25996997c1ae6480079c2afab57f7a9ca67bf1ad',
   'apps/api/src/procurement/xp-budget-decision-transition.ts': '5f2a1b2570b843bcd43b4ec8b8d873f65cffb2e3',
-  'apps/api/src/procurement/xp-budget-terminal-reservation.test.mjs': 'efa178db7319de978b4faa36df3236118d238ddc',
-  'apps/api/src/procurement/xp-budget-terminal-reservation.ts': '87c4b3a2bca152b191c24764d3a318bfc6ca117d',
+  'apps/api/src/procurement/xp-budget-terminal-reservation.test.mjs': '8f497ad29bbc8cd30b29cafe77b3c1f05bdfda9a',
+  'apps/api/src/procurement/xp-budget-terminal-reservation.ts': '020324e542b95a8008233779c728c7cf494a44b5',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

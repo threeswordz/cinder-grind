@@ -68,7 +68,7 @@ test('approved cancellation releases an unconsumed commitment only with complete
  f.snapshot.familyHeads[0].cancelled=true;f.snapshot.commitments=[];
  f.report.totals.remainingCommitment.total=D(0);f.report.dimensionBreakdown[0].remainingCommitment.total=D(0);
  const audit={actorUserId:'checker',oldValues:{lifecycleState:'APPROVED'},newValues:{lifecycleState:'CANCELLED',cancelledAt:now.toISOString(),cancellationReason:reason}};
- const source={companyId:'c',projectId:'p',orderId:'po',poNumber:'P1',revisionNo:1,caseId:'case',orderUpdatedAt:now.toISOString(),makerUserId:'jai'};
+ const source={companyId:'c',projectId:'p',orderId:'po',poNumber:'P1',revisionNo:1,caseId:'00000000-0000-4000-8000-000000000001',orderUpdatedAt:now.toISOString(),makerUserId:'jai'};
  const events=[['PROPOSE','jai','PM_PENDING',null,null],['PM_FORWARD','pm','BEN_PENDING','pm',null],['BEN_APPROVE','checker','BEN_APPROVED','pm','checker'],['FINALIZE','checker','FINALIZED','pm','checker']].map(([action,actorUserId,status,pmUserId,benUserId],i)=>({id:'e'+i,action,actorUserId,actorUser:{companyId:'c'},newValues:{...source,status,pmUserId,benUserId,version:i+1,previousEventId:i?'e'+(i-1):null,effect:i===3?'PO_CANCELLED':'NO_PO_CHANGE',...(i===3?{poCancelled:true,financePosted:false,supplierAgreed:true,noDepositOrPenalty:true,noDeliveryOrInvoice:true,supplierAgreementEvidence}:{})}}));
  let caseRows=[];
  f.tx.auditLog.findMany=async({where})=>where.entityType==='PURCHASE_ORDER'?[audit]:caseRows;

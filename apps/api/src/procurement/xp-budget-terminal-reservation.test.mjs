@@ -24,7 +24,7 @@ test('pending PO cancellation requires exact retained approval action and review
  const evidence='Supplier confirmed withdrawal of all quantities';
  const reason='PUR10 verified Ben cancellation; supplier evidence: '+evidence;
  const source={companyId:'company',projectId:'project',orderId:'order',poNumber:'PO1',revisionNo:2};
- const base={...source,caseId:'case',orderUpdatedAt:t.toISOString(),makerUserId:'jai'};
+ const base={...source,caseId:'00000000-0000-4000-8000-000000000001',orderUpdatedAt:t.toISOString(),makerUserId:'jai'};
  const events=[['PROPOSE','jai','PM_PENDING',null,null],['PM_FORWARD','pm','BEN_PENDING','pm',null],['BEN_APPROVE','checker','BEN_APPROVED','pm','checker'],['FINALIZE','checker','FINALIZED','pm','checker']].map(([action,actorUserId,status,pmUserId,benUserId],i)=>({
   id:'event-'+i,action,actorUserId,actorCompanyId:'company',newValues:{...base,status,pmUserId,benUserId,version:i+1,
    previousEventId:i?'event-'+(i-1):null,effect:i===3?'PO_CANCELLED':'NO_PO_CHANGE',
@@ -41,6 +41,7 @@ test('pending PO cancellation requires exact retained approval action and review
   events.map((e,i)=>i===3?{...e,newValues:{...e.newValues,supplierAgreementEvidence:'Different supplier agreement'}}:e),
   events.map((e,i)=>i===3?{...e,newValues:{...e.newValues,noDeliveryOrInvoice:false}}:e),
   events.map((e,i)=>i===3?{...e,newValues:{...e.newValues,financePosted:true}}:e),
-  events.map(e=>({...e,newValues:{...e.newValues,orderId:'other'}}))])
+  events.map(e=>({...e,newValues:{...e.newValues,orderId:'other'}})),
+  events.map(e=>({...e,newValues:{...e.newValues,caseId:'malformed'}}))])
   assert.equal(poCancellationReleases({...approved,reviewedCase:{...source,events:changed}}),false);
 });
