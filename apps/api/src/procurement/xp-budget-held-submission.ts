@@ -3,7 +3,7 @@
 // migrated disposable DB and the dedicated executor can enter the lane.
 import { ForbiddenException } from '@nestjs/common';
 import { CostControlService, sumCostControlDecimals } from '../cost-control/cost-control.service';
-import { validD02DecisionTransition } from './xp-budget-decision-transition';
+import { validD02DecisionTransition, validD02PoFamilyTransition } from './xp-budget-decision-transition';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead, type XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
@@ -45,20 +45,20 @@ export function withHeldXpBudgetSupplierRejection<T>(
 // are intentionally not provisioned by the existing submission/rejector ACL.
 export function withHeldXpBudgetPoAmendmentApproval<T>(
  prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,
- identity:string,discover:Discover,approve:Effect<T>,
+ identity:string,orderId:string,discover:Discover,approve:Effect<T>,
 ) {
- return withHeldXpBudgetMutation(prisma,access,request,identity,'procurement.po.approve',discover,approve);
+ return withHeldXpBudgetMutation(prisma,access,request,identity,'procurement.po.approve',discover,approve,orderId);
 }
 export function withHeldXpBudgetPoCancellation<T>(
  prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,
- identity:string,discover:Discover,cancel:Effect<T>,
+ identity:string,orderId:string,discover:Discover,cancel:Effect<T>,
 ) {
- return withHeldXpBudgetMutation(prisma,access,request,identity,'procurement.po.cancel',discover,cancel);
+ return withHeldXpBudgetMutation(prisma,access,request,identity,'procurement.po.cancel',discover,cancel,orderId);
 }
 
 async function withHeldXpBudgetMutation<T>(
   prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,
-  identity:string,command:Command,discover:Discover,effect:Effect<T>,
+  identity:string,command:Command,discover:Discover,effect:Effect<T>,targetOrderId?:string,
 ) {
   if (process.env.NODE_ENV !== 'test' || !/^[a-f0-9]{32}$/.test(identity)) hold();
   return withXpAuthorityRead(prisma, request, async scope => {
@@ -126,18 +126,25 @@ async function withHeldXpBudgetMutation<T>(
       });
       return { affectedProjectIds: affected, value: {...totals,costExposure} };
     });
-    const readReservations=()=>Promise.all(ids.map(async projectId => {
-      const snapshot = await readXpBudgetSources(scope, ids, checkScope);
-      const report = await new CostControlService(prisma, access).readHeldBudgetCategoryExposure(tx, auth, projectId);
-      return enforceD02AfterHeldSubmission(scope, snapshot, report, projectId);
-    }));
-    const beforeReservationEvidence=decision?await readReservations():[];
+    const readReservations=async()=>{
+      const snapshot=await readXpBudgetSources(scope,ids,checkScope);
+      const evidence=await Promise.all(ids.map(async projectId=>{
+        const report=await new CostControlService(prisma,access).readHeldBudgetCategoryExposure(tx,auth,projectId);
+        return enforceD02AfterHeldSubmission(scope,snapshot,report,projectId);
+      }));
+      return {snapshot,evidence};
+    };
+    const before=decision?await readReservations():null;
+    const beforeReservationEvidence=before?.evidence??[];
     const result = await effect(scope);
     // Both numerical and domain evidence are read after the real mutation;
     // an invalid terminal decision, new exposure, or changed budget rolls
     // back the approval/cancellation, audit, CAS and writer scope together.
-    const reservationEvidence = command === 'finance.client_invoice.submit' ? [] : await readReservations();
+    const after=command==='finance.client_invoice.submit'?null:await readReservations();
+    const reservationEvidence=after?.evidence??[];
     if(decision&&!validD02DecisionTransition(beforeReservationEvidence,reservationEvidence,decision))hold();
+    if((decision==='CANCELLATION'||decision==='AMENDMENT_APPROVAL')&&
+       (!before||!after||!targetOrderId||!validD02PoFamilyTransition(before.snapshot,after.snapshot,targetOrderId,decision)))hold();
     return { result, budgetEvidence: receipt.evidence, beforeReservationEvidence, reservationEvidence, transactionId: receipt.transactionId,
       writerFenceOpened: true as const, completeBudgetAvailability: false as const, runtimeAdmission: false as const };
   });

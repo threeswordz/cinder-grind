@@ -43,3 +43,29 @@ test('internally inconsistent totals or omitted category exposure cannot authori
  const over=project(exposure('90','20'));
  assert.equal(valid([over],[after],'CANCELLATION'),false);
 });
+
+import {validD02PoFamilyTransition as family} from './xp-budget-decision-transition.ts';
+const head=(poNumber,orderId,revisionNo,cancelled=false)=>({poNumber,orderId,revisionNo,cancelled,currencyCode:'THB',lineCount:1,approvalInstanceId:'approval-'+orderId});
+const commitment=(orderId,revisionNo,amount,award='award')=>({orderId,revisionNo,projectId:'project',currencyCode:'THB',quotationAwardId:award,line:{id:'line-'+orderId,amount,wbsId:'wbs',costCodeId:'materials'}});
+const unrelated=head('Q','q',0),unrelatedLine=commitment('q',0,'90','other-award');
+const snap=(h,lines)=>({familyHeads:[h,unrelated],commitments:[...lines,unrelatedLine],affectedProjectIds:['project']});
+const prior=head('P','p0',0),replacement=head('P','p1',1);
+const priorSnapshot=snap(prior,[commitment('p0',0,'120')]);
+test('PO source lineage permits only immediate selected amendment and retains unrelated commitments',()=>{
+ const next=snap(replacement,[commitment('p1',1,'96')]);
+ assert.equal(family(priorSnapshot,next,'p1','AMENDMENT_APPROVAL'),true);
+ assert.equal(family(priorSnapshot,snap(replacement,[commitment('p1',1,'140')]),'p1','AMENDMENT_APPROVAL'),true);
+ assert.equal(family(priorSnapshot,next,'q','AMENDMENT_APPROVAL'),false);
+ assert.equal(family(priorSnapshot,snap({...replacement,revisionNo:2},[commitment('p1',2,'96')]),'p1','AMENDMENT_APPROVAL'),false);
+ assert.equal(family(priorSnapshot,snap({...replacement,approvalInstanceId:prior.approvalInstanceId},[commitment('p1',1,'96')]),'p1','AMENDMENT_APPROVAL'),false);
+ assert.equal(family(priorSnapshot,{...next,commitments:[next.commitments[0],{...unrelatedLine,line:{...unrelatedLine.line,amount:'66'}}]},'p1','AMENDMENT_APPROVAL'),false);
+ assert.equal(family(priorSnapshot,snap(replacement,[{...commitment('p1',1,'96'),line:{...commitment('p1',1,'96').line,costCodeId:'other'}}]),'p1','AMENDMENT_APPROVAL'),false);
+});
+test('protected cancellation cannot revive an older revision or release another family',()=>{
+ const cancelled=snap({...replacement,cancelled:true},[]),before=snap(replacement,[commitment('p1',1,'96')]);
+ assert.equal(family(before,cancelled,'p1','CANCELLATION'),true);
+ assert.equal(family(before,snap({...prior,cancelled:true},[]),'p1','CANCELLATION'),false);
+ assert.equal(family(before,{...cancelled,commitments:[]},'p1','CANCELLATION'),false);
+ assert.equal(family(before,snap({...replacement,cancelled:true},[commitment('p1',1,'96')]),'p1','CANCELLATION'),false);
+ assert.equal(family(before,{...cancelled,affectedProjectIds:['foreign']},'p1','CANCELLATION'),false);
+});

@@ -338,6 +338,19 @@ try {
     assert.equal((await owner.supplierInvoice.findUniqueOrThrow({where:{id:e.linkedPending}})).state,'SUBMITTED');
     // A genuine reviewed revision replaces the earlier approved commitment of
     // 120 THB with 96 THB, without touching actuals or duplicating commitment.
+    // Independently verify which category moved, rather than relying only on
+    // the aggregate project total returned by the mutation.
+    const assertCategoryChange=(result,oldCommitment,newCommitment,oldExposure,newExposure)=>{
+      const before=result.beforeReservationEvidence[0],after=result.reservationEvidence[0];
+      const selected=before.categories.filter(c=>c.remainingCommitment===oldCommitment&&c.recognizedActual==='50');
+      assert.equal(selected.length,1);
+      const old=selected[0],next=after.categories.find(c=>c.category===old.category);
+      assert.ok(next);
+      assert.equal(old.exposure,oldExposure);assert.equal(next.exposure,newExposure);
+      assert.equal(next.remainingCommitment,newCommitment);assert.equal(next.recognizedActual,old.recognizedActual);
+      assert.equal(next.approvedBudget,old.approvedBudget);assert.equal(next.pendingReservation,old.pendingReservation);
+      assert.deepEqual(after.categories.filter(c=>c.category!==old.category),before.categories.filter(c=>c.category!==old.category));
+    };
     const amendment=services(amender).po;
     await denied(tx(executor,t=>t.$executeRawUnsafe('SET ROLE xp_budget_po_amender')));
     await denied(tx(rejector,t=>t.$executeRawUnsafe('SET ROLE xp_budget_po_amender')));
@@ -380,6 +393,8 @@ try {
     assert.equal(amended.reservationEvidence[0].remainingCommitment,'186');
     assert.equal(amended.reservationEvidence[0].recognizedActual,'50');
     assert.equal(amended.reservationEvidence[0].exposure,'236');
+    assertCategoryChange(amended,'210','186','260','236');
+    assert.equal(current.previousRevisionId,e.originalPo);
     assert.equal(amended.runtimeAdmission,false);
     assert.equal((await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.originalPo},include:{approvalInstance:true}})).approvalInstance.approvalState,'APPROVED');
     assert.equal(await owner.approvalAction.count({where:{approvalInstanceId:current.approvalInstanceId,action:'APPROVE'}}),actionCount+1);
@@ -422,6 +437,7 @@ try {
     assert.equal(cancelled.result.status,'FINALIZED');assert.equal(cancelled.result.poCancelled,true);assert.equal(cancelled.result.financePosted,false);
     assert.equal(cancelled.beforeReservationEvidence[0].remainingCommitment,'186');assert.equal(cancelled.reservationEvidence[0].remainingCommitment,'90');
     assert.equal(cancelled.reservationEvidence[0].recognizedActual,'50');assert.equal(cancelled.reservationEvidence[0].pendingReservation,'0');assert.equal(cancelled.reservationEvidence[0].exposure,'140');
+    assertCategoryChange(cancelled,'186','90','236','140');
     assert.equal(cancelled.runtimeAdmission,false);
     assert.equal((await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.po},include:{approvalInstance:true}})).approvalInstance.approvalState,'APPROVED');
     assert.equal((await owner.purchaseOrder.findUniqueOrThrow({where:{id:e.originalPo}})).cancelledAt,null);
