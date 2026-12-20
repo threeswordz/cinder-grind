@@ -43,7 +43,8 @@ import {
 import type { SyntheticSettlementJournalDraft } from '../accounting/settlement-ledger-boundary';
 import { SyntheticLedgerService } from '../accounting/synthetic-ledger.service';
 
-import { readSyntheticTaxSource, readSyntheticTaxSourceSet } from '../accounting/acc05-synthetic-tax-source';
+import { readSyntheticTaxSource, readSyntheticTaxSourceSet, readSyntheticCancelledPaymentEvidence } from '../accounting/acc05-synthetic-tax-source';
+import { taxPaymentAllocationPin } from '../accounting/acc05-payment-allocation-pin';
 
 // Called only by the existing owned-disposable Finance integration suite.
 // Expected recorded amounts/dates are fixture constants, not copied from
@@ -61,6 +62,14 @@ async function assertBoundTaxFixture(
   assert.equal(source.recordedDate,expectedRecordedDate);
   assert.equal(source.direction,expectedDirection);
   assert.equal(source.sourceApprovalCorroborated,true);
+  if(sourceKind==='PAYMENT'){
+    assert.ok('paymentAllocationEvidence' in source&&source.paymentAllocationEvidence);
+    assert.match(source.paymentAllocationEvidence.pin,/^[a-f0-9]{64}$/);
+    assert.equal(source.paymentAllocationEvidence.recordedAllocatedAmount,expectedRecordedAmount);
+    assert.equal(source.paymentAllocationEvidence.recordedUnallocatedAmount,'0.00');
+    assert.ok(source.paymentAllocationEvidence.allocationCount>0);
+    assert.equal(source.paymentAllocationEvidence.settlementVerified,false);
+  }
   const {
     projectBoundSyntheticTaxEvidence:project,
     prepareSyntheticTaxEvidenceReview:prepareReview,
@@ -78,7 +87,7 @@ async function assertBoundTaxFixture(
   const scope={fixture:'DISPOSABLE_TAX_EVIDENCE_ONLY',companyId:actor.companyId};
   const rule={id:'fixture-rule-'+component,companyId:actor.companyId,component,sourceKind,version:1,from:'2026-01-01',to:null,evidenceReference:'DISPOSABLE_RULE_FIXTURE_ONLY'};
   const vat=component==='INPUT_VAT'||component==='OUTPUT_VAT';
-  const fact={companyId:actor.companyId,projectId,sourceKind,sourceId,sourceRevisionId:source.sourceRevisionId,sourceState:'APPROVED',currencyCode:'THB',component,documentEvidenceId:'synthetic-document-only',fixtureDate:'2026-06-01',ruleId:rule.id,base:'10.00',componentAmount:'1.23',gross:vat?'11.23':'10.00',net:vat?null:'8.77',correctionOf:null,expectedRecordedAmount,expectedRecordedDate,expectedDirection};
+  const fact={companyId:actor.companyId,projectId,sourceKind,sourceId,sourceRevisionId:source.sourceRevisionId,sourceState:'APPROVED',currencyCode:'THB',component,documentEvidenceId:'synthetic-document-only',fixtureDate:'2026-06-01',ruleId:rule.id,base:'10.00',componentAmount:'1.23',gross:vat?'11.23':'10.00',net:vat?null:'8.77',correctionOf:null,expectedRecordedAmount,expectedRecordedDate,expectedDirection,...(source.paymentAllocationEvidence?{expectedPaymentAllocationPin:source.paymentAllocationEvidence.pin}:{})};
   const result=project(scope,[rule],[source],[fact,{...fact}]);
   assert.equal(result.uniqueCount,1);
   assert.equal(result.selectedSourceCount,1);
@@ -3099,6 +3108,7 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
     const readSettlement=(fixture=settlementFixture,actor=evidenceAuth)=>readSyntheticSettlementDraft(prisma,access,actor,fixture);
     const settlementEnv=process.env.NODE_ENV;
     let verifyCurrentTaxReview: (()=>Promise<unknown>) | undefined;
+    let verifyCancellationEvidence: (()=>Promise<unknown>) | undefined;
     process.env.NODE_ENV='test';
     try{
       // ACC05: reuse these actual, approved disposable Finance records rather
@@ -3106,10 +3116,35 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       const taxMakerAuth={...evidenceAuth,roleCodes:[makerRole.roleCode],permissions:['finance.ap.view','finance.ar.view','finance.payment.view']};
       const taxCheckerSession=await prisma.userSession.create({data:{userId:checker.id,tokenHash:sha256Hex(randomOpaqueToken()),csrfTokenHash:'d'.repeat(64),expiresAt:new Date(Date.now()+60_000)}});
       const taxCheckerAuth={...checkerAuth,sessionId:taxCheckerSession.id,csrfTokenHash:taxCheckerSession.csrfTokenHash,permissions:['finance.supplier_invoice.view']};
-      await assertBoundTaxFixture(prisma,access,taxCheckerAuth,project.id,'SUPPLIER_INVOICE',supplierApproved.id,'INPUT_VAT','100.00','2026-10-02',null);
+      const supplierTax = await assertBoundTaxFixture(prisma,access,taxCheckerAuth,project.id,'SUPPLIER_INVOICE',supplierApproved.id,'INPUT_VAT','100.00','2026-10-02',null);
       const vat = await assertBoundTaxFixture(prisma,access,taxMakerAuth,project.id,'CLIENT_INVOICE',clientApproved.id,'OUTPUT_VAT','150.00','2026-10-02',null);
       const wht = await assertBoundTaxFixture(prisma,access,taxMakerAuth,project.id,'PAYMENT',winningPayment.id,'WHT_OUT','60.00','2026-10-03','OUTBOUND');
+      // Independently authorized invoice observation must be part of the
+      // payment pin, even if the allocation amount and invoice ID are unchanged.
+      const allocation=await prisma.supplierPaymentAllocation.findFirstOrThrow({where:{paymentId:winningPayment.id,supplierInvoiceId:supplierApproved.id}});
+      const allocationScope={companyId:company.id,projectId:project.id,paymentId:winningPayment.id,direction:'OUTBOUND' as const,counterpartyId:supplierApproved.supplierId,amount:'60.00'};
+      const allocationFact={id:allocation.id,paymentId:winningPayment.id,kind:'SUPPLIER' as const,invoiceId:supplierApproved.id,companyId:company.id,projectId:project.id,counterpartyId:supplierApproved.supplierId,currencyCode:'THB',amount:'60.00',invoiceAmount:'100.00',invoiceState:'APPROVED',invoiceSourceRevision:supplierTax.source.sourceRevisionId};
+      const exactAllocationPin=taxPaymentAllocationPin(allocationScope,[allocationFact]);
+      assert.deepEqual(wht.source.paymentAllocationEvidence,exactAllocationPin);
+      assert.throws(()=>wht.project(wht.scope,[wht.rule],[wht.source],[{...wht.fact,expectedPaymentAllocationPin:'0'.repeat(64)}]),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
+      assert.throws(()=>wht.project(wht.scope,[wht.rule],[{...wht.source,paymentAllocationEvidence:undefined}],[wht.fact]),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
+      assert.notEqual(taxPaymentAllocationPin(allocationScope,[{...allocationFact,invoiceSourceRevision:'0'.repeat(64)}]).pin,exactAllocationPin.pin);
       const taxSelection={fixture:'DISPOSABLE_TAX_SOURCE_ONLY' as const,companyId:company.id,projectId:project.id,sourceKind:'PAYMENT' as const,sourceId:winningPayment.id};
+      verifyCancellationEvidence=async ()=>{
+       const evidence=await readSyntheticCancelledPaymentEvidence(prisma,access,taxMakerAuth,taxSelection,wht.source);
+       assert.equal(evidence.originalSourceRevisionId,wht.source.sourceRevisionId);
+       assert.equal(evidence.allocationPin,exactAllocationPin.pin);
+       assert.equal(evidence.retainedRecordedAllocatedAmount,'60.00');
+       assert.equal(evidence.recordedActiveAllocationAmount,'0.00');
+       const retainedCancellation=await prisma.auditLog.findFirstOrThrow({where:{companyId:company.id,entityType:'PAYMENT',entityId:winningPayment.id,action:'CANCEL'}});
+       assert.deepEqual(retainedCancellation.oldValues,{state:'APPROVED',updatedAtExact:wht.source.paymentUpdatedAtExact});
+       await assert.rejects(()=>readSyntheticCancelledPaymentEvidence(prisma,access,taxMakerAuth,taxSelection,{...wht.source,paymentUpdatedAtExact:'2026-10-03T00:00:00.000000Z'}),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+       assert.equal(evidence.taxAdjustmentAuthorized,false);assert.equal(evidence.bankReversalVerified,false);
+       await assert.rejects(()=>readSyntheticCancelledPaymentEvidence(prisma,access,taxMakerAuth,taxSelection,{...wht.source,sourceRevisionId:'0'.repeat(64)}),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+       await assert.rejects(()=>readSyntheticCancelledPaymentEvidence(prisma,access,taxMakerAuth,{...taxSelection,projectId:otherProject.id},wht.source),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+       return evidence;
+      };
+      await assert.rejects(verifyCancellationEvidence,/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
       const clientSelection = {...taxSelection, sourceKind:'CLIENT_INVOICE' as const, sourceId:clientApproved.id};
       const selected = [clientSelection,taxSelection];
       const observations = await readSyntheticTaxSourceSet(prisma,access,taxMakerAuth,selected);
@@ -3348,6 +3383,9 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       await assert.rejects(()=>readSyntheticTaxSource(prisma,access,{...evidenceAuth,roleCodes:[makerRole.roleCode]},{fixture:'DISPOSABLE_TAX_SOURCE_ONLY',companyId:company.id,projectId:project.id,sourceKind:'PAYMENT',sourceId:winningPayment.id}),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
       assert.ok(verifyCurrentTaxReview);
       await assert.rejects(verifyCurrentTaxReview,/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+      assert.ok(verifyCancellationEvidence);
+      const cancellation=await verifyCancellationEvidence();
+      assert.deepEqual(await verifyCancellationEvidence(),cancellation);
     }
     finally{if(cancelledSettlementEnv===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=cancelledSettlementEnv;}
     const cancelledCsv = String(await supplierFinance.exportAccountsPayable({ auth: exportAuth }, project.id));

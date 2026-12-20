@@ -1188,6 +1188,18 @@ export class PaymentService {
             detail: 'Only an approved Payment can be cancelled.',
           });
         }
+        // Capture the exact approved revision while the Payment row is
+        // locked. Historical tax evidence must not reconstruct a revision
+        // from a caller-supplied timestamp after cancellation.
+        const prior = await tx.$queryRaw<{ updatedAtExact: string }[]>`
+          SELECT to_char(updated_at AT TIME ZONE 'UTC',
+            'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtExact"
+          FROM payments WHERE id=${paymentId}::uuid
+            AND company_id=${context.auth.companyId}::uuid AND state='APPROVED'
+        `;
+        if (prior.length !== 1 || !prior[0]?.updatedAtExact) {
+          throw new ConflictException({ code: 'PAYMENT_CANCELLATION_SOURCE_HOLD' });
+        }
         const now = new Date();
         await tx.payment.update({
           where: { id: paymentId },
@@ -1204,6 +1216,7 @@ export class PaymentService {
             entityType: 'PAYMENT',
             entityId: paymentId,
             action: 'CANCEL',
+            oldValues: { state: 'APPROVED', updatedAtExact: prior[0].updatedAtExact },
             newValues: { reason: reason.trim() },
           },
           tx,

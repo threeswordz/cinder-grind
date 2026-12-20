@@ -1,3 +1,4 @@
+import type {XpAuthorityReadTransaction} from '../authorization/xp-authority-transaction';
 import type {Prisma} from '@prisma/client';
 import type {AuthenticatedUserContext} from '../auth/auth.types';
 import type {AccountingReadClient,AccountingProjectAccess} from './acc02-canonical-read-adapter';
@@ -98,6 +99,21 @@ export async function readSyntheticAssetPeriodSources(
  prisma:AccountingReadClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,
  companyId:string,cutoff:string,periodIds:readonly string[]=[],ledgerRuleIds:readonly string[]=[],
 ){
+ if(!Array.isArray(periodIds)||!Array.isArray(ledgerRuleIds))return periodHold();
+ const pinned=pinAccountingAuth(auth),periods=[...periodIds],rules=[...ledgerRuleIds];
+ return accountingReadTransaction(prisma,tx=>readAssetPeriodInTransaction(tx,access,pinned,companyId,cutoff,periods,rules));
+}
+
+// The owned write composition still re-admits the complete asset reader,
+// actor and selected rules inside the outer Serializable Company fence.
+export async function readFencedSyntheticAssetPeriodSources(scope:XpAuthorityReadTransaction,access:AccountingProjectAccess,
+ cutoff:string,periodIds:readonly string[],ledgerRuleIds:readonly string[]){
+ if(process.env.NODE_ENV!=='test'||!scope.auth.permissions.includes('accounting.synthetic.draft')||
+  typeof scope.epoch!=='bigint'||scope.epoch<0n)return periodHold();
+ return readAssetPeriodInTransaction(scope.tx,access,scope.auth,scope.auth.companyId,cutoff,periodIds,ledgerRuleIds);
+}
+async function readAssetPeriodInTransaction(tx:Prisma.TransactionClient,access:AccountingProjectAccess,auth:AuthenticatedUserContext,
+ companyId:string,cutoff:string,periodIds:readonly string[],ledgerRuleIds:readonly string[]){
  if(process.env.NODE_ENV!=='test'||!id(companyId)||!exactCutoff(cutoff)||
     !Array.isArray(periodIds)||periodIds.length>100||!Array.isArray(ledgerRuleIds)||ledgerRuleIds.length>100)return periodHold();
  const selectedPeriods=[...periodIds];
@@ -107,7 +123,6 @@ export async function readSyntheticAssetPeriodSources(
     new Set(selectedPeriods).size!==selectedPeriods.length)return periodHold();
  const pinned=pinAccountingAuth(auth);
  if(pinned.companyId!==companyId)return periodHold();
- return accountingReadTransaction(prisma,async tx=>{
   if(process.env.NODE_ENV!=='test')return periodHold();
   const actor=await accountingReadActor(tx,pinned,'equipment.equipment.view',['PROCUREMENT_OFFICER','FINANCE_MANAGER']);
   if(actor.companyId!==companyId||!access.canAccessAll(actor))return denied();
@@ -182,5 +197,4 @@ export async function readSyntheticAssetPeriodSources(
   });
   if(accounts.length!==accountIds.size||accounts.some(account=>!/^SYN-[A-Z0-9-]+$/.test(account.code)))return periodHold();
   return {...periodEvidence,ledgerSource:{companyId,rules,accounts}};
- });
 }
