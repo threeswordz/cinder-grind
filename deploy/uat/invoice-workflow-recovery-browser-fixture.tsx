@@ -22,7 +22,7 @@ function start(k,a){
  if(action!=='submit'&&action!=='create')advance('SUBMITTED','a');
  remount(true);
 }
-function remount(authorized){permissions=['view','edit',...(authorized?[action]:[])].map(a=>'finance.'+kind+'_invoice.'+a);setCsrfToken(csrf);root.render(<QueryClientProvider client={client}><div data-authorized={String(authorized)}>{kind==='supplier'?<FinanceWorkspace key={++mountId} permissions={permissions}/>:<ClientFinanceWorkspace key={++mountId} companyId="company" userId={actor.id} permissions={permissions}/>}</div></QueryClientProvider>);}
+function remount(authorized){permissions=['view','edit',...(authorized?[action]:[])].map(a=>'finance.'+kind+'_invoice.'+a);setCsrfToken(csrf);const id=++mountId;root.render(<QueryClientProvider client={client}><div data-mount-id={id} data-authorized={String(authorized)}>{kind==='supplier'?<FinanceWorkspace key={id} permissions={permissions}/>:<ClientFinanceWorkspace key={id} companyId="company" userId={actor.id} permissions={permissions}/>}</div></QueryClientProvider>);}
 const options=()=>kind==='supplier'?{baseCurrencyCode:'THB',suppliers:[supplier],wbs:[],costCodes:[],purchaseOrderLines:[],goodsReceiptItems:[]}:{baseCurrencyCode:'THB',customers:[customer]};
 window.fetch=async(url,opts={})=>{
  try{
@@ -89,8 +89,15 @@ window.fetch=async(url,opts={})=>{
 const norm=v=>(v??'').replace(/\s+/g,' ').trim();
 const byLabel=label=>[...document.querySelectorAll('[role=combobox]')].filter(n=>(n.getAttribute('aria-labelledby')??'').split(' ').some(i=>norm(document.getElementById(i)?.textContent)===label));
 const buttons=label=>[...document.querySelectorAll('#root button')].filter(n=>norm(n.textContent)===label);
+const currentMount=()=>document.querySelector('#root [data-mount-id]')?.getAttribute('data-mount-id')===String(mountId);
 function inputControl(label,index=0){
- const controls=[...document.querySelectorAll('#root label')].filter(n=>norm(n.textContent)===label)
+ if(!currentMount()||kind!=='client'||action!=='create')return null;
+ // The retained invoice detail uses the same line description label.
+ // Only resolve controls in the visible creation card on the current mount.
+ const heading=[...document.querySelectorAll('#root h6')].find(n=>norm(n.textContent)==='Create Draft Client Invoice');
+ const card=heading?.closest('.MuiCard-root');
+ if(!card)return null;
+ const controls=[...card.querySelectorAll('label')].filter(n=>norm(n.textContent)===label)
   .map(n=>n.control).filter(n=>n instanceof HTMLInputElement||n instanceof HTMLTextAreaElement);
  return [...new Set(controls)].filter(n=>n.getClientRects().length&&getComputedStyle(n).visibility==='visible')[index]??null;
 }
@@ -100,11 +107,12 @@ function clickableInputPoint(el){
  if(right<=left||bottom<=top)return null;
  for(const [fx,fy] of [[.5,.5],[.25,.5],[.75,.5],[.5,.25],[.5,.75],[.25,.25],[.75,.75],[.25,.75],[.75,.25]]){
   const x=left+(right-left)*fx,y=top+(bottom-top)*fy,hit=document.elementFromPoint(x,y);
-  if(hit&&(hit===el||el.contains(hit)||hit.closest('label')?.control===el))return {x,y};
+  if(hit&&(hit===el||el.contains(hit)))return {x,y};
  }
  return null;
 }
 function locationOf(kind,label,index=0){
+ if(!currentMount())return null;
  let el=kind==='button'?buttons(label)[index]:kind==='select'?byLabel(label)[index]:kind==='input'?inputControl(label,index):null;
  if(kind==='option'){const box=byLabel(window.__financeRun.activeLabel)[window.__financeRun.activeIndex],menu=box?.getAttribute('aria-expanded')==='true'?document.getElementById(box.getAttribute('aria-controls')):null;el=[...(menu?.querySelectorAll('[role=option]')??[])].find(n=>norm(n.textContent)===label);}
  if(!el||el.disabled||el.getAttribute('aria-disabled')==='true'||el.closest('.Mui-disabled'))return null;
@@ -112,5 +120,5 @@ function locationOf(kind,label,index=0){
  if(kind==='input')return clickableInputPoint(el);
  const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,top=document.elementFromPoint(x,y);return r.width&&r.height&&top&&(top===el||el.contains(top))?{x,y}:null;
 }
-window.__financeRun={start,remount,renderedAuthority:()=>document.querySelector('[data-authorized]')?.getAttribute('data-authorized')==='true',activeLabel:'',activeIndex:0,locationOf,inputFocused:(label,index=0)=>{const el=inputControl(label,index);return !!el&&document.activeElement===el;},inputValue:(label,index=0)=>inputControl(label,index)?.value??null,text:()=>norm(document.getElementById('root').textContent),buttonCount:label=>buttons(label).length,buttonEnabled:label=>buttons(label).some(n=>!n.disabled&&n.getAttribute('aria-disabled')!=='true'),selectText:(label,i=0)=>norm(byLabel(label)[i]?.textContent),state:()=>structuredClone({requests,commits,projectReads,transportError,pending:!!release}),mode:v=>{mode=v;},advance:()=>advance('APPROVED','c'),release:()=>{const fn=release;release=null;fn?.();},diagnostics:()=>({kind,action,transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
+window.__financeRun={start,remount,renderedAuthority:()=>document.querySelector('[data-authorized]')?.getAttribute('data-authorized')==='true',activeLabel:'',activeIndex:0,locationOf,inputFocused:(label,index=0)=>{const el=inputControl(label,index);return !!el&&document.activeElement===el;},inputValue:(label,index=0)=>inputControl(label,index)?.value??null,text:()=>norm(document.getElementById('root').textContent),buttonCount:label=>buttons(label).length,buttonEnabled:label=>buttons(label).some(n=>!n.disabled&&n.getAttribute('aria-disabled')!=='true'),selectText:(label,i=0)=>norm(byLabel(label)[i]?.textContent),state:()=>structuredClone({requests,commits,projectReads,transportError,pending:!!release}),mode:v=>{mode=v;},advance:()=>advance('APPROVED','c'),release:()=>{const fn=release;release=null;fn?.();},diagnostics:()=>({kind,action,mountId,renderedMount:currentMount(),transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
 start('supplier','submit');
