@@ -7794,4 +7794,68 @@
     "productionAuthorized": false,
     "technicalStageCount": 5
   }
+,
+  "governedForecastCheckpoint": {
+    "date": "2026-12-21",
+    "timezone": "Asia/Singapore",
+    "recordType": "CURRENT_GOVERNED_FORECAST_CHECKPOINT_NO_RETIREMENT",
+    "status": "FUNCTIONAL_SUCCESSOR_IN_PROGRESS",
+    "sourceOfTruth": "Issue #414; last eligible integrated source and forecast are documented in issuecomment-7889375722. This checkpoint supersedes historical dated rolling totals for the live position only; the prior package/event history is preserved as dated history and has not been retrospectively reconstructed.",
+    "protectedMainSha": "c6dcb797655001a4d370998da48c8c3d95231d4a",
+    "lastIntegratedPR": 537,
+    "dec053Run": 50643690933,
+    "integrationReceipt": 17373191741,
+    "governedRemainingHoursBefore": 449.25,
+    "governedRemainingHoursAfter": 449.25,
+    "definedWorkHours": 398.25,
+    "preservedContingencyHours": 51,
+    "verifiedRetirementHoursThisSession": 0,
+    "stage": {
+      "name": "lane5",
+      "beforeHours": 12.25,
+      "afterHours": 12.25
+    },
+    "xp04": {
+      "beforeHours": 11.25,
+      "afterHours": 11.25,
+      "D03": {
+        "hours": 0.25,
+        "status": "NATIVE_PROOF_PASS_PENDING_GOVERNED_INTEGRATION",
+        "head": "15011131b024e24355d83e1ec165576b0b4d8f51",
+        "tree": "33f0a8d07898fc1992cc26eb71186ac545417c34",
+        "focusedRun": 50708369837,
+        "nativeRun": 50708429228,
+        "nativeJob": 156473202498
+      },
+      "D04": {
+        "hours": 4,
+        "status": "PARTIAL_SOURCE_FOCUSED_PASS_NATIVE_ROLE_AND_LIFECYCLE_OPEN",
+        "head": "6799f810c29e683f74be04f1c6e34b16b5765494",
+        "tree": "2be2c000a773aeccf9e467901fb8b64dae7b2ca9",
+        "focusedRun": 50709045206,
+        "localDecisionTests": "9/9 pass"
+      },
+      "D05": {
+        "hours": 3,
+        "status": "OPEN"
+      },
+      "D06": {
+        "hours": 3,
+        "status": "OPEN"
+      },
+      "D07": {
+        "hours": 1,
+        "status": "HUMAN_ACCEPTANCE_DEFERRED_DEC042"
+      }
+    },
+    "branch": "v1.4-xp04-protected-writer-successor-20261221",
+    "evidence": [
+      "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7889375722",
+      "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7898804735",
+      "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7898873456"
+    ],
+    "blockers": "D04 dedicated restricted fixture role, native certification and wider writer lifecycle; D05/D06 integration; D07 deferred role acceptance; stable exact-head full PR CI, independent DEC-022, exact Owner authorization, DEC-053. No HR/ACC delivery credited.",
+    "productionAuthorized": false,
+    "formalAcceptance": false
+  }
 }
