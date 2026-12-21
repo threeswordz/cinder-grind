@@ -16,6 +16,7 @@ import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { SubcontractsPhysicalService } from './subcontracts-physical.service';
+import { withHeldXpBudgetSubmission } from '../procurement/xp-budget-held-submission';
 
 type AuditContext = {
   auth: AuthenticatedUserContext;
@@ -278,107 +279,134 @@ export class SubcontractsCertificationService {
     actionKey: string,
   ) {
     return this.prisma.$transaction(
-      async (tx) => {
-        const visible = await this.visibleCertification(
-          context.auth,
-          certificationId,
-          tx,
-        );
-        await this.lockAgreement(
-          context.auth.companyId,
-          visible.agreementId,
-          tx,
-        );
-        await this.lockClaim(context.auth.companyId, visible.claimId, tx);
-        await this.lockCertification(
-          context.auth.companyId,
-          certificationId,
-          tx,
-        );
-
-        const replay = await this.claimReplay(
-          tx,
-          context.auth,
-          actionKey,
-          'CERTIFICATION_SUBMIT',
-          'SUBCONTRACT_CERTIFICATION',
-          certificationId,
-          [workflowCode],
-        );
-        if (replay) {
-          // An action key proves a prior commit, not current authority or
-          // unchanged physical evidence. Do not reapply the DRAFT state gate.
-          await this.physical.eligible(context.auth, visible.claimId, tx);
-          return this.visibleCertification(
-            context.auth,
-            certificationId,
-            tx,
-          );
-        }
-
-        const certification = await this.certificationById(
-          context.auth.companyId,
-          certificationId,
-          tx,
-        );
-        if (certification.state !== 'DRAFT') {
-          throw new ConflictException({
-            code: 'CERTIFICATION_NOT_DRAFT',
-            detail: 'Only a Draft Certification can be submitted.',
-          });
-        }
-        const claim = await this.claimById(
-          context.auth.companyId,
-          certification.claimId,
-          tx,
-        );
-        await this.assertSourceEligible(claim, certification.certifiedGross, context.auth, tx);
-        await this.assertAgreementActive(
-          context.auth.companyId,
-          certification.agreementId,
-          tx,
-        );
-
-        const instance = await this.approvals.start(
-          {
-            companyId: context.auth.companyId,
-            workflowCode,
-            entityType: 'SUBCONTRACT_CERTIFICATION',
-            entityId: certification.id,
-          },
-          tx,
-        );
-        const submittedAt = new Date();
-        await tx.subcontractCertification.update({
-          where: { id: certification.id },
-          data: {
-            state: 'SUBMITTED',
-            approvalInstanceId: instance.id,
-            submittedByUserId: context.auth.userId,
-            submittedAt,
-          },
-        });
-        await this.audit.record(
-          {
-            ...context,
-            entityType: 'SUBCONTRACT_CERTIFICATION',
-            entityId: certification.id,
-            action: 'SUBMIT',
-            newValues: {
-              workflowCode,
-              approvalInstanceId: instance.id,
-              submittedAt,
-            },
-          },
-          tx,
-        );
-        return this.visibleCertification(
-          context.auth,
-          certification.id,
-          tx,
-        );
-      },
+      tx=>this.submitCertificationInTransaction(tx,context,certificationId,workflowCode,actionKey),
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  // Held, non-routed D04 certification submit. Reuse the complete ordinary
+  // physical/source/approval/replay service body; no independent accounting
+  // interpretation, retained permission or general-purpose writer admission.
+  submitCertificationHeldXpBudget(context:AuditContext,certificationId:string,workflowCode:string,actionKey:string,identity:string) {
+    return withHeldXpBudgetSubmission(this.prisma,this.access,context.auth,identity,'subcontracts.certification.submit',
+      async ({tx,auth})=>{
+        if(!auth.permissions.includes('subcontracts.certification.view'))
+          throw new ForbiddenException({code:'XP_BUDGET_CERTIFICATION_VIEW_HOLD'});
+        const row=await this.visibleCertification(auth,certificationId,tx);
+        return [row.projectId];
+      },
+      async ({tx,auth})=>{
+        // A protected replay must not open a new reservation/version receipt.
+        // The ordinary public action's existing idempotency contract is unchanged.
+        const source=await this.visibleCertification(auth,certificationId,tx);
+        if(source.state!=='DRAFT'||source.approvalInstanceId!==null)
+          throw new ConflictException({code:'XP_BUDGET_CERTIFICATION_SOURCE_HOLD'});
+        const result=await this.submitCertificationInTransaction(tx,{...context,auth},certificationId,workflowCode,actionKey);
+        if(result.state!=='SUBMITTED'||!result.approvalInstanceId)
+          throw new ConflictException({code:'XP_BUDGET_CERTIFICATION_SUBMISSION_HOLD'});
+        return result;
+      });
+  }
+
+  private async submitCertificationInTransaction(tx:Prisma.TransactionClient,context:AuditContext,
+    certificationId:string,workflowCode:string,actionKey:string) {
+    const visible = await this.visibleCertification(
+      context.auth,
+      certificationId,
+      tx,
+    );
+    await this.lockAgreement(
+      context.auth.companyId,
+      visible.agreementId,
+      tx,
+    );
+    await this.lockClaim(context.auth.companyId, visible.claimId, tx);
+    await this.lockCertification(
+      context.auth.companyId,
+      certificationId,
+      tx,
+    );
+
+    const replay = await this.claimReplay(
+      tx,
+      context.auth,
+      actionKey,
+      'CERTIFICATION_SUBMIT',
+      'SUBCONTRACT_CERTIFICATION',
+      certificationId,
+      [workflowCode],
+    );
+    if (replay) {
+      // An action key proves a prior commit, not current authority or
+      // unchanged physical evidence. Do not reapply the DRAFT state gate.
+      await this.physical.eligible(context.auth, visible.claimId, tx);
+      return this.visibleCertification(
+        context.auth,
+        certificationId,
+        tx,
+      );
+    }
+
+    const certification = await this.certificationById(
+      context.auth.companyId,
+      certificationId,
+      tx,
+    );
+    if (certification.state !== 'DRAFT') {
+      throw new ConflictException({
+        code: 'CERTIFICATION_NOT_DRAFT',
+        detail: 'Only a Draft Certification can be submitted.',
+      });
+    }
+    const claim = await this.claimById(
+      context.auth.companyId,
+      certification.claimId,
+      tx,
+    );
+    await this.assertSourceEligible(claim, certification.certifiedGross, context.auth, tx);
+    await this.assertAgreementActive(
+      context.auth.companyId,
+      certification.agreementId,
+      tx,
+    );
+
+    const instance = await this.approvals.start(
+      {
+        companyId: context.auth.companyId,
+        workflowCode,
+        entityType: 'SUBCONTRACT_CERTIFICATION',
+        entityId: certification.id,
+      },
+      tx,
+    );
+    const submittedAt = new Date();
+    await tx.subcontractCertification.update({
+      where: { id: certification.id },
+      data: {
+        state: 'SUBMITTED',
+        approvalInstanceId: instance.id,
+        submittedByUserId: context.auth.userId,
+        submittedAt,
+      },
+    });
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'SUBCONTRACT_CERTIFICATION',
+        entityId: certification.id,
+        action: 'SUBMIT',
+        newValues: {
+          workflowCode,
+          approvalInstanceId: instance.id,
+          submittedAt,
+        },
+      },
+      tx,
+    );
+    return this.visibleCertification(
+      context.auth,
+      certification.id,
+      tx,
     );
   }
 

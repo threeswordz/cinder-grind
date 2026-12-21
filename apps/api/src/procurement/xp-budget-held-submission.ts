@@ -3,7 +3,7 @@
 // migrated disposable DB and the dedicated executor can enter the lane.
 import { ForbiddenException } from '@nestjs/common';
 import { CostControlService, sumCostControlDecimals } from '../cost-control/cost-control.service';
-import { validD02DecisionTransition, validD02PoFamilyTransition, validD02PoRejectionTransition } from './xp-budget-decision-transition';
+import { validD02DecisionTransition, validD02PoFamilyTransition, validD02PoRejectionTransition, validD02CoveredCertificationSubmission } from './xp-budget-decision-transition';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead, type XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
@@ -14,7 +14,7 @@ import { summarizeXpBudgetSources } from './xp-budget-source-totals';
 import { discoverXpBudgetProjectClosure } from './xp-budget-project-closure';
 import { openHeldBudgetWriterScope } from './xp-budget-writer-scope';
 
-type SubmissionCommand = 'finance.client_invoice.submit' | 'finance.supplier_invoice.submit' | 'procurement.po.submit';
+type SubmissionCommand = 'finance.client_invoice.submit' | 'finance.supplier_invoice.submit' | 'procurement.po.submit' | 'subcontracts.certification.submit';
 type Command = SubmissionCommand | 'finance.supplier_invoice.reject' | 'procurement.po.approve' | 'procurement.po.cancel' | 'procurement.po.reject';
 type Discover = (scope: XpAuthorityReadTransaction) => Promise<readonly string[]>;
 type Effect<T> = (scope: XpAuthorityReadTransaction) => Promise<T>;
@@ -83,12 +83,13 @@ async function withHeldXpBudgetMutation<T>(
       WHERE r.rolname=current_user AND d.datname=current_database()
     `;
     const row = target[0];
+    const coveredCertification=command==='subcontracts.certification.submit';
     const poRejection=command==='procurement.po.reject';
     const rejection=command==='finance.supplier_invoice.reject'||poRejection;
     const cancellation=command==='procurement.po.cancel';
     const amendment=command==='procurement.po.approve';
     const decision=rejection?'REJECTION':cancellation?'CANCELLATION':amendment?'AMENDMENT_APPROVAL':null;
-    const requiredRole=poRejection?'xp_budget_po_rejector':rejection?'xp_budget_rejector':cancellation?'xp_budget_po_canceller':amendment?'xp_budget_po_amender':'xp_budget_executor';
+    const requiredRole=coveredCertification?'xp_budget_certification_submitter':poRejection?'xp_budget_po_rejector':rejection?'xp_budget_rejector':cancellation?'xp_budget_po_canceller':amendment?'xp_budget_po_amender':'xp_budget_executor';
     if (target.length !== 1 || !row || row.db !== 'erp_xp_budget_'+identity ||
       row.role !== requiredRole || row.session !== row.role || row.marker !== identity ||
       row.version !== '170011' || row.safe !== true ||
@@ -145,7 +146,7 @@ async function withHeldXpBudgetMutation<T>(
       }));
       return {snapshot,evidence};
     };
-    const before=decision?await readReservations():null;
+    const before=(decision||coveredCertification)?await readReservations():null;
     const beforeReservationEvidence=before?.evidence??[];
     const result = await effect(scope);
     // Both numerical and domain evidence are read after the real mutation;
@@ -157,6 +158,8 @@ async function withHeldXpBudgetMutation<T>(
     if((decision==='CANCELLATION'||decision==='AMENDMENT_APPROVAL')&&
        (!before||!after||!targetOrderId||!validD02PoFamilyTransition(before.snapshot,after.snapshot,targetOrderId,decision)))hold();
     if(poRejection&&(!before||!after||!targetOrderId||!validD02PoRejectionTransition(before.snapshot,after.snapshot,targetOrderId)))hold();
+    if(coveredCertification&&(!before||!after||JSON.stringify(before.snapshot)!==JSON.stringify(after.snapshot)||
+      !validD02CoveredCertificationSubmission(before.evidence,after.evidence)))hold();
     return { result, budgetEvidence: receipt.evidence, beforeReservationEvidence, reservationEvidence, transactionId: receipt.transactionId,
       writerFenceOpened: true as const, completeBudgetAvailability: false as const, runtimeAdmission: false as const };
   });

@@ -99,3 +99,18 @@ export function validD02PoRejectionTransition(before:FamilySnapshot,after:Family
   !before.commitments.some(c=>c.orderId===targetId) && !after.commitments.some(c=>c.orderId===targetId) &&
   JSON.stringify(before)===JSON.stringify(after);
 }
+
+// A submitted, reviewed and fully mapped certification is inside the
+// existing approved WO remaining commitment. The held reader corroborates
+// its exact claim-line allocation and the ceiling; it cannot create or
+// release exposure as a side effect of submission.
+export function validD02CoveredCertificationSubmission(before:readonly Project[],after:readonly Project[]):boolean {
+ if(!validD02DecisionTransition(before,after,'REJECTION'))return false;
+ return before.every(p=>{
+  const n=after.find(x=>x.projectId===p.projectId)!;
+  return fields.every(f=>same(p[f],n[f]))&&p.categories.every(c=>{
+   const next=n.categories.find(x=>x.category===c.category)!;
+   return fields.every(f=>same(c[f],next[f]));
+  });
+ });
+}

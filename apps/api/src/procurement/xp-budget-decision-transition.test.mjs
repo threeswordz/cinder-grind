@@ -80,3 +80,15 @@ test('direct rejection retains every approved source, including the predecessor'
  assert.equal(rejection(priorSnapshot,{...priorSnapshot,affectedProjectIds:['foreign']},'p1'),false);
  assert.equal(rejection({...priorSnapshot,budgets:[{id:'b1'}]},{...priorSnapshot,budgets:[{id:'b2'}]},'p1'),false);
 });
+
+import {validD02CoveredCertificationSubmission as coveredCertification} from './xp-budget-decision-transition.ts';
+test('covered certification submission cannot create, release or move cost exposure',()=>{
+ const before=from(exposure('40','20'));
+ assert.equal(coveredCertification(before,before),true);
+ assert.equal(coveredCertification(before,from(exposure('40','0'))),false);
+ assert.equal(coveredCertification(before,from(exposure('41','20'))),false);
+ assert.equal(coveredCertification(before,from(exposure('30','20','20'))),false);
+ assert.equal(coveredCertification(before,[project(exposure('40','20'),'other')]),false);
+ assert.equal(coveredCertification(before,from(exposure('40','20','10','101'))),false);
+ assert.equal(coveredCertification([],[]),false);
+});
