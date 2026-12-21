@@ -4,11 +4,17 @@
 set -euo pipefail
 umask 077
 die(){ printf '%s\n' "$1" >&2; exit 1; }
-[[ "$#" == 0 && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]] || die XP_BUDGET_MIGRATED_CI_HOST_HOLD
+[[ ( "$#" == 0 || ( "$#" == 1 && "$1" == --direct-po-rejection ) ) && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]] || die XP_BUDGET_MIGRATED_CI_HOST_HOLD
 [[ "$(node -v)" == v24.21.0 && "$(pnpm -v)" == 12.6.0 ]] || die XP_BUDGET_MIGRATED_CI_TOOLCHAIN_HOLD
 cd "$(git rev-parse --show-toplevel)"
 [[ "$(pwd -P)" == "$(cd "${GITHUB_WORKSPACE:?}" && pwd -P)" ]] || die XP_BUDGET_MIGRATED_CI_WORKSPACE_HOLD
-NODE_ENV=test node --test apps/api/src/procurement/xp-budget-d02-reservation.test.mjs apps/api/src/procurement/xp-budget-terminal-reservation.test.mjs apps/api/src/procurement/xp-budget-decision-transition.test.mjs
+mode=full
+if [[ "$#" == 1 ]]; then
+  mode=direct-po-rejection
+  NODE_ENV=test node --test apps/api/src/procurement/xp-budget-decision-transition.test.mjs
+else
+  NODE_ENV=test node --test apps/api/src/procurement/xp-budget-d02-reservation.test.mjs apps/api/src/procurement/xp-budget-terminal-reservation.test.mjs apps/api/src/procurement/xp-budget-decision-transition.test.mjs
+fi
 identity="$(openssl rand -hex 16)"
 password="$(openssl rand -hex 24)"
 executor_password="$(openssl rand -hex 24)"
@@ -43,7 +49,10 @@ cleanup(){
   fi
   rm -rf -- "$tmp" || rc=1
   [[ ! -e "$tmp" && ! -L "$tmp" ]] || rc=1
-  if [[ "$rc" == 0 ]]; then printf 'XP_BUDGET_MIGRATED_AFFECTED_NATIVE_CI_PASS; cleanup=owned; productionAuthorized=false\n'; fi
+  if [[ "$rc" == 0 ]]; then
+    if [[ "$mode" == full ]]; then printf 'XP_BUDGET_MIGRATED_AFFECTED_NATIVE_CI_PASS; cleanup=owned; productionAuthorized=false\n'
+    else printf 'XP_BUDGET_D03_FOCUSED_NATIVE_CI_PASS; cleanup=owned; fullSuiteExecuted=false; productionAuthorized=false\n'; fi
+  fi
   exit "$rc"
 }
 trap cleanup EXIT
@@ -87,7 +96,11 @@ pnpm prisma:migrate:deploy
 [[ "$(sql "SELECT (SELECT count(*) FROM public.companies)||'|'||(SELECT count(*) FROM public.users)")" == '0|0' ]] || die XP_BUDGET_MIGRATED_CI_NONEMPTY
 # Seed via actual services BEFORE installing rollback-only held SQL in this
 # verified isolated DB. The only durable effects live inside the owned fixture.
-node deploy/uat/xp-budget-migrated-native.mjs seed
+if [[ "$mode" == direct-po-rejection ]]; then
+  node deploy/uat/xp-budget-migrated-native.mjs seed-direct-po-rejection
+else
+  node deploy/uat/xp-budget-migrated-native.mjs seed
+fi
 install_candidate(){
   local file="$1" expected="$2"
   [[ "$(git hash-object "$file")" == "$expected" && "$(tail -n 1 "$file")" == 'ROLLBACK;' ]] || die XP_BUDGET_CANDIDATE_BLOB_HOLD
@@ -104,6 +117,12 @@ export ERP_XP_BUDGET_AMENDER_URL="postgresql://xp_budget_po_amender:$amender_pas
 export ERP_XP_BUDGET_CANCELLER_URL="postgresql://xp_budget_po_canceller:$canceller_password@127.0.0.1:$port/$db?schema=public"
 export ERP_XP_BUDGET_PO_REJECTOR_URL="postgresql://xp_budget_po_rejector:$po_rejector_password@127.0.0.1:$port/$db?schema=public"
 printf '::add-mask::%s\n' "$ERP_XP_BUDGET_PO_REJECTOR_URL" "$ERP_XP_BUDGET_EXECUTOR_URL" "$ERP_XP_BUDGET_ORDINARY_URL" "$ERP_XP_BUDGET_REJECTOR_URL" "$ERP_XP_BUDGET_AMENDER_URL" "$ERP_XP_BUDGET_CANCELLER_URL"
+if [[ "$mode" == direct-po-rejection ]]; then
+  node deploy/uat/xp-budget-migrated-native.mjs exercise-direct-po-rejection | tee "$tmp/test.log"
+  grep -Fq '"status":"XP_BUDGET_DIRECT_PO_REJECTION_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_DIRECT_PO_REJECTION_RECEIPT_HOLD
+  printf '%s\n' 'XP_BUDGET_D03_FOCUSED_ONLY; fullSuiteExecuted=false; releaseAdmission=false'
+  exit 0
+fi
 node deploy/uat/xp-budget-migrated-native.mjs exercise | tee "$tmp/test.log"
 grep -Fq '"status":"XP_BUDGET_MAPPED_SUBCONTRACT_REVISED_LIMIT_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_MAPPED_SUBCONTRACT_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_MIGRATED_SUBMISSION_PASS"' "$tmp/test.log" || die XP_BUDGET_MIGRATED_TEST_RECEIPT_HOLD
