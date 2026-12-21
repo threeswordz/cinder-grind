@@ -16,7 +16,7 @@ import {EquipmentAssetRegisterService} from './equipment-asset-register.service'
 import {ForbiddenException} from '@nestjs/common';
 import {EquipmentCustodyService} from './equipment-custody.service';
 import {ProjectAccessService} from '../projects/project-access.service';
-import {saveCurrentSyntheticAssetDraftSeries} from '../accounting/acc06-fenced-draft';
+import {saveCurrentSyntheticAssetDraftSeries,recoverCurrentSyntheticAssetDraftSeries} from '../accounting/acc06-fenced-draft';
 import type {reconcileReviewedDraftCorrection} from '../accounting/reviewed-journal-draft-correction';
 import {readSyntheticAssetPeriodSources} from '../accounting/acc06-canonical-read-adapter';
 
@@ -509,6 +509,12 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    assert.equal(await auditCount(),priorSaves);
    const saved=await save();assert.equal(saved.receipts.length,2);assert.equal(saved.journalPosted,false);
    assert.deepEqual(await save(targets.slice().reverse()),saved);
+   const recover=(entries=targets,pin=saved.commandPin)=>recoverCurrentSyntheticAssetDraftSeries(db,projectAccess,draftActor,cutoff,entries,registerDecisions,draftInput,draft.reviewPin,pin);
+   const recovered=await recover(targets.slice().reverse());assert.deepEqual(recovered.receipts,saved.receipts);
+   assert.equal(recovered.debitSatang,'10000');assert.equal(recovered.creditSatang,'10000');assert.equal(recovered.writeCount,0);
+   await assert.rejects(recover(targets,'0'.repeat(64)),/SYNTHETIC_REVIEWED_DRAFT_READBACK_HOLD/);
+   await assert.rejects(recover([{...targets[0]!,draftId:randomUUID()},targets[1]!]));
+   assert.equal(await auditCount(),priorSaves+2);
    assert.equal(await db.glJournalDraft.count({where:{companyId:company.id}}),2);
    assert.equal(await auditCount(),priorSaves+2);
    await assert.rejects(save([{...targets[0]!,draftId:randomUUID()},targets[1]!]));
@@ -538,6 +544,11 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    assert.equal(await auditCount(),priorSaves+2);
    const corrected=await correct();assert.equal(corrected.receipts.length,2);assert.equal(corrected.journalPosted,false);
    assert.deepEqual(await correct(replacementTargets.slice().reverse()),corrected);
+   await assert.rejects(recover(),/SYNTHETIC_REVIEWED_DRAFT_READBACK_HOLD/);
+   const recoveredCorrection=await recoverCurrentSyntheticAssetDraftSeries(db,projectAccess,draftActor,cutoff,
+    replacementTargets,correctedDecisions,draftInput,correctedDraft.reviewPin,corrected.commandPin);
+   assert.equal(recoveredCorrection.debitSatang,'10000');assert.deepEqual(recoveredCorrection.receipts,corrected.receipts);
+   assert.equal(await auditCount(),priorSaves+4);
    // Independent comparison from persisted predecessor and replacement lines,
    // not the supplied fixture totals or an operational GL reversal.
    const comparison=corrected.correctionEvidence;

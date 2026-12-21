@@ -4,14 +4,18 @@ import type {AuthenticatedUserContext} from '../auth/auth.types';
 import type {ProjectAccessService} from '../projects/project-access.service';
 import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
 import {readFencedSyntheticAssetPeriodSources} from './acc06-canonical-read-adapter';
-import {saveReviewedJournalDrafts} from './reviewed-journal-draft-save';
+import {saveReviewedJournalDrafts,readReviewedJournalDrafts} from './reviewed-journal-draft-save';
 import {assertReviewedAssetPostingDates,reviewedAssetRegisterEventKey,type DraftTarget,type ReviewedLine} from './reviewed-journal-draft-command';
 
 type Prepared={reviewPin:string;lines:{periodId:string;mappingRevisionId:string;accountId:string;side:'DEBIT'|'CREDIT';amountTHB:string}[];journalPosted:false};
 // Fixed internal entry. Persist only a source-reviewed synthetic proposal;
 // no inferred asset life, depreciation method, project assignment or posting.
-export async function saveCurrentSyntheticAssetDraftSeries(prisma:PrismaService,access:ProjectAccessService,
- request:AuthenticatedUserContext,cutoff:string,targets:readonly DraftTarget[],decisions:unknown,fixture:unknown,expectedReviewPin:string){
+function currentSyntheticAssetDraftSeries(prisma:PrismaService,access:ProjectAccessService,
+ request:AuthenticatedUserContext,cutoff:string,targets:readonly DraftTarget[],decisions:unknown,fixture:unknown,expectedReviewPin:string):ReturnType<typeof saveReviewedJournalDrafts>;
+function currentSyntheticAssetDraftSeries(prisma:PrismaService,access:ProjectAccessService,
+ request:AuthenticatedUserContext,cutoff:string,targets:readonly DraftTarget[],decisions:unknown,fixture:unknown,expectedReviewPin:string,expectedCommandPin:string):ReturnType<typeof readReviewedJournalDrafts>;
+async function currentSyntheticAssetDraftSeries(prisma:PrismaService,access:ProjectAccessService,
+ request:AuthenticatedUserContext,cutoff:string,targets:readonly DraftTarget[],decisions:unknown,fixture:unknown,expectedReviewPin:string,expectedCommandPin?:string){
  if(process.env.NODE_ENV!=='test'||!/^[a-f0-9]{64}$/.test(expectedReviewPin)||!Array.isArray(targets)||!targets.length||targets.length>100)
   throw Error('ACC06_SYNTHETIC_ASSET_DRAFT_HOLD');
  const pinned=structuredClone({targets,decisions,fixture});
@@ -40,6 +44,18 @@ export async function saveCurrentSyntheticAssetDraftSeries(prisma:PrismaService,
 
   const lines:ReviewedLine[]=draft.lines.map(l=>({periodId:l.periodId,ruleId:l.mappingRevisionId,
    accountId:l.accountId,projectId:null,side:l.side,amountTHB:l.amountTHB}));
-  return saveReviewedJournalDrafts(prisma,scope,'ASSET',draft.reviewPin,'REGISTER',lines,pinned.targets);
+  return expectedCommandPin===undefined?
+   saveReviewedJournalDrafts(prisma,scope,'ASSET',draft.reviewPin,'REGISTER',lines,pinned.targets):
+   readReviewedJournalDrafts(prisma,scope,'ASSET',draft.reviewPin,'REGISTER',lines,pinned.targets,expectedCommandPin);
  });
+}
+
+export function saveCurrentSyntheticAssetDraftSeries(prisma:PrismaService,access:ProjectAccessService,
+ request:AuthenticatedUserContext,cutoff:string,targets:readonly DraftTarget[],decisions:unknown,fixture:unknown,expectedReviewPin:string){
+ return currentSyntheticAssetDraftSeries(prisma,access,request,cutoff,targets,decisions,fixture,expectedReviewPin);
+}
+export function recoverCurrentSyntheticAssetDraftSeries(prisma:PrismaService,access:ProjectAccessService,
+ request:AuthenticatedUserContext,cutoff:string,targets:readonly DraftTarget[],decisions:unknown,fixture:unknown,expectedReviewPin:string,expectedCommandPin:string){
+ if(typeof expectedCommandPin!=='string'||!/^[a-f0-9]{64}$/.test(expectedCommandPin))return Promise.reject(Error('SYNTHETIC_REVIEWED_DRAFT_READBACK_HOLD'));
+ return currentSyntheticAssetDraftSeries(prisma,access,request,cutoff,targets,decisions,fixture,expectedReviewPin,expectedCommandPin);
 }
