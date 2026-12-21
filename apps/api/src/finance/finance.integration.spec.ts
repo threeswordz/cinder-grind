@@ -38,7 +38,7 @@ import {
   reviewCurrentSyntheticSettlementJournalBatch,
   reviewPersistedSyntheticSettlementJournalDraft,
   reviewPersistedSyntheticSettlementJournalBatch,
-  saveCurrentSyntheticSettlementJournalBatch,
+  saveCurrentSyntheticSettlementJournalBatch, recoverCurrentSyntheticSettlementJournalBatch,
 } from '../accounting/settlement-draft-reader';
 import type { SyntheticSettlementJournalDraft } from '../accounting/settlement-ledger-boundary';
 import { SyntheticLedgerService } from '../accounting/synthetic-ledger.service';
@@ -4273,6 +4273,17 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(committedBatch.totalDebit,'25.00');assert.equal(committedBatch.totalCredit,'25.00');
       assert.equal(committedBatch.postingAuthorized,false);assert.equal(committedBatch.bankSettlementVerified,false);
       assert.equal(committedBatch.receipts.length,2);
+      const recoverBatch=(input=commands,pin=committedBatch.reviewPin,actor=batchAuth)=>
+        recoverCurrentSyntheticSettlementJournalBatch(prisma,access,actor,project.id,selection,input,pin);
+      const recovery=await recoverBatch([...commands].reverse());
+      assert.deepEqual(recovery,{...committedBatch,state:'SYNTHETIC_SETTLEMENT_DRAFT_BATCH_RECOVERED',writeCount:0});
+      await assert.rejects(()=>recoverBatch(commands,'0'.repeat(64)));
+      await assert.rejects(()=>recoverBatch([commands[0]!]));
+      await assert.rejects(()=>recoverBatch([commands[0]!,{...commands[1]!,expectedVersion:commands[1]!.expectedVersion+1}]));
+      await assert.rejects(()=>recoverBatch(commands,committedBatch.reviewPin,{...batchAuth,permissions:batchAuth.permissions.filter(code=>code!=='accounting.synthetic.draft')}));
+      await assert.rejects(()=>recoverBatch(commands,committedBatch.reviewPin,{...batchAuth,companyId:randomUUID()}));
+      assert.deepEqual(await journalCount(),[afterSaves[0],afterSaves[1]!+2]);
+      assert.equal(await draftSaveAuditCount(),saveAuditBefore+2);
       assert.deepEqual(await batchSave([...commands].reverse()),committedBatch);
       assert.deepEqual(await journalCount(),[afterSaves[0],afterSaves[1]!+2]);
       assert.equal(await draftSaveAuditCount(),saveAuditBefore+2);
@@ -4302,6 +4313,9 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       assert.equal(await draftSaveAuditCount(),saveAuditBefore+4);
       const latestSaved=contenders[winnerIndex]!.map(c=>({fixture:c.fixture,draftId:c.draftId}));
       const latestReview=await savedBatch(latestSaved);
+      await assert.rejects(()=>recoverBatch()); // original batch is superseded
+      assert.deepEqual(await recoverBatch(contenders[winnerIndex]!,winner.value.reviewPin),
+        {...winner.value,state:'SYNTHETIC_SETTLEMENT_DRAFT_BATCH_RECOVERED',writeCount:0});
       assert.equal(latestReview.totalDebit,'25.00');
       await payments.cancel({auth: makerAuth}, secondReceipt.id, randomUUID(), 'Disposable journal batch stale source');
       await assert.rejects(() => batch(entries, reviewedBatch.reviewPin), /SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
@@ -4310,6 +4324,9 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       // the cancelled payment is inspected, depending on random payment ID order.
       await assert.rejects(() => savedBatch(latestSaved, latestReview.reviewPin), /SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
       await assert.rejects(()=>batchSave(),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      await assert.rejects(()=>recoverBatch(contenders[winnerIndex]!,winner.value.reviewPin),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
+      assert.equal(await draftSaveAuditCount(),saveAuditBefore+4);
+      console.log('ACC05_EXACT_SETTLEMENT_BATCH_READBACK_NATIVE_PASS');
       assert.deepEqual(await journalCount(), [afterSaves[0],afterSaves[1]!+4]);
     } finally {
       if (batchEnv === undefined) delete process.env.NODE_ENV;

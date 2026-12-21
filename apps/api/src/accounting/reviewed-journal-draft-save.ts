@@ -1,3 +1,4 @@
+import {stable} from '../hr/hr-input';
 import type {XpAuthorityReadTransaction} from '../authorization/xp-authority-transaction';
 import type {PrismaService} from '../prisma/prisma.service';
 import {AuditService} from '../audit/audit.service';
@@ -52,4 +53,49 @@ export async function saveReviewedJournalDrafts(prisma:PrismaService,scope:XpAut
   replacementDebitSatang:corrections.reduce((sum,c)=>sum+BigInt(c.replacementDebitSatang),0n).toString(),
   basisDeltaSatang:corrections.reduce((sum,c)=>sum+BigInt(c.basisDeltaSatang),0n).toString(),
   postingAuthorized:false as const,journalPosted:false as const}}:{}),postingAuthorized:false as const,journalPosted:false as const};
+}
+
+/** Recover/reconcile an exact saved command without re-executing SAVE.
+ * Internal, same maker/Company/Project authority and fresh source review.
+ * No posting, correction action or business approval is implied. */
+export async function readReviewedJournalDrafts(prisma:PrismaService,scope:XpAuthorityReadTransaction,
+ kind:'ASSET'|'PAYROLL',reviewPin:string,sourceKey:string,lines:readonly ReviewedLine[],targets:readonly DraftTarget[],expectedCommandPin:string){
+ const {tx,auth}=scope,hold=()=>{throw Error('SYNTHETIC_REVIEWED_DRAFT_READBACK_HOLD');};
+ if(process.env.NODE_ENV!=='test'||!auth.permissions.includes('accounting.synthetic.draft')||!auth.permissions.includes('accounting.synthetic.view'))return hold();
+ const {commands,commandPin}=prepareReviewedJournalDraftCommands(kind,auth.companyId,auth.userId,reviewPin,sourceKey,lines,targets);
+ if(commandPin!==expectedCommandPin)return hold();
+ const access=new ProjectAccessService(prisma,new ProjectScopeService(new AuthorizationService()));
+ const receipts=[];
+ let debit=0n,credit=0n;
+ for(const target of commands){
+  const c=target.command;
+  for(const projectId of reviewedDraftProjectIds(c.lines))await access.assertAccess(auth,projectId,tx);
+  const row=await tx.glJournalDraft.findFirst({where:{companyId:auth.companyId,id:target.draftId},
+   select:{id:true,sourceEventKey:true,periodId:true,ruleRevisionId:true,postingDate:true,version:true,makerUserId:true,lines:true,journal:{select:{id:true}}}});
+  const latest=await tx.glJournalDraft.findFirst({where:{companyId:auth.companyId,sourceEventKey:c.sourceEventKey},orderBy:{version:'desc'},select:{id:true}});
+  const audit=await tx.auditLog.findMany({where:{companyId:auth.companyId,entityType:'GL_SYNTHETIC_DRAFT',entityId:target.draftId,action:'SAVE'},
+   take:2,select:{actorUserId:true,newValues:true}});
+  if(!row||latest?.id!==row.id||row.journal||row.makerUserId!==auth.userId||row.version!==target.expectedVersion+1||
+    row.sourceEventKey!==c.sourceEventKey||row.periodId!==c.periodId||row.ruleRevisionId!==c.ruleRevisionId||
+    row.postingDate.toISOString()!==c.postingDate+'T00:00:00.000Z'||stable(row.lines)!==stable(c.lines)||
+    audit.length!==1||audit[0]?.actorUserId!==auth.userId||
+    stable(audit[0]?.newValues)!==stable({sourceEventKey:c.sourceEventKey,version:row.version,batchCommandPin:commandPin})||
+    await tx.glJournal.count({where:{companyId:auth.companyId,sourceEventKey:c.sourceEventKey}}))return hold();
+  if(target.previous){
+   const old=await tx.glJournalDraft.findFirst({where:{companyId:auth.companyId,id:target.previous.draftId,sourceEventKey:c.sourceEventKey,
+    periodId:c.periodId,version:target.expectedVersion,makerUserId:auth.userId},
+    select:{id:true,sourceEventKey:true,periodId:true,version:true,lines:true,journal:{select:{id:true}}}});
+   const priorAudit=await tx.auditLog.findMany({where:{companyId:auth.companyId,entityType:'GL_SYNTHETIC_DRAFT',entityId:target.previous.draftId,action:'SAVE'},
+    take:2,select:{actorUserId:true,newValues:true}});
+   if(!old||old.journal||priorAudit.length!==1||priorAudit[0]?.actorUserId!==auth.userId||
+    stable(priorAudit[0]?.newValues)!==stable({sourceEventKey:c.sourceEventKey,version:target.expectedVersion,batchCommandPin:target.previous.commandPin}))return hold();
+   for(const id of reviewedDraftProjectIds(old.lines))await access.assertAccess(auth,id,tx);
+   reconcileReviewedDraftCorrection(old,row,target.previous.commandPin,commandPin);
+  }
+  for(const line of c.lines){const n=BigInt(line.amount.replace('.',''));if(line.side==='DEBIT')debit+=n;else credit+=n;}
+  receipts.push({id:row.id,version:row.version,sourceEventKey:row.sourceEventKey});
+ }
+ if(debit!==credit)return hold();
+ return {state:'SYNTHETIC_REVIEWED_JOURNAL_DRAFTS_RECOVERED' as const,reviewPin,commandPin,receipts,debitSatang:debit.toString(),creditSatang:credit.toString(),
+  writeCount:0 as const,postingAuthorized:false as const,journalPosted:false as const};
 }
