@@ -229,6 +229,8 @@ async function exerciseReviewedRevision({e,owner,executor,revisionApprover,buyer
  await denied(tx(executor,t=>t.$executeRawUnsafe('SET ROLE xp_budget_revision_approver')));
  await denied(tx(revisionApprover,t=>t.$executeRawUnsafe('SET ROLE xp_budget_executor')));
  await denied(tx(revisionApprover,t=>t.$executeRaw`UPDATE budget_revision_lines SET amount=999 WHERE budget_revision_id=${up.id}::uuid`));
+ assert.equal((await tx(revisionApprover,t=>t.$queryRaw`SELECT id FROM budget_revisions WHERE id=${up.id}::uuid FOR SHARE NOWAIT`)).length,1);
+ await assert.rejects(tx(revisionApprover,t=>t.$executeRaw`UPDATE budget_revisions SET revision_note=revision_note WHERE id=${up.id}::uuid`),/XP_BUDGET_REVISION_SOURCE_LOCK_ONLY/);
  await denied(tx(revisionApprover,t=>t.$executeRaw`UPDATE supplier_invoices SET state='APPROVED' WHERE id=${e.supplier}::uuid`));
  await assert.rejects(services(executor).budget.approveRevisionHeldXpBudget(ctx(checker),up.id,identity,'Wrong fixture principal'),
   err=>err.getResponse?.()?.code==='XP_BUDGET_PROTECTED_SUBMISSION_HOLD');
