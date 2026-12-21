@@ -47,6 +47,26 @@ export function poRejectionReleases(input: Readonly<{
   return values.approvalInstanceId===input.approvalInstanceId&&values.approvalState==='REJECTED';
 }
 
+// Certification rejection releases the mapped pending WO usage only when the
+// retained header, independent workflow action and domain audit agree. Its
+// header decision timestamps are written AFTER the shared approval finishes.
+export function certificationRejectionReleases(input: Readonly<{
+  decision: Decision|null; companyId:string; approvalInstanceId:string;
+  completedAt:Date|null; makerId:string|null; submittedBy:string|null;
+  rejectedBy:string|null; rejectedAt:Date|null; decidedAt:Date|null;
+  approvedBy:string|null; approvedAt:Date|null; reversedAt:Date|null;
+  audits:readonly Readonly<{actorUserId:string;actorCompanyId:string;occurredAt:Date;newValues:unknown}>[];
+}>):boolean {
+  const d=input.decision;
+  return !!d&&!!input.makerId&&!!input.submittedBy&&
+    d.actorId!==input.makerId&&d.actorId!==input.submittedBy&&
+    d.actorId===input.rejectedBy&&time(d.actionAt)<=time(input.completedAt)&&
+    time(input.completedAt)<=time(input.rejectedAt)&&
+    time(input.decidedAt)===time(input.rejectedAt)&&
+    input.approvedBy===null&&input.approvedAt===null&&input.reversedAt===null&&
+    poRejectionReleases(input);
+}
+
 // An APPROVED PO keeps its approval instance approved on cancellation. A
 // generic CANCEL audit alone therefore cannot establish independent PUR10
 // authority. Reconcile the immutable case chain, exact source and supplier

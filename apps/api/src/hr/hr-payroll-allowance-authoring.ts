@@ -1,0 +1,138 @@
+// DEC-049 bounded disposable authoring: preserve one explicit earned-month
+// source, not a payable payroll run, an entitlement default or a new grant.
+// Correction/supersession and retained runtime admission remain separate.
+import type { Prisma, PrismaClient } from '@prisma/client';
+import type { ApprovalService } from '../approval/approval.service';
+import type { HrPrivateCrypto } from './hr-private-crypto';
+import type { PayrollRosterEmployee } from './hr-payroll-roster';
+import type { CensusScope, PayrollCompanyScope } from './hr-payroll-census';
+import { randomUUID } from 'node:crypto';
+import { confirmedPayrollPeriod, isCanonicalPayrollId as id } from './hr-payroll-canonical-input';
+
+const positions = ['MANAGER','HEAD_FOREMAN','FOREMAN','STOREKEEPER','PICKUP_DRIVER','SIX_WHEEL_DRIVER','EXCAVATOR_OPERATOR'] as const;
+type Position = typeof positions[number];
+type Payout = { earnedMonth:string; kind:'TELEPHONE'|'VEHICLE_CARE'; payoutId:string };
+type Payload = {position:Position;historyEvidenceReference:string;historyCompleteForEarnedMonth:true;priorPayouts:Payout[]};
+const plain=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&(Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
+const exact=(v:Record<string,unknown>,keys:readonly string[])=>Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+const day=(v:unknown):v is string=>{if(typeof v!=='string')return false;try{confirmedPayrollPeriod(v);return true;}catch{return false;}};
+const month=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}$/.test(v)&&day(v+'-16');
+const flags={calculationAdmission:false,exportAuthorized:false,postingAuthorized:false} as const;
+const fail=(reason:string):never=>{throw Error(reason);};
+
+/** The exact private schema also governs authenticated retained readback. */
+export function decodeAllowancePayload(v:unknown,earnedMonth:string):Payload {
+ if(!month(earnedMonth)||!plain(v)||!exact(v,['position','historyEvidenceReference','historyCompleteForEarnedMonth','priorPayouts'])||
+   typeof v.position!=='string'||!positions.some(p=>p===v.position)||
+   typeof v.historyEvidenceReference!=='string'||!v.historyEvidenceReference.trim()||v.historyEvidenceReference.length>200||
+   v.historyCompleteForEarnedMonth!==true||!Array.isArray(v.priorPayouts)||v.priorPayouts.length>10000)
+  throw Error('MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD');
+ const seen=new Set<string>(),priorPayouts:Payout[]=[];
+ for(const p of v.priorPayouts){
+  if(!plain(p)||!exact(p,['earnedMonth','kind','payoutId'])||p.earnedMonth!==earnedMonth||
+     (p.kind!=='TELEPHONE'&&p.kind!=='VEHICLE_CARE')||!id(p.payoutId)||seen.has(p.kind))
+    throw Error('MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD');
+  seen.add(p.kind);priorPayouts.push({earnedMonth,kind:p.kind,payoutId:p.payoutId});
+ }
+ return {position:v.position as Position,historyEvidenceReference:v.historyEvidenceReference,historyCompleteForEarnedMonth:true,priorPayouts};
+}
+
+type Command = {fixture:'DISPOSABLE_HR_ALLOWANCE_AUTHORING_ONLY';actorId:string;companyId:string;employeeId:string;employmentRevisionId:string;
+ earnedMonth:string;scheduledPayDate:string;effectiveFrom:string;effectiveThrough:string|null;payload:Payload};
+export function decodeAllowanceAuthoringCommand(v:unknown):Command {
+ if(!plain(v)||!exact(v,['fixture','actorId','companyId','employeeId','employmentRevisionId','earnedMonth','scheduledPayDate','effectiveFrom','effectiveThrough','payload'])||
+   v.fixture!=='DISPOSABLE_HR_ALLOWANCE_AUTHORING_ONLY'||!id(v.actorId)||!id(v.companyId)||!id(v.employeeId)||!id(v.employmentRevisionId)||
+   !month(v.earnedMonth)||!day(v.scheduledPayDate)||!day(v.effectiveFrom)||(v.effectiveThrough!==null&&!day(v.effectiveThrough)))
+   throw Error('HR_ALLOWANCE_AUTHORING_COMMAND_HOLD');
+ const period=confirmedPayrollPeriod(v.earnedMonth+'-16');
+ if(v.scheduledPayDate!==period.scheduledPayDate||v.effectiveFrom>v.earnedMonth+'-01'||
+   (v.effectiveThrough!==null&&v.effectiveThrough<period.end))throw Error('HR_ALLOWANCE_AUTHORING_PERIOD_HOLD');
+ return {fixture:v.fixture,actorId:v.actorId,companyId:v.companyId,employeeId:v.employeeId,employmentRevisionId:v.employmentRevisionId,
+   earnedMonth:v.earnedMonth,scheduledPayDate:v.scheduledPayDate,effectiveFrom:v.effectiveFrom,effectiveThrough:v.effectiveThrough,
+   payload:decodeAllowancePayload(v.payload,v.earnedMonth)};
+}
+
+type Transaction=Prisma.TransactionClient;
+type Employment={revisionId:string;version:number;currentVersion:number;projectId:string|null;employmentStart:string;employmentEnd:string|null};
+type Authority={
+ company:(tx:Transaction,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>;
+ employee:(tx:Transaction,actorId:string,scope:PayrollRosterEmployee)=>Promise<boolean>;
+ member:(tx:Transaction,actorId:string,scope:CensusScope)=>Promise<boolean>;
+};
+const admitted=()=>process.env.NODE_ENV==='test'&&process.env.HR_PAYROLL_NATIVE_TEST==='YES';
+/** Same owned R15 fixture boundary, intentionally not injectable or disableable. */
+async function assertAuthoringIdentity(tx:Transaction,identity:string) {
+ const rows=await tx.$queryRaw<{name:string;role:string;identity:string|null;version:string;host:string|null;port:number|null;isolation:string;readOnly:string}[]>`
+ SELECT current_database() AS name,current_user AS role,current_setting('erp_ci.identity',true) AS identity,
+ current_setting('server_version_num') AS version,host(inet_server_addr()) AS host,inet_server_port() AS port,
+ current_setting('transaction_isolation') AS isolation,current_setting('transaction_read_only') AS "readOnly"`;
+ const r=rows[0];
+ if(!admitted()||rows.length!==1||!r||r.name!=='erp_hr_payroll_r15_'+identity||r.role!=='erp_ci'||r.identity!==identity||
+    r.version!=='170011'||r.host!=='127.0.0.1'||r.port!==55432||r.isolation!=='serializable'||r.readOnly!=='off')
+   fail('HR_PAYROLL_NATIVE_IDENTITY_HOLD');
+}
+
+/** Submit only an explicit first-month source and its actual ApprovalService
+ * instance in one owned transaction. A prior row, including a pending/rejected
+ * row, prevents a replacement until a correction policy has been authorized.
+ * No role setup or business approval is performed by this writer. */
+export function createOwnedMonthlyAllowanceAuthoring(
+ client:Pick<PrismaClient,'$transaction'>,identity:string,crypto:Pick<HrPrivateCrypto,'seal'>,
+ approval:Pick<ApprovalService,'start'>,authority:Authority,
+) {
+ if(!admitted()||!/^[a-f0-9]{32}$/.test(identity))fail('HR_PAYROLL_NATIVE_NOT_ADMITTED');
+ return async (input:unknown)=>{
+  // Decode and copy before any await so the command cannot be changed between
+  // authorization, encryption and persistence.
+  const c=decodeAllowanceAuthoringCommand(input);
+  const {companyId,employeeId,actorId}=c,scope=Object.freeze({companyId,employeeId});
+  try {
+   return await client.$transaction(async tx=>{
+    await assertAuthoringIdentity(tx,identity);
+    if(!await authority.company(tx,actorId,{companyId})||!await authority.employee(tx,actorId,scope)||
+      !await tx.user.findFirst({where:{id:actorId,companyId,isActive:true},select:{id:true}}))
+     fail('HR_ALLOWANCE_AUTHORING_DENIED');
+    // Serialize against both employment revisions and other authoring commands
+    // for this employee. The existing immutable month/version unique index is
+    // also a database-backed last line of defense for concurrent version-one writers.
+    const rows=await tx.$queryRaw<Employment[]>`
+      SELECT r.id AS "revisionId",r.version,h.current_version AS "currentVersion",r.project_id AS "projectId",
+        r.start_date::text AS "employmentStart",r.end_date::text AS "employmentEnd"
+      FROM public.hr_employments h JOIN public.hr_employment_revisions r
+        ON r.employment_id=h.id AND r.company_id=h.company_id AND r.version=h.current_version
+      WHERE h.company_id=${companyId}::uuid AND h.employee_id=${employeeId}::uuid
+      FOR UPDATE OF h`;
+    const r=rows[0],period=confirmedPayrollPeriod(c.earnedMonth+'-16');
+    if(rows.length!==1||!r||r.revisionId!==c.employmentRevisionId||r.currentVersion!==r.version||
+      !day(r.employmentStart)||r.employmentStart>c.earnedMonth+'-01'||
+      (r.employmentEnd!==null&&(!day(r.employmentEnd)||r.employmentEnd<period.end))||
+      (r.projectId!==null&&!id(r.projectId)))throw Error('HR_ALLOWANCE_AUTHORING_EMPLOYMENT_HOLD');
+    if(!await authority.member(tx,actorId,{...scope,projectId:r.projectId}))fail('HR_ALLOWANCE_AUTHORING_DENIED');
+    const existing=await tx.$queryRaw<{id:string}[]>`
+      SELECT id FROM public.hr_payroll_allowance_sources
+      WHERE company_id=${companyId}::uuid AND employee_id=${employeeId}::uuid
+        AND (earned_month=${c.earnedMonth+'-01'}::date OR scheduled_pay_date=${c.scheduledPayDate}::date)
+      LIMIT 1`;
+    if(existing.length!==0)fail('HR_ALLOWANCE_AUTHORING_DUPLICATE_HOLD');
+    const sourceId=randomUUID(),version=1,plaintext=Buffer.from(JSON.stringify(c.payload),'utf8');
+    let ciphertext:string;
+    try { ciphertext=crypto.seal(plaintext,{companyId,employeeId,category:'payroll-allowance',recordId:sourceId,version}); }
+    finally { plaintext.fill(0); }
+    if(typeof ciphertext!=='string'||!ciphertext||ciphertext.length>65536)fail('HR_ALLOWANCE_AUTHORING_CIPHERTEXT_HOLD');
+    const instance=await approval.start({companyId,workflowCode:'HR-R15-ALLOWANCE',entityType:'HR_PAYROLL_ALLOWANCE_SOURCE',entityId:sourceId},tx);
+    const inserted=await tx.$executeRaw`
+      INSERT INTO public.hr_payroll_allowance_sources
+      (id,company_id,employee_id,employment_revision_id,approval_instance_id,maker_user_id,version,earned_month,scheduled_pay_date,effective_from,effective_through,ciphertext)
+      VALUES(${sourceId}::uuid,${companyId}::uuid,${employeeId}::uuid,${r.revisionId}::uuid,${instance.id}::uuid,
+        ${actorId}::uuid,${version},${c.earnedMonth+'-01'}::date,${c.scheduledPayDate}::date,${c.effectiveFrom}::date,${c.effectiveThrough}::date,${ciphertext})`;
+    if(inserted!==1)fail('HR_ALLOWANCE_AUTHORING_INSERT_HOLD');
+    return {state:'MONTHLY_ALLOWANCE_SUBMITTED' as const,sourceId,approvalInstanceId:instance.id,version,...flags};
+   },{isolationLevel:'Serializable',maxWait:5000,timeout:30000});
+  }catch(error){
+   // Never propagate database/ORM errors containing ciphertext or private
+   // inputs. Known safe holds survive; conflicts fail closed without retry.
+   if(error instanceof Error&&/^HR_(?:ALLOWANCE_AUTHORING_[A-Z_]+|PAYROLL_NATIVE_IDENTITY_HOLD)$/.test(error.message))throw error;
+   throw Error('HR_ALLOWANCE_AUTHORING_TRANSACTION_HOLD');
+  }
+ };
+}

@@ -2,6 +2,7 @@
 // an unallocated agreement or a partial claim; keep unsupported states held.
 import {ConflictException} from '@nestjs/common';
 import {Prisma} from '@prisma/client';
+import {certificationRejectionReleases,terminalReservationDecision} from './xp-budget-terminal-reservation';
 import {sumCostControlDecimals,remainingCostCommitment} from '../cost-control/cost-control.service';
 
 type D=Prisma.Decimal;
@@ -97,8 +98,45 @@ export async function readHeldSubcontractExposure(tx:Prisma.TransactionClient, c
    versions:{where:{approvalState:{in:['APPROVED','SUBMITTED']}},include:{approvalInstance:true}},
    workOrders:{where:{approvalState:{in:['APPROVED','SUBMITTED']}},include:{approvalInstance:true}},
    variations:{where:{state:{in:['APPROVED','SUBMITTED']},reversedAt:null},include:{approvalInstance:true}},
-   certifications:{where:{state:{in:['APPROVED','SUBMITTED']},reversedAt:null},include:{
+   certifications:{where:{OR:[{state:{in:['APPROVED','SUBMITTED','REJECTED','REVERSED']}},
+       {approvalInstance:{approvalState:'REJECTED'}}]},include:{
      approvalInstance:true,claim:{include:{lines:true}},assessment:true}},
  }});
- return allocateHeldSubcontractExposure(companyId,projectId,agreements);
+ // A rejected history row is not active usage, but it must not vanish
+ // merely because its state label changed. A reversal is a different
+ // accounting event and stays held until its own bounded proof is admitted.
+ const qualified=await Promise.all(agreements.map(async agreement=>{
+   const active:typeof agreement.certifications=[];
+   for(const c of agreement.certifications){
+     if(c.state==='REVERSED'||c.reversedAt!==null)hold('unsupported certification reversal history');
+     if(c.state!=='REJECTED'&&c.approvalInstance?.approvalState!=='REJECTED'){
+       active.push(c);continue;
+     }
+     const a=c.approvalInstance;
+     if(c.state!=='REJECTED'||!a||a.approvalState!=='REJECTED'||
+       c.companyId!==companyId||c.projectId!==projectId||c.agreementId!==agreement.id||
+       c.currencyCode!=='THB'||a.id!==c.approvalInstanceId||a.companyId!==companyId||
+       a.entityType!=='SUBCONTRACT_CERTIFICATION'||a.entityId!==c.id)
+       return hold('non-reciprocal rejected certification source');
+     const [actions,audits]=await Promise.all([
+       tx.approvalAction.findMany({where:{approvalInstanceId:a.id,action:'REJECT'},take:2,
+         select:{action:true,actionByUserId:true,actionAt:true,actionByUser:{select:{companyId:true}},
+           approvalStep:{select:{approvalWorkflowId:true,stepNo:true,workflow:{select:{companyId:true,entityType:true}}}}}}),
+       tx.auditLog.findMany({where:{companyId,entityType:'SUBCONTRACT_CERTIFICATION',entityId:c.id,action:'APPROVAL_REJECT'},take:2,
+         select:{actorUserId:true,actorUser:{select:{companyId:true}},occurredAt:true,newValues:true}}),
+     ]);
+     const decision=terminalReservationDecision({companyId,entityType:a.entityType,workflowId:a.approvalWorkflowId,
+       stepNo:a.currentStepNo,completedAt:a.completedAt,action:'REJECT',makerId:c.createdByUserId,
+       decisions:actions.map(d=>({action:d.action,actorId:d.actionByUserId,actorCompanyId:d.actionByUser.companyId,
+         stepWorkflowId:d.approvalStep.approvalWorkflowId,workflowCompanyId:d.approvalStep.workflow.companyId,
+         workflowEntityType:d.approvalStep.workflow.entityType,stepNo:d.approvalStep.stepNo,actionAt:d.actionAt}))});
+     if(!certificationRejectionReleases({decision,companyId,approvalInstanceId:a.id,completedAt:a.completedAt,
+       makerId:c.createdByUserId,submittedBy:c.submittedByUserId,rejectedBy:c.rejectedByUserId,rejectedAt:c.rejectedAt,
+       decidedAt:c.decidedAt,approvedBy:c.approvedByUserId,approvedAt:c.approvedAt,reversedAt:c.reversedAt,
+       audits:audits.map(d=>({actorUserId:d.actorUserId,actorCompanyId:d.actorUser.companyId,occurredAt:d.occurredAt,newValues:d.newValues}))}))
+       hold('missing or contradictory certification rejection history');
+   }
+   return {...agreement,certifications:active};
+ }));
+ return allocateHeldSubcontractExposure(companyId,projectId,qualified);
 }

@@ -47,7 +47,7 @@ test('reject category excess even when project has capacity; reject project exce
 test('increased revision reserves only increment and linked pending overlap; decrease does not free before approval',async()=>{const f=fixture();f.amend(150);assert.equal((await f.run()).pendingReservation,'45');const g=fixture();g.amend(80);assert.equal((await g.run()).pendingReservation,'15');});
 test('only reciprocal retained rejection releases a supplier reservation; hold unmapped and changed amendment category',async()=>{const f=fixture();const p=f.invoices.find(i=>i.id==='p');p.state='REJECTED';await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','approval'));Object.assign(p,{approvalInstance:approval('p','SUPPLIER_INVOICE','REJECTED'),rejectedByUserId:'checker',rejectedAt:now,decidedAt:now});assert.equal((await f.run()).pendingReservation,'0');const g=fixture();g.invoice('unmapped','SUBMITTED',1,false,{wbsId:null,costCodeId:null});await assert.rejects(g.run(),error('XP_BUDGET_D02_SOURCE_HOLD','mapping'));const h=fixture();h.amend(130,{wbsId:'w',costCodeId:'other'});await assert.rejects(h.run(),error('XP_BUDGET_D02_SOURCE_HOLD','lineage'));});
 test('rejection or reviewed cancellation releases only the pending amendment, not its approved prior exposure',async()=>{const f=fixture();f.amend(150);assert.equal((await f.run()).pendingReservation,'45');const next=f.orders[1];next.approvalInstance=approval('next','PURCHASE_ORDER','REJECTED');assert.equal((await f.run()).pendingReservation,'15');assert.equal((await f.run()).remainingCommitment,'90');next.approvalInstance=approval('next','PURCHASE_ORDER','CANCELLED');await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','without a cancelled order'));Object.assign(next,{cancelledAt:now,cancelledByUserId:'checker',cancellationReason:'Reviewed'});assert.equal((await f.run()).pendingReservation,'15');assert.equal((await f.run()).remainingCommitment,'90');f.tx.auditLog.findMany=async()=>[];await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','cancellation evidence'));});
-test('nonzero commercial extras and unsupported subcontract exposure fail closed',async()=>{const f=fixture();f.orders[0].vatRatePercent=D(7);await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','VAT'));const g=fixture();g.tx.subcontractAgreement.findMany=async()=>[{id:'unmapped',companyId:'c',projectId:'p',approvalState:'SUBMITTED'}];await assert.rejects(g.run(),error('XP_BUDGET_D02_SOURCE_HOLD','Subcontract'));});
+test('nonzero commercial extras and unsupported subcontract exposure fail closed',async()=>{const f=fixture();f.orders[0].vatRatePercent=D(7);await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','VAT'));const g=fixture();g.tx.subcontractAgreement.findMany=async()=>[{id:'unmapped',companyId:'c',projectId:'p',approvalState:'SUBMITTED',versions:[],workOrders:[],variations:[],certifications:[]}];await assert.rejects(g.run(),error('XP_BUDGET_D02_SOURCE_HOLD','Subcontract'));});
 test('hold inconsistent canonical detail and reciprocal approval evidence',async()=>{const f=fixture();f.report.dimensionBreakdown[0].remainingCommitment.total=D(91);await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','reconcile'));const g=fixture();g.invoices[0].approvalInstance.entityId='other';await assert.rejects(g.run(),error('XP_BUDGET_D02_SOURCE_HOLD','approval'));});
 
 
@@ -167,8 +167,8 @@ test('a higher approved budget can expand capacity only with exact reciprocal so
 function mappedSubcontract(){
  const source=(id,entityType)=>({id,companyId:'c',projectId:'p',agreementId:'sub',approvalInstanceId:'approval-'+id,approvalInstance:approval(id,entityType,'APPROVED')});
  const wo={...source('wo','SUBCONTRACT_WORK_ORDER'),approvalState:'APPROVED',wbsElementId:'w',costCodeId:'mat',amount:D(100)};
- const pending={...source('cert2','SUBCONTRACT_CERTIFICATION'),state:'SUBMITTED',currencyCode:'THB',certifiedGross:D(10),claimId:'claim2',assessmentId:'assess2'};
- const cert={...source('cert1','SUBCONTRACT_CERTIFICATION'),state:'APPROVED',currencyCode:'THB',certifiedGross:D(30),claimId:'claim1',assessmentId:'assess1'};
+ const pending={...source('cert2','SUBCONTRACT_CERTIFICATION'),state:'SUBMITTED',reversedAt:null,currencyCode:'THB',certifiedGross:D(10),claimId:'claim2',assessmentId:'assess2'};
+ const cert={...source('cert1','SUBCONTRACT_CERTIFICATION'),state:'APPROVED',reversedAt:null,currencyCode:'THB',certifiedGross:D(30),claimId:'claim1',assessmentId:'assess1'};
  for(const c of [cert,pending]){
    c.claim={id:c.claimId,companyId:'c',projectId:'p',agreementId:'sub',currencyCode:'THB',lines:[{id:'line-'+c.id,companyId:'c',projectId:'p',agreementId:'sub',claimId:c.claimId,workOrderId:'wo',amount:c.certifiedGross}]};
    c.assessment={id:c.assessmentId,companyId:'c',projectId:'p',agreementId:'sub',claimId:c.claimId,assessedAmount:c.certifiedGross};
@@ -210,4 +210,30 @@ test('connected shared PO scope expands transitively before a write and denies m
  await assert.rejects(closure({tx,auth:{companyId:'c'}},['p'],async p=>{if(p==='r')throw Error('DENIED');}),/DENIED/);
  rows.B.lines[1].allocationCompanyId='foreign';
  await assert.rejects(closure({tx,auth:{companyId:'c'}},['p'],async()=>{}),/Conflict|Incomplete/);
+});
+
+
+test('held subcontract reader verifies rejected history before excluding mapped usage',async()=>{
+ const {readHeldSubcontractExposure:read}=await import('../../dist/procurement/xp-budget-subcontract-exposure.js');
+ const f=fixture(),sub=mappedSubcontract(),c=sub.certifications[1];
+ Object.assign(c,{state:'REJECTED',createdByUserId:'maker',submittedByUserId:'maker',
+  rejectedByUserId:'checker',rejectedAt:now,decidedAt:now,approvedByUserId:null,approvedAt:null,
+  approvalInstance:approval(c.id,'SUBCONTRACT_CERTIFICATION','REJECTED')});
+ f.tx.subcontractAgreement.findMany=async ({include})=>{
+   assert.ok(include.certifications.where.OR[0].state.in.includes('REJECTED'));
+   return [sub];
+ };
+ const act={action:'REJECT',actionByUserId:'checker',actionAt:now,actionByUser:{companyId:'c'},
+  approvalStep:{approvalWorkflowId:'workflow',stepNo:1,workflow:{companyId:'c',entityType:'SUBCONTRACT_CERTIFICATION'}}};
+ const audit={actorUserId:'checker',actorUser:{companyId:'c'},occurredAt:now,
+   newValues:{approvalInstanceId:c.approvalInstance.id,approvalState:'REJECTED'}};
+ f.tx.approvalAction.findMany=async()=>[act];f.tx.auditLog.findMany=async()=>[audit];
+ const result=await read(f.tx,'c','p'),row=result.get(JSON.stringify(['w','mat']));
+ assert.equal(row.actual.toFixed(),'30');assert.equal(row.remaining.toFixed(),'70');
+ for(const bad of [[],[audit,audit],[{...audit,newValues:{...audit.newValues,approvalInstanceId:'wrong'}}]]){
+   f.tx.auditLog.findMany=async()=>bad;
+   await assert.rejects(read(f.tx,'c','p'),error('XP_BUDGET_D02_SOURCE_HOLD','rejection history'));
+ }
+ f.tx.auditLog.findMany=async()=>[audit];c.state='REVERSED';c.reversedAt=now;
+ await assert.rejects(read(f.tx,'c','p'),error('XP_BUDGET_D02_SOURCE_HOLD','reversal history'));
 });

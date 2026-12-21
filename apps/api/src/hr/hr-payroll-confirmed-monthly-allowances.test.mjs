@@ -41,3 +41,78 @@ test('duplicate/foreign payout evidence holds; a prior different month cannot du
 test('calculation deterministic, pins change for separate retained revision',()=>{
  assert.deepEqual(run(),run());assert.notEqual(run().evidencePin,run([{...e,entitlementRevisionId:id(12)}]).evidencePin);
 });
+
+
+const authorHooks=registerHooks({resolve(s,c,n){if(c.parentURL?.endsWith('.ts')&&s.startsWith('.')&&!/\.[mc]?[jt]s$/.test(s))return n(s+'.ts',c);return n(s,c);}});
+const {decodeAllowanceAuthoringCommand:decodeAuthor,decodeAllowancePayload:decodePrivate,createOwnedMonthlyAllowanceAuthoring:createAuthor}=await import('./hr-payroll-allowance-authoring.ts');
+authorHooks.deregister();
+const privatePayload={position:'PICKUP_DRIVER',historyEvidenceReference:'Disposable reviewed history',historyCompleteForEarnedMonth:true,priorPayouts:[]};
+const authorCommand={fixture:'DISPOSABLE_HR_ALLOWANCE_AUTHORING_ONLY',actorId:id(7),companyId,employeeId,employmentRevisionId,
+ earnedMonth:'2026-11',scheduledPayDate:'2026-12-05',effectiveFrom:'2026-11-01',effectiveThrough:null,payload:privatePayload};
+test('authoring accepts only an explicit full-month command and copies private payout evidence before asynchronous custody',()=>{
+ const evidence={earnedMonth:'2026-11',kind:'TELEPHONE',payoutId};
+ const original={...authorCommand,payload:{...privatePayload,priorPayouts:[evidence]}};
+ const decoded=decodeAuthor(original);
+ original.payload.position='MANAGER'; evidence.payoutId=id(44);
+ assert.equal(decoded.payload.position,'PICKUP_DRIVER');assert.equal(decoded.payload.priorPayouts[0].payoutId,payoutId);
+ for(const patch of [{scheduledPayDate:'2027-01-05'},{scheduledPayDate:'2026-12-04'},{effectiveFrom:'2026-11-02'},{effectiveThrough:'2026-11-29'}])
+  assert.throws(()=>decodeAuthor({...authorCommand,...patch}),/HR_ALLOWANCE_AUTHORING_PERIOD_HOLD/);
+ for(const patch of [{earnedMonth:'2026-13'},{actorId:'unknown'},{extra:1},{effectiveFrom:'2026-11-00'}])
+  assert.throws(()=>decodeAuthor({...authorCommand,...patch}),/HR_ALLOWANCE_AUTHORING_COMMAND_HOLD/);
+ assert.throws(()=>decodeAuthor({...authorCommand,payload:undefined}),/MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD/);
+});
+test('authoring/readback private schema rejects default/incomplete history, unknown/extra fields and duplicate prior component',()=>{
+ const valid={earnedMonth:'2026-11',kind:'TELEPHONE',payoutId};
+ for(const patch of [{position:'OTHER'},{historyCompleteForEarnedMonth:false},{historyEvidenceReference:'   '},{allowanceRate:900},
+   {priorPayouts:[valid,valid]},{priorPayouts:[{...valid,earnedMonth:'2026-10'}]},{priorPayouts:[{...valid,amount:5}]},{priorPayouts:[{...valid,payoutId:'bad'}]}])
+  assert.throws(()=>decodePrivate({...privatePayload,...patch},'2026-11'),/MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD/);
+ assert.deepEqual(decodePrivate({...privatePayload,priorPayouts:[valid]},'2026-11').priorPayouts,[valid]);
+});
+test('owned writer rejects non-test construction and wrong database identity before authority or source access',async()=>{
+ const env={node:process.env.NODE_ENV,native:process.env.HR_PAYROLL_NATIVE_TEST};
+ const restore=(k,v)=>v===undefined?delete process.env[k]:process.env[k]=v;
+ try{
+  process.env.NODE_ENV='production';process.env.HR_PAYROLL_NATIVE_TEST='YES';
+  assert.throws(()=>createAuthor({},'a'.repeat(32),{}, {}, {}),/HR_PAYROLL_NATIVE_NOT_ADMITTED/);
+  process.env.NODE_ENV='test';let queried=0;
+  const denied=()=>{throw Error('unexpected effect');};
+  const client={$transaction:async f=>f({$queryRaw:async()=>{queried++;return [{name:'retained',role:'erp_ci',identity:'a'.repeat(32),version:'170011',host:'127.0.0.1',port:55432,isolation:'serializable',readOnly:'off'}]}})};
+  await assert.rejects(createAuthor(client,'a'.repeat(32),{seal:denied},{start:denied},{company:denied})(authorCommand),/HR_PAYROLL_NATIVE_IDENTITY_HOLD/);
+  assert.equal(queried,1);
+ }finally{restore('NODE_ENV',env.node);restore('HR_PAYROLL_NATIVE_TEST',env.native);}
+});
+test('owned writer uses one serializable transaction, exact scope, encryption before approval and insert; duplicate and stale stop before any effect',async()=>{
+ const env={node:process.env.NODE_ENV,native:process.env.HR_PAYROLL_NATIVE_TEST};
+ const restore=(k,v)=>v===undefined?delete process.env[k]:process.env[k]=v;
+ try{
+  process.env.NODE_ENV='test';process.env.HR_PAYROLL_NATIVE_TEST='YES';
+  let duplicate=false,stale=false,memberAllowed=true;
+  const calls=[];
+  const tx={user:{findFirst:async()=>({id:authorCommand.actorId})},
+   $queryRaw:async(parts)=>{
+    const sql=parts.join('?');
+    if(sql.includes('current_database'))return [{name:'erp_hr_payroll_r15_'+'a'.repeat(32),role:'erp_ci',identity:'a'.repeat(32),version:'170011',host:'127.0.0.1',port:55432,isolation:'serializable',readOnly:'off'}];
+    if(sql.includes('FOR UPDATE OF h'))return [{revisionId:stale?id(99):employmentRevisionId,version:1,currentVersion:1,projectId:null,employmentStart:'2026-01-01',employmentEnd:null}];
+    assert.match(sql,/hr_payroll_allowance_sources/);return duplicate?[{id:id(55)}]:[];
+   },
+   $executeRaw:async(parts,...values)=>{calls.push('insert');assert.match(parts.join('?'),/INSERT INTO public.hr_payroll_allowance_sources/);assert.equal(values.at(-1),'test sealed ciphertext');return 1;}
+  };
+  const client={$transaction:async(f,options)=>{assert.equal(options.isolationLevel,'Serializable');return f(tx);}};
+  const crypto={seal:(bytes,binding)=>{calls.push('seal');assert.deepEqual(JSON.parse(bytes),privatePayload);assert.equal(binding.companyId,companyId);assert.equal(binding.employeeId,employeeId);assert.equal(binding.category,'payroll-allowance');return 'test sealed ciphertext';}};
+  const approval={start:async(input,t)=>{calls.push('approval');assert.equal(t,tx);assert.equal(input.companyId,companyId);assert.equal(input.entityType,'HR_PAYROLL_ALLOWANCE_SOURCE');return {id:approvalInstanceId};}};
+  const authority={company:async(t,a,s)=>t===tx&&a===authorCommand.actorId&&s.companyId===companyId,
+    employee:async(t,a,s)=>t===tx&&a===authorCommand.actorId&&s.employeeId===employeeId,
+    member:async(t,a,s)=>memberAllowed&&t===tx&&a===authorCommand.actorId&&s.projectId===null};
+  const submit=createAuthor(client,'a'.repeat(32),crypto,approval,authority);
+  const receipt=await submit(authorCommand);
+  assert.deepEqual(calls,['seal','approval','insert']);assert.equal(receipt.state,'MONTHLY_ALLOWANCE_SUBMITTED');assert.equal(receipt.version,1);assert.equal(receipt.postingAuthorized,false);
+  assert.doesNotMatch(JSON.stringify(receipt),/PICKUP_DRIVER|reviewed history|sealed ciphertext/);
+  calls.length=0;duplicate=true;
+  await assert.rejects(submit(authorCommand),/HR_ALLOWANCE_AUTHORING_DUPLICATE_HOLD/);
+  duplicate=false;stale=true;
+  await assert.rejects(submit(authorCommand),/HR_ALLOWANCE_AUTHORING_EMPLOYMENT_HOLD/);
+  stale=false;memberAllowed=false;
+  await assert.rejects(submit(authorCommand),/HR_ALLOWANCE_AUTHORING_DENIED/);
+  assert.deepEqual(calls,[]);
+ }finally{restore('NODE_ENV',env.node);restore('HR_PAYROLL_NATIVE_TEST',env.native);}
+});
