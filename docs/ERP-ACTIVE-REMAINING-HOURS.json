@@ -7795,6 +7795,46 @@
     "technicalStageCount": 5
   },
   "governedForecastCheckpoint": {
+    "activeIndependentDevelopment": {
+      "asOf": "2026-12-21",
+      "status": "SOURCE_PUBLISHED_PENDING_FULL_GOVERNED_INTEGRATION",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7918097826",
+      "retiredHours": 0,
+      "forecastHours": 441.5,
+      "definedWorkHours": 390.5,
+      "preservedContingencyHours": 51,
+      "acc08": {
+        "branch": "v1.4-acc08-reconciled-profit-loss-20261221",
+        "head": "cde0e755527a95f31fbc24d1a16715f3e29c2af8",
+        "tree": "713ea0810491e23fa8a38fb3ccc702272b9b0a35",
+        "scope": "Paired read-only same-snapshot synthetic P&L/trial balance, per-account reconciliation and localized report/export",
+        "localTests": "PASS_4_OF_4",
+        "focusedRun": 50839382548,
+        "focusedJob": 156907183305,
+        "focusedResult": "PASS_18_OF_18",
+        "nativeHttpBrowser": "PENDING",
+        "creditHours": 0
+      },
+      "hr04": {
+        "branch": "v1.4-hr04-allowance-workflow-custody-20261221",
+        "head": "f0f19fae3d1cf50a4e8508f756b252cd31ecf65b",
+        "tree": "2b8f63f1ffe5d6a7dda2c6f7fc5fc0e03490613a",
+        "scope": "Atomic explicitly selected employee/month encrypted source batch, per-source approval, retained key rotation recovery regressions",
+        "localTests": "PASS_11_OF_11",
+        "focusedRun": 50839955998,
+        "focusedResult": "PENDING_EXACT_HEAD",
+        "native": "PENDING",
+        "creditHours": 0
+      },
+      "predecessor": {
+        "pr": 542,
+        "head": "df0ec17cb47762a4b67409fe3c218650e029ed3f",
+        "fullRun": 50835396504,
+        "status": "IN_PROGRESS_AT_OBSERVATION"
+      },
+      "release": "Forward reconcile shared source binding; stable full PR, independent DEC-022, exact Owner authorization, DEC-053 required",
+      "productionAuthorized": false
+    },
     "date": "2026-12-21",
     "timezone": "Asia/Singapore",
     "recordType": "CURRENT_GOVERNED_FORECAST_CHECKPOINT",
