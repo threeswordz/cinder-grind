@@ -333,11 +333,72 @@ async function exerciseConsolidatedSubmission({e,owner,executor,consolidatedSubm
  assert.deepEqual(await get(won.id),committed);assert.equal(await version(c.a),va+1n);assert.equal(await version(c.b),vb+1n);assert.equal(await receipts(),n+1);
  console.log(JSON.stringify({status:'XP_BUDGET_CONSOLIDATED_SUBMISSION_NATIVE_PASS',migrations:migrations[0].n,projects:2,reservedPerProject:'120',oneConcurrentWinner:true,wholeUnionRollback:true,missingAuditRollback:true,partialScopeDenied:true,replayDenied:true,restrictedAcl:true,retainedStageHoldsChanged:false,runtimeAdmission:false,productionAuthorized:false}));
 }
+async function exerciseCertificationDecisions({e,owner,certificationSubmitter,certificationApprover,certificationRejector,buyer,checker,outsider,migrations}){
+ const mapped=e.mappedSubcontract;assert.ok(mapped?.rejectCertification);
+ const submit=subcontractServices(certificationSubmitter).certification,approve=subcontractServices(certificationApprover).certification,
+  reject=subcontractServices(certificationRejector).certification;
+ const tx=(db,fn)=>db.$transaction(fn,{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+ const denied=promise=>assert.rejects(promise,err=>/42501|permission denied/i.test(String(err?.message)));
+ const get=id=>owner.subcontractCertification.findUniqueOrThrow({where:{id},include:{approvalInstance:true,claim:{include:{lines:true}},assessment:true}});
+ // Existing protected submit is prerequisite setup, not a rerun of its
+ // full D04 acceptance assertions. In the full lane it already submitted the first.
+ for(const id of [mapped.certification,mapped.rejectCertification]){
+  if((await get(id)).state==='DRAFT')await submit.submitCertificationHeldXpBudget(ctx(buyer),id,mapped.certificationWorkflow,randomUUID(),identity);
+ }
+ const good=await get(mapped.certification),bad=await get(mapped.rejectCertification);
+ assert.equal(good.state,'SUBMITTED');assert.equal(bad.state,'SUBMITTED');
+ const version=async()=> (await owner.$queryRaw`SELECT version FROM xp_project_budget_versions WHERE company_id=${e.company}::uuid AND project_id=${mapped.project}::uuid`)[0].version;
+ const receipts=async()=> (await owner.$queryRaw`SELECT count(*)::int AS n FROM xp_budget_writer_scopes`)[0].n;
+ const n=await receipts(),v=await version();
+ const unchanged=async(row,act,key)=>{
+  assert.deepEqual(await get(row.id),row);
+  assert.equal(await owner.approvalAction.count({where:{approvalInstanceId:row.approvalInstanceId}}),0);
+  assert.equal(await owner.subcontractActionReplay.count({where:{actionKey:key}}),0);
+  assert.equal(await owner.auditLog.count({where:{entityId:row.id,entityType:'SUBCONTRACT_CERTIFICATION',action:'APPROVAL_'+act}}),0);
+ };
+ await denied(tx(certificationApprover,t=>t.$executeRawUnsafe('SET ROLE xp_budget_certification_rejector')));
+ await denied(tx(certificationRejector,t=>t.$executeRawUnsafe('SET ROLE xp_budget_certification_approver')));
+ await denied(tx(certificationApprover,t=>t.$executeRaw`UPDATE subcontract_certifications SET certified_gross=999 WHERE id=${good.id}::uuid`));
+ await denied(tx(certificationRejector,t=>t.$executeRaw`UPDATE subcontract_certifications SET retained_amount=999 WHERE id=${bad.id}::uuid`));
+ const key=randomUUID();
+ await assert.rejects(reject.decideCertificationHeldXpBudget(ctx(checker),good.id,'APPROVE',key,identity),
+  err=>err.getResponse?.()?.code==='XP_BUDGET_PROTECTED_SUBMISSION_HOLD');
+ await assert.rejects(approve.decideCertificationHeldXpBudget(ctx(buyer),good.id,'APPROVE',key,identity));
+ await assert.rejects(approve.decideCertificationHeldXpBudget(ctx(outsider),good.id,'APPROVE',key,identity));
+ await unchanged(good,'APPROVE',key);assert.equal(await version(),v);assert.equal(await receipts(),n);
+ const actualAudit=new AuditService(certificationApprover),suppress={record:async (entry,t)=>{if(entry.entityType==='SUBCONTRACT_CERTIFICATION'&&entry.action==='APPROVAL_APPROVE')return;return actualAudit.record(entry,t);}};
+ const noAudit=randomUUID();
+ await assert.rejects(subcontractServices(certificationApprover,suppress).certification.decideCertificationHeldXpBudget(ctx(checker),good.id,'APPROVE',noAudit,identity),
+  /XP_BUDGET_CERTIFICATION_DECISION_RECIPROCAL_HOLD/);
+ await unchanged(good,'APPROVE',noAudit);assert.equal(await version(),v);assert.equal(await receipts(),n);
+ const keys=[randomUUID(),randomUUID()];
+ const race=await Promise.allSettled(keys.map(k=>approve.decideCertificationHeldXpBudget(ctx(checker),good.id,'APPROVE',k,identity,'Independent mapped certification')));
+ const winners=race.filter(r=>r.status==='fulfilled');assert.equal(winners.length,1,JSON.stringify(race.filter(r=>r.status==='rejected').map(r=>String(r.reason))));
+ const result=winners[0].value;
+ assert.equal(result.result.state,'APPROVED');assert.equal(result.beforeReservationEvidence[0].recognizedActual,'0');
+ assert.equal(result.reservationEvidence[0].recognizedActual,'40');assert.equal(result.beforeReservationEvidence[0].remainingCommitment,'100');
+ assert.equal(result.reservationEvidence[0].remainingCommitment,'60');assert.equal(result.reservationEvidence[0].exposure,result.beforeReservationEvidence[0].exposure);
+ assert.equal(await version(),v+1n);assert.equal(await receipts(),n+1);
+ const approved=await get(good.id);assert.equal(approved.state,'APPROVED');assert.equal(approved.netCertifiedAmount.toFixed(),'40');
+ assert.equal(await owner.subcontractActionReplay.count({where:{entityId:good.id,actionType:'CERTIFICATION_APPROVE'}}),1);
+ assert.equal(await owner.auditLog.count({where:{entityId:good.id,entityType:'SUBCONTRACT_CERTIFICATION',action:'APPROVAL_APPROVE'}}),1);
+ await assert.rejects(approve.decideCertificationHeldXpBudget(ctx(checker),good.id,'APPROVE',keys[race.findIndex(r=>r.status==='fulfilled')],identity,'Independent mapped certification'));
+ assert.deepEqual(await get(good.id),approved);assert.equal(await version(),v+1n);assert.equal(await receipts(),n+1);
+ const rejectKey=randomUUID(),rejected=await reject.decideCertificationHeldXpBudget(ctx(checker),bad.id,'REJECT',rejectKey,identity,'Independent mapped rejection');
+ assert.equal(rejected.result.state,'REJECTED');assert.deepEqual(rejected.beforeReservationEvidence,rejected.reservationEvidence);
+ assert.equal((await get(bad.id)).state,'REJECTED');assert.equal(await owner.subcontractActionReplay.count({where:{entityId:bad.id,actionType:'CERTIFICATION_REJECT'}}),1);
+ assert.equal(await owner.auditLog.count({where:{entityId:bad.id,entityType:'SUBCONTRACT_CERTIFICATION',action:'APPROVAL_REJECT'}}),1);
+ assert.equal(await version(),v+2n);assert.equal(await receipts(),n+2);
+ await assert.rejects(reject.decideCertificationHeldXpBudget(ctx(checker),bad.id,'REJECT',rejectKey,identity,'Independent mapped rejection'));
+ assert.equal(await version(),v+2n);assert.equal(await receipts(),n+2);
+ console.log(JSON.stringify({status:'XP_BUDGET_MAPPED_CERTIFICATION_DECISIONS_NATIVE_PASS',migrations:migrations[0].n,approvedActual:'40',remainingCommitment:'60',rejectCovered:'20',
+  rejectionExposureUnchanged:true,missingAuditRollback:true,concurrency:true,replayDenied:true,restrictedAcl:true,physicalControlledEvidence:false,runtimeAdmission:false,productionAuthorized:false}));
+}
 try {
   await dbIdentity(owner,'erp_ci');
   const migrations=await owner.$queryRaw`SELECT count(*)::int AS n FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`;
   assert.ok(migrations[0].n>0);
-  if(['seed','seed-direct-po-rejection','seed-certification','seed-budget-revision','seed-consolidated','seed-excess','seed-excess-approval','seed-po-rejected','seed-po-rejected-missing-audit'].includes(process.argv[2])){
+  if(['seed','seed-direct-po-rejection','seed-certification','seed-certification-decisions','seed-budget-revision','seed-consolidated','seed-excess','seed-excess-approval','seed-po-rejected','seed-po-rejected-missing-audit'].includes(process.argv[2])){
     const mode=process.argv[2],excess=mode.startsWith('seed-excess'),rejected=mode.startsWith('seed-po-rejected');
     assert.equal(await owner.company.count(),0);
     const f=await receivingFixture(owner,false,0);
@@ -457,7 +518,7 @@ try {
     // Distinct Project: actual approved Cost BOQ revision and fully mapped
     // subcontract/work order, exercised at the end without another DB/CI run.
     let mappedSubcontract=null, poRejection=null, reviewedRevision=null, consolidatedCase=null;
-    if(mode==='seed'||mode==='seed-certification'||mode==='seed-budget-revision'){
+    if(mode==='seed'||mode==='seed-certification'||mode==='seed-certification-decisions'||mode==='seed-budget-revision'){
       const project=await owner.project.create({data:{companyId:f.company.id,customerId:customer.id,projectCode:'XP-D04',projectName:'Synthetic mapped subcontract',
         contractValue:'1000',plannedStartDate:new Date('2026-01-01'),plannedCompletionDate:new Date('2027-12-31')}});
       await owner.projectMember.createMany({data:[f.buyer,f.buyerChecker].map(actor=>({projectId:project.id,employeeId:actor.employee.id,projectRole:'Synthetic XP scope'}))});
@@ -488,7 +549,7 @@ try {
         lines:[{description:reference,amount:new Prisma.Decimal(amount),wbsId:dimension.id,costCodeId:f.costCode.id}]});
       const exact=await create(50,'XP-D04-EXACT'),over=await create(1,'XP-D04-OVER');
       const certCodes=['subcontracts.claim.view','subcontracts.claim.create','subcontracts.claim.edit','subcontracts.claim.submit','subcontracts.assessment.assess',
-        'subcontracts.assessment.view','subcontracts.certification.view','subcontracts.certification.create','subcontracts.certification.submit'];
+        'subcontracts.assessment.view','subcontracts.certification.view','subcontracts.certification.create','subcontracts.certification.submit','subcontracts.certification.approve','subcontracts.certification.reject'];
       const certPerms=await owner.permission.findMany({where:{permissionCode:{in:certCodes}}});assert.equal(certPerms.length,certCodes.length);
       await owner.rolePermission.createMany({data:[f.buyer,f.buyerChecker,f.outsider].flatMap(actor=>certPerms.map(permission=>({roleId:actor.role.id,permissionId:permission.id}))),skipDuplicates:true});
       const sourceBuyer=await f.sessions.resolve(f.buyer.session.sessionToken),sourceChecker=await f.sessions.resolve(f.buyerChecker.session.sessionToken);
@@ -502,9 +563,9 @@ try {
         await claims.assessClaim(ctx(sourceChecker),claim.id,{assessedAmount:amount,reason:'Independent synthetic assessed allocation',actionKey:randomUUID()});
         return certification.createCertification(ctx(sourceBuyer),claim.id,{certifiedGross:gross});
       };
-      const cert=await draftCert('10','40','40'),partialCert=await draftCert('20','25','20');
+      const cert=await draftCert('10','40','40'),partialCert=await draftCert('20','25','20'),rejectCert=await draftCert('25','20','20');
       mappedSubcontract={project:project.id,agreement:agreement.id,wo:wo.id,prior:prior.id,revised:revised.id,exact:exact.id,over:over.id,
-        certification:cert.id,partialCertification:partialCert.id,certificationWorkflow:certWorkflow.workflowCode};
+        certification:cert.id,partialCertification:partialCert.id,rejectCertification:rejectCert.id,certificationWorkflow:certWorkflow.workflowCode};
       if(mode==='seed'||mode==='seed-budget-revision'){
         // Downsize the reviewed budget below its already covered WO amount,
         // while preserving the existing approved revision until approval.
@@ -635,6 +696,15 @@ try {
     clients.push(executor,revisionApprover);await dbIdentity(executor,'xp_budget_executor');await dbIdentity(revisionApprover,'xp_budget_revision_approver');
     const sessions=new SessionService(owner),buyer=await sessions.resolve(e.buyerSession),checker=await sessions.resolve(e.checkerSession),outsider=await sessions.resolve(e.outsiderSession);assert.ok(buyer&&checker&&outsider);
     await exerciseReviewedRevision({e,owner,executor,revisionApprover,buyer,checker,outsider,migrations});
+  } else if(process.argv[2]==='exercise-certification-decisions'){
+    const e=JSON.parse(readFileSync(evidenceFile,'utf8'));
+    const certificationSubmitter=connection('xp_budget_certification_submitter',process.env.ERP_XP_BUDGET_CERTIFICATION_URL),
+      certificationApprover=connection('xp_budget_certification_approver',process.env.ERP_XP_BUDGET_CERTIFICATION_APPROVAL_URL),
+      certificationRejector=connection('xp_budget_certification_rejector',process.env.ERP_XP_BUDGET_CERTIFICATION_REJECTION_URL);
+    clients.push(certificationSubmitter,certificationApprover,certificationRejector);
+    await dbIdentity(certificationSubmitter,'xp_budget_certification_submitter');await dbIdentity(certificationApprover,'xp_budget_certification_approver');await dbIdentity(certificationRejector,'xp_budget_certification_rejector');
+    const sessions=new SessionService(owner),buyer=await sessions.resolve(e.buyerSession),checker=await sessions.resolve(e.checkerSession),outsider=await sessions.resolve(e.outsiderSession);assert.ok(buyer&&checker&&outsider);
+    await exerciseCertificationDecisions({e,owner,certificationSubmitter,certificationApprover,certificationRejector,buyer,checker,outsider,migrations});
   } else if(process.argv[2]==='exercise-certification'){
     const e=JSON.parse(readFileSync(evidenceFile,'utf8'));
     const executor=connection('xp_budget_executor',process.env.ERP_XP_BUDGET_EXECUTOR_URL);
@@ -990,6 +1060,11 @@ try {
     const certificationSubmitter=connection('xp_budget_certification_submitter',process.env.ERP_XP_BUDGET_CERTIFICATION_URL);
     clients.push(certificationSubmitter);await dbIdentity(certificationSubmitter,'xp_budget_certification_submitter');
     await exerciseMappedCertification({e,owner,executor,certificationSubmitter,buyer,outsider,migrations});
+    const certificationApprover=connection('xp_budget_certification_approver',process.env.ERP_XP_BUDGET_CERTIFICATION_APPROVAL_URL),
+      certificationRejector=connection('xp_budget_certification_rejector',process.env.ERP_XP_BUDGET_CERTIFICATION_REJECTION_URL);
+    clients.push(certificationApprover,certificationRejector);
+    await dbIdentity(certificationApprover,'xp_budget_certification_approver');await dbIdentity(certificationRejector,'xp_budget_certification_rejector');
+    await exerciseCertificationDecisions({e,owner,certificationSubmitter,certificationApprover,certificationRejector,buyer,checker,outsider,migrations});
     await exerciseDirectPoRejection({e,owner,executor,amender,poRejector,buyer,checker,outsider,migrations});
     const revisionApprover=connection('xp_budget_revision_approver',process.env.ERP_XP_BUDGET_REVISION_URL);
     clients.push(revisionApprover);await dbIdentity(revisionApprover,'xp_budget_revision_approver');

@@ -152,3 +152,31 @@ export function validD06ReviewedBudgetRevision(before:RevisionSnapshot,after:Rev
   })&&b.categories.every(y=>a.categories.some(x=>x.category===y.category)||zeroExposure(y));
  });
 }
+
+// Covered certification decisions must exchange precisely the reviewed
+// work-order allocation for actual cost (approval), or leave all exposure
+// unchanged (rejection). No release or change of other source/category.
+export function validD04MappedCertificationDecision(before:readonly Project[],after:readonly Project[],
+ targetProject:string,gross:string,allocations:readonly {category:string;amount:string}[],decision:'APPROVE'|'REJECT'):boolean {
+ if(!targetProject||!allocations.length||!['APPROVE','REJECT'].includes(decision)||
+   !sumsTo(allocations.map(r=>r.amount),gross)||new Set(allocations.map(r=>r.category)).size!==allocations.length||
+   allocations.some(r=>!r.category)||!before.some(r=>r.projectId===targetProject)||
+   before.length!==after.length||new Set(before.map(r=>r.projectId)).size!==before.length||
+   new Set(after.map(r=>r.projectId)).size!==after.length)return false;
+ const exchange=(a:Exposure,b:Exposure,value:string)=>same(a.approvedBudget,b.approvedBudget)&&
+  same(a.pendingReservation,b.pendingReservation)&&same(a.exposure,b.exposure)&&
+  sumsTo([a.recognizedActual,value],b.recognizedActual)&&sumsTo([b.remainingCommitment,value],a.remainingCommitment);
+ return before.every(a=>{
+  const b=after.find(r=>r.projectId===a.projectId);
+  if(!b||!complete(a)||!complete(b)||
+   new Set(a.categories.map(r=>r.category)).size!==a.categories.length||
+   new Set(b.categories.map(r=>r.category)).size!==b.categories.length||a.categories.length!==b.categories.length)return false;
+  if(a.projectId!==targetProject)return validD02CoveredCertificationSubmission([a],[b]);
+  if(!allocations.every(r=>a.categories.some(c=>c.category===r.category)))return false;
+  if(decision==='REJECT')return validD02CoveredCertificationSubmission([a],[b]);
+  return exchange(a,b,gross)&&a.categories.every(x=>{
+   const y=b.categories.find(r=>r.category===x.category);
+   return !!y&&exchange(x,y,allocations.find(r=>r.category===x.category)?.amount??'0');
+  });
+ });
+}

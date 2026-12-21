@@ -3,7 +3,7 @@
 // migrated disposable DB and the dedicated executor can enter the lane.
 import { ForbiddenException } from '@nestjs/common';
 import { CostControlService, sumCostControlDecimals } from '../cost-control/cost-control.service';
-import { validD02DecisionTransition, validD02PoFamilyTransition, validD02PoRejectionTransition, validD02CoveredCertificationSubmission, validD06ReviewedBudgetRevision } from './xp-budget-decision-transition';
+import { validD02DecisionTransition, validD02PoFamilyTransition, validD02PoRejectionTransition, validD02CoveredCertificationSubmission, validD06ReviewedBudgetRevision, validD04MappedCertificationDecision } from './xp-budget-decision-transition';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead, type XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
@@ -15,7 +15,7 @@ import { discoverXpBudgetProjectClosure } from './xp-budget-project-closure';
 import { openHeldBudgetWriterScope } from './xp-budget-writer-scope';
 
 type SubmissionCommand = 'finance.client_invoice.submit' | 'finance.supplier_invoice.submit' | 'procurement.po.submit' | 'procurement.po.consolidated_submit' | 'subcontracts.certification.submit';
-type Command = SubmissionCommand | 'finance.supplier_invoice.reject' | 'procurement.po.approve' | 'procurement.po.cancel' | 'procurement.po.reject' | 'budget.revision.approve';
+type Command = SubmissionCommand | 'finance.supplier_invoice.reject' | 'procurement.po.approve' | 'procurement.po.cancel' | 'procurement.po.reject' | 'budget.revision.approve' | 'subcontracts.certification.approve' | 'subcontracts.certification.reject';
 type Discover = (scope: XpAuthorityReadTransaction) => Promise<readonly string[]>;
 type Effect<T> = (scope: XpAuthorityReadTransaction) => Promise<T>;
 function hold(): never {
@@ -74,6 +74,40 @@ export function withHeldXpBudgetRevisionApproval<T>(
  return withHeldXpBudgetMutation(prisma,access,request,identity,'budget.revision.approve',discover,approve,revisionId);
 }
 
+export function withHeldXpBudgetCertificationDecision<T>(
+ prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,identity:string,
+ certificationId:string,action:'APPROVE'|'REJECT',discover:Discover,decide:Effect<T>,
+) {
+ if(action!=='APPROVE'&&action!=='REJECT')hold();
+ return withHeldXpBudgetMutation(prisma,access,request,identity,
+   action==='APPROVE'?'subcontracts.certification.approve':'subcontracts.certification.reject',discover,decide,certificationId);
+}
+
+// Bind the expected exchange to persisted assessed claim lines, not values
+// from the caller or a free-form amount. The canonical before-read separately
+// verifies reciprocal approval, mapped ceiling and all recognized obligations.
+async function readHeldCertificationDecisionAllocation(scope:XpAuthorityReadTransaction,ids:readonly string[],id:string) {
+ const {tx,auth}=scope;
+ const row=await tx.subcontractCertification.findFirst({where:{id,companyId:auth.companyId},include:{
+   claim:{include:{lines:{include:{workOrder:true}}}},assessment:true}});
+ if(!row||row.state!=='SUBMITTED'||row.currencyCode!=='THB'||!ids.includes(row.projectId)||
+   row.claim.state!=='ASSESSED'||row.assessment.state!=='ASSESSED'||!row.assessment.assessedAmount.eq(row.certifiedGross)||
+   !row.certifiedGross.isFinite()||row.certifiedGross.isNegative()||!row.claim.lines.length||
+   !sumCostControlDecimals(row.claim.lines.map(l=>l.amount)).eq(row.certifiedGross))hold();
+ const byCategory=new Map<string,(typeof row.certifiedGross)[]>();
+ for(const line of row.claim.lines){
+   const wo=line.workOrder;
+   if(line.companyId!==row.companyId||line.projectId!==row.projectId||line.agreementId!==row.agreementId||
+     line.claimId!==row.claimId||!line.amount.isFinite()||line.amount.isNegative()||
+     !wo||wo.companyId!==row.companyId||wo.projectId!==row.projectId||wo.agreementId!==row.agreementId||
+     wo.approvalState!=='APPROVED'||!wo.wbsElementId||!wo.costCodeId)hold();
+   const category=JSON.stringify([wo.wbsElementId,wo.costCodeId]);
+   const list=byCategory.get(category)??[];list.push(line.amount);byCategory.set(category,list);
+ }
+ return {projectId:row.projectId,gross:row.certifiedGross.toFixed(),
+   allocations:[...byCategory].map(([category,amounts])=>({category,amount:sumCostControlDecimals(amounts).toFixed()}))};
+}
+
 async function withHeldXpBudgetMutation<T>(
   prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,
   identity:string,command:Command,discover:Discover,effect:Effect<T>,targetOrderId?:string,
@@ -95,12 +129,13 @@ async function withHeldXpBudgetMutation<T>(
     const coveredCertification=command==='subcontracts.certification.submit';
     const consolidatedSubmission=command==='procurement.po.consolidated_submit';
     const revisionApproval=command==='budget.revision.approve';
+    const certificationDecision=command==='subcontracts.certification.approve'?'APPROVE':command==='subcontracts.certification.reject'?'REJECT':null;
     const poRejection=command==='procurement.po.reject';
     const rejection=command==='finance.supplier_invoice.reject'||poRejection;
     const cancellation=command==='procurement.po.cancel';
     const amendment=command==='procurement.po.approve';
     const decision=rejection?'REJECTION':cancellation?'CANCELLATION':amendment?'AMENDMENT_APPROVAL':null;
-    const requiredRole=revisionApproval?'xp_budget_revision_approver':consolidatedSubmission?'xp_budget_consolidated_submitter':coveredCertification?'xp_budget_certification_submitter':poRejection?'xp_budget_po_rejector':rejection?'xp_budget_rejector':cancellation?'xp_budget_po_canceller':amendment?'xp_budget_po_amender':'xp_budget_executor';
+    const requiredRole=certificationDecision==='APPROVE'?'xp_budget_certification_approver':certificationDecision==='REJECT'?'xp_budget_certification_rejector':revisionApproval?'xp_budget_revision_approver':consolidatedSubmission?'xp_budget_consolidated_submitter':coveredCertification?'xp_budget_certification_submitter':poRejection?'xp_budget_po_rejector':rejection?'xp_budget_rejector':cancellation?'xp_budget_po_canceller':amendment?'xp_budget_po_amender':'xp_budget_executor';
     if (target.length !== 1 || !row || row.db !== 'erp_xp_budget_'+identity ||
       row.role !== requiredRole || row.session !== row.role || row.marker !== identity ||
       row.version !== '170011' || row.safe !== true ||
@@ -157,8 +192,11 @@ async function withHeldXpBudgetMutation<T>(
       }));
       return {snapshot,evidence};
     };
-    const before=(decision||coveredCertification||consolidatedSubmission||revisionApproval)?await readReservations():null;
+    const before=(decision||coveredCertification||consolidatedSubmission||revisionApproval||certificationDecision)?await readReservations():null;
     const beforeReservationEvidence=before?.evidence??[];
+    const certificationAllocation=certificationDecision&&targetOrderId?
+      await readHeldCertificationDecisionAllocation(scope,ids,targetOrderId):null;
+    if(certificationDecision&&!certificationAllocation)hold();
     const result = await effect(scope);
     // Both numerical and domain evidence are read after the real mutation;
     // an invalid terminal decision, new exposure, or changed budget rolls
@@ -172,6 +210,10 @@ async function withHeldXpBudgetMutation<T>(
     // Consolidated submission may reserve an increment but cannot alter the
     // selected approved family/budget snapshot in any locked Project.
     if(consolidatedSubmission&&(!before||!after||JSON.stringify(before.snapshot)!==JSON.stringify(after.snapshot)))hold();
+    if(certificationDecision&&(!before||!after||!certificationAllocation||
+      JSON.stringify(before.snapshot)!==JSON.stringify(after.snapshot)||
+      !validD04MappedCertificationDecision(before.evidence,after.evidence,certificationAllocation.projectId,
+        certificationAllocation.gross,certificationAllocation.allocations,certificationDecision)))hold();
     if(revisionApproval&&(!before||!after||!targetOrderId||
       !validD06ReviewedBudgetRevision(before.snapshot,after.snapshot,before.evidence,after.evidence,targetOrderId)))hold();
     if(coveredCertification&&(!before||!after||JSON.stringify(before.snapshot)!==JSON.stringify(after.snapshot)||
