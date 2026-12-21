@@ -7805,15 +7805,18 @@
       "preservedContingencyHours": 51,
       "acc08": {
         "branch": "v1.4-acc08-reconciled-profit-loss-20261221",
-        "head": "cde0e755527a95f31fbc24d1a16715f3e29c2af8",
-        "tree": "713ea0810491e23fa8a38fb3ccc702272b9b0a35",
-        "scope": "Paired read-only same-snapshot synthetic P&L/trial balance, per-account reconciliation and localized report/export",
-        "localTests": "PASS_4_OF_4",
-        "focusedRun": 50839382548,
+        "head": "c517cb7a794dae505072903b55d0a15aa2867dab",
+        "tree": "cdfeda1003781bb44b041a8c2346328d8fee40e9",
+        "scope": "Paired read-only same-snapshot synthetic P&L/trial balance, per-account reconciliation and localized report/export; ACC06 saved depreciation-series zero-write recovery with same-source, exact command and predecessor audit reconciliation",
+        "localTests": "PNL_4_OF_4_PASS; LATEST_ACC06_SOURCE_AND_NATIVE_CASE_SYNTAX_PASS",
+        "focusedRun": 50841243694,
         "focusedJob": 156907183305,
-        "focusedResult": "PASS_18_OF_18",
-        "nativeHttpBrowser": "PENDING",
-        "creditHours": 0
+        "focusedResult": "IN_PROGRESS_EXACT_HEAD",
+        "nativeHttpBrowser": "PENDING_HTTP_ASSET_NATIVE_AND_BROWSER",
+        "creditHours": 0,
+        "previousHead": "cde0e755527a95f31fbc24d1a16715f3e29c2af8",
+        "previousFocusedRun": 50839382548,
+        "previousFocusedResult": "PASS_18_OF_18"
       },
       "hr04": {
         "branch": "v1.4-hr04-allowance-workflow-custody-20261221",
@@ -7822,12 +7825,13 @@
         "scope": "Atomic explicitly selected employee/month encrypted source batch, per-source approval, retained key rotation recovery regressions; explicit same-snapshot atomic aggregate readback/recovery",
         "localTests": "AUTHORING_11_OF_11_PASS; LATEST_SOURCE_AND_NATIVE_CASE_SYNTAX_PASS",
         "focusedRun": 50840734939,
-        "focusedResult": "QUEUED_EXACT_HEAD",
+        "focusedResult": "PASS_18_OF_18_EXACT_HEAD",
         "native": "PENDING",
         "creditHours": 0,
         "previousHead": "f0f19fae3d1cf50a4e8508f756b252cd31ecf65b",
         "previousFocusedRun": 50839955998,
-        "previousFocusedResult": "PASS_18_OF_18"
+        "previousFocusedResult": "PASS_18_OF_18",
+        "focusedJob": 156911921791
       },
       "predecessor": {
         "pr": 542,
