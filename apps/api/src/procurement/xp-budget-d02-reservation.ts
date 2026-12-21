@@ -13,6 +13,7 @@ import type { readXpBudgetSources } from './xp-budget-source-reader';
 import {assertHeldBudgetRevision} from './xp-budget-revision-evidence';
 import {readHeldSubcontractExposure} from './xp-budget-subcontract-exposure';
 import {poCancellationReleases,poRejectionReleases,supplierRejectionReleases,terminalReservationDecision} from './xp-budget-terminal-reservation';
+import {validD02ConsolidatedCancellation} from './xp-budget-consolidated-cancellation';
 
 type D = Prisma.Decimal;
 type Snapshot = Awaited<ReturnType<typeof readXpBudgetSources<Prisma.TransactionClient>>>;
@@ -105,13 +106,26 @@ export async function enforceD02AfterHeldSubmission(
       order.lines.some(l=>l.allocationCompanyId!==companyId||!l.allocationProjectId||!lockedProjects.has(l.allocationProjectId)) :
       order.scopeKind!=='SINGLE_PROJECT'||!order.projectId||!lockedProjects.has(order.projectId)||
       order.lines.some(l=>l.allocationCompanyId!==null||l.allocationProjectId!==null)) hold('Unresolved or unlocked purchase order scope.');
-    // Existing consolidated cancellation has a different evidence contract.
-    // Do not interpret single-Project PUR10 case evidence as that authority.
-    if(consolidated&&order.cancelledAt!==null)hold('Consolidated cancellation requires its own protected evidence.');
+    // V2 cancellation is admitted only by its separate retained case proof.
     if(!consolidated&&order.projectId!==projectId)continue;
     const head=heads.get(order.poNumber);
     if(order.cancelledAt!==null){
       if(state!=='APPROVED'&&state!=='CANCELLED')hold('Cancelled order has ambiguous approval.');
+      if(consolidated){
+        const [audits,events]=await Promise.all([
+          tx.auditLog.findMany({where:{companyId,entityType:'PURCHASE_ORDER',entityId:order.id,action:'CANCEL'},take:2,
+            select:{actorUserId:true,actorUser:{select:{companyId:true}},oldValues:true,newValues:true}}),
+          tx.auditLog.findMany({where:{companyId,entityType:'PURCHASE_ORDER_CANCELLATION',entityId:order.id},take:5,
+            select:{id:true,action:true,actorUserId:true,actorUser:{select:{companyId:true}},newValues:true}})
+        ]);
+        const sourceProjects=[...new Set(order.lines.map(l=>l.allocationProjectId!))].sort();
+        if(!validD02ConsolidatedCancellation({companyId,orderId:order.id,poNumber:order.poNumber,revisionNo:order.revisionNo,
+          sourceProjects,state:state!,cancelledBy:order.cancelledByUserId,cancelledAt:order.cancelledAt,reason:order.cancellationReason,
+          audits:audits.map(a=>({...a,actorCompanyId:a.actorUser.companyId})),
+          events:events.map(e=>({...e,actorCompanyId:e.actorUser.companyId}))}))
+          hold('Missing or contradictory consolidated PUR10 cancellation evidence.');
+        continue;
+      }
       const decision=state==='CANCELLED'?await terminalDecision(tx,order.approvalInstance!,order.submittedByUserId,'CANCEL'):null;
       const audits=await tx.auditLog.findMany({where:{companyId,entityType:'PURCHASE_ORDER',entityId:order.id,action:'CANCEL'},take:2,
         select:{actorUserId:true,oldValues:true,newValues:true}});

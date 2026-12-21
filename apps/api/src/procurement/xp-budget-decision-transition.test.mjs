@@ -186,3 +186,36 @@ test('two allocated Projects atomically advance the same family and cannot swap 
  assert.equal(decisionScope(oldSnapshot,swapped,before,after,'p1','AMENDMENT_APPROVAL'),false);
  assert.equal(decisionScope(oldSnapshot,newSnapshot,before,[make('project','60','0'),make('second','31','0')],'p1','AMENDMENT_APPROVAL'),false);
 });
+
+import {validD02ConsolidatedCancellation as consolidatedCancel} from './xp-budget-consolidated-cancellation.ts';
+function v2Cancellation(){
+ const uuid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+ const companyId=uuid(1),orderId=uuid(2),sourceProjects=[uuid(3),uuid(4)],maker=uuid(5),pm=uuid(6),ben=uuid(7),caseId=uuid(8);
+ const cancelledAt=new Date('2026-12-21T10:00:00.000Z'),orderUpdatedAt='2026-12-21T09:00:00.000Z';
+ const evidence='Synthetic supplier consent',reason='PUR10 verified Ben cancellation; supplier evidence: '+evidence;
+ const events=['PROPOSE','PM_FORWARD','BEN_APPROVE','FINALIZE'].map((action,i)=>({id:uuid(9+i),action,actorUserId:[maker,pm,ben,ben][i],actorCompanyId:companyId,
+  newValues:{schemaVersion:2,scopeKind:'CONSOLIDATED',sourceProjects:[...sourceProjects],caseId,companyId,orderId,poNumber:'PO-T',revisionNo:1,orderUpdatedAt,
+   version:i+1,previousEventId:i===0?null:uuid(8+i),makerUserId:maker,pmUserId:i===0?null:pm,benUserId:i<2?null:ben,
+   status:['PM_PENDING','BEN_PENDING','BEN_APPROVED','FINALIZED'][i],...(i<3?{effect:'NO_PO_CHANGE',note:'Reviewed evidence'}:
+   {effect:'PO_CANCELLED',poCancelled:true,financePosted:false,supplierAgreementEvidence:evidence,supplierAgreed:true,noDepositOrPenalty:true,noDeliveryOrInvoice:true})}}));
+ return {companyId,orderId,poNumber:'PO-T',revisionNo:1,sourceProjects,state:'APPROVED',cancelledBy:ben,cancelledAt,reason,events,
+  audits:[{actorUserId:ben,actorCompanyId:companyId,oldValues:{lifecycleState:'APPROVED'},newValues:{lifecycleState:'CANCELLED',cancelledAt:cancelledAt.toISOString(),cancellationReason:reason}}]};
+}
+test('consolidated cancellation requires complete V2 reciprocal evidence with three distinct retained actors',()=>{
+ const f=v2Cancellation();assert.equal(consolidatedCancel(f),true);
+ assert.equal(consolidatedCancel({...f,events:[...f.events].reverse()}),true);
+ assert.equal(consolidatedCancel({...f,events:f.events.slice(0,3)}),false);
+ assert.equal(consolidatedCancel({...f,events:[...f.events,f.events[3]]}),false);
+ assert.equal(consolidatedCancel({...f,sourceProjects:f.sourceProjects.slice(0,1)}),false);
+ assert.equal(consolidatedCancel({...f,state:'CANCELLED'}),false);
+ assert.equal(consolidatedCancel({...f,audits:[{...f.audits[0],actorCompanyId:f.sourceProjects[0]}]}),false);
+});
+test('consolidated cancellation holds V1, changed allocations, stale/forked events, false attestation and actor substitution',()=>{
+ for(const change of [v=>{v.schemaVersion=1;v.projectId=v.sourceProjects[0];},v=>{v.sourceProjects.reverse();},v=>{v.previousEventId=null;},
+  v=>{v.orderUpdatedAt='2026-12-22T00:00:00.000Z';},v=>{v.financePosted=true;},v=>{v.noDepositOrPenalty=false;},v=>{v.benUserId=v.makerUserId;},
+  v=>{v.supplierAgreementEvidence='Other supplier agreement';}]){
+  const f=v2Cancellation();change(f.events[3].newValues);assert.equal(consolidatedCancel(f),false);
+ }
+ const f=v2Cancellation();f.events[1].actorCompanyId=f.sourceProjects[0];assert.equal(consolidatedCancel(f),false);
+ const g=v2Cancellation();g.events[1].actorUserId=g.events[0].actorUserId;assert.equal(consolidatedCancel(g),false);
+});
