@@ -23,7 +23,7 @@ const {
  createOwnedCompanyPayrollAttendanceHoldReview,
  createOwnedCompanyPayrollLedgerReview,
  saveCurrentSyntheticPayrollJournalDraft,
- createOwnedMonthlyAllowanceCalculation,
+ createOwnedMonthlyAllowanceCalculation,createOwnedMonthlyAllowanceBatchCalculation,
  readSyntheticCompanyPayrollPeriodSources,
 }=require('./dist/hr/hr-payroll-canonical-source.js');
 const {HrPrivateCrypto}=require('./dist/hr/hr-private-crypto.js');
@@ -256,6 +256,22 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   const octoberComputed=await rotatedAllowance(f.actor.id,selected,'2026-10-16');
   assert.equal(octoberComputed.totalTHB,'900.00');
   assert.equal((await allowance(f.actor.id,selected,'2026-10-16')).reason,'MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD','Old keyring cannot decrypt newly rotated source');
+  const reviewBatch=createOwnedMonthlyAllowanceBatchCalculation(db,identity,rotatedCrypto,company,employee,member);
+  const selectedIds=octoberCommands.map(c=>c.employeeId);
+  const OctoberBatch=await reviewBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',selectedIds);
+  assert.equal(OctoberBatch.state,'MONTHLY_ALLOWANCE_BATCH_REVIEWED');
+  assert.equal(OctoberBatch.totalTHB,'1800.00');assert.equal(OctoberBatch.selectedEmployeeCount,2);
+  assert.equal(OctoberBatch.postingAuthorized,false);assert.equal(OctoberBatch.rosterCompletenessProven,false);
+  assert.doesNotMatch(JSON.stringify(OctoberBatch),/PICKUP_DRIVER|reviewed opening|sourceId|employeeId/);
+  assert.deepEqual(await reviewBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',[...selectedIds].reverse()),OctoberBatch);
+  denied=selectedIds[1];
+  assert.equal((await reviewBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',selectedIds)).state,'MONTHLY_ALLOWANCE_BATCH_HOLD');
+  denied=null;
+  for(const ids of [[selectedIds[0],selectedIds[0]],[selectedIds[0],randomUUID()],[]]){
+   const held=await reviewBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',ids);
+   assert.equal(held.state,'MONTHLY_ALLOWANCE_BATCH_HOLD');assert.equal(held.totalTHB,undefined);
+  }
+  assert.equal((await reviewBatch(f.outsider.id,{companyId:f.company.id},'2026-10-16',selectedIds)).state,'MONTHLY_ALLOWANCE_BATCH_HOLD');
   const postBatch=await allowanceState();
   await assert.rejects(batchAuthor(batch(octoberCommands)),/HR_ALLOWANCE_AUTHORING_DUPLICATE_HOLD/);
   assert.deepEqual(await allowanceState(),postBatch);
@@ -289,6 +305,8 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
     const recoverRotated=createOwnedMonthlyAllowanceCalculation(recoveredDb,recoveredIdentity,rotatedCrypto,company,employee,member);
     assert.deepEqual(await recoverRotated(f.actor.id,selected,payPeriod),computed);
     assert.deepEqual(await recoverRotated(f.actor.id,selected,'2026-10-16'),octoberComputed);
+    const recoverBatch=createOwnedMonthlyAllowanceBatchCalculation(recoveredDb,recoveredIdentity,rotatedCrypto,company,employee,member);
+    assert.deepEqual(await recoverBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',selectedIds),OctoberBatch);
     const recoverWrong=createOwnedMonthlyAllowanceCalculation(recoveredDb,recoveredIdentity,wrongKey,company,employee,member);
     assert.equal((await recoverWrong(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD');
     assert.equal((await recover(f.outsider.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_DENIED');
