@@ -1,5 +1,5 @@
 -- Owned migrated fixture only. Not a migration or retained ERP grant.
--- Invoke with psql -v fixture_identity -v executor_password -v ordinary_password -v rejector_password -v amender_password -v canceller_password.
+-- Invoke with psql -v fixture_identity -v executor_password -v ordinary_password -v rejector_password -v amender_password -v canceller_password -v po_rejector_password.
 BEGIN;
 SELECT set_config('xp_budget_fixture.expected_identity', :'fixture_identity', true);
 DO $guard$
@@ -17,11 +17,12 @@ CREATE ROLE xp_budget_executor LOGIN PASSWORD :'executor_password' NOSUPERUSER N
 CREATE ROLE xp_budget_rejector LOGIN PASSWORD :'rejector_password' NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS NOREPLICATION;
 CREATE ROLE xp_budget_ordinary LOGIN PASSWORD :'ordinary_password' NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS NOREPLICATION;
 CREATE ROLE xp_budget_po_amender LOGIN PASSWORD :'amender_password' NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS NOREPLICATION;
+CREATE ROLE xp_budget_po_rejector LOGIN PASSWORD :'po_rejector_password' NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS NOREPLICATION;
 CREATE ROLE xp_budget_po_canceller LOGIN PASSWORD :'canceller_password' NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS NOREPLICATION;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE CONNECT,TEMPORARY ON DATABASE :"fixture_database" FROM PUBLIC;
-GRANT CONNECT ON DATABASE :"fixture_database" TO xp_budget_executor,xp_budget_ordinary,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller;
-GRANT USAGE ON SCHEMA public TO xp_budget_executor,xp_budget_ordinary,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller;
+GRANT CONNECT ON DATABASE :"fixture_database" TO xp_budget_executor,xp_budget_ordinary,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller,xp_budget_po_rejector;
+GRANT USAGE ON SCHEMA public TO xp_budget_executor,xp_budget_ordinary,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller,xp_budget_po_rejector;
 -- Neither role owns tables, is a member of the other role, or may provision roles.
 -- Ordinary connections have no protected writer or CAS/scope EXECUTE grants.
 GRANT SELECT ON public.client_invoices,public.supplier_invoices,public.purchase_orders,public.approval_instances TO xp_budget_ordinary;
@@ -30,7 +31,7 @@ GRANT SELECT ON public.client_invoices,public.supplier_invoices,public.purchase_
 GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid),
  public.xp_project_budget_version_read(uuid,uuid),
  public.xp_project_budget_version_advance(uuid,uuid,bigint),
- public.xp_budget_writer_scope_open(uuid,uuid[]) TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller;
+ public.xp_budget_writer_scope_open(uuid,uuid[]) TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller,xp_budget_po_rejector;
 GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,
  public.user_roles,public.role_permissions,public.permissions,public.employees,
  public.projects,public.project_members,public.customers,public.suppliers,
@@ -46,7 +47,7 @@ GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,
  public.subcontract_claims,public.subcontract_claim_lines,public.subcontract_claim_assessments,
  public.payments,public.supplier_payment_allocations,public.subcontract_payment_allocations,
  public.direct_cost_postings,public.project_variations,public.cost_forecasts,public.cost_forecast_lines
- TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller;
+ TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller,xp_budget_po_rejector;
 -- Only submission columns, not general status/amount/approval decision edits.
 GRANT UPDATE (approval_instance_id,submitted_by_user_id,submitted_at,currency_code,updated_at)
  ON public.purchase_orders TO xp_budget_executor;
@@ -58,12 +59,12 @@ GRANT INSERT ON public.approval_instances,public.audit_logs,public.finance_actio
 -- PostgreSQL requires UPDATE on at least one column for that lock. No actual
 -- mutation is permitted: a row trigger below denies even no-op DML by this
 -- login. Do not broaden source fields or skip the existing provenance check.
-GRANT UPDATE (updated_at) ON public.companies,public.projects,public.supplier_quotations TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller;
-GRANT UPDATE (selected_at) ON public.quotation_awards TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller;
+GRANT UPDATE (updated_at) ON public.companies,public.projects,public.supplier_quotations TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller,xp_budget_po_rejector;
+GRANT UPDATE (selected_at) ON public.quotation_awards TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller,xp_budget_po_rejector;
 CREATE FUNCTION public.xp_budget_lock_only_reject() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog AS $guard$
 BEGIN
- IF session_user IN ('xp_budget_executor','xp_budget_rejector','xp_budget_po_amender','xp_budget_po_canceller') THEN
+ IF session_user IN ('xp_budget_executor','xp_budget_rejector','xp_budget_po_amender','xp_budget_po_canceller','xp_budget_po_rejector') THEN
   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_LOCK_ONLY_SOURCE_HOLD';
  END IF;
  RETURN NEW;
@@ -153,7 +154,7 @@ GRANT INSERT ON public.approval_actions,public.audit_logs,public.finance_action_
 -- a supplier invoice. Permit only the four lookup/order columns they read;
 -- never grant the disposable rejector movement request payloads or DML.
 GRANT SELECT (id,approval_instance_id,source_approval_instance_id,source_posted_at)
- ON public.movement_correction_requests TO xp_budget_rejector,xp_budget_po_amender;
+ ON public.movement_correction_requests TO xp_budget_rejector,xp_budget_po_amender,xp_budget_po_rejector;
 -- mpi_action_receipt runs at commit for every approval action. The existing
 -- invoker-rights function SELECTs the entire authorization row to determine
 -- whether the action is an MPI action. Pin the current nine read columns,
@@ -161,7 +162,7 @@ GRANT SELECT (id,approval_instance_id,source_approval_instance_id,source_posted_
 -- No authorization row is created for the supplier rejection.
 GRANT SELECT (id,issue_id,sequence,mode,body_digest,approval_instance_id,
  workflow_digest,created_by_user_id,created_at)
- ON public.material_plan_issue_authorizations TO xp_budget_rejector,xp_budget_po_amender;
+ ON public.material_plan_issue_authorizations TO xp_budget_rejector,xp_budget_po_amender,xp_budget_po_rejector;
 CREATE FUNCTION public.xp_budget_rejection_shape() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $guard$
 BEGIN
@@ -369,6 +370,107 @@ $amend$;
 CREATE CONSTRAINT TRIGGER xp_budget_amendment_reciprocal AFTER INSERT ON public.approval_actions
  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.xp_budget_amendment_reciprocal();
 REVOKE ALL ON FUNCTION public.xp_budget_amendment_target(uuid),public.xp_budget_amendment_shape(),public.xp_budget_amendment_reciprocal() FROM PUBLIC;
+-- Fixed, non-routed direct PO rejection fixture. This role can lock the
+-- header, but only the shared approval action, terminal state and exact audit
+-- may change; no PO, finance, posting, approval-definition or cancellation DML.
+GRANT UPDATE (updated_at) ON public.purchase_orders TO xp_budget_po_rejector;
+GRANT UPDATE (approval_state,completed_at) ON public.approval_instances TO xp_budget_po_rejector;
+GRANT INSERT ON public.approval_actions,public.audit_logs TO xp_budget_po_rejector;
+CREATE FUNCTION public.xp_budget_po_rejection_target(aid uuid) RETURNS uuid
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $reject$
+ SELECT p.id FROM public.approval_instances a
+ JOIN public.purchase_orders p ON p.approval_instance_id=a.id AND p.id=a.entity_id AND p.company_id=a.company_id
+ WHERE a.id=aid AND a.entity_type='PURCHASE_ORDER' AND p.scope_kind='SINGLE_PROJECT'
+ AND p.currency_code='THB' AND p.project_id IS NOT NULL AND p.cancelled_at IS NULL
+ AND p.submitted_at IS NOT NULL AND p.submitted_by_user_id IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM public.purchase_orders later WHERE later.company_id=p.company_id
+    AND later.po_number=p.po_number AND later.revision_no>p.revision_no)
+$reject$;
+CREATE FUNCTION public.xp_budget_po_rejection_shape() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $reject$
+BEGIN
+ IF session_user<>'xp_budget_po_rejector' THEN RETURN NEW; END IF;
+ IF TG_TABLE_NAME='purchase_orders' THEN
+   RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_PO_REJECTION_HEADER_LOCK_ONLY';
+ ELSIF TG_TABLE_NAME='approval_actions' THEN
+   IF NEW.action IS DISTINCT FROM 'REJECT' OR NEW.client_invoice_decision_order IS NOT NULL
+      OR NEW.payment_decision_order IS NOT NULL OR NEW.direct_cost_decision_order IS NOT NULL
+      OR NEW.forecast_decision_order IS NOT NULL OR NEW.project_variation_decision_order IS NOT NULL
+      OR public.xp_budget_po_rejection_target(NEW.approval_instance_id) IS NULL
+      OR NOT EXISTS(
+       SELECT 1 FROM public.approval_instances a JOIN public.purchase_orders p ON p.approval_instance_id=a.id
+       JOIN public.approval_steps st ON st.approval_workflow_id=a.approval_workflow_id AND st.step_no=a.current_step_no
+       JOIN public.users u ON u.id=NEW.action_by_user_id AND u.company_id=a.company_id AND u.is_active
+       JOIN public.user_roles ur ON ur.user_id=u.id AND ur.company_id=a.company_id
+       JOIN public.roles r ON r.id=ur.role_id AND r.company_id=a.company_id AND r.is_active
+       JOIN public.approval_step_roles sr ON sr.role_id=r.id AND sr.approval_step_id=st.id
+       WHERE a.id=NEW.approval_instance_id AND a.approval_state='SUBMITTED' AND a.completed_at IS NULL
+        AND st.id=NEW.approval_step_id AND u.id<>p.submitted_by_user_id AND u.id<>p.created_by_user_id)
+   THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_PO_REJECTION_SHAPE_HOLD'; END IF;
+ ELSIF TG_TABLE_NAME='approval_instances' THEN
+   IF OLD.approval_state IS DISTINCT FROM 'SUBMITTED' OR OLD.completed_at IS NOT NULL
+      OR NEW.approval_state IS DISTINCT FROM 'REJECTED' OR NEW.completed_at IS NULL
+      OR public.xp_budget_po_rejection_target(OLD.id) IS NULL
+      OR NOT EXISTS(SELECT 1 FROM public.approval_actions x JOIN public.approval_steps st
+        ON st.id=x.approval_step_id AND st.approval_workflow_id=OLD.approval_workflow_id AND st.step_no=OLD.current_step_no
+        WHERE x.approval_instance_id=OLD.id AND x.action='REJECT' AND x.xmin=pg_current_xact_id()::xid
+        AND x.action_at<=NEW.completed_at)
+   THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_PO_REJECTION_SHAPE_HOLD'; END IF;
+ ELSIF TG_TABLE_NAME='audit_logs' THEN
+   IF NEW.entity_type IS DISTINCT FROM 'PURCHASE_ORDER' OR NEW.action IS DISTINCT FROM 'APPROVAL_REJECT'
+      OR NEW.new_values->>'approvalState' IS DISTINCT FROM 'REJECTED'
+      OR NOT EXISTS(SELECT 1 FROM public.approval_instances a JOIN public.approval_actions x ON x.approval_instance_id=a.id
+        WHERE a.id::text=NEW.new_values->>'approvalInstanceId' AND a.entity_id=NEW.entity_id AND a.company_id=NEW.company_id
+        AND a.approval_state='REJECTED' AND a.xmin=pg_current_xact_id()::xid
+        AND x.action='REJECT' AND x.action_by_user_id=NEW.actor_user_id AND x.xmin=pg_current_xact_id()::xid
+        AND NEW.occurred_at>=x.action_at AND public.xp_budget_po_rejection_target(a.id)=NEW.entity_id)
+   THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_PO_REJECTION_SHAPE_HOLD'; END IF;
+ ELSE RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_PO_REJECTION_SHAPE_HOLD'; END IF;
+ RETURN NEW;
+END;
+$reject$;
+CREATE TRIGGER aaa_xp_budget_po_rejection_header BEFORE UPDATE ON public.purchase_orders
+ FOR EACH ROW EXECUTE FUNCTION public.xp_budget_po_rejection_shape();
+CREATE TRIGGER xp_budget_po_rejection_shape BEFORE INSERT ON public.approval_actions
+ FOR EACH ROW EXECUTE FUNCTION public.xp_budget_po_rejection_shape();
+CREATE TRIGGER xp_budget_po_rejection_shape BEFORE UPDATE ON public.approval_instances
+ FOR EACH ROW EXECUTE FUNCTION public.xp_budget_po_rejection_shape();
+CREATE TRIGGER xp_budget_po_rejection_shape BEFORE INSERT ON public.audit_logs
+ FOR EACH ROW EXECUTE FUNCTION public.xp_budget_po_rejection_shape();
+-- A valid action alone, terminal instance alone or duplicate/orphan audit
+-- cannot commit. Check the same transaction and unique reciprocal history.
+CREATE FUNCTION public.xp_budget_po_rejection_reciprocal() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $reject$
+DECLARE aid uuid;
+BEGIN
+ IF session_user<>'xp_budget_po_rejector' THEN RETURN NULL; END IF;
+ IF TG_TABLE_NAME='approval_actions' THEN aid:=NEW.approval_instance_id;
+ ELSIF TG_TABLE_NAME='approval_instances' THEN aid:=NEW.id;
+ ELSIF TG_TABLE_NAME='audit_logs' THEN aid:=(NEW.new_values->>'approvalInstanceId')::uuid;
+ ELSE RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_PO_REJECTION_RECIPROCAL_HOLD'; END IF;
+ IF NOT EXISTS(
+  SELECT 1 FROM public.approval_instances a JOIN public.approval_actions x ON x.approval_instance_id=a.id
+  WHERE a.id=aid AND a.approval_state='REJECTED' AND a.xmin=pg_current_xact_id()::xid
+    AND public.xp_budget_po_rejection_target(a.id)=a.entity_id
+    AND x.action='REJECT' AND x.xmin=pg_current_xact_id()::xid
+    AND (SELECT count(*) FROM public.approval_actions y WHERE y.approval_instance_id=a.id AND y.action='REJECT')=1
+    AND (SELECT count(*) FROM public.audit_logs l WHERE l.company_id=a.company_id AND l.entity_id=a.entity_id
+      AND l.entity_type='PURCHASE_ORDER' AND l.action='APPROVAL_REJECT')=1
+    AND EXISTS(SELECT 1 FROM public.audit_logs l WHERE l.company_id=a.company_id AND l.entity_id=a.entity_id
+      AND l.entity_type='PURCHASE_ORDER' AND l.action='APPROVAL_REJECT' AND l.actor_user_id=x.action_by_user_id
+      AND l.xmin=pg_current_xact_id()::xid AND l.new_values->>'approvalInstanceId'=a.id::text
+      AND l.new_values->>'approvalState'='REJECTED' AND l.occurred_at>=x.action_at)
+ ) THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='XP_BUDGET_PO_REJECTION_RECIPROCAL_HOLD'; END IF;
+ RETURN NULL;
+END;
+$reject$;
+CREATE CONSTRAINT TRIGGER xp_budget_po_rejection_reciprocal AFTER INSERT ON public.approval_actions
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.xp_budget_po_rejection_reciprocal();
+CREATE CONSTRAINT TRIGGER xp_budget_po_rejection_reciprocal AFTER UPDATE ON public.approval_instances
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.xp_budget_po_rejection_reciprocal();
+CREATE CONSTRAINT TRIGGER xp_budget_po_rejection_reciprocal AFTER INSERT ON public.audit_logs
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.xp_budget_po_rejection_reciprocal();
+REVOKE ALL ON FUNCTION public.xp_budget_po_rejection_target(uuid),public.xp_budget_po_rejection_shape(),public.xp_budget_po_rejection_reciprocal() FROM PUBLIC;
 -- Fixed isolated PUR10 finalization principal. No approval-state, amount,
 -- Finance, receipt, workflow, settings or ordinary user mutation privileges.
 GRANT SELECT (id,company_id,setting_key,setting_value) ON public.system_settings TO xp_budget_po_canceller;
@@ -513,6 +615,30 @@ BEGIN
  OR has_table_privilege('xp_budget_po_canceller','public.audit_logs','UPDATE,DELETE,TRUNCATE')
  OR has_table_privilege('xp_budget_po_canceller','public.xp_budget_writer_scopes','INSERT,UPDATE,DELETE,TRUNCATE')
  OR has_table_privilege('xp_budget_po_canceller','public.xp_project_budget_versions','INSERT,UPDATE,DELETE,TRUNCATE')
+ OR EXISTS(SELECT 1 FROM unnest(ARRAY['xp_budget_ordinary','xp_budget_executor','xp_budget_rejector','xp_budget_po_amender','xp_budget_po_canceller']) AS r(role)
+     WHERE pg_has_role(r.role,'xp_budget_po_rejector','MEMBER') OR pg_has_role('xp_budget_po_rejector',r.role,'MEMBER'))
+ OR has_table_privilege('xp_budget_po_rejector','public.purchase_orders','INSERT,UPDATE,DELETE,TRUNCATE')
+ OR has_any_column_privilege('xp_budget_po_rejector','public.purchase_orders','INSERT')
+ OR (SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a
+       WHERE a.attrelid='public.purchase_orders'::regclass AND a.attnum>0 AND NOT a.attisdropped
+       AND has_column_privilege('xp_budget_po_rejector',a.attrelid,a.attnum,'UPDATE')) IS DISTINCT FROM ARRAY['updated_at']::text[]
+ OR has_table_privilege('xp_budget_po_rejector','public.approval_instances','INSERT,UPDATE,DELETE,TRUNCATE')
+ OR (SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a
+       WHERE a.attrelid='public.approval_instances'::regclass AND a.attnum>0 AND NOT a.attisdropped
+       AND has_column_privilege('xp_budget_po_rejector',a.attrelid,a.attnum,'UPDATE')) IS DISTINCT FROM ARRAY['approval_state','completed_at']::text[]
+ OR has_table_privilege('xp_budget_po_rejector','public.approval_actions','UPDATE,DELETE,TRUNCATE')
+ OR has_table_privilege('xp_budget_po_rejector','public.audit_logs','UPDATE,DELETE,TRUNCATE')
+ OR EXISTS(SELECT 1 FROM unnest(ARRAY['purchase_order_lines','supplier_invoices','client_invoices','goods_receipts','finance_action_replays','xp_budget_writer_scopes','xp_project_budget_versions','movement_correction_requests','material_plan_issue_authorizations']) AS r(tbl)
+      WHERE has_any_column_privilege('xp_budget_po_rejector','public.'||r.tbl,'INSERT,UPDATE')
+         OR has_table_privilege('xp_budget_po_rejector','public.'||r.tbl,'DELETE,TRUNCATE'))
+ OR has_table_privilege('xp_budget_po_rejector','public.movement_correction_requests','SELECT')
+ OR has_table_privilege('xp_budget_po_rejector','public.material_plan_issue_authorizations','SELECT')
+ OR (SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a
+       WHERE a.attrelid='public.movement_correction_requests'::regclass AND a.attnum>0 AND NOT a.attisdropped
+       AND has_column_privilege('xp_budget_po_rejector',a.attrelid,a.attnum,'SELECT')) IS DISTINCT FROM ARRAY['approval_instance_id','id','source_approval_instance_id','source_posted_at']::text[]
+ OR (SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a
+       WHERE a.attrelid='public.material_plan_issue_authorizations'::regclass AND a.attnum>0 AND NOT a.attisdropped
+       AND has_column_privilege('xp_budget_po_rejector',a.attrelid,a.attnum,'SELECT')) IS DISTINCT FROM ARRAY['approval_instance_id','body_digest','created_at','created_by_user_id','id','issue_id','mode','sequence','workflow_digest']::text[]
  THEN RAISE EXCEPTION 'XP_BUDGET_EXECUTOR_ACL_HOLD'; END IF;
 END;
 $acl$;
