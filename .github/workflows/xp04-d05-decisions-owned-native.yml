@@ -1,0 +1,46 @@
+name: XP-04 D05 terminal decisions owned PostgreSQL proof
+on:
+  push:
+    branches: [work-native-xp04-d05-decisions-20261221]
+permissions:
+  contents: read
+concurrency:
+  group: xp04-d05-decisions-owned-native
+  cancel-in-progress: false
+jobs:
+  consolidated-decisions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public
+    steps:
+      - name: Checkout immutable source candidate (not transport tree)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 'a9142287c4e637ae49d73a04b20a11c6806f26de'
+          persist-credentials: false
+      - name: Verify exact candidate identity
+        run: |
+          test "$(git rev-parse HEAD)" = 'a9142287c4e637ae49d73a04b20a11c6806f26de'
+          test "$(git rev-parse HEAD^{tree})" = 'e53d9a2276c0361d2728fd18190c57c62ba6da53'
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.6.0
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.21.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Frozen install and affected API build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm prisma:generate
+          pnpm build:api
+      - name: Run existing owned native harness in D05 decisions-only mode
+        run: bash deploy/uat/xp-budget-migrated-native-ci.sh --consolidated-decisions
+      - name: Verify source identity and report focused-only boundary
+        run: |
+          test "$(git rev-parse HEAD)" = 'a9142287c4e637ae49d73a04b20a11c6806f26de'
+          test "$(git rev-parse HEAD^{tree})" = 'e53d9a2276c0361d2728fd18190c57c62ba6da53'
+          printf '%s\n' 'XP04_D05_DECISIONS_EXACT_FOCUSED_ONLY: no full release CI, no runtime admission, no production'
