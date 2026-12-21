@@ -92,3 +92,36 @@ test('covered certification submission cannot create, release or move cost expos
  assert.equal(coveredCertification(before,from(exposure('40','20','10','101'))),false);
  assert.equal(coveredCertification([],[]),false);
 });
+
+import {validD06ReviewedBudgetRevision as reviewed} from './xp-budget-decision-transition.ts';
+const revision=(id,revisionNo,projectId='project')=>({id,revisionNo,projectId,currencyCode:'THB'});
+const initialRevision={...priorSnapshot,budgets:[revision('budget-1',1)]};
+const newRevision={...priorSnapshot,budgets:[revision('budget-2',2)]};
+test('reviewed revision changes the exact selected budget but no exposure',()=>{
+ const before=from(exposure('40','20','10','100'));
+ const after=from(exposure('40','20','10','125'));
+ assert.equal(reviewed(initialRevision,newRevision,before,after,'budget-2'),true);
+ assert.equal(reviewed(initialRevision,newRevision,before,after,'wrong'),false);
+ assert.equal(reviewed(initialRevision,{...newRevision,budgets:[revision('budget-2',0)]},before,after,'budget-2'),false);
+ assert.equal(reviewed(initialRevision,{...newRevision,commitments:[]},before,after,'budget-2'),false);
+ assert.equal(reviewed(initialRevision,newRevision,before,from(exposure('40','20','10','60')),'budget-2'),false);
+});
+test('budget revision cannot move or release obligations into newly revised categories',()=>{
+ const before=from(exposure('40','20'));
+ const after=from(exposure('40','20','10','125'));
+ assert.equal(reviewed(initialRevision,newRevision,before,from(exposure('39','20','10','125')),'budget-2'),false);
+ assert.equal(reviewed(initialRevision,newRevision,before,from(exposure('39','20','11','125')),'budget-2'),false);
+ assert.equal(reviewed(initialRevision,newRevision,before,[project(exposure('40','20','10','125'),'other')],'budget-2'),false);
+ const extra={...after[0],approvedBudget:'135',categories:[...after[0].categories,{category:'empty',...exposure('0','0','0','10')}]};
+ assert.equal(reviewed(initialRevision,newRevision,before,[extra],'budget-2'),true);
+ assert.equal(reviewed(initialRevision,newRevision,[extra],after,'budget-2'),true);
+});
+test('other project approved source and exposure cannot be substituted',()=>{
+ const old={...initialRevision,budgets:[...initialRevision.budgets,revision('other-1',1,'other')]};
+ const next={...newRevision,budgets:[...newRevision.budgets,revision('other-1',1,'other')]};
+ const other={...project(exposure('10','0','0','100')),projectId:'other'};
+ const before=[...from(exposure('40','20')),other],after=[...from(exposure('40','20','10','125')),other];
+ assert.equal(reviewed(old,next,before,after,'budget-2'),true);
+ assert.equal(reviewed(old,{...next,budgets:[revision('budget-2',2),revision('other-2',2,'other')]},before,after,'budget-2'),false);
+ assert.equal(reviewed(old,next,before,[after[0],{...project(exposure('10','0','0','110')),projectId:'other'}],'budget-2'),false);
+});

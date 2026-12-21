@@ -114,3 +114,41 @@ export function validD02CoveredCertificationSubmission(before:readonly Project[]
   });
  });
 }
+
+// Final reviewed revision can change ONLY the selected Cost BOQ limit. A
+// moved/deleted spend category cannot be hidden behind a different aggregate.
+// New/removed zero-exposure categories may appear in a reviewed revision.
+type RevisionPin=Readonly<{id:string;projectId:string;revisionNo:number;currencyCode:string|null}>;
+type RevisionSnapshot=FamilySnapshot&Readonly<{budgets:readonly RevisionPin[]}>;
+export function validD06ReviewedBudgetRevision(before:RevisionSnapshot,after:RevisionSnapshot,
+ beforeEvidence:readonly Project[],afterEvidence:readonly Project[],targetId:string):boolean {
+ const target=after.budgets.find(r=>r.id===targetId);
+ const prior=target&&before.budgets.find(r=>r.projectId===target.projectId);
+ if(!target||!prior||target.id===prior.id||target.currencyCode!=='THB'||prior.currencyCode!=='THB'||
+   !Number.isSafeInteger(target.revisionNo)||!Number.isSafeInteger(prior.revisionNo)||target.revisionNo<=prior.revisionNo||
+   before.budgets.length!==after.budgets.length||
+   new Set(before.budgets.map(r=>r.projectId)).size!==before.budgets.length||
+   new Set(after.budgets.map(r=>r.projectId)).size!==after.budgets.length)return false;
+ const stable=(x:unknown,y:unknown)=>JSON.stringify(x)===JSON.stringify(y);
+ if(!stable(before.familyHeads,after.familyHeads)||!stable(before.commitments,after.commitments)||
+   !stable(before.affectedProjectIds,after.affectedProjectIds)||
+   !stable(before.budgets.filter(r=>r.projectId!==target.projectId),after.budgets.filter(r=>r.projectId!==target.projectId)))return false;
+ if(!beforeEvidence.length||beforeEvidence.length!==afterEvidence.length||
+   new Set(beforeEvidence.map(r=>r.projectId)).size!==beforeEvidence.length||
+   new Set(afterEvidence.map(r=>r.projectId)).size!==afterEvidence.length||
+   !beforeEvidence.some(r=>r.projectId===target.projectId))return false;
+ const exposureFields=['recognizedActual','remainingCommitment','pendingReservation','exposure'] as const;
+ const zeroExposure=(r:Exposure)=>exposureFields.every(f=>same(r[f],'0'));
+ return beforeEvidence.every(a=>{
+  const b=afterEvidence.find(r=>r.projectId===a.projectId);
+  if(!b||!complete(a)||!complete(b)||
+   new Set(a.categories.map(r=>r.category)).size!==a.categories.length||
+   new Set(b.categories.map(r=>r.category)).size!==b.categories.length)return false;
+  if(a.projectId!==target.projectId)return validD02CoveredCertificationSubmission([a],[b]);
+  if(!exposureFields.every(f=>same(a[f],b[f])))return false;
+  return a.categories.every(x=>{
+   const y=b.categories.find(r=>r.category===x.category);
+   return y?exposureFields.every(f=>same(x[f],y[f])):zeroExposure(x);
+  })&&b.categories.every(y=>a.categories.some(x=>x.category===y.category)||zeroExposure(y));
+ });
+}
