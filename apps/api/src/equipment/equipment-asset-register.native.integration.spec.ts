@@ -17,6 +17,7 @@ import {ForbiddenException} from '@nestjs/common';
 import {EquipmentCustodyService} from './equipment-custody.service';
 import {ProjectAccessService} from '../projects/project-access.service';
 import {saveCurrentSyntheticAssetDraftSeries} from '../accounting/acc06-fenced-draft';
+import type {reconcileReviewedDraftCorrection} from '../accounting/reviewed-journal-draft-correction';
 import {readSyntheticAssetPeriodSources} from '../accounting/acc06-canonical-read-adapter';
 
 import {assertAssetFixtureEnvironment,assertAssetFixtureIdentity,type AssetFixtureIdentity} from './equipment-asset-register-native-admission';
@@ -545,7 +546,7 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    assert.equal(comparison.basisDeltaSatang,'0');assert.equal(comparison.postingAuthorized,false);
    assert.equal(comparison.journalPosted,false);assert.equal(comparison.corrections.length,2);
    for(const t of replacementTargets){
-    const c=comparison.corrections.find(c=>c.periodId===t.periodId);
+    const c:ReturnType<typeof reconcileReviewedDraftCorrection>|undefined=comparison.corrections.find(row=>row.periodId===t.periodId);
     assert.ok(c);const first=t.periodId===period.id;
     assert.equal(c.previousDraftId,t.previous.draftId);assert.equal(c.replacementDraftId,t.draftId);
     assert.equal(c.previousCommandPin,saved.commandPin);assert.equal(c.replacementCommandPin,corrected.commandPin);

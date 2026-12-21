@@ -825,7 +825,7 @@ const successorReviewBlobs = {
   'apps/api/src/accounting/synthetic-ledger.service.ts': '2f6dd24b0df45b9798b4abd2cc8e272e190da4b5',
   'apps/api/src/budget/budget.service.ts': 'ba6e8d2db4860e90336b6629142dc8fa2f6ed4fb',
   'apps/api/src/cost-control/cost-control.service.ts': '9bb097aa604f534b19520d34a9305d6f09ec515f',
-  'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': 'ea002aebbaf5aa7a5ec764a1410fc39ae95d2870',
+  'apps/api/src/equipment/equipment-asset-register.native.integration.spec.ts': '03994a1b42c153827d5a897c327bad564018a321',
   'apps/api/src/finance/client-invoice.controller.ts': '9e845dc2ee5707925a4ef344de4e8a6f28f15b5c',
   'apps/api/src/finance/client-invoice.service.ts': 'a093dceb05fa6ab07fa1a6ec37f483f6a33ed8ef',
   'apps/api/src/finance/finance.integration.spec.ts': '27d1d192493a58654712bcf8366fbd9ad3f66471',
