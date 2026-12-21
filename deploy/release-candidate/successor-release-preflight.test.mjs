@@ -799,9 +799,9 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 
 const successorReviewBlobs = {
   'deploy/release-candidate/fm02-legacy-preflight.test.mjs': 'bf2b3b63c232a90e785f28d6aac3909b1cc552b4',
-  'deploy/uat/xp-budget-migrated-native-ci.sh': 'ce82bde4f82b6682eba7466991fcda6c8df998b8',
-  'deploy/uat/xp-budget-migrated-native.mjs': 'ff80df611ba4120103fe9c82ecfa08223062036d',
-  'deploy/uat/xp-budget-migrated-executor.sql': 'a27830f701e705be9f31ec712ea91386b3cd4b4e',
+  'deploy/uat/xp-budget-migrated-native-ci.sh': 'a4de42e0cb556edf1d01fb630511e51940def2a0',
+  'deploy/uat/xp-budget-migrated-native.mjs': 'edecacf94ddba1bb072f695e77449b270e22f8b8',
+  'deploy/uat/xp-budget-migrated-executor.sql': 'c2522757de4b779d2f9bb5655d572e3a6f47c8c9',
   'apps/api/src/procurement/xp-budget-held-submission.ts': '25cff22fb6c6037565a3636a89311a18e82516bb',
   'apps/api/src/procurement/xp-budget-d02-reservation.ts': 'fb5d70147a62e18b5fe02c27ad04d906adb19baa',
   'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': 'fa800b642ab4894849b800b7d1cc89963812b16e',
@@ -918,7 +918,7 @@ const successorReviewBlobs = {
   'apps/api/src/subcontracts/subcontracts-certification.service.ts': 'ae18b11720394a1962806cdbaf1dca2add707bb3',
   'deploy/uat/xp-budget-certification-decision-fixture.sql': '62b1c2a2b59f9dc93f8f9cc73f93619fca8c5d49',
   'deploy/uat/xp-budget-certification-fixture.sql': '6a6425badef3b62477fa7bde3857d1e15eea05f4',
-  'deploy/uat/xp-budget-consolidated-stage-fixture.sql': '876cb949a57ea30aa8bd5fbe41a8428e6ca38d1a',
+  'deploy/uat/xp-budget-consolidated-stage-fixture.sql': '2926bad285bff0bcdc0b7516ede8ce0ab0d252a9',
   'deploy/uat/xp-budget-consolidated-submit-fixture.sql': '0e3265ef4ed6abdbe1ce62a4f29ff8b4594cf926',
   'deploy/uat/xp-budget-revision-fixture.sql': '2e11c8b7e9341d6a91b33f4c90c7b5ed48200f49',
 };
