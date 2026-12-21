@@ -15,6 +15,8 @@ import {ApprovalService} from '../approval/approval.service';
 import {withXpAuthorityRead,XpAuthorityReadTransaction} from '../authorization/xp-authority-transaction';
 import {resolveXpAffectedRevisionScope,resolveXpDraftAdditionalAllocations} from '../authorization/xp-allocation-source';
 import {assertXpPoCommercial} from './xp-po-commercial';
+import {withHeldXpBudgetSubmission} from './xp-budget-held-submission';
+import {matchesHeldConsolidatedSubmissionScope} from './xp-budget-consolidated-scope';
 import {matchesXpPoOperation,matchesXpPoEditVersion,matchesXpPoLifecycleResult,type XpPoOperationPin} from './xp-po-operation-receipt';
 
 type Dependencies=Readonly<{access:ProjectAccessService;audit:AuditService;approvals:ApprovalService}>;
@@ -162,9 +164,44 @@ export async function submitConsolidatedPo(prisma:PrismaService,request:Authenti
  const input=normalize(command);
  if(typeof command.workflowCode!=='string'||!command.workflowCode.trim()||command.workflowCode.length>80)deny();
  const workflowCode=command.workflowCode.trim();
- return withXpAuthorityRead(prisma,request,async context=>{
+ return withXpAuthorityRead(prisma,request,context=>submitConsolidatedPoInTransaction(context,deps,input,workflowCode));
+}
+
+// Internal protected counterpart only. Resolve the exact family union before
+// taking PO/receipt/award locks; the normal binder later reacquires and
+// corroborates it INSIDE the same authority/Project writer transaction.
+// Dedicated fixture role is not yet provisioned. No controller/runtime grant.
+export function submitConsolidatedPoHeldXpBudget(prisma:PrismaService,request:AuthenticatedUserContext,deps:Dependencies,
+ command:SubmitCommand,identity:string){
+ const input=normalize(command);
+ if(typeof command.workflowCode!=='string'||!command.workflowCode.trim()||command.workflowCode.length>80)deny();
+ const workflowCode=command.workflowCode.trim();
+ let discovered:readonly string[]|undefined;
+ return withHeldXpBudgetSubmission(prisma,deps.access,request,identity,'procurement.po.consolidated_submit',
+  async context=>{
+   const {tx,auth}=context;
+   const order=await tx.purchaseOrder.findFirst({where:{id:input.orderId,companyId:auth.companyId,scopeKind:'CONSOLIDATED'},
+    select:{poNumber:true,projectId:true,currencyCode:true}});
+   if(!order||order.projectId!==null||order.currencyCode!=='THB')deny();
+   const family=await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,poNumber:order.poNumber},
+    select:{id:true,scopeKind:true,projectId:true,currencyCode:true}});
+   if(!family.length||family.some(r=>r.scopeKind!=='CONSOLIDATED'||r.projectId!==null||r.currencyCode!=='THB'))deny();
+   discovered=await resolveXpAffectedRevisionScope(context,deps.access,input.orderId,family.map(r=>r.id));
+   if(discovered.length<2)deny();
+   return discovered;
+  },
+  context=>{
+   if(!discovered)deny();
+   return submitConsolidatedPoInTransaction(context,deps,input,workflowCode,discovered);
+  });
+}
+
+async function submitConsolidatedPoInTransaction(context:XpAuthorityReadTransaction,deps:Dependencies,
+ input:ReturnType<typeof normalize>,workflowCode:string,protectedProjects?:readonly string[]){
   const {tx,auth}=context;
   const {bound,digest,replayId}=await begin(context,deps,input,'SUBMIT',workflowCode);
+  // Do not admit a protected replay as a new budget writer receipt.
+  if(protectedProjects&&(!matchesHeldConsolidatedSubmissionScope(auth.companyId,protectedProjects,bound.projectIds,bound.order.lines)||replayId))deny();
   if(replayId)return {id:replayId};
   const order=bound.order;
   if(order.approvalInstanceId||order.submittedAt||order.submittedByUserId)conflict('PO_NOT_DRAFT');
@@ -187,7 +224,6 @@ export async function submitConsolidatedPo(prisma:PrismaService,request:Authenti
    newValues:{poNumber:order.poNumber,revisionNo:order.revisionNo,approvalInstanceId:instance.id,
     projectIds:bound.projectIds,quotePolicy:evidence}},tx);
   return {id:order.id};
- });
 }
 
 
