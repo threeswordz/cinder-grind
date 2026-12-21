@@ -48,7 +48,7 @@ import {validD02PoFamilyTransition as family} from './xp-budget-decision-transit
 const head=(poNumber,orderId,revisionNo,cancelled=false)=>({poNumber,orderId,revisionNo,cancelled,currencyCode:'THB',lineCount:1,approvalInstanceId:'approval-'+orderId});
 const commitment=(orderId,revisionNo,amount,award='award')=>({orderId,revisionNo,projectId:'project',currencyCode:'THB',quotationAwardId:award,line:{id:'line-'+orderId,amount,wbsId:'wbs',costCodeId:'materials'}});
 const unrelated=head('Q','q',0),unrelatedLine=commitment('q',0,'90','other-award');
-const snap=(h,lines)=>({familyHeads:[h,unrelated],commitments:[...lines,unrelatedLine],affectedProjectIds:['project']});
+const snap=(h,lines)=>({familyHeads:[h,unrelated],commitments:[...lines,unrelatedLine],affectedProjectIds:['project'],budgets:[{id:'budget',projectId:'project',revisionNo:0,currencyCode:'THB'}]});
 const prior=head('P','p0',0),replacement=head('P','p1',1);
 const priorSnapshot=snap(prior,[commitment('p0',0,'120')]);
 test('PO source lineage permits only immediate selected amendment and retains unrelated commitments',()=>{
@@ -146,4 +146,43 @@ test('covered rejection cannot release commitment or move cost exposure; multi-c
  const b={...project(exposure('60','0','40','150')),categories:[{category:'one',...exposure('30','0','30','90')},{category:'two',...exposure('30','0','10','60')}]};
  assert.equal(mappedCertification([a],[b],'project','40',[{category:'one',amount:'30'},{category:'two',amount:'10'}],'APPROVE'),true);
  assert.equal(mappedCertification([a],[b],'project','40',[{category:'one',amount:'10'},{category:'two',amount:'30'}],'APPROVE'),false);
+});
+
+import {validD02PoDecisionScope as decisionScope} from './xp-budget-decision-transition.ts';
+test('PO decision cannot substitute equal-value approved budget evidence or duplicate awards',()=>{
+ const after=snap(replacement,[commitment('p1',1,'140')]);
+ assert.equal(family(priorSnapshot,{...after,budgets:[{...after.budgets[0],id:'different'}]},'p1','AMENDMENT_APPROVAL'),false);
+ const line=commitment('p1',1,'140');
+ assert.equal(family(priorSnapshot,snap({...replacement,lineCount:2},[line,{...line,line:{...line.line,id:'another'}}]),'p1','AMENDMENT_APPROVAL'),false);
+ assert.equal(family(priorSnapshot,snap(replacement,[{...line,revisionNo:2}]),'p1','AMENDMENT_APPROVAL'),false);
+ assert.equal(family(priorSnapshot,snap(replacement,[{...line,line:{...line.line,amount:'NaN'}}]),'p1','AMENDMENT_APPROVAL'),false);
+});
+test('protected consolidated amendment and cancellation hold unrelated category and Project exposure',()=>{
+ const dim=JSON.stringify(['wbs','materials']), other=JSON.stringify(['wbs','other']);
+ const a={...project(exposure('50','20','10','200')),categories:[{category:dim,...exposure('40','20','10','100')},{category:other,...exposure('10','0','0','100')}]};
+ const b={...project(exposure('70','0','10','200')),categories:[{category:dim,...exposure('60','0','10','100')},{category:other,...exposure('10','0','0','100')}]};
+ const foreign={...project(exposure('5','0','0','100'),dim),projectId:'unrelated'};
+ const before={...priorSnapshot,affectedProjectIds:['project','unrelated']};
+ const after={...snap(replacement,[commitment('p1',1,'140')]),affectedProjectIds:['project','unrelated']};
+ assert.equal(decisionScope(before,after,[a,foreign],[b,foreign],'p1','AMENDMENT_APPROVAL'),true);
+ const moved={...b,...exposure('69','0','10','200'),categories:[b.categories[0],{category:other,...exposure('9','0','0','100')}]};
+ assert.equal(decisionScope(before,after,[a,foreign],[moved,foreign],'p1','AMENDMENT_APPROVAL'),false);
+ assert.equal(decisionScope(before,after,[a,foreign],[b,{...project(exposure('4','0','0','100'),dim),projectId:'unrelated'}],'p1','AMENDMENT_APPROVAL'),false);
+ const cancelled={...snap({...prior,cancelled:true},[]),affectedProjectIds:['project','unrelated']};
+ const afterCancel={...project(exposure('10','0','10','200')),categories:[{category:dim,...exposure('0','0','10','100')},b.categories[1]]};
+ assert.equal(decisionScope(before,cancelled,[a,foreign],[afterCancel,foreign],'p0','CANCELLATION'),true);
+ assert.equal(decisionScope(before,cancelled,[a,foreign],[afterCancel,{...project(exposure('4','0','0','100'),dim),projectId:'unrelated'}],'p0','CANCELLATION'),false);
+});
+test('two allocated Projects atomically advance the same family and cannot swap award lineage',()=>{
+ const dim=JSON.stringify(['wbs','materials']);
+ const two=(order,revision,value)=>({...commitment(order,revision,value,'award-two'),projectId:'second',line:{...commitment(order,revision,value).line,id:'line-second-'+order}});
+ const old={...prior,lineCount:2},next={...replacement,lineCount:2};
+ const oldSnapshot={...snap(old,[commitment('p0',0,'40'),two('p0',0,'30')]),affectedProjectIds:['project','second']};
+ const newSnapshot={...snap(next,[commitment('p1',1,'60'),two('p1',1,'25')]),affectedProjectIds:['project','second']};
+ const make=(pid,remaining,pending)=>({...project(exposure(remaining,pending,'0','100'),dim),projectId:pid});
+ const before=[make('project','40','20'),make('second','30','0')],after=[make('project','60','0'),make('second','25','0')];
+ assert.equal(decisionScope(oldSnapshot,newSnapshot,before,after,'p1','AMENDMENT_APPROVAL'),true);
+ const swapped={...newSnapshot,commitments:newSnapshot.commitments.map(c=>c.orderId==='p1'?{...c,projectId:c.projectId==='project'?'second':'project'}:c)};
+ assert.equal(decisionScope(oldSnapshot,swapped,before,after,'p1','AMENDMENT_APPROVAL'),false);
+ assert.equal(decisionScope(oldSnapshot,newSnapshot,before,[make('project','60','0'),make('second','31','0')],'p1','AMENDMENT_APPROVAL'),false);
 });
