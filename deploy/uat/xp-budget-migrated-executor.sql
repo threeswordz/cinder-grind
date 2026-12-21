@@ -291,10 +291,17 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $amend$
  SELECT p.id FROM public.approval_instances a
  JOIN public.purchase_orders p ON p.id=a.entity_id AND p.company_id=a.company_id AND p.approval_instance_id=a.id
  JOIN public.purchase_orders prior ON prior.id=p.previous_revision_id AND prior.company_id=p.company_id
-  AND prior.project_id=p.project_id AND prior.po_number=p.po_number AND prior.revision_no=p.revision_no-1
+  AND prior.project_id IS NOT DISTINCT FROM p.project_id AND prior.po_number=p.po_number AND prior.revision_no=p.revision_no-1
  JOIN public.approval_instances olda ON olda.id=prior.approval_instance_id AND olda.company_id=p.company_id
   AND olda.entity_id=prior.id AND olda.entity_type='PURCHASE_ORDER' AND olda.approval_state='APPROVED'
- WHERE a.id=aid AND a.entity_type='PURCHASE_ORDER' AND p.scope_kind='SINGLE_PROJECT' AND prior.scope_kind='SINGLE_PROJECT'
+ WHERE a.id=aid AND a.entity_type='PURCHASE_ORDER' AND (
+   (p.scope_kind='SINGLE_PROJECT' AND prior.scope_kind='SINGLE_PROJECT' AND p.project_id IS NOT NULL)
+   OR (p.scope_kind='CONSOLIDATED' AND prior.scope_kind='CONSOLIDATED' AND p.project_id IS NULL AND prior.project_id IS NULL
+    AND (SELECT count(DISTINCT l.allocation_project_id) FROM public.purchase_order_lines l WHERE l.purchase_order_id=p.id)>=2
+    AND (SELECT count(DISTINCT l.allocation_project_id) FROM public.purchase_order_lines l WHERE l.purchase_order_id=prior.id)>=2
+    AND NOT EXISTS(SELECT 1 FROM public.purchase_order_lines l WHERE l.purchase_order_id IN (p.id,prior.id)
+     AND (l.allocation_company_id IS DISTINCT FROM p.company_id OR l.allocation_project_id IS NULL)))
+   )
    AND p.revision_no>0 AND p.currency_code='THB' AND prior.currency_code='THB'
    AND p.cancelled_at IS NULL AND prior.cancelled_at IS NULL AND p.submitted_at IS NOT NULL
    AND NOT EXISTS(SELECT 1 FROM public.purchase_orders later WHERE later.company_id=p.company_id
@@ -475,6 +482,7 @@ REVOKE ALL ON FUNCTION public.xp_budget_po_rejection_target(uuid),public.xp_budg
 -- Finance, receipt, workflow, settings or ordinary user mutation privileges.
 GRANT SELECT (id,company_id,setting_key,setting_value) ON public.system_settings TO xp_budget_po_canceller;
 GRANT SELECT (id,company_id,purchase_order_id) ON public.receiving_deliveries TO xp_budget_po_canceller;
+GRANT SELECT (id,company_id,purchase_order_id) ON public.xp_delivery_roots TO xp_budget_po_canceller;
 GRANT UPDATE (cancelled_by_user_id,cancelled_at,cancellation_reason,updated_at) ON public.purchase_orders TO xp_budget_po_canceller;
 GRANT INSERT ON public.audit_logs TO xp_budget_po_canceller;
 CREATE FUNCTION public.xp_budget_cancellation_shape() RETURNS trigger
@@ -484,11 +492,17 @@ BEGIN
  IF TG_TABLE_NAME='purchase_orders' THEN
    IF OLD.cancelled_at IS NOT NULL OR OLD.cancelled_by_user_id IS NOT NULL OR OLD.cancellation_reason IS NOT NULL
      OR NEW.cancelled_at IS NULL OR NEW.cancelled_by_user_id IS NULL OR NEW.cancellation_reason IS NULL
-     OR OLD.scope_kind<>'SINGLE_PROJECT' OR OLD.currency_code<>'THB'
+     OR OLD.currency_code<>'THB'
+     OR NOT ((OLD.scope_kind='SINGLE_PROJECT' AND OLD.project_id IS NOT NULL)
+       OR (OLD.scope_kind='CONSOLIDATED' AND OLD.project_id IS NULL
+        AND (SELECT count(DISTINCT l.allocation_project_id) FROM public.purchase_order_lines l WHERE l.purchase_order_id=OLD.id)>=2
+        AND NOT EXISTS(SELECT 1 FROM public.purchase_order_lines l WHERE l.purchase_order_id=OLD.id
+          AND (l.allocation_company_id IS DISTINCT FROM OLD.company_id OR l.allocation_project_id IS NULL))))
      OR NOT EXISTS(SELECT 1 FROM public.approval_instances a WHERE a.id=OLD.approval_instance_id AND a.entity_id=OLD.id AND a.company_id=OLD.company_id AND a.entity_type='PURCHASE_ORDER' AND a.approval_state='APPROVED')
      OR EXISTS(SELECT 1 FROM public.purchase_orders p WHERE p.company_id=OLD.company_id AND p.po_number=OLD.po_number AND p.revision_no>OLD.revision_no)
      OR EXISTS(SELECT 1 FROM public.purchase_orders p JOIN public.goods_receipts gr ON gr.purchase_order_id=p.id WHERE p.company_id=OLD.company_id AND p.po_number=OLD.po_number)
      OR EXISTS(SELECT 1 FROM public.purchase_orders p JOIN public.receiving_deliveries d ON d.purchase_order_id=p.id WHERE p.company_id=OLD.company_id AND p.po_number=OLD.po_number)
+     OR EXISTS(SELECT 1 FROM public.purchase_orders p JOIN public.xp_delivery_roots d ON d.purchase_order_id=p.id WHERE p.company_id=OLD.company_id AND p.po_number=OLD.po_number)
      OR EXISTS(SELECT 1 FROM public.purchase_orders p JOIN public.purchase_order_lines l ON l.purchase_order_id=p.id JOIN public.supplier_invoice_items i ON i.purchase_order_line_id=l.id WHERE p.company_id=OLD.company_id AND p.po_number=OLD.po_number)
      OR NOT EXISTS(SELECT 1 FROM public.audit_logs ben JOIN public.system_settings s ON s.company_id=ben.company_id AND s.setting_key='PUR10_NAMED_ACTORS_V1'
        WHERE ben.company_id=OLD.company_id AND ben.entity_type='PURCHASE_ORDER_CANCELLATION' AND ben.entity_id=OLD.id AND ben.action='BEN_APPROVE'
@@ -519,7 +533,23 @@ BEGIN
  OR (SELECT count(*) FROM public.audit_logs f JOIN public.audit_logs b ON b.id::text=f.new_values->>'previousEventId' AND b.company_id=f.company_id AND b.entity_id=f.entity_id AND b.entity_type='PURCHASE_ORDER_CANCELLATION' AND b.action='BEN_APPROVE'
   WHERE f.company_id=NEW.company_id AND f.entity_id=NEW.id AND f.entity_type='PURCHASE_ORDER_CANCELLATION' AND f.action='FINALIZE' AND f.actor_user_id=NEW.cancelled_by_user_id AND b.actor_user_id=f.actor_user_id AND f.xmin=pg_current_xact_id()::xid
    AND f.new_values->>'status'='FINALIZED' AND f.new_values->>'caseId'=b.new_values->>'caseId'
-   AND f.new_values->>'orderId'=NEW.id::text AND f.new_values->>'companyId'=NEW.company_id::text AND f.new_values->>'projectId'=NEW.project_id::text
+   AND f.new_values->>'orderId'=NEW.id::text AND f.new_values->>'companyId'=NEW.company_id::text
+   AND ((NEW.scope_kind='SINGLE_PROJECT' AND f.new_values->>'projectId'=NEW.project_id::text)
+     OR (NEW.scope_kind='CONSOLIDATED' AND NEW.project_id IS NULL AND f.new_values->>'schemaVersion'='2'
+      AND b.new_values->>'schemaVersion'='2' AND f.new_values->>'scopeKind'='CONSOLIDATED'
+      AND b.new_values->>'scopeKind'='CONSOLIDATED' AND NOT (f.new_values ? 'projectId') AND NOT (b.new_values ? 'projectId')
+      AND f.new_values->'sourceProjects'=to_jsonb(ARRAY(SELECT DISTINCT l.allocation_project_id FROM public.purchase_order_lines l WHERE l.purchase_order_id=NEW.id ORDER BY 1))
+      AND b.new_values->'sourceProjects'=f.new_values->'sourceProjects'
+      AND EXISTS(SELECT 1 FROM public.audit_logs m JOIN public.audit_logs p ON p.id::text=m.new_values->>'previousEventId'
+        AND p.company_id=m.company_id AND p.entity_id=m.entity_id
+        WHERE m.id::text=b.new_values->>'previousEventId' AND m.company_id=b.company_id AND m.entity_id=b.entity_id
+          AND m.entity_type='PURCHASE_ORDER_CANCELLATION' AND p.entity_type=m.entity_type
+          AND m.action='PM_FORWARD' AND p.action='PROPOSE' AND m.new_values->>'version'='2' AND p.new_values->>'version'='1'
+          AND m.new_values->>'caseId'=b.new_values->>'caseId' AND p.new_values->>'caseId'=b.new_values->>'caseId'
+          AND m.new_values->'sourceProjects'=f.new_values->'sourceProjects' AND p.new_values->'sourceProjects'=f.new_values->'sourceProjects'
+          AND m.actor_user_id::text=f.new_values->>'pmUserId' AND p.actor_user_id::text=f.new_values->>'makerUserId'
+          AND m.actor_user_id<>p.actor_user_id AND m.actor_user_id<>b.actor_user_id AND p.actor_user_id<>b.actor_user_id)
+     ))
    AND f.new_values->>'poNumber'=NEW.po_number AND (f.new_values->>'revisionNo')::int=NEW.revision_no
    AND f.new_values->>'version'='4' AND b.new_values->>'version'='3'
    AND f.new_values->>'makerUserId'=b.new_values->>'makerUserId' AND f.new_values->>'pmUserId'=b.new_values->>'pmUserId' AND f.new_values->>'benUserId'=b.new_values->>'benUserId'
@@ -610,6 +640,9 @@ BEGIN
  OR has_any_column_privilege('xp_budget_po_canceller','public.goods_receipts','INSERT,UPDATE')
  OR has_any_column_privilege('xp_budget_po_canceller','public.system_settings','INSERT,UPDATE')
  OR has_any_column_privilege('xp_budget_po_canceller','public.receiving_deliveries','INSERT,UPDATE')
+ OR has_any_column_privilege('xp_budget_po_canceller','public.xp_delivery_roots','INSERT,UPDATE')
+ OR has_table_privilege('xp_budget_po_canceller','public.xp_delivery_roots','SELECT,DELETE,TRUNCATE')
+ OR (SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a WHERE a.attrelid='public.xp_delivery_roots'::regclass AND a.attnum>0 AND NOT a.attisdropped AND has_column_privilege('xp_budget_po_canceller',a.attrelid,a.attnum,'SELECT')) IS DISTINCT FROM ARRAY['company_id','id','purchase_order_id']::text[]
  OR has_table_privilege('xp_budget_po_canceller','public.receiving_deliveries','SELECT,DELETE,TRUNCATE')
  OR (SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a WHERE a.attrelid='public.receiving_deliveries'::regclass AND a.attnum>0 AND NOT a.attisdropped AND has_column_privilege('xp_budget_po_canceller',a.attrelid,a.attnum,'SELECT')) IS DISTINCT FROM ARRAY['company_id','id','purchase_order_id']::text[]
  OR has_table_privilege('xp_budget_po_canceller','public.audit_logs','UPDATE,DELETE,TRUNCATE')

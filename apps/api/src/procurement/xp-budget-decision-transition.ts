@@ -62,7 +62,12 @@ export function validD02DecisionTransition(before:readonly Project[],after:reado
 type FamilyHead = Readonly<{poNumber:string;orderId:string;revisionNo:number;cancelled:boolean;currencyCode:string;lineCount:number;approvalInstanceId:string}>;
 type Commitment = Readonly<{orderId:string;revisionNo:number;projectId:string;currencyCode:string;quotationAwardId:string;line:Readonly<{id:string;amount:string;wbsId:string|null;costCodeId:string|null}>}>;
 type FamilySnapshot = Readonly<{familyHeads:readonly FamilyHead[];commitments:readonly Commitment[];affectedProjectIds:readonly string[]}>;
-export function validD02PoFamilyTransition(before:FamilySnapshot,after:FamilySnapshot,targetId:string,decision:'CANCELLATION'|'AMENDMENT_APPROVAL'):boolean {
+type PoDecisionSnapshot = FamilySnapshot & Readonly<{budgets:readonly unknown[]}>;
+export function validD02PoFamilyTransition(before:PoDecisionSnapshot,after:PoDecisionSnapshot,targetId:string,decision:'CANCELLATION'|'AMENDMENT_APPROVAL'):boolean {
+ // A decision cannot replace the selected Cost BOQ, its reciprocal approval,
+ // or its line evidence even when the resulting budget total is identical.
+ if(!Array.isArray(before.budgets)||!before.budgets.length||!Array.isArray(after.budgets)||
+    JSON.stringify(before.budgets)!==JSON.stringify(after.budgets))return false;
  const target=after.familyHeads.find(h=>h.orderId===targetId);
  if(!targetId||!target||before.familyHeads.length!==after.familyHeads.length||
     new Set(before.familyHeads.map(h=>h.poNumber)).size!==before.familyHeads.length||
@@ -76,7 +81,14 @@ export function validD02PoFamilyTransition(before:FamilySnapshot,after:FamilySna
     !sameRows(before.familyHeads.filter(h=>h.poNumber!==target.poNumber),after.familyHeads.filter(h=>h.poNumber!==target.poNumber))||
     !sameRows(before.commitments.filter(c=>c.orderId!==prior.orderId),after.commitments.filter(c=>c.orderId!==targetId)))return false;
  const oldLines=before.commitments.filter(c=>c.orderId===prior.orderId),newLines=after.commitments.filter(c=>c.orderId===targetId);
- if(!oldLines.length||oldLines.length!==prior.lineCount)return false;
+ const validLines=(lines:readonly Commitment[],head:FamilyHead,projects:readonly string[]) =>
+  new Set(lines.map(c=>c.quotationAwardId)).size===lines.length&&
+  new Set(lines.map(c=>c.line.id)).size===lines.length&&
+  lines.every(c=>!!c.quotationAwardId&&!!c.line.id&&projects.includes(c.projectId)&&
+    c.revisionNo===head.revisionNo&&c.currencyCode===head.currencyCode&&amount(c.line.amount)!==null);
+ if(!oldLines.length||oldLines.length!==prior.lineCount||
+    !validLines(oldLines,prior,before.affectedProjectIds)||
+    !validLines(newLines,target,after.affectedProjectIds))return false;
  if(decision==='CANCELLATION')return target.cancelled&&target.orderId===prior.orderId&&target.revisionNo===prior.revisionNo&&
     target.approvalInstanceId===prior.approvalInstanceId&&target.lineCount===prior.lineCount&&newLines.length===0;
  if(decision!=='AMENDMENT_APPROVAL'||target.cancelled||target.orderId===prior.orderId||target.revisionNo!==prior.revisionNo+1||
@@ -87,6 +99,36 @@ export function validD02PoFamilyTransition(before:FamilySnapshot,after:FamilySna
    const next=newLines.find(n=>n.quotationAwardId===old.quotationAwardId);
    return !!next&&old.projectId===next.projectId&&old.currencyCode===next.currencyCode&&
      old.line.wbsId===next.line.wbsId&&old.line.costCodeId===next.line.costCodeId;
+ });
+}
+
+// A selected PO decision must not alter exposure in unrelated Projects or
+// cost categories. The canonical totals check still governs target categories.
+export function validD02PoDecisionScope(before:PoDecisionSnapshot,after:PoDecisionSnapshot,
+ beforeEvidence:readonly Project[],afterEvidence:readonly Project[],targetId:string,
+ decision:'CANCELLATION'|'AMENDMENT_APPROVAL'):boolean {
+ if(!validD02PoFamilyTransition(before,after,targetId,decision)||
+    !validD02DecisionTransition(beforeEvidence,afterEvidence,decision))return false;
+ const target=after.familyHeads.find(h=>h.orderId===targetId)!;
+ const prior=before.familyHeads.find(h=>h.poNumber===target.poNumber)!;
+ const scope=new Map<string,Set<string>>();
+ for(const row of [...before.commitments.filter(c=>c.orderId===prior.orderId),
+   ...after.commitments.filter(c=>c.orderId===targetId)]){
+   if(!row.line.wbsId||!row.line.costCodeId)return false;
+   const categories=scope.get(row.projectId)??new Set<string>();
+   categories.add(JSON.stringify([row.line.wbsId,row.line.costCodeId]));
+   scope.set(row.projectId,categories);
+ }
+ if([...scope].some(([id,categories])=>{
+   const project=beforeEvidence.find(p=>p.projectId===id);
+   return !project||[...categories].some(c=>!project.categories.some(r=>r.category===c));
+ }))return false;
+ return beforeEvidence.every(a=>{
+   const b=afterEvidence.find(p=>p.projectId===a.projectId)!;
+   const categories=scope.get(a.projectId);
+   if(!categories)return fields.every(f=>same(a[f],b[f]));
+   return a.categories.every(x=>categories.has(x.category)||
+     fields.every(f=>same(x[f],b.categories.find(y=>y.category===x.category)![f])));
  });
 }
 

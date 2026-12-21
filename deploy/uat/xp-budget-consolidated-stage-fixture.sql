@@ -44,6 +44,22 @@ BEGIN
        AND (to_jsonb(NEW)-ARRAY['discount_amount','freight_amount','additional_charge_amount','vat_rate_percent','updated_at'])
          = (to_jsonb(OLD)-ARRAY['discount_amount','freight_amount','additional_charge_amount','vat_rate_percent','updated_at'])
        THEN RETURN NEW; END IF;
+   -- The fixture owner may seed a real approved predecessor, a revised draft
+   -- and submitted successor before installing the held execution ACL.
+   IF TG_OP='UPDATE' AND session_user='erp_ci' AND OLD.scope_kind='CONSOLIDATED'
+       AND NEW.scope_kind='CONSOLIDATED' AND OLD.cancelled_at IS NULL AND NEW.cancelled_at IS NULL
+       AND ((to_jsonb(OLD)=to_jsonb(NEW)) OR
+         (OLD.approval_instance_id IS NULL AND OLD.submitted_at IS NULL
+          AND (to_jsonb(NEW)-ARRAY['approval_instance_id','submitted_by_user_id','submitted_at','updated_at'])
+              =(to_jsonb(OLD)-ARRAY['approval_instance_id','submitted_by_user_id','submitted_at','updated_at'])))
+       THEN RETURN NEW; END IF;
+   -- A protected cancellation changes only terminal fields; the separate
+   -- writer-scope, shape and deferred reciprocal triggers still apply.
+   IF TG_OP='UPDATE' AND session_user='xp_budget_po_canceller' AND OLD.scope_kind='CONSOLIDATED'
+       AND OLD.cancelled_at IS NULL AND NEW.cancelled_at IS NOT NULL
+       AND (to_jsonb(NEW)-ARRAY['cancelled_at','cancelled_by_user_id','cancellation_reason','updated_at'])
+         =(to_jsonb(OLD)-ARRAY['cancelled_at','cancelled_by_user_id','cancellation_reason','updated_at'])
+       THEN RETURN NEW; END IF;
    IF TG_OP='UPDATE' AND session_user='xp_budget_consolidated_submitter' AND OLD.scope_kind='CONSOLIDATED'
        AND NEW.scope_kind='CONSOLIDATED' AND OLD.project_id IS NULL AND NEW.project_id IS NULL
        AND OLD.approval_instance_id IS NULL AND OLD.submitted_at IS NULL AND OLD.cancelled_at IS NULL
@@ -58,10 +74,16 @@ BEGIN
    IF TG_OP='INSERT' AND session_user='erp_ci' AND header.scope_kind='CONSOLIDATED'
       AND header.approval_instance_id IS NULL AND header.submitted_at IS NULL
       AND NEW.allocation_company_id=header.company_id AND NEW.allocation_project_id IS NOT NULL THEN RETURN NEW; END IF;
+   IF TG_OP='UPDATE' AND session_user='erp_ci' AND header.scope_kind='CONSOLIDATED'
+      AND header.approval_instance_id IS NULL AND header.submitted_at IS NULL
+      AND (to_jsonb(NEW)-ARRAY['quantity','unit_price','amount','updated_at'])
+          =(to_jsonb(OLD)-ARRAY['quantity','unit_price','amount','updated_at'])
+      THEN RETURN NEW; END IF;
  ELSIF TG_TABLE_NAME='xp_po_operations' THEN
    IF TG_OP='INSERT' THEN
      SELECT * INTO header FROM public.purchase_orders WHERE id=NEW.purchase_order_id AND company_id=NEW.company_id AND scope_kind='CONSOLIDATED';
-     IF FOUND AND ((session_user='erp_ci' AND NEW.action='CREATE_DRAFT' AND header.approval_instance_id IS NULL)
+     IF FOUND AND ((session_user='erp_ci' AND NEW.action IN ('CREATE_DRAFT','CREATE_REVISION','EDIT_DRAFT') AND header.approval_instance_id IS NULL)
+       OR (session_user='erp_ci' AND NEW.action='SUBMIT' AND header.approval_instance_id IS NOT NULL)
        OR (session_user='xp_budget_consolidated_submitter' AND NEW.action='SUBMIT' AND header.approval_instance_id IS NOT NULL))
        THEN RETURN NEW; END IF;
    END IF;

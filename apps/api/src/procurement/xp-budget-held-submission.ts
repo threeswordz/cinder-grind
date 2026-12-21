@@ -3,7 +3,7 @@
 // migrated disposable DB and the dedicated executor can enter the lane.
 import { ForbiddenException } from '@nestjs/common';
 import { CostControlService, sumCostControlDecimals } from '../cost-control/cost-control.service';
-import { validD02DecisionTransition, validD02PoFamilyTransition, validD02PoRejectionTransition, validD02CoveredCertificationSubmission, validD06ReviewedBudgetRevision, validD04MappedCertificationDecision } from './xp-budget-decision-transition';
+import { validD02DecisionTransition, validD02PoDecisionScope, validD02PoRejectionTransition, validD02CoveredCertificationSubmission, validD06ReviewedBudgetRevision, validD04MappedCertificationDecision } from './xp-budget-decision-transition';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead, type XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
@@ -203,9 +203,9 @@ async function withHeldXpBudgetMutation<T>(
     // back the approval/cancellation, audit, CAS and writer scope together.
     const after=command==='finance.client_invoice.submit'?null:await readReservations();
     const reservationEvidence=after?.evidence??[];
-    if(decision&&!validD02DecisionTransition(beforeReservationEvidence,reservationEvidence,decision))hold();
+    if(decision==='REJECTION'&&!validD02DecisionTransition(beforeReservationEvidence,reservationEvidence,decision))hold();
     if((decision==='CANCELLATION'||decision==='AMENDMENT_APPROVAL')&&
-       (!before||!after||!targetOrderId||!validD02PoFamilyTransition(before.snapshot,after.snapshot,targetOrderId,decision)))hold();
+       (!before||!after||!targetOrderId||!validD02PoDecisionScope(before.snapshot,after.snapshot,beforeReservationEvidence,reservationEvidence,targetOrderId,decision)))hold();
     if(poRejection&&(!before||!after||!targetOrderId||!validD02PoRejectionTransition(before.snapshot,after.snapshot,targetOrderId)))hold();
     // Consolidated submission may reserve an increment but cannot alter the
     // selected approved family/budget snapshot in any locked Project.

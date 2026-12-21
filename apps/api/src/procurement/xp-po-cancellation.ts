@@ -7,6 +7,8 @@ import {ProjectAccessService} from '../projects/project-access.service';
 import {AuditService} from '../audit/audit.service';
 import {withXpAuthorityRead,XpAuthorityReadTransaction} from '../authorization/xp-authority-transaction';
 import {bindXpPoFamily} from './xp-po-lifecycle';
+import {withHeldXpBudgetPoCancellation} from './xp-budget-held-submission';
+import {resolveXpAffectedRevisionScope} from '../authorization/xp-allocation-source';
 import {resolvePur10NamedActors} from './purchase-order-cancellation-case.service';
 import {applyReviewedPoCancellation} from './po-reviewed-cancellation-effect';
 import {Pur10PolicyError,planPur10Decision,assertPur10ReadyToCancel,type Pur10Action,type Pur10Status,type Pur10ConsolidatedCase,type Pur10ConsolidatedOrder} from './purchase-order-cancellation-contract';
@@ -159,12 +161,43 @@ export async function transitionXpPur10(prisma:PrismaService,request:Authenticat
  });
 }
 type Final=Version&{supplierAgreementEvidence:string;supplierAgreed:boolean;noDepositOrPenalty:boolean;noDeliveryOrInvoice:boolean};
-export async function finalizeXpPur10(prisma:PrismaService,request:AuthenticatedUserContext,deps:Deps,orderId:string,input:Final){
+function assertFinalInput(orderId:string,input:Final){
  if(!validId(orderId)||!validId(input.expectedPreviousEventId)||!noteValid(input.supplierAgreementEvidence,10,1200)||
   input.supplierAgreed!==true||input.noDepositOrPenalty!==true||input.noDeliveryOrInvoice!==true)fail('PUR10_EXPLICIT_BEN_SUPPLIER_AND_NO_EXCEPTION_ATTESTATION_REQUIRED');
  versionValid(input);
- return reviewedXpTransaction(prisma,request,async c=>{
+}
+export async function finalizeXpPur10(prisma:PrismaService,request:AuthenticatedUserContext,deps:Deps,orderId:string,input:Final){
+ assertFinalInput(orderId,input);
+ return reviewedXpTransaction(prisma,request,c=>finalizeXpPur10InTransaction(c,deps,orderId,input));
+}
+// Fixture-only protected counterpart of the existing reviewed finalizer.
+export function finalizeXpPur10HeldXpBudget(prisma:PrismaService,request:AuthenticatedUserContext,deps:Deps,
+ orderId:string,input:Final,identity:string){
+ assertFinalInput(orderId,input);
+ let discovered:readonly string[]|undefined;
+ return withHeldXpBudgetPoCancellation(prisma,deps.access,request,identity,orderId,async c=>{
+   const {tx,auth}=c;
+   const anchor=await tx.purchaseOrder.findFirst({where:{companyId:auth.companyId,id:orderId,scopeKind:'CONSOLIDATED'},
+    select:{poNumber:true,projectId:true,currencyCode:true}});
+   if(!anchor||anchor.projectId!==null||anchor.currencyCode!=='THB')deny();
+   const family=await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,poNumber:anchor.poNumber},
+    select:{id:true,scopeKind:true,projectId:true,currencyCode:true}});
+   if(!family.length||family.some(r=>r.scopeKind!=='CONSOLIDATED'||r.projectId!==null||r.currencyCode!=='THB'))deny();
+   discovered=await resolveXpAffectedRevisionScope(c,deps.access,orderId,family.map(r=>r.id));
+   if(discovered.length<2)deny();
+   return discovered;
+ },async c=>{
+   if(!discovered)deny();
+   const result=await finalizeXpPur10InTransaction(c,deps,orderId,input,discovered);
+   if(!result.poCancelled)fail('XP_BUDGET_CANCELLATION_EFFECT_HOLD');
+   return result;
+ });
+}
+async function finalizeXpPur10InTransaction(c:XpAuthorityReadTransaction,deps:Deps,orderId:string,input:Final,
+ protectedProjects?:readonly string[]){
   const {tx,auth}=c,{bound,order,current,named}=await bind(c,deps,orderId);
+  if(protectedProjects&&(protectedProjects.length<2||
+   JSON.stringify([...protectedProjects].sort())!==JSON.stringify([...bound.projectIds].sort())))deny();
   if(auth.userId!==named.ben||!auth.roleCodes.includes('MANAGEMENT')||
    !['procurement.po.approve','procurement.po.cancel'].every(p=>auth.permissions.includes(p)))deny();
   if(!current||current.eventId!==input.expectedPreviousEventId||current.state.version!==input.expectedVersion||
@@ -194,5 +227,4 @@ export async function finalizeXpPur10(prisma:PrismaService,request:Authenticated
     financePosted:false,supplierAgreementEvidence:input.supplierAgreementEvidence,supplierAgreed:true,noDepositOrPenalty:true,noDeliveryOrInvoice:true}},select:{id:true}});
   return {id:orderId,caseId:current.state.caseId,status:'FINALIZED' as const,version:current.state.version+1,
    expectedPreviousEventId:final.id,poCancelled:cancelled.lifecycleState==='CANCELLED',financePosted:false};
- });
-}
+ }

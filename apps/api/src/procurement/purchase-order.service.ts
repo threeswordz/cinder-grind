@@ -14,6 +14,7 @@ import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withHeldXpBudgetSubmission, withHeldXpBudgetPoAmendmentApproval, withHeldXpBudgetPoRejection } from './xp-budget-held-submission';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { bindXpApprovalSource, bindXpConsolidatedPoApprovalSource } from '../authorization/xp-approval-binding';
+import { resolveXpAffectedRevisionScope } from '../authorization/xp-allocation-source';
 import { assertXpPoCommercial } from './xp-po-commercial';
 import { XpApprovalAction } from '../authorization/xp-approval-entry';
 import { PrismaService } from '../prisma/prisma.service';
@@ -1316,9 +1317,56 @@ export class PurchaseOrderService {
   // Internal only. Not registered on a controller. The database allocation
   // hold prevents any consolidated record until the full admission migration.
   async decideConsolidatedXp(context:AuditContext,orderId:string,action:XpApprovalAction,comment?:string){
-    return withXpAuthorityRead(this.prisma,context.auth,async scope=>{
+    return withXpAuthorityRead(this.prisma,context.auth,scope=>
+      this.decideConsolidatedXpInTransaction(context,orderId,action,comment,scope));
+  }
+
+  // Protected final approval of a submitted consolidated amendment only.
+  // Discovery reads persisted allocations, not caller-selected Project IDs.
+  // The normal approval binder later locks and rechecks the entire family.
+  approveHeldXpBudgetConsolidatedAmendment(context:AuditContext,orderId:string,identity:string,comment?:string){
+    let discovered:readonly string[]|undefined;
+    return withHeldXpBudgetPoAmendmentApproval(this.prisma,this.access,context.auth,identity,orderId,
+      async scope=>{
+        const {tx,auth}=scope;
+        const anchor=await tx.purchaseOrder.findFirst({where:{companyId:auth.companyId,id:orderId,scopeKind:'CONSOLIDATED'},
+          select:{poNumber:true,projectId:true,currencyCode:true}});
+        if(!anchor||anchor.projectId!==null||anchor.currencyCode!=='THB')
+          throw new ConflictException({code:'XP_BUDGET_AMENDMENT_SOURCE_HOLD'});
+        const family=await tx.purchaseOrder.findMany({where:{companyId:auth.companyId,poNumber:anchor.poNumber},
+          select:{id:true,scopeKind:true,projectId:true,currencyCode:true}});
+        if(!family.length||family.some(r=>r.scopeKind!=='CONSOLIDATED'||r.projectId!==null||r.currencyCode!=='THB'))
+          throw new ConflictException({code:'XP_BUDGET_AMENDMENT_SOURCE_HOLD'});
+        discovered=await resolveXpAffectedRevisionScope(scope,this.access,orderId,family.map(r=>r.id));
+        if(discovered.length<2)throw new ConflictException({code:'XP_BUDGET_AMENDMENT_SOURCE_HOLD'});
+        return discovered;
+      },
+      async scope=>{
+        if(!discovered)throw new ConflictException({code:'XP_BUDGET_AMENDMENT_SOURCE_HOLD'});
+        const result=await this.decideConsolidatedXpInTransaction(context,orderId,'APPROVE',comment,scope,discovered);
+        if(result.approvalState!=='APPROVED')throw new ConflictException({code:'XP_BUDGET_FINAL_AMENDMENT_APPROVAL_REQUIRED'});
+        return result;
+      });
+  }
+
+  private async decideConsolidatedXpInTransaction(context:AuditContext,orderId:string,action:XpApprovalAction,comment:string|undefined,
+    scope:import('../authorization/xp-authority-transaction').XpAuthorityReadTransaction,protectedProjects?:readonly string[]){
       const {tx,auth}=scope;
       const bound=await bindXpConsolidatedPoApprovalSource(scope,this.access,orderId,action);
+      if(protectedProjects){
+        if(action!=='APPROVE'||protectedProjects.length<2||
+          JSON.stringify([...protectedProjects].sort())!==JSON.stringify([...bound.projectIds].sort()))
+          throw new ConflictException({code:'XP_BUDGET_AMENDMENT_SOURCE_HOLD'});
+        const source=await tx.purchaseOrder.findFirst({where:{companyId:auth.companyId,id:orderId,scopeKind:'CONSOLIDATED',
+          projectId:null,currencyCode:'THB'},include:{approvalInstance:true,nextRevision:{select:{id:true}}}});
+        if(!source||source.revisionNo<1||source.cancelledAt||source.nextRevision||
+          source.approvalInstanceId!==bound.approvalInstanceId||source.approvalInstance?.approvalState!=='SUBMITTED'||
+          !source.previousRevisionId||!await tx.purchaseOrder.findFirst({where:{id:source.previousRevisionId,companyId:auth.companyId,
+            poNumber:source.poNumber,scopeKind:'CONSOLIDATED',projectId:null,currencyCode:'THB',
+            revisionNo:source.revisionNo-1,cancelledAt:null,approvalInstance:{approvalState:'APPROVED',
+              companyId:auth.companyId,entityType:'PURCHASE_ORDER',entityId:source.previousRevisionId,completedAt:{not:null}}},select:{id:true}}))
+          throw new ConflictException({code:'XP_BUDGET_AMENDMENT_SOURCE_HOLD'});
+      }
       const maker=bound.makerUserIds[1];
       if(!maker)throw this.orderNotFound();
       const effective={...context,auth};
@@ -1345,7 +1393,6 @@ export class PurchaseOrderService {
         action:action==='APPROVE'?'APPROVAL_APPROVE':'APPROVAL_REJECT',
         newValues:{approvalInstanceId:instance.id,approvalState:instance.approvalState}},tx);
       return {id:orderId,approvalState:instance.approvalState};
-    });
   }
 
   // PUR10: prevent any controller, test helper, script or internal caller from
