@@ -8498,7 +8498,7 @@
       "head": "df0ec17cb47762a4b67409fe3c218650e029ed3f",
       "tree": "5469a0a2e006de9453c995ce9f5efc1a17af9cdc",
       "base": "ba2955c7aa4f1369f47f2e3f3016cef48a2f617e",
-      "status": "FORWARD_RECONCILED_EXACT_FOCUSED_PASS_DRAFT_PR_ADMISSION_PENDING",
+      "status": "EXACT_FOCUSED_PASS_STABLE_DRAFT_FULL_CI_ATTEMPT2_RUNNING",
       "focusedRun": 50835052925,
       "localDecisionTests": "19/19",
       "affectedPackage": "XP-04-D05",
@@ -8509,7 +8509,7 @@
       "productionAuthorized": false,
       "geminiAssignment": 541,
       "registration": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7916007842",
-      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7917415632",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7917462107",
       "blockers": "Exact full CI, independent post-ready DEC-022 and trusted receipt, Owner exact merge authorization and DEC-053. Retained allocation/cost-component admission remains held; human acceptance deferred.",
       "priorCandidate": {
         "branch": "v1.4-xp04-consolidated-amendment-successor-20261221",
@@ -8662,14 +8662,15 @@
       "pr": "https://github.com/threeswordz/cinder-grind/pull/542",
       "prDraft": true,
       "fullCiRun": 50835396504,
-      "fullCiAttempt": 1,
-      "fullCiStatus": "INITIAL_DRAFT_GATE_RUNNING",
+      "fullCiAttempt": 2,
+      "fullCiStatus": "RUNNING_AFTER_INTENTIONAL_DRAFT_FOCUSED_ONLY",
       "historicalSourcePinCount": 130,
       "sourcePinMismatchCount": 0,
       "pathsChanged": 12,
       "priorNativeProof": "PREDECESSOR_50830205494_PASS_12_OF_12_NOT_NEW_EXACT_HEAD",
       "ownerAuthorization": "NOT_REQUESTED",
-      "dec053": "NOT_RUN"
+      "dec053": "NOT_RUN",
+      "initialAttempt": "DRAFT_FOCUSED_ONLY"
     },
     "latestExecutionCheckpoint": {
       "date": "2026-12-21",
@@ -8678,7 +8679,7 @@
       "definedHours": 390.5,
       "contingencyHours": 51,
       "newRetirementHours": 0,
-      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7917415632"
+      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7917462107"
     },
     "retirementBreakdown": [
       {
@@ -8719,12 +8720,12 @@
       "tree": "5469a0a2e006de9453c995ce9f5efc1a17af9cdc",
       "base": "ba2955c7aa4f1369f47f2e3f3016cef48a2f617e",
       "branch": "v1.4-xp04-consolidated-amendment-successor-20261221",
-      "status": "FORWARD_RECONCILED_EXACT_FOCUSED_PASS_DRAFT_PR_ADMISSION_PENDING",
+      "status": "EXACT_FOCUSED_PASS_STABLE_DRAFT_FULL_CI_ATTEMPT2_RUNNING",
       "focusedRun": 50835052925,
       "focusedResult": "PASS_18_OF_18",
       "fullCiRun": 50835396504,
-      "fullCiAttempt": 1,
-      "fullCiStatus": "INITIAL_DRAFT_GATE_RUNNING",
+      "fullCiAttempt": 2,
+      "fullCiStatus": "RUNNING_AFTER_INTENTIONAL_DRAFT_FOCUSED_ONLY",
       "sourcePinCount": 130,
       "sourcePinMismatchCount": 0,
       "pathsChanged": 12,
@@ -8734,7 +8735,8 @@
       "dec053": "NOT_RUN",
       "forecastCreditHours": 0,
       "productionAuthorized": false,
-      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7917415632"
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7917462107",
+      "initialAttempt": "DRAFT_FOCUSED_ONLY"
     }
   }
 }
