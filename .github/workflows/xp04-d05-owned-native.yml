@@ -17,12 +17,12 @@ jobs:
       - name: Checkout immutable source candidate (not transport tree)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: '7dc8415d7b5e166b697abf4fdabf9dabf518fc98'
+          ref: 'd549c90834fc5f74b00d320f21b03fde10ba3e95'
           persist-credentials: false
       - name: Verify exact candidate identity
         run: |
-          test "$(git rev-parse HEAD)" = '7dc8415d7b5e166b697abf4fdabf9dabf518fc98'
-          test "$(git rev-parse HEAD^{tree})" = '26663c4b89c49e92bee4967b7e79b1742bb096c3'
+          test "$(git rev-parse HEAD)" = 'd549c90834fc5f74b00d320f21b03fde10ba3e95'
+          test "$(git rev-parse HEAD^{tree})" = '99c016ac7999f0de6567e6ef8f66e9c14b475c3e'
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
         with:
           version: 12.6.0
@@ -41,6 +41,6 @@ jobs:
         run: bash deploy/uat/xp-budget-migrated-native-ci.sh --consolidated-submission
       - name: Verify source identity and report focused-only boundary
         run: |
-          test "$(git rev-parse HEAD)" = '7dc8415d7b5e166b697abf4fdabf9dabf518fc98'
-          test "$(git rev-parse HEAD^{tree})" = '26663c4b89c49e92bee4967b7e79b1742bb096c3'
+          test "$(git rev-parse HEAD)" = 'd549c90834fc5f74b00d320f21b03fde10ba3e95'
+          test "$(git rev-parse HEAD^{tree})" = '99c016ac7999f0de6567e6ef8f66e9c14b475c3e'
           printf '%s\n' 'XP04_D05_EXACT_FOCUSED_ONLY: no full release CI, no runtime admission, no production'
