@@ -7799,7 +7799,7 @@
     "date": "2026-12-21",
     "timezone": "Asia/Singapore",
     "recordType": "CURRENT_GOVERNED_FORECAST_CHECKPOINT_NO_RETIREMENT",
-    "status": "FUNCTIONAL_SUCCESSOR_IN_PROGRESS",
+    "status": "STABLE_INCREMENTAL_PR_FULL_CI_PENDING",
     "sourceOfTruth": "Issue #414; last eligible integrated source and forecast are documented in issuecomment-7889375722. This checkpoint supersedes historical dated rolling totals for the live position only; the prior package/event history is preserved as dated history and has not been retrospectively reconstructed.",
     "protectedMainSha": "c6dcb797655001a4d370998da48c8c3d95231d4a",
     "lastIntegratedPR": 537,
@@ -7829,19 +7829,48 @@
       },
       "D04": {
         "hours": 4,
-        "status": "PARTIAL_SOURCE_FOCUSED_PASS_NATIVE_ROLE_AND_LIFECYCLE_OPEN",
-        "head": "6799f810c29e683f74be04f1c6e34b16b5765494",
-        "tree": "2be2c000a773aeccf9e467901fb8b64dae7b2ca9",
-        "focusedRun": 50709045206,
-        "localDecisionTests": "9/9 pass"
+        "status": "MAPPED_CERTIFICATION_SUBMISSION_AND_FINAL_DECISIONS_NATIVE_PASS_WIDER_LIFECYCLE_OPEN",
+        "submissionHead": "5b5307bd7c764780e7165d1d6b6db2ee8a06b073",
+        "submissionTree": "372b8cb3062a3e43883d898ecc9b06c508ee87f6",
+        "submissionFocusedRun": 50710365391,
+        "submissionNativeRun": 50710406236,
+        "submissionJob": 156479396396,
+        "decisionHead": "837b8619c7c9256e5b933c0721e36f152265f86a",
+        "decisionTree": "af78b337285664bd161872e7edecc0e09865d3fe",
+        "decisionFocusedRun": 50713204892,
+        "decisionNativeRun": 50713235105,
+        "decisionNativeJob": 156488300933,
+        "localDecisionTests": "14/14 pass",
+        "proof": "Mapped approval transfers THB 40 from remaining commitment to actual (remaining THB 60); covered THB 20 rejection unchanged; reciprocal audit rollback, restricted ACL, concurrency, replay denial."
       },
       "D05": {
         "hours": 3,
-        "status": "OPEN"
+        "status": "PROTECTED_CONSOLIDATED_SUBMISSION_AND_DISPOSABLE_MULTI_PROJECT_NATIVE_PASS_LATER_LIFECYCLE_OPEN",
+        "sourceHead": "b4c60a6673eb56d6c4780da0f4cd9f52a0d10582",
+        "focusedRun": 50710731619,
+        "localScopeTests": "4/4 pass",
+        "nativeHead": "d549c90834fc5f74b00d320f21b03fde10ba3e95",
+        "nativeTree": "99c016ac7999f0de6567e6ef8f66e9c14b475c3e",
+        "nativeRun": 50712523118,
+        "nativeJob": 156486019978,
+        "priorFailedFixtureRun": 50712239794,
+        "proof": "Two project reservations THB 120 each, loser atomically rolled back both Project versions/approval/replay/audit. Disposable fixture only; retained stage holds remain."
       },
       "D06": {
         "hours": 3,
-        "status": "OPEN"
+        "status": "PROTECTED_REVIEWED_REVISION_NATIVE_PASS_DEC047_INCIDENT_HELD",
+        "sourceHead": "997f403be31fd8a9604f49e6241e3e197037ebe2",
+        "focusedRun": 50711411412,
+        "localDecisionTests": "12/12 pass",
+        "nativeHead": "7dc8415d7b5e166b697abf4fdabf9dabf518fc98",
+        "nativeTree": "26663c4b89c49e92bee4967b7e79b1742bb096c3",
+        "nativeRun": 50712237647,
+        "nativeJob": 156485126712,
+        "priorFailedRuns": [
+          50711440920,
+          50711854989
+        ],
+        "proof": "Reviewed 1000→1100 THB with unchanged exposure; unsafe reduction, missing audit, concurrent loser, replay, unauthorized ACL rejected; narrowly scoped lock-only privileges with write denial."
       },
       "D07": {
         "hours": 1,
@@ -7852,10 +7881,26 @@
     "evidence": [
       "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7889375722",
       "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7898804735",
-      "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7898873456"
+      "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7898873456",
+      "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7899084241",
+      "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7899448238",
+      "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7899520944",
+      "https://github.com/threeswordz/cinder-grind/pull/538"
     ],
-    "blockers": "D04 dedicated restricted fixture role, native certification and wider writer lifecycle; D05/D06 integration; D07 deferred role acceptance; stable exact-head full PR CI, independent DEC-022, exact Owner authorization, DEC-053. No HR/ACC delivery credited.",
+    "blockers": "Wider D04 agreement/version/WO/variation/claim lifecycle and mapped cancellation/amendment; D05 retained allocation migration and subsequent consolidated transitions; D06 DEC-047 incident exception evidence/document boundaries and review completion timing; D07 human acceptance deferred under DEC-042. PR #538 exact-head full CI, independent DEC-022, exact Owner authorization and DEC-053 pending. No HR/ACC delivery credited.",
     "productionAuthorized": false,
-    "formalAcceptance": false
+    "formalAcceptance": false,
+    "candidate": {
+      "pr": 538,
+      "head": "837b8619c7c9256e5b933c0721e36f152265f86a",
+      "tree": "af78b337285664bd161872e7edecc0e09865d3fe",
+      "base": "c6dcb797655001a4d370998da48c8c3d95231d4a",
+      "draft": true,
+      "fullCIRun": 50713738222,
+      "fullCIStatus": "IN_PROGRESS",
+      "independentDEC022": "PENDING",
+      "ownerAuthorization": "NOT_REQUESTED",
+      "dec053": "NOT_RUN"
+    }
   }
 }
