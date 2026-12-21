@@ -4,13 +4,13 @@
 set -euo pipefail
 umask 077
 die(){ printf '%s\n' "$1" >&2; exit 1; }
-[[ ( "$#" == 0 || ( "$#" == 1 && "$1" == --direct-po-rejection ) ) && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]] || die XP_BUDGET_MIGRATED_CI_HOST_HOLD
+[[ ( "$#" == 0 || ( "$#" == 1 && ( "$1" == --direct-po-rejection || "$1" == --mapped-certification ) ) ) && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]] || die XP_BUDGET_MIGRATED_CI_HOST_HOLD
 [[ "$(node -v)" == v24.21.0 && "$(pnpm -v)" == 12.6.0 ]] || die XP_BUDGET_MIGRATED_CI_TOOLCHAIN_HOLD
 cd "$(git rev-parse --show-toplevel)"
 [[ "$(pwd -P)" == "$(cd "${GITHUB_WORKSPACE:?}" && pwd -P)" ]] || die XP_BUDGET_MIGRATED_CI_WORKSPACE_HOLD
 mode=full
 if [[ "$#" == 1 ]]; then
-  mode=direct-po-rejection
+  mode="${1#--}"
   NODE_ENV=test node --test apps/api/src/procurement/xp-budget-decision-transition.test.mjs
 else
   NODE_ENV=test node --test apps/api/src/procurement/xp-budget-d02-reservation.test.mjs apps/api/src/procurement/xp-budget-terminal-reservation.test.mjs apps/api/src/procurement/xp-budget-decision-transition.test.mjs
@@ -23,9 +23,10 @@ rejector_password="$(openssl rand -hex 24)"
 amender_password="$(openssl rand -hex 24)"
 canceller_password="$(openssl rand -hex 24)"
 po_rejector_password="$(openssl rand -hex 24)"
+certification_password="$(openssl rand -hex 24)"
 [[ "$identity" =~ ^[a-f0-9]{32}$ && "$password" =~ ^[a-f0-9]{48}$ ]] || die XP_BUDGET_MIGRATED_CI_RANDOM_HOLD
-[[ "$executor_password" =~ ^[a-f0-9]{48}$ && "$ordinary_password" =~ ^[a-f0-9]{48}$ && "$rejector_password" =~ ^[a-f0-9]{48}$ && "$amender_password" =~ ^[a-f0-9]{48}$ && "$canceller_password" =~ ^[a-f0-9]{48}$ && "$po_rejector_password" =~ ^[a-f0-9]{48}$ ]] || die XP_BUDGET_MIGRATED_RANDOM_HOLD
-printf '::add-mask::%s\n' "$password" "$executor_password" "$ordinary_password" "$rejector_password" "$amender_password" "$canceller_password" "$po_rejector_password"
+[[ "$executor_password" =~ ^[a-f0-9]{48}$ && "$ordinary_password" =~ ^[a-f0-9]{48}$ && "$rejector_password" =~ ^[a-f0-9]{48}$ && "$amender_password" =~ ^[a-f0-9]{48}$ && "$canceller_password" =~ ^[a-f0-9]{48}$ && "$po_rejector_password" =~ ^[a-f0-9]{48}$ && "$certification_password" =~ ^[a-f0-9]{48}$ ]] || die XP_BUDGET_MIGRATED_RANDOM_HOLD
+printf '::add-mask::%s\n' "$password" "$executor_password" "$ordinary_password" "$rejector_password" "$amender_password" "$canceller_password" "$po_rejector_password" "$certification_password"
 name="erp-ci-xp-budget-$identity"
 db="erp_xp_budget_$identity"
 port=55436
@@ -51,7 +52,8 @@ cleanup(){
   [[ ! -e "$tmp" && ! -L "$tmp" ]] || rc=1
   if [[ "$rc" == 0 ]]; then
     if [[ "$mode" == full ]]; then printf 'XP_BUDGET_MIGRATED_AFFECTED_NATIVE_CI_PASS; cleanup=owned; productionAuthorized=false\n'
-    else printf 'XP_BUDGET_D03_FOCUSED_NATIVE_CI_PASS; cleanup=owned; fullSuiteExecuted=false; productionAuthorized=false\n'; fi
+    elif [[ "$mode" == direct-po-rejection ]]; then printf 'XP_BUDGET_D03_FOCUSED_NATIVE_CI_PASS; cleanup=owned; fullSuiteExecuted=false; productionAuthorized=false\n'
+    else printf 'XP_BUDGET_D04_CERTIFICATION_FOCUSED_NATIVE_CI_PASS; cleanup=owned; fullSuiteExecuted=false; productionAuthorized=false\n'; fi
   fi
   exit "$rc"
 }
@@ -98,6 +100,8 @@ pnpm prisma:migrate:deploy
 # verified isolated DB. The only durable effects live inside the owned fixture.
 if [[ "$mode" == direct-po-rejection ]]; then
   node deploy/uat/xp-budget-migrated-native.mjs seed-direct-po-rejection
+elif [[ "$mode" == mapped-certification ]]; then
+  node deploy/uat/xp-budget-migrated-native.mjs seed-certification
 else
   node deploy/uat/xp-budget-migrated-native.mjs seed
 fi
@@ -109,6 +113,11 @@ install_candidate(){
 install_candidate deploy/uat/xp-budget-version-store-candidate.sql b1da083fdb802874666ef97e11b8cdad37b33b87
 install_candidate deploy/uat/xp-budget-writer-guard-candidate.sql 35715855f88fcfcc78c3cfc3926696bfab441939
 docker exec -i -e PGPASSWORD="$password" "$cid" psql -X -w -v ON_ERROR_STOP=1 -v fixture_identity="$identity" -v fixture_database="$db" -v executor_password="$executor_password" -v ordinary_password="$ordinary_password" -v rejector_password="$rejector_password" -v amender_password="$amender_password" -v canceller_password="$canceller_password" -v po_rejector_password="$po_rejector_password" -h 127.0.0.1 -p "$port" -U erp_ci -d "$db" < deploy/uat/xp-budget-migrated-executor.sql >/dev/null
+if [[ "$mode" != direct-po-rejection ]]; then
+  docker exec -i -e PGPASSWORD="$password" "$cid" psql -X -w -v ON_ERROR_STOP=1 -v fixture_identity="$identity" -v fixture_database="$db" -v certification_password="$certification_password" -h 127.0.0.1 -p "$port" -U erp_ci -d "$db" < deploy/uat/xp-budget-certification-fixture.sql >/dev/null
+  export ERP_XP_BUDGET_CERTIFICATION_URL="postgresql://xp_budget_certification_submitter:$certification_password@127.0.0.1:$port/$db?schema=public"
+  printf '::add-mask::%s\n' "$ERP_XP_BUDGET_CERTIFICATION_URL"
+fi
 [[ "$(sql "SELECT count(*) FROM pg_trigger WHERE tgname='xp_budget_domain_writer_guard' AND NOT tgisinternal")" == 23 ]] || die XP_BUDGET_MIGRATED_INSTALL_HOLD
 export ERP_XP_BUDGET_EXECUTOR_URL="postgresql://xp_budget_executor:$executor_password@127.0.0.1:$port/$db?schema=public"
 export ERP_XP_BUDGET_ORDINARY_URL="postgresql://xp_budget_ordinary:$ordinary_password@127.0.0.1:$port/$db?schema=public"
@@ -123,7 +132,14 @@ if [[ "$mode" == direct-po-rejection ]]; then
   printf '%s\n' 'XP_BUDGET_D03_FOCUSED_ONLY; fullSuiteExecuted=false; releaseAdmission=false'
   exit 0
 fi
+if [[ "$mode" == mapped-certification ]]; then
+  node deploy/uat/xp-budget-migrated-native.mjs exercise-certification | tee "$tmp/test.log"
+  grep -Fq '"status":"XP_BUDGET_MAPPED_CERTIFICATION_SUBMISSION_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_CERTIFICATION_RECEIPT_HOLD
+  printf '%s\n' 'XP_BUDGET_D04_CERTIFICATION_FOCUSED_ONLY; fullSuiteExecuted=false; releaseAdmission=false'
+  exit 0
+fi
 node deploy/uat/xp-budget-migrated-native.mjs exercise | tee "$tmp/test.log"
+grep -Fq '"status":"XP_BUDGET_MAPPED_CERTIFICATION_SUBMISSION_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_CERTIFICATION_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_MAPPED_SUBCONTRACT_REVISED_LIMIT_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_MAPPED_SUBCONTRACT_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_MIGRATED_SUBMISSION_PASS"' "$tmp/test.log" || die XP_BUDGET_MIGRATED_TEST_RECEIPT_HOLD
 

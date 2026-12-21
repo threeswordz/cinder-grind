@@ -12,6 +12,9 @@ const { ClientInvoiceService } = require('./dist/finance/client-invoice.service.
 const { PurchaseOrderService } = require('./dist/procurement/purchase-order.service.js');
 const { PurchaseOrderCancellationCaseService } = require('./dist/procurement/purchase-order-cancellation-case.service.js');
 const { SubcontractsWorkflowService } = require('./dist/subcontracts/subcontracts-workflow.service.js');
+const { SubcontractsClaimsService } = require('./dist/subcontracts/subcontracts-claims.service.js');
+const { SubcontractsCertificationService } = require('./dist/subcontracts/subcontracts-certification.service.js');
+const { SubcontractsPhysicalService } = require('./dist/subcontracts/subcontracts-physical.service.js');
 const { BudgetService } = require('./dist/budget/budget.service.js');
 const { ApprovalService } = require('./dist/approval/approval.service.js');
 const { AuditService } = require('./dist/audit/audit.service.js');
@@ -47,6 +50,16 @@ function services(db){
   return {cancellation:new PurchaseOrderCancellationCaseService(db,access,po),supplierFinance:new FinanceService(db,access,approvals,audit,numbers),finance:new ClientInvoiceService(db,access,approvals,audit,numbers),
     po,
     budget:new BudgetService(db,access,audit,approvals,numbers), approvals};
+}
+// Synthetic mapped-claim fixture uses the actual physical service. No
+// physical-control project is enabled here; the controlled evidence/storage
+// path remains separately held and must not be credited by this fixture.
+function subcontractServices(db,auditOverride){
+ const access=new ProjectAccessService(db,new ProjectScopeService(new AuthorizationService()));
+ const audit=auditOverride??new AuditService(db),numbers=new NumberSequenceService(db);
+ const physical=new SubcontractsPhysicalService(db,access,audit,undefined,undefined);
+ return {claims:new SubcontractsClaimsService(db,access,audit,numbers,physical),
+   certification:new SubcontractsCertificationService(db,access,new ApprovalService(db),audit,numbers,physical)};
 }
 const ctx=auth=>({auth});
 const evidenceFile=process.env.ERP_XP_BUDGET_FIXTURE_FILE;
@@ -132,11 +145,71 @@ async function exerciseDirectPoRejection({e,owner,executor,amender,poRejector,bu
     assert.equal(await rejectVersion(),beforeVersion+4n);assert.equal(await receipts(),beforeReceipts+4);
     console.log(JSON.stringify({status:'XP_BUDGET_DIRECT_PO_REJECTION_NATIVE_PASS',migrations:migrations[0].n,amendmentReleased:'40',initialReleased:'120',predecessorRetained:'120',concurrency:true,replayDenied:true,missingAuditRollback:true,restrictedAcl:true,runtimeAdmission:false,productionAuthorized:false}));
 }
+async function exerciseMappedCertification({e,owner,executor,certificationSubmitter,buyer,outsider,migrations}){
+ const mapped=e.mappedSubcontract;assert.ok(mapped?.certification&&mapped.partialCertification);
+ const cert=subcontractServices(certificationSubmitter).certification;
+ const denied=promise=>assert.rejects(promise,err=>/42501|permission denied/i.test(String(err?.message)));
+ const tx=(db,fn)=>db.$transaction(fn,{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+ const version=async()=> (await owner.$queryRaw`SELECT version FROM xp_project_budget_versions WHERE company_id=${e.company}::uuid AND project_id=${mapped.project}::uuid`)[0].version;
+ const receipts=async()=> (await owner.$queryRaw`SELECT count(*)::int AS n FROM xp_budget_writer_scopes`)[0].n;
+ const beforeVersion=await version(),beforeReceipts=await receipts();
+ const get=id=>owner.subcontractCertification.findUniqueOrThrow({where:{id},include:{approvalInstance:true,claim:{include:{lines:true}},assessment:true}});
+ const good=await get(mapped.certification),partial=await get(mapped.partialCertification);
+ assert.equal(good.state,'DRAFT');assert.equal(good.certifiedGross.toFixed(),'40');
+ assert.equal(partial.state,'DRAFT');assert.equal(partial.certifiedGross.toFixed(),'20');
+ const unchanged=async(id,before,key)=>{
+  assert.deepEqual(await get(id),before);
+  assert.equal(await owner.approvalInstance.count({where:{entityType:'SUBCONTRACT_CERTIFICATION',entityId:id}}),0);
+  assert.equal(await owner.subcontractActionReplay.count({where:{actionKey:key}}),0);
+  assert.equal(await owner.auditLog.count({where:{entityId:id,entityType:'SUBCONTRACT_CERTIFICATION',action:'SUBMIT'}}),0);
+  assert.equal(await version(),beforeVersion);assert.equal(await receipts(),beforeReceipts);
+ };
+ await denied(tx(executor,t=>t.$executeRawUnsafe('SET ROLE xp_budget_certification_submitter')));
+ await denied(tx(certificationSubmitter,t=>t.$executeRawUnsafe('SET ROLE xp_budget_executor')));
+ await denied(tx(certificationSubmitter,t=>t.$executeRaw`UPDATE subcontract_certifications SET certified_gross=999 WHERE id=${good.id}::uuid`));
+ await denied(tx(certificationSubmitter,t=>t.$executeRaw`UPDATE subcontract_claim_lines SET amount=999 WHERE claim_id=${good.claimId}::uuid`));
+ await denied(tx(certificationSubmitter,t=>t.$executeRaw`UPDATE purchase_order_lines SET quantity=999 WHERE purchase_order_id=${e.po}::uuid`));
+ assert.equal((await tx(certificationSubmitter,t=>t.$queryRaw`SELECT id FROM subcontract_claims WHERE id=${good.claimId}::uuid FOR UPDATE NOWAIT`)).length,1);
+ await assert.rejects(tx(certificationSubmitter,t=>t.$executeRaw`UPDATE subcontract_claims SET updated_at=updated_at WHERE id=${good.claimId}::uuid`),/XP_BUDGET_CERTIFICATION_SOURCE_LOCK_ONLY/);
+ const key=randomUUID();
+ await assert.rejects(subcontractServices(executor).certification.submitCertificationHeldXpBudget(ctx(buyer),good.id,mapped.certificationWorkflow,key,identity),
+   err=>err.getResponse?.()?.code==='XP_BUDGET_PROTECTED_SUBMISSION_HOLD');
+ await assert.rejects(cert.submitCertificationHeldXpBudget(ctx(outsider),good.id,mapped.certificationWorkflow,key,identity));
+ await unchanged(good.id,good,key);
+ const partialKey=randomUUID();
+ await assert.rejects(cert.submitCertificationHeldXpBudget(ctx(buyer),partial.id,mapped.certificationWorkflow,partialKey,identity),
+   err=>err.getResponse?.()?.code==='XP_BUDGET_D02_SOURCE_HOLD'&&err.getResponse?.()?.detail.includes('exact reviewed work-order allocation'));
+ await unchanged(partial.id,partial,partialKey);
+ // Fault injection only in the test: suppress the real audit writer to prove
+ // the native deferred reciprocity rejects the otherwise complete mutation.
+ const audit=new AuditService(certificationSubmitter);
+ const suppressAudit={record:async (entry,t)=>{if(entry.entityType==='SUBCONTRACT_CERTIFICATION'&&entry.action==='SUBMIT')return;return audit.record(entry,t);}};
+ const noAuditKey=randomUUID();
+ await assert.rejects(subcontractServices(certificationSubmitter,suppressAudit).certification.submitCertificationHeldXpBudget(ctx(buyer),good.id,mapped.certificationWorkflow,noAuditKey,identity),/XP_BUDGET_CERTIFICATION_RECIPROCAL_HOLD/);
+ await unchanged(good.id,good,noAuditKey);
+ const attempts=[randomUUID(),randomUUID()];
+ const raced=await Promise.allSettled(attempts.map(k=>cert.submitCertificationHeldXpBudget(ctx(buyer),good.id,mapped.certificationWorkflow,k,identity)));
+ const winners=raced.filter(r=>r.status==='fulfilled');
+ assert.equal(winners.length,1,JSON.stringify(raced.filter(r=>r.status==='rejected').map(r=>String(r.reason))));
+ const result=winners[0].value;
+ assert.equal(result.result.state,'SUBMITTED');assert.equal(result.runtimeAdmission,false);
+ assert.deepEqual(result.beforeReservationEvidence,result.reservationEvidence);
+ const exposure=result.reservationEvidence.find(r=>r.projectId===mapped.project);
+ assert.equal(exposure.approvedBudget,'150');assert.equal(exposure.remainingCommitment,'100');assert.equal(exposure.recognizedActual,'0');
+ const after=await get(good.id);assert.equal(after.state,'SUBMITTED');assert.equal(after.approvalInstance.entityId,after.id);
+ assert.equal(await owner.subcontractActionReplay.count({where:{entityId:good.id,actionType:'CERTIFICATION_SUBMIT'}}),1);
+ assert.equal(await owner.auditLog.count({where:{entityId:good.id,entityType:'SUBCONTRACT_CERTIFICATION',action:'SUBMIT',actorUserId:buyer.userId}}),1);
+ assert.equal(await version(),beforeVersion+1n);assert.equal(await receipts(),beforeReceipts+1);
+ await assert.rejects(cert.submitCertificationHeldXpBudget(ctx(buyer),good.id,mapped.certificationWorkflow,attempts[raced.findIndex(r=>r.status==='fulfilled')],identity));
+ assert.deepEqual(await get(good.id),after);assert.equal(await version(),beforeVersion+1n);assert.equal(await receipts(),beforeReceipts+1);
+ assert.deepEqual(await get(partial.id),partial);
+ console.log(JSON.stringify({status:'XP_BUDGET_MAPPED_CERTIFICATION_SUBMISSION_NATIVE_PASS',migrations:migrations[0].n,coveredCertification:'40',remainingCommitment:'100',recognizedActual:'0',partialAllocationDenied:true,missingAuditRollback:true,restrictedAcl:true,concurrency:true,replayDenied:true,physicalControlledEvidence:false,runtimeAdmission:false,productionAuthorized:false}));
+}
 try {
   await dbIdentity(owner,'erp_ci');
   const migrations=await owner.$queryRaw`SELECT count(*)::int AS n FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`;
   assert.ok(migrations[0].n>0);
-  if(['seed','seed-direct-po-rejection','seed-excess','seed-excess-approval','seed-po-rejected','seed-po-rejected-missing-audit'].includes(process.argv[2])){
+  if(['seed','seed-direct-po-rejection','seed-certification','seed-excess','seed-excess-approval','seed-po-rejected','seed-po-rejected-missing-audit'].includes(process.argv[2])){
     const mode=process.argv[2],excess=mode.startsWith('seed-excess'),rejected=mode.startsWith('seed-po-rejected');
     assert.equal(await owner.company.count(),0);
     const f=await receivingFixture(owner,false,0);
@@ -252,7 +325,7 @@ try {
     // Distinct Project: actual approved Cost BOQ revision and fully mapped
     // subcontract/work order, exercised at the end without another DB/CI run.
     let mappedSubcontract=null, poRejection=null;
-    if(mode==='seed'){
+    if(mode==='seed'||mode==='seed-certification'){
       const project=await owner.project.create({data:{companyId:f.company.id,customerId:customer.id,projectCode:'XP-D04',projectName:'Synthetic mapped subcontract',
         contractValue:'1000',plannedStartDate:new Date('2026-01-01'),plannedCompletionDate:new Date('2027-12-31')}});
       await owner.projectMember.createMany({data:[f.buyer,f.buyerChecker].map(actor=>({projectId:project.id,employeeId:actor.employee.id,projectRole:'Synthetic XP scope'}))});
@@ -282,7 +355,24 @@ try {
         supplierId:f.supplier.id,supplierReference:reference,invoiceDate:new Date('2026-12-17'),createKey:randomUUID(),
         lines:[{description:reference,amount:new Prisma.Decimal(amount),wbsId:dimension.id,costCodeId:f.costCode.id}]});
       const exact=await create(50,'XP-D04-EXACT'),over=await create(1,'XP-D04-OVER');
-      mappedSubcontract={project:project.id,agreement:agreement.id,wo:wo.id,prior:prior.id,revised:revised.id,exact:exact.id,over:over.id};
+      const certCodes=['subcontracts.claim.view','subcontracts.claim.create','subcontracts.claim.edit','subcontracts.claim.submit','subcontracts.assessment.assess',
+        'subcontracts.assessment.view','subcontracts.certification.view','subcontracts.certification.create','subcontracts.certification.submit'];
+      const certPerms=await owner.permission.findMany({where:{permissionCode:{in:certCodes}}});assert.equal(certPerms.length,certCodes.length);
+      await owner.rolePermission.createMany({data:[f.buyer,f.buyerChecker,f.outsider].flatMap(actor=>certPerms.map(permission=>({roleId:actor.role.id,permissionId:permission.id}))),skipDuplicates:true});
+      const sourceBuyer=await f.sessions.resolve(f.buyer.session.sessionToken),sourceChecker=await f.sessions.resolve(f.buyerChecker.session.sessionToken);
+      assert.ok(sourceBuyer&&sourceChecker);
+      const {claims,certification}=subcontractServices(owner);
+      const certWorkflow=await workflow('SUBCONTRACT_CERTIFICATION');
+      const draftCert=async(day,amount,gross)=>{
+        const claim=await claims.createClaim(ctx(sourceBuyer),agreement.id,{periodStart:new Date('2026-02-'+day),periodEnd:new Date('2026-02-'+day)});
+        await claims.addLine(ctx(sourceBuyer),claim.id,{workOrderId:wo.id,amount});
+        await claims.submitClaim(ctx(sourceBuyer),claim.id,randomUUID());
+        await claims.assessClaim(ctx(sourceChecker),claim.id,{assessedAmount:amount,reason:'Independent synthetic assessed allocation',actionKey:randomUUID()});
+        return certification.createCertification(ctx(sourceBuyer),claim.id,{certifiedGross:gross});
+      };
+      const cert=await draftCert('10','40','40'),partialCert=await draftCert('20','25','20');
+      mappedSubcontract={project:project.id,agreement:agreement.id,wo:wo.id,prior:prior.id,revised:revised.id,exact:exact.id,over:over.id,
+        certification:cert.id,partialCertification:partialCert.id,certificationWorkflow:certWorkflow.workflowCode};
     }
     if(mode==='seed'||mode==='seed-direct-po-rejection'){
       // Independent project avoids changing any existing exposure witness.
@@ -352,6 +442,14 @@ try {
       assert.deepEqual(await readDraft(),draft);assert.deepEqual(await readPrior(),prior);
       console.log(JSON.stringify({status:'XP_BUDGET_PO_REJECTION_AUDIT_NATIVE_PASS',mode,migrations:migrations[0].n,priorRetained:true,missingAuditDenied:mode!=='exercise-po-rejected',runtimeAdmission:false}));
     }
+  } else if(process.argv[2]==='exercise-certification'){
+    const e=JSON.parse(readFileSync(evidenceFile,'utf8'));
+    const executor=connection('xp_budget_executor',process.env.ERP_XP_BUDGET_EXECUTOR_URL);
+    const certificationSubmitter=connection('xp_budget_certification_submitter',process.env.ERP_XP_BUDGET_CERTIFICATION_URL);
+    clients.push(executor,certificationSubmitter);
+    await dbIdentity(executor,'xp_budget_executor');await dbIdentity(certificationSubmitter,'xp_budget_certification_submitter');
+    const sessions=new SessionService(owner),buyer=await sessions.resolve(e.buyerSession),outsider=await sessions.resolve(e.outsiderSession);assert.ok(buyer&&outsider);
+    await exerciseMappedCertification({e,owner,executor,certificationSubmitter,buyer,outsider,migrations});
   } else if(process.argv[2]==='exercise-direct-po-rejection'){
     const e=JSON.parse(readFileSync(evidenceFile,'utf8'));
     const executor=connection('xp_budget_executor',process.env.ERP_XP_BUDGET_EXECUTOR_URL);
@@ -696,6 +794,9 @@ try {
     assert.equal(await mappedVersion(),mvBefore+1n);assert.equal(await receipts(),receiptsBefore+1);
     assert.equal((await owner.subcontractWorkOrder.findUniqueOrThrow({where:{id:mapped.wo}})).amount.toFixed(),'100');
     console.log(JSON.stringify({status:'XP_BUDGET_MAPPED_SUBCONTRACT_REVISED_LIMIT_NATIVE_PASS',originalBudget:'140',revisedBudget:'150',remaining:'100',pending:'50',excessRolledBack:true}));
+    const certificationSubmitter=connection('xp_budget_certification_submitter',process.env.ERP_XP_BUDGET_CERTIFICATION_URL);
+    clients.push(certificationSubmitter);await dbIdentity(certificationSubmitter,'xp_budget_certification_submitter');
+    await exerciseMappedCertification({e,owner,executor,certificationSubmitter,buyer,outsider,migrations});
     await exerciseDirectPoRejection({e,owner,executor,amender,poRejector,buyer,checker,outsider,migrations});
     console.log(JSON.stringify({status:'XP_BUDGET_MIGRATED_SUBMISSION_PASS',migrations:migrations[0].n,finance:true,supplierInvoice:true,costExposure:true,d02BoundedReservation:true,categoryAndProjectDenial:true,linkedNoDoubleCount:true,supplierRejectionRelease:true,rejectionRollback:true,atomicAmendmentReplacement:true,amendmentConcurrency:true,protectedCancellationRelease:true,cancellationConcurrency:true,cancellationRollback:true,procurement:true,sharedApproval:true,protectedOrdinaryDenials:true,rollback:true,completeBudgetAvailability:false,runtimeAdmission:false,productionAuthorized:false}));
   }
