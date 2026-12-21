@@ -101,6 +101,9 @@ export class Acc01SyntheticController{
  @Get(':scopeId/periods/:periodId/trial-balance-export')
  @Header('Cache-Control','private, no-store')
  async balanceExport(@Req() req:AuthenticatedRequest,@Param('scopeId') id:string,@Param('periodId') period:string){return {data:await this.scope(id).balanceExport(auth(req),period)};}
+ @Get(':scopeId/periods/:periodId/financial-movements')
+ @Header('Cache-Control','private, no-store')
+ async financialMovements(@Req() req:AuthenticatedRequest,@Param('scopeId') id:string,@Param('periodId') period:string){return {data:await this.scope(id).financialMovements(auth(req),period)};}
  @Get(':scopeId/periods/:periodId/profit-loss-movements')
  @Header('Cache-Control','private, no-store')
  async profitLossMovements(@Req() req:AuthenticatedRequest,@Param('scopeId') id:string,@Param('periodId') period:string){return {data:await this.scope(id).profitLossMovements(auth(req),period)};}

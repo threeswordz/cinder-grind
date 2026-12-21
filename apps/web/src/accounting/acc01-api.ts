@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {apiRequest,ApiError} from '../api/client';
 import {movementCsv} from './acc08-movement-csv.mjs';
+import {profitLossCsv} from './acc08-profit-loss-csv.mjs';
 
 const id=z.string().uuid();
 const date=z.string().regex(/^\d{4}-\d{2}-\d{2}(?:T.*)?$/);
@@ -26,6 +27,14 @@ const balance=z.object({accountId:id,debit:money,credit:money,net:money});
 const movementRow=balance.extend({accountCode:z.string(),accountName:z.string(),accountType:type}).strict();
 const movementReport=z.object({periodId:id,startDate:date,endDate:date,locked:z.boolean(),syntheticOnly:z.literal(true),basis:z.literal('PERIOD_MOVEMENTS_ONLY'),currencyCode:z.literal('THB'),journalCount:z.number().int().nonnegative().max(1000),rows:z.array(movementRow).max(1000),totalDebit:money,totalCredit:money,balanced:z.literal(true)}).strict();
 export type AccMovementReport=z.infer<typeof movementReport>;
+const profitLossRow=movementRow.omit({net:true,accountType:true}).extend({accountType:z.enum(['REVENUE','EXPENSE']),movement:money}).strict();
+const profitLossReport=movementReport.omit({rows:true,totalDebit:true,totalCredit:true,balanced:true}).extend({
+ reportType:z.literal('PROFIT_LOSS_MOVEMENTS_ONLY'),rows:z.array(profitLossRow).max(1000),
+ sourceTotalDebit:money,sourceTotalCredit:money,classifiedDebit:money,classifiedCredit:money,otherDebit:money,otherCredit:money,
+ revenueMovement:money,expenseMovement:money,netIncomeMovement:money
+}).strict();
+const financialMovements=z.object({balance:movementReport,profitLoss:profitLossReport}).strict();
+export type AccProfitLossReport=z.infer<typeof profitLossReport>;
 const closeObservation=z.object({periodId:id,evidenceFingerprint:z.string().regex(/^[a-f0-9]{64}$/),syntheticOnly:z.literal(true),locked:z.boolean(),latestDraftCount:z.number().int().min(0).max(1000),latestUnpostedDraftCount:z.number().int().min(0).max(1000),sealedJournalCount:z.number().int().min(0).max(1000),unsealedJournalCount:z.number().int().min(0).max(1000),closeAuthorized:z.literal(false),actualFinancialClose:z.literal(false),writeCount:z.literal(0),basis:z.literal('PERIOD_MOVEMENTS_ONLY'),currencyCode:z.literal('THB'),totalDebit:money,totalCredit:money,balanced:z.literal(true)}).strict().refine(v=>v.latestUnpostedDraftCount<=v.latestDraftCount&&v.sealedJournalCount+v.unsealedJournalCount<=1000&&v.totalDebit===v.totalCredit&&!v.totalDebit.startsWith('-'));
 
 const preview=z.object({sourceEventKey:key,postingDate:date,debit:money,credit:money,lines:z.array(line.extend({companyId:id})).min(2).max(1000)});
@@ -70,5 +79,6 @@ export const accApi={
  reverse:(s:string,j:string,b:{sourceEventKey:string;periodId:string;postingDate:string})=>write(s,'/journals/'+segment(j)+'/reverse',b,receipt),
  closePreflight:async(s:string,p:string)=>{const result=await read(s,'/periods/'+segment(p)+'/close-preflight',closeObservation);if(result.periodId!==p)throw Error('ACC08_CLOSE_SCOPE_MISMATCH');return result;},
  balance:(s:string,p:string)=>read(s,'/periods/'+segment(p)+'/trial-balance',z.array(balance).max(1000)),
+ financialMovements:async(s:string,p:string)=>{const result=await read(s,'/periods/'+segment(p)+'/financial-movements',financialMovements);profitLossCsv(result,p);return result;},
  balanceExport:async(s:string,p:string)=>{const result=await read(s,'/periods/'+segment(p)+'/trial-balance-export',movementReport);movementCsv(result,p);return result;},
 };

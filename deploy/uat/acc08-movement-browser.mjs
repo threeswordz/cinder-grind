@@ -137,6 +137,22 @@ try{
  await call('mount','viewer','th');await seen('ผังบัญชี');await select('รอบบัญชี','2026-11-01 – 2026-11-30 / เปิด');await seen('งบทดลองของรอบบัญชี (เฉพาะรายการที่ลงบัญชีแล้ว) — THB');
  await call('mount','viewer','zh-TW');await seen('會計科目表');await select('會計期間','2026-11-01 – 2026-11-30 / 開放');await seen('期間試算表（僅已過帳分錄）— THB');
  facts=await call('state');assert.equal(facts.transportError,'');assert.equal(facts.writes,0);assert.equal(facts.downloads.length,1);assert.deepEqual(dialogs,[]);
+ // Exercise P&L after legacy movement assertions so those counts stay exact.
+ await mount('viewer');await openPeriod();
+ await button('Load reconciled profit and loss');await seen('Net income movement: THB 0.00');await idle();
+ await seen('Same-snapshot source reconciliation');
+ const pnlLabel='Export reconciled profit and loss CSV';
+ await button(pnlLabel);await until(async()=>(await call('state')).downloads.length===2,'P&L fresh export missing');
+ facts=await call('state');assert.ok(facts.pnlReads>=2);assert.equal(facts.downloads[1].filename,'synthetic-profit-loss-movements-2026-11-01-2026-11-30.csv');
+ assert.ok(facts.downloads[1].csv.includes('"NET_INCOME",,,,,,0.00'));
+ await call('pnlMode','malformed');await button('Load reconciled profit and loss');await seen('Profit and loss reconciliation unavailable.');await idle();
+ assert.equal(await count(pnlLabel),0);
+ await button('Load reconciled profit and loss');await seen('Net income movement: THB 0.00');await idle();
+ await call('pnlMode','hold');await button(pnlLabel);await until(async()=>(await call('state')).pending,'P&L download did not enter race');
+ await mount('none');await call('release');await sleep(150);
+ assert.equal((await call('state')).downloads.length,2,'Unmounted actor exported stale P&L');
+ await mount('foreign');assert.equal(await count(pnlLabel),0);
+ assert.equal((await call('state')).writes,0);assert.equal((await call('state')).transportError,'');
  console.log('ACC08_MOVEMENT_BROWSER_PASS: native Chromium, actual React/MUI, fresh export, exact CSV, denied/malformed/stale scope, locale and read-only synthetic transport; no DB or operational posting');
 }catch(e){console.error('ACC08_MOVEMENT_BROWSER_FAIL',String(e),stderr);throw e;}
 finally{

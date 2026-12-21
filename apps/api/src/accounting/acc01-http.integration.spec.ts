@@ -135,6 +135,9 @@ test('ACC01 disposable HTTP administration, exact drafts and scoped reporting',a
    // ACC08: actual sealed journal movements with recognized account kinds,
    // independent source totals, unposted exclusion, reversal and view ACL.
    const pnl='/periods/'+p+'/profit-loss-movements';
+   const paired='/periods/'+p+'/financial-movements';
+   await call(undefined,paired,401);await call(outsider,paired,404);
+   await call(viewer,'/periods/'+randomUUID()+'/financial-movements',404);
    await call(undefined,pnl,401);await call(outsider,pnl,404);
    await call(viewer,'/periods/'+randomUUID()+'/profit-loss-movements',404);
    const claim=async(d:string,c:string,amount:string)=>{
@@ -151,18 +154,24 @@ test('ACC01 disposable HTTP administration, exact drafts and scoped reporting',a
    const sourceReport=record((await call(viewer,'/periods/'+p+'/trial-balance-export',200)).data);
    assert.equal(pnlReport.journalCount,4);assert.equal(pnlReport.sourceTotalDebit,'141.09');assert.equal(pnlReport.sourceTotalDebit,sourceReport.totalDebit);assert.equal(pnlReport.sourceTotalCredit,sourceReport.totalCredit);
    assert.deepEqual([pnlReport.revenueMovement,pnlReport.expenseMovement,pnlReport.netIncomeMovement],['90.05','31.02','59.03']);
+   assert.deepEqual((await call(viewer,paired,200)).data,{balance:sourceReport,profitLoss:pnlReport});
    assert.equal(pnlReport.reportType,'PROFIT_LOSS_MOVEMENTS_ONLY');assert.equal(pnlReport.syntheticOnly,true);
    await call(poster,'/journals/'+revenueJournal+'/reverse',201,{...reverse,sourceEventKey:'SYNTHETIC:'+randomUUID()});
    const correctedReport=record((await call(viewer,pnl,200)).data);
    assert.deepEqual([correctedReport.revenueMovement,correctedReport.expenseMovement,correctedReport.netIncomeMovement],['0.00','31.02','-31.02']);
    await call(maker,'/periods/'+p+'/lock',201,{});
    assert.equal(record((await call(viewer,pnl,200)).data).locked,true);
+   const lockedPair=record((await call(viewer,paired,200)).data);
+   assert.equal(record(lockedPair.balance).locked,true);
+   assert.equal(record(lockedPair.profitLoss).locked,true);
+   assert.equal(record(lockedPair.profitLoss).netIncomeMovement,'-31.02');
    await call(maker,'/preview',409,{...command,sourceEventKey:'SYNTHETIC:'+randomUUID()});
    const permission=await db.permission.findUniqueOrThrow({where:{permissionCode:'accounting.synthetic.view'}});
    await db.rolePermission.deleteMany({where:{roleId:viewer.role.id,permissionId:permission.id}});
    await call(viewer,'/accounts',403);
    await call(viewer,'/periods/'+p+'/trial-balance-export',403);
    await call(viewer,pnl,403);
+   await call(viewer,paired,403);
    assert.deepEqual(await Promise.all([db.payment.count(),db.supplierInvoice.count(),db.clientInvoice.count(),db.directCostPosting.count(),db.stockTransaction.count()]),before);
   }finally{await app.close();}
  }finally{await db.$disconnect();}

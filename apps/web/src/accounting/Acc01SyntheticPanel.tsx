@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {movementCsv} from './acc08-movement-csv.mjs';
+import {profitLossCsv} from './acc08-profit-loss-csv.mjs';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography,Table,TableBody,TableCell,TableHead,TableRow} from '@mui/material';
 import type {CurrentUser} from '../api/auth';
@@ -27,6 +28,7 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
  const can=(cap:string)=>user.permissions.includes('accounting.synthetic.'+cap);
  const [periodId,setPeriodId]=useState('');
  const [closeRequested,setCloseRequested]=useState(false);
+ const [pnlRequested,setPnlRequested]=useState(false);
  const [code,setCode]=useState('SYN-'),[name,setName]=useState(''),[accountType,setAccountType]=useState<AccAccount['accountType']>('ASSET');
  const [startDate,setStartDate]=useState(''),[endDate,setEndDate]=useState('');
  const [debitIds,setDebitIds]=useState<string[]>([]),[creditIds,setCreditIds]=useState<string[]>([]);
@@ -49,6 +51,9 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
  const period=data?.periods.find(p=>p.id===periodId);
  const report=useQuery({queryKey:reportKey,queryFn:async()=>{const [drafts,journals,balance]=await Promise.all([accApi.drafts(scopeId,periodId),accApi.journals(scopeId,periodId),accApi.balanceExport(scopeId,periodId)]);return {drafts,journals,balance};},enabled:!!period,retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
  const rows=report.isError?undefined:report.data;
+ const pnlKey=[...identity,'financial-movements',periodId];
+ const pnlQuery=useQuery({queryKey:pnlKey,queryFn:()=>accApi.financialMovements(scopeId,periodId),enabled:!!period&&pnlRequested,retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
+ const pnl=pnlRequested&&!pnlQuery.isError&&!pnlQuery.isFetching&&!master.isFetching&&!report.isError&&!report.isFetching?pnlQuery.data?.profitLoss:undefined;
  const closeCheck=useQuery({queryKey:[...identity,'close-preflight',periodId],queryFn:()=>accApi.closePreflight(scopeId,periodId),enabled:false,retry:false,gcTime:0});
  const closeSelection=closeReviewSelection(user.companyId,periodId,closeRequested,master,report,closeCheck);
  const closeSourceReady=closeSelection.ready&&reconcileCloseSources(user.companyId,periodId,data,rows);
@@ -59,7 +64,7 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
  const draft=draftQuery.isError?undefined:draftQuery.data;
  const journal=journalQuery.isError?undefined:journalQuery.data;
  const currentDraft=!!draft&&!!rows&&!draft.journal&&!rows.drafts.some(x=>x.sourceEventKey===draft.sourceEventKey&&(x.version>draft.version||!!x.journal));
- const refresh=async()=>{await master.refetch();if(periodId)await report.refetch();if(draftId)await draftQuery.refetch();if(journalKey)await journalQuery.refetch();};
+ const refresh=async()=>{await master.refetch();if(periodId)await report.refetch();if(pnlRequested&&periodId)await pnlQuery.refetch();if(draftId)await draftQuery.refetch();if(journalKey)await journalQuery.refetch();};
  const run=async(fn:()=>Promise<void>)=>{
   if(lock.current)return;lock.current=true;setBusy(true);setError(false);setNotice('');retry.current=fn;
   try{await fn();retry.current=null;setNotice('Recorded in synthetic scope.');await refresh();}
@@ -67,29 +72,33 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
   finally{lock.current=false;setBusy(false);}
  };
  const blocked=busy||error;
- const changePeriod=(id:string)=>{setCloseRequested(false);exportTurn.current++;setExportBusy(false);setExportError(false);setPeriodId(id);setDraftId('');setJournalKey('');setEdit(null);setPreview(null);setReverseDate('');setReversePeriod('');};
- const exportReport=async()=>{
+ const changePeriod=(id:string)=>{setCloseRequested(false);setPnlRequested(false);exportTurn.current++;setExportBusy(false);setExportError(false);setPeriodId(id);setDraftId('');setJournalKey('');setEdit(null);setPreview(null);setReverseDate('');setReversePeriod('');};
+ const exportReport=async(kind:'balance'|'pnl'='balance')=>{
   if(!period||exportBusy||blocked||master.isFetching||report.isFetching||report.isError||document.visibilityState!=='visible')return;
+  if(kind==='pnl'&&(!pnl||pnlQuery.isFetching||pnlQuery.isError))return;
   const selected=period.id,turn=++exportTurn.current;setExportBusy(true);setExportError(false);
-  const masterErrorCount=master.errorUpdateCount,reportErrorCount=report.errorUpdateCount;
+  const masterErrorCount=master.errorUpdateCount,reportErrorCount=report.errorUpdateCount,pnlErrorCount=pnlQuery.errorUpdateCount;
   try{
    // Fresh authorized read, not the previous cache; discard on scope/period
    // change, unmount or tab concealment.
-   const fresh=await accApi.balanceExport(scopeId,selected);
+   const fresh=kind==='pnl'?await accApi.financialMovements(scopeId,selected):await accApi.balanceExport(scopeId,selected);
    if(turn!==exportTurn.current||document.visibilityState!=='visible')return;
    // A parallel authority recheck can finish before this response. Read the
    // current query states because the click's render may still hold old data.
    const currentMaster=queryClient.getQueryState<typeof data>(masterKey);
    const currentReport=queryClient.getQueryState(reportKey);
+   const currentPnl=queryClient.getQueryState(pnlKey);
    if(currentMaster?.status!=='success'||currentMaster.fetchStatus!=='idle'||currentMaster.errorUpdateCount!==masterErrorCount||
       !currentMaster.data?.periods.some(item=>item.id===selected)||
-      currentReport?.status!=='success'||currentReport.fetchStatus!=='idle'||currentReport.errorUpdateCount!==reportErrorCount){
+      currentReport?.status!=='success'||currentReport.fetchStatus!=='idle'||currentReport.errorUpdateCount!==reportErrorCount||
+      (kind==='pnl'&&(currentPnl?.status!=='success'||currentPnl.fetchStatus!=='idle'||currentPnl.errorUpdateCount!==pnlErrorCount))){
     setExportError(true);
     return;
    }
-   const csv=movementCsv(fresh,selected);
+   const csv='profitLoss' in fresh?profitLossCsv(fresh,selected):movementCsv(fresh,selected);
+   const metadata='profitLoss' in fresh?fresh.profitLoss:fresh;
    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
-   const link=document.createElement('a');link.href=url;link.download='synthetic-period-movements-'+fresh.startDate+'-'+fresh.endDate+'.csv';
+   const link=document.createElement('a');link.href=url;link.download=(kind==='pnl'?'synthetic-profit-loss-movements-':'synthetic-period-movements-')+metadata.startDate+'-'+metadata.endDate+'.csv';
    try{link.click();}finally{setTimeout(()=>URL.revokeObjectURL(url),0);}
   }catch{if(turn===exportTurn.current)setExportError(true);}
   finally{if(turn===exportTurn.current)setExportBusy(false);}
@@ -203,5 +212,30 @@ function ScopedPanel({user,scopeId,language='en'}:Props){
    <Table size="small"><TableHead><TableRow><TableCell>{t("Account")}</TableCell><TableCell align="right">{t("Debit")}</TableCell><TableCell align="right">{t("Credit")}</TableCell><TableCell align="right">{t("Net debit − credit")}</TableCell></TableRow></TableHead><TableBody>{rows.balance.rows.map(r=><TableRow key={r.accountId}><TableCell>{r.accountCode} — {r.accountName} / {t(r.accountType)}</TableCell><TableCell align="right">{r.debit}</TableCell><TableCell align="right">{r.credit}</TableCell><TableCell align="right">{r.net}</TableCell></TableRow>)}<TableRow><TableCell>{t("Total")}</TableCell><TableCell align="right">{rows.balance.totalDebit}</TableCell><TableCell align="right">{rows.balance.totalCredit}</TableCell><TableCell align="right">0.00</TableCell></TableRow></TableBody></Table>
    {!rows.balance.rows.length&&<Typography>{t("No posted journal activity in this scope and period.")}</Typography>}
   </Paper>}
+  {period&&rows&&!report.isError&&<Paper variant="outlined" sx={{p:2,overflowX:'auto'}}><Stack spacing={1}>
+   <Typography variant="subtitle1">{t('Period profit and loss movements — THB')}</Typography>
+   <Typography variant="body2">{t('Sealed synthetic movements only; not a statutory profit and loss statement.')}</Typography>
+   <Button disabled={blocked||master.isFetching||report.isFetching||pnlQuery.isFetching} onClick={()=>{if(pnlRequested)void pnlQuery.refetch();else setPnlRequested(true);}}>{t('Load reconciled profit and loss')}</Button>
+   {pnlRequested&&pnlQuery.isFetching&&<Typography>{t('Loading period records…')}</Typography>}
+   {pnlRequested&&pnlQuery.isError&&<Alert severity="error">{t('Profit and loss reconciliation unavailable.')}</Alert>}
+   {pnl&&!blocked&&<>
+    <Typography>{pnl.startDate} – {pnl.endDate} / {pnl.locked?t('Locked'):t('Open')} / {t('Sealed journals')}: {pnl.journalCount}</Typography>
+    <Table size="small" aria-label={t('Period profit and loss movements — THB')}><TableHead><TableRow><TableCell>{t('Account')}</TableCell><TableCell>{t('Account type')}</TableCell><TableCell align="right">{t('Debit')}</TableCell><TableCell align="right">{t('Credit')}</TableCell><TableCell align="right">{t('Signed movement')}</TableCell></TableRow></TableHead>
+     <TableBody>{pnl.rows.map(r=><TableRow key={r.accountId}><TableCell>{r.accountCode} — {r.accountName}</TableCell><TableCell>{t(r.accountType)}</TableCell><TableCell align="right">{r.debit}</TableCell><TableCell align="right">{r.credit}</TableCell><TableCell align="right">{r.movement}</TableCell></TableRow>)}</TableBody>
+    </Table>
+    {!pnl.rows.length&&<Typography>{t('No revenue or expense movement in this scope and period.')}</Typography>}
+    <Typography>{t('Revenue movement')}: THB {pnl.revenueMovement}</Typography>
+    <Typography>{t('Expense movement')}: THB {pnl.expenseMovement}</Typography>
+    <Typography fontWeight={600}>{t('Net income movement')}: THB {pnl.netIncomeMovement}</Typography>
+    <Typography variant="subtitle2">{t('Same-snapshot source reconciliation')}</Typography>
+    <Table size="small"><TableHead><TableRow><TableCell>{t('Account type')}</TableCell><TableCell align="right">{t('Debit')}</TableCell><TableCell align="right">{t('Credit')}</TableCell></TableRow></TableHead><TableBody>
+     <TableRow><TableCell>{t('Profit and loss accounts')}</TableCell><TableCell align="right">{pnl.classifiedDebit}</TableCell><TableCell align="right">{pnl.classifiedCredit}</TableCell></TableRow>
+     <TableRow><TableCell>{t('Other accounts')}</TableCell><TableCell align="right">{pnl.otherDebit}</TableCell><TableCell align="right">{pnl.otherCredit}</TableCell></TableRow>
+     <TableRow><TableCell>{t('Total')}</TableCell><TableCell align="right">{pnl.sourceTotalDebit}</TableCell><TableCell align="right">{pnl.sourceTotalCredit}</TableCell></TableRow>
+    </TableBody></Table>
+    <Button disabled={exportBusy||master.isFetching||report.isFetching||pnlQuery.isFetching} onClick={()=>void exportReport('pnl')}>{t('Export reconciled profit and loss CSV')}</Button>
+    {exportError&&<Alert severity="error">{t('Movement export unavailable.')}</Alert>}
+   </>}
+  </Stack></Paper>}
  </Stack>;
 }

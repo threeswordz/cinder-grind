@@ -12,7 +12,7 @@ const report={periodId:period,startDate,endDate,locked:false,syntheticOnly:true,
 const sealedJournal={id:id('8'),sourceEventKey:'SYNTHETIC:'+id('9'),postingDate:'2026-11-12',reversesJournalId:null,draftRevisionId:null};
 const fingerprint='a'.repeat(64),syntheticCsrf='synthetic-close-fixture';
 let actor='viewer',mode='normal',reportReads=0,writes=0,transportError='',release=null,client=null,mountId=0,denyMaster=false;
-let journalMismatch=false,closeMode='normal',closeReads=0,closedAt=null,lockCommits=0;
+let journalMismatch=false,closeMode='normal',closeReads=0,closedAt=null,lockCommits=0,pnlMode='normal',pnlReads=0;
 const lockBodies=[];
 const periodRow=()=>({id:period,companyId:company,startDate,endDate,closedAt});
 const currentReport=()=>({...report,locked:closedAt!==null});
@@ -51,6 +51,16 @@ window.fetch=async(url,options={})=>{
    return response(observation());
   }
   if(route==='/mapping')return response(null,404);
+  if(route==='/periods/'+period+'/financial-movements'){
+   pnlReads++;
+   const m=pnlMode;pnlMode='normal';
+   if(m==='deny')return response(null,403);
+   if(m==='hold')await new Promise(resolve=>{release=resolve;});
+   const balance=currentReport();
+   const {rows,totalDebit,totalCredit,balanced,...meta}=balance;
+   const source={balance,profitLoss:{...meta,reportType:'PROFIT_LOSS_MOVEMENTS_ONLY',rows:[],sourceTotalDebit:totalDebit,sourceTotalCredit:totalCredit,classifiedDebit:'0.00',classifiedCredit:'0.00',otherDebit:totalDebit,otherCredit:totalCredit,revenueMovement:'0.00',expenseMovement:'0.00',netIncomeMovement:m==='malformed'?'0.01':'0.00'}};
+   return response(source);
+  }
   if(route==='/periods/'+period+'/trial-balance-export'){
    reportReads++;
    const m=mode;mode='normal';
@@ -86,8 +96,8 @@ window.__acc01={mount,activeLabel:'',activeIndex:0,locationOf,
  buttonEnabled:label=>buttons(label).some(el=>!el.disabled&&el.getAttribute('aria-disabled')!=='true'),
  selectText:(label,index=0)=>norm(byLabel(label)[index]?.textContent),
  table:()=>[...document.querySelectorAll('tbody tr')].map(r=>[...r.querySelectorAll('td')].map(c=>norm(c.textContent))),
- state:()=>structuredClone({downloads,reportReads,writes,transportError,pending:!!release,closeReads,lockBodies,closedAt,lockCommits}),
+ state:()=>structuredClone({downloads,reportReads,writes,transportError,pending:!!release,pnlReads,closeReads,lockBodies,closedAt,lockCommits}),
  journalMismatch:v=>{journalMismatch=v;},closeMode:v=>{closeMode=v;},
- mode:v=>{mode=v;},denyMaster:v=>{denyMaster=v;},release:()=>{const fn=release;release=null;fn?.();},
+ pnlMode:v=>{pnlMode=v;},mode:v=>{mode=v;},denyMaster:v=>{denyMaster=v;},release:()=>{const fn=release;release=null;fn?.();},
  diagnostics:()=>({actor,transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client?.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
 mount('viewer');
