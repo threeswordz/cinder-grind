@@ -76,19 +76,13 @@ async function assertAuthoringIdentity(tx:Transaction,identity:string) {
  * instance in one owned transaction. A prior row, including a pending/rejected
  * row, prevents a replacement until a correction policy has been authorized.
  * No role setup or business approval is performed by this writer. */
-export function createOwnedMonthlyAllowanceAuthoring(
+function createOwnedAllowanceSubmitter(
  client:Pick<PrismaClient,'$transaction'>,identity:string,crypto:Pick<HrPrivateCrypto,'seal'>,
  approval:Pick<ApprovalService,'start'>,authority:Authority,
 ) {
  if(!admitted()||!/^[a-f0-9]{32}$/.test(identity))fail('HR_PAYROLL_NATIVE_NOT_ADMITTED');
- return async (input:unknown)=>{
-  // Decode and copy before any await so the command cannot be changed between
-  // authorization, encryption and persistence.
-  const c=decodeAllowanceAuthoringCommand(input);
-  const {companyId,employeeId,actorId}=c,scope=Object.freeze({companyId,employeeId});
-  try {
-   return await client.$transaction(async tx=>{
-    await assertAuthoringIdentity(tx,identity);
+ const submitOne=async(tx:Transaction,c:Command)=>{
+    const {companyId,employeeId,actorId}=c,scope=Object.freeze({companyId,employeeId});
     if(!await authority.company(tx,actorId,{companyId})||!await authority.employee(tx,actorId,scope)||
       !await tx.user.findFirst({where:{id:actorId,companyId,isActive:true},select:{id:true}}))
      fail('HR_ALLOWANCE_AUTHORING_DENIED');
@@ -127,6 +121,16 @@ export function createOwnedMonthlyAllowanceAuthoring(
         ${actorId}::uuid,${version},${c.earnedMonth+'-01'}::date,${c.scheduledPayDate}::date,${c.effectiveFrom}::date,${c.effectiveThrough}::date,${ciphertext})`;
     if(inserted!==1)fail('HR_ALLOWANCE_AUTHORING_INSERT_HOLD');
     return {state:'MONTHLY_ALLOWANCE_SUBMITTED' as const,sourceId,approvalInstanceId:instance.id,version,...flags};
+ };
+ return async (commands:readonly Command[])=>{
+  try {
+   return await client.$transaction(async tx=>{
+    await assertAuthoringIdentity(tx,identity);
+    // Stable employee lock order for overlapping batches. If any row fails,
+    // all ciphertext, sources and reciprocal ApprovalService instances roll back.
+    const receipts=[];
+    for(const c of commands)receipts.push({employeeId:c.employeeId,...await submitOne(tx,c)});
+    return receipts;
    },{isolationLevel:'Serializable',maxWait:5000,timeout:30000});
   }catch(error){
    // Never propagate database/ORM errors containing ciphertext or private
@@ -134,5 +138,41 @@ export function createOwnedMonthlyAllowanceAuthoring(
    if(error instanceof Error&&/^HR_(?:ALLOWANCE_AUTHORING_[A-Z_]+|PAYROLL_NATIVE_IDENTITY_HOLD)$/.test(error.message))throw error;
    throw Error('HR_ALLOWANCE_AUTHORING_TRANSACTION_HOLD');
   }
+ };
+}
+
+/** Single-source contract remains unchanged. */
+export function createOwnedMonthlyAllowanceAuthoring(
+ client:Pick<PrismaClient,'$transaction'>,identity:string,crypto:Pick<HrPrivateCrypto,'seal'>,
+ approval:Pick<ApprovalService,'start'>,authority:Authority,
+) {
+ const submit=createOwnedAllowanceSubmitter(client,identity,crypto,approval,authority);
+ return async (input:unknown)=>{
+  const [receipt]=await submit([decodeAllowanceAuthoringCommand(input)]);
+  const {employeeId:_,...result}=receipt!;
+  return result;
+ };
+}
+
+/** Explicit first-month commands for one actor, Company and earned month.
+ * This is not a roster inference, approval, correction or payable payroll
+ * run. Batches are a bounded transactional authoring convenience only. */
+export function decodeAllowanceBatchCommand(input:unknown):Command[]{
+ if(!plain(input)||!exact(input,['fixture','commands'])||input.fixture!=='DISPOSABLE_HR_ALLOWANCE_BATCH_AUTHORING_ONLY'||
+    !Array.isArray(input.commands)||input.commands.length<1||input.commands.length>50)fail('HR_ALLOWANCE_AUTHORING_BATCH_HOLD');
+ const commands=Array.from((input as {commands:unknown[]}).commands,decodeAllowanceAuthoringCommand),first=commands[0]!;
+ if(commands.some(c=>c.actorId!==first.actorId||c.companyId!==first.companyId||c.earnedMonth!==first.earnedMonth)||
+    new Set(commands.map(c=>c.employeeId)).size!==commands.length)fail('HR_ALLOWANCE_AUTHORING_BATCH_HOLD');
+ return commands.sort((a,b)=>a.employeeId.localeCompare(b.employeeId));
+}
+export function createOwnedMonthlyAllowanceBatchAuthoring(
+ client:Pick<PrismaClient,'$transaction'>,identity:string,crypto:Pick<HrPrivateCrypto,'seal'>,
+ approval:Pick<ApprovalService,'start'>,authority:Authority,
+) {
+ const submit=createOwnedAllowanceSubmitter(client,identity,crypto,approval,authority);
+ return async (input:unknown)=>{
+  const commands=decodeAllowanceBatchCommand(input);
+  const sources=await submit(commands);
+  return {state:'MONTHLY_ALLOWANCE_BATCH_SUBMITTED' as const,sources,...flags};
  };
 }
