@@ -7796,12 +7796,12 @@
   },
   "governedForecastCheckpoint": {
     "activeIndependentDevelopment": {
-      "asOf": "2026-12-21",
-      "status": "SOURCE_PUBLISHED_PENDING_FULL_GOVERNED_INTEGRATION",
-      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7918097826",
+      "asOf": "2026-12-22",
+      "status": "CONSOLIDATED_DRAFT_SOURCE_PUBLISHED_PENDING_EXACT_FULL_CI_REVIEW_AND_INTEGRATION",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7919497023",
       "retiredHours": 0,
-      "forecastHours": 441.5,
-      "definedWorkHours": 390.5,
+      "forecastHours": 440.5,
+      "definedWorkHours": 389.5,
       "preservedContingencyHours": 51,
       "acc08": {
         "branch": "v1.4-acc08-reconciled-profit-loss-20261221",
@@ -7810,13 +7810,14 @@
         "scope": "Paired read-only same-snapshot synthetic P&L/trial balance, per-account reconciliation and localized report/export; ACC06 saved depreciation-series zero-write recovery with same-source, exact command and predecessor audit reconciliation",
         "localTests": "PNL_4_OF_4_PASS; LATEST_ACC06_SOURCE_AND_NATIVE_CASE_SYNTAX_PASS",
         "focusedRun": 50841243694,
-        "focusedJob": 156907183305,
-        "focusedResult": "IN_PROGRESS_EXACT_HEAD",
+        "focusedJob": 156913700330,
+        "focusedResult": "PASS_18_OF_18_EXACT_PREDECESSOR_HEAD",
         "nativeHttpBrowser": "PENDING_HTTP_ASSET_NATIVE_AND_BROWSER",
         "creditHours": 0,
         "previousHead": "cde0e755527a95f31fbc24d1a16715f3e29c2af8",
         "previousFocusedRun": 50839382548,
-        "previousFocusedResult": "PASS_18_OF_18"
+        "previousFocusedResult": "PASS_18_OF_18",
+        "status": "PREDECESSOR_SOURCE_INCLUDED_IN_CONSOLIDATED_CANDIDATE"
       },
       "hr04": {
         "branch": "v1.4-hr04-allowance-workflow-custody-20261221",
@@ -7831,16 +7832,46 @@
         "previousHead": "f0f19fae3d1cf50a4e8508f756b252cd31ecf65b",
         "previousFocusedRun": 50839955998,
         "previousFocusedResult": "PASS_18_OF_18",
-        "focusedJob": 156911921791
+        "focusedJob": 156911921791,
+        "status": "PREDECESSOR_SOURCE_INCLUDED_IN_CONSOLIDATED_CANDIDATE"
       },
       "predecessor": {
         "pr": 542,
         "head": "df0ec17cb47762a4b67409fe3c218650e029ed3f",
         "fullRun": 50835396504,
-        "status": "IN_PROGRESS_AT_OBSERVATION"
+        "status": "GOVERNED_INTEGRATED_DEC053_PASS",
+        "main": "e6b71c41d01fa785e594c672c578e823d88e335c",
+        "dec053Run": 50846482713,
+        "integrationReceipt": 17456458103
       },
-      "release": "Forward reconcile shared source binding; stable full PR, independent DEC-022, exact Owner authorization, DEC-053 required",
-      "productionAuthorized": false
+      "release": "Stable draft #543 exact-head full CI, independent DEC-022, exact Owner authorization and DEC-053 required. No credit pending integration.",
+      "productionAuthorized": false,
+      "consolidatedCandidate": {
+        "pr": 543,
+        "branch": "v1.4-hr04-allowance-workflow-custody-20261221",
+        "head": "62dec517233d54d3d9061616b332e1137041aa82",
+        "tree": "33b265618b86d5a91243a4fc1f96cc19ee047cbf",
+        "base": "e6b71c41d01fa785e594c672c578e823d88e335c",
+        "filesChanged": 23,
+        "historicalSourcePins": 138,
+        "sourceHistories": [
+          "d28e26dbc9280df864465e3f14a42c1be1f2d17e",
+          "c517cb7a794dae505072903b55d0a15aa2867dab"
+        ],
+        "localTests": "HR_ALLOWANCE_11_OF_11_PASS; ACC08_PNL_CSV_4_OF_4_PASS; EDITED_TS_PARSE_AND_NATIVE_SCRIPT_SYNTAX_PASS",
+        "focusedRun": 50849253275,
+        "focusedStatus": "QUEUED_OR_RUNNING_AT_OBSERVATION",
+        "fullPrRun": 50849261235,
+        "fullPrAttempt": 1,
+        "fullPrStatus": "PENDING_DRAFT_ADMISSION_AND_MANDATORY_EXACT_HEAD_RERUN",
+        "nativePostgreSQL": "PENDING_FULL_CI",
+        "browser": "PENDING_FULL_CI",
+        "independentReview": "NOT_REQUESTED",
+        "ownerAuthority": "NOT_REQUESTED",
+        "dec053": "NOT_RUN",
+        "creditHours": 0,
+        "scope": "HR-04/05 selected allowance batch authoring/approval recovery; ACC-05 exact settlement batch recovery; ACC-06/07 reviewed depreciation and payroll draft recovery; ACC-08 same-snapshot P&L/ledger report and export"
+      }
     },
     "date": "2026-12-22",
     "timezone": "Asia/Singapore",
