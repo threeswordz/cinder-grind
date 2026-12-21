@@ -7817,14 +7817,17 @@
       },
       "hr04": {
         "branch": "v1.4-hr04-allowance-workflow-custody-20261221",
-        "head": "f0f19fae3d1cf50a4e8508f756b252cd31ecf65b",
-        "tree": "2b8f63f1ffe5d6a7dda2c6f7fc5fc0e03490613a",
-        "scope": "Atomic explicitly selected employee/month encrypted source batch, per-source approval, retained key rotation recovery regressions",
-        "localTests": "PASS_11_OF_11",
-        "focusedRun": 50839955998,
-        "focusedResult": "PENDING_EXACT_HEAD",
+        "head": "d28e26dbc9280df864465e3f14a42c1be1f2d17e",
+        "tree": "69018f4f1b86db6978d81cb58bd62bbee5403c54",
+        "scope": "Atomic explicitly selected employee/month encrypted source batch, per-source approval, retained key rotation recovery regressions; explicit same-snapshot atomic aggregate readback/recovery",
+        "localTests": "AUTHORING_11_OF_11_PASS; LATEST_SOURCE_AND_NATIVE_CASE_SYNTAX_PASS",
+        "focusedRun": 50840734939,
+        "focusedResult": "QUEUED_EXACT_HEAD",
         "native": "PENDING",
-        "creditHours": 0
+        "creditHours": 0,
+        "previousHead": "f0f19fae3d1cf50a4e8508f756b252cd31ecf65b",
+        "previousFocusedRun": 50839955998,
+        "previousFocusedResult": "PASS_18_OF_18"
       },
       "predecessor": {
         "pr": 542,
