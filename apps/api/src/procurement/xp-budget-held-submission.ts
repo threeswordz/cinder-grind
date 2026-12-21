@@ -3,7 +3,7 @@
 // migrated disposable DB and the dedicated executor can enter the lane.
 import { ForbiddenException } from '@nestjs/common';
 import { CostControlService, sumCostControlDecimals } from '../cost-control/cost-control.service';
-import { validD02DecisionTransition, validD02PoFamilyTransition } from './xp-budget-decision-transition';
+import { validD02DecisionTransition, validD02PoFamilyTransition, validD02PoRejectionTransition } from './xp-budget-decision-transition';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead, type XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
@@ -15,7 +15,7 @@ import { discoverXpBudgetProjectClosure } from './xp-budget-project-closure';
 import { openHeldBudgetWriterScope } from './xp-budget-writer-scope';
 
 type SubmissionCommand = 'finance.client_invoice.submit' | 'finance.supplier_invoice.submit' | 'procurement.po.submit';
-type Command = SubmissionCommand | 'finance.supplier_invoice.reject' | 'procurement.po.approve' | 'procurement.po.cancel';
+type Command = SubmissionCommand | 'finance.supplier_invoice.reject' | 'procurement.po.approve' | 'procurement.po.cancel' | 'procurement.po.reject';
 type Discover = (scope: XpAuthorityReadTransaction) => Promise<readonly string[]>;
 type Effect<T> = (scope: XpAuthorityReadTransaction) => Promise<T>;
 function hold(): never {
@@ -57,6 +57,14 @@ export function withHeldXpBudgetPoCancellation<T>(
  return withHeldXpBudgetMutation(prisma,access,request,identity,'procurement.po.cancel',discover,cancel,orderId);
 }
 
+// Separate held identity: never reuse submission, invoice rejection or amendment grants.
+export function withHeldXpBudgetPoRejection<T>(
+ prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,
+ identity:string,orderId:string,discover:Discover,reject:Effect<T>,
+) {
+ return withHeldXpBudgetMutation(prisma,access,request,identity,'procurement.po.reject',discover,reject,orderId);
+}
+
 async function withHeldXpBudgetMutation<T>(
   prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,
   identity:string,command:Command,discover:Discover,effect:Effect<T>,targetOrderId?:string,
@@ -75,11 +83,12 @@ async function withHeldXpBudgetMutation<T>(
       WHERE r.rolname=current_user AND d.datname=current_database()
     `;
     const row = target[0];
-    const rejection=command==='finance.supplier_invoice.reject';
+    const poRejection=command==='procurement.po.reject';
+    const rejection=command==='finance.supplier_invoice.reject'||poRejection;
     const cancellation=command==='procurement.po.cancel';
     const amendment=command==='procurement.po.approve';
     const decision=rejection?'REJECTION':cancellation?'CANCELLATION':amendment?'AMENDMENT_APPROVAL':null;
-    const requiredRole=rejection?'xp_budget_rejector':cancellation?'xp_budget_po_canceller':amendment?'xp_budget_po_amender':'xp_budget_executor';
+    const requiredRole=poRejection?'xp_budget_po_rejector':rejection?'xp_budget_rejector':cancellation?'xp_budget_po_canceller':amendment?'xp_budget_po_amender':'xp_budget_executor';
     if (target.length !== 1 || !row || row.db !== 'erp_xp_budget_'+identity ||
       row.role !== requiredRole || row.session !== row.role || row.marker !== identity ||
       row.version !== '170011' || row.safe !== true ||
@@ -147,6 +156,7 @@ async function withHeldXpBudgetMutation<T>(
     if(decision&&!validD02DecisionTransition(beforeReservationEvidence,reservationEvidence,decision))hold();
     if((decision==='CANCELLATION'||decision==='AMENDMENT_APPROVAL')&&
        (!before||!after||!targetOrderId||!validD02PoFamilyTransition(before.snapshot,after.snapshot,targetOrderId,decision)))hold();
+    if(poRejection&&(!before||!after||!targetOrderId||!validD02PoRejectionTransition(before.snapshot,after.snapshot,targetOrderId)))hold();
     return { result, budgetEvidence: receipt.evidence, beforeReservationEvidence, reservationEvidence, transactionId: receipt.transactionId,
       writerFenceOpened: true as const, completeBudgetAvailability: false as const, runtimeAdmission: false as const };
   });

@@ -69,3 +69,14 @@ test('protected cancellation cannot revive an older revision or release another 
  assert.equal(family(before,snap({...replacement,cancelled:true},[commitment('p1',1,'96')]),'p1','CANCELLATION'),false);
  assert.equal(family(before,{...cancelled,affectedProjectIds:['foreign']},'p1','CANCELLATION'),false);
 });
+
+import {validD02PoRejectionTransition as rejection} from './xp-budget-decision-transition.ts';
+test('direct rejection retains every approved source, including the predecessor',()=>{
+ assert.equal(rejection(priorSnapshot,JSON.parse(JSON.stringify(priorSnapshot)),'p1'),true);
+ assert.equal(rejection(priorSnapshot,priorSnapshot,'p0'),false);
+ assert.equal(rejection(priorSnapshot,priorSnapshot,''),false);
+ assert.equal(rejection(priorSnapshot,snap(replacement,[commitment('p1',1,'96')]),'p1'),false);
+ assert.equal(rejection(priorSnapshot,snap(prior,[commitment('p0',0,'119')]),'p1'),false);
+ assert.equal(rejection(priorSnapshot,{...priorSnapshot,affectedProjectIds:['foreign']},'p1'),false);
+ assert.equal(rejection({...priorSnapshot,budgets:[{id:'b1'}]},{...priorSnapshot,budgets:[{id:'b2'}]},'p1'),false);
+});

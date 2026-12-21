@@ -89,3 +89,13 @@ export function validD02PoFamilyTransition(before:FamilySnapshot,after:FamilySna
      old.line.wbsId===next.line.wbsId&&old.line.costCodeId===next.line.costCodeId;
  });
 }
+
+// The canonical reader returns only selected approved families, commitments
+// and reviewed budget revisions, in deterministic order. A rejected pending
+// revision must never be an approved source or change any of those rows.
+export function validD02PoRejectionTransition(before:FamilySnapshot,after:FamilySnapshot,targetId:string):boolean {
+ return !!targetId && !before.familyHeads.some(h=>h.orderId===targetId) &&
+  !after.familyHeads.some(h=>h.orderId===targetId) &&
+  !before.commitments.some(c=>c.orderId===targetId) && !after.commitments.some(c=>c.orderId===targetId) &&
+  JSON.stringify(before)===JSON.stringify(after);
+}
