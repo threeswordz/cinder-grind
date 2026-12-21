@@ -565,7 +565,12 @@ try {
       const deps={access:new ProjectAccessService(owner,new ProjectScopeService(new AuthorizationService())),numbers:new NumberSequenceService(owner),audit:new AuditService(owner)};
       const draft=async(label)=>{
         const aa=await createDraftAward(a.project,a.dim,'D05-'+label+'-A'),bb=await createDraftAward(b.project,b.dim,'D05-'+label+'-B');
-        return createConsolidatedPo(owner,buyer,deps,{requestKey:randomUUID(),awardIds:[aa.id,bb.id],remarks:'Owned fixture consolidated draft '+label});
+        const created=await createConsolidatedPo(owner,buyer,deps,{requestKey:randomUUID(),awardIds:[aa.id,bb.id],remarks:'Owned fixture consolidated draft '+label});
+        // Explicit synthetic fixture commercial source. The existing quote
+        // policy intentionally holds UNKNOWN; don't default it in the writer.
+        await owner.purchaseOrder.update({where:{id:created.id},data:{discountAmount:new Prisma.Decimal(0),freightAmount:new Prisma.Decimal(0),
+          additionalChargeAmount:new Prisma.Decimal(0),vatRatePercent:new Prisma.Decimal(0)}});
+        return created;
       };
       const first=await draft('FIRST'),second=await draft('SECOND');
       consolidatedCase={a:a.project,b:b.project,first:first.id,second:second.id};

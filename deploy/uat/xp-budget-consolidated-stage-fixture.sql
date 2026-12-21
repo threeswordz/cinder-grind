@@ -35,6 +35,15 @@ BEGIN
    IF TG_OP='INSERT' AND session_user='erp_ci' AND NEW.scope_kind='CONSOLIDATED'
        AND NEW.project_id IS NULL AND NEW.currency_code='THB' AND NEW.approval_instance_id IS NULL
        AND NEW.submitted_at IS NULL AND NEW.cancelled_at IS NULL THEN RETURN NEW; END IF;
+   -- Seed-only explicit commercial basis on a draft; never turn unknown
+   -- commercial amounts into zero during actual submission.
+   IF TG_OP='UPDATE' AND session_user='erp_ci' AND OLD.scope_kind='CONSOLIDATED'
+       AND OLD.approval_instance_id IS NULL AND OLD.submitted_at IS NULL AND OLD.cancelled_at IS NULL
+       AND OLD.discount_amount IS NULL AND OLD.freight_amount IS NULL AND OLD.additional_charge_amount IS NULL AND OLD.vat_rate_percent IS NULL
+       AND NEW.discount_amount=0 AND NEW.freight_amount=0 AND NEW.additional_charge_amount=0 AND NEW.vat_rate_percent=0
+       AND (to_jsonb(NEW)-ARRAY['discount_amount','freight_amount','additional_charge_amount','vat_rate_percent','updated_at'])
+         = (to_jsonb(OLD)-ARRAY['discount_amount','freight_amount','additional_charge_amount','vat_rate_percent','updated_at'])
+       THEN RETURN NEW; END IF;
    IF TG_OP='UPDATE' AND session_user='xp_budget_consolidated_submitter' AND OLD.scope_kind='CONSOLIDATED'
        AND NEW.scope_kind='CONSOLIDATED' AND OLD.project_id IS NULL AND NEW.project_id IS NULL
        AND OLD.approval_instance_id IS NULL AND OLD.submitted_at IS NULL AND OLD.cancelled_at IS NULL
