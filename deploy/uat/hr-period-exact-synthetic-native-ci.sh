@@ -90,6 +90,9 @@ node --test apps/api/src/hr/hr-payroll-confirmed-monthly-allowances.test.mjs
 node --test --test-reporter=tap apps/api/src/hr/hr-payroll-period-native-r15.test.mjs | tee "$tmp/test.log"
 grep -Fq 'HR_DEC049_POPULATED_UPGRADE_NATIVE_PASS' "$tmp/test.log" &&
 grep -Fq 'HR_DEC049_ENCRYPTED_RECOVERY_NATIVE_PASS' "$tmp/test.log" &&
+grep -Fxq '# HR_DEC049_OWNED_AUTHORING_NATIVE_PASS' "$tmp/test.log" &&
+grep -Fxq '# ACC07_PERSISTED_UNMAPPED_COST_NATIVE_DENIAL_PASS' "$tmp/test.log" &&
+grep -Fxq '# ACC07_UNPOSTED_CORRECTION_COMPARISON_NATIVE_PASS' "$tmp/test.log" &&
 grep -Fq 'HR_DEC049_RETAINED_ALLOWANCE_NATIVE_PASS' "$tmp/test.log" &&
 grep -Fq 'HR_PAYROLL_R15_OWNED_PERIOD_NATIVE_PASS' "$tmp/test.log" &&
 grep -Fxq '# pass 1' "$tmp/test.log" && grep -Fxq '# fail 0' "$tmp/test.log" &&

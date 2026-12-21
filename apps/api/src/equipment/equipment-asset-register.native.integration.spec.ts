@@ -17,6 +17,7 @@ import {ForbiddenException} from '@nestjs/common';
 import {EquipmentCustodyService} from './equipment-custody.service';
 import {ProjectAccessService} from '../projects/project-access.service';
 import {saveCurrentSyntheticAssetDraftSeries} from '../accounting/acc06-fenced-draft';
+import type {reconcileReviewedDraftCorrection} from '../accounting/reviewed-journal-draft-correction';
 import {readSyntheticAssetPeriodSources} from '../accounting/acc06-canonical-read-adapter';
 
 import {assertAssetFixtureEnvironment,assertAssetFixtureIdentity,type AssetFixtureIdentity} from './equipment-asset-register-native-admission';
@@ -537,6 +538,25 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    assert.equal(await auditCount(),priorSaves+2);
    const corrected=await correct();assert.equal(corrected.receipts.length,2);assert.equal(corrected.journalPosted,false);
    assert.deepEqual(await correct(replacementTargets.slice().reverse()),corrected);
+   // Independent comparison from persisted predecessor and replacement lines,
+   // not the supplied fixture totals or an operational GL reversal.
+   const comparison=corrected.correctionEvidence;
+   assert.ok(comparison);assert.equal(comparison.state,'UNPOSTED_DRAFT_COMPARISON_ONLY');
+   assert.equal(comparison.previousDebitSatang,'10000');assert.equal(comparison.replacementDebitSatang,'10000');
+   assert.equal(comparison.basisDeltaSatang,'0');assert.equal(comparison.postingAuthorized,false);
+   assert.equal(comparison.journalPosted,false);assert.equal(comparison.corrections.length,2);
+   for(const t of replacementTargets){
+    const c:ReturnType<typeof reconcileReviewedDraftCorrection>|undefined=comparison.corrections.find(row=>row.periodId===t.periodId);
+    assert.ok(c);const first=t.periodId===period.id;
+    assert.equal(c.previousDraftId,t.previous.draftId);assert.equal(c.replacementDraftId,t.draftId);
+    assert.equal(c.previousCommandPin,saved.commandPin);assert.equal(c.replacementCommandPin,corrected.commandPin);
+    assert.equal(c.previousDebitSatang,first?'1200':'8800');assert.equal(c.replacementDebitSatang,first?'1300':'8700');
+    assert.equal(c.basisDeltaSatang,first?'100':'-100');assert.equal(c.offsetDebitSatang,'100');assert.equal(c.offsetCreditSatang,'100');
+    assert.equal(c.offsets.length,2);assert.ok(c.offsets.every(l=>l.amountSatang==='100'&&l.projectId===null));
+    assert.match(c.correctionPin,/^[a-f0-9]{64}$/);
+   }
+   assert.equal(await db.glJournal.count({where:{companyId:company.id}}),0);
+   console.log('ACC06_UNPOSTED_CORRECTION_NET_OFFSET_NATIVE_PASS');
    for(const t of replacementTargets){
     const old=await db.glJournalDraft.findUniqueOrThrow({where:{id:t.previous.draftId}});
     const next=await db.glJournalDraft.findUniqueOrThrow({where:{id:t.draftId}});

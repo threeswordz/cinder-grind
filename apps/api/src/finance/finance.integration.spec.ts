@@ -3545,7 +3545,39 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       // Existing live maker permission is independently intersected in the fence.
       const receiptSession=await prisma.userSession.create({data:{userId:maker.id,tokenHash:sha256Hex(randomOpaqueToken()),csrfTokenHash:'b'.repeat(64),expiresAt:new Date(Date.now()+60_000)}});
       const receiptAuth={...evidenceAuth,sessionId:receiptSession.id,csrfTokenHash:receiptSession.csrfTokenHash,permissions:['finance.ar.view','finance.payment.view']};
-      await assertBoundTaxFixture(prisma,access,{...receiptAuth,roleCodes:[makerRole.roleCode]},project.id,'PAYMENT',approvedReceipt.id,'WHT_IN','50.00','2026-10-04','INBOUND');
+      const inboundActor={...receiptAuth,roleCodes:[makerRole.roleCode]};
+      const inboundWht=await assertBoundTaxFixture(prisma,access,inboundActor,project.id,'PAYMENT',approvedReceipt.id,'WHT_IN','50.00','2026-10-04','INBOUND');
+      // Independent selected CLIENT invoice revision and actual retained allocation
+      // identity: same amount alone cannot authorize the inbound WHT fixture.
+      const clientSource=await readSyntheticTaxSource(prisma,access,inboundActor,{fixture:'DISPOSABLE_TAX_SOURCE_ONLY',companyId:company.id,projectId:project.id,sourceKind:'CLIENT_INVOICE',sourceId:clientApproved.id});
+      const inboundAllocation=await prisma.clientReceiptAllocation.findFirstOrThrow({where:{paymentId:approvedReceipt.id,clientInvoiceId:clientApproved.id}});
+      assert.equal(inboundAllocation.id,finalCorrection.clientAllocations[0]!.id);
+      assert.equal(inboundAllocation.allocatedAmount.toFixed(2),'50.00');
+      const inboundScope={companyId:company.id,projectId:project.id,paymentId:approvedReceipt.id,direction:'INBOUND' as const,counterpartyId:customer.id,amount:'50.00'};
+      const inboundAllocationFact={id:inboundAllocation.id,paymentId:approvedReceipt.id,kind:'CLIENT' as const,invoiceId:clientApproved.id,companyId:company.id,projectId:project.id,counterpartyId:customer.id,currencyCode:'THB',amount:'50.00',invoiceAmount:'150.00',invoiceState:'APPROVED',invoiceSourceRevision:clientSource.sourceRevisionId};
+      const inboundPin=taxPaymentAllocationPin(inboundScope,[inboundAllocationFact]);
+      assert.deepEqual(inboundWht.source.paymentAllocationEvidence,inboundPin);
+      for(const wrongPin of [taxPaymentAllocationPin(inboundScope,[{...inboundAllocationFact,id:originalAllocation.id}]).pin,
+        taxPaymentAllocationPin(inboundScope,[{...inboundAllocationFact,invoiceSourceRevision:'0'.repeat(64)}]).pin,
+        taxPaymentAllocationPin(inboundScope,[{...inboundAllocationFact,amount:'49.99'}]).pin]){
+       assert.notEqual(wrongPin,inboundPin.pin);
+       assert.throws(()=>inboundWht.project(inboundWht.scope,[inboundWht.rule],[inboundWht.source],[{...inboundWht.fact,expectedPaymentAllocationPin:wrongPin}]),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
+      }
+      const inboundSelection={fixture:'DISPOSABLE_TAX_SOURCE_ONLY' as const,companyId:company.id,projectId:project.id,sourceKind:'PAYMENT' as const,sourceId:approvedReceipt.id};
+      await assert.rejects(readSyntheticTaxSource(prisma,access,{...inboundActor,permissions:['finance.payment.view']},inboundSelection),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+      await assert.rejects(readSyntheticTaxSource(prisma,access,inboundActor,{...inboundSelection,projectId:otherProject.id}));
+      const {reconcileSyntheticTaxPeriodControls}=require('../../../../deploy/uat/tax-source-binding.mjs') as {
+       reconcileSyntheticTaxPeriodControls:(scope:unknown,rules:unknown,observations:unknown,facts:unknown,ledger:unknown,controls:unknown,expectedPin?:string)=>{state:string;reviewPin:string;controlCount:number;matchedLineCount:number;postingAuthorized:boolean;filingAuthorized:boolean;settlementVerified:boolean};
+      };
+      const inboundLedger={fixture:'DISPOSABLE_TAX_LEDGER_ONLY',companyId:company.id,lines:[{companyId:company.id,projectId:project.id,sourceKind:'PAYMENT',sourceId:approvedReceipt.id,sourceRevisionId:inboundWht.source.sourceRevisionId,component:'WHT_IN',ruleId:inboundWht.rule.id,documentEvidenceId:'synthetic-document-only',currencyCode:'THB',componentAmount:'1.23',entryId:randomUUID()}]};
+      const inboundControls={fixture:'DISPOSABLE_TAX_PERIOD_CONTROL_ONLY',companyId:company.id,rows:[{fixtureMonth:'2026-06',projectId:project.id,component:'WHT_IN',count:1,baseSatang:'1000',componentSatang:'123',grossSatang:'1000'}]};
+      const reconcileInbound=(ledger=inboundLedger,controls=inboundControls,pin?:string)=>reconcileSyntheticTaxPeriodControls(inboundWht.scope,[inboundWht.rule],[inboundWht.source],[inboundWht.fact],ledger,controls,pin);
+      const comparison=reconcileInbound();assert.equal(comparison.state,'SYNTHETIC_TAX_PERIOD_CONTROLS_MATCHED');
+      assert.equal(comparison.controlCount,1);assert.equal(comparison.postingAuthorized,false);assert.equal(comparison.filingAuthorized,false);
+      assert.deepEqual(reconcileInbound(inboundLedger,inboundControls,comparison.reviewPin),comparison);
+      assert.throws(()=>reconcileInbound({...inboundLedger,lines:[{...inboundLedger.lines[0]!,componentAmount:'1.24'}]}),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
+      assert.throws(()=>reconcileInbound(inboundLedger,{...inboundControls,rows:[{...inboundControls.rows[0]!,componentSatang:'124'}]}),/ACC05_SYNTHETIC_SOURCE_BINDING_HOLD/);
+      console.log('ACC05_INBOUND_WHT_ALLOCATION_CONTROL_NATIVE_PASS');
       console.log('ACC05_SYNTHETIC_CANONICAL_TAX_SOURCE_BINDING_PASS');
       const receiptDraft=await readSyntheticSettlementDraft(prisma,access,receiptAuth,{...settlementFixture,paymentId:approvedReceipt.id,mapping:{...settlementFixture.mapping,direction:'INBOUND'}});
       assert.equal(receiptDraft.totalDebit,'50.00');
