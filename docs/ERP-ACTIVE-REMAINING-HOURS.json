@@ -8120,34 +8120,34 @@
         "changedFiles": 1
       },
       "priorFocusedEvidenceOnly": true,
-      "fullCiProgress": "PASSED_PRODUCTION_PACK_AND_WORKSPACE_VALIDATION_22_STEPS_RUNNING_MATERIAL_HTTP"
+      "fullCiProgress": "FIRST_34_SEQUENTIAL_STEPS_PASS_MANDATORY_FINANCE_HR_XP_PNL_STEP_PASS_HISTORICAL_PREDECESSOR_REHEARSAL_IN_PROGRESS"
     },
     "stagedXp04Successor": {
       "branch": "v1.4-xp04-consolidated-amendment-successor-20261221",
-      "head": "6074b227ca45302ab7161a4b931d28aac712d873",
-      "tree": "fa38786a69733e7ede99b9f828cac96868247763",
+      "head": "a9142287c4e637ae49d73a04b20a11c6806f26de",
+      "tree": "e53d9a2276c0361d2728fd18190c57c62ba6da53",
       "base": "7545665feffe130c854529308d484d14331c122d",
-      "status": "EXACT_FOCUSED_18_PASS_LOCAL_19_PASS_NATIVE_PENDING",
-      "focusedRun": 50827330491,
+      "status": "EXACT_FOCUSED_AND_NATIVE_CONSOLIDATED_TERMINAL_DECISIONS_PASS_PENDING_GOVERNED_INTEGRATION",
+      "focusedRun": 50830106408,
       "localDecisionTests": "19/19",
       "affectedPackage": "XP-04-D05",
       "remainingHours": 2,
       "forecastCreditHours": 0,
       "independentReview": "PENDING",
-      "nativeProof": "PENDING",
+      "nativeProof": "PASS_12_OF_12_PG17_11_232_MIGRATIONS",
       "productionAuthorized": false,
       "geminiAssignment": 541,
       "registration": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7916007842",
-      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7916235393",
-      "blockers": "Disposable native dual-Project cancellation and amendment, whole transaction rollback/race/ACL proof, retained allocation migration and cost-component coverage; forward-reconcile exact admission pins after #539 integration; independent DEC-022, exact Owner authorization, DEC-053 outstanding.",
+      "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7916730328",
+      "blockers": "Governed #539 integration; forward reconcile shared native harness and preflight pins; full CI, independent review, exact Owner authorization and DEC-053. Retained allocation migration and cost-component hold coverage not admitted; no real grants.",
       "priorCandidate": {
         "branch": "v1.4-xp04-consolidated-amendment-successor-20261221",
-        "head": "3f31c480907dd1e65bcccd93f64718d8fb378f36",
-        "tree": "2fe2149122f6bd925aeb52f15835838d9b5b8b2d",
+        "head": "6074b227ca45302ab7161a4b931d28aac712d873",
+        "tree": "fa38786a69733e7ede99b9f828cac96868247763",
         "base": "7545665feffe130c854529308d484d14331c122d",
-        "status": "SOURCE_COMMITTED_LOCAL_17_PASS_FOCUSED_CI_PENDING",
-        "focusedRun": 50826238219,
-        "localDecisionTests": "17/17",
+        "status": "EXACT_FOCUSED_18_PASS_LOCAL_19_PASS_NATIVE_PENDING",
+        "focusedRun": 50827330491,
+        "localDecisionTests": "19/19",
         "affectedPackage": "XP-04-D05",
         "remainingHours": 2,
         "forecastCreditHours": 0,
@@ -8156,13 +8156,66 @@
         "productionAuthorized": false,
         "geminiAssignment": 541,
         "registration": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7916007842",
-        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7916067240",
-        "blockers": "Full typecheck and disposable native proof; reconcile exact admission pins after #539 integration; consolidated reviewed cancellation evidence remains held; independent DEC-022 and exact Owner authorization plus DEC-053 remain."
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7916235393",
+        "blockers": "Disposable native dual-Project cancellation and amendment, whole transaction rollback/race/ACL proof, retained allocation migration and cost-component coverage; forward-reconcile exact admission pins after #539 integration; independent DEC-022, exact Owner authorization, DEC-053 outstanding.",
+        "priorCandidate": {
+          "branch": "v1.4-xp04-consolidated-amendment-successor-20261221",
+          "head": "3f31c480907dd1e65bcccd93f64718d8fb378f36",
+          "tree": "2fe2149122f6bd925aeb52f15835838d9b5b8b2d",
+          "base": "7545665feffe130c854529308d484d14331c122d",
+          "status": "SOURCE_COMMITTED_LOCAL_17_PASS_FOCUSED_CI_PENDING",
+          "focusedRun": 50826238219,
+          "localDecisionTests": "17/17",
+          "affectedPackage": "XP-04-D05",
+          "remainingHours": 2,
+          "forecastCreditHours": 0,
+          "independentReview": "PENDING",
+          "nativeProof": "PENDING",
+          "productionAuthorized": false,
+          "geminiAssignment": 541,
+          "registration": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7916007842",
+          "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7916067240",
+          "blockers": "Full typecheck and disposable native proof; reconcile exact admission pins after #539 integration; consolidated reviewed cancellation evidence remains held; independent DEC-022 and exact Owner authorization plus DEC-053 remain."
+        },
+        "focusedJob": 156865262892,
+        "focusedResult": "PASS_18_OF_18_WORKSPACE_TYPECHECK",
+        "priorFocusedRun": 50826238219,
+        "priorFocusedResult": "PASS_18_OF_18"
       },
       "focusedJob": 156865262892,
       "focusedResult": "PASS_18_OF_18_WORKSPACE_TYPECHECK",
       "priorFocusedRun": 50826238219,
-      "priorFocusedResult": "PASS_18_OF_18"
+      "priorFocusedResult": "PASS_18_OF_18",
+      "nativeRun": 50830205494,
+      "nativeJob": 156875154427,
+      "transportHead": "f719c01fa6fc4f33f8df775f87ae6cde03ff8f27",
+      "nativeReceipt": "XP_BUDGET_CONSOLIDATED_DECISIONS_NATIVE_PASS",
+      "nativeOutcome": {
+        "projects": 2,
+        "before": [
+          "96+24",
+          "96"
+        ],
+        "replacement": [
+          "120",
+          "84.0012"
+        ],
+        "released": [
+          "0",
+          "0"
+        ],
+        "retainedPredecessor": true,
+        "unrelatedFamilyPreserved": true,
+        "partialScopeDenied": true,
+        "wholeUnionRollback": true,
+        "missingAuditRollback": true,
+        "amendmentConcurrency": true,
+        "cancellationConcurrency": true,
+        "replayDenied": true,
+        "restrictedAcl": true,
+        "runtimeAdmission": false
+      },
+      "geminiStatus": "PAUSED_OWNER_RATE_LIMIT_NOT_A_DEPENDENCY"
     },
     "latestExecutionCheckpoint": {
       "date": "2026-12-21",
@@ -8171,7 +8224,7 @@
       "definedHours": 395,
       "contingencyHours": 51,
       "newRetirementHours": 0,
-      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7916235393"
+      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7916730328"
     }
   }
 }
