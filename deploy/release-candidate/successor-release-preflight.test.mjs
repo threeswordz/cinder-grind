@@ -760,7 +760,10 @@ const xp04GuardWorkflow=git('show',xp04MigratedPredecessor+':.github/workflows/v
 assert.equal(xp04GuardWorkflow,xp04PriorWorkflow.replace(xp04GuardAnchor,xp04GuardAnchor+'          node --test deploy/uat/xp-budget-writer-guard.test.mjs\n          node deploy/uat/xp-budget-writer-guard-native.mjs --engine docker\n'));
 const xp04MigratedAnchor='          node deploy/uat/xp-budget-writer-guard-native.mjs --engine docker\n';
 assert.equal(xp04GuardWorkflow.split(xp04MigratedAnchor).length,2);
-assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),xp04GuardWorkflow.replace(xp04MigratedAnchor,xp04MigratedAnchor+'          node --test deploy/uat/xp-budget-writer-discovery.test.mjs\n          bash deploy/uat/xp-budget-migrated-native-ci.sh\n'));
+const xp04RegisteredWorkflow=xp04GuardWorkflow.replace(xp04MigratedAnchor,xp04MigratedAnchor+'          node --test deploy/uat/xp-budget-writer-discovery.test.mjs\n          bash deploy/uat/xp-budget-migrated-native-ci.sh\n');
+const pnlRegistrationAnchor="          node --test deploy/uat/acc-expansion-r7-canonical-read.test.mjs\n";
+assert.equal(xp04RegisteredWorkflow.split(pnlRegistrationAnchor).length,2);
+assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),xp04RegisteredWorkflow.replace(pnlRegistrationAnchor,pnlRegistrationAnchor+"          node --test apps/api/src/accounting/acc08-profit-loss-movements.test.mjs\n          NODE_ENV=test node --test --test-concurrency=1 apps/api/dist/accounting/acc01-http.integration.spec.js\n"));
 const taxBindingRegistration='d63ba448aedf3a555d286b7f2fe745dbc6a1744f';
 assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingSource,taxBindingRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
 const taxNativeFinanceFixture='c529714163c75c760978600d81d920e9a000640f';
