@@ -36,7 +36,9 @@ GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,
 GRANT SELECT (id,approval_instance_id,source_approval_instance_id,source_posted_at) ON public.movement_correction_requests TO xp_budget_revision_approver;
 GRANT SELECT (id,issue_id,sequence,mode,body_digest,approval_instance_id,workflow_digest,created_by_user_id,created_at)
  ON public.material_plan_issue_authorizations TO xp_budget_revision_approver;
-GRANT UPDATE (updated_at) ON public.companies,public.projects,public.supplier_quotations TO xp_budget_revision_approver;
+-- The DEC-033 source recursion reaches the owning Cost BOQ as well.
+GRANT SELECT ON public.boqs TO xp_budget_revision_approver;
+GRANT UPDATE (updated_at) ON public.companies,public.projects,public.supplier_quotations,public.boqs TO xp_budget_revision_approver;
 GRANT UPDATE (selected_at) ON public.quotation_awards TO xp_budget_revision_approver;
 -- DEC-033 approval ancestry locks its THB source FOR SHARE. No revision edit.
 GRANT UPDATE (revision_note) ON public.budget_revisions TO xp_budget_revision_approver;
@@ -52,7 +54,7 @@ $guard$;
 DO $guard$
 DECLARE tbl text;
 BEGIN
- FOREACH tbl IN ARRAY ARRAY['companies','projects','supplier_quotations','quotation_awards','budget_revisions'] LOOP
+ FOREACH tbl IN ARRAY ARRAY['companies','projects','supplier_quotations','quotation_awards','budget_revisions','boqs'] LOOP
  EXECUTE format('CREATE TRIGGER aaa_xp_budget_revision_lock_only BEFORE UPDATE ON public.%I FOR EACH ROW EXECUTE FUNCTION public.xp_budget_revision_lock_only()',tbl);
  END LOOP;
 END;
@@ -150,6 +152,10 @@ BEGIN
      WHERE a.attrelid='public.budget_revisions'::regclass AND a.attnum>0 AND NOT a.attisdropped
        AND has_column_privilege('xp_budget_revision_approver',a.attrelid,a.attnum,'UPDATE')) IS DISTINCT FROM ARRAY['revision_note']::text[]
  OR has_table_privilege('xp_budget_revision_approver','public.budget_revisions','INSERT,UPDATE,DELETE,TRUNCATE')
+ OR has_table_privilege('xp_budget_revision_approver','public.boqs','INSERT,UPDATE,DELETE,TRUNCATE')
+ OR (SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a
+     WHERE a.attrelid='public.boqs'::regclass AND a.attnum>0 AND NOT a.attisdropped
+       AND has_column_privilege('xp_budget_revision_approver',a.attrelid,a.attnum,'UPDATE')) IS DISTINCT FROM ARRAY['updated_at']::text[]
  OR EXISTS(SELECT 1 FROM unnest(ARRAY['budget_revision_lines','purchase_orders','supplier_invoices','subcontract_certifications',
     'xp_budget_writer_scopes','xp_project_budget_versions']) AS r(tbl)
     WHERE has_any_column_privilege('xp_budget_revision_approver','public.'||r.tbl,'INSERT,UPDATE')

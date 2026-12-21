@@ -4,7 +4,7 @@
 set -euo pipefail
 umask 077
 die(){ printf '%s\n' "$1" >&2; exit 1; }
-[[ ( "$#" == 0 || ( "$#" == 1 && ( "$1" == --direct-po-rejection || "$1" == --mapped-certification || "$1" == --reviewed-budget-revision ) ) ) && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]] || die XP_BUDGET_MIGRATED_CI_HOST_HOLD
+[[ ( "$#" == 0 || ( "$#" == 1 && ( "$1" == --direct-po-rejection || "$1" == --mapped-certification || "$1" == --reviewed-budget-revision || "$1" == --consolidated-submission ) ) ) && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]] || die XP_BUDGET_MIGRATED_CI_HOST_HOLD
 [[ "$(node -v)" == v24.21.0 && "$(pnpm -v)" == 12.6.0 ]] || die XP_BUDGET_MIGRATED_CI_TOOLCHAIN_HOLD
 cd "$(git rev-parse --show-toplevel)"
 [[ "$(pwd -P)" == "$(cd "${GITHUB_WORKSPACE:?}" && pwd -P)" ]] || die XP_BUDGET_MIGRATED_CI_WORKSPACE_HOLD
@@ -25,9 +25,10 @@ canceller_password="$(openssl rand -hex 24)"
 po_rejector_password="$(openssl rand -hex 24)"
 certification_password="$(openssl rand -hex 24)"
 revision_password="$(openssl rand -hex 24)"
+consolidated_password="$(openssl rand -hex 24)"
 [[ "$identity" =~ ^[a-f0-9]{32}$ && "$password" =~ ^[a-f0-9]{48}$ ]] || die XP_BUDGET_MIGRATED_CI_RANDOM_HOLD
-[[ "$executor_password" =~ ^[a-f0-9]{48}$ && "$ordinary_password" =~ ^[a-f0-9]{48}$ && "$rejector_password" =~ ^[a-f0-9]{48}$ && "$amender_password" =~ ^[a-f0-9]{48}$ && "$canceller_password" =~ ^[a-f0-9]{48}$ && "$po_rejector_password" =~ ^[a-f0-9]{48}$ && "$certification_password" =~ ^[a-f0-9]{48}$ && "$revision_password" =~ ^[a-f0-9]{48}$ ]] || die XP_BUDGET_MIGRATED_RANDOM_HOLD
-printf '::add-mask::%s\n' "$password" "$executor_password" "$ordinary_password" "$rejector_password" "$amender_password" "$canceller_password" "$po_rejector_password" "$certification_password" "$revision_password"
+[[ "$executor_password" =~ ^[a-f0-9]{48}$ && "$ordinary_password" =~ ^[a-f0-9]{48}$ && "$rejector_password" =~ ^[a-f0-9]{48}$ && "$amender_password" =~ ^[a-f0-9]{48}$ && "$canceller_password" =~ ^[a-f0-9]{48}$ && "$po_rejector_password" =~ ^[a-f0-9]{48}$ && "$certification_password" =~ ^[a-f0-9]{48}$ && "$revision_password" =~ ^[a-f0-9]{48}$ && "$consolidated_password" =~ ^[a-f0-9]{48}$ ]] || die XP_BUDGET_MIGRATED_RANDOM_HOLD
+printf '::add-mask::%s\n' "$password" "$executor_password" "$ordinary_password" "$rejector_password" "$amender_password" "$canceller_password" "$po_rejector_password" "$certification_password" "$revision_password" "$consolidated_password"
 name="erp-ci-xp-budget-$identity"
 db="erp_xp_budget_$identity"
 port=55436
@@ -55,7 +56,8 @@ cleanup(){
     if [[ "$mode" == full ]]; then printf 'XP_BUDGET_MIGRATED_AFFECTED_NATIVE_CI_PASS; cleanup=owned; productionAuthorized=false\n'
     elif [[ "$mode" == direct-po-rejection ]]; then printf 'XP_BUDGET_D03_FOCUSED_NATIVE_CI_PASS; cleanup=owned; fullSuiteExecuted=false; productionAuthorized=false\n'
     elif [[ "$mode" == mapped-certification ]]; then printf 'XP_BUDGET_D04_CERTIFICATION_FOCUSED_NATIVE_CI_PASS; cleanup=owned; fullSuiteExecuted=false; productionAuthorized=false\n'
-    else printf 'XP_BUDGET_D06_REVISION_FOCUSED_NATIVE_CI_PASS; cleanup=owned; fullSuiteExecuted=false; productionAuthorized=false\n'; fi
+    elif [[ "$mode" == reviewed-budget-revision ]]; then printf 'XP_BUDGET_D06_REVISION_FOCUSED_NATIVE_CI_PASS; cleanup=owned; fullSuiteExecuted=false; productionAuthorized=false\n'
+    else printf 'XP_BUDGET_D05_CONSOLIDATED_FOCUSED_NATIVE_CI_PASS; cleanup=owned; fullSuiteExecuted=false; productionAuthorized=false\n'; fi
   fi
   exit "$rc"
 }
@@ -98,6 +100,11 @@ NODE
 )
 pnpm prisma:migrate:deploy
 [[ "$(sql "SELECT (SELECT count(*) FROM public.companies)||'|'||(SELECT count(*) FROM public.users)")" == '0|0' ]] || die XP_BUDGET_MIGRATED_CI_NONEMPTY
+# Only the owned empty fixture may replace the dormant consolidated stage
+# checks for the D05 proof. Retained migrations/ordinary admissions unchanged.
+if [[ "$mode" == full || "$mode" == consolidated-submission ]]; then
+  docker exec -i -e PGPASSWORD="$password" "$cid" psql -X -w -v ON_ERROR_STOP=1 -v fixture_identity="$identity" -h 127.0.0.1 -p "$port" -U erp_ci -d "$db" < deploy/uat/xp-budget-consolidated-stage-fixture.sql >/dev/null
+fi
 # Seed via actual services BEFORE installing rollback-only held SQL in this
 # verified isolated DB. The only durable effects live inside the owned fixture.
 if [[ "$mode" == direct-po-rejection ]]; then
@@ -106,6 +113,8 @@ elif [[ "$mode" == mapped-certification ]]; then
   node deploy/uat/xp-budget-migrated-native.mjs seed-certification
 elif [[ "$mode" == reviewed-budget-revision ]]; then
   node deploy/uat/xp-budget-migrated-native.mjs seed-budget-revision
+elif [[ "$mode" == consolidated-submission ]]; then
+  node deploy/uat/xp-budget-migrated-native.mjs seed-consolidated
 else
   node deploy/uat/xp-budget-migrated-native.mjs seed
 fi
@@ -126,6 +135,11 @@ if [[ "$mode" == full || "$mode" == reviewed-budget-revision ]]; then
   docker exec -i -e PGPASSWORD="$password" "$cid" psql -X -w -v ON_ERROR_STOP=1 -v fixture_identity="$identity" -v fixture_database="$db" -v revision_password="$revision_password" -h 127.0.0.1 -p "$port" -U erp_ci -d "$db" < deploy/uat/xp-budget-revision-fixture.sql >/dev/null
   export ERP_XP_BUDGET_REVISION_URL="postgresql://xp_budget_revision_approver:$revision_password@127.0.0.1:$port/$db?schema=public"
   printf '::add-mask::%s\n' "$ERP_XP_BUDGET_REVISION_URL"
+fi
+if [[ "$mode" == full || "$mode" == consolidated-submission ]]; then
+  docker exec -i -e PGPASSWORD="$password" "$cid" psql -X -w -v ON_ERROR_STOP=1 -v fixture_identity="$identity" -v fixture_database="$db" -v consolidated_password="$consolidated_password" -h 127.0.0.1 -p "$port" -U erp_ci -d "$db" < deploy/uat/xp-budget-consolidated-submit-fixture.sql >/dev/null
+  export ERP_XP_BUDGET_CONSOLIDATED_URL="postgresql://xp_budget_consolidated_submitter:$consolidated_password@127.0.0.1:$port/$db?schema=public"
+  printf '::add-mask::%s\n' "$ERP_XP_BUDGET_CONSOLIDATED_URL"
 fi
 [[ "$(sql "SELECT count(*) FROM pg_trigger WHERE tgname='xp_budget_domain_writer_guard' AND NOT tgisinternal")" == 23 ]] || die XP_BUDGET_MIGRATED_INSTALL_HOLD
 export ERP_XP_BUDGET_EXECUTOR_URL="postgresql://xp_budget_executor:$executor_password@127.0.0.1:$port/$db?schema=public"
@@ -153,7 +167,16 @@ if [[ "$mode" == reviewed-budget-revision ]]; then
   printf '%s\n' 'XP_BUDGET_D06_REVISION_FOCUSED_ONLY; fullSuiteExecuted=false; releaseAdmission=false'
   exit 0
 fi
+if [[ "$mode" == consolidated-submission ]]; then
+  NODE_ENV=test node --test apps/api/src/procurement/xp-budget-consolidated-scope.test.mjs
+  node deploy/uat/xp-budget-migrated-native.mjs exercise-consolidated | tee "$tmp/test.log"
+  grep -Fq '"status":"XP_BUDGET_CONSOLIDATED_SUBMISSION_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_CONSOLIDATED_SUBMISSION_RECEIPT_HOLD
+  printf '%s\n' 'XP_BUDGET_D05_CONSOLIDATED_FOCUSED_ONLY; fullSuiteExecuted=false; releaseAdmission=false'
+  exit 0
+fi
+NODE_ENV=test node --test apps/api/src/procurement/xp-budget-consolidated-scope.test.mjs
 node deploy/uat/xp-budget-migrated-native.mjs exercise | tee "$tmp/test.log"
+grep -Fq '"status":"XP_BUDGET_CONSOLIDATED_SUBMISSION_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_CONSOLIDATED_SUBMISSION_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_PROTECTED_REVIEWED_REVISION_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_REVIEWED_REVISION_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_MAPPED_CERTIFICATION_SUBMISSION_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_CERTIFICATION_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_MAPPED_SUBCONTRACT_REVISED_LIMIT_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_MAPPED_SUBCONTRACT_RECEIPT_HOLD
