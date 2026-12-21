@@ -7799,7 +7799,7 @@
     "date": "2026-12-21",
     "timezone": "Asia/Singapore",
     "recordType": "CURRENT_GOVERNED_FORECAST_CHECKPOINT_NO_RETIREMENT",
-    "status": "STABLE_INCREMENTAL_PR_FULL_CI_PENDING",
+    "status": "STABLE_INCREMENTAL_PR_CORRECTED_FULL_CI_PENDING",
     "sourceOfTruth": "Issue #414; last eligible integrated source and forecast are documented in issuecomment-7889375722. This checkpoint supersedes historical dated rolling totals for the live position only; the prior package/event history is preserved as dated history and has not been retrospectively reconstructed.",
     "protectedMainSha": "c6dcb797655001a4d370998da48c8c3d95231d4a",
     "lastIntegratedPR": 537,
@@ -7885,22 +7885,31 @@
       "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7899084241",
       "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7899448238",
       "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7899520944",
-      "https://github.com/threeswordz/cinder-grind/pull/538"
+      "https://github.com/threeswordz/cinder-grind/pull/538",
+      "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7899562174",
+      "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7899594288"
     ],
     "blockers": "Wider D04 agreement/version/WO/variation/claim lifecycle and mapped cancellation/amendment; D05 retained allocation migration and subsequent consolidated transitions; D06 DEC-047 incident exception evidence/document boundaries and review completion timing; D07 human acceptance deferred under DEC-042. PR #538 exact-head full CI, independent DEC-022, exact Owner authorization and DEC-053 pending. No HR/ACC delivery credited.",
     "productionAuthorized": false,
     "formalAcceptance": false,
     "candidate": {
       "pr": 538,
-      "head": "837b8619c7c9256e5b933c0721e36f152265f86a",
-      "tree": "af78b337285664bd161872e7edecc0e09865d3fe",
+      "head": "840cfb8ade8603ce1a754e8c3254855f8ae2a6a5",
+      "tree": "de73c3b63654d58c1bfbed19b1c7d39de34c9f12",
       "base": "c6dcb797655001a4d370998da48c8c3d95231d4a",
       "draft": true,
-      "fullCIRun": 50713738222,
+      "fullCIRun": 50714292650,
       "fullCIStatus": "IN_PROGRESS",
       "independentDEC022": "PENDING",
       "ownerAuthorization": "NOT_REQUESTED",
-      "dec053": "NOT_RUN"
+      "dec053": "NOT_RUN",
+      "fullCIAttempt": 2,
+      "priorCIRun": 50713738222,
+      "priorCIAttempts": [
+        "DRAFT_FOCUSED_ONLY",
+        "FAILED_EXACT_SOURCE_BINDING"
+      ],
+      "correctedPins": "121 actual historical-to-candidate changed paths, 121 exact pins, zero missing/extra/mismatched; node syntax PASS; functional source/fixtures unchanged"
     }
   }
 }
