@@ -1,5 +1,22 @@
 # Construction ERP — live countdown to 0 hours
 
+
+## #538 governed integration and distinct XP-04 residual — 21 Dec 2026 SGT
+
+449.25→446.00h = 395 defined + 51 unchanged contingency; distinct integrated remaining-work re-estimate 3.25h; XP-04 11.25→8h and lane5 12.25→9h; no formal business acceptance, elapsed labor or duplicate credit. 46h to 400.
+
+[Coordination](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7908014525) · [exact main DEC-053 full-main run](https://github.com/threeswordz/cinder-grind/actions/runs/50766850302) 47/47 · [full PR attempt 2](https://github.com/threeswordz/cinder-grind/actions/runs/50714292650/attempts/2) · [DEC-022](https://github.com/threeswordz/cinder-grind/pull/538#issuecomment-7906990437) · [Owner exact authorization](https://github.com/threeswordz/cinder-grind/pull/538#issuecomment-7907154721). Candidate `840cfb8ade8603ce1a754e8c3254855f8ae2a6a5` → main `7545665feffe130c854529308d484d14331c122d`; equal tree `de73c3b63654d58c1bfbed19b1c7d39de34c9f12`. Router required full validation because the prior draft independent review was not eligible for short reuse; no short receipt artifact exists. Full job 156659746894 is observed integration evidence. Future post-ready clean review must precede exact authorization/merge.
+
+| ID | Prior h | Remaining h | Revised h retired | Evidence / residual |
+|---|---:|---:|---:|---|
+| XP-04-D03 | 0.25 | 0 | 0.25 | Actual dedicated restricted direct PO rejection with reciprocal audit, release, concurrency, replay and rollback. Distinct from prior reciprocal read protection. Remaining: Bounded technical residual zero; common human gate D07 separate. |
+| XP-04-D04 | 4 | 3 | 1 | Actual mapped certification submit/final approval and rejection writer native proof; THB40 actual, THB60 remaining; covered rejection 20 unchanged, audit rollback, ACL/concurrency/replay. Remaining: Wider agreement/version/WO/variation/claim lifecycle, mapped cancellation/amendment and mixed-family proof. |
+| XP-04-D05 | 3 | 2 | 1 | Actual protected consolidated submission and two-Project 120 each reservation/concurrency/whole-transaction rollback; disposable fixture only. Remaining: Retained allocation admission, subsequent decisions/cancellation/amendment and held cost-component allocation. |
+| XP-04-D06 | 3 | 2 | 1 | Actual protected reviewed revision 1000→1100, unsafe downward denial, audit rollback, concurrence, replay and scoped ACL. Remaining: DEC-047 incident-specific documentation/evidence, review deadline and exact effective exception control. |
+| XP-04-D07 | 1 | 1 | 0 | Human acceptance deferred DEC-042 |
+
+No prior credit repeated; no extrapolation to HR or accounting; no policy, operational admission, formal acceptance or production authorized.
+
 ## 21 Dec 2026 SGT — PR #538 forward-only source-binding correction; no forecast change
 
 **449.25h governed, 398.25h defined + 51h unchanged contingency; 0h retirement.** [First PR run 50713738222](https://github.com/threeswordz/cinder-grind/actions/runs/50713738222) attempt 1 intentionally stopped at DRAFT_FOCUSED_ONLY; governed attempt 2 stopped at release source-binding allowlist before domain suite. Corrected exact candidate `840cfb8ade8603ce1a754e8c3254855f8ae2a6a5`, tree `de73c3b63654d58c1bfbed19b1c7d39de34c9f12`, changes only successor preflight test exact pins: all 17 intentional source/fixture deltas; 121 actual historical-to-candidate paths = 121 matching blob pins, zero missing/extra/mismatched; syntax PASS. Functional source, fixtures and release controls unchanged. [Corrected full CI 50714292650 attempt 2](https://github.com/threeswordz/cinder-grind/actions/runs/50714292650/attempts/2) running following prescribed draft attempt 1 gate. Prior native proof preserved; independent DEC-022, exact Owner authorization and DEC-053 pending. [Coordination](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7899594288). No production/runtime admission.
