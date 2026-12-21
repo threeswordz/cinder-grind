@@ -89,3 +89,94 @@ export function validD02PoFamilyTransition(before:FamilySnapshot,after:FamilySna
      old.line.wbsId===next.line.wbsId&&old.line.costCodeId===next.line.costCodeId;
  });
 }
+
+// The canonical reader returns only selected approved families, commitments
+// and reviewed budget revisions, in deterministic order. A rejected pending
+// revision must never be an approved source or change any of those rows.
+export function validD02PoRejectionTransition(before:FamilySnapshot,after:FamilySnapshot,targetId:string):boolean {
+ return !!targetId && !before.familyHeads.some(h=>h.orderId===targetId) &&
+  !after.familyHeads.some(h=>h.orderId===targetId) &&
+  !before.commitments.some(c=>c.orderId===targetId) && !after.commitments.some(c=>c.orderId===targetId) &&
+  JSON.stringify(before)===JSON.stringify(after);
+}
+
+// A submitted, reviewed and fully mapped certification is inside the
+// existing approved WO remaining commitment. The held reader corroborates
+// its exact claim-line allocation and the ceiling; it cannot create or
+// release exposure as a side effect of submission.
+export function validD02CoveredCertificationSubmission(before:readonly Project[],after:readonly Project[]):boolean {
+ if(!validD02DecisionTransition(before,after,'REJECTION'))return false;
+ return before.every(p=>{
+  const n=after.find(x=>x.projectId===p.projectId)!;
+  return fields.every(f=>same(p[f],n[f]))&&p.categories.every(c=>{
+   const next=n.categories.find(x=>x.category===c.category)!;
+   return fields.every(f=>same(c[f],next[f]));
+  });
+ });
+}
+
+// Final reviewed revision can change ONLY the selected Cost BOQ limit. A
+// moved/deleted spend category cannot be hidden behind a different aggregate.
+// New/removed zero-exposure categories may appear in a reviewed revision.
+type RevisionPin=Readonly<{id:string;projectId:string;revisionNo:number;currencyCode:string|null}>;
+type RevisionSnapshot=FamilySnapshot&Readonly<{budgets:readonly RevisionPin[]}>;
+export function validD06ReviewedBudgetRevision(before:RevisionSnapshot,after:RevisionSnapshot,
+ beforeEvidence:readonly Project[],afterEvidence:readonly Project[],targetId:string):boolean {
+ const target=after.budgets.find(r=>r.id===targetId);
+ const prior=target&&before.budgets.find(r=>r.projectId===target.projectId);
+ if(!target||!prior||target.id===prior.id||target.currencyCode!=='THB'||prior.currencyCode!=='THB'||
+   !Number.isSafeInteger(target.revisionNo)||!Number.isSafeInteger(prior.revisionNo)||target.revisionNo<=prior.revisionNo||
+   before.budgets.length!==after.budgets.length||
+   new Set(before.budgets.map(r=>r.projectId)).size!==before.budgets.length||
+   new Set(after.budgets.map(r=>r.projectId)).size!==after.budgets.length)return false;
+ const stable=(x:unknown,y:unknown)=>JSON.stringify(x)===JSON.stringify(y);
+ if(!stable(before.familyHeads,after.familyHeads)||!stable(before.commitments,after.commitments)||
+   !stable(before.affectedProjectIds,after.affectedProjectIds)||
+   !stable(before.budgets.filter(r=>r.projectId!==target.projectId),after.budgets.filter(r=>r.projectId!==target.projectId)))return false;
+ if(!beforeEvidence.length||beforeEvidence.length!==afterEvidence.length||
+   new Set(beforeEvidence.map(r=>r.projectId)).size!==beforeEvidence.length||
+   new Set(afterEvidence.map(r=>r.projectId)).size!==afterEvidence.length||
+   !beforeEvidence.some(r=>r.projectId===target.projectId))return false;
+ const exposureFields=['recognizedActual','remainingCommitment','pendingReservation','exposure'] as const;
+ const zeroExposure=(r:Exposure)=>exposureFields.every(f=>same(r[f],'0'));
+ return beforeEvidence.every(a=>{
+  const b=afterEvidence.find(r=>r.projectId===a.projectId);
+  if(!b||!complete(a)||!complete(b)||
+   new Set(a.categories.map(r=>r.category)).size!==a.categories.length||
+   new Set(b.categories.map(r=>r.category)).size!==b.categories.length)return false;
+  if(a.projectId!==target.projectId)return validD02CoveredCertificationSubmission([a],[b]);
+  if(!exposureFields.every(f=>same(a[f],b[f])))return false;
+  return a.categories.every(x=>{
+   const y=b.categories.find(r=>r.category===x.category);
+   return y?exposureFields.every(f=>same(x[f],y[f])):zeroExposure(x);
+  })&&b.categories.every(y=>a.categories.some(x=>x.category===y.category)||zeroExposure(y));
+ });
+}
+
+// Covered certification decisions must exchange precisely the reviewed
+// work-order allocation for actual cost (approval), or leave all exposure
+// unchanged (rejection). No release or change of other source/category.
+export function validD04MappedCertificationDecision(before:readonly Project[],after:readonly Project[],
+ targetProject:string,gross:string,allocations:readonly {category:string;amount:string}[],decision:'APPROVE'|'REJECT'):boolean {
+ if(!targetProject||!allocations.length||!['APPROVE','REJECT'].includes(decision)||
+   !sumsTo(allocations.map(r=>r.amount),gross)||new Set(allocations.map(r=>r.category)).size!==allocations.length||
+   allocations.some(r=>!r.category)||!before.some(r=>r.projectId===targetProject)||
+   before.length!==after.length||new Set(before.map(r=>r.projectId)).size!==before.length||
+   new Set(after.map(r=>r.projectId)).size!==after.length)return false;
+ const exchange=(a:Exposure,b:Exposure,value:string)=>same(a.approvedBudget,b.approvedBudget)&&
+  same(a.pendingReservation,b.pendingReservation)&&same(a.exposure,b.exposure)&&
+  sumsTo([a.recognizedActual,value],b.recognizedActual)&&sumsTo([b.remainingCommitment,value],a.remainingCommitment);
+ return before.every(a=>{
+  const b=after.find(r=>r.projectId===a.projectId);
+  if(!b||!complete(a)||!complete(b)||
+   new Set(a.categories.map(r=>r.category)).size!==a.categories.length||
+   new Set(b.categories.map(r=>r.category)).size!==b.categories.length||a.categories.length!==b.categories.length)return false;
+  if(a.projectId!==targetProject)return validD02CoveredCertificationSubmission([a],[b]);
+  if(!allocations.every(r=>a.categories.some(c=>c.category===r.category)))return false;
+  if(decision==='REJECT')return validD02CoveredCertificationSubmission([a],[b]);
+  return exchange(a,b,gross)&&a.categories.every(x=>{
+   const y=b.categories.find(r=>r.category===x.category);
+   return !!y&&exchange(x,y,allocations.find(r=>r.category===x.category)?.amount??'0');
+  });
+ });
+}

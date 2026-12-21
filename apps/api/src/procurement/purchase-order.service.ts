@@ -11,7 +11,7 @@ import { NumberSequenceService } from '../administration/number-sequence.service
 import { APPROVAL_STATE, ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
-import { withHeldXpBudgetSubmission, withHeldXpBudgetPoAmendmentApproval } from './xp-budget-held-submission';
+import { withHeldXpBudgetSubmission, withHeldXpBudgetPoAmendmentApproval, withHeldXpBudgetPoRejection } from './xp-budget-held-submission';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { bindXpApprovalSource, bindXpConsolidatedPoApprovalSource } from '../authorization/xp-approval-binding';
 import { assertXpPoCommercial } from './xp-po-commercial';
@@ -1266,6 +1266,23 @@ export class PurchaseOrderService {
         }
         const result=await this.decideXpInTransaction(context,orderId,'APPROVE',comment,scope);
         if(result.lifecycleState!=='APPROVED')throw new ConflictException({code:'XP_BUDGET_FINAL_AMENDMENT_APPROVAL_REQUIRED'});
+        return result;
+      });
+  }
+
+  // Non-routed direct rejection: the live submitted revision, decision audit
+  // and reservation release must share the same protected writer transaction.
+  // A separate disposable role is required; no runtime admission is implied.
+  rejectHeldXpBudget(context:AuditContext,orderId:string,identity:string,comment?:string) {
+    return withHeldXpBudgetPoRejection(this.prisma,this.access,context.auth,identity,orderId,
+      scope=>this.heldPoFamilyProjects(scope,orderId),async scope=>{
+        const {tx,auth}=scope;
+        const source=await tx.purchaseOrder.findFirst({where:{id:orderId,companyId:auth.companyId,scopeKind:'SINGLE_PROJECT',currencyCode:'THB'},
+          include:{approvalInstance:true,nextRevision:{select:{id:true}}}});
+        if(!source||source.cancelledAt||source.nextRevision||source.approvalInstance?.approvalState!=='SUBMITTED')
+          throw new ConflictException({code:'XP_BUDGET_PO_REJECTION_SOURCE_HOLD'});
+        const result=await this.decideXpInTransaction(context,orderId,'REJECT',comment,scope);
+        if(result.lifecycleState!=='REJECTED')throw new ConflictException({code:'XP_BUDGET_FINAL_PO_REJECTION_REQUIRED'});
         return result;
       });
   }

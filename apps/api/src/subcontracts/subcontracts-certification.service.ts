@@ -16,6 +16,7 @@ import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { SubcontractsPhysicalService } from './subcontracts-physical.service';
+import { withHeldXpBudgetSubmission, withHeldXpBudgetCertificationDecision } from '../procurement/xp-budget-held-submission';
 
 type AuditContext = {
   auth: AuthenticatedUserContext;
@@ -278,107 +279,134 @@ export class SubcontractsCertificationService {
     actionKey: string,
   ) {
     return this.prisma.$transaction(
-      async (tx) => {
-        const visible = await this.visibleCertification(
-          context.auth,
-          certificationId,
-          tx,
-        );
-        await this.lockAgreement(
-          context.auth.companyId,
-          visible.agreementId,
-          tx,
-        );
-        await this.lockClaim(context.auth.companyId, visible.claimId, tx);
-        await this.lockCertification(
-          context.auth.companyId,
-          certificationId,
-          tx,
-        );
-
-        const replay = await this.claimReplay(
-          tx,
-          context.auth,
-          actionKey,
-          'CERTIFICATION_SUBMIT',
-          'SUBCONTRACT_CERTIFICATION',
-          certificationId,
-          [workflowCode],
-        );
-        if (replay) {
-          // An action key proves a prior commit, not current authority or
-          // unchanged physical evidence. Do not reapply the DRAFT state gate.
-          await this.physical.eligible(context.auth, visible.claimId, tx);
-          return this.visibleCertification(
-            context.auth,
-            certificationId,
-            tx,
-          );
-        }
-
-        const certification = await this.certificationById(
-          context.auth.companyId,
-          certificationId,
-          tx,
-        );
-        if (certification.state !== 'DRAFT') {
-          throw new ConflictException({
-            code: 'CERTIFICATION_NOT_DRAFT',
-            detail: 'Only a Draft Certification can be submitted.',
-          });
-        }
-        const claim = await this.claimById(
-          context.auth.companyId,
-          certification.claimId,
-          tx,
-        );
-        await this.assertSourceEligible(claim, certification.certifiedGross, context.auth, tx);
-        await this.assertAgreementActive(
-          context.auth.companyId,
-          certification.agreementId,
-          tx,
-        );
-
-        const instance = await this.approvals.start(
-          {
-            companyId: context.auth.companyId,
-            workflowCode,
-            entityType: 'SUBCONTRACT_CERTIFICATION',
-            entityId: certification.id,
-          },
-          tx,
-        );
-        const submittedAt = new Date();
-        await tx.subcontractCertification.update({
-          where: { id: certification.id },
-          data: {
-            state: 'SUBMITTED',
-            approvalInstanceId: instance.id,
-            submittedByUserId: context.auth.userId,
-            submittedAt,
-          },
-        });
-        await this.audit.record(
-          {
-            ...context,
-            entityType: 'SUBCONTRACT_CERTIFICATION',
-            entityId: certification.id,
-            action: 'SUBMIT',
-            newValues: {
-              workflowCode,
-              approvalInstanceId: instance.id,
-              submittedAt,
-            },
-          },
-          tx,
-        );
-        return this.visibleCertification(
-          context.auth,
-          certification.id,
-          tx,
-        );
-      },
+      tx=>this.submitCertificationInTransaction(tx,context,certificationId,workflowCode,actionKey),
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  // Held, non-routed D04 certification submit. Reuse the complete ordinary
+  // physical/source/approval/replay service body; no independent accounting
+  // interpretation, retained permission or general-purpose writer admission.
+  submitCertificationHeldXpBudget(context:AuditContext,certificationId:string,workflowCode:string,actionKey:string,identity:string) {
+    return withHeldXpBudgetSubmission(this.prisma,this.access,context.auth,identity,'subcontracts.certification.submit',
+      async ({tx,auth})=>{
+        if(!auth.permissions.includes('subcontracts.certification.view'))
+          throw new ForbiddenException({code:'XP_BUDGET_CERTIFICATION_VIEW_HOLD'});
+        const row=await this.visibleCertification(auth,certificationId,tx);
+        return [row.projectId];
+      },
+      async ({tx,auth})=>{
+        // A protected replay must not open a new reservation/version receipt.
+        // The ordinary public action's existing idempotency contract is unchanged.
+        const source=await this.visibleCertification(auth,certificationId,tx);
+        if(source.state!=='DRAFT'||source.approvalInstanceId!==null)
+          throw new ConflictException({code:'XP_BUDGET_CERTIFICATION_SOURCE_HOLD'});
+        const result=await this.submitCertificationInTransaction(tx,{...context,auth},certificationId,workflowCode,actionKey);
+        if(result.state!=='SUBMITTED'||!result.approvalInstanceId)
+          throw new ConflictException({code:'XP_BUDGET_CERTIFICATION_SUBMISSION_HOLD'});
+        return result;
+      });
+  }
+
+  private async submitCertificationInTransaction(tx:Prisma.TransactionClient,context:AuditContext,
+    certificationId:string,workflowCode:string,actionKey:string) {
+    const visible = await this.visibleCertification(
+      context.auth,
+      certificationId,
+      tx,
+    );
+    await this.lockAgreement(
+      context.auth.companyId,
+      visible.agreementId,
+      tx,
+    );
+    await this.lockClaim(context.auth.companyId, visible.claimId, tx);
+    await this.lockCertification(
+      context.auth.companyId,
+      certificationId,
+      tx,
+    );
+
+    const replay = await this.claimReplay(
+      tx,
+      context.auth,
+      actionKey,
+      'CERTIFICATION_SUBMIT',
+      'SUBCONTRACT_CERTIFICATION',
+      certificationId,
+      [workflowCode],
+    );
+    if (replay) {
+      // An action key proves a prior commit, not current authority or
+      // unchanged physical evidence. Do not reapply the DRAFT state gate.
+      await this.physical.eligible(context.auth, visible.claimId, tx);
+      return this.visibleCertification(
+        context.auth,
+        certificationId,
+        tx,
+      );
+    }
+
+    const certification = await this.certificationById(
+      context.auth.companyId,
+      certificationId,
+      tx,
+    );
+    if (certification.state !== 'DRAFT') {
+      throw new ConflictException({
+        code: 'CERTIFICATION_NOT_DRAFT',
+        detail: 'Only a Draft Certification can be submitted.',
+      });
+    }
+    const claim = await this.claimById(
+      context.auth.companyId,
+      certification.claimId,
+      tx,
+    );
+    await this.assertSourceEligible(claim, certification.certifiedGross, context.auth, tx);
+    await this.assertAgreementActive(
+      context.auth.companyId,
+      certification.agreementId,
+      tx,
+    );
+
+    const instance = await this.approvals.start(
+      {
+        companyId: context.auth.companyId,
+        workflowCode,
+        entityType: 'SUBCONTRACT_CERTIFICATION',
+        entityId: certification.id,
+      },
+      tx,
+    );
+    const submittedAt = new Date();
+    await tx.subcontractCertification.update({
+      where: { id: certification.id },
+      data: {
+        state: 'SUBMITTED',
+        approvalInstanceId: instance.id,
+        submittedByUserId: context.auth.userId,
+        submittedAt,
+      },
+    });
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'SUBCONTRACT_CERTIFICATION',
+        entityId: certification.id,
+        action: 'SUBMIT',
+        newValues: {
+          workflowCode,
+          approvalInstanceId: instance.id,
+          submittedAt,
+        },
+      },
+      tx,
+    );
+    return this.visibleCertification(
+      context.auth,
+      certification.id,
+      tx,
     );
   }
 
@@ -529,209 +557,236 @@ export class SubcontractsCertificationService {
     comment?: string,
   ) {
     return this.prisma.$transaction(
-      async (tx) => {
-        const visible = await this.visibleCertification(
-          context.auth,
-          certificationId,
-          tx,
-        );
-        await this.lockAgreement(
-          context.auth.companyId,
-          visible.agreementId,
-          tx,
-        );
-        await this.lockClaim(context.auth.companyId, visible.claimId, tx);
-        await this.lockCertification(
-          context.auth.companyId,
-          certificationId,
-          tx,
-        );
+      tx=>this.decideCertificationInTransaction(tx,context,certificationId,action,actionKey,comment),
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
 
-        const replay = await this.claimReplay(
-          tx,
-          context.auth,
-          actionKey,
-          'CERTIFICATION_' + action,
-          'SUBCONTRACT_CERTIFICATION',
-          certificationId,
-          [comment ?? null],
-        );
-        if (replay) {
-          // Approval/rejection retries must retain the same physical source
-          // and live rights checks after the certification has changed state.
-          await this.physical.eligible(context.auth, visible.claimId, tx);
-          return this.visibleCertification(
+  // Non-routed final certification decision inside the mapped budget fence.
+  // Separate fixture identities are deliberately unprovisioned until native
+  // ACL and reciprocal approval/rejection proof; no runtime grant.
+  decideCertificationHeldXpBudget(context:AuditContext,certificationId:string,action:'APPROVE'|'REJECT',
+    actionKey:string,identity:string,comment?:string) {
+    return withHeldXpBudgetCertificationDecision(this.prisma,this.access,context.auth,identity,certificationId,action,
+      async ({tx,auth})=>{
+        if(!auth.permissions.includes('subcontracts.certification.view'))
+          throw new ForbiddenException({code:'XP_BUDGET_CERTIFICATION_VIEW_HOLD'});
+        const row=await this.visibleCertification(auth,certificationId,tx);
+        return [row.projectId];
+      },
+      async ({tx,auth})=>{
+        const row=await this.visibleCertification(auth,certificationId,tx);
+        if(row.state!=='SUBMITTED'||!row.approvalInstanceId||row.createdByUserId===auth.userId||row.submittedByUserId===auth.userId)
+          throw new ConflictException({code:'XP_BUDGET_CERTIFICATION_DECISION_SOURCE_HOLD'});
+        const result=await this.decideCertificationInTransaction(tx,{...context,auth},certificationId,action,actionKey,comment);
+        const expected=action==='APPROVE'?'APPROVED':'REJECTED';
+        if(result.state!==expected||result.approvalInstance?.approvalState!==expected)
+          throw new ConflictException({code:'XP_BUDGET_CERTIFICATION_FINAL_DECISION_HOLD'});
+        return result;
+      });
+  }
+
+  private async decideCertificationInTransaction(tx:Prisma.TransactionClient,context:AuditContext,
+    certificationId:string,action:'APPROVE'|'REJECT',actionKey:string,comment?:string) {
+    const visible = await this.visibleCertification(
+      context.auth,
+      certificationId,
+      tx,
+    );
+    await this.lockAgreement(
+      context.auth.companyId,
+      visible.agreementId,
+      tx,
+    );
+    await this.lockClaim(context.auth.companyId, visible.claimId, tx);
+    await this.lockCertification(
+      context.auth.companyId,
+      certificationId,
+      tx,
+    );
+
+    const replay = await this.claimReplay(
+      tx,
+      context.auth,
+      actionKey,
+      'CERTIFICATION_' + action,
+      'SUBCONTRACT_CERTIFICATION',
+      certificationId,
+      [comment ?? null],
+    );
+    if (replay) {
+      // Approval/rejection retries must retain the same physical source
+      // and live rights checks after the certification has changed state.
+      await this.physical.eligible(context.auth, visible.claimId, tx);
+      return this.visibleCertification(
+        context.auth,
+        certificationId,
+        tx,
+      );
+    }
+
+    const certification = await this.certificationById(
+      context.auth.companyId,
+      certificationId,
+      tx,
+    );
+    this.assertSubmitted(certification);
+    const claim = await this.claimById(
+      context.auth.companyId,
+      certification.claimId,
+      tx,
+    );
+    await this.assertSourceEligible(claim, certification.certifiedGross, context.auth, tx);
+    await this.assertAgreementActive(
+      context.auth.companyId,
+      certification.agreementId,
+      tx,
+    );
+
+    const instance =
+      action === 'APPROVE'
+        ? await this.approvals.approve(
+            certification.approvalInstanceId!,
             context.auth,
-            certificationId,
-            tx,
-          );
-        }
-
-        const certification = await this.certificationById(
-          context.auth.companyId,
-          certificationId,
-          tx,
-        );
-        this.assertSubmitted(certification);
-        const claim = await this.claimById(
-          context.auth.companyId,
-          certification.claimId,
-          tx,
-        );
-        await this.assertSourceEligible(claim, certification.certifiedGross, context.auth, tx);
-        await this.assertAgreementActive(
-          context.auth.companyId,
-          certification.agreementId,
-          tx,
-        );
-
-        const instance =
-          action === 'APPROVE'
-            ? await this.approvals.approve(
-                certification.approvalInstanceId!,
-                context.auth,
-                certification.createdByUserId!,
-                comment,
-                async (approvalTx) => {
-                  const current = await this.certificationById(
-                    context.auth.companyId,
-                    certificationId,
-                    approvalTx,
-                  );
-                  this.assertSubmitted(current);
-                  const currentClaim = await this.claimById(
-                    context.auth.companyId,
-                    current.claimId,
-                    approvalTx,
-                  );
-                  await this.assertSourceEligible(
-                    currentClaim,
-                    current.certifiedGross, context.auth, approvalTx);
-                  const agreement = await this.assertAgreementActive(
-                    context.auth.companyId,
-                    current.agreementId,
-                    approvalTx,
-                  );
-
-                  const priorGross =
-                    await approvalTx.subcontractCertification.aggregate({
-                      where: {
-                        agreementId: current.agreementId,
-                        state: 'APPROVED',
-                        id: { not: current.id },
-                      },
-                      _sum: { certifiedGross: true },
-                    });
-                  const cumulativeGross = new Prisma.Decimal(
-                    priorGross._sum.certifiedGross ?? 0,
-                  ).plus(current.certifiedGross);
-                  const currentCeiling =
-                    await this.currentAgreementCeiling(
-                      agreement,
-                      approvalTx,
-                    );
-                  if (cumulativeGross.gt(currentCeiling)) {
-                    throw new ConflictException({
-                      code: 'CERTIFICATION_AGREEMENT_CEILING_EXCEEDED',
-                      detail:
-                        'Approving this Certification would exceed the current approved Agreement ceiling.',
-                    });
-                  }
-
-                  const priorRetention =
-                    await approvalTx.subcontractCertification.aggregate({
-                      where: {
-                        agreementId: current.agreementId,
-                        state: 'APPROVED',
-                        id: { not: current.id },
-                      },
-                      _sum: { retainedAmount: true },
-                    });
-                  const retainedBefore = new Prisma.Decimal(
-                    priorRetention._sum.retainedAmount ?? 0,
-                  );
-                  const rawRetention = current.certifiedGross
-                    .mul(agreement.retentionRate)
-                    .div(100)
-                    .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
-                  let retainedAmount = rawRetention;
-                  if (agreement.retentionCap !== null) {
-                    const remaining = Prisma.Decimal.max(
-                      agreement.retentionCap.minus(retainedBefore),
-                      new Prisma.Decimal(0),
-                    );
-                    retainedAmount = Prisma.Decimal.min(
-                      rawRetention,
-                      remaining,
-                    );
-                  }
-                  retainedAmount = Prisma.Decimal.min(
-                    retainedAmount,
-                    current.certifiedGross,
-                  );
-                  const approvedAt = new Date();
-                  await approvalTx.subcontractCertification.update({
-                    where: { id: current.id },
-                    data: {
-                      state: 'APPROVED',
-                      assessedAmountSnapshot:
-                        currentClaim.assessment!.assessedAmount,
-                      retentionRateSnapshot: agreement.retentionRate,
-                      retentionCapSnapshot: agreement.retentionCap,
-                      retainedBeforeSnapshot: retainedBefore,
-                      retainedAmount,
-                      netCertifiedAmount:
-                        current.certifiedGross.minus(retainedAmount),
-                      approvedByUserId: context.auth.userId,
-                      approvedAt,
-                      decidedAt: approvedAt,
-                    },
-                  });
-                },
-                tx,
-              )
-            : await this.approvals.reject(
-                certification.approvalInstanceId!,
-                context.auth,
-                certification.createdByUserId!,
-                comment,
-                tx,
+            certification.createdByUserId!,
+            comment,
+            async (approvalTx) => {
+              const current = await this.certificationById(
+                context.auth.companyId,
+                certificationId,
+                approvalTx,
+              );
+              this.assertSubmitted(current);
+              const currentClaim = await this.claimById(
+                context.auth.companyId,
+                current.claimId,
+                approvalTx,
+              );
+              await this.assertSourceEligible(
+                currentClaim,
+                current.certifiedGross, context.auth, approvalTx);
+              const agreement = await this.assertAgreementActive(
+                context.auth.companyId,
+                current.agreementId,
+                approvalTx,
               );
 
-        if (action === 'REJECT') {
-          const rejectedAt = new Date();
-          await tx.subcontractCertification.update({
-            where: { id: certification.id },
-            data: {
-              state: 'REJECTED',
-              rejectedByUserId: context.auth.userId,
-              rejectedAt,
-              rejectionReason: comment ?? 'Rejected.',
-              decidedAt: rejectedAt,
-            },
-          });
-        }
+              const priorGross =
+                await approvalTx.subcontractCertification.aggregate({
+                  where: {
+                    agreementId: current.agreementId,
+                    state: 'APPROVED',
+                    id: { not: current.id },
+                  },
+                  _sum: { certifiedGross: true },
+                });
+              const cumulativeGross = new Prisma.Decimal(
+                priorGross._sum.certifiedGross ?? 0,
+              ).plus(current.certifiedGross);
+              const currentCeiling =
+                await this.currentAgreementCeiling(
+                  agreement,
+                  approvalTx,
+                );
+              if (cumulativeGross.gt(currentCeiling)) {
+                throw new ConflictException({
+                  code: 'CERTIFICATION_AGREEMENT_CEILING_EXCEEDED',
+                  detail:
+                    'Approving this Certification would exceed the current approved Agreement ceiling.',
+                });
+              }
 
-        await this.audit.record(
-          {
-            ...context,
-            entityType: 'SUBCONTRACT_CERTIFICATION',
-            entityId: certification.id,
-            action: 'APPROVAL_' + action,
-            newValues: {
-              approvalInstanceId: instance.id,
-              approvalState: instance.approvalState,
+              const priorRetention =
+                await approvalTx.subcontractCertification.aggregate({
+                  where: {
+                    agreementId: current.agreementId,
+                    state: 'APPROVED',
+                    id: { not: current.id },
+                  },
+                  _sum: { retainedAmount: true },
+                });
+              const retainedBefore = new Prisma.Decimal(
+                priorRetention._sum.retainedAmount ?? 0,
+              );
+              const rawRetention = current.certifiedGross
+                .mul(agreement.retentionRate)
+                .div(100)
+                .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+              let retainedAmount = rawRetention;
+              if (agreement.retentionCap !== null) {
+                const remaining = Prisma.Decimal.max(
+                  agreement.retentionCap.minus(retainedBefore),
+                  new Prisma.Decimal(0),
+                );
+                retainedAmount = Prisma.Decimal.min(
+                  rawRetention,
+                  remaining,
+                );
+              }
+              retainedAmount = Prisma.Decimal.min(
+                retainedAmount,
+                current.certifiedGross,
+              );
+              const approvedAt = new Date();
+              await approvalTx.subcontractCertification.update({
+                where: { id: current.id },
+                data: {
+                  state: 'APPROVED',
+                  assessedAmountSnapshot:
+                    currentClaim.assessment!.assessedAmount,
+                  retentionRateSnapshot: agreement.retentionRate,
+                  retentionCapSnapshot: agreement.retentionCap,
+                  retainedBeforeSnapshot: retainedBefore,
+                  retainedAmount,
+                  netCertifiedAmount:
+                    current.certifiedGross.minus(retainedAmount),
+                  approvedByUserId: context.auth.userId,
+                  approvedAt,
+                  decidedAt: approvedAt,
+                },
+              });
             },
-          },
-          tx,
-        );
-        return this.visibleCertification(
-          context.auth,
-          certification.id,
-          tx,
-        );
+            tx,
+          )
+        : await this.approvals.reject(
+            certification.approvalInstanceId!,
+            context.auth,
+            certification.createdByUserId!,
+            comment,
+            tx,
+          );
+
+    if (action === 'REJECT') {
+      const rejectedAt = new Date();
+      await tx.subcontractCertification.update({
+        where: { id: certification.id },
+        data: {
+          state: 'REJECTED',
+          rejectedByUserId: context.auth.userId,
+          rejectedAt,
+          rejectionReason: comment ?? 'Rejected.',
+          decidedAt: rejectedAt,
+        },
+      });
+    }
+
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'SUBCONTRACT_CERTIFICATION',
+        entityId: certification.id,
+        action: 'APPROVAL_' + action,
+        newValues: {
+          approvalInstanceId: instance.id,
+          approvalState: instance.approvalState,
+        },
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      tx,
+    );
+    return this.visibleCertification(
+      context.auth,
+      certification.id,
+      tx,
     );
   }
 

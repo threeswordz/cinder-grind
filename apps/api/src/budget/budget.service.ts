@@ -15,6 +15,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
+import { withHeldXpBudgetRevisionApproval } from '../procurement/xp-budget-held-submission';
 
 type AuditContext = {
   auth: AuthenticatedUserContext;
@@ -870,7 +871,43 @@ export class BudgetService {
     decision: 'APPROVE' | 'REJECT',
     comment?: string,
   ) {
-    return this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(
+      tx=>this.decideRevisionInTransaction(tx,context,revisionId,decision,comment),
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  // Final approval of a currently submitted, latest reviewed Cost BOQ
+  // revision only. No route, retained role, emergency admission or implicit
+  // exception. The existing approval service still enforces workflow roles.
+  approveRevisionHeldXpBudget(context:AuditContext,revisionId:string,identity:string,comment?:string) {
+    return withHeldXpBudgetRevisionApproval(this.prisma,this.access,context.auth,identity,revisionId,
+      async ({tx,auth})=>{
+        const revision=await this.revisionForAction(auth,revisionId,tx);
+        return [revision.projectId];
+      },
+      async ({tx,auth})=>{
+        const selected=await tx.budgetRevision.findFirst({where:{id:revisionId,companyId:auth.companyId},
+          include:{approvalInstance:true}});
+        if(!selected||selected.currencyCode!=='THB'||!selected.submittedAt||!selected.submittedByUserId||
+          selected.createdByUserId===auth.userId||selected.submittedByUserId===auth.userId||
+          selected.approvalInstance?.approvalState!=='SUBMITTED')
+          throw new ConflictException({code:'XP_BUDGET_REVISION_SOURCE_HOLD'});
+        const latest=await tx.budgetRevision.findFirst({where:{companyId:auth.companyId,projectId:selected.projectId},
+          orderBy:{revisionNo:'desc'},select:{id:true}});
+        const prior=await tx.budgetRevision.findFirst({where:{companyId:auth.companyId,projectId:selected.projectId,
+          approvalInstance:{approvalState:'APPROVED'}},orderBy:{revisionNo:'desc'},select:{id:true,revisionNo:true}});
+        if(latest?.id!==revisionId||!prior||prior.revisionNo>=selected.revisionNo)
+          throw new ConflictException({code:'XP_BUDGET_REVISION_SOURCE_HOLD'});
+        const decided=await this.decideRevisionInTransaction(tx,{...context,auth},revisionId,'APPROVE',comment);
+        if(decided.lifecycleState!=='APPROVED'||!decided.isCurrent)
+          throw new ConflictException({code:'XP_BUDGET_REVISION_FINAL_APPROVAL_HOLD'});
+        return decided;
+      });
+  }
+
+  private async decideRevisionInTransaction(tx:Prisma.TransactionClient,context:AuditContext,revisionId:string,
+    decision:'APPROVE'|'REJECT',comment?:string) {
       const revision = await this.revisionForAction(context.auth, revisionId, tx);
       const instance = decision === 'APPROVE'
         ? await this.approvals.approve(
@@ -894,7 +931,6 @@ export class BudgetService {
       }, tx);
 
       return this.getRevisionWithin(context.auth, revisionId, tx);
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async summary(auth: AuthenticatedUserContext, projectId: string) {

@@ -69,3 +69,81 @@ test('protected cancellation cannot revive an older revision or release another 
  assert.equal(family(before,snap({...replacement,cancelled:true},[commitment('p1',1,'96')]),'p1','CANCELLATION'),false);
  assert.equal(family(before,{...cancelled,affectedProjectIds:['foreign']},'p1','CANCELLATION'),false);
 });
+
+import {validD02PoRejectionTransition as rejection} from './xp-budget-decision-transition.ts';
+test('direct rejection retains every approved source, including the predecessor',()=>{
+ assert.equal(rejection(priorSnapshot,JSON.parse(JSON.stringify(priorSnapshot)),'p1'),true);
+ assert.equal(rejection(priorSnapshot,priorSnapshot,'p0'),false);
+ assert.equal(rejection(priorSnapshot,priorSnapshot,''),false);
+ assert.equal(rejection(priorSnapshot,snap(replacement,[commitment('p1',1,'96')]),'p1'),false);
+ assert.equal(rejection(priorSnapshot,snap(prior,[commitment('p0',0,'119')]),'p1'),false);
+ assert.equal(rejection(priorSnapshot,{...priorSnapshot,affectedProjectIds:['foreign']},'p1'),false);
+ assert.equal(rejection({...priorSnapshot,budgets:[{id:'b1'}]},{...priorSnapshot,budgets:[{id:'b2'}]},'p1'),false);
+});
+
+import {validD02CoveredCertificationSubmission as coveredCertification} from './xp-budget-decision-transition.ts';
+test('covered certification submission cannot create, release or move cost exposure',()=>{
+ const before=from(exposure('40','20'));
+ assert.equal(coveredCertification(before,before),true);
+ assert.equal(coveredCertification(before,from(exposure('40','0'))),false);
+ assert.equal(coveredCertification(before,from(exposure('41','20'))),false);
+ assert.equal(coveredCertification(before,from(exposure('30','20','20'))),false);
+ assert.equal(coveredCertification(before,[project(exposure('40','20'),'other')]),false);
+ assert.equal(coveredCertification(before,from(exposure('40','20','10','101'))),false);
+ assert.equal(coveredCertification([],[]),false);
+});
+
+import {validD06ReviewedBudgetRevision as reviewed} from './xp-budget-decision-transition.ts';
+const revision=(id,revisionNo,projectId='project')=>({id,revisionNo,projectId,currencyCode:'THB'});
+const initialRevision={...priorSnapshot,budgets:[revision('budget-1',1)]};
+const newRevision={...priorSnapshot,budgets:[revision('budget-2',2)]};
+test('reviewed revision changes the exact selected budget but no exposure',()=>{
+ const before=from(exposure('40','20','10','100'));
+ const after=from(exposure('40','20','10','125'));
+ assert.equal(reviewed(initialRevision,newRevision,before,after,'budget-2'),true);
+ assert.equal(reviewed(initialRevision,newRevision,before,after,'wrong'),false);
+ assert.equal(reviewed(initialRevision,{...newRevision,budgets:[revision('budget-2',0)]},before,after,'budget-2'),false);
+ assert.equal(reviewed(initialRevision,{...newRevision,commitments:[]},before,after,'budget-2'),false);
+ assert.equal(reviewed(initialRevision,newRevision,before,from(exposure('40','20','10','60')),'budget-2'),false);
+});
+test('budget revision cannot move or release obligations into newly revised categories',()=>{
+ const before=from(exposure('40','20'));
+ const after=from(exposure('40','20','10','125'));
+ assert.equal(reviewed(initialRevision,newRevision,before,from(exposure('39','20','10','125')),'budget-2'),false);
+ assert.equal(reviewed(initialRevision,newRevision,before,from(exposure('39','20','11','125')),'budget-2'),false);
+ assert.equal(reviewed(initialRevision,newRevision,before,[project(exposure('40','20','10','125'),'other')],'budget-2'),false);
+ const extra={...after[0],approvedBudget:'135',categories:[...after[0].categories,{category:'empty',...exposure('0','0','0','10')}]};
+ assert.equal(reviewed(initialRevision,newRevision,before,[extra],'budget-2'),true);
+ assert.equal(reviewed(initialRevision,newRevision,[extra],after,'budget-2'),true);
+});
+test('other project approved source and exposure cannot be substituted',()=>{
+ const old={...initialRevision,budgets:[...initialRevision.budgets,revision('other-1',1,'other')]};
+ const next={...newRevision,budgets:[...newRevision.budgets,revision('other-1',1,'other')]};
+ const other={...project(exposure('10','0','0','100')),projectId:'other'};
+ const before=[...from(exposure('40','20')),other],after=[...from(exposure('40','20','10','125')),other];
+ assert.equal(reviewed(old,next,before,after,'budget-2'),true);
+ assert.equal(reviewed(old,{...next,budgets:[revision('budget-2',2),revision('other-2',2,'other')]},before,after,'budget-2'),false);
+ assert.equal(reviewed(old,next,before,[after[0],{...project(exposure('10','0','0','110')),projectId:'other'}],'budget-2'),false);
+});
+
+import {validD04MappedCertificationDecision as mappedCertification} from './xp-budget-decision-transition.ts';
+test('covered certification approval moves exactly reviewed allocation to actual, not new exposure',()=>{
+ const before=from(exposure('100','0','0','150')),after=from(exposure('60','0','40','150'));
+ const allocation=[{category:'one',amount:'40'}];
+ assert.equal(mappedCertification(before,after,'project','40',allocation,'APPROVE'),true);
+ assert.equal(mappedCertification(before,after,'project','39',allocation,'APPROVE'),false);
+ assert.equal(mappedCertification(before,from(exposure('61','0','39','150')),'project','40',allocation,'APPROVE'),false);
+ assert.equal(mappedCertification(before,from(exposure('60','1','40','150')),'project','40',allocation,'APPROVE'),false);
+ assert.equal(mappedCertification(before,[project(exposure('60','0','40','150'),'other')],'project','40',allocation,'APPROVE'),false);
+ assert.equal(mappedCertification(before,after,'project','40',[{category:'other',amount:'40'}],'APPROVE'),false);
+ assert.equal(mappedCertification(before,after,'project','40',[{category:'one',amount:'20'},{category:'one',amount:'20'}],'APPROVE'),false);
+});
+test('covered rejection cannot release commitment or move cost exposure; multi-category approval exact',()=>{
+ const before=from(exposure('100','0','0','150')),allocation=[{category:'one',amount:'40'}];
+ assert.equal(mappedCertification(before,before,'project','40',allocation,'REJECT'),true);
+ assert.equal(mappedCertification(before,from(exposure('60','0','0','150')),'project','40',allocation,'REJECT'),false);
+ const a={...project(exposure('100','0','0','150')),categories:[{category:'one',...exposure('60','0','0','90')},{category:'two',...exposure('40','0','0','60')}]};
+ const b={...project(exposure('60','0','40','150')),categories:[{category:'one',...exposure('30','0','30','90')},{category:'two',...exposure('30','0','10','60')}]};
+ assert.equal(mappedCertification([a],[b],'project','40',[{category:'one',amount:'30'},{category:'two',amount:'10'}],'APPROVE'),true);
+ assert.equal(mappedCertification([a],[b],'project','40',[{category:'one',amount:'10'},{category:'two',amount:'30'}],'APPROVE'),false);
+});
