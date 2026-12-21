@@ -852,7 +852,7 @@ const successorReviewBlobs = {
   'apps/api/src/procurement/xp-budget-consolidated-scope.test.mjs': '4efcfc77c51fefb9c96a01c368642a9c28fcd717',
   'apps/api/src/procurement/xp-budget-consolidated-scope.ts': '64f350cb00a6419aac7fa1b6e226f9cdb7695efd',
   'apps/api/src/procurement/xp-budget-consumption-lock.ts': '7bf0a3528e8a660e4e9bead3dea300e128f039fd',
-  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': '9618c88f5f0263f07538b2e1f6c518aca4976840',
+  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': 'f5bb7e4bb78358d3be59e587193a8c7caa318e46',
   'apps/api/src/procurement/xp-budget-d02-reservation.ts': '62093a209f8b3daba0ec9afa1522f633964aeaf0',
   'apps/api/src/procurement/xp-budget-decision-transition.test.mjs': 'a1d4018d272a0e3351ee62ce40f452607762b9e9',
   'apps/api/src/procurement/xp-budget-decision-transition.ts': 'd479fb250fa2571a829f19e4141f7369a927f048',
