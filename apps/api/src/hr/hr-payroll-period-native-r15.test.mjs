@@ -147,11 +147,11 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   const selected={companyId:f.company.id,employeeId:f.attendance.id};
   const payPeriod='2026-11-16';
   assert.equal((await allowance(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
-  const seedSource=async(target,version,position,priorPayouts=[],approve=true,historyComplete=true,scheduledPayDate='2026-12-05')=>db.$transaction(async tx=>{
+  const seedSource=async(target,version,position,priorPayouts=[],approve=true,historyComplete=true,scheduledPayDate='2026-12-05',workflowCode='HR-R15-ALLOWANCE')=>db.$transaction(async tx=>{
     await admit(tx);
     const service=new ApprovalService(db);
-    const workflow=await tx.approvalWorkflow.upsert({where:{companyId_workflowCode:{companyId:f.company.id,workflowCode:'HR-R15-ALLOWANCE'}},
-      create:{companyId:f.company.id,workflowCode:'HR-R15-ALLOWANCE',entityType:'HR_PAYROLL_ALLOWANCE_SOURCE',workflowName:'Disposable only',
+    const workflow=await tx.approvalWorkflow.upsert({where:{companyId_workflowCode:{companyId:f.company.id,workflowCode}},
+      create:{companyId:f.company.id,workflowCode,entityType:'HR_PAYROLL_ALLOWANCE_SOURCE',workflowName:'Disposable only',
         steps:{create:[{stepNo:1,stepName:'Independent fixture approval',requiredApprovals:1,stepRoles:{create:[{roleId:(await tx.userRole.findFirstOrThrow({where:{userId:f.checker.id}})).roleId}]}}]}},
       update:{}});
     const sourceId=randomUUID(),instance=await service.start({companyId:f.company.id,workflowCode:workflow.workflowCode,
@@ -284,6 +284,10 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   // ambiguity, not a silent override or second payout.
   await seedSource(f.attendance,2,'FOREMAN',[],false);
   assert.equal((await allowance(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
+  // An approved instance of the same entity type is not interchangeable with
+  // the designated allowance workflow, even with valid ciphertext and checker.
+  await seedSource(f.ot,1,'PICKUP_DRIVER',[],true,true,'2026-12-05','HR-R15-ALLOWANCE-OTHER');
+  assert.equal((await allowance(f.actor.id,{companyId:f.company.id,employeeId:f.ot.id},payPeriod)).reason,'MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
   console.log('HR_DEC049_OWNED_AUTHORING_NATIVE_PASS');
   console.log('HR_DEC049_RETAINED_ALLOWANCE_NATIVE_PASS');
   const readCostInputs=()=>db.$transaction(async tx=>{
