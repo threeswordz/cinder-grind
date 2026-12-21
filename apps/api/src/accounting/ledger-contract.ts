@@ -65,3 +65,37 @@ export function trialBalanceExport(companyId:string,journals:readonly (readonly 
   return {basis:'PERIOD_MOVEMENTS_ONLY' as const,currencyCode:'THB' as const,journalCount:journals.length,rows,
     totalDebit:satangText(debit),totalCredit:satangText(credit),balanced:true as const};
 }
+
+/** Read-only synthetic P&L movement report, using exactly the same sealed
+ * journal/Company account facts as trialBalanceExport. Credit less debit is
+ * revenue movement, debit less credit expense movement; neither is clamped.
+ * Balance-sheet accounts contribute to the source totals but not to P&L.
+ * This is not a statutory statement, opening/closing balance or close action. */
+export function profitLossMovementExport(companyId:string,journals:readonly (readonly JournalLine[])[],accounts:readonly {id:string;companyId:string;code:string;name:string;accountType:string}[]) {
+  if(!companyId||!Array.isArray(journals)||journals.length>1000||!Array.isArray(accounts)||accounts.length>1000)throw Error('GL_REPORT_SCOPE_INVALID');
+  const source=trialBalanceExport(companyId,journals,accounts);
+  const accountCodes=new Set<string>();
+  for(const a of accounts){
+    if(accountCodes.has(a.code)||!['ASSET','LIABILITY','EQUITY','REVENUE','EXPENSE'].includes(a.accountType))throw Error('GL_REPORT_ACCOUNT_INVALID');
+    accountCodes.add(a.code);
+  }
+  // Each string here was generated from already validated journal lines; a
+  // period aggregate may exceed the maximum individual journal amount.
+  const aggregate=(v:string)=>{if(!/^(0|[1-9][0-9]*)\.[0-9]{2}$/.test(v))throw Error('GL_REPORT_AMOUNT_INVALID');return BigInt(v.replace('.',''));};
+  let revenue=0n,expense=0n,classifiedDebit=0n,classifiedCredit=0n,otherDebit=0n,otherCredit=0n;
+  const rows=source.rows.flatMap(row=>{
+    const debit=aggregate(row.debit),credit=aggregate(row.credit);
+    if(row.accountType!=='REVENUE'&&row.accountType!=='EXPENSE'){
+      otherDebit+=debit;otherCredit+=credit;return [];
+    }
+    const movement=row.accountType==='REVENUE'?credit-debit:debit-credit;
+    if(row.accountType==='REVENUE')revenue+=movement;else expense+=movement;
+    classifiedDebit+=debit;classifiedCredit+=credit;
+    return [{accountId:row.accountId,accountCode:row.accountCode,accountName:row.accountName,accountType:row.accountType,
+      debit:row.debit,credit:row.credit,movement:satangText(movement)}];
+  });
+  if(classifiedDebit+otherDebit!==aggregate(source.totalDebit)||classifiedCredit+otherCredit!==aggregate(source.totalCredit)||revenue-expense!==classifiedCredit-classifiedDebit)throw Error('GL_REPORT_UNBALANCED');
+  return {basis:source.basis,currencyCode:source.currencyCode,reportType:'PROFIT_LOSS_MOVEMENTS_ONLY' as const,journalCount:source.journalCount,rows,
+    sourceTotalDebit:source.totalDebit,sourceTotalCredit:source.totalCredit,classifiedDebit:satangText(classifiedDebit),classifiedCredit:satangText(classifiedCredit),
+    otherDebit:satangText(otherDebit),otherCredit:satangText(otherCredit),revenueMovement:satangText(revenue),expenseMovement:satangText(expense),netIncomeMovement:satangText(revenue-expense)};
+}

@@ -6,10 +6,10 @@ import { createHash } from 'node:crypto';
 import { HrPrivateCrypto } from './hr-private-crypto';
 import { confirmedPayrollPeriod, isCanonicalPayrollId as id } from './hr-payroll-canonical-input';
 import { calculateConfirmedMonthlyAllowances } from './hr-payroll-confirmed-monthly-allowances';
+import { decodeAllowancePayload } from './hr-payroll-allowance-authoring';
 import type { PayrollRosterEmployee } from './hr-payroll-roster';
 import type { CensusScope } from './hr-payroll-census';
 
-type Entitlement = Parameters<typeof calculateConfirmedMonthlyAllowances>[3][number];
 type PriorPayout = Parameters<typeof calculateConfirmedMonthlyAllowances>[4][number];
 type Raw = {id:string;version:number;employeeId:string;employmentRevisionId:string;approvalInstanceId:string;
  earnedMonth:string;scheduledPayDate:string;effectiveFrom:string;effectiveThrough:string|null;ciphertext:string;
@@ -17,9 +17,6 @@ type Raw = {id:string;version:number;employeeId:string;employmentRevisionId:stri
  approvalState:string;approvalCompleted:boolean;independentApproval:boolean};
 const flags={calculationAdmission:false,exportAuthorized:false,postingAuthorized:false} as const;
 const held=(reason:string)=>({state:'MONTHLY_ALLOWANCE_HOLD' as const,reason,...flags});
-const positions=new Set(['MANAGER','HEAD_FOREMAN','FOREMAN','STOREKEEPER','PICKUP_DRIVER','SIX_WHEEL_DRIVER','EXCAVATOR_OPERATOR']);
-const plain=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
-const exact=(v:Record<string,unknown>,keys:string[])=>Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 
 /** Internal owned read-only transaction; caller must authorize Company and
  * employee, and actual persisted Project/office scope before decryption. */
@@ -40,6 +37,14 @@ export async function readConfirmedMonthlyAllowanceSource(
  `;
  if(mode.length!==1||mode[0]?.level!=='serializable'||mode[0]?.readOnly!=='on')return held('MONTHLY_ALLOWANCE_SOURCE_TRANSACTION_HOLD');
  if(period.scheduledPayDate.endsWith('-20'))return {state:'MONTHLY_ALLOWANCE_NOT_DUE_THIS_PERIOD' as const,period,lines:[],...flags};
+ // Exact retained population is selected before the ancestry joins, so a
+ // malformed/contradictory historical row cannot disappear through a join.
+ const candidates=await tx.$queryRaw<{id:string}[]>`
+   SELECT id FROM public.hr_payroll_allowance_sources
+   WHERE company_id=${companyId}::uuid AND employee_id=${employeeId}::uuid
+     AND (earned_month=${periodStart.slice(0,7)+'-01'}::date OR scheduled_pay_date=${period.scheduledPayDate}::date)
+   ORDER BY id LIMIT 2`;
+ if(candidates.length!==1||!id(candidates[0]?.id))return held('MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
  const rows=await tx.$queryRaw<Raw[]>`
   SELECT s.id,s.version,s.employee_id AS "employeeId",s.employment_revision_id AS "employmentRevisionId",
     s.approval_instance_id AS "approvalInstanceId",to_char(s.earned_month,'YYYY-MM') AS "earnedMonth",
@@ -60,7 +65,7 @@ export async function readConfirmedMonthlyAllowanceSource(
     AND a.entity_type='HR_PAYROLL_ALLOWANCE_SOURCE' AND a.entity_id=s.id
   JOIN public.approval_workflows w ON w.id=a.approval_workflow_id AND w.company_id=s.company_id AND w.entity_type=a.entity_type
   WHERE s.company_id=${companyId}::uuid AND s.employee_id=${employeeId}::uuid
-    AND s.scheduled_pay_date=${period.scheduledPayDate}::date
+    AND s.id=${candidates[0]!.id}::uuid
   ORDER BY s.id LIMIT 2
  `;
  if(rows.length!==1)return held('MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
@@ -69,28 +74,23 @@ export async function readConfirmedMonthlyAllowanceSource(
     !id(row.id)||!id(row.employmentRevisionId)||!id(row.approvalInstanceId)||row.currentVersion!==row.employmentVersion||
     row.approvalState!=='APPROVED'||!row.approvalCompleted||!row.independentApproval)return held('MONTHLY_ALLOWANCE_SOURCE_APPROVAL_HOLD');
  let monthEnd:string;
- try{monthEnd=confirmedPayrollPeriod(row.earnedMonth+'-16').end;}catch{return held('MONTHLY_ALLOWANCE_SOURCE_PERIOD_HOLD');}
+ try{
+  const earnedPeriod=confirmedPayrollPeriod(row.earnedMonth+'-16');
+  if(earnedPeriod.scheduledPayDate!==row.scheduledPayDate||earnedPeriod.start!==periodStart)return held('MONTHLY_ALLOWANCE_SOURCE_PERIOD_HOLD');
+  monthEnd=earnedPeriod.end;
+ }catch{return held('MONTHLY_ALLOWANCE_SOURCE_PERIOD_HOLD');}
  if(row.employmentStart>row.earnedMonth+'-01'||(row.employmentEnd!==null&&row.employmentEnd<monthEnd))return held('MONTHLY_ALLOWANCE_SOURCE_EMPLOYMENT_HOLD');
  if((row.projectId!==null&&!id(row.projectId))||!await authorizeMember({companyId,employeeId,projectId:row.projectId}))return held('MONTHLY_ALLOWANCE_SOURCE_DENIED');
  let bytes:Buffer|undefined;
  try {
   bytes=crypto.open(row.ciphertext,{companyId,employeeId,category:'payroll-allowance',recordId:row.id,version:row.version});
-  const raw:unknown=JSON.parse(bytes.toString('utf8'));
   // Complete explicit historical evidence is mandatory; empty/unknown is not
-  // zero. The component is a rehearsal, not a certified payroll/bank ledger.
-  if(!plain(raw)||!exact(raw,['position','historyEvidenceReference','historyCompleteForEarnedMonth','priorPayouts'])||
-    typeof raw.position!=='string'||!positions.has(raw.position)||
-    typeof raw.historyEvidenceReference!=='string'||raw.historyEvidenceReference.length<1||raw.historyEvidenceReference.length>200||
-    raw.historyCompleteForEarnedMonth!==true||!Array.isArray(raw.priorPayouts)||raw.priorPayouts.length>10000)return held('MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD');
-  const payouts:PriorPayout[]=[];
-  for(const p of raw.priorPayouts){
-   if(!plain(p)||!exact(p,['earnedMonth','kind','payoutId'])||p.earnedMonth!==row.earnedMonth||
-      (p.kind!=='TELEPHONE'&&p.kind!=='VEHICLE_CARE')||!id(p.payoutId))return held('MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD');
-   payouts.push({companyId,employeeId,earnedMonth:row.earnedMonth,kind:p.kind,payoutId:p.payoutId});
-  }
+  // zero. Readback uses the same exact private schema as authored sources.
+  const raw=decodeAllowancePayload(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)),row.earnedMonth);
+  const payouts:PriorPayout[]=raw.priorPayouts.map(p=>({companyId,employeeId,...p}));
   const calculated=calculateConfirmedMonthlyAllowances(companyId,employeeId,periodStart,[{
     companyId,employeeId,employmentRevisionId:row.employmentRevisionId,entitlementRevisionId:row.id,
-    approvalInstanceId:row.approvalInstanceId,position:raw.position as Entitlement['position'],effectiveFrom:row.effectiveFrom,
+    approvalInstanceId:row.approvalInstanceId,position:raw.position,effectiveFrom:row.effectiveFrom,
     effectiveThrough:row.effectiveThrough,earnedMonth:row.earnedMonth,scheduledPayDate:row.scheduledPayDate,
     approvalState:'APPROVED',policySource:'DEC-049-2026-11-17-SECTION-1',
   }],payouts);

@@ -27,6 +27,7 @@ const {
  readSyntheticCompanyPayrollPeriodSources,
 }=require('./dist/hr/hr-payroll-canonical-source.js');
 const {HrPrivateCrypto}=require('./dist/hr/hr-private-crypto.js');
+const {createOwnedMonthlyAllowanceAuthoring}=require('./dist/hr/hr-payroll-allowance-authoring.js');
 const {ApprovalService}=require('./dist/approval/approval.service.js');
 const {readSyntheticTcjCalendar}=require('./dist/hr/hr-payroll-tcj-calendar.js');
 const {reconcileSyntheticPayrollCostAttributions,reconcileSyntheticPayrollLedgerReview,rehearseSyntheticPayrollCostSources}=require('./dist/hr/hr-payroll-cost-rehearsal.js');
@@ -146,7 +147,7 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   const selected={companyId:f.company.id,employeeId:f.attendance.id};
   const payPeriod='2026-11-16';
   assert.equal((await allowance(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
-  const seedSource=async(target,version,position,priorPayouts=[],approve=true,historyComplete=true)=>db.$transaction(async tx=>{
+  const seedSource=async(target,version,position,priorPayouts=[],approve=true,historyComplete=true,scheduledPayDate='2026-12-05')=>db.$transaction(async tx=>{
     await admit(tx);
     const service=new ApprovalService(db);
     const workflow=await tx.approvalWorkflow.upsert({where:{companyId_workflowCode:{companyId:f.company.id,workflowCode:'HR-R15-ALLOWANCE'}},
@@ -163,11 +164,59 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
     await tx.$executeRaw`INSERT INTO public.hr_payroll_allowance_sources
       (id,company_id,employee_id,employment_revision_id,approval_instance_id,maker_user_id,version,earned_month,scheduled_pay_date,effective_from,ciphertext)
       VALUES(${sourceId}::uuid,${f.company.id}::uuid,${target.id}::uuid,${target.revisionId}::uuid,${instance.id}::uuid,
-      ${f.actor.id}::uuid,${version},'2026-11-01'::date,'2026-12-05'::date,'2026-11-01'::date,${ciphertext})`;
+      ${f.actor.id}::uuid,${version},'2026-11-01'::date,${scheduledPayDate}::date,'2026-11-01'::date,${ciphertext})`;
     if(approve)await service.approve(instance.id,{companyId:f.company.id,userId:f.checker.id,roleCodes:['HR_R15_SYNTHETIC_CHECKER'],permissions:[]},f.actor.id,'Disposable allowance approval',undefined,tx);
     return {sourceId,approvalId:instance.id};
   },{isolationLevel:'Serializable'});
-  const retained=await seedSource(f.attendance,1,'PICKUP_DRIVER');
+  // Authoring uses the actual bounded service, not raw fixture insertion.
+  // Workflow configuration remains owned disposable setup only.
+  await db.approvalWorkflow.create({data:{companyId:f.company.id,workflowCode:'HR-R15-ALLOWANCE',
+   entityType:'HR_PAYROLL_ALLOWANCE_SOURCE',workflowName:'Disposable only',
+   steps:{create:[{stepNo:1,stepName:'Independent fixture approval',requiredApprovals:1,
+     stepRoles:{create:[{roleId:(await db.userRole.findFirstOrThrow({where:{userId:f.checker.id}})).roleId}]}}]}}});
+  const allowanceService=new ApprovalService(db);
+  const submitAllowance=createOwnedMonthlyAllowanceAuthoring(db,identity,allowanceCrypto,allowanceService,{company,employee,member});
+  const authorCommand=(target,priorPayouts=[])=>({fixture:'DISPOSABLE_HR_ALLOWANCE_AUTHORING_ONLY',actorId:f.actor.id,
+   companyId:f.company.id,employeeId:target.id,employmentRevisionId:target.revisionId,
+   earnedMonth:'2026-11',scheduledPayDate:'2026-12-05',effectiveFrom:'2026-11-01',effectiveThrough:null,
+   payload:{position:'PICKUP_DRIVER',historyEvidenceReference:'Disposable reviewed opening/payout source',
+    historyCompleteForEarnedMonth:true,priorPayouts}});
+  const allowanceState=()=>db.$transaction(async tx=>({
+   source:(await tx.$queryRaw`SELECT count(*)::integer AS n FROM public.hr_payroll_allowance_sources WHERE company_id=${f.company.id}::uuid`)[0].n,
+   approval:await tx.approvalInstance.count({where:{companyId:f.company.id,entityType:'HR_PAYROLL_ALLOWANCE_SOURCE'}}),
+   action:await tx.approvalAction.count({where:{approvalInstance:{companyId:f.company.id,entityType:'HR_PAYROLL_ALLOWANCE_SOURCE'}}})
+  }),{isolationLevel:'Serializable'});
+  const pristine=await allowanceState(),inputAllowance=authorCommand(f.attendance);
+  await assert.rejects(submitAllowance({...inputAllowance,actorId:f.outsider.id}),/HR_ALLOWANCE_AUTHORING_DENIED/);
+  await assert.rejects(submitAllowance({...inputAllowance,employmentRevisionId:f.leave.revisionId}),/HR_ALLOWANCE_AUTHORING_EMPLOYMENT_HOLD/);
+  await assert.rejects(submitAllowance(authorCommand(f.ot)),/HR_ALLOWANCE_AUTHORING_EMPLOYMENT_HOLD/);
+  await assert.rejects(submitAllowance({...inputAllowance,scheduledPayDate:'2027-01-05'}),/HR_ALLOWANCE_AUTHORING_PERIOD_HOLD/);
+  denied=f.attendance.id;
+  await assert.rejects(submitAllowance(inputAllowance),/HR_ALLOWANCE_AUTHORING_DENIED/);
+  denied=null;
+  assert.deepEqual(await allowanceState(),pristine);
+  const retained=await submitAllowance(inputAllowance);
+  assert.equal(retained.state,'MONTHLY_ALLOWANCE_SUBMITTED');assert.equal(retained.postingAuthorized,false);
+  assert.equal((await allowance(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_APPROVAL_HOLD');
+  const pending=await allowanceState();
+  assert.deepEqual(pending,{source:pristine.source+1,approval:pristine.approval+1,action:pristine.action});
+  await assert.rejects(submitAllowance(inputAllowance),/HR_ALLOWANCE_AUTHORING_DUPLICATE_HOLD/);
+  assert.deepEqual(await allowanceState(),pending);
+  const approveAllowance=(r,userId)=>db.$transaction(async tx=>{
+   await admit(tx);
+   const rows=await tx.$queryRaw`SELECT maker_user_id AS "makerId",approval_instance_id AS "approvalId",ciphertext
+    FROM public.hr_payroll_allowance_sources WHERE id=${r.sourceId}::uuid AND company_id=${f.company.id}::uuid`;
+   assert.equal(rows.length,1);assert.equal(rows[0].approvalId,r.approvalInstanceId);
+   assert.doesNotMatch(rows[0].ciphertext,/PICKUP_DRIVER|reviewed opening/);
+   return allowanceService.approve(rows[0].approvalId,{companyId:f.company.id,userId,roleCodes:['HR_R15_SYNTHETIC_CHECKER'],permissions:[]},
+    rows[0].makerId,'Disposable allowance approval',undefined,tx);
+  },{isolationLevel:'Serializable'});
+  await assert.rejects(approveAllowance(retained,f.actor.id),e=>e?.getResponse?.()?.code==='MAKER_CHECKER_VIOLATION');
+  assert.deepEqual(await allowanceState(),pending);
+  assert.equal((await approveAllowance(retained,f.checker.id)).approvalState,'APPROVED');
+  const decided=await allowanceState();assert.equal(decided.action,pending.action+1);
+  await assert.rejects(approveAllowance(retained,f.checker.id));
+  assert.deepEqual(await allowanceState(),decided);
   const computed=await allowance(f.actor.id,selected,payPeriod);
   assert.equal(computed.state,'CONFIRMED_FIXED_MONTHLY_ALLOWANCES_CALCULATED');
   assert.equal(computed.retainedSourceVerified,true);assert.equal(computed.operationalPayoutHistoryVerified,false);
@@ -217,12 +266,25 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   }
   await assert.rejects(db.$executeRaw`UPDATE public.hr_payroll_allowance_sources SET ciphertext='changed' WHERE id=${retained.sourceId}::uuid`,/HR_ALLOWANCE_SOURCE_IMMUTABLE/);
   await assert.rejects(db.$executeRaw`DELETE FROM public.hr_payroll_allowance_sources WHERE id=${retained.sourceId}::uuid`,/HR_ALLOWANCE_SOURCE_IMMUTABLE/);
-  await seedSource(f.leave,1,'PICKUP_DRIVER',[{earnedMonth:'2026-11',kind:'TELEPHONE',payoutId:randomUUID()}]);
+  // Independent same-employee/month submissions race; only one source and
+  // its reciprocal approval survive. The loser cannot leave an orphan.
+  const beforeRace=await allowanceState();
+  const competing=authorCommand(f.leave,[{earnedMonth:'2026-11',kind:'TELEPHONE',payoutId:randomUUID()}]);
+  const outcomes=await Promise.allSettled([submitAllowance(competing),submitAllowance(competing)]);
+  const winners=outcomes.filter(r=>r.status==='fulfilled');
+  assert.equal(winners.length,1);assert.equal(outcomes.filter(r=>r.status==='rejected').length,1);
+  assert.deepEqual(await allowanceState(),{source:beforeRace.source+1,approval:beforeRace.approval+1,action:beforeRace.action});
+  await approveAllowance(winners[0].value,f.checker.id);
   assert.equal((await allowance(f.actor.id,{companyId:f.company.id,employeeId:f.leave.id},payPeriod)).reason,'MONTHLY_ALLOWANCE_ALREADY_PAID_HOLD');
+  // Legacy inconsistent month/pay-date rows cannot evade the exact source
+  // set by carrying a different scheduled 5th; strict readback holds.
+  await seedSource(f.leave,2,'PICKUP_DRIVER',[],true,true,'2027-01-05');
+  assert.equal((await allowance(f.actor.id,{companyId:f.company.id,employeeId:f.leave.id},payPeriod)).reason,'MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
   // A second effective instruction with unresolved approval is visible as an
   // ambiguity, not a silent override or second payout.
   await seedSource(f.attendance,2,'FOREMAN',[],false);
   assert.equal((await allowance(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
+  console.log('HR_DEC049_OWNED_AUTHORING_NATIVE_PASS');
   console.log('HR_DEC049_RETAINED_ALLOWANCE_NATIVE_PASS');
   const readCostInputs=()=>db.$transaction(async tx=>{
    await tx.$executeRaw`SET TRANSACTION READ ONLY`;
@@ -429,9 +491,33 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   const projectMember=await db.projectMember.create({data:{projectId:f.project.id,employeeId:f.attendance.id,projectRole:'Synthetic ledger fixture'}});
   await assert.rejects(savePayroll(projectCommand,{...payrollReplacement,previous:{...payrollReplacement.previous,commandPin:'0'.repeat(64)}},projectReview.reviewPin),/SYNTHETIC_REVIEWED_DRAFT_PREDECESSOR_HOLD/);
   assert.equal(await draftAuditCount(),priorDraftAudits+1);
+  // Persisted correction cannot consume an unbound cost category mapping,
+  // even with the valid pin for the complete source and live membership.
+  const omittedMapping={...projectCommand,debitMappings:debitMappings};
+  await assert.rejects(savePayroll(omittedMapping,payrollReplacement,projectReview.reviewPin),/ACC07_SYNTHETIC_PAYROLL_DRAFT_HOLD/);
+  assert.equal(await db.glJournalDraft.count({where:{companyId:f.company.id}}),1);
+  assert.equal(await draftAuditCount(),priorDraftAudits+1);
+  assert.equal(await db.glJournal.count({where:{companyId:f.company.id}}),0);
+  console.log('ACC07_PERSISTED_UNMAPPED_COST_NATIVE_DENIAL_PASS');
   const correctedPayroll=await savePayroll(projectCommand,payrollReplacement,projectReview.reviewPin);
   assert.equal(correctedPayroll.receipts[0].version,2);assert.equal(correctedPayroll.journalPosted,false);
   assert.deepEqual(await savePayroll(projectCommand,payrollReplacement,projectReview.reviewPin),correctedPayroll);
+  const comparison=correctedPayroll.correctionEvidence;
+  assert.equal(comparison?.state,'UNPOSTED_DRAFT_COMPARISON_ONLY');assert.equal(comparison.corrections.length,1);
+  assert.equal(comparison.previousDebitSatang,'12001');assert.equal(comparison.replacementDebitSatang,'13235');
+  assert.equal(comparison.basisDeltaSatang,'1234');assert.equal(comparison.postingAuthorized,false);
+  const [c]=comparison.corrections;
+  assert.equal(c.previousDraftId,draftTarget.draftId);assert.equal(c.replacementDraftId,payrollReplacement.draftId);
+  assert.equal(c.previousCommandPin,savedPayroll.commandPin);assert.equal(c.replacementCommandPin,correctedPayroll.commandPin);
+  assert.equal(c.offsetDebitSatang,'1234');assert.equal(c.offsetCreditSatang,'1234');
+  assert.deepEqual(c.offsets,[
+   {accountId:debitAccount.id,projectId:f.project.id,side:'DEBIT',amountSatang:'1234'},
+   {accountId:creditAccount.id,projectId:null,side:'CREDIT',amountSatang:'1234'},
+  ].sort((a,b)=>JSON.stringify([a.accountId,a.projectId]).localeCompare(JSON.stringify([b.accountId,b.projectId]))));
+  assert.equal(c.journalPosted,false);assert.equal(c.postingAuthorized,false);
+  for(const privateId of [f.attendance.id,f.ot.id,f.pin.lineId,f.officePin.lineId])assert.ok(!JSON.stringify(comparison).includes(privateId));
+  assert.equal(await db.glJournal.count({where:{companyId:f.company.id}}),0);
+  console.log('ACC07_UNPOSTED_CORRECTION_COMPARISON_NATIVE_PASS');
   const originalDraft=await db.glJournalDraft.findUniqueOrThrow({where:{id:draftTarget.draftId}});
   const newDraft=await db.glJournalDraft.findUniqueOrThrow({where:{id:payrollReplacement.draftId}});
   assert.equal(originalDraft.version,1);assert.equal(newDraft.version,2);assert.equal(originalDraft.sourceEventKey,newDraft.sourceEventKey);
@@ -440,6 +526,12 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   await assert.rejects(savePayroll()); // superseded original
   await db.projectMember.update({where:{id:projectMember.id},data:{isActive:false}});
   await assert.rejects(savePayroll(projectCommand,payrollReplacement,projectReview.reviewPin)); // revoked scope, even on replay
+  // Dropping a former project's line must not bypass current authority over
+  // that prior version or surface its offset through a fresh correction receipt.
+  const noProjectReplacement={...draftTarget,draftId:randomUUID(),expectedVersion:2,
+    previous:{draftId:payrollReplacement.draftId,commandPin:correctedPayroll.commandPin}};
+  await assert.rejects(savePayroll(mappedCommand,noProjectReplacement,mappedReview.reviewPin));
+  assert.equal(await db.glJournalDraft.count({where:{companyId:f.company.id}}),2);
   assert.equal(await draftAuditCount(),priorDraftAudits+2);
   const statement={
    fixture:'DISPOSABLE_PAYROLL_STATEMENT_TOTALS_ONLY',period:costFixture.period,

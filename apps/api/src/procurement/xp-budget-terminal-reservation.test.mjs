@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {poCancellationReleases,supplierRejectionReleases,terminalReservationDecision} from '../../dist/procurement/xp-budget-terminal-reservation.js';
+import {certificationRejectionReleases,poCancellationReleases,supplierRejectionReleases,terminalReservationDecision} from '../../dist/procurement/xp-budget-terminal-reservation.js';
 
 const t=new Date('2026-12-17T10:00:00.000Z'), later=new Date(t.getTime()+1000);
 const decision={action:'REJECT',actorId:'checker',actorCompanyId:'company',stepWorkflowId:'workflow',workflowCompanyId:'company',workflowEntityType:'SUPPLIER_INVOICE',stepNo:1,actionAt:t};
@@ -44,4 +44,23 @@ test('pending PO cancellation requires exact retained approval action and review
   events.map(e=>({...e,newValues:{...e.newValues,orderId:'other'}})),
   events.map(e=>({...e,newValues:{...e.newValues,caseId:'malformed'}}))])
   assert.equal(poCancellationReleases({...approved,reviewedCase:{...source,events:changed}}),false);
+});
+
+
+test('historical certification rejection releases only reciprocal independent terminal usage',()=>{
+ const d={...decision,workflowEntityType:'SUBCONTRACT_CERTIFICATION'};
+ const audit={actorUserId:'checker',actorCompanyId:'company',occurredAt:t,newValues:{approvalInstanceId:'approval-cert',approvalState:'REJECTED'}};
+ const input={decision:d,companyId:'company',approvalInstanceId:'approval-cert',completedAt:later,
+   makerId:'maker',submittedBy:'submitter',rejectedBy:'checker',rejectedAt:later,decidedAt:later,
+   approvedBy:null,approvedAt:null,reversedAt:null,audits:[audit]};
+ assert.equal(certificationRejectionReleases(input),true);
+ // Valid audit timestamp may precede the completedAt wall clock inside the
+ // transaction; a conflicting header or an absent/duplicate audit may not.
+ for(const patch of [{makerId:'checker'},{submittedBy:'checker'},{rejectedBy:'other'},{rejectedAt:t},
+   {decidedAt:t},{approvedBy:'checker'},{approvedAt:later},{reversedAt:later},{completedAt:null},
+   {decision:null},{decision:{...d,actorCompanyId:'foreign'}},{audits:[]},{audits:[audit,audit]},
+   {audits:[{...audit,actorCompanyId:'foreign'}]},
+   {audits:[{...audit,newValues:{...audit.newValues,approvalInstanceId:'other'}}]},
+   {audits:[{...audit,newValues:{...audit.newValues,approvalState:'APPROVED'}}]}])
+   assert.equal(certificationRejectionReleases({...input,...patch}),false);
 });

@@ -79,10 +79,12 @@ test('ACC01 disposable HTTP administration, exact drafts and scoped reporting',a
    await call(viewer,'/accounts',403,account);await call(maker,'/accounts',403,account,false);
    const debit=getId((await call(maker,'/accounts',201,account)).data);
    const credit=getId((await call(maker,'/accounts',201,{code:'SYN-CREDIT',name:'Synthetic credit',accountType:'EQUITY'})).data);
+   const expense=getId((await call(maker,'/accounts',201,{code:'SYN-EXPENSE',name:'Synthetic expense',accountType:'EXPENSE'})).data);
+   const revenue=getId((await call(maker,'/accounts',201,{code:'SYN-REVENUE',name:'Synthetic revenue',accountType:'REVENUE'})).data);
    assert.equal(getId((await call(maker,'/accounts',201,account)).data),debit);
    const p=getId((await call(maker,'/periods',201,{startDate:'2026-11-01',endDate:'2026-11-30'})).data);
    const foreign=await db.glAccount.create({data:{companyId:b.id,code:'FOREIGN',name:'Foreign',accountType:'ASSET'}});
-   const mapping={ruleCode:'SYNTHETIC',version:1,mapping:{debitAccountIds:[debit],creditAccountIds:[credit]}};
+   const mapping={ruleCode:'SYNTHETIC',version:1,mapping:{debitAccountIds:[debit,expense],creditAccountIds:[credit,revenue]}};
    await call(maker,'/mapping',404);
    await call(maker,'/mapping',404,{...mapping,mapping:{...mapping.mapping,debitAccountIds:[foreign.id]}});
    await call(maker,'/mapping',201,mapping);await call(viewer,'/mapping',200);
@@ -130,12 +132,37 @@ test('ACC01 disposable HTTP administration, exact drafts and scoped reporting',a
    assert.equal((reversed.lines as Array<{projectId:string|null}>)[0]?.projectId,assigned.id);
    const afterReverse=(await call(viewer,'/periods/'+p+'/trial-balance',200)).data as Array<{net:string}>;
    assert.ok(afterReverse.length===2&&afterReverse.every(x=>x.net==='0.00'));
+   // ACC08: actual sealed journal movements with recognized account kinds,
+   // independent source totals, unposted exclusion, reversal and view ACL.
+   const pnl='/periods/'+p+'/profit-loss-movements';
+   await call(undefined,pnl,401);await call(outsider,pnl,404);
+   await call(viewer,'/periods/'+randomUUID()+'/profit-loss-movements',404);
+   const claim=async(d:string,c:string,amount:string)=>{
+    const command2={...command,sourceEventKey:'SYNTHETIC:'+randomUUID(),lines:[{accountId:d,projectId:null,side:'DEBIT',amount},{accountId:c,projectId:null,side:'CREDIT',amount}]};
+    const id=randomUUID();await call(maker,'/drafts',201,{draftId:id,expectedVersion:0,command:command2});return id;
+   };
+   const revenueDraft=await claim(debit,revenue,'90.05');
+   const unpostedReport=record((await call(viewer,pnl,200)).data);
+   assert.equal(unpostedReport.journalCount,2);assert.deepEqual(unpostedReport.rows,[]);assert.equal(unpostedReport.netIncomeMovement,'0.00');
+   const revenueJournal=getId((await call(poster,'/drafts/'+revenueDraft+'/post',201,{expectedVersion:1})).data);
+   const expenseDraft=await claim(expense,credit,'31.02');
+   await call(poster,'/drafts/'+expenseDraft+'/post',201,{expectedVersion:1});
+   const pnlReport=record((await call(viewer,pnl,200)).data);
+   const sourceReport=record((await call(viewer,'/periods/'+p+'/trial-balance-export',200)).data);
+   assert.equal(pnlReport.journalCount,4);assert.equal(pnlReport.sourceTotalDebit,'141.09');assert.equal(pnlReport.sourceTotalDebit,sourceReport.totalDebit);assert.equal(pnlReport.sourceTotalCredit,sourceReport.totalCredit);
+   assert.deepEqual([pnlReport.revenueMovement,pnlReport.expenseMovement,pnlReport.netIncomeMovement],['90.05','31.02','59.03']);
+   assert.equal(pnlReport.reportType,'PROFIT_LOSS_MOVEMENTS_ONLY');assert.equal(pnlReport.syntheticOnly,true);
+   await call(poster,'/journals/'+revenueJournal+'/reverse',201,{...reverse,sourceEventKey:'SYNTHETIC:'+randomUUID()});
+   const correctedReport=record((await call(viewer,pnl,200)).data);
+   assert.deepEqual([correctedReport.revenueMovement,correctedReport.expenseMovement,correctedReport.netIncomeMovement],['0.00','31.02','-31.02']);
    await call(maker,'/periods/'+p+'/lock',201,{});
+   assert.equal(record((await call(viewer,pnl,200)).data).locked,true);
    await call(maker,'/preview',409,{...command,sourceEventKey:'SYNTHETIC:'+randomUUID()});
    const permission=await db.permission.findUniqueOrThrow({where:{permissionCode:'accounting.synthetic.view'}});
    await db.rolePermission.deleteMany({where:{roleId:viewer.role.id,permissionId:permission.id}});
    await call(viewer,'/accounts',403);
    await call(viewer,'/periods/'+p+'/trial-balance-export',403);
+   await call(viewer,pnl,403);
    assert.deepEqual(await Promise.all([db.payment.count(),db.supplierInvoice.count(),db.clientInvoice.count(),db.directCostPosting.count(),db.stockTransaction.count()]),before);
   }finally{await app.close();}
  }finally{await db.$disconnect();}

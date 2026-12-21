@@ -8,7 +8,7 @@ import {Prisma} from '@prisma/client';
 import type {AuthenticatedUserContext} from '../auth/auth.types';
 import {PrismaService} from '../prisma/prisma.service';
 import {AuditService} from '../audit/audit.service';
-import {satangText,thbSatang,validateJournal,trialBalance,trialBalanceExport,type JournalLine} from './ledger-contract';
+import {satangText,thbSatang,validateJournal,trialBalance,trialBalanceExport,profitLossMovementExport,type JournalLine} from './ledger-contract';
 import * as input from '../hr/hr-input';
 import {observeSyntheticClose} from './close-preflight';
 import {ProjectAccessService} from '../projects/project-access.service';
@@ -389,6 +389,21 @@ export class SyntheticLedgerService {
    if(accounts.length!==ids.length)throw conflict();
    return {periodId:period.id,startDate:period.startDate.toISOString().slice(0,10),endDate:period.endDate.toISOString().slice(0,10),
     locked:period.closedAt!==null,syntheticOnly:true,...trialBalanceExport(companyId,lines,accounts)};
+  });
+ }
+ // Same read-only sealed movement snapshot and synthetic Company scope as
+ // balanceExport. A separate route leaves the established strict export and
+ // close-preflight contracts unchanged; no new permission or close action.
+ async profitLossMovements(supplied:AuthenticatedUserContext,periodId:string){
+  input.uuid(periodId);
+  return this.transaction(async tx=>{
+   const {companyId,period,lines}=await this.readPeriodMovements(tx,supplied,periodId);
+   const ids=[...new Set(lines.flatMap(j=>j.map(l=>l.accountId)))];
+   if(ids.length>1000)throw conflict();
+   const accounts=await tx.glAccount.findMany({where:{companyId,id:{in:ids}},select:{id:true,companyId:true,code:true,name:true,accountType:true}});
+   if(accounts.length!==ids.length)throw conflict();
+   try{return {periodId:period.id,startDate:period.startDate.toISOString().slice(0,10),endDate:period.endDate.toISOString().slice(0,10),
+    locked:period.closedAt!==null,syntheticOnly:true,...profitLossMovementExport(companyId,lines,accounts)};}catch{throw conflict();}
   });
  }
 }

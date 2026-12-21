@@ -371,6 +371,17 @@ async function exerciseCertificationDecisions({e,owner,certificationSubmitter,ce
  await assert.rejects(subcontractServices(certificationApprover,suppress).certification.decideCertificationHeldXpBudget(ctx(checker),good.id,'APPROVE',noAudit,identity),
   /XP_BUDGET_CERTIFICATION_DECISION_RECIPROCAL_HOLD/);
  await unchanged(good,'APPROVE',noAudit);assert.equal(await version(),v);assert.equal(await receipts(),n);
+ // New source-reader proof: even before deferred SQL reciprocal checks run,
+ // the post-decision exposure read itself must refuse missing rejection audit.
+ const rejectionAudit=new AuditService(certificationRejector),suppressRejection={record:async(entry,t)=>{
+  if(entry.entityType==='SUBCONTRACT_CERTIFICATION'&&entry.action==='APPROVAL_REJECT')return;
+  return rejectionAudit.record(entry,t);
+ }};
+ const missingRejection=randomUUID();
+ await assert.rejects(subcontractServices(certificationRejector,suppressRejection).certification.decideCertificationHeldXpBudget(
+  ctx(checker),bad.id,'REJECT',missingRejection,identity,'Missing retained rejection evidence'),
+  err=>err.getResponse?.()?.code==='XP_BUDGET_D02_SOURCE_HOLD'&&err.getResponse?.()?.detail.includes('certification rejection history'));
+ await unchanged(bad,'REJECT',missingRejection);assert.equal(await version(),v);assert.equal(await receipts(),n);
  const keys=[randomUUID(),randomUUID()];
  const race=await Promise.allSettled(keys.map(k=>approve.decideCertificationHeldXpBudget(ctx(checker),good.id,'APPROVE',k,identity,'Independent mapped certification')));
  const winners=race.filter(r=>r.status==='fulfilled');assert.equal(winners.length,1,JSON.stringify(race.filter(r=>r.status==='rejected').map(r=>String(r.reason))));
@@ -392,7 +403,7 @@ async function exerciseCertificationDecisions({e,owner,certificationSubmitter,ce
  await assert.rejects(reject.decideCertificationHeldXpBudget(ctx(checker),bad.id,'REJECT',rejectKey,identity,'Independent mapped rejection'));
  assert.equal(await version(),v+2n);assert.equal(await receipts(),n+2);
  console.log(JSON.stringify({status:'XP_BUDGET_MAPPED_CERTIFICATION_DECISIONS_NATIVE_PASS',migrations:migrations[0].n,approvedActual:'40',remainingCommitment:'60',rejectCovered:'20',
-  rejectionExposureUnchanged:true,missingAuditRollback:true,concurrency:true,replayDenied:true,restrictedAcl:true,physicalControlledEvidence:false,runtimeAdmission:false,productionAuthorized:false}));
+  rejectionExposureUnchanged:true,missingAuditRollback:true,historicalRejectionReadDenial:true,concurrency:true,replayDenied:true,restrictedAcl:true,physicalControlledEvidence:false,runtimeAdmission:false,productionAuthorized:false}));
 }
 try {
   await dbIdentity(owner,'erp_ci');
