@@ -1,5 +1,22 @@
 # Construction ERP — live countdown to 0 hours
 
+## 22 Dec SGT — #543 integrated; 440h target reached; next draft #544
+
+**440.5h → 438h = 387h defined + 51h preserved contingency.** Distinct 2.5h residual estimate reduction after [#543](https://github.com/threeswordz/cinder-grind/pull/543) exact head `62dec517233d54d3d9061616b332e1137041aa82`, full CI [50849261235](https://github.com/threeswordz/cinder-grind/actions/runs/50849261235) 47/47, clean independent DEC-022, exact Owner authorization and [DEC-053 50942424070](https://github.com/threeswordz/cinder-grind/actions/runs/50942424070) plan 5/5 + integration 14/14 with receipt 17498003221. Protected main `4ae96abfc63db19459a74b32295281412e9d2dd3` has equal reviewed tree. No redundant full-main run. Measured labor unknown; no formal business acceptance or Production.
+
+| Package | Before | Remaining | Retirement | Distinct evidence |
+|---|---:|---:|---:|---|
+| HR-04 | 33.5h | 32.75h | 0.75h | Atomic selected employee/month encrypted allowance authoring and same-snapshot aggregate readback; excludes previously credited single-source authoring and encrypted historical recovery. |
+| HR-05 | 16.25h | 16h | 0.25h | Individual checker approval of each selected source and selected batch custody; excludes prior output-control/maker-checker work. |
+| ACC-05 | 45.75h | 45.5h | 0.25h | Same-maker exact selected persisted AP/AR settlement batch zero-write recovery; credit once under ACC05, no prior settlement save or WHT credit repeated. |
+| ACC-06 | 3h | 2.75h | 0.25h | Immutable reviewed depreciation-series exact command/latest-version/predecessor recovery, separate from previous net-offset correction. |
+| ACC-07 | 12h | 11.75h | 0.25h | Exact confidential aggregate payroll draft no-write recovery, separate from previously credited mapping and correction proof. |
+| ACC-08 | 4.5h | 3.75h | 0.75h | Paired same-snapshot trial balance and P&L per-account tie-out and real Chromium multilingual report/export; distinct from prior movement-only endpoint. |
+
+HR 70→69h; Accounting 137.75→136.25h; XP 7.75h unchanged (XP-04 6.75h, including D05 1h). 38h to 400h and 88h to 350h. [Reconciliation #414](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7933372664).
+
+[Draft #544](https://github.com/threeswordz/cinder-grind/pull/544) exact candidate `dd0330a437b25b5ca69148084e859e73c74512a3`, tree `981224319d550dc0e629be3f2cffeb3b62cead9d`: 16 paths, 140 exact changed-source pins, focused local 19/19 PASS; full candidate and native validation pending. XP retained allocation proof/cost holds, HR selected batch pin recovery, ACC05 source selection, ACC06/07 prior graph, ACC08 reproducible P&L export. No further retirement before integration. All operational grants, payable/posted accounting, human UAT and Production remain held.
+
 ## 21 Dec SGT — #542 exact full CI attempt 2 admitted
 
 **441.5h = 390.5 defined + 51 preserved contingency; new retirement 0h.** [Draft #542](https://github.com/threeswordz/cinder-grind/pull/542), exact `df0ec17cb47762a4b67409fe3c218650e029ed3f` / tree `5469a0a2e006de9453c995ce9f5efc1a17af9cdc`, exact focused 18/18 PASS, [full 50835396504 attempt 1](https://github.com/threeswordz/cinder-grind/actions/runs/50835396504/attempts/1) intentionally DRAFT_FOCUSED_ONLY at DEC-052 admission; [attempt 2](https://github.com/threeswordz/cinder-grind/actions/runs/50835396504/attempts/2) observed running via failed-job rerun, no duplicate full run. Native exact proof and full green pending, then ready, fresh independent DEC-022, trusted receipt, exact Owner authorization, DEC-053. D05 2h pending integration, 1.5h to 440. No Gemini or production. [Evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7917462107).
