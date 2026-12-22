@@ -32,7 +32,7 @@ const labels = {
     inactive: 'Inactive', history: 'Employment history', version: 'Version',
     form: 'Employment form', basis: 'Pay basis (no salary)', site: 'Work type',
     start: 'Start', end: 'End', project: 'Project ID', created: 'Recorded',
-    pageCount: 'Matching / loaded employees', search: 'Search this page by code, name or job', noMatch: 'No matching employees on this page.', next: 'Next page', previous: 'Previous page', reload: 'Refresh',
+    statusFilter:'Employee master status (this page)', allStatuses:'All statuses', pageCount: 'Matching / loaded employees', search: 'Search this page by code, name or job', noMatch: 'No matching employees on this page.', next: 'Next page', previous: 'Previous page', reload: 'Refresh',
     empty: 'No employee records in this page.', noHistory: 'No recorded employment history.',
     choose: 'Select an employee to view their recorded history.',
     unavailable: 'HR data is unavailable or your access has changed.',
@@ -46,7 +46,7 @@ const labels = {
     inactive: 'ไม่ใช้งาน', history: 'ประวัติการจ้างงาน', version: 'รุ่น',
     form: 'ประเภทการจ้าง', basis: 'เกณฑ์ค่าจ้าง (ไม่แสดงจำนวนเงิน)', site: 'ประเภทงาน',
     start: 'เริ่มต้น', end: 'สิ้นสุด', project: 'รหัสโครงการ', created: 'วันที่บันทึก',
-    pageCount: 'พนักงานที่ตรงกัน / ในหน้านี้', search: 'ค้นหาในหน้านี้ด้วยรหัส ชื่อ หรือตำแหน่ง', noMatch: 'ไม่พบพนักงานที่ตรงกันในหน้านี้', next: 'หน้าถัดไป', previous: 'หน้าก่อนหน้า', reload: 'รีเฟรช',
+    statusFilter:'สถานะทะเบียนพนักงาน (หน้านี้)', allStatuses:'ทุกสถานะ', pageCount: 'พนักงานที่ตรงกัน / ในหน้านี้', search: 'ค้นหาในหน้านี้ด้วยรหัส ชื่อ หรือตำแหน่ง', noMatch: 'ไม่พบพนักงานที่ตรงกันในหน้านี้', next: 'หน้าถัดไป', previous: 'หน้าก่อนหน้า', reload: 'รีเฟรช',
     empty: 'ไม่พบข้อมูลพนักงานในหน้านี้', noHistory: 'ยังไม่มีประวัติการจ้างงาน',
     choose: 'เลือกพนักงานเพื่อดูประวัติการจ้างงาน',
     unavailable: 'ไม่สามารถเข้าถึงข้อมูลฝ่ายบุคคลหรือสิทธิ์การเข้าถึงเปลี่ยนแปลง',
@@ -60,7 +60,7 @@ const labels = {
     inactive: '停用', history: '聘僱歷史', version: '版本',
     form: '聘僱形式', basis: '薪資類型（不顯示金額）', site: '工作類型',
     start: '開始', end: '結束', project: '專案代碼', created: '記錄日期',
-    pageCount: '符合／本頁員工數', search: '依編號、姓名或職稱搜尋本頁', noMatch: '本頁沒有符合的員工。', next: '下一頁', previous: '上一頁', reload: '重新整理',
+    statusFilter:'員工主檔狀態（本頁）', allStatuses:'所有狀態', pageCount: '符合／本頁員工數', search: '依編號、姓名或職稱搜尋本頁', noMatch: '本頁沒有符合的員工。', next: '下一頁', previous: '上一頁', reload: '重新整理',
     empty: '本頁沒有員工資料', noHistory: '尚無聘僱歷史',
     choose: '請選擇員工查看聘僱記錄',
     unavailable: '人事資料無法使用，或您的存取權限已變更',
@@ -79,6 +79,7 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
   const [language, setLanguage] = useState<Language>('en');
   const [requestedCompany, setRequestedCompany] = useState('');
   const [requestedEmployee, setRequestedEmployee] = useState('');
+  const [directoryStatus, setDirectoryStatus] = useState<'all'|'active'|'inactive'>('all');
   const [directorySearch, setDirectorySearch] = useState('');
   const [pageCursors, setPageCursors] = useState<string[]>(['']);
   const queryClient = useQueryClient();
@@ -101,7 +102,7 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
     retry: false, refetchOnWindowFocus: true, refetchInterval: 15000, gcTime: 0,
   });
   // A stale employee selection from a different Company/page is never reused.
-  const visibleEmployees = filterHrEmployeePage(employeesQuery.isSuccess ? employeesQuery.data.items : [], directorySearch);
+  const visibleEmployees = filterHrEmployeePage(employeesQuery.isSuccess ? employeesQuery.data.items : [], directorySearch, directoryStatus);
   const employeeId = selectedHrEmployee(requestedEmployee, visibleEmployees);
   const historyQuery = useQuery({
     queryKey: ['hr1-a', user.id, user.companyId, companyId, 'employment', employeeId],
@@ -113,6 +114,7 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
 
   const changeCompany = (id: string) => {
     setDirectorySearch('');
+    setDirectoryStatus('all');
     setRequestedEmployee('');
     setPageCursors(['']);
     setRequestedCompany(id);
@@ -121,6 +123,7 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
   };
   const movePage = (direction: 'next' | 'previous') => {
     setDirectorySearch('');
+    setDirectoryStatus('all');
     setRequestedEmployee('');
     setPageCursors(current => direction === 'previous'
       ? (current.length > 1 ? current.slice(0, -1) : current)
@@ -161,6 +164,7 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
             refreshAuthority={()=>{void Promise.all([companiesQuery.refetch(),employeesQuery.refetch()]);}}
             onCreated={() => {
               setDirectorySearch('');
+    setDirectoryStatus('all');
               setRequestedEmployee('');
               setPageCursors(['']);
               void queryClient.invalidateQueries({
@@ -179,6 +183,7 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
         <Paper variant="outlined">
           <Box sx={{ display: 'flex', justifyContent: 'flex-end', p: 1 }}>
             <TextField size="small" fullWidth label={t.search} value={directorySearch} disabled={!employeesQuery.isSuccess} inputProps={{maxLength:200}} onChange={event=>{setRequestedEmployee('');setDirectorySearch(event.target.value);}} />
+            <TextField select size="small" label={t.statusFilter} value={directoryStatus} disabled={!employeesQuery.isSuccess} sx={{minWidth:180}} onChange={event=>{setRequestedEmployee('');setDirectoryStatus(event.target.value as typeof directoryStatus);}}><MenuItem value="all">{t.allStatuses}</MenuItem><MenuItem value="active">{t.active}</MenuItem><MenuItem value="inactive">{t.inactive}</MenuItem></TextField>
             <Button onClick={() => void employeesQuery.refetch()} disabled={employeesQuery.isFetching}>{t.reload}</Button>
           </Box>
           {employeesQuery.isPending ? <Box sx={{ p: 2 }}><CircularProgress size={24}/></Box> :

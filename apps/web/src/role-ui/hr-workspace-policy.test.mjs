@@ -44,3 +44,12 @@ test('directory search filters only the current page and operational fields',()=
 });
 
 import '../hr/hr-employment-revision-draft.test.mjs';
+
+test('directory master status combines with search without inferring employment dates',()=>{
+ const page=[{id:'a',employeeCode:'A',employeeName:'Same',isActive:true},{id:'b',employeeCode:'B',employeeName:'Same',isActive:false},{id:'c',employeeCode:'C',employeeName:'Same'}];
+ assert.deepEqual(filterHrEmployeePage(page,'same','active').map(x=>x.id),['a']);
+ assert.deepEqual(filterHrEmployeePage(page,'same','inactive').map(x=>x.id),['b']);
+ assert.deepEqual(filterHrEmployeePage(page,'A','inactive').map(x=>x.id),['b']);
+ assert.deepEqual(filterHrEmployeePage(page,'C','active'),[]);
+ assert.equal(selectedHrEmployee('a',filterHrEmployeePage(page,'','inactive')),'');
+});

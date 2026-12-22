@@ -24,7 +24,7 @@ export function selectedHrEmployee(
 }
 
 /** Filter only the authorized, already loaded page; never search private fields. */
-export function filterHrEmployeePage<T extends {employeeCode:string;employeeName:string;jobTitle?:string|null}>(page:readonly T[], search:string):T[] {
+export function filterHrEmployeePage<T extends {employeeCode:string;employeeName:string;jobTitle?:string|null;isActive?:boolean}>(page:readonly T[], search:string, status:'all'|'active'|'inactive'='all'):T[] {
   const term=search.trim().normalize('NFC').toLowerCase();
-  return page.filter(row=>!term||[row.employeeCode,row.employeeName,row.jobTitle??''].some(value=>value.normalize('NFC').toLowerCase().includes(term)));
+  return page.filter(row=>(status==='all'||row.isActive===(status==='active'))&&(!term||[row.employeeCode,row.employeeName,row.jobTitle??''].some(value=>value.normalize('NFC').toLowerCase().includes(term))));
 }
