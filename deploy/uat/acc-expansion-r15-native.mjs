@@ -46,6 +46,7 @@ export async function run() {
   const {AppModule}=require('./dist/app.module.js');
   const {SessionService}=require('./dist/auth/session.service.js');
   const {FinanceService}=require('./dist/finance/finance.service.js');
+  const {PaymentService}=require('./dist/finance/payment.service.js');
   const {EquipmentService}=require('./dist/equipment/equipment.service.js');
   const {EquipmentAssetRegisterService}=require('./dist/equipment/equipment-asset-register.service.js');
   const {ApAccountingReadService}=require('./dist/accounting/ap-accounting-read.service.js');
@@ -166,6 +167,55 @@ export async function run() {
     assert.equal((await ap.read(maker.auth,a.id,invoice.id)).current.invoiceTotal,amount);
     assert.deepEqual(await census(),malformedBefore);
     console.log('ACC_R16_FOREIGN_AUDIT_ACTOR_DENIAL_PASS');
+    // Focused native exercise of concurrent split allocation through the
+    // canonical Payment writer (not the disposable GL service). Existing
+    // read-only checks above completed before creating these liabilities.
+    const payments=app.get(PaymentService);
+    const splitMaker=await actor(company,'splitmaker','SYN_SPLIT_MAKER',[
+      apView,'finance.supplier_invoice.create','finance.supplier_invoice.submit',
+      'finance.payment.view','finance.payment.create','finance.payment.edit','finance.payment.submit',
+    ],[a]);
+    const splitChecker=await actor(company,'splitchecker','FINANCE_MANAGER',[
+      'finance.payment.view','finance.payment.approve','finance.ap.view',
+    ],[a]);
+    const payWorkflow=await db.approvalWorkflow.create({data:{companyId:company.id,workflowCode:'SYN_SPLIT_PAY',workflowName:'Synthetic split approval',entityType:'PAYMENT'}});
+    const payStep=await db.approvalStep.create({data:{approvalWorkflowId:payWorkflow.id,stepNo:1,stepName:'Synthetic checker',requiredApprovals:1}});
+    await db.approvalStepRole.create({data:{approvalStepId:payStep.id,roleId:splitChecker.role.id}});
+    const ids=[];
+    for(let i=0;i<2;i++){
+      const row=await finance.createInvoice({auth:splitMaker.auth},a.id,{
+        supplierId:supplier.id,supplierReference:'SYN-SPLIT-'+i,invoiceDate:new Date('2026-01-02'),createKey:randomUUID(),
+        lines:[{description:'Synthetic split liability',amount:new Prisma.Decimal('20.00')}],
+      });
+      await finance.submit({auth:splitMaker.auth},row.id,workflow.workflowCode,randomUUID());
+      await finance.approve({auth:splitChecker.auth},row.id,randomUUID(),'Synthetic split source');
+      ids.push(row.id);
+    }
+    const targets=ids.sort().map(targetId=>({targetType:'SUPPLIER_INVOICE',targetId,amount:'12.00'}));
+    const input={direction:'OUTBOUND',supplierId:supplier.id,paymentDate:new Date('2026-01-02'),amount:new Prisma.Decimal('24.00')};
+    const cmds=[{...input,createKey:randomUUID()},{...input,createKey:randomUUID()}];
+    const send=(cmd,rows=targets,auth=splitMaker.auth,projectId=a.id)=>payments.createAllocatedSplit({auth},projectId,cmd,rows);
+    const results=await Promise.allSettled([send(cmds[0]),send(cmds[1],[...targets].reverse())]);
+    const winnerIndex=results.findIndex(r=>r.status==='fulfilled');
+    assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+    const winner=results[winnerIndex].value, loser=cmds[1-winnerIndex];
+    assert.equal(winner.state,'DRAFT'); assert.equal(winner.supplierAllocations.length,2);
+    assert.equal(await db.payment.count({where:{companyId:company.id}}),1);
+    assert.equal(await db.supplierPaymentAllocation.count({where:{supplierInvoiceId:{in:ids}}}),2);
+    assert.equal(await db.auditLog.count({where:{companyId:company.id,entityType:'PAYMENT',action:{in:['CREATE_DRAFT','ADD_ALLOCATION']}}}),3);
+    assert.equal((await send(cmds[winnerIndex],[...targets].reverse())).id,winner.id);
+    await assert.rejects(send(loser),denied('PAYMENT_TARGET_OUTSTANDING_EXCEEDED'));
+    await assert.rejects(send(cmds[winnerIndex],targets,splitMaker.auth,b.id),denied('PROJECT_ACCESS_DENIED'));
+    await assert.rejects(send(cmds[winnerIndex],targets,{...splitMaker.auth,permissions:splitMaker.auth.permissions.filter(p=>p!=='finance.payment.edit')}),denied('PERMISSION_DENIED'));
+    assert.equal(await db.payment.count({where:{companyId:company.id}}),1);
+    await payments.submit({auth:splitMaker.auth},winner.id,payWorkflow.workflowCode,randomUUID());
+    await payments.approve({auth:splitChecker.auth},winner.id,randomUUID(),'Synthetic reviewed split');
+    const balances=(await finance.accountsPayable(splitChecker.auth,a.id)).filter(r=>ids.includes(r.id));
+    assert.equal(balances.length,2);
+    for(const row of balances){assert.equal(row.allocatedAmount.toFixed(2),'12.00');assert.equal(row.outstandingAmount.toFixed(2),'8.00');}
+    assert.equal(await db.glJournal.count(),0);
+    console.log('ACC04_SPLIT_ALLOCATION_CONCURRENCY_NATIVE_PASS');
+
   } finally { await app.close(); }
   console.log('ACC_EXPANSION_R15_NATIVE_PASS');
 }

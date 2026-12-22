@@ -19,6 +19,7 @@ Development tracking only; the canonical rolling hours ledger remains on the des
 - [x] React workflow: select distinct current scoped sources and exact amounts, retain immutable draft/allocations/key across uncertain result, enforce existing create/edit/view requirements and reset on scope change.
 - [x] Local focused: 7/7 API normalization + UI selection/legacy transaction tests; 7/7 immutable creation custody tests (Node TS resolution for the historical JS import).
 - [x] Exact native Finance regression and Chromium journeys implemented and registered in existing suites; focused role UI glob includes split validation.
+- [x] Focused native concurrency scenario added to the registered disposable Accounting stage: competing splits, exactly one winner, unchanged retry, retained ceiling, permission and Project denial, approved AP balances and no GL effects.
 - [ ] Native PostgreSQL and real Chromium execution on an admitted exact candidate.
 - [ ] Ordinary branch CI compile/typecheck and focused tests.
 - [ ] Subsequent consolidated source, final exact full CI, independent DEC-022, exact Owner authorization and DEC-053 before any governed effort retirement.

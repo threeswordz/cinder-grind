@@ -955,6 +955,7 @@ const successorReviewBlobs = {
   'apps/web/src/role-ui/payment-split-draft-regression.test.mjs': 'cce4c8f439a5e28ac500a027ec994b8805d0952a',
   'deploy/uat/payment-r15-create-browser-fixture.tsx': '1128b71bcab60fd568a3094245874f6453d8b50f',
   'deploy/uat/payment-r15-create-browser.mjs': '7db5311c869fa2250e87d2ccda778c00e39128d6',
+  'deploy/uat/acc-expansion-r15-native.mjs': '0287e2489d8d8a32fa9b980d5b9af85b8c4b5231',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
