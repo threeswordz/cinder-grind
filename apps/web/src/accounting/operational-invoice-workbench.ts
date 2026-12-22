@@ -37,7 +37,7 @@ export function validateInvoicePreview(s:Selection,raw:unknown){
  });
  if(sum!==minor(raw.invoiceTotal))return hold();
  return Object.freeze({selection:Object.freeze({...s}),sourcePin:raw.sourcePin,reviewPin:raw.reviewPin,ruleDigest:raw.ruleDigest,periodId:raw.periodId,invoiceDate:raw.invoiceDate,
-  postingDate:raw.proposedPostingDate,total:raw.invoiceTotal,sourceAuthorization:raw.sourceAuthorization,sourceAuthorizationId:raw.sourceAuthorizationId,
+  postingDate:raw.proposedPostingDate,total:raw.invoiceTotal,sourceAuthorization:s.kind==='AP'?'AP_APPROVAL' as const:'AR_CONFIRMED_ISSUANCE' as const,sourceAuthorizationId:raw.sourceAuthorizationId,
   taxPolicyReference:raw.taxPolicyReference,debitAccountId:lines[0].accountId as string,creditAccountId:lines[1].accountId as string,items:Object.freeze(items)});
 }
 export type InvoiceReview=ReturnType<typeof validateInvoicePreview>;
