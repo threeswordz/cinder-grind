@@ -24,3 +24,14 @@ test('HTTP port pins current identity, exact recheck and noncacheable review-onl
  assert.equal(JSON.parse(calls[1].options.body).expectedReviewPin,preview.reviewPin);
  await assert.rejects(port({...scope,userId:id(9)},cmd),/HOLD/);assert.equal(calls.length,2);
 });
+
+test('multi-project close breakdown retains exact movement and outstanding member evidence',()=>{
+ const second={projectId:id(5),snapshotPin:'c'.repeat(64),approvedPayments:1,postedPayments:0,atomicBatches:0};
+ const multi={...preview,counts:{...preview.counts,projects:2,approvedPayments:3,unpostedPayments:1},projectReviews:[...preview.projectReviews,second],blockers:[...preview.blockers,'PAYMENT_POSTING_GAPS']};
+ const result=validateCloseReview(cmd,multi);
+ assert.deepEqual(result.projectReviews[1],second);
+ assert.equal(result.projectReviews[1].approvedPayments-result.projectReviews[1].postedPayments,1);
+ assert.equal(result.paymentMovement.inbound,'6.02');assert.equal(result.paymentMovement.outbound,'11.01');
+ assert.throws(()=>validateCloseReview(cmd,{...multi,projectReviews:[...preview.projectReviews,{...second,projectId:preview.projectReviews[0].projectId}]}),/HOLD/);
+ assert.throws(()=>validateCloseReview(cmd,{...multi,projectReviews:[...preview.projectReviews,{...second,approvedPayments:2}]}),/HOLD/);
+});
