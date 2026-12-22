@@ -529,7 +529,7 @@ export async function run() {
     console.log('ACC06_OPERATIONAL_ASSET_REVIEW_NATIVE_PASS');
 
     const payrollReader=await actor(company,'payrollreview','SYN_PAYROLL_REVIEW',[OPERATIONAL_PAYROLL_REVIEW,'hr.employment.view','projects.access_all'],[]);
-    const grant=await db.hrCompanyAccess.create({data:{companyId:company.id,userId:payrollReader.user.id,category:'employment',reasonCode:'DISPOSABLE_TEST',updatedByUserId:splitChecker.user.id}});
+    const grant=await db.hrCompanyAccess.create({data:{companyId:company.id,userId:payrollReader.user.id,category:'employment',reasonCode:'OWNER_APPROVED_SCOPE',updatedByUserId:splitChecker.user.id}});
     const {ApprovalService}=require('./dist/approval/approval.service.js'),approval=app.get(ApprovalService);
     const allowanceWorkflow=await db.approvalWorkflow.create({data:{companyId:company.id,workflowCode:'HR-R15-ALLOWANCE',workflowName:'Disposable allowance approval',entityType:'HR_PAYROLL_ALLOWANCE_SOURCE'}});
     const allowanceStep=await db.approvalStep.create({data:{approvalWorkflowId:allowanceWorkflow.id,stepNo:1,stepName:'Independent checker',requiredApprovals:1}});
@@ -563,7 +563,7 @@ export async function run() {
     await wire('reviews/payroll',payrollReader,{...payrollCommand,net:'100.00'},403);
     await wire('reviews/payroll',taxReader,payrollCommand,403);
     await wire('reviews/payroll',payrollReader,{...payrollCommand,companyId:foreign.id},403);
-    await db.hrCompanyAccess.update({where:{id:grant.id},data:{isActive:false,version:2}});
+    await db.hrCompanyAccess.update({where:{id:grant.id},data:{isActive:false,version:2,reasonCode:'ACCESS_REVOKED'}});
     await wire('reviews/payroll',payrollReader,{...payrollCommand,expectedReviewPin:payroll.reviewPin},403);
     await wire('reviews/payroll/post',payrollReader,payrollCommand,404);
     assert.equal(await db.glJournal.count(),3);assert.equal(await db.glJournalDraft.count(),0);
