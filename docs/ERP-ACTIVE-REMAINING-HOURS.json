@@ -7956,7 +7956,84 @@
         "previousHead": "80ed96b5143fedf7f72ca7c5eaf1d1c6f2300483",
         "filesChanged": 0,
         "provisionalRemainingHours": 428
-      }
+      },
+      "latestAccountingDevelopment": {
+        "date": "2026-12-22",
+        "timezone": "Asia/Singapore",
+        "status": "EXACT_FOCUSED_AND_AFFECTED_NATIVE_PASS_NOT_RELEASE_ADMITTED",
+        "branch": "v1.4-acc-consolidated-20261222",
+        "head": "06363fa842abf9e9091b6ac81683a1ce83c5b287",
+        "tree": "b2e5320e9fdba2c01b71aea440c414158e5755d9",
+        "parent": "89fd0d4efc450a8ed16f0b54dc7cdf5e8b5c6f1e",
+        "protectedMainSha": "5585496a4e426668a92686ddaa5ed7554488d61a",
+        "source": "https://github.com/threeswordz/cinder-grind/commit/06363fa842abf9e9091b6ac81683a1ce83c5b287",
+        "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7947019718",
+        "checklist": "https://github.com/threeswordz/cinder-grind/blob/06363fa842abf9e9091b6ac81683a1ce83c5b287/docs/ACC-CONSOLIDATED-DEVELOPMENT-CHECKLIST-2026-12-22.md",
+        "changedPaths": 14,
+        "sourceBlobPins": 14,
+        "sourceBlobPinMismatches": 0,
+        "validation": {
+          "local": "28/28 PASS Node 24.24.0; 9 backend policy, 4 settlement handoff, 5 invoice review, 10 workbench",
+          "focusedRun": 51032585304,
+          "focusedJob": 157560135419,
+          "focusedStatus": "PASS_ROLE_UI_164_OF_164_WITH_WORKSPACE_TYPECHECK_PRISMA_VALIDATE",
+          "focusedEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/51032585304/job/157560135419",
+          "affectedTransport": "28cbadde730a0d64cde0c04130d421927692c946",
+          "affectedRun": 51032647242,
+          "affectedJob": 157560346502,
+          "affectedEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/51032647242/job/157560346502",
+          "affectedStatus": "PASS_ACCOUNTING_AND_BILLING_CONSUMER_POSTGRESQL_17_11",
+          "freshMigrationsPerDb": 236,
+          "markers": [
+            "ACC01_SCOPED_RULE_REVIEW_QUEUE_NATIVE_PASS",
+            "ACC02_OPERATIONAL_AP_ACCRUAL_REVIEW_NATIVE_PASS",
+            "ACC03_OPERATIONAL_AR_ACCRUAL_REVIEW_NATIVE_PASS",
+            "ACC01_OPERATIONAL_GL_AP_AR_BATCH_ATOMIC_NATIVE_PASS",
+            "ACC08_OPERATIONAL_PAYMENT_HANDOFF_NATIVE_PASS",
+            "ACC04_SPLIT_ALLOCATION_CONCURRENCY_NATIVE_PASS"
+          ],
+          "fullSuiteExecuted": false,
+          "releaseAdmission": false
+        },
+        "governedRemainingHoursBefore": 435,
+        "governedRemainingHoursAfter": 435,
+        "governedRetirementHours": 0,
+        "governedDefinedHours": 384,
+        "governedAccountingBefore": 135,
+        "governedAccountingAfter": 135,
+        "protectedContingencyHours": 51,
+        "developmentAdjustedHoursBefore": 428,
+        "developmentAdjustedHoursAfter": 426.5,
+        "developmentAdjustedDefinedHours": 375.5,
+        "developmentAdjustedAccountingBefore": 128,
+        "developmentAdjustedAccountingAfter": 126.5,
+        "newProvisionalRemainingWorkEstimateReductionHours": 1.5,
+        "priorProvisionalHours": 7,
+        "totalProvisionalHours": 8.5,
+        "estimateConfidence": "PROVISIONAL_NOT_GOVERNED_RETIREMENT",
+        "provisionalBreakdown": [
+          {
+            "package": "ACC-01",
+            "hours": 0.5,
+            "basis": "New persistent scoped proposal review queue/discovery/recovery; native pagination and restricted credentials, no duplicate workbench credit"
+          },
+          {
+            "package": "ACC-02",
+            "hours": 0.5,
+            "basis": "Canonical approved AP source and item-total proposed gross journal/recheck, native source evidence"
+          },
+          {
+            "package": "ACC-03",
+            "hours": 0.5,
+            "basis": "Confirmed-issued AR source and item-total proposed gross review with selected audit corruption hold; shared projector credit counted once"
+          }
+        ],
+        "actualLoggedHumanHours": null,
+        "formalAcceptance": false,
+        "productionAuthorized": false,
+        "blockers": "Operational route/browser and protected writer admission, accountant-approved actual recognition date and mappings, statutory treatment, bank reconciliation/settlement, actual invoice posting, wider ACC05–08, exact consolidated CI, independent DEC022, exact Owner merge authorization, DEC053. No live rules or grants."
+      },
+      "developmentAdjustedHours": 426.5
     },
     "date": "2026-12-22",
     "timezone": "Asia/Singapore",
@@ -9291,7 +9368,10 @@
       "contingencyHours": 51,
       "newRetirementHours": 1.5,
       "source": "https://github.com/threeswordz/cinder-grind/actions/runs/51016969927",
-      "developmentAdjustedHours": 428
+      "developmentAdjustedHours": 426.5,
+      "developmentAdjustedBeforeHours": 428,
+      "developmentAdjustedSource": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7947019718",
+      "developmentAdjustedEstimateNote": "1.5h provisional distinct source/native-proven Accounting work, not governed retirement; latest integrated 435h unchanged."
     },
     "retirementBreakdown": [
       {

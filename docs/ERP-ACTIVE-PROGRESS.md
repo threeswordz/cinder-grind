@@ -1,5 +1,10 @@
 # Construction ERP — live countdown to 0 hours
 
+## 22 Dec SGT — Accounting batches 6–7 exact focused and native PASS
+
+**Governed 435h → 435h = 384h defined + entire 51h contingency; development-adjusted 428h → 426.5h = 375.5h defined + 51h.** Accounting governed 135h unchanged; development-adjusted 128h → 126.5h. Provisional residual estimates only: ACC-01 0.5h scoped rule queue (persistent credential-bound state-filtered pagination, React exact review recovery); ACC-02 0.5h native canonical AP source gross accrual review, ACC-03 0.5h confirmed issuance AR source gross accrual review plus selected-source corruption hold. Shared journal projector counted once. No earned governed retirement or formal acceptance. [Exact source 06363fa842abf9e9091b6ac81683a1ce83c5b287](https://github.com/threeswordz/cinder-grind/commit/06363fa842abf9e9091b6ac81683a1ce83c5b287), tree `b2e5320e9fdba2c01b71aea440c414158e5755d9`, 14/14 verified blobs. Node local 28/28; [focused CI 51032585304](https://github.com/threeswordz/cinder-grind/actions/runs/51032585304/job/157560135419) workspace typecheck/Prisma validate/164 role UI tests PASS; [affected native 51032647242](https://github.com/threeswordz/cinder-grind/actions/runs/51032647242/job/157560346502) PostgreSQL 17.11 two selected stages PASS, 236 migrations each, ACC01_SCOPED_RULE_REVIEW_QUEUE_NATIVE_PASS, ACC02_OPERATIONAL_AP_ACCRUAL_REVIEW_NATIVE_PASS, ACC03_OPERATIONAL_AR_ACCRUAL_REVIEW_NATIVE_PASS, retained payment atomic/split and ACC08 handoff markers. Full suite and release admission false. [#414 evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7947019718). Actual invoice posting, tax/mappings, rule/API/browser/protected-writer activation, bank/close and ACC05–08 remain held; full CI, independent DEC-022, exact Owner authorization and DEC-053 required. No production or grants.
+
+
 
 ## 22 Dec SGT — operational Accounting split draft developed; focused native/browser PASS, no release credit
 
