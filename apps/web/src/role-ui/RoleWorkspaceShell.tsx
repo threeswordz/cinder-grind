@@ -51,6 +51,7 @@ export function RoleWorkspaceShell({
   alerts?: (openModule: (key: string) => void) => ReactNode;
 }) {
   const [locale, setLocale] = useState<Locale>('en');
+  const [showAllModules, setShowAllModules] = useState(false);
   const [screen, setScreen] = useState<Screen>('home');
   const [mobileMenu, setMobileMenu] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState('');
@@ -81,6 +82,7 @@ export function RoleWorkspaceShell({
   useEffect(() => {
     clearRoleWorkspaceQueries(queryClient);
     setSelectedProjectId('');
+    setShowAllModules(false);
     setReadyQueryScope(activeQueryScope);
   }, [queryClient, activeQueryScope]);
 
@@ -246,7 +248,7 @@ export function RoleWorkspaceShell({
       <Typography variant="h6" lang={locale}>{t('shortcuts', 'Your workspaces')}</Typography>
       {sections.length === 0 ? <Alert severity="info" role="status" lang={locale}>{t('noModules', 'No application modules are available.')}</Alert> :
         <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(195px, 100%), 1fr))', gap: 2 }}>
-          {sections.slice(0, 8).map((section) => (
+          {(showAllModules ? sections : sections.slice(0, 8)).map((section) => (
             <Card variant="outlined" key={section.key}>
               <CardContent>
                 <Button onClick={() => openSection(section.key)} lang={labels[locale][section.key] ? locale : undefined} sx={{ textAlign: 'left', justifyContent: 'flex-start', overflowWrap: 'anywhere' }}>
@@ -256,6 +258,9 @@ export function RoleWorkspaceShell({
             </Card>
           ))}
         </Box>}
+      {sections.length > 8 && <Button variant="outlined" lang={locale} aria-expanded={showAllModules} onClick={()=>setShowAllModules(value=>!value)}>
+        {t(showAllModules?'showFewerModules':'showAllModules',showAllModules?'Show fewer modules':'Show all modules')} ({sections.length})
+      </Button>}
     </Stack>
   );
 
