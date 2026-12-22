@@ -152,6 +152,7 @@ const persistedJournalHold = (): never => { throw Error('SYNTHETIC_PERSISTED_SET
 async function readFencedPersistedSettlementJournalDraft(
   tx: Prisma.TransactionClient, auth: AuthenticatedUserContext, access: ProjectAccessService,
   pinned: Fixture, selectedPeriod: LedgerSelection, draftId: string,
+  custody?: Readonly<{makerUserId:string; version:number; commandPin:string}>,
 ) {
   const {companyId, paymentId} = pinned;
   const sourceEventKey = `SYNTHETIC:${paymentId}`;
@@ -178,7 +179,9 @@ async function readFencedPersistedSettlementJournalDraft(
   const evidence = audit?.newValues;
   if (posted || saves.length !== 1 || !audit || audit.actorUserId !== saved.makerUserId ||
       !evidence || typeof evidence !== 'object' || Array.isArray(evidence) ||
-      evidence.sourceEventKey !== sourceEventKey || evidence.version !== saved.version) {
+      evidence.sourceEventKey !== sourceEventKey || evidence.version !== saved.version ||
+      (custody !== undefined && (saved.makerUserId !== custody.makerUserId || saved.version !== custody.version ||
+        evidence.batchCommandPin !== custody.commandPin || Object.keys(evidence).length !== 3))) {
     return persistedJournalHold();
   }
   const lines = saved.lines.map<SyntheticSettlementJournalDraft['lines'][number]>((line, index) => {
@@ -326,9 +329,10 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
  * AP/AR source evidence. No caller-supplied journal amounts, no posting and
  * no bank clearance assertion. A stale source, scope, period or revision
  * aborts the entire batch including SAVE audit rows. Test-only composition. */
-export async function saveCurrentSyntheticSettlementJournalBatch(
+async function currentSyntheticSettlementJournalBatch(
   prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
   projectId: string, selection: LedgerSelection, entries: readonly SettlementDraftSave[],
+  expectedSaveReceiptPin?: string,
 ) {
   if (process.env.NODE_ENV !== 'test' || !uuid.test(projectId) ||
       !Array.isArray(entries) || entries.length < 1 || entries.length > maxBatchPayments) return saveBatchHold();
@@ -346,7 +350,8 @@ export async function saveCurrentSyntheticSettlementJournalBatch(
   }).sort((a,b)=>a.pinned.paymentId.localeCompare(b.pinned.paymentId));
   return withXpAuthorityRead(prisma,request,async scope => {
     const {tx,auth}=scope;
-    if (!auth.permissions.includes('accounting.synthetic.draft')) return saveBatchHold();
+    if (!auth.permissions.includes('accounting.synthetic.draft') ||
+        (expectedSaveReceiptPin !== undefined && !auth.permissions.includes('accounting.synthetic.view'))) return saveBatchHold();
     const commandPin=settlementBatchCommandPin(auth.companyId,auth.userId,projectId,selectedPeriod.periodId,selectedPeriod.fixturePostingDate,
       selected.map(({pinned,draftId,expectedVersion,expectedBoundaryReviewPin})=>({paymentId:pinned.paymentId,draftId,expectedVersion,expectedBoundaryReviewPin})));
     const sources=[];
@@ -358,27 +363,52 @@ export async function saveCurrentSyntheticSettlementJournalBatch(
     }
     const receipts=[];
     for (const {entry,draft,boundary} of sources) {
-      const ledger = new SyntheticLedgerService(prisma,new AuditService(prisma),{
-        companyId:auth.companyId,ruleRevisionId:boundary.ruleRevisionId,projectIds:[projectId],
-      });
-      const saved=await ledger.saveFencedDraft(scope,commandPin,{
-        draftId:entry.draftId,expectedVersion:entry.expectedVersion,
-        command:{sourceEventKey:'SYNTHETIC:'+entry.pinned.paymentId,
-          periodId:boundary.periodId,ruleRevisionId:boundary.ruleRevisionId,postingDate:boundary.fixturePostingDate,
-          lines:draft.lines.map(({accountId,projectId,side,amount})=>({accountId,projectId,side,amount}))},
-      });
-      // Latest retained revision, exact audit and source readback in this tx.
-      const readback=await readFencedPersistedSettlementJournalDraft(tx,auth,access,entry.pinned,selectedPeriod,saved.id);
-      if (readback.review.draftVersion!==saved.version || readback.draft.source.reviewPin!==draft.source.reviewPin) return saveBatchHold();
-      receipts.push({paymentId:entry.pinned.paymentId,draftId:saved.id,draftVersion:saved.version,reviewPin:readback.review.reviewPin});
+      if (expectedSaveReceiptPin === undefined) {
+        const ledger = new SyntheticLedgerService(prisma,new AuditService(prisma),{
+          companyId:auth.companyId,ruleRevisionId:boundary.ruleRevisionId,projectIds:[projectId],
+        });
+        await ledger.saveFencedDraft(scope,commandPin,{
+          draftId:entry.draftId,expectedVersion:entry.expectedVersion,
+          command:{sourceEventKey:'SYNTHETIC:'+entry.pinned.paymentId,
+            periodId:boundary.periodId,ruleRevisionId:boundary.ruleRevisionId,postingDate:boundary.fixturePostingDate,
+            lines:draft.lines.map(({accountId,projectId,side,amount})=>({accountId,projectId,side,amount}))},
+        });
+      }
+      // Recover only this exact batch's latest immutable member and SAVE
+      // audit. A single superseded/mismatched member withholds all receipts.
+      const readback=await readFencedPersistedSettlementJournalDraft(tx,auth,access,entry.pinned,selectedPeriod,entry.draftId,
+        {makerUserId:auth.userId,version:entry.expectedVersion+1,commandPin});
+      if (readback.draft.source.reviewPin!==draft.source.reviewPin) return saveBatchHold();
+      receipts.push({paymentId:entry.pinned.paymentId,draftId:entry.draftId,draftVersion:readback.review.draftVersion,reviewPin:readback.review.reviewPin});
     }
     const summary=reconcileSyntheticSettlementBatchAccounts(sources.map(s=>s.draft));
     const batchPin=createHash('sha256').update(JSON.stringify([
       'SYNTHETIC_SETTLEMENT_BATCH_SAVE_V2',commandPin,receipts,summary,
     ])).digest('hex');
-    return {state:'SYNTHETIC_SETTLEMENT_DRAFT_BATCH_SAVED' as const,reviewPin:batchPin,receipts,...summary,
+    if (expectedSaveReceiptPin !== undefined && batchPin !== expectedSaveReceiptPin) return saveBatchHold();
+    return {reviewPin:batchPin,receipts,...summary,
       bankSettlementVerified:false as const,postingAuthorized:false as const,journalPosted:false as const};
   });
+}
+
+export async function saveCurrentSyntheticSettlementJournalBatch(
+  prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
+  projectId: string, selection: LedgerSelection, entries: readonly SettlementDraftSave[],
+) {
+  const receipt=await currentSyntheticSettlementJournalBatch(prisma,access,request,projectId,selection,entries);
+  return {state:'SYNTHETIC_SETTLEMENT_DRAFT_BATCH_SAVED' as const,...receipt};
+}
+
+/** Recover the exact committed batch without repeating SAVE. The original
+ * source boundary, maker, command pin, current draft version and audit must
+ * still match. No claim of bank settlement or authorized posting. */
+export async function recoverCurrentSyntheticSettlementJournalBatch(
+  prisma: PrismaService, access: ProjectAccessService, request: AuthenticatedUserContext,
+  projectId: string, selection: LedgerSelection, entries: readonly SettlementDraftSave[], expectedSaveReceiptPin:string,
+) {
+  if(typeof expectedSaveReceiptPin!=='string'||!/^[a-f0-9]{64}$/.test(expectedSaveReceiptPin))return saveBatchHold();
+  const receipt=await currentSyntheticSettlementJournalBatch(prisma,access,request,projectId,selection,entries,expectedSaveReceiptPin);
+  return {state:'SYNTHETIC_SETTLEMENT_DRAFT_BATCH_RECOVERED' as const,...receipt,writeCount:0 as const};
 }
 
 /** Re-resolve current persisted sources and authorization; never accept a

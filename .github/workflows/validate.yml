@@ -406,6 +406,8 @@ jobs:
           node --test deploy/uat/acc-expansion-r7-canonical-read.test.mjs
           node --test apps/api/src/accounting/acc08-profit-loss-movements.test.mjs
           NODE_ENV=test node --test --test-concurrency=1 apps/api/dist/accounting/acc01-http.integration.spec.js
+          node --test apps/web/src/role-ui/acc08-profit-loss-csv.test.mjs
+          node deploy/uat/acc08-movement-browser.mjs
           bash deploy/uat/acc02-exact-synthetic-native-ci.sh
           bash deploy/uat/acc06-asset-period-native-ci.sh
           NODE_ENV=test node --test deploy/uat/tax-evidence.test.mjs

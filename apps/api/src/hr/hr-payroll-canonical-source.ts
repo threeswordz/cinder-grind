@@ -17,7 +17,7 @@ import {createHash} from 'node:crypto';
 import type {PrismaService} from '../prisma/prisma.service';
 import type {AuthenticatedUserContext} from '../auth/auth.types';
 import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
-import {saveReviewedJournalDrafts} from '../accounting/reviewed-journal-draft-save';
+import {saveReviewedJournalDrafts,readReviewedJournalDrafts} from '../accounting/reviewed-journal-draft-save';
 import type {DraftTarget,ReviewedLine} from '../accounting/reviewed-journal-draft-command';
 import {reconcileSyntheticPayrollLedgerReview,reconcileSyntheticPayrollStatementTotals,reconcileSyntheticPayrollOutputControls,type SyntheticPayrollStatementFixture,type SyntheticPayrollOutputControlFixture} from './hr-payroll-cost-rehearsal';
 import {readSyntheticPayrollGlReviewSource,type SyntheticPayrollGlSelection} from './hr-payroll-ledger-review-source';
@@ -223,6 +223,45 @@ export function createOwnedMonthlyAllowanceCalculation(
  });
 }
 
+/** Review only an explicit employee selection using one owned read-only
+ * snapshot. No roster completeness claim, payslip, payroll admission or
+ * transfer. A held/denied employee withholds the WHOLE aggregate. */
+export function createOwnedMonthlyAllowanceBatchCalculation(
+ client:Pick<PrismaClient,'$transaction'>,identity:string,crypto:HrPrivateCrypto,
+ authorizeCompany:(tx:Prisma.TransactionClient,actorId:string,scope:PayrollCompanyScope)=>Promise<boolean>,
+ authorizeEmployee:(tx:Prisma.TransactionClient,actorId:string,employee:PayrollRosterEmployee)=>Promise<boolean>,
+ authorizeMember:(tx:Prisma.TransactionClient,actorId:string,scope:CensusScope)=>Promise<boolean>,
+){
+ const run=ownedPayrollReadTransaction(client,identity);
+ const flags={calculationAdmission:false,exportAuthorized:false,postingAuthorized:false,operationalPayoutHistoryVerified:false,rosterCompletenessProven:false} as const;
+ const hold=()=>({state:'MONTHLY_ALLOWANCE_BATCH_HOLD' as const,reason:'MONTHLY_ALLOWANCE_BATCH_SELECTION_OR_SOURCE_HOLD',...flags});
+ return async(actorId:string,scope:PayrollCompanyScope,periodStart:string,employeeIds:readonly string[])=>{
+  if(!isCanonicalPayrollId(actorId)||!isCanonicalPayrollId(scope?.companyId)||!Array.isArray(employeeIds)||employeeIds.length<1||employeeIds.length>50)return hold();
+  const companyId=scope.companyId,ids=[...employeeIds];
+  if(!ids.every(isCanonicalPayrollId)||new Set(ids).size!==ids.length)return hold();
+  ids.sort();
+  let period:ReturnType<typeof confirmedPayrollPeriod>;
+  try{period=confirmedPayrollPeriod(periodStart);}catch{return hold();}
+  if(period.start!==periodStart||!period.scheduledPayDate.endsWith('-05'))return hold();
+  return run(async tx=>{
+   if(!await authorizeCompany(tx,actorId,{companyId}))return hold();
+   let total=0n;
+   const pins:string[][]=[];
+   for(const employeeId of ids){
+    const result=await readConfirmedMonthlyAllowanceSource(tx,{companyId,employeeId},periodStart,
+     member=>authorizeEmployee(tx,actorId,member),member=>authorizeMember(tx,actorId,member),crypto);
+    if(result.state!=='CONFIRMED_FIXED_MONTHLY_ALLOWANCES_CALCULATED'||!('sourcePin' in result)||
+       typeof result.sourcePin!=='string'||!/^[a-f0-9]{64}$/.test(result.sourcePin))return hold();
+    total+=BigInt(result.totalTHB.replace('.',''));
+    pins.push([employeeId,result.sourcePin]);
+   }
+   const batchPin=createHash('sha256').update(JSON.stringify(['HR04_ALLOWANCE_BATCH_REVIEW_V1',companyId,period,pins])).digest('hex');
+   return {state:'MONTHLY_ALLOWANCE_BATCH_REVIEWED' as const,period,selectedEmployeeCount:ids.length,
+    totalTHB:(total/100n).toString()+'.'+(total%100n).toString().padStart(2,'0'),batchPin,...flags};
+  });
+ };
+}
+
 type LedgerReview = Parameters<typeof reconcileSyntheticPayrollLedgerReview>;
 type LedgerReviewCommand = Readonly<{
  fixture: 'DISPOSABLE_PAYROLL_LEDGER_CUSTODY_ONLY';
@@ -316,9 +355,15 @@ async function readCurrentPayrollLedgerReview(tx:Prisma.TransactionClient,input:
 // Fixed test-only custody composition: live session/employee/GL draft
 // capability plus the owned R15 DB, canonical source and selected explicit
 // debit mapping are all re-admitted before any immutable draft is stored.
-export async function saveCurrentSyntheticPayrollJournalDraft(prisma:PrismaService,identity:string,request:AuthenticatedUserContext,
+function currentSyntheticPayrollJournalDraft(prisma:PrismaService,identity:string,request:AuthenticatedUserContext,
  input:LedgerReviewCommand,target:DraftTarget,expectedReviewPin:string,
- authorizeCompany:CompanyAuthorization,authorizeEmployee:EmployeeAuthorization,authorizeMember:MemberAuthorization){
+ authorizeCompany:CompanyAuthorization,authorizeEmployee:EmployeeAuthorization,authorizeMember:MemberAuthorization):ReturnType<typeof saveReviewedJournalDrafts>;
+function currentSyntheticPayrollJournalDraft(prisma:PrismaService,identity:string,request:AuthenticatedUserContext,
+ input:LedgerReviewCommand,target:DraftTarget,expectedReviewPin:string,
+ authorizeCompany:CompanyAuthorization,authorizeEmployee:EmployeeAuthorization,authorizeMember:MemberAuthorization,expectedCommandPin:string):ReturnType<typeof readReviewedJournalDrafts>;
+async function currentSyntheticPayrollJournalDraft(prisma:PrismaService,identity:string,request:AuthenticatedUserContext,
+ input:LedgerReviewCommand,target:DraftTarget,expectedReviewPin:string,
+ authorizeCompany:CompanyAuthorization,authorizeEmployee:EmployeeAuthorization,authorizeMember:MemberAuthorization,expectedCommandPin?:string){
  if(process.env.NODE_ENV!=='test'||!input||!target||!input.debitMappings||!/^[a-f0-9]{64}$/.test(expectedReviewPin))
   throw Error('ACC07_SYNTHETIC_PAYROLL_DRAFT_HOLD');
  const pinned=structuredClone({input,target});
@@ -337,9 +382,27 @@ export async function saveCurrentSyntheticPayrollJournalDraft(prisma:PrismaServi
    {periodId:selection.periodId,ruleId:selection.ruleId,accountId:command.ledger.balancingCredit.accountId,
     projectId:null,side:'CREDIT',amountTHB:command.ledger.balancingCredit.amountTHB},
   ];
-  return saveReviewedJournalDrafts(prisma,scope,'PAYROLL',review.reviewPin,command.periodStart,lines,[selection]);
+  return expectedCommandPin===undefined?
+   saveReviewedJournalDrafts(prisma,scope,'PAYROLL',review.reviewPin,command.periodStart,lines,[selection]):
+   readReviewedJournalDrafts(prisma,scope,'PAYROLL',review.reviewPin,command.periodStart,lines,[selection],expectedCommandPin);
  });
 }
+export function saveCurrentSyntheticPayrollJournalDraft(prisma:PrismaService,identity:string,request:AuthenticatedUserContext,
+ input:LedgerReviewCommand,target:DraftTarget,expectedReviewPin:string,
+ authorizeCompany:CompanyAuthorization,authorizeEmployee:EmployeeAuthorization,authorizeMember:MemberAuthorization){
+ return currentSyntheticPayrollJournalDraft(prisma,identity,request,input,target,expectedReviewPin,authorizeCompany,authorizeEmployee,authorizeMember);
+}
+
+/** Same-source, same-maker, no-write reconstruction of an exact payroll draft.
+ * Never restart SAVE after an ambiguous response; posting remains held. */
+export function recoverCurrentSyntheticPayrollJournalDraft(prisma:PrismaService,identity:string,request:AuthenticatedUserContext,
+ input:LedgerReviewCommand,target:DraftTarget,expectedReviewPin:string,
+ authorizeCompany:CompanyAuthorization,authorizeEmployee:EmployeeAuthorization,authorizeMember:MemberAuthorization,expectedCommandPin:string){
+ if(typeof expectedCommandPin!=='string'||!/^[a-f0-9]{64}$/.test(expectedCommandPin))
+  return Promise.reject(Error('SYNTHETIC_REVIEWED_DRAFT_READBACK_HOLD'));
+ return currentSyntheticPayrollJournalDraft(prisma,identity,request,input,target,expectedReviewPin,authorizeCompany,authorizeEmployee,authorizeMember,expectedCommandPin);
+}
+
 
 
 /** Owned synthetic review only. This does not admit the denied attendance

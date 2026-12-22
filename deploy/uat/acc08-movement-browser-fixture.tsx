@@ -12,10 +12,15 @@ const report={periodId:period,startDate,endDate,locked:false,syntheticOnly:true,
 const sealedJournal={id:id('8'),sourceEventKey:'SYNTHETIC:'+id('9'),postingDate:'2026-11-12',reversesJournalId:null,draftRevisionId:null};
 const fingerprint='a'.repeat(64),syntheticCsrf='synthetic-close-fixture';
 let actor='viewer',mode='normal',reportReads=0,writes=0,transportError='',release=null,client=null,mountId=0,denyMaster=false;
-let journalMismatch=false,closeMode='normal',closeReads=0,closedAt=null,lockCommits=0;
+let journalMismatch=false,closeMode='normal',closeReads=0,closedAt=null,lockCommits=0,pnlMode='normal',pnlReads=0;
 const lockBodies=[];
 const periodRow=()=>({id:period,companyId:company,startDate,endDate,closedAt});
-const currentReport=()=>({...report,locked:closedAt!==null});
+let withProfitLoss=false;
+const pnlRevenue={accountId:id('a'),accountCode:'SYN-REVENUE',accountName:'Synthetic revenue',accountType:'REVENUE',debit:'0.00',credit:'90.05',net:'-90.05'};
+const pnlExpense={accountId:id('b'),accountCode:'SYN-EXPENSE',accountName:'Synthetic expense',accountType:'EXPENSE',debit:'31.02',credit:'0.00',net:'31.02'};
+const currentReport=()=>withProfitLoss?{...report,locked:closedAt!==null,totalDebit:'132.09',totalCredit:'132.09',
+ rows:[{...report.rows[0],debit:'101.07',net:'101.07'},{...report.rows[1],credit:'42.04',net:'-42.04'},pnlRevenue,pnlExpense]}
+ :({...report,locked:closedAt!==null});
 const observation=()=>({periodId:period,evidenceFingerprint:fingerprint,syntheticOnly:true,locked:closedAt!==null,latestDraftCount:0,latestUnpostedDraftCount:0,sealedJournalCount:1,unsealedJournalCount:0,closeAuthorized:false,actualFinancialClose:false,writeCount:0,basis:'PERIOD_MOVEMENTS_ONLY',currencyCode:'THB',totalDebit:'11.02',totalCredit:'11.02',balanced:true});
 const downloads=[],blobs=new Map();
 const create=URL.createObjectURL.bind(URL),revoke=URL.revokeObjectURL.bind(URL);
@@ -51,6 +56,19 @@ window.fetch=async(url,options={})=>{
    return response(observation());
   }
   if(route==='/mapping')return response(null,404);
+  if(route==='/periods/'+period+'/financial-movements'){
+   pnlReads++;
+   const m=pnlMode;pnlMode='normal';
+   if(m==='deny')return response(null,403);
+   if(m==='hold')await new Promise(resolve=>{release=resolve;});
+   const balance=currentReport();
+   const {rows,totalDebit,totalCredit,balanced,...meta}=balance;
+   const classified=rows.filter(r=>['REVENUE','EXPENSE'].includes(r.accountType)).map(({net,...r})=>({...r,movement:r.accountType==='REVENUE'?r.credit:r.debit}));
+   const source={balance,profitLoss:{...meta,reportType:'PROFIT_LOSS_MOVEMENTS_ONLY',rows:classified,sourceTotalDebit:totalDebit,sourceTotalCredit:totalCredit,
+    classifiedDebit:withProfitLoss?'31.02':'0.00',classifiedCredit:withProfitLoss?'90.05':'0.00',otherDebit:withProfitLoss?'101.07':totalDebit,otherCredit:withProfitLoss?'42.04':totalCredit,
+    revenueMovement:withProfitLoss?'90.05':'0.00',expenseMovement:withProfitLoss?'31.02':'0.00',netIncomeMovement:m==='malformed'?'0.01':withProfitLoss?'59.03':'0.00'}};
+   return response(source);
+  }
   if(route==='/periods/'+period+'/trial-balance-export'){
    reportReads++;
    const m=mode;mode='normal';
@@ -86,8 +104,8 @@ window.__acc01={mount,activeLabel:'',activeIndex:0,locationOf,
  buttonEnabled:label=>buttons(label).some(el=>!el.disabled&&el.getAttribute('aria-disabled')!=='true'),
  selectText:(label,index=0)=>norm(byLabel(label)[index]?.textContent),
  table:()=>[...document.querySelectorAll('tbody tr')].map(r=>[...r.querySelectorAll('td')].map(c=>norm(c.textContent))),
- state:()=>structuredClone({downloads,reportReads,writes,transportError,pending:!!release,closeReads,lockBodies,closedAt,lockCommits}),
+ state:()=>structuredClone({downloads,reportReads,writes,transportError,pending:!!release,pnlReads,closeReads,lockBodies,closedAt,lockCommits}),
  journalMismatch:v=>{journalMismatch=v;},closeMode:v=>{closeMode=v;},
- mode:v=>{mode=v;},denyMaster:v=>{denyMaster=v;},release:()=>{const fn=release;release=null;fn?.();},
+ profitLossFixture:v=>{withProfitLoss=v;},pnlMode:v=>{pnlMode=v;},mode:v=>{mode=v;},denyMaster:v=>{denyMaster=v;},release:()=>{const fn=release;release=null;fn?.();},
  diagnostics:()=>({actor,transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client?.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
 mount('viewer');

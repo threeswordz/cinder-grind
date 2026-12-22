@@ -1,5 +1,18 @@
 export type Acc01Locale='en'|'th'|'zh-TW';
 const labels={
+ "Period profit and loss movements — THB":{"th":"ความเคลื่อนไหวกำไรขาดทุนในงวด — THB","zh-TW":"期間損益異動 — THB"},
+ "Sealed synthetic movements only; not a statutory profit and loss statement.":{"th":"เฉพาะความเคลื่อนไหวทดสอบที่ปิดผนึกแล้ว ไม่ใช่งบกำไรขาดทุนตามกฎหมาย","zh-TW":"僅限已封存的測試異動，非法定損益表。"},
+ "Load reconciled profit and loss":{"th":"เรียกดูการกระทบยอดกำไรขาดทุน","zh-TW":"載入已調節的損益"},
+ "Profit and loss reconciliation unavailable.":{"th":"ไม่สามารถกระทบยอดกำไรขาดทุนได้","zh-TW":"無法取得損益調節結果。"},
+ "Signed movement":{"th":"ความเคลื่อนไหวสุทธิ","zh-TW":"帶正負號的異動"},
+ "No revenue or expense movement in this scope and period.":{"th":"ไม่มีความเคลื่อนไหวรายได้หรือค่าใช้จ่ายในขอบเขตและงวดนี้","zh-TW":"此範圍及期間無收入或費用異動。"},
+ "Revenue movement":{"th":"ความเคลื่อนไหวรายได้","zh-TW":"收入異動"},
+ "Expense movement":{"th":"ความเคลื่อนไหวค่าใช้จ่าย","zh-TW":"費用異動"},
+ "Net income movement":{"th":"ความเคลื่อนไหวกำไรสุทธิ","zh-TW":"淨利異動"},
+ "Same-snapshot source reconciliation":{"th":"กระทบยอดข้อมูลต้นทางจากภาพข้อมูลเดียวกัน","zh-TW":"同一快照來源調節"},
+ "Profit and loss accounts":{"th":"บัญชีกำไรขาดทุน","zh-TW":"損益科目"},
+ "Other accounts":{"th":"บัญชีอื่น","zh-TW":"其他科目"},
+ "Export reconciled profit and loss CSV":{"th":"ส่งออก CSV กำไรขาดทุนที่กระทบยอดแล้ว","zh-TW":"匯出已調節損益 CSV"},
  "Synthetic close observations":{"th":"ข้อมูลตรวจสอบการปิดรอบบัญชีทดสอบ","zh-TW":"測試結帳檢查資訊"},
  "Technical observations only. No accountant acceptance or authorization to close.":{"th":"ข้อมูลตรวจสอบทางเทคนิคเท่านั้น ไม่ใช่การรับรองจากนักบัญชีหรืออนุมัติให้ปิดรอบบัญชี","zh-TW":"僅供技術檢查，不代表會計人員驗收或結帳授權。"},
  "Check close observations":{"th":"ตรวจสอบข้อมูลการปิดรอบบัญชี","zh-TW":"檢查結帳資訊"},

@@ -391,6 +391,20 @@ export class SyntheticLedgerService {
     locked:period.closedAt!==null,syntheticOnly:true,...trialBalanceExport(companyId,lines,accounts)};
   });
  }
+ /** Both statements use one authorized Serializable read, not two requests
+  * which could straddle a posting or reversal. Legacy contracts stay intact. */
+ async financialMovements(supplied:AuthenticatedUserContext,periodId:string){
+  input.uuid(periodId);
+  return this.transaction(async tx=>{
+   const {companyId,period,lines}=await this.readPeriodMovements(tx,supplied,periodId);
+   const ids=[...new Set(lines.flatMap(j=>j.map(l=>l.accountId)))];
+   if(ids.length>1000)throw conflict();
+   const accounts=await tx.glAccount.findMany({where:{companyId,id:{in:ids}},select:{id:true,companyId:true,code:true,name:true,accountType:true}});
+   if(accounts.length!==ids.length)throw conflict();
+   const meta={periodId:period.id,startDate:period.startDate.toISOString().slice(0,10),endDate:period.endDate.toISOString().slice(0,10),locked:period.closedAt!==null,syntheticOnly:true as const};
+   try{return {balance:{...meta,...trialBalanceExport(companyId,lines,accounts)},profitLoss:{...meta,...profitLossMovementExport(companyId,lines,accounts)}};}catch{throw conflict();}
+  });
+ }
  // Same read-only sealed movement snapshot and synthetic Company scope as
  // balanceExport. A separate route leaves the established strict export and
  // close-preflight contracts unchanged; no new permission or close action.

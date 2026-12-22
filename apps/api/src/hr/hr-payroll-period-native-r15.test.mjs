@@ -22,12 +22,12 @@ const {
  createOwnedCompanyPeriodPayrollReadinessWorkflow:create,
  createOwnedCompanyPayrollAttendanceHoldReview,
  createOwnedCompanyPayrollLedgerReview,
- saveCurrentSyntheticPayrollJournalDraft,
- createOwnedMonthlyAllowanceCalculation,
+ saveCurrentSyntheticPayrollJournalDraft,recoverCurrentSyntheticPayrollJournalDraft,
+ createOwnedMonthlyAllowanceCalculation,createOwnedMonthlyAllowanceBatchCalculation,
  readSyntheticCompanyPayrollPeriodSources,
 }=require('./dist/hr/hr-payroll-canonical-source.js');
 const {HrPrivateCrypto}=require('./dist/hr/hr-private-crypto.js');
-const {createOwnedMonthlyAllowanceAuthoring}=require('./dist/hr/hr-payroll-allowance-authoring.js');
+const {createOwnedMonthlyAllowanceAuthoring,createOwnedMonthlyAllowanceBatchAuthoring}=require('./dist/hr/hr-payroll-allowance-authoring.js');
 const {ApprovalService}=require('./dist/approval/approval.service.js');
 const {readSyntheticTcjCalendar}=require('./dist/hr/hr-payroll-tcj-calendar.js');
 const {reconcileSyntheticPayrollCostAttributions,reconcileSyntheticPayrollLedgerReview,rehearseSyntheticPayrollCostSources}=require('./dist/hr/hr-payroll-cost-rehearsal.js');
@@ -147,11 +147,11 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   const selected={companyId:f.company.id,employeeId:f.attendance.id};
   const payPeriod='2026-11-16';
   assert.equal((await allowance(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
-  const seedSource=async(target,version,position,priorPayouts=[],approve=true,historyComplete=true,scheduledPayDate='2026-12-05')=>db.$transaction(async tx=>{
+  const seedSource=async(target,version,position,priorPayouts=[],approve=true,historyComplete=true,scheduledPayDate='2026-12-05',workflowCode='HR-R15-ALLOWANCE',earnedMonth='2026-11')=>db.$transaction(async tx=>{
     await admit(tx);
     const service=new ApprovalService(db);
-    const workflow=await tx.approvalWorkflow.upsert({where:{companyId_workflowCode:{companyId:f.company.id,workflowCode:'HR-R15-ALLOWANCE'}},
-      create:{companyId:f.company.id,workflowCode:'HR-R15-ALLOWANCE',entityType:'HR_PAYROLL_ALLOWANCE_SOURCE',workflowName:'Disposable only',
+    const workflow=await tx.approvalWorkflow.upsert({where:{companyId_workflowCode:{companyId:f.company.id,workflowCode}},
+      create:{companyId:f.company.id,workflowCode,entityType:'HR_PAYROLL_ALLOWANCE_SOURCE',workflowName:'Disposable only',
         steps:{create:[{stepNo:1,stepName:'Independent fixture approval',requiredApprovals:1,stepRoles:{create:[{roleId:(await tx.userRole.findFirstOrThrow({where:{userId:f.checker.id}})).roleId}]}}]}},
       update:{}});
     const sourceId=randomUUID(),instance=await service.start({companyId:f.company.id,workflowCode:workflow.workflowCode,
@@ -164,7 +164,7 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
     await tx.$executeRaw`INSERT INTO public.hr_payroll_allowance_sources
       (id,company_id,employee_id,employment_revision_id,approval_instance_id,maker_user_id,version,earned_month,scheduled_pay_date,effective_from,ciphertext)
       VALUES(${sourceId}::uuid,${f.company.id}::uuid,${target.id}::uuid,${target.revisionId}::uuid,${instance.id}::uuid,
-      ${f.actor.id}::uuid,${version},'2026-11-01'::date,${scheduledPayDate}::date,'2026-11-01'::date,${ciphertext})`;
+      ${f.actor.id}::uuid,${version},${earnedMonth+'-01'}::date,${scheduledPayDate}::date,${earnedMonth+'-01'}::date,${ciphertext})`;
     if(approve)await service.approve(instance.id,{companyId:f.company.id,userId:f.checker.id,roleCodes:['HR_R15_SYNTHETIC_CHECKER'],permissions:[]},f.actor.id,'Disposable allowance approval',undefined,tx);
     return {sourceId,approvalId:instance.id};
   },{isolationLevel:'Serializable'});
@@ -231,6 +231,51 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   const wrongKey=new HrPrivateCrypto(()=>({HR_PRIVATE_KEYS:JSON.stringify({fixture:randomBytes(32).toString('base64')}),HR_PRIVATE_ACTIVE_KEY_ID:'fixture'}));
   const wrong=createOwnedMonthlyAllowanceCalculation(db,identity,wrongKey,company,employee,member);
   assert.equal((await wrong(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD');
+  // Multi-employee October authoring is a single transaction with individual
+  // approvals. Rotate the active encryption key while retaining the former key.
+  const rotatedRoot=randomBytes(32).toString('base64');
+  const rotatedCrypto=new HrPrivateCrypto(()=>({HR_PRIVATE_KEYS:JSON.stringify({fixture:privateRoot,rotated:rotatedRoot}),HR_PRIVATE_ACTIVE_KEY_ID:'rotated'}));
+  const batchAuthor=createOwnedMonthlyAllowanceBatchAuthoring(db,identity,rotatedCrypto,allowanceService,{company,employee,member});
+  const october=target=>({...authorCommand(target),earnedMonth:'2026-10',scheduledPayDate:'2026-11-05',effectiveFrom:'2026-10-01'});
+  const octoberCommands=[october(f.attendance),october(f.leave)].sort((a,b)=>a.employeeId.localeCompare(b.employeeId));
+  const batch=commands=>({fixture:'DISPOSABLE_HR_ALLOWANCE_BATCH_AUTHORING_ONLY',commands});
+  const preBatch=await allowanceState();
+  await assert.rejects(batchAuthor(batch([octoberCommands[0],octoberCommands[0]])),/HR_ALLOWANCE_AUTHORING_BATCH_HOLD/);
+  await assert.rejects(batchAuthor(batch([octoberCommands[0],{...octoberCommands[1],companyId:randomUUID()}])),/HR_ALLOWANCE_AUTHORING_BATCH_HOLD/);
+  denied=octoberCommands[1].employeeId;
+  await assert.rejects(batchAuthor(batch(octoberCommands)),/HR_ALLOWANCE_AUTHORING_DENIED/);
+  denied=null;
+  assert.deepEqual(await allowanceState(),preBatch,'Second employee denial rolled back first source and approval');
+  const submittedBatch=await batchAuthor(batch([...octoberCommands].reverse()));
+  assert.equal(submittedBatch.state,'MONTHLY_ALLOWANCE_BATCH_SUBMITTED');assert.equal(submittedBatch.postingAuthorized,false);
+  assert.deepEqual(submittedBatch.sources.map(r=>r.employeeId),octoberCommands.map(c=>c.employeeId));
+  assert.deepEqual(await allowanceState(),{source:preBatch.source+2,approval:preBatch.approval+2,action:preBatch.action});
+  for(const receipt of submittedBatch.sources)await approveAllowance(receipt,f.checker.id);
+  const rotatedAllowance=createOwnedMonthlyAllowanceCalculation(db,identity,rotatedCrypto,company,employee,member);
+  assert.deepEqual(await rotatedAllowance(f.actor.id,selected,payPeriod),computed,'Retained old key remains readable after rotation');
+  const octoberComputed=await rotatedAllowance(f.actor.id,selected,'2026-10-16');
+  assert.equal(octoberComputed.totalTHB,'900.00');
+  assert.equal((await allowance(f.actor.id,selected,'2026-10-16')).reason,'MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD','Old keyring cannot decrypt newly rotated source');
+  const reviewBatch=createOwnedMonthlyAllowanceBatchCalculation(db,identity,rotatedCrypto,company,employee,member);
+  const selectedIds=octoberCommands.map(c=>c.employeeId);
+  const OctoberBatch=await reviewBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',selectedIds);
+  assert.equal(OctoberBatch.state,'MONTHLY_ALLOWANCE_BATCH_REVIEWED');
+  assert.equal(OctoberBatch.totalTHB,'1800.00');assert.equal(OctoberBatch.selectedEmployeeCount,2);
+  assert.equal(OctoberBatch.postingAuthorized,false);assert.equal(OctoberBatch.rosterCompletenessProven,false);
+  assert.doesNotMatch(JSON.stringify(OctoberBatch),/PICKUP_DRIVER|reviewed opening|sourceId|employeeId/);
+  assert.deepEqual(await reviewBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',[...selectedIds].reverse()),OctoberBatch);
+  denied=selectedIds[1];
+  assert.equal((await reviewBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',selectedIds)).state,'MONTHLY_ALLOWANCE_BATCH_HOLD');
+  denied=null;
+  for(const ids of [[selectedIds[0],selectedIds[0]],[selectedIds[0],randomUUID()],[]]){
+   const held=await reviewBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',ids);
+   assert.equal(held.state,'MONTHLY_ALLOWANCE_BATCH_HOLD');assert.equal(held.totalTHB,undefined);
+  }
+  assert.equal((await reviewBatch(f.outsider.id,{companyId:f.company.id},'2026-10-16',selectedIds)).state,'MONTHLY_ALLOWANCE_BATCH_HOLD');
+  const postBatch=await allowanceState();
+  await assert.rejects(batchAuthor(batch(octoberCommands)),/HR_ALLOWANCE_AUTHORING_DUPLICATE_HOLD/);
+  assert.deepEqual(await allowanceState(),postBatch);
+  console.log('HR_DEC049_ATOMIC_BATCH_AUTHORING_NATIVE_PASS');
   if(upgradeProof){
    const cid=process.env.HR_ALLOWANCE_CI_CONTAINER??'';
    assert.match(cid,/^[a-f0-9]{64}$/);
@@ -257,6 +302,11 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
     assert.deepEqual(await captureAllowanceSnapshot(recoveredDb,recoveredAdmit),original,'Restored historical or encrypted source fingerprint drift');
     const recover=createOwnedMonthlyAllowanceCalculation(recoveredDb,recoveredIdentity,allowanceCrypto,company,employee,member);
     assert.deepEqual(await recover(f.actor.id,selected,payPeriod),computed);
+    const recoverRotated=createOwnedMonthlyAllowanceCalculation(recoveredDb,recoveredIdentity,rotatedCrypto,company,employee,member);
+    assert.deepEqual(await recoverRotated(f.actor.id,selected,payPeriod),computed);
+    assert.deepEqual(await recoverRotated(f.actor.id,selected,'2026-10-16'),octoberComputed);
+    const recoverBatch=createOwnedMonthlyAllowanceBatchCalculation(recoveredDb,recoveredIdentity,rotatedCrypto,company,employee,member);
+    assert.deepEqual(await recoverBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',selectedIds),OctoberBatch);
     const recoverWrong=createOwnedMonthlyAllowanceCalculation(recoveredDb,recoveredIdentity,wrongKey,company,employee,member);
     assert.equal((await recoverWrong(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD');
     assert.equal((await recover(f.outsider.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_DENIED');
@@ -284,6 +334,10 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   // ambiguity, not a silent override or second payout.
   await seedSource(f.attendance,2,'FOREMAN',[],false);
   assert.equal((await allowance(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
+  // An approved instance of the same entity type is not interchangeable with
+  // the designated allowance workflow, even with valid ciphertext and checker.
+  await seedSource(f.attendance,1,'PICKUP_DRIVER',[],true,true,'2026-10-05','HR-R15-ALLOWANCE-OTHER','2026-09');
+  assert.equal((await allowance(f.actor.id,selected,'2026-09-16')).reason,'MONTHLY_ALLOWANCE_EXACT_RETAINED_SOURCE_REQUIRED');
   console.log('HR_DEC049_OWNED_AUTHORING_NATIVE_PASS');
   console.log('HR_DEC049_RETAINED_ALLOWANCE_NATIVE_PASS');
   const readCostInputs=()=>db.$transaction(async tx=>{
@@ -461,6 +515,19 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   assert.equal(await db.glJournalDraft.count({where:{companyId:f.company.id}}),0);assert.equal(await draftAuditCount(),priorDraftAudits);
   const savedPayroll=await savePayroll();
   assert.equal(savedPayroll.receipts.length,1);assert.equal(savedPayroll.journalPosted,false);
+  const recoverPayroll=(input=mappedCommand,target=draftTarget,pin=mappedReview.reviewPin,commandPin=savedPayroll.commandPin,auth=draftAuth)=>
+   recoverCurrentSyntheticPayrollJournalDraft(db,identity,auth,input,target,pin,company,employee,member,commandPin);
+  const recoveredPayroll=await recoverPayroll();
+  assert.deepEqual(recoveredPayroll,{state:'SYNTHETIC_REVIEWED_JOURNAL_DRAFTS_RECOVERED',
+   reviewPin:mappedReview.reviewPin,commandPin:savedPayroll.commandPin,receipts:savedPayroll.receipts,
+   debitSatang:'12001',creditSatang:'12001',writeCount:0,postingAuthorized:false,journalPosted:false});
+  await assert.rejects(recoverPayroll(mappedCommand,draftTarget,mappedReview.reviewPin,'0'.repeat(64)));
+  await assert.rejects(recoverPayroll(mappedCommand,{...draftTarget,draftId:randomUUID()}));
+  await assert.rejects(recoverPayroll(mappedCommand,draftTarget,'0'.repeat(64)));
+  await assert.rejects(recoverPayroll(mappedCommand,draftTarget,mappedReview.reviewPin,savedPayroll.commandPin,{...draftAuth,companyId:f.foreign.id}));
+  assert.equal(await draftAuditCount(),priorDraftAudits+1);
+  assert.equal(await db.glJournalDraft.count({where:{companyId:f.company.id}}),1);
+  assert.equal(await db.glJournal.count({where:{companyId:f.company.id}}),0);
   assert.deepEqual(await savePayroll({...mappedCommand,debitMappings:debitMappings.toReversed(),
    ledger:{...mappedCommand.ledger,debitLines:mappedCommand.ledger.debitLines.toReversed()}}),savedPayroll);
   await assert.rejects(savePayroll(mappedCommand,{...draftTarget,draftId:randomUUID()}));
@@ -501,6 +568,14 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   console.log('ACC07_PERSISTED_UNMAPPED_COST_NATIVE_DENIAL_PASS');
   const correctedPayroll=await savePayroll(projectCommand,payrollReplacement,projectReview.reviewPin);
   assert.equal(correctedPayroll.receipts[0].version,2);assert.equal(correctedPayroll.journalPosted,false);
+  const recoveredCorrection=await recoverPayroll(projectCommand,payrollReplacement,projectReview.reviewPin,correctedPayroll.commandPin);
+  assert.deepEqual(recoveredCorrection,{state:'SYNTHETIC_REVIEWED_JOURNAL_DRAFTS_RECOVERED',
+   reviewPin:projectReview.reviewPin,commandPin:correctedPayroll.commandPin,receipts:correctedPayroll.receipts,
+   debitSatang:'13235',creditSatang:'13235',writeCount:0,postingAuthorized:false,journalPosted:false});
+  await assert.rejects(recoverPayroll()); // superseded draft cannot be recovered as latest
+  await assert.rejects(recoverPayroll(projectCommand,{...payrollReplacement,previous:{...payrollReplacement.previous,commandPin:'0'.repeat(64)}},projectReview.reviewPin,correctedPayroll.commandPin));
+  for(const privateId of [f.attendance.id,f.ot.id,f.pin.lineId,f.officePin.lineId])assert.ok(!JSON.stringify(recoveredCorrection).includes(privateId));
+  assert.equal(await draftAuditCount(),priorDraftAudits+2);
   assert.deepEqual(await savePayroll(projectCommand,payrollReplacement,projectReview.reviewPin),correctedPayroll);
   const comparison=correctedPayroll.correctionEvidence;
   assert.equal(comparison?.state,'UNPOSTED_DRAFT_COMPARISON_ONLY');assert.equal(comparison.corrections.length,1);
@@ -525,6 +600,8 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   for(const privateId of [f.attendance.id,f.ot.id,f.pin.lineId,f.officePin.lineId])assert.ok(!JSON.stringify(newDraft.lines).includes(privateId));
   await assert.rejects(savePayroll()); // superseded original
   await db.projectMember.update({where:{id:projectMember.id},data:{isActive:false}});
+  await assert.rejects(recoverPayroll(projectCommand,payrollReplacement,projectReview.reviewPin,correctedPayroll.commandPin));
+  console.log('ACC07_EXACT_PAYROLL_DRAFT_READBACK_NATIVE_PASS');
   await assert.rejects(savePayroll(projectCommand,payrollReplacement,projectReview.reviewPin)); // revoked scope, even on replay
   // Dropping a former project's line must not bypass current authority over
   // that prior version or surface its offset through a fresh correction receipt.

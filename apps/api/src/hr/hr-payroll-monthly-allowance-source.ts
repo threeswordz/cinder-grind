@@ -63,7 +63,7 @@ export async function readConfirmedMonthlyAllowanceSource(
   JOIN public.hr_employments h ON h.id=r.employment_id AND h.company_id=s.company_id AND h.employee_id=s.employee_id
   JOIN public.approval_instances a ON a.id=s.approval_instance_id AND a.company_id=s.company_id
     AND a.entity_type='HR_PAYROLL_ALLOWANCE_SOURCE' AND a.entity_id=s.id
-  JOIN public.approval_workflows w ON w.id=a.approval_workflow_id AND w.company_id=s.company_id AND w.entity_type=a.entity_type
+  JOIN public.approval_workflows w ON w.id=a.approval_workflow_id AND w.company_id=s.company_id AND w.entity_type=a.entity_type AND w.workflow_code='HR-R15-ALLOWANCE'
   WHERE s.company_id=${companyId}::uuid AND s.employee_id=${employeeId}::uuid
     AND s.id=${candidates[0]!.id}::uuid
   ORDER BY s.id LIMIT 2
