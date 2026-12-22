@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {pinRuleProposal,pinRuleApproval,validateRuleReview,validateRuleReceipt,validateRuleApproval,ruleCapabilities,blankRuleFields} from '../accounting/operational-gl-rule-workbench.ts';
+import {ruleFieldErrors,pinRuleProposal,pinRuleApproval,validateRuleReview,validateRuleReceipt,validateRuleApproval,ruleCapabilities,blankRuleFields} from '../accounting/operational-gl-rule-workbench.ts';
 const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
 const scope={companyId:id(1),projectId:id(2),userId:id(3)};
 const account=n=>({id:id(n),companyId:scope.companyId,code:'A'+n,name:'Account '+n,isActive:true});
@@ -36,4 +36,25 @@ test('prepare, review and approve grants are separate, never inferred from admin
  assert.deepEqual(ruleCapabilities(['ADMIN','accounting.operational.rule.approve']),{prepare:false,review:false,approve:false});
  assert.equal(ruleCapabilities(['accounting.operational.rule.prepare']).prepare,true);
  assert.equal(ruleCapabilities(['accounting.operational.rule.review','accounting.operational.rule.approve']).approve,true);
+});
+
+test('field feedback identifies invalid proposal inputs and clears on correction',()=>{
+ assert.deepEqual(ruleFieldErrors(scope,fields,accounts),{});
+ for(const [key,value] of [['ruleCode',' padded '],['ruleCode','x'.repeat(51)],['version','0'],['version','2147483648'],['version','1.0'],['direction',''],['effectiveFrom','2026-02-30'],['effectiveThrough','2025-12-31'],['creditAccountId',id(4)],['debitAccountId','bad']]){
+  const invalid={...fields,[key]:value};
+  assert.ok(ruleFieldErrors(scope,invalid,accounts)[key],key);
+  assert.throws(()=>pinRuleProposal(scope,invalid,accounts,id(6)),hold);
+ }
+ assert.equal(Object.keys(ruleFieldErrors(scope,blankRuleFields,accounts)).length,7);
+ assert.deepEqual(ruleFieldErrors(scope,{...fields,version:'2147483647',effectiveThrough:fields.effectiveFrom},accounts),{});
+});
+test('account feedback rejects inactive, foreign and duplicate accounts',()=>{
+ for(const invalid of [[accounts[0],{...accounts[1],isActive:false}],[accounts[0],{...accounts[1],companyId:id(9)}],[...accounts,accounts[1]]]){
+  assert.ok(ruleFieldErrors(scope,fields,invalid).creditAccountId);
+  assert.throws(()=>pinRuleProposal(scope,fields,invalid,id(6)),hold);
+ }
+});
+test('approval reference boundaries retain independent approval guard',()=>{
+ for(const reference of ['', ' padded ', 'x'.repeat(201)])assert.throws(()=>pinRuleApproval(scope,review,accounts,reference),hold);
+ assert.equal(pinRuleApproval(scope,review,accounts,'x'.repeat(200)).reference.length,200);
 });
