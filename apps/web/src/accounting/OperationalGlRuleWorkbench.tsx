@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography} from '@mui/material';
-import {blankRuleFields,pinRuleApproval,pinRuleProposal,ruleCapabilities,validateRuleApproval,validateRuleReceipt,validateRuleReview,
+import {ruleFieldErrors,blankRuleFields,pinRuleApproval,pinRuleProposal,ruleCapabilities,validateRuleApproval,validateRuleReceipt,validateRuleReview,
  type RuleAccount,type RuleApproval,type RuleFields,type RulePolicy,type RuleProposal,type RuleReceipt,type RuleReview,type RuleScope} from './operational-gl-rule-workbench';
 
 // Explicitly injected authenticated service port; no invented routes, grants
@@ -64,19 +64,7 @@ function RuleWorkbenchInner({scope,projectLabel,accounts,permissions,port}:Props
  const update=<K extends keyof RuleFields>(key:K,value:RuleFields[K])=>{if(!blocked)setFields(f=>({...f,[key]:value}));};
  const selectable=accounts.filter(a=>a.companyId===scope.companyId&&a.isActive);
  const accountName=(id:string)=>{const a=accounts.find(a=>a.id===id&&a.companyId===scope.companyId);return a?a.code+' — '+a.name:id;};
- const errors:Partial<Record<keyof RuleFields,string>>={};
- const validDay=(v:string)=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
- if(!fields.ruleCode||fields.ruleCode!==fields.ruleCode.trim()||fields.ruleCode.length>50)errors.ruleCode='Enter 1–50 characters without surrounding spaces.';
- if(!/^[1-9][0-9]*$/.test(fields.version)||Number(fields.version)>2147483647)errors.version='Enter a whole number from 1 to 2147483647.';
- if(fields.direction!=='INBOUND'&&fields.direction!=='OUTBOUND')errors.direction='Select a payment direction.';
- if(!validDay(fields.effectiveFrom))errors.effectiveFrom='Enter a valid start date.';
- if(!validDay(fields.effectiveThrough))errors.effectiveThrough='Enter a valid end date.';
- else if(!errors.effectiveFrom&&fields.effectiveThrough<fields.effectiveFrom)errors.effectiveThrough='End date must not precede start date.';
- for(const key of ['debitAccountId','creditAccountId'] as const){
-  const id=fields[key];
-  if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)||accounts.filter(a=>a.id===id).length!==1||!selectable.some(a=>a.id===id))errors[key]='Select a unique active account in this company.';
- }
- if(fields.debitAccountId&&fields.debitAccountId===fields.creditAccountId)errors.creditAccountId='Credit and debit accounts must differ.';
+ const errors=ruleFieldErrors(scope,fields,accounts);
  const feedback=(key:keyof RuleFields)=>({error:Boolean(errors[key]),helperText:errors[key]});
  let valid=false;try{pinRuleProposal(scope,fields,accounts,'00000000-0000-0000-0000-000000000001');valid=true;}catch{/* Existing proposal guard remains authoritative. */}
  let approval:RuleApproval|null=null;
