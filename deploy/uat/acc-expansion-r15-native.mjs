@@ -177,8 +177,11 @@ export async function run() {
     const {OperationalGlRuleService,OperationalGlProtectedWriter,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE}=require('./dist/accounting/operational-gl-persistence.js');
     const {ProjectAccessService}=require('./dist/projects/project-access.service.js');
     const {OperationalPaymentHandoffService,OPERATIONAL_PAYMENT_HANDOFF_VIEW}=require('./dist/accounting/operational-payment-handoff.service.js');
+    const {OPERATIONAL_TAX_REVIEW}=require('./dist/accounting/acc05-synthetic-tax-source.js');
+    const {OPERATIONAL_ASSET_REVIEW}=require('./dist/accounting/acc06-canonical-read-adapter.js');
+    const {OPERATIONAL_PAYROLL_REVIEW}=require('./dist/accounting/operational-financial-review.service.js');
     // Disposable isolated DB only: never seed real permission or posting grants.
-    for(const permissionCode of [OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,OPERATIONAL_PAYMENT_HANDOFF_VIEW])
+    for(const permissionCode of [OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,OPERATIONAL_PAYMENT_HANDOFF_VIEW,OPERATIONAL_TAX_REVIEW,OPERATIONAL_ASSET_REVIEW,OPERATIONAL_PAYROLL_REVIEW])
       await db.permission.create({data:{permissionCode,moduleCode:'SYNTHETIC_ACCOUNTING'}});
     const splitMaker=await actor(company,'splitmaker','SYN_SPLIT_MAKER',[
       apView,'finance.supplier_invoice.create','finance.supplier_invoice.submit',
@@ -486,6 +489,85 @@ export async function run() {
     assert.equal(browserRule.ruleCode,'SYN_BROWSER_POLICY');
     assert.equal(await db.glRuleRevision.count({where:{companyId:company.id,ruleCode:'SYN_BROWSER_POLICY'}}),1);
     assert.equal(await db.glJournal.count(),3);
+    // ACC05/06/07: actual permission-scoped held reviews and source custody.
+    // No tax policy, depreciation method, wage calculation or journal posting.
+    const taxReader=await actor(company,'taxreview','SYN_TAX_REVIEW',[OPERATIONAL_TAX_REVIEW,apView,'finance.ap.view','finance.payment.view','finance.ar.view','finance.client_invoice.view'],[a]);
+    const taxCommand={...wireScope,expectedReviewPin:null,rows:[
+      {sourceId:apInvoice.id,sourceKind:'SUPPLIER_INVOICE',treatment:'VAT_INPUT',documentReference:'Disposable external invoice document',documentDate:'2026-01-03',
+        recordedAmount:'21.01',proposedTaxBase:'20.00',proposedTaxAmount:'1.01'},
+      {sourceId:newPayment.id,sourceKind:'PAYMENT',treatment:'WHT_OUTBOUND',documentReference:'Disposable proposed WHT voucher',documentDate:'2026-01-03',
+        recordedAmount:'11.01',proposedTaxBase:'21.01',proposedTaxAmount:'0.21'}]};
+    const tax=await wire('reviews/tax',taxReader,taxCommand);
+    assert.equal(tax.proposedTotals.VAT_INPUT,'1.01');assert.equal(tax.proposedTotals.WHT_OUTBOUND,'0.21');
+    assert.equal(tax.taxDocumentVerified,false);assert.equal(tax.taxBaseVerified,false);assert.equal(tax.filingAuthorized,false);
+    assert.deepEqual(await wire('reviews/tax',taxReader,{...taxCommand,rows:[...taxCommand.rows].reverse(),expectedReviewPin:tax.reviewPin}),tax);
+    await wire('reviews/tax',taxReader,{...taxCommand,expectedReviewPin:'0'.repeat(64)},409);
+    await wire('reviews/tax',readActor,taxCommand,403);
+    await wire('reviews/tax',taxReader,{...taxCommand,projectId:b.id},403);
+    await wire('reviews/tax',taxReader,{...taxCommand,rows:[{...taxCommand.rows[0],sourceId:arInvoice.id,sourceKind:'CLIENT_INVOICE',treatment:'VAT_OUTPUT'}]},403);
+    await wire('reviews/tax',taxReader,{...taxCommand,filingAuthorized:true},422);
+    console.log('ACC05_OPERATIONAL_STATUTORY_REVIEW_NATIVE_PASS');
+
+    const assetReader=await actor(company,'assetreview','FINANCE_MANAGER',[OPERATIONAL_ASSET_REVIEW,assetView],[a]);
+    const feb=await db.glPeriod.create({data:{companyId:company.id,startDate:new Date('2026-02-01'),endDate:new Date('2026-02-28')}});
+    const assetCommand={...wireScope,periodId:feb.id,proposedPostingDate:'2026-02-28',expectedReviewPin:null,rows:[
+      {equipmentId:tool.id,registerVersionId:second.id,recordedCost:initial.acquisitionValueTHB,proposedResidual:'0.01',declaredPriorDepreciation:'90071992547409.88',
+       proposedDepreciation:'0.02',basisReference:'Disposable externally proposed basis',debitAccountId:debit.id,creditAccountId:credit.id}]};
+    await wire('reviews/asset',assetReader,assetCommand,403); // unknown retained acquisition cost
+    const third=await register.set({auth:jai.auth},tool.id,{...initial,expectedVersionId:second.id,reason:'Disposable corrected recorded basis for review'});
+    assetCommand.rows[0].registerVersionId=third.id;
+    const assetProposal=await wire('reviews/asset',assetReader,assetCommand);
+    assert.equal(assetProposal.totals.debit,'0.02');assert.equal(assetProposal.totals.credit,'0.02');
+    assert.equal(assetProposal.rows[0].proposedRemainingBasis,'0.00');assert.equal(assetProposal.depreciationMethodApproved,false);
+    assert.equal(assetProposal.priorDepreciationVerified,false);assert.equal(assetProposal.journalPosted,false);
+    assert.deepEqual(await wire('reviews/asset',assetReader,{...assetCommand,expectedReviewPin:assetProposal.reviewPin}),assetProposal);
+    await wire('reviews/asset',assetReader,{...assetCommand,expectedReviewPin:'0'.repeat(64)},409);
+    await wire('reviews/asset',assetReader,{...assetCommand,rows:[{...assetCommand.rows[0],proposedDepreciation:'0.03'}]},403);
+    await wire('reviews/asset',assetReader,{...assetCommand,projectId:b.id},403);
+    await db.glPeriod.update({where:{id:feb.id},data:{closedAt:new Date()}});
+    await wire('reviews/asset',assetReader,{...assetCommand,expectedReviewPin:assetProposal.reviewPin},403);
+    console.log('ACC06_OPERATIONAL_ASSET_REVIEW_NATIVE_PASS');
+
+    const payrollReader=await actor(company,'payrollreview','SYN_PAYROLL_REVIEW',[OPERATIONAL_PAYROLL_REVIEW,'hr.employment.view','projects.access_all'],[]);
+    const grant=await db.hrCompanyAccess.create({data:{companyId:company.id,userId:payrollReader.user.id,category:'employment',reasonCode:'DISPOSABLE_TEST',updatedByUserId:splitChecker.user.id}});
+    const {ApprovalService}=require('./dist/approval/approval.service.js'),approval=app.get(ApprovalService);
+    const allowanceWorkflow=await db.approvalWorkflow.create({data:{companyId:company.id,workflowCode:'HR-R15-ALLOWANCE',workflowName:'Disposable allowance approval',entityType:'HR_PAYROLL_ALLOWANCE_SOURCE'}});
+    const allowanceStep=await db.approvalStep.create({data:{approvalWorkflowId:allowanceWorkflow.id,stepNo:1,stepName:'Independent checker',requiredApprovals:1}});
+    await db.approvalStepRole.create({data:{approvalStepId:allowanceStep.id,roleId:splitChecker.role.id}});
+    const month=new Date('2026-01-01'),payday=new Date('2026-02-05'),allowanceId=randomUUID();
+    // Use the real approval service and immutable source insertion guard;
+    // fixture ciphertext is opaque, never decrypted or represented as verified.
+    const allowance=await db.$transaction(async tx=>{
+      const h=await tx.hrEmployment.create({data:{companyId:company.id,employeeId:splitMaker.user.employeeId,currentVersion:0}});
+      const revision=await tx.hrEmploymentRevision.create({data:{companyId:company.id,employmentId:h.id,version:1,payBasis:'MONTHLY',employmentForm:'PERMANENT',
+       siteKind:'SITE',projectId:a.id,startDate:month,ciphertext:'disposable opaque employment',actorUserId:splitMaker.user.id}});
+      await tx.hrEmployment.update({where:{id:h.id},data:{currentVersion:1}});
+      const instance=await approval.start({companyId:company.id,workflowCode:'HR-R15-ALLOWANCE',entityType:'HR_PAYROLL_ALLOWANCE_SOURCE',entityId:allowanceId},tx);
+      return tx.hrPayrollAllowanceSource.create({data:{id:allowanceId,companyId:company.id,employeeId:splitMaker.user.employeeId,employmentRevisionId:revision.id,
+        approvalInstanceId:instance.id,makerUserId:splitMaker.user.id,version:1,earnedMonth:month,scheduledPayDate:payday,effectiveFrom:month,ciphertext:'disposable opaque allowance'}});
+    });
+    const payrollCommand={companyId:company.id,earnedMonth:'2026-01-01',statementReference:'Disposable external aggregate statement',gross:'100.00',deductions:'0.01',
+      net:'99.99',employerCharges:'0.02',employerCost:'100.02',expectedReviewPin:null};
+    const pendingPayroll=await wire('reviews/payroll',payrollReader,payrollCommand);
+    assert.equal(pendingPayroll.custody.sourceCount,1);assert.equal(pendingPayroll.custody.heldCount,1);
+    assert.equal(pendingPayroll.allSelectedAllowanceApprovalsCorroborated,false);
+    await db.$transaction(tx=>approval.approve(allowance.approvalInstanceId,splitChecker.auth,splitMaker.user.id,'Disposable independent checker',undefined,tx));
+    const payroll=await wire('reviews/payroll',payrollReader,payrollCommand);
+    assert.equal(payroll.custody.approvedCount,1);assert.equal(payroll.custody.heldCount,0);
+    assert.equal(payroll.suppliedAmountsVerifiedAgainstPayroll,false);assert.equal(payroll.payrollPopulationComplete,false);
+    assert.equal(payroll.employeePaymentAuthorized,false);assert.equal(payroll.journalPosted,false);
+    const serialized=JSON.stringify(payroll);
+    for(const deniedValue of [splitMaker.user.employeeId,allowance.id,allowance.approvalInstanceId,'disposable opaque allowance'])assert.ok(!serialized.includes(deniedValue));
+    assert.deepEqual(await wire('reviews/payroll',payrollReader,{...payrollCommand,expectedReviewPin:payroll.reviewPin}),payroll);
+    await wire('reviews/payroll',payrollReader,{...payrollCommand,expectedReviewPin:pendingPayroll.reviewPin},409);
+    await wire('reviews/payroll',payrollReader,{...payrollCommand,net:'100.00'},403);
+    await wire('reviews/payroll',taxReader,payrollCommand,403);
+    await wire('reviews/payroll',payrollReader,{...payrollCommand,companyId:foreign.id},403);
+    await db.hrCompanyAccess.update({where:{id:grant.id},data:{isActive:false,version:2}});
+    await wire('reviews/payroll',payrollReader,{...payrollCommand,expectedReviewPin:payroll.reviewPin},403);
+    await wire('reviews/payroll/post',payrollReader,payrollCommand,404);
+    assert.equal(await db.glJournal.count(),3);assert.equal(await db.glJournalDraft.count(),0);
+    console.log('ACC07_OPERATIONAL_PAYROLL_CONTROL_REVIEW_NATIVE_PASS');
 
 
 

@@ -92,7 +92,7 @@ async function readTaxObservation(tx: Prisma.TransactionClient, access: Accounti
 // AP/AR view, same Company/Project and repeatable-read image. They are never
 // returned as independent invoice observations to a payment-only caller.
 async function readAuthorizedTaxObservation(tx:Prisma.TransactionClient,actor:AuthenticatedUserContext,selection:Selection,
- historicalPaymentRevision?:string):Promise<TaxObservation>{
+ historicalPaymentRevision?:string,requireConfirmedAr=false):Promise<TaxObservation>{
   // A historical approval reconstruction is private to the cancellation
   // reader. It must never enter the ordinary current-source review path.
   const historical=historicalPaymentRevision!==undefined;
@@ -102,6 +102,7 @@ async function readAuthorizedTaxObservation(tx:Prisma.TransactionClient,actor:Au
   const row=rows[0];
   if(rows.length!==1||!row||row.id!==sourceId||row.companyId!==companyId||row.projectId!==projectId||row.currencyCode!=='THB'||row.cancelled!==historical||!uuid(row.creatorId)||!exact(row.updatedAtExact)||!day(row.sourceDate)||typeof row.amount!=='string'||!/^(0|[1-9]\d{0,15})\.\d{2}$/.test(row.amount)||row.amount==='0.00')return hold();
   if(sourceKind==='CLIENT_INVOICE'&&row.state==='ISSUED')return readIssuedBillingObservation(tx,row);
+  if(requireConfirmedAr&&sourceKind==='CLIENT_INVOICE')return hold();
   if(row.state!==(historical?'CANCELLED':'APPROVED')||!uuid(row.approvalInstanceId)||!uuid(row.approverId)||row.creatorId===row.approverId||!exact(row.approvedAtExact))return hold();
   if(sourceKind==='SUPPLIER_INVOICE'){
    if(!uuid(row.supplierId)||row.customerId!==null||row.subcontractorId!==null||row.direction!==null)return hold();
@@ -118,7 +119,7 @@ async function readAuthorizedTaxObservation(tx:Prisma.TransactionClient,actor:Au
   const actions=await tx.approvalAction.findMany({where:{approvalInstanceId:approval.id,action:'APPROVE',actionByUserId:row.approverId,approvalStep:{approvalWorkflowId:approval.approvalWorkflowId,stepNo:approval.currentStepNo}},select:{id:true,approvalInstanceId:true,actionByUserId:true,actionAt:true,actionByUser:{select:{id:true,companyId:true}}},take:2});
   const action=actions[0];
   if(actions.length!==1||!action||!uuid(action.id)||action.approvalInstanceId!==approval.id||action.actionByUserId!==row.approverId||action.actionByUser.id!==row.approverId||action.actionByUser.companyId!==companyId||action.actionAt.toISOString()!==row.approvedAtExact.slice(0,23)+'Z')return hold();
-  const allocationEvidence=sourceKind==='PAYMENT'?await readPaymentAllocationEvidence(tx,row,actor,historical):null;
+  const allocationEvidence=sourceKind==='PAYMENT'?await readPaymentAllocationEvidence(tx,row,actor,historical,requireConfirmedAr):null;
   const sourceRevisionId=createHash('sha256').update(JSON.stringify([allocationEvidence?'ACC05_PAYMENT_SOURCE_V3':'ACC05_SOURCE_V1',companyId,projectId,sourceKind,sourceId,historicalPaymentRevision??row.updatedAtExact,row.approvedAtExact,row.amount,row.sourceDate,row.direction,row.supplierId,row.customerId,approval.id,approval.approvalWorkflowId,approval.currentStepNo,approval.completedAt.toISOString(),action.id,...(allocationEvidence?[allocationEvidence.pin]:[])])).digest('hex');
   return {companyId,projectId,sourceKind,sourceId,sourceRevisionId,sourceState:'APPROVED' as const,currencyCode:'THB' as const,recordedAmount:row.amount,recordedDate:row.sourceDate,direction:row.direction,sourceApprovalCorroborated:true as const,...(allocationEvidence?{paymentAllocationEvidence:allocationEvidence,paymentUpdatedAtExact:historicalPaymentRevision??row.updatedAtExact}:{}),...observationLimits};
 }
@@ -126,7 +127,7 @@ async function readAuthorizedTaxObservation(tx:Prisma.TransactionClient,actor:Au
 // Read both possible allocation tables in the same authorized transaction as
 // the selected Payment. Do not filter out a wrong Company/Project/party row;
 // the complete selected set must agree with the parent, or the whole read holds.
-async function readPaymentAllocationEvidence(tx:Prisma.TransactionClient,row:Row,actor:AuthenticatedUserContext,historical=false){
+async function readPaymentAllocationEvidence(tx:Prisma.TransactionClient,row:Row,actor:AuthenticatedUserContext,historical=false,requireConfirmedAr=false){
  const {companyId,projectId,id:paymentId,direction,amount}=row;
  const counterpartyId=direction==='OUTBOUND'?row.supplierId:row.customerId;
  if((direction!=='OUTBOUND'&&direction!=='INBOUND')||!uuid(counterpartyId))return hold();
@@ -149,7 +150,7 @@ async function readPaymentAllocationEvidence(tx:Prisma.TransactionClient,row:Row
      allocation.kind!==(direction==='OUTBOUND'?'SUPPLIER':'CLIENT')||
      !actor.permissions.includes(direction==='OUTBOUND'?'finance.ap.view':'finance.ar.view'))return hold();
   const verified=await readAuthorizedTaxObservation(tx,actor,{fixture:'DISPOSABLE_TAX_SOURCE_ONLY',companyId,projectId,
-    sourceKind:allocation.kind==='SUPPLIER'?'SUPPLIER_INVOICE':'CLIENT_INVOICE',sourceId:allocation.invoiceId});
+    sourceKind:allocation.kind==='SUPPLIER'?'SUPPLIER_INVOICE':'CLIENT_INVOICE',sourceId:allocation.invoiceId},undefined,requireConfirmedAr);
   if(verified.recordedAmount!==allocation.invoiceAmount||verified.sourceState!==allocation.invoiceState)return hold();
   rows.push({...allocation,invoiceSourceRevision:verified.sourceRevisionId});
  }
@@ -247,4 +248,27 @@ async function readRows(tx:Prisma.TransactionClient,s:Selection):Promise<Row[]>{
  FROM payments WHERE company_id=${companyId}::uuid AND project_id=${projectId}::uuid AND id=${sourceId}::uuid
  `;
  return hold();
+}
+
+
+export const OPERATIONAL_TAX_REVIEW='accounting.operational.tax.review';
+// Only the held Accounting review composition calls this current-source
+// reader. The original synthetic entry points and cancellation hold remain
+// test-gated. Legacy AR never qualifies for operational statutory review.
+export async function readOperationalStatutorySources(tx:Prisma.TransactionClient,access:AccountingProjectAccess,
+ auth:AuthenticatedUserContext,projectId:string,selections:readonly {sourceKind:Kind;sourceId:string}[]){
+ const actor=await accountingReadActor(tx,auth,OPERATIONAL_TAX_REVIEW);
+ if(!uuid(projectId)||!Array.isArray(selections)||selections.length<1||selections.length>32||
+   new Set(selections.map(s=>s.sourceKind+'/'+s.sourceId)).size!==selections.length)return hold();
+ await access.assertAccess(actor,projectId,tx);
+ const observations:TaxObservation[]=[];
+ for(const selected of selections){
+  if(!uuid(selected.sourceId)||!['SUPPLIER_INVOICE','CLIENT_INVOICE','PAYMENT'].includes(selected.sourceKind)||
+     !actor.permissions.includes(approvalPermission(selected.sourceKind))||
+     (selected.sourceKind==='SUPPLIER_INVOICE'&&!actor.permissions.includes('finance.ap.view'))||
+     (selected.sourceKind==='CLIENT_INVOICE'&&!actor.permissions.includes('finance.client_invoice.view')))return hold();
+  observations.push(await readAuthorizedTaxObservation(tx,actor,{fixture:'DISPOSABLE_TAX_SOURCE_ONLY',companyId:actor.companyId,
+   projectId,sourceKind:selected.sourceKind,sourceId:selected.sourceId},undefined,true));
+ }
+ return observations;
 }
