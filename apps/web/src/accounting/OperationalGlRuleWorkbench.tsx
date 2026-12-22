@@ -64,7 +64,21 @@ function RuleWorkbenchInner({scope,projectLabel,accounts,permissions,port}:Props
  const update=<K extends keyof RuleFields>(key:K,value:RuleFields[K])=>{if(!blocked)setFields(f=>({...f,[key]:value}));};
  const selectable=accounts.filter(a=>a.companyId===scope.companyId&&a.isActive);
  const accountName=(id:string)=>{const a=accounts.find(a=>a.id===id&&a.companyId===scope.companyId);return a?a.code+' — '+a.name:id;};
- let valid=false;try{pinRuleProposal(scope,fields,accounts,'00000000-0000-0000-0000-000000000001');valid=true;}catch{/* Invalid inputs cannot be submitted. */}
+ const errors:Partial<Record<keyof RuleFields,string>>={};
+ const validDay=(v:string)=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+ if(!fields.ruleCode||fields.ruleCode!==fields.ruleCode.trim()||fields.ruleCode.length>50)errors.ruleCode='Enter 1–50 characters without surrounding spaces.';
+ if(!/^[1-9][0-9]*$/.test(fields.version)||Number(fields.version)>2147483647)errors.version='Enter a whole number from 1 to 2147483647.';
+ if(fields.direction!=='INBOUND'&&fields.direction!=='OUTBOUND')errors.direction='Select a payment direction.';
+ if(!validDay(fields.effectiveFrom))errors.effectiveFrom='Enter a valid start date.';
+ if(!validDay(fields.effectiveThrough))errors.effectiveThrough='Enter a valid end date.';
+ else if(!errors.effectiveFrom&&fields.effectiveThrough<fields.effectiveFrom)errors.effectiveThrough='End date must not precede start date.';
+ for(const key of ['debitAccountId','creditAccountId'] as const){
+  const id=fields[key];
+  if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)||accounts.filter(a=>a.id===id).length!==1||!selectable.some(a=>a.id===id))errors[key]='Select a unique active account in this company.';
+ }
+ if(fields.debitAccountId&&fields.debitAccountId===fields.creditAccountId)errors.creditAccountId='Credit and debit accounts must differ.';
+ const feedback=(key:keyof RuleFields)=>({error:Boolean(errors[key]),helperText:errors[key]});
+ let valid=false;try{pinRuleProposal(scope,fields,accounts,'00000000-0000-0000-0000-000000000001');valid=true;}catch{/* Existing proposal guard remains authoritative. */}
  let approval:RuleApproval|null=null;
  if(review&&capabilities.approve)try{approval=pinRuleApproval(scope,review,accounts,reference);}catch{/* Await a valid independent review. */}
  if(!capabilities.prepare&&!capabilities.review)return null;
@@ -75,14 +89,14 @@ function RuleWorkbenchInner({scope,projectLabel,accounts,permissions,port}:Props
   {pending&&failed&&<><Typography sx={{overflowWrap:'anywhere'}}>Retained revision: {pending.kind==='PREPARE'?pending.proposal.revisionId:pending.command.revisionId}</Typography><Button disabled={busy} onClick={()=>send(pending)}>Retry identical command</Button></>}
   {capabilities.prepare&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1.5}>
    <Typography variant="subtitle1">Prepare rule revision</Typography>
-   <TextField label="Rule code" value={fields.ruleCode} disabled={blocked} onChange={e=>update('ruleCode',e.target.value)}/>
-   <TextField label="Version" value={fields.version} disabled={blocked} onChange={e=>update('version',e.target.value)}/>
-   <TextField select label="Payment direction" value={fields.direction} disabled={blocked} onChange={e=>update('direction',e.target.value as RuleFields['direction'])}>
+   <TextField label="Rule code" value={fields.ruleCode} {...feedback('ruleCode')} disabled={blocked} onChange={e=>update('ruleCode',e.target.value)}/>
+   <TextField label="Version" value={fields.version} {...feedback('version')} disabled={blocked} onChange={e=>update('version',e.target.value)}/>
+   <TextField select label="Payment direction" value={fields.direction} {...feedback('direction')} disabled={blocked} onChange={e=>update('direction',e.target.value as RuleFields['direction'])}>
     <MenuItem value="">Select direction</MenuItem><MenuItem value="OUTBOUND">Outbound payment</MenuItem><MenuItem value="INBOUND">Inbound receipt</MenuItem>
    </TextField>
-   <TextField type="date" label="Effective from" value={fields.effectiveFrom} disabled={blocked} slotProps={{inputLabel:{shrink:true}}} onChange={e=>update('effectiveFrom',e.target.value)}/>
-   <TextField type="date" label="Effective through" value={fields.effectiveThrough} disabled={blocked} slotProps={{inputLabel:{shrink:true}}} onChange={e=>update('effectiveThrough',e.target.value)}/>
-   {(['debitAccountId','creditAccountId'] as const).map(key=><TextField key={key} select label={key==='debitAccountId'?'Debit account':'Credit account'} value={fields[key]} disabled={blocked} onChange={e=>update(key,e.target.value)}>
+   <TextField type="date" label="Effective from" value={fields.effectiveFrom} {...feedback('effectiveFrom')} disabled={blocked} slotProps={{inputLabel:{shrink:true}}} onChange={e=>update('effectiveFrom',e.target.value)}/>
+   <TextField type="date" label="Effective through" value={fields.effectiveThrough} {...feedback('effectiveThrough')} disabled={blocked} slotProps={{inputLabel:{shrink:true}}} onChange={e=>update('effectiveThrough',e.target.value)}/>
+   {(['debitAccountId','creditAccountId'] as const).map(key=><TextField key={key} select label={key==='debitAccountId'?'Debit account':'Credit account'} value={fields[key]} {...feedback(key)} disabled={blocked} onChange={e=>update(key,e.target.value)}>
     <MenuItem value="">Select account</MenuItem>{selectable.map(a=><MenuItem key={a.id} value={a.id}>{a.code} — {a.name}</MenuItem>)}
    </TextField>)}
    <Button variant="contained" disabled={blocked||!valid} onClick={()=>{if(!lock.current)send({kind:'PREPARE',proposal:pinRuleProposal(scope,fields,accounts,crypto.randomUUID())});}}>Save immutable proposal</Button>
@@ -101,7 +115,7 @@ function RuleWorkbenchInner({scope,projectLabel,accounts,permissions,port}:Props
     <Typography sx={{overflowWrap:'anywhere'}}>Proposal pin: {review.proposalPin}</Typography>
     {review.preparedByUserId===scope.userId&&<Alert severity="info">The preparer cannot approve this revision.</Alert>}
     {capabilities.approve&&review.state==='PREPARED'&&review.preparedByUserId!==scope.userId&&<>
-     <TextField label="Independent approval reference" value={reference} disabled={blocked} onChange={e=>setReference(e.target.value)}/>
+     <TextField label="Independent approval reference" value={reference} error={Boolean(reference&&(reference!==reference.trim()||reference.length>200))} helperText="Required; 1–200 characters without surrounding spaces." disabled={blocked} onChange={e=>setReference(e.target.value)}/>
      <Button variant="contained" disabled={blocked||!approval} onClick={()=>{if(approval&&!lock.current)send({kind:'APPROVE',review,command:approval});}}>Approve exact revision</Button>
     </>}
    </>}
