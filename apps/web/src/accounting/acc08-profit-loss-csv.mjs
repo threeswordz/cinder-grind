@@ -18,6 +18,7 @@ export function profitLossCsv(pair,expectedPeriod){
  let cd=0n,cc=0n,od=0n,oc=0n,revenue=0n,expense=0n;
  for(const r of balance.rows)if(!expected.has(r.accountId)){od+=satang(r.debit);oc+=satang(r.credit);}
  const prefix=[p.reportType,p.currencyCode,p.startDate,p.endDate,String(p.locked),String(p.journalCount)].map(cell).join(',');
+ const accountLines=[];
  const lines=['report_type,currency,period_start,period_end,period_locked,sealed_journal_count,row_kind,account_code,account_name,account_type,debit,credit,movement'];
  for(const r of p.rows){
   if(!shape(r,[...keys,'movement']))return fail();
@@ -27,12 +28,13 @@ export function profitLossCsv(pair,expectedPeriod){
   const d=satang(r.debit),c=satang(r.credit),m=satang(r.movement);
   if(m!==(r.accountType==='REVENUE'?c-d:d-c))return fail();
   cd+=d;cc+=c;if(r.accountType==='REVENUE')revenue+=m;else expense+=m;
-  lines.push([prefix,cell('ACCOUNT'),cell(r.accountCode),cell(r.accountName),cell(r.accountType),r.debit,r.credit,r.movement].join(','));
+  accountLines.push({code:r.accountCode,line:[prefix,cell('ACCOUNT'),cell(r.accountCode),cell(r.accountName),cell(r.accountType),r.debit,r.credit,r.movement].join(',')});
  }
  if(expected.size||p.sourceTotalDebit!==balance.totalDebit||p.sourceTotalCredit!==balance.totalCredit||
     cd!==satang(p.classifiedDebit)||cc!==satang(p.classifiedCredit)||od!==satang(p.otherDebit)||oc!==satang(p.otherCredit)||
     cd+od!==satang(p.sourceTotalDebit)||cc+oc!==satang(p.sourceTotalCredit)||
     revenue!==satang(p.revenueMovement)||expense!==satang(p.expenseMovement)||revenue-expense!==satang(p.netIncomeMovement)||cc-cd!==revenue-expense)return fail();
+ lines.push(...accountLines.sort((a,b)=>a.code<b.code?-1:a.code>b.code?1:0).map(r=>r.line));
  for(const [kind,d,c,m] of [
   ['CLASSIFIED',p.classifiedDebit,p.classifiedCredit,p.netIncomeMovement],
   ['OTHER',p.otherDebit,p.otherCredit,''],

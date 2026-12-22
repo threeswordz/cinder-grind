@@ -51,3 +51,9 @@ test('cross-period, concurrent snapshot mismatch, missing/duplicate rows, and fo
  }
  assert.throws(()=>profitLossCsv(fixture(),id('9')),/ACC08_/);
 });
+
+test('identical reviewed account membership produces byte-identical CSV despite row delivery order',()=>{
+ const pair=fixture(),original=profitLossCsv(pair,period);
+ pair.balance.rows.reverse();pair.profitLoss.rows.reverse();
+ assert.equal(profitLossCsv(pair,period),original);
+});

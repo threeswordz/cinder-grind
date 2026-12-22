@@ -235,7 +235,8 @@ export function createOwnedMonthlyAllowanceBatchCalculation(
  const run=ownedPayrollReadTransaction(client,identity);
  const flags={calculationAdmission:false,exportAuthorized:false,postingAuthorized:false,operationalPayoutHistoryVerified:false,rosterCompletenessProven:false} as const;
  const hold=()=>({state:'MONTHLY_ALLOWANCE_BATCH_HOLD' as const,reason:'MONTHLY_ALLOWANCE_BATCH_SELECTION_OR_SOURCE_HOLD',...flags});
- return async(actorId:string,scope:PayrollCompanyScope,periodStart:string,employeeIds:readonly string[])=>{
+ return async(actorId:string,scope:PayrollCompanyScope,periodStart:string,employeeIds:readonly string[],expectedBatchPin?:string)=>{
+  if(expectedBatchPin!==undefined&&(typeof expectedBatchPin!=='string'||!/^[a-f0-9]{64}$/.test(expectedBatchPin)))return hold();
   if(!isCanonicalPayrollId(actorId)||!isCanonicalPayrollId(scope?.companyId)||!Array.isArray(employeeIds)||employeeIds.length<1||employeeIds.length>50)return hold();
   const companyId=scope.companyId,ids=[...employeeIds];
   if(!ids.every(isCanonicalPayrollId)||new Set(ids).size!==ids.length)return hold();
@@ -256,6 +257,7 @@ export function createOwnedMonthlyAllowanceBatchCalculation(
     pins.push([employeeId,result.sourcePin]);
    }
    const batchPin=createHash('sha256').update(JSON.stringify(['HR04_ALLOWANCE_BATCH_REVIEW_V1',companyId,period,pins])).digest('hex');
+   if(expectedBatchPin!==undefined&&batchPin!==expectedBatchPin)return hold();
    return {state:'MONTHLY_ALLOWANCE_BATCH_REVIEWED' as const,period,selectedEmployeeCount:ids.length,
     totalTHB:(total/100n).toString()+'.'+(total%100n).toString().padStart(2,'0'),batchPin,...flags};
   });

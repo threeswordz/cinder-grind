@@ -307,6 +307,15 @@ async function exerciseConsolidatedSubmission({e,owner,executor,consolidatedSubm
  const audit=new AuditService(consolidatedSubmitter),suppressAudit={record:async (entry,t)=>{if(entry.entityType==='PURCHASE_ORDER'&&entry.action==='SUBMIT')return;return audit.record(entry,t);}};
  await assert.rejects(submit(consolidatedSubmitter,buyer,command(first),suppressAudit),/XP_BUDGET_CONSOLIDATED_SUBMIT_RECIPROCAL_HOLD/);
  await initial();
+ const componentOrders=c.componentOrders;
+ assert.equal(componentOrders.length,4);
+ for(const {id,component} of componentOrders){
+  const before=await get(id);assert.equal(before[component].toFixed(),'1');
+  await assert.rejects(submit(consolidatedSubmitter,buyer,command(before)),err=>
+    err.getResponse?.()?.code==='XP_BUDGET_D02_SOURCE_HOLD');
+  await unchanged(before);await initial();
+ }
+ console.log('XP_BUDGET_COST_COMPONENT_ROLLBACK_NATIVE_PASS');
  const commands=[command(first),command(second)];
  const race=await Promise.allSettled(commands.map(body=>submit(consolidatedSubmitter,buyer,body)));
  const winners=race.filter(r=>r.status==='fulfilled');
@@ -739,17 +748,21 @@ try {
       const submitPermission=await owner.permission.findUniqueOrThrow({where:{permissionCode:'procurement.po.submit'}});
       await owner.rolePermission.createMany({data:[{roleId:f.outsider.role.id,permissionId:submitPermission.id}],skipDuplicates:true});
       const deps={access:new ProjectAccessService(owner,new ProjectScopeService(new AuthorizationService())),numbers:new NumberSequenceService(owner),audit:new AuditService(owner),approvals:new ApprovalService(owner)};
-      const draft=async(label,pa=a,pb=b)=>{
+      const draft=async(label,pa=a,pb=b,component)=>{
         const aa=await createDraftAward(pa.project,pa.dim,'D05-'+label+'-A'),bb=await createDraftAward(pb.project,pb.dim,'D05-'+label+'-B');
         const created=await createConsolidatedPo(owner,buyer,deps,{requestKey:randomUUID(),awardIds:[aa.id,bb.id],remarks:'Owned fixture consolidated draft '+label});
         // Explicit synthetic fixture commercial source. The existing quote
         // policy intentionally holds UNKNOWN; don't default it in the writer.
         await owner.purchaseOrder.update({where:{id:created.id},data:{discountAmount:new Prisma.Decimal(0),freightAmount:new Prisma.Decimal(0),
-          additionalChargeAmount:new Prisma.Decimal(0),vatRatePercent:new Prisma.Decimal(0)}});
+          additionalChargeAmount:new Prisma.Decimal(0),vatRatePercent:new Prisma.Decimal(0),...(component?{[component]:new Prisma.Decimal(1)}:{})}});
         return created;
       };
       const first=await draft('FIRST'),second=await draft('SECOND');
-      consolidatedCase={a:a.project,b:b.project,first:first.id,second:second.id};
+      const componentOrders=[];
+      for(const component of ['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent']){
+        componentOrders.push({id:(await draft('HOLD-'+component,a,b,component)).id,component});
+      }
+      consolidatedCase={a:a.project,b:b.project,first:first.id,second:second.id,componentOrders};
       if(mode==='seed'||mode==='seed-consolidated-decisions'){
         const ca=await makeProject('C',120),cb=await makeProject('D',120);
         await owner.projectMember.create({data:{projectId:ca.project,employeeId:f.outsider.employee.id,projectRole:'C only'}});

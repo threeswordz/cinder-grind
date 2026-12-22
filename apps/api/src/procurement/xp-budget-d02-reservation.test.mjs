@@ -6,6 +6,18 @@ import {validD02DecisionTransition} from '../../dist/procurement/xp-budget-decis
 const D=x=>new Prisma.Decimal(x), dim={wbsId:'w',costCodeId:'mat'};
 const now=new Date('2026-12-17T10:00:00.000Z');
 const approval=(id,entityType,approvalState)=>({id:'approval-'+id,approvalWorkflowId:'workflow',currentStepNo:1,companyId:'c',entityType,entityId:id,approvalState,completedAt:approvalState==='SUBMITTED'?null:now});
+// Model the reciprocal persisted sources returned by the relation include.
+function pinnedAllocation(line){
+ const p=line.allocationProjectId,id=line.quotationAwardId;
+ return {...line,purchaseRequestLineId:'pr-'+id,rfqId:'rfq-'+id,rfqLineId:'rl-'+id,
+  supplierQuotationId:'sq-'+id,supplierQuotationLineId:'sl-'+id,uomId:'u',quantity:D(1),unitPrice:line.amount,
+  purchaseRequestLine:{id:'pr-'+id,uomId:'u',quantity:D(10),purchaseRequest:{companyId:'c',projectId:p}},
+  rfq:{id:'rfq-'+id,companyId:'c',projectId:p},rfqLine:{id:'rl-'+id,rfqId:'rfq-'+id,purchaseRequestLineId:'pr-'+id,uomId:'u',quantity:D(10)},
+  supplierQuotation:{id:'sq-'+id,companyId:'c',rfqId:'rfq-'+id,supplierId:'s',currencyCode:'THB'},
+  supplierQuotationLine:{id:'sl-'+id,supplierQuotationId:'sq-'+id,rfqLineId:'rl-'+id,uomId:'u',quantity:D(10)},
+  quotationAward:{id,supplierId:'s',rfqId:'rfq-'+id,rfqLineId:'rl-'+id,supplierQuotationId:'sq-'+id,supplierQuotationLineId:'sl-'+id,uomId:'u',quantity:D(10)},
+  wbs:{projectId:p},costCode:{companyId:'c'}};
+}
 function fixture(){
  const commercial={discountAmount:D(0),freightAmount:D(0),additionalChargeAmount:D(0),vatRatePercent:D(0)};
  const po={...commercial,id:'po',companyId:'c',projectId:'p',scopeKind:'SINGLE_PROJECT',currencyCode:'THB',poNumber:'P1',revisionNo:1,cancelledAt:null,submittedByUserId:'maker',approvalInstance:approval('po','PURCHASE_ORDER','APPROVED')};
@@ -118,8 +130,8 @@ test('shared PO reserves the exact approved and proposed amounts by project, not
  const f=fixture();
  const po=f.orders[0], line=po.lines[0];
  const other={...line,id:'foreign-line',quotationAwardId:'other-award',allocationCompanyId:'c',allocationProjectId:'q',amount:D(70)};
- Object.assign(po,{projectId:null,scopeKind:'CONSOLIDATED'});
- Object.assign(line,{allocationCompanyId:'c',allocationProjectId:'p'});po.lines.push(other);
+ Object.assign(po,{projectId:null,scopeKind:'CONSOLIDATED',supplierId:'s'});
+ Object.assign(line,pinnedAllocation({...line,allocationCompanyId:'c',allocationProjectId:'p'}));po.lines.push(pinnedAllocation(other));
  // The report of p contains only p's line; q's approved budget is in the locked scope.
  f.snapshot.budgets.push({...f.snapshot.budgets[0],projectId:'q'});
  f.snapshot.commitments.push({projectId:'q',orderId:'po',quotationAwardId:'other-award',line:{...dim,amount:'70'}});
@@ -129,7 +141,7 @@ test('shared PO reserves the exact approved and proposed amounts by project, not
  assert.equal((await f.run()).exposure,'155');
  f.orders.push({...po,id:'next',revisionNo:2,previousRevisionId:'po',
    approvalInstance:approval('next','PURCHASE_ORDER','SUBMITTED'),
-   lines:[{...line,id:'next-line',amount:D(160)},{...other,id:'next-other',amount:D(90)}]});
+   lines:[pinnedAllocation({...line,id:'next-line',amount:D(160)}),pinnedAllocation({...other,id:'next-other',amount:D(90)})]});
  assert.equal((await f.run()).exposure,'195');
  // Moving a stable award between Projects must hold instead of releasing capacity.
  f.orders[1].lines[0].allocationProjectId='q';f.orders[1].lines[1].allocationProjectId='p';
@@ -140,12 +152,12 @@ test('shared PO reserves the exact approved and proposed amounts by project, not
 
 test('shared family refuses foreign allocation or linked expense scope even when total reconciles',async()=>{
  const f=fixture();const po=f.orders[0],line=po.lines[0];
- Object.assign(po,{projectId:null,scopeKind:'CONSOLIDATED'});
+ Object.assign(po,{projectId:null,scopeKind:'CONSOLIDATED',supplierId:'s'});
  Object.assign(line,{allocationCompanyId:'c',allocationProjectId:'p'});
  po.lines.push({...line,id:'other-line',quotationAwardId:'other-award',allocationProjectId:'q',allocationCompanyId:'foreign'});
  f.snapshot.budgets.push({...f.snapshot.budgets[0],projectId:'q'});
  await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','unlocked'));
- po.lines[1].allocationCompanyId='c';
+ po.lines[1].allocationCompanyId='c';po.lines=po.lines.map(pinnedAllocation);
  await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','stable current'));
 });
 
@@ -236,4 +248,29 @@ test('held subcontract reader verifies rejected history before excluding mapped 
  }
  f.tx.auditLog.findMany=async()=>[audit];c.state='REVERSED';c.reversedAt=now;
  await assert.rejects(read(f.tx,'c','p'),error('XP_BUDGET_D02_SOURCE_HOLD','reversal history'));
+});
+
+test('all commercial header components must be explicitly zero; no unknown, negative or nonzero amount is allocated',async()=>{
+ for(const field of ['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent']){
+  for(const value of [null,D(1),D(-1)]){
+   const f=fixture();f.orders[0][field]=value;
+   await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','allocation'));
+  }
+ }
+});
+test('an otherwise balanced consolidated reservation cannot consume a foreign or altered retained source',async()=>{
+ const f=fixture(),po=f.orders[0],line=po.lines[0];
+ Object.assign(po,{projectId:null,scopeKind:'CONSOLIDATED',supplierId:'s'});
+ Object.assign(line,pinnedAllocation({...line,allocationCompanyId:'c',allocationProjectId:'p'}));
+ po.lines.push(pinnedAllocation({...line,id:'other-line',quotationAwardId:'other-award',allocationProjectId:'q',amount:D(70)}));
+ f.snapshot.budgets.push({...f.snapshot.budgets[0],projectId:'q'});
+ f.snapshot.commitments.push({projectId:'q',orderId:'po',quotationAwardId:'other-award',line:{...dim,amount:'70'}});
+ for(const i of [0,3])Object.assign(f.invoices[i].items[0].purchaseOrderLine,{allocationCompanyId:'c',allocationProjectId:'p'});
+ assert.equal((await f.run()).exposure,'155');
+ // The entire shared allocation must reconcile, even for the other Project.
+ const other=po.lines[1],rfq=other.rfq;
+ other.rfq={...rfq,projectId:'p'};
+ await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','Retained allocation'));
+ other.rfq=rfq;other.unitPrice=D('70.0001');
+ await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','Retained allocation'));
 });

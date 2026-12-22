@@ -264,7 +264,13 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
   assert.equal(OctoberBatch.postingAuthorized,false);assert.equal(OctoberBatch.rosterCompletenessProven,false);
   assert.doesNotMatch(JSON.stringify(OctoberBatch),/PICKUP_DRIVER|reviewed opening|sourceId|employeeId/);
   assert.deepEqual(await reviewBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',[...selectedIds].reverse()),OctoberBatch);
+  const recoverReviewed=(ids=selectedIds,pin=OctoberBatch.batchPin)=>reviewBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',ids,pin);
+  assert.deepEqual(await recoverReviewed([...selectedIds].reverse()),OctoberBatch);
+  for(const held of [await recoverReviewed([selectedIds[0]]),await recoverReviewed(selectedIds,'0'.repeat(64)),await recoverReviewed(selectedIds,'invalid')]){
+   assert.equal(held.state,'MONTHLY_ALLOWANCE_BATCH_HOLD');assert.equal(held.totalTHB,undefined);
+  }
   denied=selectedIds[1];
+  assert.equal((await recoverReviewed()).state,'MONTHLY_ALLOWANCE_BATCH_HOLD');
   assert.equal((await reviewBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',selectedIds)).state,'MONTHLY_ALLOWANCE_BATCH_HOLD');
   denied=null;
   for(const ids of [[selectedIds[0],selectedIds[0]],[selectedIds[0],randomUUID()],[]]){
@@ -306,7 +312,7 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
     assert.deepEqual(await recoverRotated(f.actor.id,selected,payPeriod),computed);
     assert.deepEqual(await recoverRotated(f.actor.id,selected,'2026-10-16'),octoberComputed);
     const recoverBatch=createOwnedMonthlyAllowanceBatchCalculation(recoveredDb,recoveredIdentity,rotatedCrypto,company,employee,member);
-    assert.deepEqual(await recoverBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',selectedIds),OctoberBatch);
+    assert.deepEqual(await recoverBatch(f.actor.id,{companyId:f.company.id},'2026-10-16',selectedIds,OctoberBatch.batchPin),OctoberBatch);
     const recoverWrong=createOwnedMonthlyAllowanceCalculation(recoveredDb,recoveredIdentity,wrongKey,company,employee,member);
     assert.equal((await recoverWrong(f.actor.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_PAYLOAD_HOLD');
     assert.equal((await recover(f.outsider.id,selected,payPeriod)).reason,'MONTHLY_ALLOWANCE_SOURCE_DENIED');
