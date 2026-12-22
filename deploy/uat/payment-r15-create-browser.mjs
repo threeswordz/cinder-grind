@@ -223,6 +223,26 @@ try{
  // Leave a second unresolved command, then replace authenticated workspace.
  await prepare('33.04','R15-ISOLATION',false);await call('mode','lost');await button(ordinary);await ready(retry);assert.equal((await state()).requests.length,6);
  await mount('maker',true);await gone(retry);await seen('New Payment');assert.ok(!await has('SYN-PAY-1'));facts=await state();assert.equal(facts.requests.length,6);assert.equal(facts.commits.length,3);assert.equal(facts.transportError,'');
+ // Exercise the actual split creation form and lost-response custody.
+ await call('splitSources',true);await mount('maker',true);
+ await prepare('9.03','SPLIT-DRAFT',false);
+ await button('Split draft across sources');
+ const split='Create Split Allocated Draft Payment';
+ await select('Source 1','SYN-INV-2 · THB 500.00');
+ await fill('Allocation 1 · THB','5.02');
+ await select('Source 2','SYN-INV · THB 500.00');
+ await fill('Allocation 2 · THB','4.00');
+ assert.equal(await enabled(split),false);
+ await fill('Allocation 2 · THB','4.01');await ready(split);
+ await call('mode','lost');await button(split);await seen('Synthetic response lost after commit');await ready(retry);
+ const splitLost=await state();assert.equal(splitLost.requests.length,7);
+ assert.equal(splitLost.commits.at(-1).allocations,2);
+ await mount('noedit');assert.equal(await enabled(retry),false);
+ await mount('maker');await ready(retry);await button(retry);await gone(retry);await idle();
+ const splitDone=await state();assert.equal(splitDone.commits.length,4);assert.equal(splitDone.requests.length,8);
+ assert.deepEqual(splitDone.requests.at(-1),splitLost.requests.at(-1));
+ assert.equal(splitDone.transportError,'');
+ console.log('ACC04_SPLIT_PAYMENT_DRAFT_BROWSER_PASS: exact multi-source allocation and immutable retry');
  console.log('PAYMENT_R16_SCOPED_RECORDED_REFRESH_BROWSER_PASS: duplicate census held and exact Project read recovered the committed draft without another write');
  console.log('PAYMENT_R15_CREATE_BROWSER_PASS: actual PaymentFinanceWorkspace Chromium pointer/keyboard events, scoped immutable allocated replay, denial, mismatched receipt, in-flight guard, explicit discard and identity replacement; synthetic transport only');
 }catch(e){console.error('PAYMENT_R15_CREATE_BROWSER_FAIL',String(e),stderr);throw e;}

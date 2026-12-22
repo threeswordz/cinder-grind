@@ -219,6 +219,35 @@ export class PaymentController {
     }, { targetType: targetType(input), targetId: financeUuid(input, 'targetId')! }) };
   }
 
+  @Post('projects/:projectId/payments/split-allocated-draft')
+  @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
+  @RequirePermissions('finance.payment.view', 'finance.payment.create', 'finance.payment.edit')
+  async createAllocatedSplit(
+    @Req() r: AuthenticatedRequest,
+    @Param('projectId', new ParseUUIDPipe({ version: '4' })) projectId: string,
+    @Body() body: unknown,
+  ) {
+    const input = financeObject(body);
+    // The new endpoint requires decimal strings; JSON numbers are not exact
+    // money. Reject legacy-target or unknown fields rather than ignore them.
+    if (Object.keys(input).some(k=>!['direction','paymentDate','supplierId','customerId','subcontractorId',
+        'amount','paymentMethod','reference','createKey','allocations'].includes(k)) ||
+        typeof input.amount !== 'string' || !/^(0|[1-9][0-9]{0,15})(\.[0-9]{1,2})?$/.test(input.amount)) {
+      throw new UnprocessableEntityException({code:'PAYMENT_SPLIT_DRAFT_INVALID'});
+    }
+    return { data: await this.service.createAllocatedSplit(contextOf(r), projectId.toLowerCase(), {
+      direction: direction(input),
+      paymentDate: financeDate(input, 'paymentDate')!,
+      supplierId: financeUuid(input, 'supplierId', true),
+      customerId: financeUuid(input, 'customerId', true),
+      subcontractorId: financeUuid(input, 'subcontractorId', true),
+      amount: financePositiveDecimal(input, 'amount'),
+      paymentMethod: financeNullableString(input, 'paymentMethod', 120),
+      reference: financeNullableString(input, 'reference', 200),
+      createKey: financeString(input, 'createKey', 120),
+    }, input.allocations) };
+  }
+
   @Patch('payments/:paymentId')
   @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
   @RequirePermissions('finance.payment.view', 'finance.payment.edit')
