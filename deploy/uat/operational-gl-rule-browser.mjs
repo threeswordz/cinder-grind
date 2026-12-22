@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
-export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,checker,viewer,inspect,closeReview,paymentReview}){
+export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,checker,viewer,inspect,closeReview,paymentReview,invoiceReview}){
  assert.ok(process.env.NODE_ENV==='test'&&process.env.ACC_EXPANSION_NATIVE_TEST==='YES'&&process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_ENVIRONMENT==='github-hosted');
  const target=new URL(apiOrigin);assert.ok(target.protocol==='http:'&&target.hostname==='127.0.0.1'&&target.port&&target.pathname==='/'&&!target.search&&!target.hash&&!target.username&&!target.password);
  const root=fileURLToPath(new URL('../../apps/web/',import.meta.url)),require=createRequire(path.join(root,'package.json'));
@@ -71,7 +71,7 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
   vite=await createServer({root,configFile:false,define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api/v1')},
    optimizeDeps:{include:['react','react-dom/client','react/jsx-runtime','@mui/material','@emotion/react','@emotion/styled']},
    server:{host:'127.0.0.1',port:0,hmr:false,proxy:{
-    '^/api/v1/accounting/operational/(rules/(prepare|list|review|approve)|close/review|payments/(preview|post|batch/preview|batch/post))$':{target:target.origin,rewrite:p=>p.slice('/api/v1'.length)}
+    '^/api/v1/accounting/operational/(rules/(prepare|list|review|approve)|close/review|payments/(preview|post|batch/preview|batch/post)|invoices/(validation/preview|validate-and-post)|reviews/tax)$':{target:target.origin,rewrite:p=>p.slice('/api/v1'.length)}
    }},plugins:[{
     name:'held-operational-rule-fixture',
     configureServer(server){server.middlewares.use((req,res,next)=>{
@@ -105,6 +105,37 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
    const installed=await send('Network.setCookie',{url,name:'erp_session',value:actor.credentials.sessionToken,httpOnly:true,sameSite:'Lax',path:'/'});
    assert.equal(installed.success,true);
    await call(kind,{...scope,userId:actor.user.id},actor.auth.permissions,actor.credentials.csrfToken);
+  }
+  if(invoiceReview){
+   const {actor,selection,total,expectedPin,taxSelection,taxTotal,closeActor,closePeriodId}=invoiceReview;
+   await mountReview('mountInvoice',actor);await seen('Invoice accounting validation');
+   await field('Invoice ID',taxSelection.invoiceId);await field('Approved invoice rule revision ID',taxSelection.revisionId);
+   await button('Review exact invoice');await seen('Invoice total THB '+taxTotal);
+   await select('Accounting workflow','Declared VAT allocation review (held)');
+   await field('Tax document reference','Disposable VAT document review');await field('Tax document date (YYYY-MM-DD)','2026-03-03');
+   await field('Declared tax base (THB)','10.00');await field('Declared VAT (THB)','0.02');
+   await button('Review declared VAT allocation');await seen('VAT_INPUT · Declared base THB 10.00 · VAT THB 0.02');
+   await button('Recheck exact VAT evidence');await seen('Exact VAT evidence rechecked');
+   const taxCalls=(await call('commands')).filter(x=>x.route.endsWith('/reviews/tax'));assert.equal(taxCalls.length,2);assert.equal(taxCalls[0].body.expectedReviewPin,null);assert.match(taxCalls[1].body.expectedReviewPin,/^[a-f0-9]{64}$/);
+   assert.equal(await call('buttonCount','Validate and automatically post invoice'),0);
+   await field('Invoice ID',selection.invoiceId);await field('Approved invoice rule revision ID',selection.revisionId);
+   await button('Review exact invoice');await seen('Invoice total THB '+total);await seen(expectedPin);
+   await field('Accounting evidence reference','Disposable accounting review of exact gross invoice');
+   await click('checkbox','I validate that no separate tax journal lines are required under the approved mapping');
+   await call('loseInvoice');await button('Validate and automatically post invoice');await seen('Posting outcome not confirmed');
+   await button('Retry identical invoice validation');await seen('Exact invoice posting replay confirmed');
+   const calls=(await call('commands')).filter(x=>x.route.endsWith('/invoices/validate-and-post'));
+   assert.equal(calls.length,2);assert.deepEqual(calls[0].body,calls[1].body);assert.ok(calls.every(x=>x.status===200));
+   assert.equal(calls[0].body.expectedSourcePin,expectedPin);
+   await mountReview('mountInvoice',viewer);await until(async()=>!(await call('text')),'Unauthorized invoice actor retained evidence');
+   console.log('ACC_D01_OPERATIONAL_INVOICE_VALIDATION_BROWSER_HTTP_PG_PASS');
+   console.log('ACC05_OPERATIONAL_DECLARED_VAT_REVIEW_BROWSER_HTTP_PG_PASS');
+   await mountReview('mountClose',closeActor);await seen('Period-close evidence review');
+   await field('GL period ID',closePeriodId);await button('Review period evidence');
+   await seen('Posted AP invoices: 1 · THB '+total);await seen('Invoice movement debits / credits (THB): '+total+' / '+total);await seen('Invoice posting completeness is unverified');
+   await button('Recheck exact evidence');await seen('Exact evidence rechecked');
+   console.log('ACC08_OPERATIONAL_INVOICE_CLOSE_RECONCILIATION_BROWSER_HTTP_PG_PASS');
+   return {};
   }
   if(paymentReview){
    const {actor,selections,expectedPin,total}=paymentReview;

@@ -3,6 +3,7 @@ import type {PrismaService} from '../prisma/prisma.service';
 import type {ProjectAccessService} from '../projects/project-access.service';
 import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
 import {PAYMENT_POSTING_SOURCE} from './operational-gl-policy';
+import {reconcileInvoiceClose,INVOICE_POSTING_SOURCE} from './operational-invoice-close';
 import {closeReviewContent} from './close-review-content';
 import {buildOperationalCloseReview,closeCommand,closeReviewHold as hold,OPERATIONAL_CLOSE_REVIEW} from './operational-close-review';
 import {OPERATIONAL_PAYMENT_HANDOFF_VIEW,readOperationalPaymentHandoffInSnapshot} from './operational-payment-handoff.service';
@@ -61,7 +62,18 @@ export class OperationalCloseReviewService{
    const unposted=[...latest.values()].filter(d=>d.periodId===period.id&&!d.journal?.sealedAt).length;
    const proof=JSON.stringify([content,accounts.map(x=>[x.id,x.isActive]),drafts.map(d=>[d.id,d.sourceEventKey,d.version,d.periodId,d.ruleRevisionId,date(d.postingDate),d.journal?.id??null,stamp(d.journal?.sealedAt??null)]),
     journals.map(j=>[j.id,j.periodId,j.sourceEventKey,j.sourceType,j.ruleRevisionId,date(j.postingDate),j.actorUserId,j.draftRevisionId,j.reversesJournalId,stamp(j.sealedAt)])]);
-   const result=buildOperationalCloseReview({companyId:a.companyId,periodId:period.id,from:date(period.startDate),through:date(period.endDate),closedAt:stamp(period.closedAt)},payments,facts,handoffs,unposted,proof);
+   // The existing Company-close authority permits accounting aggregate
+   // evidence only; no invoice item or personal document contents are exposed.
+   const invoiceJournals=journals.filter(j=>j.sourceType===INVOICE_POSTING_SOURCE);
+   if(journals.some(j=>j.sourceEventKey.startsWith('OPERATIONAL_INVOICE:')&&j.sourceType!==INVOICE_POSTING_SOURCE))return hold();
+   const invoiceIds=invoiceJournals.map(j=>j.id);
+   const [invoiceAudits,invoiceRules]=await Promise.all([
+    tx.auditLog.findMany({where:{companyId:a.companyId,entityType:'GL_OPERATIONAL_INVOICE',entityId:{in:invoiceIds}},take:1001,orderBy:{id:'asc'},select:{id:true,companyId:true,entityType:true,entityId:true,action:true,actorUserId:true,newValues:true,occurredAt:true}}),
+    tx.glRuleRevision.findMany({where:{companyId:a.companyId,id:{in:[...new Set(invoiceJournals.map(j=>j.ruleRevisionId))]}},take:1001,select:{id:true,companyId:true,sourceType:true,evidenceReference:true,syntheticMapping:true}}),
+   ]);
+   const invoiceMembers=reconcileInvoiceClose({companyId:a.companyId,periodId:period.id,from:date(period.startDate),through:date(period.endDate)},invoiceJournals,invoiceAudits,invoiceRules);
+   for(const projectId of [...new Set(invoiceMembers.map(m=>m.projectId))])await this.access.assertAccess(a,projectId,tx);
+   const result=buildOperationalCloseReview({companyId:a.companyId,periodId:period.id,from:date(period.startDate),through:date(period.endDate),closedAt:stamp(period.closedAt)},payments,facts,handoffs,unposted,proof,invoiceMembers);
    if(cmd.expectedReviewPin!==null&&result.reviewPin!==cmd.expectedReviewPin)throw Error('OPERATIONAL_CLOSE_REVIEW_CHANGED');
    return result;
   });

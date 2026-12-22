@@ -5,7 +5,8 @@ import {OperationalGlRuleWorkbench} from './src/accounting/OperationalGlRuleWork
 import {operationalGlRuleApiPort} from './src/accounting/operational-gl-rule-api';
 import {OperationalCloseWorkbench} from './src/accounting/OperationalCloseWorkbench';
 import {OperationalPaymentWorkbench} from './src/accounting/OperationalPaymentWorkbench';
-import {operationalCloseApiPort,operationalPaymentApiPort} from './src/accounting/operational-review-api';
+import {OperationalInvoiceWorkbench} from './src/accounting/OperationalInvoiceWorkbench';
+import {operationalCloseApiPort,operationalPaymentApiPort,operationalInvoiceApiPort} from './src/accounting/operational-review-api';
 import {setCsrfToken} from './src/api/client';
 
 const root=createRoot(document.getElementById('root'));
@@ -32,6 +33,10 @@ function mountPayment(scope,permissions,csrf){
  setCsrfToken(csrf);
  root.render(<OperationalPaymentWorkbench scope={scope} permissions={permissions} port={operationalPaymentApiPort(scope)}/>);
 }
+function mountInvoice(scope,permissions,csrf){
+ setCsrfToken(csrf);
+ root.render(<OperationalInvoiceWorkbench scope={scope} permissions={permissions} port={operationalInvoiceApiPort(scope)}/>);
+}
 const norm=v=>(v??'').replace(/\s+/g,' ').trim();
 const byLabel=(label,role)=>{
  if(role==='combobox')return [...document.querySelectorAll('[role=combobox]')].filter(n=>(n.getAttribute('aria-labelledby')??'').split(' ').some(i=>norm(document.getElementById(i)?.textContent)===label));
@@ -39,6 +44,7 @@ const byLabel=(label,role)=>{
 };
 const buttons=label=>[...document.querySelectorAll('#root button')].filter(n=>norm(n.textContent)===label);
 function element(kind,label,index=0){
+ if(kind==='checkbox')return [...document.querySelectorAll('label')].find(n=>norm(n.textContent)===label);
  if(kind==='button')return buttons(label)[index];
  if(kind==='field')return byLabel(label,'field')[index];
  if(kind==='select')return byLabel(label,'combobox')[index];
@@ -67,10 +73,11 @@ function setField(label,value){
  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value);
  el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));
 }
-window.__heldRule={mount,mountClose,mountPayment,locationOf,setField,activeLabel:'',text:()=>norm(document.getElementById('root').textContent),
+window.__heldRule={mount,mountClose,mountPayment,mountInvoice,locationOf,setField,activeLabel:'',text:()=>norm(document.getElementById('root').textContent),
  buttonCount:label=>buttons(label).length,selectOptions,selectText:label=>norm(byLabel(label,'combobox')[0]?.textContent),
  fieldValue:label=>element('field',label)?.value??null,
  lose:route=>{loseRoute='/api/v1/accounting/operational/rules/'+route;},
+ loseInvoice:()=>{loseRoute='/api/v1/accounting/operational/invoices/validate-and-post';},
  losePayment:()=>{loseRoute='/api/v1/accounting/operational/payments/batch/post';},
  commands:()=>structuredClone(commands),
  queueIndex:code=>buttons('Review exact revision').findIndex(n=>norm(n.closest('.MuiPaper-root')?.textContent).includes(code)),

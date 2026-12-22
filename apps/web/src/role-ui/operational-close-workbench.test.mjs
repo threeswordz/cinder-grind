@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {canReviewClose,closePermissions,pinCloseCommand,validateCloseReview,createOperationalClosePort} from '../accounting/operational-close-workbench.ts';
 const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
 const scope={companyId:id(1),userId:id(2)},cmd=pinCloseCommand(scope,id(3),null);
-const preview={scope:{companyId:scope.companyId,periodId:cmd.periodId,from:'2026-01-01',through:'2026-01-31',closedAt:null},basis:'APPROVED_PAYMENT_MOVEMENTS_ONLY',currencyCode:'THB',
- counts:{projects:1,approvedPayments:2,postedPayments:2,unpostedPayments:0,unsupportedPayments:0,paymentJournals:2,otherJournals:0,unsealedJournals:0,unpostedDrafts:0,atomicBatches:1},
- paymentMovement:{inbound:'6.02',outbound:'11.01',totalDebit:'17.03',totalCredit:'17.03'},projectReviews:[{projectId:id(4),snapshotPin:'b'.repeat(64),approvedPayments:2,postedPayments:2,atomicBatches:1}],
- blockers:['BANK_RECONCILIATION_UNVERIFIED','STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED','OPENING_BALANCES_UNVERIFIED','FINANCIAL_CLOSE_NOT_AUTHORIZED'],
+const preview={scope:{companyId:scope.companyId,periodId:cmd.periodId,from:'2026-01-01',through:'2026-01-31',closedAt:null},basis:'PAYMENT_AND_CORROBORATED_INVOICE_MOVEMENTS_ONLY',currencyCode:'THB',
+ counts:{projects:1,approvedPayments:2,postedPayments:2,unpostedPayments:0,unsupportedPayments:0,paymentJournals:2,invoiceJournals:0,otherJournals:0,unsealedJournals:0,unpostedDrafts:0,atomicBatches:1},
+ paymentMovement:{inbound:'6.02',outbound:'11.01',totalDebit:'17.03',totalCredit:'17.03'},invoiceMovement:{postedAP:0,postedAR:0,ap:'0.00',ar:'0.00',totalDebit:'0.00',totalCredit:'0.00',sourceCompletenessVerified:false},projectReviews:[{projectId:id(4),snapshotPin:'b'.repeat(64),approvedPayments:2,postedPayments:2,atomicBatches:1}],
+ blockers:['BANK_RECONCILIATION_UNVERIFIED','STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED','OPENING_BALANCES_UNVERIFIED','FINANCIAL_CLOSE_NOT_AUTHORIZED','INVOICE_POSTING_COMPLETENESS_UNVERIFIED'],
  reviewPin:'a'.repeat(64),bankSettlementVerified:false,fullLedgerComplete:false,periodCloseAuthorized:false};
 test('close review capability requires all six rights; never permits lock',()=>{
  assert.equal(canReviewClose(closePermissions),true);for(const p of closePermissions)assert.equal(canReviewClose(closePermissions.filter(x=>x!==p)),false);
@@ -34,4 +34,11 @@ test('multi-project close breakdown retains exact movement and outstanding membe
  assert.equal(result.paymentMovement.inbound,'6.02');assert.equal(result.paymentMovement.outbound,'11.01');
  assert.throws(()=>validateCloseReview(cmd,{...multi,projectReviews:[...preview.projectReviews,{...second,projectId:preview.projectReviews[0].projectId}]}),/HOLD/);
  assert.throws(()=>validateCloseReview(cmd,{...multi,projectReviews:[...preview.projectReviews,{...second,approvedPayments:2}]}),/HOLD/);
+});
+
+test('invoice movement is separate from payment and never certifies full invoice population',()=>{
+ const r={...preview,counts:{...preview.counts,invoiceJournals:2},invoiceMovement:{postedAP:1,postedAR:1,ap:'37.93',ar:'68.07',totalDebit:'106.00',totalCredit:'106.00',sourceCompletenessVerified:false}};
+ assert.equal(validateCloseReview(cmd,r).invoiceMovement.totalDebit,'106.00');
+ for(const i of [{...r.invoiceMovement,sourceCompletenessVerified:true},{...r.invoiceMovement,postedAP:2},{...r.invoiceMovement,totalCredit:'106.01'}])
+ assert.throws(()=>validateCloseReview(cmd,{...r,invoiceMovement:i}),/HOLD/);
 });

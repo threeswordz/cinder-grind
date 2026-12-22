@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {registerHooks} from 'node:module';
 const hook=registerHooks({resolve(specifier,context,next){
- if(context.parentURL?.endsWith('/operational-close-review.ts')&&['./operational-gl-policy','./ledger-contract'].includes(specifier))return next(specifier+'.ts',context);
+ if((/\/operational-(close-review|invoice-close)\.ts$/.test(context.parentURL??''))&&['./operational-gl-policy','./ledger-contract','./operational-invoice-close'].includes(specifier))return next(specifier+'.ts',context);
  return next(specifier,context);
 }});
 const {buildOperationalCloseReview:close,closeCommand}=await import('./operational-close-review.ts');hook.deregister();
@@ -40,4 +40,17 @@ test('close rejects inconsistent handoff counts and noncanonical or orphan movem
  for(const changed of [{...h,approvedPaymentCount:2},{...h,postedPaymentCount:0},{...h,atomicBatchCount:-1},{...h,atomicBatchCount:2},{...h,totals:{...h.totals,postedInbound:'1.2'}},{...h,totals:{...h.totals,postedInbound:'-1.00'}}])
   assert.throws(()=>close(scope,[p],[j],[changed],0,'facts'),/HOLD/);
  assert.throws(()=>close(scope,[q],[],[{...k,totals:{...k.totals,postedInbound:'1.00'}}],0,'facts'),/HOLD/);
+});
+
+test('protected invoice movement requires exact journal census and preserves completeness hold',()=>{
+ const inv={id:id(11),sourceType:'OPERATIONAL_INVOICE_ACCRUAL',sealed:true,projectIds:[p.projectId]};
+ const m={journalId:inv.id,projectId:p.projectId,invoiceId:id(12),kind:'AP',amount:'90071992547409.93',evidencePin:'d'.repeat(64)};
+ const r=close(scope,[p],[j,inv],[h],0,'facts',[m]);
+ assert.equal(r.counts.invoiceJournals,1);assert.equal(r.counts.otherJournals,0);
+ assert.equal(r.invoiceMovement.ap,'90071992547409.93');assert.equal(r.invoiceMovement.totalDebit,r.invoiceMovement.totalCredit);
+ assert.equal(r.invoiceMovement.sourceCompletenessVerified,false);assert.ok(r.blockers.includes('INVOICE_POSTING_COMPLETENESS_UNVERIFIED'));
+ assert.equal(r.fullLedgerComplete,false);
+ for(const rows of [[],[m,m],[{...m,projectId:q.projectId}],[{...m,evidencePin:'x'}]])
+  assert.throws(()=>close(scope,[p],[j,inv],[h],0,'facts',rows),/HOLD/);
+ assert.notEqual(r.reviewPin,close(scope,[p],[j,inv],[h],0,'facts',[{...m,evidencePin:'e'.repeat(64)}]).reviewPin);
 });

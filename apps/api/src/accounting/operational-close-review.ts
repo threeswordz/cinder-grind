@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {postingUuid,PAYMENT_POSTING_SOURCE} from './operational-gl-policy';
 import {satangText} from './ledger-contract';
+import {INVOICE_POSTING_SOURCE,type InvoiceCloseMember} from './operational-invoice-close';
 import type {buildOperationalPaymentHandoff} from './operational-payment-handoff';
 
 export const OPERATIONAL_CLOSE_REVIEW='accounting.operational.close.review';
@@ -24,8 +25,8 @@ const sorted=(v:readonly string[])=>[...v].sort(ascending);
 const equal=(a:readonly string[],b:readonly string[])=>JSON.stringify(sorted(a))===JSON.stringify(sorted(b));
 
 /** Independently enumerated Company census must exactly match all Project handoffs.
- * Nonpayment journals and unposted drafts are evidence, never recognized movements. */
-export function buildOperationalCloseReview(scope:Scope,payments:readonly Payment[],journals:readonly Journal[],handoffs:readonly Handoff[],unpostedDraftCount:number,contentProof:string){
+ * Only protected payment and corroborated invoice journals enter their respective movement summaries; other journals and drafts remain held. */
+export function buildOperationalCloseReview(scope:Scope,payments:readonly Payment[],journals:readonly Journal[],handoffs:readonly Handoff[],unpostedDraftCount:number,contentProof:string,invoiceMembers:readonly InvoiceCloseMember[]=[] ){
  if(!postingUuid(scope.companyId)||!postingUuid(scope.periodId)||payments.length>1000||journals.length>1000||handoffs.length>1000||
  !Number.isSafeInteger(unpostedDraftCount)||unpostedDraftCount<0||!contentProof||
  !unique(payments.map(p=>p.id))||!unique(journals.map(j=>j.id))||!unique(handoffs.map(h=>h.scope.projectId)))return closeReviewHold();
@@ -52,16 +53,27 @@ export function buildOperationalCloseReview(scope:Scope,payments:readonly Paymen
   inbound+=BigInt(h.totals.postedInbound.replace('.',''));outbound+=BigInt(h.totals.postedOutbound.replace('.',''));
  }
  if(!unique(seenPayments)||!unique(seenJournals)||seenPayments.length!==payments.length||seenJournals.length!==paymentJournals.length||posted!==paymentJournals.length)return closeReviewHold();
+ const invoiceJournals=journals.filter(j=>j.sourceType===INVOICE_POSTING_SOURCE);
+ if(!unique(invoiceMembers.map(m=>m.journalId))||!unique(invoiceMembers.map(m=>m.kind+':'+m.invoiceId))||
+  !equal(invoiceJournals.map(j=>j.id),invoiceMembers.map(m=>m.journalId)))return closeReviewHold();
+ let ap=0n,ar=0n,apCount=0,arCount=0;
+ for(const m of invoiceMembers){
+  const j=invoiceJournals.find(x=>x.id===m.journalId);
+  if(!j?.sealed||j.projectIds.length!==1||j.projectIds[0]!==m.projectId||!postingUuid(m.projectId)||!postingUuid(m.invoiceId)||!pin(m.evidencePin)||
+     !/^(0|[1-9][0-9]{0,15})\.[0-9]{2}$/.test(m.amount)||BigInt(m.amount.replace('.',''))<=0n)return closeReviewHold();
+  if(m.kind==='AP'){ap+=BigInt(m.amount.replace('.',''));apCount++;}else if(m.kind==='AR'){ar+=BigInt(m.amount.replace('.',''));arCount++;}else return closeReviewHold();
+ }
+ const invoiceMovement={postedAP:apCount,postedAR:arCount,ap:satangText(ap),ar:satangText(ar),totalDebit:satangText(ap+ar),totalCredit:satangText(ap+ar),sourceCompletenessVerified:false as const};
  const counts={projects:projects.size,approvedPayments:payments.length,postedPayments:posted,unpostedPayments:payments.length-posted,unsupportedPayments:unsupported,
-  paymentJournals:paymentJournals.length,otherJournals:journals.length-paymentJournals.length,unsealedJournals:journals.filter(j=>!j.sealed).length,unpostedDrafts:unpostedDraftCount,atomicBatches:batches};
- const blockers=['BANK_RECONCILIATION_UNVERIFIED','STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED','OPENING_BALANCES_UNVERIFIED','FINANCIAL_CLOSE_NOT_AUTHORIZED'];
+  paymentJournals:paymentJournals.length,invoiceJournals:invoiceJournals.length,otherJournals:journals.length-paymentJournals.length-invoiceJournals.length,unsealedJournals:journals.filter(j=>!j.sealed).length,unpostedDrafts:unpostedDraftCount,atomicBatches:batches};
+ const blockers=['BANK_RECONCILIATION_UNVERIFIED','STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED','OPENING_BALANCES_UNVERIFIED','FINANCIAL_CLOSE_NOT_AUTHORIZED','INVOICE_POSTING_COMPLETENESS_UNVERIFIED'];
  if(counts.unpostedPayments)blockers.push('PAYMENT_POSTING_GAPS');
  if(counts.otherJournals)blockers.push('OTHER_JOURNAL_SOURCES_NOT_ADMITTED');
  if(counts.unsealedJournals)blockers.push('UNSEALED_JOURNALS');
  if(counts.unpostedDrafts)blockers.push('UNPOSTED_DRAFTS');
  const paymentMovement={inbound:satangText(inbound),outbound:satangText(outbound),totalDebit:satangText(inbound+outbound),totalCredit:satangText(inbound+outbound)};
  const projectReviews=[...handoffs].sort((a,b)=>ascending(a.scope.projectId,b.scope.projectId)).map(h=>({projectId:h.scope.projectId,snapshotPin:h.snapshotPin,approvedPayments:h.approvedPaymentCount,postedPayments:h.postedPaymentCount,atomicBatches:h.atomicBatchCount}));
- const reviewPin=createHash('sha256').update(JSON.stringify(['OPERATIONAL_COMPANY_CLOSE_V1',scope,counts,paymentMovement,projectReviews,blockers,contentProof])).digest('hex');
- return {scope,basis:'APPROVED_PAYMENT_MOVEMENTS_ONLY' as const,currencyCode:'THB' as const,counts,paymentMovement,projectReviews,blockers,reviewPin,
+ const reviewPin=createHash('sha256').update(JSON.stringify(['OPERATIONAL_COMPANY_CLOSE_V2',scope,counts,paymentMovement,invoiceMovement,[...invoiceMembers].sort((a,b)=>ascending(a.journalId,b.journalId)),projectReviews,blockers,contentProof])).digest('hex');
+ return {scope,basis:'PAYMENT_AND_CORROBORATED_INVOICE_MOVEMENTS_ONLY' as const,currencyCode:'THB' as const,counts,paymentMovement,invoiceMovement,projectReviews,blockers,reviewPin,
   bankSettlementVerified:false as const,fullLedgerComplete:false as const,periodCloseAuthorized:false as const};
 }

@@ -14,13 +14,13 @@ export function pinCloseCommand(scope:CloseScope,periodId:string,expectedReviewP
  if(![scope.companyId,scope.userId,periodId].every(uuid)||(expectedReviewPin!==null&&!hash(expectedReviewPin)))return hold();
  return Object.freeze({companyId:scope.companyId,periodId,expectedReviewPin});
 }
-const mandatory=['BANK_RECONCILIATION_UNVERIFIED','STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED','OPENING_BALANCES_UNVERIFIED','FINANCIAL_CLOSE_NOT_AUTHORIZED'];
-const countKeys=['projects','approvedPayments','postedPayments','unpostedPayments','unsupportedPayments','paymentJournals','otherJournals','unsealedJournals','unpostedDrafts','atomicBatches'] as const;
+const mandatory=['BANK_RECONCILIATION_UNVERIFIED','STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED','OPENING_BALANCES_UNVERIFIED','FINANCIAL_CLOSE_NOT_AUTHORIZED','INVOICE_POSTING_COMPLETENESS_UNVERIFIED'];
+const countKeys=['projects','approvedPayments','postedPayments','unpostedPayments','unsupportedPayments','paymentJournals','invoiceJournals','otherJournals','unsealedJournals','unpostedDrafts','atomicBatches'] as const;
 export function validateCloseReview(cmd:CloseCommand,raw:unknown){
- if(!shape(raw,['scope','basis','currencyCode','counts','paymentMovement','projectReviews','blockers','reviewPin','bankSettlementVerified','fullLedgerComplete','periodCloseAuthorized'])||
- raw.basis!=='APPROVED_PAYMENT_MOVEMENTS_ONLY'||raw.currencyCode!=='THB'||raw.bankSettlementVerified!==false||raw.fullLedgerComplete!==false||raw.periodCloseAuthorized!==false||
+ if(!shape(raw,['scope','basis','currencyCode','counts','paymentMovement','invoiceMovement','projectReviews','blockers','reviewPin','bankSettlementVerified','fullLedgerComplete','periodCloseAuthorized'])||
+ raw.basis!=='PAYMENT_AND_CORROBORATED_INVOICE_MOVEMENTS_ONLY'||raw.currencyCode!=='THB'||raw.bankSettlementVerified!==false||raw.fullLedgerComplete!==false||raw.periodCloseAuthorized!==false||
  !hash(raw.reviewPin)||(cmd.expectedReviewPin!==null&&raw.reviewPin!==cmd.expectedReviewPin))return hold();
- const {scope,counts,paymentMovement:m,projectReviews,blockers}=raw;
+ const {scope,counts,paymentMovement:m,invoiceMovement:im,projectReviews,blockers}=raw;
  if(!shape(scope,['companyId','periodId','from','through','closedAt'])||scope.companyId!==cmd.companyId||scope.periodId!==cmd.periodId||!day(scope.from)||!day(scope.through)||scope.from>scope.through||
  (scope.closedAt!==null&&(typeof scope.closedAt!=='string'||!Number.isFinite(Date.parse(scope.closedAt))||new Date(scope.closedAt).toISOString()!==scope.closedAt)))return hold();
  if(!shape(counts,countKeys)||!countKeys.every(k=>count(counts[k])))return hold();
@@ -29,6 +29,10 @@ export function validateCloseReview(cmd:CloseCommand,raw:unknown){
   c.atomicBatches*2>c.postedPayments||c.projects>c.approvedPayments)return hold();
  if(!shape(m,['inbound','outbound','totalDebit','totalCredit'])||!amount(m.inbound)||!amount(m.outbound)||!amount(m.totalDebit)||!amount(m.totalCredit)||
  m.totalDebit!==m.totalCredit||satang(m.inbound)+satang(m.outbound)!==satang(m.totalDebit)||(c.postedPayments===0)!==(m.totalDebit==='0.00'))return hold();
+ if(!shape(im,['postedAP','postedAR','ap','ar','totalDebit','totalCredit','sourceCompletenessVerified'])||!count(im.postedAP)||!count(im.postedAR)||
+ im.postedAP+im.postedAR!==c.invoiceJournals||!amount(im.ap)||!amount(im.ar)||!amount(im.totalDebit)||!amount(im.totalCredit)||
+ im.totalDebit!==im.totalCredit||satang(im.ap)+satang(im.ar)!==satang(im.totalDebit)||(im.postedAP===0)!==(im.ap==='0.00')||(im.postedAR===0)!==(im.ar==='0.00')||
+ im.sourceCompletenessVerified!==false)return hold();
  if(!Array.isArray(projectReviews)||projectReviews.length!==c.projects)return hold();
  const ids=new Set<string>();let approved=0,posted=0,batches=0;
  const projects=projectReviews.map(p=>{
@@ -43,7 +47,7 @@ export function validateCloseReview(cmd:CloseCommand,raw:unknown){
  if(c.unsealedJournals)expected.push('UNSEALED_JOURNALS');if(c.unpostedDrafts)expected.push('UNPOSTED_DRAFTS');
  if(!Array.isArray(blockers)||blockers.length!==expected.length||expected.some(b=>!blockers.includes(b)))return hold();
  return {scope:{companyId:cmd.companyId,periodId:cmd.periodId,from:scope.from,through:scope.through,closedAt:scope.closedAt as string|null},
- counts:{...c},paymentMovement:{inbound:m.inbound,outbound:m.outbound,totalDebit:m.totalDebit,totalCredit:m.totalCredit},projectReviews:projects,blockers:expected,reviewPin:raw.reviewPin};
+ counts:{...c},paymentMovement:{inbound:m.inbound,outbound:m.outbound,totalDebit:m.totalDebit,totalCredit:m.totalCredit},invoiceMovement:{postedAP:im.postedAP,postedAR:im.postedAR,ap:im.ap,ar:im.ar,totalDebit:im.totalDebit,totalCredit:im.totalCredit,sourceCompletenessVerified:false as const},projectReviews:projects,blockers:expected,reviewPin:raw.reviewPin};
 }
 export type CloseReview=ReturnType<typeof validateCloseReview>;
 type Request=(path:string,init:RequestInit)=>Promise<unknown>;
