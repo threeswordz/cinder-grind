@@ -44,7 +44,7 @@ test('calculation deterministic, pins change for separate retained revision',()=
 
 
 const authorHooks=registerHooks({resolve(s,c,n){if(c.parentURL?.endsWith('.ts')&&s.startsWith('.')&&!/\.[mc]?[jt]s$/.test(s))return n(s+'.ts',c);return n(s,c);}});
-const {decodeAllowanceAuthoringCommand:decodeAuthor,decodeAllowancePayload:decodePrivate,createOwnedMonthlyAllowanceAuthoring:createAuthor,decodeAllowanceBatchCommand:decodeBatch,createOwnedMonthlyAllowanceBatchAuthoring:createBatch}=await import('./hr-payroll-allowance-authoring.ts');
+const {decodeAllowanceAuthoringCommand:decodeAuthor,decodeAllowancePayload:decodePrivate,createOwnedMonthlyAllowanceAuthoring:createAuthor,decodeAllowanceBatchCommand:decodeBatch,createOwnedMonthlyAllowanceBatchAuthoring:createBatch,decodeAllowanceCheckerBatch:decodeChecker,createOwnedMonthlyAllowanceBatchChecker:createChecker}=await import('./hr-payroll-allowance-authoring.ts');
 authorHooks.deregister();
 const privatePayload={position:'PICKUP_DRIVER',historyEvidenceReference:'Disposable reviewed history',historyCompleteForEarnedMonth:true,priorPayouts:[]};
 const authorCommand={fixture:'DISPOSABLE_HR_ALLOWANCE_AUTHORING_ONLY',actorId:id(7),companyId,employeeId,employmentRevisionId,
@@ -157,4 +157,16 @@ test('batch starts one owned transaction and prevents partial success on late sc
   assert.deepEqual(result.sources.map(r=>r.employeeId),stored);assert.equal(result.postingAuthorized,false);
   assert.doesNotMatch(JSON.stringify(result),/sealed|PICKUP_DRIVER|Disposable reviewed history/);
  }finally{for(const [i,k] of ['NODE_ENV','HR_PAYROLL_NATIVE_TEST'].entries())if(previous[i]===undefined)delete process.env[k];else process.env[k]=previous[i];}
+});
+
+test('selected allowance checker command pins employee, immutable source, reciprocal approval and version',()=>{
+ const selection={employeeId,sourceId:entitlementRevisionId,approvalInstanceId,version:1};
+ const second={employeeId:id(101),sourceId:id(102),approvalInstanceId:id(103),version:1};
+ const command={fixture:'DISPOSABLE_HR_ALLOWANCE_BATCH_CHECKER_ONLY',checkerId:id(99),companyId,earnedMonth:'2026-11',selections:[second,selection]};
+ assert.deepEqual(decodeChecker(command).selections,[selection,second]);
+ for(const selections of [[],[selection,selection],[selection,{...second,sourceId:selection.sourceId}],[selection,{...second,approvalInstanceId:selection.approvalInstanceId}],
+  [{...selection,version:2}],[{...selection,makerId:id(100)}],Array(1)])
+  assert.throws(()=>decodeChecker({...command,selections}),/HR_ALLOWANCE_CHECKER_BATCH_HOLD/);
+ assert.throws(()=>decodeChecker({...command,earnedMonth:'2026-13'}),/HR_ALLOWANCE_CHECKER_BATCH_HOLD/);
+ assert.throws(()=>createChecker({},'invalid',{},{}),/HR_PAYROLL_NATIVE_NOT_ADMITTED/);
 });

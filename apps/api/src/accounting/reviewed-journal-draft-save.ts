@@ -48,11 +48,17 @@ export async function saveReviewedJournalDrafts(prisma:PrismaService,scope:XpAut
   }
   receipts.push(saved);
  }
- return {state:'SYNTHETIC_REVIEWED_JOURNAL_DRAFTS_SAVED' as const,reviewPin,commandPin,receipts,...(corrections.length?{correctionEvidence:{state:'UNPOSTED_DRAFT_COMPARISON_ONLY' as const,corrections,
+ return {state:'SYNTHETIC_REVIEWED_JOURNAL_DRAFTS_SAVED' as const,reviewPin,commandPin,receipts,...correctionSummary(corrections),postingAuthorized:false as const,journalPosted:false as const};
+}
+
+// Both save and no-write recovery expose the same scoped, reconciled
+// comparison. Recovering a correction must not silently lose its provenance.
+function correctionSummary(corrections:ReturnType<typeof reconcileReviewedDraftCorrection>[]){
+ return corrections.length?{correctionEvidence:{state:'UNPOSTED_DRAFT_COMPARISON_ONLY' as const,corrections,
   previousDebitSatang:corrections.reduce((sum,c)=>sum+BigInt(c.previousDebitSatang),0n).toString(),
   replacementDebitSatang:corrections.reduce((sum,c)=>sum+BigInt(c.replacementDebitSatang),0n).toString(),
   basisDeltaSatang:corrections.reduce((sum,c)=>sum+BigInt(c.basisDeltaSatang),0n).toString(),
-  postingAuthorized:false as const,journalPosted:false as const}}:{}),postingAuthorized:false as const,journalPosted:false as const};
+  postingAuthorized:false as const,journalPosted:false as const}}:{};
 }
 
 /** Recover/reconcile an exact saved command without re-executing SAVE.
@@ -65,7 +71,7 @@ export async function readReviewedJournalDrafts(prisma:PrismaService,scope:XpAut
  const {commands,commandPin}=prepareReviewedJournalDraftCommands(kind,auth.companyId,auth.userId,reviewPin,sourceKey,lines,targets);
  if(commandPin!==expectedCommandPin)return hold();
  const access=new ProjectAccessService(prisma,new ProjectScopeService(new AuthorizationService()));
- const receipts=[];
+ const receipts=[],corrections:ReturnType<typeof reconcileReviewedDraftCorrection>[]=[];
  let debit=0n,credit=0n;
  for(const target of commands){
   const c=target.command;
@@ -90,12 +96,12 @@ export async function readReviewedJournalDrafts(prisma:PrismaService,scope:XpAut
    if(!old||old.journal||priorAudit.length!==1||priorAudit[0]?.actorUserId!==auth.userId||
     stable(priorAudit[0]?.newValues)!==stable({sourceEventKey:c.sourceEventKey,version:target.expectedVersion,batchCommandPin:target.previous.commandPin}))return hold();
    for(const id of reviewedDraftProjectIds(old.lines))await access.assertAccess(auth,id,tx);
-   reconcileReviewedDraftCorrection(old,row,target.previous.commandPin,commandPin);
+   corrections.push(reconcileReviewedDraftCorrection(old,row,target.previous.commandPin,commandPin));
   }
   for(const line of c.lines){const n=BigInt(line.amount.replace('.',''));if(line.side==='DEBIT')debit+=n;else credit+=n;}
   receipts.push({id:row.id,version:row.version,sourceEventKey:row.sourceEventKey});
  }
  if(debit!==credit)return hold();
- return {state:'SYNTHETIC_REVIEWED_JOURNAL_DRAFTS_RECOVERED' as const,reviewPin,commandPin,receipts,debitSatang:debit.toString(),creditSatang:credit.toString(),
+ return {state:'SYNTHETIC_REVIEWED_JOURNAL_DRAFTS_RECOVERED' as const,reviewPin,commandPin,receipts,debitSatang:debit.toString(),creditSatang:credit.toString(),...correctionSummary(corrections),
   writeCount:0 as const,postingAuthorized:false as const,journalPosted:false as const};
 }

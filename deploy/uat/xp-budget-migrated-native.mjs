@@ -288,7 +288,12 @@ async function exerciseConsolidatedSubmission({e,owner,executor,consolidatedSubm
  for(const po of [first,second]){
   assert.equal(po.scopeKind,'CONSOLIDATED');assert.equal(po.projectId,null);assert.equal(po.approvalInstanceId,null);
   assert.deepEqual([...new Set(po.lines.map(l=>l.allocationProjectId))].sort(),[c.a,c.b].sort());
-  assert.ok(po.lines.every(l=>l.amount.toFixed()==='120'));
+  assert.equal(po.lines.length,3);
+  const split=po.lines.filter(l=>l.allocationProjectId===c.a);
+  assert.equal(split.length,2);assert.equal(split[0].purchaseRequestLineId,split[1].purchaseRequestLineId);
+  assert.notEqual(split[0].quotationAwardId,split[1].quotationAwardId);
+  assert.ok(split.every(l=>l.quantity.toFixed()==='5'&&l.amount.toFixed()==='60'));
+  assert.equal(po.lines.find(l=>l.allocationProjectId===c.b).amount.toFixed(),'120');
  }
  const unchanged=async(before)=>{
   assert.deepEqual(await get(before.id),before);
@@ -308,14 +313,15 @@ async function exerciseConsolidatedSubmission({e,owner,executor,consolidatedSubm
  await assert.rejects(submit(consolidatedSubmitter,buyer,command(first),suppressAudit),/XP_BUDGET_CONSOLIDATED_SUBMIT_RECIPROCAL_HOLD/);
  await initial();
  const componentOrders=c.componentOrders;
- assert.equal(componentOrders.length,4);
- for(const {id,component} of componentOrders){
-  const before=await get(id);assert.equal(before[component].toFixed(),'1');
+ assert.equal(componentOrders.length,8);
+ for(const {id,component,expected} of componentOrders){
+  const before=await get(id);assert.equal(before[component]?.toFixed()??null,expected);
   await assert.rejects(submit(consolidatedSubmitter,buyer,command(before)),err=>
     err.getResponse?.()?.code==='XP_BUDGET_D02_SOURCE_HOLD');
   await unchanged(before);await initial();
  }
  console.log('XP_BUDGET_COST_COMPONENT_ROLLBACK_NATIVE_PASS');
+ console.log('XP_BUDGET_UNKNOWN_COST_COMPONENT_ROLLBACK_NATIVE_PASS');
  const commands=[command(first),command(second)];
  const race=await Promise.allSettled(commands.map(body=>submit(consolidatedSubmitter,buyer,body)));
  const winners=race.filter(r=>r.status==='fulfilled');
@@ -341,6 +347,7 @@ async function exerciseConsolidatedSubmission({e,owner,executor,consolidatedSubm
  await unchanged(lost);assert.equal(await version(c.a),va+1n);assert.equal(await version(c.b),vb+1n);assert.equal(await receipts(),n+1);
  await assert.rejects(submit(consolidatedSubmitter,buyer,commands[winnerIndex]));
  assert.deepEqual(await get(won.id),committed);assert.equal(await version(c.a),va+1n);assert.equal(await version(c.b),vb+1n);assert.equal(await receipts(),n+1);
+ console.log('XP_BUDGET_RETAINED_SPLIT_AWARD_CAPACITY_NATIVE_PASS');
  console.log(JSON.stringify({status:'XP_BUDGET_CONSOLIDATED_SUBMISSION_NATIVE_PASS',migrations:migrations[0].n,projects:2,reservedPerProject:'120',oneConcurrentWinner:true,wholeUnionRollback:true,missingAuditRollback:true,partialScopeDenied:true,replayDenied:true,restrictedAcl:true,retainedStageHoldsChanged:false,runtimeAdmission:false,productionAuthorized:false}));
 }
 // Real service/ACL proof shared by the focused and full lanes, never a
@@ -594,17 +601,21 @@ try {
     // Independent approved demand and award for the eligible revision.
     const today=new Date(new Date().toISOString().slice(0,10)+'T00:00:00.000Z');
     const later=new Date(today.getTime()+14*86400000);
-    const createDraftAward=async(projectId,wbsId,label)=>{
+    const createDraftAward=async(projectId,wbsId,label,awardQuantity=10,existingDemandId)=>{
+    let demandId=existingDemandId;
+    if(!demandId){
     const pr=await f.procurement.createRequest(ctx(buyer),projectId,'Independent XP '+label+' demand');
     const line=await f.procurement.createLine(ctx(buyer),pr.id,{lineType:'MATERIAL',materialId:f.material.id,
       quantity:new Prisma.Decimal(10),uomId:f.uom.id,wbsId,costCodeId:f.costCode.id,requiredOnSite:later});
     await f.procurement.submitRequest(ctx(buyer),pr.id,f.prWorkflow.workflowCode);
     await f.procurement.approveRequest(ctx(reviewedChecker),pr.id,'Independent demand approval');
-    const rfq=await f.sourcing.createRfq(ctx(buyer),projectId,{closingDate:later,lines:[{purchaseRequestLineId:line.id,quantity:new Prisma.Decimal(10)}]});
+    demandId=line.id;
+    }
+    const rfq=await f.sourcing.createRfq(ctx(buyer),projectId,{closingDate:later,lines:[{purchaseRequestLineId:demandId,quantity:new Prisma.Decimal(awardQuantity)}]});
     await f.sourcing.inviteSupplier(ctx(buyer),rfq.id,f.supplier.id);
     const quote=await f.sourcing.createQuotation(ctx(buyer),rfq.id,f.supplier.id,{quotationDate:today,supplierReference:'XP-'+label+'-Q'});
     const rfqLine=(await f.sourcing.getRfq(buyer,rfq.id)).lines[0];
-    const quoted=await f.sourcing.upsertQuotationLine(ctx(buyer),quote.id,rfqLine.id,{quantity:new Prisma.Decimal(10),unitPrice:new Prisma.Decimal(12)});
+    const quoted=await f.sourcing.upsertQuotationLine(ctx(buyer),quote.id,rfqLine.id,{quantity:new Prisma.Decimal(awardQuantity),unitPrice:new Prisma.Decimal(12)});
     const award=await f.sourcing.selectAward(ctx(buyer),rfqLine.id,quoted.id,'Independent revision award');
     return award;
     };
@@ -748,19 +759,27 @@ try {
       const submitPermission=await owner.permission.findUniqueOrThrow({where:{permissionCode:'procurement.po.submit'}});
       await owner.rolePermission.createMany({data:[{roleId:f.outsider.role.id,permissionId:submitPermission.id}],skipDuplicates:true});
       const deps={access:new ProjectAccessService(owner,new ProjectScopeService(new AuthorizationService())),numbers:new NumberSequenceService(owner),audit:new AuditService(owner),approvals:new ApprovalService(owner)};
-      const draft=async(label,pa=a,pb=b,component)=>{
-        const aa=await createDraftAward(pa.project,pa.dim,'D05-'+label+'-A'),bb=await createDraftAward(pb.project,pb.dim,'D05-'+label+'-B');
-        const created=await createConsolidatedPo(owner,buyer,deps,{requestKey:randomUUID(),awardIds:[aa.id,bb.id],remarks:'Owned fixture consolidated draft '+label});
+      const draft=async(label,pa=a,pb=b,component,componentValue=1)=>{
+        const split=label==='FIRST'||label==='SECOND';
+        const aa=await createDraftAward(pa.project,pa.dim,'D05-'+label+'-A',split?5:10),bb=await createDraftAward(pb.project,pb.dim,'D05-'+label+'-B');
+        const awardIds=[aa.id,bb.id];
+        if(split){
+          const source=await owner.rfqLine.findUniqueOrThrow({where:{id:aa.rfqLineId},select:{purchaseRequestLineId:true}});
+          const other=await createDraftAward(pa.project,pa.dim,'D05-'+label+'-A2',5,source.purchaseRequestLineId);
+          awardIds.push(other.id);
+        }
+        const created=await createConsolidatedPo(owner,buyer,deps,{requestKey:randomUUID(),awardIds,remarks:'Owned fixture consolidated draft '+label});
         // Explicit synthetic fixture commercial source. The existing quote
         // policy intentionally holds UNKNOWN; don't default it in the writer.
         await owner.purchaseOrder.update({where:{id:created.id},data:{discountAmount:new Prisma.Decimal(0),freightAmount:new Prisma.Decimal(0),
-          additionalChargeAmount:new Prisma.Decimal(0),vatRatePercent:new Prisma.Decimal(0),...(component?{[component]:new Prisma.Decimal(1)}:{})}});
+          additionalChargeAmount:new Prisma.Decimal(0),vatRatePercent:new Prisma.Decimal(0),...(component?{[component]:componentValue===null?null:new Prisma.Decimal(componentValue)}:{})}});
         return created;
       };
       const first=await draft('FIRST'),second=await draft('SECOND');
       const componentOrders=[];
       for(const component of ['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent']){
-        componentOrders.push({id:(await draft('HOLD-'+component,a,b,component)).id,component});
+        componentOrders.push({id:(await draft('HOLD-'+component,a,b,component)).id,component,expected:'1'});
+        componentOrders.push({id:(await draft('UNKNOWN-'+component,a,b,component,null)).id,component,expected:null});
       }
       consolidatedCase={a:a.project,b:b.project,first:first.id,second:second.id,componentOrders};
       if(mode==='seed'||mode==='seed-consolidated-decisions'){

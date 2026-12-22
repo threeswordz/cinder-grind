@@ -83,7 +83,10 @@ export async function enforceD02AfterHeldSubmission(
       where:{companyId,OR:[{projectId},{lines:{some:{allocationProjectId:projectId}}},{poNumber:{in:snapshot.familyHeads.map(h=>h.poNumber)}}],
         approvalInstanceId:{not:null}},
       include:{approvalInstance:true,lines:{include:{
-        purchaseRequestLine:{select:{id:true,quantity:true,uomId:true,purchaseRequest:{select:{companyId:true,projectId:true}}}},
+        purchaseRequestLine:{select:{id:true,quantity:true,uomId:true,purchaseRequest:{select:{companyId:true,projectId:true}},
+          rfqLines:{take:1001,select:{id:true,rfqId:true,uomId:true,quantity:true,
+            rfq:{select:{id:true,companyId:true,projectId:true}},
+            award:{select:{id:true,rfqLineId:true,rfqId:true,uomId:true,quantity:true}}}}}},
         rfq:{select:{id:true,companyId:true,projectId:true}},
         rfqLine:{select:{id:true,rfqId:true,purchaseRequestLineId:true,uomId:true,quantity:true}},
         supplierQuotation:{select:{id:true,companyId:true,rfqId:true,supplierId:true,currencyCode:true}},

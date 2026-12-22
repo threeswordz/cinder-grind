@@ -50,7 +50,7 @@ export async function readSyntheticTaxSourceSet(
 ) {
  if (process.env.NODE_ENV !== 'test' || !Array.isArray(inputs) || inputs.length === 0 || inputs.length > 32) return hold();
  const auth = pinAccountingAuth(request);
- const selections = inputs.map(input => pinTaxSelection(input, auth.companyId));
+ const selections = Array.from(inputs,input => pinTaxSelection(input, auth.companyId));
  const identities = new Set(selections.map(input => `${input.sourceKind}/${input.sourceId}`));
  if (identities.size !== selections.length) return hold();
 
@@ -59,6 +59,25 @@ export async function readSyntheticTaxSourceSet(
   for (const selection of selections) observations.push(await readTaxObservation(tx, access, auth, selection));
   return observations;
  });
+}
+
+/** Receive or recover an exact selected, authorized source set before tax
+ * evidence preparation. Source revision and allocation pins are re-read in
+ * one snapshot; order is presentation only. No tax basis or filing authority. */
+export async function reviewSyntheticTaxSourceSet(
+ prisma:AccountingReadClient,access:AccountingProjectAccess,request:AuthenticatedUserContext,
+ inputs:readonly Selection[],expectedSourceSetPin?:string,
+){
+ if(expectedSourceSetPin!==undefined&&(typeof expectedSourceSetPin!=='string'||!/^[a-f0-9]{64}$/.test(expectedSourceSetPin)))return hold();
+ const observations=await readSyntheticTaxSourceSet(prisma,access,request,inputs);
+ const facts=observations.map(o=>[o.companyId,o.projectId,o.sourceKind,o.sourceId,o.sourceRevisionId,
+  o.sourceState,o.currencyCode,o.recordedAmount,o.recordedDate,o.direction,o.sourceApprovalCorroborated,
+  o.sourceIssuanceCorroborated??false,o.paymentAllocationEvidence?.pin??null,o.paymentUpdatedAtExact??null]);
+ facts.sort((a,b)=>JSON.stringify(a)<JSON.stringify(b)?-1:JSON.stringify(a)>JSON.stringify(b)?1:0);
+ const sourceSetPin=createHash('sha256').update(JSON.stringify(['ACC05_REVIEWED_TAX_SOURCE_SET_V1',facts])).digest('hex');
+ if(expectedSourceSetPin!==undefined&&sourceSetPin!==expectedSourceSetPin)return hold();
+ return {state:'SYNTHETIC_TAX_SOURCE_SET_REVIEWED' as const,sourceSetPin,selectedSourceCount:observations.length,
+  observations,...observationLimits,writeCount:0 as const};
 }
 
 async function readTaxObservation(tx: Prisma.TransactionClient, access: AccountingProjectAccess, auth: AuthenticatedUserContext, selection: Selection) {
