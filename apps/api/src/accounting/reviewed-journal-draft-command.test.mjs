@@ -59,3 +59,11 @@ test('reviewed replacement requires the exact predecessor ID and command pin',()
  assert.notEqual(next.commandPin,other.commandPin);
  assert.equal(next.commands[0].command.sourceEventKey,v.commands[0].command.sourceEventKey);
 });
+
+test('one reviewed asset series cannot consume a predecessor twice or reference another proposed member',()=>{
+ const x={...a,expectedVersion:1,previous:{draftId:id(100),commandPin:pin}};
+ const y={...b,expectedVersion:1,previous:{draftId:id(101),commandPin:pin}};
+ assert.doesNotThrow(()=>asset(lines,[x,y]));
+ for(const t of [[x,{...y,previous:x.previous}],[{...x,previous:{draftId:b.draftId,commandPin:pin}},b],
+   [x,,y],[x,null]])assert.throws(()=>asset(lines,t),/HOLD/);
+});

@@ -25,3 +25,9 @@ test('partial/empty observations record unallocated amount without converting it
  const inbound={...scope,direction:'INBOUND'};const receipt={...row(5),kind:'CLIENT',invoiceState:'ISSUED'};
  assert.equal(taxPaymentAllocationPin(inbound,[receipt]).recordedAllocatedAmount,'30.00');assert.throws(()=>taxPaymentAllocationPin(inbound,[row(5)]),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
 });
+
+test('missing selected allocation entries cannot be pinned as a smaller observed payment population',()=>{
+ const sparse=[row(5),,row(6)];
+ assert.throws(()=>taxPaymentAllocationPin(scope,sparse),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+ assert.throws(()=>taxPaymentAllocationPin(scope,new Array(2)),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+});

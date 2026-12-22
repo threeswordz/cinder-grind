@@ -13,7 +13,7 @@ if [[ "$#" == 1 ]]; then
   mode="${1#--}"
   NODE_ENV=test node --test apps/api/src/procurement/xp-budget-decision-transition.test.mjs
 else
-  NODE_ENV=test node --test apps/api/src/procurement/xp-budget-d02-reservation.test.mjs apps/api/src/procurement/xp-budget-terminal-reservation.test.mjs apps/api/src/procurement/xp-budget-decision-transition.test.mjs
+  NODE_ENV=test node --test apps/api/src/procurement/xp-budget-retained-allocation.test.mjs apps/api/src/procurement/xp-budget-d02-reservation.test.mjs apps/api/src/procurement/xp-budget-terminal-reservation.test.mjs apps/api/src/procurement/xp-budget-decision-transition.test.mjs
 fi
 identity="$(openssl rand -hex 16)"
 password="$(openssl rand -hex 24)"

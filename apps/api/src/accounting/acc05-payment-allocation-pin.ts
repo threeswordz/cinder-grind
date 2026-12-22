@@ -13,7 +13,9 @@ export function taxPaymentAllocationPin(scope:Scope,rows:readonly TaxPaymentAllo
     !['OUTBOUND','INBOUND'].includes(scope.direction)||!Array.isArray(rows)||rows.length>1000)return hold();
  const total=minor(scope.amount);if(total<=0n)return hold();
  const outgoing=scope.direction==='OUTBOUND',ids=new Set<string>(),invoices=new Set<string>();let allocated=0n;
- const facts=rows.map(row=>{
+ // A sparse collection is missing selected allocation evidence; Array.from
+ // visits every element instead of silently dropping holes during map.
+ const facts=Array.from(rows,row=>{
   if(!row||!uuid(row.id)||!uuid(row.invoiceId)||typeof row.invoiceSourceRevision!=='string'||!/^[0-9a-f]{64}$/.test(row.invoiceSourceRevision)||ids.has(row.id)||invoices.has(row.invoiceId)||
      row.paymentId!==scope.paymentId||row.companyId!==scope.companyId||row.projectId!==scope.projectId||
      row.counterpartyId!==scope.counterpartyId||row.currencyCode!=='THB'||row.kind!==(outgoing?'SUPPLIER':'CLIENT')||

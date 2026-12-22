@@ -14,7 +14,9 @@ const chrome=['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/A
 assert.ok(chrome,'Actual Chromium required for ACC01 browser proof');
 const temporary=await mkdtemp(path.join(os.tmpdir(),'erp-acc01-browser-'));
 const harness=await readFile(new URL('./acc08-movement-browser-fixture.tsx',import.meta.url),'utf8');
-const vite=await createServer({root,configFile:false,server:{host:'127.0.0.1',port:0,hmr:false},plugins:[{
+// Virtual TSX is not an HTML scan entry. Include the generated JSX runtimes
+// before navigation to prevent optimizer-triggered reloads during user input.
+const vite=await createServer({root,configFile:false,optimizeDeps:{include:['react','react-dom','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime','@tanstack/react-query','@mui/material','@emotion/react','@emotion/styled','zod']},server:{host:'127.0.0.1',port:0,hmr:false},plugins:[{
  name:'acc01-synthetic-browser-fixture',
  configureServer(server){server.middlewares.use((req,res,next)=>{
   if(req.url!=='/__acc01-synthetic')return next();

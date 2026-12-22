@@ -34,17 +34,25 @@ export function prepareReviewedJournalDraftCommands(kind:'ASSET'|'PAYROLL',compa
   arr.push({accountId:line.accountId,projectId:line.projectId,side:line.side,amount:amount.text,n:amount.n});
   byGroup.set(key,arr);
  }
- const ids=new Set<string>(),assetPeriods=new Set<string>();
- const commands=[...targets].sort((a,b)=>group(a.periodId,a.ruleId).localeCompare(group(b.periodId,b.ruleId))).map(t=>{
-  if(!t||![t.periodId,t.ruleId,t.draftId].every(x=>uuid.test(x))||ids.has(t.draftId)||
+ // Validate the complete target/predecessor graph before sorting or building
+ // any command. A predecessor must be external to this batch and cannot be
+ // consumed by two selected period replacements.
+ const ids=new Set<string>(),priorIds=new Set<string>(),assetPeriods=new Set<string>();
+ for(const t of targets){
+  if(!t||![t.periodId,t.ruleId,t.draftId].every(x=>typeof x==='string'&&uuid.test(x))||ids.has(t.draftId)||
     !Number.isSafeInteger(t.expectedVersion)||t.expectedVersion<0||t.expectedVersion>=2147483647||!day(t.fixturePostingDate))return hold();
   if(t.expectedVersion===0?t.previous!==undefined:
-    (!t.previous||!uuid.test(t.previous.draftId)||t.previous.draftId===t.draftId||!/^[a-f0-9]{64}$/.test(t.previous.commandPin)))return hold();
+    (!t.previous||typeof t.previous.draftId!=='string'||!uuid.test(t.previous.draftId)||
+      typeof t.previous.commandPin!=='string'||!/^[a-f0-9]{64}$/.test(t.previous.commandPin)||priorIds.has(t.previous.draftId)))return hold();
+  ids.add(t.draftId);
+  if(t.previous)priorIds.add(t.previous.draftId);
+ }
+ if([...priorIds].some(id=>ids.has(id)))return hold();
+ const commands=[...targets].sort((a,b)=>group(a.periodId,a.ruleId).localeCompare(group(b.periodId,b.ruleId))).map(t=>{
   // A persisted asset register draft owns the entire selected period.
   // Alternative or split rule mappings cannot create parallel versions.
   if(kind==='ASSET'&&assetPeriods.has(t.periodId))return hold();
   assetPeriods.add(t.periodId);
-  ids.add(t.draftId);
   const key=group(t.periodId,t.ruleId),rows=byGroup.get(key);
   if(!rows||rows.length<2||rows.length>1000)return hold();
   byGroup.delete(key);

@@ -13,6 +13,7 @@ import type { readXpBudgetSources } from './xp-budget-source-reader';
 import {assertHeldBudgetRevision} from './xp-budget-revision-evidence';
 import {readHeldSubcontractExposure} from './xp-budget-subcontract-exposure';
 import {poCancellationReleases,poRejectionReleases,supplierRejectionReleases,terminalReservationDecision} from './xp-budget-terminal-reservation';
+import {validRetainedXpAllocation} from './xp-budget-retained-allocation';
 import {validD02ConsolidatedCancellation} from './xp-budget-consolidated-cancellation';
 
 type D = Prisma.Decimal;
@@ -81,7 +82,15 @@ export async function enforceD02AfterHeldSubmission(
     tx.purchaseOrder.findMany({
       where:{companyId,OR:[{projectId},{lines:{some:{allocationProjectId:projectId}}},{poNumber:{in:snapshot.familyHeads.map(h=>h.poNumber)}}],
         approvalInstanceId:{not:null}},
-      include:{approvalInstance:true,lines:true},
+      include:{approvalInstance:true,lines:{include:{
+        purchaseRequestLine:{select:{id:true,quantity:true,uomId:true,purchaseRequest:{select:{companyId:true,projectId:true}}}},
+        rfq:{select:{id:true,companyId:true,projectId:true}},
+        rfqLine:{select:{id:true,rfqId:true,purchaseRequestLineId:true,uomId:true,quantity:true}},
+        supplierQuotation:{select:{id:true,companyId:true,rfqId:true,supplierId:true,currencyCode:true}},
+        supplierQuotationLine:{select:{id:true,supplierQuotationId:true,rfqLineId:true,uomId:true,quantity:true}},
+        quotationAward:{select:{id:true,supplierId:true,rfqId:true,rfqLineId:true,supplierQuotationId:true,supplierQuotationLineId:true,uomId:true,quantity:true}},
+        wbs:{select:{projectId:true}},costCode:{select:{companyId:true}},
+      }}},
     }),
     tx.supplierInvoice.findMany({where:{...projectScope,OR:[{state:{not:'DRAFT'}},{approvalInstanceId:{not:null}}]},
       include:{approvalInstance:true,items:{include:{
@@ -153,7 +162,8 @@ export async function enforceD02AfterHeldSubmission(
     if(state==='APPROVED'&&head?.orderId!==order.id)continue;
     if(state==='SUBMITTED'){
       if(pendingFamilies.has(order.poNumber)||head?.cancelled||
-         (head&&(order.revisionNo!==head.revisionNo+1||order.previousRevisionId!==head.orderId)))
+         (head&&(order.revisionNo!==head.revisionNo+1||order.previousRevisionId!==head.orderId))||
+         (!head&&consolidated&&(order.revisionNo!==0||order.previousRevisionId!==null)))
         hold('Ambiguous pending purchase order family or amendment predecessor.');
       pendingFamilies.add(order.poNumber);
     }
@@ -168,6 +178,8 @@ export async function enforceD02AfterHeldSubmission(
       if(rowAwards.has(line.quotationAwardId)||(owner!==undefined&&owner!==identity))hold('Ambiguous cross-Project reservation lineage.');
       rowAwards.add(line.quotationAwardId);allAwardOwners.set(line.quotationAwardId,identity);
     }
+    if(consolidated&&order.lines.some(line=>!validRetainedXpAllocation(companyId,order.supplierId,line)))
+      hold('Retained allocation source, category or exact amount does not reconcile.');
     for(const line of order.lines){
       if(consolidated&&line.allocationProjectId!==projectId)continue;
       const key=JSON.stringify([order.poNumber,line.quotationAwardId]),dim=category(line);
