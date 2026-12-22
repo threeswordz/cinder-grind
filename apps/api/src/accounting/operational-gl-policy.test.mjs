@@ -70,3 +70,14 @@ test('batch pin is order independent, scopes all members and binds the entire se
   assert.throws(()=>pinPaymentPostingBatch([selection,{...second,companyId:uuid(33)}]),hold);
   assert.throws(()=>pinPaymentPostingBatch([selection]),hold);
 });
+
+test('persistent rule preparation accepts only configuration fields, never forged approver or revision state',async()=>{
+  const {pinGlRuleProposal,pinGlWriterCredentials}=await import('./operational-gl-policy.ts');
+  const proposal={revisionId:rule.revisionId,ruleCode:rule.ruleCode,version:rule.version,direction:rule.direction,effectiveFrom:rule.effectiveFrom,effectiveThrough:rule.effectiveThrough,debitAccountId:rule.debitAccountId,creditAccountId:rule.creditAccountId};
+  assert.deepEqual(pinGlRuleProposal(proposal),proposal);
+  assert.ok(Object.isFrozen(pinGlRuleProposal(proposal)));
+  for(const patch of [{approvedByUserId:rule.approvedByUserId},{approvalReference:'not admitted'},{companyId:rule.companyId},{version:'1'},{version:1.5},{creditAccountId:proposal.debitAccountId},{effectiveThrough:'2026-02-30'}])assert.throws(()=>pinGlRuleProposal({...proposal,...patch}),hold);
+  const creds={sessionToken:'a'.repeat(43),csrfToken:'b'.repeat(43)};
+  assert.ok(Object.isFrozen(pinGlWriterCredentials(creds)));
+  for(const raw of [{sessionId:uuid(1),csrfTokenHash:'a'.repeat(64)},{...creds,sessionToken:'a'.repeat(64)},{...creds,actorId:uuid(2)}])assert.throws(()=>pinGlWriterCredentials(raw),hold);
+});

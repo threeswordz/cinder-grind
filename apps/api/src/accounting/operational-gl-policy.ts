@@ -91,3 +91,19 @@ export function operationalPostingBatchPin(entries:readonly {selection:PaymentPo
   const byPayment=new Map(entries.map(entry=>[entry.selection.paymentId,entry]));
   return createHash('sha256').update(JSON.stringify(['OPERATIONAL_PAYMENT_BATCH_V1',first.periodId,rows.map(row=>[row.companyId,row.projectId,row.paymentId,row.direction,byPayment.get(row.paymentId)!.reviewPin])])).digest('hex');
 }
+
+export type GlWriterCredentials=Readonly<{sessionToken:string;csrfToken:string}>;
+export type GlRuleProposal=Readonly<Pick<PaymentPostingPolicy,'revisionId'|'ruleCode'|'version'|'direction'|'effectiveFrom'|'effectiveThrough'|'debitAccountId'|'creditAccountId'>>;
+const shape=(v:unknown,fields:readonly string[])=>!!v&&typeof v==='object'&&Object.keys(v).length===fields.length&&fields.every(k=>Object.hasOwn(v,k)&&Object.hasOwn(Object.getOwnPropertyDescriptor(v,k)!,'value'));
+export function pinGlWriterCredentials(raw:GlWriterCredentials):GlWriterCredentials{
+  if(!shape(raw,['sessionToken','csrfToken'])||![raw.sessionToken,raw.csrfToken].every(v=>typeof v==='string'&&/^[A-Za-z0-9_-]{43}$/.test(v)))return fail();
+  return Object.freeze({...raw});
+}
+export function pinGlRuleProposal(raw:GlRuleProposal):GlRuleProposal{
+  if(!shape(raw,['revisionId','ruleCode','version','direction','effectiveFrom','effectiveThrough','debitAccountId','creditAccountId'])||
+    ![raw.revisionId,raw.debitAccountId,raw.creditAccountId].every(postingUuid)||raw.debitAccountId===raw.creditAccountId||
+    typeof raw.ruleCode!=='string'||raw.ruleCode.length<1||raw.ruleCode.length>50||raw.ruleCode.trim()!==raw.ruleCode||
+    !Number.isSafeInteger(raw.version)||raw.version<1||raw.version>2147483647||
+    !['INBOUND','OUTBOUND'].includes(raw.direction)||!postingDate(raw.effectiveFrom)||!postingDate(raw.effectiveThrough)||raw.effectiveFrom>raw.effectiveThrough)return fail();
+  return Object.freeze({...raw});
+}
