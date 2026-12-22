@@ -37,11 +37,17 @@ BEGIN
        AND NEW.submitted_at IS NULL AND NEW.cancelled_at IS NULL THEN RETURN NEW; END IF;
    -- Seed-only explicit commercial basis on a draft; never turn unknown
    -- commercial amounts into zero during actual submission. The owned seed
-   -- may explicitly set one-baht/one-percent components for denial cases.
+   -- may explicitly set one-baht/one-percent components for denial cases,
+   -- or retain exactly one unknown component while explicitly setting the
+   -- other three to zero. This first-write exception belongs only to the
+   -- owned seed; it cannot normalize an unknown value during submission.
    IF TG_OP='UPDATE' AND session_user='erp_ci' AND OLD.scope_kind='CONSOLIDATED'
        AND OLD.approval_instance_id IS NULL AND OLD.submitted_at IS NULL AND OLD.cancelled_at IS NULL
        AND OLD.discount_amount IS NULL AND OLD.freight_amount IS NULL AND OLD.additional_charge_amount IS NULL AND OLD.vat_rate_percent IS NULL
-       AND NEW.discount_amount IN (0,1) AND NEW.freight_amount IN (0,1) AND NEW.additional_charge_amount IN (0,1) AND NEW.vat_rate_percent IN (0,1)
+       AND ((NEW.discount_amount IN (0,1) AND NEW.freight_amount IN (0,1) AND NEW.additional_charge_amount IN (0,1) AND NEW.vat_rate_percent IN (0,1))
+         OR (num_nonnulls(NEW.discount_amount,NEW.freight_amount,NEW.additional_charge_amount,NEW.vat_rate_percent)=3
+           AND COALESCE(NEW.discount_amount,0)=0 AND COALESCE(NEW.freight_amount,0)=0
+           AND COALESCE(NEW.additional_charge_amount,0)=0 AND COALESCE(NEW.vat_rate_percent,0)=0))
        AND (to_jsonb(NEW)-ARRAY['discount_amount','freight_amount','additional_charge_amount','vat_rate_percent','updated_at'])
          = (to_jsonb(OLD)-ARRAY['discount_amount','freight_amount','additional_charge_amount','vat_rate_percent','updated_at'])
        THEN RETURN NEW; END IF;

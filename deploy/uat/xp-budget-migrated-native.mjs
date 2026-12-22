@@ -316,8 +316,14 @@ async function exerciseConsolidatedSubmission({e,owner,executor,consolidatedSubm
  assert.equal(componentOrders.length,8);
  for(const {id,component,expected} of componentOrders){
   const before=await get(id);assert.equal(before[component]?.toFixed()??null,expected);
+  for(const other of ['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent'].filter(k=>k!==component))
+    assert.equal(before[other]?.toFixed(),'0');
+  // Unknown commercial basis is refused by the normal quote policy before
+  // any submission write. A known nonzero basis reaches the D02 allocation
+  // hold after the real mutation, then rolls back the entire writer scope.
+  const expectedCode=expected===null?'PO_QUOTE_COMMERCIAL_BASIS_UNKNOWN':'XP_BUDGET_D02_SOURCE_HOLD';
   await assert.rejects(submit(consolidatedSubmitter,buyer,command(before)),err=>
-    err.getResponse?.()?.code==='XP_BUDGET_D02_SOURCE_HOLD');
+    err.getResponse?.()?.code===expectedCode);
   await unchanged(before);await initial();
  }
  console.log('XP_BUDGET_COST_COMPONENT_ROLLBACK_NATIVE_PASS');
@@ -771,8 +777,29 @@ try {
         const created=await createConsolidatedPo(owner,buyer,deps,{requestKey:randomUUID(),awardIds,remarks:'Owned fixture consolidated draft '+label});
         // Explicit synthetic fixture commercial source. The existing quote
         // policy intentionally holds UNKNOWN; don't default it in the writer.
-        await owner.purchaseOrder.update({where:{id:created.id},data:{discountAmount:new Prisma.Decimal(0),freightAmount:new Prisma.Decimal(0),
-          additionalChargeAmount:new Prisma.Decimal(0),vatRatePercent:new Prisma.Decimal(0),...(component?{[component]:componentValue===null?null:new Prisma.Decimal(componentValue)}:{})}});
+        const fields=['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent'];
+        const zero=Object.fromEntries(fields.map(k=>[k,new Prisma.Decimal(0)]));
+        const read=()=>owner.purchaseOrder.findUniqueOrThrow({where:{id:created.id}});
+        const seed=data=>owner.purchaseOrder.update({where:{id:created.id},data});
+        const stageHold=err=>String(err?.message).includes('XP_BUDGET_CONSOLIDATED_STAGE_HOLD');
+        const fresh=await read();assert.ok(fields.every(k=>fresh[k]===null));
+        if(component&&componentValue===null){
+          const other=fields.find(k=>k!==component);
+          // Prove the narrow seed exception denies ambiguous and mixed
+          // commercial basis, and does not allow unrelated header edits.
+          for(const data of [{...zero,[component]:null,[other]:null},
+            {...zero,[component]:null,[other]:new Prisma.Decimal(1)},
+            {...zero,[component]:null,remarks:'Unrelated seed header edit'}]){
+            await assert.rejects(seed(data),stageHold);assert.deepEqual(await read(),fresh);
+          }
+        }
+        const basis={...zero,...(component?{[component]:componentValue===null?null:new Prisma.Decimal(componentValue)}:{})};
+        const seeded=await seed(basis);
+        for(const k of fields)assert.equal(seeded[k]?.toFixed()??null,basis[k]?.toFixed()??null);
+        if(component&&componentValue===null){
+          // Once seeded, the exact unknown must not be silently normalized.
+          await assert.rejects(seed(zero),stageHold);assert.deepEqual(await read(),seeded);
+        }
         return created;
       };
       const first=await draft('FIRST'),second=await draft('SECOND');
