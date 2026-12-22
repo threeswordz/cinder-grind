@@ -8,7 +8,10 @@ import {readApSourceAudit} from './accounting-source-audit-reader';
 import {readApApprovalActionEvidence} from './acc02-approval-action-evidence';
 import {receivableBasis} from '../finance/client-billing-receivable-contract';
 import {verifiedBillingConfirmationIds} from '../finance/client-billing-selected-confirmation';
-import {OPERATIONAL_GL_PREVIEW} from './operational-gl-policy';
+import {OPERATIONAL_GL_PREVIEW,pinGlWriterCredentials,type GlWriterCredentials} from './operational-gl-policy';
+import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
+import {INVOICE_RULE_REVIEW,invoiceRuleDate,pinInvoiceRuleSelection,type InvoiceRuleSelection} from './operational-invoice-rule';
+import {readInvoiceRule} from './operational-invoice-rule.service';
 import {pinInvoiceAccrualCommand,projectInvoiceAccrualReview,verifyInvoiceAccrualReview,type InvoiceAccrualCommand,type InvoiceAccrualSource} from './operational-invoice-accrual';
 
 const hold=():never=>{throw Error('OPERATIONAL_INVOICE_ACCRUAL_HOLD');};
@@ -22,7 +25,7 @@ const itemSelect={id:true,companyId:true,projectId:true,lineNo:true,amount:true,
  * pending approved opening/recognition policy. No route or grants installed. */
 export class OperationalInvoiceAccrualService{
  constructor(private readonly prisma:PrismaService,private readonly access:ProjectAccessService){}
- private async source(tx:Prisma.TransactionClient,cmd:InvoiceAccrualCommand):Promise<InvoiceAccrualSource>{
+ private async source(tx:Prisma.TransactionClient,cmd:Pick<InvoiceAccrualCommand,'companyId'|'projectId'|'invoiceId'|'kind'>):Promise<InvoiceAccrualSource>{
   const {companyId,projectId,invoiceId,kind}=cmd;
   const where={companyId,projectId,id:invoiceId};
   if(kind==='AP'){
@@ -55,11 +58,18 @@ export class OperationalInvoiceAccrualService{
   if(cmd.companyId!==pinned.companyId)return hold();
   return accountingReadTransaction(this.prisma,async tx=>{
    const actor=await accountingReadActor(tx,pinned,OPERATIONAL_GL_PREVIEW);
+   return this.reviewInside(tx,actor,cmd);
+  });
+ }
+ private async assertScope(tx:Prisma.TransactionClient,actor:AuthenticatedUserContext,cmd:Pick<InvoiceAccrualCommand,'companyId'|'projectId'|'kind'>){
    const required=cmd.kind==='AP'?['finance.ap.view','finance.supplier_invoice.view']:['finance.ar.view','finance.client_invoice.view'];
-   if(!required.every(p=>actor.permissions.includes(p)))return hold();
+   if(actor.companyId!==cmd.companyId||!actor.permissions.includes(OPERATIONAL_GL_PREVIEW)||!required.every(p=>actor.permissions.includes(p)))return hold();
    await this.access.assertAccess(actor,cmd.projectId,tx);
    const company=await tx.company.findFirst({where:{id:cmd.companyId,isActive:true,baseCurrencyCode:'THB'},select:{id:true}});
    if(!company)return hold();
+ }
+ private async reviewInside(tx:Prisma.TransactionClient,actor:AuthenticatedUserContext,cmd:InvoiceAccrualCommand,source?:InvoiceAccrualSource){
+   await this.assertScope(tx,actor,cmd);
    const date=new Date(cmd.proposedPostingDate+'T00:00:00.000Z');
    const periods=await tx.glPeriod.findMany({where:{companyId:cmd.companyId,startDate:{lte:date},endDate:{gte:date}},take:2,select:{id:true,companyId:true,startDate:true,endDate:true,closedAt:true}});
    const p=periods[0];
@@ -67,9 +77,36 @@ export class OperationalInvoiceAccrualService{
    const accounts=await tx.glAccount.findMany({where:{companyId:cmd.companyId,id:{in:[cmd.debitAccountId,cmd.creditAccountId]}},select:{id:true,companyId:true,isActive:true,code:true,name:true,accountType:true}});
    const existing=await tx.glJournal.findUnique({where:{companyId_sourceEventKey:{companyId:cmd.companyId,sourceEventKey:'OPERATIONAL_INVOICE:'+cmd.kind+':'+cmd.invoiceId}},select:{id:true}});
    if(existing)return hold();
-   const source=await this.source(tx,cmd);
-   return projectInvoiceAccrualReview(cmd,source,{period:{id:p.id,companyId:p.companyId,startDate:day(p.startDate),endDate:day(p.endDate),closed:false},accounts,existingEvent:false});
-  });
+   return projectInvoiceAccrualReview(cmd,source??await this.source(tx,cmd),{period:{id:p.id,companyId:p.companyId,startDate:day(p.startDate),endDate:day(p.endDate),closed:false},accounts,existingEvent:false});
+ }
+ /** Apply an independently approved mapping/date revision to canonical invoice
+  * evidence. Accounting tax verification and protected posting remain held. */
+ async mappedPreview(request:AuthenticatedUserContext,raw:InvoiceRuleSelection,rawCredentials:GlWriterCredentials){
+   const selection=pinInvoiceRuleSelection(raw),c=pinGlWriterCredentials(rawCredentials);
+   if(selection.companyId!==request.companyId)return hold();
+   return withXpAuthorityRead(this.prisma,request,async({tx,auth:a})=>{
+     await this.assertScope(tx,a,selection);
+     if(!a.permissions.includes(INVOICE_RULE_REVIEW))return hold();
+     const rule=await readInvoiceRule(tx,a,c,selection.projectId,selection.revisionId);
+     const source=await this.source(tx,selection),date=invoiceRuleDate(rule,source);
+     const revision=await tx.glRuleRevision.findFirst({where:{id:rule.revisionId,companyId:selection.companyId},select:{ruleCode:true,version:true,sourceType:true,evidenceReference:true,syntheticMapping:true}});
+     if(!revision||revision.sourceType!=='OPERATIONAL_INVOICE_ACCRUAL'||revision.ruleCode!==rule.ruleCode||revision.version!==rule.version||
+        revision.evidenceReference!=='ACC_D01_INVOICE_RULE_V1:'+rule.policyDigest||revision.syntheticMapping!==null)return hold();
+     const d=new Date(date+'T00:00:00.000Z');
+     const periods=await tx.glPeriod.findMany({where:{companyId:selection.companyId,startDate:{lte:d},endDate:{gte:d},closedAt:null},select:{id:true},take:2});
+     if(periods.length!==1||!periods[0])return hold();
+     const cmd=pinInvoiceAccrualCommand({companyId:selection.companyId,projectId:selection.projectId,invoiceId:selection.invoiceId,kind:selection.kind,
+       periodId:periods[0].id,proposedPostingDate:date,debitAccountId:rule.debitAccountId,creditAccountId:rule.creditAccountId});
+     const review=await this.reviewInside(tx,a,cmd,source);
+     return {...review,state:'APPROVED_MAPPING_REVIEW_ONLY' as const,mappingApproved:true as const,ruleRevisionId:rule.revisionId,
+       ruleDigest:rule.policyDigest,taxPolicyReference:rule.taxPolicyReference,reviewPin:digest(['ACC_D01_MAPPED_REVIEW_V1',review.reviewPin,rule.policyDigest])};
+   });
+ }
+ async mappedRecheck(request:AuthenticatedUserContext,raw:InvoiceRuleSelection,expectedReviewPin:string,credentials:GlWriterCredentials){
+   const fresh=await this.mappedPreview(request,raw,credentials);
+   if(typeof expectedReviewPin!=='string'||!/^[a-f0-9]{64}$/.test(expectedReviewPin)||fresh.reviewPin!==expectedReviewPin)
+     throw Error('OPERATIONAL_INVOICE_ACCRUAL_REVIEW_CHANGED');
+   return fresh;
  }
  async recheck(request:AuthenticatedUserContext,raw:InvoiceAccrualCommand,expectedReviewPin:string){
   const cmd=pinInvoiceAccrualCommand(raw);

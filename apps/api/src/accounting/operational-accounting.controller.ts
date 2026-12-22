@@ -8,6 +8,8 @@ import {GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,OperationalGlRuleService}
 import {OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST} from './operational-gl-policy';
 import {OperationalGlPostingService} from './operational-gl-posting.service';
 import {OperationalPaymentHandoffService,OPERATIONAL_PAYMENT_HANDOFF_VIEW} from './operational-payment-handoff.service';
+import {INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE} from './operational-invoice-rule';
+import {OperationalInvoiceRuleService} from './operational-invoice-rule.service';
 import {OperationalInvoiceAccrualService} from './operational-invoice-accrual.service';
 import {operationalAccountingCommand,operationalRequestAuthority,type OperationalAccountingOperation} from './operational-accounting-http-contract';
 
@@ -17,7 +19,7 @@ import {operationalAccountingCommand,operationalRequestAuthority,type Operationa
 @Controller('accounting/operational')
 @UseGuards(AuthGuard,PermissionGuard,CsrfGuard)
 export class OperationalAccountingController {
- constructor(private readonly rules:OperationalGlRuleService,private readonly payments:OperationalGlPostingService,private readonly invoices:OperationalInvoiceAccrualService,private readonly handoff:OperationalPaymentHandoffService){}
+ constructor(private readonly rules:OperationalGlRuleService,private readonly payments:OperationalGlPostingService,private readonly invoices:OperationalInvoiceAccrualService,private readonly handoff:OperationalPaymentHandoffService,private readonly invoiceRules:OperationalInvoiceRuleService){}
  private async execute(req:AuthenticatedRequest,operation:OperationalAccountingOperation,body:unknown){
   try{
    const {auth,credentials}=operationalRequestAuthority(req);
@@ -31,6 +33,11 @@ export class OperationalAccountingController {
     case 'PAYMENT_POST':return {data:await this.payments.post(auth,c.selection,c.expectedReviewPin,credentials)};
     case 'BATCH_PREVIEW':return {data:await this.payments.previewBatch(auth,c.selections,credentials)};
     case 'BATCH_POST':return {data:await this.payments.postBatch(auth,c.selections,c.expectedBatchReviewPin,credentials)};
+    case 'INVOICE_RULE_PREPARE':return {data:await this.invoiceRules.prepare(auth,credentials,c.projectId,c.proposal)};
+    case 'INVOICE_RULE_REVIEW':return {data:await this.invoiceRules.review(auth,credentials,c.projectId,c.revisionId)};
+    case 'INVOICE_RULE_APPROVE':return {data:await this.invoiceRules.approve(auth,credentials,c.projectId,c.revisionId,c.expectedProposalPin,c.reference)};
+    case 'INVOICE_MAPPED_PREVIEW':return {data:await this.invoices.mappedPreview(auth,c.selection,credentials)};
+    case 'INVOICE_MAPPED_RECHECK':return {data:await this.invoices.mappedRecheck(auth,c.selection,c.expectedReviewPin,credentials)};
     case 'INVOICE_PREVIEW':return {data:await this.invoices.preview(auth,c.selection)};
     case 'INVOICE_RECHECK':return {data:await this.invoices.recheck(auth,c.selection,c.expectedReviewPin)};
     case 'HANDOFF_PREVIEW':return {data:await this.handoff.prepare(auth,c.projectId,c.periodId)};
@@ -43,7 +50,7 @@ export class OperationalAccountingController {
    if(message==='OPERATIONAL_ACCOUNTING_COMMAND_INVALID')throw new UnprocessableEntityException({code:'OPERATIONAL_ACCOUNTING_COMMAND_INVALID'});
    if(message==='OPERATIONAL_GL_REVIEW_CHANGED'||message==='OPERATIONAL_INVOICE_ACCRUAL_REVIEW_CHANGED'||message==='OPERATIONAL_PAYMENT_HANDOFF_REVIEW_CHANGED')throw new ConflictException({code:'OPERATIONAL_ACCOUNTING_REVIEW_CHANGED'});
    if(message==='OPERATIONAL_ACCOUNTING_AUTHORITY_DENIED'||message==='OPERATIONAL_GL_POSTING_HOLD'||message==='OPERATIONAL_INVOICE_ACCRUAL_HOLD'||
-    message==='OPERATIONAL_GL_POLICY_HOLD'||message==='OPERATIONAL_PAYMENT_HANDOFF_HOLD'||message.includes('OPERATIONAL_GL_WRITER_HOLD')||
+    message==='OPERATIONAL_INVOICE_RULE_HOLD'||message==='OPERATIONAL_GL_POLICY_HOLD'||message==='OPERATIONAL_PAYMENT_HANDOFF_HOLD'||message.includes('OPERATIONAL_GL_WRITER_HOLD')||
     (error instanceof HttpException&&(error.getStatus()===401||error.getStatus()===403||error.getStatus()===404)))
     throw new ForbiddenException({code:'OPERATIONAL_ACCOUNTING_HOLD'});
    throw new InternalServerErrorException({code:'OPERATIONAL_ACCOUNTING_UNAVAILABLE'});
@@ -65,6 +72,16 @@ export class OperationalAccountingController {
  batchPreview(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'BATCH_PREVIEW',b);}
  @Post('payments/batch/post') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST)
  batchPost(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'BATCH_POST',b);}
+ @Post('invoices/rules/prepare') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(INVOICE_RULE_PREPARE)
+ invoiceRulePrepare(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_RULE_PREPARE',b);}
+ @Post('invoices/rules/review') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(INVOICE_RULE_REVIEW)
+ invoiceRuleReview(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_RULE_REVIEW',b);}
+ @Post('invoices/rules/approve') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE)
+ invoiceRuleApprove(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_RULE_APPROVE',b);}
+ @Post('invoices/mapped/preview') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(OPERATIONAL_GL_PREVIEW,INVOICE_RULE_REVIEW)
+ invoiceMappedPreview(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_MAPPED_PREVIEW',b);}
+ @Post('invoices/mapped/recheck') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(OPERATIONAL_GL_PREVIEW,INVOICE_RULE_REVIEW)
+ invoiceMappedRecheck(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_MAPPED_RECHECK',b);}
  @Post('invoices/preview') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(OPERATIONAL_GL_PREVIEW)
  invoicePreview(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_PREVIEW',b);}
  @Post('invoices/recheck') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(OPERATIONAL_GL_PREVIEW)

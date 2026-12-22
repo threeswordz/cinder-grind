@@ -2,3 +2,4 @@
 import '../../../api/src/accounting/operational-gl-policy.test.mjs';
 import '../../../api/src/accounting/operational-payment-handoff.test.mjs';
 import '../../../api/src/accounting/operational-invoice-accrual.test.mjs';
+import '../../../api/src/accounting/operational-invoice-rule.test.mjs';

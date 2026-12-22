@@ -9,6 +9,7 @@ import {OperationalAccountingController} from './operational-accounting.controll
 import {OperationalGlRuleService} from './operational-gl-persistence';
 import {OperationalGlPostingService} from './operational-gl-posting.service';
 import {OperationalPaymentHandoffService} from './operational-payment-handoff.service';
+import {OperationalInvoiceRuleService} from './operational-invoice-rule.service';
 import {OperationalInvoiceAccrualService} from './operational-invoice-accrual.service';
 
 import {OperationalFinancialReviewService} from './operational-financial-review.service';
@@ -23,6 +24,7 @@ import {OperationalCloseReviewController} from './operational-close-review.contr
  imports:[PrismaModule,AuthModule,AuthorizationModule,ProjectsModule],
  controllers:[OperationalAccountingController,OperationalFinancialReviewController,OperationalCloseReviewController],
  providers:[
+  {provide:OperationalInvoiceRuleService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalInvoiceRuleService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalCloseReviewService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalCloseReviewService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalFinancialReviewService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalFinancialReviewService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalGlRuleService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalGlRuleService(p,a),inject:[PrismaService,ProjectAccessService]},

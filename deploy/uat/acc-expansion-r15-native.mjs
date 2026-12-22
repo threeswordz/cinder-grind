@@ -181,15 +181,16 @@ export async function run() {
     const {OPERATIONAL_ASSET_REVIEW}=require('./dist/accounting/acc06-canonical-read-adapter.js');
     const {OPERATIONAL_PAYROLL_REVIEW}=require('./dist/accounting/operational-financial-review.service.js');
     const {OPERATIONAL_CLOSE_REVIEW}=require('./dist/accounting/operational-close-review.js');
+    const {INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE}=require('./dist/accounting/operational-invoice-rule.js');
     // Disposable isolated DB only: never seed real permission or posting grants.
-    for(const permissionCode of [OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,OPERATIONAL_PAYMENT_HANDOFF_VIEW,OPERATIONAL_TAX_REVIEW,OPERATIONAL_ASSET_REVIEW,OPERATIONAL_PAYROLL_REVIEW,OPERATIONAL_CLOSE_REVIEW])
+    for(const permissionCode of [OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,OPERATIONAL_PAYMENT_HANDOFF_VIEW,OPERATIONAL_TAX_REVIEW,OPERATIONAL_ASSET_REVIEW,OPERATIONAL_PAYROLL_REVIEW,OPERATIONAL_CLOSE_REVIEW,INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE])
       await db.permission.create({data:{permissionCode,moduleCode:'SYNTHETIC_ACCOUNTING'}});
     const splitMaker=await actor(company,'splitmaker','SYN_SPLIT_MAKER',[
       apView,'finance.supplier_invoice.create','finance.supplier_invoice.submit',
-      'finance.payment.view','finance.payment.create','finance.payment.edit','finance.payment.submit','finance.ap.view','finance.ar.view','finance.client_invoice.view','finance.client_invoice.create','finance.client_invoice.submit',OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,
+      'finance.payment.view','finance.payment.create','finance.payment.edit','finance.payment.submit','finance.ap.view','finance.ar.view','finance.client_invoice.view','finance.client_invoice.create','finance.client_invoice.submit',OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE,
     ],[a]);
     const splitChecker=await actor(company,'splitchecker','FINANCE_MANAGER',[
-      'finance.payment.view','finance.payment.approve','finance.ap.view','finance.ar.view','finance.client_invoice.view','finance.client_invoice.approve',GL_RULE_REVIEW,GL_RULE_APPROVE,
+      'finance.payment.view','finance.payment.approve','finance.ap.view','finance.ar.view','finance.client_invoice.view','finance.client_invoice.approve',GL_RULE_REVIEW,GL_RULE_APPROVE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE,
     ],[a]);
     const payWorkflow=await db.approvalWorkflow.create({data:{companyId:company.id,workflowCode:'SYN_SPLIT_PAY',workflowName:'Synthetic split approval',entityType:'PAYMENT'}});
     const payStep=await db.approvalStep.create({data:{approvalWorkflowId:payWorkflow.id,stepNo:1,stepName:'Synthetic checker',requiredApprovals:1}});
@@ -390,6 +391,40 @@ export async function run() {
     await wire('invoices/post',splitMaker,{selection:accrualCommand,expectedReviewPin:accrued.reviewPin},404);
     assert.equal(await db.glJournal.count(),beforeAccrual);
     console.log('ACC02_OPERATIONAL_AP_ACCRUAL_REVIEW_NATIVE_PASS');
+    // ACC-D01: source-specific rule custody, independent approval and actual
+    // same-transaction mapped review. Explicit disposable reference only.
+    const invoiceRule={revisionId:randomUUID(),kind:'AP',ruleCode:'SYN_AP_INVOICE',version:1,
+      effectiveFrom:'2026-01-01',effectiveThrough:'2026-01-31',dateBasis:'INVOICE_DATE',eventTimezone:null,
+      debitAccountId:credit.id,creditAccountId:debit.id,taxPolicyReference:'Disposable test tax policy reference'};
+    const ruleBody={scope:wireScope,proposal:invoiceRule};
+    const invoicePending=await wire('invoices/rules/prepare',splitMaker,ruleBody);
+    assert.equal(invoicePending.state,'PREPARED');
+    assert.deepEqual(await wire('invoices/rules/prepare',splitMaker,ruleBody),invoicePending);
+    assert.deepEqual(await wire('invoices/rules/review',splitChecker,{scope:wireScope,revisionId:invoiceRule.revisionId}),invoicePending);
+    const invoiceApproval={scope:wireScope,revisionId:invoiceRule.revisionId,expectedProposalPin:invoicePending.proposalPin,reference:'Disposable independent validation of mapping'};
+    const mappedSelection={...wireScope,invoiceId:apInvoice.id,kind:'AP',revisionId:invoiceRule.revisionId};
+    await wire('invoices/mapped/preview',splitMaker,{selection:mappedSelection},403);
+    await wire('invoices/rules/approve',splitMaker,invoiceApproval,403);
+    await wire('invoices/rules/approve',splitChecker,{...invoiceApproval,expectedProposalPin:'0'.repeat(64)},403);
+    await wire('invoices/rules/review',splitChecker,{scope:{...wireScope,projectId:b.id},revisionId:invoiceRule.revisionId},403);
+    const approvedInvoiceRule=await wire('invoices/rules/approve',splitChecker,invoiceApproval);
+    assert.equal(approvedInvoiceRule.approvedByUserId,splitChecker.user.id);
+    assert.deepEqual(await wire('invoices/rules/approve',splitChecker,invoiceApproval),approvedInvoiceRule);
+    const mapped=await wire('invoices/mapped/preview',splitMaker,{selection:mappedSelection});
+    assert.equal(mapped.state,'APPROVED_MAPPING_REVIEW_ONLY');
+    assert.equal(mapped.mappingApproved,true);assert.equal(mapped.invoiceTotal,'21.01');
+    assert.equal(mapped.proposedPostingDate,'2026-01-03');
+    assert.equal(mapped.ruleRevisionId,invoiceRule.revisionId);
+    assert.equal(mapped.taxAllocationVerified,false);assert.equal(mapped.postingAuthorized,false);assert.equal(mapped.journalPosted,false);
+    assert.deepEqual(await wire('invoices/mapped/recheck',splitMaker,{selection:mappedSelection,expectedReviewPin:mapped.reviewPin}),mapped);
+    await wire('invoices/mapped/recheck',splitMaker,{selection:mappedSelection,expectedReviewPin:'0'.repeat(64)},409);
+    await wire('invoices/mapped/preview',splitMaker,{selection:{...mappedSelection,invoiceId:arInvoice.id,kind:'AR'}},403);
+    const conflicting=await wire('invoices/rules/prepare',splitMaker,{scope:wireScope,proposal:{...invoiceRule,revisionId:randomUUID(),version:2}});
+    await wire('invoices/rules/approve',splitChecker,{...invoiceApproval,revisionId:conflicting.revisionId,expectedProposalPin:conflicting.proposalPin},403);
+    await assert.rejects(db.glJournal.create({data:{companyId:company.id,periodId:period.id,ruleRevisionId:invoiceRule.revisionId,sourceEventKey:'OPERATIONAL_INVOICE:AP:'+apInvoice.id,sourceType:'OPERATIONAL_INVOICE_ACCRUAL',postingDate:new Date('2026-01-03'),actorUserId:splitMaker.user.id}}),/OPERATIONAL_GL_WRITER_HOLD/);
+    assert.equal(await db.glJournal.count(),beforeAccrual);
+    console.log('ACC_D01_PROTECTED_INVOICE_RULE_MAPPED_REVIEW_NATIVE_PASS');
+
 
     const newPayment=await payments.createAllocated({auth:splitMaker.auth},a.id,{...input,paymentDate:new Date('2026-01-03'),amount:new Prisma.Decimal('11.01'),createKey:randomUUID()},{targetType:'SUPPLIER_INVOICE',targetId:apInvoice.id});
     const receiptPayment=await payments.createAllocated({auth:splitMaker.auth},a.id,{direction:'INBOUND',customerId:a.customerId,paymentDate:new Date('2026-01-03'),amount:new Prisma.Decimal('6.02'),createKey:randomUUID()},{targetType:'CLIENT_INVOICE',targetId:arInvoice.id});

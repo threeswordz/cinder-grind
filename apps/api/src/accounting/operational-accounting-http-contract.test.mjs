@@ -59,3 +59,15 @@ test('handoff is exclusively read and exact snapshot recheck in explicit Company
  assert.throws(()=>parse(auth,'HANDOFF_PREVIEW',{scope,periodId,bankSettlementVerified:true}),invalid);
  assert.throws(()=>parse(auth,'HANDOFF_POST',{scope,periodId,expectedSnapshotPin:reviewPin}),invalid);
 });
+
+test('ACC-D01 invoice rule commands bind scope, exact approval and rule selection without caller dates or accounts',()=>{
+ const invoiceRule={revisionId:uuid(9),kind:'AR',ruleCode:'SYN_AR',version:1,effectiveFrom:'2026-01-01',effectiveThrough:'2026-01-31',dateBasis:'ISSUANCE_DATE',eventTimezone:'Asia/Bangkok',debitAccountId:uuid(5),creditAccountId:uuid(6),taxPolicyReference:'Synthetic accountant policy'};
+ const mapped={...scope,invoiceId:invoice.invoiceId,kind:'AR',revisionId:invoiceRule.revisionId};
+ assert.deepEqual(parse(auth,'INVOICE_RULE_PREPARE',{scope,proposal:invoiceRule}).proposal,invoiceRule);
+ assert.deepEqual(parse(auth,'INVOICE_MAPPED_PREVIEW',{selection:mapped}).selection,mapped);
+ assert.equal(parse(auth,'INVOICE_MAPPED_RECHECK',{selection:mapped,expectedReviewPin:reviewPin}).expectedReviewPin,reviewPin);
+ assert.equal(parse(auth,'INVOICE_RULE_APPROVE',{scope,revisionId:invoiceRule.revisionId,expectedProposalPin:reviewPin,reference:'Independent review'}).expectedProposalPin,reviewPin);
+ assert.throws(()=>parse(auth,'INVOICE_RULE_PREPARE',{scope,proposal:{...invoiceRule,dateBasis:'INVOICE_DATE',eventTimezone:null}}),invalid);
+ assert.throws(()=>parse(auth,'INVOICE_MAPPED_PREVIEW',{selection:{...mapped,proposedPostingDate:'2026-01-02'}}),invalid);
+ assert.throws(()=>parse(auth,'INVOICE_MAPPED_PREVIEW',{selection:{...mapped,companyId:uuid(8)}}),denied);
+});
