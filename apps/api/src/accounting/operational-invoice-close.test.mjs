@@ -24,3 +24,10 @@ test('denies missing, duplicate, wrong source, wrong tax treatment, amount, scop
  [[j],[{...a,newValues:{...receipt,amountSatang:'9007199254740992'}}],[r]],[[j],[{...a,newValues:{...receipt,taxDisposition:'UNKNOWN'}}],[r]],[[j],[{...a,newValues:{...receipt,projectId:id(99)}}],[r]],
  [[j],[{...a,actorUserId:id(99)}],[r]]])assert.throws(()=>reconcileInvoiceClose(scope,js,as,rs),/HOLD/);
 });
+
+test('one independently approved rule revision is reusable for multiple exact invoice receipts',()=>{
+ const second={...j,id:id(20),sourceEventKey:'OPERATIONAL_INVOICE:AP:'+id(21),lines:j.lines.map((l,i)=>({...l,id:id(30+i),journalId:id(20)}))};
+ const secondAudit={...a,id:id(22),entityId:second.id,newValues:{...receipt,invoiceId:id(21),sourceEventKey:second.sourceEventKey}};
+ const rows=reconcileInvoiceClose(scope,[j,second],[a,secondAudit],[r]);assert.equal(rows.length,2);assert.ok(rows.every(m=>m.periodId===scope.periodId));
+ assert.throws(()=>reconcileInvoiceClose(scope,[j,second],[a,secondAudit],[r,r]),/HOLD/);
+});

@@ -447,13 +447,19 @@ export async function run() {
     assert.equal(pending.periodCloseAuthorized,false);assert.equal(pending.paymentCensusComplete,false);
     await assert.rejects(handoff.prepare(postActor.auth,a.id,period.id),/OPERATIONAL_PAYMENT_HANDOFF_HOLD/);
     await assert.rejects(handoff.prepare(wrongProject.auth,a.id,period.id),denied('PROJECT_ACCESS_DENIED'));
-    const closeActor=await actor(company,'closereview','SYN_CLOSE_REVIEW',[OPERATIONAL_CLOSE_REVIEW,OPERATIONAL_PAYMENT_HANDOFF_VIEW,'projects.access_all','finance.payment.view','finance.ap.view','finance.ar.view'],[]);
+    const closeActor=await actor(company,'closereview','SYN_CLOSE_REVIEW',[OPERATIONAL_CLOSE_REVIEW,OPERATIONAL_PAYMENT_HANDOFF_VIEW,'projects.access_all','finance.payment.view','finance.ap.view','finance.ar.view',apView,'finance.client_invoice.view'],[]);
+    const oldCloseActor=await actor(company,'closewithoutsource','SYN_CLOSE_WITHOUT_SOURCE',[OPERATIONAL_CLOSE_REVIEW,OPERATIONAL_PAYMENT_HANDOFF_VIEW,'projects.access_all','finance.payment.view','finance.ap.view','finance.ar.view'],[]);
     const closeCmd={companyId:company.id,periodId:period.id,expectedReviewPin:null};
     const closeBefore=await wire('close/review',closeActor,closeCmd);
     assert.equal(closeBefore.counts.approvedPayments,3);assert.equal(closeBefore.counts.postedPayments,1);
     assert.equal(closeBefore.counts.unpostedPayments,2);assert.equal(closeBefore.paymentMovement.totalDebit,'24.00');
     assert.ok(closeBefore.blockers.includes('PAYMENT_POSTING_GAPS'));assert.equal(closeBefore.periodCloseAuthorized,false);
     await wire('close/review',readActor,closeCmd,403);
+    await wire('close/review',oldCloseActor,closeCmd,403);
+    assert.equal(closeBefore.invoiceCensus.candidateCensusComplete,true);
+    assert.ok(closeBefore.invoiceCensus.rows.some(r=>r.invoiceId===apInvoice.id&&r.status==='UNPOSTED_CANDIDATE'));
+    assert.ok(closeBefore.invoiceCensus.rows.some(r=>r.invoiceId===arInvoice.id&&r.status==='LEGACY_AR_HELD'));
+    assert.equal(closeBefore.invoiceCensus.unpostedRecognitionPeriodVerified,false);
     await wire('close/review',closeActor,{...closeCmd,companyId:foreign.id},403);
     await wire('close/review',closeActor,{...closeCmd,authorizeClose:true},422);
     await wire('close/lock',closeActor,closeCmd,404);
@@ -660,10 +666,15 @@ export async function run() {
     assert.equal(await db.auditLog.count({where:{entityType:'GL_OPERATIONAL_INVOICE'}}),0);
     const marchBefore=await wire('close/review',closeActor,{companyId:company.id,periodId:mar.id,expectedReviewPin:null});
     assert.equal(marchBefore.invoiceMovement.postedAP,0);
+    assert.ok(marchBefore.invoiceCensus.rows.some(r=>r.invoiceId===freshAp.id&&r.status==='UNPOSTED_CANDIDATE'&&r.journalPeriodId===null));
     const taxAp=await finance.createInvoice({auth:splitMaker.auth},a.id,{supplierId:supplier.id,supplierReference:'SYN-ACC-D01-HELD-VAT',
       invoiceDate:new Date('2026-03-03'),createKey:randomUUID(),lines:[{description:'Disposable declared VAT evidence only',amount:new Prisma.Decimal('10.02')}]});
     await finance.submit({auth:splitMaker.auth},taxAp.id,workflow.workflowCode,randomUUID());
     await finance.approve({auth:splitChecker.auth},taxAp.id,randomUUID(),'Disposable independently approved VAT source');
+    const marchWithTax=await wire('close/review',closeActor,{companyId:company.id,periodId:mar.id,expectedReviewPin:null});
+    assert.equal(marchWithTax.invoiceCensus.counts.unpostedAP,marchBefore.invoiceCensus.counts.unpostedAP+1);
+    assert.notEqual(marchWithTax.invoiceCensus.censusPin,marchBefore.invoiceCensus.censusPin);
+    await wire('close/review',closeActor,{companyId:company.id,periodId:mar.id,expectedReviewPin:marchBefore.reviewPin},409);
     await runOperationalRuleBrowser({apiOrigin:'http://127.0.0.1:'+heldApi.getHttpServer().address().port,scope:wireScope,viewer:readActor,
       invoiceReview:{actor:invoiceValidator,selection:apSelect,total:vPreview.invoiceTotal,expectedPin:vPreview.sourcePin,taxSelection:{...apSelect,invoiceId:taxAp.id},taxTotal:'10.02',closeActor,closePeriodId:mar.id}});
     const apPosted=await wire('invoices/validate-and-post',invoiceValidator,vCmd);
@@ -682,10 +693,25 @@ export async function run() {
     assert.equal((await wire('invoices/validate-and-post',invoiceValidator,vCmd)).journalId,apPosted.journalId);
     await wire('invoices/validate-and-post',invoiceValidator,{...vCmd,accountingEvidenceReference:'Changed evidence'},403);
     await assert.rejects(db.auditLog.deleteMany({where:{entityType:'GL_OPERATIONAL_INVOICE',entityId:apJournal.id}}),/OPERATIONAL_GL_WRITER_HOLD/);
+    assert.ok(marchAfter.invoiceCensus.rows.some(r=>r.invoiceId===freshAp.id&&r.status==='POSTED_SELECTED_PERIOD'&&r.journalId===apPosted.journalId));
+    assert.ok(marchAfter.invoiceCensus.rows.some(r=>r.invoiceId===taxAp.id&&r.status==='UNPOSTED_CANDIDATE'));
+    // A second gross-only invoice legitimately uses the SAME approved rule revision.
+    const nextAp=await finance.createInvoice({auth:splitMaker.auth},a.id,{supplierId:supplier.id,supplierReference:'SYN-ACC-D01-SHARED-RULE',invoiceDate:new Date('2026-03-04'),createKey:randomUUID(),lines:[{description:'Disposable second gross liability',amount:new Prisma.Decimal('1.07')}]});
+    await finance.submit({auth:splitMaker.auth},nextAp.id,workflow.workflowCode,randomUUID());
+    await finance.approve({auth:splitChecker.auth},nextAp.id,randomUUID(),'Disposable independent AP approval');
+    const nextSelection={...apSelect,invoiceId:nextAp.id};
+    const nextPreview=await wire('invoices/validation/preview',invoiceValidator,{selection:nextSelection});
+    const nextPosted=await wire('invoices/validate-and-post',invoiceValidator,{...vCmd,selection:nextSelection,expectedSourcePin:nextPreview.sourcePin});
+    assert.equal(nextPosted.state,'POSTED');
+    const marchBoth=await wire('close/review',closeActor,{companyId:company.id,periodId:mar.id,expectedReviewPin:null});
+    assert.equal(marchBoth.invoiceMovement.postedAP,2);assert.equal(marchBoth.invoiceMovement.ap,'39.00');
+    assert.equal(marchBoth.invoiceCensus.counts.postedSelected,2);assert.equal(marchBoth.invoiceCensus.counts.unpostedAP,marchAfter.invoiceCensus.counts.unpostedAP);
+    assert.deepEqual(await wire('close/review',closeActor,{companyId:company.id,periodId:mar.id,expectedReviewPin:marchBoth.reviewPin}),marchBoth);
+    console.log('ACC08_OPERATIONAL_INVOICE_CANDIDATE_CENSUS_SHARED_RULE_NATIVE_PASS');
     await db.glPeriod.update({where:{id:mar.id},data:{closedAt:new Date()}});
     assert.equal((await wire('invoices/validate-and-post',invoiceValidator,vCmd)).state,'REPLAYED');
     await wire('invoices/validation/preview',invoiceValidator,{selection:apSelect},403);
-    assert.equal(await db.glJournal.count(),4);
+    assert.equal(await db.glJournal.count(),5);
     console.log('ACC_D01_PROTECTED_AP_VALIDATION_AUTOMATIC_POST_NATIVE_PASS');
 
     // Actual DEC-047 confirmation then issuance using canonical services.
@@ -717,6 +743,8 @@ export async function run() {
     const arVP=await wire('invoices/validation/preview',invoiceValidator,{selection:arSelect});
     assert.equal(arVP.proposedPostingDate,issuanceDay);assert.equal(arVP.invoiceTotal,'68.07');
     const arCmd={...vCmd,selection:arSelect,expectedSourcePin:arVP.sourcePin,accountingEvidenceReference:'Disposable Accounting validation of confirmed issuance'};
+    const beforeArClose=await wire('close/review',closeActor,{companyId:company.id,periodId:issuancePeriod.id,expectedReviewPin:null});
+    assert.ok(beforeArClose.invoiceCensus.rows.some(r=>r.invoiceId===freshAr.id&&r.status==='UNPOSTED_CANDIDATE'&&r.journalPeriodId===null));
     const arPosted=await wire('invoices/validate-and-post',invoiceValidator,arCmd);
     assert.equal(arPosted.state,'POSTED');
     const arJournal=await db.glJournal.findUniqueOrThrow({where:{id:arPosted.journalId},include:{lines:{orderBy:{lineNo:'asc'}}}});
@@ -728,8 +756,13 @@ export async function run() {
     const arClose=await wire('close/review',closeActor,{companyId:company.id,periodId:issuancePeriod.id,expectedReviewPin:null});
     assert.equal(arClose.invoiceMovement.postedAR,1);assert.equal(arClose.invoiceMovement.ar,'68.07');
     assert.equal(arClose.counts.otherJournals,0);assert.equal(arClose.fullLedgerComplete,false);
-    assert.equal(await db.glJournal.count(),5);
-    assert.equal(await db.auditLog.count({where:{entityType:'GL_OPERATIONAL_INVOICE',action:'VALIDATE_AND_POST'}}),2);
+    assert.equal(arClose.invoiceCensus.counts.postedOther,2);
+    assert.ok(arClose.invoiceCensus.rows.some(r=>r.invoiceId===freshAp.id&&r.status==='POSTED_OTHER_PERIOD'&&r.journalPeriodId===mar.id));
+    assert.ok(arClose.invoiceCensus.rows.some(r=>r.invoiceId===freshAr.id&&r.status==='POSTED_SELECTED_PERIOD'&&r.journalId===arPosted.journalId));
+    await wire('close/review',closeActor,{companyId:company.id,periodId:issuancePeriod.id,expectedReviewPin:beforeArClose.reviewPin},409);
+    console.log('ACC08_OPERATIONAL_INVOICE_CENSUS_CROSS_PERIOD_NATIVE_PASS');
+    assert.equal(await db.glJournal.count(),6);
+    assert.equal(await db.auditLog.count({where:{entityType:'GL_OPERATIONAL_INVOICE',action:'VALIDATE_AND_POST'}}),3);
     console.log('ACC_D01_PROTECTED_AR_ISSUANCE_VALIDATION_AUTOMATIC_POST_NATIVE_PASS');
 
 

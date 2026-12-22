@@ -4,7 +4,7 @@ import {canReviewClose,pinCloseCommand,type CloseCommand,type CloseScope,type Cl
 type Props=Readonly<{scope:CloseScope;permissions:readonly string[];port:(scope:CloseScope,cmd:CloseCommand)=>Promise<CloseReview>}>;
 const captions:Record<string,string>={BANK_RECONCILIATION_UNVERIFIED:'Bank reconciliation is unverified',STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED:'Statutory, asset and payroll accounting approvals outstanding',
  OPENING_BALANCES_UNVERIFIED:'Opening balances are unverified',FINANCIAL_CLOSE_NOT_AUTHORIZED:'Financial close is not authorized',PAYMENT_POSTING_GAPS:'Approved payments not posted',
- OTHER_JOURNAL_SOURCES_NOT_ADMITTED:'Other journal sources not admitted',UNSEALED_JOURNALS:'Unsealed journals',UNPOSTED_DRAFTS:'Unposted journal drafts',INVOICE_POSTING_COMPLETENESS_UNVERIFIED:'Invoice posting completeness is unverified'};
+ OTHER_JOURNAL_SOURCES_NOT_ADMITTED:'Other journal sources not admitted',UNSEALED_JOURNALS:'Unsealed journals',UNPOSTED_DRAFTS:'Unposted journal drafts',INVOICE_POSTING_COMPLETENESS_UNVERIFIED:'Invoice posting completeness is unverified',INVOICE_CANDIDATE_POSTING_GAPS:'Company-wide invoice candidates without protected journals',LEGACY_AR_RECOGNITION_UNRESOLVED:'Legacy approved AR requires recognition reconciliation'};
 export function OperationalCloseWorkbench(props:Props){
  if(!canReviewClose(props.permissions))return null;
  return <Inner key={JSON.stringify([props.scope.companyId,props.scope.userId,[...props.permissions].sort()])} {...props}/>;
@@ -12,7 +12,7 @@ export function OperationalCloseWorkbench(props:Props){
 function Inner({scope,port}:Props){
  const [period,setPeriod]=useState(''),[review,setReview]=useState<CloseReview|null>(null);
  const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false),[rechecked,setRechecked]=useState(false);
- const [outstandingOnly,setOutstandingOnly]=useState(false);
+ const [outstandingOnly,setOutstandingOnly]=useState(false),[invoiceGapsOnly,setInvoiceGapsOnly]=useState(true);
  const mounted=useRef(true),lock=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;}},[]);
  const load=async(recheck:boolean)=>{
@@ -49,6 +49,20 @@ function Inner({scope,port}:Props){
    <Typography>Posted AP invoices: {review.invoiceMovement.postedAP} · THB {review.invoiceMovement.ap}</Typography>
    <Typography>Posted AR invoices: {review.invoiceMovement.postedAR} · THB {review.invoiceMovement.ar}</Typography>
    <Typography>Invoice movement debits / credits (THB): {review.invoiceMovement.totalDebit} / {review.invoiceMovement.totalCredit}</Typography>
+   <Typography variant="subtitle1">Company-wide invoice candidate census</Typography>
+   <Alert severity="info">This census covers current approved AP, issued AR and legacy approved AR across all dates. A missing journal does not establish the recognition period or authorize posting.</Alert>
+   <Typography>Approved AP: {review.invoiceCensus.counts.approvedAP} · Issued AR: {review.invoiceCensus.counts.issuedAR} · Legacy approved AR: {review.invoiceCensus.counts.legacyAR}</Typography>
+   <Typography>Posted in selected period: {review.invoiceCensus.counts.postedSelected} · Posted elsewhere: {review.invoiceCensus.counts.postedOther}</Typography>
+   <Typography>Unposted AP candidates: {review.invoiceCensus.counts.unpostedAP} · Unposted issued AR candidates: {review.invoiceCensus.counts.unpostedIssuedAR}</Typography>
+   <FormControlLabel control={<Checkbox checked={invoiceGapsOnly} onChange={e=>setInvoiceGapsOnly(e.target.checked)}/>} label="Show only unposted or legacy invoice candidates"/>
+   {invoiceGapsOnly&&!review.invoiceCensus.rows.some(r=>r.journalId===null)&&<Typography>No unmatched current invoice candidates.</Typography>}
+   {review.invoiceCensus.rows.filter(r=>!invoiceGapsOnly||r.journalId===null).map(r=><Paper key={r.kind+':'+r.invoiceId} variant="outlined" sx={{p:1}}>
+    <Typography variant="body2">{r.kind} · Invoice date {r.invoiceDate} · Gross THB {r.gross}</Typography>
+    <Typography variant="body2" sx={{overflowWrap:'anywhere'}}>Invoice: {r.invoiceId} · Project: {r.projectId}</Typography>
+    <Typography variant="body2">{r.status==='UNPOSTED_CANDIDATE'?'Awaiting source, account and tax validation':r.status==='LEGACY_AR_HELD'?'Legacy AR recognition held':r.status==='POSTED_OTHER_PERIOD'?'Protected journal in another period':'Protected journal in selected period'}</Typography>
+    {r.journalId&&<Typography variant="caption" sx={{overflowWrap:'anywhere'}}>Journal: {r.journalId} · Period: {r.journalPeriodId}</Typography>}
+   </Paper>)}
+   <Typography variant="caption" sx={{overflowWrap:'anywhere'}}>Candidate census pin: {review.invoiceCensus.censusPin}</Typography>
    <Typography>Other journals: {review.counts.otherJournals} · Unsealed: {review.counts.unsealedJournals} · Unposted drafts: {review.counts.unpostedDrafts}</Typography>
    {review.blockers.map(b=><Alert severity="warning" key={b}>{captions[b]}</Alert>)}
    <Typography variant="body2" sx={{overflowWrap:'anywhere'}}>Evidence pin: {review.reviewPin}</Typography>

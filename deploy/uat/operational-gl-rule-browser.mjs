@@ -133,6 +133,10 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
    await mountReview('mountClose',closeActor);await seen('Period-close evidence review');
    await field('GL period ID',closePeriodId);await button('Review period evidence');
    await seen('Posted AP invoices: 1 · THB '+total);await seen('Invoice movement debits / credits (THB): '+total+' / '+total);await seen('Invoice posting completeness is unverified');
+   await seen('Company-wide invoice candidate census');await seen('Awaiting source, account and tax validation');await seen('Invoice: '+taxSelection.invoiceId);
+   await click('checkbox','Show only unposted or legacy invoice candidates');await seen('Invoice: '+selection.invoiceId);await seen('Protected journal in selected period');
+   await click('checkbox','Show only unposted or legacy invoice candidates');
+   console.log('ACC08_OPERATIONAL_INVOICE_CANDIDATE_CENSUS_BROWSER_HTTP_PG_PASS');
    await button('Recheck exact evidence');await seen('Exact evidence rechecked');
    console.log('ACC08_OPERATIONAL_INVOICE_CLOSE_RECONCILIATION_BROWSER_HTTP_PG_PASS');
    return {};

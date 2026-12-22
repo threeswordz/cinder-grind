@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {registerHooks} from 'node:module';
 const hook=registerHooks({resolve(specifier,context,next){
- if((/\/operational-(close-review|invoice-close)\.ts$/.test(context.parentURL??''))&&['./operational-gl-policy','./ledger-contract','./operational-invoice-close'].includes(specifier))return next(specifier+'.ts',context);
+ if((/\/operational-(close-review|invoice-close|invoice-census)\.ts$/.test(context.parentURL??''))&&['./operational-gl-policy','./ledger-contract','./operational-invoice-close','./operational-invoice-census'].includes(specifier))return next(specifier+'.ts',context);
  return next(specifier,context);
 }});
-const {buildOperationalCloseReview:close,closeCommand}=await import('./operational-close-review.ts');hook.deregister();
+const {buildOperationalCloseReview,closeCommand}=await import('./operational-close-review.ts');const {buildInvoiceCensus}=await import('./operational-invoice-census.ts');hook.deregister();
+const close=(scope,payments,journals,handoffs,n,proof,members=[])=>buildOperationalCloseReview(scope,payments,journals,handoffs,n,proof,members,buildInvoiceCensus(scope.companyId,scope.periodId,members.map(m=>({companyId:scope.companyId,projectId:m.projectId,invoiceId:m.invoiceId,kind:m.kind,state:m.kind==='AP'?'APPROVED':'ISSUED',currencyCode:'THB',invoiceDate:scope.from,updatedAt:scope.from+'T00:00:00.000Z',amount:m.amount})),members));
 const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
 const scope={companyId:id(1),periodId:id(2),from:'2026-01-01',through:'2026-01-31',closedAt:null};
 const p={id:id(3),projectId:id(4)},q={id:id(5),projectId:id(6)};
@@ -44,7 +45,7 @@ test('close rejects inconsistent handoff counts and noncanonical or orphan movem
 
 test('protected invoice movement requires exact journal census and preserves completeness hold',()=>{
  const inv={id:id(11),sourceType:'OPERATIONAL_INVOICE_ACCRUAL',sealed:true,projectIds:[p.projectId]};
- const m={journalId:inv.id,projectId:p.projectId,invoiceId:id(12),kind:'AP',amount:'90071992547409.93',evidencePin:'d'.repeat(64)};
+ const m={journalId:inv.id,periodId:scope.periodId,projectId:p.projectId,invoiceId:id(12),kind:'AP',amount:'90071992547409.93',evidencePin:'d'.repeat(64)};
  const r=close(scope,[p],[j,inv],[h],0,'facts',[m]);
  assert.equal(r.counts.invoiceJournals,1);assert.equal(r.counts.otherJournals,0);
  assert.equal(r.invoiceMovement.ap,'90071992547409.93');assert.equal(r.invoiceMovement.totalDebit,r.invoiceMovement.totalCredit);

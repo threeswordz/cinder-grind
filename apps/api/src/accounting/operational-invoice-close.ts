@@ -1,5 +1,5 @@
 // Reconcile only already sealed, protected ACC-D01 invoice journal receipts.
-// No inference of unposted invoice population, statutory amounts or close authority.
+// No inference of statutory amounts or close authority.
 import {createHash} from 'node:crypto';
 import {postingUuid,postingDate} from './operational-gl-policy';
 import {satangText} from './ledger-contract';
@@ -14,7 +14,7 @@ type Audit=Readonly<{id:string;companyId:string;entityType:string;entityId:strin
 type Rule=Readonly<{id:string;companyId:string;sourceType:string;evidenceReference:string;syntheticMapping:unknown}>;
 type Scope=Readonly<{companyId:string;periodId:string;from:string;through:string}>;
 const receiptKeys=['sourceEventKey','invoiceId','kind','projectId','ruleRevisionId','ruleDigest','sourcePin','periodId','postingDate','amountSatang','taxPolicyReference','accountingEvidenceReference','taxDisposition','validatedByUserId'];
-export type InvoiceCloseMember=Readonly<{journalId:string;projectId:string;invoiceId:string;kind:'AP'|'AR';amount:string;evidencePin:string}>;
+export type InvoiceCloseMember=Readonly<{journalId:string;periodId:string;projectId:string;invoiceId:string;kind:'AP'|'AR';amount:string;evidencePin:string}>;
 export function reconcileInvoiceClose(scope:Scope,journals:readonly Journal[],audits:readonly Audit[],rules:readonly Rule[]):InvoiceCloseMember[]{
  if(!postingUuid(scope.companyId)||!postingUuid(scope.periodId)||!postingDate(scope.from)||!postingDate(scope.through)||scope.from>scope.through||
  journals.length>1000||audits.length>1000||rules.length>1000||new Set(journals.map(j=>j.id)).size!==journals.length||audits.length!==journals.length||
@@ -39,6 +39,6 @@ export function reconcileInvoiceClose(scope:Scope,journals:readonly Journal[],au
   events.add(j.sourceEventKey);
   const evidencePin=createHash('sha256').update(JSON.stringify(['ACC_D01_CLOSE_RECEIPT_V1',j.id,j.sealedAt.toISOString(),a[0].id,a[0].occurredAt.toISOString(),receipt,
    lines.map(l=>[l.id,l.accountId,l.projectId,l.side,l.amountSatang.toString()])])).digest('hex');
-  return {journalId:j.id,projectId:receipt.projectId,invoiceId:receipt.invoiceId,kind:receipt.kind,amount:satangText(amount),evidencePin};
+  return {journalId:j.id,periodId:j.periodId,projectId:receipt.projectId,invoiceId:receipt.invoiceId,kind:receipt.kind,amount:satangText(amount),evidencePin};
  });
 }

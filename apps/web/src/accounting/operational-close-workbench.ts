@@ -8,7 +8,7 @@ const count=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v
 const amount=(v:unknown):v is string=>typeof v==='string'&&/^(0|[1-9]\d{0,19})\.\d{2}$/.test(v);
 const satang=(v:string)=>BigInt(v.replace('.',''));
 const day=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
-export const closePermissions=['accounting.operational.close.review','accounting.operational.handoff.view','projects.access_all','finance.payment.view','finance.ap.view','finance.ar.view'];
+export const closePermissions=['accounting.operational.close.review','accounting.operational.handoff.view','projects.access_all','finance.payment.view','finance.ap.view','finance.ar.view','finance.supplier_invoice.view','finance.client_invoice.view'];
 export function canReviewClose(permissions:readonly string[]){return closePermissions.every(p=>permissions.includes(p));}
 export function pinCloseCommand(scope:CloseScope,periodId:string,expectedReviewPin:string|null):CloseCommand{
  if(![scope.companyId,scope.userId,periodId].every(uuid)||(expectedReviewPin!==null&&!hash(expectedReviewPin)))return hold();
@@ -16,8 +16,34 @@ export function pinCloseCommand(scope:CloseScope,periodId:string,expectedReviewP
 }
 const mandatory=['BANK_RECONCILIATION_UNVERIFIED','STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED','OPENING_BALANCES_UNVERIFIED','FINANCIAL_CLOSE_NOT_AUTHORIZED','INVOICE_POSTING_COMPLETENESS_UNVERIFIED'];
 const countKeys=['projects','approvedPayments','postedPayments','unpostedPayments','unsupportedPayments','paymentJournals','invoiceJournals','otherJournals','unsealedJournals','unpostedDrafts','atomicBatches'] as const;
+const censusCountKeys=['approvedAP','issuedAR','legacyAR','postedSelected','postedOther','unpostedAP','unpostedIssuedAR'] as const;
+function validateInvoiceCensus(raw:unknown,periodId:string,postedAP:number,postedAR:number,ap:string,ar:string){
+ if(!shape(raw,['basis','counts','rows','censusPin','candidateCensusComplete','unpostedRecognitionPeriodVerified'])||raw.basis!=='COMPANY_CURRENT_APPROVED_AP_ISSUED_AND_LEGACY_AR'||raw.candidateCensusComplete!==true||raw.unpostedRecognitionPeriodVerified!==false||!hash(raw.censusPin)||!shape(raw.counts,censusCountKeys)||!censusCountKeys.every(k=>count((raw.counts as Record<string,unknown>)[k]))||!Array.isArray(raw.rows)||raw.rows.length>1000)return hold();
+ const declared=raw.counts as Record<typeof censusCountKeys[number],number>;
+ const counts={approvedAP:0,issuedAR:0,legacyAR:0,postedSelected:0,postedOther:0,unpostedAP:0,unpostedIssuedAR:0};
+ const ids=new Set<string>(),journals=new Set<string>();let apCount=0,arCount=0,apAmount=0n,arAmount=0n;
+ const rows=raw.rows.map(r=>{
+  if(!shape(r,['invoiceId','projectId','kind','invoiceDate','gross','status','journalId','journalPeriodId'])||!uuid(r.invoiceId)||!uuid(r.projectId)||!(r.kind==='AP'||r.kind==='AR')||!day(r.invoiceDate)||!amount(r.gross)||satang(r.gross)<=0n||! /^(0|[1-9]\d{0,15})\.\d{2}$/.test(r.gross)||ids.has(r.kind+':'+r.invoiceId))return hold();
+  ids.add(r.kind+':'+r.invoiceId);
+  const status=r.status;
+  if(status==='LEGACY_AR_HELD'){
+   if(r.kind!=='AR'||r.journalId!==null||r.journalPeriodId!==null)return hold();counts.legacyAR++;
+  }else{
+   if(r.kind==='AP')counts.approvedAP++;else counts.issuedAR++;
+   if(status==='UNPOSTED_CANDIDATE'){
+    if(r.journalId!==null||r.journalPeriodId!==null)return hold();if(r.kind==='AP')counts.unpostedAP++;else counts.unpostedIssuedAR++;
+   }else if(status==='POSTED_SELECTED_PERIOD'||status==='POSTED_OTHER_PERIOD'){
+    if(!uuid(r.journalId)||!uuid(r.journalPeriodId)||journals.has(r.journalId)||(status==='POSTED_SELECTED_PERIOD')!==(r.journalPeriodId===periodId))return hold();journals.add(r.journalId);
+    if(status==='POSTED_SELECTED_PERIOD'){counts.postedSelected++;if(r.kind==='AP'){apCount++;apAmount+=satang(r.gross);}else{arCount++;arAmount+=satang(r.gross);}}else counts.postedOther++;
+   }else return hold();
+  }
+  return {invoiceId:r.invoiceId,projectId:r.projectId,kind:r.kind,invoiceDate:r.invoiceDate,gross:r.gross,status,journalId:r.journalId as string|null,journalPeriodId:r.journalPeriodId as string|null};
+ });
+ if(censusCountKeys.some(k=>counts[k]!==declared[k])||apCount!==postedAP||arCount!==postedAR||apAmount!==satang(ap)||arAmount!==satang(ar))return hold();
+ return {basis:'COMPANY_CURRENT_APPROVED_AP_ISSUED_AND_LEGACY_AR' as const,counts,rows,censusPin:raw.censusPin,candidateCensusComplete:true as const,unpostedRecognitionPeriodVerified:false as const};
+}
 export function validateCloseReview(cmd:CloseCommand,raw:unknown){
- if(!shape(raw,['scope','basis','currencyCode','counts','paymentMovement','invoiceMovement','projectReviews','blockers','reviewPin','bankSettlementVerified','fullLedgerComplete','periodCloseAuthorized'])||
+ if(!shape(raw,['scope','basis','currencyCode','counts','paymentMovement','invoiceMovement','invoiceCensus','projectReviews','blockers','reviewPin','bankSettlementVerified','fullLedgerComplete','periodCloseAuthorized'])||
  raw.basis!=='PAYMENT_AND_CORROBORATED_INVOICE_MOVEMENTS_ONLY'||raw.currencyCode!=='THB'||raw.bankSettlementVerified!==false||raw.fullLedgerComplete!==false||raw.periodCloseAuthorized!==false||
  !hash(raw.reviewPin)||(cmd.expectedReviewPin!==null&&raw.reviewPin!==cmd.expectedReviewPin))return hold();
  const {scope,counts,paymentMovement:m,invoiceMovement:im,projectReviews,blockers}=raw;
@@ -33,6 +59,7 @@ export function validateCloseReview(cmd:CloseCommand,raw:unknown){
  im.postedAP+im.postedAR!==c.invoiceJournals||!amount(im.ap)||!amount(im.ar)||!amount(im.totalDebit)||!amount(im.totalCredit)||
  im.totalDebit!==im.totalCredit||satang(im.ap)+satang(im.ar)!==satang(im.totalDebit)||(im.postedAP===0)!==(im.ap==='0.00')||(im.postedAR===0)!==(im.ar==='0.00')||
  im.sourceCompletenessVerified!==false)return hold();
+ const invoiceCensus=validateInvoiceCensus(raw.invoiceCensus,cmd.periodId,im.postedAP,im.postedAR,im.ap,im.ar);
  if(!Array.isArray(projectReviews)||projectReviews.length!==c.projects)return hold();
  const ids=new Set<string>();let approved=0,posted=0,batches=0;
  const projects=projectReviews.map(p=>{
@@ -43,11 +70,13 @@ export function validateCloseReview(cmd:CloseCommand,raw:unknown){
  });
  if(approved!==c.approvedPayments||posted!==c.postedPayments||batches!==c.atomicBatches)return hold();
  const expected=[...mandatory];
+ if(invoiceCensus.counts.unpostedAP+invoiceCensus.counts.unpostedIssuedAR)expected.push('INVOICE_CANDIDATE_POSTING_GAPS');
+ if(invoiceCensus.counts.legacyAR)expected.push('LEGACY_AR_RECOGNITION_UNRESOLVED');
  if(c.unpostedPayments)expected.push('PAYMENT_POSTING_GAPS');if(c.otherJournals)expected.push('OTHER_JOURNAL_SOURCES_NOT_ADMITTED');
  if(c.unsealedJournals)expected.push('UNSEALED_JOURNALS');if(c.unpostedDrafts)expected.push('UNPOSTED_DRAFTS');
  if(!Array.isArray(blockers)||blockers.length!==expected.length||expected.some(b=>!blockers.includes(b)))return hold();
  return {scope:{companyId:cmd.companyId,periodId:cmd.periodId,from:scope.from,through:scope.through,closedAt:scope.closedAt as string|null},
- counts:{...c},paymentMovement:{inbound:m.inbound,outbound:m.outbound,totalDebit:m.totalDebit,totalCredit:m.totalCredit},invoiceMovement:{postedAP:im.postedAP,postedAR:im.postedAR,ap:im.ap,ar:im.ar,totalDebit:im.totalDebit,totalCredit:im.totalCredit,sourceCompletenessVerified:false as const},projectReviews:projects,blockers:expected,reviewPin:raw.reviewPin};
+ counts:{...c},paymentMovement:{inbound:m.inbound,outbound:m.outbound,totalDebit:m.totalDebit,totalCredit:m.totalCredit},invoiceMovement:{postedAP:im.postedAP,postedAR:im.postedAR,ap:im.ap,ar:im.ar,totalDebit:im.totalDebit,totalCredit:im.totalCredit,sourceCompletenessVerified:false as const},invoiceCensus,projectReviews:projects,blockers:expected,reviewPin:raw.reviewPin};
 }
 export type CloseReview=ReturnType<typeof validateCloseReview>;
 type Request=(path:string,init:RequestInit)=>Promise<unknown>;

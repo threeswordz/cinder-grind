@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import {canReviewClose,closePermissions,pinCloseCommand,validateCloseReview,createOperationalClosePort} from '../accounting/operational-close-workbench.ts';
 const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
 const scope={companyId:id(1),userId:id(2)},cmd=pinCloseCommand(scope,id(3),null);
+const census={basis:'COMPANY_CURRENT_APPROVED_AP_ISSUED_AND_LEGACY_AR',counts:{approvedAP:0,issuedAR:0,legacyAR:0,postedSelected:0,postedOther:0,unpostedAP:0,unpostedIssuedAR:0},rows:[],censusPin:'c'.repeat(64),candidateCensusComplete:true,unpostedRecognitionPeriodVerified:false};
 const preview={scope:{companyId:scope.companyId,periodId:cmd.periodId,from:'2026-01-01',through:'2026-01-31',closedAt:null},basis:'PAYMENT_AND_CORROBORATED_INVOICE_MOVEMENTS_ONLY',currencyCode:'THB',
  counts:{projects:1,approvedPayments:2,postedPayments:2,unpostedPayments:0,unsupportedPayments:0,paymentJournals:2,invoiceJournals:0,otherJournals:0,unsealedJournals:0,unpostedDrafts:0,atomicBatches:1},
- paymentMovement:{inbound:'6.02',outbound:'11.01',totalDebit:'17.03',totalCredit:'17.03'},invoiceMovement:{postedAP:0,postedAR:0,ap:'0.00',ar:'0.00',totalDebit:'0.00',totalCredit:'0.00',sourceCompletenessVerified:false},projectReviews:[{projectId:id(4),snapshotPin:'b'.repeat(64),approvedPayments:2,postedPayments:2,atomicBatches:1}],
+ paymentMovement:{inbound:'6.02',outbound:'11.01',totalDebit:'17.03',totalCredit:'17.03'},invoiceMovement:{postedAP:0,postedAR:0,ap:'0.00',ar:'0.00',totalDebit:'0.00',totalCredit:'0.00',sourceCompletenessVerified:false},invoiceCensus:census,projectReviews:[{projectId:id(4),snapshotPin:'b'.repeat(64),approvedPayments:2,postedPayments:2,atomicBatches:1}],
  blockers:['BANK_RECONCILIATION_UNVERIFIED','STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED','OPENING_BALANCES_UNVERIFIED','FINANCIAL_CLOSE_NOT_AUTHORIZED','INVOICE_POSTING_COMPLETENESS_UNVERIFIED'],
  reviewPin:'a'.repeat(64),bankSettlementVerified:false,fullLedgerComplete:false,periodCloseAuthorized:false};
-test('close review capability requires all six rights; never permits lock',()=>{
+test('close review capability requires all eight rights; never permits lock',()=>{
  assert.equal(canReviewClose(closePermissions),true);for(const p of closePermissions)assert.equal(canReviewClose(closePermissions.filter(x=>x!==p)),false);
  assert.equal(validateCloseReview(cmd,preview).paymentMovement.totalDebit,'17.03');
 });
@@ -37,8 +38,17 @@ test('multi-project close breakdown retains exact movement and outstanding membe
 });
 
 test('invoice movement is separate from payment and never certifies full invoice population',()=>{
- const r={...preview,counts:{...preview.counts,invoiceJournals:2},invoiceMovement:{postedAP:1,postedAR:1,ap:'37.93',ar:'68.07',totalDebit:'106.00',totalCredit:'106.00',sourceCompletenessVerified:false}};
+ const posted=(kind,n,gross)=>({invoiceId:id(n),projectId:id(4),kind,invoiceDate:'2026-01-01',gross,status:'POSTED_SELECTED_PERIOD',journalId:id(n+10),journalPeriodId:cmd.periodId});
+ const r={...preview,invoiceCensus:{...census,counts:{...census.counts,approvedAP:1,issuedAR:1,postedSelected:2},rows:[posted('AP',11,'37.93'),posted('AR',12,'68.07')]},counts:{...preview.counts,invoiceJournals:2},invoiceMovement:{postedAP:1,postedAR:1,ap:'37.93',ar:'68.07',totalDebit:'106.00',totalCredit:'106.00',sourceCompletenessVerified:false}};
  assert.equal(validateCloseReview(cmd,r).invoiceMovement.totalDebit,'106.00');
  for(const i of [{...r.invoiceMovement,sourceCompletenessVerified:true},{...r.invoiceMovement,postedAP:2},{...r.invoiceMovement,totalCredit:'106.01'}])
  assert.throws(()=>validateCloseReview(cmd,{...r,invoiceMovement:i}),/HOLD/);
+});
+
+test('candidate census rejects omitted rows, false period assignment and legacy posting, preserves explicit gaps',()=>{
+ const row={invoiceId:id(11),projectId:id(4),kind:'AP',invoiceDate:'2026-01-04',gross:'11.01',status:'UNPOSTED_CANDIDATE',journalId:null,journalPeriodId:null};
+ const r={...preview,invoiceCensus:{...census,counts:{...census.counts,approvedAP:1,unpostedAP:1},rows:[row]},blockers:[...preview.blockers,'INVOICE_CANDIDATE_POSTING_GAPS']};
+ assert.deepEqual(validateCloseReview(cmd,r).invoiceCensus.rows,[row]);
+ for(const changed of [{...r.invoiceCensus,rows:[]},{...r.invoiceCensus,unpostedRecognitionPeriodVerified:true},{...r.invoiceCensus,rows:[{...row,journalPeriodId:cmd.periodId}]},{...r.invoiceCensus,rows:[{...row,status:'LEGACY_AR_HELD'}]}])assert.throws(()=>validateCloseReview(cmd,{...r,invoiceCensus:changed}),/HOLD/);
+ assert.throws(()=>validateCloseReview(cmd,{...r,blockers:preview.blockers}),/HOLD/);
 });
