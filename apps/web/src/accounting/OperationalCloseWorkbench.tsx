@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Paper,Stack,TextField,Typography} from '@mui/material';
+import {Alert,Button,Checkbox,FormControlLabel,Paper,Stack,TextField,Typography} from '@mui/material';
 import {canReviewClose,pinCloseCommand,type CloseCommand,type CloseScope,type CloseReview} from './operational-close-workbench';
 type Props=Readonly<{scope:CloseScope;permissions:readonly string[];port:(scope:CloseScope,cmd:CloseCommand)=>Promise<CloseReview>}>;
 const captions:Record<string,string>={BANK_RECONCILIATION_UNVERIFIED:'Bank reconciliation is unverified',STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED:'Statutory, asset and payroll accounting approvals outstanding',
@@ -12,6 +12,7 @@ export function OperationalCloseWorkbench(props:Props){
 function Inner({scope,port}:Props){
  const [period,setPeriod]=useState(''),[review,setReview]=useState<CloseReview|null>(null);
  const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false),[rechecked,setRechecked]=useState(false);
+ const [outstandingOnly,setOutstandingOnly]=useState(false);
  const mounted=useRef(true),lock=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;}},[]);
  const load=async(recheck:boolean)=>{
@@ -37,7 +38,9 @@ function Inner({scope,port}:Props){
    <Typography>Project handoffs: {review.counts.projects} · Reconciled atomic batches: {review.counts.atomicBatches}</Typography>
    <Typography>Unsupported payments: {review.counts.unsupportedPayments}</Typography>
    <Typography>Payment inflows / outflows (THB): {review.paymentMovement.inbound} / {review.paymentMovement.outbound}</Typography>
-   {review.projectReviews.map(project=><Paper key={project.projectId} variant="outlined" sx={{p:1}}>
+   <FormControlLabel control={<Checkbox checked={outstandingOnly} onChange={e=>setOutstandingOnly(e.target.checked)}/>} label="Show only projects with outstanding payments"/>
+   {outstandingOnly&&!review.projectReviews.some(p=>p.approvedPayments>p.postedPayments)&&<Typography>No projects with outstanding approved payments.</Typography>}
+   {review.projectReviews.filter(p=>!outstandingOnly||p.approvedPayments>p.postedPayments).map(project=><Paper key={project.projectId} variant="outlined" sx={{p:1}}>
     <Typography variant="body2" sx={{overflowWrap:'anywhere'}}>Project: {project.projectId}</Typography>
     <Typography variant="body2">Approved: {project.approvedPayments} · Posted: {project.postedPayments} · Outstanding: {project.approvedPayments-project.postedPayments} · Atomic batches: {project.atomicBatches}</Typography>
     <Typography variant="caption" sx={{overflowWrap:'anywhere'}}>Project evidence pin: {project.snapshotPin}</Typography>
