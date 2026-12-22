@@ -7958,38 +7958,40 @@
         "provisionalRemainingHours": 428
       },
       "latestAccountingDevelopment": {
-        "date": "2026-12-22",
+        "date": "2026-12-23",
         "timezone": "Asia/Singapore",
-        "status": "HELD_CURRENT_INVOICE_CANDIDATE_CENSUS_CROSS_PERIOD_SHARED_RULE_EXACT_FOCUSED_NATIVE_PASS_NOT_RELEASE_ADMITTED",
+        "status": "HELD_EXPLICIT_VAT_RULE_PROTECTED_AP_AR_VALIDATION_ATOMIC_JOURNALS_CLOSE_RECONCILIATION_EXACT_FOCUSED_NATIVE_PASS_NOT_RELEASE_ADMITTED",
         "branch": "v1.4-acc-consolidated-20261222",
-        "head": "ac3095ec555f0542a7e08609be148f4911148004",
-        "tree": "7dcf6ed884359d6346a5ecc3fa66dec487cbadb4",
-        "parent": "f2beab989a2a2f87fb081b20a1eb3afe940e114f",
+        "head": "b7f52d005dd80fa61f006073d049cea07cd25a5a",
+        "tree": "91bf36ddd7badc82303d6ccfd013d483bc8e6ac5",
+        "parent": "ac3095ec555f0542a7e08609be148f4911148004",
         "protectedMainSha": "5585496a4e426668a92686ddaa5ed7554488d61a",
-        "source": "https://github.com/threeswordz/cinder-grind/commit/ac3095ec555f0542a7e08609be148f4911148004",
-        "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7957972146",
+        "source": "https://github.com/threeswordz/cinder-grind/commit/b7f52d005dd80fa61f006073d049cea07cd25a5a",
+        "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7958388142",
         "ownerPolicyAuthorization": "https://github.com/threeswordz/cinder-grind/issues/469#issuecomment-7955123715",
-        "changedPaths": 14,
-        "sourceBlobPins": 14,
+        "changedPaths": 18,
+        "sourceBlobPins": 18,
         "sourceBlobPinMismatches": 0,
+        "migration": "20261223001000_acc05_invoice_vat_allocation",
         "validation": {
-          "local": "32/32 selected PASS (18 census and close, 14 retained invoice rule/accrual/workbench)",
-          "focusedRun": 51103583361,
-          "focusedJob": 157804923262,
-          "focusedStatus": "PASS_ROLE_UI_190_OF_190_WORKSPACE_TYPECHECK_PRISMA_ROUTING_93_PRESERVATION_4",
-          "focusedEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/51103583361/job/157804923262",
-          "affectedTransport": "fc1127024d266e3af47b935fd183bf2dbc6a9f79",
-          "affectedRun": 51103657005,
-          "affectedJob": 157805188626,
-          "affectedStatus": "PASS_ACCOUNTING_POSTGRESQL_17_11_ACTUAL_CHROMIUM",
-          "affectedEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/51103657005/job/157805188626",
-          "freshMigrationsPerDb": 238,
+          "local": "45/45 selected contract regressions PASS, narrow source module-resolution hook",
+          "focusedRun": 51106366496,
+          "focusedJob": 157814732064,
+          "focusedStatus": "PASS_ROLE_UI_192_OF_192_WORKSPACE_TYPECHECK_PRISMA_ROUTING_93_PRESERVATION_4",
+          "focusedEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/51106366496/job/157814732064",
+          "affectedTransport": "29b66efc544190eb7f5c7e7833019300e90d98a5",
+          "affectedRun": 51106429119,
+          "affectedJob": 157814956380,
+          "affectedStatus": "PASS_ACCOUNTING_POSTGRESQL_17_11_RETAINED_CHROMIUM_NEW_VAT_HTTP_PG",
+          "affectedEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/51106429119/job/157814956380",
+          "freshMigrationsPerDb": 239,
           "markers": [
-            "ACC08_OPERATIONAL_INVOICE_CANDIDATE_CENSUS_BROWSER_HTTP_PG_PASS",
-            "ACC08_OPERATIONAL_INVOICE_CANDIDATE_CENSUS_SHARED_RULE_NATIVE_PASS",
-            "ACC08_OPERATIONAL_INVOICE_CENSUS_CROSS_PERIOD_NATIVE_PASS",
+            "ACC05_PROTECTED_AP_VAT_ALLOCATION_NATIVE_PASS",
+            "ACC05_PROTECTED_AR_VAT_ALLOCATION_NATIVE_PASS",
+            "ACC08_PROTECTED_VAT_MOVEMENT_RECONCILIATION_NATIVE_PASS",
             "ACC_D01_PROTECTED_AP_VALIDATION_AUTOMATIC_POST_NATIVE_PASS",
             "ACC_D01_PROTECTED_AR_ISSUANCE_VALIDATION_AUTOMATIC_POST_NATIVE_PASS",
+            "ACC08_OPERATIONAL_INVOICE_CANDIDATE_CENSUS_BROWSER_HTTP_PG_PASS",
             "ACC05_OPERATIONAL_DECLARED_VAT_REVIEW_BROWSER_HTTP_PG_PASS"
           ],
           "fullSuiteExecuted": false,
@@ -8002,38 +8004,41 @@
         "governedAccountingBefore": 135,
         "governedAccountingAfter": 135,
         "protectedContingencyHours": 51,
-        "developmentAdjustedHoursBefore": 414.5,
-        "developmentAdjustedHoursAfter": 412.75,
-        "developmentAdjustedDefinedHours": 361.75,
-        "developmentAdjustedAccountingBefore": 114.5,
-        "developmentAdjustedAccountingAfter": 112.75,
-        "newProvisionalRemainingWorkEstimateReductionHours": 1.75,
-        "priorProvisionalHours": 20.5,
-        "totalProvisionalHours": 22.25,
+        "developmentAdjustedHoursBefore": 412.75,
+        "developmentAdjustedHoursAfter": 409.5,
+        "developmentAdjustedDefinedHours": 358.5,
+        "developmentAdjustedAccountingBefore": 112.75,
+        "developmentAdjustedAccountingAfter": 109.5,
+        "newProvisionalRemainingWorkEstimateReductionHours": 3.25,
+        "priorProvisionalHours": 22.25,
+        "totalProvisionalHours": 25.5,
         "estimateConfidence": "PROVISIONAL_NOT_GOVERNED_RETIREMENT",
         "provisionalBreakdown": [
           {
-            "package": "ACC-08",
+            "package": "ACC-05",
             "hours": 1,
-            "basis": "Independent current AP/AR header census across dates, exact all-period protected journal reconciliation, separate selected/other/unmatched/legacy classification, scope/orphan/overflow holds and stale census exact native proof."
+            "mode": "Extra High",
+            "basis": "New immutable explicit approved VAT_INPUT/AP or VAT_OUTPUT/AR account allocation revision configuration, scoped active distinct accounts, exact independent checker and tax-review permission, migration and native proof. No real policies or grants."
+          },
+          {
+            "package": "ACC-05/02/03",
+            "hours": 1.5,
+            "mode": "Extra High",
+            "basis": "New shared protected three-line AP/AR VAT invoice plan and exact declared base/tax/document/source/rule pin, one source event, atomic seal and audit, duplicate/gross bypass/foreign/source maker denials, rollback/replay, native HTTP and PG proof. Count shared work once, no prior gross writer credit."
           },
           {
             "package": "ACC-08",
-            "hours": 0.5,
-            "basis": "New source-level workbench gap list, exact selected/other and unposted/legacy filter, recheck and invoice-view rights; Chromium proof."
-          },
-          {
-            "package": "ACC-08",
-            "hours": 0.25,
-            "basis": "Correct prior one-journal-per-rule close constraint, actual two distinct AP invoices sharing one approved rule with 39.00 THB exact movement; no protected writer duplication."
+            "hours": 0.75,
+            "mode": "Extra High",
+            "basis": "New exact VAT receipt and three-line reconciliation and separate VAT input/output movement aggregate without gross double-count, close workbench display; actual native posted AP and DEC-047 AR close evidence, no full close/filing."
           }
         ],
         "actualLoggedHumanHours": null,
         "formalAcceptance": false,
         "productionAuthorized": false,
-        "blockers": "Current recorded candidate population only (1000 cap prevents truncation); unmatched recognition period, source approval integrity, full ledger and opening completeness, legacy AR treatment, independently approved statutory tax allocation mapping/evidence and actual period close remain held. No live activation or permission grants. Consolidated full CI, independent DEC-022, exact Owner merge authorization and DEC-053 mandatory."
+        "blockers": "New VAT config and protected VAT posting API native-tested, no new VAT posting browser workbench integration; real statutory rate/tax point/document acceptance/COA policy and grant remain held, no WHT or filing, legacy AR or complete opening/period recognition, bank reconciliation/asset/payroll/statutory source completeness and actual close. Consolidated full exact CI, independent DEC-022, exact Owner merge authorization, DEC-053. No production or module activation."
       },
-      "developmentAdjustedHours": 412.75,
+      "developmentAdjustedHours": 409.5,
       "previousAccountingDevelopment": {
         "date": "2026-12-22",
         "timezone": "Asia/Singapore",
@@ -8640,6 +8645,82 @@
         "formalAcceptance": false,
         "productionAuthorized": false,
         "blockers": "Approved statutory tax allocation rules and mappings, real external tax evidence, authoritative invoice population completeness and close authorization; actual grants/module navigation remain held. Remaining Accounting scope, full exact consolidated CI, independent DEC-022, exact Owner merge authorization and DEC-053. No production or main merge."
+      },
+      "previousAccountingDevelopmentBatch15": {
+        "date": "2026-12-22",
+        "timezone": "Asia/Singapore",
+        "status": "HELD_CURRENT_INVOICE_CANDIDATE_CENSUS_CROSS_PERIOD_SHARED_RULE_EXACT_FOCUSED_NATIVE_PASS_NOT_RELEASE_ADMITTED",
+        "branch": "v1.4-acc-consolidated-20261222",
+        "head": "ac3095ec555f0542a7e08609be148f4911148004",
+        "tree": "7dcf6ed884359d6346a5ecc3fa66dec487cbadb4",
+        "parent": "f2beab989a2a2f87fb081b20a1eb3afe940e114f",
+        "protectedMainSha": "5585496a4e426668a92686ddaa5ed7554488d61a",
+        "source": "https://github.com/threeswordz/cinder-grind/commit/ac3095ec555f0542a7e08609be148f4911148004",
+        "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7957972146",
+        "ownerPolicyAuthorization": "https://github.com/threeswordz/cinder-grind/issues/469#issuecomment-7955123715",
+        "changedPaths": 14,
+        "sourceBlobPins": 14,
+        "sourceBlobPinMismatches": 0,
+        "validation": {
+          "local": "32/32 selected PASS (18 census and close, 14 retained invoice rule/accrual/workbench)",
+          "focusedRun": 51103583361,
+          "focusedJob": 157804923262,
+          "focusedStatus": "PASS_ROLE_UI_190_OF_190_WORKSPACE_TYPECHECK_PRISMA_ROUTING_93_PRESERVATION_4",
+          "focusedEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/51103583361/job/157804923262",
+          "affectedTransport": "fc1127024d266e3af47b935fd183bf2dbc6a9f79",
+          "affectedRun": 51103657005,
+          "affectedJob": 157805188626,
+          "affectedStatus": "PASS_ACCOUNTING_POSTGRESQL_17_11_ACTUAL_CHROMIUM",
+          "affectedEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/51103657005/job/157805188626",
+          "freshMigrationsPerDb": 238,
+          "markers": [
+            "ACC08_OPERATIONAL_INVOICE_CANDIDATE_CENSUS_BROWSER_HTTP_PG_PASS",
+            "ACC08_OPERATIONAL_INVOICE_CANDIDATE_CENSUS_SHARED_RULE_NATIVE_PASS",
+            "ACC08_OPERATIONAL_INVOICE_CENSUS_CROSS_PERIOD_NATIVE_PASS",
+            "ACC_D01_PROTECTED_AP_VALIDATION_AUTOMATIC_POST_NATIVE_PASS",
+            "ACC_D01_PROTECTED_AR_ISSUANCE_VALIDATION_AUTOMATIC_POST_NATIVE_PASS",
+            "ACC05_OPERATIONAL_DECLARED_VAT_REVIEW_BROWSER_HTTP_PG_PASS"
+          ],
+          "fullSuiteExecuted": false,
+          "releaseAdmission": false
+        },
+        "governedRemainingHoursBefore": 435,
+        "governedRemainingHoursAfter": 435,
+        "governedRetirementHours": 0,
+        "governedDefinedHours": 384,
+        "governedAccountingBefore": 135,
+        "governedAccountingAfter": 135,
+        "protectedContingencyHours": 51,
+        "developmentAdjustedHoursBefore": 414.5,
+        "developmentAdjustedHoursAfter": 412.75,
+        "developmentAdjustedDefinedHours": 361.75,
+        "developmentAdjustedAccountingBefore": 114.5,
+        "developmentAdjustedAccountingAfter": 112.75,
+        "newProvisionalRemainingWorkEstimateReductionHours": 1.75,
+        "priorProvisionalHours": 20.5,
+        "totalProvisionalHours": 22.25,
+        "estimateConfidence": "PROVISIONAL_NOT_GOVERNED_RETIREMENT",
+        "provisionalBreakdown": [
+          {
+            "package": "ACC-08",
+            "hours": 1,
+            "basis": "Independent current AP/AR header census across dates, exact all-period protected journal reconciliation, separate selected/other/unmatched/legacy classification, scope/orphan/overflow holds and stale census exact native proof."
+          },
+          {
+            "package": "ACC-08",
+            "hours": 0.5,
+            "basis": "New source-level workbench gap list, exact selected/other and unposted/legacy filter, recheck and invoice-view rights; Chromium proof."
+          },
+          {
+            "package": "ACC-08",
+            "hours": 0.25,
+            "basis": "Correct prior one-journal-per-rule close constraint, actual two distinct AP invoices sharing one approved rule with 39.00 THB exact movement; no protected writer duplication."
+          }
+        ],
+        "actualLoggedHumanHours": null,
+        "formalAcceptance": false,
+        "productionAuthorized": false,
+        "blockers": "Current recorded candidate population only (1000 cap prevents truncation); unmatched recognition period, source approval integrity, full ledger and opening completeness, legacy AR treatment, independently approved statutory tax allocation mapping/evidence and actual period close remain held. No live activation or permission grants. Consolidated full CI, independent DEC-022, exact Owner merge authorization and DEC-053 mandatory."
       }
     },
     "date": "2026-12-22",
@@ -9975,10 +10056,10 @@
       "contingencyHours": 51,
       "newRetirementHours": 1.5,
       "source": "https://github.com/threeswordz/cinder-grind/actions/runs/51016969927",
-      "developmentAdjustedHours": 412.75,
-      "developmentAdjustedBeforeHours": 414.5,
-      "developmentAdjustedSource": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7957972146",
-      "developmentAdjustedEstimateNote": "1.75h provisional distinct ACC08 Company candidate census, cross-period exact journal/source reconciliation, source-gap workbench and shared rule reuse fix. No governed retirement; all 51h protected contingency preserved."
+      "developmentAdjustedHours": 409.5,
+      "developmentAdjustedBeforeHours": 412.75,
+      "developmentAdjustedSource": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7958388142",
+      "developmentAdjustedEstimateNote": "3.25h distinct provisional ACC05 immutable explicit VAT allocation mapping, shared AP/AR three-line protected validation/posting with native rollback/replay, ACC08 VAT receipt movement reconciliation; not measured labor or governed retirement. All 51h contingency preserved."
     },
     "retirementBreakdown": [
       {
