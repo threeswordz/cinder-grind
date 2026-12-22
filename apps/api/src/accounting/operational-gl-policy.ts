@@ -49,12 +49,12 @@ export function paymentPolicyEvidenceReference(value:PaymentPostingPolicy){
 export class OperationalGlPolicyRegistry {
   readonly #policies:readonly PaymentPostingPolicy[];
   constructor(policies:readonly PaymentPostingPolicy[]=[]){
-    if(!Array.isArray(policies)||policies.length>10000)return fail();
+    if(!Array.isArray(policies)||policies.length>10000)throw Error('OPERATIONAL_GL_POLICY_HOLD');
     const pinned=policies.map(pinPaymentPostingPolicy);
     const revisions=new Set<string>();
     for(const [i,p] of pinned.entries()){
       const key=p.companyId+':'+p.revisionId;
-      if(revisions.has(key)||pinned.slice(0,i).some(q=>q.companyId===p.companyId&&q.projectId===p.projectId&&q.direction===p.direction&&q.effectiveFrom<=p.effectiveThrough&&p.effectiveFrom<=q.effectiveThrough))return fail();
+      if(revisions.has(key)||pinned.slice(0,i).some(q=>q.companyId===p.companyId&&q.projectId===p.projectId&&q.direction===p.direction&&q.effectiveFrom<=p.effectiveThrough&&p.effectiveFrom<=q.effectiveThrough))throw Error('OPERATIONAL_GL_POLICY_HOLD');
       revisions.add(key);
     }
     this.#policies=Object.freeze(pinned);

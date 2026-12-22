@@ -957,7 +957,7 @@ const successorReviewBlobs = {
   'deploy/uat/payment-r15-create-browser.mjs': '7db5311c869fa2250e87d2ccda778c00e39128d6',
   'deploy/uat/acc-expansion-r15-native.mjs': '0fccfafac81df0d78928bdb3bb665a8ac6893f01',
   'apps/api/src/accounting/operational-gl-policy.test.mjs': '77cc997ba1fff6ab175b412e529a5fa0f45cd181',
-  'apps/api/src/accounting/operational-gl-policy.ts': 'd80cef073bee67164d4813d28b8bd3a26b62ff9e',
+  'apps/api/src/accounting/operational-gl-policy.ts': 'a343f0ac73c0443cb9892e386f0d38cfe4ad1cb3',
   'apps/api/src/accounting/operational-gl-posting.service.ts': 'f1b9a15ac7c8fa581bfe43011754a18d71c6b087',
   'apps/web/src/role-ui/operational-gl-regression.test.mjs': 'deb58964f88727bfd3eced6c7c52786c07f748dc',
 };
