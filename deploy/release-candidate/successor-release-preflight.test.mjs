@@ -938,7 +938,7 @@ const successorReviewBlobs = {
   'apps/web/src/accounting/acc08-profit-loss-csv.mjs': '74b7ae612bcaf9a650814b9c323758169bf11697',
   'apps/web/src/role-ui/acc08-profit-loss-csv.test.mjs': '698703d0abcb017b18a299997864b80aff9c722e',
   'deploy/uat/acc08-movement-browser-fixture.tsx': '31432a76fbc40fe2370370b89c89e980581b29bc',
-  'deploy/uat/acc08-movement-browser.mjs': '36cc09ab4a1b8d96db11104ab600a8c2012058d5',
+  'deploy/uat/acc08-movement-browser.mjs': '6bf1d4d0763242f285ff632e52c65c7a4ec7ef9d',
   'apps/api/src/procurement/xp-budget-retained-allocation.test.mjs': '35d485a54cde160f978857fd8ec071439843258f',
   'apps/api/src/procurement/xp-budget-retained-allocation.ts': '4a6865119c1c3f3adc32372f3b24074d5132ca39',
 };
