@@ -4,9 +4,9 @@ import {singleCredentialHeader} from '../auth/request-credentials';
 import {pinGlWriterCredentials,pinGlRuleProposal,pinGlRuleListQuery,pinPaymentPostingSelection,pinPaymentPostingBatch,postingUuid,type GlRuleProposal,type GlRuleListQuery,type PaymentPostingSelection} from './operational-gl-policy';
 import {pinInvoiceAccrualCommand,type InvoiceAccrualCommand} from './operational-invoice-accrual';
 
-import {pinInvoiceRuleProposal,pinInvoiceRuleSelection,type InvoiceRuleProposal,type InvoiceRuleSelection} from './operational-invoice-rule';
+import {pinInvoiceRuleProposal,pinInvoiceRuleSelection,pinInvoiceValidationCommand,type InvoiceRuleProposal,type InvoiceRuleSelection,type InvoiceValidationCommand} from './operational-invoice-rule';
 
-export type OperationalAccountingOperation='INVOICE_RULE_PREPARE'|'INVOICE_RULE_REVIEW'|'INVOICE_RULE_APPROVE'|'INVOICE_MAPPED_PREVIEW'|'INVOICE_MAPPED_RECHECK'|'RULE_PREPARE'|'RULE_LIST'|'RULE_REVIEW'|'RULE_APPROVE'|'PAYMENT_PREVIEW'|'PAYMENT_POST'|'BATCH_PREVIEW'|'BATCH_POST'|'INVOICE_PREVIEW'|'INVOICE_RECHECK'|'HANDOFF_PREVIEW'|'HANDOFF_RECHECK';
+export type OperationalAccountingOperation='INVOICE_VALIDATION_PREVIEW'|'INVOICE_VALIDATE_AND_POST'|'INVOICE_RULE_PREPARE'|'INVOICE_RULE_REVIEW'|'INVOICE_RULE_APPROVE'|'INVOICE_MAPPED_PREVIEW'|'INVOICE_MAPPED_RECHECK'|'RULE_PREPARE'|'RULE_LIST'|'RULE_REVIEW'|'RULE_APPROVE'|'PAYMENT_PREVIEW'|'PAYMENT_POST'|'BATCH_PREVIEW'|'BATCH_POST'|'INVOICE_PREVIEW'|'INVOICE_RECHECK'|'HANDOFF_PREVIEW'|'HANDOFF_RECHECK';
 const invalid=():never=>{throw Error('OPERATIONAL_ACCOUNTING_COMMAND_INVALID');};
 const denied=():never=>{throw Error('OPERATIONAL_ACCOUNTING_AUTHORITY_DENIED');};
 const fields=(value:unknown,keys:readonly string[]):Record<string,unknown>=>{
@@ -82,9 +82,14 @@ export function operationalAccountingCommand(auth:AuthenticatedUserContext,opera
    const b=fields(raw,['scope','revisionId','expectedProposalPin','reference']);
    return {operation,...scope(auth,b.scope),revisionId:id(b.revisionId),expectedProposalPin:pin(b.expectedProposalPin),reference:reference(b.reference)} as const;
   }
+  case 'INVOICE_VALIDATION_PREVIEW':
   case 'INVOICE_MAPPED_PREVIEW':{
    const b=fields(raw,['selection']),selection=checked(()=>pinInvoiceRuleSelection(b.selection as InvoiceRuleSelection));
    company(auth,selection);return {operation,selection} as const;
+  }
+  case 'INVOICE_VALIDATE_AND_POST':{
+   const command=checked(()=>pinInvoiceValidationCommand(raw as InvoiceValidationCommand));
+   company(auth,command.selection);return {operation,command} as const;
   }
   case 'INVOICE_MAPPED_RECHECK':{
    const b=fields(raw,['selection','expectedReviewPin']),selection=checked(()=>pinInvoiceRuleSelection(b.selection as InvoiceRuleSelection));

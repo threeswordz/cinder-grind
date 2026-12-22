@@ -8,9 +8,10 @@ import {readApSourceAudit} from './accounting-source-audit-reader';
 import {readApApprovalActionEvidence} from './acc02-approval-action-evidence';
 import {receivableBasis} from '../finance/client-billing-receivable-contract';
 import {verifiedBillingConfirmationIds} from '../finance/client-billing-selected-confirmation';
-import {OPERATIONAL_GL_PREVIEW,pinGlWriterCredentials,type GlWriterCredentials} from './operational-gl-policy';
+import {OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,pinGlWriterCredentials,type GlWriterCredentials} from './operational-gl-policy';
 import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
-import {INVOICE_RULE_REVIEW,invoiceRuleDate,pinInvoiceRuleSelection,type InvoiceRuleSelection} from './operational-invoice-rule';
+import {INVOICE_RULE_REVIEW,INVOICE_VALIDATE,invoiceRuleDate,pinInvoiceRuleSelection,pinInvoiceValidationCommand,type InvoiceRuleSelection,type InvoiceValidationCommand} from './operational-invoice-rule';
+import {thbSatang} from './ledger-contract';
 import {readInvoiceRule} from './operational-invoice-rule.service';
 import {pinInvoiceAccrualCommand,projectInvoiceAccrualReview,verifyInvoiceAccrualReview,type InvoiceAccrualCommand,type InvoiceAccrualSource} from './operational-invoice-accrual';
 
@@ -20,9 +21,9 @@ const day=(d:Date)=>d.toISOString().slice(0,10);
 const select={id:true,companyId:true,projectId:true,currencyCode:true,invoiceDate:true,updatedAt:true,state:true,totalAmount:true} as const;
 const itemSelect={id:true,companyId:true,projectId:true,lineNo:true,amount:true,updatedAt:true} as const;
 
-/** Internal read-only review workflow. Customer issuance provenance is checked
+/** Internal review and protected Accounting validation/automatic journal workflow. Customer issuance provenance is checked
  * using the existing immutable confirmation/audit contract. Legacy AR is held
- * pending approved opening/recognition policy. No route or grants installed. */
+ * pending approved opening/recognition policy. Held API only; no live grants. */
 export class OperationalInvoiceAccrualService{
  constructor(private readonly prisma:PrismaService,private readonly access:ProjectAccessService){}
  private async source(tx:Prisma.TransactionClient,cmd:Pick<InvoiceAccrualCommand,'companyId'|'projectId'|'invoiceId'|'kind'>):Promise<InvoiceAccrualSource>{
@@ -85,6 +86,10 @@ export class OperationalInvoiceAccrualService{
    const selection=pinInvoiceRuleSelection(raw),c=pinGlWriterCredentials(rawCredentials);
    if(selection.companyId!==request.companyId)return hold();
    return withXpAuthorityRead(this.prisma,request,async({tx,auth:a})=>{
+     return this.mappedInside(tx,a,selection,c);
+   });
+ }
+ private async mappedInside(tx:Prisma.TransactionClient,a:AuthenticatedUserContext,selection:InvoiceRuleSelection,c:GlWriterCredentials){
      await this.assertScope(tx,a,selection);
      if(!a.permissions.includes(INVOICE_RULE_REVIEW))return hold();
      const rule=await readInvoiceRule(tx,a,c,selection.projectId,selection.revisionId);
@@ -100,6 +105,50 @@ export class OperationalInvoiceAccrualService{
      const review=await this.reviewInside(tx,a,cmd,source);
      return {...review,state:'APPROVED_MAPPING_REVIEW_ONLY' as const,mappingApproved:true as const,ruleRevisionId:rule.revisionId,
        ruleDigest:rule.policyDigest,taxPolicyReference:rule.taxPolicyReference,reviewPin:digest(['ACC_D01_MAPPED_REVIEW_V1',review.reviewPin,rule.policyDigest])};
+ }
+ private async validationPlan(tx:Prisma.TransactionClient,a:AuthenticatedUserContext,c:GlWriterCredentials,s:InvoiceRuleSelection){
+   await this.assertScope(tx,a,s);
+   const rows=await tx.$queryRaw<{value:{companyId:string;projectId:string;invoiceId:string;kind:'AP'|'AR';revisionId:string;periodId:string;postingDate:string;amount:string;makerId:string;checkerId:string;debitAccountId:string;creditAccountId:string;ruleDigest:string;taxPolicyReference:string;periodClosed:boolean;sourcePin:string}}[]>`SELECT gl_operational_private.invoice_plan(${a.companyId}::uuid,${s.projectId}::uuid,${a.userId}::uuid,${a.sessionId}::uuid,${c.sessionToken},${c.csrfToken},${s.invoiceId}::uuid,${s.kind},${s.revisionId}::uuid) AS value`;
+   const p=rows[0]?.value;
+   if(rows.length!==1||!p||p.companyId!==s.companyId||p.projectId!==s.projectId||p.invoiceId!==s.invoiceId||p.kind!==s.kind||
+      p.revisionId!==s.revisionId||! /^[a-f0-9]{64}$/.test(p.sourcePin))return hold();
+   return p;
+ }
+ private async assertPlanMatchesReview(tx:Prisma.TransactionClient,a:AuthenticatedUserContext,c:GlWriterCredentials,s:InvoiceRuleSelection,p:Awaited<ReturnType<OperationalInvoiceAccrualService['validationPlan']>>){
+   const review=await this.mappedInside(tx,a,s,c);
+   if(p.periodClosed||p.periodId!==review.periodId||p.postingDate!==review.proposedPostingDate||p.ruleDigest!==review.ruleDigest||
+      p.taxPolicyReference!==review.taxPolicyReference||thbSatang(p.amount)!==thbSatang(review.invoiceTotal)||
+      p.debitAccountId!==review.lines[0]?.accountId||p.creditAccountId!==review.lines[1]?.accountId)return hold();
+   return review;
+ }
+ async validationPreview(request:AuthenticatedUserContext,raw:InvoiceRuleSelection,rawCredentials:GlWriterCredentials){
+   const s=pinInvoiceRuleSelection(raw),c=pinGlWriterCredentials(rawCredentials);
+   if(s.companyId!==request.companyId)return hold();
+   return withXpAuthorityRead(this.prisma,request,async({tx,auth:a})=>{
+     const plan=await this.validationPlan(tx,a,c,s);
+     const review=await this.assertPlanMatchesReview(tx,a,c,s,plan);
+     return {...review,sourcePin:plan.sourcePin,accountingValidated:false as const};
+   });
+ }
+ /** One Accounting validation command automatically seals the journal, with
+  * no second invoice/billing approval or independent "Post" operation.
+  * Only explicitly attested gross-only treatment is admitted; other tax
+  * allocations remain held. The DB independently derives and verifies all facts. */
+ async validateAndPost(request:AuthenticatedUserContext,raw:InvoiceValidationCommand,rawCredentials:GlWriterCredentials){
+   const v=pinInvoiceValidationCommand(raw),s=v.selection,c=pinGlWriterCredentials(rawCredentials);
+   if(s.companyId!==request.companyId)return hold();
+   return withXpAuthorityRead(this.prisma,request,async({tx,auth:a})=>{
+     if(![INVOICE_RULE_REVIEW,INVOICE_VALIDATE,OPERATIONAL_GL_POST].every(p=>a.permissions.includes(p)))return hold();
+     const p=await this.validationPlan(tx,a,c,s);
+     if(p.sourcePin!==v.expectedSourcePin)throw Error('OPERATIONAL_INVOICE_ACCRUAL_REVIEW_CHANGED');
+     const existing=await tx.glJournal.findUnique({where:{companyId_sourceEventKey:{companyId:s.companyId,sourceEventKey:'OPERATIONAL_INVOICE:'+s.kind+':'+s.invoiceId}},select:{id:true}});
+     if(!existing)await this.assertPlanMatchesReview(tx,a,c,s,p);
+     const rows=await tx.$queryRaw<{value:{journalId:string;state:'POSTED'|'REPLAYED';invoiceId:string;ruleRevisionId:string;sourcePin:string;validatedByUserId:string;amountSatang:string;taxDisposition:string}}[]>`SELECT gl_operational_private.validate_and_post_invoice(${a.companyId}::uuid,${s.projectId}::uuid,${a.userId}::uuid,${a.sessionId}::uuid,${c.sessionToken},${c.csrfToken},${s.invoiceId}::uuid,${s.kind},${s.revisionId}::uuid,${v.expectedSourcePin},${v.accountingEvidenceReference},${v.taxDisposition}) AS value`;
+     const receipt=rows[0]?.value;
+     if(rows.length!==1||!receipt||receipt.invoiceId!==s.invoiceId||receipt.ruleRevisionId!==s.revisionId||receipt.sourcePin!==p.sourcePin||
+        receipt.validatedByUserId!==a.userId||receipt.taxDisposition!==v.taxDisposition||receipt.amountSatang!==thbSatang(p.amount).toString()||
+        (existing?receipt.state!=='REPLAYED'||receipt.journalId!==existing.id:receipt.state!=='POSTED'))return hold();
+     return {...receipt,accountingValidated:true as const,journalPosted:true as const,statutoryTaxCalculated:false as const};
    });
  }
  async mappedRecheck(request:AuthenticatedUserContext,raw:InvoiceRuleSelection,expectedReviewPin:string,credentials:GlWriterCredentials){

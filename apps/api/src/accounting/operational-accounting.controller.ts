@@ -8,13 +8,13 @@ import {GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,OperationalGlRuleService}
 import {OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST} from './operational-gl-policy';
 import {OperationalGlPostingService} from './operational-gl-posting.service';
 import {OperationalPaymentHandoffService,OPERATIONAL_PAYMENT_HANDOFF_VIEW} from './operational-payment-handoff.service';
-import {INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE} from './operational-invoice-rule';
+import {INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE,INVOICE_VALIDATE} from './operational-invoice-rule';
 import {OperationalInvoiceRuleService} from './operational-invoice-rule.service';
 import {OperationalInvoiceAccrualService} from './operational-invoice-accrual.service';
 import {operationalAccountingCommand,operationalRequestAuthority,type OperationalAccountingOperation} from './operational-accounting-http-contract';
 
 /** Held transport only. No route registration in AppModule, runtime grants,
- * invoice recognition writer or bank execution. All commands require CSRF,
+ * live invoice activation or bank execution. All commands require CSRF,
  * even read-only previews, because protected reads use raw credentials. */
 @Controller('accounting/operational')
 @UseGuards(AuthGuard,PermissionGuard,CsrfGuard)
@@ -36,6 +36,8 @@ export class OperationalAccountingController {
     case 'INVOICE_RULE_PREPARE':return {data:await this.invoiceRules.prepare(auth,credentials,c.projectId,c.proposal)};
     case 'INVOICE_RULE_REVIEW':return {data:await this.invoiceRules.review(auth,credentials,c.projectId,c.revisionId)};
     case 'INVOICE_RULE_APPROVE':return {data:await this.invoiceRules.approve(auth,credentials,c.projectId,c.revisionId,c.expectedProposalPin,c.reference)};
+    case 'INVOICE_VALIDATION_PREVIEW':return {data:await this.invoices.validationPreview(auth,c.selection,credentials)};
+    case 'INVOICE_VALIDATE_AND_POST':return {data:await this.invoices.validateAndPost(auth,c.command,credentials)};
     case 'INVOICE_MAPPED_PREVIEW':return {data:await this.invoices.mappedPreview(auth,c.selection,credentials)};
     case 'INVOICE_MAPPED_RECHECK':return {data:await this.invoices.mappedRecheck(auth,c.selection,c.expectedReviewPin,credentials)};
     case 'INVOICE_PREVIEW':return {data:await this.invoices.preview(auth,c.selection)};
@@ -78,6 +80,10 @@ export class OperationalAccountingController {
  invoiceRuleReview(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_RULE_REVIEW',b);}
  @Post('invoices/rules/approve') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE)
  invoiceRuleApprove(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_RULE_APPROVE',b);}
+ @Post('invoices/validation/preview') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(OPERATIONAL_GL_PREVIEW,INVOICE_RULE_REVIEW)
+ invoiceValidationPreview(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_VALIDATION_PREVIEW',b);}
+ @Post('invoices/validate-and-post') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(OPERATIONAL_GL_PREVIEW,INVOICE_RULE_REVIEW,INVOICE_VALIDATE,OPERATIONAL_GL_POST)
+ invoiceValidateAndPost(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_VALIDATE_AND_POST',b);}
  @Post('invoices/mapped/preview') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(OPERATIONAL_GL_PREVIEW,INVOICE_RULE_REVIEW)
  invoiceMappedPreview(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_MAPPED_PREVIEW',b);}
  @Post('invoices/mapped/recheck') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(OPERATIONAL_GL_PREVIEW,INVOICE_RULE_REVIEW)

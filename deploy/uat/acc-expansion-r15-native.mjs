@@ -181,13 +181,13 @@ export async function run() {
     const {OPERATIONAL_ASSET_REVIEW}=require('./dist/accounting/acc06-canonical-read-adapter.js');
     const {OPERATIONAL_PAYROLL_REVIEW}=require('./dist/accounting/operational-financial-review.service.js');
     const {OPERATIONAL_CLOSE_REVIEW}=require('./dist/accounting/operational-close-review.js');
-    const {INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE}=require('./dist/accounting/operational-invoice-rule.js');
+    const {INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE,INVOICE_VALIDATE}=require('./dist/accounting/operational-invoice-rule.js');
     // Disposable isolated DB only: never seed real permission or posting grants.
-    for(const permissionCode of [OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,OPERATIONAL_PAYMENT_HANDOFF_VIEW,OPERATIONAL_TAX_REVIEW,OPERATIONAL_ASSET_REVIEW,OPERATIONAL_PAYROLL_REVIEW,OPERATIONAL_CLOSE_REVIEW,INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE])
+    for(const permissionCode of [OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,OPERATIONAL_PAYMENT_HANDOFF_VIEW,OPERATIONAL_TAX_REVIEW,OPERATIONAL_ASSET_REVIEW,OPERATIONAL_PAYROLL_REVIEW,OPERATIONAL_CLOSE_REVIEW,INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE,INVOICE_VALIDATE])
       await db.permission.create({data:{permissionCode,moduleCode:'SYNTHETIC_ACCOUNTING'}});
     const splitMaker=await actor(company,'splitmaker','SYN_SPLIT_MAKER',[
       apView,'finance.supplier_invoice.create','finance.supplier_invoice.submit',
-      'finance.payment.view','finance.payment.create','finance.payment.edit','finance.payment.submit','finance.ap.view','finance.ar.view','finance.client_invoice.view','finance.client_invoice.create','finance.client_invoice.submit',OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE,
+      'finance.payment.view','finance.payment.create','finance.payment.edit','finance.payment.submit','finance.ap.view','finance.ar.view','finance.client_invoice.view','finance.client_invoice.create','finance.client_invoice.submit',OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE,INVOICE_VALIDATE,
     ],[a]);
     const splitChecker=await actor(company,'splitchecker','FINANCE_MANAGER',[
       'finance.payment.view','finance.payment.approve','finance.ap.view','finance.ar.view','finance.client_invoice.view','finance.client_invoice.approve',GL_RULE_REVIEW,GL_RULE_APPROVE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE,
@@ -627,6 +627,92 @@ export async function run() {
     await wire('reviews/payroll/post',payrollReader,payrollCommand,404);
     assert.equal(await db.glJournal.count(),3);assert.equal(await db.glJournalDraft.count(),0);
     console.log('ACC07_OPERATIONAL_PAYROLL_CONTROL_REVIEW_NATIVE_PASS');
+    // New ACC-D01 writer evidence runs after retained payment/close census.
+    const invoiceValidator=await actor(company,'invoicevalidator','SYN_INVOICE_VALIDATOR',
+      [apView,'finance.ap.view','finance.ar.view','finance.client_invoice.view',OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,INVOICE_RULE_REVIEW,INVOICE_VALIDATE],[a]);
+    const mar=await db.glPeriod.create({data:{companyId:company.id,startDate:new Date('2026-03-01'),endDate:new Date('2026-03-31')}});
+    const freshAp=await finance.createInvoice({auth:splitMaker.auth},a.id,{supplierId:supplier.id,supplierReference:'SYN-ACC-D01-WRITER',
+      invoiceDate:new Date('2026-03-03'),createKey:randomUUID(),lines:[{description:'Disposable exact gross liability',amount:new Prisma.Decimal('37.93')}]});
+    await finance.submit({auth:splitMaker.auth},freshAp.id,workflow.workflowCode,randomUUID());
+    await finance.approve({auth:splitChecker.auth},freshAp.id,randomUUID(),'Disposable independent AP approval');
+    const apWriterRule={...invoiceRule,revisionId:randomUUID(),version:3,effectiveFrom:'2026-03-01',effectiveThrough:'2026-03-31'};
+    const apPending=await wire('invoices/rules/prepare',splitMaker,{scope:wireScope,proposal:apWriterRule});
+    await wire('invoices/rules/approve',splitChecker,{scope:wireScope,revisionId:apWriterRule.revisionId,expectedProposalPin:apPending.proposalPin,reference:'Disposable March rule'});
+    const apSelect={...wireScope,invoiceId:freshAp.id,kind:'AP',revisionId:apWriterRule.revisionId};
+    const vPreview=await wire('invoices/validation/preview',invoiceValidator,{selection:apSelect});
+    assert.equal(vPreview.invoiceTotal,'37.93');assert.equal(vPreview.accountingValidated,false);assert.equal(vPreview.journalPosted,false);
+    const vCmd={selection:apSelect,expectedSourcePin:vPreview.sourcePin,accountingEvidenceReference:'Disposable accounting review of exact gross invoice',taxDisposition:'GROSS_ONLY_NO_SEPARATE_TAX_LINES'};
+    await wire('invoices/validate-and-post',splitMaker,vCmd,403); // source maker despite granted validation permission
+    await wire('invoices/validate-and-post',readActor,vCmd,403);
+    await wire('invoices/validate-and-post',invoiceValidator,{...vCmd,expectedSourcePin:'0'.repeat(64)},409);
+    await wire('invoices/validate-and-post',invoiceValidator,{...vCmd,taxDisposition:'UNKNOWN'},422);
+    await wire('invoices/validate-and-post',invoiceValidator,{...vCmd,selection:{...apSelect,projectId:b.id}},403);
+    const directInvoice=(tx,actor,sel=apSelect,cmd=vCmd)=>tx.$queryRaw`SELECT gl_operational_private.validate_and_post_invoice(${company.id}::uuid,${sel.projectId}::uuid,${actor.auth.userId}::uuid,${actor.auth.sessionId}::uuid,${actor.credentials.sessionToken},${actor.credentials.csrfToken},${sel.invoiceId}::uuid,${sel.kind},${sel.revisionId}::uuid,${cmd.expectedSourcePin},${cmd.accountingEvidenceReference},${cmd.taxDisposition}) AS value`;
+    await assert.rejects(asRestricted(tx=>directInvoice(tx,invoiceValidator)),/permission denied/);
+    await db.$executeRawUnsafe('GRANT EXECUTE ON FUNCTION gl_operational_private.invoice_plan(uuid,uuid,uuid,uuid,text,text,uuid,text,uuid), gl_operational_private.validate_and_post_invoice(uuid,uuid,uuid,uuid,text,text,uuid,text,uuid,text,text,text) TO erp_acc_gl_disposable');
+    await assert.rejects(asRestricted(tx=>tx.$queryRawUnsafe('SELECT * FROM gl_operational_private.invoice_posting_admissions')),/permission denied/);
+    await assert.rejects(asRestricted(tx=>directInvoice(tx,invoiceValidator,apSelect,{...vCmd,expectedSourcePin:'0'.repeat(64)})),/OPERATIONAL_GL_WRITER_HOLD/);
+    await assert.rejects(asRestricted(async tx=>{
+      const row=await directInvoice(tx,invoiceValidator);assert.equal(row[0].value.state,'POSTED');
+      throw Error('DISPOSABLE_INVOICE_ROLLBACK');
+    }),/DISPOSABLE_INVOICE_ROLLBACK/);
+    assert.equal(await db.glJournal.count(),3);
+    assert.equal(await db.auditLog.count({where:{entityType:'GL_OPERATIONAL_INVOICE'}}),0);
+    const apPosted=await wire('invoices/validate-and-post',invoiceValidator,vCmd);
+    assert.equal(apPosted.state,'POSTED');assert.equal(apPosted.accountingValidated,true);assert.equal(apPosted.statutoryTaxCalculated,false);
+    const apJournal=await db.glJournal.findUniqueOrThrow({where:{id:apPosted.journalId},include:{lines:{orderBy:{lineNo:'asc'}}}});
+    assert.equal(apJournal.periodId,mar.id);assert.ok(apJournal.sealedAt);
+    assert.deepEqual(apJournal.lines.map(l=>[l.accountId,l.projectId,l.side,l.amountSatang]),[[credit.id,a.id,'DEBIT',3793n],[debit.id,a.id,'CREDIT',3793n]]);
+    assert.equal((await wire('invoices/validate-and-post',invoiceValidator,vCmd)).journalId,apPosted.journalId);
+    await wire('invoices/validate-and-post',invoiceValidator,{...vCmd,accountingEvidenceReference:'Changed evidence'},403);
+    await assert.rejects(db.auditLog.deleteMany({where:{entityType:'GL_OPERATIONAL_INVOICE',entityId:apJournal.id}}),/OPERATIONAL_GL_WRITER_HOLD/);
+    await db.glPeriod.update({where:{id:mar.id},data:{closedAt:new Date()}});
+    assert.equal((await wire('invoices/validate-and-post',invoiceValidator,vCmd)).state,'REPLAYED');
+    await wire('invoices/validation/preview',invoiceValidator,{selection:apSelect},403);
+    assert.equal(await db.glJournal.count(),4);
+    console.log('ACC_D01_PROTECTED_AP_VALIDATION_AUTOMATIC_POST_NATIVE_PASS');
+
+    // Actual DEC-047 confirmation then issuance using canonical services.
+    for(const code of ['finance.client_billing.confirm','finance.client_billing.issue','documents.document.view','budget.cost.full_view'])
+      await db.permission.upsert({where:{permissionCode:code},update:{},create:{permissionCode:code,moduleCode:'SYNTHETIC_ACCOUNTING'}});
+    const confirmer=await actor(company,'invoiceconfirmer','MANAGEMENT',['finance.client_billing.confirm','finance.client_invoice.view','documents.document.view','budget.cost.full_view'],[a]);
+    const issuer=await actor(company,'invoiceissuer','FINANCE_OFFICER',['finance.client_billing.issue','finance.client_invoice.view'],[a]);
+    const {ClientBillingConfirmationService}=require('./dist/finance/client-billing-confirmation.service.js');
+    const {ClientBillingIssuanceService}=require('./dist/finance/client-billing-issuance.service.js');
+    const {AuditService}=require('./dist/audit/audit.service.js');
+    const confirmationService=new ClientBillingConfirmationService(db,app.get(ProjectAccessService),app.get(AuditService));
+    const issuanceService=new ClientBillingIssuanceService(db,app.get(ProjectAccessService),app.get(AuditService));
+    const freshAr=await clientFinance.create({auth:splitMaker.auth},a.id,{customerId:a.customerId,invoiceDate:new Date('2026-01-04'),createKey:randomUUID(),
+      lines:[{description:'Disposable DEC-047 confirmed gross receivable',amount:new Prisma.Decimal('68.07')}]});
+    const docType=await db.documentType.create({data:{companyId:company.id,documentTypeCode:'SYN_ACC_D01',documentTypeName:'Disposable billing source'}});
+    const doc=await db.document.create({data:{companyId:company.id,documentTypeId:docType.id,fileName:'disposable-invoice.pdf',storageProvider:'LOCAL',storageKey:randomUUID(),mimeType:'application/pdf',fileSizeBytes:12,uploadedByUserId:confirmer.user.id,checksum:'a'.repeat(64)}});
+    await db.documentLink.create({data:{documentId:doc.id,entityType:'PROJECT',entityId:a.id,linkedByUserId:confirmer.user.id}});
+    const confirmSel={projectId:a.id,invoiceId:freshAr.id,sourceDocumentIds:[doc.id]};
+    const confirmPreview=await confirmationService.preview({auth:confirmer.auth},confirmSel);
+    const confirmed=await confirmationService.confirm({auth:confirmer.auth},{...confirmSel,expectedSnapshotHash:confirmPreview.snapshotHash,requestKey:randomUUID()});
+    const issued=await issuanceService.issue({auth:issuer.auth},{projectId:a.id,invoiceId:freshAr.id,confirmationId:confirmed.id,expectedSnapshotHash:confirmed.snapshotHash,requestKey:randomUUID()});
+    const issuanceDay=issued.issuedAt.slice(0,10);
+    const issuancePeriod=await db.glPeriod.create({data:{companyId:company.id,startDate:new Date(issuanceDay),endDate:new Date(issuanceDay)}});
+    const arRule={...invoiceRule,revisionId:randomUUID(),kind:'AR',ruleCode:'SYN_AR_INVOICE',version:1,effectiveFrom:issuanceDay,effectiveThrough:issuanceDay,dateBasis:'ISSUANCE_DATE',eventTimezone:'UTC',debitAccountId:receivable.id,creditAccountId:debit.id};
+    const arPending=await wire('invoices/rules/prepare',splitMaker,{scope:wireScope,proposal:arRule});
+    await wire('invoices/rules/approve',splitChecker,{scope:wireScope,revisionId:arRule.revisionId,expectedProposalPin:arPending.proposalPin,reference:'Disposable confirmed issuance mapping'});
+    const arSelect={...wireScope,invoiceId:freshAr.id,kind:'AR',revisionId:arRule.revisionId};
+    await wire('invoices/validation/preview',invoiceValidator,{selection:{...arSelect,invoiceId:arInvoice.id}},403); // legacy approval not issuance
+    const arVP=await wire('invoices/validation/preview',invoiceValidator,{selection:arSelect});
+    assert.equal(arVP.proposedPostingDate,issuanceDay);assert.equal(arVP.invoiceTotal,'68.07');
+    const arCmd={...vCmd,selection:arSelect,expectedSourcePin:arVP.sourcePin,accountingEvidenceReference:'Disposable Accounting validation of confirmed issuance'};
+    const arPosted=await wire('invoices/validate-and-post',invoiceValidator,arCmd);
+    assert.equal(arPosted.state,'POSTED');
+    const arJournal=await db.glJournal.findUniqueOrThrow({where:{id:arPosted.journalId},include:{lines:{orderBy:{lineNo:'asc'}}}});
+    assert.equal(arJournal.periodId,issuancePeriod.id);assert.ok(arJournal.sealedAt);
+    assert.deepEqual(arJournal.lines.map(l=>[l.accountId,l.projectId,l.side,l.amountSatang]),[[receivable.id,a.id,'DEBIT',6807n],[debit.id,a.id,'CREDIT',6807n]]);
+    assert.equal((await wire('invoices/validate-and-post',invoiceValidator,arCmd)).state,'REPLAYED');
+    const arRetained=await db.clientInvoice.findUniqueOrThrow({where:{id:freshAr.id}});
+    assert.equal(arRetained.state,'ISSUED');assert.equal(arRetained.approvalInstanceId,null);
+    assert.equal(await db.glJournal.count(),5);
+    assert.equal(await db.auditLog.count({where:{entityType:'GL_OPERATIONAL_INVOICE',action:'VALIDATE_AND_POST'}}),2);
+    console.log('ACC_D01_PROTECTED_AR_ISSUANCE_VALIDATION_AUTOMATIC_POST_NATIVE_PASS');
+
 
 
 

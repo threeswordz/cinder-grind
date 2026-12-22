@@ -3,6 +3,8 @@
 import {postingUuid,postingDate} from './operational-gl-policy';
 export const INVOICE_RULE_PREPARE='accounting.operational.invoice.rule.prepare';
 export const INVOICE_RULE_REVIEW='accounting.operational.invoice.rule.review';
+export const INVOICE_VALIDATE='accounting.operational.invoice.validate';
+export const INVOICE_GROSS_DISPOSITION='GROSS_ONLY_NO_SEPARATE_TAX_LINES' as const;
 export const INVOICE_RULE_APPROVE='accounting.operational.invoice.rule.approve';
 export type InvoiceRuleProposal=Readonly<{
  revisionId:string;kind:'AP'|'AR';ruleCode:string;version:number;effectiveFrom:string;effectiveThrough:string;
@@ -63,4 +65,11 @@ export function invoiceRuleDate(rule:InvoiceRuleReview,source:{kind:'AP'|'AR';in
  }
  if(!postingDate(date)||date<r.effectiveFrom||date>r.effectiveThrough)return hold();
  return date;
+}
+
+export type InvoiceValidationCommand=Readonly<{selection:InvoiceRuleSelection;expectedSourcePin:string;accountingEvidenceReference:string;taxDisposition:typeof INVOICE_GROSS_DISPOSITION}>;
+export function pinInvoiceValidationCommand(raw:InvoiceValidationCommand):InvoiceValidationCommand{
+ if(!shape(raw,['selection','expectedSourcePin','accountingEvidenceReference','taxDisposition'])||!sha(raw.expectedSourcePin)||
+   !label(raw.accountingEvidenceReference,200)||raw.taxDisposition!==INVOICE_GROSS_DISPOSITION)return hold();
+ return Object.freeze({...raw,selection:pinInvoiceRuleSelection(raw.selection)});
 }

@@ -71,3 +71,14 @@ test('ACC-D01 invoice rule commands bind scope, exact approval and rule selectio
  assert.throws(()=>parse(auth,'INVOICE_MAPPED_PREVIEW',{selection:{...mapped,proposedPostingDate:'2026-01-02'}}),invalid);
  assert.throws(()=>parse(auth,'INVOICE_MAPPED_PREVIEW',{selection:{...mapped,companyId:uuid(8)}}),denied);
 });
+
+test('Accounting validation is an exact, explicitly attested gross-only command, never a caller journal',()=>{
+ const mapped={...scope,invoiceId:invoice.invoiceId,kind:'AP',revisionId:uuid(9)};
+ const command={selection:mapped,expectedSourcePin:reviewPin,accountingEvidenceReference:'Independent disposable document review',taxDisposition:'GROSS_ONLY_NO_SEPARATE_TAX_LINES'};
+ assert.deepEqual(parse(auth,'INVOICE_VALIDATION_PREVIEW',{selection:mapped}).selection,mapped);
+ assert.deepEqual(parse(auth,'INVOICE_VALIDATE_AND_POST',command).command,command);
+ for(const bad of [{...command,expectedSourcePin:'bad'},{...command,accountingEvidenceReference:' '},{...command,taxDisposition:'UNKNOWN'},
+  {...command,amount:'1.00'},{...command,accountingValidated:true},{...command,selection:{...mapped,debitAccountId:uuid(9)}}])
+ assert.throws(()=>parse(auth,'INVOICE_VALIDATE_AND_POST',bad),invalid);
+ assert.throws(()=>parse(auth,'INVOICE_VALIDATE_AND_POST',{...command,selection:{...mapped,companyId:uuid(12)}}),denied);
+});
