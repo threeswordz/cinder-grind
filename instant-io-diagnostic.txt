@@ -1,1 +1,1 @@
-Instant GitHub capability check: create.
+Instant GitHub capability check: create and edit.
