@@ -10,6 +10,7 @@ import {OperationalGlPostingService} from './operational-gl-posting.service';
 import {OperationalPaymentHandoffService,OPERATIONAL_PAYMENT_HANDOFF_VIEW} from './operational-payment-handoff.service';
 import {INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE,INVOICE_VALIDATE} from './operational-invoice-rule';
 import {OperationalInvoiceRuleService} from './operational-invoice-rule.service';
+import {OPERATIONAL_TAX_REVIEW} from './acc05-synthetic-tax-source';
 import {OperationalInvoiceAccrualService} from './operational-invoice-accrual.service';
 import {operationalAccountingCommand,operationalRequestAuthority,type OperationalAccountingOperation} from './operational-accounting-http-contract';
 
@@ -36,6 +37,8 @@ export class OperationalAccountingController {
     case 'INVOICE_RULE_PREPARE':return {data:await this.invoiceRules.prepare(auth,credentials,c.projectId,c.proposal)};
     case 'INVOICE_RULE_REVIEW':return {data:await this.invoiceRules.review(auth,credentials,c.projectId,c.revisionId)};
     case 'INVOICE_RULE_APPROVE':return {data:await this.invoiceRules.approve(auth,credentials,c.projectId,c.revisionId,c.expectedProposalPin,c.reference)};
+    case 'INVOICE_VAT_PREVIEW':return {data:await this.invoices.vatValidationPreview(auth,c.selection,c.evidence,credentials)};
+    case 'INVOICE_VAT_POST':return {data:await this.invoices.validateAndPostVat(auth,c.command,credentials)};
     case 'INVOICE_VALIDATION_PREVIEW':return {data:await this.invoices.validationPreview(auth,c.selection,credentials)};
     case 'INVOICE_VALIDATE_AND_POST':return {data:await this.invoices.validateAndPost(auth,c.command,credentials)};
     case 'INVOICE_MAPPED_PREVIEW':return {data:await this.invoices.mappedPreview(auth,c.selection,credentials)};
@@ -80,6 +83,10 @@ export class OperationalAccountingController {
  invoiceRuleReview(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_RULE_REVIEW',b);}
  @Post('invoices/rules/approve') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE)
  invoiceRuleApprove(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_RULE_APPROVE',b);}
+ @Post('invoices/vat/preview') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(OPERATIONAL_GL_PREVIEW,INVOICE_RULE_REVIEW,OPERATIONAL_TAX_REVIEW)
+ invoiceVatPreview(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_VAT_PREVIEW',b);}
+ @Post('invoices/vat/validate-and-post') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(OPERATIONAL_GL_PREVIEW,INVOICE_RULE_REVIEW,INVOICE_VALIDATE,OPERATIONAL_GL_POST,OPERATIONAL_TAX_REVIEW)
+ invoiceVatPost(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_VAT_POST',b);}
  @Post('invoices/validation/preview') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(OPERATIONAL_GL_PREVIEW,INVOICE_RULE_REVIEW)
  invoiceValidationPreview(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_VALIDATION_PREVIEW',b);}
  @Post('invoices/validate-and-post') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(OPERATIONAL_GL_PREVIEW,INVOICE_RULE_REVIEW,INVOICE_VALIDATE,OPERATIONAL_GL_POST)

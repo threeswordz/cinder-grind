@@ -82,3 +82,10 @@ test('Accounting validation is an exact, explicitly attested gross-only command,
  assert.throws(()=>parse(auth,'INVOICE_VALIDATE_AND_POST',bad),invalid);
  assert.throws(()=>parse(auth,'INVOICE_VALIDATE_AND_POST',{...command,selection:{...mapped,companyId:uuid(12)}}),denied);
 });
+
+test('separate VAT command binds exact declared document and review pin, rejects arbitrary rates and foreign Company',()=>{
+ const selection={...scope,invoiceId:uuid(7),kind:'AP',revisionId:uuid(9)},evidence={documentReference:'Declared document',documentDate:'2026-01-03',base:'100.01',tax:'6.02'},cmd={selection,evidence,expectedTaxReviewPin:reviewPin,accountingEvidenceReference:'Independent Accounting evidence',taxDisposition:'DECLARED_VAT_SEPARATE_LINES'};
+ assert.deepEqual(parse(auth,'INVOICE_VAT_PREVIEW',{selection,evidence}).evidence,evidence);assert.deepEqual(parse(auth,'INVOICE_VAT_POST',cmd).command,cmd);
+ assert.throws(()=>parse(auth,'INVOICE_VAT_POST',{...cmd,evidence:{...evidence,rate:'7'}}),invalid);
+ assert.throws(()=>parse(auth,'INVOICE_VAT_POST',{...cmd,selection:{...selection,companyId:uuid(12)}}),denied);
+});

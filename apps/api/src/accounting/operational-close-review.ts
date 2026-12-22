@@ -59,15 +59,16 @@ export function buildOperationalCloseReview(scope:Scope,payments:readonly Paymen
   !equal(invoiceJournals.map(j=>j.id),invoiceMembers.map(m=>m.journalId))||invoiceCensus.candidateCensusComplete!==true||invoiceCensus.unpostedRecognitionPeriodVerified!==false||
   !pin(invoiceCensus.censusPin)||invoiceCensus.counts.postedSelected!==invoiceMembers.length||
   !equal(invoiceMembers.map(m=>m.journalId),invoiceCensus.rows.filter(r=>r.status==='POSTED_SELECTED_PERIOD').map(r=>r.journalId??'')))return closeReviewHold();
- let ap=0n,ar=0n,apCount=0,arCount=0;
+ let ap=0n,ar=0n,apCount=0,arCount=0,vatInput=0n,vatOutput=0n,inputCount=0,outputCount=0;
  for(const m of invoiceMembers){
   const j=invoiceJournals.find(x=>x.id===m.journalId);
   const source=invoiceCensus.rows.find(r=>r.journalId===m.journalId);
   if(m.periodId!==scope.periodId||source?.kind!==m.kind||source.invoiceId!==m.invoiceId||source.projectId!==m.projectId||source.journalPeriodId!==m.periodId||source.gross!==m.amount||!j?.sealed||j.projectIds.length!==1||j.projectIds[0]!==m.projectId||!postingUuid(m.projectId)||!postingUuid(m.invoiceId)||!pin(m.evidencePin)||
      !/^(0|[1-9][0-9]{0,15})\.[0-9]{2}$/.test(m.amount)||BigInt(m.amount.replace('.',''))<=0n)return closeReviewHold();
+  if(m.vat){if(!/^(0|[1-9][0-9]{0,15})\.[0-9]{2}$/.test(m.vat.amount)||BigInt(m.vat.amount.replace('.',''))<=0n||BigInt(m.vat.amount.replace('.',''))>=BigInt(m.amount.replace('.',''))||m.vat.treatment!==(m.kind==='AP'?'VAT_INPUT':'VAT_OUTPUT'))return closeReviewHold();const tax=BigInt(m.vat.amount.replace('.',''));if(m.kind==='AP'){vatInput+=tax;inputCount++;}else{vatOutput+=tax;outputCount++;}}
   if(m.kind==='AP'){ap+=BigInt(m.amount.replace('.',''));apCount++;}else if(m.kind==='AR'){ar+=BigInt(m.amount.replace('.',''));arCount++;}else return closeReviewHold();
  }
- const invoiceMovement={postedAP:apCount,postedAR:arCount,ap:satangText(ap),ar:satangText(ar),totalDebit:satangText(ap+ar),totalCredit:satangText(ap+ar),sourceCompletenessVerified:false as const};
+ const invoiceMovement={postedAP:apCount,postedAR:arCount,ap:satangText(ap),ar:satangText(ar),totalDebit:satangText(ap+ar),totalCredit:satangText(ap+ar),postedVATInput:inputCount,postedVATOutput:outputCount,vatInput:satangText(vatInput),vatOutput:satangText(vatOutput),sourceCompletenessVerified:false as const};
  const counts={projects:projects.size,approvedPayments:payments.length,postedPayments:posted,unpostedPayments:payments.length-posted,unsupportedPayments:unsupported,
   paymentJournals:paymentJournals.length,invoiceJournals:invoiceJournals.length,otherJournals:journals.length-paymentJournals.length-invoiceJournals.length,unsealedJournals:journals.filter(j=>!j.sealed).length,unpostedDrafts:unpostedDraftCount,atomicBatches:batches};
  const blockers=['BANK_RECONCILIATION_UNVERIFIED','STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED','OPENING_BALANCES_UNVERIFIED','FINANCIAL_CLOSE_NOT_AUTHORIZED','INVOICE_POSTING_COMPLETENESS_UNVERIFIED'];
@@ -79,7 +80,7 @@ export function buildOperationalCloseReview(scope:Scope,payments:readonly Paymen
  if(counts.unpostedDrafts)blockers.push('UNPOSTED_DRAFTS');
  const paymentMovement={inbound:satangText(inbound),outbound:satangText(outbound),totalDebit:satangText(inbound+outbound),totalCredit:satangText(inbound+outbound)};
  const projectReviews=[...handoffs].sort((a,b)=>ascending(a.scope.projectId,b.scope.projectId)).map(h=>({projectId:h.scope.projectId,snapshotPin:h.snapshotPin,approvedPayments:h.approvedPaymentCount,postedPayments:h.postedPaymentCount,atomicBatches:h.atomicBatchCount}));
- const reviewPin=createHash('sha256').update(JSON.stringify(['OPERATIONAL_COMPANY_CLOSE_V3',scope,counts,paymentMovement,invoiceMovement,invoiceCensus,[...invoiceMembers].sort((a,b)=>ascending(a.journalId,b.journalId)),projectReviews,blockers,contentProof])).digest('hex');
+ const reviewPin=createHash('sha256').update(JSON.stringify(['OPERATIONAL_COMPANY_CLOSE_V4',scope,counts,paymentMovement,invoiceMovement,invoiceCensus,[...invoiceMembers].sort((a,b)=>ascending(a.journalId,b.journalId)),projectReviews,blockers,contentProof])).digest('hex');
  return {scope,basis:'PAYMENT_AND_CORROBORATED_INVOICE_MOVEMENTS_ONLY' as const,currencyCode:'THB' as const,counts,paymentMovement,invoiceMovement,invoiceCensus,projectReviews,blockers,reviewPin,
   bankSettlementVerified:false as const,fullLedgerComplete:false as const,periodCloseAuthorized:false as const};
 }

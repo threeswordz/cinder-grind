@@ -55,10 +55,11 @@ export function validateCloseReview(cmd:CloseCommand,raw:unknown){
   c.atomicBatches*2>c.postedPayments||c.projects>c.approvedPayments)return hold();
  if(!shape(m,['inbound','outbound','totalDebit','totalCredit'])||!amount(m.inbound)||!amount(m.outbound)||!amount(m.totalDebit)||!amount(m.totalCredit)||
  m.totalDebit!==m.totalCredit||satang(m.inbound)+satang(m.outbound)!==satang(m.totalDebit)||(c.postedPayments===0)!==(m.totalDebit==='0.00'))return hold();
- if(!shape(im,['postedAP','postedAR','ap','ar','totalDebit','totalCredit','sourceCompletenessVerified'])||!count(im.postedAP)||!count(im.postedAR)||
+ if(!shape(im,['postedAP','postedAR','ap','ar','totalDebit','totalCredit','postedVATInput','postedVATOutput','vatInput','vatOutput','sourceCompletenessVerified'])||!count(im.postedAP)||!count(im.postedAR)||
  im.postedAP+im.postedAR!==c.invoiceJournals||!amount(im.ap)||!amount(im.ar)||!amount(im.totalDebit)||!amount(im.totalCredit)||
  im.totalDebit!==im.totalCredit||satang(im.ap)+satang(im.ar)!==satang(im.totalDebit)||(im.postedAP===0)!==(im.ap==='0.00')||(im.postedAR===0)!==(im.ar==='0.00')||
- im.sourceCompletenessVerified!==false)return hold();
+ !count(im.postedVATInput)||!count(im.postedVATOutput)||im.postedVATInput>im.postedAP||im.postedVATOutput>im.postedAR||!amount(im.vatInput)||!amount(im.vatOutput)||
+ (im.postedVATInput===0)!==(im.vatInput==='0.00')||(im.postedVATOutput===0)!==(im.vatOutput==='0.00')||(im.postedVATInput>0&&satang(im.vatInput)>=satang(im.ap))||(im.postedVATOutput>0&&satang(im.vatOutput)>=satang(im.ar))||im.sourceCompletenessVerified!==false)return hold();
  const invoiceCensus=validateInvoiceCensus(raw.invoiceCensus,cmd.periodId,im.postedAP,im.postedAR,im.ap,im.ar);
  if(!Array.isArray(projectReviews)||projectReviews.length!==c.projects)return hold();
  const ids=new Set<string>();let approved=0,posted=0,batches=0;
@@ -76,7 +77,7 @@ export function validateCloseReview(cmd:CloseCommand,raw:unknown){
  if(c.unsealedJournals)expected.push('UNSEALED_JOURNALS');if(c.unpostedDrafts)expected.push('UNPOSTED_DRAFTS');
  if(!Array.isArray(blockers)||blockers.length!==expected.length||expected.some(b=>!blockers.includes(b)))return hold();
  return {scope:{companyId:cmd.companyId,periodId:cmd.periodId,from:scope.from,through:scope.through,closedAt:scope.closedAt as string|null},
- counts:{...c},paymentMovement:{inbound:m.inbound,outbound:m.outbound,totalDebit:m.totalDebit,totalCredit:m.totalCredit},invoiceMovement:{postedAP:im.postedAP,postedAR:im.postedAR,ap:im.ap,ar:im.ar,totalDebit:im.totalDebit,totalCredit:im.totalCredit,sourceCompletenessVerified:false as const},invoiceCensus,projectReviews:projects,blockers:expected,reviewPin:raw.reviewPin};
+ counts:{...c},paymentMovement:{inbound:m.inbound,outbound:m.outbound,totalDebit:m.totalDebit,totalCredit:m.totalCredit},invoiceMovement:{postedAP:im.postedAP,postedAR:im.postedAR,ap:im.ap,ar:im.ar,totalDebit:im.totalDebit,totalCredit:im.totalCredit,postedVATInput:im.postedVATInput,postedVATOutput:im.postedVATOutput,vatInput:im.vatInput,vatOutput:im.vatOutput,sourceCompletenessVerified:false as const},invoiceCensus,projectReviews:projects,blockers:expected,reviewPin:raw.reviewPin};
 }
 export type CloseReview=ReturnType<typeof validateCloseReview>;
 type Request=(path:string,init:RequestInit)=>Promise<unknown>;

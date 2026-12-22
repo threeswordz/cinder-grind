@@ -6,9 +6,10 @@ export const INVOICE_RULE_REVIEW='accounting.operational.invoice.rule.review';
 export const INVOICE_VALIDATE='accounting.operational.invoice.validate';
 export const INVOICE_GROSS_DISPOSITION='GROSS_ONLY_NO_SEPARATE_TAX_LINES' as const;
 export const INVOICE_RULE_APPROVE='accounting.operational.invoice.rule.approve';
+export type VatAllocationRule=Readonly<{treatment:'VAT_INPUT'|'VAT_OUTPUT';accountId:string}>;
 export type InvoiceRuleProposal=Readonly<{
  revisionId:string;kind:'AP'|'AR';ruleCode:string;version:number;effectiveFrom:string;effectiveThrough:string;
- dateBasis:'INVOICE_DATE'|'APPROVAL_DATE'|'ISSUANCE_DATE';eventTimezone:string|null;debitAccountId:string;creditAccountId:string;taxPolicyReference:string
+ dateBasis:'INVOICE_DATE'|'APPROVAL_DATE'|'ISSUANCE_DATE';eventTimezone:string|null;debitAccountId:string;creditAccountId:string;taxPolicyReference:string;vatAllocation?:VatAllocationRule
 }>;
 export type InvoiceRuleReview=InvoiceRuleProposal&Readonly<{
  companyId:string;projectId:string;proposalPin:string;preparedByUserId:string;approvedByUserId:string|null;
@@ -26,25 +27,29 @@ function zone(v:unknown):v is string{
  try{new Intl.DateTimeFormat('en-CA',{timeZone:v});return true;}catch{return false;}
 }
 export function pinInvoiceRuleProposal(raw:InvoiceRuleProposal):InvoiceRuleProposal{
- if(!shape(raw,keys)||!['AP','AR'].includes(raw.kind)||![raw.revisionId,raw.debitAccountId,raw.creditAccountId].every(postingUuid)||
+ const hasVat=!!raw&&Object.hasOwn(raw,'vatAllocation');
+ if(!shape(raw,hasVat?[...keys,'vatAllocation']:keys)||!['AP','AR'].includes(raw.kind)||![raw.revisionId,raw.debitAccountId,raw.creditAccountId].every(postingUuid)||
   raw.debitAccountId===raw.creditAccountId||!label(raw.ruleCode,50)||!Number.isSafeInteger(raw.version)||raw.version<1||raw.version>2147483647||
   !postingDate(raw.effectiveFrom)||!postingDate(raw.effectiveThrough)||raw.effectiveFrom>raw.effectiveThrough||!label(raw.taxPolicyReference,200)||
   !(raw.kind==='AP'&&raw.dateBasis==='INVOICE_DATE'&&raw.eventTimezone===null||
     raw.kind==='AP'&&raw.dateBasis==='APPROVAL_DATE'&&zone(raw.eventTimezone)||
     raw.kind==='AR'&&raw.dateBasis==='ISSUANCE_DATE'&&zone(raw.eventTimezone)))return hold();
+ if(hasVat){const v=raw.vatAllocation;if(!v||!shape(v,['treatment','accountId'])||v.treatment!==(raw.kind==='AP'?'VAT_INPUT':'VAT_OUTPUT')||!postingUuid(v.accountId)||[raw.debitAccountId,raw.creditAccountId].includes(v.accountId))return hold();
+  return Object.freeze({...raw,vatAllocation:Object.freeze({...v})});}
  return Object.freeze({...raw});
 }
 export function pinInvoiceRuleReview(raw:InvoiceRuleReview,companyId:string,projectId:string,revisionId:string):InvoiceRuleReview{
- if(!shape(raw,[...keys,...extra])||raw.companyId!==companyId||raw.projectId!==projectId||raw.revisionId!==revisionId||
+ const hasVat=!!raw&&Object.hasOwn(raw,'vatAllocation');
+ if(!shape(raw,[...keys,...extra,...(hasVat?['vatAllocation']:[])])||raw.companyId!==companyId||raw.projectId!==projectId||raw.revisionId!==revisionId||
   ![companyId,projectId,revisionId,raw.preparedByUserId].every(postingUuid)||!sha(raw.proposalPin))return hold();
- const proposal=Object.fromEntries(keys.map(key=>[key,raw[key]])) as unknown as InvoiceRuleProposal;
- pinInvoiceRuleProposal(proposal);
+ const proposal=Object.fromEntries([...keys,...(hasVat?['vatAllocation'] as const:[])].map(key=>[key,raw[key]])) as unknown as InvoiceRuleProposal;
+ const checked=pinInvoiceRuleProposal(proposal);
  if(raw.state==='PREPARED'){
   if(raw.approvedByUserId!==null||raw.approvalReference!==null||raw.policyDigest!==null)return hold();
  }else if(raw.state==='APPROVED'){
   if(!postingUuid(raw.approvedByUserId)||raw.approvedByUserId===raw.preparedByUserId||!label(raw.approvalReference,200)||!sha(raw.policyDigest))return hold();
  }else return hold();
- return Object.freeze({...raw});
+ return Object.freeze({...raw,...(checked.vatAllocation?{vatAllocation:checked.vatAllocation}:{})});
 }
 export function pinInvoiceRuleSelection(raw:InvoiceRuleSelection):InvoiceRuleSelection{
  if(!shape(raw,['companyId','projectId','invoiceId','kind','revisionId'])||![raw.companyId,raw.projectId,raw.invoiceId,raw.revisionId].every(postingUuid)||!['AP','AR'].includes(raw.kind))return hold();

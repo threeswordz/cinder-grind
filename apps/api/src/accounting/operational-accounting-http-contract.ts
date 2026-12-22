@@ -6,7 +6,8 @@ import {pinInvoiceAccrualCommand,type InvoiceAccrualCommand} from './operational
 
 import {pinInvoiceRuleProposal,pinInvoiceRuleSelection,pinInvoiceValidationCommand,type InvoiceRuleProposal,type InvoiceRuleSelection,type InvoiceValidationCommand} from './operational-invoice-rule';
 
-export type OperationalAccountingOperation='INVOICE_VALIDATION_PREVIEW'|'INVOICE_VALIDATE_AND_POST'|'INVOICE_RULE_PREPARE'|'INVOICE_RULE_REVIEW'|'INVOICE_RULE_APPROVE'|'INVOICE_MAPPED_PREVIEW'|'INVOICE_MAPPED_RECHECK'|'RULE_PREPARE'|'RULE_LIST'|'RULE_REVIEW'|'RULE_APPROVE'|'PAYMENT_PREVIEW'|'PAYMENT_POST'|'BATCH_PREVIEW'|'BATCH_POST'|'INVOICE_PREVIEW'|'INVOICE_RECHECK'|'HANDOFF_PREVIEW'|'HANDOFF_RECHECK';
+import {pinInvoiceVatEvidence,pinInvoiceVatValidation} from './operational-invoice-vat';
+export type OperationalAccountingOperation='INVOICE_VAT_PREVIEW'|'INVOICE_VAT_POST'|'INVOICE_VALIDATION_PREVIEW'|'INVOICE_VALIDATE_AND_POST'|'INVOICE_RULE_PREPARE'|'INVOICE_RULE_REVIEW'|'INVOICE_RULE_APPROVE'|'INVOICE_MAPPED_PREVIEW'|'INVOICE_MAPPED_RECHECK'|'RULE_PREPARE'|'RULE_LIST'|'RULE_REVIEW'|'RULE_APPROVE'|'PAYMENT_PREVIEW'|'PAYMENT_POST'|'BATCH_PREVIEW'|'BATCH_POST'|'INVOICE_PREVIEW'|'INVOICE_RECHECK'|'HANDOFF_PREVIEW'|'HANDOFF_RECHECK';
 const invalid=():never=>{throw Error('OPERATIONAL_ACCOUNTING_COMMAND_INVALID');};
 const denied=():never=>{throw Error('OPERATIONAL_ACCOUNTING_AUTHORITY_DENIED');};
 const fields=(value:unknown,keys:readonly string[]):Record<string,unknown>=>{
@@ -81,6 +82,13 @@ export function operationalAccountingCommand(auth:AuthenticatedUserContext,opera
   case 'INVOICE_RULE_APPROVE':{
    const b=fields(raw,['scope','revisionId','expectedProposalPin','reference']);
    return {operation,...scope(auth,b.scope),revisionId:id(b.revisionId),expectedProposalPin:pin(b.expectedProposalPin),reference:reference(b.reference)} as const;
+  }
+  case 'INVOICE_VAT_PREVIEW':{
+   const b=fields(raw,['selection','evidence']),selection=checked(()=>pinInvoiceRuleSelection(b.selection as InvoiceRuleSelection)),evidence=checked(()=>pinInvoiceVatEvidence(b.evidence));
+   company(auth,selection);return {operation,selection,evidence} as const;
+  }
+  case 'INVOICE_VAT_POST':{
+   const command=checked(()=>pinInvoiceVatValidation(raw));company(auth,command.selection);return {operation,command} as const;
   }
   case 'INVOICE_VALIDATION_PREVIEW':
   case 'INVOICE_MAPPED_PREVIEW':{

@@ -40,3 +40,9 @@ test('DEC-047 AR uses confirmed issuance day in the explicitly configured time z
  assert.throws(()=>invoiceRuleDate(ar,{...issued,authorization:source.authorization}),hold);
  assert.throws(()=>invoiceRuleDate(ar,{...issued,authorization:{...issued.authorization,observedAt:'invalid'}}),hold);
 });
+
+test('explicit VAT account and treatment are immutable proposal facts, no inferred or duplicate mapping',()=>{
+ const vat={...proposal,vatAllocation:{treatment:'VAT_INPUT',accountId:id(99)}};
+ const pinned=pinInvoiceRuleProposal(vat);assert.deepEqual(pinned.vatAllocation,vat.vatAllocation);assert.ok(Object.isFrozen(pinned.vatAllocation));
+ for(const v of [{treatment:'VAT_OUTPUT',accountId:id(99)},{treatment:'VAT_INPUT',accountId:vat.debitAccountId},{treatment:'VAT_INPUT',accountId:id(99),rate:'7'}])assert.throws(()=>pinInvoiceRuleProposal({...vat,vatAllocation:v}),/HOLD/);
+});

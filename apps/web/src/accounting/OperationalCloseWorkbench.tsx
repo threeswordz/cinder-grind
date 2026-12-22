@@ -49,6 +49,8 @@ function Inner({scope,port}:Props){
    <Typography>Posted AP invoices: {review.invoiceMovement.postedAP} · THB {review.invoiceMovement.ap}</Typography>
    <Typography>Posted AR invoices: {review.invoiceMovement.postedAR} · THB {review.invoiceMovement.ar}</Typography>
    <Typography>Invoice movement debits / credits (THB): {review.invoiceMovement.totalDebit} / {review.invoiceMovement.totalCredit}</Typography>
+   <Typography>Declared VAT input journals: {review.invoiceMovement.postedVATInput} · THB {review.invoiceMovement.vatInput} / Output: {review.invoiceMovement.postedVATOutput} · THB {review.invoiceMovement.vatOutput}</Typography>
+   <Typography variant="caption">Protected posted VAT allocation movements only; not statutory return, tax calculation or filing reconciliation.</Typography>
    <Typography variant="subtitle1">Company-wide invoice candidate census</Typography>
    <Alert severity="info">This census covers current approved AP, issued AR and legacy approved AR across all dates. A missing journal does not establish the recognition period or authorize posting.</Alert>
    <Typography>Approved AP: {review.invoiceCensus.counts.approvedAP} · Issued AR: {review.invoiceCensus.counts.issuedAR} · Legacy approved AR: {review.invoiceCensus.counts.legacyAR}</Typography>

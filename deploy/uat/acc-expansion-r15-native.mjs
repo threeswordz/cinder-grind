@@ -187,10 +187,10 @@ export async function run() {
       await db.permission.create({data:{permissionCode,moduleCode:'SYNTHETIC_ACCOUNTING'}});
     const splitMaker=await actor(company,'splitmaker','SYN_SPLIT_MAKER',[
       apView,'finance.supplier_invoice.create','finance.supplier_invoice.submit',
-      'finance.payment.view','finance.payment.create','finance.payment.edit','finance.payment.submit','finance.ap.view','finance.ar.view','finance.client_invoice.view','finance.client_invoice.create','finance.client_invoice.submit',OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE,INVOICE_VALIDATE,
+      'finance.payment.view','finance.payment.create','finance.payment.edit','finance.payment.submit','finance.ap.view','finance.ar.view','finance.client_invoice.view','finance.client_invoice.create','finance.client_invoice.submit',OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,INVOICE_RULE_PREPARE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE,INVOICE_VALIDATE,OPERATIONAL_TAX_REVIEW,
     ],[a]);
     const splitChecker=await actor(company,'splitchecker','FINANCE_MANAGER',[
-      'finance.payment.view','finance.payment.approve','finance.ap.view','finance.ar.view','finance.client_invoice.view','finance.client_invoice.approve',GL_RULE_REVIEW,GL_RULE_APPROVE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE,
+      'finance.payment.view','finance.payment.approve','finance.ap.view','finance.ar.view','finance.client_invoice.view','finance.client_invoice.approve',GL_RULE_REVIEW,GL_RULE_APPROVE,INVOICE_RULE_REVIEW,INVOICE_RULE_APPROVE,OPERATIONAL_TAX_REVIEW,
     ],[a]);
     const payWorkflow=await db.approvalWorkflow.create({data:{companyId:company.id,workflowCode:'SYN_SPLIT_PAY',workflowName:'Synthetic split approval',entityType:'PAYMENT'}});
     const payStep=await db.approvalStep.create({data:{approvalWorkflowId:payWorkflow.id,stepNo:1,stepName:'Synthetic checker',requiredApprovals:1}});
@@ -764,6 +764,87 @@ export async function run() {
     assert.equal(await db.glJournal.count(),6);
     assert.equal(await db.auditLog.count({where:{entityType:'GL_OPERATIONAL_INVOICE',action:'VALIDATE_AND_POST'}}),3);
     console.log('ACC_D01_PROTECTED_AR_ISSUANCE_VALIDATION_AUTOMATIC_POST_NATIVE_PASS');
+    // New independent configuration and actual separate declared VAT allocation;
+    // only disposable account/policy references, never statutory rate inference.
+    const april=await db.glPeriod.create({data:{companyId:company.id,startDate:new Date('2026-04-01'),endDate:new Date('2026-04-30')}});
+    const inputVAT=await db.glAccount.create({data:{companyId:company.id,code:'SYN-VAT-IN',name:'Disposable input VAT',accountType:'ASSET'}});
+    const outputVAT=await db.glAccount.create({data:{companyId:company.id,code:'SYN-VAT-OUT',name:'Disposable output VAT',accountType:'LIABILITY'}});
+    const vatAp=await finance.createInvoice({auth:splitMaker.auth},a.id,{supplierId:supplier.id,supplierReference:'SYN-ACC05-VAT-AP',invoiceDate:new Date('2026-04-03'),createKey:randomUUID(),lines:[{description:'Disposable declared base plus tax',amount:new Prisma.Decimal('106.03')}]});
+    await finance.submit({auth:splitMaker.auth},vatAp.id,workflow.workflowCode,randomUUID());
+    await finance.approve({auth:splitChecker.auth},vatAp.id,randomUUID(),'Disposable independent source approval');
+    const vatRule={...invoiceRule,revisionId:randomUUID(),version:4,effectiveFrom:'2026-04-01',effectiveThrough:'2026-04-30',taxPolicyReference:'Disposable explicit input VAT allocation reference',vatAllocation:{treatment:'VAT_INPUT',accountId:inputVAT.id}};
+    const vatSelection={...wireScope,invoiceId:vatAp.id,kind:'AP',revisionId:vatRule.revisionId};
+    const vatEvidence={documentReference:'Disposable declared VAT invoice AP',documentDate:'2026-04-03',base:'100.01',tax:'6.02'};
+    await wire('invoices/rules/prepare',splitMaker,{scope:wireScope,proposal:{...vatRule,vatAllocation:{treatment:'VAT_OUTPUT',accountId:inputVAT.id}}},422);
+    await wire('invoices/rules/prepare',splitMaker,{scope:wireScope,proposal:{...vatRule,vatAllocation:{treatment:'VAT_INPUT',accountId:credit.id}}},422);
+    const vatPending=await wire('invoices/rules/prepare',splitMaker,{scope:wireScope,proposal:vatRule});
+    assert.deepEqual(vatPending.vatAllocation,vatRule.vatAllocation);
+    const vatApprove={scope:wireScope,revisionId:vatRule.revisionId,expectedProposalPin:vatPending.proposalPin,reference:'Disposable independent exact VAT rule approval'};
+    await wire('invoices/vat/preview',invoiceValidator,{selection:vatSelection,evidence:vatEvidence},403);
+    await wire('invoices/rules/approve',splitMaker,vatApprove,403);
+    await wire('invoices/rules/approve',splitChecker,{...vatApprove,expectedProposalPin:'0'.repeat(64)},403);
+    const vatApproved=await wire('invoices/rules/approve',splitChecker,vatApprove);
+    assert.deepEqual(vatApproved.vatAllocation,vatRule.vatAllocation);assert.equal(vatApproved.state,'APPROVED');
+    assert.deepEqual(await wire('invoices/rules/approve',splitChecker,vatApprove),vatApproved);
+    await wire('invoices/validation/preview',invoiceValidator,{selection:vatSelection},403); // no gross-only bypass
+    await wire('invoices/vat/preview',invoiceValidator,{selection:vatSelection,evidence:{...vatEvidence,tax:'6.01'}},403);
+    const vatPreview=await wire('invoices/vat/preview',invoiceValidator,{selection:vatSelection,evidence:vatEvidence});
+    assert.equal(vatPreview.invoiceTotal,'106.03');assert.equal(vatPreview.accountingValidated,false);assert.equal(vatPreview.taxDocumentVerified,false);
+    assert.deepEqual(vatPreview.lines.map(l=>[l.accountId,l.side,l.amount]),[[credit.id,'DEBIT','100.01'],[debit.id,'CREDIT','106.03'],[inputVAT.id,'DEBIT','6.02']]);
+    const vatCmd={selection:vatSelection,evidence:vatEvidence,expectedTaxReviewPin:vatPreview.taxReviewPin,accountingEvidenceReference:'Disposable explicit Accounting VAT validation',taxDisposition:'DECLARED_VAT_SEPARATE_LINES'};
+    await wire('invoices/vat/validate-and-post',splitMaker,vatCmd,403);
+    await wire('invoices/vat/validate-and-post',invoiceValidator,{...vatCmd,expectedTaxReviewPin:'0'.repeat(64)},409);
+    await wire('invoices/vat/validate-and-post',invoiceValidator,{...vatCmd,evidence:{...vatEvidence,documentReference:'Changed document'}},409);
+    await wire('invoices/vat/validate-and-post',invoiceValidator,{...vatCmd,evidence:{...vatEvidence,tax:'0.00'}},422);
+    await wire('invoices/vat/validate-and-post',invoiceValidator,{...vatCmd,selection:{...vatSelection,projectId:b.id}},403);
+    const rawVat=(tx,v=vatCmd)=>tx.$queryRaw`SELECT gl_operational_private.validate_and_post_invoice_vat(${company.id}::uuid,${v.selection.projectId}::uuid,${invoiceValidator.auth.userId}::uuid,${invoiceValidator.auth.sessionId}::uuid,${invoiceValidator.credentials.sessionToken},${invoiceValidator.credentials.csrfToken},${v.selection.invoiceId}::uuid,${v.selection.kind},${v.selection.revisionId}::uuid,${JSON.stringify(v.evidence)}::jsonb,${v.expectedTaxReviewPin},${v.accountingEvidenceReference}) AS value`;
+    await assert.rejects(asRestricted(tx=>rawVat(tx)),/permission denied/);
+    await db.$executeRawUnsafe('GRANT EXECUTE ON FUNCTION gl_operational_private.invoice_vat_plan(uuid,uuid,uuid,uuid,text,text,uuid,text,uuid,jsonb),gl_operational_private.validate_and_post_invoice_vat(uuid,uuid,uuid,uuid,text,text,uuid,text,uuid,jsonb,text,text) TO erp_acc_gl_disposable');
+    await assert.rejects(asRestricted(tx=>directInvoice(tx,invoiceValidator,vatSelection,{...vCmd,expectedSourcePin:vatPreview.sourcePin})),/OPERATIONAL_GL_WRITER_HOLD/);
+    await assert.rejects(asRestricted(async tx=>{assert.equal((await rawVat(tx))[0].value.state,'POSTED');throw Error('DISPOSABLE_VAT_ROLLBACK');}),/DISPOSABLE_VAT_ROLLBACK/);
+    assert.equal(await db.glJournal.count(),6);assert.equal(await db.auditLog.count({where:{entityType:'GL_OPERATIONAL_INVOICE'}}),3);
+    const vatBefore=await wire('close/review',closeActor,{companyId:company.id,periodId:april.id,expectedReviewPin:null});
+    const postedVAT=await wire('invoices/vat/validate-and-post',invoiceValidator,vatCmd);
+    assert.equal(postedVAT.state,'POSTED');assert.equal(postedVAT.accountingValidated,true);assert.equal(postedVAT.statutoryTaxCalculated,false);assert.equal(postedVAT.taxDocumentVerified,false);
+    const vatJournal=await db.glJournal.findUniqueOrThrow({where:{id:postedVAT.journalId},include:{lines:{orderBy:{lineNo:'asc'}}}});
+    assert.deepEqual(vatJournal.lines.map(l=>[l.accountId,l.projectId,l.side,l.amountSatang]),[[credit.id,a.id,'DEBIT',10001n],[debit.id,a.id,'CREDIT',10603n],[inputVAT.id,a.id,'DEBIT',602n]]);
+    const vatClose=await wire('close/review',closeActor,{companyId:company.id,periodId:april.id,expectedReviewPin:null});
+    assert.equal(vatClose.invoiceMovement.ap,'106.03');assert.equal(vatClose.invoiceMovement.vatInput,'6.02');assert.equal(vatClose.invoiceMovement.postedVATInput,1);assert.equal(vatClose.invoiceMovement.vatOutput,'0.00');
+    assert.equal(vatClose.periodCloseAuthorized,false);await wire('close/review',closeActor,{companyId:company.id,periodId:april.id,expectedReviewPin:vatBefore.reviewPin},409);
+    await db.glPeriod.update({where:{id:april.id},data:{closedAt:new Date()}});
+    assert.equal((await wire('invoices/vat/validate-and-post',invoiceValidator,vatCmd)).state,'REPLAYED');
+    await wire('invoices/vat/validate-and-post',invoiceValidator,{...vatCmd,accountingEvidenceReference:'Different review'},403);
+    console.log('ACC05_PROTECTED_AP_VAT_ALLOCATION_NATIVE_PASS');
+
+    // Independent Project B issued AR with distinct approved output VAT rule.
+    const makerB=await actor(company,'vatmakerb','SYN_SPLIT_MAKER',[],[b]);
+    const checkerB=await actor(company,'vatcheckerb','FINANCE_MANAGER',[],[b]);
+    const validatorB=await actor(company,'vatvalidatorb','SYN_INVOICE_VALIDATOR',[],[b]);
+    const confirmerB=await actor(company,'vatconfirmerb','MANAGEMENT',[],[b]);
+    const issuerB=await actor(company,'vatissuerb','FINANCE_OFFICER',[],[b]);
+    const vatAr=await clientFinance.create({auth:makerB.auth},b.id,{customerId:b.customerId,invoiceDate:new Date('2026-01-04'),createKey:randomUUID(),lines:[{description:'Disposable output VAT source',amount:new Prisma.Decimal('207.09')}]});
+    const docB=await db.document.create({data:{companyId:company.id,documentTypeId:docType.id,fileName:'disposable-vat-b.pdf',storageProvider:'LOCAL',storageKey:randomUUID(),mimeType:'application/pdf',fileSizeBytes:12,uploadedByUserId:confirmerB.user.id,checksum:'b'.repeat(64)}});
+    await db.documentLink.create({data:{documentId:docB.id,entityType:'PROJECT',entityId:b.id,linkedByUserId:confirmerB.user.id}});
+    const bSel={projectId:b.id,invoiceId:vatAr.id,sourceDocumentIds:[docB.id]},bPreview=await confirmationService.preview({auth:confirmerB.auth},bSel);
+    const bConfirmed=await confirmationService.confirm({auth:confirmerB.auth},{...bSel,expectedSnapshotHash:bPreview.snapshotHash,requestKey:randomUUID()});
+    const bIssued=await issuanceService.issue({auth:issuerB.auth},{projectId:b.id,invoiceId:vatAr.id,confirmationId:bConfirmed.id,expectedSnapshotHash:bConfirmed.snapshotHash,requestKey:randomUUID()});
+    const bDay=bIssued.issuedAt.slice(0,10);assert.equal(bDay,issuanceDay);
+    const bScope={companyId:company.id,projectId:b.id},arVatRule={...arRule,revisionId:randomUUID(),ruleCode:'SYN_AR_VAT_B',taxPolicyReference:'Disposable explicit output VAT allocation reference',vatAllocation:{treatment:'VAT_OUTPUT',accountId:outputVAT.id}};
+    const bPending=await wire('invoices/rules/prepare',makerB,{scope:bScope,proposal:arVatRule});
+    await wire('invoices/rules/approve',checkerB,{scope:bScope,revisionId:arVatRule.revisionId,expectedProposalPin:bPending.proposalPin,reference:'Disposable independent output VAT approval'});
+    const bVATSelection={...bScope,invoiceId:vatAr.id,kind:'AR',revisionId:arVatRule.revisionId},bEvidence={documentReference:'Disposable issued AR VAT evidence',documentDate:bDay,base:'200.01',tax:'7.08'};
+    const bVATPreview=await wire('invoices/vat/preview',validatorB,{selection:bVATSelection,evidence:bEvidence});
+    assert.equal(bVATPreview.proposedPostingDate,bDay);
+    const bVATCmd={...vatCmd,selection:bVATSelection,evidence:bEvidence,expectedTaxReviewPin:bVATPreview.taxReviewPin};
+    const bVATPosted=await wire('invoices/vat/validate-and-post',validatorB,bVATCmd);
+    const bVATJournal=await db.glJournal.findUniqueOrThrow({where:{id:bVATPosted.journalId},include:{lines:{orderBy:{lineNo:'asc'}}}});
+    assert.deepEqual(bVATJournal.lines.map(l=>[l.accountId,l.projectId,l.side,l.amountSatang]),[[receivable.id,b.id,'DEBIT',20709n],[debit.id,b.id,'CREDIT',20001n],[outputVAT.id,b.id,'CREDIT',708n]]);
+    assert.equal((await wire('invoices/vat/validate-and-post',validatorB,bVATCmd)).state,'REPLAYED');
+    const bVATClose=await wire('close/review',closeActor,{companyId:company.id,periodId:issuancePeriod.id,expectedReviewPin:null});
+    assert.equal(bVATClose.invoiceMovement.ar,'275.16');assert.equal(bVATClose.invoiceMovement.vatOutput,'7.08');assert.equal(bVATClose.invoiceMovement.postedVATOutput,1);assert.equal(bVATClose.invoiceMovement.vatInput,'0.00');
+    assert.equal(bVATClose.fullLedgerComplete,false);assert.equal(await db.glJournal.count(),8);assert.equal(await db.auditLog.count({where:{entityType:'GL_OPERATIONAL_INVOICE'}}),5);
+    console.log('ACC05_PROTECTED_AR_VAT_ALLOCATION_NATIVE_PASS');console.log('ACC08_PROTECTED_VAT_MOVEMENT_RECONCILIATION_NATIVE_PASS');
+
 
 
 

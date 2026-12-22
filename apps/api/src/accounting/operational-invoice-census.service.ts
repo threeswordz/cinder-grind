@@ -14,7 +14,7 @@ export async function readInvoiceCensus(tx:Prisma.TransactionClient,a:Authentica
  const [ap,ar,journals]=await Promise.all([
   tx.supplierInvoice.findMany({where:{companyId,state:'APPROVED'},select,orderBy:{id:'asc'},take:1001}),
   tx.clientInvoice.findMany({where:{companyId,state:{in:['APPROVED','ISSUED']}},select,orderBy:{id:'asc'},take:1001}),
-  tx.glJournal.findMany({where:{companyId,OR:[{sourceType:INVOICE_POSTING_SOURCE},{sourceEventKey:{startsWith:'OPERATIONAL_INVOICE:'}}]},orderBy:{id:'asc'},take:1001,include:{lines:{orderBy:{lineNo:'asc'},take:3}}}),
+  tx.glJournal.findMany({where:{companyId,OR:[{sourceType:INVOICE_POSTING_SOURCE},{sourceEventKey:{startsWith:'OPERATIONAL_INVOICE:'}}]},orderBy:{id:'asc'},take:1001,include:{lines:{orderBy:{lineNo:'asc'},take:4}}}),
  ]);
  if(ap.length+ar.length>1000||journals.length>1000||journals.some(j=>j.sourceType!==INVOICE_POSTING_SOURCE||j.lines.some(l=>!accountIds.has(l.accountId))))return hold();
  const [audits,rules,periods]=await Promise.all([
