@@ -7,6 +7,7 @@ import {RequirePermissions} from '../authorization/permissions.decorator';
 import {GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,OperationalGlRuleService} from './operational-gl-persistence';
 import {OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST} from './operational-gl-policy';
 import {OperationalGlPostingService} from './operational-gl-posting.service';
+import {OperationalPaymentHandoffService,OPERATIONAL_PAYMENT_HANDOFF_VIEW} from './operational-payment-handoff.service';
 import {OperationalInvoiceAccrualService} from './operational-invoice-accrual.service';
 import {operationalAccountingCommand,operationalRequestAuthority,type OperationalAccountingOperation} from './operational-accounting-http-contract';
 
@@ -16,7 +17,7 @@ import {operationalAccountingCommand,operationalRequestAuthority,type Operationa
 @Controller('accounting/operational')
 @UseGuards(AuthGuard,PermissionGuard,CsrfGuard)
 export class OperationalAccountingController {
- constructor(private readonly rules:OperationalGlRuleService,private readonly payments:OperationalGlPostingService,private readonly invoices:OperationalInvoiceAccrualService){}
+ constructor(private readonly rules:OperationalGlRuleService,private readonly payments:OperationalGlPostingService,private readonly invoices:OperationalInvoiceAccrualService,private readonly handoff:OperationalPaymentHandoffService){}
  private async execute(req:AuthenticatedRequest,operation:OperationalAccountingOperation,body:unknown){
   try{
    const {auth,credentials}=operationalRequestAuthority(req);
@@ -32,15 +33,17 @@ export class OperationalAccountingController {
     case 'BATCH_POST':return {data:await this.payments.postBatch(auth,c.selections,c.expectedBatchReviewPin,credentials)};
     case 'INVOICE_PREVIEW':return {data:await this.invoices.preview(auth,c.selection)};
     case 'INVOICE_RECHECK':return {data:await this.invoices.recheck(auth,c.selection,c.expectedReviewPin)};
+    case 'HANDOFF_PREVIEW':return {data:await this.handoff.prepare(auth,c.projectId,c.periodId)};
+    case 'HANDOFF_RECHECK':return {data:await this.handoff.recheck(auth,c.projectId,c.periodId,c.expectedSnapshotPin)};
    }
   }catch(error){
    // Never return Prisma statements, raw credentials, source details or arbitrary
    // service errors. Preserve a stable retry/review distinction at the boundary.
    const message=error instanceof Error?error.message:'';
    if(message==='OPERATIONAL_ACCOUNTING_COMMAND_INVALID')throw new UnprocessableEntityException({code:'OPERATIONAL_ACCOUNTING_COMMAND_INVALID'});
-   if(message==='OPERATIONAL_GL_REVIEW_CHANGED'||message==='OPERATIONAL_INVOICE_ACCRUAL_REVIEW_CHANGED')throw new ConflictException({code:'OPERATIONAL_ACCOUNTING_REVIEW_CHANGED'});
+   if(message==='OPERATIONAL_GL_REVIEW_CHANGED'||message==='OPERATIONAL_INVOICE_ACCRUAL_REVIEW_CHANGED'||message==='OPERATIONAL_PAYMENT_HANDOFF_REVIEW_CHANGED')throw new ConflictException({code:'OPERATIONAL_ACCOUNTING_REVIEW_CHANGED'});
    if(message==='OPERATIONAL_ACCOUNTING_AUTHORITY_DENIED'||message==='OPERATIONAL_GL_POSTING_HOLD'||message==='OPERATIONAL_INVOICE_ACCRUAL_HOLD'||
-    message==='OPERATIONAL_GL_POLICY_HOLD'||message.includes('OPERATIONAL_GL_WRITER_HOLD')||
+    message==='OPERATIONAL_GL_POLICY_HOLD'||message==='OPERATIONAL_PAYMENT_HANDOFF_HOLD'||message.includes('OPERATIONAL_GL_WRITER_HOLD')||
     (error instanceof HttpException&&(error.getStatus()===401||error.getStatus()===403||error.getStatus()===404)))
     throw new ForbiddenException({code:'OPERATIONAL_ACCOUNTING_HOLD'});
    throw new InternalServerErrorException({code:'OPERATIONAL_ACCOUNTING_UNAVAILABLE'});
@@ -66,4 +69,10 @@ export class OperationalAccountingController {
  invoicePreview(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_PREVIEW',b);}
  @Post('invoices/recheck') @HttpCode(200) @Header('Cache-Control','private, no-store') @RequirePermissions(OPERATIONAL_GL_PREVIEW)
  invoiceRecheck(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'INVOICE_RECHECK',b);}
+ @Post('payments/handoff/preview') @HttpCode(200) @Header('Cache-Control','private, no-store')
+ @RequirePermissions(OPERATIONAL_PAYMENT_HANDOFF_VIEW,'finance.payment.view','finance.ap.view','finance.ar.view')
+ handoffPreview(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'HANDOFF_PREVIEW',b);}
+ @Post('payments/handoff/recheck') @HttpCode(200) @Header('Cache-Control','private, no-store')
+ @RequirePermissions(OPERATIONAL_PAYMENT_HANDOFF_VIEW,'finance.payment.view','finance.ap.view','finance.ar.view')
+ handoffRecheck(@Req() r:AuthenticatedRequest,@Body() b:unknown){return this.execute(r,'HANDOFF_RECHECK',b);}
 }

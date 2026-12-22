@@ -8,6 +8,7 @@ import {ProjectAccessService} from '../projects/project-access.service';
 import {OperationalAccountingController} from './operational-accounting.controller';
 import {OperationalGlRuleService} from './operational-gl-persistence';
 import {OperationalGlPostingService} from './operational-gl-posting.service';
+import {OperationalPaymentHandoffService} from './operational-payment-handoff.service';
 import {OperationalInvoiceAccrualService} from './operational-invoice-accrual.service';
 
 // Explicit disposable composition. Do not import into AppModule before
@@ -18,6 +19,7 @@ import {OperationalInvoiceAccrualService} from './operational-invoice-accrual.se
  providers:[
   {provide:OperationalGlRuleService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalGlRuleService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalGlPostingService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalGlPostingService(p,a),inject:[PrismaService,ProjectAccessService]},
+  {provide:OperationalPaymentHandoffService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalPaymentHandoffService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalInvoiceAccrualService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalInvoiceAccrualService(p,a),inject:[PrismaService,ProjectAccessService]},
  ],
 })

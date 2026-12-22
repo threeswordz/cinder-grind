@@ -46,19 +46,29 @@ export class OperationalPaymentHandoffService{
         const receipt=matches[0]?.newValues as Record<string,unknown>|null;
         if(matches.length!==1||matches[0]?.actorUserId!==j.actorUserId||!receipt||receipt.sourceEventKey!==j.sourceEventKey||
           receipt.ruleRevisionId!==j.ruleRevisionId||receipt.periodId!==j.periodId||receipt.postingDate!==day(j.postingDate)||
-          receipt.paymentId!==(j.sourceEventKey.slice('OPERATIONAL_PAYMENT:'.length))||typeof receipt.reviewPin!=='string'||typeof receipt.ruleDigest!=='string'||!/^[a-f0-9]{64}$/.test(receipt.ruleDigest))return hold();
+          receipt.paymentId!==(j.sourceEventKey.slice('OPERATIONAL_PAYMENT:'.length))||typeof receipt.reviewPin!=='string'||typeof receipt.ruleDigest!=='string'||!/^[a-f0-9]{64}$/.test(receipt.ruleDigest)||
+          (Object.hasOwn(receipt,'batchReviewPin')&&(typeof receipt.batchReviewPin!=='string'||!/^[a-f0-9]{64}$/.test(receipt.batchReviewPin))))return hold();
         const lines=j.lines.map(l=>{
           if(!['DEBIT','CREDIT'].includes(l.side))return hold();
           accounts.set(l.accountId,l.account);
           return {companyId:l.companyId,projectId:l.projectId,lineNo:l.lineNo,accountId:l.accountId,side:l.side as Side,amount:satangText(l.amountSatang)};
         });
         return {id:j.id,companyId:j.companyId,periodId:j.periodId,eventKey:j.sourceEventKey,sourceType:j.sourceType,date:day(j.postingDate),
-          currency:j.currencyCode,sealed:!!j.sealedAt,ruleRevisionId:j.ruleRevisionId,lines,receiptPin:receipt.reviewPin};
+          currency:j.currencyCode,sealed:!!j.sealedAt,ruleRevisionId:j.ruleRevisionId,lines,receiptPin:receipt.reviewPin,actorUserId:j.actorUserId,
+          batchReviewPin:typeof receipt.batchReviewPin==='string'?receipt.batchReviewPin:null};
       });
       return buildOperationalPaymentHandoff({companyId:a.companyId,projectId,periodId,from:day(period.startDate),through:day(period.endDate),locked:!!period.closedAt},
         payments.map(p=>({id:p.id,companyId:p.companyId,projectId:p.projectId,direction:p.paymentDirection,date:day(p.paymentDate),currency:p.currencyCode,amount:p.amount.toFixed(2),
           kind:p.supplierId&&!p.customerId&&!p.subcontractorId?'AP':p.customerId&&!p.supplierId&&!p.subcontractorId?'AR':'OTHER'})),
         mapped,[...accounts.values()]);
     });
+  }
+  /** Re-read all sources in a fresh single authority transaction, then
+   * require the reviewed snapshot exactly. No write or bank status changes. */
+  async recheck(auth:AuthenticatedUserContext,projectId:string,periodId:string,expectedSnapshotPin:string){
+    if(typeof expectedSnapshotPin!=='string'||!/^[a-f0-9]{64}$/.test(expectedSnapshotPin))return hold();
+    const report=await this.prepare(auth,projectId,periodId);
+    if(report.snapshotPin!==expectedSnapshotPin)throw Error('OPERATIONAL_PAYMENT_HANDOFF_REVIEW_CHANGED');
+    return report;
   }
 }

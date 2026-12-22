@@ -49,3 +49,13 @@ test('invoice commands are preview/recheck only; no invoice posting route contra
  assert.throws(()=>parse(auth,'INVOICE_PREVIEW',{selection:{...invoice,postingAuthorized:true}}),invalid);
  assert.throws(()=>parse(auth,'INVOICE_PREVIEW',{selection:{...invoice,companyId:uuid(9)}}),denied);
 });
+
+test('handoff is exclusively read and exact snapshot recheck in explicit Company/Project/period',()=>{
+ const periodId=uuid(8);
+ assert.deepEqual(parse(auth,'HANDOFF_PREVIEW',{scope,periodId}),{operation:'HANDOFF_PREVIEW',...scope,periodId});
+ assert.equal(parse(auth,'HANDOFF_RECHECK',{scope,periodId,expectedSnapshotPin:reviewPin}).expectedSnapshotPin,reviewPin);
+ assert.throws(()=>parse(auth,'HANDOFF_RECHECK',{scope,periodId,expectedSnapshotPin:'bad'}),invalid);
+ assert.throws(()=>parse(auth,'HANDOFF_PREVIEW',{scope:{...scope,companyId:uuid(9)},periodId}),denied);
+ assert.throws(()=>parse(auth,'HANDOFF_PREVIEW',{scope,periodId,bankSettlementVerified:true}),invalid);
+ assert.throws(()=>parse(auth,'HANDOFF_POST',{scope,periodId,expectedSnapshotPin:reviewPin}),invalid);
+});

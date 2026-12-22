@@ -400,7 +400,9 @@ export async function run() {
     assert.equal(inboundManifest.direction,'INBOUND');
     const selections=[{...selection,paymentId:newPayment.id},{...selection,direction:'INBOUND',paymentId:receiptPayment.id}];
     const handoff=new OperationalPaymentHandoffService(db,app.get(ProjectAccessService));
-    const pending=await handoff.prepare(readActor.auth,a.id,period.id);
+    const handoffCommand={scope:wireScope,periodId:period.id};
+    const pending=await wire('payments/handoff/preview',readActor,handoffCommand);
+    assert.equal(pending.atomicBatchCount,0);
     assert.equal(pending.approvedPaymentCount,3);assert.equal(pending.postedPaymentCount,1);
     assert.equal(pending.totals.notPostedOutbound,'11.01');assert.equal(pending.totals.notPostedInbound,'6.02');
     assert.equal(pending.periodCloseAuthorized,false);assert.equal(pending.paymentCensusComplete,false);
@@ -443,7 +445,22 @@ export async function run() {
     assert.equal(await db.auditLog.count({where:{entityType:'GL_OPERATIONAL_JOURNAL',action:'POST'}}),3);
     console.log('ACC01_OPERATIONAL_ACCOUNTING_HELD_HTTP_NATIVE_PASS');
     console.log('ACC01_OPERATIONAL_GL_AP_AR_BATCH_ATOMIC_NATIVE_PASS');
-    const complete=await handoff.prepare(readActor.auth,a.id,period.id);
+    const complete=await wire('payments/handoff/preview',readActor,handoffCommand);
+    assert.equal(complete.atomicBatchCount,1);
+    assert.equal(complete.batches[0].batchReviewPin,reviewedBatch.batchReviewPin);
+    assert.equal(complete.batches[0].actorUserId,postActor.user.id);
+    assert.equal(complete.batches[0].memberCount,2);
+    assert.equal(complete.batches[0].outbound,'11.01');assert.equal(complete.batches[0].inbound,'6.02');
+    assert.deepEqual(complete.batches[0].members.map(m=>m.paymentId).sort(),selections.map(s=>s.paymentId).sort());
+    assert.equal(complete.batches[0].bankSettlementVerified,false);
+    assert.deepEqual(await wire('payments/handoff/recheck',readActor,{...handoffCommand,expectedSnapshotPin:complete.snapshotPin}),complete);
+    await wire('payments/handoff/recheck',readActor,{...handoffCommand,expectedSnapshotPin:pending.snapshotPin},409);
+    await wire('payments/handoff/preview',postActor,handoffCommand,403);
+    await wire('payments/handoff/preview',wrongProject,handoffCommand,403);
+    await wire('payments/handoff/preview',readActor,{...handoffCommand,bankSettlementVerified:true},422);
+    await wire('payments/handoff/post',readActor,handoffCommand,404);
+    assert.equal(await db.glJournal.count(),3);
+    console.log('ACC04_OPERATIONAL_ATOMIC_BATCH_RECONCILIATION_NATIVE_PASS');
     assert.equal(complete.approvedPaymentCount,3);assert.equal(complete.postedPaymentCount,3);
     assert.equal(complete.totals.notPostedOutbound,'0.00');assert.equal(complete.totals.notPostedInbound,'0.00');
     assert.equal(complete.balance.totalDebit,'41.03');assert.equal(complete.balance.totalCredit,'41.03');
@@ -458,6 +475,18 @@ export async function run() {
     assert.equal(await db.glJournal.count(),3);
     await assert.rejects(db.payment.update({where:{id:winner.id},data:{state:'CANCELLED'}}),/OPERATIONAL_GL_WRITER_HOLD/);
     console.log('ACC01_OPERATIONAL_GL_POSTING_NATIVE_PASS');
+    const {runOperationalRuleBrowser}=await import('./operational-gl-rule-browser.mjs');
+    const browser=await runOperationalRuleBrowser({
+      apiOrigin:'http://127.0.0.1:'+heldApi.getHttpServer().address().port,scope:wireScope,
+      accounts:[debit,credit,receivable].map(({id,companyId,code,name,isActive})=>({id,companyId,code,name,isActive})),
+      maker:splitMaker,checker:splitChecker,viewer:readActor,
+      inspect:revisionId=>rules.review(splitChecker.auth,splitChecker.credentials,a.id,revisionId),
+    });
+    const browserRule=await db.glRuleRevision.findUniqueOrThrow({where:{id:browser.revisionId}});
+    assert.equal(browserRule.ruleCode,'SYN_BROWSER_POLICY');
+    assert.equal(await db.glRuleRevision.count({where:{companyId:company.id,ruleCode:'SYN_BROWSER_POLICY'}}),1);
+    assert.equal(await db.glJournal.count(),3);
+
 
 
   } finally { try { if(heldApi)await heldApi.close(); } finally { await app.close(); } }

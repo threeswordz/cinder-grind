@@ -9,7 +9,7 @@ const hook=registerHooks({resolve(specifier,context,next){
 }});
 const {buildOperationalPaymentHandoff:handoff}=await import('./operational-payment-handoff.ts');
 hook.deregister();
-import {PAYMENT_POSTING_SOURCE} from './operational-gl-policy.ts';
+import {PAYMENT_POSTING_SOURCE,operationalPostingBatchPin} from './operational-gl-policy.ts';
 const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
 const scope={companyId:id(1),projectId:id(2),periodId:id(3),from:'2026-01-01',through:'2026-01-31',locked:false};
 const p={id:id(4),companyId:scope.companyId,projectId:scope.projectId,date:'2026-01-02',currency:'THB',direction:'OUTBOUND',kind:'AP',amount:'90071992547409.91'};
@@ -17,7 +17,7 @@ const receipt={...p,id:id(5),kind:'AR',direction:'INBOUND',amount:'6.02'};
 const other={...p,id:id(6),kind:'OTHER',amount:'1.03'};
 const account=(n,accountType)=>({id:id(n),companyId:scope.companyId,code:'ACCOUNT-'+n,name:'Account '+n,accountType});
 const accounts=[account(7,'EXPENSE'),account(8,'ASSET'),account(9,'REVENUE')];
-const posting=(payment,n,debit,credit)=>({id:id(n),companyId:scope.companyId,periodId:scope.periodId,eventKey:'OPERATIONAL_PAYMENT:'+payment.id,sourceType:PAYMENT_POSTING_SOURCE,date:payment.date,currency:'THB',sealed:true,ruleRevisionId:id(20),receiptPin:'a'.repeat(64),lines:[debit,credit].map((accountId,i)=>({accountId,companyId:scope.companyId,projectId:scope.projectId,lineNo:i+1,side:i?'CREDIT':'DEBIT',amount:payment.amount}))});
+const posting=(payment,n,debit,credit)=>({id:id(n),companyId:scope.companyId,periodId:scope.periodId,eventKey:'OPERATIONAL_PAYMENT:'+payment.id,sourceType:PAYMENT_POSTING_SOURCE,date:payment.date,currency:'THB',sealed:true,ruleRevisionId:id(20),receiptPin:'a'.repeat(64),actorUserId:id(30),batchReviewPin:null,lines:[debit,credit].map((accountId,i)=>({accountId,companyId:scope.companyId,projectId:scope.projectId,lineNo:i+1,side:i?'CREDIT':'DEBIT',amount:payment.amount}))});
 const j=posting(p,10,accounts[0].id,accounts[1].id),k=posting(receipt,11,accounts[1].id,accounts[2].id);
 test('approved payment census ties exact satang to sealed GL and separates unsupported and unposted',()=>{
  const report=handoff(scope,[p,receipt,other],[j],accounts);
@@ -42,4 +42,21 @@ test('cross scope, time, duplicate, unsealed, orphan, bad receipt, mixed Project
 });
 test('empty period is explicit zero movements but never authorization',()=>{
  const report=handoff(scope,[],[],[]);assert.equal(report.balance.totalDebit,'0.00');assert.equal(report.profitLoss.netIncomeMovement,'0.00');assert.equal(report.periodCloseAuthorized,false);
+});
+
+test('complete atomic settlement batch reconciles its canonical review receipt, actor and exact amounts',()=>{
+ const batchPin=operationalPostingBatchPin([
+  {selection:{companyId:scope.companyId,projectId:scope.projectId,paymentId:p.id,direction:p.direction},reviewPin:j.receiptPin,periodId:scope.periodId},
+  {selection:{companyId:scope.companyId,projectId:scope.projectId,paymentId:receipt.id,direction:receipt.direction},reviewPin:k.receiptPin,periodId:scope.periodId},
+ ]);
+ const left={...j,batchReviewPin:batchPin},right={...k,batchReviewPin:batchPin};
+ const report=handoff(scope,[receipt,p],[right,left],accounts);
+ assert.equal(report.atomicBatchCount,1);assert.equal(report.batches[0].batchReviewPin,batchPin);
+ assert.equal(report.batches[0].inbound,'6.02');assert.equal(report.batches[0].outbound,p.amount);
+ assert.deepEqual(report.batches[0].members.map(r=>r.paymentId),[p.id,receipt.id]);
+ assert.equal(report.batches[0].bankSettlementVerified,false);
+ assert.equal(report.snapshotPin,handoff(scope,[p,receipt],[left,right],[...accounts].reverse()).snapshotPin);
+ assert.notEqual(report.snapshotPin,handoff(scope,[p,receipt],[j,k],accounts).snapshotPin);
+ for(const bad of [[left],[left,k],[left,{...right,actorUserId:id(99)}],[left,{...right,receiptPin:'b'.repeat(64)}],[left,{...right,batchReviewPin:'f'.repeat(64)}]])
+   assert.throws(()=>handoff(scope,[p,receipt],bad,accounts),/HOLD/);
 });

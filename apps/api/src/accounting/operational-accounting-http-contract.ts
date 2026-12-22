@@ -4,7 +4,7 @@ import {singleCredentialHeader} from '../auth/request-credentials';
 import {pinGlWriterCredentials,pinGlRuleProposal,pinGlRuleListQuery,pinPaymentPostingSelection,pinPaymentPostingBatch,postingUuid,type GlRuleProposal,type GlRuleListQuery,type PaymentPostingSelection} from './operational-gl-policy';
 import {pinInvoiceAccrualCommand,type InvoiceAccrualCommand} from './operational-invoice-accrual';
 
-export type OperationalAccountingOperation='RULE_PREPARE'|'RULE_LIST'|'RULE_REVIEW'|'RULE_APPROVE'|'PAYMENT_PREVIEW'|'PAYMENT_POST'|'BATCH_PREVIEW'|'BATCH_POST'|'INVOICE_PREVIEW'|'INVOICE_RECHECK';
+export type OperationalAccountingOperation='RULE_PREPARE'|'RULE_LIST'|'RULE_REVIEW'|'RULE_APPROVE'|'PAYMENT_PREVIEW'|'PAYMENT_POST'|'BATCH_PREVIEW'|'BATCH_POST'|'INVOICE_PREVIEW'|'INVOICE_RECHECK'|'HANDOFF_PREVIEW'|'HANDOFF_RECHECK';
 const invalid=():never=>{throw Error('OPERATIONAL_ACCOUNTING_COMMAND_INVALID');};
 const denied=():never=>{throw Error('OPERATIONAL_ACCOUNTING_AUTHORITY_DENIED');};
 const fields=(value:unknown,keys:readonly string[]):Record<string,unknown>=>{
@@ -75,6 +75,14 @@ export function operationalAccountingCommand(auth:AuthenticatedUserContext,opera
   case 'INVOICE_RECHECK':{
    const b=fields(raw,['selection','expectedReviewPin']),selection=checked(()=>pinInvoiceAccrualCommand(b.selection as InvoiceAccrualCommand));
    company(auth,selection);return {operation,selection,expectedReviewPin:pin(b.expectedReviewPin)} as const;
+  }
+  case 'HANDOFF_PREVIEW':{
+   const b=fields(raw,['scope','periodId']);
+   return {operation,...scope(auth,b.scope),periodId:id(b.periodId)} as const;
+  }
+  case 'HANDOFF_RECHECK':{
+   const b=fields(raw,['scope','periodId','expectedSnapshotPin']);
+   return {operation,...scope(auth,b.scope),periodId:id(b.periodId),expectedSnapshotPin:pin(b.expectedSnapshotPin)} as const;
   }
   default:return invalid();
  }

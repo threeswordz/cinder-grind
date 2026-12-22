@@ -1,0 +1,129 @@
+// Actual Chromium + held Nest HTTP + real disposable PostgreSQL. No fixture
+// credentials in command line, logs, browser storage, URLs or source files.
+import assert from 'node:assert/strict';
+import {spawn,spawnSync} from 'node:child_process';
+import {mkdtemp,rm,readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+
+export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,checker,viewer,inspect}){
+ assert.ok(process.env.NODE_ENV==='test'&&process.env.ACC_EXPANSION_NATIVE_TEST==='YES'&&process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_ENVIRONMENT==='github-hosted');
+ const target=new URL(apiOrigin);assert.ok(target.protocol==='http:'&&target.hostname==='127.0.0.1'&&target.port&&target.pathname==='/'&&!target.search&&!target.hash&&!target.username&&!target.password);
+ const root=fileURLToPath(new URL('../../apps/web/',import.meta.url)),require=createRequire(path.join(root,'package.json'));
+ const {createServer,transformWithOxc}=await import(pathToFileURL(require.resolve('vite')).href);
+ const chrome=['google-chrome','chromium','chromium-browser'].find(bin=>spawnSync(bin,['--version'],{stdio:'ignore'}).status===0);
+ assert.ok(chrome,'Actual Chromium required for held Accounting proof');
+ const temporary=await mkdtemp(path.join(os.tmpdir(),'erp-held-rule-browser-'));
+ const fixture=await readFile(new URL('./operational-gl-rule-browser-fixture.tsx',import.meta.url),'utf8');
+ let vite,child,ws,seq=0;
+ const pending=new Map(),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+ function send(method,params={}){
+  return new Promise((resolve,reject)=>{
+   const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout '+method));},15000);
+   pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));
+  });
+ }
+ async function evaluate(expression){
+  const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+  if(r.exceptionDetails)throw Error('Held browser fixture evaluation failed');
+  return r.result.value;
+ }
+ const call=(name,...args)=>evaluate('window.__heldRule.'+name+'(...'+JSON.stringify(args)+')');
+ async function until(fn,label,ms=20000){
+  const end=Date.now()+ms;while(Date.now()<end){const v=await fn();if(v)return v;await sleep(80);}
+  throw Error(label);
+ }
+ async function click(kind,label,index=0){
+  const point=await until(()=>call('locationOf',kind,label,index),'Missing clickable '+kind+' '+label);
+  await send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+  await send('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount:1});
+  await send('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',buttons:0,clickCount:1});
+ }
+ const button=(label,index=0)=>click('button',label,index);
+ const seen=text=>until(async()=>(await call('text')).includes(text),'Missing rendered '+text);
+ async function select(label,value){
+  await evaluate('window.__heldRule.activeLabel='+JSON.stringify(label));
+  await click('select',label);await click('option',value);
+  await until(async()=>await call('selectText',label)===value,'Select readback '+label);
+ }
+ async function field(label,value){
+  await until(()=>call('locationOf','field',label),'Missing field '+label);
+  await call('setField',label,value);
+  await until(async()=>await call('fieldValue',label)===value,'Field readback '+label);
+ }
+ const pathPrefix='/api/v1/accounting/operational/rules/';
+ try{
+  vite=await createServer({root,configFile:false,define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api/v1')},
+   optimizeDeps:{include:['react','react-dom/client','react/jsx-runtime','@mui/material','@emotion/react','@emotion/styled']},
+   server:{host:'127.0.0.1',port:0,hmr:false,proxy:{
+    '^/api/v1/accounting/operational/rules/(prepare|list|review|approve)$':{target:target.origin,rewrite:p=>p.slice('/api/v1'.length)}
+   }},plugins:[{
+    name:'held-operational-rule-fixture',
+    configureServer(server){server.middlewares.use((req,res,next)=>{
+     if(req.url!=='/__held-rule')return next();
+     res.setHeader('Content-Type','text/html');res.setHeader('Cache-Control','no-store');
+     res.end('<!doctype html><html><body><div id="root"></div><script type="module" src="/__held-rule.tsx"></script></body></html>');
+    });},
+    resolveId(id){if(id==='/__held-rule.tsx')return '\0held-rule.tsx';},
+    async load(id){if(id==='\0held-rule.tsx')return transformWithOxc(fixture,path.join(root,'__held-rule.tsx'),{lang:'tsx',jsx:{runtime:'automatic'}});}
+   }]});
+  await vite.listen();
+  const address=vite.httpServer.address();assert.ok(address&&typeof address==='object');
+  const url='http://127.0.0.1:'+address.port+'/__held-rule';
+  child=spawn(chrome,['--headless','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--no-proxy-server','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+temporary,'--window-size=1280,1000','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','ignore']});
+  let port;
+  for(let i=0;i<150;i++){if(child.exitCode!==null)throw Error('Chromium exited');try{port=Number((await readFile(path.join(temporary,'DevToolsActivePort'),'utf8')).split('\n')[0]);if(port>0)break;}catch{}await sleep(100);}
+  assert.ok(port,'Missing owned Chromium debugger');
+  const targets=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json(),page=targets.find(t=>t.type==='page');
+  assert.ok(page?.webSocketDebuggerUrl,'Missing owned Chromium page');
+  ws=new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true});});
+  ws.addEventListener('message',event=>{const m=JSON.parse(event.data);if(m.id){const p=pending.get(m.id);if(!p)return;pending.delete(m.id);clearTimeout(p.timer);if(m.error)p.reject(Error('CDP command rejected'));else p.resolve(m.result);}});
+  await send('Page.enable');await send('Runtime.enable');await send('Network.enable');await send('Page.navigate',{url});
+  await until(()=>evaluate('Boolean(window.__heldRule)'),'Fixture did not mount',30000);
+  async function mount(actor){
+   const installed=await send('Network.setCookie',{url,name:'erp_session',value:actor.credentials.sessionToken,httpOnly:true,sameSite:'Lax',path:'/'});
+   assert.equal(installed.success,true);
+   await call('mount',{...scope,userId:actor.user.id},accounts,actor.auth.permissions,actor.credentials.csrfToken);
+  }
+  const code='SYN_BROWSER_POLICY';
+  await mount(maker);await seen('Prepare rule revision');
+  await field('Rule code',code);await field('Version','1');
+  await select('Payment direction','Outbound payment');
+  await field('Effective from','2026-02-01');await field('Effective through','2026-02-28');
+  await select('Debit account',accounts[0].code+' — '+accounts[0].name);
+  await select('Credit account',accounts[1].code+' — '+accounts[1].name);
+  await call('lose','prepare');await button('Save immutable proposal');
+  await seen('The operation was not confirmed.');await seen('Retry identical command');
+  let calls=await call('commands');
+  const first=calls.find(x=>x.route===pathPrefix+'prepare');
+  assert.equal(first?.status,200);const revisionId=first.body.proposal.revisionId;
+  assert.equal((await inspect(revisionId)).state,'PREPARED');
+  await button('Retry identical command');await seen('Revision '+revisionId+' — PREPARED');
+  calls=(await call('commands')).filter(x=>x.route===pathPrefix+'prepare');assert.equal(calls.length,2);assert.deepEqual(calls[0].body,calls[1].body);
+  await button('Load exact proposal');await seen('The preparer cannot approve this revision.');
+  assert.equal(await call('buttonCount','Approve exact revision'),0);
+  await mount(checker);await seen('Review independent proposal');
+  await until(async()=>await call('buttonCount','Save immutable proposal')===0,'Checker unexpectedly has prepare control');
+  await button('Load rule queue');await seen(code+' / v1');
+  const index=await call('queueIndex',code);assert.ok(index>=0,'Exact queued proposal missing');
+  await button('Review exact revision',index);await seen('Prepared by: '+maker.user.id);
+  await field('Independent approval reference','DISPOSABLE_BROWSER_CHECK');
+  await call('lose','approve');await button('Approve exact revision');await seen('The operation was not confirmed.');
+  assert.equal((await inspect(revisionId)).state,'APPROVED');
+  await button('Retry identical command');await seen('Approved revision '+revisionId);
+  calls=(await call('commands')).filter(x=>x.route===pathPrefix+'approve');assert.equal(calls.length,2);assert.equal(calls[0].status,200);assert.equal(calls[1].status,200);assert.deepEqual(calls[0].body,calls[1].body);
+  await select('Rule queue','Approved revisions');await button('Load rule queue');await seen(code+' / v1');
+  await mount(viewer);await until(async()=>!(await call('text')),'No-rule actor retained sensitive content');
+  console.log('ACC01_OPERATIONAL_RULE_BROWSER_HTTP_PG_PASS');
+  return {revisionId};
+ }finally{
+  if(ws)ws.close();
+  for(const item of pending.values())clearTimeout(item.timer);
+  if(child&&child.exitCode===null){child.kill('SIGTERM');for(let i=0;i<30&&child.exitCode===null;i++)await sleep(100);if(child.exitCode===null)child.kill('SIGKILL');}
+  if(vite)await vite.close();
+  await rm(temporary,{recursive:true,force:true});
+ }
+}
