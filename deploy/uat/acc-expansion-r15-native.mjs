@@ -171,9 +171,16 @@ export async function run() {
     // canonical Payment writer (not the disposable GL service). Existing
     // read-only checks above completed before creating these liabilities.
     const payments=app.get(PaymentService);
+    const {OperationalGlPostingService}=require('./dist/accounting/operational-gl-posting.service.js');
+    const {OperationalGlPolicyRegistry,OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,PAYMENT_POSTING_SOURCE,paymentPolicyEvidenceReference}=require('./dist/accounting/operational-gl-policy.js');
+    const {ProjectAccessService}=require('./dist/projects/project-access.service.js');
+    const {AuditService}=require('./dist/audit/audit.service.js');
+    // Disposable isolated DB only: never seed real permission or posting grants.
+    for(const permissionCode of [OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST])
+      await db.permission.create({data:{permissionCode,moduleCode:'SYNTHETIC_ACCOUNTING'}});
     const splitMaker=await actor(company,'splitmaker','SYN_SPLIT_MAKER',[
       apView,'finance.supplier_invoice.create','finance.supplier_invoice.submit',
-      'finance.payment.view','finance.payment.create','finance.payment.edit','finance.payment.submit',
+      'finance.payment.view','finance.payment.create','finance.payment.edit','finance.payment.submit','finance.ap.view',OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,
     ],[a]);
     const splitChecker=await actor(company,'splitchecker','FINANCE_MANAGER',[
       'finance.payment.view','finance.payment.approve','finance.ap.view',
@@ -215,6 +222,54 @@ export async function run() {
     for(const row of balances){assert.equal(row.allocatedAmount.toFixed(2),'12.00');assert.equal(row.outstandingAmount.toFixed(2),'8.00');}
     assert.equal(await db.glJournal.count(),0);
     console.log('ACC04_SPLIT_ALLOCATION_CONCURRENCY_NATIVE_PASS');
+    // Actual canonical GL journal writer, explicit test policy, source Payment
+    // maker/checker approval and unmounted operational service (no real grants).
+    const postActor=await actor(company,'glposter','SYN_GL_POSTER',['finance.payment.view','finance.ap.view',OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST],[a]);
+    const readActor=await actor(company,'glreader','SYN_GL_READER',['finance.payment.view','finance.ap.view',OPERATIONAL_GL_PREVIEW],[a]);
+    const wrongProject=await actor(company,'gloutside','SYN_GL_OUTSIDE',['finance.payment.view','finance.ap.view',OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST],[b]);
+    const debit=await db.glAccount.create({data:{companyId:company.id,code:'SYN-AP',name:'Disposable AP',accountType:'LIABILITY'}});
+    const credit=await db.glAccount.create({data:{companyId:company.id,code:'SYN-CASH',name:'Disposable cash mapping',accountType:'ASSET'}});
+    const period=await db.glPeriod.create({data:{companyId:company.id,startDate:new Date('2026-01-01'),endDate:new Date('2026-01-31')}});
+    const manifest={companyId:company.id,projectId:a.id,direction:'OUTBOUND',revisionId:randomUUID(),ruleCode:'SYN_PAYMENT_POLICY',version:1,
+      sourceEvent:'APPROVED_PAYMENT',dateBasis:'PAYMENT_DATE',effectiveFrom:'2026-01-01',effectiveThrough:'2026-01-31',
+      debitAccountId:debit.id,creditAccountId:credit.id,preparedByUserId:splitMaker.user.id,approvedByUserId:splitChecker.user.id,
+      approvalReference:'DISPOSABLE_NATIVE_GL_POLICY_ONLY',approvedAt:new Date().toISOString()};
+    const selection={companyId:company.id,projectId:a.id,paymentId:winner.id,direction:'OUTBOUND'};
+    const engine=rules=>new OperationalGlPostingService(db,app.get(ProjectAccessService),app.get(AuditService),new OperationalGlPolicyRegistry(rules));
+    await assert.rejects(engine([]).preview(postActor.auth,selection),/OPERATIONAL_GL_POLICY_HOLD/);
+    const configured=engine([manifest]);
+    await assert.rejects(configured.preview(postActor.auth,selection),/OPERATIONAL_GL_POSTING_HOLD/);
+    await db.glRuleRevision.create({data:{id:manifest.revisionId,companyId:company.id,ruleCode:manifest.ruleCode,version:manifest.version,
+      sourceType:PAYMENT_POSTING_SOURCE,evidenceReference:paymentPolicyEvidenceReference(manifest)}});
+    await assert.rejects(engine([{...manifest,approvalReference:'unapproved changed mapping evidence'}]).preview(postActor.auth,selection),/OPERATIONAL_GL_POSTING_HOLD/);
+    const preview=await configured.preview(readActor.auth,selection);
+    assert.equal(preview.state,'READY_FOR_REVIEW');assert.equal(preview.journalPosted,false);
+    assert.equal(preview.bankSettlementVerified,false);assert.equal(preview.periodId,period.id);
+    assert.equal(preview.totalDebit,'24.00');assert.equal(preview.totalCredit,'24.00');
+    assert.deepEqual(preview.lines,[{accountId:debit.id,projectId:a.id,side:'DEBIT',amount:'24.00'},{accountId:credit.id,projectId:a.id,side:'CREDIT',amount:'24.00'}]);
+    assert.equal(preview.allocationPins.length,2);
+    await assert.rejects(configured.post(readActor.auth,selection,preview.reviewPin),/OPERATIONAL_GL_POSTING_HOLD/);
+    await assert.rejects(configured.post(splitMaker.auth,selection,preview.reviewPin),/OPERATIONAL_GL_POSTING_HOLD/);
+    await assert.rejects(configured.post(wrongProject.auth,selection,preview.reviewPin),denied('PROJECT_ACCESS_DENIED'));
+    await assert.rejects(configured.post(foreignReader.auth,selection,preview.reviewPin),/OPERATIONAL_GL_POSTING_HOLD/);
+    await assert.rejects(configured.post(postActor.auth,selection,'0'.repeat(64)),/OPERATIONAL_GL_REVIEW_CHANGED/);
+    assert.equal(await db.glJournal.count(),0);
+    const posted=await configured.post(postActor.auth,selection,preview.reviewPin);
+    assert.equal(posted.state,'POSTED');assert.equal(posted.bankSettlementVerified,false);
+    const journal=await db.glJournal.findUniqueOrThrow({where:{id:posted.journalId},include:{lines:{orderBy:{lineNo:'asc'}}}});
+    assert.ok(journal.sealedAt);assert.equal(journal.sourceEventKey,'OPERATIONAL_PAYMENT:'+winner.id);
+    assert.equal(journal.actorUserId,postActor.user.id);assert.equal(journal.ruleRevisionId,manifest.revisionId);
+    assert.deepEqual(journal.lines.map(line=>[line.accountId,line.projectId,line.side,line.amountSatang]),[[debit.id,a.id,'DEBIT',2400n],[credit.id,a.id,'CREDIT',2400n]]);
+    assert.equal((await configured.post(postActor.auth,selection,preview.reviewPin)).state,'REPLAYED');
+    assert.equal(await db.glJournal.count(),1);
+    assert.equal(await db.auditLog.count({where:{entityType:'GL_OPERATIONAL_JOURNAL',entityId:journal.id,action:'POST'}}),1);
+    await assert.rejects(db.glJournalLine.update({where:{id:journal.lines[0].id},data:{amountSatang:2401n}}),/GL_IMMUTABLE/);
+    await db.glPeriod.update({where:{id:period.id},data:{closedAt:new Date()}});
+    assert.equal((await configured.post(postActor.auth,selection,preview.reviewPin)).state,'REPLAYED');
+    await assert.rejects(configured.preview(postActor.auth,selection),/OPERATIONAL_GL_POSTING_HOLD/);
+    assert.equal(await db.glJournal.count(),1);
+    console.log('ACC01_OPERATIONAL_GL_POSTING_NATIVE_PASS');
+
 
   } finally { await app.close(); }
   console.log('ACC_EXPANSION_R15_NATIVE_PASS');

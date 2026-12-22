@@ -824,8 +824,8 @@ const successorReviewBlobs = {
   'apps/api/src/accounting/reviewed-journal-draft-save.ts': 'ca561d6c44c169ae66f3e0d4f78e03a5bcaa4970',
   'apps/api/src/accounting/settlement-batch-command.ts': 'a0339ca31b21ceb19601bdd7bcdf7dcccf80f6c3',
   'apps/api/src/accounting/settlement-draft-preview.test.mjs': '7f6e46911a42a65b2d0b5a5fe50f9693180d7d57',
-  'apps/api/src/accounting/settlement-draft-preview.ts': 'cadd1a34c5f29d18019a72459099c7467de8b84d',
-  'apps/api/src/accounting/settlement-draft-reader.ts': 'b368278be84bf7218b1ad89aea596214701b19bb',
+  'apps/api/src/accounting/settlement-draft-preview.ts': 'dfb196e65d53886346ab3082e0b56e2d5a692908',
+  'apps/api/src/accounting/settlement-draft-reader.ts': '0e25a0d6a63701ad56fe9f985ad0b37d2d7a3bad',
   'apps/api/src/accounting/settlement-ledger-boundary.test.mjs': 'b30d3f0de22fc901be46041774df399d7655a225',
   'apps/api/src/accounting/settlement-ledger-boundary.ts': '33efc0a741c601a87ecb0f3ba851d4e66f6193c5',
   'apps/api/src/accounting/synthetic-ledger.service.ts': '8dde80a1c5f09c6cfaa18ed6dd49cb38e691e9ef',
@@ -955,7 +955,11 @@ const successorReviewBlobs = {
   'apps/web/src/role-ui/payment-split-draft-regression.test.mjs': 'cce4c8f439a5e28ac500a027ec994b8805d0952a',
   'deploy/uat/payment-r15-create-browser-fixture.tsx': '1128b71bcab60fd568a3094245874f6453d8b50f',
   'deploy/uat/payment-r15-create-browser.mjs': '7db5311c869fa2250e87d2ccda778c00e39128d6',
-  'deploy/uat/acc-expansion-r15-native.mjs': '0287e2489d8d8a32fa9b980d5b9af85b8c4b5231',
+  'deploy/uat/acc-expansion-r15-native.mjs': '0fccfafac81df0d78928bdb3bb665a8ac6893f01',
+  'apps/api/src/accounting/operational-gl-policy.test.mjs': '77cc997ba1fff6ab175b412e529a5fa0f45cd181',
+  'apps/api/src/accounting/operational-gl-policy.ts': 'd80cef073bee67164d4813d28b8bd3a26b62ff9e',
+  'apps/api/src/accounting/operational-gl-posting.service.ts': 'f1b9a15ac7c8fa581bfe43011754a18d71c6b087',
+  'apps/web/src/role-ui/operational-gl-regression.test.mjs': 'deb58964f88727bfd3eced6c7c52786c07f748dc',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
