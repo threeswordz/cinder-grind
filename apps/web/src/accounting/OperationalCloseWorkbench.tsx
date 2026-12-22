@@ -35,6 +35,13 @@ function Inner({scope,port}:Props){
    <Typography variant="subtitle1">{review.scope.from} to {review.scope.through} — {review.scope.closedAt?'Recorded locked period':'Open period'}</Typography>
    <Typography>Approved payments: {review.counts.approvedPayments} · Posted: {review.counts.postedPayments} · Unposted: {review.counts.unpostedPayments}</Typography>
    <Typography>Project handoffs: {review.counts.projects} · Reconciled atomic batches: {review.counts.atomicBatches}</Typography>
+   <Typography>Unsupported payments: {review.counts.unsupportedPayments}</Typography>
+   <Typography>Payment inflows / outflows (THB): {review.paymentMovement.inbound} / {review.paymentMovement.outbound}</Typography>
+   {review.projectReviews.map(project=><Paper key={project.projectId} variant="outlined" sx={{p:1}}>
+    <Typography variant="body2" sx={{overflowWrap:'anywhere'}}>Project: {project.projectId}</Typography>
+    <Typography variant="body2">Approved: {project.approvedPayments} · Posted: {project.postedPayments} · Outstanding: {project.approvedPayments-project.postedPayments} · Atomic batches: {project.atomicBatches}</Typography>
+    <Typography variant="caption" sx={{overflowWrap:'anywhere'}}>Project evidence pin: {project.snapshotPin}</Typography>
+   </Paper>)}
    <Typography>Payment movement debits / credits (THB): {review.paymentMovement.totalDebit} / {review.paymentMovement.totalCredit}</Typography>
    <Typography>Other journals: {review.counts.otherJournals} · Unsealed: {review.counts.unsealedJournals} · Unposted drafts: {review.counts.unpostedDrafts}</Typography>
    {review.blockers.map(b=><Alert severity="warning" key={b}>{captions[b]}</Alert>)}
