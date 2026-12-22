@@ -35,3 +35,9 @@ test('strict review command never accepts authorization, identity or malformed p
  assert.deepEqual(closeCommand(cmd),cmd);
  for(const raw of [{...cmd,lock:true},{...cmd,expectedReviewPin:'x'},{...cmd,companyId:'foreign'},{}])assert.throws(()=>closeCommand(raw),/INVALID/);
 });
+
+test('close rejects inconsistent handoff counts and noncanonical or orphan movements',()=>{
+ for(const changed of [{...h,approvedPaymentCount:2},{...h,postedPaymentCount:0},{...h,atomicBatchCount:-1},{...h,atomicBatchCount:2},{...h,totals:{...h.totals,postedInbound:'1.2'}},{...h,totals:{...h.totals,postedInbound:'-1.00'}}])
+  assert.throws(()=>close(scope,[p],[j],[changed],0,'facts'),/HOLD/);
+ assert.throws(()=>close(scope,[q],[],[{...k,totals:{...k.totals,postedInbound:'1.00'}}],0,'facts'),/HOLD/);
+});
