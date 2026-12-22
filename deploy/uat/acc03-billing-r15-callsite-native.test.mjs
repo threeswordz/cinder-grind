@@ -49,6 +49,28 @@ async function verifyConsumerIntegrity({db,f,require,access,audit,confirmation,i
  assert.ok(csv.includes('90071992547409.94,0.00,90071992547409.94'));
  assert.ok(!csv.includes(selected.snapshotHash));
  assert.equal((await payments.options(f.auth,f.project.id)).clientInvoices[0].id,f.invoice.id);
+ // The operational accrual source must read the real confirmed issuance,
+ // not legacy invoice approval or any inferred accounting rule. Grant the
+ // preview capability only inside this fresh owned disposable database.
+ const {OperationalInvoiceAccrualService}=require('./dist/accounting/operational-invoice-accrual.service.js');
+ const previewPermission=await db.permission.create({data:{permissionCode:'accounting.operational.preview',moduleCode:'SYNTHETIC_ACCOUNTING'}});
+ const readerRole=await db.role.findFirstOrThrow({where:{companyId:f.company.id,roleCode:'MANAGEMENT'}});
+ await db.rolePermission.create({data:{roleId:readerRole.id,permissionId:previewPermission.id}});
+ const accrualAuth={...f.auth,permissions:[...f.auth.permissions,previewPermission.permissionCode]};
+ const debit=await db.glAccount.create({data:{companyId:f.company.id,code:'SYN-AR-REVIEW',name:'Proposed receivable',accountType:'ASSET'}});
+ const credit=await db.glAccount.create({data:{companyId:f.company.id,code:'SYN-REVENUE-REVIEW',name:'Proposed revenue',accountType:'REVENUE'}});
+ const period=await db.glPeriod.create({data:{companyId:f.company.id,startDate:date('2026-12-01'),endDate:date('2026-12-31')}});
+ const accrual=new OperationalInvoiceAccrualService(db,access);
+ const accrualCommand={companyId:f.company.id,projectId:f.project.id,invoiceId:f.invoice.id,kind:'AR',periodId:period.id,
+  proposedPostingDate:'2026-12-03',debitAccountId:debit.id,creditAccountId:credit.id};
+ const accrualReview=await accrual.preview(accrualAuth,accrualCommand);
+ assert.equal(accrualReview.invoiceTotal,'90071992547409.94');assert.equal(accrualReview.sourceAuthorization,'AR_CONFIRMED_ISSUANCE');
+ assert.equal(accrualReview.totalDebit,accrualReview.totalCredit);assert.equal(accrualReview.journalPosted,false);
+ assert.deepEqual(await accrual.recheck(accrualAuth,accrualCommand,accrualReview.reviewPin),accrualReview);
+ await assert.rejects(accrual.preview(f.auth,accrualCommand),/ACC_EXPANSION_READ_DENIED/);
+ await assert.rejects(accrual.preview(accrualAuth,{...accrualCommand,projectId:f.unassigned.id}),invalid('PROJECT_ACCESS_DENIED'));
+ assert.equal(await db.glJournal.count(),0);
+ console.log('ACC03_OPERATIONAL_AR_ACCRUAL_REVIEW_NATIVE_PASS');
  const taxSelection={fixture:'DISPOSABLE_TAX_SOURCE_ONLY',companyId:f.company.id,projectId:f.project.id,
   sourceKind:'CLIENT_INVOICE',sourceId:f.invoice.id};
  const readTax=()=>readSyntheticTaxSource(db,access,f.auth,taxSelection);
@@ -111,6 +133,7 @@ async function verifyConsumerIntegrity({db,f,require,access,audit,confirmation,i
  const beforeExports=await exportCount();
  await assert.rejects(ar.accountsReceivable(f.auth,f.project.id),invalid('AR_ISSUANCE_INTEGRITY_HOLD'));
  await assert.rejects(readTax(),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+ await assert.rejects(accrual.recheck(accrualAuth,accrualCommand,accrualReview.reviewPin),/OPERATIONAL_INVOICE_ACCRUAL_HOLD/);
  await assert.rejects(ar.exportAccountsReceivable(context,f.project.id),invalid('AR_ISSUANCE_INTEGRITY_HOLD'));
  assert.equal(await exportCount(),beforeExports);
  await assert.rejects(payments.options(f.auth,f.project.id),invalid('PAYMENT_CLIENT_TARGET_INVALID'));

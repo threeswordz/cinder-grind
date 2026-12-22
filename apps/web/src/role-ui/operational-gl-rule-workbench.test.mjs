@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {ruleFieldErrors,pinRuleProposal,pinRuleApproval,validateRuleReview,validateRuleReceipt,validateRuleApproval,ruleCapabilities,blankRuleFields} from '../accounting/operational-gl-rule-workbench.ts';
+import {ruleQueueQuery,validateRuleQueue,ruleFieldErrors,pinRuleProposal,pinRuleApproval,validateRuleReview,validateRuleReceipt,validateRuleApproval,ruleCapabilities,blankRuleFields} from '../accounting/operational-gl-rule-workbench.ts';
 const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
 const scope={companyId:id(1),projectId:id(2),userId:id(3)};
 const account=n=>({id:id(n),companyId:scope.companyId,code:'A'+n,name:'Account '+n,isActive:true});
@@ -57,4 +57,23 @@ test('account feedback rejects inactive, foreign and duplicate accounts',()=>{
 test('approval reference boundaries retain independent approval guard',()=>{
  for(const reference of ['', ' padded ', 'x'.repeat(201)])assert.throws(()=>pinRuleApproval(scope,review,accounts,reference),hold);
  assert.equal(pinRuleApproval(scope,review,accounts,'x'.repeat(200)).reference.length,200);
+});
+
+test('review queue uses bounded exact scope pages, never grants approval',()=>{
+ const q={...ruleQueueQuery('PREPARED'),limit:2};
+ const second={...review,revisionId:id(8)};
+ const page=validateRuleQueue(scope,q,{rows:[review,second],nextCursor:id(8)},accounts);
+ assert.deepEqual(page.rows,[review,second]);assert.equal(page.nextCursor,id(8));
+ assert.ok(Object.isFrozen(page.rows));
+ assert.throws(()=>pinRuleApproval(scope,{...page.rows[0],preparedByUserId:scope.userId},accounts,'Evidence'),hold);
+ assert.deepEqual(validateRuleQueue(scope,{...q,state:'APPROVED'},{rows:[{...review,state:'APPROVED'}],nextCursor:null},accounts).rows[0].state,'APPROVED');
+});
+test('queue rejects forged scope, duplicates, reversed cursors and status confusion',()=>{
+ const q={...ruleQueueQuery('PREPARED'),limit:2};
+ for(const result of [
+  {rows:[{...review,companyId:id(9)}],nextCursor:null},{rows:[{...review,projectId:id(9)}],nextCursor:null},
+  {rows:[review,review],nextCursor:null},{rows:[{...review,state:'APPROVED'}],nextCursor:null},
+  {rows:[review],nextCursor:id(6)},{rows:[review,{...review,revisionId:id(8)}],nextCursor:id(9)},
+ ])assert.throws(()=>validateRuleQueue(scope,q,result,accounts),hold);
+ assert.throws(()=>validateRuleQueue(scope,{...q,afterId:id(9)},{rows:[review],nextCursor:null},accounts),hold);
 });

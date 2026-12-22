@@ -68,3 +68,14 @@ Governed 436.5h = 385.5 defined + 51 protected contingency; no retirement. Devel
 
 ## Integrated baseline and next implementation batch
 PR545 DEC053 51016969927 PASS receipt 17530120224. Governed 435h (384+51), development-adjusted 428h (7 provisional). Forward reconciliation c1c307e215dacf64c13b2a66a7caa08bfc360d3b zero file changes, main ancestor. Next: ACC01–04 operational route and invoice posting, bank reconciliation; ACC05 configurable tax evidence and rule approval; HR04/05 payable calculation, checker, payslips and locking; ACC06/07 asset and payroll posting; ACC08 close/handoff. No unapproved policy or live grant; no final release admission. Coordination https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7945007363.
+
+## Batch 6 — scoped operational rule review queue (ACC-01)
+
+- Additive private PostgreSQL review-queue function, bounded state-filtered UUID keyset pages, live credential/Company/Project and existing review permission checks, no table or function grant. Approved history and pending proposals now discoverable without manual revision IDs. The application and unmounted workbench validate ordered pages, reload the exact proposal independently before approval, and clear stale queues on scope/authority changes or successful commands.
+- Focused regression: 9/9 backend policy tests (including 2 queue tests), 10/10 workbench tests (including 2 queue tests). Native fixture covers pagination, approval transition, credential/scope denial and restricted function-only access; exact native execution still required.
+
+## Batch 7 — operational invoice gross-accrual review (ACC-02/03, ACC-01 shared)
+
+- Read-only same-transaction canonical AP approval/action or confirmed AR issuance/audit source, exact item population and satang totals, active same-Company accounts and one open period. Explicit proposed date and debit/credit accounts; deterministic economic event and review fingerprint; stale evidence and existing-event holds.
+- 5/5 source contract tests; AP actual-source and AR selected-confirmation-corruption scenarios registered in existing affected native stages. 28/28 combined local Accounting/workbench contract tests including prior payment/handoff regressions.
+- This is a proposed balanced gross journal only: no actual invoice journal, approved recognition date/account mapping, tax treatment, historical legacy AR recognition, settlement, protected invoice writer, route/public activation or grant. Approvals and policy decisions remain outstanding. No governed forecast credit until exact release evidence; record development estimates separately in the canonical overlay.

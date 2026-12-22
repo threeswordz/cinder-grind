@@ -242,6 +242,15 @@ export async function run() {
     assert.equal(prepared.state,'PREPARED');
     assert.deepEqual(await rules.prepare(splitMaker.auth,splitMaker.credentials,a.id,proposal),prepared);
     await assert.rejects(rules.prepare(splitMaker.auth,splitMaker.credentials,a.id,{...proposal,creditAccountId:randomUUID()}),/OPERATIONAL_GL_WRITER_HOLD/);
+    const queueQuery={state:'PREPARED',afterId:null,limit:1};
+    const initialQueue=await rules.list(splitChecker.auth,splitChecker.credentials,a.id,queueQuery);
+    assert.equal(initialQueue.rows.length,1);
+    assert.equal(initialQueue.rows[0].revisionId,proposal.revisionId);
+    assert.equal(initialQueue.rows[0].proposalPin,prepared.proposalPin);
+    assert.equal(initialQueue.nextCursor,null);
+    await assert.rejects(rules.list(postActor.auth,postActor.credentials,a.id,queueQuery),/OPERATIONAL_GL_WRITER_HOLD/);
+    await assert.rejects(rules.list(splitChecker.auth,splitMaker.credentials,a.id,queueQuery),/OPERATIONAL_GL_WRITER_HOLD/);
+    await assert.rejects(rules.list(splitChecker.auth,splitChecker.credentials,b.id,queueQuery),denied('PROJECT_ACCESS_DENIED'));
     const review=await rules.review(splitChecker.auth,splitChecker.credentials,a.id,proposal.revisionId);
     assert.equal(review.proposalPin,prepared.proposalPin);assert.equal(review.debitAccountId,debit.id);
     await assert.rejects(rules.approve(splitMaker.auth,splitMaker.credentials,a.id,proposal.revisionId,prepared.proposalPin,'Disposable self-check'),/OPERATIONAL_GL_WRITER_HOLD/);
@@ -259,6 +268,17 @@ export async function run() {
     await assert.rejects(rules.approve(splitChecker.auth,splitChecker.credentials,a.id,proposal.revisionId,prepared.proposalPin,'changed'),/OPERATIONAL_GL_WRITER_HOLD/);
     const overlapping={...proposal,revisionId:randomUUID(),version:2};
     const overlap=await rules.prepare(splitMaker.auth,splitMaker.credentials,a.id,overlapping);
+    const secondPending={...overlapping,revisionId:randomUUID(),version:3};
+    await rules.prepare(splitMaker.auth,splitMaker.credentials,a.id,secondPending);
+    const page1=await rules.list(splitChecker.auth,splitChecker.credentials,a.id,queueQuery);
+    assert.equal(page1.rows.length,1);assert.equal(page1.nextCursor,page1.rows[0].revisionId);
+    const page2=await rules.list(splitChecker.auth,splitChecker.credentials,a.id,{...queueQuery,afterId:page1.nextCursor});
+    assert.equal(page2.rows.length,1);assert.equal(page2.nextCursor,null);
+    assert.deepEqual([page1.rows[0].revisionId,page2.rows[0].revisionId],[overlapping.revisionId,secondPending.revisionId].sort());
+    const approvedQueue=await rules.list(splitChecker.auth,splitChecker.credentials,a.id,{...queueQuery,state:'APPROVED'});
+    assert.deepEqual(approvedQueue.rows.map(r=>r.revisionId),[proposal.revisionId]);
+    console.log('ACC01_SCOPED_RULE_REVIEW_QUEUE_NATIVE_PASS');
+
     await assert.rejects(rules.approve(splitChecker.auth,splitChecker.credentials,a.id,overlapping.revisionId,overlap.proposalPin,reference),/OPERATIONAL_GL_WRITER_HOLD/);
     await assert.rejects(db.glJournal.create({data:{companyId:company.id,periodId:period.id,ruleRevisionId:manifest.revisionId,sourceEventKey:'OPERATIONAL_PAYMENT:'+winner.id,sourceType:PAYMENT_POSTING_SOURCE,postingDate:new Date('2026-01-02'),actorUserId:postActor.user.id}}),/OPERATIONAL_GL_WRITER_HOLD/);
     // Disposable role intentionally receives function execution only for proof.
@@ -267,11 +287,19 @@ export async function run() {
     await db.$executeRawUnsafe('GRANT USAGE ON SCHEMA gl_operational_private TO erp_acc_gl_disposable');
     const perms=await db.$queryRaw`SELECT has_function_privilege('erp_acc_gl_disposable','gl_operational_private.payment_plan(uuid,uuid,uuid,uuid,text,text,uuid,text)','EXECUTE') AS execute,has_table_privilege('erp_acc_gl_disposable','gl_operational_private.rule_proposals','SELECT,INSERT,UPDATE,DELETE') AS direct`;
     assert.deepEqual(perms,[{execute:false,direct:false}]);
+    const queuePrivilege=await db.$queryRaw`SELECT has_function_privilege('erp_acc_gl_disposable','gl_operational_private.list_rule_reviews(uuid,uuid,uuid,uuid,text,text,text,uuid,integer)','EXECUTE') AS execute`;
+    assert.deepEqual(queuePrivilege,[{execute:false}]);
+
     await db.$executeRawUnsafe('GRANT EXECUTE ON FUNCTION gl_operational_private.payment_plan(uuid,uuid,uuid,uuid,text,text,uuid,text), gl_operational_private.append_payment(uuid,uuid,uuid,uuid,text,text,uuid,text,text,text,text,jsonb) TO erp_acc_gl_disposable');
     const asRestricted=async(fn)=>db.$transaction(async tx=>{await tx.$executeRawUnsafe('SET LOCAL ROLE erp_acc_gl_disposable');return fn(tx);},{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
     await assert.rejects(asRestricted(tx=>tx.$queryRawUnsafe('SELECT * FROM gl_operational_private.rule_proposals')),/permission denied/);
     await assert.rejects(asRestricted(tx=>tx.$queryRawUnsafe('SELECT * FROM public.gl_journals')),/permission denied/);
     await assert.rejects(asRestricted(tx=>writer.plan(tx,postActor.auth,splitMaker.credentials,selection)),/OPERATIONAL_GL_WRITER_HOLD/);
+    await db.$executeRawUnsafe('GRANT EXECUTE ON FUNCTION gl_operational_private.list_rule_reviews(uuid,uuid,uuid,uuid,text,text,text,uuid,integer) TO erp_acc_gl_disposable');
+    const restrictedQueue=(auth,c)=>asRestricted(tx=>tx.$queryRaw`SELECT gl_operational_private.list_rule_reviews(${company.id}::uuid,${a.id}::uuid,${auth.userId}::uuid,${auth.sessionId}::uuid,${c.sessionToken},${c.csrfToken},'APPROVED',NULL::uuid,1) AS value`);
+    assert.equal((await restrictedQueue(splitChecker.auth,splitChecker.credentials))[0].value.rows[0].revisionId,proposal.revisionId);
+    await assert.rejects(restrictedQueue(splitChecker.auth,splitMaker.credentials),/OPERATIONAL_GL_WRITER_HOLD/);
+    await assert.rejects(restrictedQueue(postActor.auth,postActor.credentials),/OPERATIONAL_GL_WRITER_HOLD/);
     const protectedPlan=await asRestricted(tx=>writer.plan(tx,postActor.auth,postActor.credentials,selection));
     assert.equal(protectedPlan.policy.revisionId,manifest.revisionId);
     await assert.rejects(asRestricted(tx=>writer.append(tx,postActor.auth,postActor.credentials,selection,'0'.repeat(64),'a'.repeat(64))),/OPERATIONAL_GL_WRITER_HOLD/);
@@ -315,6 +343,23 @@ export async function run() {
     const apInvoice=await finance.createInvoice({auth:splitMaker.auth},a.id,{supplierId:supplier.id,supplierReference:'SYN-GL-BATCH-AP',invoiceDate:new Date('2026-01-03'),createKey:randomUUID(),lines:[{description:'Disposable AP',amount:new Prisma.Decimal('21.01')}]});
     await finance.submit({auth:splitMaker.auth},apInvoice.id,workflow.workflowCode,randomUUID());
     await finance.approve({auth:splitChecker.auth},apInvoice.id,randomUUID(),'Disposable approved liability');
+    // Read-only actual invoice source and proposed gross journal; no invoice
+    // recognition, rules, tax allocation or GL journal creation.
+    const {OperationalInvoiceAccrualService}=require('./dist/accounting/operational-invoice-accrual.service.js');
+    const accrual=new OperationalInvoiceAccrualService(db,app.get(ProjectAccessService));
+    const accrualCommand={companyId:company.id,projectId:a.id,invoiceId:apInvoice.id,kind:'AP',periodId:period.id,
+      proposedPostingDate:'2026-01-03',debitAccountId:credit.id,creditAccountId:debit.id};
+    const beforeAccrual=await db.glJournal.count();
+    const accrued=await accrual.preview(splitMaker.auth,accrualCommand);
+    assert.equal(accrued.invoiceTotal,'21.01');assert.equal(accrued.totalDebit,accrued.totalCredit);
+    assert.equal(accrued.mappingApproved,false);assert.equal(accrued.postingAuthorized,false);assert.equal(accrued.journalPosted,false);
+    assert.deepEqual(await accrual.recheck(splitMaker.auth,accrualCommand,accrued.reviewPin),accrued);
+    await assert.rejects(accrual.recheck(splitMaker.auth,{...accrualCommand,proposedPostingDate:'2026-01-04'},accrued.reviewPin),/OPERATIONAL_INVOICE_ACCRUAL_REVIEW_CHANGED/);
+    await assert.rejects(accrual.preview(splitMaker.auth,{...accrualCommand,projectId:b.id}),denied('PROJECT_ACCESS_DENIED'));
+    await assert.rejects(accrual.preview(splitMaker.auth,{...accrualCommand,invoiceId:arInvoice.id,kind:'AR'}),/OPERATIONAL_INVOICE_ACCRUAL_HOLD/);
+    assert.equal(await db.glJournal.count(),beforeAccrual);
+    console.log('ACC02_OPERATIONAL_AP_ACCRUAL_REVIEW_NATIVE_PASS');
+
     const newPayment=await payments.createAllocated({auth:splitMaker.auth},a.id,{...input,paymentDate:new Date('2026-01-03'),amount:new Prisma.Decimal('11.01'),createKey:randomUUID()},{targetType:'SUPPLIER_INVOICE',targetId:apInvoice.id});
     const receiptPayment=await payments.createAllocated({auth:splitMaker.auth},a.id,{direction:'INBOUND',customerId:a.customerId,paymentDate:new Date('2026-01-03'),amount:new Prisma.Decimal('6.02'),createKey:randomUUID()},{targetType:'CLIENT_INVOICE',targetId:arInvoice.id});
     for(const item of [newPayment,receiptPayment]){

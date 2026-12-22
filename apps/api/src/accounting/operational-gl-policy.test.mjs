@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {OperationalGlPolicyRegistry,paymentPolicyDigest,paymentPolicyEvidenceReference,operationalPostingReviewPin,pinPaymentPostingSelection} from './operational-gl-policy.ts';
+import {OperationalGlPolicyRegistry,paymentPolicyDigest,paymentPolicyEvidenceReference,operationalPostingReviewPin,pinPaymentPostingSelection,pinGlRuleListQuery,pinGlRuleReviewPage} from './operational-gl-policy.ts';
 import {reconcileCanonicalPaymentSettlement,previewSyntheticSettlementDraft} from './settlement-draft-preview.ts';
 const uuid=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
 const selection={companyId:uuid(1),projectId:uuid(2),paymentId:uuid(3),direction:'OUTBOUND'};
@@ -80,4 +80,27 @@ test('persistent rule preparation accepts only configuration fields, never forge
   const creds={sessionToken:'a'.repeat(43),csrfToken:'b'.repeat(43)};
   assert.ok(Object.isFrozen(pinGlWriterCredentials(creds)));
   for(const raw of [{sessionId:uuid(1),csrfTokenHash:'a'.repeat(64)},{...creds,sessionToken:'a'.repeat(64)},{...creds,actorId:uuid(2)}])assert.throws(()=>pinGlWriterCredentials(raw),hold);
+});
+
+const queueQuery={state:'PREPARED',afterId:null,limit:2};
+const queueRow=(n,state='PREPARED')=>({revisionId:uuid(n),ruleCode:'TEST_QUEUE',version:n,direction:'OUTBOUND',effectiveFrom:'2026-01-01',effectiveThrough:'2026-01-31',debitAccountId:rule.debitAccountId,creditAccountId:rule.creditAccountId,companyId:rule.companyId,projectId:rule.projectId,preparedByUserId:rule.preparedByUserId,proposalPin:'a'.repeat(64),state});
+const page=(rows,nextCursor=null)=>({rows,nextCursor});
+test('rule review pages pin bounded deterministic cursor and exact immutable scope',()=>{
+ const q=pinGlRuleListQuery(queueQuery);
+ assert.ok(Object.isFrozen(q));
+ const r=pinGlRuleReviewPage(rule.companyId,rule.projectId,q,page([queueRow(10),queueRow(11)],uuid(11)));
+ assert.deepEqual(r.rows,[queueRow(10),queueRow(11)]);
+ assert.equal(r.nextCursor,uuid(11));assert.ok(Object.isFrozen(r.rows));assert.ok(Object.isFrozen(r.rows[0]));
+ assert.deepEqual(pinGlRuleReviewPage(rule.companyId,rule.projectId,{...q,afterId:uuid(11)},page([queueRow(12)])).rows,[queueRow(12)]);
+ assert.deepEqual(pinGlRuleReviewPage(rule.companyId,rule.projectId,{...q,state:'APPROVED'},page([queueRow(10,'APPROVED')])).rows,[queueRow(10,'APPROVED')]);
+});
+test('rule queue rejects overlong, duplicate, unscoped, stale and malformed pages',()=>{
+ for(const q of [{...queueQuery,limit:0},{...queueQuery,limit:51},{...queueQuery,limit:1.5},{...queueQuery,state:'ALL'},{...queueQuery,afterId:'wrong'},{...queueQuery,companyId:rule.companyId}])assert.throws(()=>pinGlRuleListQuery(q),hold);
+ for(const r of [
+  page([queueRow(10),queueRow(11),queueRow(12)]),page([queueRow(10),queueRow(10)]),page([queueRow(11),queueRow(10)]),
+  page([{...queueRow(10),projectId:uuid(999)}]),page([{...queueRow(10),companyId:uuid(999)}]),
+  page([queueRow(10,'APPROVED')]),page([{...queueRow(10),proposalPin:'bad'}]),
+  page([queueRow(10)],uuid(10)),page([queueRow(10),queueRow(11)],uuid(12)),
+ ])assert.throws(()=>pinGlRuleReviewPage(rule.companyId,rule.projectId,queueQuery,r),hold);
+ assert.throws(()=>pinGlRuleReviewPage(rule.companyId,rule.projectId,{...queueQuery,afterId:uuid(11)},page([queueRow(10)])),hold);
 });

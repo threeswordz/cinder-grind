@@ -1,0 +1,78 @@
+import {createHash} from 'node:crypto';
+import type {Prisma} from '@prisma/client';
+import type {AuthenticatedUserContext} from '../auth/auth.types';
+import type {PrismaService} from '../prisma/prisma.service';
+import type {ProjectAccessService} from '../projects/project-access.service';
+import {accountingReadActor,accountingReadTransaction,pinAccountingAuth} from './acc02-canonical-read-adapter';
+import {readApSourceAudit} from './accounting-source-audit-reader';
+import {readApApprovalActionEvidence} from './acc02-approval-action-evidence';
+import {receivableBasis} from '../finance/client-billing-receivable-contract';
+import {verifiedBillingConfirmationIds} from '../finance/client-billing-selected-confirmation';
+import {OPERATIONAL_GL_PREVIEW} from './operational-gl-policy';
+import {pinInvoiceAccrualCommand,projectInvoiceAccrualReview,verifyInvoiceAccrualReview,type InvoiceAccrualCommand,type InvoiceAccrualSource} from './operational-invoice-accrual';
+
+const hold=():never=>{throw Error('OPERATIONAL_INVOICE_ACCRUAL_HOLD');};
+const digest=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const day=(d:Date)=>d.toISOString().slice(0,10);
+const select={id:true,companyId:true,projectId:true,currencyCode:true,invoiceDate:true,updatedAt:true,state:true,totalAmount:true} as const;
+const itemSelect={id:true,companyId:true,projectId:true,lineNo:true,amount:true,updatedAt:true} as const;
+
+/** Internal read-only review workflow. Customer issuance provenance is checked
+ * using the existing immutable confirmation/audit contract. Legacy AR is held
+ * pending approved opening/recognition policy. No route or grants installed. */
+export class OperationalInvoiceAccrualService{
+ constructor(private readonly prisma:PrismaService,private readonly access:ProjectAccessService){}
+ private async source(tx:Prisma.TransactionClient,cmd:InvoiceAccrualCommand):Promise<InvoiceAccrualSource>{
+  const {companyId,projectId,invoiceId,kind}=cmd;
+  const where={companyId,projectId,id:invoiceId};
+  if(kind==='AP'){
+   const h=await tx.supplierInvoice.findFirst({where,select:{...select,supplierId:true}});
+   if(!h||h.state!=='APPROVED'||h.currencyCode!=='THB')return hold();
+   const allowed=await tx.$queryRaw<{allowed:boolean}[]>`SELECT public.xp_finance_invoice_legacy_allowed(${invoiceId}::uuid,${companyId}::uuid,${projectId}::uuid,${h.supplierId}::uuid) AS allowed`;
+   if(allowed.length!==1||allowed[0]?.allowed!==true)return hold();
+   const audit=await readApSourceAudit(tx,h);
+   const actions=await readApApprovalActionEvidence(tx,companyId,audit);
+   if(audit.status!=='SOURCE_RECORDED'||actions.status!=='TERMINAL_STEP_ACTOR_CORROBORATED'||!audit.approvalInstanceId||!audit.approvedAt||
+     !audit.approvedByUserId||!actions.terminalStepActorActionId)return hold();
+   const items=await tx.supplierInvoiceItem.findMany({where:{companyId,projectId,supplierInvoiceId:invoiceId},select:{...itemSelect,supplierInvoiceId:true,purchaseOrderLineId:true,goodsReceiptItemId:true,wbsId:true,costCodeId:true},orderBy:{lineNo:'asc'},take:1001});
+   return {companyId:h.companyId,projectId:h.projectId,invoiceId:h.id,counterpartyId:h.supplierId,kind,currencyCode:'THB',invoiceDate:day(h.invoiceDate),updatedAt:h.updatedAt.toISOString(),amount:h.totalAmount.toFixed(),
+    authorization:{type:'AP_APPROVAL',sourceId:audit.approvalInstanceId,actionId:actions.terminalStepActorActionId,makerId:audit.creatorUserId,checkerId:audit.approvedByUserId,observedAt:audit.approvedAt,sourceDigest:digest([audit,actions,items.map(i=>[i.id,i.purchaseOrderLineId,i.goodsReceiptItemId,i.wbsId,i.costCodeId])])},
+    items:items.map(i=>({...i,invoiceId:i.supplierInvoiceId,amount:i.amount.toFixed(),updatedAt:i.updatedAt.toISOString()}))};
+  }
+  const h=await tx.clientInvoice.findFirst({where,select:{...select,customerId:true,approvalInstanceId:true,billingIssuances:{take:2,select:{id:true,companyId:true,projectId:true,clientInvoiceId:true,confirmationId:true,issuedByUserId:true,snapshotHash:true,issuedAt:true,confirmation:{select:{id:true,companyId:true,projectId:true,clientInvoiceId:true,confirmedByUserId:true,snapshotHash:true}}}}}});
+  if(!h||h.state!=='ISSUED'||h.currencyCode!=='THB')return hold();
+  const verified=await verifiedBillingConfirmationIds(tx,companyId,projectId,[invoiceId]);
+  const audits=await tx.auditLog.findMany({where:{companyId,entityType:'CLIENT_INVOICE',entityId:invoiceId,action:'BILLING_ISSUED'},take:2,select:{companyId:true,entityType:true,entityId:true,action:true,actorUserId:true,newValues:true}});
+  const issuance=h.billingIssuances[0];
+  if(receivableBasis({...h,billingConfirmationVerified:verified.has(invoiceId),billingIssuanceAudits:audits})!=='CONFIRMED_ISSUED'||!issuance?.confirmation)return hold();
+  const items=await tx.clientInvoiceItem.findMany({where:{companyId,projectId,clientInvoiceId:invoiceId},select:{...itemSelect,clientInvoiceId:true},orderBy:{lineNo:'asc'},take:1001});
+  return {companyId:h.companyId,projectId:h.projectId,invoiceId:h.id,counterpartyId:h.customerId,kind,currencyCode:'THB',invoiceDate:day(h.invoiceDate),updatedAt:h.updatedAt.toISOString(),amount:h.totalAmount.toFixed(),
+   authorization:{type:'AR_CONFIRMED_ISSUANCE',sourceId:issuance.confirmationId,actionId:issuance.id,makerId:issuance.confirmation.confirmedByUserId,checkerId:issuance.issuedByUserId,observedAt:issuance.issuedAt.toISOString(),sourceDigest:digest([issuance.snapshotHash,issuance.id,issuance.confirmationId])},
+   items:items.map(i=>({...i,invoiceId:i.clientInvoiceId,amount:i.amount.toFixed(),updatedAt:i.updatedAt.toISOString()}))};
+ }
+ async preview(request:AuthenticatedUserContext,raw:InvoiceAccrualCommand){
+  const cmd=pinInvoiceAccrualCommand(raw),pinned=pinAccountingAuth(request);
+  if(cmd.companyId!==pinned.companyId)return hold();
+  return accountingReadTransaction(this.prisma,async tx=>{
+   const actor=await accountingReadActor(tx,pinned,OPERATIONAL_GL_PREVIEW);
+   const required=cmd.kind==='AP'?['finance.ap.view','finance.supplier_invoice.view']:['finance.ar.view','finance.client_invoice.view'];
+   if(!required.every(p=>actor.permissions.includes(p)))return hold();
+   await this.access.assertAccess(actor,cmd.projectId,tx);
+   const company=await tx.company.findFirst({where:{id:cmd.companyId,isActive:true,baseCurrencyCode:'THB'},select:{id:true}});
+   if(!company)return hold();
+   const date=new Date(cmd.proposedPostingDate+'T00:00:00.000Z');
+   const periods=await tx.glPeriod.findMany({where:{companyId:cmd.companyId,startDate:{lte:date},endDate:{gte:date}},take:2,select:{id:true,companyId:true,startDate:true,endDate:true,closedAt:true}});
+   const p=periods[0];
+   if(periods.length!==1||!p||p.id!==cmd.periodId||p.closedAt!==null)return hold();
+   const accounts=await tx.glAccount.findMany({where:{companyId:cmd.companyId,id:{in:[cmd.debitAccountId,cmd.creditAccountId]}},select:{id:true,companyId:true,isActive:true,code:true,name:true,accountType:true}});
+   const existing=await tx.glJournal.findUnique({where:{companyId_sourceEventKey:{companyId:cmd.companyId,sourceEventKey:'OPERATIONAL_INVOICE:'+cmd.kind+':'+cmd.invoiceId}},select:{id:true}});
+   if(existing)return hold();
+   const source=await this.source(tx,cmd);
+   return projectInvoiceAccrualReview(cmd,source,{period:{id:p.id,companyId:p.companyId,startDate:day(p.startDate),endDate:day(p.endDate),closed:false},accounts,existingEvent:false});
+  });
+ }
+ async recheck(request:AuthenticatedUserContext,raw:InvoiceAccrualCommand,expectedReviewPin:string){
+  const cmd=pinInvoiceAccrualCommand(raw);
+  return verifyInvoiceAccrualReview(expectedReviewPin,await this.preview(request,cmd));
+ }
+}

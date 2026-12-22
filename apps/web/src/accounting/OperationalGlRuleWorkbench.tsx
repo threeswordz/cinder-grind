@@ -1,12 +1,13 @@
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography} from '@mui/material';
-import {ruleFieldErrors,blankRuleFields,pinRuleApproval,pinRuleProposal,ruleCapabilities,validateRuleApproval,validateRuleReceipt,validateRuleReview,
- type RuleAccount,type RuleApproval,type RuleFields,type RulePolicy,type RuleProposal,type RuleReceipt,type RuleReview,type RuleScope} from './operational-gl-rule-workbench';
+import {ruleFieldErrors,blankRuleFields,pinRuleApproval,pinRuleProposal,ruleCapabilities,validateRuleApproval,validateRuleReceipt,validateRuleReview,ruleQueueQuery,validateRuleQueue,
+ type RuleAccount,type RuleApproval,type RuleFields,type RulePolicy,type RuleProposal,type RuleReceipt,type RuleReview,type RuleScope,type RuleListQuery,type RuleReviewPage} from './operational-gl-rule-workbench';
 
 // Explicitly injected authenticated service port; no invented routes, grants
 // or live wiring. Future route admission must bind identity on the server.
 export type OperationalGlRulePort=Readonly<{
  prepare:(scope:RuleScope,command:RuleProposal)=>Promise<RuleReceipt>;
+ list:(scope:RuleScope,query:RuleListQuery)=>Promise<RuleReviewPage>;
  review:(scope:RuleScope,revisionId:string)=>Promise<RuleReview>;
  approve:(scope:RuleScope,command:RuleApproval)=>Promise<RulePolicy>;
 }>;
@@ -23,6 +24,8 @@ function RuleWorkbenchInner({scope,projectLabel,accounts,permissions,port}:Props
  const capabilities=ruleCapabilities(permissions);
  const [fields,setFields]=useState<RuleFields>(blankRuleFields);
  const [revisionId,setRevisionId]=useState('');
+ const [queueState,setQueueState]=useState<RuleReview['state']>('PREPARED');
+ const [queue,setQueue]=useState<RuleReviewPage|null>(null);
  const [review,setReview]=useState<RuleReview|null>(null);
  const [reference,setReference]=useState('');
  const [receipt,setReceipt]=useState<RuleReceipt|null>(null);
@@ -50,13 +53,22 @@ function RuleWorkbenchInner({scope,projectLabel,accounts,permissions,port}:Props
     if(!mounted.current)return;
     setApproved(result);setReview({...cmd.review,state:'APPROVED'});setReference('');
    }
-   setPending(null);
+   setQueue(null);setPending(null);
   });
  };
- const load=()=>{
-  if(!capabilities.review||pending)return;
+ const loadQueue=(afterId:string|null=null)=>{
+  if(!capabilities.review||pending||lock.current)return;
+  setQueue(null);setReview(null);setApproved(null);setReference('');setRevisionId('');
+  const query=ruleQueueQuery(queueState,afterId);
+  void run(async()=>{const page=validateRuleQueue(scope,query,await port.list(scope,query),accounts);
+   if(mounted.current)setQueue(page);
+  });
+ };
+ const load=(id=revisionId)=>{
+  if(!capabilities.review||pending||lock.current)return;
+  setRevisionId(id);
   setReview(null);setApproved(null);setReference('');
-  void run(async()=>{const verified=validateRuleReview(scope,revisionId,await port.review(scope,revisionId),accounts);
+  void run(async()=>{const verified=validateRuleReview(scope,id,await port.review(scope,id),accounts);
    if(mounted.current)setReview(verified);
   });
  };
@@ -92,8 +104,24 @@ function RuleWorkbenchInner({scope,projectLabel,accounts,permissions,port}:Props
   </Stack></Paper>}
   {capabilities.review&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1.5}>
    <Typography variant="subtitle1">Review independent proposal</Typography>
+   <TextField select label="Rule queue" value={queueState} disabled={blocked} onChange={e=>{
+    setQueueState(e.target.value as RuleReview['state']);setQueue(null);setReview(null);setApproved(null);setReference('');setRevisionId('');
+   }}>
+    <MenuItem value="PREPARED">Awaiting review</MenuItem><MenuItem value="APPROVED">Approved revisions</MenuItem>
+   </TextField>
+   <Button disabled={blocked} onClick={()=>loadQueue()}>Load rule queue</Button>
+   {queue&&<>
+    {!queue.rows.length&&<Typography>No revisions in this page.</Typography>}
+    {queue.rows.map(row=><Paper key={row.revisionId} variant="outlined" sx={{p:1}}>
+     <Typography>{row.ruleCode} / v{row.version} — {row.direction}</Typography>
+     <Typography variant="body2">{row.effectiveFrom} – {row.effectiveThrough}</Typography>
+     <Typography variant="body2">{accountName(row.debitAccountId)} → {accountName(row.creditAccountId)}</Typography>
+     <Button disabled={blocked} onClick={()=>load(row.revisionId)}>Review exact revision</Button>
+    </Paper>)}
+    {queue.nextCursor&&<Button disabled={blocked} onClick={()=>loadQueue(queue.nextCursor)}>Next page</Button>}
+   </>}
    <TextField label="Revision ID" value={revisionId} disabled={blocked} onChange={e=>{setRevisionId(e.target.value);setReview(null);setApproved(null);setReference('');}}/>
-   <Button disabled={blocked||!revisionId.trim()} onClick={load}>Load exact proposal</Button>
+   <Button disabled={blocked||!revisionId.trim()} onClick={()=>load()}>Load exact proposal</Button>
    {review&&<>
     <Typography>{review.ruleCode} / v{review.version} · {review.state}</Typography>
     <Typography>{review.direction} · {review.effectiveFrom} – {review.effectiveThrough}</Typography>

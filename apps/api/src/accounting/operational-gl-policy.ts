@@ -107,3 +107,31 @@ export function pinGlRuleProposal(raw:GlRuleProposal):GlRuleProposal{
     !['INBOUND','OUTBOUND'].includes(raw.direction)||!postingDate(raw.effectiveFrom)||!postingDate(raw.effectiveThrough)||raw.effectiveFrom>raw.effectiveThrough)return fail();
   return Object.freeze({...raw});
 }
+
+export type GlRuleReviewState='PREPARED'|'APPROVED';
+export type GlRuleListQuery=Readonly<{state:GlRuleReviewState;afterId:string|null;limit:number}>;
+export type GlRuleReview=GlRuleProposal&Readonly<{companyId:string;projectId:string;preparedByUserId:string;proposalPin:string;state:GlRuleReviewState}>;
+export type GlRuleReviewPage=Readonly<{rows:readonly GlRuleReview[];nextCursor:string|null}>;
+export function pinGlRuleListQuery(raw:GlRuleListQuery):GlRuleListQuery{
+ if(!shape(raw,['state','afterId','limit'])||!['PREPARED','APPROVED'].includes(raw.state)||
+   (raw.afterId!==null&&!postingUuid(raw.afterId))||!Number.isInteger(raw.limit)||raw.limit<1||raw.limit>50)return fail();
+ return Object.freeze({...raw});
+}
+/** The DB page is scoped, ordered and bounded. Validate the returned wire
+ * contract before exposing it; a cursor never authorizes a proposal. */
+export function pinGlRuleReviewPage(companyId:string,projectId:string,rawQuery:GlRuleListQuery,raw:GlRuleReviewPage):GlRuleReviewPage{
+ const q=pinGlRuleListQuery(rawQuery);
+ if(!postingUuid(companyId)||!postingUuid(projectId)||!shape(raw,['rows','nextCursor'])||
+   !Array.isArray(raw.rows)||raw.rows.length>q.limit)return fail();
+ let last=q.afterId;
+ const rows=raw.rows.map(row=>{
+   if(!shape(row,['revisionId','ruleCode','version','direction','effectiveFrom','effectiveThrough','debitAccountId','creditAccountId','companyId','projectId','preparedByUserId','proposalPin','state'])||
+     row.companyId!==companyId||row.projectId!==projectId||row.state!==q.state||!postingUuid(row.preparedByUserId)||
+     typeof row.proposalPin!=='string'||!/^[a-f0-9]{64}$/.test(row.proposalPin)||(last!==null&&row.revisionId<=last))return fail();
+   const proposal=pinGlRuleProposal({revisionId:row.revisionId,ruleCode:row.ruleCode,version:row.version,direction:row.direction,effectiveFrom:row.effectiveFrom,effectiveThrough:row.effectiveThrough,debitAccountId:row.debitAccountId,creditAccountId:row.creditAccountId});
+   last=proposal.revisionId;
+   return Object.freeze({...proposal,companyId,projectId,preparedByUserId:row.preparedByUserId,proposalPin:row.proposalPin,state:row.state});
+ });
+ if(raw.nextCursor!==null&&(rows.length!==q.limit||!postingUuid(raw.nextCursor)||raw.nextCursor!==last))return fail();
+ return Object.freeze({rows:Object.freeze(rows),nextCursor:raw.nextCursor});
+}

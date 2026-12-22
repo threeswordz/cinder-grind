@@ -74,3 +74,25 @@ export function ruleFieldErrors(scope:RuleScope,fields:RuleFields,accounts:reado
  if(fields.debitAccountId&&fields.debitAccountId===fields.creditAccountId)errors.creditAccountId='Credit and debit accounts must differ.';
  return errors;
 }
+
+export type RuleListQuery=Readonly<{state:RuleReview['state'];afterId:string|null;limit:number}>;
+export type RuleReviewPage=Readonly<{rows:readonly RuleReview[];nextCursor:string|null}>;
+export const ruleQueueQuery=(state:RuleReview['state'],afterId:string|null=null):RuleListQuery=>{
+ if(!['PREPARED','APPROVED'].includes(state)||(afterId!==null&&!uuid(afterId)))return hold();
+ return Object.freeze({state,afterId,limit:20});
+};
+/** Queue summaries never serve as approval evidence. Fetch the exact proposal
+ * again before enabling an independent approval. */
+export function validateRuleQueue(scope:RuleScope,query:RuleListQuery,result:RuleReviewPage,accounts:readonly RuleAccount[]):RuleReviewPage{
+ if(!validScope(scope)||!['PREPARED','APPROVED'].includes(query.state)||(query.afterId!==null&&!uuid(query.afterId))||
+  !Number.isInteger(query.limit)||query.limit<1||query.limit>50||!result||!Array.isArray(result.rows)||result.rows.length>query.limit)return hold();
+ let last=query.afterId;
+ const rows=result.rows.map(row=>{
+  const verified=validateRuleReview(scope,row.revisionId,row,accounts);
+  if(verified.state!==query.state||(last!==null&&verified.revisionId<=last))return hold();
+  last=verified.revisionId;
+  return verified;
+ });
+ if(result.nextCursor!==null&&(!uuid(result.nextCursor)||rows.length!==query.limit||result.nextCursor!==last))return hold();
+ return Object.freeze({rows:Object.freeze(rows),nextCursor:result.nextCursor});
+}

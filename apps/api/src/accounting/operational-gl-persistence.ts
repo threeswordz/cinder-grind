@@ -3,7 +3,7 @@ import type {AuthenticatedUserContext} from '../auth/auth.types';
 import type {PrismaService} from '../prisma/prisma.service';
 import type {ProjectAccessService} from '../projects/project-access.service';
 import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
-import {pinPaymentPostingPolicy,postingUuid,postingDate,pinGlWriterCredentials,pinGlRuleProposal,type GlWriterCredentials,type GlRuleProposal,type PaymentPostingPolicy,type PaymentPostingSelection} from './operational-gl-policy';
+import {pinPaymentPostingPolicy,postingUuid,postingDate,pinGlWriterCredentials,pinGlRuleProposal,pinGlRuleListQuery,pinGlRuleReviewPage,type GlRuleListQuery,type GlRuleReviewPage,type GlWriterCredentials,type GlRuleProposal,type PaymentPostingPolicy,type PaymentPostingSelection} from './operational-gl-policy';
 
 export const GL_RULE_PREPARE='accounting.operational.rule.prepare';
 export const GL_RULE_REVIEW='accounting.operational.rule.review';
@@ -33,6 +33,13 @@ export class OperationalGlRuleService {
     const cmd=pinGlRuleProposal(raw);
     return this.inScope(auth,credentials,projectId,[GL_RULE_PREPARE],async(tx,a,c)=>
       one(await tx.$queryRaw<{value:unknown}[]>`SELECT gl_operational_private.prepare_rule(${a.companyId}::uuid,${projectId}::uuid,${a.userId}::uuid,${a.sessionId}::uuid,${c.sessionToken},${c.csrfToken},${JSON.stringify(cmd)}::jsonb) AS value`));
+  }
+  async list(auth:AuthenticatedUserContext,credentials:GlWriterCredentials,projectId:string,raw:GlRuleListQuery){
+    const cmd=pinGlRuleListQuery(raw);
+    return this.inScope(auth,credentials,projectId,[GL_RULE_REVIEW],async(tx,a,c)=>{
+      const page=one(await tx.$queryRaw<{value:GlRuleReviewPage}[]>`SELECT gl_operational_private.list_rule_reviews(${a.companyId}::uuid,${projectId}::uuid,${a.userId}::uuid,${a.sessionId}::uuid,${c.sessionToken},${c.csrfToken},${cmd.state},${cmd.afterId}::uuid,${cmd.limit}::integer) AS value`);
+      return pinGlRuleReviewPage(a.companyId,projectId,cmd,page);
+    });
   }
   async review(auth:AuthenticatedUserContext,credentials:GlWriterCredentials,projectId:string,revisionId:string){
     if(!postingUuid(revisionId))return hold();
