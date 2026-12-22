@@ -56,3 +56,21 @@ export function validateRuleApproval(scope:RuleScope,review:RuleReview,command:R
   !Number.isFinite(Date.parse(policy.approvedAt))||new Date(policy.approvedAt).toISOString()!==policy.approvedAt)return hold();
  return Object.freeze({...policy});
 }
+
+export function ruleFieldErrors(scope:RuleScope,fields:RuleFields,accounts:readonly RuleAccount[]):Partial<Record<keyof RuleFields,string>>{
+ const selectable=accounts.filter(a=>a.companyId===scope.companyId&&a.isActive);
+ const errors:Partial<Record<keyof RuleFields,string>>={};
+ const validDay=(v:string)=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+ if(!fields.ruleCode||fields.ruleCode!==fields.ruleCode.trim()||fields.ruleCode.length>50)errors.ruleCode='Enter 1–50 characters without surrounding spaces.';
+ if(!/^[1-9][0-9]*$/.test(fields.version)||Number(fields.version)>2147483647)errors.version='Enter a whole number from 1 to 2147483647.';
+ if(fields.direction!=='INBOUND'&&fields.direction!=='OUTBOUND')errors.direction='Select a payment direction.';
+ if(!validDay(fields.effectiveFrom))errors.effectiveFrom='Enter a valid start date.';
+ if(!validDay(fields.effectiveThrough))errors.effectiveThrough='Enter a valid end date.';
+ else if(!errors.effectiveFrom&&fields.effectiveThrough<fields.effectiveFrom)errors.effectiveThrough='End date must not precede start date.';
+ for(const key of ['debitAccountId','creditAccountId'] as const){
+  const id=fields[key];
+  if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)||accounts.filter(a=>a.id===id).length!==1||!selectable.some(a=>a.id===id))errors[key]='Select a unique active account in this company.';
+ }
+ if(fields.debitAccountId&&fields.debitAccountId===fields.creditAccountId)errors.creditAccountId='Credit and debit accounts must differ.';
+ return errors;
+}
