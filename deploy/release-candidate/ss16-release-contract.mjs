@@ -26,8 +26,10 @@ export const ss16EvidenceKeys=Object.freeze(["ss16SourceContract","ss16Historica
 const prefix='migration-aware-ss16-';
 const schemaPath='apps/api/prisma/schema.prisma';
 // Exact private GL SQL successor, no Prisma public schema widening.
-const glOperationalMigration='20261222090000_gl_operational_rule_writer';
-const glOperationalMigrationBlob='a91bde5fdd0551651ad26a1cee3f853a423a6dae';
+const glOperationalMigrationPins=Object.freeze({
+  '20261222090000_gl_operational_rule_writer':'a91bde5fdd0551651ad26a1cee3f853a423a6dae',
+  '20261222091000_gl_operational_trigger_search_path':'e97d7e417e9e700d629e5d5238f43f1fe82c0e55',
+});
 const root='apps/api/prisma/migrations/';
 const blob=bytes=>{const b=Buffer.from(bytes);return createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');};
 const git=args=>execFileSync('git',args,{encoding:'utf8'});
@@ -99,7 +101,7 @@ export function assertSs16SourceTree(candidate,predecessor){
   ...(successor.present?Object.fromEntries(Object.entries(migrationBlobs).map(([name,sha])=>[root+name+'/migration.sql',sha])):{}),
   ...(xpBilling.present?Object.fromEntries(Object.entries(xpBillingMigrationBlobs).map(([name,sha])=>[root+name+'/migration.sql',sha])):{}),
   ...(allowance.present?{[root+allowanceMigration+'/migration.sql']:allowanceMigrationBlob}:{}),
-  ...(Object.hasOwn(current,root+glOperationalMigration+'/migration.sql')?{[root+glOperationalMigration+'/migration.sql']:glOperationalMigrationBlob}:{})};
+  ...(Object.keys(glOperationalMigrationPins).some(name=>Object.hasOwn(current,root+name+'/migration.sql'))?Object.fromEntries(Object.entries(glOperationalMigrationPins).map(([name,sha])=>[root+name+'/migration.sql',sha])):{})};
  const names=Object.keys(current).filter(p=>p.endsWith('/migration.sql')).map(p=>p.split('/').at(-2));
  verifySuccessorSourcePins(names,successor.present);
  verifyXpBillingMigrationSource(names,xpBilling.present);

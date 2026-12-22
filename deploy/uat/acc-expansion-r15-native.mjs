@@ -287,8 +287,9 @@ export async function run() {
     await assert.rejects(configured.post(foreignReader.auth,selection,preview.reviewPin,foreignReader.credentials),/OPERATIONAL_GL_POSTING_HOLD/);
     await assert.rejects(configured.post(postActor.auth,selection,'0'.repeat(64),postActor.credentials),/OPERATIONAL_GL_REVIEW_CHANGED/);
     assert.equal(await db.glJournal.count(),0);
+    const restrictedJournalId=await asRestricted(tx=>writer.append(tx,postActor.auth,postActor.credentials,selection,protectedPlan.sourcePin,preview.reviewPin));
     const posted=await configured.post(postActor.auth,selection,preview.reviewPin,postActor.credentials);
-    assert.equal(posted.state,'POSTED');assert.equal(posted.bankSettlementVerified,false);
+    assert.equal(posted.state,'REPLAYED');assert.equal(posted.journalId,restrictedJournalId);assert.equal(posted.bankSettlementVerified,false);
     const journal=await db.glJournal.findUniqueOrThrow({where:{id:posted.journalId},include:{lines:{orderBy:{lineNo:'asc'}}}});
     assert.ok(journal.sealedAt);assert.equal(journal.sourceEventKey,'OPERATIONAL_PAYMENT:'+winner.id);
     assert.equal(journal.actorUserId,postActor.user.id);assert.equal(journal.ruleRevisionId,manifest.revisionId);
