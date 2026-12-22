@@ -7828,7 +7828,26 @@
         "correction": "Prebundle JSX runtimes and explicit virtual fixture dependencies to prevent startup reload; browser assertions unchanged.",
         "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7933986624"
       },
-      "release": "Exact full CI then independent DEC-022, exact Owner authorization and DEC-053. No staged forecast credit."
+      "release": "Exact full CI then independent DEC-022, exact Owner authorization and DEC-053. No staged forecast credit.",
+      "heldAccountingSuccessor": {
+        "package": "ACC-08",
+        "branch": "v1.4-acc08-reciprocal-close-successor-20261222",
+        "head": "9315e1cb5d3bd2e0804e5a11cd51c549ae2fd518",
+        "tree": "c33f4f49df6a49c71008eb732f98f124e57972cd",
+        "parent": "a8a771129e2b607a992f7a51f9dbebb2a6442888",
+        "scope": "Reciprocal draft/sealed journal identity and duplicate linked journal denial in selected-period close admission; distinct unsealed and null links preserved. Normal web regression registration.",
+        "pathsChangedAgainstParent": 4,
+        "sourcePins": 143,
+        "sourcePinMismatches": 0,
+        "localTests": "17/17 close source/review/receipt PASS; 2/2 new cases red on predecessor then green",
+        "focusedRun": 50952482144,
+        "focusedJob": 157295007201,
+        "focusedStatus": "18/18 PASS",
+        "status": "HELD_PENDING_PR544_GOVERNED_INTEGRATION_AND_FORWARD_RECONCILIATION",
+        "retiredHours": 0,
+        "productionAuthorized": false,
+        "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7934181665"
+      }
     },
     "date": "2026-12-22",
     "timezone": "Asia/Singapore",
