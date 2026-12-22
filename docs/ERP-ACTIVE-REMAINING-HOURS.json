@@ -7797,38 +7797,11 @@
   "governedForecastCheckpoint": {
     "activeIndependentDevelopment": {
       "asOf": "2026-12-22",
-      "status": "CORRECTED_DRAFT_FOCUSED_PASS_FULL_ATTEMPT_2_RUNNING",
-      "forecastHours": 438,
-      "definedWorkHours": 387,
+      "status": "FORWARD_RECONCILED_CONSOLIDATED_DEVELOPMENT_REGISTERED",
+      "forecastHours": 436.5,
+      "definedWorkHours": 385.5,
       "preservedContingencyHours": 51,
       "retiredHours": 0,
-      "candidate": {
-        "pr": 544,
-        "branch": "v1.4-xp04-cost-component-hr-acc-successor-20261222",
-        "head": "a8a771129e2b607a992f7a51f9dbebb2a6442888",
-        "tree": "35fe81b04fd3eb078b210182c2a320bf78bb0906",
-        "base": "4ae96abfc63db19459a74b32295281412e9d2dd3",
-        "status": "CORRECTED_DRAFT_FOCUSED_PASS_FULL_ATTEMPT_2_RUNNING",
-        "pathsChanged": 17,
-        "sourcePinCount": 140,
-        "sourcePinMismatchCount": 0,
-        "localPureTests": "19/19 PASS on predecessor; 5/5 P&L PASS and syntax checks on corrected head",
-        "nativePostgreSQL": "PENDING_MANDATORY_CI",
-        "creditHours": 0,
-        "productionAuthorized": false,
-        "scope": "XP retained allocation provenance/amount checks and cost-component rollback; pinned HR allowance batch readback; ACC05 missing selection; ACC06/07 predecessor graph; ACC08 deterministic CSV.",
-        "focusedRun": 50951243262,
-        "focusedStatus": "PASS",
-        "fullRun": 50951249641,
-        "fullAttempt": 2,
-        "fullJob": 157291656377,
-        "fullStatus": "RUNNING",
-        "priorFailedFullRun": 50947504660,
-        "priorFailedFullJob": 157279445655,
-        "correction": "Prebundle JSX runtimes and explicit virtual fixture dependencies to prevent startup reload; browser assertions unchanged.",
-        "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7933986624"
-      },
-      "release": "Exact full CI then independent DEC-022, exact Owner authorization and DEC-053. No staged forecast credit.",
       "heldAccountingSuccessor": {
         "package": "ACC-08",
         "branch": "v1.4-acc08-reciprocal-close-successor-20261222",
@@ -7843,34 +7816,40 @@
         "focusedRun": 50952482144,
         "focusedJob": 157295007201,
         "focusedStatus": "18/18 PASS",
-        "status": "HELD_PENDING_PR544_GOVERNED_INTEGRATION_AND_FORWARD_RECONCILIATION",
+        "status": "FORWARD_RECONCILED_HELD_NO_CREDIT",
         "retiredHours": 0,
         "productionAuthorized": false,
-        "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7934181665"
-      }
+        "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7934181665",
+        "forwardBranch": "v1.4-acc08-close-forward-20261222",
+        "forwardHead": "0e375161d4793a729812da10e384d07d2a479970",
+        "forwardParent": "2ba027602c66aebba16550b2e706781cf7915197",
+        "forwardTree": "c33f4f49df6a49c71008eb732f98f124e57972cd"
+      },
+      "release": "Full exact-head CI, independent DEC-022, exact Owner authorization and DEC-053 before retirement.",
+      "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7935749867"
     },
     "date": "2026-12-22",
     "timezone": "Asia/Singapore",
     "recordType": "CURRENT_GOVERNED_FORECAST_CHECKPOINT",
-    "status": "PR543_DEC053_REVIEWED_TREE_PASS_DISTINCT_HR_ACCOUNTING_RESIDUAL_REESTIMATE",
-    "sourceOfTruth": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7933372664",
-    "protectedMainSha": "4ae96abfc63db19459a74b32295281412e9d2dd3",
-    "lastIntegratedPR": 543,
-    "dec053Run": 50942424070,
-    "integrationReceipt": 17498003221,
-    "governedRemainingHoursBefore": 440.5,
-    "governedRemainingHoursAfter": 438,
-    "definedWorkHours": 387,
+    "status": "PR544_DEC053_REVIEWED_TREE_PASS_DISTINCT_RESIDUAL_REESTIMATE",
+    "sourceOfTruth": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7935749867",
+    "protectedMainSha": "2ba027602c66aebba16550b2e706781cf7915197",
+    "lastIntegratedPR": 544,
+    "dec053Run": 50961480199,
+    "integrationReceipt": 17507435620,
+    "governedRemainingHoursBefore": 438,
+    "governedRemainingHoursAfter": 436.5,
+    "definedWorkHours": 385.5,
     "preservedContingencyHours": 51,
-    "verifiedRetirementHoursThisSession": 2.5,
+    "verifiedRetirementHoursThisSession": 1.5,
     "stage": {
       "name": "lane5",
-      "beforeHours": 8.75,
-      "afterHours": 7.75
+      "beforeHours": 7.75,
+      "afterHours": 7.25
     },
     "xp04": {
-      "beforeHours": 7.75,
-      "afterHours": 6.75,
+      "beforeHours": 6.75,
+      "afterHours": 6.25,
       "D03": {
         "hours": 0,
         "status": "BOUNDED_NATIVE_INTEGRATED_PASS_UAT_SEPARATE",
@@ -7907,8 +7886,8 @@
         "latestProof": "Reciprocal independent approval/rejection header/action/audit retained; missing/contradictory history denied, unsupported reversal held; no additional credit for existing mapped decision writer."
       },
       "D05": {
-        "hours": 1,
-        "status": "CONSOLIDATED_TERMINAL_DECISIONS_INTEGRATED_RETAINED_ADMISSION_HELD",
+        "hours": 0.5,
+        "status": "RETAINED_PROVENANCE_COMPONENT_HOLDS_INTEGRATED_REAL_ADMISSION_HELD",
         "sourceHead": "b4c60a6673eb56d6c4780da0f4cd9f52a0d10582",
         "focusedRun": 50710731619,
         "localScopeTests": "4/4 pass",
@@ -7918,11 +7897,12 @@
         "nativeJob": 156486019978,
         "priorFailedFixtureRun": 50712239794,
         "proof": "Two project reservations THB 120 each, loser atomically rolled back both Project versions/approval/replay/audit. Disposable fixture only; retained stage holds remain.",
-        "beforeHours": 2,
-        "retiredHours": 1,
-        "remaining": "Retained allocation admission and cost-component coverage.",
-        "latestHead": "df0ec17cb47762a4b67409fe3c218650e029ed3f",
-        "latestNativeRun": 50835396504
+        "beforeHours": 1,
+        "retiredHours": 0.5,
+        "remaining": "Real retained admission and aggregate source capacity; no new commercial basis.",
+        "latestHead": "a8a771129e2b607a992f7a51f9dbebb2a6442888",
+        "latestNativeRun": 50951249641,
+        "latestProof": "Retained PR/RFQ/quotation/award/UOM/WBS/cost-code provenance and 4x4→8 exact amount; native rollback of nonzero unallocated cost components."
       },
       "D06": {
         "hours": 2,
@@ -7948,7 +7928,7 @@
         "status": "HUMAN_ACCEPTANCE_DEFERRED_DEC042"
       }
     },
-    "branch": "v1.4-xp04-consolidated-amendment-successor-20261221",
+    "branch": "v1.4-xp04-cost-component-hr-acc-successor-20261222",
     "evidence": [
       "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7889375722",
       "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7898804735",
@@ -7967,34 +7947,40 @@
       "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7919163562",
       "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7933372664",
       "https://github.com/threeswordz/cinder-grind/actions/runs/50942424070",
-      "https://github.com/threeswordz/cinder-grind/pull/544"
+      "https://github.com/threeswordz/cinder-grind/pull/544",
+      "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7935749867",
+      "https://github.com/threeswordz/cinder-grind/actions/runs/50961480199"
     ],
-    "blockers": "XP D04/D05/D06 remaining lifecycle, cost basis and retained admission, D07 deferred human acceptance; HR payable/statutory/output/governed role workflow and ACC operational tax, posting, asset/payroll and close gates. PR544 source only.",
+    "blockers": "XP D04/D05/D06 lifecycle and real retained admission/policy holds; D07 deferred human acceptance; HR operational computation/output and ACC tax, posting, asset/payroll/close gates. Forward successor uncredited.",
     "productionAuthorized": false,
     "formalAcceptance": false,
     "candidate": {
-      "number": 543,
-      "head": "62dec517233d54d3d9061616b332e1137041aa82",
-      "tree": "33b265618b86d5a91243a4fc1f96cc19ee047cbf",
-      "base": "e6b71c41d01fa785e594c672c578e823d88e335c",
-      "main": "4ae96abfc63db19459a74b32295281412e9d2dd3",
-      "fullCiRun": 50849261235,
+      "number": 544,
+      "head": "a8a771129e2b607a992f7a51f9dbebb2a6442888",
+      "tree": "35fe81b04fd3eb078b210182c2a320bf78bb0906",
+      "base": "4ae96abfc63db19459a74b32295281412e9d2dd3",
+      "main": "2ba027602c66aebba16550b2e706781cf7915197",
+      "focusedRun": 50951243262,
+      "fullCiRun": 50951249641,
       "fullCiAttempt": 2,
+      "fullCiJob": 157291656377,
       "fullCiStatus": "PASS_47_OF_47",
       "dec022": "CLEAN_EXACT_HEAD",
-      "independentReview": "https://github.com/threeswordz/cinder-grind/pull/543#issuecomment-7931110853",
-      "ownerAuthorization": "https://github.com/threeswordz/cinder-grind/pull/543#issuecomment-7932688162",
+      "independentReview": "https://github.com/threeswordz/cinder-grind/pull/544#issuecomment-7935389134",
+      "ownerAuthorization": "https://github.com/threeswordz/cinder-grind/pull/544#issuecomment-7935457030",
       "dec053": "PASS_REVIEWED_TREE_REUSE",
-      "forecastCreditHours": 2.5,
+      "forecastCreditHours": 1.5,
       "productionAuthorized": false
     },
     "integrationEvidence": {
-      "run": 50942424070,
-      "job": 157261754663,
-      "artifact": 17498003221,
-      "tree": "33b265618b86d5a91243a4fc1f96cc19ee047cbf",
+      "run": 50961480199,
+      "job": 157325052251,
+      "planJob": 157324711926,
+      "artifact": 17507435620,
+      "artifactDigest": "sha256:7e4c1b6d0f970a34a78d7b84980d58b74c78182ad11c9573e115a72f3b0aec40",
+      "tree": "35fe81b04fd3eb078b210182c2a320bf78bb0906",
       "fullSuiteExecutedOnMain": false,
-      "checks": "frozenBuild/freshSecurityAudit/freshMigrationStatus/ownedApiReady PASS"
+      "checks": "plan 5/5; integration 14/14; frozenBuild/freshSecurityAudit/freshMigrationStatus/ownedApiReady PASS"
     },
     "previousCheckpoint": {
       "activeIndependentDevelopment": {
@@ -9169,61 +9155,53 @@
     },
     "latestExecutionCheckpoint": {
       "date": "2026-12-22",
-      "remainingBefore": 440.5,
-      "remainingAfter": 438,
-      "definedHours": 387,
+      "remainingBefore": 438,
+      "remainingAfter": 436.5,
+      "definedHours": 385.5,
       "contingencyHours": 51,
-      "newRetirementHours": 2.5,
-      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7933372664"
+      "newRetirementHours": 1.5,
+      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7935749867"
     },
     "retirementBreakdown": [
       {
-        "package": "HR-04",
-        "before": 33.5,
-        "after": 32.75,
-        "hours": 0.75,
-        "basis": "Atomic selected employee/month encrypted allowance authoring and same-snapshot aggregate readback; excludes previously credited single-source authoring and encrypted historical recovery.",
-        "remaining": "Operational authoring, complete payroll/statutory basis and payable workflow remain held."
+        "package": "XP-04-D05",
+        "before": 1,
+        "after": 0.5,
+        "hours": 0.5,
+        "basis": "Retained PR/RFQ/quotation/award/UOM/WBS/cost-code provenance and 4x4→8 exact amount; native rollback of nonzero unallocated cost components.",
+        "remaining": "Real retained admission and aggregate source capacity; no new commercial basis."
       },
       {
-        "package": "HR-05",
-        "before": 16.25,
-        "after": 16,
+        "package": "HR-04",
+        "before": 32.75,
+        "after": 32.5,
         "hours": 0.25,
-        "basis": "Individual checker approval of each selected source and selected batch custody; excludes prior output-control/maker-checker work.",
-        "remaining": "Operational period lock, payslip/bank issuance and human acceptance remain held."
+        "basis": "Exact optional aggregate review pin and retained post-restore readback with altered selection/pin denial; excludes previous atomic authoring/readback.",
+        "remaining": "Operational payroll/statutory/payable employee workflows remain held."
       },
       {
         "package": "ACC-05",
-        "before": 45.75,
-        "after": 45.5,
+        "before": 45.5,
+        "after": 45.25,
         "hours": 0.25,
-        "basis": "Same-maker exact selected persisted AP/AR settlement batch zero-write recovery; credit once under ACC05, no prior settlement save or WHT credit repeated.",
-        "remaining": "Dated tax rules, tax adjustment, filing, reconciliation and accountable signoff."
+        "basis": "Sparse missing allocation selection denial; distinct from prior selected settlement recovery.",
+        "remaining": "Dated tax rules, filing, adjustment, reconciliation and accountable signoff."
       },
       {
         "package": "ACC-06",
-        "before": 3,
-        "after": 2.75,
+        "before": 2.75,
+        "after": 2.5,
         "hours": 0.25,
-        "basis": "Immutable reviewed depreciation-series exact command/latest-version/predecessor recovery, separate from previous net-offset correction.",
-        "remaining": "Actual asset depreciation posting and acceptance."
-      },
-      {
-        "package": "ACC-07",
-        "before": 12,
-        "after": 11.75,
-        "hours": 0.25,
-        "basis": "Exact confidential aggregate payroll draft no-write recovery, separate from previously credited mapping and correction proof.",
-        "remaining": "Payable payroll, real GL posting and financial attribution acceptance."
+        "basis": "Shared ACC06/07 predecessor and target graph duplicate/cross-membership denial; counted once only.",
+        "remaining": "Actual asset depreciation posting and acceptance; ACC07 remains 11.75h."
       },
       {
         "package": "ACC-08",
-        "before": 4.5,
-        "after": 3.75,
-        "hours": 0.75,
-        "basis": "Paired same-snapshot trial balance and P&L per-account tie-out and real Chromium multilingual report/export; distinct from prior movement-only endpoint.",
-        "remaining": "Accountant handoff, full close and statutory financial statement acceptance."
+        "before": 3.75,
+        "after": 3.5,
+        "hours": 0.25,
+        "basis": "Deterministic P&L CSV row ordering; excludes prior paired TB/P&L tie-out.",
+        "remaining": "Accountant handoff, full close and statutory acceptance."
       }
     ],
     "pr542IntegratedCheckpoint": {
@@ -9361,80 +9339,318 @@
     },
     "packageReconciliation": [
       {
-        "package": "HR-04",
-        "before": 33.5,
-        "after": 32.75,
-        "hours": 0.75,
-        "basis": "Atomic selected employee/month encrypted allowance authoring and same-snapshot aggregate readback; excludes previously credited single-source authoring and encrypted historical recovery.",
-        "remaining": "Operational authoring, complete payroll/statutory basis and payable workflow remain held."
+        "package": "XP-04-D05",
+        "before": 1,
+        "after": 0.5,
+        "hours": 0.5,
+        "basis": "Retained PR/RFQ/quotation/award/UOM/WBS/cost-code provenance and 4x4→8 exact amount; native rollback of nonzero unallocated cost components.",
+        "remaining": "Real retained admission and aggregate source capacity; no new commercial basis."
       },
       {
-        "package": "HR-05",
-        "before": 16.25,
-        "after": 16,
+        "package": "HR-04",
+        "before": 32.75,
+        "after": 32.5,
         "hours": 0.25,
-        "basis": "Individual checker approval of each selected source and selected batch custody; excludes prior output-control/maker-checker work.",
-        "remaining": "Operational period lock, payslip/bank issuance and human acceptance remain held."
+        "basis": "Exact optional aggregate review pin and retained post-restore readback with altered selection/pin denial; excludes previous atomic authoring/readback.",
+        "remaining": "Operational payroll/statutory/payable employee workflows remain held."
       },
       {
         "package": "ACC-05",
-        "before": 45.75,
-        "after": 45.5,
+        "before": 45.5,
+        "after": 45.25,
         "hours": 0.25,
-        "basis": "Same-maker exact selected persisted AP/AR settlement batch zero-write recovery; credit once under ACC05, no prior settlement save or WHT credit repeated.",
-        "remaining": "Dated tax rules, tax adjustment, filing, reconciliation and accountable signoff."
+        "basis": "Sparse missing allocation selection denial; distinct from prior selected settlement recovery.",
+        "remaining": "Dated tax rules, filing, adjustment, reconciliation and accountable signoff."
       },
       {
         "package": "ACC-06",
-        "before": 3,
-        "after": 2.75,
+        "before": 2.75,
+        "after": 2.5,
         "hours": 0.25,
-        "basis": "Immutable reviewed depreciation-series exact command/latest-version/predecessor recovery, separate from previous net-offset correction.",
-        "remaining": "Actual asset depreciation posting and acceptance."
-      },
-      {
-        "package": "ACC-07",
-        "before": 12,
-        "after": 11.75,
-        "hours": 0.25,
-        "basis": "Exact confidential aggregate payroll draft no-write recovery, separate from previously credited mapping and correction proof.",
-        "remaining": "Payable payroll, real GL posting and financial attribution acceptance."
+        "basis": "Shared ACC06/07 predecessor and target graph duplicate/cross-membership denial; counted once only.",
+        "remaining": "Actual asset depreciation posting and acceptance; ACC07 remains 11.75h."
       },
       {
         "package": "ACC-08",
-        "before": 4.5,
-        "after": 3.75,
-        "hours": 0.75,
-        "basis": "Paired same-snapshot trial balance and P&L per-account tie-out and real Chromium multilingual report/export; distinct from prior movement-only endpoint.",
-        "remaining": "Accountant handoff, full close and statutory financial statement acceptance."
+        "before": 3.75,
+        "after": 3.5,
+        "hours": 0.25,
+        "basis": "Deterministic P&L CSV row ordering; excludes prior paired TB/P&L tie-out.",
+        "remaining": "Accountant handoff, full close and statutory acceptance."
       }
     ],
     "stageReconciliation": [
       {
         "stage": "HR",
-        "before": 70,
-        "after": 69,
-        "retired": 1
+        "before": 69,
+        "after": 68.75,
+        "retired": 0.25
       },
       {
         "stage": "Accounting",
-        "before": 137.75,
-        "after": 136.25,
-        "retired": 1.5
+        "before": 136.25,
+        "after": 135.5,
+        "retired": 0.75
       },
       {
         "stage": "XP",
         "before": 7.75,
-        "after": 7.75,
-        "retired": 0
+        "after": 7.25,
+        "retired": 0.5
       }
     ],
     "workstreamHours": {
-      "finance": 136.25,
-      "hr": 69,
-      "multiProject": 7.75,
+      "finance": 135.5,
+      "hr": 68.75,
+      "multiProject": 7.25,
       "securityInfrastructure": 31.25,
       "rolesDataLaunch": 142.75
+    },
+    "pr543IntegratedCheckpoint": {
+      "sourceOfTruth": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7933372664",
+      "protectedMainSha": "4ae96abfc63db19459a74b32295281412e9d2dd3",
+      "lastIntegratedPR": 543,
+      "dec053Run": 50942424070,
+      "integrationReceipt": 17498003221,
+      "governedRemainingHoursBefore": 440.5,
+      "governedRemainingHoursAfter": 438,
+      "definedWorkHours": 387,
+      "preservedContingencyHours": 51,
+      "retirementBreakdown": [
+        {
+          "package": "HR-04",
+          "before": 33.5,
+          "after": 32.75,
+          "hours": 0.75,
+          "basis": "Atomic selected employee/month encrypted allowance authoring and same-snapshot aggregate readback; excludes previously credited single-source authoring and encrypted historical recovery.",
+          "remaining": "Operational authoring, complete payroll/statutory basis and payable workflow remain held."
+        },
+        {
+          "package": "HR-05",
+          "before": 16.25,
+          "after": 16,
+          "hours": 0.25,
+          "basis": "Individual checker approval of each selected source and selected batch custody; excludes prior output-control/maker-checker work.",
+          "remaining": "Operational period lock, payslip/bank issuance and human acceptance remain held."
+        },
+        {
+          "package": "ACC-05",
+          "before": 45.75,
+          "after": 45.5,
+          "hours": 0.25,
+          "basis": "Same-maker exact selected persisted AP/AR settlement batch zero-write recovery; credit once under ACC05, no prior settlement save or WHT credit repeated.",
+          "remaining": "Dated tax rules, tax adjustment, filing, reconciliation and accountable signoff."
+        },
+        {
+          "package": "ACC-06",
+          "before": 3,
+          "after": 2.75,
+          "hours": 0.25,
+          "basis": "Immutable reviewed depreciation-series exact command/latest-version/predecessor recovery, separate from previous net-offset correction.",
+          "remaining": "Actual asset depreciation posting and acceptance."
+        },
+        {
+          "package": "ACC-07",
+          "before": 12,
+          "after": 11.75,
+          "hours": 0.25,
+          "basis": "Exact confidential aggregate payroll draft no-write recovery, separate from previously credited mapping and correction proof.",
+          "remaining": "Payable payroll, real GL posting and financial attribution acceptance."
+        },
+        {
+          "package": "ACC-08",
+          "before": 4.5,
+          "after": 3.75,
+          "hours": 0.75,
+          "basis": "Paired same-snapshot trial balance and P&L per-account tie-out and real Chromium multilingual report/export; distinct from prior movement-only endpoint.",
+          "remaining": "Accountant handoff, full close and statutory financial statement acceptance."
+        }
+      ],
+      "integrationEvidence": {
+        "run": 50942424070,
+        "job": 157261754663,
+        "artifact": 17498003221,
+        "tree": "33b265618b86d5a91243a4fc1f96cc19ee047cbf",
+        "fullSuiteExecutedOnMain": false,
+        "checks": "frozenBuild/freshSecurityAudit/freshMigrationStatus/ownedApiReady PASS"
+      },
+      "candidate": {
+        "number": 543,
+        "head": "62dec517233d54d3d9061616b332e1137041aa82",
+        "tree": "33b265618b86d5a91243a4fc1f96cc19ee047cbf",
+        "base": "e6b71c41d01fa785e594c672c578e823d88e335c",
+        "main": "4ae96abfc63db19459a74b32295281412e9d2dd3",
+        "fullCiRun": 50849261235,
+        "fullCiAttempt": 2,
+        "fullCiStatus": "PASS_47_OF_47",
+        "dec022": "CLEAN_EXACT_HEAD",
+        "independentReview": "https://github.com/threeswordz/cinder-grind/pull/543#issuecomment-7931110853",
+        "ownerAuthorization": "https://github.com/threeswordz/cinder-grind/pull/543#issuecomment-7932688162",
+        "dec053": "PASS_REVIEWED_TREE_REUSE",
+        "forecastCreditHours": 2.5,
+        "productionAuthorized": false
+      },
+      "stageReconciliation": [
+        {
+          "stage": "HR",
+          "before": 70,
+          "after": 69,
+          "retired": 1
+        },
+        {
+          "stage": "Accounting",
+          "before": 137.75,
+          "after": 136.25,
+          "retired": 1.5
+        },
+        {
+          "stage": "XP",
+          "before": 7.75,
+          "after": 7.75,
+          "retired": 0
+        }
+      ],
+      "workstreamHours": {
+        "finance": 136.25,
+        "hr": 69,
+        "multiProject": 7.75,
+        "securityInfrastructure": 31.25,
+        "rolesDataLaunch": 142.75
+      },
+      "activeIndependentDevelopment": {
+        "asOf": "2026-12-22",
+        "status": "CORRECTED_DRAFT_FOCUSED_PASS_FULL_ATTEMPT_2_RUNNING",
+        "forecastHours": 438,
+        "definedWorkHours": 387,
+        "preservedContingencyHours": 51,
+        "retiredHours": 0,
+        "candidate": {
+          "pr": 544,
+          "branch": "v1.4-xp04-cost-component-hr-acc-successor-20261222",
+          "head": "a8a771129e2b607a992f7a51f9dbebb2a6442888",
+          "tree": "35fe81b04fd3eb078b210182c2a320bf78bb0906",
+          "base": "4ae96abfc63db19459a74b32295281412e9d2dd3",
+          "status": "CORRECTED_DRAFT_FOCUSED_PASS_FULL_ATTEMPT_2_RUNNING",
+          "pathsChanged": 17,
+          "sourcePinCount": 140,
+          "sourcePinMismatchCount": 0,
+          "localPureTests": "19/19 PASS on predecessor; 5/5 P&L PASS and syntax checks on corrected head",
+          "nativePostgreSQL": "PENDING_MANDATORY_CI",
+          "creditHours": 0,
+          "productionAuthorized": false,
+          "scope": "XP retained allocation provenance/amount checks and cost-component rollback; pinned HR allowance batch readback; ACC05 missing selection; ACC06/07 predecessor graph; ACC08 deterministic CSV.",
+          "focusedRun": 50951243262,
+          "focusedStatus": "PASS",
+          "fullRun": 50951249641,
+          "fullAttempt": 2,
+          "fullJob": 157291656377,
+          "fullStatus": "RUNNING",
+          "priorFailedFullRun": 50947504660,
+          "priorFailedFullJob": 157279445655,
+          "correction": "Prebundle JSX runtimes and explicit virtual fixture dependencies to prevent startup reload; browser assertions unchanged.",
+          "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7933986624"
+        },
+        "release": "Exact full CI then independent DEC-022, exact Owner authorization and DEC-053. No staged forecast credit.",
+        "heldAccountingSuccessor": {
+          "package": "ACC-08",
+          "branch": "v1.4-acc08-reciprocal-close-successor-20261222",
+          "head": "9315e1cb5d3bd2e0804e5a11cd51c549ae2fd518",
+          "tree": "c33f4f49df6a49c71008eb732f98f124e57972cd",
+          "parent": "a8a771129e2b607a992f7a51f9dbebb2a6442888",
+          "scope": "Reciprocal draft/sealed journal identity and duplicate linked journal denial in selected-period close admission; distinct unsealed and null links preserved. Normal web regression registration.",
+          "pathsChangedAgainstParent": 4,
+          "sourcePins": 143,
+          "sourcePinMismatches": 0,
+          "localTests": "17/17 close source/review/receipt PASS; 2/2 new cases red on predecessor then green",
+          "focusedRun": 50952482144,
+          "focusedJob": 157295007201,
+          "focusedStatus": "18/18 PASS",
+          "status": "HELD_PENDING_PR544_GOVERNED_INTEGRATION_AND_FORWARD_RECONCILIATION",
+          "retiredHours": 0,
+          "productionAuthorized": false,
+          "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7934181665"
+        }
+      },
+      "xp04": {
+        "beforeHours": 7.75,
+        "afterHours": 6.75,
+        "D03": {
+          "hours": 0,
+          "status": "BOUNDED_NATIVE_INTEGRATED_PASS_UAT_SEPARATE",
+          "head": "15011131b024e24355d83e1ec165576b0b4d8f51",
+          "tree": "33f0a8d07898fc1992cc26eb71186ac545417c34",
+          "focusedRun": 50708369837,
+          "nativeRun": 50708429228,
+          "nativeJob": 156473202498,
+          "beforeHours": 0.25,
+          "retiredHours": 0.25,
+          "remaining": "Bounded technical residual zero; common human gate D07 separate."
+        },
+        "D04": {
+          "hours": 2.75,
+          "status": "MAPPED_CERTIFICATION_HISTORICAL_REJECTION_CUSTODY_INTEGRATED_PASS_WIDER_LIFECYCLE_HELD",
+          "submissionHead": "5b5307bd7c764780e7165d1d6b6db2ee8a06b073",
+          "submissionTree": "372b8cb3062a3e43883d898ecc9b06c508ee87f6",
+          "submissionFocusedRun": 50710365391,
+          "submissionNativeRun": 50710406236,
+          "submissionJob": 156479396396,
+          "decisionHead": "837b8619c7c9256e5b933c0721e36f152265f86a",
+          "decisionTree": "af78b337285664bd161872e7edecc0e09865d3fe",
+          "decisionFocusedRun": 50713204892,
+          "decisionNativeRun": 50713235105,
+          "decisionNativeJob": 156488300933,
+          "localDecisionTests": "14/14 pass",
+          "proof": "Mapped approval transfers THB 40 from remaining commitment to actual (remaining THB 60); covered THB 20 rejection unchanged; reciprocal audit rollback, restricted ACL, concurrency, replay denial.",
+          "beforeHours": 3,
+          "retiredHours": 0.25,
+          "remaining": "Wider agreement/version/WO/variation/claim lifecycle, mapped cancellation/amendment and mixed-family proof.",
+          "latestHead": "08348e519d0e22eee61b4f9a56e900e733ab2505",
+          "latestNativeRun": 50825335749,
+          "latestNativeJob": 156860645973,
+          "latestProof": "Reciprocal independent approval/rejection header/action/audit retained; missing/contradictory history denied, unsupported reversal held; no additional credit for existing mapped decision writer."
+        },
+        "D05": {
+          "hours": 1,
+          "status": "CONSOLIDATED_TERMINAL_DECISIONS_INTEGRATED_RETAINED_ADMISSION_HELD",
+          "sourceHead": "b4c60a6673eb56d6c4780da0f4cd9f52a0d10582",
+          "focusedRun": 50710731619,
+          "localScopeTests": "4/4 pass",
+          "nativeHead": "d549c90834fc5f74b00d320f21b03fde10ba3e95",
+          "nativeTree": "99c016ac7999f0de6567e6ef8f66e9c14b475c3e",
+          "nativeRun": 50712523118,
+          "nativeJob": 156486019978,
+          "priorFailedFixtureRun": 50712239794,
+          "proof": "Two project reservations THB 120 each, loser atomically rolled back both Project versions/approval/replay/audit. Disposable fixture only; retained stage holds remain.",
+          "beforeHours": 2,
+          "retiredHours": 1,
+          "remaining": "Retained allocation admission and cost-component coverage.",
+          "latestHead": "df0ec17cb47762a4b67409fe3c218650e029ed3f",
+          "latestNativeRun": 50835396504
+        },
+        "D06": {
+          "hours": 2,
+          "status": "PARTIAL_NATIVE_INTEGRATED_PASS_REMAINING_LIFECYCLE_HELD",
+          "sourceHead": "997f403be31fd8a9604f49e6241e3e197037ebe2",
+          "focusedRun": 50711411412,
+          "localDecisionTests": "12/12 pass",
+          "nativeHead": "7dc8415d7b5e166b697abf4fdabf9dabf518fc98",
+          "nativeTree": "26663c4b89c49e92bee4967b7e79b1742bb096c3",
+          "nativeRun": 50712237647,
+          "nativeJob": 156485126712,
+          "priorFailedRuns": [
+            50711440920,
+            50711854989
+          ],
+          "proof": "Reviewed 1000→1100 THB with unchanged exposure; unsafe reduction, missing audit, concurrent loser, replay, unauthorized ACL rejected; narrowly scoped lock-only privileges with write denial.",
+          "beforeHours": 3,
+          "retiredHours": 1,
+          "remaining": "DEC-047 incident-specific documentation/evidence, review deadline and exact effective exception control."
+        },
+        "D07": {
+          "hours": 1,
+          "status": "HUMAN_ACCEPTANCE_DEFERRED_DEC042"
+        }
+      }
     }
   }
 }

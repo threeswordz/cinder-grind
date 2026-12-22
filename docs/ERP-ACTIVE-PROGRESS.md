@@ -1,5 +1,21 @@
 # Construction ERP — live countdown to 0 hours
 
+## 22 Dec SGT — #544 governed integration; ACC-08 successor forward-reconciled
+
+**438h → 436.5h = 385.5h defined + 51h unchanged contingency.** Distinct future-work re-estimates, not elapsed labor or formal acceptance. [#544](https://github.com/threeswordz/cinder-grind/pull/544) exact head `a8a771129e2b607a992f7a51f9dbebb2a6442888`, reviewed tree `35fe81b04fd3eb078b210182c2a320bf78bb0906`, [full 50951249641 attempt 2](https://github.com/threeswordz/cinder-grind/actions/runs/50951249641/attempts/2) 47/47, fresh clean independent DEC-022 and exact Owner authorization; [DEC-053 50961480199](https://github.com/threeswordz/cinder-grind/actions/runs/50961480199) plan 5/5 + integration 14/14, [trusted receipt 17507435620](https://github.com/threeswordz/cinder-grind/actions/runs/50961480199/artifacts/17507435620), exact protected main `2ba027602c66aebba16550b2e706781cf7915197`. Reviewed-tree reuse, no redundant full-main suite.
+
+| Package | Prior h | Remaining h | Retirement h | Distinct evidence |
+|---|---:|---:|---:|---|
+| XP-04-D05 | 1 | 0.5 | 0.5 | Retained PR/RFQ/quotation/award/UOM/WBS/cost-code provenance and 4x4→8 exact amount; native rollback of nonzero unallocated cost components. |
+| HR-04 | 32.75 | 32.5 | 0.25 | Exact optional aggregate review pin and retained post-restore readback with altered selection/pin denial; excludes previous atomic authoring/readback. |
+| ACC-05 | 45.5 | 45.25 | 0.25 | Sparse missing allocation selection denial; distinct from prior selected settlement recovery. |
+| ACC-06 | 2.75 | 2.5 | 0.25 | Shared ACC06/07 predecessor and target graph duplicate/cross-membership denial; counted once only. |
+| ACC-08 | 3.75 | 3.5 | 0.25 | Deterministic P&L CSV row ordering; excludes prior paired TB/P&L tie-out. |
+
+XP lane 7.25h (XP-04 6.25h), HR 68.75h, Accounting 135.5h. ACC-07 11.75h unchanged; 36.5h to 400h and 86.5h to 350h. No real retained grant, payable/statutory posting, human acceptance or Production. [Coordination](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7935749867).
+
+Held ACC-08 `9315e1cb5d3bd2e0804e5a11cd51c549ae2fd518` forward reconciled without functional changes to ordinary branch `v1.4-acc08-close-forward-20261222` head `0e375161d4793a729812da10e384d07d2a479970`, parent exact protected main and identical tree `c33f4f49df6a49c71008eb732f98f124e57972cd`. Ahead 1, behind 0; four paths. Prior 17/17 local and held focused 18/18 evidence preserved, zero unintegrated forecast credit. Registered next consolidated development; mandatory CI/review/Owner/DEC-053 retained.
+
 ## 22 Dec SGT — ACC-08 held follow-on functional successor
 
 **438h = 387h defined + 51h preserved contingency; retirement 0h.** While #544 full exact candidate is running, registered and published separate ordinary held branch `v1.4-acc08-reciprocal-close-successor-20261222`, head `9315e1cb5d3bd2e0804e5a11cd51c549ae2fd518`, tree `c33f4f49df6a49c71008eb732f98f124e57972cd`, parent `a8a771129e2b607a992f7a51f9dbebb2a6442888`. Two reproducible close-source defects now denied: duplicate draft claims on the same sealed/unsealed journal; sealed direct journal simultaneously claimed by a draft. Distinct unsealed and null links remain valid. 17/17 close review/source/receipt tests PASS, 2 new regressions red then green, 143/143 source pins and [focused 50952482144](https://github.com/threeswordz/cinder-grind/actions/runs/50952482144) 18/18 PASS. Web suite registration included. No competing PR or full run until #544 governed integration and forward reconciliation. No live financial close or Production. [Evidence](https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7934181665).
