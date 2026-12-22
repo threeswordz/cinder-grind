@@ -29,6 +29,7 @@ const schemaPath='apps/api/prisma/schema.prisma';
 const glOperationalMigrationPins=Object.freeze({
   '20261222090000_gl_operational_rule_writer':'a91bde5fdd0551651ad26a1cee3f853a423a6dae',
   '20261222091000_gl_operational_trigger_search_path':'e97d7e417e9e700d629e5d5238f43f1fe82c0e55',
+  '20261222092000_gl_operational_deferred_seal_authority':'4b60b2861c1607b5757a71c0f0bdf0ba63232589',
 });
 const root='apps/api/prisma/migrations/';
 const blob=bytes=>{const b=Buffer.from(bytes);return createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');};
