@@ -42,6 +42,11 @@ export function buildOperationalCloseReview(scope:Scope,payments:readonly Paymen
   const pids=h.rows.map(r=>r.paymentId),jids=h.rows.flatMap(r=>r.journalId?[r.journalId]:[]);
   if(!unique(pids)||!unique(jids)||!equal(pids,payments.filter(p=>p.projectId===projectId).map(p=>p.id))||
    !equal(jids,paymentJournals.filter(j=>j.projectIds[0]===projectId).map(j=>j.id)))return closeReviewHold();
+  // Reconcile the declared handoff census against its actual member rows before aggregation.
+  if(h.approvedPaymentCount!==pids.length||h.postedPaymentCount!==jids.length||
+   !Number.isSafeInteger(h.atomicBatchCount)||h.atomicBatchCount<0||h.atomicBatchCount>jids.length||
+   !/^(0|[1-9][0-9]*)\.[0-9]{2}$/.test(h.totals.postedInbound)||! /^(0|[1-9][0-9]*)\.[0-9]{2}$/.test(h.totals.postedOutbound)||
+   (jids.length===0&&(h.totals.postedInbound!=='0.00'||h.totals.postedOutbound!=='0.00')))return closeReviewHold();
   seenPayments.push(...pids);seenJournals.push(...jids);
   posted+=h.postedPaymentCount;unsupported+=h.rows.filter(r=>r.state==='UNSUPPORTED_SOURCE').length;batches+=h.atomicBatchCount;
   inbound+=BigInt(h.totals.postedInbound.replace('.',''));outbound+=BigInt(h.totals.postedOutbound.replace('.',''));
