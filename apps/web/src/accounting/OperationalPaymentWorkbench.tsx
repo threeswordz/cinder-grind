@@ -45,6 +45,6 @@ function Inner({scope,permissions,port}:Props){
    {capability.post&&!pending&&<Button disabled={busy} variant="contained" onClick={()=>send(review)}>{review.batch?'Post exact atomic batch':'Post exact reviewed journal'}</Button>}
   </Stack></Paper>}
   {pending&&failed&&<Button disabled={busy} onClick={()=>send(pending)}>Retry identical posting command</Button>}
-  {receipt&&<Alert severity="success">{receipt.replay?'Exact posting replay confirmed':'Protected posting confirmed'} — {receipt.journalIds.length} sealed journal(s). Bank settlement remains unverified.</Alert>}
+  {receipt&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}><Alert severity="success">{receipt.replay?'Exact posting replay confirmed':'Protected posting confirmed'} — {receipt.journalIds.length} sealed journal(s). Bank settlement remains unverified.</Alert><Typography variant="subtitle2">Posted journal references</Typography>{receipt.journalIds.map(id=><Typography key={id} variant="body2" sx={{overflowWrap:'anywhere'}}>{id}</Typography>)}</Stack></Paper>}
  </Stack>;
 }
