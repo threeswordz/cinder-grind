@@ -7797,11 +7797,11 @@
   "governedForecastCheckpoint": {
     "activeIndependentDevelopment": {
       "asOf": "2026-12-22",
-      "status": "PR545_CI_DEC022_PASS_OWNER_HOLD_ACCOUNTING_DEVELOPMENT_FOCUSED_PASS",
-      "forecastHours": 436.5,
-      "definedWorkHours": 385.5,
+      "status": "PR545_INTEGRATED_ACCOUNTING_FORWARD_RECONCILED",
+      "forecastHours": 435,
+      "definedWorkHours": 384,
       "preservedContingencyHours": 51,
-      "retiredHours": 0,
+      "retiredHours": 1.5,
       "heldAccountingSuccessor": {
         "package": "ACC-08",
         "branch": "v1.4-acc08-reciprocal-close-successor-20261222",
@@ -7949,6 +7949,13 @@
         "preservedContingencyHours": 51,
         "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7939801361",
         "productionAuthorized": false
+      },
+      "forwardAccounting": {
+        "head": "c1c307e215dacf64c13b2a66a7caa08bfc360d3b",
+        "tree": "af585e4223773fe0451e25638c9a102bcb4408e7",
+        "previousHead": "80ed96b5143fedf7f72ca7c5eaf1d1c6f2300483",
+        "filesChanged": 0,
+        "provisionalRemainingHours": 428
       }
     },
     "date": "2026-12-22",
@@ -7956,13 +7963,13 @@
     "recordType": "CURRENT_GOVERNED_FORECAST_CHECKPOINT",
     "status": "PR544_DEC053_REVIEWED_TREE_PASS_DISTINCT_RESIDUAL_REESTIMATE",
     "sourceOfTruth": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7935749867",
-    "protectedMainSha": "2ba027602c66aebba16550b2e706781cf7915197",
-    "lastIntegratedPR": 544,
-    "dec053Run": 50961480199,
-    "integrationReceipt": 17507435620,
-    "governedRemainingHoursBefore": 438,
-    "governedRemainingHoursAfter": 436.5,
-    "definedWorkHours": 385.5,
+    "protectedMainSha": "5585496a4e426668a92686ddaa5ed7554488d61a",
+    "lastIntegratedPR": 545,
+    "dec053Run": 51016969927,
+    "integrationReceipt": 17530120224,
+    "governedRemainingHoursBefore": 436.5,
+    "governedRemainingHoursAfter": 435,
+    "definedWorkHours": 384,
     "preservedContingencyHours": 51,
     "verifiedRetirementHoursThisSession": 1.5,
     "stage": {
@@ -9278,53 +9285,35 @@
     },
     "latestExecutionCheckpoint": {
       "date": "2026-12-22",
-      "remainingBefore": 438,
-      "remainingAfter": 436.5,
-      "definedHours": 385.5,
+      "remainingBefore": 436.5,
+      "remainingAfter": 435,
+      "definedHours": 384,
       "contingencyHours": 51,
       "newRetirementHours": 1.5,
-      "source": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7935749867"
+      "source": "https://github.com/threeswordz/cinder-grind/actions/runs/51016969927",
+      "developmentAdjustedHours": 428
     },
     "retirementBreakdown": [
       {
         "package": "XP-04-D05",
-        "before": 1,
-        "after": 0.5,
+        "before": 0.5,
+        "after": 0,
         "hours": 0.5,
-        "basis": "Retained PR/RFQ/quotation/award/UOM/WBS/cost-code provenance and 4x4→8 exact amount; native rollback of nonzero unallocated cost components.",
-        "remaining": "Real retained admission and aggregate source capacity; no new commercial basis."
+        "basis": "Retained split award demand capacity and component holds integrated; other XP04 scope remains."
       },
       {
-        "package": "HR-04",
-        "before": 32.75,
-        "after": 32.5,
-        "hours": 0.25,
-        "basis": "Exact optional aggregate review pin and retained post-restore readback with altered selection/pin denial; excludes previous atomic authoring/readback.",
-        "remaining": "Operational payroll/statutory/payable employee workflows remain held."
+        "package": "HR-04/05",
+        "before": 48.5,
+        "after": 48,
+        "hours": 0.5,
+        "basis": "Atomic selected batch checker; shared credit once."
       },
       {
-        "package": "ACC-05",
-        "before": 45.5,
-        "after": 45.25,
-        "hours": 0.25,
-        "basis": "Sparse missing allocation selection denial; distinct from prior selected settlement recovery.",
-        "remaining": "Dated tax rules, filing, adjustment, reconciliation and accountable signoff."
-      },
-      {
-        "package": "ACC-06",
-        "before": 2.75,
-        "after": 2.5,
-        "hours": 0.25,
-        "basis": "Shared ACC06/07 predecessor and target graph duplicate/cross-membership denial; counted once only.",
-        "remaining": "Actual asset depreciation posting and acceptance; ACC07 remains 11.75h."
-      },
-      {
-        "package": "ACC-08",
-        "before": 3.75,
-        "after": 3.5,
-        "hours": 0.25,
-        "basis": "Deterministic P&L CSV row ordering; excludes prior paired TB/P&L tie-out.",
-        "remaining": "Accountant handoff, full close and statutory acceptance."
+        "package": "ACC-05–08",
+        "before": 63,
+        "after": 62.5,
+        "hours": 0.5,
+        "basis": "Shared exact source/correction recovery and reciprocal close links; credit once."
       }
     ],
     "pr542IntegratedCheckpoint": {
@@ -9463,69 +9452,50 @@
     "packageReconciliation": [
       {
         "package": "XP-04-D05",
-        "before": 1,
-        "after": 0.5,
+        "before": 0.5,
+        "after": 0,
         "hours": 0.5,
-        "basis": "Retained PR/RFQ/quotation/award/UOM/WBS/cost-code provenance and 4x4→8 exact amount; native rollback of nonzero unallocated cost components.",
-        "remaining": "Real retained admission and aggregate source capacity; no new commercial basis."
+        "basis": "Retained split award demand capacity and component holds integrated; other XP04 scope remains."
       },
       {
-        "package": "HR-04",
-        "before": 32.75,
-        "after": 32.5,
-        "hours": 0.25,
-        "basis": "Exact optional aggregate review pin and retained post-restore readback with altered selection/pin denial; excludes previous atomic authoring/readback.",
-        "remaining": "Operational payroll/statutory/payable employee workflows remain held."
+        "package": "HR-04/05",
+        "before": 48.5,
+        "after": 48,
+        "hours": 0.5,
+        "basis": "Atomic selected batch checker; shared credit once."
       },
       {
-        "package": "ACC-05",
-        "before": 45.5,
-        "after": 45.25,
-        "hours": 0.25,
-        "basis": "Sparse missing allocation selection denial; distinct from prior selected settlement recovery.",
-        "remaining": "Dated tax rules, filing, adjustment, reconciliation and accountable signoff."
-      },
-      {
-        "package": "ACC-06",
-        "before": 2.75,
-        "after": 2.5,
-        "hours": 0.25,
-        "basis": "Shared ACC06/07 predecessor and target graph duplicate/cross-membership denial; counted once only.",
-        "remaining": "Actual asset depreciation posting and acceptance; ACC07 remains 11.75h."
-      },
-      {
-        "package": "ACC-08",
-        "before": 3.75,
-        "after": 3.5,
-        "hours": 0.25,
-        "basis": "Deterministic P&L CSV row ordering; excludes prior paired TB/P&L tie-out.",
-        "remaining": "Accountant handoff, full close and statutory acceptance."
+        "package": "ACC-05–08",
+        "before": 63,
+        "after": 62.5,
+        "hours": 0.5,
+        "basis": "Shared exact source/correction recovery and reciprocal close links; credit once."
       }
     ],
     "stageReconciliation": [
       {
+        "stage": "XP",
+        "before": 7.25,
+        "after": 6.75,
+        "retired": 0.5
+      },
+      {
         "stage": "HR",
-        "before": 69,
-        "after": 68.75,
-        "retired": 0.25
+        "before": 68.75,
+        "after": 68.25,
+        "retired": 0.5
       },
       {
         "stage": "Accounting",
-        "before": 136.25,
-        "after": 135.5,
-        "retired": 0.75
-      },
-      {
-        "stage": "XP",
-        "before": 7.75,
-        "after": 7.25,
+        "before": 135.5,
+        "after": 135,
         "retired": 0.5
       }
     ],
     "workstreamHours": {
-      "finance": 135.5,
-      "hr": 68.75,
-      "multiProject": 7.25,
+      "finance": 135,
+      "hr": 68.25,
+      "multiProject": 6.75,
       "securityInfrastructure": 31.25,
       "rolesDataLaunch": 142.75
     },
@@ -9774,6 +9744,16 @@
           "status": "HUMAN_ACCEPTANCE_DEFERRED_DEC042"
         }
       }
+    },
+    "pr545IntegratedCheckpoint": {
+      "date": "2026-12-22",
+      "remainingBefore": 436.5,
+      "remainingAfter": 435,
+      "definedHours": 384,
+      "contingencyHours": 51,
+      "newRetirementHours": 1.5,
+      "source": "https://github.com/threeswordz/cinder-grind/actions/runs/51016969927",
+      "developmentAdjustedHours": 428
     }
   }
 }
