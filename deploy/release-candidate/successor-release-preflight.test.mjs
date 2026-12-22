@@ -855,7 +855,7 @@ const successorReviewBlobs = {
   'apps/api/src/procurement/xp-budget-consolidated-scope.test.mjs': '4efcfc77c51fefb9c96a01c368642a9c28fcd717',
   'apps/api/src/procurement/xp-budget-consolidated-scope.ts': '64f350cb00a6419aac7fa1b6e226f9cdb7695efd',
   'apps/api/src/procurement/xp-budget-consumption-lock.ts': '7bf0a3528e8a660e4e9bead3dea300e128f039fd',
-  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': '923668396f26477da3bddd920b748e941b27c6f6',
+  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': '677ff63debc0e3f7bad19dbc0bdb8ec7ada5dfae',
   'apps/api/src/procurement/xp-budget-d02-reservation.ts': '770e4e0b0374bfbf121f98a26a13916bbc64b11b',
   'apps/api/src/procurement/xp-budget-decision-transition.test.mjs': 'dc3cfdce5faeae9a157b72d33b61cae81340a152',
   'apps/api/src/procurement/xp-budget-decision-transition.ts': 'ac0ba6683e460c479b5a14a337333c111fe700db',
@@ -942,7 +942,7 @@ const successorReviewBlobs = {
   'apps/web/src/role-ui/acc08-profit-loss-csv.test.mjs': '698703d0abcb017b18a299997864b80aff9c722e',
   'deploy/uat/acc08-movement-browser-fixture.tsx': '31432a76fbc40fe2370370b89c89e980581b29bc',
   'deploy/uat/acc08-movement-browser.mjs': '6bf1d4d0763242f285ff632e52c65c7a4ec7ef9d',
-  'apps/api/src/procurement/xp-budget-retained-allocation.test.mjs': 'f7ad9c85ceb90ce9e3cbcb9b8bbc548628edddd5',
+  'apps/api/src/procurement/xp-budget-retained-allocation.test.mjs': '8d690fcb38c91e8c469e565a1c8f3ed10d56b7ec',
   'apps/api/src/procurement/xp-budget-retained-allocation.ts': '88635df708122bff911c45783919f80d4c368daa',
 };
 assert.deepEqual(

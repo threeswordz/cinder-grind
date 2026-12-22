@@ -11,7 +11,10 @@ function pinnedAllocation(line){
  const p=line.allocationProjectId,id=line.quotationAwardId;
  return {...line,purchaseRequestLineId:'pr-'+id,rfqId:'rfq-'+id,rfqLineId:'rl-'+id,
   supplierQuotationId:'sq-'+id,supplierQuotationLineId:'sl-'+id,uomId:'u',quantity:D(1),unitPrice:line.amount,
-  purchaseRequestLine:{id:'pr-'+id,uomId:'u',quantity:D(10),purchaseRequest:{companyId:'c',projectId:p}},
+  purchaseRequestLine:{id:'pr-'+id,uomId:'u',quantity:D(10),purchaseRequest:{companyId:'c',projectId:p},
+   rfqLines:[{id:'rl-'+id,rfqId:'rfq-'+id,uomId:'u',quantity:D(10),
+    rfq:{id:'rfq-'+id,companyId:'c',projectId:p},
+    award:{id,rfqLineId:'rl-'+id,rfqId:'rfq-'+id,uomId:'u',quantity:D(10)}}]},
   rfq:{id:'rfq-'+id,companyId:'c',projectId:p},rfqLine:{id:'rl-'+id,rfqId:'rfq-'+id,purchaseRequestLineId:'pr-'+id,uomId:'u',quantity:D(10)},
   supplierQuotation:{id:'sq-'+id,companyId:'c',rfqId:'rfq-'+id,supplierId:'s',currencyCode:'THB'},
   supplierQuotationLine:{id:'sl-'+id,supplierQuotationId:'sq-'+id,rfqLineId:'rl-'+id,uomId:'u',quantity:D(10)},
@@ -44,7 +47,12 @@ function fixture(){
  const budgetAudits=[{action:'SUBMIT',actorUserId:'maker',actorUser:{companyId:'c'},newValues:{projectId:'p',revisionNo:1,approvalInstanceId:'approval-budget',lineCount:2}},
  {action:'APPROVAL_APPROVE',actorUserId:'checker',actorUser:{companyId:'c'},newValues:{approvalInstanceId:'approval-budget',approvalState:'APPROVED'}}];
  const tx={budgetRevision:{findFirst:async()=>revision},subcontractAgreement:{findMany:async()=>[]},directCostPosting:{count:async()=>0,findMany:async()=>[]},
- purchaseOrder:{findMany:async({where})=>{assert.deepEqual(where.approvalInstanceId,{not:null});return orders;}},
+ purchaseOrder:{findMany:async({where,include})=>{
+  assert.deepEqual(where.approvalInstanceId,{not:null});
+  assert.deepEqual(include.lines.include.purchaseRequestLine.select.rfqLines,{take:1001,select:{
+   id:true,rfqId:true,uomId:true,quantity:true,rfq:{select:{id:true,companyId:true,projectId:true}},
+   award:{select:{id:true,rfqLineId:true,rfqId:true,uomId:true,quantity:true}}}});
+  return orders;}},
  supplierInvoice:{findMany:async({where})=>{assert.ok(where.OR);return invoices;}},
  approvalAction:{findMany:async({where})=>[{action:where.action,actionByUserId:'checker',actionAt:now,actionByUser:{companyId:'c'},approvalStep:{approvalWorkflowId:'workflow',stepNo:1,workflow:{companyId:'c',entityType:where.approvalInstanceId==='approval-p'?'SUPPLIER_INVOICE':'PURCHASE_ORDER'}}}]},
  auditLog:{findMany:async({where})=>where.action==='APPROVAL_REJECT'?
@@ -273,4 +281,30 @@ test('an otherwise balanced consolidated reservation cannot consume a foreign or
  await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','Retained allocation'));
  other.rfq=rfq;other.unitPrice=D('70.0001');
  await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','Retained allocation'));
+});
+
+test('shared reservation requires complete exact split-award evidence for every allocated Project',async()=>{
+ const f=fixture(),po=f.orders[0],line=po.lines[0];
+ Object.assign(po,{projectId:null,scopeKind:'CONSOLIDATED',supplierId:'s'});
+ Object.assign(line,pinnedAllocation({...line,allocationCompanyId:'c',allocationProjectId:'p'}));
+ const other=pinnedAllocation({...line,id:'other-line',quotationAwardId:'other-award',allocationProjectId:'q',amount:D(70)});
+ po.lines.push(other);
+ f.snapshot.budgets.push({...f.snapshot.budgets[0],projectId:'q'});
+ f.snapshot.commitments.push({projectId:'q',orderId:'po',quotationAwardId:'other-award',line:{...dim,amount:'70'}});
+ for(const i of [0,3])Object.assign(f.invoices[i].items[0].purchaseOrderLine,{allocationCompanyId:'c',allocationProjectId:'p'});
+ const demand=other.purchaseRequestLine,rows=demand.rfqLines;
+ demand.quantity=D('12.0001');
+ const split={id:'split-line',rfqId:'split-rfq',uomId:'u',quantity:D('2.0001'),
+  rfq:{id:'split-rfq',companyId:'c',projectId:'q'},
+  award:{id:'split-award',rfqLineId:'split-line',rfqId:'split-rfq',uomId:'u',quantity:D('2.0001')}};
+ rows.push(split);
+ assert.equal((await f.run()).exposure,'155');
+ const denied=()=>assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','Retained allocation'));
+ demand.quantity=D('12');await denied();demand.quantity=D('12.0001');
+ split.rfq.projectId='p';await denied();split.rfq.projectId='q';
+ split.rfq.companyId='foreign';await denied();split.rfq.companyId='c';
+ delete demand.rfqLines;await denied();
+ demand.rfqLines=[];await denied();
+ demand.rfqLines=[split];await denied();demand.rfqLines=rows;
+ assert.equal((await f.run()).exposure,'155');
 });

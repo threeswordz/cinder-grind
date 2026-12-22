@@ -50,3 +50,12 @@ test('retained demand reconciles split awards exactly, holds excessive and missi
  second.award.id='a2';second.rfq.projectId='foreign';assert.equal(valid('c','s',l),false);
  second.rfq.projectId='p';row.award=null;assert.equal(valid('c','s',l),false);
 });
+
+test('retained demand requires explicit selected award evidence, even for an otherwise valid source',()=>{
+ for(const change of [
+  x=>delete x.purchaseRequestLine.rfqLines,
+  x=>x.purchaseRequestLine.rfqLines=[],
+  x=>x.purchaseRequestLine.rfqLines[0].award=null,
+  x=>x.purchaseRequestLine.rfqLines[0].rfq.companyId='foreign',
+ ]){const l=source();change(l);assert.equal(valid('c','s',l),false);}
+});
