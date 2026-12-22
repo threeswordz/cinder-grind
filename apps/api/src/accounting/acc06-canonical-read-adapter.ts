@@ -212,7 +212,7 @@ export async function readOperationalAssetSources(tx:Prisma.TransactionClient,ac
  const snapshots=[];
  for(const equipmentId of equipmentIds){
   const snapshot=await readAssetInTransaction(tx,access,actor,equipmentId,true);
-  if(!snapshot.activeProjectIds.includes(projectId)||snapshot.sourceAudit?.status!=='SOURCE_RECORDED')return invalid();
+  if(!snapshot.activeProjectIds.includes(projectId)||!('sourceAudit' in snapshot)||snapshot.sourceAudit.status!=='SOURCE_RECORDED')return invalid();
   snapshots.push(snapshot);
  }
  return snapshots;

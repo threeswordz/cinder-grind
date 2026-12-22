@@ -28,7 +28,8 @@ test('reject scope, duplicate and unsupported legacy AR; WHT requires actual all
  const w={...taxRow,sourceKind:'PAYMENT',treatment:'WHT_OUTBOUND',recordedAmount:'11.01',proposedTaxBase:'21.01',proposedTaxAmount:'0.21'};
  const source={...taxSource,sourceKind:'PAYMENT',direction:'OUTBOUND',recordedAmount:'11.01'};
  assert.throws(()=>reviewTaxEvidence(pinTaxReview({...tax,rows:[w]}),[source]),hold);
- const r=reviewTaxEvidence(pinTaxReview({...tax,rows:[w]}),[{...source,paymentAllocationEvidence:{pin:sha,allocationCount:1,recordedAllocatedAmount:'11.01'}}]);
+ const r=reviewTaxEvidence(pinTaxReview({...tax,rows:[w]}),[{...source,paymentAllocationEvidence:{pin:sha,allocationCount:1,recordedAllocatedAmount:'11.01',recordedUnallocatedAmount:'0.00'}}]);
+ assert.throws(()=>reviewTaxEvidence(pinTaxReview({...tax,rows:[w]}),[{...source,paymentAllocationEvidence:{pin:sha,allocationCount:1,recordedAllocatedAmount:'10.01',recordedUnallocatedAmount:'1.00'}}]),hold);
  assert.equal(r.proposedTotals.WHT_OUTBOUND,'0.21');assert.equal(r.settlementVerified,false);
 });
 const assetRow={equipmentId:id(3),registerVersionId:id(4),recordedCost:'90071992547409.93',proposedResidual:'0.01',declaredPriorDepreciation:'90071992547409.90',

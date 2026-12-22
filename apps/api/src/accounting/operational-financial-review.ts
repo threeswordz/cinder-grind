@@ -37,7 +37,7 @@ export function pinTaxReview(raw:unknown){
  return {companyId:id(v.companyId),projectId:id(v.projectId),rows,expectedReviewPin:pinExpected(v.expectedReviewPin)};
 }
 type TaxSource={companyId:string;projectId:string;sourceId:string;sourceKind:Kind;sourceRevisionId:string;sourceState:string;recordedAmount:string;direction:string|null;
- currencyCode:string;paymentAllocationEvidence?:{pin:string;allocationCount:number;recordedAllocatedAmount:string};};
+ currencyCode:string;paymentAllocationEvidence?:{pin:string;allocationCount:number;recordedAllocatedAmount:string;recordedUnallocatedAmount:string};};
 export function reviewTaxEvidence(cmd:ReturnType<typeof pinTaxReview>,sources:readonly TaxSource[]){
  if(sources.length!==cmd.rows.length)return financialHold();
  const totals={VAT_INPUT:0n,VAT_OUTPUT:0n,WHT_OUTBOUND:0n,WHT_INBOUND:0n};
@@ -48,7 +48,7 @@ export function reviewTaxEvidence(cmd:ReturnType<typeof pinTaxReview>,sources:re
   const base=minor(r.proposedTaxBase),tax=minor(r.proposedTaxAmount);
   if(r.sourceKind==='PAYMENT'){
    if(s.sourceState!=='APPROVED'||s.direction!==(r.treatment==='WHT_OUTBOUND'?'OUTBOUND':'INBOUND')||
-      !s.paymentAllocationEvidence||!hex(s.paymentAllocationEvidence.pin)||s.paymentAllocationEvidence.allocationCount<1||tax>base)return financialHold();
+      !s.paymentAllocationEvidence||!hex(s.paymentAllocationEvidence.pin)||s.paymentAllocationEvidence.allocationCount<1||s.paymentAllocationEvidence.recordedAllocatedAmount!==r.recordedAmount||s.paymentAllocationEvidence.recordedUnallocatedAmount!=='0.00'||tax>base)return financialHold();
   }else if(s.sourceState!==(r.sourceKind==='CLIENT_INVOICE'?'ISSUED':'APPROVED')||base+tax!==minor(r.recordedAmount))return financialHold();
   totals[r.treatment]+=tax;
   return {...r,sourceRevisionId:s.sourceRevisionId,allocationPin:s.paymentAllocationEvidence?.pin??null};

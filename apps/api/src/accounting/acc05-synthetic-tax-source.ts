@@ -148,7 +148,8 @@ async function readPaymentAllocationEvidence(tx:Prisma.TransactionClient,row:Row
   // state, and invoice ID are insufficient when the underlying revision changed.
   if(allocation.companyId!==companyId||allocation.projectId!==projectId||allocation.counterpartyId!==counterpartyId||
      allocation.kind!==(direction==='OUTBOUND'?'SUPPLIER':'CLIENT')||
-     !actor.permissions.includes(direction==='OUTBOUND'?'finance.ap.view':'finance.ar.view'))return hold();
+     !actor.permissions.includes(direction==='OUTBOUND'?'finance.ap.view':'finance.ar.view')||
+     (requireConfirmedAr&&!actor.permissions.includes(direction==='OUTBOUND'?'finance.supplier_invoice.view':'finance.client_invoice.view')))return hold();
   const verified=await readAuthorizedTaxObservation(tx,actor,{fixture:'DISPOSABLE_TAX_SOURCE_ONLY',companyId,projectId,
     sourceKind:allocation.kind==='SUPPLIER'?'SUPPLIER_INVOICE':'CLIENT_INVOICE',sourceId:allocation.invoiceId},undefined,requireConfirmedAr);
   if(verified.recordedAmount!==allocation.invoiceAmount||verified.sourceState!==allocation.invoiceState)return hold();
@@ -261,6 +262,8 @@ export async function readOperationalStatutorySources(tx:Prisma.TransactionClien
  if(!uuid(projectId)||!Array.isArray(selections)||selections.length<1||selections.length>32||
    new Set(selections.map(s=>s.sourceKind+'/'+s.sourceId)).size!==selections.length)return hold();
  await access.assertAccess(actor,projectId,tx);
+ const company=await tx.company.findFirst({where:{id:actor.companyId,isActive:true,baseCurrencyCode:'THB'},select:{id:true}});
+ if(!company)return hold();
  const observations:TaxObservation[]=[];
  for(const selected of selections){
   if(!uuid(selected.sourceId)||!['SUPPLIER_INVOICE','CLIENT_INVOICE','PAYMENT'].includes(selected.sourceKind)||
