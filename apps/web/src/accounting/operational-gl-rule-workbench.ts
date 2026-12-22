@@ -1,0 +1,58 @@
+// Client-side custody only. Server rechecks live identity, scope, proposal
+// pin, accounts, overlap and independent approval. Never grant permissions.
+export type RuleScope=Readonly<{companyId:string;projectId:string;userId:string}>;
+export type RuleAccount=Readonly<{id:string;companyId:string;code:string;name:string;isActive:boolean}>;
+export type RuleFields=Readonly<{ruleCode:string;version:string;direction:''|'INBOUND'|'OUTBOUND';effectiveFrom:string;effectiveThrough:string;debitAccountId:string;creditAccountId:string}>;
+export type RuleProposal=Readonly<{revisionId:string;ruleCode:string;version:number;direction:'INBOUND'|'OUTBOUND';effectiveFrom:string;effectiveThrough:string;debitAccountId:string;creditAccountId:string}>;
+export type RuleReview=RuleProposal&Readonly<{companyId:string;projectId:string;preparedByUserId:string;proposalPin:string;state:'PREPARED'|'APPROVED'}>;
+export type RuleApproval=Readonly<{revisionId:string;expectedProposalPin:string;reference:string}>;
+export type RuleReceipt=Readonly<{revisionId:string;proposalPin:string;state:'PREPARED'|'APPROVED'}>;
+export type RulePolicy=RuleProposal&Readonly<{companyId:string;projectId:string;sourceEvent:'APPROVED_PAYMENT';dateBasis:'PAYMENT_DATE';preparedByUserId:string;approvedByUserId:string;approvalReference:string;approvedAt:string}>;
+const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
+const pin=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+const day=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+const label=(v:unknown,max:number):v is string=>typeof v==='string'&&v.length>0&&v.length<=max&&v===v.trim();
+const hold=():never=>{throw Error('OPERATIONAL_GL_RULE_WORKBENCH_HOLD');};
+const sameScope=(s:RuleScope,r:{companyId:string;projectId:string})=>s.companyId===r.companyId&&s.projectId===r.projectId;
+const validScope=(s:RuleScope)=>[s.companyId,s.projectId,s.userId].every(uuid);
+const proposalKeys=['revisionId','ruleCode','version','direction','effectiveFrom','effectiveThrough','debitAccountId','creditAccountId'] as const;
+const sameProposal=(a:RuleProposal,b:RuleProposal)=>proposalKeys.every(k=>a[k]===b[k]);
+export const blankRuleFields:RuleFields=Object.freeze({ruleCode:'',version:'',direction:'',effectiveFrom:'',effectiveThrough:'',debitAccountId:'',creditAccountId:''});
+export const ruleCapabilities=(permissions:readonly string[])=>Object.freeze({prepare:permissions.includes('accounting.operational.rule.prepare'),review:permissions.includes('accounting.operational.rule.review'),approve:permissions.includes('accounting.operational.rule.review')&&permissions.includes('accounting.operational.rule.approve')});
+
+function activeAccounts(s:RuleScope,accounts:readonly RuleAccount[],debit:string,credit:string){
+ if(debit===credit||!uuid(debit)||!uuid(credit)||!validScope(s))return false;
+ return [debit,credit].every(id=>accounts.filter(a=>a.id===id).length===1&&accounts.some(a=>a.id===id&&a.companyId===s.companyId&&a.isActive));
+}
+export function pinRuleProposal(scope:RuleScope,fields:RuleFields,accounts:readonly RuleAccount[],revisionId:string):RuleProposal{
+ const version=Number(fields.version);
+ if(!uuid(revisionId)||!label(fields.ruleCode,50)||!/^[1-9][0-9]*$/.test(fields.version)||!Number.isSafeInteger(version)||version>2147483647||
+  (fields.direction!=='INBOUND'&&fields.direction!=='OUTBOUND')||!day(fields.effectiveFrom)||!day(fields.effectiveThrough)||fields.effectiveFrom>fields.effectiveThrough||
+  !activeAccounts(scope,accounts,fields.debitAccountId,fields.creditAccountId))return hold();
+ return Object.freeze({revisionId,ruleCode:fields.ruleCode,version,direction:fields.direction,effectiveFrom:fields.effectiveFrom,effectiveThrough:fields.effectiveThrough,debitAccountId:fields.debitAccountId,creditAccountId:fields.creditAccountId});
+}
+export function validateRuleReceipt(proposal:RuleProposal,result:RuleReceipt):RuleReceipt{
+ if(!result||result.revisionId!==proposal.revisionId||!pin(result.proposalPin)||!['PREPARED','APPROVED'].includes(result.state))return hold();
+ return Object.freeze({revisionId:result.revisionId,proposalPin:result.proposalPin,state:result.state});
+}
+export function validateRuleReview(scope:RuleScope,id:string,result:RuleReview,accounts:readonly RuleAccount[]):RuleReview{
+ if(!result||!sameScope(scope,result)||result.revisionId!==id||!uuid(result.preparedByUserId)||!pin(result.proposalPin)||!['PREPARED','APPROVED'].includes(result.state))return hold();
+ // Historical approved rules may reference now-inactive accounts. They can be
+ // inspected, never approved from this panel unless currently active.
+ const historical=accounts.map(a=>({...a,isActive:true}));
+ const p=pinRuleProposal(scope,{...result,version:String(result.version)},historical,id);
+ if(!sameProposal(p,result))return hold();
+ return Object.freeze({...p,companyId:result.companyId,projectId:result.projectId,preparedByUserId:result.preparedByUserId,proposalPin:result.proposalPin,state:result.state});
+}
+export function pinRuleApproval(scope:RuleScope,review:RuleReview,accounts:readonly RuleAccount[],reference:string):RuleApproval{
+ const r=validateRuleReview(scope,review.revisionId,review,accounts);
+ if(r.state!=='PREPARED'||r.preparedByUserId===scope.userId||!label(reference,200)||!activeAccounts(scope,accounts,r.debitAccountId,r.creditAccountId))return hold();
+ return Object.freeze({revisionId:r.revisionId,expectedProposalPin:r.proposalPin,reference});
+}
+export function validateRuleApproval(scope:RuleScope,review:RuleReview,command:RuleApproval,policy:RulePolicy):RulePolicy{
+ if(!policy||!sameScope(scope,policy)||!sameProposal(review,policy)||command.revisionId!==review.revisionId||command.expectedProposalPin!==review.proposalPin||
+  policy.preparedByUserId!==review.preparedByUserId||policy.approvedByUserId!==scope.userId||policy.approvedByUserId===policy.preparedByUserId||
+  policy.approvalReference!==command.reference||policy.sourceEvent!=='APPROVED_PAYMENT'||policy.dateBasis!=='PAYMENT_DATE'||
+  !Number.isFinite(Date.parse(policy.approvedAt))||new Date(policy.approvedAt).toISOString()!==policy.approvedAt)return hold();
+ return Object.freeze({...policy});
+}
