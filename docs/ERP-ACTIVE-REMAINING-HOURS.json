@@ -7797,7 +7797,7 @@
   "governedForecastCheckpoint": {
     "activeIndependentDevelopment": {
       "asOf": "2026-12-22",
-      "status": "FORWARD_RECONCILED_CONSOLIDATED_DEVELOPMENT_REGISTERED",
+      "status": "CONSOLIDATED_DRAFT_SOURCE_PUBLISHED_PENDING_EXACT_CI",
       "forecastHours": 436.5,
       "definedWorkHours": 385.5,
       "preservedContingencyHours": 51,
@@ -7826,7 +7826,28 @@
         "forwardTree": "c33f4f49df6a49c71008eb732f98f124e57972cd"
       },
       "release": "Full exact-head CI, independent DEC-022, exact Owner authorization and DEC-053 before retirement.",
-      "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7935749867"
+      "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7935956545",
+      "candidate": {
+        "pr": 545,
+        "branch": "v1.4-acc08-close-forward-20261222",
+        "head": "60716af25e055ae6fabf4dfc979526d7f8cfc961",
+        "tree": "012cdbb6b2e5283c86e2437953d29214cdca2a2b",
+        "base": "2ba027602c66aebba16550b2e706781cf7915197",
+        "parent": "0e375161d4793a729812da10e384d07d2a479970",
+        "pathsChanged": 15,
+        "sourcePins": 143,
+        "sourcePinMismatches": 0,
+        "localTests": "44/44 directly runnable; 4/4 isolated type-stripped ACC05 allocation tests; TS syntax and source blob checks PASS; complete historical source preflight requires CI checkout",
+        "focusedRun": 50964767027,
+        "focusedStatus": "RUNNING",
+        "fullRun": 50964823420,
+        "fullAttempt": 1,
+        "fullStatus": "DRAFT_ADMISSION_PENDING",
+        "nativePG": "PENDING_MANDATORY_EXACT_CI",
+        "scope": "XP retained split award demand capacity / unknown component holds; HR atomic selected batch checker; ACC05 exact tax source-set review recovery; ACC06/07 recovered correction evidence; carried ACC08 reciprocal journal links",
+        "creditHours": 0,
+        "productionAuthorized": false
+      }
     },
     "date": "2026-12-22",
     "timezone": "Asia/Singapore",
