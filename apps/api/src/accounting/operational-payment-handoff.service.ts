@@ -1,7 +1,7 @@
 import type {AuthenticatedUserContext} from '../auth/auth.types';
 import type {PrismaService} from '../prisma/prisma.service';
 import type {ProjectAccessService} from '../projects/project-access.service';
-import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
+import {withXpAuthorityRead,type XpAuthorityReadTransaction} from '../authorization/xp-authority-transaction';
 import {PAYMENT_POSTING_SOURCE,postingUuid} from './operational-gl-policy';
 import {satangText,type Side} from './ledger-contract';
 import {buildOperationalPaymentHandoff} from './operational-payment-handoff';
@@ -11,15 +11,11 @@ const hold=():never=>{throw Error('OPERATIONAL_PAYMENT_HANDOFF_HOLD');};
 const day=(value:Date)=>value.toISOString().slice(0,10);
 const permission=[OPERATIONAL_PAYMENT_HANDOFF_VIEW,'finance.payment.view','finance.ap.view','finance.ar.view'];
 
-/** Unmounted accountant handoff workflow, never a Company-wide or complete
- * period-close report. Uses one live-authority snapshot. No permission seeds. */
-export class OperationalPaymentHandoffService{
-  constructor(private readonly prisma:PrismaService,private readonly access:ProjectAccessService){}
-  async prepare(auth:AuthenticatedUserContext,projectId:string,periodId:string){
-    if(!postingUuid(projectId)||!postingUuid(periodId))return hold();
-    return withXpAuthorityRead(this.prisma,auth,async({tx,auth:a})=>{
+/** Shared read, only inside an existing live-authority snapshot. */
+export async function readOperationalPaymentHandoffInSnapshot({tx,auth:a}:XpAuthorityReadTransaction,access:ProjectAccessService,projectId:string,periodId:string){
+      if(!postingUuid(projectId)||!postingUuid(periodId))return hold();
       if(!permission.every(p=>a.permissions.includes(p)))return hold();
-      await this.access.assertAccess(a,projectId,tx);
+      await access.assertAccess(a,projectId,tx);
       const project=await tx.project.findFirst({where:{id:projectId,companyId:a.companyId,isActive:true},select:{id:true}});
       const period=await tx.glPeriod.findFirst({where:{id:periodId,companyId:a.companyId}});
       if(!project||!period)return hold();
@@ -35,7 +31,7 @@ export class OperationalPaymentHandoffService{
       // from another Project is returned. Inspect unsealed rows too.
       const postings=await tx.glJournal.findMany({where:{companyId:a.companyId,sourceType:PAYMENT_POSTING_SOURCE,
         OR:[{periodId,lines:{some:{projectId}}},{sourceEventKey:{in:payments.map(p=>'OPERATIONAL_PAYMENT:'+p.id)}}]},
-        take:1001,include:{lines:{orderBy:{lineNo:'asc'},include:{account:true}}}});
+        take:1001,include:{lines:{orderBy:{lineNo:'asc'},take:1001,include:{account:true}}}});
       if(postings.length>1000)return hold();
       const audits=await tx.auditLog.findMany({where:{companyId:a.companyId,entityType:'GL_OPERATIONAL_JOURNAL',
         entityId:{in:postings.map(j=>j.id)},action:'POST'},take:1001,select:{entityId:true,actorUserId:true,newValues:true}});
@@ -61,7 +57,14 @@ export class OperationalPaymentHandoffService{
         payments.map(p=>({id:p.id,companyId:p.companyId,projectId:p.projectId,direction:p.paymentDirection,date:day(p.paymentDate),currency:p.currencyCode,amount:p.amount.toFixed(2),
           kind:p.supplierId&&!p.customerId&&!p.subcontractorId?'AP':p.customerId&&!p.supplierId&&!p.subcontractorId?'AR':'OTHER'})),
         mapped,[...accounts.values()]);
-    });
+}
+
+/** Held Project-scoped handoff; no complete close or bank claim. */
+export class OperationalPaymentHandoffService{
+  constructor(private readonly prisma:PrismaService,private readonly access:ProjectAccessService){}
+  async prepare(auth:AuthenticatedUserContext,projectId:string,periodId:string){
+    if(!postingUuid(projectId)||!postingUuid(periodId))return hold();
+    return withXpAuthorityRead(this.prisma,auth,scope=>readOperationalPaymentHandoffInSnapshot(scope,this.access,projectId,periodId));
   }
   /** Re-read all sources in a fresh single authority transaction, then
    * require the reviewed snapshot exactly. No write or bank status changes. */

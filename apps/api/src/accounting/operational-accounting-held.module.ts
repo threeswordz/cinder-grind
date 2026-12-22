@@ -14,12 +14,16 @@ import {OperationalInvoiceAccrualService} from './operational-invoice-accrual.se
 import {OperationalFinancialReviewService} from './operational-financial-review.service';
 import {OperationalFinancialReviewController} from './operational-financial-review.controller';
 
+import {OperationalCloseReviewService} from './operational-close-review.service';
+import {OperationalCloseReviewController} from './operational-close-review.controller';
+
 // Explicit disposable composition. Do not import into AppModule before
 // independent runtime admission and real policy/permission authorization.
 @Module({
  imports:[PrismaModule,AuthModule,AuthorizationModule,ProjectsModule],
- controllers:[OperationalAccountingController,OperationalFinancialReviewController],
+ controllers:[OperationalAccountingController,OperationalFinancialReviewController,OperationalCloseReviewController],
  providers:[
+  {provide:OperationalCloseReviewService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalCloseReviewService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalFinancialReviewService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalFinancialReviewService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalGlRuleService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalGlRuleService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalGlPostingService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalGlPostingService(p,a),inject:[PrismaService,ProjectAccessService]},

@@ -180,8 +180,9 @@ export async function run() {
     const {OPERATIONAL_TAX_REVIEW}=require('./dist/accounting/acc05-synthetic-tax-source.js');
     const {OPERATIONAL_ASSET_REVIEW}=require('./dist/accounting/acc06-canonical-read-adapter.js');
     const {OPERATIONAL_PAYROLL_REVIEW}=require('./dist/accounting/operational-financial-review.service.js');
+    const {OPERATIONAL_CLOSE_REVIEW}=require('./dist/accounting/operational-close-review.js');
     // Disposable isolated DB only: never seed real permission or posting grants.
-    for(const permissionCode of [OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,OPERATIONAL_PAYMENT_HANDOFF_VIEW,OPERATIONAL_TAX_REVIEW,OPERATIONAL_ASSET_REVIEW,OPERATIONAL_PAYROLL_REVIEW])
+    for(const permissionCode of [OPERATIONAL_GL_PREVIEW,OPERATIONAL_GL_POST,GL_RULE_PREPARE,GL_RULE_REVIEW,GL_RULE_APPROVE,OPERATIONAL_PAYMENT_HANDOFF_VIEW,OPERATIONAL_TAX_REVIEW,OPERATIONAL_ASSET_REVIEW,OPERATIONAL_PAYROLL_REVIEW,OPERATIONAL_CLOSE_REVIEW])
       await db.permission.create({data:{permissionCode,moduleCode:'SYNTHETIC_ACCOUNTING'}});
     const splitMaker=await actor(company,'splitmaker','SYN_SPLIT_MAKER',[
       apView,'finance.supplier_invoice.create','finance.supplier_invoice.submit',
@@ -411,6 +412,16 @@ export async function run() {
     assert.equal(pending.periodCloseAuthorized,false);assert.equal(pending.paymentCensusComplete,false);
     await assert.rejects(handoff.prepare(postActor.auth,a.id,period.id),/OPERATIONAL_PAYMENT_HANDOFF_HOLD/);
     await assert.rejects(handoff.prepare(wrongProject.auth,a.id,period.id),denied('PROJECT_ACCESS_DENIED'));
+    const closeActor=await actor(company,'closereview','SYN_CLOSE_REVIEW',[OPERATIONAL_CLOSE_REVIEW,OPERATIONAL_PAYMENT_HANDOFF_VIEW,'projects.access_all','finance.payment.view','finance.ap.view','finance.ar.view'],[]);
+    const closeCmd={companyId:company.id,periodId:period.id,expectedReviewPin:null};
+    const closeBefore=await wire('close/review',closeActor,closeCmd);
+    assert.equal(closeBefore.counts.approvedPayments,3);assert.equal(closeBefore.counts.postedPayments,1);
+    assert.equal(closeBefore.counts.unpostedPayments,2);assert.equal(closeBefore.paymentMovement.totalDebit,'24.00');
+    assert.ok(closeBefore.blockers.includes('PAYMENT_POSTING_GAPS'));assert.equal(closeBefore.periodCloseAuthorized,false);
+    await wire('close/review',readActor,closeCmd,403);
+    await wire('close/review',closeActor,{...closeCmd,companyId:foreign.id},403);
+    await wire('close/review',closeActor,{...closeCmd,authorizeClose:true},422);
+    await wire('close/lock',closeActor,closeCmd,404);
     const batchEngine=configured;
     const reviewedBatch=await wire('payments/batch/preview',readActor,{selections});
     assert.equal(reviewedBatch.totalDebit,'17.03');assert.equal(reviewedBatch.totalCredit,'17.03');
@@ -440,8 +451,9 @@ export async function run() {
     await wire('payments/batch/post',wrongProject,{selections,expectedBatchReviewPin:reviewedBatch.batchReviewPin},403);
     await wire('payments/batch/post',postActor,{selections,expectedBatchReviewPin:reviewedBatch.batchReviewPin,bankSettlementVerified:true},422);
     assert.equal(await db.glJournal.count(),1);
-    const batchPosted=await wire('payments/batch/post',postActor,{selections:[...selections].reverse(),expectedBatchReviewPin:reviewedBatch.batchReviewPin});
-    assert.equal(batchPosted.state,'BATCH_POSTED');assert.equal(batchPosted.payments.length,2);assert.equal(batchPosted.bankSettlementVerified,false);
+    const {runOperationalRuleBrowser}=await import('./operational-gl-rule-browser.mjs');
+    await runOperationalRuleBrowser({apiOrigin:'http://127.0.0.1:'+heldApi.getHttpServer().address().port,scope:wireScope,viewer:readActor,
+      paymentReview:{actor:postActor,selections,expectedPin:reviewedBatch.batchReviewPin,total:reviewedBatch.totalDebit}});
     assert.equal((await wire('payments/batch/post',postActor,{selections,expectedBatchReviewPin:reviewedBatch.batchReviewPin})).state,'BATCH_REPLAYED');
     await assert.rejects(batchEngine.post(postActor.auth,selections[0],reviewedBatch.payments.find(p=>p.paymentId===newPayment.id).reviewPin,postActor.credentials),/OPERATIONAL_GL_REVIEW_CHANGED/);
     assert.equal(await db.glJournal.count(),3);assert.equal(await db.glJournalLine.count(),6);
@@ -471,18 +483,30 @@ export async function run() {
     assert.equal(complete.fullLedgerComplete,false);assert.notEqual(complete.snapshotPin,pending.snapshotPin);
     assert.equal((await handoff.prepare(readActor.auth,a.id,period.id)).snapshotPin,complete.snapshotPin);
     console.log('ACC08_OPERATIONAL_PAYMENT_HANDOFF_NATIVE_PASS');
+    const closeAfter=await wire('close/review',closeActor,closeCmd);
+    assert.equal(closeAfter.counts.postedPayments,3);assert.equal(closeAfter.counts.atomicBatches,1);
+    assert.equal(closeAfter.paymentMovement.totalDebit,'41.03');assert.equal(closeAfter.paymentMovement.totalCredit,'41.03');
+    assert.equal(closeAfter.counts.unpostedPayments,0);assert.equal(closeAfter.periodCloseAuthorized,false);
+    assert.ok(closeAfter.blockers.includes('FINANCIAL_CLOSE_NOT_AUTHORIZED'));assert.equal(closeAfter.fullLedgerComplete,false);
+    assert.deepEqual(await wire('close/review',closeActor,{...closeCmd,expectedReviewPin:closeAfter.reviewPin}),closeAfter);
+    await wire('close/review',closeActor,{...closeCmd,expectedReviewPin:closeBefore.reviewPin},409);
+    assert.equal(await db.glJournal.count(),3);
+    assert.equal((await db.glPeriod.findUniqueOrThrow({where:{id:period.id}})).closedAt,null);
     await db.glPeriod.update({where:{id:period.id},data:{closedAt:new Date()}});
+    await wire('close/review',closeActor,{...closeCmd,expectedReviewPin:closeAfter.reviewPin},409);
+    const lockedClose=await wire('close/review',closeActor,closeCmd);
+    assert.ok(lockedClose.scope.closedAt);assert.equal(lockedClose.periodCloseAuthorized,false);
+    console.log('ACC08_OPERATIONAL_COMPANY_CLOSE_REVIEW_NATIVE_PASS');
     assert.equal((await configured.post(postActor.auth,selection,preview.reviewPin,postActor.credentials)).state,'REPLAYED');
     await assert.rejects(configured.preview(postActor.auth,selection,postActor.credentials),/OPERATIONAL_GL_POSTING_HOLD/);
     assert.equal((await batchEngine.postBatch(postActor.auth,selections,reviewedBatch.batchReviewPin,postActor.credentials)).state,'BATCH_REPLAYED');
     assert.equal(await db.glJournal.count(),3);
     await assert.rejects(db.payment.update({where:{id:winner.id},data:{state:'CANCELLED'}}),/OPERATIONAL_GL_WRITER_HOLD/);
     console.log('ACC01_OPERATIONAL_GL_POSTING_NATIVE_PASS');
-    const {runOperationalRuleBrowser}=await import('./operational-gl-rule-browser.mjs');
     const browser=await runOperationalRuleBrowser({
       apiOrigin:'http://127.0.0.1:'+heldApi.getHttpServer().address().port,scope:wireScope,
       accounts:[debit,credit,receivable].map(({id,companyId,code,name,isActive})=>({id,companyId,code,name,isActive})),
-      maker:splitMaker,checker:splitChecker,viewer:readActor,
+      maker:splitMaker,checker:splitChecker,viewer:readActor,closeReview:{actor:closeActor,periodId:period.id,pin:lockedClose.reviewPin},
       inspect:revisionId=>rules.review(splitChecker.auth,splitChecker.credentials,a.id,revisionId),
     });
     const browserRule=await db.glRuleRevision.findUniqueOrThrow({where:{id:browser.revisionId}});

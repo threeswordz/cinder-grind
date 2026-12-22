@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
-export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,checker,viewer,inspect}){
+export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,checker,viewer,inspect,closeReview,paymentReview}){
  assert.ok(process.env.NODE_ENV==='test'&&process.env.ACC_EXPANSION_NATIVE_TEST==='YES'&&process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_ENVIRONMENT==='github-hosted');
  const target=new URL(apiOrigin);assert.ok(target.protocol==='http:'&&target.hostname==='127.0.0.1'&&target.port&&target.pathname==='/'&&!target.search&&!target.hash&&!target.username&&!target.password);
  const root=fileURLToPath(new URL('../../apps/web/',import.meta.url)),require=createRequire(path.join(root,'package.json'));
@@ -71,7 +71,7 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
   vite=await createServer({root,configFile:false,define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api/v1')},
    optimizeDeps:{include:['react','react-dom/client','react/jsx-runtime','@mui/material','@emotion/react','@emotion/styled']},
    server:{host:'127.0.0.1',port:0,hmr:false,proxy:{
-    '^/api/v1/accounting/operational/rules/(prepare|list|review|approve)$':{target:target.origin,rewrite:p=>p.slice('/api/v1'.length)}
+    '^/api/v1/accounting/operational/(rules/(prepare|list|review|approve)|close/review|payments/(preview|post|batch/preview|batch/post))$':{target:target.origin,rewrite:p=>p.slice('/api/v1'.length)}
    }},plugins:[{
     name:'held-operational-rule-fixture',
     configureServer(server){server.middlewares.use((req,res,next)=>{
@@ -100,6 +100,28 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
    const installed=await send('Network.setCookie',{url,name:'erp_session',value:actor.credentials.sessionToken,httpOnly:true,sameSite:'Lax',path:'/'});
    assert.equal(installed.success,true);
    await call('mount',{...scope,userId:actor.user.id},accounts,actor.auth.permissions,actor.credentials.csrfToken);
+  }
+  async function mountReview(kind,actor){
+   const installed=await send('Network.setCookie',{url,name:'erp_session',value:actor.credentials.sessionToken,httpOnly:true,sameSite:'Lax',path:'/'});
+   assert.equal(installed.success,true);
+   await call(kind,{...scope,userId:actor.user.id},actor.auth.permissions,actor.credentials.csrfToken);
+  }
+  if(paymentReview){
+   const {actor,selections,expectedPin,total}=paymentReview;
+   await mountReview('mountPayment',actor);await seen('Approved payment journal review');
+   await field('Payment ID 1',selections[0].paymentId);
+   if(selections[0].direction==='INBOUND')await select('Direction 1','Inbound receipt');
+   await button('Add payment');await field('Payment ID 2',selections[1].paymentId);
+   if(selections[1].direction==='INBOUND')await select('Direction 2','Inbound receipt');
+   await button('Preview approved payment journal');await seen('balanced THB '+total);await seen(expectedPin);
+   await call('losePayment');await button('Post exact atomic batch');await seen('Posting outcome not confirmed');
+   await button('Retry identical posting command');await seen('Exact posting replay confirmed');
+   const calls=(await call('commands')).filter(x=>x.route.endsWith('/payments/batch/post'));
+   assert.equal(calls.length,2);assert.deepEqual(calls[0].body,calls[1].body);assert.ok(calls.every(x=>x.status===200));
+   assert.equal(calls[0].body.expectedBatchReviewPin,expectedPin);
+   await mountReview('mountPayment',viewer);await seen('Approved payment journal review');
+   assert.equal(await call('buttonCount','Post exact atomic batch'),0);
+   console.log('ACC04_OPERATIONAL_PAYMENT_BATCH_BROWSER_HTTP_PG_PASS');return {};
   }
   const code='SYN_BROWSER_POLICY';
   await mount(maker);await seen('Prepare rule revision');
@@ -131,6 +153,16 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
   await select('Rule queue','Approved revisions');await button('Load rule queue');await seen(code+' / v1');
   await mount(viewer);await until(async()=>!(await call('text')),'No-rule actor retained sensitive content');
   console.log('ACC01_OPERATIONAL_RULE_BROWSER_HTTP_PG_PASS');
+  if(closeReview){
+   await mountReview('mountClose',closeReview.actor);await seen('Period-close evidence review');
+   await field('GL period ID',closeReview.periodId);await button('Review period evidence');
+   await seen('Recorded locked period');await seen('41.03 / 41.03');await seen('Financial close is not authorized');
+   await button('Recheck exact evidence');await seen('Exact evidence rechecked');
+   const reviewCalls=(await call('commands')).filter(x=>x.route.endsWith('/close/review'));
+   assert.equal(reviewCalls.length,2);assert.equal(reviewCalls[0].body.expectedReviewPin,null);assert.equal(reviewCalls[1].body.expectedReviewPin,closeReview.pin);
+   await mountReview('mountClose',viewer);await until(async()=>!(await call('text')),'Unauthorized close actor retained evidence');
+   console.log('ACC08_OPERATIONAL_CLOSE_BROWSER_HTTP_PG_PASS');
+  }
   return {revisionId};
  }finally{
   if(ws)ws.close();

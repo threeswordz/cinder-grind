@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {registerHooks} from 'node:module';
+const hook=registerHooks({resolve(specifier,context,next){
+ if(context.parentURL?.endsWith('/operational-close-review.ts')&&['./operational-gl-policy','./ledger-contract'].includes(specifier))return next(specifier+'.ts',context);
+ return next(specifier,context);
+}});
+const {buildOperationalCloseReview:close,closeCommand}=await import('./operational-close-review.ts');hook.deregister();
+const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
+const scope={companyId:id(1),periodId:id(2),from:'2026-01-01',through:'2026-01-31',closedAt:null};
+const p={id:id(3),projectId:id(4)},q={id:id(5),projectId:id(6)};
+const j={id:id(7),sourceType:'OPERATIONAL_PAYMENT_APPROVED',sealed:true,projectIds:[p.projectId]};
+const handoff=(p,j,amount='0.00')=>({scope:{...scope,projectId:p.projectId,locked:false},rows:[{paymentId:p.id,journalId:j?.id??null,state:j?'POSTED':'NOT_POSTED'}],
+ approvedPaymentCount:1,postedPaymentCount:j?1:0,atomicBatchCount:0,bankSettlementVerified:false,periodCloseAuthorized:false,snapshotPin:'a'.repeat(64),totals:{postedInbound:amount,postedOutbound:'0.00'}});
+const h=handoff(p,j,'90071992547409.91'),k=handoff(q,null);
+test('independent multi-project census rolls exact movements and explicit gaps into held close',()=>{
+ const result=close(scope,[p,q],[j],[h,k],1,'facts');
+ assert.equal(result.paymentMovement.totalDebit,'90071992547409.91');
+ assert.equal(result.counts.projects,2);assert.equal(result.counts.unpostedPayments,1);assert.equal(result.counts.unpostedDrafts,1);
+ assert.ok(result.blockers.includes('PAYMENT_POSTING_GAPS'));assert.ok(result.blockers.includes('UNPOSTED_DRAFTS'));assert.equal(result.periodCloseAuthorized,false);
+ assert.equal(result.reviewPin,close(scope,[q,p],[j],[k,h],1,'facts').reviewPin);
+ assert.notEqual(result.reviewPin,close(scope,[p,q],[j],[h,k],1,'updated').reviewPin);
+});
+test('missing, orphan, mixed, duplicate or foreign scope cannot produce partial Company report',()=>{
+ for(const args of [[[p,q],[j],[h]],[[p],[j],[h,k]],[[p],[{...j,projectIds:[p.projectId,q.projectId]}],[h]],[[p],[{...j,sealed:false}],[h]],[[p,p],[j],[h]],[[p],[j],[{...h,scope:{...h.scope,companyId:id(90)}}]]])
+  assert.throws(()=>close(scope,...args,0,'facts'),/HOLD/);
+});
+test('synthetic or unknown nonpayment journals never enter operational movement, empty is held',()=>{
+ const r=close(scope,[],[{...j,sourceType:'OTHER',sealed:false}],[],0,'facts');
+ assert.equal(r.paymentMovement.totalDebit,'0.00');assert.equal(r.counts.otherJournals,1);assert.equal(r.counts.unsealedJournals,1);
+ assert.ok(r.blockers.includes('OTHER_JOURNAL_SOURCES_NOT_ADMITTED'));assert.equal(r.fullLedgerComplete,false);
+});
+test('strict review command never accepts authorization, identity or malformed pins',()=>{
+ const cmd={companyId:scope.companyId,periodId:scope.periodId,expectedReviewPin:null};
+ assert.deepEqual(closeCommand(cmd),cmd);
+ for(const raw of [{...cmd,lock:true},{...cmd,expectedReviewPin:'x'},{...cmd,companyId:'foreign'},{}])assert.throws(()=>closeCommand(raw),/INVALID/);
+});

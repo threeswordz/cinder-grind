@@ -1,0 +1,30 @@
+import {Body,Controller,Header,HttpCode,Post,Req,UseGuards,ForbiddenException,UnprocessableEntityException,ConflictException,InternalServerErrorException,HttpException} from '@nestjs/common';
+import type {AuthenticatedRequest} from '../auth/auth.types';
+import {AuthGuard} from '../auth/auth.guard';
+import {CsrfGuard} from '../auth/csrf.guard';
+import {PermissionGuard} from '../authorization/permission.guard';
+import {RequirePermissions} from '../authorization/permissions.decorator';
+import {operationalRequestAuthority} from './operational-accounting-http-contract';
+import {OPERATIONAL_CLOSE_REVIEW} from './operational-close-review';
+import {OperationalCloseReviewService} from './operational-close-review.service';
+
+@Controller('accounting/operational/close')
+@UseGuards(AuthGuard,PermissionGuard,CsrfGuard)
+export class OperationalCloseReviewController{
+ constructor(private readonly reviews:OperationalCloseReviewService){}
+ @Post('review') @HttpCode(200) @Header('Cache-Control','private, no-store')
+ @RequirePermissions(OPERATIONAL_CLOSE_REVIEW,'projects.access_all')
+ async review(@Req() req:AuthenticatedRequest,@Body() body:unknown){
+  try{
+   const {auth}=operationalRequestAuthority(req);
+   return {data:await this.reviews.review(auth,body)};
+  }catch(e){
+   const message=e instanceof Error?e.message:'';
+   if(message==='OPERATIONAL_CLOSE_COMMAND_INVALID')throw new UnprocessableEntityException({code:message});
+   if(message==='OPERATIONAL_CLOSE_REVIEW_CHANGED')throw new ConflictException({code:message});
+   if(['OPERATIONAL_CLOSE_REVIEW_HOLD','OPERATIONAL_ACCOUNTING_AUTHORITY_DENIED','OPERATIONAL_PAYMENT_HANDOFF_HOLD','GL_CLOSE_CONTENT_INVALID','GL_AMOUNT_INVALID','GL_JOURNAL_INVALID','GL_JOURNAL_UNBALANCED'].includes(message)||
+    (e instanceof HttpException&&[401,403,404].includes(e.getStatus())))throw new ForbiddenException({code:'OPERATIONAL_CLOSE_REVIEW_HOLD'});
+   throw new InternalServerErrorException({code:'OPERATIONAL_CLOSE_REVIEW_UNAVAILABLE'});
+  }
+ }
+}

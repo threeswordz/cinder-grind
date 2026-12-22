@@ -3,6 +3,9 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {OperationalGlRuleWorkbench} from './src/accounting/OperationalGlRuleWorkbench';
 import {operationalGlRuleApiPort} from './src/accounting/operational-gl-rule-api';
+import {OperationalCloseWorkbench} from './src/accounting/OperationalCloseWorkbench';
+import {OperationalPaymentWorkbench} from './src/accounting/OperationalPaymentWorkbench';
+import {operationalCloseApiPort,operationalPaymentApiPort} from './src/accounting/operational-review-api';
 import {setCsrfToken} from './src/api/client';
 
 const root=createRoot(document.getElementById('root'));
@@ -11,7 +14,7 @@ const commands=[];let loseRoute=null;
 window.fetch=async(input,init)=>{
  const response=await originalFetch(input,init);
  const route=typeof input==='string'?input:'';
- if(route.startsWith('/api/v1/accounting/operational/rules/')){
+ if(route.startsWith('/api/v1/accounting/operational/')){
   commands.push({route,body:JSON.parse(String(init?.body)),status:response.status});
   if(loseRoute===route&&response.ok){loseRoute=null;throw Error('DISPOSABLE_LOST_RESPONSE_AFTER_REAL_HTTP_COMMIT');}
  }
@@ -20,6 +23,14 @@ window.fetch=async(input,init)=>{
 function mount(scope,accounts,permissions,csrf){
  setCsrfToken(csrf);
  root.render(<OperationalGlRuleWorkbench scope={scope} projectLabel="Disposable Accounting project" accounts={accounts} permissions={permissions} port={operationalGlRuleApiPort(scope,accounts)}/>);
+}
+function mountClose(scope,permissions,csrf){
+ setCsrfToken(csrf);
+ root.render(<OperationalCloseWorkbench scope={scope} permissions={permissions} port={operationalCloseApiPort(scope)}/>);
+}
+function mountPayment(scope,permissions,csrf){
+ setCsrfToken(csrf);
+ root.render(<OperationalPaymentWorkbench scope={scope} permissions={permissions} port={operationalPaymentApiPort(scope)}/>);
 }
 const norm=v=>(v??'').replace(/\s+/g,' ').trim();
 const byLabel=(label,role)=>{
@@ -56,10 +67,11 @@ function setField(label,value){
  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value);
  el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));
 }
-window.__heldRule={mount,locationOf,setField,activeLabel:'',text:()=>norm(document.getElementById('root').textContent),
+window.__heldRule={mount,mountClose,mountPayment,locationOf,setField,activeLabel:'',text:()=>norm(document.getElementById('root').textContent),
  buttonCount:label=>buttons(label).length,selectOptions,selectText:label=>norm(byLabel(label,'combobox')[0]?.textContent),
  fieldValue:label=>element('field',label)?.value??null,
  lose:route=>{loseRoute='/api/v1/accounting/operational/rules/'+route;},
+ losePayment:()=>{loseRoute='/api/v1/accounting/operational/payments/batch/post';},
  commands:()=>structuredClone(commands),
  queueIndex:code=>buttons('Review exact revision').findIndex(n=>norm(n.closest('.MuiPaper-root')?.textContent).includes(code)),
 };

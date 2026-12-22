@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {canReviewClose,closePermissions,pinCloseCommand,validateCloseReview,createOperationalClosePort} from '../accounting/operational-close-workbench.ts';
+const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
+const scope={companyId:id(1),userId:id(2)},cmd=pinCloseCommand(scope,id(3),null);
+const preview={scope:{companyId:scope.companyId,periodId:cmd.periodId,from:'2026-01-01',through:'2026-01-31',closedAt:null},basis:'APPROVED_PAYMENT_MOVEMENTS_ONLY',currencyCode:'THB',
+ counts:{projects:1,approvedPayments:2,postedPayments:2,unpostedPayments:0,unsupportedPayments:0,paymentJournals:2,otherJournals:0,unsealedJournals:0,unpostedDrafts:0,atomicBatches:1},
+ paymentMovement:{inbound:'6.02',outbound:'11.01',totalDebit:'17.03',totalCredit:'17.03'},projectReviews:[{projectId:id(4),snapshotPin:'b'.repeat(64),approvedPayments:2,postedPayments:2,atomicBatches:1}],
+ blockers:['BANK_RECONCILIATION_UNVERIFIED','STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED','OPENING_BALANCES_UNVERIFIED','FINANCIAL_CLOSE_NOT_AUTHORIZED'],
+ reviewPin:'a'.repeat(64),bankSettlementVerified:false,fullLedgerComplete:false,periodCloseAuthorized:false};
+test('close review capability requires all six rights; never permits lock',()=>{
+ assert.equal(canReviewClose(closePermissions),true);for(const p of closePermissions)assert.equal(canReviewClose(closePermissions.filter(x=>x!==p)),false);
+ assert.equal(validateCloseReview(cmd,preview).paymentMovement.totalDebit,'17.03');
+});
+test('scope, balance, census, held flags and expected pin must survive validation',()=>{
+ for(const p of [{...preview,scope:{...preview.scope,companyId:id(9)}},{...preview,periodCloseAuthorized:true},{...preview,paymentMovement:{...preview.paymentMovement,totalCredit:'17.04'}},{...preview,projectReviews:[]},{...preview,blockers:[]},{...preview,counts:{...preview.counts,postedPayments:3}}])
+ assert.throws(()=>validateCloseReview(cmd,p),/HOLD/);
+ assert.throws(()=>validateCloseReview({...cmd,expectedReviewPin:'b'.repeat(64)},preview),/HOLD/);
+});
+test('HTTP port pins current identity, exact recheck and noncacheable review-only command',async()=>{
+ const calls=[];const port=createOperationalClosePort(async(path,options)=>{calls.push({path,options});return {data:preview};},scope);
+ const result=await port(scope,cmd);await port(scope,pinCloseCommand(scope,cmd.periodId,result.reviewPin));
+ assert.equal(calls[0].path,'/accounting/operational/close/review');assert.equal(calls[0].options.cache,'no-store');assert.deepEqual(JSON.parse(calls[0].options.body),cmd);
+ assert.equal(JSON.parse(calls[1].options.body).expectedReviewPin,preview.reviewPin);
+ await assert.rejects(port({...scope,userId:id(9)},cmd),/HOLD/);assert.equal(calls.length,2);
+});
