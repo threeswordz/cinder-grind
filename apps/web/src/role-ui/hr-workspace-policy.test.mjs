@@ -42,3 +42,5 @@ test('directory search filters only the current page and operational fields',()=
  assert.deepEqual(filterHrEmployeePage(page,' '),page);
  assert.equal(selectedHrEmployee('a',filterHrEmployeePage(page,'Engineer')),'');
 });
+
+import '../hr/hr-employment-revision-draft.test.mjs';

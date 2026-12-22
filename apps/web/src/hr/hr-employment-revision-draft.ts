@@ -9,13 +9,24 @@ function validDay(value: string) {
   const date = new Date(value + 'T00:00:00.000Z');
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10) === value;
 }
+export function employmentRevisionErrors(fields: RevisionFields): Partial<Record<keyof RevisionFields, 'required'|'invalid'|'tooLong'|'dateOrder'>> {
+  const errors: Partial<Record<keyof RevisionFields, 'required'|'invalid'|'tooLong'|'dateOrder'>> = {};
+  if (!['MONTHLY','DAILY'].includes(fields.payBasis)) errors.payBasis='invalid';
+  if (!['PROBATION','PERMANENT','FIXED_TERM','TEMPORARY'].includes(fields.employmentForm)) errors.employmentForm='invalid';
+  if (!['OFFICE','SITE'].includes(fields.siteKind)) errors.siteKind='invalid';
+  if (!fields.startDate) errors.startDate='required'; else if (!validDay(fields.startDate)) errors.startDate='invalid';
+  if (fields.endDate && !validDay(fields.endDate)) errors.endDate='invalid';
+  else if (fields.endDate && !errors.startDate && fields.endDate<fields.startDate) errors.endDate='dateOrder';
+  if (fields.projectId.trim() && !uuid.test(fields.projectId.trim())) errors.projectId='invalid';
+  for (const [key,max] of [['hiringApprovalReference',200],['reason',1000]] as const) {
+    if (!fields[key].trim()) errors[key]='required'; else if(fields[key].trim().length>max) errors[key]='tooLong';
+  }
+  return errors;
+}
 export function buildEmploymentRevision(fields: RevisionFields, expectedVersion: number, requestId: string) {
   const { payBasis, employmentForm, siteKind, startDate, endDate } = fields;
   const projectId = fields.projectId.trim(), hiringApprovalReference = fields.hiringApprovalReference.trim(), reason = fields.reason.trim();
-  if (!uuid.test(requestId) || !Number.isSafeInteger(expectedVersion) || expectedVersion < 0 || expectedVersion > 2147483646 ||
-      !['MONTHLY','DAILY'].includes(payBasis) || !['PROBATION','PERMANENT','FIXED_TERM','TEMPORARY'].includes(employmentForm) ||
-      !['OFFICE','SITE'].includes(siteKind) || !validDay(startDate) || (endDate !== '' && (!validDay(endDate) || endDate < startDate)) ||
-      (projectId !== '' && !uuid.test(projectId)) || !hiringApprovalReference || hiringApprovalReference.length > 200 || !reason || reason.length > 1000) return null;
+  if (!uuid.test(requestId) || !Number.isSafeInteger(expectedVersion) || expectedVersion < 0 || expectedVersion > 2147483646 || Object.keys(employmentRevisionErrors(fields)).length) return null;
   return { requestId, expectedVersion, facts: { payBasis, employmentForm, siteKind, startDate, endDate: endDate || null,
     projectId: projectId || null, hiringApprovalReference, reason } };
 }
