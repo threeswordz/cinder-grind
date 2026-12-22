@@ -7797,7 +7797,7 @@
   "governedForecastCheckpoint": {
     "activeIndependentDevelopment": {
       "asOf": "2026-12-22",
-      "status": "DRAFT_SOURCE_PUBLISHED_PENDING_EXACT_CI_REVIEW_AND_INTEGRATION",
+      "status": "CORRECTED_DRAFT_FOCUSED_PASS_FULL_ATTEMPT_2_RUNNING",
       "forecastHours": 438,
       "definedWorkHours": 387,
       "preservedContingencyHours": 51,
@@ -7805,18 +7805,28 @@
       "candidate": {
         "pr": 544,
         "branch": "v1.4-xp04-cost-component-hr-acc-successor-20261222",
-        "head": "dd0330a437b25b5ca69148084e859e73c74512a3",
-        "tree": "981224319d550dc0e629be3f2cffeb3b62cead9d",
+        "head": "a8a771129e2b607a992f7a51f9dbebb2a6442888",
+        "tree": "35fe81b04fd3eb078b210182c2a320bf78bb0906",
         "base": "4ae96abfc63db19459a74b32295281412e9d2dd3",
-        "status": "DRAFT_SOURCE_PUBLISHED_PENDING_EXACT_CI_REVIEW_AND_INTEGRATION",
-        "pathsChanged": 16,
+        "status": "CORRECTED_DRAFT_FOCUSED_PASS_FULL_ATTEMPT_2_RUNNING",
+        "pathsChanged": 17,
         "sourcePinCount": 140,
         "sourcePinMismatchCount": 0,
-        "localPureTests": "19/19 PASS Node24.24",
+        "localPureTests": "19/19 PASS on predecessor; 5/5 P&L PASS and syntax checks on corrected head",
         "nativePostgreSQL": "PENDING_MANDATORY_CI",
         "creditHours": 0,
         "productionAuthorized": false,
-        "scope": "XP retained allocation provenance/amount checks and cost-component rollback; pinned HR allowance batch readback; ACC05 missing selection; ACC06/07 predecessor graph; ACC08 deterministic CSV."
+        "scope": "XP retained allocation provenance/amount checks and cost-component rollback; pinned HR allowance batch readback; ACC05 missing selection; ACC06/07 predecessor graph; ACC08 deterministic CSV.",
+        "focusedRun": 50951243262,
+        "focusedStatus": "PASS",
+        "fullRun": 50951249641,
+        "fullAttempt": 2,
+        "fullJob": 157291656377,
+        "fullStatus": "RUNNING",
+        "priorFailedFullRun": 50947504660,
+        "priorFailedFullJob": 157279445655,
+        "correction": "Prebundle JSX runtimes and explicit virtual fixture dependencies to prevent startup reload; browser assertions unchanged.",
+        "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7933986624"
       },
       "release": "Exact full CI then independent DEC-022, exact Owner authorization and DEC-053. No staged forecast credit."
     },
