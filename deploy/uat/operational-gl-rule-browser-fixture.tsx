@@ -37,6 +37,12 @@ function element(kind,label,index=0){
   return [...(menu?.querySelectorAll('[role=option]')??[])].find(n=>norm(n.textContent)===label);
  }
 }
+function selectOptions(label){
+ const box=byLabel(label,'combobox')[0];
+ const menu=box?.getAttribute('aria-expanded')==='true'?document.getElementById(box.getAttribute('aria-controls')):null;
+ if(!menu||!menu.contains(document.activeElement))return null;
+ return [...menu.querySelectorAll('[role=option]')].map(n=>norm(n.textContent));
+}
 function locationOf(kind,label,index=0){
  const el=element(kind,label,index);
  if(!el||el.disabled||el.getAttribute('aria-disabled')==='true'||el.closest('.Mui-disabled'))return null;
@@ -51,7 +57,7 @@ function setField(label,value){
  el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));
 }
 window.__heldRule={mount,locationOf,setField,activeLabel:'',text:()=>norm(document.getElementById('root').textContent),
- buttonCount:label=>buttons(label).length,selectText:label=>norm(byLabel(label,'combobox')[0]?.textContent),
+ buttonCount:label=>buttons(label).length,selectOptions,selectText:label=>norm(byLabel(label,'combobox')[0]?.textContent),
  fieldValue:label=>element('field',label)?.value??null,
  lose:route=>{loseRoute='/api/v1/accounting/operational/rules/'+route;},
  commands:()=>structuredClone(commands),

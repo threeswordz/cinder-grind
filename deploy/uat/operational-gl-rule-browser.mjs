@@ -45,7 +45,20 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
  const seen=text=>until(async()=>(await call('text')).includes(text),'Missing rendered '+text);
  async function select(label,value){
   await evaluate('window.__heldRule.activeLabel='+JSON.stringify(label));
-  await click('select',label);await click('option',value);
+  await click('select',label);
+  const options=await until(()=>call('selectOptions',label),'Missing focused menu '+label);
+  const index=options.indexOf(value);assert.ok(index>=0,'Missing menu option '+label);
+  // A portaled MUI menu animates and can move below the pointer while
+  // scrolling. Navigate the actual focused options with real CDP keys.
+  async function key(name,keyCode){
+   const args={key:name,code:name,windowsVirtualKeyCode:keyCode,nativeVirtualKeyCode:keyCode};
+   await send('Input.dispatchKeyEvent',{type:'rawKeyDown',...args});
+   await send('Input.dispatchKeyEvent',{type:'keyUp',...args});
+  }
+  await sleep(250);
+  await key('Home',36);
+  for(let i=0;i<index;i++)await key('ArrowDown',40);
+  await key('Enter',13);
   await until(async()=>await call('selectText',label)===value,'Select readback '+label);
  }
  async function field(label,value){
