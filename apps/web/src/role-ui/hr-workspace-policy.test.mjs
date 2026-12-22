@@ -29,3 +29,6 @@ test('HR employee selection cannot retain an employee from another Company or pa
   assert.equal(selectedHrEmployee('employee-b', []), '');
   assert.equal(selectedHrEmployee('employee-c', companyBPage), 'employee-c');
 });
+
+// Keep registration validation in the standard focused role-UI suite.
+import '../hr/hr-employee-registration.test.mjs';
