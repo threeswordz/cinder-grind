@@ -55,6 +55,7 @@ export async function run() {
   const probe=new PrismaService();
   try { await assertFresh(probe,target); } finally { await probe.$disconnect(); }
   const app=await NestFactory.createApplicationContext(AppModule,{logger:false,abortOnError:false});
+  let heldApi;
   try {
     const db=app.get(PrismaService),sessions=app.get(SessionService),finance=app.get(FinanceService),equipment=app.get(EquipmentService),register=app.get(EquipmentAssetRegisterService);
     const ap=app.get(ApAccountingReadService),asset=app.get(AssetAccountingReadService);
@@ -237,13 +238,36 @@ export async function run() {
     const rules=new OperationalGlRuleService(db,app.get(ProjectAccessService));
     const writer=new OperationalGlProtectedWriter();
     const configured=new OperationalGlPostingService(db,app.get(ProjectAccessService),writer);
+    // Admit only the isolated HTTP composition, never AppModule. Requests
+    // use actual disposable sessions, guard chain and the protected SQL path.
+    const {OperationalAccountingHeldModule}=require('./dist/accounting/operational-accounting-held.module.js');
+    heldApi=await NestFactory.create(OperationalAccountingHeldModule,{logger:false,abortOnError:false});
+    await heldApi.listen(0,'127.0.0.1');
+    const base='http://127.0.0.1:'+heldApi.getHttpServer().address().port+'/accounting/operational/';
+    const wireScope={companyId:company.id,projectId:a.id};
+    async function wire(path,actor,body,status=200,headers={}){
+      const response=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json',
+        ...(actor?{cookie:'erp_session='+actor.credentials.sessionToken,'x-csrf-token':actor.credentials.csrfToken}:{}),...headers},
+        body:JSON.stringify(body)});
+      const result=await response.json();
+      assert.equal(response.status,status,JSON.stringify({path,status:response.status,code:result.code??result.message??null}));
+      if(status===200){assert.equal(response.headers.get('cache-control'),'private, no-store');return result.data;}
+      assert.equal(Object.hasOwn(result,'data'),false);
+      return result;
+    }
+    await wire('rules/prepare',null,{scope:wireScope,proposal},401);
+    await wire('rules/prepare',splitMaker,{scope:wireScope,proposal},403,{'x-csrf-token':'x'.repeat(43)});
+    await wire('rules/prepare',splitMaker,{scope:wireScope,proposal,sessionToken:'untrusted'},422);
+    await wire('rules/prepare',splitMaker,{scope:{...wireScope,companyId:foreign.id},proposal},403);
+    await wire('rules/prepare',splitMaker,{scope:{...wireScope,projectId:b.id},proposal},403);
+
     await assert.rejects(configured.preview(postActor.auth,selection,postActor.credentials),/OPERATIONAL_GL_WRITER_HOLD/);
-    const prepared=await rules.prepare(splitMaker.auth,splitMaker.credentials,a.id,proposal);
+    const prepared=await wire('rules/prepare',splitMaker,{scope:wireScope,proposal});
     assert.equal(prepared.state,'PREPARED');
     assert.deepEqual(await rules.prepare(splitMaker.auth,splitMaker.credentials,a.id,proposal),prepared);
     await assert.rejects(rules.prepare(splitMaker.auth,splitMaker.credentials,a.id,{...proposal,creditAccountId:randomUUID()}),/OPERATIONAL_GL_WRITER_HOLD/);
     const queueQuery={state:'PREPARED',afterId:null,limit:1};
-    const initialQueue=await rules.list(splitChecker.auth,splitChecker.credentials,a.id,queueQuery);
+    const initialQueue=await wire('rules/list',splitChecker,{scope:wireScope,query:queueQuery});
     assert.equal(initialQueue.rows.length,1);
     assert.equal(initialQueue.rows[0].revisionId,proposal.revisionId);
     assert.equal(initialQueue.rows[0].proposalPin,prepared.proposalPin);
@@ -251,7 +275,7 @@ export async function run() {
     await assert.rejects(rules.list(postActor.auth,postActor.credentials,a.id,queueQuery),/OPERATIONAL_GL_WRITER_HOLD/);
     await assert.rejects(rules.list(splitChecker.auth,splitMaker.credentials,a.id,queueQuery),/OPERATIONAL_GL_WRITER_HOLD/);
     await assert.rejects(rules.list(splitChecker.auth,splitChecker.credentials,b.id,queueQuery),denied('PROJECT_ACCESS_DENIED'));
-    const review=await rules.review(splitChecker.auth,splitChecker.credentials,a.id,proposal.revisionId);
+    const review=await wire('rules/review',splitChecker,{scope:wireScope,revisionId:proposal.revisionId});
     assert.equal(review.proposalPin,prepared.proposalPin);assert.equal(review.debitAccountId,debit.id);
     await assert.rejects(rules.approve(splitMaker.auth,splitMaker.credentials,a.id,proposal.revisionId,prepared.proposalPin,'Disposable self-check'),/OPERATIONAL_GL_WRITER_HOLD/);
     await assert.rejects(rules.approve(splitChecker.auth,splitChecker.credentials,a.id,proposal.revisionId,'0'.repeat(64),'Disposable stale check'),/OPERATIONAL_GL_WRITER_HOLD/);
@@ -260,7 +284,7 @@ export async function run() {
     const forged={id:proposal.revisionId,companyId:company.id,ruleCode:proposal.ruleCode,version:1,sourceType:PAYMENT_POSTING_SOURCE,evidenceReference:'OPERATIONAL_GL_POLICY_V1:'+'0'.repeat(64)};
     await assert.rejects(db.glRuleRevision.create({data:forged}),/OPERATIONAL_GL_WRITER_HOLD/);
     const reference='DISPOSABLE_NATIVE_GL_POLICY_ONLY';
-    const manifest=await rules.approve(splitChecker.auth,splitChecker.credentials,a.id,proposal.revisionId,prepared.proposalPin,reference);
+    const manifest=await wire('rules/approve',splitChecker,{scope:wireScope,revisionId:proposal.revisionId,expectedProposalPin:prepared.proposalPin,reference});
     assert.equal(manifest.preparedByUserId,splitMaker.user.id);assert.equal(manifest.approvedByUserId,splitChecker.user.id);
     const revision=await db.glRuleRevision.findUniqueOrThrow({where:{id:manifest.revisionId}});
     assert.equal(revision.evidenceReference,paymentPolicyEvidenceReference(manifest));
@@ -305,7 +329,7 @@ export async function run() {
     await assert.rejects(asRestricted(tx=>writer.append(tx,postActor.auth,postActor.credentials,selection,'0'.repeat(64),'a'.repeat(64))),/OPERATIONAL_GL_WRITER_HOLD/);
     assert.equal(await db.glJournal.count(),0);
     console.log('ACC01_PERSISTED_RULE_APPROVAL_PROTECTED_WRITER_NATIVE_PASS');
-    const preview=await configured.preview(readActor.auth,selection,readActor.credentials);
+    const preview=await wire('payments/preview',readActor,{selection});
     assert.equal(preview.state,'READY_FOR_REVIEW');assert.equal(preview.journalPosted,false);
     assert.equal(preview.bankSettlementVerified,false);assert.equal(preview.periodId,period.id);
     assert.equal(preview.totalDebit,'24.00');assert.equal(preview.totalCredit,'24.00');
@@ -318,7 +342,7 @@ export async function run() {
     await assert.rejects(configured.post(postActor.auth,selection,'0'.repeat(64),postActor.credentials),/OPERATIONAL_GL_REVIEW_CHANGED/);
     assert.equal(await db.glJournal.count(),0);
     const restrictedJournalId=await asRestricted(tx=>writer.append(tx,postActor.auth,postActor.credentials,selection,protectedPlan.sourcePin,preview.reviewPin));
-    const posted=await configured.post(postActor.auth,selection,preview.reviewPin,postActor.credentials);
+    const posted=await wire('payments/post',postActor,{selection,expectedReviewPin:preview.reviewPin});
     assert.equal(posted.state,'REPLAYED');assert.equal(posted.journalId,restrictedJournalId);assert.equal(posted.bankSettlementVerified,false);
     const journal=await db.glJournal.findUniqueOrThrow({where:{id:posted.journalId},include:{lines:{orderBy:{lineNo:'asc'}}}});
     assert.ok(journal.sealedAt);assert.equal(journal.sourceEventKey,'OPERATIONAL_PAYMENT:'+winner.id);
@@ -350,13 +374,16 @@ export async function run() {
     const accrualCommand={companyId:company.id,projectId:a.id,invoiceId:apInvoice.id,kind:'AP',periodId:period.id,
       proposedPostingDate:'2026-01-03',debitAccountId:credit.id,creditAccountId:debit.id};
     const beforeAccrual=await db.glJournal.count();
-    const accrued=await accrual.preview(splitMaker.auth,accrualCommand);
+    const accrued=await wire('invoices/preview',splitMaker,{selection:accrualCommand});
     assert.equal(accrued.invoiceTotal,'21.01');assert.equal(accrued.totalDebit,accrued.totalCredit);
     assert.equal(accrued.mappingApproved,false);assert.equal(accrued.postingAuthorized,false);assert.equal(accrued.journalPosted,false);
     assert.deepEqual(await accrual.recheck(splitMaker.auth,accrualCommand,accrued.reviewPin),accrued);
     await assert.rejects(accrual.recheck(splitMaker.auth,{...accrualCommand,proposedPostingDate:'2026-01-04'},accrued.reviewPin),/OPERATIONAL_INVOICE_ACCRUAL_REVIEW_CHANGED/);
     await assert.rejects(accrual.preview(splitMaker.auth,{...accrualCommand,projectId:b.id}),denied('PROJECT_ACCESS_DENIED'));
     await assert.rejects(accrual.preview(splitMaker.auth,{...accrualCommand,invoiceId:arInvoice.id,kind:'AR'}),/OPERATIONAL_INVOICE_ACCRUAL_HOLD/);
+    assert.deepEqual(await wire('invoices/recheck',splitMaker,{selection:accrualCommand,expectedReviewPin:accrued.reviewPin}),accrued);
+    await wire('invoices/recheck',splitMaker,{selection:accrualCommand,expectedReviewPin:'0'.repeat(64)},409);
+    await wire('invoices/post',splitMaker,{selection:accrualCommand,expectedReviewPin:accrued.reviewPin},404);
     assert.equal(await db.glJournal.count(),beforeAccrual);
     console.log('ACC02_OPERATIONAL_AP_ACCRUAL_REVIEW_NATIVE_PASS');
 
@@ -380,7 +407,7 @@ export async function run() {
     await assert.rejects(handoff.prepare(postActor.auth,a.id,period.id),/OPERATIONAL_PAYMENT_HANDOFF_HOLD/);
     await assert.rejects(handoff.prepare(wrongProject.auth,a.id,period.id),denied('PROJECT_ACCESS_DENIED'));
     const batchEngine=configured;
-    const reviewedBatch=await batchEngine.previewBatch(readActor.auth,selections,readActor.credentials);
+    const reviewedBatch=await wire('payments/batch/preview',readActor,{selections});
     assert.equal(reviewedBatch.totalDebit,'17.03');assert.equal(reviewedBatch.totalCredit,'17.03');
     assert.equal(reviewedBatch.payments.length,2);assert.equal(reviewedBatch.journalPosted,false);
     const receiptPreview=reviewedBatch.payments.find(p=>p.paymentId===receiptPayment.id);
@@ -403,12 +430,18 @@ export async function run() {
     await assert.rejects(aborting.postBatch(postActor.auth,selections,reviewedBatch.batchReviewPin,postActor.credentials),/DISPOSABLE_SECOND_MEMBER_AUDIT_FAILURE/);
     assert.equal(auditWrites,2);assert.equal(await db.glJournal.count(),1);assert.equal(await db.glJournalLine.count(),2);
     assert.equal(await db.auditLog.count({where:{entityType:'GL_OPERATIONAL_JOURNAL',action:'POST'}}),1);
-    const batchPosted=await batchEngine.postBatch(postActor.auth,[...selections].reverse(),reviewedBatch.batchReviewPin,postActor.credentials);
+    await wire('payments/batch/post',readActor,{selections,expectedBatchReviewPin:reviewedBatch.batchReviewPin},403);
+    await wire('payments/batch/post',postActor,{selections,expectedBatchReviewPin:'0'.repeat(64)},409);
+    await wire('payments/batch/post',wrongProject,{selections,expectedBatchReviewPin:reviewedBatch.batchReviewPin},403);
+    await wire('payments/batch/post',postActor,{selections,expectedBatchReviewPin:reviewedBatch.batchReviewPin,bankSettlementVerified:true},422);
+    assert.equal(await db.glJournal.count(),1);
+    const batchPosted=await wire('payments/batch/post',postActor,{selections:[...selections].reverse(),expectedBatchReviewPin:reviewedBatch.batchReviewPin});
     assert.equal(batchPosted.state,'BATCH_POSTED');assert.equal(batchPosted.payments.length,2);assert.equal(batchPosted.bankSettlementVerified,false);
-    assert.equal((await batchEngine.postBatch(postActor.auth,selections,reviewedBatch.batchReviewPin,postActor.credentials)).state,'BATCH_REPLAYED');
+    assert.equal((await wire('payments/batch/post',postActor,{selections,expectedBatchReviewPin:reviewedBatch.batchReviewPin})).state,'BATCH_REPLAYED');
     await assert.rejects(batchEngine.post(postActor.auth,selections[0],reviewedBatch.payments.find(p=>p.paymentId===newPayment.id).reviewPin,postActor.credentials),/OPERATIONAL_GL_REVIEW_CHANGED/);
     assert.equal(await db.glJournal.count(),3);assert.equal(await db.glJournalLine.count(),6);
     assert.equal(await db.auditLog.count({where:{entityType:'GL_OPERATIONAL_JOURNAL',action:'POST'}}),3);
+    console.log('ACC01_OPERATIONAL_ACCOUNTING_HELD_HTTP_NATIVE_PASS');
     console.log('ACC01_OPERATIONAL_GL_AP_AR_BATCH_ATOMIC_NATIVE_PASS');
     const complete=await handoff.prepare(readActor.auth,a.id,period.id);
     assert.equal(complete.approvedPaymentCount,3);assert.equal(complete.postedPaymentCount,3);
@@ -427,7 +460,7 @@ export async function run() {
     console.log('ACC01_OPERATIONAL_GL_POSTING_NATIVE_PASS');
 
 
-  } finally { await app.close(); }
+  } finally { try { if(heldApi)await heldApi.close(); } finally { await app.close(); } }
   console.log('ACC_EXPANSION_R15_NATIVE_PASS');
 }
 

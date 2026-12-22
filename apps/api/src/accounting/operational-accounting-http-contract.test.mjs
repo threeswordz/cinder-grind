@@ -1,0 +1,51 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {operationalAccountingCommand as parse,operationalRequestAuthority as authority} from './operational-accounting-http-contract.ts';
+const uuid=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
+const auth={companyId:uuid(1)},scope={companyId:uuid(1),projectId:uuid(2)},selection={...scope,paymentId:uuid(3),direction:'OUTBOUND'};
+const reviewPin='a'.repeat(64),token='s'.repeat(43),csrf='c'.repeat(43);
+const request={auth,headers:{cookie:'erp_session='+token,'x-csrf-token':csrf},rawHeaders:['Cookie','erp_session='+token,'X-CSRF-Token',csrf]};
+const proposal={revisionId:uuid(4),ruleCode:'DISPOSABLE',version:1,direction:'OUTBOUND',effectiveFrom:'2026-01-01',effectiveThrough:'2026-01-31',debitAccountId:uuid(5),creditAccountId:uuid(6)};
+const invoice={...scope,invoiceId:uuid(7),kind:'AP',periodId:uuid(8),proposedPostingDate:'2026-01-02',debitAccountId:uuid(5),creditAccountId:uuid(6)};
+const invalid=/OPERATIONAL_ACCOUNTING_COMMAND_INVALID/,denied=/OPERATIONAL_ACCOUNTING_AUTHORITY_DENIED/;
+test('real credential header extraction and no snapshot substitution',()=>{
+ assert.deepEqual(authority(request),{auth,credentials:{sessionToken:token,csrfToken:csrf}});
+ for(const r of [{...request,auth:undefined},{...request,headers:{...request.headers,cookie:'erp_session='+token+'; erp_session='+token},rawHeaders:undefined},
+  {...request,rawHeaders:[...request.rawHeaders,'X-CSRF-Token',csrf]},{...request,headers:{...request.headers,'x-csrf-token':['x',csrf]}},
+  {...request,headers:{...request.headers,'x-csrf-token':'short'},rawHeaders:undefined},
+  {...request,headers:{...request.headers,cookie:undefined}}])assert.throws(()=>authority(r),denied);
+});
+test('prepare, list, review, approval use exact scoped commands and review pins',()=>{
+ assert.deepEqual(parse(auth,'RULE_PREPARE',{scope,proposal}),{operation:'RULE_PREPARE',...scope,proposal});
+ const query={state:'PREPARED',afterId:null,limit:20};
+ assert.deepEqual(parse(auth,'RULE_LIST',{scope,query}).query,query);
+ assert.equal(parse(auth,'RULE_REVIEW',{scope,revisionId:proposal.revisionId}).revisionId,proposal.revisionId);
+ assert.equal(parse(auth,'RULE_APPROVE',{scope,revisionId:proposal.revisionId,expectedProposalPin:reviewPin,reference:'Disposable'}).expectedProposalPin,reviewPin);
+ assert.throws(()=>parse(auth,'RULE_LIST',{scope,query:{...query,limit:51}}),invalid);
+ assert.throws(()=>parse(auth,'RULE_PREPARE',{scope:{...scope,companyId:uuid(9)},proposal}),denied);
+ assert.throws(()=>parse(auth,'RULE_PREPARE',{scope,proposal:{...proposal,approvedByUserId:uuid(9)}}),invalid);
+ assert.throws(()=>parse(auth,'RULE_APPROVE',{scope,revisionId:proposal.revisionId,expectedProposalPin:'bad',reference:'Disposable'}),invalid);
+});
+test('single payment endpoints reject caller mapping, bank claims or foreign Company',()=>{
+ assert.deepEqual(parse(auth,'PAYMENT_PREVIEW',{selection}).selection,selection);
+ assert.equal(parse(auth,'PAYMENT_POST',{selection,expectedReviewPin:reviewPin}).expectedReviewPin,reviewPin);
+ for(const extra of [{bankSettlementVerified:true},{actorUserId:uuid(9)},{sessionToken:token}])
+ assert.throws(()=>parse(auth,'PAYMENT_POST',{selection,expectedReviewPin:reviewPin,...extra}),invalid);
+ assert.throws(()=>parse(auth,'PAYMENT_PREVIEW',{selection:{...selection,debitAccountId:uuid(9)}}),invalid);
+ assert.throws(()=>parse(auth,'PAYMENT_PREVIEW',{selection:{...selection,companyId:uuid(9)}}),denied);
+});
+test('batch canonical ordering, cross-Project and duplicate denial, exact review pin',()=>{
+ const second={...selection,paymentId:uuid(4),direction:'INBOUND'};
+ assert.deepEqual(parse(auth,'BATCH_PREVIEW',{selections:[second,selection]}).selections,[selection,second]);
+ assert.deepEqual(parse(auth,'BATCH_POST',{selections:[selection,second],expectedBatchReviewPin:reviewPin}).selections,[selection,second]);
+ for(const selections of [[selection,selection],[selection,{...second,projectId:uuid(9)}],[selection],Array.from({length:21},(_,i)=>({...selection,paymentId:uuid(i+3)}))])
+ assert.throws(()=>parse(auth,'BATCH_POST',{selections,expectedBatchReviewPin:reviewPin}),invalid);
+ assert.throws(()=>parse(auth,'BATCH_POST',{selections:[selection,second],expectedBatchReviewPin:'bad'}),invalid);
+});
+test('invoice commands are preview/recheck only; no invoice posting route contract',()=>{
+ assert.deepEqual(parse(auth,'INVOICE_PREVIEW',{selection:invoice}).selection,invoice);
+ assert.equal(parse(auth,'INVOICE_RECHECK',{selection:{...invoice,kind:'AR'},expectedReviewPin:reviewPin}).expectedReviewPin,reviewPin);
+ assert.throws(()=>parse(auth,'INVOICE_POST',{selection:invoice,expectedReviewPin:reviewPin}),invalid);
+ assert.throws(()=>parse(auth,'INVOICE_PREVIEW',{selection:{...invoice,postingAuthorized:true}}),invalid);
+ assert.throws(()=>parse(auth,'INVOICE_PREVIEW',{selection:{...invoice,companyId:uuid(9)}}),denied);
+});

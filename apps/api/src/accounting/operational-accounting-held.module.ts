@@ -1,0 +1,24 @@
+import {Module} from '@nestjs/common';
+import {PrismaModule} from '../prisma/prisma.module';
+import {AuthModule} from '../auth/auth.module';
+import {AuthorizationModule} from '../authorization/authorization.module';
+import {ProjectsModule} from '../projects/projects.module';
+import {PrismaService} from '../prisma/prisma.service';
+import {ProjectAccessService} from '../projects/project-access.service';
+import {OperationalAccountingController} from './operational-accounting.controller';
+import {OperationalGlRuleService} from './operational-gl-persistence';
+import {OperationalGlPostingService} from './operational-gl-posting.service';
+import {OperationalInvoiceAccrualService} from './operational-invoice-accrual.service';
+
+// Explicit disposable composition. Do not import into AppModule before
+// independent runtime admission and real policy/permission authorization.
+@Module({
+ imports:[PrismaModule,AuthModule,AuthorizationModule,ProjectsModule],
+ controllers:[OperationalAccountingController],
+ providers:[
+  {provide:OperationalGlRuleService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalGlRuleService(p,a),inject:[PrismaService,ProjectAccessService]},
+  {provide:OperationalGlPostingService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalGlPostingService(p,a),inject:[PrismaService,ProjectAccessService]},
+  {provide:OperationalInvoiceAccrualService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalInvoiceAccrualService(p,a),inject:[PrismaService,ProjectAccessService]},
+ ],
+})
+export class OperationalAccountingHeldModule{}
