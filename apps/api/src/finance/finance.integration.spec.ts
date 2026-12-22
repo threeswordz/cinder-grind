@@ -43,7 +43,7 @@ import {
 import type { SyntheticSettlementJournalDraft } from '../accounting/settlement-ledger-boundary';
 import { SyntheticLedgerService } from '../accounting/synthetic-ledger.service';
 
-import { readSyntheticTaxSource, readSyntheticTaxSourceSet, readSyntheticCancelledPaymentEvidence } from '../accounting/acc05-synthetic-tax-source';
+import { readSyntheticTaxSource, readSyntheticTaxSourceSet, reviewSyntheticTaxSourceSet, readSyntheticCancelledPaymentEvidence } from '../accounting/acc05-synthetic-tax-source';
 import { taxPaymentAllocationPin } from '../accounting/acc05-payment-allocation-pin';
 
 // Called only by the existing owned-disposable Finance integration suite.
@@ -3149,6 +3149,17 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       const selected = [clientSelection,taxSelection];
       const observations = await readSyntheticTaxSourceSet(prisma,access,taxMakerAuth,selected);
       assert.deepEqual(observations,[vat.source,wht.source]);
+      const sourceSet=await reviewSyntheticTaxSourceSet(prisma,access,taxMakerAuth,selected);
+      assert.equal(sourceSet.selectedSourceCount,2);assert.equal(sourceSet.writeCount,0);
+      assert.equal(sourceSet.filingAuthorized,false);assert.equal(sourceSet.taxBaseEstablished,false);
+      assert.deepEqual(sourceSet.observations,observations);
+      const currentSourceSet=await reviewSyntheticTaxSourceSet(prisma,access,taxMakerAuth,[...selected].reverse(),sourceSet.sourceSetPin);
+      assert.equal(currentSourceSet.sourceSetPin,sourceSet.sourceSetPin);
+      await assert.rejects(()=>reviewSyntheticTaxSourceSet(prisma,access,taxMakerAuth,[clientSelection],sourceSet.sourceSetPin),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+      await assert.rejects(()=>reviewSyntheticTaxSourceSet(prisma,access,taxMakerAuth,selected,'0'.repeat(64)),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+      await assert.rejects(()=>reviewSyntheticTaxSourceSet(prisma,access,taxMakerAuth,Array(1)),/ACC05_SYNTHETIC_TAX_SOURCE_HOLD/);
+      await assert.rejects(()=>reviewSyntheticTaxSourceSet(prisma,access,{...taxMakerAuth,permissions:['finance.payment.view']},selected,sourceSet.sourceSetPin),/ACC_EXPANSION_READ_DENIED/);
+
       const projection = vat.project(vat.scope,[vat.rule,wht.rule],observations,[vat.fact,wht.fact]);
       assert.equal(projection.selectedSourceCount,2);
       assert.equal(projection.totals.OUTPUT_VAT?.componentSatang,'123');
@@ -3158,8 +3169,8 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       const facts = [vat.fact, wht.fact];
       const {reviewPin} = vat.prepareReview(vat.scope,rules,observations,facts);
       verifyCurrentTaxReview = async () => {
-        const current = await readSyntheticTaxSourceSet(prisma,access,taxMakerAuth,selected);
-        return vat.verifyReview(vat.scope,rules,current,facts,reviewPin);
+        const current = await reviewSyntheticTaxSourceSet(prisma,access,taxMakerAuth,selected,sourceSet.sourceSetPin);
+        return vat.verifyReview(vat.scope,rules,current.observations,facts,reviewPin);
       };
       assert.deepEqual(await verifyCurrentTaxReview(),{
         state:'SYNTHETIC_TAX_EVIDENCE_REVIEW_VERIFIED',reviewPin,selectedSourceCount:2,

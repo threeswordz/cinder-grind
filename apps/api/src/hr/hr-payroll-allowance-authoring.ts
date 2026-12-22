@@ -176,3 +176,85 @@ export function createOwnedMonthlyAllowanceBatchAuthoring(
   return {state:'MONTHLY_ALLOWANCE_BATCH_SUBMITTED' as const,sources,...flags};
  };
 }
+
+type CheckerSelection={employeeId:string;sourceId:string;approvalInstanceId:string;version:number};
+type CheckerCommand={checkerId:string;companyId:string;earnedMonth:string;selections:CheckerSelection[]};
+export function decodeAllowanceCheckerBatch(input:unknown):CheckerCommand {
+ if(!plain(input)||!exact(input,['fixture','checkerId','companyId','earnedMonth','selections'])||
+   input.fixture!=='DISPOSABLE_HR_ALLOWANCE_BATCH_CHECKER_ONLY'||!id(input.checkerId)||!id(input.companyId)||!month(input.earnedMonth)||
+   !Array.isArray(input.selections)||input.selections.length<1||input.selections.length>50)
+  throw Error('HR_ALLOWANCE_CHECKER_BATCH_HOLD');
+ const selections=Array.from(input.selections,(s:unknown):CheckerSelection=>{
+  if(!plain(s)||!exact(s,['employeeId','sourceId','approvalInstanceId','version'])||
+     !id(s.employeeId)||!id(s.sourceId)||!id(s.approvalInstanceId)||s.version!==1)
+   throw Error('HR_ALLOWANCE_CHECKER_BATCH_HOLD');
+  return {employeeId:s.employeeId,sourceId:s.sourceId,approvalInstanceId:s.approvalInstanceId,version:s.version};
+ });
+ for(const key of ['employeeId','sourceId','approvalInstanceId'] as const)
+  if(new Set(selections.map(s=>s[key])).size!==selections.length)throw Error('HR_ALLOWANCE_CHECKER_BATCH_HOLD');
+ return {checkerId:input.checkerId,companyId:input.companyId,earnedMonth:input.earnedMonth,
+  selections:selections.sort((a,b)=>a.employeeId.localeCompare(b.employeeId))};
+}
+
+/** The existing owned one-step approval workflow, now as an exact selected
+ * all-or-none checker command. Rehydrate the checker and lock the retained
+ * employment and reciprocal approval; never accept a caller's maker/roles.
+ * No replacement, multi-step policy, operational grant or payroll issuance. */
+export function createOwnedMonthlyAllowanceBatchChecker(
+ client:Pick<PrismaClient,'$transaction'>,identity:string,approval:Pick<ApprovalService,'approve'>,authority:Authority,
+) {
+ if(!admitted()||!/^[a-f0-9]{32}$/.test(identity))fail('HR_PAYROLL_NATIVE_NOT_ADMITTED');
+ return async(input:unknown)=>{
+  const c=decodeAllowanceCheckerBatch(input);
+  try{
+   return await client.$transaction(async tx=>{
+    await assertAuthoringIdentity(tx,identity);
+    const {companyId,checkerId}=c;
+    if(!await authority.company(tx,checkerId,{companyId}))fail('HR_ALLOWANCE_CHECKER_DENIED');
+    const checker=await tx.user.findFirst({where:{id:checkerId,companyId,isActive:true,company:{isActive:true}},
+     select:{id:true,email:true,displayName:true,userRoles:{where:{companyId,role:{companyId,isActive:true}},select:{role:{select:{roleCode:true}}}}}});
+    if(!checker||!checker.userRoles.length)throw Error('HR_ALLOWANCE_CHECKER_DENIED');
+    const auth={sessionId:'',csrfTokenHash:'',userId:checker.id,companyId,email:checker.email,displayName:checker.displayName,
+     roleCodes:checker.userRoles.map(r=>r.role.roleCode),permissions:[]};
+    const receipts=[];
+    const period=confirmedPayrollPeriod(c.earnedMonth+'-16');
+    for(const s of c.selections){
+     const scope={companyId,employeeId:s.employeeId};
+     if(!await authority.employee(tx,checkerId,scope))fail('HR_ALLOWANCE_CHECKER_DENIED');
+     const rows=await tx.$queryRaw<{makerId:string;projectId:string|null}[]>`
+      SELECT s.maker_user_id AS "makerId",r.project_id AS "projectId"
+      FROM public.hr_payroll_allowance_sources s
+      JOIN public.hr_employment_revisions r ON r.id=s.employment_revision_id AND r.company_id=s.company_id
+      JOIN public.hr_employments h ON h.id=r.employment_id AND h.company_id=s.company_id AND h.employee_id=s.employee_id AND h.current_version=r.version
+      JOIN public.approval_instances a ON a.id=s.approval_instance_id AND a.company_id=s.company_id
+       AND a.entity_type='HR_PAYROLL_ALLOWANCE_SOURCE' AND a.entity_id=s.id
+      JOIN public.approval_workflows w ON w.id=a.approval_workflow_id AND w.company_id=s.company_id AND w.entity_type=a.entity_type
+       AND w.workflow_code='HR-R15-ALLOWANCE'
+      JOIN public.approval_steps st ON st.approval_workflow_id=w.id AND st.step_no=a.current_step_no AND st.required_approvals=1
+      WHERE s.id=${s.sourceId}::uuid AND s.company_id=${companyId}::uuid AND s.employee_id=${s.employeeId}::uuid
+       AND s.approval_instance_id=${s.approvalInstanceId}::uuid AND s.version=${s.version}
+       AND s.earned_month=${c.earnedMonth+'-01'}::date AND s.scheduled_pay_date=${period.scheduledPayDate}::date
+       AND r.start_date<=s.earned_month AND (r.end_date IS NULL OR r.end_date>=${period.end}::date)
+       AND a.approval_state='SUBMITTED' AND a.completed_at IS NULL
+       AND (SELECT count(*) FROM public.approval_steps other WHERE other.approval_workflow_id=w.id)=1
+       AND NOT EXISTS(SELECT 1 FROM public.approval_actions prior WHERE prior.approval_instance_id=a.id)
+       AND (SELECT count(*) FROM public.hr_payroll_allowance_sources competing WHERE competing.company_id=s.company_id
+        AND competing.employee_id=s.employee_id AND (competing.earned_month=s.earned_month OR competing.scheduled_pay_date=s.scheduled_pay_date))=1
+      FOR UPDATE OF a,h`;
+     const row=rows[0];
+     if(rows.length!==1||!row||!id(row.makerId)||row.makerId===checkerId||(row.projectId!==null&&!id(row.projectId)))
+      throw Error('HR_ALLOWANCE_CHECKER_SOURCE_HOLD');
+     if(!await authority.member(tx,checkerId,{...scope,projectId:row.projectId}))fail('HR_ALLOWANCE_CHECKER_DENIED');
+     const result=await approval.approve(s.approvalInstanceId,auth,row.makerId,'Selected disposable allowance approval',undefined,tx);
+     if(result.id!==s.approvalInstanceId||result.approvalState!=='APPROVED'||!result.completedAt)
+      fail('HR_ALLOWANCE_CHECKER_DECISION_HOLD');
+     receipts.push({...s,state:'APPROVED' as const});
+    }
+    return {state:'MONTHLY_ALLOWANCE_BATCH_APPROVED' as const,sources:receipts,...flags};
+   },{isolationLevel:'Serializable',maxWait:5000,timeout:30000});
+  }catch(error){
+   if(error instanceof Error&&/^HR_(?:ALLOWANCE_CHECKER_[A-Z_]+|PAYROLL_NATIVE_IDENTITY_HOLD)$/.test(error.message))throw error;
+   throw Error('HR_ALLOWANCE_CHECKER_TRANSACTION_HOLD');
+  }
+ };
+}

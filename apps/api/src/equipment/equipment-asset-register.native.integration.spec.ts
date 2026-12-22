@@ -548,6 +548,7 @@ test('JAI-ASSET native HTTP acquisition history, canonical CG identity, custody 
    const recoveredCorrection=await recoverCurrentSyntheticAssetDraftSeries(db,projectAccess,draftActor,cutoff,
     replacementTargets,correctedDecisions,draftInput,correctedDraft.reviewPin,corrected.commandPin);
    assert.equal(recoveredCorrection.debitSatang,'10000');assert.deepEqual(recoveredCorrection.receipts,corrected.receipts);
+   assert.deepEqual(recoveredCorrection.correctionEvidence,corrected.correctionEvidence);
    assert.equal(await auditCount(),priorSaves+4);
    // Independent comparison from persisted predecessor and replacement lines,
    // not the supplied fixture totals or an operational GL reversal.
