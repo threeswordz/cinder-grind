@@ -801,6 +801,9 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
+  'apps/web/src/role-ui/acc08-close-source-regression.test.mjs': '89b708214bb6dd70546e0a149a14918bd2947832',
+  'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
+  'apps/web/src/accounting/acc08-close-source-r11.test.mjs': '0754bcbb93ba75f37466ad921c89fc73738818cb',
   '.github/workflows/validate.yml': '19525d214d07f2c76b7c079b9b6dab4336ec5f7f',
   'apps/api/package.json': 'cca86951265fe6a460d89a1e1969a98206b5153e',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',

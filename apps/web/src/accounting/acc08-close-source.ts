@@ -21,11 +21,17 @@ export function reconcileCloseSources(companyId:string,periodId:string,master:Ma
   if(accounts.size!==master.accounts.length||master.accounts.some(a=>a.companyId!==companyId))return false;
   const movementIds=new Set<string>();
   for(const m of b.rows){const a=accounts.get(m.accountId);if(!a||movementIds.has(m.accountId)||a.code!==m.accountCode||a.name!==m.accountName||a.accountType!==m.accountType)return false;movementIds.add(m.accountId);}
-  const drafts=new Map<string,Report['drafts'][number]>(),versions=new Set<string>();
-  for(const d of report.drafts){const date=day(d.postingDate),version=JSON.stringify([d.sourceEventKey,d.version]);if(!d.id||!d.sourceEventKey||!Number.isSafeInteger(d.version)||d.version<1||!date||date<start||date>end||drafts.has(d.id)||versions.has(version))return false;drafts.set(d.id,d);versions.add(version);}
+  const drafts=new Map<string,Report['drafts'][number]>(),versions=new Set<string>(),draftForJournal=new Map<string,string>();
+  for(const d of report.drafts){const date=day(d.postingDate),version=JSON.stringify([d.sourceEventKey,d.version]);if(!d.id||!d.sourceEventKey||!Number.isSafeInteger(d.version)||d.version<1||!date||date<start||date>end||drafts.has(d.id)||versions.has(version))return false;drafts.set(d.id,d);versions.add(version);
+   // The persisted relation is one-to-one, including unsealed journals. A
+   // distinct unsealed journal need not appear in the sealed movement list.
+   if(d.journal!==null){const id=d.journal?.id;if(typeof id!=='string'||!id||draftForJournal.has(id))return false;draftForJournal.set(id,d.id);}
+  }
   const journalIds=new Set<string>(),events=new Set<string>();
   for(const j of report.journals){const date=day(j.postingDate);if(!j.id||!j.sourceEventKey||!date||date<start||date>end||journalIds.has(j.id)||events.has(j.sourceEventKey))return false;journalIds.add(j.id);events.add(j.sourceEventKey);
-   if(j.draftRevisionId!==null){const d=drafts.get(j.draftRevisionId);if(!d||d.sourceEventKey!==j.sourceEventKey||day(d.postingDate)!==date||d.journal?.id!==j.id)return false;}
+   const claimed=draftForJournal.get(j.id);
+   if(j.draftRevisionId===null){if(claimed!==undefined)return false;}
+   else{const d=drafts.get(j.draftRevisionId);if(!d||claimed!==d.id||d.sourceEventKey!==j.sourceEventKey||day(d.postingDate)!==date||d.journal?.id!==j.id)return false;}
   }
   return true;
  }catch{return false;}
