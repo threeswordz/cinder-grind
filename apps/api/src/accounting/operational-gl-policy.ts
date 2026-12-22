@@ -73,3 +73,21 @@ export function operationalPostingReviewPin(rule:PaymentPostingPolicy,selection:
   if(!postingUuid(periodId)||!postingDate(date)||!Array.isArray(sourceFacts))return fail();
   return createHash('sha256').update(JSON.stringify(['OPERATIONAL_PAYMENT_REVIEW_V1',paymentPolicyDigest(rule),s.companyId,s.projectId,s.paymentId,s.direction,periodId,date,sourceFacts])).digest('hex');
 }
+
+/** An accountant-reviewed batch is restricted to one Company/Project and
+ * period; order is immaterial but duplicate economic events are forbidden. */
+export function pinPaymentPostingBatch(raw:readonly PaymentPostingSelection[]):readonly PaymentPostingSelection[]{
+  if(!Array.isArray(raw)||raw.length<2||raw.length>20)return fail();
+  const rows=raw.map(pinPaymentPostingSelection).sort((a,b)=>a.paymentId<b.paymentId?-1:a.paymentId>b.paymentId?1:0);
+  const first=rows[0]!;
+  if(new Set(rows.map(row=>row.paymentId)).size!==rows.length||
+    rows.some(row=>row.companyId!==first.companyId||row.projectId!==first.projectId))return fail();
+  return Object.freeze(rows);
+}
+export function operationalPostingBatchPin(entries:readonly {selection:PaymentPostingSelection;reviewPin:string;periodId:string}[]){
+  const rows=pinPaymentPostingBatch(entries.map(entry=>entry.selection));
+  const first=entries[0]!;
+  if(!postingUuid(first.periodId)||entries.some(entry=>entry.periodId!==first.periodId||!/^[a-f0-9]{64}$/.test(entry.reviewPin)))return fail();
+  const byPayment=new Map(entries.map(entry=>[entry.selection.paymentId,entry]));
+  return createHash('sha256').update(JSON.stringify(['OPERATIONAL_PAYMENT_BATCH_V1',first.periodId,rows.map(row=>[row.companyId,row.projectId,row.paymentId,row.direction,byPayment.get(row.paymentId)!.reviewPin])])).digest('hex');
+}

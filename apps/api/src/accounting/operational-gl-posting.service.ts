@@ -6,17 +6,17 @@ import type {ProjectAccessService} from '../projects/project-access.service';
 import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
 import {readCanonicalPaymentSettlementSource} from './settlement-draft-reader';
 import {reconcileCanonicalPaymentSettlement} from './settlement-draft-preview';
-import {thbSatang} from './ledger-contract';
+import {satangText,thbSatang} from './ledger-contract';
 import {
   OPERATIONAL_GL_POST,OPERATIONAL_GL_PREVIEW,PAYMENT_POSTING_SOURCE,OperationalGlPolicyRegistry,
-  paymentPolicyDigest,paymentPolicyEvidenceReference,pinPaymentPostingSelection,operationalPostingReviewPin,
+  paymentPolicyDigest,paymentPolicyEvidenceReference,pinPaymentPostingSelection,operationalPostingReviewPin,pinPaymentPostingBatch,operationalPostingBatchPin,
   type PaymentPostingSelection,
 } from './operational-gl-policy';
 
 const hold=():never=>{throw Error('OPERATIONAL_GL_POSTING_HOLD');};
 const stale=():never=>{throw Error('OPERATIONAL_GL_REVIEW_CHANGED');};
 const validPin=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
-const sameReceipt=(value:unknown,expected:Record<string,string>)=>!!value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===Object.keys(expected).length&&Object.entries(expected).every(([k,v])=>Object.hasOwn(value,k)&&(value as Record<string,unknown>)[k]===v);
+const sameReceipt=(value:unknown,expected:Record<string,unknown>)=>!!value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===Object.keys(expected).length&&Object.entries(expected).every(([k,v])=>Object.hasOwn(value,k)&&(value as Record<string,unknown>)[k]===v);
 
 /** Operational payment-event engine. Explicit trusted composition required.
  * Intentionally not mounted in a Nest module/controller and no grants or rules
@@ -69,14 +69,10 @@ export class OperationalGlPostingService {
     });
   }
 
-  async post(auth:AuthenticatedUserContext,raw:PaymentPostingSelection,expectedReviewPin:string){
-    const selection=pinPaymentPostingSelection(raw);
-    if(!validPin(expectedReviewPin))return stale();
-    return withXpAuthorityRead(this.prisma,auth,async({tx,auth:effective})=>{
-      const {preview:p,period,date}=await this.resolve(tx,effective,selection,true);
-      if(expectedReviewPin!==p.reviewPin)return stale();
+  private async append(tx:Prisma.TransactionClient,effective:AuthenticatedUserContext,resolved:Awaited<ReturnType<OperationalGlPostingService['resolve']>>,batchReviewPin?:string){
+      const {preview:p,period,date}=resolved;
       const receipt={sourceEventKey:p.sourceEventKey,ruleRevisionId:p.ruleRevisionId,
-        ruleDigest:p.ruleDigest,reviewPin:p.reviewPin,periodId:p.periodId,postingDate:p.postingDate,paymentId:p.paymentId};
+        ruleDigest:p.ruleDigest,reviewPin:p.reviewPin,periodId:p.periodId,postingDate:p.postingDate,paymentId:p.paymentId,...(batchReviewPin===undefined?{}:{batchReviewPin})};
       const existing=await tx.glJournal.findUnique({where:{companyId_sourceEventKey:{companyId:p.companyId,sourceEventKey:p.sourceEventKey}},include:{lines:{orderBy:{lineNo:'asc'}}}});
       if(existing){
         // Exact replay only; changed source evidence/rules/actor never posts a
@@ -100,6 +96,54 @@ export class OperationalGlPostingService {
       await tx.glJournal.update({where:{id:journal.id},data:{sealedAt:new Date()}});
       await this.audit.record({auth:effective,entityType:'GL_OPERATIONAL_JOURNAL',entityId:journal.id,action:'POST',newValues:receipt},tx);
       return {journalId:journal.id,state:'POSTED' as const,...receipt,bankSettlementVerified:false as const};
+  }
+
+  async post(auth:AuthenticatedUserContext,raw:PaymentPostingSelection,expectedReviewPin:string){
+    const selection=pinPaymentPostingSelection(raw);
+    if(!validPin(expectedReviewPin))return stale();
+    return withXpAuthorityRead(this.prisma,auth,async({tx,auth:effective})=>{
+      const resolved=await this.resolve(tx,effective,selection,true);
+      if(expectedReviewPin!==resolved.preview.reviewPin)return stale();
+      return this.append(tx,effective,resolved);
+    });
+  }
+
+  private async resolveBatch(tx:Prisma.TransactionClient,auth:AuthenticatedUserContext,selections:readonly PaymentPostingSelection[],posting:boolean){
+    const entries=[];
+    for(const selection of selections)entries.push({selection,resolved:await this.resolve(tx,auth,selection,posting)});
+    const batchReviewPin=operationalPostingBatchPin(entries.map(({selection,resolved:r})=>({selection,reviewPin:r.preview.reviewPin,periodId:r.preview.periodId})));
+    const total=satangText(entries.reduce((sum,{resolved:r})=>sum+thbSatang(r.preview.totalDebit),0n));
+    const first=entries[0]!.resolved.preview;
+    const existing=await tx.glJournal.count({where:{companyId:first.companyId,sourceEventKey:{in:entries.map(({resolved:r})=>r.preview.sourceEventKey)}}});
+    return {entries,batchReviewPin,total,companyId:first.companyId,projectId:first.projectId,periodId:first.periodId,existing};
+  }
+
+  async previewBatch(auth:AuthenticatedUserContext,raw:readonly PaymentPostingSelection[]){
+    const selections=pinPaymentPostingBatch(raw);
+    return withXpAuthorityRead(this.prisma,auth,async({tx,auth:effective})=>{
+      const batch=await this.resolveBatch(tx,effective,selections,false);
+      if(batch.existing!==0||batch.entries.some(({resolved:r})=>r.period.closedAt))return hold();
+      return {state:'BATCH_READY_FOR_REVIEW' as const,companyId:batch.companyId,projectId:batch.projectId,periodId:batch.periodId,
+        batchReviewPin:batch.batchReviewPin,totalDebit:batch.total,totalCredit:batch.total,currencyCode:'THB' as const,
+        payments:batch.entries.map(({resolved:r})=>r.preview),journalPosted:false as const,bankSettlementVerified:false as const};
+    });
+  }
+
+  /** All reviewed events append or replay in one authority/DB transaction.
+   * A mixture of existing and new events is never treated as an exact retry.
+   * The journal audit receipt binds each member to this complete command. */
+  async postBatch(auth:AuthenticatedUserContext,raw:readonly PaymentPostingSelection[],expectedBatchReviewPin:string){
+    const selections=pinPaymentPostingBatch(raw);
+    if(!validPin(expectedBatchReviewPin))return stale();
+    return withXpAuthorityRead(this.prisma,auth,async({tx,auth:effective})=>{
+      const batch=await this.resolveBatch(tx,effective,selections,true);
+      if(expectedBatchReviewPin!==batch.batchReviewPin||(batch.existing!==0&&batch.existing!==selections.length))return stale();
+      if(batch.existing===0&&batch.entries.some(({resolved:r})=>r.period.closedAt))return hold();
+      const payments=[];
+      for(const {resolved} of batch.entries)payments.push(await this.append(tx,effective,resolved,batch.batchReviewPin));
+      if(payments.some(p=>p.state!==(batch.existing===0?'POSTED':'REPLAYED')))return stale();
+      return {state:batch.existing===0?'BATCH_POSTED' as const:'BATCH_REPLAYED' as const,companyId:batch.companyId,projectId:batch.projectId,
+        periodId:batch.periodId,batchReviewPin:batch.batchReviewPin,totalDebit:batch.total,totalCredit:batch.total,currencyCode:'THB' as const,payments,bankSettlementVerified:false as const};
     });
   }
 }

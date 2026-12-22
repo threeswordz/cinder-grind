@@ -55,3 +55,18 @@ test('shared canonical source reconciliation preserves exact satang and does not
     assert.throws(()=>previewSyntheticSettlementDraft(payment,[allocation],[allocation],[invoice],{...rule,fixtureOnly:true}),/SYNTHETIC_SETTLEMENT_DRAFT_HOLD/);
   }finally{if(prior===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=prior;}
 });
+
+test('batch pin is order independent, scopes all members and binds the entire set and period',async()=>{
+  const {pinPaymentPostingBatch,operationalPostingBatchPin}=await import('./operational-gl-policy.ts');
+  const second={...selection,paymentId:uuid(31),direction:'INBOUND'};
+  const a={selection,reviewPin:'a'.repeat(64),periodId:uuid(32)},b={selection:second,reviewPin:'b'.repeat(64),periodId:a.periodId};
+  const pin=operationalPostingBatchPin([a,b]);
+  assert.equal(pin,operationalPostingBatchPin([b,a]));
+  assert.notEqual(pin,operationalPostingBatchPin([a,{...b,reviewPin:'c'.repeat(64)}]));
+  assert.notEqual(pin,operationalPostingBatchPin([a,{...b,selection:{...second,paymentId:uuid(33)}}]));
+  assert.throws(()=>operationalPostingBatchPin([a,{...b,periodId:uuid(33)}]),hold);
+  assert.throws(()=>pinPaymentPostingBatch([selection,{...selection,direction:'INBOUND'}]),hold);
+  assert.throws(()=>pinPaymentPostingBatch([selection,{...second,projectId:uuid(33)}]),hold);
+  assert.throws(()=>pinPaymentPostingBatch([selection,{...second,companyId:uuid(33)}]),hold);
+  assert.throws(()=>pinPaymentPostingBatch([selection]),hold);
+});
