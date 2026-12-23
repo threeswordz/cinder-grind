@@ -623,6 +623,11 @@ export async function run() {
     const issuanceDay=issued.issuedAt.slice(0,10);
     // Legacy approved AR is not a statutory allocation source. The new inbound
     // fixture explicitly uses confirmed issuance and independent payment approval.
+    // Allocate the held gap draft before advancing the monthly payment
+    // sequence. Keep it DRAFT until the final independent close-census case.
+    const gapDate='2026-05-01';
+    assert.ok(gapDate<issuanceDay);
+    const gapPayment=await payments.createAllocated({auth:splitMaker.auth},a.id,{...input,paymentDate:new Date(gapDate),amount:new Prisma.Decimal('0.01'),reference:'Disposable uncovered payment date',createKey:randomUUID()},{targetType:'SUPPLIER_INVOICE',targetId:apInvoice.id});
     const issuedReceipt=await payments.createAllocated({auth:splitMaker.auth},a.id,{direction:'INBOUND',customerId:a.customerId,paymentDate:new Date(issuanceDay),amount:new Prisma.Decimal('6.02'),createKey:randomUUID()},{targetType:'CLIENT_INVOICE',targetId:freshAr.id});
     await payments.submit({auth:splitMaker.auth},issuedReceipt.id,payWorkflow.workflowCode,randomUUID());
     await payments.approve({auth:splitChecker.auth},issuedReceipt.id,randomUUID(),'Disposable independently approved issued receivable allocation');
@@ -956,9 +961,6 @@ export async function run() {
     assert.equal(bVATClose.openingReconciliation.initialBalanceVerified,false);
     // Approve an additional event in the recorded calendar gap; no posting,
     // period creation or change to the previous admitted journal movements.
-    const gapDate='2026-05-01';
-    assert.ok(gapDate<issuancePeriod.startDate.toISOString().slice(0,10));
-    const gapPayment=await payments.createAllocated({auth:splitMaker.auth},a.id,{...input,paymentDate:new Date(gapDate),amount:new Prisma.Decimal('0.01'),reference:'Disposable uncovered payment date',createKey:randomUUID()},{targetType:'SUPPLIER_INVOICE',targetId:apInvoice.id});
     await payments.submit({auth:splitMaker.auth},gapPayment.id,payWorkflow.workflowCode,randomUUID());
     await payments.approve({auth:splitChecker.auth},gapPayment.id,randomUUID(),'Disposable approved uncovered payment date');
     const gapCloseCmd={companyId:company.id,periodId:issuancePeriod.id,expectedReviewPin:null};
