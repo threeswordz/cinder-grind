@@ -106,12 +106,12 @@ export function bankReport(r:Bank){
  for(const b of r.bankRows){
   const candidate=bankMatched.get(b.id),reason=bankUnresolved.get(b.id);
   if((candidate===undefined)===(reason===undefined))throw Error('OPERATIONAL_REPORT_ROWS_INVALID');
-  rows.push({row_type:'STATEMENT',statement_row_id:b.id,payment_id:candidate,date:b.date,direction:b.direction,statement_amount_satang:signedSatang(b.satang),candidate_status:candidate?'EXACT_CANDIDATE':'UNRESOLVED',reason});
+  rows.push({row_type:'STATEMENT',statement_row_id:b.id,payment_id:candidate??null,date:b.date,direction:b.direction,statement_amount_satang:signedSatang(b.satang),candidate_status:candidate?'EXACT_CANDIDATE':'UNRESOLVED',reason:reason??null});
  }
  for(const p of r.payments){
   const candidate=paymentMatched.get(p.paymentId),reason=paymentUnresolved.get(p.paymentId);
   if(p.selected?(candidate===undefined)===(reason===undefined):candidate!==undefined||reason!==undefined)throw Error('OPERATIONAL_REPORT_ROWS_INVALID');
-  rows.push({row_type:'PAYMENT',statement_row_id:candidate,payment_id:p.paymentId,date:p.date,direction:p.direction,payment_amount_satang:signedSatang(p.satang),payment_journal_state:p.state,payment_selected:p.selected,candidate_status:candidate?'EXACT_CANDIDATE':p.selected?'UNRESOLVED':'NOT_SELECTED',reason});
+  rows.push({row_type:'PAYMENT',statement_row_id:candidate??null,payment_id:p.paymentId,date:p.date,direction:p.direction,payment_amount_satang:signedSatang(p.satang),payment_journal_state:p.state,payment_selected:p.selected,candidate_status:candidate?'EXACT_CANDIDATE':p.selected?'UNRESOLVED':'NOT_SELECTED',reason:reason??null});
  }
  const evidence:Row={statement_pin:r.statementPin,handoff_pin:r.handoffPin,bank_account_assignment_verified:false,bank_settlement_verified:false,actual_reconciliation:false,posting_authorized:false};
  return csvReport(r,'BANK_CANDIDATES','DECLARED_STATEMENT_EXACT_CANDIDATES_NOT_ACTUAL_RECONCILIATION',columns,rows.map(row=>columns.map(k=>({...row,...evidence})[k]??null)));
