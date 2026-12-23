@@ -1,11 +1,13 @@
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,FormControlLabel,Paper,Stack,TextField,Typography} from '@mui/material';
 import {canReviewClose,pinCloseCommand,type CloseCommand,type CloseScope,type CloseReview} from './operational-close-workbench';
+import {OperationalSettlementWorkbench} from './OperationalSettlementWorkbench';
+import type {SettlementPort} from './operational-settlement-workbench';
 import {OperationalBankWorkbench} from './OperationalBankWorkbench';
 import type {BankPort} from './operational-bank-workbench';
 import {OperationalFinancialEvidenceWorkbench} from './OperationalFinancialEvidenceWorkbench';
 import type {FinancialEvidencePort} from './operational-financial-workbench';
-type Props=Readonly<{scope:CloseScope;permissions:readonly string[];port:(scope:CloseScope,cmd:CloseCommand)=>Promise<CloseReview>;financialPort?:FinancialEvidencePort;bankPort?:BankPort}>;
+type Props=Readonly<{scope:CloseScope;permissions:readonly string[];port:(scope:CloseScope,cmd:CloseCommand)=>Promise<CloseReview>;financialPort?:FinancialEvidencePort;bankPort?:BankPort;settlementPort?:SettlementPort}>;
 const captions:Record<string,string>={BANK_RECONCILIATION_UNVERIFIED:'Bank reconciliation is unverified',STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED:'Statutory, asset and payroll accounting approvals outstanding',
  OPENING_BALANCES_UNVERIFIED:'Opening balances are unverified',FINANCIAL_CLOSE_NOT_AUTHORIZED:'Financial close is not authorized',PAYMENT_POSTING_GAPS:'Approved payments not posted',PAYMENT_DATES_OUTSIDE_RECORDED_PERIODS:'Approved payments outside recorded GL periods',
  OTHER_JOURNAL_SOURCES_NOT_ADMITTED:'Other journal sources not admitted',UNSEALED_JOURNALS:'Unsealed journals',UNPOSTED_DRAFTS:'Unposted journal drafts',INVOICE_POSTING_COMPLETENESS_UNVERIFIED:'Invoice posting completeness is unverified',INVOICE_CANDIDATE_POSTING_GAPS:'Company-wide invoice candidates without protected journals',LEGACY_AR_RECOGNITION_UNRESOLVED:'Legacy approved AR requires recognition reconciliation'};
@@ -13,7 +15,7 @@ export function OperationalCloseWorkbench(props:Props){
  if(!canReviewClose(props.permissions))return null;
  return <Inner key={JSON.stringify([props.scope.companyId,props.scope.userId,[...props.permissions].sort()])} {...props}/>;
 }
-function Inner({scope,port,permissions,financialPort,bankPort}:Props){
+function Inner({scope,port,permissions,financialPort,bankPort,settlementPort}:Props){
  const [period,setPeriod]=useState(''),[review,setReview]=useState<CloseReview|null>(null);
  const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false),[rechecked,setRechecked]=useState(false);
  const [outstandingOnly,setOutstandingOnly]=useState(false),[invoiceGapsOnly,setInvoiceGapsOnly]=useState(true);
@@ -106,6 +108,7 @@ function Inner({scope,port,permissions,financialPort,bankPort}:Props){
    {rechecked&&<Alert severity="success">Exact evidence rechecked; financial close remains held.</Alert>}
    <Button disabled={busy} onClick={()=>void load(true)}>Recheck exact evidence</Button>
   </Stack></Paper>}
+  {review&&settlementPort&&<OperationalSettlementWorkbench key={'settlement:'+review.reviewPin} scope={scope} close={review} port={settlementPort}/>}
   {review&&bankPort&&<OperationalBankWorkbench key={'bank:'+review.reviewPin} scope={scope} close={review} port={bankPort}/>}
   {review&&financialPort&&<OperationalFinancialEvidenceWorkbench key={'financial:'+review.reviewPin} scope={scope} period={review.scope} permissions={permissions} port={financialPort}/>}
  </Stack>;

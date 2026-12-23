@@ -6,7 +6,7 @@ import {operationalGlRuleApiPort} from './src/accounting/operational-gl-rule-api
 import {OperationalCloseWorkbench} from './src/accounting/OperationalCloseWorkbench';
 import {OperationalPaymentWorkbench} from './src/accounting/OperationalPaymentWorkbench';
 import {OperationalInvoiceWorkbench} from './src/accounting/OperationalInvoiceWorkbench';
-import {operationalCloseApiPort,operationalBankApiPort,operationalPaymentApiPort,operationalInvoiceApiPort,operationalVatApiPort,operationalFinancialEvidenceApiPort} from './src/accounting/operational-review-api';
+import {operationalCloseApiPort,operationalBankApiPort,operationalSettlementApiPort,operationalPaymentApiPort,operationalInvoiceApiPort,operationalVatApiPort,operationalFinancialEvidenceApiPort} from './src/accounting/operational-review-api';
 import {setCsrfToken} from './src/api/client';
 
 const root=createRoot(document.getElementById('root'));
@@ -27,7 +27,7 @@ function mount(scope,accounts,permissions,csrf){
 }
 function mountClose(scope,permissions,csrf){
  setCsrfToken(csrf);
- root.render(<OperationalCloseWorkbench scope={scope} permissions={permissions} port={operationalCloseApiPort(scope)} financialPort={operationalFinancialEvidenceApiPort(scope)} bankPort={operationalBankApiPort(scope)}/>);
+ root.render(<OperationalCloseWorkbench scope={scope} permissions={permissions} port={operationalCloseApiPort(scope)} financialPort={operationalFinancialEvidenceApiPort(scope)} bankPort={operationalBankApiPort(scope)} settlementPort={operationalSettlementApiPort(scope)}/>);
 }
 function mountPayment(scope,permissions,csrf){
  setCsrfToken(csrf);

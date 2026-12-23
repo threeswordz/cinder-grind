@@ -454,6 +454,12 @@ export async function run() {
     assert.equal(closeBefore.counts.approvedPayments,3);assert.equal(closeBefore.counts.postedPayments,1);
     assert.equal(closeBefore.counts.unpostedPayments,2);assert.equal(closeBefore.paymentMovement.totalDebit,'24.00');
     assert.ok(closeBefore.blockers.includes('PAYMENT_POSTING_GAPS'));assert.equal(closeBefore.periodCloseAuthorized,false);
+    const allocationBeforeCmd={companyId:company.id,projectId:a.id,periodId:period.id,expectedHandoffPin:closeBefore.projectReviews.find(p=>p.projectId===a.id).snapshotPin,expectedReviewPin:null};
+    const allocationBefore=await wire('close/allocations/review',closeActor,allocationBeforeCmd);
+    assert.equal(allocationBefore.reconciledPaymentCount,3);assert.equal(allocationBefore.heldPaymentCount,0);assert.equal(allocationBefore.allocationCount,4);
+    assert.equal(allocationBefore.outbound.posted,'24.00');assert.equal(allocationBefore.outbound.unpostedReconciled,'11.01');assert.equal(allocationBefore.inbound.unpostedReconciled,'6.02');
+    assert.equal(allocationBefore.bankSettlementVerified,false);assert.equal(allocationBefore.periodEndBalancesVerified,false);assert.equal(allocationBefore.postingAuthorized,false);
+    assert.deepEqual(await wire('close/allocations/review',closeActor,{...allocationBeforeCmd,expectedReviewPin:allocationBefore.reviewPin}),allocationBefore);
     await wire('close/review',readActor,closeCmd,403);
     await wire('close/review',oldCloseActor,closeCmd,403);
     assert.equal(closeBefore.invoiceCensus.candidateCensusComplete,true);
@@ -544,6 +550,23 @@ export async function run() {
     assert.ok(lockedClose.scope.closedAt);assert.equal(lockedClose.periodCloseAuthorized,false);
     console.log('ACC08_OPERATIONAL_COMPANY_CLOSE_REVIEW_NATIVE_PASS');
     const projectHandoff=lockedClose.projectReviews.find(p=>p.projectId===a.id);
+    const allocationCmd={companyId:company.id,projectId:a.id,periodId:period.id,expectedHandoffPin:projectHandoff.snapshotPin,expectedReviewPin:null};
+    await wire('close/allocations/review',closeActor,allocationBeforeCmd,409);
+    const allocationReview=await wire('close/allocations/review',closeActor,allocationCmd);
+    assert.equal(allocationReview.outbound.posted,'35.01');assert.equal(allocationReview.inbound.posted,'6.02');
+    assert.equal(allocationReview.outbound.unpostedReconciled,'0.00');assert.equal(allocationReview.reconciledPaymentCount,3);assert.equal(allocationReview.invoices.length,4);
+    const apAllocation=allocationReview.invoices.find(i=>i.invoiceId===apInvoice.id);
+    assert.equal(apAllocation.periodAllocated,'11.01');assert.equal(apAllocation.currentApprovedAllocated,'11.01');assert.equal(apAllocation.currentOutstanding,'10.00');
+    assert.equal(allocationReview.invoices.find(i=>i.invoiceId===arInvoice.id).basis,'LEGACY_APPROVED');
+    assert.deepEqual(await wire('close/allocations/review',closeActor,{...allocationCmd,expectedReviewPin:allocationReview.reviewPin}),allocationReview);
+    await wire('close/allocations/review',closeActor,{...allocationCmd,expectedReviewPin:'0'.repeat(64)},409);
+    await wire('close/allocations/review',closeActor,{...allocationCmd,companyId:foreign.id},403);
+    await wire('close/allocations/review',closeActor,{...allocationCmd,projectId:f.id},403);
+    await wire('close/allocations/review',readActor,allocationCmd,403);
+    await wire('close/allocations/review',oldCloseActor,allocationCmd,403);
+    await wire('close/allocations/review',closeActor,{...allocationCmd,postingAuthorized:true},422);
+    assert.equal(await db.glJournal.count(),3);
+    console.log('ACC04_OPERATIONAL_PERIOD_ALLOCATION_CENSUS_NATIVE_PASS');
     const bankCmd={companyId:company.id,projectId:a.id,periodId:period.id,expectedHandoffPin:projectHandoff.snapshotPin,
       statementReference:'Disposable January statement',declaredAccountReference:'Disposable account label',openingSatang:'10000',closingSatang:'9402',
       bankCsv:'id,date,direction,satang,reference\nB1,2026-01-03,OUTBOUND,1101,Disposable bank outbound\nB2,2026-01-03,INBOUND,602,Disposable bank inbound\nB3,2026-01-03,OUTBOUND,99,Unmatched bank fee',
@@ -577,7 +600,7 @@ export async function run() {
     const browser=await runOperationalRuleBrowser({
       apiOrigin:'http://127.0.0.1:'+heldApi.getHttpServer().address().port,scope:wireScope,
       accounts:[debit,credit,receivable].map(({id,companyId,code,name,isActive})=>({id,companyId,code,name,isActive})),
-      maker:splitMaker,checker:splitChecker,viewer:readActor,closeReview:{actor:closeActor,periodId:period.id,pin:lockedClose.reviewPin,bank:{cmd:bankCmd,pin:bankReview.reviewPin}},
+      maker:splitMaker,checker:splitChecker,viewer:readActor,closeReview:{actor:closeActor,periodId:period.id,pin:lockedClose.reviewPin,bank:{cmd:bankCmd,pin:bankReview.reviewPin},allocations:{cmd:allocationCmd,pin:allocationReview.reviewPin}},
       inspect:revisionId=>rules.review(splitChecker.auth,splitChecker.credentials,a.id,revisionId),
     });
     const browserRule=await db.glRuleRevision.findUniqueOrThrow({where:{id:browser.revisionId}});
@@ -973,6 +996,16 @@ export async function run() {
     assert.ok(gapClose.blockers.includes('PAYMENT_DATES_OUTSIDE_RECORDED_PERIODS'));
     assert.deepEqual(gapClose.ledgerMovement,bVATClose.ledgerMovement);assert.equal(gapClose.fullLedgerComplete,false);assert.equal(await db.glJournal.count(),8);
     assert.deepEqual(await wire('close/review',closeActor,{...gapCloseCmd,expectedReviewPin:gapClose.reviewPin}),gapClose);
+    // Same January payment evidence, but an approved later allocation changed
+    // the CURRENT invoice balance. Never present it as the January closing balance.
+    await wire('close/allocations/review',closeActor,{...allocationCmd,expectedReviewPin:allocationReview.reviewPin},409);
+    const laterAllocation=await wire('close/allocations/review',closeActor,allocationCmd);
+    const laterAP=laterAllocation.invoices.find(i=>i.invoiceId===apInvoice.id);
+    assert.equal(laterAllocation.handoffPin,allocationReview.handoffPin);
+    assert.equal(laterAP.periodAllocated,'11.01');assert.equal(laterAP.otherCurrentApprovedAllocated,'0.01');assert.equal(laterAP.currentApprovedAllocated,'11.02');assert.equal(laterAP.currentOutstanding,'9.99');
+    assert.equal(laterAllocation.periodEndBalancesVerified,false);assert.equal(laterAllocation.periodCloseAuthorized,false);
+    assert.deepEqual(laterAllocation.outbound,allocationReview.outbound);assert.equal(await db.glJournal.count(),8);
+    console.log('ACC08_SETTLEMENT_CURRENT_BALANCE_CROSS_PERIOD_RECHECK_NATIVE_PASS');
     console.log('ACC08_APPROVED_PAYMENT_PERIOD_COVERAGE_NATIVE_PASS');
     console.log('ACC08_RECORDED_OPENING_ROLLFORWARD_CROSS_PERIOD_NATIVE_PASS');console.log('ACC08_INDEPENDENT_RECORDED_JOURNAL_CENSUS_ACCOUNT_MOVEMENT_NATIVE_PASS');console.log('ACC05_PROTECTED_AR_VAT_ALLOCATION_NATIVE_PASS');console.log('ACC08_PROTECTED_VAT_MOVEMENT_RECONCILIATION_NATIVE_PASS');
 

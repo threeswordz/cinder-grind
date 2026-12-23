@@ -80,7 +80,7 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
   vite=await createServer({root,configFile:false,define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api/v1')},
    optimizeDeps:{include:['react','react-dom/client','react/jsx-runtime','@mui/material','@emotion/react','@emotion/styled']},
    server:{host:'127.0.0.1',port:0,hmr:false,proxy:{
-    '^/api/v1/accounting/operational/(rules/(prepare|list|review|approve)|close/(review|bank/review)|payments/(preview|post|batch/preview|batch/post)|invoices/(validation/preview|validate-and-post|rules/(prepare|review|approve)|vat/(preview|validate-and-post))|reviews/(tax|asset|payroll))$':{target:target.origin,rewrite:p=>p.slice('/api/v1'.length)}
+    '^/api/v1/accounting/operational/(rules/(prepare|list|review|approve)|close/(review|bank/review|allocations/review)|payments/(preview|post|batch/preview|batch/post)|invoices/(validation/preview|validate-and-post|rules/(prepare|review|approve)|vat/(preview|validate-and-post))|reviews/(tax|asset|payroll))$':{target:target.origin,rewrite:p=>p.slice('/api/v1'.length)}
    }},plugins:[{
     name:'held-operational-rule-fixture',
     configureServer(server){server.middlewares.use((req,res,next)=>{
@@ -254,6 +254,16 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
    await button('Recheck exact evidence');await seen('Exact evidence rechecked');
    const reviewCalls=(await call('commands')).filter(x=>x.route.endsWith('/close/review'));
    assert.equal(reviewCalls.length,2);assert.equal(reviewCalls[0].body.expectedReviewPin,null);assert.equal(reviewCalls[1].body.expectedReviewPin,closeReview.pin);
+   if(closeReview.allocations){
+    const {cmd,pin}=closeReview.allocations;
+    await seen('Period payment allocation review');await button('Review payment allocations');
+    await seen('Reconciled approved payments: 3 · Held: 0 · Allocations: 4');
+    await seen('Current outstanding: 10.00');await seen('Legacy receipt allocation evidence only');
+    await button('Recheck exact payment allocations');await seen('Exact allocation evidence rechecked');
+    const calls=(await call('commands')).filter(x=>x.route.endsWith('/close/allocations/review'));
+    assert.equal(calls.length,2);assert.equal(calls[0].body.expectedHandoffPin,cmd.expectedHandoffPin);assert.equal(calls[1].body.expectedReviewPin,pin);
+    console.log('ACC04_ACC08_PERIOD_ALLOCATION_WORKBENCH_BROWSER_HTTP_PG_PASS');
+   }
    if(closeReview.bank){
     const {cmd,pin}=closeReview.bank;
     await seen('Monthly bank statement candidate review');
