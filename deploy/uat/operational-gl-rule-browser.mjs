@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
-export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,checker,viewer,inspect,closeReview,paymentReview,invoiceReview}){
+export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,checker,viewer,inspect,closeReview,paymentReview,invoiceReview,vatRuleReview,vatPostingReview,financialReview}){
  assert.ok(process.env.NODE_ENV==='test'&&process.env.ACC_EXPANSION_NATIVE_TEST==='YES'&&process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_ENVIRONMENT==='github-hosted');
  const target=new URL(apiOrigin);assert.ok(target.protocol==='http:'&&target.hostname==='127.0.0.1'&&target.port&&target.pathname==='/'&&!target.search&&!target.hash&&!target.username&&!target.password);
  const root=fileURLToPath(new URL('../../apps/web/',import.meta.url)),require=createRequire(path.join(root,'package.json'));
@@ -71,7 +71,7 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
   vite=await createServer({root,configFile:false,define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api/v1')},
    optimizeDeps:{include:['react','react-dom/client','react/jsx-runtime','@mui/material','@emotion/react','@emotion/styled']},
    server:{host:'127.0.0.1',port:0,hmr:false,proxy:{
-    '^/api/v1/accounting/operational/(rules/(prepare|list|review|approve)|close/review|payments/(preview|post|batch/preview|batch/post)|invoices/(validation/preview|validate-and-post)|reviews/tax)$':{target:target.origin,rewrite:p=>p.slice('/api/v1'.length)}
+    '^/api/v1/accounting/operational/(rules/(prepare|list|review|approve)|close/review|payments/(preview|post|batch/preview|batch/post)|invoices/(validation/preview|validate-and-post|rules/(prepare|review|approve)|vat/(preview|validate-and-post))|reviews/(tax|asset|payroll))$':{target:target.origin,rewrite:p=>p.slice('/api/v1'.length)}
    }},plugins:[{
     name:'held-operational-rule-fixture',
     configureServer(server){server.middlewares.use((req,res,next)=>{
@@ -105,6 +105,48 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
    const installed=await send('Network.setCookie',{url,name:'erp_session',value:actor.credentials.sessionToken,httpOnly:true,sameSite:'Lax',path:'/'});
    assert.equal(installed.success,true);
    await call(kind,{...scope,userId:actor.user.id},actor.auth.permissions,actor.credentials.csrfToken);
+  }
+  if(financialReview){
+   const {actor,january,february,wht,asset,payroll}=financialReview;
+   await mountReview('mountClose',actor);await field('GL period ID',january);await button('Review period evidence');await seen('Statutory, asset and payroll close evidence');
+   for(const [label,value] of [['WHT project ID',scope.projectId],['WHT approved payment ID',wht.sourceId],['WHT declared document reference',wht.documentReference],['WHT document date',wht.documentDate],['WHT recorded payment (THB)',wht.recordedAmount],['WHT declared base (THB)',wht.proposedTaxBase],['WHT declared amount (THB)',wht.proposedTaxAmount]])await field(label,value);
+   await button('Review WHT allocation');await seen('Declared WHT_OUTBOUND · THB '+wht.proposedTaxAmount);await button('Recheck WHT allocation');await seen('WHT allocation exact evidence rechecked');
+   for(const [label,value] of [['Payroll earned month (YYYY-MM-01)',payroll.earnedMonth],['Payroll aggregate statement reference',payroll.statementReference],['Payroll declared gross (THB)',payroll.gross],['Payroll declared deductions (THB)',payroll.deductions],['Payroll declared net (THB)',payroll.net],['Payroll declared employer charges (THB)',payroll.employerCharges],['Payroll declared employer cost (THB)',payroll.employerCost]])await field(label,value);
+   await button('Review payroll aggregate');await seen('Declared employer cost THB '+payroll.employerCost+' · Allowance approvals 1/1');await button('Recheck payroll aggregate');await seen('payroll aggregate exact evidence rechecked');
+   await seen('Financial close is not authorized');
+   await field('GL period ID',february);await button('Review period evidence');await seen('Statutory, asset and payroll close evidence');
+   for(const [label,value] of [['Asset project ID',scope.projectId],['Asset proposed posting date',asset.proposedPostingDate],['Asset equipment ID',asset.rows[0].equipmentId],['Asset register version ID',asset.rows[0].registerVersionId],['Asset recorded cost (THB)',asset.rows[0].recordedCost],['Asset declared residual (THB)',asset.rows[0].proposedResidual],['Asset declared prior depreciation (THB)',asset.rows[0].declaredPriorDepreciation],['Asset proposed depreciation (THB)',asset.rows[0].proposedDepreciation],['Asset proposed basis reference',asset.rows[0].basisReference],['Asset debit account ID',asset.rows[0].debitAccountId],['Asset credit account ID',asset.rows[0].creditAccountId]])await field(label,value);
+   await button('Review asset depreciation');await seen('Remaining basis THB 0.00');await button('Recheck asset depreciation');await seen('asset depreciation exact evidence rechecked');await seen('Financial close is not authorized');
+   for(const route of ['tax','asset','payroll']){const calls=(await call('commands')).filter(x=>x.route.endsWith('/reviews/'+route));assert.equal(calls.length,2);assert.ok(calls.every(x=>x.status===200));assert.equal(calls[0].body.expectedReviewPin,null);assert.match(calls[1].body.expectedReviewPin,/^[a-f0-9]{64}$/);assert.deepEqual({...calls[1].body,expectedReviewPin:null},calls[0].body);}
+   await mountReview('mountClose',viewer);await until(async()=>!(await call('text')),'Unauthorized close actor retained financial evidence');
+   console.log('ACC05_WHT_ACC06_ASSET_ACC07_PAYROLL_ACC08_HELD_CLOSE_BROWSER_HTTP_PG_PASS');return {};
+  }
+  if(vatRuleReview){
+   const {proposal,reference,expectedPin}=vatRuleReview;
+   await mountReview('mountInvoice',maker);await seen('Declared VAT configuration and posting');
+   for(const [label,value] of [['VAT rule revision ID',proposal.revisionId],['VAT rule code',proposal.ruleCode],['VAT rule version',String(proposal.version)],['VAT effective from',proposal.effectiveFrom],['VAT effective through',proposal.effectiveThrough],['VAT rule debit account ID',proposal.debitAccountId],['VAT rule credit account ID',proposal.creditAccountId],['VAT allocation account ID',proposal.vatAllocation.accountId],['VAT approved policy reference',proposal.taxPolicyReference]])await field(label,value);
+   await button('Prepare VAT rule');await seen('VAT rule PREPARED');await seen(expectedPin);
+   assert.equal(await call('buttonCount','Approve exact VAT rule'),0);
+   await mountReview('mountInvoice',checker);await field('Review VAT revision ID',proposal.revisionId);await button('Review VAT rule');await seen(expectedPin);
+   await field('VAT independent approval reference',reference);await button('Approve exact VAT rule');await seen('VAT rule APPROVED');
+   const calls=(await call('commands')).filter(x=>x.route.includes('/invoices/rules/'));assert.equal(calls.length,3);assert.ok(calls.every(x=>x.status===200));
+   assert.deepEqual(calls[0].body,{scope,proposal});assert.equal(calls[2].body.expectedProposalPin,expectedPin);
+   console.log('ACC05_OPERATIONAL_VAT_RULE_BROWSER_HTTP_PG_PASS');return {};
+  }
+  if(vatPostingReview){
+   const {actor,selection,evidence,command,total}=vatPostingReview;
+   await mountReview('mountInvoice',actor);await seen('Declared VAT configuration and posting');
+   if(selection.kind==='AR')await select('VAT invoice kind','AR output VAT');
+   for(const [label,value] of [['VAT invoice ID',selection.invoiceId],['Approved VAT revision ID',selection.revisionId],['VAT document reference',evidence.documentReference],['VAT document date',evidence.documentDate],['VAT declared base (THB)',evidence.base],['VAT declared tax (THB)',evidence.tax]])await field(label,value);
+   await button('Review declared VAT invoice');await seen('VAT invoice total THB '+total);await seen(command.expectedTaxReviewPin);
+   await field('VAT accounting evidence reference',command.accountingEvidenceReference);
+   await click('checkbox','I validate the exact declared VAT allocation and approved mapping');
+   await call('loseVAT');await button('Validate and post declared VAT invoice');await seen('VAT posting outcome not confirmed');
+   await button('Retry identical VAT validation');await seen('Exact VAT posting replay confirmed');
+   const calls=(await call('commands')).filter(x=>x.route.endsWith('/invoices/vat/validate-and-post'));
+   assert.equal(calls.length,2);assert.deepEqual(calls[0].body,command);assert.deepEqual(calls[1].body,command);assert.ok(calls.every(x=>x.status===200));
+   await mountReview('mountInvoice',viewer);await until(async()=>!(await call('text')),'Unauthorized VAT actor retained evidence');
+   console.log('ACC05_OPERATIONAL_VAT_POSTING_BROWSER_HTTP_PG_PASS');return {};
   }
   if(invoiceReview){
    const {actor,selection,total,expectedPin,taxSelection,taxTotal,closeActor,closePeriodId}=invoiceReview;

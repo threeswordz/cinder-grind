@@ -589,9 +589,6 @@ export async function run() {
     await wire('reviews/asset',assetReader,{...assetCommand,expectedReviewPin:'0'.repeat(64)},409);
     await wire('reviews/asset',assetReader,{...assetCommand,rows:[{...assetCommand.rows[0],proposedDepreciation:'0.03'}]},403);
     await wire('reviews/asset',assetReader,{...assetCommand,projectId:b.id},403);
-    await db.glPeriod.update({where:{id:feb.id},data:{closedAt:new Date()}});
-    await wire('reviews/asset',assetReader,{...assetCommand,expectedReviewPin:assetProposal.reviewPin},403);
-    console.log('ACC06_OPERATIONAL_ASSET_REVIEW_NATIVE_PASS');
 
     const payrollReader=await actor(company,'payrollreview','SYN_PAYROLL_REVIEW',[OPERATIONAL_PAYROLL_REVIEW,'hr.employment.view','projects.access_all'],[]);
     const grant=await db.hrCompanyAccess.create({data:{companyId:company.id,userId:payrollReader.user.id,category:'employment',reasonCode:'OWNER_APPROVED_SCOPE',updatedByUserId:splitChecker.user.id}});
@@ -628,6 +625,13 @@ export async function run() {
     await wire('reviews/payroll',payrollReader,{...payrollCommand,net:'100.00'},403);
     await wire('reviews/payroll',taxReader,payrollCommand,403);
     await wire('reviews/payroll',payrollReader,{...payrollCommand,companyId:foreign.id},403);
+    const financeEvidenceActor=await actor(company,'closefinancial','SYN_CLOSE_FINANCIAL_REVIEW',[OPERATIONAL_CLOSE_REVIEW,OPERATIONAL_PAYMENT_HANDOFF_VIEW,'projects.access_all','finance.payment.view','finance.ap.view','finance.ar.view',apView,'finance.client_invoice.view',OPERATIONAL_TAX_REVIEW,OPERATIONAL_ASSET_REVIEW,assetView,OPERATIONAL_PAYROLL_REVIEW,'hr.employment.view'],[]);
+    await db.hrCompanyAccess.create({data:{companyId:company.id,userId:financeEvidenceActor.user.id,category:'employment',reasonCode:'OWNER_APPROVED_SCOPE',updatedByUserId:splitChecker.user.id}});
+    await runOperationalRuleBrowser({apiOrigin:'http://127.0.0.1:'+heldApi.getHttpServer().address().port,scope:wireScope,viewer:readActor,
+      financialReview:{actor:financeEvidenceActor,january:period.id,february:feb.id,wht:taxCommand.rows[1],asset:assetCommand,payroll:payrollCommand}});
+    await db.glPeriod.update({where:{id:feb.id},data:{closedAt:new Date()}});
+    await wire('reviews/asset',assetReader,{...assetCommand,expectedReviewPin:assetProposal.reviewPin},403);
+    console.log('ACC06_OPERATIONAL_ASSET_REVIEW_NATIVE_PASS');
     await db.hrCompanyAccess.update({where:{id:grant.id},data:{isActive:false,version:2,reasonCode:'ACCESS_REVOKED'}});
     await wire('reviews/payroll',payrollReader,{...payrollCommand,expectedReviewPin:payroll.reviewPin},403);
     await wire('reviews/payroll/post',payrollReader,payrollCommand,404);
@@ -783,6 +787,8 @@ export async function run() {
     await wire('invoices/vat/preview',invoiceValidator,{selection:vatSelection,evidence:vatEvidence},403);
     await wire('invoices/rules/approve',splitMaker,vatApprove,403);
     await wire('invoices/rules/approve',splitChecker,{...vatApprove,expectedProposalPin:'0'.repeat(64)},403);
+    await runOperationalRuleBrowser({apiOrigin:'http://127.0.0.1:'+heldApi.getHttpServer().address().port,scope:wireScope,maker:splitMaker,checker:splitChecker,viewer:readActor,
+      vatRuleReview:{proposal:vatRule,reference:vatApprove.reference,expectedPin:vatPending.proposalPin}});
     const vatApproved=await wire('invoices/rules/approve',splitChecker,vatApprove);
     assert.deepEqual(vatApproved.vatAllocation,vatRule.vatAllocation);assert.equal(vatApproved.state,'APPROVED');
     assert.deepEqual(await wire('invoices/rules/approve',splitChecker,vatApprove),vatApproved);
@@ -804,8 +810,10 @@ export async function run() {
     await assert.rejects(asRestricted(async tx=>{assert.equal((await rawVat(tx))[0].value.state,'POSTED');throw Error('DISPOSABLE_VAT_ROLLBACK');}),/DISPOSABLE_VAT_ROLLBACK/);
     assert.equal(await db.glJournal.count(),6);assert.equal(await db.auditLog.count({where:{entityType:'GL_OPERATIONAL_INVOICE'}}),3);
     const vatBefore=await wire('close/review',closeActor,{companyId:company.id,periodId:april.id,expectedReviewPin:null});
+    await runOperationalRuleBrowser({apiOrigin:'http://127.0.0.1:'+heldApi.getHttpServer().address().port,scope:wireScope,viewer:readActor,
+      vatPostingReview:{actor:invoiceValidator,selection:vatSelection,evidence:vatEvidence,command:vatCmd,total:vatPreview.invoiceTotal}});
     const postedVAT=await wire('invoices/vat/validate-and-post',invoiceValidator,vatCmd);
-    assert.equal(postedVAT.state,'POSTED');assert.equal(postedVAT.accountingValidated,true);assert.equal(postedVAT.statutoryTaxCalculated,false);assert.equal(postedVAT.taxDocumentVerified,false);
+    assert.equal(postedVAT.state,'REPLAYED');assert.equal(postedVAT.accountingValidated,true);assert.equal(postedVAT.statutoryTaxCalculated,false);assert.equal(postedVAT.taxDocumentVerified,false);
     const vatJournal=await db.glJournal.findUniqueOrThrow({where:{id:postedVAT.journalId},include:{lines:{orderBy:{lineNo:'asc'}}}});
     assert.deepEqual(vatJournal.lines.map(l=>[l.accountId,l.projectId,l.side,l.amountSatang]),[[credit.id,a.id,'DEBIT',10001n],[debit.id,a.id,'CREDIT',10603n],[inputVAT.id,a.id,'DEBIT',602n]]);
     const vatClose=await wire('close/review',closeActor,{companyId:company.id,periodId:april.id,expectedReviewPin:null});

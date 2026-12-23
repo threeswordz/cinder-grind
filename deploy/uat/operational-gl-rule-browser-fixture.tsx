@@ -6,7 +6,7 @@ import {operationalGlRuleApiPort} from './src/accounting/operational-gl-rule-api
 import {OperationalCloseWorkbench} from './src/accounting/OperationalCloseWorkbench';
 import {OperationalPaymentWorkbench} from './src/accounting/OperationalPaymentWorkbench';
 import {OperationalInvoiceWorkbench} from './src/accounting/OperationalInvoiceWorkbench';
-import {operationalCloseApiPort,operationalPaymentApiPort,operationalInvoiceApiPort} from './src/accounting/operational-review-api';
+import {operationalCloseApiPort,operationalPaymentApiPort,operationalInvoiceApiPort,operationalVatApiPort,operationalFinancialEvidenceApiPort} from './src/accounting/operational-review-api';
 import {setCsrfToken} from './src/api/client';
 
 const root=createRoot(document.getElementById('root'));
@@ -27,7 +27,7 @@ function mount(scope,accounts,permissions,csrf){
 }
 function mountClose(scope,permissions,csrf){
  setCsrfToken(csrf);
- root.render(<OperationalCloseWorkbench scope={scope} permissions={permissions} port={operationalCloseApiPort(scope)}/>);
+ root.render(<OperationalCloseWorkbench scope={scope} permissions={permissions} port={operationalCloseApiPort(scope)} financialPort={operationalFinancialEvidenceApiPort(scope)}/>);
 }
 function mountPayment(scope,permissions,csrf){
  setCsrfToken(csrf);
@@ -35,7 +35,7 @@ function mountPayment(scope,permissions,csrf){
 }
 function mountInvoice(scope,permissions,csrf){
  setCsrfToken(csrf);
- root.render(<OperationalInvoiceWorkbench scope={scope} permissions={permissions} port={operationalInvoiceApiPort(scope)}/>);
+ root.render(<OperationalInvoiceWorkbench scope={scope} permissions={permissions} port={operationalInvoiceApiPort(scope)} vatPort={operationalVatApiPort(scope)}/>);
 }
 const norm=v=>(v??'').replace(/\s+/g,' ').trim();
 const byLabel=(label,role)=>{
@@ -77,6 +77,7 @@ window.__heldRule={mount,mountClose,mountPayment,mountInvoice,locationOf,setFiel
  buttonCount:label=>buttons(label).length,selectOptions,selectText:label=>norm(byLabel(label,'combobox')[0]?.textContent),
  fieldValue:label=>element('field',label)?.value??null,
  lose:route=>{loseRoute='/api/v1/accounting/operational/rules/'+route;},
+ loseVAT:()=>{loseRoute='/api/v1/accounting/operational/invoices/vat/validate-and-post';},
  loseInvoice:()=>{loseRoute='/api/v1/accounting/operational/invoices/validate-and-post';},
  losePayment:()=>{loseRoute='/api/v1/accounting/operational/payments/batch/post';},
  commands:()=>structuredClone(commands),

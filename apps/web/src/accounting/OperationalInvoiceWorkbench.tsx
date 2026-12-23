@@ -1,11 +1,14 @@
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,FormControlLabel,MenuItem,Paper,Stack,TextField,Typography} from '@mui/material';
 import {invoiceCapabilities,pinInvoiceChoice,pinInvoiceValidation,pinInvoiceTax,type InvoiceScope,type InvoiceChoice,type InvoicePort,type InvoiceReview,type InvoiceValidation,type InvoiceTaxInput} from './operational-invoice-workbench';
-type Props=Readonly<{scope:InvoiceScope;permissions:readonly string[];port:InvoicePort}>;
+import {OperationalVatWorkbench} from './OperationalVatWorkbench';
+import type {VatPort} from './operational-vat-workbench';
+type Props=Readonly<{scope:InvoiceScope;permissions:readonly string[];port:InvoicePort;vatPort?:VatPort}>;
 const blankTax=():InvoiceTaxInput=>({documentReference:'',documentDate:'',proposedTaxBase:'',proposedTaxAmount:''});
 export function OperationalInvoiceWorkbench(props:Props){
- if(!invoiceCapabilities(props.permissions,'AP').preview&&!invoiceCapabilities(props.permissions,'AR').preview)return null;
- return <Inner key={JSON.stringify([props.scope.companyId,props.scope.projectId,props.scope.userId,[...props.permissions].sort()])} {...props}/>;
+ const gross=invoiceCapabilities(props.permissions,'AP').preview||invoiceCapabilities(props.permissions,'AR').preview;
+ return <>{gross&&<Inner key={JSON.stringify([props.scope.companyId,props.scope.projectId,props.scope.userId,[...props.permissions].sort()])} {...props}/>}
+ {props.vatPort&&<OperationalVatWorkbench scope={props.scope} permissions={props.permissions} port={props.vatPort}/>}</>;
 }
 function Inner({scope,permissions,port}:Props){
  const [choice,setChoice]=useState<InvoiceChoice>({invoiceId:'',kind:invoiceCapabilities(permissions,'AP').preview?'AP':'AR',revisionId:''});

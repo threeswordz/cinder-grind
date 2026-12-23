@@ -6,3 +6,9 @@ const request=(path:string,options:RequestInit)=>apiRequest<unknown>(path,option
 export const operationalCloseApiPort=(scope:CloseScope)=>createOperationalClosePort(request,scope);
 export const operationalPaymentApiPort=(scope:PaymentScope)=>createOperationalPaymentPort(request,scope);
 export const operationalInvoiceApiPort=(scope:InvoiceScope)=>createOperationalInvoicePort(request,scope);
+
+import {createOperationalVatPort} from './operational-vat-workbench';
+export const operationalVatApiPort=(scope:InvoiceScope)=>createOperationalVatPort(request,scope);
+
+import {createFinancialEvidencePort} from './operational-financial-workbench';
+export const operationalFinancialEvidenceApiPort=(scope:CloseScope)=>createFinancialEvidencePort(request,scope);
