@@ -71,7 +71,7 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
   vite=await createServer({root,configFile:false,define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api/v1')},
    optimizeDeps:{include:['react','react-dom/client','react/jsx-runtime','@mui/material','@emotion/react','@emotion/styled']},
    server:{host:'127.0.0.1',port:0,hmr:false,proxy:{
-    '^/api/v1/accounting/operational/(rules/(prepare|list|review|approve)|close/review|payments/(preview|post|batch/preview|batch/post)|invoices/(validation/preview|validate-and-post|rules/(prepare|review|approve)|vat/(preview|validate-and-post))|reviews/(tax|asset|payroll))$':{target:target.origin,rewrite:p=>p.slice('/api/v1'.length)}
+    '^/api/v1/accounting/operational/(rules/(prepare|list|review|approve)|close/(review|bank/review)|payments/(preview|post|batch/preview|batch/post)|invoices/(validation/preview|validate-and-post|rules/(prepare|review|approve)|vat/(preview|validate-and-post))|reviews/(tax|asset|payroll))$':{target:target.origin,rewrite:p=>p.slice('/api/v1'.length)}
    }},plugins:[{
     name:'held-operational-rule-fixture',
     configureServer(server){server.middlewares.use((req,res,next)=>{
@@ -245,6 +245,23 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
    await button('Recheck exact evidence');await seen('Exact evidence rechecked');
    const reviewCalls=(await call('commands')).filter(x=>x.route.endsWith('/close/review'));
    assert.equal(reviewCalls.length,2);assert.equal(reviewCalls[0].body.expectedReviewPin,null);assert.equal(reviewCalls[1].body.expectedReviewPin,closeReview.pin);
+   if(closeReview.bank){
+    const {cmd,pin}=closeReview.bank;
+    await seen('Monthly bank statement candidate review');
+    await field('Statement reference',cmd.statementReference);await field('Declared bank account reference',cmd.declaredAccountReference);
+    await field('Opening balance (satang)',cmd.openingSatang);await field('Closing balance (satang)',cmd.closingSatang);
+    await field('Normalized statement CSV',cmd.bankCsv);await button('Review bank candidates');
+    await seen('Exact candidates: 0');await seen('Explicitly select payment candidates');
+    for(const [i,id] of cmd.paymentIds.entries()){
+     const label=id+' · 2026-01-03 · '+(i===0?'OUTBOUND · 1101 satang · Disposable bank outbound':'INBOUND · 602 satang · Disposable bank inbound')+' · POSTED';
+     await click('checkbox',label);
+    }
+    await button('Review bank candidates');await seen('Exact candidates: 2 · Unresolved statement rows: 1 · Unresolved selected payments: 0');
+    await button('Recheck exact bank candidates');await seen('Exact bank candidate evidence rechecked');
+    const calls=(await call('commands')).filter(x=>x.route.endsWith('/close/bank/review'));
+    assert.equal(calls.length,3);assert.equal(calls[0].body.paymentIds.length,0);assert.equal(calls[1].body.expectedHandoffPin,cmd.expectedHandoffPin);assert.equal(calls[2].body.expectedReviewPin,pin);
+    console.log('ACC04_BANK_REVIEW_ACC08_CLOSE_BROWSER_HTTP_PG_PASS');
+   }
    await mountReview('mountClose',viewer);await until(async()=>!(await call('text')),'Unauthorized close actor retained evidence');
    console.log('ACC08_OPERATIONAL_CLOSE_BROWSER_HTTP_PG_PASS');
   }

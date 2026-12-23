@@ -15,6 +15,7 @@ import {OperationalInvoiceAccrualService} from './operational-invoice-accrual.se
 import {OperationalFinancialReviewService} from './operational-financial-review.service';
 import {OperationalFinancialReviewController} from './operational-financial-review.controller';
 
+import {OperationalBankReviewService} from './operational-bank-review.service';
 import {OperationalCloseReviewService} from './operational-close-review.service';
 import {OperationalCloseReviewController} from './operational-close-review.controller';
 
@@ -24,6 +25,7 @@ import {OperationalCloseReviewController} from './operational-close-review.contr
  imports:[PrismaModule,AuthModule,AuthorizationModule,ProjectsModule],
  controllers:[OperationalAccountingController,OperationalFinancialReviewController,OperationalCloseReviewController],
  providers:[
+  {provide:OperationalBankReviewService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalBankReviewService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalInvoiceRuleService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalInvoiceRuleService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalCloseReviewService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalCloseReviewService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalFinancialReviewService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalFinancialReviewService(p,a),inject:[PrismaService,ProjectAccessService]},

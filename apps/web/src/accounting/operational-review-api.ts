@@ -12,3 +12,6 @@ export const operationalVatApiPort=(scope:InvoiceScope)=>createOperationalVatPor
 
 import {createFinancialEvidencePort} from './operational-financial-workbench';
 export const operationalFinancialEvidenceApiPort=(scope:CloseScope)=>createFinancialEvidencePort(request,scope);
+
+import {createOperationalBankPort} from './operational-bank-workbench';
+export const operationalBankApiPort=(scope:CloseScope)=>createOperationalBankPort(request,scope);

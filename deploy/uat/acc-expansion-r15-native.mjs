@@ -426,8 +426,8 @@ export async function run() {
     console.log('ACC_D01_PROTECTED_INVOICE_RULE_MAPPED_REVIEW_NATIVE_PASS');
 
 
-    const newPayment=await payments.createAllocated({auth:splitMaker.auth},a.id,{...input,paymentDate:new Date('2026-01-03'),amount:new Prisma.Decimal('11.01'),createKey:randomUUID()},{targetType:'SUPPLIER_INVOICE',targetId:apInvoice.id});
-    const receiptPayment=await payments.createAllocated({auth:splitMaker.auth},a.id,{direction:'INBOUND',customerId:a.customerId,paymentDate:new Date('2026-01-03'),amount:new Prisma.Decimal('6.02'),createKey:randomUUID()},{targetType:'CLIENT_INVOICE',targetId:arInvoice.id});
+    const newPayment=await payments.createAllocated({auth:splitMaker.auth},a.id,{...input,paymentDate:new Date('2026-01-03'),amount:new Prisma.Decimal('11.01'),reference:'Disposable bank outbound',createKey:randomUUID()},{targetType:'SUPPLIER_INVOICE',targetId:apInvoice.id});
+    const receiptPayment=await payments.createAllocated({auth:splitMaker.auth},a.id,{direction:'INBOUND',customerId:a.customerId,paymentDate:new Date('2026-01-03'),amount:new Prisma.Decimal('6.02'),reference:'Disposable bank inbound',createKey:randomUUID()},{targetType:'CLIENT_INVOICE',targetId:arInvoice.id});
     for(const item of [newPayment,receiptPayment]){
       await payments.submit({auth:splitMaker.auth},item.id,payWorkflow.workflowCode,randomUUID());
       await payments.approve({auth:splitChecker.auth},item.id,randomUUID(),'Disposable approved batch member');
@@ -543,6 +543,31 @@ export async function run() {
     const lockedClose=await wire('close/review',closeActor,closeCmd);
     assert.ok(lockedClose.scope.closedAt);assert.equal(lockedClose.periodCloseAuthorized,false);
     console.log('ACC08_OPERATIONAL_COMPANY_CLOSE_REVIEW_NATIVE_PASS');
+    const projectHandoff=lockedClose.projectReviews.find(p=>p.projectId===a.id);
+    const bankCmd={companyId:company.id,projectId:a.id,periodId:period.id,expectedHandoffPin:projectHandoff.snapshotPin,
+      statementReference:'Disposable January statement',declaredAccountReference:'Disposable account label',openingSatang:'10000',closingSatang:'9402',
+      bankCsv:'id,date,direction,satang,reference\nB1,2026-01-03,OUTBOUND,1101,Disposable bank outbound\nB2,2026-01-03,INBOUND,602,Disposable bank inbound\nB3,2026-01-03,OUTBOUND,99,Unmatched bank fee',
+      paymentIds:[newPayment.id,receiptPayment.id],expectedReviewPin:null};
+    const bankReview=await wire('close/bank/review',closeActor,bankCmd);
+    assert.deepEqual(bankReview.matches,[{bankId:'B1',paymentId:newPayment.id},{bankId:'B2',paymentId:receiptPayment.id}]);
+    assert.deepEqual(bankReview.bankUnresolved,[{bankId:'B3',reason:'NO_EXACT_CANDIDATE'}]);
+    assert.equal(bankReview.totals.project.count,3);assert.equal(bankReview.totals.unselected.count,1);assert.equal(bankReview.totals.matched.netSatang,'-499');
+    assert.equal(bankReview.totals.unresolvedBank.outflowSatang,'99');assert.equal(bankReview.actualReconciliation,false);
+    assert.equal(bankReview.bankAccountAssignmentVerified,false);assert.equal(bankReview.bankSettlementVerified,false);assert.equal(bankReview.periodCloseAuthorized,false);
+    assert.deepEqual(await wire('close/bank/review',closeActor,{...bankCmd,expectedReviewPin:bankReview.reviewPin}),bankReview);
+    const emptySelection=await wire('close/bank/review',closeActor,{...bankCmd,paymentIds:[]});
+    assert.equal(emptySelection.matches.length,0);assert.equal(emptySelection.bankUnresolved.filter(x=>x.reason==='PAYMENT_NOT_SELECTED').length,2);
+    await wire('close/bank/review',closeActor,{...bankCmd,closingSatang:'9403'},422);
+    await wire('close/bank/review',closeActor,{...bankCmd,paymentIds:[newPayment.id,newPayment.id]},422);
+    await wire('close/bank/review',closeActor,{...bankCmd,paymentIds:[randomUUID()]},403);
+    await wire('close/bank/review',closeActor,{...bankCmd,companyId:foreign.id},403);
+    await wire('close/bank/review',closeActor,{...bankCmd,expectedHandoffPin:'0'.repeat(64)},409);
+    await wire('close/bank/review',closeActor,{...bankCmd,expectedReviewPin:bankReview.reviewPin,statementReference:'Changed statement'},409);
+    await wire('close/bank/review',readActor,bankCmd,403);
+    assert.equal(await db.glJournal.count(),3);
+    assert.deepEqual(await wire('close/review',closeActor,{...closeCmd,expectedReviewPin:lockedClose.reviewPin}),lockedClose);
+    console.log('ACC04_OPERATIONAL_BANK_STATEMENT_CANDIDATE_CLOSE_NATIVE_PASS');
+
     assert.equal((await configured.post(postActor.auth,selection,preview.reviewPin,postActor.credentials)).state,'REPLAYED');
     await assert.rejects(configured.preview(postActor.auth,selection,postActor.credentials),/OPERATIONAL_GL_POSTING_HOLD/);
     assert.equal((await batchEngine.postBatch(postActor.auth,selections,reviewedBatch.batchReviewPin,postActor.credentials)).state,'BATCH_REPLAYED');
@@ -552,7 +577,7 @@ export async function run() {
     const browser=await runOperationalRuleBrowser({
       apiOrigin:'http://127.0.0.1:'+heldApi.getHttpServer().address().port,scope:wireScope,
       accounts:[debit,credit,receivable].map(({id,companyId,code,name,isActive})=>({id,companyId,code,name,isActive})),
-      maker:splitMaker,checker:splitChecker,viewer:readActor,closeReview:{actor:closeActor,periodId:period.id,pin:lockedClose.reviewPin},
+      maker:splitMaker,checker:splitChecker,viewer:readActor,closeReview:{actor:closeActor,periodId:period.id,pin:lockedClose.reviewPin,bank:{cmd:bankCmd,pin:bankReview.reviewPin}},
       inspect:revisionId=>rules.review(splitChecker.auth,splitChecker.credentials,a.id,revisionId),
     });
     const browserRule=await db.glRuleRevision.findUniqueOrThrow({where:{id:browser.revisionId}});
@@ -929,6 +954,24 @@ export async function run() {
     assert.equal(bVATClose.ledgerMovement.rows.find(x=>x.accountId===outputVAT.id).invoiceCredit,'7.08');
     assert.equal(bVATClose.openingReconciliation.gapWindows,1);assert.equal(bVATClose.openingReconciliation.priorJournalCount,6);assert.equal(bVATClose.openingReconciliation.priorDebit,'186.06');
     assert.equal(bVATClose.openingReconciliation.initialBalanceVerified,false);
+    // Approve an additional event in the recorded calendar gap; no posting,
+    // period creation or change to the previous admitted journal movements.
+    const gapDate='2026-05-01';
+    assert.ok(gapDate<issuancePeriod.startDate.toISOString().slice(0,10));
+    const gapPayment=await payments.createAllocated({auth:splitMaker.auth},a.id,{...input,paymentDate:new Date(gapDate),amount:new Prisma.Decimal('0.01'),reference:'Disposable uncovered payment date',createKey:randomUUID()},{targetType:'SUPPLIER_INVOICE',targetId:apInvoice.id});
+    await payments.submit({auth:splitMaker.auth},gapPayment.id,payWorkflow.workflowCode,randomUUID());
+    await payments.approve({auth:splitChecker.auth},gapPayment.id,randomUUID(),'Disposable approved uncovered payment date');
+    const gapCloseCmd={companyId:company.id,periodId:issuancePeriod.id,expectedReviewPin:null};
+    await wire('close/review',closeActor,{...gapCloseCmd,expectedReviewPin:bVATClose.reviewPin},409);
+    const gapClose=await wire('close/review',closeActor,gapCloseCmd);
+    assert.equal(gapClose.paymentCoverage.approvedCount,bVATClose.paymentCoverage.approvedCount+1);
+    assert.equal(gapClose.paymentCoverage.coveredCount,bVATClose.paymentCoverage.coveredCount);
+    assert.equal(gapClose.paymentCoverage.unassignedCount,bVATClose.paymentCoverage.unassignedCount+1);
+    assert.ok(gapClose.paymentCoverage.rows.some(p=>p.paymentId===gapPayment.id&&p.projectId===a.id&&p.date===gapDate&&p.amount==='0.01'));
+    assert.ok(gapClose.blockers.includes('PAYMENT_DATES_OUTSIDE_RECORDED_PERIODS'));
+    assert.deepEqual(gapClose.ledgerMovement,bVATClose.ledgerMovement);assert.equal(gapClose.fullLedgerComplete,false);assert.equal(await db.glJournal.count(),8);
+    assert.deepEqual(await wire('close/review',closeActor,{...gapCloseCmd,expectedReviewPin:gapClose.reviewPin}),gapClose);
+    console.log('ACC08_APPROVED_PAYMENT_PERIOD_COVERAGE_NATIVE_PASS');
     console.log('ACC08_RECORDED_OPENING_ROLLFORWARD_CROSS_PERIOD_NATIVE_PASS');console.log('ACC08_INDEPENDENT_RECORDED_JOURNAL_CENSUS_ACCOUNT_MOVEMENT_NATIVE_PASS');console.log('ACC05_PROTECTED_AR_VAT_ALLOCATION_NATIVE_PASS');console.log('ACC08_PROTECTED_VAT_MOVEMENT_RECONCILIATION_NATIVE_PASS');
 
 

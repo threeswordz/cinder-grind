@@ -6,12 +6,13 @@ import {PermissionGuard} from '../authorization/permission.guard';
 import {RequirePermissions} from '../authorization/permissions.decorator';
 import {operationalRequestAuthority} from './operational-accounting-http-contract';
 import {OPERATIONAL_CLOSE_REVIEW} from './operational-close-review';
+import {OperationalBankReviewService} from './operational-bank-review.service';
 import {OperationalCloseReviewService} from './operational-close-review.service';
 
 @Controller('accounting/operational/close')
 @UseGuards(AuthGuard,PermissionGuard,CsrfGuard)
 export class OperationalCloseReviewController{
- constructor(private readonly reviews:OperationalCloseReviewService){}
+ constructor(private readonly reviews:OperationalCloseReviewService,private readonly bank:OperationalBankReviewService){}
  @Post('review') @HttpCode(200) @Header('Cache-Control','private, no-store')
  @RequirePermissions(OPERATIONAL_CLOSE_REVIEW,'projects.access_all')
  async review(@Req() req:AuthenticatedRequest,@Body() body:unknown){
@@ -25,6 +26,21 @@ export class OperationalCloseReviewController{
    if(['OPERATIONAL_CLOSE_REVIEW_HOLD','OPERATIONAL_ACCOUNTING_AUTHORITY_DENIED','OPERATIONAL_PAYMENT_HANDOFF_HOLD','GL_CLOSE_CONTENT_INVALID','GL_AMOUNT_INVALID','GL_JOURNAL_INVALID','GL_JOURNAL_UNBALANCED'].includes(message)||
     (e instanceof HttpException&&[401,403,404].includes(e.getStatus())))throw new ForbiddenException({code:'OPERATIONAL_CLOSE_REVIEW_HOLD'});
    throw new InternalServerErrorException({code:'OPERATIONAL_CLOSE_REVIEW_UNAVAILABLE'});
+  }
+ }
+ @Post('bank/review') @HttpCode(200) @Header('Cache-Control','private, no-store')
+ @RequirePermissions(OPERATIONAL_CLOSE_REVIEW,'projects.access_all')
+ async bankReview(@Req() req:AuthenticatedRequest,@Body() body:unknown){
+  try{
+   const {auth}=operationalRequestAuthority(req);
+   return {data:await this.bank.review(auth,body)};
+  }catch(e){
+   const message=e instanceof Error?e.message:'';
+   if(message==='OPERATIONAL_BANK_COMMAND_INVALID')throw new UnprocessableEntityException({code:message});
+   if(message==='OPERATIONAL_BANK_REVIEW_CHANGED')throw new ConflictException({code:message});
+   if(['OPERATIONAL_BANK_REVIEW_HOLD','OPERATIONAL_ACCOUNTING_AUTHORITY_DENIED','OPERATIONAL_PAYMENT_HANDOFF_HOLD','GL_AMOUNT_INVALID','GL_JOURNAL_INVALID','GL_JOURNAL_UNBALANCED'].includes(message)||
+    (e instanceof HttpException&&[401,403,404].includes(e.getStatus())))throw new ForbiddenException({code:'OPERATIONAL_BANK_REVIEW_HOLD'});
+   throw new InternalServerErrorException({code:'OPERATIONAL_BANK_REVIEW_UNAVAILABLE'});
   }
  }
 }

@@ -9,9 +9,10 @@ const census={basis:'COMPANY_CURRENT_APPROVED_AP_ISSUED_AND_LEGACY_AR',counts:{a
 const ledger=(payment,invoice,pc=2,ic=0)=>{const sum=(BigInt(payment.replace('.',''))+BigInt(invoice.replace('.',''))),total=String(sum/100n)+'.'+String(sum%100n).padStart(2,'0');
  return {basis:'SELECTED_PERIOD_RECORDED_JOURNAL_CENSUS',recordedJournalCensusReconciled:true,openingBalancesVerified:false,fullLedgerComplete:false,journalCount:pc+ic,admittedJournalCount:pc+ic,heldSealedJournalCount:0,heldUnsealedJournalCount:0,lineCount:2*(pc+ic),admittedLineCount:2*(pc+ic),heldLineCount:0,paymentDebit:payment,paymentCredit:payment,invoiceDebit:invoice,invoiceCredit:invoice,totalDebit:total,totalCredit:total,censusPin:'d'.repeat(64),rows:[{accountId:id(90),code:'A',name:'Debit',accountType:'ASSET',paymentDebit:payment,paymentCredit:'0.00',invoiceDebit:invoice,invoiceCredit:'0.00',debit:total,credit:'0.00'},{accountId:id(91),code:'B',name:'Credit',accountType:'LIABILITY',paymentDebit:'0.00',paymentCredit:payment,invoiceDebit:'0.00',invoiceCredit:invoice,debit:'0.00',credit:total}]};};
 const opening=l=>({basis:'CORROBORATED_RECORDED_MOVEMENTS_ONLY',cutoff:'2026-01-01',recordedHistoryReconciled:true,initialBalanceVerified:false,openingBalancesVerified:false,financialYearRolloverApplied:false,fullLedgerComplete:false,priorPeriodCount:0,priorJournalCount:0,heldJournalCount:0,unpostedPayments:0,unpostedDrafts:0,openPeriods:0,gapWindows:0,periods:[],rows:l.rows.map(a=>({accountId:a.accountId,code:a.code,name:a.name,accountType:a.accountType,priorDebit:'0.00',priorCredit:'0.00',openingDebit:'0.00',openingCredit:'0.00',periodDebit:a.debit,periodCredit:a.credit,endingDebit:a.debit,endingCredit:a.credit})),priorDebit:'0.00',priorCredit:'0.00',openingDebit:'0.00',openingCredit:'0.00',periodDebit:l.totalDebit,periodCredit:l.totalCredit,endingDebit:l.totalDebit,endingCredit:l.totalCredit,openingPin:'e'.repeat(64)});
+const coverage=n=>({basis:'APPROVED_PAYMENT_DATE_PERIOD_COVERAGE',through:'2026-01-31',coveredCount:n,approvedCount:n,unassignedCount:0,unassignedInbound:'0.00',unassignedOutbound:'0.00',periodCounts:[{periodId:cmd.periodId,approvedCount:n}],rows:[],fullLedgerComplete:false,periodAssignmentAuthorized:false,coveragePin:'f'.repeat(64)});
 const preview={scope:{companyId:scope.companyId,periodId:cmd.periodId,from:'2026-01-01',through:'2026-01-31',closedAt:null},basis:'PAYMENT_AND_CORROBORATED_INVOICE_MOVEMENTS_ONLY',currencyCode:'THB',
  counts:{projects:1,approvedPayments:2,postedPayments:2,unpostedPayments:0,unsupportedPayments:0,paymentJournals:2,invoiceJournals:0,otherJournals:0,unsealedJournals:0,unpostedDrafts:0,atomicBatches:1},
- ledgerMovement:ledger('17.03','0.00'),openingReconciliation:opening(ledger('17.03','0.00')),paymentMovement:{inbound:'6.02',outbound:'11.01',totalDebit:'17.03',totalCredit:'17.03'},invoiceMovement:{postedAP:0,postedAR:0,ap:'0.00',ar:'0.00',totalDebit:'0.00',totalCredit:'0.00',postedVATInput:0,postedVATOutput:0,vatInput:'0.00',vatOutput:'0.00',sourceCompletenessVerified:false},invoiceCensus:census,projectReviews:[{projectId:id(4),snapshotPin:'b'.repeat(64),approvedPayments:2,postedPayments:2,atomicBatches:1}],
+ paymentCoverage:coverage(2),ledgerMovement:ledger('17.03','0.00'),openingReconciliation:opening(ledger('17.03','0.00')),paymentMovement:{inbound:'6.02',outbound:'11.01',totalDebit:'17.03',totalCredit:'17.03'},invoiceMovement:{postedAP:0,postedAR:0,ap:'0.00',ar:'0.00',totalDebit:'0.00',totalCredit:'0.00',postedVATInput:0,postedVATOutput:0,vatInput:'0.00',vatOutput:'0.00',sourceCompletenessVerified:false},invoiceCensus:census,projectReviews:[{projectId:id(4),snapshotPin:'b'.repeat(64),approvedPayments:2,postedPayments:2,atomicBatches:1}],
  blockers:['BANK_RECONCILIATION_UNVERIFIED','STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED','OPENING_BALANCES_UNVERIFIED','FINANCIAL_CLOSE_NOT_AUTHORIZED','INVOICE_POSTING_COMPLETENESS_UNVERIFIED'],
  reviewPin:'a'.repeat(64),bankSettlementVerified:false,fullLedgerComplete:false,periodCloseAuthorized:false};
 test('close review capability requires all eight rights; never permits lock',()=>{
@@ -33,7 +34,7 @@ test('HTTP port pins current identity, exact recheck and noncacheable review-onl
 
 test('multi-project close breakdown retains exact movement and outstanding member evidence',()=>{
  const second={projectId:id(5),snapshotPin:'c'.repeat(64),approvedPayments:1,postedPayments:0,atomicBatches:0};
- const multi={...preview,counts:{...preview.counts,projects:2,approvedPayments:3,unpostedPayments:1},projectReviews:[...preview.projectReviews,second],blockers:[...preview.blockers,'PAYMENT_POSTING_GAPS']};
+ const multi={...preview,paymentCoverage:coverage(3),counts:{...preview.counts,projects:2,approvedPayments:3,unpostedPayments:1},projectReviews:[...preview.projectReviews,second],blockers:[...preview.blockers,'PAYMENT_POSTING_GAPS']};
  const result=validateCloseReview(cmd,multi);
  assert.deepEqual(result.projectReviews[1],second);
  assert.equal(result.projectReviews[1].approvedPayments-result.projectReviews[1].postedPayments,1);
@@ -64,4 +65,12 @@ test('recorded opening response conserves current account movement and cannot cl
  const o=preview.openingReconciliation;
  assert.equal(validateCloseReview(cmd,preview).openingReconciliation.endingDebit,'17.03');
  for(const bad of [{...o,openingBalancesVerified:true},{...o,financialYearRolloverApplied:true},{...o,priorJournalCount:1},{...o,gapWindows:1},{...o,rows:o.rows.slice(1)},{...o,rows:o.rows.map(r=>({...r,endingCredit:'0.00'}))},{...o,periodDebit:'17.02'}])assert.throws(()=>validateCloseReview(cmd,{...preview,openingReconciliation:bad}),/HOLD/);
+});
+
+test('payment coverage cannot conceal an approved payment outside the recorded period',()=>{
+ const gap={...coverage(2),approvedCount:3,unassignedCount:1,unassignedOutbound:'0.01',rows:[{paymentId:id(79),projectId:id(4),date:'2025-12-31',direction:'OUTBOUND',amount:'0.01'}]};
+ const r={...preview,paymentCoverage:gap,blockers:[...preview.blockers,'PAYMENT_DATES_OUTSIDE_RECORDED_PERIODS']};
+ assert.equal(validateCloseReview(cmd,r).paymentCoverage.unassignedCount,1);
+ for(const x of [{...gap,unassignedOutbound:'0.02'},{...gap,rows:[{...gap.rows[0],date:'2026-01-02'}]},{...gap,periodAssignmentAuthorized:true},{...gap,approvedCount:2}])assert.throws(()=>validateCloseReview(cmd,{...r,paymentCoverage:x}),/HOLD/);
+ assert.throws(()=>validateCloseReview(cmd,{...r,blockers:preview.blockers}),/HOLD/);
 });

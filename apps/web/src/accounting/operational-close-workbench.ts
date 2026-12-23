@@ -66,8 +66,30 @@ function validateLedgerMovement(raw:unknown,c:Record<typeof countKeys[number],nu
  if(pd!==satang(payment)||pc!==pd||id!==satang(invoice)||ic!==id)return hold();
  return {basis:raw.basis,recordedJournalCensusReconciled:true as const,openingBalancesVerified:false as const,fullLedgerComplete:false as const,journalCount:raw.journalCount,admittedJournalCount:raw.admittedJournalCount,heldSealedJournalCount:raw.heldSealedJournalCount,heldUnsealedJournalCount:raw.heldUnsealedJournalCount,lineCount:raw.lineCount,admittedLineCount:raw.admittedLineCount,heldLineCount:raw.heldLineCount,totalDebit:raw.totalDebit,totalCredit:raw.totalDebit,rows,censusPin:raw.censusPin};
 }
+function validatePaymentCoverage(raw:unknown,scope:{periodId:string;from:string;through:string},approved:number,history:ReturnType<typeof validateOpeningReconciliation>){
+ const windows=[...history.periods,{periodId:scope.periodId,from:scope.from,through:scope.through,unpostedPayments:0}];
+ const bounded=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=25000;
+ if(!shape(raw,['basis','through','coveredCount','approvedCount','unassignedCount','unassignedInbound','unassignedOutbound','periodCounts','rows','fullLedgerComplete','periodAssignmentAuthorized','coveragePin'])||
+  raw.basis!=='APPROVED_PAYMENT_DATE_PERIOD_COVERAGE'||raw.through!==scope.through||raw.fullLedgerComplete!==false||raw.periodAssignmentAuthorized!==false||!hash(raw.coveragePin)||
+  !bounded(raw.coveredCount)||!bounded(raw.approvedCount)||!count(raw.unassignedCount)||raw.approvedCount!==raw.coveredCount+raw.unassignedCount||
+  !amount(raw.unassignedInbound)||!amount(raw.unassignedOutbound)||!Array.isArray(raw.periodCounts)||raw.periodCounts.length!==windows.length||!Array.isArray(raw.rows)||raw.rows.length!==raw.unassignedCount)return hold();
+ let covered=0;
+ const periodCounts=raw.periodCounts.map((p,i)=>{const w=windows[i]!;
+  if(!shape(p,['periodId','approvedCount'])||p.periodId!==w.periodId||!count(p.approvedCount)||p.approvedCount<w.unpostedPayments||i===windows.length-1&&p.approvedCount!==approved)return hold();
+  covered+=p.approvedCount;return {periodId:w.periodId,approvedCount:p.approvedCount};
+ });
+ const seen=new Set<string>();let inbound=0n,outbound=0n;
+ const rows=raw.rows.map(p=>{
+  if(!shape(p,['paymentId','projectId','date','direction','amount'])||!uuid(p.paymentId)||seen.has(p.paymentId)||!uuid(p.projectId)||!day(p.date)||p.date>scope.through||
+   windows.some(w=>typeof p.date==='string'&&p.date>=w.from&&p.date<=w.through)||!amount(p.amount)||satang(p.amount)<=0n||!['INBOUND','OUTBOUND'].includes(String(p.direction)))return hold();
+  seen.add(p.paymentId);if(p.direction==='INBOUND')inbound+=satang(p.amount);else outbound+=satang(p.amount);
+  return {paymentId:p.paymentId,projectId:p.projectId,date:p.date,direction:String(p.direction),amount:p.amount};
+ });
+ if(covered!==raw.coveredCount||inbound!==satang(raw.unassignedInbound)||outbound!==satang(raw.unassignedOutbound))return hold();
+ return {approvedCount:raw.approvedCount,coveredCount:covered,unassignedCount:raw.unassignedCount,unassignedInbound:raw.unassignedInbound,unassignedOutbound:raw.unassignedOutbound,periodCounts,rows,coveragePin:raw.coveragePin};
+}
 export function validateCloseReview(cmd:CloseCommand,raw:unknown){
- if(!shape(raw,['scope','basis','currencyCode','counts','paymentMovement','invoiceMovement','invoiceCensus','ledgerMovement','openingReconciliation','projectReviews','blockers','reviewPin','bankSettlementVerified','fullLedgerComplete','periodCloseAuthorized'])||
+ if(!shape(raw,['scope','basis','currencyCode','counts','paymentMovement','invoiceMovement','invoiceCensus','ledgerMovement','openingReconciliation','paymentCoverage','projectReviews','blockers','reviewPin','bankSettlementVerified','fullLedgerComplete','periodCloseAuthorized'])||
  raw.basis!=='PAYMENT_AND_CORROBORATED_INVOICE_MOVEMENTS_ONLY'||raw.currencyCode!=='THB'||raw.bankSettlementVerified!==false||raw.fullLedgerComplete!==false||raw.periodCloseAuthorized!==false||
  !hash(raw.reviewPin)||(cmd.expectedReviewPin!==null&&raw.reviewPin!==cmd.expectedReviewPin))return hold();
  const {scope,counts,paymentMovement:m,invoiceMovement:im,projectReviews,blockers}=raw;
@@ -86,6 +108,7 @@ export function validateCloseReview(cmd:CloseCommand,raw:unknown){
  (im.postedVATInput===0)!==(im.vatInput==='0.00')||(im.postedVATOutput===0)!==(im.vatOutput==='0.00')||(im.postedVATInput>0&&satang(im.vatInput)>=satang(im.ap))||(im.postedVATOutput>0&&satang(im.vatOutput)>=satang(im.ar))||im.sourceCompletenessVerified!==false)return hold();
  const ledgerMovement=validateLedgerMovement(raw.ledgerMovement,c,m.totalDebit,im.totalDebit);
  const openingReconciliation=validateOpeningReconciliation(raw.openingReconciliation,{periodId:cmd.periodId,from:scope.from},ledgerMovement);
+ const paymentCoverage=validatePaymentCoverage(raw.paymentCoverage,{periodId:cmd.periodId,from:scope.from,through:scope.through},c.approvedPayments,openingReconciliation);
  const invoiceCensus=validateInvoiceCensus(raw.invoiceCensus,cmd.periodId,im.postedAP,im.postedAR,im.ap,im.ar);
  if(!Array.isArray(projectReviews)||projectReviews.length!==c.projects)return hold();
  const ids=new Set<string>();let approved=0,posted=0,batches=0;
@@ -101,9 +124,10 @@ export function validateCloseReview(cmd:CloseCommand,raw:unknown){
  if(invoiceCensus.counts.legacyAR)expected.push('LEGACY_AR_RECOGNITION_UNRESOLVED');
  if(c.unpostedPayments)expected.push('PAYMENT_POSTING_GAPS');if(c.otherJournals)expected.push('OTHER_JOURNAL_SOURCES_NOT_ADMITTED');
  if(c.unsealedJournals)expected.push('UNSEALED_JOURNALS');if(c.unpostedDrafts)expected.push('UNPOSTED_DRAFTS');
+ if(paymentCoverage.unassignedCount)expected.push('PAYMENT_DATES_OUTSIDE_RECORDED_PERIODS');
  if(!Array.isArray(blockers)||blockers.length!==expected.length||expected.some(b=>!blockers.includes(b)))return hold();
  return {scope:{companyId:cmd.companyId,periodId:cmd.periodId,from:scope.from,through:scope.through,closedAt:scope.closedAt as string|null},
- counts:{...c},paymentMovement:{inbound:m.inbound,outbound:m.outbound,totalDebit:m.totalDebit,totalCredit:m.totalCredit},invoiceMovement:{postedAP:im.postedAP,postedAR:im.postedAR,ap:im.ap,ar:im.ar,totalDebit:im.totalDebit,totalCredit:im.totalCredit,postedVATInput:im.postedVATInput,postedVATOutput:im.postedVATOutput,vatInput:im.vatInput,vatOutput:im.vatOutput,sourceCompletenessVerified:false as const},invoiceCensus,ledgerMovement,openingReconciliation,projectReviews:projects,blockers:expected,reviewPin:raw.reviewPin};
+ counts:{...c},paymentMovement:{inbound:m.inbound,outbound:m.outbound,totalDebit:m.totalDebit,totalCredit:m.totalCredit},invoiceMovement:{postedAP:im.postedAP,postedAR:im.postedAR,ap:im.ap,ar:im.ar,totalDebit:im.totalDebit,totalCredit:im.totalCredit,postedVATInput:im.postedVATInput,postedVATOutput:im.postedVATOutput,vatInput:im.vatInput,vatOutput:im.vatOutput,sourceCompletenessVerified:false as const},invoiceCensus,ledgerMovement,openingReconciliation,paymentCoverage,projectReviews:projects,blockers:expected,reviewPin:raw.reviewPin};
 }
 export type CloseReview=ReturnType<typeof validateCloseReview>;
 type Request=(path:string,init:RequestInit)=>Promise<unknown>;

@@ -6,6 +6,7 @@ import {PAYMENT_POSTING_SOURCE} from './operational-gl-policy';
 import {readInvoiceCensus} from './operational-invoice-census.service';
 import {closeReviewContent} from './close-review-content';
 import {attachOperationalLedgerMovement,reconcileLedgerCensus,type LedgerCensusGroup} from './operational-ledger-census';
+import {attachPaymentPeriodCoverage} from './operational-payment-period-coverage';
 import {reconcileRecordedOpening,type HistoricalJournalGroup} from './operational-opening-reconciliation';
 import type {GlPeriod} from '@prisma/client';
 import {buildOperationalCloseReview,closeCommand,closeReviewHold as hold,OPERATIONAL_CLOSE_REVIEW} from './operational-close-review';
@@ -37,18 +38,36 @@ export class OperationalCloseReviewService{
     GROUP BY j.period_id ORDER BY j.period_id LIMIT 25
    `;
    if(groups.reduce((n,g)=>n+g.journalCount,0)>1000)return hold();
-   const selected=await this.readPeriod(context,period);
+   const expectedPayments=new Map<string,readonly string[]>();
+   const selected=await this.readPeriod(context,period,expectedPayments);
    const history=[];
    for(const prior of priorPeriods){
     if(await tx.glPeriod.count({where:{companyId:a.companyId,startDate:{lte:prior.endDate},endDate:{gte:prior.startDate}}})!==1)return hold();
-    history.push(await this.readPeriod(context,prior));
+    history.push(await this.readPeriod(context,prior,expectedPayments));
    }
-   const result=reconcileRecordedOpening(selected,history,groups);
+   const opening=reconcileRecordedOpening(selected,history,groups);
+   // Separate Company-wide census includes dates before the first period and
+   // in gaps between recorded windows, not just payments already handed off.
+   const census=await tx.payment.findMany({where:{companyId:a.companyId,state:'APPROVED',paymentDate:{lte:period.endDate}},orderBy:{id:'asc'},take:25001,
+    select:{id:true,companyId:true,projectId:true,paymentDate:true,paymentDirection:true,currencyCode:true,amount:true,cancelledAt:true,approvedAt:true,approvedByUserId:true,createdByUserId:true}});
+   if(census.length>25000)return hold();
+   const knownProjects=new Set([...selected.projectReviews,...history.flatMap(r=>r.projectReviews)].map(p=>p.projectId));
+   for(const projectId of new Set(census.map(p=>p.projectId))){
+    if(knownProjects.has(projectId))continue;
+    await this.access.assertAccess(a,projectId,tx);
+    if(!await tx.project.findFirst({where:{id:projectId,companyId:a.companyId,isActive:true},select:{id:true}}))return hold();
+   }
+   const sources=census.map(p=>{
+    if(p.cancelledAt||!p.approvedAt||!p.approvedByUserId)return hold();
+    return {id:p.id,companyId:p.companyId,projectId:p.projectId,date:date(p.paymentDate),direction:p.paymentDirection,amount:p.amount.toFixed(2),currency:p.currencyCode,
+     approvedAt:p.approvedAt.toISOString(),approvedBy:p.approvedByUserId,createdBy:p.createdByUserId};
+   });
+   const result=attachPaymentPeriodCoverage(opening,sources,expectedPayments);
    if(cmd.expectedReviewPin!==null&&result.reviewPin!==cmd.expectedReviewPin)throw Error('OPERATIONAL_CLOSE_REVIEW_CHANGED');
    return result;
   });
  }
- private async readPeriod(context:XpAuthorityReadTransaction,period:GlPeriod){
+ private async readPeriod(context:XpAuthorityReadTransaction,period:GlPeriod,expectedPayments:Map<string,readonly string[]>){
    const {tx,auth:a}=context;
    const payments=await tx.payment.findMany({where:{companyId:a.companyId,state:'APPROVED',paymentDate:{gte:period.startDate,lte:period.endDate}},orderBy:{id:'asc'},take:1001,select:{id:true,projectId:true}});
    const journals=await tx.glJournal.findMany({where:{companyId:a.companyId,periodId:period.id},orderBy:{id:'asc'},take:1001,include:{lines:{orderBy:{lineNo:'asc'},take:1001}}});
@@ -112,6 +131,7 @@ export class OperationalCloseReviewService{
     ORDER BY j.id,l.account_id,l.side LIMIT 100001
    `;
    const ledger=reconcileLedgerCensus(scope,journals,accounts,groups);
+   expectedPayments.set(period.id,payments.map(p=>p.id));
    return attachOperationalLedgerMovement(buildOperationalCloseReview(scope,payments,facts,handoffs,unposted,proof,members,census),ledger);
  }
 }

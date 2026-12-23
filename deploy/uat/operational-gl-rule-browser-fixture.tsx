@@ -6,7 +6,7 @@ import {operationalGlRuleApiPort} from './src/accounting/operational-gl-rule-api
 import {OperationalCloseWorkbench} from './src/accounting/OperationalCloseWorkbench';
 import {OperationalPaymentWorkbench} from './src/accounting/OperationalPaymentWorkbench';
 import {OperationalInvoiceWorkbench} from './src/accounting/OperationalInvoiceWorkbench';
-import {operationalCloseApiPort,operationalPaymentApiPort,operationalInvoiceApiPort,operationalVatApiPort,operationalFinancialEvidenceApiPort} from './src/accounting/operational-review-api';
+import {operationalCloseApiPort,operationalBankApiPort,operationalPaymentApiPort,operationalInvoiceApiPort,operationalVatApiPort,operationalFinancialEvidenceApiPort} from './src/accounting/operational-review-api';
 import {setCsrfToken} from './src/api/client';
 
 const root=createRoot(document.getElementById('root'));
@@ -27,7 +27,7 @@ function mount(scope,accounts,permissions,csrf){
 }
 function mountClose(scope,permissions,csrf){
  setCsrfToken(csrf);
- root.render(<OperationalCloseWorkbench scope={scope} permissions={permissions} port={operationalCloseApiPort(scope)} financialPort={operationalFinancialEvidenceApiPort(scope)}/>);
+ root.render(<OperationalCloseWorkbench scope={scope} permissions={permissions} port={operationalCloseApiPort(scope)} financialPort={operationalFinancialEvidenceApiPort(scope)} bankPort={operationalBankApiPort(scope)}/>);
 }
 function mountPayment(scope,permissions,csrf){
  setCsrfToken(csrf);
@@ -70,7 +70,7 @@ function locationOf(kind,label,index=0){
 function setField(label,value){
  const el=element('field',label);
  if(!el||el.disabled)throw Error('Missing or disabled field '+label);
- Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value);
+ Object.getOwnPropertyDescriptor(el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(el,value);
  el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));
 }
 window.__heldRule={mount,mountClose,mountPayment,mountInvoice,locationOf,setField,activeLabel:'',text:()=>norm(document.getElementById('root').textContent),

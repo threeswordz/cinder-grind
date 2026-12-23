@@ -1,17 +1,19 @@
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,FormControlLabel,Paper,Stack,TextField,Typography} from '@mui/material';
 import {canReviewClose,pinCloseCommand,type CloseCommand,type CloseScope,type CloseReview} from './operational-close-workbench';
+import {OperationalBankWorkbench} from './OperationalBankWorkbench';
+import type {BankPort} from './operational-bank-workbench';
 import {OperationalFinancialEvidenceWorkbench} from './OperationalFinancialEvidenceWorkbench';
 import type {FinancialEvidencePort} from './operational-financial-workbench';
-type Props=Readonly<{scope:CloseScope;permissions:readonly string[];port:(scope:CloseScope,cmd:CloseCommand)=>Promise<CloseReview>;financialPort?:FinancialEvidencePort}>;
+type Props=Readonly<{scope:CloseScope;permissions:readonly string[];port:(scope:CloseScope,cmd:CloseCommand)=>Promise<CloseReview>;financialPort?:FinancialEvidencePort;bankPort?:BankPort}>;
 const captions:Record<string,string>={BANK_RECONCILIATION_UNVERIFIED:'Bank reconciliation is unverified',STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED:'Statutory, asset and payroll accounting approvals outstanding',
- OPENING_BALANCES_UNVERIFIED:'Opening balances are unverified',FINANCIAL_CLOSE_NOT_AUTHORIZED:'Financial close is not authorized',PAYMENT_POSTING_GAPS:'Approved payments not posted',
+ OPENING_BALANCES_UNVERIFIED:'Opening balances are unverified',FINANCIAL_CLOSE_NOT_AUTHORIZED:'Financial close is not authorized',PAYMENT_POSTING_GAPS:'Approved payments not posted',PAYMENT_DATES_OUTSIDE_RECORDED_PERIODS:'Approved payments outside recorded GL periods',
  OTHER_JOURNAL_SOURCES_NOT_ADMITTED:'Other journal sources not admitted',UNSEALED_JOURNALS:'Unsealed journals',UNPOSTED_DRAFTS:'Unposted journal drafts',INVOICE_POSTING_COMPLETENESS_UNVERIFIED:'Invoice posting completeness is unverified',INVOICE_CANDIDATE_POSTING_GAPS:'Company-wide invoice candidates without protected journals',LEGACY_AR_RECOGNITION_UNRESOLVED:'Legacy approved AR requires recognition reconciliation'};
 export function OperationalCloseWorkbench(props:Props){
  if(!canReviewClose(props.permissions))return null;
  return <Inner key={JSON.stringify([props.scope.companyId,props.scope.userId,[...props.permissions].sort()])} {...props}/>;
 }
-function Inner({scope,port,permissions,financialPort}:Props){
+function Inner({scope,port,permissions,financialPort,bankPort}:Props){
  const [period,setPeriod]=useState(''),[review,setReview]=useState<CloseReview|null>(null);
  const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false),[rechecked,setRechecked]=useState(false);
  const [outstandingOnly,setOutstandingOnly]=useState(false),[invoiceGapsOnly,setInvoiceGapsOnly]=useState(true);
@@ -78,6 +80,12 @@ function Inner({scope,port,permissions,financialPort}:Props){
     <Typography variant="body2">Ending net debit / credit: {a.endingDebit} / {a.endingCredit}</Typography>
    </Paper>)}
    <Typography variant="caption" sx={{overflowWrap:'anywhere'}}>Recorded opening reconciliation pin: {review.openingReconciliation.openingPin}</Typography>
+   <Typography variant="subtitle1">Approved payment dates through period end</Typography>
+   <Typography>All approved payment events: {review.paymentCoverage.approvedCount} · Within recorded periods: {review.paymentCoverage.coveredCount} · Outside recorded periods: {review.paymentCoverage.unassignedCount}</Typography>
+   <Typography>Unassigned payment date inflows / outflows (THB): {review.paymentCoverage.unassignedInbound} / {review.paymentCoverage.unassignedOutbound}</Typography>
+   <Alert severity="info">Unassigned dates remain held; this census neither creates periods nor determines recognition or posting authority.</Alert>
+   {review.paymentCoverage.rows.map(p=><Typography key={p.paymentId} sx={{overflowWrap:'anywhere'}}>{p.date} · {p.direction} · THB {p.amount} · Payment {p.paymentId} · Project {p.projectId}</Typography>)}
+   <Typography variant="caption" sx={{overflowWrap:'anywhere'}}>Payment-period coverage pin: {review.paymentCoverage.coveragePin}</Typography>
    <Typography variant="subtitle1">Company-wide invoice candidate census</Typography>
    <Alert severity="info">This census covers current approved AP, issued AR and legacy approved AR across all dates. A missing journal does not establish the recognition period or authorize posting.</Alert>
    <Typography>Approved AP: {review.invoiceCensus.counts.approvedAP} · Issued AR: {review.invoiceCensus.counts.issuedAR} · Legacy approved AR: {review.invoiceCensus.counts.legacyAR}</Typography>
@@ -98,6 +106,7 @@ function Inner({scope,port,permissions,financialPort}:Props){
    {rechecked&&<Alert severity="success">Exact evidence rechecked; financial close remains held.</Alert>}
    <Button disabled={busy} onClick={()=>void load(true)}>Recheck exact evidence</Button>
   </Stack></Paper>}
+  {review&&bankPort&&<OperationalBankWorkbench key={review.reviewPin} scope={scope} close={review} port={bankPort}/>}
   {review&&financialPort&&<OperationalFinancialEvidenceWorkbench key={review.reviewPin} scope={scope} period={review.scope} permissions={permissions} port={financialPort}/>}
  </Stack>;
 }
