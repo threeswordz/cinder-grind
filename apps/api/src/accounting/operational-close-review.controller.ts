@@ -9,6 +9,7 @@ import {OPERATIONAL_CLOSE_REVIEW} from './operational-close-review';
 import {OperationalSettlementReviewService} from './operational-settlement-review.service';
 import {OperationalBankReviewService} from './operational-bank-review.service';
 import {OperationalCloseReviewService} from './operational-close-review.service';
+import {closeReport,settlementReport,reportCommand,type CloseReport,type SettlementReport} from './operational-accounting-report';
 
 @Controller('accounting/operational/close')
 @UseGuards(AuthGuard,PermissionGuard,CsrfGuard)
@@ -28,6 +29,22 @@ export class OperationalCloseReviewController{
     (e instanceof HttpException&&[401,403,404].includes(e.getStatus())))throw new ForbiddenException({code:'OPERATIONAL_CLOSE_REVIEW_HOLD'});
    throw new InternalServerErrorException({code:'OPERATIONAL_CLOSE_REVIEW_UNAVAILABLE'});
   }
+ }
+ @Post('report/export') @HttpCode(200) @Header('Cache-Control','private, no-store')
+ @RequirePermissions(OPERATIONAL_CLOSE_REVIEW,'projects.access_all')
+ async exportReport(@Req() req:AuthenticatedRequest,@Body() body:unknown){
+  const input=reportCommand(body,false);
+  if(!input)throw new UnprocessableEntityException({code:'OPERATIONAL_REPORT_COMMAND_INVALID'});
+  const {data}=await this.review(req,input.command);
+  return {data:closeReport(data,input.report as CloseReport)};
+ }
+ @Post('allocations/export') @HttpCode(200) @Header('Cache-Control','private, no-store')
+ @RequirePermissions(OPERATIONAL_CLOSE_REVIEW,'projects.access_all')
+ async exportAllocations(@Req() req:AuthenticatedRequest,@Body() body:unknown){
+  const input=reportCommand(body,true);
+  if(!input)throw new UnprocessableEntityException({code:'OPERATIONAL_REPORT_COMMAND_INVALID'});
+  const {data}=await this.allocationReview(req,input.command);
+  return {data:settlementReport(data,input.report as SettlementReport)};
  }
  @Post('bank/review') @HttpCode(200) @Header('Cache-Control','private, no-store')
  @RequirePermissions(OPERATIONAL_CLOSE_REVIEW,'projects.access_all')

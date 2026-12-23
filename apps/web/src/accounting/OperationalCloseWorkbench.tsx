@@ -1,3 +1,4 @@
+import {fetchAccountingReport,downloadAccountingReport,type CloseReport} from './operational-accounting-report';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,FormControlLabel,Paper,Stack,TextField,Typography} from '@mui/material';
 import {canReviewClose,pinCloseCommand,type CloseCommand,type CloseScope,type CloseReview} from './operational-close-workbench';
@@ -19,11 +20,12 @@ function Inner({scope,port,permissions,financialPort,bankPort,settlementPort}:Pr
  const [period,setPeriod]=useState(''),[review,setReview]=useState<CloseReview|null>(null);
  const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false),[rechecked,setRechecked]=useState(false);
  const [outstandingOnly,setOutstandingOnly]=useState(false),[invoiceGapsOnly,setInvoiceGapsOnly]=useState(true);
+ const [exported,setExported]=useState(false);
  const mounted=useRef(true),lock=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;}},[]);
  const load=async(recheck:boolean)=>{
   if(lock.current)return;
-  lock.current=true;setBusy(true);setFailed(false);setRechecked(false);
+  lock.current=true;setBusy(true);setFailed(false);setRechecked(false);setExported(false);
   try{
    const cmd=pinCloseCommand(scope,period,recheck?review?.reviewPin??null:null);
    setReview(null);
@@ -32,10 +34,19 @@ function Inner({scope,port,permissions,financialPort,bankPort,settlementPort}:Pr
   }catch{if(mounted.current){setReview(null);setFailed(true);}}
   finally{lock.current=false;if(mounted.current)setBusy(false);}
  };
+ const exportReport=async(report:CloseReport)=>{
+  if(lock.current||!review)return;
+  lock.current=true;setBusy(true);setFailed(false);setExported(false);
+  try{
+   const file=await fetchAccountingReport(pinCloseCommand(scope,period,review.reviewPin),report);
+   if(mounted.current){downloadAccountingReport(file);setExported(true);}
+  }catch{if(mounted.current){setReview(null);setRechecked(false);setFailed(true);}}
+  finally{lock.current=false;if(mounted.current)setBusy(false);}
+ };
  return <Stack spacing={2}>
   <Typography variant="h6">Period-close evidence review</Typography>
   <Alert severity="warning">Company-wide approved-payment and corroborated invoice journal movements only. No complete ledger, bank settlement or financial close is authorized.</Alert>
-  <TextField label="GL period ID" value={period} disabled={busy} onChange={e=>{if(lock.current)return;setPeriod(e.target.value);setReview(null);setFailed(false);setRechecked(false);}}/>
+  <TextField label="GL period ID" value={period} disabled={busy} onChange={e=>{if(lock.current)return;setPeriod(e.target.value);setReview(null);setFailed(false);setRechecked(false);setExported(false);}}/>
   <Button variant="contained" disabled={busy||!period} onClick={()=>void load(false)}>Review period evidence</Button>
   {failed&&<Alert severity="error">Review unavailable or changed. Load fresh evidence; do not reuse the earlier review.</Alert>}
   {review&&<Paper variant="outlined" sx={{p:2}}><Stack spacing={1}>
@@ -106,6 +117,10 @@ function Inner({scope,port,permissions,financialPort,bankPort,settlementPort}:Pr
    {review.blockers.map(b=><Alert severity="warning" key={b}>{captions[b]}</Alert>)}
    <Typography variant="body2" sx={{overflowWrap:'anywhere'}}>Evidence pin: {review.reviewPin}</Typography>
    {rechecked&&<Alert severity="success">Exact evidence rechecked; financial close remains held.</Alert>}
+   <Button disabled={busy} onClick={()=>void exportReport('AP_AR_CANDIDATES')}> Export AP/AR candidate CSV</Button>
+   <Button disabled={busy} onClick={()=>void exportReport('LEDGER_MOVEMENTS')}> Export admitted ledger movement CSV</Button>
+   <Button disabled={busy} onClick={()=>void exportReport('PAYMENT_DATE_COVERAGE')}> Export payment date coverage CSV</Button>
+   {exported&&<Alert severity="success">Exact evidence CSV downloaded; no posting or financial close authorized.</Alert>}
    <Button disabled={busy} onClick={()=>void load(true)}>Recheck exact evidence</Button>
   </Stack></Paper>}
   {review&&settlementPort&&<OperationalSettlementWorkbench key={'settlement:'+review.reviewPin} scope={scope} close={review} port={settlementPort}/>}

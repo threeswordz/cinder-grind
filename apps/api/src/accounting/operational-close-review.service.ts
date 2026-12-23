@@ -6,6 +6,7 @@ import {PAYMENT_POSTING_SOURCE} from './operational-gl-policy';
 import {readInvoiceCensus} from './operational-invoice-census.service';
 import {closeReviewContent} from './close-review-content';
 import {attachOperationalLedgerMovement,reconcileLedgerCensus,type LedgerCensusGroup} from './operational-ledger-census';
+import {reconcileLatestDraftCensus,type LatestDraftFact} from './operational-draft-census';
 import {attachPaymentPeriodCoverage} from './operational-payment-period-coverage';
 import {reconcileRecordedOpening,type HistoricalJournalGroup} from './operational-opening-reconciliation';
 import type {GlPeriod} from '@prisma/client';
@@ -108,8 +109,18 @@ export class OperationalCloseReviewService{
     if(!projectId)return hold();
     handoffs.push(await readOperationalPaymentHandoffInSnapshot(context,this.access,projectId,period.id));
    }
-   const unposted=[...latest.values()].filter(d=>d.periodId===period.id&&!d.journal?.sealedAt).length;
-   const proof=JSON.stringify([content,accounts.map(x=>[x.id,x.isActive]),drafts.map(d=>[d.id,d.sourceEventKey,d.version,d.periodId,d.ruleRevisionId,date(d.postingDate),d.journal?.id??null,stamp(d.journal?.sealedAt??null)]),
+   const latestDraftFacts=await tx.$queryRaw<LatestDraftFact[]>`
+    SELECT d.id::text AS "draftId",d.company_id::text AS "companyId",d.source_event_key AS "sourceEventKey",
+     d.version,d.period_id::text AS "periodId",j.id::text AS "journalId",j.period_id::text AS "journalPeriodId",
+     (j.sealed_at IS NOT NULL) AS sealed
+    FROM public.gl_journal_drafts d LEFT JOIN public.gl_journals j ON j.company_id=d.company_id AND j.draft_revision_id=d.id
+    WHERE d.company_id=${a.companyId}::uuid AND NOT EXISTS (
+     SELECT 1 FROM public.gl_journal_drafts later WHERE later.company_id=d.company_id AND later.source_event_key=d.source_event_key AND later.version>d.version)
+    ORDER BY d.id LIMIT 1001
+   `;
+   const draftCensus=reconcileLatestDraftCensus(a.companyId,period.id,drafts,latestDraftFacts);
+   const unposted=draftCensus.unposted;
+   const proof=JSON.stringify([content,draftCensus.pin,accounts.map(x=>[x.id,x.isActive]),drafts.map(d=>[d.id,d.sourceEventKey,d.version,d.periodId,d.ruleRevisionId,date(d.postingDate),d.journal?.id??null,stamp(d.journal?.sealedAt??null)]),
     journals.map(j=>[j.id,j.periodId,j.sourceEventKey,j.sourceType,j.ruleRevisionId,date(j.postingDate),j.actorUserId,j.draftRevisionId,j.reversesJournalId,stamp(j.sealedAt)])]);
    // Independently enumerate all candidate invoice sources, not just journals.
    // No source dates are assumed for unposted or legacy candidates.

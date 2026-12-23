@@ -566,6 +566,40 @@ export async function run() {
     await wire('close/allocations/review',oldCloseActor,allocationCmd,403);
     await wire('close/allocations/review',closeActor,{...allocationCmd,postingAuthorized:true},422);
     assert.equal(await db.glJournal.count(),3);
+    // Exact fresh export: scope, independent permission, pin and read-only preservation.
+    const closeExportCmd={...closeCmd,expectedReviewPin:lockedClose.reviewPin};
+    const allocationExportCmd={...allocationCmd,expectedReviewPin:allocationReview.reviewPin};
+    const exports={};
+    for(const report of ['AP_AR_CANDIDATES','LEDGER_MOVEMENTS','PAYMENT_DATE_COVERAGE']){
+      const cmd={...closeExportCmd,report};
+      const exported=await wire('close/report/export',closeActor,cmd);
+      assert.equal(exported.reviewPin,lockedClose.reviewPin);assert.equal(exported.projectId,null);
+      assert.equal(exported.report,report);assert.equal(exported.contentType,'text/csv;charset=utf-8');assert.ok(exported.rowCount>0);
+      assert.deepEqual(await wire('close/report/export',closeActor,cmd),exported);
+      await wire('close/report/export',closeActor,{...cmd,expectedReviewPin:closeBefore.reviewPin},409);
+      await wire('close/report/export',closeActor,{...cmd,expectedReviewPin:null},422);
+      await wire('close/report/export',closeActor,{...cmd,companyId:foreign.id},403);
+      await wire('close/report/export',readActor,cmd,403);
+      exports[report]=exported;
+    }
+    assert.match(exports.LEDGER_MOVEMENTS.csv,/"CORROBORATED_MOVEMENTS_ONLY_NOT_FULL_LEDGER"/);
+    assert.match(exports.AP_AR_CANDIDATES.csv,/"LEGACY_AR_HELD"/);
+    for(const report of ['PAYMENT_ALLOCATIONS','AP_AR_CURRENT_BALANCES']){
+      const cmd={...allocationExportCmd,report};
+      const exported=await wire('close/allocations/export',closeActor,cmd);
+      assert.equal(exported.projectId,a.id);assert.equal(exported.reviewPin,allocationReview.reviewPin);
+      assert.deepEqual(await wire('close/allocations/export',closeActor,cmd),exported);
+      await wire('close/allocations/export',closeActor,{...cmd,expectedReviewPin:'0'.repeat(64)},409);
+      await wire('close/allocations/export',closeActor,{...cmd,projectId:f.id},403);
+      await wire('close/allocations/export',readActor,cmd,403);
+      await wire('close/allocations/export',closeActor,{...cmd,postingAuthorized:true},422);
+      exports[report]=exported;
+    }
+    await wire('close/report/export',closeActor,{...closeExportCmd,report:'PAYMENT_ALLOCATIONS'},422);
+    assert.equal(exports.PAYMENT_ALLOCATIONS.rowCount,7);assert.equal(exports.AP_AR_CURRENT_BALANCES.rowCount,4);
+    assert.match(exports.AP_AR_CURRENT_BALANCES.csv,/"10.00"/);
+    assert.equal(await db.glJournal.count(),3);assert.equal(await db.glJournalDraft.count(),0);
+    console.log('ACC04_ACC08_EXACT_ACCOUNTING_CSV_EXPORT_NATIVE_PASS');
     console.log('ACC04_OPERATIONAL_PERIOD_ALLOCATION_CENSUS_NATIVE_PASS');
     const bankCmd={companyId:company.id,projectId:a.id,periodId:period.id,expectedHandoffPin:projectHandoff.snapshotPin,
       statementReference:'Disposable January statement',declaredAccountReference:'Disposable account label',openingSatang:'10000',closingSatang:'9402',
@@ -600,7 +634,7 @@ export async function run() {
     const browser=await runOperationalRuleBrowser({
       apiOrigin:'http://127.0.0.1:'+heldApi.getHttpServer().address().port,scope:wireScope,
       accounts:[debit,credit,receivable].map(({id,companyId,code,name,isActive})=>({id,companyId,code,name,isActive})),
-      maker:splitMaker,checker:splitChecker,viewer:readActor,closeReview:{actor:closeActor,periodId:period.id,pin:lockedClose.reviewPin,bank:{cmd:bankCmd,pin:bankReview.reviewPin},allocations:{cmd:allocationCmd,pin:allocationReview.reviewPin}},
+      maker:splitMaker,checker:splitChecker,viewer:readActor,closeReview:{actor:closeActor,periodId:period.id,pin:lockedClose.reviewPin,exports,bank:{cmd:bankCmd,pin:bankReview.reviewPin},allocations:{cmd:allocationCmd,pin:allocationReview.reviewPin}},
       inspect:revisionId=>rules.review(splitChecker.auth,splitChecker.credentials,a.id,revisionId),
     });
     const browserRule=await db.glRuleRevision.findUniqueOrThrow({where:{id:browser.revisionId}});
@@ -1004,6 +1038,9 @@ export async function run() {
     assert.equal(laterAllocation.handoffPin,allocationReview.handoffPin);
     assert.equal(laterAP.periodAllocated,'11.01');assert.equal(laterAP.otherCurrentApprovedAllocated,'0.01');assert.equal(laterAP.currentApprovedAllocated,'11.02');assert.equal(laterAP.currentOutstanding,'9.99');
     assert.equal(laterAllocation.periodEndBalancesVerified,false);assert.equal(laterAllocation.periodCloseAuthorized,false);
+    await wire('close/allocations/export',closeActor,{...allocationCmd,expectedReviewPin:allocationReview.reviewPin,report:'AP_AR_CURRENT_BALANCES'},409);
+    const updatedBalanceCsv=await wire('close/allocations/export',closeActor,{...allocationCmd,expectedReviewPin:laterAllocation.reviewPin,report:'AP_AR_CURRENT_BALANCES'});
+    assert.notEqual(updatedBalanceCsv.sha256,exports.AP_AR_CURRENT_BALANCES.sha256);
     assert.deepEqual(laterAllocation.outbound,allocationReview.outbound);assert.equal(await db.glJournal.count(),8);
     console.log('ACC08_SETTLEMENT_CURRENT_BALANCE_CROSS_PERIOD_RECHECK_NATIVE_PASS');
     console.log('ACC08_APPROVED_PAYMENT_PERIOD_COVERAGE_NATIVE_PASS');

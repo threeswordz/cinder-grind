@@ -1,3 +1,4 @@
+import {fetchAccountingReport,downloadAccountingReport,type SettlementReport} from './operational-accounting-report';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,FormControlLabel,MenuItem,Paper,Stack,TextField,Typography} from '@mui/material';
 import type {CloseScope,CloseReview} from './operational-close-workbench';
@@ -5,13 +6,23 @@ import {pinSettlementCommand,type SettlementPort,type SettlementReview} from './
 export function OperationalSettlementWorkbench({scope,close,port}:{scope:CloseScope;close:CloseReview;port:SettlementPort}){
  const eligible=close.projectReviews.filter(p=>p.approvedPayments<=100);
  const [project,setProject]=useState(eligible[0]?.projectId??''),[review,setReview]=useState<SettlementReview|null>(null),[busy,setBusy]=useState(false),[failed,setFailed]=useState(false),[rechecked,setRechecked]=useState(false),[heldOnly,setHeldOnly]=useState(false);
+ const [exported,setExported]=useState(false);
  const mounted=useRef(true),lock=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  const load=async(recheck:boolean)=>{
-  if(lock.current)return;lock.current=true;setBusy(true);setFailed(false);setRechecked(false);
+  if(lock.current)return;lock.current=true;setBusy(true);setFailed(false);setRechecked(false);setExported(false);
   try{const cmd=pinSettlementCommand(scope,close,project,recheck?review?.reviewPin??null:null);setReview(null);const result=await port(scope,close,cmd);
    if(mounted.current){setReview(result);setRechecked(recheck);}
   }catch{if(mounted.current){setReview(null);setFailed(true);}}
+  finally{lock.current=false;if(mounted.current)setBusy(false);}
+ };
+ const exportReport=async(report:SettlementReport)=>{
+  if(lock.current||!review)return;
+  lock.current=true;setBusy(true);setFailed(false);setExported(false);
+  try{
+   const file=await fetchAccountingReport(pinSettlementCommand(scope,close,project,review.reviewPin),report);
+   if(mounted.current){downloadAccountingReport(file);setExported(true);}
+  }catch{if(mounted.current){setReview(null);setRechecked(false);setFailed(true);}}
   finally{lock.current=false;if(mounted.current)setBusy(false);}
  };
  return <Paper variant="outlined" sx={{p:2}}><Stack spacing={1.5}>
@@ -19,7 +30,7 @@ export function OperationalSettlementWorkbench({scope,close,port}:{scope:CloseSc
   <Alert severity="info">The selected period's independently corroborated AP/AR allocations are compared with current approved invoice allocations across all dates. Current outstanding amounts are not period-end or bank-cleared balances. Posting and financial close remain held.</Alert>
   {close.projectReviews.some(p=>p.approvedPayments>100)&&<Alert severity="warning">Projects with more than 100 approved payment events require a separately bounded review; no partial census is shown.</Alert>}
   {!eligible.length?<Typography>No supported Project handoff available in this period.</Typography>:<>
-   <TextField select label="Allocation review Project" disabled={busy} value={project} onChange={e=>{if(lock.current)return;setProject(e.target.value);setReview(null);setFailed(false);setRechecked(false);}}>{eligible.map(p=><MenuItem key={p.projectId} value={p.projectId}>{p.projectId}</MenuItem>)}</TextField>
+   <TextField select label="Allocation review Project" disabled={busy} value={project} onChange={e=>{if(lock.current)return;setProject(e.target.value);setReview(null);setFailed(false);setRechecked(false);setExported(false);}}>{eligible.map(p=><MenuItem key={p.projectId} value={p.projectId}>{p.projectId}</MenuItem>)}</TextField>
    <Button disabled={busy||!project} onClick={()=>void load(false)}>Review payment allocations</Button>
   </>}
   {failed&&<Alert severity="error">Allocation evidence unavailable or changed. Reload period evidence and review again.</Alert>}
@@ -45,6 +56,9 @@ export function OperationalSettlementWorkbench({scope,close,port}:{scope:CloseSc
    </Paper>)}
    <Typography variant="caption" sx={{overflowWrap:'anywhere'}}>Allocation review pin: {review.reviewPin}</Typography>
    {rechecked&&<Alert severity="success">Exact allocation evidence rechecked; bank settlement and financial close remain held.</Alert>}
+   <Button disabled={busy} onClick={()=>void exportReport('PAYMENT_ALLOCATIONS')}> Export payment allocation CSV</Button>
+   <Button disabled={busy} onClick={()=>void exportReport('AP_AR_CURRENT_BALANCES')}> Export current AP/AR balance CSV</Button>
+   {exported&&<Alert severity="success">Exact evidence CSV downloaded; no posting or financial close authorized.</Alert>}
    <Button disabled={busy} onClick={()=>void load(true)}>Recheck exact payment allocations</Button>
   </>}
  </Stack></Paper>;

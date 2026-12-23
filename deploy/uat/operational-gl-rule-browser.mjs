@@ -80,7 +80,7 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
   vite=await createServer({root,configFile:false,define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api/v1')},
    optimizeDeps:{include:['react','react-dom/client','react/jsx-runtime','@mui/material','@emotion/react','@emotion/styled']},
    server:{host:'127.0.0.1',port:0,hmr:false,proxy:{
-    '^/api/v1/accounting/operational/(rules/(prepare|list|review|approve)|close/(review|bank/review|allocations/review)|payments/(preview|post|batch/preview|batch/post)|invoices/(validation/preview|validate-and-post|rules/(prepare|review|approve)|vat/(preview|validate-and-post))|reviews/(tax|asset|payroll))$':{target:target.origin,rewrite:p=>p.slice('/api/v1'.length)}
+    '^/api/v1/accounting/operational/(rules/(prepare|list|review|approve)|close/(review|bank/review|allocations/review|report/export|allocations/export)|payments/(preview|post|batch/preview|batch/post)|invoices/(validation/preview|validate-and-post|rules/(prepare|review|approve)|vat/(preview|validate-and-post))|reviews/(tax|asset|payroll))$':{target:target.origin,rewrite:p=>p.slice('/api/v1'.length)}
    }},plugins:[{
     name:'held-operational-rule-fixture',
     configureServer(server){server.middlewares.use((req,res,next)=>{
@@ -248,12 +248,26 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
   await mount(viewer);await until(async()=>!(await call('text')),'No-rule actor retained sensitive content');
   console.log('ACC01_OPERATIONAL_RULE_BROWSER_HTTP_PG_PASS');
   if(closeReview){
+   await send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:temporary});
+   const download=async(label,report)=>{
+    const expected=closeReview.exports[report];
+    await button(label);await seen('Exact evidence CSV downloaded');
+    const actual=await until(async()=>{try{return await readFile(path.join(temporary,expected.filename),'utf8');}catch{return null;}},'Missing actual report CSV: '+report);
+    assert.equal(actual,expected.csv);
+    const requests=(await call('commands')).filter(x=>x.body.report===report);
+    assert.equal(requests.length,1);assert.equal(requests[0].body.expectedReviewPin,expected.reviewPin);assert.equal(requests[0].status,200);
+   };
    await mountReview('mountClose',closeReview.actor);await seen('Period-close evidence review');
    await field('GL period ID',closeReview.periodId);await button('Review period evidence');
    await seen('Recorded locked period');await seen('41.03 / 41.03');await seen('Financial close is not authorized');
    await button('Recheck exact evidence');await seen('Exact evidence rechecked');
    const reviewCalls=(await call('commands')).filter(x=>x.route.endsWith('/close/review'));
    assert.equal(reviewCalls.length,2);assert.equal(reviewCalls[0].body.expectedReviewPin,null);assert.equal(reviewCalls[1].body.expectedReviewPin,closeReview.pin);
+   if(closeReview.exports){
+    await download('Export AP/AR candidate CSV','AP_AR_CANDIDATES');
+    await download('Export admitted ledger movement CSV','LEDGER_MOVEMENTS');
+    await download('Export payment date coverage CSV','PAYMENT_DATE_COVERAGE');
+   }
    if(closeReview.allocations){
     const {cmd,pin}=closeReview.allocations;
     await seen('Period payment allocation review');await button('Review payment allocations');
@@ -262,6 +276,11 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
     await button('Recheck exact payment allocations');await seen('Exact allocation evidence rechecked');
     const calls=(await call('commands')).filter(x=>x.route.endsWith('/close/allocations/review'));
     assert.equal(calls.length,2);assert.equal(calls[0].body.expectedHandoffPin,cmd.expectedHandoffPin);assert.equal(calls[1].body.expectedReviewPin,pin);
+    if(closeReview.exports){
+     await download('Export payment allocation CSV','PAYMENT_ALLOCATIONS');
+     await download('Export current AP/AR balance CSV','AP_AR_CURRENT_BALANCES');
+     console.log('ACC04_ACC08_ACCOUNTING_CSV_BROWSER_DOWNLOAD_HTTP_PG_PASS');
+    }
     console.log('ACC04_ACC08_PERIOD_ALLOCATION_WORKBENCH_BROWSER_HTTP_PG_PASS');
    }
    if(closeReview.bank){

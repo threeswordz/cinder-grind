@@ -32,3 +32,35 @@ test('close source reconciliation must match independently corroborated movement
  assert.throws(()=>attachOperationalLedgerMovement({...close,paymentMovement:{...close.paymentMovement,totalDebit:'0.00'}},r),/HOLD/);
  assert.throws(()=>attachOperationalLedgerMovement({...close,counts:{...close.counts,otherJournals:1}},r),/HOLD/);
 });
+
+const {reconcileLatestDraftCensus}=await import('./operational-draft-census.ts');
+const {closeReport,settlementReport,reportCommand}=await import('./operational-accounting-report.ts');
+test('latest draft census independently reconciles cross-period revisions and protects held details',()=>{
+ const d=(n,key,version,periodId,journal=null)=>({id:id(n),companyId:scope.companyId,sourceEventKey:key,version,periodId,journal});
+ const ds=[d(801,'PRIVATE_A',1,scope.periodId),d(802,'PRIVATE_A',2,id(901)),d(803,'PRIVATE_B',1,scope.periodId),
+  d(804,'PRIVATE_C',1,scope.periodId,{id:id(903),periodId:scope.periodId,sealedAt:new Date()}),
+  d(805,'PRIVATE_D',1,scope.periodId,{id:id(904),periodId:scope.periodId,sealedAt:null})];
+ const f=d=>({draftId:d.id,companyId:d.companyId,sourceEventKey:d.sourceEventKey,version:d.version,periodId:d.periodId,journalId:d.journal?.id??null,journalPeriodId:d.journal?.periodId??null,sealed:!!d.journal?.sealedAt});
+ const facts=ds.slice(1).map(f),r=reconcileLatestDraftCensus(scope.companyId,scope.periodId,ds,facts);
+ assert.equal(r.unposted,2);assert.equal(r.pin,reconcileLatestDraftCensus(scope.companyId,scope.periodId,[...ds].reverse(),[...facts].reverse()).pin);
+ assert.ok(!JSON.stringify(r).includes('PRIVATE'));
+ for(const bad of [facts.slice(1),[...facts.slice(1),facts[1]],[f(ds[0]),...facts.slice(1)],[{...facts[0],companyId:id(99)},...facts.slice(1)],[...facts.slice(0,2),{...facts[2],sealed:false},facts[3]]])assert.throws(()=>reconcileLatestDraftCensus(scope.companyId,scope.periodId,ds,bad),/HOLD/);
+ assert.throws(()=>reconcileLatestDraftCensus(scope.companyId,scope.periodId,[...ds.slice(0,1).map(x=>({...x,journal:{id:id(910),periodId:scope.periodId,sealedAt:null}})),...ds.slice(1)],facts),/HOLD/);
+});
+test('report commands require exact pins; CSV metadata, precision, empty scopes and typed members are deterministic',()=>{
+ const cmd={companyId:scope.companyId,periodId:scope.periodId,expectedReviewPin:'a'.repeat(64)};
+ assert.equal(reportCommand({...cmd,report:'AP_AR_CANDIDATES'},false).report,'AP_AR_CANDIDATES');
+ assert.equal(reportCommand({...cmd,expectedReviewPin:null,report:'AP_AR_CANDIDATES'},false),null);
+ assert.equal(reportCommand({...cmd,report:'PAYMENT_ALLOCATIONS'},false),null);
+ const base={scope,reviewPin:cmd.expectedReviewPin,invoiceCensus:{rows:[],censusPin:'b'.repeat(64)}};
+ const empty=closeReport(base,'AP_AR_CANDIDATES');assert.equal(empty.rowCount,1);assert.match(empty.csv,/"EMPTY"/);
+ const item={kind:'AP',invoiceId:id(51),projectId:id(52),invoiceDate:'2026-01-01',gross:'90071992547409.93',status:'UNPOSTED_CANDIDATE',journalId:null,journalPeriodId:null};
+ const report=closeReport({...base,invoiceCensus:{...base.invoiceCensus,rows:[item]}},'AP_AR_CANDIDATES');
+ assert.match(report.csv,/"90071992547409.93"/);assert.match(report.csv,/CURRENT_CANDIDATES_NOT_RECOGNITION_OR_PERIOD_END/);
+ assert.deepEqual(report,closeReport({...base,invoiceCensus:{...base.invoiceCensus,rows:[item]}},'AP_AR_CANDIDATES'));
+ assert.throws(()=>closeReport({...base,invoiceCensus:{...base.invoiceCensus,rows:[{...item,status:'=HYPERLINK("bad")'}]}},'AP_AR_CANDIDATES'),/CELL_INVALID/);
+ const s={scope:{...scope,projectId:id(52)},reviewPin:cmd.expectedReviewPin,handoffPin:'c'.repeat(64),payments:[{kind:'AP',direction:'OUTBOUND',date:'2026-01-02',paymentId:id(53),journalState:'NOT_POSTED',journalId:null,status:'RECONCILED',heldReason:null,amount:'0.03',sourcePin:'d'.repeat(64),allocations:[{allocationId:id(54),invoiceId:id(51),amount:'0.03'}]}]};
+ const payment=settlementReport(s,'PAYMENT_ALLOCATIONS');assert.equal(payment.rowCount,2);
+ const [,header,member]=payment.csv.split('\r\n');assert.match(header,/"PAYMENT"/);assert.match(member,/"ALLOCATION"/);
+ assert.equal((member.match(/"0.03"/g)??[]).length,1);assert.match(payment.csv,/NOT_BANK_CLEARED/);
+});
