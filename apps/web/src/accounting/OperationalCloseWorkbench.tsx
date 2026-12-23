@@ -106,7 +106,7 @@ function Inner({scope,port,permissions,financialPort,bankPort}:Props){
    {rechecked&&<Alert severity="success">Exact evidence rechecked; financial close remains held.</Alert>}
    <Button disabled={busy} onClick={()=>void load(true)}>Recheck exact evidence</Button>
   </Stack></Paper>}
-  {review&&bankPort&&<OperationalBankWorkbench key={review.reviewPin} scope={scope} close={review} port={bankPort}/>}
-  {review&&financialPort&&<OperationalFinancialEvidenceWorkbench key={review.reviewPin} scope={scope} period={review.scope} permissions={permissions} port={financialPort}/>}
+  {review&&bankPort&&<OperationalBankWorkbench key={'bank:'+review.reviewPin} scope={scope} close={review} port={bankPort}/>}
+  {review&&financialPort&&<OperationalFinancialEvidenceWorkbench key={'financial:'+review.reviewPin} scope={scope} period={review.scope} permissions={permissions} port={financialPort}/>}
  </Stack>;
 }

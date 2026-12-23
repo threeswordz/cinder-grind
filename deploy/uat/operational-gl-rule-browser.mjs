@@ -66,6 +66,15 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
   await call('setField',label,value);
   await until(async()=>await call('fieldValue',label)===value,'Field readback '+label);
  }
+ // Use actual browser text insertion for the bank preparation controls;
+ // the multiline normalized statement has a distinct textarea input.
+ async function typeBankField(label,value){
+  await click('field',label);
+  await send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,nativeVirtualKeyCode:65,modifiers:2});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,nativeVirtualKeyCode:65,modifiers:2});
+  await send('Input.insertText',{text:value});
+  await until(async()=>await call('fieldValue',label)===value,'Bank field readback '+label);
+ }
  const pathPrefix='/api/v1/accounting/operational/rules/';
  try{
   vite=await createServer({root,configFile:false,define:{'import.meta.env.VITE_API_BASE_URL':JSON.stringify('/api/v1')},
@@ -248,9 +257,9 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
    if(closeReview.bank){
     const {cmd,pin}=closeReview.bank;
     await seen('Monthly bank statement candidate review');
-    await field('Statement reference',cmd.statementReference);await field('Declared bank account reference',cmd.declaredAccountReference);
-    await field('Opening balance (satang)',cmd.openingSatang);await field('Closing balance (satang)',cmd.closingSatang);
-    await field('Normalized statement CSV',cmd.bankCsv);await button('Review bank candidates');
+    await typeBankField('Statement reference',cmd.statementReference);await typeBankField('Declared bank account reference',cmd.declaredAccountReference);
+    await typeBankField('Opening balance (satang)',cmd.openingSatang);await typeBankField('Closing balance (satang)',cmd.closingSatang);
+    await typeBankField('Normalized statement CSV',cmd.bankCsv);await button('Review bank candidates');
     await seen('Exact candidates: 0');await seen('Explicitly select payment candidates');
     for(const [i,id] of cmd.paymentIds.entries()){
      const label=id+' · 2026-01-03 · '+(i===0?'OUTBOUND · 1101 satang · Disposable bank outbound':'INBOUND · 602 satang · Disposable bank inbound')+' · POSTED';
