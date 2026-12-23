@@ -6,6 +6,38 @@ import { ApiError } from '../api/client';
 import { employeeRegistrationErrors, prepareEmployeeRegistration, registrationSendAllowed, registrationFailure, type RegistrationBody, type RegistrationFields } from './hr-employee-registration';
 
 type Language = 'en' | 'th' | 'zh-TW';
+const optionLabels = {
+  "en": {
+    "MONTHLY": "Monthly",
+    "DAILY": "Daily",
+    "PROBATION": "Probation",
+    "PERMANENT": "Permanent",
+    "FIXED_TERM": "Fixed term",
+    "TEMPORARY": "Temporary",
+    "OFFICE": "Office",
+    "SITE": "Site"
+  },
+  "th": {
+    "MONTHLY": "รายเดือน",
+    "DAILY": "รายวัน",
+    "PROBATION": "ทดลองงาน",
+    "PERMANENT": "ประจำ",
+    "FIXED_TERM": "มีกำหนดระยะเวลา",
+    "TEMPORARY": "ชั่วคราว",
+    "OFFICE": "สำนักงาน",
+    "SITE": "ไซต์งาน"
+  },
+  "zh-TW": {
+    "MONTHLY": "月薪",
+    "DAILY": "日薪",
+    "PROBATION": "試用期",
+    "PERMANENT": "正式聘僱",
+    "FIXED_TERM": "定期聘僱",
+    "TEMPORARY": "臨時聘僱",
+    "OFFICE": "辦公室",
+    "SITE": "工地"
+  }
+};
 const validationMessages = {
   en: {required: 'Required.', tooLong: 'Exceeds the allowed length.', invalid: 'Enter a valid value.', dateOrder: 'End date must be on or after the start date.', sourceDenied: 'Select an available previous Company.'},
   th: {required: 'กรุณากรอกข้อมูล', tooLong: 'ข้อมูลยาวเกินกำหนด', invalid: 'กรุณากรอกข้อมูลให้ถูกต้อง', dateOrder: 'วันสิ้นสุดต้องไม่ก่อนวันเริ่มงาน', sourceDenied: 'กรุณาเลือกบริษัทเดิมที่มีสิทธิ์เข้าถึง'},
@@ -117,16 +149,16 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
       <Stack direction={{ xs: 'column', md: 'row' }} gap={2}>
         <TextField disabled={locked} select fullWidth size="small" label={t.pay} {...feedback('payBasis')} value={fields.payBasis}
           onChange={e => change('payBasis', e.target.value as Fields['payBasis'])}>
-          <MenuItem value="MONTHLY">MONTHLY</MenuItem><MenuItem value="DAILY">DAILY</MenuItem>
+          <MenuItem value="MONTHLY">{optionLabels[language].MONTHLY}</MenuItem><MenuItem value="DAILY">{optionLabels[language].DAILY}</MenuItem>
         </TextField>
         <TextField disabled={locked} select fullWidth size="small" label={t.form} {...feedback('employmentForm')} value={fields.employmentForm}
           onChange={e => change('employmentForm', e.target.value as Fields['employmentForm'])}>
-          <MenuItem value="PROBATION">PROBATION</MenuItem><MenuItem value="PERMANENT">PERMANENT</MenuItem>
-          <MenuItem value="FIXED_TERM">FIXED_TERM</MenuItem><MenuItem value="TEMPORARY">TEMPORARY</MenuItem>
+          <MenuItem value="PROBATION">{optionLabels[language].PROBATION}</MenuItem><MenuItem value="PERMANENT">{optionLabels[language].PERMANENT}</MenuItem>
+          <MenuItem value="FIXED_TERM">{optionLabels[language].FIXED_TERM}</MenuItem><MenuItem value="TEMPORARY">{optionLabels[language].TEMPORARY}</MenuItem>
         </TextField>
         <TextField disabled={locked} select fullWidth size="small" label={t.site} {...feedback('siteKind')} value={fields.siteKind}
           onChange={e => change('siteKind', e.target.value as Fields['siteKind'])}>
-          <MenuItem value="OFFICE">OFFICE</MenuItem><MenuItem value="SITE">SITE</MenuItem>
+          <MenuItem value="OFFICE">{optionLabels[language].OFFICE}</MenuItem><MenuItem value="SITE">{optionLabels[language].SITE}</MenuItem>
         </TextField>
       </Stack>
       <Stack direction={{ xs: 'column', md: 'row' }} gap={2}>
