@@ -7960,37 +7960,36 @@
       "latestAccountingDevelopment": {
         "date": "2026-12-23",
         "timezone": "Asia/Singapore",
-        "status": "HELD_RECORDED_LEDGER_CENSUS_WHT_ASSET_BATCH_PAYROLL_COVERAGE_EXACT_FOCUSED_NATIVE_PASS_NOT_RELEASE_ADMITTED",
+        "status": "HELD_RECORDED_OPENING_STATUTORY_ASSET_CONTROL_TOTALS_EMPTY_PAYROLL_CUSTODY_EXACT_FOCUSED_NATIVE_PASS_NOT_RELEASE_ADMITTED",
         "branch": "v1.4-acc-consolidated-20261222",
-        "head": "8192491e646ec58b721b998ef71d12a62524d755",
-        "tree": "d44bb998264c92a710c03cbd0e364b84d4538b3f",
-        "parent": "927a95051efb32218e78e2ee06baba4d7325c379",
-        "originalBatchParent": "2ecc95abacf688d8c3cb25d452662a26b18b5903",
+        "head": "e236b76cf2fd9bf28e7cc1c6a882b128147f1514",
+        "tree": "76936d4d0621cccbdcedde17b4851b70e8f8ab99",
+        "parent": "8192491e646ec58b721b998ef71d12a62524d755",
         "protectedMainSha": "5585496a4e426668a92686ddaa5ed7554488d61a",
-        "source": "https://github.com/threeswordz/cinder-grind/commit/8192491e646ec58b721b998ef71d12a62524d755",
-        "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7978178762",
+        "source": "https://github.com/threeswordz/cinder-grind/commit/e236b76cf2fd9bf28e7cc1c6a882b128147f1514",
+        "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7979315300",
         "ownerPolicyAuthorization": "https://github.com/threeswordz/cinder-grind/issues/469#issuecomment-7955123715",
-        "changedPaths": 15,
-        "sourceBlobPins": 15,
+        "changedPaths": 16,
+        "sourceBlobPins": 16,
         "sourceBlobPinMismatches": 0,
         "validation": {
-          "local": "25/25 selected focused regressions PASS",
-          "focusedRun": 51239264091,
-          "focusedJob": 158271428612,
-          "focusedStatus": "PASS_ROLE_UI_210_OF_210_WORKSPACE_TYPECHECK_PRISMA_ROUTING_93_PRESERVATION_4",
-          "focusedEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/51239264091/job/158271428612",
-          "affectedTransport": "247d824976e9b5d74076d3e8170ea47a4add9d07",
-          "affectedRun": 51239298622,
-          "affectedJob": 158271540146,
+          "local": "32/32 selected focused tests PASS",
+          "focusedRun": 51246614182,
+          "focusedJob": 158295619878,
+          "focusedStatus": "PASS_ROLE_UI_216_OF_216_WORKSPACE_TYPECHECK_PRISMA_ROUTING_93_PRESERVATION_4",
+          "focusedEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/51246614182/job/158295619878",
+          "affectedTransport": "97976b0e7fc5fc6f152e5fba8d61a3954052264a",
+          "affectedRun": 51246644353,
+          "affectedJob": 158295718764,
           "affectedStatus": "PASS_ACCOUNTING_POSTGRESQL_17_11_ACTUAL_CHROMIUM_HTTP_PG",
-          "affectedEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/51239298622/job/158271540146",
+          "affectedEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/51246644353/job/158295718764",
           "freshMigrationsPerDb": 239,
           "markers": [
-            "ACC05_MULTI_DIRECTION_WHT_ALLOCATION_REVIEW_NATIVE_PASS",
-            "ACC06_MULTI_ASSET_BALANCED_PROPOSAL_NATIVE_PASS",
-            "ACC07_INDEPENDENT_CURRENT_EMPLOYMENT_COVERAGE_NATIVE_PASS",
-            "ACC05_06_MULTI_SOURCE_ACC07_COVERAGE_BROWSER_HTTP_PG_PASS",
-            "ACC08_INDEPENDENT_RECORDED_JOURNAL_CENSUS_ACCOUNT_MOVEMENT_NATIVE_PASS",
+            "ACC08_RECORDED_OPENING_ROLLFORWARD_CROSS_PERIOD_NATIVE_PASS",
+            "ACC05_STATUTORY_DECLARED_ALLOCATION_CONTROL_TOTALS_NATIVE_PASS",
+            "ACC06_ASSET_PROPOSAL_BASIS_ACCOUNT_ROLLUP_NATIVE_PASS",
+            "ACC07_EMPTY_ALLOWANCE_CUSTODY_HELD_GAP_NATIVE_PASS",
+            "ACC05_06_CONTROL_TOTALS_ACC07_EMPTY_CUSTODY_ACC08_OPENING_BROWSER_HTTP_PG_PASS",
             "ACC_D01_PROTECTED_AP_VALIDATION_AUTOMATIC_POST_NATIVE_PASS",
             "ACC_D01_PROTECTED_AR_ISSUANCE_VALIDATION_AUTOMATIC_POST_NATIVE_PASS",
             "ACC05_PROTECTED_AP_VAT_ALLOCATION_NATIVE_PASS",
@@ -7998,18 +7997,7 @@
             "ACC_EXPANSION_R15_NATIVE_PASS"
           ],
           "fullSuiteExecuted": false,
-          "releaseAdmission": false,
-          "firstCandidate": {
-            "head": "927a95051efb32218e78e2ee06baba4d7325c379",
-            "tree": "8b3a21246936f74182a85c229d0d737510f0ef76",
-            "focusedRun": 51238721131,
-            "affectedTransport": "5fd00d97b5fc38cf0f600d3ef0e49f40125f7895",
-            "affectedRun": 51238837252,
-            "affectedJob": 158270027090,
-            "status": "FOCUSED_PASS_NATIVE_HELD_LEGACY_AR_RECEIPT_STATUTORY_FIXTURE",
-            "forwardCorrection": "8192491e646ec58b721b998ef71d12a62524d755",
-            "correction": "Native test-only canonical confirmation/issuance and independently approved receipt allocation, explicit legacy source rejection. No broadened source admission or live grant."
-          }
+          "releaseAdmission": false
         },
         "governedRemainingHoursBefore": 435,
         "governedRemainingHoursAfter": 435,
@@ -8018,47 +8006,47 @@
         "governedAccountingBefore": 135,
         "governedAccountingAfter": 135,
         "protectedContingencyHours": 51,
-        "developmentAdjustedHoursBefore": 407,
-        "developmentAdjustedHoursAfter": 403.75,
-        "developmentAdjustedDefinedHours": 352.75,
-        "developmentAdjustedAccountingBefore": 107,
-        "developmentAdjustedAccountingAfter": 103.75,
-        "newProvisionalRemainingWorkEstimateReductionHours": 3.25,
-        "priorProvisionalHours": 28,
-        "totalProvisionalHours": 31.25,
+        "developmentAdjustedHoursBefore": 403.75,
+        "developmentAdjustedHoursAfter": 400,
+        "developmentAdjustedDefinedHours": 349,
+        "developmentAdjustedAccountingBefore": 103.75,
+        "developmentAdjustedAccountingAfter": 100,
+        "newProvisionalRemainingWorkEstimateReductionHours": 3.75,
+        "priorProvisionalHours": 31.25,
+        "totalProvisionalHours": 35,
         "estimateConfidence": "PROVISIONAL_NOT_GOVERNED_RETIREMENT",
         "provisionalBreakdown": [
           {
             "package": "ACC-08",
-            "hours": 1.5,
+            "hours": 2.25,
             "mode": "Extra High",
-            "basis": "Independent selected GL period/date census using raw PostgreSQL grouped journal header/account-side counts and satang totals against scoped ORM records, exact source/account movements, held journal counting and workbench evidence pin. No prior invoice/payment census or opening balance credit."
+            "basis": "Independent pre-cutoff journal header census and prior-period source-corroborated reviews in one authorized snapshot; exact account-level historical gross/net and selected-period ending movement, calendar/open/held source gaps, UI pin/recheck. No actual balance, fiscal rollover, prior census or close clearance credit."
           },
           {
             "package": "ACC-05",
             "hours": 0.5,
             "mode": "Extra High",
-            "basis": "Same-project multi-source WHT allocation review with explicit directions, duplicate prevention, exact per-member and aggregate amounts/pins, real browser. No tax point, mapping, calculation, journal or filing credit."
+            "basis": "Distinct treatment-specific recorded source/base/tax control totals and exact source count, including WHT directions and factual declared document date window, full browser recheck; no tax-point, calculation, journal, filing or prior WHT batch credit."
           },
           {
             "package": "ACC-06",
             "hours": 0.5,
             "mode": "Extra High",
-            "basis": "Multi-asset independent source version/cost and open-period proposed paired journal line/total conservation with exact browser recheck. No depreciation method or actual journal credit."
+            "basis": "Exact multi-asset cost/residual/prior/proposed/remainder rollup and proposed account-side journal line grouping, independent web reconciliation and browser; no actual valuation, method, posted journal or prior asset batch credit."
           },
           {
             "package": "ACC-07",
-            "hours": 0.75,
+            "hours": 0.5,
             "mode": "Extra High",
-            "basis": "Independent current employment header/revision coverage across selected earned month, detects unmatched and partial records, binds aggregate custody to changed source without private payload, actual browser. No payroll eligibility, amounts or journal credit."
+            "basis": "Zero selected allowance-source period now returns explicit uncorroborated factual coverage gaps under existing HR ACL with exact aggregate pin and real browser; all payroll eligibility, amounts, calculation, approval and posting held. No prior nonempty coverage credit."
           }
         ],
         "actualLoggedHumanHours": null,
         "formalAcceptance": false,
         "productionAuthorized": false,
-        "blockers": "Held workbench and corroborated evidence only. Independent selected-period journal census and admitted AP/AR/payment account movements do not verify opening balances, bank reconciliation, unknown-source journal amounts or full ledger completeness. WHT document/tax-point/base verification, recognition, statutory mapping/posting/filing; asset historical valuation/depreciation method/approved project allocation and actual journal; payroll eligibility/population/calculation, actual amounts, employee payment, recognition/GL and posting; zero-allowance review remains held under existing source requirement. No new live role/module activation or grants; ACC-D01 and DEC-047 preserved. Full consolidated exact CI, independent DEC-022, exact Owner merge authorization and DEC-053 mandatory. No main merge/production."
+        "blockers": "Actual opening balance source/admission and fiscal rollover unapproved; rollforward only corroborated recorded payment/invoice movements; initial balances, other source amounts, bank settlement and full ledger completeness remain held. Historical review bounded at 24 prior periods and 1000 prior journals; fail closed on overflow, no truncated history. Statutory WHT mapping/recognition and filing; depreciation valuation/method/project allocation and actual journals; payroll eligibility, actual statement/calculation/recognition/payment/posting remain held. No new live grants, route/module release activation, financial policy or actual opening balances. Full consolidated exact CI, DEC-022 independent review, exact Owner authorization, DEC-053 remain mandatory. No main merge or production."
       },
-      "developmentAdjustedHours": 403.75,
+      "developmentAdjustedHours": 400,
       "previousAccountingDevelopment": {
         "date": "2026-12-22",
         "timezone": "Asia/Singapore",
@@ -8933,6 +8921,107 @@
         "formalAcceptance": false,
         "productionAuthorized": false,
         "blockers": "Held module/workbench composition only; no live role/navigation/module activation or actual financial policy/grants. Actual statutory WHT mapping and recognition, tax point/document verification/filing, asset valuation/depreciation method and actual journal, aggregate payroll population/calculation/recognition/GL mapping and actual posting, bank/ledger/opening balances and authorized close remain held. Full consolidated exact CI, independent DEC-022, exact Owner merge authorization and DEC-053 mandatory. No main merge/production."
+      },
+      "previousAccountingDevelopmentBatch18": {
+        "date": "2026-12-23",
+        "timezone": "Asia/Singapore",
+        "status": "HELD_RECORDED_LEDGER_CENSUS_WHT_ASSET_BATCH_PAYROLL_COVERAGE_EXACT_FOCUSED_NATIVE_PASS_NOT_RELEASE_ADMITTED",
+        "branch": "v1.4-acc-consolidated-20261222",
+        "head": "8192491e646ec58b721b998ef71d12a62524d755",
+        "tree": "d44bb998264c92a710c03cbd0e364b84d4538b3f",
+        "parent": "927a95051efb32218e78e2ee06baba4d7325c379",
+        "originalBatchParent": "2ecc95abacf688d8c3cb25d452662a26b18b5903",
+        "protectedMainSha": "5585496a4e426668a92686ddaa5ed7554488d61a",
+        "source": "https://github.com/threeswordz/cinder-grind/commit/8192491e646ec58b721b998ef71d12a62524d755",
+        "coordination": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7978178762",
+        "ownerPolicyAuthorization": "https://github.com/threeswordz/cinder-grind/issues/469#issuecomment-7955123715",
+        "changedPaths": 15,
+        "sourceBlobPins": 15,
+        "sourceBlobPinMismatches": 0,
+        "validation": {
+          "local": "25/25 selected focused regressions PASS",
+          "focusedRun": 51239264091,
+          "focusedJob": 158271428612,
+          "focusedStatus": "PASS_ROLE_UI_210_OF_210_WORKSPACE_TYPECHECK_PRISMA_ROUTING_93_PRESERVATION_4",
+          "focusedEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/51239264091/job/158271428612",
+          "affectedTransport": "247d824976e9b5d74076d3e8170ea47a4add9d07",
+          "affectedRun": 51239298622,
+          "affectedJob": 158271540146,
+          "affectedStatus": "PASS_ACCOUNTING_POSTGRESQL_17_11_ACTUAL_CHROMIUM_HTTP_PG",
+          "affectedEvidence": "https://github.com/threeswordz/cinder-grind/actions/runs/51239298622/job/158271540146",
+          "freshMigrationsPerDb": 239,
+          "markers": [
+            "ACC05_MULTI_DIRECTION_WHT_ALLOCATION_REVIEW_NATIVE_PASS",
+            "ACC06_MULTI_ASSET_BALANCED_PROPOSAL_NATIVE_PASS",
+            "ACC07_INDEPENDENT_CURRENT_EMPLOYMENT_COVERAGE_NATIVE_PASS",
+            "ACC05_06_MULTI_SOURCE_ACC07_COVERAGE_BROWSER_HTTP_PG_PASS",
+            "ACC08_INDEPENDENT_RECORDED_JOURNAL_CENSUS_ACCOUNT_MOVEMENT_NATIVE_PASS",
+            "ACC_D01_PROTECTED_AP_VALIDATION_AUTOMATIC_POST_NATIVE_PASS",
+            "ACC_D01_PROTECTED_AR_ISSUANCE_VALIDATION_AUTOMATIC_POST_NATIVE_PASS",
+            "ACC05_PROTECTED_AP_VAT_ALLOCATION_NATIVE_PASS",
+            "ACC05_PROTECTED_AR_VAT_ALLOCATION_NATIVE_PASS",
+            "ACC_EXPANSION_R15_NATIVE_PASS"
+          ],
+          "fullSuiteExecuted": false,
+          "releaseAdmission": false,
+          "firstCandidate": {
+            "head": "927a95051efb32218e78e2ee06baba4d7325c379",
+            "tree": "8b3a21246936f74182a85c229d0d737510f0ef76",
+            "focusedRun": 51238721131,
+            "affectedTransport": "5fd00d97b5fc38cf0f600d3ef0e49f40125f7895",
+            "affectedRun": 51238837252,
+            "affectedJob": 158270027090,
+            "status": "FOCUSED_PASS_NATIVE_HELD_LEGACY_AR_RECEIPT_STATUTORY_FIXTURE",
+            "forwardCorrection": "8192491e646ec58b721b998ef71d12a62524d755",
+            "correction": "Native test-only canonical confirmation/issuance and independently approved receipt allocation, explicit legacy source rejection. No broadened source admission or live grant."
+          }
+        },
+        "governedRemainingHoursBefore": 435,
+        "governedRemainingHoursAfter": 435,
+        "governedRetirementHours": 0,
+        "governedDefinedHours": 384,
+        "governedAccountingBefore": 135,
+        "governedAccountingAfter": 135,
+        "protectedContingencyHours": 51,
+        "developmentAdjustedHoursBefore": 407,
+        "developmentAdjustedHoursAfter": 403.75,
+        "developmentAdjustedDefinedHours": 352.75,
+        "developmentAdjustedAccountingBefore": 107,
+        "developmentAdjustedAccountingAfter": 103.75,
+        "newProvisionalRemainingWorkEstimateReductionHours": 3.25,
+        "priorProvisionalHours": 28,
+        "totalProvisionalHours": 31.25,
+        "estimateConfidence": "PROVISIONAL_NOT_GOVERNED_RETIREMENT",
+        "provisionalBreakdown": [
+          {
+            "package": "ACC-08",
+            "hours": 1.5,
+            "mode": "Extra High",
+            "basis": "Independent selected GL period/date census using raw PostgreSQL grouped journal header/account-side counts and satang totals against scoped ORM records, exact source/account movements, held journal counting and workbench evidence pin. No prior invoice/payment census or opening balance credit."
+          },
+          {
+            "package": "ACC-05",
+            "hours": 0.5,
+            "mode": "Extra High",
+            "basis": "Same-project multi-source WHT allocation review with explicit directions, duplicate prevention, exact per-member and aggregate amounts/pins, real browser. No tax point, mapping, calculation, journal or filing credit."
+          },
+          {
+            "package": "ACC-06",
+            "hours": 0.5,
+            "mode": "Extra High",
+            "basis": "Multi-asset independent source version/cost and open-period proposed paired journal line/total conservation with exact browser recheck. No depreciation method or actual journal credit."
+          },
+          {
+            "package": "ACC-07",
+            "hours": 0.75,
+            "mode": "Extra High",
+            "basis": "Independent current employment header/revision coverage across selected earned month, detects unmatched and partial records, binds aggregate custody to changed source without private payload, actual browser. No payroll eligibility, amounts or journal credit."
+          }
+        ],
+        "actualLoggedHumanHours": null,
+        "formalAcceptance": false,
+        "productionAuthorized": false,
+        "blockers": "Held workbench and corroborated evidence only. Independent selected-period journal census and admitted AP/AR/payment account movements do not verify opening balances, bank reconciliation, unknown-source journal amounts or full ledger completeness. WHT document/tax-point/base verification, recognition, statutory mapping/posting/filing; asset historical valuation/depreciation method/approved project allocation and actual journal; payroll eligibility/population/calculation, actual amounts, employee payment, recognition/GL and posting; zero-allowance review remains held under existing source requirement. No new live role/module activation or grants; ACC-D01 and DEC-047 preserved. Full consolidated exact CI, independent DEC-022, exact Owner merge authorization and DEC-053 mandatory. No main merge/production."
       }
     },
     "date": "2026-12-22",
@@ -10268,10 +10357,10 @@
       "contingencyHours": 51,
       "newRetirementHours": 1.5,
       "source": "https://github.com/threeswordz/cinder-grind/actions/runs/51016969927",
-      "developmentAdjustedHours": 403.75,
-      "developmentAdjustedBeforeHours": 407,
-      "developmentAdjustedSource": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7978178762",
-      "developmentAdjustedEstimateNote": "3.25h distinct provisional selected-period recorded ledger/account movement and WHT/asset multi-source review plus payroll employment coverage, exact focused and native actual Chromium HTTP/PostgreSQL PASS. Not measured labor or governed retirement; entire 51h contingency remains protected."
+      "developmentAdjustedHours": 400,
+      "developmentAdjustedBeforeHours": 403.75,
+      "developmentAdjustedSource": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-7979315300",
+      "developmentAdjustedEstimateNote": "3.75h distinct provisional prior-period recorded opening movement, statutory and asset control totals plus zero-allowance held factual coverage, exact focused and native actual Chromium HTTP/PG PASS. 400h planning milestone; not measured labor or governed retirement. Entire 51h contingency protected."
     },
     "retirementBreakdown": [
       {
