@@ -53,6 +53,17 @@ function Inner({scope,port,permissions,financialPort}:Props){
    <Typography>Invoice movement debits / credits (THB): {review.invoiceMovement.totalDebit} / {review.invoiceMovement.totalCredit}</Typography>
    <Typography>Declared VAT input journals: {review.invoiceMovement.postedVATInput} · THB {review.invoiceMovement.vatInput} / Output: {review.invoiceMovement.postedVATOutput} · THB {review.invoiceMovement.vatOutput}</Typography>
    <Typography variant="caption">Protected posted VAT allocation movements only; not statutory return, tax calculation or filing reconciliation.</Typography>
+   <Typography variant="subtitle1">Recorded journal census and admitted account movements</Typography>
+   <Typography>Recorded journals: {review.ledgerMovement.journalCount} · Corroborated: {review.ledgerMovement.admittedJournalCount} · Held sealed: {review.ledgerMovement.heldSealedJournalCount} · Held unsealed: {review.ledgerMovement.heldUnsealedJournalCount}</Typography>
+   <Typography>Recorded lines: {review.ledgerMovement.lineCount} · Corroborated: {review.ledgerMovement.admittedLineCount} · Held: {review.ledgerMovement.heldLineCount}</Typography>
+   <Typography>Admitted ledger debit / credit (THB): {review.ledgerMovement.totalDebit} / {review.ledgerMovement.totalCredit}</Typography>
+   {review.ledgerMovement.rows.map(a=><Paper key={a.accountId} variant="outlined" sx={{p:1}}>
+    <Typography>{a.code} — {a.name} · {a.accountType}</Typography>
+    <Typography variant="body2">Debit / credit (THB): {a.debit} / {a.credit}</Typography>
+    <Typography variant="body2">Payment debit / credit: {a.paymentDebit} / {a.paymentCredit} · Invoice debit / credit: {a.invoiceDebit} / {a.invoiceCredit}</Typography>
+   </Paper>)}
+   <Typography variant="caption" sx={{overflowWrap:'anywhere'}}>Recorded journal census pin: {review.ledgerMovement.censusPin}</Typography>
+   <Alert severity="info">Account movements include corroborated payments and invoices only. Held journals are counted, not admitted. Opening balances, full ledger completeness and approval to close remain unverified.</Alert>
    <Typography variant="subtitle1">Company-wide invoice candidate census</Typography>
    <Alert severity="info">This census covers current approved AP, issued AR and legacy approved AR across all dates. A missing journal does not establish the recognition period or authorize posting.</Alert>
    <Typography>Approved AP: {review.invoiceCensus.counts.approvedAP} · Issued AR: {review.invoiceCensus.counts.issuedAR} · Legacy approved AR: {review.invoiceCensus.counts.legacyAR}</Typography>

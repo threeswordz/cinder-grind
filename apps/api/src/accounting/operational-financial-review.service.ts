@@ -5,7 +5,7 @@ import {accountingReadActor,accountingReadTransaction,pinAccountingAuth} from '.
 import {readOperationalStatutorySources} from './acc05-synthetic-tax-source';
 import {readOperationalAssetSources} from './acc06-canonical-read-adapter';
 import {confirmedPayrollPeriod} from '../hr/hr-payroll-canonical-input';
-import {financialHold,financialPin,pinTaxReview,pinAssetReview,pinPayrollReview,reviewTaxEvidence,reviewAssetEvidence,reviewPayrollEvidence} from './operational-financial-review';
+import {financialHold,financialPin,pinTaxReview,pinAssetReview,pinPayrollReview,reviewTaxEvidence,reviewAssetEvidence,reviewPayrollEvidence,buildPayrollEmploymentCoverage} from './operational-financial-review';
 
 export const OPERATIONAL_PAYROLL_REVIEW='accounting.operational.payroll.review';
 const day=(v:Date)=>v.toISOString().slice(0,10);
@@ -90,8 +90,20 @@ export class OperationalFinancialReviewService{
      day(h.startDate),h.endDate,r.earnedMonth,r.scheduledPayDate,r.effectiveFrom,r.effectiveThrough,r.createdAt,
      instance.id,instance.approvalWorkflowId,instance.approvalState,instance.currentStepNo,instance.completedAt,instance.actions,corroborated]);
    }
+   // Independent, bounded current employment header/tip census under the
+   // same HR Company ACL and read-only snapshot. Select no encrypted fields.
+   const employments=await tx.hrEmployment.findMany({where:{companyId:c.companyId},orderBy:{id:'asc'},take:1001,
+    select:{id:true,companyId:true,employeeId:true,currentVersion:true,revisions:{orderBy:{version:'desc'},take:1,
+      select:{id:true,companyId:true,employmentId:true,version:true,startDate:true,endDate:true,projectId:true}}}});
+   if(employments.length>1000)return financialHold();
+   const records=[];
+   for(const e of employments){
+    const r=e.revisions[0];if(r?.projectId)await this.access.assertAccess(actor,r.projectId,tx);
+    records.push({id:e.id,companyId:e.companyId,employeeId:e.employeeId,currentVersion:e.currentVersion,revision:r?{...r,startDate:day(r.startDate),endDate:r.endDate?day(r.endDate):null}:null});
+   }
+   const coverage=buildPayrollEmploymentCoverage(c.companyId,c.earnedMonth,period.end,records,rows.map(r=>({employeeId:r.employeeId,employmentRevisionId:r.employmentRevisionId})));
    return reviewPayrollEvidence(c,{sourceCount:rows.length,approvedCount,heldCount:rows.length-approvedCount,scheduledPayDate,
-    sourcePin:financialPin(['ACC07_ALLOWANCE_APPROVAL_CUSTODY_V1',c.companyId,c.earnedMonth,pins])});
+    sourcePin:financialPin(['ACC07_ALLOWANCE_APPROVAL_CUSTODY_V1',c.companyId,c.earnedMonth,pins])},coverage);
   });
  }
 }

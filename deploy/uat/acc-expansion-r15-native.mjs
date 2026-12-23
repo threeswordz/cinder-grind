@@ -527,6 +527,10 @@ export async function run() {
     const closeAfter=await wire('close/review',closeActor,closeCmd);
     assert.equal(closeAfter.counts.postedPayments,3);assert.equal(closeAfter.counts.atomicBatches,1);
     assert.equal(closeAfter.paymentMovement.totalDebit,'41.03');assert.equal(closeAfter.paymentMovement.totalCredit,'41.03');
+    assert.equal(closeAfter.ledgerMovement.journalCount,3);assert.equal(closeAfter.ledgerMovement.admittedLineCount,6);
+    assert.equal(closeAfter.ledgerMovement.totalDebit,'41.03');assert.equal(closeAfter.ledgerMovement.paymentCredit,'41.03');
+    assert.equal(closeAfter.ledgerMovement.recordedJournalCensusReconciled,true);assert.equal(closeAfter.ledgerMovement.openingBalancesVerified,false);
+    assert.equal(closeAfter.ledgerMovement.heldSealedJournalCount,0);
     assert.equal(closeAfter.counts.unpostedPayments,0);assert.equal(closeAfter.periodCloseAuthorized,false);
     assert.ok(closeAfter.blockers.includes('FINANCIAL_CLOSE_NOT_AUTHORIZED'));assert.equal(closeAfter.fullLedgerComplete,false);
     assert.deepEqual(await wire('close/review',closeActor,{...closeCmd,expectedReviewPin:closeAfter.reviewPin}),closeAfter);
@@ -571,7 +575,15 @@ export async function run() {
     await wire('reviews/tax',taxReader,{...taxCommand,projectId:b.id},403);
     await wire('reviews/tax',taxReader,{...taxCommand,rows:[{...taxCommand.rows[0],sourceId:arInvoice.id,sourceKind:'CLIENT_INVOICE',treatment:'VAT_OUTPUT'}]},403);
     await wire('reviews/tax',taxReader,{...taxCommand,filingAuthorized:true},422);
+    const whtExtra={sourceId:receiptPayment.id,sourceKind:'PAYMENT',treatment:'WHT_INBOUND',documentReference:'Disposable inbound WHT voucher',documentDate:'2026-01-03',recordedAmount:'6.02',proposedTaxBase:'6.02',proposedTaxAmount:'0.01'};
+    const whtBatch={...taxCommand,rows:[taxCommand.rows[1],whtExtra]};
+    const whtReview=await wire('reviews/tax',taxReader,whtBatch);
+    assert.deepEqual(whtReview.proposedTotals,{VAT_INPUT:'0.00',VAT_OUTPUT:'0.00',WHT_OUTBOUND:'0.21',WHT_INBOUND:'0.01'});
+    assert.deepEqual(await wire('reviews/tax',taxReader,{...whtBatch,rows:[...whtBatch.rows].reverse(),expectedReviewPin:whtReview.reviewPin}),whtReview);
+    await wire('reviews/tax',taxReader,{...whtBatch,rows:[whtExtra,whtExtra]},422);
+    await wire('reviews/tax',taxReader,{...whtBatch,rows:[taxCommand.rows[1],{...whtExtra,treatment:'WHT_OUTBOUND'}]},403);
     console.log('ACC05_OPERATIONAL_STATUTORY_REVIEW_NATIVE_PASS');
+    console.log('ACC05_MULTI_DIRECTION_WHT_ALLOCATION_REVIEW_NATIVE_PASS');
 
     const assetReader=await actor(company,'assetreview','FINANCE_MANAGER',[OPERATIONAL_ASSET_REVIEW,assetView],[a]);
     const feb=await db.glPeriod.create({data:{companyId:company.id,startDate:new Date('2026-02-01'),endDate:new Date('2026-02-28')}});
@@ -589,6 +601,19 @@ export async function run() {
     await wire('reviews/asset',assetReader,{...assetCommand,expectedReviewPin:'0'.repeat(64)},409);
     await wire('reviews/asset',assetReader,{...assetCommand,rows:[{...assetCommand.rows[0],proposedDepreciation:'0.03'}]},403);
     await wire('reviews/asset',assetReader,{...assetCommand,projectId:b.id},403);
+
+    const tool2=await equipment.createEquipment({auth:jai.auth},{equipmentTypeId:type.id,equipmentCode:'CG00002',equipmentName:'Disposable second asset',operationalStatus:'AVAILABLE'});
+    await equipment.assign({auth:jai.auth},tool2.id,{projectId:a.id,assignedFrom:new Date('2026-01-01')});
+    const reg2=await register.set({auth:jai.auth},tool2.id,{...initial,acquisitionValueTHB:'50.03',evidenceReference:'Disposable second register',reason:'Disposable second asset register'});
+    const assetExtra={equipmentId:tool2.id,registerVersionId:reg2.id,recordedCost:'50.03',proposedResidual:'0.01',declaredPriorDepreciation:'1.00',proposedDepreciation:'0.02',basisReference:'Disposable second explicit basis',debitAccountId:debit.id,creditAccountId:credit.id};
+    const assetBatch={...assetCommand,rows:[...assetCommand.rows,assetExtra]};
+    const assetBatchReview=await wire('reviews/asset',assetReader,assetBatch);
+    assert.deepEqual(assetBatchReview.totals,{debit:'0.04',credit:'0.04'});
+    assert.equal(assetBatchReview.rows.length,2);assert.equal(assetBatchReview.lines.length,4);
+    assert.deepEqual(await wire('reviews/asset',assetReader,{...assetBatch,rows:[...assetBatch.rows].reverse(),expectedReviewPin:assetBatchReview.reviewPin}),assetBatchReview);
+    await wire('reviews/asset',assetReader,{...assetBatch,rows:[assetExtra,assetExtra]},422);
+    await wire('reviews/asset',assetReader,{...assetBatch,rows:[...assetCommand.rows,{...assetExtra,registerVersionId:third.id}]},403);
+    console.log('ACC06_MULTI_ASSET_BALANCED_PROPOSAL_NATIVE_PASS');
 
     const payrollReader=await actor(company,'payrollreview','SYN_PAYROLL_REVIEW',[OPERATIONAL_PAYROLL_REVIEW,'hr.employment.view','projects.access_all'],[]);
     const grant=await db.hrCompanyAccess.create({data:{companyId:company.id,userId:payrollReader.user.id,category:'employment',reasonCode:'OWNER_APPROVED_SCOPE',updatedByUserId:splitChecker.user.id}});
@@ -625,6 +650,19 @@ export async function run() {
     await wire('reviews/payroll',payrollReader,{...payrollCommand,net:'100.00'},403);
     await wire('reviews/payroll',taxReader,payrollCommand,403);
     await wire('reviews/payroll',payrollReader,{...payrollCommand,companyId:foreign.id},403);
+    assert.equal(payroll.coverage.fullWindowRecords,1);assert.equal(payroll.coverage.matchedFullWindowSources,1);assert.equal(payroll.coverage.fullWindowRecordsWithoutMatchingSource,0);
+    const unmatched=await db.$transaction(async tx=>{
+      const h=await tx.hrEmployment.create({data:{companyId:company.id,employeeId:splitChecker.user.employeeId,currentVersion:0}});
+      await tx.hrEmploymentRevision.create({data:{companyId:company.id,employmentId:h.id,version:1,payBasis:'MONTHLY',employmentForm:'PERMANENT',siteKind:'SITE',projectId:a.id,startDate:month,ciphertext:'disposable opaque unmatched employment',actorUserId:splitChecker.user.id}});
+      return tx.hrEmployment.update({where:{id:h.id},data:{currentVersion:1}});
+    });
+    const payrollGap=await wire('reviews/payroll',payrollReader,payrollCommand);
+    assert.equal(payrollGap.coverage.fullWindowRecords,2);assert.equal(payrollGap.coverage.matchedFullWindowSources,1);assert.equal(payrollGap.coverage.fullWindowRecordsWithoutMatchingSource,1);
+    assert.equal(payrollGap.payrollPopulationComplete,false);assert.equal(payrollGap.coverage.payrollEligibilityVerified,false);
+    for(const deniedValue of [unmatched.id,splitChecker.user.employeeId,'disposable opaque unmatched employment'])assert.ok(!JSON.stringify(payrollGap).includes(deniedValue));
+    await wire('reviews/payroll',payrollReader,{...payrollCommand,expectedReviewPin:payroll.reviewPin},409);
+    assert.deepEqual(await wire('reviews/payroll',payrollReader,{...payrollCommand,expectedReviewPin:payrollGap.reviewPin}),payrollGap);
+    console.log('ACC07_INDEPENDENT_CURRENT_EMPLOYMENT_COVERAGE_NATIVE_PASS');
     const financeEvidenceActor=await actor(company,'closefinancial','SYN_CLOSE_FINANCIAL_REVIEW',[OPERATIONAL_CLOSE_REVIEW,OPERATIONAL_PAYMENT_HANDOFF_VIEW,'projects.access_all','finance.payment.view','finance.ap.view','finance.ar.view',apView,'finance.client_invoice.view',OPERATIONAL_TAX_REVIEW,OPERATIONAL_ASSET_REVIEW,assetView,OPERATIONAL_PAYROLL_REVIEW,'hr.employment.view'],[]);
     // The real asset adapter requires FINANCE_MANAGER/PROCUREMENT_OFFICER in addition to permissions.
     // Reuse the existing disposable Finance Manager role only for this user; do not broaden grants.
@@ -633,7 +671,7 @@ export async function run() {
     await db.hrCompanyAccess.create({data:{companyId:company.id,userId:financeEvidenceActor.user.id,category:'employment',reasonCode:'OWNER_APPROVED_SCOPE',updatedByUserId:splitChecker.user.id}});
     assert.equal((await wire('reviews/asset',financeEvidenceActor,assetCommand)).reviewPin,assetProposal.reviewPin);
     await runOperationalRuleBrowser({apiOrigin:'http://127.0.0.1:'+heldApi.getHttpServer().address().port,scope:wireScope,viewer:readActor,
-      financialReview:{actor:financeEvidenceActor,january:period.id,february:feb.id,wht:taxCommand.rows[1],asset:assetCommand,payroll:payrollCommand}});
+      financialReview:{actor:financeEvidenceActor,january:period.id,february:feb.id,wht:taxCommand.rows[1],whtExtra,asset:assetBatch,payroll:payrollCommand}});
     await db.glPeriod.update({where:{id:feb.id},data:{closedAt:new Date()}});
     await wire('reviews/asset',assetReader,{...assetCommand,expectedReviewPin:assetProposal.reviewPin},403);
     console.log('ACC06_OPERATIONAL_ASSET_REVIEW_NATIVE_PASS');
@@ -822,6 +860,9 @@ export async function run() {
     const vatJournal=await db.glJournal.findUniqueOrThrow({where:{id:postedVAT.journalId},include:{lines:{orderBy:{lineNo:'asc'}}}});
     assert.deepEqual(vatJournal.lines.map(l=>[l.accountId,l.projectId,l.side,l.amountSatang]),[[credit.id,a.id,'DEBIT',10001n],[debit.id,a.id,'CREDIT',10603n],[inputVAT.id,a.id,'DEBIT',602n]]);
     const vatClose=await wire('close/review',closeActor,{companyId:company.id,periodId:april.id,expectedReviewPin:null});
+    assert.equal(vatClose.ledgerMovement.journalCount,1);assert.equal(vatClose.ledgerMovement.admittedLineCount,3);
+    assert.equal(vatClose.ledgerMovement.totalDebit,'106.03');assert.equal(vatClose.ledgerMovement.totalCredit,'106.03');
+    assert.deepEqual(vatClose.ledgerMovement.rows.filter(x=>x.accountId===inputVAT.id).map(x=>[x.invoiceDebit,x.invoiceCredit,x.paymentDebit]),[['6.02','0.00','0.00']]);
     assert.equal(vatClose.invoiceMovement.ap,'106.03');assert.equal(vatClose.invoiceMovement.vatInput,'6.02');assert.equal(vatClose.invoiceMovement.postedVATInput,1);assert.equal(vatClose.invoiceMovement.vatOutput,'0.00');
     assert.equal(vatClose.periodCloseAuthorized,false);await wire('close/review',closeActor,{companyId:company.id,periodId:april.id,expectedReviewPin:vatBefore.reviewPin},409);
     await db.glPeriod.update({where:{id:april.id},data:{closedAt:new Date()}});
@@ -856,7 +897,8 @@ export async function run() {
     const bVATClose=await wire('close/review',closeActor,{companyId:company.id,periodId:issuancePeriod.id,expectedReviewPin:null});
     assert.equal(bVATClose.invoiceMovement.ar,'275.16');assert.equal(bVATClose.invoiceMovement.vatOutput,'7.08');assert.equal(bVATClose.invoiceMovement.postedVATOutput,1);assert.equal(bVATClose.invoiceMovement.vatInput,'0.00');
     assert.equal(bVATClose.fullLedgerComplete,false);assert.equal(await db.glJournal.count(),8);assert.equal(await db.auditLog.count({where:{entityType:'GL_OPERATIONAL_INVOICE'}}),5);
-    console.log('ACC05_PROTECTED_AR_VAT_ALLOCATION_NATIVE_PASS');console.log('ACC08_PROTECTED_VAT_MOVEMENT_RECONCILIATION_NATIVE_PASS');
+    assert.equal(bVATClose.ledgerMovement.rows.find(x=>x.accountId===outputVAT.id).invoiceCredit,'7.08');
+    console.log('ACC08_INDEPENDENT_RECORDED_JOURNAL_CENSUS_ACCOUNT_MOVEMENT_NATIVE_PASS');console.log('ACC05_PROTECTED_AR_VAT_ALLOCATION_NATIVE_PASS');console.log('ACC08_PROTECTED_VAT_MOVEMENT_RECONCILIATION_NATIVE_PASS');
 
 
 

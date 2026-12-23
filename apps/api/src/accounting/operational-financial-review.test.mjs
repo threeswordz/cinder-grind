@@ -5,7 +5,7 @@ const hook=registerHooks({resolve(specifier,context,next){
  if(context.parentURL?.endsWith('/operational-financial-review.ts')&&['./operational-gl-policy','./ledger-contract'].includes(specifier))return next(specifier+'.ts',context);
  return next(specifier,context);
 }});
-const {pinTaxReview,reviewTaxEvidence,pinAssetReview,reviewAssetEvidence,pinPayrollReview,reviewPayrollEvidence}=await import('./operational-financial-review.ts');
+const {pinTaxReview,reviewTaxEvidence,pinAssetReview,reviewAssetEvidence,pinPayrollReview,reviewPayrollEvidence,buildPayrollEmploymentCoverage}=await import('./operational-financial-review.ts');
 hook.deregister();
 const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
 const scope={companyId:id(1),projectId:id(2)},sha='a'.repeat(64),hold=/HOLD|INVALID|REVIEW_CHANGED/;
@@ -54,12 +54,25 @@ test('asset changed register and inactive/foreign accounts fail closed',()=>{
 const payroll={companyId:scope.companyId,earnedMonth:'2026-01-01',statementReference:'External aggregate proposal',gross:'90071992547409.93',
  deductions:'0.02',net:'90071992547409.91',employerCharges:'0.01',employerCost:'90071992547409.94',expectedReviewPin:null};
 const custody={sourcePin:sha,sourceCount:2,approvedCount:1,heldCount:1,scheduledPayDate:'2026-02-05'};
+const employee=(n,start='2026-01-01',end=null)=>({id:id(n),companyId:scope.companyId,employeeId:id(n+100),currentVersion:1,revision:{id:id(n+200),companyId:scope.companyId,employmentId:id(n),version:1,startDate:start,endDate:end,projectId:scope.projectId}});
+const e1=employee(10),e2=employee(11),e3=employee(12,'2026-01-15'),e4=employee(13,'2026-02-01'),e5={...employee(14),currentVersion:0,revision:null};
+const selected=[{employeeId:e1.employeeId,employmentRevisionId:e1.revision.id},{employeeId:e3.employeeId,employmentRevisionId:e3.revision.id}];
+const coverage=buildPayrollEmploymentCoverage(scope.companyId,payroll.earnedMonth,'2026-01-31',[e1,e2,e3,e4,e5],selected);
 test('payroll control retains aggregate arithmetic, custody holds, and no payable or employee data',()=>{
- const r=reviewPayrollEvidence(pinPayrollReview(payroll),custody);
+ const r=reviewPayrollEvidence(pinPayrollReview(payroll),custody,coverage);
  assert.equal(r.allSelectedAllowanceApprovalsCorroborated,false);assert.equal(r.suppliedAmountsVerifiedAgainstPayroll,false);assert.equal(r.employeePaymentAuthorized,false);
- assert.deepEqual(reviewPayrollEvidence(pinPayrollReview({...payroll,expectedReviewPin:r.reviewPin}),custody),r);
- assert.throws(()=>reviewPayrollEvidence(pinPayrollReview({...payroll,expectedReviewPin:r.reviewPin}),{...custody,approvedCount:2,heldCount:0}),/REVIEW_CHANGED/);
- assert.throws(()=>reviewPayrollEvidence(pinPayrollReview({...payroll,net:'90071992547409.92'}),custody),hold);
- assert.throws(()=>reviewPayrollEvidence(pinPayrollReview(payroll),{...custody,heldCount:0}),hold);
+ assert.deepEqual(reviewPayrollEvidence(pinPayrollReview({...payroll,expectedReviewPin:r.reviewPin}),custody,coverage),r);
+ assert.throws(()=>reviewPayrollEvidence(pinPayrollReview({...payroll,expectedReviewPin:r.reviewPin}),{...custody,approvedCount:2,heldCount:0},coverage),/REVIEW_CHANGED/);
+ assert.throws(()=>reviewPayrollEvidence(pinPayrollReview({...payroll,net:'90071992547409.92'}),custody,coverage),hold);
+ assert.throws(()=>reviewPayrollEvidence(pinPayrollReview(payroll),{...custody,heldCount:0},coverage),hold);
  assert.throws(()=>pinPayrollReview({...payroll,employeeId:id(5)}),hold);
+});
+
+test('independent current employment coverage identifies unmatched and partial records without inferring payroll eligibility',()=>{
+ assert.equal(coverage.recordedEmploymentCount,5);assert.equal(coverage.fullWindowRecords,2);assert.equal(coverage.fullWindowRecordsWithoutMatchingSource,1);assert.equal(coverage.partialWindowRecords,1);assert.equal(coverage.outsideWindowRecords,1);assert.equal(coverage.missingCurrentRevisionRecords,1);assert.equal(coverage.selectedSourcesOutsideMatchingFullWindow,1);assert.equal(coverage.payrollEligibilityVerified,false);
+ assert.ok(!JSON.stringify(coverage).includes(e1.employeeId));
+ const r=reviewPayrollEvidence(pinPayrollReview(payroll),custody,coverage);
+ const fresh=buildPayrollEmploymentCoverage(scope.companyId,payroll.earnedMonth,'2026-01-31',[e1,e3,e4,e5],selected);
+ assert.throws(()=>reviewPayrollEvidence(pinPayrollReview({...payroll,expectedReviewPin:r.reviewPin}),custody,fresh),/REVIEW_CHANGED/);
+ for(const records of [[e1,e1,e3],[e1,{...e3,companyId:id(99)}],[e1,{...e3,currentVersion:2}],[e1]])assert.throws(()=>buildPayrollEmploymentCoverage(scope.companyId,payroll.earnedMonth,'2026-01-31',records,selected),hold);
 });

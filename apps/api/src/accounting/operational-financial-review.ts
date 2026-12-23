@@ -96,16 +96,45 @@ export function pinPayrollReview(raw:unknown){
  return {companyId:id(v.companyId),earnedMonth,statementReference:text(v.statementReference),gross:amount(v.gross),deductions:amount(v.deductions),
   net:amount(v.net),employerCharges:amount(v.employerCharges),employerCost:amount(v.employerCost),expectedReviewPin:pinExpected(v.expectedReviewPin)};
 }
-export function reviewPayrollEvidence(cmd:ReturnType<typeof pinPayrollReview>,custody:{sourcePin:string;sourceCount:number;approvedCount:number;heldCount:number;scheduledPayDate:string}){
+type CurrentEmployment={id:string;companyId:string;employeeId:string;currentVersion:number;revision:null|{id:string;companyId:string;employmentId:string;version:number;startDate:string;endDate:string|null;projectId:string|null}};
+type SelectedAllowance={employeeId:string;employmentRevisionId:string};
+/** Independent current-record coverage, not an employee payroll eligibility
+ * census or permission to calculate wages. Never return employee IDs, dates
+ * or private salary contents; the proof binds the factual metadata only. */
+export function buildPayrollEmploymentCoverage(companyId:string,earnedMonth:string,through:string,records:readonly CurrentEmployment[],selected:readonly SelectedAllowance[]){
+ if(!postingUuid(companyId)||!postingDate(earnedMonth)||!earnedMonth.endsWith('-01')||!postingDate(through)||through.slice(0,7)!==earnedMonth.slice(0,7)||through<earnedMonth||records.length>1000||selected.length>1000)return financialHold();
+ const selectedByEmployee=new Map<string,string>();
+ for(const a of selected){if(!postingUuid(a.employeeId)||!postingUuid(a.employmentRevisionId)||selectedByEmployee.has(a.employeeId))return financialHold();selectedByEmployee.set(a.employeeId,a.employmentRevisionId);}
+ const employees=new Set<string>(),ids=new Set<string>(),seenSelected=new Set<string>(),facts:unknown[]=[];
+ let fullWindowRecords=0,partialWindowRecords=0,outsideWindowRecords=0,missingCurrentRevisionRecords=0,matchedFullWindowSources=0;
+ for(const e of [...records].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)){
+  if(!postingUuid(e.id)||!postingUuid(e.employeeId)||e.companyId!==companyId||ids.has(e.id)||employees.has(e.employeeId)||!Number.isSafeInteger(e.currentVersion)||e.currentVersion<0)return financialHold();
+  ids.add(e.id);employees.add(e.employeeId);const r=e.revision,source=selectedByEmployee.get(e.employeeId);if(source)seenSelected.add(e.employeeId);
+  if(!r){if(e.currentVersion!==0||source)return financialHold();missingCurrentRevisionRecords++;facts.push([e.id,e.employeeId,0,null]);continue;}
+  if(!postingUuid(r.id)||r.companyId!==companyId||r.employmentId!==e.id||r.version!==e.currentVersion||r.version<1||!postingDate(r.startDate)||(r.endDate!==null&&(!postingDate(r.endDate)||r.endDate<r.startDate))||(r.projectId!==null&&!postingUuid(r.projectId)))return financialHold();
+  if(r.startDate<=earnedMonth&&(r.endDate===null||r.endDate>=through)){fullWindowRecords++;if(source===r.id)matchedFullWindowSources++;}
+  else if(r.startDate<=through&&(r.endDate===null||r.endDate>=earnedMonth))partialWindowRecords++;
+  else outsideWindowRecords++;
+  facts.push([e.id,e.employeeId,e.currentVersion,r.id,r.startDate,r.endDate,r.projectId,source??null]);
+ }
+ if(seenSelected.size!==selected.length)return financialHold();
+ return {basis:'CURRENT_RECORDED_EMPLOYMENT_WINDOW_ONLY' as const,coveragePin:financialPin(['ACC07_CURRENT_EMPLOYMENT_WINDOW_V1',companyId,earnedMonth,through,facts]),
+  recordedEmploymentCount:records.length,fullWindowRecords,partialWindowRecords,outsideWindowRecords,missingCurrentRevisionRecords,selectedSourceCount:selected.length,
+  matchedFullWindowSources,fullWindowRecordsWithoutMatchingSource:fullWindowRecords-matchedFullWindowSources,selectedSourcesOutsideMatchingFullWindow:selected.length-matchedFullWindowSources,
+  payrollEligibilityVerified:false as const};
+}
+export function reviewPayrollEvidence(cmd:ReturnType<typeof pinPayrollReview>,custody:{sourcePin:string;sourceCount:number;approvedCount:number;heldCount:number;scheduledPayDate:string},coverage:ReturnType<typeof buildPayrollEmploymentCoverage>){
+
  if(!hex(custody.sourcePin)||!postingDate(custody.scheduledPayDate)||!Number.isSafeInteger(custody.sourceCount)||custody.sourceCount<1||
    !Number.isSafeInteger(custody.approvedCount)||!Number.isSafeInteger(custody.heldCount)||custody.approvedCount<0||custody.heldCount<0||
    custody.approvedCount+custody.heldCount!==custody.sourceCount||minor(cmd.gross)<=0n||
    minor(cmd.deductions)+minor(cmd.net)!==minor(cmd.gross)||minor(cmd.gross)+minor(cmd.employerCharges)!==minor(cmd.employerCost))return financialHold();
+ if(!hex(coverage.coveragePin)||coverage.basis!=='CURRENT_RECORDED_EMPLOYMENT_WINDOW_ONLY'||coverage.payrollEligibilityVerified!==false||coverage.selectedSourceCount!==custody.sourceCount)return financialHold();
  const {expectedReviewPin,...statement}=cmd;
- const reviewPin=financialPin(['ACC07_AGGREGATE_PAYROLL_CONTROL_V1',statement,custody]);
+ const reviewPin=financialPin(['ACC07_AGGREGATE_PAYROLL_CONTROL_V2',statement,custody,coverage]);
  verifyFinancialPin(expectedReviewPin,reviewPin);
  return {state:'PAYROLL_STATEMENT_CONTROL_REVIEW_ONLY' as const,companyId:cmd.companyId,earnedMonth:cmd.earnedMonth,
-  statement,custody,reviewPin,allSelectedAllowanceApprovalsCorroborated:custody.heldCount===0,payrollPopulationComplete:false,
+  statement,custody,coverage,reviewPin,allSelectedAllowanceApprovalsCorroborated:custody.heldCount===0,payrollPopulationComplete:false,
   suppliedAmountsVerifiedAgainstPayroll:false,payrollCalculated:false,employeePaymentAuthorized:false,...financialFlags};
 }
 export function verifyFinancialPin(expected:string|null,actual:string){

@@ -107,19 +107,23 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
    await call(kind,{...scope,userId:actor.user.id},actor.auth.permissions,actor.credentials.csrfToken);
   }
   if(financialReview){
-   const {actor,january,february,wht,asset,payroll}=financialReview;
+   const {actor,january,february,wht,whtExtra,asset,payroll}=financialReview;
    await mountReview('mountClose',actor);await field('GL period ID',january);await button('Review period evidence');await seen('Statutory, asset and payroll close evidence');
    for(const [label,value] of [['WHT project ID',scope.projectId],['WHT approved payment ID',wht.sourceId],['WHT declared document reference',wht.documentReference],['WHT document date',wht.documentDate],['WHT recorded payment (THB)',wht.recordedAmount],['WHT declared base (THB)',wht.proposedTaxBase],['WHT declared amount (THB)',wht.proposedTaxAmount]])await field(label,value);
-   await button('Review WHT allocation');await seen('Declared WHT_OUTBOUND · THB '+wht.proposedTaxAmount);await button('Recheck WHT allocation');await seen('WHT allocation exact evidence rechecked');
+   await button('Add WHT allocation source');await select('WHT direction 2','Inbound receipt');
+   for(const [label,value] of [['WHT approved payment ID',whtExtra.sourceId],['WHT declared document reference',whtExtra.documentReference],['WHT document date',whtExtra.documentDate],['WHT recorded payment (THB)',whtExtra.recordedAmount],['WHT declared base (THB)',whtExtra.proposedTaxBase],['WHT declared amount (THB)',whtExtra.proposedTaxAmount]])await field(label+' 2',value);
+   await button('Review WHT allocation');await seen('Declared WHT outbound THB 0.21 · Inbound THB 0.01 · Reviewed payments 2');await button('Recheck WHT allocation');await seen('WHT allocation exact evidence rechecked');
    for(const [label,value] of [['Payroll earned month (YYYY-MM-01)',payroll.earnedMonth],['Payroll aggregate statement reference',payroll.statementReference],['Payroll declared gross (THB)',payroll.gross],['Payroll declared deductions (THB)',payroll.deductions],['Payroll declared net (THB)',payroll.net],['Payroll declared employer charges (THB)',payroll.employerCharges],['Payroll declared employer cost (THB)',payroll.employerCost]])await field(label,value);
-   await button('Review payroll aggregate');await seen('Declared employer cost THB '+payroll.employerCost+' · Allowance approvals 1/1');await button('Recheck payroll aggregate');await seen('payroll aggregate exact evidence rechecked');
+   await button('Review payroll aggregate');await seen('Declared employer cost THB '+payroll.employerCost+' · Allowance approvals 1/1');await seen('Recorded full-month employment records 2 · Matching allowance sources 1 · Without matching source 1');await button('Recheck payroll aggregate');await seen('payroll aggregate exact evidence rechecked');
    await seen('Financial close is not authorized');
    await field('GL period ID',february);await button('Review period evidence');await seen('Statutory, asset and payroll close evidence');
    for(const [label,value] of [['Asset project ID',scope.projectId],['Asset proposed posting date',asset.proposedPostingDate],['Asset equipment ID',asset.rows[0].equipmentId],['Asset register version ID',asset.rows[0].registerVersionId],['Asset recorded cost (THB)',asset.rows[0].recordedCost],['Asset declared residual (THB)',asset.rows[0].proposedResidual],['Asset declared prior depreciation (THB)',asset.rows[0].declaredPriorDepreciation],['Asset proposed depreciation (THB)',asset.rows[0].proposedDepreciation],['Asset proposed basis reference',asset.rows[0].basisReference],['Asset debit account ID',asset.rows[0].debitAccountId],['Asset credit account ID',asset.rows[0].creditAccountId]])await field(label,value);
-   await button('Review asset depreciation');await seen('Remaining basis THB 0.00');await button('Recheck asset depreciation');await seen('asset depreciation exact evidence rechecked');await seen('Financial close is not authorized');
-   for(const route of ['tax','asset','payroll']){const calls=(await call('commands')).filter(x=>x.route.endsWith('/reviews/'+route));assert.equal(calls.length,2);assert.ok(calls.every(x=>x.status===200));assert.equal(calls[0].body.expectedReviewPin,null);assert.match(calls[1].body.expectedReviewPin,/^[a-f0-9]{64}$/);assert.deepEqual({...calls[1].body,expectedReviewPin:null},calls[0].body);}
+   await button('Add asset depreciation source');
+   for(const [label,value] of [['Asset equipment ID',asset.rows[1].equipmentId],['Asset register version ID',asset.rows[1].registerVersionId],['Asset recorded cost (THB)',asset.rows[1].recordedCost],['Asset declared residual (THB)',asset.rows[1].proposedResidual],['Asset declared prior depreciation (THB)',asset.rows[1].declaredPriorDepreciation],['Asset proposed depreciation (THB)',asset.rows[1].proposedDepreciation],['Asset proposed basis reference',asset.rows[1].basisReference],['Asset debit account ID',asset.rows[1].debitAccountId],['Asset credit account ID',asset.rows[1].creditAccountId]])await field(label+' 2',value);
+   await button('Review asset depreciation');await seen('Proposed total depreciation THB 0.04 · Reviewed assets 2');await seen('Remaining basis THB 0.00');await button('Recheck asset depreciation');await seen('asset depreciation exact evidence rechecked');await seen('Financial close is not authorized');
+   for(const route of ['tax','asset','payroll']){const calls=(await call('commands')).filter(x=>x.route.endsWith('/reviews/'+route));assert.equal(calls.length,2);assert.ok(calls.every(x=>x.status===200));if(route!=='payroll')assert.equal(calls[0].body.rows.length,2);assert.equal(calls[0].body.expectedReviewPin,null);assert.match(calls[1].body.expectedReviewPin,/^[a-f0-9]{64}$/);assert.deepEqual({...calls[1].body,expectedReviewPin:null},calls[0].body);}
    await mountReview('mountClose',viewer);await until(async()=>!(await call('text')),'Unauthorized close actor retained financial evidence');
-   console.log('ACC05_WHT_ACC06_ASSET_ACC07_PAYROLL_ACC08_HELD_CLOSE_BROWSER_HTTP_PG_PASS');return {};
+   console.log('ACC05_WHT_ACC06_ASSET_ACC07_PAYROLL_ACC08_HELD_CLOSE_BROWSER_HTTP_PG_PASS');console.log('ACC05_06_MULTI_SOURCE_ACC07_COVERAGE_BROWSER_HTTP_PG_PASS');return {};
   }
   if(vatRuleReview){
    const {proposal,reference,expectedPin}=vatRuleReview;
@@ -174,6 +178,7 @@ export async function runOperationalRuleBrowser({apiOrigin,scope,accounts,maker,
    console.log('ACC05_OPERATIONAL_DECLARED_VAT_REVIEW_BROWSER_HTTP_PG_PASS');
    await mountReview('mountClose',closeActor);await seen('Period-close evidence review');
    await field('GL period ID',closePeriodId);await button('Review period evidence');
+   await seen('Recorded journal census and admitted account movements');await seen('Admitted ledger debit / credit (THB): '+total+' / '+total);
    await seen('Posted AP invoices: 1 · THB '+total);await seen('Invoice movement debits / credits (THB): '+total+' / '+total);await seen('Invoice posting completeness is unverified');
    await seen('Company-wide invoice candidate census');await seen('Awaiting source, account and tax validation');await seen('Invoice: '+taxSelection.invoiceId);
    await click('checkbox','Show only unposted or legacy invoice candidates');await seen('Invoice: '+selection.invoiceId);await seen('Protected journal in selected period');

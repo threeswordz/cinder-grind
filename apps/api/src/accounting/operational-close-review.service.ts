@@ -5,6 +5,7 @@ import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
 import {PAYMENT_POSTING_SOURCE} from './operational-gl-policy';
 import {readInvoiceCensus} from './operational-invoice-census.service';
 import {closeReviewContent} from './close-review-content';
+import {attachOperationalLedgerMovement,reconcileLedgerCensus,type LedgerCensusGroup} from './operational-ledger-census';
 import {buildOperationalCloseReview,closeCommand,closeReviewHold as hold,OPERATIONAL_CLOSE_REVIEW} from './operational-close-review';
 import {OPERATIONAL_PAYMENT_HANDOFF_VIEW,readOperationalPaymentHandoffInSnapshot} from './operational-payment-handoff.service';
 const date=(d:Date)=>d.toISOString().slice(0,10);
@@ -65,7 +66,24 @@ export class OperationalCloseReviewService{
    // Independently enumerate all candidate invoice sources, not just journals.
    // No source dates are assumed for unposted or legacy candidates.
    const {census,members}=await readInvoiceCensus(tx,a,this.access,period.id,accountIds);
-   const result=buildOperationalCloseReview({companyId:a.companyId,periodId:period.id,from:date(period.startDate),through:date(period.endDate),closedAt:stamp(period.closedAt)},payments,facts,handoffs,unposted,proof,members,census);
+   const scope={companyId:a.companyId,periodId:period.id,from:date(period.startDate),through:date(period.endDate),closedAt:stamp(period.closedAt)};
+   // The independent census includes every journal assigned to this period OR
+   // with a posting date within it. A wrong-period record cannot disappear.
+   // Join by journal identity (not caller-supplied line Company); the existing
+   // content validation independently checks physical line Company and account.
+   const groups=await tx.$queryRaw<LedgerCensusGroup[]>`
+    SELECT j.id::text AS "journalId",j.company_id::text AS "companyId",j.period_id::text AS "periodId",
+      to_char(j.posting_date,'YYYY-MM-DD') AS "postingDate",j.source_type::text AS "sourceType",
+      (j.sealed_at IS NOT NULL) AS sealed,l.account_id::text AS "accountId",l.side::text AS side,
+      count(l.id)::int AS "lineCount",coalesce(sum(l.amount_satang),0)::text AS "amountSatang"
+    FROM public.gl_journals j LEFT JOIN public.gl_journal_lines l ON l.journal_id=j.id
+    WHERE j.company_id=${a.companyId}::uuid AND
+      (j.period_id=${period.id}::uuid OR j.posting_date BETWEEN ${scope.from}::date AND ${scope.through}::date)
+    GROUP BY j.id,j.company_id,j.period_id,j.posting_date,j.source_type,j.sealed_at,l.account_id,l.side
+    ORDER BY j.id,l.account_id,l.side LIMIT 100001
+   `;
+   const ledger=reconcileLedgerCensus(scope,journals,accounts,groups);
+   const result=attachOperationalLedgerMovement(buildOperationalCloseReview(scope,payments,facts,handoffs,unposted,proof,members,census),ledger);
    if(cmd.expectedReviewPin!==null&&result.reviewPin!==cmd.expectedReviewPin)throw Error('OPERATIONAL_CLOSE_REVIEW_CHANGED');
    return result;
   });
