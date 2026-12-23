@@ -77,6 +77,9 @@ function Inner({scope,port,permissions,financialPort,bankPort,settlementPort}:Pr
     <Typography variant="body2">Debit / credit (THB): {a.debit} / {a.credit}</Typography>
     <Typography variant="body2">Payment debit / credit: {a.paymentDebit} / {a.paymentCredit} · Invoice debit / credit: {a.invoiceDebit} / {a.invoiceCredit}</Typography>
    </Paper>)}
+   <Typography>Recorded draft versions: {review.draftCoverage.selectedVersions} · Superseded: {review.draftCoverage.supersededSelected} · Latest: {review.draftCoverage.latestSelected}</Typography>
+   <Typography>Latest drafts unlinked: {review.draftCoverage.latestUnlinked} · Linked unsealed: {review.draftCoverage.latestUnsealed} · Linked sealed: {review.draftCoverage.latestSealed}</Typography>
+   <Typography variant="caption" sx={{overflowWrap:'anywhere'}}>Recorded draft history pin: {review.draftCoverage.censusPin}</Typography>
    <Typography variant="caption" sx={{overflowWrap:'anywhere'}}>Recorded journal census pin: {review.ledgerMovement.censusPin}</Typography>
    <Alert severity="info">Account movements include corroborated payments and invoices only. Held journals are counted, not admitted. Opening balances, full ledger completeness and approval to close remain unverified.</Alert>
    <Typography variant="subtitle1">Recorded opening and ending movement reconciliation</Typography>
@@ -119,6 +122,7 @@ function Inner({scope,port,permissions,financialPort,bankPort,settlementPort}:Pr
    {rechecked&&<Alert severity="success">Exact evidence rechecked; financial close remains held.</Alert>}
    <Button disabled={busy} onClick={()=>void exportReport('AP_AR_CANDIDATES')}> Export AP/AR candidate CSV</Button>
    <Button disabled={busy} onClick={()=>void exportReport('LEDGER_MOVEMENTS')}> Export admitted ledger movement CSV</Button>
+   <Button disabled={busy} onClick={()=>void exportReport('OPENING_MOVEMENTS')}>Export recorded opening movement CSV</Button>
    <Button disabled={busy} onClick={()=>void exportReport('PAYMENT_DATE_COVERAGE')}> Export payment date coverage CSV</Button>
    {exported&&<Alert severity="success">Exact evidence CSV downloaded; no posting or financial close authorized.</Alert>}
    <Button disabled={busy} onClick={()=>void load(true)}>Recheck exact evidence</Button>

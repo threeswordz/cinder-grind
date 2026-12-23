@@ -6,7 +6,7 @@ import {PAYMENT_POSTING_SOURCE} from './operational-gl-policy';
 import {readInvoiceCensus} from './operational-invoice-census.service';
 import {closeReviewContent} from './close-review-content';
 import {attachOperationalLedgerMovement,reconcileLedgerCensus,type LedgerCensusGroup} from './operational-ledger-census';
-import {reconcileLatestDraftCensus,type LatestDraftFact} from './operational-draft-census';
+import {reconcileDraftHistory,type DraftRevisionFact} from './operational-draft-census';
 import {attachPaymentPeriodCoverage} from './operational-payment-period-coverage';
 import {reconcileRecordedOpening,type HistoricalJournalGroup} from './operational-opening-reconciliation';
 import type {GlPeriod} from '@prisma/client';
@@ -65,7 +65,7 @@ export class OperationalCloseReviewService{
    });
    const result=attachPaymentPeriodCoverage(opening,sources,expectedPayments);
    if(cmd.expectedReviewPin!==null&&result.reviewPin!==cmd.expectedReviewPin)throw Error('OPERATIONAL_CLOSE_REVIEW_CHANGED');
-   return result;
+   return {...result,draftCoverage:selected.draftCoverage};
   });
  }
  private async readPeriod(context:XpAuthorityReadTransaction,period:GlPeriod,expectedPayments:Map<string,readonly string[]>){
@@ -109,18 +109,18 @@ export class OperationalCloseReviewService{
     if(!projectId)return hold();
     handoffs.push(await readOperationalPaymentHandoffInSnapshot(context,this.access,projectId,period.id));
    }
-   const latestDraftFacts=await tx.$queryRaw<LatestDraftFact[]>`
+   const draftFacts=await tx.$queryRaw<DraftRevisionFact[]>`
     SELECT d.id::text AS "draftId",d.company_id::text AS "companyId",d.source_event_key AS "sourceEventKey",
      d.version,d.period_id::text AS "periodId",j.id::text AS "journalId",j.period_id::text AS "journalPeriodId",
-     (j.sealed_at IS NOT NULL) AS sealed
+     (j.sealed_at IS NOT NULL) AS sealed,
+     NOT EXISTS (SELECT 1 FROM public.gl_journal_drafts later WHERE later.company_id=d.company_id AND later.source_event_key=d.source_event_key AND later.version>d.version) AS latest
     FROM public.gl_journal_drafts d LEFT JOIN public.gl_journals j ON j.company_id=d.company_id AND j.draft_revision_id=d.id
-    WHERE d.company_id=${a.companyId}::uuid AND NOT EXISTS (
-     SELECT 1 FROM public.gl_journal_drafts later WHERE later.company_id=d.company_id AND later.source_event_key=d.source_event_key AND later.version>d.version)
+    WHERE d.company_id=${a.companyId}::uuid
     ORDER BY d.id LIMIT 1001
    `;
-   const draftCensus=reconcileLatestDraftCensus(a.companyId,period.id,drafts,latestDraftFacts);
+   const draftCensus=reconcileDraftHistory(a.companyId,period.id,drafts,draftFacts);
    const unposted=draftCensus.unposted;
-   const proof=JSON.stringify([content,draftCensus.pin,accounts.map(x=>[x.id,x.isActive]),drafts.map(d=>[d.id,d.sourceEventKey,d.version,d.periodId,d.ruleRevisionId,date(d.postingDate),d.journal?.id??null,stamp(d.journal?.sealedAt??null)]),
+   const proof=JSON.stringify([content,draftCensus,accounts.map(x=>[x.id,x.isActive]),drafts.map(d=>[d.id,d.sourceEventKey,d.version,d.periodId,d.ruleRevisionId,date(d.postingDate),d.journal?.id??null,stamp(d.journal?.sealedAt??null)]),
     journals.map(j=>[j.id,j.periodId,j.sourceEventKey,j.sourceType,j.ruleRevisionId,date(j.postingDate),j.actorUserId,j.draftRevisionId,j.reversesJournalId,stamp(j.sealedAt)])]);
    // Independently enumerate all candidate invoice sources, not just journals.
    // No source dates are assumed for unposted or legacy candidates.
@@ -143,6 +143,6 @@ export class OperationalCloseReviewService{
    `;
    const ledger=reconcileLedgerCensus(scope,journals,accounts,groups);
    expectedPayments.set(period.id,payments.map(p=>p.id));
-   return attachOperationalLedgerMovement(buildOperationalCloseReview(scope,payments,facts,handoffs,unposted,proof,members,census),ledger);
+   return {...attachOperationalLedgerMovement(buildOperationalCloseReview(scope,payments,facts,handoffs,unposted,proof,members,census),ledger),draftCoverage:draftCensus};
  }
 }

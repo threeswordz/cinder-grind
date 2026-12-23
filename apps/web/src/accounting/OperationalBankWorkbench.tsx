@@ -1,23 +1,34 @@
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,FormControlLabel,MenuItem,Paper,Stack,TextField,Typography} from '@mui/material';
 import type {CloseScope,CloseReview} from './operational-close-workbench';
+import {fetchAccountingReport,downloadAccountingReport} from './operational-accounting-report';
 import {pinBankCommand,type BankPort,type BankReview} from './operational-bank-workbench';
 export function OperationalBankWorkbench({scope,close,port}:{scope:CloseScope;close:CloseReview;port:BankPort}){
  const [projectId,setProject]=useState(close.projectReviews[0]?.projectId??''),[statementReference,setStatement]=useState(''),[declaredAccountReference,setAccount]=useState('');
  const [openingSatang,setOpening]=useState(''),[closingSatang,setClosing]=useState(''),[bankCsv,setCsv]=useState('id,date,direction,satang,reference');
  const [paymentIds,setPayments]=useState<string[]>([]),[review,setReview]=useState<BankReview|null>(null),[available,setAvailable]=useState<BankReview['payments']>([]);
  const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false),[rechecked,setRechecked]=useState(false);
+ const [exported,setExported]=useState(false);
  const lock=useRef(false),mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
- const change=(fn:()=>void)=>{if(lock.current)return;fn();setReview(null);setRechecked(false);setFailed(false);};
+ const change=(fn:()=>void)=>{if(lock.current)return;fn();setReview(null);setRechecked(false);setFailed(false);setExported(false);};
  const load=async(recheck:boolean)=>{
-  if(lock.current)return;lock.current=true;setBusy(true);setFailed(false);setRechecked(false);
+  if(lock.current)return;lock.current=true;setBusy(true);setFailed(false);setRechecked(false);setExported(false);
   try{
    const cmd=pinBankCommand(scope,close,{projectId,statementReference,declaredAccountReference,openingSatang,closingSatang,bankCsv,paymentIds,expectedReviewPin:recheck?review?.reviewPin??null:null});
    setReview(null);
    const result=await port(scope,close,cmd);
    if(mounted.current){setAvailable(result.payments);setReview(result);setRechecked(recheck);}
   }catch{if(mounted.current){setReview(null);setAvailable([]);setPayments([]);setFailed(true);}}
+  finally{lock.current=false;if(mounted.current)setBusy(false);}
+ };
+ const exportReport=async()=>{
+  if(lock.current||!review)return;lock.current=true;setBusy(true);setFailed(false);setExported(false);
+  try{
+   const cmd=pinBankCommand(scope,close,{projectId,statementReference,declaredAccountReference,openingSatang,closingSatang,bankCsv,paymentIds,expectedReviewPin:review.reviewPin});
+   const file=await fetchAccountingReport(cmd,'BANK_CANDIDATES');
+   if(mounted.current){downloadAccountingReport(file);setExported(true);}
+  }catch{if(mounted.current){setReview(null);setAvailable([]);setPayments([]);setRechecked(false);setFailed(true);}}
   finally{lock.current=false;if(mounted.current)setBusy(false);}
  };
  if(!close.projectReviews.length)return <Alert severity="info">No approved-payment Project handoff in this period. Bank-only evidence and Company-wide bank allocation remain held.</Alert>;
@@ -51,6 +62,8 @@ export function OperationalBankWorkbench({scope,close,port}:{scope:CloseScope;cl
    <Typography variant="caption" sx={{overflowWrap:'anywhere'}}>Statement pin: {review.statementPin}</Typography>
    <Typography variant="caption" sx={{overflowWrap:'anywhere'}}>Candidate review pin: {review.reviewPin}</Typography>
    {rechecked&&<Alert severity="success">Exact bank candidate evidence rechecked; reconciliation remains held.</Alert>}
+   <Button disabled={busy} onClick={()=>void exportReport()}>Export bank candidate reconciliation CSV</Button>
+   {exported&&<Alert severity="success">Exact bank evidence CSV downloaded; actual bank reconciliation remains held.</Alert>}
    <Button disabled={busy} onClick={()=>void load(true)}>Recheck exact bank candidates</Button>
   </Stack>}
  </Stack></Paper>;

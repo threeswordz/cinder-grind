@@ -12,7 +12,7 @@ const opening=l=>({basis:'CORROBORATED_RECORDED_MOVEMENTS_ONLY',cutoff:'2026-01-
 const coverage=n=>({basis:'APPROVED_PAYMENT_DATE_PERIOD_COVERAGE',through:'2026-01-31',coveredCount:n,approvedCount:n,unassignedCount:0,unassignedInbound:'0.00',unassignedOutbound:'0.00',periodCounts:[{periodId:cmd.periodId,approvedCount:n}],rows:[],fullLedgerComplete:false,periodAssignmentAuthorized:false,coveragePin:'f'.repeat(64)});
 const preview={scope:{companyId:scope.companyId,periodId:cmd.periodId,from:'2026-01-01',through:'2026-01-31',closedAt:null},basis:'PAYMENT_AND_CORROBORATED_INVOICE_MOVEMENTS_ONLY',currencyCode:'THB',
  counts:{projects:1,approvedPayments:2,postedPayments:2,unpostedPayments:0,unsupportedPayments:0,paymentJournals:2,invoiceJournals:0,otherJournals:0,unsealedJournals:0,unpostedDrafts:0,atomicBatches:1},
- paymentCoverage:coverage(2),ledgerMovement:ledger('17.03','0.00'),openingReconciliation:opening(ledger('17.03','0.00')),paymentMovement:{inbound:'6.02',outbound:'11.01',totalDebit:'17.03',totalCredit:'17.03'},invoiceMovement:{postedAP:0,postedAR:0,ap:'0.00',ar:'0.00',totalDebit:'0.00',totalCredit:'0.00',postedVATInput:0,postedVATOutput:0,vatInput:'0.00',vatOutput:'0.00',sourceCompletenessVerified:false},invoiceCensus:census,projectReviews:[{projectId:id(4),snapshotPin:'b'.repeat(64),approvedPayments:2,postedPayments:2,atomicBatches:1}],
+ draftCoverage:{basis:"SELECTED_PERIOD_RECORDED_DRAFT_HISTORY",selectedVersions:0,supersededSelected:0,latestSelected:0,latestUnlinked:0,latestUnsealed:0,latestSealed:0,unposted:0,censusPin:"d".repeat(64),fullLedgerComplete:false,postingAuthorized:false},paymentCoverage:coverage(2),ledgerMovement:ledger('17.03','0.00'),openingReconciliation:opening(ledger('17.03','0.00')),paymentMovement:{inbound:'6.02',outbound:'11.01',totalDebit:'17.03',totalCredit:'17.03'},invoiceMovement:{postedAP:0,postedAR:0,ap:'0.00',ar:'0.00',totalDebit:'0.00',totalCredit:'0.00',postedVATInput:0,postedVATOutput:0,vatInput:'0.00',vatOutput:'0.00',sourceCompletenessVerified:false},invoiceCensus:census,projectReviews:[{projectId:id(4),snapshotPin:'b'.repeat(64),approvedPayments:2,postedPayments:2,atomicBatches:1}],
  blockers:['BANK_RECONCILIATION_UNVERIFIED','STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED','OPENING_BALANCES_UNVERIFIED','FINANCIAL_CLOSE_NOT_AUTHORIZED','INVOICE_POSTING_COMPLETENESS_UNVERIFIED'],
  reviewPin:'a'.repeat(64),bankSettlementVerified:false,fullLedgerComplete:false,periodCloseAuthorized:false};
 test('close review capability requires all eight rights; never permits lock',()=>{
@@ -73,4 +73,13 @@ test('payment coverage cannot conceal an approved payment outside the recorded p
  assert.equal(validateCloseReview(cmd,r).paymentCoverage.unassignedCount,1);
  for(const x of [{...gap,unassignedOutbound:'0.02'},{...gap,rows:[{...gap.rows[0],date:'2026-01-02'}]},{...gap,periodAssignmentAuthorized:true},{...gap,approvedCount:2}])assert.throws(()=>validateCloseReview(cmd,{...r,paymentCoverage:x}),/HOLD/);
  assert.throws(()=>validateCloseReview(cmd,{...r,blockers:preview.blockers}),/HOLD/);
+});
+
+test('recorded draft coverage conserves selected versions and outstanding counts, never admits posting',()=>{
+ const draftCoverage={...preview.draftCoverage,selectedVersions:3,supersededSelected:1,latestSelected:2,latestUnlinked:2,unposted:2};
+ const r={...preview,draftCoverage,counts:{...preview.counts,unpostedDrafts:2},blockers:[...preview.blockers,'UNPOSTED_DRAFTS']};
+ assert.equal(validateCloseReview(cmd,r).draftCoverage.latestUnlinked,2);
+ for(const bad of [{...draftCoverage,selectedVersions:2},{...draftCoverage,latestSelected:3},{...draftCoverage,unposted:1},{...draftCoverage,postingAuthorized:true},{...draftCoverage,fullLedgerComplete:true},{...draftCoverage,latestSealed:1}]){
+  assert.throws(()=>validateCloseReview(cmd,{...r,draftCoverage:bad}),/HOLD/);
+ }
 });

@@ -64,3 +64,38 @@ test('report commands require exact pins; CSV metadata, precision, empty scopes 
  const [,header,member]=payment.csv.split('\r\n');assert.match(header,/"PAYMENT"/);assert.match(member,/"ALLOCATION"/);
  assert.equal((member.match(/"0.03"/g)??[]).length,1);assert.match(payment.csv,/NOT_BANK_CLEARED/);
 });
+
+const {reconcileDraftHistory}=await import('./operational-draft-census.ts');
+const {bankReport}=await import('./operational-accounting-report.ts');
+test('full draft history reconciles every selected revision and latest classification across periods',()=>{
+ const other=id(990),d=(n,key,version,periodId,journal=null)=>({id:id(n),companyId:scope.companyId,sourceEventKey:key,version,periodId,journal});
+ const ds=[d(810,'PRIVATE_MOVE',1,scope.periodId),d(811,'PRIVATE_MOVE',2,other),d(812,'PRIVATE_UNLINKED',1,scope.periodId),d(813,'PRIVATE_SEALED',1,scope.periodId,{id:id(816),periodId:scope.periodId,sealedAt:new Date()}),d(814,'PRIVATE_UNSEALED',1,scope.periodId,{id:id(817),periodId:scope.periodId,sealedAt:null})];
+ const facts=ds.map((d,i)=>({draftId:d.id,companyId:d.companyId,sourceEventKey:d.sourceEventKey,version:d.version,periodId:d.periodId,journalId:d.journal?.id??null,journalPeriodId:d.journal?.periodId??null,sealed:!!d.journal?.sealedAt,latest:i!==0}));
+ const r=reconcileDraftHistory(scope.companyId,scope.periodId,ds,facts);
+ assert.deepEqual([r.selectedVersions,r.supersededSelected,r.latestSelected,r.latestUnlinked,r.latestUnsealed,r.latestSealed,r.unposted],[4,1,3,1,1,1,2]);
+ assert.equal(reconcileDraftHistory(scope.companyId,other,ds,facts).unposted,1);
+ assert.equal(r.censusPin,reconcileDraftHistory(scope.companyId,scope.periodId,[...ds].reverse(),[...facts].reverse()).censusPin);
+ assert.ok(!JSON.stringify(r).includes('PRIVATE'));
+ for(const bad of [facts.slice(1),[facts[1],...facts.slice(1)],[{...facts[0],latest:true},...facts.slice(1)],[{...facts[0],periodId:other},...facts.slice(1)],[{...facts[0],version:4},...facts.slice(1)]])assert.throws(()=>reconcileDraftHistory(scope.companyId,scope.periodId,ds,bad),/HOLD/);
+});
+test('bank CSV separates statement and payment populations, signed exact control totals and held flags',()=>{
+ const cmd={companyId:scope.companyId,periodId:scope.periodId,expectedReviewPin:'a'.repeat(64),report:'BANK_CANDIDATES'};
+ assert.equal(reportCommand(cmd,'bank').report,'BANK_CANDIDATES');
+ assert.equal(reportCommand(cmd,true),null);assert.equal(reportCommand({...cmd,expectedReviewPin:null},'bank'),null);
+ const b={scope:{...scope,projectId:id(52)},reviewPin:cmd.expectedReviewPin,statementPin:'b'.repeat(64),handoffPin:'c'.repeat(64),openingSatang:'9007199254740993',closingSatang:'9007199254740990',totals:{statement:{count:1,inflowSatang:'0',outflowSatang:'3',netSatang:'-3'}},bankRows:[{id:'B1',date:scope.from,direction:'OUTBOUND',satang:'3',reference:'=PRIVATE'}],payments:[{paymentId:id(81),date:scope.from,direction:'OUTBOUND',satang:'3',state:'POSTED',selected:true},{paymentId:id(82),date:scope.from,direction:'INBOUND',satang:'2',state:'NOT_POSTED',selected:false}],matches:[{bankId:'B1',paymentId:id(81)}],bankUnresolved:[],paymentUnresolved:[]};
+ const r=bankReport(b);assert.equal(r.rowCount,6);assert.match(r.csv,/"-3"/);assert.match(r.csv,/"9007199254740993"/);assert.match(r.csv,/"NOT_SELECTED"/);assert.match(r.csv,/NOT_ACTUAL_RECONCILIATION/);assert.ok(!r.csv.includes('PRIVATE'));
+ const [, ...rows]=r.csv.trimEnd().split('\r\n');const header=r.csv.split('\r\n')[0].split(',');const field=(line,key)=>line.split(',')[header.indexOf('"'+key+'"')];
+ const statement=rows.find(x=>x.includes('"STATEMENT"')),pay=rows.find(x=>x.includes('"PAYMENT"')&&x.includes(id(81)));
+ assert.equal(field(statement,'statement_amount_satang'),'"3"');assert.equal(field(statement,'payment_amount_satang'),'""');
+ assert.equal(field(pay,'payment_amount_satang'),'"3"');assert.equal(field(pay,'statement_amount_satang'),'""');
+ assert.throws(()=>bankReport({...b,openingSatang:'-1+1'}),/CELL_INVALID/);
+ assert.throws(()=>bankReport({...b,bankRows:[{...b.bankRows[0],id:'=HYPERLINK("bad")'}],matches:[{bankId:'=HYPERLINK("bad")',paymentId:id(81)}]}),/CELL_INVALID/);
+ assert.throws(()=>bankReport({...b,matches:[]}),/ROWS_INVALID/);
+});
+test('opening report distinguishes prior period gross, recorded net opening, selected movement and recorded ending',()=>{
+ const v={priorDebit:'90071992547409.93',priorCredit:'0.00',openingDebit:'90071992547409.93',openingCredit:'0.00',periodDebit:'0.00',periodCredit:'0.01',endingDebit:'90071992547409.92',endingCredit:'0.00'};
+ const openingReconciliation={...v,openingPin:'c'.repeat(64),priorPeriodCount:1,priorJournalCount:1,heldJournalCount:0,unpostedPayments:0,unpostedDrafts:0,openPeriods:0,gapWindows:1,periods:[{periodId:id(90),from:'2025-12-01',through:'2025-12-31',recordedLocked:true,debit:'90071992547409.93',credit:'90071992547409.93',journalCount:1,admittedJournalCount:1,heldJournalCount:0,unpostedPayments:0,unpostedDrafts:0,reviewPin:'d'.repeat(64)}],rows:[{...v,accountId:id(3),accountType:'ASSET',code:'=PRIVATE',name:'Private'}]};
+ const r=closeReport({scope,reviewPin:'a'.repeat(64),openingReconciliation},'OPENING_MOVEMENTS');
+ assert.match(r.csv,/NOT_VERIFIED_OPENING_OR_CLOSING_BALANCES/);assert.match(r.csv,/"90071992547409.92"/);assert.match(r.csv,/"PRIOR_PERIOD_COUNT"/);
+ assert.ok(!r.csv.includes('PRIVATE'));assert.equal(r.rowCount,15);
+});

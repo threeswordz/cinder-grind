@@ -570,7 +570,7 @@ export async function run() {
     const closeExportCmd={...closeCmd,expectedReviewPin:lockedClose.reviewPin};
     const allocationExportCmd={...allocationCmd,expectedReviewPin:allocationReview.reviewPin};
     const exports={};
-    for(const report of ['AP_AR_CANDIDATES','LEDGER_MOVEMENTS','PAYMENT_DATE_COVERAGE']){
+    for(const report of ['AP_AR_CANDIDATES','LEDGER_MOVEMENTS','PAYMENT_DATE_COVERAGE','OPENING_MOVEMENTS']){
       const cmd={...closeExportCmd,report};
       const exported=await wire('close/report/export',closeActor,cmd);
       assert.equal(exported.reviewPin,lockedClose.reviewPin);assert.equal(exported.projectId,null);
@@ -621,6 +621,25 @@ export async function run() {
     await wire('close/bank/review',closeActor,{...bankCmd,expectedHandoffPin:'0'.repeat(64)},409);
     await wire('close/bank/review',closeActor,{...bankCmd,expectedReviewPin:bankReview.reviewPin,statementReference:'Changed statement'},409);
     await wire('close/bank/review',readActor,bankCmd,403);
+    const bankExportCmd={...bankCmd,expectedReviewPin:bankReview.reviewPin,report:'BANK_CANDIDATES'};
+    const bankCsvExport=await wire('close/bank/export',closeActor,bankExportCmd);
+    exports.BANK_CANDIDATES=bankCsvExport;
+    assert.equal(bankCsvExport.projectId,a.id);assert.equal(bankCsvExport.reviewPin,bankReview.reviewPin);assert.equal(bankCsvExport.rowCount,15);
+    assert.match(bankCsvExport.csv,/"-499"/);assert.match(bankCsvExport.csv,/"NO_EXACT_CANDIDATE"/);assert.match(bankCsvExport.csv,/"NOT_SELECTED"/);
+    assert.ok(!bankCsvExport.csv.includes(bankCmd.declaredAccountReference));assert.ok(!bankCsvExport.csv.includes('Disposable bank outbound'));
+    assert.deepEqual(await wire('close/bank/export',closeActor,bankExportCmd),bankCsvExport);
+    await wire('close/bank/export',closeActor,{...bankExportCmd,expectedReviewPin:null},422);
+    await wire('close/bank/export',closeActor,{...bankExportCmd,expectedReviewPin:'0'.repeat(64)},409);
+    await wire('close/bank/export',closeActor,{...bankExportCmd,expectedHandoffPin:'0'.repeat(64)},409);
+    await wire('close/bank/export',closeActor,{...bankExportCmd,paymentIds:[]},409);
+    await wire('close/bank/export',closeActor,{...bankExportCmd,companyId:foreign.id},403);
+    await wire('close/bank/export',closeActor,{...bankExportCmd,projectId:f.id},403);
+    await wire('close/bank/export',readActor,bankExportCmd,403);
+    await wire('close/bank/export',closeActor,{...bankExportCmd,postingAuthorized:true},422);
+    await wire('close/bank/export',closeActor,{...bankExportCmd,report:'PAYMENT_ALLOCATIONS'},422);
+    assert.equal(await db.glJournal.count(),3);
+    console.log('ACC04_EXACT_BANK_CANDIDATE_CSV_NATIVE_PASS');
+
     assert.equal(await db.glJournal.count(),3);
     assert.deepEqual(await wire('close/review',closeActor,{...closeCmd,expectedReviewPin:lockedClose.reviewPin}),lockedClose);
     console.log('ACC04_OPERATIONAL_BANK_STATEMENT_CANDIDATE_CLOSE_NATIVE_PASS');
@@ -888,6 +907,14 @@ export async function run() {
     assert.equal(marchBoth.invoiceMovement.postedAP,2);assert.equal(marchBoth.invoiceMovement.ap,'39.00');
     assert.equal(marchBoth.invoiceCensus.counts.postedSelected,2);assert.equal(marchBoth.invoiceCensus.counts.unpostedAP,marchAfter.invoiceCensus.counts.unpostedAP);
     assert.deepEqual(await wire('close/review',closeActor,{companyId:company.id,periodId:mar.id,expectedReviewPin:marchBoth.reviewPin}),marchBoth);
+    const marchOpeningExportCmd={companyId:company.id,periodId:mar.id,expectedReviewPin:marchBoth.reviewPin,report:'OPENING_MOVEMENTS'};
+    const marchOpeningExport=await wire('close/report/export',closeActor,marchOpeningExportCmd);
+    assert.match(marchOpeningExport.csv,/"PRIOR_PERIOD"/);assert.match(marchOpeningExport.csv,/"PRIOR_PERIOD_COUNT"/);
+    assert.match(marchOpeningExport.csv,/"10.01"/);assert.match(marchOpeningExport.csv,new RegExp(marchBoth.openingReconciliation.openingPin));
+    assert.deepEqual(await wire('close/report/export',closeActor,marchOpeningExportCmd),marchOpeningExport);
+    await wire('close/report/export',closeActor,{...marchOpeningExportCmd,expectedReviewPin:marchBefore.reviewPin},409);
+    console.log('ACC08_EXACT_OPENING_MOVEMENT_CSV_NATIVE_PASS');
+
     console.log('ACC08_OPERATIONAL_INVOICE_CANDIDATE_CENSUS_SHARED_RULE_NATIVE_PASS');
     await db.glPeriod.update({where:{id:mar.id},data:{closedAt:new Date()}});
     assert.equal((await wire('invoices/validate-and-post',invoiceValidator,vCmd)).state,'REPLAYED');
@@ -1042,6 +1069,51 @@ export async function run() {
     const updatedBalanceCsv=await wire('close/allocations/export',closeActor,{...allocationCmd,expectedReviewPin:laterAllocation.reviewPin,report:'AP_AR_CURRENT_BALANCES'});
     assert.notEqual(updatedBalanceCsv.sha256,exports.AP_AR_CURRENT_BALANCES.sha256);
     assert.deepEqual(laterAllocation.outbound,allocationReview.outbound);assert.equal(await db.glJournal.count(),8);
+
+    // The already-established test-only synthetic ledger composition creates
+    // actual immutable non-empty draft history. It is not an operational
+    // accounting admission, a production permission seed, or a new writer.
+    const {SyntheticLedgerService}=require('./dist/accounting/synthetic-ledger.service.js');
+    for(const permissionCode of ['accounting.synthetic.draft','accounting.synthetic.post','accounting.synthetic.mapping'])
+     await db.permission.upsert({where:{permissionCode},update:{},create:{permissionCode,moduleCode:'SYNTHETIC_ACCOUNTING'}});
+    const draftMaker=await actor(company,'draftcensusmaker','SYN_DRAFT_CENSUS_MAKER',['accounting.synthetic.draft','accounting.synthetic.mapping'],[]);
+    const draftChecker=await actor(company,'draftcensuschecker','SYN_DRAFT_CENSUS_CHECKER',['accounting.synthetic.post'],[]);
+    const syntheticRevision=randomUUID();
+    const synthetic=new SyntheticLedgerService(db,app.get(AuditService),{companyId:company.id,ruleRevisionId:syntheticRevision});
+    await synthetic.registerMapping(draftMaker.auth,{ruleCode:'SYNTHETIC-DRAFT-CENSUS',version:1,mapping:{debitAccountIds:[debit.id],creditAccountIds:[credit.id]}});
+    const may=await db.glPeriod.create({data:{companyId:company.id,startDate:new Date('2026-05-01'),endDate:new Date('2026-05-31')}});
+    const june=await db.glPeriod.create({data:{companyId:company.id,startDate:new Date('2026-06-01'),endDate:new Date('2026-06-30')}});
+    const mayCmd={companyId:company.id,periodId:may.id,expectedReviewPin:null},juneCmd={...mayCmd,periodId:june.id};
+    const beforeDrafts=await wire('close/review',closeActor,mayCmd);
+    const draftCommand=(periodId,postingDate,sourceEventKey='SYNTHETIC:'+randomUUID())=>({sourceEventKey,periodId,ruleRevisionId:syntheticRevision,postingDate,lines:[{accountId:debit.id,projectId:null,side:'DEBIT',amount:'9876.54'},{accountId:credit.id,projectId:null,side:'CREDIT',amount:'9876.54'}]});
+    const moving=draftCommand(may.id,'2026-05-03'),stay=draftCommand(may.id,'2026-05-04'),toSeal=draftCommand(may.id,'2026-05-05');
+    const movingId=randomUUID(),stayId=randomUUID(),sealedId=randomUUID(),newId=randomUUID();
+    for(const [draftId,command] of [[movingId,moving],[stayId,stay],[sealedId,toSeal]])await synthetic.saveDraft(draftMaker.auth,{draftId,expectedVersion:0,command});
+    const three=await wire('close/review',closeActor,mayCmd);
+    assert.equal(three.draftCoverage.selectedVersions,3);assert.equal(three.draftCoverage.latestUnlinked,3);assert.equal(three.counts.unpostedDrafts,3);
+    await wire('close/review',closeActor,{...mayCmd,expectedReviewPin:beforeDrafts.reviewPin},409);
+    const sealed=await synthetic.postDraft(draftChecker.auth,sealedId,1);
+    assert.deepEqual(await synthetic.postDraft(draftChecker.auth,sealedId,1),sealed);
+    const sealReview=await wire('close/review',closeActor,mayCmd);
+    assert.equal(sealReview.draftCoverage.latestSealed,1);assert.equal(sealReview.counts.unpostedDrafts,2);
+    assert.equal(sealReview.ledgerMovement.heldSealedJournalCount,1);assert.equal(sealReview.ledgerMovement.admittedJournalCount,0);
+    assert.equal(sealReview.ledgerMovement.totalDebit,'0.00');
+    await synthetic.saveDraft(draftMaker.auth,{draftId:newId,expectedVersion:1,command:draftCommand(june.id,'2026-06-02',moving.sourceEventKey)});
+    await assert.rejects(synthetic.postDraft(draftChecker.auth,movingId,1));
+    const mayReview=await wire('close/review',closeActor,mayCmd),juneReview=await wire('close/review',closeActor,juneCmd);
+    assert.deepEqual([mayReview.draftCoverage.selectedVersions,mayReview.draftCoverage.supersededSelected,mayReview.draftCoverage.latestSelected,mayReview.draftCoverage.latestUnlinked,mayReview.draftCoverage.latestSealed,mayReview.counts.unpostedDrafts],[3,1,2,1,1,1]);
+    assert.equal(juneReview.draftCoverage.selectedVersions,1);assert.equal(juneReview.counts.unpostedDrafts,1);
+    assert.notEqual(mayReview.draftCoverage.censusPin,sealReview.draftCoverage.censusPin);
+    await wire('close/review',closeActor,{...mayCmd,expectedReviewPin:sealReview.reviewPin},409);
+    assert.deepEqual(await wire('close/review',closeActor,{...mayCmd,expectedReviewPin:mayReview.reviewPin}),mayReview);
+    const draftReport=await wire('close/report/export',closeActor,{...mayCmd,expectedReviewPin:mayReview.reviewPin,report:'LEDGER_MOVEMENTS'});
+    assert.match(draftReport.csv,/"DRAFT_COUNT"/);assert.match(draftReport.csv,/"superseded_draft_versions"/);
+    for(const secret of [movingId,stayId,sealedId,newId,sealed.id,moving.sourceEventKey,'9876.54']){
+     assert.ok(!JSON.stringify(mayReview).includes(secret));assert.ok(!draftReport.csv.includes(secret));
+    }
+    assert.equal(await db.glJournalDraft.count(),4);assert.equal(await db.glJournal.count(),9);
+    assert.equal(mayReview.periodCloseAuthorized,false);assert.equal(mayReview.fullLedgerComplete,false);
+    console.log('ACC08_NONEMPTY_RECORD_DRAFT_HISTORY_NATIVE_PASS');
     console.log('ACC08_SETTLEMENT_CURRENT_BALANCE_CROSS_PERIOD_RECHECK_NATIVE_PASS');
     console.log('ACC08_APPROVED_PAYMENT_PERIOD_COVERAGE_NATIVE_PASS');
     console.log('ACC08_RECORDED_OPENING_ROLLFORWARD_CROSS_PERIOD_NATIVE_PASS');console.log('ACC08_INDEPENDENT_RECORDED_JOURNAL_CENSUS_ACCOUNT_MOVEMENT_NATIVE_PASS');console.log('ACC05_PROTECTED_AR_VAT_ALLOCATION_NATIVE_PASS');console.log('ACC08_PROTECTED_VAT_MOVEMENT_RECONCILIATION_NATIVE_PASS');

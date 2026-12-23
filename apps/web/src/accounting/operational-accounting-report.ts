@@ -1,19 +1,21 @@
 import {apiRequest} from '../api/client';
 import type {CloseCommand} from './operational-close-workbench';
+import type {BankCommand} from './operational-bank-workbench';
 import type {SettlementCommand} from './operational-settlement-workbench';
-export type CloseReport='AP_AR_CANDIDATES'|'LEDGER_MOVEMENTS'|'PAYMENT_DATE_COVERAGE';
+export type CloseReport='AP_AR_CANDIDATES'|'LEDGER_MOVEMENTS'|'PAYMENT_DATE_COVERAGE'|'OPENING_MOVEMENTS';
 export type SettlementReport='PAYMENT_ALLOCATIONS'|'AP_AR_CURRENT_BALANCES';
-type Report=CloseReport|SettlementReport;
+export type BankReport='BANK_CANDIDATES';
+type Report=CloseReport|SettlementReport|BankReport;
 const hold=():never=>{throw Error('OPERATIONAL_ACCOUNTING_REPORT_HOLD');};
 const uuid=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
 const hash=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const shape=(v:unknown,keys:readonly string[]):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
-export async function fetchAccountingReport(command:CloseCommand|SettlementCommand,report:Report){
+export async function fetchAccountingReport(command:CloseCommand|SettlementCommand|BankCommand,report:Report){
  const project='projectId' in command?command.projectId:null;
  if(!uuid(command.companyId)||!uuid(command.periodId)||!hash(command.expectedReviewPin)||(project!==null&&(!uuid(project)||!('expectedHandoffPin' in command)||!hash(command.expectedHandoffPin))))return hold();
- const allocation=report==='PAYMENT_ALLOCATIONS'||report==='AP_AR_CURRENT_BALANCES';
- if(allocation!==(project!==null))return hold();
- const endpoint=allocation?'allocations/export':'report/export';
+ const bank=report==='BANK_CANDIDATES',allocation=report==='PAYMENT_ALLOCATIONS'||report==='AP_AR_CURRENT_BALANCES';
+ if((bank||allocation)!==(project!==null)||bank!==('bankCsv' in command))return hold();
+ const endpoint=bank?'bank/export':allocation?'allocations/export':'report/export';
  const raw=await apiRequest<unknown>('/accounting/operational/close/'+endpoint,{method:'POST',cache:'no-store',body:JSON.stringify({...command,report})});
  if(!shape(raw,['data']))return hold();
  const d=raw.data;

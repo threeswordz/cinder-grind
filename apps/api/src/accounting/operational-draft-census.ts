@@ -26,3 +26,27 @@ export function reconcileLatestDraftCensus(companyId:string,periodId:string,draf
  }
  return {unposted,pin:createHash('sha256').update(JSON.stringify(['ACC08_LATEST_DRAFT_CENSUS_V1',companyId,periodId,[...facts].sort((a,b)=>order(a.draftId,b.draftId)).map(tuple)])).digest('hex')};
 }
+
+export type DraftRevisionFact=LatestDraftFact&{latest:boolean};
+/** Reconcile every revision, not just the latest population. SQL calculates
+ * latest across all Company periods; the ORM independently resolves versions.
+ * Only aggregate selected-period states and a proof leave the service. */
+export function reconcileDraftHistory(companyId:string,periodId:string,drafts:readonly Draft[],facts:readonly DraftRevisionFact[]){
+ if(drafts.length!==facts.length||drafts.length>1000)return hold();
+ const byId=new Map(drafts.map(d=>[d.id,d])),seen=new Set<string>();
+ let selectedVersions=0,supersededSelected=0,latestSelected=0,latestUnlinked=0,latestUnsealed=0,latestSealed=0;
+ for(const f of facts){
+  const d=byId.get(f.draftId);
+  if(!d||seen.has(f.draftId)||typeof f.latest!=='boolean'||JSON.stringify(tuple(f))!==JSON.stringify([d.id,d.companyId,d.sourceEventKey,d.version,d.periodId,d.journal?.id??null,d.journal?.periodId??null,!!d.journal?.sealedAt]))return hold();
+  seen.add(f.draftId);
+  if(f.periodId!==periodId)continue;
+  selectedVersions++;
+  if(!f.latest){supersededSelected++;continue;}
+  latestSelected++;
+  if(!f.journalId)latestUnlinked++;else if(f.sealed)latestSealed++;else latestUnsealed++;
+ }
+ const latest=reconcileLatestDraftCensus(companyId,periodId,drafts,facts.filter(f=>f.latest));
+ if(latestUnlinked+latestUnsealed!==latest.unposted||latestSelected!==latestUnlinked+latestUnsealed+latestSealed||selectedVersions!==latestSelected+supersededSelected)return hold();
+ const censusPin=createHash('sha256').update(JSON.stringify(['ACC08_RECORDED_DRAFT_HISTORY_V1',companyId,periodId,latest.pin,[...facts].sort((a,b)=>order(a.draftId,b.draftId)).map(f=>[...tuple(f),f.latest])])).digest('hex');
+ return {unposted:latest.unposted,basis:'SELECTED_PERIOD_RECORDED_DRAFT_HISTORY' as const,selectedVersions,supersededSelected,latestSelected,latestUnlinked,latestUnsealed,latestSealed,censusPin,fullLedgerComplete:false as const,postingAuthorized:false as const};
+}
