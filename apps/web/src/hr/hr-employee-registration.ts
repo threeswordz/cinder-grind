@@ -20,6 +20,8 @@ export function employeeRegistrationErrors(fields: RegistrationFields, requestId
   if(fields.jobTitle.trim().length>150)errors.jobTitle='tooLong';
   required('hiringApprovalReference',200); required('reason',1000);
   if(!uuid.test(requestId))errors.requestId='invalid';
+  // Reject embedded control characters in employee identifiers before submission.
+  if(!errors.employeeCode&&/[\u0000-\u001f\u007f]/.test(fields.employeeCode.trim()))errors.employeeCode='invalid';
   if(!['MONTHLY','DAILY'].includes(fields.payBasis))errors.payBasis='invalid';
   if(!['PROBATION','PERMANENT','FIXED_TERM','TEMPORARY'].includes(fields.employmentForm))errors.employmentForm='invalid';
   if(!['OFFICE','SITE'].includes(fields.siteKind))errors.siteKind='invalid';
