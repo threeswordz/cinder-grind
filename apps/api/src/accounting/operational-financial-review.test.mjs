@@ -14,7 +14,7 @@ const taxRow={sourceId:id(3),sourceKind:'SUPPLIER_INVOICE',treatment:'VAT_INPUT'
 const taxSource={...scope,sourceId:id(3),sourceKind:'SUPPLIER_INVOICE',sourceRevisionId:sha,sourceState:'APPROVED',recordedAmount:taxRow.recordedAmount,currencyCode:'THB',direction:null};
 const tax={...scope,rows:[taxRow],expectedReviewPin:null};
 test('statutory review binds exact recorded amount, document and explicit proposal (no tax rule)',()=>{
- const r=reviewTaxEvidence(pinTaxReview(tax),[taxSource]);assert.equal(r.proposedTotals.VAT_INPUT,'0.01');assert.equal(r.taxDocumentVerified,false);assert.equal(r.filingAuthorized,false);
+ const r=reviewTaxEvidence(pinTaxReview(tax),[taxSource]);assert.equal(r.proposedTotals.VAT_INPUT,'0.01');assert.deepEqual(r.allocationSummary.VAT_INPUT,{sourceCount:1,recordedAmount:taxRow.recordedAmount,declaredBase:taxRow.proposedTaxBase,declaredTax:'0.01'});assert.equal(r.taxDocumentVerified,false);assert.equal(r.filingAuthorized,false);
  assert.deepEqual(reviewTaxEvidence(pinTaxReview({...tax,expectedReviewPin:r.reviewPin}),[taxSource]),r);
  assert.throws(()=>reviewTaxEvidence(pinTaxReview({...tax,expectedReviewPin:r.reviewPin}),[{...taxSource,sourceRevisionId:'b'.repeat(64)}]),/REVIEW_CHANGED/);
  assert.throws(()=>reviewTaxEvidence(pinTaxReview({...tax,rows:[{...taxRow,proposedTaxBase:'1.00'}]}),[taxSource]),hold);
@@ -39,7 +39,7 @@ const assetSource={companyId:scope.companyId,equipmentId:id(3),currentVersionId:
 const accounts=[{id:id(5),companyId:scope.companyId,code:'D',accountType:'EXPENSE',isActive:true},{id:id(6),companyId:scope.companyId,code:'C',accountType:'ASSET',isActive:true}];
 test('asset proposal conserves exact declared remaining basis and balances proposed lines',()=>{
  const r=reviewAssetEvidence(pinAssetReview(asset),[assetSource],sha,accounts);
- assert.equal(r.rows[0].proposedRemainingBasis,'0.00');assert.equal(r.totals.debit,'0.02');assert.equal(r.totals.credit,'0.02');
+ assert.equal(r.rows[0].proposedRemainingBasis,'0.00');assert.deepEqual(r.basisTotals,{recordedCost:assetRow.recordedCost,proposedResidual:assetRow.proposedResidual,declaredPriorDepreciation:assetRow.declaredPriorDepreciation,proposedDepreciation:'0.02',proposedRemainingBasis:'0.00'});assert.equal(r.accountMovements[0].debit,'0.02');assert.equal(r.totals.debit,'0.02');assert.equal(r.totals.credit,'0.02');
  assert.equal(r.priorDepreciationVerified,false);assert.equal(r.depreciationMethodApproved,false);assert.equal(r.journalPosted,false);
  assert.deepEqual(reviewAssetEvidence(pinAssetReview({...asset,expectedReviewPin:r.reviewPin}),[assetSource],sha,accounts),r);
  assert.throws(()=>reviewAssetEvidence(pinAssetReview({...asset,rows:[{...assetRow,proposedDepreciation:'0.03'}]}),[assetSource],sha,accounts),hold);
@@ -75,4 +75,14 @@ test('independent current employment coverage identifies unmatched and partial r
  const fresh=buildPayrollEmploymentCoverage(scope.companyId,payroll.earnedMonth,'2026-01-31',[e1,e3,e4,e5],selected);
  assert.throws(()=>reviewPayrollEvidence(pinPayrollReview({...payroll,expectedReviewPin:r.reviewPin}),custody,fresh),/REVIEW_CHANGED/);
  for(const records of [[e1,e1,e3],[e1,{...e3,companyId:id(99)}],[e1,{...e3,currentVersion:2}],[e1]])assert.throws(()=>buildPayrollEmploymentCoverage(scope.companyId,payroll.earnedMonth,'2026-01-31',records,selected),hold);
+});
+
+test('empty allowance source census returns factual employment gaps without vacuous approval',()=>{
+ const zero=buildPayrollEmploymentCoverage(scope.companyId,payroll.earnedMonth,'2026-01-31',[e1,e2,e3],[]);
+ const empty={...custody,sourceCount:0,approvedCount:0,heldCount:0};
+ const result=reviewPayrollEvidence(pinPayrollReview(payroll),empty,zero);
+ assert.equal(result.allSelectedAllowanceApprovalsCorroborated,false);assert.equal(result.coverage.fullWindowRecordsWithoutMatchingSource,2);
+ assert.equal(result.payrollPopulationComplete,false);assert.equal(result.employeePaymentAuthorized,false);
+ assert.deepEqual(reviewPayrollEvidence(pinPayrollReview({...payroll,expectedReviewPin:result.reviewPin}),empty,zero),result);
+ assert.throws(()=>reviewPayrollEvidence(pinPayrollReview({...payroll,expectedReviewPin:result.reviewPin}),custody,coverage),/REVIEW_CHANGED/);
 });

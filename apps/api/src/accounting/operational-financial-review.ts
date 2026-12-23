@@ -41,6 +41,7 @@ type TaxSource={companyId:string;projectId:string;sourceId:string;sourceKind:Kin
 export function reviewTaxEvidence(cmd:ReturnType<typeof pinTaxReview>,sources:readonly TaxSource[]){
  if(sources.length!==cmd.rows.length)return financialHold();
  const totals={VAT_INPUT:0n,VAT_OUTPUT:0n,WHT_OUTBOUND:0n,WHT_INBOUND:0n};
+ const summary=Object.fromEntries(Object.keys(totals).map(k=>[k,{sourceCount:0,recorded:0n,base:0n,tax:0n}])) as Record<TaxTreatment,{sourceCount:number;recorded:bigint;base:bigint;tax:bigint}>;
  const rows=cmd.rows.map(r=>{
   const matches=sources.filter(s=>s.sourceId===r.sourceId&&s.sourceKind===r.sourceKind),s=matches[0];
   if(matches.length!==1||!s||s.companyId!==cmd.companyId||s.projectId!==cmd.projectId||s.currencyCode!=='THB'||
@@ -50,13 +51,14 @@ export function reviewTaxEvidence(cmd:ReturnType<typeof pinTaxReview>,sources:re
    if(s.sourceState!=='APPROVED'||s.direction!==(r.treatment==='WHT_OUTBOUND'?'OUTBOUND':'INBOUND')||
       !s.paymentAllocationEvidence||!hex(s.paymentAllocationEvidence.pin)||s.paymentAllocationEvidence.allocationCount<1||s.paymentAllocationEvidence.recordedAllocatedAmount!==r.recordedAmount||s.paymentAllocationEvidence.recordedUnallocatedAmount!=='0.00'||tax>base)return financialHold();
   }else if(s.sourceState!==(r.sourceKind==='CLIENT_INVOICE'?'ISSUED':'APPROVED')||base+tax!==minor(r.recordedAmount))return financialHold();
-  totals[r.treatment]+=tax;
+  totals[r.treatment]+=tax;const group=summary[r.treatment];group.sourceCount++;group.recorded+=minor(r.recordedAmount);group.base+=base;group.tax+=tax;
   return {...r,sourceRevisionId:s.sourceRevisionId,allocationPin:s.paymentAllocationEvidence?.pin??null};
  });
- const reviewPin=financialPin(['ACC05_PROPOSED_STATUTORY_EVIDENCE_V1',cmd.companyId,cmd.projectId,rows]);
+ const allocationSummary=Object.fromEntries(Object.entries(summary).map(([k,v])=>[k,{sourceCount:v.sourceCount,recordedAmount:satangText(v.recorded),declaredBase:satangText(v.base),declaredTax:satangText(v.tax)}]));
+ const reviewPin=financialPin(['ACC05_PROPOSED_STATUTORY_EVIDENCE_V2',cmd.companyId,cmd.projectId,rows,allocationSummary]);
  verifyFinancialPin(cmd.expectedReviewPin,reviewPin);
  return {state:'STATUTORY_DOCUMENT_REVIEW_ONLY' as const,companyId:cmd.companyId,projectId:cmd.projectId,rows,reviewPin,
-  proposedTotals:Object.fromEntries(Object.entries(totals).map(([k,v])=>[k,satangText(v)])),
+  allocationSummary,proposedTotals:Object.fromEntries(Object.entries(totals).map(([k,v])=>[k,satangText(v)])),
   taxPointEstablished:false,taxBaseVerified:false,taxDocumentVerified:false,...financialFlags};
 }
 export function pinAssetReview(raw:unknown){
@@ -85,9 +87,14 @@ export function reviewAssetEvidence(cmd:ReturnType<typeof pinAssetReview>,source
  const lines=rows.flatMap(r=>[{companyId:cmd.companyId,projectId:cmd.projectId,accountId:r.debitAccountId,side:'DEBIT' as const,amount:r.proposedDepreciation},
   {companyId:cmd.companyId,projectId:cmd.projectId,accountId:r.creditAccountId,side:'CREDIT' as const,amount:r.proposedDepreciation}]);
  const totals=validateJournal(cmd.companyId,lines);
- const reviewPin=financialPin(['ACC06_PROPOSED_ASSET_MOVEMENT_V1',cmd.companyId,cmd.projectId,cmd.periodId,cmd.proposedPostingDate,periodPin,rows,accounts]);
+ const accountMovements=[...accounts].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).map(a=>{
+  const related=lines.filter(l=>l.accountId===a.id);
+  return {accountId:a.id,code:a.code,accountType:a.accountType,lineCount:related.length,debit:satangText(related.filter(l=>l.side==='DEBIT').reduce((n,l)=>n+minor(l.amount),0n)),credit:satangText(related.filter(l=>l.side==='CREDIT').reduce((n,l)=>n+minor(l.amount),0n))};
+ });
+ const basisTotals={recordedCost:satangText(rows.reduce((n,r)=>n+minor(r.recordedCost),0n)),proposedResidual:satangText(rows.reduce((n,r)=>n+minor(r.proposedResidual),0n)),declaredPriorDepreciation:satangText(rows.reduce((n,r)=>n+minor(r.declaredPriorDepreciation),0n)),proposedDepreciation:totals.debit,proposedRemainingBasis:satangText(rows.reduce((n,r)=>n+minor(r.proposedRemainingBasis),0n))};
+ const reviewPin=financialPin(['ACC06_PROPOSED_ASSET_MOVEMENT_V2',cmd.companyId,cmd.projectId,cmd.periodId,cmd.proposedPostingDate,periodPin,rows,accounts,accountMovements,basisTotals]);
  verifyFinancialPin(cmd.expectedReviewPin,reviewPin);
- return {state:'ASSET_DEPRECIATION_PROPOSAL_ONLY' as const,companyId:cmd.companyId,projectId:cmd.projectId,periodId:cmd.periodId,rows,lines,totals,reviewPin,
+ return {state:'ASSET_DEPRECIATION_PROPOSAL_ONLY' as const,companyId:cmd.companyId,projectId:cmd.projectId,periodId:cmd.periodId,rows,lines,totals,accountMovements,basisTotals,reviewPin,
   depreciationMethodApproved:false,priorDepreciationVerified:false,acquisitionInvoiceVerified:false,projectAllocationApproved:false,...financialFlags};
 }
 export function pinPayrollReview(raw:unknown){
@@ -125,7 +132,7 @@ export function buildPayrollEmploymentCoverage(companyId:string,earnedMonth:stri
 }
 export function reviewPayrollEvidence(cmd:ReturnType<typeof pinPayrollReview>,custody:{sourcePin:string;sourceCount:number;approvedCount:number;heldCount:number;scheduledPayDate:string},coverage:ReturnType<typeof buildPayrollEmploymentCoverage>){
 
- if(!hex(custody.sourcePin)||!postingDate(custody.scheduledPayDate)||!Number.isSafeInteger(custody.sourceCount)||custody.sourceCount<1||
+ if(!hex(custody.sourcePin)||!postingDate(custody.scheduledPayDate)||!Number.isSafeInteger(custody.sourceCount)||custody.sourceCount<0||
    !Number.isSafeInteger(custody.approvedCount)||!Number.isSafeInteger(custody.heldCount)||custody.approvedCount<0||custody.heldCount<0||
    custody.approvedCount+custody.heldCount!==custody.sourceCount||minor(cmd.gross)<=0n||
    minor(cmd.deductions)+minor(cmd.net)!==minor(cmd.gross)||minor(cmd.gross)+minor(cmd.employerCharges)!==minor(cmd.employerCost))return financialHold();
@@ -134,7 +141,7 @@ export function reviewPayrollEvidence(cmd:ReturnType<typeof pinPayrollReview>,cu
  const reviewPin=financialPin(['ACC07_AGGREGATE_PAYROLL_CONTROL_V2',statement,custody,coverage]);
  verifyFinancialPin(expectedReviewPin,reviewPin);
  return {state:'PAYROLL_STATEMENT_CONTROL_REVIEW_ONLY' as const,companyId:cmd.companyId,earnedMonth:cmd.earnedMonth,
-  statement,custody,coverage,reviewPin,allSelectedAllowanceApprovalsCorroborated:custody.heldCount===0,payrollPopulationComplete:false,
+  statement,custody,coverage,reviewPin,allSelectedAllowanceApprovalsCorroborated:custody.sourceCount>0&&custody.heldCount===0,payrollPopulationComplete:false,
   suppliedAmountsVerifiedAgainstPayroll:false,payrollCalculated:false,employeePaymentAuthorized:false,...financialFlags};
 }
 export function verifyFinancialPin(expected:string|null,actual:string){

@@ -4,7 +4,7 @@ import type {CloseScope} from './operational-close-workbench';
 import {financialCapabilities,pinWhtBatch,pinAssetBatch,pinPayroll,type FinancialPeriod,type FinancialEvidencePort,type WhtInput,type AssetInput,type PayrollInput} from './operational-financial-workbench';
 type Props=Readonly<{scope:CloseScope;period:FinancialPeriod;permissions:readonly string[];port:FinancialEvidencePort}>;
 type Detail=Readonly<{id:string;sourcePin:string;summary:string;allocationPin?:string}>;
-type Result=Readonly<{reviewPin:string;sourcePin?:string;summary:string;allocationPin?:string;details?:readonly Detail[];coverageSummary?:string;coveragePin?:string}>;
+type Result=Readonly<{reviewPin:string;sourcePin?:string;summary:string;allocationPin?:string;details?:readonly Detail[];coverageSummary?:string;coveragePin?:string;allocationSummary?:string;documentWindowSummary?:string;basisSummary?:string;accountSummary?:readonly string[]}>;
 type Field<T>=readonly [keyof T,string];
 function ReviewForm<T extends object>({title,initial,fields,selectField,maxRows=1,sharedKeys=[],validate,request}:Readonly<{title:string;initial:T;fields:readonly Field<T>[];selectField?:Readonly<{key:keyof T;label:string;options:readonly (readonly [string,string])[]}>;maxRows?:number;sharedKeys?:readonly (keyof T)[];validate:(v:readonly T[])=>unknown;request:(v:readonly T[],pin:string|null)=>Promise<Result>}>){
  const [inputs,setInputs]=useState<T[]>([initial]),[result,setResult]=useState<Result|null>(null),[busy,setBusy]=useState(false),[failed,setFailed]=useState(false),[rechecked,setRechecked]=useState(false);
@@ -28,7 +28,7 @@ function ReviewForm<T extends object>({title,initial,fields,selectField,maxRows=
   {maxRows>1&&<Button disabled={busy||inputs.length>=maxRows} onClick={addRow}>Add {title} source</Button>}
   <Button disabled={busy||!valid} onClick={()=>void load(false)}>Review {title}</Button>
   {failed&&<Alert severity="error">Evidence unavailable or changed. Review fresh evidence; no posting confirmed.</Alert>}
-  {result&&<><Typography>{result.summary}</Typography>{result.coverageSummary&&<Typography>{result.coverageSummary}</Typography>}{result.coveragePin&&<Typography>Employment coverage pin: {result.coveragePin}</Typography>}
+  {result&&<><Typography>{result.summary}</Typography>{result.allocationSummary&&<Typography>{result.allocationSummary}</Typography>}{result.documentWindowSummary&&<Typography>{result.documentWindowSummary}</Typography>}{result.basisSummary&&<Typography>{result.basisSummary}</Typography>}{result.accountSummary?.map((x,i)=><Typography key={i}>{x}</Typography>)}{result.coverageSummary&&<Typography>{result.coverageSummary}</Typography>}{result.coveragePin&&<Typography>Employment coverage pin: {result.coveragePin}</Typography>}
    {result.sourcePin&&<Typography>Source evidence pin: {result.sourcePin}</Typography>}{result.allocationPin&&<Typography>Payment allocation pin: {result.allocationPin}</Typography>}
    {result.details?.map(d=><Paper key={d.id} variant="outlined" sx={{p:1}}><Typography>Source: {d.id} · {d.summary}</Typography><Typography>Source evidence pin: {d.sourcePin}</Typography>{d.allocationPin&&<Typography>Payment allocation pin: {d.allocationPin}</Typography>}</Paper>)}
    <Typography>Review pin: {result.reviewPin}</Typography>

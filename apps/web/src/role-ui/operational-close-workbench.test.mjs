@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {canReviewClose,closePermissions,pinCloseCommand,validateCloseReview,createOperationalClosePort} from '../accounting/operational-close-workbench.ts';
+import {registerHooks} from 'node:module';
+const hook=registerHooks({resolve(specifier,context,next){if(specifier==='./operational-opening-reconciliation')return next(specifier+'.ts',context);return next(specifier,context);}});
+const {canReviewClose,closePermissions,pinCloseCommand,validateCloseReview,createOperationalClosePort}=await import('../accounting/operational-close-workbench.ts');hook.deregister();
 const id=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
 const scope={companyId:id(1),userId:id(2)},cmd=pinCloseCommand(scope,id(3),null);
 const census={basis:'COMPANY_CURRENT_APPROVED_AP_ISSUED_AND_LEGACY_AR',counts:{approvedAP:0,issuedAR:0,legacyAR:0,postedSelected:0,postedOther:0,unpostedAP:0,unpostedIssuedAR:0},rows:[],censusPin:'c'.repeat(64),candidateCensusComplete:true,unpostedRecognitionPeriodVerified:false};
 const ledger=(payment,invoice,pc=2,ic=0)=>{const sum=(BigInt(payment.replace('.',''))+BigInt(invoice.replace('.',''))),total=String(sum/100n)+'.'+String(sum%100n).padStart(2,'0');
  return {basis:'SELECTED_PERIOD_RECORDED_JOURNAL_CENSUS',recordedJournalCensusReconciled:true,openingBalancesVerified:false,fullLedgerComplete:false,journalCount:pc+ic,admittedJournalCount:pc+ic,heldSealedJournalCount:0,heldUnsealedJournalCount:0,lineCount:2*(pc+ic),admittedLineCount:2*(pc+ic),heldLineCount:0,paymentDebit:payment,paymentCredit:payment,invoiceDebit:invoice,invoiceCredit:invoice,totalDebit:total,totalCredit:total,censusPin:'d'.repeat(64),rows:[{accountId:id(90),code:'A',name:'Debit',accountType:'ASSET',paymentDebit:payment,paymentCredit:'0.00',invoiceDebit:invoice,invoiceCredit:'0.00',debit:total,credit:'0.00'},{accountId:id(91),code:'B',name:'Credit',accountType:'LIABILITY',paymentDebit:'0.00',paymentCredit:payment,invoiceDebit:'0.00',invoiceCredit:invoice,debit:'0.00',credit:total}]};};
+const opening=l=>({basis:'CORROBORATED_RECORDED_MOVEMENTS_ONLY',cutoff:'2026-01-01',recordedHistoryReconciled:true,initialBalanceVerified:false,openingBalancesVerified:false,financialYearRolloverApplied:false,fullLedgerComplete:false,priorPeriodCount:0,priorJournalCount:0,heldJournalCount:0,unpostedPayments:0,unpostedDrafts:0,openPeriods:0,gapWindows:0,periods:[],rows:l.rows.map(a=>({accountId:a.accountId,code:a.code,name:a.name,accountType:a.accountType,priorDebit:'0.00',priorCredit:'0.00',openingDebit:'0.00',openingCredit:'0.00',periodDebit:a.debit,periodCredit:a.credit,endingDebit:a.debit,endingCredit:a.credit})),priorDebit:'0.00',priorCredit:'0.00',openingDebit:'0.00',openingCredit:'0.00',periodDebit:l.totalDebit,periodCredit:l.totalCredit,endingDebit:l.totalDebit,endingCredit:l.totalCredit,openingPin:'e'.repeat(64)});
 const preview={scope:{companyId:scope.companyId,periodId:cmd.periodId,from:'2026-01-01',through:'2026-01-31',closedAt:null},basis:'PAYMENT_AND_CORROBORATED_INVOICE_MOVEMENTS_ONLY',currencyCode:'THB',
  counts:{projects:1,approvedPayments:2,postedPayments:2,unpostedPayments:0,unsupportedPayments:0,paymentJournals:2,invoiceJournals:0,otherJournals:0,unsealedJournals:0,unpostedDrafts:0,atomicBatches:1},
- ledgerMovement:ledger('17.03','0.00'),paymentMovement:{inbound:'6.02',outbound:'11.01',totalDebit:'17.03',totalCredit:'17.03'},invoiceMovement:{postedAP:0,postedAR:0,ap:'0.00',ar:'0.00',totalDebit:'0.00',totalCredit:'0.00',postedVATInput:0,postedVATOutput:0,vatInput:'0.00',vatOutput:'0.00',sourceCompletenessVerified:false},invoiceCensus:census,projectReviews:[{projectId:id(4),snapshotPin:'b'.repeat(64),approvedPayments:2,postedPayments:2,atomicBatches:1}],
+ ledgerMovement:ledger('17.03','0.00'),openingReconciliation:opening(ledger('17.03','0.00')),paymentMovement:{inbound:'6.02',outbound:'11.01',totalDebit:'17.03',totalCredit:'17.03'},invoiceMovement:{postedAP:0,postedAR:0,ap:'0.00',ar:'0.00',totalDebit:'0.00',totalCredit:'0.00',postedVATInput:0,postedVATOutput:0,vatInput:'0.00',vatOutput:'0.00',sourceCompletenessVerified:false},invoiceCensus:census,projectReviews:[{projectId:id(4),snapshotPin:'b'.repeat(64),approvedPayments:2,postedPayments:2,atomicBatches:1}],
  blockers:['BANK_RECONCILIATION_UNVERIFIED','STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED','OPENING_BALANCES_UNVERIFIED','FINANCIAL_CLOSE_NOT_AUTHORIZED','INVOICE_POSTING_COMPLETENESS_UNVERIFIED'],
  reviewPin:'a'.repeat(64),bankSettlementVerified:false,fullLedgerComplete:false,periodCloseAuthorized:false};
 test('close review capability requires all eight rights; never permits lock',()=>{
@@ -41,7 +44,7 @@ test('multi-project close breakdown retains exact movement and outstanding membe
 
 test('invoice movement is separate from payment and never certifies full invoice population',()=>{
  const posted=(kind,n,gross)=>({invoiceId:id(n),projectId:id(4),kind,invoiceDate:'2026-01-01',gross,status:'POSTED_SELECTED_PERIOD',journalId:id(n+10),journalPeriodId:cmd.periodId});
- const r={...preview,ledgerMovement:ledger('17.03','106.00',2,2),invoiceCensus:{...census,counts:{...census.counts,approvedAP:1,issuedAR:1,postedSelected:2},rows:[posted('AP',11,'37.93'),posted('AR',12,'68.07')]},counts:{...preview.counts,invoiceJournals:2},invoiceMovement:{postedAP:1,postedAR:1,ap:'37.93',ar:'68.07',totalDebit:'106.00',totalCredit:'106.00',postedVATInput:0,postedVATOutput:0,vatInput:'0.00',vatOutput:'0.00',sourceCompletenessVerified:false}};
+ const r={...preview,ledgerMovement:ledger('17.03','106.00',2,2),openingReconciliation:opening(ledger('17.03','106.00',2,2)),invoiceCensus:{...census,counts:{...census.counts,approvedAP:1,issuedAR:1,postedSelected:2},rows:[posted('AP',11,'37.93'),posted('AR',12,'68.07')]},counts:{...preview.counts,invoiceJournals:2},invoiceMovement:{postedAP:1,postedAR:1,ap:'37.93',ar:'68.07',totalDebit:'106.00',totalCredit:'106.00',postedVATInput:0,postedVATOutput:0,vatInput:'0.00',vatOutput:'0.00',sourceCompletenessVerified:false}};
  assert.equal(validateCloseReview(cmd,r).invoiceMovement.totalDebit,'106.00');
  for(const i of [{...r.invoiceMovement,sourceCompletenessVerified:true},{...r.invoiceMovement,postedAP:2},{...r.invoiceMovement,totalCredit:'106.01'}])
  assert.throws(()=>validateCloseReview(cmd,{...r,invoiceMovement:i}),/HOLD/);
@@ -56,3 +59,9 @@ test('candidate census rejects omitted rows, false period assignment and legacy 
 });
 
 test('recorded census and account/source movement totals must conserve every admitted row',()=>{ const l=preview.ledgerMovement;assert.equal(validateCloseReview(cmd,preview).ledgerMovement.totalDebit,'17.03');for(const bad of [{...l,rows:l.rows.slice(1)},{...l,rows:[...l.rows,l.rows[0]]},{...l,heldLineCount:1},{...l,openingBalancesVerified:true},{...l,rows:l.rows.map(r=>({...r,paymentDebit:'0.00'}))},{...l,heldSealedJournalCount:1}])assert.throws(()=>validateCloseReview(cmd,{...preview,ledgerMovement:bad}),/HOLD/);});
+
+test('recorded opening response conserves current account movement and cannot claim verified balances',()=>{
+ const o=preview.openingReconciliation;
+ assert.equal(validateCloseReview(cmd,preview).openingReconciliation.endingDebit,'17.03');
+ for(const bad of [{...o,openingBalancesVerified:true},{...o,financialYearRolloverApplied:true},{...o,priorJournalCount:1},{...o,gapWindows:1},{...o,rows:o.rows.slice(1)},{...o,rows:o.rows.map(r=>({...r,endingCredit:'0.00'}))},{...o,periodDebit:'17.02'}])assert.throws(()=>validateCloseReview(cmd,{...preview,openingReconciliation:bad}),/HOLD/);
+});

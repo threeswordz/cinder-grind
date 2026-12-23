@@ -64,6 +64,20 @@ function Inner({scope,port,permissions,financialPort}:Props){
    </Paper>)}
    <Typography variant="caption" sx={{overflowWrap:'anywhere'}}>Recorded journal census pin: {review.ledgerMovement.censusPin}</Typography>
    <Alert severity="info">Account movements include corroborated payments and invoices only. Held journals are counted, not admitted. Opening balances, full ledger completeness and approval to close remain unverified.</Alert>
+   <Typography variant="subtitle1">Recorded opening and ending movement reconciliation</Typography>
+   <Alert severity="info">Cumulative corroborated recorded movements, not verified opening or closing balances. No initial balance or fiscal-year rollover is assumed. {review.openingReconciliation.priorPeriodCount===0?'No prior recorded GL periods found.':''}</Alert>
+   <Typography>Prior periods: {review.openingReconciliation.priorPeriodCount} · Prior journals: {review.openingReconciliation.priorJournalCount} · Held journals: {review.openingReconciliation.heldJournalCount} · Open prior periods: {review.openingReconciliation.openPeriods} · Recorded calendar gaps: {review.openingReconciliation.gapWindows}</Typography>
+   <Typography>Prior unposted payments: {review.openingReconciliation.unpostedPayments} · Prior unposted drafts: {review.openingReconciliation.unpostedDrafts}</Typography>
+   <Typography>Prior net debit / credit (THB): {review.openingReconciliation.openingDebit} / {review.openingReconciliation.openingCredit}</Typography>
+   <Typography>Ending net debit / credit (THB): {review.openingReconciliation.endingDebit} / {review.openingReconciliation.endingCredit}</Typography>
+   {review.openingReconciliation.periods.map(p=><Typography key={p.periodId} variant="body2">{p.from} – {p.through} · {p.recordedLocked?'Recorded locked':'Open'} · Journals {p.admittedJournalCount}/{p.journalCount} · Admitted THB {p.debit}</Typography>)}
+   {review.openingReconciliation.rows.map(a=><Paper key={a.accountId} variant="outlined" sx={{p:1}}>
+    <Typography>{a.code} — {a.name}</Typography>
+    <Typography variant="body2">Prior net debit / credit: {a.openingDebit} / {a.openingCredit}</Typography>
+    <Typography variant="body2">Current movement debit / credit: {a.periodDebit} / {a.periodCredit}</Typography>
+    <Typography variant="body2">Ending net debit / credit: {a.endingDebit} / {a.endingCredit}</Typography>
+   </Paper>)}
+   <Typography variant="caption" sx={{overflowWrap:'anywhere'}}>Recorded opening reconciliation pin: {review.openingReconciliation.openingPin}</Typography>
    <Typography variant="subtitle1">Company-wide invoice candidate census</Typography>
    <Alert severity="info">This census covers current approved AP, issued AR and legacy approved AR across all dates. A missing journal does not establish the recognition period or authorize posting.</Alert>
    <Typography>Approved AP: {review.invoiceCensus.counts.approvedAP} · Issued AR: {review.invoiceCensus.counts.issuedAR} · Legacy approved AR: {review.invoiceCensus.counts.legacyAR}</Typography>

@@ -1,11 +1,13 @@
 import type {AuthenticatedUserContext} from '../auth/auth.types';
 import type {PrismaService} from '../prisma/prisma.service';
 import type {ProjectAccessService} from '../projects/project-access.service';
-import {withXpAuthorityRead} from '../authorization/xp-authority-transaction';
+import {withXpAuthorityRead,type XpAuthorityReadTransaction} from '../authorization/xp-authority-transaction';
 import {PAYMENT_POSTING_SOURCE} from './operational-gl-policy';
 import {readInvoiceCensus} from './operational-invoice-census.service';
 import {closeReviewContent} from './close-review-content';
 import {attachOperationalLedgerMovement,reconcileLedgerCensus,type LedgerCensusGroup} from './operational-ledger-census';
+import {reconcileRecordedOpening,type HistoricalJournalGroup} from './operational-opening-reconciliation';
+import type {GlPeriod} from '@prisma/client';
 import {buildOperationalCloseReview,closeCommand,closeReviewHold as hold,OPERATIONAL_CLOSE_REVIEW} from './operational-close-review';
 import {OPERATIONAL_PAYMENT_HANDOFF_VIEW,readOperationalPaymentHandoffInSnapshot} from './operational-payment-handoff.service';
 const date=(d:Date)=>d.toISOString().slice(0,10);
@@ -21,6 +23,33 @@ export class OperationalCloseReviewService{
    if(![OPERATIONAL_CLOSE_REVIEW,OPERATIONAL_PAYMENT_HANDOFF_VIEW,'projects.access_all','finance.payment.view','finance.ap.view','finance.ar.view','finance.supplier_invoice.view','finance.client_invoice.view'].every(p=>a.permissions.includes(p)))return hold();
    const period=await tx.glPeriod.findFirst({where:{companyId:a.companyId,id:cmd.periodId}});
    if(!period||await tx.glPeriod.count({where:{companyId:a.companyId,startDate:{lte:period.endDate},endDate:{gte:period.startDate}}})!==1)return hold();
+   const priorPeriods=await tx.glPeriod.findMany({where:{companyId:a.companyId,endDate:{lt:period.startDate}},orderBy:{startDate:'asc'},take:25});
+   if(priorPeriods.length>24)return hold();
+   // The independent historical journal census includes a pre-cutoff date
+   // even if the assigned period is outside history, and *all* journals
+   // assigned to a prior period, even if the recorded date is misplaced.
+   const groups=await tx.$queryRaw<HistoricalJournalGroup[]>`
+    SELECT j.period_id::text AS "periodId",count(*)::int AS "journalCount"
+    FROM public.gl_journals j
+    WHERE j.company_id=${a.companyId}::uuid AND
+     (j.posting_date < ${date(period.startDate)}::date OR EXISTS (
+       SELECT 1 FROM public.gl_periods p WHERE p.company_id=j.company_id AND p.id=j.period_id AND p.end_date < ${date(period.startDate)}::date))
+    GROUP BY j.period_id ORDER BY j.period_id LIMIT 25
+   `;
+   if(groups.reduce((n,g)=>n+g.journalCount,0)>1000)return hold();
+   const selected=await this.readPeriod(context,period);
+   const history=[];
+   for(const prior of priorPeriods){
+    if(await tx.glPeriod.count({where:{companyId:a.companyId,startDate:{lte:prior.endDate},endDate:{gte:prior.startDate}}})!==1)return hold();
+    history.push(await this.readPeriod(context,prior));
+   }
+   const result=reconcileRecordedOpening(selected,history,groups);
+   if(cmd.expectedReviewPin!==null&&result.reviewPin!==cmd.expectedReviewPin)throw Error('OPERATIONAL_CLOSE_REVIEW_CHANGED');
+   return result;
+  });
+ }
+ private async readPeriod(context:XpAuthorityReadTransaction,period:GlPeriod){
+   const {tx,auth:a}=context;
    const payments=await tx.payment.findMany({where:{companyId:a.companyId,state:'APPROVED',paymentDate:{gte:period.startDate,lte:period.endDate}},orderBy:{id:'asc'},take:1001,select:{id:true,projectId:true}});
    const journals=await tx.glJournal.findMany({where:{companyId:a.companyId,periodId:period.id},orderBy:{id:'asc'},take:1001,include:{lines:{orderBy:{lineNo:'asc'},take:1001}}});
    // All versions (including a later version in another period) determine
@@ -83,9 +112,6 @@ export class OperationalCloseReviewService{
     ORDER BY j.id,l.account_id,l.side LIMIT 100001
    `;
    const ledger=reconcileLedgerCensus(scope,journals,accounts,groups);
-   const result=attachOperationalLedgerMovement(buildOperationalCloseReview(scope,payments,facts,handoffs,unposted,proof,members,census),ledger);
-   if(cmd.expectedReviewPin!==null&&result.reviewPin!==cmd.expectedReviewPin)throw Error('OPERATIONAL_CLOSE_REVIEW_CHANGED');
-   return result;
-  });
+   return attachOperationalLedgerMovement(buildOperationalCloseReview(scope,payments,facts,handoffs,unposted,proof,members,census),ledger);
  }
 }

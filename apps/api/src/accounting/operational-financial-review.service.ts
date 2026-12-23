@@ -64,7 +64,7 @@ export class OperationalFinancialReviewService{
       workflow:{select:{id:true,companyId:true,entityType:true}},
       actions:{take:101,orderBy:{id:'asc'},select:{id:true,action:true,actionAt:true,actionByUserId:true,
        actionByUser:{select:{companyId:true}},approvalStep:{select:{approvalWorkflowId:true,stepNo:true,requiredApprovals:true}}}}}}}});
-   if(!rows.length||rows.length>1000||new Set(rows.map(r=>r.employeeId)).size!==rows.length)return financialHold();
+   if(rows.length>1000||new Set(rows.map(r=>r.employeeId)).size!==rows.length)return financialHold();
    let approvedCount=0;
    const pins=[];
    for(const r of rows){
