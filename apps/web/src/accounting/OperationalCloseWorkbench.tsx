@@ -120,6 +120,9 @@ function Inner({scope,port,permissions,financialPort,bankPort,settlementPort}:Pr
    {review.blockers.map(b=><Alert severity="warning" key={b}>{captions[b]}</Alert>)}
    <Typography variant="body2" sx={{overflowWrap:'anywhere'}}>Evidence pin: {review.reviewPin}</Typography>
    {rechecked&&<Alert severity="success">Exact evidence rechecked; financial close remains held.</Alert>}
+   <Typography>Posted VAT documents within selected window: {review.vatCoverage.documentWindowCount}/{review.vatCoverage.count} · No statutory tax point or filing verified.</Typography>
+   <Typography>Posted VAT census pin: {review.vatCoverage.censusPin}</Typography>
+   <Button disabled={busy} onClick={()=>void exportReport('VAT_POSTED_ALLOCATIONS')}>Export posted VAT allocation CSV</Button>
    <Button disabled={busy} onClick={()=>void exportReport('AP_AR_CANDIDATES')}> Export AP/AR candidate CSV</Button>
    <Button disabled={busy} onClick={()=>void exportReport('LEDGER_MOVEMENTS')}> Export admitted ledger movement CSV</Button>
    <Button disabled={busy} onClick={()=>void exportReport('OPENING_MOVEMENTS')}>Export recorded opening movement CSV</Button>

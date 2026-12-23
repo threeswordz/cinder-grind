@@ -27,7 +27,7 @@ test('empty unsealed header is counted, not admitted; repeated same account grou
 });
 test('close source reconciliation must match independently corroborated movement totals and counts',()=>{
  const r=reconcileLedgerCensus(scope,[p,i,h,u],accounts,groups([p,i,h,u]));
- const close={counts:{paymentJournals:1,invoiceJournals:1,otherJournals:2,unsealedJournals:1},paymentMovement:{totalDebit:'90071992547409.93',totalCredit:'90071992547409.93'},invoiceMovement:{totalDebit:'0.07',totalCredit:'0.07'},reviewPin:'a'.repeat(64)};
+ const close={vatCoverage:{rows:[]},counts:{paymentJournals:1,invoiceJournals:1,otherJournals:2,unsealedJournals:1},paymentMovement:{totalDebit:'90071992547409.93',totalCredit:'90071992547409.93'},invoiceMovement:{totalDebit:'0.07',totalCredit:'0.07'},reviewPin:'a'.repeat(64)};
  assert.notEqual(attachOperationalLedgerMovement(close,r).reviewPin,close.reviewPin);
  assert.throws(()=>attachOperationalLedgerMovement({...close,paymentMovement:{...close.paymentMovement,totalDebit:'0.00'}},r),/HOLD/);
  assert.throws(()=>attachOperationalLedgerMovement({...close,counts:{...close.counts,otherJournals:1}},r),/HOLD/);

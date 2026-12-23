@@ -36,7 +36,7 @@ test('separate declared VAT is one gross event with exact third line; no tax dou
  const base=9007199254740991n,tax=2n,v={treatment:'VAT_INPUT',taxAccountId:id(90),debitAccountId:j.lines[0].accountId,creditAccountId:j.lines[1].accountId,documentReference:'Declared receipt',documentDate:'2026-03-05',baseSatang:String(base),taxSatang:String(tax)};
  const vatJournal={...j,lines:[{...j.lines[0],amountSatang:base},j.lines[1],{...j.lines[0],id:id(91),lineNo:3,accountId:v.taxAccountId,amountSatang:tax}]};
  const vatAudit={...a,newValues:{...receipt,taxDisposition:'DECLARED_VAT_SEPARATE_LINES',taxReviewPin:'c'.repeat(64),vatAllocation:v}};
- const [m]=reconcileInvoiceClose(scope,[vatJournal],[vatAudit],[r]);assert.equal(m.amount,'90071992547409.93');assert.deepEqual(m.vat,{treatment:'VAT_INPUT',amount:'0.02'});
+ const [m]=reconcileInvoiceClose(scope,[vatJournal],[vatAudit],[r]);assert.equal(m.amount,'90071992547409.93');assert.deepEqual(m.vat,{treatment:'VAT_INPUT',amount:'0.02',base:'90071992547409.91',taxAccountId:v.taxAccountId,documentDate:v.documentDate,postingDate:receipt.postingDate,taxReviewPin:'c'.repeat(64)});
  for(const changed of [{...vatJournal,lines:vatJournal.lines.slice(0,2)},{...vatJournal,lines:[...vatJournal.lines,{...vatJournal.lines[2],lineNo:4}]},{...vatJournal,lines:[...vatJournal.lines.slice(0,2),{...vatJournal.lines[2],side:'CREDIT'}]}])assert.throws(()=>reconcileInvoiceClose(scope,[changed],[vatAudit],[r]),/HOLD/);
  assert.throws(()=>reconcileInvoiceClose(scope,[vatJournal],[{...vatAudit,newValues:{...vatAudit.newValues,vatAllocation:{...v,taxSatang:'3'}}}],[r]),/HOLD/);
 });

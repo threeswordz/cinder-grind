@@ -147,3 +147,15 @@ export function reviewPayrollEvidence(cmd:ReturnType<typeof pinPayrollReview>,cu
 export function verifyFinancialPin(expected:string|null,actual:string){
  if(expected!==null&&expected!==actual)throw Error('OPERATIONAL_FINANCIAL_REVIEW_CHANGED');
 }
+
+/** Export only a pinned canonical review with a currently recorded period.
+ * The report window is descriptive, not an inferred statutory tax point. */
+export function pinFinancialExport(raw:unknown,report:'STATUTORY_DECLARED'|'ASSET_PROPOSAL'|'PAYROLL_AGGREGATE'){
+ const v=exact(raw,['report','period','command']),p=exact(v.period,['companyId','periodId','from','through','closedAt']);
+ if(v.report!==report)return invalid();
+ const period={companyId:id(p.companyId),periodId:id(p.periodId),from:date(p.from),through:date(p.through),closedAt:p.closedAt};
+ if(period.from>period.through||(period.closedAt!==null&&(typeof period.closedAt!=='string'||!Number.isFinite(Date.parse(period.closedAt))||new Date(period.closedAt).toISOString()!==period.closedAt)))return invalid();
+ const c=v.command;
+ if(!c||typeof c!=='object'||Array.isArray(c)||!Object.hasOwn(c,'expectedReviewPin')||!hex((c as Record<string,unknown>).expectedReviewPin))return invalid();
+ return {period:{...period,closedAt:period.closedAt as string|null},command:c};
+}

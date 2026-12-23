@@ -2,10 +2,13 @@ import {createHash} from 'node:crypto';
 import type {OperationalCloseReviewService} from './operational-close-review.service';
 import type {OperationalSettlementReviewService} from './operational-settlement-review.service';
 import type {OperationalBankReviewService} from './operational-bank-review.service';
+import type {reviewTaxEvidence,reviewAssetEvidence,reviewPayrollEvidence,pinFinancialExport} from './operational-financial-review';
+type Evidence=ReturnType<typeof reviewTaxEvidence>|ReturnType<typeof reviewAssetEvidence>|ReturnType<typeof reviewPayrollEvidence>;
+export type FinancialReport='STATUTORY_DECLARED'|'ASSET_PROPOSAL'|'PAYROLL_AGGREGATE';
 type Bank=Awaited<ReturnType<OperationalBankReviewService['review']>>;
 type Close=Awaited<ReturnType<OperationalCloseReviewService['review']>>;
 type Settlement=Awaited<ReturnType<OperationalSettlementReviewService['review']>>;
-const closeReports=['AP_AR_CANDIDATES','LEDGER_MOVEMENTS','PAYMENT_DATE_COVERAGE','OPENING_MOVEMENTS'] as const;
+const closeReports=['AP_AR_CANDIDATES','LEDGER_MOVEMENTS','PAYMENT_DATE_COVERAGE','OPENING_MOVEMENTS','VAT_POSTED_ALLOCATIONS'] as const;
 const settlementReports=['PAYMENT_ALLOCATIONS','AP_AR_CURRENT_BALANCES'] as const;
 export type CloseReport=typeof closeReports[number];
 export type SettlementReport=typeof settlementReports[number];
@@ -32,8 +35,8 @@ function cell(v:Cell){
  if(/^[\s]*[=+\-@]|[\x00-\x1f\x7f]/u.test(s))throw Error('OPERATIONAL_REPORT_CELL_INVALID');
  return '"'+s.replace(/"/g,'""')+'"';
 }
-function csvReport(r:Close|Settlement|Bank,report:CloseReport|SettlementReport|BankReport,basis:string,columns:readonly string[],rows:readonly (readonly Cell[])[]){
- const {scope,reviewPin}=r,projectId='projectId' in scope?scope.projectId:null;
+function csvReport(r:{scope:{companyId:string;periodId:string;from:string;through:string;projectId?:string|null};reviewPin:string},report:CloseReport|SettlementReport|BankReport|FinancialReport,basis:string,columns:readonly string[],rows:readonly (readonly Cell[])[]){
+ const {scope,reviewPin}=r,projectId=scope.projectId??null;
  const header=['report','company_id','selected_period_id','scope_project_id','period_from','period_through','currency','review_pin','basis','financial_close_authorized',...columns];
  const meta=[report,scope.companyId,scope.periodId,projectId,scope.from,scope.through,'THB',reviewPin,basis,false];
  // An empty population is explicitly identified in a metadata-only row.
@@ -46,6 +49,9 @@ function csvReport(r:Close|Settlement|Bank,report:CloseReport|SettlementReport|B
 }
 export function closeReport(r:Close,report:CloseReport){
  switch(report){
+  case 'VAT_POSTED_ALLOCATIONS':
+   return csvReport(r,report,'PROTECTED_POSTED_VAT_ALLOCATIONS_NOT_STATUTORY_RETURN',['row_type','kind','invoice_id','project_id','journal_id','posting_date','declared_document_date','document_in_selected_window','treatment','tax_account_id','gross_thb','base_thb','vat_thb','invoice_evidence_pin','tax_review_pin','census_pin','tax_point_verified','filing_authorized'],
+    r.vatCoverage.rows.map(v=>['PROTECTED_POSTED_VAT',v.kind,v.invoiceId,v.projectId,v.journalId,v.postingDate,v.documentDate,v.documentDate>=r.scope.from&&v.documentDate<=r.scope.through,v.treatment,v.taxAccountId,v.gross,v.base,v.amount,v.invoiceEvidencePin,v.taxReviewPin,r.vatCoverage.censusPin,false,false]));
   case 'AP_AR_CANDIDATES':
    return csvReport(r,report,'CURRENT_CANDIDATES_NOT_RECOGNITION_OR_PERIOD_END',['row_type','kind','invoice_id','invoice_project_id','invoice_date','gross_thb','status','journal_id','journal_period_id','census_pin'],
     r.invoiceCensus.rows.map(i=>['INVOICE',i.kind,i.invoiceId,i.projectId,i.invoiceDate,i.gross,i.status,i.journalId,i.journalPeriodId,r.invoiceCensus.censusPin]));
@@ -115,4 +121,37 @@ export function bankReport(r:Bank){
  }
  const evidence:Row={statement_pin:r.statementPin,handoff_pin:r.handoffPin,bank_account_assignment_verified:false,bank_settlement_verified:false,actual_reconciliation:false,posting_authorized:false};
  return csvReport(r,'BANK_CANDIDATES','DECLARED_STATEMENT_EXACT_CANDIDATES_NOT_ACTUAL_RECONCILIATION',columns,rows.map(row=>columns.map(k=>({...row,...evidence})[k]??null)));
+}
+
+
+/** Evidence-only export. Do not copy declared free-text document references,
+ * employee identifiers, private HR payloads or unverified account labels. */
+export function financialReport(period:ReturnType<typeof pinFinancialExport>['period'],r:Evidence,proposedPostingDate?:string){
+ if(period.companyId!==r.companyId)throw Error('OPERATIONAL_FINANCIAL_REVIEW_HOLD');
+ const meta={scope:{...period,projectId:'projectId' in r?r.projectId:null},reviewPin:r.reviewPin};
+ const flags=['recorded_period_locked','posting_authorized','filing_authorized','policy_approved'] as const;
+ const common=[period.closedAt!==null,false,false,false] as const;
+ if(r.state==='STATUTORY_DOCUMENT_REVIEW_ONLY'){
+  const columns=['row_type','treatment','source_kind','source_id','source_revision_pin','payment_allocation_pin','declared_document_date','document_in_selected_window','source_count','recorded_amount_thb','declared_base_thb','declared_tax_thb','tax_point_established','tax_document_verified','tax_base_verified',...flags];
+  const rows:Cell[][]=Object.entries(r.allocationSummary).map(([t,a])=>['CONTROL_TOTAL',t,null,null,null,null,null,null,a.sourceCount,a.recordedAmount,a.declaredBase,a.declaredTax,false,false,false,...common]);
+  for(const a of r.rows)rows.push(['DECLARED_SOURCE',a.treatment,a.sourceKind,a.sourceId,a.sourceRevisionId,a.allocationPin,a.documentDate,a.documentDate>=period.from&&a.documentDate<=period.through,null,a.recordedAmount,a.proposedTaxBase,a.proposedTaxAmount,false,false,false,...common]);
+  return csvReport(meta,'STATUTORY_DECLARED','DECLARED_ALLOCATIONS_NOT_TAX_POINT_OR_FILING',columns,rows);
+ }
+ if(r.state==='ASSET_DEPRECIATION_PROPOSAL_ONLY'){
+  if(r.periodId!==period.periodId||!proposedPostingDate||proposedPostingDate<period.from||proposedPostingDate>period.through)throw Error('OPERATIONAL_FINANCIAL_REVIEW_HOLD');
+  const columns=['row_type','proposed_posting_date','equipment_id','register_version_id','source_pin','debit_account_id','credit_account_id','account_id','account_type','line_count','cost_thb','proposed_residual_thb','declared_prior_depreciation_thb','proposed_depreciation_thb','proposed_remaining_basis_thb','proposed_debit_thb','proposed_credit_thb','method_approved','prior_depreciation_verified',...flags];
+  const b=r.basisTotals;
+  const rows:Cell[][]=[['TOTAL',proposedPostingDate,null,null,null,null,null,null,null,r.lines.length,b.recordedCost,b.proposedResidual,b.declaredPriorDepreciation,b.proposedDepreciation,b.proposedRemainingBasis,r.totals.debit,r.totals.credit,false,false,...common]];
+  for(const a of r.rows)rows.push(['PROPOSED_ASSET',proposedPostingDate,a.sourceId,a.registerVersionId,a.sourcePin,a.debitAccountId,a.creditAccountId,null,null,null,a.recordedCost,a.proposedResidual,a.declaredPriorDepreciation,a.proposedDepreciation,a.proposedRemainingBasis,null,null,false,false,...common]);
+  for(const a of r.accountMovements)rows.push(['PROPOSED_ACCOUNT',proposedPostingDate,null,null,null,null,null,a.accountId,a.accountType,a.lineCount,null,null,null,null,null,a.debit,a.credit,false,false,...common]);
+  return csvReport(meta,'ASSET_PROPOSAL','DECLARED_DEPRECIATION_MOVEMENTS_NOT_APPROVED_CALCULATION',columns,rows);
+ }
+ if(r.earnedMonth<period.from||r.earnedMonth>period.through)throw Error('OPERATIONAL_FINANCIAL_REVIEW_HOLD');
+ const columns=['row_type','earned_month','scheduled_pay_date','metric','count','declared_amount_thb','custody_pin','employment_coverage_pin','population_complete','amounts_verified','payroll_calculated','employee_payment_authorized',...flags];
+ const rows:Cell[][]=[];
+ const tail=[r.custody.sourcePin,r.coverage.coveragePin,false,false,false,false,...common] as const;
+ for(const k of ['gross','deductions','net','employerCharges','employerCost'] as const)rows.push(['DECLARED_AMOUNT',r.earnedMonth,r.custody.scheduledPayDate,k,null,r.statement[k],...tail]);
+ for(const k of ['sourceCount','approvedCount','heldCount'] as const)rows.push(['CUSTODY_COUNT',r.earnedMonth,r.custody.scheduledPayDate,k,r.custody[k],null,...tail]);
+ for(const k of ['recordedEmploymentCount','fullWindowRecords','partialWindowRecords','outsideWindowRecords','missingCurrentRevisionRecords','selectedSourceCount','matchedFullWindowSources','fullWindowRecordsWithoutMatchingSource','selectedSourcesOutsideMatchingFullWindow'] as const)rows.push(['COVERAGE_COUNT',r.earnedMonth,r.custody.scheduledPayDate,k,r.coverage[k],null,...tail]);
+ return csvReport(meta,'PAYROLL_AGGREGATE','DECLARED_AGGREGATES_AND_CUSTODY_NOT_PAYROLL_CALCULATION',columns,rows);
 }

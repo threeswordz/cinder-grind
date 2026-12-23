@@ -75,5 +75,8 @@ export function attachOperationalLedgerMovement(close:ReturnType<typeof buildOpe
  ledger.journalCount!==c.paymentJournals+c.invoiceJournals+c.otherJournals||ledger.admittedJournalCount!==c.paymentJournals+c.invoiceJournals||
  ledger.heldUnsealedJournalCount!==c.unsealedJournals||ledger.heldSealedJournalCount+ledger.heldUnsealedJournalCount!==c.otherJournals||
  ledger.paymentDebit!==close.paymentMovement.totalDebit||ledger.paymentCredit!==close.paymentMovement.totalCredit||ledger.invoiceDebit!==close.invoiceMovement.totalDebit||ledger.invoiceCredit!==close.invoiceMovement.totalCredit)return hold();
+ const totals=new Map<string,{debit:bigint;credit:bigint}>();
+ for(const v of close.vatCoverage.rows){const t=totals.get(v.taxAccountId)??{debit:0n,credit:0n};t[v.kind==='AP'?'debit':'credit']+=BigInt(v.amount.replace('.',''));totals.set(v.taxAccountId,t);}
+ for(const [accountId,t] of totals){const row=ledger.rows.find(a=>a.accountId===accountId);if(!row||BigInt(row.invoiceDebit.replace('.',''))<t.debit||BigInt(row.invoiceCredit.replace('.',''))<t.credit)return hold();}
  return {...close,ledgerMovement:ledger,reviewPin:digest(['ACC08_CLOSE_WITH_RECORDED_LEDGER_CENSUS_V1',close.reviewPin,ledger])};
 }

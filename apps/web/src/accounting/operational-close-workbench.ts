@@ -97,7 +97,7 @@ function validateDraftCoverage(raw:unknown,unposted:number,journals:number,unsea
  return {selectedVersions:raw.selectedVersions,supersededSelected:raw.supersededSelected,latestSelected:raw.latestSelected,latestUnlinked:raw.latestUnlinked,latestUnsealed:raw.latestUnsealed,latestSealed:raw.latestSealed,unposted,censusPin:raw.censusPin};
 }
 export function validateCloseReview(cmd:CloseCommand,raw:unknown){
- if(!shape(raw,['scope','basis','currencyCode','counts','paymentMovement','invoiceMovement','invoiceCensus','ledgerMovement','openingReconciliation','paymentCoverage','draftCoverage','projectReviews','blockers','reviewPin','bankSettlementVerified','fullLedgerComplete','periodCloseAuthorized'])||
+ if(!shape(raw,['scope','basis','currencyCode','counts','paymentMovement','invoiceMovement','vatCoverage','invoiceCensus','ledgerMovement','openingReconciliation','paymentCoverage','draftCoverage','projectReviews','blockers','reviewPin','bankSettlementVerified','fullLedgerComplete','periodCloseAuthorized'])||
  raw.basis!=='PAYMENT_AND_CORROBORATED_INVOICE_MOVEMENTS_ONLY'||raw.currencyCode!=='THB'||raw.bankSettlementVerified!==false||raw.fullLedgerComplete!==false||raw.periodCloseAuthorized!==false||
  !hash(raw.reviewPin)||(cmd.expectedReviewPin!==null&&raw.reviewPin!==cmd.expectedReviewPin))return hold();
  const {scope,counts,paymentMovement:m,invoiceMovement:im,projectReviews,blockers}=raw;
@@ -119,6 +119,21 @@ export function validateCloseReview(cmd:CloseCommand,raw:unknown){
  const draftCoverage=validateDraftCoverage(raw.draftCoverage,c.unpostedDrafts,ledgerMovement.journalCount,ledgerMovement.heldUnsealedJournalCount);
  const paymentCoverage=validatePaymentCoverage(raw.paymentCoverage,{periodId:cmd.periodId,from:scope.from,through:scope.through},c.approvedPayments,openingReconciliation);
  const invoiceCensus=validateInvoiceCensus(raw.invoiceCensus,cmd.periodId,im.postedAP,im.postedAR,im.ap,im.ar);
+ const v=raw.vatCoverage;
+ if(!shape(v,['basis','rows','documentWindowCount','censusPin','taxPointVerified','filingAuthorized'])||v.basis!=='PROTECTED_POSTED_VAT_ALLOCATIONS_ONLY'||!Array.isArray(v.rows)||v.rows.length!==im.postedVATInput+im.postedVATOutput||!count(v.documentWindowCount)||!hash(v.censusPin)||v.taxPointVerified!==false||v.filingAuthorized!==false)return hold();
+ const vatIds=new Set<string>(),taxAccounts=new Map<string,{debit:bigint;credit:bigint}>();let input=0n,output=0n,inputCount=0,outputCount=0,within=0;
+ for(const a of v.rows){
+  if(!shape(a,['journalId','invoiceId','kind','projectId','gross','invoiceEvidencePin','treatment','amount','base','taxAccountId','documentDate','postingDate','taxReviewPin'])||!uuid(a.journalId)||vatIds.has(a.journalId)||!uuid(a.taxAccountId)||!hash(a.invoiceEvidencePin)||!hash(a.taxReviewPin)||!day(a.documentDate)||!day(a.postingDate)||a.postingDate<scope.from||a.postingDate>scope.through||!amount(a.gross)||!amount(a.base)||!amount(a.amount)||satang(a.base)<=0n||satang(a.amount)<=0n||satang(a.base)+satang(a.amount)!==satang(a.gross))return hold();
+  const inv=invoiceCensus.rows.find(r=>r.journalId===a.journalId);
+  if(!inv||inv.status!=='POSTED_SELECTED_PERIOD'||inv.invoiceId!==a.invoiceId||inv.kind!==a.kind||inv.projectId!==a.projectId||inv.gross!==a.gross||a.treatment!==(a.kind==='AP'?'VAT_INPUT':'VAT_OUTPUT'))return hold();
+  vatIds.add(a.journalId);if(a.documentDate>=scope.from&&a.documentDate<=scope.through)within++;
+  const t=taxAccounts.get(a.taxAccountId)??{debit:0n,credit:0n};
+  if(a.kind==='AP'){input+=satang(a.amount);inputCount++;t.debit+=satang(a.amount);}else{output+=satang(a.amount);outputCount++;t.credit+=satang(a.amount);}
+  taxAccounts.set(a.taxAccountId,t);
+ }
+ if(input!==satang(im.vatInput)||output!==satang(im.vatOutput)||inputCount!==im.postedVATInput||outputCount!==im.postedVATOutput||within!==v.documentWindowCount)return hold();
+ for(const [accountId,t] of taxAccounts){const a=ledgerMovement.rows.find(r=>r.accountId===accountId);if(!a||satang(a.invoiceDebit)<t.debit||satang(a.invoiceCredit)<t.credit)return hold();}
+ const vatCoverage={count:v.rows.length,documentWindowCount:v.documentWindowCount,censusPin:v.censusPin};
  if(!Array.isArray(projectReviews)||projectReviews.length!==c.projects)return hold();
  const ids=new Set<string>();let approved=0,posted=0,batches=0;
  const projects=projectReviews.map(p=>{
@@ -136,7 +151,7 @@ export function validateCloseReview(cmd:CloseCommand,raw:unknown){
  if(paymentCoverage.unassignedCount)expected.push('PAYMENT_DATES_OUTSIDE_RECORDED_PERIODS');
  if(!Array.isArray(blockers)||blockers.length!==expected.length||expected.some(b=>!blockers.includes(b)))return hold();
  return {scope:{companyId:cmd.companyId,periodId:cmd.periodId,from:scope.from,through:scope.through,closedAt:scope.closedAt as string|null},
- counts:{...c},paymentMovement:{inbound:m.inbound,outbound:m.outbound,totalDebit:m.totalDebit,totalCredit:m.totalCredit},invoiceMovement:{postedAP:im.postedAP,postedAR:im.postedAR,ap:im.ap,ar:im.ar,totalDebit:im.totalDebit,totalCredit:im.totalCredit,postedVATInput:im.postedVATInput,postedVATOutput:im.postedVATOutput,vatInput:im.vatInput,vatOutput:im.vatOutput,sourceCompletenessVerified:false as const},invoiceCensus,ledgerMovement,openingReconciliation,paymentCoverage,draftCoverage,projectReviews:projects,blockers:expected,reviewPin:raw.reviewPin};
+ counts:{...c},paymentMovement:{inbound:m.inbound,outbound:m.outbound,totalDebit:m.totalDebit,totalCredit:m.totalCredit},invoiceMovement:{postedAP:im.postedAP,postedAR:im.postedAR,ap:im.ap,ar:im.ar,totalDebit:im.totalDebit,totalCredit:im.totalCredit,postedVATInput:im.postedVATInput,postedVATOutput:im.postedVATOutput,vatInput:im.vatInput,vatOutput:im.vatOutput,sourceCompletenessVerified:false as const},vatCoverage,invoiceCensus,ledgerMovement,openingReconciliation,paymentCoverage,draftCoverage,projectReviews:projects,blockers:expected,reviewPin:raw.reviewPin};
 }
 export type CloseReview=ReturnType<typeof validateCloseReview>;
 type Request=(path:string,init:RequestInit)=>Promise<unknown>;

@@ -1,3 +1,5 @@
+import type {Prisma} from '@prisma/client';
+import {financialReport} from './operational-accounting-report';
 import type {AuthenticatedUserContext} from '../auth/auth.types';
 import type {PrismaService} from '../prisma/prisma.service';
 import type {ProjectAccessService} from '../projects/project-access.service';
@@ -5,7 +7,7 @@ import {accountingReadActor,accountingReadTransaction,pinAccountingAuth} from '.
 import {readOperationalStatutorySources} from './acc05-synthetic-tax-source';
 import {readOperationalAssetSources} from './acc06-canonical-read-adapter';
 import {confirmedPayrollPeriod} from '../hr/hr-payroll-canonical-input';
-import {financialHold,financialPin,pinTaxReview,pinAssetReview,pinPayrollReview,reviewTaxEvidence,reviewAssetEvidence,reviewPayrollEvidence,buildPayrollEmploymentCoverage} from './operational-financial-review';
+import {financialHold,financialPin,pinTaxReview,pinAssetReview,pinPayrollReview,reviewTaxEvidence,reviewAssetEvidence,reviewPayrollEvidence,buildPayrollEmploymentCoverage,pinFinancialExport} from './operational-financial-review';
 
 export const OPERATIONAL_PAYROLL_REVIEW='accounting.operational.payroll.review';
 const day=(v:Date)=>v.toISOString().slice(0,10);
@@ -16,15 +18,17 @@ const entity='HR_PAYROLL_ALLOWANCE_SOURCE';
  * decryption; no journal draft/write, payment, statutory or recognition act. */
 export class OperationalFinancialReviewService{
  constructor(private readonly prisma:PrismaService,private readonly access:ProjectAccessService){}
- async tax(auth:AuthenticatedUserContext,raw:unknown){
+ async tax(auth:AuthenticatedUserContext,raw:unknown){return this.taxSnapshot(auth,raw,(_tx,r)=>r);}
+ private async taxSnapshot<T>(auth:AuthenticatedUserContext,raw:unknown,finish:(tx:Prisma.TransactionClient,r:ReturnType<typeof reviewTaxEvidence>)=>T|Promise<T>){
   const c=pinTaxReview(raw),a=pinAccountingAuth(auth);
   if(c.companyId!==a.companyId)return financialHold();
   return accountingReadTransaction(this.prisma,async tx=>{
    const sources=await readOperationalStatutorySources(tx,this.access,a,c.projectId,c.rows);
-   return reviewTaxEvidence(c,sources);
+   return finish(tx,reviewTaxEvidence(c,sources));
   });
  }
- async asset(auth:AuthenticatedUserContext,raw:unknown){
+ async asset(auth:AuthenticatedUserContext,raw:unknown){return this.assetSnapshot(auth,raw,(_tx,r)=>r);}
+ private async assetSnapshot<T>(auth:AuthenticatedUserContext,raw:unknown,finish:(tx:Prisma.TransactionClient,r:ReturnType<typeof reviewAssetEvidence>)=>T|Promise<T>){
   const c=pinAssetReview(raw),a=pinAccountingAuth(auth);
   if(c.companyId!==a.companyId)return financialHold();
   return accountingReadTransaction(this.prisma,async tx=>{
@@ -39,10 +43,11 @@ export class OperationalFinancialReviewService{
     select:{id:true,companyId:true,isActive:true,code:true,accountType:true},orderBy:{id:'asc'}});
    const sources=snapshots.map(s=>({companyId:s.companyId,equipmentId:s.equipmentId,currentVersionId:s.currentVersionId,
     purchaseDate:s.current?.purchaseDate??null,acquisitionValueTHB:s.current?.acquisitionValueTHB??null,sourcePin:financialPin(s)}));
-   return reviewAssetEvidence(c,sources,financialPin(period),accounts);
+   return finish(tx,reviewAssetEvidence(c,sources,financialPin(period),accounts));
   });
  }
- async payroll(auth:AuthenticatedUserContext,raw:unknown){
+ async payroll(auth:AuthenticatedUserContext,raw:unknown){return this.payrollSnapshot(auth,raw,(_tx,r)=>r);}
+ private async payrollSnapshot<T>(auth:AuthenticatedUserContext,raw:unknown,finish:(tx:Prisma.TransactionClient,r:ReturnType<typeof reviewPayrollEvidence>)=>T|Promise<T>){
   const c=pinPayrollReview(raw),a=pinAccountingAuth(auth);
   if(c.companyId!==a.companyId)return financialHold();
   return accountingReadTransaction(this.prisma,async tx=>{
@@ -102,8 +107,29 @@ export class OperationalFinancialReviewService{
     records.push({id:e.id,companyId:e.companyId,employeeId:e.employeeId,currentVersion:e.currentVersion,revision:r?{...r,startDate:day(r.startDate),endDate:r.endDate?day(r.endDate):null}:null});
    }
    const coverage=buildPayrollEmploymentCoverage(c.companyId,c.earnedMonth,period.end,records,rows.map(r=>({employeeId:r.employeeId,employmentRevisionId:r.employmentRevisionId})));
-   return reviewPayrollEvidence(c,{sourceCount:rows.length,approvedCount,heldCount:rows.length-approvedCount,scheduledPayDate,
-    sourcePin:financialPin(['ACC07_ALLOWANCE_APPROVAL_CUSTODY_V1',c.companyId,c.earnedMonth,pins])},coverage);
+   return finish(tx,reviewPayrollEvidence(c,{sourceCount:rows.length,approvedCount,heldCount:rows.length-approvedCount,scheduledPayDate,
+    sourcePin:financialPin(['ACC07_ALLOWANCE_APPROVAL_CUSTODY_V1',c.companyId,c.earnedMonth,pins])},coverage));
   });
+ }
+
+ private async assertExportWindow(tx:Prisma.TransactionClient,p:ReturnType<typeof pinFinancialExport>['period'],companyId:string){
+  if(p.companyId!==companyId)return financialHold();
+  const rows=await tx.glPeriod.findMany({where:{companyId,startDate:{lte:new Date(p.through+'T00:00:00.000Z')},endDate:{gte:new Date(p.from+'T00:00:00.000Z')}},take:2,select:{id:true,startDate:true,endDate:true,closedAt:true}});
+  const row=rows[0];
+  if(rows.length!==1||!row||row.id!==p.periodId||day(row.startDate)!==p.from||day(row.endDate)!==p.through||(row.closedAt?.toISOString()??null)!==p.closedAt)throw Error('OPERATIONAL_FINANCIAL_REVIEW_CHANGED');
+ }
+ exportTax(auth:AuthenticatedUserContext,raw:unknown){
+  const {period,command}=pinFinancialExport(raw,'STATUTORY_DECLARED');
+  return this.taxSnapshot(auth,command,async(tx,r)=>{await this.assertExportWindow(tx,period,r.companyId);return financialReport(period,r);});
+ }
+ exportAsset(auth:AuthenticatedUserContext,raw:unknown){
+  const {period,command}=pinFinancialExport(raw,'ASSET_PROPOSAL'),c=pinAssetReview(command);
+  if(c.periodId!==period.periodId||c.proposedPostingDate<period.from||c.proposedPostingDate>period.through)return financialHold();
+  return this.assetSnapshot(auth,command,async(tx,r)=>{await this.assertExportWindow(tx,period,r.companyId);return financialReport(period,r,c.proposedPostingDate);});
+ }
+ exportPayroll(auth:AuthenticatedUserContext,raw:unknown){
+  const {period,command}=pinFinancialExport(raw,'PAYROLL_AGGREGATE'),c=pinPayrollReview(command);
+  if(c.earnedMonth<period.from||c.earnedMonth>period.through)return financialHold();
+  return this.payrollSnapshot(auth,command,async(tx,r)=>{await this.assertExportWindow(tx,period,r.companyId);return financialReport(period,r);});
  }
 }

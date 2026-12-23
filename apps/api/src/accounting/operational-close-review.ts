@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {postingUuid,PAYMENT_POSTING_SOURCE} from './operational-gl-policy';
+import {postingUuid,postingDate,PAYMENT_POSTING_SOURCE} from './operational-gl-policy';
 import {satangText} from './ledger-contract';
 import {INVOICE_POSTING_SOURCE,type InvoiceCloseMember} from './operational-invoice-close';
 import type {InvoiceCensus} from './operational-invoice-census';
@@ -65,10 +65,13 @@ export function buildOperationalCloseReview(scope:Scope,payments:readonly Paymen
   const source=invoiceCensus.rows.find(r=>r.journalId===m.journalId);
   if(m.periodId!==scope.periodId||source?.kind!==m.kind||source.invoiceId!==m.invoiceId||source.projectId!==m.projectId||source.journalPeriodId!==m.periodId||source.gross!==m.amount||!j?.sealed||j.projectIds.length!==1||j.projectIds[0]!==m.projectId||!postingUuid(m.projectId)||!postingUuid(m.invoiceId)||!pin(m.evidencePin)||
      !/^(0|[1-9][0-9]{0,15})\.[0-9]{2}$/.test(m.amount)||BigInt(m.amount.replace('.',''))<=0n)return closeReviewHold();
-  if(m.vat){if(!/^(0|[1-9][0-9]{0,15})\.[0-9]{2}$/.test(m.vat.amount)||BigInt(m.vat.amount.replace('.',''))<=0n||BigInt(m.vat.amount.replace('.',''))>=BigInt(m.amount.replace('.',''))||m.vat.treatment!==(m.kind==='AP'?'VAT_INPUT':'VAT_OUTPUT'))return closeReviewHold();const tax=BigInt(m.vat.amount.replace('.',''));if(m.kind==='AP'){vatInput+=tax;inputCount++;}else{vatOutput+=tax;outputCount++;}}
+  if(m.vat){if(!postingUuid(m.vat.taxAccountId)||!pin(m.vat.taxReviewPin)||!postingDate(m.vat.documentDate)||!postingDate(m.vat.postingDate)||m.vat.postingDate<scope.from||m.vat.postingDate>scope.through||!/^[1-9][0-9]{0,15}\.[0-9]{2}$|^0\.[0-9]{2}$/.test(m.vat.base)||BigInt(m.vat.base.replace('.',''))<=0n||!/^(0|[1-9][0-9]{0,15})\.[0-9]{2}$/.test(m.vat.amount)||BigInt(m.vat.amount.replace('.',''))<=0n||BigInt(m.vat.amount.replace('.',''))>=BigInt(m.amount.replace('.',''))||BigInt(m.vat.base.replace('.',''))+BigInt(m.vat.amount.replace('.',''))!==BigInt(m.amount.replace('.',''))||m.vat.treatment!==(m.kind==='AP'?'VAT_INPUT':'VAT_OUTPUT'))return closeReviewHold();const tax=BigInt(m.vat.amount.replace('.',''));if(m.kind==='AP'){vatInput+=tax;inputCount++;}else{vatOutput+=tax;outputCount++;}}
   if(m.kind==='AP'){ap+=BigInt(m.amount.replace('.',''));apCount++;}else if(m.kind==='AR'){ar+=BigInt(m.amount.replace('.',''));arCount++;}else return closeReviewHold();
  }
  const invoiceMovement={postedAP:apCount,postedAR:arCount,ap:satangText(ap),ar:satangText(ar),totalDebit:satangText(ap+ar),totalCredit:satangText(ap+ar),postedVATInput:inputCount,postedVATOutput:outputCount,vatInput:satangText(vatInput),vatOutput:satangText(vatOutput),sourceCompletenessVerified:false as const};
+ const vatRows=[...invoiceMembers].sort((a,b)=>ascending(a.journalId,b.journalId)).flatMap(m=>m.vat?[{journalId:m.journalId,invoiceId:m.invoiceId,kind:m.kind,projectId:m.projectId,gross:m.amount,invoiceEvidencePin:m.evidencePin,...m.vat}]:[]);
+ const vatCoverage={basis:'PROTECTED_POSTED_VAT_ALLOCATIONS_ONLY' as const,rows:vatRows,documentWindowCount:vatRows.filter(r=>r.documentDate>=scope.from&&r.documentDate<=scope.through).length,
+  censusPin:createHash('sha256').update(JSON.stringify(['ACC08_POSTED_VAT_CENSUS_V1',scope,vatRows])).digest('hex'),taxPointVerified:false as const,filingAuthorized:false as const};
  const counts={projects:projects.size,approvedPayments:payments.length,postedPayments:posted,unpostedPayments:payments.length-posted,unsupportedPayments:unsupported,
   paymentJournals:paymentJournals.length,invoiceJournals:invoiceJournals.length,otherJournals:journals.length-paymentJournals.length-invoiceJournals.length,unsealedJournals:journals.filter(j=>!j.sealed).length,unpostedDrafts:unpostedDraftCount,atomicBatches:batches};
  const blockers=['BANK_RECONCILIATION_UNVERIFIED','STATUTORY_ASSET_PAYROLL_REVIEW_UNAPPROVED','OPENING_BALANCES_UNVERIFIED','FINANCIAL_CLOSE_NOT_AUTHORIZED','INVOICE_POSTING_COMPLETENESS_UNVERIFIED'];
@@ -80,7 +83,7 @@ export function buildOperationalCloseReview(scope:Scope,payments:readonly Paymen
  if(counts.unpostedDrafts)blockers.push('UNPOSTED_DRAFTS');
  const paymentMovement={inbound:satangText(inbound),outbound:satangText(outbound),totalDebit:satangText(inbound+outbound),totalCredit:satangText(inbound+outbound)};
  const projectReviews=[...handoffs].sort((a,b)=>ascending(a.scope.projectId,b.scope.projectId)).map(h=>({projectId:h.scope.projectId,snapshotPin:h.snapshotPin,approvedPayments:h.approvedPaymentCount,postedPayments:h.postedPaymentCount,atomicBatches:h.atomicBatchCount}));
- const reviewPin=createHash('sha256').update(JSON.stringify(['OPERATIONAL_COMPANY_CLOSE_V4',scope,counts,paymentMovement,invoiceMovement,invoiceCensus,[...invoiceMembers].sort((a,b)=>ascending(a.journalId,b.journalId)),projectReviews,blockers,contentProof])).digest('hex');
- return {scope,basis:'PAYMENT_AND_CORROBORATED_INVOICE_MOVEMENTS_ONLY' as const,currencyCode:'THB' as const,counts,paymentMovement,invoiceMovement,invoiceCensus,projectReviews,blockers,reviewPin,
+ const reviewPin=createHash('sha256').update(JSON.stringify(['OPERATIONAL_COMPANY_CLOSE_V4',scope,counts,paymentMovement,invoiceMovement,vatCoverage,invoiceCensus,[...invoiceMembers].sort((a,b)=>ascending(a.journalId,b.journalId)),projectReviews,blockers,contentProof])).digest('hex');
+ return {scope,basis:'PAYMENT_AND_CORROBORATED_INVOICE_MOVEMENTS_ONLY' as const,currencyCode:'THB' as const,counts,paymentMovement,invoiceMovement,vatCoverage,invoiceCensus,projectReviews,blockers,reviewPin,
   bankSettlementVerified:false as const,fullLedgerComplete:false as const,periodCloseAuthorized:false as const};
 }

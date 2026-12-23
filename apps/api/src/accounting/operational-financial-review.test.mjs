@@ -86,3 +86,24 @@ test('empty allowance source census returns factual employment gaps without vacu
  assert.deepEqual(reviewPayrollEvidence(pinPayrollReview({...payroll,expectedReviewPin:result.reviewPin}),empty,zero),result);
  assert.throws(()=>reviewPayrollEvidence(pinPayrollReview({...payroll,expectedReviewPin:result.reviewPin}),custody,coverage),/REVIEW_CHANGED/);
 });
+
+const {pinFinancialExport}=await import('./operational-financial-review.ts');
+const {financialReport}=await import('./operational-accounting-report.ts');
+const reportWindow={companyId:scope.companyId,periodId:asset.periodId,from:'2026-01-01',through:'2026-01-31',closedAt:null};
+test('pinned financial export rejects unpinned, malformed, extra authority and mismatched report commands',()=>{
+ const r=reviewTaxEvidence(pinTaxReview(tax),[taxSource]),request={report:'STATUTORY_DECLARED',period:reportWindow,command:{...tax,expectedReviewPin:r.reviewPin}};
+ assert.deepEqual(pinFinancialExport(request,'STATUTORY_DECLARED').period,reportWindow);
+ for(const invalid of [{...request,command:tax},{...request,report:'PAYROLL_AGGREGATE'},{...request,period:{...reportWindow,closedAt:'2026-01-01'}},{...request,period:{...reportWindow,through:'2025-12-31'}},{...request,postingAuthorized:true}])assert.throws(()=>pinFinancialExport(invalid,'STATUTORY_DECLARED'),hold);
+});
+test('financial evidence exports preserve exact cents, held flags, privacy and report window',()=>{
+ const t=reviewTaxEvidence(pinTaxReview(tax),[taxSource]);
+ const a=reviewAssetEvidence(pinAssetReview(asset),[assetSource],sha,accounts);
+ const p=reviewPayrollEvidence(pinPayrollReview(payroll),custody,coverage);
+ const reports=[financialReport(reportWindow,t),financialReport(reportWindow,a,asset.proposedPostingDate),financialReport(reportWindow,p)];
+ assert.deepEqual(reports.map(r=>r.rowCount),[5,4,17]);
+ for(const r of reports){assert.match(r.csv,/"90071992547409\.93"/);assert.match(r.csv,/"false"/);assert.ok(!r.csv.includes('External'));assert.ok(!r.csv.includes(e1.employeeId));assert.equal(r.csv.split('\r\n').length,r.rowCount+2);}
+ assert.throws(()=>financialReport({...reportWindow,companyId:id(99)},p),hold);
+ assert.throws(()=>financialReport({...reportWindow,periodId:id(99)},a,asset.proposedPostingDate),hold);
+ assert.throws(()=>financialReport({...reportWindow,from:'2026-01-02'},p),hold);
+ assert.match(financialReport({...reportWindow,from:'2026-01-09'},t).csv,/"2026-01-08","false"/);
+});

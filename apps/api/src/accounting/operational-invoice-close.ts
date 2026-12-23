@@ -15,7 +15,7 @@ type Rule=Readonly<{id:string;companyId:string;sourceType:string;evidenceReferen
 type Scope=Readonly<{companyId:string;periodId:string;from:string;through:string}>;
 const vatDisposition='DECLARED_VAT_SEPARATE_LINES';
 const receiptKeys=['sourceEventKey','invoiceId','kind','projectId','ruleRevisionId','ruleDigest','sourcePin','periodId','postingDate','amountSatang','taxPolicyReference','accountingEvidenceReference','taxDisposition','validatedByUserId'];
-export type InvoiceCloseMember=Readonly<{journalId:string;periodId:string;projectId:string;invoiceId:string;kind:'AP'|'AR';amount:string;evidencePin:string;vat?:Readonly<{treatment:'VAT_INPUT'|'VAT_OUTPUT';amount:string}>}>;
+export type InvoiceCloseMember=Readonly<{journalId:string;periodId:string;projectId:string;invoiceId:string;kind:'AP'|'AR';amount:string;evidencePin:string;vat?:Readonly<{treatment:'VAT_INPUT'|'VAT_OUTPUT';amount:string;base:string;taxAccountId:string;documentDate:string;postingDate:string;taxReviewPin:string}>}>;
 export function reconcileInvoiceClose(scope:Scope,journals:readonly Journal[],audits:readonly Audit[],rules:readonly Rule[]):InvoiceCloseMember[]{
  if(!postingUuid(scope.companyId)||!postingUuid(scope.periodId)||!postingDate(scope.from)||!postingDate(scope.through)||scope.from>scope.through||
  journals.length>1000||audits.length>1000||rules.length>1000||new Set(journals.map(j=>j.id)).size!==journals.length||audits.length!==journals.length||
@@ -43,7 +43,7 @@ export function reconcileInvoiceClose(scope:Scope,journals:readonly Journal[],au
    if(!hex(receipt.taxReviewPin)||!exact(v,['treatment','taxAccountId','debitAccountId','creditAccountId','documentReference','documentDate','baseSatang','taxSatang'])||v.treatment!==(kind==='AP'?'VAT_INPUT':'VAT_OUTPUT')||!label(v.documentReference)||!postingDate(v.documentDate)||!postingUuid(v.taxAccountId)||!postingUuid(v.debitAccountId)||!postingUuid(v.creditAccountId)||typeof v.baseSatang!=='string'||typeof v.taxSatang!=='string'||! /^[1-9][0-9]{0,17}$/.test(v.baseSatang)||! /^[1-9][0-9]{0,17}$/.test(v.taxSatang))return hold();
    const base=BigInt(v.baseSatang),tax=BigInt(v.taxSatang);
    if(base+tax!==amount||lines[0]?.accountId!==v.debitAccountId||lines[0]?.side!=='DEBIT'||lines[0]?.amountSatang!==(kind==='AP'?base:amount)||lines[1]?.accountId!==v.creditAccountId||lines[1]?.side!=='CREDIT'||lines[1]?.amountSatang!==(kind==='AR'?base:amount)||lines[2]?.accountId!==v.taxAccountId||lines[2]?.side!==(kind==='AP'?'DEBIT':'CREDIT')||lines[2]?.amountSatang!==tax)return hold();
-   vat={treatment:kind==='AP'?'VAT_INPUT':'VAT_OUTPUT',amount:satangText(tax)};
+   vat={treatment:kind==='AP'?'VAT_INPUT':'VAT_OUTPUT',amount:satangText(tax),base:satangText(base),taxAccountId:v.taxAccountId,documentDate:v.documentDate,postingDate:receipt.postingDate,taxReviewPin:receipt.taxReviewPin};
   }else if(lines.some((l,i)=>l.side!==(i?'CREDIT':'DEBIT')||l.amountSatang!==amount))return hold();
   events.add(j.sourceEventKey);
   const evidencePin=createHash('sha256').update(JSON.stringify(['ACC_D01_CLOSE_RECEIPT_V1',j.id,j.sealedAt.toISOString(),a[0].id,a[0].occurredAt.toISOString(),receipt,

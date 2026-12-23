@@ -2,10 +2,13 @@ import {apiRequest} from '../api/client';
 import type {CloseCommand} from './operational-close-workbench';
 import type {BankCommand} from './operational-bank-workbench';
 import type {SettlementCommand} from './operational-settlement-workbench';
-export type CloseReport='AP_AR_CANDIDATES'|'LEDGER_MOVEMENTS'|'PAYMENT_DATE_COVERAGE'|'OPENING_MOVEMENTS';
+export type CloseReport='AP_AR_CANDIDATES'|'LEDGER_MOVEMENTS'|'PAYMENT_DATE_COVERAGE'|'OPENING_MOVEMENTS'|'VAT_POSTED_ALLOCATIONS';
 export type SettlementReport='PAYMENT_ALLOCATIONS'|'AP_AR_CURRENT_BALANCES';
 export type BankReport='BANK_CANDIDATES';
+import type {FinancialPeriod,pinWhtBatch,pinAssetBatch,pinPayroll} from './operational-financial-workbench';
+export type FinancialReport='STATUTORY_DECLARED'|'ASSET_PROPOSAL'|'PAYROLL_AGGREGATE';
 type Report=CloseReport|SettlementReport|BankReport;
+type FinancialCommand=ReturnType<typeof pinWhtBatch>|ReturnType<typeof pinAssetBatch>|ReturnType<typeof pinPayroll>;
 const hold=():never=>{throw Error('OPERATIONAL_ACCOUNTING_REPORT_HOLD');};
 const uuid=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
 const hash=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -17,6 +20,17 @@ export async function fetchAccountingReport(command:CloseCommand|SettlementComma
  if((bank||allocation)!==(project!==null)||bank!==('bankCsv' in command))return hold();
  const endpoint=bank?'bank/export':allocation?'allocations/export':'report/export';
  const raw=await apiRequest<unknown>('/accounting/operational/close/'+endpoint,{method:'POST',cache:'no-store',body:JSON.stringify({...command,report})});
+ return checkedReport(raw,command,project,report);
+}
+export async function fetchFinancialReport(period:FinancialPeriod,command:FinancialCommand,report:FinancialReport){
+ const project='projectId' in command?command.projectId:null;
+ if(!uuid(period.periodId)||!uuid(command.companyId)||period.companyId!==command.companyId||!hash(command.expectedReviewPin)||(project!==null&&!uuid(project)))return hold();
+ const endpoint=report==='STATUTORY_DECLARED'?'tax':report==='ASSET_PROPOSAL'?'asset':'payroll';
+ if((endpoint==='payroll')!==(project===null)||(endpoint==='asset')!==('periodId' in command)||('periodId' in command&&command.periodId!==period.periodId))return hold();
+ const raw=await apiRequest<unknown>('/accounting/operational/reviews/'+endpoint+'/export',{method:'POST',cache:'no-store',body:JSON.stringify({report,period,command})});
+ return checkedReport(raw,{...command,periodId:period.periodId},project,report);
+}
+async function checkedReport(raw:unknown,command:{companyId:string;periodId:string;expectedReviewPin:string|null},project:string|null,report:Report|FinancialReport){
  if(!shape(raw,['data']))return hold();
  const d=raw.data;
  const filename='accounting-'+report.toLowerCase().replace(/_/g,'-')+'-'+command.periodId+(project?'-'+project:'')+'.csv';
