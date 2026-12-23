@@ -92,11 +92,11 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
   const [busy, setBusy] = useState(false);
   const [notice,setNotice]=useState<'uncertain'|'denied'|'rejected'|'success'|null>(null);
   const [pending,setPending]=useState<RegistrationBody|null>(null);
-  const generation=useRef(0), sending=useRef(false), submitted=useRef(false);
+  const generation=useRef(0), sending=useRef(false), submitted=useRef(false), unresolved=useRef(false);
   const t = translations[language], sources=identitySources.map(source=>source.id);
   const reset=()=>{generation.current++;submitted.current=false;setFields(emptyFields());setPending(null);setRequestId(crypto.randomUUID());};
   useLayoutEffect(()=>{
-    const conceal=()=>{if(document.visibilityState==='hidden'){const uncertain=submitted.current;reset();setNotice(uncertain?'uncertain':null);}};
+    const conceal=()=>{if(document.visibilityState==='hidden'){const uncertain=submitted.current||unresolved.current;unresolved.current=uncertain;reset();setNotice(uncertain?'uncertain':null);}};
     document.addEventListener('visibilitychange',conceal);
     return ()=>{generation.current++;document.removeEventListener('visibilitychange',conceal);};
   },[]);
@@ -108,11 +108,12 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
   const reconciliationRequired=notice==='uncertain'&&!pending;
   const discardAndRefresh=async()=>{
     if(sending.current||busy||revalidating)return;
-    const uncertain=!!pending||reconciliationRequired;
+    const uncertain=!!pending||reconciliationRequired||unresolved.current;
+    unresolved.current=uncertain;
     reset();setNotice(uncertain?'uncertain':null);setBusy(true);
     const turn=generation.current;
-    try { const refreshed=await refreshAuthority(); if(refreshed&&turn===generation.current)setNotice(null); }
-    catch { if(turn===generation.current)setNotice('uncertain'); }
+    try { const refreshed=await refreshAuthority(); if(refreshed&&turn===generation.current){unresolved.current=false;setNotice(null);} }
+    catch { if(turn===generation.current){unresolved.current=true;setNotice('uncertain');} }
     finally {setBusy(false);}
   };
   const locked=busy||!!pending||revalidating||reconciliationRequired;
