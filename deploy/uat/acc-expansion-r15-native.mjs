@@ -575,8 +575,34 @@ export async function run() {
     await wire('reviews/tax',taxReader,{...taxCommand,projectId:b.id},403);
     await wire('reviews/tax',taxReader,{...taxCommand,rows:[{...taxCommand.rows[0],sourceId:arInvoice.id,sourceKind:'CLIENT_INVOICE',treatment:'VAT_OUTPUT'}]},403);
     await wire('reviews/tax',taxReader,{...taxCommand,filingAuthorized:true},422);
-    const whtExtra={sourceId:receiptPayment.id,sourceKind:'PAYMENT',treatment:'WHT_INBOUND',documentReference:'Disposable inbound WHT voucher',documentDate:'2026-01-03',recordedAmount:'6.02',proposedTaxBase:'6.02',proposedTaxAmount:'0.01'};
+    // Actual DEC-047 confirmation then issuance using canonical services.
+    for(const code of ['finance.client_billing.confirm','finance.client_billing.issue','documents.document.view','budget.cost.full_view'])
+      await db.permission.upsert({where:{permissionCode:code},update:{},create:{permissionCode:code,moduleCode:'SYNTHETIC_ACCOUNTING'}});
+    const confirmer=await actor(company,'invoiceconfirmer','MANAGEMENT',['finance.client_billing.confirm','finance.client_invoice.view','documents.document.view','budget.cost.full_view'],[a]);
+    const issuer=await actor(company,'invoiceissuer','FINANCE_OFFICER',['finance.client_billing.issue','finance.client_invoice.view'],[a]);
+    const {ClientBillingConfirmationService}=require('./dist/finance/client-billing-confirmation.service.js');
+    const {ClientBillingIssuanceService}=require('./dist/finance/client-billing-issuance.service.js');
+    const {AuditService}=require('./dist/audit/audit.service.js');
+    const confirmationService=new ClientBillingConfirmationService(db,app.get(ProjectAccessService),app.get(AuditService));
+    const issuanceService=new ClientBillingIssuanceService(db,app.get(ProjectAccessService),app.get(AuditService));
+    const freshAr=await clientFinance.create({auth:splitMaker.auth},a.id,{customerId:a.customerId,invoiceDate:new Date('2026-01-04'),createKey:randomUUID(),
+      lines:[{description:'Disposable DEC-047 confirmed gross receivable',amount:new Prisma.Decimal('68.07')}]});
+    const docType=await db.documentType.create({data:{companyId:company.id,documentTypeCode:'SYN_ACC_D01',documentTypeName:'Disposable billing source'}});
+    const doc=await db.document.create({data:{companyId:company.id,documentTypeId:docType.id,fileName:'disposable-invoice.pdf',storageProvider:'LOCAL',storageKey:randomUUID(),mimeType:'application/pdf',fileSizeBytes:12,uploadedByUserId:confirmer.user.id,checksum:'a'.repeat(64)}});
+    await db.documentLink.create({data:{documentId:doc.id,entityType:'PROJECT',entityId:a.id,linkedByUserId:confirmer.user.id}});
+    const confirmSel={projectId:a.id,invoiceId:freshAr.id,sourceDocumentIds:[doc.id]};
+    const confirmPreview=await confirmationService.preview({auth:confirmer.auth},confirmSel);
+    const confirmed=await confirmationService.confirm({auth:confirmer.auth},{...confirmSel,expectedSnapshotHash:confirmPreview.snapshotHash,requestKey:randomUUID()});
+    const issued=await issuanceService.issue({auth:issuer.auth},{projectId:a.id,invoiceId:freshAr.id,confirmationId:confirmed.id,expectedSnapshotHash:confirmed.snapshotHash,requestKey:randomUUID()});
+    const issuanceDay=issued.issuedAt.slice(0,10);
+    // Legacy approved AR is not a statutory allocation source. The new inbound
+    // fixture explicitly uses confirmed issuance and independent payment approval.
+    const issuedReceipt=await payments.createAllocated({auth:splitMaker.auth},a.id,{direction:'INBOUND',customerId:a.customerId,paymentDate:new Date(issuanceDay),amount:new Prisma.Decimal('6.02'),createKey:randomUUID()},{targetType:'CLIENT_INVOICE',targetId:freshAr.id});
+    await payments.submit({auth:splitMaker.auth},issuedReceipt.id,payWorkflow.workflowCode,randomUUID());
+    await payments.approve({auth:splitChecker.auth},issuedReceipt.id,randomUUID(),'Disposable independently approved issued receivable allocation');
+    const whtExtra={sourceId:issuedReceipt.id,sourceKind:'PAYMENT',treatment:'WHT_INBOUND',documentReference:'Disposable inbound WHT voucher',documentDate:issuanceDay,recordedAmount:'6.02',proposedTaxBase:'6.02',proposedTaxAmount:'0.01'};
     const whtBatch={...taxCommand,rows:[taxCommand.rows[1],whtExtra]};
+    await wire('reviews/tax',taxReader,{...whtBatch,rows:[taxCommand.rows[1],{...whtExtra,sourceId:receiptPayment.id}]},403); // legacy AR remains held
     const whtReview=await wire('reviews/tax',taxReader,whtBatch);
     assert.deepEqual(whtReview.proposedTotals,{VAT_INPUT:'0.00',VAT_OUTPUT:'0.00',WHT_OUTBOUND:'0.21',WHT_INBOUND:'0.01'});
     assert.deepEqual(await wire('reviews/tax',taxReader,{...whtBatch,rows:[...whtBatch.rows].reverse(),expectedReviewPin:whtReview.reviewPin}),whtReview);
@@ -761,26 +787,6 @@ export async function run() {
     assert.equal(await db.glJournal.count(),5);
     console.log('ACC_D01_PROTECTED_AP_VALIDATION_AUTOMATIC_POST_NATIVE_PASS');
 
-    // Actual DEC-047 confirmation then issuance using canonical services.
-    for(const code of ['finance.client_billing.confirm','finance.client_billing.issue','documents.document.view','budget.cost.full_view'])
-      await db.permission.upsert({where:{permissionCode:code},update:{},create:{permissionCode:code,moduleCode:'SYNTHETIC_ACCOUNTING'}});
-    const confirmer=await actor(company,'invoiceconfirmer','MANAGEMENT',['finance.client_billing.confirm','finance.client_invoice.view','documents.document.view','budget.cost.full_view'],[a]);
-    const issuer=await actor(company,'invoiceissuer','FINANCE_OFFICER',['finance.client_billing.issue','finance.client_invoice.view'],[a]);
-    const {ClientBillingConfirmationService}=require('./dist/finance/client-billing-confirmation.service.js');
-    const {ClientBillingIssuanceService}=require('./dist/finance/client-billing-issuance.service.js');
-    const {AuditService}=require('./dist/audit/audit.service.js');
-    const confirmationService=new ClientBillingConfirmationService(db,app.get(ProjectAccessService),app.get(AuditService));
-    const issuanceService=new ClientBillingIssuanceService(db,app.get(ProjectAccessService),app.get(AuditService));
-    const freshAr=await clientFinance.create({auth:splitMaker.auth},a.id,{customerId:a.customerId,invoiceDate:new Date('2026-01-04'),createKey:randomUUID(),
-      lines:[{description:'Disposable DEC-047 confirmed gross receivable',amount:new Prisma.Decimal('68.07')}]});
-    const docType=await db.documentType.create({data:{companyId:company.id,documentTypeCode:'SYN_ACC_D01',documentTypeName:'Disposable billing source'}});
-    const doc=await db.document.create({data:{companyId:company.id,documentTypeId:docType.id,fileName:'disposable-invoice.pdf',storageProvider:'LOCAL',storageKey:randomUUID(),mimeType:'application/pdf',fileSizeBytes:12,uploadedByUserId:confirmer.user.id,checksum:'a'.repeat(64)}});
-    await db.documentLink.create({data:{documentId:doc.id,entityType:'PROJECT',entityId:a.id,linkedByUserId:confirmer.user.id}});
-    const confirmSel={projectId:a.id,invoiceId:freshAr.id,sourceDocumentIds:[doc.id]};
-    const confirmPreview=await confirmationService.preview({auth:confirmer.auth},confirmSel);
-    const confirmed=await confirmationService.confirm({auth:confirmer.auth},{...confirmSel,expectedSnapshotHash:confirmPreview.snapshotHash,requestKey:randomUUID()});
-    const issued=await issuanceService.issue({auth:issuer.auth},{projectId:a.id,invoiceId:freshAr.id,confirmationId:confirmed.id,expectedSnapshotHash:confirmed.snapshotHash,requestKey:randomUUID()});
-    const issuanceDay=issued.issuedAt.slice(0,10);
     const issuancePeriod=await db.glPeriod.create({data:{companyId:company.id,startDate:new Date(issuanceDay),endDate:new Date(issuanceDay)}});
     const arRule={...invoiceRule,revisionId:randomUUID(),kind:'AR',ruleCode:'SYN_AR_INVOICE',version:1,effectiveFrom:issuanceDay,effectiveThrough:issuanceDay,dateBasis:'ISSUANCE_DATE',eventTimezone:'UTC',debitAccountId:receivable.id,creditAccountId:debit.id};
     const arPending=await wire('invoices/rules/prepare',splitMaker,{scope:wireScope,proposal:arRule});
