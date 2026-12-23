@@ -166,13 +166,13 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
           InputLabelProps={{ shrink: true }} onChange={e => change('startDate', e.target.value)} />
         <TextField disabled={locked} fullWidth size="small" type="date" label={t.end} {...feedback('endDate')} value={fields.endDate}
           InputLabelProps={{ shrink: true }} onChange={e => change('endDate', e.target.value)} />
-        <TextField disabled={locked} fullWidth size="small" label={t.project} {...feedback('projectId')} value={fields.projectId}
+        <TextField disabled={locked} fullWidth size="small" label={t.project} {...feedback('projectId')} value={fields.projectId} inputProps={{ maxLength: 36 }}
           onChange={e => change('projectId', e.target.value)} />
       </Stack>
       <TextField disabled={locked} fullWidth required size="small" label={t.approval} {...feedback('hiringApprovalReference')}
         value={fields.hiringApprovalReference} inputProps={{ maxLength: 200 }}
         onChange={e => change('hiringApprovalReference', e.target.value)} />
-      <TextField disabled={locked} fullWidth required size="small" label={t.reason} {...feedback('reason')} value={fields.reason}
+      <TextField disabled={locked} fullWidth required size="small" label={t.reason} {...feedback('reason')} value={fields.reason} inputProps={{ maxLength: 1000 }}
         onChange={e => change('reason', e.target.value)} />
       {!!identitySources.length&&<>
         <Typography variant="subtitle2">{t.predecessor}</Typography>
