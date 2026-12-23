@@ -105,7 +105,8 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
       reset();setNotice('denied');
     }
   },[revalidating,fields.predecessorCompanyId,JSON.stringify(sources)]);
-  const locked=busy||!!pending||revalidating;
+  const reconciliationRequired=notice==='uncertain'&&!pending;
+  const locked=busy||!!pending||revalidating||reconciliationRequired;
   const change = <K extends keyof Fields>(key: K, value: Fields[K]) => {
     if (sending.current||locked) return;
     setFields(previous => ({ ...previous, [key]: value, ...(key==='predecessorCompanyId'?{predecessorEmployeeId:'',verificationReason:''}:{}) }));
@@ -118,7 +119,7 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
     return !locked&&error?{error:true,helperText:validationMessages[language][error]}:{};
   };
   const body=pending??prepareEmployeeRegistration(fields,requestId,sources);
-  const valid=registrationSendAllowed(body,revalidating,sources);
+  const valid=!reconciliationRequired&&registrationSendAllowed(body,revalidating,sources);
   const submit=async()=>{
     if(!valid||!body||sending.current||busy)return;
     sending.current=true;submitted.current=true;setBusy(true);setNotice(null);setPending(body);
