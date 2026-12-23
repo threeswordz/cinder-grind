@@ -626,7 +626,12 @@ export async function run() {
     await wire('reviews/payroll',taxReader,payrollCommand,403);
     await wire('reviews/payroll',payrollReader,{...payrollCommand,companyId:foreign.id},403);
     const financeEvidenceActor=await actor(company,'closefinancial','SYN_CLOSE_FINANCIAL_REVIEW',[OPERATIONAL_CLOSE_REVIEW,OPERATIONAL_PAYMENT_HANDOFF_VIEW,'projects.access_all','finance.payment.view','finance.ap.view','finance.ar.view',apView,'finance.client_invoice.view',OPERATIONAL_TAX_REVIEW,OPERATIONAL_ASSET_REVIEW,assetView,OPERATIONAL_PAYROLL_REVIEW,'hr.employment.view'],[]);
+    // The real asset adapter requires FINANCE_MANAGER/PROCUREMENT_OFFICER in addition to permissions.
+    // Reuse the existing disposable Finance Manager role only for this user; do not broaden grants.
+    await db.userRole.create({data:{companyId:company.id,userId:financeEvidenceActor.user.id,roleId:assetReader.role.id}});
+    financeEvidenceActor.auth=await sessions.resolve(financeEvidenceActor.credentials.sessionToken);assert.ok(financeEvidenceActor.auth);
     await db.hrCompanyAccess.create({data:{companyId:company.id,userId:financeEvidenceActor.user.id,category:'employment',reasonCode:'OWNER_APPROVED_SCOPE',updatedByUserId:splitChecker.user.id}});
+    assert.equal((await wire('reviews/asset',financeEvidenceActor,assetCommand)).reviewPin,assetProposal.reviewPin);
     await runOperationalRuleBrowser({apiOrigin:'http://127.0.0.1:'+heldApi.getHttpServer().address().port,scope:wireScope,viewer:readActor,
       financialReview:{actor:financeEvidenceActor,january:period.id,february:feb.id,wht:taxCommand.rows[1],asset:assetCommand,payroll:payrollCommand}});
     await db.glPeriod.update({where:{id:feb.id},data:{closedAt:new Date()}});
