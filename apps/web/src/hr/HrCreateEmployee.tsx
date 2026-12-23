@@ -85,7 +85,7 @@ const emptyFields = (): Fields => ({
 
 export function HrCreateEmployee({ companyId, language, onCreated, identitySources, revalidating, refreshAuthority }: {
   companyId: string; language: Language; onCreated: () => void;
-  identitySources: readonly HrCompany[]; revalidating: boolean; refreshAuthority:()=>void;
+  identitySources: readonly HrCompany[]; revalidating: boolean; refreshAuthority:()=>Promise<boolean>;
 }) {
   const [fields, setFields] = useState<Fields>(emptyFields);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
@@ -106,6 +106,15 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
     }
   },[revalidating,fields.predecessorCompanyId,JSON.stringify(sources)]);
   const reconciliationRequired=notice==='uncertain'&&!pending;
+  const discardAndRefresh=async()=>{
+    if(sending.current||busy||revalidating)return;
+    const uncertain=!!pending||reconciliationRequired;
+    reset();setNotice(uncertain?'uncertain':null);setBusy(true);
+    const turn=generation.current;
+    try { const refreshed=await refreshAuthority(); if(refreshed&&turn===generation.current)setNotice(null); }
+    catch { if(turn===generation.current)setNotice('uncertain'); }
+    finally {setBusy(false);}
+  };
   const locked=busy||!!pending||revalidating||reconciliationRequired;
   const change = <K extends keyof Fields>(key: K, value: Fields[K]) => {
     if (sending.current||locked) return;
@@ -190,7 +199,7 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
       </>}
       <Stack direction="row" gap={1}>
         <Button variant="contained" disabled={!valid||busy} onClick={()=>void submit()}>{pending?t.retry:t.add}</Button>
-        <Button disabled={busy||revalidating} onClick={()=>{const uncertain=!!pending;reset();setNotice(uncertain?'uncertain':null);refreshAuthority();}}>{t.discard}</Button>
+        <Button disabled={busy||revalidating} onClick={()=>void discardAndRefresh()}>{t.discard}</Button>
       </Stack>
     </Stack>
   </Paper>;

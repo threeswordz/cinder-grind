@@ -161,7 +161,7 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
             revalidating={companiesQuery.isFetching || employeesQuery.isFetching}
             identitySources={user.permissions.includes('hr.identity.manage') && companies.some(c=>c.id===companyId&&c.categories.includes('identity')&&c.permissions.includes('hr.identity.manage'))
               ? (companiesQuery.data??[]).filter(c=>c.categories.includes('identity')&&c.permissions.includes('hr.identity.manage')) : []}
-            refreshAuthority={()=>{void Promise.all([companiesQuery.refetch(),employeesQuery.refetch()]);}}
+            refreshAuthority={async()=>{const results=await Promise.all([companiesQuery.refetch(),employeesQuery.refetch()]);return results.every(result=>result.isSuccess);}}
             onCreated={() => {
               setDirectorySearch('');
     setDirectoryStatus('all');
