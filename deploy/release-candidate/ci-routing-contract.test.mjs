@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 
 const full = readFileSync(new URL('../../.github/workflows/validate.yml', import.meta.url), 'utf8');
@@ -66,4 +66,24 @@ test('parallel rehearsal retains all eight original source and evidence pairs, f
   assert.match(full,/cache: pnpm\n          cache-dependency-path: pnpm-lock.yaml/);
   assert.match(full,/run: pnpm install --frozen-lockfile/);
   assert.match(full,/pnpm audit --prod/);
+});
+
+test('every active pnpm pin matches package.json and is patched for GHSA-jg5c-8mvg-5wph', () => {
+  const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+  const { packageManager, engines } = JSON.parse(read('package.json'));
+  const pinned = packageManager.replace(/^pnpm@/, '');
+  assert.equal(engines.pnpm, pinned);
+  const [major, minor] = pinned.split('.').map(Number);
+  assert.ok(major > 12 || (major === 12 && minor >= 10), 'pnpm must be at least 12.10.0');
+  assert.ok(read('pnpm-lock.yaml').includes(`      pnpm:\n        specifier: ${pinned}\n        version: ${pinned}\n`));
+  for (const name of readdirSync(new URL('../../.github/workflows/', import.meta.url))) {
+    const setups = read('.github/workflows/' + name).split('uses: pnpm/action-setup@').slice(1);
+    for (const setup of setups) assert.equal(setup.match(/\n\s+version: (\S+)/)?.[1], pinned, name);
+  }
+  // Completed prototype operators stay bound to their historical toolchain.
+  for (const path of ['deploy/release-candidate/ci-main-checks.mjs','deploy/release-candidate/ci-main-integration.mjs',
+    'deploy/uat/prototype-freeze-preflight.mjs','deploy/uat/acc02-exact-synthetic-native-ci.sh',
+    'deploy/uat/acc06-asset-period-native-ci.sh','deploy/uat/hr-period-exact-synthetic-native-ci.sh',
+    'deploy/uat/xp-budget-migrated-native-ci.sh'])
+    assert.ok(read(path).includes(pinned), path);
 });

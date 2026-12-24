@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 die(){ printf '%s\n' "$1" >&2; exit 1; }
 [[ ( "$#" == 0 || ( "$#" == 1 && ( "$1" == --direct-po-rejection || "$1" == --mapped-certification || "$1" == --reviewed-budget-revision || "$1" == --consolidated-submission || "$1" == --consolidated-decisions || "$1" == --certification-decisions ) ) ) && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]] || die XP_BUDGET_MIGRATED_CI_HOST_HOLD
-[[ "$(node -v)" == v24.21.0 && "$(pnpm -v)" == 12.6.0 ]] || die XP_BUDGET_MIGRATED_CI_TOOLCHAIN_HOLD
+[[ "$(node -v)" == v24.21.0 && "$(pnpm -v)" == 12.10.1 ]] || die XP_BUDGET_MIGRATED_CI_TOOLCHAIN_HOLD
 cd "$(git rev-parse --show-toplevel)"
 [[ "$(pwd -P)" == "$(cd "${GITHUB_WORKSPACE:?}" && pwd -P)" ]] || die XP_BUDGET_MIGRATED_CI_WORKSPACE_HOLD
 mode=full

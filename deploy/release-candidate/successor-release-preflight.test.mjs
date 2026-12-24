@@ -763,7 +763,9 @@ assert.equal(xp04GuardWorkflow.split(xp04MigratedAnchor).length,2);
 const xp04RegisteredWorkflow=xp04GuardWorkflow.replace(xp04MigratedAnchor,xp04MigratedAnchor+'          node --test deploy/uat/xp-budget-writer-discovery.test.mjs\n          bash deploy/uat/xp-budget-migrated-native-ci.sh\n');
 const pnlRegistrationAnchor="          node --test deploy/uat/acc-expansion-r7-canonical-read.test.mjs\n";
 assert.equal(xp04RegisteredWorkflow.split(pnlRegistrationAnchor).length,2);
-assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),xp04RegisteredWorkflow.replace(pnlRegistrationAnchor,pnlRegistrationAnchor+"          node --test apps/api/src/accounting/acc08-profit-loss-movements.test.mjs\n          NODE_ENV=test node --test --test-concurrency=1 apps/api/dist/accounting/acc01-http.integration.spec.js\n          node --test apps/web/src/role-ui/acc08-profit-loss-csv.test.mjs\n          node deploy/uat/acc08-movement-browser.mjs\n"));
+assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),xp04RegisteredWorkflow.replace(pnlRegistrationAnchor,pnlRegistrationAnchor+"          node --test apps/api/src/accounting/acc08-profit-loss-movements.test.mjs\n          NODE_ENV=test node --test --test-concurrency=1 apps/api/dist/accounting/acc01-http.integration.spec.js\n          node --test apps/web/src/role-ui/acc08-profit-loss-csv.test.mjs\n          node deploy/uat/acc08-movement-browser.mjs\n")
+  // GHSA-jg5c-8mvg-5wph: exactly the two pnpm setup pins move to the patched release.
+  .replaceAll('          version: 12.6.0\n','          version: 12.10.1\n'));
 const taxBindingRegistration='d63ba448aedf3a555d286b7f2fe745dbc6a1744f';
 assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingSource,taxBindingRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
 const taxNativeFinanceFixture='c529714163c75c760978600d81d920e9a000640f';
@@ -804,7 +806,7 @@ const successorReviewBlobs = {
   'apps/web/src/role-ui/acc08-close-source-regression.test.mjs': '89b708214bb6dd70546e0a149a14918bd2947832',
   'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
   'apps/web/src/accounting/acc08-close-source-r11.test.mjs': '0754bcbb93ba75f37466ad921c89fc73738818cb',
-  '.github/workflows/validate.yml': '19525d214d07f2c76b7c079b9b6dab4336ec5f7f',
+  '.github/workflows/validate.yml': '61d7f4bb4187a9220542a2a684d3dd7ba56333ab',
   'apps/api/package.json': 'cca86951265fe6a460d89a1e1969a98206b5153e',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
   'apps/api/prisma/schema.prisma': 'd92338bb0ed25f522799d782836b59947faa6e77',
@@ -900,12 +902,12 @@ const successorReviewBlobs = {
   'deploy/release-candidate/xp-billing-release-contract.mjs': '46e6a47884f0fa3e69c75e0240b7cee16e21a9c7',
   'deploy/release-candidate/xp-billing-release-contract.test.mjs': '3c94b6187d10174e63c61f8f11c24de003bb9111',
   'deploy/uat/acc03-billing-r15-callsite-native.test.mjs': 'f2982fdb60d2ffc2038a8d419a9fefb0d6531196',
-  'deploy/uat/acc06-asset-period-native-ci.sh': '0c21a45c3f5c18868b7e926d04404d81743b7102',
+  'deploy/uat/acc06-asset-period-native-ci.sh': 'bece7a01c4c350a0675eeffd4b1aac28dd39a0a9',
   'deploy/uat/asset-period-reconciliation.mjs': 'dc8d8f83fd7da34b236a8fda93025af3936b6479',
   'deploy/uat/asset-period-reconciliation.test.mjs': '9c8f80e675cdde3e7812119ba9046b8ad531caf8',
   'deploy/uat/hr-allowance-upgrade-evidence.mjs': 'f3050404212e3deb5b9681f5669443f6a6632a41',
   'deploy/uat/hr-allowance-upgrade-evidence.test.mjs': '94528cb76f6bf2b7bc1c6022753b595a54bf2cbb',
-  'deploy/uat/hr-period-exact-synthetic-native-ci.sh': 'a5cd50b4431986bdd93d613fb676839561175be6',
+  'deploy/uat/hr-period-exact-synthetic-native-ci.sh': '98aa160e31242506fc1793a3d6cab59c01c359c0',
   'deploy/uat/invoice-workflow-recovery-browser-fixture.tsx': 'e9ae29fd8358737d71ebaca1f88ff05e44d1e125',
   'deploy/uat/invoice-workflow-recovery-browser.mjs': '6beac8be7a6cf4e11e8f447af928f7c9d1a14afe',
   'deploy/uat/tax-evidence.mjs': '272666425697ab3172fc31e824be4155e010b54d',
@@ -916,7 +918,7 @@ const successorReviewBlobs = {
   'deploy/uat/xp-budget-consolidated-stage-fixture.sql': '3e2dab64529929f235b8811ecbcf362e03f57422',
   'deploy/uat/xp-budget-consolidated-submit-fixture.sql': '0e3265ef4ed6abdbe1ce62a4f29ff8b4594cf926',
   'deploy/uat/xp-budget-migrated-executor.sql': 'c2522757de4b779d2f9bb5655d572e3a6f47c8c9',
-  'deploy/uat/xp-budget-migrated-native-ci.sh': '518ef4de4d949adf0976358f1980d93127e9f262',
+  'deploy/uat/xp-budget-migrated-native-ci.sh': '256f4ece4e8834ab0e500e7e3889816a8787a0ec',
   'deploy/uat/xp-budget-migrated-native.mjs': '29dfcba55bff149a88df3c9785420f51b49c044f',
   'deploy/uat/xp-budget-revision-fixture.sql': '2e11c8b7e9341d6a91b33f4c90c7b5ed48200f49',
   'deploy/uat/xp-budget-targeted-sql-discovery-receipt.json': '2a2ad0d2556d5e86e99d621e9ecb37b4872bfa4b',
@@ -944,6 +946,18 @@ const successorReviewBlobs = {
   'deploy/uat/acc08-movement-browser.mjs': '6bf1d4d0763242f285ff632e52c65c7a4ec7ef9d',
   'apps/api/src/procurement/xp-budget-retained-allocation.test.mjs': '8d690fcb38c91e8c469e565a1c8f3ed10d56b7ec',
   'apps/api/src/procurement/xp-budget-retained-allocation.ts': '88635df708122bff911c45783919f80d4c368daa',
+  // Separate pnpm 12.10.1 security upgrade (GHSA-jg5c-8mvg-5wph); toolchain pins only.
+  'deploy/release-candidate/ci-main-checks.mjs': 'dfde12bdbb70d8fe1efcb637439d98c811a5bcac',
+  'deploy/release-candidate/ci-main-integration.mjs': '7bae43f00415f0be5520f5a13e2f3ef9c1138231',
+  'deploy/release-candidate/ci-routing-contract.test.mjs': '3055260ec61a67427cd763442bf9e2ae9ac439fb',
+  'deploy/uat/README.md': '452b6cee322cb58d16e33ac3e2c7eb0f32aba3bf',
+  'deploy/uat/acc02-exact-synthetic-native-ci.sh': '40553c142650fbb66e47880f8d181b3f8264c936',
+  'deploy/uat/m6-affected-native-validation-mac.sh': 'ae8b1be7d17308e23818575ff8b752bb177bbf4e',
+  'deploy/uat/m6-ss16-approval-replacement-native-mac.sh': '9e28cf98461a6439363ab02fedcdf8e349a5b390',
+  'deploy/uat/m6-ss16-supplier-native-mac.sh': '328d9caef5cef8efb603edb6a320c0789ff437fd',
+  'deploy/uat/prototype-freeze-preflight.mjs': '0a2b39bd1b3c67984c1d2596deb66fbe594965b7',
+  'deploy/uat/prototype-freeze-preflight.test.mjs': 'ebe94ae1c4ebc8ff960feb123a34a45ca4a6e75d',
+  'pnpm-lock.yaml': 'a357262d0420f2a9ac4431c080820db86503d2a7',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

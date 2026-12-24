@@ -2,10 +2,10 @@
   "name": "construction-erp",
   "version": "0.1.0",
   "private": true,
-  "packageManager": "pnpm@12.6.0",
+  "packageManager": "pnpm@12.10.1",
   "engines": {
     "node": "24.21.0",
-    "pnpm": "12.6.0"
+    "pnpm": "12.10.1"
   },
   "scripts": {
     "build": "pnpm -r build",
