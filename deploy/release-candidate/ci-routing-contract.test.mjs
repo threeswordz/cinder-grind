@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 const full = readFileSync(new URL('../../.github/workflows/validate.yml', import.meta.url), 'utf8');
@@ -78,7 +80,11 @@ test('every active pnpm pin matches package.json and is patched for GHSA-jg5c-8m
   assert.ok(read('pnpm-lock.yaml').includes(`      pnpm:\n        specifier: ${pinned}\n        version: ${pinned}\n`));
   for (const name of readdirSync(new URL('../../.github/workflows/', import.meta.url))) {
     const setups = read('.github/workflows/' + name).split('uses: pnpm/action-setup@').slice(1);
-    for (const setup of setups) assert.equal(setup.match(/\n\s+version: (\S+)/)?.[1], pinned, name);
+    for (const setup of setups) {
+      assert.equal(setup.match(/\n\s+version: (\S+)/)?.[1], pinned, name);
+      // v6.1.1 bootstraps with patched pnpm 12.17.0; v6.1.0 used vulnerable 12.3.4.
+      assert.ok(setup.startsWith('73e46992e05b19abd31f2f3c20e0e7370d762115'), name + ' must use the patched pnpm bootstrap');
+    }
   }
   // Completed prototype operators stay bound to their historical toolchain.
   for (const path of ['deploy/release-candidate/ci-main-checks.mjs','deploy/release-candidate/ci-main-integration.mjs',
@@ -86,4 +92,15 @@ test('every active pnpm pin matches package.json and is patched for GHSA-jg5c-8m
     'deploy/uat/acc06-asset-period-native-ci.sh','deploy/uat/hr-period-exact-synthetic-native-ci.sh',
     'deploy/uat/xp-budget-migrated-native-ci.sh'])
     assert.ok(read(path).includes(pinned), path);
+  // Any other executable mention of the vulnerable pin is a stale active pin.
+  const historical = ['prototype-fm03-upgrade.mjs','prototype-material-artifacts-native.mjs','prototype-receiving-upgrade.mjs',
+    'prototype-runtime-operator.mjs','prototype-subcontract-upgrade.mjs','prototype-transfer-continuation.mjs',
+    'prototype-transfer-upgrade.mjs','prototype-uom-upgrade.mjs'].map(name => 'deploy/uat/' + name);
+  const repository = fileURLToPath(new URL('../../', import.meta.url));
+  const stale = ['deploy','.github','tools'].flatMap(root =>
+    readdirSync(join(repository, root), { recursive: true, withFileTypes: true })
+      .filter(entry => entry.isFile() && /\.(mjs|js|ts|sh|ya?ml|json)$/.test(entry.name) && !/\.test\.mjs$/.test(entry.name))
+      .map(entry => relative(repository, join(entry.parentPath, entry.name))))
+    .filter(path => read(path).includes('12.6.0'));
+  assert.deepEqual(stale.sort(), historical);
 });

@@ -765,7 +765,10 @@ const pnlRegistrationAnchor="          node --test deploy/uat/acc-expansion-r7-c
 assert.equal(xp04RegisteredWorkflow.split(pnlRegistrationAnchor).length,2);
 assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),xp04RegisteredWorkflow.replace(pnlRegistrationAnchor,pnlRegistrationAnchor+"          node --test apps/api/src/accounting/acc08-profit-loss-movements.test.mjs\n          NODE_ENV=test node --test --test-concurrency=1 apps/api/dist/accounting/acc01-http.integration.spec.js\n          node --test apps/web/src/role-ui/acc08-profit-loss-csv.test.mjs\n          node deploy/uat/acc08-movement-browser.mjs\n")
   // GHSA-jg5c-8mvg-5wph: exactly the two pnpm setup pins move to the patched release.
-  .replaceAll('          version: 12.6.0\n','          version: 12.10.1\n'));
+  .replaceAll('          version: 12.6.0\n','          version: 12.10.1\n')
+  // The same advisory affects the action's bundled bootstrap: v6.1.0 runs pnpm 12.3.4, v6.1.1 runs 12.17.0.
+  .replaceAll('ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0','73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1')
+  .replaceAll('ea17c68df8912ef543352723c149a84f56e3d413','73e46992e05b19abd31f2f3c20e0e7370d762115'));
 const taxBindingRegistration='d63ba448aedf3a555d286b7f2fe745dbc6a1744f';
 assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingSource,taxBindingRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
 const taxNativeFinanceFixture='c529714163c75c760978600d81d920e9a000640f';
@@ -806,7 +809,7 @@ const successorReviewBlobs = {
   'apps/web/src/role-ui/acc08-close-source-regression.test.mjs': '89b708214bb6dd70546e0a149a14918bd2947832',
   'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
   'apps/web/src/accounting/acc08-close-source-r11.test.mjs': '0754bcbb93ba75f37466ad921c89fc73738818cb',
-  '.github/workflows/validate.yml': '61d7f4bb4187a9220542a2a684d3dd7ba56333ab',
+  '.github/workflows/validate.yml': 'c9e8f05675b1e5bd51e3bd579644a5a8ccdb2ef0',
   'apps/api/package.json': 'cca86951265fe6a460d89a1e1969a98206b5153e',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
   'apps/api/prisma/schema.prisma': 'd92338bb0ed25f522799d782836b59947faa6e77',
@@ -949,7 +952,7 @@ const successorReviewBlobs = {
   // Separate pnpm 12.10.1 security upgrade (GHSA-jg5c-8mvg-5wph); toolchain pins only.
   'deploy/release-candidate/ci-main-checks.mjs': 'dfde12bdbb70d8fe1efcb637439d98c811a5bcac',
   'deploy/release-candidate/ci-main-integration.mjs': '7bae43f00415f0be5520f5a13e2f3ef9c1138231',
-  'deploy/release-candidate/ci-routing-contract.test.mjs': '3055260ec61a67427cd763442bf9e2ae9ac439fb',
+  'deploy/release-candidate/ci-routing-contract.test.mjs': '73867af636beaf48f1c8796fb7165d4a83edd7ae',
   'deploy/uat/README.md': '452b6cee322cb58d16e33ac3e2c7eb0f32aba3bf',
   'deploy/uat/acc02-exact-synthetic-native-ci.sh': '40553c142650fbb66e47880f8d181b3f8264c936',
   'deploy/uat/m6-affected-native-validation-mac.sh': 'ae8b1be7d17308e23818575ff8b752bb177bbf4e',
