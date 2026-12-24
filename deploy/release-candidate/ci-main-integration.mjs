@@ -190,7 +190,7 @@ async function cli() {
     const checks = JSON.parse(readFileSync('/tmp/main-integration-checks.json','utf8'));
     need(checks.integratedSha === sha && checks.tree === result.proof.tree &&
       checks.runId===env.GITHUB_RUN_ID&&checks.attempt===env.GITHUB_RUN_ATTEMPT&&
-      checks.node === 'v24.21.0' && checks.pnpm === '12.6.0' &&
+      checks.node === 'v24.21.0' && checks.pnpm === '12.10.1' &&
       ['frozenBuild','freshSecurityAudit','freshMigrationStatus','ownedApiReady'].every(k => checks[k] === 'PASS') &&
       checks.migrationInventorySha256===migrationInventory('apps/api/prisma/migrations'), 'INTEGRATION_CHECKS_MISSING');
     const receipt = {...result.proof,checks,runId:env.GITHUB_RUN_ID,attempt:env.GITHUB_RUN_ATTEMPT};

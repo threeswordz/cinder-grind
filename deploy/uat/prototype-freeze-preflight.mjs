@@ -63,7 +63,7 @@ export function analyzePrototypeFreeze(packet, expectedMainSha) {
     'INDEPENDENT_REVIEW_EVIDENCE_MISSING_' + increment);
   }
   need(object(release?.toolchain) && release.toolchain.node === '24.21.0' &&
-    release.toolchain.pnpm === '12.6.0' && release.toolchain.postgres === '17.11',
+    release.toolchain.pnpm === '12.10.1' && release.toolchain.postgres === '17.11',
   'PINNED_TOOLCHAIN_UNVERIFIED');
   need(evidenceRef(release?.migrationInventoryId) && evidenceRef(release?.limitationsId),
     'RELEASE_INVENTORY_OR_LIMITATIONS_MISSING');

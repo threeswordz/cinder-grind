@@ -10,7 +10,7 @@ test "$(git rev-parse HEAD)" = "$expected"
 test "$(git rev-parse 'HEAD^{tree}')" = "$tree"
 test -z "$(git status --porcelain --untracked-files=all)"
 unset GITHUB_ACTIONS M4_NON_PRODUCTION_CONFIRMED PUR0814_NON_PRODUCTION_CONFIRMED NODE_OPTIONS NODE_PATH NODE_TLS_REJECT_UNAUTHORIZED PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE PGSERVICE PGSERVICEFILE PGPASSFILE PGOPTIONS DIRECT_URL SHADOW_DATABASE_URL
-[[ "$(node --version)" = v24.21.0 && "$(pnpm --version)" = 12.6.0 ]] || { echo M6_AFFECTED_TOOLCHAIN_REQUIRED; exit 1; }
+[[ "$(node --version)" = v24.21.0 && "$(pnpm --version)" = 12.10.1 ]] || { echo M6_AFFECTED_TOOLCHAIN_REQUIRED; exit 1; }
 export NODE_ENV=test CI=true
 export DATABASE_URL='postgresql://unused:unused@127.0.0.1:1/unused?schema=public'
 TMP=$(mktemp -d); TMP=$(cd "$TMP" && pwd -P)

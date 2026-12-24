@@ -25,7 +25,7 @@ function syntheticComplete() {
       independentReviews:Object.fromEntries(['A','B','C'].map(k=>[k,{headSha:SHA,disposition:'CLEAN',
         blockingFindings:0,unresolvedThreads:0,integratedTreeEquivalent:true,
         evidenceId:'SYNTHETIC-ONLY-review-'+k,treeProofId:'SYNTHETIC-ONLY-tree-'+k}])),
-      toolchain:{node:'24.21.0',pnpm:'12.6.0',postgres:'17.11'},
+      toolchain:{node:'24.21.0',pnpm:'12.10.1',postgres:'17.11'},
       migrationInventoryId:'SYNTHETIC-ONLY-migrations',limitationsId:'SYNTHETIC-ONLY-limitations',
     },
     scope:{stableRequirementCount:112,stableRequirementDigest:DIGEST,dispositionId:'SYNTHETIC-ONLY-roles',

@@ -11,7 +11,7 @@ test -z "$(git status --porcelain --untracked-files=all)"
 test "$(uname -s)" = Darwin
 test "$(id -u)" != 0
 test "$(node --version)" = v24.21.0
-test "$(pnpm --version)" = 12.6.0
+test "$(pnpm --version)" = 12.10.1
 unset GITHUB_ACTIONS M4_NON_PRODUCTION_CONFIRMED PUR0814_NON_PRODUCTION_CONFIRMED NODE_OPTIONS NODE_PATH PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE PGSERVICE PGSERVICEFILE PGPASSFILE PGOPTIONS DIRECT_URL SHADOW_DATABASE_URL
 export NODE_ENV=test CI=true
 export DATABASE_URL='postgresql://unused:unused@127.0.0.1:1/unused?schema=public'

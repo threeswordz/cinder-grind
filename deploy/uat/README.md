@@ -28,7 +28,7 @@ The local UAT environment uses `NODE_ENV=uat` so the browser can use the existin
 Install the approved project toolchain:
 
 - Node.js 24.21.0
-- pnpm 12.6.0
+- pnpm 12.10.1
 - Podman
 - Git
 - curl for the small process smoke script
