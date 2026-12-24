@@ -966,3 +966,18 @@ This publication changes no application/schema/permission/approval configuration
 Use the latest approved revised Cost BOQ and both explicit item/category and Project limits. Account for actual cost, unconsumed approved commitments and pending submitted reservations without double counting. Release reservations on rejection/cancellation and atomically replace on amendment. Reject excess unless an already-approved budget revision or existing DEC-047 incident-specific exception permits it. Hold unmapped costs, and hold VAT/freight/discount components whose accounting allocation basis is not approved. This is not a blanket exception or new accounting policy.
 
 Implement and validate incrementally within the protected Company/Project execution transaction. A WBS/cost-code combination is a supported explicit category only when it reconciles to the latest approved revision. Retain existing commitment until the amendment is approved; reserve additional exposure without duplication. Hold unsupported consolidated, changed lineage, unresolved subcontract/WO, unmapped and additional-charge cases; a bounded held fixture is not general runtime admission or closure of D02. Preserve all other approval, authorization, DEC-022, exact Owner merge authorization and DEC-053 criteria. No retained role grant, real transaction authorization, Production deployment, statutory/accounting policy change or human UAT waiver. All implementation claims remain subject to exact integrated evidence.
+
+## DEC-056 — Claude Code primary implementation developer; ChatGPT sole Release Coordinator
+
+**Status: APPROVED — Product / Business Owner, 25 December 2026 SGT.** Effective when this entry is integrated into `main`. The Owner stated: “Claude Code is authorized as primary implementation developer. ChatGPT remains sole Release Coordinator and secondary implementation developer.”
+
+- **Claude Code** is the primary implementation developer for assigned work.
+- **ChatGPT** is the sole Release Coordinator and the secondary implementation developer. Only it assigns work, integrates, executes authorized merges and updates the shared forecast.
+- **Codex** remains the independent reviewer under DEC-022. Neither assistant's review replaces it.
+- **The Owner** retains scope and policy authority, merge authorization for the exact PR and head SHA, human UAT acceptance and separate Production authorization.
+
+Work is assigned, claimed, evidenced and handed over through GitHub Issues with one writer per branch, as defined in Section 11 of the [Development Operating Model](DEVELOPMENT-OPERATING-MODEL.md). Branches already active keep their existing writer until explicitly reassigned.
+
+This supersedes only the allocation of implementation to Chat in DEC-016 and later “sole Builder” wording. Other current documents that still describe Chat as Builder are read according to this decision until aligned; dated historical records are not rewritten.
+
+**Unchanged:** all DEC-022 review requirements, DEC-042 UAT timing, DEC-051/052 validation, DEC-053 integration proof, DEC-008 zero-cost rules, security and data boundaries, and release scope. The entire 51h contingency stays reserved, and this decision reduces no remaining development hours. It authorizes no application change, branch-protection change, retained access, merge or Production deployment.

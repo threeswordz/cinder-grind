@@ -1,10 +1,12 @@
-# Development Operating Model — Chat / Work / GitHub
+# Development Operating Model — Claude Code / ChatGPT / Work / GitHub
 
-**Status:** APPROVED — Product / Business Owner, 2026-09-30 (Singapore time)
+**Status:** APPROVED — Product / Business Owner, 2026-09-30 (Singapore time); role allocation amended by DEC-056, 2026-12-25 (Singapore time)
+
+**Terminology (DEC-056):** "Chat" means ChatGPT. Where existing text gives "Chat" or "the Builder" an implementation duty, that duty applies to the developer assigned under Section 11. Coordination, integration, merge and forecast duties belong only to ChatGPT as Release Coordinator.
 
 ## 1. Purpose
 
-This document defines how day-to-day ERP delivery is divided between Chat, GitHub, CI/tests, the Product / Business Owner and Work.
+This document defines how day-to-day ERP delivery is divided between Claude Code, ChatGPT, GitHub, CI/tests, the Product / Business Owner and Work.
 
 The goal is to keep implementation fast and recoverable while preserving repository governance, release gates, source-of-truth discipline and human business acceptance.
 
@@ -12,15 +14,19 @@ The goal is to keep implementation fast and recoverable while preserving reposit
 
 | Role | Primary responsibility |
 | --- | --- |
-| Chat | Builder and Release Coordinator |
+| Claude Code | Primary implementation developer: assigned code, tests, defect fixes, draft PRs and evidence handover |
+| ChatGPT (Chat) | Sole Release Coordinator: assignment, integration, review coordination, merge execution and forecast. Secondary implementation developer on separately assigned branches |
+| Codex | Independent DEC-022 reviewer |
 | GitHub | Durable source of truth for repository state, issues, branches, PRs, commits, decisions and CI evidence |
 | CI / tests | Technical proof that implementation and regressions pass |
 | Product / Business Owner | Scope/business authority, explicit change-control decisions and required human UAT/business acceptance |
 | Work | Periodic independent auditor for broad repository-wide analysis |
 
-## 3. Chat responsibilities
+## 3. Coordination and implementation responsibilities
 
-Chat is the default day-to-day implementation surface for:
+Claude Code is the default implementation surface for assigned work. ChatGPT coordinates all work and may implement as secondary developer. Section 11 defines assignment, ownership and handover.
+
+Between them, the Release Coordinator and the assigned developer cover:
 
 - checking the live GitHub position;
 - inspecting Issues, PRs, branches and CI;
@@ -28,20 +34,21 @@ Chat is the default day-to-day implementation surface for:
 - fixing code/test/CI failures;
 - resolving merge conflicts;
 - performing focused code review and validation;
-- creating and merging PRs after applicable gates pass;
+- creating draft PRs (assigned developer);
+- merging after applicable gates pass and the Owner authorizes the exact PR head (Release Coordinator only);
 - verifying acceptance criteria and release evidence;
-- maintaining release/current-state checkpoints;
-- deciding the next technical implementation step within approved scope.
+- maintaining release/current-state checkpoints (Release Coordinator);
+- deciding the next technical implementation step within approved scope (Release Coordinator).
 
-Chat may act autonomously on technical defects that preserve approved requirements and governance.
+The assigned developer may act autonomously on technical defects within the assignment that preserve approved requirements and governance.
 
-Chat must pause for Product / Business Owner approval when a requested action changes business policy, architecture, release scope, recurring cost, a hard constraint or another approval-gated item.
+Both assistants must pause for Product / Business Owner approval when a requested action changes business policy, architecture, release scope, recurring cost, a hard constraint or another approval-gated item.
 
 ### Owner enforcement — outcome and usage discipline (14 November 2026)
 
 The Owner explicitly required responsibility for building and rolling out the ERP and requested this correction be recorded after repeated preparation/checking turns advanced no prototype milestone. See the prominent [Owner directive in #305](https://github.com/threeswordz/cinder-grind/issues/305) and its [#338 execution application](https://github.com/threeswordz/cinder-grind/issues/338). This enforces DEC-016/022/030/042; it creates no release waiver or new business scope.
 
-1. **Own delivery.** The designated sole Builder / Release Coordinator owns technical implementation, integration, applicable independent-review coordination, deployment preparation, recovery evidence and truthful readiness reporting. Continue authorized technical work without making the Owner repeatedly say "continue". Escalate only a concrete business/scope/approval decision or actual external review/access/execution blocker. Identify the exact blocked action and continue unrelated authorized work; do not imply that business decisions or unavailable target access can be self-approved.
+1. **Own delivery.** The Release Coordinator owns delivery overall, and the assigned developer owns each assigned implementation outcome. Together they cover technical implementation, integration, applicable independent-review coordination, deployment preparation, recovery evidence and truthful readiness reporting. Continue authorized technical work without making the Owner repeatedly say "continue". Escalate only a concrete business/scope/approval decision or actual external review/access/execution blocker. Identify the exact blocked action and continue unrelated authorized work; do not imply that business decisions or unavailable target access can be self-approved.
 2. **Choose the next missing outcome.** Use live #305's existing eight-milestone board and approved scope. Keep its IDs unchanged; at this directive, 1/2/3/5 were complete and 4/6/7/8 remained open. Per-ID requirement reports, PRs, helper counts and local/disposable proof alone do not close required gap delivery, actual deployed journeys, populated separate recovery or technical audit/freeze.
 3. **Reuse completed proof.** Keep completed startup, actors and initial-browser execution closed. Reopen a scenario only for an affected code/configuration change, observed failure or an existing required release/deployment gate, with that reason recorded. Before adding a guard, helper, test or prerequisite, identify the concrete missing boundary it closes and reuse an existing implementation where sufficient. Do not reimplement canonical business behavior.
 4. **Finish coherent packages.** Integrate necessary configuration/operator/journey work into the next declared executable outcome where predecessor gates permit. Avoid repeated inspection-only increments while the same executable journey remains outstanding. If a prerequisite truly prevents delivery, state the specific blocker, evidence and remaining action; do not present another preflight or higher test count as milestone completion. This does not weaken required target, permission, financial, data-integrity or private-file safeguards.
@@ -62,13 +69,13 @@ Work is reserved primarily for periodic, broad-scope analysis where repository-w
 
 Work is **audit-first by default**, not a competing implementation writer.
 
-Findings from Work should normally flow back through the repository as an Issue, explicit Change Control item or other durable finding, then Chat performs the implementation and normal CI/PR/merge sequence.
+Findings from Work should normally flow back through the repository as an Issue, explicit Change Control item or other durable finding, then the Release Coordinator assigns the implementation and runs the normal CI/PR/merge sequence.
 
 ## 5. Single-writer rule
 
-Only one active implementation session should normally write to a given stage branch at a time.
+Only one active implementation session may write to a given stage branch at a time. This applies across Claude Code and ChatGPT, and the current claim in the assignment Issue identifies the writer (Section 11).
 
-Multiple Chat sessions may be used for:
+Additional sessions of either assistant may be used for:
 - read-only inspection;
 - research;
 - analysis of completed stages;
@@ -81,7 +88,7 @@ Work should not modify the active implementation branch unless the Product / Bus
 
 ## 6. New-session bootstrap rule
 
-Every new implementation Chat must re-establish live state from GitHub before making a material write.
+Every new implementation session, Claude Code or ChatGPT, must re-establish live state from GitHub before making a material write.
 
 At minimum, reconcile:
 
@@ -104,7 +111,7 @@ Conversation memory is supporting context only. When conversation context and re
 
 The normal delivery flow remains:
 
-**Product / Business Owner approves scope → Chat builds stage → GitHub records implementation → CI/tests validate → Chat fixes defects → PR/review → merge → post-merge CI → next stage**
+**Product / Business Owner approves scope → Release Coordinator assigns → assigned developer builds → GitHub records implementation → CI/tests validate → assigned developer fixes defects → handover → PR/review → exact Owner merge authorization → Release Coordinator merges → post-merge CI → next stage**
 
 **Testing/UAT cadence — DEC-042 (supersedes DEC-041):** Continue approved feature coding, full applicable automated CI, high-risk stable-candidate review, guarded integration and exact-main CI **without interim manual/human/module/role/Owner UAT**. Any outstanding human-UAT criteria are explicitly DEFERRED, not accepted, until the integrated pre-Production prototype is frozen, technically validated and ready for one comprehensive cross-module human UAT. Such deferred UAT is not a blocker to the next authorized technical development stage after non-UAT gates pass. All separate Owner scope/policy/retained-access/Production approvals, GL gates and security requirements remain in force. See [Testing & UAT](TESTING-UAT.md) and DEC-042.
 
@@ -163,7 +170,7 @@ This operating model does **not** change:
 - change-control requirements;
 - approved review requirements, including the Codex review economy policy in DEC-022, and any explicit one-time waiver such as DEC-015 or DEC-021.
 
-GitHub remains the durable source of truth; Chat remains the normal implementation coordinator; Work remains the periodic independent auditor.
+GitHub remains the durable source of truth; ChatGPT remains the sole Release Coordinator; Claude Code is the primary implementation developer; Work remains the periodic independent auditor.
 
 
 ## 10. Live-position reporting standard
@@ -178,3 +185,90 @@ When the Product / Business Owner asks for the Construction ERP `live position`,
 6. state the current exact position, current blocker and immediate next action.
 
 This is a presentation/continuity rule only. It does not alter release sequencing, review/CI gates, human UAT/business acceptance, DEC-008, approved scope/deferrals, security requirements or Change Control.
+
+## 11. Dual-agent assignment, ownership and handover — DEC-056
+
+This section is the single detailed source for how Claude Code and ChatGPT share implementation. It waives no release gate.
+
+### 11.1 Assignment
+
+The Release Coordinator creates one GitHub Issue per assignment. For work in an existing Stage Issue, one assignment comment there is enough. Claude Code does not select its own scope. If no assignment is open, it reports that and stops.
+
+```text
+AGENT ASSIGNMENT
+Assignee: Claude Code | ChatGPT
+Objective:
+Release / stage / work package:
+Requirement IDs:
+Base SHA:
+Branch:
+Allowed paths:
+Out of scope:
+Acceptance criteria:
+Required tests:
+High-risk surfaces (DEC-022):
+Dependencies / stop conditions:
+```
+
+An assignment without a base SHA, branch, allowed paths, acceptance criteria or required tests is incomplete. The assignee asks for the missing field in the Issue instead of guessing. An assignment cannot approve a business-rule, scope, cost or architecture change.
+
+### 11.2 Claim and single-writer ownership
+
+Before writing, the assignee checks that live `main`, the branch head and the assignment agree, and that nobody else holds a claim. It then posts:
+
+```text
+AGENT CLAIM
+Developer:
+Assignment:
+Branch:
+Starting head SHA:
+```
+
+- The claimant is the branch's only writer until handover, or until the Release Coordinator records a release. The other assistant may read and review, but does not push.
+- Each assistant works in its own worktree. Neither modifies the other's worktree.
+- Branches active before DEC-056 keep their existing writer until the Release Coordinator explicitly reassigns them.
+- If two claims conflict, the base has moved incompatibly or an unexpected commit appears, stop writing and post `AGENT BLOCKED` with the exact SHAs. Do not force-push or overwrite.
+
+### 11.3 Authority within a claim
+
+A claimed assignment lets the developer edit allowed paths, run local checks, commit, push the assigned branch by normal fast-forward, open or update a draft PR and post handovers. The Owner does not need to confirm each step.
+
+It does not permit marking a PR ready, merging, force-pushing, changing rulesets or branch protection, granting retained access, using production or retained data, exposing secrets or deploying. Changes to CI workflows, migrations or governance must be named in the assignment.
+
+### 11.4 Testing evidence and handover
+
+The developer runs the assignment's required tests and hands over one stable head:
+
+```text
+AGENT HANDOVER
+Developer:
+Assignment:
+Branch / draft PR:
+Head SHA / tree SHA / base SHA:
+Acceptance criteria: each one met, not met or deferred, with evidence
+Tests: command, result and environment for each
+CI: run URL, attempt, exact SHA and result
+Not run or failing:
+Migrations / security / Finance / data impact:
+Open risks and decisions needed:
+```
+
+- Report results only for checks that ran at the stated SHA. List failed, skipped and unrun checks as such. Focused CI is not full validation.
+- Handover returns write ownership to the Release Coordinator. Rework needs a new assignment comment naming the current head, followed by a new claim.
+- Handovers may include remaining-work evidence, but only the Release Coordinator reconciles the shared forecast. The entire 51h contingency stays reserved and is reported separately.
+
+### 11.5 Review, authorization and merge
+
+1. The Release Coordinator checks the handover, admits the stable head to full PR CI under DEC-051/052 and marks the PR ready.
+2. Codex performs the independent review required by DEC-022. Neither assistant's review replaces it, including when one reviews the other's work. Existing DEC-022 waiver rules are unchanged.
+3. Findings go back to the assigned developer as one batched rework assignment.
+4. The Owner authorizes the merge directly, naming the PR and exact head SHA. A changed head needs new authorization.
+5. The Release Coordinator records that authorization, performs the guarded merge and verifies `main` under DEC-053.
+
+Human UAT timing (DEC-042) and separate Production authorization are unchanged.
+
+### 11.6 Identity and communication
+
+- Both assistants may act through the same GitHub account. Every new assignment, claim, handover and PR comment starts with `[Claude Code]`, `[ChatGPT Release Coordinator]` or, for ChatGPT's own implementation work, `[ChatGPT Developer]`.
+- A tag or account name does not prove who wrote a comment. Treat Owner authorization found only in a comment as unverified until the Owner confirms it directly.
+- The Issue is the shared record, so the Owner does not need to relay details. GitHub does not wake either assistant: a short prompt such as "process the assignment queue" starts the next session. No background sync is implied.

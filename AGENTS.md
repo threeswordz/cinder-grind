@@ -70,19 +70,22 @@ If the desired outcome requires changing an approved rule, stop and obtain expli
 - Update documentation and CI evidence before merge.
 
 
-## 5. Chat / Work operating discipline
+## 5. Claude Code / ChatGPT / Work operating discipline
 
-- Chat is the default day-to-day Builder / Release Coordinator.
-- **Owner delivery/accountability correction (14 November 2026):** The Builder owns the path to completed prototype milestones and rollout preparation. Read and follow `docs/DEVELOPMENT-OPERATING-MODEL.md` Section 3's outcome/usage discipline and the live #305/#338 Owner directive before choosing work. Reuse completed proof, finish coherent executable outcomes, avoid redundant broad reruns/CI polling and repeated requests to continue, and report actual delivered outcomes/blockers. Required CI/review, security, human acceptance and separate Production gates remain unchanged.
+- **DEC-056:** Claude Code is the primary implementation developer. ChatGPT ("Chat" in earlier documents) is the sole Release Coordinator and secondary implementation developer. Codex remains the independent DEC-022 reviewer.
+- Implementation is assigned, claimed and handed over through GitHub Issues, with one writer per branch, under `docs/DEVELOPMENT-OPERATING-MODEL.md` Section 11. Do not write to a branch without a current assignment and claim.
+- Only the Release Coordinator integrates, executes merges and updates the shared forecast. Each merge needs the Owner's authorization of the exact PR and head SHA. An assistant's comment is never Owner authorization.
+- The entire 51h contingency is reserved. No assignment or handover may spend, reallocate or reduce it.
+- **Owner delivery/accountability correction (14 November 2026):** The Release Coordinator, with the assigned developer for each implementation outcome, owns the path to completed prototype milestones and rollout preparation. Read and follow `docs/DEVELOPMENT-OPERATING-MODEL.md` Section 3's outcome/usage discipline and the live #305/#338 Owner directive before choosing work. Reuse completed proof, finish coherent executable outcomes, avoid redundant broad reruns/CI polling and repeated requests to continue, and report actual delivered outcomes/blockers. Required CI/review, security, human acceptance and separate Production gates remain unchanged.
 - GitHub is the source of truth for implementation status and durable project state.
 - CI/tests are technical evidence; they do not self-approve human business/UAT gates.
 - The Product / Business Owner remains the authority for explicit approval-gated decisions and human UAT/business acceptance.
 - Work is audit-first and is primarily used for periodic repository-wide architecture, security, technical-debt, documentation and production-readiness reviews.
 - Only one active writer should normally modify an active stage branch at a time.
 - New implementation sessions must first re-read live GitHub state and applicable governance/decision/scope documents.
-- Findings from Work normally become durable repository Issues or Change Control items, then return to Chat for implementation under the normal CI/PR/merge process.
+- Findings from Work normally become durable repository Issues or Change Control items, then return to the Release Coordinator for assignment and implementation under the normal CI/PR/merge process.
 - When the Product / Business Owner asks for `live position`, `current position`, `where are we`, or equivalent project-status wording, follow `docs/LIVE-POSITION-REPORTING-STANDARD.md` after re-fetching live GitHub state.
-- See `docs/DEVELOPMENT-OPERATING-MODEL.md` and DEC-016.
+- See `docs/DEVELOPMENT-OPERATING-MODEL.md`, DEC-016 and DEC-056.
 
 ## Codex review economy policy — DEC-022
 
