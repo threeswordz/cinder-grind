@@ -882,7 +882,7 @@ const successorReviewBlobs = {
   'apps/api/src/procurement/xp-budget-consolidated-scope.test.mjs': '4efcfc77c51fefb9c96a01c368642a9c28fcd717',
   'apps/api/src/procurement/xp-budget-consolidated-scope.ts': '64f350cb00a6419aac7fa1b6e226f9cdb7695efd',
   'apps/api/src/procurement/xp-budget-consumption-lock.ts': '7bf0a3528e8a660e4e9bead3dea300e128f039fd',
-  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': 'ccb91f7840c86b6197ad071a31888c487c28ca62',
+  'apps/api/src/procurement/xp-budget-d02-reservation.test.mjs': '7ca863d9fe1c55c846e3eff229dbbf94a1b6a67f',
   'apps/api/src/procurement/xp-budget-d02-reservation.ts': '6ebda17adcb96dc654dd2fe58cf61d27878dc490',
   'apps/api/src/procurement/xp-budget-decision-transition.test.mjs': '50921bb11cca597395f4dd431aae9d69760be5d5',
   'apps/api/src/procurement/xp-budget-decision-transition.ts': 'ee8b9f3260d36a7893e14a5ad9ebd550f5e7cc07',
@@ -949,7 +949,7 @@ const successorReviewBlobs = {
   'deploy/uat/xp-budget-consolidated-submit-fixture.sql': '0e3265ef4ed6abdbe1ce62a4f29ff8b4594cf926',
   'deploy/uat/xp-budget-migrated-executor.sql': 'c2522757de4b779d2f9bb5655d572e3a6f47c8c9',
   'deploy/uat/xp-budget-migrated-native-ci.sh': '4e480503484889495d0dc4502f1ffa77aecefa6d',
-  'deploy/uat/xp-budget-migrated-native.mjs': '0317b8194e041c44d00e55ca14309fcb8349a10f',
+  'deploy/uat/xp-budget-migrated-native.mjs': '1cfefa2e395414fb588c869ee8fc72ff9153f2a5',
   'deploy/uat/xp-budget-revision-fixture.sql': '2e11c8b7e9341d6a91b33f4c90c7b5ed48200f49',
   'deploy/uat/xp-budget-targeted-sql-discovery-receipt.json': '2a2ad0d2556d5e86e99d621e9ecb37b4872bfa4b',
   'deploy/uat/xp-budget-writer-discovery-api-receipt.json': 'f1ec8c629660a7c4566092bb09a94c7c77ee90d9',
@@ -994,8 +994,8 @@ const successorReviewBlobs = {
   'deploy/release-candidate/ci-parallel-rehearsals.test.mjs': '4d98f141e39622786f82b9c2d0e66f197dfb615c',
   'deploy/release-candidate/ss16-recovery-witness.mjs': '0e142a9a59ba1c76ccce3bd5bcfcaae6793c35ca',
   // XP-04 full order cost allocation (#471).
-  'apps/api/src/procurement/xp-budget-charge-allocation.test.mjs': '023d941f39a8e88e6bae6944a7864782407c0759',
-  'apps/api/src/procurement/xp-budget-charge-allocation.ts': '494bad2e8f55cdec72f0b9dfeafea32db45cc2ce',
+  'apps/api/src/procurement/xp-budget-charge-allocation.test.mjs': 'e79436d3a2cef7cefdc21c414b98ad98aaa1da24',
+  'apps/api/src/procurement/xp-budget-charge-allocation.ts': 'a69fb69c4ff9a79d78b334ad1807e73ed26cd982',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
