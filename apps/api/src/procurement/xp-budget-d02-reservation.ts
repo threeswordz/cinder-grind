@@ -13,6 +13,7 @@ import type { readXpBudgetSources } from './xp-budget-source-reader';
 import {assertHeldBudgetRevision} from './xp-budget-revision-evidence';
 import {readHeldSubcontractExposure} from './xp-budget-subcontract-exposure';
 import {poCancellationReleases,poRejectionReleases,supplierRejectionReleases,terminalReservationDecision} from './xp-budget-terminal-reservation';
+import {allocateXpOrderCost} from './xp-budget-charge-allocation';
 import {validRetainedXpAllocation} from './xp-budget-retained-allocation';
 import {validD02ConsolidatedCancellation} from './xp-budget-consolidated-cancellation';
 
@@ -42,7 +43,6 @@ function reciprocal(a:Approval,id:string,companyId:string,type:string,state:stri
   if(!a||a.companyId!==companyId||a.entityId!==id||a.entityType!==type||a.approvalState!==state||
      (state==='SUBMITTED'?a.completedAt!==null:a.completedAt===null)) hold('Non-reciprocal approval evidence.');
 }
-function nonzero(a:D|null) {return a===null||!a.isZero();}
 
 async function terminalDecision(tx:Prisma.TransactionClient,a:NonNullable<Approval>&{id:string;approvalWorkflowId:string;currentStepNo:number},makerId:string|null,action:'REJECT'|'CANCEL') {
   const decisions=await tx.approvalAction.findMany({where:{approvalInstanceId:a.id,action},take:2,
@@ -104,8 +104,10 @@ export async function enforceD02AfterHeldSubmission(
   ]);
   if(unallocatedDirect) hold('Unmapped direct cost exposure requires the remaining writer integration.');
   const heads=new Map(snapshot.familyHeads.map(h=>[h.poNumber,h]));
-  const current=new Map<string,{category:string;amount:D}>();
-  const anticipated=new Map<string,{category:string;amount:D}>();
+  // `amount` is the pre-VAT item value used by the canonical cost report;
+  // `cost` is the full budget cost. Reconcile on the first, limit on the second.
+  const current=new Map<string,{category:string;amount:D;cost:D}>();
+  const anticipated=new Map<string,{category:string;amount:D;cost:D}>();
   const pendingFamilies=new Set<string>(),usedAward=new Map<string,string>();
   const allAwardOwners=new Map<string,string>();
   for(const order of orders){
@@ -170,8 +172,6 @@ export async function enforceD02AfterHeldSubmission(
         hold('Ambiguous pending purchase order family or amendment predecessor.');
       pendingFamilies.add(order.poNumber);
     }
-    if([order.discountAmount,order.freightAmount,order.additionalChargeAmount,order.vatRatePercent].some(nonzero))
-      hold('VAT, freight, discount or extra charge requires approved accounting allocation.');
     const target=state==='APPROVED'?current:anticipated;
     const rowAwards=new Set<string>();
     for(const line of order.lines){
@@ -183,13 +183,15 @@ export async function enforceD02AfterHeldSubmission(
     }
     if(consolidated&&order.lines.some(line=>!validRetainedXpAllocation(companyId,order.supplierId,line)))
       hold('Retained allocation source, category or exact amount does not reconcile.');
+    const allocated=allocateXpOrderCost(order,order.lines.map(l=>({id:l.id,lineage:l.quotationAwardId,amount:l.amount})));
+    if('hold' in allocated)return hold(allocated.hold);
     for(const line of order.lines){
       if(consolidated&&line.allocationProjectId!==projectId)continue;
       const key=JSON.stringify([order.poNumber,line.quotationAwardId]),dim=category(line);
       const owner=usedAward.get(line.quotationAwardId);
       if(target.has(key)||(owner!==undefined&&owner!==order.poNumber)||!limits.has(dim))hold('Ambiguous or unmapped PO reservation lineage.');
       usedAward.set(line.quotationAwardId,order.poNumber);validAmount(line.amount);
-      target.set(key,{category:dim,amount:line.amount});
+      target.set(key,{category:dim,amount:line.amount,cost:new Prisma.Decimal(allocated.shares.get(line.id)!)});
     }
   }
   // Require complete canonical selected approved family/line agreement.
@@ -243,18 +245,19 @@ export async function enforceD02AfterHeldSubmission(
     if(!limits.has(dim))hold('Direct cost has no approved category.');
     increment(reserved,dim,posting.amount);
   }
-  const remaining=new Map<string,D>();
+  const remaining=new Map<string,D>(),remainingCost=new Map<string,D>();
   for(const [key,line] of current){
-    const actual=approvedLinked.get(key)??zero(),base=remainingCostCommitment(line.amount,actual);
-    const future=remainingCostCommitment(anticipated.get(key)?.amount??line.amount,actual);
+    const actual=approvedLinked.get(key)??zero(),base=remainingCostCommitment(line.cost,actual);
+    const future=remainingCostCommitment(anticipated.get(key)?.cost??line.cost,actual);
     const pending=pendingLinked.get(key)??zero();
-    increment(remaining,line.category,base);
+    increment(remaining,line.category,remainingCostCommitment(line.amount,actual));
+    increment(remainingCost,line.category,base);
     // Approved actual is already counted. Outstanding supplier invoice and
     // increased pending PO overlap in the same lineage: count the greater,
     // not their sum, while retaining the existing approved commitment.
     increment(reserved,line.category,positive(sub(max(future,pending),base)));
   }
-  for(const [key,line] of anticipated)if(!current.has(key))increment(reserved,line.category,line.amount);
+  for(const [key,line] of anticipated)if(!current.has(key))increment(reserved,line.category,line.cost);
   const subcontractActual=sumCostControlDecimals([...subcontracts.values()].map(r=>r.actual));
   const subcontractRemaining=sumCostControlDecimals([...subcontracts.values()].map(r=>r.remaining));
   if(!subcontractActual.eq(report.totals.actualCost.subcontract??zero())||
@@ -276,8 +279,15 @@ export async function enforceD02AfterHeldSubmission(
   const actualTotal=sumCostControlDecimals([...rows.values()].map(r=>r.actual));
   const remainingTotal=sumCostControlDecimals([...rows.values()].map(r=>r.remaining));
   if(!actualTotal.eq(report.totals.actualCost.total)||!remainingTotal.eq(report.totals.remainingCommitment.total))hold('Category exposure does not reconcile to Project.');
+  // Only now replace the reconciled pre-VAT commitment with its full cost.
+  for(const [dim,cost] of remainingCost){
+    const row=rows.get(dim)??{actual:zero(),remaining:zero()},left=sub(row.remaining,remaining.get(dim)!);
+    if(left.isNegative())hold('Canonical remaining commitment does not reconcile.');
+    rows.set(dim,{actual:row.actual,remaining:add(left,cost)});
+  }
+  const remainingCostTotal=sumCostControlDecimals([...rows.values()].map(r=>r.remaining));
   const reservations=sumCostControlDecimals([...reserved.values()]);
-  const projected=add(add(actualTotal,remainingTotal),reservations);
+  const projected=add(add(actualTotal,remainingCostTotal),reservations);
   if(projected.greaterThan(budgetTotal))reject('Project');
   const categories=[...limits].map(([key,limit])=>{
     const row=rows.get(key),actual=row?.actual??zero(),remaining=row?.remaining??zero(),reservation=reserved.get(key)??zero();
@@ -286,7 +296,7 @@ export async function enforceD02AfterHeldSubmission(
     return {category:key,approvedBudget:limit.toFixed(),recognizedActual:actual.toFixed(),remainingCommitment:remaining.toFixed(),
       pendingReservation:reservation.toFixed(),exposure:exposure.toFixed()};
   });
-  return {projectId,approvedBudget:budgetTotal.toFixed(),recognizedActual:actualTotal.toFixed(),remainingCommitment:remainingTotal.toFixed(),
+  return {projectId,approvedBudget:budgetTotal.toFixed(),recognizedActual:actualTotal.toFixed(),remainingCommitment:remainingCostTotal.toFixed(),
     pendingReservation:reservations.toFixed(),exposure:projected.toFixed(),categories,decision:'WITHIN_BOUNDED_LIMITS' as const,
     runtimeAdmission:false as const,exceptionApplied:false as const};
 }

@@ -67,7 +67,7 @@ test('reject category excess even when project has capacity; reject project exce
 test('increased revision reserves only increment and linked pending overlap; decrease does not free before approval',async()=>{const f=fixture();f.amend(150);assert.equal((await f.run()).pendingReservation,'45');const g=fixture();g.amend(80);assert.equal((await g.run()).pendingReservation,'15');});
 test('only reciprocal retained rejection releases a supplier reservation; hold unmapped and changed amendment category',async()=>{const f=fixture();const p=f.invoices.find(i=>i.id==='p');p.state='REJECTED';await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','approval'));Object.assign(p,{approvalInstance:approval('p','SUPPLIER_INVOICE','REJECTED'),rejectedByUserId:'checker',rejectedAt:now,decidedAt:now});assert.equal((await f.run()).pendingReservation,'0');const g=fixture();g.invoice('unmapped','SUBMITTED',1,false,{wbsId:null,costCodeId:null});await assert.rejects(g.run(),error('XP_BUDGET_D02_SOURCE_HOLD','mapping'));const h=fixture();h.amend(130,{wbsId:'w',costCodeId:'other'});await assert.rejects(h.run(),error('XP_BUDGET_D02_SOURCE_HOLD','lineage'));});
 test('rejection or reviewed cancellation releases only the pending amendment, not its approved prior exposure',async()=>{const f=fixture();f.amend(150);assert.equal((await f.run()).pendingReservation,'45');const next=f.orders[1];next.approvalInstance=approval('next','PURCHASE_ORDER','REJECTED');assert.equal((await f.run()).pendingReservation,'15');assert.equal((await f.run()).remainingCommitment,'90');next.approvalInstance=approval('next','PURCHASE_ORDER','CANCELLED');await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','without a cancelled order'));Object.assign(next,{cancelledAt:now,cancelledByUserId:'checker',cancellationReason:'Reviewed'});assert.equal((await f.run()).pendingReservation,'15');assert.equal((await f.run()).remainingCommitment,'90');f.tx.auditLog.findMany=async()=>[];await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','cancellation evidence'));});
-test('nonzero commercial extras and unsupported subcontract exposure fail closed',async()=>{const f=fixture();f.orders[0].vatRatePercent=D(7);await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','VAT'));const g=fixture();g.tx.subcontractAgreement.findMany=async()=>[{id:'unmapped',companyId:'c',projectId:'p',approvalState:'SUBMITTED',versions:[],workOrders:[],variations:[],certifications:[]}];await assert.rejects(g.run(),error('XP_BUDGET_D02_SOURCE_HOLD','Subcontract'));});
+test('unsupported subcontract exposure fails closed',async()=>{const g=fixture();g.tx.subcontractAgreement.findMany=async()=>[{id:'unmapped',companyId:'c',projectId:'p',approvalState:'SUBMITTED',versions:[],workOrders:[],variations:[],certifications:[]}];await assert.rejects(g.run(),error('XP_BUDGET_D02_SOURCE_HOLD','Subcontract'));});
 test('hold inconsistent canonical detail and reciprocal approval evidence',async()=>{const f=fixture();f.report.dimensionBreakdown[0].remainingCommitment.total=D(91);await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','reconcile'));const g=fixture();g.invoices[0].approvalInstance.entityId='other';await assert.rejects(g.run(),error('XP_BUDGET_D02_SOURCE_HOLD','approval'));});
 
 
@@ -344,9 +344,9 @@ test('a release preview omits only one live approved target and keeps every othe
  await fails([mappedSubcontract()],'SUBCONTRACT_AGREEMENT','sub','active usage');
 });
 
-test('all commercial header components must be explicitly zero; no unknown, negative or nonzero amount is allocated',async()=>{
+test('unknown or negative header components and any extra charge are held',async()=>{
  for(const field of ['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent']){
-  for(const value of [null,D(1),D(-1)]){
+  for(const value of field==='additionalChargeAmount'?[null,D(1),D(-1)]:[null,D(-1)]){
    const f=fixture();f.orders[0][field]=value;
    await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','allocation'));
   }
@@ -393,4 +393,42 @@ test('shared reservation requires complete exact split-award evidence for every 
  demand.rfqLines=[];await denied();
  demand.rfqLines=[split];await denied();demand.rfqLines=rows;
  assert.equal((await f.run()).exposure,'155');
+});
+
+test('an approved order counts its full cost while the canonical pre-VAT report still reconciles',async()=>{
+ // Net 120 - 10 + 20 = 130, plus 10% VAT = 143; approved invoice 30 leaves 113.
+ const f=fixture();Object.assign(f.orders[0],{discountAmount:D(10),freightAmount:D(20),vatRatePercent:D(10)});
+ const r=await f.run();
+ assert.deepEqual([r.recognizedActual,r.remainingCommitment,r.pendingReservation,r.exposure],['50','113','15','178']);
+ assert.equal(r.categories.find(c=>c.category===JSON.stringify(['w','mat'])).remainingCommitment,'113');
+ f.report.dimensionBreakdown[0].remainingCommitment.total=D(113);f.report.totals.remainingCommitment.total=D(113);
+ await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','reconcile'));
+});
+test('VAT alone can exceed a category limit that the item value fits',async()=>{
+ // Exposure is 50 actual + 90 remaining + 15 pending + 345 = 500, exactly the limit.
+ const amend=vat=>{const f=fixture();f.amend(465);f.orders[1].vatRatePercent=D(vat);return f;};
+ assert.equal((await amend(0).run()).exposure,'500');
+ await assert.rejects(amend('0.01').run(),error('XP_BUDGET_D02_LIMIT_EXCEEDED','category'));
+});
+test('an amendment reserves only its full-cost increase and approval exchanges it exactly',async()=>{
+ const f=fixture();f.amend(150);f.orders[0].vatRatePercent=D(7);f.orders[1].vatRatePercent=D(7);
+ // 128.40 approved and 160.50 proposed; 30 already invoiced.
+ const before=await f.run();assert.deepEqual([before.remainingCommitment,before.pendingReservation,before.exposure],['98.4','47.1','195.5']);
+ f.orders[1].approvalInstance=approval('next','PURCHASE_ORDER','APPROVED');
+ f.snapshot.familyHeads[0]={poNumber:'P1',orderId:'next',revisionNo:2,cancelled:false};
+ f.snapshot.commitments[0]={projectId:'p',orderId:'next',quotationAwardId:'award',line:{...dim,amount:'150'}};
+ f.report.totals.remainingCommitment.total=D(120);f.report.dimensionBreakdown[0].remainingCommitment.total=D(120);
+ const after=await f.run();assert.deepEqual([after.remainingCommitment,after.pendingReservation,after.exposure],['130.5','15','195.5']);
+ assert.equal(validD02DecisionTransition([before],[after],'AMENDMENT_APPROVAL'),true);
+});
+test('a shared order allocates freight over every Project item, not only the current Project',async()=>{
+ const f=fixture(),po=f.orders[0],line=po.lines[0];
+ Object.assign(po,{projectId:null,scopeKind:'CONSOLIDATED',supplierId:'s',freightAmount:D(19),vatRatePercent:D(7)});
+ Object.assign(line,pinnedAllocation({...line,allocationCompanyId:'c',allocationProjectId:'p'}));
+ po.lines.push(pinnedAllocation({...line,id:'other-line',quotationAwardId:'other-award',allocationProjectId:'q',amount:D(70)}));
+ f.snapshot.budgets.push({...f.snapshot.budgets[0],projectId:'q'});
+ f.snapshot.commitments.push({projectId:'q',orderId:'po',quotationAwardId:'other-award',line:{...dim,amount:'70'}});
+ for(const i of [0,3])Object.assign(f.invoices[i].items[0].purchaseOrderLine,{allocationCompanyId:'c',allocationProjectId:'p'});
+ // (120 + 12 freight) x 1.07 = 141.24, less the approved 30 invoice.
+ const r=await f.run();assert.equal(r.remainingCommitment,'111.24');assert.equal(r.exposure,'176.24');
 });

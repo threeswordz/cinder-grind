@@ -316,15 +316,17 @@ async function exerciseConsolidatedSubmission({e,owner,executor,consolidatedSubm
  await assert.rejects(submit(consolidatedSubmitter,buyer,command(first),suppressAudit),/XP_BUDGET_CONSOLIDATED_SUBMIT_RECIPROCAL_HOLD/);
  await initial();
  const componentOrders=c.componentOrders;
- assert.equal(componentOrders.length,8);
+ assert.equal(componentOrders.length,7);
  for(const {id,component,expected} of componentOrders){
   const before=await get(id);assert.equal(before[component]?.toFixed()??null,expected);
   for(const other of ['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent'].filter(k=>k!==component))
     assert.equal(before[other]?.toFixed(),'0');
   // Unknown commercial basis is refused by the normal quote policy before
-  // any submission write. A known nonzero basis reaches the D02 allocation
-  // hold after the real mutation, then rolls back the entire writer scope.
-  const expectedCode=expected===null?'PO_QUOTE_COMMERCIAL_BASIS_UNKNOWN':'XP_BUDGET_D02_SOURCE_HOLD';
+  // any submission write. Project B's 120 limit exactly fits the item value,
+  // so freight or VAT alone exceeds it; an extra charge has no approved basis.
+  // Both refusals follow the real mutation and roll back the writer scope.
+  const expectedCode=expected===null?'PO_QUOTE_COMMERCIAL_BASIS_UNKNOWN':
+   component==='additionalChargeAmount'?'XP_BUDGET_D02_SOURCE_HOLD':'XP_BUDGET_D02_LIMIT_EXCEEDED';
   await assert.rejects(submit(consolidatedSubmitter,buyer,command(before)),err=>
     err.getResponse?.()?.code===expectedCode);
   await unchanged(before);await initial();
@@ -357,6 +359,16 @@ async function exerciseConsolidatedSubmission({e,owner,executor,consolidatedSubm
  await assert.rejects(submit(consolidatedSubmitter,buyer,commands[winnerIndex]));
  assert.deepEqual(await get(won.id),committed);assert.equal(await version(c.a),va+1n);assert.equal(await version(c.b),vb+1n);assert.equal(await receipts(),n+1);
  console.log('XP_BUDGET_RETAINED_SPLIT_AWARD_CAPACITY_NATIVE_PASS');
+ // 240 - 1 discount + 1 freight, plus 1% VAT = 242.40, shared 121.20 each.
+ const charged=await get(c.charged.id);
+ assert.deepEqual(['discountAmount','freightAmount','vatRatePercent'].map(k=>charged[k].toFixed()),['1','1','1']);
+ const admitted=await submit(consolidatedSubmitter,buyer,command(charged));
+ for(const id of c.charged.projects){
+  const row=admitted.reservationEvidence.find(r=>r.projectId===id);
+  assert.deepEqual([row.approvedBudget,row.pendingReservation,row.exposure],['121.2','121.2','121.2']);
+ }
+ assert.equal((await get(charged.id)).approvalInstance.approvalState,'SUBMITTED');
+ console.log('XP_BUDGET_FULL_COST_ALLOCATION_NATIVE_PASS');
  console.log(JSON.stringify({status:'XP_BUDGET_CONSOLIDATED_SUBMISSION_NATIVE_PASS',migrations:migrations[0].n,projects:2,reservedPerProject:'120',oneConcurrentWinner:true,wholeUnionRollback:true,missingAuditRollback:true,partialScopeDenied:true,replayDenied:true,restrictedAcl:true,retainedStageHoldsChanged:false,runtimeAdmission:false,productionAuthorized:false}));
 }
 // Real service/ACL proof shared by the focused and full lanes, never a
@@ -965,7 +977,8 @@ try {
             await assert.rejects(seed(data),stageHold);assert.deepEqual(await read(),fresh);
           }
         }
-        const basis={...zero,...(component?{[component]:componentValue===null?null:new Prisma.Decimal(componentValue)}:{})};
+        const basis={...zero,...(component?{[component]:componentValue===null?null:new Prisma.Decimal(componentValue)}:{}),
+          ...(label==='CHARGED'?{discountAmount:new Prisma.Decimal(1),freightAmount:new Prisma.Decimal(1),vatRatePercent:new Prisma.Decimal(1)}:{})};
         const seeded=await seed(basis);
         for(const k of fields)assert.equal(seeded[k]?.toFixed()??null,basis[k]?.toFixed()??null);
         if(component&&componentValue===null){
@@ -977,10 +990,13 @@ try {
       const first=await draft('FIRST'),second=await draft('SECOND');
       const componentOrders=[];
       for(const component of ['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent']){
-        componentOrders.push({id:(await draft('HOLD-'+component,a,b,component)).id,component,expected:'1'});
+        // A discount lowers the cost and is admissible; CHARGED covers it.
+        if(component!=='discountAmount')componentOrders.push({id:(await draft('HOLD-'+component,a,b,component)).id,component,expected:'1'});
         componentOrders.push({id:(await draft('UNKNOWN-'+component,a,b,component,null)).id,component,expected:null});
       }
-      consolidatedCase={a:a.project,b:b.project,first:first.id,second:second.id,componentOrders};
+      const ea=await makeProject('E','121.2'),eb=await makeProject('F','121.2');
+      const charged={id:(await draft('CHARGED',ea,eb)).id,projects:[ea.project,eb.project]};
+      consolidatedCase={a:a.project,b:b.project,first:first.id,second:second.id,componentOrders,charged};
       if(mode==='seed'||mode==='seed-consolidated-decisions'){
         const ca=await makeProject('C',120),cb=await makeProject('D',120);
         await owner.projectMember.create({data:{projectId:ca.project,employeeId:f.outsider.employee.id,projectRole:'C only'}});

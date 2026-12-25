@@ -13,7 +13,7 @@ if [[ "$#" == 1 ]]; then
   mode="${1#--}"
   NODE_ENV=test node --test apps/api/src/procurement/xp-budget-decision-transition.test.mjs
 else
-  NODE_ENV=test node --test apps/api/src/procurement/xp-budget-retained-allocation.test.mjs apps/api/src/procurement/xp-budget-d02-reservation.test.mjs apps/api/src/procurement/xp-budget-terminal-reservation.test.mjs apps/api/src/procurement/xp-budget-decision-transition.test.mjs
+  NODE_ENV=test node --test apps/api/src/procurement/xp-budget-charge-allocation.test.mjs apps/api/src/procurement/xp-budget-retained-allocation.test.mjs apps/api/src/procurement/xp-budget-d02-reservation.test.mjs apps/api/src/procurement/xp-budget-terminal-reservation.test.mjs apps/api/src/procurement/xp-budget-decision-transition.test.mjs
 fi
 identity="$(openssl rand -hex 16)"
 password="$(openssl rand -hex 24)"
@@ -209,6 +209,7 @@ if [[ "$mode" == certification-decisions ]]; then
 fi
 NODE_ENV=test node --test apps/api/src/procurement/xp-budget-consolidated-scope.test.mjs
 node deploy/uat/xp-budget-migrated-native.mjs exercise | tee "$tmp/test.log"
+grep -Fqx 'XP_BUDGET_FULL_COST_ALLOCATION_NATIVE_PASS' "$tmp/test.log" || die XP_BUDGET_FULL_COST_ALLOCATION_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_CONSOLIDATED_DECISIONS_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_CONSOLIDATED_DECISIONS_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_MAPPED_CERTIFICATION_DECISIONS_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_CERTIFICATION_DECISIONS_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_PROTECTED_SUBCONTRACT_RELEASES_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_SUBCONTRACT_RELEASES_RECEIPT_HOLD
