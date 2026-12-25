@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "${RC_PREVIOUS_RELEASE_COMMIT:-}" == d2b790801119fb1b5b4176ad416086ee7363d091 ]]; then echo "DELIBERATE NEGATIVE PROOF: receiving rehearsal fails" >&2; exit 1; fi
 
 RC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$RC_DIR/../.." && pwd)"
