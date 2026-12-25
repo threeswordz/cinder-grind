@@ -3,9 +3,14 @@ import { Alert, Button, MenuItem, Paper, Stack, TextField, Typography } from '@m
 import { createHrEmployee } from './hr-api';
 import type { HrCompany } from './hr-api';
 import { ApiError } from '../api/client';
-import { prepareEmployeeRegistration, registrationSendAllowed, registrationFailure, type RegistrationBody, type RegistrationFields } from './hr-employee-registration';
+import { employeeRegistrationErrors, prepareEmployeeRegistration, registrationSendAllowed, registrationFailure, type RegistrationBody, type RegistrationFields } from './hr-employee-registration';
 
 type Language = 'en' | 'th' | 'zh-TW';
+const validationMessages = {
+  en: {required: 'Required.', tooLong: 'Exceeds the allowed length.', invalid: 'Enter a valid value.', dateOrder: 'End date must be on or after the start date.', sourceDenied: 'Select an available previous Company.'},
+  th: {required: 'กรุณากรอกข้อมูล', tooLong: 'ข้อมูลยาวเกินกำหนด', invalid: 'กรุณากรอกข้อมูลให้ถูกต้อง', dateOrder: 'วันสิ้นสุดต้องไม่ก่อนวันเริ่มงาน', sourceDenied: 'กรุณาเลือกบริษัทเดิมที่มีสิทธิ์เข้าถึง'},
+  'zh-TW': {required: '必填。', tooLong: '超過允許長度。', invalid: '請輸入有效資料。', dateOrder: '結束日期不得早於開始日期。', sourceDenied: '請選擇可存取的原公司。'},
+};
 const translations = {
   en: {
     title: 'Register employee', code: 'Employee code', name: 'Employee name',
@@ -75,6 +80,11 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
     setRequestId(crypto.randomUUID());
     setNotice(null);
   };
+  const validation=employeeRegistrationErrors(fields,requestId,sources);
+  const feedback=(key:keyof Fields)=>{
+    const error=validation[key];
+    return !locked&&error?{error:true,helperText:validationMessages[language][error]}:{};
+  };
   const body=pending??prepareEmployeeRegistration(fields,requestId,sources);
   const valid=registrationSendAllowed(body,revalidating,sources);
   const submit=async()=>{
@@ -97,51 +107,51 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
       <Alert severity="info">{t.disclaimer}</Alert>
       {notice && <Alert severity={notice==='success'?'success':'warning'}>{t[notice]}</Alert>}
       <Stack direction={{ xs: 'column', md: 'row' }} gap={2}>
-        <TextField disabled={locked} fullWidth size="small" required label={t.code} value={fields.employeeCode}
+        <TextField disabled={locked} fullWidth size="small" required label={t.code} {...feedback('employeeCode')} value={fields.employeeCode}
           inputProps={{ maxLength: 50 }} onChange={e => change('employeeCode', e.target.value)} />
-        <TextField disabled={locked} fullWidth size="small" required label={t.name} value={fields.employeeName}
+        <TextField disabled={locked} fullWidth size="small" required label={t.name} {...feedback('employeeName')} value={fields.employeeName}
           inputProps={{ maxLength: 200 }} onChange={e => change('employeeName', e.target.value)} />
-        <TextField disabled={locked} fullWidth size="small" label={t.job} value={fields.jobTitle}
+        <TextField disabled={locked} fullWidth size="small" label={t.job} {...feedback('jobTitle')} value={fields.jobTitle}
           inputProps={{ maxLength: 150 }} onChange={e => change('jobTitle', e.target.value)} />
       </Stack>
       <Stack direction={{ xs: 'column', md: 'row' }} gap={2}>
-        <TextField disabled={locked} select fullWidth size="small" label={t.pay} value={fields.payBasis}
+        <TextField disabled={locked} select fullWidth size="small" label={t.pay} {...feedback('payBasis')} value={fields.payBasis}
           onChange={e => change('payBasis', e.target.value as Fields['payBasis'])}>
           <MenuItem value="MONTHLY">MONTHLY</MenuItem><MenuItem value="DAILY">DAILY</MenuItem>
         </TextField>
-        <TextField disabled={locked} select fullWidth size="small" label={t.form} value={fields.employmentForm}
+        <TextField disabled={locked} select fullWidth size="small" label={t.form} {...feedback('employmentForm')} value={fields.employmentForm}
           onChange={e => change('employmentForm', e.target.value as Fields['employmentForm'])}>
           <MenuItem value="PROBATION">PROBATION</MenuItem><MenuItem value="PERMANENT">PERMANENT</MenuItem>
           <MenuItem value="FIXED_TERM">FIXED_TERM</MenuItem><MenuItem value="TEMPORARY">TEMPORARY</MenuItem>
         </TextField>
-        <TextField disabled={locked} select fullWidth size="small" label={t.site} value={fields.siteKind}
+        <TextField disabled={locked} select fullWidth size="small" label={t.site} {...feedback('siteKind')} value={fields.siteKind}
           onChange={e => change('siteKind', e.target.value as Fields['siteKind'])}>
           <MenuItem value="OFFICE">OFFICE</MenuItem><MenuItem value="SITE">SITE</MenuItem>
         </TextField>
       </Stack>
       <Stack direction={{ xs: 'column', md: 'row' }} gap={2}>
-        <TextField disabled={locked} fullWidth required size="small" type="date" label={t.start} value={fields.startDate}
+        <TextField disabled={locked} fullWidth required size="small" type="date" label={t.start} {...feedback('startDate')} value={fields.startDate}
           InputLabelProps={{ shrink: true }} onChange={e => change('startDate', e.target.value)} />
-        <TextField disabled={locked} fullWidth size="small" type="date" label={t.end} value={fields.endDate}
+        <TextField disabled={locked} fullWidth size="small" type="date" label={t.end} {...feedback('endDate')} value={fields.endDate}
           InputLabelProps={{ shrink: true }} onChange={e => change('endDate', e.target.value)} />
-        <TextField disabled={locked} fullWidth size="small" label={t.project} value={fields.projectId}
+        <TextField disabled={locked} fullWidth size="small" label={t.project} {...feedback('projectId')} value={fields.projectId}
           onChange={e => change('projectId', e.target.value)} />
       </Stack>
-      <TextField disabled={locked} fullWidth required size="small" label={t.approval}
+      <TextField disabled={locked} fullWidth required size="small" label={t.approval} {...feedback('hiringApprovalReference')}
         value={fields.hiringApprovalReference} inputProps={{ maxLength: 200 }}
         onChange={e => change('hiringApprovalReference', e.target.value)} />
-      <TextField disabled={locked} fullWidth required size="small" label={t.reason} value={fields.reason}
+      <TextField disabled={locked} fullWidth required size="small" label={t.reason} {...feedback('reason')} value={fields.reason}
         onChange={e => change('reason', e.target.value)} />
       {!!identitySources.length&&<>
         <Typography variant="subtitle2">{t.predecessor}</Typography>
-        <TextField disabled={locked} select fullWidth size="small" label={t.source} value={sources.includes(fields.predecessorCompanyId)?fields.predecessorCompanyId:''}
+        <TextField disabled={locked} select fullWidth size="small" label={t.source} {...feedback('predecessorCompanyId')} value={sources.includes(fields.predecessorCompanyId)?fields.predecessorCompanyId:''}
           onChange={e=>change('predecessorCompanyId',e.target.value)}>
           <MenuItem value="">—</MenuItem>{identitySources.map(source=><MenuItem key={source.id} value={source.id}>{source.companyCode} — {source.companyName}</MenuItem>)}
         </TextField>
         {sources.includes(fields.predecessorCompanyId)&&<>
-          <TextField disabled={locked} fullWidth size="small" required label={t.priorEmployee} value={fields.predecessorEmployeeId}
+          <TextField disabled={locked} fullWidth size="small" required label={t.priorEmployee} {...feedback('predecessorEmployeeId')} value={fields.predecessorEmployeeId}
             inputProps={{maxLength:36}} onChange={e=>change('predecessorEmployeeId',e.target.value)}/>
-          <TextField disabled={locked} fullWidth size="small" required label={t.verification} value={fields.verificationReason}
+          <TextField disabled={locked} fullWidth size="small" required label={t.verification} {...feedback('verificationReason')} value={fields.verificationReason}
             inputProps={{maxLength:1000}} onChange={e=>change('verificationReason',e.target.value)}/>
         </>}
       </>}

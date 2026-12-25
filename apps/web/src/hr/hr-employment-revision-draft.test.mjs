@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {buildEmploymentRevision, revisionSendAllowed, revisionFailure} from './hr-employment-revision-draft.ts';
+import {buildEmploymentRevision, employmentRevisionErrors, revisionSendAllowed, revisionFailure} from './hr-employment-revision-draft.ts';
 const requestId='11111111-1111-4111-8111-111111111111';
 const fields={payBasis:'MONTHLY',employmentForm:'PERMANENT',siteKind:'OFFICE',startDate:'2026-12-01',endDate:'',projectId:'',hiringApprovalReference:' SYN ',reason:' correction '};
 test('constructs only approved operational revision fields with exact expected version',()=>{
@@ -23,4 +23,12 @@ test('classifies denial, rejection and ambiguous responses without inventing acc
   for(const status of [401,403,404]) assert.equal(revisionFailure(status),'DENIED');
   for(const status of [400,409,422]) assert.equal(revisionFailure(status),'REJECTED');
   for(const status of [undefined,429,500,503]) assert.equal(revisionFailure(status),'UNCERTAIN');
+});
+
+test('revision field feedback and admission agree on invalid input',()=>{
+ const invalid={...fields,startDate:'2026-02-30',reason:' ',projectId:'bad',hiringApprovalReference:'x'.repeat(201)};
+ assert.deepEqual(employmentRevisionErrors(invalid),{startDate:'invalid',projectId:'invalid',hiringApprovalReference:'tooLong',reason:'required'});
+ assert.equal(buildEmploymentRevision(invalid,2,requestId),null);
+ assert.deepEqual(employmentRevisionErrors(fields),{});
+ assert.equal(employmentRevisionErrors({...fields,endDate:'2026-11-30'}).endDate,'dateOrder');
 });

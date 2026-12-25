@@ -22,3 +22,9 @@ export function selectedHrEmployee(
 ): string {
   return requestedId && currentPage.some(employee => employee.id === requestedId) ? requestedId : '';
 }
+
+/** Filter only the authorized, already loaded page; never search private fields. */
+export function filterHrEmployeePage<T extends {employeeCode:string;employeeName:string;jobTitle?:string|null}>(page:readonly T[], search:string):T[] {
+  const term=search.trim().normalize('NFC').toLowerCase();
+  return page.filter(row=>!term||[row.employeeCode,row.employeeName,row.jobTitle??''].some(value=>value.normalize('NFC').toLowerCase().includes(term)));
+}
