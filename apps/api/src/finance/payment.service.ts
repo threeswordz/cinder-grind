@@ -1216,48 +1216,58 @@ export class PaymentService {
         if (expectedReviewPin !== undefined && paymentReviewPin(current) !== expectedReviewPin) {
           throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
-        if (current.state !== 'APPROVED') {
-          throw new ConflictException({
-            code: 'PAYMENT_NOT_APPROVED',
-            detail: 'Only an approved Payment can be cancelled.',
-          });
-        }
-        // Capture the exact approved revision while the Payment row is
-        // locked. Historical tax evidence must not reconstruct a revision
-        // from a caller-supplied timestamp after cancellation.
-        const prior = await tx.$queryRaw<{ updatedAtExact: string }[]>`
-          SELECT to_char(updated_at AT TIME ZONE 'UTC',
-            'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtExact"
-          FROM payments WHERE id=${paymentId}::uuid
-            AND company_id=${context.auth.companyId}::uuid AND state='APPROVED'
-        `;
-        if (prior.length !== 1 || !prior[0]?.updatedAtExact) {
-          throw new ConflictException({ code: 'PAYMENT_CANCELLATION_SOURCE_HOLD' });
-        }
-        const now = new Date();
-        await tx.payment.update({
-          where: { id: paymentId },
-          data: {
-            state: 'CANCELLED',
-            cancelledByUserId: context.auth.userId,
-            cancelledAt: now,
-            cancellationReason: reason.trim(),
-          },
-        });
-        await this.audit.record(
-          {
-            ...context,
-            entityType: 'PAYMENT',
-            entityId: paymentId,
-            action: 'CANCEL',
-            oldValues: { state: 'APPROVED', updatedAtExact: prior[0].updatedAtExact },
-            newValues: { reason: reason.trim() },
-          },
-          tx,
-        );
+        await this.cancelApprovedWithin(tx, context, paymentId, reason);
         return this.visible(context.auth, paymentId, tx);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
+  }
+
+  /** Caller must already hold the Payment row lock and have checked its scope. */
+  async cancelApprovedWithin(tx: Prisma.TransactionClient, context: AuditContext, paymentId: string, reason: string) {
+    const current = await tx.payment.findFirst({ where: { id: paymentId, companyId: context.auth.companyId }, select: { state: true } });
+    if (current?.state !== 'APPROVED') {
+      throw new ConflictException({
+        code: 'PAYMENT_NOT_APPROVED',
+        detail: 'Only an approved Payment can be cancelled.',
+      });
+    }
+    // Capture the exact approved revision while the Payment row is
+    // locked. Historical tax evidence must not reconstruct a revision
+    // from a caller-supplied timestamp after cancellation.
+    const prior = await tx.$queryRaw<{ updatedAtExact: string }[]>`
+      SELECT to_char(updated_at AT TIME ZONE 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtExact"
+      FROM payments WHERE id=${paymentId}::uuid
+        AND company_id=${context.auth.companyId}::uuid AND state='APPROVED'
+    `;
+    if (prior.length !== 1 || !prior[0]?.updatedAtExact) {
+      throw new ConflictException({ code: 'PAYMENT_CANCELLATION_SOURCE_HOLD' });
+    }
+    if (await tx.paymentCheque.count({ where: { paymentId, state: { notIn: ['RETURNED', 'CANCELLED'] } } })) {
+      throw new ConflictException({ code: 'PAYMENT_LIVE_CHEQUE_EXISTS',
+        detail: 'This payment has an active or cleared cheque. Record the cheque as returned or cancelled instead.' });
+    }
+    const now = new Date();
+    await tx.payment.update({
+      where: { id: paymentId },
+      data: {
+        state: 'CANCELLED',
+        cancelledByUserId: context.auth.userId,
+        cancelledAt: now,
+        cancellationReason: reason.trim(),
+      },
+    });
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'PAYMENT',
+        entityId: paymentId,
+        action: 'CANCEL',
+        oldValues: { state: 'APPROVED', updatedAtExact: prior[0].updatedAtExact },
+        newValues: { reason: reason.trim() },
+      },
+      tx,
     );
   }
 

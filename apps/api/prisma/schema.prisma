@@ -420,6 +420,8 @@ model User {
   approvedClientInvoices     ClientInvoice[] @relation("ClientInvoiceApprover")
   rejectedClientInvoices     ClientInvoice[] @relation("ClientInvoiceRejector")
   createdPayments            Payment[] @relation("PaymentCreator")
+  preparedCheques PaymentCheque[] @relation("ChequePreparer")
+  chequeEvents PaymentChequeEvent[] @relation("ChequeEventActor")
   submittedPayments          Payment[] @relation("PaymentSubmitter")
   approvedPayments           Payment[] @relation("PaymentApprover")
   rejectedPayments           Payment[] @relation("PaymentRejector")
@@ -3085,6 +3087,7 @@ model Payment {
   supplierAllocations    SupplierPaymentAllocation[]
   clientAllocations      ClientReceiptAllocation[]
   subcontractAllocations SubcontractPaymentAllocation[]
+  cheques PaymentCheque[]
 
   @@unique([companyId, paymentNumber])
   @@unique([companyId, createdByUserId, createKey], map: "payments_creator_create_key_key")
@@ -3094,6 +3097,62 @@ model Payment {
   @@index([companyId, customerId, paymentDate])
   @@index([companyId, subcontractorId, paymentDate])
   @@map("payments")
+}
+
+// ACC06/ACC08: one physical cheque for one approved outbound Payment.
+model PaymentCheque {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  paymentId String @map("payment_id") @db.Uuid
+  bankName String @map("bank_name") @db.VarChar(120)
+  accountNumber String @map("account_number") @db.VarChar(30)
+  chequeNumber String @map("cheque_number") @db.VarChar(20)
+  chequeDate DateTime @map("cheque_date") @db.Date
+  payeeName String @map("payee_name") @db.VarChar(200)
+  amount Decimal @db.Decimal(18, 2)
+  currencyCode String @map("currency_code") @db.VarChar(3)
+  state String @default("PREPARED") @db.VarChar(20)
+  version Int @default(1)
+  recipientName String? @map("recipient_name") @db.VarChar(200)
+  deliveredOn DateTime? @map("delivered_on") @db.Date
+  clearedOn DateTime? @map("cleared_on") @db.Date
+  closeReason String? @map("close_reason") @db.Text
+  replacesChequeId String? @unique @map("replaces_cheque_id") @db.Uuid
+  preparedByUserId String @map("prepared_by_user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  payment Payment @relation(fields: [companyId, projectId, paymentId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  preparedBy User @relation("ChequePreparer", fields: [companyId, preparedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  replaces PaymentCheque? @relation("ChequeReissue", fields: [companyId, projectId, replacesChequeId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  replacedBy PaymentCheque[] @relation("ChequeReissue")
+  events PaymentChequeEvent[]
+  @@unique([companyId, projectId, id])
+  @@unique([companyId, bankName, accountNumber, chequeNumber])
+  @@index([companyId, projectId, state, id])
+  @@index([paymentId])
+  @@map("payment_cheques")
+}
+
+model PaymentChequeEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  chequeId String @map("cheque_id") @db.Uuid
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  version Int
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  note String? @db.Text
+  evidence Json
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  cheque PaymentCheque @relation(fields: [companyId, projectId, chequeId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("ChequeEventActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, actorUserId, requestKey])
+  @@unique([chequeId, version])
+  @@map("payment_cheque_events")
 }
 
 model SupplierPaymentAllocation {

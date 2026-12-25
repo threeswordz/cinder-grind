@@ -13,6 +13,8 @@ import { ClientInvoiceController } from './client-invoice.controller';
 import { ClientInvoiceService } from './client-invoice.service';
 import { FinanceController } from './finance.controller';
 import { FinanceService } from './finance.service';
+import { PaymentChequeController } from './payment-cheque.controller';
+import { PaymentChequeService } from './payment-cheque.service';
 import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
 import { RetentionController } from './retention.controller';
@@ -33,6 +35,7 @@ import { RetentionService } from './retention.service';
     CashFlowController,
     ClientInvoiceController,
     PaymentController,
+    PaymentChequeController,
     RetentionController,
   ],
   providers: [
@@ -40,6 +43,7 @@ import { RetentionService } from './retention.service';
     CashFlowService,
     ClientInvoiceService,
     PaymentService,
+    PaymentChequeService,
     RetentionService,
   ],
   exports: [

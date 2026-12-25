@@ -25,6 +25,7 @@ import { requirePaymentReceipt, subscribeCorrections, pendingCorrectionState, ca
 import { requireDraftHeaderReceipt } from './payment-draft-header-receipt';
 import { subscribeAllocationCommands, pendingAllocationCommand, canRetryAllocationCommand, discardAllocationCommand, sendAllocationCommand, type AllocationInput, type AllocationCommand } from './payment-allocation-command';
 import { canRetryCancellation, discardCancellation, pendingCancellation, sendCancellation, subscribeCancellations, type CancellationCommand, type CancellationInput } from './payment-cancellation-command';
+import { PaymentChequePanel } from './PaymentChequePanel';
 import {reviewedSplitDraft,type SplitRow} from './payment-split-draft';
 import {subscribeCreates,pendingCreateState,canSendCreate,discardCreate,submitCreate,type DraftBody,type DraftInput} from './payment-create-custody';
 import {
@@ -932,6 +933,12 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                   canArchive={false}
                 />}
               </>}
+
+              {permissions.includes('finance.cheque.view') && current.paymentDirection === 'OUTBOUND' &&
+                (current.state === 'APPROVED' || current.state === 'CANCELLED') ? <PaymentChequePanel
+                key={'cheque:' + current.id} paymentId={current.id} projectId={current.projectId} approved={current.state === 'APPROVED'}
+                permissions={permissions} onPaymentChanged={() => refreshPayment(current.id, current.projectId)}
+              /> : null}
 
               {draft && canEdit ? (
                 <Stack spacing={2}>
