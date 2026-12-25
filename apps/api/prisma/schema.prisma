@@ -422,6 +422,11 @@ model User {
   createdPayments            Payment[] @relation("PaymentCreator")
   preparedCheques PaymentCheque[] @relation("ChequePreparer")
   chequeEvents PaymentChequeEvent[] @relation("ChequeEventActor")
+  pettyCashFunds PettyCashFund[] @relation("PettyCashCustodian")
+  pettyCashRequests PettyCashRequest[] @relation("PettyCashRequester")
+  pettyCashReviews PettyCashRequest[] @relation("PettyCashReviewer")
+  pettyCashApprovals PettyCashRequest[] @relation("PettyCashApprover")
+  pettyCashEvents PettyCashEvent[] @relation("PettyCashActor")
   submittedPayments          Payment[] @relation("PaymentSubmitter")
   approvedPayments           Payment[] @relation("PaymentApprover")
   rejectedPayments           Payment[] @relation("PaymentRejector")
@@ -717,6 +722,8 @@ model SystemSetting {
 
 
 model Project {
+  pettyCashFunds PettyCashFund[]
+  pettyCashRequests PettyCashRequest[]
   xpAllocationLines PurchaseOrderLine[] @relation("XpAllocationProject")
   attendanceSendingAssignments HrAttendanceAllocation[] @relation("AttendanceSendingProject")
   attendanceReceivingAssignments HrAttendanceAllocation[] @relation("AttendanceReceivingProject")
@@ -3153,6 +3160,89 @@ model PaymentChequeEvent {
   @@unique([companyId, actorUserId, requestKey])
   @@unique([chequeId, version])
   @@map("payment_cheque_events")
+}
+
+// NANCY-06, PM-CASH-01, SS15 and ACC07: one custodian holds each fund.
+model PettyCashFund {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  kind String @db.VarChar(10)
+  projectId String? @map("project_id") @db.Uuid
+  custodianUserId String @map("custodian_user_id") @db.Uuid
+  limitAmount Decimal? @map("limit_amount") @db.Decimal(18, 2)
+  balance Decimal @default(0) @db.Decimal(18, 2)
+  version Int @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  project Project? @relation(fields: [companyId, projectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  custodian User @relation("PettyCashCustodian", fields: [companyId, custodianUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  requests PettyCashRequest[]
+  events PettyCashEvent[]
+  @@unique([companyId, id])
+  @@map("petty_cash_funds")
+}
+
+model PettyCashRequest {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  fundId String @map("fund_id") @db.Uuid
+  kind String @db.VarChar(10)
+  projectId String? @map("project_id") @db.Uuid
+  amount Decimal @db.Decimal(18, 2)
+  description String @db.Text
+  needsReview Boolean @map("needs_review")
+  state String @default("SUBMITTED") @db.VarChar(20)
+  version Int @default(1)
+  requestedByUserId String @map("requested_by_user_id") @db.Uuid
+  reviewedByUserId String? @map("reviewed_by_user_id") @db.Uuid
+  approvedByUserId String? @map("approved_by_user_id") @db.Uuid
+  approvedAt DateTime? @map("approved_at") @db.Timestamptz(6)
+  settledAmount Decimal? @map("settled_amount") @db.Decimal(18, 2)
+  settledOn DateTime? @map("settled_on") @db.Date
+  recipientName String? @map("recipient_name") @db.VarChar(200)
+  receiptMissingReason String? @map("receipt_missing_reason") @db.Text
+  closeReason String? @map("close_reason") @db.Text
+  topUpId String? @map("top_up_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  fund PettyCashFund @relation(fields: [companyId, fundId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  project Project? @relation(fields: [companyId, projectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy User @relation("PettyCashRequester", fields: [companyId, requestedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  reviewedBy User? @relation("PettyCashReviewer", fields: [companyId, reviewedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy User? @relation("PettyCashApprover", fields: [companyId, approvedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  topUp PettyCashRequest? @relation("PettyCashTopUp", fields: [fundId, topUpId], references: [fundId, id], onDelete: Restrict, onUpdate: Restrict)
+  coveredExpenses PettyCashRequest[] @relation("PettyCashTopUp")
+  events PettyCashEvent[]
+  @@unique([fundId, id])
+  @@index([companyId, state, id])
+  @@index([fundId, createdAt])
+  @@map("petty_cash_requests")
+}
+
+model PettyCashEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  fundId String @map("fund_id") @db.Uuid
+  fundVersion Int @map("fund_version")
+  requestId String? @map("request_id") @db.Uuid
+  requestVersion Int? @map("request_version")
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  cashDelta Decimal @map("cash_delta") @db.Decimal(18, 2)
+  balanceAfter Decimal @map("balance_after") @db.Decimal(18, 2)
+  note String? @db.Text
+  evidence Json
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  fund PettyCashFund @relation(fields: [companyId, fundId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  request PettyCashRequest? @relation(fields: [fundId, requestId], references: [fundId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("PettyCashActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, actorUserId, requestKey])
+  @@unique([fundId, fundVersion])
+  @@unique([requestId, requestVersion])
+  @@map("petty_cash_events")
 }
 
 model SupplierPaymentAllocation {

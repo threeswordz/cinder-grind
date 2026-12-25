@@ -30,6 +30,7 @@ import { ClientFinanceWorkspace } from './finance/ClientFinanceWorkspace';
 import { FinanceWorkspace } from './finance/FinanceWorkspace';
 import { FinanceReportingWorkspace } from './finance/FinanceReportingWorkspace';
 import { PaymentFinanceWorkspace } from './finance/PaymentFinanceWorkspace';
+import { PettyCashWorkspace } from './finance/PettyCashWorkspace';
 import { RetentionFinanceWorkspace } from './finance/RetentionFinanceWorkspace';
 import { InventoryWorkspace } from './inventory/InventoryWorkspace';
 import { SubcontractsWorkspace } from './subcontracts/SubcontractsWorkspace';
@@ -116,6 +117,12 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
             initialPaymentId={linkedSource?.sectionKey === 'payments' ? linkedSource.recordId : undefined}
             onOpenSource={openSource}
           />,
+        },
+        {
+          key: 'petty-cash',
+          label: 'Petty Cash',
+          permission: 'finance.petty_cash.view',
+          content: <PettyCashWorkspace user={user} />,
         },
         {
           key: 'retention',

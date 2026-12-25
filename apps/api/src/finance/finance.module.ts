@@ -17,6 +17,8 @@ import { PaymentChequeController } from './payment-cheque.controller';
 import { PaymentChequeService } from './payment-cheque.service';
 import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
+import { PettyCashController } from './petty-cash.controller';
+import { PettyCashService } from './petty-cash.service';
 import { RetentionController } from './retention.controller';
 import { RetentionService } from './retention.service';
 
@@ -36,6 +38,7 @@ import { RetentionService } from './retention.service';
     ClientInvoiceController,
     PaymentController,
     PaymentChequeController,
+    PettyCashController,
     RetentionController,
   ],
   providers: [
@@ -44,6 +47,7 @@ import { RetentionService } from './retention.service';
     ClientInvoiceService,
     PaymentService,
     PaymentChequeService,
+    PettyCashService,
     RetentionService,
   ],
   exports: [
