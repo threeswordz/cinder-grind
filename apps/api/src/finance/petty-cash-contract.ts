@@ -57,7 +57,8 @@ export function requestInput(input: Record<string, unknown>): RequestInput {
   const kind = choice<RequestKind>(input, 'kind', ['LIMIT', 'EXPENSE', 'TOP_UP']), expense = kind === 'EXPENSE';
   exact(input, ['requestKey', 'kind', 'amount', 'description', ...(expense ? ['projectId', 'evidence'] : [])]);
   return { requestKey: financeUuid(input, 'requestKey')!, kind, amount: money(input), description: financeString(input, 'description', 5000),
-    projectId: expense ? financeUuid(input, 'projectId')! : null, evidence: evidenceRows(input.evidence, ['SUPPORTING'], 10) };
+    // Only the main fund accepts a claim without a project; the service checks which fund it is.
+    projectId: expense ? financeUuid(input, 'projectId', true) : null, evidence: evidenceRows(input.evidence, ['SUPPORTING'], 10) };
 }
 
 export function commandInput(action: PettyCashAction, input: Record<string, unknown>, today = chequeToday()): CommandInput {

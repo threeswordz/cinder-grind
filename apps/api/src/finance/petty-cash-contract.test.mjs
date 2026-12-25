@@ -7,10 +7,10 @@ test('a fund starts without a caller limit or balance and only a site fund names
  assert.equal(fundInput(main).projectId,null);assert.equal(fundInput({...main,kind:'SITE',projectId:id}).projectId,id);
  for(const change of [{limitAmount:'1'},{balance:'1'},{projectId:id},{kind:'SITE'},{kind:'OTHER'}])assert.throws(()=>fundInput({...main,...change}));
 });
-test('requests need a positive amount and a reason; only an expense names a project',()=>{
+test('requests need a positive amount and a reason; only an expense may name a project',()=>{
  const row={requestKey:id,kind:'EXPENSE',amount:'10.50',description:'Nails',projectId:id};
- assert.equal(requestInput(row).amount.toFixed(2),'10.50');
- for(const change of [{amount:'0'},{amount:'-1'},{amount:'1.001'},{amount:'Infinity'},{amount:'1e17'},{description:' '},{projectId:null},{kind:'TOP_UP'},{state:'PAID'},{evidence:[doc('SIGNED_VOUCHER')]}])assert.throws(()=>requestInput({...row,...change}),JSON.stringify(change));
+ assert.equal(requestInput(row).amount.toFixed(2),'10.50');assert.equal(requestInput({...row,projectId:null}).projectId,null);
+ for(const change of [{amount:'0'},{amount:'-1'},{amount:'1.001'},{amount:'Infinity'},{amount:'1e17'},{description:' '},{kind:'TOP_UP'},{state:'PAID'},{evidence:[doc('SIGNED_VOUCHER')]}])assert.throws(()=>requestInput({...row,...change}),JSON.stringify(change));
 });
 test('payment needs the voucher plus a receipt, or a certificate with its reason',()=>{
  const pay={requestKey:id,expectedVersion:1,amount:'5',recipientName:'Shop',date:'2026-01-05',evidence:[doc('SIGNED_VOUCHER'),doc('RECIPIENT_RECEIPT')]};

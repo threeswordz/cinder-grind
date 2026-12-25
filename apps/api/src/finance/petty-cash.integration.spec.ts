@@ -36,7 +36,7 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     const store = await actor('STORE', [p + 'view', p + 'request'], [a.id]);
     const otherStore = await actor('OTHERSTORE', [p + 'view', p + 'request'], [b.id]);
     const manager = await actor('MANAGER', [p + 'view', p + 'request', p + 'review'], [a.id, b.id]);
-    const nancy = await actor('APPROVER', [p + 'view', p + 'request', p + 'approve'], [a.id, b.id]);
+    const nancy = await actor('APPROVER', [p + 'view', p + 'request', p + 'approve', 'documents.document.upload', 'documents.document.view'], [a.id, b.id]);
     const deputy = await actor('REVIEWAPPROVE', [p + 'view', p + 'review', p + 'approve'], [a.id]);
     const porn = await actor('ACCOUNTS', [p + 'view', p + 'view_central'], [a.id]);
     type Actor = typeof store;
@@ -99,11 +99,25 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     top = await act(top, 'approve', nancy);
     assert.equal(Number((await detail(fund, store)).balance), 0);
     await act(top, 'receive', nancy, { date: today }, 'PETTY_CASH_CUSTODIAN_ONLY');
+    // The main fund supplies other funds, so it must hold the cash first.
+    await act(top, 'receive', store, { date: today }, 'PETTY_CASH_MAIN_INSUFFICIENT');
+    await act(await ask(main, nancy, 'LIMIT', '500.00'), 'approve', nancy);
+    const mainTop = await act(await ask(main, nancy, 'TOP_UP', '500.00'), 'approve', nancy);
+    // Receiving without the matching main-fund deduction cannot be committed.
+    await assert.rejects(db.$transaction([
+      db.pettyCashRequest.update({ where: { id: top.id }, data: { state: 'RECEIVED', version: top.version + 1, settledAmount: '100.00', settledOn: new Date(today) } }),
+      db.pettyCashFund.update({ where: { id: fund.id }, data: { version: { increment: 1 }, balance: '100.00' } }),
+      db.pettyCashEvent.create({ data: { companyId: company.id, fundId: fund.id, fundVersion: (await db.pettyCashFund.findUniqueOrThrow({ where: { id: fund.id } })).version + 1, requestId: top.id,
+        requestVersion: top.version + 1, actorUserId: store.user.id, requestKey: key(), bodyDigest: 'a'.repeat(64), action: 'RECEIVE', state: 'RECEIVED', cashDelta: '100.00', balanceAfter: '100.00', evidence: [] } }),
+    ]), /PETTY_CASH_INCOMPLETE/);
+    await act(mainTop, 'receive', nancy, { date: today });
     const receive = { requestKey: key(), expectedVersion: top.version, date: today };
     await call('requests/' + top.id + '/receive', store, receive);
     await call('requests/' + top.id + '/receive', store, receive);
     await call('requests/' + top.id + '/receive', store, { ...receive, date: '2026-01-01' }, 'IDEMPOTENCY_KEY_REUSED');
     assert.equal(Number((await detail(fund, store)).balance), 100);
+    const supplied = await detail(main, nancy);
+    assert.deepEqual([Number(supplied.balance), Number(supplied.handedToOtherFunds.amount), supplied.handedToOtherFunds.transfers.length], [400, 100, 1]);
 
     // Store -> manager -> approver, then the custodian pays with evidence.
     await claim(fund, manager, '30.00', a.id, 'PETTY_CASH_REQUESTER_INVALID');
@@ -160,10 +174,41 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     assert.equal(own.needsReview, false);
     await act(own, 'review', deputy, {}, 'PROJECT_ACCESS_DENIED');
     await act(await act(own, 'approve', nancy), 'pay', manager, await paid('20.00', b.id));
-    await act(await ask(main, nancy, 'LIMIT', '500.00'), 'approve', nancy);
-    await act(await act(await ask(main, nancy, 'TOP_UP', '500.00'), 'approve', nancy), 'receive', nancy, { date: today });
     await act(await act(await claim(main, nancy, '40.00'), 'approve', nancy), 'pay', nancy, await paid('40.00'));
-    assert.deepEqual([Number((await detail(main, porn)).balance), Number((await detail(field, porn)).balance)], [460, 30]);
+    assert.deepEqual([Number((await detail(main, porn)).balance), Number((await detail(field, porn)).balance)], [215, 30]);
+
+    // Office costs without a project: main fund only, with their own private documents.
+    await ask(field, manager, 'EXPENSE', '5.00', {}, 422);
+    await ask(fund, store, 'EXPENSE', '5.00', {}, 422);
+    let office = await ask(main, nancy, 'EXPENSE', '15.00');
+    const send = async (row: { id: string }, who: Actor, expected: number, bytes = 'synthetic receipt') => {
+      const form = new FormData();
+      form.append('documentTypeId', type.id);
+      form.append('file', new Blob([bytes], { type: 'application/pdf' }), 'office receipt.pdf');
+      const response = await fetch(base + '/finance/petty-cash/requests/' + row.id + '/files', { method: 'POST', body: form,
+        headers: { cookie: 'erp_session=' + who.issued.sessionToken, 'x-csrf-token': who.issued.csrfToken } });
+      const result = await response.json() as any;
+      assert.equal(response.status, expected, JSON.stringify(result).slice(0, 300));
+      return result.data?.id as string;
+    };
+    await send(office, porn, 403);
+    await send(own, nancy, 403);
+    const voucher = await send(office, nancy, 201), receipt = await send(office, nancy, 201);
+    office = await act(office, 'approve', nancy);
+    const officePay = (documentId: string) => ({ amount: '15.00', date: today, recipientName: 'Synthetic office shop',
+      evidence: [{ kind: 'SIGNED_VOUCHER', documentId: voucher }, { kind: 'RECIPIENT_RECEIPT', documentId }] });
+    await act(office, 'pay', nancy, officePay(await file()), 422);
+    await act(office, 'pay', nancy, officePay(receipt));
+    assert.equal(Number((await detail(main, nancy)).balance), 200);
+    await send(office, nancy, 409);
+    const download = (who: Actor, request: { id: string }, id: string) => raw('requests/' + request.id + '/files/' + id + '/download', who);
+    const bytes = await download(nancy, office, receipt);
+    assert.deepEqual([bytes.status, await bytes.text()], [200, 'synthetic receipt']);
+    assert.equal((await download(store, office, receipt)).status, 403);
+    assert.equal((await download(nancy, own, receipt)).status, 404);
+    assert.equal(await db.documentLink.count({ where: { documentId: receipt } }), 0);
+    await assert.rejects(db.pettyCashFile.delete({ where: { documentId: receipt } }), /PETTY_CASH_HISTORY_IMMUTABLE/);
+    await assert.rejects(db.pettyCashFile.create({ data: { documentId: await file(), companyId: company.id, requestId: office.id } }), /PETTY_CASH_FILE_INVALID/);
     const dropped = await claim(main, nancy, '5.00');
     assert.equal((await act(dropped, 'cancel', nancy, { reason: 'Not needed' })).state, 'CANCELLED');
     // Elsewhere an approver who also holds the fund cannot approve their own request.
@@ -171,13 +216,21 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     await act(await ask(siteB, manager, 'LIMIT', '10.00'), 'approve', nancy);
     await act(await ask(siteB, nancy, 'TOP_UP', '10.00'), 'approve', nancy, {}, 'PETTY_CASH_SELF_APPROVAL');
 
+    // Two funds asking for the main fund's last cash cannot both receive it.
+    await act(await ask(field, manager, 'LIMIT', '230.00'), 'approve', nancy);
+    const last = await act(await ask(field, manager, 'TOP_UP', '200.00'), 'approve', nancy), small = await act(await claim(main, nancy, '10.00'), 'approve', nancy);
+    const smallPaid = await paid('10.00');
+    const rivals = await Promise.all([raw('requests/' + last.id + '/receive', manager, { requestKey: key(), expectedVersion: last.version, date: today }),
+      raw('requests/' + small.id + '/pay', nancy, { requestKey: key(), expectedVersion: small.version, ...smallPaid })]);
+    assert.equal(rivals.filter(r => r.status === 201).length, 1);
+
     // The ledger reproduces every balance, and direct writes cannot change it.
     for (const row of await db.pettyCashFund.findMany({ where: { companyId: company.id } })) {
       const sum = await db.pettyCashEvent.aggregate({ where: { fundId: row.id }, _sum: { cashDelta: true }, _count: true });
       assert.deepEqual([sum._sum.cashDelta!.toFixed(2), sum._count], [row.balance.toFixed(2), row.version]);
     }
     const now = await db.pettyCashFund.findUniqueOrThrow({ where: { id: main.id } }), where = { id: main.id }, version = now.version + 1;
-    await assert.rejects(db.pettyCashFund.update({ where, data: { version, balance: '1.00' } }), /PETTY_CASH_INCOMPLETE/);
+    await assert.rejects(db.pettyCashFund.update({ where, data: { version, balance: now.balance.plus(2) } }), /PETTY_CASH_INCOMPLETE/);
     await assert.rejects(db.pettyCashFund.update({ where, data: { version, limitAmount: '900.00' } }), /PETTY_CASH_INCOMPLETE/);
     await assert.rejects(db.pettyCashFund.update({ where, data: { version, balance: '500.01' } }), /PETTY_CASH_LIMIT_EXCEEDED/);
     await assert.rejects(db.pettyCashFund.delete({ where }), /PETTY_CASH_HISTORY_IMMUTABLE/);
@@ -185,8 +238,8 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     await assert.rejects(db.pettyCashRequest.update({ where: { id: c2.id }, data: { settledAmount: '1.00' } }), /PETTY_CASH_TRANSITION_INVALID/);
     await assert.rejects(db.pettyCashRequest.update({ where: { id: c2.id }, data: { topUpId: null } }), /PETTY_CASH_TRANSITION_INVALID/);
     const forged = { companyId: company.id, fundId: main.id, actorUserId: nancy.user.id, requestKey: key(), bodyDigest: 'a'.repeat(64), evidence: [] };
-    await assert.rejects(db.$transaction([db.pettyCashFund.update({ where, data: { version, balance: '459.00' } }),
-      db.pettyCashEvent.create({ data: { ...forged, fundVersion: version, action: 'OPEN', state: 'OPEN', cashDelta: '-1.00', balanceAfter: '459.00' } })]), /PETTY_CASH_INCOMPLETE/);
+    await assert.rejects(db.$transaction([db.pettyCashFund.update({ where, data: { version, balance: now.balance.plus(1) } }),
+      db.pettyCashEvent.create({ data: { ...forged, fundVersion: version, action: 'OPEN', state: 'OPEN', cashDelta: '1.00', balanceAfter: now.balance.plus(1) } })]), /PETTY_CASH_INCOMPLETE/);
     assert.equal(await db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: p } }, role: { companyId: { not: company.id } } } }), 0);
     console.log('PETTY_CASH_NATIVE_PASS');
   } finally { await app.close(); }

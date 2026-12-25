@@ -1,10 +1,14 @@
-import { Body, Controller, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Query, Req, StreamableFile, UnprocessableEntityException, UploadedFile, UseGuards,
+  UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 
 import { AuthGuard } from '../auth/auth.guard';
 import { AuthenticatedRequest } from '../auth/auth.types';
 import { CsrfGuard } from '../auth/csrf.guard';
 import { PermissionGuard } from '../authorization/permission.guard';
 import { RequirePermissions } from '../authorization/permissions.decorator';
+import type { UploadedDocumentFile } from '../documents/document-policy.service';
+import { DocumentUploadCleanupInterceptor, documentUploadLimits, documentUploadStorage } from '../documents/document-upload-storage';
 import { financeObject, financeUuid } from './finance-validation';
 import { commandInput, fundInput, pettyCashActions, requestInput, type PettyCashAction } from './petty-cash-contract';
 import { PettyCashService } from './petty-cash.service';
@@ -52,6 +56,23 @@ export class PettyCashController {
   @RequirePermissions('finance.petty_cash.view')
   async submit(@Req() r: AuthenticatedRequest, @Param('fundId', uuid()) fundId: string, @Body() body: unknown) {
     return { data: await this.pettyCash.submit(context(r), fundId, requestInput(financeObject(body))) };
+  }
+  // Declared before the action route, which would otherwise match this path.
+  @Post('requests/:requestId/files')
+  @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
+  @RequirePermissions('finance.petty_cash.view', 'finance.petty_cash.request', 'documents.document.upload')
+  @UseInterceptors(FileInterceptor('file', { limits: documentUploadLimits(), storage: documentUploadStorage() }), new DocumentUploadCleanupInterceptor())
+  async upload(@Req() r: AuthenticatedRequest, @Param('requestId', uuid()) id: string, @UploadedFile() file: UploadedDocumentFile | undefined, @Body() body: unknown) {
+    if (!file) throw new UnprocessableEntityException({ code: 'DOCUMENT_FILE_REQUIRED', detail: 'A document file is required.' });
+    return { data: await this.pettyCash.upload(context(r), id, financeUuid(financeObject(body), 'documentTypeId')!, file) };
+  }
+  @Get('requests/:requestId/files/:documentId/download')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(AuthGuard, PermissionGuard)
+  @RequirePermissions('finance.petty_cash.view', 'documents.document.view')
+  async download(@Req() r: AuthenticatedRequest, @Param('requestId', uuid()) id: string, @Param('documentId', uuid()) documentId: string) {
+    const file = await this.pettyCash.download(context(r).auth, id, documentId);
+    return new StreamableFile(file.bytes, { type: file.mimeType, length: file.bytes.length, disposition: "attachment; filename*=UTF-8''" + encodeURIComponent(file.fileName) });
   }
   @Post('requests/:requestId/:action')
   @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)

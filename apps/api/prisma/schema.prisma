@@ -1238,6 +1238,7 @@ model Document {
   uploadedBy   User         @relation("DocumentUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
   links        DocumentLink[]
   hrDocumentAttachment HrDocumentAttachment?
+  pettyCashFile PettyCashFile?
 
   @@unique([companyId, id])
   @@index([companyId, isActive, uploadedAt])
@@ -3213,6 +3214,9 @@ model PettyCashRequest {
   topUp PettyCashRequest? @relation("PettyCashTopUp", fields: [fundId, topUpId], references: [fundId, id], onDelete: Restrict, onUpdate: Restrict)
   coveredExpenses PettyCashRequest[] @relation("PettyCashTopUp")
   events PettyCashEvent[]
+  transfer PettyCashEvent? @relation("PettyCashTransfer")
+  files PettyCashFile[]
+  @@unique([companyId, id])
   @@unique([fundId, id])
   @@index([companyId, state, id])
   @@index([fundId, createdAt])
@@ -3226,6 +3230,8 @@ model PettyCashEvent {
   fundVersion Int @map("fund_version")
   requestId String? @map("request_id") @db.Uuid
   requestVersion Int? @map("request_version")
+  // The main fund pays for this received top-up of another fund.
+  transferRequestId String? @map("transfer_request_id") @db.Uuid
   actorUserId String @map("actor_user_id") @db.Uuid
   requestKey String @map("request_key") @db.Uuid
   bodyDigest String @map("body_digest") @db.VarChar(64)
@@ -3238,11 +3244,26 @@ model PettyCashEvent {
   recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
   fund PettyCashFund @relation(fields: [companyId, fundId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   request PettyCashRequest? @relation(fields: [fundId, requestId], references: [fundId, id], onDelete: Restrict, onUpdate: Restrict)
+  transferRequest PettyCashRequest? @relation("PettyCashTransfer", fields: [companyId, transferRequestId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   actor User @relation("PettyCashActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   @@unique([companyId, actorUserId, requestKey])
   @@unique([fundId, fundVersion])
   @@unique([requestId, requestVersion])
+  @@unique([companyId, transferRequestId])
   @@map("petty_cash_events")
+}
+
+// Evidence for main-fund claims without a Project; never a generic document link.
+model PettyCashFile {
+  documentId String @id @map("document_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  requestId String @map("request_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  document Document @relation(fields: [companyId, documentId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  request PettyCashRequest @relation(fields: [companyId, requestId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, documentId])
+  @@index([companyId, requestId])
+  @@map("petty_cash_files")
 }
 
 model SupplierPaymentAllocation {

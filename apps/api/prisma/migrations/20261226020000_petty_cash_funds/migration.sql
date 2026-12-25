@@ -50,6 +50,7 @@ CREATE TABLE "petty_cash_events" (
     "fund_version" INTEGER NOT NULL,
     "request_id" UUID,
     "request_version" INTEGER,
+    "transfer_request_id" UUID,
     "actor_user_id" UUID NOT NULL,
     "request_key" UUID NOT NULL,
     "body_digest" VARCHAR(64) NOT NULL,
@@ -64,6 +65,16 @@ CREATE TABLE "petty_cash_events" (
     CONSTRAINT "petty_cash_events_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "petty_cash_files" (
+    "document_id" UUID NOT NULL,
+    "company_id" UUID NOT NULL,
+    "request_id" UUID NOT NULL,
+    "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "petty_cash_files_pkey" PRIMARY KEY ("document_id")
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "petty_cash_funds_company_id_id_key" ON "petty_cash_funds"("company_id", "id");
 
@@ -72,6 +83,9 @@ CREATE INDEX "petty_cash_requests_company_id_state_id_idx" ON "petty_cash_reques
 
 -- CreateIndex
 CREATE INDEX "petty_cash_requests_fund_id_created_at_idx" ON "petty_cash_requests"("fund_id", "created_at");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "petty_cash_requests_company_id_id_key" ON "petty_cash_requests"("company_id", "id");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "petty_cash_requests_fund_id_id_key" ON "petty_cash_requests"("fund_id", "id");
@@ -84,6 +98,15 @@ CREATE UNIQUE INDEX "petty_cash_events_fund_id_fund_version_key" ON "petty_cash_
 
 -- CreateIndex
 CREATE UNIQUE INDEX "petty_cash_events_request_id_request_version_key" ON "petty_cash_events"("request_id", "request_version");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "petty_cash_events_company_id_transfer_request_id_key" ON "petty_cash_events"("company_id", "transfer_request_id");
+
+-- CreateIndex
+CREATE INDEX "petty_cash_files_company_id_request_id_idx" ON "petty_cash_files"("company_id", "request_id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "petty_cash_files_company_id_document_id_key" ON "petty_cash_files"("company_id", "document_id");
 
 -- AddForeignKey
 ALTER TABLE "petty_cash_funds" ADD CONSTRAINT "petty_cash_funds_company_id_project_id_fkey" FOREIGN KEY ("company_id", "project_id") REFERENCES "projects"("company_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
@@ -116,7 +139,16 @@ ALTER TABLE "petty_cash_events" ADD CONSTRAINT "petty_cash_events_company_id_fun
 ALTER TABLE "petty_cash_events" ADD CONSTRAINT "petty_cash_events_fund_id_request_id_fkey" FOREIGN KEY ("fund_id", "request_id") REFERENCES "petty_cash_requests"("fund_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
 
 -- AddForeignKey
+ALTER TABLE "petty_cash_events" ADD CONSTRAINT "petty_cash_events_company_id_transfer_request_id_fkey" FOREIGN KEY ("company_id", "transfer_request_id") REFERENCES "petty_cash_requests"("company_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
+
+-- AddForeignKey
 ALTER TABLE "petty_cash_events" ADD CONSTRAINT "petty_cash_events_company_id_actor_user_id_fkey" FOREIGN KEY ("company_id", "actor_user_id") REFERENCES "users"("company_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
+
+-- AddForeignKey
+ALTER TABLE "petty_cash_files" ADD CONSTRAINT "petty_cash_files_company_id_document_id_fkey" FOREIGN KEY ("company_id", "document_id") REFERENCES "documents"("company_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
+
+-- AddForeignKey
+ALTER TABLE "petty_cash_files" ADD CONSTRAINT "petty_cash_files_company_id_request_id_fkey" FOREIGN KEY ("company_id", "request_id") REFERENCES "petty_cash_requests"("company_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
 
 
 -- One main and one field-central fund per Company, one fund per site.
@@ -129,7 +161,7 @@ ALTER TABLE "petty_cash_funds"
   ADD CONSTRAINT "petty_cash_funds_cash_check" CHECK ("balance" >= 0 AND ("limit_amount" IS NULL OR "limit_amount" > 0));
 ALTER TABLE "petty_cash_requests"
   ADD CONSTRAINT "petty_cash_requests_kind_check" CHECK ("kind" IN ('LIMIT','EXPENSE','TOP_UP') AND "amount" > 0
-    AND (("kind" = 'EXPENSE') = ("project_id" IS NOT NULL)) AND ("needs_review" = false OR "kind" = 'EXPENSE')),
+    AND ("kind" = 'EXPENSE' OR "project_id" IS NULL) AND ("needs_review" = false OR "kind" = 'EXPENSE')),
   ADD CONSTRAINT "petty_cash_requests_state_check" CHECK ("state" IN ('SUBMITTED','APPROVED','REJECTED','CANCELLED')
     OR ("kind" = 'EXPENSE' AND "state" IN ('REVIEWED','PAID')) OR ("kind" = 'TOP_UP' AND "state" = 'RECEIVED')),
   ADD CONSTRAINT "petty_cash_requests_facts_check" CHECK (
@@ -146,7 +178,7 @@ ALTER TABLE "petty_cash_requests"
 ALTER TABLE "petty_cash_events"
   ADD CONSTRAINT "petty_cash_events_evidence_check" CHECK (jsonb_typeof("evidence") = 'array'),
   ADD CONSTRAINT "petty_cash_events_request_check" CHECK (("request_id" IS NULL) = ("request_version" IS NULL)
-    AND (("request_id" IS NULL) = ("action" = 'OPEN')) AND "balance_after" >= 0);
+    AND (("request_id" IS NULL) = ("action" IN ('OPEN','TRANSFER'))) AND (("transfer_request_id" IS NOT NULL) = ("action" = 'TRANSFER')) AND "balance_after" >= 0);
 
 CREATE FUNCTION public.petty_cash_fund_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $fn$
 BEGIN
@@ -173,7 +205,8 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'PETTY_CASH_REQUEST_INVALID' USING ERRCODE='23514'; END IF;
   IF TG_OP='INSERT' THEN
     IF NEW.state<>'SUBMITTED' OR NEW.version<>1 OR NEW.reviewed_by_user_id IS NOT NULL
-      OR (NEW.kind='EXPENSE' AND f.kind='SITE' AND NEW.project_id<>f.project_id)
+      OR (NEW.kind='EXPENSE' AND f.kind='SITE' AND NEW.project_id IS DISTINCT FROM f.project_id)
+      OR (NEW.kind='EXPENSE' AND f.kind='FIELD' AND NEW.project_id IS NULL)
       OR ((NEW.kind<>'LIMIT' OR f.kind<>'SITE') AND NEW.requested_by_user_id<>f.custodian_user_id)
       OR (NEW.kind<>'LIMIT' AND f.limit_amount IS NULL)
     THEN RAISE EXCEPTION 'PETTY_CASH_REQUEST_INVALID' USING ERRCODE='23514'; END IF;
@@ -217,6 +250,20 @@ CREATE TRIGGER petty_cash_request_no_truncate BEFORE TRUNCATE ON public.petty_ca
 CREATE TRIGGER petty_cash_fund_no_truncate BEFORE TRUNCATE ON public.petty_cash_funds
   FOR EACH STATEMENT EXECUTE FUNCTION public.petty_cash_history_guard();
 
+CREATE FUNCTION public.petty_cash_file_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $fn$
+BEGIN
+  IF TG_OP<>'INSERT' THEN RAISE EXCEPTION 'PETTY_CASH_HISTORY_IMMUTABLE' USING ERRCODE='23514'; END IF;
+  IF NOT EXISTS(SELECT 1 FROM public.petty_cash_requests r WHERE r.id=NEW.request_id AND r.company_id=NEW.company_id
+      AND r.kind='EXPENSE' AND r.project_id IS NULL AND r.state IN ('SUBMITTED','APPROVED'))
+    OR EXISTS(SELECT 1 FROM public.document_links l WHERE l.document_id=NEW.document_id)
+  THEN RAISE EXCEPTION 'PETTY_CASH_FILE_INVALID' USING ERRCODE='23514'; END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER petty_cash_file_guard BEFORE INSERT OR UPDATE OR DELETE ON public.petty_cash_files
+  FOR EACH ROW EXECUTE FUNCTION public.petty_cash_file_guard();
+CREATE TRIGGER petty_cash_file_no_truncate BEFORE TRUNCATE ON public.petty_cash_files
+  FOR EACH STATEMENT EXECUTE FUNCTION public.petty_cash_history_guard();
+
 -- At commit every fund and request version has one event, cash moves only by a
 -- payment or a received top-up, and a limit only by its approved request.
 CREATE FUNCTION public.petty_cash_fund_commit_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $fn$
@@ -238,6 +285,9 @@ CREATE FUNCTION public.petty_cash_request_commit_guard() RETURNS trigger LANGUAG
 BEGIN
   IF NOT EXISTS(SELECT 1 FROM public.petty_cash_events e WHERE e.request_id=NEW.id AND e.request_version=NEW.version AND e.state=NEW.state)
     OR (NEW.kind='TOP_UP' AND NEW.state IN ('REJECTED','CANCELLED') AND EXISTS(SELECT 1 FROM public.petty_cash_requests c WHERE c.top_up_id=NEW.id))
+    -- Owner decision: the main fund supplies every other fund's top-up.
+    OR (NEW.kind='TOP_UP' AND NEW.state='RECEIVED' AND EXISTS(SELECT 1 FROM public.petty_cash_funds f WHERE f.id=NEW.fund_id AND f.kind<>'MAIN')
+      AND NOT EXISTS(SELECT 1 FROM public.petty_cash_events t WHERE t.company_id=NEW.company_id AND t.transfer_request_id=NEW.id))
   THEN RAISE EXCEPTION 'PETTY_CASH_INCOMPLETE' USING ERRCODE='23514'; END IF;
   RETURN NULL;
 END $fn$;
@@ -253,6 +303,12 @@ BEGIN
       OR (NEW.action='PAY') IS DISTINCT FROM (NEW.state='PAID') OR (NEW.action='RECEIVE') IS DISTINCT FROM (NEW.state='RECEIVED')
     THEN RAISE EXCEPTION 'PETTY_CASH_INCOMPLETE' USING ERRCODE='23514'; END IF;
     expected:=CASE NEW.action WHEN 'PAY' THEN -r.settled_amount WHEN 'RECEIVE' THEN r.settled_amount ELSE 0 END;
+  END IF;
+  IF NEW.transfer_request_id IS NOT NULL THEN
+    SELECT -q.settled_amount INTO expected FROM public.petty_cash_requests q JOIN public.petty_cash_funds o ON o.id=q.fund_id AND o.kind<>'MAIN'
+      JOIN public.petty_cash_funds m ON m.id=NEW.fund_id AND m.kind='MAIN' AND m.company_id=q.company_id
+      WHERE q.id=NEW.transfer_request_id AND q.company_id=NEW.company_id AND q.kind='TOP_UP' AND q.state='RECEIVED';
+    IF NOT FOUND THEN RAISE EXCEPTION 'PETTY_CASH_INCOMPLETE' USING ERRCODE='23514'; END IF;
   END IF;
   IF NEW.cash_delta IS DISTINCT FROM expected
     OR NOT EXISTS(SELECT 1 FROM public.petty_cash_funds f WHERE f.id=NEW.fund_id AND f.version>=NEW.fund_version)

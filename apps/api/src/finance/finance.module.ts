@@ -6,6 +6,7 @@ import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { AuthorizationModule } from '../authorization/authorization.module';
 import { PrismaModule } from '../prisma/prisma.module';
+import { DocumentsModule } from '../documents/documents.module';
 import { ProjectsModule } from '../projects/projects.module';
 import { CashFlowController } from './cash-flow.controller';
 import { CashFlowService } from './cash-flow.service';
@@ -28,6 +29,7 @@ import { RetentionService } from './retention.service';
     AuthModule,
     AuthorizationModule,
     ProjectsModule,
+    DocumentsModule,
     AuditModule,
     ApprovalModule,
     AdministrationModule,

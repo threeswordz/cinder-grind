@@ -1,11 +1,14 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
-import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
+import { DocumentPolicyService, type UploadedDocumentFile } from '../documents/document-policy.service';
+import { DocumentStorage } from '../documents/document-storage';
+import { checksumUploadedDocumentFile, cleanupUploadedDocumentFile } from '../documents/document-upload-storage';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { chequeInvalid as invalid, chequeToday } from './payment-cheque-contract';
@@ -22,6 +25,7 @@ const fundInclude = { custodian: person, project } satisfies Prisma.PettyCashFun
 const requestInclude = {
   project, requestedBy: person, reviewedBy: person, approvedBy: person,
   coveredExpenses: { select: { id: true, description: true, settledAmount: true, settledOn: true, recipientName: true, receiptMissingReason: true }, orderBy: { settledOn: 'asc' } },
+  files: { orderBy: { createdAt: 'asc' }, select: { document: { select: { id: true, fileName: true, isActive: true } } } },
   events: { orderBy: { fundVersion: 'asc' }, select: { id: true, action: true, state: true, note: true, evidence: true, cashDelta: true,
     balanceAfter: true, recordedAt: true, actor: person } },
 } satisfies Prisma.PettyCashRequestInclude;
@@ -35,7 +39,8 @@ const has = (auth: Auth, permission: string) => auth.permissions.includes(permis
 
 @Injectable()
 export class PettyCashService {
-  constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService, private readonly audit: AuditService) {}
+  constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService, private readonly audit: AuditService,
+    private readonly storage: DocumentStorage, private readonly policy: DocumentPolicyService) {}
 
   private async within<T>(auth: Auth, required: readonly string[], work: (tx: Tx, auth: Auth) => Promise<T>) {
     try {
@@ -90,11 +95,20 @@ export class PettyCashService {
     return this.within(auth, [], async (tx, live) => {
       const fund = await this.fund(tx, live, fundId), scope = await this.access.scopeWhere(live, tx);
       const receipts = await tx.pettyCashRequest.aggregate({ where: { fundId, state: 'PAID', topUpId: null }, _sum: { settledAmount: true }, _count: true });
-      return { ...fund, isCustodian: fund.custodianUserId === live.userId,
+      return { ...fund, isCustodian: fund.custodianUserId === live.userId, handedToOtherFunds: await this.handedOver(tx, fund),
         receiptsAwaitingTopUp: { count: receipts._count, amount: receipts._sum.settledAmount ?? new Prisma.Decimal(0) },
         requests: await tx.pettyCashRequest.findMany({ where: { fundId }, include: requestInclude, orderBy: { createdAt: 'desc' }, take: 200 }),
         projects: await tx.project.findMany({ where: fund.projectId ? { AND: [scope, { id: fund.projectId }] } : scope, ...project, orderBy: { projectCode: 'asc' } }) };
     });
+  }
+  // Cash the main fund has supplied to other funds since its own latest top-up request.
+  private async handedOver(tx: Tx, fund: Fund) {
+    if (fund.kind !== 'MAIN') return null;
+    const last = await tx.pettyCashEvent.findFirst({ where: { fundId: fund.id, action: 'SUBMIT', request: { is: { kind: 'TOP_UP', state: { in: ['SUBMITTED', 'APPROVED', 'RECEIVED'] } } } },
+      orderBy: { fundVersion: 'desc' }, select: { fundVersion: true } });
+    const rows = await tx.pettyCashEvent.findMany({ where: { fundId: fund.id, action: 'TRANSFER', fundVersion: { gt: last?.fundVersion ?? 0 } }, orderBy: { fundVersion: 'desc' },
+      select: { id: true, cashDelta: true, recordedAt: true, transferRequest: { select: { settledOn: true, fund: { select: { kind: true, project, custodian: person } } } } } });
+    return { amount: rows.reduce((sum, row) => sum.minus(row.cashDelta), new Prisma.Decimal(0)), transfers: rows };
   }
   async custodians(auth: Auth, projectId: string | null) {
     return this.within(auth, [code.approve], async (tx, live) => {
@@ -138,10 +152,12 @@ export class PettyCashService {
       if (input.kind !== 'LIMIT' && !fund.limitAmount) return conflict('PETTY_CASH_LIMIT_MISSING', 'This fund cannot be used until its limit is approved.');
       if (input.kind === 'EXPENSE') {
         if (fund.projectId && fund.projectId !== input.projectId) invalid('projectId', 'A site fund pays only for its own project.');
-        await this.access.assertAccess(auth, input.projectId!, tx);
+        if (input.projectId) await this.access.assertAccess(auth, input.projectId, tx);
+        else if (fund.kind !== 'MAIN') invalid('projectId', 'Only the main fund can pay a cost without a project.');
+        else if (input.evidence.length) invalid('evidence', 'Send the claim first, then add its documents.');
       }
       if (input.kind === 'TOP_UP') this.withinLimit(fund, input.amount);
-      const evidence = await this.evidence(tx, auth, input.projectId, input.evidence);
+      const evidence = await this.evidence(tx, auth, { projectId: input.projectId, requestId: null }, input.evidence);
       const row = await tx.pettyCashRequest.create({ data: { companyId: auth.companyId, fundId, kind: input.kind, projectId: input.projectId, amount: input.amount,
         description: input.description, needsReview: input.kind === 'EXPENSE' && fund.kind === 'SITE' && !has(auth, code.review), requestedByUserId: auth.userId } });
       if (input.kind === 'TOP_UP') await tx.pettyCashRequest.updateMany({ where: { fundId, kind: 'EXPENSE', state: 'PAID', topUpId: null }, data: { topUpId: row.id } });
@@ -178,7 +194,7 @@ export class PettyCashService {
         if (action === 'PAY') {
           if (amount.gt(current.amount)) invalid('amount', 'Cannot be more than the approved amount.');
           if (amount.gt(fund.balance)) return conflict('PETTY_CASH_INSUFFICIENT', 'The fund does not hold enough cash. Request a top-up first.');
-          evidence = await this.evidence(tx, auth, current.projectId, input.evidence);
+          evidence = await this.evidence(tx, auth, { projectId: current.projectId, requestId: id }, input.evidence);
           Object.assign(data, { recipientName: input.recipientName, receiptMissingReason: input.receiptMissingReason });
         }
         delta = action === 'PAY' ? amount.negated() : amount;
@@ -188,8 +204,57 @@ export class PettyCashService {
       // A refused top-up releases its receipts for the next one.
       if (current.kind === 'TOP_UP' && data.closeReason) await tx.pettyCashRequest.updateMany({ where: { fundId: fund.id, topUpId: id }, data: { topUpId: null } });
       await this.move(tx, { ...context, auth }, fund, row, action, input.requestKey, bodyDigest, delta, input.reason ?? input.note, evidence);
+      if (action === 'RECEIVE' && fund.kind !== 'MAIN') await this.supply(tx, { ...context, auth }, row, bodyDigest);
       return this.request(tx, id);
     });
+  }
+
+  // Owner decision 26 December 2026: other funds are topped up from the main fund. The other fund is always locked first.
+  private async supply(tx: Tx, context: Context, row: { id: string; amount: Prisma.Decimal }, bodyDigest: string) {
+    await tx.$queryRaw`SELECT id FROM petty_cash_funds WHERE company_id=${context.auth.companyId}::uuid AND kind='MAIN' FOR UPDATE`;
+    const main = await tx.pettyCashFund.findFirst({ where: { companyId: context.auth.companyId, kind: 'MAIN' } });
+    if (!main || main.balance.lt(row.amount)) return conflict('PETTY_CASH_MAIN_INSUFFICIENT', 'The main fund does not hold enough cash for this top-up.');
+    const next = await tx.pettyCashFund.update({ where: { id: main.id }, data: { version: { increment: 1 }, balance: { decrement: row.amount } } });
+    await this.record(tx, context, next, null, 'TRANSFER', randomUUID(), bodyDigest, row.amount.negated(), null, [], row.id);
+  }
+
+  // Receipts for a main-fund claim without a project stay outside every general document screen.
+  async upload(context: Context, id: string, documentTypeId: string, file: UploadedDocumentFile) {
+    try {
+      const normalized = this.policy.validate(file), checksum = await checksumUploadedDocumentFile(file);
+      const check = (tx: Tx, auth: Auth) => this.fileTarget(tx, auth, id, documentTypeId);
+      await this.within(context.auth, [code.request, 'documents.document.upload'], check);
+      const stored = file.path ? await this.storage.putFile(file.path) : await this.storage.put(file.buffer!);
+      try {
+        return await this.within(context.auth, [code.request, 'documents.document.upload'], async (tx, auth) => {
+          await check(tx, auth);
+          const document = await tx.document.create({ data: { companyId: auth.companyId, documentTypeId, ...normalized, ...stored, fileSizeBytes: file.size,
+            uploadedByUserId: auth.userId, checksum }, select: { id: true, fileName: true, isActive: true } });
+          await tx.pettyCashFile.create({ data: { documentId: document.id, companyId: auth.companyId, requestId: id } });
+          await this.audit.record({ ...context, auth, entityType: 'DOCUMENT', entityId: document.id, action: 'CREATE', newValues: { ...document, checksum, pettyCashRequestId: id } }, tx);
+          return document;
+        });
+      } catch (error) { await this.storage.remove(stored.storageKey); throw error; }
+    } finally { await cleanupUploadedDocumentFile(file); }
+  }
+  private async fileTarget(tx: Tx, auth: Auth, id: string, documentTypeId: string) {
+    const row = await tx.pettyCashRequest.findFirst({ where: { id, companyId: auth.companyId } });
+    if (!row) return missing();
+    const fund = await this.fund(tx, auth, row.fundId);
+    if (fund.custodianUserId !== auth.userId) return denied('PETTY_CASH_CUSTODIAN_ONLY', 'Only the person holding this fund can add its documents.');
+    if (row.kind !== 'EXPENSE' || row.projectId || !['SUBMITTED', 'APPROVED'].includes(row.state)) return conflict('PETTY_CASH_FILE_INVALID', 'Documents can be added here only to an open claim without a project.');
+    if (!await tx.documentType.findFirst({ where: { id: documentTypeId, companyId: auth.companyId, isActive: true }, select: { id: true } })) invalid('documentTypeId', 'Choose an active document type.');
+  }
+  async download(auth: Auth, id: string, documentId: string) {
+    const file = await this.within(auth, ['documents.document.view'], async (tx, live) => {
+      const row = await tx.pettyCashFile.findFirst({ where: { documentId, requestId: id, companyId: live.companyId }, select: { document: true, request: { select: { fundId: true } } } });
+      if (!row) return missing();
+      await this.fund(tx, live, row.request.fundId);
+      return row.document;
+    });
+    const bytes = await this.storage.read(file.storageKey);
+    if (bytes.length !== file.fileSizeBytes || createHash('sha256').update(bytes).digest('hex') !== file.checksum) throw new UnprocessableEntityException({ code: 'PETTY_CASH_EVIDENCE_INTEGRITY_FAILED' });
+    return { fileName: file.fileName, mimeType: file.mimeType, bytes };
   }
 
   private authorize(auth: Auth, fund: Fund, row: Row, action: PettyCashAction) {
@@ -213,11 +278,11 @@ export class PettyCashService {
       conflict('PETTY_CASH_LIMIT_EXCEEDED', 'This top-up would take the fund above its limit of THB ' + (fund.limitAmount ?? new Prisma.Decimal(0)).toFixed(2) + '.');
     }
   }
-  private async evidence(tx: Tx, auth: Auth, projectId: string | null, rows: readonly PettyCashEvidence[]): Promise<Prisma.InputJsonArray> {
+  private async evidence(tx: Tx, auth: Auth, owner: { projectId: string | null; requestId: string | null }, rows: readonly PettyCashEvidence[]): Promise<Prisma.InputJsonArray> {
     const ids = [...new Set(rows.map(row => row.documentId))];
     const files = ids.length ? await tx.document.findMany({ where: { id: { in: ids }, companyId: auth.companyId, isActive: true,
-      links: { some: { entityType: 'PROJECT', entityId: projectId! } } }, select: { id: true, fileName: true, checksum: true } }) : [];
-    if (files.length !== ids.length) invalid('evidence', 'Every document must be active and belong to the same project.');
+      ...(owner.projectId ? { links: { some: { entityType: 'PROJECT', entityId: owner.projectId } } } : { pettyCashFile: { is: { requestId: owner.requestId ?? randomUUID() } } }) }, select: { id: true, fileName: true, checksum: true } }) : [];
+    if (files.length !== ids.length) invalid('evidence', 'Every document must be active and belong to the same project or claim.');
     return rows.map(row => { const file = files.find(f => f.id === row.documentId)!; return { ...row, fileName: file.fileName, checksum: file.checksum }; });
   }
   private async move(tx: Tx, context: Context, fund: Fund, row: { id: string; kind: string; state: string; version: number; amount: Prisma.Decimal },
@@ -229,12 +294,12 @@ export class PettyCashService {
   }
   private async record(tx: Tx, context: Context, fund: { id: string; companyId: string; version: number; balance: Prisma.Decimal; limitAmount: Prisma.Decimal | null },
     row: { id: string; kind: string; state: string; version: number; amount: Prisma.Decimal } | null, action: string, requestKey: string, bodyDigest: string,
-    cashDelta: Prisma.Decimal, note: string | null, evidence: Prisma.InputJsonArray) {
-    await tx.pettyCashEvent.create({ data: { companyId: fund.companyId, fundId: fund.id, fundVersion: fund.version, requestId: row?.id ?? null,
+    cashDelta: Prisma.Decimal, note: string | null, evidence: Prisma.InputJsonArray, transferRequestId: string | null = null) {
+    await tx.pettyCashEvent.create({ data: { transferRequestId, companyId: fund.companyId, fundId: fund.id, fundVersion: fund.version, requestId: row?.id ?? null,
       requestVersion: row?.version ?? null, actorUserId: context.auth.userId, requestKey, bodyDigest, action, state: row?.state ?? 'OPEN', cashDelta,
       balanceAfter: fund.balance, note, evidence } });
     await this.audit.record({ ...context, entityType: row ? 'PETTY_CASH_REQUEST' : 'PETTY_CASH_FUND', entityId: row?.id ?? fund.id, action,
-      newValues: { fundId: fund.id, kind: row?.kind ?? null, state: row?.state ?? 'OPEN', amount: row?.amount.toFixed(2) ?? null, cashDelta: cashDelta.toFixed(2),
+      newValues: { fundId: fund.id, ...(transferRequestId ? { transferRequestId } : {}), kind: row?.kind ?? null, state: row?.state ?? 'OPEN', amount: row?.amount.toFixed(2) ?? null, cashDelta: cashDelta.toFixed(2),
         balance: fund.balance.toFixed(2), limit: fund.limitAmount?.toFixed(2) ?? null, note, evidence } }, tx);
   }
 }
