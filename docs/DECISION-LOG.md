@@ -966,3 +966,66 @@ This publication changes no application/schema/permission/approval configuration
 Use the latest approved revised Cost BOQ and both explicit item/category and Project limits. Account for actual cost, unconsumed approved commitments and pending submitted reservations without double counting. Release reservations on rejection/cancellation and atomically replace on amendment. Reject excess unless an already-approved budget revision or existing DEC-047 incident-specific exception permits it. Hold unmapped costs, and hold VAT/freight/discount components whose accounting allocation basis is not approved. This is not a blanket exception or new accounting policy.
 
 Implement and validate incrementally within the protected Company/Project execution transaction. A WBS/cost-code combination is a supported explicit category only when it reconciles to the latest approved revision. Retain existing commitment until the amendment is approved; reserve additional exposure without duplication. Hold unsupported consolidated, changed lineage, unresolved subcontract/WO, unmapped and additional-charge cases; a bounded held fixture is not general runtime admission or closure of D02. Preserve all other approval, authorization, DEC-022, exact Owner merge authorization and DEC-053 criteria. No retained role grant, real transaction authorization, Production deployment, statutory/accounting policy change or human UAT waiver. All implementation claims remain subject to exact integrated evidence.
+
+## DEC-056 — Claude Code primary implementation developer; ChatGPT sole Release Coordinator
+
+**Status: APPROVED — Product / Business Owner, 25 December 2026 SGT.** Effective when this entry is integrated into `main`. The Owner stated: “Claude Code is authorized as primary implementation developer. ChatGPT remains sole Release Coordinator and secondary implementation developer.”
+
+- **Claude Code** is the primary implementation developer for assigned work.
+- **ChatGPT** is the sole Release Coordinator and the secondary implementation developer. Only it assigns work, integrates, executes authorized merges and updates the shared forecast, subject to the temporary fallback in DEC-058. The Owner may always assign work directly.
+- **Independent review** remains required under DEC-022, as amended by DEC-057.
+- **The Owner** retains scope and policy authority, merge authorization for the exact PR and head SHA, human UAT acceptance and separate Production authorization.
+
+Work is assigned, claimed, evidenced and handed over through GitHub Issues with one writer per branch, as defined in Section 11 of the [Development Operating Model](DEVELOPMENT-OPERATING-MODEL.md). Branches already active keep their existing writer until explicitly reassigned. Because the repository is public, an assignment counts only after its source is verified under Section 11.6.
+
+The quoted statement approves the roles. The detailed procedure in Section 11 and the matching Project Governance Section 7 text are approved only by the Owner's authorization to merge the exact head that contains them.
+
+This supersedes only the allocation of implementation to Chat in DEC-016 and later “sole Builder” wording. Other current documents that still describe Chat as Builder are read according to this decision until aligned; dated historical records are not rewritten.
+
+**Unchanged:** DEC-022 review requirements except as amended by DEC-057, DEC-042 UAT timing, DEC-051/052 validation, DEC-053 integration proof, DEC-008 zero-cost rules, security and data boundaries, and release scope. The entire 51h contingency stays reserved, and this decision reduces no remaining development hours. It authorizes no application change, branch-protection change, retained access, merge or Production deployment.
+
+## DEC-057 — Independent reviewer flexibility
+
+**Status: APPROVED — Product / Business Owner, 25 December 2026 SGT.** Effective when this entry is integrated into `main`. The Owner authorized Codex and Claude Code to act as interchangeable independent reviewers, with cross-model review preferred for high-risk changes. The Release Coordinator's receipts are on [#548](https://github.com/threeswordz/cinder-grind/pull/548#issuecomment-8041159782) and [#547](https://github.com/threeswordz/cinder-grind/pull/547#issuecomment-8041292724); they also confirm that an isolated ChatGPT reviewer is eligible. The Owner approved this wording, including the model-family and enhanced-scrutiny rules, on the same day ([record](https://github.com/threeswordz/cinder-grind/pull/547#issuecomment-8043770426)).
+
+- Codex, Claude Code or an isolated ChatGPT session may perform a required independent review. The Release Coordinator may switch reviewers when a usage allowance is exhausted.
+- Cross-model review is preferred for high-risk and critical changes. A same-family fallback needs a fresh, isolated, read-only reviewer with no part in the implementation, a statement of its limitations, and enhanced scrutiny of accounting, payroll, security, authorization and migration changes. Section 11.7 extends that scrutiny to the other high-risk surfaces.
+- When the coordinating assistant also wrote the change, the reviewer is from the other model family or is named by the Owner.
+- No one approves their own work. Review evidence names the exact head SHA. An unavailable, failed or incomplete review is not a pass.
+
+[Section 11.7](DEVELOPMENT-OPERATING-MODEL.md#117-independent-review--dec-057) holds the detailed rules and the review record.
+
+This amends DEC-022 only by widening who may perform the review, so choosing another eligible reviewer no longer needs a PR-specific waiver. Omitting a required review still does. DEC-022's timing, batching, re-review and risk rules stay in force, and its historical text is not rewritten.
+
+**Unchanged:** full exact-head PR CI, the Owner's merge authorization for the exact PR and head SHA, DEC-053, DEC-042 UAT timing, zero-cost rules and the entire 51h contingency. The DEC-053 check still recognizes only Codex's clean reaction, so without that reaction a merge requires full `main` validation. This authorizes no paid service, automatic merge or Production deployment.
+
+The first independent review of [#547](https://github.com/threeswordz/cinder-grind/pull/547#issuecomment-8054263128) returned BLOCKED at `80f3c43412d2a665c32c807a83b10f4d8ac2fdf9`. The reviewer-choice rule, the wider scrutiny list and the DEC-053 clarification were added afterwards, so the earlier wording approval does not cover them. They are approved only by the Owner's authorization to merge the exact head that contains them.
+
+### PR #548 reviewer substitution — before DEC-057 took effect
+
+On 25 December 2026 the automatic Codex review of #548 failed because the usage limit was reached. The Owner then authorized a completed, isolated ChatGPT technical review in place of Codex, only for head `23a17b3acbd2fe80a4938abc8d680270fe8543f2` ([receipt](https://github.com/threeswordz/cinder-grind/pull/548#issuecomment-8041265073)). This was a PR-specific substitution under DEC-022, not a waiver of independent review and not an application of DEC-057.
+
+**Outcome:** The review returned BLOCKED at `23a17b3a` ([review](https://github.com/threeswordz/cinder-grind/pull/548#pullrequestreview-6499432227)). It led to a fix for the CI action's vulnerable bootstrap pnpm, at replacement head `857a31ab24203192db0062affb81b4f13415182b`. The Owner authorized ChatGPT separately for that head ([receipt](https://github.com/threeswordz/cinder-grind/pull/548#issuecomment-8041715628)). Full PR CI passed ([run 51638160947](https://github.com/threeswordz/cinder-grind/actions/runs/51638160947/attempts/3), attempt 3, after an intermittent browser-test failure on attempt 2), and the re-review returned PASS (review 6500197072). The Owner authorized the exact-head merge ([receipt](https://github.com/threeswordz/cinder-grind/pull/548#issuecomment-8043706718)), integrated as `646a8460e63d8860f33784f4c05616cc704779d3` with an identical tree. As expected for a non-Codex review, the short integration route was not available, and `main` passed full validation ([run 51650930979](https://github.com/threeswordz/cinder-grind/actions/runs/51650930979)).
+
+## DEC-058 — Development continues when ChatGPT is unavailable
+
+**Status: OWNER-DIRECTED — 25 December 2026 SGT; wording approved only by the Owner's authorization to merge the exact head that contains it.** Effective when this entry is integrated into `main`. Authorizing the #547 corrections directly in a Claude Code session, the Owner wrote: “i authorise u to fix what is necessary , as long as the chatgpt usage limit does not block developing the ERP system to completion”.
+
+- While ChatGPT is unavailable, the Owner may activate Claude Code as Acting Release Coordinator for named work. Claude Code cannot activate this itself.
+- It is temporary. ChatGPT remains the sole Release Coordinator whenever it is available.
+- No gate is waived: full exact-head CI, independent review by a separate session, the Owner's direct merge authorization for the exact PR and head SHA, DEC-053, human UAT and separate Production authorization all still apply.
+
+[Section 11.8](DEVELOPMENT-OPERATING-MODEL.md#118-coordinator-unavailable--dec-058) holds the procedure. This amends only DEC-056's allocation of coordination. It changes no scope, business rule, cost, branch protection or forecast hours, and the entire 51h contingency stays reserved.
+
+## DEC-059 — Isolated historical rehearsals and browser-test race fix
+
+**Status: OWNER-DIRECTED — 25 December 2026 SGT; approved only by the Owner's authorization to merge the exact head that contains it.** Effective when this entry is integrated into `main`. Tracked in [#382](https://github.com/threeswordz/cinder-grind/issues/382) and [#550](https://github.com/threeswordz/cinder-grind/pull/550), which also carries the complete [#549](https://github.com/threeswordz/cinder-grind/pull/549) fix.
+
+- Full validation runs each of the eight historical rehearsals on its own runner. All eight still run unchanged, and `validate` stays the only required check. It passes only if all eight succeed with evidence from the same commit, run and attempt.
+- Three browser-test fixtures wait for the menu animation to finish before clicking. No assertion or timeout changes.
+- **Cost (DEC-008):** this uses only GitHub's standard hosted runners, which are free for public repositories, and official pinned actions. It uses more total runner time in exchange for a shorter wait. If the repository becomes private or runner pricing changes, review this decision before relying on it.
+- **Evidence:** one trial run passed in about 20 minutes, against about 49 minutes for the two latest full runs before it merged ([trial](https://github.com/threeswordz/cinder-grind/actions/runs/51708545616/attempts/2)). A deliberately broken rehearsal blocked the merge ([run](https://github.com/threeswordz/cinder-grind/actions/runs/51711416465/attempts/2)). This is not a guaranteed time.
+
+**Unchanged:** every existing check, DEC-022 and DEC-057 review, DEC-051/052 admission, DEC-053, full `main` validation where required, exact-head Owner merge authorization, DEC-042 UAT timing and separate Production authorization. The entire 51h contingency stays reserved. To roll back, restore the previous workflow through a normal reviewed change.
+
+[CI validation policy](CI-VALIDATION-POLICY.md#isolated-historical-rehearsals--382) holds the operating rules.

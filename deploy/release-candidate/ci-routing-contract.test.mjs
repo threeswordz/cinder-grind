@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { GROUPS, entryId } from './ci-parallel-rehearsals.mjs';
 
 const full = readFileSync(new URL('../../.github/workflows/validate.yml', import.meta.url), 'utf8');
 const focused = readFileSync(new URL('../../.github/workflows/validate-branch.yml', import.meta.url), 'utf8');
@@ -11,7 +14,7 @@ const effectiveRouting = text => routing(text).split('\n').filter(line => !line.
 test('full validation identity and PR/main events remain; explicit full branch lane is retained', () => {
   assert.equal(effectiveRouting(full), "on:\n  workflow_dispatch:\n  pull_request:\n    branches: [main, 'v1.2-c-uat-coverage']\n  push:\n    branches: [main, 'vfull-*']");
   assert.match(full, /^name: Validate Construction ERP$/m);
-  assert.match(full, /^  validate:\n    needs: \[integration-plan, integration-check\]/m);
+  assert.match(full, /^  validate:\n    needs: \[integration-plan, integration-check, rehearse\]/m);
   assert.match(full,/github.event_name != 'push' \|\| github.ref != 'refs\/heads\/main'/);
   assert.match(full, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/);
 });
@@ -56,7 +59,8 @@ test('focused workflow keeps frozen dependencies and meaningful compile/schema c
 
 const parallel = readFileSync(new URL('./ci-parallel-rehearsals.mjs', import.meta.url), 'utf8');
 test('parallel rehearsal retains all eight original source and evidence pairs, full verifier and final gate', () => {
-  assert.match(full,/name: Rehearse all eight historical predecessors in two isolated lanes/);
+  assert.match(full,/run: node deploy\/release-candidate\/ci-parallel-rehearsals.mjs run \$\{\{ matrix.predecessor \}\}/);
+  assert.match(full,/run: node deploy\/release-candidate\/ci-parallel-rehearsals.mjs collect /);
   assert.match(parallel,/deploy\/release-candidate\/rehearse.sh/);
   assert.match(parallel,/worktree', 'add', '--detach'/);
   assert.match(parallel,/worktree', 'remove', '--force'/);
@@ -66,4 +70,66 @@ test('parallel rehearsal retains all eight original source and evidence pairs, f
   assert.match(full,/cache: pnpm\n          cache-dependency-path: pnpm-lock.yaml/);
   assert.match(full,/run: pnpm install --frozen-lockfile/);
   assert.match(full,/pnpm audit --prod/);
+});
+
+test('eight isolated rehearsal jobs feed one fail-closed validate gate', () => {
+  const job=name=>{const start=full.indexOf(`\n  ${name}:\n`);assert.ok(start>0,name);
+    const rest=full.slice(start+1),end=rest.slice(1).search(/\n  [a-z-]+:\n/);return end<0?rest:rest.slice(0,end+1);};
+  const admit=job('admit'),rehearse=job('rehearse'),validate=job('validate');
+  const condition=text=>text.match(/^    if: (.+)$/m)?.[1];
+  // Same admission as validate: a changing draft must fail (not skip) here, so
+  // GitHub's "Re-run failed jobs" reruns every rehearsal in the new attempt.
+  assert.equal(condition(admit),condition(validate));
+  assert.match(admit,/run: node deploy\/release-candidate\/ci-candidate-gate.mjs start/);
+  assert.match(rehearse,/^    needs: admit$/m);
+  assert.equal(condition(rehearse),"${{ !cancelled() && needs.admit.result == 'success' }}");
+  assert.match(rehearse,/^      fail-fast: false$/m);
+  const matrix=rehearse.match(/^        predecessor: \[(.+)\]$/m)[1].split(', ');
+  assert.deepEqual([...matrix].sort(),GROUPS.flat().map(entryId).sort());
+  assert.match(rehearse,/ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/);
+  assert.match(rehearse,/name: rehearsal-evidence-\$\{\{ github\.run_attempt \}\}-\$\{\{ matrix\.predecessor \}\}/);
+  assert.match(rehearse,/if-no-files-found: error/);
+  assert.doesNotMatch(rehearse,/continue-on-error|exclude:|include:/);
+  assert.doesNotMatch(rehearse.slice(rehearse.indexOf('    steps:')),/^\s+if:/m);
+  // A skipped or failed dependency must fail validate, never skip it.
+  assert.match(condition(validate),/^\$\{\{ always\(\) && /);
+  const order=['ci-candidate-gate.mjs start','REHEARSAL_RESULT: ${{ needs.rehearse.result }}','run: test "$REHEARSAL_RESULT" = success',
+    'pattern: rehearsal-evidence-${{ github.run_attempt }}-*','ci-parallel-rehearsals.mjs collect','run: pnpm install --frozen-lockfile',
+    'deploy/release-candidate/verify-evidence.mjs','ci-candidate-gate.mjs finish'].map(text=>validate.indexOf(text));
+  assert.ok(order.every((at,index)=>at>0&&(index===0||at>order[index-1])),order.join());
+});
+
+test('every active pnpm pin matches package.json and is patched for GHSA-jg5c-8mvg-5wph', () => {
+  const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+  const { packageManager, engines } = JSON.parse(read('package.json'));
+  const pinned = packageManager.replace(/^pnpm@/, '');
+  assert.equal(engines.pnpm, pinned);
+  const [major, minor] = pinned.split('.').map(Number);
+  assert.ok(major > 12 || (major === 12 && minor >= 10), 'pnpm must be at least 12.10.0');
+  assert.ok(read('pnpm-lock.yaml').includes(`      pnpm:\n        specifier: ${pinned}\n        version: ${pinned}\n`));
+  for (const name of readdirSync(new URL('../../.github/workflows/', import.meta.url))) {
+    const setups = read('.github/workflows/' + name).split('uses: pnpm/action-setup@').slice(1);
+    for (const setup of setups) {
+      assert.equal(setup.match(/\n\s+version: (\S+)/)?.[1], pinned, name);
+      // v6.1.1 bootstraps with patched pnpm 12.17.0; v6.1.0 used vulnerable 12.3.4.
+      assert.ok(setup.startsWith('73e46992e05b19abd31f2f3c20e0e7370d762115'), name + ' must use the patched pnpm bootstrap');
+    }
+  }
+  // Completed prototype operators stay bound to their historical toolchain.
+  for (const path of ['deploy/release-candidate/ci-main-checks.mjs','deploy/release-candidate/ci-main-integration.mjs',
+    'deploy/uat/prototype-freeze-preflight.mjs','deploy/uat/acc02-exact-synthetic-native-ci.sh',
+    'deploy/uat/acc06-asset-period-native-ci.sh','deploy/uat/hr-period-exact-synthetic-native-ci.sh',
+    'deploy/uat/xp-budget-migrated-native-ci.sh'])
+    assert.ok(read(path).includes(pinned), path);
+  // Any other executable mention of the vulnerable pin is a stale active pin.
+  const historical = ['prototype-fm03-upgrade.mjs','prototype-material-artifacts-native.mjs','prototype-receiving-upgrade.mjs',
+    'prototype-runtime-operator.mjs','prototype-subcontract-upgrade.mjs','prototype-transfer-continuation.mjs',
+    'prototype-transfer-upgrade.mjs','prototype-uom-upgrade.mjs'].map(name => 'deploy/uat/' + name);
+  const repository = fileURLToPath(new URL('../../', import.meta.url));
+  const stale = ['deploy','.github','tools'].flatMap(root =>
+    readdirSync(join(repository, root), { recursive: true, withFileTypes: true })
+      .filter(entry => entry.isFile() && /\.(mjs|js|ts|sh|ya?ml|json)$/.test(entry.name) && !/\.test\.mjs$/.test(entry.name))
+      .map(entry => relative(repository, join(entry.parentPath, entry.name))))
+    .filter(path => read(path).includes('12.6.0'));
+  assert.deepEqual(stale.sort(), historical);
 });

@@ -1,17 +1,16 @@
 import {allowanceMigration,assertAllowanceRehearsalEvidence} from './hr-allowance-release-contract.mjs';
 import {assertXpBillingRehearsalEvidence,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
 import {assertSuccessorReleaseEvidence,migrationBlobs} from './successor-release-preflight.mjs';
-// CI-only controlled two-lane rehearsal scheduler. Every historical release
-// predecessor still runs the unmodified rehearsal and produces the same evidence.
-// Distinct current-candidate worktrees isolate node_modules, generated clients,
-// and builds; the unchanged child scripts isolate their own database, ports,
-// predecessor worktree and recovery storage.
-// The combined evidence verifier in validate.yml remains unchanged.
+// CI-only historical rehearsals, one predecessor per runner (#382). Each
+// `rehearse` matrix job runs the unmodified rehearsal for exactly one
+// predecessor and uploads its evidence. The required `validate` job then
+// collects all eight and fails closed unless every one is a PASS from this exact
+// commit, workflow run and attempt. The consolidated verifier still runs after it.
 import {spawn, execFileSync} from 'node:child_process';
-import {readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync} from 'node:fs';
+import {readFileSync, readdirSync, lstatSync, writeFileSync, mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {performance} from 'node:perf_hooks';
-import {resolve, join} from 'node:path';
+import {basename, resolve, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export const GROUPS = Object.freeze([
@@ -95,33 +94,64 @@ function command(file,args,cwd,env) {
   });
 }
 
-export async function main() {
+export const REHEARSAL_JOB='rehearse';
+export const entryId=entry=>basename(entry.file,'.json').replace(/-rehearsal$/,'');
+export function selectEntry(id,groups=GROUPS){
+  const found=groups.flat().filter(entry=>entryId(entry)===id);
+  if(found.length!==1)throw new Error('Unknown historical predecessor: '+id);
+  return found[0];
+}
+
+// Exactly eight regular evidence files: nothing missing, renamed or additional.
+export function collectEvidence(directory,groups=GROUPS,write=writeFileSync){
+  const entries=groups.flat(),expected=entries.map(entry=>basename(entry.file)).sort();
+  const actual=readdirSync(directory).sort();
+  if(JSON.stringify(actual)!==JSON.stringify(expected))
+    throw new Error('Historical evidence inventory mismatch: '+(actual.join(', ')||'none'));
+  for(const entry of entries){
+    const source=join(directory,basename(entry.file));
+    if(!lstatSync(source).isFile())throw new Error('Historical evidence is not a regular file: '+entry.name);
+    write(entry.file,readFileSync(source),{mode:0o600,flag:'wx'});
+  }
+}
+
+export function ciIdentity(env,jobs){
+  const identity={provider:'github-actions',workflow:env.GITHUB_WORKFLOW,
+    workflowRef:env.GITHUB_WORKFLOW_REF,runId:env.GITHUB_RUN_ID,
+    runNumber:env.GITHUB_RUN_NUMBER,runAttempt:env.GITHUB_RUN_ATTEMPT,
+    job:env.GITHUB_JOB,repository:env.GITHUB_REPOSITORY};
+  if(env.GITHUB_ACTIONS!=='true'||Object.values(identity).some(value=>!value)||!jobs.includes(identity.job))
+    throw new Error('Historical rehearsal requires an exact GitHub '+jobs.join('/')+' job identity');
+  return identity;
+}
+
+const repo=resolve(fileURLToPath(import.meta.url),'..','..','..');
+const git=(args,cwd=repo)=>execFileSync('git',args,{cwd,encoding:'utf8'}).trim();
+
+function exactRelease(){
   const release=process.env.RELEASE_COMMIT||'';
-  const database=process.env.RC_BASE_DATABASE_URL||process.env.DATABASE_URL||'';
-  const expectedCi={provider:'github-actions',workflow:process.env.GITHUB_WORKFLOW,
-    workflowRef:process.env.GITHUB_WORKFLOW_REF,runId:process.env.GITHUB_RUN_ID,
-    runNumber:process.env.GITHUB_RUN_NUMBER,runAttempt:process.env.GITHUB_RUN_ATTEMPT,
-    job:process.env.GITHUB_JOB,repository:process.env.GITHUB_REPOSITORY};
-  if(!/^[0-9a-f]{40}$/.test(release)||!database||
-    process.env.RC_NON_PRODUCTION_CONFIRMED!=='YES'||process.env.RC_ENVIRONMENT!=='ci'||
-    process.env.RC_POSTGRES_TOOL_MODE!=='docker'||process.env.GITHUB_ACTIONS!=='true'||
-    Object.values(expectedCi).some(value=>!value)||expectedCi.job!=='validate')
-    throw new Error('Parallel rehearsal requires exact non-Production GitHub validate job identity');
-  const repo=resolve(fileURLToPath(import.meta.url),'..','..','..');
-  const git=(args,cwd=repo)=>execFileSync('git',args,{cwd,encoding:'utf8'}).trim();
-  if(git(['rev-parse','HEAD'])!==release||git(['status','--porcelain']))
+  if(!/^[0-9a-f]{40}$/.test(release)||git(['rev-parse','HEAD'])!==release||git(['status','--porcelain']))
     throw new Error('Current release checkout must be exact and clean');
   const entries=GROUPS.flat();
-  if(entries.length!==8||new Set(entries.map(x=>x.file)).size!==8||
+  if(entries.length!==8||new Set(entries.map(x=>x.file)).size!==8||new Set(entries.map(entryId)).size!==8||
      new Set(entries.map(x=>x.previous)).size!==8)throw new Error('Historical inventory invalid');
-  for(const entry of entries)
-    writeFileSync(entry.file,'{"version":1,"rehearsalStatus":"INCOMPLETE"}\n',{mode:0o600});
-  const root=mkdtempSync(join(tmpdir(),'erp-ci-rehearsal-lanes-'));
+  return release;
+}
+
+async function runEntry(id) {
+  const entry=selectEntry(id),release=exactRelease();
+  const database=process.env.RC_BASE_DATABASE_URL||process.env.DATABASE_URL||'';
+  ciIdentity(process.env,[REHEARSAL_JOB]);
+  if(!database||process.env.RC_NON_PRODUCTION_CONFIRMED!=='YES'||process.env.RC_ENVIRONMENT!=='ci'||
+    process.env.RC_POSTGRES_TOOL_MODE!=='docker')
+    throw new Error('Historical rehearsal requires an exact non-Production CI database');
+  writeFileSync(entry.file,'{"version":1,"rehearsalStatus":"INCOMPLETE"}\n',{mode:0o600});
+  const root=mkdtempSync(join(tmpdir(),'erp-ci-rehearsal-'));
   const started=performance.now();
   let completed=false;
   try {
-    await withIsolatedLanes(GROUPS,index=>{
-      const releases=join(root,'lane-'+(index+1),'releases');
+    await withIsolatedLanes([[entry]],()=>{
+      const releases=join(root,'releases');
       mkdirSync(releases,{recursive:true});
       const lane=join(releases,release);
       git(['worktree', 'add', '--detach',lane,release]);
@@ -133,39 +163,49 @@ export async function main() {
       if(git(['rev-parse','HEAD'],lane)!==release)throw new Error('Lane checkout mismatch');
       await command('pnpm',['install','--frozen-lockfile'],lane,env);
       await command('pnpm',['prisma:generate'],lane,env);
-      await runGroups([group],async entry=>{
-        const t=performance.now();
-        process.stdout.write('START '+entry.name+' / '+entry.previous+'\n');
-        await command('bash',['deploy/release-candidate/rehearse.sh'],lane,{
-          ...env,RC_PREVIOUS_RELEASE_COMMIT:entry.previous,RC_EVIDENCE_FILE:entry.file});
-        process.stdout.write('PASS '+entry.name+' elapsedSeconds='+Math.round((performance.now()-t)/1000)+'\n');
-      });
+      await runGroups([group],current=>command('bash',['deploy/release-candidate/rehearse.sh'],lane,{
+        ...env,RC_PREVIOUS_RELEASE_COMMIT:current.previous,RC_EVIDENCE_FILE:current.file}));
     },lane=>{git(['worktree', 'remove', '--force',lane]);});
-    // Never substitute this identity/basic PASS check for the existing full
-    // source-specific consolidated verifier after recovery.
-    verifyEvidence(GROUPS,release,readFileSync,expectedCi);
-    // Bind the new additive evidence to the exact source migration delta of
-    // EACH historical predecessor, not a self-declared list in the receipt.
-    for(const entry of entries){
-      const proof=JSON.parse(readFileSync(entry.file,'utf8'));
-      const delta=git(['diff','--name-only',entry.previous,release,'--','apps/api/prisma/migrations']).split('\n');
-      const expected=Object.keys(migrationBlobs).filter(n=>delta.includes('apps/api/prisma/migrations/'+n+'/migration.sql')).sort();
-      const observed=(proof.migrationNames??[]).filter(n=>Object.hasOwn(migrationBlobs,n)).sort();
-      if(JSON.stringify(expected)!==JSON.stringify(observed))throw Error('Missing exact successor historical delta: '+entry.name);
-      assertSuccessorReleaseEvidence(proof);
-      const requiresXpBilling=Object.keys(xpBillingMigrationBlobs)
-        .some(n=>delta.includes('apps/api/prisma/migrations/'+n+'/migration.sql'));
-      const tree=git(['rev-parse','HEAD^{tree}']);
-      assertXpBillingRehearsalEvidence(proof,tree,requiresXpBilling);
-      assertAllowanceRehearsalEvidence(proof,tree,delta.includes('apps/api/prisma/migrations/'+allowanceMigration+'/migration.sql'));
-    }
     completed=true;
   } finally {
     // Do not erase a still-registered worktree after a cleanup failure.
     if(completed)rmSync(root,{recursive:true,force:true});
   }
-  process.stdout.write('PASS: eight exact historical predecessors, two isolated lanes, elapsedSeconds='+
+  process.stdout.write('PASS '+entry.name+' / '+entry.previous+' elapsedSeconds='+
     Math.round((performance.now()-started)/1000)+'\n');
+}
+
+function collect(directory) {
+  if(!directory)throw new Error('Evidence directory required');
+  const release=exactRelease();
+  const expectedCi={...ciIdentity(process.env,['validate']),job:REHEARSAL_JOB};
+  collectEvidence(directory);
+  // Never substitute this identity/basic PASS check for the existing full
+  // source-specific consolidated verifier after recovery.
+  verifyEvidence(GROUPS,release,readFileSync,expectedCi);
+  // Bind the new additive evidence to the exact source migration delta of
+  // EACH historical predecessor, not a self-declared list in the receipt.
+  const tree=git(['rev-parse','HEAD^{tree}']);
+  for(const entry of GROUPS.flat()){
+    const proof=JSON.parse(readFileSync(entry.file,'utf8'));
+    const delta=git(['diff','--name-only',entry.previous,release,'--','apps/api/prisma/migrations']).split('\n');
+    const expected=Object.keys(migrationBlobs).filter(n=>delta.includes('apps/api/prisma/migrations/'+n+'/migration.sql')).sort();
+    const observed=(proof.migrationNames??[]).filter(n=>Object.hasOwn(migrationBlobs,n)).sort();
+    if(JSON.stringify(expected)!==JSON.stringify(observed))throw Error('Missing exact successor historical delta: '+entry.name);
+    assertSuccessorReleaseEvidence(proof);
+    const requiresXpBilling=Object.keys(xpBillingMigrationBlobs)
+      .some(n=>delta.includes('apps/api/prisma/migrations/'+n+'/migration.sql'));
+    assertXpBillingRehearsalEvidence(proof,tree,requiresXpBilling);
+    assertAllowanceRehearsalEvidence(proof,tree,delta.includes('apps/api/prisma/migrations/'+allowanceMigration+'/migration.sql'));
+  }
+  process.stdout.write('PASS: eight exact historical predecessors from run '+expectedCi.runId+' attempt '+expectedCi.runAttempt+'\n');
+}
+
+export async function main([mode,value,...extra]=process.argv.slice(2)) {
+  if(extra.length)throw new Error('Unexpected argument');
+  if(mode==='run')return runEntry(value);
+  if(mode==='collect')return collect(value);
+  throw new Error('Usage: ci-parallel-rehearsals.mjs run <predecessor> | collect <directory>');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

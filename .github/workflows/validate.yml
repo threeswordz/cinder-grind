@@ -73,9 +73,9 @@ jobs:
       - name: Set up pnpm
         id: pnpm
         continue-on-error: true
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
-          version: 12.6.0
+          version: 12.10.1
           run_install: false
       - name: Set up Node.js
         id: node
@@ -110,8 +110,101 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node deploy/release-candidate/ci-main-integration.mjs finish
 
-  validate:
+  # A changing draft fails here, so "Re-run failed jobs" also reruns the rehearsals.
+  admit:
     needs: [integration-plan, integration-check]
+    if: ${{ always() && needs.integration-plan.result == 'success' && (github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.integration-plan.outputs.mode != 'reuse' || needs.integration-check.result != 'success' || needs.integration-check.outputs.verified != 'true') }}
+    runs-on: ubuntu-latest
+    env:
+      EXACT_RELEASE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      RELEASE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Checkout exact workflow commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Admit exact full candidate or block changing draft
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node deploy/release-candidate/ci-candidate-gate.mjs start
+
+  # #382: one runner per historical predecessor. The validate gate below fails
+  # closed unless all eight passed for this exact commit, run and attempt.
+  rehearse:
+    needs: admit
+    if: ${{ !cancelled() && needs.admit.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        predecessor: [v1-0-e, v1-3-customer-boq, hr1-a-employee, material-request, material-plan, material-plan-issue, receiving, material-uom]
+    services:
+      postgres:
+        image: postgres:17.11-alpine
+        env:
+          POSTGRES_DB: construction_erp
+          POSTGRES_USER: construction_erp
+          POSTGRES_PASSWORD: construction_erp_dev_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U construction_erp -d construction_erp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      EXACT_RELEASE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      RELEASE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      DATABASE_URL: postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp?schema=public
+      API_HOST: 127.0.0.1
+      API_PORT: 3000
+      WEB_ORIGIN: http://localhost:5173
+      STORAGE_ROOT: ../../storage
+      VITE_API_BASE_URL: http://localhost:3000/api/v1
+      BOOTSTRAP_COMPANY_CODE: UATCI
+      BOOTSTRAP_COMPANY_NAME: Construction ERP CI UAT
+      BOOTSTRAP_ADMIN_EMAIL: uat-ci-admin@example.com
+      BOOTSTRAP_ADMIN_DISPLAY_NAME: CI UAT System Administrator
+      BOOTSTRAP_ADMIN_PASSWORD: Ci-Uat-Admin-Password-2026!
+
+    steps:
+      - name: Checkout exact workflow commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.10.1
+          run_install: false
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.21.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Rehearse one historical predecessor
+        env:
+          RC_NON_PRODUCTION_CONFIRMED: 'YES'
+          RC_ENVIRONMENT: ci
+          RC_POSTGRES_TOOL_MODE: docker
+          RC_BASE_DATABASE_URL: ${{ env.DATABASE_URL }}
+          RC_POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
+        run: node deploy/release-candidate/ci-parallel-rehearsals.mjs run ${{ matrix.predecessor }}
+      - name: Preserve exact rehearsal evidence
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: rehearsal-evidence-${{ github.run_attempt }}-${{ matrix.predecessor }}
+          path: /tmp/${{ matrix.predecessor }}-rehearsal.json
+          if-no-files-found: error
+          retention-days: 7
+
+  validate:
+    needs: [integration-plan, integration-check, rehearse]
     if: ${{ always() && needs.integration-plan.result == 'success' && (github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.integration-plan.outputs.mode != 'reuse' || needs.integration-check.result != 'success' || needs.integration-check.outputs.verified != 'true') }}
     runs-on: ubuntu-latest
     services:
@@ -155,9 +248,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node deploy/release-candidate/ci-candidate-gate.mjs start
       - name: Set up pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.6.0
+          version: 12.10.1
           run_install: false
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -165,6 +258,18 @@ jobs:
           node-version: 24.21.0
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
+      - name: Require eight successful isolated historical rehearsals
+        env:
+          REHEARSAL_RESULT: ${{ needs.rehearse.result }}
+        run: test "$REHEARSAL_RESULT" = success
+      - name: Download rehearsal evidence from this exact attempt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rehearsal-evidence-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rehearsal-evidence
+          merge-multiple: true
+      - name: Verify all eight historical predecessors from this exact run
+        run: node deploy/release-candidate/ci-parallel-rehearsals.mjs collect "$RUNNER_TEMP/rehearsal-evidence"
       - name: Inventory and audit Markdown documentation (advisory DEC-029)
         run: |
           node --check tools/audit-markdown.mjs
@@ -467,14 +572,6 @@ jobs:
         run: |
           node --check deploy/uat/material-plan-browser.mjs
           node deploy/uat/material-plan-browser.mjs
-      - name: Rehearse all eight historical predecessors in two isolated lanes
-        env:
-          RC_NON_PRODUCTION_CONFIRMED: 'YES'
-          RC_ENVIRONMENT: ci
-          RC_POSTGRES_TOOL_MODE: docker
-          RC_BASE_DATABASE_URL: ${{ env.DATABASE_URL }}
-          RC_POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
-        run: node deploy/release-candidate/ci-parallel-rehearsals.mjs
       - name: Prepare a fresh CI database for authenticated recovery
         env:
           POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}

@@ -11,7 +11,7 @@ assert.ok(['capture','restored','rollback'].includes(phase)&&file);
 assert.equal(process.env.GITHUB_ACTIONS,'true');
 assert.equal(process.env.RC_NON_PRODUCTION_CONFIRMED,'YES');
 assert.equal(process.env.RC_ENVIRONMENT,'ci');
-assert.equal(process.env.GITHUB_JOB,'validate');
+assert.equal(process.env.GITHUB_JOB,'rehearse');
 const target=new URL(process.env.DATABASE_URL??'');
 const role=phase==='capture'?'upgrade':phase==='restored'?'hrrestore':'rollback';
 assert.ok(['localhost','127.0.0.1','[::1]'].includes(target.hostname));

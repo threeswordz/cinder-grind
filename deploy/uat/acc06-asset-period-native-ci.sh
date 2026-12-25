@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 die(){ printf '%s\n' "$1" >&2; exit 1; }
 [[ "$#" == 0 && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]] || die ACC06_CI_HOST_HOLD
-[[ "$(node -v)" == v24.21.0 && "$(pnpm -v)" == 12.6.0 ]] || die ACC06_CI_TOOLCHAIN_HOLD
+[[ "$(node -v)" == v24.21.0 && "$(pnpm -v)" == 12.10.1 ]] || die ACC06_CI_TOOLCHAIN_HOLD
 cd "$(git rev-parse --show-toplevel)"
 [[ "$(pwd -P)" == "$(cd "${GITHUB_WORKSPACE:?}" && pwd -P)" ]] || die ACC06_CI_WORKSPACE_HOLD
 identity="$(openssl rand -hex 16)"

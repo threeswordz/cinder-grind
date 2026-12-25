@@ -67,7 +67,7 @@ async function main(){
   const sha=git('rev-parse','HEAD'),tree=git('rev-parse','HEAD^{tree}');
   need(sha===process.env.GITHUB_SHA&&!git('status','--porcelain'),'CLEAN_EXACT_MAIN_REQUIRED');
   const pnpm=execFileSync('pnpm',['--version'],{encoding:'utf8'}).trim();
-  need(process.version==='v24.21.0'&&pnpm==='12.6.0','PINNED_TOOLCHAIN_REQUIRED');
+  need(process.version==='v24.21.0'&&pnpm==='12.10.1','PINNED_TOOLCHAIN_REQUIRED');
   run('pnpm',['install','--frozen-lockfile']);
   run('pnpm',['prisma:generate']);run('pnpm',['prisma:validate']);
   run('pnpm',['build']);
