@@ -20,8 +20,12 @@ import { PaymentChequeController } from './payment-cheque.controller';
 import { PaymentChequeService } from './payment-cheque.service';
 import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
+import { PaymentPlanController } from './payment-plan.controller';
+import { PaymentPlanService } from './payment-plan.service';
 import { PettyCashController } from './petty-cash.controller';
 import { PettyCashService } from './petty-cash.service';
+import { ReimbursementController } from './reimbursement.controller';
+import { ReimbursementService } from './reimbursement.service';
 import { SupplierAdvanceController } from './supplier-advance.controller';
 import { SupplierAdvanceService } from './supplier-advance.service';
 import { RetentionController } from './retention.controller';
@@ -47,6 +51,8 @@ import { RetentionService } from './retention.service';
     PettyCashController,
     SupplierAdvanceController,
     BankReconciliationController,
+    ReimbursementController,
+    PaymentPlanController,
     RetentionController,
   ],
   providers: [
@@ -58,6 +64,8 @@ import { RetentionService } from './retention.service';
     PettyCashService,
     SupplierAdvanceService,
     BankReconciliationService,
+    ReimbursementService,
+    PaymentPlanService,
     RetentionService,
   ],
   exports: [

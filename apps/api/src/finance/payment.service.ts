@@ -582,7 +582,7 @@ export class PaymentService {
           throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
         this.assertDraft(current.state);
-        if (input.amount !== undefined && !input.amount.equals(current.amount)) await this.assertNotAdvance(tx, paymentId);
+        if (input.amount !== undefined && !input.amount.equals(current.amount)) await this.assertNotFixed(tx, paymentId);
         if (input.amount) this.assertAmount(input.amount);
         const nextDate = input.paymentDate ?? current.paymentDate;
         this.assertNumberPeriod(current.paymentNumber, nextDate);
@@ -648,7 +648,7 @@ export class PaymentService {
           return this.visible(context.auth, paymentId, tx);
         }
         this.assertDraft(payment.state);
-        await this.assertNotAdvance(tx, paymentId);
+        await this.assertNotFixed(tx, paymentId);
         // The canonical allocation tables allow one row per Payment and target.
         // Exact action replay is handled above; a different action must not
         // leak a database uniqueness error or change the original allocation.
@@ -751,6 +751,7 @@ export class PaymentService {
           return this.visible(context.auth, paymentId, tx);
         }
         this.assertDraft(payment.state);
+        await this.assertNotFixed(tx, paymentId);
 
         let removed: { targetId: string; amount: string } | undefined;
         if (targetType === 'SUPPLIER_INVOICE') {
@@ -828,6 +829,7 @@ export class PaymentService {
         return this.visible(context.auth, paymentId, tx);
       }
       this.assertDraft(payment.state);
+      await this.assertNotFixed(tx, paymentId);
       const supplier = targetType === 'SUPPLIER_INVOICE'
         ? payment.supplierAllocations.find(row => row.id === allocationId) : undefined;
       const client = targetType === 'CLIENT_INVOICE'
@@ -916,6 +918,7 @@ export class PaymentService {
     this.assertDraft(current.state);
     await this.assertAllAllocationsValid(tx, current);
     await this.assertDepositDeducted(tx, current);
+    await this.assertPlanFollowed(tx, paymentId);
     const instance = await this.approvals.start(
       {
         companyId: context.auth.companyId,
@@ -1278,9 +1281,11 @@ export class PaymentService {
     );
   }
 
-  private async assertNotAdvance(tx: Prisma.TransactionClient, paymentId: string) {
+  private async assertNotFixed(tx: Prisma.TransactionClient, paymentId: string) {
     if (await tx.supplierAdvance.count({ where: { paymentId } })) throw new ConflictException({ code: 'PAYMENT_IS_ADVANCE',
       detail: 'This payment is a supplier deposit. Its amount is fixed and bills are deducted from Supplier Deposits.' });
+    if (await tx.paymentPlanInstalment.count({ where: { paymentId } })) throw new ConflictException({ code: 'PAYMENT_IS_INSTALMENT',
+      detail: 'This payment is an agreed instalment. Its amount and bill are fixed by the approved plan.' });
   }
 
   // Owner rule ACC10: this kind of deposit is deducted on the first settlement.
@@ -1296,6 +1301,13 @@ export class PaymentService {
       LIMIT 1`;
     if (due.length) throw new ConflictException({ code: 'PAYMENT_DEPOSIT_NOT_DEDUCTED',
       detail: 'This supplier still holds a deposit that must be deducted first. Deduct it in Supplier Deposits, then pay the rest.' });
+  }
+
+  // Owner rule ACC11.2: while an approved plan is live, its bill is paid by its agreed instalments.
+  private async assertPlanFollowed(tx: Prisma.TransactionClient, paymentId: string) {
+    if (await tx.supplierPaymentAllocation.count({ where: { paymentId, supplierInvoice: { paymentPlans: { some: { state: 'APPROVED' } } }, payment: { planInstalment: { is: null } } } })) {
+      throw new ConflictException({ code: 'PAYMENT_PLAN_APPLIES', detail: 'This bill has an approved instalment plan. Pay it from Instalment Plans, or close the plan first.' });
+    }
   }
 
   private async assertAllAllocationsValid(

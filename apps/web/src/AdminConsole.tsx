@@ -33,6 +33,8 @@ import { PaymentFinanceWorkspace } from './finance/PaymentFinanceWorkspace';
 import { PettyCashWorkspace } from './finance/PettyCashWorkspace';
 import { PayrollWorkspace } from './payroll/PayrollWorkspace';
 import { BankReconciliationWorkspace } from './finance/BankReconciliationWorkspace';
+import { PaymentPlanWorkspace } from './finance/PaymentPlanWorkspace';
+import { ReimbursementWorkspace } from './finance/ReimbursementWorkspace';
 import { SupplierAdvanceWorkspace } from './finance/SupplierAdvanceWorkspace';
 import { RetentionFinanceWorkspace } from './finance/RetentionFinanceWorkspace';
 import { InventoryWorkspace } from './inventory/InventoryWorkspace';
@@ -138,6 +140,18 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           label: 'Bank Reconciliation',
           permission: 'finance.bank_reconciliation.view',
           content: <BankReconciliationWorkspace user={user} />,
+        },
+        {
+          key: 'instalment-plans',
+          label: 'Instalment Plans',
+          permission: 'finance.payment_plan.view',
+          content: <PaymentPlanWorkspace user={user} />,
+        },
+        {
+          key: 'reimbursements',
+          label: 'Reimbursements',
+          permission: 'finance.reimbursement.view',
+          content: <ReimbursementWorkspace user={user} />,
         },
         {
           key: 'supplier-deposits',
