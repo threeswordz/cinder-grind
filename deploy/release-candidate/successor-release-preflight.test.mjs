@@ -786,6 +786,8 @@ const singleJobWorkflow=cut(cut(isolatedWorkflow,'  # A changing draft fails her
         run: node deploy/release-candidate/ci-parallel-rehearsals.mjs
 `+recoveryDatabaseStep);
 assert.equal(singleJobWorkflow,xp04RegisteredWorkflow.replace(pnlRegistrationAnchor,pnlRegistrationAnchor+"          node --test apps/api/src/accounting/acc08-profit-loss-movements.test.mjs\n          NODE_ENV=test node --test --test-concurrency=1 apps/api/dist/accounting/acc01-http.integration.spec.js\n          node --test apps/web/src/role-ui/acc08-profit-loss-csv.test.mjs\n          node deploy/uat/acc08-movement-browser.mjs\n")
+  // #469: exactly one added line runs the operational Accounting tests.
+  .replace('          node --test apps/api/src/accounting/acc08-profit-loss-movements.test.mjs\n','          node --test apps/api/src/accounting/acc08-profit-loss-movements.test.mjs\n          node --test apps/api/src/accounting/operational-accounting-http-contract.test.mjs apps/api/src/accounting/operational-close-review.test.mjs apps/api/src/accounting/operational-financial-review.test.mjs apps/api/src/accounting/operational-invoice-census.test.mjs apps/api/src/accounting/operational-invoice-vat.test.mjs\n')
   // GHSA-jg5c-8mvg-5wph: exactly the two pnpm setup pins move to the patched release.
   .replaceAll('          version: 12.6.0\n','          version: 12.10.1\n')
   // The same advisory affects the action's bundled bootstrap: v6.1.0 runs pnpm 12.3.4, v6.1.1 runs 12.17.0.
