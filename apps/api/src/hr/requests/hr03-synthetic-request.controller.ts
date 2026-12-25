@@ -29,6 +29,12 @@ export class Hr03SyntheticRequestController {
   async list(@Req() req:AuthenticatedRequest,@Param('scopeId') scopeId:string,@Query() query:unknown) {
     return {data:await this.scope(scopeId).list(auth(req),query)};
   }
+  @Get(':scopeId/leave-year')
+  @RequirePermissions('hr.request.synthetic.review')
+  @Header('Cache-Control','private, no-store')
+  async leaveYear(@Req() req:AuthenticatedRequest,@Param('scopeId') scopeId:string,@Query() query:unknown) {
+    return {data:await this.scope(scopeId).leaveYear(auth(req),query)};
+  }
   @Post(':scopeId/requests')
   @RequirePermissions('hr.request.synthetic.make')
   @UseGuards(CsrfGuard)
