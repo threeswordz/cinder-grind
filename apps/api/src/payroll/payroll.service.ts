@@ -10,6 +10,7 @@ import { confirmedPayrollPeriod } from '../hr/hr-payroll-canonical-input';
 import { attendanceClockCoverage } from '../hr/hr-payroll-draft-inputs';
 import { HrPrivateCrypto, type HrPrivateBinding } from '../hr/hr-private-crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { approvedTime, approvedTimeDiffers } from './payroll-approved-time';
 import { calculatePay, type PayInput, type PayRates, type PayResult, type PaySetting } from './payroll-calculation';
 import { decisionInput, emptyInput, ratesInput, runActions, runCommand, settingInput, startInput, type RunAction } from './payroll-contract';
 
@@ -166,7 +167,11 @@ export class PayrollService {
       times.set(row.employeeId, days);
     }
     const attendance = (id: string) => times.has(id) ? [...times.get(id)!.values()].reduce((sum, rows) => sum + Math.min(480, attendanceClockCoverage(rows).coveredMinutes), 0) : null;
-    return { people, profiles, setting, past, first, firstRun, attendance };
+    const requests = await tx.hrWorkRequest.findMany({ where: { companyId, revisions: { some: { days: { some: { workDate: { gte: run.periodStart, lte: run.periodEnd } } } } } }, select: { employeeId: true, kind: true, revisions: { select: { version: true, operation: true, leaveType: true,
+      approvalInstance: { select: { approvalState: true } }, days: { select: { workDate: true, leavePortion: true, requestedOvertimeMinutes: true, actualOvertimeEvidence: { select: { actualMinutes: true } } } } } } } });
+    const approved = approvedTime(requests.map(row => ({ ...row, revisions: row.revisions.map(r => ({ ...r, state: r.approvalInstance.approvalState, days: r.days.map(d => ({ date: day(d.workDate), leavePortion: d.leavePortion, requestedMinutes: d.requestedOvertimeMinutes,
+      actualMinutes: d.actualOvertimeEvidence?.actualMinutes ?? null })) })) })), day(run.periodStart), day(run.periodEnd));
+    return { people, profiles, setting, past, first, firstRun, attendance, approved: (id: string) => approved.get(id) ?? [] };
   }
   private calculate(run: { periodStart: Date; periodEnd: Date }, sources: Awaited<ReturnType<PayrollService['sources']>>, who: Person, input: PayInput): LineData | null {
     const profile = sources.profiles.find(row => row.employeeId === who.id && (row.effectiveFrom <= run.periodStart || day(row.effectiveFrom) === who.from));
@@ -184,11 +189,11 @@ export class PayrollService {
     const ids = new Set([...run.state === 'DRAFT' ? people.keys() : [], ...lines.keys()]);
     const employees = [...ids].map(employeeId => {
       const row = lines.get(employeeId), who = people.get(employeeId), data = row && this.line(row), fresh = run.state === 'DRAFT' && who ? this.calculate(run, sources, who, data?.input ?? emptyInput) : null;
-      const attendanceMinutes = sources.attendance(employeeId), paid = run.payments.filter(p => p.employeeId === employeeId).map(p => ({ paidOn: day(p.paidOn), ...this.payment(p) }));
+      const attendanceMinutes = sources.attendance(employeeId), approved = sources.approved(employeeId), paid = run.payments.filter(p => p.employeeId === employeeId).map(p => ({ paidOn: day(p.paidOn), ...this.payment(p) }));
       const problems = run.state !== 'DRAFT' ? [] : !who ? ['NOT_EMPLOYED'] : !fresh ? ['RATES_NOT_APPROVED'] : !data ? ['NOT_PREPARED'] : [...JSON.stringify([data.result, data.pins]) === JSON.stringify([fresh.result, fresh.pins]) ? [] : ['OUT_OF_DATE'], ...data.result.problems,
-        ...data.input.workedMinutes !== null && data.input.workedMinutes !== attendanceMinutes && !data.input.timeNote ? ['TIME_NOTE_MISSING'] : []];
+        ...data.input.workedMinutes !== null && data.input.workedMinutes !== attendanceMinutes && !data.input.timeNote ? ['TIME_NOTE_MISSING'] : [], ...!data.input.timeNote && approvedTimeDiffers(approved, data.input) ? ['APPROVED_TIME_DIFFERS'] : []];
       const net = new D(data?.result.net ?? 0), done = paid.reduce((sum, p) => sum.plus(p.amount), new D(0));
-      return { ...(who ?? names.get(employeeId)!), employeeId, lineId: row?.id ?? null, lineVersion: row?.version ?? 0, input: data?.input ?? null, result: data?.result ?? null, attendanceMinutes, problems, payments: paid, outstanding: net.minus(done).toFixed(2) };
+      return { ...(who ?? names.get(employeeId)!), employeeId, lineId: row?.id ?? null, lineVersion: row?.version ?? 0, input: data?.input ?? null, result: data?.result ?? null, attendanceMinutes, approvedTime: approved, problems, payments: paid, outstanding: net.minus(done).toFixed(2) };
     }).sort((a, b) => a.employeeCode.localeCompare(b.employeeCode));
     const { lines: _, payments: __, ...head } = run;
     return { ...head, employees, totalNet: employees.reduce((sum, e) => sum.plus(e.result?.net ?? 0), new D(0)).toFixed(2), totalOutstanding: employees.reduce((sum, e) => sum.plus(e.outstanding), new D(0)).toFixed(2) };

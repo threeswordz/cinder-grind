@@ -6,6 +6,7 @@ import test from 'node:test';
 import { NestFactory } from '@nestjs/core';
 
 import { AppModule } from '../app.module';
+import { ApprovalService } from '../approval/approval.service';
 import { SessionService } from '../auth/session.service';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -128,7 +129,32 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
     // The second half reuses the first half's social security and fund totals; Nancy may stand in for HR with a reason.
     const paidRun = run;
     run = await call('/runs', nancy, { ...key(), periodStart: '2026-01-16' });
+    // Approved leave and overtime must be entered or explained; an open or cancelled request does not count.
+    const approvals = app.get(ApprovalService), benRole = await db.role.findFirstOrThrow({ where: { companyId: company.id, roleCode: 'SYN_MANAGER' } }), entityType = 'HR_WORK_REQUEST_REVISION', workflowCode = 'SYN_REQUEST';
+    await db.approvalWorkflow.create({ data: { companyId: company.id, workflowCode, workflowName: 'Synthetic', entityType, steps: { create: { stepNo: 1, stepName: 'Synthetic', stepRoles: { create: { roleId: benRole.id } } } } } });
+    const employmentRevisionId = (await db.hrEmploymentRevision.findFirstOrThrow({ where: { employment: { employeeId: office } } })).id, benAuth = (await sessions.resolve(ben.issued.sessionToken))!;
+    const ask = async (requestId: string, version: number, operation: string, kind: 'LEAVE' | 'OVERTIME', decide = true) => {
+      const id = randomUUID(), instance = await db.$transaction(async tx => {
+        if (version === 1) await tx.hrWorkRequest.create({ data: { id: requestId, companyId: company.id, employeeId: office, kind } });
+        const started = await approvals.start({ companyId: company.id, workflowCode, entityType, entityId: id }, tx);
+        await tx.hrWorkRequestRevision.create({ data: { id, companyId: company.id, requestId, version, operation, employmentRevisionId, makerUserId: koh.user.id, approvalInstanceId: started.id, leaveType: kind === 'LEAVE' ? 'ANNUAL' : null, reason: 'Synthetic' } });
+        await tx.hrWorkRequestDay.create({ data: { companyId: company.id, revisionId: id, workDate: new Date(kind === 'LEAVE' ? '2026-01-20' : '2026-01-21'), ...(kind === 'LEAVE' ? { leavePortion: 'FULL_DAY' } : { requestedOvertimeMinutes: 60 }) } });
+        await tx.hrWorkRequest.update({ where: { id: requestId }, data: { currentVersion: version } });
+        return started;
+      });
+      if (decide) await approvals.approve(instance.id, benAuth, koh.user.id);
+    };
+    const leave = randomUUID(), overtime = randomUUID();
+    await ask(leave, 1, 'REQUEST', 'LEAVE'); await ask(overtime, 1, 'REQUEST', 'OVERTIME', false);
     await step('save', nancy, { lines: [line(office), line(worker, { workedMinutes: 0, timeNote: 'No work' })] });
+    const waiting = (await seen()).employees[0];
+    assert.deepEqual([waiting.approvedTime.map((x: any) => [x.date, x.kind, x.minutes]), waiting.problems], [[['2026-01-20', 'LEAVE', 480]], ['APPROVED_TIME_DIFFERS']]);
+    await step('review', nancy, {}, 409);
+    await step('save', nancy, { lines: [line(office, { time: [{ date: '2026-01-20', kind: 'PAID_LEAVE', minutes: 480 }] })] });
+    assert.deepEqual((await seen()).employees[0].problems, []);
+    await ask(leave, 2, 'CANCELLATION', 'LEAVE');
+    assert.deepEqual((await seen()).employees[0].approvedTime, []);
+    await step('save', nancy, { lines: [line(office)] });
     const second = (await seen()).employees[0].result;
     assert.deepEqual([second.sso, second.lines.find((l: any) => l.code === 'TELEPHONE').amount, second.fund.employee], ['125.00', '300.00', '400.00']);
     await step('review', nancy);

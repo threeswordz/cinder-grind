@@ -8,11 +8,19 @@ export const timeLabel: Readonly<Record<string, string>> = { ABSENT: 'Absent', U
 export const componentLabel: Readonly<Record<string, string>> = { BASE: 'Basic pay', POSITION: 'Position allowance', HOUSING_FOOD: 'Housing and food', TELEPHONE: 'Telephone', VEHICLE_CARE: 'Vehicle care', OT: 'Overtime' };
 export const lineLabel: Readonly<Record<string, string>> = { ...componentLabel, ...timeLabel, SSO: 'Social security', FUND: 'Employee welfare fund', TAX: 'Withholding tax', ADJUSTMENT: 'Adjustment' };
 export const problemLabel: Readonly<Record<string, string>> = { RATES_NOT_APPROVED: 'Pay rates are not approved yet', NOT_PREPARED: 'Not calculated yet', OUT_OF_DATE: 'Records changed; calculate again', NOT_EMPLOYED: 'Not employed in this period',
-  WORKED_TIME_MISSING: 'Enter hours worked', TIME_NOTE_MISSING: 'Hours differ from attendance; add a note', SETTINGS_NOT_APPROVED: 'Accountant settings are not approved yet', FIRST_HALF_SSO_UNKNOWN: 'Social security for days 1–15 is not known yet',
+  WORKED_TIME_MISSING: 'Enter hours worked', TIME_NOTE_MISSING: 'Hours differ from attendance; add a note', APPROVED_TIME_DIFFERS: 'Approved leave or overtime is not entered the same way; enter it or add a note', SETTINGS_NOT_APPROVED: 'Accountant settings are not approved yet', FIRST_HALF_SSO_UNKNOWN: 'Social security for days 1–15 is not known yet',
   TAX_MISSING: 'Enter withholding tax, even if it is 0', NEGATIVE_NET: 'Net pay is below zero', PARTIAL_PERIOD_ALLOWANCES: 'Worked part of the period; check the allowances' };
 /** Thai payslip wording. */
 export const thaiLine: Readonly<Record<string, string>> = { BASE: 'เงินเดือน/ค่าแรง', POSITION: 'ค่าตำแหน่ง', HOUSING_FOOD: 'ค่าที่พัก–ค่าอาหาร', TELEPHONE: 'ค่าโทรศัพท์', VEHICLE_CARE: 'ค่าดูแลรถ', PAID_LEAVE: 'ค่าแรงวันลาที่ได้รับค่าจ้าง',
   ABSENT: 'หักขาดงาน/ลาไม่รับค่าจ้าง', LATE: 'หักมาสาย', OT_WORKDAY: 'โอทีวันทำงาน', WORK_HOLIDAY: 'ค่าทำงานวันหยุด', OT_HOLIDAY: 'โอทีวันหยุด', SSO: 'ประกันสังคม', FUND: 'กองทุนสงเคราะห์ลูกจ้าง', TAX: 'ภาษีหัก ณ ที่จ่าย', ADJUSTMENT: 'รายการปรับ' };
+export type ApprovedTime = { date: string; kind: 'LEAVE' | 'OVERTIME'; leaveType: string | null; minutes: number; actual: boolean; changeWaiting: boolean };
+const leaveLabel: Readonly<Record<string, string>> = { SICK: 'Sick leave', PERSONAL: 'Personal leave', ANNUAL: 'Annual leave', MATERNITY: 'Maternity leave', UNPAID: 'Unpaid leave' };
+export const approvedText = (item: ApprovedTime) => item.date + ' · ' + (item.kind === 'LEAVE' ? leaveLabel[item.leaveType ?? ''] ?? item.leaveType : 'Overtime') + ' · ' + hoursText(item.minutes) + (item.actual ? '' : ' requested, actual time not recorded') + (item.changeWaiting ? ' · a change is waiting for approval' : '');
+/** Adds rows for approved days not entered yet. HR still chooses paid or unpaid, and the overtime type. */
+export function withApproved(time: readonly TimeRow[], items: readonly ApprovedTime[]): TimeRow[] {
+  const leave = ['PAID_LEAVE', 'UNPAID_LEAVE'], missing = items.filter(item => !time.some(row => row.date === item.date && row.kind && (item.kind === 'LEAVE' ? leave.includes(row.kind) : !leave.includes(row.kind) && row.kind !== 'ABSENT' && row.kind !== 'LATE')));
+  return [...time, ...missing.map(item => ({ date: item.date, kind: item.leaveType === 'UNPAID' ? 'UNPAID_LEAVE' : '', minutes: item.actual ? String(item.minutes) : '' }))];
+}
 export const money = (value: string) => { const [whole, part = ''] = value.replace('-', '').split('.'); return (value.startsWith('-') ? '-' : '') + whole!.replace(/\B(?=(\d{3})+$)/g, ',') + '.' + part.padEnd(2, '0'); };
 export const amountText = (value: string, signed = false) => (signed ? /^-?\d{1,10}(\.\d{1,2})?$/ : /^\d{1,10}(\.\d{1,2})?$/).test(value.trim());
 export const hoursText = (minutes: number) => Math.floor(minutes / 60) + (minutes % 60 ? ' h ' + minutes % 60 + ' min' : ' h');

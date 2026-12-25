@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../api/client';
 import { requestKeys } from '../finance/payment-cheque-policy';
 import { Payslips, type SlipData } from './Payslips';
-import { amountText, componentLabel, hoursText, lineBody, lineForm, lineLabel, money, problemLabel, rateState, runSteps, stateLabel, timeLabel, transferCsv, type LineInput, type RunState } from './payroll-policy';
+import { amountText, approvedText, componentLabel, hoursText, lineBody, lineForm, lineLabel, money, problemLabel, rateState, runSteps, stateLabel, timeLabel, transferCsv, withApproved, type ApprovedTime, type LineInput, type RunState } from './payroll-policy';
 
 type Named = { id: string; displayName: string };
 type Rates = { baseRate: string; position: string; housingFood: string; telephone: string; vehicleCare: string; fundOpeningEmployee: string | null; fundOpeningCompany: string | null };
@@ -14,7 +14,7 @@ type Setting = { id: string; version: number; state: string; effectiveFrom: stri
 type Employee = { id: string; employeeCode: string; employeeName: string; jobTitle: string | null; basis: 'MONTHLY' | 'DAILY'; profiles: Profile[] };
 type RunHead = { id: string; periodStart: string; periodEnd: string; payDate: string; state: RunState; version: number };
 type Overview = { runs: RunHead[]; settings: Setting[]; employees: Employee[] };
-type RunLine = { employeeId: string; employeeCode: string; employeeName: string; basis?: 'MONTHLY' | 'DAILY'; input: LineInput | null; attendanceMinutes: number | null; problems: string[]; outstanding: string; payments: { paidOn: string; amount: string; reference: string }[];
+type RunLine = { employeeId: string; employeeCode: string; employeeName: string; basis?: 'MONTHLY' | 'DAILY'; input: LineInput | null; attendanceMinutes: number | null; approvedTime: ApprovedTime[]; problems: string[]; outstanding: string; payments: { paidOn: string; amount: string; reference: string }[];
   result: { net: string; lines: { code: string; amount: string }[]; warnings: string[] } | null };
 type Run = RunHead & { employees: RunLine[]; totalNet: string; totalOutstanding: string; events: { id: string; action: string; note: string | null; recordedAt: string; actor: Named }[] };
 type User = { id: string; companyId: string; permissions: string[] };
@@ -156,8 +156,10 @@ function Person({ item, run, edit, busy, send }: { item: RunLine; run: Run; edit
     {item.payments.map((pay, i) => <Typography key={i} variant="body2">Transferred {thb(pay.amount)} on {pay.paidOn} · {pay.reference}</Typography>)}
     {canEdit && !open ? <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>Edit {item.employeeCode}</Button> : null}
     {canEdit && open ? <Stack spacing={2}>
-      {daily ? <><TextField label="Hours worked in this period" helperText={item.attendanceMinutes === null ? 'No submitted attendance. Example: 80 or 80:30' : 'Submitted attendance: ' + hoursText(item.attendanceMinutes)} value={form.hours} onChange={event => set({ hours: event.target.value })} />
-        <TextField label="Why the hours differ from attendance" value={form.timeNote} onChange={event => set({ timeNote: event.target.value })} /></> : null}
+      {daily ? <><TextField label="Hours worked in this period" helperText={item.attendanceMinutes === null ? 'No submitted attendance. Example: 80 or 80:30' : 'Submitted attendance: ' + hoursText(item.attendanceMinutes)} value={form.hours} onChange={event => set({ hours: event.target.value })} /></> : null}
+      {item.approvedTime.length ? <><Typography variant="body2" fontWeight={600}>Approved requests</Typography>{item.approvedTime.map((entry, i) => <Typography key={i} variant="body2">{approvedText(entry)}</Typography>)}
+        <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => set({ time: withApproved(form.time, item.approvedTime) })}>Enter approved requests below</Button></> : null}
+      {daily || item.approvedTime.length ? <TextField label="Why the time differs from attendance or approved requests" value={form.timeNote} onChange={event => set({ timeNote: event.target.value })} /> : null}
       {form.time.map((entry, i) => { const change = (part: Partial<typeof entry>) => set({ time: form.time.map((old, at) => at === i ? { ...old, ...part } : old) }); return <Stack key={i} {...row}>
         <TextField select sx={{ minWidth: 200 }} label={'Item ' + (i + 1)} value={entry.kind} onChange={event => change({ kind: event.target.value })}>{Object.entries(timeLabel).map(([code, label]) => <MenuItem key={code} value={code}>{label}</MenuItem>)}</TextField>
         <TextField type="date" label={'Date ' + (i + 1)} value={entry.date} slotProps={{ ...shrink, htmlInput: { min: run.periodStart.slice(0, 10), max: run.periodEnd.slice(0, 10) } }} onChange={event => change({ date: event.target.value })} /><TextField label={'Minutes ' + (i + 1)} value={entry.minutes} onChange={event => change({ minutes: event.target.value.trim() })} />
