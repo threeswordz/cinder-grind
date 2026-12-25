@@ -114,20 +114,23 @@ The next stage must not begin until required predecessor gates are complete unle
 
 Human UAT/business acceptance must not be marked complete by development or CI.
 
-Independent review execution follows the approved operating model and Decision Log. DEC-022 requires Codex to be concentrated on stable merge candidates and material/high-risk re-review rather than repeated reviews of unstable intermediate heads. This changes review timing/economy, not applicable CI, security, Change Control or human UAT gates.
+Independent review execution follows the approved operating model and Decision Log. DEC-022 requires Codex to be concentrated on stable merge candidates and material/high-risk re-review rather than repeated reviews of unstable intermediate heads. DEC-057 allows Codex, Claude Code or an isolated ChatGPT session to perform that review. This changes review timing/economy, not applicable CI, security, Change Control or human UAT gates.
 
 ## 7. Development-session operating model
 
-- Chat is the default Builder / Release Coordinator for day-to-day implementation, CI repair, focused review, PR/merge coordination and release checkpoint maintenance.
+- **DEC-056:** Claude Code is the primary implementation developer for assigned work, including tests and CI repair. ChatGPT ("Chat") is the sole Release Coordinator for assignment, focused review, PR/merge coordination and release checkpoint maintenance, and the secondary implementation developer.
+- **DEC-058:** while ChatGPT is unavailable, the Owner may activate Claude Code as Acting Release Coordinator under operating model Section 11.8. Every gate in this document still applies.
+- Independent review follows DEC-022 as amended by DEC-057: the reviewer is isolated from the implementation and never approves its own work. Each merge needs the Product / Business Owner's authorization of the exact PR and head SHA, followed by DEC-053 verification of `main`.
+- The entire 51h contingency stays reserved. Role changes and handovers do not reduce it.
 - GitHub is the durable source of truth for implementation state.
 - CI/tests are the technical evidence layer.
 - The Product / Business Owner remains the authority for approval-gated scope/business decisions and required human UAT.
 - Work is the periodic independent auditor for broad repository-wide analysis and should be audit-first by default.
-- Only one active implementation writer should normally modify a given stage branch at a time.
+- Only one active implementation writer may modify a given stage branch at a time, across both assistants. Ownership is assigned, claimed and handed over through GitHub Issues.
 - A new implementation session must bootstrap itself from live GitHub state before material writes; conversational memory never overrides repository truth.
-- Work findings normally become durable Issues/Change Control items and return to Chat for implementation through the normal CI/PR/merge gates.
+- Work findings normally become durable Issues/Change Control items and return to the Release Coordinator for assignment and implementation through the normal CI/PR/merge gates.
 
-See `docs/DEVELOPMENT-OPERATING-MODEL.md`.
+See `docs/DEVELOPMENT-OPERATING-MODEL.md`, especially Section 11.
 
 ## 8. Pull-request governance evidence
 
