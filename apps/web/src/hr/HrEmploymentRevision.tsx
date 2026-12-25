@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
 import { ApiError } from '../api/client';
+import { visibleFieldError } from './hr-ui-policy';
 import { reviseHrEmployment, type HrEmploymentHistory } from './hr-api';
-import { buildEmploymentRevision, revisionFailure, revisionSendAllowed, type EmploymentRevisionBody, type RevisionFields } from './hr-employment-revision-draft';
+import { buildEmploymentRevision, employmentRevisionErrors, revisionFailure, revisionSendAllowed, type EmploymentRevisionBody, type RevisionFields } from './hr-employment-revision-draft';
 
 type Language = 'en' | 'th' | 'zh-TW';
 const labels = {
@@ -11,7 +12,12 @@ const labels = {
   'zh-TW': { title:'記錄聘僱修訂', version:'依據版本', pay:'薪資類型（不顯示金額）', form:'聘僱形式', site:'辦公室／工地', start:'開始日期', end:'結束日期（選填）', project:'專案 UUID（選填）', approval:'已核實聘僱核准參考編號', reason:'修訂原因', open:'編輯聘僱資料', save:'記錄修訂', retry:'重試相同修訂', cancel:'捨棄草稿', saved:'已記錄聘僱修訂。', rejected:'修訂遭拒，請重新整理後建立新草稿。', denied:'存取權限已變更，草稿已清除。', uncertain:'結果未確認，請重試相同修訂，不要提交不同內容。', stale:'聘僱歷史已變更，請從最新版本重新開始。', note:'記錄已核實的聘僱資料，不會核准聘僱、變更帳戶權限或計算薪資。' },
 } satisfies Record<Language, Record<string,string>>;
 
-type Draft = { version:number; requestId:string; fields:RevisionFields };
+const validationMessages = {
+ en:{required:'Required.',invalid:'Enter a valid value.',tooLong:'Exceeds allowed length.',dateOrder:'End date must not precede start date.'},
+ th:{required:'กรุณากรอกข้อมูล',invalid:'กรุณากรอกข้อมูลให้ถูกต้อง',tooLong:'ข้อมูลยาวเกินกำหนด',dateOrder:'วันสิ้นสุดต้องไม่ก่อนวันเริ่มงาน'},
+ 'zh-TW':{required:'必填。',invalid:'請輸入有效資料。',tooLong:'超過允許長度。',dateOrder:'結束日期不得早於開始日期。'},
+};
+type Draft = { version:number; requestId:string; fields:RevisionFields; started:boolean };
 export function HrEmploymentRevision({companyId, employeeId, history, language, revalidating, onRefresh}: {
   companyId:string; employeeId:string; history:HrEmploymentHistory; language:Language;
   revalidating:boolean; onRefresh:()=>void;
@@ -34,7 +40,7 @@ export function HrEmploymentRevision({companyId, employeeId, history, language, 
   const start=()=>{
     if(revalidating||!consistent||sending.current)return;
     setNotice(null);setPending(null);
-    setDraft({version:observed,requestId:crypto.randomUUID(),fields:{
+    setDraft({version:observed,requestId:crypto.randomUUID(),started:false,fields:{
       payBasis:latest?.payBasis??'',employmentForm:latest?.employmentForm??'',siteKind:latest?.siteKind??'',
       startDate:latest?.startDate.slice(0,10)??'',endDate:latest?.endDate?.slice(0,10)??'',projectId:latest?.projectId??'',
       hiringApprovalReference:'',reason:'',
@@ -42,7 +48,7 @@ export function HrEmploymentRevision({companyId, employeeId, history, language, 
   };
   const change=(key:keyof RevisionFields,value:string)=>{
     if(sending.current||pending||revalidating)return;
-    setDraft(old=>old?{...old,requestId:crypto.randomUUID(),fields:{...old.fields,[key]:value}}:old);
+    setDraft(old=>old?{...old,requestId:crypto.randomUUID(),started:true,fields:{...old.fields,[key]:value}}:old);
   };
   const body=draft?pending??buildEmploymentRevision(draft.fields,draft.version,draft.requestId):null;
   const stale=!!draft&&!pending&&draft.version!==observed;
@@ -64,8 +70,10 @@ export function HrEmploymentRevision({companyId, employeeId, history, language, 
     }
   };
   const locked=busy||!!pending||revalidating||stale;
+  const errors=draft?employmentRevisionErrors(draft.fields):{};
+  const feedback=(key:keyof RevisionFields)=>{const error=visibleFieldError(errors[key],!!draft?.started);return !locked&&error?{error:true,helperText:validationMessages[language][error]}:{};};
   const choices=(key:keyof RevisionFields,label:string,options:string[])=>
-    <TextField select fullWidth size="small" label={label} value={draft?.fields[key]??''} disabled={locked} onChange={e=>change(key,e.target.value)}>
+    <TextField select fullWidth size="small" label={label} {...feedback(key)} value={draft?.fields[key]??''} disabled={locked} onChange={e=>change(key,e.target.value)}>
       <MenuItem value="" disabled>—</MenuItem>{options.map(value=><MenuItem key={value} value={value}>{value}</MenuItem>)}
     </TextField>;
   return <Paper variant="outlined" sx={{p:2}}><Stack spacing={2}>
@@ -78,12 +86,12 @@ export function HrEmploymentRevision({companyId, employeeId, history, language, 
         {choices('payBasis',t.pay,['MONTHLY','DAILY'])}{choices('employmentForm',t.form,['PROBATION','PERMANENT','FIXED_TERM','TEMPORARY'])}{choices('siteKind',t.site,['OFFICE','SITE'])}
       </Stack>
       <Stack direction={{xs:'column',md:'row'}} gap={2}>
-        <TextField fullWidth size="small" type="date" label={t.start} InputLabelProps={{shrink:true}} value={draft.fields.startDate} disabled={locked} onChange={e=>change('startDate',e.target.value)}/>
-        <TextField fullWidth size="small" type="date" label={t.end} InputLabelProps={{shrink:true}} value={draft.fields.endDate} disabled={locked} onChange={e=>change('endDate',e.target.value)}/>
-        <TextField fullWidth size="small" label={t.project} value={draft.fields.projectId} disabled={locked} onChange={e=>change('projectId',e.target.value)}/>
+        <TextField fullWidth size="small" type="date" label={t.start} {...feedback('startDate')} InputLabelProps={{shrink:true}} value={draft.fields.startDate} disabled={locked} onChange={e=>change('startDate',e.target.value)}/>
+        <TextField fullWidth size="small" type="date" label={t.end} {...feedback('endDate')} InputLabelProps={{shrink:true}} value={draft.fields.endDate} disabled={locked} onChange={e=>change('endDate',e.target.value)}/>
+        <TextField fullWidth size="small" label={t.project} {...feedback('projectId')} value={draft.fields.projectId} disabled={locked} onChange={e=>change('projectId',e.target.value)}/>
       </Stack>
-      <TextField fullWidth required size="small" label={t.approval} inputProps={{maxLength:200}} value={draft.fields.hiringApprovalReference} disabled={locked} onChange={e=>change('hiringApprovalReference',e.target.value)}/>
-      <TextField fullWidth required size="small" label={t.reason} inputProps={{maxLength:1000}} value={draft.fields.reason} disabled={locked} onChange={e=>change('reason',e.target.value)}/>
+      <TextField fullWidth required size="small" label={t.approval} {...feedback('hiringApprovalReference')} inputProps={{maxLength:200}} value={draft.fields.hiringApprovalReference} disabled={locked} onChange={e=>change('hiringApprovalReference',e.target.value)}/>
+      <TextField fullWidth required size="small" label={t.reason} {...feedback('reason')} inputProps={{maxLength:1000}} value={draft.fields.reason} disabled={locked} onChange={e=>change('reason',e.target.value)}/>
       <Stack direction="row" gap={1}>
         <Button variant="contained" disabled={!allowed} onClick={()=>void save()}>{pending?t.retry:t.save}</Button>
         <Button disabled={busy} onClick={()=>{discard();onRefresh();}}>{t.cancel}</Button>

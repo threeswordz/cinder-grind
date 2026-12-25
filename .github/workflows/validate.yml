@@ -567,6 +567,7 @@ jobs:
         run: |
           node --check deploy/uat/hr1a-employee-browser.mjs
           node deploy/uat/hr1a-employee-browser.mjs
+          node deploy/uat/hr-round4-registration-browser.mjs
       - name: Verify material request and receipt UI in real disposable Chromium
         run: node deploy/uat/material-request-browser.mjs
       - name: Verify Material Plan C workflows in real disposable Chromium
