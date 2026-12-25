@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  employmentCompanies, selectedHrCompany, selectedHrEmployee, filterHrEmployeePage,
+  employmentCompanies, selectedHrCompany, selectedHrEmployee, filterHrEmployeePage, visibleFieldError,
 } from '../hr/hr-ui-policy.ts';
 
 test('HR employment selection accepts only backend-listed Company category and viewer capability', () => {
@@ -32,6 +32,14 @@ test('HR employee selection cannot retain an employee from another Company or pa
 
 // Keep registration validation in the standard focused role-UI suite.
 import '../hr/hr-employee-registration.test.mjs';
+import '../hr/hr-employee-registration-validation.test.mjs';
+
+test('an untouched form hides only missing-value errors',()=>{
+ assert.equal(visibleFieldError('required',false),undefined);
+ assert.equal(visibleFieldError('required',true),'required');
+ for(const error of ['invalid','tooLong','dateOrder','sourceDenied'])assert.equal(visibleFieldError(error,false),error);
+ assert.equal(visibleFieldError(undefined,true),undefined);
+});
 
 test('directory search filters only the current page and operational fields',()=>{
  const page=[{id:'a',employeeCode:'TCJ-01',employeeName:'สมชาย',jobTitle:null,privateNote:'secret'},{id:'b',employeeCode:'TCJ-02',employeeName:'王小明',jobTitle:'Engineer'}];

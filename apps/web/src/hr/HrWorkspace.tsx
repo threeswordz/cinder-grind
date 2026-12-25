@@ -164,7 +164,7 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
             refreshAuthority={async()=>{const results=await Promise.all([companiesQuery.refetch(),employeesQuery.refetch()]);return results.every(result=>result.isSuccess);}}
             onCreated={() => {
               setDirectorySearch('');
-    setDirectoryStatus('all');
+              setDirectoryStatus('all');
               setRequestedEmployee('');
               setPageCursors(['']);
               void queryClient.invalidateQueries({

@@ -3,6 +3,7 @@ import { Alert, Button, MenuItem, Paper, Stack, TextField, Typography } from '@m
 import { createHrEmployee } from './hr-api';
 import type { HrCompany } from './hr-api';
 import { ApiError } from '../api/client';
+import { visibleFieldError } from './hr-ui-policy';
 import { employeeRegistrationErrors, prepareEmployeeRegistration, registrationSendAllowed, registrationFailure, type RegistrationBody, type RegistrationFields } from './hr-employee-registration';
 
 type Language = 'en' | 'th' | 'zh-TW';
@@ -124,8 +125,9 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
     setNotice(null);
   };
   const validation=employeeRegistrationErrors(fields,requestId,sources);
+  const blank=emptyFields(), started=(Object.keys(blank) as (keyof Fields)[]).some(key=>fields[key]!==blank[key]);
   const feedback=(key:keyof Fields)=>{
-    const error=validation[key];
+    const error=visibleFieldError(validation[key],started);
     return !locked&&error?{error:true,helperText:validationMessages[language][error]}:{};
   };
   const body=pending??prepareEmployeeRegistration(fields,requestId,sources);

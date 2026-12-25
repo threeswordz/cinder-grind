@@ -7,7 +7,7 @@ const uuid=n=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+
 const company=uuid('1'),source=uuid('2'),employee=uuid('3'),actorA=uuid('4'),actorB=uuid('5'),created=uuid('6');
 const root=createRoot(document.getElementById('root'));
 const choice={id:source,companyCode:'SYN-SOURCE',companyName:'Synthetic previous Company',categories:['identity'],permissions:['hr.identity.manage']};
-let actor=actorA,identitySources=[choice],revalidating=false,mode='lost',attempts=[],successes=0,refreshes=0,transportError='';
+let actor=actorA,identitySources=[choice],revalidating=false,mode='lost',attempts=[],successes=0,refreshes=0,refreshResult=true,transportError='';
 const check=(condition,message)=>{if(!condition)throw Error(message);};
 const response=(data,status=200)=>new Response(JSON.stringify(status<400?{data}:{code:'SYNTHETIC',detail:'Synthetic response'}),{status,headers:{'content-type':'application/json'}});
 window.fetch=async(url,options={})=>{
@@ -22,7 +22,7 @@ window.fetch=async(url,options={})=>{
  }catch(error){transportError=String(error);return response(null,500);}
 };
 setCsrfToken(null);
-const draw=()=>root.render(<HrCreateEmployee key={actor+':'+company} companyId={company} language="en" identitySources={identitySources} revalidating={revalidating} onCreated={()=>{successes++;}} refreshAuthority={()=>{refreshes++;}}/>);
+const draw=()=>root.render(<HrCreateEmployee key={actor+':'+company} companyId={company} language="en" identitySources={identitySources} revalidating={revalidating} onCreated={()=>{successes++;}} refreshAuthority={async()=>{refreshes++;return refreshResult;}}/>);
 const text=()=>document.getElementById('root').textContent??'';
 const buttons=label=>[...document.querySelectorAll('#root button')].filter(n=>n.textContent.trim()===label);
 const button=label=>buttons(label).find(n=>!n.disabled);
@@ -68,7 +68,11 @@ async function draft(code){
  await until(()=>button('Create employee'),'Registration invalid');
 }
 async function main(){
- draw();await draft('SYN-REHIRE');await click('Create employee');
+ draw();await until(()=>field('Employee code'),'Registration form missing');
+ check(!text().includes('Required.'),'Untouched form shows missing-value errors');
+ await fill('Employee code','SYN-REHIRE');await until(()=>text().includes('Required.'),'Started form hides missing values');
+ console.log('HR_R4_JOURNEY REGISTRATION_VALIDATION_FEEDBACK');
+ await draft('SYN-REHIRE');await click('Create employee');
  await until(()=>attempts.length===1&&button('Retry exact registration')&&text().includes('Outcome uncertain.'),'Lost registration receipt not retained');
  check(field('Employee code').disabled&&field('Link verification reason').disabled,'Pending request remains editable');
  check(JSON.stringify(attempts[0].body.predecessor)===JSON.stringify({companyId:source,employeeId:employee,verificationReason:'Verified synthetic previous episode'}),'Wrong predecessor body');
@@ -87,6 +91,20 @@ async function main(){
  const previous=field('Employee code');actor=actorB;draw();
  await until(()=>!previous.isConnected&&field('Employee code')?.value===''&&!button('Retry exact registration'),'Actor B inherited registration');
  check(attempts.length===4&&!button('Create employee'),'Actor B reused prior request');console.log('HR_R4_JOURNEY LINKED_REGISTRATION_ACTOR_ISOLATION');
+ // An unresolved outcome stays locked until the employee list really refreshes.
+ stage='UNCERTAIN_RECONCILIATION';
+ const lockedUncertain=()=>field('Employee code')?.value===''&&field('Employee code').disabled&&text().includes('Outcome uncertain.')&&!buttons('Retry exact registration').length&&!button('Create employee');
+ const refresh=async()=>{const before=refreshes;await click('Discard draft and refresh');await until(()=>refreshes===before+1&&button('Discard draft and refresh'),'Refresh not requested');};
+ const visibility=async state=>{Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>state});document.dispatchEvent(new Event('visibilitychange'));await pause();};
+ await draft('SYN-UNCERTAIN');await click('Create employee');await until(()=>attempts.length===5&&button('Retry exact registration'),'Uncertain pending missing');
+ refreshResult=false;await refresh();await until(lockedUncertain,'Failed refresh unlocked registration');
+ await visibility('hidden');await visibility('visible');await until(lockedUncertain,'Hidden page unlocked registration');
+ refreshResult=true;await refresh();
+ await until(()=>field('Employee code')?.value===''&&!field('Employee code').disabled&&!text().includes('Outcome uncertain.'),'Successful refresh did not unlock registration');
+ await draft('SYN-HIDDEN');await click('Create employee');await until(()=>attempts.length===6&&button('Retry exact registration'),'Concealed pending missing');
+ await visibility('hidden');await visibility('visible');await until(lockedUncertain,'Concealed uncertain registration not locked');
+ await refresh();await until(()=>!field('Employee code').disabled&&!text().includes('Outcome uncertain.'),'Concealed registration did not reconcile');
+ check(attempts.length===6,'Reconciliation sent a registration');console.log('HR_R4_JOURNEY LINKED_REGISTRATION_UNCERTAIN_RECONCILIATION');
  document.body.dataset.result='PASS';
 }
 void main().catch(error=>{document.body.dataset.error=String(error);document.body.dataset.result='FAIL';});

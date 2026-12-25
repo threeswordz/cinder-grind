@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
 import { ApiError } from '../api/client';
+import { visibleFieldError } from './hr-ui-policy';
 import { reviseHrEmployment, type HrEmploymentHistory } from './hr-api';
 import { buildEmploymentRevision, employmentRevisionErrors, revisionFailure, revisionSendAllowed, type EmploymentRevisionBody, type RevisionFields } from './hr-employment-revision-draft';
 
@@ -16,7 +17,7 @@ const validationMessages = {
  th:{required:'กรุณากรอกข้อมูล',invalid:'กรุณากรอกข้อมูลให้ถูกต้อง',tooLong:'ข้อมูลยาวเกินกำหนด',dateOrder:'วันสิ้นสุดต้องไม่ก่อนวันเริ่มงาน'},
  'zh-TW':{required:'必填。',invalid:'請輸入有效資料。',tooLong:'超過允許長度。',dateOrder:'結束日期不得早於開始日期。'},
 };
-type Draft = { version:number; requestId:string; fields:RevisionFields };
+type Draft = { version:number; requestId:string; fields:RevisionFields; started:boolean };
 export function HrEmploymentRevision({companyId, employeeId, history, language, revalidating, onRefresh}: {
   companyId:string; employeeId:string; history:HrEmploymentHistory; language:Language;
   revalidating:boolean; onRefresh:()=>void;
@@ -39,7 +40,7 @@ export function HrEmploymentRevision({companyId, employeeId, history, language, 
   const start=()=>{
     if(revalidating||!consistent||sending.current)return;
     setNotice(null);setPending(null);
-    setDraft({version:observed,requestId:crypto.randomUUID(),fields:{
+    setDraft({version:observed,requestId:crypto.randomUUID(),started:false,fields:{
       payBasis:latest?.payBasis??'',employmentForm:latest?.employmentForm??'',siteKind:latest?.siteKind??'',
       startDate:latest?.startDate.slice(0,10)??'',endDate:latest?.endDate?.slice(0,10)??'',projectId:latest?.projectId??'',
       hiringApprovalReference:'',reason:'',
@@ -47,7 +48,7 @@ export function HrEmploymentRevision({companyId, employeeId, history, language, 
   };
   const change=(key:keyof RevisionFields,value:string)=>{
     if(sending.current||pending||revalidating)return;
-    setDraft(old=>old?{...old,requestId:crypto.randomUUID(),fields:{...old.fields,[key]:value}}:old);
+    setDraft(old=>old?{...old,requestId:crypto.randomUUID(),started:true,fields:{...old.fields,[key]:value}}:old);
   };
   const body=draft?pending??buildEmploymentRevision(draft.fields,draft.version,draft.requestId):null;
   const stale=!!draft&&!pending&&draft.version!==observed;
@@ -70,7 +71,7 @@ export function HrEmploymentRevision({companyId, employeeId, history, language, 
   };
   const locked=busy||!!pending||revalidating||stale;
   const errors=draft?employmentRevisionErrors(draft.fields):{};
-  const feedback=(key:keyof RevisionFields)=>{const error=errors[key];return !locked&&error?{error:true,helperText:validationMessages[language][error]}:{};};
+  const feedback=(key:keyof RevisionFields)=>{const error=visibleFieldError(errors[key],!!draft?.started);return !locked&&error?{error:true,helperText:validationMessages[language][error]}:{};};
   const choices=(key:keyof RevisionFields,label:string,options:string[])=>
     <TextField select fullWidth size="small" label={label} {...feedback(key)} value={draft?.fields[key]??''} disabled={locked} onChange={e=>change(key,e.target.value)}>
       <MenuItem value="" disabled>—</MenuItem>{options.map(value=><MenuItem key={value} value={value}>{value}</MenuItem>)}
