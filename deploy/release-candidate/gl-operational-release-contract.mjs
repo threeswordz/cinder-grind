@@ -3,7 +3,7 @@
 // it grants no permission, activates no rule and authorizes no Production use.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 export const glOperationalMigrationPins=Object.freeze({
  '20261222090000_gl_operational_rule_writer':'a91bde5fdd0551651ad26a1cee3f853a423a6dae',
  '20261222091000_gl_operational_trigger_search_path':'e97d7e417e9e700d629e5d5238f43f1fe82c0e55',
@@ -33,6 +33,10 @@ export function verifyGlOperationalMigrationSource(migrationNames,read=readFileS
  assert.deepEqual([...present].sort(),names,'Partial or duplicate operational GL migration group');
  for(const name of names)assert.equal(blob(read(pathOf(name))),glOperationalMigrationPins[name],'Changed operational GL migration '+name);
  return true;
+}
+// The exact new ledger rows a forward upgrade to this source must add; empty without the layer.
+export function glOperationalUpgradeLayer(migrationNames=readdirSync('apps/api/prisma/migrations'),read=readFileSync){
+ return verifyGlOperationalMigrationSource(migrationNames,read)?names.map(name=>({name,checksum:createHash('sha256').update(read(pathOf(name))).digest('hex')})):[];
 }
 // Accepts `git diff --name-status` rows; returns the exact rows this layer explains.
 export function admittedGlOperationalChanges(changes){
