@@ -28,7 +28,7 @@ export function approvedTimeDiffers(items: readonly ApprovedTime[], input: PayIn
   return items.some(item => {
     const same = items.filter(row => row.date === item.date && row.kind === item.kind), due = same.reduce((sum, row) => sum + row.minutes, 0);
     const entered = input.time.filter(row => row.date === item.date && (kinds[item.kind] as readonly string[]).includes(row.kind)).reduce((sum, row) => sum + row.minutes, 0);
-    // Without recorded actual time any overtime entry is accepted, but it cannot be left out silently.
-    return same.every(row => row.actual) ? entered !== due : entered === 0;
+    // Section 8.2: without recorded actual time HR may enter less than requested; more, or none, needs a reason.
+    return same.every(row => row.actual) ? entered !== due : entered === 0 || entered > due;
   });
 }

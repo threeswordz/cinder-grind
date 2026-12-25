@@ -12,6 +12,6 @@ test('only the latest approved version inside the period counts',()=>{
 test('overtime uses recorded actual time and approved days cannot be dropped silently',()=>{
  const actual=get('OVERTIME',rev(1,'APPROVED',[day('2026-01-06',{requestedMinutes:120,actualMinutes:90})])),asked=get('OVERTIME',rev(1,'APPROVED',[day('2026-01-06',{requestedMinutes:120})]));
  assert.deepEqual([actual[0].minutes,actual[0].actual,asked[0].minutes,asked[0].actual],[90,true,120,false]);
- assert.equal(approvedTimeDiffers(actual,input(['2026-01-06','OT_WORKDAY',90])),false);assert.equal(approvedTimeDiffers(actual,input(['2026-01-06','OT_WORKDAY',120])),true);assert.equal(approvedTimeDiffers(asked,input(['2026-01-06','OT_HOLIDAY',60])),false);assert.equal(approvedTimeDiffers(asked,input()),true);
+ assert.equal(approvedTimeDiffers(actual,input(['2026-01-06','OT_WORKDAY',90])),false);assert.equal(approvedTimeDiffers(actual,input(['2026-01-06','OT_WORKDAY',120])),true);assert.equal(approvedTimeDiffers(asked,input(['2026-01-06','OT_HOLIDAY',60])),false);assert.equal(approvedTimeDiffers(asked,input()),true);assert.equal(approvedTimeDiffers(asked,input(['2026-01-06','OT_WORKDAY',121])),true);
  const leave=get('LEAVE',rev(1,'APPROVED',[day('2026-01-05',{leavePortion:'FULL_DAY'})]));assert.equal(approvedTimeDiffers(leave,input(['2026-01-05','PAID_LEAVE',240],['2026-01-05','UNPAID_LEAVE',240])),false);assert.equal(approvedTimeDiffers(leave,input(['2026-01-05','ABSENT',480])),true);
 });

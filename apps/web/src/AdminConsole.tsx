@@ -31,6 +31,7 @@ import { FinanceWorkspace } from './finance/FinanceWorkspace';
 import { FinanceReportingWorkspace } from './finance/FinanceReportingWorkspace';
 import { PaymentFinanceWorkspace } from './finance/PaymentFinanceWorkspace';
 import { PettyCashWorkspace } from './finance/PettyCashWorkspace';
+import { LeaveRequestWorkspace } from './hr/LeaveRequestWorkspace';
 import { PayrollWorkspace } from './payroll/PayrollWorkspace';
 import { BankReconciliationWorkspace } from './finance/BankReconciliationWorkspace';
 import { PaymentPlanWorkspace } from './finance/PaymentPlanWorkspace';
@@ -68,6 +69,12 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           label: 'HR / Employees',
           permission: 'hr.employment.view',
           content: <HrWorkspace user={user} />,
+        },
+        {
+          key: 'leave-requests',
+          label: 'Leave and Overtime',
+          permission: 'hr.request.view',
+          content: <LeaveRequestWorkspace user={user} />,
         },
         {
           key: 'payroll',
