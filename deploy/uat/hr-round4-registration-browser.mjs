@@ -17,7 +17,10 @@ assert.ok(chrome, 'Actual Chromium required for HR Round 4 registration UI proof
 const temporary = await mkdtemp(path.join(os.tmpdir(), 'erp-hr-round4-registration-browser-'));
 const harness = await readFile(new URL('./hr-round4-registration-browser-fixture.tsx', import.meta.url), 'utf8');
 const vite = await createServer({
-  root, configFile: false, server: { host: '127.0.0.1', port: 0, hmr: false },
+  root, configFile: false,
+  // Prebundle up front: a late dependency discovery reloads the page mid-journey.
+  optimizeDeps: { include: ['react','react-dom','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime','@tanstack/react-query','zod','@mui/material','@emotion/react','@emotion/styled'] },
+  server: { host: '127.0.0.1', port: 0, hmr: false },
   plugins: [{
     name: 'hr-round4-registration-browser-fixture',
     configureServer(server) {
@@ -143,7 +146,7 @@ try {
     socket?.close();
     if(!exited){child.kill('SIGKILL');await closed;}
   }
-  console.log('HR_R4_REGISTRATION_BROWSER_PASS: actual HR registration component, synthetic transport; date fixture event setup; no native HTTP/database or human acceptance claim');
+  console.log('HR_R4_REGISTRATION_BROWSER_PASS: actual HR registration component and HR workspace, synthetic transport; date fixture event setup; no native HTTP/database or human acceptance claim');
 } finally {
   await vite.close();
   await rm(temporary, { recursive: true, force: true });
