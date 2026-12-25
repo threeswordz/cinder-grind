@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {GROUPS, runGroups, verifyEvidence, withIsolatedLanes} from './ci-parallel-rehearsals.mjs';
+import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {basename,join} from 'node:path';
+import {GROUPS, ciIdentity, collectEvidence, entryId, runGroups, selectEntry, verifyEvidence, withIsolatedLanes} from './ci-parallel-rehearsals.mjs';
 
 const SHA = 'a'.repeat(40);
-const ci={provider:'github-actions',runId:'1234',runAttempt:'2',job:'validate'};
+const ci={provider:'github-actions',runId:'1234',runAttempt:'2',job:'rehearse'};
 
 test('inventory retains eight distinct exact historical predecessors in two lanes', () => {
   assert.equal(GROUPS.length, 2);
@@ -60,7 +63,7 @@ test('missing, wrong-source, stale-run or non-PASS evidence fails closed', () =>
   assert.throws(()=>verifyEvidence(GROUPS,'b'.repeat(40),read,ci),/Missing exact predecessor PASS/);
   assert.throws(()=>verifyEvidence(GROUPS,SHA,read,{...ci,runId:'5678'}),/not from this exact GitHub Actions run/);
   assert.throws(()=>verifyEvidence(GROUPS,SHA,read,{...ci,runAttempt:'3'}),/not from this exact GitHub Actions run/);
-  assert.throws(()=>verifyEvidence(GROUPS,SHA,read,{...ci,job:'other'}),/not from this exact GitHub Actions run/);
+  assert.throws(()=>verifyEvidence(GROUPS,SHA,read,{...ci,job:'validate'}),/not from this exact GitHub Actions run/);
   rows.set(first.file,JSON.stringify({releaseCommit:SHA,previousReleaseCommit:first.previous,
     exactCheckout:'PASS',cleanTree:'PASS',freshMigration:'PASS',
     verifiedRecoveryPoint:'PASS',productionPreparation:'PASS',rollbackReadiness:'FAIL',
@@ -90,4 +93,38 @@ test('lane setup, execution or cleanup failure poisons gate and cleans completed
     /Isolated rehearsal lanes failed/);
     assert.deepEqual(cleaned,failure==='prepare'?['lane0']:['lane1','lane0']);
   }
+});
+
+test('each rehearsal job selects exactly one known predecessor',()=>{
+  assert.equal(new Set(GROUPS.flat().map(entryId)).size,8);
+  for(const entry of GROUPS.flat())assert.equal(selectEntry(entryId(entry)),entry);
+  for(const id of [undefined,'','all','v1-0-e-rehearsal','../v1-0-e'])assert.throws(()=>selectEntry(id),/Unknown historical predecessor/);
+});
+
+test('collection accepts exactly eight regular evidence files and never overwrites',()=>{
+  const names=GROUPS.flat().map(entry=>basename(entry.file));
+  const attempt=mutate=>{
+    const directory=mkdtempSync(join(tmpdir(),'erp-ci-collect-'));
+    try{
+      for(const name of names)writeFileSync(join(directory,name),'{}');
+      mutate(directory);
+      const written=[];
+      collectEvidence(directory,GROUPS,(file,data,options)=>{assert.equal(options.flag,'wx');written.push(file);});
+      return written;
+    }finally{rmSync(directory,{recursive:true,force:true});}
+  };
+  assert.deepEqual(attempt(()=>{}).sort(),GROUPS.flat().map(entry=>entry.file).sort());
+  assert.throws(()=>attempt(d=>rmSync(join(d,names[0]))),/inventory mismatch/);
+  assert.throws(()=>attempt(d=>writeFileSync(join(d,'extra.json'),'{}')),/inventory mismatch/);
+  assert.throws(()=>attempt(d=>{rmSync(join(d,names[0]));mkdirSync(join(d,names[0]));}),/not a regular file/);
+  assert.throws(()=>attempt(d=>{for(const name of names)rmSync(join(d,name));}),/inventory mismatch: none/);
+});
+
+test('only the expected GitHub job may rehearse or collect',()=>{
+  const env={GITHUB_ACTIONS:'true',GITHUB_WORKFLOW:'w',GITHUB_WORKFLOW_REF:'r',GITHUB_RUN_ID:'1',GITHUB_RUN_NUMBER:'2',
+    GITHUB_RUN_ATTEMPT:'3',GITHUB_JOB:'rehearse',GITHUB_REPOSITORY:'o/r'};
+  assert.equal(ciIdentity(env,['rehearse']).runAttempt,'3');
+  assert.throws(()=>ciIdentity(env,['validate']),/exact GitHub validate job/);
+  assert.throws(()=>ciIdentity({...env,GITHUB_ACTIONS:'false'},['rehearse']));
+  assert.throws(()=>ciIdentity({...env,GITHUB_RUN_ATTEMPT:''},['rehearse']));
 });

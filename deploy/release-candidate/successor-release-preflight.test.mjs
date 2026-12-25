@@ -763,7 +763,29 @@ assert.equal(xp04GuardWorkflow.split(xp04MigratedAnchor).length,2);
 const xp04RegisteredWorkflow=xp04GuardWorkflow.replace(xp04MigratedAnchor,xp04MigratedAnchor+'          node --test deploy/uat/xp-budget-writer-discovery.test.mjs\n          bash deploy/uat/xp-budget-migrated-native-ci.sh\n');
 const pnlRegistrationAnchor="          node --test deploy/uat/acc-expansion-r7-canonical-read.test.mjs\n";
 assert.equal(xp04RegisteredWorkflow.split(pnlRegistrationAnchor).length,2);
-assert.equal(readFileSync('.github/workflows/validate.yml','utf8'),xp04RegisteredWorkflow.replace(pnlRegistrationAnchor,pnlRegistrationAnchor+"          node --test apps/api/src/accounting/acc08-profit-loss-movements.test.mjs\n          NODE_ENV=test node --test --test-concurrency=1 apps/api/dist/accounting/acc01-http.integration.spec.js\n          node --test apps/web/src/role-ui/acc08-profit-loss-csv.test.mjs\n          node deploy/uat/acc08-movement-browser.mjs\n")
+// #382 moves the eight unchanged rehearsals to their own jobs. Undo exactly that
+// move; everything else in the workflow must still match the reviewed text.
+const isolatedWorkflow=readFileSync('.github/workflows/validate.yml','utf8');
+const cut=(text,from,to)=>{
+  assert.equal(text.split(from).length,2,from);
+  const start=text.indexOf(from),end=text.indexOf(to,start);
+  assert.ok(end>start,to);
+  return text.slice(0,start)+text.slice(end);
+};
+const recoveryDatabaseStep='      - name: Prepare a fresh CI database for authenticated recovery\n';
+const singleJobWorkflow=cut(cut(isolatedWorkflow,'  # A changing draft fails here,','  validate:\n'),
+  '      - name: Require eight successful isolated historical rehearsals\n','      - name: Inventory and audit Markdown')
+  .replace('needs: [integration-plan, integration-check, rehearse]','needs: [integration-plan, integration-check]')
+  .replace(recoveryDatabaseStep,`      - name: Rehearse all eight historical predecessors in two isolated lanes
+        env:
+          RC_NON_PRODUCTION_CONFIRMED: 'YES'
+          RC_ENVIRONMENT: ci
+          RC_POSTGRES_TOOL_MODE: docker
+          RC_BASE_DATABASE_URL: \${{ env.DATABASE_URL }}
+          RC_POSTGRES_SERVICE_ID: \${{ job.services.postgres.id }}
+        run: node deploy/release-candidate/ci-parallel-rehearsals.mjs
+`+recoveryDatabaseStep);
+assert.equal(singleJobWorkflow,xp04RegisteredWorkflow.replace(pnlRegistrationAnchor,pnlRegistrationAnchor+"          node --test apps/api/src/accounting/acc08-profit-loss-movements.test.mjs\n          NODE_ENV=test node --test --test-concurrency=1 apps/api/dist/accounting/acc01-http.integration.spec.js\n          node --test apps/web/src/role-ui/acc08-profit-loss-csv.test.mjs\n          node deploy/uat/acc08-movement-browser.mjs\n")
   // GHSA-jg5c-8mvg-5wph: exactly the two pnpm setup pins move to the patched release.
   .replaceAll('          version: 12.6.0\n','          version: 12.10.1\n')
   // The same advisory affects the action's bundled bootstrap: v6.1.0 runs pnpm 12.3.4, v6.1.1 runs 12.17.0.
@@ -809,7 +831,7 @@ const successorReviewBlobs = {
   'apps/web/src/role-ui/acc08-close-source-regression.test.mjs': '89b708214bb6dd70546e0a149a14918bd2947832',
   'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
   'apps/web/src/accounting/acc08-close-source-r11.test.mjs': '0754bcbb93ba75f37466ad921c89fc73738818cb',
-  '.github/workflows/validate.yml': 'c9e8f05675b1e5bd51e3bd579644a5a8ccdb2ef0',
+  '.github/workflows/validate.yml': '494f30721a7a83fc55b525db416946d0efe9ae62',
   'apps/api/package.json': 'cca86951265fe6a460d89a1e1969a98206b5153e',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
   'apps/api/prisma/schema.prisma': 'd92338bb0ed25f522799d782836b59947faa6e77',
@@ -880,7 +902,7 @@ const successorReviewBlobs = {
   'apps/api/src/subcontracts/subcontracts-certification.service.ts': 'ae18b11720394a1962806cdbaf1dca2add707bb3',
   'apps/web/src/api/finance.ts': '0990afb6d1aaf95dcc216f438206b7a474ef4d1b',
   'apps/web/src/finance/ClientFinanceWorkspace.tsx': '1e12e259fce939057938708b4e9bf8cc110fb990',
-  'deploy/release-candidate/ci-parallel-rehearsals.mjs': 'f2ae44ed0e616be06ab6703245ef3c8fad74d78b',
+  'deploy/release-candidate/ci-parallel-rehearsals.mjs': 'd7b5a01dfc4d461d55630981093e62304acdf20e',
   'deploy/release-candidate/equipment-successor-preflight.test.mjs': 'cbbb2e5856f21050fa722aa149cb210cfe5fd673',
   'deploy/release-candidate/fm02-legacy-preflight.test.mjs': 'bf2b3b63c232a90e785f28d6aac3909b1cc552b4',
   'deploy/release-candidate/fm02-workflow-evidence-preflight.test.mjs': '8fd3b7a3f81f60a9d4d46692da9abf2917067a3a',
@@ -901,7 +923,7 @@ const successorReviewBlobs = {
   'deploy/release-candidate/ss16-release-contract.mjs': '0098ab82a8f36197bf8c2631708414b4b0d35921',
   'deploy/release-candidate/ss16-release-contract.test.mjs': '02c7f57e3af0356e837883662ce8926636fa421b',
   'deploy/release-candidate/successor-release-preflight.mjs': '0c9e4c8cce7b923ea7542a2c21ba3d7f4331f2ba',
-  'deploy/release-candidate/verify-evidence.mjs': 'c1749857921c6e686ddb1e092e7f86c62a6c42f0',
+  'deploy/release-candidate/verify-evidence.mjs': 'd25eef21f8b2ef3083a549033b56a13be8c69827',
   'deploy/release-candidate/xp-billing-release-contract.mjs': '46e6a47884f0fa3e69c75e0240b7cee16e21a9c7',
   'deploy/release-candidate/xp-billing-release-contract.test.mjs': '3c94b6187d10174e63c61f8f11c24de003bb9111',
   'deploy/uat/acc03-billing-r15-callsite-native.test.mjs': 'f2982fdb60d2ffc2038a8d419a9fefb0d6531196',
@@ -952,7 +974,7 @@ const successorReviewBlobs = {
   // Separate pnpm 12.10.1 security upgrade (GHSA-jg5c-8mvg-5wph); toolchain pins only.
   'deploy/release-candidate/ci-main-checks.mjs': 'dfde12bdbb70d8fe1efcb637439d98c811a5bcac',
   'deploy/release-candidate/ci-main-integration.mjs': '7bae43f00415f0be5520f5a13e2f3ef9c1138231',
-  'deploy/release-candidate/ci-routing-contract.test.mjs': '73867af636beaf48f1c8796fb7165d4a83edd7ae',
+  'deploy/release-candidate/ci-routing-contract.test.mjs': '843f96d7e273e180b234d1f43f1a72258d05b802',
   'deploy/uat/README.md': '452b6cee322cb58d16e33ac3e2c7eb0f32aba3bf',
   'deploy/uat/acc02-exact-synthetic-native-ci.sh': '40553c142650fbb66e47880f8d181b3f8264c936',
   'deploy/uat/m6-affected-native-validation-mac.sh': 'ae8b1be7d17308e23818575ff8b752bb177bbf4e',
@@ -963,6 +985,9 @@ const successorReviewBlobs = {
   'pnpm-lock.yaml': 'a357262d0420f2a9ac4431c080820db86503d2a7',
   // Browser menu-animation guard; test fixture only (#382).
   'deploy/uat/payment-r15-create-browser-fixture.tsx': '2aa22fa166340b2c91b3cf495f2bd0fd6685401c',
+  // One runner per historical predecessor (#382).
+  'deploy/release-candidate/ci-parallel-rehearsals.test.mjs': '4d98f141e39622786f82b9c2d0e66f197dfb615c',
+  'deploy/release-candidate/ss16-recovery-witness.mjs': '0e142a9a59ba1c76ccce3bd5bcfcaae6793c35ca',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
