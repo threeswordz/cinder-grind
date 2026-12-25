@@ -1,0 +1,174 @@
+import { useRef, useState } from 'react';
+import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Divider, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { apiRequest } from '../api/client';
+import { requestKeys } from '../finance/payment-cheque-policy';
+import { Payslips, type SlipData } from './Payslips';
+import { amountText, componentLabel, hoursText, lineBody, lineForm, lineLabel, money, problemLabel, rateState, runSteps, stateLabel, timeLabel, transferCsv, type LineInput, type RunState } from './payroll-policy';
+
+type Named = { id: string; displayName: string };
+type Rates = { baseRate: string; position: string; housingFood: string; telephone: string; vehicleCare: string; fundOpeningEmployee: string | null; fundOpeningCompany: string | null };
+type Profile = { id: string; version: number; state: string; effectiveFrom: string; maker: Named; approvedBy: Named | null; closeReason: string | null; rates: Rates };
+type Setting = { id: string; version: number; state: string; effectiveFrom: string; accountantReference: string; maker: Named; closeReason: string | null; values: Record<string, string | string[]> };
+type Employee = { id: string; employeeCode: string; employeeName: string; jobTitle: string | null; basis: 'MONTHLY' | 'DAILY'; profiles: Profile[] };
+type RunHead = { id: string; periodStart: string; periodEnd: string; payDate: string; state: RunState; version: number };
+type Overview = { runs: RunHead[]; settings: Setting[]; employees: Employee[] };
+type RunLine = { employeeId: string; employeeCode: string; employeeName: string; basis?: 'MONTHLY' | 'DAILY'; input: LineInput | null; attendanceMinutes: number | null; problems: string[]; outstanding: string; payments: { paidOn: string; amount: string; reference: string }[];
+  result: { net: string; lines: { code: string; amount: string }[]; warnings: string[] } | null };
+type Run = RunHead & { employees: RunLine[]; totalNet: string; totalOutstanding: string; events: { id: string; action: string; note: string | null; recordedAt: string; actor: Named }[] };
+type User = { id: string; companyId: string; permissions: string[] };
+type Send = (path: string, body: Record<string, unknown>, done?: (id: string) => void) => void;
+
+const shrink = { inputLabel: { shrink: true } }, wrap = { whiteSpace: 'normal' } as const, row = { direction: 'row', spacing: 1, flexWrap: 'wrap', useFlexGap: true, alignItems: 'center' } as const;
+const message = (error: unknown) => error instanceof Error ? error.message : 'The request could not be completed.';
+const thb = (value: string) => 'THB ' + money(value), can = (user: User, right: string) => user.permissions.includes('hr.payroll.' + right);
+
+export function PayrollWorkspace({ user }: { user: User }) {
+  const client = useQueryClient(), keyFor = useRef(requestKeys(() => crypto.randomUUID())), scope = ['payroll', user.companyId, user.id], [picked, setPicked] = useState(''), [runId, setRunId] = useState(''), [tab, setTab] = useState('runs');
+  const companies = useQuery({ queryKey: [...scope, 'companies'], queryFn: () => apiRequest<{ data: { id: string; companyCode: string; companyName: string }[] }>('/hr/payroll/companies', { cache: 'no-store' }) });
+  const companyId = companies.data?.data.some(item => item.id === picked) ? picked : companies.data?.data[0]?.id ?? '', root = '/hr/payroll/companies/' + companyId;
+  const overview = useQuery({ queryKey: [...scope, companyId], enabled: companyId !== '', gcTime: 0, queryFn: () => apiRequest<{ data: Overview }>(root, { cache: 'no-store' }) });
+  const detail = useQuery({ queryKey: [...scope, companyId, runId], enabled: companyId !== '' && runId !== '', gcTime: 0, queryFn: () => apiRequest<{ data: Run }>(root + '/runs/' + runId, { cache: 'no-store' }) });
+  const post = useMutation({ mutationFn: ({ path, body }: { path: string; body: Record<string, unknown>; done?: (id: string) => void }) => apiRequest<{ data: { id: string } }>(root + path, { method: 'POST', body: JSON.stringify({ ...body, requestId: keyFor.current(root + path, body) }) }),
+    onSuccess: (result, { done }) => done?.(result.data.id), onSettled: () => client.invalidateQueries({ queryKey: scope }) });
+  const send: Send = (path, body, done) => post.mutate({ path, body, ...(done ? { done } : {}) }), busy = post.isPending, data = overview.data?.data;
+  if (companies.isPending) return <CircularProgress aria-label="Loading payroll" />;
+  if (companies.isError) return <Alert severity="error" action={<Button onClick={() => void companies.refetch()}>Retry</Button>}>{message(companies.error)}</Alert>;
+  if (!companyId) return <Alert severity="info">You have no payroll access to a company yet.</Alert>;
+  return <Stack spacing={2}>
+    <Typography variant="h5" component="h1">Payroll</Typography>
+    {post.isError ? <Alert severity="error">{message(post.error)} If the outcome is uncertain, send the same details again; it will not be recorded twice.</Alert> : null}
+    {companies.data.data.length > 1 ? <TextField select label="Company" value={companyId} onChange={event => { setPicked(event.target.value); setRunId(''); post.reset(); }}>{companies.data.data.map(item => <MenuItem key={item.id} value={item.id} sx={wrap}>{item.companyCode} · {item.companyName}</MenuItem>)}</TextField> : null}
+    {overview.isError ? <Alert severity="error" action={<Button onClick={() => void overview.refetch()}>Retry</Button>}>{message(overview.error)}</Alert> : null}
+    {runId ? <><Button sx={{ alignSelf: 'flex-start' }} onClick={() => { setRunId(''); post.reset(); }}>Back to all periods</Button>
+      {detail.isPending ? <CircularProgress size={20} aria-label="Loading period" /> : null}{detail.isError ? <Alert severity="error">{message(detail.error)}</Alert> : null}
+      {detail.data && !detail.isError ? <RunView key={runId + ':' + detail.data.data.version} run={detail.data.data} user={user} root={root} busy={busy || detail.isFetching} send={send} /> : null}</> : data ? <>
+      <Stack {...row}>{[['runs', 'Pay periods'], ['rates', 'Pay rates'], ['settings', 'Accountant settings']].map(([key, label]) => <Button key={key} variant={tab === key ? 'contained' : 'outlined'} onClick={() => setTab(key!)}>{label}</Button>)}</Stack>
+      {tab === 'runs' ? <Runs runs={data.runs} user={user} busy={busy} send={send} open={id => { post.reset(); setRunId(id); }} /> : null}
+      {tab === 'rates' ? data.employees.map(item => <RateCard key={item.id + ':' + (item.profiles[0]?.version ?? 0) + (item.profiles[0]?.state ?? '')} employee={item} user={user} busy={busy} send={send} />) : null}
+      {tab === 'settings' ? <Settings key={data.settings[0]?.id ?? 'none'} settings={data.settings} user={user} busy={busy} send={send} /> : null}</> : overview.isPending ? <CircularProgress size={20} aria-label="Loading company payroll" /> : null}
+  </Stack>;
+}
+
+function Runs({ runs, user, busy, send, open }: { runs: RunHead[]; user: User; busy: boolean; send: Send; open: (id: string) => void }) {
+  const [month, setMonth] = useState(''), [half, setHalf] = useState('01');
+  return <>
+    {can(user, 'prepare') ? <Stack {...row}><TextField type="month" label="Month" value={month} slotProps={shrink} onChange={event => setMonth(event.target.value)} />
+      <TextField select label="Days worked" value={half} onChange={event => setHalf(event.target.value)}><MenuItem value="01">1–15, paid on the 20th</MenuItem><MenuItem value="16">16–month end, paid on the 5th</MenuItem></TextField>
+      <Button variant="contained" disabled={busy || !/^\d{4}-\d{2}$/.test(month)} onClick={() => send('/runs', { periodStart: month + '-' + half }, open)}>Start payroll</Button></Stack> : null}
+    {!runs.length ? <Typography color="text.secondary">No payroll yet.</Typography> : null}
+    {runs.map(run => <Card key={run.id} variant="outlined"><CardContent><Stack {...row}><Typography fontWeight={600}>{run.periodStart.slice(0, 10)} to {run.periodEnd.slice(0, 10)}</Typography><Chip size="small" label={stateLabel[run.state]} color={run.state === 'PAID' ? 'success' : 'default'} />
+      <Typography variant="body2">Pay date {run.payDate.slice(0, 10)}</Typography><Button size="small" onClick={() => open(run.id)}>Open {run.periodStart.slice(0, 10)}</Button></Stack></CardContent></Card>)}
+  </>;
+}
+
+const rateFields = [['baseRate', 'Basic pay'], ['position', 'Position allowance'], ['housingFood', 'Housing and food per month'], ['telephone', 'Telephone per month'], ['vehicleCare', 'Vehicle care per month']] as const;
+function Decision({ path, busy, send, approve, label }: { path: string; busy: boolean; send: Send; approve: string; label: string }) {
+  const [reason, setReason] = useState('');
+  return <Stack {...row}><Button variant="contained" disabled={busy} onClick={() => { if (window.confirm(label + '?')) send(path, { decision: approve }); }}>{label}</Button><TextField size="small" label="Reason to reject" value={reason} onChange={event => setReason(event.target.value)} />
+    <Button color="error" disabled={busy || !reason.trim()} onClick={() => send(path, { decision: 'REJECT', reason: reason.trim() })}>Reject</Button></Stack>;
+}
+function RateCard({ employee, user, busy, send }: { employee: Employee; user: User; busy: boolean; send: Send }) {
+  const last = employee.profiles[0], waiting = last && ['SUBMITTED', 'APPROVED'].includes(last.state), [open, setOpen] = useState(false), [from, setFrom] = useState('');
+  const [form, setForm] = useState<Record<string, string>>(() => Object.fromEntries([...rateFields.map(([key]) => [key, last?.rates[key] ?? (key === 'baseRate' ? '' : '0')]), ['fundOpeningEmployee', last?.rates.fundOpeningEmployee ?? ''], ['fundOpeningCompany', last?.rates.fundOpeningCompany ?? '']]));
+  const set = (key: string, value: string) => setForm(old => ({ ...old, [key]: value })), openings = ['fundOpeningEmployee', 'fundOpeningCompany'], ready = from && rateFields.every(([key]) => amountText(form[key]!)) && Number(form.baseRate) > 0 && openings.every(key => !form[key]!.trim() || amountText(form[key]!));
+  return <Card variant="outlined"><CardContent><Stack spacing={1}>
+    <Stack {...row}><Typography fontWeight={600}>{employee.employeeCode} · {employee.employeeName}</Typography><Typography variant="body2">{employee.basis === 'MONTHLY' ? 'Monthly' : 'Daily'}</Typography></Stack>
+    {!last ? <Typography variant="body2" color="text.secondary">No pay rates recorded.</Typography> : null}
+    {employee.profiles.slice(0, 2).map(item => <Typography key={item.id} variant="body2">From {item.effectiveFrom.slice(0, 10)}: {rateFields.filter(([key]) => Number(item.rates[key]) > 0).map(([key, label]) => label + ' ' + money(item.rates[key])).join(' · ')} — {rateState[item.state]}{item.closeReason ? ': ' + item.closeReason : ''}</Typography>)}
+    {last?.state === 'SUBMITTED' && can(user, 'rates') && last.maker.id !== user.id ? <Decision path={'/rates/' + last.id + '/decision'} busy={busy} send={send} approve="APPROVE" label="Approve these rates" /> : null}
+    {last?.state === 'APPROVED' && can(user, 'approve') && last.maker.id !== user.id ? <Decision path={'/rates/' + last.id + '/decision'} busy={busy} send={send} approve="ACKNOWLEDGE" label="Acknowledge these rates" /> : null}
+    {can(user, 'prepare') && !waiting ? open ? <>
+      <TextField required type="date" label="Start date" helperText="The 1st, the 16th or the first working day." value={from} slotProps={shrink} onChange={event => setFrom(event.target.value)} />
+      {rateFields.map(([key, label]) => <TextField key={key} required label={key === 'baseRate' ? employee.basis === 'MONTHLY' ? 'Salary per month (THB)' : 'Wage per day (THB)' : key === 'position' && employee.basis === 'DAILY' ? 'Position allowance per day' : label} value={form[key]} onChange={event => set(key, event.target.value)} />)}
+      <TextField label="Welfare fund before ERP: employee" helperText="Leave blank if it is not known." value={form.fundOpeningEmployee} onChange={event => set('fundOpeningEmployee', event.target.value)} />
+      <TextField label="Welfare fund before ERP: company" value={form.fundOpeningCompany} onChange={event => set('fundOpeningCompany', event.target.value)} />
+      <Button variant="contained" disabled={busy || !ready} onClick={() => send('/employees/' + employee.id + '/rates', { expectedVersion: last?.version ?? 0, effectiveFrom: from, ...Object.fromEntries(rateFields.map(([key]) => [key, form[key]!.trim()])), ...Object.fromEntries(openings.map(key => [key, form[key]!.trim() || null])) })}>Send rates for approval</Button>
+    </> : <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>{last ? 'Change' : 'Enter'} rates for {employee.employeeCode}</Button> : null}
+  </Stack></CardContent></Card>;
+}
+
+const settingFields = [['otWorkday', 'Overtime on a working day, times'], ['workHoliday', 'Work on a holiday, times'], ['otHoliday', 'Overtime on a holiday, times'], ['ssoEmployeePercent', 'Social security: employee %'], ['ssoCompanyPercent', 'Social security: company %'], ['ssoMonthlyCap', 'Social security: monthly limit (THB)'], ['fundEmployeePercent', 'Welfare fund: employee %'], ['fundCompanyPercent', 'Welfare fund: company %']] as const;
+const baseFields = [['ssoComponents', 'Pay counted for social security'], ['fundComponents', 'Pay counted for the welfare fund']] as const;
+function Settings({ settings, user, busy, send }: { settings: Setting[]; user: User; busy: boolean; send: Send }) {
+  const last = settings[0], [open, setOpen] = useState(false), [from, setFrom] = useState(''), [reference, setReference] = useState(''), [form, setForm] = useState<Record<string, string>>(Object.fromEntries(settingFields.map(([key]) => [key, '']))), [parts, setParts] = useState<Record<string, string[]>>({ ssoComponents: [], fundComponents: [] });
+  const ready = /-(01|16)$/.test(from) && reference.trim() && settingFields.every(([key]) => /^\d{1,10}(\.\d{1,4})?$/.test(form[key]!.trim())) && baseFields.every(([key]) => parts[key]!.length);
+  return <>
+    <Alert severity="info">Enter only figures your accountant has confirmed. Payroll cannot be sent for approval without them.</Alert>
+    {settings.map(item => <Card key={item.id} variant="outlined"><CardContent><Stack spacing={1}><Stack {...row}><Typography fontWeight={600}>From {item.effectiveFrom.slice(0, 10)}</Typography><Chip size="small" label={item.state === 'APPROVED' ? 'In use' : rateState[item.state]} /></Stack>
+      <Typography variant="body2">Confirmed by accountant: {item.accountantReference}</Typography>{settingFields.map(([key, label]) => <Typography key={key} variant="body2">{label}: {String(item.values[key])}</Typography>)}
+      {baseFields.map(([key, label]) => <Typography key={key} variant="body2">{label}: {(item.values[key] as string[]).map(code => componentLabel[code]).join(', ')}</Typography>)}
+      {item.state === 'SUBMITTED' && can(user, 'approve') && item.maker.id !== user.id ? <Decision path={'/settings/' + item.id + '/decision'} busy={busy} send={send} approve="APPROVE" label="Approve these settings" /> : null}</Stack></CardContent></Card>)}
+    {can(user, 'prepare') && last?.state !== 'SUBMITTED' ? open ? <Card variant="outlined"><CardContent><Stack spacing={2}>
+      <TextField required type="date" label="Start date" helperText="The 1st or the 16th." value={from} slotProps={shrink} onChange={event => setFrom(event.target.value)} />
+      <TextField required label="Accountant's confirmation (letter, email or date)" value={reference} onChange={event => setReference(event.target.value)} />
+      {settingFields.map(([key, label]) => <TextField key={key} required label={label} value={form[key]} onChange={event => setForm(old => ({ ...old, [key]: event.target.value }))} />)}
+      {baseFields.map(([key, label]) => <TextField key={key} select required label={label} value={parts[key]} slotProps={{ select: { multiple: true } }} onChange={event => setParts(old => ({ ...old, [key]: event.target.value as unknown as string[] }))}>{Object.entries(componentLabel).map(([code, text]) => <MenuItem key={code} value={code}>{text}</MenuItem>)}</TextField>)}
+      <Button variant="contained" disabled={busy || !ready} onClick={() => send('/settings', { expectedVersion: last?.version ?? 0, effectiveFrom: from, accountantReference: reference.trim(), values: { ...Object.fromEntries(settingFields.map(([key]) => [key, form[key]!.trim()])), ...parts } })}>Send settings for approval</Button>
+    </Stack></CardContent></Card> : <Button variant="outlined" sx={{ alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>Enter accountant settings</Button> : null}
+  </>;
+}
+
+function RunView({ run, user, root, busy, send }: { run: Run; user: User; root: string; busy: boolean; send: Send }) {
+  const steps = runSteps(run, user), path = '/runs/' + run.id, base = { expectedVersion: run.version }, [reason, setReason] = useState(''), [stand, setStand] = useState({ reason: '', from: '', through: '' }), [slips, setSlips] = useState<SlipData | null>(null);
+  const ready = run.employees.filter(item => !item.problems.length).length, load = useMutation({ mutationFn: () => apiRequest<{ data: SlipData }>(root + path + '/payslips', { cache: 'no-store' }), onSuccess: result => setSlips(result.data) });
+  const transfer = useMutation({ mutationFn: () => apiRequest<{ data: { payDate: string; rows: Parameters<typeof transferCsv>[0] } }>(root + path + '/transfer-list', { cache: 'no-store' }), onSuccess: ({ data }) => {
+    const url = URL.createObjectURL(new Blob([transferCsv(data.rows)], { type: 'text/csv;charset=utf-8' })), link = document.createElement('a');
+    link.href = url; link.download = 'Salary-transfer-' + data.payDate + '.csv'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } });
+  if (slips) return <Payslips data={slips} close={() => setSlips(null)} />;
+  return <Stack spacing={2}>
+    <Stack {...row}><Typography variant="h6" component="h2">{run.periodStart.slice(0, 10)} to {run.periodEnd.slice(0, 10)}</Typography><Chip size="small" label={stateLabel[run.state]} color={run.state === 'PAID' ? 'success' : 'default'} /></Stack>
+    <Typography>Pay date {run.payDate.slice(0, 10)} · total {thb(run.totalNet)}{['APPROVED', 'PAID'].includes(run.state) ? ' · still to transfer ' + thb(run.totalOutstanding) : ''}</Typography>
+    {run.state === 'DRAFT' ? <Alert severity={steps.review ? 'success' : 'info'}>{ready} of {run.employees.length} people are ready.</Alert> : null}
+    {steps.edit ? <Stack {...row}><Button variant="outlined" disabled={busy} onClick={() => send(path + '/save', { ...base, lines: [] })}>Calculate everyone</Button><Button variant="contained" disabled={busy || !steps.review} onClick={() => { if (window.confirm('Send this payroll for approval?')) send(path + '/review', base); }}>Send for approval</Button></Stack> : null}
+    {steps.approve ? <Stack spacing={1}>{steps.standIn ? <><Alert severity="warning">You prepared this payroll. Record why and when you are standing in for HR.</Alert><TextField required label="Reason for standing in" value={stand.reason} onChange={event => setStand({ ...stand, reason: event.target.value })} />
+      <Stack {...row}><TextField required type="date" label="Standing in from" value={stand.from} slotProps={shrink} onChange={event => setStand({ ...stand, from: event.target.value })} /><TextField required type="date" label="Standing in until" value={stand.through} slotProps={shrink} onChange={event => setStand({ ...stand, through: event.target.value })} /></Stack></> : null}
+      <Button variant="contained" sx={{ alignSelf: 'flex-start' }} disabled={busy || steps.standIn && !(stand.reason.trim() && stand.from && stand.through >= stand.from)} onClick={() => { if (window.confirm('Approve this payroll for ' + thb(run.totalNet) + '?')) send(path + '/approve', { ...base, ...(steps.standIn ? { substitution: { ...stand, reason: stand.reason.trim() } } : {}) }); }}>Approve payroll</Button></Stack> : null}
+    {steps.giveBack ? <Stack {...row}><TextField size="small" label="Reason to return" value={reason} onChange={event => setReason(event.target.value)} /><Button color="error" disabled={busy || !reason.trim()} onClick={() => send(path + '/return', { ...base, reason: reason.trim() })}>Return for correction</Button></Stack> : null}
+    <Stack {...row}>{steps.transfer ? <Button variant="outlined" disabled={transfer.isPending} onClick={() => transfer.mutate()}>Download transfer list</Button> : null}{steps.slips ? <Button variant="outlined" disabled={load.isPending} onClick={() => load.mutate()}>Payslips</Button> : null}</Stack>
+    {[load, transfer].map((item, i) => item.isError ? <Alert key={i} severity="error">{message(item.error)}</Alert> : null)}
+    {steps.pay ? <Pay run={run} busy={busy} send={send} /> : null}
+    {run.employees.map(item => <Person key={item.employeeId} item={item} run={run} edit={steps.edit} busy={busy} send={send} />)}
+    <Divider />{run.events.map(event => <Typography key={event.id} variant="caption" color="text.secondary">{new Date(event.recordedAt).toLocaleString()} · {event.action.toLowerCase()} · {event.actor.displayName}{event.note ? ' · ' + event.note : ''}</Typography>)}
+  </Stack>;
+}
+
+function Pay({ run, busy, send }: { run: Run; busy: boolean; send: Send }) {
+  const open = run.employees.filter(item => Number(item.outstanding) > 0), [who, setWho] = useState('ALL'), [amount, setAmount] = useState(''), [paidOn, setPaidOn] = useState(''), [reference, setReference] = useState(''), one = open.find(item => item.employeeId === who);
+  const payments = (one ? [one] : open).map(item => ({ employeeId: item.employeeId, amount: one ? amount.trim() : item.outstanding, paidOn, reference: reference.trim() }));
+  return <Card variant="outlined"><CardContent><Stack spacing={2}><Typography variant="subtitle1" component="h3">Record salary transfers</Typography>
+    <TextField select label="Paid to" value={who} onChange={event => { setWho(event.target.value); setAmount(open.find(item => item.employeeId === event.target.value)?.outstanding ?? ''); }}><MenuItem value="ALL">Everyone still unpaid ({open.length})</MenuItem>{open.map(item => <MenuItem key={item.employeeId} value={item.employeeId} sx={wrap}>{item.employeeCode} · {item.employeeName} · {thb(item.outstanding)}</MenuItem>)}</TextField>
+    {one ? <TextField required label="Amount transferred (THB)" value={amount} onChange={event => setAmount(event.target.value)} /> : null}
+    <TextField required type="date" label="Transfer date" value={paidOn} slotProps={shrink} onChange={event => setPaidOn(event.target.value)} /><TextField required label="Bank transfer reference" value={reference} onChange={event => setReference(event.target.value)} />
+    <Button variant="contained" disabled={busy || !paidOn || !reference.trim() || !open.length || Boolean(one) && !amountText(amount)} onClick={() => { if (window.confirm('Record these transfers as completed?')) send('/runs/' + run.id + '/pay', { expectedVersion: run.version, payments }); }}>Record transfers</Button>
+  </Stack></CardContent></Card>;
+}
+
+function Person({ item, run, edit, busy, send }: { item: RunLine; run: Run; edit: boolean; busy: boolean; send: Send }) {
+  const [open, setOpen] = useState(false), [form, setForm] = useState(() => lineForm(item.input, item.attendanceMinutes)), daily = item.basis === 'DAILY', body = lineBody(form, daily), set = (change: Partial<typeof form>) => setForm(old => ({ ...old, ...change }));
+  const canEdit = edit && !item.problems.some(code => code === 'RATES_NOT_APPROVED' || code === 'NOT_EMPLOYED');
+  return <Card variant="outlined"><CardContent><Stack spacing={1}>
+    <Stack {...row}><Typography fontWeight={600}>{item.employeeCode} · {item.employeeName}</Typography>{item.result ? <Typography>Net {thb(item.result.net)}</Typography> : null}</Stack>
+    {item.problems.map(code => <Typography key={code} variant="body2" color="error">{problemLabel[code] ?? code}</Typography>)}{item.result?.warnings.map(code => <Typography key={code} variant="body2" color="warning.main">{problemLabel[code] ?? code}</Typography>)}
+    {item.result?.lines.map((line, i) => <Box key={i} sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}><Typography variant="body2">{lineLabel[line.code] ?? line.code}</Typography><Typography variant="body2">{money(line.amount)}</Typography></Box>)}
+    {item.payments.map((pay, i) => <Typography key={i} variant="body2">Transferred {thb(pay.amount)} on {pay.paidOn} · {pay.reference}</Typography>)}
+    {canEdit && !open ? <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>Edit {item.employeeCode}</Button> : null}
+    {canEdit && open ? <Stack spacing={2}>
+      {daily ? <><TextField label="Hours worked in this period" helperText={item.attendanceMinutes === null ? 'No submitted attendance. Example: 80 or 80:30' : 'Submitted attendance: ' + hoursText(item.attendanceMinutes)} value={form.hours} onChange={event => set({ hours: event.target.value })} />
+        <TextField label="Why the hours differ from attendance" value={form.timeNote} onChange={event => set({ timeNote: event.target.value })} /></> : null}
+      {form.time.map((entry, i) => { const change = (part: Partial<typeof entry>) => set({ time: form.time.map((old, at) => at === i ? { ...old, ...part } : old) }); return <Stack key={i} {...row}>
+        <TextField select sx={{ minWidth: 200 }} label={'Item ' + (i + 1)} value={entry.kind} onChange={event => change({ kind: event.target.value })}>{Object.entries(timeLabel).map(([code, label]) => <MenuItem key={code} value={code}>{label}</MenuItem>)}</TextField>
+        <TextField type="date" label={'Date ' + (i + 1)} value={entry.date} slotProps={{ ...shrink, htmlInput: { min: run.periodStart.slice(0, 10), max: run.periodEnd.slice(0, 10) } }} onChange={event => change({ date: event.target.value })} /><TextField label={'Minutes ' + (i + 1)} value={entry.minutes} onChange={event => change({ minutes: event.target.value.trim() })} />
+        <Button color="error" onClick={() => set({ time: form.time.filter((_, at) => at !== i) })}>Remove item {i + 1}</Button></Stack>; })}
+      <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => set({ time: [...form.time, { date: '', kind: '', minutes: '' }] })}>Add absence, leave, lateness or overtime</Button>
+      <TextField label="Withholding tax (THB)" helperText="Use the accountant's figure. Enter 0 if there is none." value={form.tax} onChange={event => set({ tax: event.target.value })} />
+      {item.problems.includes('FIRST_HALF_SSO_UNKNOWN') || form.priorEmployee ? <Stack {...row}><TextField label="Social security already taken: employee" value={form.priorEmployee} onChange={event => set({ priorEmployee: event.target.value })} /><TextField label="Social security already paid: company" value={form.priorCompany} onChange={event => set({ priorCompany: event.target.value })} /></Stack> : null}
+      {form.adjustments.map((entry, i) => { const change = (part: Partial<typeof entry>) => set({ adjustments: form.adjustments.map((old, at) => at === i ? { ...old, ...part } : old) }); return <Stack key={i} {...row}><TextField label={'Adjustment ' + (i + 1) + ' (minus to deduct)'} value={entry.amount} onChange={event => change({ amount: event.target.value })} />
+        <TextField label={'Reason ' + (i + 1)} value={entry.note} onChange={event => change({ note: event.target.value })} /><Button color="error" onClick={() => set({ adjustments: form.adjustments.filter((_, at) => at !== i) })}>Remove adjustment {i + 1}</Button></Stack>; })}
+      <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => set({ adjustments: [...form.adjustments, { amount: '', note: '' }] })}>Add adjustment</Button>
+      <Button variant="contained" disabled={busy || !body} onClick={() => { if (body) send('/runs/' + run.id + '/save', { expectedVersion: run.version, lines: [{ employeeId: item.employeeId, ...body }] }); }}>Save {item.employeeCode}</Button>
+    </Stack> : null}
+  </Stack></CardContent></Card>;
+}

@@ -31,6 +31,7 @@ import { FinanceWorkspace } from './finance/FinanceWorkspace';
 import { FinanceReportingWorkspace } from './finance/FinanceReportingWorkspace';
 import { PaymentFinanceWorkspace } from './finance/PaymentFinanceWorkspace';
 import { PettyCashWorkspace } from './finance/PettyCashWorkspace';
+import { PayrollWorkspace } from './payroll/PayrollWorkspace';
 import { BankReconciliationWorkspace } from './finance/BankReconciliationWorkspace';
 import { SupplierAdvanceWorkspace } from './finance/SupplierAdvanceWorkspace';
 import { RetentionFinanceWorkspace } from './finance/RetentionFinanceWorkspace';
@@ -65,6 +66,12 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           label: 'HR / Employees',
           permission: 'hr.employment.view',
           content: <HrWorkspace user={user} />,
+        },
+        {
+          key: 'payroll',
+          label: 'Payroll',
+          permission: 'hr.payroll.view',
+          content: <PayrollWorkspace user={user} />,
         },
         {
           key: 'management',

@@ -8,6 +8,8 @@ datasource db {
 }
 
 model Company {
+  payrollSettings HrPayrollSetting[]
+  payrollRuns HrPayrollRun[]
   bankReconciliations BankReconciliation[]
   xpAuthorityEpoch XpCompanyAuthorityEpoch?
   hrAttendanceBatches HrAttendanceBatch[]
@@ -243,6 +245,9 @@ model Employee {
   receivedMaterialRequestReceipts MaterialRequestReceipt[] @relation("MaterialRequestRecipient")
   issuedMaterialRequestReceipts MaterialRequestReceipt[] @relation("MaterialRequestIssuer")
   hrEmployment HrEmployment?
+  hrPayProfiles HrPayProfile[]
+  hrPayrollLines HrPayrollLine[]
+  hrPayrollPayments HrPayrollPayment[]
   hrPayrollAllowanceSources HrPayrollAllowanceSource[]
   hrPrivateRevisions HrPrivateRevision[]
   hrDocumentAttachments HrDocumentAttachment[]
@@ -272,6 +277,12 @@ model Employee {
 
 model User {
   requestedAdvances SupplierAdvance[] @relation("AdvanceRequester")
+  madePayProfiles HrPayProfile[] @relation("PayProfileMaker")
+  approvedPayProfiles HrPayProfile[] @relation("PayProfileApprover")
+  acknowledgedPayProfiles HrPayProfile[] @relation("PayProfileAcknowledger")
+  madePayrollSettings HrPayrollSetting[] @relation("PayrollSettingMaker")
+  approvedPayrollSettings HrPayrollSetting[] @relation("PayrollSettingApprover")
+  payrollEvents HrPayrollEvent[] @relation("PayrollActor")
   preparedBankReconciliations BankReconciliation[] @relation("BankPreparer")
   checkedBankReconciliations BankReconciliation[] @relation("BankChecker")
   bankReconciliationEvents BankReconciliationEvent[] @relation("BankActor")
@@ -3830,6 +3841,121 @@ model HrPayrollAllowanceSource {
   @@unique([companyId, employeeId, earnedMonth, version], map: "hr_allowance_month_version_key")
   @@index([companyId, employeeId, scheduledPayDate], map: "hr_allowance_pay_date_idx")
   @@map("hr_payroll_allowance_sources")
+}
+
+// KOH-05/08: private pay data is encrypted; states and dates stay readable.
+model HrPayProfile {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  version Int
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  state String @default("SUBMITTED") @db.VarChar(20)
+  ciphertext String @db.Text
+  makerUserId String @map("maker_user_id") @db.Uuid
+  approvedByUserId String? @map("approved_by_user_id") @db.Uuid
+  acknowledgedByUserId String? @map("acknowledged_by_user_id") @db.Uuid
+  closeReason String? @map("close_reason") @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  maker User @relation("PayProfileMaker", fields: [makerUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy User? @relation("PayProfileApprover", fields: [approvedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  acknowledgedBy User? @relation("PayProfileAcknowledger", fields: [acknowledgedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([employeeId, version])
+  @@index([companyId, state])
+  @@map("hr_pay_profiles")
+}
+
+model HrPayrollSetting {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  version Int
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  accountantReference String @map("accountant_reference") @db.VarChar(500)
+  values Json
+  state String @default("SUBMITTED") @db.VarChar(20)
+  makerUserId String @map("maker_user_id") @db.Uuid
+  approvedByUserId String? @map("approved_by_user_id") @db.Uuid
+  closeReason String? @map("close_reason") @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  maker User @relation("PayrollSettingMaker", fields: [makerUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy User? @relation("PayrollSettingApprover", fields: [approvedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, version])
+  @@map("hr_payroll_settings")
+}
+
+model HrPayrollRun {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  periodStart DateTime @map("period_start") @db.Date
+  periodEnd DateTime @map("period_end") @db.Date
+  payDate DateTime @map("pay_date") @db.Date
+  state String @default("DRAFT") @db.VarChar(20)
+  version Int @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lines HrPayrollLine[]
+  payments HrPayrollPayment[]
+  events HrPayrollEvent[]
+  @@unique([companyId, id])
+  @@unique([companyId, periodStart])
+  @@map("hr_payroll_runs")
+}
+
+// Append-only: each save adds the next version of one person's line.
+model HrPayrollLine {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  runId String @map("run_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  version Int
+  runVersion Int @map("run_version")
+  ciphertext String @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  run HrPayrollRun @relation(fields: [companyId, runId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([runId, employeeId, version])
+  @@map("hr_payroll_lines")
+}
+
+model HrPayrollPayment {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  runId String @map("run_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  version Int
+  runVersion Int @map("run_version")
+  paidOn DateTime @map("paid_on") @db.Date
+  ciphertext String @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  run HrPayrollRun @relation(fields: [companyId, runId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([runId, employeeId, version])
+  @@map("hr_payroll_payments")
+}
+
+model HrPayrollEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  runId String @map("run_id") @db.Uuid
+  version Int
+  actorUserId String @map("actor_user_id") @db.Uuid
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  note String? @db.Text
+  // Nancy preparing and approving while HR is on leave.
+  substituteFrom DateTime? @map("substitute_from") @db.Date
+  substituteThrough DateTime? @map("substitute_through") @db.Date
+  lineIds Json? @map("line_ids")
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  run HrPayrollRun @relation(fields: [companyId, runId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("PayrollActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([runId, version])
+  @@map("hr_payroll_events")
 }
 
 model HrPrivateRevision {

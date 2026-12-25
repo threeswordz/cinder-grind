@@ -1,0 +1,49 @@
+export type RunState = 'DRAFT' | 'REVIEWED' | 'APPROVED' | 'PAID';
+export type TimeRow = { date: string; kind: string; minutes: string };
+export type LineForm = { hours: string; timeNote: string; time: TimeRow[]; tax: string; priorEmployee: string; priorCompany: string; adjustments: { amount: string; note: string }[] };
+export type LineInput = { workedMinutes: number | null; timeNote: string | null; time: { date: string; kind: string; minutes: number }[]; tax: string | null; priorSso: { employee: string; company: string } | null; adjustments: { amount: string; note: string }[] };
+export const stateLabel: Readonly<Record<RunState, string>> = { DRAFT: 'Being prepared', REVIEWED: 'Waiting for approval', APPROVED: 'Approved, to be transferred', PAID: 'Paid' };
+export const rateState: Readonly<Record<string, string>> = { SUBMITTED: 'Waiting for approval', APPROVED: 'Waiting for finance to acknowledge', ACKNOWLEDGED: 'In use', REJECTED: 'Rejected' };
+export const timeLabel: Readonly<Record<string, string>> = { ABSENT: 'Absent', UNPAID_LEAVE: 'Unpaid leave', PAID_LEAVE: 'Paid leave', LATE: 'Late', OT_WORKDAY: 'Overtime, working day', WORK_HOLIDAY: 'Work on a holiday', OT_HOLIDAY: 'Overtime on a holiday' };
+export const componentLabel: Readonly<Record<string, string>> = { BASE: 'Basic pay', POSITION: 'Position allowance', HOUSING_FOOD: 'Housing and food', TELEPHONE: 'Telephone', VEHICLE_CARE: 'Vehicle care', OT: 'Overtime' };
+export const lineLabel: Readonly<Record<string, string>> = { ...componentLabel, ...timeLabel, SSO: 'Social security', FUND: 'Employee welfare fund', TAX: 'Withholding tax', ADJUSTMENT: 'Adjustment' };
+export const problemLabel: Readonly<Record<string, string>> = { RATES_NOT_APPROVED: 'Pay rates are not approved yet', NOT_PREPARED: 'Not calculated yet', OUT_OF_DATE: 'Records changed; calculate again', NOT_EMPLOYED: 'Not employed in this period',
+  WORKED_TIME_MISSING: 'Enter hours worked', TIME_NOTE_MISSING: 'Hours differ from attendance; add a note', SETTINGS_NOT_APPROVED: 'Accountant settings are not approved yet', FIRST_HALF_SSO_UNKNOWN: 'Social security for days 1–15 is not known yet',
+  TAX_MISSING: 'Enter withholding tax, even if it is 0', NEGATIVE_NET: 'Net pay is below zero', PARTIAL_PERIOD_ALLOWANCES: 'Worked part of the period; check the allowances' };
+/** Thai payslip wording. */
+export const thaiLine: Readonly<Record<string, string>> = { BASE: 'เงินเดือน/ค่าแรง', POSITION: 'ค่าตำแหน่ง', HOUSING_FOOD: 'ค่าที่พัก–ค่าอาหาร', TELEPHONE: 'ค่าโทรศัพท์', VEHICLE_CARE: 'ค่าดูแลรถ', PAID_LEAVE: 'ค่าแรงวันลาที่ได้รับค่าจ้าง',
+  ABSENT: 'หักขาดงาน/ลาไม่รับค่าจ้าง', LATE: 'หักมาสาย', OT_WORKDAY: 'โอทีวันทำงาน', WORK_HOLIDAY: 'ค่าทำงานวันหยุด', OT_HOLIDAY: 'โอทีวันหยุด', SSO: 'ประกันสังคม', FUND: 'กองทุนสงเคราะห์ลูกจ้าง', TAX: 'ภาษีหัก ณ ที่จ่าย', ADJUSTMENT: 'รายการปรับ' };
+export const money = (value: string) => { const [whole, part = ''] = value.replace('-', '').split('.'); return (value.startsWith('-') ? '-' : '') + whole!.replace(/\B(?=(\d{3})+$)/g, ',') + '.' + part.padEnd(2, '0'); };
+export const amountText = (value: string, signed = false) => (signed ? /^-?\d{1,10}(\.\d{1,2})?$/ : /^\d{1,10}(\.\d{1,2})?$/).test(value.trim());
+export const hoursText = (minutes: number) => Math.floor(minutes / 60) + (minutes % 60 ? ' h ' + minutes % 60 + ' min' : ' h');
+/** 80 or 80:30 hours as whole minutes. */
+export function hoursToMinutes(text: string): number | null {
+  const match = /^(\d{1,3})(?::([0-5]\d))?$/.exec(text.trim());
+  return match ? Number(match[1]) * 60 + Number(match[2] ?? 0) : null;
+}
+export function lineForm(input: LineInput | null, attendanceMinutes: number | null): LineForm {
+  const worked = input ? input.workedMinutes : attendanceMinutes;
+  return { hours: worked === null ? '' : Math.floor(worked / 60) + ':' + String(worked % 60).padStart(2, '0'), timeNote: input?.timeNote ?? '', time: input?.time.map(row => ({ ...row, minutes: String(row.minutes) })) ?? [], tax: input?.tax ?? '',
+    priorEmployee: input?.priorSso?.employee ?? '', priorCompany: input?.priorSso?.company ?? '', adjustments: input?.adjustments.map(row => ({ ...row })) ?? [] };
+}
+/** Null while something typed is incomplete. Blank tax stays unknown; it is never sent as zero. */
+export function lineBody(form: LineForm, daily: boolean): LineInput | null {
+  const worked = daily && form.hours.trim() ? hoursToMinutes(form.hours) : null, prior = form.priorEmployee.trim() || form.priorCompany.trim();
+  if (daily && form.hours.trim() && worked === null || form.tax.trim() && !amountText(form.tax) || prior && !(amountText(form.priorEmployee) && amountText(form.priorCompany))) return null;
+  if (form.time.some(row => !row.date || !row.kind || !/^[1-9]\d{0,3}$/.test(row.minutes)) || form.adjustments.some(row => !amountText(row.amount, true) || Number(row.amount) === 0 || !row.note.trim())) return null;
+  return { workedMinutes: worked, timeNote: form.timeNote.trim() || null, time: form.time.map(row => ({ ...row, minutes: Number(row.minutes) })), tax: form.tax.trim() || null,
+    priorSso: prior ? { employee: form.priorEmployee.trim(), company: form.priorCompany.trim() } : null, adjustments: form.adjustments.map(row => ({ amount: row.amount.trim(), note: row.note.trim() })) };
+}
+type Event = { action: string; actor: { id: string } };
+// Display only; the server applies the same rules again.
+export function runSteps(run: { state: RunState; events: readonly Event[]; employees: readonly { problems: readonly string[]; payments: readonly unknown[] }[] }, user: { id: string; permissions: readonly string[] }) {
+  const can = (name: string) => user.permissions.includes('hr.payroll.' + name), draft = run.state === 'DRAFT' && can('prepare'), reviewed = run.state === 'REVIEWED' && can('approve'), approved = run.state === 'APPROVED' && can('approve');
+  return { edit: draft, review: draft && run.employees.length > 0 && run.employees.every(row => !row.problems.length), approve: reviewed, standIn: reviewed && run.events.some(e => ['START', 'SAVE', 'REVIEW'].includes(e.action) && e.actor.id === user.id),
+    giveBack: reviewed || approved && !run.employees.some(row => row.payments.length), pay: approved, transfer: ['APPROVED', 'PAID'].includes(run.state) && can('transfer'), slips: ['APPROVED', 'PAID'].includes(run.state) };
+}
+/** Spreadsheet-safe transfer list: text cells cannot start a formula and account numbers keep leading zeros. */
+export function transferCsv(rows: readonly { employeeCode: string; employeeName: string; bankName: string | null; accountNumber: string | null; accountHolder: string | null; amount: string }[]) {
+  const cell = (value: string | null) => '"' + (/^[=+\-@\t\r]/.test(value ?? '') ? "'" : '') + (value ?? '').replace(/"/g, '""') + '"';
+  return '\uFEFF' + [['Employee code', 'Name', 'Bank', 'Account number', 'Account holder', 'Amount THB'].map(cell).join(','), ...rows.map(row => [cell(row.employeeCode), cell(row.employeeName), cell(row.bankName),
+    '"=""' + (row.accountNumber ?? '').replace(/[^0-9-]/g, '') + '"""', cell(row.accountHolder), row.amount].join(','))].join('\r\n');
+}
