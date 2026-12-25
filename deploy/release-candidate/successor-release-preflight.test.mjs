@@ -790,6 +790,8 @@ assert.equal(singleJobWorkflow,xp04RegisteredWorkflow.replace(pnlRegistrationAnc
   .replaceAll('          version: 12.6.0\n','          version: 12.10.1\n')
   // The same advisory affects the action's bundled bootstrap: v6.1.0 runs pnpm 12.3.4, v6.1.1 runs 12.17.0.
   .replaceAll('ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0','73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1')
+  // #468: exactly one added line runs the HR registration journeys after the HR1-A browser test.
+  .replace('          node deploy/uat/hr1a-employee-browser.mjs\n','          node deploy/uat/hr1a-employee-browser.mjs\n          node deploy/uat/hr-round4-registration-browser.mjs\n')
   .replaceAll('ea17c68df8912ef543352723c149a84f56e3d413','73e46992e05b19abd31f2f3c20e0e7370d762115'));
 const taxBindingRegistration='d63ba448aedf3a555d286b7f2fe745dbc6a1744f';
 assert.deepEqual(git('diff','--no-renames','--name-only',taxBindingSource,taxBindingRegistration,'--',...b4Paths).split('\n').filter(Boolean),['.github/workflows/validate.yml']);
@@ -829,25 +831,27 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 
 const successorReviewBlobs = {
   // HR-01 registration/directory usability and role home shortcuts (#414).
-  'apps/web/src/hr/HrCreateEmployee.tsx': 'b1ac311a48d168433edd90f6bc4ff385686e98fc',
+  'apps/web/src/hr/HrCreateEmployee.tsx': '0bcd3e913d799062fca351114d397e2d96d7867b',
   'apps/web/src/hr/HrEmploymentRevision.tsx': '9c18e5c4dc9e73dcc57cfdaf110e3973c5555e5e',
-  'apps/web/src/hr/HrWorkspace.tsx': 'd5eec91cb2741c2af08bea848088b5941a3d136b',
+  'apps/web/src/hr/HrWorkspace.tsx': '0a862112e3ef3c890fa2f4282fdfdc613815a3da',
+  'apps/web/src/hr/hr-registration-lock.test.mjs': 'b08ed3890c8f90553a7252f9bdff940681d9ee40',
+  'apps/web/src/hr/hr-registration-lock.ts': '243ee8d5f97da0583b11d107e559fa5e03e5fd89',
   'apps/web/src/hr/hr-employee-registration-validation.test.mjs': '8f3173a03238ee6cc8b990430fb49919cf8a472f',
   'apps/web/src/hr/hr-employee-registration.test.mjs': '9977baad2f76b28508ba089e107366703cfc9639',
   'apps/web/src/hr/hr-employee-registration.ts': 'effb3d9aa3edafba8bd15dc217555baf5cdfb17a',
-  'apps/web/src/hr/hr-employment-revision-draft.test.mjs': '818ac9b757fb7d9e5c002e779d50e17338dd2f7c',
-  'apps/web/src/hr/hr-employment-revision-draft.ts': '37d50e247483f61ce5c3c5abe7e0694af4dc5df3',
+  'apps/web/src/hr/hr-employment-revision-draft.test.mjs': 'bada64d45fb4d9b6303fee31235f157b73d431c3',
+  'apps/web/src/hr/hr-employment-revision-draft.ts': '262aed4488369eb323f8800a79e03d83ac2c01c4',
   'apps/web/src/hr/hr-ui-policy.ts': 'd13592255e78ee38b8080b732442688e6628293b',
   'apps/web/src/role-ui/RoleWorkspaceShell.tsx': '709e15b929be27668a30d279460d0f8a85e64d45',
-  'apps/web/src/role-ui/hr-workspace-policy.test.mjs': '3e5cbcb66738b72c39adeb050502f8f3c14c120b',
+  'apps/web/src/role-ui/hr-workspace-policy.test.mjs': 'd929e5a0819d752a7ba770730a79c8692fbcf0d2',
   'apps/web/src/role-ui/role-workspace-i18n.ts': '49b1de6e0cb94008a8b98d323e6b21b171d7b2c0',
   'apps/web/src/role-ui/role-workspace-shell.test.mjs': '2bb37ed7a0d4b069e31437f8f2afed471fb824c3',
-  'deploy/uat/hr-round4-registration-browser-fixture.tsx': '9d3e9a28fe5897a10692b6648f8278cb76e101a5',
-  'deploy/uat/hr-round4-registration-browser.mjs': 'baa6b97c4901e4c4468a0041a26138dad0e4a1c3',
+  'deploy/uat/hr-round4-registration-browser-fixture.tsx': '81bffe6c5a7a0d80a02cce05d074c01a9d03b46e',
+  'deploy/uat/hr-round4-registration-browser.mjs': '486152114a9ae9b05e68e3c7b4e34a3126799b65',
   'apps/web/src/role-ui/acc08-close-source-regression.test.mjs': '89b708214bb6dd70546e0a149a14918bd2947832',
   'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
   'apps/web/src/accounting/acc08-close-source-r11.test.mjs': '0754bcbb93ba75f37466ad921c89fc73738818cb',
-  '.github/workflows/validate.yml': '494f30721a7a83fc55b525db416946d0efe9ae62',
+  '.github/workflows/validate.yml': 'c385fbc6da0a167de3a09b410c2a34c13eb966b8',
   'apps/api/package.json': 'cca86951265fe6a460d89a1e1969a98206b5153e',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
   'apps/api/prisma/schema.prisma': 'd92338bb0ed25f522799d782836b59947faa6e77',
