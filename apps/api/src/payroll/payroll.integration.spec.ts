@@ -100,6 +100,7 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
     await step('save', koh, { lines: [line(worker, { workedMinutes: 4800, timeNote: 'Paper time sheet' })] });
     await step('approve', nancy, {}, 409);
     await call('/runs/' + run.id + '/transfer-list', porn, undefined, 409);
+    await call('/runs/' + run.id + '/summary', koh, undefined, 409);
     await step('review', koh);
 
     // Return, correct, approve by another person; the approved lines are fixed.
@@ -111,6 +112,17 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
     await step('save', koh, { lines: [] }, 409);
     await call('/runs/' + run.id + '/transfer-list', nancy, undefined, 403);
     const list = await call('/runs/' + run.id + '/transfer-list', porn);
+    // Office attendance goes to the office; people without recorded time are shown separately, and nothing is lost.
+    await db.$transaction(async tx => {
+      const batch = await tx.hrAttendanceBatch.create({ data: { companyId: company.id, projectId: null, scopeKey: 'OFFICE', periodStart: new Date('2026-01-01') } });
+      const revision = await tx.hrAttendanceRevision.create({ data: { companyId: company.id, batchId: batch.id, version: 1, state: 'SUBMITTED', action: 'OFFICE_SAVE', reason: 'Synthetic', actorUserId: koh.user.id } });
+      const pin = await tx.hrEmploymentRevision.findFirstOrThrow({ where: { employment: { employeeId: office } } });
+      await tx.hrAttendanceLine.create({ data: { companyId: company.id, revisionId: revision.id, employeeId: office, employmentRevisionId: pin.id, workDate: new Date('2026-01-05'), startMinute: 480, endMinute: 960, workType: 'Synthetic' } });
+      await tx.hrAttendanceBatch.update({ where: { id: batch.id }, data: { currentVersion: 1 } });
+    });
+    const cost = await call('/runs/' + run.id + '/summary', koh);
+    assert.deepEqual([cost.projects.map((p: any) => [p.label, p.minutes]), cost.rows.length], [[['No time recorded', 0], ['Office', 480]], 2]);
+    assert.equal(cost.projects.reduce((sum: number, p: any) => sum + Math.round(Number(p.amount) * 100), 0), Math.round(Number(cost.total) * 100));
     assert.deepEqual([list.payDate, list.total, list.rows.map((x: any) => [x.employeeCode, x.accountNumber, x.amount])], ['2026-01-20', '18447.50', [['T1', '1234567890', '14187.50'], ['T2', '1234567890', '4260.00']]]);
     const slips = await call('/runs/' + run.id + '/payslips', koh);
     assert.deepEqual([slips.slips[0].fileName, slips.slips[0].accountNumber, slips.slips[0].result.fund], ['Slip-260120-T1-นาย ทดสอบ T1', '••••••7890', { employee: '250.00', company: '500.00', total: '750.00', complete: true }]);

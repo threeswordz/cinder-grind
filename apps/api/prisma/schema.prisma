@@ -3250,6 +3250,7 @@ model EmployeeReimbursementEvent {
   recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
   reimbursement EmployeeReimbursement @relation(fields: [companyId, projectId, reimbursementId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
   actor User @relation("ReimbursementActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  bankMatch BankStatementReimbursement?
   @@unique([companyId, actorUserId, requestKey])
   @@unique([reimbursementId, version])
   @@map("employee_reimbursement_events")
@@ -3424,6 +3425,7 @@ model BankStatementLine {
   explanation String? @db.Text
   reconciliation BankReconciliation @relation(fields: [companyId, reconciliationId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   matches BankStatementMatch[]
+  reimbursements BankStatementReimbursement[]
   @@id([reconciliationId, lineNumber])
   @@unique([companyId, reconciliationId, lineNumber])
   @@map("bank_statement_lines")
@@ -3440,6 +3442,17 @@ model BankStatementMatch {
   @@unique([companyId, projectId, paymentId])
   @@index([reconciliationId, lineNumber])
   @@map("bank_statement_matches")
+}
+
+model BankStatementReimbursement {
+  eventId String @id @map("event_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  event EmployeeReimbursementEvent @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_statement_reimbursements_line_fkey")
+  @@index([reconciliationId, lineNumber])
+  @@map("bank_statement_reimbursements")
 }
 
 model BankReconciliationEvent {

@@ -40,6 +40,8 @@ export class PayrollController {
   async transfers(@Req() r: AuthenticatedRequest, @Param('companyId', uuid()) c: string, @Param('id', uuid()) id: string) { return { data: await this.payroll.transferList(context(r), c, id) }; }
   @Get('companies/:companyId/runs/:id/payslips') @Header('Cache-Control', 'private, no-store') @RequirePermissions('hr.payroll.view')
   async payslips(@Req() r: AuthenticatedRequest, @Param('companyId', uuid()) c: string, @Param('id', uuid()) id: string) { return { data: await this.payroll.payslips(context(r), c, id) }; }
+  @Get('companies/:companyId/runs/:id/summary') @Header('Cache-Control', 'private, no-store') @RequirePermissions('hr.payroll.view')
+  async summary(@Req() r: AuthenticatedRequest, @Param('companyId', uuid()) c: string, @Param('id', uuid()) id: string) { return { data: await this.payroll.summary(context(r), c, id) }; }
   @Post('companies/:companyId/runs/:id/:action') @UseGuards(CsrfGuard) @RequirePermissions('hr.payroll.view')
   async command(@Req() r: AuthenticatedRequest, @Param('companyId', uuid()) c: string, @Param('id', uuid()) id: string, @Param('action') name: string, @Body() body: unknown) {
     const action = name.toUpperCase();

@@ -161,6 +161,40 @@ test('ACC12 one bank account month is prepared, checked by someone else and kept
     const list = await call(root, nancy);
     assert.deepEqual([list.reconciliations.length, list.due.map((d: any) => [d.accountNumber, d.month, d.dueOn])], [2, [['9999999999', '2026-03', '2026-04-01'], ['1234567890', '2026-02', '2026-03-01']]]);
 
+    // A reimbursement transfer is matched like a payment. A failed transfer stops the check; paying again is a new item.
+    const claim = await db.$transaction(async tx => {
+      const row = await tx.employeeReimbursement.create({ data: { companyId: company.id, projectId: a.id, claimantUserId: ben.user.id, amount: '30.00', spentOn: new Date('2026-01-02'), description: 'Synthetic', advanceReason: 'Synthetic', receiptChecksum: 'c'.repeat(64), needsReview: false } });
+      await tx.employeeReimbursementEvent.create({ data: { companyId: company.id, projectId: a.id, reimbursementId: row.id, version: 1, actorUserId: ben.user.id, requestKey: randomUUID(), bodyDigest: 'x', action: 'SUBMIT', state: 'SUBMITTED', evidence: [] } });
+      return row;
+    });
+    const move = (version: number, action: string, state: string, data: Prisma.EmployeeReimbursementUncheckedUpdateInput) => db.$transaction(async tx => {
+      await tx.employeeReimbursement.update({ where: { id: claim.id }, data: { ...data, state, version } });
+      return (await tx.employeeReimbursementEvent.create({ data: { companyId: company.id, projectId: a.id, reimbursementId: claim.id, version, actorUserId: nancy.user.id, requestKey: randomUUID(), bodyDigest: 'x', action, state, evidence: [] } })).id;
+    });
+    const sentOn = { paymentMethod: 'TRANSFER', paidOn: new Date('2026-01-08'), paymentReference: 'SYN' };
+    await move(2, 'APPROVE', 'APPROVED', { approvedByUserId: nancy.user.id });
+    const paidOnce = await move(3, 'PAY', 'PAID', sentOn);
+    let staff = await call(root, porn, begin('2026-01', '0.00', '-30.00', '8888888888')) as Month;
+    assert.equal(staff.payments.find((x: any) => x.id === paidOnce).paymentNumber, 'Reimbursement');
+    const staffLine = (id: string, direction = 'OUTBOUND', amount = '30.00') => ({ openingBalance: '0.00', closingBalance: '-30.00', lines: [line('2026-01-09', direction, amount, { paymentIds: [id] })] });
+    await step(staff, 'save', porn, staffLine(paidOnce, 'INBOUND'), 422);
+    staff = await step(staff, 'save', porn, { ...staffLine(paidOnce), lines: [line('2026-01-09', 'OUTBOUND', '30.00')] });
+    assert.deepEqual(staff.suggestions, [{ lineNumber: 1, paymentId: paidOnce }]);
+    staff = await step(await step(staff, 'save', porn, staffLine(paidOnce)), 'submit', porn);
+    await move(4, 'FAIL', 'APPROVED', { paymentMethod: null, paidOn: null, paymentReference: null });
+    assert.equal((await step(staff, 'check', nancy, {}, 409)).code, 'BANK_RECONCILIATION_UNRESOLVED');
+    await assert.rejects(db.$transaction(async tx => {
+      await tx.bankReconciliationEvent.create({ data: { companyId: company.id, reconciliationId: staff.id, version: staff.version + 1, actorUserId: nancy.user.id, requestKey: randomUUID(), bodyDigest: 'x', action: 'CHECK', state: 'CHECKED', snapshot: {} } });
+      await tx.bankReconciliation.update({ where: { id: staff.id }, data: { state: 'CHECKED', version: staff.version + 1, checkedByUserId: nancy.user.id, checkedAt: new Date() } });
+    }), /BANK_RECONCILIATION_INCOMPLETE/);
+    staff = await step(staff, 'return', nancy, { reason: 'Transfer failed' });
+    const paidAgain = await move(5, 'PAY', 'PAID', sentOn);
+    await step(staff, 'save', porn, staffLine(paidOnce), 422);
+    staff = await step(await step(staff, 'save', porn, staffLine(paidAgain)), 'submit', porn);
+    staff = await step(staff, 'check', nancy);
+    assert.equal(staff.state, 'CHECKED');
+    await assert.rejects(db.bankStatementReimbursement.deleteMany({ where: { reconciliationId: staff.id } }), /BANK_STATEMENT_LOCKED/);
+
     // Direct writes cannot change a checked month or its history.
     await assert.rejects(db.bankStatementLine.deleteMany({ where: { reconciliationId: jan.id } }), /BANK_STATEMENT_LOCKED/);
     await assert.rejects(db.bankStatementMatch.deleteMany({ where: { reconciliationId: jan.id } }), /BANK_STATEMENT_LOCKED/);

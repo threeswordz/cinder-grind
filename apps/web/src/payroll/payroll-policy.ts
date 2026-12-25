@@ -49,9 +49,18 @@ export function runSteps(run: { state: RunState; events: readonly Event[]; emplo
   return { edit: draft, review: draft && run.employees.length > 0 && run.employees.every(row => !row.problems.length), approve: reviewed, standIn: reviewed && run.events.some(e => ['START', 'SAVE', 'REVIEW'].includes(e.action) && e.actor.id === user.id),
     giveBack: reviewed || approved && !run.employees.some(row => row.payments.length), pay: approved, transfer: ['APPROVED', 'PAID'].includes(run.state) && can('transfer'), slips: ['APPROVED', 'PAID'].includes(run.state) };
 }
+const csvCell = (value: string | null) => '"' + (/^[=+\-@\t\r]/.test(value ?? '') ? "'" : '') + (value ?? '').replace(/"/g, '""') + '"';
+export type SummaryData = { periodStart: string; periodEnd: string; payDate: string; total: string; projects: { projectId: string | null; label: string; otherCompany: string | null; minutes: number; amount: string }[];
+  rows: { employeeId: string; employeeCode: string; employeeName: string; net: string; cost: string; company: { sso: string; fund: string }; lines: { code: string; amount: string }[] }[] };
+/** One row per person; every pay and deduction code used in the period has its own column. */
+export function accountantCsv(data: SummaryData): string {
+  const codes = Object.keys(lineLabel).filter(code => data.rows.some(row => row.lines.some(line => line.code === code)));
+  const sum = (row: SummaryData['rows'][number], code: string) => (row.lines.filter(line => line.code === code).reduce((total, line) => total + Math.round(Number(line.amount) * 100), 0) / 100).toFixed(2);
+  return '\uFEFF' + [['Employee code', 'Name', 'From', 'To', 'Pay date', ...codes.map(code => lineLabel[code]!), 'Net pay', 'Company social security', 'Company welfare fund'].map(csvCell).join(','),
+    ...data.rows.map(row => [csvCell(row.employeeCode), csvCell(row.employeeName), data.periodStart, data.periodEnd, data.payDate, ...codes.map(code => sum(row, code)), row.net, row.company.sso, row.company.fund].join(','))].join('\r\n');
+}
 /** Spreadsheet-safe transfer list: text cells cannot start a formula and account numbers keep leading zeros. */
 export function transferCsv(rows: readonly { employeeCode: string; employeeName: string; bankName: string | null; accountNumber: string | null; accountHolder: string | null; amount: string }[]) {
-  const cell = (value: string | null) => '"' + (/^[=+\-@\t\r]/.test(value ?? '') ? "'" : '') + (value ?? '').replace(/"/g, '""') + '"';
-  return '\uFEFF' + [['Employee code', 'Name', 'Bank', 'Account number', 'Account holder', 'Amount THB'].map(cell).join(','), ...rows.map(row => [cell(row.employeeCode), cell(row.employeeName), cell(row.bankName),
-    '"=""' + (row.accountNumber ?? '').replace(/[^0-9-]/g, '') + '"""', cell(row.accountHolder), row.amount].join(','))].join('\r\n');
+  return '\uFEFF' + [['Employee code', 'Name', 'Bank', 'Account number', 'Account holder', 'Amount THB'].map(csvCell).join(','), ...rows.map(row => [csvCell(row.employeeCode), csvCell(row.employeeName), csvCell(row.bankName),
+    '"=""' + (row.accountNumber ?? '').replace(/[^0-9-]/g, '') + '"""', csvCell(row.accountHolder), row.amount].join(','))].join('\r\n');
 }

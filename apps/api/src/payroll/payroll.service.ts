@@ -12,6 +12,7 @@ import { HrPrivateCrypto, type HrPrivateBinding } from '../hr/hr-private-crypto'
 import { PrismaService } from '../prisma/prisma.service';
 import { approvedTime, approvedTimeDiffers } from './payroll-approved-time';
 import { calculatePay, type PayInput, type PayRates, type PayResult, type PaySetting } from './payroll-calculation';
+import { labourCost, splitCost, type WorkedTime } from './payroll-labour-cost';
 import { decisionInput, emptyInput, ratesInput, runActions, runCommand, settingInput, startInput, type RunAction } from './payroll-contract';
 
 type Tx = Prisma.TransactionClient;
@@ -269,6 +270,30 @@ export class PayrollService {
       await this.audit.record({ ...context, auth: { ...auth, companyId }, entityType: 'PAYROLL', entityId: id, action: 'TRANSFER_LIST_VIEW', newValues: { version: run.version } }, tx);
       return { payDate: day(run.payDate), total: run.totalOutstanding, rows: run.employees.filter(e => !new D(e.outstanding).isZero()).map(e => { const b = bank(e.employeeId); return { employeeCode: e.employeeCode, employeeName: e.employeeName, bankName: b.bankName ?? null,
         accountNumber: b.accountNumber ?? null, accountHolder: b.accountHolder ?? null, amount: e.outstanding }; }) };
+    });
+  }
+  /** Approved amounts per person for the accountant, and labour cost by actual hours per Project. */
+  async summary(context: Context, companyId: string, id: string) {
+    return this.within(context.auth, companyId, [], async (tx, auth) => {
+      const run = await this.view(tx, companyId, id);
+      if (!['APPROVED', 'PAID'].includes(run.state)) conflict('PAYROLL_NOT_APPROVED', 'The summary is available after approval.');
+      const batches = await tx.hrAttendanceBatch.findMany({ where: { companyId, periodStart: run.periodStart }, select: { projectId: true, revisions: { orderBy: { version: 'desc' }, take: 1, select: { state: true, lines: { select: { employeeId: true, startMinute: true, endMinute: true,
+        allocation: { select: { targetProjectId: true } } } } } } } });
+      const worked = new Map<string, WorkedTime[]>();
+      for (const batch of batches) for (const line of batch.revisions.filter(r => r.state === 'SUBMITTED').flatMap(r => r.lines)) {
+        worked.set(line.employeeId, [...worked.get(line.employeeId) ?? [], { projectId: line.allocation?.targetProjectId ?? batch.projectId, minutes: line.endMinute - line.startMinute }]);
+      }
+      const rows = run.employees.flatMap(e => e.result ? [{ employeeId: e.employeeId, employeeCode: e.employeeCode, employeeName: e.employeeName, lines: e.result.lines, net: e.result.net, company: e.result.company, cost: labourCost(e.result), shares: splitCost(labourCost(e.result), worked.get(e.employeeId) ?? []) }] : []);
+      const ids = [...new Set(rows.flatMap(r => r.shares ?? []).flatMap(s => s.projectId ? [s.projectId] : []))];
+      const projects = new Map((await tx.project.findMany({ where: { id: { in: ids } }, select: { id: true, companyId: true, projectCode: true, projectName: true, company: { select: { companyCode: true } } } })).map(p => [p.id, p]));
+      const totals = new Map<string, { projectId: string | null; label: string; otherCompany: string | null; minutes: number; amount: Prisma.Decimal }>();
+      for (const share of rows.flatMap(r => r.shares ?? [{ projectId: null, minutes: 0, amount: r.cost }])) {
+        const project = share.projectId ? projects.get(share.projectId)! : null, label = project ? project.projectCode + ' · ' + project.projectName : share.minutes ? 'Office' : 'No time recorded', old = totals.get(share.projectId ?? label);
+        totals.set(share.projectId ?? label, { projectId: share.projectId, label, otherCompany: project && project.companyId !== companyId ? project.company.companyCode : null, minutes: (old?.minutes ?? 0) + share.minutes, amount: (old?.amount ?? new D(0)).plus(share.amount) });
+      }
+      await this.audit.record({ ...context, auth: { ...auth, companyId }, entityType: 'PAYROLL', entityId: id, action: 'SUMMARY_VIEW', newValues: { version: run.version } }, tx);
+      return { periodStart: day(run.periodStart), periodEnd: day(run.periodEnd), payDate: day(run.payDate), rows, total: rows.reduce((sum, r) => sum.plus(r.cost), new D(0)).toFixed(2),
+        projects: [...totals.values()].map(t => ({ ...t, amount: t.amount.toFixed(2) })).sort((a, b) => a.label.localeCompare(b.label)) };
     });
   }
   async payslips(context: Context, companyId: string, id: string) {

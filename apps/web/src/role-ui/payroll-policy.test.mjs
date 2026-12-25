@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {hoursToMinutes,lineBody,lineForm,runSteps,transferCsv,approvedText,withApproved} from '../payroll/payroll-policy.ts';
+import {hoursToMinutes,lineBody,lineForm,runSteps,transferCsv,approvedText,withApproved,accountantCsv} from '../payroll/payroll-policy.ts';
 const user=(id,...n)=>({id,permissions:n.map(x=>'hr.payroll.'+x)}),run=(state,c={})=>({state,events:[{action:'START',actor:{id:'koh'}}],employees:[{problems:[],payments:[]}],...c});
 test('unknown tax is sent as unknown, never as zero, and unfinished rows block saving',()=>{
  const form=lineForm(null,4830);assert.equal(form.hours,'80:30');assert.deepEqual([lineBody(form,true).workedMinutes,lineBody(form,true).tax],[4830,null]);assert.equal(lineBody(form,false).workedMinutes,null);
@@ -20,4 +20,9 @@ test('approved requests are copied once and HR still chooses how they are paid',
  const item=(c={})=>({date:'2026-01-05',kind:'LEAVE',leaveType:'ANNUAL',minutes:480,actual:true,changeWaiting:false,...c}),ot=item({kind:'OVERTIME',leaveType:null,minutes:60,actual:false});
  const rows=withApproved([],[item(),ot]);assert.deepEqual(rows,[{date:'2026-01-05',kind:'',minutes:'480'},{date:'2026-01-05',kind:'',minutes:''}]);assert.equal(lineBody({...lineForm(null,0),time:rows},true),null);
  assert.equal(withApproved([{date:'2026-01-05',kind:'PAID_LEAVE',minutes:'480'}],[item()]).length,1);assert.equal(withApproved([],[item({leaveType:'UNPAID'})])[0].kind,'UNPAID_LEAVE');assert.match(approvedText(ot),/actual time not recorded/);
+});
+test('the accountant file has one column per pay code and cannot start a formula',()=>{
+ const row=(name,lines)=>({employeeId:name,employeeCode:'T1',employeeName:name,net:'90.00',cost:'0',company:{sso:'5.00',fund:'2.00'},lines:lines.map(([code,amount])=>({code,amount}))});
+ const [head,one,two]=accountantCsv({periodStart:'2026-01-01',periodEnd:'2026-01-15',payDate:'2026-01-20',total:'0',projects:[],rows:[row('=A',[['BASE','100.00'],['ADJUSTMENT','0.10'],['ADJUSTMENT','0.20']]),row('B',[['TAX','-10.00']])]}).split('\r\n');
+ assert.equal(head.split(',').length,one.split(',').length);assert.ok(one.includes("\"'=A\""));assert.ok(one.includes(',0.30,'));assert.ok(two.includes(',-10.00,')&&two.includes(',0.00,'));
 });
