@@ -1043,7 +1043,7 @@ const successorReviewBlobs = {
   'deploy/uat/m6-ss16-supplier-native-mac.sh': '328d9caef5cef8efb603edb6a320c0789ff437fd',
   'deploy/uat/prototype-freeze-preflight.mjs': '0a2b39bd1b3c67984c1d2596deb66fbe594965b7',
   'deploy/uat/prototype-freeze-preflight.test.mjs': 'ebe94ae1c4ebc8ff960feb123a34a45ca4a6e75d',
-  'pnpm-lock.yaml': 'a357262d0420f2a9ac4431c080820db86503d2a7',
+  'pnpm-lock.yaml': '9ccffaa649355d127a09d310896d3415bd73971e',
   // Browser menu-animation guard (#382) merged with the split-payment fixture (#469).
   'deploy/uat/payment-r15-create-browser-fixture.tsx': 'c2cb609ac3063e8ff9696b722db5da737ec4be11',
   // One runner per historical predecessor (#382).
@@ -1125,6 +1125,11 @@ const successorReviewBlobs = {
   'deploy/uat/bank-statement-intake.mjs': 'b789ffc4057ba8900f01438103b590fd3185efad',
   'deploy/uat/operational-gl-rule-browser-fixture.tsx': 'dbeb478fe4bbde2ad163a780af456255ec01b3bb',
   'deploy/uat/operational-gl-rule-browser.mjs': '5af3b489449c325ab36ab33c775d8e982ebff0fe',
+  // Browser menu-animation guard; test fixture only (#382).
+  // Dependency advisories and whole-API route protection (#472).
+  'apps/web/package.json': '07c7b25f54e78e03b3b95b78aff17b454b07e80d',
+  'deploy/uat/gl04-gl07-source-assurance.mjs': 'c164f1eff3a384b0e040d4322702a629fa346321',
+  'deploy/uat/gl04-gl07-source-assurance.test.mjs': '96d72eb3a628bb2d059441c76c656d8e6562e763',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
