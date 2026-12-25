@@ -17,6 +17,9 @@ const { PurchaseOrderCancellationCaseService } = require('./dist/procurement/pur
 const { SubcontractsWorkflowService } = require('./dist/subcontracts/subcontracts-workflow.service.js');
 const { SubcontractsClaimsService } = require('./dist/subcontracts/subcontracts-claims.service.js');
 const { SubcontractsCertificationService } = require('./dist/subcontracts/subcontracts-certification.service.js');
+const { SubcontractsVariationService } = require('./dist/subcontracts/subcontracts-variation.service.js');
+const { CostControlService } = require('./dist/cost-control/cost-control.service.js');
+const { readHeldSubcontractExposure } = require('./dist/procurement/xp-budget-subcontract-exposure.js');
 const { SubcontractsPhysicalService } = require('./dist/subcontracts/subcontracts-physical.service.js');
 const { BudgetService } = require('./dist/budget/budget.service.js');
 const { ApprovalService } = require('./dist/approval/approval.service.js');
@@ -531,6 +534,70 @@ async function exerciseCertificationDecisions({e,owner,certificationSubmitter,ce
  console.log(JSON.stringify({status:'XP_BUDGET_MAPPED_CERTIFICATION_DECISIONS_NATIVE_PASS',migrations:migrations[0].n,approvedActual:'40',remainingCommitment:'60',rejectCovered:'20',
   rejectionExposureUnchanged:true,missingAuditRollback:true,historicalRejectionReadDenial:true,concurrency:true,replayDenied:true,restrictedAcl:true,physicalControlledEvidence:false,runtimeAdmission:false,productionAuthorized:false}));
 }
+// Actual approve, reverse and cancel services in a separate Project, before the
+// held writer guard exists. Proves the reader against the canonical cost report.
+async function proveSubcontractReleases({f,customer,buyer,checker,costReader,codes,variationCode,work}){
+ const project=await owner.project.create({data:{companyId:f.company.id,customerId:customer.id,projectCode:'XP-D04-R',projectName:'Synthetic subcontract releases',
+  contractValue:'1000',plannedStartDate:new Date('2026-01-01'),plannedCompletionDate:new Date('2027-12-31')}});
+ await owner.projectMember.createMany({data:[f.buyer,f.buyerChecker].map(actor=>({projectId:project.id,employeeId:actor.employee.id,projectRole:'Synthetic XP scope'}))});
+ const wbs=await owner.wbsElement.create({data:{projectId:project.id,wbsCode:'SR',wbsName:'Releases'}});
+ const subcontractor=await owner.subcontractor.create({data:{companyId:f.company.id,subcontractorCode:'XP-SR',subcontractorName:'Synthetic release subcontractor'}});
+ const access=new ProjectAccessService(owner,new ProjectScopeService(new AuthorizationService()));
+ const variations=new SubcontractsVariationService(owner,access,new ApprovalService(owner),new AuditService(owner),new NumberSequenceService(owner));
+ const {claims,certification}=subcontractServices(owner),report=new CostControlService(owner,access);
+ const agree=async(number,value)=>{
+  const row=await owner.subcontractAgreement.create({data:{companyId:f.company.id,projectId:project.id,subcontractorId:subcontractor.id,
+   agreementNumber:number,originalValue:value,currencyCode:'THB',scopeOfWork:'Synthetic release scope',createdByUserId:buyer.userId}});
+  await work.submitInitialAgreement(ctx(buyer),row.id,codes.agreement,randomUUID());
+  await work.approveInitialAgreement(ctx(checker),row.id,randomUUID(),'Independent agreement approval');return row;
+ };
+ const serial=fn=>owner.$transaction(fn,{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+ const exposure=()=>serial(async t=>{
+  const rows=[...(await readHeldSubcontractExposure(t,f.company.id,project.id)).values()];
+  const total=key=>rows.reduce((sum,row)=>sum.plus(row[key]),new Prisma.Decimal(0));
+  const totals=(await report.readHeldBudgetCategoryExposure(t,costReader,project.id)).totals;
+  assert.equal((totals.actualCost.subcontract??new Prisma.Decimal(0)).toFixed(),total('actual').toFixed(),'canonical actual');
+  assert.equal((totals.remainingCommitment.subcontract??new Prisma.Decimal(0)).toFixed(),total('remaining').toFixed(),'canonical remaining');
+  return [total('actual').toFixed(),total('remaining').toFixed()];
+ });
+ const holds=(promise,detail)=>assert.rejects(promise,err=>err.getResponse?.()?.code==='XP_BUDGET_D02_SOURCE_HOLD'&&err.getResponse().detail.includes(detail));
+ // Decided headers are immutable in PostgreSQL, so contradict the history with
+ // a second release audit, inside a transaction that never commits.
+ const contradicted=async(entityType,entityId,action,detail)=>{
+  const rollback=Error('ROLLBACK_ONLY');
+  await assert.rejects(serial(async t=>{await t.auditLog.create({data:{companyId:f.company.id,entityType,entityId,action,actorUserId:buyer.userId,oldValues:{},newValues:{}}});
+   await holds(readHeldSubcontractExposure(t,f.company.id,project.id),detail);throw rollback;}),err=>err===rollback);
+ };
+ const main=await agree('XP-D04-R-MAIN','100.00');
+ const wo=await work.createWorkOrder(ctx(buyer),main.id,{scopeOfWork:'Entire commitment',amount:'100.00',wbsElementId:wbs.id,costCodeId:f.costCode.id});
+ await work.submitWorkOrder(ctx(buyer),wo.id,codes.workOrder,randomUUID());await work.approveWorkOrder(ctx(checker),wo.id,randomUUID(),'Independent WO approval');
+ assert.deepEqual(await exposure(),['0','100']);
+ const claim=await claims.createClaim(ctx(buyer),main.id,{periodStart:new Date('2026-03-10'),periodEnd:new Date('2026-03-10')});
+ await claims.addLine(ctx(buyer),claim.id,{workOrderId:wo.id,amount:'40'});await claims.submitClaim(ctx(buyer),claim.id,randomUUID());
+ await claims.assessClaim(ctx(checker),claim.id,{assessedAmount:'40',reason:'Independent assessment',actionKey:randomUUID()});
+ const cert=await certification.createCertification(ctx(buyer),claim.id,{certifiedGross:'40'});
+ await certification.submitCertification(ctx(buyer),cert.id,codes.certification,randomUUID());
+ await certification.approveCertification(ctx(checker),cert.id,randomUUID(),'Independent certification');
+ assert.deepEqual(await exposure(),['40','60']);
+ await certification.reverseCertification(ctx(checker),cert.id,'Synthetic certified in error',randomUUID());
+ assert.deepEqual(await exposure(),['0','100']);
+ await contradicted('SUBCONTRACT_CERTIFICATION',cert.id,'REVERSE','reversal history');
+ const variation=await variations.createVariation(ctx(buyer),main.id,{valueDelta:'10.00',scopeChange:'Synthetic addition',reason:'Synthetic change',createKey:randomUUID()});
+ await variations.submitVariation(ctx(buyer),variation.id,variationCode,randomUUID());
+ await variations.approveVariation(ctx(checker),variation.id,randomUUID(),'Independent variation');
+ await holds(exposure(),'ceiling is not fully allocated');
+ await variations.reverseVariation(ctx(checker),variation.id,'Synthetic addition withdrawn',randomUUID());
+ assert.deepEqual(await exposure(),['0','100']);
+ await contradicted('SUBCONTRACT_VARIATION',variation.id,'REVERSE','reversal history');
+ const spare=await agree('XP-D04-R-CANCEL','50.00');
+ await holds(exposure(),'ceiling is not fully allocated');
+ await work.cancelAgreement(ctx(checker),spare.id,'Synthetic scope withdrawn',randomUUID());
+ assert.deepEqual(await exposure(),['0','100']);
+ await contradicted('SUBCONTRACT_AGREEMENT',spare.id,'CANCEL','cancellation history');
+ assert.deepEqual(await exposure(),['0','100']);
+ console.log(JSON.stringify({status:'XP_BUDGET_SUBCONTRACT_RELEASES_NATIVE_PASS',certificationReversal:['40+60','0+100'],variationReversal:true,
+  agreementCancellation:true,canonicalReportEqual:true,contradictoryHistoryDenied:true,protectedWriter:false,runtimeAdmission:false,productionAuthorized:false}));
+}
 try {
   await dbIdentity(owner,'erp_ci');
   const migrations=await owner.$queryRaw`SELECT count(*)::int AS n FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`;
@@ -705,6 +772,11 @@ try {
         return certification.createCertification(ctx(sourceBuyer),claim.id,{certifiedGross:gross});
       };
       const cert=await draftCert('10','40','40'),partialCert=await draftCert('20','25','20'),rejectCert=await draftCert('25','20','20');
+      if(mode==='seed'||mode==='seed-certification-decisions'){
+        const variationWorkflow=await workflow('SUBCONTRACT_VARIATION');
+        await proveSubcontractReleases({f,customer,buyer:sourceBuyer,checker:sourceChecker,costReader:sourceBuyer,work,variationCode:variationWorkflow.workflowCode,
+          codes:{agreement:agreementWorkflow.workflowCode,workOrder:woWorkflow.workflowCode,certification:certWorkflow.workflowCode}});
+      }
       mappedSubcontract={project:project.id,agreement:agreement.id,wo:wo.id,prior:prior.id,revised:revised.id,exact:exact.id,over:over.id,
         certification:cert.id,partialCertification:partialCert.id,rejectCertification:rejectCert.id,certificationWorkflow:certWorkflow.workflowCode};
       if(mode==='seed'||mode==='seed-budget-revision'){

@@ -254,8 +254,69 @@ test('held subcontract reader verifies rejected history before excluding mapped 
    f.tx.auditLog.findMany=async()=>bad;
    await assert.rejects(read(f.tx,'c','p'),error('XP_BUDGET_D02_SOURCE_HOLD','rejection history'));
  }
+ // A reversal label on a rejected certification has no approved origin.
  f.tx.auditLog.findMany=async()=>[audit];c.state='REVERSED';c.reversedAt=now;
- await assert.rejects(read(f.tx,'c','p'),error('XP_BUDGET_D02_SOURCE_HOLD','reversal history'));
+ await assert.rejects(read(f.tx,'c','p'),error('XP_BUDGET_D02_SOURCE_HOLD','approval source'));
+});
+
+const later=new Date(now.getTime()+1000),category=JSON.stringify(['w','mat']);
+const releaseAudit=(oldValues,newValues)=>({actorUserId:'releaser',actorUser:{companyId:'c'},oldValues,newValues});
+const reversedHeader={state:'REVERSED',reversedByUserId:'releaser',reversedAt:later,reversalReason:'Correct synthetic record',approvedByUserId:'checker',approvedAt:now};
+const reversedValues={state:'REVERSED',reason:'Correct synthetic record',reversedAt:later.toISOString()};
+async function releaseFixture(agreements,audits,payments=0){
+ const {readHeldSubcontractExposure:read}=await import('../../dist/procurement/xp-budget-subcontract-exposure.js');
+ const f=fixture(),asked=[];
+ f.tx.subcontractAgreement.findMany=async()=>agreements;
+ f.tx.auditLog.findMany=async({where})=>{asked.push(where);return audits[where.entityId]??[];};
+ f.tx.subcontractPaymentAllocation={count:async()=>payments};
+ return {read:()=>read(f.tx,'c','p'),asked};
+}
+const held=(f,detail)=>assert.rejects(f.read(),error('XP_BUDGET_D02_SOURCE_HOLD',detail));
+
+test('a proven certification reversal returns its amount to the remaining commitment',async()=>{
+ const build=()=>{const sub=mappedSubcontract();Object.assign(sub.certifications[0],reversedHeader);return sub;};
+ const good=releaseAudit({state:'APPROVED',certifiedGross:'30.00'},reversedValues);
+ const f=await releaseFixture([build()],{cert1:[good]}),row=(await f.read()).get(category);
+ assert.deepEqual([row.actual.toFixed(),row.remaining.toFixed()],['0','100']);
+ assert.deepEqual(f.asked.map(w=>[w.companyId,w.entityType,w.entityId,w.action]),[['c','SUBCONTRACT_CERTIFICATION','cert1','REVERSE']]);
+ for(const audits of [[],[good,good],[{...good,actorUserId:'other'}],[{...good,actorUser:{companyId:'foreign'}}],
+  [releaseAudit({state:'APPROVED',certifiedGross:'29.00'},reversedValues)],[releaseAudit({state:'SUBMITTED',certifiedGross:'30.00'},reversedValues)],
+  [releaseAudit(good.oldValues,{...reversedValues,reason:'Different'})],[releaseAudit(good.oldValues,{...reversedValues,reversedAt:now.toISOString()})],
+  [releaseAudit(null,reversedValues)],[releaseAudit([],reversedValues)]])
+  await held(await releaseFixture([build()],{cert1:audits}),'reversal history');
+ for(const change of [{reversedByUserId:null},{reversalReason:'  '},{approvedByUserId:null},{approvedAt:null},{approvedAt:new Date(later.getTime()+1)}]){
+  const sub=build();Object.assign(sub.certifications[0],change);await held(await releaseFixture([sub],{cert1:[good]}),'reversal history');
+ }
+ const relabelled=build();relabelled.certifications[0].state='APPROVED';
+ await held(await releaseFixture([relabelled],{cert1:[good]}),'contradictory certification reversal');
+ await held(await releaseFixture([build()],{cert1:[good]},1),'active payment');
+});
+test('a reversed variation leaves the ceiling only with its own reversal record',async()=>{
+ const build=()=>{const sub=mappedSubcontract();sub.variations=[{id:'var',companyId:'c',projectId:'p',agreementId:'sub',currencyCode:'THB',valueDelta:D(20),
+  approvalInstanceId:'approval-var',approvalInstance:approval('var','SUBCONTRACT_VARIATION','APPROVED'),...reversedHeader}];return sub;};
+ const good=releaseAudit({state:'APPROVED',valueDelta:'20.00',currentCeiling:'120.00'},{...reversedValues,nextCeiling:'100.00'});
+ const row=(await (await releaseFixture([build()],{var:[good]})).read()).get(category);
+ assert.deepEqual([row.actual.toFixed(),row.remaining.toFixed()],['30','70']);
+ await held(await releaseFixture([build()],{}),'reversal history');
+ await held(await releaseFixture([build()],{var:[releaseAudit({state:'APPROVED',valueDelta:'19.00'},reversedValues)]}),'reversal history');
+ const label=build();label.variations[0].state='APPROVED';await held(await releaseFixture([label],{var:[good]}),'contradictory variation reversal');
+ const foreign=build();foreign.variations[0].approvalInstance.companyId='foreign';await held(await releaseFixture([foreign],{var:[good]}),'approval source');
+});
+test('a cancelled agreement releases its commitment only when proven and unused',async()=>{
+ const build=()=>{const sub=mappedSubcontract();return Object.assign(sub,{id:'gone',workOrders:[],certifications:[],approvalState:'CANCELLED',firstApprovedAt:now,
+  cancelledAt:later,cancelledByUserId:'releaser',cancellationReason:'Synthetic scope withdrawn',
+  versions:[{...sub.versions[0],id:'gone-v',agreementId:'gone',approvalInstanceId:'approval-gone-v',approvalInstance:approval('gone-v','SUBCONTRACT_AGREEMENT','APPROVED')}]});};
+ const good=releaseAudit({approvalState:'APPROVED'},{approvalState:'CANCELLED',cancelledAt:later.toISOString(),cancellationReason:'Synthetic scope withdrawn'});
+ const row=(await (await releaseFixture([build(),mappedSubcontract()],{gone:[good]})).read()).get(category);
+ assert.deepEqual([row.actual.toFixed(),row.remaining.toFixed()],['30','70']);
+ await held(await releaseFixture([build()],{}),'cancellation history');
+ await held(await releaseFixture([build()],{gone:[{...good,newValues:{...good.newValues,cancellationReason:'Different'}}]}),'cancellation history');
+ for(const change of [a=>{a.workOrders=mappedSubcontract().workOrders;},a=>{a.certifications=[mappedSubcontract().certifications[1]];},
+  a=>{a.versions[0].approvalState='SUBMITTED';},a=>{a.companyId='foreign';}]){
+  const sub=build();change(sub);await held(await releaseFixture([sub],{gone:[good]}),'active usage');
+ }
+ const none=build();none.versions=[];await held(await releaseFixture([none],{gone:[good]}),'no approved version');
+ const label=build();label.approvalState='APPROVED';await held(await releaseFixture([label],{gone:[good]}),'agreement lifecycle');
 });
 
 test('all commercial header components must be explicitly zero; no unknown, negative or nonzero amount is allocated',async()=>{
