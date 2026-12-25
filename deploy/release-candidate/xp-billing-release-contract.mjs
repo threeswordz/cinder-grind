@@ -1,6 +1,7 @@
 // Exact held XP/ACC03 source contract. Classification is not native admission.
 // The historical classifier still receives and validates the exact predecessor bytes.
 import assert from 'node:assert/strict';
+import {admittedGlOperationalChanges} from './gl-operational-release-contract.mjs';
 import {allowanceMigration,stripHrAllowanceSchema,verifyAllowanceCandidateSource} from './hr-allowance-release-contract.mjs';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
@@ -90,7 +91,7 @@ export function verifyXpBillingCandidateSource(){
  const expected=Object.keys(xpBillingMigrationBlobs).sort().map(n=>'A\tapps/api/prisma/migrations/'+n+'/migration.sql');
  const allowance=stripHrAllowanceSchema(readFileSync(schemaPath,'utf8'));
  if(allowance.present)verifyAllowanceCandidateSource();
- assert.deepEqual(changes.sort(),[...expected,...(allowance.present?['A\tapps/api/prisma/migrations/'+allowanceMigration+'/migration.sql']:[])].sort(),'Only exact XP and separately verified HR allowance migration additions are admitted');
+ assert.deepEqual(changes.sort(),[...expected,...(allowance.present?['A\tapps/api/prisma/migrations/'+allowanceMigration+'/migration.sql']:[]),...admittedGlOperationalChanges(changes)].sort(),'Only exact XP and separately verified HR allowance and operational GL migration additions are admitted');
  verifyXpBillingMigrationSource(Object.keys(xpBillingMigrationBlobs),true);
  assert.equal(stripXpBillingSchema(allowance.text).present,true);
  return {sourceContract:'PASS',historicalPreservation:false,releaseAdmission:false,migrations:expected.length};

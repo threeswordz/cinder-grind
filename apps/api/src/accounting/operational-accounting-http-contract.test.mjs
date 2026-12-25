@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {operationalAccountingCommand as parse,operationalRequestAuthority as authority} from './operational-accounting-http-contract.ts';
+import {operationalAccountingCommand as parse,operationalRequestAuthority as authority} from '../../dist/accounting/operational-accounting-http-contract.js';
 const uuid=n=>'00000000-0000-0000-0000-'+String(n).padStart(12,'0');
 const auth={companyId:uuid(1)},scope={companyId:uuid(1),projectId:uuid(2)},selection={...scope,paymentId:uuid(3),direction:'OUTBOUND'};
 const reviewPin='a'.repeat(64),token='s'.repeat(43),csrf='c'.repeat(43);

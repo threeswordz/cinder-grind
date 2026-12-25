@@ -510,6 +510,7 @@ jobs:
           node --test apps/api/src/finance/supplier-payment-evidence.test.mjs apps/web/src/finance/supplier-evidence-response.test.mjs deploy/uat/acc03-r16-forward-migration-source.test.mjs
           node --test deploy/uat/acc-expansion-r7-canonical-read.test.mjs
           node --test apps/api/src/accounting/acc08-profit-loss-movements.test.mjs
+          node --test apps/api/src/accounting/operational-accounting-http-contract.test.mjs apps/api/src/accounting/operational-close-review.test.mjs apps/api/src/accounting/operational-financial-review.test.mjs apps/api/src/accounting/operational-invoice-census.test.mjs apps/api/src/accounting/operational-invoice-vat.test.mjs
           NODE_ENV=test node --test --test-concurrency=1 apps/api/dist/accounting/acc01-http.integration.spec.js
           node --test apps/web/src/role-ui/acc08-profit-loss-csv.test.mjs
           node deploy/uat/acc08-movement-browser.mjs

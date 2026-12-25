@@ -66,6 +66,12 @@ if [[ "$schema_mode" == migration-aware-hr-allowance-* ]]; then
   schema_mode="migration-aware-${schema_mode#migration-aware-hr-allowance-}"
 fi
 
+# Set from the exact migration delta below; the held GL layer has no Prisma schema mode.
+gl_operational=false
+gl_operational_historical=NOT_APPLICABLE
+gl_operational_rollback=NOT_APPLICABLE
+export GL_OPERATIONAL_UPGRADE=NO
+
 xp_billing=false
 xp_billing_historical=NOT_APPLICABLE
 xp_billing_rollback=NOT_APPLICABLE
@@ -329,6 +335,15 @@ verifySuccessorSourcePins(process.argv[2].split(','),process.argv[3]==='true');
 verifyXpBillingMigrationSource(process.argv[2].split(','),process.argv[4]==='true');
 if(process.argv[4]==='true')verifyXpBillingCandidateSource();
 NODE
+gl_operational="$(node --input-type=module - "$migration_list" <<'NODE'
+import {verifyGlOperationalMigrationSource} from './deploy/release-candidate/gl-operational-release-contract.mjs';
+console.log(verifyGlOperationalMigrationSource(process.argv[2].split(',')));
+NODE
+)" || fail "operational GL migration group is partial or changed"
+[[ "$gl_operational" == true || "$gl_operational" == false ]] || fail "operational GL migration check returned no result"
+if [[ "$gl_operational" == true && "$hr_proof" != true ]]; then
+  fail "operational GL rehearsal requires the existing populated preservation path"
+fi
 if [[ "$hr_allowance" == true ]]; then
   [[ "$xp_billing" == true && "$hr_proof" == true ]] || fail "HR allowance historical rehearsal requires populated XP and HR preservation"
 fi
@@ -845,6 +860,7 @@ fi
 
 
 if [[ "$hr_allowance" == true ]]; then export HR_ALLOWANCE_SCHEMA_UPGRADE=YES; fi
+if [[ "$gl_operational" == true ]]; then export GL_OPERATIONAL_UPGRADE=YES; fi
 candidate_admin_email=rc-admin@example.invalid
 if [[ "$hr_proof" == true ]]; then
   DATABASE_URL="$upgrade_url" node "$RC_DIR/hr-upgrade.mjs" verify "$previous_root" "$tmp_root/hr-predecessor.json"
@@ -857,6 +873,7 @@ if [[ "$schema_mode" != "migration-aware-sql-only" && "$legacy_upgrade" == true 
 fi
 if [[ "$xp_billing" == true ]]; then xp_billing_historical=PASS; fi
 if [[ "$hr_allowance" == true ]]; then hr_allowance_historical=PASS; fi
+if [[ "$gl_operational" == true ]]; then gl_operational_historical=PASS; fi
 if [[ "$equipment_schema" == true ]]; then
   node --test "$RC_DIR/equipment-successor-preflight.test.mjs" "$RC_DIR/equipment-successor-historical.test.mjs" "$RC_DIR/historical-snapshot.test.mjs"
   equipment_source_contract=PASS
@@ -1205,7 +1222,7 @@ candidate_status=$?
 set -e
 [[ "$candidate_status" -ne 0 ]] || fail "candidate migration status unexpectedly treats pre-upgrade restore as current"
 
-export XP_BILLING_SCHEMA_UPGRADE=NO HR_ALLOWANCE_SCHEMA_UPGRADE=NO
+export XP_BILLING_SCHEMA_UPGRADE=NO HR_ALLOWANCE_SCHEMA_UPGRADE=NO GL_OPERATIONAL_UPGRADE=NO
 if [[ "$schema_mode" != "migration-aware-sql-only" ]]; then
   if [[ "$legacy_upgrade" == true ]]; then
     HR_ACCOUNTING_SUCCESSOR_UPGRADE=NO SS16_SCHEMA_UPGRADE=NO PUR07_SCHEMA_UPGRADE=NO PUR01_SCHEMA_UPGRADE=NO PUR12_SCHEMA_UPGRADE=NO PUR04_SCHEMA_UPGRADE=NO PM02_SCHEMA_UPGRADE=NO FM02_SCHEMA_UPGRADE=NO MATERIAL_UOM_STAGE_C_SCHEMA_UPGRADE=NO MATERIAL_UOM_EFFECT_SCHEMA_UPGRADE=NO MATERIAL_UOM_SCHEMA_UPGRADE=NO SUBCONTRACT_PHYSICAL_SCHEMA_UPGRADE=NO TRANSFER_SCHEMA_UPGRADE=NO RECEIVING_SCHEMA_UPGRADE=NO SITE_ISSUE_SCHEMA_UPGRADE=NO MATERIAL_PLAN_ISSUE_SCHEMA_UPGRADE=NO MATERIAL_PLAN_SCHEMA_UPGRADE=NO MATERIAL_REQUEST_SCHEMA_UPGRADE=NO HR_SCHEMA_UPGRADE=NO HR_DOCUMENT_SCHEMA_UPGRADE=NO STOCK_COUNT_SCHEMA_UPGRADE=NO DATABASE_URL="$rollback_url" node "$RC_DIR/legacy-fixture.mjs" verify "$previous_root" "$tmp_root/legacy.json" "$tmp_root/legacy-snapshot.json"
@@ -1231,6 +1248,10 @@ fi
 if [[ "$hr_allowance" == true ]]; then
   [[ "$hr_allowance_historical" == PASS ]] || fail "Missing HR allowance historical proof"
   hr_allowance_rollback=PASS
+fi
+if [[ "$gl_operational" == true ]]; then
+  [[ "$gl_operational_historical" == PASS ]] || fail "Missing operational GL historical proof"
+  gl_operational_rollback=PASS
 fi
 if [[ "$xp_billing" == true ]]; then
   xp_billing_rollback=PASS
@@ -1282,7 +1303,8 @@ node - "$RC_EVIDENCE_FILE" "$RELEASE_COMMIT" "$RC_PREVIOUS_RELEASE_COMMIT" "$RC_
   "$ss16_schema" "$ss16_source" "$ss16_history" "$ss16_recovery" "$ss16_rollback" "$ss16_runtime" \
   "$hr_accounting_successor" "$hr_accounting_source" "$hr_accounting_history" "$hr_accounting_rollback" \
   "$xp_billing" "$xp_billing_historical" "$xp_billing_rollback" "$xp_billing_runtime" "$(git rev-parse 'HEAD^{tree}')" \
-  "$hr_allowance" "$hr_allowance_historical" "$hr_allowance_rollback" <<'NODE'
+  "$hr_allowance" "$hr_allowance_historical" "$hr_allowance_rollback" \
+  "$gl_operational" "$gl_operational_historical" "$gl_operational_rollback" <<'NODE'
 const { writeFileSync } = require('node:fs');
 const [
   path, releaseCommit, previousReleaseCommit, environment, recoveryReference,
@@ -1295,6 +1317,7 @@ const [
   hrAccounting,hrAccountingSource,hrAccountingHistory,hrAccountingRollback,
   xpBilling,xpBillingHistorical,xpBillingRollback,xpBillingRuntime,releaseTree,
   hrAllowance,hrAllowanceHistorical,hrAllowanceRollback,
+  glOperational,glOperationalHistorical,glOperationalRollback,
 ] = process.argv.slice(2);
 const nullable = (value) => value === '' ? null : value;
 const peelPurchasing=(mode,layer)=>{
@@ -1402,6 +1425,7 @@ writeFileSync(path, JSON.stringify({
     restrictedRuntimeAcceptance:xpBillingRuntime,
   }} : {}),
   ...(hrAllowance==='true'?{hrAllowance:{releaseTree,migrationBlob:'35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',historicalPreservation:hrAllowanceHistorical,rollbackAbsence:hrAllowanceRollback}}:{}),
+  ...(glOperational==='true'?{glOperational:{releaseTree,historicalPreservation:glOperationalHistorical,rollbackAbsence:glOperationalRollback}}:{}),
   forwardOnlyNewMigrations: 'PASS',
   migrationNames: migrationList.split(',').filter(Boolean),
   freshMigration: 'PASS',

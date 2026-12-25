@@ -1,3 +1,4 @@
+import {glOperationalMigrationPins,verifyGlOperationalMigrationSource} from './gl-operational-release-contract.mjs';
 import {stripHrAllowanceSchema,allowanceMigration,allowanceMigrationBlob,verifyAllowanceMigrationSource} from './hr-allowance-release-contract.mjs';
 import {stripXpBillingSchema,verifyXpBillingMigrationSource,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
 import {stripExactSuccessorSchema,migrationBlobs,verifySuccessorSourcePins} from './successor-release-preflight.mjs';
@@ -25,12 +26,6 @@ export const ss16MigrationNames=Object.freeze(Object.keys(ss16MigrationPins));
 export const ss16EvidenceKeys=Object.freeze(["ss16SourceContract","ss16HistoricalPreservation","ss16InstalledRecovery","ss16RollbackAbsence","ss16RuntimeAcceptance"]);
 const prefix='migration-aware-ss16-';
 const schemaPath='apps/api/prisma/schema.prisma';
-// Exact private GL SQL successor, no Prisma public schema widening.
-const glOperationalMigrationPins=Object.freeze({
-  '20261222090000_gl_operational_rule_writer':'a91bde5fdd0551651ad26a1cee3f853a423a6dae',
-  '20261222091000_gl_operational_trigger_search_path':'e97d7e417e9e700d629e5d5238f43f1fe82c0e55',
-  '20261222092000_gl_operational_deferred_seal_authority':'4b60b2861c1607b5757a71c0f0bdf0ba63232589',
-});
 const root='apps/api/prisma/migrations/';
 const blob=bytes=>{const b=Buffer.from(bytes);return createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');};
 const git=args=>execFileSync('git',args,{encoding:'utf8'});
@@ -98,12 +93,13 @@ export function assertSs16SourceTree(candidate,predecessor){
  const allowance=stripHrAllowanceSchema(git(['show',candidate+':'+schemaPath]));
  const xpBilling=stripXpBillingSchema(allowance.text);
  const successor=stripExactSuccessorSchema(xpBilling.text);
+ const names=Object.keys(current).filter(p=>p.endsWith('/migration.sql')).map(p=>p.split('/').at(-2));
+ const glOperational=verifyGlOperationalMigrationSource(names);
  const expected={...baseline,...Object.fromEntries(ss16MigrationNames.map(name=>[root+name+'/migration.sql',ss16MigrationPins[name]])),
   ...(successor.present?Object.fromEntries(Object.entries(migrationBlobs).map(([name,sha])=>[root+name+'/migration.sql',sha])):{}),
   ...(xpBilling.present?Object.fromEntries(Object.entries(xpBillingMigrationBlobs).map(([name,sha])=>[root+name+'/migration.sql',sha])):{}),
   ...(allowance.present?{[root+allowanceMigration+'/migration.sql']:allowanceMigrationBlob}:{}),
-  ...(Object.keys(glOperationalMigrationPins).some(name=>Object.hasOwn(current,root+name+'/migration.sql'))?Object.fromEntries(Object.entries(glOperationalMigrationPins).map(([name,sha])=>[root+name+'/migration.sql',sha])):{})};
- const names=Object.keys(current).filter(p=>p.endsWith('/migration.sql')).map(p=>p.split('/').at(-2));
+  ...(glOperational?Object.fromEntries(Object.entries(glOperationalMigrationPins).map(([name,sha])=>[root+name+'/migration.sql',sha])):{})};
  verifySuccessorSourcePins(names,successor.present);
  verifyXpBillingMigrationSource(names,xpBilling.present);
  verifyAllowanceMigrationSource(names,allowance.present);
