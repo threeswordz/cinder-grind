@@ -119,6 +119,7 @@ Independent review execution follows the approved operating model and Decision L
 ## 7. Development-session operating model
 
 - **DEC-056:** Claude Code is the primary implementation developer for assigned work, including tests and CI repair. ChatGPT ("Chat") is the sole Release Coordinator for assignment, focused review, PR/merge coordination and release checkpoint maintenance, and the secondary implementation developer.
+- **DEC-058:** while ChatGPT is unavailable, the Owner may activate Claude Code as Acting Release Coordinator under operating model Section 11.8. Every gate in this document still applies.
 - Independent review follows DEC-022 as amended by DEC-057: the reviewer is isolated from the implementation and never approves its own work. Each merge needs the Product / Business Owner's authorization of the exact PR and head SHA, followed by DEC-053 verification of `main`.
 - The entire 51h contingency stays reserved. Role changes and handovers do not reduce it.
 - GitHub is the durable source of truth for implementation state.
@@ -129,7 +130,7 @@ Independent review execution follows the approved operating model and Decision L
 - A new implementation session must bootstrap itself from live GitHub state before material writes; conversational memory never overrides repository truth.
 - Work findings normally become durable Issues/Change Control items and return to the Release Coordinator for assignment and implementation through the normal CI/PR/merge gates.
 
-See `docs/DEVELOPMENT-OPERATING-MODEL.md`, especially Sections 11 and 11.7.
+See `docs/DEVELOPMENT-OPERATING-MODEL.md`, especially Section 11.
 
 ## 8. Pull-request governance evidence
 
