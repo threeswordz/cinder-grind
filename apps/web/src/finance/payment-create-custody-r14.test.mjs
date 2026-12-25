@@ -11,3 +11,17 @@ test('same workspace remount sees pending request; different workspace and Proje
 test('revoked view/create/edit, inactive Project, wrong Project and missing retry send nothing',async()=>{const owner={};await assert.rejects(submitCreate(owner,ctx(),input(),key,async()=>{throw Error('lost');}));let sends=0;const send=async()=>{sends++;return receipt();};for(const p of ['view','create','edit'])await assert.rejects(submitCreate(owner,ctx('P',ctx().permissions.filter(x=>!x.endsWith(p))),null,key,send),/NOT_AUTHORIZED/);await assert.rejects(submitCreate(owner,{...ctx(),active:false},null,key,send),/NOT_AUTHORIZED/);await assert.rejects(submitCreate(owner,ctx('Q'),input(),key,send),/SCOPE_MISMATCH/);await assert.rejects(submitCreate({},ctx(),null,key,send),/NO_RETRY/);assert.equal(sends,0);assert.ok(pendingCreateState(owner,'P'));});
 test('same Project concurrent send and discard refused; wrong receipt retains exact command',async()=>{const owner={};let resolve;const first=submitCreate(owner,ctx(),input(),key,()=>new Promise(r=>{resolve=r;}));const command=pendingCreateState(owner,'P').command;assert.equal(discardCreate(owner,command),false);await assert.rejects(submitCreate(owner,ctx(),null,key,async()=>receipt()),/IN_FLIGHT/);resolve(receipt('Q'));await assert.rejects(first,/SCOPE_MISMATCH/);assert.equal(pendingCreateState(owner,'P').command,command);assert.equal(pendingCreateState(owner,'P').sending,false);});
 test('ordinary create needs no edit permission; notifications reflect send and confirmed receipt',async()=>{const owner={},states=[];const stop=subscribeCreates(owner,()=>states.push(pendingCreateState(owner,'P')?.sending??null));const draft=input();delete draft.target;await submitCreate(owner,ctx('P',['finance.payment.view','finance.payment.create']),draft,key,async command=>{assert.equal(command.target,undefined);return receipt();});stop();assert.deepEqual(states,[true,null]);});
+
+test('split creation retains deep frozen allocations and original key, and denies retries without edit authority',async()=>{
+ const owner={},draft=input();delete draft.target;
+ draft.allocations=[{targetType:'SUPPLIER_INVOICE',targetId:'I',amount:'5.01'},{targetType:'SUPPLIER_INVOICE',targetId:'J',amount:'6.01'}];
+ const calls=[];
+ await assert.rejects(submitCreate(owner,ctx(),draft,key,async c=>{calls.push(c);throw Error('lost');}),/lost/);
+ draft.allocations[0].amount='99.99';draft.allocations.push({targetType:'SUPPLIER_INVOICE',targetId:'K',amount:'1.00'});
+ const retained=pendingCreateState(owner,'P').command;
+ assert.equal(retained.allocations.length,2);assert.equal(retained.allocations[0].amount,'5.01');
+ assert.ok(Object.isFrozen(retained.allocations)&&retained.allocations.every(Object.isFrozen));
+ await assert.rejects(submitCreate(owner,ctx('P',['finance.payment.view','finance.payment.create']),null,key,async()=>{throw Error('must not send');}),/NOT_AUTHORIZED/);
+ await submitCreate(owner,ctx(),null,()=>{throw Error('new key');},async c=>{calls.push(c);return receipt();});
+ assert.equal(calls[0],calls[1]);assert.equal(pendingCreateState(owner,'P'),undefined);
+});

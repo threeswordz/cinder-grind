@@ -1,3 +1,4 @@
+import {glOperationalMigrationPins,verifyGlOperationalMigrationSource} from './gl-operational-release-contract.mjs';
 import {stripHrAllowanceSchema,allowanceMigration,allowanceMigrationBlob,verifyAllowanceMigrationSource} from './hr-allowance-release-contract.mjs';
 import {stripXpBillingSchema,verifyXpBillingMigrationSource,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
 import {stripExactSuccessorSchema,migrationBlobs,verifySuccessorSourcePins} from './successor-release-preflight.mjs';
@@ -92,11 +93,13 @@ export function assertSs16SourceTree(candidate,predecessor){
  const allowance=stripHrAllowanceSchema(git(['show',candidate+':'+schemaPath]));
  const xpBilling=stripXpBillingSchema(allowance.text);
  const successor=stripExactSuccessorSchema(xpBilling.text);
+ const names=Object.keys(current).filter(p=>p.endsWith('/migration.sql')).map(p=>p.split('/').at(-2));
+ const glOperational=verifyGlOperationalMigrationSource(names);
  const expected={...baseline,...Object.fromEntries(ss16MigrationNames.map(name=>[root+name+'/migration.sql',ss16MigrationPins[name]])),
   ...(successor.present?Object.fromEntries(Object.entries(migrationBlobs).map(([name,sha])=>[root+name+'/migration.sql',sha])):{}),
   ...(xpBilling.present?Object.fromEntries(Object.entries(xpBillingMigrationBlobs).map(([name,sha])=>[root+name+'/migration.sql',sha])):{}),
-  ...(allowance.present?{[root+allowanceMigration+'/migration.sql']:allowanceMigrationBlob}:{})};
- const names=Object.keys(current).filter(p=>p.endsWith('/migration.sql')).map(p=>p.split('/').at(-2));
+  ...(allowance.present?{[root+allowanceMigration+'/migration.sql']:allowanceMigrationBlob}:{}),
+  ...(glOperational?Object.fromEntries(Object.entries(glOperationalMigrationPins).map(([name,sha])=>[root+name+'/migration.sql',sha])):{})};
  verifySuccessorSourcePins(names,successor.present);
  verifyXpBillingMigrationSource(names,xpBilling.present);
  verifyAllowanceMigrationSource(names,allowance.present);

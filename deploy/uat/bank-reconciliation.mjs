@@ -2,6 +2,7 @@
 // payment mutation, journal, fuzzy matching, or accounting acceptance.
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import {exactBankCandidates} from '../../apps/api/src/accounting/bank-exact-candidate-core.ts';
 const MAX_ROWS = 10000, MAX_BYTES = 16 * 1024 * 1024;
 const hold = (code, side = 'input', row = 0) => ({status:'HOLD',issues:[{code,side,row}],writeCount:0,actualReconciliation:false,postingAuthorized:false,productionAuthorized:false});
 const shape = (v, keys) => v !== null && typeof v === 'object' && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null) && Reflect.ownKeys(v).length === keys.length && keys.every(k => {const d=Object.getOwnPropertyDescriptor(v,k);return d?.enumerable && Object.hasOwn(d,'value');});
@@ -15,12 +16,11 @@ const add = (totals, row) => { totals[row.direction] += BigInt(row.satang); };
 const empty = () => ({INBOUND:0n,OUTBOUND:0n});
 const serial = t => ({inflowSatang:t.INBOUND.toString(),outflowSatang:t.OUTBOUND.toString(),netSatang:(t.INBOUND-t.OUTBOUND).toString()});
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const key = row => row.reference === null ? null : JSON.stringify([row.date,row.direction,row.satang,row.reference]);
 const paymentKeys = ['id','companyCode','accountCode','currency','date','direction','satang','reference','state','cancelled'];
 const bankKeys = ['id','companyCode','accountCode','currency','date','direction','satang','reference'];
 const allowedStates = new Set(['DRAFT','SUBMITTED','APPROVED','REJECTED','CANCELLED']);
 function index(rows, side, envelope) {
-  const seen = new Set(), groups = new Map(), included = [], excluded = [];
+  const seen = new Set(), included = [], excluded = [];
   const totals = empty();
   if (!Array.isArray(rows) || rows.length > MAX_ROWS) return hold('ROW_LIMIT_OR_SHAPE',side);
   for (const [i,row] of rows.entries()) {
@@ -34,25 +34,18 @@ function index(rows, side, envelope) {
     }
     if (row.date < envelope.fromDate || row.date > envelope.toDate) return hold('DATE_OUTSIDE_INTERVAL',side,i+1);
     const entry={row,index:i+1};included.push(entry);add(totals,row);
-    const k=key(row);if(k!==null){const g=groups.get(k)??[];g.push(entry);groups.set(k,g);}
   }
-  return {included,excluded,groups,totals};
+  return {included,excluded,totals};
 }
 export function reconcileSyntheticBankPayments(envelope) {
   if (!shape(envelope,['companyCode','accountCode','currency','fromDate','toDate','bank','payments']) || !synthetic(envelope.companyCode) || !synthetic(envelope.accountCode) || envelope.currency !== 'THB' || !day(envelope.fromDate) || !day(envelope.toDate) || envelope.fromDate > envelope.toDate) return hold('SYNTHETIC_SCOPE_REQUIRED');
   const bank=index(envelope.bank,'bank',envelope);if(bank.status==='HOLD')return bank;
   const payments=index(envelope.payments,'payments',envelope);if(payments.status==='HOLD')return payments;
-  const bankUnresolved=[],paymentUnresolved=[],matches=[],matchedPayment=new Set(),matchedTotals=empty(),bankUnresolvedTotals=empty(),paymentUnresolvedTotals=empty();
-  for(const entry of bank.included){
-    const k=key(entry.row), left=k===null?[]:bank.groups.get(k),right=k===null?[]:(payments.groups.get(k)??[]);
-    if(left.length===1&&right.length===1){matches.push({bankRow:entry.index,paymentRow:right[0].index});matchedPayment.add(right[0].index);add(matchedTotals,entry.row);}
-    else {bankUnresolved.push({row:entry.index,reason:k===null?'MISSING_REFERENCE':left.length>1||right.length>1?'AMBIGUOUS':'NO_EXACT_CANDIDATE'});add(bankUnresolvedTotals,entry.row);}
-  }
-  for(const entry of payments.included){
-    if(matchedPayment.has(entry.index))continue;
-    const k=key(entry.row),left=k===null?[]:(bank.groups.get(k)??[]),right=k===null?[]:payments.groups.get(k);
-    paymentUnresolved.push({row:entry.index,reason:k===null?'MISSING_REFERENCE':left.length>1||right.length>1?'AMBIGUOUS':'NO_EXACT_CANDIDATE'});add(paymentUnresolvedTotals,entry.row);
-  }
+  const {matches,bankUnresolved,paymentUnresolved}=exactBankCandidates(bank.included,payments.included);
+  const matchedTotals=empty(),bankUnresolvedTotals=empty(),paymentUnresolvedTotals=empty();
+  for(const m of matches)add(matchedTotals,envelope.bank[m.bankRow-1]);
+  for(const e of bankUnresolved)add(bankUnresolvedTotals,envelope.bank[e.row-1]);
+  for(const e of paymentUnresolved)add(paymentUnresolvedTotals,envelope.payments[e.row-1]);
   // Fingerprint is bound to ordered rows since the receipt uses input row numbers.
   const canonical=(rows,keys)=>rows.map(row=>keys.map(k=>row[k]));
   const sourceFingerprint=hash(['SYNTHETIC_BANK_CANDIDATE_V1',envelope.companyCode,envelope.accountCode,'THB',envelope.fromDate,envelope.toDate,canonical(envelope.bank,bankKeys),canonical(envelope.payments,paymentKeys)]);

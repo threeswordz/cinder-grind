@@ -702,6 +702,15 @@ export const paymentApi = {
       targetType: PaymentAllocationTarget; targetId: string;
     },
   ) => postAction<PaymentDetail>('/finance/projects/' + projectId + '/payments/allocated-draft', body),
+  createAllocatedSplit: (
+    projectId: string,
+    body: {
+      direction: PaymentDirection; paymentDate: string; amount: string; createKey: string;
+      supplierId?: string | null; customerId?: string | null; subcontractorId?: string | null;
+      paymentMethod?: string | null; reference?: string | null;
+      allocations: readonly { targetType: PaymentAllocationTarget; targetId: string; amount: string }[];
+    },
+  ) => postAction<PaymentDetail>('/finance/projects/' + projectId + '/payments/split-allocated-draft', body),
   update: (
     paymentId: string,
     body: Partial<{

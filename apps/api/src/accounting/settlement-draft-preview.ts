@@ -24,12 +24,11 @@ function invoiceBasisPin(i:Invoice){
  return [evidence.type,evidence.approvalInstanceId];
 }
 const same=(a:Scope,b:Scope)=>a.companyId===b.companyId&&a.projectId===b.projectId&&a.counterpartyId===b.counterpartyId&&a.currencyCode===b.currencyCode;
-/** Inputs are independently observed fixture populations, not a public request.
+/** Inputs are independently observed canonical populations, not a public request.
  * Restrict to fully allocated approved AP/AR payment cases; unapplied receipts
  * and subcontract settlement need explicit separate accounting decisions. */
-export function previewSyntheticSettlementDraft(payment:Payment,byPayment:readonly Allocation[],byInvoice:readonly Allocation[],invoices:readonly Invoice[],mapping:Mapping){
- if(process.env.NODE_ENV!=='test')return fail();
- if(![payment.id,payment.companyId,payment.projectId,payment.counterpartyId,payment.approvalId,payment.approvalActionId,payment.approvalWorkflowId,payment.makerId,payment.checkerId,mapping.revisionId,mapping.debitAccountId,mapping.creditAccountId].every(id)||!Number.isSafeInteger(payment.approvalStepNo)||payment.approvalStepNo<1||!timestamp(payment.approvedAt)||!timestamp(payment.approvalCompletedAt)||payment.makerId===payment.checkerId||payment.currencyCode!=='THB'||payment.state!=='APPROVED'||payment.cancelledAt!==null||!['INBOUND','OUTBOUND'].includes(payment.direction)||mapping.fixtureOnly!==true||mapping.companyId!==payment.companyId||mapping.direction!==payment.direction||mapping.debitAccountId===mapping.creditAccountId)return fail();
+export function reconcileCanonicalPaymentSettlement(payment:Payment,byPayment:readonly Allocation[],byInvoice:readonly Allocation[],invoices:readonly Invoice[]){
+ if(![payment.id,payment.companyId,payment.projectId,payment.counterpartyId,payment.approvalId,payment.approvalActionId,payment.approvalWorkflowId,payment.makerId,payment.checkerId].every(id)||!Number.isSafeInteger(payment.approvalStepNo)||payment.approvalStepNo<1||!timestamp(payment.approvedAt)||!timestamp(payment.approvalCompletedAt)||payment.makerId===payment.checkerId||payment.currencyCode!=='THB'||payment.state!=='APPROVED'||payment.cancelledAt!==null||!['INBOUND','OUTBOUND'].includes(payment.direction))return fail();
  if(!Array.isArray(byPayment)||!Array.isArray(byInvoice)||!Array.isArray(invoices)||byPayment.length<1||byPayment.length>1000||byInvoice.length>10000||invoices.length>1000)return fail();
  const kind=payment.direction==='OUTBOUND'?'AP':'AR',total=minor(payment.amount);
  const targets=new Map<string,Invoice>(),readback=new Map<string,Allocation>(),sums=new Map<string,bigint>(),paymentTargets=new Set<string>();
@@ -68,14 +67,22 @@ export function previewSyntheticSettlementDraft(payment:Payment,byPayment:readon
  // Bind the complete reconciled source, not merely journal totals. Stable
  // ordering and exact minor-unit normalization make equivalent reads replayable.
  const ordered=<T extends {id:string}>(rows:readonly T[])=>[...rows].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+ const sourceHeader=[payment.companyId,payment.projectId,payment.counterpartyId,payment.currencyCode,payment.id,payment.direction,payment.approvalId,payment.approvalActionId,payment.approvalWorkflowId,payment.approvalStepNo,payment.approvedAt,payment.approvalCompletedAt,payment.makerId,payment.checkerId,money(total)];
+ const sourceInvoices=ordered(invoices).map(i=>[i.id,i.kind,i.basis,invoiceBasisPin(i),money(minor(i.amount)),money(minor(i.approvedAllocated,true))]);
+ const sourceAllocations=ordered(byInvoice).map(a=>[a.id,a.paymentId,a.invoiceId,a.kind,money(minor(a.amount))]);
+ return {total:money(total),pins,invoiceBalances,sourceHeader,sourceInvoices,sourceAllocations};
+}
+
+/** Synthetic wrapper remains disposable-only; shared source reconciliation grants no posting authority. */
+export function previewSyntheticSettlementDraft(payment:Payment,byPayment:readonly Allocation[],byInvoice:readonly Allocation[],invoices:readonly Invoice[],mapping:Mapping){
+ if(process.env.NODE_ENV!=='test'||![mapping.revisionId,mapping.debitAccountId,mapping.creditAccountId].every(id)||mapping.fixtureOnly!==true||mapping.companyId!==payment.companyId||mapping.direction!==payment.direction||mapping.debitAccountId===mapping.creditAccountId)return fail();
+ const {total,pins,invoiceBalances,sourceHeader,sourceInvoices,sourceAllocations}=reconcileCanonicalPaymentSettlement(payment,byPayment,byInvoice,invoices);
  const reviewPin=createHash('sha256').update(JSON.stringify([
-  'SYNTHETIC_SETTLEMENT_DRAFT_V3',payment.companyId,payment.projectId,payment.counterpartyId,payment.currencyCode,payment.id,payment.direction,payment.approvalId,payment.approvalActionId,payment.approvalWorkflowId,payment.approvalStepNo,payment.approvedAt,payment.approvalCompletedAt,payment.makerId,payment.checkerId,money(total),
-  mapping.revisionId,mapping.debitAccountId,mapping.creditAccountId,
-  ordered(invoices).map(i=>[i.id,i.kind,i.basis,invoiceBasisPin(i),money(minor(i.amount)),money(minor(i.approvedAllocated,true))]),
-  ordered(byInvoice).map(a=>[a.id,a.paymentId,a.invoiceId,a.kind,money(minor(a.amount))]),pins,
+  'SYNTHETIC_SETTLEMENT_DRAFT_V3',...sourceHeader,
+  mapping.revisionId,mapping.debitAccountId,mapping.creditAccountId,sourceInvoices,sourceAllocations,pins,
  ])).digest('hex');
- const lines=[{companyId:payment.companyId,projectId:payment.projectId,accountId:mapping.debitAccountId,side:'DEBIT' as const,amount:money(total)},{companyId:payment.companyId,projectId:payment.projectId,accountId:mapping.creditAccountId,side:'CREDIT' as const,amount:money(total)}];
- return {state:'SYNTHETIC_SETTLEMENT_DRAFT_ONLY' as const,source:{paymentId:payment.id,approvalId:payment.approvalId,approvalActionId:payment.approvalActionId,direction:payment.direction,ruleRevisionId:mapping.revisionId,allocationPins:pins,reviewPin},currencyCode:'THB' as const,invoiceBalances,lines,totalDebit:money(total),totalCredit:money(total),bankSettlementVerified:false as const,postingAuthorized:false as const,journalPosted:false as const};
+ const lines=[{companyId:payment.companyId,projectId:payment.projectId,accountId:mapping.debitAccountId,side:'DEBIT' as const,amount:total},{companyId:payment.companyId,projectId:payment.projectId,accountId:mapping.creditAccountId,side:'CREDIT' as const,amount:total}];
+ return {state:'SYNTHETIC_SETTLEMENT_DRAFT_ONLY' as const,source:{paymentId:payment.id,approvalId:payment.approvalId,approvalActionId:payment.approvalActionId,direction:payment.direction,ruleRevisionId:mapping.revisionId,allocationPins:pins,reviewPin},currencyCode:'THB' as const,invoiceBalances,lines,totalDebit:total,totalCredit:total,bankSettlementVerified:false as const,postingAuthorized:false as const,journalPosted:false as const};
 }
 
 /** Test-only review fence for a freshly re-read preview. No posting operation. */

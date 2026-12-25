@@ -10,6 +10,8 @@ const company=id('1'),a=id('2'),b=id('3'),supplierId=id('4'),invoiceId=id('5'),m
 const projects=[{id:a,projectCode:'SYN-A',projectName:'Alpha',isActive:true},{id:b,projectCode:'SYN-B',projectName:'Beta',isActive:true}];
 const supplier={id:supplierId,supplierCode:'SYN-S',supplierName:'Supplier'};
 const invoice={id:invoiceId,supplierId,supplierInvoiceNumber:'SYN-INV',supplierReference:'REF',currencyCode:'THB',totalAmount:'500.00'};
+const invoice2={...invoice,id:id('7'),supplierInvoiceNumber:'SYN-INV-2',supplierReference:'REF-2'};
+let splitSources=false;
 const full=['finance.payment.view','finance.payment.create','finance.payment.edit','finance.payment.cancel'];
 const root=createRoot(document.getElementById('root'));
 let client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}}),mountId=0,actor='maker',permissions=full,mode='normal',transportError='',release=null,hideOptions=false,denyProjects=false;
@@ -27,28 +29,32 @@ window.fetch=async(url,options={})=>{
   if(method==='GET'&&options.cache!=='no-store')throw Error('Unexpected read cache');
   if(path==='/finance/payment-projects'&&method==='GET')return has('view')&&!denyProjects?response(projects):response(null,403);
   if(!has('view')||denyProjects)return response(null,403);
-  const route=path.match(/^\/finance\/projects\/([^/]+)\/(payment-options|payments|payment-runs|payments\/allocated-draft)$/);
+  const route=path.match(/^\/finance\/projects\/([^/]+)\/(payment-options|payments|payment-runs|payments\/allocated-draft|payments\/split-allocated-draft)$/);
   if(route){
    const [,p,kind]=route;if(!projects.some(x=>x.id===p))return response(null,404);
-   if(method==='GET'&&kind==='payment-options')return response({baseCurrencyCode:'THB',suppliers:hideOptions?[]:[supplier],customers:[],subcontractors:[],supplierInvoices:hideOptions?[]:[invoice],clientInvoices:[],certifications:[]});
+   if(method==='GET'&&kind==='payment-options')return response({baseCurrencyCode:'THB',suppliers:hideOptions?[]:[supplier],customers:[],subcontractors:[],supplierInvoices:hideOptions?[]:splitSources?[invoice,invoice2]:[invoice],clientInvoices:[],certifications:[]});
    if(method==='GET'&&kind==='payments'){
     paymentReads.push(p);
     const rows=visibleRows(p);
     return response(duplicateRecordedPayment&&rows.length?[...rows,rows[0]]:rows);
    }
    if(method==='GET'&&kind==='payment-runs')return response({projectId:p,hasMore:false,runs:[]});
-   if(method==='POST'&&(kind==='payments'||kind==='payments/allocated-draft')){
-    const body=JSON.parse(options.body),allocated=kind.endsWith('/allocated-draft');
+   if(method==='POST'&&(kind==='payments'||kind==='payments/allocated-draft'||kind==='payments/split-allocated-draft')){
+    const body=JSON.parse(options.body),allocated=kind.endsWith('/allocated-draft'),split=kind.endsWith('/split-allocated-draft');
     requests.push({actor,projectId:p,kind,body});
-    if(!has('create')||(allocated&&!has('edit'))||new Headers(options.headers).get('X-CSRF-Token')!==csrf)return response(null,403);
-    const expectedKeys=['direction','paymentDate','amount','paymentMethod','reference','supplierId','createKey',...(allocated?['targetType','targetId']:[])].sort();
+    if(!has('create')||((allocated||split)&&!has('edit'))||new Headers(options.headers).get('X-CSRF-Token')!==csrf)return response(null,403);
+    const expectedKeys=['direction','paymentDate','amount','paymentMethod','reference','supplierId','createKey',...(allocated?['targetType','targetId']:split?['allocations']:[])].sort();
     if(JSON.stringify(Object.keys(body).sort())!==JSON.stringify(expectedKeys)||body.direction!=='OUTBOUND'||body.supplierId!==supplierId||!/^\d{4}-\d{2}-\d{2}$/.test(body.paymentDate)||!/^\d+\.\d{2}$/.test(body.amount)||typeof body.createKey!=='string'||!body.createKey||(allocated&&(body.targetType!=='SUPPLIER_INVOICE'||body.targetId!==invoiceId)))throw Error('Unexpected create payload');
+    if(split&&(!splitSources||body.amount!=='9.03'||JSON.stringify(body.allocations)!==JSON.stringify([
+      {targetType:'SUPPLIER_INVOICE',targetId:invoiceId,amount:'4.01'},
+      {targetType:'SUPPLIER_INVOICE',targetId:invoice2.id,amount:'5.02'},
+    ])))throw Error('Unexpected split payload');
     const k=actor+':'+body.createKey,signature=JSON.stringify([p,kind,body]),old=commits.get(k);
     if(old&&old.signature!==signature)return response(null,409,'Different original command');
     if(mode==='deny'){mode='normal';return response(null,403,'Synthetic permission denied');}
     if(!old){
      if(hideOptions)return response(null,409,'Source unavailable');
-     const pid=crypto.randomUUID(),row={id:pid,companyId:company,projectId:p,paymentNumber:'SYN-PAY-'+(commits.size+1),paymentDirection:body.direction,paymentDate:body.paymentDate,supplierId,customerId:null,subcontractorId:null,amount:body.amount,currencyCode:'THB',paymentMethod:body.paymentMethod,reference:body.reference,state:'DRAFT',approvalInstanceId:null,submittedAt:null,approvedAt:null,rejectedAt:null,rejectionReason:null,cancelledAt:null,cancellationReason:null,createdAt:'2026-12-04T00:00:00Z',updatedAt:'2026-12-04T00:00:00Z',project:projects.find(x=>x.id===p),supplier,customer:null,subcontractor:null,createdBy:{id:maker,displayName:'Synthetic maker'},submittedBy:null,approvedBy:null,rejectedBy:null,cancelledBy:null,supplierAllocations:allocated?[{id:crypto.randomUUID(),allocatedAmount:body.amount,createdAt:'2026-12-04T00:00:00Z',supplierInvoice:{...invoice,state:'APPROVED'}}]:[],clientAllocations:[],subcontractAllocations:[],approvalInstance:null};
+     const pid=crypto.randomUUID(),row={id:pid,companyId:company,projectId:p,paymentNumber:'SYN-PAY-'+(commits.size+1),paymentDirection:body.direction,paymentDate:body.paymentDate,supplierId,customerId:null,subcontractorId:null,amount:body.amount,currencyCode:'THB',paymentMethod:body.paymentMethod,reference:body.reference,state:'DRAFT',approvalInstanceId:null,submittedAt:null,approvedAt:null,rejectedAt:null,rejectionReason:null,cancelledAt:null,cancellationReason:null,createdAt:'2026-12-04T00:00:00Z',updatedAt:'2026-12-04T00:00:00Z',project:projects.find(x=>x.id===p),supplier,customer:null,subcontractor:null,createdBy:{id:maker,displayName:'Synthetic maker'},submittedBy:null,approvedBy:null,rejectedBy:null,cancelledBy:null,supplierAllocations:allocated?[{id:crypto.randomUUID(),allocatedAmount:body.amount,createdAt:'2026-12-04T00:00:00Z',supplierInvoice:{...invoice,state:'APPROVED'}}]:split?body.allocations.map(a=>({id:crypto.randomUUID(),allocatedAmount:a.amount,createdAt:'2026-12-04T00:00:00Z',supplierInvoice:{...(a.targetId===invoiceId?invoice:invoice2),state:'APPROVED'}})):[],clientAllocations:[],subcontractAllocations:[],approvalInstance:null};
      commits.set(k,{actor,signature,row});
     }
     const row=commits.get(k).row,m=mode;mode='normal';
@@ -181,6 +187,6 @@ window.__financeRun={mount,activeLabel:'',activeIndex:0,locationOf,text:()=>norm
  state:()=>structuredClone({requests,paymentReads,headerRequests,correctionRequests,correctionCount:corrections.size,allocationRequests,allocationCommandCount:allocationCommands.size,cancellationRequests,cancellationCount:cancellations.size,commits:[...commits.values()].map(x=>({actor:x.actor,id:x.row.id,projectId:x.row.projectId,amount:x.row.amount,allocations:x.row.supplierAllocations.length})),transportError,pending:!!release}),
  setHeaderPin:(pid,which)=>{const row=[...commits.values()].find(x=>x.actor===actor&&x.row.id===pid)?.row;if(!row)throw Error('Missing synthetic payment');row.reviewPin=which==='first'?headerPin:nextHeaderPin;},
  approveForCancellation:pid=>{const row=[...commits.values()].find(x=>x.actor===actor&&x.row.id===pid)?.row;if(!row)throw Error('Missing synthetic payment');row.reviewPin='c'.repeat(64);row.state='APPROVED';row.approvedAt='2026-12-10T09:00:00Z';},
- duplicateRecordedPayment:v=>{duplicateRecordedPayment=v;},mode:v=>{mode=v;},hideOptions:v=>{hideOptions=v;},denyProjects:v=>{denyProjects=v;},release:()=>{const fn=release;release=null;fn?.();},
+ splitSources:v=>{splitSources=v;},duplicateRecordedPayment:v=>{duplicateRecordedPayment=v;},mode:v=>{mode=v;},hideOptions:v=>{hideOptions=v;},denyProjects:v=>{denyProjects=v;},release:()=>{const fn=release;release=null;fn?.();},
  diagnostics:()=>({actor,permissions,transportError,text:norm(document.getElementById('root').textContent).slice(-3500),queries:client.getQueryCache().getAll().map(q=>({key:q.queryKey,status:q.state.status,fetch:q.state.fetchStatus}))})};
 mount();

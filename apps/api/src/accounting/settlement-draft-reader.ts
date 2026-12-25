@@ -34,29 +34,30 @@ function pinSettlementFixture(request: AuthenticatedUserContext, fixture: Fixtur
  return Object.freeze({...fixture, mapping:Object.freeze({...fixture.mapping})});
 }
 
-/** Disposable composition only. Call inside the current Company authority transaction. */
-async function readFencedSettlementDraft(
+/** Canonical read-only source extraction; caller must hold the current Company authority transaction.
+ * This supplies evidence, not permission to post or an account mapping. */
+export async function readCanonicalPaymentSettlementSource(
   tx: Prisma.TransactionClient, auth: AuthenticatedUserContext, access: ProjectAccessService,
-  fixture: Fixture, requireLedger: boolean,
+  selection: Readonly<{companyId:string;projectId:string;paymentId:string;direction:'INBOUND'|'OUTBOUND'}>,
 ) {
-  const {companyId,projectId,paymentId,mapping}=fixture;
-  const permission=mapping.direction==='OUTBOUND'?'finance.ap.view':'finance.ar.view';
-  if(!auth.permissions.includes('finance.payment.view')||!auth.permissions.includes(permission)||(requireLedger&&!auth.permissions.includes('accounting.synthetic.view')))return hold();
+  const {companyId,projectId,paymentId,direction}=selection;
+  const permission=direction==='OUTBOUND'?'finance.ap.view':'finance.ar.view';
+  if(companyId!==auth.companyId||!['OUTBOUND','INBOUND'].includes(direction)||!auth.permissions.includes('finance.payment.view')||!auth.permissions.includes(permission))return hold();
   await access.assertAccess(auth,projectId,tx);
   const company=await tx.company.findFirst({where:{id:companyId,isActive:true,baseCurrencyCode:'THB'},select:{id:true}});
   if(!company)return hold();
-  const payment=await tx.payment.findFirst({where:{id:paymentId,companyId,projectId},select:{...paymentFields,approvalInstanceId:true,createdByUserId:true,approvedByUserId:true,approvedAt:true,decidedAt:true,
+  const payment=await tx.payment.findFirst({where:{id:paymentId,companyId,projectId},select:{...paymentFields,paymentDate:true,approvalInstanceId:true,createdByUserId:true,approvedByUserId:true,approvedAt:true,decidedAt:true,
     approvalInstance:{select:{id:true,companyId:true,entityType:true,entityId:true,approvalWorkflowId:true,approvalState:true,currentStepNo:true,completedAt:true}},
     supplierAllocations:{take:1001,select:{id:true,paymentId:true,supplierInvoiceId:true,allocatedAmount:true}},
     clientAllocations:{take:1001,select:{id:true,paymentId:true,clientInvoiceId:true,allocatedAmount:true}},
     subcontractAllocations:{take:1,select:{id:true}}}});
-  if(!payment||payment.state!=='APPROVED'||payment.cancelledAt!==null||payment.currencyCode!=='THB'||payment.paymentDirection!==mapping.direction||!payment.approvedByUserId||payment.approvedByUserId===payment.createdByUserId||!payment.approvedAt||!payment.decidedAt||payment.approvedAt.getTime()!==payment.decidedAt.getTime()||payment.subcontractorId!==null||payment.subcontractAllocations.length)return hold();
+  if(!payment||payment.state!=='APPROVED'||payment.cancelledAt!==null||payment.currencyCode!=='THB'||payment.paymentDirection!==direction||!payment.approvedByUserId||payment.approvedByUserId===payment.createdByUserId||!payment.approvedAt||!payment.decidedAt||payment.approvedAt.getTime()!==payment.decidedAt.getTime()||payment.subcontractorId!==null||payment.subcontractAllocations.length)return hold();
   const approval=payment.approvalInstance;
   if(!approval||approval.id!==payment.approvalInstanceId||approval.companyId!==companyId||approval.entityType!=='PAYMENT'||approval.entityId!==paymentId||approval.approvalState!=='APPROVED'||!approval.completedAt)return hold();
   const actions=await tx.approvalAction.findMany({where:{approvalInstanceId:approval.id,approvalStep:{approvalWorkflowId:approval.approvalWorkflowId,stepNo:approval.currentStepNo},action:'APPROVE',actionByUserId:payment.approvedByUserId,paymentDecisionOrder:{not:null}},take:2,select:{id:true,actionAt:true,actionByUser:{select:{id:true,companyId:true}}}});
   const decision=actions[0];
   if(actions.length!==1||!decision||decision.actionAt.getTime()!==payment.approvedAt.getTime()||decision.actionByUser.id!==payment.approvedByUserId||decision.actionByUser.companyId!==companyId)return hold();
-  const direction=mapping.direction,kind=direction==='OUTBOUND'?'AP':'AR';
+  const kind=direction==='OUTBOUND'?'AP':'AR';
   const counterpartyId=kind==='AP'?payment.supplierId:payment.customerId;
   if(!counterpartyId||(kind==='AP'?payment.customerId!==null||payment.clientAllocations.length:payment.supplierId!==null||payment.supplierAllocations.length))return hold();
   const scope={companyId,projectId,counterpartyId,currencyCode:'THB'};
@@ -95,7 +96,17 @@ async function readFencedSettlementDraft(
    }
    if(byInvoice.length>10000)return hold();
   }
-  return previewSyntheticSettlementDraft({...scope,id:paymentId,direction,state:payment.state,cancelledAt:payment.cancelledAt,amount:payment.amount.toFixed(),approvalId:approval.id,approvalActionId:decision.id,approvalWorkflowId:approval.approvalWorkflowId,approvalStepNo:approval.currentStepNo,approvedAt:payment.approvedAt.toISOString(),approvalCompletedAt:approval.completedAt.toISOString(),makerId:payment.createdByUserId,checkerId:payment.approvedByUserId},byPayment,byInvoice,invoices,mapping);
+  return {payment:{...scope,id:paymentId,direction,state:payment.state,cancelledAt:payment.cancelledAt,amount:payment.amount.toFixed(),approvalId:approval.id,approvalActionId:decision.id,approvalWorkflowId:approval.approvalWorkflowId,approvalStepNo:approval.currentStepNo,approvedAt:payment.approvedAt.toISOString(),approvalCompletedAt:approval.completedAt.toISOString(),makerId:payment.createdByUserId,checkerId:payment.approvedByUserId},byPayment,byInvoice,invoices,paymentDate:payment.paymentDate.toISOString().slice(0,10)};
+}
+
+/** Disposable-only composition remains fenced, even with shared evidence extraction. */
+async function readFencedSettlementDraft(
+  tx:Prisma.TransactionClient, auth:AuthenticatedUserContext, access:ProjectAccessService,
+  fixture:Fixture, requireLedger:boolean,
+) {
+  if(process.env.NODE_ENV!=='test'||(requireLedger&&!auth.permissions.includes('accounting.synthetic.view')))return hold();
+  const source=await readCanonicalPaymentSettlementSource(tx,auth,access,{companyId:fixture.companyId,projectId:fixture.projectId,paymentId:fixture.paymentId,direction:fixture.mapping.direction});
+  return previewSyntheticSettlementDraft(source.payment,source.byPayment,source.byInvoice,source.invoices,fixture.mapping);
 }
 
 export async function readSyntheticSettlementDraft(prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,fixture:Fixture){

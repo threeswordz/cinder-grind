@@ -2342,6 +2342,7 @@ test('V0.6-C routes retain explicit Payment permissions', () => {
     ['get', ['finance.payment.view']],
     ['create', ['finance.payment.view', 'finance.payment.create']],
     ['createAllocated', ['finance.payment.view', 'finance.payment.create', 'finance.payment.edit']],
+    ['createAllocatedSplit', ['finance.payment.view', 'finance.payment.create', 'finance.payment.edit']],
     ['update', ['finance.payment.view', 'finance.payment.edit']],
     ['addAllocation', ['finance.payment.view', 'finance.payment.edit']],
     ['removeAllocation', ['finance.payment.view', 'finance.payment.edit']],
@@ -4344,6 +4345,85 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       else process.env.NODE_ENV = batchEnv;
       await prisma.rolePermission.deleteMany({where: {roleId: makerRole.id, permissionId: {in: batchPermissions}}});
     }
+
+    // Real canonical AP/AR Finance writer: fresh source invoices, no synthetic
+    // journal posting, no altered existing fixture balances.
+    const splitSourceIds: {ap:string[];ar:string[]}={ap:[],ar:[]};
+    for(let index=0;index<2;index++){
+      const ap=await supplierFinance.createInvoice({auth:makerAuth},project.id,{
+        supplierId:supplier.id,supplierReference:'SPLIT-'+suffix+'-'+index,
+        invoiceDate:new Date('2026-10-07T00:00:00.000Z'),createKey:randomUUID(),
+        lines:[{description:'Split payable',amount:new Decimal('20.00')}],
+      });
+      await supplierFinance.submit({auth:makerAuth},ap.id,supplierWorkflow.workflowCode,randomUUID());
+      await supplierFinance.approve({auth:checkerAuth},ap.id,randomUUID(),'Split payable source');
+      splitSourceIds.ap.push(ap.id);
+      const ar=await clientFinance.create({auth:makerAuth},project.id,{
+        customerId:customer.id,invoiceDate:new Date('2026-10-07T00:00:00.000Z'),createKey:randomUUID(),
+        lines:[{description:'Split receivable',amount:new Decimal('20.00')}],
+      });
+      await clientFinance.submit({auth:makerAuth},ar.id,clientWorkflow.workflowCode,randomUUID());
+      await clientFinance.approve({auth:checkerAuth},ar.id,randomUUID(),'Split receivable source');
+      splitSourceIds.ar.push(ar.id);
+    }
+    const splitSession=await prisma.userSession.create({data:{userId:maker.id,
+      tokenHash:sha256Hex(randomOpaqueToken()),csrfTokenHash:'f'.repeat(64),expiresAt:new Date(Date.now()+300_000)}});
+    const splitAuth={...allocatedAuth,sessionId:splitSession.id,csrfTokenHash:splitSession.csrfTokenHash};
+    for(const kind of ['ap','ar'] as const){
+      const ids=splitSourceIds[kind].sort();
+      const targetType=kind==='ap'?'SUPPLIER_INVOICE':'CLIENT_INVOICE';
+      const draftInput={...(kind==='ap'?outboundInput:allocatedInput),amount:new Decimal('10.00'),createKey:randomUUID()};
+      const targets=ids.map((targetId,i)=>({targetType,targetId,amount:i===0?'4.11':'5.89'}));
+      const count=async()=>[
+        await prisma.payment.count({where:{companyId:company.id}}),
+        await prisma.auditLog.count({where:{companyId:company.id,entityType:'PAYMENT',action:{in:['CREATE_DRAFT','ADD_ALLOCATION']}}}),
+        await prisma.supplierPaymentAllocation.count({where:{supplierInvoiceId:{in:ids}}}),
+        await prisma.clientReceiptAllocation.count({where:{clientInvoiceId:{in:ids}}}),
+        (await prisma.numberSequence.findFirstOrThrow({where:{companyId:company.id,sequenceCode:'PAYMENT'}})).nextValue,
+      ];
+      const before=await count();
+      const badTargets=ids.map((targetId,i)=>({targetType,targetId,amount:i===0?'1.00':'21.00'}));
+      // The first allocation succeeds before the sorted second source exceeds
+      // its ceiling; all changes, including the draft and audit, must roll back.
+      await assert.rejects(()=>payments.createAllocatedSplit({auth:splitAuth},project.id,
+        {...draftInput,amount:new Decimal('22.00')},badTargets),ConflictException);
+      assert.deepEqual(await count(),before);
+      if(kind==='ar'){
+        await assert.rejects(()=>payments.createAllocatedSplit({auth:splitAuth},project.id,draftInput,
+          [targets[0]!,{...targets[1]!,targetId:crossProjectClientApproved.id}]),UnprocessableEntityException);
+        assert.deepEqual(await count(),before);
+      }
+      const row=await payments.createAllocatedSplit({auth:splitAuth},project.id,draftInput,[...targets].reverse());
+      assert.equal(row.state,'DRAFT');
+      const allocations=kind==='ap'?row.supplierAllocations.map(x=>[x.supplierInvoiceId,x.allocatedAmount.toFixed(2)]):
+        row.clientAllocations.map(x=>[x.clientInvoiceId,x.allocatedAmount.toFixed(2)]);
+      assert.deepEqual(allocations.sort((a,b)=>a[0]!.localeCompare(b[0]!)),targets.map(t=>[t.targetId,t.amount]));
+      const committed=await count();
+      assert.equal(committed[0],before[0]!+1);
+      assert.equal(committed[1],before[1]!+3);
+      assert.equal(committed[4],before[4]!+1);
+      assert.equal((await payments.createAllocatedSplit({auth:splitAuth},project.id,draftInput,targets)).id,row.id);
+      await assert.rejects(()=>payments.createAllocatedSplit({auth:splitAuth},project.id,draftInput,
+          targets.map((t,i)=>({...t,amount:i===0?'4.12':'5.88'}))),ConflictException);
+      await assert.rejects(()=>payments.createAllocatedSplit({auth:{...splitAuth,permissions:splitAuth.permissions.filter(p=>p!=='finance.payment.edit')}},project.id,draftInput,targets),ForbiddenException);
+      assert.deepEqual(await count(),committed);
+      // No paid/received balance until the existing approval workflow commits.
+      const balances=()=>kind==='ap'?supplierFinance.accountsPayable(makerAuth,project.id):clientFinance.accountsReceivable(makerAuth,project.id);
+      const draftBalances=(await balances()).filter(x=>ids.includes(x.id));
+      assert.equal(draftBalances.length,2);
+      for(const invoice of draftBalances)assert.equal(invoice.allocatedAmount.toFixed(2),'0.00');
+      await payments.submit({auth:makerAuth},row.id,paymentWorkflow.workflowCode,randomUUID());
+      await assert.rejects(()=>payments.approve({auth:makerApproverAuth},row.id,randomUUID()),ForbiddenException);
+      await payments.approve({auth:checkerAuth},row.id,randomUUID(),'Reviewed split payment');
+      const approvedRows=(await balances()).filter(x=>ids.includes(x.id));
+      assert.equal(approvedRows.length,2);
+      for(const target of targets){
+        const invoice=approvedRows.find(x=>x.id===target.targetId)!;
+        assert.equal(invoice.allocatedAmount.toFixed(2),target.amount);
+        assert.equal(invoice.outstandingAmount.toFixed(2),new Decimal('20.00').minus(target.amount).toFixed(2));
+      }
+    }
+    console.log('ACC02_ACC03_ACC04_ATOMIC_SPLIT_PAYMENT_NATIVE_PASS');
   } finally {
     await prisma.$disconnect();
   }

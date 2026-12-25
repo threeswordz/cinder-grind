@@ -25,6 +25,7 @@ import { requirePaymentReceipt, subscribeCorrections, pendingCorrectionState, ca
 import { requireDraftHeaderReceipt } from './payment-draft-header-receipt';
 import { subscribeAllocationCommands, pendingAllocationCommand, canRetryAllocationCommand, discardAllocationCommand, sendAllocationCommand, type AllocationInput, type AllocationCommand } from './payment-allocation-command';
 import { canRetryCancellation, discardCancellation, pendingCancellation, sendCancellation, subscribeCancellations, type CancellationCommand, type CancellationInput } from './payment-cancellation-command';
+import {reviewedSplitDraft,type SplitRow} from './payment-split-draft';
 import {subscribeCreates,pendingCreateState,canSendCreate,discardCreate,submitCreate,type DraftBody,type DraftInput} from './payment-create-custody';
 import {
   PaymentAllocationTarget,
@@ -85,6 +86,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const [paymentMethod, setPaymentMethod] = useState('');
   const [reference, setReference] = useState('');
   const [initialTarget, setInitialTarget] = useState('');
+  const [splitRows,setSplitRows]=useState<SplitRow[]>([]);
 
   const [headerDate, setHeaderDate] = useState('');
   const [headerAmount, setHeaderAmount] = useState('');
@@ -163,7 +165,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   useEffect(() => {
     setPaymentId('');
     setCounterparty('');
-    setInitialTarget('');
+    setInitialTarget(''); setSplitRows([]);
     setRunMembers([]);
     setRunWorkflow('');
     clearRecordInputs();
@@ -375,6 +377,8 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
     return [];
   }, [optionData, canEdit, counterparty, direction]);
 
+  const splitTargets=reviewedSplitDraft(amount,splitRows,initialChoices);
+
   const refreshProject = async (scope = projectId) => {
     await Promise.all([
       queryClient.invalidateQueries({
@@ -413,7 +417,9 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
   const createPayment = useMutation({
     mutationFn: ({mode,projectId:requestedProject}: {mode:'new'|'retry';projectId:string}) => {
       if(requestedProject!==createContext.projectId)throw new Error('Payment Project changed. Review the current Project.');
-      const send=(command:NonNullable<typeof pendingCreate>)=>command.target
+      const send=(command:NonNullable<typeof pendingCreate>)=>command.allocations
+        ? paymentApi.createAllocatedSplit(command.projectId,{...command.body,allocations:command.allocations})
+        : command.target
         ? paymentApi.createAllocated(command.projectId,{...command.body,...command.target})
         : paymentApi.create(command.projectId,command.body);
       // Retry only the originally captured command, not the current form or options.
@@ -429,7 +435,10 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
         ...(kind==='SUBCONTRACTOR'?{subcontractorId:id}:{}),
       };
       const input:DraftInput={projectId,body};
-      if(initialTarget){
+      if(splitRows.length){
+        if(!canEdit||!splitTargets)throw new Error('Select distinct available sources and enter exact allocations equal to the payment amount.');
+        input.allocations=splitTargets;
+      }else if(initialTarget){
         if(!canEdit||!initialChoices.some(choice=>choice.value===initialTarget))throw new Error('Selected allocation is no longer available.');
         const [targetType,targetId]=initialTarget.split(':',2) as [PaymentAllocationTarget,string];
         input.target={targetType,targetId};
@@ -444,7 +453,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
       setAmount('');
       setReference('');
       setPaymentMethod('');
-      setInitialTarget('');
+      setInitialTarget(''); setSplitRows([]);
     },
   });
 
@@ -691,7 +700,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
         label="Project"
         value={projectId}
         disabled={busy}
-        onChange={(event) => { clearRecordInputs(); setInitialTarget(''); setProjectId(event.target.value); }}
+        onChange={(event) => { clearRecordInputs(); setInitialTarget(''); setSplitRows([]); setProjectId(event.target.value); }}
       >
         {projectRows.map((project) => (
           <MenuItem key={project.id} value={project.id}>
@@ -703,7 +712,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
 
       {canCreate&&projectReadable&&pendingCreate ? <Card variant="outlined"><CardContent><Stack spacing={1}>
         <Alert severity="warning">A draft creation request is outstanding for this authenticated workspace and Project. Retry the original request, or inspect recorded payments before discarding it. Discard does not undo a committed payment.</Alert>
-        <Button disabled={busy||!canSendCreate(createContext,pendingCreate.target)} onClick={()=>createPayment.mutate({mode:'retry',projectId})}>Retry same draft creation</Button>
+        <Button disabled={busy||!canSendCreate(createContext,pendingCreate.target??pendingCreate.allocations)} onClick={()=>createPayment.mutate({mode:'retry',projectId})}>Retry same draft creation</Button>
         <Button disabled={busy} onClick={()=>{if(window.confirm('Discard the outstanding creation request? This does not undo a committed payment. Inspect recorded payments first.')){if(discardCreate(queryClient,pendingCreate))createPayment.reset();}}}>Discard outstanding creation request</Button>
       </Stack></CardContent></Card>:null}
       {canCreate && currentProject?.isActive && optionData && !pendingCreate && (
@@ -716,7 +725,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 label="Direction"
                 value={direction}
                 disabled={busy}
-                onChange={(event) => { setInitialTarget(''); setDirection(event.target.value as PaymentDirection); }}
+                onChange={(event) => { setInitialTarget(''); setSplitRows([]); setDirection(event.target.value as PaymentDirection); }}
               >
                 <MenuItem value="OUTBOUND">Outbound</MenuItem>
                 <MenuItem value="INBOUND">Inbound</MenuItem>
@@ -726,7 +735,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 label="Counterparty"
                 value={counterparty}
                 disabled={busy}
-                onChange={(event) => { setInitialTarget(''); setCounterparty(event.target.value); }}
+                onChange={(event) => { setInitialTarget(''); setSplitRows([]); setCounterparty(event.target.value); }}
               >
                 {counterpartyOptions.map((option) => (
                   <MenuItem key={option.value} value={option.value}>
@@ -760,7 +769,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 disabled={busy}
                 onChange={(event) => setReference(event.target.value)}
               />
-              {canEdit || initialTarget ? (
+              {!splitRows.length && (canEdit || initialTarget) ? (
                 <TextField select label="Allocate entire draft amount to (optional)"
                   value={initialTarget}
                   disabled={busy || !canEdit || options.isFetching || !options.isSuccess}
@@ -771,10 +780,37 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                   {initialChoices.map(choice => <MenuItem key={choice.value} value={choice.value}>{choice.label}</MenuItem>)}
                 </TextField>
               ) : null}
+              {canEdit && !splitRows.length && initialChoices.length>=2 ? (
+                <Button variant="outlined" disabled={busy} onClick={()=>{setInitialTarget('');setSplitRows([{source:'',amount:''},{source:'',amount:''}]);}}>
+                  Split draft across sources
+                </Button>
+              ) : null}
+              {splitRows.length ? (
+                <Stack spacing={1}>
+                  <Typography variant="subtitle1">Initial allocations (THB)</Typography>
+                  {splitRows.map((row,index)=><Stack key={index} direction={{xs:'column',sm:'row'}} spacing={1}>
+                    <TextField select fullWidth label={'Source '+(index+1)} value={row.source} disabled={busy||!canEdit||!optionData}
+                      onChange={e=>setSplitRows(old=>old.map((r,i)=>i===index?{...r,source:e.target.value}:r))}>
+                      <MenuItem value="">Select source</MenuItem>
+                      {row.source&&!initialChoices.some(c=>c.value===row.source)?<MenuItem value={row.source} disabled>Source unavailable</MenuItem>:null}
+                      {initialChoices.map(c=><MenuItem key={c.value} value={c.value} disabled={splitRows.some((r,i)=>i!==index&&r.source===c.value)}>{c.label}</MenuItem>)}
+                    </TextField>
+                    <TextField label={'Allocation '+(index+1)+' · THB'} value={row.amount} disabled={busy||!canEdit}
+                      onChange={e=>setSplitRows(old=>old.map((r,i)=>i===index?{...r,amount:e.target.value}:r))}/>
+                    <Button disabled={busy||splitRows.length<=2} onClick={()=>setSplitRows(old=>old.filter((_,i)=>i!==index))}>Remove</Button>
+                  </Stack>)}
+                  {!splitTargets?<Typography color="text.secondary" variant="body2">Select distinct available sources and allocate the full draft amount. All amounts must be positive with at most two decimals.</Typography>:null}
+                  <Stack direction="row" spacing={1}>
+                    <Button disabled={busy||!canEdit||splitRows.length>=Math.min(25,initialChoices.length)} onClick={()=>setSplitRows(old=>[...old,{source:'',amount:''}])}>Add source</Button>
+                    <Button disabled={busy} onClick={()=>setSplitRows([])}>Use single or unallocated draft</Button>
+                  </Stack>
+                </Stack>
+              ):null}
               <Button
                 variant="contained"
                 disabled={
                   busy ||
+                  Boolean(splitRows.length&&(!canEdit||!splitTargets)) ||
                   Boolean(initialTarget && (!canEdit || !initialChoices.some(choice => choice.value === initialTarget))) ||
                   !projectId ||
                   !counterparty ||
@@ -783,7 +819,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 }
                 onClick={() => createPayment.mutate({mode:'new',projectId})}
               >
-                {initialTarget ? 'Create Allocated Draft Payment' : 'Create Draft Payment'}
+                {splitRows.length ? 'Create Split Allocated Draft Payment' : initialTarget ? 'Create Allocated Draft Payment' : 'Create Draft Payment'}
               </Button>
             </Stack>
           </CardContent>

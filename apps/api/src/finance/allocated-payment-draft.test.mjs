@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {runAllocatedPaymentDraft as run} from './allocated-payment-draft.ts';
+import {runAllocatedPaymentDraft as run, normalizeSplitDraft} from './allocated-payment-draft.ts';
 function fixture({existing=null,failAt}={}) {
  const calls=[];const committed={draft:existing,allocation:false,audit:false,sequence:0};
  async function transaction(hash='hash') {
@@ -26,4 +26,28 @@ test('changed payload under a retained key rejects before number allocation or r
 });
 test('reservation, audit and final read failures propagate to the caller transaction without committing partial effects',async()=>{
  for(const failAt of ['create','reserve','audit','read']){const f=fixture({failAt});await assert.rejects(()=>f.transaction(),new RegExp(failAt));assert.deepEqual(f.committed,{draft:null,allocation:false,audit:false,sequence:0});}
+});
+
+const id=n=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
+const target=(n,amount,type='SUPPLIER_INVOICE')=>({targetId:id(n),targetType:type,amount});
+test('split draft canonicalizes selected source order and decimal strings without floating point',()=>{
+  const a=target('a','1000000000000000.01'),b=target('b','0.09');
+  assert.deepEqual(normalizeSplitDraft('1000000000000000.10',[b,a]),[
+    {...a,amount:'1000000000000000.01'},b,
+  ]);
+  assert.deepEqual(normalizeSplitDraft('10',[target('b','4.0'),target('a','6')]),[
+    target('a','6.00'),target('b','4.00'),
+  ]);
+});
+test('split draft rejects partial, excess, duplicate, malformed or mixed-target allocations',()=>{
+  const a=target('a','1.01'),b=target('b','2.02');
+  const valid=[a,b];
+  for(const [total,rows] of [
+    ['3.02',valid],['3.04',valid],['3.03',[a]],['3.03',[a,{...b,targetId:a.targetId.toUpperCase()}]],
+    ['3.03',[a,{...b,targetType:'CLIENT_INVOICE'}]],['3.03',[a,{...b,targetId:'unknown'}]],
+    ['3.03',[a,{...b,amount:2.02}]],['3.03',[a,{...b,amount:'2.020'}]],
+    ['3.03',[a,{...b,amount:'2e0'}]],['3.03',[a,{...b,companyId:id('c')}]],
+    ['3.03',[a,{...b,amount:'0'}]],['3.03',[a,{...b,amount:'-2.02'}]],
+    ['10000000000000000.00',valid],[3.03,valid],['3.03',Array(26).fill(a)],
+  ])assert.throws(()=>normalizeSplitDraft(total,rows),/PAYMENT_SPLIT_DRAFT_INVALID/);
 });

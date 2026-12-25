@@ -16,7 +16,7 @@ import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
-import { AllocatedDraftTarget, runAllocatedPaymentDraft } from './allocated-payment-draft';
+import { AllocatedDraftTarget, normalizeSplitDraft, runAllocatedPaymentDraft, type SplitDraftTarget } from './allocated-payment-draft';
 import { renderUnappliedReceiptsCsv, type UnappliedReceiptExportRow } from './accounts-receivable-csv';
 import { paymentReviewPin, paymentReviewReplayPayload } from './payment-review-pin';
 import { normalizePaymentRun, executePaymentRun, paymentRunMemberKey } from './payment-run-submit';
@@ -455,6 +455,33 @@ export class PaymentService {
     const payloadHash = createHash('sha256').update(JSON.stringify([
       'ALLOCATED_PAYMENT_V1', this.payloadHash(projectId, input), target.targetType, targetId,
     ])).digest('hex');
+    // Preserve the existing single-target replay identity and contract.
+    return this.createAllocatedTargets(context, projectId, input,
+      [{ ...target, targetId, amount: input.amount.toFixed(2) }], payloadHash);
+  }
+
+  async createAllocatedSplit(context: AuditContext, projectId: string, input: PaymentDraftInput, rawTargets: unknown) {
+    this.assertDirection(input.direction);
+    this.assertAmount(input.amount);
+    let targets: SplitDraftTarget[];
+    try {
+      if (!input.amount.isFinite()) throw Error('invalid amount');
+      targets = normalizeSplitDraft(input.amount.toFixed(2), rawTargets);
+    } catch {
+      throw new UnprocessableEntityException({code:'PAYMENT_SPLIT_DRAFT_INVALID',
+        detail:'Select 2–25 distinct sources of one type. Exact allocations must equal the payment amount.'});
+    }
+    const payloadHash = createHash('sha256').update(JSON.stringify([
+      'ALLOCATED_PAYMENT_SPLIT_V1', this.payloadHash(projectId, input),
+      targets.map(t=>[t.targetType,t.targetId,t.amount]),
+    ])).digest('hex');
+    return this.createAllocatedTargets(context, projectId, input, targets, payloadHash);
+  }
+
+  private async createAllocatedTargets(
+    context: AuditContext, projectId: string, input: PaymentDraftInput,
+    targets: readonly SplitDraftTarget[], payloadHash: string,
+  ) {
     try {
       return await withXpAuthorityRead(this.prisma, context.auth, async ({ tx, auth }) => {
         if (!['finance.payment.view', 'finance.payment.create', 'finance.payment.edit'].every(p => auth.permissions.includes(p))) {
@@ -493,28 +520,35 @@ export class PaymentService {
             } });
           },
           reserve: async row => {
-            await this.assertTargetCapacity(tx, row, target.targetType, targetId, input.amount);
-            if (target.targetType === 'CLIENT_INVOICE') {
-              await tx.clientReceiptAllocation.create({ data: {
-                paymentId: row.id, clientInvoiceId: targetId, allocatedAmount: input.amount,
-              } });
-            } else if (target.targetType === 'SUPPLIER_INVOICE') {
-              await tx.supplierPaymentAllocation.create({ data: {
-                paymentId: row.id, supplierInvoiceId: targetId, allocatedAmount: input.amount,
-              } });
-            } else {
-              await tx.subcontractPaymentAllocation.create({ data: {
-                paymentId: row.id, subcontractCertificationId: targetId, allocatedAmount: input.amount,
-              } });
+            // Sorted split sources are checked and locked by the canonical
+            // capacity writer. Any invalid member rolls back the entire draft,
+            // sequence number, reservations and audits.
+            for (const {targetType, targetId, amount} of targets) {
+              const allocatedAmount = new Prisma.Decimal(amount);
+              await this.assertTargetCapacity(tx, row, targetType, targetId, allocatedAmount);
+              if (targetType === 'CLIENT_INVOICE') {
+                await tx.clientReceiptAllocation.create({ data: {
+                  paymentId: row.id, clientInvoiceId: targetId, allocatedAmount,
+                } });
+              } else if (targetType === 'SUPPLIER_INVOICE') {
+                await tx.supplierPaymentAllocation.create({ data: {
+                  paymentId: row.id, supplierInvoiceId: targetId, allocatedAmount,
+                } });
+              } else {
+                await tx.subcontractPaymentAllocation.create({ data: {
+                  paymentId: row.id, subcontractCertificationId: targetId, allocatedAmount,
+                } });
+              }
             }
           },
           audit: async row => {
             await this.audit.record({ ...context, auth, entityType: 'PAYMENT', entityId: row.id,
               action: 'CREATE_DRAFT', newValues: { paymentNumber: row.paymentNumber, projectId,
                 direction: input.direction, amount: input.amount.toFixed(2) } }, tx);
-            await this.audit.record({ ...context, auth, entityType: 'PAYMENT', entityId: row.id,
-              action: 'ADD_ALLOCATION', newValues: { targetType: target.targetType,
-                targetId, amount: input.amount.toFixed(2) } }, tx);
+            for (const {targetType, targetId, amount} of targets) {
+              await this.audit.record({ ...context, auth, entityType: 'PAYMENT', entityId: row.id,
+                action: 'ADD_ALLOCATION', newValues: { targetType, targetId, amount } }, tx);
+            }
           },
           read: id => this.visible(auth, id, tx),
         });

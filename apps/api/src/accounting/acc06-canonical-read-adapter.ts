@@ -198,3 +198,22 @@ async function readAssetPeriodInTransaction(tx:Prisma.TransactionClient,access:A
   if(accounts.length!==accountIds.size||accounts.some(account=>!/^SYN-[A-Z0-9-]+$/.test(account.code)))return periodHold();
   return {...periodEvidence,ledgerSource:{companyId,rules,accounts}};
 }
+
+
+export const OPERATIONAL_ASSET_REVIEW='accounting.operational.asset.review';
+// Reuse actual register histories and their audit provenance in the same
+// transaction as the proposed journal review. No assumed allocation.
+export async function readOperationalAssetSources(tx:Prisma.TransactionClient,access:AccountingProjectAccess,
+ auth:AuthenticatedUserContext,projectId:string,equipmentIds:readonly string[]){
+ const actor=await accountingReadActor(tx,auth,'equipment.equipment.view',['PROCUREMENT_OFFICER','FINANCE_MANAGER']);
+ if(!actor.permissions.includes(OPERATIONAL_ASSET_REVIEW)||!id(projectId)||!Array.isArray(equipmentIds)||
+   !equipmentIds.length||equipmentIds.length>100||new Set(equipmentIds).size!==equipmentIds.length)return denied();
+ await access.assertAccess(actor,projectId,tx);
+ const snapshots=[];
+ for(const equipmentId of equipmentIds){
+  const snapshot=await readAssetInTransaction(tx,access,actor,equipmentId,true);
+  if(!snapshot.activeProjectIds.includes(projectId)||!('sourceAudit' in snapshot)||snapshot.sourceAudit.status!=='SOURCE_RECORDED')return invalid();
+  snapshots.push(snapshot);
+ }
+ return snapshots;
+}

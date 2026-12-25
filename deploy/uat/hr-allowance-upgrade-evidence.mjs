@@ -19,7 +19,8 @@ export function assertAllowanceUpgrade(before,after){
  assert.deepEqual(after[table],{rows:0,digest:emptyDigest},'new allowance source must be empty');
  return {historicalTables:Object.keys(before).length,preserved:true,newTableEmpty:true};
 }
-export function assertAllowanceSnapshotUpgrade(before,after,checksum){
+// `layer` names the only other migrations this upgrade may add, with exact checksums.
+export function assertAllowanceSnapshotUpgrade(before,after,checksum,layer=[]){
  const normalize=snapshot=>{
   assert.ok(snapshot?.tables&&typeof snapshot.tables==='object');
   return Object.fromEntries(Object.entries(snapshot.tables).map(([name,value])=>{
@@ -33,13 +34,18 @@ export function assertAllowanceSnapshotUpgrade(before,after,checksum){
  const proof=assertAllowanceUpgrade(normalize(before),normalize(after));
  assert.match(checksum,digest);
  assert.ok(Array.isArray(before.migrations)&&Array.isArray(after.migrations));
- assert.ok(before.migrations.length>0&&before.migrations.every(m=>m.name!==allowanceMigration&&m.finished&&!m.rolledBack),'exact successfully installed predecessor required');
- const added=after.migrations.filter(m=>m.name===allowanceMigration);
- assert.equal(added.length,1);
- assert.equal(added[0].checksum,checksum);
- assert.equal(added[0].finished,true);
- assert.equal(added[0].rolledBack,false);
- assert.deepEqual(after.migrations.filter(m=>m.name!==allowanceMigration),before.migrations,'historical migration ledger changed');
+ const expected=new Map([[allowanceMigration,checksum],...layer.map(m=>[m.name,m.checksum])]);
+ assert.equal(expected.size,layer.length+1,'duplicate expected migration');
+ assert.ok([...expected.values()].every(value=>digest.test(value)));
+ assert.ok(before.migrations.length>0&&before.migrations.every(m=>!expected.has(m.name)&&m.finished&&!m.rolledBack),'exact successfully installed predecessor required');
+ for(const [name,value] of expected){
+  const added=after.migrations.filter(m=>m.name===name);
+  assert.equal(added.length,1,'exactly one new migration required: '+name);
+  assert.equal(added[0].checksum,value);
+  assert.equal(added[0].finished,true);
+  assert.equal(added[0].rolledBack,false);
+ }
+ assert.deepEqual(after.migrations.filter(m=>!expected.has(m.name)),before.migrations,'historical migration ledger changed');
  return proof;
 }
 // Capture in one serializable read-only snapshot, including private CHECK
