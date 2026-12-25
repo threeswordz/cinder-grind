@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
 import { createHrEmployee } from './hr-api';
 import type { HrCompany } from './hr-api';
 import { ApiError } from '../api/client';
 import { visibleFieldError } from './hr-ui-policy';
+import { registrationLock } from './hr-registration-lock';
 import { employeeRegistrationErrors, prepareEmployeeRegistration, registrationSendAllowed, registrationFailure, type RegistrationBody, type RegistrationFields } from './hr-employee-registration';
 
 type Language = 'en' | 'th' | 'zh-TW';
@@ -84,20 +85,23 @@ const emptyFields = (): Fields => ({
   projectId: '', hiringApprovalReference: '', reason: '', predecessorCompanyId:'', predecessorEmployeeId:'', verificationReason:'',
 });
 
-export function HrCreateEmployee({ companyId, language, onCreated, identitySources, revalidating, refreshAuthority }: {
-  companyId: string; language: Language; onCreated: () => void;
-  identitySources: readonly HrCompany[]; revalidating: boolean; refreshAuthority:()=>Promise<boolean>;
+export function HrCreateEmployee({ userId, companyId, language, onCreated, identitySources, revalidating, employeeListReady, refreshAuthority }: {
+  userId: string; companyId: string; language: Language; onCreated: () => void;
+  identitySources: readonly HrCompany[]; revalidating: boolean;
+  employeeListReady: boolean; refreshAuthority:()=>Promise<boolean>;
 }) {
   const [fields, setFields] = useState<Fields>(emptyFields);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
-  const [notice,setNotice]=useState<'uncertain'|'denied'|'rejected'|'success'|null>(null);
+  const [notice,setNotice]=useState<'denied'|'rejected'|'success'|null>(null);
   const [pending,setPending]=useState<RegistrationBody|null>(null);
-  const generation=useRef(0), sending=useRef(false), submitted=useRef(false), unresolved=useRef(false);
+  const lock=useMemo(()=>registrationLock(userId,companyId),[userId,companyId]);
+  const [unresolved,setUnresolved]=useState(lock.held);
+  const generation=useRef(0), sending=useRef(false);
   const t = translations[language], sources=identitySources.map(source=>source.id);
-  const reset=()=>{generation.current++;submitted.current=false;setFields(emptyFields());setPending(null);setRequestId(crypto.randomUUID());};
+  const reset=()=>{generation.current++;setFields(emptyFields());setPending(null);setRequestId(crypto.randomUUID());};
   useLayoutEffect(()=>{
-    const conceal=()=>{if(document.visibilityState==='hidden'){const uncertain=submitted.current||unresolved.current;unresolved.current=uncertain;reset();setNotice(uncertain?'uncertain':null);}};
+    const conceal=()=>{if(document.visibilityState==='hidden'){reset();setNotice(null);setUnresolved(lock.held());}};
     document.addEventListener('visibilitychange',conceal);
     return ()=>{generation.current++;document.removeEventListener('visibilitychange',conceal);};
   },[]);
@@ -106,18 +110,21 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
       reset();setNotice('denied');
     }
   },[revalidating,fields.predecessorCompanyId,JSON.stringify(sources)]);
-  const reconciliationRequired=notice==='uncertain'&&!pending;
+  const reconciliationRequired=unresolved&&!pending;
   const discardAndRefresh=async()=>{
     if(sending.current||busy||revalidating)return;
-    const uncertain=!!pending||reconciliationRequired||unresolved.current;
-    unresolved.current=uncertain;
-    reset();setNotice(uncertain?'uncertain':null);setBusy(true);
+    const settled=lock.idle();
+    reset();setNotice(null);setBusy(true);
     const turn=generation.current;
-    try { const refreshed=await refreshAuthority(); if(refreshed&&turn===generation.current){unresolved.current=false;setNotice(null);} }
-    catch { if(turn===generation.current){unresolved.current=true;setNotice('uncertain');} }
+    try {
+      const refreshed=await refreshAuthority();
+      if(refreshed&&settled&&turn===generation.current){lock.release();setUnresolved(false);}
+    }
+    catch { /* The unresolved registration stays locked. */ }
     finally {setBusy(false);}
   };
-  const locked=busy||!!pending||revalidating||reconciliationRequired;
+  // Without a loaded employee list the user cannot check for an existing record.
+  const locked=busy||!!pending||revalidating||reconciliationRequired||!employeeListReady;
   const change = <K extends keyof Fields>(key: K, value: Fields[K]) => {
     if (sending.current||locked) return;
     setFields(previous => ({ ...previous, [key]: value, ...(key==='predecessorCompanyId'?{predecessorEmployeeId:'',verificationReason:''}:{}) }));
@@ -131,25 +138,33 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
     return !locked&&error?{error:true,helperText:validationMessages[language][error]}:{};
   };
   const body=pending??prepareEmployeeRegistration(fields,requestId,sources);
-  const valid=!reconciliationRequired&&registrationSendAllowed(body,revalidating,sources);
+  const valid=!reconciliationRequired&&(!!pending||employeeListReady)&&registrationSendAllowed(body,revalidating,sources);
   const submit=async()=>{
     if(!valid||!body||sending.current||busy)return;
-    sending.current=true;submitted.current=true;setBusy(true);setNotice(null);setPending(body);
+    const retrying=lock.held();
+    lock.begin();setUnresolved(true);
+    sending.current=true;setBusy(true);setNotice(null);setPending(body);
     const turn=generation.current;
     try{
       await createHrEmployee(companyId,body);
-      if(turn===generation.current){reset();setNotice('success');onCreated();}
+      lock.settle();
+      if(turn===generation.current){lock.release();setUnresolved(false);reset();setNotice('success');onCreated();}
     }catch(error){
+      lock.settle();
       if(turn!==generation.current)return;
       const failure=registrationFailure(error instanceof ApiError?error.status:undefined);
-      if(failure==='UNCERTAIN')setNotice('uncertain');
-      else {reset();setNotice(failure==='DENIED'?'denied':'rejected');refreshAuthority();}
+      if(failure!=='UNCERTAIN'){
+        // A refused retry does not show whether the first attempt was saved.
+        if(!retrying){lock.release();setUnresolved(false);}
+        reset();setNotice(failure==='DENIED'?'denied':'rejected');void refreshAuthority();
+      }
     }finally{sending.current=false;setBusy(false);}
   };
   return <Paper variant="outlined" sx={{ p: 2 }}>
     <Stack spacing={2}>
       <Typography variant="h6">{t.title}</Typography>
       <Alert severity="info">{t.disclaimer}</Alert>
+      {unresolved && !(busy&&pending) && <Alert severity="warning">{t.uncertain}</Alert>}
       {notice && <Alert severity={notice==='success'?'success':'warning'}>{t[notice]}</Alert>}
       <Stack direction={{ xs: 'column', md: 'row' }} gap={2}>
         <TextField disabled={locked} fullWidth size="small" required label={t.code} {...feedback('employeeCode')} value={fields.employeeCode}

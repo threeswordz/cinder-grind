@@ -32,3 +32,9 @@ test('revision field feedback and admission agree on invalid input',()=>{
  assert.deepEqual(employmentRevisionErrors(fields),{});
  assert.equal(employmentRevisionErrors({...fields,endDate:'2026-11-30'}).endDate,'dateOrder');
 });
+test('a first revision with nothing chosen yet is missing values, not wrong ones',()=>{
+ const blank=Object.fromEntries(Object.keys(fields).map(key=>[key,'']));
+ assert.deepEqual(employmentRevisionErrors(blank),Object.fromEntries(['payBasis','employmentForm','siteKind','startDate','hiringApprovalReference','reason'].map(key=>[key,'required'])));
+ assert.equal(employmentRevisionErrors({...fields,payBasis:'UNKNOWN'}).payBasis,'invalid');
+ assert.equal(buildEmploymentRevision(blank,0,requestId),null);
+});

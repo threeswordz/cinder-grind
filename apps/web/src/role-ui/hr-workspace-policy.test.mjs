@@ -33,6 +33,7 @@ test('HR employee selection cannot retain an employee from another Company or pa
 // Keep registration validation in the standard focused role-UI suite.
 import '../hr/hr-employee-registration.test.mjs';
 import '../hr/hr-employee-registration-validation.test.mjs';
+import '../hr/hr-registration-lock.test.mjs';
 
 test('an untouched form hides only missing-value errors',()=>{
  assert.equal(visibleFieldError('required',false),undefined);

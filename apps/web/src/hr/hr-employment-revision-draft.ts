@@ -11,9 +11,9 @@ function validDay(value: string) {
 }
 export function employmentRevisionErrors(fields: RevisionFields): Partial<Record<keyof RevisionFields, 'required'|'invalid'|'tooLong'|'dateOrder'>> {
   const errors: Partial<Record<keyof RevisionFields, 'required'|'invalid'|'tooLong'|'dateOrder'>> = {};
-  if (!['MONTHLY','DAILY'].includes(fields.payBasis)) errors.payBasis='invalid';
-  if (!['PROBATION','PERMANENT','FIXED_TERM','TEMPORARY'].includes(fields.employmentForm)) errors.employmentForm='invalid';
-  if (!['OFFICE','SITE'].includes(fields.siteKind)) errors.siteKind='invalid';
+  if (!fields.payBasis) errors.payBasis='required'; else if (!['MONTHLY','DAILY'].includes(fields.payBasis)) errors.payBasis='invalid';
+  if (!fields.employmentForm) errors.employmentForm='required'; else if (!['PROBATION','PERMANENT','FIXED_TERM','TEMPORARY'].includes(fields.employmentForm)) errors.employmentForm='invalid';
+  if (!fields.siteKind) errors.siteKind='required'; else if (!['OFFICE','SITE'].includes(fields.siteKind)) errors.siteKind='invalid';
   if (!fields.startDate) errors.startDate='required'; else if (!validDay(fields.startDate)) errors.startDate='invalid';
   if (fields.endDate && !validDay(fields.endDate)) errors.endDate='invalid';
   else if (fields.endDate && !errors.startDate && fields.endDate<fields.startDate) errors.endDate='dateOrder';
