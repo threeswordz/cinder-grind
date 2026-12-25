@@ -11,7 +11,7 @@ ALTER TABLE gl_operational_private.invoice_rule_proposals
 -- The existing immutable proposal pin binds the complete submitted JSON,
 -- including the explicit VAT allocation. Existing V1 pin/receipt unchanged.
 CREATE OR REPLACE FUNCTION gl_operational_private.invoice_rule_json(r gl_operational_private.invoice_rule_proposals) RETURNS jsonb
-LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
  SELECT jsonb_build_object('revisionId',r.id,'companyId',r.company_id,'projectId',r.project_id,'kind',r.kind,
  'ruleCode',r.rule_code,'version',r.version,'effectiveFrom',r.effective_from,'effectiveThrough',r.effective_through,
  'dateBasis',r.date_basis,'eventTimezone',r.event_timezone,'debitAccountId',r.debit_account_id,'creditAccountId',r.credit_account_id,
@@ -19,7 +19,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  'approvalReference',r.approval_reference,'policyDigest',r.policy_digest,'state',CASE WHEN r.approved_by IS NULL THEN 'PREPARED' ELSE 'APPROVED' END)||CASE WHEN r.vat_account_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('vatAllocation',jsonb_build_object('treatment',r.vat_treatment,'accountId',r.vat_account_id)) END
 $$;
 CREATE OR REPLACE FUNCTION gl_operational_private.prepare_invoice_rule(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,cmd jsonb)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE r gl_operational_private.invoice_rule_proposals%ROWTYPE; pin text; rid uuid; debit uuid; credit uuid; f date; t date; zone text; vat uuid; treatment text; allocation jsonb;
 BEGIN
  PERFORM gl_operational_private.assert_actor(cid,pid,uid,sid,bearer,csrf,ARRAY['accounting.operational.invoice.rule.prepare']);
@@ -53,7 +53,7 @@ BEGIN
  RETURN gl_operational_private.invoice_rule_json(r);
 END $$;
 CREATE OR REPLACE FUNCTION gl_operational_private.approve_invoice_rule(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,rid uuid,pin text,reference text)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE r gl_operational_private.invoice_rule_proposals%ROWTYPE;
 BEGIN
  PERFORM gl_operational_private.assert_actor(cid,pid,uid,sid,bearer,csrf,ARRAY['accounting.operational.invoice.rule.review','accounting.operational.invoice.rule.approve']);
@@ -81,7 +81,7 @@ END $$;
 
 ALTER TABLE gl_operational_private.invoice_posting_admissions DROP CONSTRAINT invoice_posting_admissions_tax_disposition_check,
  ADD CONSTRAINT invoice_posting_admissions_tax_disposition_check CHECK(tax_disposition IN ('GROSS_ONLY_NO_SEPARATE_TAX_LINES','DECLARED_VAT_SEPARATE_LINES'));
-CREATE FUNCTION gl_operational_private.invoice_tax_admission_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+CREATE FUNCTION gl_operational_private.invoice_tax_admission_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE r gl_operational_private.invoice_rule_proposals%ROWTYPE; x jsonb;
 BEGIN
  SELECT * INTO r FROM gl_operational_private.invoice_rule_proposals WHERE id=NEW.revision_id AND company_id=NEW.company_id AND project_id=NEW.project_id AND kind=NEW.kind;
@@ -102,7 +102,7 @@ CREATE TRIGGER invoice_tax_admission_guard BEFORE INSERT ON gl_operational_priva
 -- independently derived by invoice_plan. Only declared exact amounts enter
 -- this proposal; no calculation from a rate, tax point or external document.
 CREATE FUNCTION gl_operational_private.invoice_vat_plan(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,iid uuid,dir text,rid uuid,ev jsonb)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog SET TimeZone='UTC' AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $$
 DECLARE p jsonb; r gl_operational_private.invoice_rule_proposals%ROWTYPE; base bigint; tax bigint; d date; x jsonb; gross bigint;
 BEGIN
  PERFORM gl_operational_private.assert_actor(cid,pid,uid,sid,bearer,csrf,ARRAY['accounting.operational.tax.review']);
@@ -123,12 +123,12 @@ END $$;
 -- The exact admissible lines for both versions; no caller-provided amount,
 -- side, account or line sequence bypasses the same protected journal trigger.
 CREATE FUNCTION gl_operational_private.invoice_admitted_lines(a gl_operational_private.invoice_posting_admissions)
-RETURNS TABLE(line_no integer,account_id uuid,side text,amount_satang bigint) LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+RETURNS TABLE(line_no integer,account_id uuid,side text,amount_satang bigint) LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
  SELECT 1,a.debit_account_id,'DEBIT',CASE WHEN a.tax_disposition='DECLARED_VAT_SEPARATE_LINES' AND a.kind='AP' THEN (a.receipt->'vatAllocation'->>'baseSatang')::bigint ELSE a.amount_satang END
  UNION ALL SELECT 2,a.credit_account_id,'CREDIT',CASE WHEN a.tax_disposition='DECLARED_VAT_SEPARATE_LINES' AND a.kind='AR' THEN (a.receipt->'vatAllocation'->>'baseSatang')::bigint ELSE a.amount_satang END
  UNION ALL SELECT 3,(a.receipt->'vatAllocation'->>'taxAccountId')::uuid,CASE WHEN a.kind='AP' THEN 'DEBIT' ELSE 'CREDIT' END,(a.receipt->'vatAllocation'->>'taxSatang')::bigint WHERE a.tax_disposition='DECLARED_VAT_SEPARATE_LINES'
 $$;
-CREATE OR REPLACE FUNCTION gl_operational_private.invoice_line_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+CREATE OR REPLACE FUNCTION gl_operational_private.invoice_line_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE a gl_operational_private.invoice_posting_admissions%ROWTYPE;
 BEGIN
  IF EXISTS(SELECT 1 FROM public.gl_journals WHERE id=NEW.journal_id AND source_type='OPERATIONAL_INVOICE_ACCRUAL') THEN
@@ -139,7 +139,7 @@ BEGIN
  RETURN NEW;
 END $$;
 CREATE FUNCTION gl_operational_private.validate_and_post_invoice_vat(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,iid uuid,dir text,rid uuid,ev jsonb,expected_pin text,evidence text)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog SET TimeZone='UTC' AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $$
 DECLARE p jsonb; a gl_operational_private.invoice_posting_admissions%ROWTYPE; j uuid; per uuid; posting date; amt bigint; receipt jsonb;
 BEGIN
  PERFORM gl_operational_private.assert_actor(cid,pid,uid,sid,bearer,csrf,ARRAY['accounting.operational.post','accounting.operational.invoice.validate']);

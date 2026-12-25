@@ -83,7 +83,7 @@ END $prior$)) THEN
   RAISE EXCEPTION 'GL_OPERATIONAL_TRIGGER_PREDECESSOR_DRIFT:gl_draft_seal_guard'; END IF;
 END;
 $preflight$;
-CREATE OR REPLACE FUNCTION public.gl_journal_insert_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $gl$
+CREATE OR REPLACE FUNCTION public.gl_journal_insert_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $gl$
 BEGIN
  IF NEW.sealed_at IS NOT NULL OR NOT EXISTS(
   SELECT 1 FROM public.gl_periods WHERE id=NEW.period_id AND company_id=NEW.company_id
@@ -92,13 +92,13 @@ BEGIN
  THEN RAISE EXCEPTION 'GL_JOURNAL_SCOPE' USING ERRCODE='23514'; END IF;
  RETURN NEW;
 END $gl$;
-CREATE OR REPLACE FUNCTION public.gl_line_insert_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $gl$
+CREATE OR REPLACE FUNCTION public.gl_line_insert_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $gl$
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM public.gl_journals WHERE id=NEW.journal_id AND company_id=NEW.company_id AND sealed_at IS NULL FOR UPDATE)
  THEN RAISE EXCEPTION 'GL_JOURNAL_SEALED' USING ERRCODE='23514'; END IF;
  RETURN NEW;
 END $gl$;
-CREATE OR REPLACE FUNCTION public.gl_journal_seal_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $gl$
+CREATE OR REPLACE FUNCTION public.gl_journal_seal_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $gl$
 DECLARE d numeric; c numeric; n bigint;
 BEGIN
  IF TG_OP='DELETE' THEN RAISE EXCEPTION 'GL_IMMUTABLE' USING ERRCODE='23514'; END IF;
@@ -125,13 +125,13 @@ BEGIN
  END IF;
  RETURN NEW;
 END $gl$;
-CREATE OR REPLACE FUNCTION public.gl_require_sealed() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $gl$
+CREATE OR REPLACE FUNCTION public.gl_require_sealed() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $gl$
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM public.gl_journals WHERE id=NEW.id AND sealed_at IS NOT NULL)
  THEN RAISE EXCEPTION 'GL_JOURNAL_INCOMPLETE' USING ERRCODE='23514'; END IF;
  RETURN NULL;
 END $gl$;
-CREATE OR REPLACE FUNCTION public.gl_draft_post_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $draft$
+CREATE OR REPLACE FUNCTION public.gl_draft_post_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $draft$
 DECLARE latest public.gl_journal_drafts%ROWTYPE;
 BEGIN
  PERFORM 1 FROM public.companies WHERE id=NEW.company_id FOR UPDATE;
@@ -144,7 +144,7 @@ BEGIN
  END IF;
  RETURN NEW;
 END $draft$;
-CREATE OR REPLACE FUNCTION public.gl_draft_seal_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $draft$
+CREATE OR REPLACE FUNCTION public.gl_draft_seal_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $draft$
 DECLARE expected jsonb; actual jsonb;
 BEGIN
  IF NEW.draft_revision_id IS NULL THEN RETURN NEW; END IF;

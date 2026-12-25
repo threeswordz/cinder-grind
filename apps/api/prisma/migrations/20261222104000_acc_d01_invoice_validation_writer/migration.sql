@@ -23,7 +23,7 @@ CREATE TRIGGER invoice_admission_no_truncate BEFORE TRUNCATE ON gl_operational_p
 -- amount, account IDs, or approval identity. The canonical source is immutable
 -- after approval/issuance; include approval, item and audit evidence in the pin.
 CREATE FUNCTION gl_operational_private.invoice_plan(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,iid uuid,dir text,rid uuid)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog SET TimeZone='UTC' AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $$
 DECLARE ap public.supplier_invoices%ROWTYPE; ar public.client_invoices%ROWTYPE;
  r gl_operational_private.invoice_rule_proposals%ROWTYPE; per public.gl_periods%ROWTYPE;
  inst public.approval_instances%ROWTYPE; conf public.client_billing_confirmations%ROWTYPE; iss public.client_billing_issuances%ROWTYPE;
@@ -102,7 +102,7 @@ END $$;
 
 -- Transaction-bound guard supersedes the previous absolute INSERT hold only
 -- for this verified invoice admission. No caller may insert arbitrary lines.
-CREATE OR REPLACE FUNCTION gl_operational_private.invoice_journal_hold() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+CREATE OR REPLACE FUNCTION gl_operational_private.invoice_journal_hold() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE a gl_operational_private.invoice_posting_admissions%ROWTYPE;
 BEGIN
  IF NEW.source_type='OPERATIONAL_INVOICE_ACCRUAL' OR NEW.source_event_key LIKE 'OPERATIONAL_INVOICE:%' THEN
@@ -114,7 +114,7 @@ BEGIN
  RETURN NEW;
 END $$;
 CREATE TRIGGER gl_invoice_journal_update_guard BEFORE UPDATE ON public.gl_journals FOR EACH ROW EXECUTE FUNCTION gl_operational_private.invoice_journal_hold();
-CREATE FUNCTION gl_operational_private.invoice_line_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+CREATE FUNCTION gl_operational_private.invoice_line_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE a gl_operational_private.invoice_posting_admissions%ROWTYPE;
 BEGIN
  IF EXISTS(SELECT 1 FROM public.gl_journals WHERE id=NEW.journal_id AND source_type='OPERATIONAL_INVOICE_ACCRUAL') THEN
@@ -126,7 +126,7 @@ BEGIN
  RETURN NEW;
 END $$;
 CREATE TRIGGER gl_invoice_line_guard BEFORE INSERT ON public.gl_journal_lines FOR EACH ROW EXECUTE FUNCTION gl_operational_private.invoice_line_guard();
-CREATE FUNCTION gl_operational_private.invoice_audit_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+CREATE FUNCTION gl_operational_private.invoice_audit_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE a gl_operational_private.invoice_posting_admissions%ROWTYPE;
 BEGIN
  IF TG_OP<>'INSERT' AND OLD.entity_type='GL_OPERATIONAL_INVOICE' THEN PERFORM gl_operational_private.hold(); END IF;
@@ -139,14 +139,14 @@ BEGIN
  IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW;
 END $$;
 CREATE TRIGGER gl_invoice_audit_guard BEFORE INSERT OR UPDATE OR DELETE ON public.audit_logs FOR EACH ROW EXECUTE FUNCTION gl_operational_private.invoice_audit_guard();
-CREATE FUNCTION gl_operational_private.invoice_audit_truncate_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+CREATE FUNCTION gl_operational_private.invoice_audit_truncate_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  IF EXISTS(SELECT 1 FROM gl_operational_private.invoice_posting_admissions) THEN PERFORM gl_operational_private.hold(); END IF; RETURN NULL;
 END $$;
 CREATE TRIGGER gl_invoice_audit_no_truncate BEFORE TRUNCATE ON public.audit_logs FOR EACH STATEMENT EXECUTE FUNCTION gl_operational_private.invoice_audit_truncate_guard();
 
 CREATE FUNCTION gl_operational_private.validate_and_post_invoice(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,iid uuid,dir text,rid uuid,expected_pin text,evidence text,disposition text)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog SET TimeZone='UTC' AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $$
 DECLARE p jsonb; a gl_operational_private.invoice_posting_admissions%ROWTYPE; j uuid; per uuid; posting date; amt bigint; receipt jsonb;
 BEGIN
  PERFORM gl_operational_private.assert_actor(cid,pid,uid,sid,bearer,csrf,ARRAY['accounting.operational.post','accounting.operational.invoice.validate']);

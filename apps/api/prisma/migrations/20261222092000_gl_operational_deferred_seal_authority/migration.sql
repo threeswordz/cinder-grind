@@ -9,7 +9,7 @@ BEGIN
   JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
   JOIN pg_catalog.pg_class c ON c.oid='public.gl_journals'::regclass
   WHERE n.nspname='public' AND p.proname='gl_require_sealed' AND p.pronargs=0
-  AND NOT p.prosecdef AND p.proconfig=ARRAY['search_path=pg_catalog']
+  AND NOT p.prosecdef AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']
   AND p.proowner=c.relowner AND p.prorettype='pg_catalog.trigger'::regtype
   AND btrim(p.prosrc)=btrim($prior$
 BEGIN

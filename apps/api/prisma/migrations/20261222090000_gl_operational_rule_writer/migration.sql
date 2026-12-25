@@ -55,7 +55,7 @@ CREATE TABLE gl_operational_private.posting_admissions (
 );
 REVOKE ALL ON ALL TABLES IN SCHEMA gl_operational_private FROM PUBLIC;
 
-CREATE FUNCTION gl_operational_private.hold() RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $gl$
+CREATE FUNCTION gl_operational_private.hold() RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $gl$
 BEGIN RAISE EXCEPTION 'OPERATIONAL_GL_WRITER_HOLD' USING ERRCODE='42501'; END $gl$;
 
 -- Credentials are one-way verified against the actual live session. Neither a
@@ -63,7 +63,7 @@ BEGIN RAISE EXCEPTION 'OPERATIONAL_GL_WRITER_HOLD' USING ERRCODE='42501'; END $g
 -- Fence before reading authority; app callers must also use the existing first-
 -- statement authority transaction. No credential is stored in this schema.
 CREATE FUNCTION gl_operational_private.assert_actor(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,required text[])
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $gl$
 DECLARE eid uuid; actual text[];
 BEGIN
  IF current_setting('transaction_isolation')<>'serializable' OR cid IS NULL OR pid IS NULL OR uid IS NULL OR sid IS NULL
@@ -89,12 +89,12 @@ BEGIN
  THEN PERFORM gl_operational_private.hold(); END IF;
 END $gl$;
 
-CREATE FUNCTION gl_operational_private.digest_json(a jsonb) RETURNS text LANGUAGE sql IMMUTABLE SET search_path=pg_catalog
+CREATE FUNCTION gl_operational_private.digest_json(a jsonb) RETURNS text LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp
 AS $$ SELECT encode(sha256(convert_to(a::text,'UTF8')),'hex') $$;
 -- Preserve the existing JavaScript SHA-256 wire contract exactly (no spaces
 -- between individual JSON array elements, strings retain JSON escaping).
 CREATE FUNCTION gl_operational_private.policy_digest(r gl_operational_private.rule_proposals) RETURNS text
-LANGUAGE sql STABLE SET search_path=pg_catalog AS $gl$
+LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $gl$
  SELECT encode(sha256(convert_to('['||string_agg(x.v::text,',' ORDER BY x.n)||']','UTF8')),'hex')
  FROM json_array_elements(json_build_array(
  'OPERATIONAL_GL_POLICY_V1',r.company_id::text,r.project_id::text,r.direction,r.id::text,r.rule_code,r.version,
@@ -103,7 +103,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $gl$
  to_char(r.approved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))) WITH ORDINALITY AS x(v,n)
 $gl$;
 CREATE FUNCTION gl_operational_private.policy_json(r gl_operational_private.rule_proposals) RETURNS jsonb
-LANGUAGE sql STABLE SET search_path=pg_catalog AS $gl$
+LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $gl$
  SELECT jsonb_build_object('companyId',r.company_id,'projectId',r.project_id,'direction',r.direction,'revisionId',r.id,
  'ruleCode',r.rule_code,'version',r.version,'sourceEvent','APPROVED_PAYMENT','dateBasis','PAYMENT_DATE',
  'effectiveFrom',to_char(r.effective_from,'YYYY-MM-DD'),'effectiveThrough',to_char(r.effective_through,'YYYY-MM-DD'),
@@ -112,7 +112,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $gl$
  'approvedAt',to_char(r.approved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
 $gl$;
 
-CREATE FUNCTION gl_operational_private.rule_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $gl$
+CREATE FUNCTION gl_operational_private.rule_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $gl$
 BEGIN
  IF TG_OP='DELETE' OR TG_OP='TRUNCATE' THEN PERFORM gl_operational_private.hold(); END IF;
  IF TG_OP='INSERT' THEN
@@ -130,7 +130,7 @@ CREATE TRIGGER operational_rule_guard BEFORE INSERT OR UPDATE OR DELETE ON gl_op
 CREATE TRIGGER operational_rule_no_truncate BEFORE TRUNCATE ON gl_operational_private.rule_proposals FOR EACH STATEMENT EXECUTE FUNCTION gl_operational_private.rule_guard();
 
 CREATE FUNCTION gl_operational_private.prepare_rule(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,cmd jsonb)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $gl$
 DECLARE r gl_operational_private.rule_proposals%ROWTYPE; pin text; rid uuid; debit uuid; credit uuid; f date; t date;
 BEGIN
  PERFORM gl_operational_private.assert_actor(cid,pid,uid,sid,bearer,csrf,ARRAY['accounting.operational.rule.prepare']);
@@ -156,7 +156,7 @@ BEGIN
 END $gl$;
 
 CREATE FUNCTION gl_operational_private.review_rule(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,rid uuid)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $gl$
 DECLARE r gl_operational_private.rule_proposals%ROWTYPE;
 BEGIN
  PERFORM gl_operational_private.assert_actor(cid,pid,uid,sid,bearer,csrf,ARRAY['accounting.operational.rule.review']);
@@ -168,7 +168,7 @@ BEGIN
  'state',CASE WHEN r.approved_by IS NULL THEN 'PREPARED' ELSE 'APPROVED' END);
 END $gl$;
 
-CREATE FUNCTION gl_operational_private.revision_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+CREATE FUNCTION gl_operational_private.revision_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $gl$
 BEGIN
  IF NEW.source_type='OPERATIONAL_PAYMENT_APPROVED' OR NEW.evidence_reference LIKE 'OPERATIONAL_GL_POLICY_V1:%' THEN
   IF NOT EXISTS(SELECT 1 FROM gl_operational_private.rule_proposals r WHERE r.id=NEW.id AND r.company_id=NEW.company_id
@@ -180,7 +180,7 @@ BEGIN
  RETURN NEW;
 END $gl$;
 CREATE TRIGGER gl_operational_revision_guard BEFORE INSERT ON public.gl_rule_revisions FOR EACH ROW EXECUTE FUNCTION gl_operational_private.revision_guard();
-CREATE FUNCTION gl_operational_private.require_approved_revision() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+CREATE FUNCTION gl_operational_private.require_approved_revision() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $gl$
 BEGIN
  IF NEW.approved_by IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.gl_rule_revisions r WHERE r.id=NEW.id AND r.company_id=NEW.company_id AND r.source_type='OPERATIONAL_PAYMENT_APPROVED' AND r.evidence_reference='OPERATIONAL_GL_POLICY_V1:'||NEW.policy_digest)
  THEN PERFORM gl_operational_private.hold(); END IF;
@@ -189,7 +189,7 @@ END $gl$;
 CREATE CONSTRAINT TRIGGER gl_operational_revision_required AFTER UPDATE ON gl_operational_private.rule_proposals DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION gl_operational_private.require_approved_revision();
 
 CREATE FUNCTION gl_operational_private.approve_rule(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,rid uuid,pin text,reference text)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $gl$
 DECLARE r gl_operational_private.rule_proposals%ROWTYPE;
 BEGIN
  PERFORM gl_operational_private.assert_actor(cid,pid,uid,sid,bearer,csrf,ARRAY['accounting.operational.rule.review','accounting.operational.rule.approve']);
@@ -219,7 +219,7 @@ END $gl$;
 -- sides itself. This is independent of the app's richer settlement review.
 -- No caller-supplied amount, account, effective date or direction mapping.
 CREATE FUNCTION gl_operational_private.payment_plan(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,payment_key uuid,dir text)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $gl$
 DECLARE p public.payments%ROWTYPE; r gl_operational_private.rule_proposals%ROWTYPE;
  per public.gl_periods%ROWTYPE; source_evidence jsonb; targets jsonb; n bigint; total numeric; action_id uuid;
 BEGIN
@@ -287,9 +287,13 @@ END $gl$;
 -- Only a protected function can create an admission for this exact transaction.
 -- Public row guards bind the header and each line to that admission; the older
 -- synthetic ledger remains untouched and cannot claim this source-key namespace.
-CREATE FUNCTION gl_operational_private.journal_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+CREATE FUNCTION gl_operational_private.journal_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $gl$
 DECLARE a gl_operational_private.posting_admissions%ROWTYPE;
 BEGIN
+ -- No operational reversal route is approved: nothing may reverse an
+ -- operational journal, whatever source the reversing row claims.
+ IF NEW.reverses_journal_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.gl_journals o WHERE o.id=NEW.reverses_journal_id
+  AND o.source_type IN ('OPERATIONAL_PAYMENT_APPROVED','OPERATIONAL_INVOICE_ACCRUAL')) THEN PERFORM gl_operational_private.hold(); END IF;
  IF NEW.source_type='OPERATIONAL_PAYMENT_APPROVED' OR NEW.source_event_key LIKE 'OPERATIONAL_PAYMENT:%' THEN
   SELECT * INTO a FROM gl_operational_private.posting_admissions WHERE journal_id=NEW.id AND transaction_id=pg_current_xact_id();
   IF NOT FOUND OR NEW.company_id<>a.company_id OR NEW.period_id<>a.period_id OR NEW.rule_revision_id<>a.revision_id OR NEW.actor_user_id<>a.actor_id
@@ -299,7 +303,7 @@ BEGIN
  RETURN NEW;
 END $gl$;
 CREATE TRIGGER gl_operational_journal_guard BEFORE INSERT OR UPDATE ON public.gl_journals FOR EACH ROW EXECUTE FUNCTION gl_operational_private.journal_guard();
-CREATE FUNCTION gl_operational_private.line_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+CREATE FUNCTION gl_operational_private.line_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $gl$
 DECLARE a gl_operational_private.posting_admissions%ROWTYPE;
 BEGIN
  IF EXISTS(SELECT 1 FROM public.gl_journals WHERE id=NEW.journal_id AND source_type='OPERATIONAL_PAYMENT_APPROVED') THEN
@@ -313,10 +317,14 @@ END $gl$;
 CREATE TRIGGER gl_operational_line_guard BEFORE INSERT ON public.gl_journal_lines FOR EACH ROW EXECUTE FUNCTION gl_operational_private.line_guard();
 
 CREATE FUNCTION gl_operational_private.append_payment(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,payment_key uuid,dir text,source_pin text,review_pin text,batch_pin text,members jsonb)
-RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $gl$
 DECLARE p jsonb; r jsonb; rid uuid; per uuid; journal uuid; amt bigint; posting date; receipt jsonb; expected_batch text; member_count bigint;
 BEGIN
  PERFORM gl_operational_private.assert_actor(cid,pid,uid,sid,bearer,csrf,ARRAY['accounting.operational.post']);
+ -- Payment cancellation runs at Read Committed, so Serializable alone cannot
+ -- detect it. Lock the row until commit: an earlier or open cancellation makes
+ -- this posting fail, and a later one waits and then meets the posted guard.
+ PERFORM 1 FROM public.payments WHERE id=payment_key AND company_id=cid AND project_id=pid FOR SHARE;
  p:=gl_operational_private.payment_plan(cid,pid,uid,sid,bearer,csrf,payment_key,dir);
  IF (p->>'makerId')::uuid=uid OR source_pin IS DISTINCT FROM p->>'sourcePin' OR review_pin IS NULL OR review_pin !~ '^[0-9a-f]{64}$' OR (batch_pin IS NOT NULL AND batch_pin !~ '^[0-9a-f]{64}$') THEN PERFORM gl_operational_private.hold(); END IF;
  r:=p->'policy';rid:=(r->>'revisionId')::uuid;per:=(p->>'periodId')::uuid;posting:=(p->>'postingDate')::date;amt:=((p->>'amount')::numeric*100)::bigint;
@@ -351,7 +359,7 @@ BEGIN
 END $gl$;
 -- Deferred membership validation cannot be evaded by calling just one SQL
 -- member writer and committing. Every declared member must seal in this tx.
-CREATE FUNCTION gl_operational_private.require_complete_batch() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+CREATE FUNCTION gl_operational_private.require_complete_batch() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $gl$
 BEGIN
  IF NEW.batch_review_pin IS NOT NULL AND (
   (SELECT count(*) FROM gl_operational_private.posting_admissions a WHERE a.company_id=NEW.company_id AND a.project_id=NEW.project_id AND a.period_id=NEW.period_id
@@ -364,12 +372,12 @@ BEGIN
  RETURN NULL;
 END $gl$;
 CREATE CONSTRAINT TRIGGER gl_operational_batch_complete AFTER INSERT ON gl_operational_private.posting_admissions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION gl_operational_private.require_complete_batch();
-CREATE FUNCTION gl_operational_private.admission_immutable() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $gl$
+CREATE FUNCTION gl_operational_private.admission_immutable() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $gl$
 BEGIN PERFORM gl_operational_private.hold(); RETURN NULL; END $gl$;
 CREATE TRIGGER gl_operational_admission_immutable BEFORE UPDATE OR DELETE ON gl_operational_private.posting_admissions FOR EACH ROW EXECUTE FUNCTION gl_operational_private.admission_immutable();
 CREATE TRIGGER gl_operational_admission_no_truncate BEFORE TRUNCATE ON gl_operational_private.posting_admissions FOR EACH STATEMENT EXECUTE FUNCTION gl_operational_private.admission_immutable();
 -- Existing audit history semantics remain unchanged for every other entity.
-CREATE FUNCTION gl_operational_private.audit_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+CREATE FUNCTION gl_operational_private.audit_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $gl$
 DECLARE a gl_operational_private.posting_admissions%ROWTYPE;
 BEGIN
  IF TG_OP<>'INSERT' AND OLD.entity_type='GL_OPERATIONAL_JOURNAL' THEN PERFORM gl_operational_private.hold(); END IF;
@@ -383,14 +391,14 @@ BEGIN
  IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW;
 END $gl$;
 CREATE TRIGGER gl_operational_audit_guard BEFORE INSERT OR UPDATE OR DELETE ON public.audit_logs FOR EACH ROW EXECUTE FUNCTION gl_operational_private.audit_guard();
-CREATE FUNCTION gl_operational_private.posted_payment_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+CREATE FUNCTION gl_operational_private.posted_payment_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $gl$
 BEGIN
  IF NEW.state IS DISTINCT FROM OLD.state AND EXISTS(SELECT 1 FROM gl_operational_private.posting_admissions a WHERE a.company_id=OLD.company_id AND a.payment_id=OLD.id)
  THEN PERFORM gl_operational_private.hold(); END IF;
  RETURN NEW;
 END $gl$;
 CREATE TRIGGER gl_operational_posted_payment_guard BEFORE UPDATE OF state ON public.payments FOR EACH ROW EXECUTE FUNCTION gl_operational_private.posted_payment_guard();
-CREATE FUNCTION gl_operational_private.audit_truncate_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+CREATE FUNCTION gl_operational_private.audit_truncate_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $gl$
 BEGIN
  IF EXISTS(SELECT 1 FROM gl_operational_private.posting_admissions) THEN PERFORM gl_operational_private.hold(); END IF;
  RETURN NULL;

@@ -5,13 +5,13 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync,readdirSync} from 'node:fs';
 export const glOperationalMigrationPins=Object.freeze({
- '20261222090000_gl_operational_rule_writer':'a91bde5fdd0551651ad26a1cee3f853a423a6dae',
- '20261222091000_gl_operational_trigger_search_path':'e97d7e417e9e700d629e5d5238f43f1fe82c0e55',
- '20261222092000_gl_operational_deferred_seal_authority':'4b60b2861c1607b5757a71c0f0bdf0ba63232589',
- '20261222093000_gl_operational_rule_review_queue':'a653db010ba1aeb28410b022c48d8132a0f28f2b',
- '20261222103000_acc_d01_invoice_rule_custody':'26b558918766d08acc6b4255857f9bfea168fe21',
- '20261222104000_acc_d01_invoice_validation_writer':'a636e743ec6b6c53d5f76ba6b432035551803716',
- '20261223001000_acc05_invoice_vat_allocation':'bbcf0fa6a77d4e74099b33fdb80a6b3c2931e707',
+ '20261222090000_gl_operational_rule_writer':'ebe4ba68422570740a207a4972da7a0d5ae48f6b',
+ '20261222091000_gl_operational_trigger_search_path':'eafc8c926a016d9e6934568c9f6f44ec6d1e4762',
+ '20261222092000_gl_operational_deferred_seal_authority':'7c0a3dfa29a7260c6f16954723671f8b11d468e6',
+ '20261222093000_gl_operational_rule_review_queue':'c6cfee43b5173352a0fa37f6f7788d4fcc1c1c92',
+ '20261222103000_acc_d01_invoice_rule_custody':'930115b7efe779b85cc1fd5dcc8be5ca48570a86',
+ '20261222104000_acc_d01_invoice_validation_writer':'658d3b4430e9f5da7247e6356f74f09e3b2d58d1',
+ '20261223001000_acc05_invoice_vat_allocation':'d402a2f83f4022489819eaef39ef30c55392460c',
 });
 const names=Object.keys(glOperationalMigrationPins);
 const pathOf=name=>'apps/api/prisma/migrations/'+name+'/migration.sql';

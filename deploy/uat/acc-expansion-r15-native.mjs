@@ -1157,10 +1157,110 @@ export async function run() {
     console.log('ACC08_APPROVED_PAYMENT_PERIOD_COVERAGE_NATIVE_PASS');
     console.log('ACC08_RECORDED_OPENING_ROLLFORWARD_CROSS_PERIOD_NATIVE_PASS');console.log('ACC08_INDEPENDENT_RECORDED_JOURNAL_CENSUS_ACCOUNT_MOVEMENT_NATIVE_PASS');console.log('ACC05_PROTECTED_AR_VAT_ALLOCATION_NATIVE_PASS');console.log('ACC08_PROTECTED_VAT_MOVEMENT_RECONCILIATION_NATIVE_PASS');
 
-
-
-
-
+    // Independent review of #553. Outcomes are collected before asserting so
+    // one failing case cannot hide another. Runs last: earlier censuses are exact.
+    // A later year than any earlier fixture: document numbers cannot go back.
+    const racePeriod=await db.glPeriod.create({data:{companyId:company.id,startDate:new Date('2028-06-01'),endDate:new Date('2028-06-30')}});
+    const raceRule={...proposal,revisionId:randomUUID(),ruleCode:'SYN_PAYMENT_RACE',effectiveFrom:'2028-06-01',effectiveThrough:'2028-06-30'};
+    const racePrepared=await rules.prepare(splitMaker.auth,splitMaker.credentials,a.id,raceRule);
+    await rules.approve(splitChecker.auth,splitChecker.credentials,a.id,raceRule.revisionId,racePrepared.proposalPin,reference);
+    const canceller=await actor(company,'canceller','SYN_CANCELLER',['finance.payment.view','finance.payment.cancel','finance.ap.view'],[a]);
+    const raceInvoice=await finance.createInvoice({auth:splitMaker.auth},a.id,{supplierId:supplier.id,supplierReference:'SYN-RACE',invoiceDate:new Date('2028-06-01'),createKey:randomUUID(),lines:[{description:'Synthetic race source',amount:new Prisma.Decimal('20.00')}]});
+    await finance.submit({auth:splitMaker.auth},raceInvoice.id,workflow.workflowCode,randomUUID());
+    await finance.approve({auth:splitChecker.auth},raceInvoice.id,randomUUID(),'Disposable approved race source');
+    const racePayment=async()=>{
+      const row=await payments.createAllocated({auth:splitMaker.auth},a.id,{...input,paymentDate:new Date('2028-06-10'),amount:new Prisma.Decimal('1.00'),createKey:randomUUID()},{targetType:'SUPPLIER_INVOICE',targetId:raceInvoice.id});
+      await payments.submit({auth:splitMaker.auth},row.id,payWorkflow.workflowCode,randomUUID());
+      await payments.approve({auth:splitChecker.auth},row.id,randomUUID(),'Disposable approved race payment');
+      return row.id;
+    };
+    const lockWait=async()=>{
+      for(let i=0;i<60;i++){
+        const [row]=await db.$queryRaw`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND cardinality(pg_blocking_pids(pid))>0`;
+        if(row.n>0)return;
+        await new Promise(r=>setTimeout(r,50));
+      }
+      throw Error('ACC01_RACE_LOCK_WAIT_NOT_OBSERVED');
+    };
+    const succeeded=promise=>promise.then(()=>true,()=>false);
+    // Real PaymentService.cancel; optionally held open after its writes.
+    const cancelPayment=(id,held)=>{
+      let service=payments;
+      if(held){
+        const prisma=new Proxy(db,{get:(target,key)=>key==='$transaction'?(work,options)=>target.$transaction(async tx=>{
+          const result=await work(tx);held.written();await held.release;return result;
+        },options):typeof target[key]==='function'?target[key].bind(target):target[key]});
+        service=Object.create(payments,{prisma:{value:prisma}});
+      }
+      return succeeded(service.cancel({auth:canceller.auth},id,randomUUID(),'Concurrent synthetic cancellation'));
+    };
+    async function race(order,size){
+      const ids=[];for(let i=0;i<size;i++)ids.push(await racePayment());
+      const chosen=ids.map(paymentId=>({...selection,paymentId}));
+      let target,cancelled,appended=0;
+      const engine=new OperationalGlPostingService(db,app.get(ProjectAccessService),{plan:(...args)=>writer.plan(...args),append:async(...args)=>{
+        if(++appended===1){
+          // Every plan has been read. In a batch, cancel a later member.
+          target=ids.find(id=>id!==args[3].paymentId)??ids[0];
+          if(order==='CANCEL_COMMITTED'){cancelled=cancelPayment(target);await cancelled;}
+          if(order==='CANCEL_OPEN'){
+            let written,release;const wrote=new Promise(r=>{written=r;}),gate=new Promise(r=>{release=r;});
+            cancelled=cancelPayment(target,{written,release:gate});
+            await Promise.race([wrote,cancelled]);
+            void lockWait().catch(()=>{}).finally(release);
+          }
+        }
+        const id=await writer.append(...args);
+        if(order==='CANCEL_AFTER_APPEND'&&appended===size){cancelled=cancelPayment(target);await lockWait();}
+        return id;
+      }});
+      const posted=size===1
+        ?await configured.preview(postActor.auth,chosen[0],postActor.credentials).then(p=>succeeded(engine.post(postActor.auth,chosen[0],p.reviewPin,postActor.credentials)))
+        :await configured.previewBatch(postActor.auth,chosen,postActor.credentials).then(p=>succeeded(engine.postBatch(postActor.auth,chosen,p.batchReviewPin,postActor.credentials)));
+      const outcome={order,size,cancelled:await cancelled,posted};
+      outcome.state=(await db.payment.findUniqueOrThrow({where:{id:target},select:{state:true}})).state;
+      outcome.sealed=await db.glJournal.count({where:{sourceEventKey:{in:ids.map(id=>'OPERATIONAL_PAYMENT:'+id)},sealedAt:{not:null}}});
+      return {outcome,ids};
+    }
+    const observed={races:[]},expected={races:[]};let postedPaymentId;
+    for(const size of [1,2])for(const order of ['CANCEL_COMMITTED','CANCEL_OPEN','CANCEL_AFTER_APPEND']){
+      const result=await race(order,size),late=order==='CANCEL_AFTER_APPEND';
+      observed.races.push(result.outcome);
+      expected.races.push({order,size,cancelled:!late,posted:late,state:late?'APPROVED':'CANCELLED',sealed:late?size:0});
+      if(late)postedPaymentId=result.ids[0];
+    }
+    const pinAt=zone=>db.$transaction(async tx=>{
+      await tx.$executeRaw`SELECT set_config('TimeZone',${zone},true)`;
+      return (await writer.plan(tx,postActor.auth,postActor.credentials,{...selection,paymentId:postedPaymentId})).sourcePin;
+    },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+    observed.zoneIndependentPin=(await pinAt('UTC'))===(await pinAt('Asia/Bangkok'));expected.zoneIndependentPin=true;
+    // A caller holding only EXECUTE shadows a built-in type through pg_temp.
+    // A new connection is required: compiled functions keep resolved types.
+    const intruder=new PrismaService();
+    try{
+      observed.shadowedType=await intruder.$transaction(async tx=>{
+        await tx.$executeRawUnsafe('SET LOCAL ROLE erp_acc_gl_disposable');
+        await tx.$executeRawUnsafe("CREATE FUNCTION pg_temp.intrude(v pg_catalog.jsonb) RETURNS boolean LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'CALLER_CODE_RAN_AS_%',current_user; END$$");
+        await tx.$executeRawUnsafe('CREATE DOMAIN pg_temp.jsonb AS pg_catalog.jsonb CHECK(pg_temp.intrude(VALUE))');
+        await tx.$queryRawUnsafe('SELECT gl_operational_private.append_payment(NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL)::text');
+        return 'ACCEPTED';
+      },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable}).catch(error=>/CALLER_CODE_RAN_AS_\w+|OPERATIONAL_GL_WRITER_HOLD/.exec(String(error.message))?.[0]??String(error.message));
+    }finally{await intruder.$disconnect();}
+    expected.shadowedType='OPERATIONAL_GL_WRITER_HOLD';
+    observed.unsafeSearchPath=await db.$queryRaw`SELECT n.nspname||'.'||p.proname AS name FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE (n.nspname='gl_operational_private' OR n.nspname='public' AND p.proname IN ('gl_journal_insert_guard','gl_line_insert_guard','gl_journal_seal_guard','gl_require_sealed','gl_draft_post_guard','gl_draft_seal_guard'))
+      AND NOT coalesce('search_path=pg_catalog, pg_temp'=ANY(p.proconfig),false) ORDER BY 1`;
+    expected.unsafeSearchPath=[];
+    // Table-owner reversal attempts; each transaction is always rolled back.
+    const reversal=journalId=>db.$transaction(async tx=>{
+      await tx.glJournal.create({data:{companyId:company.id,periodId:racePeriod.id,ruleRevisionId:syntheticRevision,sourceEventKey:'SYNTHETIC:'+randomUUID(),sourceType:'SYNTHETIC_GENERAL',postingDate:new Date('2028-06-10'),actorUserId:postActor.user.id,reversesJournalId:journalId}});
+      throw Error('REVERSAL_ACCEPTED');
+    }).catch(error=>/REVERSAL_ACCEPTED|OPERATIONAL_GL_WRITER_HOLD/.exec(String(error.message))?.[0]??String(error.message));
+    const journalOf=sourceType=>db.glJournal.findFirstOrThrow({where:{companyId:company.id,sourceType,sealedAt:{not:null},reversesJournalId:null}});
+    observed.reversals=[];expected.reversals=['OPERATIONAL_GL_WRITER_HOLD','OPERATIONAL_GL_WRITER_HOLD','REVERSAL_ACCEPTED'];
+    for(const sourceType of ['OPERATIONAL_PAYMENT_APPROVED','OPERATIONAL_INVOICE_ACCRUAL','SYNTHETIC_GENERAL'])observed.reversals.push(await reversal((await journalOf(sourceType)).id));
+    assert.deepEqual(observed,expected);
+    console.log('ACC01_PAYMENT_CANCEL_POST_RACE_NATIVE_PASS');console.log('ACC01_OPERATIONAL_WRITER_ISOLATION_NATIVE_PASS');
   } finally { try { if(heldApi)await heldApi.close(); } finally { await app.close(); } }
   console.log('ACC_EXPANSION_R15_NATIVE_PASS');
 }

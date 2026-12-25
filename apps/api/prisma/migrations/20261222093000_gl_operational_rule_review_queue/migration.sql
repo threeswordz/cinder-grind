@@ -7,7 +7,7 @@ CREATE INDEX gl_operational_rule_review_queue
 CREATE FUNCTION gl_operational_private.list_rule_reviews(
  cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,
  review_state text,after_id uuid,page_size integer
-) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $gl$
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $gl$
 DECLARE result jsonb;
 BEGIN
  PERFORM gl_operational_private.assert_actor(cid,pid,uid,sid,bearer,csrf,ARRAY['accounting.operational.rule.review']);

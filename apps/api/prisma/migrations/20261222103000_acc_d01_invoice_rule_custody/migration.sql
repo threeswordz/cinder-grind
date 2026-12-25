@@ -37,11 +37,11 @@ CREATE TABLE gl_operational_private.invoice_rule_proposals (
 REVOKE ALL ON gl_operational_private.invoice_rule_proposals FROM PUBLIC;
 CREATE INDEX gl_invoice_rule_scope ON gl_operational_private.invoice_rule_proposals(company_id,project_id,kind,effective_from,effective_through);
 CREATE FUNCTION gl_operational_private.invoice_rule_digest(r gl_operational_private.invoice_rule_proposals) RETURNS text
-LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
  SELECT gl_operational_private.digest_json(jsonb_build_array('ACC_D01_INVOICE_RULE_V1',r.proposal_pin,r.approved_by,r.approval_reference,
  to_char(r.approved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')))
 $$;
-CREATE FUNCTION gl_operational_private.invoice_rule_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+CREATE FUNCTION gl_operational_private.invoice_rule_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  IF TG_OP IN ('DELETE','TRUNCATE') THEN PERFORM gl_operational_private.hold(); END IF;
  IF TG_OP='INSERT' THEN
@@ -58,7 +58,7 @@ END $$;
 CREATE TRIGGER gl_invoice_rule_guard BEFORE INSERT OR UPDATE OR DELETE ON gl_operational_private.invoice_rule_proposals FOR EACH ROW EXECUTE FUNCTION gl_operational_private.invoice_rule_guard();
 CREATE TRIGGER gl_invoice_rule_no_truncate BEFORE TRUNCATE ON gl_operational_private.invoice_rule_proposals FOR EACH STATEMENT EXECUTE FUNCTION gl_operational_private.invoice_rule_guard();
 CREATE FUNCTION gl_operational_private.invoice_rule_json(r gl_operational_private.invoice_rule_proposals) RETURNS jsonb
-LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
  SELECT jsonb_build_object('revisionId',r.id,'companyId',r.company_id,'projectId',r.project_id,'kind',r.kind,
  'ruleCode',r.rule_code,'version',r.version,'effectiveFrom',r.effective_from,'effectiveThrough',r.effective_through,
  'dateBasis',r.date_basis,'eventTimezone',r.event_timezone,'debitAccountId',r.debit_account_id,'creditAccountId',r.credit_account_id,
@@ -66,7 +66,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  'approvalReference',r.approval_reference,'policyDigest',r.policy_digest,'state',CASE WHEN r.approved_by IS NULL THEN 'PREPARED' ELSE 'APPROVED' END)
 $$;
 CREATE FUNCTION gl_operational_private.prepare_invoice_rule(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,cmd jsonb)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE r gl_operational_private.invoice_rule_proposals%ROWTYPE; pin text; rid uuid; debit uuid; credit uuid; f date; t date; zone text;
 BEGIN
  PERFORM gl_operational_private.assert_actor(cid,pid,uid,sid,bearer,csrf,ARRAY['accounting.operational.invoice.rule.prepare']);
@@ -92,7 +92,7 @@ BEGIN
  RETURN gl_operational_private.invoice_rule_json(r);
 END $$;
 CREATE FUNCTION gl_operational_private.review_invoice_rule(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,rid uuid)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE r gl_operational_private.invoice_rule_proposals%ROWTYPE;
 BEGIN
  PERFORM gl_operational_private.assert_actor(cid,pid,uid,sid,bearer,csrf,ARRAY['accounting.operational.invoice.rule.review']);
@@ -102,7 +102,7 @@ BEGIN
 END $$;
 -- The canonical GL revision is immutable. An invoice revision cannot be forged
 -- through the old generic or synthetic writer.
-CREATE FUNCTION gl_operational_private.invoice_revision_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+CREATE FUNCTION gl_operational_private.invoice_revision_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  IF NEW.source_type='OPERATIONAL_INVOICE_ACCRUAL' OR NEW.evidence_reference LIKE 'ACC_D01_INVOICE_RULE_V1:%' THEN
   IF NOT EXISTS(SELECT 1 FROM gl_operational_private.invoice_rule_proposals r WHERE r.id=NEW.id AND r.company_id=NEW.company_id
@@ -114,7 +114,7 @@ BEGIN
 END $$;
 CREATE TRIGGER gl_invoice_revision_guard BEFORE INSERT ON public.gl_rule_revisions FOR EACH ROW EXECUTE FUNCTION gl_operational_private.invoice_revision_guard();
 CREATE FUNCTION gl_operational_private.approve_invoice_rule(cid uuid,pid uuid,uid uuid,sid uuid,bearer text,csrf text,rid uuid,pin text,reference text)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE r gl_operational_private.invoice_rule_proposals%ROWTYPE;
 BEGIN
  PERFORM gl_operational_private.assert_actor(cid,pid,uid,sid,bearer,csrf,ARRAY['accounting.operational.invoice.rule.review','accounting.operational.invoice.rule.approve']);
@@ -138,7 +138,7 @@ BEGIN
  END IF;
  RETURN gl_operational_private.invoice_rule_json(r);
 END $$;
-CREATE FUNCTION gl_operational_private.invoice_revision_required() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+CREATE FUNCTION gl_operational_private.invoice_revision_required() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  IF NEW.approved_by IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.gl_rule_revisions r WHERE r.id=NEW.id AND r.company_id=NEW.company_id
    AND r.source_type='OPERATIONAL_INVOICE_ACCRUAL' AND r.evidence_reference='ACC_D01_INVOICE_RULE_V1:'||NEW.policy_digest)
@@ -148,7 +148,7 @@ END $$;
 CREATE CONSTRAINT TRIGGER gl_invoice_revision_required AFTER UPDATE ON gl_operational_private.invoice_rule_proposals DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION gl_operational_private.invoice_revision_required();
 -- Reserve the invoice journal namespace until a dedicated protected writer can
 -- create a transaction-bound admission and independently validate tax custody.
-CREATE FUNCTION gl_operational_private.invoice_journal_hold() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+CREATE FUNCTION gl_operational_private.invoice_journal_hold() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  IF NEW.source_type='OPERATIONAL_INVOICE_ACCRUAL' OR NEW.source_event_key LIKE 'OPERATIONAL_INVOICE:%'
  THEN PERFORM gl_operational_private.hold(); END IF;
