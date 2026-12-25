@@ -956,6 +956,13 @@ const successorReviewBlobs = {
   'deploy/uat/xp-budget-writer-guard.test.mjs': '1ae0b8e7f9a78abc39807b8b5c25ce52e2ce53a6',
   'deploy/uat/xp-budget-writer-inventory.json': '00207e2a0ac9d4218810494126e1e25e8779beaf',
   'deploy/uat/xp-budget-writer-inventory.test.mjs': '711e63b0549a6bae58d8903b0298ba405c3f940d',
+  // HR-03 held leave entitlement review (#468).
+  'apps/api/src/hr/requests/hr03-synthetic-request.controller.ts': '53385d78b043f2b64f0372a6b516fa02dbc880f7',
+  'apps/api/src/hr/requests/leave-entitlement.test.mjs': 'f5bd342fe857828ad67ae8c40ac822850f6e1ff4',
+  'apps/api/src/hr/requests/leave-entitlement.ts': 'ab072104fbe157aeb4257d322b94456334731ba8',
+  'apps/api/src/hr/requests/request-persistence.integration.spec.ts': '60d64ddbd0198956238e780890ce1eb25178325e',
+  'apps/api/src/hr/requests/synthetic-site-leave.service.ts': '0ac721d030749287aeede9ec0a4f51f7e6247ca0',
+  'apps/web/src/role-ui/hr-leave-entitlement-regression.test.mjs': '640c082b315d6ee29f843f3ebf282a61dcae3a2c',
   'deploy/uat/xp-budget-writer-queue.json': '96e9ed5687825951a25900a4407c1fd2ea087922',
   'deploy/uat/xp-budget-writer-reconcile.mjs': 'cccc2d37791fde299641e118cd68109b50c86515',
   'deploy/uat/xp-budget-writer-reconcile.test.mjs': '1eea83d2f93fd82cac0113c02f25e8e359562f53',
