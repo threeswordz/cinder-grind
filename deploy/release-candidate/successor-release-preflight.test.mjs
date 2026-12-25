@@ -806,6 +806,22 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
+  // HR-01 registration/directory usability and role home shortcuts (#414).
+  'apps/web/src/hr/HrCreateEmployee.tsx': 'b1ac311a48d168433edd90f6bc4ff385686e98fc',
+  'apps/web/src/hr/HrEmploymentRevision.tsx': '9c18e5c4dc9e73dcc57cfdaf110e3973c5555e5e',
+  'apps/web/src/hr/HrWorkspace.tsx': 'd5eec91cb2741c2af08bea848088b5941a3d136b',
+  'apps/web/src/hr/hr-employee-registration-validation.test.mjs': '8f3173a03238ee6cc8b990430fb49919cf8a472f',
+  'apps/web/src/hr/hr-employee-registration.test.mjs': '9977baad2f76b28508ba089e107366703cfc9639',
+  'apps/web/src/hr/hr-employee-registration.ts': 'effb3d9aa3edafba8bd15dc217555baf5cdfb17a',
+  'apps/web/src/hr/hr-employment-revision-draft.test.mjs': '818ac9b757fb7d9e5c002e779d50e17338dd2f7c',
+  'apps/web/src/hr/hr-employment-revision-draft.ts': '37d50e247483f61ce5c3c5abe7e0694af4dc5df3',
+  'apps/web/src/hr/hr-ui-policy.ts': 'd13592255e78ee38b8080b732442688e6628293b',
+  'apps/web/src/role-ui/RoleWorkspaceShell.tsx': '709e15b929be27668a30d279460d0f8a85e64d45',
+  'apps/web/src/role-ui/hr-workspace-policy.test.mjs': '3e5cbcb66738b72c39adeb050502f8f3c14c120b',
+  'apps/web/src/role-ui/role-workspace-i18n.ts': '49b1de6e0cb94008a8b98d323e6b21b171d7b2c0',
+  'apps/web/src/role-ui/role-workspace-shell.test.mjs': '2bb37ed7a0d4b069e31437f8f2afed471fb824c3',
+  'deploy/uat/hr-round4-registration-browser-fixture.tsx': '9d3e9a28fe5897a10692b6648f8278cb76e101a5',
+  'deploy/uat/hr-round4-registration-browser.mjs': 'baa6b97c4901e4c4468a0041a26138dad0e4a1c3',
   'apps/web/src/role-ui/acc08-close-source-regression.test.mjs': '89b708214bb6dd70546e0a149a14918bd2947832',
   'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
   'apps/web/src/accounting/acc08-close-source-r11.test.mjs': '0754bcbb93ba75f37466ad921c89fc73738818cb',
