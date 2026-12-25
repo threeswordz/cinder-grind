@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError, apiDownload, apiRequest } from '../api/client';
 import { documentsApi } from '../api/documents';
+import { EvidencePicker } from './EvidencePicker';
 import { requestKeys } from './payment-cheque-policy';
 import { actionLabel, emptyStep, fundLabel, isMoney, kindLabel, requestActions, requestKinds, stateLabel, stepBody,
   type FundKind, type PettyCashAction, type RequestKind, type RequestState } from './petty-cash-policy';
@@ -73,40 +74,6 @@ export function PettyCashWorkspace({ user }: Props) {
       {fund.requests.map(row => <RequestCard key={row.id + ':' + row.version} row={row} fund={fund} user={user} busy={busy} send={submit} />)}
     </> : null}
     {user.permissions.includes('finance.petty_cash.approve') ? <OpenFund key={'open:' + funds.data.data.length} scope={scope} busy={busy} send={submit} /> : null}
-  </Stack>;
-}
-
-function EvidencePicker({ projectId, claim, label, value, onChange, permissions, disabled }: { projectId: string | null; claim?: Request; label: string; value: string; onChange: (id: string) => void;
-  permissions: string[]; disabled: boolean }) {
-  const client = useQueryClient(), [type, setType] = useState(''), canView = permissions.includes('documents.document.view');
-  const canUpload = canView && permissions.includes('documents.document.upload') && permissions.includes('documents.document.link');
-  // A claim without a project keeps its documents on the claim itself.
-  const queryKey = projectId ? ['documents', 'project', projectId, 'petty-cash'] : ['petty-cash'];
-  const files = useQuery({ queryKey: [...queryKey, 'files'], enabled: canView && projectId !== null, queryFn: () => documentsApi.projectDocuments(projectId!) });
-  const send = (file: File): Promise<{ data: { id: string } }> => {
-    if (projectId) return documentsApi.uploadProjectDocument(projectId, type, file);
-    const form = new FormData();
-    form.append('documentTypeId', type); form.append('file', file);
-    return apiRequest(root + '/requests/' + claim!.id + '/files', { method: 'POST', body: form });
-  };
-  const types = useQuery({ queryKey: ['documents', 'type-options', 'petty-cash'], enabled: canUpload, queryFn: documentsApi.typeOptions });
-  const upload = useMutation({ mutationFn: (file: File) => send(file),
-    onSuccess: async result => { await client.invalidateQueries({ queryKey }); onChange(result.data.id); } });
-  const rows = (projectId ? files.data?.data ?? [] : (claim?.files ?? []).map(row => row.document)).filter(file => file.isActive);
-  if (!canView) return <Alert severity="warning">You need document access to attach: {label}.</Alert>;
-  return <Stack spacing={1}>
-    <TextField select required label={label} value={rows.some(file => file.id === value) ? value : ''} disabled={disabled || !rows.length} onChange={event => onChange(event.target.value)}
-      helperText={files.isError ? message(files.error) : (projectId ? 'Choose a project document' : 'Choose a document added to this claim') + (canUpload ? ' or upload one below' : '')} error={files.isError}>
-      {rows.map(file => <MenuItem key={file.id} value={file.id} sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{file.fileName}</MenuItem>)}
-    </TextField>
-    {canUpload ? <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-      <TextField select size="small" label={'Document type for ' + label.toLowerCase()} value={type} disabled={disabled || upload.isPending} onChange={event => setType(event.target.value)} sx={{ flex: 1 }}>
-        {(types.data?.data ?? []).map(row => <MenuItem key={row.id} value={row.id}>{row.documentTypeName}</MenuItem>)}
-      </TextField>
-      <Button component="label" variant="outlined" disabled={disabled || !type || upload.isPending}>Upload
-        <input hidden type="file" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) upload.mutate(file); }} /></Button>
-    </Stack> : null}
-    {upload.isError ? <Alert severity="error">{message(upload.error)}</Alert> : null}
   </Stack>;
 }
 

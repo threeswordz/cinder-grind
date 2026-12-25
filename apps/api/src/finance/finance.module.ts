@@ -20,6 +20,8 @@ import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
 import { PettyCashController } from './petty-cash.controller';
 import { PettyCashService } from './petty-cash.service';
+import { SupplierAdvanceController } from './supplier-advance.controller';
+import { SupplierAdvanceService } from './supplier-advance.service';
 import { RetentionController } from './retention.controller';
 import { RetentionService } from './retention.service';
 
@@ -41,6 +43,7 @@ import { RetentionService } from './retention.service';
     PaymentController,
     PaymentChequeController,
     PettyCashController,
+    SupplierAdvanceController,
     RetentionController,
   ],
   providers: [
@@ -50,6 +53,7 @@ import { RetentionService } from './retention.service';
     PaymentService,
     PaymentChequeService,
     PettyCashService,
+    SupplierAdvanceService,
     RetentionService,
   ],
   exports: [

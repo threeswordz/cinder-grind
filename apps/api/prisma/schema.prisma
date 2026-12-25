@@ -127,6 +127,7 @@ model Customer {
 }
 
 model Supplier {
+  advances SupplierAdvance[]
   xpDeliveryRoots XpDeliveryRoot[]
   receivingDeliveries ReceivingDelivery[]
   id                 String   @id @default(uuid()) @db.Uuid
@@ -269,6 +270,9 @@ model Employee {
 }
 
 model User {
+  requestedAdvances SupplierAdvance[] @relation("AdvanceRequester")
+  confirmedAdvances SupplierAdvance[] @relation("AdvanceConfirmer")
+  advanceEvents SupplierAdvanceEvent[] @relation("AdvanceActor")
   billingConfirmations ClientBillingConfirmation[] @relation("ClientBillingConfirmer")
   billingIssuances ClientBillingIssuance[] @relation("ClientBillingIssuer")
   xpDispatchEvents XpPoDispatchEvent[] @relation("XpDispatchActor")
@@ -722,6 +726,7 @@ model SystemSetting {
 
 
 model Project {
+  supplierAdvances SupplierAdvance[]
   pettyCashFunds PettyCashFund[]
   pettyCashRequests PettyCashRequest[]
   xpAllocationLines PurchaseOrderLine[] @relation("XpAllocationProject")
@@ -2730,6 +2735,7 @@ model QuotationAward {
 }
 
 model PurchaseOrder {
+  supplierAdvances SupplierAdvance[]
   xpDispatchEvents XpPoDispatchEvent[]
   xpOperations XpPoOperation[]
   xpDeliveryRoots XpDeliveryRoot[]
@@ -2906,6 +2912,7 @@ model SubcontractActionReplay {
 
 
 model SupplierInvoice {
+  advanceEvents SupplierAdvanceEvent[]
   id                    String    @id @default(uuid()) @db.Uuid
   companyId             String    @map("company_id") @db.Uuid
   projectId             String    @map("project_id") @db.Uuid
@@ -3049,6 +3056,8 @@ model ClientInvoiceItem {
 
 
 model Payment {
+  supplierAdvance SupplierAdvance?
+  advanceEvents SupplierAdvanceEvent[]
   id                 String    @id @default(uuid()) @db.Uuid
   companyId          String    @map("company_id") @db.Uuid
   projectId          String    @map("project_id") @db.Uuid
@@ -3161,6 +3170,69 @@ model PaymentChequeEvent {
   @@unique([companyId, actorUserId, requestKey])
   @@unique([chequeId, version])
   @@map("payment_cheque_events")
+}
+
+// ACC10: a supplier deposit is one ordinary Payment that later settles bills.
+model SupplierAdvance {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  supplierId String @map("supplier_id") @db.Uuid
+  purchaseOrderId String? @map("purchase_order_id") @db.Uuid
+  amount Decimal @db.Decimal(18, 2)
+  currencyCode String @map("currency_code") @db.VarChar(3)
+  reason String @db.Text
+  recovery String @db.VarChar(20)
+  recoveryTerms String @map("recovery_terms") @db.Text
+  state String @default("REQUESTED") @db.VarChar(20)
+  version Int @default(1)
+  requestedByUserId String @map("requested_by_user_id") @db.Uuid
+  confirmedByUserId String? @map("confirmed_by_user_id") @db.Uuid
+  paymentId String? @unique @map("payment_id") @db.Uuid
+  refundDueReason String? @map("refund_due_reason") @db.Text
+  refundedAmount Decimal @default(0) @map("refunded_amount") @db.Decimal(18, 2)
+  closeReason String? @map("close_reason") @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  project Project @relation(fields: [companyId, projectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  supplier Supplier @relation(fields: [companyId, supplierId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  payment Payment? @relation(fields: [companyId, projectId, paymentId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy User @relation("AdvanceRequester", fields: [companyId, requestedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  confirmedBy User? @relation("AdvanceConfirmer", fields: [companyId, confirmedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  events SupplierAdvanceEvent[]
+  @@unique([companyId, projectId, id])
+  @@unique([companyId, projectId, paymentId])
+  @@index([companyId, supplierId])
+  @@map("supplier_advances")
+}
+
+model SupplierAdvanceEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  advanceId String @map("advance_id") @db.Uuid
+  version Int
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  amount Decimal? @db.Decimal(18, 2)
+  paymentId String? @map("payment_id") @db.Uuid
+  supplierInvoiceId String? @map("supplier_invoice_id") @db.Uuid
+  occurredOn DateTime? @map("occurred_on") @db.Date
+  note String? @db.Text
+  evidence Json
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  advance SupplierAdvance @relation(fields: [companyId, projectId, advanceId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  payment Payment? @relation(fields: [companyId, projectId, paymentId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  supplierInvoice SupplierInvoice? @relation(fields: [companyId, projectId, supplierInvoiceId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("AdvanceActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, actorUserId, requestKey])
+  @@unique([advanceId, version])
+  @@index([paymentId, supplierInvoiceId])
+  @@map("supplier_advance_events")
 }
 
 // NANCY-06, PM-CASH-01, SS15 and ACC07: one custodian holds each fund.

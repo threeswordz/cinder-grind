@@ -347,76 +347,7 @@ export class PaymentService {
     await this.ensureSequence(context.auth.companyId);
     try {
       return await this.prisma.$transaction(
-        async (tx) => {
-          await this.access.assertAccess(context.auth, projectId, tx);
-          const company = await tx.company.findUniqueOrThrow({
-            where: { id: context.auth.companyId },
-            select: { baseCurrencyCode: true },
-          });
-          await this.assertCounterparty(
-            tx,
-            context.auth.companyId,
-            projectId,
-            input,
-          );
-          const raced = await tx.payment.findFirst({
-            where: {
-              companyId: context.auth.companyId,
-              createdByUserId: context.auth.userId,
-              createKey: input.createKey,
-            },
-          });
-          if (raced) {
-            if (raced.createPayloadHash !== payloadHash) this.replayConflict();
-            return this.visible(context.auth, raced.id, tx);
-          }
-
-          const paymentNumber = await this.numbers.next(
-            context.auth.companyId,
-            'PAYMENT',
-            input.paymentDate,
-            tx,
-          );
-          const row = await tx.payment.create({
-            data: {
-              companyId: context.auth.companyId,
-              projectId,
-              paymentNumber,
-              paymentDirection: input.direction,
-              paymentDate: input.paymentDate,
-              ...(input.supplierId ? { supplierId: input.supplierId } : {}),
-              ...(input.customerId ? { customerId: input.customerId } : {}),
-              ...(input.subcontractorId
-                ? { subcontractorId: input.subcontractorId }
-                : {}),
-              amount: input.amount,
-              currencyCode: company.baseCurrencyCode,
-              ...(input.paymentMethod
-                ? { paymentMethod: input.paymentMethod.trim() }
-                : {}),
-              ...(input.reference ? { reference: input.reference.trim() } : {}),
-              createKey: input.createKey,
-              createPayloadHash: payloadHash,
-              createdByUserId: context.auth.userId,
-            },
-          });
-          await this.audit.record(
-            {
-              ...context,
-              entityType: 'PAYMENT',
-              entityId: row.id,
-              action: 'CREATE_DRAFT',
-              newValues: {
-                paymentNumber,
-                projectId,
-                direction: input.direction,
-                amount: input.amount.toFixed(2),
-              },
-            },
-            tx,
-          );
-          return this.visible(context.auth, row.id, tx);
-        },
+        (tx) => this.createWithin(tx, context, projectId, input),
         { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
       );
     } catch (error) {
@@ -438,6 +369,79 @@ export class PaymentService {
       }
       throw error;
     }
+  }
+
+  /** Creates one draft inside the caller's transaction. Call ensureSequence first. */
+  async createWithin(tx: Prisma.TransactionClient, context: AuditContext, projectId: string, input: PaymentDraftInput) {
+    const payloadHash = this.payloadHash(projectId, input);
+    await this.access.assertAccess(context.auth, projectId, tx);
+    const company = await tx.company.findUniqueOrThrow({
+      where: { id: context.auth.companyId },
+      select: { baseCurrencyCode: true },
+    });
+    await this.assertCounterparty(
+      tx,
+      context.auth.companyId,
+      projectId,
+      input,
+    );
+    const raced = await tx.payment.findFirst({
+      where: {
+        companyId: context.auth.companyId,
+        createdByUserId: context.auth.userId,
+        createKey: input.createKey,
+      },
+    });
+    if (raced) {
+      if (raced.createPayloadHash !== payloadHash) this.replayConflict();
+      return this.visible(context.auth, raced.id, tx);
+    }
+
+    const paymentNumber = await this.numbers.next(
+      context.auth.companyId,
+      'PAYMENT',
+      input.paymentDate,
+      tx,
+    );
+    const row = await tx.payment.create({
+      data: {
+        companyId: context.auth.companyId,
+        projectId,
+        paymentNumber,
+        paymentDirection: input.direction,
+        paymentDate: input.paymentDate,
+        ...(input.supplierId ? { supplierId: input.supplierId } : {}),
+        ...(input.customerId ? { customerId: input.customerId } : {}),
+        ...(input.subcontractorId
+          ? { subcontractorId: input.subcontractorId }
+          : {}),
+        amount: input.amount,
+        currencyCode: company.baseCurrencyCode,
+        ...(input.paymentMethod
+          ? { paymentMethod: input.paymentMethod.trim() }
+          : {}),
+        ...(input.reference ? { reference: input.reference.trim() } : {}),
+        createKey: input.createKey,
+        createPayloadHash: payloadHash,
+        createdByUserId: context.auth.userId,
+      },
+    });
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'PAYMENT',
+        entityId: row.id,
+        action: 'CREATE_DRAFT',
+        newValues: {
+          paymentNumber,
+          projectId,
+          direction: input.direction,
+          amount: input.amount.toFixed(2),
+        },
+      },
+      tx,
+    );
+    return this.visible(context.auth, row.id, tx);
   }
 
   // Atomic equivalent of creating a draft and allocating its entire amount.
@@ -578,6 +582,7 @@ export class PaymentService {
           throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
         this.assertDraft(current.state);
+        if (input.amount !== undefined && !input.amount.equals(current.amount)) await this.assertNotAdvance(tx, paymentId);
         if (input.amount) this.assertAmount(input.amount);
         const nextDate = input.paymentDate ?? current.paymentDate;
         this.assertNumberPeriod(current.paymentNumber, nextDate);
@@ -643,6 +648,7 @@ export class PaymentService {
           return this.visible(context.auth, paymentId, tx);
         }
         this.assertDraft(payment.state);
+        await this.assertNotAdvance(tx, paymentId);
         // The canonical allocation tables allow one row per Payment and target.
         // Exact action replay is handled above; a different action must not
         // leak a database uniqueness error or change the original allocation.
@@ -909,6 +915,7 @@ export class PaymentService {
     }
     this.assertDraft(current.state);
     await this.assertAllAllocationsValid(tx, current);
+    await this.assertDepositDeducted(tx, current);
     const instance = await this.approvals.start(
       {
         companyId: context.auth.companyId,
@@ -1271,6 +1278,26 @@ export class PaymentService {
     );
   }
 
+  private async assertNotAdvance(tx: Prisma.TransactionClient, paymentId: string) {
+    if (await tx.supplierAdvance.count({ where: { paymentId } })) throw new ConflictException({ code: 'PAYMENT_IS_ADVANCE',
+      detail: 'This payment is a supplier deposit. Its amount is fixed and bills are deducted from Supplier Deposits.' });
+  }
+
+  // Owner rule ACC10: this kind of deposit is deducted on the first settlement.
+  private async assertDepositDeducted(tx: Prisma.TransactionClient, payment: { id: string; companyId: string; projectId: string; supplierId: string | null }) {
+    if (!payment.supplierId) return;
+    const due = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT a.id FROM supplier_advances a JOIN payments p ON p.id=a.payment_id AND p.state='APPROVED'
+      WHERE a.company_id=${payment.companyId}::uuid AND a.project_id=${payment.projectId}::uuid AND a.supplier_id=${payment.supplierId}::uuid AND a.recovery='FIRST_BILL'
+        AND a.amount-a.refunded_amount>(SELECT coalesce(sum(x.allocated_amount),0) FROM supplier_payment_allocations x WHERE x.payment_id=p.id)
+        AND EXISTS(SELECT 1 FROM supplier_payment_allocations n WHERE n.payment_id=${payment.id}::uuid AND (a.purchase_order_id IS NULL OR EXISTS(
+          SELECT 1 FROM supplier_invoice_items i JOIN purchase_order_lines l ON l.id=i.purchase_order_line_id
+          WHERE i.supplier_invoice_id=n.supplier_invoice_id AND l.purchase_order_id=a.purchase_order_id)))
+      LIMIT 1`;
+    if (due.length) throw new ConflictException({ code: 'PAYMENT_DEPOSIT_NOT_DEDUCTED',
+      detail: 'This supplier still holds a deposit that must be deducted first. Deduct it in Supplier Deposits, then pay the rest.' });
+  }
+
   private async assertAllAllocationsValid(
     tx: Prisma.TransactionClient,
     payment: {
@@ -1340,7 +1367,7 @@ export class PaymentService {
     }
   }
 
-  private async assertTargetCapacity(
+  async assertTargetCapacity(
     tx: Prisma.TransactionClient,
     payment: {
       id: string;
@@ -1814,7 +1841,7 @@ export class PaymentService {
       .digest('hex');
   }
 
-  private async ensureSequence(companyId: string) {
+  async ensureSequence(companyId: string) {
     await this.prisma.numberSequence.createMany({
       data: [
         {

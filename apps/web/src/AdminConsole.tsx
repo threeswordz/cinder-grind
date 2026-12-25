@@ -31,6 +31,7 @@ import { FinanceWorkspace } from './finance/FinanceWorkspace';
 import { FinanceReportingWorkspace } from './finance/FinanceReportingWorkspace';
 import { PaymentFinanceWorkspace } from './finance/PaymentFinanceWorkspace';
 import { PettyCashWorkspace } from './finance/PettyCashWorkspace';
+import { SupplierAdvanceWorkspace } from './finance/SupplierAdvanceWorkspace';
 import { RetentionFinanceWorkspace } from './finance/RetentionFinanceWorkspace';
 import { InventoryWorkspace } from './inventory/InventoryWorkspace';
 import { SubcontractsWorkspace } from './subcontracts/SubcontractsWorkspace';
@@ -123,6 +124,12 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           label: 'Petty Cash',
           permission: 'finance.petty_cash.view',
           content: <PettyCashWorkspace user={user} />,
+        },
+        {
+          key: 'supplier-deposits',
+          label: 'Supplier Deposits',
+          permission: 'finance.advance.view',
+          content: <SupplierAdvanceWorkspace user={user} />,
         },
         {
           key: 'retention',
