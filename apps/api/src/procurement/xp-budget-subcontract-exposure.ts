@@ -91,7 +91,22 @@ export function allocateHeldSubcontractExposure(companyId:string,projectId:strin
  return categories;
 }
 
+export type SubcontractReleaseTarget=Readonly<{entityType:'SUBCONTRACT_CERTIFICATION'|'SUBCONTRACT_VARIATION'|'SUBCONTRACT_AGREEMENT';id:string}>;
+// Commitment falls by "released" and rises by "restored"; actual only falls.
+type ReleaseAmounts={actual:D;released:D;restored:D};
 export async function readHeldSubcontractExposure(tx:Prisma.TransactionClient, companyId:string,projectId:string){
+ return (await readSubcontracts(tx,companyId,projectId)).categories;
+}
+// The exposure this Project must have once ONE live approved target has been
+// released. An approved variation or an agreement without work orders is held
+// by the ordinary read, so the lane pins this result before its real command
+// and requires the ordinary read to equal it afterwards. Nothing else unlocks.
+export function readHeldSubcontractRelease(tx:Prisma.TransactionClient,companyId:string,projectId:string,target:SubcontractReleaseTarget){
+ return readSubcontracts(tx,companyId,projectId,target);
+}
+async function readSubcontracts(tx:Prisma.TransactionClient,companyId:string,projectId:string,target?:SubcontractReleaseTarget){
+ const found:ReleaseAmounts[]=[];
+ const releasing=(entityType:SubcontractReleaseTarget['entityType'],id:string)=>target?.entityType===entityType&&target.id===id;
  const agreements=await tx.subcontractAgreement.findMany({where:{companyId,projectId,OR:[
    {approvalState:{in:['APPROVED','SUBMITTED','CANCELLED']}},
    {cancelledAt:{not:null}},
@@ -118,6 +133,13 @@ export async function readHeldSubcontractExposure(tx:Prisma.TransactionClient, c
  const qualified=await Promise.all(agreements.map(async agreement=>{
    const variations:typeof agreement.variations=[];
    for(const v of agreement.variations){
+     if(releasing('SUBCONTRACT_VARIATION',v.id)){
+       if(v.state!=='APPROVED'||v.reversedAt!==null||v.agreementId!==agreement.id||v.currencyCode!=='THB')hold('variation is not a live approved release target');
+       reciprocal(v,companyId,projectId,'SUBCONTRACT_VARIATION','APPROVED');amount(v.valueDelta,true);
+       found.push(v.valueDelta.isNegative()?{actual:zero(),released:zero(),restored:v.valueDelta.negated()}:
+         {actual:zero(),released:v.valueDelta,restored:zero()});
+       continue;
+     }
      if(v.state!=='REVERSED'&&v.reversedAt===null){variations.push(v);continue;}
      if(v.state!=='REVERSED'||v.agreementId!==agreement.id||v.currencyCode!=='THB')hold('contradictory variation reversal');
      reciprocal(v,companyId,projectId,'SUBCONTRACT_VARIATION','APPROVED');
@@ -127,6 +149,12 @@ export async function readHeldSubcontractExposure(tx:Prisma.TransactionClient, c
    }
    const active:typeof agreement.certifications=[];
    for(const c of agreement.certifications){
+     if(releasing('SUBCONTRACT_CERTIFICATION',c.id)){
+       if(c.state!=='APPROVED'||c.reversedAt!==null||c.agreementId!==agreement.id||c.currencyCode!=='THB')hold('certification is not a live approved release target');
+       reciprocal(c,companyId,projectId,'SUBCONTRACT_CERTIFICATION','APPROVED');amount(c.certifiedGross);
+       found.push({actual:c.certifiedGross,released:zero(),restored:c.certifiedGross});
+       continue;
+     }
      if(c.state==='REVERSED'||c.reversedAt!==null){
        if(c.state!=='REVERSED'||c.agreementId!==agreement.id||c.currencyCode!=='THB')hold('contradictory certification reversal');
        reciprocal(c,companyId,projectId,'SUBCONTRACT_CERTIFICATION','APPROVED');
@@ -165,7 +193,9 @@ export async function readHeldSubcontractExposure(tx:Prisma.TransactionClient, c
        audits:audits.map(d=>({actorUserId:d.actorUserId,actorCompanyId:d.actorUser.companyId,occurredAt:d.occurredAt,newValues:d.newValues}))}))
        hold('missing or contradictory certification rejection history');
    }
-   if(agreement.approvalState!=='CANCELLED')return {...agreement,variations,certifications:active};
+   const cancelling=releasing('SUBCONTRACT_AGREEMENT',agreement.id);
+   if(cancelling&&(agreement.approvalState!=='APPROVED'||agreement.cancelledAt!==null))hold('agreement is not a live approved release target');
+   if(!cancelling&&agreement.approvalState!=='CANCELLED')return {...agreement,variations,certifications:active};
    // Same blockers as the cancellation service: nothing committed or pending may remain.
    if(agreement.companyId!==companyId||agreement.projectId!==projectId||agreement.currencyCode!=='THB'||
      active.length||agreement.workOrders.length||variations.some(v=>v.state!=='APPROVED')||
@@ -173,11 +203,17 @@ export async function readHeldSubcontractExposure(tx:Prisma.TransactionClient, c
    const head=[...agreement.versions].sort((x,y)=>y.versionNo-x.versionNo)[0];
    if(!head||head.agreementId!==agreement.id)return hold('cancelled agreement has no approved version');
    reciprocal(head,companyId,projectId,'SUBCONTRACT_AGREEMENT','APPROVED');
+   if(cancelling){
+     for(const v of variations)reciprocal(v,companyId,projectId,'SUBCONTRACT_VARIATION','APPROVED');
+     const ceiling=sum([agreement.originalValue,...variations.map(v=>v.valueDelta)]);amount(ceiling);
+     found.push({actual:zero(),released:ceiling,restored:zero()});return null;
+   }
    await proveRelease('SUBCONTRACT_AGREEMENT',agreement.id,'CANCEL',{releasedBy:agreement.cancelledByUserId,releasedAt:agreement.cancelledAt,
      reason:agreement.cancellationReason,approvedAt:agreement.firstApprovedAt,
      approvalCompletedAt:head.approvalInstance!.completedAt,oldValues:{approvalState:'APPROVED'},newValues:{approvalState:'CANCELLED'},
      atField:'cancelledAt',reasonField:'cancellationReason'});
    return null;
  }));
- return allocateHeldSubcontractExposure(companyId,projectId,qualified.filter(a=>a!==null));
+ if(found.length>1)hold('ambiguous release target');
+ return {categories:allocateHeldSubcontractExposure(companyId,projectId,qualified.filter(a=>a!==null)),target:found[0]??null};
 }

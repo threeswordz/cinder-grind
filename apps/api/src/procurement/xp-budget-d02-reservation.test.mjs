@@ -319,6 +319,31 @@ test('a cancelled agreement releases its commitment only when proven and unused'
  const label=build();label.approvalState='APPROVED';await held(await releaseFixture([label],{gone:[good]}),'agreement lifecycle');
 });
 
+test('a release preview omits only one live approved target and keeps every other hold',async()=>{
+ const {readHeldSubcontractRelease:preview}=await import('../../dist/procurement/xp-budget-subcontract-exposure.js');
+ const run=(agreements,entityType,id)=>{const f=fixture();f.tx.subcontractAgreement.findMany=async()=>agreements;f.tx.auditLog.findMany=async()=>[];
+  return preview(f.tx,'c','p',{entityType,id});};
+ const shown=r=>[r.target&&Object.values(r.target).map(v=>v.toFixed()),...['actual','remaining'].map(k=>r.categories.get(category)[k].toFixed())];
+ const fails=(agreements,type,id,detail)=>assert.rejects(run(agreements,type,id),error('XP_BUDGET_D02_SOURCE_HOLD',detail));
+ assert.deepEqual(shown(await run([mappedSubcontract()],'SUBCONTRACT_CERTIFICATION','cert1')),[['30','0','30'],'0','100']);
+ // Not in this Project: nothing is omitted and no target is claimed.
+ assert.deepEqual(shown(await run([mappedSubcontract()],'SUBCONTRACT_CERTIFICATION','elsewhere')),[null,'30','70']);
+ // A target identifier of another kind never matches.
+ assert.deepEqual(shown(await run([mappedSubcontract()],'SUBCONTRACT_VARIATION','cert1')),[null,'30','70']);
+ await fails([mappedSubcontract()],'SUBCONTRACT_CERTIFICATION',mappedSubcontract().certifications[1].id,'not a live approved release target');
+ const varied=value=>{const sub=mappedSubcontract();sub.variations=[{id:'var',companyId:'c',projectId:'p',agreementId:'sub',currencyCode:'THB',valueDelta:D(value),state:'APPROVED',reversedAt:null,
+  approvalInstanceId:'approval-var',approvalInstance:approval('var','SUBCONTRACT_VARIATION','APPROVED')}];return sub;};
+ assert.deepEqual(shown(await run([varied(20)],'SUBCONTRACT_VARIATION','var')),[['0','20','0'],'30','70']);
+ assert.deepEqual(shown(await run([varied(-20)],'SUBCONTRACT_VARIATION','var')),[['0','0','20'],'30','70']);
+ await fails([varied(20)],'SUBCONTRACT_CERTIFICATION','cert1','ceiling is not fully allocated');
+ const foreign=varied(20);foreign.variations[0].approvalInstance.companyId='foreign';await fails([foreign],'SUBCONTRACT_VARIATION','var','approval source');
+ const spare=()=>{const sub=mappedSubcontract();return Object.assign(sub,{id:'spare',workOrders:[],certifications:[],originalValue:D(50),
+  versions:[{...sub.versions[0],id:'spare-v',agreementId:'spare',originalValue:D(50),approvalInstanceId:'approval-spare-v',approvalInstance:approval('spare-v','SUBCONTRACT_AGREEMENT','APPROVED')}]});};
+ assert.deepEqual(shown(await run([mappedSubcontract(),spare()],'SUBCONTRACT_AGREEMENT','spare')),[['0','50','0'],'30','70']);
+ await fails([mappedSubcontract(),spare()],'SUBCONTRACT_CERTIFICATION','cert1','ceiling is not fully allocated');
+ await fails([mappedSubcontract()],'SUBCONTRACT_AGREEMENT','sub','active usage');
+});
+
 test('all commercial header components must be explicitly zero; no unknown, negative or nonzero amount is allocated',async()=>{
  for(const field of ['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent']){
   for(const value of [null,D(1),D(-1)]){
