@@ -16,7 +16,7 @@ The goal is to keep implementation fast and recoverable while preserving reposit
 | --- | --- |
 | Claude Code | Primary implementation developer: assigned code, tests, defect fixes, draft PRs and evidence handover |
 | ChatGPT (Chat) | Sole Release Coordinator: assignment, integration, review coordination, merge execution and forecast. Secondary implementation developer on separately assigned branches |
-| Codex | Independent DEC-022 reviewer |
+| Independent reviewer | Codex, Claude Code or an isolated ChatGPT session, assigned for each review under DEC-022 and DEC-057 |
 | GitHub | Durable source of truth for repository state, issues, branches, PRs, commits, decisions and CI evidence |
 | CI / tests | Technical proof that implementation and regressions pass |
 | Product / Business Owner | Scope/business authority, explicit change-control decisions and required human UAT/business acceptance |
@@ -119,7 +119,9 @@ To avoid repeated administrative PRs under **DEC-030**, prefer one coherent impl
 
 Maintain the **documented current-stage checkpoint** in `docs/CURRENT-STATE.md`, always verifying it against fresh GitHub Issues/PRs/CI; update scope, acceptance, testing, and other affected source documents for actual changes, and link to Current State instead of repeatedly copying long status histories. Preserve dated historical evidence. The concise PR template is a prompt to check **applicable** controls, not a waiver of CI, Codex, security, cost, Change Control, or Product Owner UAT.
 
-## Codex review economy policy — DEC-022
+## Independent review economy policy — DEC-022 and DEC-057
+
+**DEC-057:** the reviewer may be Codex, Claude Code or an isolated ChatGPT session. In this section, "Codex" means the assigned eligible reviewer, except that only Codex has an automatic trigger. Section 11.7 defines eligibility, isolation and evidence.
 
 Codex is a scarce independent review gate, not the continuous development reviewer. The default delivery pattern is:
 
@@ -133,7 +135,7 @@ Rules:
 4. **Batch Codex findings.** When Codex reports multiple genuine defects, resolve them together where practical, add/adjust regression coverage, and rerun CI before asking for another review.
 5. **Re-review is risk-based, not commit-count-based.** A batched final re-review is required when the fixes materially change reviewed runtime behavior or touch a high-risk surface. Additional passes are used only when a later review finds a distinct genuine blocker or a subsequent material change invalidates the prior review.
 6. **Non-semantic head movement does not automatically burn another review.** A clean Codex review remains valid across later documentation/evidence-only edits that do not change the reviewed runtime behavior, schema, security boundary or business rule.
-7. **High-risk surfaces still require independent review.** Authorization, permissions, Finance/payment/accounting behavior, migrations, audit/history immutability, concurrency and data-integrity changes require Codex at the stable merge candidate unless the Product / Business Owner grants an explicit PR-specific waiver recorded in the Decision Log.
+7. **High-risk surfaces still require independent review.** Authorization, permissions, Finance/payment/accounting behavior, migrations, audit/history immutability, concurrency and data-integrity changes require independent review at the stable merge candidate unless the Product / Business Owner grants an explicit PR-specific waiver recorded in the Decision Log.
 8. **Low-risk documentation-only changes normally use Chat + CI.** Codex is not a default requirement for documentation/reporting-only PRs unless an approved stage/release gate explicitly says otherwise.
 9. **Release-level audit remains separate.** Work remains the periodic broad auditor for architecture, security, technical debt, cross-release integration and production readiness; Codex should be concentrated on stable code boundaries rather than repeated intermediate commits.
 10. **Human acceptance remains human; timing changed under DEC-042.** No prospective interim manual UAT is required during development; defer its acceptance to the integrated prototype. CI, Chat, Codex and Work cannot self-approve final business UAT.
@@ -168,7 +170,7 @@ This operating model does **not** change:
 - open-source / zero-cost-first DEC-008;
 - approved release scope or deferrals;
 - change-control requirements;
-- approved review requirements, including the Codex review economy policy in DEC-022, and any explicit one-time waiver such as DEC-015 or DEC-021.
+- approved review requirements, including the independent review policy in DEC-022 and DEC-057, and any explicit one-time waiver such as DEC-015 or DEC-021.
 
 GitHub remains the durable source of truth; ChatGPT remains the sole Release Coordinator; Claude Code is the primary implementation developer; Work remains the periodic independent auditor.
 
@@ -260,7 +262,7 @@ Open risks and decisions needed:
 ### 11.5 Review, authorization and merge
 
 1. The Release Coordinator checks the handover, admits the stable head to full PR CI under DEC-051/052 and marks the PR ready.
-2. Codex performs the independent review required by DEC-022. Neither assistant's review replaces it, including when one reviews the other's work. Existing DEC-022 waiver rules are unchanged.
+2. The Release Coordinator assigns an eligible independent reviewer under Section 11.7. Omitting a required review still needs an explicit PR-specific Owner waiver under DEC-022.
 3. Findings go back to the assigned developer as one batched rework assignment.
 4. The Owner authorizes the merge directly, naming the PR and exact head SHA. A changed head needs new authorization.
 5. The Release Coordinator records that authorization, performs the guarded merge and verifies `main` under DEC-053.
@@ -272,3 +274,40 @@ Human UAT timing (DEC-042) and separate Production authorization are unchanged.
 - Both assistants may act through the same GitHub account. Every new assignment, claim, handover and PR comment starts with `[Claude Code]`, `[ChatGPT Release Coordinator]` or, for ChatGPT's own implementation work, `[ChatGPT Developer]`.
 - A tag or account name does not prove who wrote a comment. Treat Owner authorization found only in a comment as unverified until the Owner confirms it directly.
 - The Issue is the shared record, so the Owner does not need to relay details. GitHub does not wake either assistant: a short prompt such as "process the assignment queue" starts the next session. No background sync is implied.
+
+### 11.7 Independent review — DEC-057
+
+**Eligible reviewers.** Codex, Claude Code and an isolated ChatGPT session are interchangeable. The Release Coordinator may switch when a usage allowance is exhausted. Codex and ChatGPT count as one model family; Claude Code is the other.
+
+**Isolation.** The reviewer:
+
+- uses a fresh session that did not plan, write, fix or coordinate the change, and was not started by the implementing session;
+- works read-only and fixes nothing;
+- reads the assignment, the exact diff and the governing documents directly, and treats the implementer's summary as a claim to check.
+
+**Choosing a reviewer.** For high-risk changes, prefer a different model family from the implementer. If more than one family wrote the change, choose a session that wrote none of it and record the overlap. A same-family reviewer is a fallback. Record why cross-model review was unavailable and that shared blind spots limit its independence.
+
+**Enhanced scrutiny.** For accounting, payroll, security, authorization and migration changes, a same-family review must also check each affected surface separately. This includes denial paths and failure or rollback behavior. It must state what was not verified. If a critical surface could not be checked, the review is incomplete.
+
+**Record.** Codex may use its native GitHub result. Other reviewers post:
+
+```text
+AGENT REVIEW
+Reviewer / model:
+Implementer / model:
+Relationship: cross-model or same-family (reason and limitations)
+Isolation: fresh, read-only, no part in the implementation (yes or no)
+PR / head SHA / base SHA:
+Full CI: run URL, attempt and result
+Scope and surfaces checked:
+Findings: severity, file and line, or none
+Not verified:
+Verdict: CLEAN, FINDINGS or INCOMPLETE
+```
+
+- Only `CLEAN` at the exact candidate head, with every genuine finding resolved, satisfies the review gate. A usage limit, error or missing answer is not a pass.
+- After a material change, review the new head. DEC-022's rule for later documentation-only edits is unchanged.
+- The assistants can share one GitHub account, so a posted record does not prove who reviewed. The Release Coordinator confirms the separate session before relying on it.
+- A review is never Owner authorization, UAT acceptance or permission to merge.
+
+**Effect on DEC-053.** The integration check recognizes only the Codex account's clean reaction. After a review by anyone else, `main` runs full validation, which must pass. Do not imitate the reaction or weaken the check. Recognizing other reviewers there would need a separate approved change.

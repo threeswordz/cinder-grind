@@ -20,6 +20,12 @@ Claude Code is the **primary implementation developer** (DEC-056). ChatGPT is th
 - Do not open real `.env` files, including `deploy/uat/.env*`. The committed `.env.example` files are safe to read.
 - The API test script runs its specs serially. Run parts in parallel only with a separate database for each.
 
+## Reviewing (DEC-057)
+
+- Review only when the Release Coordinator assigns it, in a fresh session that took no part in the implementation. Never review work from your own session, and never start a subagent or fork to review your own work.
+- Stay read-only: no edits, commits, pushes or fixes. Follow Section 11.7 of the operating model and post an `AGENT REVIEW` for the exact head SHA.
+- If Claude also wrote the change, say so and apply the same-family requirements.
+
 ## Finishing
 
 - Push the assigned branch, open or update a **draft** PR, post the handover and stop.
