@@ -87,6 +87,15 @@ test('responsive V1.1 role shell renders only supplied authorized modules', asyn
       assert.doesNotMatch(render(false, [], hrUser), /Employees &amp; HR|Synthetic employment panel/);
     });
 
+    await t.test('home exposes expansion only for more than eight supplied modules',()=>{
+      const modules=Array.from({length:9},(_,i)=>({key:'synthetic-'+i,label:'Synthetic module '+i,content:null}));
+      const html=render(false,modules);
+      assert.match(html,/Show all modules/);
+      assert.match(html,/Synthetic module 7/);
+      assert.doesNotMatch(html,/Synthetic module 8/);
+      assert.doesNotMatch(render(false,modules.slice(0,8)),/Show all modules/);
+    });
+
     await t.test('no module permission means no module card/nav disclosure', () => {
       const html = render(false, []);
       assert.match(html, /No application modules are available/);
