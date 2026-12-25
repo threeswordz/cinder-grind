@@ -219,3 +219,25 @@ test('consolidated cancellation holds V1, changed allocations, stale/forked even
  const f=v2Cancellation();f.events[1].actorCompanyId=f.sourceProjects[0];assert.equal(consolidatedCancel(f),false);
  const g=v2Cancellation();g.events[1].actorUserId=g.events[0].actorUserId;assert.equal(consolidatedCancel(g),false);
 });
+
+import {validD04SubcontractRelease as release} from './xp-budget-decision-transition.ts';
+const view=(projectId,rows,totals,otherExposure='[]')=>({projectId,actual:totals[0],remaining:totals[1],otherExposure,
+ categories:rows.map(([category,actual,remaining])=>({category,actual,remaining}))});
+test('a subcontract release shifts only the target value and lands on the pinned categories',()=>{
+ const other=view('other',[['x','5','5']],['5','5']),rows=[['one','0','100']];
+ // before totals still contain the target; before categories already exclude it.
+ const cases=[[['40','60'],{actual:'40',released:'0',restored:'40'}],[['0','150'],{actual:'0',released:'50',restored:'0'}],
+  [['0','90'],{actual:'0',released:'0',restored:'10'}]];
+ for(const [totals,shift] of cases){
+  const target={projectId:'p',...shift},before=[view('p',rows,totals),other],after=[view('p',rows,['0','100.00']),other];
+  assert.equal(release(before,after,target),true);
+  assert.equal(release(before,[after[1],after[0]],target),true);
+  for(const bad of [
+   [view('p',[['one','0','99']],['0','99']),other],[view('p',[['two','0','100']],['0','100']),other],
+   [view('p',[['one','0','60'],['two','0','40']],['0','100']),other],[view('p',rows,['0','101']),other],
+   [view('p',rows,['0','100'],'["moved"]'),other],[after[0],view('other',[['x','5','4']],['5','4'])],[after[0]],[after[0],after[0]]])
+   assert.equal(release(before,bad,target),false,JSON.stringify(bad));
+  for(const wrong of [{...target,released:'1'},{...target,actual:'-1'},{...target,actual:'NaN'},{...target,projectId:'absent'},{...target,projectId:'other'},{...target,projectId:''}])
+   assert.equal(release(before,after,wrong),false,JSON.stringify(wrong));
+ }
+});
