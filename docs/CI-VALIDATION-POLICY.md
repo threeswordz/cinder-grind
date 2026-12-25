@@ -36,7 +36,7 @@ The earlier increments below preserve historical policy. Where they require unco
 
 ## Isolated historical rehearsals — #382
 
-Full validation runs each of the eight historical rehearsals on its own runner, in the `rehearse` jobs. The rehearsals themselves are unchanged. `validate` remains the only required check.
+**DEC-059.** Full validation runs each of the eight historical rehearsals on its own runner, in the `rehearse` jobs. The rehearsals themselves are unchanged. `validate` remains the only required check.
 
 - `admit` applies the same draft and identity admission as `validate`. A changing draft fails there and in `validate`, so **Re-run failed jobs** starts the rehearsals and `validate` together.
 - `validate` starts after the rehearsals finish. It fails unless all eight succeeded and their evidence matches the exact commit, workflow run and attempt. A failed, skipped, cancelled, missing, extra or older result never passes.

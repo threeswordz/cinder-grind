@@ -1016,3 +1016,16 @@ On 25 December 2026 the automatic Codex review of #548 failed because the usage 
 - No gate is waived: full exact-head CI, independent review by a separate session, the Owner's direct merge authorization for the exact PR and head SHA, DEC-053, human UAT and separate Production authorization all still apply.
 
 [Section 11.8](DEVELOPMENT-OPERATING-MODEL.md#118-coordinator-unavailable--dec-058) holds the procedure. This amends only DEC-056's allocation of coordination. It changes no scope, business rule, cost, branch protection or forecast hours, and the entire 51h contingency stays reserved.
+
+## DEC-059 — Isolated historical rehearsals and browser-test race fix
+
+**Status: OWNER-DIRECTED — 25 December 2026 SGT; approved only by the Owner's authorization to merge the exact head that contains it.** Effective when this entry is integrated into `main`. Tracked in [#382](https://github.com/threeswordz/cinder-grind/issues/382) and [#550](https://github.com/threeswordz/cinder-grind/pull/550), which also carries the complete [#549](https://github.com/threeswordz/cinder-grind/pull/549) fix.
+
+- Full validation runs each of the eight historical rehearsals on its own runner. All eight still run unchanged, and `validate` stays the only required check. It passes only if all eight succeed with evidence from the same commit, run and attempt.
+- Three browser-test fixtures wait for the menu animation to finish before clicking. No assertion or timeout changes.
+- **Cost (DEC-008):** this uses only GitHub's standard hosted runners, which are free for public repositories, and official pinned actions. It uses more total runner time in exchange for a shorter wait. If the repository becomes private or runner pricing changes, review this decision before relying on it.
+- **Evidence:** one trial run passed in about 20 minutes, against about 49 minutes for the two latest full runs before it merged ([trial](https://github.com/threeswordz/cinder-grind/actions/runs/51708545616/attempts/2)). A deliberately broken rehearsal blocked the merge ([run](https://github.com/threeswordz/cinder-grind/actions/runs/51711416465/attempts/2)). This is not a guaranteed time.
+
+**Unchanged:** every existing check, DEC-022 and DEC-057 review, DEC-051/052 admission, DEC-053, full `main` validation where required, exact-head Owner merge authorization, DEC-042 UAT timing and separate Production authorization. The entire 51h contingency stays reserved. To roll back, restore the previous workflow through a normal reviewed change.
+
+[CI validation policy](CI-VALIDATION-POLICY.md#isolated-historical-rehearsals--382) holds the operating rules.
