@@ -3,9 +3,46 @@ import { Alert, Button, MenuItem, Paper, Stack, TextField, Typography } from '@m
 import { createHrEmployee } from './hr-api';
 import type { HrCompany } from './hr-api';
 import { ApiError } from '../api/client';
-import { prepareEmployeeRegistration, registrationSendAllowed, registrationFailure, type RegistrationBody, type RegistrationFields } from './hr-employee-registration';
+import { employeeRegistrationErrors, prepareEmployeeRegistration, registrationSendAllowed, registrationFailure, type RegistrationBody, type RegistrationFields } from './hr-employee-registration';
 
 type Language = 'en' | 'th' | 'zh-TW';
+const optionLabels = {
+  "en": {
+    "MONTHLY": "Monthly",
+    "DAILY": "Daily",
+    "PROBATION": "Probation",
+    "PERMANENT": "Permanent",
+    "FIXED_TERM": "Fixed term",
+    "TEMPORARY": "Temporary",
+    "OFFICE": "Office",
+    "SITE": "Site"
+  },
+  "th": {
+    "MONTHLY": "รายเดือน",
+    "DAILY": "รายวัน",
+    "PROBATION": "ทดลองงาน",
+    "PERMANENT": "ประจำ",
+    "FIXED_TERM": "มีกำหนดระยะเวลา",
+    "TEMPORARY": "ชั่วคราว",
+    "OFFICE": "สำนักงาน",
+    "SITE": "ไซต์งาน"
+  },
+  "zh-TW": {
+    "MONTHLY": "月薪",
+    "DAILY": "日薪",
+    "PROBATION": "試用期",
+    "PERMANENT": "正式聘僱",
+    "FIXED_TERM": "定期聘僱",
+    "TEMPORARY": "臨時聘僱",
+    "OFFICE": "辦公室",
+    "SITE": "工地"
+  }
+};
+const validationMessages = {
+  en: {required: 'Required.', tooLong: 'Exceeds the allowed length.', invalid: 'Enter a valid value.', dateOrder: 'End date must be on or after the start date.', sourceDenied: 'Select an available previous Company.'},
+  th: {required: 'กรุณากรอกข้อมูล', tooLong: 'ข้อมูลยาวเกินกำหนด', invalid: 'กรุณากรอกข้อมูลให้ถูกต้อง', dateOrder: 'วันสิ้นสุดต้องไม่ก่อนวันเริ่มงาน', sourceDenied: 'กรุณาเลือกบริษัทเดิมที่มีสิทธิ์เข้าถึง'},
+  'zh-TW': {required: '必填。', tooLong: '超過允許長度。', invalid: '請輸入有效資料。', dateOrder: '結束日期不得早於開始日期。', sourceDenied: '請選擇可存取的原公司。'},
+};
 const translations = {
   en: {
     title: 'Register employee', code: 'Employee code', name: 'Employee name',
@@ -48,18 +85,18 @@ const emptyFields = (): Fields => ({
 
 export function HrCreateEmployee({ companyId, language, onCreated, identitySources, revalidating, refreshAuthority }: {
   companyId: string; language: Language; onCreated: () => void;
-  identitySources: readonly HrCompany[]; revalidating: boolean; refreshAuthority:()=>void;
+  identitySources: readonly HrCompany[]; revalidating: boolean; refreshAuthority:()=>Promise<boolean>;
 }) {
   const [fields, setFields] = useState<Fields>(emptyFields);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [notice,setNotice]=useState<'uncertain'|'denied'|'rejected'|'success'|null>(null);
   const [pending,setPending]=useState<RegistrationBody|null>(null);
-  const generation=useRef(0), sending=useRef(false), submitted=useRef(false);
+  const generation=useRef(0), sending=useRef(false), submitted=useRef(false), unresolved=useRef(false);
   const t = translations[language], sources=identitySources.map(source=>source.id);
   const reset=()=>{generation.current++;submitted.current=false;setFields(emptyFields());setPending(null);setRequestId(crypto.randomUUID());};
   useLayoutEffect(()=>{
-    const conceal=()=>{if(document.visibilityState==='hidden'){const uncertain=submitted.current;reset();setNotice(uncertain?'uncertain':null);}};
+    const conceal=()=>{if(document.visibilityState==='hidden'){const uncertain=submitted.current||unresolved.current;unresolved.current=uncertain;reset();setNotice(uncertain?'uncertain':null);}};
     document.addEventListener('visibilitychange',conceal);
     return ()=>{generation.current++;document.removeEventListener('visibilitychange',conceal);};
   },[]);
@@ -68,15 +105,31 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
       reset();setNotice('denied');
     }
   },[revalidating,fields.predecessorCompanyId,JSON.stringify(sources)]);
-  const locked=busy||!!pending||revalidating;
+  const reconciliationRequired=notice==='uncertain'&&!pending;
+  const discardAndRefresh=async()=>{
+    if(sending.current||busy||revalidating)return;
+    const uncertain=!!pending||reconciliationRequired||unresolved.current;
+    unresolved.current=uncertain;
+    reset();setNotice(uncertain?'uncertain':null);setBusy(true);
+    const turn=generation.current;
+    try { const refreshed=await refreshAuthority(); if(refreshed&&turn===generation.current){unresolved.current=false;setNotice(null);} }
+    catch { if(turn===generation.current){unresolved.current=true;setNotice('uncertain');} }
+    finally {setBusy(false);}
+  };
+  const locked=busy||!!pending||revalidating||reconciliationRequired;
   const change = <K extends keyof Fields>(key: K, value: Fields[K]) => {
     if (sending.current||locked) return;
     setFields(previous => ({ ...previous, [key]: value, ...(key==='predecessorCompanyId'?{predecessorEmployeeId:'',verificationReason:''}:{}) }));
     setRequestId(crypto.randomUUID());
     setNotice(null);
   };
+  const validation=employeeRegistrationErrors(fields,requestId,sources);
+  const feedback=(key:keyof Fields)=>{
+    const error=validation[key];
+    return !locked&&error?{error:true,helperText:validationMessages[language][error]}:{};
+  };
   const body=pending??prepareEmployeeRegistration(fields,requestId,sources);
-  const valid=registrationSendAllowed(body,revalidating,sources);
+  const valid=!reconciliationRequired&&registrationSendAllowed(body,revalidating,sources);
   const submit=async()=>{
     if(!valid||!body||sending.current||busy)return;
     sending.current=true;submitted.current=true;setBusy(true);setNotice(null);setPending(body);
@@ -97,57 +150,57 @@ export function HrCreateEmployee({ companyId, language, onCreated, identitySourc
       <Alert severity="info">{t.disclaimer}</Alert>
       {notice && <Alert severity={notice==='success'?'success':'warning'}>{t[notice]}</Alert>}
       <Stack direction={{ xs: 'column', md: 'row' }} gap={2}>
-        <TextField disabled={locked} fullWidth size="small" required label={t.code} value={fields.employeeCode}
+        <TextField disabled={locked} fullWidth size="small" required label={t.code} {...feedback('employeeCode')} value={fields.employeeCode}
           inputProps={{ maxLength: 50 }} onChange={e => change('employeeCode', e.target.value)} />
-        <TextField disabled={locked} fullWidth size="small" required label={t.name} value={fields.employeeName}
+        <TextField disabled={locked} fullWidth size="small" required label={t.name} {...feedback('employeeName')} value={fields.employeeName}
           inputProps={{ maxLength: 200 }} onChange={e => change('employeeName', e.target.value)} />
-        <TextField disabled={locked} fullWidth size="small" label={t.job} value={fields.jobTitle}
+        <TextField disabled={locked} fullWidth size="small" label={t.job} {...feedback('jobTitle')} value={fields.jobTitle}
           inputProps={{ maxLength: 150 }} onChange={e => change('jobTitle', e.target.value)} />
       </Stack>
       <Stack direction={{ xs: 'column', md: 'row' }} gap={2}>
-        <TextField disabled={locked} select fullWidth size="small" label={t.pay} value={fields.payBasis}
+        <TextField disabled={locked} select fullWidth size="small" label={t.pay} {...feedback('payBasis')} value={fields.payBasis}
           onChange={e => change('payBasis', e.target.value as Fields['payBasis'])}>
-          <MenuItem value="MONTHLY">MONTHLY</MenuItem><MenuItem value="DAILY">DAILY</MenuItem>
+          <MenuItem value="MONTHLY">{optionLabels[language].MONTHLY}</MenuItem><MenuItem value="DAILY">{optionLabels[language].DAILY}</MenuItem>
         </TextField>
-        <TextField disabled={locked} select fullWidth size="small" label={t.form} value={fields.employmentForm}
+        <TextField disabled={locked} select fullWidth size="small" label={t.form} {...feedback('employmentForm')} value={fields.employmentForm}
           onChange={e => change('employmentForm', e.target.value as Fields['employmentForm'])}>
-          <MenuItem value="PROBATION">PROBATION</MenuItem><MenuItem value="PERMANENT">PERMANENT</MenuItem>
-          <MenuItem value="FIXED_TERM">FIXED_TERM</MenuItem><MenuItem value="TEMPORARY">TEMPORARY</MenuItem>
+          <MenuItem value="PROBATION">{optionLabels[language].PROBATION}</MenuItem><MenuItem value="PERMANENT">{optionLabels[language].PERMANENT}</MenuItem>
+          <MenuItem value="FIXED_TERM">{optionLabels[language].FIXED_TERM}</MenuItem><MenuItem value="TEMPORARY">{optionLabels[language].TEMPORARY}</MenuItem>
         </TextField>
-        <TextField disabled={locked} select fullWidth size="small" label={t.site} value={fields.siteKind}
+        <TextField disabled={locked} select fullWidth size="small" label={t.site} {...feedback('siteKind')} value={fields.siteKind}
           onChange={e => change('siteKind', e.target.value as Fields['siteKind'])}>
-          <MenuItem value="OFFICE">OFFICE</MenuItem><MenuItem value="SITE">SITE</MenuItem>
+          <MenuItem value="OFFICE">{optionLabels[language].OFFICE}</MenuItem><MenuItem value="SITE">{optionLabels[language].SITE}</MenuItem>
         </TextField>
       </Stack>
       <Stack direction={{ xs: 'column', md: 'row' }} gap={2}>
-        <TextField disabled={locked} fullWidth required size="small" type="date" label={t.start} value={fields.startDate}
+        <TextField disabled={locked} fullWidth required size="small" type="date" label={t.start} {...feedback('startDate')} value={fields.startDate}
           InputLabelProps={{ shrink: true }} onChange={e => change('startDate', e.target.value)} />
-        <TextField disabled={locked} fullWidth size="small" type="date" label={t.end} value={fields.endDate}
+        <TextField disabled={locked} fullWidth size="small" type="date" label={t.end} {...feedback('endDate')} value={fields.endDate}
           InputLabelProps={{ shrink: true }} onChange={e => change('endDate', e.target.value)} />
-        <TextField disabled={locked} fullWidth size="small" label={t.project} value={fields.projectId}
+        <TextField disabled={locked} fullWidth size="small" label={t.project} {...feedback('projectId')} value={fields.projectId} inputProps={{ maxLength: 36 }}
           onChange={e => change('projectId', e.target.value)} />
       </Stack>
-      <TextField disabled={locked} fullWidth required size="small" label={t.approval}
+      <TextField disabled={locked} fullWidth required size="small" label={t.approval} {...feedback('hiringApprovalReference')}
         value={fields.hiringApprovalReference} inputProps={{ maxLength: 200 }}
         onChange={e => change('hiringApprovalReference', e.target.value)} />
-      <TextField disabled={locked} fullWidth required size="small" label={t.reason} value={fields.reason}
+      <TextField disabled={locked} fullWidth required size="small" label={t.reason} {...feedback('reason')} value={fields.reason} inputProps={{ maxLength: 1000 }}
         onChange={e => change('reason', e.target.value)} />
       {!!identitySources.length&&<>
         <Typography variant="subtitle2">{t.predecessor}</Typography>
-        <TextField disabled={locked} select fullWidth size="small" label={t.source} value={sources.includes(fields.predecessorCompanyId)?fields.predecessorCompanyId:''}
+        <TextField disabled={locked} select fullWidth size="small" label={t.source} {...feedback('predecessorCompanyId')} value={sources.includes(fields.predecessorCompanyId)?fields.predecessorCompanyId:''}
           onChange={e=>change('predecessorCompanyId',e.target.value)}>
           <MenuItem value="">—</MenuItem>{identitySources.map(source=><MenuItem key={source.id} value={source.id}>{source.companyCode} — {source.companyName}</MenuItem>)}
         </TextField>
         {sources.includes(fields.predecessorCompanyId)&&<>
-          <TextField disabled={locked} fullWidth size="small" required label={t.priorEmployee} value={fields.predecessorEmployeeId}
+          <TextField disabled={locked} fullWidth size="small" required label={t.priorEmployee} {...feedback('predecessorEmployeeId')} value={fields.predecessorEmployeeId}
             inputProps={{maxLength:36}} onChange={e=>change('predecessorEmployeeId',e.target.value)}/>
-          <TextField disabled={locked} fullWidth size="small" required label={t.verification} value={fields.verificationReason}
+          <TextField disabled={locked} fullWidth size="small" required label={t.verification} {...feedback('verificationReason')} value={fields.verificationReason}
             inputProps={{maxLength:1000}} onChange={e=>change('verificationReason',e.target.value)}/>
         </>}
       </>}
       <Stack direction="row" gap={1}>
         <Button variant="contained" disabled={!valid||busy} onClick={()=>void submit()}>{pending?t.retry:t.add}</Button>
-        <Button disabled={busy||revalidating} onClick={()=>{const uncertain=!!pending;reset();setNotice(uncertain?'uncertain':null);refreshAuthority();}}>{t.discard}</Button>
+        <Button disabled={busy||revalidating} onClick={()=>void discardAndRefresh()}>{t.discard}</Button>
       </Stack>
     </Stack>
   </Paper>;
