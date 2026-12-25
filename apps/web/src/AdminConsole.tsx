@@ -31,6 +31,7 @@ import { FinanceWorkspace } from './finance/FinanceWorkspace';
 import { FinanceReportingWorkspace } from './finance/FinanceReportingWorkspace';
 import { PaymentFinanceWorkspace } from './finance/PaymentFinanceWorkspace';
 import { PettyCashWorkspace } from './finance/PettyCashWorkspace';
+import { BankReconciliationWorkspace } from './finance/BankReconciliationWorkspace';
 import { SupplierAdvanceWorkspace } from './finance/SupplierAdvanceWorkspace';
 import { RetentionFinanceWorkspace } from './finance/RetentionFinanceWorkspace';
 import { InventoryWorkspace } from './inventory/InventoryWorkspace';
@@ -124,6 +125,12 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           label: 'Petty Cash',
           permission: 'finance.petty_cash.view',
           content: <PettyCashWorkspace user={user} />,
+        },
+        {
+          key: 'bank-reconciliation',
+          label: 'Bank Reconciliation',
+          permission: 'finance.bank_reconciliation.view',
+          content: <BankReconciliationWorkspace user={user} />,
         },
         {
           key: 'supplier-deposits',

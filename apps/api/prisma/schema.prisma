@@ -8,6 +8,7 @@ datasource db {
 }
 
 model Company {
+  bankReconciliations BankReconciliation[]
   xpAuthorityEpoch XpCompanyAuthorityEpoch?
   hrAttendanceBatches HrAttendanceBatch[]
   glDrafts GlJournalDraft[]
@@ -271,6 +272,9 @@ model Employee {
 
 model User {
   requestedAdvances SupplierAdvance[] @relation("AdvanceRequester")
+  preparedBankReconciliations BankReconciliation[] @relation("BankPreparer")
+  checkedBankReconciliations BankReconciliation[] @relation("BankChecker")
+  bankReconciliationEvents BankReconciliationEvent[] @relation("BankActor")
   confirmedAdvances SupplierAdvance[] @relation("AdvanceConfirmer")
   advanceEvents SupplierAdvanceEvent[] @relation("AdvanceActor")
   billingConfirmations ClientBillingConfirmation[] @relation("ClientBillingConfirmer")
@@ -3057,6 +3061,7 @@ model ClientInvoiceItem {
 
 model Payment {
   supplierAdvance SupplierAdvance?
+  bankMatch BankStatementMatch?
   advanceEvents SupplierAdvanceEvent[]
   id                 String    @id @default(uuid()) @db.Uuid
   companyId          String    @map("company_id") @db.Uuid
@@ -3236,6 +3241,82 @@ model SupplierAdvanceEvent {
 }
 
 // NANCY-06, PM-CASH-01, SS15 and ACC07: one custodian holds each fund.
+// ACC12: one month of one company bank account; prepared, then checked by someone else.
+model BankReconciliation {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  bankName String @map("bank_name") @db.VarChar(120)
+  accountNumber String @map("account_number") @db.VarChar(30)
+  month DateTime @db.Date
+  openingBalance Decimal @map("opening_balance") @db.Decimal(18, 2)
+  closingBalance Decimal @map("closing_balance") @db.Decimal(18, 2)
+  state String @default("DRAFT") @db.VarChar(20)
+  version Int @default(1)
+  preparedByUserId String @map("prepared_by_user_id") @db.Uuid
+  checkedByUserId String? @map("checked_by_user_id") @db.Uuid
+  checkedAt DateTime? @map("checked_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  preparedBy User @relation("BankPreparer", fields: [companyId, preparedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  checkedBy User? @relation("BankChecker", fields: [companyId, checkedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  lines BankStatementLine[]
+  events BankReconciliationEvent[]
+  @@unique([companyId, id])
+  @@index([companyId, month])
+  @@map("bank_reconciliations")
+}
+
+model BankStatementLine {
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  occurredOn DateTime @map("occurred_on") @db.Date
+  direction String @db.VarChar(20)
+  amount Decimal @db.Decimal(18, 2)
+  reference String? @db.VarChar(200)
+  description String? @db.Text
+  explanation String? @db.Text
+  reconciliation BankReconciliation @relation(fields: [companyId, reconciliationId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  matches BankStatementMatch[]
+  @@id([reconciliationId, lineNumber])
+  @@unique([companyId, reconciliationId, lineNumber])
+  @@map("bank_statement_lines")
+}
+
+model BankStatementMatch {
+  paymentId String @id @map("payment_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  payment Payment @relation(fields: [companyId, projectId, paymentId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, projectId, paymentId])
+  @@index([reconciliationId, lineNumber])
+  @@map("bank_statement_matches")
+}
+
+model BankReconciliationEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  version Int
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  note String? @db.Text
+  snapshot Json
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  reconciliation BankReconciliation @relation(fields: [companyId, reconciliationId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("BankActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, actorUserId, requestKey])
+  @@unique([reconciliationId, version])
+  @@map("bank_reconciliation_events")
+}
+
 model PettyCashFund {
   id String @id @default(uuid()) @db.Uuid
   companyId String @map("company_id") @db.Uuid

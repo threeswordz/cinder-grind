@@ -8,6 +8,8 @@ import { AuthorizationModule } from '../authorization/authorization.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { DocumentsModule } from '../documents/documents.module';
 import { ProjectsModule } from '../projects/projects.module';
+import { BankReconciliationController } from './bank-reconciliation.controller';
+import { BankReconciliationService } from './bank-reconciliation.service';
 import { CashFlowController } from './cash-flow.controller';
 import { CashFlowService } from './cash-flow.service';
 import { ClientInvoiceController } from './client-invoice.controller';
@@ -44,6 +46,7 @@ import { RetentionService } from './retention.service';
     PaymentChequeController,
     PettyCashController,
     SupplierAdvanceController,
+    BankReconciliationController,
     RetentionController,
   ],
   providers: [
@@ -54,6 +57,7 @@ import { RetentionService } from './retention.service';
     PaymentChequeService,
     PettyCashService,
     SupplierAdvanceService,
+    BankReconciliationService,
     RetentionService,
   ],
   exports: [
