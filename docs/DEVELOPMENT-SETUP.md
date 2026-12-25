@@ -6,7 +6,7 @@ Install:
 
 1. Git
 2. Node.js 24.21.0 LTS
-3. pnpm 12.6.0
+3. pnpm 12.10.1
 4. Podman Desktop (recommended for the local PostgreSQL container)
 
 No hosted-service account is required for local development. Neon remains optional and is not a required dependency.
@@ -16,7 +16,7 @@ No hosted-service account is required for local development. Neon remains option
 ```bash
 git clone https://github.com/threeswordz/cinder-grind.git
 cd cinder-grind
-npm install --global pnpm@12.6.0
+npm install --global pnpm@12.10.1
 pnpm install --frozen-lockfile
 cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.example apps/web/.env
