@@ -37,6 +37,8 @@ if (!rehearsalPath || !recoveryPath) {
   fail('usage: node verify-evidence.mjs <rehearsal.json> <recovery.json>');
 }
 
+// Historical rehearsals run in the `rehearse` jobs that the validate gate collects.
+const rehearsalJob = process.env.GITHUB_JOB === 'validate' ? 'rehearse' : process.env.GITHUB_JOB;
 const rehearsal = read(rehearsalPath, 'rehearsal evidence');
 const recovery = read(recoveryPath, 'recovery evidence');
 const expected = process.env.RELEASE_COMMIT ?? process.env.GITHUB_SHA;
@@ -203,7 +205,7 @@ if (['migration-aware-sql-only', 'migration-aware-thb-schema', 'migration-aware-
     runId: process.env.GITHUB_RUN_ID,
     runNumber: process.env.GITHUB_RUN_NUMBER,
     runAttempt: process.env.GITHUB_RUN_ATTEMPT,
-    job: process.env.GITHUB_JOB,
+    job: rehearsalJob,
     repository: process.env.GITHUB_REPOSITORY,
   };
   for (const [key, value] of Object.entries(migrationExpectedCi)) {
@@ -292,7 +294,7 @@ const expectedCi = {
   runId: process.env.GITHUB_RUN_ID,
   runNumber: process.env.GITHUB_RUN_NUMBER,
   runAttempt: process.env.GITHUB_RUN_ATTEMPT,
-  job: process.env.GITHUB_JOB,
+  job: rehearsalJob,
   repository: process.env.GITHUB_REPOSITORY,
 };
 for (const [key, value] of Object.entries(expectedCi)) {

@@ -34,6 +34,14 @@ The earlier increments below preserve historical policy. Where they require unco
 
 **Owner-approved direction, 19 November 2026 SGT; prospective activation only after #373's full transition gates.** [Change Control #373](https://github.com/threeswordz/cinder-grind/issues/373) records conversation approval. Stage A #372 has completed the previous gates: main `e71a350e134d98b7a0ef8abe57bdce4ab986b820`, reviewed tree `eb4097b5a276d5b5936487b0da25a8a5e5c57452`, [exact-main44336708390](https://github.com/threeswordz/cinder-grind/actions/runs/44336708390) SUCCESS48/48. No retrospective reclassification.
 
+## Isolated historical rehearsals — #382
+
+**DEC-059.** Full validation runs each of the eight historical rehearsals on its own runner, in the `rehearse` jobs. The rehearsals themselves are unchanged. `validate` remains the only required check.
+
+- `admit` applies the same draft and identity admission as `validate`. A changing draft fails there and in `validate`, so **Re-run failed jobs** starts the rehearsals and `validate` together.
+- `validate` starts after the rehearsals finish. It fails unless all eight succeeded and their evidence matches the exact commit, workflow run and attempt. A failed, skipped, cancelled, missing, extra or older result never passes.
+- If only `validate` fails, **Re-run failed jobs** cannot pass, because the evidence belongs to the previous attempt. Use **Re-run all jobs** instead.
+
 ## First increment: remove duplicate ordinary branch-push full suites
 
 | Event | Required evidence |
