@@ -911,7 +911,7 @@ const successorReviewBlobs = {
   'deploy/uat/hr-allowance-upgrade-evidence.mjs': 'f3050404212e3deb5b9681f5669443f6a6632a41',
   'deploy/uat/hr-allowance-upgrade-evidence.test.mjs': '94528cb76f6bf2b7bc1c6022753b595a54bf2cbb',
   'deploy/uat/hr-period-exact-synthetic-native-ci.sh': '98aa160e31242506fc1793a3d6cab59c01c359c0',
-  'deploy/uat/invoice-workflow-recovery-browser-fixture.tsx': 'e9ae29fd8358737d71ebaca1f88ff05e44d1e125',
+  'deploy/uat/invoice-workflow-recovery-browser-fixture.tsx': '5e1af412354d7463c77a80b9a626e0e95accb0e5',
   'deploy/uat/invoice-workflow-recovery-browser.mjs': '6beac8be7a6cf4e11e8f447af928f7c9d1a14afe',
   'deploy/uat/tax-evidence.mjs': '272666425697ab3172fc31e824be4155e010b54d',
   'deploy/uat/tax-source-binding.mjs': 'abd8b3e215c8ea69f784c703a289279b5a29c651',
@@ -945,7 +945,7 @@ const successorReviewBlobs = {
   'apps/web/src/accounting/acc08-profit-loss-csv.d.mts': '896299ce633a1a362f79f43b7771da014ef777e3',
   'apps/web/src/accounting/acc08-profit-loss-csv.mjs': '74b7ae612bcaf9a650814b9c323758169bf11697',
   'apps/web/src/role-ui/acc08-profit-loss-csv.test.mjs': '698703d0abcb017b18a299997864b80aff9c722e',
-  'deploy/uat/acc08-movement-browser-fixture.tsx': '31432a76fbc40fe2370370b89c89e980581b29bc',
+  'deploy/uat/acc08-movement-browser-fixture.tsx': '7807c1f6c28dc0621b9489a22cfcd55d7e4bce11',
   'deploy/uat/acc08-movement-browser.mjs': '6bf1d4d0763242f285ff632e52c65c7a4ec7ef9d',
   'apps/api/src/procurement/xp-budget-retained-allocation.test.mjs': '8d690fcb38c91e8c469e565a1c8f3ed10d56b7ec',
   'apps/api/src/procurement/xp-budget-retained-allocation.ts': '88635df708122bff911c45783919f80d4c368daa',
@@ -961,6 +961,8 @@ const successorReviewBlobs = {
   'deploy/uat/prototype-freeze-preflight.mjs': '0a2b39bd1b3c67984c1d2596deb66fbe594965b7',
   'deploy/uat/prototype-freeze-preflight.test.mjs': 'ebe94ae1c4ebc8ff960feb123a34a45ca4a6e75d',
   'pnpm-lock.yaml': 'a357262d0420f2a9ac4431c080820db86503d2a7',
+  // Browser menu-animation guard; test fixture only (#382).
+  'deploy/uat/payment-r15-create-browser-fixture.tsx': '2aa22fa166340b2c91b3cf495f2bd0fd6685401c',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

@@ -116,6 +116,13 @@ function locationOf(kind,label,index=0){
  let el=kind==='button'?buttons(label)[index]:kind==='select'?byLabel(label)[index]:kind==='input'?inputControl(label,index):null;
  if(kind==='option'){const box=byLabel(window.__financeRun.activeLabel)[window.__financeRun.activeIndex],menu=box?.getAttribute('aria-expanded')==='true'?document.getElementById(box.getAttribute('aria-controls')):null;el=[...(menu?.querySelectorAll('[role=option]')??[])].find(n=>norm(n.textContent)===label);}
  if(!el||el.disabled||el.getAttribute('aria-disabled')==='true'||el.closest('.Mui-disabled'))return null;
+ // The MUI portal can move an otherwise hit-testable option between a
+ // trusted pointer press and release while the menu is entering.
+ if(kind==='option'){
+  for(let ancestor=el;ancestor&&ancestor!==document.body;ancestor=ancestor.parentElement){
+   if(ancestor.getAnimations().some(animation=>animation.pending||animation.playState==='running'))return null;
+  }
+ }
  el.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
  if(kind==='input')return clickableInputPoint(el);
  const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,top=document.elementFromPoint(x,y);return r.width&&r.height&&top&&(top===el||el.contains(top))?{x,y}:null;
