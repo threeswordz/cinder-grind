@@ -344,9 +344,9 @@ test('a release preview omits only one live approved target and keeps every othe
  await fails([mappedSubcontract()],'SUBCONTRACT_AGREEMENT','sub','active usage');
 });
 
-test('unknown or negative header components and any extra charge are held',async()=>{
+test('unknown or negative header components are held',async()=>{
  for(const field of ['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent']){
-  for(const value of field==='additionalChargeAmount'?[null,D(1),D(-1)]:[null,D(-1)]){
+  for(const value of [null,D(-1)]){
    const f=fixture();f.orders[0][field]=value;
    await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','allocation'));
   }
@@ -397,7 +397,7 @@ test('shared reservation requires complete exact split-award evidence for every 
 
 test('an approved order counts its full cost while the canonical pre-VAT report still reconciles',async()=>{
  // Net 120 - 10 + 20 = 130, plus 10% VAT = 143; approved invoice 30 leaves 113.
- const f=fixture();Object.assign(f.orders[0],{discountAmount:D(10),freightAmount:D(20),vatRatePercent:D(10)});
+ const f=fixture();Object.assign(f.orders[0],{discountAmount:D(10),freightAmount:D(15),additionalChargeAmount:D(5),vatRatePercent:D(10)});
  const r=await f.run();
  assert.deepEqual([r.recognizedActual,r.remainingCommitment,r.pendingReservation,r.exposure],['50','113','15','178']);
  assert.equal(r.categories.find(c=>c.category===JSON.stringify(['w','mat'])).remainingCommitment,'113');

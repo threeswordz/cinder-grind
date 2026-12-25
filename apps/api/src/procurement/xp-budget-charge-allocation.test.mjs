@@ -12,6 +12,8 @@ test('freight and VAT follow item value and equal the printed order total',()=>{
  assert.deepEqual(shares(charges(0,2000,7),items(70000,30000)),['76398.00','32742.00']);
  assert.deepEqual(shares(charges(0,0,7),items(70000,30000)),['74900.00','32100.00']);
  assert.deepEqual(shares(charges(1000,0,7),items(70000,30000)),['74151.00','31779.00']);
+ assert.deepEqual(shares(charges(0,0,7,2000),items(70000,30000)),['76398.00','32742.00']);
+ assert.deepEqual(shares(charges(0,1500,7,500),items(70000,30000)),['76398.00','32742.00']);
 });
 test('leftover satang go to the largest item, tied by stable award rather than row order',()=>{
  assert.deepEqual(shares(charges(0,'0.01'),items(10,20,10)),['10.00','20.01','10.00']);
@@ -27,19 +29,18 @@ test('shares reconcile to the order PDF total for many awkward inputs',()=>{
  for(let i=0;i<3000;i++){
   const rows=items(...Array.from({length:1+next(6)},()=>D(next(5_000_000)).plus(1).div(10000).mul(next(900)+1)));
   const subtotal=rows.reduce((t,r)=>t.plus(r.amount),D(0));
-  const order=charges(subtotal.mul(next(90)).div(100).toDecimalPlaces(2,1),D(next(100000)).div(100),D(next(10001)).div(100));
+  const order=charges(subtotal.mul(next(90)).div(100).toDecimalPlaces(2,1),D(next(100000)).div(100),D(next(10001)).div(100),D(next(100000)).div(100));
   const result=shares(order,rows);
-  if(['discountAmount','freightAmount','vatRatePercent'].every(k=>order[k].isZero()))continue;
+  if(Object.keys(order).every(k=>order[k].isZero()))continue;
   assert.equal(sum(result),xpPdfMoney(order,rows.map(r=>r.amount)).total);
   assert.ok(result.every(v=>!D(v).isNegative()));
  }
 });
-test('unknown, negative, over-precise, excessive or unapproved components are held',()=>{
+test('unknown, negative, over-precise, or excessive components are held',()=>{
  const rows=items(100,50);
  for(const key of ['discountAmount','freightAmount','vatRatePercent','additionalChargeAmount'])
   for(const value of [null,-1,'0.001'])assert.match(allocate({...charges(),[key]:D(value)},rows).hold,/allocation/);
  assert.match(allocate(charges(0,0,'100.01'),rows).hold,/invalid/);
- assert.match(allocate(charges(0,0,0,1),rows).hold,/Extra charge/);
  assert.match(allocate(charges('150.01',10),rows).hold,/positive cost/);
  assert.match(allocate(charges(150),rows).hold,/positive cost/);
  assert.match(allocate(charges(0,5),items(0)).hold,/positive cost/);

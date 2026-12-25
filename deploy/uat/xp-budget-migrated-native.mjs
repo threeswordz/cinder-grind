@@ -323,10 +323,9 @@ async function exerciseConsolidatedSubmission({e,owner,executor,consolidatedSubm
     assert.equal(before[other]?.toFixed(),'0');
   // Unknown commercial basis is refused by the normal quote policy before
   // any submission write. Project B's 120 limit exactly fits the item value,
-  // so freight or VAT alone exceeds it; an extra charge has no approved basis.
-  // Both refusals follow the real mutation and roll back the writer scope.
-  const expectedCode=expected===null?'PO_QUOTE_COMMERCIAL_BASIS_UNKNOWN':
-   component==='additionalChargeAmount'?'XP_BUDGET_D02_SOURCE_HOLD':'XP_BUDGET_D02_LIMIT_EXCEEDED';
+  // so freight, VAT or an additional charge alone exceeds it. The refusal
+  // follows the real mutation and rolls back the writer scope.
+  const expectedCode=expected===null?'PO_QUOTE_COMMERCIAL_BASIS_UNKNOWN':'XP_BUDGET_D02_LIMIT_EXCEEDED';
   await assert.rejects(submit(consolidatedSubmitter,buyer,command(before)),err=>
     err.getResponse?.()?.code===expectedCode);
   await unchanged(before);await initial();

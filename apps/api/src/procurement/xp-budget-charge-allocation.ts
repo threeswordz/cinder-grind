@@ -1,8 +1,8 @@
-// Owner-approved XP-04 basis, 25 December 2026 (#471): budget consumption is
-// the order's full cost. Shared discount and freight follow item value, VAT is
-// added after them, and leftover satang go to the largest item. The accountant
-// has not confirmed this split; it stays in the held, non-routed lane.
-// Additional charges were never put to the Owner, so any such amount is held.
+// Owner-approved XP-04 basis, 25-26 December 2026 (#471): budget consumption is
+// the order's full cost. Shared discount, freight and additional charges follow
+// item value, VAT is added after them, and leftover satang go to the largest
+// item. The accountant has not confirmed this split; it stays in the held,
+// non-routed lane.
 type Money = {toFixed():string};
 type Charges = Readonly<{discountAmount:Money|null;freightAmount:Money|null;additionalChargeAmount:Money|null;vatRatePercent:Money|null}>;
 type Item = Readonly<{id:string;lineage:string;amount:Money}>;
@@ -21,13 +21,12 @@ export function allocateXpOrderCost(order:Charges,items:readonly Item[]):Allocat
   extra=units(order.additionalChargeAmount,2),vat=units(order.vatRatePercent,2);
  if(discount===null||freight===null||extra===null||vat===null||vat>10_000n)
   return {hold:'Unknown or invalid VAT, freight, discount or extra charge prevents cost allocation.'};
- if(extra!==0n)return {hold:'Extra charge requires approved accounting allocation.'};
  const rows=items.map(i=>({...i,value:units(i.amount,8)}));
  if(!rows.length||rows.some(r=>r.value===null)||new Set(rows.map(r=>r.id)).size!==rows.length||
   new Set(rows.map(r=>r.lineage)).size!==rows.length)return {hold:'Invalid order items prevent cost allocation.'};
- if(discount===0n&&freight===0n&&vat===0n)return {shares:new Map(rows.map(r=>[r.id,r.amount.toFixed()]))};
+ if(discount===0n&&freight===0n&&extra===0n&&vat===0n)return {shares:new Map(rows.map(r=>[r.id,r.amount.toFixed()]))};
  const satang=10n**6n,subtotal=rows.reduce((sum,r)=>sum+r.value!,0n);
- const net=subtotal-discount*satang+freight*satang;
+ const net=subtotal-discount*satang+(freight+extra)*satang;
  if(subtotal<=0n||discount*satang>subtotal||net<=0n)return {hold:'Order charges leave no positive cost for allocation.'};
  // Same total as the approved order PDF: VAT on the net, rounded half up once.
  const divisor=10_000n*satang,total=(net*(10_000n+vat)*2n+divisor)/(divisor*2n);
