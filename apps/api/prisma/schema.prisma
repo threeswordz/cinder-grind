@@ -102,6 +102,7 @@ model Company {
   retentionLedgerEntries RetentionLedgerEntry[]
   ledgerEntryRules LedgerEntryRule[]
   ledgerEntryBatches LedgerEntryBatch[]
+  ledgerBookRequests LedgerBookRequest[]
   ledgerEntries LedgerEntry[]
   @@map("companies")
 }
@@ -470,6 +471,8 @@ model User {
   ledgerRulesDecided LedgerEntryRule[] @relation("LedgerRuleDecider")
   ledgerBatchesPrepared LedgerEntryBatch[] @relation("LedgerBatchPreparer")
   ledgerBatchesDecided LedgerEntryBatch[] @relation("LedgerBatchDecider")
+  ledgerBooksPrepared LedgerBookRequest[] @relation("LedgerBookPreparer")
+  ledgerBooksDecided LedgerBookRequest[] @relation("LedgerBookDecider")
   @@unique([companyId, email])
   @@unique([companyId, id])
   @@index([companyId, isActive])
@@ -5401,6 +5404,7 @@ model GlPeriod {
   journals GlJournal[]
   drafts GlJournalDraft[]
   ledgerEntryBatches LedgerEntryBatch[]
+  ledgerBookRequests LedgerBookRequest[]
   @@unique([companyId,id])
   @@unique([companyId,startDate])
   @@map("gl_periods")
@@ -5872,4 +5876,28 @@ model LedgerEntry {
   @@index([batchId])
   @@index([companyId, kind, sourceId])
   @@map("ledger_entries")
+}
+
+// ACC-01/ACC-08: chart of accounts, periods, opening balances and month close, each agreed by two people.
+model LedgerBookRequest {
+  id String @id @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  kind String @db.VarChar(10)
+  periodId String? @map("period_id") @db.Uuid
+  content Json
+  digest String @db.VarChar(64)
+  reference String @db.VarChar(200)
+  state String @default("PREPARED") @db.VarChar(10)
+  preparedByUserId String @map("prepared_by_user_id") @db.Uuid
+  decidedByUserId String? @map("decided_by_user_id") @db.Uuid
+  decidedAt DateTime? @map("decided_at") @db.Timestamptz(6)
+  reason String? @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  period GlPeriod? @relation(fields: [companyId, periodId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  preparedBy User @relation("LedgerBookPreparer", fields: [companyId, preparedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy User? @relation("LedgerBookDecider", fields: [companyId, decidedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, id])
+  @@index([companyId, kind, createdAt])
+  @@map("ledger_book_requests")
 }

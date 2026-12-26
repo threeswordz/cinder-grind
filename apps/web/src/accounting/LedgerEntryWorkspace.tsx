@@ -83,7 +83,7 @@ function SheetCard({ sheet, user, busy, send }: { sheet: Sheet; user: User; busy
     {waitsForOther(user, sheet) ? <Alert severity="info">Someone else must check and post this sheet.</Alert> : null}
   </Stack></CardContent></Card>;
 }
-function Decide({ accept, refuse, warning, busy, send }: { accept: string; refuse: string; warning: string; busy: boolean; send: (body: Record<string, unknown>, done?: () => void) => void }) {
+export function Decide({ accept, refuse, warning, busy, send }: { accept: string; refuse: string; warning: string; busy: boolean; send: (body: Record<string, unknown>, done?: () => void) => void }) {
   const [reason, setReason] = useState('');
   return <Stack spacing={1}>
     <TextField multiline label={'Reason (only for “' + refuse + '”)'} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} />

@@ -22,6 +22,8 @@ import {OperationalCloseReviewController} from './operational-close-review.contr
 import {AuditModule} from '../audit/audit.module';
 import {HrPrivateCrypto} from '../hr/hr-private-crypto';
 import {PayrollBankTransfers} from '../payroll/payroll-bank-transfers';
+import {LedgerBookController} from './ledger-book.controller';
+import {LedgerBookService} from './ledger-book.service';
 import {LedgerEntryController} from './ledger-entry.controller';
 import {LedgerEntryService} from './ledger-entry.service';
 
@@ -29,9 +31,10 @@ import {LedgerEntryService} from './ledger-entry.service';
 // independent runtime admission and real policy/permission authorization.
 @Module({
  imports:[PrismaModule,AuthModule,AuthorizationModule,ProjectsModule,AuditModule],
- controllers:[OperationalAccountingController,OperationalFinancialReviewController,OperationalCloseReviewController,LedgerEntryController],
+ controllers:[OperationalAccountingController,OperationalFinancialReviewController,OperationalCloseReviewController,LedgerEntryController,LedgerBookController],
  providers:[
   LedgerEntryService,
+  LedgerBookService,
   // Bank totals only; no Payroll route is part of this composition.
   {provide:PayrollBankTransfers,useFactory:()=>new PayrollBankTransfers(new HrPrivateCrypto())},
   {provide:OperationalSettlementReviewService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalSettlementReviewService(p,a),inject:[PrismaService,ProjectAccessService]},

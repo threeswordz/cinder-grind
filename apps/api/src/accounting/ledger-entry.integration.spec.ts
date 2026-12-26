@@ -177,6 +177,10 @@ test('ACC-01 finance movements reach the ledger only by an agreed rule, a checke
     const net = (id: string) => lines.filter(l => l.accountId === id).reduce((sum, l) => sum + (l.side === 'DEBIT' ? 1 : -1) * Number(l._sum.amountSatang), 0);
     assert.deepEqual([bank, box, cost, prepaid, owed].map(net), [-2000 - 3010 - 50000 + 500 + 3010, 50000 - 3975, 3975, 0, 1500]);
 
+    // The month close sees what is still missing: here an approved bill, and for the running month also the open January.
+    const close = async (period: { id: string }) => { const view = await send(ledger + '/accounting/books/periods/' + period.id, reader, undefined, 200); return [view.blocks, view.facts.invoicesUnposted, view.facts.movementsWaiting, view.facts.movementsHeld, view.balance.balanced]; };
+    assert.deepEqual(await close(january), [['INVOICES_NOT_POSTED'], 1, 0, 0, true]); assert.deepEqual((await close(current))[0], ['PERIOD_NOT_OVER', 'EARLIER_PERIOD_OPEN', 'INVOICES_NOT_POSTED']);
+
     // A closed period lists late movements as held and takes no more sheets.
     await db.glPeriod.update({ where: { id: january.id }, data: { closedAt: new Date() } });
     const late = await payments.create({ auth: clerk.auth }, project.id, { direction: 'OUTBOUND', supplierId: supplier.id, amount: new Prisma.Decimal('7.00'), paymentDate: new Date('2026-01-06'), createKey: key() }).catch(() => null);

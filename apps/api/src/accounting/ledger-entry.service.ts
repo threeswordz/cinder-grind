@@ -117,6 +117,12 @@ export class LedgerEntryService {
     return { rows, ready: rows.flatMap(row => row.status === 'READY' && row.ruleId ? [{ ...row, ruleId: row.ruleId }] : []).slice(0, SHEET_LIMIT) };
   }
 
+  /** For the month close: movements of the period that are not in the ledger yet. */
+  async outstanding(tx: Tx, companyId: string, period: Period) {
+    const { rows } = await this.state(tx, companyId, period), count = (...statuses: string[]) => rows.filter(row => statuses.includes(row.status)).length;
+    return { waiting: count('READY', 'ON_SHEET'), held: count('HELD') };
+  }
+
   /** Puts exactly the movements this person saw as ready on one sheet for someone else to check. */
   async prepare(context: StepContext, periodId: string, input: SheetInput) {
     return withinStep(this.prisma, context.auth, [...LEDGER_VIEW, LEDGER_PREPARE], async (tx, auth) => {
