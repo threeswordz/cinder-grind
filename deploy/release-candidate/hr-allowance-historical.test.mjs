@@ -63,6 +63,8 @@ test('receiving and FM03 historical snapshots require verified allowance proof i
   assert.match(source,/const allowance=stripHrAllowanceSchema\(await readFile/);
   assert.match(source,/await verifyAllowanceHistoricalIncrement\(db,undefined,false\);[\s\S]*?const before=await snapshot\(false\)/);
   assert.match(source,/const allowanceProof=await verifyAllowanceHistoricalIncrement\(db,\{migrations:beforeMigrations\},allowance\.present\)/);
-  assert.match(source,/assertHistoricalTables\(before,after,[^;]*xpProof,allowanceProof\);/);
+  assert.match(source,/assertHistoricalTables\(before,after,[^;]*xpProof,allowanceProof,business\);/);
+  assert.match(source,/await verifyBusinessHistoricalIncrement\(db,undefined,false\);[\s\S]*?const before=await snapshot\(false\)/);
+  assert.match(source,/const business=await verifyBusinessHistoricalIncrement\(db,\{migrations:beforeMigrations\},businessPresent\)/);
  }
 });

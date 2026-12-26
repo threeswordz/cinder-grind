@@ -1,3 +1,4 @@
+import {assertBusinessRehearsalEvidence,requiresBusinessLayer} from './business-functions-release-contract.mjs';
 import {assertGlOperationalRehearsalEvidence,requiresGlOperationalLayer} from './gl-operational-release-contract.mjs';
 import {allowanceMigration,assertAllowanceRehearsalEvidence} from './hr-allowance-release-contract.mjs';
 import {assertXpBillingRehearsalEvidence,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
@@ -199,6 +200,7 @@ function collect(directory) {
     assertXpBillingRehearsalEvidence(proof,tree,requiresXpBilling);
     assertAllowanceRehearsalEvidence(proof,tree,delta.includes('apps/api/prisma/migrations/'+allowanceMigration+'/migration.sql'));
     assertGlOperationalRehearsalEvidence(proof,tree,requiresGlOperationalLayer(delta));
+    assertBusinessRehearsalEvidence(proof,tree,requiresBusinessLayer(delta));
   }
   process.stdout.write('PASS: eight exact historical predecessors from run '+expectedCi.runId+' attempt '+expectedCi.runAttempt+'\n');
 }

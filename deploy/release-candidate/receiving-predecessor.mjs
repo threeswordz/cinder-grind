@@ -1,3 +1,4 @@
+import {verifyBusinessMigrationSource,verifyBusinessHistoricalIncrement} from './business-functions-release-contract.mjs';
 import {verifyGlOperationalMigrationSource,verifyGlOperationalHistoricalIncrement} from './gl-operational-release-contract.mjs';
 import {stripHrAllowanceSchema} from './hr-allowance-release-contract.mjs';
 import {verifyAllowanceHistoricalIncrement} from './hr-allowance-historical.mjs';
@@ -72,11 +73,11 @@ export async function prepareReceivingUpgrade(databaseUrl){
   await execute('pnpm',['--filter','@construction-erp/api','exec','prisma','migrate','deploy','--schema',join(temp,'schema.prisma')],{env:{...safeEnvironment(),DATABASE_URL:u.href},timeout:120000,maxBuffer:2097152});
   phase='HISTORICAL_SEED';
   await seedHistoricalPredecessor(db,'receiving');
-  async function snapshot(candidate,equipmentIds=[],hrAccountingIds=[],xpProof={ids:[],columns:{}}){
+  async function snapshot(candidate,equipmentIds=[],hrAccountingIds=[],xpProof={ids:[],columns:{}},businessIds=[]){
    const result={},tables=await db.$queryRawUnsafe("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations' ORDER BY tablename");
    const identities=candidate&&successor.pur12?await verifiedPur12HistoricalColumns(db):{};
    if(candidate&&successor.pur07)await verifiedPur07HistoricalTables(db);
-   const addedCatalogIds=[...receivingCatalog,...transferCatalog,...physicalCatalog,...materialUomCatalog,...dec054Catalog,...fm02Catalog].map(p=>p.id).concat(equipmentIds,hrAccountingIds,xpProof.ids);
+   const addedCatalogIds=[...receivingCatalog,...transferCatalog,...physicalCatalog,...materialUomCatalog,...dec054Catalog,...fm02Catalog].map(p=>p.id).concat(equipmentIds,hrAccountingIds,xpProof.ids,businessIds);
    for(const {tablename}of tables){
     assert.match(tablename,/^[a-z_]+$/);
     if(candidate&&tablename==='permissions')verifyMaterialUomCatalog(await db.$queryRawUnsafe('SELECT * FROM permissions WHERE id=ANY($1::uuid[])',materialUomCatalog.map(p=>p.id)),true);
@@ -102,6 +103,7 @@ export async function prepareReceivingUpgrade(databaseUrl){
   await verifyXpBillingHistoricalIncrement(db,undefined,false);
   await verifyAllowanceHistoricalIncrement(db,undefined,false);
   await verifyGlOperationalHistoricalIncrement(db,undefined,false);
+  await verifyBusinessHistoricalIncrement(db,undefined,false);
   const before=await snapshot(false);
   const beforeMigrations=await db.$queryRaw`SELECT migration_name,checksum FROM _prisma_migrations
     WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`;
@@ -115,6 +117,9 @@ export async function prepareReceivingUpgrade(databaseUrl){
   assert.equal(allowanceProof.present,allowance.present,'Exact allowance historical increment must match schema');
   const glOperational=verifyGlOperationalMigrationSource(afterMigrations.map(row=>row.migration_name));
   assert.equal((await verifyGlOperationalHistoricalIncrement(db,{migrations:beforeMigrations},glOperational)).present,glOperational);
+  const businessPresent=verifyBusinessMigrationSource(afterMigrations.map(row=>row.migration_name));
+  const business=await verifyBusinessHistoricalIncrement(db,{migrations:beforeMigrations},businessPresent);
+  assert.equal(business.present,businessPresent);
   const hrAccountingProof=await verifySuccessorHistoricalIncrement(db,beforeMigrations,hrAccounting.present);
   assert.equal(hrAccountingProof.present,hrAccounting.present,'Exact HR/accounting historical increment must match schema');
   if(ss16.present)assertSs16AppliedHistory(beforeMigrations,afterMigrations);
@@ -124,7 +129,7 @@ export async function prepareReceivingUpgrade(databaseUrl){
   try {
     equipment=await verifyEquipmentHistoricalIncrement(db,beforeMigrations);
     await verifyEquipmentTriggerBindings(db,equipment.present);
-    after=await snapshot(true,equipment.ids,hrAccountingProof.ids,xpProof);
+    after=await snapshot(true,equipment.ids,hrAccountingProof.ids,xpProof,business.ids);
   }
   catch { console.log('RECEIVING_PREDECESSOR_CANDIDATE_SNAPSHOT_FAILED'); throw new Error('RECEIVING_PREDECESSOR_CANDIDATE_SNAPSHOT_FAILED'); }
   const extra=Object.keys(after).filter(name=>!Object.hasOwn(before,name));
@@ -132,7 +137,7 @@ export async function prepareReceivingUpgrade(databaseUrl){
   const changed=Object.keys(before).filter(name=>JSON.stringify(before[name])!==JSON.stringify(after[name]));
   if(changed.length)console.log('RECEIVING_PREDECESSOR_CHANGED_TABLES_'+changed.sort().join(','));
   try {
-    assertHistoricalTables(before,after,false,false,false,false,false,false,false,true,true,true,true,true,true,true,successor.pur07,equipment.present,ss16.present,hrAccountingProof.present,xpProof,allowanceProof);
+    assertHistoricalTables(before,after,false,false,false,false,false,false,false,true,true,true,true,true,true,true,successor.pur07,equipment.present,ss16.present,hrAccountingProof.present,xpProof,allowanceProof,business);
   } catch(e) {
     const reason=String(e?.message??'');
     const code=reason.includes('Unexpected/partial schema addition')?'TABLE_ALLOWLIST'
