@@ -86,3 +86,45 @@ read-only preview or a missing day into an overdue/approved report.
   full suite without specific Owner approval. Original accepted FM01-A and
   Mac workflows are not rerun. This is a standalone non-Production technical
   implementation, not a new business policy.
+
+## 26 December 2026 — controlled submission-timing evidence (PR #558)
+
+This candidate supersedes the earlier preview-only submission-timing limitation
+for **new reports with valid recorded cutoff evidence**, following the
+[Owner decision](https://github.com/threeswordz/cinder-grind/pull/558#issuecomment-8091186222).
+The calendar preview itself remains read-only and is not historical compliance.
+
+- At first entry of a report date, CREATE or date-changing UPDATE records the
+  configured scoped calendar, full audit fingerprint, unique next-workday
+  local start, UTC cutoff and actual capture instant in the existing
+  transactional audit history. No new table, permission or calendar is needed.
+- Changing the date away and back cannot erase the earlier valid capture for
+  that date. The first valid capture is pinned; a normal edit cannot replace it.
+  Unknown first-entry evidence cannot later establish that an already-entered
+  report was written late. Legacy records without a deadline capture field,
+  malformed or conflicting histories, missing calendars, ambiguous start
+  times, and genuinely changed cutoff evidence remain not assessed.
+- At submit, the resolved cutoff, selected calendar identity, timezone and
+  local date/time must match; an unrelated future holiday or other calendar
+  edit that leaves this cutoff unchanged does not hide the assessment. The
+  original full-calendar fingerprint is retained for audit, not used as an
+  unrelated-edit veto. This does not assert that the calendar never changed
+  between capture and submission.
+- The immutable SUBMIT event distinguishes a report submitted before the
+  recorded deadline, one written before but submitted at or after it, and
+  one written at or after the deadline (distinct warning label, also visible
+  on a late-written draft without inventing a submission timestamp). There is no
+  late submission rejection, notification, penalty, retrospective judgment of
+  existing reports or effective-dated official historical compliance decision.
+  Weekly readback cannot recompute these facts using today's calendar. New
+  evidence enters the review fingerprint; unassessed legacy hashes remain.
+- Creation keeps the serializable report/children/audit transaction and retries
+  only a confirmed rolled-back P2034 write conflict, at most twice. No update,
+  submit, correction, acknowledgment, duplicate or other failure is retried.
+  Unique Project/date and existing Project/Company checks are unchanged.
+
+Regression coverage is in the already registered site-weekly-summary unit suite
+and site-execution native PostgreSQL integration suite. Final exact-head native
+results, integrated release CI, independent review and human UAT remain required
+before acceptance. Release registration is coordinated separately; no shared
+preflight or package file is changed by this functional worker.
