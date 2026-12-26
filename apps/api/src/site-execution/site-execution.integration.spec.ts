@@ -677,10 +677,10 @@ test('FM01 native PostgreSQL: date rollover retains late evidence, late-written 
 
     // Concurrent distinct site writes must not be refused by avoidable SSI
     // conflicts. Every successful create has one, and only one, audit event.
-    const sites = [];
+    const sites: Array<{project: {id: string}}> = [];
     for (let index=2; index<14; index++) sites.push(await createProject(index));
     for (const date of ['2026-12-22','2026-12-23','2026-12-24']) {
-      const results = await Promise.all(sites.map(({project}) =>
+      const results: Array<{id: string}> = await Promise.all(sites.map(({project}) =>
         service.create({auth:siteAuth}, input(project.id, date))));
       assert.equal(new Set(results.map(report => report.id)).size, sites.length);
       assert.equal(await prisma.dailySiteReport.count({where:{
