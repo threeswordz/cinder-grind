@@ -11341,7 +11341,15 @@
       "estimateEvidenceHead": "155e8c3ca216f0fd8c382a006c3005d1f2b2de7c",
       "observedNewHead": "badd732ff2c3032a8d9e8ec200bad5e0d18c9812",
       "observedFullCiRun": 51929349396,
-      "observedFullCiStatus": "IN_PROGRESS",
+      "observedFullCiStatus": "FAIL_ALL_8_HISTORICAL_REHEARSALS_VALIDATE_BLOCKED",
+      "failureEvidence": {
+        "source": "https://github.com/threeswordz/cinder-grind/pull/555#issuecomment-8090487948",
+        "sampleJobs": [
+          160563486627,
+          160563486629
+        ],
+        "finding": "verifyBusinessHistoricalIncrement line 131 expected zero role grants for new permission definitions, observed five grants in both inspected lanes; root cause unverified."
+      },
       "independentReview": "PENDING",
       "ownerMergeAuthorization": false
     },
