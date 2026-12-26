@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../api/client';
 import { requestKeys } from '../finance/payment-cheque-policy';
 import { Payslips, type SlipData } from './Payslips';
-import { accountantCsv, amountText, approvedText, componentLabel, fundCsv, hoursCsv, hoursText, lineBody, lineForm, lineLabel, money, problemLabel, rateState, runSteps, stateLabel, timeLabel, transferCsv, withApproved, type ApprovedTime, type LineInput, type RunState, type SummaryData, fixBodies, fixForms, type FixForm, type LineForm, type PaidPeriod } from './payroll-policy';
+import { accountantCsv, amountText, approvedText, componentLabel, fundCsv, hoursCsv, hoursText, lineBody, lineForm, lineLabel, money, problemLabel, rateState, runSteps, stateLabel, timeLabel, transferCsv, withApproved, type ApprovedTime, type LineInput, type RunState, type SummaryData, fixBodies, fixForms, type FixForm, type LineForm, type PaidPeriod, paymentLabel, type PaymentState, type UnpaidPeriod } from './payroll-policy';
 
 type Named = { id: string; displayName: string };
 type Rates = { baseRate: string; position: string; housingFood: string; telephone: string; vehicleCare: string; fundOpeningEmployee: string | null; fundOpeningCompany: string | null };
@@ -14,7 +14,7 @@ type Setting = { id: string; version: number; state: string; effectiveFrom: stri
 type Employee = { id: string; employeeCode: string; employeeName: string; jobTitle: string | null; basis: 'MONTHLY' | 'DAILY'; profiles: Profile[] };
 type RunHead = { id: string; periodStart: string; periodEnd: string; payDate: string; state: RunState; version: number };
 type Overview = { runs: RunHead[]; settings: Setting[]; employees: Employee[] };
-type RunLine = { employeeId: string; employeeCode: string; employeeName: string; basis?: 'MONTHLY' | 'DAILY'; input: LineInput | null; attendanceMinutes: number | null; approvedTime: ApprovedTime[]; problems: string[]; outstanding: string; payments: { paidOn: string; amount: string; reference: string }[];
+type RunLine = { employeeId: string; employeeCode: string; employeeName: string; basis?: 'MONTHLY' | 'DAILY'; input: LineInput | null; attendanceMinutes: number | null; approvedTime: ApprovedTime[]; problems: string[]; outstanding: string; paidTotal: string; paymentState: PaymentState | null; unpaidPeriods: UnpaidPeriod[]; payments: { paidOn: string; amount: string; reference: string }[];
   result: { net: string; lines: { code: string; amount: string }[]; warnings: string[]; corrections?: { periodStart: string; note: string; before: { net: string }; after: { net: string }; difference: string; changes: { code: string; amount: string }[] }[] } | null; correctable: PaidPeriod[] };
 type Run = RunHead & { employees: RunLine[]; totalNet: string; totalOutstanding: string; events: { id: string; action: string; note: string | null; recordedAt: string; actor: Named }[] };
 type User = { id: string; companyId: string; permissions: string[] };
@@ -128,6 +128,7 @@ function RunView({ run, user, root, busy, send }: { run: Run; user: User; root: 
     <Typography>Pay date {run.payDate.slice(0, 10)} · total {thb(run.totalNet)}{['APPROVED', 'PAID'].includes(run.state) ? ' · still to transfer ' + thb(run.totalOutstanding) : ''}</Typography>
     {run.state === 'DRAFT' ? <Alert severity={steps.review ? 'success' : 'info'}>{ready} of {run.employees.length} people are ready.</Alert> : null}
     {steps.edit ? <Stack {...row}><Button variant="outlined" disabled={busy} onClick={() => send(path + '/save', { ...base, lines: [] })}>Calculate everyone</Button><Button variant="contained" disabled={busy || !steps.review} onClick={() => { if (window.confirm('Send this payroll for approval?')) send(path + '/review', base); }}>Send for approval</Button></Stack> : null}
+    {steps.stale ? <Alert severity="warning">Records changed after this payroll was reviewed. It cannot be approved. Return it so it can be calculated and reviewed again.</Alert> : null}
     {steps.approve ? <Stack spacing={1}>{steps.standIn ? <><Alert severity="warning">You prepared this payroll. Record why and when you are standing in for HR.</Alert><TextField required label="Reason for standing in" value={stand.reason} onChange={event => setStand({ ...stand, reason: event.target.value })} />
       <Stack {...row}><TextField required type="date" label="Standing in from" value={stand.from} slotProps={shrink} onChange={event => setStand({ ...stand, from: event.target.value })} /><TextField required type="date" label="Standing in until" value={stand.through} slotProps={shrink} onChange={event => setStand({ ...stand, through: event.target.value })} /></Stack></> : null}
       <Button variant="contained" sx={{ alignSelf: 'flex-start' }} disabled={busy || steps.standIn && !(stand.reason.trim() && stand.from && stand.through >= stand.from)} onClick={() => { if (window.confirm('Approve this payroll for ' + thb(run.totalNet) + '?')) send(path + '/approve', { ...base, ...(steps.standIn ? { substitution: { ...stand, reason: stand.reason.trim() } } : {}) }); }}>Approve payroll</Button></Stack> : null}
@@ -159,7 +160,8 @@ function Person({ item, run, edit, busy, send }: { item: RunLine; run: Run; edit
   const [open, setOpen] = useState(false), [form, setForm] = useState(() => lineForm(item.input, item.attendanceMinutes)), daily = item.basis === 'DAILY', body = lineBody(form, daily), [fixes, setFixes] = useState(() => fixForms(item.input)), corrections = fixBodies(fixes, item.correctable), set = (change: Partial<typeof form>) => setForm(old => ({ ...old, ...change }));
   const canEdit = edit && !item.problems.some(code => code === 'RATES_NOT_APPROVED' || code === 'NOT_EMPLOYED');
   return <Card variant="outlined"><CardContent><Stack spacing={1}>
-    <Stack {...row}><Typography fontWeight={600}>{item.employeeCode} · {item.employeeName}</Typography>{item.result ? <Typography>Net {thb(item.result.net)}</Typography> : null}</Stack>
+    <Stack {...row}><Typography fontWeight={600}>{item.employeeCode} · {item.employeeName}</Typography>{item.result ? <Typography>Net {thb(item.result.net)}</Typography> : null}{item.paymentState ? <Chip size="small" label={paymentLabel[item.paymentState]} color={item.paymentState === 'PAID' ? 'success' : item.paymentState === 'PARTIAL' ? 'warning' : 'default'} /> : null}</Stack>
+    {item.paymentState === 'PARTIAL' ? <Typography variant="body2">Paid {thb(item.paidTotal)} · still to transfer {thb(item.outstanding)}</Typography> : null}
     {item.problems.map(code => <Typography key={code} variant="body2" color="error">{problemLabel[code] ?? code}</Typography>)}{item.result?.warnings.map(code => <Typography key={code} variant="body2" color="warning.main">{problemLabel[code] ?? code}</Typography>)}
     {item.result?.lines.map((line, i) => <Box key={i} sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}><Typography variant="body2">{lineLabel[line.code] ?? line.code}</Typography><Typography variant="body2">{money(line.amount)}</Typography></Box>)}
     {item.result?.corrections?.map(row => <Alert key={row.periodStart} severity="info"><Typography variant="body2" fontWeight={600}>Correction of the period from {row.periodStart}: {row.note}</Typography><Typography variant="body2">Paid {thb(row.before.net)} · should be {thb(row.after.net)} · difference {thb(row.difference)}</Typography>
@@ -172,6 +174,7 @@ function Person({ item, run, edit, busy, send }: { item: RunLine; run: Run; edit
         <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => set({ time: withApproved(form.time, item.approvedTime) })}>Enter approved requests below</Button></> : null}
       {daily || item.approvedTime.length ? <TextField label="Why the time differs from attendance or approved requests" value={form.timeNote} onChange={event => set({ timeNote: event.target.value })} /> : null}
       <FigureFields form={form} set={set} from={run.periodStart} to={run.periodEnd} prior={item.problems.includes('FIRST_HALF_SSO_UNKNOWN')} />
+      {item.unpaidPeriods.map(period => <Typography key={period.periodStart} variant="body2" color="text.secondary">{period.periodStart} to {period.periodEnd}: {thb(period.outstanding)} still to transfer. It can be corrected here after that.</Typography>)}
       <Corrections periods={item.correctable} fixes={fixes} change={setFixes} />
       <Button variant="contained" disabled={busy || !body || !corrections} onClick={() => { if (body && corrections) send('/runs/' + run.id + '/save', { expectedVersion: run.version, lines: [{ employeeId: item.employeeId, ...body, ...(corrections.length ? { corrections } : {}) }] }); }}>Save {item.employeeCode}</Button>
     </Stack> : null}

@@ -3,8 +3,12 @@ export type TimeRow = { date: string; kind: string; minutes: string };
 export type LineForm = { hours: string; timeNote: string; time: TimeRow[]; tax: string; priorEmployee: string; priorCompany: string; adjustments: { amount: string; note: string }[] };
 export type LineInput = { workedMinutes: number | null; timeNote: string | null; time: { date: string; kind: string; minutes: number }[]; tax: string | null; priorSso: { employee: string; company: string } | null; adjustments: { amount: string; note: string }[];
   corrections?: { periodStart: string; note: string; input: LineInput }[] };
-/** An earlier period whose salaries were already transferred. */
+/** An earlier period this person was fully paid for. Other people's transfers in the same payroll do not count. */
 export type PaidPeriod = { periodStart: string; periodEnd: string; daily: boolean; input: LineInput; net: string };
+/** An earlier period this person is still owed money for; it cannot be corrected until that is transferred. */
+export type UnpaidPeriod = { periodStart: string; periodEnd: string; paid: string; outstanding: string };
+export type PaymentState = 'UNPAID' | 'PARTIAL' | 'PAID';
+export const paymentLabel: Readonly<Record<PaymentState, string>> = { UNPAID: 'Not paid yet', PARTIAL: 'Partly paid', PAID: 'Paid' };
 export type FixForm = { periodStart: string; note: string; form: LineForm };
 export const stateLabel: Readonly<Record<RunState, string>> = { DRAFT: 'Being prepared', REVIEWED: 'Waiting for approval', APPROVED: 'Approved, to be transferred', PAID: 'Paid' };
 export const rateState: Readonly<Record<string, string>> = { SUBMITTED: 'Waiting for approval', APPROVED: 'Waiting for finance to acknowledge', ACKNOWLEDGED: 'In use', REJECTED: 'Rejected' };
@@ -12,7 +16,7 @@ export const timeLabel: Readonly<Record<string, string>> = { ABSENT: 'Absent', U
 export const componentLabel: Readonly<Record<string, string>> = { BASE: 'Basic pay', POSITION: 'Position allowance', HOUSING_FOOD: 'Housing and food', TELEPHONE: 'Telephone', VEHICLE_CARE: 'Vehicle care', OT: 'Overtime' };
 export const lineLabel: Readonly<Record<string, string>> = { ...componentLabel, ...timeLabel, SSO: 'Social security', FUND: 'Employee welfare fund', TAX: 'Withholding tax', ADJUSTMENT: 'Adjustment',
   CORRECTION: 'Correction of an earlier period', CORRECTION_SSO: 'Correction: social security', CORRECTION_FUND: 'Correction: employee welfare fund', CORRECTION_TAX: 'Correction: withholding tax' };
-export const problemLabel: Readonly<Record<string, string>> = { RATES_NOT_APPROVED: 'Pay rates are not approved yet', NOT_PREPARED: 'Not calculated yet', OUT_OF_DATE: 'Records changed; calculate again', NOT_EMPLOYED: 'Not employed in this period',
+export const problemLabel: Readonly<Record<string, string>> = { RATES_NOT_APPROVED: 'Pay rates are not approved yet', NOT_PREPARED: 'Not calculated yet', OUT_OF_DATE: 'Attendance, approved requests, rates or settings changed; calculate again', NOT_EMPLOYED: 'Not employed in this period',
   WORKED_TIME_MISSING: 'Enter hours worked', TIME_NOTE_MISSING: 'Hours differ from attendance; add a note', APPROVED_TIME_DIFFERS: 'Approved leave or overtime is not entered the same way; enter it or add a note', SETTINGS_NOT_APPROVED: 'Accountant settings are not approved yet', FIRST_HALF_SSO_UNKNOWN: 'Social security for days 1–15 is not known yet',
   TAX_MISSING: 'Enter withholding tax, even if it is 0', NEGATIVE_NET: 'Net pay is below zero', CORRECTION_INCOMPLETE: 'A correction still misses figures, such as tax or hours', CORRECTION_NO_CHANGE: 'A correction changes nothing; correct its figures or remove it', PARTIAL_PERIOD_ALLOWANCES: 'Worked part of the period; check the allowances' };
 /** Thai payslip wording. */
@@ -58,7 +62,8 @@ type Event = { action: string; actor: { id: string } };
 // Display only; the server applies the same rules again.
 export function runSteps(run: { state: RunState; events: readonly Event[]; employees: readonly { problems: readonly string[]; payments: readonly unknown[] }[] }, user: { id: string; permissions: readonly string[] }) {
   const can = (name: string) => user.permissions.includes('hr.payroll.' + name), draft = run.state === 'DRAFT' && can('prepare'), reviewed = run.state === 'REVIEWED' && can('approve'), approved = run.state === 'APPROVED' && can('approve');
-  return { edit: draft, review: draft && run.employees.length > 0 && run.employees.every(row => !row.problems.length), approve: reviewed, standIn: reviewed && run.events.some(e => ['START', 'SAVE', 'REVIEW'].includes(e.action) && e.actor.id === user.id),
+  const changed = run.employees.some(row => row.problems.length > 0);
+  return { edit: draft, review: draft && run.employees.length > 0 && !changed, approve: reviewed && !changed, stale: run.state === 'REVIEWED' && changed, standIn: reviewed && !changed && run.events.some(e => ['START', 'SAVE', 'REVIEW'].includes(e.action) && e.actor.id === user.id),
     giveBack: reviewed || approved && !run.employees.some(row => row.payments.length), pay: approved, transfer: ['APPROVED', 'PAID'].includes(run.state) && can('transfer'), slips: ['APPROVED', 'PAID'].includes(run.state) };
 }
 const csvCell = (value: string | null) => '"' + (/^[=+\-@\t\r]/.test(value ?? '') ? "'" : '') + (value ?? '').replace(/"/g, '""') + '"';

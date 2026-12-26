@@ -118,6 +118,9 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
       await tx.hrAttendanceLine.create({ data: { companyId: company.id, revisionId: revision.id, employeeId: office, employmentRevisionId: pin.id, workDate: new Date('2026-01-05'), startMinute: 480, endMinute: 960, workType: 'Synthetic' } });
       await tx.hrAttendanceBatch.update({ where: { id: batch.id }, data: { currentVersion: 1 } });
     });
+    // This attendance arrived after the review, so the payroll is calculated and reviewed again first.
+    assert.equal((await step('approve', nancy, {}, 409)).code, 'PAYROLL_REVIEW_STALE');
+    await step('return', nancy, { reason: 'Attendance arrived' }); await step('save', koh, { lines: [] }); await step('review', koh);
     await step('approve', nancy);
     // Approved payroll locks its attendance, in the database too.
     const officeTime = await db.hrAttendanceBatch.findFirstOrThrow({ where: { companyId: company.id } });
@@ -219,7 +222,10 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
     assert.equal((await step('return', nancy, { reason: 'x' }, 409)).code, 'PAYROLL_LATER_APPROVED');
     await assert.rejects(db.hrPayrollRun.update({ where: { id: secondRun.id }, data: { state: 'DRAFT', version: run.version + 1 } }), /PAYROLL_PERIOD_LOCKED/);
     run = await call('/runs', koh, { ...key(), periodStart: '2026-02-16' });
-    assert.deepEqual((await seen()).employees[0].correctable.map((x: any) => [x.periodStart, x.net]), [['2026-01-01', '14355.00']]);
+    assert.deepEqual((await seen()).employees[0].correctable, []);
+    const nextRun = run; run = lockedRun;
+    await step('pay', nancy, { payments: [{ ...pay(office, (await seen()).employees[0].outstanding), paidOn: '2026-02-20' }] }); run = nextRun;
+    assert.deepEqual((await seen()).employees[0].correctable.map((x: any) => [x.periodStart, x.net]), [['2026-02-01', '14100.00'], ['2026-01-01', '14355.00']]);
     run = lockedRun;
 
     // Amounts are never readable in the database or audit log, and history is fixed.
