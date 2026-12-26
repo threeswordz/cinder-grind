@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/commo
 import { Prisma } from '@prisma/client';
 
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { currentMembershipWhere } from '../authorization/project-membership';
 import { ProjectScopeService } from '../authorization/project-scope.service';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -37,7 +38,7 @@ export class ProjectAccessService {
       members: {
         some: {
           employeeId,
-          isActive: true,
+          ...currentMembershipWhere(),
         },
       },
     };

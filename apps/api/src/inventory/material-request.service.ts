@@ -1,5 +1,6 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { currentMembershipWhere } from '../authorization/project-membership';
 import { createHash } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
@@ -131,7 +132,7 @@ export class MaterialRequestService {
         if (kind === 'warehouses')
             rows = await this.prisma.warehouse.findMany({ ...page, where: { ...cursor, companyId: scoped.companyId, isActive: true, OR: [{ projectId }, { projectId: null }] }, select: { id: true, warehouseName: true, warehouseCode: true } });
         else if (kind === 'employees')
-            rows = await this.prisma.employee.findMany({ ...page, where: { ...cursor, companyId: scoped.companyId, isActive: true, projectMembers: { some: { projectId, isActive: true } } }, select: { id: true, employeeCode: true, employeeName: true } });
+            rows = await this.prisma.employee.findMany({ ...page, where: { ...cursor, companyId: scoped.companyId, isActive: true, projectMembers: { some: { projectId, ...currentMembershipWhere() } } }, select: { id: true, employeeCode: true, employeeName: true } });
         else if (kind === 'materials')
             rows = await this.prisma.material.findMany({ ...page, where: { ...cursor, companyId: scoped.companyId, isActive: true, defaultUom: { isActive: true, companyId: scoped.companyId } }, select: { id: true, materialCode: true, materialName: true, defaultUom: { select: { id: true, uomCode: true } } } });
         else if (kind === 'wbs')
@@ -307,7 +308,7 @@ export class MaterialRequestService {
     private quantity(value: string) { const q = new Prisma.Decimal(value); if (!q.isFinite() || q.lte(0) || q.decimalPlaces() > 4 || q.gte('100000000000000'))
         this.invalid('MATERIAL_REQUEST_QUANTITY_INVALID'); return q; }
     private async employee(db: Db, companyId: string, projectId: string, id: string) {
-        const e = await db.employee.findFirst({ where: { id, companyId, isActive: true, projectMembers: { some: { projectId, isActive: true } } }, select: { id: true } });
+        const e = await db.employee.findFirst({ where: { id, companyId, isActive: true, projectMembers: { some: { projectId, ...currentMembershipWhere() } } }, select: { id: true } });
         if (!e)
             this.invalid('MATERIAL_REQUEST_EMPLOYEE_INVALID');
     }

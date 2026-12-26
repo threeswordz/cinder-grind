@@ -10,6 +10,7 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { sessionAuthority } from '../auth/session-authority';
+import { currentMembershipWhere } from '../authorization/project-membership';
 import {
   STORE_COVER_AUDIT_ENTITY,
   STORE_COVER_ROLE,
@@ -239,7 +240,7 @@ export class StoreCoverService {
           },
         },
         projectMembers: {
-          where: { isActive: true, project: { companyId, isActive: true } },
+          where: { ...currentMembershipWhere(), project: { companyId, isActive: true } },
           select: { projectId: true, projectRole: true },
         },
       },

@@ -3,6 +3,7 @@ import { ConflictException, ForbiddenException, Injectable, NotFoundException } 
 import { Prisma } from '@prisma/client';
 import {deriveStockEffectFromOriginal} from '../master-data/material-uom-effect-pin';
 import {requireTrackedStockUnit} from './material-uom-stock-dimension';
+import { currentMembershipWhere } from '../authorization/project-membership';
 import { createHash } from 'node:crypto';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { AuditService } from '../audit/audit.service';
@@ -179,7 +180,7 @@ export class TransferCustodyService {
     // An all-Project grant does not substitute for the assigned Employee's destination membership.
     const employeeId = await this.access.activeEmployeeId(auth, db);
     const assignment = await db.transferReceiverAssignment.findFirst({ where: { transferId: id, projectId }, orderBy: { version: 'desc' } });
-    if (!employeeId || assignment?.employeeId !== employeeId || !await db.projectMember.count({ where: { projectId, employeeId, isActive: true } })) denied();
+    if (!employeeId || assignment?.employeeId !== employeeId || !await db.projectMember.count({ where: { projectId, employeeId, ...currentMembershipWhere() } })) denied();
   }
 
   async list(supplied: AuthenticatedUserContext, projectId: string) {
@@ -220,7 +221,7 @@ export class TransferCustodyService {
       if (prior) return prior.outcome;
       if (source.approvalInstance?.approvalState === 'CANCELLED' || await tx.transferCustodyEvent.findFirst({where:{transferId:id,action:'CANCEL'},select:{id:true}})) conflict('SS16_TRANSFER_CANCELLED');
       if (custody.version !== input.expectedVersion) conflict('TRANSFER_VERSION_CONFLICT');
-      const employee = await tx.employee.findFirst({ where: { id: input.employeeId, companyId: auth.companyId, isActive: true, projectMembers: { some: { projectId, isActive: true } } }, select: { id: true } });
+      const employee = await tx.employee.findFirst({ where: { id: input.employeeId, companyId: auth.companyId, isActive: true, projectMembers: { some: { projectId, ...currentMembershipWhere() } } }, select: { id: true } });
       const user = employee && await tx.user.findFirst({
         where: { employeeId: employee.id, companyId: auth.companyId, isActive: true },
         select: { id: true, userRoles: { select: { role: { select: {
@@ -241,7 +242,7 @@ export class TransferCustodyService {
     await this.source(auth, id, this.prisma);
     await this.destination(auth, id, projectId, this.prisma);
     const employees = await this.prisma.employee.findMany({
-      where: { companyId: auth.companyId, isActive: true, projectMembers: { some: { projectId, isActive: true } } },
+      where: { companyId: auth.companyId, isActive: true, projectMembers: { some: { projectId, ...currentMembershipWhere() } } },
       select: { id: true, employeeCode: true, employeeName: true }, orderBy: { employeeCode: 'asc' }, take: 100,
     });
     const result = [];

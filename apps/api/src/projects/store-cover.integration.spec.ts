@@ -195,13 +195,14 @@ test('SS18 Store cover gives one site only, ends on time and keeps its history',
       assert.equal((await db.projectMember.findUniqueOrThrow({ where: { id: coverId } })).isActive, false);
       await expect(200, store, '/projects/' + home.id);
     });
-    await t.test('another Company cannot end it, and an ordinary past end date is unchanged', async () => {
+    await t.test('another Company cannot end it, and an ordinary past end date closes access without changing the row', async () => {
       await expect(201, manager, root, { employeeId: store.employee.id });
       await db.projectMember.update({ where: { id: coverId }, data: { startDate: new Date(today.getTime() - 3 * DAY), endDate: new Date(today.getTime() - DAY) } });
       await call(foreignStore, '/projects');
       assert.equal((await db.projectMember.findUniqueOrThrow({ where: { id: coverId } })).isActive, true);
       await db.projectMember.updateMany({ where: { projectId: site.id, employeeId: siteStore.employee.id }, data: { endDate: new Date('2026-01-02') } });
-      await seesSite(siteStore, 200);
+      await seesSite(siteStore, 403);
+      assert.equal((await db.projectMember.findFirstOrThrow({ where: { projectId: site.id, employeeId: siteStore.employee.id } })).isActive, true);
       assert.equal((await db.projectMember.findUniqueOrThrow({ where: { id: coverId } })).isActive, false);
     });
     await t.test('an archived Project takes no new cover, but existing cover can still be ended', async () => {
