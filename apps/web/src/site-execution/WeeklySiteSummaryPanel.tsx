@@ -36,6 +36,10 @@ const words = {
     reviewComplete: 'Reviewed source version', reviewStale: 'Previously reviewed, but source changed',
     reviewMissing: 'No Management acknowledgment yet',
     reviewError: 'Acknowledgment rejected. Confirm Management role, scope, independent preparer and current source.',
+    deadlineBefore: 'Submitted before captured cutoff',
+    deadlineAfter: 'Submitted at or after captured cutoff',
+    deadlineUnknown: 'Submission timing not assessed — no valid prospective cutoff evidence',
+    capturedCutoff: 'Captured cutoff',
     noWork: 'Planned work stopped / no work', noWorkCorrected: 'Reason corrections',
     days: 'Days', issues: 'Issues', delays: 'Delays', inspections: 'Inspections',
     manpower: 'People observed', progress: 'Activity observations', corrections: 'Corrections',
@@ -57,6 +61,10 @@ const words = {
     reviewComplete: 'ตรวจรับทราบฉบับนี้แล้ว', reviewStale: 'เคยตรวจแล้ว แต่ข้อมูลต้นทางเปลี่ยน',
     reviewMissing: 'ยังไม่มีการรับทราบจากฝ่ายบริหาร',
     reviewError: 'ไม่สามารถรับทราบได้ โปรดตรวจสิทธิ์ฝ่ายบริหาร โครงการ และข้อมูลฉบับล่าสุด',
+    deadlineBefore: 'ส่งก่อนกำหนดที่บันทึกไว้',
+    deadlineAfter: 'ส่ง ณ เวลาครบกำหนดที่บันทึกไว้หรือหลังจากนั้น',
+    deadlineUnknown: 'ยังไม่ได้ประเมินเวลาส่ง — ไม่มีหลักฐานกำหนดส่งที่บันทึกล่วงหน้าอย่างถูกต้อง',
+    capturedCutoff: 'กำหนดส่งที่บันทึกไว้',
     noWork: 'หยุดงานในวันทำงานตามแผน', noWorkCorrected: 'จำนวนครั้งที่แก้ไขเหตุผล',
     days: 'วัน', issues: 'ปัญหา', delays: 'ความล่าช้า', inspections: 'การตรวจ',
     manpower: 'จำนวนคนที่บันทึก', progress: 'รายการความก้าวหน้ากิจกรรม', corrections: 'การแก้ไข',
@@ -78,6 +86,10 @@ const words = {
     reviewComplete: '目前版本已檢視', reviewStale: '曾檢視但來源資料已變更',
     reviewMissing: '尚無管理層確認',
     reviewError: '無法確認，請檢查管理身分、專案權限和最新版本。',
+    deadlineBefore: '於已記錄的截止時間前提交',
+    deadlineAfter: '於已記錄的截止時間或之後提交',
+    deadlineUnknown: '未評估提交時間 — 缺少有效的事先截止時間佐證',
+    capturedCutoff: '已記錄截止時間',
     noWork: '計畫工作日停工／無工作', noWorkCorrected: '原因修正次數',
     days: '天', issues: '問題', delays: '延誤', inspections: '檢查',
     manpower: '記錄人數', progress: '活動進度記錄', corrections: '修正',
@@ -205,6 +217,20 @@ export function WeeklySiteSummaryPanel({
                     </Typography>
                     {day.report ? (
                       <>
+                        {day.status === 'SUBMITTED' ? (
+                          <Alert severity={day.report.submissionDeadlineEvidence?.status ===
+                            'AT_OR_AFTER_CAPTURED_DEADLINE' ? 'warning' : 'info'}>
+                            {day.report.submissionDeadlineEvidence ? (
+                              <>
+                                {day.report.submissionDeadlineEvidence.status === 'BEFORE_CAPTURED_DEADLINE'
+                                  ? t.deadlineBefore : t.deadlineAfter}
+                                {' · '}{t.capturedCutoff}: {day.report.submissionDeadlineEvidence.dueLocalDate}
+                                {' '}{day.report.submissionDeadlineEvidence.dueLocalStartTime}
+                                {' '}{day.report.submissionDeadlineEvidence.timezoneName}
+                              </>
+                            ) : t.deadlineUnknown}
+                          </Alert>
+                        ) : null}
                         {day.report.noWork ? (
                           <Alert severity="info">
                             {t.noWork}: {day.report.noWork.reason}

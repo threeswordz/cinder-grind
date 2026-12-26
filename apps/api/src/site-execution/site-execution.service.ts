@@ -21,6 +21,10 @@ import {
   mayAcknowledgeWeekly, mayDeclareNoWork, noWorkEvidence,
   validWeeklyHash, weeklyReviewFingerprint,
 } from './site-weekly-operational';
+import {
+  assessSubmissionDeadline, captureReportDeadline, latestDraftDeadline,
+  readSubmissionDeadline,
+} from './site-report-deadline';
 
 type AuditContext = {
   auth: AuthenticatedUserContext;
@@ -317,6 +321,27 @@ export class SiteExecutionService {
     const noWorkMap = new Map(ids.map(id => [id, noWorkEvidence(
       noWorkRows.filter(row => row.entityId === id),
     )] as const));
+    // Read immutable SUBMIT evidence only for already-authorized report IDs.
+    // Legacy reports have no capture; today's mutable calendar is never used
+    // to infer their historical submission timing.
+    const submitRows = ids.length ? await db.auditLog.findMany({
+      where: {
+        companyId: auth.companyId,
+        entityType: 'DAILY_SITE_REPORT',
+        entityId: { in: ids },
+        action: 'SUBMIT',
+      },
+      select: { entityId: true, newValues: true },
+    }) : [];
+    const deadlineMap = new Map(summary.days.flatMap(day => {
+      if (!day.report || day.status !== 'SUBMITTED') return [];
+      const report = day.report;
+      return [[report.id, readSubmissionDeadline(
+        submitRows.filter(row => row.entityId === report.id),
+        { companyId: auth.companyId, projectId, reportDate: day.date },
+        report.submittedAt,
+      )] as const];
+    }));
     const enriched = {
       ...summary,
       days: summary.days.map(day => ({
@@ -324,6 +349,7 @@ export class SiteExecutionService {
         report: day.report ? {
           ...day.report,
           noWork: noWorkMap.get(day.report.id) ?? null,
+          submissionDeadlineEvidence: deadlineMap.get(day.report.id) ?? null,
         } : null,
       })),
       workCalendarPreview: previewWeeklyWorkdays(projectId, summary.days, calendars),
@@ -338,7 +364,7 @@ export class SiteExecutionService {
     }) : [];
     const reviewFingerprint = weeklyReviewFingerprint(
       summary, noWorkMap, enriched.workCalendarPreview,
-      documentLinks.map(link => link.id),
+      documentLinks.map(link => link.id), deadlineMap,
     );
     const reviewRows = await db.auditLog.findMany({
       where: {
@@ -649,7 +675,7 @@ export class SiteExecutionService {
     input: DailySiteReportCreateInput,
   ) {
     try {
-      const id = await this.prisma.$transaction(async (tx) => {
+      const id = await this.guardedSerializable(async (tx) => {
         await this.access.assertAccess(context.auth, input.projectId, tx);
         await this.validateReferences(
           tx,
@@ -758,6 +784,11 @@ export class SiteExecutionService {
           },
         });
 
+        const calendars = await this.calendarFor(tx, context.auth, report.projectId);
+        const deadlineSnapshot = captureReportDeadline({
+          companyId: context.auth.companyId, projectId: report.projectId,
+          reportDate: report.reportDate.toISOString().slice(0, 10),
+        }, calendars, new Date());
         await this.audit.record(
           {
             ...context,
@@ -768,6 +799,7 @@ export class SiteExecutionService {
               projectId: report.projectId,
               reportDate: report.reportDate,
               status: report.status,
+              deadlineSnapshot,
             },
           },
           tx,
@@ -981,6 +1013,11 @@ export class SiteExecutionService {
           },
         });
 
+        const reportDateChanged = before.reportDate.getTime() !== updated.reportDate.getTime();
+        const deadlineSnapshot = reportDateChanged ? captureReportDeadline({
+          companyId: context.auth.companyId, projectId: updated.projectId,
+          reportDate: updated.reportDate.toISOString().slice(0, 10),
+        }, await this.calendarFor(tx, context.auth, updated.projectId), new Date()) : null;
         await this.audit.record(
           {
             ...context,
@@ -996,6 +1033,7 @@ export class SiteExecutionService {
               reportDate: updated.reportDate,
               weatherObservation: updated.weatherObservation,
               generalRemarks: updated.generalRemarks,
+              ...(reportDateChanged ? { deadlineSnapshot } : {}),
             },
           },
           tx,
@@ -1111,12 +1149,30 @@ export class SiteExecutionService {
         );
       }
 
+      const deadlineScope = {
+        companyId: context.auth.companyId, projectId: report.projectId,
+        reportDate: report.reportDate.toISOString().slice(0, 10),
+      };
+      const draftHistory = await tx.auditLog.findMany({
+        where: {
+          companyId: context.auth.companyId, entityType: 'DAILY_SITE_REPORT',
+          entityId: id, action: { in: ['CREATE', 'UPDATE'] },
+        },
+        select: { action: true, occurredAt: true, oldValues: true, newValues: true },
+      });
+      const deadlineSnapshot = latestDraftDeadline(draftHistory, deadlineScope);
+      const calendars = deadlineSnapshot
+        ? await this.calendarFor(tx, context.auth, report.projectId) : [];
+      const submittedAt = new Date();
+      const submissionDeadlineEvidence = assessSubmissionDeadline(
+        deadlineSnapshot, deadlineScope, calendars, submittedAt,
+      );
       const submitted = await tx.dailySiteReport.update({
         where: { id },
         data: {
           status: 'SUBMITTED',
           submittedByUserId: context.auth.userId,
-          submittedAt: new Date(),
+          submittedAt,
         },
       });
 
@@ -1131,6 +1187,7 @@ export class SiteExecutionService {
             status: submitted.status,
             submittedByUserId: submitted.submittedByUserId,
             submittedAt: submitted.submittedAt,
+            submissionDeadlineEvidence,
           },
         },
         tx,

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import type { AuthenticatedUserContext } from '../auth/auth.types';
 import type { WeeklySiteReportSource } from './site-weekly-summary';
+import type { SubmissionDeadlineEvidence } from './site-report-deadline';
 
 export const NO_WORK_ACTION = 'DECLARE_NO_WORK';
 export const NO_WORK_CORRECTION_ACTION = 'CORRECT_NO_WORK';
@@ -172,6 +173,7 @@ export function weeklyReviewFingerprint(
   noWorkByReport: ReadonlyMap<string, NoWorkEvidence | null>,
   currentCalendarPreview: unknown = null,
   documentLinkIds: readonly string[] = [],
+  deadlinesByReport: ReadonlyMap<string, SubmissionDeadlineEvidence | null> = new Map(),
 ): string {
   return sha256({
     projectId: week.projectId, from: week.from, to: week.to,
@@ -190,6 +192,10 @@ export function weeklyReviewFingerprint(
           activity: p.activityId, progress: p.percentComplete, note: p.note,
         })),
         noWork: noWorkByReport.get(day.report.id) ?? null,
+        // Preserve existing weekly acknowledgment hashes for legacy or
+        // unassessed sources. New proven evidence is part of the exact review.
+        ...(deadlinesByReport.get(day.report.id)
+          ? { submissionDeadlineEvidence: deadlinesByReport.get(day.report.id) } : {}),
       },
     })),
   });
