@@ -7,7 +7,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../app.module';
 import { SessionService } from '../auth/session.service';
 import {
-  STORE_COVER_AUDIT_ENTITY, STORE_COVER_ROLE, storeCoverIneligibility, storeCoverToday,
+  STORE_COVER_AUDIT_ENTITY, STORE_COVER_ROLE, storeCoverIneligibility, storeCoverLoss, storeCoverToday,
 } from '../authorization/store-cover';
 import { ProblemDetailsFilter } from '../common/problem-details.filter';
 import { PrismaService } from '../prisma/prisma.service';
@@ -31,6 +31,18 @@ test('Store cover rules use the Thai date and refuse wider authority', () => {
   for (const code of ['inventory.issue.reverse', 'inventory.return.reverse', 'inventory.transfer.reverse']) {
     assert.equal(storeCoverIneligibility({ ...person, permissions: [code] }), null, code);
   }
+});
+
+test('a running cover keeps only the authority it was arranged with', () => {
+  const agreed = { roleCodes: ['PROTO_STORE_SITE', 'STOREKEEPER'], permissions: ['inventory.issue.create', 'inventory.issue.view'] };
+  assert.equal(storeCoverLoss(agreed, agreed), null);
+  assert.equal(storeCoverLoss(agreed, { roleCodes: ['STOREKEEPER'], permissions: ['inventory.issue.view'] }), null, 'less is still inside');
+  assert.equal(storeCoverLoss(agreed, { ...agreed, permissions: [...agreed.permissions, 'procurement.po.create'] }), 'AUTHORITY_ADDED');
+  assert.equal(storeCoverLoss(agreed, { ...agreed, roleCodes: [...agreed.roleCodes, 'SITE_CLERK'] }), 'AUTHORITY_ADDED', 'a role can decide without a permission');
+  assert.equal(storeCoverLoss(agreed, { ...agreed, permissions: [...agreed.permissions, 'inventory.issue.approve'] }), 'HAS_WIDER_AUTHORITY');
+  assert.equal(storeCoverLoss(agreed, { ...agreed, roleCodes: [...agreed.roleCodes, 'PROJECT_MANAGER'] }), 'HAS_WIDER_AUTHORITY');
+  assert.equal(storeCoverLoss(agreed, { ...agreed, roleCodes: ['PROTO_STORE_SITE'] }), 'NOT_STOREKEEPER');
+  assert.equal(storeCoverLoss(null, agreed), 'AUTHORITY_UNKNOWN');
 });
 
 test('SS18 Store cover gives one site only, ends on time and keeps its history', async (t) => {
@@ -204,6 +216,58 @@ test('SS18 Store cover gives one site only, ends on time and keeps its history',
       await seesSite(siteStore, 403);
       assert.equal((await db.projectMember.findFirstOrThrow({ where: { projectId: site.id, employeeId: siteStore.employee.id } })).isActive, true);
       assert.equal((await db.projectMember.findUniqueOrThrow({ where: { id: coverId } })).isActive, false);
+    });
+    await t.test('a role change after the cover started ends it at once, whoever makes the change', async () => {
+      const [clerkRole, usersAdminRole] = [await own.role('SITE-CLERK', ['site.daily_report.view']), await own.role('USERS-ADMIN', ['admin.users.manage', 'admin.roles.manage', 'admin.permissions.assign'])];
+      const usersAdmin = await own.person('UsersAdmin', [usersAdminRole.id], []);
+      const storeCodes = ['projects.project.view', 'projects.team.view', 'inventory.stock_count.view'];
+      const setRoles = (roleIds: string[]) => expect(200, usersAdmin, '/admin/users/' + store.user.id + '/roles', { roleIds }, { method: 'PUT' });
+      const setCodes = (permissionCodes: string[]) => expect(200, usersAdmin, '/admin/roles/' + storeRole.id + '/permissions', { permissionCodes }, { method: 'PUT' });
+      const signIn = async () => { store.session = await sessions.create(await db.user.findUniqueOrThrow({ where: { id: store.user.id } })); };
+      const arrange = async () => { await signIn(); await expect(201, manager, root, { employeeId: store.employee.id, endDate: text(today) }); await seesSite(store, 200); };
+      const ended = async (rule: string) => {
+        assert.equal((await db.projectMember.findUniqueOrThrow({ where: { id: coverId } })).isActive, false, rule);
+        const last = (await audits(coverId)).at(-1)!;
+        assert.deepEqual([last.action, (last.newValues as { rule?: string; automatic?: boolean }).rule, (last.newValues as { automatic?: boolean }).automatic], ['REVOKE', rule, true]);
+        await signIn();
+        await seesSite(store, 403);
+        await expect(200, store, '/projects/' + home.id);
+      };
+      // The role change itself ends the cover, before anyone signs in again.
+      for (const [extra, rule] of [[approverRole.id, 'HAS_WIDER_AUTHORITY'], [managerRole.id, 'HAS_WIDER_AUTHORITY'], [clerkRole.id, 'AUTHORITY_ADDED']] as const) {
+        await arrange();
+        await setRoles([storeRole.id, extra]);
+        await ended(rule);
+        // Taking the role away again does not bring the cover back.
+        await setRoles([storeRole.id]); await signIn(); await seesSite(store, 403);
+      }
+      await arrange(); await setCodes([...storeCodes, 'inventory.issue.approve']); await ended('HAS_WIDER_AUTHORITY'); await setCodes(storeCodes);
+      // A Storekeeper permission removed only narrows the cover.
+      await arrange(); await setCodes(['projects.project.view', 'inventory.stock_count.view']); await signIn(); await seesSite(store, 200);
+      await setCodes(storeCodes); await signIn(); await seesSite(store, 200);
+      // Without the Storekeeper role there is no cover, also when the whole role is switched off.
+      await setRoles([clerkRole.id]); assert.equal((await db.projectMember.findUniqueOrThrow({ where: { id: coverId } })).isActive, false);
+      await setRoles([storeRole.id]); await arrange();
+      await expect(200, usersAdmin, '/admin/roles/' + storeRole.id, { isActive: false }, { method: 'PATCH' });
+      assert.equal(((await audits(coverId)).at(-1)!.newValues as { rule?: string }).rule, 'NOT_STOREKEEPER');
+      await expect(200, usersAdmin, '/admin/roles/' + storeRole.id, { isActive: true }, { method: 'PATCH' }); await signIn(); await seesSite(store, 403);
+
+      // A role written by any other route is caught by the next request of anybody, once, even with several at the same time.
+      await arrange();
+      await db.userRole.create({ data: { companyId: own.company.id, userId: store.user.id, roleId: approverRole.id } });
+      const before = (await audits(coverId)).length;
+      assert.deepEqual((await Promise.all(Array.from({ length: 5 }, () => call(store, '/projects/' + site.id)))).map((row) => row.status), Array(5).fill(403));
+      assert.equal((await audits(coverId)).length, before + 1);
+      const view = (await expect(200, manager, root)).data;
+      assert.deepEqual([view.active, view.history[0].action, view.history[0].actorName], [[], 'REVOKE', null]);
+      await expect(422, manager, root, { employeeId: store.employee.id });
+      await db.userRole.deleteMany({ where: { userId: store.user.id, roleId: approverRole.id } });
+      // A cover whose agreed authority was never recorded is not trusted.
+      await db.projectMember.update({ where: { id: coverId }, data: { isActive: true } });
+      await db.projectMember.create({ data: { projectId: other.id, employeeId: store.employee.id, projectRole: STORE_COVER_ROLE } });
+      await expect(403, store, '/projects/' + other.id);
+      await db.projectMember.deleteMany({ where: { projectId: other.id, employeeId: store.employee.id } });
+      await expect(201, manager, root + '/' + coverId + '/end', {});
     });
     await t.test('an archived Project takes no new cover, but existing cover can still be ended', async () => {
       await expect(201, manager, root, { employeeId: store.employee.id });

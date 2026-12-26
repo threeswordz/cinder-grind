@@ -287,6 +287,26 @@ test('SS18 a covering Storekeeper can do all six Store duties at that site only,
       assert.equal(await balance(site.id), '8.0000');
     });
 
+    await t.test('approval authority gained during cover never reaches the covered site', async () => {
+      const waiting = await newIssue('1.0000', false);
+      const stock = await balance(site.id);
+      // The covering Storekeeper also becomes a Project Manager, with every approval permission and the workflow role.
+      await db.userRole.create({ data: { companyId: f.company.id, userId: cover.user.id, roleId: f.pm.role.id } });
+      for (const [path, body] of [
+        [issues + '/' + waiting + '/approve', { postKey: randomUUID() }],
+        [coverPath, { employeeId: cover.employee.id }],
+        [coverPath + '/' + coverId + '/end', {}],
+      ] as [string, unknown][]) assert.equal((await send(cover, path, body)).status, 403, path);
+      await refused(atSite, siteTool.id);
+      assert.equal((await db.materialIssue.findUniqueOrThrow({ where: { id: waiting } })).postedAt, null);
+      assert.equal(await balance(site.id), stock);
+      // Back to Store duties only, the Project Manager can arrange cover again.
+      await db.userRole.deleteMany({ where: { userId: cover.user.id, roleId: f.pm.role.id } });
+      await refused(atSite, siteTool.id);
+      assert.equal((await call(f.pm, coverPath, 201, { employeeId: cover.employee.id, endDate: day })).id, coverId);
+      await call(cover, issues, 201, issue(site.id, f.warehouse.id, '1.0000'));
+    });
+
     await t.test('when cover ends, open work at the site closes to them while their own site still works', async () => {
       const draft = await call(cover, issues, 201, issue(site.id, f.warehouse.id));
       const posted = await newIssue('1.0000', true);

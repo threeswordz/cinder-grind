@@ -83,8 +83,8 @@ export class StoreCoverService {
           employee: people.get(event.entityId)!,
           endDate: typeof values.endDate === 'string' ? values.endDate : null,
           note: typeof values.note === 'string' ? values.note : null,
-          // An expiry is a date rule, not that login's decision.
-          actorName: event.action === 'EXPIRE' ? null : event.actorUser.displayName,
+          // An automatic end is a rule, not that login's decision.
+          actorName: event.action === 'EXPIRE' || event.action === 'REVOKE' ? null : event.actorUser.displayName,
         };
       }),
     };
@@ -141,7 +141,8 @@ export class StoreCoverService {
         await this.audit.record({
           ...context, auth,
           entityType: STORE_COVER_AUDIT_ENTITY, entityId: cover.id, action: 'ASSIGN',
-          newValues: { projectId, employeeId: input.employeeId, ...values, isActive: true, note: input.note },
+          // The roles and permissions agreed for this site; anything added later ends the cover.
+          newValues: { projectId, employeeId: input.employeeId, ...values, isActive: true, note: input.note, authority: person!.authority },
         }, tx);
         return { id: cover.id, ...values, isActive: true };
       },
@@ -245,14 +246,18 @@ export class StoreCoverService {
         },
       },
     });
-    return employees.map(({ user, projectMembers, ...employee }) => ({
-      ...employee,
-      reason: storeCoverIneligibility({
-        ...sessionAuthority(companyId, user!.userRoles),
-        alreadyOnProject: projectMembers.some((row) => row.projectId === projectId),
-        hasHomeSite: projectMembers.some((row) =>
-          row.projectId !== projectId && row.projectRole !== STORE_COVER_ROLE),
-      }),
-    }));
+    return employees.map(({ user, projectMembers, ...employee }) => {
+      const authority = sessionAuthority(companyId, user!.userRoles);
+      return {
+        ...employee,
+        authority,
+        reason: storeCoverIneligibility({
+          ...authority,
+          alreadyOnProject: projectMembers.some((row) => row.projectId === projectId),
+          hasHomeSite: projectMembers.some((row) =>
+            row.projectId !== projectId && row.projectRole !== STORE_COVER_ROLE),
+        }),
+      };
+    });
   }
 }
