@@ -31,3 +31,28 @@ test('physical mapping or source changes reject before opening read transaction'
 test('wrong fixture proof holds before any relational read',()=>fixture(async f=>{f.invalid();assert.equal((await f.run()).status,'HOLD');assert.equal(f.queries(),0);}));
 test('unexpected user without explicit mapping cannot be ignored',()=>fixture(async f=>{f.put('users',randomUUID(),f.ids[0].companyId,null,1);assert.equal((await f.run()).status,'HOLD');}));
 test('outside-Company user linked to a scoped employee is an incident edge and cannot be ignored',()=>fixture(async f=>{f.put('users',randomUUID(),randomUUID(),f.ids[0].employeeId,1);assert.equal((await f.run()).status,'HOLD');}));
+
+test('owned relational census rejects impossible duplicate employee attachments as invalid target data',()=>fixture(async f=>{
+ const a=f.ids[0],extraId=randomUUID(),input=structuredClone(f.input);
+ // The SQLite adapter deliberately lacks production constraints so this
+ // exercises the logical projection independently of PostgreSQL uniqueness.
+ f.put('users',extraId,a.companyId,a.employeeId,0);
+ input.scopes[0].observations.push({userId:extraId,userKey:'SYN_EXTRA_USER',effectiveRoleCodes:[],effectivePermissions:[]});
+ input.expectedPhysicalMappingFingerprint=pinOwnedOnboardingMapping(input);
+ const result=await f.run(input);
+ assert.equal(f.transactions(),1);
+ assert.equal(result.status,'HOLD');
+ assert.equal(result.code,'SYNTHETIC_ONBOARDING_HOLD');
+ assert.equal(result.targetFingerprint,undefined);
+ assert.equal(result.actualGrants,false);
+ assert.doesNotMatch(JSON.stringify(result),/SYN_EXTRA_USER|project.view/);
+}));
+test('owned relational census holds before a target fingerprint for overlong canonical codes',()=>fixture(async f=>{
+ const a=f.ids[0];
+ f.db.prepare('UPDATE public.employees SET employee_code=? WHERE id=?').run('E'.repeat(51),a.employeeId);
+ const result=await f.run();
+ assert.equal(result.status,'HOLD');
+ assert.equal(result.code,'SYNTHETIC_ONBOARDING_HOLD');
+ assert.equal(result.targetFingerprint,undefined);
+ assert.equal(f.transactions(),1);
+}));
