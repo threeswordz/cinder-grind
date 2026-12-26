@@ -11281,5 +11281,84 @@
       "source": "https://github.com/threeswordz/cinder-grind/actions/runs/51016969927",
       "developmentAdjustedHours": 428
     }
+  },
+  "currentDevelopmentForecastReconciliation": {
+    "date": "2026-12-26",
+    "timezone": "Asia/Singapore",
+    "recordType": "CURRENT_COORDINATOR_RECONCILED_PROVISIONAL_DEVELOPMENT_FORECAST",
+    "status": "PROVISIONAL_NOT_GOVERNED_RETIREMENT",
+    "sourceOfTruth": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-8090466958",
+    "protectedMainSha": "7d806a2c7cf94810f0e588fcac601680cdff7a39",
+    "mainFullValidationRun": 51822762076,
+    "governedRemainingHours": 435,
+    "governedDefinedHours": 384,
+    "previousProvisionalHours": 383,
+    "reportedNewDevelopmentReductionsHours": 66,
+    "newlyIdentifiedRemainingScopeHours": 34,
+    "netProvisionalReductionHours": 32,
+    "developmentAdjustedHours": 351,
+    "definedWorkHours": 300,
+    "preservedContingencyHours": 51,
+    "governedRetirementHoursThisReconciliation": 0,
+    "workstreamHours": {
+      "accounting": 92,
+      "hrPayroll": 28.25,
+      "xp04": 5.75,
+      "securityHostingDataRolesLaunch": 174
+    },
+    "batches": [
+      {
+        "before": 383,
+        "built": 30.5,
+        "added": 27,
+        "after": 379.5,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-8074097954"
+      },
+      {
+        "before": 379.5,
+        "built": 9.5,
+        "added": 3,
+        "after": 373,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-8074308806"
+      },
+      {
+        "before": 373,
+        "built": 8,
+        "added": 3,
+        "after": 368,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-8083808069"
+      },
+      {
+        "before": 368,
+        "built": 18,
+        "added": 1,
+        "after": 351,
+        "evidence": "https://github.com/threeswordz/cinder-grind/issues/414#issuecomment-8089737492"
+      }
+    ],
+    "candidate": {
+      "pr": 555,
+      "estimateEvidenceHead": "155e8c3ca216f0fd8c382a006c3005d1f2b2de7c",
+      "observedNewHead": "badd732ff2c3032a8d9e8ec200bad5e0d18c9812",
+      "observedFullCiRun": 51929349396,
+      "observedFullCiStatus": "IN_PROGRESS",
+      "independentReview": "PENDING",
+      "ownerMergeAuthorization": false
+    },
+    "otherCandidates": [
+      {
+        "pr": 554,
+        "head": "6106a7eca6bdc68588d82741c6de5035ab6c5521",
+        "additionalCreditHours": 0
+      },
+      {
+        "pr": 556,
+        "head": "329c5192c647f4bfe48444b390e5d2153cfc4f84",
+        "additionalCreditHours": 0
+      }
+    ],
+    "semantics": "Coordinator verified arithmetic and live branch/PR evidence. Working lane-level estimate, not a package-level acceptance or measured time. Prior checkpoints remain historical; this is the current provisional overlay. No duplicate credit for integrated Accounting batch work, no formal governed deduction until evidence and package reconciliation; no inferred credit for changed head. Entire contingency reserved.",
+    "formalAcceptance": false,
+    "productionAuthorized": false
   }
 }
