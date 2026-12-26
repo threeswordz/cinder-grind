@@ -8,6 +8,7 @@ datasource db {
 }
 
 model Company {
+  hrDeadlines HrDeadline[]
   payrollSettings HrPayrollSetting[]
   payrollRuns HrPayrollRun[]
   bankReconciliations BankReconciliation[]
@@ -243,6 +244,7 @@ model Material {
 }
 
 model Employee {
+  hrDeadlines HrDeadline[]
   hrAttendanceLines HrAttendanceLine[]
   hrWorkRequests HrWorkRequest[]
   requestedMaterialRequests MaterialRequest[] @relation("MaterialRequestRequester")
@@ -280,6 +282,8 @@ model Employee {
 }
 
 model User {
+  hrDeadlinesMade HrDeadline[] @relation("HrDeadlineMaker")
+  hrDeadlinesClosed HrDeadline[] @relation("HrDeadlineCloser")
   claimedReimbursements EmployeeReimbursement[] @relation("ReimbursementClaimant")
   reviewedReimbursements EmployeeReimbursement[] @relation("ReimbursementReviewer")
   approvedReimbursements EmployeeReimbursement[] @relation("ReimbursementApprover")
@@ -5900,4 +5904,26 @@ model LedgerBookRequest {
   @@unique([companyId, id])
   @@index([companyId, kind, createdAt])
   @@map("ledger_book_requests")
+}
+
+// HR source section 16: dates HR must act on before they pass. Documents themselves stay in the private file.
+model HrDeadline {
+  id String @id @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  kind String @db.VarChar(20)
+  dueOn DateTime @map("due_on") @db.Date
+  detail String @db.VarChar(200)
+  state String @default("OPEN") @db.VarChar(10)
+  makerUserId String @map("maker_user_id") @db.Uuid
+  closedByUserId String? @map("closed_by_user_id") @db.Uuid
+  closedAt DateTime? @map("closed_at") @db.Timestamptz(6)
+  outcome String? @db.VarChar(500)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  maker User @relation("HrDeadlineMaker", fields: [makerUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  closedBy User? @relation("HrDeadlineCloser", fields: [closedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([companyId, state, dueOn])
+  @@map("hr_deadlines")
 }

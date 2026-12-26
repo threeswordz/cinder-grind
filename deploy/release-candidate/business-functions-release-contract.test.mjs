@@ -14,7 +14,7 @@ test('the exact schema returns to its predecessor; partial, edited or removed la
  for(const bad of [schema+'\n',schema.replace('model PettyCashFund {','model PettyCashFunds {'),schema.replace(/^model BankLatePayment \{[\s\S]*?^\}\n/m,'')])assert.throws(()=>c.stripBusinessSchema(bad),/Unknown or partial/);
 });
 test('admits all thirteen exact migrations or none, and explains only added files',()=>{
- assert.equal(names.length,13);assert.equal(c.verifyBusinessMigrationSource(['x']),false);assert.equal(c.verifyBusinessMigrationSource(['x',...names]),true);
+ assert.equal(names.length,14);assert.equal(c.verifyBusinessMigrationSource(['x']),false);assert.equal(c.verifyBusinessMigrationSource(['x',...names]),true);
  for(const name of names){
   assert.throws(()=>c.verifyBusinessMigrationSource(names.filter(n=>n!==name)),/Partial or duplicate/);
   assert.throws(()=>c.verifyBusinessMigrationSource(names,p=>p===pathOf(name)?Buffer.concat([readFileSync(p),Buffer.from('\n')]):readFileSync(p)),/Changed business function/);
@@ -31,7 +31,7 @@ const fake=(change={})=>{
 const reads=c.businessReads.map(name=>({name,privilege:'SELECT',grantable:false,grantee:'16'}));
 const none={rows:[],tables:[],triggers:[],permissions:[]},before={migrations:[]};
 test('an upgrade installs the exact empty, ungranted layer and a rollback leaves none',async()=>{
- assert.deepEqual([catalog.length,c.businessTables.length,guards.length],[42,31,98]);
+ assert.deepEqual([catalog.length,c.businessTables.length,guards.length],[42,32,100]);
  assert.deepEqual(await c.verifyBusinessHistoricalIncrement(fake(),before,true),{present:true,ids:catalog.map(p=>p.id)});assert.equal((await c.verifyBusinessHistoricalIncrement(fake({acl:reads}),before,true)).present,true);
  for(const [b,approved] of [[undefined,true],[before,false]])assert.deepEqual(await c.verifyBusinessHistoricalIncrement(fake(none),b,approved),{present:false,ids:[]});
  for(const change of [none,{rows:[]},{tables:[]},{triggers:guards.slice(1).map(name=>({name,enabled:'O'}))},{triggers:guards.map((name,i)=>({name,enabled:i?'O':'D'}))},{permissions:catalog.slice(1)},{permissions:catalog.map(p=>({...p,id:catalog[0].id}))},{permissions:catalog.map((p,i)=>i?p:{...p,description:'x'})},{roles:[{count:'1'}]},{counts:[{count:'1'}]},{columns:[{count:'1'}]},{acl:reads.slice(1)},{acl:[...reads,{...reads[0],name:'petty_cash_funds'}]},...[{privilege:'INSERT'},{grantable:true},{grantee:'17'}].map(x=>({acl:reads.map((row,i)=>i?row:{...row,...x})})),{acl:reads.map(row=>({...row,grantee:'0'}))}])
