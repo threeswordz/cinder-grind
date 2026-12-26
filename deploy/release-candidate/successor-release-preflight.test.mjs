@@ -1111,6 +1111,10 @@ const successorReviewBlobs = {
   'deploy/uat/bank-statement-intake.mjs': 'b789ffc4057ba8900f01438103b590fd3185efad',
   'deploy/uat/operational-gl-rule-browser-fixture.tsx': 'dbeb478fe4bbde2ad163a780af456255ec01b3bb',
   'deploy/uat/operational-gl-rule-browser.mjs': '5af3b489449c325ab36ab33c775d8e982ebff0fe',
+  // LAUNCH-01 exact no-write HTTPS web bundle smoke and regression (#414).
+  'deploy/production/smoke.sh': 'af295ae066ff74a75666868905ef5753cc1a46c6',
+  'deploy/infra/r12-production-smoke.test.mjs': '8adb2f4865a9ae9a0a95c84d754a0d4cb07f4061',
+  'deploy/release-candidate/ci-production-smoke-fixture.sh': '52e2017c14e2b648023b9d589ba63286dcc52e4f',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
