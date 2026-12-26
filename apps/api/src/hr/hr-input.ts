@@ -1,6 +1,6 @@
 import { UnprocessableEntityException } from '@nestjs/common';
 
-export const hrCategories = ['employment', 'identity', 'bank', 'documents'] as const;
+export const hrCategories = ['employment', 'identity', 'bank', 'documents', 'payroll'] as const;
 export type HrCategory = typeof hrCategories[number];
 export function invalid(): never {
   throw new UnprocessableEntityException({ code: 'HR_INPUT_INVALID', detail: 'Use the supported HR fields, canonical identities, valid dates and expected version.' });

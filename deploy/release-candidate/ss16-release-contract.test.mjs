@@ -1,3 +1,4 @@
+import {stripBusinessSchema} from './business-functions-release-contract.mjs';
 import {stripHrAllowanceSchema} from './hr-allowance-release-contract.mjs';
 import {stripXpBillingSchema} from './xp-billing-release-contract.mjs';
 import {stripHistoricalSuccessorSchema} from './successor-release-preflight.mjs';
@@ -22,7 +23,7 @@ test('exact SS16 model and all four relations compose without admitting historic
  for(const bad of [schema.replace('sourceKind String @map("source_kind")','sourceKind Int @map("source_kind")'),schema.replace('  movementCorrectionRequests MovementCorrectionRequest[]\n',''),schema+'\nmodel Unexpected {\n id String @id\n}\n'])assert.throws(()=>classifySchema(prior,bad));
  if(successor.present){
   const allowance=stripHrAllowanceSchema(current);
-    const outer=(allowance.present?'hr-allowance-':'')+(stripXpBillingSchema(allowance.text).present?'xp-billing-':'');
+    const outer=(stripBusinessSchema(current).present?'business-functions-':'')+(allowance.present?'hr-allowance-':'')+(stripXpBillingSchema(allowance.text).present?'xp-billing-':'');
   assert.equal(classifySchema(prior,current),'migration-aware-'+outer+'hr-accounting-successor-ss16-schema');
   assert.throws(()=>classifySchema(prior,current.replace('sourceKind String @map("source_kind")','sourceKind Int @map("source_kind")')));
  }

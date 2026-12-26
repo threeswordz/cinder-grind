@@ -15,6 +15,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
+import { assertPaymentTiming } from './payment-calendar.service';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { AllocatedDraftTarget, normalizeSplitDraft, runAllocatedPaymentDraft, type SplitDraftTarget } from './allocated-payment-draft';
 import { renderUnappliedReceiptsCsv, type UnappliedReceiptExportRow } from './accounts-receivable-csv';
@@ -347,76 +348,7 @@ export class PaymentService {
     await this.ensureSequence(context.auth.companyId);
     try {
       return await this.prisma.$transaction(
-        async (tx) => {
-          await this.access.assertAccess(context.auth, projectId, tx);
-          const company = await tx.company.findUniqueOrThrow({
-            where: { id: context.auth.companyId },
-            select: { baseCurrencyCode: true },
-          });
-          await this.assertCounterparty(
-            tx,
-            context.auth.companyId,
-            projectId,
-            input,
-          );
-          const raced = await tx.payment.findFirst({
-            where: {
-              companyId: context.auth.companyId,
-              createdByUserId: context.auth.userId,
-              createKey: input.createKey,
-            },
-          });
-          if (raced) {
-            if (raced.createPayloadHash !== payloadHash) this.replayConflict();
-            return this.visible(context.auth, raced.id, tx);
-          }
-
-          const paymentNumber = await this.numbers.next(
-            context.auth.companyId,
-            'PAYMENT',
-            input.paymentDate,
-            tx,
-          );
-          const row = await tx.payment.create({
-            data: {
-              companyId: context.auth.companyId,
-              projectId,
-              paymentNumber,
-              paymentDirection: input.direction,
-              paymentDate: input.paymentDate,
-              ...(input.supplierId ? { supplierId: input.supplierId } : {}),
-              ...(input.customerId ? { customerId: input.customerId } : {}),
-              ...(input.subcontractorId
-                ? { subcontractorId: input.subcontractorId }
-                : {}),
-              amount: input.amount,
-              currencyCode: company.baseCurrencyCode,
-              ...(input.paymentMethod
-                ? { paymentMethod: input.paymentMethod.trim() }
-                : {}),
-              ...(input.reference ? { reference: input.reference.trim() } : {}),
-              createKey: input.createKey,
-              createPayloadHash: payloadHash,
-              createdByUserId: context.auth.userId,
-            },
-          });
-          await this.audit.record(
-            {
-              ...context,
-              entityType: 'PAYMENT',
-              entityId: row.id,
-              action: 'CREATE_DRAFT',
-              newValues: {
-                paymentNumber,
-                projectId,
-                direction: input.direction,
-                amount: input.amount.toFixed(2),
-              },
-            },
-            tx,
-          );
-          return this.visible(context.auth, row.id, tx);
-        },
+        (tx) => this.createWithin(tx, context, projectId, input),
         { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
       );
     } catch (error) {
@@ -438,6 +370,79 @@ export class PaymentService {
       }
       throw error;
     }
+  }
+
+  /** Creates one draft inside the caller's transaction. Call ensureSequence first. */
+  async createWithin(tx: Prisma.TransactionClient, context: AuditContext, projectId: string, input: PaymentDraftInput) {
+    const payloadHash = this.payloadHash(projectId, input);
+    await this.access.assertAccess(context.auth, projectId, tx);
+    const company = await tx.company.findUniqueOrThrow({
+      where: { id: context.auth.companyId },
+      select: { baseCurrencyCode: true },
+    });
+    await this.assertCounterparty(
+      tx,
+      context.auth.companyId,
+      projectId,
+      input,
+    );
+    const raced = await tx.payment.findFirst({
+      where: {
+        companyId: context.auth.companyId,
+        createdByUserId: context.auth.userId,
+        createKey: input.createKey,
+      },
+    });
+    if (raced) {
+      if (raced.createPayloadHash !== payloadHash) this.replayConflict();
+      return this.visible(context.auth, raced.id, tx);
+    }
+
+    const paymentNumber = await this.numbers.next(
+      context.auth.companyId,
+      'PAYMENT',
+      input.paymentDate,
+      tx,
+    );
+    const row = await tx.payment.create({
+      data: {
+        companyId: context.auth.companyId,
+        projectId,
+        paymentNumber,
+        paymentDirection: input.direction,
+        paymentDate: input.paymentDate,
+        ...(input.supplierId ? { supplierId: input.supplierId } : {}),
+        ...(input.customerId ? { customerId: input.customerId } : {}),
+        ...(input.subcontractorId
+          ? { subcontractorId: input.subcontractorId }
+          : {}),
+        amount: input.amount,
+        currencyCode: company.baseCurrencyCode,
+        ...(input.paymentMethod
+          ? { paymentMethod: input.paymentMethod.trim() }
+          : {}),
+        ...(input.reference ? { reference: input.reference.trim() } : {}),
+        createKey: input.createKey,
+        createPayloadHash: payloadHash,
+        createdByUserId: context.auth.userId,
+      },
+    });
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'PAYMENT',
+        entityId: row.id,
+        action: 'CREATE_DRAFT',
+        newValues: {
+          paymentNumber,
+          projectId,
+          direction: input.direction,
+          amount: input.amount.toFixed(2),
+        },
+      },
+      tx,
+    );
+    return this.visible(context.auth, row.id, tx);
   }
 
   // Atomic equivalent of creating a draft and allocating its entire amount.
@@ -578,6 +583,7 @@ export class PaymentService {
           throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
         this.assertDraft(current.state);
+        if (input.amount !== undefined && !input.amount.equals(current.amount)) await this.assertNotFixed(tx, paymentId);
         if (input.amount) this.assertAmount(input.amount);
         const nextDate = input.paymentDate ?? current.paymentDate;
         this.assertNumberPeriod(current.paymentNumber, nextDate);
@@ -643,6 +649,7 @@ export class PaymentService {
           return this.visible(context.auth, paymentId, tx);
         }
         this.assertDraft(payment.state);
+        await this.assertNotFixed(tx, paymentId);
         // The canonical allocation tables allow one row per Payment and target.
         // Exact action replay is handled above; a different action must not
         // leak a database uniqueness error or change the original allocation.
@@ -745,6 +752,7 @@ export class PaymentService {
           return this.visible(context.auth, paymentId, tx);
         }
         this.assertDraft(payment.state);
+        await this.assertNotFixed(tx, paymentId);
 
         let removed: { targetId: string; amount: string } | undefined;
         if (targetType === 'SUPPLIER_INVOICE') {
@@ -822,6 +830,7 @@ export class PaymentService {
         return this.visible(context.auth, paymentId, tx);
       }
       this.assertDraft(payment.state);
+      await this.assertNotFixed(tx, paymentId);
       const supplier = targetType === 'SUPPLIER_INVOICE'
         ? payment.supplierAllocations.find(row => row.id === allocationId) : undefined;
       const client = targetType === 'CLIENT_INVOICE'
@@ -909,6 +918,8 @@ export class PaymentService {
     }
     this.assertDraft(current.state);
     await this.assertAllAllocationsValid(tx, current);
+    await this.assertDepositDeducted(tx, current);
+    await this.assertPlanFollowed(tx, paymentId);
     const instance = await this.approvals.start(
       {
         companyId: context.auth.companyId,
@@ -1087,6 +1098,7 @@ export class PaymentService {
             const locked = await approvalTx.payment.findUniqueOrThrow({
               where: { id: paymentId },
             });
+            await assertPaymentTiming(approvalTx, locked, comment);
             await this.assertAllAllocationsValid(approvalTx, locked);
             const decision = await this.retainedDecisionEvidence(
               approvalTx,
@@ -1216,49 +1228,92 @@ export class PaymentService {
         if (expectedReviewPin !== undefined && paymentReviewPin(current) !== expectedReviewPin) {
           throw new ConflictException({ code: 'PAYMENT_REVIEW_STALE', detail: 'Payment or approval evidence changed. Reload and review before acting.' });
         }
-        if (current.state !== 'APPROVED') {
-          throw new ConflictException({
-            code: 'PAYMENT_NOT_APPROVED',
-            detail: 'Only an approved Payment can be cancelled.',
-          });
-        }
-        // Capture the exact approved revision while the Payment row is
-        // locked. Historical tax evidence must not reconstruct a revision
-        // from a caller-supplied timestamp after cancellation.
-        const prior = await tx.$queryRaw<{ updatedAtExact: string }[]>`
-          SELECT to_char(updated_at AT TIME ZONE 'UTC',
-            'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtExact"
-          FROM payments WHERE id=${paymentId}::uuid
-            AND company_id=${context.auth.companyId}::uuid AND state='APPROVED'
-        `;
-        if (prior.length !== 1 || !prior[0]?.updatedAtExact) {
-          throw new ConflictException({ code: 'PAYMENT_CANCELLATION_SOURCE_HOLD' });
-        }
-        const now = new Date();
-        await tx.payment.update({
-          where: { id: paymentId },
-          data: {
-            state: 'CANCELLED',
-            cancelledByUserId: context.auth.userId,
-            cancelledAt: now,
-            cancellationReason: reason.trim(),
-          },
-        });
-        await this.audit.record(
-          {
-            ...context,
-            entityType: 'PAYMENT',
-            entityId: paymentId,
-            action: 'CANCEL',
-            oldValues: { state: 'APPROVED', updatedAtExact: prior[0].updatedAtExact },
-            newValues: { reason: reason.trim() },
-          },
-          tx,
-        );
+        await this.cancelApprovedWithin(tx, context, paymentId, reason);
         return this.visible(context.auth, paymentId, tx);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
+  }
+
+  /** Caller must already hold the Payment row lock and have checked its scope. */
+  async cancelApprovedWithin(tx: Prisma.TransactionClient, context: AuditContext, paymentId: string, reason: string) {
+    const current = await tx.payment.findFirst({ where: { id: paymentId, companyId: context.auth.companyId }, select: { state: true } });
+    if (current?.state !== 'APPROVED') {
+      throw new ConflictException({
+        code: 'PAYMENT_NOT_APPROVED',
+        detail: 'Only an approved Payment can be cancelled.',
+      });
+    }
+    // Capture the exact approved revision while the Payment row is
+    // locked. Historical tax evidence must not reconstruct a revision
+    // from a caller-supplied timestamp after cancellation.
+    const prior = await tx.$queryRaw<{ updatedAtExact: string }[]>`
+      SELECT to_char(updated_at AT TIME ZONE 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAtExact"
+      FROM payments WHERE id=${paymentId}::uuid
+        AND company_id=${context.auth.companyId}::uuid AND state='APPROVED'
+    `;
+    if (prior.length !== 1 || !prior[0]?.updatedAtExact) {
+      throw new ConflictException({ code: 'PAYMENT_CANCELLATION_SOURCE_HOLD' });
+    }
+    if (await tx.paymentCheque.count({ where: { paymentId, state: { notIn: ['RETURNED', 'CANCELLED'] } } })) {
+      throw new ConflictException({ code: 'PAYMENT_LIVE_CHEQUE_EXISTS',
+        detail: 'This payment has an active or cleared cheque. Record the cheque as returned or cancelled instead.' });
+    }
+    if (await tx.ledgerEntry.count({ where: { companyId: context.auth.companyId, sourceId: paymentId, kind: { in: ['DEPOSIT_PAID', 'SUBCONTRACTOR_PAID'] }, journalId: { not: null } } })) {
+      throw new ConflictException({ code: 'PAYMENT_IN_LEDGER', detail: 'This payment is already in the accounts, so it cannot be cancelled here.' });
+    }
+    const now = new Date();
+    await tx.payment.update({
+      where: { id: paymentId },
+      data: {
+        state: 'CANCELLED',
+        cancelledByUserId: context.auth.userId,
+        cancelledAt: now,
+        cancellationReason: reason.trim(),
+      },
+    });
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'PAYMENT',
+        entityId: paymentId,
+        action: 'CANCEL',
+        oldValues: { state: 'APPROVED', updatedAtExact: prior[0].updatedAtExact },
+        newValues: { reason: reason.trim() },
+      },
+      tx,
+    );
+  }
+
+  private async assertNotFixed(tx: Prisma.TransactionClient, paymentId: string) {
+    if (await tx.supplierAdvance.count({ where: { paymentId } })) throw new ConflictException({ code: 'PAYMENT_IS_ADVANCE',
+      detail: 'This payment is a supplier deposit. Its amount is fixed and bills are deducted from Supplier Deposits.' });
+    if (await tx.paymentPlanInstalment.count({ where: { paymentId } })) throw new ConflictException({ code: 'PAYMENT_IS_INSTALMENT',
+      detail: 'This payment is an agreed instalment. Its amount and bill are fixed by the approved plan.' });
+  }
+
+  // Owner rule ACC10: this kind of deposit is deducted on the first settlement.
+  private async assertDepositDeducted(tx: Prisma.TransactionClient, payment: { id: string; companyId: string; projectId: string; supplierId: string | null }) {
+    if (!payment.supplierId) return;
+    const due = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT a.id FROM supplier_advances a JOIN payments p ON p.id=a.payment_id AND p.state='APPROVED'
+      WHERE a.company_id=${payment.companyId}::uuid AND a.project_id=${payment.projectId}::uuid AND a.supplier_id=${payment.supplierId}::uuid AND a.recovery='FIRST_BILL'
+        AND a.amount-a.refunded_amount>(SELECT coalesce(sum(x.allocated_amount),0) FROM supplier_payment_allocations x WHERE x.payment_id=p.id)
+        AND EXISTS(SELECT 1 FROM supplier_payment_allocations n WHERE n.payment_id=${payment.id}::uuid AND (a.purchase_order_id IS NULL OR EXISTS(
+          SELECT 1 FROM supplier_invoice_items i JOIN purchase_order_lines l ON l.id=i.purchase_order_line_id
+          WHERE i.supplier_invoice_id=n.supplier_invoice_id AND l.purchase_order_id=a.purchase_order_id)))
+      LIMIT 1`;
+    if (due.length) throw new ConflictException({ code: 'PAYMENT_DEPOSIT_NOT_DEDUCTED',
+      detail: 'This supplier still holds a deposit that must be deducted first. Deduct it in Supplier Deposits, then pay the rest.' });
+  }
+
+  // Owner rule ACC11.2: while an approved plan is live, its bill is paid by its agreed instalments.
+  private async assertPlanFollowed(tx: Prisma.TransactionClient, paymentId: string) {
+    if (await tx.supplierPaymentAllocation.count({ where: { paymentId, supplierInvoice: { paymentPlans: { some: { state: 'APPROVED' } } }, payment: { planInstalment: { is: null } } } })
+        || await tx.subcontractPaymentAllocation.count({ where: { paymentId, subcontractCertification: { paymentPlans: { some: { state: 'APPROVED' } } }, payment: { planInstalment: { is: null } } } })) {
+      throw new ConflictException({ code: 'PAYMENT_PLAN_APPLIES', detail: 'This bill or certificate has an approved instalment plan. Pay it from Instalment Plans, or close the plan first.' });
+    }
   }
 
   private async assertAllAllocationsValid(
@@ -1330,7 +1385,7 @@ export class PaymentService {
     }
   }
 
-  private async assertTargetCapacity(
+  async assertTargetCapacity(
     tx: Prisma.TransactionClient,
     payment: {
       id: string;
@@ -1804,7 +1859,7 @@ export class PaymentService {
       .digest('hex');
   }
 
-  private async ensureSequence(companyId: string) {
+  async ensureSequence(companyId: string) {
     await this.prisma.numberSequence.createMany({
       data: [
         {

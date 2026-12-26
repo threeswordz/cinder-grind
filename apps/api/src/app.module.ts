@@ -17,6 +17,8 @@ import { EquipmentModule } from './equipment/equipment.module';
 import { FinanceModule } from './finance/finance.module';
 import { ManagementModule } from './management/management.module';
 import { MasterDataModule } from './master-data/master-data.module';
+import { HrRequestModule } from './hr-requests/hr-request.module';
+import { PayrollModule } from './payroll/payroll.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProjectsModule } from './projects/projects.module';
 import { ProcurementModule } from './procurement/procurement.module';
@@ -38,6 +40,8 @@ import { WbsModule } from './wbs/wbs.module';
     SiteExecutionModule,
     EquipmentModule,
     FinanceModule,
+    HrRequestModule,
+    PayrollModule,
     CostControlModule,
     InventoryModule,
     ManagementModule,

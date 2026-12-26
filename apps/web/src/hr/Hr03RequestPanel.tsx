@@ -1,8 +1,9 @@
 import {useRef,useState} from 'react';
-import {useQuery} from '@tanstack/react-query';
+import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {Alert,Button,MenuItem,Paper,Stack,TextField,Typography} from '@mui/material';
 import type {CurrentUser} from '../api/auth';
 import {decideHr03,listHr03,submitHr03} from './hr03-request-api';
+import {HrLeaveYearPanel} from './HrLeaveYearPanel';
 import type {Hr03Command,Hr03Day,Hr03Decision,Hr03Row} from './hr03-request-api';
 
 type Language='en'|'th'|'zh-TW';
@@ -32,12 +33,14 @@ function ScopedPanel({user,scopeId,language}:Props){
  const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false),[success,setSuccess]=useState(false);
  const retry=useRef<(()=>Promise<unknown>)|null>(null);
  const lock=useRef(false);
+ const queries=useQueryClient();
  const query=useQuery({queryKey:['hr03-synthetic',user.id,user.companyId,scopeId,[...user.permissions].sort().join(','),[...user.roleCodes].sort().join(','),after??'',historyId??'',beforeVersion??0],
   queryFn:()=>listHr03(scopeId,historyId?{requestId:historyId,...(beforeVersion!==undefined?{beforeVersion}:{})}:after!==undefined?{after}:{}),retry:false,gcTime:0,refetchOnWindowFocus:true,refetchInterval:15000});
  const data=query.isError?undefined:query.data;
  const run=async(fn:()=>Promise<unknown>)=>{
   if(lock.current)return;lock.current=true;setBusy(true);setFailed(false);setSuccess(false);retry.current=fn;
-  try{await fn();retry.current=null;setDraft(null);setReview(null);setSuccess(true);await query.refetch();}
+  try{await fn();retry.current=null;setDraft(null);setReview(null);setSuccess(true);
+   await Promise.all([query.refetch(),queries.invalidateQueries({queryKey:['hr03-leave-year',user.id,user.companyId,scopeId]})]);}
   catch{setFailed(true);await query.refetch();}
   finally{lock.current=false;setBusy(false);}
  };
@@ -101,6 +104,8 @@ function ScopedPanel({user,scopeId,language}:Props){
    <TextField label={t.reason} multiline value={review.reason} disabled={busy||failed||!reviewStillAllowed} onChange={e=>setReview(old=>old?{...old,reason:e.target.value}:old)}/>
    <Stack direction="row" gap={1}>{(['APPROVE','REJECT','RETURN'] as const).map(action=><Button key={action} disabled={busy||failed||!reviewStillAllowed||review.reason.length>1000||(action!=='APPROVE'&&!review.reason.trim())} onClick={()=>decide(action)}>{action==='APPROVE'?t.approve:action==='REJECT'?t.reject:t.return}</Button>)}</Stack><Button disabled={busy} onClick={close}>{t.close}</Button>
   </Stack></Paper>}
+  {data.kind==='LEAVE'&&!data.canMake&&['hr.request.synthetic.review','hr.employment.view'].every(p=>user.permissions.includes(p))&&
+   <HrLeaveYearPanel user={user} scopeId={scopeId} employeeId={data.employeeId} language={language}/>}
   {!data.items.length&&<Typography>{t.empty}</Typography>}
   {data.items.map(row=><Paper key={row.revisionId} variant="outlined" sx={{p:2}} data-testid="hr03-request-revision" data-request-id={row.requestId} data-revision-id={row.revisionId} data-version={row.version}><Stack spacing={1}>
    <Typography>{row.operation} / v{row.version} / {row.state} / {row.current?'●':'○'}</Typography>

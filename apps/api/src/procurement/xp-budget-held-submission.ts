@@ -3,7 +3,7 @@
 // migrated disposable DB and the dedicated executor can enter the lane.
 import { ForbiddenException } from '@nestjs/common';
 import { CostControlService, sumCostControlDecimals } from '../cost-control/cost-control.service';
-import { validD02DecisionTransition, validD02PoDecisionScope, validD02PoRejectionTransition, validD02CoveredCertificationSubmission, validD06ReviewedBudgetRevision, validD04MappedCertificationDecision } from './xp-budget-decision-transition';
+import { validD02DecisionTransition, validD02PoDecisionScope, validD02PoRejectionTransition, validD02CoveredCertificationSubmission, validD06ReviewedBudgetRevision, validD04MappedCertificationDecision, validD04SubcontractRelease } from './xp-budget-decision-transition';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead, type XpAuthorityReadTransaction } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
@@ -13,9 +13,17 @@ import { readXpBudgetSources } from './xp-budget-source-reader';
 import { summarizeXpBudgetSources } from './xp-budget-source-totals';
 import { discoverXpBudgetProjectClosure } from './xp-budget-project-closure';
 import { openHeldBudgetWriterScope } from './xp-budget-writer-scope';
+import { readHeldSubcontractExposure, readHeldSubcontractRelease } from './xp-budget-subcontract-exposure';
 
 type SubmissionCommand = 'finance.client_invoice.submit' | 'finance.supplier_invoice.submit' | 'procurement.po.submit' | 'procurement.po.consolidated_submit' | 'subcontracts.certification.submit';
-type Command = SubmissionCommand | 'finance.supplier_invoice.reject' | 'procurement.po.approve' | 'procurement.po.cancel' | 'procurement.po.reject' | 'budget.revision.approve' | 'subcontracts.certification.approve' | 'subcontracts.certification.reject';
+type ReleaseCommand = 'subcontracts.certification.reverse' | 'subcontracts.variation.reverse' | 'subcontracts.agreement.cancel';
+// One fixture login per release, so no identity can perform another's action.
+const releases = {
+  'subcontracts.certification.reverse': {entityType:'SUBCONTRACT_CERTIFICATION',role:'xp_budget_certification_reverser'},
+  'subcontracts.variation.reverse': {entityType:'SUBCONTRACT_VARIATION',role:'xp_budget_variation_reverser'},
+  'subcontracts.agreement.cancel': {entityType:'SUBCONTRACT_AGREEMENT',role:'xp_budget_agreement_canceller'},
+} as const;
+type Command = SubmissionCommand | 'finance.supplier_invoice.reject' | 'procurement.po.approve' | 'procurement.po.cancel' | 'procurement.po.reject' | 'budget.revision.approve' | 'subcontracts.certification.approve' | 'subcontracts.certification.reject' | ReleaseCommand;
 type Discover = (scope: XpAuthorityReadTransaction) => Promise<readonly string[]>;
 type Effect<T> = (scope: XpAuthorityReadTransaction) => Promise<T>;
 function hold(): never {
@@ -83,6 +91,15 @@ export function withHeldXpBudgetCertificationDecision<T>(
    action==='APPROVE'?'subcontracts.certification.approve':'subcontracts.certification.reject',discover,decide,certificationId);
 }
 
+// Fixed, non-routed reversal/cancellation of an approved subcontract record.
+export function withHeldXpBudgetSubcontractRelease<T>(
+ prisma:PrismaService,access:ProjectAccessService,request:AuthenticatedUserContext,identity:string,
+ command:ReleaseCommand,targetId:string,discover:Discover,release:Effect<T>,
+) {
+ if(!Object.hasOwn(releases,command)||!targetId)hold();
+ return withHeldXpBudgetMutation(prisma,access,request,identity,command,discover,release,targetId);
+}
+
 // Bind the expected exchange to persisted assessed claim lines, not values
 // from the caller or a free-form amount. The canonical before-read separately
 // verifies reciprocal approval, mapped ceiling and all recognized obligations.
@@ -135,7 +152,8 @@ async function withHeldXpBudgetMutation<T>(
     const cancellation=command==='procurement.po.cancel';
     const amendment=command==='procurement.po.approve';
     const decision=rejection?'REJECTION':cancellation?'CANCELLATION':amendment?'AMENDMENT_APPROVAL':null;
-    const requiredRole=certificationDecision==='APPROVE'?'xp_budget_certification_approver':certificationDecision==='REJECT'?'xp_budget_certification_rejector':revisionApproval?'xp_budget_revision_approver':consolidatedSubmission?'xp_budget_consolidated_submitter':coveredCertification?'xp_budget_certification_submitter':poRejection?'xp_budget_po_rejector':rejection?'xp_budget_rejector':cancellation?'xp_budget_po_canceller':amendment?'xp_budget_po_amender':'xp_budget_executor';
+    const release=command in releases?releases[command as ReleaseCommand]:null;
+    const requiredRole=release?release.role:certificationDecision==='APPROVE'?'xp_budget_certification_approver':certificationDecision==='REJECT'?'xp_budget_certification_rejector':revisionApproval?'xp_budget_revision_approver':consolidatedSubmission?'xp_budget_consolidated_submitter':coveredCertification?'xp_budget_certification_submitter':poRejection?'xp_budget_po_rejector':rejection?'xp_budget_rejector':cancellation?'xp_budget_po_canceller':amendment?'xp_budget_po_amender':'xp_budget_executor';
     if (target.length !== 1 || !row || row.db !== 'erp_xp_budget_'+identity ||
       row.role !== requiredRole || row.session !== row.role || row.marker !== identity ||
       row.version !== '170011' || row.safe !== true ||
@@ -192,6 +210,33 @@ async function withHeldXpBudgetMutation<T>(
       }));
       return {snapshot,evidence};
     };
+    // Canonical report per locked Project, with subcontract exposure separated
+    // from every other source so neither can move under cover of the other.
+    const releaseView=async(projectId:string,orderIds:readonly string[],
+      exposure:Awaited<ReturnType<typeof readHeldSubcontractExposure>>)=>{
+      const report=await new CostControlService(prisma,access).readHeldBudgetCategoryExposure(tx,auth,projectId,orderIds);
+      const less=(total:typeof report.totals.revisedBudget,part:typeof total|undefined)=>part?sumCostControlDecimals([total,part.negated()]):total;
+      const other=report.dimensionBreakdown.map(r=>[r.wbs?.id??null,r.costCode?.id??null,r.revisedBudget.toFixed(),
+        less(r.actualCost.total,r.actualCost.subcontract).toFixed(),less(r.remainingCommitment.total,r.remainingCommitment.subcontract).toFixed()])
+        .filter(r=>r.slice(2).some(v=>v!=='0')).map(r=>JSON.stringify(r)).sort();
+      return {projectId,actual:report.totals.actualCost.subcontract?.toFixed()??'0',
+        remaining:report.totals.remainingCommitment.subcontract?.toFixed()??'0',otherExposure:JSON.stringify(other),
+        categories:[...exposure].map(([category,row])=>({category,actual:row.actual.toFixed(),remaining:row.remaining.toFixed()}))};
+    };
+    const readRelease=async()=>{
+      if(!release||!targetOrderId)return hold();
+      const snapshot=await readXpBudgetSources(scope,ids,checkScope),orderIds=snapshot.familyHeads.map(h=>h.orderId);
+      const rows=await Promise.all(ids.map(async projectId=>{
+        const expected=await readHeldSubcontractRelease(tx,auth.companyId,projectId,{entityType:release.entityType,id:targetOrderId});
+        return {view:await releaseView(projectId,orderIds,expected.categories),target:expected.target};
+      }));
+      const targets=rows.flatMap(r=>r.target?[{projectId:r.view.projectId,actual:r.target.actual.toFixed(),
+        released:r.target.released.toFixed(),restored:r.target.restored.toFixed()}]:[]);
+      const target=targets[0];
+      if(!target||targets.length!==1)return hold();
+      return {snapshot,views:rows.map(r=>r.view),target};
+    };
+    const releaseBefore=release?await readRelease():null;
     const before=(decision||coveredCertification||consolidatedSubmission||revisionApproval||certificationDecision)?await readReservations():null;
     const beforeReservationEvidence=before?.evidence??[];
     const certificationAllocation=certificationDecision&&targetOrderId?
@@ -218,7 +263,14 @@ async function withHeldXpBudgetMutation<T>(
       !validD06ReviewedBudgetRevision(before.snapshot,after.snapshot,before.evidence,after.evidence,targetOrderId)))hold();
     if(coveredCertification&&(!before||!after||JSON.stringify(before.snapshot)!==JSON.stringify(after.snapshot)||
       !validD02CoveredCertificationSubmission(before.evidence,after.evidence)))hold();
-    return { result, budgetEvidence: receipt.evidence, beforeReservationEvidence, reservationEvidence, transactionId: receipt.transactionId,
+    if(release){
+      if(!releaseBefore||!after||JSON.stringify(releaseBefore.snapshot)!==JSON.stringify(after.snapshot))hold();
+      const orderIds=after.snapshot.familyHeads.map(h=>h.orderId);
+      const views=await Promise.all(ids.map(async projectId=>
+        releaseView(projectId,orderIds,await readHeldSubcontractExposure(tx,auth.companyId,projectId))));
+      if(!validD04SubcontractRelease(releaseBefore.views,views,releaseBefore.target))hold();
+    }
+    return { result, subcontractRelease: releaseBefore?.target ?? null, budgetEvidence: receipt.evidence, beforeReservationEvidence, reservationEvidence, transactionId: receipt.transactionId,
       writerFenceOpened: true as const, completeBudgetAvailability: false as const, runtimeAdmission: false as const };
   });
 }

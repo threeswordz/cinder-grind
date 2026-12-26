@@ -8,6 +8,10 @@ datasource db {
 }
 
 model Company {
+  hrDeadlines HrDeadline[]
+  payrollSettings HrPayrollSetting[]
+  payrollRuns HrPayrollRun[]
+  bankReconciliations BankReconciliation[]
   xpAuthorityEpoch XpCompanyAuthorityEpoch?
   hrAttendanceBatches HrAttendanceBatch[]
   glDrafts GlJournalDraft[]
@@ -97,6 +101,10 @@ model Company {
   payments Payment[]
   financeActionReplays FinanceActionReplay[]
   retentionLedgerEntries RetentionLedgerEntry[]
+  ledgerEntryRules LedgerEntryRule[]
+  ledgerEntryBatches LedgerEntryBatch[]
+  ledgerBookRequests LedgerBookRequest[]
+  ledgerEntries LedgerEntry[]
   @@map("companies")
 }
 
@@ -127,6 +135,7 @@ model Customer {
 }
 
 model Supplier {
+  advances SupplierAdvance[]
   xpDeliveryRoots XpDeliveryRoot[]
   receivingDeliveries ReceivingDelivery[]
   id                 String   @id @default(uuid()) @db.Uuid
@@ -235,12 +244,16 @@ model Material {
 }
 
 model Employee {
+  hrDeadlines HrDeadline[]
   hrAttendanceLines HrAttendanceLine[]
   hrWorkRequests HrWorkRequest[]
   requestedMaterialRequests MaterialRequest[] @relation("MaterialRequestRequester")
   receivedMaterialRequestReceipts MaterialRequestReceipt[] @relation("MaterialRequestRecipient")
   issuedMaterialRequestReceipts MaterialRequestReceipt[] @relation("MaterialRequestIssuer")
   hrEmployment HrEmployment?
+  hrPayProfiles HrPayProfile[]
+  hrPayrollLines HrPayrollLine[]
+  hrPayrollPayments HrPayrollPayment[]
   hrPayrollAllowanceSources HrPayrollAllowanceSource[]
   hrPrivateRevisions HrPrivateRevision[]
   hrDocumentAttachments HrDocumentAttachment[]
@@ -269,6 +282,30 @@ model Employee {
 }
 
 model User {
+  hrDeadlinesMade HrDeadline[] @relation("HrDeadlineMaker")
+  hrDeadlinesClosed HrDeadline[] @relation("HrDeadlineCloser")
+  claimedReimbursements EmployeeReimbursement[] @relation("ReimbursementClaimant")
+  reviewedReimbursements EmployeeReimbursement[] @relation("ReimbursementReviewer")
+  approvedReimbursements EmployeeReimbursement[] @relation("ReimbursementApprover")
+  reimbursementEvents EmployeeReimbursementEvent[] @relation("ReimbursementActor")
+  preparedPaymentPlans PaymentPlan[] @relation("PlanPreparer")
+  confirmedPaymentPlans PaymentPlan[] @relation("PlanConfirmer")
+  recordedPaymentPlans PaymentPlan[] @relation("PlanRecorder")
+  approvedPaymentPlans PaymentPlan[] @relation("PlanApprover")
+  paymentPlanEvents PaymentPlanEvent[] @relation("PlanActor")
+  requestedAdvances SupplierAdvance[] @relation("AdvanceRequester")
+  madePayProfiles HrPayProfile[] @relation("PayProfileMaker")
+  approvedPayProfiles HrPayProfile[] @relation("PayProfileApprover")
+  acknowledgedPayProfiles HrPayProfile[] @relation("PayProfileAcknowledger")
+  madePayrollSettings HrPayrollSetting[] @relation("PayrollSettingMaker")
+  approvedPayrollSettings HrPayrollSetting[] @relation("PayrollSettingApprover")
+  payrollEvents HrPayrollEvent[] @relation("PayrollActor")
+  preparedBankReconciliations BankReconciliation[] @relation("BankPreparer")
+  checkedBankReconciliations BankReconciliation[] @relation("BankChecker")
+  bankReconciliationEvents BankReconciliationEvent[] @relation("BankActor")
+  bankLatePayments BankLatePayment[]
+  confirmedAdvances SupplierAdvance[] @relation("AdvanceConfirmer")
+  advanceEvents SupplierAdvanceEvent[] @relation("AdvanceActor")
   billingConfirmations ClientBillingConfirmation[] @relation("ClientBillingConfirmer")
   billingIssuances ClientBillingIssuance[] @relation("ClientBillingIssuer")
   xpDispatchEvents XpPoDispatchEvent[] @relation("XpDispatchActor")
@@ -420,6 +457,13 @@ model User {
   approvedClientInvoices     ClientInvoice[] @relation("ClientInvoiceApprover")
   rejectedClientInvoices     ClientInvoice[] @relation("ClientInvoiceRejector")
   createdPayments            Payment[] @relation("PaymentCreator")
+  preparedCheques PaymentCheque[] @relation("ChequePreparer")
+  chequeEvents PaymentChequeEvent[] @relation("ChequeEventActor")
+  pettyCashFunds PettyCashFund[] @relation("PettyCashCustodian")
+  pettyCashRequests PettyCashRequest[] @relation("PettyCashRequester")
+  pettyCashReviews PettyCashRequest[] @relation("PettyCashReviewer")
+  pettyCashApprovals PettyCashRequest[] @relation("PettyCashApprover")
+  pettyCashEvents PettyCashEvent[] @relation("PettyCashActor")
   submittedPayments          Payment[] @relation("PaymentSubmitter")
   approvedPayments           Payment[] @relation("PaymentApprover")
   rejectedPayments           Payment[] @relation("PaymentRejector")
@@ -427,6 +471,12 @@ model User {
   financeActionReplays        FinanceActionReplay[]
   recordedRetentionLedgerEntries RetentionLedgerEntry[] @relation("RetentionLedgerRecorder")
   hrActualOvertimeEvidence HrActualOvertimeEvidence[] @relation("HrActualOvertimeActor")
+  ledgerRulesPrepared LedgerEntryRule[] @relation("LedgerRulePreparer")
+  ledgerRulesDecided LedgerEntryRule[] @relation("LedgerRuleDecider")
+  ledgerBatchesPrepared LedgerEntryBatch[] @relation("LedgerBatchPreparer")
+  ledgerBatchesDecided LedgerEntryBatch[] @relation("LedgerBatchDecider")
+  ledgerBooksPrepared LedgerBookRequest[] @relation("LedgerBookPreparer")
+  ledgerBooksDecided LedgerBookRequest[] @relation("LedgerBookDecider")
   @@unique([companyId, email])
   @@unique([companyId, id])
   @@index([companyId, isActive])
@@ -715,6 +765,11 @@ model SystemSetting {
 
 
 model Project {
+  reimbursements EmployeeReimbursement[]
+  paymentPlans PaymentPlan[]
+  supplierAdvances SupplierAdvance[]
+  pettyCashFunds PettyCashFund[]
+  pettyCashRequests PettyCashRequest[]
   xpAllocationLines PurchaseOrderLine[] @relation("XpAllocationProject")
   attendanceSendingAssignments HrAttendanceAllocation[] @relation("AttendanceSendingProject")
   attendanceReceivingAssignments HrAttendanceAllocation[] @relation("AttendanceReceivingProject")
@@ -791,6 +846,7 @@ model Project {
   clientInvoices ClientInvoice[]
   payments Payment[]
   retentionLedgerEntries RetentionLedgerEntry[]
+  ledgerEntries LedgerEntry[]
   @@unique([companyId, projectCode])
   @@unique([companyId, id])
   @@index([companyId, isActive])
@@ -1229,6 +1285,7 @@ model Document {
   uploadedBy   User         @relation("DocumentUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
   links        DocumentLink[]
   hrDocumentAttachment HrDocumentAttachment?
+  pettyCashFile PettyCashFile?
 
   @@unique([companyId, id])
   @@index([companyId, isActive, uploadedAt])
@@ -1714,6 +1771,7 @@ model SubcontractCertification {
   rejectedBy      User? @relation("CertificationRejector", fields: [companyId, rejectedByUserId], references: [companyId, id], onDelete: Restrict, map: "subcontract_certifications_rejector_fkey")
   reversedBy      User? @relation("CertificationReverser", fields: [companyId, reversedByUserId], references: [companyId, id], onDelete: Restrict, map: "subcontract_certifications_reverser_fkey")
   paymentAllocations SubcontractPaymentAllocation[]
+  paymentPlans PaymentPlan[]
   retentionLedgerEntries RetentionLedgerEntry[]
 
   @@unique([companyId, certificationNumber])
@@ -2720,6 +2778,7 @@ model QuotationAward {
 }
 
 model PurchaseOrder {
+  supplierAdvances SupplierAdvance[]
   xpDispatchEvents XpPoDispatchEvent[]
   xpOperations XpPoOperation[]
   xpDeliveryRoots XpDeliveryRoot[]
@@ -2896,6 +2955,8 @@ model SubcontractActionReplay {
 
 
 model SupplierInvoice {
+  paymentPlans PaymentPlan[]
+  advanceEvents SupplierAdvanceEvent[]
   id                    String    @id @default(uuid()) @db.Uuid
   companyId             String    @map("company_id") @db.Uuid
   projectId             String    @map("project_id") @db.Uuid
@@ -3039,6 +3100,11 @@ model ClientInvoiceItem {
 
 
 model Payment {
+  planInstalment PaymentPlanInstalment?
+  supplierAdvance SupplierAdvance?
+  bankMatch BankStatementMatch?
+  bankLatePayment BankLatePayment?
+  advanceEvents SupplierAdvanceEvent[]
   id                 String    @id @default(uuid()) @db.Uuid
   companyId          String    @map("company_id") @db.Uuid
   projectId          String    @map("project_id") @db.Uuid
@@ -3085,6 +3151,7 @@ model Payment {
   supplierAllocations    SupplierPaymentAllocation[]
   clientAllocations      ClientReceiptAllocation[]
   subcontractAllocations SubcontractPaymentAllocation[]
+  cheques PaymentCheque[]
 
   @@unique([companyId, paymentNumber])
   @@unique([companyId, createdByUserId, createKey], map: "payments_creator_create_key_key")
@@ -3094,6 +3161,487 @@ model Payment {
   @@index([companyId, customerId, paymentDate])
   @@index([companyId, subcontractorId, paymentDate])
   @@map("payments")
+}
+
+// ACC06/ACC08: one physical cheque for one approved outbound Payment.
+model PaymentCheque {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  paymentId String @map("payment_id") @db.Uuid
+  bankName String @map("bank_name") @db.VarChar(120)
+  accountNumber String @map("account_number") @db.VarChar(30)
+  chequeNumber String @map("cheque_number") @db.VarChar(20)
+  chequeDate DateTime @map("cheque_date") @db.Date
+  payeeName String @map("payee_name") @db.VarChar(200)
+  amount Decimal @db.Decimal(18, 2)
+  currencyCode String @map("currency_code") @db.VarChar(3)
+  state String @default("PREPARED") @db.VarChar(20)
+  version Int @default(1)
+  recipientName String? @map("recipient_name") @db.VarChar(200)
+  deliveredOn DateTime? @map("delivered_on") @db.Date
+  clearedOn DateTime? @map("cleared_on") @db.Date
+  closeReason String? @map("close_reason") @db.Text
+  replacesChequeId String? @unique @map("replaces_cheque_id") @db.Uuid
+  preparedByUserId String @map("prepared_by_user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  payment Payment @relation(fields: [companyId, projectId, paymentId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  preparedBy User @relation("ChequePreparer", fields: [companyId, preparedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  replaces PaymentCheque? @relation("ChequeReissue", fields: [companyId, projectId, replacesChequeId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  replacedBy PaymentCheque[] @relation("ChequeReissue")
+  events PaymentChequeEvent[]
+  @@unique([companyId, projectId, id])
+  @@unique([companyId, bankName, accountNumber, chequeNumber])
+  @@index([companyId, projectId, state, id])
+  @@index([paymentId])
+  @@map("payment_cheques")
+}
+
+model PaymentChequeEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  chequeId String @map("cheque_id") @db.Uuid
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  version Int
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  note String? @db.Text
+  evidence Json
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  cheque PaymentCheque @relation(fields: [companyId, projectId, chequeId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("ChequeEventActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, actorUserId, requestKey])
+  @@unique([chequeId, version])
+  @@map("payment_cheque_events")
+}
+
+// ACC05.1: money an employee spent for the Company, paid back after approval.
+model EmployeeReimbursement {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  claimantUserId String @map("claimant_user_id") @db.Uuid
+  amount Decimal @db.Decimal(18, 2)
+  spentOn DateTime @map("spent_on") @db.Date
+  description String @db.Text
+  advanceReason String @map("advance_reason") @db.Text
+  receiptChecksum String @map("receipt_checksum") @db.VarChar(64)
+  needsReview Boolean @map("needs_review")
+  state String @default("SUBMITTED") @db.VarChar(20)
+  version Int @default(1)
+  reviewedByUserId String? @map("reviewed_by_user_id") @db.Uuid
+  approvedByUserId String? @map("approved_by_user_id") @db.Uuid
+  paymentMethod String? @map("payment_method") @db.VarChar(10)
+  paidOn DateTime? @map("paid_on") @db.Date
+  paymentReference String? @map("payment_reference") @db.VarChar(200)
+  closeReason String? @map("close_reason") @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  project Project @relation(fields: [companyId, projectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  claimant User @relation("ReimbursementClaimant", fields: [companyId, claimantUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  reviewedBy User? @relation("ReimbursementReviewer", fields: [companyId, reviewedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy User? @relation("ReimbursementApprover", fields: [companyId, approvedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  events EmployeeReimbursementEvent[]
+  @@unique([companyId, projectId, id])
+  @@index([companyId, claimantUserId])
+  @@index([companyId, receiptChecksum])
+  @@map("employee_reimbursements")
+}
+
+model EmployeeReimbursementEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  reimbursementId String @map("reimbursement_id") @db.Uuid
+  version Int
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  note String? @db.Text
+  evidence Json
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  reimbursement EmployeeReimbursement @relation(fields: [companyId, projectId, reimbursementId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("ReimbursementActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  bankMatch BankStatementReimbursement?
+  @@unique([companyId, actorUserId, requestKey])
+  @@unique([reimbursementId, version])
+  @@map("employee_reimbursement_events")
+}
+
+// ACC11.2: an agreed plan splits one supplier bill into ordinary Payments.
+model PaymentPlan {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  // Exactly one: a supplier bill or a subcontractor certificate.
+  supplierInvoiceId String? @map("supplier_invoice_id") @db.Uuid
+  certificationId String? @map("certification_id") @db.Uuid
+  amount Decimal @db.Decimal(18, 2)
+  conditions String @db.Text
+  state String @default("PREPARED") @db.VarChar(20)
+  version Int @default(1)
+  preparedByUserId String @map("prepared_by_user_id") @db.Uuid
+  confirmedByUserId String? @map("confirmed_by_user_id") @db.Uuid
+  recordedByUserId String? @map("recorded_by_user_id") @db.Uuid
+  approvedByUserId String? @map("approved_by_user_id") @db.Uuid
+  closeReason String? @map("close_reason") @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  project Project @relation(fields: [companyId, projectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  supplierInvoice SupplierInvoice? @relation(fields: [companyId, projectId, supplierInvoiceId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  certification SubcontractCertification? @relation(fields: [certificationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  preparedBy User @relation("PlanPreparer", fields: [companyId, preparedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  confirmedBy User? @relation("PlanConfirmer", fields: [companyId, confirmedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy User? @relation("PlanRecorder", fields: [companyId, recordedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy User? @relation("PlanApprover", fields: [companyId, approvedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  instalments PaymentPlanInstalment[]
+  events PaymentPlanEvent[]
+  @@unique([companyId, projectId, id])
+  @@index([supplierInvoiceId])
+  @@index([certificationId])
+  @@map("payment_plans")
+}
+
+model PaymentPlanInstalment {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  planId String @map("plan_id") @db.Uuid
+  number Int
+  amount Decimal @db.Decimal(18, 2)
+  dueDate DateTime @map("due_date") @db.Date
+  paymentId String? @unique @map("payment_id") @db.Uuid
+  plan PaymentPlan @relation(fields: [companyId, projectId, planId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  payment Payment? @relation(fields: [companyId, projectId, paymentId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([planId, number])
+  @@unique([companyId, projectId, paymentId])
+  @@map("payment_plan_instalments")
+}
+
+model PaymentPlanEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  planId String @map("plan_id") @db.Uuid
+  version Int
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  note String? @db.Text
+  evidence Json
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  plan PaymentPlan @relation(fields: [companyId, projectId, planId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("PlanActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, actorUserId, requestKey])
+  @@unique([planId, version])
+  @@map("payment_plan_events")
+}
+
+// ACC10: a supplier deposit is one ordinary Payment that later settles bills.
+model SupplierAdvance {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  supplierId String @map("supplier_id") @db.Uuid
+  purchaseOrderId String? @map("purchase_order_id") @db.Uuid
+  amount Decimal @db.Decimal(18, 2)
+  currencyCode String @map("currency_code") @db.VarChar(3)
+  reason String @db.Text
+  recovery String @db.VarChar(20)
+  recoveryTerms String @map("recovery_terms") @db.Text
+  state String @default("REQUESTED") @db.VarChar(20)
+  version Int @default(1)
+  requestedByUserId String @map("requested_by_user_id") @db.Uuid
+  confirmedByUserId String? @map("confirmed_by_user_id") @db.Uuid
+  paymentId String? @unique @map("payment_id") @db.Uuid
+  refundDueReason String? @map("refund_due_reason") @db.Text
+  refundedAmount Decimal @default(0) @map("refunded_amount") @db.Decimal(18, 2)
+  closeReason String? @map("close_reason") @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  project Project @relation(fields: [companyId, projectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  supplier Supplier @relation(fields: [companyId, supplierId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  payment Payment? @relation(fields: [companyId, projectId, paymentId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy User @relation("AdvanceRequester", fields: [companyId, requestedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  confirmedBy User? @relation("AdvanceConfirmer", fields: [companyId, confirmedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  events SupplierAdvanceEvent[]
+  @@unique([companyId, projectId, id])
+  @@unique([companyId, projectId, paymentId])
+  @@index([companyId, supplierId])
+  @@map("supplier_advances")
+}
+
+model SupplierAdvanceEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  advanceId String @map("advance_id") @db.Uuid
+  version Int
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  amount Decimal? @db.Decimal(18, 2)
+  paymentId String? @map("payment_id") @db.Uuid
+  supplierInvoiceId String? @map("supplier_invoice_id") @db.Uuid
+  occurredOn DateTime? @map("occurred_on") @db.Date
+  note String? @db.Text
+  evidence Json
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  advance SupplierAdvance @relation(fields: [companyId, projectId, advanceId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  payment Payment? @relation(fields: [companyId, projectId, paymentId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  supplierInvoice SupplierInvoice? @relation(fields: [companyId, projectId, supplierInvoiceId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("AdvanceActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, actorUserId, requestKey])
+  @@unique([advanceId, version])
+  @@index([paymentId, supplierInvoiceId])
+  @@map("supplier_advance_events")
+}
+
+// NANCY-06, PM-CASH-01, SS15 and ACC07: one custodian holds each fund.
+// ACC12: one month of one company bank account; prepared, then checked by someone else.
+model BankReconciliation {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  bankName String @map("bank_name") @db.VarChar(120)
+  accountNumber String @map("account_number") @db.VarChar(30)
+  month DateTime @db.Date
+  openingBalance Decimal @map("opening_balance") @db.Decimal(18, 2)
+  closingBalance Decimal @map("closing_balance") @db.Decimal(18, 2)
+  state String @default("DRAFT") @db.VarChar(20)
+  version Int @default(1)
+  preparedByUserId String @map("prepared_by_user_id") @db.Uuid
+  checkedByUserId String? @map("checked_by_user_id") @db.Uuid
+  checkedAt DateTime? @map("checked_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  preparedBy User @relation("BankPreparer", fields: [companyId, preparedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  checkedBy User? @relation("BankChecker", fields: [companyId, checkedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  lines BankStatementLine[]
+  events BankReconciliationEvent[]
+  @@unique([companyId, id])
+  @@index([companyId, month])
+  @@map("bank_reconciliations")
+}
+
+model BankStatementLine {
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  occurredOn DateTime @map("occurred_on") @db.Date
+  direction String @db.VarChar(20)
+  amount Decimal @db.Decimal(18, 2)
+  reference String? @db.VarChar(200)
+  description String? @db.Text
+  explanation String? @db.Text
+  reconciliation BankReconciliation @relation(fields: [companyId, reconciliationId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  matches BankStatementMatch[]
+  reimbursements BankStatementReimbursement[]
+  salaries BankStatementSalary[]
+  cash BankStatementCash[]
+  latePayments BankLatePayment[]
+  @@id([reconciliationId, lineNumber])
+  @@unique([companyId, reconciliationId, lineNumber])
+  @@map("bank_statement_lines")
+}
+
+model BankStatementMatch {
+  paymentId String @id @map("payment_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  payment Payment @relation(fields: [companyId, projectId, paymentId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, projectId, paymentId])
+  @@index([reconciliationId, lineNumber])
+  @@map("bank_statement_matches")
+}
+
+model BankStatementReimbursement {
+  eventId String @id @map("event_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  event EmployeeReimbursementEvent @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_statement_reimbursements_line_fkey")
+  @@index([reconciliationId, lineNumber])
+  @@map("bank_statement_reimbursements")
+}
+
+// One bank transfer of salaries, named by its first recorded payment. Only the total is kept here.
+model BankStatementSalary {
+  paymentId String @id @map("payment_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  amount Decimal @db.Decimal(18, 2)
+  payment HrPayrollPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_statement_salaries_line_fkey")
+  @@index([reconciliationId, lineNumber])
+  @@map("bank_statement_salaries")
+}
+
+// Cash drawn for the main fund, or surplus cash paid into the bank.
+model BankStatementCash {
+  eventId String @id @map("event_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  event PettyCashEvent @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_statement_cash_line_fkey")
+  @@index([reconciliationId, lineNumber])
+  @@map("bank_statement_cash")
+}
+
+// A payment recorded in a later month for money already explained on a checked statement.
+model BankLatePayment {
+  paymentId String @id @map("payment_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  note String @db.Text
+  linkedByUserId String @map("linked_by_user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_late_payments_line_fkey")
+  linkedBy User @relation(fields: [companyId, linkedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([reconciliationId, lineNumber])
+  @@map("bank_late_payments")
+}
+
+model BankReconciliationEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  version Int
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  note String? @db.Text
+  snapshot Json
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  reconciliation BankReconciliation @relation(fields: [companyId, reconciliationId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("BankActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, actorUserId, requestKey])
+  @@unique([reconciliationId, version])
+  @@map("bank_reconciliation_events")
+}
+
+model PettyCashFund {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  kind String @db.VarChar(10)
+  projectId String? @map("project_id") @db.Uuid
+  custodianUserId String @map("custodian_user_id") @db.Uuid
+  limitAmount Decimal? @map("limit_amount") @db.Decimal(18, 2)
+  balance Decimal @default(0) @db.Decimal(18, 2)
+  version Int @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  project Project? @relation(fields: [companyId, projectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  custodian User @relation("PettyCashCustodian", fields: [companyId, custodianUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  requests PettyCashRequest[]
+  events PettyCashEvent[]
+  @@unique([companyId, id])
+  @@map("petty_cash_funds")
+}
+
+model PettyCashRequest {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  fundId String @map("fund_id") @db.Uuid
+  kind String @db.VarChar(10)
+  projectId String? @map("project_id") @db.Uuid
+  amount Decimal @db.Decimal(18, 2)
+  description String @db.Text
+  needsReview Boolean @map("needs_review")
+  state String @default("SUBMITTED") @db.VarChar(20)
+  version Int @default(1)
+  requestedByUserId String @map("requested_by_user_id") @db.Uuid
+  reviewedByUserId String? @map("reviewed_by_user_id") @db.Uuid
+  approvedByUserId String? @map("approved_by_user_id") @db.Uuid
+  approvedAt DateTime? @map("approved_at") @db.Timestamptz(6)
+  settledAmount Decimal? @map("settled_amount") @db.Decimal(18, 2)
+  settledOn DateTime? @map("settled_on") @db.Date
+  recipientName String? @map("recipient_name") @db.VarChar(200)
+  receiptMissingReason String? @map("receipt_missing_reason") @db.Text
+  closeReason String? @map("close_reason") @db.Text
+  topUpId String? @map("top_up_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  fund PettyCashFund @relation(fields: [companyId, fundId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  project Project? @relation(fields: [companyId, projectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy User @relation("PettyCashRequester", fields: [companyId, requestedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  reviewedBy User? @relation("PettyCashReviewer", fields: [companyId, reviewedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy User? @relation("PettyCashApprover", fields: [companyId, approvedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  topUp PettyCashRequest? @relation("PettyCashTopUp", fields: [fundId, topUpId], references: [fundId, id], onDelete: Restrict, onUpdate: Restrict)
+  coveredExpenses PettyCashRequest[] @relation("PettyCashTopUp")
+  events PettyCashEvent[]
+  transfer PettyCashEvent? @relation("PettyCashTransfer")
+  files PettyCashFile[]
+  @@unique([companyId, id])
+  @@unique([fundId, id])
+  @@index([companyId, state, id])
+  @@index([fundId, createdAt])
+  @@map("petty_cash_requests")
+}
+
+model PettyCashEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  fundId String @map("fund_id") @db.Uuid
+  fundVersion Int @map("fund_version")
+  requestId String? @map("request_id") @db.Uuid
+  requestVersion Int? @map("request_version")
+  // The main fund pays for this received top-up of another fund.
+  transferRequestId String? @map("transfer_request_id") @db.Uuid
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  cashDelta Decimal @map("cash_delta") @db.Decimal(18, 2)
+  balanceAfter Decimal @map("balance_after") @db.Decimal(18, 2)
+  note String? @db.Text
+  evidence Json
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  fund PettyCashFund @relation(fields: [companyId, fundId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  request PettyCashRequest? @relation(fields: [fundId, requestId], references: [fundId, id], onDelete: Restrict, onUpdate: Restrict)
+  transferRequest PettyCashRequest? @relation("PettyCashTransfer", fields: [companyId, transferRequestId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("PettyCashActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  bankMatch BankStatementCash?
+  @@unique([companyId, actorUserId, requestKey])
+  @@unique([fundId, fundVersion])
+  @@unique([requestId, requestVersion])
+  @@unique([companyId, transferRequestId])
+  @@map("petty_cash_events")
+}
+
+// Evidence for main-fund claims without a Project; never a generic document link.
+model PettyCashFile {
+  documentId String @id @map("document_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  requestId String @map("request_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  document Document @relation(fields: [companyId, documentId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  request PettyCashRequest @relation(fields: [companyId, requestId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, documentId])
+  @@index([companyId, requestId])
+  @@map("petty_cash_files")
 }
 
 model SupplierPaymentAllocation {
@@ -3507,6 +4055,122 @@ model HrPayrollAllowanceSource {
   @@unique([companyId, employeeId, earnedMonth, version], map: "hr_allowance_month_version_key")
   @@index([companyId, employeeId, scheduledPayDate], map: "hr_allowance_pay_date_idx")
   @@map("hr_payroll_allowance_sources")
+}
+
+// KOH-05/08: private pay data is encrypted; states and dates stay readable.
+model HrPayProfile {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  version Int
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  state String @default("SUBMITTED") @db.VarChar(20)
+  ciphertext String @db.Text
+  makerUserId String @map("maker_user_id") @db.Uuid
+  approvedByUserId String? @map("approved_by_user_id") @db.Uuid
+  acknowledgedByUserId String? @map("acknowledged_by_user_id") @db.Uuid
+  closeReason String? @map("close_reason") @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  maker User @relation("PayProfileMaker", fields: [makerUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy User? @relation("PayProfileApprover", fields: [approvedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  acknowledgedBy User? @relation("PayProfileAcknowledger", fields: [acknowledgedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([employeeId, version])
+  @@index([companyId, state])
+  @@map("hr_pay_profiles")
+}
+
+model HrPayrollSetting {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  version Int
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  accountantReference String @map("accountant_reference") @db.VarChar(500)
+  values Json
+  state String @default("SUBMITTED") @db.VarChar(20)
+  makerUserId String @map("maker_user_id") @db.Uuid
+  approvedByUserId String? @map("approved_by_user_id") @db.Uuid
+  closeReason String? @map("close_reason") @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  maker User @relation("PayrollSettingMaker", fields: [makerUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy User? @relation("PayrollSettingApprover", fields: [approvedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, version])
+  @@map("hr_payroll_settings")
+}
+
+model HrPayrollRun {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  periodStart DateTime @map("period_start") @db.Date
+  periodEnd DateTime @map("period_end") @db.Date
+  payDate DateTime @map("pay_date") @db.Date
+  state String @default("DRAFT") @db.VarChar(20)
+  version Int @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lines HrPayrollLine[]
+  payments HrPayrollPayment[]
+  events HrPayrollEvent[]
+  @@unique([companyId, id])
+  @@unique([companyId, periodStart])
+  @@map("hr_payroll_runs")
+}
+
+// Append-only: each save adds the next version of one person's line.
+model HrPayrollLine {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  runId String @map("run_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  version Int
+  runVersion Int @map("run_version")
+  ciphertext String @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  run HrPayrollRun @relation(fields: [companyId, runId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([runId, employeeId, version])
+  @@map("hr_payroll_lines")
+}
+
+model HrPayrollPayment {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  runId String @map("run_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  version Int
+  runVersion Int @map("run_version")
+  paidOn DateTime @map("paid_on") @db.Date
+  ciphertext String @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  run HrPayrollRun @relation(fields: [companyId, runId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  bankMatch BankStatementSalary?
+  @@unique([runId, employeeId, version])
+  @@map("hr_payroll_payments")
+}
+
+model HrPayrollEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  runId String @map("run_id") @db.Uuid
+  version Int
+  actorUserId String @map("actor_user_id") @db.Uuid
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  note String? @db.Text
+  // Nancy preparing and approving while HR is on leave.
+  substituteFrom DateTime? @map("substitute_from") @db.Date
+  substituteThrough DateTime? @map("substitute_through") @db.Date
+  lineIds Json? @map("line_ids")
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  run HrPayrollRun @relation(fields: [companyId, runId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("PayrollActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([runId, version])
+  @@map("hr_payroll_events")
 }
 
 model HrPrivateRevision {
@@ -4727,6 +5391,8 @@ model GlAccount {
   isActive Boolean @default(true) @map("is_active")
   company Company @relation(fields:[companyId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   lines GlJournalLine[]
+  ledgerDebitRules LedgerEntryRule[] @relation("LedgerDebit")
+  ledgerCreditRules LedgerEntryRule[] @relation("LedgerCredit")
   @@unique([companyId,id])
   @@unique([companyId,code])
   @@map("gl_accounts")
@@ -4741,6 +5407,8 @@ model GlPeriod {
   company Company @relation(fields:[companyId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   journals GlJournal[]
   drafts GlJournalDraft[]
+  ledgerEntryBatches LedgerEntryBatch[]
+  ledgerBookRequests LedgerBookRequest[]
   @@unique([companyId,id])
   @@unique([companyId,startDate])
   @@map("gl_periods")
@@ -4783,6 +5451,7 @@ model GlJournal {
   reversal GlJournal? @relation("GlJournalReversal")
   draft GlJournalDraft? @relation(fields:[companyId,draftRevisionId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"gl_journals_draft_fkey")
   lines GlJournalLine[]
+  ledgerEntry LedgerEntry?
   @@unique([companyId,id])
   @@unique([companyId,sourceEventKey])
   @@unique([companyId,reversesJournalId])
@@ -5140,4 +5809,121 @@ model ClientBillingIssuance {
   @@unique([companyId,projectId,clientInvoiceId],map:"client_billing_issuance_invoice_key")
   @@unique([companyId,issuedByUserId,requestKey],map:"client_billing_issuance_request_key")
   @@map("client_billing_issuances")
+}
+
+// Two people agree which accounts one kind of finance movement uses, from a date.
+model LedgerEntryRule {
+  id String @id @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  kind String @db.VarChar(30)
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  debitAccountId String @map("debit_account_id") @db.Uuid
+  creditAccountId String @map("credit_account_id") @db.Uuid
+  reference String @db.VarChar(200)
+  state String @default("PREPARED") @db.VarChar(10)
+  preparedByUserId String @map("prepared_by_user_id") @db.Uuid
+  decidedByUserId String? @map("decided_by_user_id") @db.Uuid
+  decidedAt DateTime? @map("decided_at") @db.Timestamptz(6)
+  reason String? @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  debitAccount GlAccount @relation("LedgerDebit", fields: [companyId, debitAccountId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  creditAccount GlAccount @relation("LedgerCredit", fields: [companyId, creditAccountId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  preparedBy User @relation("LedgerRulePreparer", fields: [companyId, preparedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy User? @relation("LedgerRuleDecider", fields: [companyId, decidedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  entries LedgerEntry[]
+  @@unique([companyId, id])
+  @@index([companyId, kind, effectiveFrom])
+  @@map("ledger_entry_rules")
+}
+
+// Movements of one accounting period, prepared by one person and posted by another.
+model LedgerEntryBatch {
+  id String @id @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  periodId String @map("period_id") @db.Uuid
+  state String @default("PREPARED") @db.VarChar(10)
+  digest String @db.VarChar(64)
+  preparedByUserId String @map("prepared_by_user_id") @db.Uuid
+  decidedByUserId String? @map("decided_by_user_id") @db.Uuid
+  decidedAt DateTime? @map("decided_at") @db.Timestamptz(6)
+  reason String? @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  period GlPeriod @relation(fields: [companyId, periodId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  preparedBy User @relation("LedgerBatchPreparer", fields: [companyId, preparedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy User? @relation("LedgerBatchDecider", fields: [companyId, decidedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  entries LedgerEntry[]
+  @@unique([companyId, id])
+  @@index([companyId, periodId])
+  @@map("ledger_entry_batches")
+}
+model LedgerEntry {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  batchId String @map("batch_id") @db.Uuid
+  kind String @db.VarChar(30)
+  sourceId String @map("source_id") @db.Uuid
+  occurredOn DateTime @map("occurred_on") @db.Date
+  amount Decimal @db.Decimal(18, 2)
+  projectId String? @map("project_id") @db.Uuid
+  detail String @db.VarChar(300)
+  ruleId String @map("rule_id") @db.Uuid
+  live Boolean @default(true)
+  journalId String? @unique @map("journal_id") @db.Uuid
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  batch LedgerEntryBatch @relation(fields: [companyId, batchId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  rule LedgerEntryRule @relation(fields: [companyId, ruleId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  project Project? @relation(fields: [companyId, projectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  journal GlJournal? @relation(fields: [companyId, journalId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, journalId])
+  @@index([batchId])
+  @@index([companyId, kind, sourceId])
+  @@map("ledger_entries")
+}
+
+// ACC-01/ACC-08: chart of accounts, periods, opening balances and month close, each agreed by two people.
+model LedgerBookRequest {
+  id String @id @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  kind String @db.VarChar(10)
+  periodId String? @map("period_id") @db.Uuid
+  content Json
+  digest String @db.VarChar(64)
+  reference String @db.VarChar(200)
+  state String @default("PREPARED") @db.VarChar(10)
+  preparedByUserId String @map("prepared_by_user_id") @db.Uuid
+  decidedByUserId String? @map("decided_by_user_id") @db.Uuid
+  decidedAt DateTime? @map("decided_at") @db.Timestamptz(6)
+  reason String? @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  period GlPeriod? @relation(fields: [companyId, periodId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  preparedBy User @relation("LedgerBookPreparer", fields: [companyId, preparedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy User? @relation("LedgerBookDecider", fields: [companyId, decidedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, id])
+  @@index([companyId, kind, createdAt])
+  @@map("ledger_book_requests")
+}
+
+// HR source section 16: dates HR must act on before they pass. Documents themselves stay in the private file.
+model HrDeadline {
+  id String @id @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  kind String @db.VarChar(20)
+  dueOn DateTime @map("due_on") @db.Date
+  detail String @db.VarChar(200)
+  state String @default("OPEN") @db.VarChar(10)
+  makerUserId String @map("maker_user_id") @db.Uuid
+  closedByUserId String? @map("closed_by_user_id") @db.Uuid
+  closedAt DateTime? @map("closed_at") @db.Timestamptz(6)
+  outcome String? @db.VarChar(500)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  maker User @relation("HrDeadlineMaker", fields: [makerUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  closedBy User? @relation("HrDeadlineCloser", fields: [closedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([companyId, state, dueOn])
+  @@map("hr_deadlines")
 }

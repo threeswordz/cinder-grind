@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
-import {ROLE_COUNTS,SOURCE_STATES,ROUTES,parseRoleCensus,inspectRoute,inspectWorkflow,auditSource} from './gl04-gl07-source-assurance.mjs';
+import {ROLE_COUNTS,SOURCE_STATES,ROUTES,parseRoleCensus,inspectRoute,inspectWorkflow,auditSource,inspectRouteProtection,auditRouteProtection,ROUTE_EXCEPTIONS} from './gl04-gl07-source-assurance.mjs';
 
 const baseline=JSON.parse(readFileSync(new URL('../../docs/ROLE-REQUIREMENTS-2026-10-30/data/requirements-execution.json',import.meta.url),'utf8')).records;
 const markdown=(records=baseline)=>records.map(row=>'| '+row.id+' | '+row.role+' | Synthetic | L0 | '+row.implementation_observation+' | OPERATIONAL_REVIEW_ONLY |').join('\n');
@@ -162,4 +162,30 @@ test('all eight plan issue routes pin independent action rights, controller and 
   for(const guard of ['AuthGuard','PermissionGuard'])assert.equal(inspectRoute(source.replace(guard,'UnrelatedGuard'),r).result,'AUTH_PERMISSION_GUARDS_MISSING');
   if(r[5].csrf)assert.equal(inspectRoute(source.replace('CsrfGuard,','/* CsrfGuard, */'),r).result,'CSRF_GUARD_MISSING');
  }
+});
+
+test('every real API route signs in, declares a permission and protects writes, or is an exact reviewed exception',async()=>{
+ const out=await auditRouteProtection(new URL('../..',import.meta.url).pathname);
+ assert.deepEqual(out.problems,[]);
+ assert.ok(out.routes>600,String(out.routes));assert.equal(out.reviewedExceptions,ROUTE_EXCEPTIONS.size);
+});
+test('an unprotected, misordered, renamed or commented-out route fails',()=>{
+ const run=(method,{classGuards='',exceptions=new Map()}={})=>
+  inspectRouteProtection(new Map([['a.ts',"@Controller('a')\n"+classGuards+"\nclass A {\n"+method+"\n}"]]),exceptions).problems.map(p=>p.replace('a.ts#A.x: ',''));
+ const body='\nx(){}',rights="\n@RequirePermissions('a.view')";
+ assert.deepEqual(run('@Get()\n@UseGuards(AuthGuard, PermissionGuard)'+rights+body),[]);
+ assert.deepEqual(run("@Post('p')\n@UseGuards(CsrfGuard, PermissionGuard)"+rights+body,{classGuards:'@UseGuards(AuthGuard)'}),[]);
+ assert.deepEqual(run('@Get()'+body),['AUTH_GUARD_MISSING','PERMISSION_GUARD_MISSING','PERMISSION_NOT_DECLARED']);
+ assert.deepEqual(run('@Get()\n// @UseGuards(AuthGuard, PermissionGuard)'+rights+body),['AUTH_GUARD_MISSING','PERMISSION_GUARD_MISSING']);
+ assert.deepEqual(run('@Get()\n@UseGuards(AuthGuard, PermissionGuard)\n@RequirePermissions()'+body),['PERMISSION_NOT_DECLARED']);
+ assert.deepEqual(run('@Get()\n@UseGuards(PermissionGuard, AuthGuard)'+rights+body),['PERMISSION_GUARD_BEFORE_AUTH']);
+ for(const verb of ['Post','Put','Patch','Delete','All'])
+  assert.deepEqual(run('@'+verb+'()\n@UseGuards(AuthGuard, PermissionGuard)'+rights+body),['CSRF_GUARD_MISSING'],verb);
+ // A service-checked exception still needs sign-in, and CSRF for writes.
+ const service=new Map([['a.ts#A.x','SERVICE']]);
+ assert.deepEqual(run('@Get()\n@UseGuards(AuthGuard)'+body,{exceptions:service}),[]);
+ assert.deepEqual(run('@Post()\n@UseGuards(AuthGuard)'+body,{exceptions:service}),['CSRF_GUARD_MISSING']);
+ assert.deepEqual(run('@Get()'+body,{exceptions:service}),['AUTH_GUARD_MISSING']);
+ assert.deepEqual(run('@Get()\n@UseGuards(AuthGuard, PermissionGuard)'+rights+'\ny(){}',{exceptions:service}),['STALE_EXCEPTION']);
+ assert.deepEqual(run('@Get( {'),['a.ts: SOURCE_PARSE_ERROR']);
 });

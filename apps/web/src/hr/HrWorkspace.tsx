@@ -10,6 +10,7 @@ import {
 import type { CurrentUser } from '../api/auth';
 import { getHrCompanies, getHrEmployees, getHrEmploymentHistory } from './hr-api';
 import { employmentCompanies, selectedHrCompany, selectedHrEmployee, filterHrEmployeePage } from './hr-ui-policy';
+import { HrDeadlines } from './HrDeadlines';
 import { HrCreateEmployee } from './HrCreateEmployee';
 import { HrIdentityLink } from './HrIdentityLink';
 import { identityLinkSources } from './hr-lifecycle-policy';
@@ -154,6 +155,7 @@ function HrWorkspaceScope({ user }: { user: CurrentUser }) {
       <Alert severity="warning">{t.unavailable}</Alert> : !companies.length ?
       <Alert severity="info">{t.noCompany}</Alert> : !companyId ?
       <Alert severity="warning">{t.chooseCompany}</Alert> : <>
+        <HrDeadlines key={'deadlines:'+user.id+':'+companyId} user={user} companyId={companyId} language={language} />
         {user.permissions.includes('hr.employment.manage') &&
           companies.some(company => company.id === companyId &&
             company.permissions.includes('hr.employment.manage')) &&

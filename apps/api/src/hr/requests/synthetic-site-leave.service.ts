@@ -11,6 +11,7 @@ import {ApprovalService} from '../../approval/approval.service';
 import {AuditService} from '../../audit/audit.service';
 import * as input from '../hr-input';
 import {prepareCanonicalActualOvertime} from './canonical-actual-overtime-link';
+import {reviewLeaveYear} from './leave-entitlement';
 import {requestRoute,type WorkerKind,type RequestKind,type HrActor} from './request-contract';
 
 type Tx=Prisma.TransactionClient;
@@ -153,6 +154,37 @@ export class SyntheticSiteLeaveService {
    return {employeeId:s.employeeId,employeeCode:employee.employeeCode,employeeName:employee.employeeName,kind:s.kind,
     canMake:maker,items,nextCursor:!requestId&&rows.length>50?items[49]!.revisionId:null,
     nextBeforeVersion:requestId&&rows.length>50?items[49]!.version:null};
+  });
+ }
+ /** Held leave-year review for the bound HR checker only: who else may see a balance is
+  * undecided (requirements 22.3). Reads approved facts; approves, stores and pays nothing. */
+ async leaveYear(supplied:AuthenticatedUserContext,raw:unknown){
+  const q=input.object(raw,['year']);
+  if(typeof q.year!=='string'||!/^2\d{3}$/.test(q.year))input.invalid();
+  const year=Number(q.year);
+  return this.transaction(async tx=>{
+   const s=this.scope,binding=s.checkers.find(c=>c.kind==='HR'&&c.userId===supplied.userId);
+   if(!binding||s.kind!=='LEAVE')throw deny();
+   await this.actor(tx,supplied,binding,false);
+   const employee=await tx.employee.findFirst({where:{id:s.employeeId,companyId:s.companyId},select:{employeeCode:true,employeeName:true}});
+   if(!employee)throw deny();
+   const employment=await tx.hrEmploymentRevision.findMany({where:{companyId:s.companyId,employment:{employeeId:s.employeeId}},
+    orderBy:{version:'desc'},select:{startDate:true,endDate:true}});
+   // The entitlement belongs to the employee, so count every request, not only this route's.
+   const requests=await tx.hrWorkRequest.findMany({where:{companyId:s.companyId,employeeId:s.employeeId,kind:'LEAVE'},
+    select:{currentVersion:true,revisions:{orderBy:{version:'desc'},select:{version:true,operation:true,leaveType:true,
+     approvalInstance:{select:{approvalState:true}},days:{select:{workDate:true,leavePortion:true}}}}}});
+   const iso=(d:Date)=>d.toISOString().slice(0,10);
+   const approved=requests.flatMap(request=>{
+    const effective=request.revisions.find(r=>r.approvalInstance.approvalState==='APPROVED');
+    return !effective||effective.operation==='CANCELLATION'?[]:
+     effective.days.map(d=>({workDate:iso(d.workDate),leaveType:effective.leaveType,portion:d.leavePortion}));
+   });
+   const pendingRequests=requests.filter(request=>request.revisions.some(r=>r.version===request.currentVersion&&r.approvalInstance.approvalState==='SUBMITTED')).length;
+   const latest=employment[0];
+   return {employeeId:s.employeeId,employeeCode:employee.employeeCode,employeeName:employee.employeeName,
+    ...reviewLeaveYear({startDates:employment.map(r=>iso(r.startDate)),endDate:latest?.endDate?iso(latest.endDate):null,year,approved}),
+    pendingRequests,approvedAdjustmentsIncluded:false as const,payrollEffect:false as const};
   });
  }
  /** Explicitly enabled disposable site-PM capture only. This is evidence, not

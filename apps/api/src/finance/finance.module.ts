@@ -5,16 +5,32 @@ import { ApprovalModule } from '../approval/approval.module';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { AuthorizationModule } from '../authorization/authorization.module';
+import { PayrollModule } from '../payroll/payroll.module';
 import { PrismaModule } from '../prisma/prisma.module';
+import { DocumentsModule } from '../documents/documents.module';
 import { ProjectsModule } from '../projects/projects.module';
+import { BankReconciliationController } from './bank-reconciliation.controller';
+import { BankReconciliationService } from './bank-reconciliation.service';
 import { CashFlowController } from './cash-flow.controller';
 import { CashFlowService } from './cash-flow.service';
 import { ClientInvoiceController } from './client-invoice.controller';
 import { ClientInvoiceService } from './client-invoice.service';
 import { FinanceController } from './finance.controller';
 import { FinanceService } from './finance.service';
+import { PaymentChequeController } from './payment-cheque.controller';
+import { PaymentChequeService } from './payment-cheque.service';
 import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
+import { PaymentCalendarController } from './payment-calendar.controller';
+import { PaymentCalendarService } from './payment-calendar.service';
+import { PaymentPlanController } from './payment-plan.controller';
+import { PaymentPlanService } from './payment-plan.service';
+import { PettyCashController } from './petty-cash.controller';
+import { PettyCashService } from './petty-cash.service';
+import { ReimbursementController } from './reimbursement.controller';
+import { ReimbursementService } from './reimbursement.service';
+import { SupplierAdvanceController } from './supplier-advance.controller';
+import { SupplierAdvanceService } from './supplier-advance.service';
 import { RetentionController } from './retention.controller';
 import { RetentionService } from './retention.service';
 
@@ -24,7 +40,9 @@ import { RetentionService } from './retention.service';
     AuthModule,
     AuthorizationModule,
     ProjectsModule,
+    DocumentsModule,
     AuditModule,
+    PayrollModule,
     ApprovalModule,
     AdministrationModule,
   ],
@@ -33,6 +51,13 @@ import { RetentionService } from './retention.service';
     CashFlowController,
     ClientInvoiceController,
     PaymentController,
+    PaymentChequeController,
+    PettyCashController,
+    SupplierAdvanceController,
+    BankReconciliationController,
+    ReimbursementController,
+    PaymentPlanController,
+    PaymentCalendarController,
     RetentionController,
   ],
   providers: [
@@ -40,6 +65,13 @@ import { RetentionService } from './retention.service';
     CashFlowService,
     ClientInvoiceService,
     PaymentService,
+    PaymentChequeService,
+    PettyCashService,
+    SupplierAdvanceService,
+    BankReconciliationService,
+    ReimbursementService,
+    PaymentPlanService,
+    PaymentCalendarService,
     RetentionService,
   ],
   exports: [

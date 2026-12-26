@@ -17,6 +17,9 @@ const { PurchaseOrderCancellationCaseService } = require('./dist/procurement/pur
 const { SubcontractsWorkflowService } = require('./dist/subcontracts/subcontracts-workflow.service.js');
 const { SubcontractsClaimsService } = require('./dist/subcontracts/subcontracts-claims.service.js');
 const { SubcontractsCertificationService } = require('./dist/subcontracts/subcontracts-certification.service.js');
+const { SubcontractsVariationService } = require('./dist/subcontracts/subcontracts-variation.service.js');
+const { CostControlService } = require('./dist/cost-control/cost-control.service.js');
+const { readHeldSubcontractExposure } = require('./dist/procurement/xp-budget-subcontract-exposure.js');
 const { SubcontractsPhysicalService } = require('./dist/subcontracts/subcontracts-physical.service.js');
 const { BudgetService } = require('./dist/budget/budget.service.js');
 const { ApprovalService } = require('./dist/approval/approval.service.js');
@@ -313,15 +316,16 @@ async function exerciseConsolidatedSubmission({e,owner,executor,consolidatedSubm
  await assert.rejects(submit(consolidatedSubmitter,buyer,command(first),suppressAudit),/XP_BUDGET_CONSOLIDATED_SUBMIT_RECIPROCAL_HOLD/);
  await initial();
  const componentOrders=c.componentOrders;
- assert.equal(componentOrders.length,8);
+ assert.equal(componentOrders.length,7);
  for(const {id,component,expected} of componentOrders){
   const before=await get(id);assert.equal(before[component]?.toFixed()??null,expected);
   for(const other of ['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent'].filter(k=>k!==component))
     assert.equal(before[other]?.toFixed(),'0');
   // Unknown commercial basis is refused by the normal quote policy before
-  // any submission write. A known nonzero basis reaches the D02 allocation
-  // hold after the real mutation, then rolls back the entire writer scope.
-  const expectedCode=expected===null?'PO_QUOTE_COMMERCIAL_BASIS_UNKNOWN':'XP_BUDGET_D02_SOURCE_HOLD';
+  // any submission write. Project B's 120 limit exactly fits the item value,
+  // so freight, VAT or an additional charge alone exceeds it. The refusal
+  // follows the real mutation and rolls back the writer scope.
+  const expectedCode=expected===null?'PO_QUOTE_COMMERCIAL_BASIS_UNKNOWN':'XP_BUDGET_D02_LIMIT_EXCEEDED';
   await assert.rejects(submit(consolidatedSubmitter,buyer,command(before)),err=>
     err.getResponse?.()?.code===expectedCode);
   await unchanged(before);await initial();
@@ -354,6 +358,16 @@ async function exerciseConsolidatedSubmission({e,owner,executor,consolidatedSubm
  await assert.rejects(submit(consolidatedSubmitter,buyer,commands[winnerIndex]));
  assert.deepEqual(await get(won.id),committed);assert.equal(await version(c.a),va+1n);assert.equal(await version(c.b),vb+1n);assert.equal(await receipts(),n+1);
  console.log('XP_BUDGET_RETAINED_SPLIT_AWARD_CAPACITY_NATIVE_PASS');
+ // 240 - 1 discount + 1 freight, plus 1% VAT = 242.40, shared 121.20 each.
+ const charged=await get(c.charged.id);
+ assert.deepEqual(['discountAmount','freightAmount','vatRatePercent'].map(k=>charged[k].toFixed()),['1','1','1']);
+ const admitted=await submit(consolidatedSubmitter,buyer,command(charged));
+ for(const id of c.charged.projects){
+  const row=admitted.reservationEvidence.find(r=>r.projectId===id);
+  assert.deepEqual([row.approvedBudget,row.pendingReservation,row.exposure],['121.2','121.2','121.2']);
+ }
+ assert.equal((await get(charged.id)).approvalInstance.approvalState,'SUBMITTED');
+ console.log('XP_BUDGET_FULL_COST_ALLOCATION_NATIVE_PASS');
  console.log(JSON.stringify({status:'XP_BUDGET_CONSOLIDATED_SUBMISSION_NATIVE_PASS',migrations:migrations[0].n,projects:2,reservedPerProject:'120',oneConcurrentWinner:true,wholeUnionRollback:true,missingAuditRollback:true,partialScopeDenied:true,replayDenied:true,restrictedAcl:true,retainedStageHoldsChanged:false,runtimeAdmission:false,productionAuthorized:false}));
 }
 // Real service/ACL proof shared by the focused and full lanes, never a
@@ -531,6 +545,151 @@ async function exerciseCertificationDecisions({e,owner,certificationSubmitter,ce
  console.log(JSON.stringify({status:'XP_BUDGET_MAPPED_CERTIFICATION_DECISIONS_NATIVE_PASS',migrations:migrations[0].n,approvedActual:'40',remainingCommitment:'60',rejectCovered:'20',
   rejectionExposureUnchanged:true,missingAuditRollback:true,historicalRejectionReadDenial:true,concurrency:true,replayDenied:true,restrictedAcl:true,physicalControlledEvidence:false,runtimeAdmission:false,productionAuthorized:false}));
 }
+// The same three actual commands, now inside the budget fence with one
+// restricted login each. A Project held by another open item stays held.
+async function exerciseSubcontractReleases({e,owner,buyer,checker,outsider,migrations}){
+ const r=e.protectedReleases;assert.ok(r?.certification&&r.agreement&&r.variation);
+ const login=async(role,url)=>{const db=connection(role,url);clients.push(db);await dbIdentity(db,role);return db;};
+ const reverser=await login('xp_budget_certification_reverser',process.env.ERP_XP_BUDGET_CERTIFICATION_REVERSAL_URL),
+  varier=await login('xp_budget_variation_reverser',process.env.ERP_XP_BUDGET_VARIATION_REVERSAL_URL),
+  canceller=await login('xp_budget_agreement_canceller',process.env.ERP_XP_BUDGET_AGREEMENT_CANCELLATION_URL);
+ const access=db=>new ProjectAccessService(db,new ProjectScopeService(new AuthorizationService()));
+ const work=(db,audit=new AuditService(db))=>new SubcontractsWorkflowService(db,access(db),new ApprovalService(db),audit);
+ const vary=db=>new SubcontractsVariationService(db,access(db),new ApprovalService(db),new AuditService(db),new NumberSequenceService(db));
+ const reverse=(db,auth,key)=>subcontractServices(db).certification.reverseCertificationHeldXpBudget(ctx(auth),r.certification,'Certified in error',key,identity);
+ const cancel=(db,auth,key,audit)=>work(db,audit).cancelAgreementHeldXpBudget(ctx(auth),r.agreement,'Scope withdrawn',key,identity);
+ const withdraw=(db,auth,key)=>vary(db).reverseVariationHeldXpBudget(ctx(auth),r.variation,'Addition withdrawn',key,identity);
+ const state=async()=>JSON.stringify(await owner.$queryRaw`SELECT
+  (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM subcontract_certifications c) AS certifications,(SELECT jsonb_agg(to_jsonb(v) ORDER BY v.id) FROM subcontract_variations v) AS variations,
+  (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM subcontract_agreements a) AS agreements,(SELECT count(*)::int FROM subcontract_action_replays) AS replays,
+  (SELECT count(*)::int FROM audit_logs) AS audits,(SELECT count(*)::int FROM xp_budget_writer_scopes) AS scopes,
+  (SELECT jsonb_agg(to_jsonb(p)-'advanced_xid' ORDER BY p.project_id) FROM xp_project_budget_versions p) AS versions`);
+ const code=expected=>err=>err.getResponse?.()?.code===expected;
+ const denied=/42501|permission denied/i;
+ const raw=(db,fn)=>db.$transaction(fn,{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+ const start=await state();
+ // Identities cannot be exchanged, and none can touch a value or bypass the fence.
+ await assert.rejects(raw(reverser,t=>t.$executeRawUnsafe('SET ROLE xp_budget_agreement_canceller')),denied);
+ await assert.rejects(raw(reverser,t=>t.$executeRaw`UPDATE subcontract_certifications SET certified_gross=1 WHERE id=${r.certification}::uuid`),denied);
+ await assert.rejects(raw(varier,t=>t.$executeRaw`UPDATE subcontract_variations SET value_delta=1 WHERE id=${r.variation}::uuid`),denied);
+ await assert.rejects(raw(canceller,t=>t.$executeRaw`UPDATE subcontract_agreements SET original_value=1 WHERE id=${r.agreement}::uuid`),denied);
+ await assert.rejects(raw(canceller,t=>t.$executeRaw`UPDATE subcontract_certifications SET state='REVERSED' WHERE id=${r.certification}::uuid`),denied);
+ await assert.rejects(raw(reverser,t=>t.$executeRaw`UPDATE subcontract_certifications SET state='REVERSED' WHERE id=${r.certification}::uuid`),/XP_BUDGET_WRITER_SCOPE_HOLD/);
+ // Even with a correctly opened fence, a bare status change has no command evidence.
+ await assert.rejects(raw(canceller,async t=>{
+  const [pin]=await t.$queryRaw`SELECT version FROM xp_project_budget_version_read(${e.company}::uuid,${r.cancelProject}::uuid)`;
+  await t.$queryRaw`SELECT * FROM xp_project_budget_version_advance(${e.company}::uuid,${r.cancelProject}::uuid,${pin.version}::bigint)`;
+  await t.$queryRaw`SELECT "transactionId" FROM xp_budget_writer_scope_open(${e.company}::uuid,ARRAY[${r.cancelProject}::uuid])`;
+  await t.$executeRaw`UPDATE subcontract_agreements SET approval_state='CANCELLED',cancelled_at=now(),cancelled_by_user_id=${checker.userId}::uuid,cancellation_reason='Forged' WHERE id=${r.agreement}::uuid`;
+ }),/XP_BUDGET_SUBCONTRACT_RELEASE_SHAPE_HOLD/);
+ await assert.rejects(reverse(canceller,checker,randomUUID()),code('XP_BUDGET_PROTECTED_SUBMISSION_HOLD'));
+ await assert.rejects(cancel(canceller,buyer,randomUUID()),code('XP_BUDGET_PROTECTED_SUBMISSION_HOLD'));
+ await assert.rejects(cancel(canceller,outsider,randomUUID()),err=>[403,404].includes(err.getStatus?.()));
+ // The unrelated unallocated agreement still holds this Project's reversal.
+ await assert.rejects(reverse(reverser,checker,randomUUID()),err=>code('XP_BUDGET_D02_SOURCE_HOLD')(err)&&err.getResponse().detail.includes('ceiling is not fully allocated'));
+ const real=new AuditService(canceller),silent={record:async(entry,t)=>entry.action==='CANCEL'?undefined:real.record(entry,t)};
+ await assert.rejects(cancel(canceller,checker,randomUUID(),silent),err=>code('XP_BUDGET_D02_SOURCE_HOLD')(err)&&err.getResponse().detail.includes('cancellation history'));
+ assert.equal(await state(),start);
+ const once=async(run,project,actual,remaining,target)=>{
+  const version=async()=>(await owner.$queryRaw`SELECT version FROM xp_project_budget_versions WHERE company_id=${e.company}::uuid AND project_id=${project}::uuid`)[0].version;
+  const receipts=()=>owner.$queryRaw`SELECT count(*)::int AS n FROM xp_budget_writer_scopes`,v=await version(),n=(await receipts())[0].n;
+  const keys=[randomUUID(),randomUUID()],race=await Promise.allSettled(keys.map(run)),won=race.findIndex(x=>x.status==='fulfilled');
+  assert.equal(race.filter(x=>x.status==='fulfilled').length,1,JSON.stringify(race.map(x=>String(x.reason))));
+  const value=race[won].value,row=value.reservationEvidence.find(p=>p.projectId===project);
+  assert.deepEqual([row.recognizedActual,row.remainingCommitment,row.pendingReservation,row.approvedBudget],[actual,remaining,'0','150']);
+  assert.deepEqual(value.subcontractRelease,{projectId:project,...target});
+  assert.equal(await version(),v+1n);assert.equal((await receipts())[0].n,n+1);
+  const settled=await state();await assert.rejects(run(keys[won]));assert.equal(await state(),settled);
+ };
+ await once(key=>cancel(canceller,checker,key),r.cancelProject,'40','60',{actual:'0',released:'50',restored:'0'});
+ await once(key=>reverse(reverser,checker,key),r.cancelProject,'0','100',{actual:'40',released:'0',restored:'40'});
+ await once(key=>withdraw(varier,checker,key),r.varyProject,'0','100',{actual:'0',released:'10',restored:'0'});
+ console.log(JSON.stringify({status:'XP_BUDGET_PROTECTED_SUBCONTRACT_RELEASES_NATIVE_PASS',migrations:migrations[0].n,agreementCancellation:true,certificationReversal:true,
+  variationReversal:true,otherHoldPreserved:true,forgedStatusDenied:true,missingAuditRollback:true,concurrency:true,replayDenied:true,restrictedAcl:true,runtimeAdmission:false,productionAuthorized:false}));
+}
+// One synthetic Project whose agreements, work orders, certifications and
+// variations are all created and approved by the actual services.
+async function releaseProject({f,customer,buyer,checker,codes,variationCode,work},code){
+ const project=await owner.project.create({data:{companyId:f.company.id,customerId:customer.id,projectCode:code,projectName:'Synthetic subcontract releases',
+  contractValue:'1000',plannedStartDate:new Date('2026-01-01'),plannedCompletionDate:new Date('2027-12-31')}});
+ await owner.projectMember.createMany({data:[f.buyer,f.buyerChecker].map(actor=>({projectId:project.id,employeeId:actor.employee.id,projectRole:'Synthetic XP scope'}))});
+ const wbs=await owner.wbsElement.create({data:{projectId:project.id,wbsCode:'SR',wbsName:'Releases'}});
+ const subcontractor=await owner.subcontractor.create({data:{companyId:f.company.id,subcontractorCode:code,subcontractorName:'Synthetic release subcontractor'}});
+ const access=new ProjectAccessService(owner,new ProjectScopeService(new AuthorizationService()));
+ const variations=new SubcontractsVariationService(owner,access,new ApprovalService(owner),new AuditService(owner),new NumberSequenceService(owner));
+ const {claims,certification}=subcontractServices(owner);
+ const agree=async(number,value)=>{
+  const row=await owner.subcontractAgreement.create({data:{companyId:f.company.id,projectId:project.id,subcontractorId:subcontractor.id,
+   agreementNumber:number,originalValue:value,currencyCode:'THB',scopeOfWork:'Synthetic release scope',createdByUserId:buyer.userId}});
+  await work.submitInitialAgreement(ctx(buyer),row.id,codes.agreement,randomUUID());
+  await work.approveInitialAgreement(ctx(checker),row.id,randomUUID(),'Independent agreement approval');return row;
+ };
+ const order=async(agreement,amount)=>{
+  const wo=await work.createWorkOrder(ctx(buyer),agreement.id,{scopeOfWork:'Entire commitment',amount,wbsElementId:wbs.id,costCodeId:f.costCode.id});
+  await work.submitWorkOrder(ctx(buyer),wo.id,codes.workOrder,randomUUID());await work.approveWorkOrder(ctx(checker),wo.id,randomUUID(),'Independent WO approval');
+  return wo;
+ };
+ const certify=async(agreement,wo,amount)=>{
+  const claim=await claims.createClaim(ctx(buyer),agreement.id,{periodStart:new Date('2026-03-10'),periodEnd:new Date('2026-03-10')});
+  await claims.addLine(ctx(buyer),claim.id,{workOrderId:wo.id,amount});await claims.submitClaim(ctx(buyer),claim.id,randomUUID());
+  await claims.assessClaim(ctx(checker),claim.id,{assessedAmount:amount,reason:'Independent assessment',actionKey:randomUUID()});
+  const cert=await certification.createCertification(ctx(buyer),claim.id,{certifiedGross:amount});
+  await certification.submitCertification(ctx(buyer),cert.id,codes.certification,randomUUID());
+  await certification.approveCertification(ctx(checker),cert.id,randomUUID(),'Independent certification');
+  return cert;
+ };
+ const vary=async(agreement,valueDelta)=>{
+  const variation=await variations.createVariation(ctx(buyer),agreement.id,{valueDelta,scopeChange:'Synthetic addition',reason:'Synthetic change',createKey:randomUUID()});
+  await variations.submitVariation(ctx(buyer),variation.id,variationCode,randomUUID());
+  await variations.approveVariation(ctx(checker),variation.id,randomUUID(),'Independent variation');
+  return variation;
+ };
+ return {project,wbs,access,certification,variations,agree,order,certify,vary};
+}
+// Actual approve, reverse and cancel services in a separate Project, before the
+// held writer guard exists. Proves the reader against the canonical cost report.
+async function proveSubcontractReleases(input){
+ const {f,buyer,checker,costReader,work}=input;
+ const {project,access,certification,variations,agree,order,certify,vary}=await releaseProject(input,'XP-D04-R'),report=new CostControlService(owner,access);
+ const serial=fn=>owner.$transaction(fn,{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+ const exposure=()=>serial(async t=>{
+  const rows=[...(await readHeldSubcontractExposure(t,f.company.id,project.id)).values()];
+  const total=key=>rows.reduce((sum,row)=>sum.plus(row[key]),new Prisma.Decimal(0));
+  const totals=(await report.readHeldBudgetCategoryExposure(t,costReader,project.id)).totals;
+  assert.equal((totals.actualCost.subcontract??new Prisma.Decimal(0)).toFixed(),total('actual').toFixed(),'canonical actual');
+  assert.equal((totals.remainingCommitment.subcontract??new Prisma.Decimal(0)).toFixed(),total('remaining').toFixed(),'canonical remaining');
+  return [total('actual').toFixed(),total('remaining').toFixed()];
+ });
+ const holds=(promise,detail)=>assert.rejects(promise,err=>err.getResponse?.()?.code==='XP_BUDGET_D02_SOURCE_HOLD'&&err.getResponse().detail.includes(detail));
+ // Decided headers are immutable in PostgreSQL, so contradict the history with
+ // a second release audit, inside a transaction that never commits.
+ const contradicted=async(entityType,entityId,action,detail)=>{
+  const rollback=Error('ROLLBACK_ONLY');
+  await assert.rejects(serial(async t=>{await t.auditLog.create({data:{companyId:f.company.id,entityType,entityId,action,actorUserId:buyer.userId,oldValues:{},newValues:{}}});
+   await holds(readHeldSubcontractExposure(t,f.company.id,project.id),detail);throw rollback;}),err=>err===rollback);
+ };
+ const main=await agree('XP-D04-R-MAIN','100.00');
+ const wo=await order(main,'100.00');
+ assert.deepEqual(await exposure(),['0','100']);
+ const cert=await certify(main,wo,'40');
+ assert.deepEqual(await exposure(),['40','60']);
+ await certification.reverseCertification(ctx(checker),cert.id,'Synthetic certified in error',randomUUID());
+ assert.deepEqual(await exposure(),['0','100']);
+ await contradicted('SUBCONTRACT_CERTIFICATION',cert.id,'REVERSE','reversal history');
+ const variation=await vary(main,'10.00');
+ await holds(exposure(),'ceiling is not fully allocated');
+ await variations.reverseVariation(ctx(checker),variation.id,'Synthetic addition withdrawn',randomUUID());
+ assert.deepEqual(await exposure(),['0','100']);
+ await contradicted('SUBCONTRACT_VARIATION',variation.id,'REVERSE','reversal history');
+ const spare=await agree('XP-D04-R-CANCEL','50.00');
+ await holds(exposure(),'ceiling is not fully allocated');
+ await work.cancelAgreement(ctx(checker),spare.id,'Synthetic scope withdrawn',randomUUID());
+ assert.deepEqual(await exposure(),['0','100']);
+ await contradicted('SUBCONTRACT_AGREEMENT',spare.id,'CANCEL','cancellation history');
+ assert.deepEqual(await exposure(),['0','100']);
+ console.log(JSON.stringify({status:'XP_BUDGET_SUBCONTRACT_RELEASES_NATIVE_PASS',certificationReversal:['40+60','0+100'],variationReversal:true,
+  agreementCancellation:true,canonicalReportEqual:true,contradictoryHistoryDenied:true,protectedWriter:false,runtimeAdmission:false,productionAuthorized:false}));
+}
 try {
   await dbIdentity(owner,'erp_ci');
   const migrations=await owner.$queryRaw`SELECT count(*)::int AS n FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`;
@@ -658,7 +817,7 @@ try {
       createKey:randomUUID(),lines:[{description:'Synthetic invoice',amount:new Prisma.Decimal(50)}]});
     // Distinct Project: actual approved Cost BOQ revision and fully mapped
     // subcontract/work order, exercised at the end without another DB/CI run.
-    let mappedSubcontract=null, poRejection=null, reviewedRevision=null, consolidatedCase=null, consolidatedDecisionCase=null;
+    let mappedSubcontract=null, protectedReleases=null, poRejection=null, reviewedRevision=null, consolidatedCase=null, consolidatedDecisionCase=null;
     if(mode==='seed'||mode==='seed-certification'||mode==='seed-certification-decisions'||mode==='seed-budget-revision'){
       const project=await owner.project.create({data:{companyId:f.company.id,customerId:customer.id,projectCode:'XP-D04',projectName:'Synthetic mapped subcontract',
         contractValue:'1000',plannedStartDate:new Date('2026-01-01'),plannedCompletionDate:new Date('2027-12-31')}});
@@ -705,6 +864,30 @@ try {
         return certification.createCertification(ctx(sourceBuyer),claim.id,{certifiedGross:gross});
       };
       const cert=await draftCert('10','40','40'),partialCert=await draftCert('20','25','20'),rejectCert=await draftCert('25','20','20');
+      if(mode==='seed'||mode==='seed-certification-decisions'){
+        const variationWorkflow=await workflow('SUBCONTRACT_VARIATION');
+        const input={f,customer,buyer:sourceBuyer,checker:sourceChecker,costReader:sourceBuyer,work,variationCode:variationWorkflow.workflowCode,
+          codes:{agreement:agreementWorkflow.workflowCode,workOrder:woWorkflow.workflowCode,certification:certWorkflow.workflowCode}};
+        await proveSubcontractReleases(input);
+        // Two budgeted Projects for the protected lane. Approved Cost BOQ 150.
+        const budgeted=async code=>{
+          const scope=await releaseProject(input,code),costBoq=await budget.createBoq(ctx(buyer),scope.project.id,'Synthetic release Cost BOQ');
+          const section=await budget.createSection(ctx(buyer),costBoq.id,{sectionCode:'01',sectionName:'Subcontract',sortOrder:1});
+          await budget.createItem(ctx(buyer),costBoq.id,{sectionId:section.id,itemCode:'SC',description:'Release budget',quantity:new Prisma.Decimal(1),
+            rate:new Prisma.Decimal(150),uomId:f.uom.id,wbsId:scope.wbs.id,costCodeId:f.costCode.id,sortOrder:1});
+          const approved=await budget.createRevisionDraft(ctx(buyer),scope.project.id,'Release 150');
+          await budget.submitRevision(ctx(buyer),approved.id,bw.workflowCode);await budget.approveRevision(ctx(reviewedChecker),approved.id,'Independent release budget');
+          const agreement=await scope.agree(code+'-MAIN','100.00'),wo=await scope.order(agreement,'100.00');
+          return {...scope,agreement,wo};
+        };
+        const cancelScope=await budgeted('XP-D04-PC'),varyScope=await budgeted('XP-D04-PV');
+        const releaseCert=await cancelScope.certify(cancelScope.agreement,cancelScope.wo,'40'),spare=await cancelScope.agree('XP-D04-PC-SPARE','50.00');
+        const releaseVariation=await varyScope.vary(varyScope.agreement,'10.00');
+        protectedReleases={cancelProject:cancelScope.project.id,certification:releaseCert.id,agreement:spare.id,varyProject:varyScope.project.id,variation:releaseVariation.id};
+        const releaseCodes=['subcontracts.certification.reverse','subcontracts.variation.view','subcontracts.variation.reverse','subcontracts.agreement.view','subcontracts.agreement.cancel'];
+        const releasePerms=await owner.permission.findMany({where:{permissionCode:{in:releaseCodes}}});assert.equal(releasePerms.length,releaseCodes.length);
+        await owner.rolePermission.createMany({data:[f.buyerChecker,f.outsider].flatMap(actor=>releasePerms.map(p=>({roleId:actor.role.id,permissionId:p.id}))),skipDuplicates:true});
+      }
       mappedSubcontract={project:project.id,agreement:agreement.id,wo:wo.id,prior:prior.id,revised:revised.id,exact:exact.id,over:over.id,
         certification:cert.id,partialCertification:partialCert.id,rejectCertification:rejectCert.id,certificationWorkflow:certWorkflow.workflowCode};
       if(mode==='seed'||mode==='seed-budget-revision'){
@@ -793,7 +976,8 @@ try {
             await assert.rejects(seed(data),stageHold);assert.deepEqual(await read(),fresh);
           }
         }
-        const basis={...zero,...(component?{[component]:componentValue===null?null:new Prisma.Decimal(componentValue)}:{})};
+        const basis={...zero,...(component?{[component]:componentValue===null?null:new Prisma.Decimal(componentValue)}:{}),
+          ...(label==='CHARGED'?{discountAmount:new Prisma.Decimal(1),freightAmount:new Prisma.Decimal(1),vatRatePercent:new Prisma.Decimal(1)}:{})};
         const seeded=await seed(basis);
         for(const k of fields)assert.equal(seeded[k]?.toFixed()??null,basis[k]?.toFixed()??null);
         if(component&&componentValue===null){
@@ -805,10 +989,13 @@ try {
       const first=await draft('FIRST'),second=await draft('SECOND');
       const componentOrders=[];
       for(const component of ['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent']){
-        componentOrders.push({id:(await draft('HOLD-'+component,a,b,component)).id,component,expected:'1'});
+        // A discount lowers the cost and is admissible; CHARGED covers it.
+        if(component!=='discountAmount')componentOrders.push({id:(await draft('HOLD-'+component,a,b,component)).id,component,expected:'1'});
         componentOrders.push({id:(await draft('UNKNOWN-'+component,a,b,component,null)).id,component,expected:null});
       }
-      consolidatedCase={a:a.project,b:b.project,first:first.id,second:second.id,componentOrders};
+      const ea=await makeProject('E','121.2'),eb=await makeProject('F','121.2');
+      const charged={id:(await draft('CHARGED',ea,eb)).id,projects:[ea.project,eb.project]};
+      consolidatedCase={a:a.project,b:b.project,first:first.id,second:second.id,componentOrders,charged};
       if(mode==='seed'||mode==='seed-consolidated-decisions'){
         const ca=await makeProject('C',120),cb=await makeProject('D',120);
         await owner.projectMember.create({data:{projectId:ca.project,employeeId:f.outsider.employee.id,projectRole:'C only'}});
@@ -829,7 +1016,7 @@ try {
         consolidatedDecisionCase={a:ca.project,b:cb.project,prior:base.id,next:next.id,unrelated:first.id};
       }
     }
-    writeFileSync(evidenceFile,JSON.stringify({mappedSubcontract,poRejection,reviewedRevision,consolidatedCase,consolidatedDecisionCase,buyerSession:f.buyer.session.sessionToken,checkerSession:f.buyerChecker.session.sessionToken,
+    writeFileSync(evidenceFile,JSON.stringify({mappedSubcontract,protectedReleases,poRejection,reviewedRevision,consolidatedCase,consolidatedDecisionCase,buyerSession:f.buyer.session.sessionToken,checkerSession:f.buyerChecker.session.sessionToken,
       outsiderSession:f.outsider.session.sessionToken,pmSession:f.pm.session.sessionToken,company:f.company.id,project:f.project.id,unassigned:f.unassigned.id,
       originalPo:eligible.id,po:draft.id,invoice:invoice.id,supplier:supplier.id,categoryOver:categoryOver.id,projectOver:projectOver.id,unmapped:unmapped.id,rejectedHistory:rejectedHistory.id,linkedPending:linkedPending.id,missingBudget:missingBudget.id,poWorkflow:f.poWorkflow.workflowCode,invoiceWorkflow:fw.workflowCode,supplierWorkflow:sw.workflowCode}),{mode:0o600});
     console.log('XP_BUDGET_MIGRATED_SEED_PASS');
@@ -908,6 +1095,7 @@ try {
     await dbIdentity(certificationSubmitter,'xp_budget_certification_submitter');await dbIdentity(certificationApprover,'xp_budget_certification_approver');await dbIdentity(certificationRejector,'xp_budget_certification_rejector');
     const sessions=new SessionService(owner),buyer=await sessions.resolve(e.buyerSession),checker=await sessions.resolve(e.checkerSession),outsider=await sessions.resolve(e.outsiderSession);assert.ok(buyer&&checker&&outsider);
     await exerciseCertificationDecisions({e,owner,certificationSubmitter,certificationApprover,certificationRejector,buyer,checker,outsider,migrations});
+    await exerciseSubcontractReleases({e,owner,buyer,checker,outsider,migrations});
   } else if(process.argv[2]==='exercise-certification'){
     const e=JSON.parse(readFileSync(evidenceFile,'utf8'));
     const executor=connection('xp_budget_executor',process.env.ERP_XP_BUDGET_EXECUTOR_URL);
@@ -1268,6 +1456,7 @@ try {
     clients.push(certificationApprover,certificationRejector);
     await dbIdentity(certificationApprover,'xp_budget_certification_approver');await dbIdentity(certificationRejector,'xp_budget_certification_rejector');
     await exerciseCertificationDecisions({e,owner,certificationSubmitter,certificationApprover,certificationRejector,buyer,checker,outsider,migrations});
+    await exerciseSubcontractReleases({e,owner,buyer,checker,outsider,migrations});
     await exerciseDirectPoRejection({e,owner,executor,amender,poRejector,buyer,checker,outsider,migrations});
     const revisionApprover=connection('xp_budget_revision_approver',process.env.ERP_XP_BUDGET_REVISION_URL);
     clients.push(revisionApprover);await dbIdentity(revisionApprover,'xp_budget_revision_approver');
