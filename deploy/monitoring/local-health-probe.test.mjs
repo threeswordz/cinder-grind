@@ -109,3 +109,56 @@ test('R14 unknown top-level readiness fields or a release on liveness still fail
 test('R14 unstamped readiness and CLI output remain compatible',()=>server((req,res)=>send(res,health(req.url.endsWith('/ready'))),async origin=>{
  const child=spawn(process.execPath,[fileURLToPath(new URL('./local-health-probe.mjs',import.meta.url)),origin],{stdio:['ignore','pipe','ignore']});let stdout='';child.stdout.setEncoding('utf8').on('data',c=>stdout+=c);const [code]=await once(child,'close');assert.equal(code,0);assert.deepEqual(JSON.parse(stdout),{status:'LOCAL_HEALTH_PASS',liveness:{ok:true,code:'OK'},readiness:{ok:true,code:'OK'},productionAuthorized:false});
 }));
+
+// Independently supplied monitor pins must never be inferred from the health response.
+import {createHash} from 'node:crypto';
+import {mkdtemp,writeFile,rm,realpath,symlink} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {encryptedCopyEvidence} from '../recovery/encrypted-copy-evidence.mjs';
+const stamped=(req,res,stamp=release)=>send(res,req.url.endsWith('/ready')?{...health(true),release:stamp}:health(false));
+const pinned=origin=>({origin,expectedRelease:release});
+test('pinned readiness verifies both exact commit and tree, never just a shaped stamp',async()=>{
+ await server(stamped,async origin=>{const r=await probeLocalHealth(pinned(origin));assert.equal(r.status,'LOCAL_HEALTH_PASS');assert.equal(r.releaseIdentityVerified,true);});
+ for(const stamp of [{...release,commit:'c'.repeat(40)},{...release,tree:'c'.repeat(40)}])await server((req,res)=>stamped(req,res,stamp),async origin=>{
+  const r=await probeLocalHealth(pinned(origin));assert.equal(r.status,'HOLD');assert.equal(r.liveness.ok,true);assert.equal(r.readiness.code,'HEALTH_RELEASE_MISMATCH');assert.equal(r.releaseIdentityVerified,false);assert.doesNotMatch(JSON.stringify(r),/c{40}/u);
+ });
+ await server((req,res)=>send(res,health(req.url.endsWith('/ready'))),async origin=>{
+  const r=await probeLocalHealth(pinned(origin));assert.equal(r.status,'HOLD');assert.equal(r.readiness.code,'HEALTH_RELEASE_MISSING');assert.equal(r.releaseIdentityVerified,false);
+ });
+});
+test('malformed release/copy pins refuse before any network access',async()=>{let requests=0;await server((req,res)=>{requests++;stamped(req,res);},async origin=>{
+ for(const expectedRelease of [null,{},[],{...release,extra:'PRIVATE_MARKER'},{...release,tree:'A'.repeat(40)}]){
+  const r=await probeLocalHealth({origin,expectedRelease});assert.equal(r.status,'HOLD');assert.equal(r.liveness.code,'INVALID_MONITOR_PINS');assert.doesNotMatch(JSON.stringify(r),/PRIVATE_MARKER/u);
+ }
+ const r=await probeLocalHealth({origin,backupCopy:{root:'/PRIVATE_MARKER',receiptSha256:'1'.repeat(64),expectedFingerprint:'2'.repeat(64)}});assert.equal(r.status,'HOLD');assert.equal(r.liveness.code,'INVALID_MONITOR_PINS');assert.doesNotMatch(JSON.stringify(r),/PRIVATE_MARKER/u);
+});assert.equal(requests,0);});
+async function pinnedCopy(fn,{ageMs=60000,releaseCommit=release.commit}={}){
+ const root=await mkdtemp(join(await realpath(tmpdir()),'erp-monitor-private-'));
+ try{
+  for(const name of ['database.enc','documents.enc','manifest.enc','ready.enc'])await writeFile(join(root,name),'SYNTHETIC:'+name,{mode:0o600});
+  const receipt=JSON.stringify({version:1,releaseCommit,capturedAt:new Date(Date.now()-ageMs).toISOString().replace(/\.000Z$/u,'Z')});
+  await writeFile(join(root,'receipt.json'),receipt,{mode:0o600});
+  const receiptSha256=createHash('sha256').update(receipt).digest('hex');
+  const {fingerprint:expectedFingerprint}=await encryptedCopyEvidence({root,receiptSha256});
+  await fn({root,receiptSha256,expectedFingerprint});
+ }finally{await rm(root,{recursive:true,force:true});}
+}
+test('combined health/copy monitor verifies independent copy bytes and freshness, not authenticity or offsite',()=>server(stamped,origin=>pinnedCopy(async backupCopy=>{
+ const r=await probeLocalHealth({...pinned(origin),backupCopy});assert.equal(r.status,'LOCAL_HEALTH_PASS');assert.equal(r.releaseIdentityVerified,true);assert.equal(r.backup.status,'PINNED_COPY_CAPTURE_WITHIN_24H');assert.equal(r.backup.independentCopyBytesVerified,true);assert.equal(r.backup.contentAuthenticated,false);assert.equal(r.backup.offsiteLocationVerified,false);assert.equal(r.backup.restoreVerified,false);assert.equal(r.productionAuthorized,false);assert(!JSON.stringify(r).includes(backupCopy.root));
+ await writeFile(join(backupCopy.root,'database.enc'),'changed');const changed=await probeLocalHealth({...pinned(origin),backupCopy});assert.equal(changed.status,'HOLD');assert.equal(changed.readiness.ok,true);assert.equal(changed.backup.code,'FRESHNESS_COPY_UNVERIFIED');assert.equal(changed.backup.independentCopyBytesVerified,false);
+})));
+test('stale, future, wrong release, and symlink copies hold despite healthy pinned API',()=>server(stamped,async origin=>{
+ for(const [options,code] of [[{ageMs:86400001},'FRESHNESS_24H_EXCEEDED'],[{ageMs:-600000},'FRESHNESS_CAPTURE_IN_FUTURE'],[{releaseCommit:'c'.repeat(40)},'FRESHNESS_RECEIPT_INVALID']])await pinnedCopy(async backupCopy=>{
+  const r=await probeLocalHealth({...pinned(origin),backupCopy});assert.equal(r.status,'HOLD');assert.equal(r.releaseIdentityVerified,true);assert.equal(r.backup.code,code);assert.equal(r.backup.independentCopyBytesVerified,false);
+ },options);
+ await pinnedCopy(async backupCopy=>{const alias=backupCopy.root+'-alias';try{await symlink(backupCopy.root,alias);const r=await probeLocalHealth({...pinned(origin),backupCopy:{...backupCopy,root:alias}});assert.equal(r.status,'HOLD');assert.equal(r.backup.code,'FRESHNESS_COPY_UNVERIFIED');assert(!JSON.stringify(r).includes(alias));}finally{await rm(alias,{force:true});}});
+}));
+test('CLI pinned monitor exits zero on exact pins, one on stale release or copy, two on incompatible options',()=>server(stamped,origin=>pinnedCopy(async backupCopy=>{
+ async function run(args){const child=spawn(process.execPath,[fileURLToPath(new URL('./local-health-probe.mjs',import.meta.url)),origin,...args],{stdio:['ignore','pipe','ignore']});let stdout='';child.stdout.setEncoding('utf8').on('data',c=>stdout+=c);const [code]=await once(child,'close');return {code,result:stdout?JSON.parse(stdout):null};}
+ const pins=['--release-pin',release.commit,release.tree,'--copy-pin',backupCopy.root,backupCopy.receiptSha256,backupCopy.expectedFingerprint];
+ let r=await run(pins);assert.equal(r.code,0);assert.equal(r.result.backup.independentCopyBytesVerified,true);
+ r=await run(['--release-pin','c'.repeat(40),release.tree]);assert.equal(r.code,1);assert.equal(r.result.readiness.code,'HEALTH_RELEASE_MISMATCH');
+ await writeFile(join(backupCopy.root,'ready.enc'),'changed');r=await run(pins);assert.equal(r.code,1);assert.equal(r.result.backup.code,'FRESHNESS_COPY_UNVERIFIED');
+ r=await run(['--copy-pin',backupCopy.root,backupCopy.receiptSha256,backupCopy.expectedFingerprint]);assert.equal(r.code,2);
+})));

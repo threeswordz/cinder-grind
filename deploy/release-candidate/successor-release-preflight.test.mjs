@@ -832,6 +832,9 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
+  // INF05 pinned release and encrypted-copy loopback monitoring (#414).
+  'deploy/monitoring/local-health-probe.mjs': '71103e1cbb0a42d1693e6257e9d59130c2d166ba',
+  'deploy/monitoring/local-health-probe.test.mjs': '27fe3d025e105ab6e766264bd1a60047e1745bb5',
   // HR-01 registration/directory usability and role home shortcuts (#414).
   'apps/web/src/hr/HrCreateEmployee.tsx': '0bcd3e913d799062fca351114d397e2d96d7867b',
   'apps/web/src/hr/HrEmploymentRevision.tsx': '9c18e5c4dc9e73dcc57cfdaf110e3973c5555e5e',
