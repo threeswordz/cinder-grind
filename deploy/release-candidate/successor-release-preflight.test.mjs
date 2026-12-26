@@ -1250,6 +1250,9 @@ const successorReviewBlobs = {
   'apps/api/src/accounting/ledger-entry.controller.ts': '82635816bd1c4437e32da1a1e21e2c01b8fd7b06',
   'apps/api/src/accounting/ledger-entry.integration.spec.ts': '62d00f6ef21a849a3730d2c25d907b402b304c8f',
   'apps/api/src/accounting/ledger-entry.service.ts': '75719d242b95daa1dc7ecdba17ba2f1a595e3064',
+  'apps/web/src/accounting/LedgerEntryWorkspace.tsx': 'dafdea4ce022c9f81cbd15f8a5c81696635e0784',
+  'apps/web/src/accounting/ledger-entry-policy.ts': '9b1fc2d4614b0bd00d20162f5cdf6c6df03ca3f4',
+  'apps/web/src/role-ui/ledger-entry-policy.test.mjs': '0c789070c03564c7d56815d13cbc67977913cc5d',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
