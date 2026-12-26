@@ -1111,6 +1111,14 @@ const successorReviewBlobs = {
   'deploy/uat/bank-statement-intake.mjs': 'b789ffc4057ba8900f01438103b590fd3185efad',
   'deploy/uat/operational-gl-rule-browser-fixture.tsx': 'dbeb478fe4bbde2ad163a780af456255ec01b3bb',
   'deploy/uat/operational-gl-rule-browser.mjs': '5af3b489449c325ab36ab33c775d8e982ebff0fe',
+  // FM01 exact prospective report deadline and regression sources (#558).
+  'apps/api/src/site-execution/site-execution.integration.spec.ts': '17a81cf00a717a86cd9ca092d2e2d26679a8cf5a',
+  'apps/api/src/site-execution/site-execution.service.ts': '5f7133e30349961fbd49d30399f68c4e7a954902',
+  'apps/api/src/site-execution/site-report-deadline.ts': '831f1e7f59346a90eaad5574c41483b5f6398bd0',
+  'apps/api/src/site-execution/site-weekly-operational.ts': '622cdc8a6f2ed0f6aa278e73efd76300f4e0b592',
+  'apps/api/src/site-execution/site-weekly-summary.spec.ts': '1ed50416f64e136a539ad7d86857d4eab8ba995f',
+  'apps/web/src/api/site-execution.ts': '7b499d2bb35e69c5e10ffae14be12cb161331d27',
+  'apps/web/src/site-execution/WeeklySiteSummaryPanel.tsx': '330a8eb49d7771d9dbc888edc10ff3ec1c8ccaa7',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
