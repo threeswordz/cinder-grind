@@ -24,6 +24,9 @@ function dateMillis(value) {
   return Number.isFinite(t) && new Date(t).toISOString().replace('.000Z', 'Z') === value ? t : null;
 }
 function int(value) { return Number.isSafeInteger(value) && value >= 0; }
+// JSON identifiers and provenance are scalars, never regex-coerced values.
+// This also makes Set equality operate on the same Company code representation.
+function matchesString(value, pattern) { return typeof value === 'string' && pattern.test(value); }
 function validRow(row) {
   return row && typeof row === 'object' && !Array.isArray(row) &&
     COMPANIES.includes(row.companyKey) && DATASETS.includes(row.dataset) &&
@@ -67,17 +70,17 @@ export function assessOnboarding(input, { now = Date.now() } = {}) {
   if (!Array.isArray(companies) || companies.length !== 2 ||
       !COMPANIES.every(k => companies.some(c => c?.businessKey === k)) ||
       companies.some(c => !c || !COMPANIES.includes(c.businessKey) ||
-        !CODE.test(c.sourceCompanyCode ?? '') || !CODE.test(c.targetCompanyCode ?? '')) ||
+        !matchesString(c.sourceCompanyCode, CODE) || !matchesString(c.targetCompanyCode, CODE)) ||
       new Set(companies.map(c => c.businessKey)).size !== 2 ||
       new Set(companies.map(c => c.sourceCompanyCode)).size !== 2 ||
       new Set(companies.map(c => c.targetCompanyCode)).size !== 2)
     gap(gaps, 'TWO_COMPANY_BINDINGS_UNVERIFIED');
   const source = input.source ?? {}, target = input.target ?? {};
   const sourceProvenanceValid = source.kind === 'ERP_COMMIT'
-    ? SHA40.test(source.releaseSha ?? '')
+    ? matchesString(source.releaseSha, SHA40)
     : source.kind === 'EXTERNAL_REGISTER' && typeof source.externalReference === 'string' &&
       source.externalReference.trim().length >= 8 && source.externalReference.length <= 200;
-  if (!sourceProvenanceValid || !SHA40.test(target.releaseSha ?? ''))
+  if (!sourceProvenanceValid || !matchesString(target.releaseSha, SHA40))
     gap(gaps, 'SOURCE_OR_TARGET_PROVENANCE_UNVERIFIED');
   if (source.canonicalization !== CANONICALIZATION || target.canonicalization !== CANONICALIZATION)
     gap(gaps, 'FINGERPRINT_CANONICALIZATION_NOT_AGREED');
