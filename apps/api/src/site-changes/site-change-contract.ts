@@ -48,6 +48,13 @@ export type SiteChangeState = {
   versions: { version: number; userId: string; at: string; content: SiteChangeContent }[];
 };
 
+/**
+ * Saved on every event so the database can find what is waiting without
+ * rebuilding each request. Replay refuses a value the rules do not produce.
+ */
+export type SiteChangeResult = Pick<SiteChangeState, 'version' | 'status' | 'stage'>;
+export const siteChangeResult = ({ version, status, stage }: SiteChangeState): SiteChangeResult => ({ version, status, stage });
+
 export class SiteChangeInputError extends Error {
   constructor(readonly field: string, message: string) { super(message); }
 }
@@ -166,13 +173,16 @@ export function replaySiteChange(id: string, events: readonly SiteChangeEvent[])
   let parent: string | null = null;
   for (let count = 0; count < events.length; count += 1) {
     const event: SiteChangeEvent = next.get(parent) ?? invalid();
-    current = applyEvent(id, current, event, values(event));
+    current = applySiteChange(id, current, event, values(event));
+    const saved = values(event).result as Partial<SiteChangeResult> | undefined;
+    if (!saved || saved.version !== current.version || saved.status !== current.status || saved.stage !== current.stage) invalid();
     parent = event.id;
   }
   return current ?? invalid();
 }
 
-function applyEvent(
+/** One step of the rules: the state after this event, or a refusal. */
+export function applySiteChange(
   id: string, state: SiteChangeState | null, event: SiteChangeEvent, row: Record<string, unknown>,
 ): SiteChangeState {
   const at = event.occurredAt.toISOString();

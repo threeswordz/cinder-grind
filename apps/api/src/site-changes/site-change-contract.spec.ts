@@ -52,14 +52,18 @@ test('PM13 history refuses forks, gaps, self-review and a skipped reviewer', () 
   const { documentIds: _ids, ...content } = parseSiteChange(material);
   const event = (id: string, action: string, actorUserId: string, previousEventId: string | null, values: object): SiteChangeEvent =>
     ({ id, action, actorUserId, occurredAt: new Date(), newValues: { projectId, previousEventId, ...values } });
-  const root = event('a', 'SUBMIT', pm, null, { content: { ...content, evidence: [{ id: doc, checksum: 'x' }] } });
-  const check = event('b', 'DECIDE', jai, 'a', { stage: 'PURCHASING', decision: 'APPROVE', note: null });
-  const approve = event('c', 'DECIDE', ben, 'b', { stage: 'BUDGET', decision: 'APPROVE', note: null });
+  const at = (version: number, status: string, stage: string | null) => ({ result: { version, status, stage } });
+  const root = event('a', 'SUBMIT', pm, null, { content: { ...content, evidence: [{ id: doc, checksum: 'x' }] }, ...at(1, 'PENDING', 'PURCHASING') });
+  const check = event('b', 'DECIDE', jai, 'a', { stage: 'PURCHASING', decision: 'APPROVE', note: null, ...at(1, 'PENDING', 'BUDGET') });
+  const approve = event('c', 'DECIDE', ben, 'b', { stage: 'BUDGET', decision: 'APPROVE', note: null, ...at(1, 'APPROVED', null) });
   assert.equal(replaySiteChange('r', [approve, root, check]).status, 'APPROVED');
   for (const events of [
     [], [check], [root, approve], [root, check, { ...approve, id: 'd' }, approve],
     [root, { ...check, actorUserId: pm }], [root, check, { ...approve, actorUserId: jai }],
-    [root, event('b', 'DECIDE', ben, 'a', { stage: 'BUDGET', decision: 'APPROVE' })],
-    [root, check, event('c', 'REVISE', pm, 'b', { content: (root.newValues as { content: unknown }).content })],
+    [root, event('b', 'DECIDE', ben, 'a', { stage: 'BUDGET', decision: 'APPROVE', ...at(1, 'APPROVED', null) })],
+    [root, check, event('c', 'REVISE', pm, 'b', { content: (root.newValues as { content: unknown }).content, ...at(2, 'PENDING', 'PURCHASING') })],
+    // A saved result the rules do not produce, or none at all.
+    [root, { ...check, newValues: { ...check.newValues as object, ...at(1, 'APPROVED', null) } }],
+    [{ ...root, newValues: { ...root.newValues as object, result: undefined } }],
   ]) assert.throws(() => replaySiteChange('r', events), /SITE_CHANGE_HISTORY_INVALID/);
 });

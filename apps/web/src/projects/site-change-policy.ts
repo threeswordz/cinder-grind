@@ -79,7 +79,7 @@ export function siteChangeBody(form: SiteChangeForm): SiteChangeRequestBody | nu
 const en = {
   title: 'Material and work-method changes', waiting: 'Changes waiting for you',
   intro: 'Record what changes, why, the cost and the schedule effect. Approval here does not change the budget, a purchase order, the usage plan or a Project Variation.',
-  none: 'No change requests for this Project.', truncated: 'Only the newest 500 requests are shown.', loadError: 'Change requests could not be loaded.',
+  none: 'No change requests for this Project.', truncated: 'Only 500 requests are shown. Open requests come first.', loadError: 'Change requests could not be loaded.',
   add: 'New change request', revise: 'Correct and resubmit', cancel: 'Cancel', submit: 'Submit for review',
   kind: 'Type of change', MATERIAL: 'Material', WORK_METHOD: 'Work method', name: 'Short title', reason: 'Reason',
   before: 'Now', after: 'Proposed', specification: 'Specification or method', quantity: 'Quantity', price: 'Unit price (THB)', unit: 'Unit',
@@ -98,7 +98,7 @@ const text: Record<Locale, Text> = {
   th: {
     title: 'การเปลี่ยนแปลงวัสดุและวิธีทำงาน', waiting: 'รายการเปลี่ยนแปลงที่รอคุณ',
     intro: 'บันทึกสิ่งที่เปลี่ยน เหตุผล ค่าใช้จ่าย และผลต่อแผนงาน การอนุมัติที่นี่ไม่เปลี่ยนงบประมาณ ใบสั่งซื้อ แผนการใช้วัสดุ หรืองานเปลี่ยนแปลงโครงการ (VO)',
-    none: 'ไม่มีคำขอเปลี่ยนแปลงในโครงการนี้', truncated: 'แสดงเฉพาะ 500 คำขอล่าสุด', loadError: 'โหลดคำขอเปลี่ยนแปลงไม่สำเร็จ',
+    none: 'ไม่มีคำขอเปลี่ยนแปลงในโครงการนี้', truncated: 'แสดงได้ 500 คำขอ โดยแสดงคำขอที่ยังไม่เสร็จก่อน', loadError: 'โหลดคำขอเปลี่ยนแปลงไม่สำเร็จ',
     add: 'สร้างคำขอเปลี่ยนแปลง', revise: 'แก้ไขและส่งใหม่', cancel: 'ยกเลิก', submit: 'ส่งตรวจสอบ',
     kind: 'ประเภทการเปลี่ยนแปลง', MATERIAL: 'วัสดุ', WORK_METHOD: 'วิธีทำงาน', name: 'ชื่อย่อ', reason: 'เหตุผล',
     before: 'ปัจจุบัน', after: 'ที่เสนอ', specification: 'สเปกหรือวิธีทำงาน', quantity: 'ปริมาณ', price: 'ราคาต่อหน่วย (บาท)', unit: 'หน่วย',
@@ -114,7 +114,7 @@ const text: Record<Locale, Text> = {
   'zh-TW': {
     title: '材料及施工方法變更', waiting: '等待您處理的變更',
     intro: '記錄變更內容、原因、費用及工期影響。在此核准不會更改預算、採購單、用料計畫或專案變更單（VO）。',
-    none: '此專案沒有變更申請。', truncated: '僅顯示最新 500 筆申請。', loadError: '無法載入變更申請。',
+    none: '此專案沒有變更申請。', truncated: '僅顯示 500 筆申請，未完成的申請優先顯示。', loadError: '無法載入變更申請。',
     add: '新增變更申請', revise: '修正並重新送審', cancel: '取消', submit: '送出審核',
     kind: '變更類型', MATERIAL: '材料', WORK_METHOD: '施工方法', name: '簡短標題', reason: '原因',
     before: '目前', after: '提議', specification: '規格或施工方法', quantity: '數量', price: '單價（THB）', unit: '單位',

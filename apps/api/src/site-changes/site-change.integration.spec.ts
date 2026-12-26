@@ -162,6 +162,47 @@ test('PM13 change requests follow the approved route and keep their history', as
       assert.deepEqual([saved.version, saved.stage, saved.versions.length, saved.decisions.length], [2, 'PURCHASING', 2, 2]);
       assert.equal(saved.versions[0].content.title, 'Rebar grade', 'the first version is kept');
     });
+    await t.test('waiting work is found whatever number of newer requests are finished or not for this person', async () => {
+      // Built like saved requests: 510 of each, all newer than the ones that wait.
+      const reviewer = await own.person('Waiting', [], [site.id]);
+      const { id: roleId } = await db.role.findFirstOrThrow({ where: { companyId: own.company.id, roleCode: 'PROCUREMENT_OFFICER' } });
+      await db.userRole.create({ data: { companyId: own.company.id, userId: reviewer.user.id, roleId } });
+      const before = await waiting(reviewer);
+      const old = await expect(201, manager, '', submission({ title: 'Oldest waiting' }));
+      const returned = await decide(purchasing, 201, await expect(201, manager, '', submission({ title: 'Oldest returned' })), 'RETURN');
+      const content = ((await db.auditLog.findFirstOrThrow({ where: { entityId: old.id, action: 'SUBMIT' } })).newValues as { content: object }).content;
+      const fill = async (actions: { action: string; userId: string; values: object }[]) => {
+        const rows = Array.from({ length: 510 }, () => {
+          const entityId = randomUUID();
+          let previousEventId: string | null = null;
+          return actions.map(({ action, userId, values }, index) => {
+            const id = randomUUID();
+            const row = { id, companyId: own.company.id, entityType: SITE_CHANGE_ENTITY, entityId, action, actorUserId: userId,
+              occurredAt: new Date(Date.now() + 1000 + index), newValues: { projectId: site.id, ...values, previousEventId } };
+            previousEventId = id;
+            return row;
+          });
+        }).flat();
+        await db.auditLog.createMany({ data: rows });
+      };
+      const sent = (userId: string) => ({ action: 'SUBMIT', userId, values: { content, result: { version: 1, status: 'PENDING', stage: 'PURCHASING' } } });
+      await Promise.all([
+        fill([sent(manager.user.id), { action: 'WITHDRAW', userId: manager.user.id, values: { note: 'Closed', result: { version: 1, status: 'WITHDRAWN', stage: null } } }]),
+        fill([sent(manager.user.id), { action: 'DECIDE', userId: purchasing.user.id, values: { stage: 'PURCHASING', decision: 'APPROVE', note: null, result: { version: 1, status: 'PENDING', stage: 'BUDGET' } } }]),
+        fill([sent(both.user.id)]),
+      ]);
+      const ask = async (who: Person, query = '') => await expect(200, who, query) as { truncated: boolean; requests: { id: string; status: string }[] };
+      const queue = await ask(reviewer);
+      assert.deepEqual(queue.requests.slice(0, before.length + 1).map((row) => row.id), [...before, old.id], 'the oldest waiting request comes first');
+      assert.deepEqual([queue.requests.length, queue.truncated], [500, true], 'only waiting requests use the limit');
+      // Requests this person may not decide use none of the limit either.
+      assert.deepEqual((await ask(both)).requests.every((row) => row.status === 'PENDING'), true);
+      assert.ok((await waiting(manager)).includes(returned.id), 'a returned request still reaches its preparer');
+      const all = await ask(manager, '?projectId=' + site.id);
+      assert.ok(all.requests.every((row) => row.status === 'PENDING' || row.status === 'RETURNED'), 'finished requests never hide open ones');
+      await decide(reviewer, 201, old);
+      assert.ok(!(await waiting(reviewer)).includes(old.id));
+    });
     await t.test('approval needs the submitted documents; returning does not', async () => {
       const file = await own.document(site.id, manager.user.id);
       const row = await expect(201, manager, '', submission({ documentIds: [file.id] }));

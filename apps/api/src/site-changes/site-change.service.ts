@@ -10,7 +10,7 @@ import { DocumentsService } from '../documents/documents.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import {
-  replaySiteChange, siteChangeConflicted, SITE_CHANGE_ACTIONS, SITE_CHANGE_ENTITY, SITE_CHANGE_PREPARER,
+  applySiteChange, replaySiteChange, siteChangeConflicted, siteChangeResult, SITE_CHANGE_ACTIONS, SITE_CHANGE_ENTITY, SITE_CHANGE_PREPARER,
   STAGE_ROLE, type SiteChangeEvent, type SiteChangeEvidence, type SiteChangeInput, type SiteChangeState,
 } from './site-change-contract';
 
@@ -44,11 +44,7 @@ export class SiteChangeService {
         select: { id: true, projectCode: true, projectName: true, isActive: true },
       });
       const byId = new Map(projects.map((row) => [row.id, row]));
-      const roots = projects.length ? await tx.$queryRaw<{ id: string }[]>`
-        SELECT entity_id::text AS id FROM audit_logs
-        WHERE company_id = ${auth.companyId}::uuid AND entity_type = ${SITE_CHANGE_ENTITY}
-          AND action = 'SUBMIT' AND new_values->>'projectId' IN (${Prisma.join([...byId.keys()])})
-        ORDER BY occurred_at DESC, id DESC LIMIT ${LIST_LIMIT + 1}` : [];
+      const roots = projects.length ? await this.roots(tx, auth, [...byId.keys()], !projectId) : [];
       const states = await this.states(tx, auth, roots.slice(0, LIST_LIMIT).map((row) => row.id));
       const shown = states.filter((state) => projectId ||
         this.canDecide(auth, state) || (state.status === 'RETURNED' && state.preparerIds.includes(auth.userId)));
@@ -82,6 +78,46 @@ export class SiteChangeService {
         }),
       };
     });
+  }
+
+  /**
+   * Which requests to show, chosen before the limit applies. Waiting work comes
+   * oldest first, so neither newer nor finished requests can push it out. In one
+   * Project, open requests come before finished ones.
+   */
+  private roots(tx: Tx, auth: AuthenticatedUserContext, projectIds: string[], waitingOnly: boolean) {
+    const stages = Object.entries(STAGE_ROLE).filter(([, role]) => auth.roleCodes.includes(role)).map(([stage]) => stage);
+    const open = Prisma.sql`latest.new_values->'result'->>'status' IN ('PENDING', 'RETURNED')`;
+    const mine = Prisma.sql`EXISTS (
+      SELECT 1 FROM audit_logs own
+      WHERE own.company_id = root.company_id AND own.entity_type = root.entity_type AND own.entity_id = root.entity_id
+        AND own.actor_user_id = ${auth.userId}::uuid AND own.action IN ('SUBMIT', 'REVISE'))`;
+    // The same people siteChangeConflicted refuses: any preparer, and whoever decided on this version.
+    const decided = Prisma.sql`EXISTS (
+      SELECT 1 FROM audit_logs own
+      WHERE own.company_id = root.company_id AND own.entity_type = root.entity_type AND own.entity_id = root.entity_id
+        AND own.actor_user_id = ${auth.userId}::uuid AND own.action = 'DECIDE'
+        AND own.new_values->'result'->>'version' = latest.new_values->'result'->>'version')`;
+    const waiting = Prisma.sql`(
+      (latest.new_values->'result'->>'status' = 'RETURNED' AND ${mine})
+      OR (latest.new_values->'result'->>'status' = 'PENDING'
+        AND latest.new_values->'result'->>'stage' = ANY(${stages}::text[]) AND NOT ${mine} AND NOT ${decided}))`;
+    return tx.$queryRaw<{ id: string }[]>`
+      SELECT root.entity_id::text AS id
+      FROM audit_logs root
+      JOIN audit_logs latest ON latest.company_id = root.company_id
+        AND latest.entity_type = root.entity_type AND latest.entity_id = root.entity_id
+      WHERE root.company_id = ${auth.companyId}::uuid AND root.entity_type = ${SITE_CHANGE_ENTITY}
+        AND root.action = 'SUBMIT' AND root.new_values->>'projectId' = ANY(${projectIds}::text[])
+        AND latest.action = ANY(${[...SITE_CHANGE_ACTIONS]}::text[])
+        AND NOT EXISTS (
+          SELECT 1 FROM audit_logs later
+          WHERE later.company_id = latest.company_id AND later.entity_type = latest.entity_type
+            AND later.entity_id = latest.entity_id AND later.new_values->>'previousEventId' = latest.id::text)
+        ${waitingOnly ? Prisma.sql`AND ${waiting}` : Prisma.empty}
+      ORDER BY ${waitingOnly ? Prisma.sql`latest.occurred_at, latest.id`
+        : Prisma.sql`(${open}) DESC, root.occurred_at DESC, root.id DESC`}
+      LIMIT ${LIST_LIMIT + 1}`;
   }
 
   submit(context: Context, projectId: string, requestId: string, input: SiteChangeInput) {
@@ -163,8 +199,13 @@ export class SiteChangeService {
     context: Context, tx: Tx, id: string, events: SiteChangeEvent[], action: string,
     values: Record<string, unknown>, previousEventId: string | null = null,
   ) {
+    // The rules decide the result first; the saved event states it.
+    const before = events.length ? this.replay(id, events) : null;
+    const result = siteChangeResult(applySiteChange(id, before, {
+      id, action, actorUserId: context.auth.userId, occurredAt: new Date(), newValues: values,
+    }, values));
     await this.audit.record({
-      ...context, entityType: SITE_CHANGE_ENTITY, entityId: id, action, newValues: { ...values, previousEventId },
+      ...context, entityType: SITE_CHANGE_ENTITY, entityId: id, action, newValues: { ...values, previousEventId, result },
     }, tx);
     // Read back through the same rules every reader uses, or save nothing.
     const saved = await this.events(tx, context.auth, [id]);
