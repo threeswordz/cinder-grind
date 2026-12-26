@@ -1111,6 +1111,10 @@ const successorReviewBlobs = {
   'deploy/uat/bank-statement-intake.mjs': 'b789ffc4057ba8900f01438103b590fd3185efad',
   'deploy/uat/operational-gl-rule-browser-fixture.tsx': 'dbeb478fe4bbde2ad163a780af456255ec01b3bb',
   'deploy/uat/operational-gl-rule-browser.mjs': '5af3b489449c325ab36ab33c775d8e982ebff0fe',
+  // DATA03/04 exact authority cardinality and canonical capacity (#560).
+  'deploy/uat/data-onboarding-authority-reconcile.mjs': '8e322f2cb4aa023fa77b478e3951fc0baba6e9d7',
+  'deploy/uat/data-onboarding-authority-reconcile.test.mjs': '1c8c569f203136ff0cf1563c0106db291e4fadf5',
+  'deploy/uat/data-onboarding-owned-readback.test.mjs': '940e57b0c7c405a530a4a7ab89219fdef2027d54',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
