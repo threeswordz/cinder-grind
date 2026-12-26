@@ -1,0 +1,214 @@
+import 'reflect-metadata';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { NestFactory } from '@nestjs/core';
+
+import { AppModule } from '../app.module';
+import { SessionService } from '../auth/session.service';
+import {
+  STORE_COVER_AUDIT_ENTITY, STORE_COVER_ROLE, storeCoverIneligibility, storeCoverToday,
+} from '../authorization/store-cover';
+import { ProblemDetailsFilter } from '../common/problem-details.filter';
+import { PrismaService } from '../prisma/prisma.service';
+
+const DAY = 86_400_000;
+const text = (value: Date) => value.toISOString().slice(0, 10);
+
+test('Store cover rules use the Thai date and refuse wider authority', () => {
+  assert.equal(text(storeCoverToday(new Date('2026-12-26T16:59:59Z'))), '2026-12-26');
+  assert.equal(text(storeCoverToday(new Date('2026-12-26T17:00:00Z'))), '2026-12-27');
+  const person = { roleCodes: ['STOREKEEPER'], permissions: ['inventory.issue.create'], hasHomeSite: true, alreadyOnProject: false };
+  assert.equal(storeCoverIneligibility(person), null);
+  assert.equal(storeCoverIneligibility({ ...person, roleCodes: ['FOREMAN'] }), 'NOT_STOREKEEPER');
+  assert.equal(storeCoverIneligibility({ ...person, hasHomeSite: false }), 'NO_HOME_SITE');
+  assert.equal(storeCoverIneligibility({ ...person, alreadyOnProject: true }), 'ALREADY_ON_PROJECT');
+  for (const code of ['inventory.issue.approve', 'projects.access_all', 'admin.users.manage', 'projects.team.manage', 'subcontracts.physical.decide']) {
+    assert.equal(storeCoverIneligibility({ ...person, permissions: [code] }), 'HAS_WIDER_AUTHORITY', code);
+  }
+});
+
+test('SS18 Store cover gives one site only, ends on time and keeps its history', async (t) => {
+  const db = new PrismaService();
+  await db.$connect();
+  const app = await NestFactory.create(AppModule, { logger: false });
+  app.setGlobalPrefix('api/v1');
+  app.useGlobalFilters(new ProblemDetailsFilter());
+  await app.listen(0, '127.0.0.1');
+  const base = (await app.getUrl()) + '/api/v1';
+  try {
+    const sessions = new SessionService(db);
+    const makeCompany = async () => {
+      const s = randomUUID().slice(0, 8);
+      const company = await db.company.create({ data: { companyCode: 'SC-' + s, companyName: 'Synthetic cover ' + s } });
+      const customer = await db.customer.create({ data: { companyId: company.id, customerCode: 'C-' + s, customerName: 'Synthetic customer' } });
+      const status = await db.statusDefinition.create({ data: { companyId: company.id, entityType: 'PROJECT', statusCode: 'A-' + s, statusLabel: 'Active' } });
+      const project = (code: string) => db.project.create({ data: {
+        companyId: company.id, projectCode: code + '-' + s, projectName: code, customerId: customer.id, statusDefinitionId: status.id,
+        contractValue: '1.00', plannedStartDate: new Date('2026-01-01'), plannedCompletionDate: new Date('2027-12-31'),
+      } });
+      const role = async (roleCode: string, codes: string[]) => {
+        for (const permissionCode of codes) await db.permission.upsert({ where: { permissionCode }, update: {}, create: { permissionCode, moduleCode: 'TEST' } });
+        return db.role.create({ data: { companyId: company.id, roleCode, roleName: roleCode, rolePermissions: { create: codes.map((permissionCode) => ({ permission: { connect: { permissionCode } } })) } } });
+      };
+      const person = async (name: string, roleIds: string[], projectIds: string[]) => {
+        const employee = await db.employee.create({ data: { companyId: company.id, employeeCode: name + '-' + s, employeeName: name } });
+        const user = await db.user.create({ data: { companyId: company.id, employeeId: employee.id, email: name.toLowerCase() + '-' + s + '@example.invalid', displayName: name, passwordHash: 'not-used' } });
+        for (const roleId of roleIds) await db.userRole.create({ data: { companyId: company.id, userId: user.id, roleId } });
+        for (const projectId of projectIds) await db.projectMember.create({ data: { projectId, employeeId: employee.id, projectRole: 'Site team' } });
+        return { employee, user, session: await sessions.create(user) };
+      };
+      return { company, project, role, person };
+    };
+    type Person = { session: { sessionToken: string; csrfToken: string } };
+    const call = async (who: Person | undefined, path: string, body?: unknown, options: { csrf?: boolean; method?: string } = {}) => {
+      const response = await fetch(base + path, {
+        method: options.method ?? (body === undefined ? 'GET' : 'POST'),
+        headers: {
+          ...(who ? { Cookie: 'erp_session=' + who.session.sessionToken } : {}),
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          ...(who && options.csrf !== false ? { 'x-csrf-token': who.session.csrfToken } : {}),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      const raw = await response.text();
+      return { status: response.status, body: raw ? JSON.parse(raw) : null };
+    };
+    const expect = async (status: number, ...args: Parameters<typeof call>) => {
+      const result = await call(...args);
+      assert.equal(result.status, status, args[1] + ' ' + JSON.stringify(result.body));
+      return result.body;
+    };
+
+    const own = await makeCompany();
+    const [home, site, other] = [await own.project('HOME'), await own.project('SITE'), await own.project('OTHER')];
+    const storeRole = await own.role('STOREKEEPER', ['projects.project.view', 'projects.team.view', 'inventory.stock_count.view']);
+    const managerRole = await own.role('PROJECT_MANAGER', ['projects.project.view', 'projects.team.view']);
+    const approverRole = await own.role('EXTRA-APPROVER', ['inventory.issue.approve']);
+    const adminRole = await own.role('TEAM-ADMIN', ['projects.project.view', 'projects.team.view', 'projects.team.manage', 'projects.access_all']);
+    const manager = await own.person('Manager', [managerRole.id], [home.id, site.id]);
+    const outsideManager = await own.person('OutsideManager', [managerRole.id], [other.id]);
+    const store = await own.person('Store', [storeRole.id], [home.id]);
+    const siteStore = await own.person('SiteStore', [storeRole.id], [site.id]);
+    const approver = await own.person('Approver', [storeRole.id, approverRole.id], [home.id]);
+    const homeless = await own.person('Homeless', [storeRole.id], []);
+    const admin = await own.person('Admin', [adminRole.id], []);
+    const foreign = await makeCompany();
+    const foreignStore = await foreign.person('ForeignStore', [(await foreign.role('STOREKEEPER', ['projects.project.view'])).id], [(await foreign.project('FHOME')).id]);
+    const root = '/projects/' + site.id + '/store-cover';
+    const today = storeCoverToday();
+    const audits = (id: string) => db.auditLog.findMany({ where: { entityType: STORE_COVER_AUDIT_ENTITY, entityId: id }, orderBy: { occurredAt: 'asc' } });
+    const covers = () => db.projectMember.count({ where: { projectRole: STORE_COVER_ROLE, project: { companyId: own.company.id } } });
+    const seesSite = async (who: Person, status: number) => {
+      await expect(status, who, '/projects/' + site.id);
+      await expect(status, who, '/inventory/projects/' + site.id + '/stock-counts');
+    };
+    let coverId = '';
+
+    await t.test('only the Project Manager of that site can arrange cover', async () => {
+      const body = { employeeId: store.employee.id };
+      await expect(401, undefined, root);
+      await expect(403, manager, root, body, { csrf: false });
+      await expect(403, siteStore, root, body);
+      await expect(403, siteStore, root + '/candidates');
+      await expect(403, outsideManager, root, body);
+      await expect(403, admin, root, body);
+      await expect(403, store, root);
+      await expect(404, foreignStore, '/projects/' + site.id);
+      assert.equal(await covers(), 0);
+    });
+    await t.test('only an eligible Storekeeper from another site is accepted', async () => {
+      const list = (await expect(200, manager, root + '/candidates')).data as { id: string; reason: string | null }[];
+      const reason = (id: string) => list.find((row) => row.id === id)?.reason;
+      assert.equal(reason(store.employee.id), null);
+      assert.equal(reason(approver.employee.id), 'HAS_WIDER_AUTHORITY');
+      assert.equal(reason(homeless.employee.id), 'NO_HOME_SITE');
+      assert.equal(reason(siteStore.employee.id), 'ALREADY_ON_PROJECT');
+      assert.equal(list.length, 4, 'no manager, administrator or other-Company person is listed');
+      for (const person of [approver, homeless, manager, foreignStore]) await expect(422, manager, root, { employeeId: person.employee.id });
+      await expect(409, manager, root, { employeeId: siteStore.employee.id });
+      await expect(422, manager, root, { employeeId: store.employee.id, endDate: text(new Date(today.getTime() - DAY)) });
+      await expect(422, manager, root, { employeeId: store.employee.id, projectRole: 'Project Manager' });
+      assert.equal(await covers(), 0);
+    });
+    await t.test('cover opens that site only and the last day itself is still covered', async () => {
+      await seesSite(store, 403);
+      coverId = (await expect(201, manager, root, { employeeId: store.employee.id, endDate: text(today), note: 'Annual leave' })).data.id;
+      await seesSite(store, 200);
+      await expect(200, store, '/projects/' + home.id);
+      await expect(403, store, '/projects/' + other.id);
+      await expect(403, store, root, { employeeId: siteStore.employee.id });
+      await expect(409, manager, root, { employeeId: store.employee.id });
+      const view = (await expect(200, manager, root)).data;
+      assert.equal(view.canManage, true);
+      assert.deepEqual(view.active.map((row: { id: string; endDate: string }) => [row.id, row.endDate]), [[coverId, text(today)]]);
+      assert.equal((await expect(200, store, root)).data.canManage, false);
+    });
+    await t.test('the normal Team form cannot create, extend or rename a cover, but can end it', async () => {
+      const team = '/projects/' + site.id + '/members';
+      for (const projectRole of [STORE_COVER_ROLE, ' temporary STORE cover ']) await expect(409, admin, team, { employeeId: homeless.employee.id, projectRole });
+      for (const body of [{ endDate: null }, { projectRole: 'Site team' }, { isActive: true }, { isActive: false, endDate: null }]) {
+        await expect(409, admin, team + '/' + coverId, body, { method: 'PATCH' });
+      }
+      const ordinary = await db.projectMember.findFirstOrThrow({ where: { projectId: site.id, employeeId: siteStore.employee.id } });
+      await expect(409, admin, team + '/' + ordinary.id, { projectRole: STORE_COVER_ROLE }, { method: 'PATCH' });
+      await expect(200, admin, team + '/' + coverId, { isActive: false }, { method: 'PATCH' });
+      await seesSite(store, 403);
+      await expect(201, manager, root, { employeeId: store.employee.id, endDate: text(today) });
+      await seesSite(store, 200);
+    });
+    await t.test('ending cover works at once, only for the right Project, and repeats safely', async () => {
+      await expect(404, manager, '/projects/' + home.id + '/store-cover/' + coverId + '/end', {});
+      await expect(403, outsideManager, root + '/' + coverId + '/end', {});
+      const before = (await audits(coverId)).length;
+      await expect(201, manager, root + '/' + coverId + '/end', { note: 'Back early' });
+      await expect(201, manager, root + '/' + coverId + '/end', {});
+      assert.equal((await audits(coverId)).length, before + 1);
+      await seesSite(store, 403);
+      await expect(200, store, '/projects/' + home.id);
+    });
+    await t.test('after the last day, the first request ends the cover once, even with several at the same time', async () => {
+      const expireYesterday = async () => {
+        await expect(201, manager, root, { employeeId: store.employee.id, endDate: text(today) });
+        await seesSite(store, 200);
+        await db.projectMember.update({ where: { id: coverId }, data: { startDate: new Date(today.getTime() - 3 * DAY), endDate: new Date(today.getTime() - DAY) } });
+      };
+      await expireYesterday();
+      const results = await Promise.all(Array.from({ length: 5 }, () => call(store, '/projects/' + site.id)));
+      assert.deepEqual(results.map((row) => row.status), Array(5).fill(403));
+      let expiries = (await audits(coverId)).filter((row) => row.action === 'EXPIRE');
+      assert.equal(expiries.length, 1);
+      assert.equal((expiries[0]!.newValues as { automatic?: boolean }).automatic, true);
+      // Another person's request settles it too, before they can see it as active.
+      await expireYesterday();
+      const view = (await expect(200, manager, root)).data;
+      assert.deepEqual(view.active, []);
+      assert.equal(view.history[0].action, 'EXPIRE');
+      assert.equal(view.history[0].actorName, null);
+      expiries = (await audits(coverId)).filter((row) => row.action === 'EXPIRE');
+      assert.equal(expiries.length, 2);
+      assert.equal((await db.projectMember.findUniqueOrThrow({ where: { id: coverId } })).isActive, false);
+      await expect(200, store, '/projects/' + home.id);
+    });
+    await t.test('another Company cannot end it, and an ordinary past end date is unchanged', async () => {
+      await expect(201, manager, root, { employeeId: store.employee.id });
+      await db.projectMember.update({ where: { id: coverId }, data: { startDate: new Date(today.getTime() - 3 * DAY), endDate: new Date(today.getTime() - DAY) } });
+      await call(foreignStore, '/projects');
+      assert.equal((await db.projectMember.findUniqueOrThrow({ where: { id: coverId } })).isActive, true);
+      await db.projectMember.updateMany({ where: { projectId: site.id, employeeId: siteStore.employee.id }, data: { endDate: new Date('2026-01-02') } });
+      await seesSite(siteStore, 200);
+      assert.equal((await db.projectMember.findUniqueOrThrow({ where: { id: coverId } })).isActive, false);
+    });
+    await t.test('an archived Project takes no new cover, but existing cover can still be ended', async () => {
+      await expect(201, manager, root, { employeeId: store.employee.id });
+      await db.project.update({ where: { id: site.id }, data: { isActive: false } });
+      await expect(409, manager, root, { employeeId: homeless.employee.id });
+      await expect(201, manager, root + '/' + coverId + '/end', {});
+      assert.equal((await db.projectMember.findUniqueOrThrow({ where: { id: coverId } })).isActive, false);
+    });
+    assert.equal(await covers(), 1, 'one row per person and site; history is kept in the audit log');
+  } finally {
+    await app.close();
+    await db.$disconnect();
+  }
+});

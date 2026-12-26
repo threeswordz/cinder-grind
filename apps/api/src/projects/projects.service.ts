@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
+import { isStoreCoverRole } from '../authorization/store-cover';
 import { withXpAuthorityAdminWrite } from '../authorization/xp-authority-transaction';
 import { ProjectAccessService } from './project-access.service';
 
@@ -464,6 +465,7 @@ export class ProjectsService {
       return await withXpAuthorityAdminWrite(this.prisma, context.auth, 'projects.team.manage', async ({ tx, auth }) => {
         context = { ...context, auth };
         await this.access.assertAccess(context.auth, projectId, tx);
+        if (isStoreCoverRole(data.projectRole)) throw this.storeCoverReserved();
         await this.assertActiveEmployee(
           tx,
           context.auth.companyId,
@@ -525,6 +527,13 @@ export class ProjectsService {
           where: { id: memberId, projectId },
         });
         if (!before) throw this.memberNotFound();
+        // Team managers may end a cover here, but not create, extend or rename one.
+        if (
+          (data.projectRole !== undefined && isStoreCoverRole(data.projectRole)) ||
+          (isStoreCoverRole(before.projectRole) &&
+            (data.isActive !== false || data.projectRole !== undefined ||
+              data.startDate !== undefined || data.endDate !== undefined))
+        ) throw this.storeCoverReserved();
 
         const startDate =
           data.startDate === undefined ? before.startDate : data.startDate;
@@ -771,6 +780,13 @@ export class ProjectsService {
     return new NotFoundException({
       code: 'PROJECT_NOT_FOUND',
       detail: 'Project not found.',
+    });
+  }
+
+  private storeCoverReserved() {
+    return new ConflictException({
+      code: 'STORE_COVER_RESERVED',
+      detail: 'Temporary Store cover is arranged only from the Store cover section.',
     });
   }
 

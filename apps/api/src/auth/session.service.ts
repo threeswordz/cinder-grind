@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { endExpiredStoreCovers, expiredStoreCoverWhere, storeCoverToday } from '../authorization/store-cover';
 import { withXpCompanyAuthorityWrite } from '../authorization/xp-authority-transaction';
 
 import { PrismaService } from '../prisma/prisma.service';
@@ -119,6 +120,8 @@ export class SessionService {
       return null;
     }
 
+    await this.endExpiredStoreCovers(session.user.companyId, session.user.id);
+
     const { roleCodes, permissions } = sessionAuthority(session.user.companyId, session.user.userRoles);
 
     return {
@@ -131,6 +134,20 @@ export class SessionService {
       permissions,
       csrfTokenHash: session.csrfTokenHash,
     };
+  }
+
+  // SS18: end cover whose last day has passed before any Project scope is read.
+  // Checks and database guards across the ERP read is_active, not the dates.
+  // Any user's request settles the whole Company, so nobody else can still act
+  // on, or select, a person whose cover is over. A failure denies the request.
+  private async endExpiredStoreCovers(companyId: string, userId: string): Promise<void> {
+    const today = storeCoverToday();
+    const expired = await this.prisma.projectMember.findFirst({
+      where: expiredStoreCoverWhere(companyId, today),
+      select: { id: true },
+    });
+    if (!expired) return;
+    await this.writeWithRetry(companyId, (tx) => endExpiredStoreCovers(tx, companyId, userId, today));
   }
 
   async rotateCsrfToken(auth: AuthenticatedUserContext): Promise<string> {

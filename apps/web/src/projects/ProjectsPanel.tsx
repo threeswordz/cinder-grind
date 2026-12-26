@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { projectsApi, ProjectRecord } from '../api/projects';
 import { ProjectCloseoutPanel } from './ProjectCloseoutPanel';
+import { StoreCoverPanel } from './StoreCoverPanel';
 import { costControlApi } from '../api/cost-control';
 import {
   canOpenSourceLink,
@@ -356,6 +357,8 @@ export function ProjectsPanel({
               <Button variant="outlined" disabled={!employeeId || !projectRole || addMember.isPending} onClick={() => addMember.mutate()}>Add Member</Button>
             </Stack>
           ) : null}
+
+          <StoreCoverPanel key={selected.id} projectId={selected.id} />
 
           <Typography variant="h6">Project Contacts</Typography>
           {(contacts.data?.data ?? []).map((contact) => (
