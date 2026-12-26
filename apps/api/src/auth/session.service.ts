@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { endExpiredStoreCovers, endUnauthorizedStoreCovers, expiredStoreCoverWhere, storeCoversOutsideAuthority, storeCoverToday } from '../authorization/store-cover';
 import { withXpCompanyAuthorityWrite } from '../authorization/xp-authority-transaction';
 
 import { PrismaService } from '../prisma/prisma.service';
@@ -119,6 +120,8 @@ export class SessionService {
       return null;
     }
 
+    await this.settleStoreCovers(session.user.companyId, session.user.id);
+
     const { roleCodes, permissions } = sessionAuthority(session.user.companyId, session.user.userRoles);
 
     return {
@@ -131,6 +134,28 @@ export class SessionService {
       permissions,
       csrfTokenHash: session.csrfTokenHash,
     };
+  }
+
+  // SS18: end cover whose last day has passed, or whose person's roles changed
+  // beyond what the Project Manager agreed, before any Project scope is read.
+  // Checks and database guards across the ERP read is_active, not the dates.
+  // Any user's request settles the whole Company, so nobody else can still act
+  // on, or select, a person whose cover is over. A failure denies the request.
+  private async settleStoreCovers(companyId: string, userId: string): Promise<void> {
+    const today = storeCoverToday();
+    const due = async () => Boolean(await this.prisma.projectMember.findFirst({
+      where: expiredStoreCoverWhere(companyId, today), select: { id: true },
+    })) || (await storeCoversOutsideAuthority(this.prisma, companyId)).length > 0;
+    if (!await due()) return;
+    try {
+      await this.writeWithRetry(companyId, async (tx) => {
+        await endExpiredStoreCovers(tx, companyId, userId, today);
+        await endUnauthorizedStoreCovers(tx, companyId, userId);
+      });
+    } catch (error) {
+      // Requests arriving together compete to end the same cover. Losing is fine once it has ended.
+      if (!(error instanceof ServiceUnavailableException) || await due()) throw error;
+    }
   }
 
   async rotateCsrfToken(auth: AuthenticatedUserContext): Promise<string> {

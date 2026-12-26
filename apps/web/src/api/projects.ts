@@ -1,3 +1,4 @@
+import type { StoreCoverCandidate, StoreCoverView } from '../projects/store-cover-policy';
 import { apiRequest } from './client';
 
 type Data<T> = { data: T };
@@ -147,6 +148,20 @@ export const projectsApi = {
     apiRequest<Data<ProjectMember>>('/projects/' + projectId + '/members/' + memberId, {
       method: 'PATCH',
       body: JSON.stringify(body),
+    }),
+  storeCover: (id: string) =>
+    apiRequest<Data<StoreCoverView>>('/projects/' + id + '/store-cover'),
+  storeCoverCandidates: (id: string) =>
+    apiRequest<Data<StoreCoverCandidate[]>>('/projects/' + id + '/store-cover/candidates'),
+  assignStoreCover: (id: string, body: { employeeId: string; endDate: string | null; note: string | null }) =>
+    apiRequest<Data<{ id: string }>>('/projects/' + id + '/store-cover', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  endStoreCover: (id: string, coverId: string) =>
+    apiRequest<Data<{ id: string }>>('/projects/' + id + '/store-cover/' + coverId + '/end', {
+      method: 'POST',
+      body: JSON.stringify({}),
     }),
   contacts: (id: string) =>
     apiRequest<Data<ProjectContact[]>>('/projects/' + id + '/contacts'),
