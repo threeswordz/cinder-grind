@@ -1307,8 +1307,9 @@ export class PaymentService {
 
   // Owner rule ACC11.2: while an approved plan is live, its bill is paid by its agreed instalments.
   private async assertPlanFollowed(tx: Prisma.TransactionClient, paymentId: string) {
-    if (await tx.supplierPaymentAllocation.count({ where: { paymentId, supplierInvoice: { paymentPlans: { some: { state: 'APPROVED' } } }, payment: { planInstalment: { is: null } } } })) {
-      throw new ConflictException({ code: 'PAYMENT_PLAN_APPLIES', detail: 'This bill has an approved instalment plan. Pay it from Instalment Plans, or close the plan first.' });
+    if (await tx.supplierPaymentAllocation.count({ where: { paymentId, supplierInvoice: { paymentPlans: { some: { state: 'APPROVED' } } }, payment: { planInstalment: { is: null } } } })
+        || await tx.subcontractPaymentAllocation.count({ where: { paymentId, subcontractCertification: { paymentPlans: { some: { state: 'APPROVED' } } }, payment: { planInstalment: { is: null } } } })) {
+      throw new ConflictException({ code: 'PAYMENT_PLAN_APPLIES', detail: 'This bill or certificate has an approved instalment plan. Pay it from Instalment Plans, or close the plan first.' });
     }
   }
 

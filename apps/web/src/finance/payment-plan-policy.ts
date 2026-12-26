@@ -5,7 +5,7 @@ export type PlanFacts = { state: PlanState; preparedBy: { id: string }; confirme
 type User = { id: string; permissions: readonly string[] };
 export const planStatus: Readonly<Record<PlanState, string>> = { PREPARED: 'Waiting for agreement confirmation', CONFIRMED: 'Confirmed, to be checked and recorded', RECORDED: 'Waiting for approval', APPROVED: 'Approved', CANCELLED: 'Closed' };
 export const planActionLabel: Readonly<Record<PlanAction, string>> = { confirm: 'Confirm agreement', record: 'Check and record plan', approve: 'Approve plan', cancel: 'Close plan' };
-export const planEvidence: Readonly<Record<string, string>> = { CONTRACT: 'Contract, purchase order or agreement', CREDITOR_CONFIRMATION: 'Supplier confirmation of the instalments' };
+export const planEvidence: Readonly<Record<string, string>> = { CONTRACT: 'Contract, purchase order or agreement', CREDITOR_CONFIRMATION: 'Supplier or subcontractor confirmation of the instalments' };
 const can = (user: User, name: string) => user.permissions.includes('finance.payment_plan.' + name);
 const live = (item: { payment: { state: string } | null }, states: readonly string[]) => states.includes(item.payment?.state ?? '');
 // Display only; the server applies the same rules again.

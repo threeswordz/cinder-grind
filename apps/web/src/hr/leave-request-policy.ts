@@ -9,7 +9,7 @@ export type RequestPerson = { id: string; employeeCode: string; employeeName: st
 export const leaveLabels: Readonly<Record<string, string>> = { SICK: 'Sick leave', PERSONAL: 'Personal leave', ANNUAL: 'Annual leave', MATERNITY: 'Maternity leave', UNPAID: 'Unpaid leave' };
 export const portionLabels: Readonly<Record<string, string>> = { FULL_DAY: 'Full day', HALF_AM: 'Morning', HALF_PM: 'Afternoon' };
 export const operationLabels: Readonly<Record<string, string>> = { REQUEST: 'Request', CORRECTION: 'Change', CANCELLATION: 'Cancellation', RESUBMISSION: 'Correct and send again' };
-const waiting: Readonly<Record<string, string>> = { FOREMAN: 'foreman', PM: 'project manager', HR: 'HR', BEN: 'General Manager' };
+const waiting: Readonly<Record<string, string>> = { FOREMAN: 'foreman', PM: 'project manager', HR: 'HR', BEN: 'General Manager', FINANCE: 'finance approver' };
 export const optionText = (o: RequestOption) => (o.kind === 'LEAVE' ? 'Leave' : 'Overtime') + (o.projectName ? ' · ' + o.projectName : '');
 export const dayText = (d: DayRow) => d.workDate + ' · ' + (d.leavePortion ? portionLabels[d.leavePortion] : Math.floor(d.requestedOvertimeMinutes! / 60) + ' h ' + d.requestedOvertimeMinutes! % 60 + ' min');
 export function statusText(item: RequestItem): string {

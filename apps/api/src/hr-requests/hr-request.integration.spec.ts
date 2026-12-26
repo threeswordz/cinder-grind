@@ -36,7 +36,7 @@ test('leave and overtime follow the confirmed approval routes', async () => {
       return { id: employee.id, user, role, issued: await sessions.create(user) };
     };
     const store = await person('STORE', 'SITE', ['view', 'store'], site.id), foreman = await person('FOREMAN', 'SITE', ['view', 'self', 'foreman'], site.id), pm = await person('PM', 'SITE', ['view', 'self', 'pm'], site.id);
-    const hr = await person('HR', 'OFFICE', ['view', 'self', 'hr']), manager = await person('MANAGER', 'OFFICE', ['view', 'manager']), office = await person('OFFICE', 'OFFICE', ['view', 'self']);
+    const hr = await person('HR', 'OFFICE', ['view', 'self', 'hr']), manager = await person('MANAGER', 'OFFICE', ['view', 'self', 'manager']), finance = await person('FINANCE', 'OFFICE', ['view', 'manager_leave']), office = await person('OFFICE', 'OFFICE', ['view', 'self']);
     const worker = await person('WORKER', 'SITE', null, site.id), away = await person('AWAY', 'SITE', ['view', 'foreman', 'store'], elsewhere.id), plain = await person('PLAIN', 'OFFICE', []);
     type Actor = typeof store;
     const call = async (path: string, who: Actor | null, body?: unknown, status = body === undefined ? 200 : 201) => {
@@ -54,13 +54,13 @@ test('leave and overtime follow the confirmed approval routes', async () => {
     await call('', null, undefined, 401);
     await call('', plain, undefined, 403);
     assert.equal((await call('', store, leave(worker.id, site.id, '2026-01-05'), 422)).code, 'HR_REQUEST_ROUTE_NOT_READY');
-    const roleOf = { FOREMAN: foreman, PM: pm, HR: hr, BEN: manager, STORE: store, SELF: office } as const;
+    const roleOf = { FOREMAN: foreman, PM: pm, HR: hr, BEN: manager, FINANCE: finance, STORE: store, SELF: office } as const;
     for (const [workflowCode, route] of Object.entries(routes)) await db.approvalWorkflow.create({ data: { companyId, workflowCode, workflowName: 'Synthetic', entityType: 'HR_WORK_REQUEST_REVISION',
       steps: { create: route.checkers.map((checker, i) => ({ stepNo: i + 1, stepName: checker, stepRoles: { create: { roleId: roleOf[checker].role.id } } })) } } });
 
     // Who may raise what is offered and enforced from the same facts.
     const offered = async (who: Actor) => (await call('', who)).people.map((p: any) => p.employeeCode + ':' + p.options.map((o: any) => o.kind[0]).join(''));
-    assert.deepEqual([await offered(store), await offered(foreman), await offered(pm), await offered(office), await offered(manager)], [['STORE:L', 'WORKER:L'], ['FOREMAN:L'], ['FOREMAN:O', 'PM:L', 'STORE:O', 'WORKER:O'], ['OFFICE:LO'], []]);
+    assert.deepEqual([await offered(store), await offered(foreman), await offered(pm), await offered(office), await offered(manager)], [['STORE:L', 'WORKER:L'], ['FOREMAN:L'], ['FOREMAN:O', 'PM:LO', 'STORE:O', 'WORKER:O'], ['OFFICE:LO'], ['MANAGER:L']]);
     for (const [who, body] of [[foreman, leave(worker.id, site.id, '2026-01-05')], [store, leave(foreman.id, site.id, '2026-01-05')], [store, overtime(worker.id, site.id, '2026-01-05')], [away, leave(worker.id, site.id, '2026-01-05')], [office, leave(hr.id, null, '2026-01-05')], [pm, leave(pm.id, elsewhere.id, '2026-01-05')]] as const) await call('', who, body, 403);
     await call('', store, leave(worker.id, site.id, '2024-12-31'), 409);
 
@@ -112,14 +112,21 @@ test('leave and overtime follow the confirmed approval routes', async () => {
     const lead = await call('', pm, leave(pm.id, site.id, '2026-01-09'));
     await decide(lead.id, pm, 1, 'APPROVE', {}, 404); await decide(lead.id, manager, 2, 'APPROVE', {}, 409); await decide(lead.id, hr, 1); await decide(lead.id, manager, 2);
     assert.deepEqual([(await seen(hr, hrOwn.id)).state, (await seen(hr, hrLate.id)).state, (await seen(pm, lead.id)).state], ['APPROVED', 'APPROVED', 'APPROVED']);
-    assert.equal((await call('', pm, overtime(pm.id, site.id, '2026-01-13'), 403)).code, 'HR_REQUEST_LEADER_ROUTE');
+    const leadLate = await call('', pm, overtime(pm.id, site.id, '2026-01-13'));
+    await decide(leadLate.id, hr, 1); await decide(leadLate.id, manager, 2);
+    // The manager's own leave goes to the finance approver alone, who sees only those requests.
+    const top = await call('', manager, leave(manager.id, null, '2026-01-14'));
+    assert.deepEqual([(await call('', finance)).items.map((x: any) => x.id), (await seen(finance, top.id)).canDecide, (await seen(hr, top.id)).canDecide], [[top.id], true, false]);
+    await decide(top.id, manager, 1, 'APPROVE', {}, 404); await decide(top.id, hr, 1, 'APPROVE', {}, 404); await decide(top.id, finance, 1);
+    assert.deepEqual([(await seen(pm, leadLate.id)).state, (await seen(manager, top.id)).state], ['APPROVED', 'APPROVED']);
+    assert.equal((await call('', manager, overtime(manager.id, null, '2026-01-15'), 403)).code, 'HR_REQUEST_ROUTE_UNDECIDED');
 
     // Balances: own for everyone, all for HR only. Two half-days each count; waiting and rejected leave is not deducted.
     const balances = async (who: Actor, year = 2026) => (await call('/balances?year=' + year, who)).people as any[], left = (row: any) => row.balances?.map((b: any) => [b.kind, b.halfDays, b.usedHalfDays, b.remainingHalfDays]);
     assert.deepEqual([(await balances(foreman)).map(p => p.employeeCode), (await balances(manager)).map(p => p.employeeCode)], [['FOREMAN'], ['MANAGER']]);
     assert.deepEqual(left((await balances(foreman))[0]), [['ANNUAL', 12, 2, 10], ['PERSONAL', 6, 0, 6]]);
     const all = await balances(hr), rowOf = (code: string) => all.find(p => p.employeeCode === code);
-    assert.equal(all.length, 9);
+    assert.equal(all.length, 10);
     assert.deepEqual([left(rowOf('OFFICE'))[0], rowOf('WORKER').waiting, left(rowOf('WORKER'))[0]], [['ANNUAL', 12, 0, 12], 1, ['ANNUAL', 12, 0, 12]]);
     assert.deepEqual([(await balances(foreman, 2024))[0].status, (await balances(foreman, 2024))[0].balances], ['HELD', null]);
     await call('/balances?year=26', hr, undefined, 422); await call('/balances?year=2026', plain, undefined, 403); await call('/balances?year=2026', null, undefined, 401);

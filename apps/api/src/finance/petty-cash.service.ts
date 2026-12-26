@@ -119,9 +119,11 @@ export class PettyCashService {
         projects: await tx.project.findMany({ where: await this.access.scopeWhere(live, tx), ...project, orderBy: { projectCode: 'asc' } }) };
     });
   }
+  // An assignment that has ended, or not yet started, does not count.
   private eligible(auth: Auth, projectId: string | null): Prisma.UserWhereInput {
+    const today = new Date(chequeToday());
     return { companyId: auth.companyId, isActive: true, employee: { is: { companyId: auth.companyId, isActive: true,
-      ...(projectId ? { projectMembers: { some: { projectId, isActive: true } } } : {}) } } };
+      ...(projectId ? { projectMembers: { some: { projectId, isActive: true, AND: [{ OR: [{ startDate: null }, { startDate: { lte: today } }] }, { OR: [{ endDate: null }, { endDate: { gte: today } }] }] } } } : {}) } } };
   }
 
   async open(context: Context, input: FundInput) {

@@ -1,24 +1,27 @@
 import * as input from '../hr/hr-input';
-import { requestRoute, type HrActor, type RequestKind, type Route, type WorkerKind } from '../hr/requests/request-contract';
+import { requestRoute, type HrActor, type RequestKind, type WorkerKind } from '../hr/requests/request-contract';
 
 // HR source 8.1 and 13.2. The route follows the employee's record, never the person asking.
 export const leaveTypes = ['SICK', 'PERSONAL', 'ANNUAL', 'MATERNITY', 'UNPAID'] as const;
-export const actorRight: Readonly<Record<HrActor, string>> = { STORE: 'hr.request.store', FOREMAN: 'hr.request.foreman', PM: 'hr.request.pm', HR: 'hr.request.hr', BEN: 'hr.request.manager', SELF: 'hr.request.self' };
+export type RequestActor = HrActor | 'FINANCE';
+export const actorRight: Readonly<Record<RequestActor, string>> = { FINANCE: 'hr.request.manager_leave', STORE: 'hr.request.store', FOREMAN: 'hr.request.foreman', PM: 'hr.request.pm', HR: 'hr.request.hr', BEN: 'hr.request.manager', SELF: 'hr.request.self' };
 export const routes = {
   HR_LEAVE_SITE: requestRoute('LEAVE', 'SITE_WORKER'), HR_LEAVE_FOREMAN: requestRoute('LEAVE', 'FOREMAN'), HR_LEAVE_OFFICE: requestRoute('LEAVE', 'OFFICE'),
   HR_OVERTIME_SITE: requestRoute('OVERTIME', 'SITE_WORKER'), HR_OVERTIME_OFFICE: requestRoute('OVERTIME', 'OFFICE'),
   // Owner decisions, 26 December 2026: site leaders above foreman send their own leave; HR's own requests go to the General Manager alone.
   HR_LEAVE_LEADER: { maker: 'SELF', checkers: ['HR', 'BEN'] }, HR_LEAVE_HR: { maker: 'SELF', checkers: ['BEN'] }, HR_OVERTIME_HR: { maker: 'SELF', checkers: ['BEN'] },
-} as const satisfies Record<string, Route>;
+  HR_OVERTIME_LEADER: { maker: 'SELF', checkers: ['HR', 'BEN'] }, HR_LEAVE_MANAGER: { maker: 'SELF', checkers: ['FINANCE'] },
+} as const satisfies Record<string, { maker: HrActor; checkers: readonly RequestActor[] }>;
 export type RouteCode = keyof typeof routes;
 export const isRoute = (code: string): code is RouteCode => Object.hasOwn(routes, code);
-export type RouteWorker = WorkerKind | 'HR';
-export const workerKind = (siteKind: string, rights: readonly string[]): RouteWorker => siteKind === 'OFFICE' ? rights.includes(actorRight.HR) ? 'HR' : 'OFFICE'
-  : [actorRight.PM, actorRight.BEN, actorRight.HR].some(right => rights.includes(right)) ? 'SITE_LEADER' : rights.includes(actorRight.FOREMAN) ? 'FOREMAN' : 'SITE_WORKER';
-/** Null when nobody has decided the route: overtime of a site leader above foreman. */
+export type RouteWorker = WorkerKind | 'HR' | 'MANAGER';
+export const workerKind = (siteKind: string, rights: readonly string[]): RouteWorker => rights.includes(actorRight.BEN) ? 'MANAGER' : siteKind === 'OFFICE' ? rights.includes(actorRight.HR) ? 'HR' : 'OFFICE'
+  : [actorRight.PM, actorRight.HR].some(right => rights.includes(right)) ? 'SITE_LEADER' : rights.includes(actorRight.FOREMAN) ? 'FOREMAN' : 'SITE_WORKER';
+/** Null when nobody has decided the route: the General Manager's own overtime. */
 export function routeFor(kind: RequestKind, worker: RouteWorker): RouteCode | null {
   if (worker === 'HR') return kind === 'OVERTIME' ? 'HR_OVERTIME_HR' : 'HR_LEAVE_HR';
-  if (worker === 'SITE_LEADER') return kind === 'OVERTIME' ? null : 'HR_LEAVE_LEADER';
+  if (worker === 'MANAGER') return kind === 'OVERTIME' ? null : 'HR_LEAVE_MANAGER';
+  if (worker === 'SITE_LEADER') return kind === 'OVERTIME' ? 'HR_OVERTIME_LEADER' : 'HR_LEAVE_LEADER';
   if (kind === 'OVERTIME') return worker === 'OFFICE' ? 'HR_OVERTIME_OFFICE' : 'HR_OVERTIME_SITE';
   return worker === 'OFFICE' ? 'HR_LEAVE_OFFICE' : worker === 'FOREMAN' ? 'HR_LEAVE_FOREMAN' : 'HR_LEAVE_SITE';
 }

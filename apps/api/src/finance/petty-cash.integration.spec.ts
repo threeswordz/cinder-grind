@@ -246,6 +246,12 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     await call('funds/' + main.id + '/custodian', nancy, await change({ expectedVersion: (await db.pettyCashFund.findUniqueOrThrow({ where: { id: main.id } })).version }), 'PETTY_CASH_HANDOVER_CASH');
     await assert.rejects(db.pettyCashFund.update({ where: { id: main.id }, data: { version: { increment: 1 }, custodianUserId: manager.user.id } }), /PETTY_CASH_HANDOVER_INVALID/);
     await assert.rejects(db.pettyCashFund.update({ where: { id: fund.id }, data: { version: { increment: 1 }, custodianUserId: manager.user.id } }), /PETTY_CASH_INCOMPLETE/);
+    // Temporary cover that has ended can no longer hold the site's cash.
+    const cover = { where: { projectId: a.id, employee: { user: { is: { id: deputy.user.id } } } } };
+    await db.projectMember.updateMany({ ...cover, data: { endDate: new Date('2026-01-31') } });
+    await call('funds/' + fund.id + '/custodian', nancy, await change(), 422);
+    assert.equal((await call('custodians?projectId=' + a.id, nancy)).custodians.some((x: any) => x.id === deputy.user.id), false);
+    await db.projectMember.updateMany({ ...cover, data: { endDate: null } });
     const swap = await change(), moved = await call('funds/' + fund.id + '/custodian', nancy, swap); await call('funds/' + fund.id + '/custodian', nancy, swap);
     const holder = await detail(fund, nancy);
     assert.deepEqual([moved.custodian.id, holder.handovers.length, holder.handovers[0].evidence[0].toUserId, holder.holdsMainFund], [deputy.user.id, 1, deputy.user.id, true]);

@@ -14,15 +14,24 @@ type Auth = AuthenticatedUserContext;
 const right = (name: string) => 'finance.payment_plan.' + name, view = right('view');
 const include = {
   supplierInvoice: { select: { id: true, supplierId: true, supplierInvoiceNumber: true, supplierReference: true, totalAmount: true, supplier: { select: { supplierName: true } } } },
+  certification: { select: { id: true, certificationNumber: true, agreement: { select: { agreementNumber: true, subcontractorId: true, subcontractor: { select: { subcontractorName: true } } } } } },
   preparedBy: person, confirmedBy: person, recordedBy: person, approvedBy: person,
   instalments: { orderBy: { number: 'asc' }, select: { id: true, number: true, amount: true, dueDate: true, payment: { select: { id: true, paymentNumber: true, state: true, paymentDate: true } } } },
   events: { orderBy: { version: 'asc' }, select: { id: true, action: true, note: true, evidence: true, recordedAt: true, actor: person } },
 } satisfies Prisma.PaymentPlanInclude;
 const billSelect = { id: true, supplierInvoiceNumber: true, supplierReference: true, invoiceDate: true, totalAmount: true, supplier: { select: { supplierName: true } },
   paymentAllocations: { where: { payment: { state: { in: ['DRAFT', 'SUBMITTED', 'APPROVED'] } } }, select: { allocatedAmount: true, payment: { select: { state: true } } } } } satisfies Prisma.SupplierInvoiceSelect;
-type Bill = Prisma.SupplierInvoiceGetPayload<{ select: typeof billSelect }>;
-const unpaid = (bill: Bill) => bill.paymentAllocations.reduce((left, item) => left.minus(item.allocatedAmount), bill.totalAmount);
-const pending = (bill: Bill) => bill.paymentAllocations.some(item => item.payment.state !== 'APPROVED');
+const certificateSelect = { id: true, certificationNumber: true, netCertifiedAmount: true, agreement: { select: { agreementNumber: true, subcontractor: { select: { subcontractorName: true } } } },
+  paymentAllocations: billSelect.paymentAllocations } satisfies Prisma.SubcontractCertificationSelect;
+// A supplier bill and a subcontractor certificate follow the same plan.
+type Owed = { kind: 'SUPPLIER' | 'SUBCONTRACT'; id: string; number: string; reference: string; party: string; total: Prisma.Decimal; paymentAllocations: { allocatedAmount: Prisma.Decimal; payment: { state: string } }[] };
+const fromBill = (row: Prisma.SupplierInvoiceGetPayload<{ select: typeof billSelect }>): Owed => ({ kind: 'SUPPLIER', id: row.id, number: row.supplierInvoiceNumber, reference: row.supplierReference, party: row.supplier.supplierName, total: row.totalAmount, paymentAllocations: row.paymentAllocations });
+const fromCertificate = (row: Prisma.SubcontractCertificationGetPayload<{ select: typeof certificateSelect }>): Owed => ({ kind: 'SUBCONTRACT', id: row.id, number: row.certificationNumber, reference: row.agreement.agreementNumber,
+  party: row.agreement.subcontractor.subcontractorName, total: row.netCertifiedAmount ?? new Prisma.Decimal(0), paymentAllocations: row.paymentAllocations });
+const present = ({ supplierInvoice: s, certification: c, ...row }: Prisma.PaymentPlanGetPayload<{ include: typeof include }>) => ({ ...row, bill: s ? { kind: 'SUPPLIER' as const, id: s.id, number: s.supplierInvoiceNumber, reference: s.supplierReference, party: s.supplier.supplierName, partyId: s.supplierId }
+  : { kind: 'SUBCONTRACT' as const, id: c!.id, number: c!.certificationNumber, reference: c!.agreement.agreementNumber, party: c!.agreement.subcontractor.subcontractorName, partyId: c!.agreement.subcontractorId } });
+const unpaid = (bill: Owed) => bill.paymentAllocations.reduce((left, item) => left.minus(item.allocatedAmount), bill.total);
+const pending = (bill: Owed) => bill.paymentAllocations.some(item => item.payment.state !== 'APPROVED');
 
 @Injectable()
 export class PaymentPlanService {
@@ -32,7 +41,7 @@ export class PaymentPlanService {
     const row = await tx.paymentPlan.findFirst({ where: { id, companyId: auth.companyId }, include });
     if (!row) return stepMissing('PAYMENT_PLAN_NOT_FOUND');
     await this.access.assertAccess(auth, row.projectId, tx);
-    return row;
+    return present(row);
   }
   private async replayed(tx: Tx, auth: Auth, requestKey: string, bodyDigest: string) {
     const event = await tx.paymentPlanEvent.findUnique({ where: { companyId_actorUserId_requestKey: { companyId: auth.companyId, actorUserId: auth.userId, requestKey } } });
@@ -41,10 +50,19 @@ export class PaymentPlanService {
     return this.find(tx, auth, event.planId);
   }
   /** The plan must cover exactly what is still owed, with no other payment on its way. */
-  private async assertCovers(tx: Tx, auth: Auth, projectId: string, supplierInvoiceId: string, total: Prisma.Decimal) {
-    await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id=${supplierInvoiceId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE`;
-    const bill = await tx.supplierInvoice.findFirst({ where: { id: supplierInvoiceId, companyId: auth.companyId, projectId, state: 'APPROVED' }, select: billSelect });
-    if (!bill) return invalid('supplierInvoiceId', 'Choose an approved bill in this project.');
+  private async assertCovers(tx: Tx, auth: Auth, projectId: string, kind: Owed['kind'], id: string, total: Prisma.Decimal) {
+    const scope = { id, companyId: auth.companyId, projectId, state: 'APPROVED' };
+    let bill: Owed | null = null;
+    if (kind === 'SUPPLIER') {
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id=${id}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE`;
+      const row = await tx.supplierInvoice.findFirst({ where: scope, select: billSelect });
+      bill = row && fromBill(row);
+    } else {
+      await tx.$queryRaw`SELECT id FROM subcontract_certifications WHERE id=${id}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE`;
+      const row = await tx.subcontractCertification.findFirst({ where: { ...scope, reversedAt: null, currencyCode: 'THB' }, select: certificateSelect });
+      bill = row && fromCertificate(row);
+    }
+    if (!bill) return kind === 'SUPPLIER' ? invalid('supplierInvoiceId', 'Choose an approved bill in this project.') : invalid('certificationId', 'Choose an approved certificate in this project.');
     if (pending(bill)) return conflict('PAYMENT_PLAN_PAYMENT_PENDING', 'Another payment for this bill is still open. Take the bill off its draft, or have it approved or rejected first.');
     if (!unpaid(bill).equals(total)) return conflict('PAYMENT_PLAN_TOTAL_MISMATCH', 'The instalments must add up to the unpaid THB ' + unpaid(bill).toFixed(2) + '.');
   }
@@ -59,7 +77,9 @@ export class PaymentPlanService {
       const scope = { companyId: live.companyId, projectId }, plans = await tx.paymentPlan.findMany({ where: scope, include, orderBy: { createdAt: 'desc' }, take: 200 });
       const bills = live.permissions.includes(right('manage')) ? await tx.supplierInvoice.findMany({ where: { ...scope, state: 'APPROVED', paymentPlans: { none: { state: { not: 'CANCELLED' } } } }, select: billSelect,
         orderBy: [{ invoiceDate: 'asc' }, { id: 'asc' }], take: 1000 }) : [];
-      return { plans, bills: bills.filter(bill => !pending(bill) && unpaid(bill).gt(0)).map(({ paymentAllocations: _allocations, ...bill }) => ({ ...bill, unpaidAmount: unpaid({ ...bill, paymentAllocations: _allocations }) })) };
+      const certificates = live.permissions.includes(right('manage')) ? await tx.subcontractCertification.findMany({ where: { ...scope, state: 'APPROVED', reversedAt: null, currencyCode: 'THB', paymentPlans: { none: { state: { not: 'CANCELLED' } } } }, select: certificateSelect,
+        orderBy: [{ approvedAt: 'asc' }, { id: 'asc' }], take: 1000 }) : [];
+      return { plans: plans.map(present), bills: [...bills.map(fromBill), ...certificates.map(fromCertificate)].filter(bill => !pending(bill) && unpaid(bill).gt(0)).map(bill => ({ kind: bill.kind, id: bill.id, number: bill.number, reference: bill.reference, party: bill.party, unpaidAmount: unpaid(bill) })) };
     });
   }
 
@@ -70,10 +90,11 @@ export class PaymentPlanService {
       if (prior) return prior;
       await this.access.assertAccess(auth, projectId, tx);
       const amount = input.instalments.reduce((sum, row) => sum.plus(row.amount), new Prisma.Decimal(0));
-      await this.assertCovers(tx, auth, projectId, input.supplierInvoiceId, amount);
-      if (await tx.paymentPlan.count({ where: { supplierInvoiceId: input.supplierInvoiceId, state: { not: 'CANCELLED' } } })) return conflict('PAYMENT_PLAN_EXISTS', 'This bill already has an instalment plan.');
+      const target = input.supplierInvoiceId ? { supplierInvoiceId: input.supplierInvoiceId } : { certificationId: input.certificationId! };
+      await this.assertCovers(tx, auth, projectId, input.supplierInvoiceId ? 'SUPPLIER' : 'SUBCONTRACT', (input.supplierInvoiceId ?? input.certificationId)!, amount);
+      if (await tx.paymentPlan.count({ where: { ...target, state: { not: 'CANCELLED' } } })) return conflict('PAYMENT_PLAN_EXISTS', 'This bill or certificate already has an instalment plan.');
       const evidence = await projectEvidence(tx, auth.companyId, projectId, input.evidence), scope = { companyId: auth.companyId, projectId };
-      const row = await tx.paymentPlan.create({ data: { ...scope, supplierInvoiceId: input.supplierInvoiceId, amount, conditions: input.conditions, preparedByUserId: auth.userId } });
+      const row = await tx.paymentPlan.create({ data: { ...scope, ...target, amount, conditions: input.conditions, preparedByUserId: auth.userId } });
       await tx.paymentPlanInstalment.createMany({ data: input.instalments.map((item, i) => ({ ...scope, planId: row.id, number: i + 1, ...item })) });
       await this.record(tx, { ...context, auth }, row, 'PREPARE', input.requestKey, bodyDigest, null, evidence);
       return this.find(tx, auth, row.id);
@@ -102,21 +123,22 @@ export class PaymentPlanService {
       } else if (action === 'APPROVE') {
         if ([row.preparedBy.id, row.confirmedBy!.id, row.recordedBy!.id].includes(me)) denied('PAYMENT_PLAN_SELF_DECISION', 'Someone who has not worked on this plan must approve it.');
         // The bill may have changed since the plan was prepared.
-        await this.assertCovers(tx, auth, row.projectId, row.supplierInvoice.id, row.amount);
+        await this.assertCovers(tx, auth, row.projectId, row.bill.kind, row.bill.id, row.amount);
         Object.assign(data, { state: 'APPROVED', approvedByUserId: me });
       } else if (action === 'CANCEL') {
         if (row.preparedBy.id !== me && !auth.permissions.includes(right('confirm')) && !auth.permissions.includes(right('approve'))) denied('PAYMENT_PLAN_CANCEL_DENIED', 'Only the preparer, the confirming manager or the approver can close this plan.');
         if (row.instalments.some(item => ['DRAFT', 'SUBMITTED'].includes(item.payment?.state ?? ''))) return conflict('PAYMENT_PLAN_PAYMENT_PENDING', 'An instalment payment is still open. Submit it to be approved or rejected first.');
         Object.assign(data, { state: 'CANCELLED', closeReason: input.reason });
       } else {
-        const item = row.instalments.find(part => part.id === input.instalmentId), bill = row.supplierInvoice;
+        const item = row.instalments.find(part => part.id === input.instalmentId), bill = row.bill, supplier = bill.kind === 'SUPPLIER';
         if (!item) return invalid('instalmentId', 'Choose an instalment of this plan.');
         if (item.payment && ['DRAFT', 'SUBMITTED', 'APPROVED'].includes(item.payment.state)) return conflict('PAYMENT_PLAN_STEP_INVALID', 'This instalment already has a payment.');
-        const visible = await this.payments.createWithin(tx, ctx, row.projectId, { direction: 'OUTBOUND', supplierId: bill.supplierId, amount: item.amount, paymentDate: input.date!, paymentMethod: input.paymentMethod,
-          reference: (bill.supplierInvoiceNumber + ' instalment ' + item.number + '/' + row.instalments.length), createKey: 'plan:' + item.id + ':' + row.version });
+        const visible = await this.payments.createWithin(tx, ctx, row.projectId, { direction: 'OUTBOUND', ...(supplier ? { supplierId: bill.partyId } : { subcontractorId: bill.partyId }), amount: item.amount, paymentDate: input.date!, paymentMethod: input.paymentMethod,
+          reference: (bill.number + ' instalment ' + item.number + '/' + row.instalments.length), createKey: 'plan:' + item.id + ':' + row.version });
         const payment = await tx.payment.findUniqueOrThrow({ where: { id: visible.id } });
-        await this.payments.assertTargetCapacity(tx, payment, 'SUPPLIER_INVOICE', bill.id, item.amount, payment.id);
-        await tx.supplierPaymentAllocation.create({ data: { paymentId: payment.id, supplierInvoiceId: bill.id, allocatedAmount: item.amount } });
+        await this.payments.assertTargetCapacity(tx, payment, supplier ? 'SUPPLIER_INVOICE' : 'SUBCONTRACT_CERTIFICATION', bill.id, item.amount, payment.id);
+        if (!supplier) await tx.subcontractPaymentAllocation.create({ data: { paymentId: payment.id, subcontractCertificationId: bill.id, allocatedAmount: item.amount } });
+        else await tx.supplierPaymentAllocation.create({ data: { paymentId: payment.id, supplierInvoiceId: bill.id, allocatedAmount: item.amount } });
         await tx.paymentPlanInstalment.update({ where: { id: item.id }, data: { paymentId: payment.id } });
         note = ['Instalment ' + item.number, payment.paymentNumber, input.note].filter(Boolean).join(' · ');
       }

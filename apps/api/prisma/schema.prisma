@@ -1755,6 +1755,7 @@ model SubcontractCertification {
   rejectedBy      User? @relation("CertificationRejector", fields: [companyId, rejectedByUserId], references: [companyId, id], onDelete: Restrict, map: "subcontract_certifications_rejector_fkey")
   reversedBy      User? @relation("CertificationReverser", fields: [companyId, reversedByUserId], references: [companyId, id], onDelete: Restrict, map: "subcontract_certifications_reverser_fkey")
   paymentAllocations SubcontractPaymentAllocation[]
+  paymentPlans PaymentPlan[]
   retentionLedgerEntries RetentionLedgerEntry[]
 
   @@unique([companyId, certificationNumber])
@@ -3261,7 +3262,9 @@ model PaymentPlan {
   id String @id @default(uuid()) @db.Uuid
   companyId String @map("company_id") @db.Uuid
   projectId String @map("project_id") @db.Uuid
-  supplierInvoiceId String @map("supplier_invoice_id") @db.Uuid
+  // Exactly one: a supplier bill or a subcontractor certificate.
+  supplierInvoiceId String? @map("supplier_invoice_id") @db.Uuid
+  certificationId String? @map("certification_id") @db.Uuid
   amount Decimal @db.Decimal(18, 2)
   conditions String @db.Text
   state String @default("PREPARED") @db.VarChar(20)
@@ -3274,7 +3277,8 @@ model PaymentPlan {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
   project Project @relation(fields: [companyId, projectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
-  supplierInvoice SupplierInvoice @relation(fields: [companyId, projectId, supplierInvoiceId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  supplierInvoice SupplierInvoice? @relation(fields: [companyId, projectId, supplierInvoiceId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  certification SubcontractCertification? @relation(fields: [certificationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   preparedBy User @relation("PlanPreparer", fields: [companyId, preparedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   confirmedBy User? @relation("PlanConfirmer", fields: [companyId, confirmedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   recordedBy User? @relation("PlanRecorder", fields: [companyId, recordedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
@@ -3283,6 +3287,7 @@ model PaymentPlan {
   events PaymentPlanEvent[]
   @@unique([companyId, projectId, id])
   @@index([supplierInvoiceId])
+  @@index([certificationId])
   @@map("payment_plans")
 }
 

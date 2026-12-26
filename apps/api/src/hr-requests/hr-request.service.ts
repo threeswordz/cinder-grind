@@ -6,10 +6,9 @@ import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { reviewLeaveYear } from '../hr/requests/leave-entitlement';
-import type { HrActor } from '../hr/requests/request-contract';
 import { matchesCommittedHrRequest } from '../hr/requests/hr-request-replay';
 import { PrismaService } from '../prisma/prisma.service';
-import { actorRight, clashes, decideInput, heldDays, isRoute, routeFor, routes, submitInput, workerKind, type RouteCode } from './hr-request-contract';
+import { actorRight, clashes, decideInput, heldDays, isRoute, routeFor, routes, submitInput, workerKind, type RequestActor, type RouteCode } from './hr-request-contract';
 
 type Tx = Prisma.TransactionClient;
 type Auth = AuthenticatedUserContext;
@@ -46,11 +45,12 @@ export class HrRequestService {
     }
   }
   /** A person acts in a role only with its right, and in site roles only in their own current Projects. */
-  private acts(me: Me, role: HrActor, projectId: string | null, employeeId: string) {
+  private acts(me: Me, role: RequestActor, projectId: string | null, employeeId: string) {
     if (role === 'HR') return me.hr;
     if (!me.auth.permissions.includes(actorRight[role])) return false;
     if (role === 'SELF' && me.employeeId !== employeeId) return false;
-    return role === 'BEN' || projectId === null ? role === 'BEN' || role === 'SELF' : me.projects.includes(projectId);
+    const wide = role === 'BEN' || role === 'FINANCE';
+    return wide || projectId === null ? wide || role === 'SELF' : me.projects.includes(projectId);
   }
   /** Employment and current rights of the linked login decide the route. */
   private async people(tx: Tx, companyId: string, where: Prisma.EmployeeWhereInput) {
@@ -75,8 +75,9 @@ export class HrRequestService {
 
   async list(auth: Auth) {
     return this.within(auth, async (tx, me) => {
-      const { companyId } = me.auth, has = (role: HrActor) => me.auth.permissions.includes(actorRight[role]), site = [...has('FOREMAN') ? ['HR_LEAVE_SITE'] : [], ...has('PM') ? ['HR_LEAVE_FOREMAN', 'HR_OVERTIME_SITE'] : []];
-      const visible: Prisma.HrWorkRequestWhereInput = { companyId, ...me.hr || has('BEN') ? {} : { OR: [{ employeeId: me.employeeId }, { revisions: { some: { OR: [{ makerUserId: me.auth.userId }, { approvalInstance: { actions: { some: { actionByUserId: me.auth.userId } } } },
+      const { companyId } = me.auth, has = (role: RequestActor) => me.auth.permissions.includes(actorRight[role]), site = [...has('FOREMAN') ? ['HR_LEAVE_SITE'] : [], ...has('PM') ? ['HR_LEAVE_FOREMAN', 'HR_OVERTIME_SITE'] : []];
+      const cover: Prisma.HrWorkRequestWhereInput[] = has('FINANCE') ? [{ revisions: { some: { approvalInstance: { workflow: { workflowCode: 'HR_LEAVE_MANAGER' } } } } }] : [];
+      const visible: Prisma.HrWorkRequestWhereInput = { companyId, ...me.hr || has('BEN') ? {} : { OR: [...cover, { employeeId: me.employeeId }, { revisions: { some: { OR: [{ makerUserId: me.auth.userId }, { approvalInstance: { actions: { some: { actionByUserId: me.auth.userId } } } },
         { projectId: { in: me.projects }, approvalInstance: { workflow: { workflowCode: { in: site } } } }] } } }] } };
       const select = { id: true, kind: true, currentVersion: true, employeeId: true, employee: { select: { employeeCode: true, employeeName: true } }, revisions: { orderBy: { version: 'desc' }, select: revisionSelect } } satisfies Prisma.HrWorkRequestSelect;
       const open = await tx.hrWorkRequest.findMany({ where: { AND: [visible, { revisions: { some: { approvalInstance: { approvalState: 'SUBMITTED' } } } }] }, orderBy: { createdAt: 'asc' }, take: 500, select });
@@ -95,7 +96,7 @@ export class HrRequestService {
       const choices = people.map(p => ({ id: p.id, employeeCode: p.employeeCode, employeeName: p.employeeName, options: (['LEAVE', 'OVERTIME'] as const).flatMap(kind => {
         const code = routeFor(kind, p.worker);
         if (!code) return [];
-        const places = ['OFFICE', 'HR'].includes(p.worker) ? [null] : [...new Map(p.members.map(m => [m.projectId, m])).values()];
+        const places = p.revision.siteKind === 'OFFICE' ? [null] : [...new Map(p.members.map(m => [m.projectId, m])).values()];
         return places.filter(place => this.acts(me, routes[code].maker, place?.projectId ?? null, p.id)).map(place => ({ kind, projectId: place?.projectId ?? null, projectName: place ? place.project.projectCode + ' · ' + place.project.projectName : null }));
       }) })).filter(p => p.options.length);
       return { items, people: choices };
@@ -138,8 +139,8 @@ export class HrRequestService {
         return same ? { id: requestId, version: saved.version } : conflict('IDEMPOTENCY_KEY_REUSED', 'This request was already sent with different details.');
       }
       const who = (await this.people(tx, companyId, { id: employeeId }))[0] ?? missing(), code = routeFor(kind, who.worker);
-      if (!code) return refuse('HR_REQUEST_LEADER_ROUTE', 'The overtime route for site leaders above foreman has not been decided.');
-      if ((projectId === null) !== ['OFFICE', 'HR'].includes(who.worker) || !this.acts(me, routes[code].maker, projectId, employeeId)) return refuse('HR_REQUEST_MAKER', 'This request must be raised by the person named in the approval route.');
+      if (!code) return refuse('HR_REQUEST_ROUTE_UNDECIDED', 'The approval route for the General Manager\'s own overtime has not been decided.');
+      if ((projectId === null) !== (who.revision.siteKind === 'OFFICE') || !this.acts(me, routes[code].maker, projectId, employeeId)) return refuse('HR_REQUEST_MAKER', 'This request must be raised by the person named in the approval route.');
       if (parent && (parent.employeeId !== employeeId || parent.kind !== kind || last!.projectId !== projectId)) conflict('HR_REQUEST_CHANGED', 'The person, type and Project of a request cannot be changed.');
       if ((parent?.currentVersion ?? 0) !== expectedVersion) conflict('HR_REQUEST_STALE', 'This request has changed. Reload and review it.');
       const state = last?.approvalInstance.approvalState, effective = parent?.revisions.find(r => r.approvalInstance.approvalState === 'APPROVED');
