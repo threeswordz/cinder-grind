@@ -75,6 +75,8 @@ export type ProjectMember = {
   startDate: string | null;
   endDate: string | null;
   isActive: boolean;
+  /** Set by the team list: the last day has passed, so this row gives no access. */
+  accessEnded?: boolean;
   employee: {
     id: string;
     employeeCode: string;

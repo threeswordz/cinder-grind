@@ -15,6 +15,7 @@ import { DocumentStorage } from '../documents/document-storage';
 import { DocumentPolicyService } from '../documents/document-policy.service';
 import { sealHrPrivateAttachment, openHrPrivateAttachment,
   HR_PRIVATE_ATTACHMENT_MAX_BYTES, type HrAttachmentFile } from './hr-private-attachment-codec';
+import { currentMembershipWhere } from '../authorization/project-membership';
 import { HrPrivateCrypto, HrPrivateBinding } from './hr-private-crypto';
 import * as input from './hr-input';
 import { parseOfficeAttendanceCsv } from './attendance-import';
@@ -1017,7 +1018,7 @@ export class HrService {
       if (!auth.permissions.includes('hr.operational.view')) throw notFound();
       await this.projects.assertAccess(auth, projectId, tx);
       return tx.employee.findMany({ where: { companyId: auth.companyId, isActive: true,
-        projectMembers: { some: { projectId, isActive: true } } }, take: 100, orderBy: { id: 'asc' },
+        projectMembers: { some: { projectId, ...currentMembershipWhere() } } }, take: 100, orderBy: { id: 'asc' },
         select: { id: true, employeeCode: true, employeeName: true, jobTitle: true } });
     });
   }

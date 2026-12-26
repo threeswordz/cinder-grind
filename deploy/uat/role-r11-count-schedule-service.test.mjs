@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 const root=fileURLToPath(new URL('../../apps/api/src/',import.meta.url));
 const ts=createRequire(new URL('../../apps/api/package.json',import.meta.url))('typescript');
-const pins={'inventory/stock-count-schedule.service.ts':'3d8d9f5153cfc96836c3a78de861aa5077a94961','inventory/stock-count-schedule-contract.ts':'0289f4015d6a3afb69a76ccb962bfe5e41460c27','projects/project-access.service.ts':'915aa4c6933c4828f74be7aee1feebf03c080652','authorization/project-scope.service.ts':'8ede6aa4012bd26c5ecb43706e2e26acac1449bd','authorization/authorization.service.ts':'547596459d30f13f1dc8cf5a4637d8553ca4efff'};
+const pins={'inventory/stock-count-schedule.service.ts':'3d8d9f5153cfc96836c3a78de861aa5077a94961','inventory/stock-count-schedule-contract.ts':'0289f4015d6a3afb69a76ccb962bfe5e41460c27','projects/project-access.service.ts':'890f94a973b49b4646a893fb24ec8d634fc65f6c','authorization/project-membership.ts':'04fc64b8b9dcb48ecb27b323bb38f05c5010f1c5','authorization/store-cover.ts':'47e65e91856b738f75c8ee7dccaee61dd32e81cc','auth/session-authority.ts':'50f6d8c3a8f5a757718bbb1b39fbc69dd51c6959','authorization/project-scope.service.ts':'8ede6aa4012bd26c5ecb43706e2e26acac1449bd','authorization/authorization.service.ts':'547596459d30f13f1dc8cf5a4637d8553ca4efff'};
 class FixtureException extends Error{constructor(body){super(body.code);this.body=body;}}
 const common={Injectable:()=>x=>x,...Object.fromEntries(['ConflictException','ForbiddenException','NotFoundException','UnprocessableEntityException'].map(k=>[k,class extends FixtureException{}]))};
 const loaded=new Map();

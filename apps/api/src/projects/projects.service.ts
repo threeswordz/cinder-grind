@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
+import { membershipHasEnded } from '../authorization/project-membership';
 import { isStoreCoverRole } from '../authorization/store-cover';
 import { withXpAuthorityAdminWrite } from '../authorization/xp-authority-transaction';
 import { ProjectAccessService } from './project-access.service';
@@ -421,7 +422,7 @@ export class ProjectsService {
 
   async listMembers(auth: AuthenticatedUserContext, projectId: string) {
     await this.access.assertAccess(auth, projectId);
-    return this.prisma.projectMember.findMany({
+    const members = await this.prisma.projectMember.findMany({
       where: { projectId },
       include: {
         employee: true,
@@ -432,6 +433,9 @@ export class ProjectsService {
         { employee: { employeeName: 'asc' } },
       ],
     });
+    return members.map((member) => ({
+      ...member, accessEnded: membershipHasEnded(member.endDate),
+    }));
   }
 
   async memberOptions(auth: AuthenticatedUserContext, projectId: string) {

@@ -220,6 +220,10 @@ test('DEC-046 transfer actual HTTP: dispatch, partial destination receipt, assig
       await db.projectMember.updateMany({ where: { employeeId: f.viewer.employee.id, projectId: f.unassigned.id }, data: { isActive: false } });
       await call(f.viewer, destination, 403);
       await db.projectMember.updateMany({ where: { employeeId: f.viewer.employee.id, projectId: f.unassigned.id }, data: { isActive: true } });
+      await db.projectMember.updateMany({ where: { employeeId: f.viewer.employee.id, projectId: f.unassigned.id }, data: { endDate: new Date('2026-01-02') } });
+      await call(f.viewer, destination, 403);
+      await call(f.pm, destination + '/assign', 409, { requestKey: randomUUID(), expectedVersion: prepared.version, employeeId: f.viewer.employee.id, reason: 'Access ended after the last day' });
+      await db.projectMember.updateMany({ where: { employeeId: f.viewer.employee.id, projectId: f.unassigned.id }, data: { endDate: null } });
       assert.ok(prepared.receiptId);
       const data = new FormData(); data.set('documentTypeId', f.documentType.id); data.set('file', new Blob([Buffer.from('%PDF-1.4 Assigned receiver remainder')], { type: 'application/pdf' }), 'remainder.pdf');
       const upload = await fetch(base + '/documents/projects/' + f.unassigned.id + '/targets/TRANSFER_RECEIPT/' + prepared.receiptId, { method: 'POST', headers: { Cookie: 'erp_session=' + f.viewer.session.sessionToken, 'x-csrf-token': f.viewer.session.csrfToken }, body: data });
