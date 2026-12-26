@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {hoursToMinutes,lineBody,lineForm,runSteps,transferCsv,approvedText,withApproved,accountantCsv,fundCsv,hoursCsv,fixBodies,fixForms} from '../payroll/payroll-policy.ts';
+import {registerHooks} from 'node:module';
+const hook=registerHooks({resolve:(specifier,context,next)=>next(/^\.\/payroll-[a-z]+$/.test(specifier)?specifier+'.ts':specifier,context)});
+const {hoursToMinutes,lineBody,lineForm,runSteps,transferCsv,approvedText,withApproved,accountantCsv,fundCsv,hoursCsv,fixBodies,fixForms}=await import('../payroll/payroll-policy.ts');
+hook.deregister();
 const user=(id,...n)=>({id,permissions:n.map(x=>'hr.payroll.'+x)}),run=(state,c={})=>({state,events:[{action:'START',actor:{id:'koh'}}],employees:[{problems:[],payments:[]}],...c});
 test('unknown tax is sent as unknown, never as zero, and unfinished rows block saving',()=>{
  const form=lineForm(null,4830);assert.equal(form.hours,'80:30');assert.deepEqual([lineBody(form,true).workedMinutes,lineBody(form,true).tax],[4830,null]);assert.equal(lineBody(form,false).workedMinutes,null);
