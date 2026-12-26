@@ -1242,6 +1242,7 @@ const successorReviewBlobs = {
   'apps/web/src/role-ui/supplier-advance-policy.test.mjs': 'd16e61e4971e8dfdbda6d6368aecb8458fd86ff5',
   'deploy/release-candidate/business-functions-release-contract.mjs': '5435f7a27543b184aedfeec02fb56be2c97067d0',
   'deploy/release-candidate/business-functions-release-contract.test.mjs': '1046b3dcc2120bfadd5a27018c27e104c75a51ef',
+  'apps/api/src/budget/project-summary.integration.spec.ts': '768bd60a67c5aced2cf1df737cc4b9926e941623',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
