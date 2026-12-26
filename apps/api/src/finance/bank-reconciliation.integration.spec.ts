@@ -195,6 +195,26 @@ test('ACC12 one bank account month is prepared, checked by someone else and kept
     assert.equal(staff.state, 'CHECKED');
     await assert.rejects(db.bankStatementReimbursement.deleteMany({ where: { reconciliationId: staff.id } }), /BANK_STATEMENT_LOCKED/);
 
+    // A payment found late is dated in the later month and linked, with a note, to the explained line of the checked month.
+    const found = await paid('15.00', '2026-02-20'), tooBig = await paid('6.00', '2026-02-21');
+    const link = (paymentId: string, lineNumber: number, who = porn, status?: number) => call(root + '/' + jan.id + '/late-payments', who, { paymentId, lineNumber, note: 'Paid in January, found in February' }, status);
+    const shown = await call(root + '/' + jan.id, porn);
+    assert.deepEqual([shown.latePayments.map((x: any) => x.id), (await call(root + '/' + jan.id, nancy)).latePayments], [[found, tooBig], []]);
+    await link(found, 3, nancy, 403); await link(found, 1, porn, 409); await link(p4, 3, porn, 409);
+    let linked = await link(found, 3); linked = await link(found, 3);
+    assert.deepEqual([linked.state, linked.version, linked.lines[2].latePayments.map((x: any) => [x.payment.id, x.linkedBy.id])], ['CHECKED', jan.version, [[found, porn.user.id]]]);
+    await link(tooBig, 3, porn, 409);
+    const forged = { paymentId: tooBig, companyId: company.id, reconciliationId: jan.id, lineNumber: 3, note: 'x', linkedByUserId: porn.user.id };
+    await assert.rejects(db.bankLatePayment.create({ data: forged }), /BANK_LATE_PAYMENT_INVALID/);
+    await assert.rejects(db.bankLatePayment.deleteMany({ where: { paymentId: found } }), /BANK_RECONCILIATION_HISTORY_IMMUTABLE/);
+    // It no longer waits for another statement and cannot be matched twice.
+    const mar = await call(root, porn, begin('2026-03', '0.00', '-15.00', '7777777777')) as Month;
+    assert.deepEqual([mar.payments.some((x: any) => x.id === found), mar.payments.some((x: any) => x.id === tooBig)], [false, true]);
+    await assert.rejects(db.$transaction(async tx => {
+      await tx.bankStatementLine.create({ data: { companyId: company.id, reconciliationId: mar.id, lineNumber: 1, occurredOn: new Date('2026-03-01'), direction: 'OUTBOUND', amount: '15.00' } });
+      await tx.bankStatementMatch.create({ data: { paymentId: found, companyId: company.id, projectId: a.id, reconciliationId: mar.id, lineNumber: 1 } });
+    }), /BANK_STATEMENT_MATCH_INVALID/);
+
     // Direct writes cannot change a checked month or its history.
     await assert.rejects(db.bankStatementLine.deleteMany({ where: { reconciliationId: jan.id } }), /BANK_STATEMENT_LOCKED/);
     await assert.rejects(db.bankStatementMatch.deleteMany({ where: { reconciliationId: jan.id } }), /BANK_STATEMENT_LOCKED/);

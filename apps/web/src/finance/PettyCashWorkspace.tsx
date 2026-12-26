@@ -6,7 +6,7 @@ import { ApiError, apiDownload, apiRequest } from '../api/client';
 import { documentsApi } from '../api/documents';
 import { EvidencePicker } from './EvidencePicker';
 import { requestKeys } from './payment-cheque-policy';
-import { actionLabel, emptyStep, fundLabel, isMoney, kindLabel, requestActions, requestKinds, stateLabel, stepBody,
+import { actionLabel, emptyStep, fundLabel, isMoney, kindLabel, requestActions, requestKinds, requestLabel, stateLabel, stepLabel, stepBody,
   type FundKind, type PettyCashAction, type RequestKind, type RequestState } from './petty-cash-policy';
 
 type Person = { id: string; displayName: string };
@@ -89,11 +89,11 @@ function NewRequest({ fund, user, busy, send }: { fund: Detail; user: Props['use
   const chosen = kind && kinds.includes(kind) ? kind : '', ready = chosen && isMoney(amount) && description.trim() && (chosen !== 'EXPENSE' || projectId);
   return <Card variant="outlined"><CardContent><Stack spacing={2}>
     <TextField select label="New request" value={chosen} disabled={busy} onChange={event => setKind(event.target.value as RequestKind)}>
-      {kinds.map(name => <MenuItem key={name} value={name}>{kindLabel[name]}</MenuItem>)}
+      {kinds.map(name => <MenuItem key={name} value={name}>{requestLabel(fund.kind, name)}</MenuItem>)}
     </TextField>
     {chosen ? <>
       {chosen === 'TOP_UP' ? <Alert severity="info">{fund.receiptsAwaitingTopUp.count} paid claims ({thb(fund.receiptsAwaitingTopUp.amount)}) will support this top-up. It cannot take the fund above its limit.</Alert> : null}
-      {chosen === 'RETURN' ? <Alert severity="info">The fund balance changes when the main fund holder confirms receiving the cash.</Alert> : null}
+      {chosen === 'RETURN' ? <Alert severity="info">{fund.kind === 'MAIN' ? 'Pay the cash into the company account, then record the deposit date here. The bank statement will confirm it.' : 'The fund balance changes when the main fund holder confirms receiving the cash.'}</Alert> : null}
       <TextField required label={chosen === 'LIMIT' ? 'New limit (THB)' : 'Amount (THB)'} value={amount} disabled={busy} slotProps={{ htmlInput: { inputMode: 'decimal' } }} onChange={event => setAmount(event.target.value.trim())} />
       {chosen === 'EXPENSE' ? <TextField select required label="Project" value={projectId} disabled={busy || fund.projectId !== null} onChange={event => { setProjectId(event.target.value); setFile(''); }}>
         {fund.kind === 'MAIN' ? <MenuItem value={noProject}>No project (office cost)</MenuItem> : null}
@@ -123,12 +123,12 @@ function RequestCard({ row, fund, user, busy, send }: { row: Request; fund: Deta
   } });
   return <Card variant="outlined"><CardContent><Stack spacing={1}>
     <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-      <Typography fontWeight={600}>{kindLabel[row.kind]} {thb(row.amount)}</Typography>
-      <Chip size="small" label={stateLabel(row)} color={['PAID', 'RECEIVED'].includes(row.state) || row.kind === 'LIMIT' && row.state === 'APPROVED' ? 'success' : ['REJECTED', 'CANCELLED'].includes(row.state) ? 'warning' : 'default'} />
+      <Typography fontWeight={600}>{requestLabel(fund.kind, row.kind)} {thb(row.amount)}</Typography>
+      <Chip size="small" label={stateLabel(row, fund.kind)} color={['PAID', 'RECEIVED'].includes(row.state) || row.kind === 'LIMIT' && row.state === 'APPROVED' ? 'success' : ['REJECTED', 'CANCELLED'].includes(row.state) ? 'warning' : 'default'} />
     </Stack>
     <Typography sx={{ overflowWrap: 'anywhere' }}>{row.description}</Typography>
     <Typography variant="body2">Requested by {row.requestedBy.displayName}{row.project ? ' · ' + projectName(row.project) : row.kind === 'EXPENSE' ? ' · office cost, no project' : ''}</Typography>
-    {row.settledAmount ? <Typography variant="body2">{row.state === 'PAID' ? 'Paid ' : row.kind === 'RETURN' ? 'Returned ' : 'Received '}{thb(row.settledAmount)} on {row.settledOn?.slice(0, 10)}{row.recipientName ? ' to ' + row.recipientName : ''}</Typography> : null}
+    {row.settledAmount ? <Typography variant="body2">{row.state === 'PAID' ? 'Paid ' : row.kind === 'RETURN' ? fund.kind === 'MAIN' ? 'Banked ' : 'Returned ' : 'Received '}{thb(row.settledAmount)} on {row.settledOn?.slice(0, 10)}{row.recipientName ? ' to ' + row.recipientName : ''}</Typography> : null}
     {row.receiptMissingReason ? <Typography variant="body2">No receipt: {row.receiptMissingReason}</Typography> : null}
     {row.closeReason ? <Typography variant="body2">Reason: {row.closeReason}</Typography> : null}
     {row.coveredExpenses.map(item => <Typography key={item.id} variant="body2">Supported by: {item.description} · {thb(item.settledAmount)} · {item.recipientName}{item.receiptMissingReason ? ' · no receipt' : ''}</Typography>)}
@@ -139,7 +139,7 @@ function RequestCard({ row, fund, user, busy, send }: { row: Request; fund: Deta
       {/[1-9]/.test(event.cashDelta) ? ' · fund balance ' + thb(event.balanceAfter) : ''}</Typography>)}
     {actions.length ? <><Divider />
       <TextField select label="Next step" value={chosen} disabled={busy} onChange={event => { setAction(event.target.value as PettyCashAction); setForm({ ...emptyStep, amount: row.amount }); }}>
-        {actions.map(name => <MenuItem key={name} value={name}>{actionLabel[name]}</MenuItem>)}
+        {actions.map(name => <MenuItem key={name} value={name}>{stepLabel(fund.kind, row.kind, name)}</MenuItem>)}
       </TextField>
       {chosen === 'pay' ? <>
         <TextField required label="Amount actually paid (THB)" value={form.amount} disabled={busy} slotProps={{ htmlInput: { inputMode: 'decimal' } }} onChange={event => set({ amount: event.target.value.trim() })} />
@@ -149,11 +149,11 @@ function RequestCard({ row, fund, user, busy, send }: { row: Request; fund: Deta
         {form.noReceipt ? <TextField required multiline label="Why there is no receipt" value={form.missingReason} disabled={busy} onChange={event => set({ missingReason: event.target.value })} /> : null}
         <EvidencePicker key={String(form.noReceipt)} projectId={row.projectId} claim={row} label={form.noReceipt ? 'Expense certificate' : 'Recipient receipt'} value={form.receipt} onChange={receipt => set({ receipt })} permissions={user.permissions} disabled={busy} />
       </> : null}
-      {chosen === 'pay' || chosen === 'receive' ? <TextField required type="date" label={chosen === 'pay' ? 'Payment date' : 'Date received'} value={form.date} disabled={busy}
+      {chosen === 'pay' || chosen === 'receive' ? <TextField required type="date" label={chosen === 'pay' ? 'Payment date' : fund.kind === 'MAIN' && row.kind === 'RETURN' ? 'Deposit date' : 'Date received'} value={form.date} disabled={busy}
         slotProps={{ inputLabel: dateLabel }} onChange={event => set({ date: event.target.value })} /> : null}
       {chosen === 'reject' || chosen === 'cancel' ? <TextField required multiline label="Reason for closing" value={form.reason} disabled={busy} onChange={event => set({ reason: event.target.value })} /> : null}
       {chosen ? <Button variant="contained" color={chosen === 'reject' || chosen === 'cancel' ? 'error' : 'primary'} disabled={busy || !body}
-        onClick={() => { if (body && window.confirm(actionLabel[chosen] + ': ' + kindLabel[row.kind].toLowerCase() + ' of ' + thb(chosen === 'pay' ? form.amount : row.amount) + '?')) send('/requests/' + row.id + '/' + chosen, body); }}>{actionLabel[chosen]}</Button> : null}
+        onClick={() => { if (body && window.confirm(stepLabel(fund.kind, row.kind, chosen) + ': ' + requestLabel(fund.kind, row.kind).toLowerCase() + ' of ' + thb(chosen === 'pay' ? form.amount : row.amount) + '?')) send('/requests/' + row.id + '/' + chosen, body); }}>{stepLabel(fund.kind, row.kind, chosen)}</Button> : null}
     </> : null}
   </Stack></CardContent></Card>;
 }
@@ -163,7 +163,7 @@ function ChangeHolder({ fund, scope, busy, send }: { fund: Detail; scope: string
   const options = useQuery({ queryKey: [...scope, 'custodians', query], enabled: open, queryFn: () => apiRequest<{ data: { custodians: Person[] } }>(root + '/custodians' + query, { cache: 'no-store' }) });
   const people = (options.data?.data.custodians ?? []).filter(row => row.id !== fund.custodianUserId), next = people.find(row => row.id === custodian);
   if (!open) return <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>Change holder</Button>;
-  if (/[1-9]/.test(fund.balance)) return <Alert severity="info">{fund.kind === 'MAIN' ? 'The main fund must be empty before it changes hands.' : 'The holder must return the remaining cash to the main fund before the fund changes hands.'}</Alert>;
+  if (/[1-9]/.test(fund.balance)) return <Alert severity="info">{fund.kind === 'MAIN' ? 'The holder must pay the remaining cash into the bank before the main fund changes hands.' : 'The holder must return the remaining cash to the main fund before the fund changes hands.'}</Alert>;
   return <Stack spacing={1.5}>
     {options.isError ? <Alert severity="error">{message(options.error)}</Alert> : null}
     <TextField select required label="New holder" value={next ? custodian : ''} disabled={busy || options.isFetching} onChange={event => setCustodian(event.target.value)}>{people.map(row => <MenuItem key={row.id} value={row.id}>{row.displayName}</MenuItem>)}</TextField>

@@ -64,6 +64,13 @@ export function bankCommand(action: BankAction, input: Record<string, unknown>, 
     statement: save ? { openingBalance: balance(input, 'openingBalance'), closingBalance: balance(input, 'closingBalance'), lines } : null };
 }
 
+export type LatePayment = Readonly<{ paymentId: string; lineNumber: number; note: string }>;
+export function latePayment(input: Record<string, unknown>): LatePayment {
+  exact(input, ['paymentId', 'lineNumber', 'note', 'requestKey']);
+  if (!Number.isSafeInteger(input.lineNumber) || Number(input.lineNumber) < 1) invalid('lineNumber', 'Must be a positive whole number.');
+  return { paymentId: financeUuid(input, 'paymentId')!, lineNumber: Number(input.lineNumber), note: financeString(input, 'note', 2000) };
+}
+
 /** Problems that stop a month from being sent for checking. */
 export function bankProblems(row: Readonly<{ openingBalance: Prisma.Decimal; closingBalance: Prisma.Decimal; lines: ReadonlyArray<Readonly<{ lineNumber: number; direction: string; amount: Prisma.Decimal;
   explanation: string | null; matches: ReadonlyArray<Readonly<{ payment: Readonly<{ state: string; amount: Prisma.Decimal }> }>> }>> }>) {

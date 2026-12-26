@@ -12,14 +12,17 @@ import { HrPrivateCrypto, type HrPrivateBinding } from '../hr/hr-private-crypto'
 import { PrismaService } from '../prisma/prisma.service';
 import { approvedTime, approvedTimeDiffers } from './payroll-approved-time';
 import { calculatePay, type PayInput, type PayRates, type PayResult, type PaySetting } from './payroll-calculation';
-import { labourCost, splitCost, type WorkedTime } from './payroll-labour-cost';
+import { correct, figures, type Correction, type Figures } from './payroll-corrections';
+import { labourCost, labourCosts, splitCost, type CostShare, type WorkedTime } from './payroll-labour-cost';
 import { decisionInput, emptyInput, ratesInput, runActions, runCommand, settingInput, startInput, type RunAction } from './payroll-contract';
 
 type Tx = Prisma.TransactionClient;
 type Auth = AuthenticatedUserContext;
 type Context = { auth: Auth; correlationId?: string };
 type Right = 'view' | 'prepare' | 'rates' | 'approve' | 'transfer';
-type Pins = { profileId: string; settingId: string | null; employmentRevisionId: string; firstHalfLineId: string | null; fundLineIds: string[] };
+type Pins = { profileId: string; settingId: string | null; employmentRevisionId: string; firstHalfLineId: string | null; fundLineIds: string[]; corrections?: { lineId: string; profileId: string; settingId: string | null }[] };
+// The latest approved figures of one earlier period, after any correction already paid.
+type Past = { lineId: string; periodStart: string; periodEnd: string; paid: boolean; employmentRevisionId: string; input: PayInput; figures: Figures };
 type LineData = { input: PayInput; result: PayResult; pins: Pins };
 type Person = { id: string; employeeCode: string; employeeName: string; jobTitle: string | null; basis: 'MONTHLY' | 'DAILY'; revisionId: string; from: string; through: string | null };
 const D = Prisma.Decimal, person = { select: { id: true, displayName: true } } as const;
@@ -142,10 +145,15 @@ export class PayrollService {
   async start(context: Context, companyId: string, raw: unknown) {
     const input = startInput(raw), period = confirmedPayrollPeriod(day(input.periodStart));
     return this.write(context, companyId, ['prepare'], 'PAYROLL_START', input.requestId, input, async (tx, auth) => {
+      if (await this.laterApproved(tx, companyId, input.periodStart)) conflict('PAYROLL_LATER_APPROVED', 'A later period is already approved. Pay any difference as a correction in the next period.');
       const row = await tx.hrPayrollRun.create({ data: { companyId, periodStart: input.periodStart, periodEnd: new Date(period.end), payDate: new Date(period.scheduledPayDate) } });
       await tx.hrPayrollEvent.create({ data: { companyId, runId: row.id, version: 1, actorUserId: auth.userId, action: 'START', state: 'DRAFT' } });
       return row;
     });
+  }
+  // Later periods build on earlier ones, so an earlier period is locked once a later one is approved.
+  private laterApproved(tx: Tx, companyId: string, start: Date) {
+    return tx.hrPayrollRun.count({ where: { companyId, periodStart: { gt: start }, state: { in: ['APPROVED', 'PAID'] } } });
   }
   private async run(tx: Tx, companyId: string, id: string) {
     return await tx.hrPayrollRun.findFirst({ where: { id, companyId }, include: { lines: true, payments: true, events: { orderBy: { version: 'asc' }, include: { actor: person } } } }) ?? missing();
@@ -154,10 +162,16 @@ export class PayrollService {
   private async sources(tx: Tx, run: { id: string; companyId: string; periodStart: Date; periodEnd: Date }) {
     const { companyId } = run, people = await this.people(tx, companyId, run.periodStart, run.periodEnd);
     const profiles = await tx.hrPayProfile.findMany({ where: { companyId, state: 'ACKNOWLEDGED', effectiveFrom: { lte: run.periodEnd } }, orderBy: [{ effectiveFrom: 'desc' }, { version: 'desc' }] });
-    const setting = await tx.hrPayrollSetting.findFirst({ where: { companyId, state: 'APPROVED', effectiveFrom: { lte: run.periodStart } }, orderBy: [{ effectiveFrom: 'desc' }, { version: 'desc' }] });
-    const earlier = await tx.hrPayrollRun.findMany({ where: { companyId, state: { in: ['APPROVED', 'PAID'] }, periodStart: { lt: run.periodStart } }, include: { lines: true }, orderBy: { periodStart: 'asc' } });
-    const past = new Map<string, { id: string; periodStart: Date; result: PayResult }[]>();
-    for (const old of earlier) for (const row of latest(old.lines).values()) past.set(row.employeeId, [...past.get(row.employeeId) ?? [], { id: row.id, periodStart: old.periodStart, result: this.line(row).result }]);
+    const settings = await tx.hrPayrollSetting.findMany({ where: { companyId, state: 'APPROVED', effectiveFrom: { lte: run.periodStart } }, orderBy: [{ effectiveFrom: 'desc' }, { version: 'desc' }] });
+    const earlier = await tx.hrPayrollRun.findMany({ where: { companyId, state: { in: ['APPROVED', 'PAID'] }, periodStart: { lt: run.periodStart } }, include: { lines: true, payments: { select: { id: true }, take: 1 } }, orderBy: { periodStart: 'asc' } });
+    const past = new Map<string, Map<string, Past>>();
+    for (const old of earlier) for (const row of latest(old.lines).values()) {
+      const { result, pins, input: { corrections = [], ...input } } = this.line(row), periods = past.get(row.employeeId) ?? new Map<string, Past>();
+      periods.set(day(old.periodStart), { lineId: row.id, periodStart: day(old.periodStart), periodEnd: day(old.periodEnd), paid: old.payments.length > 0, employmentRevisionId: pins.employmentRevisionId, input, figures: figures(result) });
+      for (const item of result.corrections ?? []) periods.set(item.periodStart, { ...periods.get(item.periodStart)!, input: corrections.find(c => c.periodStart === item.periodStart)!.input, figures: item.after });
+      past.set(row.employeeId, periods);
+    }
+    const basis = new Map((await tx.hrEmploymentRevision.findMany({ where: { id: { in: [...new Set([...past.values()].flatMap(rows => [...rows.values()].map(row => row.employmentRevisionId)))] } }, select: { id: true, payBasis: true } })).map(row => [row.id, row.payBasis as Person['basis']]));
     const first = new Date(Date.UTC(run.periodStart.getUTCFullYear(), run.periodStart.getUTCMonth(), 1)), firstRun = run.periodStart > first ? await tx.hrPayrollRun.findUnique({ where: { companyId_periodStart: { companyId, periodStart: first } } }) : null;
     // Submitted attendance only; it is a starting figure that HR confirms.
     const batches = await tx.hrAttendanceBatch.findMany({ where: { companyId, periodStart: run.periodStart }, include: { revisions: { orderBy: { version: 'desc' }, take: 1, include: { lines: true } } } });
@@ -172,17 +186,31 @@ export class PayrollService {
       approvalInstance: { select: { approvalState: true } }, days: { select: { workDate: true, leavePortion: true, requestedOvertimeMinutes: true, actualOvertimeEvidence: { select: { actualMinutes: true } } } } } } } });
     const approved = approvedTime(requests.map(row => ({ ...row, revisions: row.revisions.map(r => ({ ...r, state: r.approvalInstance.approvalState, days: r.days.map(d => ({ date: day(d.workDate), leavePortion: d.leavePortion, requestedMinutes: d.requestedOvertimeMinutes,
       actualMinutes: d.actualOvertimeEvidence?.actualMinutes ?? null })) })) })), day(run.periodStart), day(run.periodEnd));
-    return { people, profiles, setting, past, first, firstRun, attendance, approved: (id: string) => approved.get(id) ?? [] };
+    return { people, profiles, settings, basis, past, first, firstRun, attendance, approved: (id: string) => approved.get(id) ?? [] };
   }
   private calculate(run: { periodStart: Date; periodEnd: Date }, sources: Awaited<ReturnType<PayrollService['sources']>>, who: Person, input: PayInput): LineData | null {
-    const profile = sources.profiles.find(row => row.employeeId === who.id && (row.effectiveFrom <= run.periodStart || day(row.effectiveFrom) === who.from));
+    const terms = (start: string) => ({ profile: sources.profiles.find(row => row.employeeId === who.id && (day(row.effectiveFrom) <= start || day(row.effectiveFrom) === who.from)), setting: sources.settings.find(row => day(row.effectiveFrom) <= start) });
+    const { profile, setting } = terms(day(run.periodStart)), none = { employee: '0', company: '0' };
     if (!profile) return null;
-    const old = sources.past.get(who.id) ?? [], half = old.find(row => row.periodStart.getTime() === sources.first.getTime() && sources.firstRun), sum = (pick: (r: PayResult) => string) => old.reduce((total, row) => total.plus(pick(row.result)), new D(0)).toFixed(2);
+    const past = sources.past.get(who.id) ?? new Map<string, Past>(), now = new Map([...past].map(([start, row]) => [start, row.figures])), old = [...past.values()];
+    const sso = (start: string) => { const row = now.get(start); return row ? { employee: row.sso, company: row.company.sso } : null; };
+    const corrections: Correction[] = [], used: NonNullable<Pins['corrections']> = [];
+    // Oldest first: a corrected first half changes what is left of that month's social security limit.
+    for (const item of input.corrections ?? []) {
+      const was = past.get(item.periodStart), then = terms(item.periodStart);
+      if (!was?.paid || !then.profile) return conflict('PAYROLL_CORRECTION_INVALID', 'Only an earlier period with salaries already transferred can be corrected here.');
+      const result = calculatePay({ period: { start: was.periodStart, end: was.periodEnd }, basis: sources.basis.get(was.employmentRevisionId)!, employedFrom: who.from, employedThrough: who.through, rates: this.rates(then.profile),
+        setting: (then.setting?.values ?? null) as PaySetting | null, input: item.input, firstHalfSso: sso(item.periodStart.slice(0, 8) + '01'), fundBefore: none });
+      const after = figures(result);
+      now.set(item.periodStart, after);
+      corrections.push(correct(item.periodStart, item.note, was.lineId, was.figures, after, result.problems));
+      used.push({ lineId: was.lineId, profileId: then.profile.id, settingId: then.setting?.id ?? null });
+    }
     // An unfinished first half blocks the monthly social security limit; no first half at all needs a stated figure.
-    const blocked = sources.firstRun && !half, result = calculatePay({ period: { start: day(run.periodStart), end: day(run.periodEnd) }, basis: who.basis, employedFrom: who.from, employedThrough: who.through, rates: this.rates(profile),
-      setting: (sources.setting?.values ?? null) as PaySetting | null, input: blocked ? { ...input, priorSso: null } : input, firstHalfSso: half ? { employee: half.result.sso, company: half.result.company.sso } : null,
-      fundBefore: { employee: sum(r => r.fundEmployee), company: sum(r => r.company.fund) } });
-    return { input, result, pins: { profileId: profile.id, settingId: sources.setting?.id ?? null, employmentRevisionId: who.revisionId, firstHalfLineId: half?.id ?? null, fundLineIds: old.map(row => row.id) } };
+    const first = day(sources.first), half = sources.firstRun ? past.get(first) : undefined, blocked = sources.firstRun && !half, sum = (pick: (row: Figures) => string) => old.reduce((total, row) => total.plus(pick(row.figures)), new D(0)).toFixed(2);
+    const result = calculatePay({ period: { start: day(run.periodStart), end: day(run.periodEnd) }, basis: who.basis, employedFrom: who.from, employedThrough: who.through, rates: this.rates(profile),
+      setting: (setting?.values ?? null) as PaySetting | null, input: blocked ? { ...input, priorSso: null } : input, firstHalfSso: half ? sso(first) : null, fundBefore: { employee: sum(r => r.fundEmployee), company: sum(r => r.company.fund) }, corrections });
+    return { input, result, pins: { profileId: profile.id, settingId: setting?.id ?? null, employmentRevisionId: who.revisionId, firstHalfLineId: half?.lineId ?? null, fundLineIds: old.map(row => row.lineId), ...(used.length ? { corrections: used } : {}) } };
   }
   private async view(tx: Tx, companyId: string, id: string) {
     const run = await this.run(tx, companyId, id), sources = await this.sources(tx, run), lines = latest(run.lines), people = new Map(sources.people.map(p => [p.id, p]));
@@ -194,7 +222,8 @@ export class PayrollService {
       const problems = run.state !== 'DRAFT' ? [] : !who ? ['NOT_EMPLOYED'] : !fresh ? ['RATES_NOT_APPROVED'] : !data ? ['NOT_PREPARED'] : [...JSON.stringify([data.result, data.pins]) === JSON.stringify([fresh.result, fresh.pins]) ? [] : ['OUT_OF_DATE'], ...data.result.problems,
         ...data.input.workedMinutes !== null && data.input.workedMinutes !== attendanceMinutes && !data.input.timeNote ? ['TIME_NOTE_MISSING'] : [], ...!data.input.timeNote && approvedTimeDiffers(approved, data.input) ? ['APPROVED_TIME_DIFFERS'] : []];
       const net = new D(data?.result.net ?? 0), done = paid.reduce((sum, p) => sum.plus(p.amount), new D(0));
-      return { ...(who ?? names.get(employeeId)!), employeeId, lineId: row?.id ?? null, lineVersion: row?.version ?? 0, input: data?.input ?? null, result: data?.result ?? null, attendanceMinutes, approvedTime: approved, problems, payments: paid, outstanding: net.minus(done).toFixed(2) };
+      return { ...(who ?? names.get(employeeId)!), employeeId, lineId: row?.id ?? null, lineVersion: row?.version ?? 0, input: data?.input ?? null, result: data?.result ?? null, attendanceMinutes, approvedTime: approved, problems, payments: paid, outstanding: net.minus(done).toFixed(2),
+        correctable: run.state === 'DRAFT' ? [...sources.past.get(employeeId)?.values() ?? []].filter(p => p.paid).slice(-24).reverse().map(p => ({ periodStart: p.periodStart, periodEnd: p.periodEnd, daily: sources.basis.get(p.employmentRevisionId) === 'DAILY', input: p.input, net: p.figures.net })) : [] };
     }).sort((a, b) => a.employeeCode.localeCompare(b.employeeCode));
     const { lines: _, payments: __, ...head } = run;
     return { ...head, employees, totalNet: employees.reduce((sum, e) => sum.plus(e.result?.net ?? 0), new D(0)).toFixed(2), totalOutstanding: employees.reduce((sum, e) => sum.plus(e.outstanding), new D(0)).toFixed(2) };
@@ -219,10 +248,12 @@ export class PayrollService {
         lineIds = seen.employees.map(e => e.lineId!).sort();
       }
       if (action === 'APPROVE') {
+        if (await tx.hrPayrollRun.count({ where: { companyId, periodStart: { lt: run.periodStart }, state: { in: ['DRAFT', 'REVIEWED'] } } })) conflict('PAYROLL_EARLIER_OPEN', 'An earlier period is not approved yet. Approve it first.');
         const prepared = run.events.some(e => e.actorUserId === auth.userId && ['START', 'SAVE', 'REVIEW'].includes(e.action));
         if (prepared && !input.substitution) throw new ForbiddenException({ code: 'PAYROLL_SELF_APPROVAL', detail: 'You prepared this payroll. Record the reason and dates you are standing in for HR.' });
         if (!prepared && input.substitution) conflict('PAYROLL_SUBSTITUTION_UNUSED', 'A substitution applies only when the approver also prepared this payroll.');
       }
+      if (action === 'RETURN' && run.state === 'APPROVED' && await this.laterApproved(tx, companyId, run.periodStart)) conflict('PAYROLL_LATER_APPROVED', 'A later period is already approved. Pay any difference as a correction in the next period.');
       if (action === 'RETURN' && run.payments.length) conflict('PAYROLL_ALREADY_PAID', 'Salaries were already transferred. Correct the difference in the next period.');
       if (action === 'PAY') {
         const seen = await this.view(tx, companyId, id), people = new Map(seen.employees.map(e => [e.employeeId, e]));
@@ -277,17 +308,19 @@ export class PayrollService {
     return this.within(context.auth, companyId, [], async (tx, auth) => {
       const run = await this.view(tx, companyId, id);
       if (!['APPROVED', 'PAID'].includes(run.state)) conflict('PAYROLL_NOT_APPROVED', 'The summary is available after approval.');
-      const batches = await tx.hrAttendanceBatch.findMany({ where: { companyId, periodStart: run.periodStart }, select: { projectId: true, revisions: { orderBy: { version: 'desc' }, take: 1, select: { state: true, lines: { select: { employeeId: true, startMinute: true, endMinute: true,
+      const periods = new Set([day(run.periodStart), ...run.employees.flatMap(e => e.result?.corrections?.map(c => c.periodStart) ?? [])]);
+      const batches = await tx.hrAttendanceBatch.findMany({ where: { companyId, periodStart: { in: [...periods].map(start => new Date(start)) } }, select: { projectId: true, periodStart: true, revisions: { orderBy: { version: 'desc' }, take: 1, select: { state: true, lines: { select: { employeeId: true, startMinute: true, endMinute: true,
         allocation: { select: { targetProjectId: true } } } } } } } });
       const worked = new Map<string, WorkedTime[]>();
       for (const batch of batches) for (const line of batch.revisions.filter(r => r.state === 'SUBMITTED').flatMap(r => r.lines)) {
-        worked.set(line.employeeId, [...worked.get(line.employeeId) ?? [], { projectId: line.allocation?.targetProjectId ?? batch.projectId, minutes: line.endMinute - line.startMinute }]);
+        const key = day(batch.periodStart) + line.employeeId;
+        worked.set(key, [...worked.get(key) ?? [], { projectId: line.allocation?.targetProjectId ?? batch.projectId, minutes: line.endMinute - line.startMinute }]);
       }
-      const rows = run.employees.flatMap(e => e.result ? [{ employeeId: e.employeeId, employeeCode: e.employeeCode, employeeName: e.employeeName, lines: e.result.lines, net: e.result.net, company: e.result.company, cost: labourCost(e.result), shares: splitCost(labourCost(e.result), worked.get(e.employeeId) ?? []) }] : []);
-      const ids = [...new Set(rows.flatMap(r => r.shares ?? []).flatMap(s => s.projectId ? [s.projectId] : []))];
+      const rows = run.employees.flatMap(e => e.result ? [{ employeeId: e.employeeId, employeeCode: e.employeeCode, employeeName: e.employeeName, lines: e.result.lines, net: e.result.net, company: e.result.company, cost: labourCost(e.result), shares: this.shares(e.employeeId, day(run.periodStart), e.result, worked) }] : []);
+      const ids = [...new Set(rows.flatMap(r => r.shares).flatMap(s => s.projectId ? [s.projectId] : []))];
       const projects = new Map((await tx.project.findMany({ where: { id: { in: ids } }, select: { id: true, companyId: true, projectCode: true, projectName: true, company: { select: { companyCode: true } } } })).map(p => [p.id, p]));
       const totals = new Map<string, { projectId: string | null; label: string; otherCompany: string | null; minutes: number; amount: Prisma.Decimal }>();
-      for (const share of rows.flatMap(r => r.shares ?? [{ projectId: null, minutes: 0, amount: r.cost }])) {
+      for (const share of rows.flatMap(r => r.shares)) {
         const project = share.projectId ? projects.get(share.projectId)! : null, label = project ? project.projectCode + ' · ' + project.projectName : share.minutes ? 'Office' : 'No time recorded', old = totals.get(share.projectId ?? label);
         totals.set(share.projectId ?? label, { projectId: share.projectId, label, otherCompany: project && project.companyId !== companyId ? project.company.companyCode : null, minutes: (old?.minutes ?? 0) + share.minutes, amount: (old?.amount ?? new D(0)).plus(share.amount) });
       }
@@ -295,6 +328,11 @@ export class PayrollService {
       return { periodStart: day(run.periodStart), periodEnd: day(run.periodEnd), payDate: day(run.payDate), rows, total: rows.reduce((sum, r) => sum.plus(r.cost), new D(0)).toFixed(2),
         projects: [...totals.values()].map(t => ({ ...t, amount: t.amount.toFixed(2) })).sort((a, b) => a.label.localeCompare(b.label)) };
     });
+  }
+  /** Cost follows the hours of its own period; a correction follows the hours of the period it corrects. */
+  private shares(employeeId: string, periodStart: string, result: PayResult, worked: ReadonlyMap<string, WorkedTime[]>): CostShare[] {
+    return labourCosts(result).flatMap(({ periodStart: start, cost }) => splitCost(cost, worked.get((start ?? periodStart) + employeeId) ?? []) ?? [{ projectId: null, minutes: 0, amount: cost }])
+      .filter(share => share.minutes > 0 || Number(share.amount) !== 0 || !result.corrections);
   }
   async payslips(context: Context, companyId: string, id: string) {
     return this.within(context.auth, companyId, [], async (tx, auth) => {

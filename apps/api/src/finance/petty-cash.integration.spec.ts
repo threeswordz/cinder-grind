@@ -227,7 +227,7 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     // Unused cash goes back only when the main fund's holder confirms it; both balances move together.
     const held = async (row: { id: string }) => Number((await db.pettyCashFund.findUniqueOrThrow({ where: { id: row.id } })).balance);
     const mainBefore = await held(main);
-    await ask(main, nancy, 'RETURN', '1.00', {}, 'PETTY_CASH_RETURN_INVALID'); await ask(fund, store, 'RETURN', '40.01', {}, 'PETTY_CASH_INSUFFICIENT'); await ask(fund, manager, 'RETURN', '1.00', {}, 'PETTY_CASH_REQUESTER_INVALID');
+    await ask(fund, store, 'RETURN', '40.01', {}, 'PETTY_CASH_INSUFFICIENT'); await ask(fund, manager, 'RETURN', '1.00', {}, 'PETTY_CASH_REQUESTER_INVALID');
     let back = await ask(fund, store, 'RETURN', '40.00');
     await ask(fund, store, 'RETURN', '1.00', {}, 'PETTY_CASH_DUPLICATE');
     await act(back, 'approve', nancy, {}, 'PETTY_CASH_STALE'); await act(back, 'receive', store, { date: today }, 'PETTY_CASH_SELF_APPROVAL'); await act(back, 'receive', manager, { date: today }, 'PETTY_CASH_CUSTODIAN_ONLY');
@@ -274,6 +274,32 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     await assert.rejects(db.$transaction([db.pettyCashFund.update({ where, data: { version, balance: now.balance.plus(1) } }),
       db.pettyCashEvent.create({ data: { ...forged, fundVersion: version, action: 'OPEN', state: 'OPEN', cashDelta: '1.00', balanceAfter: now.balance.plus(1) } })]), /PETTY_CASH_INCOMPLETE/);
     assert.equal(await db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: p } }, role: { companyId: { not: company.id } } } }), 0);
+    // Surplus main-fund cash goes into the bank; the emptied main fund can then change holder.
+    const surplus = (await db.pettyCashFund.findUniqueOrThrow({ where: { id: main.id } })).balance.toFixed(2);
+    let banked = await ask(main, nancy, 'RETURN', surplus);
+    await call('requests/' + banked.id + '/receive', manager, { requestKey: key(), expectedVersion: banked.version, date: '2099-01-01' }, 422);
+    await call('requests/' + banked.id + '/receive', manager, { requestKey: key(), expectedVersion: banked.version, date: today }, 'PETTY_CASH_NOT_FOUND');
+    banked = await call('requests/' + banked.id + '/receive', nancy, { requestKey: key(), expectedVersion: banked.version, date: today, note: 'Deposit slip 1' });
+    assert.deepEqual([banked.state, (await db.pettyCashFund.findUniqueOrThrow({ where: { id: main.id } })).balance.toFixed(2)], ['RECEIVED', '0.00']);
+
+    // The bank statement shows cash drawn for the main fund and surplus cash paid in; other funds never touch the bank.
+    const { roleId } = await db.userRole.findFirstOrThrow({ where: { userId: nancy.user.id } }), bankCodes = ['finance.bank_reconciliation.view', 'finance.bank_reconciliation.prepare', 'finance.payment.view', 'projects.access_all'], owned = await db.rolePermission.findMany({ where: { roleId }, select: { permission: { select: { permissionCode: true } } } });
+    await db.rolePermission.createMany({ data: (await db.permission.findMany({ where: { permissionCode: { in: bankCodes.filter(c => !owned.some(h => h.permission.permissionCode === c)) } } })).map(row => ({ roleId, permissionId: row.id })) });
+    const bank = async (path: string, body: unknown, status = 201) => { const response = await fetch(base + '/finance/bank-reconciliations' + path, { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'erp_session=' + nancy.issued.sessionToken, 'x-csrf-token': nancy.issued.csrfToken }, body: JSON.stringify(body) }), result = await response.json() as any; assert.equal(response.status, status, JSON.stringify(result).slice(0, 300)); return result.data ?? result; };
+    let month = await bank('', { requestKey: key(), bankName: 'Synthetic Bank', accountNumber: '1234567890', month: today.slice(0, 7), openingBalance: '0.00', closingBalance: '0.00' });
+    const drawn = await db.pettyCashRequest.findMany({ where: { companyId: company.id, fundId: main.id, kind: 'TOP_UP', state: 'RECEIVED' } }), items = month.payments.map((x: any) => [x.supplier.supplierName, x.paymentDirection, Number(x.amount)]);
+    assert.deepEqual(items.sort(), [...drawn.map(x => ['Cash for the main fund', 'OUTBOUND', Number(x.settledAmount)]), ['Surplus paid into the bank', 'INBOUND', Number(surplus)]].sort());
+    const entry = (x: any, direction = x.paymentDirection) => ({ date: today, direction, amount: Number(x.amount).toFixed(2), reference: null, description: null, explanation: null, paymentIds: [x.id] }), net = month.payments.reduce((sum: number, x: any) => sum + (x.paymentDirection === 'INBOUND' ? 1 : -1) * Math.round(Number(x.amount) * 100), 0) / 100;
+    const statement = (lines: unknown[]) => ({ requestKey: key(), expectedVersion: month.version, openingBalance: '0.00', closingBalance: net.toFixed(2), lines }), slip = month.payments.find((x: any) => x.paymentDirection === 'INBOUND');
+    await bank('/' + month.id + '/save', statement([entry(slip, 'OUTBOUND')]), 422);
+    month = await bank('/' + month.id + '/save', statement(month.payments.map((x: any) => entry(x))));
+    assert.deepEqual([month.unresolvedLines, Number(month.difference), month.payments], [[], 0, []]);
+    // The database accepts the balanced month at commit.
+    await db.$transaction(async tx => {
+      await tx.bankReconciliationEvent.create({ data: { companyId: company.id, reconciliationId: month.id, version: month.version + 1, actorUserId: nancy.user.id, requestKey: key(), bodyDigest: 'x', action: 'SUBMIT', state: 'SUBMITTED', snapshot: {} } });
+      await tx.bankReconciliation.update({ where: { id: month.id }, data: { state: 'SUBMITTED', version: month.version + 1 } });
+    });
+    await assert.rejects(db.bankStatementCash.deleteMany({ where: { reconciliationId: month.id } }), /BANK_STATEMENT_LOCKED/);
     console.log('PETTY_CASH_NATIVE_PASS');
   } finally { await app.close(); }
 });

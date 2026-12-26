@@ -3,7 +3,7 @@ import { Alert, Button, Card, CardContent, Chip, CircularProgress, Divider, Menu
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from '../api/client';
-import { actionLabel, bankActions, baht, pastedLines, satang, saveBody, statementCheck, stateLabel, type BankAction, type BankState, type Direction, type LineForm } from './bank-reconciliation-policy';
+import { actionLabel, bankActions, baht, lateChoices, pastedLines, satang, saveBody, statementCheck, stateLabel, type BankAction, type BankState, type Direction, type LineForm } from './bank-reconciliation-policy';
 import { requestKeys } from './payment-cheque-policy';
 
 type Person = { id: string; displayName: string };
@@ -12,7 +12,7 @@ type Payment = { id: string; paymentNumber: string; paymentDate: string; payment
 type Summary = { id: string; bankName: string; accountNumber: string; month: string; openingBalance: string; closingBalance: string; state: BankState; version: number; preparedBy: Person; checkedBy: Person | null };
 type Due = { bankName: string; accountNumber: string; month: string; dueOn: string; openingBalance: string };
 type Detail = Summary & { payments: Payment[]; suggestions: Array<{ lineNumber: number; paymentId: string }>; outstanding: Array<{ id: string; paymentNumber: string; date: string; direction: Direction; amount: string; method: string | null; party: string | null }>;
-  lines: Array<{ lineNumber: number; occurredOn: string; direction: Direction; amount: string; reference: string | null; description: string | null; explanation: string | null; matches: Array<{ payment: Payment }> }>;
+  lines: Array<{ lineNumber: number; occurredOn: string; direction: Direction; amount: string; reference: string | null; description: string | null; explanation: string | null; matches: Array<{ payment: Payment }>; latePayments: Array<{ note: string; linkedBy: Person; payment: Payment }> }>; latePayments: Payment[];
   events: Array<{ id: string; action: string; note: string | null; recordedAt: string; actor: Person }> };
 type User = { id: string; companyId: string; permissions: string[] };
 type Send = (to: string, body: Record<string, unknown>, done?: (row: Detail) => void) => void;
@@ -101,9 +101,11 @@ function Month({ row, user, busy, send, close }: { row: Detail; user: User; busy
         <TextField select label={'Payments for line ' + (i + 1)} value={line.paymentIds} disabled={busy || line.explanation.trim() !== ''} slotProps={{ select: { multiple: true } }} onChange={event => update(i, { paymentIds: event.target.value as unknown as string[] })}>
           {[...payments.values()].filter(item => item.paymentDirection === line.direction && (line.paymentIds.includes(item.id) || !used.has(item.id) && item.state === 'APPROVED')).map(item => <MenuItem key={item.id} value={item.id} sx={wrap}>{paymentText(item)}{item.state === 'APPROVED' ? '' : ' · no longer valid'}</MenuItem>)}
         </TextField>
-        <TextField label={'Explanation for line ' + (i + 1)} helperText="For items not listed above, such as salaries, bank fees or interest." value={line.explanation} disabled={busy || line.paymentIds.length > 0} onChange={event => update(i, { explanation: event.target.value })} />
+        <TextField label={'Explanation for line ' + (i + 1)} helperText="For items not listed above, such as bank fees or interest." value={line.explanation} disabled={busy || line.paymentIds.length > 0} onChange={event => update(i, { explanation: event.target.value })} />
         <Button size="small" color="error" sx={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => change(lines.filter((_, at) => at !== i))}>Remove line {i + 1}</Button>
-      </> : <>{line.paymentIds.map(id => <Typography key={id} variant="body2">{paymentText(payments.get(id)!)}{payments.get(id)!.state === 'APPROVED' ? '' : ' · payment no longer valid'}</Typography>)}{line.explanation ? <Typography variant="body2">Explained: {line.explanation}</Typography> : null}</>}
+      </> : <>{line.paymentIds.map(id => <Typography key={id} variant="body2">{paymentText(payments.get(id)!)}{payments.get(id)!.state === 'APPROVED' ? '' : ' · payment no longer valid'}</Typography>)}{line.explanation ? <Typography variant="body2">Explained: {line.explanation}</Typography> : null}
+        {row.lines[i]?.latePayments.map(item => <Typography key={item.payment.id} variant="body2">Recorded later: {paymentText(item.payment)}{item.payment.state === 'APPROVED' ? '' : ' · payment no longer valid'} · {item.note} ({item.linkedBy.displayName})</Typography>)}
+        <LinkLate row={row} index={i} busy={busy} send={send} /></>}
     </Stack></CardContent></Card>)}
     {edit ? <Button variant="contained" disabled={busy || !dirty || !body} onClick={() => { if (body) send('/' + row.id + '/save', body); }}>Save</Button> : null}
     <Typography variant="subtitle1" component="h3">In the ERP but not on a statement ({row.outstanding.length})</Typography>
@@ -117,4 +119,15 @@ function Month({ row, user, busy, send, close }: { row: Detail; user: User; busy
         onClick={() => { if (window.confirm(actionLabel[chosen] + '?')) send('/' + row.id + '/' + chosen, { expectedVersion: row.version, ...(reasoned ? { reason: reason.trim() } : {}) }, next => { if (next.state === 'CANCELLED') close(); }); }}>{actionLabel[chosen]}</Button> : null}</> : null}
     <Divider />{row.events.map(event => <Typography key={event.id} variant="caption" color="text.secondary">{new Date(event.recordedAt).toLocaleString()} · {event.action.toLowerCase()} · {event.actor.displayName}{event.note ? ' · ' + event.note : ''}</Typography>)}
   </Stack>;
+}
+
+/** Money that a checked month could only explain, recorded in the ERP in a later month. */
+function LinkLate({ row, index, busy, send }: { row: Detail; index: number; busy: boolean; send: Send }) {
+  const line = row.lines[index], [paymentId, setPaymentId] = useState(''), [note, setNote] = useState(''), choices = line?.explanation ? lateChoices(line, row.latePayments) : [], payment = choices.find(item => item.id === paymentId);
+  if (!line || !choices.length) return null;
+  return <>
+    <TextField select label={'Payment recorded later for line ' + (index + 1)} value={payment ? paymentId : ''} disabled={busy} onChange={event => setPaymentId(event.target.value)}>{choices.map(item => <MenuItem key={item.id} value={item.id} sx={wrap}>{paymentText(item)}</MenuItem>)}</TextField>
+    {payment ? <><TextField required label="Why it was recorded later" value={note} disabled={busy} onChange={event => setNote(event.target.value)} />
+      <Button variant="contained" sx={{ alignSelf: 'flex-start' }} disabled={busy || !note.trim()} onClick={() => { if (window.confirm('Link ' + payment.paymentNumber + ' to this line? This cannot be undone.')) send('/' + row.id + '/late-payments', { paymentId, lineNumber: line.lineNumber, note: note.trim() }); }}>Link payment</Button></> : null}
+  </>;
 }

@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 import { choice, day, integer, invalid, object, text, uuid } from '../hr/hr-input';
+import { confirmedPayrollPeriod } from '../hr/hr-payroll-canonical-input';
 import { payComponents, timeKinds, type PayInput, type PayRates, type PaySetting } from './payroll-calculation';
 
 export const runActions = {
@@ -42,8 +43,19 @@ export function startInput(raw: unknown) {
   return { requestId: uuid(v.requestId), periodStart: start };
 }
 export const emptyInput: PayInput = { workedMinutes: null, timeNote: null, time: [], tax: null, priorSso: null, adjustments: [] };
+const figures = ['workedMinutes', 'timeNote', 'time', 'tax', 'priorSso', 'adjustments'];
 function lineInput(raw: unknown, period: { start: string; end: string }) {
-  const v = object(raw, ['employeeId', 'workedMinutes', 'timeNote', 'time', 'tax', 'priorSso', 'adjustments']);
+  const { employeeId, corrections, ...rest } = object(raw, ['employeeId', 'corrections', ...figures]), input = payInput(rest, period);
+  const rows = corrections == null ? [] : list(corrections, 6).map(item => {
+    const row = object(item, ['periodStart', 'note', ...figures]), start = day(row.periodStart).toISOString().slice(0, 10), { periodStart: _, note, ...values } = row;
+    if (!/-(01|16)$/.test(start) || start >= period.start) invalid();
+    return { periodStart: start, note: text(note), input: payInput(values, confirmedPayrollPeriod(start)) };
+  }).sort((a, b) => a.periodStart.localeCompare(b.periodStart));
+  if (new Set(rows.map(row => row.periodStart)).size !== rows.length) invalid();
+  return { employeeId: uuid(employeeId), input: rows.length ? { ...input, corrections: rows } : input };
+}
+function payInput(raw: unknown, period: { start: string; end: string }): PayInput {
+  const v = object(raw, figures);
   const time = list(v.time, 200).map(item => {
     const row = object(item, ['date', 'kind', 'minutes']), date = day(row.date).toISOString().slice(0, 10), minutes = integer(row.minutes, 1);
     return date < period.start || date > period.end || minutes > 1440 ? invalid() : { date, kind: choice(row.kind, timeKinds), minutes };
@@ -51,9 +63,8 @@ function lineInput(raw: unknown, period: { start: string; end: string }) {
   if (new Set(time.map(row => row.date + row.kind)).size !== time.length) invalid();
   const worked = v.workedMinutes == null ? null : integer(v.workedMinutes), prior = v.priorSso == null ? null : object(v.priorSso, ['employee', 'company']);
   if (worked !== null && worked > 16 * 1440) invalid();
-  const input: PayInput = { workedMinutes: worked, timeNote: v.timeNote == null ? null : text(v.timeNote), time, tax: optional(v.tax), priorSso: prior && { employee: amount(prior.employee), company: amount(prior.company) },
+  return { workedMinutes: worked, timeNote: v.timeNote == null ? null : text(v.timeNote), time, tax: optional(v.tax), priorSso: prior && { employee: amount(prior.employee), company: amount(prior.company) },
     adjustments: list(v.adjustments, 20).map(item => { const row = object(item, ['amount', 'note']), value = amount(row.amount, true); return Number(value) === 0 ? invalid() : { amount: value, note: text(row.note) }; }) };
-  return { employeeId: uuid(v.employeeId), input };
 }
 /** SAVE with no lines prepares every missing or out-of-date person from the current records. */
 export function runCommand(action: RunAction, raw: unknown, period: { start: string; end: string }) {

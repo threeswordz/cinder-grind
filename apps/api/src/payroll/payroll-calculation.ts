@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 
+import { correctionLines, fundChange, companyChange, type Correction } from './payroll-corrections';
+
 // KOH-05. Company rules: HR source sections 7, 9 and 10, 27 October 2026, and DEC-049.
 // Accountant-owned figures (OT multipliers, social security, fund, tax) are never defaulted here.
 type Money = Prisma.Decimal;
@@ -14,10 +16,13 @@ export type PaySetting = Readonly<{ otWorkday: string; workHoliday: string; otHo
   fundEmployeePercent: string; fundCompanyPercent: string; fundComponents: readonly PayComponent[] }>;
 export type TimeEntry = Readonly<{ date: string; kind: TimeKind; minutes: number }>;
 export type PayInput = Readonly<{ workedMinutes: number | null; timeNote: string | null; time: readonly TimeEntry[]; tax: string | null; priorSso: Readonly<{ employee: string; company: string }> | null;
-  adjustments: readonly Readonly<{ amount: string; note: string }>[] }>;
+  adjustments: readonly Readonly<{ amount: string; note: string }>[];
+  // Corrected inputs of earlier paid periods; absent when there are none.
+  corrections?: readonly Readonly<{ periodStart: string; note: string; input: PayInput }>[] }>;
 export type PayFacts = Readonly<{ period: Readonly<{ start: string; end: string }>; basis: 'MONTHLY' | 'DAILY'; employedFrom: string; employedThrough: string | null; rates: PayRates; setting: PaySetting | null; input: PayInput;
   // Social security already taken for days 1-15 of the same work month; null when it is not known.
-  firstHalfSso: Readonly<{ employee: string; company: string }> | null; fundBefore: Readonly<{ employee: string; company: string }> }>;
+  firstHalfSso: Readonly<{ employee: string; company: string }> | null; fundBefore: Readonly<{ employee: string; company: string }>;
+  corrections?: readonly Correction[] }>;
 
 /** Section 9: overtime and lateness round differently. */
 export function roundedMinutes(kind: 'OT' | 'LATE', minutes: number): number {
@@ -55,6 +60,10 @@ export function calculatePay(facts: PayFacts) {
     add(code, value);
   }
   for (const item of input.adjustments) add('ADJUSTMENT', D(item.amount));
+  const corrections = facts.corrections ?? [];
+  for (const line of corrections.flatMap(correctionLines)) add(line.code, D(line.amount));
+  if (corrections.some(row => row.problems.length)) problems.push('CORRECTION_INCOMPLETE');
+  if (corrections.some(row => !row.changes.length)) problems.push('CORRECTION_NO_CHANGE');
   const wage: Record<PayComponent, Money> = { BASE: baseNet, ...allowance, OT: otPay }, of = (codes: readonly PayComponent[], percent: string) => {
     const sum = codes.reduce((total, code) => total.plus(wage[code]), zero);
     return sum.lte(0) ? zero : round(sum.times(percent).div(100));
@@ -79,11 +88,12 @@ export function calculatePay(facts: PayFacts) {
   else add('TAX', D(input.tax).negated());
   const net = lines.reduce((sum, line) => sum.plus(line.amount), zero);
   if (net.isNegative()) problems.push('NEGATIVE_NET');
-  const total = (before: string, opening: string | null, now: Money) => D(before).plus(opening ?? 0).plus(now).toFixed(2), fund = { employee: total(facts.fundBefore.employee, rates.fundOpeningEmployee, fundEmployee), company: total(facts.fundBefore.company, rates.fundOpeningCompany, company.fund) };
+  const corrected = { employee: corrections.reduce((sum, row) => sum.plus(fundChange(row)), zero), company: corrections.reduce((sum, row) => sum.plus(companyChange(row).fund), zero) };
+  const total = (before: string, opening: string | null, now: Money) => D(before).plus(opening ?? 0).plus(now).toFixed(2), fund = { employee: total(facts.fundBefore.employee, rates.fundOpeningEmployee, fundEmployee.plus(corrected.employee)), company: total(facts.fundBefore.company, rates.fundOpeningCompany, company.fund.plus(corrected.company)) };
   return { eligibleDays: days, workedMinutes: monthly ? null : input.workedMinutes, lateMinutes: lateRounded, absentMinutes: minutes('ABSENT'), unpaidLeaveMinutes: minutes('UNPAID_LEAVE'), paidLeaveMinutes: minutes('PAID_LEAVE'),
     overtime: Object.entries(ot).filter(([, value]) => value > 0).map(([kind, value]) => ({ kind, minutes: value })), hourlyRate: round(daily.div(8)).toFixed(2),
     lines: lines.map(line => ({ code: line.code, amount: line.amount.toFixed(2) })), net: net.toFixed(2), sso: lines.find(line => line.code === 'SSO')?.amount.negated().toFixed(2) ?? '0.00',
     company: { sso: company.sso.toFixed(2), fund: company.fund.toFixed(2) }, fundEmployee: fundEmployee.toFixed(2),
-    fund: { ...fund, total: D(fund.employee).plus(fund.company).toFixed(2), complete: rates.fundOpeningEmployee !== null && rates.fundOpeningCompany !== null }, problems, warnings };
+    fund: { ...fund, total: D(fund.employee).plus(fund.company).toFixed(2), complete: rates.fundOpeningEmployee !== null && rates.fundOpeningCompany !== null }, problems, warnings, ...(corrections.length ? { corrections } : {}) };
 }
 export type PayResult = ReturnType<typeof calculatePay>;

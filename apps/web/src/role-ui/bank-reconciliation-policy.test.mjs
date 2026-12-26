@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {bankActions,baht,pastedLines,satang,saveBody,statementCheck,statementDate} from '../finance/bank-reconciliation-policy.ts';
+import {bankActions,baht,lateChoices,pastedLines,satang,saveBody,statementCheck,statementDate} from '../finance/bank-reconciliation-policy.ts';
 test('money and Thai dates are read exactly',()=>{
  assert.equal(satang('1,234.5'),123450n);assert.equal(satang('1.005'),null);assert.equal(baht(-5n),'-0.05');
  assert.equal(statementDate('31/01/2569'),'2026-01-31');assert.equal(statementDate('5/1/2026'),'2026-01-05');assert.equal(statementDate('31/02/2026'),null);assert.equal(statementDate('2026-01-05'),'2026-01-05');
@@ -19,4 +19,8 @@ test('the preparer never checks the same month',()=>{
  const user=(id,...n)=>({id,permissions:n.map(x=>'finance.bank_reconciliation.'+x)}),row=state=>({state,events:[{action:'START',actor:{id:'porn'}}]});
  assert.deepEqual(bankActions(row('DRAFT'),user('porn','prepare')),['submit','cancel']);assert.deepEqual(bankActions(row('SUBMITTED'),user('porn','prepare','check')),[]);
  assert.deepEqual(bankActions(row('SUBMITTED'),user('nancy','check')),['check','return']);assert.deepEqual(bankActions(row('CHECKED'),user('nancy','check')),[]);
+});
+test('a later payment fits only the unexplained rest of a line in the same direction',()=>{
+ const pay=(amount,paymentDirection='OUTBOUND',state='APPROVED')=>({amount,paymentDirection,state}),line={direction:'OUTBOUND',amount:'20.00',latePayments:[{payment:pay('15.00')},{payment:pay('5.00','OUTBOUND','CANCELLED')}]};
+ assert.deepEqual(lateChoices(line,[pay('5'),pay('5.01'),pay('1','INBOUND')]).map(x=>x.amount),['5']);
 });

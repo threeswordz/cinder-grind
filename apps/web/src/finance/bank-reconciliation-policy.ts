@@ -46,6 +46,12 @@ export function saveBody(version: number, opening: string, closing: string, line
   return { expectedVersion: version, openingBalance: baht(start), closingBalance: baht(end), lines: lines.map(line => ({ date: line.date, direction: line.direction, amount: baht(satang(line.amount)!), reference: line.reference.trim() || null,
     description: line.description.trim() || null, explanation: line.paymentIds.length ? null : line.explanation.trim() || null, paymentIds: line.paymentIds })) };
 }
+type Late = { paymentDirection: Direction; amount: string };
+/** Later payments that still fit what an explained line leaves open. */
+export function lateChoices<T extends Late>(line: { direction: Direction; amount: string; latePayments: readonly { payment: Late & { state: string } }[] }, payments: readonly T[]): T[] {
+  const left = line.latePayments.reduce((sum, item) => item.payment.state === 'APPROVED' ? sum - satang(item.payment.amount)! : sum, satang(line.amount)!);
+  return payments.filter(item => item.paymentDirection === line.direction && satang(item.amount)! <= left);
+}
 // Display only; the server applies the same rules again.
 export function bankActions(row: { state: BankState; events: ReadonlyArray<{ action: string; actor: { id: string } }> }, user: { id: string; permissions: readonly string[] }): BankAction[] {
   const can = (name: string) => user.permissions.includes('finance.bank_reconciliation.' + name), prepared = row.events.some(event => ['START', 'SAVE', 'SUBMIT'].includes(event.action) && event.actor.id === user.id);

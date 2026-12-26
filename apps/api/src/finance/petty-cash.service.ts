@@ -162,7 +162,7 @@ export class PettyCashService {
       }
       if (input.kind === 'TOP_UP') this.withinLimit(fund, input.amount);
       if (input.kind === 'RETURN') {
-        if (fund.kind === 'MAIN') return conflict('PETTY_CASH_RETURN_INVALID', 'Only a field or site fund returns cash to the main fund.');
+        // The main fund's surplus goes into the company bank account.
         if (input.amount.gt(fund.balance)) return conflict('PETTY_CASH_INSUFFICIENT', 'The fund does not hold this much cash.');
       }
       const evidence = await this.evidence(tx, auth, { projectId: input.projectId, requestId: null }, input.evidence);
@@ -188,7 +188,7 @@ export class PettyCashService {
           action === 'CANCEL' && current.kind === 'LIMIT' && current.state === 'APPROVED') {
         return conflict('PETTY_CASH_STALE', 'This request has changed or does not take this step. Reload and review it.');
       }
-      if (returning && action === 'RECEIVE') await this.mainHolder(tx, auth, current);
+      if (returning && action === 'RECEIVE') await this.mainHolder(tx, auth, fund, current);
       else this.authorize(auth, fund, current, action);
       const now = new Date();
       let delta = new Prisma.Decimal(0), evidence: Prisma.InputJsonArray = [];
@@ -222,7 +222,9 @@ export class PettyCashService {
     });
   }
 
-  private async mainHolder(tx: Tx, auth: Auth, row: Row) {
+  private async mainHolder(tx: Tx, auth: Auth, fund: Fund, row: Row) {
+    // Owner exception ACC07.6 for the main fund; the bank statement is the independent check of the deposit.
+    if (fund.kind === 'MAIN') return fund.custodianUserId === auth.userId && has(auth, code.approve) ? undefined : denied('PETTY_CASH_CUSTODIAN_ONLY', 'Only the person holding the main fund can record cash paid into the bank.');
     if (row.requestedByUserId === auth.userId) denied('PETTY_CASH_SELF_APPROVAL', 'Someone else must confirm cash that you return.');
     if (!await tx.pettyCashFund.count({ where: { companyId: auth.companyId, kind: 'MAIN', custodianUserId: auth.userId } })) denied('PETTY_CASH_CUSTODIAN_ONLY', 'Only the person holding the main fund can confirm returned cash.');
   }

@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../api/client';
 import { requestKeys } from '../finance/payment-cheque-policy';
 import { Payslips, type SlipData } from './Payslips';
-import { accountantCsv, amountText, approvedText, componentLabel, hoursText, lineBody, lineForm, lineLabel, money, problemLabel, rateState, runSteps, stateLabel, timeLabel, transferCsv, withApproved, type ApprovedTime, type LineInput, type RunState, type SummaryData } from './payroll-policy';
+import { accountantCsv, amountText, approvedText, componentLabel, hoursText, lineBody, lineForm, lineLabel, money, problemLabel, rateState, runSteps, stateLabel, timeLabel, transferCsv, withApproved, type ApprovedTime, type LineInput, type RunState, type SummaryData, fixBodies, fixForms, type FixForm, type LineForm, type PaidPeriod } from './payroll-policy';
 
 type Named = { id: string; displayName: string };
 type Rates = { baseRate: string; position: string; housingFood: string; telephone: string; vehicleCare: string; fundOpeningEmployee: string | null; fundOpeningCompany: string | null };
@@ -15,7 +15,7 @@ type Employee = { id: string; employeeCode: string; employeeName: string; jobTit
 type RunHead = { id: string; periodStart: string; periodEnd: string; payDate: string; state: RunState; version: number };
 type Overview = { runs: RunHead[]; settings: Setting[]; employees: Employee[] };
 type RunLine = { employeeId: string; employeeCode: string; employeeName: string; basis?: 'MONTHLY' | 'DAILY'; input: LineInput | null; attendanceMinutes: number | null; approvedTime: ApprovedTime[]; problems: string[]; outstanding: string; payments: { paidOn: string; amount: string; reference: string }[];
-  result: { net: string; lines: { code: string; amount: string }[]; warnings: string[] } | null };
+  result: { net: string; lines: { code: string; amount: string }[]; warnings: string[]; corrections?: { periodStart: string; note: string; before: { net: string }; after: { net: string }; difference: string; changes: { code: string; amount: string }[] }[] } | null; correctable: PaidPeriod[] };
 type Run = RunHead & { employees: RunLine[]; totalNet: string; totalOutstanding: string; events: { id: string; action: string; note: string | null; recordedAt: string; actor: Named }[] };
 type User = { id: string; companyId: string; permissions: string[] };
 type Send = (path: string, body: Record<string, unknown>, done?: (id: string) => void) => void;
@@ -156,12 +156,14 @@ function Pay({ run, busy, send }: { run: Run; busy: boolean; send: Send }) {
 }
 
 function Person({ item, run, edit, busy, send }: { item: RunLine; run: Run; edit: boolean; busy: boolean; send: Send }) {
-  const [open, setOpen] = useState(false), [form, setForm] = useState(() => lineForm(item.input, item.attendanceMinutes)), daily = item.basis === 'DAILY', body = lineBody(form, daily), set = (change: Partial<typeof form>) => setForm(old => ({ ...old, ...change }));
+  const [open, setOpen] = useState(false), [form, setForm] = useState(() => lineForm(item.input, item.attendanceMinutes)), daily = item.basis === 'DAILY', body = lineBody(form, daily), [fixes, setFixes] = useState(() => fixForms(item.input)), corrections = fixBodies(fixes, item.correctable), set = (change: Partial<typeof form>) => setForm(old => ({ ...old, ...change }));
   const canEdit = edit && !item.problems.some(code => code === 'RATES_NOT_APPROVED' || code === 'NOT_EMPLOYED');
   return <Card variant="outlined"><CardContent><Stack spacing={1}>
     <Stack {...row}><Typography fontWeight={600}>{item.employeeCode} · {item.employeeName}</Typography>{item.result ? <Typography>Net {thb(item.result.net)}</Typography> : null}</Stack>
     {item.problems.map(code => <Typography key={code} variant="body2" color="error">{problemLabel[code] ?? code}</Typography>)}{item.result?.warnings.map(code => <Typography key={code} variant="body2" color="warning.main">{problemLabel[code] ?? code}</Typography>)}
     {item.result?.lines.map((line, i) => <Box key={i} sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}><Typography variant="body2">{lineLabel[line.code] ?? line.code}</Typography><Typography variant="body2">{money(line.amount)}</Typography></Box>)}
+    {item.result?.corrections?.map(row => <Alert key={row.periodStart} severity="info"><Typography variant="body2" fontWeight={600}>Correction of the period from {row.periodStart}: {row.note}</Typography><Typography variant="body2">Paid {thb(row.before.net)} · should be {thb(row.after.net)} · difference {thb(row.difference)}</Typography>
+      {row.changes.map(line => <Typography key={line.code} variant="body2">{lineLabel[line.code] ?? line.code} {money(line.amount)}</Typography>)}</Alert>)}
     {item.payments.map((pay, i) => <Typography key={i} variant="body2">Transferred {thb(pay.amount)} on {pay.paidOn} · {pay.reference}</Typography>)}
     {canEdit && !open ? <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>Edit {item.employeeCode}</Button> : null}
     {canEdit && open ? <Stack spacing={2}>
@@ -169,17 +171,39 @@ function Person({ item, run, edit, busy, send }: { item: RunLine; run: Run; edit
       {item.approvedTime.length ? <><Typography variant="body2" fontWeight={600}>Approved requests</Typography>{item.approvedTime.map((entry, i) => <Typography key={i} variant="body2">{approvedText(entry)}</Typography>)}
         <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => set({ time: withApproved(form.time, item.approvedTime) })}>Enter approved requests below</Button></> : null}
       {daily || item.approvedTime.length ? <TextField label="Why the time differs from attendance or approved requests" value={form.timeNote} onChange={event => set({ timeNote: event.target.value })} /> : null}
+      <FigureFields form={form} set={set} from={run.periodStart} to={run.periodEnd} prior={item.problems.includes('FIRST_HALF_SSO_UNKNOWN')} />
+      <Corrections periods={item.correctable} fixes={fixes} change={setFixes} />
+      <Button variant="contained" disabled={busy || !body || !corrections} onClick={() => { if (body && corrections) send('/runs/' + run.id + '/save', { expectedVersion: run.version, lines: [{ employeeId: item.employeeId, ...body, ...(corrections.length ? { corrections } : {}) }] }); }}>Save {item.employeeCode}</Button>
+    </Stack> : null}
+  </Stack></CardContent></Card>;
+}
+
+function FigureFields({ form, set, from, to, prior }: { form: LineForm; set: (change: Partial<LineForm>) => void; from: string; to: string; prior: boolean }) {
+  return <>
       {form.time.map((entry, i) => { const change = (part: Partial<typeof entry>) => set({ time: form.time.map((old, at) => at === i ? { ...old, ...part } : old) }); return <Stack key={i} {...row}>
         <TextField select sx={{ minWidth: 200 }} label={'Item ' + (i + 1)} value={entry.kind} onChange={event => change({ kind: event.target.value })}>{Object.entries(timeLabel).map(([code, label]) => <MenuItem key={code} value={code}>{label}</MenuItem>)}</TextField>
-        <TextField type="date" label={'Date ' + (i + 1)} value={entry.date} slotProps={{ ...shrink, htmlInput: { min: run.periodStart.slice(0, 10), max: run.periodEnd.slice(0, 10) } }} onChange={event => change({ date: event.target.value })} /><TextField label={'Minutes ' + (i + 1)} value={entry.minutes} onChange={event => change({ minutes: event.target.value.trim() })} />
+        <TextField type="date" label={'Date ' + (i + 1)} value={entry.date} slotProps={{ ...shrink, htmlInput: { min: from.slice(0, 10), max: to.slice(0, 10) } }} onChange={event => change({ date: event.target.value })} /><TextField label={'Minutes ' + (i + 1)} value={entry.minutes} onChange={event => change({ minutes: event.target.value.trim() })} />
         <Button color="error" onClick={() => set({ time: form.time.filter((_, at) => at !== i) })}>Remove item {i + 1}</Button></Stack>; })}
       <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => set({ time: [...form.time, { date: '', kind: '', minutes: '' }] })}>Add absence, leave, lateness or overtime</Button>
       <TextField label="Withholding tax (THB)" helperText="Use the accountant's figure. Enter 0 if there is none." value={form.tax} onChange={event => set({ tax: event.target.value })} />
-      {item.problems.includes('FIRST_HALF_SSO_UNKNOWN') || form.priorEmployee ? <Stack {...row}><TextField label="Social security already taken: employee" value={form.priorEmployee} onChange={event => set({ priorEmployee: event.target.value })} /><TextField label="Social security already paid: company" value={form.priorCompany} onChange={event => set({ priorCompany: event.target.value })} /></Stack> : null}
+      {prior || form.priorEmployee ? <Stack {...row}><TextField label="Social security already taken: employee" value={form.priorEmployee} onChange={event => set({ priorEmployee: event.target.value })} /><TextField label="Social security already paid: company" value={form.priorCompany} onChange={event => set({ priorCompany: event.target.value })} /></Stack> : null}
       {form.adjustments.map((entry, i) => { const change = (part: Partial<typeof entry>) => set({ adjustments: form.adjustments.map((old, at) => at === i ? { ...old, ...part } : old) }); return <Stack key={i} {...row}><TextField label={'Adjustment ' + (i + 1) + ' (minus to deduct)'} value={entry.amount} onChange={event => change({ amount: event.target.value })} />
         <TextField label={'Reason ' + (i + 1)} value={entry.note} onChange={event => change({ note: event.target.value })} /><Button color="error" onClick={() => set({ adjustments: form.adjustments.filter((_, at) => at !== i) })}>Remove adjustment {i + 1}</Button></Stack>; })}
       <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => set({ adjustments: [...form.adjustments, { amount: '', note: '' }] })}>Add adjustment</Button>
-      <Button variant="contained" disabled={busy || !body} onClick={() => { if (body) send('/runs/' + run.id + '/save', { expectedVersion: run.version, lines: [{ employeeId: item.employeeId, ...body }] }); }}>Save {item.employeeCode}</Button>
-    </Stack> : null}
-  </Stack></CardContent></Card>;
+  </>;
+}
+
+/** A paid period stays as it is; the corrected figures are recalculated and the difference is paid here. */
+function Corrections({ periods, fixes, change }: { periods: PaidPeriod[]; fixes: FixForm[]; change: (next: FixForm[]) => void }) {
+  const free = periods.filter(period => !fixes.some(row => row.periodStart === period.periodStart));
+  return <>
+    {fixes.map(row => { const period = periods.find(item => item.periodStart === row.periodStart), update = (part: Partial<FixForm>) => change(fixes.map(old => old === row ? { ...old, ...part } : old)), set = (part: Partial<LineForm>) => update({ form: { ...row.form, ...part } });
+      return <Card key={row.periodStart} variant="outlined"><CardContent><Stack spacing={2}><Typography fontWeight={600}>Correct figures for {row.periodStart}{period ? ' to ' + period.periodEnd + ' · paid ' + thb(period.net) : ''}</Typography>
+        <TextField required label="What was wrong" value={row.note} onChange={event => update({ note: event.target.value })} />
+        {period?.daily ? <TextField label="Correct hours worked" value={row.form.hours} onChange={event => set({ hours: event.target.value })} /> : null}
+        <FigureFields form={row.form} set={set} from={row.periodStart} to={period?.periodEnd ?? ''} prior={false} />
+        <Button color="error" sx={{ alignSelf: 'flex-start' }} onClick={() => change(fixes.filter(old => old !== row))}>Remove this correction</Button></Stack></CardContent></Card>; })}
+    {free.length && fixes.length < 6 ? <TextField select label="Correct an earlier paid period" helperText="Shows old, new and difference. The difference is paid with this payroll." value="" onChange={event => { const period = free.find(item => item.periodStart === event.target.value); if (period) change([...fixes, { periodStart: period.periodStart, note: '', form: lineForm(period.input, null) }]); }}>
+      {free.map(period => <MenuItem key={period.periodStart} value={period.periodStart}>{period.periodStart} to {period.periodEnd} · paid {thb(period.net)}</MenuItem>)}</TextField> : null}
+  </>;
 }

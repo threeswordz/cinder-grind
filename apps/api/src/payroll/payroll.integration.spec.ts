@@ -28,7 +28,7 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
       assert.equal(permissions.length, rights.length);
       await db.rolePermission.createMany({ data: permissions.map(p => ({ roleId: role.id, permissionId: p.id })) });
       await db.userRole.create({ data: { companyId: company.id, userId: user.id, roleId: role.id } });
-      return { user, granted, issued: await sessions.create(user) };
+      return { user, role, granted, issued: await sessions.create(user) };
     };
     const koh = await actor('HR', ['view', 'prepare']), ben = await actor('MANAGER', ['view', 'rates']), nancy = await actor('FINANCE', ['view', 'approve', 'prepare']), porn = await actor('ACCOUNTS', ['view', 'transfer']);
     const ungranted = await actor('UNGRANTED', ['view', 'prepare', 'rates', 'approve', 'transfer'], false);
@@ -108,10 +108,6 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
     await step('approve', nancy, { substitution: { reason: 'x', from: '2026-01-01', through: '2026-01-15' } }, 409);
     await step('return', nancy, { reason: 'Check overtime' });
     await step('review', koh);
-    await step('approve', nancy);
-    await step('save', koh, { lines: [] }, 409);
-    await call('/runs/' + run.id + '/transfer-list', nancy, undefined, 403);
-    const list = await call('/runs/' + run.id + '/transfer-list', porn);
     // Office attendance goes to the office; people without recorded time are shown separately, and nothing is lost.
     await db.$transaction(async tx => {
       const batch = await tx.hrAttendanceBatch.create({ data: { companyId: company.id, projectId: null, scopeKey: 'OFFICE', periodStart: new Date('2026-01-01') } });
@@ -120,6 +116,13 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
       await tx.hrAttendanceLine.create({ data: { companyId: company.id, revisionId: revision.id, employeeId: office, employmentRevisionId: pin.id, workDate: new Date('2026-01-05'), startMinute: 480, endMinute: 960, workType: 'Synthetic' } });
       await tx.hrAttendanceBatch.update({ where: { id: batch.id }, data: { currentVersion: 1 } });
     });
+    await step('approve', nancy);
+    // Approved payroll locks its attendance, in the database too.
+    const officeTime = await db.hrAttendanceBatch.findFirstOrThrow({ where: { companyId: company.id } });
+    await assert.rejects(db.hrAttendanceRevision.create({ data: { companyId: company.id, batchId: officeTime.id, version: 2, state: 'SUBMITTED', action: 'OFFICE_SAVE', reason: 'Late change', actorUserId: koh.user.id } }), /PAYROLL_PERIOD_LOCKED/);
+    await step('save', koh, { lines: [] }, 409);
+    await call('/runs/' + run.id + '/transfer-list', nancy, undefined, 403);
+    const list = await call('/runs/' + run.id + '/transfer-list', porn);
     const cost = await call('/runs/' + run.id + '/summary', koh);
     assert.deepEqual([cost.projects.map((p: any) => [p.label, p.minutes]), cost.rows.length], [[['No time recorded', 0], ['Office', 480]], 2]);
     assert.equal(cost.projects.reduce((sum: number, p: any) => sum + Math.round(Number(p.amount) * 100), 0), Math.round(Number(cost.total) * 100));
@@ -172,6 +175,49 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
     await step('review', nancy);
     assert.equal((await step('approve', nancy, {}, 403)).code, 'PAYROLL_SELF_APPROVAL');
     await step('approve', nancy, { substitution: { reason: 'HR on leave', from: '2026-01-28', through: '2026-02-06' } });
+
+    // Bank reconciliation sees one line per bank transfer, without names, and both months balance.
+    const bankActor = async (label: string, last: string) => { const who = await actor(label, []); await db.rolePermission.createMany({ data: (await db.permission.findMany({ where: { permissionCode: { in: ['finance.bank_reconciliation.view', 'finance.bank_reconciliation.' + last, 'finance.payment.view', 'projects.access_all'] } } })).map(p => ({ roleId: who.role.id, permissionId: p.id })) }); return who; };
+    const preparer = await bankActor('BANKPREP', 'prepare'), checker = await bankActor('BANKCHECK', 'check');
+    const bank = async (path: string, who: Actor, body: unknown, status = 201) => { const response = await fetch(base + '/finance/bank-reconciliations' + path, { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'erp_session=' + who.issued.sessionToken, 'x-csrf-token': who.issued.csrfToken },
+      body: JSON.stringify({ requestKey: randomUUID(), ...body as object }) }), result = await response.json() as any; assert.equal(response.status, status, JSON.stringify(result).slice(0, 300)); return result.data ?? result; };
+    let month = await bank('', preparer, { bankName: 'Synthetic Bank', accountNumber: '1234567890', month: '2026-01', openingBalance: '18447.50', closingBalance: '0.00' });
+    assert.deepEqual(month.payments.map((x: any) => [x.paymentNumber, x.supplier.supplierName, x.paymentDate.slice(0, 10), Number(x.amount)]), [['Salaries', '2026-01-01 to 2026-01-15', '2026-01-20', 18187.5], ['Salaries', '2026-01-01 to 2026-01-15', '2026-01-21', 260]].sort((a, b) => month.payments.findIndex((x: any) => Number(x.amount) === a[3]) - month.payments.findIndex((x: any) => Number(x.amount) === b[3])));
+    const salary = (x: any, direction = 'OUTBOUND') => ({ date: x.paymentDate.slice(0, 10), direction, amount: Number(x.amount).toFixed(2), reference: null, description: null, explanation: null, paymentIds: [x.id] }), given = (lines: unknown[]) => ({ expectedVersion: month.version, openingBalance: '18447.50', closingBalance: '0.00', lines });
+    await bank('/' + month.id + '/save', preparer, given([salary(month.payments[0], 'INBOUND')]), 422);
+    month = await bank('/' + month.id + '/save', preparer, given(month.payments.map((x: any) => salary(x))));
+    assert.deepEqual([month.unresolvedLines, month.payments], [[], []]);
+    month = await bank('/' + month.id + '/submit', preparer, { expectedVersion: month.version }); month = await bank('/' + month.id + '/check', checker, { expectedVersion: month.version });
+    assert.equal(month.state, 'CHECKED');
+    await assert.rejects(db.bankStatementSalary.deleteMany({ where: { reconciliationId: month.id } }), /BANK_STATEMENT_LOCKED/);
+
+    // An error found after payment: old, new and difference are shown and paid in the next period. The paid period stays fixed.
+    const secondRun = run;
+    assert.equal((await call('/runs', koh, { ...key(), periodStart: '2025-12-16' }, 409)).code, 'PAYROLL_LATER_APPROVED');
+    run = await call('/runs', koh, { ...key(), periodStart: '2026-02-01' });
+    const figure = (extra = {}) => { const { employeeId: _, ...rest } = line(office, extra); return rest; };
+    const fix = (periodStart: string, extra = {}) => ({ periodStart, note: 'Overtime was missed', ...figure(extra) }), before = (await seen()).employees[0];
+    assert.deepEqual(before.correctable.map((x: any) => [x.periodStart, x.net]), [['2026-01-01', '14187.50']]);
+    await step('save', koh, { lines: [line(office, { corrections: [fix('2026-02-01')] })] }, 422);
+    assert.equal((await step('save', koh, { lines: [line(office, { corrections: [fix('2026-01-16', { time: [] })] })] }, 409)).code, 'PAYROLL_CORRECTION_INVALID');
+    await step('save', koh, { lines: [line(office, { corrections: [{ ...fix('2026-01-01'), ...before.correctable[0].input }] }), line(worker, { workedMinutes: 0, timeNote: 'No work' })] });
+    assert.deepEqual((await seen()).employees[0].problems, ['CORRECTION_NO_CHANGE']);
+    // 80 minutes of overtime become 140: rounded 90 to 150 minutes at 125 x 1.5 an hour is THB 187.50 more.
+    await step('save', koh, { lines: [line(office, { corrections: [fix('2026-01-01', { tax: '120', time: [{ date: '2026-01-05', kind: 'OT_WORKDAY', minutes: 140 }] })] })] });
+    const fixed = (await seen()).employees[0];
+    assert.deepEqual([fixed.problems, fixed.result.corrections[0].before.net, fixed.result.corrections[0].after.net, fixed.result.corrections[0].difference, fixed.result.lines.filter((l: any) => l.code.startsWith('CORRECTION')).map((l: any) => [l.code, l.amount])],
+      [[], '14187.50', '14355.00', '167.50', [['CORRECTION', '187.50'], ['CORRECTION_TAX', '-20.00']]]);
+    await step('review', koh); await step('approve', nancy);
+    const later = await call('/runs/' + run.id + '/summary', koh);
+    assert.equal(later.projects.reduce((sum: number, p: any) => sum + Math.round(Number(p.amount) * 100), 0), Math.round(Number(later.total) * 100));
+    assert.equal(later.projects.find((p: any) => p.label === 'Office').amount, '187.50');
+    // The earlier period cannot be reopened, and a second correction starts from the first one.
+    const lockedRun = run; run = await call('/runs/' + secondRun.id, koh);
+    assert.equal((await step('return', nancy, { reason: 'x' }, 409)).code, 'PAYROLL_LATER_APPROVED');
+    await assert.rejects(db.hrPayrollRun.update({ where: { id: secondRun.id }, data: { state: 'DRAFT', version: run.version + 1 } }), /PAYROLL_PERIOD_LOCKED/);
+    run = await call('/runs', koh, { ...key(), periodStart: '2026-02-16' });
+    assert.deepEqual((await seen()).employees[0].correctable.map((x: any) => [x.periodStart, x.net]), [['2026-01-01', '14355.00']]);
+    run = lockedRun;
 
     // Amounts are never readable in the database or audit log, and history is fixed.
     const stored = JSON.stringify([await db.hrPayrollLine.findMany({ where: { companyId: company.id } }), await db.hrPayrollPayment.findMany({ where: { companyId: company.id } }), await db.hrPayProfile.findMany({ where: { companyId: company.id } }),

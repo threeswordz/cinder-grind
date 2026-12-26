@@ -5,6 +5,7 @@ import { ApprovalModule } from '../approval/approval.module';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { AuthorizationModule } from '../authorization/authorization.module';
+import { PayrollModule } from '../payroll/payroll.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { DocumentsModule } from '../documents/documents.module';
 import { ProjectsModule } from '../projects/projects.module';
@@ -41,6 +42,7 @@ import { RetentionService } from './retention.service';
     ProjectsModule,
     DocumentsModule,
     AuditModule,
+    PayrollModule,
     ApprovalModule,
     AdministrationModule,
   ],

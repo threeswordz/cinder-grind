@@ -295,6 +295,7 @@ model User {
   preparedBankReconciliations BankReconciliation[] @relation("BankPreparer")
   checkedBankReconciliations BankReconciliation[] @relation("BankChecker")
   bankReconciliationEvents BankReconciliationEvent[] @relation("BankActor")
+  bankLatePayments BankLatePayment[]
   confirmedAdvances SupplierAdvance[] @relation("AdvanceConfirmer")
   advanceEvents SupplierAdvanceEvent[] @relation("AdvanceActor")
   billingConfirmations ClientBillingConfirmation[] @relation("ClientBillingConfirmer")
@@ -3087,6 +3088,7 @@ model Payment {
   planInstalment PaymentPlanInstalment?
   supplierAdvance SupplierAdvance?
   bankMatch BankStatementMatch?
+  bankLatePayment BankLatePayment?
   advanceEvents SupplierAdvanceEvent[]
   id                 String    @id @default(uuid()) @db.Uuid
   companyId          String    @map("company_id") @db.Uuid
@@ -3431,6 +3433,9 @@ model BankStatementLine {
   reconciliation BankReconciliation @relation(fields: [companyId, reconciliationId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   matches BankStatementMatch[]
   reimbursements BankStatementReimbursement[]
+  salaries BankStatementSalary[]
+  cash BankStatementCash[]
+  latePayments BankLatePayment[]
   @@id([reconciliationId, lineNumber])
   @@unique([companyId, reconciliationId, lineNumber])
   @@map("bank_statement_lines")
@@ -3458,6 +3463,47 @@ model BankStatementReimbursement {
   line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_statement_reimbursements_line_fkey")
   @@index([reconciliationId, lineNumber])
   @@map("bank_statement_reimbursements")
+}
+
+// One bank transfer of salaries, named by its first recorded payment. Only the total is kept here.
+model BankStatementSalary {
+  paymentId String @id @map("payment_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  amount Decimal @db.Decimal(18, 2)
+  payment HrPayrollPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_statement_salaries_line_fkey")
+  @@index([reconciliationId, lineNumber])
+  @@map("bank_statement_salaries")
+}
+
+// Cash drawn for the main fund, or surplus cash paid into the bank.
+model BankStatementCash {
+  eventId String @id @map("event_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  event PettyCashEvent @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_statement_cash_line_fkey")
+  @@index([reconciliationId, lineNumber])
+  @@map("bank_statement_cash")
+}
+
+// A payment recorded in a later month for money already explained on a checked statement.
+model BankLatePayment {
+  paymentId String @id @map("payment_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  note String @db.Text
+  linkedByUserId String @map("linked_by_user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_late_payments_line_fkey")
+  linkedBy User @relation(fields: [companyId, linkedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([reconciliationId, lineNumber])
+  @@map("bank_late_payments")
 }
 
 model BankReconciliationEvent {
@@ -3562,6 +3608,7 @@ model PettyCashEvent {
   request PettyCashRequest? @relation(fields: [fundId, requestId], references: [fundId, id], onDelete: Restrict, onUpdate: Restrict)
   transferRequest PettyCashRequest? @relation("PettyCashTransfer", fields: [companyId, transferRequestId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   actor User @relation("PettyCashActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  bankMatch BankStatementCash?
   @@unique([companyId, actorUserId, requestKey])
   @@unique([fundId, fundVersion])
   @@unique([requestId, requestVersion])
@@ -4086,6 +4133,7 @@ model HrPayrollPayment {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   run HrPayrollRun @relation(fields: [companyId, runId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  bankMatch BankStatementSalary?
   @@unique([runId, employeeId, version])
   @@map("hr_payroll_payments")
 }

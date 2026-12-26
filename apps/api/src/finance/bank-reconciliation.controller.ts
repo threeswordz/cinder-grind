@@ -5,7 +5,7 @@ import { AuthenticatedRequest } from '../auth/auth.types';
 import { CsrfGuard } from '../auth/csrf.guard';
 import { PermissionGuard } from '../authorization/permission.guard';
 import { RequirePermissions } from '../authorization/permissions.decorator';
-import { bankActions, bankStart, type BankAction } from './bank-reconciliation-contract';
+import { bankActions, bankStart, latePayment, type BankAction } from './bank-reconciliation-contract';
 import { BankReconciliationService } from './bank-reconciliation.service';
 import { financeObject } from './finance-validation';
 
@@ -39,6 +39,12 @@ export class BankReconciliationController {
   @RequirePermissions('finance.bank_reconciliation.view', 'finance.bank_reconciliation.prepare', 'finance.payment.view', 'projects.access_all')
   async start(@Req() r: AuthenticatedRequest, @Body() body: unknown) {
     return { data: await this.bank.start(context(r), bankStart(financeObject(body))) };
+  }
+  @Post(':id/late-payments')
+  @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
+  @RequirePermissions('finance.bank_reconciliation.view', 'finance.bank_reconciliation.prepare', 'finance.payment.view', 'projects.access_all')
+  async linkLate(@Req() r: AuthenticatedRequest, @Param('id', uuid()) id: string, @Body() body: unknown) {
+    return { data: await this.bank.linkLate(context(r), id, latePayment(financeObject(body))) };
   }
   @Post(':id/:action')
   @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)

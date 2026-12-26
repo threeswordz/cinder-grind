@@ -1,12 +1,21 @@
 import { Prisma } from '@prisma/client';
 
 import type { PayResult } from './payroll-calculation';
+import { companyChange, type Figures } from './payroll-corrections';
 
 // HR source 4.3 (answer 66): wages, allowances and company contributions follow actual hours per Project.
 export type WorkedTime = Readonly<{ projectId: string | null; minutes: number }>;
 export type CostShare = Readonly<{ projectId: string | null; minutes: number; amount: string }>;
 /** Pay before deductions taken from the employee, plus what the company adds. */
 export function labourCost(result: PayResult): string {
+  return labourCosts(result).reduce((sum, row) => sum.plus(row.cost), new Prisma.Decimal(0)).toFixed(2);
+}
+/** This period's own cost, then each corrected period's change, which belongs to the hours of that period. */
+export function labourCosts(result: PayResult): { periodStart: string | null; cost: string }[] {
+  return [{ periodStart: null, cost: costOf({ ...result, lines: result.lines.filter(line => !line.code.startsWith('CORRECTION')) }) },
+    ...(result.corrections ?? []).map(row => ({ periodStart: row.periodStart, cost: costOf({ lines: row.changes, company: companyChange(row) }) }))];
+}
+function costOf(result: Pick<Figures, 'lines' | 'company'>): string {
   const withheld = ['SSO', 'FUND', 'TAX'];
   return result.lines.reduce((sum, line) => withheld.includes(line.code) ? sum : sum.plus(line.amount), new Prisma.Decimal(0)).plus(result.company.sso).plus(result.company.fund).toFixed(2);
 }
