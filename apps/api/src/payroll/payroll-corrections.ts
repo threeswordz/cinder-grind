@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 // difference, approved with the next payroll and paid there. The paid period itself never changes.
 type Line = Readonly<{ code: string; amount: string }>;
 export type Figures = Readonly<{ lines: readonly Line[]; net: string; sso: string; fundEmployee: string; company: Readonly<{ sso: string; fund: string }> }>;
-export type Correction = Readonly<{ periodStart: string; note: string; lineId: string; before: Figures; after: Figures; difference: string; changes: readonly Line[]; problems: readonly string[] }>;
+export type Correction = Readonly<{ periodStart: string; note: string; latestRates?: true; lineId: string; before: Figures; after: Figures; difference: string; changes: readonly Line[]; problems: readonly string[] }>;
 const D = Prisma.Decimal, add = (values: readonly string[]) => values.reduce((sum, value) => sum.plus(value), new D(0));
 const taken: Readonly<Record<string, string>> = { SSO: 'CORRECTION_SSO', FUND: 'CORRECTION_FUND', TAX: 'CORRECTION_TAX' };
 

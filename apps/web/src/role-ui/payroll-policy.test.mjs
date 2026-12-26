@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {hoursToMinutes,lineBody,lineForm,runSteps,transferCsv,approvedText,withApproved,accountantCsv,fundCsv,hoursCsv,fixBodies,fixForms} from '../payroll/payroll-policy.ts';
+import {registerHooks} from 'node:module';
+const hook=registerHooks({resolve:(specifier,context,next)=>next(/^\.\/payroll-[a-z]+$/.test(specifier)?specifier+'.ts':specifier,context)});
+const {hoursToMinutes,lineBody,lineForm,runSteps,transferCsv,approvedText,withApproved,accountantCsv,fundCsv,hoursCsv,fixBodies,fixForms}=await import('../payroll/payroll-policy.ts');
+hook.deregister();
 const user=(id,...n)=>({id,permissions:n.map(x=>'hr.payroll.'+x)}),run=(state,c={})=>({state,events:[{action:'START',actor:{id:'koh'}}],employees:[{problems:[],payments:[]}],...c});
 test('unknown tax is sent as unknown, never as zero, and unfinished rows block saving',()=>{
  const form=lineForm(null,4830);assert.equal(form.hours,'80:30');assert.deepEqual([lineBody(form,true).workedMinutes,lineBody(form,true).tax],[4830,null]);assert.equal(lineBody(form,false).workedMinutes,null);
@@ -36,4 +39,9 @@ test('a correction starts from the paid figures and needs a reason and complete 
  const [fix]=fixForms({...input,corrections:[{periodStart:'2026-01-01',note:'Missed hours',input}]});assert.equal(fix.form.hours,'80:00');
  assert.deepEqual(fixBodies([{...fix,form:{...fix.form,hours:'88'}}],periods),[{...input,workedMinutes:5280,periodStart:'2026-01-01',note:'Missed hours'}]);
  assert.equal(fixBodies([{...fix,note:' '}],periods),null);assert.equal(fixBodies([{...fix,form:{...fix.form,hours:'x'}}],periods),null);assert.deepEqual([fixForms(null),fixBodies([],periods)],[[],[]]);
+});
+test('new rates are sent only when HR ticks them, and stay ticked when the line is opened again',()=>{
+ const input={workedMinutes:null,timeNote:null,time:[],tax:'0.00',priorSso:null,adjustments:[]},periods=[{periodStart:'2026-01-01',periodEnd:'2026-01-15',daily:false,input,net:'1.00',newRates:true}],row={periodStart:'2026-01-01',note:'Raise',input};
+ const [plain]=fixForms({...input,corrections:[row]}),[ticked]=fixForms({...input,corrections:[{...row,latestRates:true}]});
+ assert.deepEqual([plain.latestRates,ticked.latestRates],[false,true]);assert.ok(!('latestRates' in fixBodies([plain],periods)[0]));assert.equal(fixBodies([ticked],periods)[0].latestRates,true);
 });

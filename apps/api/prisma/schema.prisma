@@ -8,6 +8,7 @@ datasource db {
 }
 
 model Company {
+  hrDepartures HrDeparture[]
   hrDeadlines HrDeadline[]
   payrollSettings HrPayrollSetting[]
   payrollRuns HrPayrollRun[]
@@ -244,6 +245,7 @@ model Material {
 }
 
 model Employee {
+  hrDepartures HrDeparture[]
   hrDeadlines HrDeadline[]
   hrAttendanceLines HrAttendanceLine[]
   hrWorkRequests HrWorkRequest[]
@@ -282,6 +284,11 @@ model Employee {
 }
 
 model User {
+  hrDeparturesMade HrDeparture[] @relation("DepartureMaker")
+  hrDepartureAccess HrDeparture[] @relation("DepartureAccess")
+  hrDepartureSummaries HrDeparture[] @relation("DepartureSummary")
+  hrDepartureDecisions HrDeparture[] @relation("DepartureDecision")
+  hrDepartureChecks HrDepartureCheck[]
   hrDeadlinesMade HrDeadline[] @relation("HrDeadlineMaker")
   hrDeadlinesClosed HrDeadline[] @relation("HrDeadlineCloser")
   claimedReimbursements EmployeeReimbursement[] @relation("ReimbursementClaimant")
@@ -5926,4 +5933,51 @@ model HrDeadline {
   closedBy User? @relation("HrDeadlineCloser", fields: [closedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   @@index([companyId, state, dueOn])
   @@map("hr_deadlines")
+}
+
+// KOH-08, Owner queue 14: returns are checked by the person responsible, HR consolidates, another person approves.
+model HrDeparture {
+  id String @id @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  version Int @default(1)
+  state String @default("OPEN") @db.VarChar(10)
+  endsAt DateTime @map("ends_at") @db.Timestamptz(6)
+  reason String @db.VarChar(500)
+  makerUserId String @map("maker_user_id") @db.Uuid
+  accessByUserId String? @map("access_by_user_id") @db.Uuid
+  accessAt DateTime? @map("access_at") @db.Timestamptz(6)
+  summary Json?
+  summaryByUserId String? @map("summary_by_user_id") @db.Uuid
+  decidedByUserId String? @map("decided_by_user_id") @db.Uuid
+  decidedAt DateTime? @map("decided_at") @db.Timestamptz(6)
+  note String? @db.VarChar(500)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  maker User @relation("DepartureMaker", fields: [makerUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  accessBy User? @relation("DepartureAccess", fields: [accessByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  summaryBy User? @relation("DepartureSummary", fields: [summaryByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy User? @relation("DepartureDecision", fields: [decidedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  checks HrDepartureCheck[]
+  @@unique([companyId, id])
+  @@index([employeeId, state])
+  @@map("hr_departures")
+}
+
+model HrDepartureCheck {
+  id String @id @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  departureId String @map("departure_id") @db.Uuid
+  kind String @db.VarChar(10)
+  detail String @db.VarChar(300)
+  checkerUserId String @map("checker_user_id") @db.Uuid
+  state String @default("OPEN") @db.VarChar(10)
+  note String? @db.VarChar(500)
+  checkedAt DateTime? @map("checked_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  departure HrDeparture @relation(fields: [companyId, departureId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  checker User @relation(fields: [companyId, checkerUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([checkerUserId, state])
+  @@map("hr_departure_checks")
 }

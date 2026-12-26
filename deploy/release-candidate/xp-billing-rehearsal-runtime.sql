@@ -114,9 +114,10 @@ GRANT SELECT ON
   public.xp_receiving_check_invalidations, public.xp_receiving_check_origins
 TO :"runtime_login";
 -- Ordinary payments first check for a live cheque, a deposit, an instalment plan
--- and a posted ledger entry. Read only: this journey does not use those functions.
+-- and a posted ledger entry; every login checks for a confirmed departure.
+-- Read only: this journey does not use those functions.
 GRANT SELECT ON
-  public.ledger_entries, public.payment_cheques, public.payment_plan_instalments,
+  public.hr_departures, public.ledger_entries, public.payment_cheques, public.payment_plan_instalments,
   public.payment_plans, public.supplier_advance_events, public.supplier_advances
 TO :"runtime_login";
 -- The legacy THB guards take share locks on these source rows.
