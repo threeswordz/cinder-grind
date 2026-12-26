@@ -19,6 +19,8 @@ test('ACC06/ACC08 cheque lifecycle over HTTP restores the payable and keeps hist
     const base = await app.getUrl(), db = app.get(PrismaService), sessions = app.get(SessionService);
     const finance = app.get(FinanceService), payments = app.get(PaymentService), tag = randomUUID().slice(0, 8).toUpperCase();
     const company = await db.company.create({ data: { companyCode: 'CHQ' + tag, companyName: 'Synthetic cheque company' } });
+    // Other tests may share this database, so compare rather than expect none. The release contract proves the upgrade grants nothing.
+    const othersHolding = () => db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: 'finance.cheque.' } }, role: { companyId: { not: company.id } } } }), heldBefore = await othersHolding();
     const project = async (code: string) => {
       const customer = await db.customer.create({ data: { companyId: company.id, customerCode: code, customerName: 'Synthetic customer' } });
       return db.project.create({ data: { companyId: company.id, customerId: customer.id, projectCode: code, projectName: 'Synthetic project',
@@ -164,7 +166,7 @@ test('ACC06/ACC08 cheque lifecycle over HTTP restores the payable and keeps hist
     await assert.rejects(db.paymentCheque.update({ where: { id: third.id }, data: { state: 'CANCELLED', version: 2, closeReason: 'x' } }), /PAYMENT_CHEQUE_INCOMPLETE/);
     assert.equal((await call('projects/' + a.id + '/cheques', ben)).items.length, await db.paymentCheque.count({ where: { projectId: a.id } }));
     await call('projects/' + a.id + '/cheques', outsider, undefined, 403);
-    assert.equal(await db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: 'finance.cheque.' } }, role: { companyId: { not: company.id } } } }), 0);
+    assert.equal(await othersHolding(), heldBefore);
     console.log('ACC04_CHEQUE_LIFECYCLE_NATIVE_PASS');
   } finally { await app.close(); }
 });

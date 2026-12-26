@@ -19,6 +19,8 @@ test('ACC12 one bank account month is prepared, checked by someone else and kept
     const base = await app.getUrl(), db = app.get(PrismaService), sessions = app.get(SessionService);
     const finance = app.get(FinanceService), payments = app.get(PaymentService), tag = randomUUID().slice(0, 8).toUpperCase();
     const company = await db.company.create({ data: { companyCode: 'BNK' + tag, companyName: 'Synthetic bank company' } });
+    // Other tests may share this database, so compare rather than expect none. The release contract proves the upgrade grants nothing.
+    const othersHolding = () => db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: 'finance.bank_reconciliation.' } }, role: { companyId: { not: company.id } } } }), heldBefore = await othersHolding();
     const project = async (code: string) => {
       const customer = await db.customer.create({ data: { companyId: company.id, customerCode: code, customerName: 'Synthetic customer' } });
       return db.project.create({ data: { companyId: company.id, customerId: customer.id, projectCode: code, projectName: 'Synthetic project',
@@ -221,7 +223,7 @@ test('ACC12 one bank account month is prepared, checked by someone else and kept
     await assert.rejects(db.bankReconciliation.update({ where: { id: jan.id }, data: { state: 'DRAFT', version: jan.version + 1, checkedByUserId: null, checkedAt: null } }), /BANK_RECONCILIATION_TRANSITION_INVALID/);
     await assert.rejects(db.bankReconciliation.update({ where: { id: other.id }, data: { version: other.version + 2 } }), /BANK_RECONCILIATION_INCOMPLETE/);
     await assert.rejects(db.bankReconciliationEvent.deleteMany({ where: { reconciliationId: jan.id } }), /BANK_RECONCILIATION_HISTORY_IMMUTABLE/);
-    assert.equal(await db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: 'finance.bank_reconciliation.' } }, role: { companyId: { not: company.id } } } }), 0);
+    assert.equal(await othersHolding(), heldBefore);
     console.log('BANK_RECONCILIATION_NATIVE_PASS');
   } finally { await app.close(); }
 });

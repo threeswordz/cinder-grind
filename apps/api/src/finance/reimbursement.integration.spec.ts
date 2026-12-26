@@ -16,6 +16,8 @@ test('ACC05.1 reimbursements follow the claimant route and keep every payment pr
     const base = await app.getUrl(), db = app.get(PrismaService), sessions = app.get(SessionService);
     const tag = randomUUID().slice(0, 8).toUpperCase();
     const company = await db.company.create({ data: { companyCode: 'RMB' + tag, companyName: 'Synthetic claims company' } });
+    // Other tests may share this database, so compare rather than expect none. The release contract proves the upgrade grants nothing.
+    const othersHolding = () => db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: 'finance.reimbursement.' } }, role: { companyId: { not: company.id } } } }), heldBefore = await othersHolding();
     const project = async (code: string) => {
       const customer = await db.customer.create({ data: { companyId: company.id, customerCode: code, customerName: 'Synthetic customer' } });
       return db.project.create({ data: { companyId: company.id, customerId: customer.id, projectCode: code, projectName: 'Synthetic project',
@@ -113,7 +115,7 @@ test('ACC05.1 reimbursements follow the claimant route and keep every payment pr
     await assert.rejects(write({ state: 'REVIEWED', reviewedByUserId: khaimook.user.id }), /REIMBURSEMENT_INCOMPLETE/);
     await assert.rejects(write({ amount: '1.00' }), /REIMBURSEMENT_TRANSITION_INVALID/);
     await assert.rejects(db.employeeReimbursementEvent.deleteMany({ where: { reimbursementId: one.id } }), /FINANCE_HISTORY_IMMUTABLE/);
-    assert.equal(await db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: p } }, role: { companyId: { not: company.id } } } }), 0);
+    assert.equal(await othersHolding(), heldBefore);
     console.log('REIMBURSEMENT_NATIVE_PASS');
   } finally { await app.close(); }
 });

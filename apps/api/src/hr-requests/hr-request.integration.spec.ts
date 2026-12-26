@@ -16,6 +16,8 @@ test('leave and overtime follow the confirmed approval routes', async () => {
   try {
     const base = await app.getUrl(), db = app.get(PrismaService), sessions = app.get(SessionService), tag = randomUUID().slice(0, 8).toUpperCase();
     const company = await db.company.create({ data: { companyCode: 'REQ' + tag, companyName: 'Synthetic request company' } }), companyId = company.id;
+    // Other tests may share this database, so compare rather than expect none. The release contract proves the upgrade grants nothing.
+    const othersHolding = () => db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: 'hr.request.' } }, role: { companyId: { not: company.id } } } }), heldBefore = await othersHolding();
     const customer = await db.customer.create({ data: { companyId, customerCode: 'C' + tag, customerName: 'Synthetic client' } });
     const project = (code: string) => db.project.create({ data: { companyId, customerId: customer.id, projectCode: code + tag, projectName: 'Synthetic ' + code, contractValue: '1.00', plannedStartDate: new Date('2025-01-01'), plannedCompletionDate: new Date('2027-01-01') } });
     const site = await project('S1'), elsewhere = await project('S2');
@@ -134,7 +136,7 @@ test('leave and overtime follow the confirmed approval routes', async () => {
     // Two overlapping requests sent together: only one is kept.
     const rivals = await Promise.all([0, 1].map(() => fetch(base + '/hr/requests', { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'erp_session=' + office.issued.sessionToken, 'x-csrf-token': office.issued.csrfToken }, body: JSON.stringify(leave(office.id, null, '2026-02-02')) })));
     assert.equal(rivals.filter(r => r.status === 201).length, 1);
-    assert.equal(await db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: 'hr.request.' } }, role: { companyId: { not: companyId } } } }), 0);
+    assert.equal(await othersHolding(), heldBefore);
     console.log('HR_REQUEST_NATIVE_PASS');
   } finally { await app.close(); }
 });

@@ -16,6 +16,8 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
   try {
     const base = await app.getUrl(), db = app.get(PrismaService), sessions = app.get(SessionService), tag = randomUUID().slice(0, 8).toUpperCase();
     const company = await db.company.create({ data: { companyCode: 'PC' + tag, companyName: 'Synthetic petty cash company' } });
+    // Other tests may share this database, so compare rather than expect none. The release contract proves the upgrade grants nothing.
+    const othersHolding = () => db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: 'finance.petty_cash.' } }, role: { companyId: { not: company.id } } } }), heldBefore = await othersHolding();
     const project = async (code: string) => {
       const customer = await db.customer.create({ data: { companyId: company.id, customerCode: code, customerName: 'Synthetic customer' } });
       return db.project.create({ data: { companyId: company.id, customerId: customer.id, projectCode: code, projectName: 'Synthetic project',
@@ -273,7 +275,7 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     const forged = { companyId: company.id, fundId: main.id, actorUserId: nancy.user.id, requestKey: key(), bodyDigest: 'a'.repeat(64), evidence: [] };
     await assert.rejects(db.$transaction([db.pettyCashFund.update({ where, data: { version, balance: now.balance.plus(1) } }),
       db.pettyCashEvent.create({ data: { ...forged, fundVersion: version, action: 'OPEN', state: 'OPEN', cashDelta: '1.00', balanceAfter: now.balance.plus(1) } })]), /PETTY_CASH_INCOMPLETE/);
-    assert.equal(await db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: p } }, role: { companyId: { not: company.id } } } }), 0);
+    assert.equal(await othersHolding(), heldBefore);
     // Surplus main-fund cash goes into the bank; the emptied main fund can then change holder.
     const surplus = (await db.pettyCashFund.findUniqueOrThrow({ where: { id: main.id } })).balance.toFixed(2);
     let banked = await ask(main, nancy, 'RETURN', surplus);

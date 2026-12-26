@@ -19,6 +19,8 @@ test('ACC10 supplier deposits are confirmed, paid, deducted and refunded without
     const base = await app.getUrl(), db = app.get(PrismaService), sessions = app.get(SessionService);
     const finance = app.get(FinanceService), payments = app.get(PaymentService), tag = randomUUID().slice(0, 8).toUpperCase();
     const company = await db.company.create({ data: { companyCode: 'ADV' + tag, companyName: 'Synthetic deposit company' } });
+    // Other tests may share this database, so compare rather than expect none. The release contract proves the upgrade grants nothing.
+    const othersHolding = () => db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: 'finance.advance.' } }, role: { companyId: { not: company.id } } } }), heldBefore = await othersHolding();
     const project = async (code: string) => {
       const customer = await db.customer.create({ data: { companyId: company.id, customerCode: code, customerName: 'Synthetic customer' } });
       return db.project.create({ data: { companyId: company.id, customerId: customer.id, projectCode: code, projectName: 'Synthetic project',
@@ -180,7 +182,7 @@ test('ACC10 supplier deposits are confirmed, paid, deducted and refunded without
     await assert.rejects(db.supplierAdvanceEvent.deleteMany({ where: { advanceId: two.id } }), /SUPPLIER_ADVANCE_HISTORY_IMMUTABLE/);
     await call('projects/' + a.id + '/advances', outsider, undefined, 403);
     assert.equal((await call('projects/' + a.id + '/advances', jai)).bills.length, 0);
-    assert.equal(await db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: 'finance.advance.' } }, role: { companyId: { not: company.id } } } }), 0);
+    assert.equal(await othersHolding(), heldBefore);
     console.log('SUPPLIER_ADVANCE_NATIVE_PASS');
   } finally { await app.close(); }
 });

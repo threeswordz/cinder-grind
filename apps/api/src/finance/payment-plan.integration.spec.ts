@@ -19,6 +19,8 @@ test('ACC11.2 agreed instalments are confirmed, recorded, approved and paid as o
     const base = await app.getUrl(), db = app.get(PrismaService), sessions = app.get(SessionService);
     const finance = app.get(FinanceService), payments = app.get(PaymentService), tag = randomUUID().slice(0, 8).toUpperCase();
     const company = await db.company.create({ data: { companyCode: 'PLN' + tag, companyName: 'Synthetic plan company' } });
+    // Other tests may share this database, so compare rather than expect none. The release contract proves the upgrade grants nothing.
+    const othersHolding = () => db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: 'finance.payment_plan.' } }, role: { companyId: { not: company.id } } } }), heldBefore = await othersHolding();
     const project = async (code: string) => {
       const customer = await db.customer.create({ data: { companyId: company.id, customerCode: code, customerName: 'Synthetic customer' } });
       return db.project.create({ data: { companyId: company.id, customerId: customer.id, projectCode: code, projectName: 'Synthetic project',
@@ -153,7 +155,7 @@ test('ACC11.2 agreed instalments are confirmed, recorded, approved and paid as o
     one = await step(one, 'cancel', nancy, { reason: 'New terms agreed' });
     await payments.submit({ auth: porn.auth }, sneaky.id, paymentFlow, randomUUID());
     await call(path, outsider, undefined, 403);
-    assert.equal(await db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: plan } }, role: { companyId: { not: company.id } } } }), 0);
+    assert.equal(await othersHolding(), heldBefore);
     // ACC09: without a company calendar no date is invented; with one, off-date payments need the approver's reason.
     const calendarOf = (who: Actor, status?: number) => call('payment-calendar', who, undefined, status);
     await call('payment-calendar', null, undefined, 401); await calendarOf(ben, 403);

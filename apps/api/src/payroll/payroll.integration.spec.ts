@@ -19,6 +19,8 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
     const base = await app.getUrl(), db = app.get(PrismaService), sessions = app.get(SessionService);
     const tag = randomUUID().slice(0, 8).toUpperCase();
     const company = await db.company.create({ data: { companyCode: 'PAY' + tag, companyName: 'Synthetic payroll company' } });
+    // Other tests may share this database, so compare rather than expect none. The release contract proves the upgrade grants nothing.
+    const othersHolding = () => db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: 'hr.payroll.' } }, role: { companyId: { not: company.id } } } }), heldBefore = await othersHolding();
     const other = await db.company.create({ data: { companyCode: 'PAX' + tag, companyName: 'Synthetic other company' } });
     const actor = async (label: string, rights: string[], granted = true) => {
       const employee = await db.employee.create({ data: { companyId: company.id, employeeCode: label, employeeName: label } });
@@ -227,7 +229,7 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
     await assert.rejects(db.hrPayrollRun.update({ where: { id: paidRun.id }, data: { state: 'DRAFT', version: 99 } }), /PAYROLL_TRANSITION_INVALID/);
     await assert.rejects(db.hrPayProfile.update({ where: { id: r1.id }, data: { ciphertext: '{}' } }), /PAYROLL_TRANSITION_INVALID/);
     await assert.rejects(db.hrPayrollPayment.create({ data: { companyId: company.id, runId: paidRun.id, employeeId: office, version: 9, runVersion: 99, paidOn: new Date(), ciphertext: '{}' } }), /PAYROLL_LOCKED/);
-    assert.equal(await db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: 'hr.payroll.' } }, role: { companyId: { not: company.id } } } }), 0);
+    assert.equal(await othersHolding(), heldBefore);
 
     // The accounts see one total for each bank transfer, never a person; the rule and the posting need two people.
     const { LedgerEntryService } = await import('../accounting/ledger-entry.service'), { AuditService } = await import('../audit/audit.service'), { PayrollBankTransfers } = await import('./payroll-bank-transfers');
