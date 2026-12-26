@@ -102,12 +102,16 @@ export function planMasterIntake(source,target){
           if(!active('boqSection',[c,p,row.sectionCode]))reject('BOQ_SECTION_NOT_ACTIVE');
           if(!active('wbs',[c,p,row.wbsCode]))reject('WBS_REFERENCE_NOT_ACTIVE');
           if(!active('costCode',[c,row.costCode]))reject('COST_CODE_REFERENCE_NOT_ACTIVE');
+          const quantity=scaled(row.quantity,4);
+          // BR-V03 / BUD-002: canonical BOQ quantity must be positive.
+          // A zero rate remains valid; zero quantity is not a valid deferred row.
+          if(quantity===0n)reject('BOQ_QUANTITY_NOT_POSITIVE','quantity');
           const u=find('uom',[c,row.uomCode]);
           if(!u?.isActive)reject('UOM_REFERENCE_NOT_ACTIVE');
-          else if(scaled(row.quantity,4)%10n**BigInt(4-u.decimalPlaces)!==0n)reject('BOQ_QUANTITY_PRECISION');
+          else if(quantity%10n**BigInt(4-u.decimalPlaces)!==0n)reject('BOQ_QUANTITY_PRECISION');
           // Conservative Decimal(20,4) capacity hold; do not calculate or
           // round the persisted amount, which remains the canonical service's job.
-          if(scaled(row.quantity,4)*scaled(row.rate,4)>=10n**24n-5000n)reject('BOQ_AMOUNT_CAPACITY_HOLD');
+          if(quantity*scaled(row.rate,4)>=10n**24n-5000n)reject('BOQ_AMOUNT_CAPACITY_HOLD');
         }
       }
     }
