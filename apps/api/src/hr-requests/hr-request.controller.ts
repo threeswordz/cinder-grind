@@ -25,6 +25,11 @@ export class HrRequestController {
     if (typeof year !== 'string' || !/^2\d{3}$/.test(year)) throw new UnprocessableEntityException({ code: 'HR_LEAVE_YEAR_INVALID', detail: 'Choose a year.' });
     return { data: await this.requests.balances(context(r).auth, Number(year)) };
   }
+  @Get('report') @Header('Cache-Control', 'private, no-store')
+  async report(@Req() r: AuthenticatedRequest, @Query('month') month: unknown) {
+    if (typeof month !== 'string' || !/^2\d{3}-(0[1-9]|1[0-2])$/.test(month)) throw new UnprocessableEntityException({ code: 'HR_REPORT_MONTH_INVALID', detail: 'Choose a month.' });
+    return { data: await this.requests.report(context(r).auth, month) };
+  }
   @Post() @UseGuards(CsrfGuard)
   async submit(@Req() r: AuthenticatedRequest, @Body() body: unknown) { return { data: await this.requests.submit(context(r), body) }; }
   @Post(':id/decision') @UseGuards(CsrfGuard)

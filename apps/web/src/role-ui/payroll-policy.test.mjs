@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {hoursToMinutes,lineBody,lineForm,runSteps,transferCsv,approvedText,withApproved,accountantCsv,fixBodies,fixForms} from '../payroll/payroll-policy.ts';
+import {hoursToMinutes,lineBody,lineForm,runSteps,transferCsv,approvedText,withApproved,accountantCsv,fundCsv,hoursCsv,fixBodies,fixForms} from '../payroll/payroll-policy.ts';
 const user=(id,...n)=>({id,permissions:n.map(x=>'hr.payroll.'+x)}),run=(state,c={})=>({state,events:[{action:'START',actor:{id:'koh'}}],employees:[{problems:[],payments:[]}],...c});
 test('unknown tax is sent as unknown, never as zero, and unfinished rows block saving',()=>{
  const form=lineForm(null,4830);assert.equal(form.hours,'80:30');assert.deepEqual([lineBody(form,true).workedMinutes,lineBody(form,true).tax],[4830,null]);assert.equal(lineBody(form,false).workedMinutes,null);
@@ -25,6 +25,11 @@ test('the accountant file has one column per pay code and cannot start a formula
  const row=(name,lines)=>({employeeId:name,employeeCode:'T1',employeeName:name,net:'90.00',cost:'0',company:{sso:'5.00',fund:'2.00'},lines:lines.map(([code,amount])=>({code,amount}))});
  const [head,one,two]=accountantCsv({periodStart:'2026-01-01',periodEnd:'2026-01-15',payDate:'2026-01-20',total:'0',projects:[],rows:[row('=A',[['BASE','100.00'],['ADJUSTMENT','0.10'],['ADJUSTMENT','0.20']]),row('B',[['TAX','-10.00']])]}).split('\r\n');
  assert.equal(head.split(',').length,one.split(',').length);assert.ok(one.includes("\"'=A\""));assert.ok(one.includes(',0.30,'));assert.ok(two.includes(',-10.00,')&&two.includes(',0.00,'));
+});
+test('hours and fund files show approved time and never invent a fund total',()=>{
+ const row={employeeId:'1',employeeCode:'T1',employeeName:'@A',net:'0',cost:'0',lines:[],company:{sso:'5.00',fund:'2.00'},time:{late:30,absent:480,unpaidLeave:0,paidLeave:240,overtime:[{kind:'OT_WORKDAY',minutes:90}]},fundEmployee:'3.00',fund:{employee:'30.00',company:'20.00',total:'50.00',complete:true}},data={periodStart:'2026-01-01',periodEnd:'2026-01-15',payDate:'2026-01-20',total:'0',projects:[],rows:[row,{...row,fund:{...row.fund,complete:false}}]};
+ const [head,one]=hoursCsv(data).split('\r\n'),columns=line=>line.match(/"(?:[^"]|"")*"|[^,]+/g).length;assert.equal(columns(head),11);assert.equal(columns(one),11);assert.ok(one.endsWith(',8.00,0.50,4.00,0.00,1.50,0.00,0.00'));assert.ok(one.includes(`"'@A"`));
+ const [top,known,unknown]=fundCsv(data).split('\r\n');assert.equal(top.split(',').length,unknown.split(',').length);assert.ok(known.endsWith(',3.00,2.00,30.00,20.00,50.00'));assert.ok(unknown.includes('Opening balance missing')&&!unknown.includes('50.00'));
 });
 test('a correction starts from the paid figures and needs a reason and complete figures',()=>{
  const input={workedMinutes:4800,timeNote:null,time:[],tax:'0.00',priorSso:null,adjustments:[]},periods=[{periodStart:'2026-01-01',periodEnd:'2026-01-15',daily:true,input,net:'1.00'}];

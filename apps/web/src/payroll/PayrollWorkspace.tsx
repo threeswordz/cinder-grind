@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../api/client';
 import { requestKeys } from '../finance/payment-cheque-policy';
 import { Payslips, type SlipData } from './Payslips';
-import { accountantCsv, amountText, approvedText, componentLabel, hoursText, lineBody, lineForm, lineLabel, money, problemLabel, rateState, runSteps, stateLabel, timeLabel, transferCsv, withApproved, type ApprovedTime, type LineInput, type RunState, type SummaryData, fixBodies, fixForms, type FixForm, type LineForm, type PaidPeriod } from './payroll-policy';
+import { accountantCsv, amountText, approvedText, componentLabel, fundCsv, hoursCsv, hoursText, lineBody, lineForm, lineLabel, money, problemLabel, rateState, runSteps, stateLabel, timeLabel, transferCsv, withApproved, type ApprovedTime, type LineInput, type RunState, type SummaryData, fixBodies, fixForms, type FixForm, type LineForm, type PaidPeriod } from './payroll-policy';
 
 type Named = { id: string; displayName: string };
 type Rates = { baseRate: string; position: string; housingFood: string; telephone: string; vehicleCare: string; fundOpeningEmployee: string | null; fundOpeningCompany: string | null };
@@ -114,9 +114,9 @@ function RunView({ run, user, root, busy, send }: { run: Run; user: User; root: 
   const steps = runSteps(run, user), path = '/runs/' + run.id, base = { expectedVersion: run.version }, [reason, setReason] = useState(''), [stand, setStand] = useState({ reason: '', from: '', through: '' }), [slips, setSlips] = useState<SlipData | null>(null);
   const ready = run.employees.filter(item => !item.problems.length).length, load = useMutation({ mutationFn: () => apiRequest<{ data: SlipData }>(root + path + '/payslips', { cache: 'no-store' }), onSuccess: result => setSlips(result.data) });
   const summary = useMutation({ mutationFn: () => apiRequest<{ data: SummaryData }>(root + path + '/summary', { cache: 'no-store' }) }), sums = summary.data?.data;
-  const accountant = () => {
-    const url = URL.createObjectURL(new Blob([accountantCsv(sums!)], { type: 'text/csv;charset=utf-8' })), link = document.createElement('a');
-    link.href = url; link.download = 'Payroll-' + sums!.periodStart + '-to-' + sums!.periodEnd + '.csv'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const file = (name: string, content: string) => {
+    const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' })), link = document.createElement('a');
+    link.href = url; link.download = name + '-' + sums!.periodStart + '-to-' + sums!.periodEnd + '.csv'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const transfer = useMutation({ mutationFn: () => apiRequest<{ data: { payDate: string; rows: Parameters<typeof transferCsv>[0] } }>(root + path + '/transfer-list', { cache: 'no-store' }), onSuccess: ({ data }) => {
     const url = URL.createObjectURL(new Blob([transferCsv(data.rows)], { type: 'text/csv;charset=utf-8' })), link = document.createElement('a');
@@ -136,7 +136,7 @@ function RunView({ run, user, root, busy, send }: { run: Run; user: User; root: 
     {sums ? <Card variant="outlined"><CardContent><Stack spacing={1}><Typography variant="subtitle1" component="h3">Labour cost by actual hours</Typography>
       {sums.projects.map(item => <Typography key={item.projectId ?? item.label} variant="body2">{item.label}{item.otherCompany ? ' (' + item.otherCompany + ')' : ''} · {hoursText(item.minutes)} · {thb(item.amount)}</Typography>)}
       <Typography fontWeight={600}>Total {thb(sums.total)}</Typography><Typography variant="body2" color="text.secondary">Pay, allowances and company contributions, from the attendance now submitted.</Typography>
-      <Button sx={{ alignSelf: 'flex-start' }} onClick={accountant}>Download accountant file</Button></Stack></CardContent></Card> : null}
+      <Stack {...row}><Button onClick={() => file('Payroll', accountantCsv(sums))}>Download accountant file</Button><Button onClick={() => file('Hours-and-absence', hoursCsv(sums))}>Download hours and absence</Button><Button onClick={() => file('Welfare-fund', fundCsv(sums))}>Download welfare fund totals</Button></Stack></Stack></CardContent></Card> : null}
     {[load, transfer, summary].map((item, i) => item.isError ? <Alert key={i} severity="error">{message(item.error)}</Alert> : null)}
     {steps.pay ? <Pay run={run} busy={busy} send={send} /> : null}
     {run.employees.map(item => <Person key={item.employeeId} item={item} run={run} edit={steps.edit} busy={busy} send={send} />)}

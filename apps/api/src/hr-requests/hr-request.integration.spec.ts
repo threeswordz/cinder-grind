@@ -133,6 +133,23 @@ test('leave and overtime follow the confirmed approval routes', async () => {
     assert.deepEqual([(await balances(foreman, 2024))[0].status, (await balances(foreman, 2024))[0].balances], ['HELD', null]);
     await call('/balances?year=26', hr, undefined, 422); await call('/balances?year=2026', plain, undefined, 403); await call('/balances?year=2026', null, undefined, 401);
 
+    // Monthly report: HR sees everyone with leave; site roles see their own sites only, without leave; others are refused.
+    const sheet = (projectId: string, state: string, periodStart: string, rows: [string, string, number, number][]) => db.$transaction(async tx => {
+      const batch = await tx.hrAttendanceBatch.create({ data: { companyId, projectId, scopeKey: projectId, periodStart: new Date(periodStart) } });
+      // A site sheet starts as a draft; submitting keeps the same lines.
+      for (const [index, step] of (state === 'DRAFT' ? ['DRAFT'] : ['DRAFT', 'SUBMITTED']).entries()) {
+      const version = index + 1, revision = await tx.hrAttendanceRevision.create({ data: { companyId, batchId: batch.id, version, state: step, action: index ? 'SUBMIT' : 'CREATE', actorUserId: hr.user.id } });
+      for (const [employeeId, date, startMinute, endMinute] of rows) await tx.hrAttendanceLine.create({ data: { companyId, revisionId: revision.id, employeeId, workDate: new Date(date), startMinute, endMinute, workType: 'Synthetic', employmentRevisionId: (await tx.hrEmploymentRevision.findFirstOrThrow({ where: { employment: { employeeId } } })).id } });
+      await tx.hrAttendanceBatch.update({ where: { id: batch.id }, data: { currentVersion: version } });
+      }
+    });
+    await sheet(site.id, 'SUBMITTED', '2026-01-01', [[worker.id, '2026-01-05', 480, 720], [worker.id, '2026-01-05', 780, 1020], [worker.id, '2026-01-06', 480, 720]]); await sheet(site.id, 'DRAFT', '2026-01-16', [[worker.id, '2026-01-20', 480, 720]]); await sheet(elsewhere.id, 'SUBMITTED', '2026-01-01', [[away.id, '2026-01-05', 480, 600]]);
+    const report = async (who: Actor, month = '2026-01') => call('/report?month=' + month, who), line = (r: any, code: string) => { const x = r.rows.find((p: any) => p.employeeCode === code); return x && [x.days, x.minutes, x.overtimeMinutes, x.leave]; };
+    const whole = await report(hr); assert.equal(whole.rows.length, 10); assert.deepEqual([whole.wholeCompany, whole.sheetsWaiting, line(whole, 'WORKER'), line(whole, 'AWAY'), line(whole, 'HR'), line(whole, 'OFFICE')], [true, 1, [2, 720, 90, {}], [1, 120, 0, {}], [0, 0, 90, { ANNUAL: 1 }], [0, 0, 0, {}]]);
+    const mine = await report(foreman); assert.deepEqual([mine.wholeCompany, mine.rows.map((r: any) => r.employeeCode), line(mine, 'WORKER'), mine.sheetsWaiting], [false, ['WORKER'], [2, 720, 90, null], 1]); assert.ok(!JSON.stringify(mine).includes('S2' + tag));
+    assert.deepEqual((await report(away)).rows.map((r: any) => r.employeeCode), ['AWAY']); assert.equal((await report(hr, '2024-06')).rows.length, 0);
+    await call('/report?month=2026-01', office, undefined, 403); await call('/report?month=2026-01', plain, undefined, 403); await call('/report?month=2026-13', hr, undefined, 422); await call('/report?month=2026-01', null, undefined, 401);
+
     // Two overlapping requests sent together: only one is kept.
     const rivals = await Promise.all([0, 1].map(() => fetch(base + '/hr/requests', { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'erp_session=' + office.issued.sessionToken, 'x-csrf-token': office.issued.csrfToken }, body: JSON.stringify(leave(office.id, null, '2026-02-02')) })));
     assert.equal(rivals.filter(r => r.status === 201).length, 1);

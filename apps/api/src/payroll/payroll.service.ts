@@ -316,7 +316,7 @@ export class PayrollService {
         const key = day(batch.periodStart) + line.employeeId;
         worked.set(key, [...worked.get(key) ?? [], { projectId: line.allocation?.targetProjectId ?? batch.projectId, minutes: line.endMinute - line.startMinute }]);
       }
-      const rows = run.employees.flatMap(e => e.result ? [{ employeeId: e.employeeId, employeeCode: e.employeeCode, employeeName: e.employeeName, lines: e.result.lines, net: e.result.net, company: e.result.company, cost: labourCost(e.result), shares: this.shares(e.employeeId, day(run.periodStart), e.result, worked) }] : []);
+      const rows = run.employees.flatMap(e => e.result ? [{ employeeId: e.employeeId, employeeCode: e.employeeCode, employeeName: e.employeeName, lines: e.result.lines, net: e.result.net, company: e.result.company, time: { late: e.result.lateMinutes, absent: e.result.absentMinutes, unpaidLeave: e.result.unpaidLeaveMinutes, paidLeave: e.result.paidLeaveMinutes, overtime: e.result.overtime }, fund: e.result.fund, fundEmployee: e.result.fundEmployee, cost: labourCost(e.result), shares: this.shares(e.employeeId, day(run.periodStart), e.result, worked) }] : []);
       const ids = [...new Set(rows.flatMap(r => r.shares).flatMap(s => s.projectId ? [s.projectId] : []))];
       const projects = new Map((await tx.project.findMany({ where: { id: { in: ids } }, select: { id: true, companyId: true, projectCode: true, projectName: true, company: { select: { companyCode: true } } } })).map(p => [p.id, p]));
       const totals = new Map<string, { projectId: string | null; label: string; otherCompany: string | null; minutes: number; amount: Prisma.Decimal }>();

@@ -126,6 +126,7 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
     await call('/runs/' + run.id + '/transfer-list', nancy, undefined, 403);
     const list = await call('/runs/' + run.id + '/transfer-list', porn);
     const cost = await call('/runs/' + run.id + '/summary', koh);
+    assert.ok(cost.rows.length > 0 && cost.rows.every((r: any) => Number.isInteger(r.time.late) && Number.isInteger(r.time.absent) && Array.isArray(r.time.overtime) && /^\d+\.\d\d$/.test(r.fund.total) && typeof r.fund.complete === 'boolean'));
     assert.deepEqual([cost.projects.map((p: any) => [p.label, p.minutes]), cost.rows.length], [[['No time recorded', 0], ['Office', 480]], 2]);
     assert.equal(cost.projects.reduce((sum: number, p: any) => sum + Math.round(Number(p.amount) * 100), 0), Math.round(Number(cost.total) * 100));
     assert.deepEqual([list.payDate, list.total, list.rows.map((x: any) => [x.employeeCode, x.accountNumber, x.amount])], ['2026-01-20', '18447.50', [['T1', '1234567890', '14187.50'], ['T2', '1234567890', '4260.00']]]);

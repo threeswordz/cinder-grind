@@ -63,13 +63,26 @@ export function runSteps(run: { state: RunState; events: readonly Event[]; emplo
 }
 const csvCell = (value: string | null) => '"' + (/^[=+\-@\t\r]/.test(value ?? '') ? "'" : '') + (value ?? '').replace(/"/g, '""') + '"';
 export type SummaryData = { periodStart: string; periodEnd: string; payDate: string; total: string; projects: { projectId: string | null; label: string; otherCompany: string | null; minutes: number; amount: string }[];
-  rows: { employeeId: string; employeeCode: string; employeeName: string; net: string; cost: string; company: { sso: string; fund: string }; lines: { code: string; amount: string }[] }[] };
+  rows: { employeeId: string; employeeCode: string; employeeName: string; net: string; cost: string; company: { sso: string; fund: string }; lines: { code: string; amount: string }[];
+    time: { late: number; absent: number; unpaidLeave: number; paidLeave: number; overtime: { kind: string; minutes: number }[] }; fundEmployee: string; fund: { employee: string; company: string; total: string; complete: boolean } }[] };
 /** One row per person; every pay and deduction code used in the period has its own column. */
 export function accountantCsv(data: SummaryData): string {
   const codes = Object.keys(lineLabel).filter(code => data.rows.some(row => row.lines.some(line => line.code === code)));
   const sum = (row: SummaryData['rows'][number], code: string) => (row.lines.filter(line => line.code === code).reduce((total, line) => total + Math.round(Number(line.amount) * 100), 0) / 100).toFixed(2);
   return '\uFEFF' + [['Employee code', 'Name', 'From', 'To', 'Pay date', ...codes.map(code => lineLabel[code]!), 'Net pay', 'Company social security', 'Company welfare fund'].map(csvCell).join(','),
     ...data.rows.map(row => [csvCell(row.employeeCode), csvCell(row.employeeName), data.periodStart, data.periodEnd, data.payDate, ...codes.map(code => sum(row, code)), row.net, row.company.sso, row.company.fund].join(','))].join('\r\n');
+}
+/** HR source section 18, reports 2 and 3: time as approved in payroll, without any amount. Lateness is after rounding. */
+export function hoursCsv(data: SummaryData): string {
+  const kinds = ['OT_WORKDAY', 'WORK_HOLIDAY', 'OT_HOLIDAY'] as const, hours = (minutes: number) => (minutes / 60).toFixed(2);
+  return '\uFEFF' + [['Employee code', 'Name', 'From', 'To', 'Absent hours', 'Late hours deducted', 'Paid leave hours', 'Unpaid leave hours', ...kinds.map(kind => timeLabel[kind] + ' hours')].map(csvCell).join(','),
+    ...data.rows.map(({ time, ...row }) => [csvCell(row.employeeCode), csvCell(row.employeeName), data.periodStart, data.periodEnd, hours(time.absent), hours(time.late), hours(time.paidLeave), hours(time.unpaidLeave),
+      ...kinds.map(kind => hours(time.overtime.filter(item => item.kind === kind).reduce((sum, item) => sum + item.minutes, 0)))].join(','))].join('\r\n');
+}
+/** Report 6: the fund total is shown as unknown, never as a number, until HR has entered the opening balance. */
+export function fundCsv(data: SummaryData): string {
+  return '\uFEFF' + [['Employee code', 'Name', 'Period end', 'Employee this period', 'Company this period', 'Employee total', 'Company total', 'Fund total'].map(csvCell).join(','),
+    ...data.rows.map(row => [csvCell(row.employeeCode), csvCell(row.employeeName), data.periodEnd, row.fundEmployee, row.company.fund, ...row.fund.complete ? [row.fund.employee, row.fund.company, row.fund.total] : Array(3).fill(csvCell('Opening balance missing'))].join(','))].join('\r\n');
 }
 /** Spreadsheet-safe transfer list: text cells cannot start a formula and account numbers keep leading zeros. */
 export function transferCsv(rows: readonly { employeeCode: string; employeeName: string; bankName: string | null; accountNumber: string | null; accountHolder: string | null; amount: string }[]) {

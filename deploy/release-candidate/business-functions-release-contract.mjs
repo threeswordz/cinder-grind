@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 export const businessPredecessor='7d806a2c7cf94810f0e588fcac601680cdff7a39';
 export const businessPriorSchemaBlob='d92338bb0ed25f522799d782836b59947faa6e77';
 export const businessSchemaBlob='f2619ac57ac0333a0c6d6b6325efa58cb952dbae';
@@ -109,6 +109,11 @@ export function verifyBusinessMigrationSource(migrationNames,read=readFileSync){
 export function admittedBusinessChanges(changes){
  const migrationNames=changes.map(row=>row.split('\t')[1]?.split('/').at(-2)).filter(Boolean);
  return verifyBusinessMigrationSource(migrationNames)?names.map(name=>'A\t'+pathOf(name)):[];
+}
+/** The exact migrations and empty tables a forward upgrade to this source must add; empty without the layer. */
+export function businessUpgradeLayer(migrationNames=readdirSync('apps/api/prisma/migrations'),read=readFileSync){
+ if(!verifyBusinessMigrationSource(migrationNames,read))return {migrations:[],tables:[]};
+ return {migrations:names.map(name=>({name,checksum:createHash('sha256').update(read(pathOf(name))).digest('hex')})),tables:businessTables.map(name=>'public.'+name)};
 }
 export const requiresBusinessLayer=delta=>names.some(name=>delta.includes(pathOf(name)));
 const byCode=(a,b)=>a.permission_code<b.permission_code?-1:1;

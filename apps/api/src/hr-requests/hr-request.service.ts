@@ -7,7 +7,9 @@ import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { reviewLeaveYear } from '../hr/requests/leave-entitlement';
 import { matchesCommittedHrRequest } from '../hr/requests/hr-request-replay';
+import { approvedTime } from '../payroll/payroll-approved-time';
 import { PrismaService } from '../prisma/prisma.service';
+import { monthDates, monthReport } from './hr-month-report';
 import { actorRight, clashes, decideInput, heldDays, isRoute, routeFor, routes, submitInput, workerKind, type RequestActor, type RouteCode } from './hr-request-contract';
 
 type Tx = Prisma.TransactionClient;
@@ -121,6 +123,29 @@ export class HrRequestService {
         const waiting = mine.filter(r => r.revisions[0]?.approvalInstance.approvalState === 'SUBMITTED' && r.revisions[0].days.some(d => d.workDate.getUTCFullYear() === year)).length;
         return { ...person, waiting, ...reviewLeaveYear({ startDates: history.map(r => day(r.startDate)), endDate: end ? day(end) : null, year, approved }) };
       }) };
+    });
+  }
+
+  /** HR sees the whole company. Site roles see people and hours of their own current Projects, without leave. */
+  async report(auth: Auth, month: string) {
+    return this.within(auth, async (tx, me) => {
+      const { companyId } = me.auth, site = (['STORE', 'FOREMAN', 'PM'] as const).some(role => me.auth.permissions.includes(actorRight[role]));
+      if (!me.hr && !site) return refuse('HR_REPORT_DENIED', 'This report is for HR and for site leaders of their own projects.');
+      const { start, half, end } = monthDates(month), first = new Date(start), last = new Date(end), own = me.hr ? {} : { projectId: { in: me.projects } };
+      const batches = await tx.hrAttendanceBatch.findMany({ where: { companyId, periodStart: { in: [first, new Date(half)] }, ...own }, select: { revisions: { orderBy: { version: 'desc' }, take: 1, select: { state: true,
+        lines: { select: { employeeId: true, workDate: true, startMinute: true, endMinute: true } } } } } });
+      const sheets = batches.flatMap(batch => batch.revisions), lines = sheets.filter(sheet => sheet.state === 'SUBMITTED').flatMap(sheet => sheet.lines).map(line => ({ ...line, workDate: day(line.workDate) })), seen = new Set(lines.map(line => line.employeeId));
+      const employed = await tx.hrEmployment.findMany({ where: { companyId }, select: { currentVersion: true, employee: { select: { id: true, employeeCode: true, employeeName: true } },
+        revisions: { orderBy: { version: 'desc' }, take: 1, select: { version: true, employmentForm: true, siteKind: true, startDate: true, endDate: true, projectId: true, project: { select: { projectCode: true, projectName: true } } } } } });
+      const people = employed.flatMap(({ employee, currentVersion, revisions: [now] }) => !now || now.version !== currentVersion || now.startDate > last || now.endDate && now.endDate < first
+        || !me.hr && !seen.has(employee.id) && !(now.projectId && me.projects.includes(now.projectId)) ? [] : [{ ...employee, employmentForm: now.employmentForm, siteKind: now.siteKind,
+          // A worker lent to this site is counted here without naming a Project the reader cannot open.
+          place: now.project && (me.hr || me.projects.includes(now.projectId!)) ? now.project.projectCode + ' · ' + now.project.projectName : null }]).sort((a, b) => a.employeeCode < b.employeeCode ? -1 : 1);
+      const requests = await tx.hrWorkRequest.findMany({ where: { companyId, employeeId: { in: people.map(p => p.id) }, ...me.hr ? {} : { kind: 'OVERTIME', revisions: { every: { projectId: { in: me.projects } } } }, AND: { revisions: { some: { days: { some: { workDate: { gte: first, lte: last } } } } } } },
+        select: { employeeId: true, kind: true, revisions: { select: { version: true, operation: true, leaveType: true, approvalInstance: { select: { approvalState: true } }, days: { select: { workDate: true, leavePortion: true, requestedOvertimeMinutes: true, actualOvertimeEvidence: { select: { actualMinutes: true } } } } } } } });
+      const approved = approvedTime(requests.map(({ revisions, ...request }) => ({ ...request, revisions: revisions.map(({ approvalInstance, days, ...revision }) => ({ ...revision, state: approvalInstance.approvalState,
+        days: days.map(d => ({ date: day(d.workDate), leavePortion: d.leavePortion, requestedMinutes: d.requestedOvertimeMinutes, actualMinutes: d.actualOvertimeEvidence?.actualMinutes ?? null })) })) })), start, end);
+      return { month, start, end, wholeCompany: me.hr, sheetsWaiting: sheets.filter(sheet => sheet.state !== 'SUBMITTED').length, ...monthReport(people, lines, approved, me.hr) };
     });
   }
 

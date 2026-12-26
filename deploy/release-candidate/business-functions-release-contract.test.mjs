@@ -14,7 +14,7 @@ test('the exact schema returns to its predecessor; partial, edited or removed la
  for(const bad of [schema+'\n',schema.replace('model PettyCashFund {','model PettyCashFunds {'),schema.replace(/^model BankLatePayment \{[\s\S]*?^\}\n/m,'')])assert.throws(()=>c.stripBusinessSchema(bad),/Unknown or partial/);
 });
 test('admits all thirteen exact migrations or none, and explains only added files',()=>{
- assert.equal(names.length,14);assert.equal(c.verifyBusinessMigrationSource(['x']),false);assert.equal(c.verifyBusinessMigrationSource(['x',...names]),true);
+ assert.equal(names.length,14);const add=c.businessUpgradeLayer();assert.deepEqual(add.migrations.map(m=>m.name),names);assert.ok(add.migrations.every(m=>/^[a-f0-9]{64}$/.test(m.checksum)));assert.equal(add.tables.length,32);assert.deepEqual(c.businessUpgradeLayer(['x']),{migrations:[],tables:[]});assert.equal(c.verifyBusinessMigrationSource(['x']),false);assert.equal(c.verifyBusinessMigrationSource(['x',...names]),true);
  for(const name of names){
   assert.throws(()=>c.verifyBusinessMigrationSource(names.filter(n=>n!==name)),/Partial or duplicate/);
   assert.throws(()=>c.verifyBusinessMigrationSource(names,p=>p===pathOf(name)?Buffer.concat([readFileSync(p),Buffer.from('\n')]):readFileSync(p)),/Changed business function/);
