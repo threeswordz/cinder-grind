@@ -25,6 +25,14 @@ const DECIDING_ACTIONS = new Set([
   'reverse', 'assign_receiver',
 ]);
 
+// Since SS16 these three decide nothing by themselves: their direct routes always
+// refuse, and a correction needs an independent Project Manager holding `approve`.
+// Existing Store roles still carry them, so they must not block cover.
+// `inventory.receipt.reverse` keeps a live route and stays refused.
+const INERT_STORE_GRANTS = new Set([
+  'inventory.issue.reverse', 'inventory.return.reverse', 'inventory.transfer.reverse',
+]);
+
 /** Why this login may not cover a Store, or null when it may. */
 export function storeCoverIneligibility(input: {
   roleCodes: readonly string[];
@@ -36,7 +44,7 @@ export function storeCoverIneligibility(input: {
   if (input.permissions.some((code) =>
     code === 'projects.access_all' || code.startsWith('admin.') ||
     code === 'projects.team.manage' ||
-    DECIDING_ACTIONS.has(code.slice(code.lastIndexOf('.') + 1)),
+    (DECIDING_ACTIONS.has(code.slice(code.lastIndexOf('.') + 1)) && !INERT_STORE_GRANTS.has(code)),
   )) return 'HAS_WIDER_AUTHORITY';
   if (input.alreadyOnProject) return 'ALREADY_ON_PROJECT';
   if (!input.hasHomeSite) return 'NO_HOME_SITE';

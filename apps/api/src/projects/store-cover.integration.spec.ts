@@ -23,8 +23,13 @@ test('Store cover rules use the Thai date and refuse wider authority', () => {
   assert.equal(storeCoverIneligibility({ ...person, roleCodes: ['FOREMAN'] }), 'NOT_STOREKEEPER');
   assert.equal(storeCoverIneligibility({ ...person, hasHomeSite: false }), 'NO_HOME_SITE');
   assert.equal(storeCoverIneligibility({ ...person, alreadyOnProject: true }), 'ALREADY_ON_PROJECT');
-  for (const code of ['inventory.issue.approve', 'projects.access_all', 'admin.users.manage', 'projects.team.manage', 'subcontracts.physical.decide']) {
+  for (const code of ['inventory.issue.approve', 'projects.access_all', 'admin.users.manage', 'projects.team.manage', 'subcontracts.physical.decide',
+    'inventory.receipt.reverse', 'inventory.transfer.approve']) {
     assert.equal(storeCoverIneligibility({ ...person, permissions: [code] }), 'HAS_WIDER_AUTHORITY', code);
+  }
+  // SS16 left these without any effect of their own; Store roles still hold them.
+  for (const code of ['inventory.issue.reverse', 'inventory.return.reverse', 'inventory.transfer.reverse']) {
+    assert.equal(storeCoverIneligibility({ ...person, permissions: [code] }), null, code);
   }
 });
 
