@@ -8,7 +8,7 @@ import { documentsApi } from '../api/documents';
 import { siteChangesApi } from '../api/site-changes';
 import { MonetaryLocaleContext } from '../role-ui/monetary-presentation';
 import {
-  emptySiteChange, siteChangeBody, siteChangeForm, siteChangeText, type SiteChange, type SiteChangeForm,
+  emptySiteChange, siteChangeBody, siteChangeForm, siteChangeText, siteChangeUndecided, type SiteChange, type SiteChangeForm,
 } from './site-change-policy';
 
 const key = ['site-changes'];
@@ -139,6 +139,7 @@ function ChangeForm({ projectId, request, onClose }: { projectId: string; reques
   });
   const choices = (documents.data?.data ?? []).filter((row) => row.isActive && row.checksum);
   const body = siteChangeBody({ ...form, documentIds: form.documentIds.filter((id) => choices.some((row) => row.id === id)) });
+  const undecided = siteChangeUndecided(form);
   const save = useMutation({
     mutationFn: (change: NonNullable<typeof body>) => request
       ? siteChangesApi.revise(request.id, request.latestEventId, change)
@@ -177,8 +178,8 @@ function ChangeForm({ projectId, request, onClose }: { projectId: string; reques
         ))}
       {priced ? <>{field('unit', t.unit, 30)}<Typography variant="body2" color="text.secondary">{t.costAuto}</Typography></>
         : field('costDifference', t.cost, 20, { helperText: t.costHelp })}
-      {(['scopeChange', 'exceedsPlan', 'projectVariation'] as const).map((name) => (
-        <FormControlLabel key={name} label={name === 'scopeChange' ? t.scope : name === 'exceedsPlan' ? t.excess : t.variation}
+      {(['scopeChange', 'safetyImpact', 'exceedsPlan', 'projectVariation'] as const).map((name) => (
+        <FormControlLabel key={name} label={name === 'scopeChange' ? t.scope : name === 'safetyImpact' ? t.safety : name === 'exceedsPlan' ? t.excess : t.variation}
           control={<Checkbox checked={form[name]} onChange={(e) => set({ [name]: e.target.checked })} />} />
       ))}
       {field('scheduleImpactDays', t.days, 5)}
@@ -190,6 +191,7 @@ function ChangeForm({ projectId, request, onClose }: { projectId: string; reques
         onChange={(e) => set({ documentIds: e.target.value as unknown as string[] })}>
         {choices.map((row) => <MenuItem key={row.id} value={row.id}>{row.fileName}</MenuItem>)}
       </TextField>
+      {undecided ? <Alert severity="warning">{t[undecided]}</Alert> : null}
       {save.error ? <Alert severity="error">{save.error.message}</Alert> : null}
       <Stack direction="row" spacing={1}>
         <Button variant="contained" disabled={!body || save.isPending} onClick={() => body && save.mutate(body)}>{t.submit}</Button>

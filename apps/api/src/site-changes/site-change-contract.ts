@@ -7,8 +7,9 @@ import { Prisma } from '@prisma/client';
  */
 export const SITE_CHANGE_ENTITY = 'SITE_CHANGE_REQUEST';
 export const SITE_CHANGE_ACTIONS = ['SUBMIT', 'REVISE', 'DECIDE', 'WITHDRAW'] as const;
-export type SiteChangeStage = 'PURCHASING' | 'BUDGET' | 'FINANCE';
+export type SiteChangeStage = 'PROJECT' | 'PURCHASING' | 'BUDGET' | 'FINANCE';
 export const STAGE_ROLE: Record<SiteChangeStage, string> = {
+  PROJECT: 'PROJECT_MANAGER',
   PURCHASING: 'PROCUREMENT_OFFICER',
   BUDGET: 'MANAGEMENT',
   FINANCE: 'FINANCE_MANAGER',
@@ -25,6 +26,7 @@ export type SiteChangeInput = {
   unit: string | null;
   costDifference: string;
   scopeChange: boolean;
+  safetyImpact: boolean;
   exceedsPlan: boolean;
   projectVariation: boolean;
   scheduleImpactDays: number;
@@ -42,7 +44,7 @@ export type SiteChangeDecision = {
 };
 export type SiteChangeState = {
   id: string; projectId: string; latestEventId: string; version: number;
-  content: SiteChangeContent; status: 'PENDING' | 'RETURNED' | 'APPROVED' | 'RECORDED' | 'WITHDRAWN';
+  content: SiteChangeContent; status: 'PENDING' | 'RETURNED' | 'APPROVED' | 'WITHDRAWN';
   stages: SiteChangeStage[]; stage: SiteChangeStage | null;
   submittedAt: string; preparerIds: string[]; decisions: SiteChangeDecision[];
   versions: { version: number; userId: string; at: string; content: SiteChangeContent }[];
@@ -92,7 +94,7 @@ function side(value: unknown, field: string): Side {
 
 export function parseSiteChange(body: unknown): SiteChangeInput {
   const input = object(body, 'change', [
-    'kind', 'title', 'reason', 'before', 'after', 'unit', 'costDifference', 'scopeChange',
+    'kind', 'title', 'reason', 'before', 'after', 'unit', 'costDifference', 'scopeChange', 'safetyImpact',
     'exceedsPlan', 'projectVariation', 'scheduleImpactDays', 'scheduleImpact', 'documentIds',
   ]);
   const kind = input.kind === 'MATERIAL' || input.kind === 'WORK_METHOD'
@@ -129,26 +131,44 @@ export function parseSiteChange(body: unknown): SiteChangeInput {
     ids.some((id) => typeof id !== 'string' || !UUID.test(id)) || new Set(ids).size !== ids.length) {
     return bad('documentIds', 'Attach 1 to 20 different drawings or photos.');
   }
-  return {
+  const change = {
     kind, title: text(input.title, 'title', 200), reason: text(input.reason, 'reason', 2000),
     before, after, unit, costDifference,
     scopeChange: flag(input.scopeChange, 'scopeChange'),
+    safetyImpact: flag(input.safetyImpact, 'safetyImpact'),
     exceedsPlan: flag(input.exceedsPlan, 'exceedsPlan'),
     projectVariation: flag(input.projectVariation, 'projectVariation'),
     scheduleImpactDays: days, scheduleImpact: text(input.scheduleImpact, 'scheduleImpact', 1000),
     documentIds: [...(ids as string[])].sort(),
-  };
+  } satisfies SiteChangeInput;
+  if (!siteChangeStages(change)) {
+    return change.safetyImpact
+      ? bad('safetyImpact', 'Who approves a change with a safety effect is not decided yet. Do not proceed with this change here.')
+      : bad('costDifference', 'Who approves a work-method change that only saves cost is not decided yet.');
+  }
+  return change;
 }
 
-/** Material goes to purchasing; budget or scope to management; a Project VO then to finance. */
+/**
+ * Who reviews, in order: Owner rules of 26 December 2026 (issue 414, comment 8096062247).
+ * - Material: purchasing. Without a cost increase that is enough.
+ * - Any cost increase: management, then finance.
+ * - Work method without cost, scope or safety effect: the Project Manager.
+ * PM13 itself sends a scope change to management, and a Project Variation to management
+ * and finance. Null means no approved rule exists, so the change is not accepted.
+ */
 export function siteChangeStages(content: Pick<SiteChangeContent,
-  'kind' | 'costDifference' | 'scopeChange' | 'projectVariation'>): SiteChangeStage[] {
-  return [
+  'kind' | 'costDifference' | 'scopeChange' | 'safetyImpact' | 'projectVariation'>): SiteChangeStage[] | null {
+  if (content.safetyImpact) return null;
+  const cost = new Prisma.Decimal(content.costDifference);
+  const increase = cost.greaterThan(0);
+  const stages: SiteChangeStage[] = [
     ...(content.kind === 'MATERIAL' ? ['PURCHASING' as const] : []),
-    // Any cost difference touches the budget, whatever the preparer ticked.
-    ...(content.costDifference !== '0.00' || content.scopeChange || content.projectVariation ? ['BUDGET' as const] : []),
-    ...(content.projectVariation ? ['FINANCE' as const] : []),
+    ...(increase || content.scopeChange || content.projectVariation ? ['BUDGET' as const] : []),
+    ...(increase || content.projectVariation ? ['FINANCE' as const] : []),
   ];
+  if (stages.length) return stages;
+  return cost.isZero() ? ['PROJECT'] : null;
 }
 
 /** The people who may not decide now: every preparer and this version's reviewers. */
@@ -191,11 +211,11 @@ export function applySiteChange(
     if (state && (state.status !== 'RETURNED' || row.projectId !== state.projectId)) return invalid();
     const content = row.content as SiteChangeContent;
     if (!content || typeof row.projectId !== 'string' || !Array.isArray(content.evidence)) return invalid();
-    const stages = siteChangeStages(content);
+    const stages = siteChangeStages(content) ?? invalid();
     const version = (state?.version ?? 0) + 1;
     return {
       id, projectId: row.projectId, latestEventId: event.id, version, content, stages,
-      stage: stages[0] ?? null, status: stages.length ? 'PENDING' : 'RECORDED', submittedAt: at,
+      stage: stages[0]!, status: 'PENDING', submittedAt: at,
       preparerIds: [...new Set([...(state?.preparerIds ?? []), event.actorUserId])],
       decisions: state?.decisions ?? [],
       versions: [...(state?.versions ?? []), { version, userId: event.actorUserId, at, content }],

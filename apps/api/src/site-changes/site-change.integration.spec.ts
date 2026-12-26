@@ -90,7 +90,7 @@ test('PM13 change requests follow the approved route and keep their history', as
     const change = {
       kind: 'MATERIAL', title: 'Rebar grade', reason: 'Supplier stock',
       before: { specification: 'SD40', quantity: '10', unitPrice: '20' }, after: { specification: 'SD50', quantity: '10', unitPrice: '21' },
-      unit: 'ton', scopeChange: false, exceedsPlan: true, projectVariation: true,
+      unit: 'ton', scopeChange: false, safetyImpact: false, exceedsPlan: true, projectVariation: true,
       scheduleImpactDays: 2, scheduleImpact: 'New delivery date', documentIds: [drawing.id],
     };
     const submission = (values: object = {}) => ({ requestId: randomUUID(), projectId: site.id, change: { ...change, ...values } });
@@ -137,6 +137,40 @@ test('PM13 change requests follow the approved route and keep their history', as
       assert.equal(saved.files[0].fileName, 'drawing.pdf');
       assert.equal(await db.projectVariation.count({ where: { projectId: site.id } }), 0, 'approval creates no variation');
       assert.equal(await db.budgetRevision.count({ where: { projectId: site.id } }), 0, 'approval changes no budget');
+    });
+    await t.test('the Owner rules decide who reviews: price, kind and effect of the change', async () => {
+      const sameCost = { projectVariation: false, after: { ...change.after, unitPrice: '20' } };
+      const method = {
+        kind: 'WORK_METHOD', unit: null, projectVariation: false, exceedsPlan: false, costDifference: '0',
+        before: { specification: 'Pour by crane' }, after: { specification: 'Pour by pump' },
+      };
+      // A substitution without a cost increase ends with purchasing.
+      let row = await expect(201, manager, '', submission(sameCost));
+      await decide(management, 403, row);
+      assert.equal((await decide(purchasing, 201, row)).status, 'APPROVED');
+      // Any cost increase needs purchasing, management and finance, in that order.
+      row = await expect(201, manager, '', submission({ projectVariation: false }));
+      await decide(finance, 403, row);
+      row = await decide(purchasing, 201, row);
+      await decide(finance, 403, row);
+      row = await decide(management, 201, row);
+      assert.deepEqual([row.status, row.stage], ['PENDING', 'FINANCE']);
+      assert.equal((await decide(finance, 201, row)).status, 'APPROVED');
+      // A work method without cost, scope or safety effect needs a Project Manager of this site, not the one who prepared it.
+      row = await expect(201, manager, '', submission(method));
+      assert.equal(row.stage, 'PROJECT');
+      for (const who of [manager, purchasing, management, finance, outsideManager]) await decide(who, 403, row);
+      await decide(foreignManagement, 404, row);
+      assert.ok((await waiting(both)).includes(row.id));
+      assert.equal((await decide(both, 201, row)).status, 'APPROVED');
+      row = await expect(201, manager, '', submission({ ...method, costDifference: '500' }));
+      assert.equal(row.stage, 'BUDGET');
+      assert.equal((await decide(management, 201, row)).stage, 'FINANCE');
+      // No approved rule: nothing is saved.
+      const before = await count();
+      await expect(422, manager, '', submission({ ...method, costDifference: '-500' }));
+      await expect(422, manager, '', submission({ safetyImpact: true }));
+      assert.equal(await count(), before);
     });
     await t.test('a preparer who also holds review roles cannot approve their own request', async () => {
       const row = await expect(201, both, '', submission());
