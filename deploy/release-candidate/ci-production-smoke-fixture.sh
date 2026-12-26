@@ -70,6 +70,12 @@ case "$url" in
     else
       cat "$MOCK_WEB_DIST/release.json" > "$output_file"
     fi ;;
+  https://erp.example.com/assets/index-A.js|https://erp.example.com/assets/index-B.css|https://erp.example.com/assets/lazy/chunk-C.js)
+    if [[ "$mode" == bad-asset && "$url" == */chunk-C.js ]]; then
+      printf '%s' 'stale' > "$output_file"
+    else
+      cat "$MOCK_WEB_DIST/${url#https://erp.example.com/}" > "$output_file"
+    fi ;;
   *) exit 2 ;;
 esac
 printf '200'
@@ -94,7 +100,11 @@ deny ok 'Prepared web release identity is missing or does not match the approved
 mkdir -p "$MOCK_WEB_DIST"
 [[ ! -e "$MOCK_WEB_DIST/index.html" && ! -e "$MOCK_WEB_DIST/release.json" ]]
 # Deliberately synthetic index, not an actual prepared production build.
-printf '%s' '<!doctype html><title>Construction ERP</title><div id="root"></div>' > "$MOCK_WEB_DIST/index.html"
+printf '%s' '<!doctype html><title>Construction ERP</title><div id="root"></div><script type="module" src="/assets/index-A.js"></script><link rel="stylesheet" href="/assets/index-B.css">' > "$MOCK_WEB_DIST/index.html"
+mkdir -p "$MOCK_WEB_DIST/assets/lazy"
+printf '%s' 'import("./lazy/chunk-C.js");' > "$MOCK_WEB_DIST/assets/index-A.js"
+printf '%s' 'body{color:#222}' > "$MOCK_WEB_DIST/assets/index-B.css"
+printf '%s' 'export const loaded=true;' > "$MOCK_WEB_DIST/assets/lazy/chunk-C.js"
 bash deploy/production/write-web-release.sh "$MOCK_WEB_DIST" "$commit" "$tree"
 smoke "$envfile"
 absolute="$scratch/production-absolute-api.env"
@@ -102,7 +112,7 @@ cp "$envfile" "$absolute"
 sed -i 's|^VITE_API_BASE_URL=.*|VITE_API_BASE_URL=https://erp.example.com/api/v1|' "$absolute"
 : > "$MOCK_CURL_LOG"
 smoke "$absolute"
-printf '%s\n' 'https://erp.example.com/api/v1/health' 'https://erp.example.com/' 'https://erp.example.com/release.json' > "$scratch/expected-urls"
+printf '%s\n' 'https://erp.example.com/api/v1/health' 'https://erp.example.com/' 'https://erp.example.com/release.json' 'https://erp.example.com/assets/index-A.js' 'https://erp.example.com/assets/index-B.css' 'https://erp.example.com/assets/lazy/chunk-C.js' > "$scratch/expected-urls"
 cmp "$scratch/expected-urls" "$MOCK_CURL_LOG"
 deny redirect 'Health endpoint returned unexpected HTTP status: 302'
 deny bad-health 'Health endpoint did not report status=ok, database=ok and documentStorage=ok.'
@@ -110,4 +120,5 @@ deny bad-storage 'Health endpoint did not report status=ok, database=ok and docu
 deny bad-api-release 'Running API release identity is missing or does not match the approved checkout.'
 deny bad-web 'Web root does not match the prepared release index.'
 deny bad-web-release 'Served web release identity does not match the approved checkout.'
+deny bad-asset 'Served web asset does not match the prepared release bundle.'
 echo CI_PRODUCTION_SMOKE_FIXTURE_PASS
