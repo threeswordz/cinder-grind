@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import type { AuthenticatedUserContext } from '../auth/auth.types';
 import type { WeeklySiteReportSource } from './site-weekly-summary';
-import type { SubmissionDeadlineEvidence } from './site-report-deadline';
+import type { DraftWrittenLateEvidence, SubmissionDeadlineEvidence } from './site-report-deadline';
 
 export const NO_WORK_ACTION = 'DECLARE_NO_WORK';
 export const NO_WORK_CORRECTION_ACTION = 'CORRECT_NO_WORK';
@@ -174,6 +174,7 @@ export function weeklyReviewFingerprint(
   currentCalendarPreview: unknown = null,
   documentLinkIds: readonly string[] = [],
   deadlinesByReport: ReadonlyMap<string, SubmissionDeadlineEvidence | null> = new Map(),
+  draftLateByReport: ReadonlyMap<string, DraftWrittenLateEvidence | null> = new Map(),
 ): string {
   return sha256({
     projectId: week.projectId, from: week.from, to: week.to,
@@ -196,6 +197,8 @@ export function weeklyReviewFingerprint(
         // unassessed sources. New proven evidence is part of the exact review.
         ...(deadlinesByReport.get(day.report.id)
           ? { submissionDeadlineEvidence: deadlinesByReport.get(day.report.id) } : {}),
+        ...(draftLateByReport.get(day.report.id)
+          ? { draftWrittenLateEvidence: draftLateByReport.get(day.report.id) } : {}),
       },
     })),
   });

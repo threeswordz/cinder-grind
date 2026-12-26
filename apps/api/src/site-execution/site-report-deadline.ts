@@ -1,5 +1,6 @@
-// FM01: prospective, immutable evidence only. A missing, changed or
-// retrospective calendar is not evidence of either compliance or lateness.
+// FM01: immutable evidence of a report-date entry and its then-configured
+// cutoff. No retroactive assessment of legacy reports or guessed calendars.
+import { setTimeout as delay } from 'node:timers/promises';
 import { previewWeeklyWorkdays, type SiteCalendar } from './site-weekly-workday';
 import { calendarFingerprint } from './site-weekly-operational';
 
@@ -21,7 +22,12 @@ export type DeadlineSnapshot = DeadlineScope & {
 
 export type SubmissionDeadlineEvidence = DeadlineSnapshot & {
   submittedAt: string;
-  status: 'BEFORE_CAPTURED_DEADLINE' | 'AT_OR_AFTER_CAPTURED_DEADLINE';
+  status: 'BEFORE_CAPTURED_DEADLINE' | 'AT_OR_AFTER_CAPTURED_DEADLINE' |
+    'WRITTEN_AT_OR_AFTER_CAPTURED_DEADLINE';
+};
+
+export type DraftWrittenLateEvidence = DeadlineSnapshot & {
+  status: 'WRITTEN_AT_OR_AFTER_CAPTURED_DEADLINE';
 };
 
 type DraftAuditRow = {
@@ -101,8 +107,9 @@ export function captureReportDeadline(
     // sub-minute start into a different submission boundary.
     if (!start || start.getUTCSeconds() !== 0 || start.getUTCMilliseconds() !== 0) return null;
     const deadlineAt = uniqueLocalStart(first.dueLocalDate, first.dueLocalStartTime, preview.timezoneName);
-    // No retroactive backdating of evidence (including capture at the cutoff).
-    if (!deadlineAt || capturedAt.getTime() >= dateTime(deadlineAt)) return null;
+    // Owner-approved distinction: a new report-date entry at or after its
+    // cutoff captures that fact, not an invented historical calendar.
+    if (!deadlineAt) return null;
     return {
       ...scope, calendarId: calendar.id, calendarFingerprint: calendarFingerprint(calendar),
       timezoneName: preview.timezoneName, capturedAt: capturedAt.toISOString(),
@@ -122,8 +129,8 @@ function snapshotFor(value: unknown, scope: DeadlineScope): DeadlineSnapshot | n
     typeof row.capturedAt !== 'string' || typeof row.deadlineAt !== 'string' ||
     typeof row.dueLocalDate !== 'string' || !validDate(row.dueLocalDate) ||
     row.dueLocalDate <= scope.reportDate || typeof row.dueLocalStartTime !== 'string' ||
-    !Number.isFinite(dateTime(row.capturedAt)) || !Number.isFinite(dateTime(row.deadlineAt)) ||
-    dateTime(row.capturedAt) >= dateTime(row.deadlineAt)) return null;
+    !validDate(scope.reportDate) || !Number.isFinite(dateTime(row.capturedAt)) ||
+    !Number.isFinite(dateTime(row.deadlineAt))) return null;
   if (uniqueLocalStart(row.dueLocalDate, row.dueLocalStartTime, row.timezoneName) !== row.deadlineAt)
     return null;
   return {
@@ -133,49 +140,104 @@ function snapshotFor(value: unknown, scope: DeadlineScope): DeadlineSnapshot | n
   };
 }
 
-// Only CREATE or the newest report-date revision can establish the snapshot.
-// Never reuse an earlier date's capture (including change away and back).
-// Ordinary draft content edits do not replace evidence. Tied/malformed
-// histories fail closed rather than ordering by arbitrary IDs.
+// The date-entry history is scoped to one report by the service. Validate the
+// chronological date chain, then pin the first valid capture for its current
+// date, even if the preparer temporarily changed away and back. Ordinary
+// draft edits never rebase a cutoff. Conflicting/tied histories fail closed.
 export function latestDraftDeadline(
   rows: readonly DraftAuditRow[], scope: DeadlineScope,
 ): DeadlineSnapshot | null {
-  const revisions = rows.filter(row => row.action === 'CREATE' ||
-    (row.action === 'UPDATE' && (
-      !reportDateKey(object(row.oldValues)?.reportDate) ||
+  const relevant = rows.filter(row => row.action === 'CREATE' || row.action === 'UPDATE');
+  if (relevant.filter(row => row.action === 'CREATE').length !== 1 ||
+    relevant.some(row => !Number.isFinite(row.occurredAt.getTime()) ||
       !reportDateKey(object(row.newValues)?.reportDate) ||
-      object(row.oldValues)?.reportDate !== object(row.newValues)?.reportDate
-    )));
-  if (revisions.filter(row => row.action === 'CREATE').length !== 1 ||
-    revisions.some(row => !Number.isFinite(row.occurredAt.getTime()))) return null;
-  revisions.sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime());
-  const latest = revisions[0];
-  if (!latest || revisions[1]?.occurredAt.getTime() === latest.occurredAt.getTime()) return null;
-  const values = object(latest.newValues);
-  if (reportDateKey(values?.reportDate) !== scope.reportDate) return null;
-  const snapshot = snapshotFor(values?.deadlineSnapshot, scope);
-  // PostgreSQL audit occurredAt may be the transaction start, not the
-  // later app-clock capture; the actual submit instant is checked separately.
-  return snapshot;
+      (row.action === 'UPDATE' && !reportDateKey(object(row.oldValues)?.reportDate)))) return null;
+  const revisions = relevant.filter(row => row.action === 'CREATE' ||
+    reportDateKey(object(row.oldValues)?.reportDate) !== reportDateKey(object(row.newValues)?.reportDate));
+  revisions.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+  const initial = object(revisions[0]?.newValues);
+  // Legacy CREATE events never contained this explicit snapshot field. A
+  // later edit cannot manufacture a timing assessment for a legacy report.
+  if (revisions[0]?.action !== 'CREATE' || !initial || !Object.hasOwn(initial, 'deadlineSnapshot') ||
+    revisions.some((row, i) => i > 0 && row.occurredAt.getTime() === revisions[i - 1]?.occurredAt.getTime()))
+    return null;
+  let currentDate: string | null = null;
+  let datePreviouslyEntered = false;
+  let pinned: DeadlineSnapshot | null = null;
+  for (const row of revisions) {
+    if (row.action === 'UPDATE' && reportDateKey(object(row.oldValues)?.reportDate) !== currentDate)
+      return null;
+    const values = object(row.newValues);
+    currentDate = reportDateKey(values?.reportDate);
+    if (currentDate !== scope.reportDate) continue;
+    const snapshot = snapshotFor(values?.deadlineSnapshot, scope);
+    // If the first date entry had no valid calendar, a later prospective
+    // capture can establish a cutoff. A retrospective capture cannot prove
+    // that a report already entered under an unknown calendar was written late.
+    if (!pinned && snapshot &&
+      (!datePreviouslyEntered || dateTime(snapshot.capturedAt) < dateTime(snapshot.deadlineAt)))
+      pinned = snapshot;
+    datePreviouslyEntered = true;
+  }
+  return currentDate === scope.reportDate ? pinned : null;
+}
+
+function submissionStatus(pinned: DeadlineSnapshot, submittedAt: Date): SubmissionDeadlineEvidence['status'] {
+  if (dateTime(pinned.capturedAt) >= dateTime(pinned.deadlineAt))
+    return 'WRITTEN_AT_OR_AFTER_CAPTURED_DEADLINE';
+  return submittedAt.getTime() < dateTime(pinned.deadlineAt)
+    ? 'BEFORE_CAPTURED_DEADLINE' : 'AT_OR_AFTER_CAPTURED_DEADLINE';
+}
+
+// Creation is the sole retryable write: a P2034 transaction has rolled back
+// every report/child/audit insert. Never replay existing-report edits,
+// submissions, acknowledgments, validation failures or uniqueness conflicts.
+export async function retryNewDailyReport<T>(
+  operation: () => Promise<T>, isSerializationConflict: (error: unknown) => boolean,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await operation(); }
+    catch (error) {
+      if (attempt >= 2 || !isSerializationConflict(error)) throw error;
+      await delay(5 * (attempt + 1));
+    }
+  }
+}
+
+function verifiedCurrentCutoff(
+  snapshot: DeadlineSnapshot | null, scope: DeadlineScope, calendars: readonly SiteCalendar[],
+): DeadlineSnapshot | null {
+  const pinned = snapshotFor(snapshot, scope);
+  if (!pinned) return null;
+  const current = captureReportDeadline(scope, calendars, new Date(pinned.capturedAt));
+  // Preserve the original full fingerprint in audit, but compare the
+  // resolved local/UTC cutoff and authorized calendar identity. Unrelated
+  // future holidays or notes must not hide a late report.
+  if (!current || current.calendarId !== pinned.calendarId ||
+    current.deadlineAt !== pinned.deadlineAt || current.timezoneName !== pinned.timezoneName ||
+    current.dueLocalDate !== pinned.dueLocalDate ||
+    current.dueLocalStartTime !== pinned.dueLocalStartTime) return null;
+  return pinned;
+}
+
+export function assessDraftWrittenLate(
+  snapshot: DeadlineSnapshot | null, scope: DeadlineScope, calendars: readonly SiteCalendar[],
+): DraftWrittenLateEvidence | null {
+  const pinned = verifiedCurrentCutoff(snapshot, scope, calendars);
+  if (!pinned || dateTime(pinned.capturedAt) < dateTime(pinned.deadlineAt)) return null;
+  return { ...pinned, status: 'WRITTEN_AT_OR_AFTER_CAPTURED_DEADLINE' };
 }
 
 export function assessSubmissionDeadline(
   snapshot: DeadlineSnapshot | null, scope: DeadlineScope,
   calendars: readonly SiteCalendar[], submittedAt: Date,
 ): SubmissionDeadlineEvidence | null {
-  const pinned = snapshotFor(snapshot, scope);
+  const pinned = verifiedCurrentCutoff(snapshot, scope, calendars);
   if (!pinned || !Number.isFinite(submittedAt.getTime()) ||
     submittedAt.getTime() < dateTime(pinned.capturedAt)) return null;
-  const current = captureReportDeadline(scope, calendars, new Date(pinned.capturedAt));
-  if (!current || current.calendarId !== pinned.calendarId ||
-    current.calendarFingerprint !== pinned.calendarFingerprint ||
-    current.deadlineAt !== pinned.deadlineAt || current.timezoneName !== pinned.timezoneName ||
-    current.dueLocalDate !== pinned.dueLocalDate ||
-    current.dueLocalStartTime !== pinned.dueLocalStartTime) return null;
   return {
     ...pinned, submittedAt: submittedAt.toISOString(),
-    status: submittedAt.getTime() < dateTime(pinned.deadlineAt)
-      ? 'BEFORE_CAPTURED_DEADLINE' : 'AT_OR_AFTER_CAPTURED_DEADLINE',
+    status: submissionStatus(pinned, submittedAt),
   };
 }
 
@@ -192,7 +254,6 @@ export function readSubmissionDeadline(
   const pinned = snapshotFor(evidence, scope);
   if (!pinned || evidence?.submittedAt !== submittedAt.toISOString() ||
     submittedAt.getTime() < dateTime(pinned.capturedAt)) return null;
-  const status = submittedAt.getTime() < dateTime(pinned.deadlineAt)
-    ? 'BEFORE_CAPTURED_DEADLINE' : 'AT_OR_AFTER_CAPTURED_DEADLINE';
+  const status = submissionStatus(pinned, submittedAt);
   return evidence.status === status ? { ...pinned, submittedAt: evidence.submittedAt, status } : null;
 }

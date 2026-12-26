@@ -173,13 +173,22 @@ export type WeeklySiteSummary = {
       updatedAt: string;
       noWork: NoWorkEvidence | null;
       submissionDeadlineEvidence: {
-        status: 'BEFORE_CAPTURED_DEADLINE' | 'AT_OR_AFTER_CAPTURED_DEADLINE';
+        status: 'BEFORE_CAPTURED_DEADLINE' | 'AT_OR_AFTER_CAPTURED_DEADLINE' |
+          'WRITTEN_AT_OR_AFTER_CAPTURED_DEADLINE';
         capturedAt: string;
         dueLocalDate: string;
         dueLocalStartTime: string;
         timezoneName: string;
         deadlineAt: string;
         submittedAt: string;
+      } | null;
+      draftWrittenLateEvidence: {
+        status: 'WRITTEN_AT_OR_AFTER_CAPTURED_DEADLINE';
+        capturedAt: string;
+        dueLocalDate: string;
+        dueLocalStartTime: string;
+        timezoneName: string;
+        deadlineAt: string;
       } | null;
       weatherObservation: string | null;
       generalRemarks: string | null;
