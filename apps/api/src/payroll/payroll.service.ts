@@ -15,14 +15,17 @@ import { calculatePay, type PayInput, type PayRates, type PayResult, type PaySet
 import { correct, figures, type Correction, type Figures } from './payroll-corrections';
 import { labourCost, labourCosts, splitCost, type CostShare, type WorkedTime } from './payroll-labour-cost';
 import { decisionInput, emptyInput, ratesInput, runActions, runCommand, settingInput, startInput, type RunAction } from './payroll-contract';
+import { settlement, timeEvidence, type ClockTime, type Settlement } from './payroll-review';
 
 type Tx = Prisma.TransactionClient;
 type Auth = AuthenticatedUserContext;
 type Context = { auth: Auth; correlationId?: string };
 type Right = 'view' | 'prepare' | 'rates' | 'approve' | 'transfer';
-type Pins = { profileId: string; settingId: string | null; employmentRevisionId: string; firstHalfLineId: string | null; fundLineIds: string[]; corrections?: { lineId: string; profileId: string; settingId: string | null }[] };
-// The latest approved figures of one earlier period, after any correction already paid.
-type Past = { lineId: string; periodStart: string; periodEnd: string; paid: boolean; employmentRevisionId: string; input: PayInput; figures: Figures };
+type Pins = { profileId: string; settingId: string | null; employmentRevisionId: string; timeEvidence: string; firstHalfLineId: string | null; fundLineIds: string[]; corrections?: { lineId: string; profileId: string; settingId: string | null; employmentRevisionId: string }[] };
+// The latest approved figures of one earlier period, after any approved correction, with the records that period was approved on.
+// `paid` is about this person only: the whole approved amount, and every correction of it, has been transferred to them.
+type Past = { lineId: string; periodStart: string; periodEnd: string; paid: boolean; settled: Settlement; pins: Pick<Pins, 'profileId' | 'settingId' | 'employmentRevisionId'>; input: PayInput; figures: Figures };
+type Terms = { basis: Person['basis']; from: string; through: string | null };
 type LineData = { input: PayInput; result: PayResult; pins: Pins };
 type Person = { id: string; employeeCode: string; employeeName: string; jobTitle: string | null; basis: 'MONTHLY' | 'DAILY'; revisionId: string; from: string; through: string | null };
 const D = Prisma.Decimal, person = { select: { id: true, displayName: true } } as const;
@@ -163,22 +166,28 @@ export class PayrollService {
     const { companyId } = run, people = await this.people(tx, companyId, run.periodStart, run.periodEnd);
     const profiles = await tx.hrPayProfile.findMany({ where: { companyId, state: 'ACKNOWLEDGED', effectiveFrom: { lte: run.periodEnd } }, orderBy: [{ effectiveFrom: 'desc' }, { version: 'desc' }] });
     const settings = await tx.hrPayrollSetting.findMany({ where: { companyId, state: 'APPROVED', effectiveFrom: { lte: run.periodStart } }, orderBy: [{ effectiveFrom: 'desc' }, { version: 'desc' }] });
-    const earlier = await tx.hrPayrollRun.findMany({ where: { companyId, state: { in: ['APPROVED', 'PAID'] }, periodStart: { lt: run.periodStart } }, include: { lines: true, payments: { select: { id: true }, take: 1 } }, orderBy: { periodStart: 'asc' } });
+    const earlier = await tx.hrPayrollRun.findMany({ where: { companyId, state: { in: ['APPROVED', 'PAID'] }, periodStart: { lt: run.periodStart } }, include: { lines: true, payments: true }, orderBy: { periodStart: 'asc' } });
     const past = new Map<string, Map<string, Past>>();
-    for (const old of earlier) for (const row of latest(old.lines).values()) {
+    for (const [at, old] of earlier.entries()) for (const row of latest(old.lines).values()) {
       const { result, pins, input: { corrections = [], ...input } } = this.line(row), periods = past.get(row.employeeId) ?? new Map<string, Past>();
-      periods.set(day(old.periodStart), { lineId: row.id, periodStart: day(old.periodStart), periodEnd: day(old.periodEnd), paid: old.payments.length > 0, employmentRevisionId: pins.employmentRevisionId, input, figures: figures(result) });
-      for (const item of result.corrections ?? []) periods.set(item.periodStart, { ...periods.get(item.periodStart)!, input: corrections.find(c => c.periodStart === item.periodStart)!.input, figures: item.after });
+      const settled = settlement(result.net, old.payments.filter(p => p.employeeId === row.employeeId).map(p => this.payment(p).amount));
+      // While nobody was paid and no later period is approved, the period itself is returned and corrected, not adjusted here.
+      const paid = settled.state === 'PAID' && (old.payments.length > 0 || at < earlier.length - 1);
+      periods.set(day(old.periodStart), { lineId: row.id, periodStart: day(old.periodStart), periodEnd: day(old.periodEnd), paid, settled, pins, input, figures: figures(result) });
+      // The corrected figures replace the original once approved; they count as paid only when the payroll that carried them is paid to this person.
+      for (const item of result.corrections ?? []) { const was = periods.get(item.periodStart)!; periods.set(item.periodStart, { ...was, paid: was.paid && paid, input: corrections.find(c => c.periodStart === item.periodStart)!.input, figures: item.after }); }
       past.set(row.employeeId, periods);
     }
-    const basis = new Map((await tx.hrEmploymentRevision.findMany({ where: { id: { in: [...new Set([...past.values()].flatMap(rows => [...rows.values()].map(row => row.employmentRevisionId)))] } }, select: { id: true, payBasis: true } })).map(row => [row.id, row.payBasis as Person['basis']]));
+    // The exact employment revisions the earlier periods were approved on, not today's employment.
+    const employment = new Map((await tx.hrEmploymentRevision.findMany({ where: { companyId, id: { in: [...new Set([...past.values()].flatMap(rows => [...rows.values()].map(row => row.pins.employmentRevisionId)))] } }, select: { id: true, payBasis: true, startDate: true, endDate: true } }))
+      .map((row): [string, Terms] => [row.id, { basis: row.payBasis as Person['basis'], from: day(row.startDate), through: row.endDate && day(row.endDate) }]));
     const first = new Date(Date.UTC(run.periodStart.getUTCFullYear(), run.periodStart.getUTCMonth(), 1)), firstRun = run.periodStart > first ? await tx.hrPayrollRun.findUnique({ where: { companyId_periodStart: { companyId, periodStart: first } } }) : null;
     // Submitted attendance only; it is a starting figure that HR confirms.
     const batches = await tx.hrAttendanceBatch.findMany({ where: { companyId, periodStart: run.periodStart }, include: { revisions: { orderBy: { version: 'desc' }, take: 1, include: { lines: true } } } });
-    const times = new Map<string, Map<string, { startMinute: number; endMinute: number }[]>>();
-    for (const row of batches.flatMap(b => b.revisions.filter(r => r.state === 'SUBMITTED').flatMap(r => r.lines))) {
-      const days = times.get(row.employeeId) ?? new Map<string, { startMinute: number; endMinute: number }[]>(), date = day(row.workDate);
-      days.set(date, [...days.get(date) ?? [], row]);
+    const times = new Map<string, Map<string, ClockTime[]>>();
+    for (const batch of batches) for (const row of batch.revisions.filter(r => r.state === 'SUBMITTED').flatMap(r => r.lines)) {
+      const days = times.get(row.employeeId) ?? new Map<string, ClockTime[]>(), date = day(row.workDate);
+      days.set(date, [...days.get(date) ?? [], { date, projectId: batch.projectId, startMinute: row.startMinute, endMinute: row.endMinute }]);
       times.set(row.employeeId, days);
     }
     const attendance = (id: string) => times.has(id) ? [...times.get(id)!.values()].reduce((sum, rows) => sum + Math.min(480, attendanceClockCoverage(rows).coveredMinutes), 0) : null;
@@ -186,44 +195,51 @@ export class PayrollService {
       approvalInstance: { select: { approvalState: true } }, days: { select: { workDate: true, leavePortion: true, requestedOvertimeMinutes: true, actualOvertimeEvidence: { select: { actualMinutes: true } } } } } } } });
     const approved = approvedTime(requests.map(row => ({ ...row, revisions: row.revisions.map(r => ({ ...r, state: r.approvalInstance.approvalState, days: r.days.map(d => ({ date: day(d.workDate), leavePortion: d.leavePortion, requestedMinutes: d.requestedOvertimeMinutes,
       actualMinutes: d.actualOvertimeEvidence?.actualMinutes ?? null })) })) })), day(run.periodStart), day(run.periodEnd));
-    return { people, profiles, settings, basis, past, first, firstRun, attendance, approved: (id: string) => approved.get(id) ?? [] };
+    const approvedFor = (id: string) => approved.get(id) ?? [];
+    return { people, profiles, settings, employment, past, first, firstRun, attendance, approved: approvedFor, evidence: (id: string) => timeEvidence([...times.get(id)?.values() ?? []].flat(), approvedFor(id)) };
   }
   private calculate(run: { periodStart: Date; periodEnd: Date }, sources: Awaited<ReturnType<PayrollService['sources']>>, who: Person, input: PayInput): LineData | null {
-    const terms = (start: string) => ({ profile: sources.profiles.find(row => row.employeeId === who.id && (day(row.effectiveFrom) <= start || day(row.effectiveFrom) === who.from)), setting: sources.settings.find(row => day(row.effectiveFrom) <= start) });
-    const { profile, setting } = terms(day(run.periodStart)), none = { employee: '0', company: '0' };
+    const start = day(run.periodStart), none = { employee: '0', company: '0' };
+    const profile = sources.profiles.find(row => row.employeeId === who.id && (day(row.effectiveFrom) <= start || day(row.effectiveFrom) === who.from)), setting = sources.settings.find(row => day(row.effectiveFrom) <= start);
     if (!profile) return null;
     const past = sources.past.get(who.id) ?? new Map<string, Past>(), now = new Map([...past].map(([start, row]) => [start, row.figures])), old = [...past.values()];
     const sso = (start: string) => { const row = now.get(start); return row ? { employee: row.sso, company: row.company.sso } : null; };
     const corrections: Correction[] = [], used: NonNullable<Pins['corrections']> = [];
     // Oldest first: a corrected first half changes what is left of that month's social security limit.
     for (const item of input.corrections ?? []) {
-      const was = past.get(item.periodStart), then = terms(item.periodStart);
-      if (!was?.paid || !then.profile) return conflict('PAYROLL_CORRECTION_INVALID', 'Only an earlier period with salaries already transferred can be corrected here.');
-      const result = calculatePay({ period: { start: was.periodStart, end: was.periodEnd }, basis: sources.basis.get(was.employmentRevisionId)!, employedFrom: who.from, employedThrough: who.through, rates: this.rates(then.profile),
-        setting: (then.setting?.values ?? null) as PaySetting | null, input: item.input, firstHalfSso: sso(item.periodStart.slice(0, 8) + '01'), fundBefore: none });
+      const was = past.get(item.periodStart);
+      if (!was?.paid) return conflict('PAYROLL_CORRECTION_INVALID', 'Only an earlier period that was fully transferred to this person can be corrected here. Transfer what is still unpaid first.');
+      // Only the entered figures are corrected. Employment, rates and settings stay the ones that period was approved on.
+      const { profileId, settingId, employmentRevisionId } = was.pins, then = sources.employment.get(employmentRevisionId), rates = sources.profiles.find(row => row.id === profileId && row.employeeId === who.id), values = sources.settings.find(row => row.id === settingId)?.values ?? null;
+      if (!then || !rates || (settingId !== null && !values)) return conflict('PAYROLL_CORRECTION_SOURCE_MISSING', 'The records this period was approved on are not available, so it cannot be corrected here.');
+      const result = calculatePay({ period: { start: was.periodStart, end: was.periodEnd }, basis: then.basis, employedFrom: then.from, employedThrough: then.through, rates: this.rates(rates),
+        setting: values as PaySetting | null, input: item.input, firstHalfSso: sso(item.periodStart.slice(0, 8) + '01'), fundBefore: none });
       const after = figures(result);
       now.set(item.periodStart, after);
       corrections.push(correct(item.periodStart, item.note, was.lineId, was.figures, after, result.problems));
-      used.push({ lineId: was.lineId, profileId: then.profile.id, settingId: then.setting?.id ?? null });
+      used.push({ lineId: was.lineId, profileId, settingId, employmentRevisionId });
     }
     // An unfinished first half blocks the monthly social security limit; no first half at all needs a stated figure.
     const first = day(sources.first), half = sources.firstRun ? past.get(first) : undefined, blocked = sources.firstRun && !half, sum = (pick: (row: Figures) => string) => old.reduce((total, row) => total.plus(pick(row.figures)), new D(0)).toFixed(2);
     const result = calculatePay({ period: { start: day(run.periodStart), end: day(run.periodEnd) }, basis: who.basis, employedFrom: who.from, employedThrough: who.through, rates: this.rates(profile),
       setting: (setting?.values ?? null) as PaySetting | null, input: blocked ? { ...input, priorSso: null } : input, firstHalfSso: half ? sso(first) : null, fundBefore: { employee: sum(r => r.fundEmployee), company: sum(r => r.company.fund) }, corrections });
-    return { input, result, pins: { profileId: profile.id, settingId: setting?.id ?? null, employmentRevisionId: who.revisionId, firstHalfLineId: half?.lineId ?? null, fundLineIds: old.map(row => row.lineId), ...(used.length ? { corrections: used } : {}) } };
+    return { input, result, pins: { profileId: profile.id, settingId: setting?.id ?? null, employmentRevisionId: who.revisionId, timeEvidence: sources.evidence(who.id), firstHalfLineId: half?.lineId ?? null, fundLineIds: old.map(row => row.lineId), ...(used.length ? { corrections: used } : {}) } };
   }
   private async view(tx: Tx, companyId: string, id: string) {
     const run = await this.run(tx, companyId, id), sources = await this.sources(tx, run), lines = latest(run.lines), people = new Map(sources.people.map(p => [p.id, p]));
     const names = new Map((await tx.employee.findMany({ where: { companyId, id: { in: [...lines.keys()] } }, select: { id: true, employeeCode: true, employeeName: true, jobTitle: true } })).map(e => [e.id, e]));
-    const ids = new Set([...run.state === 'DRAFT' ? people.keys() : [], ...lines.keys()]);
+    // A payroll waiting for approval is checked against the current records too, so the approver sees what changed after the review.
+    const unapproved = ['DRAFT', 'REVIEWED'].includes(run.state), ids = new Set([...unapproved ? people.keys() : [], ...lines.keys()]);
     const employees = [...ids].map(employeeId => {
-      const row = lines.get(employeeId), who = people.get(employeeId), data = row && this.line(row), fresh = run.state === 'DRAFT' && who ? this.calculate(run, sources, who, data?.input ?? emptyInput) : null;
+      const row = lines.get(employeeId), who = people.get(employeeId), data = row && this.line(row), fresh = unapproved && who ? this.calculate(run, sources, who, data?.input ?? emptyInput) : null;
       const attendanceMinutes = sources.attendance(employeeId), approved = sources.approved(employeeId), paid = run.payments.filter(p => p.employeeId === employeeId).map(p => ({ paidOn: day(p.paidOn), ...this.payment(p) }));
-      const problems = run.state !== 'DRAFT' ? [] : !who ? ['NOT_EMPLOYED'] : !fresh ? ['RATES_NOT_APPROVED'] : !data ? ['NOT_PREPARED'] : [...JSON.stringify([data.result, data.pins]) === JSON.stringify([fresh.result, fresh.pins]) ? [] : ['OUT_OF_DATE'], ...data.result.problems,
+      const problems = !unapproved ? [] : !who ? ['NOT_EMPLOYED'] : !fresh ? ['RATES_NOT_APPROVED'] : !data ? ['NOT_PREPARED'] : [...JSON.stringify([data.result, data.pins]) === JSON.stringify([fresh.result, fresh.pins]) ? [] : ['OUT_OF_DATE'], ...data.result.problems,
         ...data.input.workedMinutes !== null && data.input.workedMinutes !== attendanceMinutes && !data.input.timeNote ? ['TIME_NOTE_MISSING'] : [], ...!data.input.timeNote && approvedTimeDiffers(approved, data.input) ? ['APPROVED_TIME_DIFFERS'] : []];
-      const net = new D(data?.result.net ?? 0), done = paid.reduce((sum, p) => sum.plus(p.amount), new D(0));
-      return { ...(who ?? names.get(employeeId)!), employeeId, lineId: row?.id ?? null, lineVersion: row?.version ?? 0, input: data?.input ?? null, result: data?.result ?? null, attendanceMinutes, approvedTime: approved, problems, payments: paid, outstanding: net.minus(done).toFixed(2),
-        correctable: run.state === 'DRAFT' ? [...sources.past.get(employeeId)?.values() ?? []].filter(p => p.paid).slice(-24).reverse().map(p => ({ periodStart: p.periodStart, periodEnd: p.periodEnd, daily: sources.basis.get(p.employmentRevisionId) === 'DAILY', input: p.input, net: p.figures.net })) : [] };
+      const settled = settlement(data?.result.net ?? '0', paid.map(p => p.amount));
+      return { ...(who ?? names.get(employeeId)!), employeeId, lineId: row?.id ?? null, lineVersion: row?.version ?? 0, input: data?.input ?? null, result: data?.result ?? null, attendanceMinutes, approvedTime: approved, problems, payments: paid, paidTotal: settled.paid, outstanding: settled.outstanding, paymentState: unapproved ? null : settled.state,
+        correctable: run.state === 'DRAFT' ? [...sources.past.get(employeeId)?.values() ?? []].filter(p => p.paid).slice(-24).reverse().map(p => ({ periodStart: p.periodStart, periodEnd: p.periodEnd, daily: sources.employment.get(p.pins.employmentRevisionId)?.basis === 'DAILY', input: p.input, net: p.figures.net })) : [],
+        // Earlier periods this person has not been fully paid for yet; they cannot be corrected until they are.
+        unpaidPeriods: run.state === 'DRAFT' ? [...sources.past.get(employeeId)?.values() ?? []].filter(p => p.settled.state !== 'PAID').map(p => ({ periodStart: p.periodStart, periodEnd: p.periodEnd, paid: p.settled.paid, outstanding: p.settled.outstanding })) : [] };
     }).sort((a, b) => a.employeeCode.localeCompare(b.employeeCode));
     const { lines: _, payments: __, ...head } = run;
     return { ...head, employees, totalNet: employees.reduce((sum, e) => sum.plus(e.result?.net ?? 0), new D(0)).toFixed(2), totalOutstanding: employees.reduce((sum, e) => sum.plus(e.outstanding), new D(0)).toFixed(2) };
@@ -252,6 +268,9 @@ export class PayrollService {
         const prepared = run.events.some(e => e.actorUserId === auth.userId && ['START', 'SAVE', 'REVIEW'].includes(e.action));
         if (prepared && !input.substitution) throw new ForbiddenException({ code: 'PAYROLL_SELF_APPROVAL', detail: 'You prepared this payroll. Record the reason and dates you are standing in for HR.' });
         if (!prepared && input.substitution) conflict('PAYROLL_SUBSTITUTION_UNUSED', 'A substitution applies only when the approver also prepared this payroll.');
+        // The approval covers what was reviewed. Attendance, approved requests, employment, rates and settings are read again in this transaction.
+        const changed = (await this.view(tx, companyId, id)).employees.filter(e => e.problems.length);
+        if (changed.length) conflict('PAYROLL_REVIEW_STALE', 'Records changed after this payroll was reviewed: ' + changed.slice(0, 20).map(e => e.employeeCode).join(', ') + '. Return it so it can be calculated and reviewed again.');
       }
       if (action === 'RETURN' && run.state === 'APPROVED' && await this.laterApproved(tx, companyId, run.periodStart)) conflict('PAYROLL_LATER_APPROVED', 'A later period is already approved. Pay any difference as a correction in the next period.');
       if (action === 'RETURN' && run.payments.length) conflict('PAYROLL_ALREADY_PAID', 'Salaries were already transferred. Correct the difference in the next period.');
