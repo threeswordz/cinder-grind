@@ -20,6 +20,15 @@ export type EquipmentCustodyIssue = {
   siteLabel: string; issuedOn: Date; dueOn: Date; conditionOut: string;
 };
 export type EquipmentCustodyReturn = { returnedOn: Date; conditionIn: string };
+export type EquipmentCustodyOpenFilter = {
+  projectId?: string; state?: 'OVERDUE' | 'DUE_TODAY'; page: number;
+};
+type OpenLoanRow = Pick<LoanRow, 'id' | 'equipmentId' | 'equipmentCode' | 'equipmentName' | 'projectId' |
+  'borrowerName' | 'siteLabel' | 'issuedOn' | 'dueOn' | 'conditionOut'> & {
+  projectCode: string; projectName: string;
+};
+const OPEN_PAGE_SIZE = 50;
+const DAY_MS = 86_400_000;
 
 // Capture request authority before any asynchronous admission or transaction callback.
 function snapshotActor(auth: AuthenticatedUserContext): AuthenticatedUserContext {
@@ -119,9 +128,65 @@ export class EquipmentCustodyService {
       'JOIN employees b ON b.id=l.borrower_employee_id AND b.company_id=l.company_id ' +
       'WHERE l.company_id=$1::uuid AND l.project_id=$2::uuid ' +
       (equipmentId ? 'AND l.equipment_id=$3::uuid ' : '') +
-      'ORDER BY l.issued_on DESC, l.created_at DESC LIMIT 100',
+      // An unreturned loan must not drop off the end behind newer, returned ones.
+      'ORDER BY (l.returned_on IS NULL) DESC, l.issued_on DESC, l.created_at DESC LIMIT 100',
       ...(equipmentId ? [auth.companyId, projectId, equipmentId] : [auth.companyId, projectId]),
     );
+  }
+
+  /**
+   * PM15: the tools behind the work queue's "due today" and "overdue" counts.
+   * Same rules as those counts: active Projects in scope, Thailand date, not yet
+   * returned. Totals cover the chosen Project scope, not only the page shown.
+   */
+  async open(supplied: AuthenticatedUserContext, filter: EquipmentCustodyOpenFilter, at = new Date()) {
+    const actor = snapshotActor(supplied);
+    const today = custodyThailandDay(at);
+    return this.prisma.$transaction(async tx => {
+      const auth = await this.authorize(actor, 'equipment.custody.view', tx);
+      if (filter.projectId) await this.access.assertAccess(auth, filter.projectId, tx);
+      const scope = await this.access.scopeWhere(auth, tx);
+      const projects = await tx.project.findMany({
+        where: { AND: [scope, { companyId: auth.companyId, isActive: true },
+          ...(filter.projectId ? [{ id: filter.projectId }] : [])] },
+        select: { id: true },
+      });
+      const base = { asOfThailandDate: today.toISOString().slice(0, 10),
+        page: filter.page, pageSize: OPEN_PAGE_SIZE };
+      if (!projects.length) {
+        return { ...base, totals: { open: 0, dueToday: 0, overdue: 0 }, matching: 0, loans: [] };
+      }
+      const from = Prisma.sql`
+        FROM equipment_custody_loans l
+        WHERE l.company_id = ${auth.companyId}::uuid AND l.returned_on IS NULL
+          AND l.project_id IN (${Prisma.join(projects.map(p => Prisma.sql`${p.id}::uuid`))})`;
+      const counted = await tx.$queryRaw<{ open: number; dueToday: number; overdue: number }[]>(Prisma.sql`
+        SELECT COUNT(*)::int AS open,
+          COUNT(*) FILTER (WHERE l.due_on = ${today}::date)::int AS "dueToday",
+          COUNT(*) FILTER (WHERE l.due_on < ${today}::date)::int AS overdue ${from}`);
+      const totals = counted[0] ?? { open: 0, dueToday: 0, overdue: 0 };
+      const state = filter.state === 'OVERDUE' ? Prisma.sql`AND l.due_on < ${today}::date`
+        : filter.state === 'DUE_TODAY' ? Prisma.sql`AND l.due_on = ${today}::date` : Prisma.empty;
+      const rows = await tx.$queryRaw<OpenLoanRow[]>(Prisma.sql`
+        SELECT o.id, o.equipment_id AS "equipmentId", e.equipment_code AS "equipmentCode",
+          e.equipment_name AS "equipmentName", o.project_id AS "projectId",
+          p.project_code AS "projectCode", p.project_name AS "projectName",
+          b.employee_name AS "borrowerName", o.site_label AS "siteLabel",
+          o.issued_on AS "issuedOn", o.due_on AS "dueOn", o.condition_out AS "conditionOut"
+        FROM (SELECT l.* ${from} ${state}) o
+        JOIN equipment e ON e.id = o.equipment_id AND e.company_id = o.company_id
+        JOIN projects p ON p.id = o.project_id AND p.company_id = o.company_id
+        JOIN employees b ON b.id = o.borrower_employee_id AND b.company_id = o.company_id
+        ORDER BY o.due_on, e.equipment_code, o.id
+        LIMIT ${OPEN_PAGE_SIZE} OFFSET ${(filter.page - 1) * OPEN_PAGE_SIZE}`);
+      return {
+        ...base, totals,
+        matching: filter.state === 'OVERDUE' ? totals.overdue
+          : filter.state === 'DUE_TODAY' ? totals.dueToday : totals.open,
+        loans: rows.map(row => ({ ...row,
+          daysOverdue: Math.max(0, Math.round((today.getTime() - row.dueOn.getTime()) / DAY_MS)) })),
+      };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   async checkout(context: Context, input: EquipmentCustodyIssue) {
