@@ -129,6 +129,7 @@ async function workspaceJourneys(){
    ...(sourceAllowed?[{...choice}]:[])]);
   if(/^\/hr\/companies\/[^/]+\/employees$/.test(p)&&method==='GET')
    return listFail?response(null,503):response({items:p.includes(company)?saved:[],nextCursor:null});
+  if(/^\/hr\/companies\/[^/]+\/deadlines$/.test(p)&&method==='GET')return response({today:'2026-01-01',canManage:true,due:[],later:[],missingEnd:[],people:[],closed:[]});
   check(p==='/hr/companies/'+company+'/employees'&&method==='POST','Unexpected workspace route '+method+' '+p);
   posts++;const body=JSON.parse(options.body);
   if(reply==='missing')return response(null,404);

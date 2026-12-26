@@ -848,7 +848,7 @@ const successorReviewBlobs = {
   'apps/web/src/role-ui/hr-workspace-policy.test.mjs': 'd929e5a0819d752a7ba770730a79c8692fbcf0d2',
   'apps/web/src/role-ui/role-workspace-i18n.ts': '7dd8a8ac95bd3a12e8e6c997ed8c7b391fda8d77',
   'apps/web/src/role-ui/role-workspace-shell.test.mjs': '2bb37ed7a0d4b069e31437f8f2afed471fb824c3',
-  'deploy/uat/hr-round4-registration-browser-fixture.tsx': '81bffe6c5a7a0d80a02cce05d074c01a9d03b46e',
+  'deploy/uat/hr-round4-registration-browser-fixture.tsx': '8c77af49398a7191d0586e3f4c4f2383f4c9b3ee',
   'deploy/uat/hr-round4-registration-browser.mjs': '486152114a9ae9b05e68e3c7b4e34a3126799b65',
   'apps/web/src/role-ui/acc08-close-source-regression.test.mjs': '89b708214bb6dd70546e0a149a14918bd2947832',
   'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
@@ -1276,6 +1276,8 @@ const successorReviewBlobs = {
   'apps/web/src/hr/MonthReport.tsx': 'b0e145090274795bf58e5d22f470b0146d7440bf',
   'apps/web/src/hr/hr-report-policy.ts': 'edee2ab58f0445b83c98b8e8f0f3b1684bf87e3f',
   'apps/web/src/role-ui/hr-report-policy.test.mjs': '7bb1a7d058dd8a075a6a8bb245b6c8bcdd6a54f1',
+  'deploy/uat/hr-round2-lifecycle-browser-fixture.tsx': 'cbed89be6fa397d2cc442a15e898078b37580079',
+  'deploy/uat/hr02-attendance-browser-fixture.tsx': 'bae1fc31617250c0e8ca4e677d5c38da0980f815',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
