@@ -5,7 +5,7 @@ import test from 'node:test';
 const hook=registerHooks({resolve:(specifier,context,next)=>next(/^\.\/payroll-[a-z]+$/.test(specifier)?specifier+'.ts':specifier,context)});
 const {known,languages,say}=await import('../payroll/payroll-words.ts'),policy=await import('../payroll/payroll-policy.ts'),compare=await import('../payroll/payroll-compare.ts');
 hook.deregister();
-const source=name=>readFileSync(new URL('../payroll/'+name,import.meta.url),'utf8'),screens=['PayrollWorkspace.tsx','PayrollCompare.tsx'];
+const source=name=>readFileSync(new URL('../payroll/'+name,import.meta.url),'utf8'),screens=['PayrollWorkspace.tsx','PayrollCompare.tsx','PayrollMonth.tsx'];
 test('every payroll text has a Thai and a Chinese version with the same values in it',()=>{
  const used=new Set();
  for(const name of [...screens,'payroll-policy.ts'])for(const m of source(name).matchAll(/(?<![\w.])t\((?:[^'"()]*\? )?(?:'([^']+)'|"([^"]+)")(?: : (?:[^'"()]*\? )?'([^']+)')?(?: : '([^']+)')?/g))for(const text of m.slice(1))if(text)used.add(text);

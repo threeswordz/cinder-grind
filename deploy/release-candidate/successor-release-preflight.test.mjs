@@ -1229,7 +1229,7 @@ const successorReviewBlobs = {
   'apps/web/src/hr/LeaveRequestWorkspace.tsx': '52845e4a1bfb6ee475145b5823a53bbf6107d471',
   'apps/web/src/hr/leave-balance-policy.ts': 'baac2f383234a9f9fc93ef5d5b0d4fd0cd1d5c14',
   'apps/web/src/hr/leave-request-policy.ts': 'ba737f08e0c347c5b1bf1b6f531e0e6b2a1ed481',
-  'apps/web/src/payroll/PayrollWorkspace.tsx': '876836fc090072bfd36cb83f227641063f7f21d5',
+  'apps/web/src/payroll/PayrollWorkspace.tsx': '1bd44cfe2f5b4f59b3d14b2bed92af5ab79c8fa5',
   'apps/web/src/payroll/Payslips.tsx': 'b1fbfbbbe6806ad219b87eab0dc25edf684b68eb',
   'apps/web/src/payroll/payroll-policy.ts': 'a84f6df210432c0866723e9ddb4ea0f46e2683f0',
   'apps/web/src/role-ui/bank-reconciliation-policy.test.mjs': 'd236b71cab98a155f097862838354e5ec2bbcdc9',
@@ -1293,9 +1293,12 @@ const successorReviewBlobs = {
   'apps/api/src/payroll/payroll-review.integration.spec.ts': 'e365a5a5e91b4ca01f13a3b774a9b9f89443b3f7',
   'apps/web/src/payroll/PayrollCompare.tsx': '4dbcdd48b67ac89dc285de4c3b39244f6a77356b',
   'apps/web/src/payroll/payroll-compare.ts': 'b1994c649664fa1d6574878ecf11fe0dcb391f01',
-  'apps/web/src/payroll/payroll-words.ts': '27b0565fafd8e492560293f37ce80304bbd2e4e3',
+  'apps/web/src/payroll/payroll-words.ts': '27d688dc2b15ee25069b24c75618addac27749bd',
   'apps/web/src/role-ui/payroll-compare.test.mjs': '1586201ca15960f94feb3bedbaae7ab8b7ed5f38',
-  'apps/web/src/role-ui/payroll-words.test.mjs': 'acc77c1e6d92079cda418e59726b7f6450d017d3',
+  'apps/web/src/role-ui/payroll-words.test.mjs': 'ed56631065576237d8e1eec2521c3b2c84161b1d',
+  'apps/web/src/payroll/PayrollMonth.tsx': '0d3e9d86c09aabfea1114e0a918900c3ab35ee3d',
+  'apps/web/src/payroll/payroll-month.ts': 'e65924d0a7a3fb56a29e9d7f63db54790107c97e',
+  'apps/web/src/role-ui/payroll-month.test.mjs': '4c7712388471ebd92ad8be6e554770737eec122f',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

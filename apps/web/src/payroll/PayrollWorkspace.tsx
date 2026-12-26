@@ -6,6 +6,7 @@ import { apiRequest } from '../api/client';
 import { requestKeys } from '../finance/payment-cheque-policy';
 import { Payslips, type SlipData } from './Payslips';
 import { PayrollCompare } from './PayrollCompare';
+import { PayrollMonth } from './PayrollMonth';
 import { languages, say, type Language, type Say } from './payroll-words';
 import { accountantCsv, actionLabel, amountText, approvedText, componentLabel, fundCsv, hoursCsv, hoursText, lineBody, lineForm, lineLabel, money, problemLabel, rateState, runSteps, stateLabel, timeLabel, transferCsv, withApproved, type ApprovedTime, type LineInput, type RunState, type SummaryData, fixBodies, fixForms, type FixForm, type LineForm, type PaidPeriod, paymentLabel, type PaymentState, type UnpaidPeriod } from './payroll-policy';
 
@@ -52,7 +53,7 @@ export function PayrollWorkspace({ user }: { user: User }) {
       {detail.isPending ? <CircularProgress size={20} aria-label={t('Loading period')} /> : null}{detail.isError ? <Alert severity="error">{message(detail.error, t)}</Alert> : null}
       {detail.data && !detail.isError ? <RunView key={runId + ':' + detail.data.data.version} run={detail.data.data} user={user} root={root} busy={busy || detail.isFetching} send={send} /> : null}</> : data ? <>
       <Stack {...row}>{[['runs', 'Pay periods'], ['rates', 'Pay rates'], ['settings', 'Accountant settings'], ['compare', 'Compare with current payroll']].map(([key, label]) => <Button key={key} variant={tab === key ? 'contained' : 'outlined'} onClick={() => setTab(key!)}>{t(label!)}</Button>)}</Stack>
-      {tab === 'runs' ? <Runs runs={data.runs} user={user} busy={busy} send={send} open={id => { post.reset(); setRunId(id); }} /> : null}
+      {tab === 'runs' ? <><Runs runs={data.runs} user={user} busy={busy} send={send} open={id => { post.reset(); setRunId(id); }} /><PayrollMonth key={companyId} runs={data.runs} root={root} language={language} /></> : null}
       {tab === 'rates' ? data.employees.map(item => <RateCard key={item.id + ':' + (item.profiles[0]?.version ?? 0) + (item.profiles[0]?.state ?? '')} employee={item} user={user} busy={busy} send={send} />) : null}
       {tab === 'settings' ? <Settings key={data.settings[0]?.id ?? 'none'} settings={data.settings} user={user} busy={busy} send={send} /> : null}
       {tab === 'compare' ? <PayrollCompare key={companyId} runs={data.runs} root={root} scope={[...scope, companyId]} language={language} /> : null}</> : overview.isPending ? <CircularProgress size={20} aria-label={t('Loading company payroll')} /> : null}
