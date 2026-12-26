@@ -1,0 +1,282 @@
+import {
+  ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+
+import { AuditService } from '../audit/audit.service';
+import { AuthenticatedUserContext } from '../auth/auth.types';
+import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
+import { DocumentsService } from '../documents/documents.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { ProjectAccessService } from '../projects/project-access.service';
+import {
+  replaySiteChange, siteChangeConflicted, SITE_CHANGE_ACTIONS, SITE_CHANGE_ENTITY, SITE_CHANGE_PREPARER,
+  STAGE_ROLE, type SiteChangeEvent, type SiteChangeEvidence, type SiteChangeInput, type SiteChangeState,
+} from './site-change-contract';
+
+type Context = { auth: AuthenticatedUserContext; correlationId?: string };
+type Tx = Prisma.TransactionClient;
+const REQUIRED = ['projects.project.view', 'documents.document.view'];
+const LIST_LIMIT = 500;
+const eventSelect = { id: true, entityId: true, action: true, actorUserId: true, occurredAt: true, newValues: true } as const;
+
+const conflict = (code: string, detail: string): never => { throw new ConflictException({ code, detail }); };
+const denied = (code: string, detail: string): never => { throw new ForbiddenException({ code, detail }); };
+const stale = () => conflict('SITE_CHANGE_STALE', 'This request changed. Refresh and check it again.');
+
+@Injectable()
+export class SiteChangeService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly access: ProjectAccessService,
+    private readonly documents: DocumentsService,
+    private readonly audit: AuditService,
+  ) {}
+
+  /** One Project: everything. No Project: only what waits for this person. */
+  list(request: AuthenticatedUserContext, projectId?: string) {
+    return this.run(request, async (tx, auth) => {
+      this.assertViewer(auth);
+      if (projectId) await this.access.assertAccess(auth, projectId, tx);
+      const projects = await tx.project.findMany({
+        where: projectId ? { id: projectId, companyId: auth.companyId }
+          : { AND: [await this.access.scopeWhere(auth, tx), { companyId: auth.companyId, isActive: true }] },
+        select: { id: true, projectCode: true, projectName: true, isActive: true },
+      });
+      const byId = new Map(projects.map((row) => [row.id, row]));
+      const roots = projects.length ? await tx.$queryRaw<{ id: string }[]>`
+        SELECT entity_id::text AS id FROM audit_logs
+        WHERE company_id = ${auth.companyId}::uuid AND entity_type = ${SITE_CHANGE_ENTITY}
+          AND action = 'SUBMIT' AND new_values->>'projectId' IN (${Prisma.join([...byId.keys()])})
+        ORDER BY occurred_at DESC, id DESC LIMIT ${LIST_LIMIT + 1}` : [];
+      const states = await this.states(tx, auth, roots.slice(0, LIST_LIMIT).map((row) => row.id));
+      const shown = states.filter((state) => projectId ||
+        this.canDecide(auth, state) || (state.status === 'RETURNED' && state.preparerIds.includes(auth.userId)));
+      const users = new Map((await tx.user.findMany({
+        where: {
+          companyId: auth.companyId,
+          id: { in: [...new Set(shown.flatMap((s) => [...s.preparerIds, ...s.decisions.map((d) => d.userId)]))] },
+        },
+        select: { id: true, displayName: true },
+      })).map((row) => [row.id, row.displayName]));
+      const files = await this.visibleFiles(tx, auth, shown);
+      return {
+        canSubmit: Boolean(projectId && byId.get(projectId)?.isActive && this.isPreparer(auth)),
+        truncated: roots.length > LIST_LIMIT,
+        requests: shown.map((state) => {
+          const { preparerIds: _preparers, versions, decisions, ...rest } = state;
+          const project = byId.get(state.projectId)!;
+          return {
+            ...rest,
+            project: { id: project.id, projectCode: project.projectCode, projectName: project.projectName },
+            versions: versions.map((row) => ({ version: row.version, at: row.at, by: users.get(row.userId) ?? null, content: row.content })),
+            decisions: decisions.map((row) => ({
+              version: row.version, stage: row.stage, decision: row.decision, note: row.note,
+              at: row.at, by: users.get(row.userId) ?? null,
+            })),
+            files: state.content.evidence.map((row) => ({ id: row.id, fileName: files.get(row.id) ?? null })),
+            canDecide: project.isActive && this.canDecide(auth, state),
+            canRevise: project.isActive && state.status === 'RETURNED' && this.isPreparer(auth),
+            canWithdraw: this.isPreparer(auth) && (state.status === 'PENDING' || state.status === 'RETURNED'),
+          };
+        }),
+      };
+    });
+  }
+
+  submit(context: Context, projectId: string, requestId: string, input: SiteChangeInput) {
+    return this.run(context.auth, async (tx, auth) => {
+      await this.assertPreparer(tx, auth, projectId);
+      await this.lock(tx, auth, requestId);
+      const events = await this.events(tx, auth, [requestId]);
+      const { documentIds, ...content } = input;
+      const evidence = await this.evidence(tx, auth, projectId, documentIds);
+      if (events.length) {
+        // The same person sending the same form again gets the first result.
+        const state = this.replay(requestId, events);
+        const first = state.versions[0]!;
+        if (state.projectId === projectId && first.userId === auth.userId &&
+          this.same(first.content, { ...content, evidence })) return this.receipt(state);
+        return conflict('SITE_CHANGE_REQUEST_REUSED', 'This request number is already used.');
+      }
+      return this.append({ ...context, auth }, tx, requestId, [], 'SUBMIT', { projectId, content: { ...content, evidence } });
+    });
+  }
+
+  revise(context: Context, id: string, expectedEventId: string, input: SiteChangeInput) {
+    return this.change(context, id, expectedEventId, async (tx, auth, state) => {
+      await this.assertPreparer(tx, auth, state.projectId);
+      if (state.status !== 'RETURNED') stale();
+      const { documentIds, ...content } = input;
+      return ['REVISE', { content: { ...content, evidence: await this.evidence(tx, auth, state.projectId, documentIds) } }];
+    });
+  }
+
+  withdraw(context: Context, id: string, expectedEventId: string, note: string) {
+    return this.change(context, id, expectedEventId, async (tx, auth, state) => {
+      await this.assertPreparer(tx, auth, state.projectId, false);
+      if (state.status !== 'PENDING' && state.status !== 'RETURNED') stale();
+      return ['WITHDRAW', { note }];
+    });
+  }
+
+  decide(context: Context, id: string, expectedEventId: string, decision: 'APPROVE' | 'RETURN', note: string | null) {
+    return this.change(context, id, expectedEventId, async (tx, auth, state) => {
+      if (state.status !== 'PENDING' || !state.stage) return stale();
+      if (!auth.roleCodes.includes(STAGE_ROLE[state.stage])) {
+        return denied('SITE_CHANGE_ROLE_REQUIRED', 'This request is waiting for a different role.');
+      }
+      if (siteChangeConflicted(state, auth.userId)) {
+        return denied('SITE_CHANGE_INDEPENDENT_REVIEW_REQUIRED', 'Someone who has not acted on this request must decide.');
+      }
+      await this.assertActiveProject(tx, auth, state.projectId);
+      // Decide on the same drawings and photos that were submitted.
+      // Returning stays possible when one has since been archived.
+      if (decision === 'APPROVE') {
+        const now = await this.evidence(tx, auth, state.projectId, state.content.evidence.map((row) => row.id));
+        if (!this.same(now, state.content.evidence)) {
+          return conflict('SITE_CHANGE_EVIDENCE_CHANGED', 'An attached document changed. Return the request instead.');
+        }
+      }
+      return ['DECIDE', { stage: state.stage, decision, note }];
+    });
+  }
+
+  private change(
+    context: Context, id: string, expectedEventId: string,
+    work: (tx: Tx, auth: AuthenticatedUserContext, state: SiteChangeState) => Promise<[string, Record<string, unknown>]>,
+  ) {
+    return this.run(context.auth, async (tx, auth) => {
+      this.assertViewer(auth);
+      await this.lock(tx, auth, id);
+      const events = await this.events(tx, auth, [id]);
+      if (!events.length) throw this.notFound();
+      const state = this.replay(id, events);
+      await this.access.assertAccess(auth, state.projectId, tx);
+      if (state.latestEventId !== expectedEventId) stale();
+      const [action, values] = await work(tx, auth, state);
+      return this.append({ ...context, auth }, tx, id, events, action, { projectId: state.projectId, ...values }, state.latestEventId);
+    });
+  }
+
+  private async append(
+    context: Context, tx: Tx, id: string, events: SiteChangeEvent[], action: string,
+    values: Record<string, unknown>, previousEventId: string | null = null,
+  ) {
+    await this.audit.record({
+      ...context, entityType: SITE_CHANGE_ENTITY, entityId: id, action, newValues: { ...values, previousEventId },
+    }, tx);
+    // Read back through the same rules every reader uses, or save nothing.
+    const saved = await this.events(tx, context.auth, [id]);
+    if (saved.length !== events.length + 1) stale();
+    return this.receipt(this.replay(id, saved));
+  }
+
+  private receipt(state: SiteChangeState) {
+    return {
+      id: state.id, projectId: state.projectId, latestEventId: state.latestEventId,
+      version: state.version, status: state.status, stage: state.stage,
+    };
+  }
+
+  private async run<T>(request: AuthenticatedUserContext, work: (tx: Tx, auth: AuthenticatedUserContext) => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await withXpAuthorityRead(this.prisma, request, ({ tx, auth }) => work(tx, auth));
+      } catch (error) {
+        const clash = error instanceof Prisma.PrismaClientKnownRequestError &&
+          (error.code === 'P2034' || (error.code === 'P2010' && ['40001', '40P01'].includes(String(error.meta?.code))));
+        if (!clash) throw error;
+        if (attempt === 3) return stale();
+      }
+    }
+  }
+
+  private lock(tx: Tx, auth: AuthenticatedUserContext, id: string) {
+    return tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'site-change:' + auth.companyId + ':' + id}, 0))`;
+  }
+
+  private events(tx: Tx, auth: AuthenticatedUserContext, ids: string[]) {
+    return tx.auditLog.findMany({
+      where: { companyId: auth.companyId, entityType: SITE_CHANGE_ENTITY, entityId: { in: ids }, action: { in: [...SITE_CHANGE_ACTIONS] } },
+      select: eventSelect,
+    });
+  }
+
+  private async states(tx: Tx, auth: AuthenticatedUserContext, ids: string[]) {
+    if (!ids.length) return [];
+    const grouped = new Map<string, SiteChangeEvent[]>(ids.map((id) => [id, []]));
+    for (const event of await this.events(tx, auth, ids)) grouped.get(event.entityId)!.push(event);
+    return ids.map((id) => this.replay(id, grouped.get(id)!));
+  }
+
+  private replay(id: string, events: readonly SiteChangeEvent[]) {
+    try { return replaySiteChange(id, events); }
+    catch { return conflict('SITE_CHANGE_HISTORY_INVALID', 'The saved history of this request is not valid.'); }
+  }
+
+  private same(left: unknown, right: unknown) {
+    const ordered = (value: unknown): unknown => Array.isArray(value) ? value.map(ordered)
+      : value && typeof value === 'object'
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1).map(([k, v]) => [k, ordered(v)])) : value;
+    return JSON.stringify(ordered(left)) === JSON.stringify(ordered(right));
+  }
+
+  private isPreparer(auth: AuthenticatedUserContext) { return auth.roleCodes.includes(SITE_CHANGE_PREPARER); }
+
+  private canDecide(auth: AuthenticatedUserContext, state: SiteChangeState) {
+    return state.status === 'PENDING' && state.stage !== null &&
+      auth.roleCodes.includes(STAGE_ROLE[state.stage]) && !siteChangeConflicted(state, auth.userId);
+  }
+
+  // Requests hold prices, so site roles without a part in the workflow cannot read them.
+  private assertViewer(auth: AuthenticatedUserContext) {
+    if (!REQUIRED.every((code) => auth.permissions.includes(code)) ||
+      ![SITE_CHANGE_PREPARER, ...Object.values(STAGE_ROLE)].some((role) => auth.roleCodes.includes(role))) {
+      denied('SITE_CHANGE_VIEW_DENIED', 'You do not have access to change requests.');
+    }
+  }
+
+  private async assertPreparer(tx: Tx, auth: AuthenticatedUserContext, projectId: string, mustBeActive = true) {
+    this.assertViewer(auth);
+    if (!this.isPreparer(auth)) denied('SITE_CHANGE_MANAGER_REQUIRED', 'Only the Project Manager can prepare a change request.');
+    await this.access.assertAccess(auth, projectId, tx);
+    if (mustBeActive) await this.assertActiveProject(tx, auth, projectId);
+  }
+
+  private async assertActiveProject(tx: Tx, auth: AuthenticatedUserContext, projectId: string) {
+    const project = await tx.project.findFirst({ where: { id: projectId, companyId: auth.companyId, isActive: true }, select: { id: true } });
+    if (!project) conflict('SITE_CHANGE_PROJECT_ARCHIVED', 'An archived Project cannot take this action.');
+  }
+
+  private documentRows(tx: Tx, auth: AuthenticatedUserContext, projectIds: string[], ids: string[]) {
+    return tx.document.findMany({
+      where: { id: { in: ids }, companyId: auth.companyId, isActive: true, links: { some: { entityType: 'PROJECT', entityId: { in: projectIds } } } },
+      select: { id: true, fileName: true, checksum: true, links: { select: { entityType: true, entityId: true } } },
+    });
+  }
+
+  private async evidence(tx: Tx, auth: AuthenticatedUserContext, projectId: string, ids: string[]): Promise<SiteChangeEvidence[]> {
+    const rows = await this.documents.filterSourceDocuments(auth, projectId, await this.documentRows(tx, auth, [projectId], ids), tx);
+    if (rows.length !== ids.length || rows.some((row) => !row.checksum)) {
+      throw new UnprocessableEntityException({
+        code: 'SITE_CHANGE_DOCUMENT_UNAVAILABLE', detail: 'Choose current documents of this Project that you can open.',
+      });
+    }
+    return rows.map((row) => ({ id: row.id, checksum: row.checksum! })).sort((a, b) => a.id < b.id ? -1 : 1);
+  }
+
+  private async visibleFiles(tx: Tx, auth: AuthenticatedUserContext, states: SiteChangeState[]) {
+    const names = new Map<string, string>();
+    for (const projectId of new Set(states.map((state) => state.projectId))) {
+      const ids = states.filter((state) => state.projectId === projectId).flatMap((state) => state.content.evidence.map((row) => row.id));
+      const rows = await this.documentRows(tx, auth, [projectId], [...new Set(ids)]);
+      for (const row of await this.documents.filterSourceDocuments(auth, projectId, rows, tx)) names.set(row.id, row.fileName);
+    }
+    return names;
+  }
+
+  private notFound() {
+    return new NotFoundException({ code: 'SITE_CHANGE_NOT_FOUND', detail: 'Change request not found.' });
+  }
+}

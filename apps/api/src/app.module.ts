@@ -22,6 +22,7 @@ import { ProjectsModule } from './projects/projects.module';
 import { ProcurementModule } from './procurement/procurement.module';
 import { ReportingModule } from './reporting/reporting.module';
 import { SchedulingModule } from './scheduling/scheduling.module';
+import { SiteChangesModule } from './site-changes/site-changes.module';
 import { SiteExecutionModule } from './site-execution/site-execution.module';
 import { SubcontractsModule } from './subcontracts/subcontracts.module';
 import { WbsModule } from './wbs/wbs.module';
@@ -35,6 +36,7 @@ import { WbsModule } from './wbs/wbs.module';
     ProcurementModule,
     WbsModule,
     SchedulingModule,
+    SiteChangesModule,
     SiteExecutionModule,
     EquipmentModule,
     FinanceModule,
