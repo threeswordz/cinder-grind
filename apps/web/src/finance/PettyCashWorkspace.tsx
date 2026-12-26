@@ -12,7 +12,7 @@ import { actionLabel, emptyStep, fundLabel, isMoney, kindLabel, requestActions, 
 type Person = { id: string; displayName: string };
 type Project = { id: string; projectCode: string; projectName: string };
 type Fund = { id: string; kind: FundKind; projectId: string | null; custodianUserId: string; limitAmount: string | null; balance: string; project: Project | null;
-  custodian: Person; isCustodian: boolean };
+  custodian: Person; isCustodian: boolean; version: number };
 type FundItem = Fund & { openRequests: number; waitingApproval: number };
 type Evidence = { kind: string; documentId: string; fileName: string };
 type Request = {
@@ -23,7 +23,8 @@ type Request = {
   coveredExpenses: Array<{ id: string; description: string; settledAmount: string; settledOn: string; recipientName: string; receiptMissingReason: string | null }>;
   events: Array<{ id: string; action: string; state: string; note: string | null; evidence: Evidence[]; cashDelta: string; balanceAfter: string; recordedAt: string; actor: Person }>;
 };
-type Detail = Fund & { receiptsAwaitingTopUp: { count: number; amount: string }; requests: Request[]; projects: Project[];
+type Detail = Fund & { receiptsAwaitingTopUp: { count: number; amount: string }; requests: Request[]; projects: Project[]; holdsMainFund: boolean;
+  handovers: Array<{ id: string; note: string | null; recordedAt: string; actor: Person; evidence: Array<{ from: string; to: string }> }>;
   handedToOtherFunds: { amount: string; transfers: Array<{ id: string; cashDelta: string; transferRequest: { settledOn: string; fund: { kind: FundKind; project: Project | null; custodian: Person } } }> } | null };
 type Props = { user: { id: string; companyId: string; permissions: string[] } };
 type Send = (to: string, body: Record<string, unknown>) => void;
@@ -65,8 +66,10 @@ export function PettyCashWorkspace({ user }: Props) {
         <Typography fontWeight={600}>Cash in hand {thb(fund.balance)}</Typography>
         <Typography>{fund.limitAmount ? 'Limit ' + thb(fund.limitAmount) : 'No approved limit yet, so this fund cannot be used.'}</Typography>
         <Typography>Receipts not yet topped up: {fund.receiptsAwaitingTopUp.count} ({thb(fund.receiptsAwaitingTopUp.amount)})</Typography>
-        {fund.handedToOtherFunds ? <Typography>Handed to other funds since the last top-up: {thb(fund.handedToOtherFunds.amount)}</Typography> : null}
-        {fund.handedToOtherFunds?.transfers.map(({ id, cashDelta, transferRequest: to }) => <Typography key={id} variant="body2">{to.settledOn.slice(0, 10)} · {thb(cashDelta.replace('-', ''))} to {to.fund.custodian.displayName} ({fundLabel[to.fund.kind]}{to.fund.project ? ' · ' + to.fund.project.projectCode : ''})</Typography>)}
+        {fund.handedToOtherFunds ? <Typography>Handed to other funds since the last top-up, less returns: {thb(fund.handedToOtherFunds.amount)}</Typography> : null}
+        {fund.handedToOtherFunds?.transfers.map(({ id, cashDelta, transferRequest: to }) => <Typography key={id} variant="body2">{to.settledOn.slice(0, 10)} · {thb(cashDelta.replace('-', ''))} {cashDelta.startsWith('-') ? 'to' : 'returned by'} {to.fund.custodian.displayName} ({fundLabel[to.fund.kind]}{to.fund.project ? ' · ' + to.fund.project.projectCode : ''})</Typography>)}
+        {fund.handovers.map(item => <Typography key={item.id} variant="body2">{new Date(item.recordedAt).toLocaleDateString()} · holder changed from {item.evidence[0]?.from} to {item.evidence[0]?.to} by {item.actor.displayName}: {item.note}</Typography>)}
+        {user.permissions.includes('finance.petty_cash.approve') ? <ChangeHolder key={fund.id + ':' + fund.version} fund={fund} scope={scope} busy={busy} send={submit} /> : null}
       </Stack></CardContent></Card>
       <NewRequest key={fund.id + ':' + fund.requests.length} fund={fund} user={user} busy={busy} send={submit} />
       <Typography variant="h6" component="h2">Requests</Typography>
@@ -90,6 +93,7 @@ function NewRequest({ fund, user, busy, send }: { fund: Detail; user: Props['use
     </TextField>
     {chosen ? <>
       {chosen === 'TOP_UP' ? <Alert severity="info">{fund.receiptsAwaitingTopUp.count} paid claims ({thb(fund.receiptsAwaitingTopUp.amount)}) will support this top-up. It cannot take the fund above its limit.</Alert> : null}
+      {chosen === 'RETURN' ? <Alert severity="info">The fund balance changes when the main fund holder confirms receiving the cash.</Alert> : null}
       <TextField required label={chosen === 'LIMIT' ? 'New limit (THB)' : 'Amount (THB)'} value={amount} disabled={busy} slotProps={{ htmlInput: { inputMode: 'decimal' } }} onChange={event => setAmount(event.target.value.trim())} />
       {chosen === 'EXPENSE' ? <TextField select required label="Project" value={projectId} disabled={busy || fund.projectId !== null} onChange={event => { setProjectId(event.target.value); setFile(''); }}>
         {fund.kind === 'MAIN' ? <MenuItem value={noProject}>No project (office cost)</MenuItem> : null}
@@ -124,7 +128,7 @@ function RequestCard({ row, fund, user, busy, send }: { row: Request; fund: Deta
     </Stack>
     <Typography sx={{ overflowWrap: 'anywhere' }}>{row.description}</Typography>
     <Typography variant="body2">Requested by {row.requestedBy.displayName}{row.project ? ' · ' + projectName(row.project) : row.kind === 'EXPENSE' ? ' · office cost, no project' : ''}</Typography>
-    {row.settledAmount ? <Typography variant="body2">{row.state === 'PAID' ? 'Paid ' : 'Received '}{thb(row.settledAmount)} on {row.settledOn?.slice(0, 10)}{row.recipientName ? ' to ' + row.recipientName : ''}</Typography> : null}
+    {row.settledAmount ? <Typography variant="body2">{row.state === 'PAID' ? 'Paid ' : row.kind === 'RETURN' ? 'Returned ' : 'Received '}{thb(row.settledAmount)} on {row.settledOn?.slice(0, 10)}{row.recipientName ? ' to ' + row.recipientName : ''}</Typography> : null}
     {row.receiptMissingReason ? <Typography variant="body2">No receipt: {row.receiptMissingReason}</Typography> : null}
     {row.closeReason ? <Typography variant="body2">Reason: {row.closeReason}</Typography> : null}
     {row.coveredExpenses.map(item => <Typography key={item.id} variant="body2">Supported by: {item.description} · {thb(item.settledAmount)} · {item.recipientName}{item.receiptMissingReason ? ' · no receipt' : ''}</Typography>)}
@@ -152,6 +156,20 @@ function RequestCard({ row, fund, user, busy, send }: { row: Request; fund: Deta
         onClick={() => { if (body && window.confirm(actionLabel[chosen] + ': ' + kindLabel[row.kind].toLowerCase() + ' of ' + thb(chosen === 'pay' ? form.amount : row.amount) + '?')) send('/requests/' + row.id + '/' + chosen, body); }}>{actionLabel[chosen]}</Button> : null}
     </> : null}
   </Stack></CardContent></Card>;
+}
+
+function ChangeHolder({ fund, scope, busy, send }: { fund: Detail; scope: string[]; busy: boolean; send: Send }) {
+  const [open, setOpen] = useState(false), [custodian, setCustodian] = useState(''), [reason, setReason] = useState(''), query = fund.projectId ? '?projectId=' + fund.projectId : '';
+  const options = useQuery({ queryKey: [...scope, 'custodians', query], enabled: open, queryFn: () => apiRequest<{ data: { custodians: Person[] } }>(root + '/custodians' + query, { cache: 'no-store' }) });
+  const people = (options.data?.data.custodians ?? []).filter(row => row.id !== fund.custodianUserId), next = people.find(row => row.id === custodian);
+  if (!open) return <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>Change holder</Button>;
+  if (/[1-9]/.test(fund.balance)) return <Alert severity="info">{fund.kind === 'MAIN' ? 'The main fund must be empty before it changes hands.' : 'The holder must return the remaining cash to the main fund before the fund changes hands.'}</Alert>;
+  return <Stack spacing={1.5}>
+    {options.isError ? <Alert severity="error">{message(options.error)}</Alert> : null}
+    <TextField select required label="New holder" value={next ? custodian : ''} disabled={busy || options.isFetching} onChange={event => setCustodian(event.target.value)}>{people.map(row => <MenuItem key={row.id} value={row.id}>{row.displayName}</MenuItem>)}</TextField>
+    <TextField required multiline label="Reason for the change" value={reason} disabled={busy} onChange={event => setReason(event.target.value)} />
+    <Button variant="contained" sx={{ alignSelf: 'flex-start' }} disabled={busy || !next || !reason.trim()} onClick={() => { if (window.confirm('Make ' + next!.displayName + ' the holder of this fund?')) send('/funds/' + fund.id + '/custodian', { expectedVersion: fund.version, custodianUserId: custodian, reason: reason.trim() }); }}>Confirm new holder</Button>
+  </Stack>;
 }
 
 function OpenFund({ scope, busy, send }: { scope: string[]; busy: boolean; send: Send }) {

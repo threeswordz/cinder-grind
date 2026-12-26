@@ -12,7 +12,7 @@ import { checksumUploadedDocumentFile, cleanupUploadedDocumentFile } from '../do
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { chequeInvalid as invalid, chequeToday } from './payment-cheque-contract';
-import { pettyCashActions, type CommandInput, type FundInput, type PettyCashAction, type PettyCashEvidence, type RequestInput } from './petty-cash-contract';
+import { pettyCashActions, type CommandInput, type FundInput, type HandoverInput, type PettyCashAction, type PettyCashEvidence, type RequestInput } from './petty-cash-contract';
 
 type Tx = Prisma.TransactionClient;
 type Auth = AuthenticatedUserContext;
@@ -95,7 +95,9 @@ export class PettyCashService {
     return this.within(auth, [], async (tx, live) => {
       const fund = await this.fund(tx, live, fundId), scope = await this.access.scopeWhere(live, tx);
       const receipts = await tx.pettyCashRequest.aggregate({ where: { fundId, state: 'PAID', topUpId: null }, _sum: { settledAmount: true }, _count: true });
-      return { ...fund, isCustodian: fund.custodianUserId === live.userId, handedToOtherFunds: await this.handedOver(tx, fund),
+      const main = await tx.pettyCashFund.findFirst({ where: { companyId: live.companyId, kind: 'MAIN' }, select: { custodianUserId: true } });
+      const handovers = await tx.pettyCashEvent.findMany({ where: { fundId, action: 'HANDOVER' }, orderBy: { fundVersion: 'desc' }, select: { id: true, note: true, recordedAt: true, actor: person, evidence: true } });
+      return { ...fund, isCustodian: fund.custodianUserId === live.userId, holdsMainFund: main?.custodianUserId === live.userId, handovers, handedToOtherFunds: await this.handedOver(tx, fund),
         receiptsAwaitingTopUp: { count: receipts._count, amount: receipts._sum.settledAmount ?? new Prisma.Decimal(0) },
         requests: await tx.pettyCashRequest.findMany({ where: { fundId }, include: requestInclude, orderBy: { createdAt: 'desc' }, take: 200 }),
         projects: await tx.project.findMany({ where: fund.projectId ? { AND: [scope, { id: fund.projectId }] } : scope, ...project, orderBy: { projectCode: 'asc' } }) };
@@ -157,6 +159,10 @@ export class PettyCashService {
         else if (input.evidence.length) invalid('evidence', 'Send the claim first, then add its documents.');
       }
       if (input.kind === 'TOP_UP') this.withinLimit(fund, input.amount);
+      if (input.kind === 'RETURN') {
+        if (fund.kind === 'MAIN') return conflict('PETTY_CASH_RETURN_INVALID', 'Only a field or site fund returns cash to the main fund.');
+        if (input.amount.gt(fund.balance)) return conflict('PETTY_CASH_INSUFFICIENT', 'The fund does not hold this much cash.');
+      }
       const evidence = await this.evidence(tx, auth, { projectId: input.projectId, requestId: null }, input.evidence);
       const row = await tx.pettyCashRequest.create({ data: { companyId: auth.companyId, fundId, kind: input.kind, projectId: input.projectId, amount: input.amount,
         description: input.description, needsReview: input.kind === 'EXPENSE' && fund.kind === 'SITE' && !has(auth, code.review), requestedByUserId: auth.userId } });
@@ -173,14 +179,15 @@ export class PettyCashService {
       if (prior) return this.request(tx, prior.requestId!);
       const found = await tx.pettyCashRequest.findFirst({ where: { id, companyId: auth.companyId }, select: { fundId: true } });
       if (!found) return missing();
-      const fund = await this.lock(tx, auth, found.fundId), current = await this.request(tx, id);
+      const fund = await this.lock(tx, auth, found.fundId), current = await this.request(tx, id), returning = current.kind === 'RETURN';
       if (current.projectId) await this.access.assertAccess(auth, current.projectId, tx);
       if (current.version !== input.expectedVersion || !(rule.from as readonly string[]).includes(current.state) ||
-          action === 'REVIEW' && !current.needsReview || action === 'PAY' && current.kind !== 'EXPENSE' || action === 'RECEIVE' && current.kind !== 'TOP_UP' ||
+          action === 'REVIEW' && !current.needsReview || action === 'APPROVE' && returning || action === 'RECEIVE' && current.state !== (returning ? 'SUBMITTED' : 'APPROVED') || action === 'PAY' && current.kind !== 'EXPENSE' || action === 'RECEIVE' && current.kind !== 'TOP_UP' && !returning ||
           action === 'CANCEL' && current.kind === 'LIMIT' && current.state === 'APPROVED') {
         return conflict('PETTY_CASH_STALE', 'This request has changed or does not take this step. Reload and review it.');
       }
-      this.authorize(auth, fund, current, action);
+      if (returning && action === 'RECEIVE') await this.mainHolder(tx, auth, current);
+      else this.authorize(auth, fund, current, action);
       const now = new Date();
       let delta = new Prisma.Decimal(0), evidence: Prisma.InputJsonArray = [];
       const data: Prisma.PettyCashRequestUncheckedUpdateInput = { state: rule.to, version: { increment: 1 } };
@@ -189,7 +196,7 @@ export class PettyCashService {
       if (action === 'APPROVE') Object.assign(data, { approvedByUserId: auth.userId, approvedAt: now });
       if (current.kind === 'TOP_UP' && (action === 'APPROVE' || action === 'RECEIVE')) this.withinLimit(fund, current.amount);
       if (action === 'PAY' || action === 'RECEIVE') {
-        if (input.date!.toISOString().slice(0, 10) < chequeToday(current.approvedAt!)) invalid('date', 'Cannot be before the approval date.');
+        if (input.date!.toISOString().slice(0, 10) < chequeToday(current.approvedAt ?? current.createdAt)) invalid('date', returning ? 'Cannot be before the request date.' : 'Cannot be before the approval date.');
         const amount = input.amount ?? current.amount;
         if (action === 'PAY') {
           if (amount.gt(current.amount)) invalid('amount', 'Cannot be more than the approved amount.');
@@ -197,7 +204,11 @@ export class PettyCashService {
           evidence = await this.evidence(tx, auth, { projectId: current.projectId, requestId: id }, input.evidence);
           Object.assign(data, { recipientName: input.recipientName, receiptMissingReason: input.receiptMissingReason });
         }
-        delta = action === 'PAY' ? amount.negated() : amount;
+        if (returning) {
+          if (amount.gt(fund.balance)) return conflict('PETTY_CASH_INSUFFICIENT', 'The fund no longer holds this much cash. Reject this return and ask for a new one.');
+          Object.assign(data, { approvedByUserId: auth.userId, approvedAt: now });
+        }
+        delta = action === 'PAY' || returning ? amount.negated() : amount;
         Object.assign(data, { settledAmount: amount, settledOn: input.date });
       }
       const row = await tx.pettyCashRequest.update({ where: { id }, data });
@@ -209,13 +220,44 @@ export class PettyCashService {
     });
   }
 
+  private async mainHolder(tx: Tx, auth: Auth, row: Row) {
+    if (row.requestedByUserId === auth.userId) denied('PETTY_CASH_SELF_APPROVAL', 'Someone else must confirm cash that you return.');
+    if (!await tx.pettyCashFund.count({ where: { companyId: auth.companyId, kind: 'MAIN', custodianUserId: auth.userId } })) denied('PETTY_CASH_CUSTODIAN_ONLY', 'Only the person holding the main fund can confirm returned cash.');
+  }
+  /** An empty fund with nothing open gets a new holder; the cash itself always goes back through the main fund. */
+  async handover(context: Context, fundId: string, input: HandoverInput) {
+    const bodyDigest = digest(['HANDOVER', fundId, input]);
+    return this.within(context.auth, [code.approve], async (tx, auth) => {
+      const prior = await this.replayed(tx, auth, input.requestKey, bodyDigest);
+      if (prior) return this.fund(tx, auth, prior.fundId);
+      const fund = await this.lock(tx, auth, fundId);
+      if (fund.projectId) await this.access.assertAccess(auth, fund.projectId, tx);
+      if (fund.version !== input.expectedVersion) return conflict('PETTY_CASH_STALE', 'This fund has changed. Reload and review it.');
+      if (fund.custodianUserId === input.custodianUserId) invalid('custodianUserId', 'Choose a different person.');
+      if (!await tx.user.findFirst({ where: { AND: [this.eligible(auth, fund.projectId), { id: input.custodianUserId }] }, select: { id: true } })) {
+        invalid('custodianUserId', 'Choose an active employee. A site fund holder must be assigned to that project.');
+      }
+      if (!fund.balance.isZero()) return conflict('PETTY_CASH_HANDOVER_CASH', 'The fund must be empty before it changes hands. It still holds THB ' + fund.balance.toFixed(2) + '.');
+      if (await tx.pettyCashRequest.count({ where: { fundId, state: { in: ['SUBMITTED', 'REVIEWED', 'APPROVED'] }, NOT: { kind: 'LIMIT', state: 'APPROVED' } } })) {
+        return conflict('PETTY_CASH_HANDOVER_OPEN', 'Finish or close every open request of this fund first.');
+      }
+      const next = await tx.pettyCashFund.update({ where: { id: fundId }, data: { custodianUserId: input.custodianUserId, version: { increment: 1 } }, include: fundInclude });
+      await this.record(tx, { ...context, auth }, next, null, 'HANDOVER', input.requestKey, bodyDigest, new Prisma.Decimal(0), input.reason,
+        [{ kind: 'HOLDER', fromUserId: fund.custodian.id, from: fund.custodian.displayName, toUserId: next.custodian.id, to: next.custodian.displayName }]);
+      return next;
+    });
+  }
+
   // Owner decision 26 December 2026: other funds are topped up from the main fund. The other fund is always locked first.
-  private async supply(tx: Tx, context: Context, row: { id: string; amount: Prisma.Decimal }, bodyDigest: string) {
+  private async supply(tx: Tx, context: Context, row: { id: string; kind: string; amount: Prisma.Decimal }, bodyDigest: string) {
     await tx.$queryRaw`SELECT id FROM petty_cash_funds WHERE company_id=${context.auth.companyId}::uuid AND kind='MAIN' FOR UPDATE`;
     const main = await tx.pettyCashFund.findFirst({ where: { companyId: context.auth.companyId, kind: 'MAIN' } });
-    if (!main || main.balance.lt(row.amount)) return conflict('PETTY_CASH_MAIN_INSUFFICIENT', 'The main fund does not hold enough cash for this top-up.');
-    const next = await tx.pettyCashFund.update({ where: { id: main.id }, data: { version: { increment: 1 }, balance: { decrement: row.amount } } });
-    await this.record(tx, context, next, null, 'TRANSFER', randomUUID(), bodyDigest, row.amount.negated(), null, [], row.id);
+    const change = row.kind === 'RETURN' ? row.amount : row.amount.negated();
+    if (row.kind === 'RETURN') {
+      if (!main || main.balance.plus(change).gt(main.limitAmount ?? 0)) return conflict('PETTY_CASH_LIMIT_EXCEEDED', 'This would take the main fund above its limit. Raise the limit or return less.');
+    } else if (!main || main.balance.lt(row.amount)) return conflict('PETTY_CASH_MAIN_INSUFFICIENT', 'The main fund does not hold enough cash for this top-up.');
+    const next = await tx.pettyCashFund.update({ where: { id: main.id }, data: { version: { increment: 1 }, balance: { increment: change } } });
+    await this.record(tx, context, next, null, 'TRANSFER', randomUUID(), bodyDigest, change, null, [], row.id);
   }
 
   // Receipts for a main-fund claim without a project stay outside every general document screen.

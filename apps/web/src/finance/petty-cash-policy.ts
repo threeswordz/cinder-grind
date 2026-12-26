@@ -1,25 +1,26 @@
 export type FundKind = 'MAIN' | 'FIELD' | 'SITE';
-export type RequestKind = 'LIMIT' | 'EXPENSE' | 'TOP_UP';
+export type RequestKind = 'LIMIT' | 'EXPENSE' | 'TOP_UP' | 'RETURN';
 export type RequestState = 'SUBMITTED' | 'REVIEWED' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'PAID' | 'RECEIVED';
 export type PettyCashAction = 'review' | 'approve' | 'reject' | 'cancel' | 'pay' | 'receive';
 export const fundLabel: Readonly<Record<FundKind, string>> = { MAIN: 'Main fund', FIELD: 'Field-central fund', SITE: 'Site fund' };
-export const kindLabel: Readonly<Record<RequestKind, string>> = { LIMIT: 'Limit change', EXPENSE: 'Expense claim', TOP_UP: 'Top-up' };
+export const kindLabel: Readonly<Record<RequestKind, string>> = { LIMIT: 'Limit change', EXPENSE: 'Expense claim', TOP_UP: 'Top-up', RETURN: 'Return to main fund' };
 export const actionLabel: Readonly<Record<PettyCashAction, string>> = { review: 'Confirm review', approve: 'Approve', reject: 'Reject', cancel: 'Cancel request',
   pay: 'Record payment', receive: 'Record cash received' };
 export type Actor = { userId: string; permissions: readonly string[] };
-export type FundFacts = { kind: FundKind; custodianUserId: string; limitAmount: string | null };
+export type FundFacts = { kind: FundKind; custodianUserId: string; limitAmount: string | null; balance: string; holdsMainFund: boolean };
 export type RequestFacts = { kind: RequestKind; state: RequestState; needsReview: boolean; requestedBy: { id: string }; reviewedBy: { id: string } | null };
 const can = (actor: Actor, name: string) => actor.permissions.includes('finance.petty_cash.view') && actor.permissions.includes('finance.petty_cash.' + name);
 
 export function stateLabel(row: Pick<RequestFacts, 'kind' | 'state' | 'needsReview'>): string {
+  if (row.state === 'SUBMITTED' && row.kind === 'RETURN') return 'Waiting for the main fund to confirm the cash';
   if (row.state === 'SUBMITTED') return row.needsReview ? 'Waiting for project manager review' : 'Waiting for approval';
   if (row.state === 'APPROVED') return row.kind === 'EXPENSE' ? 'Approved, waiting for payment' : row.kind === 'TOP_UP' ? 'Approved, waiting for cash' : 'Approved';
-  return { REVIEWED: 'Reviewed, waiting for approval', REJECTED: 'Rejected', CANCELLED: 'Cancelled', PAID: 'Paid', RECEIVED: 'Cash received' }[row.state];
+  return { REVIEWED: 'Reviewed, waiting for approval', REJECTED: 'Rejected', CANCELLED: 'Cancelled', PAID: 'Paid', RECEIVED: row.kind === 'RETURN' ? 'Returned to main fund' : 'Cash received' }[row.state];
 }
 // Display only; the server applies the same route again.
 export function requestKinds(fund: FundFacts, actor: Actor): RequestKind[] {
   const custodian = fund.custodianUserId === actor.userId && can(actor, 'request'), kinds: RequestKind[] = [];
-  if (custodian && fund.limitAmount !== null) kinds.push('EXPENSE', 'TOP_UP');
+  if (custodian && fund.limitAmount !== null) kinds.push('EXPENSE', 'TOP_UP', ...(fund.kind !== 'MAIN' && /[1-9]/.test(fund.balance) ? ['RETURN' as const] : []));
   if (fund.kind === 'SITE' ? can(actor, 'review') : custodian) kinds.push('LIMIT');
   return kinds;
 }
@@ -27,7 +28,8 @@ export function requestActions(fund: FundFacts, row: RequestFacts, actor: Actor)
   const own = row.requestedBy.id === actor.userId, custodian = fund.custodianUserId === actor.userId, actions: PettyCashAction[] = [];
   const waiting = row.state === 'SUBMITTED' || row.state === 'REVIEWED', review = row.state === 'SUBMITTED' && row.needsReview;
   if (review && !own && can(actor, 'review')) actions.push('review');
-  if (waiting && !review && can(actor, 'approve') && (!own || fund.kind === 'MAIN' && custodian) && row.reviewedBy?.id !== actor.userId) actions.push('approve');
+  if (row.kind === 'RETURN' && row.state === 'SUBMITTED' && !own && fund.holdsMainFund && can(actor, 'request')) actions.push('receive');
+  if (waiting && !review && row.kind !== 'RETURN' && can(actor, 'approve') && (!own || fund.kind === 'MAIN' && custodian) && row.reviewedBy?.id !== actor.userId) actions.push('approve');
   if (row.state === 'APPROVED' && custodian && can(actor, 'request')) {
     if (row.kind === 'EXPENSE') actions.push('pay');
     if (row.kind === 'TOP_UP') actions.push('receive');

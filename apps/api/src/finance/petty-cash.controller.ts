@@ -10,7 +10,7 @@ import { RequirePermissions } from '../authorization/permissions.decorator';
 import type { UploadedDocumentFile } from '../documents/document-policy.service';
 import { DocumentUploadCleanupInterceptor, documentUploadLimits, documentUploadStorage } from '../documents/document-upload-storage';
 import { financeObject, financeUuid } from './finance-validation';
-import { commandInput, fundInput, pettyCashActions, requestInput, type PettyCashAction } from './petty-cash-contract';
+import { commandInput, fundInput, handoverInput, pettyCashActions, requestInput, type PettyCashAction } from './petty-cash-contract';
 import { PettyCashService } from './petty-cash.service';
 
 const uuid = () => new ParseUUIDPipe({ version: '4' });
@@ -50,6 +50,12 @@ export class PettyCashController {
   @RequirePermissions('finance.petty_cash.view', 'finance.petty_cash.approve')
   async open(@Req() r: AuthenticatedRequest, @Body() body: unknown) {
     return { data: await this.pettyCash.open(context(r), fundInput(financeObject(body))) };
+  }
+  @Post('funds/:fundId/custodian')
+  @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)
+  @RequirePermissions('finance.petty_cash.view', 'finance.petty_cash.approve')
+  async handover(@Req() r: AuthenticatedRequest, @Param('fundId', uuid()) fundId: string, @Body() body: unknown) {
+    return { data: await this.pettyCash.handover(context(r), fundId, handoverInput(financeObject(body))) };
   }
   @Post('funds/:fundId/requests')
   @UseGuards(AuthGuard, CsrfGuard, PermissionGuard)

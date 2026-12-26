@@ -224,6 +224,33 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
       raw('requests/' + small.id + '/pay', nancy, { requestKey: key(), expectedVersion: small.version, ...smallPaid })]);
     assert.equal(rivals.filter(r => r.status === 201).length, 1);
 
+    // Unused cash goes back only when the main fund's holder confirms it; both balances move together.
+    const held = async (row: { id: string }) => Number((await db.pettyCashFund.findUniqueOrThrow({ where: { id: row.id } })).balance);
+    const mainBefore = await held(main);
+    await ask(main, nancy, 'RETURN', '1.00', {}, 'PETTY_CASH_RETURN_INVALID'); await ask(fund, store, 'RETURN', '40.01', {}, 'PETTY_CASH_INSUFFICIENT'); await ask(fund, manager, 'RETURN', '1.00', {}, 'PETTY_CASH_REQUESTER_INVALID');
+    let back = await ask(fund, store, 'RETURN', '40.00');
+    await ask(fund, store, 'RETURN', '1.00', {}, 'PETTY_CASH_DUPLICATE');
+    await act(back, 'approve', nancy, {}, 'PETTY_CASH_STALE'); await act(back, 'receive', store, { date: today }, 'PETTY_CASH_SELF_APPROVAL'); await act(back, 'receive', manager, { date: today }, 'PETTY_CASH_CUSTODIAN_ONLY');
+    await act(back, 'receive', nancy, { date: '2026-01-01' }, 422);
+    await assert.rejects(db.pettyCashRequest.update({ where: { id: back.id }, data: { state: 'RECEIVED', version: 2, settledAmount: '40.00', settledOn: new Date(today), approvedByUserId: manager.user.id, approvedAt: new Date() } }), /PETTY_CASH_TRANSITION_INVALID/);
+    await assert.rejects(db.pettyCashRequest.update({ where: { id: back.id }, data: { state: 'RECEIVED', version: 2, settledAmount: '40.00', settledOn: new Date(today), approvedByUserId: nancy.user.id, approvedAt: new Date() } }), /PETTY_CASH_INCOMPLETE/);
+    const confirm = { requestKey: key(), expectedVersion: back.version, date: today };
+    back = await call('requests/' + back.id + '/receive', nancy, confirm); await call('requests/' + back.id + '/receive', nancy, confirm);
+    assert.deepEqual([back.state, back.approvedBy.id, await held(fund), await held(main)], ['RECEIVED', nancy.user.id, 0, mainBefore + 40]);
+
+    // An empty fund with nothing open gets a new holder from the approver.
+    const change = async (extra = {}) => ({ requestKey: key(), expectedVersion: (await db.pettyCashFund.findUniqueOrThrow({ where: { id: fund.id } })).version, custodianUserId: deputy.user.id, reason: 'Store keeper moved site', ...extra });
+    await call('funds/' + fund.id + '/custodian', manager, await change(), 403); await call('funds/' + fund.id + '/custodian', nancy, await change(), 'PETTY_CASH_HANDOVER_OPEN');
+    for (const row of (await detail(fund, store)).requests.filter((r: any) => r.state === 'APPROVED' && r.kind !== 'LIMIT')) await act(row, 'cancel', store, { reason: 'Fund closing' });
+    await call('funds/' + fund.id + '/custodian', nancy, await change({ custodianUserId: otherStore.user.id }), 422); await call('funds/' + fund.id + '/custodian', nancy, await change({ custodianUserId: store.user.id }), 422); await call('funds/' + fund.id + '/custodian', nancy, await change({ expectedVersion: 1 }), 'PETTY_CASH_STALE');
+    await call('funds/' + main.id + '/custodian', nancy, await change({ expectedVersion: (await db.pettyCashFund.findUniqueOrThrow({ where: { id: main.id } })).version }), 'PETTY_CASH_HANDOVER_CASH');
+    await assert.rejects(db.pettyCashFund.update({ where: { id: main.id }, data: { version: { increment: 1 }, custodianUserId: manager.user.id } }), /PETTY_CASH_HANDOVER_INVALID/);
+    await assert.rejects(db.pettyCashFund.update({ where: { id: fund.id }, data: { version: { increment: 1 }, custodianUserId: manager.user.id } }), /PETTY_CASH_INCOMPLETE/);
+    const swap = await change(), moved = await call('funds/' + fund.id + '/custodian', nancy, swap); await call('funds/' + fund.id + '/custodian', nancy, swap);
+    const holder = await detail(fund, nancy);
+    assert.deepEqual([moved.custodian.id, holder.handovers.length, holder.handovers[0].evidence[0].toUserId, holder.holdsMainFund], [deputy.user.id, 1, deputy.user.id, true]);
+    await ask(fund, store, 'TOP_UP', '1.00', {}, 'PETTY_CASH_REQUESTER_INVALID');
+
     // The ledger reproduces every balance, and direct writes cannot change it.
     for (const row of await db.pettyCashFund.findMany({ where: { companyId: company.id } })) {
       const sum = await db.pettyCashEvent.aggregate({ where: { fundId: row.id }, _sum: { cashDelta: true }, _count: true });

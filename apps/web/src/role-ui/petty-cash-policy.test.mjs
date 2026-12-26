@@ -3,7 +3,7 @@ import test from 'node:test';
 import {emptyStep,isMoney,requestActions as actions,requestKinds as kinds,stateLabel,stepBody as body} from '../finance/petty-cash-policy.ts';
 const who=(userId,...names)=>({userId,permissions:['view',...names].map(n=>'finance.petty_cash.'+n)});
 const store=who('store','request'),manager=who('manager','request','review'),nancy=who('nancy','request','approve');
-const site={kind:'SITE',custodianUserId:'store',limitAmount:'100.00'},main={kind:'MAIN',custodianUserId:'nancy',limitAmount:'500.00'};
+const site={kind:'SITE',custodianUserId:'store',limitAmount:'100.00',balance:'0',holdsMainFund:false},main={kind:'MAIN',custodianUserId:'nancy',limitAmount:'500.00',balance:'50',holdsMainFund:true};
 const row=(change={})=>({kind:'EXPENSE',state:'SUBMITTED',needsReview:true,requestedBy:{id:'store'},reviewedBy:null,...change});
 test('requests come from the custodian, and site limits from the project manager',()=>{
  assert.deepEqual(kinds(site,store),['EXPENSE','TOP_UP']);assert.deepEqual(kinds({...site,limitAmount:null},store),[]);
@@ -28,4 +28,10 @@ test('a payment needs its amount, voucher and receipt or certificate reason',()=
  for(const change of [{amount:'0.00'},{amount:'1.234'},{voucher:''},{receipt:''},{date:''},{recipientName:' '}])assert.equal(body('pay',1,{...pay,...change}),null);
  assert.equal(body('reject',1,emptyStep),null);assert.deepEqual(body('approve',3,emptyStep),{expectedVersion:3});assert.equal(isMoney('1e3'),false);
  assert.equal(stateLabel(row()),'Waiting for project manager review');
+});
+test('unused cash is returned by the holder and confirmed only by the main fund holder',()=>{
+ const cash={...site,balance:'12.50'},back=row({kind:'RETURN',needsReview:false}),seen={...cash,holdsMainFund:true};
+ assert.deepEqual(kinds(cash,store),['EXPENSE','TOP_UP','RETURN']);assert.equal(kinds(main,nancy).includes('RETURN'),false);
+ assert.deepEqual(actions(cash,back,store),['cancel']);assert.deepEqual(actions(cash,back,manager),[]);assert.deepEqual(actions(seen,back,nancy),['receive','reject']);
+ assert.deepEqual([stateLabel(back),stateLabel(row({kind:'RETURN',state:'RECEIVED'}))],['Waiting for the main fund to confirm the cash','Returned to main fund']);
 });

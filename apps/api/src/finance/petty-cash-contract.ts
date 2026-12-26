@@ -10,11 +10,13 @@ export const pettyCashActions = {
   REJECT: { from: ['SUBMITTED', 'REVIEWED'], to: 'REJECTED', permission: null },
   CANCEL: { from: ['SUBMITTED', 'REVIEWED', 'APPROVED'], to: 'CANCELLED', permission: null },
   PAY: { from: ['APPROVED'], to: 'PAID', permission: 'finance.petty_cash.request' },
-  RECEIVE: { from: ['APPROVED'], to: 'RECEIVED', permission: 'finance.petty_cash.request' },
+  // Returned cash has one step: the main fund's holder confirms it. The service enforces that route.
+  RECEIVE: { from: ['APPROVED', 'SUBMITTED'], to: 'RECEIVED', permission: 'finance.petty_cash.request' },
 } as const satisfies Record<string, { from: readonly string[]; to: string; permission: string | null }>;
 export type PettyCashAction = keyof typeof pettyCashActions;
 export type FundKind = 'MAIN' | 'FIELD' | 'SITE';
-export type RequestKind = 'LIMIT' | 'EXPENSE' | 'TOP_UP';
+export type RequestKind = 'LIMIT' | 'EXPENSE' | 'TOP_UP' | 'RETURN';
+export type HandoverInput = Readonly<{ requestKey: string; expectedVersion: number; custodianUserId: string; reason: string }>;
 export type PettyCashEvidence = Readonly<{ kind: string; documentId: string }>;
 export type FundInput = Readonly<{ requestKey: string; kind: FundKind; projectId: string | null; custodianUserId: string }>;
 export type RequestInput = Readonly<{ requestKey: string; kind: RequestKind; amount: Prisma.Decimal; description: string;
@@ -53,8 +55,14 @@ export function fundInput(input: Record<string, unknown>): FundInput {
   return { requestKey: financeUuid(input, 'requestKey')!, kind, projectId, custodianUserId: financeUuid(input, 'custodianUserId')! };
 }
 
+export function handoverInput(input: Record<string, unknown>): HandoverInput {
+  exact(input, ['requestKey', 'expectedVersion', 'custodianUserId', 'reason']);
+  if (!Number.isSafeInteger(input.expectedVersion) || Number(input.expectedVersion) < 1) invalid('expectedVersion', 'Must be a positive whole number.');
+  return { requestKey: financeUuid(input, 'requestKey')!, expectedVersion: Number(input.expectedVersion), custodianUserId: financeUuid(input, 'custodianUserId')!, reason: financeString(input, 'reason', 5000) };
+}
+
 export function requestInput(input: Record<string, unknown>): RequestInput {
-  const kind = choice<RequestKind>(input, 'kind', ['LIMIT', 'EXPENSE', 'TOP_UP']), expense = kind === 'EXPENSE';
+  const kind = choice<RequestKind>(input, 'kind', ['LIMIT', 'EXPENSE', 'TOP_UP', 'RETURN']), expense = kind === 'EXPENSE';
   exact(input, ['requestKey', 'kind', 'amount', 'description', ...(expense ? ['projectId', 'evidence'] : [])]);
   return { requestKey: financeUuid(input, 'requestKey')!, kind, amount: money(input), description: financeString(input, 'description', 5000),
     // Only the main fund accepts a claim without a project; the service checks which fund it is.
