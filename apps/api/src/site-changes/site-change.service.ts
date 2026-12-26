@@ -101,7 +101,7 @@ export class SiteChangeService {
     const waiting = Prisma.sql`(
       (latest.new_values->'result'->>'status' = 'RETURNED' AND ${mine})
       OR (latest.new_values->'result'->>'status' = 'PENDING'
-        AND latest.new_values->'result'->>'stage' = ANY(${stages}::text[]) AND NOT ${mine} AND NOT ${decided}))`;
+        AND latest.new_values->'result'->'waiting' ?| ${stages}::text[] AND NOT ${mine} AND NOT ${decided}))`;
     return tx.$queryRaw<{ id: string }[]>`
       SELECT root.entity_id::text AS id
       FROM audit_logs root
@@ -158,10 +158,9 @@ export class SiteChangeService {
 
   decide(context: Context, id: string, expectedEventId: string, decision: 'APPROVE' | 'RETURN', note: string | null) {
     return this.change(context, id, expectedEventId, async (tx, auth, state) => {
-      if (state.status !== 'PENDING' || !state.stage) return stale();
-      if (!auth.roleCodes.includes(STAGE_ROLE[state.stage])) {
-        return denied('SITE_CHANGE_ROLE_REQUIRED', 'This request is waiting for a different role.');
-      }
+      if (state.status !== 'PENDING') return stale();
+      const stage = this.stageFor(auth, state);
+      if (!stage) return denied('SITE_CHANGE_ROLE_REQUIRED', 'This request is waiting for a different role.');
       if (siteChangeConflicted(state, auth.userId)) {
         return denied('SITE_CHANGE_INDEPENDENT_REVIEW_REQUIRED', 'Someone who has not acted on this request must decide.');
       }
@@ -174,7 +173,7 @@ export class SiteChangeService {
           return conflict('SITE_CHANGE_EVIDENCE_CHANGED', 'An attached document changed. Return the request instead.');
         }
       }
-      return ['DECIDE', { stage: state.stage, decision, note }];
+      return ['DECIDE', { stage, decision, note }];
     });
   }
 
@@ -216,7 +215,7 @@ export class SiteChangeService {
   private receipt(state: SiteChangeState) {
     return {
       id: state.id, projectId: state.projectId, latestEventId: state.latestEventId,
-      version: state.version, status: state.status, stage: state.stage,
+      version: state.version, status: state.status, waiting: state.waiting,
     };
   }
 
@@ -265,9 +264,12 @@ export class SiteChangeService {
 
   private isPreparer(auth: AuthenticatedUserContext) { return auth.roleCodes.includes(SITE_CHANGE_PREPARER); }
 
+  private stageFor(auth: AuthenticatedUserContext, state: SiteChangeState) {
+    return state.waiting.find((stage) => auth.roleCodes.includes(STAGE_ROLE[stage]));
+  }
+
   private canDecide(auth: AuthenticatedUserContext, state: SiteChangeState) {
-    return state.status === 'PENDING' && state.stage !== null &&
-      auth.roleCodes.includes(STAGE_ROLE[state.stage]) && !siteChangeConflicted(state, auth.userId);
+    return state.status === 'PENDING' && Boolean(this.stageFor(auth, state)) && !siteChangeConflicted(state, auth.userId);
   }
 
   // Requests hold prices, so site roles without a part in the workflow cannot read them.

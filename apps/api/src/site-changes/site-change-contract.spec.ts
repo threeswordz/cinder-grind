@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 
-import { parseSiteChange, replaySiteChange, siteChangeStages, SiteChangeInputError, type SiteChangeEvent } from './site-change-contract';
+import { applySiteChange, parseSiteChange, replaySiteChange, siteChangeStages, SiteChangeInputError, type SiteChangeEvent } from './site-change-contract';
 
 const doc = randomUUID();
 const material = {
@@ -35,7 +35,7 @@ test('PM13 refuses incomplete, hidden or malformed facts', () => {
   refuses({ ...material, budgetApproved: true }, 'change.budgetApproved');
   refuses({ ...material, after: { ...material.after, quantity: '1e3' } }, 'after.quantity');
 });
-test('PM13 routes each kind of change by the Owner rules, and accepts none without a rule', () => {
+test('PM13 routes each kind of change by the Owner rules, and refuses a safety effect', () => {
   const route = (change: object) => siteChangeStages(parseSiteChange(change));
   const same = { ...material, after: material.before };
   const cheaper = { ...material, after: { ...material.after, quantity: '1' } };
@@ -48,8 +48,17 @@ test('PM13 routes each kind of change by the Owner rules, and accepts none witho
   assert.deepEqual(route({ ...method, costDifference: '0.01' }), ['BUDGET', 'FINANCE']);
   assert.deepEqual(route({ ...method, scopeChange: true }), ['BUDGET']);
   assert.deepEqual(route({ ...method, projectVariation: true }), ['BUDGET', 'FINANCE']);
-  // Not decided by the Owner yet: refused, never guessed.
-  refuses({ ...method, costDifference: '-1' }, 'costDifference');
+  const saving = { ...method, costDifference: '-0.01' };
+  assert.deepEqual(route(saving), ['PROJECT', 'FINANCE']);
+  assert.deepEqual(route({ ...saving, scopeChange: true }), ['PROJECT', 'BUDGET', 'FINANCE']);
+  // Naming a further effect never removes a reviewer who judges cost.
+  for (const change of [same, cheaper, material, { ...method, costDifference: '1' }, saving]) {
+    for (const extra of [{ scopeChange: true }, { projectVariation: true }, { scopeChange: true, projectVariation: true }]) {
+      const wider = route({ ...change, ...extra })!;
+      assert.ok(route(change)!.every((stage) => wider.includes(stage)), JSON.stringify(extra));
+    }
+  }
+  // The Owner requires a safety reviewer, whom ERP does not have: refused, never guessed.
   for (const change of [method, material, { ...method, projectVariation: true }]) refuses({ ...change, safetyImpact: true }, 'safetyImpact');
   refuses({ ...method, safetyImpact: undefined }, 'safetyImpact');
 });
@@ -59,11 +68,11 @@ test('PM13 history refuses forks, gaps, self-review and a skipped reviewer', () 
   const { documentIds: _ids, ...content } = parseSiteChange(material);
   const event = (id: string, action: string, actorUserId: string, previousEventId: string | null, values: object): SiteChangeEvent =>
     ({ id, action, actorUserId, occurredAt: new Date(), newValues: { projectId, previousEventId, ...values } });
-  const at = (version: number, status: string, stage: string | null) => ({ result: { version, status, stage } });
+  const at = (version: number, status: string, ...waiting: string[]) => ({ result: { version, status, waiting } });
   const root = event('a', 'SUBMIT', pm, null, { content: { ...content, evidence: [{ id: doc, checksum: 'x' }] }, ...at(1, 'PENDING', 'PURCHASING') });
   const check = event('b', 'DECIDE', jai, 'a', { stage: 'PURCHASING', decision: 'APPROVE', note: null, ...at(1, 'PENDING', 'BUDGET') });
   const approve = event('c', 'DECIDE', ben, 'b', { stage: 'BUDGET', decision: 'APPROVE', note: null, ...at(1, 'PENDING', 'FINANCE') });
-  const pay = event('d', 'DECIDE', nancy, 'c', { stage: 'FINANCE', decision: 'APPROVE', note: null, ...at(1, 'APPROVED', null) });
+  const pay = event('d', 'DECIDE', nancy, 'c', { stage: 'FINANCE', decision: 'APPROVE', note: null, ...at(1, 'APPROVED') });
   assert.equal(replaySiteChange('r', [pay, approve, root, check]).status, 'APPROVED');
   for (const events of [
     [], [check], [root, approve], [root, check, { ...approve, id: 'e' }, approve],
@@ -72,7 +81,30 @@ test('PM13 history refuses forks, gaps, self-review and a skipped reviewer', () 
     [root, check, approve, { ...pay, actorUserId: ben }],
     [root, check, event('c', 'REVISE', pm, 'b', { content: (root.newValues as { content: unknown }).content, ...at(2, 'PENDING', 'PURCHASING') })],
     // A saved result the rules do not produce, or none at all.
-    [root, { ...check, newValues: { ...check.newValues as object, ...at(1, 'APPROVED', null) } }],
+    [root, { ...check, newValues: { ...check.newValues as object, ...at(1, 'APPROVED') } }],
     [{ ...root, newValues: { ...root.newValues as object, result: undefined } }],
   ]) assert.throws(() => replaySiteChange('r', events), /SITE_CHANGE_HISTORY_INVALID/);
+});
+test('PM13 a saving needs both approvals in either order, and management still comes before finance', () => {
+  const [pm, pm2, ben, nancy] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  const run = (change: object, steps: [string, string][]) => {
+    const { documentIds: _ids, ...content } = parseSiteChange(change);
+    const event = { id: 'r', action: 'SUBMIT', actorUserId: pm, occurredAt: new Date(), newValues: null };
+    let state = applySiteChange('r', null, event, { projectId: 'p', content: { ...content, evidence: [{ id: doc, checksum: 'x' }] } });
+    const seen = [state.waiting];
+    for (const [actorUserId, stage] of steps) {
+      state = applySiteChange('r', state, { ...event, action: 'DECIDE', actorUserId }, { projectId: 'p', stage, decision: 'APPROVE' });
+      seen.push(state.waiting);
+    }
+    return { status: state.status, seen };
+  };
+  const saving = { ...method, costDifference: '-5' }, wider = { ...saving, scopeChange: true };
+  assert.deepEqual(run(saving, [[pm2, 'PROJECT'], [nancy, 'FINANCE']]), { status: 'APPROVED', seen: [['PROJECT', 'FINANCE'], ['FINANCE'], []] });
+  assert.deepEqual(run(saving, [[nancy, 'FINANCE'], [pm2, 'PROJECT']]), { status: 'APPROVED', seen: [['PROJECT', 'FINANCE'], ['PROJECT'], []] });
+  assert.equal(run(saving, [[nancy, 'FINANCE']]).status, 'PENDING');
+  assert.deepEqual(run(wider, [[ben, 'BUDGET'], [nancy, 'FINANCE'], [pm2, 'PROJECT']]).seen, [['PROJECT', 'BUDGET'], ['PROJECT', 'FINANCE'], ['PROJECT'], []]);
+  for (const [change, steps] of [
+    [wider, [[nancy, 'FINANCE']]], [saving, [[pm, 'PROJECT']]], [saving, [[pm2, 'PROJECT'], [pm2, 'FINANCE']]],
+    [saving, [[nancy, 'FINANCE'], [ben, 'FINANCE']]], [saving, [[ben, 'BUDGET']]],
+  ] as [object, [string, string][]][]) assert.throws(() => run(change, steps), /SITE_CHANGE_HISTORY_INVALID/);
 });

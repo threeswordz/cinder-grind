@@ -45,7 +45,7 @@ export type SiteChangeDecision = {
 export type SiteChangeState = {
   id: string; projectId: string; latestEventId: string; version: number;
   content: SiteChangeContent; status: 'PENDING' | 'RETURNED' | 'APPROVED' | 'WITHDRAWN';
-  stages: SiteChangeStage[]; stage: SiteChangeStage | null;
+  stages: SiteChangeStage[]; waiting: SiteChangeStage[];
   submittedAt: string; preparerIds: string[]; decisions: SiteChangeDecision[];
   versions: { version: number; userId: string; at: string; content: SiteChangeContent }[];
 };
@@ -54,8 +54,8 @@ export type SiteChangeState = {
  * Saved on every event so the database can find what is waiting without
  * rebuilding each request. Replay refuses a value the rules do not produce.
  */
-export type SiteChangeResult = Pick<SiteChangeState, 'version' | 'status' | 'stage'>;
-export const siteChangeResult = ({ version, status, stage }: SiteChangeState): SiteChangeResult => ({ version, status, stage });
+export type SiteChangeResult = Pick<SiteChangeState, 'version' | 'status' | 'waiting'>;
+export const siteChangeResult = ({ version, status, waiting }: SiteChangeState): SiteChangeResult => ({ version, status, waiting });
 
 export class SiteChangeInputError extends Error {
   constructor(readonly field: string, message: string) { super(message); }
@@ -142,33 +142,45 @@ export function parseSiteChange(body: unknown): SiteChangeInput {
     documentIds: [...(ids as string[])].sort(),
   } satisfies SiteChangeInput;
   if (!siteChangeStages(change)) {
-    return change.safetyImpact
-      ? bad('safetyImpact', 'Who approves a change with a safety effect is not decided yet. Do not proceed with this change here.')
-      : bad('costDifference', 'Who approves a work-method change that only saves cost is not decided yet.');
+    return bad('safetyImpact', 'A change with a safety effect needs a competent safety reviewer and management. No safety reviewer is set up in ERP yet, so do not proceed with this change here.');
   }
   return change;
 }
 
 /**
- * Who reviews, in order: Owner rules of 26 December 2026 (issue 414, comment 8096062247).
+ * Who must approve: Owner rules of 26 December 2026 (issue 414, comments 8096062247 and 8096657149).
  * - Material: purchasing. Without a cost increase that is enough.
- * - Any cost increase: management, then finance.
- * - Work method without cost, scope or safety effect: the Project Manager.
- * PM13 itself sends a scope change to management, and a Project Variation to management
- * and finance. Null means no approved rule exists, so the change is not accepted.
+ * - Any cost increase, or a Project Variation (PM13): management and finance.
+ * - Scope change: management.
+ * - Work method without cost, scope or safety effect: another Project Manager.
+ * - Work method that saves cost: another Project Manager and finance.
+ * Every rule that applies counts, so naming a further effect never removes a reviewer.
+ * Null means nobody can approve it yet: a safety effect needs a competent safety
+ * reviewer, and ERP has no such role.
  */
 export function siteChangeStages(content: Pick<SiteChangeContent,
   'kind' | 'costDifference' | 'scopeChange' | 'safetyImpact' | 'projectVariation'>): SiteChangeStage[] | null {
   if (content.safetyImpact) return null;
   const cost = new Prisma.Decimal(content.costDifference);
   const increase = cost.greaterThan(0);
+  const methodSaving = content.kind === 'WORK_METHOD' && cost.lessThan(0);
   const stages: SiteChangeStage[] = [
+    ...(methodSaving ? ['PROJECT' as const] : []),
     ...(content.kind === 'MATERIAL' ? ['PURCHASING' as const] : []),
     ...(increase || content.scopeChange || content.projectVariation ? ['BUDGET' as const] : []),
-    ...(increase || content.projectVariation ? ['FINANCE' as const] : []),
+    ...(increase || methodSaving || content.projectVariation ? ['FINANCE' as const] : []),
   ];
-  if (stages.length) return stages;
-  return cost.isZero() ? ['PROJECT'] : null;
+  return stages.length ? stages : ['PROJECT'];
+}
+
+/**
+ * Whose approval can be given now. Purchasing, management and finance follow the
+ * approved order. The Owner set no order for the Project Manager's approval, so it
+ * waits for nobody and nobody waits for it; the change still needs all of them.
+ */
+function waitingStages(remaining: readonly SiteChangeStage[]): SiteChangeStage[] {
+  const next = remaining.find((stage) => stage !== 'PROJECT');
+  return [...remaining.filter((stage) => stage === 'PROJECT'), ...(next ? [next] : [])];
 }
 
 /** The people who may not decide now: every preparer and this version's reviewers. */
@@ -195,7 +207,8 @@ export function replaySiteChange(id: string, events: readonly SiteChangeEvent[])
     const event: SiteChangeEvent = next.get(parent) ?? invalid();
     current = applySiteChange(id, current, event, values(event));
     const saved = values(event).result as Partial<SiteChangeResult> | undefined;
-    if (!saved || saved.version !== current.version || saved.status !== current.status || saved.stage !== current.stage) invalid();
+    if (!saved || saved.version !== current.version || saved.status !== current.status ||
+      JSON.stringify(saved.waiting) !== JSON.stringify(current.waiting)) invalid();
     parent = event.id;
   }
   return current ?? invalid();
@@ -215,7 +228,7 @@ export function applySiteChange(
     const version = (state?.version ?? 0) + 1;
     return {
       id, projectId: row.projectId, latestEventId: event.id, version, content, stages,
-      stage: stages[0]!, status: 'PENDING', submittedAt: at,
+      waiting: waitingStages(stages), status: 'PENDING', submittedAt: at,
       preparerIds: [...new Set([...(state?.preparerIds ?? []), event.actorUserId])],
       decisions: state?.decisions ?? [],
       versions: [...(state?.versions ?? []), { version, userId: event.actorUserId, at, content }],
@@ -224,16 +237,18 @@ export function applySiteChange(
   if (!state || row.projectId !== state.projectId) return invalid();
   if (event.action === 'WITHDRAW') {
     if (state.status !== 'PENDING' && state.status !== 'RETURNED') return invalid();
-    return { ...state, status: 'WITHDRAWN', stage: null, latestEventId: event.id };
+    return { ...state, status: 'WITHDRAWN', waiting: [], latestEventId: event.id };
   }
-  const { stage } = state;
-  if (event.action !== 'DECIDE' || state.status !== 'PENDING' || !stage || row.stage !== stage ||
+  const stage = state.waiting.find((value) => value === row.stage);
+  if (event.action !== 'DECIDE' || state.status !== 'PENDING' || !stage ||
     siteChangeConflicted(state, event.actorUserId) ||
     (row.decision !== 'APPROVE' && row.decision !== 'RETURN')) return invalid();
-  const following = row.decision === 'RETURN' ? null : state.stages[state.stages.indexOf(stage) + 1] ?? null;
+  const done = state.decisions.filter((entry) => entry.version === state.version).map((entry) => entry.stage);
+  const waiting = row.decision === 'RETURN' ? []
+    : waitingStages(state.stages.filter((value) => value !== stage && !done.includes(value)));
   return {
-    ...state, latestEventId: event.id, stage: following,
-    status: row.decision === 'RETURN' ? 'RETURNED' : following ? 'PENDING' : 'APPROVED',
+    ...state, latestEventId: event.id, waiting,
+    status: row.decision === 'RETURN' ? 'RETURNED' : waiting.length ? 'PENDING' : 'APPROVED',
     decisions: [...state.decisions, {
       version: state.version, stage, decision: row.decision,
       note: typeof row.note === 'string' ? row.note : null, userId: event.actorUserId, at,

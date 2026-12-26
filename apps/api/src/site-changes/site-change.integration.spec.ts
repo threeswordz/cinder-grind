@@ -117,19 +117,19 @@ test('PM13 change requests follow the approved route and keep their history', as
       let row = await expect(201, manager, '', body);
       assert.equal(await count(), 1, 'one request, however often it is sent');
       await expect(409, manager, '', { ...body, change: { ...body.change, title: 'Different' } });
-      assert.deepEqual([row.status, row.stage], ['PENDING', 'PURCHASING']);
+      assert.deepEqual([row.status, row.waiting], ['PENDING', ['PURCHASING']]);
       assert.deepEqual(await waiting(purchasing), [row.id]);
       assert.deepEqual(await waiting(management), []);
       await decide(management, 403, row);
       await decide(finance, 403, row);
       await decide(foreignManagement, 404, row);
       row = await decide(purchasing, 201, row);
-      assert.equal(row.stage, 'BUDGET');
+      assert.deepEqual(row.waiting, ['BUDGET']);
       row = await decide(management, 201, row);
-      assert.equal(row.stage, 'FINANCE');
+      assert.deepEqual(row.waiting, ['FINANCE']);
       await decide(management, 403, row);
       row = await decide(finance, 201, row);
-      assert.deepEqual([row.status, row.stage], ['APPROVED', null]);
+      assert.deepEqual([row.status, row.waiting], ['APPROVED', []]);
       await decide(finance, 409, row);
       const saved = (await expect(200, manager, '?projectId=' + site.id)).requests[0];
       assert.equal(saved.content.costDifference, '10.00');
@@ -154,21 +154,43 @@ test('PM13 change requests follow the approved route and keep their history', as
       row = await decide(purchasing, 201, row);
       await decide(finance, 403, row);
       row = await decide(management, 201, row);
-      assert.deepEqual([row.status, row.stage], ['PENDING', 'FINANCE']);
+      assert.deepEqual([row.status, row.waiting], ['PENDING', ['FINANCE']]);
       assert.equal((await decide(finance, 201, row)).status, 'APPROVED');
       // A work method without cost, scope or safety effect needs a Project Manager of this site, not the one who prepared it.
       row = await expect(201, manager, '', submission(method));
-      assert.equal(row.stage, 'PROJECT');
+      assert.deepEqual(row.waiting, ['PROJECT']);
       for (const who of [manager, purchasing, management, finance, outsideManager]) await decide(who, 403, row);
       await decide(foreignManagement, 404, row);
       assert.ok((await waiting(both)).includes(row.id));
       assert.equal((await decide(both, 201, row)).status, 'APPROVED');
       row = await expect(201, manager, '', submission({ ...method, costDifference: '500' }));
-      assert.equal(row.stage, 'BUDGET');
-      assert.equal((await decide(management, 201, row)).stage, 'FINANCE');
-      // No approved rule: nothing is saved.
+      assert.deepEqual(row.waiting, ['BUDGET']);
+      assert.deepEqual((await decide(management, 201, row)).waiting, ['FINANCE']);
+      // A saving needs another Project Manager and finance; either may go first, and neither alone is enough.
+      const saving = submission({ ...method, costDifference: '-500' });
+      row = await expect(201, manager, '', saving);
+      assert.deepEqual(row.waiting, ['PROJECT', 'FINANCE']);
+      for (const who of [manager, purchasing, management, outsideManager]) await decide(who, 403, row);
+      for (const who of [both, finance]) assert.ok((await waiting(who)).includes(row.id));
+      const both1 = await Promise.all([finance, both].map((who) => call(who, '/' + row.id + '/decide', { expectedEventId: row.latestEventId, decision: 'APPROVE', note: null })));
+      assert.deepEqual(both1.map((r) => r.status).sort(), [201, 409], 'approvals at the same moment are taken one at a time');
+      const [first, second] = both1[0]!.status === 201 ? [finance, both] : [both, finance];
+      row = both1.find((r) => r.status === 201)!.body.data;
+      assert.deepEqual([row.status, row.waiting], ['PENDING', [first === finance ? 'PROJECT' : 'FINANCE']]);
+      assert.ok(!(await waiting(first)).includes(row.id));
+      await decide(first, 403, row);
+      assert.ok((await waiting(second)).includes(row.id));
+      assert.equal((await decide(second, 201, row)).status, 'APPROVED');
+      // Returning by one reviewer ends the round for both; the corrected version needs both again.
+      row = await expect(201, manager, '', { ...saving, requestId: randomUUID() });
+      row = await decide(finance, 201, row);
+      row = await decide(both, 201, row, 'RETURN');
+      assert.deepEqual([row.status, row.waiting], ['RETURNED', []]);
+      row = await expect(201, manager, '/' + row.id + '/revise', { expectedEventId: row.latestEventId, change: saving.change });
+      assert.deepEqual(row.waiting, ['PROJECT', 'FINANCE']);
+      await expect(201, manager, '/' + row.id + '/withdraw', { expectedEventId: row.latestEventId, note: 'Test complete' });
+      // A safety effect needs a reviewer ERP does not have: nothing is saved.
       const before = await count();
-      await expect(422, manager, '', submission({ ...method, costDifference: '-500' }));
       await expect(422, manager, '', submission({ safetyImpact: true }));
       assert.equal(await count(), before);
     });
@@ -193,7 +215,7 @@ test('PM13 change requests follow the approved route and keep their history', as
       const race = await Promise.all([call(manager, '/' + row.id + '/revise', revision), call(manager, '/' + row.id + '/revise', revision)]);
       assert.deepEqual(race.map((r) => r.status).sort(), [201, 409]);
       const saved = (await expect(200, manager, '?projectId=' + site.id)).requests.find((r: { id: string }) => r.id === row.id);
-      assert.deepEqual([saved.version, saved.stage, saved.versions.length, saved.decisions.length], [2, 'PURCHASING', 2, 2]);
+      assert.deepEqual([saved.version, saved.waiting[0], saved.versions.length, saved.decisions.length], [2, 'PURCHASING', 2, 2]);
       assert.equal(saved.versions[0].content.title, 'Rebar grade', 'the first version is kept');
     });
     await t.test('waiting work is found whatever number of newer requests are finished or not for this person', async () => {
@@ -219,10 +241,10 @@ test('PM13 change requests follow the approved route and keep their history', as
         }).flat();
         await db.auditLog.createMany({ data: rows });
       };
-      const sent = (userId: string) => ({ action: 'SUBMIT', userId, values: { content, result: { version: 1, status: 'PENDING', stage: 'PURCHASING' } } });
+      const sent = (userId: string) => ({ action: 'SUBMIT', userId, values: { content, result: { version: 1, status: 'PENDING', waiting: ['PURCHASING'] } } });
       await Promise.all([
-        fill([sent(manager.user.id), { action: 'WITHDRAW', userId: manager.user.id, values: { note: 'Closed', result: { version: 1, status: 'WITHDRAWN', stage: null } } }]),
-        fill([sent(manager.user.id), { action: 'DECIDE', userId: purchasing.user.id, values: { stage: 'PURCHASING', decision: 'APPROVE', note: null, result: { version: 1, status: 'PENDING', stage: 'BUDGET' } } }]),
+        fill([sent(manager.user.id), { action: 'WITHDRAW', userId: manager.user.id, values: { note: 'Closed', result: { version: 1, status: 'WITHDRAWN', waiting: [] } } }]),
+        fill([sent(manager.user.id), { action: 'DECIDE', userId: purchasing.user.id, values: { stage: 'PURCHASING', decision: 'APPROVE', note: null, result: { version: 1, status: 'PENDING', waiting: ['BUDGET'] } } }]),
         fill([sent(both.user.id)]),
       ]);
       const ask = async (who: Person, query = '') => await expect(200, who, query) as { truncated: boolean; requests: { id: string; status: string }[] };

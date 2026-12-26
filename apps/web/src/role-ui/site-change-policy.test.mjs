@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canViewSiteChanges, emptySiteChange, siteChangeBody, siteChangeForm, siteChangeText, siteChangeUndecided } from '../projects/site-change-policy.ts';
+import { canViewSiteChanges, emptySiteChange, siteChangeBody, siteChangeForm, siteChangeStatus, siteChangeText } from '../projects/site-change-policy.ts';
 
 const material = {
   ...emptySiteChange, title: ' Rebar ', reason: 'Stock', oldSpecification: 'SD40', oldQuantity: '10', oldPrice: '20',
@@ -22,20 +22,18 @@ test('an incomplete change cannot be sent', () => {
   assert.equal(siteChangeBody({ ...method, costDifference: '' }), null);
   assert.equal(siteChangeBody({ ...method, oldQuantity: '1' }), null);
 });
-test('cases without an approval rule are explained and not sent', () => {
-  const cases = [
-    [{ ...material, safetyImpact: true }, 'safetyUndecided'], [{ ...method, safetyImpact: true }, 'safetyUndecided'],
-    [{ ...method, costDifference: '-5' }, 'savingUndecided'],
-    [{ ...method, oldQuantity: '2', oldPrice: '20', newQuantity: '1', newPrice: '21', unit: 'day' }, 'savingUndecided'],
-  ];
-  for (const [form, reason] of cases) {
-    assert.equal(siteChangeUndecided(form), reason);
-    assert.equal(siteChangeBody(form), null);
+test('a safety effect is never sent, and a saving is', () => {
+  for (const form of [material, method]) assert.equal(siteChangeBody({ ...form, safetyImpact: true }), null);
+  assert.equal(siteChangeBody({ ...method, costDifference: '-5' }).costDifference, '-5');
+});
+test('the status names everyone whose approval can be given now', () => {
+  const saving = { status: 'PENDING', waiting: ['PROJECT', 'FINANCE'] };
+  assert.equal(siteChangeStatus(saving, 'en'), 'Waiting for another Project Manager and Finance');
+  for (const locale of ['th', 'zh-TW']) {
+    const t = siteChangeText(locale), shown = siteChangeStatus(saving, locale);
+    assert.ok(shown.includes(t.PROJECT) && shown.includes(t.FINANCE), shown);
   }
-  for (const form of [method, { ...method, costDifference: '0' }, { ...method, costDifference: '-0' }, { ...method, costDifference: '-5', scopeChange: true }, { ...material, newPrice: '1' }]) {
-    assert.equal(siteChangeUndecided(form), null);
-    assert.ok(siteChangeBody(form));
-  }
+  assert.equal(siteChangeStatus({ status: 'APPROVED', waiting: [] }, 'en'), 'Approved');
 });
 test('a returned request reopens with the same facts', () => {
   for (const form of [material, method]) {
