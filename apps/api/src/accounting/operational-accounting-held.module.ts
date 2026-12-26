@@ -19,13 +19,21 @@ import {OperationalSettlementReviewService} from './operational-settlement-revie
 import {OperationalBankReviewService} from './operational-bank-review.service';
 import {OperationalCloseReviewService} from './operational-close-review.service';
 import {OperationalCloseReviewController} from './operational-close-review.controller';
+import {AuditModule} from '../audit/audit.module';
+import {HrPrivateCrypto} from '../hr/hr-private-crypto';
+import {PayrollBankTransfers} from '../payroll/payroll-bank-transfers';
+import {LedgerEntryController} from './ledger-entry.controller';
+import {LedgerEntryService} from './ledger-entry.service';
 
 // Explicit disposable composition. Do not import into AppModule before
 // independent runtime admission and real policy/permission authorization.
 @Module({
- imports:[PrismaModule,AuthModule,AuthorizationModule,ProjectsModule],
- controllers:[OperationalAccountingController,OperationalFinancialReviewController,OperationalCloseReviewController],
+ imports:[PrismaModule,AuthModule,AuthorizationModule,ProjectsModule,AuditModule],
+ controllers:[OperationalAccountingController,OperationalFinancialReviewController,OperationalCloseReviewController,LedgerEntryController],
  providers:[
+  LedgerEntryService,
+  // Bank totals only; no Payroll route is part of this composition.
+  {provide:PayrollBankTransfers,useFactory:()=>new PayrollBankTransfers(new HrPrivateCrypto())},
   {provide:OperationalSettlementReviewService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalSettlementReviewService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalBankReviewService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalBankReviewService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalInvoiceRuleService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalInvoiceRuleService(p,a),inject:[PrismaService,ProjectAccessService]},

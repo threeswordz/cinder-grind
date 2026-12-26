@@ -228,6 +228,22 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
     await assert.rejects(db.hrPayProfile.update({ where: { id: r1.id }, data: { ciphertext: '{}' } }), /PAYROLL_TRANSITION_INVALID/);
     await assert.rejects(db.hrPayrollPayment.create({ data: { companyId: company.id, runId: paidRun.id, employeeId: office, version: 9, runVersion: 99, paidOn: new Date(), ciphertext: '{}' } }), /PAYROLL_LOCKED/);
     assert.equal(await db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: 'hr.payroll.' } }, role: { companyId: { not: company.id } } } }), 0);
+
+    // The accounts see one total for each bank transfer, never a person; the rule and the posting need two people.
+    const { LedgerEntryService } = await import('../accounting/ledger-entry.service'), { AuditService } = await import('../audit/audit.service'), { PayrollBankTransfers } = await import('./payroll-bank-transfers');
+    const ledger = new LedgerEntryService(db, new AuditService(db), app.get(PayrollBankTransfers, { strict: false })), rights = await db.permission.findMany({ where: { permissionCode: { in: ['accounting.entry.view', 'accounting.entry.prepare', 'accounting.entry.approve', 'projects.access_all'] } } });
+    const accountant = async (who: Actor) => { await db.rolePermission.createMany({ data: rights.map(row => ({ roleId: who.role.id, permissionId: row.id })) }); return { auth: (await sessions.resolve(who.issued.sessionToken))! }; };
+    const [maker, reviewer] = [await accountant(porn), await accountant(nancy)], payment = await db.hrPayrollPayment.findFirstOrThrow({ where: { companyId: company.id }, orderBy: { id: 'asc' } }), monthStart = new Date(payment.paidOn.toISOString().slice(0, 7) + '-01');
+    const [payCost, payBank] = await Promise.all([['PAY', 'EXPENSE'], ['BANK', 'ASSET']].map(([code, accountType]) => db.glAccount.create({ data: { companyId: company.id, code: code!, name: code!, accountType: accountType! } })));
+    const period = await db.glPeriod.create({ data: { companyId: company.id, startDate: monthStart, endDate: new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 0)) } }), rule = randomUUID(), sheet = randomUUID();
+    await ledger.proposeRule(maker, { id: rule, kind: 'SALARY_PAID', effectiveFrom: monthStart, debitAccountId: payCost!.id, creditAccountId: payBank!.id, reference: 'Synthetic' });
+    await ledger.decideRule(reviewer, rule, { accept: true, reason: null, digest: null });
+    const page = await ledger.period(maker.auth, period.id), transfers = (await app.get(PayrollBankTransfers, { strict: false }).list(db as any, company.id, period.endDate)).filter(row => row.paidOn >= monthStart);
+    assert.ok(transfers.length > 0); assert.deepEqual(page.movements.map(m => [m.kind, m.amount.toFixed(2), m.status]).sort(), transfers.map(t => ['SALARY_PAID', t.amount.toFixed(2), 'READY']).sort());
+    assert.ok(page.movements.every(m => /^Salaries \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d$/.test(m.detail) && m.project === null));
+    await ledger.prepare(maker, period.id, { id: sheet, digest: page.digest! });
+    assert.ok((await ledger.decide(reviewer, sheet, { accept: true, reason: null, digest: page.digest })).movements.every(m => m.status === 'POSTED'));
+    await db.rolePermission.deleteMany({ where: { role: { companyId: company.id }, permission: { permissionCode: { startsWith: 'accounting.entry.' } } } });
     console.log('PAYROLL_NATIVE_PASS');
   } finally { await app.close(); }
 });

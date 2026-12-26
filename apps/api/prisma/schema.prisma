@@ -100,6 +100,9 @@ model Company {
   payments Payment[]
   financeActionReplays FinanceActionReplay[]
   retentionLedgerEntries RetentionLedgerEntry[]
+  ledgerEntryRules LedgerEntryRule[]
+  ledgerEntryBatches LedgerEntryBatch[]
+  ledgerEntries LedgerEntry[]
   @@map("companies")
 }
 
@@ -463,6 +466,10 @@ model User {
   financeActionReplays        FinanceActionReplay[]
   recordedRetentionLedgerEntries RetentionLedgerEntry[] @relation("RetentionLedgerRecorder")
   hrActualOvertimeEvidence HrActualOvertimeEvidence[] @relation("HrActualOvertimeActor")
+  ledgerRulesPrepared LedgerEntryRule[] @relation("LedgerRulePreparer")
+  ledgerRulesDecided LedgerEntryRule[] @relation("LedgerRuleDecider")
+  ledgerBatchesPrepared LedgerEntryBatch[] @relation("LedgerBatchPreparer")
+  ledgerBatchesDecided LedgerEntryBatch[] @relation("LedgerBatchDecider")
   @@unique([companyId, email])
   @@unique([companyId, id])
   @@index([companyId, isActive])
@@ -832,6 +839,7 @@ model Project {
   clientInvoices ClientInvoice[]
   payments Payment[]
   retentionLedgerEntries RetentionLedgerEntry[]
+  ledgerEntries LedgerEntry[]
   @@unique([companyId, projectCode])
   @@unique([companyId, id])
   @@index([companyId, isActive])
@@ -5376,6 +5384,8 @@ model GlAccount {
   isActive Boolean @default(true) @map("is_active")
   company Company @relation(fields:[companyId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   lines GlJournalLine[]
+  ledgerDebitRules LedgerEntryRule[] @relation("LedgerDebit")
+  ledgerCreditRules LedgerEntryRule[] @relation("LedgerCredit")
   @@unique([companyId,id])
   @@unique([companyId,code])
   @@map("gl_accounts")
@@ -5390,6 +5400,7 @@ model GlPeriod {
   company Company @relation(fields:[companyId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   journals GlJournal[]
   drafts GlJournalDraft[]
+  ledgerEntryBatches LedgerEntryBatch[]
   @@unique([companyId,id])
   @@unique([companyId,startDate])
   @@map("gl_periods")
@@ -5432,6 +5443,7 @@ model GlJournal {
   reversal GlJournal? @relation("GlJournalReversal")
   draft GlJournalDraft? @relation(fields:[companyId,draftRevisionId],references:[companyId,id],onDelete:Restrict,onUpdate:Restrict,map:"gl_journals_draft_fkey")
   lines GlJournalLine[]
+  ledgerEntry LedgerEntry?
   @@unique([companyId,id])
   @@unique([companyId,sourceEventKey])
   @@unique([companyId,reversesJournalId])
@@ -5789,4 +5801,75 @@ model ClientBillingIssuance {
   @@unique([companyId,projectId,clientInvoiceId],map:"client_billing_issuance_invoice_key")
   @@unique([companyId,issuedByUserId,requestKey],map:"client_billing_issuance_request_key")
   @@map("client_billing_issuances")
+}
+
+// Two people agree which accounts one kind of finance movement uses, from a date.
+model LedgerEntryRule {
+  id String @id @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  kind String @db.VarChar(30)
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  debitAccountId String @map("debit_account_id") @db.Uuid
+  creditAccountId String @map("credit_account_id") @db.Uuid
+  reference String @db.VarChar(200)
+  state String @default("PREPARED") @db.VarChar(10)
+  preparedByUserId String @map("prepared_by_user_id") @db.Uuid
+  decidedByUserId String? @map("decided_by_user_id") @db.Uuid
+  decidedAt DateTime? @map("decided_at") @db.Timestamptz(6)
+  reason String? @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  debitAccount GlAccount @relation("LedgerDebit", fields: [companyId, debitAccountId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  creditAccount GlAccount @relation("LedgerCredit", fields: [companyId, creditAccountId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  preparedBy User @relation("LedgerRulePreparer", fields: [companyId, preparedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy User? @relation("LedgerRuleDecider", fields: [companyId, decidedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  entries LedgerEntry[]
+  @@unique([companyId, id])
+  @@index([companyId, kind, effectiveFrom])
+  @@map("ledger_entry_rules")
+}
+
+// Movements of one accounting period, prepared by one person and posted by another.
+model LedgerEntryBatch {
+  id String @id @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  periodId String @map("period_id") @db.Uuid
+  state String @default("PREPARED") @db.VarChar(10)
+  digest String @db.VarChar(64)
+  preparedByUserId String @map("prepared_by_user_id") @db.Uuid
+  decidedByUserId String? @map("decided_by_user_id") @db.Uuid
+  decidedAt DateTime? @map("decided_at") @db.Timestamptz(6)
+  reason String? @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  period GlPeriod @relation(fields: [companyId, periodId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  preparedBy User @relation("LedgerBatchPreparer", fields: [companyId, preparedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy User? @relation("LedgerBatchDecider", fields: [companyId, decidedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  entries LedgerEntry[]
+  @@unique([companyId, id])
+  @@index([companyId, periodId])
+  @@map("ledger_entry_batches")
+}
+model LedgerEntry {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  batchId String @map("batch_id") @db.Uuid
+  kind String @db.VarChar(30)
+  sourceId String @map("source_id") @db.Uuid
+  occurredOn DateTime @map("occurred_on") @db.Date
+  amount Decimal @db.Decimal(18, 2)
+  projectId String? @map("project_id") @db.Uuid
+  detail String @db.VarChar(300)
+  ruleId String @map("rule_id") @db.Uuid
+  live Boolean @default(true)
+  journalId String? @unique @map("journal_id") @db.Uuid
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  batch LedgerEntryBatch @relation(fields: [companyId, batchId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  rule LedgerEntryRule @relation(fields: [companyId, ruleId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  project Project? @relation(fields: [companyId, projectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  journal GlJournal? @relation(fields: [companyId, journalId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, journalId])
+  @@index([batchId])
+  @@index([companyId, kind, sourceId])
+  @@map("ledger_entries")
 }

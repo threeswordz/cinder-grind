@@ -13,8 +13,8 @@ test('the exact schema returns to its predecessor; partial, edited or removed la
  assert.throws(()=>classifySchema(schema,prior.text),/removal prohibited/);
  for(const bad of [schema+'\n',schema.replace('model PettyCashFund {','model PettyCashFunds {'),schema.replace(/^model BankLatePayment \{[\s\S]*?^\}\n/m,'')])assert.throws(()=>c.stripBusinessSchema(bad),/Unknown or partial/);
 });
-test('admits all eleven exact migrations or none, and explains only added files',()=>{
- assert.equal(names.length,11);assert.equal(c.verifyBusinessMigrationSource(['x']),false);assert.equal(c.verifyBusinessMigrationSource(['x',...names]),true);
+test('admits all twelve exact migrations or none, and explains only added files',()=>{
+ assert.equal(names.length,12);assert.equal(c.verifyBusinessMigrationSource(['x']),false);assert.equal(c.verifyBusinessMigrationSource(['x',...names]),true);
  for(const name of names){
   assert.throws(()=>c.verifyBusinessMigrationSource(names.filter(n=>n!==name)),/Partial or duplicate/);
   assert.throws(()=>c.verifyBusinessMigrationSource(names,p=>p===pathOf(name)?Buffer.concat([readFileSync(p),Buffer.from('\n')]):readFileSync(p)),/Changed business function/);
@@ -25,15 +25,16 @@ test('admits all eleven exact migrations or none, and explains only added files'
 });
 const catalog=c.businessCatalog().map((p,i)=>({id:'00000000-0000-4000-8000-'+String(i).padStart(12,'0'),...p})),guards=Object.entries(c.businessTriggers).flatMap(([t,l])=>l.map(n=>t+'.'+n));
 const fake=(change={})=>{
- const s={rows:names.map(name=>({migration_name:name,checksum:createHash('sha256').update(readFileSync(pathOf(name))).digest('hex'),finished:true,rolledBack:false})),tables:c.businessTables.map(tablename=>({tablename})),triggers:guards.map(name=>({name,enabled:'O'})),permissions:catalog,roles:[{count:'0'}],counts:[{count:'0'}],acl:[{count:'0'}],...change};
- return {$queryRawUnsafe:async q=>q.includes('_prisma_migrations')?s.rows:q.includes('pg_tables')?s.tables:q.includes('pg_trigger')?s.triggers:q.includes('role_permissions')?s.roles:q.includes('FROM public.permissions')?s.permissions:q.includes('aclexplode')?s.acl:s.counts};
+ const s={rows:names.map(name=>({migration_name:name,checksum:createHash('sha256').update(readFileSync(pathOf(name))).digest('hex'),finished:true,rolledBack:false})),tables:c.businessTables.map(tablename=>({tablename})),triggers:guards.map(name=>({name,enabled:'O'})),permissions:catalog,roles:[{count:'0'}],counts:[{count:'0'}],acl:[],columns:[{count:'0'}],...change};
+ return {$queryRawUnsafe:async q=>q.includes('_prisma_migrations')?s.rows:q.includes('pg_tables')?s.tables:q.includes('pg_trigger')?s.triggers:q.includes('role_permissions')?s.roles:q.includes('FROM public.permissions')?s.permissions:q.includes('aclexplode')?s.acl:q.includes('attacl')?s.columns:s.counts};
 };
+const reads=c.businessReads.map(name=>({name,privilege:'SELECT',grantable:false,grantee:'16'}));
 const none={rows:[],tables:[],triggers:[],permissions:[]},before={migrations:[]};
 test('an upgrade installs the exact empty, ungranted layer and a rollback leaves none',async()=>{
- assert.deepEqual([catalog.length,c.businessTables.length,guards.length],[37,27,78]);
- assert.deepEqual(await c.verifyBusinessHistoricalIncrement(fake(),before,true),{present:true,ids:catalog.map(p=>p.id)});
+ assert.deepEqual([catalog.length,c.businessTables.length,guards.length],[40,30,90]);
+ assert.deepEqual(await c.verifyBusinessHistoricalIncrement(fake(),before,true),{present:true,ids:catalog.map(p=>p.id)});assert.equal((await c.verifyBusinessHistoricalIncrement(fake({acl:reads}),before,true)).present,true);
  for(const [b,approved] of [[undefined,true],[before,false]])assert.deepEqual(await c.verifyBusinessHistoricalIncrement(fake(none),b,approved),{present:false,ids:[]});
- for(const change of [none,{rows:[]},{tables:[]},{triggers:guards.slice(1).map(name=>({name,enabled:'O'}))},{triggers:guards.map((name,i)=>({name,enabled:i?'O':'D'}))},{permissions:catalog.slice(1)},{permissions:catalog.map(p=>({...p,id:catalog[0].id}))},{permissions:catalog.map((p,i)=>i?p:{...p,description:'x'})},{roles:[{count:'1'}]},{counts:[{count:'1'}]},{acl:[{count:'1'}]}])
+ for(const change of [none,{rows:[]},{tables:[]},{triggers:guards.slice(1).map(name=>({name,enabled:'O'}))},{triggers:guards.map((name,i)=>({name,enabled:i?'O':'D'}))},{permissions:catalog.slice(1)},{permissions:catalog.map(p=>({...p,id:catalog[0].id}))},{permissions:catalog.map((p,i)=>i?p:{...p,description:'x'})},{roles:[{count:'1'}]},{counts:[{count:'1'}]},{columns:[{count:'1'}]},{acl:reads.slice(1)},{acl:[...reads,{...reads[0],name:'petty_cash_funds'}]},...[{privilege:'INSERT'},{grantable:true},{grantee:'17'}].map(x=>({acl:reads.map((row,i)=>i?row:{...row,...x})})),{acl:reads.map(row=>({...row,grantee:'0'}))}])
   await assert.rejects(c.verifyBusinessHistoricalIncrement(fake(change),before,true));
  for(const key of Object.keys(none))await assert.rejects(c.verifyBusinessHistoricalIncrement(fake({...none,[key]:[{left:true}]}),before,false),/outside an approved upgrade/);
  await assert.rejects(c.verifyBusinessHistoricalIncrement(fake(),{migrations:[{migration_name:names[0]}]},true),/Already-installed/);
@@ -48,4 +49,9 @@ test('the rehearsal receipt is bound to the full group, exact tree, history and 
  c.assertBusinessRehearsalEvidence(good,releaseTree,true);c.assertBusinessRehearsalEvidence({migrationNames:['x']},releaseTree,false);
  for(const bad of [{migrationNames:names},{...good,migrationNames:names.slice(1)},...Object.keys(businessFunctions).map(key=>({...good,businessFunctions:{...businessFunctions,[key]:'HOLD'}}))])assert.throws(()=>c.assertBusinessRehearsalEvidence(bad,releaseTree,true));
  assert.throws(()=>c.assertBusinessRehearsalEvidence(good,releaseTree,false));assert.throws(()=>c.assertBusinessRehearsalEvidence({businessFunctions},releaseTree,false),/receipt/);
+});
+test('the restricted login reads exactly the listed tables in the rehearsal grants',()=>{
+ const sql=readFileSync('deploy/release-candidate/xp-billing-rehearsal-runtime.sql','utf8').replace(/--.*$/gm,'');
+ const found=[...sql.matchAll(/GRANT ([A-Z]+)( \([^)]*\))? ON\s+([^;]*?)\sTO /g)].flatMap(([,right,columns,list])=>c.businessTables.filter(t=>new RegExp('public\\.'+t+'\\b').test(list)).map(t=>right+(columns??'')+' '+t));
+ assert.deepEqual(found.sort(),c.businessReads.map(t=>'SELECT '+t));
 });

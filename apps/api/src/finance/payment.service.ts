@@ -1260,6 +1260,9 @@ export class PaymentService {
       throw new ConflictException({ code: 'PAYMENT_LIVE_CHEQUE_EXISTS',
         detail: 'This payment has an active or cleared cheque. Record the cheque as returned or cancelled instead.' });
     }
+    if (await tx.ledgerEntry.count({ where: { companyId: context.auth.companyId, sourceId: paymentId, kind: { in: ['DEPOSIT_PAID', 'SUBCONTRACTOR_PAID'] }, journalId: { not: null } } })) {
+      throw new ConflictException({ code: 'PAYMENT_IN_LEDGER', detail: 'This payment is already in the accounts, so it cannot be cancelled here.' });
+    }
     const now = new Date();
     await tx.payment.update({
       where: { id: paymentId },

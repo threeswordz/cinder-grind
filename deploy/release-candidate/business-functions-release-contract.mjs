@@ -1,5 +1,5 @@
-// Exact additive finance, payroll and leave layer (#469): eleven forward
-// migrations, 27 new tables, no change to an existing column and no role grant.
+// Exact additive finance, payroll and leave layer (#469): twelve forward
+// migrations, 30 new tables, no change to an existing column and no role grant.
 // Source and historical proof only; it authorizes no access or Production use.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -7,7 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 export const businessPredecessor='7d806a2c7cf94810f0e588fcac601680cdff7a39';
 export const businessPriorSchemaBlob='d92338bb0ed25f522799d782836b59947faa6e77';
-export const businessSchemaBlob='058bd7fbfd70be20efd546fdeb3bccfae934ff6f';
+export const businessSchemaBlob='5476c17c49c60c9128e9d373c5376ebe0807575d';
 export const businessMigrationPins=Object.freeze({
  '20261226010000_payment_cheque_lifecycle':'be0e18491896a1f22fc0391a162b5858981e43fa',
  '20261226020000_petty_cash_funds':'19474c47b2558d920ba8a5e447e4e10c2b925e72',
@@ -20,18 +20,19 @@ export const businessMigrationPins=Object.freeze({
  '20261226090000_petty_cash_returns_and_handover':'222ab3278917394107ea8ac46a49b8143208fa83',
  '20261226100000_certificate_plans_and_manager_leave':'9de0f726c999e8bcb751e24a0f70006aa39dcce3',
  '20261226110000_bank_matches_and_payroll_lock':'dc2355b8d19f5e8cd7ab3e3d96e9db2ace3d5284',
+ '20261226120000_ledger_entries':'28b8cb1a04a52b0beedb33ecee36ec9fe2c4cc94',
 });
 export const businessModels=Object.freeze([
  'PaymentCheque','PaymentChequeEvent','EmployeeReimbursement','EmployeeReimbursementEvent','PaymentPlan','PaymentPlanInstalment',
  'PaymentPlanEvent','SupplierAdvance','SupplierAdvanceEvent','BankReconciliation','BankStatementLine','BankStatementMatch',
  'BankStatementReimbursement','BankStatementSalary','BankStatementCash','BankLatePayment','BankReconciliationEvent','PettyCashFund',
  'PettyCashRequest','PettyCashEvent','PettyCashFile','HrPayProfile','HrPayrollSetting','HrPayrollRun',
- 'HrPayrollLine','HrPayrollPayment','HrPayrollEvent',
+ 'HrPayrollLine','HrPayrollPayment','HrPayrollEvent','LedgerEntryRule','LedgerEntryBatch','LedgerEntry',
 ]);
 export const businessTables=Object.freeze([
  'bank_late_payments','bank_reconciliation_events','bank_reconciliations','bank_statement_cash','bank_statement_lines','bank_statement_matches',
  'bank_statement_reimbursements','bank_statement_salaries','employee_reimbursement_events','employee_reimbursements','hr_pay_profiles','hr_payroll_events',
- 'hr_payroll_lines','hr_payroll_payments','hr_payroll_runs','hr_payroll_settings','payment_cheque_events','payment_cheques',
+ 'hr_payroll_lines','hr_payroll_payments','hr_payroll_runs','hr_payroll_settings','ledger_entries','ledger_entry_batches','ledger_entry_rules','payment_cheque_events','payment_cheques',
  'payment_plan_events','payment_plan_instalments','payment_plans','petty_cash_events','petty_cash_files','petty_cash_funds',
  'petty_cash_requests','supplier_advance_events','supplier_advances',
 ]);
@@ -47,6 +48,9 @@ export const businessTriggers=Object.freeze({
  bank_statement_salaries:['bank_statement_salary_guard','bank_statement_salary_no_truncate'],
  employee_reimbursement_events:['employee_reimbursement_event_immutable','employee_reimbursement_event_no_truncate'],
  employee_reimbursements:['employee_reimbursement_commit_guard','employee_reimbursement_guard','employee_reimbursement_no_truncate'],
+ gl_journals:['ledger_entry_journal_commit_guard','ledger_entry_journal_guard'],
+ gl_periods:['ledger_entry_period_guard'],
+ gl_rule_revisions:['ledger_entry_revision_guard'],
  hr_attendance_revisions:['hr_attendance_payroll_lock'],
  hr_pay_profiles:['hr_pay_profile_guard','hr_payroll_no_delete','hr_payroll_no_truncate'],
  hr_payroll_events:['hr_payroll_immutable','hr_payroll_no_truncate'],
@@ -54,12 +58,15 @@ export const businessTriggers=Object.freeze({
  hr_payroll_payments:['hr_payroll_commit_guard','hr_payroll_immutable','hr_payroll_no_truncate','hr_payroll_payment_guard'],
  hr_payroll_runs:['hr_payroll_commit_guard','hr_payroll_no_delete','hr_payroll_no_truncate','hr_payroll_run_guard'],
  hr_payroll_settings:['hr_payroll_no_delete','hr_payroll_no_truncate','hr_payroll_setting_guard'],
+ ledger_entries:['ledger_entry_guard','ledger_entry_no_truncate'],
+ ledger_entry_batches:['ledger_entry_batch_commit_guard','ledger_entry_batch_guard','ledger_entry_batch_no_truncate'],
+ ledger_entry_rules:['ledger_entry_rule_guard','ledger_entry_rule_no_truncate'],
  payment_cheque_events:['payment_cheque_event_immutable','payment_cheque_event_no_truncate'],
  payment_cheques:['payment_cheque_commit_guard','payment_cheque_guard','payment_cheque_no_truncate'],
  payment_plan_events:['payment_plan_event_immutable','payment_plan_event_no_truncate'],
  payment_plan_instalments:['payment_plan_instalment_commit_guard','payment_plan_instalment_guard','payment_plan_instalment_no_truncate'],
  payment_plans:['payment_plan_commit_guard','payment_plan_guard','payment_plan_no_truncate'],
- payments:['payment_live_cheque_guard','payment_plan_payment_guard','supplier_advance_payment_guard'],
+ payments:['ledger_entry_payment_guard','payment_live_cheque_guard','payment_plan_payment_guard','supplier_advance_payment_guard'],
  petty_cash_events:['petty_cash_event_commit_guard','petty_cash_event_immutable','petty_cash_event_no_truncate'],
  petty_cash_files:['petty_cash_file_guard','petty_cash_file_no_truncate'],
  petty_cash_funds:['petty_cash_fund_commit_guard','petty_cash_fund_guard','petty_cash_fund_no_truncate'],
@@ -68,6 +75,8 @@ export const businessTriggers=Object.freeze({
  supplier_advances:['supplier_advance_commit_guard','supplier_advance_guard','supplier_advance_no_truncate'],
  supplier_payment_allocations:['supplier_advance_allocation_guard','supplier_advance_allocation_link_guard'],
 });
+/** Ordinary payment steps check these tables, so the one restricted application login may read them. Nothing else. */
+export const businessReads=Object.freeze(['ledger_entries','payment_cheques','payment_plan_instalments','payment_plans','supplier_advance_events','supplier_advances']);
 const names=Object.keys(businessMigrationPins),schemaPath='apps/api/prisma/schema.prisma';
 const pathOf=name=>'apps/api/prisma/migrations/'+name+'/migration.sql';
 const blob=input=>{const bytes=Buffer.from(input);return createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');};
@@ -83,7 +92,7 @@ export function stripBusinessSchema(schema){
  for(const line of text.split('\n')){at=lines.indexOf(line,at)+1;assert.ok(at>0,'Business functions may only add schema lines');}
  return {text,present:true};
 }
-// All eleven exact files or none; a partial, duplicate or edited layer is refused.
+// All twelve exact files or none; a partial, duplicate or edited layer is refused.
 export function verifyBusinessMigrationSource(migrationNames,read=readFileSync){
  const present=migrationNames.filter(name=>Object.hasOwn(businessMigrationPins,name));
  if(!present.length)return false;
@@ -103,7 +112,7 @@ export function businessCatalog(read=readFileSync){
  assert.equal(verifyBusinessMigrationSource(names,read),true);
  const row=/\(gen_random_uuid\(\),\s*'([a-z_.]+)',\s*'([A-Z]+)',\s*'((?:[^']|'')+)'\s*\)/g;
  const rows=names.flatMap(name=>[...String(read(pathOf(name))).matchAll(row)]).map(([,permission_code,module_code,text])=>({permission_code,module_code,description:text.replaceAll("''","'")})).sort(byCode);
- assert.equal(rows.length,37,'Every new permission definition must be read');
+ assert.equal(rows.length,40,'Every new permission definition must be read');
  return rows;
 }
 const guards=Object.entries(businessTriggers).flatMap(([table,list])=>list.map(name=>table+'.'+name)).sort();
@@ -128,7 +137,12 @@ export async function verifyBusinessHistoricalIncrement(db,before,approved){
  assert.deepEqual(await db.$queryRawUnsafe('SELECT count(*)::text AS count FROM public.role_permissions WHERE permission_id=ANY($1::uuid[])',ids),[{count:'0'}],'Business function upgrade must not grant access');
  for(const table of businessTables)
   assert.deepEqual(await db.$queryRawUnsafe('SELECT count(*)::text AS count FROM public."'+table+'"'),[{count:'0'}],'Historical upgrade fabricated business records: '+table);
- assert.deepEqual(await db.$queryRawUnsafe("SELECT count(*)::text AS count FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE n.nspname='public' AND c.relname=ANY($1::text[]) AND a.grantee<>c.relowner",[...businessTables]),[{count:'0'}],'Business function table granted to a nonowner');
+ const grants=await db.$queryRawUnsafe("SELECT c.relname AS name,a.privilege_type AS privilege,a.is_grantable AS grantable,a.grantee::text AS grantee FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE n.nspname='public' AND c.relname=ANY($1::text[]) AND a.grantee<>c.relowner ORDER BY c.relname,a.privilege_type",[...businessTables]);
+ if(grants.length){
+  assert.ok(grants[0].grantee!=='0','Business function table granted to everyone');
+  assert.deepEqual(grants,businessReads.map(name=>({name,privilege:'SELECT',grantable:false,grantee:grants[0].grantee})),'Business function table granted beyond the exact read list');
+ }
+ assert.deepEqual(await db.$queryRawUnsafe("SELECT count(*)::text AS count FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY($1::text[]) AND a.attacl IS NOT NULL",[...businessTables]),[{count:'0'}],'Business function column granted');
  return {present:true,ids};
 }
 export function assertBusinessRehearsalEvidence(evidence,expectedTree,requiresLayer){
