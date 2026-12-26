@@ -1111,6 +1111,9 @@ const successorReviewBlobs = {
   'deploy/uat/bank-statement-intake.mjs': 'b789ffc4057ba8900f01438103b590fd3185efad',
   'deploy/uat/operational-gl-rule-browser-fixture.tsx': 'dbeb478fe4bbde2ad163a780af456255ec01b3bb',
   'deploy/uat/operational-gl-rule-browser.mjs': '5af3b489449c325ab36ab33c775d8e982ebff0fe',
+  // GL09 exact scalar Company and release provenance binding (#559).
+  'deploy/release-candidate/gl09-onboarding-reconcile.test.mjs': '60213cfe9cdfe79d4b4fb5e8c9f57fe03983f517',
+  'deploy/uat/gl09-onboarding-reconcile.mjs': '55281eb3c896ac12a6b6214006b9ac4595624bba',
   // LAUNCH-01 exact no-write HTTPS web bundle smoke and regression (#414).
   'deploy/production/smoke.sh': 'af295ae066ff74a75666868905ef5753cc1a46c6',
   'deploy/infra/r12-production-smoke.test.mjs': '8adb2f4865a9ae9a0a95c84d754a0d4cb07f4061',
