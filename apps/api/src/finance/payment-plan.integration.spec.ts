@@ -154,6 +154,26 @@ test('ACC11.2 agreed instalments are confirmed, recorded, approved and paid as o
     await payments.submit({ auth: porn.auth }, sneaky.id, paymentFlow, randomUUID());
     await call(path, outsider, undefined, 403);
     assert.equal(await db.rolePermission.count({ where: { permission: { permissionCode: { startsWith: plan } }, role: { companyId: { not: company.id } } } }), 0);
+    // ACC09: without a company calendar no date is invented; with one, off-date payments need the approver's reason.
+    const calendarOf = (who: Actor, status?: number) => call('payment-calendar', who, undefined, status);
+    await call('payment-calendar', null, undefined, 401); await calendarOf(ben, 403);
+    const blank = await calendarOf(porn);
+    assert.deepEqual([blank.dates, blank.calendarName, blank.items.every((x: any) => x.kind === 'INSTALMENT' || x.payOn === null)], [null, null, true]);
+    const due = async (date: string) => { const id = await bill('8.00'), row = await settle(id, '8.00', date); await payments.submit({ auth: porn.auth }, row.id, paymentFlow, randomUUID()); return { bill: id, payment: row.id }; };
+    const noReason = (id: string) => payments.approve({ auth: nancy.auth }, id, randomUUID());
+    const early = await due('2026-06-15');
+    await assert.rejects(noReason(early.payment), refused('PAYMENT_URGENT_REASON'));
+    await db.workingCalendar.create({ data: { companyId: company.id, calendarName: 'Office', timezoneName: 'Asia/Bangkok', isDefault: true, weekdays: { create: [1, 2, 3, 4, 5, 6, 7].map(weekdayNo => ({ weekdayNo, isWorking: weekdayNo < 6 })) } } });
+    assert.equal((await noReason(early.payment)).state, 'APPROVED');
+    const off = await due('2026-06-16'), monthEnd = await due('2026-06-30');
+    await assert.rejects(noReason(off.payment), refused('PAYMENT_URGENT_REASON'));
+    assert.equal((await db.payment.findUniqueOrThrow({ where: { id: off.payment } })).state, 'SUBMITTED');
+    const waiting = await calendarOf(porn), offRow = waiting.items.find((x: any) => x.id === off.bill), today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
+    assert.deepEqual([waiting.dates.length, offRow.amount, offRow.openPayments.length, offRow.readyOn, offRow.payOn], [6, '8.00', 1, today, waiting.dates.find((d: any) => d.documentsBy >= today).payOn]);
+    assert.equal((await payments.approve({ auth: nancy.auth }, off.payment, randomUUID(), 'Supplier stops delivery')).state, 'APPROVED');
+    assert.equal((await noReason(monthEnd.payment)).state, 'APPROVED');
+    const after = await calendarOf(porn);
+    assert.equal(after.items.some((x: any) => [early.bill, off.bill, monthEnd.bill].includes(x.id)), false);
     console.log('PAYMENT_PLAN_NATIVE_PASS');
   } finally { await app.close(); }
 });

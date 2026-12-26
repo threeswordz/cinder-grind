@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Param, ParseUUIDPipe, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, Param, ParseUUIDPipe, Post, Query, Req, UnprocessableEntityException, UseGuards } from '@nestjs/common';
 
 import { AuthGuard } from '../auth/auth.guard';
 import { AuthenticatedRequest } from '../auth/auth.types';
@@ -20,6 +20,11 @@ export class HrRequestController {
   constructor(private readonly requests: HrRequestService) {}
   @Get() @Header('Cache-Control', 'private, no-store')
   async list(@Req() r: AuthenticatedRequest) { return { data: await this.requests.list(context(r).auth) }; }
+  @Get('balances') @Header('Cache-Control', 'private, no-store')
+  async balances(@Req() r: AuthenticatedRequest, @Query('year') year: unknown) {
+    if (typeof year !== 'string' || !/^2\d{3}$/.test(year)) throw new UnprocessableEntityException({ code: 'HR_LEAVE_YEAR_INVALID', detail: 'Choose a year.' });
+    return { data: await this.requests.balances(context(r).auth, Number(year)) };
+  }
   @Post() @UseGuards(CsrfGuard)
   async submit(@Req() r: AuthenticatedRequest, @Body() body: unknown) { return { data: await this.requests.submit(context(r), body) }; }
   @Post(':id/decision') @UseGuards(CsrfGuard)

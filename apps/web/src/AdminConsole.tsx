@@ -34,6 +34,8 @@ import { PettyCashWorkspace } from './finance/PettyCashWorkspace';
 import { LeaveRequestWorkspace } from './hr/LeaveRequestWorkspace';
 import { PayrollWorkspace } from './payroll/PayrollWorkspace';
 import { BankReconciliationWorkspace } from './finance/BankReconciliationWorkspace';
+import { PaymentCalendarWorkspace } from './finance/PaymentCalendarWorkspace';
+import { canSeeCalendar } from './finance/payment-calendar-policy';
 import { PaymentPlanWorkspace } from './finance/PaymentPlanWorkspace';
 import { ReimbursementWorkspace } from './finance/ReimbursementWorkspace';
 import { SupplierAdvanceWorkspace } from './finance/SupplierAdvanceWorkspace';
@@ -147,6 +149,12 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           label: 'Bank Reconciliation',
           permission: 'finance.bank_reconciliation.view',
           content: <BankReconciliationWorkspace user={user} />,
+        },
+        {
+          key: 'payment-calendar',
+          label: 'Payment Calendar',
+          permission: '__payment_calendar__',
+          content: <PaymentCalendarWorkspace user={user} />,
         },
         {
           key: 'instalment-plans',
@@ -436,6 +444,8 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           ? user.permissions.some((permission) =>
               permission.startsWith('finance.payment.'),
             )
+          : section.permission === '__payment_calendar__'
+          ? canSeeCalendar(user.permissions)
           : section.permission === '__finance_reports__'
           ? user.permissions.some((permission) =>
               [

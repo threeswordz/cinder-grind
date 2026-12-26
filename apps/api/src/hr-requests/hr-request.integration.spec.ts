@@ -60,8 +60,8 @@ test('leave and overtime follow the confirmed approval routes', async () => {
 
     // Who may raise what is offered and enforced from the same facts.
     const offered = async (who: Actor) => (await call('', who)).people.map((p: any) => p.employeeCode + ':' + p.options.map((o: any) => o.kind[0]).join(''));
-    assert.deepEqual([await offered(store), await offered(foreman), await offered(pm), await offered(office), await offered(manager)], [['STORE:L', 'WORKER:L'], ['FOREMAN:L'], ['FOREMAN:O', 'STORE:O', 'WORKER:O'], ['OFFICE:LO'], []]);
-    for (const [who, body] of [[foreman, leave(worker.id, site.id, '2026-01-05')], [store, leave(foreman.id, site.id, '2026-01-05')], [store, overtime(worker.id, site.id, '2026-01-05')], [away, leave(worker.id, site.id, '2026-01-05')], [office, leave(hr.id, null, '2026-01-05')], [pm, leave(pm.id, site.id, '2026-01-05')]] as const) await call('', who, body, 403);
+    assert.deepEqual([await offered(store), await offered(foreman), await offered(pm), await offered(office), await offered(manager)], [['STORE:L', 'WORKER:L'], ['FOREMAN:L'], ['FOREMAN:O', 'PM:L', 'STORE:O', 'WORKER:O'], ['OFFICE:LO'], []]);
+    for (const [who, body] of [[foreman, leave(worker.id, site.id, '2026-01-05')], [store, leave(foreman.id, site.id, '2026-01-05')], [store, overtime(worker.id, site.id, '2026-01-05')], [away, leave(worker.id, site.id, '2026-01-05')], [office, leave(hr.id, null, '2026-01-05')], [pm, leave(pm.id, elsewhere.id, '2026-01-05')]] as const) await call('', who, body, 403);
     await call('', store, leave(worker.id, site.id, '2024-12-31'), 409);
 
     // Site worker: store, foreman, HR. HR needs the Company grant; order and identity are enforced.
@@ -104,8 +104,25 @@ test('leave and overtime follow the confirmed approval routes', async () => {
     const desk = await call('', office, leave(office.id, null, '2026-01-09'));
     await decide(desk.id, hr, 1); await decide(desk.id, manager, 2, 'REJECT');
     assert.deepEqual([(await seen(foreman, own.id)).state, (await seen(pm, extra.id)).state, (await seen(office, desk.id)).state], ['APPROVED', 'APPROVED', 'REJECTED']);
-    const hrOwn = await call('', hr, leave(hr.id, null, '2026-01-09'));
-    await decide(hrOwn.id, hr, 1, 'APPROVE', {}, 403);
+    // HR's own requests go to the manager alone; a site leader above foreman sends leave to HR, then the manager.
+    const hrOwn = await call('', hr, leave(hr.id, null, '2026-01-09')), hrLate = await call('', hr, overtime(hr.id, null, '2026-01-12'));
+    await decide(hrOwn.id, hr, 1, 'APPROVE', {}, 404);
+    assert.deepEqual([(await seen(hr, hrOwn.id)).canDecide, (await seen(manager, hrOwn.id)).canDecide], [false, true]);
+    await decide(hrOwn.id, manager, 1); await decide(hrLate.id, manager, 1);
+    const lead = await call('', pm, leave(pm.id, site.id, '2026-01-09'));
+    await decide(lead.id, pm, 1, 'APPROVE', {}, 404); await decide(lead.id, manager, 2, 'APPROVE', {}, 409); await decide(lead.id, hr, 1); await decide(lead.id, manager, 2);
+    assert.deepEqual([(await seen(hr, hrOwn.id)).state, (await seen(hr, hrLate.id)).state, (await seen(pm, lead.id)).state], ['APPROVED', 'APPROVED', 'APPROVED']);
+    assert.equal((await call('', pm, overtime(pm.id, site.id, '2026-01-13'), 403)).code, 'HR_REQUEST_LEADER_ROUTE');
+
+    // Balances: own for everyone, all for HR only. Two half-days each count; waiting and rejected leave is not deducted.
+    const balances = async (who: Actor, year = 2026) => (await call('/balances?year=' + year, who)).people as any[], left = (row: any) => row.balances?.map((b: any) => [b.kind, b.halfDays, b.usedHalfDays, b.remainingHalfDays]);
+    assert.deepEqual([(await balances(foreman)).map(p => p.employeeCode), (await balances(manager)).map(p => p.employeeCode)], [['FOREMAN'], ['MANAGER']]);
+    assert.deepEqual(left((await balances(foreman))[0]), [['ANNUAL', 12, 2, 10], ['PERSONAL', 6, 0, 6]]);
+    const all = await balances(hr), rowOf = (code: string) => all.find(p => p.employeeCode === code);
+    assert.equal(all.length, 9);
+    assert.deepEqual([left(rowOf('OFFICE'))[0], rowOf('WORKER').waiting, left(rowOf('WORKER'))[0]], [['ANNUAL', 12, 0, 12], 1, ['ANNUAL', 12, 0, 12]]);
+    assert.deepEqual([(await balances(foreman, 2024))[0].status, (await balances(foreman, 2024))[0].balances], ['HELD', null]);
+    await call('/balances?year=26', hr, undefined, 422); await call('/balances?year=2026', plain, undefined, 403); await call('/balances?year=2026', null, undefined, 401);
 
     // Two overlapping requests sent together: only one is kept.
     const rivals = await Promise.all([0, 1].map(() => fetch(base + '/hr/requests', { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'erp_session=' + office.issued.sessionToken, 'x-csrf-token': office.issued.csrfToken }, body: JSON.stringify(leave(office.id, null, '2026-02-02')) })));

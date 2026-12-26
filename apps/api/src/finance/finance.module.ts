@@ -20,6 +20,8 @@ import { PaymentChequeController } from './payment-cheque.controller';
 import { PaymentChequeService } from './payment-cheque.service';
 import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
+import { PaymentCalendarController } from './payment-calendar.controller';
+import { PaymentCalendarService } from './payment-calendar.service';
 import { PaymentPlanController } from './payment-plan.controller';
 import { PaymentPlanService } from './payment-plan.service';
 import { PettyCashController } from './petty-cash.controller';
@@ -53,6 +55,7 @@ import { RetentionService } from './retention.service';
     BankReconciliationController,
     ReimbursementController,
     PaymentPlanController,
+    PaymentCalendarController,
     RetentionController,
   ],
   providers: [
@@ -66,6 +69,7 @@ import { RetentionService } from './retention.service';
     BankReconciliationService,
     ReimbursementService,
     PaymentPlanService,
+    PaymentCalendarService,
     RetentionService,
   ],
   exports: [

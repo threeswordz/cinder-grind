@@ -15,6 +15,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
+import { assertPaymentTiming } from './payment-calendar.service';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { AllocatedDraftTarget, normalizeSplitDraft, runAllocatedPaymentDraft, type SplitDraftTarget } from './allocated-payment-draft';
 import { renderUnappliedReceiptsCsv, type UnappliedReceiptExportRow } from './accounts-receivable-csv';
@@ -1097,6 +1098,7 @@ export class PaymentService {
             const locked = await approvalTx.payment.findUniqueOrThrow({
               where: { id: paymentId },
             });
+            await assertPaymentTiming(approvalTx, locked, comment);
             await this.assertAllAllocationsValid(approvalTx, locked);
             const decision = await this.retainedDecisionEvidence(
               approvalTx,

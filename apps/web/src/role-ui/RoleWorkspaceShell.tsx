@@ -32,7 +32,7 @@ type ProjectOption = { id: string; label: string };
 const groups = [
   { key: 'projectsGroup', keys: ['projects', 'wbs', 'scheduling', 'site-execution', 'equipment', 'project-engineer', 'documents'] },
   { key: 'procurementGroup', keys: ['purchase-requests', 'sourcing', 'purchase-orders', 'inventory', 'procurement-report'] },
-  { key: 'commercialGroup', keys: ['budget', 'subcontracts', 'cost-control', 'finance', 'client-finance', 'payments', 'bank-reconciliation', 'supplier-deposits', 'instalment-plans', 'reimbursements', 'petty-cash', 'retention', 'finance-reports'] },
+  { key: 'commercialGroup', keys: ['budget', 'subcontracts', 'cost-control', 'finance', 'client-finance', 'payments', 'payment-calendar', 'bank-reconciliation', 'supplier-deposits', 'instalment-plans', 'reimbursements', 'petty-cash', 'retention', 'finance-reports'] },
   { key: 'managementGroup', keys: ['management'] },
   { key: 'hrGroup', keys: ['hr', 'leave-requests', 'payroll'] },
   { key: 'adminGroup', keys: ['master-data', 'company', 'users', 'roles', 'approvals', 'statuses', 'numbering', 'system'] },

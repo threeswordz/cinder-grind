@@ -3,6 +3,7 @@ import { Alert, Button, Card, CardContent, Chip, CircularProgress, MenuItem, Sta
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from '../api/client';
+import { LeaveBalances } from './LeaveBalances';
 import { requestKeys } from '../finance/payment-cheque-policy';
 import { addDays, changeForm, datesBetween, dayText, daysFixed, leaveLabels, newForm, operationLabels, optionText, portionLabels, requestBody, statusText, type RequestForm, type RequestItem, type RequestPerson } from './leave-request-policy';
 
@@ -27,6 +28,7 @@ export function LeaveRequestWorkspace({ user }: { user: User }) {
     {post.isError ? <Alert severity="error">{message(post.error)} If the outcome is uncertain, send the same details again; it will not be recorded twice.</Alert> : null}
     {form ? <FormCard key={form.operation + form.requestId} start={form} item={items.find(item => item.id === form.requestId)} people={people} busy={busy} close={() => setForm(null)} send={send} />
       : people.length ? <Button variant="contained" sx={{ alignSelf: 'flex-start' }} onClick={() => open(newForm)}>New request</Button> : null}
+    <LeaveBalances user={user} />
     {mine.length ? <><Typography variant="h6" component="h2">Waiting for your decision</Typography>{mine.map(card)}</> : null}
     <Typography variant="h6" component="h2">Requests</Typography>
     {items.length > 5 ? <TextField size="small" label="Find a person" value={find} onChange={event => setFind(event.target.value)} /> : null}

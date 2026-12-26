@@ -5,6 +5,7 @@ import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
+import { reviewLeaveYear } from '../hr/requests/leave-entitlement';
 import type { HrActor } from '../hr/requests/request-contract';
 import { matchesCommittedHrRequest } from '../hr/requests/hr-request-replay';
 import { PrismaService } from '../prisma/prisma.service';
@@ -94,10 +95,31 @@ export class HrRequestService {
       const choices = people.map(p => ({ id: p.id, employeeCode: p.employeeCode, employeeName: p.employeeName, options: (['LEAVE', 'OVERTIME'] as const).flatMap(kind => {
         const code = routeFor(kind, p.worker);
         if (!code) return [];
-        const places = p.worker === 'OFFICE' ? [null] : [...new Map(p.members.map(m => [m.projectId, m])).values()];
+        const places = ['OFFICE', 'HR'].includes(p.worker) ? [null] : [...new Map(p.members.map(m => [m.projectId, m])).values()];
         return places.filter(place => this.acts(me, routes[code].maker, place?.projectId ?? null, p.id)).map(place => ({ kind, projectId: place?.projectId ?? null, projectName: place ? place.project.projectCode + ' · ' + place.project.projectName : null }));
       }) })).filter(p => p.options.length);
       return { items, people: choices };
+    });
+  }
+
+  /** Annual and personal leave left in a year. Employees see their own; HR sees everyone. Unresolved facts give no figure. */
+  async balances(auth: Auth, year: number) {
+    return this.within(auth, async (tx, me) => {
+      const { companyId } = me.auth, rows = await tx.employee.findMany({ where: { companyId, isActive: true, hrEmployment: { isNot: null }, ...me.hr ? {} : { id: me.employeeId } }, orderBy: { employeeCode: 'asc' }, select: { id: true, employeeCode: true, employeeName: true,
+        hrEmployment: { select: { revisions: { orderBy: { version: 'desc' }, select: { startDate: true, endDate: true } } } } } });
+      const requests = await tx.hrWorkRequest.findMany({ where: { companyId, kind: 'LEAVE', employeeId: { in: rows.map(r => r.id) } }, select: { employeeId: true, currentVersion: true,
+        revisions: { orderBy: { version: 'desc' }, select: { version: true, operation: true, leaveType: true, approvalInstance: { select: { approvalState: true } }, days: { select: { workDate: true, leavePortion: true } } } } } });
+      const byPerson = new Map<string, typeof requests>();
+      for (const r of requests) byPerson.set(r.employeeId, [...byPerson.get(r.employeeId) ?? [], r]);
+      return { year, people: rows.map(({ hrEmployment, ...person }) => {
+        const mine = byPerson.get(person.id) ?? [], history = hrEmployment!.revisions, end = history[0]?.endDate;
+        const approved = mine.flatMap(request => {
+          const live = request.revisions.find(r => r.approvalInstance.approvalState === 'APPROVED');
+          return !live || live.operation === 'CANCELLATION' ? [] : live.days.map(d => ({ workDate: day(d.workDate), leaveType: live.leaveType, portion: d.leavePortion }));
+        });
+        const waiting = mine.filter(r => r.revisions[0]?.approvalInstance.approvalState === 'SUBMITTED' && r.revisions[0].days.some(d => d.workDate.getUTCFullYear() === year)).length;
+        return { ...person, waiting, ...reviewLeaveYear({ startDates: history.map(r => day(r.startDate)), endDate: end ? day(end) : null, year, approved }) };
+      }) };
     });
   }
 
@@ -116,8 +138,8 @@ export class HrRequestService {
         return same ? { id: requestId, version: saved.version } : conflict('IDEMPOTENCY_KEY_REUSED', 'This request was already sent with different details.');
       }
       const who = (await this.people(tx, companyId, { id: employeeId }))[0] ?? missing(), code = routeFor(kind, who.worker);
-      if (!code) return refuse('HR_REQUEST_LEADER_ROUTE', 'The approval route for site leaders above foreman has not been decided.');
-      if ((projectId === null) !== (who.worker === 'OFFICE') || !this.acts(me, routes[code].maker, projectId, employeeId)) return refuse('HR_REQUEST_MAKER', 'This request must be raised by the person named in the approval route.');
+      if (!code) return refuse('HR_REQUEST_LEADER_ROUTE', 'The overtime route for site leaders above foreman has not been decided.');
+      if ((projectId === null) !== ['OFFICE', 'HR'].includes(who.worker) || !this.acts(me, routes[code].maker, projectId, employeeId)) return refuse('HR_REQUEST_MAKER', 'This request must be raised by the person named in the approval route.');
       if (parent && (parent.employeeId !== employeeId || parent.kind !== kind || last!.projectId !== projectId)) conflict('HR_REQUEST_CHANGED', 'The person, type and Project of a request cannot be changed.');
       if ((parent?.currentVersion ?? 0) !== expectedVersion) conflict('HR_REQUEST_STALE', 'This request has changed. Reload and review it.');
       const state = last?.approvalInstance.approvalState, effective = parent?.revisions.find(r => r.approvalInstance.approvalState === 'APPROVED');

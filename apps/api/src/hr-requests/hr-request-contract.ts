@@ -1,5 +1,5 @@
 import * as input from '../hr/hr-input';
-import { requestRoute, type HrActor, type RequestKind, type WorkerKind } from '../hr/requests/request-contract';
+import { requestRoute, type HrActor, type RequestKind, type Route, type WorkerKind } from '../hr/requests/request-contract';
 
 // HR source 8.1 and 13.2. The route follows the employee's record, never the person asking.
 export const leaveTypes = ['SICK', 'PERSONAL', 'ANNUAL', 'MATERNITY', 'UNPAID'] as const;
@@ -7,14 +7,18 @@ export const actorRight: Readonly<Record<HrActor, string>> = { STORE: 'hr.reques
 export const routes = {
   HR_LEAVE_SITE: requestRoute('LEAVE', 'SITE_WORKER'), HR_LEAVE_FOREMAN: requestRoute('LEAVE', 'FOREMAN'), HR_LEAVE_OFFICE: requestRoute('LEAVE', 'OFFICE'),
   HR_OVERTIME_SITE: requestRoute('OVERTIME', 'SITE_WORKER'), HR_OVERTIME_OFFICE: requestRoute('OVERTIME', 'OFFICE'),
-} as const;
+  // Owner decisions, 26 December 2026: site leaders above foreman send their own leave; HR's own requests go to the General Manager alone.
+  HR_LEAVE_LEADER: { maker: 'SELF', checkers: ['HR', 'BEN'] }, HR_LEAVE_HR: { maker: 'SELF', checkers: ['BEN'] }, HR_OVERTIME_HR: { maker: 'SELF', checkers: ['BEN'] },
+} as const satisfies Record<string, Route>;
 export type RouteCode = keyof typeof routes;
 export const isRoute = (code: string): code is RouteCode => Object.hasOwn(routes, code);
-export const workerKind = (siteKind: string, rights: readonly string[]): WorkerKind => siteKind === 'OFFICE' ? 'OFFICE'
+export type RouteWorker = WorkerKind | 'HR';
+export const workerKind = (siteKind: string, rights: readonly string[]): RouteWorker => siteKind === 'OFFICE' ? rights.includes(actorRight.HR) ? 'HR' : 'OFFICE'
   : [actorRight.PM, actorRight.BEN, actorRight.HR].some(right => rights.includes(right)) ? 'SITE_LEADER' : rights.includes(actorRight.FOREMAN) ? 'FOREMAN' : 'SITE_WORKER';
-/** Null when the source does not say who raises the request (a site leader above foreman). */
-export function routeFor(kind: RequestKind, worker: WorkerKind): RouteCode | null {
-  if (worker === 'SITE_LEADER') return null;
+/** Null when nobody has decided the route: overtime of a site leader above foreman. */
+export function routeFor(kind: RequestKind, worker: RouteWorker): RouteCode | null {
+  if (worker === 'HR') return kind === 'OVERTIME' ? 'HR_OVERTIME_HR' : 'HR_LEAVE_HR';
+  if (worker === 'SITE_LEADER') return kind === 'OVERTIME' ? null : 'HR_LEAVE_LEADER';
   if (kind === 'OVERTIME') return worker === 'OFFICE' ? 'HR_OVERTIME_OFFICE' : 'HR_OVERTIME_SITE';
   return worker === 'OFFICE' ? 'HR_LEAVE_OFFICE' : worker === 'FOREMAN' ? 'HR_LEAVE_FOREMAN' : 'HR_LEAVE_SITE';
 }
