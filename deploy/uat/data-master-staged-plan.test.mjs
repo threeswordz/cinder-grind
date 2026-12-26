@@ -25,4 +25,14 @@ test('stage failure rolls back actual writes and cannot certify partial after-st
 test('changed deferred CSV bytes or unsupported record data require a fresh full-scope plan',()=>fixture(async f=>{for(const change of [s=>s.employee=s.employee.replaceAll('\r\n','\n'),s=>s.project=s.project.replace('.93','.94'),s=>s.warehouse=s.warehouse.replace('P1','P2')]){const x=structuredClone(f.input);change(x.source);assert.equal(request(x),null);assert.equal(verify(x).status,'HOLD');}}));
 test('wrong fixture/Company pin, forged residual counts and partial target cannot open stage request',()=>fixture(async f=>{for(const change of [x=>x.identity='0'.repeat(32),x=>x.expectedCompanyId=randomUUID(),x=>x.plan.remaining.inserted.employee=0,x=>x.target.uom=f.rows.uom,x=>x.target.supplier[0].supplierName='Changed']){const x=structuredClone(f.input);change(x);assert.equal(request(x),null);}}));
 test('full canonical validation rejects malformed unsupported dependency instead of ignoring it',()=>fixture(async f=>{const x=structuredClone(f.input);x.source.boqItem=x.source.boqItem.replace('2.50','2.501');assert.equal(prepare(x).status,'HOLD');const y=structuredClone(f.input);y.source.supplier=y.source.supplier.replace('"true"','"false"');assert.equal(prepare(y).status,'HOLD');}));
+test('zero quantity in a deferred BOQ row prevents the admitted master-data stage from being prepared',()=>fixture(async f=>{
+ const input=structuredClone(f.input);input.source.boqItem=input.source.boqItem.replace('"2.50"','"0.0000"');
+ const held=prepare(input);
+ assert.equal(held.status,'HOLD');
+ assert.equal(held.stageFingerprint,undefined);
+ assert.equal(held.admittedInsertCount,undefined);
+ assert.equal(request({...input,plan:held,expectedStageFingerprint:held.stageFingerprint}),null);
+ assert.equal(f.actions.length,0);
+ assert.deepEqual(f.snapshot(companyCode),f.input.target);
+}));
 test('after-stage drift and unexpected deferred writes fail exact post-stage reconciliation',()=>fixture(async f=>{assert.equal((await f.write()).status,'SYNTHETIC_TRANSACTION_RECONCILED');const after=f.snapshot(companyCode);for(const mutate of [x=>x.employee=f.rows.employee,x=>x.supplier.find(r=>r.supplierCode==='KEEP').supplierName='Changed',x=>x.material[0].materialName='Changed']){const x=structuredClone(after);mutate(x);assert.equal(verify({...f.input,target:x}).status,'HOLD');assert.equal(request({...f.input,target:x}),null);}}));
