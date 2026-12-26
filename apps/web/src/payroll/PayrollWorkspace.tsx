@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useRef, useState } from 'react';
-import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Divider, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, CardContent, Checkbox, Chip, CircularProgress, Divider, FormControlLabel, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from '../api/client';
@@ -16,9 +16,9 @@ type Setting = { id: string; version: number; state: string; effectiveFrom: stri
 type Employee = { id: string; employeeCode: string; employeeName: string; jobTitle: string | null; basis: 'MONTHLY' | 'DAILY'; profiles: Profile[] };
 type RunHead = { id: string; periodStart: string; periodEnd: string; payDate: string; state: RunState; version: number };
 type Overview = { runs: RunHead[]; settings: Setting[]; employees: Employee[] };
-type RunLine = { employeeId: string; employeeCode: string; employeeName: string; basis?: 'MONTHLY' | 'DAILY'; input: LineInput | null; attendanceMinutes: number | null; approvedTime: ApprovedTime[]; problems: string[]; outstanding: string; paidTotal: string; paymentState: PaymentState | null; unpaidPeriods: UnpaidPeriod[]; payments: { paidOn: string; amount: string; reference: string }[];
-  result: { net: string; lines: { code: string; amount: string }[]; warnings: string[]; corrections?: { periodStart: string; note: string; before: { net: string }; after: { net: string }; difference: string; changes: { code: string; amount: string }[] }[] } | null; correctable: PaidPeriod[] };
-type Run = RunHead & { employees: RunLine[]; totalNet: string; totalOutstanding: string; events: { id: string; action: string; note: string | null; recordedAt: string; actor: Named }[] };
+type RunLine = { left: boolean; employeeId: string; employeeCode: string; employeeName: string; basis?: 'MONTHLY' | 'DAILY'; input: LineInput | null; attendanceMinutes: number | null; approvedTime: ApprovedTime[]; problems: string[]; outstanding: string; paidTotal: string; paymentState: PaymentState | null; unpaidPeriods: UnpaidPeriod[]; payments: { paidOn: string; amount: string; reference: string }[];
+  result: { net: string; lines: { code: string; amount: string }[]; warnings: string[]; corrections?: { periodStart: string; note: string; latestRates?: boolean; before: { net: string }; after: { net: string }; difference: string; changes: { code: string; amount: string }[] }[] } | null; correctable: PaidPeriod[] };
+type Run = RunHead & { employees: RunLine[]; left: RunLine[]; totalNet: string; totalOutstanding: string; events: { id: string; action: string; note: string | null; recordedAt: string; actor: Named }[] };
 type User = { id: string; companyId: string; permissions: string[] };
 type Send = (path: string, body: Record<string, unknown>, done?: (id: string) => void) => void;
 
@@ -124,7 +124,7 @@ function Settings({ settings, user, busy, send }: { settings: Setting[]; user: U
 
 function RunView({ run, user, root, busy, send }: { run: Run; user: User; root: string; busy: boolean; send: Send }) {
   const { t, thb } = useWords();
-  const steps = runSteps(run, user), path = '/runs/' + run.id, base = { expectedVersion: run.version }, [reason, setReason] = useState(''), [stand, setStand] = useState({ reason: '', from: '', through: '' }), [slips, setSlips] = useState<SlipData | null>(null);
+  const steps = runSteps(run, user), [former, setFormer] = useState(''), chosen = run.left.find(item => item.employeeId === former), path = '/runs/' + run.id, base = { expectedVersion: run.version }, [reason, setReason] = useState(''), [stand, setStand] = useState({ reason: '', from: '', through: '' }), [slips, setSlips] = useState<SlipData | null>(null);
   const ready = run.employees.filter(item => !item.problems.length).length, load = useMutation({ mutationFn: () => apiRequest<{ data: SlipData }>(root + path + '/payslips', { cache: 'no-store' }), onSuccess: result => setSlips(result.data) });
   const summary = useMutation({ mutationFn: () => apiRequest<{ data: SummaryData }>(root + path + '/summary', { cache: 'no-store' }) }), sums = summary.data?.data;
   const file = (name: string, content: string) => {
@@ -154,6 +154,8 @@ function RunView({ run, user, root, busy, send }: { run: Run; user: User; root: 
     {[load, transfer, summary].map((item, i) => item.isError ? <Alert key={i} severity="error">{message(item.error, t)}</Alert> : null)}
     {steps.pay ? <Pay run={run} busy={busy} send={send} /> : null}
     {run.employees.map(item => <Person key={item.employeeId} item={item} run={run} edit={steps.edit} busy={busy} send={send} />)}
+    {steps.edit && run.left.length ? <><TextField select label={t('Correct a paid period of someone who has left')} helperText={t('Only the difference is paid. Nothing else is calculated for them.')} value={chosen ? former : ''} onChange={event => setFormer(event.target.value)}>{run.left.map(item => <MenuItem key={item.employeeId} value={item.employeeId} sx={wrap}>{item.employeeCode} · {item.employeeName}</MenuItem>)}</TextField>
+      {chosen ? <Person key={chosen.employeeId} item={chosen} run={run} edit begin busy={busy} send={send} /> : null}</> : null}
     <Divider />{run.events.map(event => <Typography key={event.id} variant="caption" color="text.secondary">{new Date(event.recordedAt).toLocaleString()} · {t(actionLabel[event.action] ?? event.action)} · {event.actor.displayName}{event.note ? ' · ' + event.note : ''}</Typography>)}
   </Stack>;
 }
@@ -170,28 +172,29 @@ function Pay({ run, busy, send }: { run: Run; busy: boolean; send: Send }) {
   </Stack></CardContent></Card>;
 }
 
-function Person({ item, run, edit, busy, send }: { item: RunLine; run: Run; edit: boolean; busy: boolean; send: Send }) {
+function Person({ item, run, edit, begin = false, busy, send }: { item: RunLine; run: Run; edit: boolean; begin?: boolean; busy: boolean; send: Send }) {
   const { t, thb } = useWords();
-  const [open, setOpen] = useState(false), [form, setForm] = useState(() => lineForm(item.input, item.attendanceMinutes)), daily = item.basis === 'DAILY', body = lineBody(form, daily), [fixes, setFixes] = useState(() => fixForms(item.input)), corrections = fixBodies(fixes, item.correctable), set = (change: Partial<typeof form>) => setForm(old => ({ ...old, ...change }));
+  // Someone who has left only gets corrections of earlier paid periods.
+  const [open, setOpen] = useState(begin), [form, setForm] = useState(() => lineForm(item.left ? null : item.input, item.left ? null : item.attendanceMinutes)), daily = !item.left && item.basis === 'DAILY', body = lineBody(form, daily), [fixes, setFixes] = useState(() => fixForms(item.input)), corrections = fixBodies(fixes, item.correctable), set = (change: Partial<typeof form>) => setForm(old => ({ ...old, ...change }));
   const canEdit = edit && !item.problems.some(code => code === 'RATES_NOT_APPROVED' || code === 'NOT_EMPLOYED');
   return <Card variant="outlined"><CardContent><Stack spacing={1}>
-    <Stack {...row}><Typography fontWeight={600}>{item.employeeCode} · {item.employeeName}</Typography>{item.result ? <Typography>{t('Net {0}', thb(item.result.net))}</Typography> : null}{item.paymentState ? <Chip size="small" label={t(paymentLabel[item.paymentState])} color={item.paymentState === 'PAID' ? 'success' : item.paymentState === 'PARTIAL' ? 'warning' : 'default'} /> : null}</Stack>
+    <Stack {...row}><Typography fontWeight={600}>{item.employeeCode} · {item.employeeName}</Typography>{item.result ? <Typography>{t('Net {0}', thb(item.result.net))}</Typography> : null}{item.paymentState ? <Chip size="small" label={t(paymentLabel[item.paymentState])} color={item.paymentState === 'PAID' ? 'success' : item.paymentState === 'PARTIAL' ? 'warning' : 'default'} /> : null}{item.left ? <Chip size="small" label={t('Has left')} /> : null}</Stack>
     {item.paymentState === 'PARTIAL' ? <Typography variant="body2">{t('Paid {0}', thb(item.paidTotal))} · {t('still to transfer {0}', thb(item.outstanding))}</Typography> : null}
     {item.problems.map(code => <Typography key={code} variant="body2" color="error">{t(problemLabel[code] ?? code)}</Typography>)}{item.result?.warnings.map(code => <Typography key={code} variant="body2" color="warning.main">{t(problemLabel[code] ?? code)}</Typography>)}
     {item.result?.lines.map((line, i) => <Box key={i} sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}><Typography variant="body2">{t(lineLabel[line.code] ?? line.code)}</Typography><Typography variant="body2">{money(line.amount)}</Typography></Box>)}
-    {item.result?.corrections?.map(row => <Alert key={row.periodStart} severity="info"><Typography variant="body2" fontWeight={600}>{t('Correction of the period from {0}', row.periodStart)}: {row.note}</Typography><Typography variant="body2">{t('Paid {0}', thb(row.before.net))} · {t('should be {0}', thb(row.after.net))} · {t('difference {0}', thb(row.difference))}</Typography>
+    {item.result?.corrections?.map(row => <Alert key={row.periodStart} severity="info"><Typography variant="body2" fontWeight={600}>{t('Correction of the period from {0}', row.periodStart)}: {row.note}</Typography><Typography variant="body2">{t('Paid {0}', thb(row.before.net))} · {t('should be {0}', thb(row.after.net))} · {t('difference {0}', thb(row.difference))}</Typography>{row.latestRates ? <Typography variant="body2">{t('Calculated with the rates and settings approved since.')}</Typography> : null}
       {row.changes.map(line => <Typography key={line.code} variant="body2">{t(lineLabel[line.code] ?? line.code)} {money(line.amount)}</Typography>)}</Alert>)}
     {item.payments.map((pay, i) => <Typography key={i} variant="body2">{t('Transferred {0} on {1}', thb(pay.amount), pay.paidOn)} · {pay.reference}</Typography>)}
     {canEdit && !open ? <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>{t('Edit {0}', item.employeeCode)}</Button> : null}
     {canEdit && open ? <Stack spacing={2}>
       {daily ? <><TextField label={t('Hours worked in this period')} helperText={item.attendanceMinutes === null ? t('No submitted attendance. Example: 80 or 80:30') : t('Submitted attendance: {0}', hoursText(item.attendanceMinutes, t))} value={form.hours} onChange={event => set({ hours: event.target.value })} /></> : null}
-      {item.approvedTime.length ? <><Typography variant="body2" fontWeight={600}>{t('Approved requests')}</Typography>{item.approvedTime.map((entry, i) => <Typography key={i} variant="body2">{approvedText(entry, t)}</Typography>)}
+      {!item.left && item.approvedTime.length ? <><Typography variant="body2" fontWeight={600}>{t('Approved requests')}</Typography>{item.approvedTime.map((entry, i) => <Typography key={i} variant="body2">{approvedText(entry, t)}</Typography>)}
         <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => set({ time: withApproved(form.time, item.approvedTime) })}>{t('Enter approved requests below')}</Button></> : null}
-      {daily || item.approvedTime.length ? <TextField label={t('Why the time differs from attendance or approved requests')} value={form.timeNote} onChange={event => set({ timeNote: event.target.value })} /> : null}
-      <FigureFields form={form} set={set} from={run.periodStart} to={run.periodEnd} prior={item.problems.includes('FIRST_HALF_SSO_UNKNOWN')} />
+      {daily || !item.left && item.approvedTime.length ? <TextField label={t('Why the time differs from attendance or approved requests')} value={form.timeNote} onChange={event => set({ timeNote: event.target.value })} /> : null}
+      {item.left ? null : <FigureFields form={form} set={set} from={run.periodStart} to={run.periodEnd} prior={item.problems.includes('FIRST_HALF_SSO_UNKNOWN')} />}
       {item.unpaidPeriods.map(period => <Typography key={period.periodStart} variant="body2" color="text.secondary">{t('{0} to {1}: {2} still to transfer. It can be corrected here after that.', period.periodStart, period.periodEnd, thb(period.outstanding))}</Typography>)}
       <Corrections periods={item.correctable} fixes={fixes} change={setFixes} />
-      <Button variant="contained" disabled={busy || !body || !corrections} onClick={() => { if (body && corrections) send('/runs/' + run.id + '/save', { expectedVersion: run.version, lines: [{ employeeId: item.employeeId, ...body, ...(corrections.length ? { corrections } : {}) }] }); }}>{t('Save {0}', item.employeeCode)}</Button>
+      <Button variant="contained" disabled={busy || !body || !corrections || begin && !corrections.length} onClick={() => { if (body && corrections) send('/runs/' + run.id + '/save', { expectedVersion: run.version, lines: [{ employeeId: item.employeeId, ...body, ...(corrections.length ? { corrections } : {}) }] }); }}>{t('Save {0}', item.employeeCode)}</Button>
     </Stack> : null}
   </Stack></CardContent></Card>;
 }
@@ -221,9 +224,11 @@ function Corrections({ periods, fixes, change }: { periods: PaidPeriod[]; fixes:
       return <Card key={row.periodStart} variant="outlined"><CardContent><Stack spacing={2}><Typography fontWeight={600}>{t('Correct figures for {0}', period ? t('{0} to {1}', row.periodStart, period.periodEnd) : row.periodStart)}{period ? ' · ' + t('paid {0}', thb(period.net)) : ''}</Typography>
         <TextField required label={t('What was wrong')} value={row.note} onChange={event => update({ note: event.target.value })} />
         {period?.daily ? <TextField label={t('Correct hours worked')} value={row.form.hours} onChange={event => set({ hours: event.target.value })} /> : null}
+        {period?.newRates || row.latestRates ? <><Alert severity="info">{t('Rates or settings approved after this payroll also cover these days.')}</Alert>
+          <FormControlLabel control={<Checkbox checked={row.latestRates} onChange={event => update({ latestRates: event.target.checked })} />} label={t('Recalculate with the rates and settings approved since')} /></> : null}
         <FigureFields form={row.form} set={set} from={row.periodStart} to={period?.periodEnd ?? ''} prior={false} />
         <Button color="error" sx={{ alignSelf: 'flex-start' }} onClick={() => change(fixes.filter(old => old !== row))}>{t('Remove this correction')}</Button></Stack></CardContent></Card>; })}
-    {free.length && fixes.length < 6 ? <TextField select label={t('Correct an earlier paid period')} helperText={t('Shows old, new and difference. The difference is paid with this payroll.')} value="" onChange={event => { const period = free.find(item => item.periodStart === event.target.value); if (period) change([...fixes, { periodStart: period.periodStart, note: '', form: lineForm(period.input, null) }]); }}>
-      {free.map(period => <MenuItem key={period.periodStart} value={period.periodStart}>{t('{0} to {1}', period.periodStart, period.periodEnd)} · {t('paid {0}', thb(period.net))}</MenuItem>)}</TextField> : null}
+    {free.length && fixes.length < 6 ? <TextField select label={t('Correct an earlier paid period')} helperText={t('Shows old, new and difference. The difference is paid with this payroll.')} value="" onChange={event => { const period = free.find(item => item.periodStart === event.target.value); if (period) change([...fixes, { periodStart: period.periodStart, note: '', latestRates: false, form: lineForm(period.input, null) }]); }}>
+      {free.map(period => <MenuItem key={period.periodStart} value={period.periodStart}>{t('{0} to {1}', period.periodStart, period.periodEnd)} · {t('paid {0}', thb(period.net))}{period.newRates ? ' · ' + t('new rates apply') : ''}</MenuItem>)}</TextField> : null}
   </>;
 }

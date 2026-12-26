@@ -40,3 +40,8 @@ test('a correction starts from the paid figures and needs a reason and complete 
  assert.deepEqual(fixBodies([{...fix,form:{...fix.form,hours:'88'}}],periods),[{...input,workedMinutes:5280,periodStart:'2026-01-01',note:'Missed hours'}]);
  assert.equal(fixBodies([{...fix,note:' '}],periods),null);assert.equal(fixBodies([{...fix,form:{...fix.form,hours:'x'}}],periods),null);assert.deepEqual([fixForms(null),fixBodies([],periods)],[[],[]]);
 });
+test('new rates are sent only when HR ticks them, and stay ticked when the line is opened again',()=>{
+ const input={workedMinutes:null,timeNote:null,time:[],tax:'0.00',priorSso:null,adjustments:[]},periods=[{periodStart:'2026-01-01',periodEnd:'2026-01-15',daily:false,input,net:'1.00',newRates:true}],row={periodStart:'2026-01-01',note:'Raise',input};
+ const [plain]=fixForms({...input,corrections:[row]}),[ticked]=fixForms({...input,corrections:[{...row,latestRates:true}]});
+ assert.deepEqual([plain.latestRates,ticked.latestRates],[false,true]);assert.ok(!('latestRates' in fixBodies([plain],periods)[0]));assert.equal(fixBodies([ticked],periods)[0].latestRates,true);
+});

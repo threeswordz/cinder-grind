@@ -4,14 +4,16 @@ export type RunState = 'DRAFT' | 'REVIEWED' | 'APPROVED' | 'PAID';
 export type TimeRow = { date: string; kind: string; minutes: string };
 export type LineForm = { hours: string; timeNote: string; time: TimeRow[]; tax: string; priorEmployee: string; priorCompany: string; adjustments: { amount: string; note: string }[] };
 export type LineInput = { workedMinutes: number | null; timeNote: string | null; time: { date: string; kind: string; minutes: number }[]; tax: string | null; priorSso: { employee: string; company: string } | null; adjustments: { amount: string; note: string }[];
-  corrections?: { periodStart: string; note: string; input: LineInput }[] };
+  corrections?: { periodStart: string; note: string; latestRates?: boolean; input: LineInput }[] };
 /** An earlier period this person was fully paid for. Other people's transfers in the same payroll do not count. */
-export type PaidPeriod = { periodStart: string; periodEnd: string; daily: boolean; input: LineInput; net: string };
+export type PaidPeriod = { periodStart: string; periodEnd: string; daily: boolean; input: LineInput; net: string;
+  /** Rates or settings approved after this period was paid also cover it. */ newRates: boolean };
 /** An earlier period this person is still owed money for; it cannot be corrected until that is transferred. */
 export type UnpaidPeriod = { periodStart: string; periodEnd: string; paid: string; outstanding: string };
 export type PaymentState = 'UNPAID' | 'PARTIAL' | 'PAID';
 export const paymentLabel: Readonly<Record<PaymentState, string>> = { UNPAID: 'Not paid yet', PARTIAL: 'Partly paid', PAID: 'Paid' };
-export type FixForm = { periodStart: string; note: string; form: LineForm };
+export type FixForm = { periodStart: string; note: string; latestRates: boolean; form: LineForm };
+type FixBody = LineInput & { periodStart: string; note: string; latestRates?: true };
 export const stateLabel: Readonly<Record<RunState, string>> = { DRAFT: 'Being prepared', REVIEWED: 'Waiting for approval', APPROVED: 'Approved, to be transferred', PAID: 'Paid' };
 export const actionLabel: Readonly<Record<string, string>> = { START: 'started', SAVE: 'saved', REVIEW: 'sent for approval', APPROVE: 'approved', RETURN: 'returned', PAY: 'transfers recorded' };
 export const rateState: Readonly<Record<string, string>> = { SUBMITTED: 'Waiting for approval', APPROVED: 'Waiting for finance to acknowledge', ACKNOWLEDGED: 'In use', REJECTED: 'Rejected' };
@@ -55,11 +57,11 @@ export function lineBody(form: LineForm, daily: boolean): LineInput | null {
   return { workedMinutes: worked, timeNote: form.timeNote.trim() || null, time: form.time.map(row => ({ ...row, minutes: Number(row.minutes) })), tax: form.tax.trim() || null,
     priorSso: prior ? { employee: form.priorEmployee.trim(), company: form.priorCompany.trim() } : null, adjustments: form.adjustments.map(row => ({ amount: row.amount.trim(), note: row.note.trim() })) };
 }
-export const fixForms = (input: LineInput | null): FixForm[] => input?.corrections?.map(row => ({ periodStart: row.periodStart, note: row.note, form: lineForm(row.input, null) })) ?? [];
+export const fixForms = (input: LineInput | null): FixForm[] => input?.corrections?.map(row => ({ periodStart: row.periodStart, note: row.note, latestRates: row.latestRates === true, form: lineForm(row.input, null) })) ?? [];
 /** Null while a correction is incomplete. */
-export function fixBodies(fixes: readonly FixForm[], periods: readonly PaidPeriod[]): (LineInput & { periodStart: string; note: string })[] | null {
-  const rows = fixes.map(row => { const body = lineBody(row.form, periods.find(p => p.periodStart === row.periodStart)?.daily ?? false); return body && row.note.trim() ? { ...body, periodStart: row.periodStart, note: row.note.trim() } : null; });
-  return rows.some(row => !row) ? null : rows as (LineInput & { periodStart: string; note: string })[];
+export function fixBodies(fixes: readonly FixForm[], periods: readonly PaidPeriod[]): FixBody[] | null {
+  const rows = fixes.map(row => { const body = lineBody(row.form, periods.find(p => p.periodStart === row.periodStart)?.daily ?? false); return body && row.note.trim() ? { ...body, periodStart: row.periodStart, note: row.note.trim(), ...(row.latestRates ? { latestRates: true as const } : {}) } : null; });
+  return rows.some(row => !row) ? null : rows as FixBody[];
 }
 type Event = { action: string; actor: { id: string } };
 // Display only; the server applies the same rules again.
