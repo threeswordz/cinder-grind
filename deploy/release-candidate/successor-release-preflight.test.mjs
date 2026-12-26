@@ -832,6 +832,8 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
+  'apps/api/src/accounting/ledger-book-close-review.test.mjs': '85f285d3e7c5d0a4a918e6bf535d11634dbd0459',
+  'apps/api/src/accounting/ledger-book-close-review.ts': '9a1b0745c5147588fff28fcd463e91792c85e0ae',
   // HR-01 registration/directory usability and role home shortcuts (#414).
   'apps/web/src/hr/HrCreateEmployee.tsx': '0bcd3e913d799062fca351114d397e2d96d7867b',
   'apps/web/src/hr/HrEmploymentRevision.tsx': '9c18e5c4dc9e73dcc57cfdaf110e3973c5555e5e',
@@ -854,7 +856,7 @@ const successorReviewBlobs = {
   'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
   'apps/web/src/accounting/acc08-close-source-r11.test.mjs': '0754bcbb93ba75f37466ad921c89fc73738818cb',
   '.github/workflows/validate.yml': '4d5d6f02d86f19f9145569018ad36504e9a586bd',
-  'apps/api/package.json': 'dde6cf81a26543951c23e044a63eeeda7031de40',
+  'apps/api/package.json': '88d927bb2cb5a966fd77590ed6f9f00251f4cd45',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
   'apps/api/prisma/schema.prisma': 'f2619ac57ac0333a0c6d6b6325efa58cb952dbae',
   'apps/api/src/accounting/acc01-http.integration.spec.ts': 'f7e4388f6eff1c7f84c57a70344fc6bd4dacfe89',
@@ -1257,8 +1259,8 @@ const successorReviewBlobs = {
   'apps/api/src/accounting/ledger-book-contract.test.mjs': '2f1badadb7c4d173579531f399a8220e4d6d3865',
   'apps/api/src/accounting/ledger-book-contract.ts': 'cd45cc45a2596b7ce1f0a146afded5f962245ef9',
   'apps/api/src/accounting/ledger-book.controller.ts': '5f8276ae830faca1ce68122fdf1a988c08946624',
-  'apps/api/src/accounting/ledger-book.integration.spec.ts': 'bd670376a52dace9892123b7431054245bc79c24',
-  'apps/api/src/accounting/ledger-book.service.ts': '241da00a7bdc9e40e456ab4af89bf064c23b4ee4',
+  'apps/api/src/accounting/ledger-book.integration.spec.ts': 'd99d40327aed302ac1715b24f7e3d0270d174915',
+  'apps/api/src/accounting/ledger-book.service.ts': '7221f3c160b156f6c56a02aaefe9566ec2426c80',
   'apps/web/src/accounting/LedgerBookWorkspace.tsx': 'dd4c19cbe7402757ee9c970ae1c64e49eadcb41c',
   'apps/web/src/accounting/ledger-book-policy.ts': 'c0df4450fb4fb090403fb5a7dd0c19a7a039e60b',
   'apps/web/src/role-ui/ledger-book-policy.test.mjs': '02461becc3e6a37ad586daf4947a59842b822e50',

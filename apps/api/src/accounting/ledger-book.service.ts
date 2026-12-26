@@ -4,11 +4,12 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { AuditService } from '../audit/audit.service';
-import { person, stepConflict as conflict, stepDenied as denied, stepDigest, stepMissing as missing, withinStep, type StepContext, type StepTx as Tx } from '../finance/finance-step';
+import { person, stepConflict as conflict, stepDenied as denied, stepMissing as missing, withinStep, type StepContext, type StepTx as Tx } from '../finance/finance-step';
 import { chequeInvalid as invalid, chequeToday } from '../finance/payment-cheque-contract';
 import { PrismaService } from '../prisma/prisma.service';
 import { bookDigest, closeChecks, nextDay, OPENING_SOURCE, trialBalanceView, type BookContent, type BookInput } from './ledger-book-contract';
 import { thbSatang } from './ledger-contract';
+import { closeReviewDigest } from './ledger-book-close-review';
 import type { Decision } from './ledger-entry-contract';
 import { LEDGER_VIEW, LedgerEntryService } from './ledger-entry.service';
 
@@ -55,7 +56,7 @@ export class LedgerBookService {
     const found = new Map(sums.map(row => [row.account_id, row]));
     const accounts = await tx.glAccount.findMany({ where: { companyId, OR: [{ isActive: true }, { id: { in: [...found.keys()] } }] }, orderBy: { code: 'asc' }, select: { id: true, code: true, name: true, accountType: true, isActive: true } });
     const balance = trialBalanceView(accounts.map(({ id, ...row }) => ({ ...row, accountId: id, opening: BigInt(found.get(id)?.opening ?? 0), debit: BigInt(found.get(id)?.debit ?? 0), credit: BigInt(found.get(id)?.credit ?? 0) })));
-    const [counts] = await tx.$queryRaw<Array<{ earlier: number; payments: number; invoices: number; drafts: number; opening: number; checked: number; unchecked: number }>>`
+    const [counts] = await tx.$queryRaw<Array<{ earlier: number; payments: number; invoices: number; drafts: number; opening: number; checked: number; unchecked: number; journal_fingerprint: string; bank_fingerprint: string }>>`
       WITH books AS (SELECT min(start_date) AS first_day FROM public.gl_periods WHERE company_id=${companyId}::uuid)
       SELECT (SELECT count(*)::int FROM public.gl_periods p WHERE p.company_id=${companyId}::uuid AND p.closed_at IS NULL AND p.end_date<${from}::date) AS earlier,
        (SELECT count(*)::int FROM public.payments p WHERE p.company_id=${companyId}::uuid AND p.state='APPROVED' AND p.payment_date BETWEEN ${from}::date AND ${to}::date AND p.subcontractor_id IS NULL
@@ -67,11 +68,15 @@ export class LedgerBookService {
          AND NOT EXISTS(SELECT 1 FROM public.gl_journal_drafts later WHERE later.company_id=d.company_id AND later.source_event_key=d.source_event_key AND later.version>d.version)) AS drafts,
        (SELECT count(*)::int FROM public.gl_journals j WHERE j.company_id=${companyId}::uuid AND j.source_type=${OPENING_SOURCE}) AS opening,
        (SELECT count(*)::int FROM public.bank_reconciliations b WHERE b.company_id=${companyId}::uuid AND b.state='CHECKED' AND b.month BETWEEN date_trunc('month',${from}::date)::date AND ${to}::date) AS checked,
-       (SELECT count(*)::int FROM public.bank_reconciliations b WHERE b.company_id=${companyId}::uuid AND b.state<>'CHECKED' AND b.month BETWEEN date_trunc('month',${from}::date)::date AND ${to}::date) AS unchecked`;
+       (SELECT count(*)::int FROM public.bank_reconciliations b WHERE b.company_id=${companyId}::uuid AND b.state<>'CHECKED' AND b.month BETWEEN date_trunc('month',${from}::date)::date AND ${to}::date) AS unchecked,
+       (SELECT encode(sha256(convert_to(COALESCE(jsonb_agg(j.id ORDER BY j.id)::text,'[]'),'UTF8')),'hex') FROM public.gl_journals j
+         WHERE j.company_id=${companyId}::uuid AND j.sealed_at IS NOT NULL AND j.posting_date<=${to}::date) AS journal_fingerprint,
+       (SELECT encode(sha256(convert_to(COALESCE(jsonb_agg(jsonb_build_array(b.id,b.month,b.state,b.version,extract(epoch FROM b.checked_at),extract(epoch FROM b.updated_at)) ORDER BY b.id)::text,'[]'),'UTF8')),'hex')
+         FROM public.bank_reconciliations b WHERE b.company_id=${companyId}::uuid AND b.month BETWEEN date_trunc('month',${from}::date)::date AND ${to}::date) AS bank_fingerprint`;
     const c = counts!, movements = await this.entries.outstanding(tx, companyId, period);
     const facts = { periodOver: to < chequeToday(), earlierOpen: c.earlier, movementsWaiting: movements.waiting, movementsHeld: movements.held, paymentsUnposted: c.payments, invoicesUnposted: c.invoices, draftsUnposted: c.drafts,
       balanced: balance.balanced, openingMissing: c.opening === 0, bankMonthsChecked: c.checked, bankMonthsUnchecked: c.unchecked };
-    return { period, balance, facts, ...closeChecks(facts), review: stepDigest([periodId, facts, balance.rows.map(row => [row.accountId, row.opening, row.debit, row.credit])]) };
+    return { period, balance, facts, ...closeChecks(facts), review: closeReviewDigest({ companyId, period, facts, rows: balance.rows, journalFingerprint: c.journal_fingerprint, bankFingerprint: c.bank_fingerprint }) };
   }
 
   async prepare(context: StepContext, input: BookInput) {
