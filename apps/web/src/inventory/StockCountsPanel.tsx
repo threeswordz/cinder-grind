@@ -14,22 +14,25 @@ import {
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 
 import { inventoryApi, type StockCount } from '../api/inventory';
+import { MonetaryLocaleContext } from '../role-ui/monetary-presentation';
+import { stockCountLabels } from './stock-screen-labels';
 
 function localDateTime(value = new Date()) {
   const local = new Date(value.getTime() - value.getTimezoneOffset() * 60_000);
   return local.toISOString().slice(0, 16);
 }
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Unable to update the physical stock count.';
+function errorMessage(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
 }
 function validQuantity(value: string) {
   return /^(?:0|[1-9]\d{0,13})(?:\.\d{1,4})?$/.test(value);
 }
 
 export function StockCountsPanel({ permissions }: { permissions: string[] }) {
+  const t = stockCountLabels[useContext(MonetaryLocaleContext)];
   const queryClient = useQueryClient();
   const canCreate = permissions.includes('inventory.stock_count.create');
   const canEdit = permissions.includes('inventory.stock_count.edit');
@@ -115,14 +118,13 @@ export function StockCountsPanel({ permissions }: { permissions: string[] }) {
 
   return (
     <Stack spacing={3}>
-      <Typography variant="h6">Physical Stock Counts</Typography>
+      <Typography variant="h6">{t.title}</Typography>
       <Alert severity="info">
-        Site Store records the physical quantity. A submitted non-zero variance requires inspection evidence.
-        Approval posts quantity only to the Stock Transaction Ledger; it does not create an Accounting or valuation entry.
+        {t.intro}
       </Alert>
 
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
-        <TextField select label="Project" value={projectId} sx={{ minWidth: 260 }}
+        <TextField select label={t.project} value={projectId} sx={{ minWidth: 260 }}
           onChange={event => {
             setProjectId(event.target.value);
             setWarehouseId('');
@@ -131,21 +133,21 @@ export function StockCountsPanel({ permissions }: { permissions: string[] }) {
             setEditId('');
             setReviewId('');
           }}>
-          <MenuItem value="">Select Project</MenuItem>
+          <MenuItem value="">{t.selectProject}</MenuItem>
           {(projects.data?.data ?? []).map(project => (
             <MenuItem key={project.id} value={project.id}>
               {project.projectCode} — {project.projectName}
             </MenuItem>
           ))}
         </TextField>
-        <TextField select label="Site Warehouse" value={warehouseId} sx={{ minWidth: 260 }}
+        <TextField select label={t.siteWarehouse} value={warehouseId} sx={{ minWidth: 260 }}
           disabled={!projectId}
           onChange={event => {
             setWarehouseId(event.target.value);
             setChoiceKey('');
             setChoicePages(['']);
           }}>
-          <MenuItem value="">Select site Warehouse</MenuItem>
+          <MenuItem value="">{t.selectWarehouse}</MenuItem>
           {(warehouses.data?.data ?? []).map(warehouse => (
             <MenuItem key={warehouse.id} value={warehouse.id}>
               {warehouse.warehouseCode} — {warehouse.warehouseName}
@@ -153,19 +155,19 @@ export function StockCountsPanel({ permissions }: { permissions: string[] }) {
           ))}
         </TextField>
         <Button variant="outlined" disabled={!projectId}
-          onClick={() => void counts.refetch()}>Refresh counts</Button>
+          onClick={() => void counts.refetch()}>{t.refresh}</Button>
       </Stack>
       {projects.error || warehouses.error || choices.error || counts.error ? (
-        <Alert severity="error">{errorMessage(projects.error ?? warehouses.error ?? choices.error ?? counts.error)}</Alert>
+        <Alert severity="error">{errorMessage(projects.error ?? warehouses.error ?? choices.error ?? counts.error, t.updateError)}</Alert>
       ) : null}
 
       {canCreate && projectId && warehouseId ? (
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Stack spacing={2}>
-            <Typography variant="subtitle1">Record physical count</Typography>
-            <TextField select label="Material / UOM" value={choiceKey}
+            <Typography variant="subtitle1">{t.record}</Typography>
+            <TextField select label={t.materialUom} value={choiceKey}
               onChange={event => setChoiceKey(event.target.value)}>
-              <MenuItem value="">Select Material and UOM</MenuItem>
+              <MenuItem value="">{t.selectMaterial}</MenuItem>
               {(choices.data?.data.items ?? []).map(item => (
                 <MenuItem key={[item.materialId, item.uomId].join(':')}
                   value={[item.materialId, item.uomId].join(':')}>
@@ -174,29 +176,29 @@ export function StockCountsPanel({ permissions }: { permissions: string[] }) {
               ))}
             </TextField>
             <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
-              <TextField label="Counted at" type="datetime-local" value={countedAt}
+              <TextField label={t.countedAt} type="datetime-local" value={countedAt}
                 onChange={event => setCountedAt(event.target.value)}
                 InputLabelProps={{ shrink: true }} />
-              <TextField label="Actual physical quantity" value={actualQuantity}
+              <TextField label={t.actual} value={actualQuantity}
                 onChange={event => setActualQuantity(event.target.value)}
                 error={Boolean(actualQuantity) && !validQuantity(actualQuantity)}
-                helperText="Non-negative, up to 4 decimal places." />
-              <TextField label="Inspection evidence reference" value={evidenceReference}
+                helperText={t.quantityHelp} />
+              <TextField label={t.evidence} value={evidenceReference}
                 onChange={event => setEvidenceReference(event.target.value)}
                 inputProps={{ maxLength: 2000 }}
-                helperText="Required before submitting a non-zero variance." sx={{ flexGrow: 1 }} />
+                helperText={t.evidenceHelp} sx={{ flexGrow: 1 }} />
             </Stack>
             <Stack direction="row" spacing={1}>
               <Button disabled={choicePages.length <= 1 || choices.isFetching}
                 onClick={() => {
                   setChoicePages(old => old.slice(0, -1));
                   setChoiceKey('');
-                }}>Previous materials</Button>
+                }}>{t.previous}</Button>
               <Button disabled={!choices.data?.data.nextCursor || choices.isFetching}
                 onClick={() => {
                   setChoicePages(old => [...old, choices.data!.data.nextCursor!]);
                   setChoiceKey('');
-                }}>Next materials</Button>
+                }}>{t.next}</Button>
               <Button variant="contained" disabled={!createReady || mutation.isPending}
                 onClick={() => perform(() => inventoryApi.createStockCount({
                   projectId,
@@ -207,23 +209,23 @@ export function StockCountsPanel({ permissions }: { permissions: string[] }) {
                   actualQuantity,
                   evidenceReference: evidenceReference.trim() || null,
                 }))}>
-                Save draft count
+                {t.saveDraft}
               </Button>
             </Stack>
           </Stack>
         </Paper>
       ) : null}
 
-      {mutationError ? <Alert severity="error">{errorMessage(mutationError)}</Alert> : null}
+      {mutationError ? <Alert severity="error">{errorMessage(mutationError, t.updateError)}</Alert> : null}
 
       {projectId ? (
         <TableContainer component={Paper}>
           <Table size="small">
             <TableHead><TableRow>
-              <TableCell>Counted</TableCell><TableCell>Warehouse</TableCell><TableCell>Material / UOM</TableCell>
-              <TableCell align="right">Ledger snapshot</TableCell><TableCell align="right">Reserved snapshot</TableCell>
-              <TableCell align="right">Physical</TableCell><TableCell align="right">Variance</TableCell>
-              <TableCell>Status</TableCell><TableCell>Actions</TableCell>
+              <TableCell>{t.counted}</TableCell><TableCell>{t.warehouse}</TableCell><TableCell>{t.materialUom}</TableCell>
+              <TableCell align="right">{t.ledger}</TableCell><TableCell align="right">{t.reserved}</TableCell>
+              <TableCell align="right">{t.physical}</TableCell><TableCell align="right">{t.variance}</TableCell>
+              <TableCell>{t.status}</TableCell><TableCell>{t.actions}</TableCell>
             </TableRow></TableHead>
             <TableBody>{(counts.data?.data ?? []).map(row => (
               <TableRow key={row.id}>
@@ -234,7 +236,7 @@ export function StockCountsPanel({ permissions }: { permissions: string[] }) {
                 <TableCell align="right">{row.expectedReserved}</TableCell>
                 <TableCell align="right">{row.actualQuantity}</TableCell>
                 <TableCell align="right">{row.varianceQuantity}</TableCell>
-                <TableCell>{row.status}</TableCell>
+                <TableCell>{t.statuses[row.status] ?? row.status}</TableCell>
                 <TableCell>
                   <Stack direction="row" spacing={1}>
                     {row.status === 'DRAFT' && canEdit ? (
@@ -244,19 +246,19 @@ export function StockCountsPanel({ permissions }: { permissions: string[] }) {
                         setEditCountedAt(localDateTime(new Date(row.countedAt)));
                         setEditActualQuantity(row.actualQuantity);
                         setEditEvidence(row.evidenceReference ?? '');
-                      }}>Edit</Button>
+                      }}>{t.edit}</Button>
                     ) : null}
                     {row.status === 'DRAFT' && canSubmit ? (
                       <Button size="small" variant="outlined" disabled={mutation.isPending}
                         onClick={() => perform(() => inventoryApi.submitStockCount(row.id, row.version))}>
-                        Submit
+                        {t.submit}
                       </Button>
                     ) : null}
                     {row.status === 'SUBMITTED' && canApprove ? (
                       <Button size="small" variant="outlined" onClick={() => {
                         setReviewId(row.id);
                         setDecisionComment('');
-                      }}>Review</Button>
+                      }}>{t.review}</Button>
                     ) : null}
                   </Stack>
                 </TableCell>
@@ -269,24 +271,24 @@ export function StockCountsPanel({ permissions }: { permissions: string[] }) {
       {editCount && canEdit ? (
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Stack spacing={2}>
-            <Typography variant="subtitle1">Edit draft — {editCount.material.materialCode} / {editCount.uom.uomCode}</Typography>
+            <Typography variant="subtitle1">{t.editDraft} — {editCount.material.materialCode} / {editCount.uom.uomCode}</Typography>
             {editVersion !== null && editCount.version !== editVersion ? (
               <Alert severity="warning">
-                This draft changed while you were editing. Cancel and reopen it to use the latest version; your unsaved edits have not overwritten anyone else's changes.
+                {t.staleDraft}
               </Alert>
             ) : null}
             <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
-              <TextField label="Counted at" type="datetime-local" value={editCountedAt}
+              <TextField label={t.countedAt} type="datetime-local" value={editCountedAt}
                 onChange={event => setEditCountedAt(event.target.value)} InputLabelProps={{ shrink: true }} />
-              <TextField label="Actual physical quantity" value={editActualQuantity}
+              <TextField label={t.actual} value={editActualQuantity}
                 onChange={event => setEditActualQuantity(event.target.value)}
                 error={Boolean(editActualQuantity) && !validQuantity(editActualQuantity)} />
-              <TextField label="Inspection evidence reference" value={editEvidence}
+              <TextField label={t.evidence} value={editEvidence}
                 onChange={event => setEditEvidence(event.target.value)} inputProps={{ maxLength: 2000 }}
                 sx={{ flexGrow: 1 }} />
             </Stack>
             <Stack direction="row" spacing={1}>
-              <Button onClick={() => { setEditId(''); setEditVersion(null); }}>Cancel</Button>
+              <Button onClick={() => { setEditId(''); setEditVersion(null); }}>{t.cancel}</Button>
               <Button variant="contained" disabled={!editReady || mutation.isPending}
                 onClick={() => perform(() => inventoryApi.updateStockCount(editCount.id, {
                   expectedVersion: editVersion!,
@@ -294,7 +296,7 @@ export function StockCountsPanel({ permissions }: { permissions: string[] }) {
                   actualQuantity: editActualQuantity,
                   evidenceReference: editEvidence.trim() || null,
                 }))}>
-                Save draft changes
+                {t.saveChanges}
               </Button>
             </Stack>
           </Stack>
@@ -305,23 +307,28 @@ export function StockCountsPanel({ permissions }: { permissions: string[] }) {
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Stack spacing={2}>
             <Typography variant="subtitle1">
-              Review submitted count — {reviewCount.material.materialCode} / {reviewCount.uom.uomCode}
+              {t.reviewCount} — {reviewCount.material.materialCode} / {reviewCount.uom.uomCode}
             </Typography>
             <Typography variant="body2">
-              Ledger {reviewCount.expectedOnHand}; reserved {reviewCount.expectedReserved}; physical {reviewCount.actualQuantity};
-              variance {reviewCount.varianceQuantity}. Evidence: {reviewCount.evidenceReference ?? 'None required for zero variance'}.
+              {t.summary({
+                ledger: reviewCount.expectedOnHand,
+                reserved: reviewCount.expectedReserved,
+                physical: reviewCount.actualQuantity,
+                variance: reviewCount.varianceQuantity,
+                evidence: reviewCount.evidenceReference ?? t.noEvidence,
+              })}
             </Typography>
-            <TextField label="Decision comment" value={decisionComment}
+            <TextField label={t.comment} value={decisionComment}
               onChange={event => setDecisionComment(event.target.value)} inputProps={{ maxLength: 1000 }}
-              helperText="Required for rejection; optional for approval." />
+              helperText={t.commentHelp} />
             <Stack direction="row" spacing={1}>
-              <Button onClick={() => { setReviewId(''); setDecisionComment(''); }}>Cancel</Button>
+              <Button onClick={() => { setReviewId(''); setDecisionComment(''); }}>{t.cancel}</Button>
               <Button color="error" variant="outlined"
                 disabled={mutation.isPending || !decisionComment.trim()}
                 onClick={() => perform(() => inventoryApi.rejectStockCount(
                   reviewCount.id, reviewCount.version, decisionComment.trim(),
                 ))}>
-                Reject
+                {t.reject}
               </Button>
               <Button variant="contained" disabled={mutation.isPending}
                 onClick={() => {
@@ -337,7 +344,7 @@ export function StockCountsPanel({ permissions }: { permissions: string[] }) {
                     decisionComment.trim() || undefined,
                   ));
                 }}>
-                Approve quantity adjustment
+                {t.approve}
               </Button>
             </Stack>
           </Stack>
