@@ -8,11 +8,13 @@ import { ProjectAccessService } from './project-access.service';
 import { ProjectsController } from './projects.controller';
 import { ProjectsService } from './projects.service';
 import { ProjectCloseoutService } from './project-closeout.service';
+import { StoreCoverController } from './store-cover.controller';
+import { StoreCoverService } from './store-cover.service';
 
 @Module({
   imports: [PrismaModule, AuthModule, AuthorizationModule, AuditModule],
-  controllers: [ProjectsController],
-  providers: [ProjectAccessService, ProjectsService, ProjectCloseoutService],
+  controllers: [ProjectsController, StoreCoverController],
+  providers: [ProjectAccessService, ProjectsService, ProjectCloseoutService, StoreCoverService],
   exports: [ProjectAccessService, ProjectsService],
 })
 export class ProjectsModule {}

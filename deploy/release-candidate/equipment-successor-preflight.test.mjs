@@ -1,5 +1,6 @@
 import {businessMigrationPins,verifyBusinessMigrationSource} from './business-functions-release-contract.mjs';
 import {glOperationalMigrationPins,verifyGlOperationalMigrationSource} from './gl-operational-release-contract.mjs';
+import {projectAccessMigrationPins,verifyProjectAccessMigrationSource} from './project-access-release-contract.mjs';
 import {stripHrAllowanceSchema,allowanceMigration,allowanceMigrationBlob,verifyAllowanceMigrationSource} from './hr-allowance-release-contract.mjs';
 import {stripXpBillingSchema,verifyXpBillingMigrationSource,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
 import assert from 'node:assert/strict';
@@ -83,8 +84,9 @@ test('SS16 exact current layer preserves every predecessor migration and adds on
  const glAdditions=glOperational?Object.fromEntries(Object.entries(glOperationalMigrationPins).map(([name,blob])=>[migrationRoot+name+'/migration.sql',blob])):{};
  const names=Object.keys(current).filter(path=>path.endsWith('/migration.sql')).map(path=>path.split('/').at(-2));
  const businessAdditions=verifyBusinessMigrationSource(names)?Object.fromEntries(Object.entries(businessMigrationPins).map(([name,blob])=>[migrationRoot+name+'/migration.sql',blob])):{};
- assert.deepEqual(current,{...frozen,...additions,...xpAdditions,...allowanceAdditions,...glAdditions,...businessAdditions});
- assert.equal(names.length,191+Object.keys(xpAdditions).length+Object.keys(allowanceAdditions).length+Object.keys(glAdditions).length+Object.keys(businessAdditions).length);
+ const accessAdditions=verifyProjectAccessMigrationSource(names)?Object.fromEntries(Object.entries(projectAccessMigrationPins).map(([name,blob])=>[migrationRoot+name+'/migration.sql',blob])):{};
+ assert.deepEqual(current,{...frozen,...additions,...xpAdditions,...allowanceAdditions,...glAdditions,...businessAdditions,...accessAdditions});
+ assert.equal(names.length,191+Object.keys(xpAdditions).length+Object.keys(allowanceAdditions).length+Object.keys(glAdditions).length+Object.keys(businessAdditions).length+Object.keys(accessAdditions).length);
  verifySuccessorSourcePins(names,true);
  verifyXpBillingMigrationSource(names,xpBilling.present);
  verifyAllowanceMigrationSource(names,allowance.present);

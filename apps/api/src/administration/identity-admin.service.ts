@@ -11,6 +11,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PasswordService } from '../auth/password.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { endUnauthorizedStoreCovers } from '../authorization/store-cover';
 import { revokeXpSecurityUsers, withXpAuthorityAdminWrite } from '../authorization/xp-authority-transaction';
 
 type AuditContext = {
@@ -348,6 +349,7 @@ export class IdentityAdminService {
       }
 
       await revokeXpSecurityUsers(tx, context.auth, [id], 'USER_ROLES_REPLACED', context.correlationId);
+      await endUnauthorizedStoreCovers(tx, context.auth.companyId, context.auth.userId);
 
       await this.audit.record(
         {
@@ -480,6 +482,7 @@ export class IdentityAdminService {
         });
         await revokeXpSecurityUsers(tx, context.auth, users.map((row) => row.userId), 'ROLE_DEACTIVATED', context.correlationId);
       }
+      if (input.isActive !== undefined) await endUnauthorizedStoreCovers(tx, context.auth.companyId, context.auth.userId);
 
       await this.audit.record({
         ...context,
@@ -722,6 +725,7 @@ export class IdentityAdminService {
         select: { userId: true },
       });
       await revokeXpSecurityUsers(tx, context.auth, users.map((row) => row.userId), 'ROLE_PERMISSIONS_REPLACED', context.correlationId);
+      await endUnauthorizedStoreCovers(tx, context.auth.companyId, context.auth.userId);
 
       await this.audit.record(
         {
