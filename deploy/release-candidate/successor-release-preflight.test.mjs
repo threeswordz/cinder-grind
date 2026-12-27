@@ -786,6 +786,8 @@ const singleJobWorkflow=cut(cut(isolatedWorkflow,'  # A changing draft fails her
         run: node deploy/release-candidate/ci-parallel-rehearsals.mjs
 `+recoveryDatabaseStep);
 assert.equal(singleJobWorkflow,xp04RegisteredWorkflow.replace(pnlRegistrationAnchor,pnlRegistrationAnchor+"          node --test apps/api/src/accounting/acc08-profit-loss-movements.test.mjs\n          NODE_ENV=test node --test --test-concurrency=1 apps/api/dist/accounting/acc01-http.integration.spec.js\n          node --test apps/web/src/role-ui/acc08-profit-loss-csv.test.mjs\n          node deploy/uat/acc08-movement-browser.mjs\n")
+  // Exactly these added lines run the existing smoke and data intake suites (#414).
+  .replace('          node deploy/uat/invoice-workflow-recovery-browser.mjs\n','          node deploy/uat/invoice-workflow-recovery-browser.mjs\n          # Existing suites that no workflow ran. The smoke files share a temp-directory census, so run them serially.\n          node --test --test-concurrency=1 deploy/infra/r10-smoke-rehearsal.test.mjs deploy/infra/r11-smoke-integration.test.mjs deploy/infra/r12-production-smoke.test.mjs deploy/infra/r13-backend-smoke.test.mjs\n          node --test deploy/uat/data-master-intake.test.mjs deploy/uat/data-master-staged-plan.test.mjs deploy/uat/data-onboarding-authority-reconcile.test.mjs deploy/uat/data-onboarding-owned-readback.test.mjs deploy/uat/data-onboarding-integrated-readback.test.mjs\n')
   // #469: exactly one added line runs the operational Accounting tests.
   .replace('          node --test apps/api/src/accounting/acc08-profit-loss-movements.test.mjs\n','          node --test apps/api/src/accounting/acc08-profit-loss-movements.test.mjs\n          node --test apps/api/src/accounting/operational-accounting-http-contract.test.mjs apps/api/src/accounting/operational-close-review.test.mjs apps/api/src/accounting/operational-financial-review.test.mjs apps/api/src/accounting/operational-invoice-census.test.mjs apps/api/src/accounting/operational-invoice-vat.test.mjs\n')
   // GHSA-jg5c-8mvg-5wph: exactly the two pnpm setup pins move to the patched release.
@@ -853,7 +855,7 @@ const successorReviewBlobs = {
   'apps/web/src/role-ui/acc08-close-source-regression.test.mjs': '89b708214bb6dd70546e0a149a14918bd2947832',
   'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
   'apps/web/src/accounting/acc08-close-source-r11.test.mjs': '0754bcbb93ba75f37466ad921c89fc73738818cb',
-  '.github/workflows/validate.yml': '4d5d6f02d86f19f9145569018ad36504e9a586bd',
+  '.github/workflows/validate.yml': '3da16533ba76ddd5e38975b24059fcc4894bb113',
   'apps/api/package.json': 'cca86951265fe6a460d89a1e1969a98206b5153e',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
   'apps/api/prisma/schema.prisma': 'd92338bb0ed25f522799d782836b59947faa6e77',
