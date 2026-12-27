@@ -27,16 +27,16 @@ function run(command,args,env,options={}){const result=spawnSync(command,args,{e
 test('authenticated PostgreSQL 17.11 recovery preserves migrated synthetic database and Documents',async()=>{
  const identity=process.env.DATA_INTAKE_FIXTURE_IDENTITY,sourceUrl=process.env.DATA_INTAKE_FIXTURE_DATABASE_URL,restoreUrl=process.env.DATA_INTAKE_RESTORE_DATABASE_URL,pgbin=process.env.DATA_INTAKE_RECOVERY_PG_BIN;
  assert.equal(process.env.NODE_ENV,'test');assert.equal(process.env.DATA_INTAKE_ENCRYPTED_RECOVERY_TEST,'YES');assert.equal(process.env.DATABASE_URL,sourceUrl);assert.equal(process.env.XP_MIGRATION_DATABASE_URL,undefined);assert.equal(process.env.DIRECT_URL,undefined);assert.equal(process.env.DATA_INTAKE_PODMAN_SERVER_ADDR,undefined);
- const pair=validateSyntheticPgPair(sourceUrl,restoreUrl,identity);assert.ok(pgbin&&resolve(pgbin)===pgbin);
+ const pair=validateSyntheticPgPair(sourceUrl,restoreUrl,identity),referenceDatabase='data_reference_'+identity;assert.ok(pgbin&&resolve(pgbin)===pgbin);
  const {PrismaClient}=require('@prisma/client');const source=new PrismaClient({datasourceUrl:sourceUrl}),restored=new PrismaClient({datasourceUrl:restoreUrl});
  let workspace,key;
  try{
   const prove=async()=>{const a=await readSyntheticPgProof(source,identity,'intake'),b=await readSyntheticPgProof(restored,identity,'restore');assertDistinctSyntheticPgPair(a,b);};await prove();assert.equal(await source.company.count(),0,'fresh migrated synthetic source required');
   workspace=await mkdtemp(join(await realpath(tmpdir()),'erp-synthetic-pg-restore-'));key=randomBytes(32);
   const plain=join(workspace,'plain'),documents=join(workspace,'documents'),encrypted=join(workspace,'encrypted'),staged=join(workspace,'staged'),output=join(workspace,'output');for(const dir of [plain,documents,output])await mkdir(dir,{mode:0o700});
-  const passFile=join(workspace,'pgpass'),password=new URL(sourceUrl).password;await writeFile(passFile,[pair.sourceDatabase,pair.restoreDatabase].map(n=>`127.0.0.1:${pair.port}:${n}:postgres:${password}\n`).join(''),{mode:0o600,flag:'wx'});
+  const passFile=join(workspace,'pgpass'),password=new URL(sourceUrl).password;await writeFile(passFile,[pair.sourceDatabase,pair.restoreDatabase,referenceDatabase].map(n=>`127.0.0.1:${pair.port}:${n}:postgres:${password}\n`).join(''),{mode:0o600,flag:'wx'});
   const env={PATH:pgbin+':'+process.env.PATH,LC_ALL:'C',TAR_OPTIONS:'',PGHOST:'127.0.0.1',PGPORT:pair.port,PGUSER:'postgres',PGPASSFILE:passFile};
-  for(const cmd of ['pg_dump','pg_restore','psql'])assert.match(run(join(pgbin,cmd),['--version'],env),/\(PostgreSQL\) 17\.11(?:\s|$)/u);
+  for(const cmd of ['createdb','pg_dump','pg_restore','psql'])assert.match(run(join(pgbin,cmd),['--version'],env),/\(PostgreSQL\) 17\.11(?:\s|$)/u);
   const nativeUrl=kind=>`postgresql://postgres@127.0.0.1:${pair.port}/${kind}`;
   const empty=()=>run(process.execPath,[join(here,'verify-empty-database.mjs'),nativeUrl(pair.restoreDatabase)],env);empty();
   // Fixture setup, NOT imports: two synthetic Companies and independently
@@ -69,6 +69,14 @@ test('authenticated PostgreSQL 17.11 recovery preserves migrated synthetic datab
   await writeFile(join(documents,storageKey),body,{mode:0o600});await writeFile(join(documents,sentinel),sentinelBytes,{mode:0o600});const expectedDocuments=[entry(storageKey,body),entry(sentinel,sentinelBytes)];
   const structure=async(db,kind,name)=>({schema:pinSyntheticPgSchema(run(join(pgbin,'pg_dump'),['--schema-only','--no-owner','--no-privileges','--dbname='+name],env,{maxBuffer:32*1024*1024})),sequences:await readSyntheticPgSequences(db,identity,kind)});
   const originalStructure=await structure(source,'intake',pair.sourceDatabase);assert.equal(originalStructure.schema.status,'SYNTHETIC_PG_SCHEMA_PINNED');const expectedStructure={schemaFingerprint:originalStructure.schema.fingerprint,sequenceFingerprint:originalStructure.sequences.fingerprint};
+  // PostgreSQL rewrites some expressions (varchar IN lists, BETWEEN) the first time they are reloaded, so a restored
+  // schema is never byte-equal to its source. Compare it with the source's schema put through that same one reload.
+  const schemaDump=join(workspace,'schema.dump');
+  run(join(pgbin,'createdb'),[referenceDatabase],env);
+  run(join(pgbin,'pg_dump'),['--format=custom','--schema-only','--no-owner','--no-privileges','--file='+schemaDump,'--dbname='+pair.sourceDatabase],env);
+  run(join(pgbin,'pg_restore'),['--single-transaction','--exit-on-error','--no-owner','--no-privileges','--dbname='+referenceDatabase,schemaDump],env);
+  const referenceStructure={schema:pinSyntheticPgSchema(run(join(pgbin,'pg_dump'),['--schema-only','--no-owner','--no-privileges','--dbname='+referenceDatabase],env,{maxBuffer:32*1024*1024})),sequences:originalStructure.sequences};
+  assert.equal(referenceStructure.schema.status,'SYNTHETIC_PG_SCHEMA_PINNED');const restoredExpected={schemaFingerprint:referenceStructure.schema.fingerprint,sequenceFingerprint:originalStructure.sequences.fingerprint};
   const before=await readSyntheticPgInventory(source,identity,'intake');assert.ok(before.entries.some(e=>e.name==='public.documents'&&e.rowCount===1));assert.ok(before.entries.some(e=>e.name==='public.companies'&&e.rowCount===2));
   const dump=join(plain,'database.dump'),archive=join(plain,'documents.tar.gz');await prove();
   run(join(pgbin,'pg_dump'),['--format=custom','--no-owner','--no-privileges','--exclude-table-data=xp_check_private.signing_keys','--file='+dump,'--dbname='+pair.sourceDatabase],env);await assertKeylessArchiveListing(run(join(pgbin,'pg_restore'),['--list',dump],env).split('\n'));
@@ -83,7 +91,7 @@ test('authenticated PostgreSQL 17.11 recovery preserves migrated synthetic datab
   run('bash',[join(here,'verify-recovery-set.sh'),staged],{...env,EXPECTED_RECOVERY_RELEASE_COMMIT:release,EXPECTED_STORAGE_DEPLOYMENT_ID:deployment});await assertKeylessArchiveListing(run(join(pgbin,'pg_restore'),['--list',stagedDump],env).split('\n'));
   await prove();empty();run(join(pgbin,'pg_restore'),['--single-transaction','--exit-on-error','--no-owner','--no-privileges','--dbname='+pair.restoreDatabase,stagedDump],env);
   const after=await readSyntheticPgInventory(restored,identity,'restore');assert.equal(reconcileSyntheticPgInventory(before,after,before.fingerprint).status,'SYNTHETIC_PG_INVENTORY_RECONCILED');assert.equal(reconcileSyntheticPgInventory(before,await readSyntheticPgInventory(source,identity,'intake'),before.fingerprint).status,'SYNTHETIC_PG_INVENTORY_RECONCILED');
-  assert.equal(compareSyntheticPgStructure(originalStructure,await structure(restored,'restore',pair.restoreDatabase),expectedStructure).status,'SYNTHETIC_PG_STRUCTURE_RECONCILED');
+  assert.equal(compareSyntheticPgStructure(referenceStructure,await structure(restored,'restore',pair.restoreDatabase),restoredExpected).status,'SYNTHETIC_PG_STRUCTURE_RECONCILED');
   assert.equal(compareSyntheticPgStructure(originalStructure,await structure(source,'intake',pair.sourceDatabase),expectedStructure).status,'SYNTHETIC_PG_STRUCTURE_RECONCILED');
   run('tar',['--extract','--gzip','--no-same-owner','--no-same-permissions','--directory='+output,'--file='+stagedArchive],env);assert.deepEqual((await readdir(output)).sort(),expectedDocuments.map(d=>d.name).sort());
   for(const d of expectedDocuments){const path=join(output,d.name),stat=await lstat(path);assert.ok(stat.isFile()&&stat.nlink===1);assert.equal(stat.size,d.bytes);assert.equal(sha(await readFile(path)),d.sha256);}
@@ -93,6 +101,9 @@ test('authenticated PostgreSQL 17.11 recovery preserves migrated synthetic datab
   // Deliberate same-count one-satang target corruption must fail reconciliation.
   await restored.project.update({where:{id:project.id},data:{contractValue:'90071992547409.94'}});assert.equal(reconcileSyntheticPgInventory(before,await readSyntheticPgInventory(restored,identity,'restore'),before.fingerprint).status,'HOLD');
   assert.equal(reconcileSyntheticPgInventory(before,await readSyntheticPgInventory(source,identity,'intake'),before.fingerprint).status,'SYNTHETIC_PG_INVENTORY_RECONCILED');
+  // A real schema difference must still be refused.
+  await restored.$executeRawUnsafe('ALTER TABLE public.customers ADD CONSTRAINT synthetic_schema_drift CHECK (true)');
+  assert.equal(compareSyntheticPgStructure(referenceStructure,await structure(restored,'restore',pair.restoreDatabase),restoredExpected).status,'HOLD');
   console.log(JSON.stringify({status:'SYNTHETIC_PG_AUTHENTICATED_RESTORE_RECONCILED',tables:after.tableCount,rows:after.totalRows,documentObjects:2,fingerprint:before.fingerprint,runtimeAdmission:false,productionAuthorized:false}));
  }finally{key?.fill(0);try{await Promise.all([source.$disconnect(),restored.$disconnect()]);}finally{if(workspace)await rm(workspace,{recursive:true,force:true});}}
 });
