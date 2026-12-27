@@ -23,7 +23,7 @@ test('guard fixture table and required column inventory matches the actual pinne
  // DEC-049 and the business function layer (#469) add only new tables and
  // inverse relations; the
  // mapped guard table and required column assertions below remain mandatory.
- assert.equal(blob(schema),'71e1f3c6c93d0a2e1f43e901f08fcb3af8c0e372');
+ assert.equal(blob(schema),'69eef0b49cecbb9963fa62642e4b861b2ca3e7d9');
  const tableList=guard.match(/FOREACH tbl IN ARRAY ARRAY\[([^\]]+)\] LOOP/)[1];
  assert.deepEqual([...tableList.matchAll(/'([^']+)'/g)].map(x=>x[1]).sort(),[...tables].sort());
  for(const [table,entry] of Object.entries(guardedTables)){

@@ -9,6 +9,7 @@ datasource db {
 
 model Company {
   hrDepartures HrDeparture[]
+  hrCorrectionRequests HrCorrectionRequest[]
   hrDeadlines HrDeadline[]
   payrollSettings HrPayrollSetting[]
   payrollRuns HrPayrollRun[]
@@ -246,6 +247,7 @@ model Material {
 
 model Employee {
   hrDepartures HrDeparture[]
+  hrCorrectionRequests HrCorrectionRequest[]
   hrDeadlines HrDeadline[]
   hrAttendanceLines HrAttendanceLine[]
   hrWorkRequests HrWorkRequest[]
@@ -289,6 +291,8 @@ model User {
   hrDepartureSummaries HrDeparture[] @relation("DepartureSummary")
   hrDepartureDecisions HrDeparture[] @relation("DepartureDecision")
   hrDepartureChecks HrDepartureCheck[]
+  hrCorrectionsAsked HrCorrectionRequest[] @relation("CorrectionMaker")
+  hrCorrectionsClosed HrCorrectionRequest[] @relation("CorrectionCloser")
   hrDeadlinesMade HrDeadline[] @relation("HrDeadlineMaker")
   hrDeadlinesClosed HrDeadline[] @relation("HrDeadlineCloser")
   claimedReimbursements EmployeeReimbursement[] @relation("ReimbursementClaimant")
@@ -5980,4 +5984,26 @@ model HrDepartureCheck {
   checker User @relation(fields: [companyId, checkerUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   @@index([checkerUserId, state])
   @@map("hr_departure_checks")
+}
+
+model HrCorrectionRequest {
+  id String @id @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  employeeId String @map("employee_id") @db.Uuid
+  makerUserId String @map("maker_user_id") @db.Uuid
+  subject String @db.VarChar(12)
+  workDate DateTime? @map("work_date") @db.Date
+  detail String @db.VarChar(500)
+  state String @default("OPEN") @db.VarChar(10)
+  closedByUserId String? @map("closed_by_user_id") @db.Uuid
+  closedAt DateTime? @map("closed_at") @db.Timestamptz(6)
+  note String? @db.VarChar(500)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  maker User @relation("CorrectionMaker", fields: [companyId, makerUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  closedBy User? @relation("CorrectionCloser", fields: [companyId, closedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([companyId, state])
+  @@index([employeeId, state])
+  @@map("hr_correction_requests")
 }
