@@ -1373,6 +1373,7 @@ const successorReviewBlobs = {
   'apps/web/src/hr/CorrectionRequests.tsx': '9c18f3d847d65cb0dfe72912604523a1909ef082',
   'apps/web/src/hr/hr-correction-policy.ts': '7cd2d881ed365134a9dafb183f0ce360bcc79395',
   'apps/web/src/role-ui/hr-correction-policy.test.mjs': '9768712466f37be26312ddc6eaee55012c1b4a4c',
+  // GL09 exact scalar Company and release provenance binding (#559).
   'apps/api/src/auth/session.service.ts': '08b913893eb5f96cb6c53ae222c74bab92348a95',
   'apps/api/src/authorization/store-cover.ts': '47e65e91856b738f75c8ee7dccaee61dd32e81cc',
   'apps/api/src/projects/projects.module.ts': 'b2ad470f89ecacd8be684ae00d71344057efc0e0',
