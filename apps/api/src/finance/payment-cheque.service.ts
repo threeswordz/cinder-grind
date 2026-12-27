@@ -9,6 +9,7 @@ import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { chequeActions, chequeInvalid, type ChequeAction, type ChequeCommand, type ChequePrepare } from './payment-cheque-contract';
+import { assertPaymentNotSent } from './payment-proof-contract';
 import { PaymentService } from './payment.service';
 
 type Tx = Prisma.TransactionClient;
@@ -104,6 +105,7 @@ export class PaymentChequeService {
       if (payment.state !== 'APPROVED' || payment.paymentDirection !== 'OUTBOUND' || !payeeName) {
         return conflict('PAYMENT_CHEQUE_SOURCE_INVALID', 'Only an approved outgoing payment can have a cheque.');
       }
+      await assertPaymentNotSent(tx, auth.companyId, paymentId);
       if (payment.cheques.length) return conflict('PAYMENT_CHEQUE_EXISTS', 'This payment already has an active cheque.');
       if (input.replacesChequeId) {
         const old = await this.find(tx, auth, input.replacesChequeId);

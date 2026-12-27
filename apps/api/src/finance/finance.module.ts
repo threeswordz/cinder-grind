@@ -9,6 +9,8 @@ import { PayrollModule } from '../payroll/payroll.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { DocumentsModule } from '../documents/documents.module';
 import { ProjectsModule } from '../projects/projects.module';
+import { AccountantFileController } from './accountant-file.controller';
+import { AccountantFileService } from './accountant-file.service';
 import { BankReconciliationController } from './bank-reconciliation.controller';
 import { BankReconciliationService } from './bank-reconciliation.service';
 import { CashFlowController } from './cash-flow.controller';
@@ -25,12 +27,20 @@ import { PaymentCalendarController } from './payment-calendar.controller';
 import { PaymentCalendarService } from './payment-calendar.service';
 import { PaymentPlanController } from './payment-plan.controller';
 import { PaymentPlanService } from './payment-plan.service';
+import { PaymentProofController } from './payment-proof.controller';
+import { PaymentProofService } from './payment-proof.service';
+import { ReceiptEvidenceController } from './receipt-evidence.controller';
+import { ReceiptEvidenceService } from './receipt-evidence.service';
+import { TaxRecordController } from './tax-record.controller';
+import { TaxRecordService } from './tax-record.service';
 import { PettyCashController } from './petty-cash.controller';
 import { PettyCashService } from './petty-cash.service';
 import { ReimbursementController } from './reimbursement.controller';
 import { ReimbursementService } from './reimbursement.service';
 import { SupplierAdvanceController } from './supplier-advance.controller';
 import { SupplierAdvanceService } from './supplier-advance.service';
+import { SupplierInvoiceHoldController } from './supplier-invoice-hold.controller';
+import { SupplierInvoiceHoldService } from './supplier-invoice-hold.service';
 import { RetentionController } from './retention.controller';
 import { RetentionService } from './retention.service';
 
@@ -58,6 +68,11 @@ import { RetentionService } from './retention.service';
     ReimbursementController,
     PaymentPlanController,
     PaymentCalendarController,
+    SupplierInvoiceHoldController,
+    PaymentProofController,
+    TaxRecordController,
+    ReceiptEvidenceController,
+    AccountantFileController,
     RetentionController,
   ],
   providers: [
@@ -72,6 +87,11 @@ import { RetentionService } from './retention.service';
     ReimbursementService,
     PaymentPlanService,
     PaymentCalendarService,
+    SupplierInvoiceHoldService,
+    PaymentProofService,
+    TaxRecordService,
+    ReceiptEvidenceService,
+    AccountantFileService,
     RetentionService,
   ],
   exports: [
