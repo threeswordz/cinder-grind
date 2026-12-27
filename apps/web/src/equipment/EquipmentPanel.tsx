@@ -21,6 +21,7 @@ import {
 } from '../api/equipment';
 import { siteExecutionApi } from '../api/site-execution';
 import { EquipmentCustodyPanel } from './EquipmentCustodyPanel';
+import { ToolsOutPanel } from './ToolsOutPanel';
 import { EquipmentAssetRegisterPanel } from './EquipmentAssetRegisterPanel';
 
 function localDateValue(date = new Date()) {
@@ -46,6 +47,7 @@ export function EquipmentPanel({
 
   const [asOf, setAsOf] = useState(localDateValue());
   const [selectedId, setSelectedId] = useState('');
+  const [custodyProjectId, setCustodyProjectId] = useState('');
   const [newMode, setNewMode] = useState(false);
 
   const [typeCode, setTypeCode] = useState('');
@@ -289,6 +291,14 @@ export function EquipmentPanel({
         </Alert>
       ) : null}
 
+      {permissions.includes('equipment.custody.view') ? (
+        <ToolsOutPanel onOpen={(loan) => {
+          setNewMode(false);
+          setCustodyProjectId(loan.projectId);
+          setSelectedId(loan.equipmentId);
+        }} />
+      ) : null}
+
       <Card variant="outlined">
         <CardContent>
           <Stack spacing={2}>
@@ -381,6 +391,7 @@ export function EquipmentPanel({
                   variant={selectedId === row.id ? 'contained' : 'outlined'}
                   onClick={() => {
                     setNewMode(false);
+                    setCustodyProjectId('');
                     setSelectedId(row.id);
                   }}
                 >
@@ -768,7 +779,8 @@ export function EquipmentPanel({
         <EquipmentAssetRegisterPanel key={selected.id} equipmentId={selected.id}/>
       ) : null}
       {selected && permissions.includes('equipment.custody.view') ? (
-        <EquipmentCustodyPanel equipmentId={selected.id} permissions={permissions} />
+        <EquipmentCustodyPanel key={selected.id + custodyProjectId} equipmentId={selected.id}
+          permissions={permissions} initialProjectId={custodyProjectId} />
       ) : null}
     </Stack>
   );
