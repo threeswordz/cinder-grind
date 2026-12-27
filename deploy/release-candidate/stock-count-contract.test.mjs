@@ -56,7 +56,9 @@ test('Stock Count edit pins its original version and disables stale background r
   assert.match(panel, /editCount\.version === editVersion/);
   assert.match(panel, /expectedVersion: editVersion!/);
   assert.doesNotMatch(panel, /expectedVersion: editCount\.version/);
-  assert.match(panel, /Cancel and reopen it to use the latest version/);
+  assert.match(panel, /\{t\.staleDraft\}/);
+  const labels = readFileSync(new URL('../../apps/web/src/inventory/stock-screen-labels.ts', import.meta.url), 'utf8');
+  assert.match(labels, /Cancel and reopen it to use the latest version/);
 });
 
 test('Stock Count approval Warehouse row lock is compatible with FK KEY SHARE', () => {

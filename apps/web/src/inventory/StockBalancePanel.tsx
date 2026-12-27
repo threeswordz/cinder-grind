@@ -15,33 +15,36 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import {
   InventoryProject,
   StockBalanceRecord,
   inventoryApi,
 } from '../api/inventory';
+import { MonetaryLocaleContext } from '../role-ui/monetary-presentation';
+import { stockBalanceLabels } from './stock-screen-labels';
 
-function message(error: unknown) {
-  return error instanceof Error ? error.message : 'Unable to load Stock Balance.';
+function message(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
 }
 
 export function StockBalancePanel() {
+  const t = stockBalanceLabels[useContext(MonetaryLocaleContext)];
   const [projects, setProjects] = useState<InventoryProject[]>([]);
   const [rows, setRows] = useState<StockBalanceRecord[]>([]);
   const [projectId, setProjectId] = useState('');
   const [search, setSearch] = useState('');
   const [includeInactiveWarehouses, setIncludeInactiveWarehouses] = useState(false);
   const [includeZero, setIncludeZero] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
   const requestGeneration = useRef(0);
 
   const load = useCallback(async () => {
     const generation = ++requestGeneration.current;
     setLoading(true);
-    setError('');
+    setError(null);
     try {
       const response = await inventoryApi.stockBalances({
         ...(projectId ? { projectId } : {}),
@@ -54,7 +57,7 @@ export function StockBalancePanel() {
       }
     } catch (caught) {
       if (generation === requestGeneration.current) {
-        setError(message(caught));
+        setError(caught);
       }
     } finally {
       if (generation === requestGeneration.current) {
@@ -66,7 +69,7 @@ export function StockBalancePanel() {
   useEffect(() => {
     void inventoryApi.stockProjects()
       .then((response) => setProjects(response.data))
-      .catch((caught) => setError(message(caught)));
+      .catch((caught) => setError(caught));
   }, []);
 
   useEffect(() => {
@@ -78,12 +81,12 @@ export function StockBalancePanel() {
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }}>
         <TextField
           select
-          label="Transaction Project"
+          label={t.project}
           value={projectId}
           onChange={(event) => setProjectId(event.target.value)}
           sx={{ minWidth: 240 }}
         >
-          <MenuItem value="">All accessible Projects</MenuItem>
+          <MenuItem value="">{t.allProjects}</MenuItem>
           {projects.map((project) => (
             <MenuItem key={project.id} value={project.id}>
               {project.projectCode} — {project.projectName}
@@ -91,7 +94,7 @@ export function StockBalancePanel() {
           ))}
         </TextField>
         <TextField
-          label="Warehouse, material or Project"
+          label={t.search}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           inputProps={{ maxLength: 120 }}
@@ -104,7 +107,7 @@ export function StockBalancePanel() {
               onChange={(event) => setIncludeInactiveWarehouses(event.target.checked)}
             />
           }
-          label="Archived Warehouses"
+          label={t.archivedWarehouses}
         />
         <FormControlLabel
           control={
@@ -113,33 +116,32 @@ export function StockBalancePanel() {
               onChange={(event) => setIncludeZero(event.target.checked)}
             />
           }
-          label="Zero balances"
+          label={t.zeroBalances}
         />
         <Button variant="outlined" onClick={() => void load()} disabled={loading}>
-          Refresh
+          {t.refresh}
         </Button>
       </Stack>
 
       <Typography variant="body2" color="text.secondary">
-        Quantities are derived from the immutable Stock Transaction Ledger. Warehouse Project/Site
-        ownership and transaction Project attribution are shown separately.
+        {t.basis}
       </Typography>
 
-      {error ? <Alert severity="error">{error}</Alert> : null}
+      {error ? <Alert severity="error">{message(error, t.loadError)}</Alert> : null}
       {!loading && rows.length === 0 ? (
-        <Alert severity="info">No Stock Balance rows match the accessible filters.</Alert>
+        <Alert severity="info">{t.empty}</Alert>
       ) : null}
 
       <TableContainer component={Paper}>
         <Table size="small">
           <TableHead>
             <TableRow>
-              <TableCell>Warehouse</TableCell>
-              <TableCell>Warehouse context</TableCell>
-              <TableCell>Transaction Project</TableCell>
-              <TableCell>Material</TableCell>
-              <TableCell>UOM</TableCell>
-              <TableCell align="right">On hand</TableCell>
+              <TableCell>{t.warehouse}</TableCell>
+              <TableCell>{t.context}</TableCell>
+              <TableCell>{t.project}</TableCell>
+              <TableCell>{t.material}</TableCell>
+              <TableCell>{t.uom}</TableCell>
+              <TableCell align="right">{t.onHand}</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -154,10 +156,10 @@ export function StockBalancePanel() {
               >
                 <TableCell>
                   {row.warehouseCode} — {row.warehouseName}
-                  {!row.warehouseIsActive ? ' (Archived)' : ''}
+                  {!row.warehouseIsActive ? ` (${t.archived})` : ''}
                 </TableCell>
                 <TableCell>
-                  {row.isSiteWarehouse ? 'Site' : 'General'}
+                  {row.isSiteWarehouse ? t.site : t.general}
                   {row.warehouseProjectCode
                     ? ` — ${row.warehouseProjectCode} ${row.warehouseProjectName ?? ''}`
                     : ''}
@@ -165,7 +167,7 @@ export function StockBalancePanel() {
                 <TableCell>
                   {row.projectCode
                     ? `${row.projectCode} — ${row.projectName ?? ''}`
-                    : 'Unallocated'}
+                    : t.unallocated}
                 </TableCell>
                 <TableCell>{row.materialCode} — {row.materialName}</TableCell>
                 <TableCell>{row.uomCode}</TableCell>

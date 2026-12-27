@@ -1114,6 +1114,12 @@ const successorReviewBlobs = {
   // GL09 exact scalar Company and release provenance binding (#559).
   'deploy/release-candidate/gl09-onboarding-reconcile.test.mjs': '60213cfe9cdfe79d4b4fb5e8c9f57fe03983f517',
   'deploy/uat/gl09-onboarding-reconcile.mjs': '55281eb3c896ac12a6b6214006b9ac4595624bba',
+  // Stock balance and count screens in Thai and Traditional Chinese.
+  'apps/web/src/inventory/StockBalancePanel.tsx': 'b08be393c7d289caec407916d5fa66fddfbb9f85',
+  'apps/web/src/inventory/StockCountsPanel.tsx': '503106ee432ece450b673fd331462badcd020d59',
+  'apps/web/src/inventory/stock-screen-labels.ts': 'b94e13d928db361be0a6cf67060dbeca5cea163b',
+  'apps/web/src/role-ui/stock-screen-labels.test.mjs': '1af5abb28a7f37f2e9fa5e314c17b82ec122f8d1',
+  'deploy/release-candidate/stock-count-contract.test.mjs': 'bc87396e7d6418ddfbe189134ee0bbe0a118af4c',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
