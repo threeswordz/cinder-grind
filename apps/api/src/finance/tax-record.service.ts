@@ -51,11 +51,15 @@ export class TaxRecordService {
   /** One calendar month for the Company, limited to the projects this person may see. */
   async report(auth: Auth, kinds: readonly TaxKind[], month: string) {
     return withinStep(this.prisma, auth, kinds.map(kind => taxKinds[kind].view), async (tx, live) => {
-      const scope = await this.access.scopeWhere(live, tx), [visible, all] = await Promise.all([tx.project.findMany({ where: scope, select: { id: true } }), tx.project.count({ where: { companyId: live.companyId } })]);
-      const projectIds = visible.map(row => row.id), sections = [];
-      for (const kind of kinds) sections.push(await this.section(tx, live, kind, month, projectIds));
-      return { month, allProjects: visible.length === all, sections };
+      const scope = await this.access.scopeWhere(live, tx), [visible, all] = await Promise.all([tx.project.count({ where: scope }), tx.project.count({ where: { companyId: live.companyId } })]);
+      return { month, allProjects: visible === all, sections: await this.sections(tx, live, kinds, month) };
     });
+  }
+  /** For a caller that already checked the permissions and holds the transaction. */
+  async sections(tx: Tx, auth: Auth, kinds: readonly TaxKind[], month: string) {
+    const visible = await tx.project.findMany({ where: await this.access.scopeWhere(auth, tx), select: { id: true } }), sections = [];
+    for (const kind of kinds) sections.push(await this.section(tx, auth, kind, month, visible.map(row => row.id)));
+    return sections;
   }
 
   private async section(tx: Tx, auth: Auth, kind: TaxKind, month: string, projectIds: string[]) {

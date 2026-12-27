@@ -9,6 +9,8 @@ import { PayrollModule } from '../payroll/payroll.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { DocumentsModule } from '../documents/documents.module';
 import { ProjectsModule } from '../projects/projects.module';
+import { AccountantFileController } from './accountant-file.controller';
+import { AccountantFileService } from './accountant-file.service';
 import { BankReconciliationController } from './bank-reconciliation.controller';
 import { BankReconciliationService } from './bank-reconciliation.service';
 import { CashFlowController } from './cash-flow.controller';
@@ -67,6 +69,7 @@ import { RetentionService } from './retention.service';
     SupplierInvoiceHoldController,
     PaymentProofController,
     TaxRecordController,
+    AccountantFileController,
     RetentionController,
   ],
   providers: [
@@ -84,6 +87,7 @@ import { RetentionService } from './retention.service';
     SupplierInvoiceHoldService,
     PaymentProofService,
     TaxRecordService,
+    AccountantFileService,
     RetentionService,
   ],
   exports: [

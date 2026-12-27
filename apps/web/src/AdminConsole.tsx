@@ -37,6 +37,8 @@ import { BankReconciliationWorkspace } from './finance/BankReconciliationWorkspa
 import { PaymentCalendarWorkspace } from './finance/PaymentCalendarWorkspace';
 import { canSeeCalendar } from './finance/payment-calendar-policy';
 import { InvoiceHoldWorkspace } from './finance/InvoiceHoldWorkspace';
+import { mayMakeAccountantFile } from './finance/accountant-file-policy';
+import { AccountantFileWorkspace } from './finance/AccountantFileWorkspace';
 import { taxReportParts } from './finance/tax-record-policy';
 import { TaxReportWorkspace } from './finance/TaxReportWorkspace';
 import { PaymentPlanWorkspace } from './finance/PaymentPlanWorkspace';
@@ -170,6 +172,12 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           label: 'Tax Reports',
           permission: '__tax_reports__',
           content: <TaxReportWorkspace user={user} />,
+        },
+        {
+          key: 'accountant-file',
+          label: 'Accountant File',
+          permission: '__accountant_file__',
+          content: <AccountantFileWorkspace user={user} />,
         },
         {
           key: 'instalment-plans',
@@ -461,6 +469,8 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
             )
           : section.permission === '__tax_reports__'
           ? taxReportParts(user.permissions).length > 0
+          : section.permission === '__accountant_file__'
+          ? mayMakeAccountantFile(user.permissions)
           : section.permission === '__payment_calendar__'
           ? canSeeCalendar(user.permissions)
           : section.permission === '__finance_reports__'
