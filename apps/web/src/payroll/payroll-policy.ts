@@ -1,16 +1,21 @@
+import { say, type Say } from './payroll-words';
+
 export type RunState = 'DRAFT' | 'REVIEWED' | 'APPROVED' | 'PAID';
 export type TimeRow = { date: string; kind: string; minutes: string };
 export type LineForm = { hours: string; timeNote: string; time: TimeRow[]; tax: string; priorEmployee: string; priorCompany: string; adjustments: { amount: string; note: string }[] };
 export type LineInput = { workedMinutes: number | null; timeNote: string | null; time: { date: string; kind: string; minutes: number }[]; tax: string | null; priorSso: { employee: string; company: string } | null; adjustments: { amount: string; note: string }[];
-  corrections?: { periodStart: string; note: string; input: LineInput }[] };
+  corrections?: { periodStart: string; note: string; latestRates?: boolean; input: LineInput }[] };
 /** An earlier period this person was fully paid for. Other people's transfers in the same payroll do not count. */
-export type PaidPeriod = { periodStart: string; periodEnd: string; daily: boolean; input: LineInput; net: string };
+export type PaidPeriod = { periodStart: string; periodEnd: string; daily: boolean; input: LineInput; net: string;
+  /** Rates or settings approved after this period was paid also cover it. */ newRates: boolean };
 /** An earlier period this person is still owed money for; it cannot be corrected until that is transferred. */
 export type UnpaidPeriod = { periodStart: string; periodEnd: string; paid: string; outstanding: string };
 export type PaymentState = 'UNPAID' | 'PARTIAL' | 'PAID';
 export const paymentLabel: Readonly<Record<PaymentState, string>> = { UNPAID: 'Not paid yet', PARTIAL: 'Partly paid', PAID: 'Paid' };
-export type FixForm = { periodStart: string; note: string; form: LineForm };
+export type FixForm = { periodStart: string; note: string; latestRates: boolean; form: LineForm };
+type FixBody = LineInput & { periodStart: string; note: string; latestRates?: true };
 export const stateLabel: Readonly<Record<RunState, string>> = { DRAFT: 'Being prepared', REVIEWED: 'Waiting for approval', APPROVED: 'Approved, to be transferred', PAID: 'Paid' };
+export const actionLabel: Readonly<Record<string, string>> = { START: 'started', SAVE: 'saved', REVIEW: 'sent for approval', APPROVE: 'approved', RETURN: 'returned', PAY: 'transfers recorded' };
 export const rateState: Readonly<Record<string, string>> = { SUBMITTED: 'Waiting for approval', APPROVED: 'Waiting for finance to acknowledge', ACKNOWLEDGED: 'In use', REJECTED: 'Rejected' };
 export const timeLabel: Readonly<Record<string, string>> = { ABSENT: 'Absent', UNPAID_LEAVE: 'Unpaid leave', PAID_LEAVE: 'Paid leave', LATE: 'Late', OT_WORKDAY: 'Overtime, working day', WORK_HOLIDAY: 'Work on a holiday', OT_HOLIDAY: 'Overtime on a holiday' };
 export const componentLabel: Readonly<Record<string, string>> = { BASE: 'Basic pay', POSITION: 'Position allowance', HOUSING_FOOD: 'Housing and food', TELEPHONE: 'Telephone', VEHICLE_CARE: 'Vehicle care', OT: 'Overtime' };
@@ -24,8 +29,8 @@ export const thaiLine: Readonly<Record<string, string>> = { BASE: 'เงิน�
   ABSENT: 'หักขาดงาน/ลาไม่รับค่าจ้าง', LATE: 'หักมาสาย', OT_WORKDAY: 'โอทีวันทำงาน', WORK_HOLIDAY: 'ค่าทำงานวันหยุด', OT_HOLIDAY: 'โอทีวันหยุด', SSO: 'ประกันสังคม', FUND: 'กองทุนสงเคราะห์ลูกจ้าง', TAX: 'ภาษีหัก ณ ที่จ่าย', ADJUSTMENT: 'รายการปรับ',
   CORRECTION: 'ปรับยอดงวดก่อน', CORRECTION_SSO: 'ปรับประกันสังคมงวดก่อน', CORRECTION_FUND: 'ปรับกองทุนสงเคราะห์ลูกจ้างงวดก่อน', CORRECTION_TAX: 'ปรับภาษีหัก ณ ที่จ่ายงวดก่อน' };
 export type ApprovedTime = { date: string; kind: 'LEAVE' | 'OVERTIME'; leaveType: string | null; minutes: number; actual: boolean; changeWaiting: boolean };
-const leaveLabel: Readonly<Record<string, string>> = { SICK: 'Sick leave', PERSONAL: 'Personal leave', ANNUAL: 'Annual leave', MATERNITY: 'Maternity leave', UNPAID: 'Unpaid leave' };
-export const approvedText = (item: ApprovedTime) => item.date + ' · ' + (item.kind === 'LEAVE' ? leaveLabel[item.leaveType ?? ''] ?? item.leaveType : 'Overtime') + ' · ' + hoursText(item.minutes) + (item.actual ? '' : ' requested, actual time not recorded') + (item.changeWaiting ? ' · a change is waiting for approval' : '');
+export const leaveLabel: Readonly<Record<string, string>> = { SICK: 'Sick leave', PERSONAL: 'Personal leave', ANNUAL: 'Annual leave', MATERNITY: 'Maternity leave', UNPAID: 'Unpaid leave' };
+export const approvedText = (item: ApprovedTime, t: Say = say('en')) => item.date + ' · ' + t(item.kind === 'LEAVE' ? leaveLabel[item.leaveType ?? ''] ?? 'Leave' : 'Overtime') + ' · ' + hoursText(item.minutes, t) + (item.actual ? '' : ' ' + t('requested, actual time not recorded')) + (item.changeWaiting ? ' · ' + t('a change is waiting for approval') : '');
 /** Adds rows for approved days not entered yet. HR still chooses paid or unpaid, and the overtime type. */
 export function withApproved(time: readonly TimeRow[], items: readonly ApprovedTime[]): TimeRow[] {
   const leave = ['PAID_LEAVE', 'UNPAID_LEAVE'], missing = items.filter(item => !time.some(row => row.date === item.date && row.kind && (item.kind === 'LEAVE' ? leave.includes(row.kind) : !leave.includes(row.kind) && row.kind !== 'ABSENT' && row.kind !== 'LATE')));
@@ -33,7 +38,7 @@ export function withApproved(time: readonly TimeRow[], items: readonly ApprovedT
 }
 export const money = (value: string) => { const [whole, part = ''] = value.replace('-', '').split('.'); return (value.startsWith('-') ? '-' : '') + whole!.replace(/\B(?=(\d{3})+$)/g, ',') + '.' + part.padEnd(2, '0'); };
 export const amountText = (value: string, signed = false) => (signed ? /^-?\d{1,10}(\.\d{1,2})?$/ : /^\d{1,10}(\.\d{1,2})?$/).test(value.trim());
-export const hoursText = (minutes: number) => Math.floor(minutes / 60) + (minutes % 60 ? ' h ' + minutes % 60 + ' min' : ' h');
+export const hoursText = (minutes: number, t: Say = say('en')) => minutes % 60 ? t('{0} h {1} min', Math.floor(minutes / 60), minutes % 60) : t('{0} h', minutes / 60);
 /** 80 or 80:30 hours as whole minutes. */
 export function hoursToMinutes(text: string): number | null {
   const match = /^(\d{1,3})(?::([0-5]\d))?$/.exec(text.trim());
@@ -52,11 +57,11 @@ export function lineBody(form: LineForm, daily: boolean): LineInput | null {
   return { workedMinutes: worked, timeNote: form.timeNote.trim() || null, time: form.time.map(row => ({ ...row, minutes: Number(row.minutes) })), tax: form.tax.trim() || null,
     priorSso: prior ? { employee: form.priorEmployee.trim(), company: form.priorCompany.trim() } : null, adjustments: form.adjustments.map(row => ({ amount: row.amount.trim(), note: row.note.trim() })) };
 }
-export const fixForms = (input: LineInput | null): FixForm[] => input?.corrections?.map(row => ({ periodStart: row.periodStart, note: row.note, form: lineForm(row.input, null) })) ?? [];
+export const fixForms = (input: LineInput | null): FixForm[] => input?.corrections?.map(row => ({ periodStart: row.periodStart, note: row.note, latestRates: row.latestRates === true, form: lineForm(row.input, null) })) ?? [];
 /** Null while a correction is incomplete. */
-export function fixBodies(fixes: readonly FixForm[], periods: readonly PaidPeriod[]): (LineInput & { periodStart: string; note: string })[] | null {
-  const rows = fixes.map(row => { const body = lineBody(row.form, periods.find(p => p.periodStart === row.periodStart)?.daily ?? false); return body && row.note.trim() ? { ...body, periodStart: row.periodStart, note: row.note.trim() } : null; });
-  return rows.some(row => !row) ? null : rows as (LineInput & { periodStart: string; note: string })[];
+export function fixBodies(fixes: readonly FixForm[], periods: readonly PaidPeriod[]): FixBody[] | null {
+  const rows = fixes.map(row => { const body = lineBody(row.form, periods.find(p => p.periodStart === row.periodStart)?.daily ?? false); return body && row.note.trim() ? { ...body, periodStart: row.periodStart, note: row.note.trim(), ...(row.latestRates ? { latestRates: true as const } : {}) } : null; });
+  return rows.some(row => !row) ? null : rows as FixBody[];
 }
 type Event = { action: string; actor: { id: string } };
 // Display only; the server applies the same rules again.

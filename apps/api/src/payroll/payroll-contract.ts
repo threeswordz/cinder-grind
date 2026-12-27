@@ -47,9 +47,9 @@ const figures = ['workedMinutes', 'timeNote', 'time', 'tax', 'priorSso', 'adjust
 function lineInput(raw: unknown, period: { start: string; end: string }) {
   const { employeeId, corrections, ...rest } = object(raw, ['employeeId', 'corrections', ...figures]), input = payInput(rest, period);
   const rows = corrections == null ? [] : list(corrections, 6).map(item => {
-    const row = object(item, ['periodStart', 'note', ...figures]), start = day(row.periodStart).toISOString().slice(0, 10), { periodStart: _, note, ...values } = row;
-    if (!/-(01|16)$/.test(start) || start >= period.start) invalid();
-    return { periodStart: start, note: text(note), input: payInput(values, confirmedPayrollPeriod(start)) };
+    const row = object(item, ['periodStart', 'note', 'latestRates', ...figures]), start = day(row.periodStart).toISOString().slice(0, 10), { periodStart: _, note, latestRates, ...values } = row;
+    if (!/-(01|16)$/.test(start) || start >= period.start || latestRates != null && typeof latestRates !== 'boolean') invalid();
+    return { periodStart: start, note: text(note), ...(latestRates ? { latestRates: true as const } : {}), input: payInput(values, confirmedPayrollPeriod(start)) };
   }).sort((a, b) => a.periodStart.localeCompare(b.periodStart));
   if (new Set(rows.map(row => row.periodStart)).size !== rows.length) invalid();
   return { employeeId: uuid(employeeId), input: rows.length ? { ...input, corrections: rows } : input };
