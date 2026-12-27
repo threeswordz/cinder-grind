@@ -166,9 +166,15 @@ test('SS18 a covering Storekeeper can do all six Store duties at that site only,
 
     const coverPath = '/projects/' + site.id + '/store-cover';
     let coverId = '';
+    let assignmentId = '';
+    const arrange = async () => {
+      const made = await call(f.pm, coverPath, 201, { employeeId: cover.employee.id, endDate: day });
+      assignmentId = made.assignmentId;
+      return made.id as string;
+    };
     await t.test('without cover, none of the duties work at the site', async () => {
       await refused(atSite, siteTool.id);
-      coverId = (await call(f.pm, coverPath, 201, { employeeId: cover.employee.id, endDate: day })).id;
+      coverId = await arrange();
       await refused(atOther, otherTool.id);
     });
 
@@ -295,7 +301,7 @@ test('SS18 a covering Storekeeper can do all six Store duties at that site only,
       for (const [path, body] of [
         [issues + '/' + waiting + '/approve', { postKey: randomUUID() }],
         [coverPath, { employeeId: cover.employee.id }],
-        [coverPath + '/' + coverId + '/end', {}],
+        [coverPath + '/' + coverId + '/end', { assignmentId }],
       ] as [string, unknown][]) assert.equal((await send(cover, path, body)).status, 403, path);
       await refused(atSite, siteTool.id);
       assert.equal((await db.materialIssue.findUniqueOrThrow({ where: { id: waiting } })).postedAt, null);
@@ -303,7 +309,7 @@ test('SS18 a covering Storekeeper can do all six Store duties at that site only,
       // Back to Store duties only, the Project Manager can arrange cover again.
       await db.userRole.deleteMany({ where: { userId: cover.user.id, roleId: f.pm.role.id } });
       await refused(atSite, siteTool.id);
-      assert.equal((await call(f.pm, coverPath, 201, { employeeId: cover.employee.id, endDate: day })).id, coverId);
+      assert.equal(await arrange(), coverId);
       await call(cover, issues, 201, issue(site.id, f.warehouse.id, '1.0000'));
     });
 
@@ -314,7 +320,7 @@ test('SS18 a covering Storekeeper can do all six Store duties at that site only,
       const lent = await call(cover, custodyPath, 201, loan(site.id, siteTool.id));
       const sheet = await call(cover, '/inventory/material-requests', 201, request(site.id, f.warehouse.id));
       await upload(site.id, 'MATERIAL_REQUEST', sheet.id, 'before-end');
-      await call(f.pm, coverPath + '/' + coverId + '/end', 201, { note: 'Regular Storekeeper is back' });
+      await call(f.pm, coverPath + '/' + coverId + '/end', 201, { assignmentId, note: 'Regular Storekeeper is back' });
 
       await refused(atSite, siteTool.id);
       const before = await footprint(site.id);

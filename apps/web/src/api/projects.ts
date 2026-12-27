@@ -160,10 +160,10 @@ export const projectsApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  endStoreCover: (id: string, coverId: string) =>
+  endStoreCover: (id: string, coverId: string, assignmentId: string) =>
     apiRequest<Data<{ id: string }>>('/projects/' + id + '/store-cover/' + coverId + '/end', {
       method: 'POST',
-      body: JSON.stringify({}),
+      body: JSON.stringify({ assignmentId }),
     }),
   contacts: (id: string) =>
     apiRequest<Data<ProjectContact[]>>('/projects/' + id + '/contacts'),

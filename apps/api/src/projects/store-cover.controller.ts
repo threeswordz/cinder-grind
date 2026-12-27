@@ -76,10 +76,12 @@ export class StoreCoverController {
     @Param('coverId', uuid()) coverId: string,
     @Body() body: unknown,
   ) {
-    const input = exactInput(body, ['note']);
+    const input = exactInput(body, ['assignmentId', 'note']);
     return {
       data: await this.cover.end(
-        contextOf(request), id, coverId, nullableProjectString(input, 'note', 500) ?? null,
+        contextOf(request), id, coverId,
+        validateProjectUuid(requiredProjectString(input, 'assignmentId', 36), 'assignmentId'),
+        nullableProjectString(input, 'note', 500) ?? null,
       ),
     };
   }

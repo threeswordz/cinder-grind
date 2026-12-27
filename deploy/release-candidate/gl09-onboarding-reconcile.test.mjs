@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { assessOnboarding, COMPANIES, DATASETS, CANONICALIZATION, emptyTemplate, fingerprintBusinessKeys } from '../uat/gl09-onboarding-reconcile.mjs';
 
 const NOW = Date.parse('2026-11-01T02:00:00Z');
@@ -104,6 +109,76 @@ test('Company code collision, missing MKE/TCJ binding and private values are blo
   assert.ok(!output.includes('CONFIDENTIAL-PAYROLL-DETAIL'));
   assert.ok(!output.includes('NOT_A_HASH_SECRET'));
   assert.ok(codes(audit(secret)).includes('TARGET_DATASET_ROW_INVALID'));
+});
+
+test('JSON array-wrapped Company code cannot disguise a duplicate binding on either side', () => {
+  for (const field of ['sourceCompanyCode', 'targetCompanyCode']) {
+    const value = snapshot();
+    value.companies[1][field] = [value.companies[0][field]];
+    const result = audit(value);
+    assert.equal(result.status, 'DECLARATIONS_INCOMPLETE_OR_MISMATCHED');
+    assert.ok(codes(result).includes('TWO_COMPANY_BINDINGS_UNVERIFIED'));
+    assert.equal(result.gl09GateClosed, false);
+  }
+});
+
+test('Company codes require strings rather than coerced numbers, booleans or arrays', () => {
+  for (const field of ['sourceCompanyCode', 'targetCompanyCode']) {
+    for (const malformed of [123, true, ['SYN_OTHER'], { code: 'SYN_OTHER' }, null]) {
+      const value = snapshot();
+      value.companies[1][field] = malformed;
+      assert.ok(codes(audit(value)).includes('TWO_COMPANY_BINDINGS_UNVERIFIED'));
+    }
+    const value = snapshot();
+    value.companies[1][field] = '123';
+    assert.deepEqual(codes(audit(value)), [], 'Valid string codes keep their original format');
+  }
+});
+
+test('source and target release provenance require scalar SHA strings', () => {
+  for (const side of ['source', 'target']) {
+    const value = snapshot();
+    value[side].releaseSha = [value[side].releaseSha];
+    const result = audit(value);
+    assert.equal(result.status, 'DECLARATIONS_INCOMPLETE_OR_MISMATCHED');
+    assert.ok(codes(result).includes('SOURCE_OR_TARGET_PROVENANCE_UNVERIFIED'));
+    assert.equal(result.independentEvidenceVerified, false);
+  }
+  const external = snapshot();
+  external.source.kind = 'EXTERNAL_REGISTER';
+  delete external.source.releaseSha;
+  external.source.externalReference = 'SYNTHETIC-EXTERNAL-REGISTER';
+  assert.deepEqual(codes(audit(external)), []);
+});
+
+test('offline CLI refuses malformed Company binding and provenance without leaking identifiers', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gl09-binding-synthetic-'));
+  try {
+    const fixture = snapshot();
+    const utcSeconds = date => new Date(date).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const now = Date.now();
+    fixture.capturedAt = utcSeconds(now);
+    fixture.source.capturedAt = fixture.target.capturedAt = utcSeconds(now - 1_000);
+    fixture.companies[0].sourceCompanyCode = 'SYN_PRIVATE_TEST_CODE';
+    fixture.companies[1].sourceCompanyCode = ['SYN_PRIVATE_TEST_CODE'];
+    fixture.target.releaseSha = [fixture.target.releaseSha];
+    const path = join(dir, 'synthetic.json');
+    writeFileSync(path, JSON.stringify(fixture));
+    const command = fileURLToPath(new URL('../uat/gl09-onboarding-reconcile.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [command, '--evaluate', path], { encoding: 'utf8' });
+    assert.equal(result.status, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.ok(codes(report).includes('TWO_COMPANY_BINDINGS_UNVERIFIED'));
+    assert.ok(codes(report).includes('SOURCE_OR_TARGET_PROVENANCE_UNVERIFIED'));
+    assert.equal(report.networkRequests, 0);
+    assert.equal(report.retainedDataReads, 0);
+    assert.equal(report.dataWrites, 0);
+    assert.equal(report.productionAuthorized, false);
+    assert.ok(!result.stdout.includes('SYN_PRIVATE_TEST_CODE'));
+    assert.ok(!result.stdout.includes('b'.repeat(40)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('historical SGD provenance, new THB, opening balances and handoff need explicit evidence', () => {

@@ -9,7 +9,7 @@ export type StoreCoverView = {
   projectId: string;
   today: string;
   canManage: boolean;
-  active: { id: string; employee: Person; startDate: string | null; endDate: string | null }[];
+  active: { id: string; assignmentId: string | null; employee: Person; startDate: string | null; endDate: string | null }[];
   history: {
     id: string; action: StoreCoverAction; occurredAt: string; employee: Person;
     endDate: string | null; note: string | null; actorName: string | null;
@@ -28,7 +28,7 @@ const en = {
   loadError: 'Store cover could not be loaded.',
   ASSIGN: 'Started', END: 'Ended', EXPIRE: 'Ended automatically after the last day',
   REVOKE: 'Ended automatically because this person\'s roles changed',
-  NOT_STOREKEEPER: 'not a Storekeeper', HAS_WIDER_AUTHORITY: 'has approval or wider access',
+  NOT_STOREKEEPER: 'not a Storekeeper', HAS_WIDER_AUTHORITY: 'has access beyond Store duties',
   ALREADY_ON_PROJECT: 'already on this Project', NO_HOME_SITE: 'has no other site',
 };
 type Text = Record<keyof typeof en, string>;
@@ -46,7 +46,7 @@ const text: Record<Locale, Text> = {
     loadError: 'โหลดข้อมูลการปฏิบัติงานแทนไม่สำเร็จ',
     ASSIGN: 'เริ่ม', END: 'สิ้นสุด', EXPIRE: 'สิ้นสุดอัตโนมัติหลังวันสุดท้าย',
     REVOKE: 'สิ้นสุดอัตโนมัติเนื่องจากบทบาทของผู้ปฏิบัติงานเปลี่ยนแปลง',
-    NOT_STOREKEEPER: 'ไม่ใช่เจ้าหน้าที่สโตร์', HAS_WIDER_AUTHORITY: 'มีสิทธิ์อนุมัติหรือสิทธิ์ที่กว้างกว่า',
+    NOT_STOREKEEPER: 'ไม่ใช่เจ้าหน้าที่สโตร์', HAS_WIDER_AUTHORITY: 'มีสิทธิ์เกินหน้าที่สโตร์',
     ALREADY_ON_PROJECT: 'อยู่ในโครงการนี้แล้ว', NO_HOME_SITE: 'ไม่มีไซต์ประจำอื่น',
   },
   'zh-TW': {
@@ -61,7 +61,7 @@ const text: Record<Locale, Text> = {
     loadError: '無法載入倉庫代理資料。',
     ASSIGN: '開始', END: '結束', EXPIRE: '最後一日後自動結束',
     REVOKE: '因人員角色變更而自動結束',
-    NOT_STOREKEEPER: '非倉管人員', HAS_WIDER_AUTHORITY: '具有核准或更廣的權限',
+    NOT_STOREKEEPER: '非倉管人員', HAS_WIDER_AUTHORITY: '具有倉管職責以外的權限',
     ALREADY_ON_PROJECT: '已在此專案', NO_HOME_SITE: '沒有其他所屬工地',
   },
 };
