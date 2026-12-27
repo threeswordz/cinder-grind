@@ -10,6 +10,20 @@ export const WEEKLY_ACK_ACTION = 'REVIEW_ACK';
 export const NO_WORK_ENTITY = 'DAILY_SITE_REPORT_NO_WORK';
 export const WEEKLY_REVIEW_ENTITY = 'SITE_WEEKLY_REVIEW';
 
+// One guard per submit request, retained across rolled-back SERIALIZABLE
+// attempts. Audit IDs bind API changes even when an update only replaces
+// child lines (and thus need not change the parent updatedAt).
+export function createDailyReportSubmitSourceGuard() {
+  let original: string | undefined;
+  return (report: unknown, draftEventIds: readonly string[], noWorkEventIds: readonly string[]): boolean => {
+    const fingerprint = JSON.stringify([
+      report, [...draftEventIds].sort(), [...noWorkEventIds].sort(),
+    ]);
+    if (original === undefined) original = fingerprint;
+    return original === fingerprint;
+  };
+}
+
 export type EvidenceRow = {
   id: string;
   action: string;

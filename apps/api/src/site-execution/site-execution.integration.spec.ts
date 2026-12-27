@@ -571,7 +571,7 @@ test('Stage E keeps Daily Site Reports project-scoped, immutable after submissio
   }
 });
 
-test('FM01 native PostgreSQL: date rollover retains late evidence, late-written reports are distinct, and creation retries remain atomic', async (t) => {
+test('FM01 native PostgreSQL: date rollover retains late evidence and create/submit retries remain atomic', async (t) => {
   const prisma = new PrismaService();
   await prisma.$connect();
   try {
@@ -692,6 +692,19 @@ test('FM01 native PostgreSQL: date rollover retains late evidence, late-written 
       }});
       assert.equal(events.length, sites.length);
       assert.equal(new Set(events.map(event => event.entityId)).size, sites.length);
+      // Submit two different sites at a time: neither may lose an otherwise
+      // valid report merely because PostgreSQL aborts its serializable write.
+      for (let offset = 0; offset < results.length; offset += 2) {
+        const submitted = await Promise.all(results.slice(offset, offset + 2).map(report =>
+          service.submit({auth:siteAuth}, report.id)));
+        assert.ok(submitted.every(report => report.status === 'SUBMITTED'));
+      }
+      const submissions = await prisma.auditLog.findMany({where:{
+        companyId:company.id, entityType:'DAILY_SITE_REPORT', action:'SUBMIT',
+        entityId:{in:results.map(report => report.id)},
+      }});
+      assert.equal(submissions.length, sites.length);
+      assert.equal(new Set(submissions.map(event => event.entityId)).size, sites.length);
     }
     const duplicateAttempts = await Promise.allSettled(Array.from({length:6}, () =>
       service.create({auth:siteAuth}, input(projectId, '2026-12-25'))));
@@ -704,6 +717,40 @@ test('FM01 native PostgreSQL: date rollover retains late evidence, late-written 
     }
     assert.equal(await prisma.dailySiteReport.count({where:{projectId, reportDate:day('2026-12-25')}}), 1);
 
+    // A repeated request for the SAME draft must not post twice.
+    const single = await prisma.dailySiteReport.findFirstOrThrow({where:{projectId, reportDate:day('2026-12-25')}});
+    const submits = await Promise.allSettled([1, 2].map(() =>
+      service.submit({auth:siteAuth}, single.id)));
+    assert.equal(submits.filter(result => result.status === 'fulfilled').length, 1);
+    for (const result of submits) {
+      if (result.status !== 'rejected') continue;
+      assert.ok(result.reason instanceof ConflictException);
+      assert.equal((result.reason.getResponse() as {code:string}).code, 'DAILY_SITE_REPORT_SUBMITTED');
+    }
+    assert.equal(await prisma.auditLog.count({where:{
+      companyId:company.id, entityType:'DAILY_SITE_REPORT', entityId:single.id, action:'SUBMIT',
+    }}), 1);
+
+    // Force a P2034 after the audit insert: actual PostgreSQL must roll back
+    // the first attempt, then perform exactly one commit of the unchanged draft.
+    const retryDraft = await service.create({auth:siteAuth}, input(projectId, '2026-12-27'));
+    let submitAudits = 0;
+    const abortOnceAudit = {record: async (...args: Parameters<AuditService['record']>) => {
+      const result = await audit.record(...args);
+      if (args[0].action === 'SUBMIT' && ++submitAudits === 1) {
+        throw new Prisma.PrismaClientKnownRequestError('synthetic rolled-back serialization conflict', {
+          code:'P2034', clientVersion:'synthetic-test',
+        });
+      }
+      return result;
+    }} as unknown as AuditService;
+    const retryService = new SiteExecutionService(prisma, access, abortOnceAudit, {} as DocumentsService);
+    assert.equal((await retryService.submit({auth:siteAuth}, retryDraft.id)).status, 'SUBMITTED');
+    assert.equal(submitAudits, 2);
+    assert.equal(await prisma.auditLog.count({where:{
+      companyId:company.id, entityType:'DAILY_SITE_REPORT', entityId:retryDraft.id, action:'SUBMIT',
+    }}), 1);
+
     // A failed audit insert must roll back the report; a validation/unknown
     // error is not a serialization abort and must not be retried.
     let auditCalls = 0;
@@ -713,6 +760,14 @@ test('FM01 native PostgreSQL: date rollover retains late evidence, late-written 
       /synthetic audit failure/);
     assert.equal(auditCalls, 1);
     assert.equal(await prisma.dailySiteReport.count({where:{projectId, reportDate:day('2026-12-26')}}), 0);
+    const failedSubmit = await service.create({auth:siteAuth}, input(projectId, '2026-12-26'));
+    await assert.rejects(() => failingService.submit({auth:siteAuth}, failedSubmit.id),
+      /synthetic audit failure/);
+    assert.equal(auditCalls, 2);
+    assert.equal((await prisma.dailySiteReport.findUniqueOrThrow({where:{id:failedSubmit.id}})).status, 'DRAFT');
+    assert.equal(await prisma.auditLog.count({where:{
+      companyId:company.id, entityType:'DAILY_SITE_REPORT', entityId:failedSubmit.id, action:'SUBMIT',
+    }}), 0);
   } finally {
     await prisma.$disconnect();
   }
