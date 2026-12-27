@@ -1114,6 +1114,12 @@ const successorReviewBlobs = {
   // GL09 exact scalar Company and release provenance binding (#559).
   'deploy/release-candidate/gl09-onboarding-reconcile.test.mjs': '60213cfe9cdfe79d4b4fb5e8c9f57fe03983f517',
   'deploy/uat/gl09-onboarding-reconcile.mjs': '55281eb3c896ac12a6b6214006b9ac4595624bba',
+  'apps/api/src/administration/administration.service.ts': 'da12b187b1ab8cb628efa16e2eb444fd5e504d31',
+  'apps/api/src/administration/number-sequence.integration.spec.ts': '665684cbaafd9cdb5cc9aa62768ec3bbf405e341',
+  'apps/web/src/admin/NumberingPanel.tsx': '2d955fd0d8340d967a9a28b32bf5ff72924fb2ce',
+  'apps/web/src/admin/numbering-policy.ts': 'b51816ae075431091b39a3db814672a08f1754bc',
+  'apps/web/src/api/admin.ts': '450ffa7b1cd468ba2cfb267fd190d0e8b3ce84c0',
+  'apps/web/src/role-ui/numbering-policy.test.mjs': 'e266042b13751c8b6b84b04d2c7f90985cd7ca0a',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
