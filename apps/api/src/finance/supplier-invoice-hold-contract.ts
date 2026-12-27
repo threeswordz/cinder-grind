@@ -1,7 +1,8 @@
 import { ConflictException, UnprocessableEntityException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { exactFields as exact, stepEvidence, type StepEvidence, type StepTx, type StoredEvidence } from './finance-step';
+import { replayChain, type ChainEvent, type ChainStep } from './finance-event-chain';
+import { exactFields as exact, stepEvidence, type StepEvidence, type StepTx } from './finance-step';
 import { financeNullableString, financeString, financeUuid } from './finance-validation';
 import { chequeInvalid as invalid } from './payment-cheque-contract';
 
@@ -17,9 +18,8 @@ export const holdDifferences = ['QUANTITY', 'PRICE'] as const;
 export const correctionEvidence = ['CORRECTED_INVOICE', 'PURCHASE_ORDER', 'GOODS_RECEIPT', 'CONFIRMATION'] as const;
 
 export type InvoiceHoldCommand = Readonly<{ requestKey: string; expectedVersion: number; note: string | null; differences: readonly string[]; reviewPin: string | null; evidence: readonly StepEvidence[] }>;
-export type InvoiceHoldEvent = Readonly<{ id: string; action: string; actorUserId: string | null; occurredAt: Date; newValues: Prisma.JsonValue }>;
-export type InvoiceHoldStep = Readonly<{ id: string; version: number; action: InvoiceHoldAction; state: Exclude<InvoiceHoldState, 'NONE'>; actorUserId: string; occurredAt: Date;
-  note: string | null; differences: string[]; evidence: StoredEvidence[]; requestKey: string; bodyDigest: string }>;
+export type InvoiceHoldEvent = ChainEvent;
+export type InvoiceHoldStep = ChainStep & Readonly<{ action: InvoiceHoldAction; state: Exclude<InvoiceHoldState, 'NONE'>; differences: string[] }>;
 export type InvoiceHold = Readonly<{ state: InvoiceHoldState; version: number; steps: InvoiceHoldStep[] }>;
 
 export function invoiceHoldCommand(action: InvoiceHoldAction, input: Record<string, unknown>): InvoiceHoldCommand {
@@ -38,24 +38,9 @@ export function invoiceHoldCommand(action: InvoiceHoldAction, input: Record<stri
 /** Rebuilds the hold from its saved events. A gap, fork or impossible step is refused, never repaired. */
 export function replayInvoiceHold(events: readonly InvoiceHoldEvent[]): InvoiceHold {
   const broken = (): never => { throw new ConflictException({ code: 'INVOICE_HOLD_HISTORY_INVALID', detail: 'The saved hold history of this invoice is not valid.' }); };
-  const text = (value: unknown) => typeof value === 'string';
-  const rows = events.map(event => ({ event, saved: (event.newValues && typeof event.newValues === 'object' && !Array.isArray(event.newValues) ? event.newValues : broken()) as Record<string, unknown> }))
-    .sort((a, b) => Number(a.saved.version) - Number(b.saved.version));
-  let state: InvoiceHoldState = 'NONE', previous: string | null = null;
-  const steps: InvoiceHoldStep[] = [];
-  for (const { event, saved } of rows) {
-    const action = event.action as InvoiceHoldAction;
-    if (!Object.hasOwn(invoiceHoldActions, action)) return broken();
-    const rule: { from: readonly string[]; to: string } = invoiceHoldActions[action];
-    if (!rule.from.includes(state) || saved.version !== steps.length + 1 || saved.state !== rule.to || saved.previousEventId !== previous || !event.actorUserId ||
-        !text(saved.requestKey) || !text(saved.bodyDigest) || saved.note !== null && !text(saved.note) || !Array.isArray(saved.differences) || !Array.isArray(saved.evidence)) return broken();
-    const step: InvoiceHoldStep = { id: event.id, version: steps.length + 1, action, state: rule.to as InvoiceHoldStep['state'], actorUserId: event.actorUserId, occurredAt: event.occurredAt, note: saved.note as string | null,
-      differences: saved.differences as string[], evidence: saved.evidence as StoredEvidence[], requestKey: saved.requestKey as string, bodyDigest: saved.bodyDigest as string };
-    if (action === 'RELEASE' && steps.at(-1)!.actorUserId === step.actorUserId) return broken();
-    steps.push(step);
-    state = step.state; previous = event.id;
-  }
-  return { state, version: steps.length, steps };
+  const chain = replayChain(events, invoiceHoldActions, broken);
+  if (chain.steps.some((step, i) => !Array.isArray(step.saved.differences) || step.action === 'RELEASE' && chain.steps[i - 1]!.actorUserId === step.actorUserId)) return broken();
+  return { ...chain, state: chain.state as InvoiceHoldState, steps: chain.steps.map(step => ({ ...step, action: step.action as InvoiceHoldAction, state: step.state as InvoiceHoldStep['state'], differences: step.saved.differences as string[] })) };
 }
 export const invoiceHoldEvents = (tx: StepTx, companyId: string, invoiceIds: readonly string[]) => tx.auditLog.findMany({
   where: { companyId, entityType: INVOICE_HOLD_ENTITY, entityId: { in: [...invoiceIds] } },

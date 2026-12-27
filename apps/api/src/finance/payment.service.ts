@@ -26,6 +26,7 @@ import { verifyPaymentRunReplay } from './payment-run-replay-evidence';
 import {approvedInvoicePaymentWhere,supplierPaymentEvidence} from './supplier-payment-evidence';
 import {paymentRunCursor,readRunPage} from './payment-run-page';
 import { verifiedBillingConfirmationIds } from './client-billing-selected-confirmation';
+import { assertPaymentNotSent } from './payment-proof-contract';
 import { assertInvoiceNotHeld } from './supplier-invoice-hold-contract';
 import { eligibleClientReceiptTarget, receivableBasis, type ReceivableInvoice } from './client-billing-receivable-contract';
 
@@ -1257,6 +1258,7 @@ export class PaymentService {
     if (prior.length !== 1 || !prior[0]?.updatedAtExact) {
       throw new ConflictException({ code: 'PAYMENT_CANCELLATION_SOURCE_HOLD' });
     }
+    await assertPaymentNotSent(tx, context.auth.companyId, paymentId);
     if (await tx.paymentCheque.count({ where: { paymentId, state: { notIn: ['RETURNED', 'CANCELLED'] } } })) {
       throw new ConflictException({ code: 'PAYMENT_LIVE_CHEQUE_EXISTS',
         detail: 'This payment has an active or cleared cheque. Record the cheque as returned or cancelled instead.' });
