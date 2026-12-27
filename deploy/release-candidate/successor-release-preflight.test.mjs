@@ -1120,6 +1120,10 @@ const successorReviewBlobs = {
   'apps/web/src/inventory/stock-screen-labels.ts': 'b94e13d928db361be0a6cf67060dbeca5cea163b',
   'apps/web/src/role-ui/stock-screen-labels.test.mjs': '1af5abb28a7f37f2e9fa5e314c17b82ec122f8d1',
   'deploy/release-candidate/stock-count-contract.test.mjs': 'bc87396e7d6418ddfbe189134ee0bbe0a118af4c',
+  // DATA-02 exact BOQ intake and staged-plan corrections (#556).
+  'deploy/uat/data-master-intake.mjs': '4d880a4ace2dc2f4ec373914541285e1392a6911',
+  'deploy/uat/data-master-intake.test.mjs': '0e8ee0dd813a766578fd0817e39a6cc2c097d2e7',
+  'deploy/uat/data-master-staged-plan.test.mjs': '56ad7c4fa2587cb8cf625d6ff76263c0e32e92fc',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
