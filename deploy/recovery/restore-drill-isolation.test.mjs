@@ -143,3 +143,16 @@ test('unreadable target cannot be mistaken for an empty directory',t=>fixture(as
  } finally {await chmod(target,0o700);}
  assert.equal(await readFile(join(target,'keep'),'utf8'),'preserve');
 }));
+
+test('target nested in another staged recovery set or its canonical alias is refused',()=>fixture(async f=>{
+ const another=join(f.root,'20261227T000001Z-123456789abc');await mkdir(another);
+ await writeFile(join(another,'manifest.json'),'synthetic other manifest');
+ await writeFile(join(another,'RECOVERY-SET.READY'),'synthetic other marker');
+ const alias=join(f.root,'another-set-alias');await symlink(another,alias);
+ for(const target of [join(another,'restore'),join(alias,'restore')]){
+   const r=f.restored(target);assert.notEqual(r.status,0,r.stdout);
+   assert.match(r.stderr,/outside every recovery set/);
+   await noDb(f);await missing(join(another,'restore'));
+ }
+ assert.equal(await readFile(join(another,'manifest.json'),'utf8'),'synthetic other manifest');
+}));

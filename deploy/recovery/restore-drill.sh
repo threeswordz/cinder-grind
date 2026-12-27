@@ -47,10 +47,21 @@ assert_disjoint_roots "$RESTORE_STORAGE_ROOT" "$set_dir" "restore Documents and 
 assert_disjoint_roots "$RESTORE_STORAGE_ROOT" "$canonical_repo_root" "restore Documents and repository"
 
 assert_empty_storage_target() {
-  local current contents
+  local current contents ancestor
   current="$(node "$RECOVERY_DIR/path-safety.mjs" restore-storage "$restore_storage_root_raw" "$STORAGE_ROOT")"
   [[ "$current" == "$RESTORE_STORAGE_ROOT" ]] || fail "restore storage canonical target changed"
   [[ ! -L "$restore_storage_root_raw" ]] || fail "RESTORE_STORAGE_ROOT must not be a symlink"
+  # An empty new child of another captured set is not an isolated target.
+  # Check the canonical ancestors on every recheck, including after probes.
+  ancestor="$RESTORE_STORAGE_ROOT"
+  while [[ "$ancestor" != "/" ]]; do
+    if [[ -e "$ancestor/RECOVERY-SET.READY" || -L "$ancestor/RECOVERY-SET.READY" ||
+          ( "${ancestor##*/}" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9a-fA-F]{12}$ &&
+            ( -e "$ancestor/manifest.json" || -L "$ancestor/manifest.json" ) ) ]]; then
+      fail "restore Documents must be outside every recovery set"
+    fi
+    ancestor="$(dirname "$ancestor")"
+  done
   if [[ -e "$RESTORE_STORAGE_ROOT" ]]; then
     [[ -d "$RESTORE_STORAGE_ROOT" ]] || fail "RESTORE_STORAGE_ROOT exists and is not a directory"
     contents="$(find "$RESTORE_STORAGE_ROOT" -mindepth 1 -print -quit)" || fail "unable to inspect RESTORE_STORAGE_ROOT"
