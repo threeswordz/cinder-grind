@@ -38,6 +38,8 @@ import { CompanyBorrowingController } from './company-borrowing.controller';
 import { CompanyBorrowingService } from './company-borrowing.service';
 import { OtherIncomeController } from './other-income.controller';
 import { OtherIncomeService } from './other-income.service';
+import { EmergencyController } from './emergency.controller';
+import { EmergencyService } from './emergency.service';
 import { PettyCashController } from './petty-cash.controller';
 import { PettyCashService } from './petty-cash.service';
 import { ReimbursementController } from './reimbursement.controller';
@@ -73,6 +75,7 @@ import { RetentionService } from './retention.service';
     ReimbursementController,
     CompanyBorrowingController,
     OtherIncomeController,
+    EmergencyController,
     PaymentPlanController,
     PaymentCalendarController,
     SupplierInvoiceHoldController,
@@ -95,6 +98,7 @@ import { RetentionService } from './retention.service';
     ReimbursementService,
     CompanyBorrowingService,
     OtherIncomeService,
+    EmergencyService,
     PaymentPlanService,
     PaymentCalendarService,
     SupplierInvoiceHoldService,

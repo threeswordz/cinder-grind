@@ -43,6 +43,7 @@ import { taxReportParts } from './finance/tax-record-policy';
 import { ReceiptEvidenceWorkspace } from './finance/ReceiptEvidenceWorkspace';
 import { TaxReportWorkspace } from './finance/TaxReportWorkspace';
 import { PaymentPlanWorkspace } from './finance/PaymentPlanWorkspace';
+import { EmergencySpendingWorkspace } from './finance/EmergencySpendingWorkspace';
 import { CompanyBorrowingWorkspace } from './finance/CompanyBorrowingWorkspace';
 import { OtherIncomeWorkspace } from './finance/OtherIncomeWorkspace';
 import { ReimbursementWorkspace } from './finance/ReimbursementWorkspace';
@@ -205,6 +206,12 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           label: 'Company Borrowing',
           permission: 'finance.borrowing.view',
           content: <CompanyBorrowingWorkspace user={user} />,
+        },
+        {
+          key: 'emergency-spending',
+          label: 'Emergency Spending',
+          permission: 'finance.emergency.view',
+          content: <EmergencySpendingWorkspace user={user} />,
         },
         {
           key: 'reimbursements',
