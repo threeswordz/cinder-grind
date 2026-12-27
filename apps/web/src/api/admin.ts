@@ -60,6 +60,7 @@ export type NumberSequence = {
   resetRule: string;
   lastPeriodKey: string | null;
   nextValue: number;
+  configurationEditable?: boolean;
 };
 
 export type SystemSetting = {
@@ -189,6 +190,14 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  updateNumberSequence: (
+    id: string,
+    body: { formatTemplate: string; resetRule: string },
+  ) => apiRequest<Data<NumberSequence>>('/admin/number-sequences/' + encodeURIComponent(id), {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  }),
 
   systemSettings: () =>
     apiRequest<Data<SystemSetting[]>>('/admin/system-settings'),
