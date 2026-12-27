@@ -1575,7 +1575,7 @@ const successorReviewBlobs = {
   'apps/web/src/finance/emergency-policy.ts': 'ff6f72e680bada175e5228c1378248dad0cae9b1',
   'apps/web/src/role-ui/emergency-policy.test.mjs': '751f24f8c6a2369b698e63415fccfdfd0c69f890',
   // Restore schema comparison.
-  'deploy/recovery/synthetic-pg-recovery-native.test.mjs': 'c1e387f3e7516c7c39cc6f6c937dd04d5111f0f5',
+  'deploy/recovery/synthetic-pg-recovery-native.test.mjs': '4c4e3798ab03bfd9d5c74b50e8301605c583c1dd',
   // 17 November leave policy.
   'apps/api/src/hr-requests/leave-policy.test.mjs': 'f6612e3c27f251ef230895dceb8b2a59061d55a7',
   'apps/api/src/hr-requests/leave-policy.ts': 'cfa478c8a972a97604c97ada3020bae4b6e79f16',
