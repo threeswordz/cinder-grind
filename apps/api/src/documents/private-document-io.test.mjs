@@ -17,11 +17,11 @@ const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const mode=path=>lstat(path).then(s=>s.mode&0o777);
 const exists=path=>lstat(path).then(()=>true,()=>false);
 const unsafe=error=>error?.code==='DOCUMENT_FILE_UNSAFE';
-test('new ordinary byte write is private, exclusive, durable and exact',()=>fixture(async root=>{
+test('new ordinary byte write honors read permissions, exclusive, durable and exact',()=>fixture(async root=>{
   const target=join(root,'stored');
   const bytes=randomBytes(130001);
   await writePrivateDocumentBytes(target,bytes);
-  assert.equal(await mode(target),0o600);
+  assert.equal(await mode(target),0o644 & ~process.umask());
   assert.deepEqual(await readRegularDocumentBytes(target),bytes);
   assert.equal((await lstat(target)).nlink,1);
   assert.deepEqual(await readdir(root),['stored']);
@@ -31,7 +31,7 @@ test('streamed large file copy preserves bytes and leaves original unmodified',(
   const bytes=randomBytes(2*1024*1024+29);
   await writeFile(source,bytes,{mode:0o600});
   await copyPrivateDocumentFile(source,target);
-  assert.equal(await mode(target),0o600);
+  assert.equal(await mode(target),0o644 & ~process.umask());
   assert.equal(hash(await readFile(target)),hash(bytes));
   assert.equal(hash(await readFile(source)),hash(bytes));
 }));
@@ -90,7 +90,7 @@ test('operator-managed root symlink to mounted directory still permits ordinary 
   await mkdir(mount);await symlink(mount,alias);
   const target=join(alias,'stored');
   await writePrivateDocumentBytes(target,Buffer.from('mounted bytes'));
-  assert.equal(await mode(join(mount,'stored')),0o600);
+  assert.equal(await mode(join(mount,'stored')),0o644 & ~process.umask());
   assert.equal((await readRegularDocumentBytes(target)).toString(),'mounted bytes');
 }));
 test('source truncation while streaming never returns success; invocation-owned partial target is cleaned',()=>fixture(async root=>{
@@ -133,4 +133,23 @@ test('replacement of an open destination is denied without removing the unrelate
   assert.equal(unsafe(outcome.error),true);
   assert.equal(await readFile(target,'utf8'),'unrelated replacement');
   assert.equal(await exists(displaced),true);
+}));
+
+test('operator umask preserves a separately configured read-only CHECK worker while permitting strict private volumes',()=>fixture(async root=>{
+  const previous=process.umask();
+  try {
+    for(const [mask,expected] of [[0o022,0o644],[0o027,0o640],[0o077,0o600]]) {
+      process.umask(mask);
+      const source=join(root,'source-'+mask),written=join(root,'written-'+mask),copied=join(root,'copied-'+mask);
+      await writeFile(source,'synthetic receiving evidence',{mode:0o600});
+      await writePrivateDocumentBytes(written,Buffer.from('synthetic receiving evidence'));
+      await copyPrivateDocumentFile(source,copied);
+      for(const target of [written,copied]){
+        assert.equal(await mode(target),expected);
+        assert.equal((await mode(target)) & 0o033,0);
+        assert.equal((await readRegularDocumentBytes(target)).toString(),'synthetic receiving evidence');
+      }
+      assert.equal(await mode(source),0o600);
+    }
+  } finally { process.umask(previous); }
 }));

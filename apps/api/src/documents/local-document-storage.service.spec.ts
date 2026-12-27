@@ -3,6 +3,7 @@ import { mkdtemp, readdir, rm, writeFile, lstat, symlink, link, readFile } from 
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 
 import { LocalDocumentStorage } from './local-document-storage.service';
 
@@ -116,18 +117,18 @@ test('production rollback removal validates storage identity without requiring a
 });
 
 
-test('ordinary uploads persist private regular files and stream temporary uploads', async () => {
+test('ordinary uploads persist regular files with operator-controlled read access and stream temporary uploads', async () => {
   await withStorageEnvironment('test', async root => {
     const storage = new LocalDocumentStorage();
     const bytes = Buffer.from('ordinary byte upload');
     const written = await storage.put(bytes);
     assert.deepEqual(await storage.read(written.storageKey), bytes);
-    assert.equal((await lstat(path.join(root,written.storageKey))).mode & 0o777,0o600);
+    assert.equal((await lstat(path.join(root,written.storageKey))).mode & 0o777,0o644 & ~process.umask());
     const temp = path.join(root,'synthetic-upload.tmp');
     const large = Buffer.alloc(256 * 1024 + 9, 42);
     await writeFile(temp,large,{mode:0o600});
     const copied = await storage.putFile(temp);
-    assert.equal((await lstat(path.join(root,copied.storageKey))).mode & 0o777,0o600);
+    assert.equal((await lstat(path.join(root,copied.storageKey))).mode & 0o777,0o644 & ~process.umask());
     assert.deepEqual(await storage.read(copied.storageKey),large);
     assert.deepEqual(await readFile(temp),large);
     await storage.remove(copied.storageKey);
@@ -164,4 +165,17 @@ test('production identity refuses a linked deployment sentinel', async () => {
     await assert.rejects(storage.assertReady());
     assert.deepEqual((await readdir(root)).sort(),['.construction-erp-storage-ready','unrelated-sentinel']);
   });
+});
+
+// This existing compiled spec is explicitly listed in the API test command.
+// Execute the raw Node filesystem regressions without a shared workflow or
+// package-script edit; the child uses the same Node executable as CI.
+test('private document I/O source regression suite passes', () => {
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const result = spawnSync(process.execPath, [
+    '--test', path.resolve(__dirname, '../../src/documents/private-document-io.test.mjs'),
+  ], { env, encoding: 'utf8', timeout: 60_000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
 });

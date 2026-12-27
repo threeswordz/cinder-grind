@@ -3,8 +3,8 @@ import { lstat, open, unlink, type FileHandle } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 // LOCAL storage operates on regular byte files. Legacy regular files remain
-// readable regardless of their existing mode; new files are always private.
-// The storage root itself remains the operator-managed volume.
+// readable regardless of their existing mode. The operator-managed volume,
+// umask and default ACL control read access (including the held CHECK worker).
 function unsafe(): Error {
   return Object.assign(new Error('Document storage file is unsafe or changed.'), { code: 'DOCUMENT_FILE_UNSAFE' });
 }
@@ -85,7 +85,11 @@ async function createDurableFile(
   try {
     // Ownership is established only by successful O_EXCL open. In particular,
     // an EEXIST error must never cause deletion of somebody else's document.
-    handle=await open(target,constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,0o600);
+    // Do not override the operator's read-only access policy with chmod or
+    // 0600: the separately provisioned CHECK worker must be able to read
+    // evidence. The OS may narrow this mode via umask/default ACL, never
+    // grant group/other write or execute access through this create.
+    handle=await open(target,constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,0o644);
     owned=await handle.stat({bigint:true});
     requireFile(owned);
     await writer(handle);
@@ -93,7 +97,7 @@ async function createDurableFile(
     const finished=await handle.stat({bigint:true});
     requireFile(finished);
     if (!sameObject(owned,finished) || finished.size !== BigInt(length) ||
-        (finished.mode & 0o077n) !== 0n || !sameSnapshot(finished,await lstat(target,{bigint:true}))) throw unsafe();
+        (finished.mode & 0o7133n) !== 0n || (finished.mode & 0o600n) !== 0o600n || !sameSnapshot(finished,await lstat(target,{bigint:true}))) throw unsafe();
     await handle.close();
     handle=undefined;
     await syncDirectory(target);
