@@ -222,15 +222,22 @@ export const stockCountLabels: Record<Locale, StockCountLabels> = {
     reviewCount: '審核已提交的盤點',
     noEvidence: '無差異時不需要',
     comment: '決定意見',
-    commentHelp: '退回時必填；核准時選填。',
-    reject: '退回',
+    commentHelp: '駁回時必填；核准時選填。',
+    reject: '駁回',
     approve: '核准數量調整',
     statuses: {
       DRAFT: '草稿',
       SUBMITTED: '已提交',
       APPROVED: '已核准',
-      REJECTED: '已退回',
+      REJECTED: '已駁回',
     },
     summary: (v: CountFigures) => `帳面 ${v.ledger}；保留 ${v.reserved}；實際 ${v.physical}；差異 ${v.variance}。證據：${v.evidence}。`,
   },
 };
+
+/** Names of the two tabs that open these screens. */
+export const stockTabLabels = {
+  en: { stock: 'Stock Balance', counts: 'Stock Counts' },
+  th: { stock: 'ยอดสต็อกคงเหลือ', counts: 'การตรวจนับสต็อก' },
+  'zh-TW': { stock: '庫存餘額', counts: '庫存盤點' },
+} as const;

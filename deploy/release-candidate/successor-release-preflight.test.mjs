@@ -1117,13 +1117,15 @@ const successorReviewBlobs = {
   // Stock balance and count screens in Thai and Traditional Chinese.
   'apps/web/src/inventory/StockBalancePanel.tsx': 'b08be393c7d289caec407916d5fa66fddfbb9f85',
   'apps/web/src/inventory/StockCountsPanel.tsx': '503106ee432ece450b673fd331462badcd020d59',
-  'apps/web/src/inventory/stock-screen-labels.ts': 'b94e13d928db361be0a6cf67060dbeca5cea163b',
-  'apps/web/src/role-ui/stock-screen-labels.test.mjs': '1af5abb28a7f37f2e9fa5e314c17b82ec122f8d1',
+  'apps/web/src/inventory/stock-screen-labels.ts': 'fb2aca132940e0e461c3877f6e0da042f025fc30',
+  'apps/web/src/role-ui/stock-screen-labels.test.mjs': 'eb0bd5f53327418880967e5a6b01e0c5f597f5e9',
   'deploy/release-candidate/stock-count-contract.test.mjs': 'bc87396e7d6418ddfbe189134ee0bbe0a118af4c',
   // DATA-02 exact BOQ intake and staged-plan corrections (#556).
   'deploy/uat/data-master-intake.mjs': '4d880a4ace2dc2f4ec373914541285e1392a6911',
   'deploy/uat/data-master-intake.test.mjs': '0e8ee0dd813a766578fd0817e39a6cc2c097d2e7',
   'deploy/uat/data-master-staged-plan.test.mjs': '56ad7c4fa2587cb8cf625d6ff76263c0e32e92fc',
+  // Stock screen review corrections.
+  'apps/web/src/inventory/InventoryWorkspace.tsx': 'f21f46c73110ea7d250ece2cf9bcb16655eb0776',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
