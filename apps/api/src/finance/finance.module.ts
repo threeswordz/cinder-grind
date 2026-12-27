@@ -27,6 +27,8 @@ import { PaymentPlanController } from './payment-plan.controller';
 import { PaymentPlanService } from './payment-plan.service';
 import { PaymentProofController } from './payment-proof.controller';
 import { PaymentProofService } from './payment-proof.service';
+import { TaxRecordController } from './tax-record.controller';
+import { TaxRecordService } from './tax-record.service';
 import { PettyCashController } from './petty-cash.controller';
 import { PettyCashService } from './petty-cash.service';
 import { ReimbursementController } from './reimbursement.controller';
@@ -64,6 +66,7 @@ import { RetentionService } from './retention.service';
     PaymentCalendarController,
     SupplierInvoiceHoldController,
     PaymentProofController,
+    TaxRecordController,
     RetentionController,
   ],
   providers: [
@@ -80,6 +83,7 @@ import { RetentionService } from './retention.service';
     PaymentCalendarService,
     SupplierInvoiceHoldService,
     PaymentProofService,
+    TaxRecordService,
     RetentionService,
   ],
   exports: [

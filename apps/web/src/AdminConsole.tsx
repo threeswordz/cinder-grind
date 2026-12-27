@@ -37,6 +37,8 @@ import { BankReconciliationWorkspace } from './finance/BankReconciliationWorkspa
 import { PaymentCalendarWorkspace } from './finance/PaymentCalendarWorkspace';
 import { canSeeCalendar } from './finance/payment-calendar-policy';
 import { InvoiceHoldWorkspace } from './finance/InvoiceHoldWorkspace';
+import { taxReportParts } from './finance/tax-record-policy';
+import { TaxReportWorkspace } from './finance/TaxReportWorkspace';
 import { PaymentPlanWorkspace } from './finance/PaymentPlanWorkspace';
 import { ReimbursementWorkspace } from './finance/ReimbursementWorkspace';
 import { SupplierAdvanceWorkspace } from './finance/SupplierAdvanceWorkspace';
@@ -162,6 +164,12 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           label: 'Invoice Holds',
           permission: 'finance.supplier_invoice.view',
           content: <InvoiceHoldWorkspace user={user} />,
+        },
+        {
+          key: 'tax-reports',
+          label: 'Tax Reports',
+          permission: '__tax_reports__',
+          content: <TaxReportWorkspace user={user} />,
         },
         {
           key: 'instalment-plans',
@@ -451,6 +459,8 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           ? user.permissions.some((permission) =>
               permission.startsWith('finance.payment.'),
             )
+          : section.permission === '__tax_reports__'
+          ? taxReportParts(user.permissions).length > 0
           : section.permission === '__payment_calendar__'
           ? canSeeCalendar(user.permissions)
           : section.permission === '__finance_reports__'
