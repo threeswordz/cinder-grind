@@ -48,7 +48,7 @@ export function planMasterIntake(source,target){
         let valid=true;
         for(const [field,type] of Object.entries(d.fields)){
           const v=row[field];
-          const ok=type==='bool'?typeof v==='boolean':type==='THB'||type==='PROJECT'?v===type:type==='precision'?Number.isInteger(v)&&v>=0&&v<=4:type==='int32'?Number.isInteger(v)&&v>=0&&v<=2147483647:type==='date'?day(v):type==='d2'||type==='d4'?decimal(v,Number(type[1])):typeof type==='number'&&(type<0&&v===null||safe(v,Math.abs(type)));
+          const ok=type==='bool'?typeof v==='boolean':type==='THB'||type==='PROJECT'?v===type:type==='precision'?Number.isInteger(v)&&v>=0&&v<=6:type==='int32'?Number.isInteger(v)&&v>=0&&v<=2147483647:type==='date'?day(v):type==='d2'||type==='d4'?decimal(v,Number(type[1])):typeof type==='number'&&(type<0&&v===null||safe(v,Math.abs(type)));
           const codeOk=!field.endsWith('Code')||type==='THB'||v===null||typeof v==='string'&&/^[A-Z0-9][A-Z0-9._-]*$/.test(v);
           if(!ok||!codeOk){fail(side,kind,i+1,'INVALID_FIELD',field);valid=false;}
         }
@@ -108,7 +108,8 @@ export function planMasterIntake(source,target){
           if(quantity===0n)reject('BOQ_QUANTITY_NOT_POSITIVE','quantity');
           const u=find('uom',[c,row.uomCode]);
           if(!u?.isActive)reject('UOM_REFERENCE_NOT_ACTIVE');
-          else if(quantity%10n**BigInt(4-u.decimalPlaces)!==0n)reject('BOQ_QUANTITY_PRECISION');
+          // Master UOM supports 0–6 places; persisted BOQ quantity stays Decimal(18,4).
+          else if(quantity%10n**BigInt(4-Math.min(4,u.decimalPlaces))!==0n)reject('BOQ_QUANTITY_PRECISION');
           // Conservative Decimal(20,4) capacity hold; do not calculate or
           // round the persisted amount, which remains the canonical service's job.
           if(quantity*scaled(row.rate,4)>=10n**24n-5000n)reject('BOQ_AMOUNT_CAPACITY_HOLD');
@@ -150,11 +151,19 @@ export function planMasterCsvIntake(source,target){
 
 export function planMasterCsvAgainstSnapshot(source,target,companyCode){
   const issues=[];
+  if(typeof companyCode!=='string'||!/^SYN_[A-Z0-9_]{1,46}$/u.test(companyCode))return csvHold([{side:'input',kind:'snapshot',row:0,code:'INTAKE_SCOPE_INVALID'}]);
   const snapshot=parseCsvBundle(source,'source',issues);
-  if(snapshot&&!issues.length){
-    for(const [kind,rows] of Object.entries(snapshot)){
+  if(issues.length)return csvHold(issues);
+  // A scoped readback must not accidentally certify a foreign target-only
+  // row, even when every source table is empty and no pin mode was requested.
+  // Leave malformed row/table reporting to the canonical planner.
+  for(const [side,view] of [['source',snapshot],['target',target]]){
+    if(!shape(view,kinds))continue;
+    for(const kind of kinds){
+      const rows=view[kind];if(!Array.isArray(rows)||rows.length>maxRows)continue;
       for(const [index,row] of rows.entries()){
-        if(row.companyCode!==companyCode)issues.push({side:'source',kind,row:index+1,code:'SOURCE_COMPANY_MISMATCH'});
+        if(!shape(row,Object.keys(definitions[kind].fields)))continue;
+        if(row.companyCode!==companyCode)issues.push({side,kind,row:index+1,code:side==='source'?'SOURCE_COMPANY_MISMATCH':'TARGET_COMPANY_MISMATCH'});
       }
     }
   }
