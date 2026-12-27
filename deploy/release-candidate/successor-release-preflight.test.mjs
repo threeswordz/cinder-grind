@@ -859,7 +859,7 @@ const successorReviewBlobs = {
   'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
   'apps/web/src/accounting/acc08-close-source-r11.test.mjs': '0754bcbb93ba75f37466ad921c89fc73738818cb',
   '.github/workflows/validate.yml': '3da16533ba76ddd5e38975b24059fcc4894bb113',
-  'apps/api/package.json': 'cca86951265fe6a460d89a1e1969a98206b5153e',
+  'apps/api/package.json': '2f59a054198975c9881001a2645f8d4cf999918f',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
   'apps/api/prisma/schema.prisma': 'd92338bb0ed25f522799d782836b59947faa6e77',
   'apps/api/src/accounting/acc01-http.integration.spec.ts': 'f7e4388f6eff1c7f84c57a70344fc6bd4dacfe89',
@@ -1145,6 +1145,20 @@ const successorReviewBlobs = {
   // INF05 pinned release and encrypted-copy loopback monitoring (#414).
   'deploy/monitoring/local-health-probe.mjs': '71103e1cbb0a42d1693e6257e9d59130c2d166ba',
   'deploy/monitoring/local-health-probe.test.mjs': '27fe3d025e105ab6e766264bd1a60047e1745bb5',
+  'apps/api/src/auth/session.service.ts': '08b913893eb5f96cb6c53ae222c74bab92348a95',
+  'apps/api/src/authorization/store-cover.ts': '397dde63ec31382f2ee9452571ba2002b004d3ff',
+  'apps/api/src/projects/projects.module.ts': 'b2ad470f89ecacd8be684ae00d71344057efc0e0',
+  'apps/api/src/projects/projects.service.ts': 'b759a4ea1d063850dadbf7ee1db5e32cb6d8166f',
+  'apps/api/src/projects/store-cover.controller.ts': '46016d67a61dbf9c151832820360aed5697c2627',
+  'apps/api/src/projects/store-cover.integration.spec.ts': 'd68c2ae5c7bf00056d83ee14d5e610f59e5c90e6',
+  'apps/api/src/projects/store-cover.service.ts': 'f88ebcaf2f84bf3707698c81de613724c739e984',
+  'apps/web/src/api/projects.ts': 'baf0b0de1637be22d569e21ede18cf31aef95328',
+  'apps/web/src/projects/ProjectsPanel.tsx': 'be3876d35768a6c8073ca3fc28031b0927a8d24a',
+  'apps/web/src/projects/StoreCoverPanel.tsx': 'bc7dadc6e2d7705116ff285fadeb7f0cd6008038',
+  'apps/web/src/projects/store-cover-policy.ts': 'fb6c9068066706d591137b4b3bf2674a2ff10664',
+  'apps/web/src/role-ui/store-cover-policy.test.mjs': 'f2c8661ed3750f63f260b522a593bfef24315c15',
+  'apps/api/src/projects/store-cover-duties.integration.spec.ts': '57a29644856208686294e0288fe611ba336cbe7d',
+  'apps/api/src/administration/identity-admin.service.ts': 'f6048745964c868e100f3a54302776823d4579c5',
   // DATA-02 exact BOQ intake and staged-plan corrections (#556).
   'deploy/uat/data-master-intake.mjs': '4d880a4ace2dc2f4ec373914541285e1392a6911',
   'deploy/uat/data-master-intake.test.mjs': '0e8ee0dd813a766578fd0817e39a6cc2c097d2e7',
@@ -1197,6 +1211,8 @@ const successorReviewBlobs = {
   'deploy/recovery/xp-check-keyless-archive.mjs': '341cf783c0a7a6009d58a4969a688fdb98d9729d',
   'deploy/recovery/xp-check-keyless-archive.test.mjs': 'a1f5423c452ee41fde51af26606befd6f596abe1',
   'deploy/release-candidate/keyless-archive-regression.test.mjs': '347bb74a6b44650260b7f1557095029943f894d8',
+  // Store cover review corrections.
+  'apps/api/src/projects/projects.controller.ts': '15bd46cbe9ccd91920e2e51d2355fc9cf8ad533c',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

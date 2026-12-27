@@ -396,6 +396,9 @@ export class ProjectsController {
         id,
         memberId,
         data,
+        // Only ending a temporary Store cover needs this: which cover is meant.
+        input.assignmentId === undefined ? null
+          : validateProjectUuid(requiredProjectString(input, 'assignmentId', 36), 'assignmentId'),
       ),
     };
   }
