@@ -1,8 +1,8 @@
 import { Alert, Button, Card, CardContent, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { equipmentApi } from '../api/equipment';
+import { equipmentApi, type EquipmentOpenLoan } from '../api/equipment';
 
 function today() {
   // Date-only Equipment custody follows Thailand operations, never the
@@ -14,10 +14,21 @@ function today() {
   return [read('year'),read('month'),read('day')].join('-');
 }
 
-export function EquipmentCustodyPanel({equipmentId,permissions}:{equipmentId:string;permissions:string[]}) {
+/** The opened loan decides by itself; the register is only another way to choose a tool. */
+export function ToolCustody({loan,selectedId,permissions}:{
+  loan:EquipmentOpenLoan|null;selectedId:string|null;permissions:string[]}) {
+  const equipmentId=loan?.equipmentId??selectedId;
+  if(!equipmentId||!permissions.includes('equipment.custody.view')) return null;
+  return <EquipmentCustodyPanel key={equipmentId+(loan?.projectId??'')} equipmentId={equipmentId} permissions={permissions}
+    initialProjectId={loan?.projectId??''} tool={loan?loan.equipmentCode+' · '+loan.equipmentName:''}/>;
+}
+
+export function EquipmentCustodyPanel({equipmentId,permissions,initialProjectId='',tool=''}:{
+  equipmentId:string;permissions:string[];initialProjectId?:string;tool?:string}) {
+  const panel=useRef<HTMLDivElement>(null);
   const client=useQueryClient();
   const mayManage=permissions.includes('equipment.custody.manage');
-  const [projectId,setProjectId]=useState('');
+  const [projectId,setProjectId]=useState(initialProjectId);
   const [borrowerEmployeeId,setBorrowerEmployeeId]=useState('');
   const [siteLabel,setSiteLabel]=useState('');
   const [issuedOn,setIssuedOn]=useState(today());
@@ -57,11 +68,14 @@ export function EquipmentCustodyPanel({equipmentId,permissions}:{equipmentId:str
       if(projects.isError||(projects.isSuccess&&!validProject))setProjectId('');
     }
   },[projects.isError,loans.isError,borrowers.isError,validProject,projects.isSuccess,equipmentId]);
+  // Opened from the list of tools not yet returned: bring the loan into view.
+  useEffect(()=>{if(initialProjectId)panel.current?.scrollIntoView({block:'start'});},[initialProjectId]);
   if(!permissions.includes('equipment.custody.view')) return null;
   const open=visibleLoans.find(loan=>!loan.returnedOn);
   const error=checkout.error??returnLoan.error??loans.error??borrowers.error??projects.error;
-  return <Card variant="outlined"><CardContent><Stack spacing={2}>
+  return <Card variant="outlined" ref={panel}><CardContent><Stack spacing={2}>
     <Typography variant="subtitle1">SS11 — Person-level Equipment Custody (CG#####)</Typography>
+    {tool?<Typography fontWeight={600}>{tool}</Typography>:null}
     <Typography variant="body2">A loan is separate from Project Equipment assignment and never posts stock or depreciation.</Typography>
     {error?<Alert severity="error">{error instanceof Error?error.message:'Custody request failed'}</Alert>:null}
     <TextField select label="Project / site scope" value={projectId}
