@@ -4,6 +4,8 @@ import { Alert, Button, Card, CardContent, Chip, MenuItem, Stack, TextField, Typ
 import { EvidencePicker } from './EvidencePicker';
 import { dateShrink, decimalInput, StepHistory, thb, useProjectSteps, type StepEvent, type StepSend, type StepUser } from './finance-step-ui';
 import { isMoney } from './petty-cash-policy';
+import { VoucherButton } from './VoucherButton';
+import { claimVoucher } from './voucher-policy';
 import { claimActionLabel, claimActions, claimEvidence, claimStatus, claimStepBody, emptyClaimStep, stepFiles, type ClaimAction, type ClaimFacts } from './reimbursement-policy';
 
 type Person = { id: string; displayName: string };
@@ -46,6 +48,7 @@ function ClaimCard({ row, user, busy, send }: { row: Claim; user: StepUser; busy
     {row.paidOn ? <Typography variant="body2">{row.paymentMethod === 'CASH' ? 'Cash' : 'Transfer ' + row.paymentReference} on {row.paidOn.slice(0, 10)}</Typography> : null}
     {row.closeReason ? <Typography variant="body2">Closed: {row.closeReason}</Typography> : null}
     <StepHistory projectId={row.projectId} events={row.events} labels={claimEvidence} user={user} />
+    <VoucherButton voucher={claimVoucher(row)} companyId={user.companyId} />
     {actions.length ? <TextField select label="Next step" value={chosen} disabled={busy} onChange={event => { setAction(event.target.value as ClaimAction); setForm(emptyClaimStep); }}>{actions.map(name => <MenuItem key={name} value={name}>{claimActionLabel[name]}</MenuItem>)}</TextField> : null}
     {chosen === 'pay' ? <><TextField select required label="Paid by" value={form.method} disabled={busy} onChange={event => set({ method: event.target.value as 'TRANSFER' | 'CASH', files: {} })}><MenuItem value="TRANSFER">Bank transfer</MenuItem><MenuItem value="CASH">Cash</MenuItem></TextField>
       <TextField required type="date" label="Payment date" value={form.date} disabled={busy} slotProps={dateShrink} onChange={event => set({ date: event.target.value })} />

@@ -118,6 +118,10 @@ test('ACC01.3 tax papers are kept once, add up to their source, and give one rep
     assert.deepEqual([wht.totals.count, wht.totals.tax, wht.rows.filter((row: any) => row.cancelled).map((row: any) => row.id), (await read('wht-paid', loser)).actions], [1, '15.00', [loser], ['remove']]);
     await db.systemSetting.create({ data: { companyId: company.id, settingKey: 'finance.company_tax_identity', settingValue: { taxId: '0000000000000', address: 'Synthetic address' } } });
     assert.deepEqual((await read('wht-paid', winner)).company, { name: 'Synthetic tax company', taxId: '0000000000000', address: 'Synthetic address' });
+    // Printed vouchers take their heading from the signed-in Company, and name only a Project the person may open.
+    assert.deepEqual(await call('document-heading?projectId=' + a.id, porn), { company: { name: 'Synthetic tax company', taxId: '0000000000000', address: 'Synthetic address' }, project: { projectCode: a.projectCode, projectName: a.projectName } });
+    assert.equal((await call('document-heading', outsider)).project, null);
+    await call('document-heading?projectId=' + a.id, outsider, undefined, 403); await call('document-heading?projectId=x', porn, undefined, 422); await call('document-heading', null, undefined, 401);
 
     // Customer side: output VAT on an issued invoice, and tax the customer withheld needs the certificate.
     const sale = await clients.create({ auth: porn.auth }, a.id, { customerId: a.customerId!, invoiceDate: new Date('2026-01-10'), createKey: randomUUID(), lines: [{ description: 'Synthetic', amount: new Prisma.Decimal('1070.00') }] } as never);

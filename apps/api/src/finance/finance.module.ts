@@ -10,6 +10,7 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { DocumentsModule } from '../documents/documents.module';
 import { ProjectsModule } from '../projects/projects.module';
 import { AccountantFileController } from './accountant-file.controller';
+import { CompanyIdentityController } from './company-identity.controller';
 import { AccountantFileService } from './accountant-file.service';
 import { BankReconciliationController } from './bank-reconciliation.controller';
 import { BankReconciliationService } from './bank-reconciliation.service';
@@ -79,6 +80,7 @@ import { RetentionService } from './retention.service';
     TaxRecordController,
     ReceiptEvidenceController,
     AccountantFileController,
+    CompanyIdentityController,
     RetentionController,
   ],
   providers: [

@@ -5,6 +5,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, apiDownload, apiRequest } from '../api/client';
 import { documentsApi } from '../api/documents';
 import { EvidencePicker } from './EvidencePicker';
+import { VoucherButton } from './VoucherButton';
+import { pettyCashVoucher } from './voucher-policy';
 import { requestKeys } from './payment-cheque-policy';
 import { actionLabel, emptyStep, fundLabel, isMoney, kindLabel, requestActions, requestKinds, requestLabel, stateLabel, stepLabel, stepBody,
   type FundKind, type PettyCashAction, type RequestKind, type RequestState } from './petty-cash-policy';
@@ -135,6 +137,7 @@ function RequestCard({ row, fund, user, busy, send }: { row: Request; fund: Deta
     {user.permissions.includes('documents.document.view') ? evidence.map(file => <Button key={file.kind + file.documentId} size="small" sx={{ alignSelf: 'flex-start', overflowWrap: 'anywhere' }}
       disabled={download.isPending} onClick={() => download.mutate(file)}>Download {file.fileName}</Button>) : null}
     {download.isError ? <Alert severity="error">{message(download.error)}</Alert> : null}
+    <VoucherButton voucher={pettyCashVoucher(row, fundLabel[fund.kind])} companyId={user.companyId} />
     {row.events.map(event => <Typography key={event.id} variant="caption" color="text.secondary">{new Date(event.recordedAt).toLocaleString()} · {event.action.toLowerCase()} · {event.actor.displayName}
       {/[1-9]/.test(event.cashDelta) ? ' · fund balance ' + thb(event.balanceAfter) : ''}</Typography>)}
     {actions.length ? <><Divider />

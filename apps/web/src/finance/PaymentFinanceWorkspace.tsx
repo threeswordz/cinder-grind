@@ -27,6 +27,8 @@ import { subscribeAllocationCommands, pendingAllocationCommand, canRetryAllocati
 import { canRetryCancellation, discardCancellation, pendingCancellation, sendCancellation, subscribeCancellations, type CancellationCommand, type CancellationInput } from './payment-cancellation-command';
 import { PaymentChequePanel } from './PaymentChequePanel';
 import { PaymentProofPanel } from './PaymentProofPanel';
+import { VoucherButton } from './VoucherButton';
+import { paymentVoucher } from './voucher-policy';
 import {reviewedSplitDraft,type SplitRow} from './payment-split-draft';
 import {subscribeCreates,pendingCreateState,canSendCreate,discardCreate,submitCreate,type DraftBody,type DraftInput} from './payment-create-custody';
 import {
@@ -935,6 +937,7 @@ export function PaymentFinanceWorkspace({ permissions, initialProjectId, initial
                 />}
               </>}
 
+              <VoucherButton key={'voucher:' + current.id} voucher={paymentVoucher(current)} companyId={current.companyId} />
               {current.paymentDirection === 'OUTBOUND' && (current.state === 'APPROVED' || current.state === 'CANCELLED') ? <PaymentProofPanel
                 key={'proof:' + current.id} paymentId={current.id} projectId={current.projectId} permissions={permissions}
                 onPaymentChanged={() => refreshPayment(current.id, current.projectId)}
