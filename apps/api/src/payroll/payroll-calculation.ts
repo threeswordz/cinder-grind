@@ -17,8 +17,8 @@ export type PaySetting = Readonly<{ otWorkday: string; workHoliday: string; otHo
 export type TimeEntry = Readonly<{ date: string; kind: TimeKind; minutes: number }>;
 export type PayInput = Readonly<{ workedMinutes: number | null; timeNote: string | null; time: readonly TimeEntry[]; tax: string | null; priorSso: Readonly<{ employee: string; company: string }> | null;
   adjustments: readonly Readonly<{ amount: string; note: string }>[];
-  // Corrected inputs of earlier paid periods; absent when there are none.
-  corrections?: readonly Readonly<{ periodStart: string; note: string; input: PayInput }>[] }>;
+  // Corrected inputs of earlier paid periods; absent when there are none. latestRates: recalculate with the rates and settings approved since.
+  corrections?: readonly Readonly<{ periodStart: string; note: string; latestRates?: true; input: PayInput }>[] }>;
 export type PayFacts = Readonly<{ period: Readonly<{ start: string; end: string }>; basis: 'MONTHLY' | 'DAILY'; employedFrom: string; employedThrough: string | null; rates: PayRates; setting: PaySetting | null; input: PayInput;
   // Social security already taken for days 1-15 of the same work month; null when it is not known.
   firstHalfSso: Readonly<{ employee: string; company: string }> | null; fundBefore: Readonly<{ employee: string; company: string }>;

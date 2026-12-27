@@ -206,3 +206,86 @@ test('a correction uses the employment, rates and settings its period was approv
   const again = (await half.person('T1')).result.corrections[0];
   assert.deepEqual([again.before.net, again.after.net, again.changes], ['14000.00', '14060.00', [{ code: 'TAX', amount: '60.00' }]]);
 });
+
+test('a backdated rate is paid as a difference only when HR asks for it and finance approves it', async () => {
+  const s = await site(), person = await s.hire('T1'), firstRates = await s.rates(person, '30000'); await s.settings();
+  const january = await s.start('2026-01-01'); await s.approve(january, [line(person)]);
+  await january.pay(person, (await january.person('T1')).result.net);
+  const february = await s.start('2026-02-01'), fix = (extra = {}) => ({ lines: [line(person, { corrections: [{ periodStart: '2026-01-01', note: 'New salary from January', ...figure(), ...extra }] })] });
+  assert.equal((await february.person('T1')).correctable[0].newRates, false);
+
+  // A raise dated back to January does not change what was paid until HR chooses it.
+  const newRates = await s.rates(person, '33000', 1);
+  assert.equal((await february.person('T1')).correctable[0].newRates, true);
+  await february.step('save', s.hr, fix());
+  assert.deepEqual((await february.person('T1')).problems, ['CORRECTION_NO_CHANGE']);
+  await february.step('save', s.hr, fix({ latestRates: 'yes' }), 422);
+  await february.step('save', s.hr, fix({ latestRates: true }));
+  const shown = (await february.person('T1')).result, one = shown.corrections[0];
+  assert.deepEqual([one.latestRates, one.before.net, one.after.net, one.difference, one.changes], [true, '14100.00', '15510.00', '1410.00', [{ code: 'BASE', amount: '1500.00' }, { code: 'SSO', amount: '-75.00' }, { code: 'FUND', amount: '-15.00' }]]);
+  assert.deepEqual(shown.lines.filter((l: any) => l.code.startsWith('CORRECTION')), [{ code: 'CORRECTION', amount: '1500.00' }, { code: 'CORRECTION_SSO', amount: '-75.00' }, { code: 'CORRECTION_FUND', amount: '-15.00' }]);
+
+  // Another rate approved after the review stops the approval.
+  await february.step('review', s.hr); await s.rates(person, '36000', 2);
+  assert.equal((await february.step('approve', s.finance, {}, 409)).code, 'PAYROLL_REVIEW_STALE');
+  await february.step('return', s.finance, { reason: 'Rate changed again' }); await february.step('save', s.hr, { lines: [] });
+  assert.equal((await february.person('T1')).result.corrections[0].after.lines[0].amount, '18000.00');
+  await february.step('review', s.hr); await february.step('approve', s.finance); await february.pay(person, (await february.person('T1')).result.net);
+
+  // The next correction starts from the rates January now stands on, not from the first ones.
+  const half = await s.start('2026-02-16'), again = await half.person('T1');
+  assert.deepEqual(again.correctable.map((p: any) => [p.periodStart, p.newRates]), [['2026-02-01', false], ['2026-01-01', false]]);
+  await half.step('save', s.hr, { lines: [line(person, { corrections: [{ periodStart: '2026-01-01', note: 'Tax', ...figure({ tax: '10' }) }] })] });
+  assert.deepEqual((await half.person('T1')).result.corrections[0].changes, [{ code: 'TAX', amount: '-10.00' }]);
+  assert.notEqual(firstRates, newRates);
+
+  // A daily wage is never applied to a period that was paid as a monthly salary.
+  await s.employ(person, { payBasis: 'DAILY', startDate: '2025-01-01' }); await s.rates(person, '900', 3);
+  assert.equal((await half.person('T1')).correctable[0].newRates, false);
+  assert.equal((await half.step('save', s.hr, { lines: [line(person, { corrections: [{ periodStart: '2026-01-01', note: 'x', latestRates: true, ...figure() }] })] }, 409)).code, 'PAYROLL_CORRECTION_BASIS');
+});
+
+test('someone who has left can be paid a correction of a paid period, and nothing else', async () => {
+  const s = await site(), stays = await s.hire('T1'), leaves = await s.hire('T2', 'DAILY'), ends = await s.hire('T3');
+  await s.rates(stays, '30000'); await s.rates(leaves, '400'); await s.rates(ends, '20000'); await s.settings();
+  const january = await s.start('2026-01-01'), hours = (workedMinutes: number) => ({ workedMinutes, timeNote: 'Paper time sheet' });
+  await s.approve(january, [line(stays), line(leaves, hours(4800)), line(ends)]);
+  await s.employ(leaves, { payBasis: 'DAILY', startDate: '2025-01-01', endDate: '2026-01-15' });
+  const february = await s.start('2026-02-01'), fix = (minutes: number, extra = {}) => line(leaves, { corrections: [{ periodStart: '2026-01-01', note: 'One day was missed', ...figure(hours(minutes)) }], ...extra });
+  assert.deepEqual((await february.read()).left, [], 'not offered before the period is paid');
+  assert.equal((await february.step('save', s.hr, { lines: [fix(5280)] }, 409)).code, 'PAYROLL_CORRECTION_INVALID');
+  await january.pay(leaves, '3760.00');
+  const offered = await february.read();
+  assert.deepEqual([offered.employees.map((e: any) => e.employeeCode), offered.left.map((e: any) => [e.employeeCode, e.left, e.correctable.map((p: any) => p.periodStart)])], [['T1', 'T3'], [['T2', true, ['2026-01-01']]]]);
+
+  // Only corrections: no hours, tax or adjustment in a period without employment, and no empty line.
+  for (const extra of [hours(480), { tax: '5' }, { adjustments: [{ amount: '10', note: 'x' }] }, { time: [{ date: '2026-02-02', kind: 'PAID_LEAVE', minutes: 480 }] }]) assert.equal((await february.step('save', s.hr, { lines: [fix(5280, extra)] }, 409)).code, 'PAYROLL_LEFT_CORRECTIONS_ONLY');
+  assert.equal((await february.step('save', s.hr, { lines: [line(leaves)] }, 409)).code, 'PAYROLL_EMPLOYEE_INVALID');
+  await february.step('save', s.hr, { lines: [fix(4320)] });
+  assert.deepEqual((await february.person('T2')).problems, ['NEGATIVE_NET'], 'money owed by someone who left is not taken through payroll');
+  await february.step('save', s.hr, { lines: [fix(5280)] });
+  const row = await february.person('T2');
+  assert.deepEqual([row.left, row.problems, row.result.warnings, row.result.net, row.result.lines], [true, [], [], '376.00', [{ code: 'CORRECTION', amount: '400.00' }, { code: 'CORRECTION_SSO', amount: '-20.00' }, { code: 'CORRECTION_FUND', amount: '-4.00' }]]);
+  assert.deepEqual((await february.read()).left, []);
+
+  // T3 was calculated and then left before this period. Calculating again clears the line, so the payroll is not stuck.
+  await february.step('save', s.hr, { lines: [line(stays), line(ends)] });
+  await s.employ(ends, { payBasis: 'MONTHLY', startDate: '2025-01-01', endDate: '2026-01-31' });
+  assert.deepEqual((await february.person('T3')).problems, ['OUT_OF_DATE']);
+  await february.step('save', s.hr, { lines: [] });
+  assert.deepEqual([(await february.person('T3')).problems, (await february.person('T3')).result.net], [[], '0.00']);
+  // Employed after all: the empty line's zero tax is not taken as a stated tax.
+  await s.employ(ends, { payBasis: 'MONTHLY', startDate: '2025-01-01' }); await february.step('save', s.hr, { lines: [] });
+  assert.deepEqual((await february.person('T3')).problems, ['TAX_MISSING']);
+  await s.employ(ends, { payBasis: 'MONTHLY', startDate: '2025-01-01', endDate: '2026-01-31' }); await february.step('save', s.hr, { lines: [] });
+
+  await february.step('review', s.hr); await february.step('approve', s.finance);
+  const read = (what: string) => s.call('/runs/' + february.id + '/' + what, s.hr);
+  assert.deepEqual([(await read('payslips')).slips.map((x: any) => x.employeeCode), (await read('summary')).rows.map((x: any) => [x.employeeCode, x.net])], [['T1', 'T2'], [['T1', '14100.00'], ['T2', '376.00']]]);
+  await february.pay(leaves, '376.00');
+
+  // The correction-only period is not itself a paid period to correct; January now stands on the corrected figures.
+  const half = await s.start('2026-02-16'), [later] = (await half.read()).left;
+  assert.deepEqual([later.employeeCode, later.correctable.map((p: any) => [p.periodStart, p.net, p.input.workedMinutes])], ['T2', [['2026-01-01', '4136.00', 5280]]]);
+  assert.equal((await half.step('save', s.hr, { lines: [line(leaves, { corrections: [{ periodStart: '2026-02-01', note: 'x', ...figure() }] })] }, 409)).code, 'PAYROLL_CORRECTION_INVALID');
+});
