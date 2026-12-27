@@ -1140,7 +1140,7 @@ const successorReviewBlobs = {
   'deploy/uat/acc-expansion-r12-service.test.mjs': 'e6ad4b014729d8701ddd8326d72d3205db64dd73',
   'deploy/uat/acc-expansion-r13-audited-service.test.mjs': 'b39ab0d1194920c1ca897a6a48649b7e8e00f6c9',
   'deploy/uat/acc-expansion-r14-approval-action-service.test.mjs': 'c0236b34828fa6e549e3fbc6f8fbe497f25ca0bf',
-  'deploy/uat/role-r11-count-schedule-service.test.mjs': 'ae5fe7393126715a9e2c6278b2734154ca77a2ca',
+  'deploy/uat/role-r11-count-schedule-service.test.mjs': '77ea94f6707c2cc180c6fa7f4aee014e8b7c6051',
   'apps/api/src/administration/identity-admin.service.ts': 'f6048745964c868e100f3a54302776823d4579c5',
   'apps/api/prisma/migrations/20261226130000_project_access_last_day/migration.sql': '2dd61805cdd520d0fe57c4e2ebd106946b129dd4',
   'apps/api/src/projects/project-membership-guards.integration.spec.ts': '9ba8546e6223ad1a5b2e2869da58c50df2e70790',
