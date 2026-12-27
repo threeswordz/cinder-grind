@@ -95,7 +95,8 @@ export class EquipmentCustodyService {
     return this.prisma.project.findMany({
       where: { AND: [scope, { isActive: true }] },
       select: { id: true, projectCode: true, projectName: true },
-      orderBy: [{ projectCode: 'asc' }], take: 200,
+      // Complete: a tool may be out on any of these, and a cut list would read as no access.
+      orderBy: [{ projectCode: 'asc' }, { id: 'asc' }],
     });
   }
 

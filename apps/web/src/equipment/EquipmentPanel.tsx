@@ -17,10 +17,11 @@ import { useEffect, useMemo, useState } from 'react';
 
 import {
   EquipmentUsage,
+  type EquipmentOpenLoan,
   equipmentApi,
 } from '../api/equipment';
 import { siteExecutionApi } from '../api/site-execution';
-import { EquipmentCustodyPanel } from './EquipmentCustodyPanel';
+import { ToolCustody } from './EquipmentCustodyPanel';
 import { ToolsOutPanel } from './ToolsOutPanel';
 import { EquipmentAssetRegisterPanel } from './EquipmentAssetRegisterPanel';
 
@@ -47,7 +48,8 @@ export function EquipmentPanel({
 
   const [asOf, setAsOf] = useState(localDateValue());
   const [selectedId, setSelectedId] = useState('');
-  const [custodyProjectId, setCustodyProjectId] = useState('');
+  // Opened from the list of tools out. It needs no access to the equipment register.
+  const [openedLoan, setOpenedLoan] = useState<EquipmentOpenLoan | null>(null);
   const [newMode, setNewMode] = useState(false);
 
   const [typeCode, setTypeCode] = useState('');
@@ -227,6 +229,7 @@ export function EquipmentPanel({
   });
 
   const clearEquipmentForm = () => {
+    setOpenedLoan(null);
     setSelectedId('');
     setNewMode(true);
     setEquipmentTypeId('');
@@ -294,7 +297,7 @@ export function EquipmentPanel({
       {permissions.includes('equipment.custody.view') ? (
         <ToolsOutPanel onOpen={(loan) => {
           setNewMode(false);
-          setCustodyProjectId(loan.projectId);
+          setOpenedLoan(loan);
           setSelectedId(loan.equipmentId);
         }} />
       ) : null}
@@ -391,7 +394,7 @@ export function EquipmentPanel({
                   variant={selectedId === row.id ? 'contained' : 'outlined'}
                   onClick={() => {
                     setNewMode(false);
-                    setCustodyProjectId('');
+                    setOpenedLoan(null);
                     setSelectedId(row.id);
                   }}
                 >
@@ -778,10 +781,7 @@ export function EquipmentPanel({
       {selected && !newMode && /^CG[0-9]{5}$/.test(selected.equipmentCode) && permissions.includes('equipment.equipment.view') && roleCodes.some(r=>['PROCUREMENT_OFFICER','FINANCE_MANAGER'].includes(r)) ? (
         <EquipmentAssetRegisterPanel key={selected.id} equipmentId={selected.id}/>
       ) : null}
-      {selected && permissions.includes('equipment.custody.view') ? (
-        <EquipmentCustodyPanel key={selected.id + custodyProjectId} equipmentId={selected.id}
-          permissions={permissions} initialProjectId={custodyProjectId} />
-      ) : null}
+      <ToolCustody loan={openedLoan} selectedId={selected?.id ?? null} permissions={permissions} />
     </Stack>
   );
 }

@@ -137,5 +137,21 @@ test('PM15 tools not yet returned: every site in scope, nothing outside it, olde
     const site = await custody.list(all.auth, a.id);
     assert.equal(site.length, 100);
     assert.ok(site.some((row) => row.id === oldest.id));
+
+    // A tool on a site beyond the first 200 is still listed, choosable and returnable.
+    const customer = await db.customer.findFirstOrThrow({ where: { companyId: home.row.id } });
+    await db.project.createMany({ data: Array.from({ length: 205 }, (_, i) => ({ companyId: home.row.id, customerId: customer.id,
+      projectCode: 'M' + String(i).padStart(3, '0') + '-' + suffix, projectName: 'Many', contractValue: '1000',
+      plannedStartDate: day('2026-10-01'), plannedCompletionDate: day('2026-12-31') })) });
+    const many = await db.project.findMany({ where: { companyId: home.row.id, projectName: 'Many' }, orderBy: { projectCode: 'asc' } });
+    await db.projectMember.createMany({ data: many.map((project) => ({ projectId: project.id, employeeId: all.employee.id, projectRole: 'site' })) });
+    const last = many.at(-1)!, far = await lend(all, last.id, '2026-11-01');
+    const choices = await custody.projects(all.auth);
+    assert.equal(choices.length, 208); assert.ok(choices.some((row) => row.id === last.id));
+    assert.ok(!choices.some((row) => [closed.id, foreign.id].includes(row.id)));
+    assert.equal((await custody.open(all.auth, { page: 1 }, at)).loans[0]?.id, far.id);
+    assert.deepEqual((await custody.list(all.auth, last.id, far.equipmentId)).map((row) => row.id), [far.id]);
+    await custody.returnLoan({ auth: all.auth }, far.id, { returnedOn: day('2026-11-02'), conditionIn: 'Good' });
+    assert.equal((await custody.open(all.auth, { page: 1, projectId: last.id }, at)).totals.open, 0);
   } finally { await db.$disconnect(); }
 });

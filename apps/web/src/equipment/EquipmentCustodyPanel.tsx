@@ -2,7 +2,7 @@ import { Alert, Button, Card, CardContent, MenuItem, Stack, TextField, Typograph
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
-import { equipmentApi } from '../api/equipment';
+import { equipmentApi, type EquipmentOpenLoan } from '../api/equipment';
 
 function today() {
   // Date-only Equipment custody follows Thailand operations, never the
@@ -14,8 +14,17 @@ function today() {
   return [read('year'),read('month'),read('day')].join('-');
 }
 
-export function EquipmentCustodyPanel({equipmentId,permissions,initialProjectId=''}:{
-  equipmentId:string;permissions:string[];initialProjectId?:string}) {
+/** The opened loan decides by itself; the register is only another way to choose a tool. */
+export function ToolCustody({loan,selectedId,permissions}:{
+  loan:EquipmentOpenLoan|null;selectedId:string|null;permissions:string[]}) {
+  const equipmentId=loan?.equipmentId??selectedId;
+  if(!equipmentId||!permissions.includes('equipment.custody.view')) return null;
+  return <EquipmentCustodyPanel key={equipmentId+(loan?.projectId??'')} equipmentId={equipmentId} permissions={permissions}
+    initialProjectId={loan?.projectId??''} tool={loan?loan.equipmentCode+' · '+loan.equipmentName:''}/>;
+}
+
+export function EquipmentCustodyPanel({equipmentId,permissions,initialProjectId='',tool=''}:{
+  equipmentId:string;permissions:string[];initialProjectId?:string;tool?:string}) {
   const panel=useRef<HTMLDivElement>(null);
   const client=useQueryClient();
   const mayManage=permissions.includes('equipment.custody.manage');
@@ -66,6 +75,7 @@ export function EquipmentCustodyPanel({equipmentId,permissions,initialProjectId=
   const error=checkout.error??returnLoan.error??loans.error??borrowers.error??projects.error;
   return <Card variant="outlined" ref={panel}><CardContent><Stack spacing={2}>
     <Typography variant="subtitle1">SS11 — Person-level Equipment Custody (CG#####)</Typography>
+    {tool?<Typography fontWeight={600}>{tool}</Typography>:null}
     <Typography variant="body2">A loan is separate from Project Equipment assignment and never posts stock or depreciation.</Typography>
     {error?<Alert severity="error">{error instanceof Error?error.message:'Custody request failed'}</Alert>:null}
     <TextField select label="Project / site scope" value={projectId}
