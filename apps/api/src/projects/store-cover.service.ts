@@ -13,6 +13,8 @@ import { sessionAuthority } from '../auth/session-authority';
 import {
   STORE_COVER_AUDIT_ENTITY,
   STORE_COVER_ROLE,
+  endStoreCoverByRequest,
+  storeCoverAssignments,
   storeCoverIneligibility,
   storeCoverToday,
 } from '../authorization/store-cover';
@@ -62,13 +64,16 @@ export class StoreCoverService {
         actorUser: { select: { displayName: true } },
       },
     });
+    const active = rows.filter((row) => row.isActive);
+    const assignments = await storeCoverAssignments(this.prisma, auth.companyId, active.map((row) => row.id));
     const people = new Map(rows.map((row) => [row.id, row.employee]));
     return {
       projectId,
       today: day(storeCoverToday()),
       canManage: project.isActive && this.isProjectManager(auth),
-      active: rows.filter((row) => row.isActive).map((row) => ({
+      active: active.map((row) => ({
         id: row.id,
+        assignmentId: assignments.get(row.id) ?? null,
         employee: row.employee,
         startDate: day(row.startDate),
         endDate: day(row.endDate),
@@ -122,7 +127,7 @@ export class StoreCoverService {
         if (reason) {
           throw new UnprocessableEntityException({
             code: 'STORE_COVER_NOT_ELIGIBLE',
-            detail: 'Choose an active Storekeeper from another site who has no approval authority.',
+            detail: 'Choose an active Storekeeper from another site whose access covers Store duties only.',
           });
         }
         const data = { startDate: today, endDate: input.endDate, isActive: true };
@@ -143,12 +148,13 @@ export class StoreCoverService {
           // The roles and permissions agreed for this site; anything added later ends the cover.
           newValues: { projectId, employeeId: input.employeeId, ...values, isActive: true, note: input.note, authority: person!.authority },
         }, tx);
-        return { id: cover.id, ...values, isActive: true };
+        const assignmentId = (await storeCoverAssignments(tx, auth.companyId, [cover.id])).get(cover.id)!;
+        return { id: cover.id, assignmentId, ...values, isActive: true };
       },
     );
   }
 
-  async end(context: Context, projectId: string, coverId: string, note: string | null) {
+  async end(context: Context, projectId: string, coverId: string, assignmentId: string, note: string | null) {
     return withXpAuthorityAdminWrite(
       this.prisma, context.auth, 'projects.team.view', async ({ tx, auth }) => {
         // Ending access stays possible after a Project is archived.
@@ -161,21 +167,8 @@ export class StoreCoverService {
             code: 'STORE_COVER_NOT_FOUND', detail: 'Store cover not found.',
           });
         }
-        const values = {
-          projectId, employeeId: before.employeeId,
-          startDate: day(before.startDate), endDate: day(before.endDate),
-        };
-        // Repeating the request is safe and adds no second history entry.
-        if (before.isActive) {
-          await tx.projectMember.update({ where: { id: coverId }, data: { isActive: false } });
-          await this.audit.record({
-            ...context, auth,
-            entityType: STORE_COVER_AUDIT_ENTITY, entityId: coverId, action: 'END',
-            oldValues: { ...values, isActive: true },
-            newValues: { ...values, isActive: false, note },
-          }, tx);
-        }
-        return { id: coverId, startDate: values.startDate, endDate: values.endDate, isActive: false };
+        await endStoreCoverByRequest(tx, { ...context, auth }, before, assignmentId, note);
+        return { id: coverId, startDate: day(before.startDate), endDate: day(before.endDate), isActive: false };
       },
     );
   }

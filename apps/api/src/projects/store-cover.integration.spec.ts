@@ -24,9 +24,16 @@ test('Store cover rules use the Thai date and refuse wider authority', () => {
   assert.equal(storeCoverIneligibility({ ...person, hasHomeSite: false }), 'NO_HOME_SITE');
   assert.equal(storeCoverIneligibility({ ...person, alreadyOnProject: true }), 'ALREADY_ON_PROJECT');
   for (const code of ['inventory.issue.approve', 'projects.access_all', 'admin.users.manage', 'projects.team.manage', 'subcontracts.physical.decide',
-    'inventory.receipt.reverse', 'inventory.transfer.approve']) {
-    assert.equal(storeCoverIneligibility({ ...person, permissions: [code] }), 'HAS_WIDER_AUTHORITY', code);
+    'inventory.receipt.reverse', 'inventory.transfer.approve',
+    // Nothing outside the six Store duties, whatever its action is called.
+    'projects.project.edit', 'projects.project.create', 'site.daily_report.create', 'finance.ap.view', 'budget.cost.full_view',
+    'procurement.po.create', 'procurement.pr.approve', 'inventory.material_plan.create', 'hr.identity.view', 'some.future.permission']) {
+    assert.equal(storeCoverIneligibility({ ...person, permissions: [...person.permissions, code] }), 'HAS_WIDER_AUTHORITY', code);
   }
+  for (const code of ['SITE-CLERK', 'PROJECT_ENGINEER', 'PROJECT_MANAGER', 'SYS_ADMIN']) {
+    assert.equal(storeCoverIneligibility({ ...person, roleCodes: ['STOREKEEPER', code] }), 'HAS_WIDER_AUTHORITY', code);
+  }
+  assert.equal(storeCoverIneligibility({ ...person, roleCodes: ['PROTO_STORE_SITE', 'STOREKEEPER'] }), null);
   // SS16 left these without any effect of their own; Store roles still hold them.
   for (const code of ['inventory.issue.reverse', 'inventory.return.reverse', 'inventory.transfer.reverse']) {
     assert.equal(storeCoverIneligibility({ ...person, permissions: [code] }), null, code);
@@ -37,8 +44,8 @@ test('a running cover keeps only the authority it was arranged with', () => {
   const agreed = { roleCodes: ['PROTO_STORE_SITE', 'STOREKEEPER'], permissions: ['inventory.issue.create', 'inventory.issue.view'] };
   assert.equal(storeCoverLoss(agreed, agreed), null);
   assert.equal(storeCoverLoss(agreed, { roleCodes: ['STOREKEEPER'], permissions: ['inventory.issue.view'] }), null, 'less is still inside');
-  assert.equal(storeCoverLoss(agreed, { ...agreed, permissions: [...agreed.permissions, 'procurement.po.create'] }), 'AUTHORITY_ADDED');
-  assert.equal(storeCoverLoss(agreed, { ...agreed, roleCodes: [...agreed.roleCodes, 'SITE_CLERK'] }), 'AUTHORITY_ADDED', 'a role can decide without a permission');
+  assert.equal(storeCoverLoss(agreed, { ...agreed, permissions: [...agreed.permissions, 'inventory.receipt.create'] }), 'AUTHORITY_ADDED');
+  assert.equal(storeCoverLoss(agreed, { ...agreed, roleCodes: [...agreed.roleCodes, 'SITE_CLERK'] }), 'HAS_WIDER_AUTHORITY', 'a role can decide without a permission');
   assert.equal(storeCoverLoss(agreed, { ...agreed, permissions: [...agreed.permissions, 'inventory.issue.approve'] }), 'HAS_WIDER_AUTHORITY');
   assert.equal(storeCoverLoss(agreed, { ...agreed, roleCodes: [...agreed.roleCodes, 'PROJECT_MANAGER'] }), 'HAS_WIDER_AUTHORITY');
   assert.equal(storeCoverLoss(agreed, { ...agreed, roleCodes: ['PROTO_STORE_SITE'] }), 'NOT_STOREKEEPER');
@@ -108,6 +115,8 @@ test('SS18 Store cover gives one site only, ends on time and keeps its history',
     const store = await own.person('Store', [storeRole.id], [home.id]);
     const siteStore = await own.person('SiteStore', [storeRole.id], [site.id]);
     const approver = await own.person('Approver', [storeRole.id, approverRole.id], [home.id]);
+    const editorRole = await own.role('SITE-CLERK-EDIT', ['projects.project.view', 'projects.project.edit']);
+    const editor = await own.person('Editor', [storeRole.id, editorRole.id], [home.id]);
     const homeless = await own.person('Homeless', [storeRole.id], []);
     const admin = await own.person('Admin', [adminRole.id], []);
     const foreign = await makeCompany();
@@ -121,6 +130,8 @@ test('SS18 Store cover gives one site only, ends on time and keeps its history',
       await expect(status, who, '/inventory/projects/' + site.id + '/stock-counts');
     };
     let coverId = '';
+    const assignmentOf = async () => (await audits(coverId)).filter((row) => row.action === 'ASSIGN').at(-1)!.id;
+    const end = async (note?: string) => ({ assignmentId: await assignmentOf(), ...(note ? { note } : {}) });
 
     await t.test('only the Project Manager of that site can arrange cover', async () => {
       const body = { employeeId: store.employee.id };
@@ -139,14 +150,26 @@ test('SS18 Store cover gives one site only, ends on time and keeps its history',
       const reason = (id: string) => list.find((row) => row.id === id)?.reason;
       assert.equal(reason(store.employee.id), null);
       assert.equal(reason(approver.employee.id), 'HAS_WIDER_AUTHORITY');
+      assert.equal(reason(editor.employee.id), 'HAS_WIDER_AUTHORITY');
       assert.equal(reason(homeless.employee.id), 'NO_HOME_SITE');
       assert.equal(reason(siteStore.employee.id), 'ALREADY_ON_PROJECT');
-      assert.equal(list.length, 4, 'no manager, administrator or other-Company person is listed');
-      for (const person of [approver, homeless, manager, foreignStore]) await expect(422, manager, root, { employeeId: person.employee.id });
+      assert.equal(list.length, 5, 'no manager, administrator or other-Company person is listed');
+      for (const person of [approver, editor, homeless, manager, foreignStore]) await expect(422, manager, root, { employeeId: person.employee.id });
       await expect(409, manager, root, { employeeId: siteStore.employee.id });
       await expect(422, manager, root, { employeeId: store.employee.id, endDate: text(new Date(today.getTime() - DAY)) });
       await expect(422, manager, root, { employeeId: store.employee.id, projectRole: 'Project Manager' });
       assert.equal(await covers(), 0);
+    });
+    await t.test('a second role with Project editing never reaches the site, from the first day or later', async () => {
+      const edit = (who: Person, id: string, status: number) => expect(status, who, '/projects/' + id, { projectName: 'Changed by cover' }, { method: 'PATCH' });
+      await edit(editor, home.id, 200);
+      await edit(editor, site.id, 403);
+      await db.projectMember.create({ data: { projectId: site.id, employeeId: editor.employee.id, projectRole: STORE_COVER_ROLE } });
+      await edit(editor, site.id, 403);
+      const row = await db.projectMember.findFirstOrThrow({ where: { projectId: site.id, employeeId: editor.employee.id } });
+      assert.equal(row.isActive, false);
+      assert.equal((await db.project.findUniqueOrThrow({ where: { id: site.id } })).projectName, 'SITE');
+      await db.projectMember.delete({ where: { id: row.id } });
     });
     await t.test('cover opens that site only and the last day itself is still covered', async () => {
       await seesSite(store, 403);
@@ -169,17 +192,32 @@ test('SS18 Store cover gives one site only, ends on time and keeps its history',
       }
       const ordinary = await db.projectMember.findFirstOrThrow({ where: { projectId: site.id, employeeId: siteStore.employee.id } });
       await expect(409, admin, team + '/' + ordinary.id, { projectRole: STORE_COVER_ROLE }, { method: 'PATCH' });
-      await expect(200, admin, team + '/' + coverId, { isActive: false }, { method: 'PATCH' });
+      const first = await assignmentOf(), stop = { isActive: false, assignmentId: first };
+      await expect(409, admin, team + '/' + coverId, { isActive: false }, { method: 'PATCH' });
+      // Several at once, and again later: ended once, and shown once in the cover history.
+      // PostgreSQL may cancel a competing request whole; nothing of it is saved and it can be sent again.
+      const together = await Promise.all([1, 2, 3].map(() => call(admin, team + '/' + coverId, stop, { method: 'PATCH' })));
+      assert.ok(together.some((result) => result.status === 200));
+      assert.equal((await expect(200, admin, team + '/' + coverId, stop, { method: 'PATCH' })).data.isActive, false);
       await seesSite(store, 403);
-      await expect(201, manager, root, { employeeId: store.employee.id, endDate: text(today) });
+      const view = (await expect(200, manager, root)).data;
+      assert.deepEqual([view.active, view.history.map((row: { action: string; actorName: string }) => [row.action, row.actorName])], [[], [['END', 'Admin'], ['ASSIGN', 'Manager']]]);
+      const next = (await expect(201, manager, root, { employeeId: store.employee.id, endDate: text(today) })).data;
+      assert.deepEqual([next.id, next.assignmentId], [coverId, await assignmentOf()]);
+      assert.notEqual(next.assignmentId, first);
+      assert.equal((await expect(200, manager, root)).data.active[0].assignmentId, next.assignmentId);
+      // A late or repeated ending of the first cover leaves the second one running.
+      await expect(409, admin, team + '/' + coverId, stop, { method: 'PATCH' });
+      await expect(409, manager, root + '/' + coverId + '/end', { assignmentId: first });
+      await expect(422, manager, root + '/' + coverId + '/end', {});
       await seesSite(store, 200);
     });
     await t.test('ending cover works at once, only for the right Project, and repeats safely', async () => {
-      await expect(404, manager, '/projects/' + home.id + '/store-cover/' + coverId + '/end', {});
-      await expect(403, outsideManager, root + '/' + coverId + '/end', {});
+      await expect(404, manager, '/projects/' + home.id + '/store-cover/' + coverId + '/end', await end());
+      await expect(403, outsideManager, root + '/' + coverId + '/end', await end());
       const before = (await audits(coverId)).length;
-      await expect(201, manager, root + '/' + coverId + '/end', { note: 'Back early' });
-      await expect(201, manager, root + '/' + coverId + '/end', {});
+      await expect(201, manager, root + '/' + coverId + '/end', await end('Back early'));
+      await expect(201, manager, root + '/' + coverId + '/end', await end());
       assert.equal((await audits(coverId)).length, before + 1);
       await seesSite(store, 403);
       await expect(200, store, '/projects/' + home.id);
@@ -233,7 +271,7 @@ test('SS18 Store cover gives one site only, ends on time and keeps its history',
         await expect(200, store, '/projects/' + home.id);
       };
       // The role change itself ends the cover, before anyone signs in again.
-      for (const [extra, rule] of [[approverRole.id, 'HAS_WIDER_AUTHORITY'], [managerRole.id, 'HAS_WIDER_AUTHORITY'], [clerkRole.id, 'AUTHORITY_ADDED']] as const) {
+      for (const [extra, rule] of [[approverRole.id, 'HAS_WIDER_AUTHORITY'], [managerRole.id, 'HAS_WIDER_AUTHORITY'], [clerkRole.id, 'HAS_WIDER_AUTHORITY']] as const) {
         await arrange();
         await setRoles([storeRole.id, extra]);
         await ended(rule);
@@ -241,6 +279,8 @@ test('SS18 Store cover gives one site only, ends on time and keeps its history',
         await setRoles([storeRole.id]); await signIn(); await seesSite(store, 403);
       }
       await arrange(); await setCodes([...storeCodes, 'inventory.issue.approve']); await ended('HAS_WIDER_AUTHORITY'); await setCodes(storeCodes);
+      // A further Store duty is allowed for new cover, but was not agreed for this one.
+      await arrange(); await setCodes([...storeCodes, 'inventory.receipt.view']); await ended('AUTHORITY_ADDED'); await setCodes(storeCodes);
       // A Storekeeper permission removed only narrows the cover.
       await arrange(); await setCodes(['projects.project.view', 'inventory.stock_count.view']); await signIn(); await seesSite(store, 200);
       await setCodes(storeCodes); await signIn(); await seesSite(store, 200);
@@ -266,13 +306,13 @@ test('SS18 Store cover gives one site only, ends on time and keeps its history',
       await db.projectMember.create({ data: { projectId: other.id, employeeId: store.employee.id, projectRole: STORE_COVER_ROLE } });
       await expect(403, store, '/projects/' + other.id);
       await db.projectMember.deleteMany({ where: { projectId: other.id, employeeId: store.employee.id } });
-      await expect(201, manager, root + '/' + coverId + '/end', {});
+      await expect(201, manager, root + '/' + coverId + '/end', await end());
     });
     await t.test('an archived Project takes no new cover, but existing cover can still be ended', async () => {
       await expect(201, manager, root, { employeeId: store.employee.id });
       await db.project.update({ where: { id: site.id }, data: { isActive: false } });
       await expect(409, manager, root, { employeeId: homeless.employee.id });
-      await expect(201, manager, root + '/' + coverId + '/end', {});
+      await expect(201, manager, root + '/' + coverId + '/end', await end());
       assert.equal((await db.projectMember.findUniqueOrThrow({ where: { id: coverId } })).isActive, false);
     });
     assert.equal(await covers(), 1, 'one row per person and site; history is kept in the audit log');

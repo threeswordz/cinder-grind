@@ -35,7 +35,7 @@ export function StoreCoverPanel({ projectId }: { projectId: string }) {
     onSettled: refresh,
   });
   const end = useMutation({
-    mutationFn: (coverId: string) => projectsApi.endStoreCover(projectId, coverId),
+    mutationFn: (cover: { id: string; assignmentId: string }) => projectsApi.endStoreCover(projectId, cover.id, cover.assignmentId),
     onSuccess: () => setEnding(''),
     onSettled: refresh,
   });
@@ -58,12 +58,12 @@ export function StoreCoverPanel({ projectId }: { projectId: string }) {
               {t.since} {row.startDate ?? '-'} · {row.endDate ? t.until + ' ' + row.endDate : t.open}
             </Typography>
             {view?.canManage ? (
-              ending === row.id ? (
+              row.assignmentId && ending === row.assignmentId ? (
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                  <Button color="error" variant="contained" disabled={busy} onClick={() => end.mutate(row.id)}>{t.confirm}</Button>
+                  <Button color="error" variant="contained" disabled={busy} onClick={() => end.mutate({ id: row.id, assignmentId: row.assignmentId! })}>{t.confirm}</Button>
                   <Button disabled={busy} onClick={() => setEnding('')}>{t.keep}</Button>
                 </Stack>
-              ) : <Button sx={{ alignSelf: 'flex-start' }} color="error" disabled={busy} onClick={() => setEnding(row.id)}>{t.end}</Button>
+              ) : <Button sx={{ alignSelf: 'flex-start' }} color="error" disabled={busy || !row.assignmentId} onClick={() => setEnding(row.assignmentId!)}>{t.end}</Button>
             ) : null}
           </Stack>
         </CardContent></Card>

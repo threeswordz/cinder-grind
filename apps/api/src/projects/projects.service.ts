@@ -9,7 +9,7 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
-import { isStoreCoverRole } from '../authorization/store-cover';
+import { endStoreCoverByRequest, isStoreCoverRole } from '../authorization/store-cover';
 import { withXpAuthorityAdminWrite } from '../authorization/xp-authority-transaction';
 import { ProjectAccessService } from './project-access.service';
 
@@ -517,6 +517,7 @@ export class ProjectsService {
     projectId: string,
     memberId: string,
     data: MemberInput,
+    coverAssignmentId: string | null = null,
   ) {
     try {
       return await withXpAuthorityAdminWrite(this.prisma, context.auth, 'projects.team.manage', async ({ tx, auth }) => {
@@ -534,6 +535,12 @@ export class ProjectsService {
             (data.isActive !== false || data.projectRole !== undefined ||
               data.startDate !== undefined || data.endDate !== undefined))
         ) throw this.storeCoverReserved();
+
+        if (isStoreCoverRole(before.projectRole)) {
+          // The same ending, history and checks as the Store cover section.
+          await endStoreCoverByRequest(tx, context, before, coverAssignmentId, null);
+          return tx.projectMember.findUniqueOrThrow({ where: { id: memberId }, include: { employee: true } });
+        }
 
         const startDate =
           data.startDate === undefined ? before.startDate : data.startDate;
