@@ -1118,6 +1118,17 @@ const successorReviewBlobs = {
   'deploy/uat/data-onboarding-authority-reconcile.mjs': '8e322f2cb4aa023fa77b478e3951fc0baba6e9d7',
   'deploy/uat/data-onboarding-authority-reconcile.test.mjs': '1c8c569f203136ff0cf1563c0106db291e4fadf5',
   'deploy/uat/data-onboarding-owned-readback.test.mjs': '940e57b0c7c405a530a4a7ab89219fdef2027d54',
+  // LAUNCH-01 exact no-write HTTPS web bundle smoke and regression (#414).
+  'deploy/production/smoke.sh': 'af295ae066ff74a75666868905ef5753cc1a46c6',
+  'deploy/infra/r12-production-smoke.test.mjs': '8adb2f4865a9ae9a0a95c84d754a0d4cb07f4061',
+  'deploy/release-candidate/ci-production-smoke-fixture.sh': '52e2017c14e2b648023b9d589ba63286dcc52e4f',
+  // LAUNCH-01 existing smoke fixtures and operator guide aligned with the bundle check (#562).
+  'deploy/infra/r10-smoke-rehearsal.mjs': 'f30770fadd29d9d45237538271ba48e2d7762e62',
+  'deploy/infra/r10-smoke-rehearsal.test.mjs': '12e0ac33816669661dc3e2d582cb0005c9dc2627',
+  'deploy/infra/r11-smoke-integration.test.mjs': '2d6e0ff13a404a0cf1364d546ca10ca561a0acf8',
+  'deploy/infra/r13-backend-smoke.test.mjs': 'f1cf2cf982f3a6cb15aecbcd6ab28db9cc61d51b',
+  'deploy/infra/r15-stamped-health-native.mjs': 'd907fc6c70ac462974a661595b0e93381c0ef5aa',
+  'deploy/production/README.md': 'dd2a34298e653d7a0da11e4d0743bf25bb4f2e4f',
   // DATA-02 exact BOQ intake and staged-plan corrections (#556).
   'deploy/uat/data-master-intake.mjs': '4d880a4ace2dc2f4ec373914541285e1392a6911',
   'deploy/uat/data-master-intake.test.mjs': '0e8ee0dd813a766578fd0817e39a6cc2c097d2e7',
