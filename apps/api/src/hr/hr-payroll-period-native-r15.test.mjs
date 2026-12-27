@@ -7,6 +7,8 @@ import {captureAllowanceSnapshot,assertAllowanceSnapshotUpgrade} from '../../../
 import {verifyAllowanceCandidateSource} from '../../../../deploy/release-candidate/hr-allowance-release-contract.mjs';
 import {glOperationalUpgradeLayer,verifyGlOperationalHistoricalIncrement} from '../../../../deploy/release-candidate/gl-operational-release-contract.mjs';
 import {businessCatalog,businessUpgradeLayer,verifyBusinessHistoricalIncrement} from '../../../../deploy/release-candidate/business-functions-release-contract.mjs';
+import {projectAccessUpgradeLayer,verifyProjectAccessHistoricalIncrement} from '../../../../deploy/release-candidate/project-access-release-contract.mjs';
+import {siteChangeCatalog,siteChangeUpgradeLayer,verifySiteChangeHistoricalIncrement} from '../../../../deploy/release-candidate/site-change-release-contract.mjs';
 import test from 'node:test';
 
 // Owned hosted loopback stage only; never a retained database or actual HR grant.
@@ -117,12 +119,14 @@ test('owned PostgreSQL canonical HR period source journey, read-only custody and
    const before=await captureAllowanceSnapshot(db,admit);
    try{execFileSync('pnpm',['prisma:migrate:deploy'],{cwd:fileURLToPath(new URL('../../../../',import.meta.url)),stdio:'pipe'});}
    catch{throw Error('HR_ALLOWANCE_FORWARD_MIGRATION_HOLD');}
-   const layer=glOperationalUpgradeLayer(),business=businessUpgradeLayer();
-   const after=await captureAllowanceSnapshot(db,admit,business.migrations.length?businessCatalog().map(row=>row.permission_code):[]);
-   assertAllowanceSnapshotUpgrade(before,after,checksum,[...layer,...business.migrations],business.tables);
+   const layer=glOperationalUpgradeLayer(),business=businessUpgradeLayer(),projectAccess=projectAccessUpgradeLayer(),siteChange=siteChangeUpgradeLayer();
+   const after=await captureAllowanceSnapshot(db,admit,[...business.migrations.length?businessCatalog():[],...siteChange.length?siteChangeCatalog:[]].map(row=>row.permission_code));
+   assertAllowanceSnapshotUpgrade(before,after,checksum,[...layer,...business.migrations,...projectAccess,...siteChange],business.tables);
    // The snapshot covers public and CHECK storage; prove the held private GL schema separately.
    await verifyGlOperationalHistoricalIncrement(db,{migrations:before.migrations.map(m=>({migration_name:m.name}))},layer.length>0);
    await verifyBusinessHistoricalIncrement(db,{migrations:before.migrations.map(m=>({migration_name:m.name}))},business.migrations.length>0);
+   await verifyProjectAccessHistoricalIncrement(db,{migrations:before.migrations.map(m=>({migration_name:m.name}))},projectAccess.length>0);
+   await verifySiteChangeHistoricalIncrement(db,{migrations:before.migrations.map(m=>({migration_name:m.name}))},siteChange.length>0);
    console.log('HR_DEC049_POPULATED_UPGRADE_NATIVE_PASS');
   }
   // Explicit synthetic fixture authority, backed by same-transaction actor and employee readback.
