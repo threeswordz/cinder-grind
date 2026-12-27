@@ -1168,6 +1168,12 @@ const successorReviewBlobs = {
   'deploy/recovery/postcapture-encrypted-publication.mjs': '19f7e357dccf12b832396b9a766b4c4e4a69b4f1',
   'deploy/recovery/postcapture-encrypted-publication.test.mjs': '2ed05c3b700d3dbc9b3cfb83715f2dd10657fcc1',
   'deploy/release-candidate/postcapture-publication-regression.test.mjs': '07743d079700a603c8ae68237ef1061213f63497',
+  'apps/api/src/administration/administration.service.ts': 'da12b187b1ab8cb628efa16e2eb444fd5e504d31',
+  'apps/api/src/administration/number-sequence.integration.spec.ts': '665684cbaafd9cdb5cc9aa62768ec3bbf405e341',
+  'apps/web/src/admin/NumberingPanel.tsx': '2d955fd0d8340d967a9a28b32bf5ff72924fb2ce',
+  'apps/web/src/admin/numbering-policy.ts': 'b51816ae075431091b39a3db814672a08f1754bc',
+  'apps/web/src/api/admin.ts': '450ffa7b1cd468ba2cfb267fd190d0e8b3ce84c0',
+  'apps/web/src/role-ui/numbering-policy.test.mjs': 'e266042b13751c8b6b84b04d2c7f90985cd7ca0a',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
