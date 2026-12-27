@@ -33,6 +33,8 @@ import { ReceiptEvidenceController } from './receipt-evidence.controller';
 import { ReceiptEvidenceService } from './receipt-evidence.service';
 import { TaxRecordController } from './tax-record.controller';
 import { TaxRecordService } from './tax-record.service';
+import { OtherIncomeController } from './other-income.controller';
+import { OtherIncomeService } from './other-income.service';
 import { PettyCashController } from './petty-cash.controller';
 import { PettyCashService } from './petty-cash.service';
 import { ReimbursementController } from './reimbursement.controller';
@@ -66,6 +68,7 @@ import { RetentionService } from './retention.service';
     SupplierAdvanceController,
     BankReconciliationController,
     ReimbursementController,
+    OtherIncomeController,
     PaymentPlanController,
     PaymentCalendarController,
     SupplierInvoiceHoldController,
@@ -85,6 +88,7 @@ import { RetentionService } from './retention.service';
     SupplierAdvanceService,
     BankReconciliationService,
     ReimbursementService,
+    OtherIncomeService,
     PaymentPlanService,
     PaymentCalendarService,
     SupplierInvoiceHoldService,

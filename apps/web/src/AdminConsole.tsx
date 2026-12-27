@@ -43,6 +43,7 @@ import { taxReportParts } from './finance/tax-record-policy';
 import { ReceiptEvidenceWorkspace } from './finance/ReceiptEvidenceWorkspace';
 import { TaxReportWorkspace } from './finance/TaxReportWorkspace';
 import { PaymentPlanWorkspace } from './finance/PaymentPlanWorkspace';
+import { OtherIncomeWorkspace } from './finance/OtherIncomeWorkspace';
 import { ReimbursementWorkspace } from './finance/ReimbursementWorkspace';
 import { SupplierAdvanceWorkspace } from './finance/SupplierAdvanceWorkspace';
 import { RetentionFinanceWorkspace } from './finance/RetentionFinanceWorkspace';
@@ -191,6 +192,12 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           label: 'Instalment Plans',
           permission: 'finance.payment_plan.view',
           content: <PaymentPlanWorkspace user={user} />,
+        },
+        {
+          key: 'other-income',
+          label: 'Other Income',
+          permission: 'finance.other_income.view',
+          content: <OtherIncomeWorkspace user={user} />,
         },
         {
           key: 'reimbursements',

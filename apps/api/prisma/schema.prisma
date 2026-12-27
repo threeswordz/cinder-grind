@@ -299,6 +299,9 @@ model User {
   reviewedReimbursements EmployeeReimbursement[] @relation("ReimbursementReviewer")
   approvedReimbursements EmployeeReimbursement[] @relation("ReimbursementApprover")
   reimbursementEvents EmployeeReimbursementEvent[] @relation("ReimbursementActor")
+  preparedOtherIncomes OtherIncome[] @relation("OtherIncomePreparer")
+  approvedOtherIncomes OtherIncome[] @relation("OtherIncomeApprover")
+  otherIncomeEvents OtherIncomeEvent[] @relation("OtherIncomeActor")
   preparedPaymentPlans PaymentPlan[] @relation("PlanPreparer")
   confirmedPaymentPlans PaymentPlan[] @relation("PlanConfirmer")
   recordedPaymentPlans PaymentPlan[] @relation("PlanRecorder")
@@ -777,6 +780,7 @@ model SystemSetting {
 
 model Project {
   reimbursements EmployeeReimbursement[]
+  otherIncomes OtherIncome[]
   paymentPlans PaymentPlan[]
   supplierAdvances SupplierAdvance[]
   pettyCashFunds PettyCashFund[]
@@ -3285,6 +3289,65 @@ model EmployeeReimbursementEvent {
   @@map("employee_reimbursement_events")
 }
 
+// ACC15.1: income outside the construction contract. It is never a customer invoice or a receivable.
+model OtherIncome {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  kind String @db.VarChar(10)
+  payerName String @map("payer_name") @db.VarChar(200)
+  payerTaxId String? @map("payer_tax_id") @db.VarChar(20)
+  payerAddress String? @map("payer_address") @db.VarChar(500)
+  description String @db.Text
+  amount Decimal @db.Decimal(18, 2)
+  agreedOn DateTime @map("agreed_on") @db.Date
+  dueOn DateTime? @map("due_on") @db.Date
+  rentalFrom DateTime? @map("rental_from") @db.Date
+  rentalThrough DateTime? @map("rental_through") @db.Date
+  state String @default("SUBMITTED") @db.VarChar(20)
+  version Int @default(1)
+  preparedByUserId String @map("prepared_by_user_id") @db.Uuid
+  approvedByUserId String? @map("approved_by_user_id") @db.Uuid
+  receivedMethod String? @map("received_method") @db.VarChar(10)
+  receivedOn DateTime? @map("received_on") @db.Date
+  receivedReference String? @map("received_reference") @db.VarChar(200)
+  // Tax the payer kept back. The money received is the amount less this.
+  withheldAmount Decimal? @map("withheld_amount") @db.Decimal(18, 2)
+  proofChecksum String? @map("proof_checksum") @db.VarChar(64)
+  closeReason String? @map("close_reason") @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  project Project @relation(fields: [companyId, projectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  preparedBy User @relation("OtherIncomePreparer", fields: [companyId, preparedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy User? @relation("OtherIncomeApprover", fields: [companyId, approvedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  events OtherIncomeEvent[]
+  @@unique([companyId, projectId, id])
+  @@index([companyId, state])
+  @@map("other_incomes")
+}
+
+model OtherIncomeEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  incomeId String @map("income_id") @db.Uuid
+  version Int
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  note String? @db.Text
+  evidence Json
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  income OtherIncome @relation(fields: [companyId, projectId, incomeId], references: [companyId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("OtherIncomeActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  bankMatch BankStatementIncome?
+  @@unique([companyId, actorUserId, requestKey])
+  @@unique([incomeId, version])
+  @@map("other_income_events")
+}
+
 // ACC11.2: an agreed plan splits one supplier bill into ordinary Payments.
 model PaymentPlan {
   id String @id @default(uuid()) @db.Uuid
@@ -3459,6 +3522,7 @@ model BankStatementLine {
   reconciliation BankReconciliation @relation(fields: [companyId, reconciliationId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   matches BankStatementMatch[]
   reimbursements BankStatementReimbursement[]
+  otherIncomes BankStatementIncome[]
   salaries BankStatementSalary[]
   cash BankStatementCash[]
   latePayments BankLatePayment[]
@@ -3505,6 +3569,17 @@ model BankStatementSalary {
 }
 
 // Cash drawn for the main fund, or surplus cash paid into the bank.
+model BankStatementIncome {
+  eventId String @id @map("event_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  event OtherIncomeEvent @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_statement_incomes_line_fkey")
+  @@index([reconciliationId, lineNumber])
+  @@map("bank_statement_incomes")
+}
+
 model BankStatementCash {
   eventId String @id @map("event_id") @db.Uuid
   companyId String @map("company_id") @db.Uuid

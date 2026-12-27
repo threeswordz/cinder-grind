@@ -7,7 +7,9 @@ import { chequeInvalid as invalid } from '../finance/payment-cheque-contract';
 // ACC-01, #469: supplier and client invoices keep their own approved route. Every other finance
 // movement needs account rules that two people agreed. Nothing here has a default account.
 export const ledgerKinds = ['PETTY_CASH_DRAWN', 'PETTY_CASH_BANKED', 'PETTY_CASH_SUPPLIED', 'PETTY_CASH_RETURNED', 'PETTY_CASH_EXPENSE', 'REIMBURSEMENT_TRANSFER', 'REIMBURSEMENT_CASH',
-  'REIMBURSEMENT_FAILED', 'DEPOSIT_PAID', 'DEPOSIT_DEDUCTED', 'DEPOSIT_REFUNDED', 'SUBCONTRACTOR_PAID', 'SALARY_PAID'] as const;
+  'REIMBURSEMENT_FAILED', 'DEPOSIT_PAID', 'DEPOSIT_DEDUCTED', 'DEPOSIT_REFUNDED', 'SUBCONTRACTOR_PAID', 'SALARY_PAID',
+  'INCOME_SCRAP_BANK', 'INCOME_SCRAP_CASH', 'INCOME_SCRAP_TAX', 'INCOME_SCRAP_BANK_BACK', 'INCOME_SCRAP_TAX_BACK', 'INCOME_RENTAL_BANK', 'INCOME_RENTAL_CASH', 'INCOME_RENTAL_TAX', 'INCOME_RENTAL_BANK_BACK', 'INCOME_RENTAL_TAX_BACK',
+  'INCOME_ASSET_BANK', 'INCOME_ASSET_CASH', 'INCOME_ASSET_TAX', 'INCOME_ASSET_BANK_BACK', 'INCOME_ASSET_TAX_BACK', 'INCOME_SERVICE_BANK', 'INCOME_SERVICE_CASH', 'INCOME_SERVICE_TAX', 'INCOME_SERVICE_BANK_BACK', 'INCOME_SERVICE_TAX_BACK'] as const;
 export type LedgerKind = (typeof ledgerKinds)[number];
 export const LEDGER_SOURCE = 'FINANCE_ENTRY';
 /** One sheet stays small enough to read and to post in one transaction. */

@@ -3,7 +3,11 @@ export const movementLabel: Readonly<Record<string, string>> = {
   PETTY_CASH_DRAWN: 'Cash drawn from the bank for the main fund', PETTY_CASH_BANKED: 'Surplus cash paid into the bank', PETTY_CASH_SUPPLIED: 'Cash handed to a site or field fund',
   PETTY_CASH_RETURNED: 'Cash returned to the main fund', PETTY_CASH_EXPENSE: 'Petty cash expense', REIMBURSEMENT_TRANSFER: 'Staff reimbursement by transfer', REIMBURSEMENT_CASH: 'Staff reimbursement in cash',
   REIMBURSEMENT_FAILED: 'Failed reimbursement transfer', DEPOSIT_PAID: 'Supplier deposit paid', DEPOSIT_DEDUCTED: 'Supplier deposit deducted from a bill', DEPOSIT_REFUNDED: 'Supplier deposit returned',
-  SUBCONTRACTOR_PAID: 'Subcontractor payment', SALARY_PAID: 'Salary transfer' };
+  SUBCONTRACTOR_PAID: 'Subcontractor payment', SALARY_PAID: 'Salary transfer',
+  INCOME_SCRAP_BANK: 'Scrap or surplus: money into the bank', INCOME_SCRAP_CASH: 'Scrap or surplus: cash received', INCOME_SCRAP_TAX: 'Scrap or surplus: tax the payer withheld', INCOME_SCRAP_BANK_BACK: 'Scrap or surplus: bank money that went back', INCOME_SCRAP_TAX_BACK: 'Scrap or surplus: withheld tax that went back',
+  INCOME_RENTAL_BANK: 'Rental: money into the bank', INCOME_RENTAL_CASH: 'Rental: cash received', INCOME_RENTAL_TAX: 'Rental: tax the payer withheld', INCOME_RENTAL_BANK_BACK: 'Rental: bank money that went back', INCOME_RENTAL_TAX_BACK: 'Rental: withheld tax that went back',
+  INCOME_ASSET_BANK: 'Old asset sale: money into the bank', INCOME_ASSET_CASH: 'Old asset sale: cash received', INCOME_ASSET_TAX: 'Old asset sale: tax the payer withheld', INCOME_ASSET_BANK_BACK: 'Old asset sale: bank money that went back', INCOME_ASSET_TAX_BACK: 'Old asset sale: withheld tax that went back',
+  INCOME_SERVICE_BANK: 'Other service: money into the bank', INCOME_SERVICE_CASH: 'Other service: cash received', INCOME_SERVICE_TAX: 'Other service: tax the payer withheld', INCOME_SERVICE_BANK_BACK: 'Other service: bank money that went back', INCOME_SERVICE_TAX_BACK: 'Other service: withheld tax that went back' };
 export const kindName = (kind: string) => movementLabel[kind] ?? kind;
 export type Status = 'POSTED' | 'ON_SHEET' | 'READY' | 'HELD';
 export const statusLabel: Readonly<Record<Status, string>> = { POSTED: 'In the accounts', ON_SHEET: 'Waiting for approval', READY: 'Ready', HELD: 'On hold' };
