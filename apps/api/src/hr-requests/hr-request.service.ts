@@ -10,6 +10,7 @@ import { matchesCommittedHrRequest } from '../hr/requests/hr-request-replay';
 import { approvedTime } from '../payroll/payroll-approved-time';
 import { PrismaService } from '../prisma/prisma.service';
 import { monthDates, monthReport } from './hr-month-report';
+import { leaveNotes, paidLeaveUse } from './leave-policy';
 import { actorRight, clashes, decideInput, heldDays, isRoute, routeFor, routes, submitInput, workerKind, type RequestActor, type RouteCode } from './hr-request-contract';
 
 type Tx = Prisma.TransactionClient;
@@ -20,7 +21,7 @@ const entityType = 'HR_WORK_REQUEST_REVISION', named = { select: { id: true, dis
 const conflict = (code: string, detail: string): never => { throw new ConflictException({ code, detail }); };
 const missing = (): never => { throw new NotFoundException({ code: 'HR_REQUEST_NOT_FOUND', detail: 'Leave or overtime request not found.' }); };
 const refuse = (code: string, detail: string): never => { throw new ForbiddenException({ code, detail }); };
-const day = (date: Date) => date.toISOString().slice(0, 10), today = () => new Date(new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10));
+const day = (date: Date) => date.toISOString().slice(0, 10), bangkokDay = (instant: Date) => day(new Date(instant.getTime() + 7 * 3_600_000)), today = () => new Date(bangkokDay(new Date()));
 const active = (from: Date, through = from) => ({ isActive: true, AND: [{ OR: [{ startDate: null }, { startDate: { lte: from } }] }, { OR: [{ endDate: null }, { endDate: { gte: through } }] }] });
 const revisionSelect = { id: true, version: true, operation: true, projectId: true, leaveType: true, reason: true, createdAt: true, maker: named, project: { select: { projectCode: true, projectName: true } },
   days: { orderBy: { workDate: 'asc' }, select: { workDate: true, leavePortion: true, requestedOvertimeMinutes: true } },
@@ -92,6 +93,8 @@ export class HrRequestService {
           canDecide: !!checker && last.maker.id !== me.auth.userId && row.employeeId !== me.employeeId && !last.approvalInstance.actions.some(a => a.actionByUser.id === me.auth.userId) && this.acts(me, checker, last.projectId, row.employeeId),
           can: mine ? state === 'RETURNED' ? ['RESUBMISSION'] : settled && live ? ['CORRECTION', 'CANCELLATION'] : [] : [], approvedVersion: live?.version ?? null,
           revisions: row.revisions.map(({ days, approvalInstance, ...r }) => ({ ...r, state: approvalInstance.approvalState, days: days.map(d => ({ ...d, workDate: day(d.workDate) })),
+            // Judged from when this first day of leave was first entered, so returning and resending is not late.
+            notes: row.kind !== 'LEAVE' || r.operation === 'CANCELLATION' || !days[0] ? [] : leaveNotes(r.leaveType, days.map(d => day(d.workDate)), bangkokDay(row.revisions.filter(other => other.days.some(d => day(d.workDate) === day(days[0]!.workDate))).map(other => other.createdAt).sort((a, b) => a.getTime() - b.getTime())[0]!)),
             decisions: approvalInstance.actions.map(a => ({ action: a.action, comment: a.comment, actionAt: a.actionAt, actor: a.actionByUser })) })) };
       });
       const makes = (['STORE', 'PM'] as const).some(has), people = await this.people(tx, companyId, { OR: [...has('SELF') ? [{ id: me.employeeId }] : [], ...makes ? [{ projectMembers: { some: { projectId: { in: me.projects }, isActive: true } } }] : [], { id: { in: [] } }] });
@@ -121,7 +124,7 @@ export class HrRequestService {
           return !live || live.operation === 'CANCELLATION' ? [] : live.days.map(d => ({ workDate: day(d.workDate), leaveType: live.leaveType, portion: d.leavePortion }));
         });
         const waiting = mine.filter(r => r.revisions[0]?.approvalInstance.approvalState === 'SUBMITTED' && r.revisions[0].days.some(d => d.workDate.getUTCFullYear() === year)).length;
-        return { ...person, waiting, ...reviewLeaveYear({ startDates: history.map(r => day(r.startDate)), endDate: end ? day(end) : null, year, approved }) };
+        return { ...person, waiting, paid: paidLeaveUse(approved, year), ...reviewLeaveYear({ startDates: history.map(r => day(r.startDate)), endDate: end ? day(end) : null, year, approved }) };
       }) };
     });
   }

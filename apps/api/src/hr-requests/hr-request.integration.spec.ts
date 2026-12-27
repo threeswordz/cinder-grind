@@ -131,6 +131,12 @@ test('leave and overtime follow the confirmed approval routes', async () => {
     assert.equal(all.length, 10);
     assert.deepEqual([left(rowOf('OFFICE'))[0], rowOf('WORKER').waiting, left(rowOf('WORKER'))[0]], [['ANNUAL', 12, 0, 12], 1, ['ANNUAL', 12, 0, 12]]);
     assert.deepEqual([(await balances(foreman, 2024))[0].status, (await balances(foreman, 2024))[0].balances], ['HELD', null]);
+    // Company leave policy (17 November 2026): sick and maternity paid days, and what the people deciding are told.
+    assert.deepEqual(all.find(p => p.employeeCode === 'FOREMAN').paid.map((b: any) => [b.kind, b.paidHalfDays, b.beyondHalfDays]), [['SICK', 60, 0], ['MATERNITY', 196, 0]]);
+    const everyLeave = (await call('', hr)).items.filter((item: any) => item.kind === 'LEAVE').flatMap((item: any) => item.revisions);
+    assert.ok(everyLeave.length && everyLeave.every((r: any) => Array.isArray(r.notes)));
+    assert.ok(everyLeave.some((r: any) => r.operation !== 'CANCELLATION' && r.notes.includes('ENTERED_LATE')), 'synthetic leave dated in the past is told as late');
+    assert.ok(everyLeave.filter((r: any) => r.operation === 'CANCELLATION').every((r: any) => r.notes.length === 0));
     await call('/balances?year=26', hr, undefined, 422); await call('/balances?year=2026', plain, undefined, 403); await call('/balances?year=2026', null, undefined, 401);
 
     // Monthly report: HR sees everyone with leave; site roles see their own sites only, without leave; others are refused.
