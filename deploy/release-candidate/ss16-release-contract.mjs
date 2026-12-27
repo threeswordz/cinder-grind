@@ -1,5 +1,6 @@
 import {glOperationalMigrationPins,verifyGlOperationalMigrationSource} from './gl-operational-release-contract.mjs';
 import {projectAccessMigrationPins,verifyProjectAccessMigrationSource} from './project-access-release-contract.mjs';
+import {siteChangeMigrationPins,verifySiteChangeMigrationSource} from './site-change-release-contract.mjs';
 import {stripHrAllowanceSchema,allowanceMigration,allowanceMigrationBlob,verifyAllowanceMigrationSource} from './hr-allowance-release-contract.mjs';
 import {stripXpBillingSchema,verifyXpBillingMigrationSource,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
 import {stripExactSuccessorSchema,migrationBlobs,verifySuccessorSourcePins} from './successor-release-preflight.mjs';
@@ -101,7 +102,8 @@ export function assertSs16SourceTree(candidate,predecessor){
   ...(xpBilling.present?Object.fromEntries(Object.entries(xpBillingMigrationBlobs).map(([name,sha])=>[root+name+'/migration.sql',sha])):{}),
   ...(allowance.present?{[root+allowanceMigration+'/migration.sql']:allowanceMigrationBlob}:{}),
   ...(glOperational?Object.fromEntries(Object.entries(glOperationalMigrationPins).map(([name,sha])=>[root+name+'/migration.sql',sha])):{}),
-  ...(verifyProjectAccessMigrationSource(names)?Object.fromEntries(Object.entries(projectAccessMigrationPins).map(([name,sha])=>[root+name+'/migration.sql',sha])):{})};
+  ...(verifyProjectAccessMigrationSource(names)?Object.fromEntries(Object.entries(projectAccessMigrationPins).map(([name,sha])=>[root+name+'/migration.sql',sha])):{}),
+  ...(verifySiteChangeMigrationSource(names)?Object.fromEntries(Object.entries(siteChangeMigrationPins).map(([name,sha])=>[root+name+'/migration.sql',sha])):{})};
  verifySuccessorSourcePins(names,successor.present);
  verifyXpBillingMigrationSource(names,xpBilling.present);
  verifyAllowanceMigrationSource(names,allowance.present);

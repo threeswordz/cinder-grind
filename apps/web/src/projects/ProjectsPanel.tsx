@@ -10,6 +10,8 @@ import { ProjectCloseoutPanel } from './ProjectCloseoutPanel';
 import { StoreCoverPanel } from './StoreCoverPanel';
 import { TeamMemberCard } from './TeamMemberCard';
 import { lastDayHasPassed, teamEndDateText, thaiToday } from './team-end-date-policy';
+import { SiteChangesPanel } from './SiteChangesPanel';
+import { canViewSiteChanges } from './site-change-policy';
 import { costControlApi } from '../api/cost-control';
 import {
   canOpenSourceLink,
@@ -224,6 +226,7 @@ export function ProjectsPanel({
 
   return (
     <Stack spacing={3}>
+      {!selected && canViewSiteChanges(permissions, roleCodes) ? <SiteChangesPanel /> : null}
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
         <TextField label="Search Projects" value={search} onChange={(e) => setSearch(e.target.value)} fullWidth />
         <TextField select label="Status" value={active} onChange={(e) => setActive(e.target.value)} sx={{ minWidth: 180 }}>
@@ -341,6 +344,9 @@ export function ProjectsPanel({
           </CardContent>
         </Card>
       ) : null}
+
+      {selected && canViewSiteChanges(permissions, roleCodes)
+        ? <SiteChangesPanel key={selected.id} projectId={selected.id} /> : null}
 
       {selected && permissions.includes('projects.project.view') &&
         roleCodes.some(role=>['PROJECT_MANAGER','MANAGEMENT','FINANCE_MANAGER'].includes(role)) ?

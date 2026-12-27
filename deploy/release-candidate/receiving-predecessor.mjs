@@ -1,5 +1,6 @@
 import {verifyGlOperationalMigrationSource,verifyGlOperationalHistoricalIncrement} from './gl-operational-release-contract.mjs';
 import {verifyProjectAccessMigrationSource,verifyProjectAccessHistoricalIncrement} from './project-access-release-contract.mjs';
+import {verifySiteChangeMigrationSource,verifySiteChangeHistoricalIncrement} from './site-change-release-contract.mjs';
 import {stripHrAllowanceSchema} from './hr-allowance-release-contract.mjs';
 import {verifyAllowanceHistoricalIncrement} from './hr-allowance-historical.mjs';
 import {stripExactSuccessorSchema,stripHistoricalSuccessorSchema,verifySuccessorHistoricalIncrement} from './successor-release-preflight.mjs';
@@ -104,6 +105,7 @@ export async function prepareReceivingUpgrade(databaseUrl){
   await verifyAllowanceHistoricalIncrement(db,undefined,false);
   await verifyGlOperationalHistoricalIncrement(db,undefined,false);
   await verifyProjectAccessHistoricalIncrement(db,undefined,false);
+  await verifySiteChangeHistoricalIncrement(db,undefined,false);
   const before=await snapshot(false);
   const beforeMigrations=await db.$queryRaw`SELECT migration_name,checksum FROM _prisma_migrations
     WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`;
@@ -119,6 +121,9 @@ export async function prepareReceivingUpgrade(databaseUrl){
   assert.equal((await verifyGlOperationalHistoricalIncrement(db,{migrations:beforeMigrations},glOperational)).present,glOperational);
   const projectAccess=verifyProjectAccessMigrationSource(afterMigrations.map(row=>row.migration_name));
   assert.equal((await verifyProjectAccessHistoricalIncrement(db,{migrations:beforeMigrations},projectAccess)).present,projectAccess);
+  const siteChange=verifySiteChangeMigrationSource(afterMigrations.map(row=>row.migration_name));
+  const siteChangeProof=await verifySiteChangeHistoricalIncrement(db,{migrations:beforeMigrations},siteChange);
+  assert.equal(siteChangeProof.present,siteChange);
   const hrAccountingProof=await verifySuccessorHistoricalIncrement(db,beforeMigrations,hrAccounting.present);
   assert.equal(hrAccountingProof.present,hrAccounting.present,'Exact HR/accounting historical increment must match schema');
   if(ss16.present)assertSs16AppliedHistory(beforeMigrations,afterMigrations);
@@ -128,7 +133,7 @@ export async function prepareReceivingUpgrade(databaseUrl){
   try {
     equipment=await verifyEquipmentHistoricalIncrement(db,beforeMigrations);
     await verifyEquipmentTriggerBindings(db,equipment.present);
-    after=await snapshot(true,equipment.ids,hrAccountingProof.ids,xpProof);
+    after=await snapshot(true,equipment.ids,[...hrAccountingProof.ids,...siteChangeProof.ids],xpProof);
   }
   catch { console.log('RECEIVING_PREDECESSOR_CANDIDATE_SNAPSHOT_FAILED'); throw new Error('RECEIVING_PREDECESSOR_CANDIDATE_SNAPSHOT_FAILED'); }
   const extra=Object.keys(after).filter(name=>!Object.hasOwn(before,name));

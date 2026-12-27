@@ -1,5 +1,6 @@
 import {verifyGlOperationalHistoricalIncrement} from './gl-operational-release-contract.mjs';
 import {verifyProjectAccessHistoricalIncrement} from './project-access-release-contract.mjs';
+import {verifySiteChangeHistoricalIncrement} from './site-change-release-contract.mjs';
 import {verifyAllowanceHistoricalIncrement} from './hr-allowance-historical.mjs';
 import {verifyXpBillingHistoricalIncrement} from './xp-billing-historical.mjs';
 import {verifySuccessorHistoricalIncrement} from './successor-release-preflight.mjs';
@@ -62,6 +63,7 @@ async function snapshot(before) {
   const allowance=await verifyAllowanceHistoricalIncrement(prisma,before,process.env.HR_ALLOWANCE_SCHEMA_UPGRADE==='YES');
   await verifyGlOperationalHistoricalIncrement(prisma,before,process.env.GL_OPERATIONAL_UPGRADE==='YES');
   await verifyProjectAccessHistoricalIncrement(prisma,before,process.env.PROJECT_ACCESS_UPGRADE==='YES');
+  const siteChange=await verifySiteChangeHistoricalIncrement(prisma,before,process.env.SITE_CHANGE_UPGRADE==='YES');
   const tables = await prisma.$queryRawUnsafe(`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations' ORDER BY tablename`);
   const hashes = {};
   const identities=mode==='verify'&&successors.pur12?await verifiedPur12HistoricalColumns(prisma):{};
@@ -74,7 +76,7 @@ async function snapshot(before) {
     const stockCountApproved = process.env.STOCK_COUNT_SCHEMA_UPGRADE === 'YES';
 const materialRequestApproved=process.env.MATERIAL_REQUEST_SCHEMA_UPGRADE==='YES';
     const catalogIds = [...boqCatalog,...(hrApproved ? hrCatalog : []),
-      ...(stockCountApproved ? stockCountCatalog : []),...(materialRequestApproved ? materialRequestCatalog : []),...(materialPlanApproved ? materialPlanCatalog : []),...(planIssueApproved ? planIssueCatalog : []),...(siteIssueApproved ? siteIssueCatalog : []),...(receivingApproved ? receivingCatalog : []),...(transferApproved ? transferCatalog : []),...(physicalApproved ? physicalCatalog : []),...(materialUomApproved ? materialUomCatalog : []),...dec054Catalog,...(fm02Approved ? fm02Catalog : [])].map(row => row.id).concat(equipment.ids,hrAccounting.ids,xpBilling.ids);
+      ...(stockCountApproved ? stockCountCatalog : []),...(materialRequestApproved ? materialRequestCatalog : []),...(materialPlanApproved ? materialPlanCatalog : []),...(planIssueApproved ? planIssueCatalog : []),...(siteIssueApproved ? siteIssueCatalog : []),...(receivingApproved ? receivingCatalog : []),...(transferApproved ? transferCatalog : []),...(physicalApproved ? physicalCatalog : []),...(materialUomApproved ? materialUomCatalog : []),...dec054Catalog,...(fm02Approved ? fm02Catalog : [])].map(row => row.id).concat(equipment.ids,hrAccounting.ids,xpBilling.ids,siteChange.ids);
     if (tablename === 'permissions') {
       if(materialUomApproved)verifyMaterialUomCatalog(await prisma.$queryRawUnsafe('SELECT * FROM permissions WHERE id = ANY($1::uuid[])',materialUomCatalog.map(p=>p.id)));
       if(physicalApproved)verifyPhysicalCatalog(await prisma.$queryRawUnsafe('SELECT * FROM permissions WHERE id = ANY($1::uuid[])',physicalCatalog.map(p=>p.id)));
