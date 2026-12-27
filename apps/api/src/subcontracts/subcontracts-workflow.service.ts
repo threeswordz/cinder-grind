@@ -14,6 +14,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
+import { withHeldXpBudgetSubcontractRelease } from '../procurement/xp-budget-held-submission';
 
 type AuditContext = {
   auth: AuthenticatedUserContext;
@@ -524,133 +525,155 @@ export class SubcontractsWorkflowService {
     actionKey: string,
   ) {
     return this.prisma.$transaction(
-      async (tx) => {
-        await this.visibleAgreement(context.auth, agreementId, tx);
-        await this.lockAgreement(context.auth.companyId, agreementId, tx);
-
-        const replay = await this.claimReplay(
-          tx,
-          context.auth,
-          actionKey,
-          'AGREEMENT_CANCEL',
-          'SUBCONTRACT_AGREEMENT',
-          agreementId,
-          [reason],
-        );
-        if (replay) {
-          return this.visibleAgreement(context.auth, agreementId, tx);
-        }
-
-        const agreement = await this.agreementById(
-          context.auth.companyId,
-          agreementId,
-          tx,
-        );
-        this.assertApprovedAgreement(agreement);
-
-        const pendingRevision = await tx.subcontractAgreementVersion.findFirst({
-          where: {
-            agreementId,
-            approvalState: APPROVAL_STATE.SUBMITTED,
-          },
-          select: { id: true },
-        });
-        if (pendingRevision) {
-          throw new ConflictException({
-            code: 'AGREEMENT_REVISION_PENDING',
-            detail: 'Resolve the submitted administrative revision before cancelling the agreement.',
-          });
-        }
-
-        const blockingVariation = await tx.subcontractVariation.findFirst({
-          where: { agreementId, state: 'SUBMITTED' },
-          select: { id: true, variationNumber: true },
-        });
-        if (blockingVariation) {
-          throw new ConflictException({
-            code: 'AGREEMENT_HAS_PENDING_VARIATION',
-            detail:
-              'Resolve the submitted Variation before cancelling the agreement.',
-          });
-        }
-
-        const blockingWorkOrder = await tx.subcontractWorkOrder.findFirst({
-          where: {
-            agreementId,
-            approvalState: {
-              in: [APPROVAL_STATE.SUBMITTED, APPROVAL_STATE.APPROVED],
-            },
-          },
-          select: { id: true, workOrderNumber: true },
-        });
-        if (blockingWorkOrder) {
-          throw new ConflictException({
-            code: 'AGREEMENT_HAS_ACTIVE_WORK_ORDER',
-            detail: 'An agreement with a submitted or approved Work Order cannot be cancelled.',
-          });
-        }
-
-        const blockingClaim = await tx.subcontractClaim.findFirst({
-          where: {
-            agreementId,
-            state: { in: ['SUBMITTED', 'ASSESSED'] },
-          },
-          select: { id: true, claimNumber: true },
-        });
-        if (blockingClaim) {
-          throw new ConflictException({
-            code: 'AGREEMENT_HAS_ACTIVE_CLAIM',
-            detail:
-              'An agreement with a submitted or assessed Claim cannot be cancelled.',
-          });
-        }
-
-        const blockingCertification = await tx.subcontractCertification.findFirst({
-          where: {
-            agreementId,
-            state: 'APPROVED',
-          },
-          select: { id: true, certificationNumber: true },
-        });
-        if (blockingCertification) {
-          throw new ConflictException({
-            code: 'AGREEMENT_HAS_APPROVED_CERTIFICATION',
-            detail:
-              'An agreement with a non-reversed approved Certification cannot be cancelled.',
-          });
-        }
-
-        const cancelledAt = new Date();
-        const updated = await tx.subcontractAgreement.update({
-          where: { id: agreement.id },
-          data: {
-            approvalState: APPROVAL_STATE.CANCELLED,
-            cancelledAt,
-            cancelledByUserId: context.auth.userId,
-            cancellationReason: reason,
-          },
-          include: this.agreementInclude(),
-        });
-
-        await this.audit.record(
-          {
-            ...context,
-            entityType: 'SUBCONTRACT_AGREEMENT',
-            entityId: agreement.id,
-            action: 'CANCEL',
-            oldValues: { approvalState: agreement.approvalState },
-            newValues: {
-              approvalState: APPROVAL_STATE.CANCELLED,
-              cancelledAt,
-              cancellationReason: reason,
-            },
-          },
-          tx,
-        );
-        return updated;
-      },
+      tx=>this.cancelAgreementInTransaction(tx,context,agreementId,reason,actionKey),
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
+  }
+
+  // Non-routed XP-04 budget-fenced form of the same command. Fixture identity
+  // only; no runtime grant. A replay is denied, never reported as a release.
+  cancelAgreementHeldXpBudget(context:AuditContext,agreementId:string,reason:string,actionKey:string,identity:string) {
+    return withHeldXpBudgetSubcontractRelease(this.prisma,this.access,context.auth,identity,'subcontracts.agreement.cancel',agreementId,
+      async ({tx,auth})=>{
+        if(!auth.permissions.includes('subcontracts.agreement.view'))
+          throw new ForbiddenException({code:'XP_BUDGET_SUBCONTRACT_VIEW_HOLD'});
+        return [(await this.visibleAgreement(auth,agreementId,tx)).projectId];
+      },
+      async ({tx,auth})=>{
+        const row=await this.visibleAgreement(auth,agreementId,tx);
+        if(row.approvalState!=='APPROVED'||!reason.trim())
+          throw new ConflictException({code:'XP_BUDGET_SUBCONTRACT_RELEASE_SOURCE_HOLD'});
+        const result=await this.cancelAgreementInTransaction(tx,{...context,auth},agreementId,reason,actionKey);
+        if(result.approvalState!=='CANCELLED')throw new ConflictException({code:'XP_BUDGET_SUBCONTRACT_RELEASE_FINAL_HOLD'});
+        return result;
+      });
+  }
+
+  private async cancelAgreementInTransaction(tx:Prisma.TransactionClient,context:AuditContext,
+    agreementId:string,reason:string,actionKey:string) {
+    await this.visibleAgreement(context.auth, agreementId, tx);
+    await this.lockAgreement(context.auth.companyId, agreementId, tx);
+
+    const replay = await this.claimReplay(
+      tx,
+      context.auth,
+      actionKey,
+      'AGREEMENT_CANCEL',
+      'SUBCONTRACT_AGREEMENT',
+      agreementId,
+      [reason],
+    );
+    if (replay) {
+      return this.visibleAgreement(context.auth, agreementId, tx);
+    }
+
+    const agreement = await this.agreementById(
+      context.auth.companyId,
+      agreementId,
+      tx,
+    );
+    this.assertApprovedAgreement(agreement);
+
+    const pendingRevision = await tx.subcontractAgreementVersion.findFirst({
+      where: {
+        agreementId,
+        approvalState: APPROVAL_STATE.SUBMITTED,
+      },
+      select: { id: true },
+    });
+    if (pendingRevision) {
+      throw new ConflictException({
+        code: 'AGREEMENT_REVISION_PENDING',
+        detail: 'Resolve the submitted administrative revision before cancelling the agreement.',
+      });
+    }
+
+    const blockingVariation = await tx.subcontractVariation.findFirst({
+      where: { agreementId, state: 'SUBMITTED' },
+      select: { id: true, variationNumber: true },
+    });
+    if (blockingVariation) {
+      throw new ConflictException({
+        code: 'AGREEMENT_HAS_PENDING_VARIATION',
+        detail:
+          'Resolve the submitted Variation before cancelling the agreement.',
+      });
+    }
+
+    const blockingWorkOrder = await tx.subcontractWorkOrder.findFirst({
+      where: {
+        agreementId,
+        approvalState: {
+          in: [APPROVAL_STATE.SUBMITTED, APPROVAL_STATE.APPROVED],
+        },
+      },
+      select: { id: true, workOrderNumber: true },
+    });
+    if (blockingWorkOrder) {
+      throw new ConflictException({
+        code: 'AGREEMENT_HAS_ACTIVE_WORK_ORDER',
+        detail: 'An agreement with a submitted or approved Work Order cannot be cancelled.',
+      });
+    }
+
+    const blockingClaim = await tx.subcontractClaim.findFirst({
+      where: {
+        agreementId,
+        state: { in: ['SUBMITTED', 'ASSESSED'] },
+      },
+      select: { id: true, claimNumber: true },
+    });
+    if (blockingClaim) {
+      throw new ConflictException({
+        code: 'AGREEMENT_HAS_ACTIVE_CLAIM',
+        detail:
+          'An agreement with a submitted or assessed Claim cannot be cancelled.',
+      });
+    }
+
+    const blockingCertification = await tx.subcontractCertification.findFirst({
+      where: {
+        agreementId,
+        state: 'APPROVED',
+      },
+      select: { id: true, certificationNumber: true },
+    });
+    if (blockingCertification) {
+      throw new ConflictException({
+        code: 'AGREEMENT_HAS_APPROVED_CERTIFICATION',
+        detail:
+          'An agreement with a non-reversed approved Certification cannot be cancelled.',
+      });
+    }
+
+    const cancelledAt = new Date();
+    const updated = await tx.subcontractAgreement.update({
+      where: { id: agreement.id },
+      data: {
+        approvalState: APPROVAL_STATE.CANCELLED,
+        cancelledAt,
+        cancelledByUserId: context.auth.userId,
+        cancellationReason: reason,
+      },
+      include: this.agreementInclude(),
+    });
+
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'SUBCONTRACT_AGREEMENT',
+        entityId: agreement.id,
+        action: 'CANCEL',
+        oldValues: { approvalState: agreement.approvalState },
+        newValues: {
+          approvalState: APPROVAL_STATE.CANCELLED,
+          cancelledAt,
+          cancellationReason: reason,
+        },
+      },
+      tx,
+    );
+    return updated;
   }
 
   async workOrderOptions(

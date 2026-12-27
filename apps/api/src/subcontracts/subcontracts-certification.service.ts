@@ -16,7 +16,7 @@ import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { SubcontractsPhysicalService } from './subcontracts-physical.service';
-import { withHeldXpBudgetSubmission, withHeldXpBudgetCertificationDecision } from '../procurement/xp-budget-held-submission';
+import { withHeldXpBudgetSubmission, withHeldXpBudgetCertificationDecision, withHeldXpBudgetSubcontractRelease } from '../procurement/xp-budget-held-submission';
 
 type AuditContext = {
   auth: AuthenticatedUserContext;
@@ -447,105 +447,127 @@ export class SubcontractsCertificationService {
     actionKey: string,
   ) {
     return this.prisma.$transaction(
-      async (tx) => {
-        const visible = await this.visibleCertification(
-          context.auth,
-          certificationId,
-          tx,
-        );
-        await this.lockAgreement(
-          context.auth.companyId,
-          visible.agreementId,
-          tx,
-        );
-        await this.lockClaim(context.auth.companyId, visible.claimId, tx);
-        await this.lockCertification(
-          context.auth.companyId,
-          certificationId,
-          tx,
-        );
-
-        const replay = await this.claimReplay(
-          tx,
-          context.auth,
-          actionKey,
-          'CERTIFICATION_REVERSE',
-          'SUBCONTRACT_CERTIFICATION',
-          certificationId,
-          [reason],
-        );
-        if (replay) {
-          return this.visibleCertification(
-            context.auth,
-            certificationId,
-            tx,
-          );
-        }
-
-        const current = await this.certificationById(
-          context.auth.companyId,
-          certificationId,
-          tx,
-        );
-        if (current.state !== 'APPROVED') {
-          throw new ConflictException({
-            code: 'CERTIFICATION_NOT_APPROVED',
-            detail: 'Only an approved Certification can be reversed.',
-          });
-        }
-
-        const activePaymentAllocation =
-          await tx.subcontractPaymentAllocation.findFirst({
-            where: {
-              subcontractCertificationId: current.id,
-              payment: {
-                state: { in: ['DRAFT', 'SUBMITTED', 'APPROVED'] },
-              },
-            },
-            select: { id: true },
-          });
-        if (activePaymentAllocation) {
-          throw new ConflictException({
-            code: 'SUBCONTRACT_CERTIFICATION_ACTIVE_PAYMENT_ALLOCATION',
-            detail:
-              'A Certification with an active Finance Payment allocation cannot be reversed. Cancel or otherwise release the Payment first.',
-          });
-        }
-
-        const reversedAt = new Date();
-        await tx.subcontractCertification.update({
-          where: { id: current.id },
-          data: {
-            state: 'REVERSED',
-            reversedByUserId: context.auth.userId,
-            reversedAt,
-            reversalReason: reason,
-          },
-        });
-        await this.audit.record(
-          {
-            ...context,
-            entityType: 'SUBCONTRACT_CERTIFICATION',
-            entityId: current.id,
-            action: 'REVERSE',
-            oldValues: {
-              state: current.state,
-              certifiedGross: current.certifiedGross.toFixed(2),
-              retainedAmount: current.retainedAmount?.toFixed(2) ?? null,
-              netCertifiedAmount:
-                current.netCertifiedAmount?.toFixed(2) ?? null,
-            },
-            newValues: { state: 'REVERSED', reason, reversedAt },
-          },
-          tx,
-        );
-        return this.visibleCertification(
-          context.auth,
-          current.id,
-          tx,
-        );
-      },
+      tx=>this.reverseCertificationInTransaction(tx,context,certificationId,reason,actionKey),
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
+  }
+
+  // Non-routed XP-04 budget-fenced form of the same command. Fixture identity
+  // only; no runtime grant. A replay is denied, never reported as a release.
+  reverseCertificationHeldXpBudget(context:AuditContext,certificationId:string,reason:string,actionKey:string,identity:string) {
+    return withHeldXpBudgetSubcontractRelease(this.prisma,this.access,context.auth,identity,'subcontracts.certification.reverse',certificationId,
+      async ({tx,auth})=>{
+        if(!auth.permissions.includes('subcontracts.certification.view'))
+          throw new ForbiddenException({code:'XP_BUDGET_SUBCONTRACT_VIEW_HOLD'});
+        return [(await this.visibleCertification(auth,certificationId,tx)).projectId];
+      },
+      async ({tx,auth})=>{
+        const row=await this.visibleCertification(auth,certificationId,tx);
+        if(row.state!=='APPROVED'||!reason.trim())
+          throw new ConflictException({code:'XP_BUDGET_SUBCONTRACT_RELEASE_SOURCE_HOLD'});
+        const result=await this.reverseCertificationInTransaction(tx,{...context,auth},certificationId,reason,actionKey);
+        if(result.state!=='REVERSED')throw new ConflictException({code:'XP_BUDGET_SUBCONTRACT_RELEASE_FINAL_HOLD'});
+        return result;
+      });
+  }
+
+  private async reverseCertificationInTransaction(tx:Prisma.TransactionClient,context:AuditContext,
+    certificationId:string,reason:string,actionKey:string) {
+    const visible = await this.visibleCertification(
+      context.auth,
+      certificationId,
+      tx,
+    );
+    await this.lockAgreement(
+      context.auth.companyId,
+      visible.agreementId,
+      tx,
+    );
+    await this.lockClaim(context.auth.companyId, visible.claimId, tx);
+    await this.lockCertification(
+      context.auth.companyId,
+      certificationId,
+      tx,
+    );
+
+    const replay = await this.claimReplay(
+      tx,
+      context.auth,
+      actionKey,
+      'CERTIFICATION_REVERSE',
+      'SUBCONTRACT_CERTIFICATION',
+      certificationId,
+      [reason],
+    );
+    if (replay) {
+      return this.visibleCertification(
+        context.auth,
+        certificationId,
+        tx,
+      );
+    }
+
+    const current = await this.certificationById(
+      context.auth.companyId,
+      certificationId,
+      tx,
+    );
+    if (current.state !== 'APPROVED') {
+      throw new ConflictException({
+        code: 'CERTIFICATION_NOT_APPROVED',
+        detail: 'Only an approved Certification can be reversed.',
+      });
+    }
+
+    const activePaymentAllocation =
+      await tx.subcontractPaymentAllocation.findFirst({
+        where: {
+          subcontractCertificationId: current.id,
+          payment: {
+            state: { in: ['DRAFT', 'SUBMITTED', 'APPROVED'] },
+          },
+        },
+        select: { id: true },
+      });
+    if (activePaymentAllocation) {
+      throw new ConflictException({
+        code: 'SUBCONTRACT_CERTIFICATION_ACTIVE_PAYMENT_ALLOCATION',
+        detail:
+          'A Certification with an active Finance Payment allocation cannot be reversed. Cancel or otherwise release the Payment first.',
+      });
+    }
+
+    const reversedAt = new Date();
+    await tx.subcontractCertification.update({
+      where: { id: current.id },
+      data: {
+        state: 'REVERSED',
+        reversedByUserId: context.auth.userId,
+        reversedAt,
+        reversalReason: reason,
+      },
+    });
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'SUBCONTRACT_CERTIFICATION',
+        entityId: current.id,
+        action: 'REVERSE',
+        oldValues: {
+          state: current.state,
+          certifiedGross: current.certifiedGross.toFixed(2),
+          retainedAmount: current.retainedAmount?.toFixed(2) ?? null,
+          netCertifiedAmount:
+            current.netCertifiedAmount?.toFixed(2) ?? null,
+        },
+        newValues: { state: 'REVERSED', reason, reversedAt },
+      },
+      tx,
+    );
+    return this.visibleCertification(
+      context.auth,
+      current.id,
+      tx,
     );
   }
 

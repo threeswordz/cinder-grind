@@ -1,4 +1,5 @@
 import {execFileSync} from 'node:child_process';
+import {assertBusinessRehearsalEvidence,businessMigrationPins,requiresBusinessLayer} from './business-functions-release-contract.mjs';
 import {assertGlOperationalRehearsalEvidence,glOperationalMigrationPins,requiresGlOperationalLayer} from './gl-operational-release-contract.mjs';
 import {allowanceMigration,assertAllowanceRehearsalEvidence} from './hr-allowance-release-contract.mjs';
 import {assertXpBillingRehearsalEvidence,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
@@ -54,7 +55,9 @@ const hasXpBillingEvidence=rehearsal.xpBilling!==undefined||
 const hasAllowanceEvidence=rehearsal.hrAllowance!==undefined||rehearsal.migrationNames?.includes(allowanceMigration);
 const hasGlOperationalEvidence=rehearsal.glOperational!==undefined||
   rehearsal.migrationNames?.some(name=>Object.hasOwn(glOperationalMigrationPins,name));
-if(hasXpBillingEvidence||hasAllowanceEvidence||hasGlOperationalEvidence||process.env.GITHUB_JOB==='validate'){
+const hasBusinessEvidence=rehearsal.businessFunctions!==undefined||
+  rehearsal.migrationNames?.some(name=>Object.hasOwn(businessMigrationPins,name));
+if(hasBusinessEvidence||hasXpBillingEvidence||hasAllowanceEvidence||hasGlOperationalEvidence||process.env.GITHUB_JOB==='validate'){
   if(!/^[a-f0-9]{40}$/.test(rehearsal.previousReleaseCommit??''))fail('Invalid predecessor for XP/billing receipt');
   const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
   const delta=git('diff','--name-only',rehearsal.previousReleaseCommit,expected,'--','apps/api/prisma/migrations').split('\n');
@@ -64,6 +67,7 @@ if(hasXpBillingEvidence||hasAllowanceEvidence||hasGlOperationalEvidence||process
   assertXpBillingRehearsalEvidence(rehearsal,tree,requiresXpBilling);
   assertAllowanceRehearsalEvidence(rehearsal,tree,delta.includes('apps/api/prisma/migrations/'+allowanceMigration+'/migration.sql'));
   assertGlOperationalRehearsalEvidence(rehearsal,tree,requiresGlOperationalLayer(delta));
+  assertBusinessRehearsalEvidence(rehearsal,tree,requiresBusinessLayer(delta));
 }
 
 assertSuccessorReleaseEvidence(rehearsal);

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
+import {admittedBusinessChanges,stripBusinessSchema} from './business-functions-release-contract.mjs';
 import {admittedGlOperationalChanges} from './gl-operational-release-contract.mjs';
 export const allowancePredecessor='1e2d03519020226aa3b28cc56ede1545df47f36a';
 export const allowancePredecessorSchema='aa49c4c724d47cddab37a8dd70085cfaee0febca';
@@ -11,7 +12,9 @@ export const allowanceMigration='20261217220000_hr_monthly_allowance_source';
 export const allowanceMigrationBlob='35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7';
 const migrationPath='apps/api/prisma/migrations/'+allowanceMigration+'/migration.sql';
 const blob=input=>{const bytes=Buffer.from(input);return createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');};
-export function stripHrAllowanceSchema(schema){
+// Removes the separately pinned later business function layer first.
+export function stripHrAllowanceSchema(candidate){
+ const schema=stripBusinessSchema(candidate).text;
  if(!/HrPayrollAllowanceSource|hr_payroll_allowance_sources|hrPayrollAllowanceSources?/.test(schema))return {text:schema,present:false};
  assert.equal(blob(schema),allowanceCandidateSchema,'Unknown or partial HR allowance schema');
  const text=schema.replace(/^\/\/ DEC-049 bounded source custody; no payroll runtime grant or payment\.\nmodel HrPayrollAllowanceSource \{[\s\S]*?^\}\n\n/m,'')
@@ -36,7 +39,7 @@ export function verifyAllowanceCandidateSource(){
  const previous=execFileSync('git',['show',allowancePredecessor+':'+path]);
  assert.equal(classifyHrAllowanceUpgrade(previous.toString('utf8'),readFileSync(path,'utf8')),'migration-aware-hr-allowance-schema');
  const changes=git('diff','--no-renames','--name-status',allowancePredecessor,'HEAD','--','apps/api/prisma/migrations').split('\n');
- assert.deepEqual(changes.sort(),['A\t'+migrationPath,...admittedGlOperationalChanges(changes)].sort(),'Only the exact forward HR and operational GL migrations may be added');
+ assert.deepEqual(changes.sort(),['A\t'+migrationPath,...admittedGlOperationalChanges(changes),...admittedBusinessChanges(changes)].sort(),'Only the exact forward HR, operational GL and business function migrations may be added');
  assert.equal(git('hash-object',migrationPath),allowanceMigrationBlob);
  return verifyAllowanceMigration(readFileSync(migrationPath));
 }

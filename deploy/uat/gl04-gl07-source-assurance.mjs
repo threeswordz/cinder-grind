@@ -1,5 +1,5 @@
 // GL-04/GL-07 source-only preflight: no HTTP, credentials or Production attestation.
-import {readFile} from 'node:fs/promises';
+import {readFile,readdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 // Reuse the API's already-pinned development compiler; never import/execute app controllers.
@@ -127,6 +127,70 @@ export function inspectRoute(source,[id,file,verb,path,permission,options={}]){
  if(options.csrf&&!guards.includes('CsrfGuard'))return {id,result:'CSRF_GUARD_MISSING'};
  return {id,file:'apps/api/src/'+file,route:verb.toUpperCase()+' '+path,permission,result:'SOURCE_DECORATORS_FOUND'};
 }
+// Every route must sign the user in, declare a permission and, when it writes,
+// check CSRF. The only exceptions are these reviewed handlers, matched exactly:
+// PUBLIC needs no session; SESSION needs only a session; SERVICE signs in here
+// and checks the live role, permission and scope inside its own service. This
+// matters because PermissionGuard admits any signed-in user when a handler
+// declares no permission, so a forgotten declaration would otherwise be silent.
+const reviewed=(kind,file,owner,methods)=>methods.map(method=>[file+'#'+owner+'.'+method,kind]);
+export const ROUTE_EXCEPTIONS=new Map([
+ ...reviewed('PUBLIC','auth/auth.controller.ts','AuthController',['login']),
+ ...reviewed('PUBLIC','health/health.controller.ts','HealthController',['check','live','ready']),
+ ...reviewed('SESSION','auth/auth.controller.ts','AuthController',['me','csrf','logout']),
+ ...reviewed('SERVICE','inventory/movement-correction.controller.ts','MovementCorrectionController',['list','request','requestCancellation','approve','reject']),
+ ...reviewed('SERVICE','inventory/material-code-request.controller.ts','MaterialCodeRequestController',['projects','list','create','decide']),
+ ...reviewed('SERVICE','procurement/supplier-delivery-case.controller.ts','SupplierDeliveryCaseController',['read','record']),
+ ...reviewed('SERVICE','site-execution/site-issue.controller.ts','SiteIssueController',['projects','routing']),
+ // Permission depends on the requested HR category, or on site versus HR review.
+ ...reviewed('SERVICE','hr/hr.controller.ts','HrController',['companies','masked','privateHistory','privateWrite','reveal','privateReason',
+  'attendanceAllocationProjects','attendanceAllocationList','attendanceAllocationWrite','attendanceSiteProjects','attendanceSiteRoster',
+  'attendanceAllocations','attendance','attendanceWrite','attendanceReviewProjects','attendanceReview','attendanceHistory',
+  'attendanceHistoryVersion','attendanceReviewWrite','officeAttendance','officeAttendancePreview','officeAttendanceWrite']),
+ // Test-only synthetic scope; its service admits the maker or a named checker.
+ ...reviewed('SERVICE','hr/requests/hr03-synthetic-request.controller.ts','Hr03SyntheticRequestController',['list']),
+]);
+const reads=['Get','Head','Options','Sse'],writes=['Post','Put','Patch','Delete','All','Search'];
+export function inspectRouteProtection(sources,exceptions=ROUTE_EXCEPTIONS){
+ const problems=[],seen=new Set();let routes=0;
+ for(const [file,source] of sources){
+  const ast=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
+  if(ast.parseDiagnostics.length){problems.push(file+': SOURCE_PARSE_ERROR');continue;}
+  const visit=node=>{
+   if(ts.isClassLike(node))for(const method of node.members){
+    if(!ts.isMethodDeclaration(method))continue;
+    const verbs=[...reads,...writes].filter(name=>decoratorCalls(method,name).length);
+    if(!verbs.length)continue;
+    routes++;
+    const key=file+'#'+(node.name?.text??'')+'.'+method.name.getText(ast),fail=reason=>problems.push(key+': '+reason);
+    if(seen.has(key))fail('DUPLICATE_HANDLER');
+    seen.add(key);
+    const guards=[...decoratorCalls(node,'UseGuards'),...decoratorCalls(method,'UseGuards')]
+     .flatMap(call=>[...call.arguments]).map(arg=>ts.isIdentifier(arg)?arg.text:'');
+    const permission=[...decoratorCalls(node,'RequirePermissions'),...decoratorCalls(method,'RequirePermissions')].some(call=>call.arguments.length);
+    const exception=exceptions.get(key),auth=guards.indexOf('AuthGuard'),guard=guards.indexOf('PermissionGuard');
+    if(exception==='PUBLIC')continue;
+    if(auth<0)fail('AUTH_GUARD_MISSING');
+    if(verbs.some(verb=>writes.includes(verb))&&!guards.includes('CsrfGuard'))fail('CSRF_GUARD_MISSING');
+    if(exception)continue;
+    if(guard<0)fail('PERMISSION_GUARD_MISSING');
+    else if(guard<auth)fail('PERMISSION_GUARD_BEFORE_AUTH');
+    if(!permission)fail('PERMISSION_NOT_DECLARED');
+   }
+   ts.forEachChild(node,visit);
+  };
+  visit(ast);
+ }
+ for(const key of exceptions.keys())if(!seen.has(key))problems.push(key+': STALE_EXCEPTION');
+ return {routes,reviewedExceptions:exceptions.size,problems};
+}
+// Tests are not application routes; every other API source file is inspected.
+export async function auditRouteProtection(root){
+ const base=resolve(root,'apps/api/src'),sources=new Map();
+ for(const name of (await readdir(base,{recursive:true})).filter(name=>name.endsWith('.ts')&&!name.endsWith('.spec.ts')).sort())
+  sources.set(name.replaceAll('\\','/'),await readFile(resolve(base,name),'utf8'));
+ return inspectRouteProtection(sources);
+}
 // Conservative readback of the repository's fixed block-mapping layout.
 // Unknown/inline/aliased layouts fail closed; this never evaluates YAML.
 function mappingLines(source,name){
@@ -171,7 +235,10 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   process.stdout.write(JSON.stringify({actors:ACTORS,routes:ROUTES,runtime:'NOT_RUN',productionAuthorized:false},null,2)+'\n');
  }else{
   try{
-   const out=await auditSource(resolve(dirname(fileURLToPath(import.meta.url)),'../..'));
+   const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
+   const [out,routeProtection]=await Promise.all([auditSource(root),auditRouteProtection(root)]);
+   out.gl07.routeProtection=routeProtection;
+   if(routeProtection.problems.length){out.anomalyCount+=routeProtection.problems.length;out.status='SOURCE_CHECK_FAILED';}
    process.stdout.write(JSON.stringify(out,null,2)+'\n');
    if(out.anomalyCount)process.exitCode=1;
   }catch(e){process.stderr.write('GL04_GL07_SOURCE_CHECK_BLOCKED: '+String(e.message||e)+'\n');process.exitCode=1;}

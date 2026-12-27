@@ -162,6 +162,38 @@ test('HR03 persisted raw request and correction evidence uses canonical approval
       assert.equal((await service.list(a.hr.auth,{requestId:returnedCmd.requestId})).items.length,1);
       await assert.rejects(service.list(a.outsider.auth,{}));
       await assert.rejects(service.list(a.store.auth,{companyId:f.foreignProject.id}));
+      // Free-text leave types from the steps above cannot be classified, so no balance is given.
+      const heldYear=await service.leaveYear(a.hr.auth,{year:'2026'});
+      assert.equal(heldYear.status,'HELD');assert.equal(heldYear.balances,null);
+      assert.ok(heldYear.holds.includes('LEAVE_TYPE_UNCLASSIFIED'));
+      for(const denied of [a.store,a.foreman,a.outsider])await assert.rejects(service.leaveYear(denied.auth,{year:'2026'}));
+      await assert.rejects(service.leaveYear(a.hr.auth,{year:'2026',employeeId:f.legacy.id}));
+      await assert.rejects(service.leaveYear(a.hr.auth,{year:'26'}));
+      const leave=async(leaveType:string,workDate:string,leavePortion:string)=>{
+        const cmd={...command,requestId:randomUUID(),revisionId:randomUUID(),leaveType,days:[{workDate,leavePortion}]};
+        const saved=await service.submit(a.store.auth,cmd);
+        const waiting=await service.leaveYear(a.hr.auth,{year:'2027'});
+        await service.decide(a.foreman.auth,saved.revisionId,step1);
+        await service.decide(a.hr.auth,saved.revisionId,{...step1,expectedStep:2});
+        return {cmd,waiting};
+      };
+      const personal=(year:Awaited<ReturnType<typeof service.leaveYear>>)=>year.balances?.find(b=>b.kind==='PERSONAL');
+      const annual=(year:Awaited<ReturnType<typeof service.leaveYear>>)=>year.balances?.find(b=>b.kind==='ANNUAL');
+      const first=await leave('PERSONAL','2027-03-01','HALF_AM');
+      assert.equal(first.waiting.pendingRequests,1);assert.equal(personal(first.waiting)?.usedHalfDays,0);
+      await leave('ANNUAL','2027-11-01','FULL_DAY');
+      const year2027=await service.leaveYear(a.hr.auth,{year:'2027'});
+      // Recorded start 1 October 2026: annual leave opens 1 October 2027 with three counted months.
+      assert.equal(year2027.pendingRequests,0);assert.equal(year2027.payrollEffect,false);
+      assert.deepEqual([personal(year2027)?.halfDays,personal(year2027)?.remainingHalfDays],[6,5]);
+      assert.deepEqual([annual(year2027)?.eligibleFrom,annual(year2027)?.halfDays,annual(year2027)?.remainingHalfDays],['2027-10-01',3,1]);
+      const undo={...first.cmd,revisionId:randomUUID(),expectedVersion:1,operation:'CANCELLATION',reason:'Synthetic leave cancelled'};
+      const undone=await service.submit(a.store.auth,undo);
+      assert.equal(personal(await service.leaveYear(a.hr.auth,{year:'2027'}))?.usedHalfDays,1);
+      await service.decide(a.foreman.auth,undone.revisionId,{...step1,expectedVersion:2});
+      await service.decide(a.hr.auth,undone.revisionId,{...step1,expectedVersion:2,expectedStep:2});
+      assert.equal(personal(await service.leaveYear(a.hr.auth,{year:'2027'}))?.usedHalfDays,0);
+      console.log('HR03_LEAVE_YEAR_REVIEW_NATIVE_PASS');
       const pending=await service.submit(a.store.auth,{...command,requestId:randomUUID(),revisionId:randomUUID()});
       assert.equal((await service.list(a.hr.auth,{requestId:pending.requestId})).items.length,0);
       assert.equal((await service.list(a.foreman.auth,{requestId:pending.requestId})).items[0]!.canReview,true);
@@ -189,6 +221,10 @@ test('HR03 persisted raw request and correction evidence uses canonical approval
         const root=scopeId+'/requests',httpCommand={...command,requestId:randomUUID(),revisionId:randomUUID()};
         await call(undefined,root,401);
         await call(a.outsider,root,404);
+        await call(undefined,scopeId+'/leave-year?year=2027',401);
+        await call(a.store,scopeId+'/leave-year?year=2027',403);
+        await call(a.foreman,scopeId+'/leave-year?year=2027',404);
+        assert.equal(JSON.stringify(await call(a.hr,scopeId+'/leave-year?year=2027',200)).includes('"payrollEffect":false'),true);
         await call(a.store,randomUUID()+'/requests',404);
         await call(a.store,root,403,httpCommand,false);
         await call(a.store,root,404,{...httpCommand,employeeId:randomUUID()});

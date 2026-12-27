@@ -104,6 +104,7 @@ window.fetch=async(url,options={})=>{
     officeSnapshot={id:officeBatch,projectId:null,periodStart:period,version:1,state:'SUBMITTED',action:'OFFICE_SAVE',lines:body.lines.map(l=>({...l,employee:{employeeCode:'SITELESS',employeeName:'Synthetic office worker'}}))};
     return reply({id:officeBatch,version:1},201);
   }
+  if(/^\/hr\/companies\/[^/]+\/deadlines$/.test(p)&&method==='GET')return reply({today:'2026-01-01',canManage:true,due:[],later:[],missingEnd:[],people:[],closed:[]});
   throw Error('Unexpected synthetic transport '+actor+' '+method+' '+p);
  }catch(e){transportError=String(e);return reply(null,500);}
 };

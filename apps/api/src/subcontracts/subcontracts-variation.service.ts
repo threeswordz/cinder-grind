@@ -14,6 +14,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
+import { withHeldXpBudgetSubcontractRelease } from '../procurement/xp-budget-held-submission';
 
 type AuditContext = {
   auth: AuthenticatedUserContext;
@@ -374,83 +375,105 @@ export class SubcontractsVariationService {
     actionKey: string,
   ) {
     return this.prisma.$transaction(
-      async (tx) => {
-        const visible = await this.visibleVariation(context.auth, variationId, tx);
-        await this.lockAgreement(context.auth.companyId, visible.agreementId, tx);
-        await this.lockVariation(context.auth.companyId, variationId, tx);
-        if (
-          await this.claimReplay(
-            tx,
-            context.auth,
-            actionKey,
-            'VARIATION_REVERSE',
-            variationId,
-            [reason],
-          )
-        ) {
-          return this.visibleVariation(context.auth, variationId, tx);
-        }
-
-        const current = await this.variationById(
-          context.auth.companyId,
-          variationId,
-          tx,
-        );
-        if (current.state !== 'APPROVED') {
-          throw new ConflictException({
-            code: 'VARIATION_NOT_APPROVED',
-            detail: 'Only an approved Variation can be reversed.',
-          });
-        }
-        const agreement = await this.agreementById(
-          context.auth.companyId,
-          current.agreementId,
-          tx,
-        );
-        this.assertAgreementActive(agreement);
-        const currentCeiling = await this.currentCeiling(agreement, tx);
-        const nextCeiling = currentCeiling.minus(current.valueDelta);
-        await this.assertProtectedCeiling(
-          context.auth.companyId,
-          current.agreementId,
-          nextCeiling,
-          tx,
-        );
-
-        const reversedAt = new Date();
-        await tx.subcontractVariation.update({
-          where: { id: current.id },
-          data: {
-            state: 'REVERSED',
-            reversedByUserId: context.auth.userId,
-            reversedAt,
-            reversalReason: reason,
-          },
-        });
-        await this.audit.record(
-          {
-            ...context,
-            entityType: 'SUBCONTRACT_VARIATION',
-            entityId: current.id,
-            action: 'REVERSE',
-            oldValues: {
-              state: current.state,
-              valueDelta: current.valueDelta.toFixed(2),
-              currentCeiling: currentCeiling.toFixed(2),
-            },
-            newValues: {
-              state: 'REVERSED',
-              nextCeiling: nextCeiling.toFixed(2),
-              reason,
-              reversedAt,
-            },
-          },
-          tx,
-        );
-        return this.visibleVariation(context.auth, current.id, tx);
-      },
+      tx=>this.reverseVariationInTransaction(tx,context,variationId,reason,actionKey),
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
+  }
+
+  // Non-routed XP-04 budget-fenced form of the same command. Fixture identity
+  // only; no runtime grant. A replay is denied, never reported as a release.
+  reverseVariationHeldXpBudget(context:AuditContext,variationId:string,reason:string,actionKey:string,identity:string) {
+    return withHeldXpBudgetSubcontractRelease(this.prisma,this.access,context.auth,identity,'subcontracts.variation.reverse',variationId,
+      async ({tx,auth})=>{
+        if(!auth.permissions.includes('subcontracts.variation.view'))
+          throw new ForbiddenException({code:'XP_BUDGET_SUBCONTRACT_VIEW_HOLD'});
+        return [(await this.visibleVariation(auth,variationId,tx)).projectId];
+      },
+      async ({tx,auth})=>{
+        const row=await this.visibleVariation(auth,variationId,tx);
+        if(row.state!=='APPROVED'||!reason.trim())
+          throw new ConflictException({code:'XP_BUDGET_SUBCONTRACT_RELEASE_SOURCE_HOLD'});
+        const result=await this.reverseVariationInTransaction(tx,{...context,auth},variationId,reason,actionKey);
+        if(result.state!=='REVERSED')throw new ConflictException({code:'XP_BUDGET_SUBCONTRACT_RELEASE_FINAL_HOLD'});
+        return result;
+      });
+  }
+
+  private async reverseVariationInTransaction(tx:Prisma.TransactionClient,context:AuditContext,
+    variationId:string,reason:string,actionKey:string) {
+    const visible = await this.visibleVariation(context.auth, variationId, tx);
+    await this.lockAgreement(context.auth.companyId, visible.agreementId, tx);
+    await this.lockVariation(context.auth.companyId, variationId, tx);
+    if (
+      await this.claimReplay(
+        tx,
+        context.auth,
+        actionKey,
+        'VARIATION_REVERSE',
+        variationId,
+        [reason],
+      )
+    ) {
+      return this.visibleVariation(context.auth, variationId, tx);
+    }
+
+    const current = await this.variationById(
+      context.auth.companyId,
+      variationId,
+      tx,
+    );
+    if (current.state !== 'APPROVED') {
+      throw new ConflictException({
+        code: 'VARIATION_NOT_APPROVED',
+        detail: 'Only an approved Variation can be reversed.',
+      });
+    }
+    const agreement = await this.agreementById(
+      context.auth.companyId,
+      current.agreementId,
+      tx,
+    );
+    this.assertAgreementActive(agreement);
+    const currentCeiling = await this.currentCeiling(agreement, tx);
+    const nextCeiling = currentCeiling.minus(current.valueDelta);
+    await this.assertProtectedCeiling(
+      context.auth.companyId,
+      current.agreementId,
+      nextCeiling,
+      tx,
+    );
+
+    const reversedAt = new Date();
+    await tx.subcontractVariation.update({
+      where: { id: current.id },
+      data: {
+        state: 'REVERSED',
+        reversedByUserId: context.auth.userId,
+        reversedAt,
+        reversalReason: reason,
+      },
+    });
+    await this.audit.record(
+      {
+        ...context,
+        entityType: 'SUBCONTRACT_VARIATION',
+        entityId: current.id,
+        action: 'REVERSE',
+        oldValues: {
+          state: current.state,
+          valueDelta: current.valueDelta.toFixed(2),
+          currentCeiling: currentCeiling.toFixed(2),
+        },
+        newValues: {
+          state: 'REVERSED',
+          nextCeiling: nextCeiling.toFixed(2),
+          reason,
+          reversedAt,
+        },
+      },
+      tx,
+    );
+    return this.visibleVariation(context.auth, current.id, tx);
   }
 
   async reportAgreements(

@@ -912,6 +912,7 @@ export class HrService {
     if(reviewCompanyId!==undefined&&mode!=='review') throw notFound();
     return this.write(supplied,companyId,input.uuid(value.requestId),'ATTENDANCE_REVISION',
       {projectId,periodStart,action,expectedVersion,lines,reason},[],async(tx,auth)=>{
+        await this.assertPayrollOpen(tx,companyId,periodStart);
         let batch=await tx.hrAttendanceBatch.findUnique({where:{companyId_scopeKey_periodStart:{companyId,scopeKey:projectId,periodStart}}});
         if((batch?.currentVersion??0)!==expectedVersion) throw conflict();
         if(action==='CREATE') {
@@ -987,6 +988,11 @@ export class HrService {
     });
   }
 
+  /** Approved payroll fixes its attendance: return an unpaid payroll first, or correct a paid one in the next period. */
+  private async assertPayrollOpen(tx:Prisma.TransactionClient,companyId:string,periodStart:Date) {
+    if(await tx.hrPayrollRun.count({where:{companyId,periodStart,state:{in:['APPROVED','PAID']}}}))
+      throw new ConflictException({code:'PAYROLL_PERIOD_LOCKED',detail:'Payroll for this period is approved, so its attendance is locked. HR corrects differences in the next payroll.'});
+  }
   /** HR records raw office input directly; no invented extra approval step.
    * Every save is a new recorded input snapshot, never payroll approval. */
   officeAttendanceWrite(supplied: AuthenticatedUserContext, companyId: string, periodRaw: unknown, raw: unknown) {
@@ -997,6 +1003,7 @@ export class HrService {
     const lines=this.parseAttendanceLines(value.lines,null,periodStart), reason=input.text(value.reason);
     return this.write(supplied,companyId,input.uuid(value.requestId),'ATTENDANCE_OFFICE_SAVE',
       {periodStart,expectedVersion,lines,reason},[],async(tx,auth)=>{
+        await this.assertPayrollOpen(tx,companyId,periodStart);
         let batch=await tx.hrAttendanceBatch.findUnique({where:{companyId_scopeKey_periodStart:{companyId,scopeKey:'OFFICE',periodStart}}});
         if((batch?.currentVersion??0)!==expectedVersion) throw conflict();
         if(!batch) batch=await tx.hrAttendanceBatch.create({data:{companyId,scopeKey:'OFFICE',periodStart}});

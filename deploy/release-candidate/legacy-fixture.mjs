@@ -1,3 +1,4 @@
+import {verifyBusinessHistoricalIncrement} from './business-functions-release-contract.mjs';
 import {verifyGlOperationalHistoricalIncrement} from './gl-operational-release-contract.mjs';
 import {verifyAllowanceHistoricalIncrement} from './hr-allowance-historical.mjs';
 import {verifyXpBillingHistoricalIncrement} from './xp-billing-historical.mjs';
@@ -60,6 +61,7 @@ async function snapshot(before) {
   const xpBilling=await verifyXpBillingHistoricalIncrement(prisma,before,process.env.XP_BILLING_SCHEMA_UPGRADE==='YES');
   const allowance=await verifyAllowanceHistoricalIncrement(prisma,before,process.env.HR_ALLOWANCE_SCHEMA_UPGRADE==='YES');
   await verifyGlOperationalHistoricalIncrement(prisma,before,process.env.GL_OPERATIONAL_UPGRADE==='YES');
+  const business=await verifyBusinessHistoricalIncrement(prisma,before,process.env.BUSINESS_FUNCTIONS_UPGRADE==='YES');
   const tables = await prisma.$queryRawUnsafe(`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations' ORDER BY tablename`);
   const hashes = {};
   const identities=mode==='verify'&&successors.pur12?await verifiedPur12HistoricalColumns(prisma):{};
@@ -72,7 +74,7 @@ async function snapshot(before) {
     const stockCountApproved = process.env.STOCK_COUNT_SCHEMA_UPGRADE === 'YES';
 const materialRequestApproved=process.env.MATERIAL_REQUEST_SCHEMA_UPGRADE==='YES';
     const catalogIds = [...boqCatalog,...(hrApproved ? hrCatalog : []),
-      ...(stockCountApproved ? stockCountCatalog : []),...(materialRequestApproved ? materialRequestCatalog : []),...(materialPlanApproved ? materialPlanCatalog : []),...(planIssueApproved ? planIssueCatalog : []),...(siteIssueApproved ? siteIssueCatalog : []),...(receivingApproved ? receivingCatalog : []),...(transferApproved ? transferCatalog : []),...(physicalApproved ? physicalCatalog : []),...(materialUomApproved ? materialUomCatalog : []),...dec054Catalog,...(fm02Approved ? fm02Catalog : [])].map(row => row.id).concat(equipment.ids,hrAccounting.ids,xpBilling.ids);
+      ...(stockCountApproved ? stockCountCatalog : []),...(materialRequestApproved ? materialRequestCatalog : []),...(materialPlanApproved ? materialPlanCatalog : []),...(planIssueApproved ? planIssueCatalog : []),...(siteIssueApproved ? siteIssueCatalog : []),...(receivingApproved ? receivingCatalog : []),...(transferApproved ? transferCatalog : []),...(physicalApproved ? physicalCatalog : []),...(materialUomApproved ? materialUomCatalog : []),...dec054Catalog,...(fm02Approved ? fm02Catalog : [])].map(row => row.id).concat(equipment.ids,hrAccounting.ids,xpBilling.ids,business.ids);
     if (tablename === 'permissions') {
       if(materialUomApproved)verifyMaterialUomCatalog(await prisma.$queryRawUnsafe('SELECT * FROM permissions WHERE id = ANY($1::uuid[])',materialUomCatalog.map(p=>p.id)));
       if(physicalApproved)verifyPhysicalCatalog(await prisma.$queryRawUnsafe('SELECT * FROM permissions WHERE id = ANY($1::uuid[])',physicalCatalog.map(p=>p.id)));
@@ -151,7 +153,7 @@ const materialRequestApproved=process.env.MATERIAL_REQUEST_SCHEMA_UPGRADE==='YES
     hashes[tablename] = row;
   }
   const migrations = await prisma.$queryRawUnsafe(`SELECT migration_name, checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`);
-  return { tables: hashes, migrations, equipmentPresent:equipment.present,hrAccountingPresent:hrAccounting.present,xpBilling,allowance };
+  return { tables: hashes, migrations, equipmentPresent:equipment.present,hrAccountingPresent:hrAccounting.present,xpBilling,allowance,business };
 }
 
 try {
@@ -192,7 +194,7 @@ try {
     if(process.env.SS16_SCHEMA_UPGRADE==='YES')assertSs16AppliedHistory(before.migrations,after.migrations);
     assertHistoricalTables(before.tables, after.tables,
       process.env.HR_SCHEMA_UPGRADE === 'YES', process.env.HR_DOCUMENT_SCHEMA_UPGRADE === 'YES',
-      process.env.STOCK_COUNT_SCHEMA_UPGRADE === 'YES', process.env.MATERIAL_REQUEST_SCHEMA_UPGRADE === 'YES',materialPlanApproved,planIssueApproved,siteIssueApproved,receivingApproved,transferApproved,physicalApproved,materialUomApproved,materialUomEffectApproved,materialUomStageCApproved,fm02Approved,successors.pur07,after.equipmentPresent,process.env.SS16_SCHEMA_UPGRADE==='YES',after.hrAccountingPresent,after.xpBilling,after.allowance);
+      process.env.STOCK_COUNT_SCHEMA_UPGRADE === 'YES', process.env.MATERIAL_REQUEST_SCHEMA_UPGRADE === 'YES',materialPlanApproved,planIssueApproved,siteIssueApproved,receivingApproved,transferApproved,physicalApproved,materialUomApproved,materialUomEffectApproved,materialUomStageCApproved,fm02Approved,successors.pur07,after.equipmentPresent,process.env.SS16_SCHEMA_UPGRADE==='YES',after.hrAccountingPresent,after.xpBilling,after.allowance,after.business);
     for (const migration of before.migrations) assert.deepEqual(after.migrations.find((row) => row.migration_name === migration.migration_name), migration, 'Historical migration checksum changed');
     const fixture = load(manifestPath);
     assert.equal((await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: fixture.unknownPoId } })).currencyCode, null);

@@ -15,6 +15,12 @@ test('rejects missing, unexpected, preexisting and populated tables',()=>{
  assert.throws(()=>assertAllowanceUpgrade(after,after));
  assert.throws(()=>assertAllowanceUpgrade(before,{...after,[key]:row}));
 });
+test('another layer may add only its named tables, once each and empty',()=>{
+ const wide={...after,'public.extra':empty};
+ assert.equal(assertAllowanceUpgrade(before,wide,['public.extra']).preserved,true);
+ for(const [found,names] of [[wide,[]],[after,['public.extra']],[{...wide,'public.extra':row},['public.extra']],[{...wide,'public.other':empty},['public.extra']],[wide,['public.extra','public.extra']],[wide,['public.extra','public.employees']],[after,[key]]])
+  assert.throws(()=>assertAllowanceUpgrade(before,found,names));
+});
 test('rejects empty or insufficient fixture, incorrect empty digest and malformed fingerprints',()=>{
  assert.throws(()=>assertAllowanceUpgrade({}, {[key]:empty}));
  assert.throws(()=>assertAllowanceUpgrade({'public.employees':row},{'public.employees':row,[key]:empty}));

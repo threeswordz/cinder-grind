@@ -222,3 +222,33 @@ export function validD04MappedCertificationDecision(before:readonly Project[],af
   });
  });
 }
+
+// D04 release: the target alone may leave. "before" carries the categories
+// already computed WITHOUT the target, so an exact match afterwards proves no
+// other agreement, work order, certification or category moved with it. The
+// canonical report totals must shift by precisely the retained target value.
+type ReleaseView=Readonly<{projectId:string;actual:string;remaining:string;otherExposure:string;
+ categories:readonly Readonly<{category:string;actual:string;remaining:string}>[]}>;
+export function validD04SubcontractRelease(before:readonly ReleaseView[],after:readonly ReleaseView[],
+ target:Readonly<{projectId:string;actual:string;released:string;restored:string}>):boolean {
+ const unique=(rows:readonly string[])=>new Set(rows).size===rows.length;
+ const balance=(a:string,plus:string,b:string,also:string)=>{
+  const parts=[a,plus,b,also].map(amount);
+  if(parts.some(p=>p===null))return false;
+  const scale=Math.max(...parts.map(p=>p![1]));
+  const exact=parts.map(p=>p![0]*10n**BigInt(scale-p![1]));
+  return (exact[0]!+exact[1]!)===(exact[2]!+exact[3]!);
+ };
+ if(!target.projectId||before.length!==after.length||!unique(before.map(p=>p.projectId))||!unique(after.map(p=>p.projectId))||
+   !before.some(p=>p.projectId===target.projectId))return false;
+ return before.every(a=>{
+  const b=after.find(p=>p.projectId===a.projectId);
+  if(!b||a.otherExposure!==b.otherExposure||a.categories.length!==b.categories.length||
+   !unique(a.categories.map(c=>c.category))||!unique(b.categories.map(c=>c.category))||
+   !sumsTo(b.categories.map(c=>c.actual),b.actual)||!sumsTo(b.categories.map(c=>c.remaining),b.remaining)||
+   !a.categories.every(c=>{const row=b.categories.find(r=>r.category===c.category);
+    return !!row&&same(c.actual,row.actual)&&same(c.remaining,row.remaining);}))return false;
+  const shift=a.projectId===target.projectId?target:{actual:'0',released:'0',restored:'0'};
+  return balance(a.actual,'0',b.actual,shift.actual)&&balance(a.remaining,shift.restored,b.remaining,shift.released);
+ });
+}
