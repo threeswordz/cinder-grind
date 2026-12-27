@@ -1174,6 +1174,10 @@ const successorReviewBlobs = {
   'apps/web/src/admin/numbering-policy.ts': 'b51816ae075431091b39a3db814672a08f1754bc',
   'apps/web/src/api/admin.ts': '450ffa7b1cd468ba2cfb267fd190d0e8b3ce84c0',
   'apps/web/src/role-ui/numbering-policy.test.mjs': 'e266042b13751c8b6b84b04d2c7f90985cd7ca0a',
+  'apps/web/src/api/documents.ts': '2593beaec33f48ed6cb9702c1b2ebaa66f7120d6',
+  'apps/web/src/documents/DocumentsPanel.tsx': '2ca9299c0ba565b109dcbce5db642e67b0a156ed',
+  'apps/web/src/documents/project-document-policy.ts': 'c1e316df5ecbb811c52b9303f68a759401e3672f',
+  'apps/web/src/role-ui/project-document-policy.test.mjs': '928662652ea0c0c98b4494f7d89f224f678fdc66',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
