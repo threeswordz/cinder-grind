@@ -1,3 +1,4 @@
+import {businessMigrationPins,verifyBusinessMigrationSource} from './business-functions-release-contract.mjs';
 import {glOperationalMigrationPins,verifyGlOperationalMigrationSource} from './gl-operational-release-contract.mjs';
 import {projectAccessMigrationPins,verifyProjectAccessMigrationSource} from './project-access-release-contract.mjs';
 import {siteChangeMigrationPins,verifySiteChangeMigrationSource} from './site-change-release-contract.mjs';
@@ -83,10 +84,11 @@ test('SS16 exact current layer preserves every predecessor migration and adds on
  const glOperational=verifyGlOperationalMigrationSource(Object.keys(current).filter(p=>p.endsWith('/migration.sql')).map(p=>p.split('/').at(-2)));
  const glAdditions=glOperational?Object.fromEntries(Object.entries(glOperationalMigrationPins).map(([name,blob])=>[migrationRoot+name+'/migration.sql',blob])):{};
  const names=Object.keys(current).filter(path=>path.endsWith('/migration.sql')).map(path=>path.split('/').at(-2));
+ const businessAdditions=verifyBusinessMigrationSource(names)?Object.fromEntries(Object.entries(businessMigrationPins).map(([name,blob])=>[migrationRoot+name+'/migration.sql',blob])):{};
  const accessAdditions=verifyProjectAccessMigrationSource(names)?Object.fromEntries(Object.entries(projectAccessMigrationPins).map(([name,blob])=>[migrationRoot+name+'/migration.sql',blob])):{};
  const siteChangeAdditions=verifySiteChangeMigrationSource(names)?Object.fromEntries(Object.entries(siteChangeMigrationPins).map(([name,blob])=>[migrationRoot+name+'/migration.sql',blob])):{};
- assert.deepEqual(current,{...frozen,...additions,...xpAdditions,...allowanceAdditions,...glAdditions,...accessAdditions,...siteChangeAdditions});
- assert.equal(names.length,191+Object.keys(xpAdditions).length+Object.keys(allowanceAdditions).length+Object.keys(glAdditions).length+Object.keys(accessAdditions).length+Object.keys(siteChangeAdditions).length);
+ assert.deepEqual(current,{...frozen,...additions,...xpAdditions,...allowanceAdditions,...glAdditions,...businessAdditions,...accessAdditions,...siteChangeAdditions});
+ assert.equal(names.length,191+Object.keys(xpAdditions).length+Object.keys(allowanceAdditions).length+Object.keys(glAdditions).length+Object.keys(businessAdditions).length+Object.keys(accessAdditions).length+Object.keys(siteChangeAdditions).length);
  verifySuccessorSourcePins(names,true);
  verifyXpBillingMigrationSource(names,xpBilling.present);
  verifyAllowanceMigrationSource(names,allowance.present);

@@ -13,7 +13,7 @@ if [[ "$#" == 1 ]]; then
   mode="${1#--}"
   NODE_ENV=test node --test apps/api/src/procurement/xp-budget-decision-transition.test.mjs
 else
-  NODE_ENV=test node --test apps/api/src/procurement/xp-budget-retained-allocation.test.mjs apps/api/src/procurement/xp-budget-d02-reservation.test.mjs apps/api/src/procurement/xp-budget-terminal-reservation.test.mjs apps/api/src/procurement/xp-budget-decision-transition.test.mjs
+  NODE_ENV=test node --test apps/api/src/procurement/xp-budget-charge-allocation.test.mjs apps/api/src/procurement/xp-budget-retained-allocation.test.mjs apps/api/src/procurement/xp-budget-d02-reservation.test.mjs apps/api/src/procurement/xp-budget-terminal-reservation.test.mjs apps/api/src/procurement/xp-budget-decision-transition.test.mjs
 fi
 identity="$(openssl rand -hex 16)"
 password="$(openssl rand -hex 24)"
@@ -28,9 +28,10 @@ revision_password="$(openssl rand -hex 24)"
 consolidated_password="$(openssl rand -hex 24)"
 certification_approval_password="$(openssl rand -hex 24)"
 certification_rejection_password="$(openssl rand -hex 24)"
+release_password="$(openssl rand -hex 24)"
 [[ "$identity" =~ ^[a-f0-9]{32}$ && "$password" =~ ^[a-f0-9]{48}$ ]] || die XP_BUDGET_MIGRATED_CI_RANDOM_HOLD
-[[ "$executor_password" =~ ^[a-f0-9]{48}$ && "$ordinary_password" =~ ^[a-f0-9]{48}$ && "$rejector_password" =~ ^[a-f0-9]{48}$ && "$amender_password" =~ ^[a-f0-9]{48}$ && "$canceller_password" =~ ^[a-f0-9]{48}$ && "$po_rejector_password" =~ ^[a-f0-9]{48}$ && "$certification_password" =~ ^[a-f0-9]{48}$ && "$revision_password" =~ ^[a-f0-9]{48}$ && "$consolidated_password" =~ ^[a-f0-9]{48}$ && "$certification_approval_password" =~ ^[a-f0-9]{48}$ && "$certification_rejection_password" =~ ^[a-f0-9]{48}$ ]] || die XP_BUDGET_MIGRATED_RANDOM_HOLD
-printf '::add-mask::%s\n' "$password" "$executor_password" "$ordinary_password" "$rejector_password" "$amender_password" "$canceller_password" "$po_rejector_password" "$certification_password" "$revision_password" "$consolidated_password" "$certification_approval_password" "$certification_rejection_password"
+[[ "$executor_password" =~ ^[a-f0-9]{48}$ && "$ordinary_password" =~ ^[a-f0-9]{48}$ && "$rejector_password" =~ ^[a-f0-9]{48}$ && "$amender_password" =~ ^[a-f0-9]{48}$ && "$canceller_password" =~ ^[a-f0-9]{48}$ && "$po_rejector_password" =~ ^[a-f0-9]{48}$ && "$certification_password" =~ ^[a-f0-9]{48}$ && "$revision_password" =~ ^[a-f0-9]{48}$ && "$consolidated_password" =~ ^[a-f0-9]{48}$ && "$certification_approval_password" =~ ^[a-f0-9]{48}$ && "$certification_rejection_password" =~ ^[a-f0-9]{48}$ && "$release_password" =~ ^[a-f0-9]{48}$ ]] || die XP_BUDGET_MIGRATED_RANDOM_HOLD
+printf '::add-mask::%s\n' "$password" "$executor_password" "$ordinary_password" "$rejector_password" "$amender_password" "$canceller_password" "$po_rejector_password" "$certification_password" "$revision_password" "$consolidated_password" "$certification_approval_password" "$certification_rejection_password" "$release_password"
 name="erp-ci-xp-budget-$identity"
 db="erp_xp_budget_$identity"
 port=55436
@@ -154,6 +155,11 @@ if [[ "$mode" == full || "$mode" == certification-decisions ]]; then
   export ERP_XP_BUDGET_CERTIFICATION_APPROVAL_URL="postgresql://xp_budget_certification_approver:$certification_approval_password@127.0.0.1:$port/$db?schema=public"
   export ERP_XP_BUDGET_CERTIFICATION_REJECTION_URL="postgresql://xp_budget_certification_rejector:$certification_rejection_password@127.0.0.1:$port/$db?schema=public"
   printf '::add-mask::%s\n' "$ERP_XP_BUDGET_CERTIFICATION_APPROVAL_URL" "$ERP_XP_BUDGET_CERTIFICATION_REJECTION_URL"
+  docker exec -i -e PGPASSWORD="$password" "$cid" psql -X -w -v ON_ERROR_STOP=1 -v fixture_identity="$identity" -v fixture_database="$db" -v release_password="$release_password" -h 127.0.0.1 -p "$port" -U erp_ci -d "$db" < deploy/uat/xp-budget-subcontract-release-fixture.sql >/dev/null
+  export ERP_XP_BUDGET_CERTIFICATION_REVERSAL_URL="postgresql://xp_budget_certification_reverser:$release_password@127.0.0.1:$port/$db?schema=public"
+  export ERP_XP_BUDGET_VARIATION_REVERSAL_URL="postgresql://xp_budget_variation_reverser:$release_password@127.0.0.1:$port/$db?schema=public"
+  export ERP_XP_BUDGET_AGREEMENT_CANCELLATION_URL="postgresql://xp_budget_agreement_canceller:$release_password@127.0.0.1:$port/$db?schema=public"
+  printf '::add-mask::%s\n' "$ERP_XP_BUDGET_CERTIFICATION_REVERSAL_URL" "$ERP_XP_BUDGET_VARIATION_REVERSAL_URL" "$ERP_XP_BUDGET_AGREEMENT_CANCELLATION_URL"
 fi
 [[ "$(sql "SELECT count(*) FROM pg_trigger WHERE tgname='xp_budget_domain_writer_guard' AND NOT tgisinternal")" == 23 ]] || die XP_BUDGET_MIGRATED_INSTALL_HOLD
 export ERP_XP_BUDGET_EXECUTOR_URL="postgresql://xp_budget_executor:$executor_password@127.0.0.1:$port/$db?schema=public"
@@ -197,13 +203,16 @@ fi
 if [[ "$mode" == certification-decisions ]]; then
   node deploy/uat/xp-budget-migrated-native.mjs exercise-certification-decisions | tee "$tmp/test.log"
   grep -Fq '"status":"XP_BUDGET_MAPPED_CERTIFICATION_DECISIONS_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_CERTIFICATION_DECISIONS_RECEIPT_HOLD
+  grep -Fq '"status":"XP_BUDGET_PROTECTED_SUBCONTRACT_RELEASES_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_SUBCONTRACT_RELEASES_RECEIPT_HOLD
   printf '%s\n' 'XP_BUDGET_D04_DECISIONS_FOCUSED_ONLY; fullSuiteExecuted=false; releaseAdmission=false'
   exit 0
 fi
 NODE_ENV=test node --test apps/api/src/procurement/xp-budget-consolidated-scope.test.mjs
 node deploy/uat/xp-budget-migrated-native.mjs exercise | tee "$tmp/test.log"
+grep -Fqx 'XP_BUDGET_FULL_COST_ALLOCATION_NATIVE_PASS' "$tmp/test.log" || die XP_BUDGET_FULL_COST_ALLOCATION_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_CONSOLIDATED_DECISIONS_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_CONSOLIDATED_DECISIONS_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_MAPPED_CERTIFICATION_DECISIONS_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_CERTIFICATION_DECISIONS_RECEIPT_HOLD
+grep -Fq '"status":"XP_BUDGET_PROTECTED_SUBCONTRACT_RELEASES_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_SUBCONTRACT_RELEASES_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_CONSOLIDATED_SUBMISSION_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_CONSOLIDATED_SUBMISSION_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_PROTECTED_REVIEWED_REVISION_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_REVIEWED_REVISION_RECEIPT_HOLD
 grep -Fq '"status":"XP_BUDGET_MAPPED_CERTIFICATION_SUBMISSION_NATIVE_PASS"' "$tmp/test.log" || die XP_BUDGET_CERTIFICATION_RECEIPT_HOLD

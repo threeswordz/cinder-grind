@@ -72,6 +72,7 @@ window.fetch=async(url,options={})=>{
    correctionReadback={id:batch,projectId:project,periodStart:'2026-12-01',version:2,state:'SUBMITTED',action:'HR_CORRECT',reason:body.reason,createdAt:'2026-12-01T00:00:00Z',lines:body.lines.map(l=>({...l,allocation:null,employee:{employeeCode:'SYN-E01',employeeName:'Synthetic Employee'}}))};
    return reply({id:batch,version:2},201);
   }
+  if(/^\/hr\/companies\/[^/]+\/deadlines$/.test(p)&&method==='GET')return reply({today:'2026-01-01',canManage:true,due:[],later:[],missingEnd:[],people:[],closed:[]});
   throw Error('Unexpected synthetic route '+method+' '+p);
  }catch(error){transportError=String(error);return reply(null,500);}
 };

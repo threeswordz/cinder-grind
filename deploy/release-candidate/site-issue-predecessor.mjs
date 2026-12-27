@@ -1,3 +1,4 @@
+import {verifyBusinessMigrationSource,verifyBusinessHistoricalIncrement} from './business-functions-release-contract.mjs';
 import {verifyGlOperationalMigrationSource,verifyGlOperationalHistoricalIncrement} from './gl-operational-release-contract.mjs';
 import {verifyProjectAccessMigrationSource,verifyProjectAccessHistoricalIncrement} from './project-access-release-contract.mjs';
 import {verifySiteChangeMigrationSource,verifySiteChangeHistoricalIncrement} from './site-change-release-contract.mjs';
@@ -76,11 +77,11 @@ export async function prepareFm03Upgrade(databaseUrl){
   await execute('pnpm',['--filter','@construction-erp/api','exec','prisma','migrate','deploy','--schema',join(temp,'schema.prisma')],{env:{...safeEnvironment(),DATABASE_URL:u.href},timeout:120000,maxBuffer:2097152});
   phase='HISTORICAL_SEED';
   await seedHistoricalPredecessor(db,'fm03');
-  async function snapshot(candidate,equipmentIds=[],hrAccountingIds=[],xpProof={ids:[],columns:{}}){
+  async function snapshot(candidate,equipmentIds=[],hrAccountingIds=[],xpProof={ids:[],columns:{}},businessIds=[]){
    const result={},tables=await db.$queryRawUnsafe("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations' ORDER BY tablename");
    const identities=candidate&&successor.pur12?await verifiedPur12HistoricalColumns(db):{};
    if(candidate&&successor.pur07)await verifiedPur07HistoricalTables(db);
-   const addedCatalogIds=[...siteIssueCatalog,...receivingCatalog,...transferCatalog,...physicalCatalog,...materialUomCatalog,...dec054Catalog,...fm02Catalog].map(p=>p.id).concat(equipmentIds,hrAccountingIds,xpProof.ids);
+   const addedCatalogIds=[...siteIssueCatalog,...receivingCatalog,...transferCatalog,...physicalCatalog,...materialUomCatalog,...dec054Catalog,...fm02Catalog].map(p=>p.id).concat(equipmentIds,hrAccountingIds,xpProof.ids,businessIds);
    for(const {tablename}of tables){
     assert.match(tablename,/^[a-z_]+$/);
     if(candidate&&tablename==='permissions')verifyMaterialUomCatalog(await db.$queryRawUnsafe('SELECT * FROM permissions WHERE id=ANY($1::uuid[])',materialUomCatalog.map(p=>p.id)),true);
@@ -106,6 +107,7 @@ export async function prepareFm03Upgrade(databaseUrl){
   await verifyXpBillingHistoricalIncrement(db,undefined,false);
   await verifyAllowanceHistoricalIncrement(db,undefined,false);
   await verifyGlOperationalHistoricalIncrement(db,undefined,false);
+  await verifyBusinessHistoricalIncrement(db,undefined,false);
   await verifyProjectAccessHistoricalIncrement(db,undefined,false);
   await verifySiteChangeHistoricalIncrement(db,undefined,false);
   const before=await snapshot(false);
@@ -121,6 +123,9 @@ export async function prepareFm03Upgrade(databaseUrl){
   assert.equal(allowanceProof.present,allowance.present,'Exact allowance historical increment must match schema');
   const glOperational=verifyGlOperationalMigrationSource(afterMigrations.map(row=>row.migration_name));
   assert.equal((await verifyGlOperationalHistoricalIncrement(db,{migrations:beforeMigrations},glOperational)).present,glOperational);
+  const businessPresent=verifyBusinessMigrationSource(afterMigrations.map(row=>row.migration_name));
+  const business=await verifyBusinessHistoricalIncrement(db,{migrations:beforeMigrations},businessPresent);
+  assert.equal(business.present,businessPresent);
   const projectAccess=verifyProjectAccessMigrationSource(afterMigrations.map(row=>row.migration_name));
   assert.equal((await verifyProjectAccessHistoricalIncrement(db,{migrations:beforeMigrations},projectAccess)).present,projectAccess);
   const siteChange=verifySiteChangeMigrationSource(afterMigrations.map(row=>row.migration_name));
@@ -132,10 +137,10 @@ export async function prepareFm03Upgrade(databaseUrl){
   else assert.ok(afterMigrations.every(row=>!row.migration_name.includes('_ss16_')),'SS16 history without exact schema contract');
   const equipment=await verifyEquipmentHistoricalIncrement(db,beforeMigrations);
   await verifyEquipmentTriggerBindings(db,equipment.present);
-  const after=await snapshot(true,equipment.ids,[...hrAccountingProof.ids,...siteChangeProof.ids],xpProof);
+  const after=await snapshot(true,equipment.ids,[...hrAccountingProof.ids,...siteChangeProof.ids],xpProof,business.ids);
   const changed=Object.keys(before).filter(name=>JSON.stringify(before[name])!==JSON.stringify(after[name]));
   if(changed.length)console.log('FM03_PREDECESSOR_CHANGED_TABLES_'+changed.sort().join(','));
-  assertHistoricalTables(before,after,false,false,false,false,false,false,true,true,true,true,true,true,true,true,successor.pur07,equipment.present,ss16.present,hrAccountingProof.present,xpProof,allowanceProof);
+  assertHistoricalTables(before,after,false,false,false,false,false,false,true,true,true,true,true,true,true,true,successor.pur07,equipment.present,ss16.present,hrAccountingProof.present,xpProof,allowanceProof,business);
   console.log('FM03_EXACT_POPULATED_PREDECESSOR_ALL_HISTORICAL_TABLES_AND_GRANTS_PASS');
  }catch(e){
   console.error('FM03_PREDECESSOR_FAILURE_PHASE='+phase);

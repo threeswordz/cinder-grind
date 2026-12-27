@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {apiRequest} from '../api/client';
+import {readLeaveYear} from './hr-leave-year-policy';
 const uuid=z.string().uuid();
 const day=z.object({workDate:z.string(),leavePortion:z.enum(['FULL_DAY','HALF_AM','HALF_PM']).nullable(),
  requestedOvertimeMinutes:z.number().int().positive().nullable(),actualOvertimeMinutes:z.null()});
@@ -40,4 +41,7 @@ export async function submitHr03(scopeId:string,command:Hr03Command) {
 export async function decideHr03(scopeId:string,revisionId:string,command:Hr03Decision) {
  const result=await apiRequest<unknown>(route(scopeId)+'/revisions/'+encodeURIComponent(revisionId)+'/decisions',{method:'POST',body:JSON.stringify(command),cache:'no-store'});
  return z.object({data:z.object({revisionId:uuid,approvalInstanceId:uuid,recordedAction:z.enum(['APPROVE','REJECT','RETURN'])})}).parse(result).data;
+}
+export async function readHr03LeaveYear(scopeId:string,expected:{employeeId:string;year:number}) {
+ return readLeaveYear(await apiRequest<unknown>(route(scopeId)+'/leave-year?year='+expected.year,{cache:'no-store'}),expected);
 }
