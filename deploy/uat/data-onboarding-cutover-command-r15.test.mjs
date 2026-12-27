@@ -7,7 +7,8 @@ import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {pinCompleteOnboardingReadback} from './data-onboarding-complete-readback-r14.mjs';
-import {readCutoverSource,compareCutoverSourceResult,runCutoverSource} from './data-onboarding-cutover-command-r15.mjs';
+import {readCutoverSource,compareCutoverSourceResult,runCutoverSource,readCutoverVarianceSource,compareCutoverVarianceResult,runCutoverVariance} from './data-onboarding-cutover-command-r15.mjs';
+const residualCounts=(employee=0)=>({company:0,uom:0,supplier:0,employee,material:0,documentType:0,customer:0,status:0,project:0,warehouse:0,wbs:0,costCode:0,boq:0,boqSection:0,boqItem:0});
 const sha=b=>createHash('sha256').update(b).digest('hex'),hex=c=>c.repeat(64),bytes=x=>Buffer.from(JSON.stringify(x));
 async function fixture(fn){
  const identity=randomBytes(16).toString('hex'),url='postgresql://fixture:synthetic@127.0.0.1:5432/data_intake_'+identity,root=await realpath(tmpdir()),paths={},dirs=[];
@@ -19,7 +20,7 @@ async function fixture(fn){
   env.DATA_INTAKE_RECEIPT_WORKSPACES=JSON.stringify(paths);Object.assign(process.env,env);
   const onboarding={authority,documents,expectedIntegratedFingerprint:hex('b')};const expectedCompleteFingerprint=pinCompleteOnboardingReadback({residual:{...residual,identity,url,scopes:residual.scopes.map(s=>({...s,workspace:paths[s.companyKey]}))},onboarding:{...onboarding,authority:{...authority,identity,url},documents:{...documents,identity,url,workspace}},opening:{...opening,scopes:opening.scopes.map(s=>({...s,identity,url}))}});assert.match(expectedCompleteFingerprint,/^[a-f0-9]{64}$/u);
   const manifest={residual,onboarding,opening,expectedCompleteFingerprint,expectedResidualTargets};const parse=x=>{const b=bytes(x??manifest);return readCutoverSource([b],sha(b));};
-  const result={status:'SYNTHETIC_COMPOSITE_ONBOARDING_RECONCILED',canonicalAdaptersUsed:true,completeFingerprint:expectedCompleteFingerprint,checkedCompanies:2,authorityDatasetPairs:12,documentCount:2,openingDimensionsMatched:4,originalStageAuditVerified:true,journalReceiptsVerified:true,writeCount:0,remainingResidualRows:2,residualTargets:expectedResidualTargets,actualImport:false,actualGrants:false,deferredWritesAuthorized:false,residualWriteProvenanceVerified:false,liveSessionVerified:false,businessAcceptance:false,productionAuthorized:false,gl09GateClosed:false};
+  const result={status:'SYNTHETIC_COMPOSITE_ONBOARDING_RECONCILED',canonicalAdaptersUsed:true,completeFingerprint:expectedCompleteFingerprint,checkedCompanies:2,authorityDatasetPairs:12,documentCount:2,openingDimensionsMatched:4,originalStageAuditVerified:true,journalReceiptsVerified:true,writeCount:0,remainingResidualRows:2,residualTargets:expectedResidualTargets.map((r,i)=>({...r,physicalTargetFingerprint:hex(i?'2':'1'),remainingByKind:residualCounts(1)})),actualImport:false,actualGrants:false,deferredWritesAuthorized:false,residualWriteProvenanceVerified:false,liveSessionVerified:false,businessAcceptance:false,productionAuthorized:false,gl09GateClosed:false};
   await fn({manifest,parse,result,paths,workspace,env});
  }finally{for(const [k,v] of Object.entries(old))v===undefined?delete process.env[k]:process.env[k]=v;await Promise.all(dirs.map(p=>rm(p,{recursive:true,force:true})));}
 }
@@ -29,3 +30,49 @@ test('R15 private custody refuses alias, shared path and loose mode',()=>fixture
 test('R15 exact state comparison preserves residual HOLD flags, rejects valid-but-different progression',()=>fixture(async f=>{const p=await f.parse(),r=compareCutoverSourceResult(p,f.result);assert.equal(r.status,'SYNTHETIC_CUTOVER_SOURCE_COMPONENT_ONLY');assert.equal(r.canonicalAdaptersUsed,false);assert.equal(r.remainingResidualRows,2);assert.equal(r.residualRecoveryRequired,true);assert.equal(r.cutoverAuthorized,false);assert.equal(r.deferredWritesAuthorized,false);assert.equal(r.residualWriteProvenanceVerified,false);assert.equal(r.gl09GateClosed,false);assert.equal(compareCutoverSourceResult(p,{...f.result,residualTargets:[...f.result.residualTargets].reverse()}).status,r.status);for(const change of [x=>{x.residualTargets[1].phase='FULL_SOURCE_MATCHED';x.residualTargets[1].remainingResidualCount=0;x.remainingResidualRows=1;},x=>{x.residualTargets[1].targetFingerprint=hex('f');},x=>{x.residualTargets[1].companyKey='SYN_A';},x=>{x.remainingResidualRows=0;},x=>{x.canonicalAdaptersUsed=false;},x=>{x.journalReceiptsVerified=false;},x=>{x.actualGrants=true;}]){const x=structuredClone(f.result);change(x);const denied=compareCutoverSourceResult(p,x);assert.equal(denied.status,'HOLD');assert.equal(denied.remainingResidualRows,undefined);}}));
 test('R15 malformed, oversized, invalid UTF8 and malformed independent digest deny',()=>fixture(async f=>{for(const b of [Buffer.from('{bad'),Buffer.from([0xc0,0xaf]),Buffer.alloc(32*1024*1024+1)])await assert.rejects(readCutoverSource([b],sha(b)));await assert.rejects(readCutoverSource([bytes(f.manifest)],'invalid'));const a=structuredClone(f.manifest);a.expectedResidualTargets.pop();await assert.rejects(f.parse(a));const b=structuredClone(f.manifest);b.expectedCompleteFingerprint=hex('f');await assert.rejects(f.parse(b));}));
 test('R15 actual CLI rejects source digest mismatch and non-compare mode without leaking inputs',()=>fixture(async f=>{const cli=fileURLToPath(new URL('./data-onboarding-cutover-command-r15.mjs',import.meta.url));for(const args of [['--compare',hex('0')],['--fingerprint',sha(bytes(f.manifest))]]){const r=spawnSync(process.execPath,[cli,...args],{env:{...process.env,...f.env},input:bytes(f.manifest),encoding:'utf8',timeout:5000});assert.equal(r.status,1);assert.equal(JSON.parse(r.stdout).status,'HOLD');assert.doesNotMatch(r.stdout+r.stderr,/postgresql|SYN_A_TARGET|fixture:synthetic/);}}));
+
+// V2 inputs are independently retained byte sequences, not hashes recovered from
+// a changed readback. The physical receipt binds the exact original source.
+const physicalReceipt=f=>({version:'SYNTHETIC_MASTER_OWNED_TARGET_V2',sourceEnvelopeSha256:sha(bytes(f.manifest)),targets:f.result.residualTargets.map(r=>({companyKey:r.companyKey,targetFingerprint:r.physicalTargetFingerprint}))});
+const frame=(source,target)=>bytes({sourceEnvelopeBase64:source.toString('base64'),physicalTargetReceiptBase64:target.toString('base64')});
+const prepareV2=(f,receipt=physicalReceipt(f))=>{const source=bytes(f.manifest),target=bytes(receipt);return readCutoverVarianceSource([frame(source,target)],sha(source),sha(target));};
+test('V2 readback compares both fingerprints using independent raw byte pins and gives safe Company-slot residual actions',()=>fixture(async f=>{
+ const p=await prepareV2(f);assert.ok(p.physicalPins);
+ const r=compareCutoverVarianceResult(p,f.result);assert.equal(r.status,'SYNTHETIC_CUTOVER_VARIANCE_COMPONENT_ONLY');assert.equal(r.canonicalAdaptersUsed,false);assert.equal(r.independentPhysicalTargetEvidenceMatched,true);assert.equal(r.cutoverState,'INCOMPLETE_RESIDUAL_RECOVERY_REQUIRED');assert.equal(r.varianceCode,'RESIDUAL_INCOMPLETE');assert.equal(r.residualRecoveryRequired,true);assert.equal(r.nextAction,'REVIEW_DEFERRED_RESIDUAL_WITH_COORDINATOR');assert.equal(r.companies.length,2);assert.ok(r.companies.every(c=>!c.variance));assert.equal(r.automaticRepin,false);assert.equal(r.automaticRetry,false);assert.equal(r.cutoverAuthorized,false);assert.equal(r.writeCount,0);
+ assert.doesNotMatch(JSON.stringify(r),/SYN_A|SYN_B|postgresql|fixture:synthetic|1{64}|2{64}/);
+ const reordered={...f.result,residualTargets:[...f.result.residualTargets].reverse()};assert.deepEqual(compareCutoverVarianceResult(p,reordered),r);
+}));
+test('V2 independently retained target pins reject legacy, duplicate Company and swapped source, before any database read',()=>fixture(async f=>{
+ const source=bytes(f.manifest),target=bytes(physicalReceipt(f));let calls=0;const prisma={$transaction(){calls++;}};
+ for(const receipt of [{...physicalReceipt(f),version:'SYNTHETIC_MASTER_TARGET_V1'},{...physicalReceipt(f),sourceEnvelopeSha256:hex('f')},{...physicalReceipt(f),targets:[physicalReceipt(f).targets[0],physicalReceipt(f).targets[0]]}]){
+  const t=bytes(receipt),r=await runCutoverVariance([frame(source,t)],sha(source),sha(t),{prisma});assert.equal(r.status,'HOLD');assert.equal(r.varianceCode,'PHYSICAL_TARGET_EVIDENCE_INVALID');
+ }
+ const altered=Buffer.concat([target,Buffer.from(' ')]),wrong=await runCutoverVariance([frame(source,altered)],sha(source),sha(target),{prisma});assert.equal(wrong.varianceCode,'PHYSICAL_TARGET_EVIDENCE_INVALID');
+ const dirty=Buffer.concat([source,Buffer.from(' ')]);assert.equal((await runCutoverVariance([frame(dirty,target)],sha(source),sha(target),{prisma})).varianceCode,'SOURCE_EVIDENCE_INVALID');
+ assert.equal(calls,0);
+}));
+test('V2 reports physical-only variance despite matching logical state; never returns fresh target pin',()=>fixture(async f=>{
+ const p=await prepareV2(f),changed=structuredClone(f.result);changed.residualTargets[1].physicalTargetFingerprint=hex('f');
+ const r=compareCutoverVarianceResult(p,changed);assert.equal(r.status,'HOLD');assert.equal(r.varianceCode,'TARGET_VARIANCE');assert.equal(r.nextAction,'INVESTIGATE_VARIANCE_RETAIN_ORIGINAL_PINS');assert.equal(r.companies[0].variance,false);assert.deepEqual(r.companies[1],{companySlot:2,phaseMatched:true,logicalTargetMatched:true,physicalTargetMatched:false,residualCountMatched:true,expectedResidualCount:1,observedResidualCount:1,phase:'ADMITTED_STAGE_ONLY',remainingByKind:residualCounts(1),variance:true});assert.equal(r.cutoverAuthorized,false);assert.doesNotMatch(JSON.stringify(r),/SYN_A|SYN_B|f{64}/);
+ // Only a restored original physical state agrees with the old receipt.
+ assert.equal(compareCutoverVarianceResult(p,f.result).status,'SYNTHETIC_CUTOVER_VARIANCE_COMPONENT_ONLY');
+}));
+test('V2 reports stale residual progression, even valid full-source match, with original pins',()=>fixture(async f=>{
+ const p=await prepareV2(f),changed=structuredClone(f.result);Object.assign(changed.residualTargets[1],{phase:'FULL_SOURCE_MATCHED',targetFingerprint:hex('f'),physicalTargetFingerprint:hex('3'),remainingResidualCount:0,remainingByKind:residualCounts()});changed.remainingResidualRows=1;
+ const r=compareCutoverVarianceResult(p,changed);assert.equal(r.status,'HOLD');assert.equal(r.companies[1].phaseMatched,false);assert.equal(r.companies[1].residualCountMatched,false);assert.equal(r.companies[1].observedResidualCount,0);assert.equal(r.companies[1].expectedResidualCount,1);assert.equal(r.residualRecoveryRequired,true);assert.equal(r.automaticRepin,false);
+}));
+test('V2 full-source match remains held, not accepted or cutover authorized',()=>fixture(async f=>{
+ for(const r of f.manifest.expectedResidualTargets){r.phase='FULL_SOURCE_MATCHED';r.remainingResidualCount=0;}
+ for(const r of f.result.residualTargets){r.phase='FULL_SOURCE_MATCHED';r.remainingResidualCount=0;r.remainingByKind=residualCounts();}
+ f.result.remainingResidualRows=0;
+ const r=compareCutoverVarianceResult(await prepareV2(f),f.result);assert.equal(r.cutoverState,'MATCHED_NOT_AUTHORIZED');assert.equal(r.residualRecoveryRequired,false);assert.equal(r.residualWriteProvenanceVerified,false);assert.equal(r.cutoverAuthorized,false);assert.equal(r.businessAcceptance,false);assert.equal(r.gl09GateClosed,false);
+}));
+test('V2 malformed canonical evidence, partial scope or failed snapshot never yields Company evidence',()=>fixture(async f=>{
+ const p=await prepareV2(f);
+ for(const change of [x=>delete x.residualTargets[0].physicalTargetFingerprint,x=>x.residualTargets[0].companyKey='SYN_B',x=>x.remainingResidualRows=0,x=>x.residualTargets[0].remainingByKind.employee=2,x=>x.residualTargets[0].remainingByKind.privateName=0,x=>x.canonicalAdaptersUsed=false,x=>x.originalStageAuditVerified=false,x=>x.actualGrants=true,x=>x.writeCount=1]){const x=structuredClone(f.result);change(x);const r=compareCutoverVarianceResult(p,x);assert.equal(r.varianceCode,'CANONICAL_READBACK_INVALID');assert.equal(r.companies,undefined);}
+ for(const stage of ['AUTHORITY_DOCUMENTS','OPENING_BALANCES','RESIDUAL_JOURNALS','SNAPSHOT_COMPLETION','untrusted database details']){const r=compareCutoverVarianceResult(p,{status:'HOLD',failureStage:stage});assert.equal(r.status,'HOLD');assert.equal(r.companies,undefined);assert.equal(r.varianceCode,stage.startsWith('untrusted')?'CANONICAL_READBACK_INVALID':stage);assert.doesNotMatch(JSON.stringify(r),/untrusted/);}
+}));
+test('V2 actual CLI fails closed on absent independent target pin and malformed frame',()=>fixture(async f=>{
+ const source=bytes(f.manifest),target=bytes(physicalReceipt(f)),cli=fileURLToPath(new URL('./data-onboarding-cutover-command-r15.mjs',import.meta.url));
+ for(const [args,input] of [[['--compare-v2',sha(source),hex('0')],frame(source,target)],[['--compare-v2',sha(source),sha(target)],bytes({sourceEnvelopeBase64:'bad',physicalTargetReceiptBase64:'bad'})]]){const r=spawnSync(process.execPath,[cli,...args],{env:{...process.env,...f.env},input,encoding:'utf8',timeout:5000});assert.equal(r.status,1);assert.equal(JSON.parse(r.stdout).status,'HOLD');assert.doesNotMatch(r.stdout+r.stderr,/postgresql|SYN_A_TARGET|fixture:synthetic/);}
+}));

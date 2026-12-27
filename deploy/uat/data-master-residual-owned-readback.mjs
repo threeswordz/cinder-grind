@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {requireFixtureUrl,isDataIntakeFixture,readOwnedMasterSnapshot,MASTER_INCIDENT_RELATIONSHIP_COUNT} from './data-intake-disposable-target.mjs';
 export {assertOwnedMasterIncidentEdges} from './data-intake-disposable-target.mjs';
 import {reconstructSyntheticResidual,assessSyntheticResidualState} from './data-master-residual-state.mjs';
+import {masterTargetFingerprint} from './data-master-reconciliation-pin.mjs';
 import {canonicalAuditKind,ownedCanonicalAuditCount,sealOwnedCanonicalAudit} from './data-owned-audit-proof.mjs';
 const SHA=/^[a-f0-9]{64}$/u,UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u,SYN=/^SYN_[A-Z0-9_]{1,46}$/u;
 const need=v=>{if(!v)throw Error('SYNTHETIC_RESIDUAL_READBACK_HOLD');};
@@ -36,8 +37,11 @@ export function prepareOwnedResidualReadback(input){
    const companies=[];for(const {scope,plan} of entries){
     const observed=await readOwnedMasterSnapshot(tx,identity,scope.companyCode,scope.expectedCompanyId);need(!observed.hold);
     const data=assessSyntheticResidualState({...scope,identity,target:observed.target});need(data.status==='SYNTHETIC_RESIDUAL_TIEOUT');
+    // Use the independently read physical Company ID and fixture marker, not
+    // an ID supplied by the source manifest. Preserve the older logical pin.
+    const physicalTargetFingerprint=masterTargetFingerprint(scope.companyCode,observed.target,{identity,companyId:observed.companyId});need(valid(physicalTargetFingerprint,SHA));
     const audit=await verifyOriginalAudit(tx,scope,plan);
-    companies.push({companyKey:scope.companyKey,phase:data.phase,targetFingerprint:data.targetFingerprint,fullTargetFingerprint:data.fullTargetFingerprint,observedByKind:data.observedByKind,remainingByKind:data.remainingByKind,observedResidualCount:data.observedResidualCount,remainingResidualCount:data.remainingResidualCount,originalStageAuditFingerprint:audit.auditFingerprint,originalStageAuditCount:audit.auditCount});
+    companies.push({companyKey:scope.companyKey,phase:data.phase,targetFingerprint:data.targetFingerprint,physicalTargetFingerprint,fullTargetFingerprint:data.fullTargetFingerprint,observedByKind:data.observedByKind,remainingByKind:data.remainingByKind,observedResidualCount:data.observedResidualCount,remainingResidualCount:data.remainingResidualCount,originalStageAuditFingerprint:audit.auditFingerprint,originalStageAuditCount:audit.auditCount});
    }
    return {status:'SYNTHETIC_OWNED_RESIDUAL_RECONCILED',scopeFingerprint:fingerprint,companies,checkedCompanies:companies.length,checkedRelationshipKinds:MASTER_INCIDENT_RELATIONSHIP_COUNT,originalStageAuditVerified:true,residualWriteProvenanceVerified:false,liveAuthorityVerified:false,actualImport:false,deferredWritesAuthorized:false,productionAuthorized:false,gl09GateClosed:false};
   };

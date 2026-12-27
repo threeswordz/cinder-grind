@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {reconstructSyntheticResidual,assessSyntheticResidualState} from './data-master-residual-state.mjs';
+import {masterTargetFingerprint} from './data-master-reconciliation-pin.mjs';
 import {requireFixtureUrl,isDataIntakeFixture,readOwnedMasterSnapshot} from './data-intake-disposable-target.mjs';
 import {prepareStagedMasterImport} from './data-master-staged-plan.mjs';
 import {executeJournaledStagedMasterImport} from './data-master-staged-service.mjs';
@@ -33,7 +34,7 @@ test('R14 actual canonical readers compose sealed staged audit, authority, Docum
  const db=new PrismaService({datasourceUrl:url}),workspaces=[];t.after(async()=>{try{await db.$disconnect();}finally{await Promise.all(workspaces.map(p=>rm(p,{recursive:true,force:true})));}});
  assert.equal(await isDataIntakeFixture(db,identity),true);const [version]=await db.$queryRaw`SELECT current_setting('server_version_num') AS version`;assert.equal(version.version,'170011');assert.equal(await db.company.count(),0,'fresh owned migrated fixture required');
  const master=new MasterDataService(db,new AuditService(db)),workspace=await createSyntheticDocumentWorkspace(identity);workspaces.push(workspace);
- const authority={identity,url,bindings:[],scopes:[],source:[]},documents={identity,url,workspace,scopes:[],source:[],mapping:[]},residual={identity,url,scopes:[]},opening={scopes:[]},original=[],receipts=[],files=[],expectedTargets=[],partialTargets=[];
+ const authority={identity,url,bindings:[],scopes:[],source:[]},documents={identity,url,workspace,scopes:[],source:[],mapping:[]},residual={identity,url,scopes:[]},opening={scopes:[]},original=[],receipts=[],files=[],expectedTargets=[],partialTargets=[],physicalTargets=[],partialPhysicalTargets=[];
  for(const tag of ['A','B']){
   const companyKey='SYN_'+tag,companyCode=companyKey+'_TARGET',sourceCompanyCode=companyKey+'_SOURCE',companyId=(await db.company.create({data:{companyCode,companyName:'Synthetic company'}})).id;
   const employee=await db.employee.create({data:{companyId,employeeCode:'EMP',employeeName:'Synthetic employee'}}),user=await db.user.create({data:{companyId,employeeId:employee.id,email:randomUUID()+'@example.invalid',displayName:'Synthetic actor',passwordHash:'fixture-only'}}),permissions=['master.supplier.manage'];
@@ -53,8 +54,11 @@ test('R14 actual canonical readers compose sealed staged audit, authority, Docum
    expectedTargets.push({companyKey,phase:'ADMITTED_STAGE_ONLY',targetFingerprint:plan.stage.afterFingerprint,remainingResidualCount:plan.deferredInsertCount});
    // Derive an independently expected partial fixture state from the original
    // plan, not from observed database data or a newly issued audit pin.
-   const {stage}=reconstructSyntheticResidual({...scope,identity});stage.costCode.push({companyCode,costCode:'CC1',costName:'Deferred cost code',isActive:true});
+   const {stage}=reconstructSyntheticResidual({...scope,identity});
+   physicalTargets.push({companyKey,targetFingerprint:masterTargetFingerprint(companyCode,stage,{identity,companyId})});
+   stage.costCode.push({companyCode,costCode:'CC1',costName:'Deferred cost code',isActive:true});
    const predicted=assessSyntheticResidualState({...scope,identity,target:stage});assert.equal(predicted.status,'SYNTHETIC_RESIDUAL_TIEOUT');assert.equal(predicted.phase,'PARTIAL_RESIDUAL_MATCHED');partialTargets.push({companyKey,phase:predicted.phase,targetFingerprint:predicted.targetFingerprint,remainingResidualCount:predicted.remainingResidualCount});
+   partialPhysicalTargets.push({companyKey,targetFingerprint:masterTargetFingerprint(companyCode,stage,{identity,companyId})});
   }
   const cash=await db.glAccount.create({data:{companyId,code:'CASH',name:'Cash',accountType:'ASSET'}}),equity=await db.glAccount.create({data:{companyId,code:'EQUITY',name:'Equity',accountType:'EQUITY'}}),period=await db.glPeriod.create({data:{companyId,startDate:new Date('2026-01-01'),endDate:new Date('2026-12-31')}}),rule=await db.glRuleRevision.create({data:{companyId,ruleCode:'SYNTHETIC',version:1,sourceType:'SYNTHETIC_GENERAL',evidenceReference:'DISPOSABLE_NATIVE_TEST_ONLY',syntheticMapping:{debitAccountIds:[cash.id],creditAccountIds:[equity.id]}}});
   const event='SYNTHETIC:'+randomUUID(),amount=9007199254740993n,rows=[{accountId:cash.id,projectId:project.id,side:'DEBIT',amountSatang:amount-1n},{accountId:cash.id,projectId:project.id,side:'DEBIT',amountSatang:1n},{accountId:equity.id,projectId:null,side:'CREDIT',amountSatang:amount}];
@@ -76,16 +80,30 @@ test('R14 actual canonical readers compose sealed staged audit, authority, Docum
   const env={...process.env,DATA_INTAKE_DOCUMENT_WORKSPACE:workspace,DATA_INTAKE_RECEIPT_WORKSPACES:JSON.stringify(Object.fromEntries(residual.scopes.map(s=>[s.companyKey,s.workspace])))};
   const cli=fileURLToPath(new URL('./data-onboarding-cutover-command-r15.mjs',import.meta.url));
   const command=(m,pin)=>{const raw=Buffer.from(JSON.stringify(m)),child=spawnSync(process.execPath,[cli,'--compare',pin],{input:raw,env,encoding:'utf8',timeout:120000,maxBuffer:1024*1024});assert.ok([0,1].includes(child.status),'cutover child did not complete');return {exit:child.status,receipt:JSON.parse(child.stdout)};};
+  const commandV2=(m,pins,receiptOverride)=>{
+   const source=Buffer.from(JSON.stringify(m)),physical=Buffer.from(JSON.stringify(receiptOverride??{version:'SYNTHETIC_MASTER_OWNED_TARGET_V2',sourceEnvelopeSha256:sha(source),targets:pins}));
+   const raw=Buffer.from(JSON.stringify({sourceEnvelopeBase64:source.toString('base64'),physicalTargetReceiptBase64:physical.toString('base64')}));
+   const child=spawnSync(process.execPath,[cli,'--compare-v2',sha(source),sha(physical)],{input:raw,env,encoding:'utf8',timeout:120000,maxBuffer:1024*1024});assert.ok([0,1].includes(child.status),'V2 cutover child did not complete');return {exit:child.status,receipt:JSON.parse(child.stdout)};
+  };
   const next={...manifest,expectedResidualTargets:[expectedTargets[0],partialTargets[1]]},originalPin=sha(Buffer.from(JSON.stringify(manifest))),nextPin=sha(Buffer.from(JSON.stringify(next)));
   const exact=command(manifest,originalPin);assert.equal(exact.exit,0);assert.equal(exact.receipt.status,'SYNTHETIC_CUTOVER_SOURCE_RECONCILED');assert.equal(exact.receipt.canonicalAdaptersUsed,true);assert.equal(exact.receipt.remainingResidualRows,4);assert.equal(exact.receipt.residualRecoveryRequired,true);assert.equal(exact.receipt.cutoverAuthorized,false);assert.equal(exact.receipt.residualWriteProvenanceVerified,false);assert.deepEqual(await snapshot(),before);
+  const exactV2=commandV2(manifest,physicalTargets);assert.equal(exactV2.exit,0);assert.equal(exactV2.receipt.status,'SYNTHETIC_CUTOVER_VARIANCE_RECONCILED');assert.equal(exactV2.receipt.canonicalAdaptersUsed,true);assert.equal(exactV2.receipt.cutoverState,'INCOMPLETE_RESIDUAL_RECOVERY_REQUIRED');assert.equal(exactV2.receipt.remainingResidualRows,4);assert.ok(exactV2.receipt.companies.every(c=>c.physicalTargetMatched&&!c.variance&&c.remainingByKind.employee===1&&c.remainingByKind.costCode===1));assert.equal(exactV2.receipt.cutoverAuthorized,false);assert.deepEqual(await snapshot(),before);
+  const foreignPins=structuredClone(physicalTargets);foreignPins[1].targetFingerprint=physicalTargets[0].targetFingerprint;
+  const foreign=commandV2(manifest,foreignPins);assert.equal(foreign.exit,1);assert.equal(foreign.receipt.companies[1].physicalTargetMatched,false);assert.equal(foreign.receipt.companies[1].logicalTargetMatched,true);assert.equal(foreign.receipt.automaticRepin,false);assert.deepEqual(await snapshot(),before);
   const wrong=command(manifest,'0'.repeat(64));assert.equal(wrong.exit,1);assert.equal(wrong.receipt.status,'HOLD');
   // Simulated independent partial residual progress in the disposable fixture,
   // NOT a command write or admitted deferred writer. No authority census drift.
   const scope=residual.scopes[1];const created=await db.costCode.create({data:{companyId:scope.expectedCompanyId,costCode:'CC1',costName:'Deferred cost code'}});
   const after=await snapshot();assert.deepEqual(after,before);
   const stale=command(manifest,originalPin);assert.equal(stale.exit,1);assert.equal(stale.receipt.status,'HOLD');assert.equal(stale.receipt.remainingResidualRows,undefined);
+  const staleV2=commandV2(manifest,physicalTargets);assert.equal(staleV2.exit,1);assert.equal(staleV2.receipt.varianceCode,'TARGET_VARIANCE');assert.equal(staleV2.receipt.companies[0].variance,false);assert.equal(staleV2.receipt.companies[1].physicalTargetMatched,false);assert.equal(staleV2.receipt.companies[1].remainingByKind.costCode,0);assert.equal(staleV2.receipt.cutoverAuthorized,false);assert.deepEqual(await snapshot(),after);
+  const matchedV2=commandV2(next,[physicalTargets[0],partialPhysicalTargets[1]]);assert.equal(matchedV2.exit,0);assert.equal(matchedV2.receipt.remainingResidualRows,3);assert.equal(matchedV2.receipt.automaticRepin,false);assert.equal(matchedV2.receipt.deferredWritesAuthorized,false);assert.equal(matchedV2.receipt.cutoverState,'INCOMPLETE_RESIDUAL_RECOVERY_REQUIRED');assert.deepEqual(await snapshot(),after);
   const matched=command(next,nextPin);assert.equal(matched.exit,0);assert.equal(matched.receipt.remainingResidualRows,3);assert.equal(matched.receipt.cutoverAuthorized,false);assert.equal(matched.receipt.deferredWritesAuthorized,false);
   assert.equal(await db.costCode.count({where:{companyId:scope.expectedCompanyId}}),1);assert.equal((await db.costCode.findUnique({where:{id:created.id}})).costName,'Deferred cost code');assert.deepEqual(await snapshot(),after);
+  // Restore the original independently planned disposable state explicitly in
+  // the fixture, never in the cutover command. Retry the original byte pins.
+  await db.costCode.delete({where:{id:created.id}});assert.equal(await db.costCode.count({where:{companyId:scope.expectedCompanyId}}),0);
+  const recovered=commandV2(manifest,physicalTargets);assert.equal(recovered.exit,0);assert.equal(recovered.receipt.remainingResidualRows,4);assert.equal(recovered.receipt.automaticRepin,false);assert.equal(recovered.receipt.automaticRetry,false);assert.deepEqual(await snapshot(),before);
   console.log('DATA_R15_CUTOVER_SOURCE_NATIVE_PASS');return;
  }
  const positive=await run();assert.equal(positive.status,'SYNTHETIC_COMPOSITE_ONBOARDING_RECONCILED');assert.equal(positive.canonicalAdaptersUsed,true);assert.equal(positive.remainingResidualRows,2);assert.equal(positive.authorityDatasetPairs,12);assert.equal(positive.openingDimensionsMatched,4);assert.equal(positive.documentCount,2);assert.equal(positive.gl09GateClosed,false);assert.equal(positive.actualImport,false);assert.equal(positive.liveSessionVerified,false);assert.deepEqual(await snapshot(),before);

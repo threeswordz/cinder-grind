@@ -1,5 +1,6 @@
 // Real relational SQLite SELECTs; recorded PostgreSQL and Prisma boundaries.
 import test from 'node:test';
+import {masterTargetFingerprint} from './data-master-reconciliation-pin.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -46,4 +47,20 @@ test('direct owned master snapshot denies reverse foreign references even when i
  const stmt=f.db.prepare('UPDATE public.materials SET default_uom_id=? WHERE id=?');stmt.run(a.get('uom','EA'),c.get('material','MAT'));
  const held=await f.readSnapshot(scope);assert.equal(held.hold,'TARGET_INCIDENT_SCOPE_MISMATCH');assert.equal(held.target,undefined);
  stmt.run(c.get('uom','EA'),c.get('material','MAT'));assert.deepEqual(await f.readSnapshot(scope),clean);
+}));
+
+test('owned residual pins use Prompt B V2 identity and exact live projection, not legacy logical pins',()=>fixture(async f=>{
+ const r=await f.run();assert.equal(r.status,'SYNTHETIC_OWNED_RESIDUAL_RECONCILED');
+ for(const scope of f.input.scopes){
+  const company=r.companies.find(x=>x.companyKey===scope.companyKey),observed=await f.readSnapshot(scope);
+  const pin=masterTargetFingerprint(scope.companyCode,observed.target,{identity:f.input.identity,companyId:scope.expectedCompanyId});
+  assert.equal(company.physicalTargetFingerprint,pin);
+  // Independently reconstruct the expected synthetic state, not from readback.
+  const {full}=reconstructSyntheticResidual({...scope,identity:f.input.identity});
+  if(scope.companyKey==='SYN_A')for(const kind of ['employee','documentType','boqItem'])full[kind]=[];
+  const expected=masterTargetFingerprint(scope.companyCode,full,{identity:f.input.identity,companyId:scope.expectedCompanyId});
+  assert.equal(pin,expected);
+  assert.notEqual(pin,masterTargetFingerprint(scope.companyCode,observed.target));
+  assert.notEqual(pin,masterTargetFingerprint(scope.companyCode,observed.target,{identity:f.input.identity,companyId:randomUUID()}));
+ }
 }));
