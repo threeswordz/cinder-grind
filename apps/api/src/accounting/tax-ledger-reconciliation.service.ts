@@ -81,6 +81,9 @@ export class TaxLedgerReconciliationService {
     }));
 
     const lines = await this.accounts(tx, companyId, dates, postings);
+    // The VAT taken from approval receipts must be the VAT standing on invoice lines in the accounts.
+    const onLines = (pick: 'invoiceDebit' | 'invoiceCredit') => lines.reduce((total, account) => total + satang(account[pick]), 0n);
+    if (onLines('invoiceDebit') !== satang(vat[0]!.bridge.ledger) || onLines('invoiceCredit') !== satang(vat[1]!.bridge.ledger)) unprovable();
     const body = { companyId, month, currency: 'THB' as const, official: false as const, monthEnded: chequeToday() >= day(dates.lt), vat, accounts: lines, withholding: { paid: certificates('OUTBOUND'), received: certificates('INBOUND') },
       otherIncome: await this.income(tx, companyId, dates), limitations: ['NOT_A_FILING', 'WITHHOLDING_NOT_IN_LEDGER', 'PAPER_TEXT_NOT_READ'] };
     const issues = [...body.vat.flatMap(section => section.rows), ...body.withholding.paid.rows, ...body.withholding.received.rows, ...body.otherIncome.rows].filter(row => row.issues.length).length;

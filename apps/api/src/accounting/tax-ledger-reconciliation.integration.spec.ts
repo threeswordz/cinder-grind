@@ -159,7 +159,8 @@ test('ACC-05 tax records, approved documents, papers and the sealed ledger are c
     assert.deepEqual([inputAccount().debit, inputAccount().invoiceDebit, inputAccount().otherCredit], ['168.00', '168.00', '0.00']);
 
     // Sales in the month they were issued and posted.
-    const output = (await compare(thisMonth)).vat[1];
+    const sold = await compare(thisMonth), output = sold.vat[1], outputAccount = sold.accounts.find((row: any) => row.accountId === vatOut);
+    assert.deepEqual([outputAccount.credit, outputAccount.invoiceCredit, outputAccount.invoiceDebit], ['140.00', '140.00', '0.00']);
     assert.deepEqual([issues(output.rows, issued), issues(output.rows, approvedOnly), output.bridge.register, output.bridge.ledger, output.bridge.notPosted], [[], ['NOT_POSTED'], '147.00', '140.00', '7.00']);
 
     // Another Company sees none of it.
