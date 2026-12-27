@@ -26,15 +26,21 @@ import {LedgerBookController} from './ledger-book.controller';
 import {LedgerBookService} from './ledger-book.service';
 import {LedgerEntryController} from './ledger-entry.controller';
 import {LedgerEntryService} from './ledger-entry.service';
+import {TaxRecordService} from '../finance/tax-record.service';
+import {TaxLedgerReconciliationController} from './tax-ledger-reconciliation.controller';
+import {TaxLedgerReconciliationService} from './tax-ledger-reconciliation.service';
 
 // Explicit disposable composition. Do not import into AppModule before
 // independent runtime admission and real policy/permission authorization.
 @Module({
  imports:[PrismaModule,AuthModule,AuthorizationModule,ProjectsModule,AuditModule],
- controllers:[OperationalAccountingController,OperationalFinancialReviewController,OperationalCloseReviewController,LedgerEntryController,LedgerBookController],
+ controllers:[OperationalAccountingController,OperationalFinancialReviewController,OperationalCloseReviewController,LedgerEntryController,LedgerBookController,TaxLedgerReconciliationController],
  providers:[
   LedgerEntryService,
   LedgerBookService,
+  // Compares the Finance tax records with the ledger; reads only.
+  TaxRecordService,
+  TaxLedgerReconciliationService,
   // Bank totals only; no Payroll route is part of this composition.
   {provide:PayrollBankTransfers,useFactory:()=>new PayrollBankTransfers(new HrPrivateCrypto())},
   {provide:OperationalSettlementReviewService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalSettlementReviewService(p,a),inject:[PrismaService,ProjectAccessService]},
