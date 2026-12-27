@@ -4,6 +4,7 @@ import {requireFixtureUrl,isDataIntakeFixture,readOwnedMasterSnapshot,MASTER_INC
 export {assertOwnedMasterIncidentEdges} from './data-intake-disposable-target.mjs';
 import {reconstructSyntheticResidual,assessSyntheticResidualState} from './data-master-residual-state.mjs';
 import {masterTargetFingerprint} from './data-master-reconciliation-pin.mjs';
+import {ResidualVarianceHold,residualFailureFrom} from './data-onboarding-cutover-variance-evidence.mjs';
 import {canonicalAuditKind,ownedCanonicalAuditCount,sealOwnedCanonicalAudit} from './data-owned-audit-proof.mjs';
 const SHA=/^[a-f0-9]{64}$/u,UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u,SYN=/^SYN_[A-Z0-9_]{1,46}$/u;
 const need=v=>{if(!v)throw Error('SYNTHETIC_RESIDUAL_READBACK_HOLD');};
@@ -34,13 +35,16 @@ export function prepareOwnedResidualReadback(input){
   const {entries,fingerprint}=binding(identity,scopes);need(valid(expectedScopeFingerprint,SHA)&&fingerprint===expectedScopeFingerprint);
   return async tx=>{
    need(await isDataIntakeFixture(tx,identity));
-   const companies=[];for(const {scope,plan} of entries){
-    const observed=await readOwnedMasterSnapshot(tx,identity,scope.companyCode,scope.expectedCompanyId);need(!observed.hold);
-    const data=assessSyntheticResidualState({...scope,identity,target:observed.target});need(data.status==='SYNTHETIC_RESIDUAL_TIEOUT');
+   const companies=[];for(const [i,{scope,plan}] of entries.entries()){
+    const fail=code=>{throw new ResidualVarianceHold(i+1,code);};
+    let observed;
+    try{observed=await readOwnedMasterSnapshot(tx,identity,scope.companyCode,scope.expectedCompanyId);}catch{fail('TARGET_READ_FAILED');}
+    if(!observed||observed.hold)fail('TARGET_SCOPE_OR_PROJECTION_INVALID');
+    const data=assessSyntheticResidualState({...scope,identity,target:observed.target});if(data.status!=='SYNTHETIC_RESIDUAL_TIEOUT')fail('RESIDUAL_TIEOUT_INVALID');
     // Use the independently read physical Company ID and fixture marker, not
     // an ID supplied by the source manifest. Preserve the older logical pin.
-    const physicalTargetFingerprint=masterTargetFingerprint(scope.companyCode,observed.target,{identity,companyId:observed.companyId});need(valid(physicalTargetFingerprint,SHA));
-    const audit=await verifyOriginalAudit(tx,scope,plan);
+    const physicalTargetFingerprint=masterTargetFingerprint(scope.companyCode,observed.target,{identity,companyId:observed.companyId});if(!valid(physicalTargetFingerprint,SHA))fail('PHYSICAL_FINGERPRINT_INVALID');
+    let audit;try{audit=await verifyOriginalAudit(tx,scope,plan);}catch{fail('ORIGINAL_AUDIT_VERIFICATION_FAILED');}
     companies.push({companyKey:scope.companyKey,phase:data.phase,targetFingerprint:data.targetFingerprint,physicalTargetFingerprint,fullTargetFingerprint:data.fullTargetFingerprint,observedByKind:data.observedByKind,remainingByKind:data.remainingByKind,observedResidualCount:data.observedResidualCount,remainingResidualCount:data.remainingResidualCount,originalStageAuditFingerprint:audit.auditFingerprint,originalStageAuditCount:audit.auditCount});
    }
    return {status:'SYNTHETIC_OWNED_RESIDUAL_RECONCILED',scopeFingerprint:fingerprint,companies,checkedCompanies:companies.length,checkedRelationshipKinds:MASTER_INCIDENT_RELATIONSHIP_COUNT,originalStageAuditVerified:true,residualWriteProvenanceVerified:false,liveAuthorityVerified:false,actualImport:false,deferredWritesAuthorized:false,productionAuthorized:false,gl09GateClosed:false};
@@ -52,5 +56,5 @@ export async function reconcileOwnedResidualReadback(input,{prisma}={}){
   return await prisma.$transaction(async tx=>{
    await tx.$executeRaw`SET TRANSACTION READ ONLY`;return read(tx);
   },{isolationLevel:'RepeatableRead',timeout:120000});
- }catch{return hold();}
+ }catch(error){const failure=residualFailureFrom(error);return failure?{...hold(),residualFailure:failure}:hold();}
 }

@@ -2,7 +2,7 @@
 // owned relational snapshot. Not a complete import or GL09 acceptance.
 import {createHash} from 'node:crypto';
 import {isDataIntakeFixture,requireFixtureUrl} from './data-intake-fixture-identity.mjs';
-import {validatedResidualCounts} from './data-onboarding-cutover-variance-evidence.mjs';
+import {validatedResidualCounts,residualFailureFrom} from './data-onboarding-cutover-variance-evidence.mjs';
 const ID=/^[a-f0-9]{32}$/u,SHA=/^[a-f0-9]{64}$/u,UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u,SYN=/^SYN_[A-Z0-9_]{1,46}$/u;
 const valid=(v,re)=>typeof v==='string'&&re.test(v),need=v=>{if(!v)throw Error('SYNTHETIC_COMPLETE_READBACK_HOLD');};
 const flags={actualImport:false,actualGrants:false,deferredWritesAuthorized:false,residualWriteProvenanceVerified:false,liveSessionVerified:false,businessAcceptance:false,productionAuthorized:false,gl09GateClosed:false};
@@ -61,7 +61,7 @@ async function readCompleteOnboardingSnapshot(input,{prisma,readers}={}){
    stage='SNAPSHOT_COMPLETION';
    return {status:'SYNTHETIC_COMPOSITE_ONBOARDING_RECONCILED',completeFingerprint:fingerprint,checkedCompanies:2,authorityDatasetPairs:a.checkedDatasetPairs,documentCount:a.documentCount,openingDimensionsMatched:o.companies.reduce((n,c)=>n+c.dimensionsMatched,0),originalStageAuditVerified:true,journalReceiptsVerified:true,residualTargets,remainingResidualRows:residualTargets.reduce((n,c)=>n+c.remainingResidualCount,0),writeCount:0,...flags};
   },{isolationLevel:'RepeatableRead',timeout:120000});
- }catch{return hold(stage);}
+ }catch(error){const failure=stage==='RESIDUAL_JOURNALS'?residualFailureFrom(error):null;return failure?{...hold(stage),residualFailure:failure}:hold(stage);}
 }
 // A recording-reader fixture may exercise the same composition but can never
 // emit the actual canonical-adapter success status.

@@ -76,3 +76,13 @@ test('V2 actual CLI fails closed on absent independent target pin and malformed 
  const source=bytes(f.manifest),target=bytes(physicalReceipt(f)),cli=fileURLToPath(new URL('./data-onboarding-cutover-command-r15.mjs',import.meta.url));
  for(const [args,input] of [[['--compare-v2',sha(source),hex('0')],frame(source,target)],[['--compare-v2',sha(source),sha(target)],bytes({sourceEnvelopeBase64:'bad',physicalTargetReceiptBase64:'bad'})]]){const r=spawnSync(process.execPath,[cli,...args],{env:{...process.env,...f.env},input,encoding:'utf8',timeout:5000});assert.equal(r.status,1);assert.equal(JSON.parse(r.stdout).status,'HOLD');assert.doesNotMatch(r.stdout+r.stderr,/postgresql|SYN_A_TARGET|fixture:synthetic/);}
 }));
+
+test('V2 Company-specific invalid target or audit hold returns fixed next action and no observed data',()=>fixture(async f=>{
+ const p=await prepareV2(f);
+ for(const [code,action] of [['TARGET_READ_FAILED','VERIFY_DISPOSABLE_TARGET_READ_AND_RETRY_SAME_PINS'],['TARGET_SCOPE_OR_PROJECTION_INVALID','INVESTIGATE_COMPANY_SCOPE_AND_RELATIONSHIP_VARIANCE'],['RESIDUAL_TIEOUT_INVALID','INVESTIGATE_COMPANY_SOURCE_TO_TARGET_VARIANCE'],['PHYSICAL_FINGERPRINT_INVALID','REVIEW_COMPANY_PHYSICAL_TARGET_PROJECTION'],['ORIGINAL_AUDIT_VERIFICATION_FAILED','REVIEW_COMPANY_ORIGINAL_STAGE_AUDIT_AND_RECEIPTS']]){
+  const r=compareCutoverVarianceResult(p,{status:'HOLD',failureStage:'RESIDUAL_JOURNALS',residualFailure:{companySlot:2,code}});assert.equal(r.status,'HOLD');assert.deepEqual(r.residualFailure,{companySlot:2,code});assert.equal(r.nextAction,action);assert.equal(r.companies,undefined);assert.equal(r.automaticRepin,false);
+ }
+ for(const residualFailure of [{companySlot:1,code:'private'}, {companySlot:3,code:'RESIDUAL_TIEOUT_INVALID'},{companySlot:2,code:'RESIDUAL_TIEOUT_INVALID',row:'private'}]){
+  const r=compareCutoverVarianceResult(p,{status:'HOLD',failureStage:'RESIDUAL_JOURNALS',residualFailure});assert.equal(r.residualFailure,undefined);assert.doesNotMatch(JSON.stringify(r),/private/);
+ }
+}));

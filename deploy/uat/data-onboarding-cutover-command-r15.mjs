@@ -9,7 +9,7 @@ import {realpath,lstat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {requireFixtureUrl} from './data-intake-fixture-identity.mjs';
 import {pinCompleteOnboardingReadback,reconcileCompleteOnboardingReadback} from './data-onboarding-complete-readback-r14.mjs';
-import {validatedResidualCounts} from './data-onboarding-cutover-variance-evidence.mjs';
+import {validatedResidualCounts,validatedResidualFailure} from './data-onboarding-cutover-variance-evidence.mjs';
 const require=createRequire(new URL('../../apps/api/package.json',import.meta.url));
 const SHA=/^[a-f0-9]{64}$/u,ID=/^[a-f0-9]{32}$/u,SYN=/^SYN_[A-Z0-9_]{1,46}$/u;
 const valid=(v,re)=>typeof v==='string'&&re.test(v),need=v=>{if(!v)throw Error('SYNTHETIC_CUTOVER_SOURCE_HOLD');};
@@ -129,7 +129,19 @@ export async function readCutoverVarianceSource(stream,sourceSha,targetSha){
 // hashes, UUIDs, rows, balances or credentials in variance output. Slots refer
 // to lexically ordered synthetic Company keys in the operator's private envelope.
 export function compareCutoverVarianceResult(prepared,result){
- if(result?.status==='HOLD')return varianceHold(stages.has(result.failureStage)?result.failureStage:'CANONICAL_READBACK_INVALID');
+ if(result?.status==='HOLD'){
+  const reason=stages.has(result.failureStage)?result.failureStage:'CANONICAL_READBACK_INVALID';
+  const failure=reason==='RESIDUAL_JOURNALS'?validatedResidualFailure(result.residualFailure):null;
+  if(!failure)return varianceHold(reason);
+  const nextAction={
+   TARGET_READ_FAILED:'VERIFY_DISPOSABLE_TARGET_READ_AND_RETRY_SAME_PINS',
+   TARGET_SCOPE_OR_PROJECTION_INVALID:'INVESTIGATE_COMPANY_SCOPE_AND_RELATIONSHIP_VARIANCE',
+   RESIDUAL_TIEOUT_INVALID:'INVESTIGATE_COMPANY_SOURCE_TO_TARGET_VARIANCE',
+   PHYSICAL_FINGERPRINT_INVALID:'REVIEW_COMPANY_PHYSICAL_TARGET_PROJECTION',
+   ORIGINAL_AUDIT_VERIFICATION_FAILED:'REVIEW_COMPANY_ORIGINAL_STAGE_AUDIT_AND_RECEIPTS',
+  }[failure.code];
+  return {...varianceHold(reason),residualFailure:failure,nextAction};
+ }
  try{
   const {actual,remaining}=validatedCutoverResult(prepared,result);
   need(valid(prepared.physicalTargetReceiptSha256,SHA)&&pair(prepared.physicalPins));

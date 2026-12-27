@@ -100,6 +100,12 @@ test('R14 actual canonical readers compose sealed staged audit, authority, Docum
   const matchedV2=commandV2(next,[physicalTargets[0],partialPhysicalTargets[1]]);assert.equal(matchedV2.exit,0);assert.equal(matchedV2.receipt.remainingResidualRows,3);assert.equal(matchedV2.receipt.automaticRepin,false);assert.equal(matchedV2.receipt.deferredWritesAuthorized,false);assert.equal(matchedV2.receipt.cutoverState,'INCOMPLETE_RESIDUAL_RECOVERY_REQUIRED');assert.deepEqual(await snapshot(),after);
   const matched=command(next,nextPin);assert.equal(matched.exit,0);assert.equal(matched.receipt.remainingResidualRows,3);assert.equal(matched.receipt.cutoverAuthorized,false);assert.equal(matched.receipt.deferredWritesAuthorized,false);
   assert.equal(await db.costCode.count({where:{companyId:scope.expectedCompanyId}}),1);assert.equal((await db.costCode.findUnique({where:{id:created.id}})).costName,'Deferred cost code');assert.deepEqual(await snapshot(),after);
+  // An actual invalid residual record (not merely a different valid
+  // progression) must identify the affected Company slot, without row values.
+  await db.costCode.update({where:{id:created.id},data:{costName:'Synthetic changed value'}});
+  const invalid=commandV2(next,[physicalTargets[0],partialPhysicalTargets[1]]);assert.equal(invalid.exit,1);assert.deepEqual(invalid.receipt.residualFailure,{companySlot:2,code:'RESIDUAL_TIEOUT_INVALID'});assert.equal(invalid.receipt.companies,undefined);assert.doesNotMatch(JSON.stringify(invalid.receipt),/Synthetic changed value|SYN_B|postgresql/);
+  await db.costCode.update({where:{id:created.id},data:{costName:'Deferred cost code'}});
+  const restoredPartial=commandV2(next,[physicalTargets[0],partialPhysicalTargets[1]]);assert.equal(restoredPartial.exit,0);assert.equal(restoredPartial.receipt.remainingResidualRows,3);
   // Restore the original independently planned disposable state explicitly in
   // the fixture, never in the cutover command. Retry the original byte pins.
   await db.costCode.delete({where:{id:created.id}});assert.equal(await db.costCode.count({where:{companyId:scope.expectedCompanyId}}),0);

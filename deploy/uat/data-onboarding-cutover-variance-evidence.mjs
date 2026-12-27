@@ -10,3 +10,18 @@ export function validatedResidualCounts(value,total){
  }
  return sum===total?normalized:null;
 }
+
+// Only these private adapter error types may become a Company-slot diagnostic.
+// Other exceptions stay generic; never serialize a database exception or row.
+const residualFailureCodes=new Set(['TARGET_READ_FAILED','TARGET_SCOPE_OR_PROJECTION_INVALID','RESIDUAL_TIEOUT_INVALID','PHYSICAL_FINGERPRINT_INVALID','ORIGINAL_AUDIT_VERIFICATION_FAILED']);
+export function validatedResidualFailure(value){
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==2||!Object.hasOwn(value,'companySlot')||!Object.hasOwn(value,'code')||![1,2].includes(value.companySlot)||!residualFailureCodes.has(value.code))return null;
+ return {companySlot:value.companySlot,code:value.code};
+}
+export class ResidualVarianceHold extends Error{
+ constructor(companySlot,code){
+  super('SYNTHETIC_RESIDUAL_READBACK_HOLD');
+  this.failure=validatedResidualFailure({companySlot,code});
+ }
+}
+export function residualFailureFrom(error){return error instanceof ResidualVarianceHold?validatedResidualFailure(error.failure):null;}
