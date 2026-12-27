@@ -26,6 +26,7 @@ import { verifyPaymentRunReplay } from './payment-run-replay-evidence';
 import {approvedInvoicePaymentWhere,supplierPaymentEvidence} from './supplier-payment-evidence';
 import {paymentRunCursor,readRunPage} from './payment-run-page';
 import { verifiedBillingConfirmationIds } from './client-billing-selected-confirmation';
+import { assertInvoiceNotHeld } from './supplier-invoice-hold-contract';
 import { eligibleClientReceiptTarget, receivableBasis, type ReceivableInvoice } from './client-billing-receivable-contract';
 
 type Db = Prisma.TransactionClient | PrismaService;
@@ -1427,6 +1428,7 @@ export class PaymentService {
             'Supplier allocation requires an approved same-Company, same-Project, same-Supplier invoice in base currency.',
         });
       }
+      await assertInvoiceNotHeld(tx, payment.companyId, targetId);
       const [source] = await tx.$queryRaw<Array<{ allowed: boolean }>>`
         SELECT public.xp_finance_invoice_legacy_allowed(
           ${target.id}::uuid,${payment.companyId}::uuid,${payment.projectId}::uuid,${payment.supplierId}::uuid

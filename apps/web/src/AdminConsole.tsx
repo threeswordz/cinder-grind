@@ -36,6 +36,7 @@ import { PayrollWorkspace } from './payroll/PayrollWorkspace';
 import { BankReconciliationWorkspace } from './finance/BankReconciliationWorkspace';
 import { PaymentCalendarWorkspace } from './finance/PaymentCalendarWorkspace';
 import { canSeeCalendar } from './finance/payment-calendar-policy';
+import { InvoiceHoldWorkspace } from './finance/InvoiceHoldWorkspace';
 import { PaymentPlanWorkspace } from './finance/PaymentPlanWorkspace';
 import { ReimbursementWorkspace } from './finance/ReimbursementWorkspace';
 import { SupplierAdvanceWorkspace } from './finance/SupplierAdvanceWorkspace';
@@ -155,6 +156,12 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           label: 'Payment Calendar',
           permission: '__payment_calendar__',
           content: <PaymentCalendarWorkspace user={user} />,
+        },
+        {
+          key: 'invoice-holds',
+          label: 'Invoice Holds',
+          permission: 'finance.supplier_invoice.view',
+          content: <InvoiceHoldWorkspace user={user} />,
         },
         {
           key: 'instalment-plans',

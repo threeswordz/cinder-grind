@@ -31,6 +31,8 @@ import { ReimbursementController } from './reimbursement.controller';
 import { ReimbursementService } from './reimbursement.service';
 import { SupplierAdvanceController } from './supplier-advance.controller';
 import { SupplierAdvanceService } from './supplier-advance.service';
+import { SupplierInvoiceHoldController } from './supplier-invoice-hold.controller';
+import { SupplierInvoiceHoldService } from './supplier-invoice-hold.service';
 import { RetentionController } from './retention.controller';
 import { RetentionService } from './retention.service';
 
@@ -58,6 +60,7 @@ import { RetentionService } from './retention.service';
     ReimbursementController,
     PaymentPlanController,
     PaymentCalendarController,
+    SupplierInvoiceHoldController,
     RetentionController,
   ],
   providers: [
@@ -72,6 +75,7 @@ import { RetentionService } from './retention.service';
     ReimbursementService,
     PaymentPlanService,
     PaymentCalendarService,
+    SupplierInvoiceHoldService,
     RetentionService,
   ],
   exports: [
