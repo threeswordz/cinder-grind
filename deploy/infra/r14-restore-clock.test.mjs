@@ -12,7 +12,7 @@ const source=readFileSync(new URL('../recovery/restore-drill.sh',import.meta.url
 function block(from,to){const start=source.indexOf(from),end=source.indexOf(to,start+from.length);assert.ok(start>=0&&end>start);return source.slice(start+from.length,end);}
 const start=block('DATABASE_URL="$RESTORE_DATABASE_URL" DEPLOYMENT_MODE=fresh node apps/api/scripts/verify-production-target.mjs\n','\nPGPASSFILE="$restore_pgpass_file" pg_restore');
 const end=block('    xp_restore_fingerprint=""\n  fi\nfi\n','\ncleanup_native_postgres_auth\ntrap - EXIT');
-const digest=block('# and unchanged throughout the drill.\n','\nEXPECTED_RECOVERY_RELEASE_COMMIT=');
+const digest='manifest_digest() {'+block('manifest_digest() {','\nEXPECTED_RECOVERY_RELEASE_COMMIT=');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 function run(mode,late='none'){
  const root=mkdtempSync(join(tmpdir(),'erp-r14-clock-'));
