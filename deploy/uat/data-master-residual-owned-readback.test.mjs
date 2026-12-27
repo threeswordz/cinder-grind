@@ -1,5 +1,6 @@
 // Real relational SQLite SELECTs; recorded PostgreSQL and Prisma boundaries.
 import test from 'node:test';
+import {masterTargetFingerprint} from './data-master-reconciliation-pin.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -35,15 +36,38 @@ async function fixture(fn){const identity=randomBytes(16).toString('hex'),db=new
  }finally{apply(old);db.close();}}
 test('one read-only transaction reconciles partial and full Companies with independent admitted-stage audits',()=>fixture(async f=>{const r=await f.run();assert.equal(r.status,'SYNTHETIC_OWNED_RESIDUAL_RECONCILED');assert.equal(r.checkedCompanies,2);assert.equal(r.checkedRelationshipKinds,10);assert.equal(r.companies[0].phase,'PARTIAL_RESIDUAL_MATCHED');assert.equal(r.companies[0].remainingResidualCount,3);assert.equal(r.companies[1].phase,'FULL_SOURCE_MATCHED');assert.equal(r.companies[1].remainingResidualCount,0);assert.deepEqual(r.companies.map(c=>c.originalStageAuditCount),[4,4]);assert.equal(r.originalStageAuditVerified,true);assert.equal(r.residualWriteProvenanceVerified,false);assert.equal(r.gl09GateClosed,false);assert.equal(f.counts()[0],1);assert.doesNotMatch(JSON.stringify(r),/Synthetic|90071992547409|postgresql/);}));
 test('wrong physical scope, source pin, actor/correlation or original audit pin holds before opening transaction',()=>fixture(async f=>{for(const mutate of [x=>x.scopes[0].expectedCompanyId=randomUUID(),x=>x.scopes[0].expectedAuditFingerprint='0'.repeat(64),x=>x.scopes[0].actorId=randomUUID(),x=>x.scopes[0].correlationId=x.scopes[1].correlationId,x=>x.scopes[0].source.employee=x.scopes[0].source.employee.replace('Synthetic employee','Changed')]){const x=structuredClone(f.input);mutate(x);assert.equal((await f.run(x)).status,'HOLD');}assert.deepEqual(f.counts(),[0,0]);f.wrong();assert.equal((await f.run()).status,'HOLD');assert.deepEqual(f.counts(),[1,0]);}));
-test('same count changed original audit or missing audit row rejects aggregate result',()=>fixture(async f=>{const [a]=f.ids,event=a.events[0],bad=structuredClone(event);bad.newValues.isActive=false;f.db.prepare('UPDATE public.audit_logs SET payload=? WHERE id=?').run(JSON.stringify(bad),event.id);let r=await f.run();assert.equal(r.status,'HOLD');assert.equal(r.companies,undefined);f.db.prepare('DELETE FROM public.audit_logs WHERE id=?').run(event.id);assert.equal((await f.run()).status,'HOLD');}));
+test('same count changed original audit or missing audit row rejects aggregate result',()=>fixture(async f=>{const [a]=f.ids,event=a.events[0],bad=structuredClone(event);bad.newValues.isActive=false;f.db.prepare('UPDATE public.audit_logs SET payload=? WHERE id=?').run(JSON.stringify(bad),event.id);let r=await f.run();assert.equal(r.status,'HOLD');assert.equal(r.companies,undefined);assert.deepEqual(r.residualFailure,{companySlot:1,code:'ORIGINAL_AUDIT_VERIFICATION_FAILED'});f.db.prepare('DELETE FROM public.audit_logs WHERE id=?').run(event.id);assert.equal((await f.run()).status,'HOLD');}));
 test('unexpected audit row and separately changed persisted full audit payload hold',()=>fixture(async f=>{const [a]=f.ids,event=a.events[0];const extra={...event,id:randomUUID()};f.db.prepare('INSERT INTO public.audit_logs VALUES (?,?,?,?)').run(extra.id,a.companyId,a.correlationId,JSON.stringify(extra));assert.equal((await f.run()).status,'HOLD');f.db.prepare('DELETE FROM public.audit_logs WHERE id=?').run(extra.id);const u=a.events.find(e=>e.entityType==='UNIT_OF_MEASURE'),changed={...u.newValues,createdAt:'2026-12-04T00:00:00Z'};f.db.prepare('UPDATE public.units_of_measure SET full=? WHERE id=?').run(JSON.stringify(changed),u.entityId);assert.equal((await f.run()).status,'HOLD');}));
 test('foreign reverse material, Project, warehouse and BOQ ownership edges cannot hide outside scope',()=>fixture(async f=>{const [a,b,c]=f.ids;for(const [table,col,row,value,original] of [['materials','default_uom_id',c.get('material','MAT'),a.get('uom','EA'),c.get('uom','EA')],['projects','customer_id',c.get('project','P1'),b.get('customer','CUS'),c.get('customer','CUS')],['projects','status_definition_id',c.get('project','P1'),a.get('status','OPEN'),c.get('status','OPEN')],['warehouses','project_id',c.get('warehouse','SITE'),a.get('project','P1'),c.get('project','P1')],['boqs','project_id',c.get('boq','P1'),b.get('project','P1'),c.get('project','P1')]]){const stmt=f.db.prepare('UPDATE public.'+table+' SET '+col+'=? WHERE id=?');stmt.run(value,row);assert.equal((await f.run()).status,'HOLD',table+' '+col);stmt.run(original,row);}assert.equal((await f.run()).status,'SYNTHETIC_OWNED_RESIDUAL_RECONCILED');}));
 test('reverse WBS and BOQ item section/UOM/WBS/cost links cannot hide foreign rows',()=>fixture(async f=>{const [a,b,c]=f.ids;for(const [table,col,row,value,original] of [['wbs_elements','parent_id',c.get('wbs','W1'),a.get('wbs','W1'),null],['boq_items','section_id',c.get('boqItem','I1'),a.get('boqSection','S1'),c.get('boqSection','S1')],['boq_items','uom_id',c.get('boqItem','I1'),b.get('uom','EA'),c.get('uom','EA')],['boq_items','wbs_id',c.get('boqItem','I1'),a.get('wbs','W1'),c.get('wbs','W1')],['boq_items','cost_code_id',c.get('boqItem','I1'),b.get('costCode','C1'),c.get('costCode','C1')]]){const stmt=f.db.prepare('UPDATE public.'+table+' SET '+col+'=? WHERE id=?');stmt.run(value,row);assert.equal((await f.run()).status,'HOLD',table+' '+col);stmt.run(original,row);}assert.equal((await f.run()).status,'SYNTHETIC_OWNED_RESIDUAL_RECONCILED');}));
-test('second Company decimal drift fails all-or-nothing without first Company success leakage',()=>fixture(async f=>{const [,b]=f.ids;f.db.prepare('UPDATE public.projects SET contract_value=? WHERE id=?').run('90071992547409.94',b.get('project','P1'));const r=await f.run();assert.equal(r.status,'HOLD');assert.equal(r.companies,undefined);assert.equal(r.originalStageAuditVerified,undefined);}));
+test('second Company decimal drift fails all-or-nothing without first Company success leakage',()=>fixture(async f=>{const [,b]=f.ids;f.db.prepare('UPDATE public.projects SET contract_value=? WHERE id=?').run('90071992547409.94',b.get('project','P1'));const r=await f.run();assert.equal(r.status,'HOLD');assert.equal(r.companies,undefined);assert.equal(r.originalStageAuditVerified,undefined);assert.deepEqual(r.residualFailure,{companySlot:2,code:'RESIDUAL_TIEOUT_INVALID'});}));
 
 test('direct owned master snapshot denies reverse foreign references even when its scoped rows are unchanged',()=>fixture(async f=>{
  const [a,,c]=f.ids;const scope=f.input.scopes[0];const clean=await f.readSnapshot(scope);assert.ok(clean.target);
  const stmt=f.db.prepare('UPDATE public.materials SET default_uom_id=? WHERE id=?');stmt.run(a.get('uom','EA'),c.get('material','MAT'));
  const held=await f.readSnapshot(scope);assert.equal(held.hold,'TARGET_INCIDENT_SCOPE_MISMATCH');assert.equal(held.target,undefined);
  stmt.run(c.get('uom','EA'),c.get('material','MAT'));assert.deepEqual(await f.readSnapshot(scope),clean);
+}));
+
+test('owned residual pins use Prompt B V2 identity and exact live projection, not legacy logical pins',()=>fixture(async f=>{
+ const r=await f.run();assert.equal(r.status,'SYNTHETIC_OWNED_RESIDUAL_RECONCILED');
+ for(const scope of f.input.scopes){
+  const company=r.companies.find(x=>x.companyKey===scope.companyKey),observed=await f.readSnapshot(scope);
+  const pin=masterTargetFingerprint(scope.companyCode,observed.target,{identity:f.input.identity,companyId:scope.expectedCompanyId});
+  assert.equal(company.physicalTargetFingerprint,pin);
+  // Independently reconstruct the expected synthetic state, not from readback.
+  const {full}=reconstructSyntheticResidual({...scope,identity:f.input.identity});
+  if(scope.companyKey==='SYN_A')for(const kind of ['employee','documentType','boqItem'])full[kind]=[];
+  const expected=masterTargetFingerprint(scope.companyCode,full,{identity:f.input.identity,companyId:scope.expectedCompanyId});
+  assert.equal(pin,expected);
+  assert.notEqual(pin,masterTargetFingerprint(scope.companyCode,observed.target));
+  assert.notEqual(pin,masterTargetFingerprint(scope.companyCode,observed.target,{identity:f.input.identity,companyId:randomUUID()}));
+ }
+}));
+
+test('invalid second Company projection gives only safe slot and no partial Company success; original pin retries after restoration',()=>fixture(async f=>{
+ const [,b,c]=f.ids,stmt=f.db.prepare('UPDATE public.projects SET customer_id=? WHERE id=?');
+ stmt.run(c.get('customer','CUS'),b.get('project','P1'));
+ const r=await f.run();assert.equal(r.status,'HOLD');assert.deepEqual(r.residualFailure,{companySlot:2,code:'TARGET_SCOPE_OR_PROJECTION_INVALID'});assert.equal(r.companies,undefined);assert.doesNotMatch(JSON.stringify(r),/SYN_|postgresql|Synthetic/);
+ stmt.run(b.get('customer','CUS'),b.get('project','P1'));assert.equal((await f.run()).status,'SYNTHETIC_OWNED_RESIDUAL_RECONCILED');
 }));
