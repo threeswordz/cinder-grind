@@ -1,7 +1,8 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { inflateRawSync } from 'node:zlib';
 
 import { NestFactory } from '@nestjs/core';
 
@@ -123,5 +124,105 @@ test('ACC-01/ACC-08 accounts, periods, opening balances and month close need two
     // Other tests check that no role holds these rights by default.
     await db.rolePermission.deleteMany({ where: { role: { companyId: { in: [company.id, other.id] } }, permission: { permissionCode: { startsWith: 'accounting.' } } } });
     console.log('LEDGER_BOOK_NATIVE_PASS');
+  } finally { await held.close(); }
+});
+
+/** Every sheet of the Excel file as rows of cell texts and numbers, read back from the ZIP bytes. */
+function sheetsOf(bytes: Buffer): Record<string, string[][]> {
+  const files = new Map<string, string>();
+  for (let at = 0; bytes.readUInt32LE(at) === 0x04034b50;) {
+    const size = bytes.readUInt32LE(at + 18), name = bytes.readUInt16LE(at + 26), from = at + 30 + name;
+    files.set(bytes.subarray(at + 30, from).toString(), inflateRawSync(bytes.subarray(from, from + size)).toString()); at = from + size;
+  }
+  const names = [...files.get('xl/workbook.xml')!.matchAll(/<sheet name="([^"]+)"/g)].map(m => m[1]!);
+  return Object.fromEntries(names.map((name, i) => [name, [...files.get('xl/worksheets/sheet' + (i + 1) + '.xml')!.matchAll(/<row r="\d+">(.*?)<\/row>/gs)].slice(1)
+    .map(row => [...row[1]!.matchAll(/<c [^>]*>(?:<is><t[^>]*>(.*?)<\/t><\/is>|<v>(.*?)<\/v>)<\/c>/gs)].map(cell => cell[1] ?? cell[2]!))]));
+}
+
+test('ACC-08 period profit and loss and balance schedules come from sealed entries of one company and tie out', async () => {
+  const held = await NestFactory.create(OperationalAccountingHeldModule, { logger: false, abortOnError: false });
+  await held.listen(0, '127.0.0.1');
+  try {
+    const url = await held.getUrl(), db = held.get(PrismaService), sessions = held.get(SessionService, { strict: false }), tag = randomUUID().slice(0, 8).toUpperCase(), key = () => randomUUID();
+    const company = await db.company.create({ data: { companyCode: 'STM' + tag, companyName: 'Synthetic statement company' } }), other = await db.company.create({ data: { companyCode: 'STX' + tag, companyName: 'Synthetic other company' } });
+    const actor = async (label: string, codes: string[], companyId = company.id) => {
+      const employee = await db.employee.create({ data: { companyId, employeeCode: label, employeeName: label } });
+      const user = await db.user.create({ data: { companyId, employeeId: employee.id, email: label + tag + '@example.invalid', displayName: label, passwordHash: 'synthetic-not-a-login' } });
+      const role = await db.role.create({ data: { companyId, roleCode: 'SYN_' + label, roleName: label } }), permissions = await db.permission.findMany({ where: { permissionCode: { in: codes } } });
+      await db.rolePermission.createMany({ data: permissions.map(row => ({ roleId: role.id, permissionId: row.id })) });
+      await db.userRole.create({ data: { companyId, userId: user.id, roleId: role.id } });
+      return { user, issued: await sessions.create(user) };
+    };
+    const see = ['accounting.entry.view', 'projects.access_all'], B = 'accounting.books.', all = [...see, B + 'prepare', B + 'approve'];
+    const clerk = await actor('CLERK', all), boss = await actor('BOSS', all), reader = await actor('READER', see), projectOnly = await actor('PROJECTONLY', ['accounting.entry.view']), foreign = await actor('FOREIGN', all, other.id);
+    type Actor = typeof clerk;
+    const get = (path: string, who: Actor | null) => fetch(url + '/accounting/books' + path, { headers: who ? { cookie: 'erp_session=' + who.issued.sessionToken } : {} });
+    const read = async (path: string, who: Actor | null = reader, status = 200) => { const response = await get(path, who), result = await response.json() as any; assert.equal(response.status, status, path + ' ' + JSON.stringify(result).slice(0, 300)); return result.data ?? result; };
+    const change = async (kind: string, content: object) => {
+      const send = (path: string, who: Actor, body: object) => fetch(url + '/accounting/books' + path, { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'erp_session=' + who.issued.sessionToken, 'x-csrf-token': who.issued.csrfToken }, body: JSON.stringify(body) }).then(async r => { const result = await r.json() as any; assert.ok(r.ok, JSON.stringify(result)); return result.data; });
+      const books = await send('/requests', clerk, { id: key(), kind, reference: 'Synthetic letter', ...content }), row = books.requests.find((x: any) => x.state === 'PREPARED');
+      return send('/requests/' + row.id + '/decision', boss, { accept: true, digest: row.digest });
+    };
+    let books = await change('ACCOUNTS', { add: [['1000', 'Bank', 'ASSET'], ['2000', 'Payable', 'LIABILITY'], ['3000', 'Capital', 'EQUITY'], ['4000', '=Sales', 'REVENUE'], ['5000', 'Cost', 'EXPENSE']].map(([code, name, accountType]) => ({ code, name, accountType })), stop: [], resume: [] });
+    const id = (code: string) => books.accounts.find((a: any) => a.code === code).id as string;
+    const periods = (await change('PERIODS', { periods: [{ startDate: '2026-01-01', endDate: '2026-01-31' }, { startDate: '2026-02-01', endDate: '2026-02-28' }] })).periods, [january, february] = periods;
+    await change('OPENING', { periodId: january.id, lines: [{ accountId: id('1000'), side: 'DEBIT', amount: '1000.10' }, { accountId: id('3000'), side: 'CREDIT', amount: '1000.10' }] });
+    const customer = await db.customer.create({ data: { companyId: company.id, customerCode: 'C' + tag, customerName: 'Synthetic customer' } });
+    const project = await db.project.create({ data: { companyId: company.id, customerId: customer.id, projectCode: 'P-' + tag, projectName: 'Synthetic project', contractValue: '1000.00', plannedStartDate: new Date('2026-01-01'), plannedCompletionDate: new Date('2026-12-31') } });
+    const rule = await db.glRuleRevision.create({ data: { companyId: company.id, ruleCode: 'SYNTHETIC', version: 1, sourceType: 'SYNTHETIC_TEST', evidenceReference: 'x' } });
+    const entry = async (periodId: string, date: string, debit: string, credit: string, satang: bigint, extra: { reverses?: string; seal?: boolean } = {}) => {
+      const journalId = key(), scope = { companyId: company.id, journalId, amountSatang: satang };
+      await db.$transaction(async tx => {
+        await tx.glJournal.create({ data: { id: journalId, companyId: company.id, periodId, ruleRevisionId: rule.id, sourceType: 'SYNTHETIC_TEST', sourceEventKey: 'SYNTHETIC:' + journalId, postingDate: new Date(date), actorUserId: clerk.user.id, ...(extra.reverses ? { reversesJournalId: extra.reverses } : {}) } });
+        await tx.glJournalLine.createMany({ data: [{ ...scope, lineNo: 1, accountId: id(debit), side: 'DEBIT', ...(extra.reverses ? {} : { projectId: project.id }) }, { ...scope, lineNo: 2, accountId: id(credit), side: 'CREDIT', ...(extra.reverses ? { projectId: project.id } : {}) }] });
+        if (extra.seal !== false) await tx.glJournal.update({ where: { id: journalId }, data: { sealedAt: new Date() } });
+      });
+      return journalId;
+    };
+    const large = 123456789012345n;
+    await entry(january.id, '2026-01-01', '1000', '4000', 20000n); const wrong = await entry(january.id, '2026-01-15', '5000', '1000', 7500n); await entry(january.id, '2026-01-20', '1000', '5000', 7500n, { reverses: wrong });
+    await entry(january.id, '2026-01-31', '5000', '2000', large); await entry(february.id, '2026-02-01', '1000', '4000', 333n);
+    const path = (periodId: string) => '/periods/' + periodId + '/statements';
+    // Identity and access: session, whole-company view and the same Company are all needed.
+    assert.equal((await get(path(january.id), null)).status, 401); await read(path(january.id), projectOnly, 403); assert.equal((await read(path(january.id), foreign, 404)).code, 'LEDGER_PERIOD_NOT_FOUND');
+    assert.equal((await get(path(january.id) + '/workbook?review=' + 'a'.repeat(64), foreign)).status, 404); assert.equal((await get(path(january.id) + '/workbook?review=' + 'a'.repeat(64), projectOnly)).status, 403);
+
+    const jan = await read(path(january.id)), trialView = await read('/periods/' + january.id);
+    assert.deepEqual([jan.companyId, jan.currency, jan.official, jan.review], [company.id, 'THB', false, trialView.review]); assert.deepEqual(jan.trialBalance, trialView.balance);
+    assert.deepEqual([jan.profitAndLoss.revenueTotal, jan.profitAndLoss.expenseTotal, jan.profitAndLoss.result], ['200.00', '1234567890123.45', '-1234567889923.45']);
+    assert.deepEqual(jan.profitAndLoss.expense.map((x: any) => [x.debit, x.credit, x.amount]), [['1234567890198.45', '75.00', '1234567890123.45']]);
+    assert.deepEqual([jan.position.assetTotal, jan.position.liabilityTotal, jan.position.equityTotal, jan.position.broughtForward, jan.position.notTransferred, jan.position.difference, jan.position.tied],
+      ['1200.10', '1234567890123.45', '1000.10', '0.00', '-1234567889923.45', '0.00', true]);
+    assert.deepEqual(jan.sources, [{ sourceType: 'SYNTHETIC_TEST', journals: 4, debit: '1234567890473.45', credit: '1234567890473.45' }]);
+    assert.ok(jan.limitations.includes('PERIOD_OPEN'));
+    // February: January's result is brought forward, not called retained earnings, and the opening entry is never a movement.
+    const feb = await read(path(february.id));
+    assert.deepEqual([feb.profitAndLoss.result, feb.position.broughtForward, feb.position.notTransferred, feb.position.assetTotal, feb.position.tied], ['3.33', '-1234567889923.45', '-1234567889920.12', '1203.43', true]);
+    assert.deepEqual(feb.sources.map((x: any) => x.journals), [1]); assert.ok(feb.blocks.includes('EARLIER_PERIOD_OPEN'));
+    // The database will not keep an entry that was never sealed, so it cannot reach any figure.
+    await assert.rejects(entry(january.id, '2026-01-10', '5000', '1000', 999n, { seal: false }), /GL_/); assert.deepEqual((await read(path(january.id))).profitAndLoss, jan.profitAndLoss);
+    // A stopped account keeps its history in the figures.
+    await change('ACCOUNTS', { add: [], stop: [id('4000')], resume: [] });
+    const stopped = await read(path(january.id)); assert.deepEqual([stopped.profitAndLoss.revenueTotal, stopped.profitAndLoss.revenue[0].isActive], ['200.00', false]); assert.notEqual(stopped.review, jan.review);
+
+    // Excel: only for the figures on screen, with every line, and each download recorded.
+    const file = (periodId: string, review: unknown) => get(path(periodId) + '/workbook' + (review === undefined ? '' : '?review=' + review), reader);
+    assert.equal((await file(january.id, undefined)).status, 422); assert.equal((await file(january.id, 'x')).status, 422);
+    const stale = await file(january.id, jan.review); assert.deepEqual([stale.status, ((await stale.json()) as any).code], [409, 'LEDGER_REPORT_STALE']);
+    assert.equal(await db.auditLog.count({ where: { companyId: company.id, entityType: 'LEDGER_BOOK_STATEMENT' } }), 0);
+    const response = await file(january.id, stopped.review), bytes = Buffer.from(await response.arrayBuffer());
+    assert.equal(response.status, 200); assert.match(response.headers.get('content-disposition')!, /filename="ledger-2026-01-01-2026-01-31\.xlsx"/); assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    const sheets = sheetsOf(bytes), [about, trial, result, position, sources, journal] = Object.values(sheets);
+    assert.equal(Object.keys(sheets).length, 6); assert.ok(about!.some(row => row[1] === 'Synthetic statement company') && about!.some(row => row[1] === stopped.review));
+    assert.equal(trial!.length, 6); assert.ok(result!.some(row => row.includes('=Sales (not in use)') && row.includes('200.00')) && result!.some(row => row.includes('-1234567889923.45')));
+    assert.ok(position!.some(row => row.includes('1200.10'))); assert.deepEqual(sources!.map(row => row[0]), ['SYNTHETIC_TEST']);
+    assert.equal(journal!.length, 8); assert.ok(journal!.some(row => row.includes('P-' + tag)) && journal!.some(row => row.includes(wrong) && row.length >= 8));
+    const log = await db.auditLog.findMany({ where: { companyId: company.id, entityType: 'LEDGER_BOOK_STATEMENT' } });
+    assert.deepEqual(log.map(x => [x.action, x.entityId, x.actorUserId, (x.newValues as any).lines, (x.newValues as any).sha256]), [['DOWNLOAD', january.id, reader.user.id, 8, createHash('sha256').update(bytes).digest('hex')]]);
+    // A new entry after reading makes the earlier figures out of date.
+    await entry(january.id, '2026-01-05', '1000', '3000', 1n); assert.equal((await file(january.id, stopped.review)).status, 409);
+    // Other tests check that no role holds these rights by default.
+    await db.rolePermission.deleteMany({ where: { role: { companyId: { in: [company.id, other.id] } }, permission: { permissionCode: { startsWith: 'accounting.' } } } });
+    console.log('LEDGER_STATEMENTS_NATIVE_PASS');
   } finally { await held.close(); }
 });

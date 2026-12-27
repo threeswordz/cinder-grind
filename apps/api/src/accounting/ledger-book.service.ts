@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -6,7 +6,9 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { person, stepConflict as conflict, stepDenied as denied, stepMissing as missing, withinStep, type StepContext, type StepTx as Tx } from '../finance/finance-step';
 import { chequeInvalid as invalid, chequeToday } from '../finance/payment-cheque-contract';
+import { accountantWorkbook } from '../finance/accountant-workbook';
 import { PrismaService } from '../prisma/prisma.service';
+import { JOURNAL_LINE_LIMIT, ledgerStatements, statementSheets, type JournalRow } from './ledger-book-report';
 import { bookDigest, closeChecks, nextDay, OPENING_SOURCE, trialBalanceView, type BookContent, type BookInput } from './ledger-book-contract';
 import { thbSatang } from './ledger-contract';
 import { closeReviewDigest } from './ledger-book-close-review';
@@ -20,6 +22,15 @@ const periodSelect = { id: true, startDate: true, endDate: true, closedAt: true 
 const requestSelect = { id: true, kind: true, periodId: true, content: true, digest: true, reference: true, state: true, reason: true, createdAt: true, decidedAt: true, preparedBy: person, decidedBy: person,
   period: { select: periodSelect } } satisfies Prisma.LedgerBookRequestSelect;
 type Request = Prisma.LedgerBookRequestGetPayload<{ select: typeof requestSelect }>;
+/** A report that does not add up, or cannot be written exactly, is refused and not sent. */
+function figures<T>(make: () => T): T {
+  try { return make(); } catch (error) {
+    const code = error instanceof Error ? error.message : '';
+    if (code === 'LEDGER_REPORT_INCONSISTENT') return conflict(code, 'These figures do not add up, so they are not shown. Report this to the system administrator.');
+    if (code === 'LEDGER_REPORT_AMOUNT_TOO_LARGE') return conflict(code, 'An amount has more digits than Excel can hold exactly. Use the CSV file.');
+    throw error;
+  }
+}
 
 /** The chart of accounts, periods, opening balances and month close. Each is prepared by one person and approved by another. */
 @Injectable()
@@ -77,6 +88,44 @@ export class LedgerBookService {
     const facts = { periodOver: to < chequeToday(), earlierOpen: c.earlier, movementsWaiting: movements.waiting, movementsHeld: movements.held, paymentsUnposted: c.payments, invoicesUnposted: c.invoices, draftsUnposted: c.drafts,
       balanced: balance.balanced, openingMissing: c.opening === 0, bankMonthsChecked: c.checked, bankMonthsUnchecked: c.unchecked };
     return { period, balance, facts, ...closeChecks(facts), review: closeReviewDigest({ companyId, period, facts, rows: balance.rows, journalFingerprint: c.journal_fingerprint, bankFingerprint: c.bank_fingerprint }) };
+  }
+
+  /** Profit and loss and the balance schedules, from the same snapshot as the trial balance. Nothing is stored. */
+  async statements(auth: Auth, periodId: string) {
+    return withinStep(this.prisma, auth, LEDGER_VIEW, (tx, { companyId }) => this.report(tx, companyId, periodId));
+  }
+  private async report(tx: Tx, companyId: string, periodId: string) {
+    const { period, balance, blocks, notes, review } = await this.review(tx, companyId, periodId);
+    const sources = await tx.$queryRaw<Array<{ source_type: string; journals: number; debit: string; credit: string }>>`
+      SELECT j.source_type, count(DISTINCT j.id)::int AS journals,
+       COALESCE(sum(l.amount_satang) FILTER(WHERE l.side='DEBIT'),0)::text AS debit, COALESCE(sum(l.amount_satang) FILTER(WHERE l.side='CREDIT'),0)::text AS credit
+      FROM public.gl_journals j JOIN public.gl_journal_lines l ON l.journal_id=j.id AND l.company_id=j.company_id
+      WHERE j.company_id=${companyId}::uuid AND j.sealed_at IS NOT NULL AND j.source_type<>${OPENING_SOURCE}
+        AND j.posting_date BETWEEN ${day(period.startDate)}::date AND ${day(period.endDate)}::date GROUP BY j.source_type ORDER BY j.source_type COLLATE "C"`;
+    const statements = figures(() => ledgerStatements(balance, sources.map(row => ({ sourceType: row.source_type, journals: row.journals, debit: BigInt(row.debit), credit: BigInt(row.credit) })), period.closedAt !== null));
+    return { companyId, currency: 'THB', official: false, period, review, blocks, notes, trialBalance: balance, ...statements };
+  }
+
+  /** The same figures with every entry of the period, as one Excel file. Refused if the books moved since they were read. */
+  async statementsWorkbook(context: StepContext, periodId: string, review: string) {
+    return withinStep(this.prisma, context.auth, LEDGER_VIEW, async (tx, auth) => {
+      const { companyId } = auth, report = await this.report(tx, companyId, periodId);
+      if (report.review !== review) conflict('LEDGER_REPORT_STALE', 'The books changed after these figures were shown. Reload and check them again.');
+      const from = day(report.period.startDate), to = day(report.period.endDate);
+      const lines = await tx.$queryRaw<Array<{ date: string; journal_id: string; source_type: string; source_key: string; reverses: string | null; line: number; code: string; name: string; project: string | null; side: string; amount: string }>>`
+        SELECT to_char(j.posting_date,'YYYY-MM-DD') AS date, j.id::text AS journal_id, j.source_type, j.source_event_key AS source_key, j.reverses_journal_id::text AS reverses,
+         l.line_no AS line, a.code, a.name, p.project_code AS project, l.side, l.amount_satang::text AS amount
+        FROM public.gl_journals j JOIN public.gl_journal_lines l ON l.journal_id=j.id AND l.company_id=j.company_id
+        JOIN public.gl_accounts a ON a.id=l.account_id AND a.company_id=l.company_id LEFT JOIN public.projects p ON p.id=l.project_id AND p.company_id=l.company_id
+        WHERE j.company_id=${companyId}::uuid AND j.sealed_at IS NOT NULL AND j.source_type<>${OPENING_SOURCE} AND j.posting_date BETWEEN ${from}::date AND ${to}::date
+        ORDER BY j.posting_date, j.id, l.line_no LIMIT ${JOURNAL_LINE_LIMIT + 1}`;
+      if (lines.length > JOURNAL_LINE_LIMIT) conflict('LEDGER_REPORT_TOO_LARGE', 'This period has more than ' + JOURNAL_LINE_LIMIT + ' entry lines, so no partial file is made. Use shorter periods.');
+      const journal: JournalRow[] = lines.map(row => ({ date: row.date, journalId: row.journal_id, sourceType: row.source_type, sourceKey: row.source_key, reverses: row.reverses, line: row.line, code: row.code, name: row.name, project: row.project, side: row.side, amount: BigInt(row.amount) }));
+      const company = await tx.company.findUniqueOrThrow({ where: { id: companyId }, select: { companyName: true } });
+      const bytes = figures(() => accountantWorkbook(statementSheets({ ...report, company: company.companyName, from, to, closed: report.period.closedAt !== null, trial: report.trialBalance, journal })));
+      await this.audit.record({ ...context, auth, entityType: 'LEDGER_BOOK_STATEMENT', entityId: periodId, action: 'DOWNLOAD', newValues: { review, lines: journal.length, sha256: createHash('sha256').update(bytes).digest('hex') } }, tx);
+      return { bytes, fileName: 'ledger-' + from + '-' + to + '.xlsx' };
+    });
   }
 
   async prepare(context: StepContext, input: BookInput) {

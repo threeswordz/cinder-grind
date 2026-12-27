@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../api/client';
 import { requestKeys } from '../finance/payment-cheque-policy';
 import { Decide } from './LedgerEntryWorkspace';
+import { Statements } from './ledger-book-report-view';
 import { blockLabel, calendarMonths, canDecideBooks, canPrepareBooks, kindLabel, money, monthAfter, noteLabel, readAccounts, readOpening, trialBalanceCsv, typeLabel, type NewAccount, type OpeningLine } from './ledger-book-policy';
 
 type Person = { id: string; displayName: string };
@@ -22,7 +23,7 @@ type Part = { books: Books; may: boolean; busy: boolean; send: Send };
 const message = (error: unknown) => error instanceof Error ? error.message : 'The request could not be completed.';
 const span = (row: { startDate: string; endDate: string }) => row.startDate.slice(0, 10) + ' to ' + row.endDate.slice(0, 10);
 const stateLabel: Readonly<Record<string, string>> = { PREPARED: 'Waiting for approval', APPROVED: 'Approved', RETURNED: 'Returned' };
-const tabs = [['balance', 'Trial balance and closing'], ['accounts', 'Accounts'], ['periods', 'Periods'], ['opening', 'Opening balances'], ['requests', 'Approvals']] as const;
+const tabs = [['balance', 'Trial balance and closing'], ['statements', 'Profit and loss'], ['accounts', 'Accounts'], ['periods', 'Periods'], ['opening', 'Opening balances'], ['requests', 'Approvals']] as const;
 
 // Held with the rest of Accounting: no menu opens this screen until the Owner switches Accounting on.
 export function LedgerBookWorkspace({ user }: { user: User }) {
@@ -41,7 +42,7 @@ export function LedgerBookWorkspace({ user }: { user: User }) {
     <Typography color="text.secondary">One person prepares each change and another person approves it. Use only the accounts and figures the accountant confirmed.</Typography>
     {post.isError ? <Alert severity="error">{message(post.error)} If the outcome is uncertain, send the same details again; it will not be recorded twice.</Alert> : null}
     <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>{tabs.map(([key, label]) => <Button key={key} variant={tab === key ? 'contained' : 'outlined'} aria-pressed={tab === key} onClick={() => { post.reset(); setTab(key); }}>{label}{key === 'requests' && waiting ? ' (' + waiting + ' waiting)' : ''}</Button>)}</Stack>
-    {tab === 'balance' ? <Balance key={JSON.stringify(scope)} {...part} scope={scope} /> : tab === 'accounts' ? <Accounts {...part} /> : tab === 'periods' ? <Periods {...part} /> : tab === 'opening' ? <Opening {...part} /> : <>
+    {tab === 'balance' ? <Balance key={JSON.stringify(scope)} {...part} scope={scope} /> : tab === 'statements' ? <Statements key={JSON.stringify(scope)} companyId={user.companyId} periods={books.periods} scope={scope} /> : tab === 'accounts' ? <Accounts {...part} /> : tab === 'periods' ? <Periods {...part} /> : tab === 'opening' ? <Opening {...part} /> : <>
       {!books.requests.length ? <Typography color="text.secondary">Nothing has been prepared yet.</Typography> : null}
       {books.requests.map(row => <RequestCard key={row.id} row={row} books={books} user={user} busy={busy} decide={(body, done) => post.mutate({ to: '/requests/' + row.id + '/decision', body: { ...body, digest: row.digest }, attempt: '', ...(done ? { done } : {}) })} />)}</>}
   </Stack>;
