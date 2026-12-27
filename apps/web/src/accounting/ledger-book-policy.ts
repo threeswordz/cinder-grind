@@ -62,6 +62,11 @@ export function monthAfter(periods: ReadonlyArray<{ endDate: string }>): string 
   const next = new Date(Date.parse(last) + 86_400_000).toISOString(); return next.slice(8, 10) === '01' ? next.slice(0, 7) : '';
 }
 
+/** Text for a spreadsheet cell that can never run as a formula, or null when there is no usable text. */
+const csvText = (value: string): string | null => typeof value !== 'string' || !value.trim() || value.includes('\0') ? null
+  : /^[\s\u0000-\u001f\u007f-\u009f]*[=+\-@＝＋－＠]/u.test(value) || /^[\t\r\n]/.test(value) ? "'" + value : value;
+const csvFile = (lines: readonly string[][]) => '\uFEFF' + lines.map(line => line.map(value => '"' + value.replaceAll('"', '""') + '"').join(',')).join('\r\n') + '\r\n';
+
 type ExportReview = {
   period: { id: string; startDate: string; endDate: string; closedAt: string | null };
   balance: { rows: Array<{ accountId: string; code: string; name: string; accountType: string; isActive: boolean; opening: string; debit: string; credit: string; closing: string }>; totalDebit: string; totalCredit: string; balanced: boolean };
@@ -94,11 +99,7 @@ export function trialBalanceCsv(view: ExportReview, periodId: string, review: st
   if (from > to || (view.period.closedAt !== null && (typeof view.period.closedAt !== 'string' || !Number.isFinite(Date.parse(view.period.closedAt))))) return invalid();
   if (!Array.isArray(view.balance?.rows) || !Array.isArray(view.blocks) || !Array.isArray(view.notes)
       || view.blocks.some(code => !Object.hasOwn(blockLabel, code)) || view.notes.some(code => !Object.hasOwn(noteLabel, code))) return invalid();
-  const text = (value: string): string => {
-    if (typeof value !== 'string' || !value.trim() || value.includes('\0')) return invalid();
-    return /^[\s\u0000-\u001f\u007f-\u009f]*[=+\-@＝＋－＠]/u.test(value) || /^[\t\r\n]/.test(value) ? "'" + value : value;
-  };
-  const quote = (value: string) => '"' + value.replaceAll('"', '""') + '"';
+  const text = (value: string): string => csvText(value) ?? invalid();
   const metadata = [text(periodId), from, to, view.period.closedAt === null ? 'OPEN' : 'CLOSED', 'THB', review];
   const headings = ['Row', 'Period ID', 'Start', 'End', 'Status', 'Currency', 'Review SHA-256', 'Account ID', 'Code', 'Name', 'Type', 'Account status', 'Opening', 'Debit', 'Credit', 'Closing', 'Balance check', 'Close blocks', 'Close notes'];
   const lines: string[][] = [headings], ids = new Set<string>(), codes = new Set<string>();
@@ -117,5 +118,61 @@ export function trialBalanceCsv(view: ExportReview, periodId: string, review: st
       || view.blocks.includes('NOT_BALANCED') !== !balanced) return invalid();
   lines.push(['TOTAL', ...metadata, '', '', '', '', '', decimal(opening), decimal(debit), decimal(credit), decimal(closing),
     balanced ? 'BALANCED' : 'UNBALANCED', view.blocks.join(';'), view.notes.join(';')]);
-  return '\uFEFF' + lines.map(line => line.map(quote).join(',')).join('\r\n') + '\r\n';
+  return csvFile(lines);
+}
+
+export const limitationLabel: Readonly<Record<string, string>> = {
+  NOT_OFFICIAL: 'These are not official financial statements. The external accountant prepares those.',
+  PERIOD_OPEN: 'The period is open, so these figures can still change.',
+  RESULT_NOT_TRANSFERRED: 'Revenue and expense balances are not transferred to equity. They are shown separately.',
+  NO_DEPRECIATION: 'This system makes no depreciation or payroll accrual entries.',
+  SALARIES_WHEN_PAID: 'Salaries appear when they are paid.',
+};
+export type ReportLine = { accountId: string; code: string; name: string; isActive: boolean; debit: string; credit: string; amount: string };
+export type Statements = {
+  companyId: string; currency: string; official: boolean; review: string; blocks: string[]; notes: string[]; limitations: string[];
+  period: { id: string; startDate: string; endDate: string; closedAt: string | null };
+  profitAndLoss: { revenue: ReportLine[]; revenueTotal: string; expense: ReportLine[]; expenseTotal: string; result: string };
+  position: { assets: ReportLine[]; assetTotal: string; liabilities: ReportLine[]; liabilityTotal: string; equity: ReportLine[]; equityTotal: string;
+    broughtForward: string; periodResult: string; notTransferred: string; otherSideTotal: string; difference: string; tied: boolean };
+  sources: Array<{ sourceType: string; journals: number; debit: string; credit: string }>;
+};
+
+/** Refuses figures for another Company or period, or whose totals do not follow from their lines. */
+export function checkStatements(view: Statements, companyId: string, periodId: string): Statements {
+  const refuse = (): never => { throw new Error('These figures do not belong together. Reload the period.'); };
+  const exact = (amount: string) => typeof amount === 'string' && /^-?(?:0|[1-9]\d{0,39})\.\d{2}$/.test(amount) && amount !== '-0.00' ? BigInt(amount.replace('.', '')) : refuse();
+  if (!view?.period || !companyId || view.companyId !== companyId || !periodId || view.period.id !== periodId || view.currency !== 'THB' || view.official !== false || !/^[0-9a-f]{64}$/.test(view.review)) return refuse();
+  if (![view.blocks, view.notes, view.limitations].every(Array.isArray) || view.blocks.some(code => !Object.hasOwn(blockLabel, code)) || view.notes.some(code => !Object.hasOwn(noteLabel, code))
+      || view.limitations.some(code => !Object.hasOwn(limitationLabel, code)) || !view.limitations.includes('NOT_OFFICIAL')) return refuse();
+  const sum = (lines: ReportLine[], total: string) => Array.isArray(lines) && lines.reduce((all, line) => all + exact(line.amount), 0n) === exact(total) ? exact(total) : refuse();
+  const pl = view.profitAndLoss, at = view.position;
+  const result = sum(pl.revenue, pl.revenueTotal) - sum(pl.expense, pl.expenseTotal), assets = sum(at.assets, at.assetTotal);
+  const other = sum(at.liabilities, at.liabilityTotal) + sum(at.equity, at.equityTotal) + exact(at.notTransferred);
+  if (result !== exact(pl.result) || result !== exact(at.periodResult) || exact(at.broughtForward) + result !== exact(at.notTransferred)
+      || other !== exact(at.otherSideTotal) || assets - other !== exact(at.difference) || at.tied !== (assets === other)) return refuse();
+  return view;
+}
+
+/** The statements exactly as read, for the accountant. A changed or foreign reading is refused. */
+export function statementsCsv(view: Statements, companyId: string, periodId: string, review: string): string {
+  if (view?.review !== review) throw new Error('The figures changed. Reload and check the period before exporting.');
+  checkStatements(view, companyId, periodId);
+  const text = (value: string): string => csvText(value) ?? (() => { throw new Error('These figures do not belong together. Reload the period.'); })();
+  const metadata = [text(companyId), text(periodId), view.period.startDate.slice(0, 10), view.period.endDate.slice(0, 10), view.period.closedAt === null ? 'OPEN' : 'CLOSED', 'THB', review];
+  const lines: string[][] = [['Row', 'Company ID', 'Period ID', 'Start', 'End', 'Status', 'Currency', 'Review SHA-256', 'Section', 'Code', 'Name', 'Account status', 'Debit', 'Credit', 'Amount']];
+  const add = (row: string, section: string, amount: string, name = '') => lines.push([row, ...metadata, section, '', name, '', '', '', amount]);
+  const part = (section: string, rows: ReportLine[], total: string) => {
+    for (const line of rows) lines.push(['ACCOUNT', ...metadata, section, text(line.code), text(line.name), line.isActive ? 'ACTIVE' : 'INACTIVE', line.debit, line.credit, line.amount]);
+    add('TOTAL', section, total);
+  };
+  const pl = view.profitAndLoss, at = view.position;
+  part('REVENUE', pl.revenue, pl.revenueTotal); part('EXPENSE', pl.expense, pl.expenseTotal); add('RESULT', 'PROFIT_AND_LOSS', pl.result, 'Revenue less expense, this period');
+  part('ASSETS', at.assets, at.assetTotal); part('LIABILITIES', at.liabilities, at.liabilityTotal); part('EQUITY', at.equity, at.equityTotal);
+  add('NOT_TRANSFERRED', 'BALANCES', at.broughtForward, 'Revenue less expense, brought forward'); add('NOT_TRANSFERRED', 'BALANCES', at.periodResult, 'Revenue less expense, this period');
+  add('OTHER_SIDE', 'BALANCES', at.otherSideTotal, 'Liabilities, equity and not transferred'); add('DIFFERENCE', 'BALANCES', at.difference, 'Difference from assets');
+  for (const code of view.blocks) add('INCOMPLETE', 'STATUS', '', blockLabel[code]!);
+  for (const code of view.notes) add('FOR_ACCOUNTANT', 'STATUS', '', noteLabel[code]!);
+  for (const code of view.limitations) add('LIMITATION', 'STATUS', '', limitationLabel[code]!);
+  return csvFile(lines);
 }
