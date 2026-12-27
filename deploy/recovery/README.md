@@ -34,7 +34,7 @@ Prerequisites:
 2. verify the intended Production Documents volume is mounted;
 3. use the exact deployed release checkout;
 4. install compatible `pg_dump`, `psql`, `tar`, Node.js and pnpm tooling;
-5. choose an absolute recovery root outside Git and outside `STORAGE_ROOT`.
+5. choose an absolute recovery root outside Git and outside `STORAGE_ROOT` on a filesystem supporting same-directory hard links. A completed readiness marker is published exclusively after verification; if sealing is unsupported, capture fails closed rather than publishing a partial READY set.
 
 Example:
 

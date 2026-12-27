@@ -16,7 +16,7 @@ async function fixture(fn){
   await writeFile(join(storage,'synthetic.txt'),'fixture');
   await writeFile(join(dir,'common.sh'),`RECOVERY_DIR="$FIXTURE_DIR"\nREPO_ROOT="$FIXTURE_DIR"\nRELEASE_COMMIT=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nDATABASE_URL=synthetic\nfail(){ echo "$*" >&2; exit 1; }\nrequire_env(){ :; }\nassert_source_storage_identity(){ :; }\nassert_xp_check_keyless_archive(){ :; }\nprepare_native_postgres_auth(){ native_database_url=synthetic; source_pgpass_file=synthetic; }\ncleanup_native_postgres_auth(){ :; }\numask 077\n`);
   const commands={
-   node:`case "$1" in */path-safety.mjs) printf '%s\\n' "$3";; */manifest.mjs) if [[ "$2" == create ]]; then printf fixture > "$3/manifest.json"; elif [[ "$FAIL_VERIFY" == YES ]]; then exit 1; else test -f "$3/RECOVERY-SET.READY"; fi;; *) :;; esac`,
+   node:`case "$1" in */path-safety.mjs) printf '%s\\n' "$3";; */manifest.mjs) case "$2" in create) printf fixture > "$3/manifest.json";; seal) test -f "$3/manifest.json"; [[ "$FAIL_VERIFY" != YES ]] || exit 1; printf '%s\\n' "$(basename "$3")" > "$3/RECOVERY-SET.READY";; verify) [[ "$FAIL_VERIFY" != YES ]] && test -f "$3/RECOVERY-SET.READY";; *) exit 1;; esac;; *) :;; esac`,
    pg_dump:`if [[ "$1" == --version ]]; then echo 'pg_dump fixture'; else printf synthetic-dump; fi`,
    pg_restore:':',psql:`echo fixture`,date:`case "$*" in *%Y%m%d*) echo 20261202T000000Z;; *) echo 2026-12-02T00:00:00Z;; esac`,
   };
