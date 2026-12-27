@@ -7,6 +7,7 @@ const {Module}=require('@nestjs/common');
 const {NestFactory}=require('@nestjs/core');
 const {PrismaService}=require('./dist/prisma/prisma.service.js');
 const {ProjectAccessService}=require('./dist/projects/project-access.service.js');
+const {storeCoverToday}=require('./dist/authorization/store-cover.js');
 const {ProjectScopeService}=require('./dist/authorization/project-scope.service.js');
 const {AuthorizationService}=require('./dist/authorization/authorization.service.js');
 const {ApAccountingReadService}=require('./dist/accounting/ap-accounting-read.service.js');
@@ -30,7 +31,7 @@ async function fixture(){
   user:{findFirst:async q=>{assert.deepEqual(q.where,{id:'u',companyId:'c',isActive:true});calls.push('employee');return {employee:{id:'emp',companyId:'c',isActive:true}}}},
   project:{findFirst:async q=>{
    calls.push('project');
-   if(q.where.AND){assert.deepEqual(q.where.AND,[{companyId:'c',members:{some:{employeeId:'emp',isActive:true}}},{id:'p'}]);return state.member?{id:'p'}:null;}
+   if(q.where.AND){assert.deepEqual(q.where.AND,[{companyId:'c',members:{some:{employeeId:'emp',isActive:true,OR:[{endDate:null},{endDate:{gte:storeCoverToday()}}]}}},{id:'p'}]);return state.member?{id:'p'}:null;}
    assert.deepEqual(q.where,{id:'p',companyId:'c'});return {id:'p'};
   }},
   supplierInvoice:{findFirst:async q=>{assert.deepEqual(q.where,{id:'inv',companyId:'c',projectId:'p'});calls.push(q.select.approvalInstanceId?'invoice-audit-anchor':'invoice');return {id:'inv',companyId:'c',projectId:'p',supplierId:'s',currencyCode:'THB',state:state.invoiceState,totalAmount:state.amount,updatedAt:new Date(stamp),approvalInstanceId:'approval',createdByUserId:'maker',approvedByUserId:state.invoiceState==='APPROVED'?'checker':null,approvedAt:state.invoiceState==='APPROVED'?new Date(stamp):null,decidedAt:state.invoiceState==='APPROVED'?new Date(stamp):null}}},

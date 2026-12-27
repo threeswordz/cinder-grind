@@ -1,4 +1,5 @@
 import {verifyGlOperationalHistoricalIncrement} from './gl-operational-release-contract.mjs';
+import {verifyProjectAccessHistoricalIncrement} from './project-access-release-contract.mjs';
 import {verifyAllowanceHistoricalIncrement} from './hr-allowance-historical.mjs';
 import {verifyXpBillingHistoricalIncrement} from './xp-billing-historical.mjs';
 import {verifySuccessorHistoricalIncrement} from './successor-release-preflight.mjs';
@@ -60,6 +61,7 @@ async function snapshot(before) {
   const xpBilling=await verifyXpBillingHistoricalIncrement(prisma,before,process.env.XP_BILLING_SCHEMA_UPGRADE==='YES');
   const allowance=await verifyAllowanceHistoricalIncrement(prisma,before,process.env.HR_ALLOWANCE_SCHEMA_UPGRADE==='YES');
   await verifyGlOperationalHistoricalIncrement(prisma,before,process.env.GL_OPERATIONAL_UPGRADE==='YES');
+  await verifyProjectAccessHistoricalIncrement(prisma,before,process.env.PROJECT_ACCESS_UPGRADE==='YES');
   const tables = await prisma.$queryRawUnsafe(`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations' ORDER BY tablename`);
   const hashes = {};
   const identities=mode==='verify'&&successors.pur12?await verifiedPur12HistoricalColumns(prisma):{};
