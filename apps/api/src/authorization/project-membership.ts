@@ -12,6 +12,14 @@ export const currentMembershipWhere = (today: Date = storeCoverToday()) => ({
   OR: [{ endDate: null }, { endDate: { gte: today } }],
 }) satisfies Prisma.ProjectMemberWhereInput;
 
+/** Someone who was on the Project team and has left it. Never having been on it is different. */
+export const leftProjectWhere = (projectId: string, today: Date = storeCoverToday()) => ({
+  AND: [
+    { projectMembers: { some: { projectId } } },
+    { projectMembers: { none: { projectId, ...currentMembershipWhere(today) } } },
+  ],
+}) satisfies Prisma.EmployeeWhereInput;
+
 export const membershipHasEnded = (
   endDate: Date | null, today: Date = storeCoverToday(),
 ): boolean => endDate !== null && endDate < today;

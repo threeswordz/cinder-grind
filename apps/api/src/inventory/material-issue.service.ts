@@ -16,6 +16,7 @@ import { APPROVAL_STATE, ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
+import { leftProjectWhere } from '../authorization/project-membership';
 import { ProjectAccessService } from '../projects/project-access.service';
 import {
   InventoryQuantityService,
@@ -779,6 +780,15 @@ export class MaterialIssueService {
       });
       if (!employee) {
         throw new UnprocessableEntityException({ code: 'MATERIAL_ISSUE_EMPLOYEE_INVALID' });
+      }
+      // They could no longer acknowledge what they received. The database checks this too.
+      if (await db.employee.findFirst({
+        where: { id: issuedToEmployeeId, ...leftProjectWhere(projectId) }, select: { id: true },
+      })) {
+        throw new UnprocessableEntityException({
+          code: 'MATERIAL_ISSUE_RECIPIENT_LEFT_PROJECT',
+          detail: 'This person has left the Project team. Choose a current recipient.',
+        });
       }
     }
   }

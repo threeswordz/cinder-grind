@@ -1,15 +1,16 @@
 // Exact Project Team last-day guard layer (#561): one forward migration that adds
-// a date condition to 19 existing functions. No table, column, row, permission or
+// a date condition to 21 existing functions. No table, column, row, permission or
 // grant change. Source and historical proof only; it authorizes no Production use.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync,readdirSync} from 'node:fs';
 export const projectAccessMigrationPins=Object.freeze({
- '20261226130000_project_access_last_day':'8f4b8442bbdcdcb4ee6b7ff86d055ca4b604a26c',
+ '20261226130000_project_access_last_day':'2dd61805cdd520d0fe57c4e2ebd106946b129dd4',
 });
 export const projectAccessRoutines=Object.freeze([
  'gl_operational_private.assert_actor(uuid,uuid,uuid,uuid,text,text,text[])',
  'public.client_billing_issuance_guard()',
+ 'public.enforce_material_issue_scope()',
  'public.erp_client_invoice_approval_action_guard()',
  'public.erp_cost_forecast_actor_authorized(uuid,uuid,uuid,uuid,uuid)',
  'public.erp_cost_forecast_manage_authorized(uuid,uuid,uuid)',
@@ -26,12 +27,13 @@ export const projectAccessRoutines=Object.freeze([
  'public.erp_transfer_assignment_guard()',
  'public.erp_transfer_project_actor(uuid,uuid,uuid,text)',
  'public.erp_transfer_receiver(uuid,uuid,uuid)',
+ 'public.protect_material_issue_history()',
  'public.xp_check_origin_record(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[])',
 ]);
 const names=Object.keys(projectAccessMigrationPins);
 const pathOf=name=>'apps/api/prisma/migrations/'+name+'/migration.sql';
 const blob=input=>{const bytes=Buffer.from(input);return createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');};
-const dated="end_date >= (now() AT TIME ZONE 'Asia/Bangkok')::date";
+const dated="end_date >= (clock_timestamp() AT TIME ZONE 'Asia/Bangkok')::date";
 
 export function verifyProjectAccessMigrationSource(migrationNames,read=readFileSync){
  const present=migrationNames.filter(name=>Object.hasOwn(projectAccessMigrationPins,name));
@@ -51,7 +53,7 @@ export function admittedProjectAccessChanges(changes){
 }
 export const requiresProjectAccessLayer=delta=>names.some(name=>delta.includes(pathOf(name)));
 
-/** All 19 guards read the last day after an approved upgrade; none does before it or after a rollback. */
+/** All 21 guards read the last day after an approved upgrade; none does before it or after a rollback. */
 export async function verifyProjectAccessHistoricalIncrement(db,before,approved){
  const expected=approved&&before!==undefined;
  assert.ok(!before?.migrations?.some(row=>names.includes(row.migration_name)),'Already-installed Project access predecessor needs a dedicated upgrade contract');

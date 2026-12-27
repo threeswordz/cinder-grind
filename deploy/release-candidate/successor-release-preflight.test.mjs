@@ -1127,7 +1127,7 @@ const successorReviewBlobs = {
   'apps/web/src/projects/store-cover-policy.ts': 'fb6c9068066706d591137b4b3bf2674a2ff10664',
   'apps/web/src/role-ui/store-cover-policy.test.mjs': 'f2c8661ed3750f63f260b522a593bfef24315c15',
   'apps/api/src/projects/store-cover-duties.integration.spec.ts': '57a29644856208686294e0288fe611ba336cbe7d',
-  'apps/api/src/authorization/project-membership.ts': '04fc64b8b9dcb48ecb27b323bb38f05c5010f1c5',
+  'apps/api/src/authorization/project-membership.ts': '25a6ef0d98f158e12dce22574725a3942a290a55',
   'apps/api/src/inventory/material-request.service.ts': 'c25821ee7a6e04b08699f447c61e214b4088e4e6',
   'apps/api/src/inventory/movement-correction.service.ts': 'fc33607108eec22a105132172fbca8f25d63f261',
   'apps/api/src/inventory/transfer-custody.integration.spec.ts': '8ff081b246636f52e039edac34db7123cdb8312e',
@@ -1142,10 +1142,10 @@ const successorReviewBlobs = {
   'deploy/uat/acc-expansion-r14-approval-action-service.test.mjs': 'c0236b34828fa6e549e3fbc6f8fbe497f25ca0bf',
   'deploy/uat/role-r11-count-schedule-service.test.mjs': 'ae5fe7393126715a9e2c6278b2734154ca77a2ca',
   'apps/api/src/administration/identity-admin.service.ts': 'f6048745964c868e100f3a54302776823d4579c5',
-  'apps/api/prisma/migrations/20261226130000_project_access_last_day/migration.sql': '8f4b8442bbdcdcb4ee6b7ff86d055ca4b604a26c',
-  'apps/api/src/projects/project-membership-guards.integration.spec.ts': 'd461cc0c85bc071f06103c448e53453f461731d4',
-  'deploy/release-candidate/project-access-release-contract.mjs': '8c6d2d3b73110a85fcb386ab725926eb44cbbad7',
-  'deploy/release-candidate/project-access-release-contract.test.mjs': 'b62bb929e934b719fd83f23d0b08d55d2f4aefbe',
+  'apps/api/prisma/migrations/20261226130000_project_access_last_day/migration.sql': '2dd61805cdd520d0fe57c4e2ebd106946b129dd4',
+  'apps/api/src/projects/project-membership-guards.integration.spec.ts': '9ba8546e6223ad1a5b2e2869da58c50df2e70790',
+  'deploy/release-candidate/project-access-release-contract.mjs': 'c218c31dd9be1be10f337ae4289a1ff471720884',
+  'deploy/release-candidate/project-access-release-contract.test.mjs': '872f0bf546a220fb0ba1133cb823ea8bcf55fae6',
   'apps/api/src/hr/hr.service.ts': 'b0f191c1e5cc6013b74d49026b5d26303c7daa9d',
   // DATA-02 exact BOQ intake and staged-plan corrections (#556).
   'deploy/uat/data-master-intake.mjs': '4d880a4ace2dc2f4ec373914541285e1392a6911',
@@ -1153,6 +1153,8 @@ const successorReviewBlobs = {
   'deploy/uat/data-master-staged-plan.test.mjs': '56ad7c4fa2587cb8cf625d6ff76263c0e32e92fc',
   // Store cover review corrections.
   'apps/api/src/projects/projects.controller.ts': '15bd46cbe9ccd91920e2e51d2355fc9cf8ad533c',
+  // Project Team last-day review corrections.
+  'apps/api/src/inventory/material-issue.service.ts': '38c36b2ef5fa10c291598dec50fd3d1236a90ac5',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

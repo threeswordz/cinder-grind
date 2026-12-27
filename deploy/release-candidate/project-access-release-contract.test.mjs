@@ -17,6 +17,7 @@ test('the migration names every pinned guard once and changes only functions',()
  const sql=readFileSync(path,'utf8');
  for(const routine of projectAccessRoutines)assert.equal(sql.split("('"+routine+"', '").length,2,routine);
  assert.equal(sql.match(/', '[0-9a-f]{32}',/g).length,projectAccessRoutines.length);
+ assert.doesNotMatch(sql,/\bnow\(\)|CURRENT_(?:DATE|TIMESTAMP)/i,'the start of a transaction must not decide access');
  assert.doesNotMatch(sql,/^\s*(?:GRANT|REVOKE|ALTER|DROP|INSERT|UPDATE|DELETE|CREATE)\b/mi);
 });
 const fake=(change={})=>{
