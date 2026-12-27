@@ -8,7 +8,7 @@ import { person, stepConflict as conflict, stepDenied as denied, stepMissing as 
 import { chequeInvalid as invalid } from '../finance/payment-cheque-contract';
 import { PayrollBankTransfers } from '../payroll/payroll-bank-transfers';
 import { PrismaService } from '../prisma/prisma.service';
-import { holdReason, LEDGER_SOURCE, movementKey, ruleFor, sheetDigest, SHEET_LIMIT, sourceEventKey, type Decision, type LedgerKind, type Movement, type RuleInput, type SheetInput } from './ledger-entry-contract';
+import { debtSide, holdReason, LEDGER_SOURCE, movementKey, ruleFor, sheetDigest, SHEET_LIMIT, sourceEventKey, type Decision, type LedgerKind, type Movement, type RuleInput, type SheetInput } from './ledger-entry-contract';
 
 type Auth = StepContext['auth'];
 // The ledger covers the whole Company, so a partial Project view cannot prepare it.
@@ -43,6 +43,8 @@ export class LedgerEntryService {
         return same ? this.rule(tx, companyId, input.id) : conflict('IDEMPOTENCY_KEY_REUSED', 'This rule was already sent with different details.');
       }
       if (await tx.glAccount.count({ where: { companyId, isActive: true, id: { in: [input.debitAccountId, input.creditAccountId] } } }) !== 2) invalid('debitAccountId', 'Choose active accounts of this company.');
+      const debt = debtSide(input.kind);
+      if (debt && !await tx.glAccount.count({ where: { companyId, id: input[debt], accountType: 'LIABILITY' } })) invalid(debt, 'Borrowed money is a debt, so choose a liability account here. It is never income.');
       await this.openDates(tx, companyId, input.kind, input.effectiveFrom);
       await tx.ledgerEntryRule.create({ data: { ...input, companyId, preparedByUserId: auth.userId } });
       const row = await this.rule(tx, companyId, input.id);

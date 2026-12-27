@@ -5,7 +5,7 @@ import {canDecide,canPrepare,emptyRule,movementLabel,refusedIds,ruleBody,statusC
 const all=['accounting.entry.view','projects.access_all','accounting.entry.prepare','accounting.entry.approve'],me={id:'u1',permissions:all},row=(id,state='PREPARED')=>({state,preparedBy:{id}});
 test('every server kind of movement has a plain name and no other kind is listed',()=>{
  const source=readFileSync(new URL('../../../api/src/accounting/ledger-entry-contract.ts',import.meta.url),'utf8'),kinds=source.slice(source.indexOf('ledgerKinds = ['),source.indexOf('] as const')).match(/'[A-Z_]+'/g).map(k=>k.slice(1,-1));
- assert.equal(kinds.length,33);assert.deepEqual(Object.keys(movementLabel).sort(),[...kinds].sort());
+ assert.equal(kinds.length,42);assert.deepEqual(Object.keys(movementLabel).sort(),[...kinds].sort());
 });
 test('a different person with every right decides; the preparer only waits',()=>{
  assert.equal(canDecide(me,row('u2')),true);assert.equal(canDecide(me,row('u1')),false);assert.equal(waitsForOther(me,row('u1')),true);assert.equal(canDecide(me,row('u2','POSTED')),false);

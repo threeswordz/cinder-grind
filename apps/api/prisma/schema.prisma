@@ -302,6 +302,11 @@ model User {
   preparedOtherIncomes OtherIncome[] @relation("OtherIncomePreparer")
   approvedOtherIncomes OtherIncome[] @relation("OtherIncomeApprover")
   otherIncomeEvents OtherIncomeEvent[] @relation("OtherIncomeActor")
+  preparedBorrowings CompanyBorrowing[] @relation("BorrowingPreparer")
+  approvedBorrowings CompanyBorrowing[] @relation("BorrowingApprover")
+  recordedBorrowingReceipts BorrowingReceipt[] @relation("BorrowingReceiptRecorder")
+  decidedBorrowingReceipts BorrowingReceipt[] @relation("BorrowingReceiptDecider")
+  borrowingEvents BorrowingEvent[] @relation("BorrowingActor")
   preparedPaymentPlans PaymentPlan[] @relation("PlanPreparer")
   confirmedPaymentPlans PaymentPlan[] @relation("PlanConfirmer")
   recordedPaymentPlans PaymentPlan[] @relation("PlanRecorder")
@@ -1301,6 +1306,7 @@ model Document {
   links        DocumentLink[]
   hrDocumentAttachment HrDocumentAttachment?
   pettyCashFile PettyCashFile?
+  borrowingFile BorrowingFile?
 
   @@unique([companyId, id])
   @@index([companyId, isActive, uploadedAt])
@@ -3523,6 +3529,7 @@ model BankStatementLine {
   matches BankStatementMatch[]
   reimbursements BankStatementReimbursement[]
   otherIncomes BankStatementIncome[]
+  borrowings BankStatementBorrowing[]
   salaries BankStatementSalary[]
   cash BankStatementCash[]
   latePayments BankLatePayment[]
@@ -3569,6 +3576,106 @@ model BankStatementSalary {
 }
 
 // Cash drawn for the main fund, or surplus cash paid into the bank.
+// ACC15.1: money the Company borrows. It belongs to no Project, and the principal is a debt, never income.
+model CompanyBorrowing {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  lenderKind String @map("lender_kind") @db.VarChar(10)
+  lenderName String @map("lender_name") @db.VarChar(200)
+  lenderTaxId String? @map("lender_tax_id") @db.VarChar(20)
+  lenderAddress String? @map("lender_address") @db.VarChar(500)
+  agreementReference String @map("agreement_reference") @db.VarChar(100)
+  agreedOn DateTime @map("agreed_on") @db.Date
+  purpose String @db.Text
+  principal Decimal @db.Decimal(18, 2)
+  // The words of the agreement. Nothing calculates interest from them. Null means interest-free.
+  interestTerms String? @map("interest_terms") @db.Text
+  state String @default("SUBMITTED") @db.VarChar(20)
+  version Int @default(1)
+  preparedByUserId String @map("prepared_by_user_id") @db.Uuid
+  approvedByUserId String? @map("approved_by_user_id") @db.Uuid
+  agreementChecksum String @map("agreement_checksum") @db.VarChar(64)
+  closeReason String? @map("close_reason") @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  preparedBy User @relation("BorrowingPreparer", fields: [companyId, preparedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy User? @relation("BorrowingApprover", fields: [companyId, approvedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  receipts BorrowingReceipt[]
+  events BorrowingEvent[]
+  @@unique([companyId, id])
+  @@index([companyId, state])
+  @@map("company_borrowings")
+}
+
+// One payment from the lender. Someone else confirms it before it counts.
+model BorrowingReceipt {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  borrowingId String @map("borrowing_id") @db.Uuid
+  amount Decimal @db.Decimal(18, 2)
+  method String @db.VarChar(10)
+  receivedOn DateTime @map("received_on") @db.Date
+  reference String? @db.VarChar(200)
+  proofChecksum String @map("proof_checksum") @db.VarChar(64)
+  state String @default("RECORDED") @db.VarChar(20)
+  recordedByUserId String @map("recorded_by_user_id") @db.Uuid
+  decidedByUserId String? @map("decided_by_user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  borrowing CompanyBorrowing @relation(fields: [companyId, borrowingId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy User @relation("BorrowingReceiptRecorder", fields: [companyId, recordedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy User? @relation("BorrowingReceiptDecider", fields: [companyId, decidedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  events BorrowingEvent[]
+  bankMatch BankStatementBorrowing?
+  @@unique([companyId, borrowingId, id])
+  @@unique([companyId, id])
+  @@map("borrowing_receipts")
+}
+
+model BorrowingEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  borrowingId String @map("borrowing_id") @db.Uuid
+  receiptId String? @map("receipt_id") @db.Uuid
+  version Int
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  receiptState String? @map("receipt_state") @db.VarChar(20)
+  note String? @db.Text
+  evidence Json
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  borrowing CompanyBorrowing @relation(fields: [companyId, borrowingId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  receipt BorrowingReceipt? @relation(fields: [companyId, borrowingId, receiptId], references: [companyId, borrowingId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("BorrowingActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, actorUserId, requestKey])
+  @@unique([borrowingId, version])
+  @@map("borrowing_events")
+}
+
+// Papers seen only by people with the borrowing right. They are in no Project's files.
+model BorrowingFile {
+  documentId String @id @map("document_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  document Document @relation(fields: [companyId, documentId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, documentId])
+  @@map("borrowing_files")
+}
+
+model BankStatementBorrowing {
+  receiptId String @id @map("receipt_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  receipt BorrowingReceipt @relation(fields: [companyId, receiptId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_statement_borrowings_line_fkey")
+  @@unique([companyId, receiptId])
+  @@index([reconciliationId, lineNumber])
+  @@map("bank_statement_borrowings")
+}
+
 model BankStatementIncome {
   eventId String @id @map("event_id") @db.Uuid
   companyId String @map("company_id") @db.Uuid

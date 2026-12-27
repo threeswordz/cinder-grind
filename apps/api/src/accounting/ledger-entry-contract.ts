@@ -9,7 +9,8 @@ import { chequeInvalid as invalid } from '../finance/payment-cheque-contract';
 export const ledgerKinds = ['PETTY_CASH_DRAWN', 'PETTY_CASH_BANKED', 'PETTY_CASH_SUPPLIED', 'PETTY_CASH_RETURNED', 'PETTY_CASH_EXPENSE', 'REIMBURSEMENT_TRANSFER', 'REIMBURSEMENT_CASH',
   'REIMBURSEMENT_FAILED', 'DEPOSIT_PAID', 'DEPOSIT_DEDUCTED', 'DEPOSIT_REFUNDED', 'SUBCONTRACTOR_PAID', 'SALARY_PAID',
   'INCOME_SCRAP_BANK', 'INCOME_SCRAP_CASH', 'INCOME_SCRAP_TAX', 'INCOME_SCRAP_BANK_BACK', 'INCOME_SCRAP_TAX_BACK', 'INCOME_RENTAL_BANK', 'INCOME_RENTAL_CASH', 'INCOME_RENTAL_TAX', 'INCOME_RENTAL_BANK_BACK', 'INCOME_RENTAL_TAX_BACK',
-  'INCOME_ASSET_BANK', 'INCOME_ASSET_CASH', 'INCOME_ASSET_TAX', 'INCOME_ASSET_BANK_BACK', 'INCOME_ASSET_TAX_BACK', 'INCOME_SERVICE_BANK', 'INCOME_SERVICE_CASH', 'INCOME_SERVICE_TAX', 'INCOME_SERVICE_BANK_BACK', 'INCOME_SERVICE_TAX_BACK'] as const;
+  'INCOME_ASSET_BANK', 'INCOME_ASSET_CASH', 'INCOME_ASSET_TAX', 'INCOME_ASSET_BANK_BACK', 'INCOME_ASSET_TAX_BACK', 'INCOME_SERVICE_BANK', 'INCOME_SERVICE_CASH', 'INCOME_SERVICE_TAX', 'INCOME_SERVICE_BANK_BACK', 'INCOME_SERVICE_TAX_BACK',
+  'BORROWING_DIRECTOR_BANK', 'BORROWING_DIRECTOR_CASH', 'BORROWING_DIRECTOR_BANK_BACK', 'BORROWING_LENDER_BANK', 'BORROWING_LENDER_CASH', 'BORROWING_LENDER_BANK_BACK', 'BORROWING_PERSON_BANK', 'BORROWING_PERSON_CASH', 'BORROWING_PERSON_BANK_BACK'] as const;
 export type LedgerKind = (typeof ledgerKinds)[number];
 export const LEDGER_SOURCE = 'FINANCE_ENTRY';
 /** One sheet stays small enough to read and to post in one transaction. */
@@ -17,6 +18,8 @@ export const SHEET_LIMIT = 200;
 
 export type Movement = Readonly<{ kind: LedgerKind; sourceId: string; occurredOn: Date; amount: Prisma.Decimal; projectId: string | null; detail: string }>;
 export type Rule = Readonly<{ id: string; kind: string; effectiveFrom: Date; debitAccount: { isActive: boolean }; creditAccount: { isActive: boolean } }>;
+/** Borrowed money is a debt, so its rule must use a debt account on that side (Owner, ACC15.1). */
+export const debtSide = (kind: string) => !kind.startsWith('BORROWING_') ? null : kind.endsWith('_BACK') ? 'debitAccountId' : 'creditAccountId';
 export type Hold = 'PERIOD_CLOSED' | 'NO_RULE' | 'ACCOUNT_INACTIVE';
 
 export const movementKey = (m: Pick<Movement, 'kind' | 'sourceId'>) => m.kind + ':' + m.sourceId;
