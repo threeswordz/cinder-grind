@@ -61,3 +61,61 @@ export function monthAfter(periods: ReadonlyArray<{ endDate: string }>): string 
   const last = periods.map(row => row.endDate.slice(0, 10)).sort().at(-1); if (!last) return '';
   const next = new Date(Date.parse(last) + 86_400_000).toISOString(); return next.slice(8, 10) === '01' ? next.slice(0, 7) : '';
 }
+
+type ExportReview = {
+  period: { id: string; startDate: string; endDate: string; closedAt: string | null };
+  balance: { rows: Array<{ accountId: string; code: string; name: string; accountType: string; isActive: boolean; opening: string; debit: string; credit: string; closing: string }>; totalDebit: string; totalCredit: string; balanced: boolean };
+  blocks: string[]; notes: string[]; review: string;
+};
+
+/** A printable operational report, not a posting, statutory return or accountant import format.
+ * Numeric fields stay exact decimal strings; text fields cannot become spreadsheet formulas.
+ */
+export function trialBalanceCsv(view: ExportReview, periodId: string, review: string): string {
+  const invalid = (): never => { throw new Error('The trial balance contains inconsistent or unsupported evidence. Reload the period.'); };
+  if (!view?.period || !periodId || view.period.id !== periodId || !/^[0-9a-f]{64}$/.test(review) || view.review !== review) {
+    throw new Error('The trial balance changed. Reload and check the period before exporting.');
+  }
+  const exact = (amount: string): bigint => {
+    if (typeof amount !== 'string' || !/^-?(?:0|[1-9]\d{0,39})\.\d{2}$/.test(amount) || amount === '-0.00') return invalid();
+    return BigInt(amount.replace('.', ''));
+  };
+  const decimal = (amount: bigint) => {
+    const digits = (amount < 0n ? -amount : amount).toString().padStart(3, '0');
+    return (amount < 0n ? '-' : '') + digits.slice(0, -2) + '.' + digits.slice(-2);
+  };
+  const day = (value: string): string => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T00:00:00(?:\.000)?Z)?$/.test(value)) return invalid();
+    const date = new Date(value);
+    if (!Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== value.slice(0, 10)) return invalid();
+    return value.slice(0, 10);
+  };
+  const from = day(view.period.startDate), to = day(view.period.endDate);
+  if (from > to || (view.period.closedAt !== null && (typeof view.period.closedAt !== 'string' || !Number.isFinite(Date.parse(view.period.closedAt))))) return invalid();
+  if (!Array.isArray(view.balance?.rows) || !Array.isArray(view.blocks) || !Array.isArray(view.notes)
+      || view.blocks.some(code => !Object.hasOwn(blockLabel, code)) || view.notes.some(code => !Object.hasOwn(noteLabel, code))) return invalid();
+  const text = (value: string): string => {
+    if (typeof value !== 'string' || !value.trim() || value.includes('\0')) return invalid();
+    return /^[\s\u0000-\u001f\u007f-\u009f]*[=+\-@＝＋－＠]/u.test(value) || /^[\t\r\n]/.test(value) ? "'" + value : value;
+  };
+  const quote = (value: string) => '"' + value.replaceAll('"', '""') + '"';
+  const metadata = [text(periodId), from, to, view.period.closedAt === null ? 'OPEN' : 'CLOSED', 'THB', review];
+  const headings = ['Row', 'Period ID', 'Start', 'End', 'Status', 'Currency', 'Review SHA-256', 'Account ID', 'Code', 'Name', 'Type', 'Account status', 'Opening', 'Debit', 'Credit', 'Closing', 'Balance check', 'Close blocks', 'Close notes'];
+  const lines: string[][] = [headings], ids = new Set<string>(), codes = new Set<string>();
+  let opening = 0n, debit = 0n, credit = 0n, closing = 0n;
+  for (const row of view.balance.rows) {
+    if (!row || ids.has(row.accountId) || codes.has(row.code) || typeof row.isActive !== 'boolean' || !Object.hasOwn(typeLabel, row.accountType)) return invalid();
+    ids.add(row.accountId); codes.add(row.code);
+    const o = exact(row.opening), d = exact(row.debit), c = exact(row.credit), end = exact(row.closing);
+    if (d < 0n || c < 0n || o + d - c !== end) return invalid();
+    opening += o; debit += d; credit += c; closing += end;
+    lines.push(['ACCOUNT', ...metadata, text(row.accountId), text(row.code), text(row.name), row.accountType, row.isActive ? 'ACTIVE' : 'INACTIVE',
+      row.opening, row.debit, row.credit, row.closing, '', '', '']);
+  }
+  const balanced = opening === 0n && debit === credit;
+  if (debit !== exact(view.balance.totalDebit) || credit !== exact(view.balance.totalCredit) || balanced !== view.balance.balanced
+      || view.blocks.includes('NOT_BALANCED') !== !balanced) return invalid();
+  lines.push(['TOTAL', ...metadata, '', '', '', '', '', decimal(opening), decimal(debit), decimal(credit), decimal(closing),
+    balanced ? 'BALANCED' : 'UNBALANCED', view.blocks.join(';'), view.notes.join(';')]);
+  return '\uFEFF' + lines.map(line => line.map(quote).join(',')).join('\r\n') + '\r\n';
+}

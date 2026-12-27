@@ -26,3 +26,45 @@ test('a different person with every right decides',()=>{
  const all=['accounting.entry.view','projects.access_all','accounting.books.prepare','accounting.books.approve'],me={id:'u1',permissions:all},row=(id,state='PREPARED')=>({state,preparedBy:{id}});
  assert.equal(canDecideBooks(me,row('u2')),true);assert.equal(canDecideBooks(me,row('u1')),false);assert.equal(canDecideBooks(me,row('u2','APPROVED')),false);assert.equal(canPrepareBooks({...me,permissions:all.slice(0,2)}),false);assert.equal(canDecideBooks({...me,permissions:all.filter(p=>p!=='projects.access_all')},row('u2')),false);
 });
+
+const trial = () => ({
+  period: {id:'period-a',startDate:'2026-01-01T00:00:00.000Z',endDate:'2026-01-31T00:00:00.000Z',closedAt:null},
+  balance: {rows:[
+    {accountId:'asset-a',code:'0100',name:'เงินสด, "หลัก"',accountType:'ASSET',isActive:true,opening:'100.00',debit:'90071992547409.93',credit:'0.00',closing:'90071992547509.93'},
+    {accountId:'equity-b',code:'0200',name:'  =HYPERLINK("x")',accountType:'EQUITY',isActive:false,opening:'-100.00',debit:'0.00',credit:'90071992547409.93',closing:'-90071992547509.93'}
+  ],totalDebit:'90071992547409.93',totalCredit:'90071992547409.93',balanced:true},
+  blocks:['PERIOD_NOT_OVER'],notes:['NO_BANK_MONTH_CHECKED'],review:'a'.repeat(64)
+});
+const exportTrial = async (source, period='period-a', pin='a'.repeat(64)) => (await import('../accounting/ledger-book-policy.ts')).trialBalanceCsv(source, period, pin);
+test('trial balance export includes exact satang, inactive accounts, period, review and control totals; text cannot execute formulas',async()=>{
+  const csv=await exportTrial(trial());
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.match(csv,/"2026-01-01","2026-01-31","OPEN","THB"/);
+  assert.match(csv,/"0100","เงินสด, ""หลัก""","ASSET","ACTIVE"/);
+  assert.match(csv,/"0200","'  =HYPERLINK\(""x""\)","EQUITY","INACTIVE"/);
+  assert.match(csv,/"-100.00","0.00","90071992547409.93","-90071992547509.93"/);
+  assert.match(csv,/"TOTAL"/);
+  assert.match(csv,/"PERIOD_NOT_OVER","NO_BANK_MONTH_CHECKED"/);
+  assert.ok(csv.includes('a'.repeat(64)));
+  assert.equal(csv.split('\r\n').length,5);
+});
+test('trial balance export refuses stale or foreign periods and invalid accounting evidence',async()=>{
+  for(const [mutate,period,pin] of [
+    [()=>{},'period-b','a'.repeat(64)],
+    [()=>{},'period-a','b'.repeat(64)],
+    [x=>x.balance.rows.push({...x.balance.rows[0]})],
+    [x=>x.balance.rows[0].closing='90071992547509.94'],
+    [x=>x.balance.rows[0].debit='=1+2'],
+    [x=>x.balance.rows[0].debit='-1.00'],
+    [x=>x.balance.totalCredit='0.00'],
+    [x=>x.balance.balanced=false],
+    [x=>x.period.startDate='2026-02-01T00:00:00Z'],
+    [x=>x.balance.rows[0].isActive='false'],
+    [x=>x.blocks=['UNRECOGNIZED']]
+  ]) {const data=trial();mutate(data);await assert.rejects(exportTrial(data,period,pin),/trial balance|changed/i);}
+});
+test('trial balance export preserves genuine imbalances and marks closed status without claiming approval',async()=>{
+  const src=trial();src.balance.rows[1].opening='-99.99';src.balance.rows[1].closing='-90071992547509.92';src.balance.balanced=false;src.blocks=['NOT_BALANCED'];
+  assert.match(await exportTrial(src),/"UNBALANCED"/);
+  const closed=trial();closed.period.closedAt='2026-02-01T12:00:00.000Z';assert.match(await exportTrial(closed),/"CLOSED"/);
+});

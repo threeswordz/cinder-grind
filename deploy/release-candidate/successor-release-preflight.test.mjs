@@ -832,6 +832,8 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
+  'apps/api/src/accounting/ledger-book-close-review.test.mjs': '85f285d3e7c5d0a4a918e6bf535d11634dbd0459',
+  'apps/api/src/accounting/ledger-book-close-review.ts': '9a1b0745c5147588fff28fcd463e91792c85e0ae',
   // HR-01 registration/directory usability and role home shortcuts (#414).
   'apps/web/src/hr/HrCreateEmployee.tsx': '0bcd3e913d799062fca351114d397e2d96d7867b',
   'apps/web/src/hr/HrEmploymentRevision.tsx': '9c18e5c4dc9e73dcc57cfdaf110e3973c5555e5e',
@@ -854,7 +856,7 @@ const successorReviewBlobs = {
   'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
   'apps/web/src/accounting/acc08-close-source-r11.test.mjs': '0754bcbb93ba75f37466ad921c89fc73738818cb',
   '.github/workflows/validate.yml': '4d5d6f02d86f19f9145569018ad36504e9a586bd',
-  'apps/api/package.json': '2e8d09a970a1b212d3939da8640fe41965267275',
+  'apps/api/package.json': '143747f46d8a1b4371bcbbec368dbcf2d75acf4e',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
   'apps/api/prisma/schema.prisma': '71e1f3c6c93d0a2e1f43e901f08fcb3af8c0e372',
   'apps/api/src/accounting/acc01-http.integration.spec.ts': 'f7e4388f6eff1c7f84c57a70344fc6bd4dacfe89',
@@ -1257,11 +1259,11 @@ const successorReviewBlobs = {
   'apps/api/src/accounting/ledger-book-contract.test.mjs': '2f1badadb7c4d173579531f399a8220e4d6d3865',
   'apps/api/src/accounting/ledger-book-contract.ts': 'cd45cc45a2596b7ce1f0a146afded5f962245ef9',
   'apps/api/src/accounting/ledger-book.controller.ts': '5f8276ae830faca1ce68122fdf1a988c08946624',
-  'apps/api/src/accounting/ledger-book.integration.spec.ts': 'bd670376a52dace9892123b7431054245bc79c24',
-  'apps/api/src/accounting/ledger-book.service.ts': '241da00a7bdc9e40e456ab4af89bf064c23b4ee4',
-  'apps/web/src/accounting/LedgerBookWorkspace.tsx': 'dd4c19cbe7402757ee9c970ae1c64e49eadcb41c',
-  'apps/web/src/accounting/ledger-book-policy.ts': 'c0df4450fb4fb090403fb5a7dd0c19a7a039e60b',
-  'apps/web/src/role-ui/ledger-book-policy.test.mjs': '02461becc3e6a37ad586daf4947a59842b822e50',
+  'apps/api/src/accounting/ledger-book.integration.spec.ts': 'd99d40327aed302ac1715b24f7e3d0270d174915',
+  'apps/api/src/accounting/ledger-book.service.ts': '7221f3c160b156f6c56a02aaefe9566ec2426c80',
+  'apps/web/src/accounting/LedgerBookWorkspace.tsx': '3a1db4f8269cb181638e726a0d625258084a5d20',
+  'apps/web/src/accounting/ledger-book-policy.ts': '30d2e8060155a6a6c10b15c875870c3b6be4b686',
+  'apps/web/src/role-ui/ledger-book-policy.test.mjs': '9dbd1b8fffb86042e8a4d5c624191c0184f204a0',
   'apps/api/prisma/migrations/20261226190000_hr_deadlines/migration.sql': '1d0b836f67652c20a501f8f40cb88d7ca1d41b6b',
   'apps/api/src/hr-requests/hr-deadline-contract.test.mjs': 'aab49bb198b9365b314499a34ee6c5a26eaea275',
   'apps/api/src/hr-requests/hr-deadline-contract.ts': '8591bd699f71ce15cab40dca2a6e5ea93ac2cf43',

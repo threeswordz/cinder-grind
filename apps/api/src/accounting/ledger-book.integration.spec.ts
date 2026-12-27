@@ -85,6 +85,20 @@ test('ACC-01/ACC-08 accounts, periods, opening balances and month close need two
     const later = await call('/periods/' + february.id, reader); assert.deepEqual(later.blocks, ['EARLIER_PERIOD_OPEN']); await ask('CLOSE', { periodId: february.id, review: later.review }, clerk, 'LEDGER_CLOSE_BLOCKED');
     page = await call('/periods/' + january.id, reader); assert.deepEqual([page.blocks, page.notes], [[], ['NO_BANK_MONTH_CHECKED']]); await ask('CLOSE', { periodId: january.id, review: 'b'.repeat(64) }, clerk, 'LEDGER_CLOSE_STALE');
     await ask('CLOSE', { periodId: january.id, review: page.review });
+    // The capital account remains in the displayed balance after deactivation
+    // because it has a nonzero opening. Totals/IDs alone therefore cannot pin
+    // what the checker reviewed. The request must still be pending after refusal.
+    const beforeStatus = page;
+    await ask('ACCOUNTS', { add: [], stop: [id('3000')], resume: [] });
+    await decideKind('ACCOUNTS', { accept: true });
+    const inactive = await call('/periods/' + january.id, reader);
+    assert.deepEqual(figures(inactive), figures(beforeStatus));
+    assert.equal(inactive.balance.rows.find((r: any) => r.code === '3000').isActive, false);
+    assert.notEqual(inactive.review, beforeStatus.review);
+    await decideKind('CLOSE', { accept: true }, 'LEDGER_CLOSE_STALE');
+    assert.equal((await db.glPeriod.findUniqueOrThrow({ where: { id: january.id } })).closedAt, null);
+    await ask('ACCOUNTS', { add: [], stop: [], resume: [id('3000')] });
+    await decideKind('ACCOUNTS', { accept: true });
     const plain = await db.glRuleRevision.create({ data: { companyId: company.id, ruleCode: 'SYNTHETIC', version: 1, sourceType: 'SYNTHETIC_TEST', evidenceReference: 'x' } });
     await db.$transaction(async tx => { // any entry after the check makes the waiting close out of date
       const journalId = key(), scope = { companyId: company.id, journalId, amountSatang: 2505n };
@@ -105,7 +119,7 @@ test('ACC-01/ACC-08 accounts, periods, opening balances and month close need two
     await assert.rejects(db.ledgerBookRequest.update({ where: { id: row.id }, data: { reference: 'Other' } }), /LEDGER_BOOK_INVALID/);
     await ask('PERIODS', { periods: [month(4)] }); row = await waiting(); const approve = (userId: string) => db.ledgerBookRequest.update({ where: { id: row.id }, data: { state: 'APPROVED', decidedByUserId: userId, decidedAt: new Date() } });
     await assert.rejects(approve(boss.user.id), /LEDGER_BOOK_INCOMPLETE/); await assert.rejects(approve(clerk.user.id), /facts_check/);
-    const log = await db.auditLog.groupBy({ by: ['action'], where: { companyId: company.id, entityType: 'LEDGER_BOOK_REQUEST' }, _count: true, orderBy: { action: 'asc' } }); assert.deepEqual(log.map(x => [x.action, x._count]), [['APPROVE', 7], ['PREPARE', 10], ['RETURN', 2]]);
+    const log = await db.auditLog.groupBy({ by: ['action'], where: { companyId: company.id, entityType: 'LEDGER_BOOK_REQUEST' }, _count: true, orderBy: { action: 'asc' } }); assert.deepEqual(log.map(x => [x.action, x._count]), [['APPROVE', 9], ['PREPARE', 12], ['RETURN', 2]]);
     // Other tests check that no role holds these rights by default.
     await db.rolePermission.deleteMany({ where: { role: { companyId: { in: [company.id, other.id] } }, permission: { permissionCode: { startsWith: 'accounting.' } } } });
     console.log('LEDGER_BOOK_NATIVE_PASS');

@@ -1,11 +1,11 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Card, CardContent, Checkbox, Chip, CircularProgress, FormControlLabel, MenuItem, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from '../api/client';
 import { requestKeys } from '../finance/payment-cheque-policy';
 import { Decide } from './LedgerEntryWorkspace';
-import { blockLabel, calendarMonths, canDecideBooks, canPrepareBooks, kindLabel, money, monthAfter, noteLabel, readAccounts, readOpening, typeLabel, type NewAccount, type OpeningLine } from './ledger-book-policy';
+import { blockLabel, calendarMonths, canDecideBooks, canPrepareBooks, kindLabel, money, monthAfter, noteLabel, readAccounts, readOpening, trialBalanceCsv, typeLabel, type NewAccount, type OpeningLine } from './ledger-book-policy';
 
 type Person = { id: string; displayName: string };
 type Account = { id: string; code: string; name: string; accountType: string; isActive: boolean };
@@ -41,7 +41,7 @@ export function LedgerBookWorkspace({ user }: { user: User }) {
     <Typography color="text.secondary">One person prepares each change and another person approves it. Use only the accounts and figures the accountant confirmed.</Typography>
     {post.isError ? <Alert severity="error">{message(post.error)} If the outcome is uncertain, send the same details again; it will not be recorded twice.</Alert> : null}
     <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>{tabs.map(([key, label]) => <Button key={key} variant={tab === key ? 'contained' : 'outlined'} aria-pressed={tab === key} onClick={() => { post.reset(); setTab(key); }}>{label}{key === 'requests' && waiting ? ' (' + waiting + ' waiting)' : ''}</Button>)}</Stack>
-    {tab === 'balance' ? <Balance {...part} scope={scope} /> : tab === 'accounts' ? <Accounts {...part} /> : tab === 'periods' ? <Periods {...part} /> : tab === 'opening' ? <Opening {...part} /> : <>
+    {tab === 'balance' ? <Balance key={JSON.stringify(scope)} {...part} scope={scope} /> : tab === 'accounts' ? <Accounts {...part} /> : tab === 'periods' ? <Periods {...part} /> : tab === 'opening' ? <Opening {...part} /> : <>
       {!books.requests.length ? <Typography color="text.secondary">Nothing has been prepared yet.</Typography> : null}
       {books.requests.map(row => <RequestCard key={row.id} row={row} books={books} user={user} busy={busy} decide={(body, done) => post.mutate({ to: '/requests/' + row.id + '/decision', body: { ...body, digest: row.digest }, attempt: '', ...(done ? { done } : {}) })} />)}</>}
   </Stack>;
@@ -59,9 +59,28 @@ const Problems = ({ rows }: { rows: readonly string[] }) => rows.length ? <Alert
 
 function Balance({ books, may, busy, send, scope }: Part & { scope: string[] }) {
   const [periodId, setPeriodId] = useState(''), page = useQuery({ queryKey: [...scope, periodId], enabled: periodId !== '', queryFn: () => apiRequest<{ data: Review }>('/accounting/books/periods/' + periodId, { cache: 'no-store' }) }), view = page.data?.data;
+  const flight = useRef<AbortController | null>(null), [downloading, setDownloading] = useState(false), [exportError, setExportError] = useState('');
+  // A scope change (keyed by Company and actor), a different period or a revised snapshot cancels the pending export.
+  useLayoutEffect(() => () => { flight.current?.abort(); }, [periodId, view?.review]);
+  const download = async () => {
+    if (!view || view.period.id !== periodId || page.isError || page.isFetching || flight.current) return;
+    const controller = new AbortController(); flight.current = controller; setDownloading(true); setExportError('');
+    try {
+      const fresh = await apiRequest<{ data: Review }>('/accounting/books/periods/' + encodeURIComponent(periodId), { cache: 'no-store', signal: controller.signal });
+      if (controller.signal.aborted) return;
+      const csv = trialBalanceCsv(fresh.data, periodId, view.review);
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      try {
+        const link = document.createElement('a'); link.href = url; link.download = 'trial-balance-' + fresh.data.period.startDate.slice(0, 10) + '-' + fresh.data.period.endDate.slice(0, 10) + '.csv';
+        document.body.appendChild(link);
+        try { link.click(); } finally { link.remove(); }
+      } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
+    } catch (error) { if (!controller.signal.aborted) setExportError(message(error)); }
+    finally { if (flight.current === controller) { flight.current = null; setDownloading(false); } }
+  };
   if (!books.periods.length) return <Alert severity="info">No accounting period has been set up yet.</Alert>;
   return <Stack spacing={2}>
-    <TextField select label="Accounting period" value={periodId} onChange={event => setPeriodId(event.target.value)}>{books.periods.map(row => <MenuItem key={row.id} value={row.id}>{span(row)}{row.closedAt ? ' · closed' : ''}</MenuItem>)}</TextField>
+    <TextField select label="Accounting period" value={periodId} onChange={event => { flight.current?.abort(); setExportError(''); setPeriodId(event.target.value); }}>{books.periods.map(row => <MenuItem key={row.id} value={row.id}>{span(row)}{row.closedAt ? ' · closed' : ''}</MenuItem>)}</TextField>
     {periodId && page.isPending ? <CircularProgress size={20} aria-label="Loading period" /> : null}
     {page.isError ? <Alert severity="error" action={<Button onClick={() => void page.refetch()}>Retry</Button>}>{message(page.error)}</Alert> : null}
     {view && !page.isError ? <>
@@ -69,6 +88,9 @@ function Balance({ books, may, busy, send, scope }: Part & { scope: string[] }) 
         {view.balance.rows.map(row => <TableRow key={row.accountId}><TableCell>{row.code} {row.name}{row.isActive ? '' : ' (not in use)'}</TableCell>{[row.opening, row.debit, row.credit, row.closing].map((amount, i) => <TableCell key={i} align="right">{money(amount)}</TableCell>)}</TableRow>)}
         <TableRow><TableCell><strong>Total</strong></TableCell><TableCell /><TableCell align="right"><strong>{money(view.balance.totalDebit)}</strong></TableCell><TableCell align="right"><strong>{money(view.balance.totalCredit)}</strong></TableCell><TableCell /></TableRow></TableBody></Table></TableContainer>
       <Typography variant="body2" color="text.secondary">All amounts in THB. A credit balance is in brackets.</Typography>
+      <Button variant="outlined" disabled={busy || page.isFetching || downloading || view.period.id !== periodId} onClick={() => void download()}>{downloading ? 'Checking current trial balance…' : 'Download trial balance CSV'}</Button>
+      {exportError ? <Alert severity="error" action={<Button onClick={() => { setExportError(''); void page.refetch(); }}>Reload period</Button>}>{exportError}</Alert> : null}
+      <Typography variant="body2" color="text.secondary">Operational report only. Import account codes and amount columns as text in spreadsheet software to preserve leading zeros and exact satang.</Typography>
       {view.period.closedAt ? <Alert severity="success">This period is closed.</Alert> : <Card variant="outlined"><CardContent><Stack spacing={2}><Typography variant="h6" component="h2">Close this period</Typography>
         {view.blocks.length ? <Alert severity="warning">This period cannot close yet.{view.blocks.map(code => <div key={code}>{blockLabel[code] ?? code}</div>)}</Alert> : <Alert severity="success">Nothing the system knows of is missing.</Alert>}
         {view.notes.length ? <Alert severity="info">For the accountant to judge:{view.notes.map(code => <div key={code}>{noteLabel[code] ?? code}</div>)}</Alert> : null}
