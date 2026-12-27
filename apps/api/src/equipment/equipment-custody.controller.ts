@@ -4,7 +4,7 @@ import { AuthenticatedRequest } from '../auth/auth.types';
 import { CsrfGuard } from '../auth/csrf.guard';
 import { PermissionGuard } from '../authorization/permission.guard';
 import { RequirePermissions } from '../authorization/permissions.decorator';
-import { equipmentDate, equipmentObject, equipmentUuid, requiredEquipmentString } from './equipment-validation';
+import { equipmentDate, equipmentInvalid, equipmentObject, equipmentUuid, requiredEquipmentString } from './equipment-validation';
 import { EquipmentCustodyService } from './equipment-custody.service';
 
 function auth(request:AuthenticatedRequest) {
@@ -13,6 +13,17 @@ function auth(request:AuthenticatedRequest) {
 }
 function context(request:AuthenticatedRequest) {
   return {auth:auth(request),...(request.correlationId?{correlationId:request.correlationId}:{})};
+}
+
+function openState(value:unknown) {
+  if (value===undefined||value==='') return undefined;
+  if (value==='OVERDUE'||value==='DUE_TODAY') return value;
+  return equipmentInvalid('state','Must be OVERDUE or DUE_TODAY.');
+}
+function openPage(value:unknown) {
+  if (value===undefined||value==='') return 1;
+  if (typeof value==='string'&&/^[1-9][0-9]{0,4}$/.test(value)) return Number(value);
+  return equipmentInvalid('page','Must be a page number from 1.');
 }
 
 @Controller('equipment/custody')
@@ -31,6 +42,16 @@ export class EquipmentCustodyController {
   @RequirePermissions('equipment.custody.view')
   async borrowers(@Req() request:AuthenticatedRequest,@Query('projectId') projectId:string,@Query('on') on:string) {
     return { data:await this.custody.borrowers(auth(request),equipmentUuid(projectId,'projectId'),equipmentDate(on,'on')) };
+  }
+
+  @Get('open')
+  @UseGuards(AuthGuard,PermissionGuard)
+  @RequirePermissions('equipment.custody.view')
+  async open(@Req() request:AuthenticatedRequest,@Query('projectId') projectId?:string,
+    @Query('state') state?:string,@Query('page') page?:string) {
+    const chosen=openState(state);
+    return { data:await this.custody.open(auth(request),{page:openPage(page),
+      ...(projectId?{projectId:equipmentUuid(projectId,'projectId')}:{}),...(chosen?{state:chosen}:{})}) };
   }
 
   @Get()
