@@ -72,7 +72,7 @@ test('authenticated PostgreSQL 17.11 recovery preserves migrated synthetic datab
   // PostgreSQL rewrites some expressions (varchar IN lists, BETWEEN) the first time they are reloaded, so a restored
   // schema is never byte-equal to its source. Compare it with the source's schema put through that same one reload.
   const schemaDump=join(workspace,'schema.dump');
-  run(join(pgbin,'createdb'),[referenceDatabase],env);
+  run(join(pgbin,'createdb'),['--no-password','--maintenance-db='+pair.sourceDatabase,referenceDatabase],env);
   run(join(pgbin,'pg_dump'),['--format=custom','--schema-only','--no-owner','--no-privileges','--file='+schemaDump,'--dbname='+pair.sourceDatabase],env);
   run(join(pgbin,'pg_restore'),['--single-transaction','--exit-on-error','--no-owner','--no-privileges','--dbname='+referenceDatabase,schemaDump],env);
   const referenceStructure={schema:pinSyntheticPgSchema(run(join(pgbin,'pg_dump'),['--schema-only','--no-owner','--no-privileges','--dbname='+referenceDatabase],env,{maxBuffer:32*1024*1024})),sequences:originalStructure.sequences};
