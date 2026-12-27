@@ -1123,6 +1123,9 @@ const successorReviewBlobs = {
   'apps/web/src/projects/SiteChangesPanel.tsx': '09c5a115fc44d46ca0b7fa6fbf7ba87ddd059837',
   'apps/web/src/projects/site-change-policy.ts': '250639024a996547549be82a082d8eb8984cc909',
   'apps/web/src/role-ui/site-change-policy.test.mjs': 'b2ec3e36bd77f62cf3c450d09ec2efc09973b611',
+  // GL09 exact scalar Company and release provenance binding (#559).
+  'deploy/release-candidate/gl09-onboarding-reconcile.test.mjs': '60213cfe9cdfe79d4b4fb5e8c9f57fe03983f517',
+  'deploy/uat/gl09-onboarding-reconcile.mjs': '55281eb3c896ac12a6b6214006b9ac4595624bba',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
