@@ -16,14 +16,16 @@ function formatBytes(value: number): string {
   return (value / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
-export function WbsActivityDocumentWorkspace({ scope, targetLabel, canUpload, canArchive }: {
-  scope: WbsActivityScope; targetLabel: string; canUpload: boolean; canArchive: boolean;
+export function WbsActivityDocumentWorkspace({ scope, targetLabel, targetConfirmed, targetUnavailable, onBusyChange, canUpload, canArchive }: {
+  scope: WbsActivityScope; targetLabel: string; targetConfirmed: boolean; targetUnavailable: boolean;
+  onBusyChange: (busy: boolean) => void; canUpload: boolean; canArchive: boolean;
 }) {
   const queryClient = useQueryClient();
   const queryKey = ['documents', 'target', scope.projectId, scope.entityType, scope.entityId];
   const query = useQuery({
     queryKey,
     queryFn: () => documentsApi.targetDocuments(scope.projectId, scope.entityType, scope.entityId),
+    enabled: targetConfirmed,
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: 'always',
@@ -34,7 +36,7 @@ export function WbsActivityDocumentWorkspace({ scope, targetLabel, canUpload, ca
     enabled: canUpload,
     retry: false,
   });
-  const current = query.isSuccess && !query.isFetching && !query.isPaused;
+  const current = targetConfirmed && query.isSuccess && !query.isFetching && !query.isPaused;
   const typesCurrent = typeOptions.isSuccess && !typeOptions.isFetching && !typeOptions.isPaused;
   const rows = current ? (query.data?.data ?? []) : [];
   const [search, setSearch] = useState('');
@@ -64,6 +66,12 @@ export function WbsActivityDocumentWorkspace({ scope, targetLabel, canUpload, ca
   // Permissions may change without changing target identity. Stop further calls.
   const uploadAllowed = useRef(canUpload);
   uploadAllowed.current = canUpload;
+  // A background fetch or connection pause is not a target change.
+  // A freshly confirmed missing/ambiguous target stops further writes.
+  const unavailable = useRef(targetUnavailable);
+  unavailable.current = targetUnavailable;
+  const confirmed = useRef(targetConfirmed);
+  confirmed.current = targetConfirmed;
   const archiveAllowed = useRef(canArchive);
   archiveAllowed.current = canArchive;
 
@@ -92,9 +100,10 @@ export function WbsActivityDocumentWorkspace({ scope, targetLabel, canUpload, ca
     stop.current = false;
     setStopRequested(false);
     setBusy('upload');
+    onBusyChange(true);
     try {
       const outcome = await executeTargetUploadBatch(plan, documentsApi,
-        () => mounted.current && !stop.current && uploadAllowed.current,
+        () => mounted.current && !stop.current && uploadAllowed.current && !unavailable.current,
         progress => { if (mounted.current) setResults(progress); });
       if (mounted.current) {
         setResults(outcome.files);
@@ -116,6 +125,7 @@ export function WbsActivityDocumentWorkspace({ scope, targetLabel, canUpload, ca
       try { await invalidate(); }
       finally {
         lock.current = false;
+        onBusyChange(false);
         if (mounted.current) setBusy(null);
       }
     }
@@ -126,13 +136,14 @@ export function WbsActivityDocumentWorkspace({ scope, targetLabel, canUpload, ca
     lock.current = true;
     setError('');
     setBusy('state');
+    onBusyChange(true);
     try {
-      await executeTargetActivation(scope, row, documentsApi, () => mounted.current && archiveAllowed.current);
+      await executeTargetActivation(scope, row, documentsApi, () => mounted.current && archiveAllowed.current && confirmed.current);
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : 'Unable to change document state.');
     } finally {
       try { await invalidate(); }
-      finally { lock.current = false; if (mounted.current) setBusy(null); }
+      finally { lock.current = false; onBusyChange(false); if (mounted.current) setBusy(null); }
     }
   }
 
@@ -144,7 +155,7 @@ export function WbsActivityDocumentWorkspace({ scope, targetLabel, canUpload, ca
     setDownloading(true);
     try {
       const result = await documentsApi.downloadTargetDocument(scope.projectId, scope.entityType, scope.entityId, row.id, controller.signal);
-      if (controller.signal.aborted || !mounted.current) return;
+      if (controller.signal.aborted || !mounted.current || !confirmed.current) return;
       const url = URL.createObjectURL(result.blob);
       const anchor = window.document.createElement('a');
       anchor.download = result.fileName ?? row.fileName;
@@ -172,8 +183,9 @@ export function WbsActivityDocumentWorkspace({ scope, targetLabel, canUpload, ca
       <TextField select label="State" value={filterState} onChange={event => setFilterState(event.target.value as typeof filterState)} sx={{ minWidth: 140 }}>
         <MenuItem value="all">All states</MenuItem><MenuItem value="active">Active</MenuItem><MenuItem value="archived">Archived</MenuItem>
       </TextField>
-      <Button disabled={Boolean(busy) || query.isFetching} onClick={() => { setFilterType(''); void query.refetch(); }}>Refresh</Button>
+      <Button disabled={!targetConfirmed || Boolean(busy) || query.isFetching} onClick={() => { setFilterType(''); void query.refetch(); }}>Refresh</Button>
     </Stack>
+    {!targetConfirmed && <Alert severity="info">Target confirmation is pending or unavailable. Existing batch results are retained; new document actions require a confirmed target.</Alert>}
     {query.isFetching && <CircularProgress size={20} aria-label="Loading target documents" />}
     {(query.isError || query.isPaused) && <Alert severity="error">Unable to confirm current target documents. Refresh before taking any action.</Alert>}
     {error && <Alert severity="error">{error}</Alert>}
@@ -196,11 +208,11 @@ export function WbsActivityDocumentWorkspace({ scope, targetLabel, canUpload, ca
         <Typography fontWeight={600}>Upload files to {targetLabel}</Typography>
         <Typography variant="body2" color="text.secondary">Files are uploaded individually to this target. A failed or stopped batch does not automatically retry.</Typography>
         {(typeOptions.isError || typeOptions.isPaused) && <Alert severity="error">Document types are unavailable. Refresh types before uploading.</Alert>}
-        <TextField select label="Upload document type" value={selectedType ? documentTypeId : ''} disabled={Boolean(busy) || !typesCurrent} onChange={event => setDocumentTypeId(event.target.value)} required>
+        <TextField select label="Upload document type" value={selectedType ? documentTypeId : ''} disabled={!targetConfirmed || Boolean(busy) || !typesCurrent} onChange={event => setDocumentTypeId(event.target.value)} required>
           {(typesCurrent ? typeOptions.data?.data ?? [] : []).map(type => <MenuItem key={type.id} value={type.id}>{type.documentTypeCode} · {type.documentTypeName}</MenuItem>)}
         </TextField>
         {typesCurrent && documentTypeId && !selectedType && <Alert severity="warning">The previous document type is no longer available. Select a current type.</Alert>}
-        <input ref={input} aria-label="Document files" type="file" multiple disabled={Boolean(busy)} onChange={event => { setFiles(Array.from(event.target.files ?? [])); setResults([]); setBatchNote(''); setError(''); }} />
+        <input ref={input} aria-label="Document files" type="file" multiple disabled={!targetConfirmed || Boolean(busy)} onChange={event => { setFiles(Array.from(event.target.files ?? [])); setResults([]); setBatchNote(''); setError(''); }} />
         {files.length > 0 && <Stack spacing={0.5}>
           <Typography variant="body2">{files.length} selected file{files.length === 1 ? '' : 's'}</Typography>
           {files.map((file, index) => <Typography key={index} variant="body2">{file.name} · {formatBytes(file.size)}</Typography>)}

@@ -50,6 +50,21 @@ export function selectedTarget(choices: readonly TargetChoice[], selectedId: str
   return selectedId && matching.length === 1 ? matching[0] : undefined;
 }
 
+// A transient options refresh must not change the selected workspace identity.
+// Only fresh, unique target options authorize starting new actions.
+export function targetWorkspaceState(
+  projectId: string, entityType: WbsActivityType, entityId: string,
+  choices: readonly TargetChoice[], optionsCurrent: boolean,
+) {
+  const target = optionsCurrent ? selectedTarget(choices, entityId) : undefined;
+  return {
+    scope: projectId && entityId ? { projectId, entityType, entityId } : undefined,
+    target,
+    confirmed: Boolean(target),
+    unavailable: optionsCurrent && Boolean(entityId) && !target,
+  };
+}
+
 export function visibleTargetDocuments<T extends TargetDocumentRow>(
   rows: readonly T[], search: string, typeId: string, active: 'all' | 'active' | 'archived',
 ): T[] {
@@ -146,7 +161,7 @@ export async function executeTargetActivation<T>(
   if (!stillCurrent()) throw new Error('The selected target changed.');
   const rows = (await api.targetDocuments(snapshot.projectId, snapshot.entityType, snapshot.entityId)).data;
   const matching = rows.filter(row => row.id === documentId);
-  if (matching.length !== 1 || matching[0].isActive !== priorState)
+  if (matching.length !== 1 || matching[0]?.isActive !== priorState)
     throw new Error('The document changed or is no longer linked to this target. Refresh before changing its state.');
   if (!stillCurrent()) throw new Error('The selected target changed.');
   return api.setTargetDocumentActive(snapshot.projectId, snapshot.entityType, snapshot.entityId, documentId, !priorState);

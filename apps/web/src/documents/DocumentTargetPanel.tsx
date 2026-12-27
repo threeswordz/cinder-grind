@@ -17,7 +17,7 @@ import {
   documentsApi,
 } from '../api/documents';
 import { WbsActivityDocumentWorkspace } from './WbsActivityDocumentWorkspace';
-import { filterTargetChoices, isWbsActivityType, scopeKey, selectedTarget } from './wbs-activity-document-policy';
+import { filterTargetChoices, isWbsActivityType, scopeKey, targetWorkspaceState } from './wbs-activity-document-policy';
 
 function formatBytes(value: number): string {
   if (value < 1024) return value + ' B';
@@ -195,13 +195,16 @@ function DocumentTargetPanelBody({
   }, [entityType, options.data?.data]);
 
   const currentOptions = options.isSuccess && !options.isFetching && !options.isPaused;
-  const matchingTarget = wbsActivityType && currentOptions ? selectedTarget(targetChoices, entityId) : undefined;
+  const workspace = wbsActivityType
+    ? targetWorkspaceState(projectId, wbsActivityType, entityId, targetChoices, currentOptions)
+    : undefined;
+  const matchingTarget = workspace?.target;
   const shownChoices = wbsActivityType
     ? filterTargetChoices(currentOptions ? targetChoices : [], targetSearch, entityId)
     : targetChoices;
-  const scope = wbsActivityType && matchingTarget
-    ? { projectId, entityType: wbsActivityType, entityId: matchingTarget.id }
-    : undefined;
+  const scope = workspace?.scope;
+  const [busyScope, setBusyScope] = useState<string | null>(null);
+  const workspaceBusy = Boolean(scope && busyScope === scopeKey(scope));
 
   const upload = useMutation({
     mutationFn: () =>
@@ -355,7 +358,7 @@ function DocumentTargetPanelBody({
         </TextField>
       </Stack>
       {wbsActivityType && <Stack direction="row" spacing={1} alignItems="center">
-        <Button disabled={options.isFetching} onClick={() => void options.refetch()}>Refresh targets</Button>
+        <Button disabled={options.isFetching || workspaceBusy} onClick={() => void options.refetch()}>Refresh targets</Button>
         {options.isFetching && <CircularProgress size={20} aria-label="Loading targets" />}
       </Stack>}
       {wbsActivityType && (options.isError || options.isPaused) && <Alert severity="error">Unable to confirm current project targets. Refresh targets before selecting one.</Alert>}
@@ -364,7 +367,13 @@ function DocumentTargetPanelBody({
       </>}
 
       {wbsActivityType ? (
-        scope && matchingTarget ? <WbsActivityDocumentWorkspace key={scopeKey(scope)} scope={scope} targetLabel={matchingTarget.label} canUpload={canUpload} canArchive={canArchive} /> : null
+        scope && workspace ? <WbsActivityDocumentWorkspace
+          key={scopeKey(scope)} scope={scope}
+          targetLabel={matchingTarget?.label ?? 'Selected target'}
+          targetConfirmed={workspace.confirmed} targetUnavailable={workspace.unavailable}
+          onBusyChange={busy => setBusyScope(previous => busy ? scopeKey(scope) : previous === scopeKey(scope) ? null : previous)}
+          canUpload={canUpload} canArchive={canArchive}
+        /> : null
       ) : <>
       {fixedTarget && <Button sx={{ alignSelf: 'flex-start' }} disabled={targetDocuments.isFetching}
         onClick={() => void targetDocuments.refetch()}>Refresh documents</Button>}

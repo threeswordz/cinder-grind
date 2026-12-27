@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   executeTargetActivation, executeTargetUploadBatch, filterTargetChoices, makeUploadPlan,
-  scopeKey, selectedTarget, targetChoicesFor, visibleTargetDocuments,
+  scopeKey, selectedTarget, targetChoicesFor, targetWorkspaceState, visibleTargetDocuments,
 } from '../documents/wbs-activity-document-policy.ts';
 
 const scope = {projectId:'p1',entityType:'WBS',entityId:'w1'};
@@ -164,4 +164,51 @@ test('archive refuses stale state, missing/duplicate document or changed target 
   const {api,calls}=stub({targetDocuments:async()=>{active=false;return {data:rows};}});
   await assert.rejects(executeTargetActivation(scope,rows[0],api,()=>active),/target changed/);
   assert.equal(calls.some(x=>x[0]==='state'),false);
+});
+
+test('refresh and reconnect keep the same workspace key but lock new actions until confirmed', () => {
+  const choices = targetChoicesFor('WBS', options);
+  const initial = targetWorkspaceState('p1', 'WBS', 'w1', choices, true);
+  assert.equal(initial.confirmed, true);
+  for (const during of [choices, []]) {
+    const waiting = targetWorkspaceState('p1', 'WBS', 'w1', during, false);
+    assert.equal(scopeKey(waiting.scope), scopeKey(initial.scope));
+    assert.equal(waiting.confirmed, false);
+    assert.equal(waiting.unavailable, false);
+    assert.equal(waiting.target, undefined);
+  }
+  const removed = targetWorkspaceState('p1', 'WBS', 'w1', [], true);
+  assert.equal(scopeKey(removed.scope), scopeKey(initial.scope));
+  assert.equal(removed.unavailable, true);
+  assert.equal(removed.confirmed, false);
+  assert.equal(targetWorkspaceState('p1', 'WBS', '', choices, true).scope, undefined);
+});
+
+test('background target refresh during a three-file batch preserves all outcomes; confirmed removal stops remaining files', async () => {
+  for (const removed of [false, true]) {
+    const choices = targetChoicesFor('WBS', options);
+    let view = targetWorkspaceState('p1', 'WBS', 'w1', choices, true);
+    const originalKey = scopeKey(view.scope);
+    const sent = [];
+    const progress = [];
+    const {api} = stub({uploadTargetDocument: async (_p, _t, _id, docType, file) => {
+      sent.push(file.name);
+      if (file === files[0]) {
+        view = targetWorkspaceState('p1', 'WBS', 'w1', [], false);
+        assert.equal(scopeKey(view.scope), originalKey);
+        assert.equal(view.confirmed, false);
+        if (removed) view = targetWorkspaceState('p1', 'WBS', 'w1', [], true);
+      }
+      return {data:{id:'ok-'+file.name, documentTypeId:docType}};
+    }});
+    const result = await executeTargetUploadBatch(plan(), api,
+      () => !view.unavailable, outcomes => progress.push(outcomes));
+    assert.equal(scopeKey(view.scope), originalKey);
+    assert.deepEqual(sent, removed ? ['one.pdf'] : files.map(file=>file.name));
+    assert.deepEqual(statuses(result), removed ? ['uploaded','not-attempted','not-attempted'] : ['uploaded','uploaded','uploaded']);
+    assert.equal(progress.at(-1)[0].documentId, 'ok-one.pdf');
+    view = targetWorkspaceState('p1', 'WBS', 'w1', choices, true);
+    assert.equal(scopeKey(view.scope), originalKey);
+    assert.equal(result.files[0].status, 'uploaded');
+  }
 });
