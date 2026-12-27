@@ -856,7 +856,7 @@ const successorReviewBlobs = {
   'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
   'apps/web/src/accounting/acc08-close-source-r11.test.mjs': '0754bcbb93ba75f37466ad921c89fc73738818cb',
   '.github/workflows/validate.yml': '4d5d6f02d86f19f9145569018ad36504e9a586bd',
-  'apps/api/package.json': '9a6e9111d22ea8cbbe5add83de812da63763b1e8',
+  'apps/api/package.json': 'ca4011dafd927bbf0d14fa39aae74ebf8bead5f3',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
   'apps/api/prisma/schema.prisma': 'c626bbf95c830919d12144c86a17c059f6616e5e',
   'apps/api/src/accounting/acc01-http.integration.spec.ts': 'f7e4388f6eff1c7f84c57a70344fc6bd4dacfe89',
