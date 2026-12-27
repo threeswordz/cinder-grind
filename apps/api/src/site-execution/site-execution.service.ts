@@ -18,7 +18,7 @@ import { previewWeeklyWorkdays, type SiteCalendar } from './site-weekly-workday'
 import {
   NO_WORK_ACTION, NO_WORK_CORRECTION_ACTION, NO_WORK_ENTITY,
   WEEKLY_ACK_ACTION, WEEKLY_REVIEW_ENTITY, calendarFingerprint,
-  mayAcknowledgeWeekly, mayDeclareNoWork, noWorkEvidence,
+  mayAcknowledgeWeekly, mayDeclareNoWork, noWorkEvidence, createDailyReportSubmitSourceGuard,
   validWeeklyHash, weeklyReviewFingerprint,
 } from './site-weekly-operational';
 import {
@@ -1066,15 +1066,35 @@ export class SiteExecutionService {
   }
 
   async submit(context: AuditContext, id: string) {
+    const sameSource = createDailyReportSubmitSourceGuard();
     await this.guardedSerializable(async (tx) => {
       const report = await tx.dailySiteReport.findFirst({
         where: { id, companyId: context.auth.companyId },
-        include: { progressLines: true, equipmentUsage: true },
+        include: {
+          progressLines: { orderBy: { id: 'asc' } },
+          equipmentUsage: { orderBy: { id: 'asc' } },
+        },
       });
       if (!report) throw this.notFound();
       await this.access.assertAccess(context.auth, report.projectId, tx);
       this.assertDraft(report.status);
-      const noWork = noWorkEvidence(await this.noWorkEvents(tx, context.auth, id));
+      const noWorkEvents = await this.noWorkEvents(tx, context.auth, id);
+      const draftHistory = await tx.auditLog.findMany({
+        where: {
+          companyId: context.auth.companyId, entityType: 'DAILY_SITE_REPORT',
+          entityId: id, action: { in: ['CREATE', 'UPDATE'] },
+        },
+        select: { id: true, action: true, occurredAt: true, oldValues: true, newValues: true },
+      });
+      // Never submit a newly edited draft on behalf of a request that read
+      // an older version. Authorization and the DRAFT check also run again.
+      if (!sameSource(report, draftHistory.map(event => event.id), noWorkEvents.map(event => event.id))) {
+        throw new ConflictException({
+          code: 'DAILY_SITE_REPORT_CONCURRENT_SOURCE',
+          detail: 'The draft changed during submission. Refresh and retry after reviewing the latest source.',
+        });
+      }
+      const noWork = noWorkEvidence(noWorkEvents);
       if (noWork) {
         const substantive = await Promise.all([
           tx.dailySiteReportManpower.count({where:{reportId:id}}),
@@ -1171,13 +1191,6 @@ export class SiteExecutionService {
         companyId: context.auth.companyId, projectId: report.projectId,
         reportDate: report.reportDate.toISOString().slice(0, 10),
       };
-      const draftHistory = await tx.auditLog.findMany({
-        where: {
-          companyId: context.auth.companyId, entityType: 'DAILY_SITE_REPORT',
-          entityId: id, action: { in: ['CREATE', 'UPDATE'] },
-        },
-        select: { action: true, occurredAt: true, oldValues: true, newValues: true },
-      });
       const deadlineSnapshot = latestDraftDeadline(draftHistory, deadlineScope);
       const calendars = deadlineSnapshot
         ? await this.calendarFor(tx, context.auth, report.projectId) : [];
@@ -1210,7 +1223,7 @@ export class SiteExecutionService {
         },
         tx,
       );
-    });
+    }, true);
 
     return this.get(context.auth, id);
   }
@@ -1863,20 +1876,20 @@ export class SiteExecutionService {
 
   // Every FM01 source transaction maps a concurrent serializable abort into
   // an actionable domain conflict rather than leaking an opaque HTTP 500.
-  // Existing-report mutations are never retried: caller must re-read source.
-  // A new report has no committed source to replay, so only its completely
-  // rolled-back serialization failure can be safely retried.
+  // Opt in only for a new report or a submission guarded by its original
+  // draft and audit source. Other existing-report mutations require reread.
+  // P2034 means all transaction-local writes have been rolled back.
   private deadlineNow(): Date { return new Date(); }
 
   private async guardedSerializable<T>(
     operation: (tx: Prisma.TransactionClient) => Promise<T>,
-    retryCreation = false,
+    retryRolledBack = false,
   ): Promise<T> {
     try {
       const attempt = () => this.prisma.$transaction(operation, {
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
       });
-      return await (retryCreation ? retryNewDailyReport(attempt, error =>
+      return await (retryRolledBack ? retryNewDailyReport(attempt, error =>
         error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') : attempt());
     } catch (error) {
       if (

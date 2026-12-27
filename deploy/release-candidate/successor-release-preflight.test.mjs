@@ -1130,10 +1130,10 @@ const successorReviewBlobs = {
   'deploy/infra/r15-stamped-health-native.mjs': 'd907fc6c70ac462974a661595b0e93381c0ef5aa',
   'deploy/production/README.md': 'dd2a34298e653d7a0da11e4d0743bf25bb4f2e4f',
   // FM01 exact prospective report deadline and regression sources (#558).
-  'apps/api/src/site-execution/site-execution.integration.spec.ts': '17a81cf00a717a86cd9ca092d2e2d26679a8cf5a',
-  'apps/api/src/site-execution/site-execution.service.ts': '5f7133e30349961fbd49d30399f68c4e7a954902',
-  'apps/api/src/site-execution/site-report-deadline.ts': '831f1e7f59346a90eaad5574c41483b5f6398bd0',
-  'apps/api/src/site-execution/site-weekly-operational.ts': '622cdc8a6f2ed0f6aa278e73efd76300f4e0b592',
+  'apps/api/src/site-execution/site-execution.integration.spec.ts': 'c489e198fe6a27d6e736c65644b1071c14fc7efb',
+  'apps/api/src/site-execution/site-execution.service.ts': '9ea112e03404b8385aa1200450e37b86af42d47c',
+  'apps/api/src/site-execution/site-report-deadline.ts': '115673a37e9c202dac97e7d3bc6ec28ea610ede3',
+  'apps/api/src/site-execution/site-weekly-operational.ts': '7ccb4480148a07d0c0c7f1e5b56fbff8279b1cdd',
   'apps/api/src/site-execution/site-weekly-summary.spec.ts': '1ed50416f64e136a539ad7d86857d4eab8ba995f',
   'apps/web/src/api/site-execution.ts': '7b499d2bb35e69c5e10ffae14be12cb161331d27',
   'apps/web/src/site-execution/WeeklySiteSummaryPanel.tsx': '330a8eb49d7771d9dbc888edc10ff3ec1c8ccaa7',
@@ -1141,6 +1141,8 @@ const successorReviewBlobs = {
   'deploy/uat/data-master-intake.mjs': '4d880a4ace2dc2f4ec373914541285e1392a6911',
   'deploy/uat/data-master-intake.test.mjs': '0e8ee0dd813a766578fd0817e39a6cc2c097d2e7',
   'deploy/uat/data-master-staged-plan.test.mjs': '56ad7c4fa2587cb8cf625d6ff76263c0e32e92fc',
+  // FM01 exact prospective report deadline and regression sources (#558).
+  'deploy/release-candidate/fm01-operational-focused.test.mjs': '3bc41d0a5e47f15bb2fa860aa4fb30d1f2dc9dca',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

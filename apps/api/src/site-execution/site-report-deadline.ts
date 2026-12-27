@@ -189,9 +189,9 @@ function submissionStatus(pinned: DeadlineSnapshot, submittedAt: Date): Submissi
     ? 'BEFORE_CAPTURED_DEADLINE' : 'AT_OR_AFTER_CAPTURED_DEADLINE';
 }
 
-// Creation is the sole retryable write: a P2034 transaction has rolled back
-// every report/child/audit insert. Never replay existing-report edits,
-// submissions, acknowledgments, validation failures or uniqueness conflicts.
+// Fully rolled-back P2034 transactions can be retried for creation and for
+// submission with a per-request original-draft guard. Do not opt in for
+// edits, acknowledgments, validation failures or uniqueness conflicts.
 export async function retryNewDailyReport<T>(
   operation: () => Promise<T>, isSerializationConflict: (error: unknown) => boolean,
 ): Promise<T> {
