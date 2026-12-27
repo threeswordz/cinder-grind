@@ -21,6 +21,10 @@ import {
   mayAcknowledgeWeekly, mayDeclareNoWork, noWorkEvidence,
   validWeeklyHash, weeklyReviewFingerprint,
 } from './site-weekly-operational';
+import {
+  assessDraftWrittenLate, assessSubmissionDeadline, captureReportDeadline, latestDraftDeadline,
+  readSubmissionDeadline, retryNewDailyReport,
+} from './site-report-deadline';
 
 type AuditContext = {
   auth: AuthenticatedUserContext;
@@ -317,6 +321,44 @@ export class SiteExecutionService {
     const noWorkMap = new Map(ids.map(id => [id, noWorkEvidence(
       noWorkRows.filter(row => row.entityId === id),
     )] as const));
+    // Read immutable SUBMIT evidence only for already-authorized report IDs.
+    // Legacy reports have no capture; today's mutable calendar is never used
+    // to infer their historical submission timing.
+    const submitRows = ids.length ? await db.auditLog.findMany({
+      where: {
+        companyId: auth.companyId,
+        entityType: 'DAILY_SITE_REPORT',
+        entityId: { in: ids },
+        action: 'SUBMIT',
+      },
+      select: { entityId: true, newValues: true },
+    }) : [];
+    const deadlineMap = new Map(summary.days.flatMap(day => {
+      if (!day.report || day.status !== 'SUBMITTED') return [];
+      const report = day.report;
+      return [[report.id, readSubmissionDeadline(
+        submitRows.filter(row => row.entityId === report.id),
+        { companyId: auth.companyId, projectId, reportDate: day.date },
+        report.submittedAt,
+      )] as const];
+    }));
+    const draftIds = summary.days.flatMap(day =>
+      day.status === 'DRAFT' && day.report ? [day.report.id] : []);
+    const draftDeadlineRows = draftIds.length ? await db.auditLog.findMany({
+      where: {
+        companyId: auth.companyId, entityType: 'DAILY_SITE_REPORT',
+        entityId: { in: draftIds }, action: { in: ['CREATE', 'UPDATE'] },
+      },
+      select: { entityId: true, action: true, occurredAt: true, oldValues: true, newValues: true },
+    }) : [];
+    const draftLateMap = new Map(summary.days.flatMap(day => {
+      if (!day.report || day.status !== 'DRAFT') return [];
+      const scope = { companyId: auth.companyId, projectId, reportDate: day.date };
+      return [[day.report.id, assessDraftWrittenLate(
+        latestDraftDeadline(draftDeadlineRows.filter(row => row.entityId === day.report!.id), scope),
+        scope, calendars,
+      )] as const];
+    }));
     const enriched = {
       ...summary,
       days: summary.days.map(day => ({
@@ -324,6 +366,8 @@ export class SiteExecutionService {
         report: day.report ? {
           ...day.report,
           noWork: noWorkMap.get(day.report.id) ?? null,
+          submissionDeadlineEvidence: deadlineMap.get(day.report.id) ?? null,
+          draftWrittenLateEvidence: draftLateMap.get(day.report.id) ?? null,
         } : null,
       })),
       workCalendarPreview: previewWeeklyWorkdays(projectId, summary.days, calendars),
@@ -338,7 +382,7 @@ export class SiteExecutionService {
     }) : [];
     const reviewFingerprint = weeklyReviewFingerprint(
       summary, noWorkMap, enriched.workCalendarPreview,
-      documentLinks.map(link => link.id),
+      documentLinks.map(link => link.id), deadlineMap, draftLateMap,
     );
     const reviewRows = await db.auditLog.findMany({
       where: {
@@ -649,7 +693,7 @@ export class SiteExecutionService {
     input: DailySiteReportCreateInput,
   ) {
     try {
-      const id = await this.prisma.$transaction(async (tx) => {
+      const id = await this.guardedSerializable(async (tx) => {
         await this.access.assertAccess(context.auth, input.projectId, tx);
         await this.validateReferences(
           tx,
@@ -758,6 +802,11 @@ export class SiteExecutionService {
           },
         });
 
+        const calendars = await this.calendarFor(tx, context.auth, report.projectId);
+        const deadlineSnapshot = captureReportDeadline({
+          companyId: context.auth.companyId, projectId: report.projectId,
+          reportDate: report.reportDate.toISOString().slice(0, 10),
+        }, calendars, this.deadlineNow());
         await this.audit.record(
           {
             ...context,
@@ -768,12 +817,13 @@ export class SiteExecutionService {
               projectId: report.projectId,
               reportDate: report.reportDate,
               status: report.status,
+              deadlineSnapshot,
             },
           },
           tx,
         );
         return report.id;
-      });
+      }, true);
 
       return this.get(context.auth, id);
     } catch (error) {
@@ -981,6 +1031,11 @@ export class SiteExecutionService {
           },
         });
 
+        const reportDateChanged = before.reportDate.getTime() !== updated.reportDate.getTime();
+        const deadlineSnapshot = reportDateChanged ? captureReportDeadline({
+          companyId: context.auth.companyId, projectId: updated.projectId,
+          reportDate: updated.reportDate.toISOString().slice(0, 10),
+        }, await this.calendarFor(tx, context.auth, updated.projectId), this.deadlineNow()) : null;
         await this.audit.record(
           {
             ...context,
@@ -996,6 +1051,7 @@ export class SiteExecutionService {
               reportDate: updated.reportDate,
               weatherObservation: updated.weatherObservation,
               generalRemarks: updated.generalRemarks,
+              ...(reportDateChanged ? { deadlineSnapshot } : {}),
             },
           },
           tx,
@@ -1111,12 +1167,30 @@ export class SiteExecutionService {
         );
       }
 
+      const deadlineScope = {
+        companyId: context.auth.companyId, projectId: report.projectId,
+        reportDate: report.reportDate.toISOString().slice(0, 10),
+      };
+      const draftHistory = await tx.auditLog.findMany({
+        where: {
+          companyId: context.auth.companyId, entityType: 'DAILY_SITE_REPORT',
+          entityId: id, action: { in: ['CREATE', 'UPDATE'] },
+        },
+        select: { action: true, occurredAt: true, oldValues: true, newValues: true },
+      });
+      const deadlineSnapshot = latestDraftDeadline(draftHistory, deadlineScope);
+      const calendars = deadlineSnapshot
+        ? await this.calendarFor(tx, context.auth, report.projectId) : [];
+      const submittedAt = this.deadlineNow();
+      const submissionDeadlineEvidence = assessSubmissionDeadline(
+        deadlineSnapshot, deadlineScope, calendars, submittedAt,
+      );
       const submitted = await tx.dailySiteReport.update({
         where: { id },
         data: {
           status: 'SUBMITTED',
           submittedByUserId: context.auth.userId,
-          submittedAt: new Date(),
+          submittedAt,
         },
       });
 
@@ -1131,6 +1205,7 @@ export class SiteExecutionService {
             status: submitted.status,
             submittedByUserId: submitted.submittedByUserId,
             submittedAt: submitted.submittedAt,
+            submissionDeadlineEvidence,
           },
         },
         tx,
@@ -1788,14 +1863,21 @@ export class SiteExecutionService {
 
   // Every FM01 source transaction maps a concurrent serializable abort into
   // an actionable domain conflict rather than leaking an opaque HTTP 500.
-  // No automatic retry: caller must re-read immutable source history first.
+  // Existing-report mutations are never retried: caller must re-read source.
+  // A new report has no committed source to replay, so only its completely
+  // rolled-back serialization failure can be safely retried.
+  private deadlineNow(): Date { return new Date(); }
+
   private async guardedSerializable<T>(
     operation: (tx: Prisma.TransactionClient) => Promise<T>,
+    retryCreation = false,
   ): Promise<T> {
     try {
-      return await this.prisma.$transaction(operation, {
+      const attempt = () => this.prisma.$transaction(operation, {
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
       });
+      return await (retryCreation ? retryNewDailyReport(attempt, error =>
+        error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') : attempt());
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
