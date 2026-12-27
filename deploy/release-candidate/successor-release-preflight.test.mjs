@@ -834,6 +834,9 @@ for (const [file, blob] of Object.entries(successorBlobs)) {
 }
 
 const successorReviewBlobs = {
+  // INF02/04 synthetic encrypted-copy recovery rehearsal (#414).
+  'deploy/recovery/synthetic-encrypted-restore-readiness.mjs': '130671f92e66a003d5f05bb867d6029e3db0face',
+  'deploy/recovery/synthetic-encrypted-restore-readiness.test.mjs': '2cef10f92297a7125bd2ddd892773b06a4cbbf3f',
   // HR-01 registration/directory usability and role home shortcuts (#414).
   'apps/web/src/hr/HrCreateEmployee.tsx': '0bcd3e913d799062fca351114d397e2d96d7867b',
   'apps/web/src/hr/HrEmploymentRevision.tsx': '9c18e5c4dc9e73dcc57cfdaf110e3973c5555e5e',
