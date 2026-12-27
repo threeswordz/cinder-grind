@@ -1,5 +1,6 @@
 import {verifyBusinessMigrationSource,verifyBusinessHistoricalIncrement} from './business-functions-release-contract.mjs';
 import {verifyGlOperationalMigrationSource,verifyGlOperationalHistoricalIncrement} from './gl-operational-release-contract.mjs';
+import {verifyProjectAccessMigrationSource,verifyProjectAccessHistoricalIncrement} from './project-access-release-contract.mjs';
 import {stripHrAllowanceSchema} from './hr-allowance-release-contract.mjs';
 import {verifyAllowanceHistoricalIncrement} from './hr-allowance-historical.mjs';
 import {stripExactSuccessorSchema,stripHistoricalSuccessorSchema,verifySuccessorHistoricalIncrement} from './successor-release-preflight.mjs';
@@ -106,6 +107,7 @@ export async function prepareFm03Upgrade(databaseUrl){
   await verifyAllowanceHistoricalIncrement(db,undefined,false);
   await verifyGlOperationalHistoricalIncrement(db,undefined,false);
   await verifyBusinessHistoricalIncrement(db,undefined,false);
+  await verifyProjectAccessHistoricalIncrement(db,undefined,false);
   const before=await snapshot(false);
   const beforeMigrations=await db.$queryRaw`SELECT migration_name,checksum FROM _prisma_migrations
     WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`;
@@ -122,6 +124,8 @@ export async function prepareFm03Upgrade(databaseUrl){
   const businessPresent=verifyBusinessMigrationSource(afterMigrations.map(row=>row.migration_name));
   const business=await verifyBusinessHistoricalIncrement(db,{migrations:beforeMigrations},businessPresent);
   assert.equal(business.present,businessPresent);
+  const projectAccess=verifyProjectAccessMigrationSource(afterMigrations.map(row=>row.migration_name));
+  assert.equal((await verifyProjectAccessHistoricalIncrement(db,{migrations:beforeMigrations},projectAccess)).present,projectAccess);
   const hrAccountingProof=await verifySuccessorHistoricalIncrement(db,beforeMigrations,hrAccounting.present);
   assert.equal(hrAccountingProof.present,hrAccounting.present,'Exact HR/accounting historical increment must match schema');
   if(ss16.present)assertSs16AppliedHistory(beforeMigrations,afterMigrations);
