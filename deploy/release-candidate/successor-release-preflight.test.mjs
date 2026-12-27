@@ -1188,6 +1188,12 @@ const successorReviewBlobs = {
   'apps/web/src/equipment/ToolsOutPanel.tsx': 'f11ad120442793839c5ead0bdc443984a87df2df',
   'apps/web/src/equipment/tools-out.ts': 'c548304fb37898af150fc9f2512935f421d9f05a',
   'apps/web/src/role-ui/tools-out.test.mjs': '32729fe1298a6aa7617531f0b90bf5a4f260e543',
+  // Stock balance and count screens in Thai and Traditional Chinese.
+  'apps/web/src/inventory/StockBalancePanel.tsx': 'b08be393c7d289caec407916d5fa66fddfbb9f85',
+  'apps/web/src/inventory/StockCountsPanel.tsx': '503106ee432ece450b673fd331462badcd020d59',
+  'apps/web/src/inventory/stock-screen-labels.ts': 'fb2aca132940e0e461c3877f6e0da042f025fc30',
+  'apps/web/src/role-ui/stock-screen-labels.test.mjs': 'eb0bd5f53327418880967e5a6b01e0c5f597f5e9',
+  'deploy/release-candidate/stock-count-contract.test.mjs': 'bc87396e7d6418ddfbe189134ee0bbe0a118af4c',
   // DATA-02 exact BOQ intake and staged-plan corrections (#556).
   'deploy/uat/data-master-intake.mjs': '4d880a4ace2dc2f4ec373914541285e1392a6911',
   'deploy/uat/data-master-intake.test.mjs': '0e8ee0dd813a766578fd0817e39a6cc2c097d2e7',
@@ -1445,6 +1451,8 @@ const successorReviewBlobs = {
   'apps/api/prisma/migrations/20261227040000_site_change_permissions/migration.sql': 'e813971eae1e73a031d60125f2bc6844a4875051',
   'deploy/release-candidate/site-change-release-contract.mjs': '348ca4296b649dfcf56ea74dcc09e633a6f1f00b',
   'deploy/release-candidate/site-change-release-contract.test.mjs': '179b08bdd4052d01a8278973bacb7762dfd57ab0',
+  // Stock screen review corrections.
+  'apps/web/src/inventory/InventoryWorkspace.tsx': 'f21f46c73110ea7d250ece2cf9bcb16655eb0776',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
