@@ -1574,6 +1574,8 @@ const successorReviewBlobs = {
   'apps/web/src/finance/EmergencySpendingWorkspace.tsx': '3dcead3620b3f6b6361bb0c25586cd941bdb2c39',
   'apps/web/src/finance/emergency-policy.ts': 'ff6f72e680bada175e5228c1378248dad0cae9b1',
   'apps/web/src/role-ui/emergency-policy.test.mjs': '751f24f8c6a2369b698e63415fccfdfd0c69f890',
+  // Restore schema comparison.
+  'deploy/recovery/synthetic-pg-recovery-native.test.mjs': 'c1e387f3e7516c7c39cc6f6c937dd04d5111f0f5',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
