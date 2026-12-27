@@ -1168,6 +1168,10 @@ const successorReviewBlobs = {
   'deploy/recovery/postcapture-encrypted-publication.mjs': '19f7e357dccf12b832396b9a766b4c4e4a69b4f1',
   'deploy/recovery/postcapture-encrypted-publication.test.mjs': '2ed05c3b700d3dbc9b3cfb83715f2dd10657fcc1',
   'deploy/release-candidate/postcapture-publication-regression.test.mjs': '07743d079700a603c8ae68237ef1061213f63497',
+  // #414: recovery key-archive guard runs through symlinked paths
+  'deploy/recovery/xp-check-keyless-archive.mjs': '341cf783c0a7a6009d58a4969a688fdb98d9729d',
+  'deploy/recovery/xp-check-keyless-archive.test.mjs': 'a1f5423c452ee41fde51af26606befd6f596abe1',
+  'deploy/release-candidate/keyless-archive-regression.test.mjs': '347bb74a6b44650260b7f1557095029943f894d8',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
