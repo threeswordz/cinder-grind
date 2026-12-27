@@ -1193,6 +1193,10 @@ const successorReviewBlobs = {
   'apps/web/src/admin/CompanyPanel.tsx': '657ed6ed3818af062337a152afb226544a04fc6a',
   'apps/web/src/admin/company-settings-policy.ts': '081d04680076917067aae7e590f87a28b66f2047',
   'apps/web/src/role-ui/company-settings-policy.test.mjs': '5feacd988eadc11a7c0eb0a06741d240190220f5',
+  // #414: recovery key-archive guard runs through symlinked paths
+  'deploy/recovery/xp-check-keyless-archive.mjs': '341cf783c0a7a6009d58a4969a688fdb98d9729d',
+  'deploy/recovery/xp-check-keyless-archive.test.mjs': 'a1f5423c452ee41fde51af26606befd6f596abe1',
+  'deploy/release-candidate/keyless-archive-regression.test.mjs': '347bb74a6b44650260b7f1557095029943f894d8',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
