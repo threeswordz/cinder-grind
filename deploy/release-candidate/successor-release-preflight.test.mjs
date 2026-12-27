@@ -1114,6 +1114,10 @@ const successorReviewBlobs = {
   // GL09 exact scalar Company and release provenance binding (#559).
   'deploy/release-candidate/gl09-onboarding-reconcile.test.mjs': '60213cfe9cdfe79d4b4fb5e8c9f57fe03983f517',
   'deploy/uat/gl09-onboarding-reconcile.mjs': '55281eb3c896ac12a6b6214006b9ac4595624bba',
+  // DATA03/04 exact authority cardinality and canonical capacity (#560).
+  'deploy/uat/data-onboarding-authority-reconcile.mjs': '8e322f2cb4aa023fa77b478e3951fc0baba6e9d7',
+  'deploy/uat/data-onboarding-authority-reconcile.test.mjs': '1c8c569f203136ff0cf1563c0106db291e4fadf5',
+  'deploy/uat/data-onboarding-owned-readback.test.mjs': '940e57b0c7c405a530a4a7ab89219fdef2027d54',
   // DATA-02 exact BOQ intake and staged-plan corrections (#556).
   'deploy/uat/data-master-intake.mjs': '4d880a4ace2dc2f4ec373914541285e1392a6911',
   'deploy/uat/data-master-intake.test.mjs': '0e8ee0dd813a766578fd0817e39a6cc2c097d2e7',
