@@ -33,6 +33,21 @@ function cases(check){
  check('WBS cycles and missing parents rejected',()=>{const a=project();a.wbs[0].parentWbsCode='W1';const b=project();b.wbs[0].parentWbsCode='W2';return code(planMasterIntake(a,seed()),'WBS_CYCLE')&&code(planMasterIntake(b,seed()),'WBS_PARENT_NOT_ACTIVE');});
  check('BOQ cannot reference unknown scoped section, WBS or cost code',()=>{const a=project();Object.assign(a.boqItem[0],{sectionCode:'S2',wbsCode:'W2',costCode:'COST2'});const v=planMasterIntake(a,seed());return ['BOQ_SECTION_NOT_ACTIVE','WBS_REFERENCE_NOT_ACTIVE','COST_CODE_REFERENCE_NOT_ACTIVE'].every(c=>code(v,c));});
  check('BOQ UOM precision and decimal scale checked exactly',()=>{const a=project();a.boqItem[0].quantity='10.0001';const b=project();b.boqItem[0].rate='1.00001';return code(planMasterIntake(a,seed()),'BOQ_QUANTITY_PRECISION')&&code(planMasterIntake(b,seed()),'INVALID_FIELD');});
+ check('zero BOQ quantity is rejected on both source and target, including decimal-equivalent zeros',()=>{
+  for(const quantity of ['0','0.0','0.0000']){
+   const a=project();a.boqItem[0].quantity=quantity;
+   for(const [side,result] of [['source',planMasterIntake(a,seed())],['target',planMasterIntake(empty(),a)]]){
+    assert.equal(result.status,'HOLD');
+    assert.deepEqual(result.issues.filter(issue=>issue.code==='BOQ_QUANTITY_NOT_POSITIVE'),[{side,kind:'boqItem',row:1,code:'BOQ_QUANTITY_NOT_POSITIVE',field:'quantity'}]);
+    assert.equal(result.writeCount,0);assert.equal(result.actualImport,false);
+   }
+  }
+  return true;
+ });
+ check('smallest supported positive BOQ quantity and zero rate remain valid',()=>{
+  const a=project();a.uom[0].decimalPlaces=4;a.boqItem[0].quantity='0.0001';a.boqItem[0].rate='0.0000';
+  const v=planMasterIntake(a,seed());return v.status==='SYNTHETIC_INSERT_PLAN_ONLY'&&v.issues.length===0&&v.counts.boqItem.new===1&&v.writeCount===0;
+ });
  check('noncanonical master code rejected rather than normalized',()=>{const a=fixture();a.material[0].materialCode='m1';return code(planMasterIntake(a,seed()),'INVALID_FIELD');});
  check('snapshot or row accessor not invoked',()=>{const a=fixture();let called=false;Object.defineProperty(a.material[0],'materialName',{get(){called=true;return 'x';},enumerable:true});return code(planMasterIntake(a,seed()),'ROW_SHAPE')&&!called;});
  check('source status declaration cannot create a lookup reference',()=>{const v=planMasterIntake(project(),empty());return v.status==='HOLD'&&v.counts.status.new===0&&code(v,'LOOKUP_ONLY_REFERENCE_MISSING')&&code(v,'STATUS_REFERENCE_NOT_ACTIVE');});
@@ -55,6 +70,16 @@ function cases(check){
   const source=project();source.material[0].materialName='วัสดุ, "ตัวอย่าง"';
   const csv=csvBundle(source,true);csv.material='\ufeff'+csv.material;
   assert.deepEqual(planMasterCsvIntake(csv,csvBundle(seed())),planMasterIntake(source,seed()));
+  return true;
+ });
+ check('mapped CSV refuses zero quantity with sanitized source and target field positions',()=>{
+  const a=project();a.boqItem[0].quantity='0.0000';a.boqItem[0].description='SYNTHETIC_PRIVATE_MARKER';
+  for(const [side,source,target] of [['source',a,seed()],['target',empty(),a]]){
+   const result=planMasterCsvIntake(csvBundle(source),csvBundle(target));
+   assert.equal(result.status,'HOLD');
+   assert.deepEqual(result.issues.filter(issue=>issue.code==='BOQ_QUANTITY_NOT_POSITIVE'),[{side,kind:'boqItem',row:1,code:'BOQ_QUANTITY_NOT_POSITIVE',field:'quantity'}]);
+   assert.equal(result.writeCount,0);assert.doesNotMatch(JSON.stringify(result),/SYNTHETIC_PRIVATE_MARKER/);
+  }
   return true;
  });
  check('CSV rejects missing and unknown tables without invoking accessors',()=>{
