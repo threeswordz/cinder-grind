@@ -1178,6 +1178,10 @@ const successorReviewBlobs = {
   'apps/web/src/documents/DocumentsPanel.tsx': '2ca9299c0ba565b109dcbce5db642e67b0a156ed',
   'apps/web/src/documents/project-document-policy.ts': 'c1e316df5ecbb811c52b9303f68a759401e3672f',
   'apps/web/src/role-ui/project-document-policy.test.mjs': '928662652ea0c0c98b4494f7d89f224f678fdc66',
+  'apps/web/src/admin/StatusesPanel.tsx': '321629716846022d2861ab6bb9bf8f91ecc1dfe8',
+  'apps/web/src/admin/SystemSettingsPanel.tsx': '2d0958a5990856f6fbed49cb5533c2721196e3d2',
+  'apps/web/src/admin/configuration-maintenance-policy.ts': 'e5a00a1fba29e13f2daef0fc1d829e6fd254ad23',
+  'apps/web/src/role-ui/configuration-maintenance-policy.test.mjs': '3a8d8a455f3618648154caeb6fa2f561d9cf73b3',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
