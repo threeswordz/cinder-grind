@@ -82,6 +82,30 @@ const projections = {
             WHERE b.company_id = $1::uuid`,
 };
 
+// Fixed incident-edge queries; scope either end of the join, not just the
+// owner of the projected row. Detect cross-Company AND cross-Project links.
+const incidentQueries=[
+ 'SELECT m.id FROM public.materials m JOIN public.units_of_measure u ON u.id=m.default_uom_id WHERE (m.company_id=$1 OR u.company_id=$1) AND m.company_id<>u.company_id',
+ 'SELECT p.id FROM public.projects p JOIN public.customers c ON c.id=p.customer_id WHERE (p.company_id=$1 OR c.company_id=$1) AND p.company_id<>c.company_id',
+ "SELECT p.id FROM public.projects p JOIN public.status_definitions s ON s.id=p.status_definition_id WHERE (p.company_id=$1 OR s.company_id=$1) AND (p.company_id<>s.company_id OR s.entity_type<>'PROJECT')",
+ 'SELECT w.id FROM public.warehouses w JOIN public.projects p ON p.id=w.project_id WHERE (w.company_id=$1 OR p.company_id=$1) AND w.company_id<>p.company_id',
+ 'SELECT w.id FROM public.wbs_elements w JOIN public.wbs_elements parent ON parent.id=w.parent_id JOIN public.projects p ON p.id=w.project_id JOIN public.projects pp ON pp.id=parent.project_id WHERE (p.company_id=$1 OR pp.company_id=$1) AND w.project_id<>parent.project_id',
+ 'SELECT b.id FROM public.boqs b JOIN public.projects p ON p.id=b.project_id WHERE (b.company_id=$1 OR p.company_id=$1) AND b.company_id<>p.company_id',
+ 'SELECT i.id FROM public.boq_items i JOIN public.boqs b ON b.id=i.boq_id JOIN public.boq_sections s ON s.id=i.section_id JOIN public.boqs sb ON sb.id=s.boq_id WHERE (b.company_id=$1 OR sb.company_id=$1) AND i.boq_id<>s.boq_id',
+ 'SELECT i.id FROM public.boq_items i JOIN public.boqs b ON b.id=i.boq_id JOIN public.units_of_measure u ON u.id=i.uom_id WHERE (b.company_id=$1 OR u.company_id=$1) AND b.company_id<>u.company_id',
+ 'SELECT i.id FROM public.boq_items i JOIN public.boqs b ON b.id=i.boq_id JOIN public.wbs_elements w ON w.id=i.wbs_id JOIN public.projects p ON p.id=w.project_id WHERE (b.company_id=$1 OR p.company_id=$1) AND (b.project_id<>w.project_id OR b.company_id<>p.company_id)',
+ 'SELECT i.id FROM public.boq_items i JOIN public.boqs b ON b.id=i.boq_id JOIN public.cost_codes c ON c.id=i.cost_code_id WHERE (b.company_id=$1 OR c.company_id=$1) AND b.company_id<>c.company_id'
+];
+export const MASTER_INCIDENT_RELATIONSHIP_COUNT=incidentQueries.length;
+// Caller proves the owned disposable fixture and pins the Company first.
+export async function assertOwnedMasterIncidentEdges(tx,companyId){
+  if(typeof companyId!=='string'||!(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u).test(companyId))throw Error('TARGET_INCIDENT_SCOPE_MISMATCH');
+  for(const sql of incidentQueries){
+    const rows=await tx.$queryRawUnsafe(sql.replaceAll('$1','$1::uuid')+' LIMIT 1',companyId);
+    if(!Array.isArray(rows)||rows.length!==0)throw Error('TARGET_INCIDENT_SCOPE_MISMATCH');
+  }
+}
+
 function hold(code) {
   return {
     status: 'HOLD', counts: {}, issues: [{side: 'target', kind: 'snapshot', row: 0, code}],
@@ -105,6 +129,12 @@ export async function readOwnedMasterSnapshot(tx, identity, companyCode, expecte
       typeof company.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(company.id) ||
       (expectedCompanyId !== undefined && company.id !== expectedCompanyId)) return {hold: 'TARGET_COMPANY_NOT_ACTIVE_OR_SCOPE_MISMATCH'};
   const {id, ...publicCompany} = company;
+  // Forward projections alone omit foreign rows pointing into this Company.
+  // Refuse the snapshot before projecting any source fields in that case.
+  try{await assertOwnedMasterIncidentEdges(tx,id);}catch(error){
+    if(error?.message==='TARGET_INCIDENT_SCOPE_MISMATCH')return {hold:'TARGET_INCIDENT_SCOPE_MISMATCH'};
+    throw error;
+  }
   const target = {company: [publicCompany]};
   for (const [kind, query] of Object.entries(projections)) {
     const rows = await tx.$queryRawUnsafe(`${query} ORDER BY r.id LIMIT ${MAX_TARGET_ROWS + 1}`, id);

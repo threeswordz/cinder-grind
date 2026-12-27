@@ -124,6 +124,23 @@ test('native reconciliation reads one synthetic Company and returns only a sanit
     }
     assert.equal((await reconcileDisposableTarget(pinned)).pinStatus,'MATCHED');
   });
+  await t.test('foreign reverse material link invalidates otherwise identical scoped readback and pins', async () => {
+    const args = {url,identity,companyCode:fixtureCompanyCode,source:source()};
+    const created=await reconcileDisposableTarget({...args,pinMode:'fingerprint'});
+    assert.equal(created.pinStatus,'CREATED');
+    const compare={...args,pinMode:'compare',expectedSourceFingerprint:created.sourceFingerprint,expectedTargetFingerprint:created.targetFingerprint};
+    const ownUom=await prisma.unitOfMeasure.findFirstOrThrow({where:{companyId:id,uomCode:'EA'}});
+    // Synthetic fixture corruption, never a permitted API/master import write.
+    const foreign=await prisma.material.create({data:{companyId:otherId,materialCode:'REVERSE_LINK',materialName:'Foreign incident',defaultUomId:ownUom.id}});
+    try{
+      for(const input of [args,compare]){
+        const held=await reconcileDisposableTarget(input);
+        assert.equal(held.status,'HOLD');assert.equal(held.issues[0].code,'TARGET_INCIDENT_SCOPE_MISMATCH');
+        assert.equal(held.targetFingerprint,undefined);assert.equal(held.writeCount,0);
+      }
+    }finally{await prisma.material.delete({where:{id:foreign.id}});}
+    assert.equal((await reconcileDisposableTarget(compare)).pinStatus,'MATCHED');
+  });
   await t.test('foreign source is rejected and a one-satang change holds', async () => {
     const foreign = await reconcile(source(foreignCompanyCode));
     assert.equal(foreign.issues[0].code, 'SOURCE_COMPANY_MISMATCH');

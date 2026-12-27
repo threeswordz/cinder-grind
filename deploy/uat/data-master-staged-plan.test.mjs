@@ -36,3 +36,11 @@ test('zero quantity in a deferred BOQ row prevents the admitted master-data stag
  assert.deepEqual(f.snapshot(companyCode),f.input.target);
 }));
 test('after-stage drift and unexpected deferred writes fail exact post-stage reconciliation',()=>fixture(async f=>{assert.equal((await f.write()).status,'SYNTHETIC_TRANSACTION_RECONCILED');const after=f.snapshot(companyCode);for(const mutate of [x=>x.employee=f.rows.employee,x=>x.supplier.find(r=>r.supplierCode==='KEEP').supplierName='Changed',x=>x.material[0].materialName='Changed']){const x=structuredClone(after);mutate(x);assert.equal(verify({...f.input,target:x}).status,'HOLD');assert.equal(request({...f.input,target:x}),null);}}));
+
+test('stage admits canonical six-place UOM while deferred BOQ remains capped at four places',()=>fixture(async f=>{
+ const input=structuredClone(f.input);input.source.uom=input.source.uom.replace('"2"','"6"');input.source.boqItem=input.source.boqItem.replace('"2.50"','"2.1234"');
+ const plan=prepare(input);assert.equal(plan.status,'SYNTHETIC_STAGED_PLAN_PREPARED');assert.equal(plan.admittedInsertCount,4);assert.equal(plan.deferredInsertCount,9);
+ const revised={...input,plan,expectedStageFingerprint:plan.stageFingerprint};const result=await execute(request(revised),f.adapter);assert.equal(result.status,'SYNTHETIC_TRANSACTION_RECONCILED');
+ const after=f.snapshot(companyCode);assert.equal(after.uom[0].decimalPlaces,6);assert.equal(after.boqItem.length,0);assert.equal(verify({...revised,target:after}).status,'SYNTHETIC_STAGE_DATA_RECONCILED');
+ const bad=structuredClone(input);bad.source.boqItem=bad.source.boqItem.replace('"2.1234"','"2.12345"');assert.equal(prepare(bad).status,'HOLD');
+}));
