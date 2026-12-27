@@ -27,7 +27,7 @@ const en = {
   'waiting-purchases': 'Purchase invoices not approved yet', 'waiting-sales': 'Sales invoices not approved yet', 'waiting-payments': 'Payments or receipts not approved yet',
   'undecided-input-vat': 'Purchase invoices with no VAT decision', 'undecided-output-vat': 'Sales invoices with no VAT decision', 'undecided-wht-paid': 'Payments with no withholding tax decision', 'undecided-wht-received': 'Receipts with no withholding tax decision',
   'repeated-input-vat': 'Repeated purchase tax invoice numbers', 'repeated-output-vat': 'Repeated sales tax invoice numbers', 'repeated-wht-paid': 'Repeated certificate numbers (tax we withheld)', 'repeated-wht-received': 'Repeated certificate numbers (tax withheld from us)',
-  'bank-missing': 'No bank statement for this month', 'bank-unchecked': 'Bank statements not checked yet', 'no-paper': 'Records with no paper attached', 'hidden-paper': 'Papers you may not open, so they are left out', 'petty-cash': 'Petty cash', reimbursements: 'Employee reimbursements',
+  'receipt-evidence': 'Customer receipts with papers missing', 'bank-missing': 'No bank statement for this month', 'bank-unchecked': 'Bank statements not checked yet', 'no-paper': 'Records with no paper attached', 'hidden-paper': 'Papers you may not open, so they are left out', 'petty-cash': 'Petty cash', reimbursements: 'Employee reimbursements',
 };
 export type AccountantWords = typeof en;
 export const accountantWords: Record<Locale, AccountantWords> = { en,
@@ -39,7 +39,7 @@ export const accountantWords: Record<Locale, AccountantWords> = { en,
     'waiting-purchases': 'ใบแจ้งหนี้ซื้อที่ยังไม่อนุมัติ', 'waiting-sales': 'ใบแจ้งหนี้ขายที่ยังไม่อนุมัติ', 'waiting-payments': 'รายการรับจ่ายที่ยังไม่อนุมัติ',
     'undecided-input-vat': 'ใบแจ้งหนี้ซื้อที่ยังไม่ระบุภาษีมูลค่าเพิ่ม', 'undecided-output-vat': 'ใบแจ้งหนี้ขายที่ยังไม่ระบุภาษีมูลค่าเพิ่ม', 'undecided-wht-paid': 'รายการจ่ายที่ยังไม่ระบุภาษีหัก ณ ที่จ่าย', 'undecided-wht-received': 'รายการรับที่ยังไม่ระบุภาษีหัก ณ ที่จ่าย',
     'repeated-input-vat': 'เลขที่ใบกำกับภาษีซื้อซ้ำ', 'repeated-output-vat': 'เลขที่ใบกำกับภาษีขายซ้ำ', 'repeated-wht-paid': 'เลขที่หนังสือรับรองซ้ำ (ภาษีที่เราหัก)', 'repeated-wht-received': 'เลขที่หนังสือรับรองซ้ำ (ภาษีที่เราถูกหัก)',
-    'bank-missing': 'ไม่มีรายการเดินบัญชีของเดือนนี้', 'bank-unchecked': 'รายการเดินบัญชีที่ยังไม่ได้ตรวจ', 'no-paper': 'รายการที่ไม่มีเอกสารแนบ', 'hidden-paper': 'เอกสารที่คุณไม่มีสิทธิ์เปิด จึงไม่รวมไว้', 'petty-cash': 'เงินสดย่อย', reimbursements: 'การเบิกคืนของพนักงาน',
+    'receipt-evidence': 'รายการรับเงินที่หลักฐานยังไม่ครบ', 'bank-missing': 'ไม่มีรายการเดินบัญชีของเดือนนี้', 'bank-unchecked': 'รายการเดินบัญชีที่ยังไม่ได้ตรวจ', 'no-paper': 'รายการที่ไม่มีเอกสารแนบ', 'hidden-paper': 'เอกสารที่คุณไม่มีสิทธิ์เปิด จึงไม่รวมไว้', 'petty-cash': 'เงินสดย่อย', reimbursements: 'การเบิกคืนของพนักงาน',
   },
   'zh-TW': {
     title: '會計師檔案', intro: '每月提供給外部會計師的檔案：Excel 活頁簿、可列印報表與原始文件。涵蓋全公司，不含薪資單或員工檔案。', month: '月份', retry: '重試',
@@ -49,5 +49,5 @@ export const accountantWords: Record<Locale, AccountantWords> = { en,
     'waiting-purchases': '尚未核准的進貨發票', 'waiting-sales': '尚未核准的銷售發票', 'waiting-payments': '尚未核准的收付款',
     'undecided-input-vat': '尚未確認加值稅的進貨發票', 'undecided-output-vat': '尚未確認加值稅的銷售發票', 'undecided-wht-paid': '尚未確認扣繳稅的付款', 'undecided-wht-received': '尚未確認扣繳稅的收款',
     'repeated-input-vat': '重複的進項稅務發票號碼', 'repeated-output-vat': '重複的銷項稅務發票號碼', 'repeated-wht-paid': '重複的憑證號碼（我方代扣）', 'repeated-wht-received': '重複的憑證號碼（客戶代扣）',
-    'bank-missing': '本月沒有銀行對帳單', 'bank-unchecked': '尚未覆核的銀行對帳單', 'no-paper': '沒有附件的紀錄', 'hidden-paper': '您無權開啟而未包含的文件', 'petty-cash': '零用金', reimbursements: '員工代墊款',
+    'receipt-evidence': '證明不齊的客戶收款', 'bank-missing': '本月沒有銀行對帳單', 'bank-unchecked': '尚未覆核的銀行對帳單', 'no-paper': '沒有附件的紀錄', 'hidden-paper': '您無權開啟而未包含的文件', 'petty-cash': '零用金', reimbursements: '員工代墊款',
   } };

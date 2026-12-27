@@ -29,6 +29,8 @@ import { PaymentPlanController } from './payment-plan.controller';
 import { PaymentPlanService } from './payment-plan.service';
 import { PaymentProofController } from './payment-proof.controller';
 import { PaymentProofService } from './payment-proof.service';
+import { ReceiptEvidenceController } from './receipt-evidence.controller';
+import { ReceiptEvidenceService } from './receipt-evidence.service';
 import { TaxRecordController } from './tax-record.controller';
 import { TaxRecordService } from './tax-record.service';
 import { PettyCashController } from './petty-cash.controller';
@@ -69,6 +71,7 @@ import { RetentionService } from './retention.service';
     SupplierInvoiceHoldController,
     PaymentProofController,
     TaxRecordController,
+    ReceiptEvidenceController,
     AccountantFileController,
     RetentionController,
   ],
@@ -87,6 +90,7 @@ import { RetentionService } from './retention.service';
     SupplierInvoiceHoldService,
     PaymentProofService,
     TaxRecordService,
+    ReceiptEvidenceService,
     AccountantFileService,
     RetentionService,
   ],

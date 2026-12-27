@@ -40,6 +40,7 @@ import { InvoiceHoldWorkspace } from './finance/InvoiceHoldWorkspace';
 import { mayMakeAccountantFile } from './finance/accountant-file-policy';
 import { AccountantFileWorkspace } from './finance/AccountantFileWorkspace';
 import { taxReportParts } from './finance/tax-record-policy';
+import { ReceiptEvidenceWorkspace } from './finance/ReceiptEvidenceWorkspace';
 import { TaxReportWorkspace } from './finance/TaxReportWorkspace';
 import { PaymentPlanWorkspace } from './finance/PaymentPlanWorkspace';
 import { ReimbursementWorkspace } from './finance/ReimbursementWorkspace';
@@ -172,6 +173,12 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           label: 'Tax Reports',
           permission: '__tax_reports__',
           content: <TaxReportWorkspace user={user} />,
+        },
+        {
+          key: 'customer-receipts',
+          label: 'Customer Receipts',
+          permission: 'finance.payment.view',
+          content: <ReceiptEvidenceWorkspace user={user} />,
         },
         {
           key: 'accountant-file',

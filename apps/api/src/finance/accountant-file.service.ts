@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { accountantWorkbook, paperName, paperParts, zipFile, type AccountantColumn, type AccountantSheet } from './accountant-workbook';
 import { person, stepConflict as conflict, stepDigest, stepMissing, withinStep, type StepContext, type StepTx as Tx } from './finance-step';
 import { chequeToday } from './payment-cheque-contract';
+import { ReceiptEvidenceService } from './receipt-evidence.service';
 import { approvedInvoicePaymentWhere } from './supplier-payment-evidence';
 import { taxKinds, type TaxKind } from './tax-record-contract';
 import { TaxRecordService } from './tax-record.service';
@@ -30,7 +31,7 @@ const names = { projectCode: true } as const, party = { registrationNumber: true
 
 @Injectable()
 export class AccountantFileService {
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly documents: DocumentsService, private readonly storage: DocumentStorage, private readonly tax: TaxRecordService) {}
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly documents: DocumentsService, private readonly storage: DocumentStorage, private readonly tax: TaxRecordService, private readonly receipts: ReceiptEvidenceService) {}
 
   async read(auth: Auth, month: string) {
     return this.within(auth, async (tx, live) => {
@@ -133,7 +134,7 @@ export class AccountantFileService {
       ...paid.map(row => ({ type: 'PAYMENT', folder: '3-payments', id: row.id, projectId: row.projectId, number: row.paymentNumber })), ...received.map(row => ({ type: 'PAYMENT', folder: '4-receipts', id: row.id, projectId: row.projectId, number: row.paymentNumber }))];
     const { papers, bare, hidden } = await this.collect(tx, auth, sources);
     gaps.unshift({ key: 'waiting-purchases', count: await tx.supplierInvoice.count({ where: { ...waiting, invoiceDate: inMonth } }) }, { key: 'waiting-sales', count: await tx.clientInvoice.count({ where: { ...waiting, invoiceDate: inMonth } }) }, { key: 'waiting-payments', count: await tx.payment.count({ where: { ...waiting, paymentDate: inMonth } }) });
-    gaps.push({ key: 'bank-missing', count: banks.length ? 0 : 1 }, { key: 'bank-unchecked', count: banks.filter(bank => bank.state !== 'CHECKED').length }, { key: 'no-paper', count: bare }, { key: 'hidden-paper', count: hidden });
+    gaps.push({ key: 'receipt-evidence', count: (await this.receipts.incomplete(tx, companyId, { paymentDate: inMonth })).length }, { key: 'bank-missing', count: banks.length ? 0 : 1 }, { key: 'bank-unchecked', count: banks.filter(bank => bank.state !== 'CHECKED').length }, { key: 'no-paper', count: bare }, { key: 'hidden-paper', count: hidden });
     const omitted = [...(cashSeen ? [] : ['petty-cash']), ...(claimsSeen ? [] : ['reimbursements'])], known = gaps.filter(gap => gap.count > 0);
     return { company: company.companyName, currency: company.baseCurrencyCode, end, sheets, gaps: known, omitted, papers, parts: paperParts(papers, PART_BYTES, PART_FILES), digest: stepDigest([month, company, sheets, known, omitted, papers.map(paper => [paper.name, paper.documentId, paper.checksum, paper.size])]) };
   }
@@ -182,5 +183,6 @@ const perTax = (prefix: string, say: (th: string, en: string) => string) => Obje
 export const gapText: Record<string, string> = {
   'waiting-purchases': 'ใบแจ้งหนี้ซื้อที่ยังไม่อนุมัติ / purchase invoices not approved yet', 'waiting-sales': 'ใบแจ้งหนี้ขายที่ยังไม่อนุมัติ / sales invoices not approved yet', 'waiting-payments': 'รายการรับจ่ายที่ยังไม่อนุมัติ / payments or receipts not approved yet',
   ...perTax('undecided-', (th, en) => th + ': ยังไม่ได้ระบุ / no ' + en + ' decision yet'), ...perTax('repeated-', (th, en) => th + ': เลขที่ซ้ำ / repeated ' + en + ' number'),
+  'receipt-evidence': 'รายการรับเงินที่หลักฐานยังไม่ครบ / customer receipts with papers missing',
   'bank-missing': 'ไม่มีรายการเดินบัญชีของเดือนนี้ / no bank statement for this month', 'bank-unchecked': 'รายการเดินบัญชีที่ยังไม่ได้ตรวจ / bank statements not checked yet', 'no-paper': 'รายการที่ไม่มีเอกสารแนบ / records with no paper attached', 'hidden-paper': 'เอกสารที่ผู้จัดทำไม่มีสิทธิ์เปิด / papers the maker may not open',
 };
