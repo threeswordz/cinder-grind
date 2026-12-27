@@ -1154,8 +1154,13 @@ const successorReviewBlobs = {
   'deploy/infra/r13-rollback-compatibility.mjs': 'b947e71b3d156fb8e247b05ce4ab2f0d884c6578',
   'deploy/infra/r13-rollback-compatibility.test.mjs': '9f4026fb0973132f1951f1ed165c46a933ebccc4',
   'deploy/recovery/verify-application-rollback.sh': '4c6f20914130a901fb3dd0d2b203da186703b6e0',
-  'deploy/recovery/README.md': '0e8b3d887fd04afb07fd194b4d1af0fbf04227d1',
+  'deploy/recovery/README.md': '81b288315acdb602cb6e59537f349969deea5a2a',
   'deploy/release-candidate/rollback-compatibility-regression.test.mjs': '53198f6f463815b6d9d45bbec63cc8f0307666d2',
+  'deploy/recovery/create-recovery-set.sh': '53bce4c9fda51c83268640d9f0bba7a10e6d10dd',
+  'deploy/recovery/manifest.mjs': 'c99593ac1d2eba62315ef454094d8b1f6193f11c',
+  'deploy/recovery/recovery-capture-integrity.test.mjs': 'bc28b935fbdcbbee3036fff436af38f2884bd339',
+  'deploy/recovery/recovery-capture-lifecycle.test.mjs': '0eb42acfacbb0cd3e8661b785fb32bf2d6376d2b',
+  'deploy/recovery/recovery-schedule-preflight.test.mjs': '939b6bc7929d614987b52cec2977231774b09368',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
