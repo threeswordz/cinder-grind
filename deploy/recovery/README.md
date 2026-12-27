@@ -115,7 +115,7 @@ PRODUCTION_ENV_FILE=/etc/construction-erp/production.env \
 bash deploy/recovery/verify-application-rollback.sh
 ```
 
-The gate refuses application-only rollback if Prisma migration files differ between the two releases or if Prisma migration status does not report compatibility. If it fails, use the matching database + Documents recovery set instead. Do not write reverse SQL to force compatibility.
+The gate refuses application-only rollback if the tracked Prisma schema differs at all (including comment-only changes), migration files differ, either release lacks an ordinary nonempty schema or valid migration tree/lockfile, or Prisma validation/migration status does not report compatibility. If it fails, use the matching database + Documents recovery set instead. Do not write reverse SQL to force compatibility.
 
 ## 4. Production schema/data recovery
 
