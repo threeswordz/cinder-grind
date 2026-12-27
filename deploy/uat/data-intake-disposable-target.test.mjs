@@ -3,7 +3,8 @@ import {spawnSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {reconcileDisposableTarget,isDataIntakeFixture} from './data-intake-disposable-target.mjs';
+import {masterTargetFingerprint} from './data-master-reconciliation-pin.mjs';
+import {reconcileDisposableTarget,isDataIntakeFixture,readOwnedMasterSnapshot} from './data-intake-disposable-target.mjs';
 
 const {PrismaClient} = createRequire(new URL('../../apps/api/package.json', import.meta.url))('@prisma/client');
 const url = process.env.DATA_INTAKE_FIXTURE_DATABASE_URL;
@@ -112,6 +113,13 @@ test('native reconciliation reads one synthetic Company and returns only a sanit
     assert.equal(created.pinStatus,'CREATED');
     const pinned = {...args,pinMode:'compare',expectedSourceFingerprint:created.sourceFingerprint,expectedTargetFingerprint:created.targetFingerprint};
     assert.equal((await reconcileDisposableTarget(pinned)).pinStatus,'MATCHED');
+    const owned=await prisma.$transaction(async tx=>{await tx.$executeRaw`SET TRANSACTION READ ONLY`;return readOwnedMasterSnapshot(tx,identity,fixtureCompanyCode,id);},{isolationLevel:'RepeatableRead'});
+    assert.equal(owned.companyId,id);
+    assert.equal(created.targetFingerprint,masterTargetFingerprint(fixtureCompanyCode,owned.target,{identity,companyId:id}));
+    for(const targetIdentity of [undefined,{identity:'0'.repeat(32),companyId:id},{identity,companyId:otherId}]){
+      const stale=masterTargetFingerprint(fixtureCompanyCode,owned.target,targetIdentity);
+      assert.equal((await reconcileDisposableTarget({...pinned,expectedTargetFingerprint:stale})).issues[0].code,'MASTER_TARGET_PIN_MISMATCH');
+    }
     const changed = source();
     changed.supplier = changed.supplier.replace('Fixture supplier','Modified supplier');
     assert.equal((await reconcileDisposableTarget({...pinned,source:changed})).issues[0].code,'MASTER_SOURCE_PIN_MISMATCH');

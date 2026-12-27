@@ -141,7 +141,7 @@ export async function readOwnedMasterSnapshot(tx, identity, companyCode, expecte
     if (rows.length > MAX_TARGET_ROWS) return {hold: 'TARGET_ROW_LIMIT'};
     target[kind] = rows.map(row => ({...row, companyCode}));
   }
-  return {target};
+  return {target,companyId:id};
 }
 
 async function snapshot(prisma, identity, companyCode) {
@@ -177,7 +177,7 @@ export async function reconcileDisposableTarget({url, identity, companyCode, sou
     const result = await snapshot(prisma, identity, companyCode);
     if (result.hold) return hold(result.hold);
     const plan = planMasterCsvAgainstSnapshot(source, result.target, companyCode);
-    return pinned ? bindMasterPlan({companyCode,source,target:result.target,plan,mode:pinMode,expectedSourceFingerprint,expectedTargetFingerprint}) : plan;
+    return pinned ? bindMasterPlan({companyCode,source,target:result.target,plan,mode:pinMode,expectedSourceFingerprint,expectedTargetFingerprint,targetIdentity:{identity,companyId:result.companyId}}) : plan;
   } catch {
     return hold('TARGET_SNAPSHOT_FAILED');
   } finally {
