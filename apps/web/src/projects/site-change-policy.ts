@@ -7,20 +7,24 @@ export type SiteChangeRequestBody = {
   unit: string | null; costDifference?: string; scopeChange: boolean; safetyImpact: boolean; exceedsPlan: boolean;
   projectVariation: boolean; scheduleImpactDays: number; scheduleImpact: string; documentIds: string[];
 };
-export type SiteChangeContent = Omit<SiteChangeRequestBody, 'documentIds' | 'costDifference'> & {
-  costDifference: string; evidence: { id: string }[];
-};
+export type SiteChangeContent = Omit<SiteChangeRequestBody, 'documentIds' | 'costDifference'> & { costDifference: string };
+/** Only the documents this person may open. */
+type SiteChangeFiles = { id: string; fileName: string }[];
 export type SiteChange = {
   id: string; latestEventId: string; version: number; content: SiteChangeContent;
   status: 'PENDING' | 'RETURNED' | 'APPROVED' | 'WITHDRAWN';
   waiting: SiteChangeStage[]; submittedAt: string;
   project: { id: string; projectCode: string; projectName: string };
-  versions: { version: number; at: string; by: string | null; content: SiteChangeContent }[];
+  versions: { version: number; at: string; by: string | null; content: SiteChangeContent; files: SiteChangeFiles }[];
   decisions: { version: number; stage: SiteChangeStage; decision: 'APPROVE' | 'RETURN'; note: string | null; at: string; by: string | null }[];
-  files: { id: string; fileName: string | null }[];
+  files: SiteChangeFiles;
   canDecide: boolean; canRevise: boolean; canWithdraw: boolean;
 };
-export type SiteChangeList = { canSubmit: boolean; truncated: boolean; requests: SiteChange[] };
+export type SiteChangeList = { canSubmit: boolean; truncated: boolean; next: string | null; requests: SiteChange[] };
+
+/** Every loaded page as one list. A request that moved between two pages is shown once, as last read. */
+export const joinSiteChangePages = (pages: readonly SiteChangeList[]): SiteChange[] =>
+  [...new Map(pages.flatMap((page) => page.requests).map((row) => [row.id, row])).values()];
 
 export const canViewSiteChanges = (permissions: readonly string[], roleCodes: readonly string[]): boolean =>
   ['projects.project.view', 'documents.document.view'].every((code) => permissions.includes(code)) &&
@@ -39,7 +43,7 @@ export const emptySiteChange: SiteChangeForm = {
   scopeChange: false, safetyImpact: false, exceedsPlan: false, projectVariation: false,
   scheduleImpactDays: '0', scheduleImpact: '', documentIds: [],
 };
-export function siteChangeForm(content: SiteChangeContent): SiteChangeForm {
+export function siteChangeForm({ content, files }: Pick<SiteChange, 'content' | 'files'>): SiteChangeForm {
   return {
     kind: content.kind, title: content.title, reason: content.reason,
     oldSpecification: content.before.specification, oldQuantity: content.before.quantity ?? '', oldPrice: content.before.unitPrice ?? '',
@@ -47,7 +51,7 @@ export function siteChangeForm(content: SiteChangeContent): SiteChangeForm {
     unit: content.unit ?? '', costDifference: content.unit ? '' : content.costDifference,
     scopeChange: content.scopeChange, safetyImpact: content.safetyImpact, exceedsPlan: content.exceedsPlan, projectVariation: content.projectVariation,
     scheduleImpactDays: String(content.scheduleImpactDays), scheduleImpact: content.scheduleImpact,
-    documentIds: content.evidence.map((row) => row.id),
+    documentIds: files.map((row) => row.id),
   };
 }
 
@@ -80,7 +84,7 @@ export function siteChangeBody(form: SiteChangeForm): SiteChangeRequestBody | nu
 const en = {
   title: 'Material and work-method changes', waiting: 'Changes waiting for you',
   intro: 'Record what changes, why, the cost and the schedule effect. Approval here does not change the budget, a purchase order, the usage plan or a Project Variation.',
-  none: 'No change requests for this Project.', truncated: 'Only 500 requests are shown. Open requests come first.', loadError: 'Change requests could not be loaded.',
+  none: 'No change requests for this Project.', truncated: 'The 500 oldest are shown. The rest appear as you finish these.', more: 'Show older requests', loadError: 'Change requests could not be loaded.',
   add: 'New change request', revise: 'Correct and resubmit', cancel: 'Cancel', submit: 'Submit for review',
   kind: 'Type of change', MATERIAL: 'Material', WORK_METHOD: 'Work method', name: 'Short title', reason: 'Reason',
   before: 'Now', after: 'Proposed', specification: 'Specification or method', quantity: 'Quantity', price: 'Unit price (THB)', unit: 'Unit',
@@ -92,7 +96,7 @@ const en = {
   status: 'Status', PENDING: 'Waiting for', RETURNED: 'Returned for correction', APPROVED: 'Approved', WITHDRAWN: 'Withdrawn',
   PROJECT: 'another Project Manager', PURCHASING: 'Purchasing', BUDGET: 'Management', FINANCE: 'Finance', version: 'Version',
   approve: 'Approve', return: 'Return', withdraw: 'Withdraw', note: 'Note', noteHelp: 'Needed to return or withdraw.',
-  approvedBy: 'Approved', returnedBy: 'Returned', submittedBy: 'Submitted', hidden: 'Document no longer available',
+  approvedBy: 'Approved', returnedBy: 'Returned', submittedBy: 'Submitted',
   nextExcess: 'Next: raise the extra quantity through the excess request before buying.', nextVariation: 'Next: record the Project Variation in Cost Control.',
 };
 type Text = Record<keyof typeof en, string>;
@@ -101,7 +105,7 @@ const text: Record<Locale, Text> = {
   th: {
     title: 'การเปลี่ยนแปลงวัสดุและวิธีทำงาน', waiting: 'รายการเปลี่ยนแปลงที่รอคุณ',
     intro: 'บันทึกสิ่งที่เปลี่ยน เหตุผล ค่าใช้จ่าย และผลต่อแผนงาน การอนุมัติที่นี่ไม่เปลี่ยนงบประมาณ ใบสั่งซื้อ แผนการใช้วัสดุ หรืองานเปลี่ยนแปลงโครงการ (VO)',
-    none: 'ไม่มีคำขอเปลี่ยนแปลงในโครงการนี้', truncated: 'แสดงได้ 500 คำขอ โดยแสดงคำขอที่ยังไม่เสร็จก่อน', loadError: 'โหลดคำขอเปลี่ยนแปลงไม่สำเร็จ',
+    none: 'ไม่มีคำขอเปลี่ยนแปลงในโครงการนี้', truncated: 'แสดงคำขอเก่าที่สุด 500 รายการ รายการที่เหลือจะแสดงเมื่อดำเนินการรายการเหล่านี้แล้ว', more: 'แสดงคำขอก่อนหน้า', loadError: 'โหลดคำขอเปลี่ยนแปลงไม่สำเร็จ',
     add: 'สร้างคำขอเปลี่ยนแปลง', revise: 'แก้ไขและส่งใหม่', cancel: 'ยกเลิก', submit: 'ส่งตรวจสอบ',
     kind: 'ประเภทการเปลี่ยนแปลง', MATERIAL: 'วัสดุ', WORK_METHOD: 'วิธีทำงาน', name: 'ชื่อย่อ', reason: 'เหตุผล',
     before: 'ปัจจุบัน', after: 'ที่เสนอ', specification: 'สเปกหรือวิธีทำงาน', quantity: 'ปริมาณ', price: 'ราคาต่อหน่วย (บาท)', unit: 'หน่วย',
@@ -113,13 +117,13 @@ const text: Record<Locale, Text> = {
     status: 'สถานะ', PENDING: 'รอ', RETURNED: 'ส่งกลับให้แก้ไข', APPROVED: 'อนุมัติแล้ว', WITHDRAWN: 'ถอนคำขอแล้ว',
     PROJECT: 'ผู้จัดการโครงการอีกท่าน', PURCHASING: 'ฝ่ายจัดซื้อ', BUDGET: 'ผู้บริหาร', FINANCE: 'ฝ่ายการเงิน', version: 'ฉบับที่',
     approve: 'อนุมัติ', return: 'ส่งกลับ', withdraw: 'ถอนคำขอ', note: 'หมายเหตุ', noteHelp: 'ต้องระบุเมื่อส่งกลับหรือถอนคำขอ',
-    approvedBy: 'อนุมัติ', returnedBy: 'ส่งกลับ', submittedBy: 'ส่งคำขอ', hidden: 'เอกสารไม่พร้อมใช้งานแล้ว',
+    approvedBy: 'อนุมัติ', returnedBy: 'ส่งกลับ', submittedBy: 'ส่งคำขอ',
     nextExcess: 'ขั้นต่อไป: ขอปริมาณส่วนเกินผ่านคำขอเกินแผนก่อนซื้อ', nextVariation: 'ขั้นต่อไป: บันทึกงานเปลี่ยนแปลงโครงการในเมนูควบคุมต้นทุน',
   },
   'zh-TW': {
     title: '材料及施工方法變更', waiting: '等待您處理的變更',
     intro: '記錄變更內容、原因、費用及工期影響。在此核准不會更改預算、採購單、用料計畫或專案變更單（VO）。',
-    none: '此專案沒有變更申請。', truncated: '僅顯示 500 筆申請，未完成的申請優先顯示。', loadError: '無法載入變更申請。',
+    none: '此專案沒有變更申請。', truncated: '顯示最早的 500 筆，處理後會顯示其餘申請。', more: '顯示較早的申請', loadError: '無法載入變更申請。',
     add: '新增變更申請', revise: '修正並重新送審', cancel: '取消', submit: '送出審核',
     kind: '變更類型', MATERIAL: '材料', WORK_METHOD: '施工方法', name: '簡短標題', reason: '原因',
     before: '目前', after: '提議', specification: '規格或施工方法', quantity: '數量', price: '單價（THB）', unit: '單位',
@@ -131,7 +135,7 @@ const text: Record<Locale, Text> = {
     status: '狀態', PENDING: '等待', RETURNED: '退回修正', APPROVED: '已核准', WITHDRAWN: '已撤回',
     PROJECT: '另一位專案經理', PURCHASING: '採購', BUDGET: '管理層', FINANCE: '財務', version: '版本',
     approve: '核准', return: '退回', withdraw: '撤回', note: '備註', noteHelp: '退回或撤回時必填。',
-    approvedBy: '核准', returnedBy: '退回', submittedBy: '送出', hidden: '文件已無法使用',
+    approvedBy: '核准', returnedBy: '退回', submittedBy: '送出',
     nextExcess: '下一步：採購前請透過超量申請提出額外數量。', nextVariation: '下一步：在成本控制中記錄專案變更單。',
   },
 };

@@ -10,12 +10,15 @@ import { DocumentsService } from '../documents/documents.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import {
-  applySiteChange, replaySiteChange, siteChangeConflicted, siteChangeResult, SITE_CHANGE_ACTIONS, SITE_CHANGE_ENTITY, SITE_CHANGE_PREPARER,
-  STAGE_ROLE, type SiteChangeEvent, type SiteChangeEvidence, type SiteChangeInput, type SiteChangeState,
+  applySiteChange, replaySiteChange, siteChangeConflicted, siteChangeResult, SITE_CHANGE_ACTIONS, SITE_CHANGE_ENTITY, SITE_CHANGE_PREPARE,
+  SITE_CHANGE_PREPARER, SITE_CHANGE_REVIEW,
+  STAGE_ROLE, type SiteChangeContent, type SiteChangeEvent, type SiteChangeEvidence, type SiteChangeInput, type SiteChangeState,
 } from './site-change-contract';
 
 type Context = { auth: AuthenticatedUserContext; correlationId?: string };
 type Tx = Prisma.TransactionClient;
+/** The last request of the previous page: open or finished, when submitted (microseconds), and its number. */
+type Page = { open: number; at: string; id: string };
 const REQUIRED = ['projects.project.view', 'documents.document.view'];
 const LIST_LIMIT = 500;
 const eventSelect = { id: true, entityId: true, action: true, actorUserId: true, occurredAt: true, newValues: true } as const;
@@ -34,7 +37,7 @@ export class SiteChangeService {
   ) {}
 
   /** One Project: everything. No Project: only what waits for this person. */
-  list(request: AuthenticatedUserContext, projectId?: string) {
+  list(request: AuthenticatedUserContext, projectId?: string, after?: Page) {
     return this.run(request, async (tx, auth) => {
       this.assertViewer(auth);
       if (projectId) await this.access.assertAccess(auth, projectId, tx);
@@ -44,10 +47,11 @@ export class SiteChangeService {
         select: { id: true, projectCode: true, projectName: true, isActive: true },
       });
       const byId = new Map(projects.map((row) => [row.id, row]));
-      const roots = projects.length ? await this.roots(tx, auth, [...byId.keys()], !projectId) : [];
+      const roots = projects.length ? await this.roots(tx, auth, [...byId.keys()], !projectId, after) : [];
+      const last = roots[LIST_LIMIT - 1];
       const states = await this.states(tx, auth, roots.slice(0, LIST_LIMIT).map((row) => row.id));
       const shown = states.filter((state) => projectId ||
-        this.canDecide(auth, state) || (state.status === 'RETURNED' && state.preparerIds.includes(auth.userId)));
+        this.canDecide(auth, state) || (state.status === 'RETURNED' && this.isPreparer(auth) && state.preparerIds.includes(auth.userId)));
       const users = new Map((await tx.user.findMany({
         where: {
           companyId: auth.companyId,
@@ -59,18 +63,24 @@ export class SiteChangeService {
       return {
         canSubmit: Boolean(projectId && byId.get(projectId)?.isActive && this.isPreparer(auth)),
         truncated: roots.length > LIST_LIMIT,
+        // Everything of one Project stays readable, page by page.
+        next: projectId && roots.length > LIST_LIMIT ? last!.open + '.' + last!.at + '.' + last!.id : null,
         requests: shown.map((state) => {
-          const { preparerIds: _preparers, versions, decisions, ...rest } = state;
+          // Only documents this person may open: no number, checksum or count of any other.
+          const shownContent = ({ evidence, ...content }: SiteChangeContent) => ({
+            content, files: evidence.flatMap((row) => files.has(row.id) ? [{ id: row.id, fileName: files.get(row.id)! }] : []),
+          });
+          const { preparerIds: _preparers, versions, decisions, content, ...rest } = state;
           const project = byId.get(state.projectId)!;
           return {
             ...rest,
+            ...shownContent(content),
             project: { id: project.id, projectCode: project.projectCode, projectName: project.projectName },
-            versions: versions.map((row) => ({ version: row.version, at: row.at, by: users.get(row.userId) ?? null, content: row.content })),
+            versions: versions.map((row) => ({ version: row.version, at: row.at, by: users.get(row.userId) ?? null, ...shownContent(row.content) })),
             decisions: decisions.map((row) => ({
               version: row.version, stage: row.stage, decision: row.decision, note: row.note,
               at: row.at, by: users.get(row.userId) ?? null,
             })),
-            files: state.content.evidence.map((row) => ({ id: row.id, fileName: files.get(row.id) ?? null })),
             canDecide: project.isActive && this.canDecide(auth, state),
             canRevise: project.isActive && state.status === 'RETURNED' && this.isPreparer(auth),
             canWithdraw: this.isPreparer(auth) && (state.status === 'PENDING' || state.status === 'RETURNED'),
@@ -85,8 +95,10 @@ export class SiteChangeService {
    * oldest first, so neither newer nor finished requests can push it out. In one
    * Project, open requests come before finished ones.
    */
-  private roots(tx: Tx, auth: AuthenticatedUserContext, projectIds: string[], waitingOnly: boolean) {
-    const stages = Object.entries(STAGE_ROLE).filter(([, role]) => auth.roleCodes.includes(role)).map(([stage]) => stage);
+  private roots(tx: Tx, auth: AuthenticatedUserContext, projectIds: string[], waitingOnly: boolean, after?: Page) {
+    const stages = auth.permissions.includes(SITE_CHANGE_REVIEW)
+      ? Object.entries(STAGE_ROLE).filter(([, role]) => auth.roleCodes.includes(role)).map(([stage]) => stage) : [];
+    const at = Prisma.sql`(extract(epoch FROM root.occurred_at) * 1000000)::bigint`;
     const open = Prisma.sql`latest.new_values->'result'->>'status' IN ('PENDING', 'RETURNED')`;
     const mine = Prisma.sql`EXISTS (
       SELECT 1 FROM audit_logs own
@@ -99,11 +111,13 @@ export class SiteChangeService {
         AND own.actor_user_id = ${auth.userId}::uuid AND own.action = 'DECIDE'
         AND own.new_values->'result'->>'version' = latest.new_values->'result'->>'version')`;
     const waiting = Prisma.sql`(
-      (latest.new_values->'result'->>'status' = 'RETURNED' AND ${mine})
+      (latest.new_values->'result'->>'status' = 'RETURNED' AND ${this.isPreparer(auth)} AND ${mine})
       OR (latest.new_values->'result'->>'status' = 'PENDING'
         AND latest.new_values->'result'->'waiting' ?| ${stages}::text[] AND NOT ${mine} AND NOT ${decided}))`;
-    return tx.$queryRaw<{ id: string }[]>`
-      SELECT root.entity_id::text AS id
+    // Finished requests never reopen, so a request that changes between two pages moves
+    // later in this order: it may be seen twice, never missed.
+    return tx.$queryRaw<{ id: string; open: number; at: string }[]>`
+      SELECT root.entity_id::text AS id, (${open})::int AS open, ${at}::text AS at
       FROM audit_logs root
       JOIN audit_logs latest ON latest.company_id = root.company_id
         AND latest.entity_type = root.entity_type AND latest.entity_id = root.entity_id
@@ -115,8 +129,9 @@ export class SiteChangeService {
           WHERE later.company_id = latest.company_id AND later.entity_type = latest.entity_type
             AND later.entity_id = latest.entity_id AND later.new_values->>'previousEventId' = latest.id::text)
         ${waitingOnly ? Prisma.sql`AND ${waiting}` : Prisma.empty}
+        ${after ? Prisma.sql`AND ((${open})::int, ${at}, root.entity_id) < (${after.open}::int, ${after.at}::bigint, ${after.id}::uuid)` : Prisma.empty}
       ORDER BY ${waitingOnly ? Prisma.sql`latest.occurred_at, latest.id`
-        : Prisma.sql`(${open}) DESC, root.occurred_at DESC, root.id DESC`}
+        : Prisma.sql`(${open}) DESC, root.occurred_at DESC, root.entity_id DESC`}
       LIMIT ${LIST_LIMIT + 1}`;
   }
 
@@ -158,6 +173,7 @@ export class SiteChangeService {
 
   decide(context: Context, id: string, expectedEventId: string, decision: 'APPROVE' | 'RETURN', note: string | null) {
     return this.change(context, id, expectedEventId, async (tx, auth, state) => {
+      this.assertAction(auth, SITE_CHANGE_REVIEW);
       if (state.status !== 'PENDING') return stale();
       const stage = this.stageFor(auth, state);
       if (!stage) return denied('SITE_CHANGE_ROLE_REQUIRED', 'This request is waiting for a different role.');
@@ -262,14 +278,21 @@ export class SiteChangeService {
     return JSON.stringify(ordered(left)) === JSON.stringify(ordered(right));
   }
 
-  private isPreparer(auth: AuthenticatedUserContext) { return auth.roleCodes.includes(SITE_CHANGE_PREPARER); }
+  private isPreparer(auth: AuthenticatedUserContext) {
+    return auth.roleCodes.includes(SITE_CHANGE_PREPARER) && auth.permissions.includes(SITE_CHANGE_PREPARE);
+  }
+
+  /** Seeing a request never includes acting on it, whatever the role. Checked again on the live session. */
+  private assertAction(auth: AuthenticatedUserContext, permission: string) {
+    if (!auth.permissions.includes(permission)) denied('SITE_CHANGE_ACTION_DENIED', 'You can view change requests, but not take this action.');
+  }
 
   private stageFor(auth: AuthenticatedUserContext, state: SiteChangeState) {
     return state.waiting.find((stage) => auth.roleCodes.includes(STAGE_ROLE[stage]));
   }
 
   private canDecide(auth: AuthenticatedUserContext, state: SiteChangeState) {
-    return state.status === 'PENDING' && Boolean(this.stageFor(auth, state)) && !siteChangeConflicted(state, auth.userId);
+    return auth.permissions.includes(SITE_CHANGE_REVIEW) && state.status === 'PENDING' && Boolean(this.stageFor(auth, state)) && !siteChangeConflicted(state, auth.userId);
   }
 
   // Requests hold prices, so site roles without a part in the workflow cannot read them.
@@ -282,6 +305,7 @@ export class SiteChangeService {
 
   private async assertPreparer(tx: Tx, auth: AuthenticatedUserContext, projectId: string, mustBeActive = true) {
     this.assertViewer(auth);
+    this.assertAction(auth, SITE_CHANGE_PREPARE);
     if (!this.isPreparer(auth)) denied('SITE_CHANGE_MANAGER_REQUIRED', 'Only the Project Manager can prepare a change request.');
     await this.access.assertAccess(auth, projectId, tx);
     if (mustBeActive) await this.assertActiveProject(tx, auth, projectId);
@@ -312,7 +336,8 @@ export class SiteChangeService {
   private async visibleFiles(tx: Tx, auth: AuthenticatedUserContext, states: SiteChangeState[]) {
     const names = new Map<string, string>();
     for (const projectId of new Set(states.map((state) => state.projectId))) {
-      const ids = states.filter((state) => state.projectId === projectId).flatMap((state) => state.content.evidence.map((row) => row.id));
+      const ids = states.filter((state) => state.projectId === projectId).flatMap((state) =>
+        state.versions.flatMap((version) => version.content.evidence.map((row) => row.id)));
       const rows = await this.documentRows(tx, auth, [projectId], [...new Set(ids)]);
       for (const row of await this.documents.filterSourceDocuments(auth, projectId, rows, tx)) names.set(row.id, row.fileName);
     }

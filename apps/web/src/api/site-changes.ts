@@ -7,8 +7,8 @@ const post = (path: string, body: unknown) =>
   apiRequest<Receipt>('/site-changes' + path, { method: 'POST', body: JSON.stringify(body) });
 
 export const siteChangesApi = {
-  list: (projectId?: string) =>
-    apiRequest<Data<SiteChangeList>>('/site-changes' + (projectId ? '?projectId=' + projectId : '')),
+  list: (projectId?: string, after?: string | null) =>
+    apiRequest<Data<SiteChangeList>>('/site-changes' + (projectId ? '?projectId=' + projectId + (after ? '&after=' + after : '') : '')),
   submit: (projectId: string, requestId: string, change: SiteChangeRequestBody) =>
     post('', { requestId, projectId, change }),
   revise: (id: string, expectedEventId: string, change: SiteChangeRequestBody) =>

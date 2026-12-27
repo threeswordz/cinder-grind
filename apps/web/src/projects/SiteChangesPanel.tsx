@@ -1,5 +1,5 @@
 import { useContext, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert, Button, Card, CardContent, Checkbox, Chip, FormControlLabel, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
@@ -8,7 +8,7 @@ import { documentsApi } from '../api/documents';
 import { siteChangesApi } from '../api/site-changes';
 import { MonetaryLocaleContext } from '../role-ui/monetary-presentation';
 import {
-  emptySiteChange, siteChangeBody, siteChangeForm, siteChangeStatus, siteChangeText, type SiteChange, type SiteChangeForm,
+  emptySiteChange, joinSiteChangePages, siteChangeBody, siteChangeForm, siteChangeStatus, siteChangeText, type SiteChange, type SiteChangeForm,
 } from './site-change-policy';
 
 const key = ['site-changes'];
@@ -31,22 +31,29 @@ export function SiteChangesPanel({ projectId }: { projectId?: string }) {
   const locale = useContext(MonetaryLocaleContext);
   const t = siteChangeText(locale);
   const [editing, setEditing] = useState<SiteChange | 'new' | null>(null);
-  const list = useQuery({ queryKey: [...key, projectId ?? 'waiting'], queryFn: () => siteChangesApi.list(projectId) });
-  const data = list.isSuccess ? list.data.data : undefined;
-  if (!projectId && !list.isError && !data?.requests.length) return null;
+  const list = useInfiniteQuery({
+    queryKey: [...key, projectId ?? 'waiting'],
+    queryFn: ({ pageParam }) => siteChangesApi.list(projectId, pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.data.next,
+  });
+  const data = list.data?.pages[0]?.data;
+  const requests = joinSiteChangePages((list.data?.pages ?? []).map((page) => page.data));
+  if (!projectId && !list.isError && !requests.length) return null;
   return (
     <Stack spacing={2} lang={locale} data-testid={projectId ? 'site-changes' : 'site-changes-waiting'}>
       <Typography variant="h6">{projectId ? t.title : t.waiting}</Typography>
       {projectId ? <Typography variant="body2" color="text.secondary">{t.intro}</Typography> : null}
       {list.isError ? <Alert severity="error">{t.loadError}</Alert> : null}
-      {data?.truncated ? <Alert severity="warning">{t.truncated}</Alert> : null}
-      {data && projectId && !data.requests.length ? <Typography>{t.none}</Typography> : null}
+      {!projectId && data?.truncated ? <Alert severity="warning">{t.truncated}</Alert> : null}
+      {data && projectId && !requests.length ? <Typography>{t.none}</Typography> : null}
       {data?.canSubmit && projectId && editing === null
         ? <Button sx={{ alignSelf: 'flex-start' }} variant="outlined" onClick={() => setEditing('new')}>{t.add}</Button> : null}
       {projectId && editing === 'new' ? <ChangeForm projectId={projectId} onClose={() => setEditing(null)} /> : null}
-      {(data?.requests ?? []).map((row) => editing !== null && editing !== 'new' && editing.id === row.id
+      {requests.map((row) => editing !== null && editing !== 'new' && editing.id === row.id
         ? <ChangeForm key={row.id} projectId={row.project.id} request={editing} onClose={() => setEditing(null)} />
         : <ChangeCard key={row.id} row={row} showProject={!projectId} onRevise={() => setEditing(row)} />)}
+      {list.hasNextPage ? <Button sx={{ alignSelf: 'flex-start' }} disabled={list.isFetching} onClick={() => list.fetchNextPage()}>{t.more}</Button> : null}
     </Stack>
   );
 }
@@ -92,10 +99,8 @@ function ChangeCard({ row, showProject, onRevise }: { row: SiteChange; showProje
       {content.exceedsPlan ? <Typography variant="body2">• {t.excess}</Typography> : null}
       {content.projectVariation ? <Typography variant="body2">• {t.variation}</Typography> : null}
       <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
-        {row.files.map((file) => file.fileName
-          ? <Button key={file.id} size="small" disabled={download.isPending}
-              onClick={() => download.mutate({ id: file.id, name: file.fileName! })}>{file.fileName}</Button>
-          : <Typography key={file.id} variant="body2" color="warning.main">{t.hidden}</Typography>)}
+        {row.files.map((file) => <Button key={file.id} size="small" disabled={download.isPending}
+          onClick={() => download.mutate({ id: file.id, name: file.fileName })}>{file.fileName}</Button>)}
       </Stack>
       {row.status === 'APPROVED' && content.exceedsPlan ? <Alert severity="info">{t.nextExcess}</Alert> : null}
       {row.status === 'APPROVED' && content.projectVariation ? <Alert severity="info">{t.nextVariation}</Alert> : null}
@@ -131,7 +136,7 @@ function ChangeCard({ row, showProject, onRevise }: { row: SiteChange; showProje
 function ChangeForm({ projectId, request, onClose }: { projectId: string; request?: SiteChange; onClose: () => void }) {
   const t = siteChangeText(useContext(MonetaryLocaleContext));
   const queryClient = useQueryClient();
-  const [form, setForm] = useState<SiteChangeForm>(() => request ? siteChangeForm(request.content) : emptySiteChange);
+  const [form, setForm] = useState<SiteChangeForm>(() => request ? siteChangeForm(request) : emptySiteChange);
   // One number per opened form: sending again after a lost reply cannot create a second request.
   const [requestId] = useState(() => crypto.randomUUID());
   const documents = useQuery({

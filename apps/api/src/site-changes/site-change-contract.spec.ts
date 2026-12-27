@@ -20,7 +20,7 @@ const refuses = (value: unknown, field: string) =>
   assert.throws(() => parseSiteChange(value), (error: unknown) => error instanceof SiteChangeInputError && error.field === field);
 
 test('PM13 calculates the cost difference exactly and refuses a typed one', () => {
-  assert.equal(parseSiteChange(material).costDifference, '5.19'); // 210.19225 - 205
+  assert.equal(parseSiteChange(material).costDifference, '5.19225', 'exact, never rounded');
   refuses({ ...material, costDifference: '0' }, 'costDifference');
   assert.equal(parseSiteChange({ ...material, after: material.before }).costDifference, '0.00');
   assert.equal(parseSiteChange({ ...method, scopeChange: true, costDifference: '-12.5' }).costDifference, '-12.50');
@@ -61,6 +61,21 @@ test('PM13 routes each kind of change by the Owner rules, and refuses a safety e
   // The Owner requires a safety reviewer, whom ERP does not have: refused, never guessed.
   for (const change of [method, material, { ...method, projectVariation: true }]) refuses({ ...change, safetyImpact: true }, 'safetyImpact');
   refuses({ ...method, safetyImpact: undefined }, 'safetyImpact');
+});
+test('PM13 no increase is too small for management and finance', () => {
+  const at = (before: string, after: string, quantity = '1', kind: object = material) => {
+    const parsed = parseSiteChange({ ...kind, unit: 'ton', costDifference: undefined, before: { specification: 'A', quantity, unitPrice: before }, after: { specification: 'B', quantity, unitPrice: after } });
+    return [parsed.costDifference, siteChangeStages(parsed)];
+  };
+  const full = ['PURCHASING', 'BUDGET', 'FINANCE'];
+  assert.deepEqual(at('10.0040', '10.0060'), ['0.002', full]);
+  assert.deepEqual(at('10.0049', '10.0050'), ['0.0001', full]);
+  assert.deepEqual(at('0', '0.0001', '0.0001'), ['0.00000001', full]);
+  assert.deepEqual(at('10.0060', '10.0040'), ['-0.002', ['PURCHASING']]);
+  assert.deepEqual(at('10.0040', '10.004'), ['0.00', ['PURCHASING']]);
+  assert.deepEqual(at('10', '10.5'), ['0.50', full]);
+  assert.deepEqual(at('10.0040', '10.0060', '1', method), ['0.002', ['BUDGET', 'FINANCE']]);
+  assert.deepEqual(at('10.0060', '10.0040', '1', method), ['-0.002', ['PROJECT', 'FINANCE']]);
 });
 test('PM13 history refuses forks, gaps, self-review and a skipped reviewer', () => {
   const [pm, jai, ben, nancy] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];

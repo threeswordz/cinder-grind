@@ -1,4 +1,5 @@
 import {verifyGlOperationalHistoricalIncrement} from './gl-operational-release-contract.mjs';
+import {verifySiteChangeHistoricalIncrement} from './site-change-release-contract.mjs';
 import {verifyAllowanceHistoricalIncrement} from './hr-allowance-historical.mjs';
 import {verifyXpBillingHistoricalIncrement} from './xp-billing-historical.mjs';
 import {verifySuccessorHistoricalIncrement} from './successor-release-preflight.mjs';
@@ -90,6 +91,7 @@ async function snapshot(before) {
   const xpBilling=await verifyXpBillingHistoricalIncrement(db,before,process.env.XP_BILLING_SCHEMA_UPGRADE==='YES');
   const allowance=await verifyAllowanceHistoricalIncrement(db,before,process.env.HR_ALLOWANCE_SCHEMA_UPGRADE==='YES');
   await verifyGlOperationalHistoricalIncrement(db,before,process.env.GL_OPERATIONAL_UPGRADE==='YES');
+  const siteChange=await verifySiteChangeHistoricalIncrement(db,before,process.env.SITE_CHANGE_UPGRADE==='YES');
   const tables = await db.$queryRaw`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations' ORDER BY tablename`;
   const catalog = await db.permission.findMany({where:{id:{in:knownCatalog.map(p=>p.id)}}});
   const present = catalog.map(p=>p.id).sort();
@@ -120,7 +122,7 @@ async function snapshot(before) {
   // Verify every field before excluding only their IDs from the old-row digest.
   if(fm02Approved&&mode==='verify')verifyFm02Catalog(rawCatalog.filter(p=>fm02Catalog.some(x=>x.id===p.id)));
 
-  const excluded = knownCatalog.filter(p=>!(before?.catalogPresent??present).includes(p.id)).map(p=>p.id).concat(equipment.ids,hrAccounting.ids,xpBilling.ids);
+  const excluded = knownCatalog.filter(p=>!(before?.catalogPresent??present).includes(p.id)).map(p=>p.id).concat(equipment.ids,hrAccounting.ids,xpBilling.ids,siteChange.ids);
   const hashes={}, columns={};
   const identities=mode==='verify'&&successors.pur12?await verifiedPur12HistoricalColumns(db):{};
   if(mode==='verify'&&successors.pur07)await verifiedPur07HistoricalTables(db);

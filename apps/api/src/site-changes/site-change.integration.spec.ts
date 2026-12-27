@@ -8,7 +8,11 @@ import { AppModule } from '../app.module';
 import { SessionService } from '../auth/session.service';
 import { ProblemDetailsFilter } from '../common/problem-details.filter';
 import { PrismaService } from '../prisma/prisma.service';
-import { SITE_CHANGE_ENTITY } from './site-change-contract';
+import { SITE_CHANGE_ENTITY, SITE_CHANGE_PREPARE, SITE_CHANGE_REVIEW } from './site-change-contract';
+
+const VIEW = ['projects.project.view', 'documents.document.view'];
+const codesOf = (roleCode: string) => roleCode === 'STOREKEEPER' ? VIEW
+  : roleCode === 'PROJECT_MANAGER' ? [...VIEW, 'inventory.issue.view', SITE_CHANGE_PREPARE, SITE_CHANGE_REVIEW] : [...VIEW, SITE_CHANGE_REVIEW];
 
 test('PM13 change requests follow the approved route and keep their history', async (t) => {
   const db = new PrismaService();
@@ -31,16 +35,13 @@ test('PM13 change requests follow the approved route and keep their history', as
         contractValue: '1.00', plannedStartDate: new Date('2026-01-01'), plannedCompletionDate: new Date('2027-12-31'),
       } });
       const roles = new Map<string, string>();
-      const person = async (name: string, roleCodes: string[], projectIds: string[], codes = ['projects.project.view', 'documents.document.view']) => {
-        for (const permissionCode of codes) await db.permission.upsert({ where: { permissionCode }, update: {}, create: { permissionCode, moduleCode: 'TEST' } });
+      const person = async (name: string, roleCodes: string[], projectIds: string[]) => {
         const employee = await db.employee.create({ data: { companyId: company.id, employeeCode: name + '-' + s, employeeName: name } });
         const user = await db.user.create({ data: { companyId: company.id, employeeId: employee.id, email: name.toLowerCase() + '-' + s + '@example.invalid', displayName: name, passwordHash: 'not-used' } });
         for (const roleCode of roleCodes) {
-          const key = roleCode + codes.length;
+          const key = roleCode;
           if (!roles.has(key)) {
-            const existing = await db.role.findFirst({ where: { companyId: company.id, roleCode } });
-            assert.equal(existing, null, 'one permission set per synthetic role');
-            roles.set(key, (await db.role.create({ data: { companyId: company.id, roleCode, roleName: roleCode, rolePermissions: { create: codes.map((permissionCode) => ({ permission: { connect: { permissionCode } } })) } } })).id);
+            roles.set(key, (await db.role.create({ data: { companyId: company.id, roleCode, roleName: roleCode, rolePermissions: { create: codesOf(roleCode).map((permissionCode) => ({ permission: { connect: { permissionCode } } })) } } })).id);
           }
           await db.userRole.create({ data: { companyId: company.id, userId: user.id, roleId: roles.get(key)! } });
         }
@@ -133,6 +134,7 @@ test('PM13 change requests follow the approved route and keep their history', as
       await decide(finance, 409, row);
       const saved = (await expect(200, manager, '?projectId=' + site.id)).requests[0];
       assert.equal(saved.content.costDifference, '10.00');
+      assert.equal(saved.content.evidence, undefined);
       assert.deepEqual(saved.decisions.map((d: { by: string }) => d.by), ['Purchasing', 'Management', 'Finance']);
       assert.equal(saved.files[0].fileName, 'drawing.pdf');
       assert.equal(await db.projectVariation.count({ where: { projectId: site.id } }), 0, 'approval creates no variation');
@@ -218,6 +220,75 @@ test('PM13 change requests follow the approved route and keep their history', as
       assert.deepEqual([saved.version, saved.waiting[0], saved.versions.length, saved.decisions.length], [2, 'PURCHASING', 2, 2]);
       assert.equal(saved.versions[0].content.title, 'Rebar grade', 'the first version is kept');
     });
+    await t.test('a role without the action can read but never submit, correct, decide or withdraw, also when it is taken away later', async () => {
+      const [pending, toReturn] = [await expect(201, manager, '', submission()), await expect(201, manager, '', submission())];
+      const returned = await decide(purchasing, 201, toReturn, 'RETURN');
+      const saved = await count();
+      const without = async (roleCode: string, permissionCode: string, work: () => Promise<void>) => {
+        const row = await db.rolePermission.findFirstOrThrow({ where: { role: { companyId: own.company.id, roleCode }, permission: { permissionCode } } });
+        await db.rolePermission.delete({ where: { id: row.id } });
+        await work();
+        await db.rolePermission.create({ data: { roleId: row.roleId, permissionId: row.permissionId } });
+      };
+      await without('PROJECT_MANAGER', SITE_CHANGE_PREPARE, async () => {
+        await expect(403, manager, '', submission());
+        await expect(403, manager, '/' + returned.id + '/revise', { expectedEventId: returned.latestEventId, change });
+        for (const row of [pending, returned]) await expect(403, manager, '/' + row.id + '/withdraw', { expectedEventId: row.latestEventId, note: 'No' });
+        const view = await expect(200, manager, '?projectId=' + site.id);
+        assert.equal(view.canSubmit, false);
+        assert.ok(view.requests.some((row: { id: string }) => row.id === returned.id), 'reading stays possible');
+        assert.ok(view.requests.every((row: { canRevise: boolean; canWithdraw: boolean }) => !row.canRevise && !row.canWithdraw));
+        assert.ok(!(await waiting(manager)).includes(returned.id));
+      });
+      await without('PROCUREMENT_OFFICER', SITE_CHANGE_REVIEW, async () => {
+        for (const decision of ['APPROVE', 'RETURN']) await decide(purchasing, 403, pending, decision);
+        const row = (await expect(200, purchasing, '?projectId=' + site.id)).requests.find((item: { id: string }) => item.id === pending.id);
+        assert.deepEqual([row.waiting, row.canDecide], [['PURCHASING'], false]);
+        assert.deepEqual(await waiting(purchasing), []);
+      });
+      let next = await decide(purchasing, 201, pending);
+      await without('MANAGEMENT', SITE_CHANGE_REVIEW, async () => { await decide(management, 403, next); });
+      next = await decide(management, 201, next);
+      await without('FINANCE_MANAGER', SITE_CHANGE_REVIEW, async () => { await decide(finance, 403, next); });
+      const method = { kind: 'WORK_METHOD', unit: null, projectVariation: false, exceedsPlan: false, costDifference: '0', before: { specification: 'A' }, after: { specification: 'B' } };
+      const own2 = await expect(201, manager, '', submission(method));
+      const second = await own.person('SecondManager', ['PROJECT_MANAGER'], [site.id]);
+      await without('PROJECT_MANAGER', SITE_CHANGE_REVIEW, async () => { await decide(second, 403, own2); });
+      assert.equal(await count(), saved + 3, 'only the two permitted decisions and the new request were saved');
+      assert.equal(await db.rolePermission.count({ where: { permission: { permissionCode: { in: [SITE_CHANGE_PREPARE, SITE_CHANGE_REVIEW] } }, role: { companyId: { notIn: [own.company.id, foreign.company.id] } } } }), 0, 'the migration grants neither action');
+      for (const row of [next, returned, own2]) await expect(201, manager, '/' + row.id + '/withdraw', { expectedEventId: row.latestEventId, note: 'Test complete' });
+    });
+    await t.test('nothing about a document reaches a reader who may not open it, in any version', async () => {
+      const secret = await own.document(site.id, manager.user.id);
+      await db.document.update({ where: { id: secret.id }, data: { fileName: 'issue-sheet.pdf', checksum: 'c'.repeat(64) } });
+      const store1 = await db.warehouse.create({ data: { companyId: own.company.id, projectId: site.id, warehouseCode: 'W1', warehouseName: 'Site store', isSiteWarehouse: true } });
+      const sheet = await db.materialIssue.create({ data: { companyId: own.company.id, projectId: site.id, warehouseId: store1.id, issueNumber: 'MI-1', issueDate: new Date('2026-12-01'), createdByUserId: manager.user.id } });
+      await db.documentLink.create({ data: { documentId: secret.id, entityType: 'MATERIAL_ISSUE', entityId: sheet.id, linkedByUserId: manager.user.id } });
+      let row = await expect(201, manager, '', submission({ documentIds: [drawing.id, secret.id] }));
+      const find = async (who: Person) => {
+        const text = JSON.stringify(await expect(200, who, '?projectId=' + site.id));
+        const item = JSON.parse(text).requests.find((value: { id: string }) => value.id === row.id);
+        return { text, files: item.files.map((file: { fileName: string }) => file.fileName).sort(), versions: item.versions.map((version: { files: object[] }) => version.files.length) };
+      };
+      const hidden = async (who: Person, versions: number[]) => {
+        const seen = await find(who);
+        for (const value of [secret.id, 'issue-sheet', 'c'.repeat(64), 'a'.repeat(64), 'checksum', 'evidence']) assert.ok(!seen.text.includes(value), value);
+        assert.deepEqual([seen.files, seen.versions], [['drawing.pdf'], versions]);
+      };
+      assert.deepEqual((await find(manager)).files, ['drawing.pdf', 'issue-sheet.pdf']);
+      await hidden(purchasing, [1]);
+      // Approval still stands on every submitted document, so this reader cannot approve, only return.
+      await decide(purchasing, 422, row);
+      row = await decide(purchasing, 201, row, 'RETURN');
+      row = await expect(201, manager, '/' + row.id + '/revise', { expectedEventId: row.latestEventId, change });
+      await hidden(purchasing, [1, 1]);
+      assert.deepEqual((await find(manager)).versions, [2, 1]);
+      // The preparer loses the source permission after submitting: the first version closes for them too.
+      const grant = await db.rolePermission.findFirstOrThrow({ where: { role: { companyId: own.company.id, roleCode: 'PROJECT_MANAGER' }, permission: { permissionCode: 'inventory.issue.view' } } });
+      await db.rolePermission.delete({ where: { id: grant.id } });
+      await hidden(manager, [1, 1]);
+      await expect(201, manager, '/' + row.id + '/withdraw', { expectedEventId: row.latestEventId, note: 'Test complete' });
+    });
     await t.test('waiting work is found whatever number of newer requests are finished or not for this person', async () => {
       // Built like saved requests: 510 of each, all newer than the ones that wait.
       const reviewer = await own.person('Waiting', [], [site.id]);
@@ -247,6 +318,8 @@ test('PM13 change requests follow the approved route and keep their history', as
         fill([sent(manager.user.id), { action: 'DECIDE', userId: purchasing.user.id, values: { stage: 'PURCHASING', decision: 'APPROVE', note: null, result: { version: 1, status: 'PENDING', waiting: ['BUDGET'] } } }]),
         fill([sent(both.user.id)]),
       ]);
+      // As autovacuum would do; without it PostgreSQL still plans for an empty table.
+      await db.$executeRaw`ANALYZE audit_logs`;
       const ask = async (who: Person, query = '') => await expect(200, who, query) as { truncated: boolean; requests: { id: string; status: string }[] };
       const queue = await ask(reviewer);
       assert.deepEqual(queue.requests.slice(0, before.length + 1).map((row) => row.id), [...before, old.id], 'the oldest waiting request comes first');
@@ -256,6 +329,24 @@ test('PM13 change requests follow the approved route and keep their history', as
       assert.ok((await waiting(manager)).includes(returned.id), 'a returned request still reaches its preparer');
       const all = await ask(manager, '?projectId=' + site.id);
       assert.ok(all.requests.every((row) => row.status === 'PENDING' || row.status === 'RETURNED'), 'finished requests never hide open ones');
+      // Page by page, every request of the Project can be read, open ones first and each once.
+      const seen: { id: string; status: string }[] = [];
+      let after = '';
+      for (let page = 0; page < 10; page += 1) {
+        const part = await expect(200, manager, '?projectId=' + site.id + after) as { next: string | null; requests: { id: string; status: string }[] };
+        assert.ok(part.requests.length <= 500);
+        seen.push(...part.requests);
+        if (!part.next) break;
+        after = '&after=' + part.next;
+      }
+      const total = await db.auditLog.count({ where: { companyId: own.company.id, entityType: SITE_CHANGE_ENTITY, action: 'SUBMIT' } });
+      assert.deepEqual([seen.length, new Set(seen.map((row) => row.id)).size], [total, total]);
+      assert.ok(total > 1530);
+      const finished = seen.map((row) => row.status === 'APPROVED' || row.status === 'WITHDRAWN');
+      assert.equal(finished.lastIndexOf(false) < finished.indexOf(true), true, 'finished requests come after every open one');
+      for (const wrong of ['&after=x', '&after=2.1.' + old.id, '&after=1.1.' + 'z'.repeat(36)]) await expect(422, manager, '?projectId=' + site.id + wrong);
+      await expect(422, manager, '?after=1.1.' + old.id);
+      await expect(403, outsideManager, '?projectId=' + site.id + after);
       await decide(reviewer, 201, old);
       assert.ok(!(await waiting(reviewer)).includes(old.id));
     });

@@ -15,6 +15,9 @@ export const STAGE_ROLE: Record<SiteChangeStage, string> = {
   FINANCE: 'FINANCE_MANAGER',
 };
 export const SITE_CHANGE_PREPARER = 'PROJECT_MANAGER';
+// A role says whose turn it is; it never gives the action. These do, and no role holds them until the Owner decides.
+export const SITE_CHANGE_PREPARE = 'projects.site_change.prepare';
+export const SITE_CHANGE_REVIEW = 'projects.site_change.review';
 
 type Side = { specification: string; quantity: string | null; unitPrice: string | null };
 export type SiteChangeInput = {
@@ -115,7 +118,9 @@ export function parseSiteChange(body: unknown): SiteChangeInput {
       return bad('costDifference', 'Is calculated from the quantities and prices.');
     }
     const total = (row: Side) => new Prisma.Decimal(row.quantity!).mul(row.unitPrice!);
-    costDifference = total(after).minus(total(before)).toFixed(2, Prisma.Decimal.ROUND_HALF_UP);
+    // Kept exact, never rounded: an increase below one satang still needs management and finance.
+    const difference = total(after).minus(total(before));
+    costDifference = difference.toFixed(Math.max(2, difference.decimalPlaces()));
   } else {
     costDifference = typeof input.costDifference === 'string' && MONEY.test(input.costDifference)
       ? new Prisma.Decimal(input.costDifference).toFixed(2)

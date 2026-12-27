@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canViewSiteChanges, emptySiteChange, siteChangeBody, siteChangeForm, siteChangeStatus, siteChangeText } from '../projects/site-change-policy.ts';
+import { canViewSiteChanges, emptySiteChange, joinSiteChangePages, siteChangeBody, siteChangeForm, siteChangeStatus, siteChangeText } from '../projects/site-change-policy.ts';
 
 const material = {
   ...emptySiteChange, title: ' Rebar ', reason: 'Stock', oldSpecification: 'SD40', oldQuantity: '10', oldPrice: '20',
@@ -38,8 +38,8 @@ test('the status names everyone whose approval can be given now', () => {
 test('a returned request reopens with the same facts', () => {
   for (const form of [material, method]) {
     const { documentIds, ...content } = siteChangeBody(form);
-    const saved = { ...content, costDifference: content.costDifference ?? '10.00', evidence: documentIds.map((id) => ({ id })) };
-    assert.deepEqual(siteChangeBody(siteChangeForm(saved)), siteChangeBody(form));
+    const saved = { ...content, costDifference: content.costDifference ?? '10.00' }, files = documentIds.map((id) => ({ id, fileName: 'x' }));
+    assert.deepEqual(siteChangeBody(siteChangeForm({ content: saved, files })), siteChangeBody(form));
   }
 });
 test('only workflow roles with both permissions see the section, in every language', () => {
@@ -51,4 +51,10 @@ test('only workflow roles with both permissions see the section, in every langua
     assert.deepEqual(Object.keys(siteChangeText(locale)), Object.keys(siteChangeText('en')));
     assert.ok(Object.values(siteChangeText(locale)).every((value) => value.trim()));
   }
+});
+test('older pages join the list, and a request that moved between pages is shown once as last read', () => {
+  const row = (id, status) => ({ id, status });
+  const joined = joinSiteChangePages([{ requests: [row('a', 'PENDING'), row('b', 'PENDING')] }, { requests: [row('c', 'APPROVED'), row('b', 'APPROVED')] }]);
+  assert.deepEqual(joined.map((item) => item.id + item.status), ['aPENDING', 'bAPPROVED', 'cAPPROVED']);
+  assert.deepEqual(joinSiteChangePages([]), []);
 });

@@ -8,9 +8,10 @@ import { RequirePermissions } from '../authorization/permissions.decorator';
 import {
   nullableProjectString, projectInvalid, requireProjectObject, requiredProjectString, validateProjectUuid,
 } from '../projects/project-validation';
-import { parseSiteChange, SiteChangeInputError } from './site-change-contract';
+import { parseSiteChange, SITE_CHANGE_PREPARE, SITE_CHANGE_REVIEW, SiteChangeInputError } from './site-change-contract';
 import { SiteChangeService } from './site-change.service';
 
+const VIEW = ['projects.project.view', 'documents.document.view'] as const;
 const uuid = () => new ParseUUIDPipe({ version: '4' });
 const contextOf = (request: AuthenticatedRequest) => ({
   auth: request.auth!, ...(request.correlationId ? { correlationId: request.correlationId } : {}),
@@ -34,19 +35,23 @@ function changeOf(value: unknown) {
 /** PM13: propose and review a material or work-method change. */
 @Controller('site-changes')
 @UseGuards(AuthGuard, PermissionGuard)
-@RequirePermissions('projects.project.view', 'documents.document.view')
+@RequirePermissions(...VIEW)
 export class SiteChangeController {
   constructor(private readonly changes: SiteChangeService) {}
 
   @Get()
   @Header('Cache-Control', 'private, no-store')
-  async list(@Req() request: AuthenticatedRequest, @Query('projectId') projectId?: string) {
+  async list(@Req() request: AuthenticatedRequest, @Query('projectId') projectId?: string, @Query('after') after?: string) {
+    const page = after === undefined ? undefined : /^([01])\.(\d{1,17})\.([0-9a-f-]{36})$/.exec(String(after));
+    if (page === null || (page && projectId === undefined)) throw projectInvalid('after', 'Use the value from the previous page of this Project.');
     return { data: await this.changes.list(contextOf(request).auth,
-      projectId === undefined ? undefined : validateProjectUuid(String(projectId), 'projectId')) };
+      projectId === undefined ? undefined : validateProjectUuid(String(projectId), 'projectId'),
+      page && { open: Number(page[1]), at: page[2]!, id: validateProjectUuid(page[3]!, 'after') }) };
   }
 
   @Post()
   @UseGuards(CsrfGuard)
+  @RequirePermissions(...VIEW, SITE_CHANGE_PREPARE)
   async submit(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
     const input = exact(body, ['requestId', 'projectId', 'change']);
     return { data: await this.changes.submit(
@@ -55,6 +60,7 @@ export class SiteChangeController {
 
   @Post(':id/revise')
   @UseGuards(CsrfGuard)
+  @RequirePermissions(...VIEW, SITE_CHANGE_PREPARE)
   async revise(@Req() request: AuthenticatedRequest, @Param('id', uuid()) id: string, @Body() body: unknown) {
     const input = exact(body, ['expectedEventId', 'change']);
     return { data: await this.changes.revise(contextOf(request), id, idOf(input, 'expectedEventId'), changeOf(input.change)) };
@@ -62,6 +68,7 @@ export class SiteChangeController {
 
   @Post(':id/decide')
   @UseGuards(CsrfGuard)
+  @RequirePermissions(...VIEW, SITE_CHANGE_REVIEW)
   async decide(@Req() request: AuthenticatedRequest, @Param('id', uuid()) id: string, @Body() body: unknown) {
     const input = exact(body, ['expectedEventId', 'decision', 'note']);
     if (input.decision !== 'APPROVE' && input.decision !== 'RETURN') throw projectInvalid('decision', 'Use APPROVE or RETURN.');
@@ -72,6 +79,7 @@ export class SiteChangeController {
 
   @Post(':id/withdraw')
   @UseGuards(CsrfGuard)
+  @RequirePermissions(...VIEW, SITE_CHANGE_PREPARE)
   async withdraw(@Req() request: AuthenticatedRequest, @Param('id', uuid()) id: string, @Body() body: unknown) {
     const input = exact(body, ['expectedEventId', 'note']);
     return { data: await this.changes.withdraw(
