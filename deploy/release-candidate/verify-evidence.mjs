@@ -2,6 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {assertBusinessRehearsalEvidence,businessMigrationPins,requiresBusinessLayer} from './business-functions-release-contract.mjs';
 import {assertGlOperationalRehearsalEvidence,glOperationalMigrationPins,requiresGlOperationalLayer} from './gl-operational-release-contract.mjs';
 import {assertProjectAccessRehearsalEvidence,projectAccessMigrationPins,requiresProjectAccessLayer} from './project-access-release-contract.mjs';
+import {assertSiteChangeRehearsalEvidence,siteChangeMigrationPins,requiresSiteChangeLayer} from './site-change-release-contract.mjs';
 import {allowanceMigration,assertAllowanceRehearsalEvidence} from './hr-allowance-release-contract.mjs';
 import {assertXpBillingRehearsalEvidence,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
 import {assertSuccessorReleaseEvidence} from './successor-release-preflight.mjs';
@@ -60,7 +61,9 @@ const hasBusinessEvidence=rehearsal.businessFunctions!==undefined||
   rehearsal.migrationNames?.some(name=>Object.hasOwn(businessMigrationPins,name));
 const hasProjectAccessEvidence=rehearsal.projectAccess!==undefined||
   rehearsal.migrationNames?.some(name=>Object.hasOwn(projectAccessMigrationPins,name));
-if(hasBusinessEvidence||hasProjectAccessEvidence||hasXpBillingEvidence||hasAllowanceEvidence||hasGlOperationalEvidence||process.env.GITHUB_JOB==='validate'){
+const hasSiteChangeEvidence=rehearsal.siteChange!==undefined||
+  rehearsal.migrationNames?.some(name=>Object.hasOwn(siteChangeMigrationPins,name));
+if(hasBusinessEvidence||hasProjectAccessEvidence||hasSiteChangeEvidence||hasXpBillingEvidence||hasAllowanceEvidence||hasGlOperationalEvidence||process.env.GITHUB_JOB==='validate'){
   if(!/^[a-f0-9]{40}$/.test(rehearsal.previousReleaseCommit??''))fail('Invalid predecessor for XP/billing receipt');
   const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
   const delta=git('diff','--name-only',rehearsal.previousReleaseCommit,expected,'--','apps/api/prisma/migrations').split('\n');
@@ -72,6 +75,7 @@ if(hasBusinessEvidence||hasProjectAccessEvidence||hasXpBillingEvidence||hasAllow
   assertGlOperationalRehearsalEvidence(rehearsal,tree,requiresGlOperationalLayer(delta));
   assertBusinessRehearsalEvidence(rehearsal,tree,requiresBusinessLayer(delta));
   assertProjectAccessRehearsalEvidence(rehearsal,tree,requiresProjectAccessLayer(delta));
+  assertSiteChangeRehearsalEvidence(rehearsal,tree,requiresSiteChangeLayer(delta));
 }
 
 assertSuccessorReleaseEvidence(rehearsal);
