@@ -1564,6 +1564,8 @@ const successorReviewBlobs = {
   'deploy/uat/data-onboarding-cutover-command-r15.mjs': '1f9e53d9c4dd2475740efc60caaf97b320af915a',
   'deploy/uat/data-onboarding-cutover-command-r15.test.mjs': 'd69547da2f8d776991152907c2fc2b97087e2aa2',
   'deploy/uat/data-onboarding-cutover-variance-evidence.mjs': '9cf79a49c4c5fdcf9effa55fa993761cba2436fb',
+  // Restore schema comparison.
+  'deploy/recovery/synthetic-pg-recovery-native.test.mjs': 'c1e387f3e7516c7c39cc6f6c937dd04d5111f0f5',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
