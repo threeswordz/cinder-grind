@@ -1165,6 +1165,9 @@ const successorReviewBlobs = {
   'deploy/recovery/ci-safety-regressions.sh': '55ace45adc9aa763e0b3189ef31d67a17c127350',
   'deploy/recovery/restore-drill-isolation.test.mjs': '7784151900467884cb55c426f7e0b9a220a7951a',
   'deploy/recovery/restore-drill.sh': 'c9dc896f2bf17cf8e2b83d4b6b5edfd08ae85e21',
+  'deploy/recovery/postcapture-encrypted-publication.mjs': '19f7e357dccf12b832396b9a766b4c4e4a69b4f1',
+  'deploy/recovery/postcapture-encrypted-publication.test.mjs': '2ed05c3b700d3dbc9b3cfb83715f2dd10657fcc1',
+  'deploy/release-candidate/postcapture-publication-regression.test.mjs': '07743d079700a603c8ae68237ef1061213f63497',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
