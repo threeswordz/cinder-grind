@@ -299,6 +299,9 @@ model User {
   reviewedReimbursements EmployeeReimbursement[] @relation("ReimbursementReviewer")
   approvedReimbursements EmployeeReimbursement[] @relation("ReimbursementApprover")
   reimbursementEvents EmployeeReimbursementEvent[] @relation("ReimbursementActor")
+  authorisedEmergencies EmergencyIncident[] @relation("EmergencyAuthoriser")
+  emergencySpends EmergencySpend[] @relation("EmergencySpender")
+  emergencyEvents EmergencyEvent[] @relation("EmergencyActor")
   preparedOtherIncomes OtherIncome[] @relation("OtherIncomePreparer")
   approvedOtherIncomes OtherIncome[] @relation("OtherIncomeApprover")
   otherIncomeEvents OtherIncomeEvent[] @relation("OtherIncomeActor")
@@ -785,6 +788,7 @@ model SystemSetting {
 
 model Project {
   reimbursements EmployeeReimbursement[]
+  emergencyIncidents EmergencyIncident[]
   otherIncomes OtherIncome[]
   paymentPlans PaymentPlan[]
   supplierAdvances SupplierAdvance[]
@@ -6188,4 +6192,68 @@ model HrCorrectionRequest {
   @@index([companyId, state])
   @@index([employeeId, state])
   @@map("hr_correction_requests")
+}
+
+model EmergencyIncident {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  incidentType String @map("incident_type") @db.VarChar(20)
+  description String @db.Text
+  limitAmount Decimal @map("limit_amount") @db.Decimal(18, 2)
+  authorisedByUserId String @map("authorised_by_user_id") @db.Uuid
+  state String @default("OPEN") @db.VarChar(20)
+  version Int @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  project Project @relation(fields: [companyId, projectId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  authorisedBy User @relation("EmergencyAuthoriser", fields: [companyId, authorisedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  spends EmergencySpend[]
+  events EmergencyEvent[]
+
+  @@unique([companyId, id])
+  @@index([companyId, projectId])
+  @@map("emergency_incidents")
+}
+
+model EmergencySpend {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  incidentId String @map("incident_id") @db.Uuid
+  amount Decimal @db.Decimal(18, 2)
+  spentOn DateTime @map("spent_on") @db.Date
+  description String @db.Text
+  reason String @db.Text
+  proofChecksum String @map("proof_checksum") @db.VarChar(64)
+  state String @default("RECORDED") @db.VarChar(20)
+  recordedByUserId String @map("recorded_by_user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  incident EmergencyIncident @relation(fields: [companyId, incidentId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy User @relation("EmergencySpender", fields: [companyId, recordedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([incidentId])
+  @@map("emergency_spends")
+}
+
+model EmergencyEvent {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  incidentId String @map("incident_id") @db.Uuid
+  spendId String? @map("spend_id") @db.Uuid
+  spendState String? @map("spend_state") @db.VarChar(20)
+  version Int
+  actorUserId String @map("actor_user_id") @db.Uuid
+  requestKey String @map("request_key") @db.Uuid
+  bodyDigest String @map("body_digest") @db.VarChar(64)
+  action String @db.VarChar(20)
+  state String @db.VarChar(20)
+  note String? @db.Text
+  evidence Json
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  incident EmergencyIncident @relation(fields: [companyId, incidentId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("EmergencyActor", fields: [companyId, actorUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([companyId, actorUserId, requestKey])
+  @@unique([incidentId, version])
+  @@map("emergency_events")
 }

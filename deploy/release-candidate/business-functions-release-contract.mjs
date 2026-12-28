@@ -1,5 +1,5 @@
-// Exact additive finance, payroll and leave layer (#469): eighteen forward
-// migrations, 43 new tables, no change to an existing column and no role grant.
+// Exact additive finance, payroll and leave layer (#469): nineteen forward
+// migrations, 46 new tables, no change to an existing column and no role grant.
 // Source and historical proof only; it authorizes no access or Production use.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -7,7 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync,readdirSync} from 'node:fs';
 export const businessPredecessor='7d806a2c7cf94810f0e588fcac601680cdff7a39';
 export const businessPriorSchemaBlob='d92338bb0ed25f522799d782836b59947faa6e77';
-export const businessSchemaBlob='c626bbf95c830919d12144c86a17c059f6616e5e';
+export const businessSchemaBlob='89bf13a58a2566dec1c9f58ecec792845f67720f';
 export const businessMigrationPins=Object.freeze({
  '20261226010000_payment_cheque_lifecycle':'be0e18491896a1f22fc0391a162b5858981e43fa',
  '20261226020000_petty_cash_funds':'19474c47b2558d920ba8a5e447e4e10c2b925e72',
@@ -27,6 +27,7 @@ export const businessMigrationPins=Object.freeze({
  '20261227010000_hr_corrections':'a6a04350d25f408468ac892ef624a451983edd21',
  '20261227020000_other_income':'7dc5cb4d2cf733dedc892428191fededc84c0c92',
  '20261227050000_company_borrowing':'eda58686e08577cb7ed03a2ddc693183a7c2c81a',
+ '20261228010000_emergency_spending':'5fe7bcfdc2c428f346ec1fede3af7277fb96c1b1',
 });
 export const businessModels=Object.freeze([
  'PaymentCheque','PaymentChequeEvent','EmployeeReimbursement','EmployeeReimbursementEvent','PaymentPlan','PaymentPlanInstalment',
@@ -34,11 +35,11 @@ export const businessModels=Object.freeze([
  'BankStatementReimbursement','BankStatementSalary','BankStatementCash','BankLatePayment','BankReconciliationEvent','PettyCashFund',
  'PettyCashRequest','PettyCashEvent','PettyCashFile','HrPayProfile','HrPayrollSetting','HrPayrollRun',
  'HrPayrollLine','HrPayrollPayment','HrPayrollEvent','LedgerEntryRule','LedgerEntryBatch','LedgerEntry','LedgerBookRequest','HrDeadline','HrDeparture','HrDepartureCheck','HrCorrectionRequest','OtherIncome','OtherIncomeEvent','BankStatementIncome',
- 'CompanyBorrowing','BorrowingReceipt','BorrowingEvent','BorrowingFile','BankStatementBorrowing',
+ 'CompanyBorrowing','BorrowingReceipt','BorrowingEvent','BorrowingFile','BankStatementBorrowing','EmergencyIncident','EmergencySpend','EmergencyEvent',
 ]);
 export const businessTables=Object.freeze([
  'bank_late_payments','bank_reconciliation_events','bank_reconciliations','bank_statement_borrowings','bank_statement_cash','bank_statement_incomes','bank_statement_lines','bank_statement_matches',
- 'bank_statement_reimbursements','bank_statement_salaries','borrowing_events','borrowing_files','borrowing_receipts','company_borrowings','employee_reimbursement_events','employee_reimbursements','hr_correction_requests','hr_deadlines','hr_departure_checks','hr_departures','hr_pay_profiles','hr_payroll_events',
+ 'bank_statement_reimbursements','bank_statement_salaries','borrowing_events','borrowing_files','borrowing_receipts','company_borrowings','emergency_events','emergency_incidents','emergency_spends','employee_reimbursement_events','employee_reimbursements','hr_correction_requests','hr_deadlines','hr_departure_checks','hr_departures','hr_pay_profiles','hr_payroll_events',
  'hr_payroll_lines','hr_payroll_payments','hr_payroll_runs','hr_payroll_settings','ledger_book_requests','ledger_entries','ledger_entry_batches','ledger_entry_rules','other_income_events','other_incomes','payment_cheque_events','payment_cheques',
  'payment_plan_events','payment_plan_instalments','payment_plans','petty_cash_events','petty_cash_files','petty_cash_funds',
  'petty_cash_requests','supplier_advance_events','supplier_advances',
@@ -59,6 +60,9 @@ export const businessTriggers=Object.freeze({
  bank_statement_matches:['bank_statement_match_guard','bank_statement_match_no_truncate'],
  bank_statement_reimbursements:['bank_statement_reimbursement_guard','bank_statement_reimbursement_no_truncate'],
  bank_statement_salaries:['bank_statement_salary_guard','bank_statement_salary_no_truncate'],
+ emergency_events:['emergency_check_guard','emergency_event_immutable','emergency_event_no_truncate'],
+ emergency_incidents:['emergency_incident_commit_guard','emergency_incident_guard','emergency_incident_no_truncate'],
+ emergency_spends:['emergency_spend_commit_guard','emergency_spend_guard','emergency_spend_no_truncate'],
  employee_reimbursement_events:['employee_reimbursement_event_immutable','employee_reimbursement_event_no_truncate'],
  employee_reimbursements:['employee_reimbursement_commit_guard','employee_reimbursement_guard','employee_reimbursement_no_truncate'],
  gl_accounts:['ledger_book_account_guard'],
@@ -114,7 +118,7 @@ export function stripBusinessSchema(schema){
  for(const line of text.split('\n')){at=lines.indexOf(line,at)+1;assert.ok(at>0,'Business functions may only add schema lines');}
  return {text,present:true};
 }
-// All eighteen exact files or none; a partial, duplicate or edited layer is refused.
+// All nineteen exact files or none; a partial, duplicate or edited layer is refused.
 export function verifyBusinessMigrationSource(migrationNames,read=readFileSync){
  const present=migrationNames.filter(name=>Object.hasOwn(businessMigrationPins,name));
  if(!present.length)return false;
@@ -139,7 +143,7 @@ export function businessCatalog(read=readFileSync){
  assert.equal(verifyBusinessMigrationSource(names,read),true);
  const row=/\(gen_random_uuid\(\),\s*'([a-z_.]+)',\s*'([A-Z]+)',\s*'((?:[^']|'')+)'\s*\)/g;
  const rows=names.flatMap(name=>[...String(read(pathOf(name))).matchAll(row)]).map(([,permission_code,module_code,text])=>({permission_code,module_code,description:text.replaceAll("''","'")})).sort(byCode);
- assert.equal(rows.length,52,'Every new permission definition must be read');
+ assert.equal(rows.length,57,'Every new permission definition must be read');
  return rows;
 }
 const guards=Object.entries(businessTriggers).flatMap(([table,list])=>list.map(name=>table+'.'+name)).sort();
