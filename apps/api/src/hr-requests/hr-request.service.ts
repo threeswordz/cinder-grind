@@ -89,12 +89,14 @@ export class HrRequestService {
         const last = row.revisions[0]!, code = last.approvalInstance.workflow.workflowCode, state = last.approvalInstance.approvalState, route = isRoute(code) ? routes[code] : null, step = last.approvalInstance.currentStepNo;
         const checker = state === 'SUBMITTED' ? route?.checkers[step - 1] : undefined, approved = row.revisions.find(r => r.approvalInstance.approvalState === 'APPROVED'), live = approved && approved.operation !== 'CANCELLATION' ? approved : null;
         const mine = last.maker.id === me.auth.userId && !!route && this.acts(me, route.maker, last.projectId, row.employeeId), settled = ['APPROVED', 'REJECTED'].includes(state);
+        // Newest first, so the oldest revision holding a day has the last word.
+        const firstEntered = new Map(row.revisions.flatMap(r => r.days.map(d => [day(d.workDate), bangkokDay(r.createdAt)] as const)));
         return { id: row.id, kind: row.kind, employeeId: row.employeeId, ...row.employee, version: row.currentVersion, state, step, waitingFor: checker ?? null,
           canDecide: !!checker && last.maker.id !== me.auth.userId && row.employeeId !== me.employeeId && !last.approvalInstance.actions.some(a => a.actionByUser.id === me.auth.userId) && this.acts(me, checker, last.projectId, row.employeeId),
           can: mine ? state === 'RETURNED' ? ['RESUBMISSION'] : settled && live ? ['CORRECTION', 'CANCELLATION'] : [] : [], approvedVersion: live?.version ?? null,
           revisions: row.revisions.map(({ days, approvalInstance, ...r }) => ({ ...r, state: approvalInstance.approvalState, days: days.map(d => ({ ...d, workDate: day(d.workDate) })),
-            // Judged from when this first day of leave was first entered, so returning and resending is not late.
-            notes: row.kind !== 'LEAVE' || r.operation === 'CANCELLATION' || !days[0] ? [] : leaveNotes(r.leaveType, days.map(d => day(d.workDate)), bangkokDay(row.revisions.filter(other => other.days.some(d => day(d.workDate) === day(days[0]!.workDate))).map(other => other.createdAt).sort((a, b) => a.getTime() - b.getTime())[0]!)),
+            // Judged from when each day was first entered: returning and resending is not late, adding past days is.
+            notes: row.kind !== 'LEAVE' || r.operation === 'CANCELLATION' ? [] : leaveNotes(r.leaveType, days.map(d => ({ date: day(d.workDate), enteredOn: firstEntered.get(day(d.workDate))! }))),
             decisions: approvalInstance.actions.map(a => ({ action: a.action, comment: a.comment, actionAt: a.actionAt, actor: a.actionByUser })) })) };
       });
       const makes = (['STORE', 'PM'] as const).some(has), people = await this.people(tx, companyId, { OR: [...has('SELF') ? [{ id: me.employeeId }] : [], ...makes ? [{ projectMembers: { some: { projectId: { in: me.projects }, isActive: true } } }] : [], { id: { in: [] } }] });

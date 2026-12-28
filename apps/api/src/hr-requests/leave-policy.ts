@@ -5,13 +5,13 @@ export type PaidLeave = keyof typeof paidDaysPerYear;
 export type LeaveNote = 'CERTIFICATE_NEEDED' | 'AFTER_FIRST_DAY' | 'SHORT_NOTICE' | 'ENTERED_LATE';
 
 const daysAfter = (first: string, entered: string) => Math.round((Date.parse(entered + 'T00:00:00Z') - Date.parse(first + 'T00:00:00Z')) / 86_400_000);
-/** `dates` are the requested days, `enteredOn` the day the request reached the ERP (Bangkok). */
-export function leaveNotes(leaveType: string | null, dates: readonly string[], enteredOn: string): LeaveNote[] {
-  if (!dates.length) return [];
-  const late = daysAfter([...dates].sort()[0]!, enteredOn), shortNotice = late > -7, notes: LeaveNote[] = [];
+/** Each requested day with the day it first reached the ERP (Bangkok), so days added later are judged from when they were added. */
+export function leaveNotes(leaveType: string | null, days: readonly Readonly<{ date: string; enteredOn: string }>[]): LeaveNote[] {
+  if (!days.length) return [];
+  const late = Math.max(...days.map(d => daysAfter(d.date, d.enteredOn))), shortNotice = late > -7, notes: LeaveNote[] = [];
   if (leaveType === 'SICK') notes.push('CERTIFICATE_NEEDED');
   // Unpaid leave of one or two days may be told that day; anything longer, and maternity, needs seven days.
-  const brief = leaveType === 'UNPAID' && dates.length <= 2;
+  const brief = leaveType === 'UNPAID' && days.length <= 2;
   if ((leaveType === 'SICK' || brief) && late > 0) notes.push('AFTER_FIRST_DAY');
   if ((leaveType === 'MATERNITY' || leaveType === 'UNPAID' && !brief) && shortNotice) notes.push('SHORT_NOTICE');
   // "Should not exceed two days from the first day absent, including holidays."

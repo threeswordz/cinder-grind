@@ -1336,9 +1336,9 @@ const successorReviewBlobs = {
   'apps/api/src/hr-requests/hr-request-contract.test.mjs': '44f07bb9937ccc03cdd4b6981d22c9699b8a989f',
   'apps/api/src/hr-requests/hr-request-contract.ts': '5d3c90807467d4c3a67640fc675d5154c3afd387',
   'apps/api/src/hr-requests/hr-request.controller.ts': 'aa31f88597310faad4866684abd21631702f0362',
-  'apps/api/src/hr-requests/hr-request.integration.spec.ts': '822a9c2eba9e2a45dd370704ca02d6d6a6d7c99c',
+  'apps/api/src/hr-requests/hr-request.integration.spec.ts': 'f8a281d11cbbba17152559b4551e61a455d6f6f1',
   'apps/api/src/hr-requests/hr-request.module.ts': '9319a7ae136b18e734533941952b0c7973f4a037',
-  'apps/api/src/hr-requests/hr-request.service.ts': 'e283dc612b4c8428e6d5906ff170f2811f66dcfa',
+  'apps/api/src/hr-requests/hr-request.service.ts': 'e5cb940aba7d3bb728c26153841511f5ef0803da',
   'apps/api/src/hr/hr-input.ts': '8c4545121058c5dae6226d1c4ddf11c932b77e4d',
   'apps/api/src/payroll/payroll-approved-time.test.mjs': '7bd650612666c73db81b8f8b8abcd24ef050f073',
   'apps/api/src/payroll/payroll-approved-time.ts': 'e8d25939a846c0d7d07f920881d3d634cba70038',
@@ -1577,8 +1577,8 @@ const successorReviewBlobs = {
   // Restore schema comparison.
   'deploy/recovery/synthetic-pg-recovery-native.test.mjs': '4c4e3798ab03bfd9d5c74b50e8301605c583c1dd',
   // 17 November leave policy.
-  'apps/api/src/hr-requests/leave-policy.test.mjs': 'f6612e3c27f251ef230895dceb8b2a59061d55a7',
-  'apps/api/src/hr-requests/leave-policy.ts': 'cfa478c8a972a97604c97ada3020bae4b6e79f16',
+  'apps/api/src/hr-requests/leave-policy.test.mjs': '35736eaa3e307902a75d4ead1fe7b2cdaa6367be',
+  'apps/api/src/hr-requests/leave-policy.ts': 'b99f4a1b0db31fc2d7c661050743c047a058644e',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
