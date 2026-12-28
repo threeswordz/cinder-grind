@@ -118,9 +118,12 @@ The calendar preview itself remains read-only and is not historical compliance.
   existing reports or effective-dated official historical compliance decision.
   Weekly readback cannot recompute these facts using today's calendar. New
   evidence enters the review fingerprint; unassessed legacy hashes remain.
-- Creation keeps the serializable report/children/audit transaction and retries
-  only a confirmed rolled-back P2034 write conflict, at most twice. No update,
-  submit, correction, acknowledgment, duplicate or other failure is retried.
+- Creation and submission keep the serializable report/children/audit transaction
+  and retry only a confirmed rolled-back P2034 write conflict, at most twice.
+  A submission is retried (PR #585) only while the draft, its progress and
+  equipment lines and its audit events are the same as when the request first
+  read them; otherwise it is refused and the draft is kept. No update,
+  correction, acknowledgment, duplicate or other failure is retried.
   Unique Project/date and existing Project/Company checks are unchanged.
 
 Regression coverage is in the already registered site-weekly-summary unit suite
