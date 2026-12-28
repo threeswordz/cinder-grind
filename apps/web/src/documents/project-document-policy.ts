@@ -20,6 +20,13 @@ export function currentProjectRows<T>(selected: string, projectVerified: boolean
   return selected && projectVerified && responseCurrent && response?.projectId === selected ? response.rows : [];
 }
 
+/** An open Project keeps its upload work through a background refresh or a lost
+ *  connection. A list without the Project, or a refusal by the server, closes it. */
+export function projectWorkspaceOpen(projectId: string, listed: readonly { id: string }[] | undefined, error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status;
+  return Boolean(projectId && listed?.some(row => row.id === projectId)) && !(status === 401 || status === 403 || status === 404);
+}
+
 export type ProjectDownload = { projectId: string; controller: AbortController };
 export function beginProjectDownload(previous: ProjectDownload | null, projectId: string): ProjectDownload {
   previous?.controller.abort();

@@ -28,6 +28,13 @@ test('only a current, authorized selected project response can populate the regi
   for(const args of [['P2',true,true,result],['P1',false,true,result],['P1',true,false,result],['',true,true,result],['P1',true,true,undefined]])
     assert.deepEqual(policy.currentProjectRows(...args),[]);
 });
+test('an open project closes only when a list leaves it out or the server refuses',()=>{
+  const listed=[{id:'P1'}],open=(id,rows,error=null)=>policy.projectWorkspaceOpen(id,rows,error);
+  assert.equal(open('P1',listed),true);
+  for(const error of [new TypeError('Failed to fetch'),{status:500},{status:429}])assert.equal(open('P1',listed,error),true);
+  for(const status of [401,403,404])assert.equal(open('P1',listed,{status}),false);
+  for(const args of [['P2',listed],['',listed],['P1',[]],['P1',undefined]])assert.equal(open(...args),false);
+});
 test('changing project or starting a new download cancels the previous ticket; no stale completion can act',()=>{
   const a=policy.beginProjectDownload(null,'P1');
   assert.equal(policy.isCurrentProjectDownload(a,a,'P1'),true);

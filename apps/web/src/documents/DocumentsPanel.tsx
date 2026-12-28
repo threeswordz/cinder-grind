@@ -16,7 +16,7 @@ import {
   documentsApi,
 } from '../api/documents';
 import { DocumentTargetPanel } from './DocumentTargetPanel';
-import { beginProjectDownload, currentProjectRows, emptyRegisterFilter, filterProjectDocuments, isCurrentProjectDownload, type ProjectDownload, type RegisterFilter } from './project-document-policy';
+import { beginProjectDownload, currentProjectRows, emptyRegisterFilter, filterProjectDocuments, isCurrentProjectDownload, projectWorkspaceOpen, type ProjectDownload, type RegisterFilter } from './project-document-policy';
 
 function formatBytes(value: number): string {
   if (value < 1024) return value + ' B';
@@ -55,6 +55,8 @@ export function DocumentsPanel({ permissions }: { permissions: string[] }) {
   });
   const projectVerified = Boolean(canView && projectId && projects.isSuccess && !projects.isFetching && !projects.isPaused &&
     projects.data?.data.some(row => row.id === projectId));
+  // Verification pauses while the list is read again; work already open must not be lost with it.
+  const workspaceOpen = canView && projectWorkspaceOpen(projectId, projects.data?.data, projects.error);
   const documents = useQuery({
     queryKey: ['documents', projectId, 'register'],
     queryFn: async ({ signal }) => ({ projectId, rows: (await documentsApi.projectDocuments(projectId, signal)).data }),
@@ -274,7 +276,7 @@ export function DocumentsPanel({ permissions }: { permissions: string[] }) {
             </Card>
           ))}
 
-          {projectVerified ? (
+          {workspaceOpen ? (
             <DocumentTargetPanel
               key={projectId}
               projectId={projectId}
