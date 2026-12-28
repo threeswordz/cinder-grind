@@ -173,7 +173,10 @@ test('SS18 Store cover gives one site only, ends on time and keeps its history',
     });
     await t.test('cover opens that site only and the last day itself is still covered', async () => {
       await seesSite(store, 403);
-      coverId = (await expect(201, manager, root, { employeeId: store.employee.id, endDate: text(today), note: 'Annual leave' })).data.id;
+      // Assigns that arrive together end as one cover; the others are told to reload, never a server error.
+      const rivals = await Promise.all([0, 1, 2].map(() => call(manager, root, { employeeId: store.employee.id, endDate: text(today), note: 'Annual leave' })));
+      assert.deepEqual(rivals.map((row) => row.status).sort(), [201, 409, 409], JSON.stringify(rivals.map((row) => row.body)));
+      coverId = rivals.find((row) => row.status === 201)!.body.data.id;
       await seesSite(store, 200);
       await expect(200, store, '/projects/' + home.id);
       await expect(403, store, '/projects/' + other.id);
