@@ -122,6 +122,9 @@ test('ACC01.3 tax papers are kept once, add up to their source, and give one rep
     assert.deepEqual(await call('document-heading?projectId=' + a.id, porn), { company: { name: 'Synthetic tax company', taxId: '0000000000000', address: 'Synthetic address' }, project: { projectCode: a.projectCode, projectName: a.projectName } });
     assert.equal((await call('document-heading', outsider)).project, null);
     await call('document-heading?projectId=' + a.id, outsider, undefined, 403); await call('document-heading?projectId=x', porn, undefined, 422); await call('document-heading', null, undefined, 401);
+    // Any one voucher screen is enough; another finance permission is not.
+    for (const code of ['petty_cash', 'reimbursement']) assert.equal((await call('document-heading', await actor('PRINT_' + code.toUpperCase(), ['finance.' + code + '.view'], a.id))).company.taxId, '0000000000000');
+    await call('document-heading', nobody, undefined, 403); await call('document-heading?projectId=' + a.id, nobody, undefined, 403);
 
     // Customer side: output VAT on an issued invoice, and tax the customer withheld needs the certificate.
     const sale = await clients.create({ auth: porn.auth }, a.id, { customerId: a.customerId!, invoiceDate: new Date('2026-01-10'), createKey: randomUUID(), lines: [{ description: 'Synthetic', amount: new Prisma.Decimal('1070.00') }] } as never);

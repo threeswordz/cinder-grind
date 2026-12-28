@@ -4,8 +4,11 @@ import { AuthGuard } from '../auth/auth.guard';
 import { AuthenticatedRequest } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
-import { stepContext as context } from './finance-step';
+import { stepContext as context, stepDenied } from './finance-step';
 import { TAX_IDENTITY_SETTING } from './tax-record.service';
+
+// Each of these opens a screen that prints vouchers. The heading carries the Company tax number.
+const voucherScreens = ['finance.payment.view', 'finance.petty_cash.view', 'finance.reimbursement.view'];
 
 /** The heading of a printed internal document: the signed-in Company and, when asked, one of its own Projects. */
 @Controller('finance/document-heading')
@@ -17,6 +20,7 @@ export class CompanyIdentityController {
   @Header('Cache-Control', 'private, no-store')
   async heading(@Req() r: AuthenticatedRequest, @Query('projectId') projectId: unknown) {
     const auth = context(r).auth;
+    if (!voucherScreens.some(code => auth.permissions.includes(code))) stepDenied('PERMISSION_DENIED', 'You do not have permission to perform this action.');
     if (projectId !== undefined && (typeof projectId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(projectId))) throw new UnprocessableEntityException({ code: 'DOCUMENT_HEADING_REQUEST_INVALID', detail: 'Choose a project.' });
     if (projectId) await this.access.assertAccess(auth, projectId);
     const [company, setting, project] = await Promise.all([
