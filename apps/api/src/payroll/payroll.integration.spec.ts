@@ -68,7 +68,7 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
     const rates = (baseRate: string, extra = {}) => ({ ...key(), expectedVersion: 0, effectiveFrom: '2026-01-01', baseRate, position: '0', housingFood: '0', telephone: '0', vehicleCare: '0', fundOpeningEmployee: null, fundOpeningCompany: null, ...extra });
     await call('/employees/' + office + '/rates', ben, rates('30000'), 403);
     await call('/employees/' + office + '/rates', koh, { ...rates('30000'), effectiveFrom: '2026-01-02' }, 409);
-    const first = rates('30000', { telephone: '300', fundOpeningEmployee: '100', fundOpeningCompany: '200' }), r1 = await call('/employees/' + office + '/rates', koh, first), r2 = await call('/employees/' + worker + '/rates', koh, rates('400', { position: '50' }));
+    const first = rates('30000', { telephone: '300', fundOpeningEmployee: '100', fundOpeningCompany: '200', fundOpeningAsOf: '2025-12-31', fundOpeningSource: 'Synthetic ledger' }), r1 = await call('/employees/' + office + '/rates', koh, first), r2 = await call('/employees/' + worker + '/rates', koh, rates('400', { position: '50' }));
     assert.equal((await call('/employees/' + office + '/rates', koh, first)).id, r1.id);
     await call('/employees/' + office + '/rates', koh, { ...first, baseRate: '1' }, 409);
     await call('/rates/' + r1.id + '/decision', koh, { ...key(), decision: 'APPROVE' }, 404);

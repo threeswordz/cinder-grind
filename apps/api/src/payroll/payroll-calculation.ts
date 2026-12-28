@@ -11,7 +11,9 @@ export const timeKinds = ['ABSENT', 'UNPAID_LEAVE', 'PAID_LEAVE', 'LATE', 'OT_WO
 export type TimeKind = typeof timeKinds[number];
 export const payComponents = ['BASE', 'POSITION', 'HOUSING_FOOD', 'TELEPHONE', 'VEHICLE_CARE', 'OT'] as const;
 export type PayComponent = typeof payComponents[number];
-export type PayRates = Readonly<{ baseRate: string; position: string; housingFood: string; telephone: string; vehicleCare: string; fundOpeningEmployee: string | null; fundOpeningCompany: string | null }>;
+export type PayRates = Readonly<{ baseRate: string; position: string; housingFood: string; telephone: string; vehicleCare: string; fundOpeningEmployee: string | null; fundOpeningCompany: string | null;
+  // Up to which day the balance before ERP counts, and where it comes from.
+  fundOpeningAsOf?: string | null; fundOpeningSource?: string | null }>;
 export type PaySetting = Readonly<{ otWorkday: string; workHoliday: string; otHoliday: string; ssoEmployeePercent: string; ssoCompanyPercent: string; ssoMonthlyCap: string; ssoComponents: readonly PayComponent[];
   fundEmployeePercent: string; fundCompanyPercent: string; fundComponents: readonly PayComponent[] }>;
 export type TimeEntry = Readonly<{ date: string; kind: TimeKind; minutes: number }>;
@@ -37,10 +39,12 @@ export function calculatePay(facts: PayFacts) {
   const from = facts.employedFrom > period.start ? facts.employedFrom : period.start, through = facts.employedThrough && facts.employedThrough < period.end ? facts.employedThrough : period.end;
   const days = dayCount(from, through), full = days === dayCount(period.start, period.end), minutes = (kind: TimeKind) => input.time.filter(row => row.kind === kind).reduce((sum, row) => sum + row.minutes, 0);
   const rounded = (kind: TimeKind) => input.time.filter(row => row.kind === kind).reduce((sum, row) => sum + roundedMinutes(kind === 'LATE' ? 'LATE' : 'OT', row.minutes), 0);
-  const base = D(rates.baseRate), daily = monthly ? base.div(30) : base, pay = (amount: number) => daily.times(amount).div(480);
+  // A day is salary / 30 and 8 hours. The division is the last step, so an exact half satang still rounds up.
+  const base = D(rates.baseRate), pay = (amount: number, multiplier: Prisma.Decimal.Value = 1) => base.times(amount).times(multiplier).div(monthly ? 30 * 480 : 480);
   const late = minutes('LATE'), lateRounded = rounded('LATE'), lost = minutes('ABSENT') + minutes('UNPAID_LEAVE'), worked = input.workedMinutes ?? 0;
   if (!full) warnings.push('PARTIAL_PERIOD_ALLOWANCES');
   if (!monthly && input.workedMinutes === null) problems.push('WORKED_TIME_MISSING');
+  if (input.time.some(row => row.date < from || row.date > through)) problems.push('TIME_OUTSIDE_EMPLOYMENT');
   // Daily pay counts scheduled time, then takes off rounded lateness, so lateness is deducted once.
   const regular = round(monthly ? full ? base.div(2) : base.times(days).div(30) : pay(worked + late));
   const lines: { code: string; amount: Money }[] = [], add = (code: string, amount: Money) => { if (!amount.isZero()) lines.push({ code, amount: round(amount) }); };
@@ -55,7 +59,7 @@ export function calculatePay(facts: PayFacts) {
   const ot = { OT_WORKDAY: rounded('OT_WORKDAY'), WORK_HOLIDAY: minutes('WORK_HOLIDAY'), OT_HOLIDAY: rounded('OT_HOLIDAY') };
   let otPay = zero;
   if (setting) for (const [code, amount, multiplier] of [['OT_WORKDAY', ot.OT_WORKDAY, setting.otWorkday], ['WORK_HOLIDAY', ot.WORK_HOLIDAY, setting.workHoliday], ['OT_HOLIDAY', ot.OT_HOLIDAY, setting.otHoliday]] as const) {
-    const value = round(pay(amount).times(multiplier));
+    const value = round(pay(amount, multiplier));
     otPay = otPay.plus(value);
     add(code, value);
   }
@@ -63,7 +67,7 @@ export function calculatePay(facts: PayFacts) {
   const corrections = facts.corrections ?? [];
   for (const line of corrections.flatMap(correctionLines)) add(line.code, D(line.amount));
   if (corrections.some(row => row.problems.length)) problems.push('CORRECTION_INCOMPLETE');
-  if (corrections.some(row => !row.changes.length)) problems.push('CORRECTION_NO_CHANGE');
+  if (corrections.some(row => !row.automatic && !row.changes.length)) problems.push('CORRECTION_NO_CHANGE');
   const wage: Record<PayComponent, Money> = { BASE: baseNet, ...allowance, OT: otPay }, of = (codes: readonly PayComponent[], percent: string) => {
     const sum = codes.reduce((total, code) => total.plus(wage[code]), zero);
     return sum.lte(0) ? zero : round(sum.times(percent).div(100));
@@ -91,7 +95,7 @@ export function calculatePay(facts: PayFacts) {
   const corrected = { employee: corrections.reduce((sum, row) => sum.plus(fundChange(row)), zero), company: corrections.reduce((sum, row) => sum.plus(companyChange(row).fund), zero) };
   const total = (before: string, opening: string | null, now: Money) => D(before).plus(opening ?? 0).plus(now).toFixed(2), fund = { employee: total(facts.fundBefore.employee, rates.fundOpeningEmployee, fundEmployee.plus(corrected.employee)), company: total(facts.fundBefore.company, rates.fundOpeningCompany, company.fund.plus(corrected.company)) };
   return { eligibleDays: days, workedMinutes: monthly ? null : input.workedMinutes, lateMinutes: lateRounded, absentMinutes: minutes('ABSENT'), unpaidLeaveMinutes: minutes('UNPAID_LEAVE'), paidLeaveMinutes: minutes('PAID_LEAVE'),
-    overtime: Object.entries(ot).filter(([, value]) => value > 0).map(([kind, value]) => ({ kind, minutes: value })), hourlyRate: round(daily.div(8)).toFixed(2),
+    overtime: Object.entries(ot).filter(([, value]) => value > 0).map(([kind, value]) => ({ kind, minutes: value })), hourlyRate: round(base.div(monthly ? 240 : 8)).toFixed(2),
     lines: lines.map(line => ({ code: line.code, amount: line.amount.toFixed(2) })), net: net.toFixed(2), sso: lines.find(line => line.code === 'SSO')?.amount.negated().toFixed(2) ?? '0.00',
     company: { sso: company.sso.toFixed(2), fund: company.fund.toFixed(2) }, fundEmployee: fundEmployee.toFixed(2),
     fund: { ...fund, total: D(fund.employee).plus(fund.company).toFixed(2), complete: rates.fundOpeningEmployee !== null && rates.fundOpeningCompany !== null }, problems, warnings, ...(corrections.length ? { corrections } : {}) };

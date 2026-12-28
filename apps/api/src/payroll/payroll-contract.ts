@@ -16,11 +16,14 @@ const rate = (value: unknown, maximum: number) => typeof value === 'string' && /
 const base = ['requestId', 'expectedVersion'], list = (value: unknown, maximum: number): unknown[] => Array.isArray(value) && value.length <= maximum ? value : invalid();
 
 export function ratesInput(raw: unknown) {
-  const v = object(raw, ['requestId', 'expectedVersion', 'effectiveFrom', 'baseRate', 'position', 'housingFood', 'telephone', 'vehicleCare', 'fundOpeningEmployee', 'fundOpeningCompany']);
+  const v = object(raw, ['requestId', 'expectedVersion', 'effectiveFrom', 'baseRate', 'position', 'housingFood', 'telephone', 'vehicleCare', 'fundOpeningEmployee', 'fundOpeningCompany', 'fundOpeningAsOf', 'fundOpeningSource']);
   const rates: PayRates = { baseRate: amount(v.baseRate), position: amount(v.position), housingFood: amount(v.housingFood), telephone: amount(v.telephone), vehicleCare: amount(v.vehicleCare),
     fundOpeningEmployee: optional(v.fundOpeningEmployee), fundOpeningCompany: optional(v.fundOpeningCompany) };
   if (rates.baseRate === '0.00') invalid();
-  return { requestId: uuid(v.requestId), expectedVersion: integer(v.expectedVersion), effectiveFrom: day(v.effectiveFrom), rates };
+  // Owner decision of 17 November 2026: a balance from before ERP records its cutoff and its source.
+  const opened = rates.fundOpeningEmployee !== null || rates.fundOpeningCompany !== null, asOf = v.fundOpeningAsOf == null ? null : day(v.fundOpeningAsOf), source = v.fundOpeningSource == null ? null : text(v.fundOpeningSource, 500);
+  if (opened !== (asOf !== null) || opened !== (source !== null) || asOf && asOf.getTime() > Date.now() + 7 * 3_600_000) invalid();
+  return { requestId: uuid(v.requestId), expectedVersion: integer(v.expectedVersion), effectiveFrom: day(v.effectiveFrom), rates: opened ? { ...rates, fundOpeningAsOf: asOf!.toISOString().slice(0, 10), fundOpeningSource: source } : rates };
 }
 export function settingInput(raw: unknown) {
   const v = object(raw, ['requestId', 'expectedVersion', 'effectiveFrom', 'accountantReference', 'values']);
