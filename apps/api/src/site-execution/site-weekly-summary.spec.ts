@@ -315,6 +315,31 @@ test('FM01 unrelated future calendar exception preserves resolved cutoff and ori
   assert.equal(assessSubmissionDeadline(pinned, scope, [changedCutoff], afterCutoff), null);
 });
 
+test('FM01 a report written late stays late whatever happens to the calendar afterwards', () => {
+  const late = captureReportDeadline(scope, [calendar], afterCutoff);
+  assert.ok(late);
+  const submittedAt = new Date(afterCutoff.getTime() + 1000);
+  const laterCalendars: SiteCalendar[][] = [
+    [scheduled({exceptions:[{exceptionDate:new Date('2026-12-28'), isWorkingOverride:false,
+      startTime:null, reason:'Holiday added on the due date'}]})],
+    [scheduled({weekdays: calendar.weekdays.map(row => ({
+      ...row, startTime: new Date('1970-01-01T08:30:00Z'),
+    }))})],
+    [scheduled({id:'replacement'})],
+    [],
+  ];
+  for (const calendars of laterCalendars) {
+    const evidence = assessSubmissionDeadline(late, scope, calendars, submittedAt);
+    assert.deepEqual(evidence, {...late, submittedAt: submittedAt.toISOString(),
+      status:'WRITTEN_AT_OR_AFTER_CAPTURED_DEADLINE'});
+    // Only a proven late capture is exempt: an on-time one is still rechecked.
+    assert.equal(assessSubmissionDeadline(snapshot(), scope, calendars, submittedAt), null);
+  }
+  assert.equal(assessSubmissionDeadline({...late, deadlineAt:'2026-12-28T00:59:00.000Z'},
+    scope, [calendar], submittedAt), null);
+  assert.equal(assessSubmissionDeadline(late, {...scope, projectId:'foreign'}, [calendar], submittedAt), null);
+});
+
 test('FM01 first valid new date entry stays pinned, but an unknown earlier entry cannot be declared retrospectively written late', () => {
   const original = auditCreate(null);
   const away = auditUpdate(scope.reportDate, '2026-12-24', '2026-12-26T10:00:01Z');
@@ -356,12 +381,13 @@ test('FM01 create retries only rolled-back serialization conflicts, at most twic
 
 test('FM01 late-written draft is warned without inventing a submitted timestamp and binds the weekly review source', () => {
   const capture = captureReportDeadline(scope, [calendar], afterCutoff);
-  const draftWarning = assessDraftWrittenLate(capture, scope, [calendar]);
+  const draftWarning = assessDraftWrittenLate(capture, scope);
   assert.equal(draftWarning?.status, 'WRITTEN_AT_OR_AFTER_CAPTURED_DEADLINE');
   assert.ok(draftWarning);
   assert.equal('submittedAt' in draftWarning, false);
-  assert.equal(assessDraftWrittenLate(snapshot(), scope, [calendar]), null);
-  assert.equal(assessDraftWrittenLate(capture, scope, []), null);
+  assert.equal(assessDraftWrittenLate(snapshot(), scope), null);
+  assert.equal(assessDraftWrittenLate(capture, {...scope, companyId:'foreign'}), null);
+  assert.equal(assessDraftWrittenLate(capture, {...scope, projectId:'foreign'}), null);
   const week = buildWeeklySiteSummary(scope.projectId, new Date('2026-12-21'), new Date('2026-12-27'),
     [source('draft-a', scope.reportDate, 'DRAFT')], []);
   const old = weeklyReviewFingerprint(week, new Map());

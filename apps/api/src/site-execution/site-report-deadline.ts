@@ -182,8 +182,11 @@ export function latestDraftDeadline(
   return currentDate === scope.reportDate ? pinned : null;
 }
 
+const writtenLate = (pinned: DeadlineSnapshot): boolean =>
+  dateTime(pinned.capturedAt) >= dateTime(pinned.deadlineAt);
+
 function submissionStatus(pinned: DeadlineSnapshot, submittedAt: Date): SubmissionDeadlineEvidence['status'] {
-  if (dateTime(pinned.capturedAt) >= dateTime(pinned.deadlineAt))
+  if (writtenLate(pinned))
     return 'WRITTEN_AT_OR_AFTER_CAPTURED_DEADLINE';
   return submittedAt.getTime() < dateTime(pinned.deadlineAt)
     ? 'BEFORE_CAPTURED_DEADLINE' : 'AT_OR_AFTER_CAPTURED_DEADLINE';
@@ -209,6 +212,9 @@ function verifiedCurrentCutoff(
 ): DeadlineSnapshot | null {
   const pinned = snapshotFor(snapshot, scope);
   if (!pinned) return null;
+  // Owner decision, 28 December 2026: a report already late when it was
+  // written stays late. No later calendar edit can withdraw that fact.
+  if (writtenLate(pinned)) return pinned;
   const current = captureReportDeadline(scope, calendars, new Date(pinned.capturedAt));
   // Preserve the original full fingerprint in audit, but compare the
   // resolved local/UTC cutoff and authorized calendar identity. Unrelated
@@ -221,10 +227,10 @@ function verifiedCurrentCutoff(
 }
 
 export function assessDraftWrittenLate(
-  snapshot: DeadlineSnapshot | null, scope: DeadlineScope, calendars: readonly SiteCalendar[],
+  snapshot: DeadlineSnapshot | null, scope: DeadlineScope,
 ): DraftWrittenLateEvidence | null {
-  const pinned = verifiedCurrentCutoff(snapshot, scope, calendars);
-  if (!pinned || dateTime(pinned.capturedAt) < dateTime(pinned.deadlineAt)) return null;
+  const pinned = snapshotFor(snapshot, scope);
+  if (!pinned || !writtenLate(pinned)) return null;
   return { ...pinned, status: 'WRITTEN_AT_OR_AFTER_CAPTURED_DEADLINE' };
 }
 
