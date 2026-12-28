@@ -318,13 +318,17 @@ export class PayrollService {
       if (action === 'PAY') {
         const seen = await this.view(tx, companyId, id), people = new Map(seen.employees.map(e => [e.employeeId, e]));
         let left = new D(seen.totalOutstanding);
+        // One date and bank reference in this recording is one bank transfer.
+        const transfers = new Map<string, string>();
         for (const pay of input.payments) {
           const who = people.get(pay.employeeId);
           if (!who || new D(pay.amount).gt(who.outstanding)) conflict('PAYROLL_PAYMENT_EXCEEDS', 'A transfer cannot be more than the approved amount still unpaid.');
           if (day(pay.paidOn) > day(new Date(Date.now() + 7 * 3_600_000))) conflict('PAYROLL_PAYMENT_DATE', 'A transfer date cannot be in the future.');
           if (day(pay.paidOn) < period.end) conflict('PAYROLL_PAYMENT_DATE', 'A transfer cannot be dated before the pay period ends. Wages are not paid in advance.');
           const row = randomUUID(), at = who!.payments.length + 1, binding = { companyId, employeeId: pay.employeeId, category: 'payroll-payment' as const, recordId: row, version: at };
-          await tx.hrPayrollPayment.create({ data: { id: row, companyId, runId: id, employeeId: pay.employeeId, version: at, runVersion: version, paidOn: pay.paidOn, ciphertext: this.seal({ amount: pay.amount, reference: pay.reference }, binding) } });
+          const transfer = JSON.stringify([day(pay.paidOn), pay.reference]), transferId = transfers.get(transfer) ?? randomUUID();
+          transfers.set(transfer, transferId);
+          await tx.hrPayrollPayment.create({ data: { id: row, transferId, companyId, runId: id, employeeId: pay.employeeId, version: at, runVersion: version, paidOn: pay.paidOn, ciphertext: this.seal({ amount: pay.amount, reference: pay.reference }, binding) } });
           left = left.minus(pay.amount);
         }
         if (left.isZero()) state = 'PAID';

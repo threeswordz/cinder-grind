@@ -121,6 +121,16 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
     // This attendance arrived after the review, so the payroll is calculated and reviewed again first.
     assert.equal((await step('approve', nancy, {}, 409)).code, 'PAYROLL_REVIEW_STALE');
     await step('return', nancy, { reason: 'Attendance arrived' }); await step('save', koh, { lines: [] }); await step('review', koh);
+    // F6-05: approval and an attendance change for the period serialize in the database, whatever the isolation level.
+    const reviewed = await db.hrPayrollRun.findFirstOrThrow({ where: { companyId: company.id, state: 'REVIEWED' } }), timeBatch = await db.hrAttendanceBatch.findFirstOrThrow({ where: { companyId: company.id } });
+    await assert.rejects(db.$transaction(async tx => {
+      await tx.hrPayrollRun.update({ where: { id: reviewed.id }, data: { state: 'APPROVED', version: reviewed.version + 1 } });
+      await assert.rejects(db.$transaction(async other => {
+        await other.$executeRawUnsafe(`SET LOCAL lock_timeout = '500ms'`);
+        await other.hrAttendanceRevision.create({ data: { companyId: company.id, batchId: timeBatch.id, version: 2, state: 'SUBMITTED', action: 'OFFICE_SAVE', reason: 'Concurrent', actorUserId: koh.user.id } });
+      }), /lock timeout/);
+      throw new Error('UNDO');
+    }, { timeout: 20_000 }), /UNDO/);
     await step('approve', nancy);
     // Approved payroll locks its attendance, in the database too.
     const officeTime = await db.hrAttendanceBatch.findFirstOrThrow({ where: { companyId: company.id } });
@@ -195,6 +205,9 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
     assert.deepEqual([month.unresolvedLines, month.payments], [[], []]);
     month = await bank('/' + month.id + '/submit', preparer, { expectedVersion: month.version }); month = await bank('/' + month.id + '/check', checker, { expectedVersion: month.version });
     assert.equal(month.state, 'CHECKED');
+    // F6-07: Finance and the accounts get a transfer's own identity, never a person's HR payment key.
+    const personal = new Set((await db.hrPayrollPayment.findMany({ where: { companyId: company.id }, select: { id: true } })).map(row => row.id));
+    assert.deepEqual(month.lines.flatMap((x: any) => x.matches.map((m: any) => m.payment.id)).filter((id: string) => personal.has(id)), []);
     await assert.rejects(db.bankStatementSalary.deleteMany({ where: { reconciliationId: month.id } }), /BANK_STATEMENT_LOCKED/);
 
     // An error found after payment: old, new and difference are shown and paid in the next period. The paid period stays fixed.
@@ -252,6 +265,31 @@ test('KOH-05/08 payroll is prepared, approved by someone else, transferred and k
     assert.ok(page.movements.every(m => /^Salaries \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d$/.test(m.detail) && m.project === null));
     await ledger.prepare(maker, period.id, { id: sheet, digest: page.digest! });
     assert.ok((await ledger.decide(reviewer, sheet, { accept: true, reason: null, digest: page.digest })).movements.every(m => m.status === 'POSTED'));
+    assert.deepEqual((await ledger.period(maker.auth, period.id)).movements.filter(m => personal.has(m.sourceId)), []);
+
+    // F6-02: a salary transferred late explains the line of an earlier checked month, under the same transfer identity.
+    const approved = await db.hrPayrollRun.findUniqueOrThrow({ where: { id: secondRun.id } });
+    await call('/runs/' + secondRun.id + '/pay', nancy, { ...key(), expectedVersion: approved.version, payments: [pay(office, '100.00', '2026-03-02')] });
+    let february = await bank('', preparer, { bankName: 'Synthetic Bank', accountNumber: '9876543210', month: '2026-02', openingBalance: '100.00', closingBalance: '0.00' });
+    const spent = (explanation: string | null) => ({ date: '2026-02-27', direction: 'OUTBOUND', amount: '100.00', reference: null, description: null, explanation, paymentIds: [] });
+    const filed = () => ({ expectedVersion: february.version, openingBalance: '100.00', closingBalance: '0.00' });
+    february = await bank('/' + february.id + '/save', preparer, { ...filed(), lines: [spent(null)] });
+    // F6-03: a salary amount that is not the transfer total cannot be sent for checking, however it was written.
+    const draftView = (await (await fetch(base + '/finance/bank-reconciliations/' + february.id, { headers: { cookie: 'erp_session=' + preparer.issued.sessionToken } })).json() as any).data;
+    assert.deepEqual(draftView.latePayments, []);
+    const marchList = (await app.get(PayrollBankTransfers, { strict: false }).list(db as any, company.id, new Date('2026-03-31'))).filter(row => row.paidOn >= new Date('2026-03-01'));
+    assert.equal(marchList.length, 1);
+    let april = await bank('', preparer, { bankName: 'Synthetic Bank', accountNumber: '5555555555', month: '2026-03', openingBalance: '1.00', closingBalance: '0.00' });
+    april = await bank('/' + april.id + '/save', preparer, { expectedVersion: april.version, openingBalance: '1.00', closingBalance: '0.00', lines: [{ ...spent(null), date: '2026-03-03', amount: '1.00' }] });
+    await db.$executeRaw`INSERT INTO bank_statement_salaries VALUES (${marchList[0]!.id}::uuid, ${company.id}::uuid, ${april.id}::uuid, 1, 1.00)`;
+    await bank('/' + april.id + '/submit', preparer, { expectedVersion: april.version }, 409);
+    await bank('/' + april.id + '/cancel', preparer, { expectedVersion: april.version, reason: 'Synthetic' });
+    february = await bank('/' + february.id + '/save', preparer, { ...filed(), lines: [spent('Salary recorded in March')] });
+    february = await bank('/' + february.id + '/submit', preparer, { expectedVersion: february.version }); february = await bank('/' + february.id + '/check', checker, { expectedVersion: february.version });
+    const offered = february.latePayments.length ? february.latePayments : (await (await fetch(base + '/finance/bank-reconciliations/' + february.id, { headers: { cookie: 'erp_session=' + preparer.issued.sessionToken } })).json() as any).data.latePayments;
+    assert.deepEqual(offered.map((row: any) => [row.paymentNumber, row.amount, personal.has(row.id)]), [['Salaries', '100', false]]);
+    february = await bank('/' + february.id + '/late-payments', preparer, { paymentId: offered[0].id, lineNumber: 1, note: 'Recorded in March' });
+    assert.deepEqual(february.lines[0].latePayments.map((x: any) => x.payment.id), [offered[0].id]);
     await db.rolePermission.deleteMany({ where: { role: { companyId: company.id }, permission: { permissionCode: { startsWith: 'accounting.entry.' } } } });
     console.log('PAYROLL_NATIVE_PASS');
   } finally { await app.close(); }

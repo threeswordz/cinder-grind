@@ -107,6 +107,12 @@ test('ACC15.1 income outside the contract is approved by someone else, proved, m
     statement = await move('return', checker, { reason: 'Cheque bounced' });
     statement = await move('save', office, { openingBalance: '0.00', closingBalance: '970.00', lines: [line('2026-01-10', '970.00', ids[0]!), { date: '2026-01-12', direction: 'INBOUND', amount: '500.00', explanation: 'Cheque deposited' }, { date: '2026-01-14', direction: 'OUTBOUND', amount: '500.00', explanation: 'Cheque bounced' }] });
     statement = await move('submit', office); statement = await move('check', checker); assert.equal(statement.state, 'CHECKED');
+    // F6-02: a receipt recorded in a later month explains money the checked month could only describe, once.
+    two = await step(two, 'receive', clerk, await transfer({ date: '2026-02-05', withheld: '0' }));
+    const late = (await call('bank-reconciliations/' + statement.id, office)).latePayments.filter((row: any) => row.paymentNumber === 'Other income');
+    assert.deepEqual(late.map((row: any) => [row.paymentDirection, row.amount]), [['INBOUND', '500']]);
+    const linked = await call('bank-reconciliations/' + statement.id + '/late-payments', office, { paymentId: late[0].id, lineNumber: 2, note: 'Recorded in February' });
+    assert.deepEqual([linked.state, linked.lines[1].latePayments.map((x: any) => [x.payment.id, x.payment.state]), linked.latePayments.filter((row: any) => row.id === late[0].id)], ['CHECKED', [[late[0].id, 'APPROVED']], []]);
 
     // Ledger: money and withheld tax are separate, and each waits for its own agreed rule.
     const account = async (code: string, accountType: string) => (await db.glAccount.create({ data: { companyId: company.id, code, name: 'Synthetic ' + code, accountType } })).id, cashAtBank = await account('BANK', 'ASSET'), revenue = await account('SCRAP', 'REVENUE'), taxHeld = await account('WHT', 'ASSET');
@@ -126,7 +132,11 @@ test('ACC15.1 income outside the contract is approved by someone else, proved, m
     one = await step(one, 'return', clerk, { reason: 'Transfer reversed', evidence: await proof('RETURN_PROOF') });
     const today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 7), current = await db.glPeriod.create({ data: { companyId: company.id, startDate: new Date(today + '-01'), endDate: new Date(Date.UTC(+today.slice(0, 4), +today.slice(5), 0)) } });
     assert.deepEqual((await entry('periods/' + current.id, office)).movements.map((row: any) => [row.kind, row.amount]).sort(), [['INCOME_SCRAP_BANK_BACK', '970'], ['INCOME_SCRAP_TAX_BACK', '30']]);
+    // F6-01: the checked month still shows what it was checked with.
+    const checkedMonth = async () => { const row = await call('bank-reconciliations/' + statement.id, office); return [row.unresolvedLines, row.lines[0].matches.map((m: any) => [m.payment.state, m.payment.amount, m.payment.paymentDate.slice(0, 10), m.payment.changedSinceCheck])]; };
+    assert.deepEqual(await checkedMonth(), [[], [['APPROVED', '970', '2026-01-10', true]]]);
     one = await step(one, 'receive', clerk, await transfer({ date: '2026-01-20', withheld: '0', evidence: [{ kind: 'TRANSFER_SLIP', documentId: slip }] })); assert.equal(one.state, 'RECEIVED');
+    assert.deepEqual(await checkedMonth(), [[], [['APPROVED', '970', '2026-01-10', true]]]);
     assert.deepEqual(await listed(), [['INCOME_ASSET_CASH', '200', 'HELD'], ['INCOME_SCRAP_BANK', '1000', 'READY']]);
 
     // Direct writes, history and grants.

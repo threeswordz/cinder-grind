@@ -338,6 +338,9 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
       await tx.bankReconciliation.update({ where: { id: month.id }, data: { state: 'SUBMITTED', version: month.version + 1 } });
     });
     await assert.rejects(db.bankStatementCash.deleteMany({ where: { reconciliationId: month.id } }), /BANK_STATEMENT_LOCKED/);
+    // F6-06: a claim paper cannot be given a Project link afterwards.
+    const privatePaper = await db.pettyCashFile.findFirstOrThrow({ where: { companyId: company.id }, include: { document: { select: { uploadedByUserId: true } } } });
+    await assert.rejects(db.documentLink.create({ data: { documentId: privatePaper.documentId, entityType: 'PROJECT', entityId: a.id, linkedByUserId: privatePaper.document.uploadedByUserId } }), /PRIVATE_FILE_NOT_LINKABLE/);
     console.log('PETTY_CASH_NATIVE_PASS');
   } finally { await app.close(); }
 });

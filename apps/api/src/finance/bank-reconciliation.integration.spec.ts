@@ -223,6 +223,43 @@ test('ACC12 one bank account month is prepared, checked by someone else and kept
     await assert.rejects(db.bankReconciliation.update({ where: { id: jan.id }, data: { state: 'DRAFT', version: jan.version + 1, checkedByUserId: null, checkedAt: null } }), /BANK_RECONCILIATION_TRANSITION_INVALID/);
     await assert.rejects(db.bankReconciliation.update({ where: { id: other.id }, data: { version: other.version + 2 } }), /BANK_RECONCILIATION_INCOMPLETE/);
     await assert.rejects(db.bankReconciliationEvent.deleteMany({ where: { reconciliationId: jan.id } }), /BANK_RECONCILIATION_HISTORY_IMMUTABLE/);
+    // F6-02: a reimbursement transfer found late is linked the same way.
+    const second = await db.$transaction(async tx => {
+      const row = await tx.employeeReimbursement.create({ data: { companyId: company.id, projectId: a.id, claimantUserId: ben.user.id, amount: '4.00', spentOn: new Date('2026-02-02'), description: 'Synthetic', advanceReason: 'Synthetic', receiptChecksum: 'd'.repeat(64), needsReview: false } });
+      await tx.employeeReimbursementEvent.create({ data: { companyId: company.id, projectId: a.id, reimbursementId: row.id, version: 1, actorUserId: ben.user.id, requestKey: randomUUID(), bodyDigest: 'x', action: 'SUBMIT', state: 'SUBMITTED', evidence: [] } });
+      return row;
+    });
+    const moveSecond = (version: number, action: string, state: string, data: Prisma.EmployeeReimbursementUncheckedUpdateInput) => db.$transaction(async tx => {
+      await tx.employeeReimbursement.update({ where: { id: second.id }, data: { ...data, state, version } });
+      return (await tx.employeeReimbursementEvent.create({ data: { companyId: company.id, projectId: a.id, reimbursementId: second.id, version, actorUserId: nancy.user.id, requestKey: randomUUID(), bodyDigest: 'x', action, state, evidence: [] } })).id;
+    });
+    await moveSecond(2, 'APPROVE', 'APPROVED', { approvedByUserId: nancy.user.id });
+    const lateTransfer = await moveSecond(3, 'PAY', 'PAID', { ...sentOn, paidOn: new Date('2026-02-22') });
+    assert.ok((await call(root + '/' + jan.id, porn)).latePayments.some((x: any) => x.id === lateTransfer));
+    const both = await link(lateTransfer, 3);
+    assert.deepEqual(both.lines[2].latePayments.map((x: any) => x.payment.id), [found, lateTransfer]);
+    assert.equal((await call(root + '/' + mar.id, porn)).payments.some((x: any) => x.id === lateTransfer), false);
+    await step(mar, 'save', porn, { openingBalance: '0.00', closingBalance: '-15.00', lines: [line('2026-03-01', 'OUTBOUND', '4.00', { paymentIds: [lateTransfer] })] }, 409);
+
+    // F6-01: a matched payment cancelled after the check leaves the checked month as it was.
+    await payments.cancel({ auth: nancy.auth }, p3, randomUUID(), 'Returned by the bank later');
+    const stands = await call(root + '/' + jan.id, porn);
+    assert.deepEqual([stands.unresolvedLines, stands.lines[1].matches.filter((m: any) => m.payment.id === p3).map((m: any) => [m.payment.state, m.payment.changedSinceCheck])], [[], [['APPROVED', true]]]);
+
+    // F6-04: a draft match and a late link for one payment cannot both commit, at any isolation level.
+    const contested = await paid('1.00', '2026-02-25');
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; }), pause = () => new Promise(resolve => setTimeout(resolve, 400));
+    const matching = db.$transaction(async tx => {
+      await tx.bankStatementLine.create({ data: { companyId: company.id, reconciliationId: mar.id, lineNumber: 1, occurredOn: new Date('2026-03-01'), direction: 'OUTBOUND', amount: '1.00' } });
+      await tx.bankStatementMatch.create({ data: { paymentId: contested, companyId: company.id, projectId: a.id, reconciliationId: mar.id, lineNumber: 1 } });
+      await gate;
+    }, { timeout: 20_000 });
+    await pause();
+    const linking = db.bankLatePayment.create({ data: { paymentId: contested, companyId: company.id, reconciliationId: jan.id, lineNumber: 3, note: 'x', linkedByUserId: porn.user.id } }).then(row => row);
+    const outcome = Promise.allSettled([matching, linking]);
+    await pause(); release();
+    assert.deepEqual((await outcome).map(r => r.status), ['fulfilled', 'rejected']);
     assert.equal(await othersHolding(), heldBefore);
     console.log('BANK_RECONCILIATION_NATIVE_PASS');
   } finally { await app.close(); }

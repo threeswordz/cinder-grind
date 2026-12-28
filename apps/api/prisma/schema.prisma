@@ -323,6 +323,7 @@ model User {
   checkedBankReconciliations BankReconciliation[] @relation("BankChecker")
   bankReconciliationEvents BankReconciliationEvent[] @relation("BankActor")
   bankLatePayments BankLatePayment[]
+  bankLateItems BankLateItem[] @relation("BankLateItemLinker")
   confirmedAdvances SupplierAdvance[] @relation("AdvanceConfirmer")
   advanceEvents SupplierAdvanceEvent[] @relation("AdvanceActor")
   billingConfirmations ClientBillingConfirmation[] @relation("ClientBillingConfirmer")
@@ -3533,6 +3534,7 @@ model BankStatementLine {
   salaries BankStatementSalary[]
   cash BankStatementCash[]
   latePayments BankLatePayment[]
+  lateItems BankLateItem[]
   @@id([reconciliationId, lineNumber])
   @@unique([companyId, reconciliationId, lineNumber])
   @@map("bank_statement_lines")
@@ -3564,12 +3566,11 @@ model BankStatementReimbursement {
 
 // One bank transfer of salaries, named by its first recorded payment. Only the total is kept here.
 model BankStatementSalary {
-  paymentId String @id @map("payment_id") @db.Uuid
+  transferId String @id @map("transfer_id") @db.Uuid
   companyId String @map("company_id") @db.Uuid
   reconciliationId String @map("reconciliation_id") @db.Uuid
   lineNumber Int @map("line_number")
   amount Decimal @db.Decimal(18, 2)
-  payment HrPayrollPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_statement_salaries_line_fkey")
   @@index([reconciliationId, lineNumber])
   @@map("bank_statement_salaries")
@@ -3699,6 +3700,29 @@ model BankStatementCash {
 }
 
 // A payment recorded in a later month for money already explained on a checked statement.
+model BankStatementClaim {
+  sourceId String @id @map("source_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  claimedBy String @map("claimed_by") @db.VarChar(40)
+  @@index([companyId])
+  @@map("bank_statement_claims")
+}
+model BankLateItem {
+  sourceId String @id @map("source_id") @db.Uuid
+  sourceKind String @map("source_kind") @db.VarChar(15)
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  amount Decimal @db.Decimal(18, 2)
+  facts Json
+  note String @db.Text
+  linkedByUserId String @map("linked_by_user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_late_items_line_fkey")
+  linkedBy User @relation("BankLateItemLinker", fields: [companyId, linkedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([reconciliationId, lineNumber])
+  @@map("bank_late_items")
+}
 model BankLatePayment {
   paymentId String @id @map("payment_id") @db.Uuid
   companyId String @map("company_id") @db.Uuid
@@ -4341,8 +4365,9 @@ model HrPayrollPayment {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   run HrPayrollRun @relation(fields: [companyId, runId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
-  bankMatch BankStatementSalary?
+  transferId String @default(dbgenerated("gen_random_uuid()")) @map("transfer_id") @db.Uuid
   @@unique([runId, employeeId, version])
+  @@index([transferId])
   @@map("hr_payroll_payments")
 }
 

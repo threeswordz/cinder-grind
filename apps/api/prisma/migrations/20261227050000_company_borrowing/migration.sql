@@ -334,7 +334,9 @@ RETURNS TABLE(kind text,source_id uuid,occurred_on date,amount numeric,project_i
   WHERE e.company_id=cid AND e.action='RETURN'
   UNION ALL
   -- Borrowed money is a debt. It has its own movements and never uses those of income.
-  SELECT 'BORROWING_'||b.lender_kind||CASE r.method WHEN 'CASH' THEN '_CASH' ELSE '_BANK' END,r.id,r.received_on,r.amount,NULL::uuid,b.lender_name||' · '||b.agreement_reference
+  SELECT 'BORROWING_'||b.lender_kind||CASE r.method WHEN 'CASH' THEN '_CASH' ELSE '_BANK' END,r.id,r.received_on,r.amount,NULL::uuid,
+   -- The lender and the agreement stay behind the borrowing right, as in the accountant file.
+   CASE b.lender_kind WHEN 'DIRECTOR' THEN 'Borrowed from a director' WHEN 'LENDER' THEN 'Borrowed from a finance company' ELSE 'Borrowed from an individual' END
   FROM public.borrowing_receipts r JOIN public.company_borrowings b ON b.id=r.borrowing_id WHERE r.company_id=cid AND r.state='CONFIRMED'
   UNION ALL
   SELECT l.kind||'_BACK',r.id,(e.recorded_at AT TIME ZONE 'Asia/Bangkok')::date,l.amount,l.project_id,l.detail
