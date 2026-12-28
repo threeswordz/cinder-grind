@@ -12,6 +12,7 @@ import { checksumUploadedDocumentFile, cleanupUploadedDocumentFile } from '../do
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { chequeInvalid as invalid, chequeToday } from './payment-cheque-contract';
+import { lostRace } from './finance-step';
 import { pettyCashActions, type CommandInput, type FundInput, type HandoverInput, type PettyCashAction, type PettyCashEvidence, type RequestInput } from './petty-cash-contract';
 
 type Tx = Prisma.TransactionClient;
@@ -22,15 +23,17 @@ const code = { view: 'finance.petty_cash.view', central: 'finance.petty_cash.vie
 const person = { select: { id: true, displayName: true } } as const;
 const project = { select: { id: true, projectCode: true, projectName: true } } as const;
 const fundInclude = { custodian: person, project } satisfies Prisma.PettyCashFundInclude;
-const requestInclude = {
+// A central fund holds rows of many projects. Each reader gets only those inside their own current Project scope.
+const inScope = (scope: Prisma.ProjectWhereInput) => ({ OR: [{ projectId: null }, { project: { is: scope } }] }) satisfies Prisma.PettyCashRequestWhereInput;
+const requestInclude = (scope: Prisma.ProjectWhereInput) => ({
   project, requestedBy: person, reviewedBy: person, approvedBy: person,
-  coveredExpenses: { select: { id: true, description: true, settledAmount: true, settledOn: true, recipientName: true, receiptMissingReason: true }, orderBy: { settledOn: 'asc' } },
+  coveredExpenses: { where: inScope(scope), select: { id: true, description: true, settledAmount: true, settledOn: true, recipientName: true, receiptMissingReason: true }, orderBy: { settledOn: 'asc' } },
   files: { orderBy: { createdAt: 'asc' }, select: { document: { select: { id: true, fileName: true, isActive: true } } } },
   events: { orderBy: { fundVersion: 'asc' }, select: { id: true, action: true, state: true, note: true, evidence: true, cashDelta: true,
     balanceAfter: true, recordedAt: true, actor: person } },
-} satisfies Prisma.PettyCashRequestInclude;
+}) satisfies Prisma.PettyCashRequestInclude;
 type Fund = Prisma.PettyCashFundGetPayload<{ include: typeof fundInclude }>;
-type Row = Prisma.PettyCashRequestGetPayload<{ include: typeof requestInclude }>;
+type Row = Prisma.PettyCashRequestGetPayload<{ include: ReturnType<typeof requestInclude> }>;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const conflict = (name: string, detail: string): never => { throw new ConflictException({ code: name, detail }); };
 const denied = (name: string, detail: string): never => { throw new ForbiddenException({ code: name, detail }); };
@@ -49,8 +52,7 @@ export class PettyCashService {
         return work(tx, live);
       });
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' ||
-          error.code === 'P2010' && ['40001', '40P01'].includes(String(error.meta?.code)))) {
+      if (lostRace(error)) {
         return conflict('PETTY_CASH_RETRY', 'Another change happened at the same time. Reload and retry the same request.');
       }
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -78,8 +80,16 @@ export class PettyCashService {
     if (event.bodyDigest !== bodyDigest) return conflict('IDEMPOTENCY_KEY_REUSED', 'This request key was already used for a different petty cash action.');
     return event;
   }
-  private async request(tx: Tx, id: string): Promise<Row> {
-    return tx.pettyCashRequest.findUniqueOrThrow({ where: { id }, include: requestInclude });
+  private async request(tx: Tx, auth: Auth, id: string): Promise<Row> {
+    return tx.pettyCashRequest.findUniqueOrThrow({ where: { id }, include: requestInclude(await this.access.scopeWhere(auth, tx)) });
+  }
+  // A replay is a read: it needs the fund and Project access held now, not when the request was first sent.
+  private async readable(tx: Tx, auth: Auth, id: string): Promise<Row> {
+    const found = await tx.pettyCashRequest.findFirst({ where: { id, companyId: auth.companyId }, select: { fundId: true, projectId: true } });
+    if (!found) return missing();
+    await this.fund(tx, auth, found.fundId);
+    if (found.projectId) await this.access.assertAccess(auth, found.projectId, tx);
+    return this.request(tx, auth, id);
   }
 
   async list(auth: Auth) {
@@ -97,20 +107,24 @@ export class PettyCashService {
       const receipts = await tx.pettyCashRequest.aggregate({ where: { fundId, state: 'PAID', topUpId: null }, _sum: { settledAmount: true }, _count: true });
       const main = await tx.pettyCashFund.findFirst({ where: { companyId: live.companyId, kind: 'MAIN' }, select: { custodianUserId: true } });
       const handovers = await tx.pettyCashEvent.findMany({ where: { fundId, action: 'HANDOVER' }, orderBy: { fundVersion: 'desc' }, select: { id: true, note: true, recordedAt: true, actor: person, evidence: true } });
-      return { ...fund, isCustodian: fund.custodianUserId === live.userId, holdsMainFund: main?.custodianUserId === live.userId, handovers, handedToOtherFunds: await this.handedOver(tx, fund),
+      const visible = new Set((await tx.project.findMany({ where: scope, select: { id: true } })).map(row => row.id));
+      return { ...fund, isCustodian: fund.custodianUserId === live.userId, holdsMainFund: main?.custodianUserId === live.userId, handovers, handedToOtherFunds: await this.handedOver(tx, fund, visible),
         receiptsAwaitingTopUp: { count: receipts._count, amount: receipts._sum.settledAmount ?? new Prisma.Decimal(0) },
-        requests: await tx.pettyCashRequest.findMany({ where: { fundId }, include: requestInclude, orderBy: { createdAt: 'desc' }, take: 200 }),
+        requests: await tx.pettyCashRequest.findMany({ where: { fundId, ...inScope(scope) }, include: requestInclude(scope), orderBy: { createdAt: 'desc' }, take: 200 }),
         projects: await tx.project.findMany({ where: fund.projectId ? { AND: [scope, { id: fund.projectId }] } : scope, ...project, orderBy: { projectCode: 'asc' } }) };
     });
   }
   // Cash the main fund has supplied to other funds since its own latest top-up request.
-  private async handedOver(tx: Tx, fund: Fund) {
+  private async handedOver(tx: Tx, fund: Fund, visible: ReadonlySet<string>) {
     if (fund.kind !== 'MAIN') return null;
     const last = await tx.pettyCashEvent.findFirst({ where: { fundId: fund.id, action: 'SUBMIT', request: { is: { kind: 'TOP_UP', state: { in: ['SUBMITTED', 'APPROVED', 'RECEIVED'] } } } },
       orderBy: { fundVersion: 'desc' }, select: { fundVersion: true } });
     const rows = await tx.pettyCashEvent.findMany({ where: { fundId: fund.id, action: 'TRANSFER', fundVersion: { gt: last?.fundVersion ?? 0 } }, orderBy: { fundVersion: 'desc' },
       select: { id: true, cashDelta: true, recordedAt: true, transferRequest: { select: { settledOn: true, fund: { select: { kind: true, project, custodian: person } } } } } });
-    return { amount: rows.reduce((sum, row) => sum.minus(row.cashDelta), new Prisma.Decimal(0)), transfers: rows };
+    // The amounts are the main fund's own cash; another fund's project is named only to someone who may see it.
+    const transfers = rows.map(row => row.transferRequest?.fund.project && !visible.has(row.transferRequest.fund.project.id)
+      ? { ...row, transferRequest: { ...row.transferRequest, fund: { ...row.transferRequest.fund, project: null } } } : row);
+    return { amount: rows.reduce((sum, row) => sum.minus(row.cashDelta), new Prisma.Decimal(0)), transfers };
   }
   async custodians(auth: Auth, projectId: string | null) {
     return this.within(auth, [code.approve], async (tx, live) => {
@@ -146,7 +160,7 @@ export class PettyCashService {
     const bodyDigest = digest(['SUBMIT', fundId, input]);
     return this.within(context.auth, [], async (tx, auth) => {
       const prior = await this.replayed(tx, auth, input.requestKey, bodyDigest);
-      if (prior) return this.request(tx, prior.requestId!);
+      if (prior) return this.readable(tx, auth, prior.requestId!);
       const fund = await this.lock(tx, auth, fundId), custodian = fund.custodianUserId === auth.userId;
       // Khaimook proposes site limits; every other request comes from the fund's own custodian.
       const siteLimit = input.kind === 'LIMIT' && fund.kind === 'SITE';
@@ -170,7 +184,7 @@ export class PettyCashService {
         description: input.description, needsReview: input.kind === 'EXPENSE' && fund.kind === 'SITE' && !has(auth, code.review), requestedByUserId: auth.userId } });
       if (input.kind === 'TOP_UP') await tx.pettyCashRequest.updateMany({ where: { fundId, kind: 'EXPENSE', state: 'PAID', topUpId: null }, data: { topUpId: row.id } });
       await this.move(tx, { ...context, auth }, fund, row, 'SUBMIT', input.requestKey, bodyDigest, null, null, evidence);
-      return this.request(tx, row.id);
+      return this.request(tx, auth, row.id);
     });
   }
 
@@ -178,10 +192,10 @@ export class PettyCashService {
     const rule = pettyCashActions[action], bodyDigest = digest([action, id, input]);
     return this.within(context.auth, rule.permission ? [rule.permission] : [], async (tx, auth) => {
       const prior = await this.replayed(tx, auth, input.requestKey, bodyDigest);
-      if (prior) return this.request(tx, prior.requestId!);
+      if (prior) return this.readable(tx, auth, prior.requestId!);
       const found = await tx.pettyCashRequest.findFirst({ where: { id, companyId: auth.companyId }, select: { fundId: true } });
       if (!found) return missing();
-      const fund = await this.lock(tx, auth, found.fundId), current = await this.request(tx, id), returning = current.kind === 'RETURN';
+      const fund = await this.lock(tx, auth, found.fundId), current = await this.request(tx, auth, id), returning = current.kind === 'RETURN';
       if (current.projectId) await this.access.assertAccess(auth, current.projectId, tx);
       if (current.version !== input.expectedVersion || !(rule.from as readonly string[]).includes(current.state) ||
           action === 'REVIEW' && !current.needsReview || action === 'APPROVE' && returning || action === 'RECEIVE' && current.state !== (returning ? 'SUBMITTED' : 'APPROVED') || action === 'PAY' && current.kind !== 'EXPENSE' || action === 'RECEIVE' && current.kind !== 'TOP_UP' && !returning ||
@@ -218,7 +232,7 @@ export class PettyCashService {
       if (current.kind === 'TOP_UP' && data.closeReason) await tx.pettyCashRequest.updateMany({ where: { fundId: fund.id, topUpId: id }, data: { topUpId: null } });
       await this.move(tx, { ...context, auth }, fund, row, action, input.requestKey, bodyDigest, delta, input.reason ?? input.note, evidence);
       if (action === 'RECEIVE' && fund.kind !== 'MAIN') await this.supply(tx, { ...context, auth }, row, bodyDigest);
-      return this.request(tx, id);
+      return this.request(tx, auth, id);
     });
   }
 
@@ -329,7 +343,20 @@ export class PettyCashService {
     const files = ids.length ? await tx.document.findMany({ where: { id: { in: ids }, companyId: auth.companyId, isActive: true,
       ...(owner.projectId ? { links: { some: { entityType: 'PROJECT', entityId: owner.projectId } } } : { pettyCashFile: { is: { requestId: owner.requestId ?? randomUUID() } } }) }, select: { id: true, fileName: true, checksum: true } }) : [];
     if (files.length !== ids.length) invalid('evidence', 'Every document must be active and belong to the same project or claim.');
+    await this.assertReceiptUnused(tx, auth.companyId, rows.map(row => ({ kind: row.kind, checksum: files.find(f => f.id === row.documentId)!.checksum })));
     return rows.map(row => { const file = files.find(f => f.id === row.documentId)!; return { ...row, fileName: file.fileName, checksum: file.checksum }; });
+  }
+  // ACC05.1: one receipt is claimed once. Both flows run serializable, so two claims at the same instant cannot both pass.
+  private async assertReceiptUnused(tx: Tx, companyId: string, rows: ReadonlyArray<{ kind: string; checksum: string | null }>) {
+    const checksums = rows.flatMap(row => row.checksum ?? []);
+    if (!checksums.length) return;
+    let used = await tx.employeeReimbursement.count({ where: { companyId, receiptChecksum: { in: checksums }, state: { notIn: ['REJECTED', 'CANCELLED'] } } }) > 0;
+    for (const { kind, checksum } of rows) {
+      if (used || kind !== 'RECIPIENT_RECEIPT' || !checksum) continue;
+      used = (await tx.$queryRaw<unknown[]>`SELECT 1 FROM petty_cash_events e JOIN petty_cash_requests q ON q.id=e.request_id
+        WHERE e.company_id=${companyId}::uuid AND q.state NOT IN ('REJECTED','CANCELLED') AND e.evidence @> ${JSON.stringify([{ kind, checksum }])}::jsonb LIMIT 1`).length > 0;
+    }
+    if (used) conflict('REIMBURSEMENT_RECEIPT_USED', 'This receipt is already used in another reimbursement or petty cash claim.');
   }
   private async move(tx: Tx, context: Context, fund: Fund, row: { id: string; kind: string; state: string; version: number; amount: Prisma.Decimal },
     action: string, requestKey: string, bodyDigest: string, delta: Prisma.Decimal | null, note: string | null, evidence: Prisma.InputJsonArray) {

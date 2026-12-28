@@ -35,7 +35,7 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
       for (const projectId of projects) await db.projectMember.create({ data: { projectId, employeeId: employee.id, projectRole: label } });
       return { user, issued: await sessions.create(user) };
     };
-    const store = await actor('STORE', [p + 'view', p + 'request'], [a.id]);
+    const store = await actor('STORE', [p + 'view', p + 'request', 'finance.reimbursement.view'], [a.id]);
     const otherStore = await actor('OTHERSTORE', [p + 'view', p + 'request'], [b.id]);
     const manager = await actor('MANAGER', [p + 'view', p + 'request', p + 'review'], [a.id, b.id]);
     const nancy = await actor('APPROVER', [p + 'view', p + 'request', p + 'approve', 'documents.document.upload', 'documents.document.view'], [a.id, b.id]);
@@ -53,7 +53,7 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     };
     const type = await db.documentType.create({ data: { companyId: company.id, documentTypeCode: 'P' + tag, documentTypeName: 'Synthetic evidence' } });
     const file = async (projectId = a.id) => (await db.document.create({ data: { companyId: company.id, documentTypeId: type.id, fileName: 'voucher.pdf',
-      storageProvider: 'LOCAL', storageKey: randomUUID(), mimeType: 'application/pdf', fileSizeBytes: 1, uploadedByUserId: store.user.id, checksum: 'a'.repeat(64),
+      storageProvider: 'LOCAL', storageKey: randomUUID(), mimeType: 'application/pdf', fileSizeBytes: 1, uploadedByUserId: store.user.id, checksum: randomUUID().replaceAll('-', '').repeat(2),
       links: { create: { entityType: 'PROJECT', entityId: projectId, linkedByUserId: store.user.id } } } })).id;
     const today = chequeToday(), key = () => randomUUID();
     const act = (row: { id: string; version: number }, action: string, who: Actor, extra = {}, expected?: number | string) =>
@@ -120,6 +120,16 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     assert.equal(Number((await detail(fund, store)).balance), 100);
     const supplied = await detail(main, nancy);
     assert.deepEqual([Number(supplied.balance), Number(supplied.handedToOtherFunds.amount), supplied.handedToOtherFunds.transfers.length], [400, 100, 1]);
+    // Access that has ended hides the project's name, and an exact replay no longer returns the request.
+    const member = async (who: Actor, projectId: string, isActive: boolean) => db.projectMember.updateMany({ where: { projectId, employee: { user: { is: { id: who.user.id } } } }, data: { isActive } });
+    await member(porn, a.id, false);
+    const unnamed = (await detail(main, porn)).handedToOtherFunds;
+    assert.deepEqual([Number(unnamed.amount), unnamed.transfers[0].transferRequest.fund.project], [100, null]);
+    await member(porn, a.id, true);
+    assert.equal((await detail(main, porn)).handedToOtherFunds.transfers[0].transferRequest.fund.project.id, a.id);
+    await member(store, a.id, false);
+    await call('requests/' + top.id + '/receive', store, receive, 'PETTY_CASH_NOT_FOUND');
+    await member(store, a.id, true);
 
     // Store -> manager -> approver, then the custodian pays with evidence.
     await claim(fund, manager, '30.00', a.id, 'PETTY_CASH_REQUESTER_INVALID');
@@ -139,10 +149,27 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     await act(c1, 'pay', store, await paid('25.00', b.id), 422);
     await act(c1, 'pay', store, { ...await paid('25.00'), date: '2026-01-01' }, 422);
     await act(c1, 'pay', store, { ...await paid('25.00'), receiptMissingReason: 'No receipt' }, 422);
-    c1 = await act(c1, 'pay', store, await paid('25.00'));
+    const firstPaid = await paid('25.00');
+    c1 = await act(c1, 'pay', store, firstPaid);
     assert.deepEqual([c1.state, Number(c1.settledAmount), Number((await detail(fund, store)).balance)], ['PAID', 25, 75]);
     let c2 = await act(await act(await claim(fund, store, '70.00'), 'review', manager), 'approve', nancy);
     let c3 = await act(await act(await claim(fund, store, '60.00'), 'review', manager), 'approve', nancy);
+    // One receipt pays one claim, through petty cash or reimbursement.
+    const cash = async (documentId: string) => ({ amount: '70.00', date: today, recipientName: 'Synthetic', evidence: [{ kind: 'SIGNED_VOUCHER', documentId: await file() }, { kind: 'RECIPIENT_RECEIPT', documentId }] });
+    await act(c2, 'pay', store, await cash(firstPaid.evidence[1]!.documentId), 'REIMBURSEMENT_RECEIPT_USED');
+    const reimburse = async (receipt: string) => fetch(base + '/finance/projects/' + a.id + '/reimbursements', { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'erp_session=' + store.issued.sessionToken, 'x-csrf-token': store.issued.csrfToken },
+      body: JSON.stringify({ requestKey: key(), amount: '5.00', spentOn: today, description: 'Synthetic fuel', advanceReason: 'Cash only', evidence: [{ kind: 'RECEIPT', documentId: receipt }, { kind: 'PAYMENT_PROOF', documentId: await file() }] }) });
+    const supporting = (documentId: string) => ({ projectId: a.id, evidence: [{ kind: 'SUPPORTING', documentId }] });
+    const claimed = await file(), mine = ((await (await reimburse(claimed)).json()) as any).data;
+    await act(c2, 'pay', store, await cash(claimed), 'REIMBURSEMENT_RECEIPT_USED');
+    await ask(fund, store, 'EXPENSE', '5.00', supporting(claimed), 'REIMBURSEMENT_RECEIPT_USED');
+    assert.equal((await fetch(base + '/finance/reimbursements/' + mine.id + '/cancel', { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'erp_session=' + store.issued.sessionToken, 'x-csrf-token': store.issued.csrfToken },
+      body: JSON.stringify({ requestKey: key(), expectedVersion: mine.version, reason: 'Paying from petty cash instead' }) })).status, 201);
+    await act(await ask(fund, store, 'EXPENSE', '5.00', supporting(claimed)), 'cancel', store, { reason: 'Synthetic' });
+    const contested = await file();
+    const both = await Promise.all([reimburse(contested), raw('funds/' + fund.id + '/requests', store, { requestKey: key(), kind: 'EXPENSE', amount: '5.00', description: 'Synthetic race', ...supporting(contested) })]);
+    assert.deepEqual(both.map(r => r.status).sort(), [201, 409]);
+    if (both[1]!.status === 201) await act(((await both[1]!.json()) as any).data, 'cancel', store, { reason: 'Synthetic' });
     c2 = await act(c2, 'pay', store, { amount: '70.00', date: today, recipientName: 'Synthetic', receiptMissingReason: 'Street vendor gives none',
       evidence: [{ kind: 'SIGNED_VOUCHER', documentId: await file() }, { kind: 'EXPENSE_CERTIFICATE', documentId: await file() }] });
     await act(c3, 'pay', store, await paid('60.00'), 'PETTY_CASH_INSUFFICIENT');
@@ -172,10 +199,17 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     // Central funds: the manager's own claim goes straight to the approver; only the main holder self-approves.
     await act(await ask(field, manager, 'LIMIT', '50.00'), 'approve', nancy);
     await act(await act(await ask(field, manager, 'TOP_UP', '50.00'), 'approve', nancy), 'receive', manager, { date: today });
-    const own = await claim(field, manager, '20.00', b.id);
+    const ownBody = { requestKey: key(), kind: 'EXPENSE', amount: '20.00', description: 'Synthetic other project', projectId: b.id };
+    const own = await call('funds/' + field.id + '/requests', manager, ownBody);
     assert.equal(own.needsReview, false);
     await act(own, 'review', deputy, {}, 'PROJECT_ACCESS_DENIED');
     await act(await act(own, 'approve', nancy), 'pay', manager, await paid('20.00', b.id));
+    const shown = async (who: Actor) => (await detail(field, who)).requests.some((r: any) => r.id === own.id);
+    assert.deepEqual([await shown(porn), await shown(nancy), await shown(manager)], [false, true, true]);
+    await member(manager, b.id, false);
+    await call('funds/' + field.id + '/requests', manager, ownBody, 'PROJECT_ACCESS_DENIED');
+    assert.equal(await shown(manager), false);
+    await member(manager, b.id, true);
     await act(await act(await claim(main, nancy, '40.00'), 'approve', nancy), 'pay', nancy, await paid('40.00'));
     assert.deepEqual([Number((await detail(main, porn)).balance), Number((await detail(field, porn)).balance)], [215, 30]);
 
@@ -225,6 +259,8 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     const rivals = await Promise.all([raw('requests/' + last.id + '/receive', manager, { requestKey: key(), expectedVersion: last.version, date: today }),
       raw('requests/' + small.id + '/pay', nancy, { requestKey: key(), expectedVersion: small.version, ...smallPaid })]);
     assert.equal(rivals.filter(r => r.status === 201).length, 1);
+    const covers = async (who: Actor) => (await detail(field, who)).requests.find((r: any) => r.id === last.id).coveredExpenses.some((e: any) => e.id === own.id);
+    assert.deepEqual([await covers(porn), await covers(nancy)], [false, true]);
 
     // Unused cash goes back only when the main fund's holder confirms it; both balances move together.
     const held = async (row: { id: string }) => Number((await db.pettyCashFund.findUniqueOrThrow({ where: { id: row.id } })).balance);
