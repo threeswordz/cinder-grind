@@ -861,7 +861,7 @@ const successorReviewBlobs = {
   'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
   'apps/web/src/accounting/acc08-close-source-r11.test.mjs': '0754bcbb93ba75f37466ad921c89fc73738818cb',
   '.github/workflows/validate.yml': '3da16533ba76ddd5e38975b24059fcc4894bb113',
-  'apps/api/package.json': 'ca4011dafd927bbf0d14fa39aae74ebf8bead5f3',
+  'apps/api/package.json': '543bf65e9d50a11f436f0451f851629fcb8afacc',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
   'apps/api/prisma/schema.prisma': 'c626bbf95c830919d12144c86a17c059f6616e5e',
   'apps/api/src/accounting/acc01-http.integration.spec.ts': 'f7e4388f6eff1c7f84c57a70344fc6bd4dacfe89',
@@ -1176,7 +1176,7 @@ const successorReviewBlobs = {
   'apps/web/src/api/site-execution.ts': '7b499d2bb35e69c5e10ffae14be12cb161331d27',
   'apps/web/src/site-execution/WeeklySiteSummaryPanel.tsx': '330a8eb49d7771d9dbc888edc10ff3ec1c8ccaa7',
   // INF05 pinned release and encrypted-copy loopback monitoring (#414).
-  'deploy/monitoring/local-health-probe.mjs': '71103e1cbb0a42d1693e6257e9d59130c2d166ba',
+  'deploy/monitoring/local-health-probe.mjs': 'e8b3f4e5e0e86ef5165d5a8cffaf803187be1b33',
   'deploy/monitoring/local-health-probe.test.mjs': '27fe3d025e105ab6e766264bd1a60047e1745bb5',
   'apps/api/src/auth/session.service.ts': '08b913893eb5f96cb6c53ae222c74bab92348a95',
   'apps/api/src/authorization/store-cover.ts': '397dde63ec31382f2ee9452571ba2002b004d3ff',
@@ -1234,7 +1234,7 @@ const successorReviewBlobs = {
   'deploy/infra/r13-rollback-compatibility.mjs': 'b947e71b3d156fb8e247b05ce4ab2f0d884c6578',
   'deploy/infra/r13-rollback-compatibility.test.mjs': '9f4026fb0973132f1951f1ed165c46a933ebccc4',
   'deploy/recovery/verify-application-rollback.sh': '4c6f20914130a901fb3dd0d2b203da186703b6e0',
-  'deploy/recovery/README.md': '81b288315acdb602cb6e59537f349969deea5a2a',
+  'deploy/recovery/README.md': 'ca49d9a104f5bf46d7af98ba9007f3df7101dd8c',
   'deploy/release-candidate/rollback-compatibility-regression.test.mjs': '53198f6f463815b6d9d45bbec63cc8f0307666d2',
   'deploy/recovery/create-recovery-set.sh': '53bce4c9fda51c83268640d9f0bba7a10e6d10dd',
   'deploy/recovery/manifest.mjs': 'c99593ac1d2eba62315ef454094d8b1f6193f11c',
@@ -1245,7 +1245,7 @@ const successorReviewBlobs = {
   'deploy/recovery/ci-safety-regressions.sh': '55ace45adc9aa763e0b3189ef31d67a17c127350',
   'deploy/recovery/restore-drill-isolation.test.mjs': '7784151900467884cb55c426f7e0b9a220a7951a',
   'deploy/recovery/restore-drill.sh': 'c9dc896f2bf17cf8e2b83d4b6b5edfd08ae85e21',
-  'deploy/recovery/postcapture-encrypted-publication.mjs': '19f7e357dccf12b832396b9a766b4c4e4a69b4f1',
+  'deploy/recovery/postcapture-encrypted-publication.mjs': 'ac28aa86903450947120349fe0bbfdb58a8c6323',
   'deploy/recovery/postcapture-encrypted-publication.test.mjs': '2ed05c3b700d3dbc9b3cfb83715f2dd10657fcc1',
   'deploy/release-candidate/postcapture-publication-regression.test.mjs': '07743d079700a603c8ae68237ef1061213f63497',
   'apps/api/src/administration/administration.service.ts': 'da12b187b1ab8cb628efa16e2eb444fd5e504d31',
@@ -1535,6 +1535,15 @@ const successorReviewBlobs = {
   'deploy/release-candidate/site-change-release-contract.test.mjs': '179b08bdd4052d01a8278973bacb7762dfd57ab0',
   // Stock screen review corrections.
   'apps/web/src/inventory/InventoryWorkspace.tsx': 'f21f46c73110ea7d250ece2cf9bcb16655eb0776',
+  // #590 review R1: symlinked operator checks.
+  'deploy/recovery/encrypted-copy-evidence.mjs': 'd20495c5238f59d20c1126b9ca70d5f20617ed41',
+  'deploy/recovery/encrypted-copy-freshness.mjs': '19d057d067caacef136bc795e99387e04a1f4a7f',
+  'deploy/recovery/encrypted-copy-publish.mjs': 'b09758f9827a8ed54fa62b3f704750c71239d0ec',
+  'deploy/recovery/encrypted-paired-recovery-set.mjs': '42dcd2fe05f0631001dd0b43aac45583244ddb64',
+  'deploy/recovery/gl08-evidence-preflight.mjs': 'e76739da06697065a2bb446edd974b7268156865',
+  'deploy/recovery/recovery-capture-inspect.mjs': '68b4cd072238cf78d2eca509b8453f1b74ee8059',
+  'deploy/recovery/recovery-schedule-preflight.mjs': '06faae0c17299c0b221e51924874126fea314ebb',
+  'deploy/recovery/cli-symlink-entry.test.mjs': 'f5cf19bc6af7de2c3fee4ec6a75d7056738a3337',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

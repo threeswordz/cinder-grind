@@ -2,7 +2,7 @@
 // capture, service control, scheduler installation, production authorization,
 // offsite-location assertion or restore is performed here.
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, realpathSync } from 'node:fs';
 import { lstat, open, realpath, readdir, link, unlink } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -222,7 +222,7 @@ export async function publishPostcaptureEncryptedSet(config) {
   } finally { key?.fill(0); }
 }
 
-if(process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url){
+if(process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url){
   const args=process.argv.slice(2);
   if(args.length !== 8){
     console.error('Usage: node postcapture-encrypted-publication.mjs <release-sha> <manifest-sha256> <private-key-file> <source-set> <new-local-encrypted-set> <new-mounted-copy-set> <new-evidence-file> <live-documents-root>');

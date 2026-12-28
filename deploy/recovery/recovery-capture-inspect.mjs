@@ -1,5 +1,6 @@
 // INF02: read-only inspection of a private capture root. Never unlocks or authorizes a capture.
 import {lstat,readdir,realpath} from 'node:fs/promises';
+import {realpathSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const SET=/^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}$/u;
@@ -40,7 +41,7 @@ export async function inspectCaptureRoot(root){
   return {status:'CAPTURE_ROOT_INSPECTED',...result};
  }catch{return hold('CAPTURE_ROOT_INSPECTION_FAILED');}
 }
-if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+if(process.argv[1]&&pathToFileURL(realpathSync(process.argv[1])).href===import.meta.url){
  const result=process.argv.length===3?await inspectCaptureRoot(process.argv[2]):hold('CAPTURE_ROOT_INVALID');
  console.log(JSON.stringify(result));if(result.status==='HOLD')process.exitCode=1;
 }

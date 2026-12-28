@@ -1,5 +1,5 @@
 // INF02: publish a pinned encrypted set to an unused private mounted destination.
-import {constants} from 'node:fs';
+import {constants,realpathSync} from 'node:fs';
 import {lstat,open,mkdir,realpath,rm} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -42,7 +42,7 @@ export async function publishEncryptedCopy({source,target,receiptSha256,expected
  }catch{throw Error('ENCRYPTED_COPY_PUBLISH_HOLD');}
  finally{if(owned&&!complete)await rm(target,{recursive:true});}
 }
-if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+if(process.argv[1]&&pathToFileURL(realpathSync(process.argv[1])).href===import.meta.url){
  try{
   need(process.argv.length===6);
   const [source,target,receiptSha256,expectedFingerprint]=process.argv.slice(2);

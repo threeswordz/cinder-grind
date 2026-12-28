@@ -1,5 +1,6 @@
 // INF05: disposable/loopback diagnostics only. No scheduler or Production
 // endpoint admission, remote monitoring, alert transport or credential access.
+import {realpathSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {Readable} from 'node:stream';
 import {checkEncryptedCopyFreshness} from '../recovery/encrypted-copy-freshness.mjs';
@@ -108,7 +109,7 @@ async function readBackupDeclaration(input){
  finally{clearTimeout(timer);}
 }
 
-if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+if(process.argv[1]&&pathToFileURL(realpathSync(process.argv[1])).href===import.meta.url){
  const [origin,...args]=process.argv.slice(2);
  const declaration=args.length===1&&args[0]==='--backup-declaration';
  const releaseOnly=args.length===3&&args[0]==='--release-pin';

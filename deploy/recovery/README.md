@@ -63,6 +63,20 @@ Verify at any time:
 bash deploy/recovery/verify-recovery-set.sh /srv/construction-erp-recovery/<recovery-set>
 ```
 
+### Publish the encrypted copy
+
+Run this after verification and **before** any restore drill on the same set. The drill writes its receipt into the set directory, and publication accepts only the four capture files, so a drilled set is refused with `POSTCAPTURE_INPUT_HOLD`.
+
+```bash
+node deploy/recovery/postcapture-encrypted-publication.mjs <release-sha> <manifest-sha256> <private-key-file> <source-set> <new-local-encrypted-set> <new-mounted-copy-set> <new-evidence-file> <live-documents-root>
+```
+
+- Give every path as an absolute path without symlinks. The paths must not overlap each other and must be outside the checkout.
+- The key file holds exactly 32 bytes. The source set is named by its recovery set ID. The source set and its files, the key file, and the parent directories of the key and the three outputs belong to the operator, with no group or other access; those four parents must be separate.
+- The three outputs must not exist yet. Nothing is overwritten or retried.
+- `POSTCAPTURE_COPY_PUBLISHED` exits 0. `POSTCAPTURE_COPY_PUBLISHED_RPO_HOLD` means the capture is older than 24 hours and exits 1. A failure prints `POSTCAPTURE_<stage>_HOLD` and exits non-zero; keep what was written and inspect it.
+- Keep the printed receipt hash, key fingerprint and evidence hash away from this host. They do not prove that the copy is offsite or that it restores.
+
 ## 2. Isolated restore drill
 
 For an encrypted paired set, first stage the four authenticated artifacts in a new private directory using `node deploy/recovery/encrypted-paired-recovery-set.mjs decrypt <release-sha> <manifest-sha256> <private-key-file> <encrypted-set> <new-plain-set> <receipt-sha256>`. Use the original recovery set ID as the staging directory's basename. Keep the key outside both sets and pin the receipt and manifest hashes from their independently retained recovery record. `DECRYPTED_PAIRED_SET_STAGED` confirms staging. The restore drill below verifies the staged set and performs the database and Documents restore.
