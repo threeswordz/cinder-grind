@@ -53,6 +53,8 @@ test('strict state decoding denies corruption, inconsistent state, arbitrary fie
  for(const broken of [raw.slice(0,-12),raw.replace('WITHIN_24H_RPO','PRIVATE_MARKER'),raw.replace('"checksum":"','"checksum":"0'),raw.replace('"revision":1','"revision":1,"revision":1')])
   assert.throws(()=>decodeIncidentState(broken),/MONITOR_STATE_OR_OBSERVATION_INVALID/);
  assert.throws(()=>encodeIncidentState({...s,extra:'PRIVATE_MARKER'}),/MONITOR_STATE_OR_OBSERVATION_INVALID/);
+ assert.throws(()=>encodeIncidentState({...s,history:[s.history[1],s.history[0],...s.history.slice(2)]}),/MONITOR_STATE_OR_OBSERVATION_INVALID/);
+ assert.throws(()=>encodeIncidentState({...s,history:[...s.history,s.history[0]]}),/MONITOR_STATE_OR_OBSERVATION_INVALID/);
  assert.throws(()=>step(s,probe(),{observedAtMs:at-1}),/MONITOR_STATE_OR_OBSERVATION_INVALID/);
  assert.throws(()=>step(s,probe(),{binding:other}),/MONITOR_STATE_OR_OBSERVATION_INVALID/);
 });

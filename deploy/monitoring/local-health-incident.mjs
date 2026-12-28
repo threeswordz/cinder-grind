@@ -69,9 +69,10 @@ function validEvent(v,revision,observedAtMs){
  if(v.incident!==null&&!validIncident(v.condition,v.incident,v.revision,v.observedAtMs))return false;
  if(v.action==='OPENED')return v.status==='FAIL'&&v.incident?.openedRevision===v.revision&&v.incident.failureCount===1&&v.incident.lastFailureCode===v.code;
  if(v.action==='RECOVERED')return v.status==='PASS'&&v.incident!==null&&v.incident.openedRevision<v.revision;
- if(v.action==='COPY_PIN_REPLACED')return v.condition==='backup'&&v.status==='PASS'&&v.incident===null;
+ if(v.action==='COPY_PIN_REPLACED')return v.revision>1&&v.condition==='backup'&&v.status==='PASS'&&v.incident===null;
  if(v.action==='OBSERVED')return v.status!=='FAIL'&&v.incident===null;
- return v.status!=='PASS'&&(v.status!=='FAIL'||v.incident!==null&&v.incident.lastFailureCode===v.code);
+ return v.status!=='PASS'&&v.incident!==null&&v.incident.openedRevision<v.revision&&
+  (v.status!=='FAIL'||v.incident.failureCount>=2&&v.incident.lastFailureCode===v.code);
 }
 /** Strict schema and cross-field checks for locally persisted state. Digest
  * protects accidental corruption, not an adversarial owner of the private dir. */
@@ -81,7 +82,9 @@ export function validateIncidentState(s){
     !integer(s.observedAtMs,0,8640000000000000)||!integer(s.discardedHistory)||!integer(s.lastCopyPinChangeRevision,0,s.revision)||
     s.lastCopyPinChangeRevision===1||!shape(s.conditions,CONDITIONS)||!Array.isArray(s.history)||
     s.history.length<1||s.history.length>MAX_HISTORY||
-    (s.discardedHistory>0&&s.history.length!==MAX_HISTORY))fail();
+    (s.discardedHistory>0&&s.history.length!==MAX_HISTORY)||
+    BigInt(s.discardedHistory)+BigInt(s.history.length)>BigInt(s.revision)*5n||
+    (s.discardedHistory===0&&(s.history.length<4||s.history[0]?.revision!==1)))fail();
  for(const condition of CONDITIONS){
   const v=s.conditions[condition];
   if(!shape(v,['status','code','incident'])||!knownSignal(condition,v)||
@@ -89,19 +92,21 @@ export function validateIncidentState(s){
      (v.status==='PASS'&&v.incident!==null)||
      (v.status==='FAIL'&&(v.incident===null||v.incident.lastFailureCode!==v.code)))fail();
  }
- let prior;
+ let prior,lastChange=0;
  const latest=new Map();
  for(const e of s.history){
   if(!validEvent(e,s.revision,s.observedAtMs)||prior&&(e.revision<prior.revision||e.observedAtMs<prior.observedAtMs||
-      (e.revision===prior.revision&&e.observedAtMs!==prior.observedAtMs)))fail();
+      (e.revision===prior.revision&&(e.observedAtMs!==prior.observedAtMs||
+       prior.action==='COPY_PIN_REPLACED'||(e.action!=='COPY_PIN_REPLACED'&&CONDITIONS.indexOf(e.condition)<=CONDITIONS.indexOf(prior.condition))))))fail();
   if(e.action==='COPY_PIN_REPLACED'){
-   if(e.revision>s.lastCopyPinChangeRevision)fail();
+   if(e.revision>s.lastCopyPinChangeRevision)fail();lastChange=e.revision;
   }else{
    if(latest.get(e.condition)?.revision===e.revision)fail();
    latest.set(e.condition,e);
   }
   prior=e;
  }
+ if(s.lastCopyPinChangeRevision>=s.history[0].revision&&lastChange!==s.lastCopyPinChangeRevision)fail();
  for(const condition of CONDITIONS){
   const e=latest.get(condition),v=s.conditions[condition];
   if(e){
