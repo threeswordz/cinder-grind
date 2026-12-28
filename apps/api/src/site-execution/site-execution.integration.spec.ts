@@ -667,6 +667,47 @@ test('FM01 native PostgreSQL: date rollover retains late evidence and create/sub
     assert.equal(changedWeek.days.find(entry => entry.date === '2026-12-20')?.report?.submissionDeadlineEvidence, null);
     assert.deepEqual(changedWeek.days.find(entry => entry.date === '2026-12-17')?.report?.submissionDeadlineEvidence, before);
 
+    // Owner decision, 28 December 2026: the late mark recorded when the report
+    // was written survives every later calendar edit, as a draft and once submitted.
+    const calendarEdits: Array<(calendarId: string, siteId: string) => Promise<unknown>> = [
+      calendarId => prisma.workingCalendarException.create({data:{
+        workingCalendarId:calendarId, exceptionDate:day('2026-12-17'),
+        isWorkingOverride:false, reason:'Synthetic holiday on the due date',
+      }}),
+      calendarId => prisma.workingCalendarWeekday.updateMany({
+        where:{workingCalendarId:calendarId}, data:{startTime:new Date('1970-01-01T08:30:00.000Z')},
+      }),
+      calendarId => prisma.workingCalendar.update({where:{id:calendarId}, data:{isActive:false}}),
+      async (calendarId, siteId) => {
+        await prisma.workingCalendar.update({where:{id:calendarId}, data:{isDefault:false}});
+        await prisma.workingCalendar.create({data:{
+          companyId:company.id, projectId:siteId, calendarName:'Synthetic replacement calendar',
+          timezoneName:'Asia/Bangkok', isDefault:true,
+          weekdays:{create:Array.from({length:7}, (_, index) => ({
+            weekdayNo:index + 1, isWorking:true,
+            startTime:new Date('1970-01-01T08:00:00.000Z'), endTime:new Date('1970-01-01T17:00:00.000Z'),
+          }))},
+        }});
+      },
+    ];
+    for (const [index, editCalendar] of calendarEdits.entries()) {
+      const site = await createProject(14 + index);
+      assert.ok(site.calendar);
+      const siteId = site.project.id;
+      const report = await service.create({auth:siteAuth}, input(siteId, '2026-12-16'));
+      const read = async () => (await service.weekly(siteAuth, siteId, day('2026-12-14'), day('2026-12-20')))
+        .days.find(entry => entry.date === '2026-12-16')?.report;
+      const marked = (await read())?.draftWrittenLateEvidence;
+      assert.equal(marked?.status, 'WRITTEN_AT_OR_AFTER_CAPTURED_DEADLINE');
+      await editCalendar(site.calendar.id, siteId);
+      assert.deepEqual((await read())?.draftWrittenLateEvidence, marked);
+      await service.submit({auth:siteAuth}, report.id);
+      const kept = (await read())?.submissionDeadlineEvidence;
+      assert.equal(kept?.status, 'WRITTEN_AT_OR_AFTER_CAPTURED_DEADLINE');
+      assert.equal(kept?.deadlineAt, marked?.deadlineAt);
+      assert.equal(kept?.calendarFingerprint, marked?.calendarFingerprint);
+    }
+
     const unconfigured = await createProject(1, false);
     const unknown = await service.create({auth:siteAuth}, input(unconfigured.project.id, '2026-12-16'));
     await service.submit({auth:siteAuth}, unknown.id);

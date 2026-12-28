@@ -356,7 +356,7 @@ export class SiteExecutionService {
       const scope = { companyId: auth.companyId, projectId, reportDate: day.date };
       return [[day.report.id, assessDraftWrittenLate(
         latestDraftDeadline(draftDeadlineRows.filter(row => row.entityId === day.report!.id), scope),
-        scope, calendars,
+        scope,
       )] as const];
     }));
     const enriched = {
