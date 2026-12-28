@@ -35,7 +35,8 @@ async function assertOwnedDatabase(client,pin){
  need(await client.company.count()===0&&await client.user.count()===0,'DATABASE_CENSUS');
 }
 const markerFiles=['smoke.sh','write-web-release.sh','common.sh','load-env.mjs','validate-env.mjs'];
-const index='<title>Construction ERP</title><div id="root"></div>';
+const index='<title>Construction ERP</title><div id="root"></div><script type="module" src="/assets/app.js"></script>';
+const asset='export const fixture=true;';
 async function native(){
  const pin=admitHealthFixture(process.env),root=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
  assertHealthCandidate(root,pin);
@@ -54,6 +55,7 @@ async function native(){
  const identity=cwd=>({commit:git(cwd,'rev-parse','HEAD'),tree:git(cwd,'rev-parse','HEAD^{tree}')});
  function prepareWeb(cwd,source){
   const dist=join(cwd,'apps/web/dist');mkdirSync(dist,{recursive:true});writeFileSync(join(dist,'index.html'),index,{flag:'wx',mode:0o600});
+  mkdirSync(join(dist,'assets'));writeFileSync(join(dist,'assets/app.js'),asset,{flag:'wx',mode:0o600});
   run(cwd,'bash',[join(cwd,'deploy/production/write-web-release.sh'),dist,source.commit,source.tree]);
   return readFileSync(join(dist,'release.json'));
  }
@@ -130,6 +132,7 @@ async function native(){
     if(q.method!=='GET'){s.writeHead(405).end();return;}
     if(q.url==='/api/v1/health'){const upstream=await fetch(origin+q.url,{redirect:'error',signal:AbortSignal.timeout(10000)});s.writeHead(upstream.status,{'content-type':'application/json'}).end(Buffer.from(await upstream.arrayBuffer()));return;}
     if(q.url==='/'){s.writeHead(200,{'content-type':'text/html'}).end(index);return;}
+    if(q.url==='/assets/app.js'){s.writeHead(200,{'content-type':'text/javascript'}).end(asset);return;}
     if(q.url==='/release.json'){s.writeHead(200,{'content-type':'application/json'}).end(webMarker);return;}
     s.writeHead(404).end();
    }catch{s.writeHead(502).end();}
@@ -146,7 +149,7 @@ async function native(){
    try{const result=await exec('bash',[join(cwd,'deploy/production/smoke.sh')],{cwd,env:{...env,PRODUCTION_ENV_FILE:envFile,CURL_CA_BUNDLE:cert},timeout:50000,maxBuffer:65536});return {code:0,stdout:result.stdout};}
    catch(e){need(Number.isInteger(e.code)&&!e.killed,'SMOKE_EXECUTION');return {code:e.code,stderr:e.stderr};}
   }
-  const good=await smoke(worktree,expected);assert.equal(good.code,0);assert.match(good.stdout,/API reported the expected compiled release identity/);assert.deepEqual(requests,['/api/v1/health','/','/release.json']);
+  const good=await smoke(worktree,expected);assert.equal(good.code,0);assert.match(good.stdout,/API reported the expected compiled release identity/);assert.deepEqual(requests,['/api/v1/health','/','/release.json','/assets/app.js']);
   webMarker=wrongMarker;
   const bad=await smoke(wrong,wrongSource);assert.notEqual(bad.code,0);assert.match(bad.stderr,/Running API release identity is missing or does not match/);assert.deepEqual(requests,['/api/v1/health']);
   await assertOwnedDatabase(db,pin);assert.deepEqual(readdirSync(storage),[]);assert.deepEqual(readdirSync(scratch),[]);

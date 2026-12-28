@@ -5,7 +5,7 @@ import test from 'node:test';
 import {
   NO_WORK_ACTION, NO_WORK_CORRECTION_ACTION, noWorkEvidence,
   calendarFingerprint, weeklyReviewFingerprint, mayAcknowledgeWeekly, mayDeclareNoWork,
-  validWeeklyHash,
+  validWeeklyHash, createDailyReportSubmitSourceGuard,
 } from '../../apps/api/src/site-execution/site-weekly-operational.ts';
 
 const p='a'.repeat(36), foreman='b'.repeat(36), ben='c'.repeat(36);
@@ -173,4 +173,30 @@ test('FM01 write contracts serialize draft/save, submit and no-work declaration'
   assert.ok(update.includes('const noWork = noWorkEvidence(await this.noWorkEvents(tx, context.auth, id))'));
   assert.ok(update.includes('await tx.dailySiteReport.update('));
   assert.ok(declaration.includes('await this.noWorkEvents(tx, context.auth, id)'));
+});
+
+test('submission retry retains original draft, children and immutable audit event identities',()=>{
+  const draft={id:'synthetic-draft',status:'DRAFT',updatedAt:'2026-12-22T00:00:00Z',
+    progressLines:[{id:'line-a',percentComplete:'30'}],equipmentUsage:[]};
+  const sameSource=createDailyReportSubmitSourceGuard();
+  assert.ok(sameSource(draft,['create','update'],['no-work']));
+  assert.ok(sameSource(structuredClone(draft),['update','create'],['no-work']));
+  assert.equal(sameSource({...draft,progressLines:[{id:'line-a',percentComplete:'40'}]},['create','update'],['no-work']),false);
+  assert.equal(sameSource(draft,['create','update','child-only-edit'],['no-work']),false);
+  assert.equal(sameSource(draft,['create','update'],['no-work','reason-correction']),false);
+  assert.equal(sameSource({...draft,status:'SUBMITTED'},['create','update'],['no-work']),false);
+  assert.ok(sameSource(draft,['create','update'],['no-work']),
+    'a rejected source comparison must not replace the original');
+  assert.ok(createDailyReportSubmitSourceGuard()({...draft,id:'other-site'},['other-create'],[]));
+});
+
+test('only source-guarded submit opts into rolled-back retry before any posting',()=>{
+  const source=readFileSync(new URL('../../apps/api/src/site-execution/site-execution.service.ts',import.meta.url),'utf8');
+  const submit=source.slice(source.indexOf('  async submit('),source.indexOf('  async addCorrection('));
+  assert.ok(submit.indexOf('const sameSource = createDailyReportSubmitSourceGuard()')<submit.indexOf('this.guardedSerializable('));
+  assert.ok(submit.indexOf('if (!sameSource(')>submit.indexOf('this.assertDraft('));
+  assert.ok(submit.indexOf('if (!sameSource(')<submit.indexOf('tx.activityProgress.create('));
+  assert.ok(submit.indexOf('if (!sameSource(')<submit.indexOf('tx.equipmentUsage.create('));
+  assert.match(submit,/draftHistory\.map\(event => event\.id\), noWorkEvents\.map\(event => event\.id\)/);
+  assert.match(submit,/}, true\);/);
 });
