@@ -86,6 +86,12 @@ test('ACC11.2 a subcontractor certificate is paid by its approved instalments', 
     // Each approved subcontractor payment is one ledger movement; the unapproved one is none.
     const moved = await db.$queryRaw<Array<{ kind: string; amount: unknown }>>`SELECT kind,amount FROM public.ledger_movements(${f.company.id}::uuid,'2026-01-01'::date,'2026-12-31'::date) ORDER BY occurred_on`;
     assert.deepEqual(moved.map(row => [row.kind, Number(row.amount)]), [['SUBCONTRACTOR_PAID', 50], ['SUBCONTRACTOR_PAID', 45]]);
+    // A reversed certificate is no longer owed, whatever its plan still says.
+    for (const item of one.instalments) await call(nancy!, '/finance/payments/' + item.payment.id + '/cancel', 201, { actionKey: randomUUID(), reason: 'Synthetic bounce' });
+    assert.equal((await call(porn!, '/finance/payment-calendar')).items.filter((x: any) => x.kind === 'INSTALMENT').length, 2);
+    await f.grant(f.nancy.role.id, ['subcontracts.certification.reverse']);
+    await call(nancy!, certPath + '/reverse', 201, { actionKey: randomUUID(), reason: 'Synthetic wrong measurement' });
+    assert.deepEqual((await call(porn!, '/finance/payment-calendar')).items, []);
     const scope = { companyId: f.company.id, projectId: f.project.id, amount: '10.00', conditions: 'x', preparedByUserId: f.porn.user.id };
     await assert.rejects(db.paymentPlan.create({ data: scope }), /PAYMENT_PLAN_INVALID|payment_plans_target_check/);
     await assert.rejects(db.paymentPlan.update({ where: { id: one.id }, data: { version: one.version + 1, certificationId: null } }), /PAYMENT_PLAN_TRANSITION_INVALID/);
