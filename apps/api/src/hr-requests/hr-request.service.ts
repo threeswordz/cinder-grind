@@ -77,10 +77,13 @@ export class HrRequestService {
 
   async list(auth: Auth) {
     return this.within(auth, async (tx, me) => {
-      const { companyId } = me.auth, has = (role: RequestActor) => me.auth.permissions.includes(actorRight[role]), site = [...has('FOREMAN') ? ['HR_LEAVE_SITE'] : [], ...has('PM') ? ['HR_LEAVE_FOREMAN', 'HR_OVERTIME_SITE'] : []];
-      const cover: Prisma.HrWorkRequestWhereInput[] = has('FINANCE') ? [{ revisions: { some: { approvalInstance: { workflow: { workflowCode: 'HR_LEAVE_MANAGER' } } } } }] : [];
-      const visible: Prisma.HrWorkRequestWhereInput = { companyId, ...me.hr || has('BEN') ? {} : { OR: [...cover, { employeeId: me.employeeId }, { revisions: { some: { OR: [{ makerUserId: me.auth.userId }, { approvalInstance: { actions: { some: { actionByUserId: me.auth.userId } } } },
-        { projectId: { in: me.projects }, approvalInstance: { workflow: { workflowCode: { in: site } } } }] } } }] } };
+      const { companyId } = me.auth, has = (role: RequestActor) => me.auth.permissions.includes(actorRight[role]);
+      // Reading needs the same present authority as acting: who once raised or decided a request gives no lasting view.
+      const codes = (...roles: RequestActor[]) => (Object.keys(routes) as RouteCode[]).filter(code => roles.some(role => has(role) && (routes[code].checkers as readonly RequestActor[]).includes(role)));
+      const on = (workflowCodes: RouteCode[], extra: Prisma.HrWorkRequestRevisionWhereInput = {}): Prisma.HrWorkRequestWhereInput => ({ revisions: { some: { ...extra, approvalInstance: { workflow: { workflowCode: { in: workflowCodes } } } } } });
+      const site = [...codes('FOREMAN', 'PM'), ...has('PM') ? ['HR_OVERTIME_SITE' as const] : []];
+      const visible: Prisma.HrWorkRequestWhereInput = { companyId, ...me.hr ? {} : { OR: [{ employeeId: me.employeeId }, on(codes('BEN', 'FINANCE')), on(site, { projectId: { in: me.projects } }),
+        ...has('STORE') ? [on(['HR_LEAVE_SITE'], { projectId: { in: me.projects }, makerUserId: me.auth.userId })] : []] } };
       const select = { id: true, kind: true, currentVersion: true, employeeId: true, employee: { select: { employeeCode: true, employeeName: true } }, revisions: { orderBy: { version: 'desc' }, select: revisionSelect } } satisfies Prisma.HrWorkRequestSelect;
       const open = await tx.hrWorkRequest.findMany({ where: { AND: [visible, { revisions: { some: { approvalInstance: { approvalState: 'SUBMITTED' } } } }] }, orderBy: { createdAt: 'asc' }, take: 500, select });
       const recent = await tx.hrWorkRequest.findMany({ where: { AND: [visible, { id: { notIn: open.map(r => r.id) } }] }, orderBy: { createdAt: 'desc' }, take: 200, select });
@@ -98,8 +101,10 @@ export class HrRequestService {
       const choices = people.map(p => ({ id: p.id, employeeCode: p.employeeCode, employeeName: p.employeeName, options: (['LEAVE', 'OVERTIME'] as const).flatMap(kind => {
         const code = routeFor(kind, p.worker);
         if (!code) return [];
-        const places = p.revision.siteKind === 'OFFICE' ? [null] : [...new Map(p.members.map(m => [m.projectId, m])).values()];
-        return places.filter(place => this.acts(me, routes[code].maker, place?.projectId ?? null, p.id)).map(place => ({ kind, projectId: place?.projectId ?? null, projectName: place ? place.project.projectCode + ' · ' + place.project.projectName : null }));
+        const places = p.revision.siteKind === 'OFFICE' ? [null] : [...new Map([...p.members].sort((a, b) => (a.endDate?.getTime() ?? Number.MAX_SAFE_INTEGER) - (b.endDate?.getTime() ?? Number.MAX_SAFE_INTEGER)).map(m => [m.projectId, m])).values()];
+        // An assignment that has ended still takes a request for one of its own days, so it stays listed and says when it ran.
+        const span = (from: Date | null, to: Date | null) => to && day(to) < day(today()) ? ' (\u2192 ' + day(to) + ')' : from && from > today() ? ' (' + day(from) + ' \u2192)' : '';
+        return places.filter(place => this.acts(me, routes[code].maker, place?.projectId ?? null, p.id)).map(place => ({ kind, projectId: place?.projectId ?? null, projectName: place ? place.project.projectCode + ' · ' + place.project.projectName + span(place.startDate, place.endDate) : null }));
       }) })).filter(p => p.options.length);
       return { items, people: choices };
     });

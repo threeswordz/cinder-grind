@@ -123,6 +123,16 @@ test('leave and overtime follow the confirmed approval routes', async () => {
     assert.deepEqual([(await seen(pm, leadLate.id)).state, (await seen(manager, top.id)).state], ['APPROVED', 'APPROVED']);
     assert.equal((await call('', manager, overtime(manager.id, null, '2026-01-15'), 403)).code, 'HR_REQUEST_ROUTE_UNDECIDED');
 
+    // Reading follows the route and the Project a person holds today, not who once touched the request.
+    const ids = async (who: Actor) => ((await call('', who)).items.map((x: any) => x.id) as string[]).sort(), managerSees = await ids(manager);
+    assert.deepEqual([sent.id, own.id, extra.id].map(id => managerSees.includes(id)), [false, true, true]);
+    const membership = (employeeId: string | { in: string[] }, endDate: Date | null) => db.projectMember.updateMany({ where: { projectId: site.id, employeeId }, data: { endDate } });
+    await membership(worker.id, new Date('2026-01-31'));
+    assert.deepEqual((await call('', store)).people.find((p: any) => p.id === worker.id).options.map((o: any) => o.projectName.slice(-15)), [' (\u2192 2026-01-31)']);
+    await membership({ in: [store.id, foreman.id, pm.id] }, new Date('2026-01-31'));
+    assert.deepEqual([await ids(store), await ids(foreman), await ids(pm)], [[], [own.id], [lead.id, leadLate.id].sort()]);
+    await membership({ in: [worker.id, store.id, foreman.id, pm.id] }, null);
+
     // Balances: own for everyone, all for HR only. Two half-days each count; waiting and rejected leave is not deducted.
     const balances = async (who: Actor, year = 2026) => (await call('/balances?year=' + year, who)).people as any[], left = (row: any) => row.balances?.map((b: any) => [b.kind, b.halfDays, b.usedHalfDays, b.remainingHalfDays]);
     assert.deepEqual([(await balances(foreman)).map(p => p.employeeCode), (await balances(manager)).map(p => p.employeeCode)], [['FOREMAN'], ['MANAGER']]);

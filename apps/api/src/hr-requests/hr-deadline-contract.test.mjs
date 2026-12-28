@@ -8,7 +8,9 @@ test('reminders start 10, 7 and 3 days before the date and stay until someone ac
 test('only dates the employment record really holds are used',()=>{
  const row=(employmentForm,startDate,endDate)=>employmentDates({employmentForm,startDate,endDate},'2026-06-01').map(d=>d.kind+' '+d.dueOn);
  assert.deepEqual(row('PROBATION','2026-03-10','2026-07-07'),['PROBATION 2026-07-07']);assert.deepEqual(row('FIXED_TERM','2025-06-01','2026-12-31'),['CONTRACT 2026-12-31','ANNUAL_LEAVE 2026-06-01']);
- assert.deepEqual(row('PROBATION','2026-03-10',null),['ANNUAL_LEAVE 2027-03-10']);assert.deepEqual(row('PERMANENT','2020-01-01','2026-06-30'),[]);assert.deepEqual(row('FIXED_TERM','2025-08-01','2026-05-31'),[]);
+ assert.deepEqual(row('PROBATION','2026-03-10',null),['ANNUAL_LEAVE 2027-03-10']);assert.deepEqual(row('PERMANENT','2020-01-01','2026-06-30'),[]);
+ // An end date that has passed with the record unchanged stays until someone acts.
+ assert.deepEqual(row('FIXED_TERM','2025-08-01','2026-05-31'),['CONTRACT 2026-05-31']);assert.deepEqual(row('PERMANENT','2020-01-01','2026-05-31'),[]);
 });
 test('a recorded date needs its kind, day and what it is about; closing says what happened',()=>{
  assert.equal(deadlineInput(body).detail,'Work permit');for(const bad of [{kind:'ANNUAL_LEAVE'},{dueOn:'2026-02-30'},{detail:' '},{employeeId:'x'},{surprise:1}])assert.throws(()=>deadlineInput({...body,...bad}));

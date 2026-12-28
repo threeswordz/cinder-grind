@@ -15,12 +15,18 @@ const name = (row: Who) => row.employeeCode + ' ' + row.employeeName;
 export function HrDeadlines({ user, companyId, language }: { user: { id: string; companyId: string }; companyId: string; language: Language }) {
   const t = words[language], client = useQueryClient(), idFor = useRef(requestKeys(() => crypto.randomUUID())), key = ['hr1-a', user.id, user.companyId, companyId, 'deadlines'], [form, setForm] = useState(emptyDeadline), [adding, setAdding] = useState(false), path = '/hr/companies/' + companyId + '/deadlines';
   const query = useQuery({ queryKey: key, retry: false, gcTime: 0, queryFn: () => apiRequest<{ data: Page }>(path, { cache: 'no-store' }) }), page = query.data?.data;
-  const post = useMutation({ mutationFn: ({ to, body }: { to: string; body: Record<string, unknown>; done: () => void }) => apiRequest(path + to, { method: 'POST', body: JSON.stringify(to ? body : { id: idFor.current(path, [body, page?.closed.map(row => row.id)]), ...body }) }),
+  const post = useMutation({ mutationFn: async ({ to, body, record }: { to: string; body: Record<string, unknown>; record?: Record<string, unknown>; done: () => void }) => {
+    const send = (at: string, content: unknown) => apiRequest(path + at, { method: 'POST', body: JSON.stringify(content) }), keyed = (content: Record<string, unknown>) => ({ id: idFor.current(path, [content, page?.closed.map(row => row.id)]), ...content });
+    // A date read from the employment record is first recorded, then marked done.
+    if (record) { const saved = keyed(record); await send('', saved); return send('/' + saved.id + '/close', body); }
+    return send(to, to ? body : keyed(body));
+  },
     onSuccess: (_, { done }) => done(), onSettled: () => client.invalidateQueries({ queryKey: key }) });
   if (query.isPending) return <CircularProgress size={20} aria-label={t.heading!} />;
   if (query.isError || !page) return <Alert severity="warning" action={<Button onClick={() => void query.refetch()}>{t.retry}</Button>}>{t.failed}</Alert>;
   const busy = post.isPending || query.isFetching, body = deadlineBody(form), set = (change: Partial<typeof form>) => setForm(old => ({ ...old, ...change }));
-  const line = (row: Row) => <DeadlineRow key={row.id ?? row.employeeId + row.kind} row={row} t={t} busy={busy} close={page.canManage && row.id ? (answer, done) => post.mutate({ to: '/' + row.id + '/close', body: answer, done }) : null} />;
+  const line = (row: Row) => <DeadlineRow key={row.id ?? row.employeeId + row.kind} row={row} t={t} busy={busy} close={page.canManage && (row.id || recordable.some(kind => kind === row.kind)) ? (answer, done) => post.mutate(row.id ? { to: '/' + row.id + '/close', body: answer, done }
+    : { to: '', body: answer, record: { employeeId: row.employeeId, kind: row.kind, dueOn: row.dueOn, detail: t[row.kind] ?? row.kind }, done }) : null} />;
   return <Card variant="outlined"><CardContent><Stack spacing={1.5}>
     <Typography variant="h6" component="h2">{t.heading}{page.due.length ? ' (' + page.due.length + ')' : ''}</Typography>
     {post.isError ? <Alert severity="error">{post.error instanceof Error ? post.error.message : t.failed} {t.uncertain}</Alert> : null}
@@ -44,6 +50,6 @@ function DeadlineRow({ row, t, busy, close }: { row: Row; t: Readonly<Record<str
       <Typography sx={{ overflowWrap: 'anywhere' }}>{row.dueOn} · <strong>{name(row)}</strong> · {t[row.kind] ?? row.kind} · {row.detail ?? t.auto}</Typography>
       {close && !open ? <Button size="small" onClick={() => setOpen(true)}>{t.close}</Button> : null}</Stack>
     {close && open ? <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap><TextField required size="small" label={t.outcome} value={outcome} disabled={busy} onChange={event => setOutcome(event.target.value)} />
-      <Button variant="contained" disabled={busy || !outcome.trim()} onClick={() => send('DONE')}>{t.done}</Button><Button disabled={busy || !outcome.trim()} onClick={() => send('CANCELLED')}>{t.cancel}</Button></Stack> : null}
+      <Button variant="contained" disabled={busy || !outcome.trim()} onClick={() => send('DONE')}>{t.done}</Button>{row.id ? <Button disabled={busy || !outcome.trim()} onClick={() => send('CANCELLED')}>{t.cancel}</Button> : null}</Stack> : null}
   </Stack>;
 }

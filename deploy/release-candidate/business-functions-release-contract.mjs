@@ -1,5 +1,5 @@
-// Exact additive finance, payroll and leave layer (#469): nineteen forward
-// migrations, 45 new tables, no change to an existing column and no role grant.
+// Exact additive finance, payroll and leave layer (#469): twenty forward
+// migrations, 46 new tables, no change to an existing column and no role grant.
 // Source and historical proof only; it authorizes no access or Production use.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -7,7 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync,readdirSync} from 'node:fs';
 export const businessPredecessor='7d806a2c7cf94810f0e588fcac601680cdff7a39';
 export const businessPriorSchemaBlob='d92338bb0ed25f522799d782836b59947faa6e77';
-export const businessSchemaBlob='60075c397b2a1cf572fb66e3f56c01685bfd6a32';
+export const businessSchemaBlob='2c945b3c6fa7faa8044de264ccf69107bd54036d';
 export const businessMigrationPins=Object.freeze({
  '20261226010000_payment_cheque_lifecycle':'be0e18491896a1f22fc0391a162b5858981e43fa',
  '20261226020000_petty_cash_funds':'19474c47b2558d920ba8a5e447e4e10c2b925e72',
@@ -28,18 +28,19 @@ export const businessMigrationPins=Object.freeze({
  '20261227020000_other_income':'7dc5cb4d2cf733dedc892428191fededc84c0c92',
  '20261227050000_company_borrowing':'fc086d9fa3b5930d23f8726ce9ff0eba4813a9fd',
  '20261229010000_bank_reconciliation_integrity':'b0d27fd93522100cc9b55a15dd05933e1f7b3de7',
+ '20261229020000_hr_review_corrections':'765553d7debb5bd6466853d1dd8358f733e61120',
 });
 export const businessModels=Object.freeze([
  'PaymentCheque','PaymentChequeEvent','EmployeeReimbursement','EmployeeReimbursementEvent','PaymentPlan','PaymentPlanInstalment',
  'PaymentPlanEvent','SupplierAdvance','SupplierAdvanceEvent','BankReconciliation','BankStatementLine','BankStatementMatch',
  'BankStatementReimbursement','BankStatementSalary','BankStatementCash','BankLatePayment','BankStatementClaim','BankLateItem','BankReconciliationEvent','PettyCashFund',
  'PettyCashRequest','PettyCashEvent','PettyCashFile','HrPayProfile','HrPayrollSetting','HrPayrollRun',
- 'HrPayrollLine','HrPayrollPayment','HrPayrollEvent','LedgerEntryRule','LedgerEntryBatch','LedgerEntry','LedgerBookRequest','HrDeadline','HrDeparture','HrDepartureCheck','HrCorrectionRequest','OtherIncome','OtherIncomeEvent','BankStatementIncome',
+ 'HrPayrollLine','HrPayrollPayment','HrPayrollEvent','LedgerEntryRule','LedgerEntryBatch','LedgerEntry','LedgerBookRequest','HrDeadline','HrDeparture','HrDepartureCheck','HrDepartureDecision','HrCorrectionRequest','OtherIncome','OtherIncomeEvent','BankStatementIncome',
  'CompanyBorrowing','BorrowingReceipt','BorrowingEvent','BorrowingFile','BankStatementBorrowing',
 ]);
 export const businessTables=Object.freeze([
  'bank_late_items','bank_late_payments','bank_reconciliation_events','bank_reconciliations','bank_statement_borrowings','bank_statement_cash','bank_statement_claims','bank_statement_incomes','bank_statement_lines','bank_statement_matches',
- 'bank_statement_reimbursements','bank_statement_salaries','borrowing_events','borrowing_files','borrowing_receipts','company_borrowings','employee_reimbursement_events','employee_reimbursements','hr_correction_requests','hr_deadlines','hr_departure_checks','hr_departures','hr_pay_profiles','hr_payroll_events',
+ 'bank_statement_reimbursements','bank_statement_salaries','borrowing_events','borrowing_files','borrowing_receipts','company_borrowings','employee_reimbursement_events','employee_reimbursements','hr_correction_requests','hr_deadlines','hr_departure_checks','hr_departure_decisions','hr_departures','hr_pay_profiles','hr_payroll_events',
  'hr_payroll_lines','hr_payroll_payments','hr_payroll_runs','hr_payroll_settings','ledger_book_requests','ledger_entries','ledger_entry_batches','ledger_entry_rules','other_income_events','other_incomes','payment_cheque_events','payment_cheques',
  'payment_plan_events','payment_plan_instalments','payment_plans','petty_cash_events','petty_cash_files','petty_cash_funds',
  'petty_cash_requests','supplier_advance_events','supplier_advances',
@@ -73,7 +74,8 @@ export const businessTriggers=Object.freeze({
  hr_correction_requests:['hr_correction_request_guard','hr_correction_request_no_truncate'],
  hr_deadlines:['hr_deadline_guard','hr_deadline_no_truncate'],
  hr_departure_checks:['hr_departure_check_guard','hr_departure_check_no_truncate'],
- hr_departures:['hr_departure_guard','hr_departure_no_truncate'],
+ hr_departure_decisions:['hr_departure_decision_guard','hr_departure_decision_no_truncate'],
+ hr_departures:['hr_departure_decision_record','hr_departure_guard','hr_departure_no_truncate'],
  hr_pay_profiles:['hr_pay_profile_guard','hr_payroll_no_delete','hr_payroll_no_truncate'],
  hr_payroll_events:['hr_payroll_immutable','hr_payroll_no_truncate'],
  hr_payroll_lines:['hr_payroll_commit_guard','hr_payroll_immutable','hr_payroll_line_guard','hr_payroll_no_truncate'],
@@ -118,7 +120,7 @@ export function stripBusinessSchema(schema){
  for(const line of text.split('\n')){at=lines.indexOf(line,at)+1;assert.ok(at>0,'Business functions may only add schema lines');}
  return {text,present:true};
 }
-// All nineteen exact files or none; a partial, duplicate or edited layer is refused.
+// All twenty exact files or none; a partial, duplicate or edited layer is refused.
 export function verifyBusinessMigrationSource(migrationNames,read=readFileSync){
  const present=migrationNames.filter(name=>Object.hasOwn(businessMigrationPins,name));
  if(!present.length)return false;

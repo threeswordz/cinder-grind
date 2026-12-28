@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 
 import { NestFactory } from '@nestjs/core';
@@ -58,6 +58,11 @@ test('KOH-08 a leaving employee: returns checked, summary approved by a second p
     await step(body.id, koh, 'APPROVE', 3, {}, 'PERMISSION_DENIED'); await step(body.id, leaver, 'APPROVE', 3, {}, 'HR_DEPARTURE_OWN'); await call('/departure-checks/' + tool.id, store, { state: 'CONFIRMED' }, 'HR_DEPARTURE_CHECK_CLOSED'); await step(body.id, nancy, 'RETURN', 3, { note: 'Keys were found' });
     await call('/departure-checks/' + tool.id, store, { state: 'CONFIRMED' }); await step(body.id, koh, 'SEND', 4, { lines: [lines[1]] }); page = await step(body.id, nancy, 'APPROVE', 5); await step(body.id, nancy, 'APPROVE', 5); assert.deepEqual([one(page, body.id).state, one(page, body.id).balance, one(page, body.id).steps], ['APPROVED', '120.50', []]);
     await step(body.id, nancy, 'CANCEL', 6, { note: 'x' }, 'HR_DEPARTURE_CHANGED');
+    // Every summary that was decided stays as it was, even after a corrected one replaced it.
+    assert.deepEqual(one(page, body.id).history.map((h: any) => [h.outcome, h.note, h.lines.map((l: any) => l.detail), h.balance, h.summaryBy.displayName, h.decidedBy.displayName]),
+      [['RETURNED', 'Keys were found', ['Lost keys', 'Fuel receipts'], '-179.50', 'KOH', 'NANCY'], ['APPROVED', null, ['Fuel receipts'], '120.50', 'KOH', 'NANCY']]);
+    await assert.rejects(db.$executeRaw`UPDATE hr_departure_decisions SET note='x'`, /HR_DEPARTURE_IMMUTABLE/); await assert.rejects(db.$executeRaw`DELETE FROM hr_departure_decisions`, /HR_DEPARTURE_IMMUTABLE/); await assert.rejects(db.$executeRaw`TRUNCATE hr_departure_decisions`, /HR_DEPARTURE_IMMUTABLE/);
+    await assert.rejects(db.$executeRaw`INSERT INTO hr_departure_decisions (company_id, departure_id, departure_version, outcome, summary, summary_by_user_id, decided_by_user_id, decided_at) SELECT company_id, departure_id, 99, outcome, summary, summary_by_user_id, decided_by_user_id, decided_at FROM hr_departure_decisions LIMIT 1`, /HR_DEPARTURE_IMMUTABLE/);
     await assert.rejects(db.hrDeparture.update({ where: { id: body.id }, data: { summary: [], version: 7 } }), /HR_DEPARTURE_INVALID/); await assert.rejects(db.hrDepartureCheck.delete({ where: { id: tool.id } }), /HR_DEPARTURE_IMMUTABLE/); await assert.rejects(db.$executeRaw`TRUNCATE hr_departures CASCADE`, /HR_DEPARTURE_IMMUTABLE/);
 
     // A past last day closes access at once: the open session stops and a new login does not bring it back.
@@ -66,6 +71,20 @@ test('KOH-08 a leaving employee: returns checked, summary approved by a second p
     // Only the person who controls access can undo it; after that a new login works again.
     await step(again.id, koh, 'CANCEL', 2, { note: 'Mistake' }, 'PERMISSION_DENIED'); await step(again.id, nancy, 'CANCEL', 2, { note: 'Wrong person' }); await call('/departure-checks', second, undefined, 200, await sessions.create(second.user));
     const log = await db.auditLog.findMany({ where: { companyId, entityType: 'HR_DEPARTURE' } }); assert.equal(log.length, 16); assert.ok(!/Lost keys|300|Keys missing/.test(JSON.stringify(log.map(row => row.newValues))), 'amounts and notes stay out of the general log');
+    // Approving the summary first must not strand an open login: access can still be closed afterwards.
+    const third = await actor('THIRD', [check]), after = { id: key(), employeeId: third.employeeId, lastDay: '2026-01-05', endTime: '17:00', reason: 'Left' };
+    await call(all, koh, after); await step(after.id, koh, 'SEND', 1, { lines: [] }); page = await step(after.id, nancy, 'APPROVE', 2); assert.deepEqual(one(page, after.id).steps, ['ACCESS']); await call('/departure-checks', third);
+    page = await step(after.id, nancy, 'ACCESS', 3); await step(after.id, nancy, 'ACCESS', 3); assert.deepEqual([one(page, after.id).state, one(page, after.id).steps], ['APPROVED', []]); await call('/departure-checks', third, undefined, 401);
+    await step(after.id, nancy, 'CANCEL', 4, { note: 'x' }, 'HR_DEPARTURE_CHANGED');
+
+    // A session written straight to the database while access is being closed escapes the stored limit, so every request checks the cutoff too.
+    const raced = await actor('RACED', [check]), racedEnd = { id: key(), employeeId: raced.employeeId, lastDay: '2026-01-05', endTime: '17:00', reason: 'Left' }, token = 'raced-session-token-' + key();
+    await call(all, koh, racedEnd);
+    let release!: () => void, written!: () => void; const hold = new Promise<void>(resolve => { release = resolve; }), inserted = new Promise<void>(resolve => { written = resolve; });
+    const direct = db.$transaction(async tx => { await tx.userSession.create({ data: { userId: raced.user.id, tokenHash: createHash('sha256').update(token).digest('hex'), csrfTokenHash: 'c'.repeat(64), expiresAt: new Date(Date.now() + 3_600_000) } }); written(); await hold; }, { timeout: 20_000 });
+    await inserted; await step(racedEnd.id, nancy, 'ACCESS', 1); release(); await direct;
+    assert.ok((await db.userSession.findUniqueOrThrow({ where: { tokenHash: createHash('sha256').update(token).digest('hex') } })).expiresAt.getTime() > Date.now(), 'the stored limit was missed');
+    await call('/departure-checks', raced, undefined, 401, { ...raced.issued, sessionToken: token });
     console.log('HR_DEPARTURE_NATIVE_PASS');
   } finally { await app.close(); }
 });

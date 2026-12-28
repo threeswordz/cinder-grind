@@ -9,6 +9,7 @@ import { balanceText, departureWords, emptyCheck, emptyLine, emptyStart, momentT
 type Person = { id: string; displayName: string };
 type Check = { id: string; kind: string; detail: string; state: string; note: string | null; checker: Person };
 type Item = { id: string; version: number; state: string; employeeId: string; employeeCode: string; employeeName: string; lastDay: string; endsAt: string; reason: string; accessAt: string | null; accessBy: Person | null; hasLogin: boolean; employmentEnd: string | null; lines: Line[] | null; balance: string | null; note: string | null; decidedBy: Person | null; summaryBy: Person | null;
+  history: { outcome: string; lines: Line[]; balance: string; summaryBy: Person; decidedBy: Person; decidedAt: string; note: string | null }[];
   checks: Check[]; held: { equipment: string[]; cash: { place: string | null; balance: string }[]; unpaidClaims: number } | null; steps: string[] };
 type Page = { canManage: boolean; staff: { id: string; employeeCode: string; employeeName: string }[]; checkers: (Person & { employeeId: string | null })[]; items: Item[] };
 type Send = (path: string, body: Record<string, unknown>, done?: () => void, isNew?: boolean) => void;
@@ -45,7 +46,7 @@ function Departure({ item, page, t, busy, send }: { item: Item; page: Page; t: W
   return <Card variant="outlined"><CardContent><Stack spacing={1.5}>
     <Stack {...row}><Typography fontWeight={600} sx={wrap}>{item.employeeCode} {item.employeeName}</Typography><Chip size="small" label={t[item.state] ?? item.state} color={item.state === 'APPROVED' ? 'success' : 'default'} /></Stack>
     <Typography variant="body2" sx={wrap}>{t.lastDay}: {item.lastDay} · {item.reason}</Typography>
-    {!live && !item.accessAt ? null : !item.hasLogin ? <Typography variant="body2">{t.noLogin}</Typography> : item.accessAt ? <Typography variant="body2">{t.accessEnds}: {momentText(item.endsAt)} · {item.accessBy?.displayName}</Typography> : <Alert severity="warning">{t.accessWaiting}</Alert>}
+    {item.state === 'CANCELLED' && !item.accessAt ? null : !item.hasLogin ? <Typography variant="body2">{t.noLogin}</Typography> : item.accessAt ? <Typography variant="body2">{t.accessEnds}: {momentText(item.endsAt)} · {item.accessBy?.displayName}</Typography> : <Alert severity="warning">{t.accessWaiting}</Alert>}
     {can('ACCESS') && item.hasLogin ? <Button variant="outlined" sx={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => { if (window.confirm(t.accessAsk + ' ' + momentText(item.endsAt) + '?')) step('ACCESS'); }}>{t.access}</Button> : null}
     {live && item.employmentEnd !== item.lastDay ? <Alert severity="info">{t.endDate}</Alert> : null}
     {held.length ? <Alert severity="warning">{t.held}: {held.join('; ')}</Alert> : null}
@@ -63,6 +64,8 @@ function Departure({ item, page, t, busy, send }: { item: Item; page: Page; t: W
           <TextField required size="small" label={t.amount} value={line.amount} disabled={busy} slotProps={{ htmlInput: { inputMode: 'decimal' } }} onChange={event => change(index, { amount: event.target.value })} /><Button disabled={busy} onClick={() => setLines(old => old.filter((_, i) => i !== index))}>{t.remove}</Button></Stack></Stack>)}
       <Stack {...row}><Button disabled={busy} onClick={() => setLines(old => [...old, emptyLine])}>{t.addLine}</Button><Button variant="contained" disabled={busy || !ready} onClick={() => ready && step('SEND', { lines: ready })}>{t.send}</Button></Stack></Stack>
       : item.lines ? <Stack><Typography fontWeight={600}>{t.summary}</Typography>{item.lines.map((line, index) => <Typography key={index} variant="body2" sx={wrap}>{line.detail} · {t[line.owedBy]} {line.amount} THB</Typography>)}<Typography>{balanceText(t, item.balance!)}</Typography></Stack> : null}
+    {item.history.filter(one => one.outcome === 'RETURNED').map(one => <Stack key={one.decidedAt}><Typography variant="body2" color="text.secondary" sx={wrap}>{t.summary} · {t.RETURN} · {one.decidedBy.displayName} · {one.note}</Typography>
+      {one.lines.map((line, index) => <Typography key={index} variant="body2" color="text.secondary" sx={wrap}>{line.detail} · {t[line.owedBy]} {line.amount} THB</Typography>)}</Stack>)}
     {item.note ? <Typography variant="body2" color="text.secondary" sx={wrap}>{t.note}: {item.note} · {item.decidedBy?.displayName}</Typography> : null}
     {can('RETURN') || can('CANCEL') || can('APPROVE') ? <Stack {...row}>
       {can('APPROVE') ? <Button variant="contained" disabled={busy} onClick={() => step('APPROVE')}>{t.approve}</Button> : null}

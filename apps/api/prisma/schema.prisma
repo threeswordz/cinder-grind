@@ -290,6 +290,8 @@ model User {
   hrDepartureAccess HrDeparture[] @relation("DepartureAccess")
   hrDepartureSummaries HrDeparture[] @relation("DepartureSummary")
   hrDepartureDecisions HrDeparture[] @relation("DepartureDecision")
+  hrDepartureHistorySummaries HrDepartureDecision[] @relation("DepartureHistorySummary")
+  hrDepartureHistoryDecisions HrDepartureDecision[] @relation("DepartureHistoryDecider")
   hrDepartureChecks HrDepartureCheck[]
   hrCorrectionsAsked HrCorrectionRequest[] @relation("CorrectionMaker")
   hrCorrectionsClosed HrCorrectionRequest[] @relation("CorrectionCloser")
@@ -6171,9 +6173,28 @@ model HrDeparture {
   summaryBy User? @relation("DepartureSummary", fields: [summaryByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   decidedBy User? @relation("DepartureDecision", fields: [decidedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   checks HrDepartureCheck[]
+  history HrDepartureDecision[]
   @@unique([companyId, id])
   @@index([employeeId, state])
   @@map("hr_departures")
+}
+
+model HrDepartureDecision {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  departureId String @map("departure_id") @db.Uuid
+  departureVersion Int @map("departure_version")
+  outcome String @db.VarChar(10)
+  summary Json
+  summaryByUserId String @map("summary_by_user_id") @db.Uuid
+  decidedByUserId String @map("decided_by_user_id") @db.Uuid
+  decidedAt DateTime @map("decided_at") @db.Timestamptz(6)
+  note String? @db.VarChar(500)
+  departure HrDeparture @relation(fields: [companyId, departureId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  summaryBy User @relation("DepartureHistorySummary", fields: [summaryByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy User @relation("DepartureHistoryDecider", fields: [decidedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([departureId, departureVersion])
+  @@map("hr_departure_decisions")
 }
 
 model HrDepartureCheck {

@@ -35,7 +35,7 @@ export class HrDepartureService {
   async list(auth: Auth, companyId: string) { return this.within(auth, companyId, [], (tx, live) => this.view(tx, companyId, live)); }
   private async view(tx: Tx, companyId: string, live: Auth) {
     const has = (right: string) => live.permissions.includes(right), rows = await tx.hrDeparture.findMany({ where: { companyId }, orderBy: { endsAt: 'desc' }, take: 100, include: { maker: person, accessBy: person, summaryBy: person, decidedBy: person,
-      employee: { select: { employeeCode: true, employeeName: true, hrEmployment: { select: { revisions: { orderBy: { version: 'desc' }, take: 1, select: { endDate: true } } } }, user: { select: { id: true, isActive: true } } } }, checks: { orderBy: { createdAt: 'asc' }, include: { checker: person } } } });
+      employee: { select: { employeeCode: true, employeeName: true, hrEmployment: { select: { revisions: { orderBy: { version: 'desc' }, take: 1, select: { endDate: true } } } }, user: { select: { id: true, isActive: true } } } }, checks: { orderBy: { createdAt: 'asc' }, include: { checker: person } }, history: { orderBy: { departureVersion: 'asc' }, include: { summaryBy: person, decidedBy: person } } } });
     const live_ = rows.filter(row => ['OPEN', 'SENT'].includes(row.state)), employees = live_.map(row => row.employeeId), logins = live_.flatMap(row => row.employee.user ? [row.employee.user.id] : []);
     const [loans, funds, claims] = employees.length ? await Promise.all([
       tx.$queryRaw<{ employeeId: string; code: string; name: string }[]>`SELECT l.borrower_employee_id::text AS "employeeId", e.equipment_code AS code, e.equipment_name AS name FROM equipment_custody_loans l JOIN equipment e ON e.id=l.equipment_id WHERE l.company_id=${companyId}::uuid AND l.returned_on IS NULL AND l.borrower_employee_id=ANY(${employees}::uuid[]) ORDER BY 2`,
@@ -44,12 +44,13 @@ export class HrDepartureService {
     const ending = new Set(rows.filter(row => row.state !== 'CANCELLED').map(row => row.employeeId)), staff = has(MANAGE) ? await tx.employee.findMany({ where: { companyId, isActive: true, hrEmployment: { isNot: null } }, orderBy: { employeeCode: 'asc' }, select: { id: true, employeeCode: true, employeeName: true, user: { select: { id: true } } } }) : [];
     const checkers = has(MANAGE) ? await tx.user.findMany({ where: { companyId, isActive: true, userRoles: { some: { role: { isActive: true, rolePermissions: { some: { permission: { permissionCode: CHECK } } } } } } }, orderBy: { displayName: 'asc' }, select: { id: true, displayName: true, employeeId: true } }) : [];
     return { canManage: has(MANAGE), canEndAccess: has(ACCESS), canApprove: has(APPROVE), checkers, staff: staff.filter(row => !ending.has(row.id) && row.user?.id !== live.userId).map(({ user: _, ...row }) => row),
-      items: rows.map(({ employee, summary, checks, ...row }) => {
+      items: rows.map(({ employee, summary, checks, history, ...row }) => {
         const own = employee.user?.id === live.userId, endDate = employee.hrEmployment?.revisions[0]?.endDate, lines = (summary ?? []) as unknown as SummaryLine[], open = ['OPEN', 'SENT'].includes(row.state);
         return { ...row, employeeCode: employee.employeeCode, employeeName: employee.employeeName, lastDay: localDay(row.endsAt), hasLogin: !!employee.user?.isActive, employmentEnd: endDate ? day(endDate) : null, lines: summary ? lines : null, balance: summary ? balanceOf(lines) : null,
+          history: history.map(({ outcome, summary: sent, summaryBy, decidedBy, decidedAt, note }) => ({ outcome, lines: sent as unknown as SummaryLine[], balance: balanceOf(sent as unknown as SummaryLine[]), summaryBy, decidedBy, decidedAt, note })),
           checks: checks.map(({ id, kind, detail, state, note, checkedAt, checker }) => ({ id, kind, detail, state, note, checkedAt, checker })),
           held: open ? { equipment: loans.filter(l => l.employeeId === row.employeeId).map(l => l.code + ' ' + l.name), cash: funds.filter(f => f.custodianUserId === employee.user?.id).map(f => ({ place: f.kind === 'MAIN' ? null : f.project?.projectCode ?? null, balance: f.balance.toFixed(2) })), unpaidClaims: claims.find(c => c.claimantUserId === employee.user?.id)?._count ?? 0 } : null,
-          steps: own ? [] : [...row.state === 'OPEN' && has(MANAGE) ? ['CHECK', ...checks.every(c => c.state !== 'OPEN') ? ['SEND'] : []] : [], ...open && !row.accessAt && has(ACCESS) && row.makerUserId !== live.userId ? ['ACCESS'] : [],
+          steps: own ? [] : [...row.state === 'OPEN' && has(MANAGE) ? ['CHECK', ...checks.every(c => c.state !== 'OPEN') ? ['SEND'] : []] : [], ...row.state !== 'CANCELLED' && !row.accessAt && has(ACCESS) && row.makerUserId !== live.userId ? ['ACCESS'] : [],
             ...row.state === 'SENT' && has(APPROVE) ? [...row.makerUserId !== live.userId && row.summaryByUserId !== live.userId ? ['APPROVE'] : [], 'RETURN'] : [], ...open && has(row.accessAt ? ACCESS : MANAGE) ? ['CANCEL'] : []] };
       }) };
   }
@@ -117,7 +118,7 @@ export class HrDepartureService {
       const repeated = row.version === input.version + 1 && { ACCESS: row.accessByUserId === me, SEND: row.state === 'SENT' && row.summaryByUserId === me && sameLines(row.summary as unknown as SummaryLine[], input.lines), APPROVE: row.state === 'APPROVED' && row.decidedByUserId === me,
         RETURN: row.state === 'OPEN' && row.decidedByUserId === me && row.note === input.note, CANCEL: row.state === 'CANCELLED' && row.decidedByUserId === me && row.note === input.note }[input.step];
       if (repeated) return this.view(tx, companyId, auth);
-      if (row.version !== input.version || !open) conflict('HR_DEPARTURE_CHANGED', 'This departure changed. Reload the page.');
+      if (row.version !== input.version || !(open || input.step === 'ACCESS' && row.state === 'APPROVED')) conflict('HR_DEPARTURE_CHANGED', 'This departure changed. Reload the page.');
       const save = (data: Prisma.HrDepartureUncheckedUpdateInput) => tx.hrDeparture.update({ where: { id }, data: { ...data, version: row.version + 1 } });
       if (input.step === 'ACCESS') {
         if (row.accessAt) conflict('HR_DEPARTURE_CHANGED', 'The end of access was already confirmed.');

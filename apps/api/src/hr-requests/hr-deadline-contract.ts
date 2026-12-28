@@ -15,7 +15,6 @@ export function stageOf(today: string, due: string): Stage {
 export type EmploymentFacts = Readonly<{ employmentForm: string; startDate: string; endDate: string | null }>;
 /** Dates the employment record already holds. A probation or contract without an end date is not guessed. */
 export function employmentDates(row: EmploymentFacts, today: string): Array<{ kind: DeadlineKind; dueOn: string }> {
-  if (row.endDate !== null && row.endDate < today) return [];
   const kind = row.employmentForm === 'PROBATION' ? 'PROBATION' as const : ['FIXED_TERM', 'TEMPORARY'].includes(row.employmentForm) ? 'CONTRACT' as const : null, year = oneYearAfter(row.startDate);
   return [...(kind && row.endDate !== null ? [{ kind, dueOn: row.endDate }] : []), ...(year >= today && (row.endDate === null || year <= row.endDate) ? [{ kind: 'ANNUAL_LEAVE' as const, dueOn: year }] : [])];
 }

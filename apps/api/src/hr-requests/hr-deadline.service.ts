@@ -24,20 +24,22 @@ export class HrDeadlineService {
   }
   private async view(tx: Tx, companyId: string, canManage: boolean) {
     const today = chequeToday(), select = { id: true, employeeId: true, kind: true, dueOn: true, detail: true, state: true, outcome: true, closedAt: true, maker: person, closedBy: person } as const;
-    const people = (await tx.hrEmployment.findMany({ where: { companyId }, select: { currentVersion: true, employee: { select: { id: true, employeeCode: true, employeeName: true } },
+    const people = (await tx.hrEmployment.findMany({ where: { companyId }, select: { currentVersion: true, employee: { select: { id: true, employeeCode: true, employeeName: true, isActive: true } },
       revisions: { orderBy: { version: 'desc' }, take: 1, select: { version: true, employmentForm: true, startDate: true, endDate: true } } } }))
       .flatMap(({ employee, currentVersion, revisions: [last] }) => last?.version === currentVersion ? [{ ...employee, employmentForm: last.employmentForm, startDate: day(last.startDate), endDate: last.endDate && day(last.endDate) }] : [])
       .sort((a, b) => a.employeeCode < b.employeeCode ? -1 : 1);
     const known = new Map(people.map(row => [row.id, row])), rows = await tx.hrDeadline.findMany({ where: { companyId, state: 'OPEN' }, select });
     const recorded = rows.map(row => ({ id: row.id as string | null, employeeId: row.employeeId, kind: row.kind as string, dueOn: day(row.dueOn), detail: row.detail as string | null }));
     // A date already recorded by hand is not listed a second time from the employment record.
-    const derived = people.flatMap(row => employmentDates(row, today).filter(date => !recorded.some(r => r.employeeId === row.id && r.kind === date.kind && r.dueOn === date.dueOn)).map(date => ({ id: null, employeeId: row.id, ...date, detail: null })));
+    // Nor is one already marked done; a cancelled note says nothing about the record's own date.
+    const done = (await tx.hrDeadline.findMany({ where: { companyId, state: 'DONE' }, select })).map(row => ({ employeeId: row.employeeId, kind: row.kind as string, dueOn: day(row.dueOn) }));
+    const derived = people.filter(row => row.isActive).flatMap(row => employmentDates(row, today).filter(date => ![...recorded, ...done].some(r => r.employeeId === row.id && r.kind === date.kind && r.dueOn === date.dueOn)).map(date => ({ id: null, employeeId: row.id, ...date, detail: null })));
     const all = [...recorded, ...derived].map(row => { const who = known.get(row.employeeId); return { ...row, employeeCode: who?.employeeCode ?? '', employeeName: who?.employeeName ?? '', stage: stageOf(today, row.dueOn), days: daysUntil(today, row.dueOn) }; })
       .sort((a, b) => a.days - b.days || (a.employeeCode < b.employeeCode ? -1 : 1));
     const missingEnd = people.filter(row => row.endDate === null && ['PROBATION', 'FIXED_TERM'].includes(row.employmentForm) && !recorded.some(r => r.employeeId === row.id && r.kind === (row.employmentForm === 'PROBATION' ? 'PROBATION' : 'CONTRACT')));
     return { today, canManage, due: all.filter(row => row.stage !== 'LATER'), later: all.filter(row => row.stage === 'LATER' && row.id !== null).slice(0, 200),
       missingEnd: missingEnd.map(({ id, employeeCode, employeeName, employmentForm }) => ({ id, employeeCode, employeeName, employmentForm })),
-      people: canManage ? people.filter(row => row.endDate === null || row.endDate >= today).map(({ id, employeeCode, employeeName }) => ({ id, employeeCode, employeeName })) : [],
+      people: canManage ? people.filter(row => row.isActive).map(({ id, employeeCode, employeeName }) => ({ id, employeeCode, employeeName })) : [],
       closed: (await tx.hrDeadline.findMany({ where: { companyId, state: { not: 'OPEN' } }, orderBy: { closedAt: 'desc' }, take: 20, select })).map(row => ({ ...row, dueOn: day(row.dueOn), employeeCode: known.get(row.employeeId)?.employeeCode ?? '', employeeName: known.get(row.employeeId)?.employeeName ?? '' })) };
   }
 

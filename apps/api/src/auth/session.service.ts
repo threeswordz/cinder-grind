@@ -120,6 +120,10 @@ export class SessionService {
       return null;
     }
 
+    // A session written while a departure was closing access can miss the stored limit, so the cutoff is checked here too.
+    const { companyId: ownCompany, employeeId } = session.user;
+    if (employeeId && await this.prisma.hrDeparture.count({ where: { companyId: ownCompany, employeeId, accessAt: { not: null }, state: { not: 'CANCELLED' }, endsAt: { lte: new Date() } } })) return null;
+
     await this.settleStoreCovers(session.user.companyId, session.user.id);
 
     const { roleCodes, permissions } = sessionAuthority(session.user.companyId, session.user.userRoles);
