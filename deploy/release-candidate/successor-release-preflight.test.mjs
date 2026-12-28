@@ -1388,7 +1388,7 @@ const successorReviewBlobs = {
   'apps/web/src/role-ui/petty-cash-policy.test.mjs': '07ac23797eeb8c5a93edaa4def124cdeeae25458',
   'apps/web/src/role-ui/reimbursement-plan-policy.test.mjs': 'e578d11d28e9aabe23a636a2b28d6cf335a78242',
   'apps/web/src/role-ui/supplier-advance-policy.test.mjs': 'd16e61e4971e8dfdbda6d6368aecb8458fd86ff5',
-  'deploy/release-candidate/business-functions-release-contract.mjs': '93cafe4c2b556049edfabab5baf036c8088f375f',
+  'deploy/release-candidate/business-functions-release-contract.mjs': '53f8bdffec450dbfc39cd9a3de95ad7aa605d2fd',
   'deploy/release-candidate/business-functions-release-contract.test.mjs': 'ed20a5fa94a19203f02d3d153fb989f5f2dccf7e',
   'apps/api/src/budget/project-summary.integration.spec.ts': '768bd60a67c5aced2cf1df737cc4b9926e941623',
   'deploy/release-candidate/xp-billing-rehearsal-runtime.sql': 'fea333df81f803b56e82bdd76ef43586d4b72714',

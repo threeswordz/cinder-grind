@@ -20,13 +20,13 @@ export const businessMigrationPins=Object.freeze({
  '20261226090000_petty_cash_returns_and_handover':'222ab3278917394107ea8ac46a49b8143208fa83',
  '20261226100000_certificate_plans_and_manager_leave':'9de0f726c999e8bcb751e24a0f70006aa39dcce3',
  '20261226110000_bank_matches_and_payroll_lock':'dc2355b8d19f5e8cd7ab3e3d96e9db2ace3d5284',
- '20261226120000_ledger_entries':'28b8cb1a04a52b0beedb33ecee36ec9fe2c4cc94',
+ '20261226120000_ledger_entries':'b24d77403ce784ced18c0f4e751f833ac48362ac',
  '20261226180000_ledger_books':'d6c25a99fb993f41dd8e087614aed9f34d4590b3',
  '20261226190000_hr_deadlines':'1d0b836f67652c20a501f8f40cb88d7ca1d41b6b',
  '20261226200000_hr_departures':'8895d5d05fc42012187c1720647975a7bb5ff79b',
  '20261227010000_hr_corrections':'a6a04350d25f408468ac892ef624a451983edd21',
  '20261227020000_other_income':'7dc5cb4d2cf733dedc892428191fededc84c0c92',
- '20261227050000_company_borrowing':'eda58686e08577cb7ed03a2ddc693183a7c2c81a',
+ '20261227050000_company_borrowing':'c25e7516b3a7c3e6393fbc9ff62db25224cb7d61',
 });
 export const businessModels=Object.freeze([
  'PaymentCheque','PaymentChequeEvent','EmployeeReimbursement','EmployeeReimbursementEvent','PaymentPlan','PaymentPlanInstalment',
