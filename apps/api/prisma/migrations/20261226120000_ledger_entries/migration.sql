@@ -182,9 +182,9 @@ BEGIN
  END IF;
  IF (TG_OP='INSERT' AND NEW.state<>'PREPARED') OR (TG_OP='UPDATE' AND (OLD.state<>'PREPARED' OR NEW.state='PREPARED' OR (to_jsonb(NEW)-changed) IS DISTINCT FROM (to_jsonb(OLD)-changed)))
  THEN RAISE EXCEPTION 'LEDGER_ENTRY_INVALID' USING ERRCODE='23514'; END IF;
- -- A rule never starts before a movement that already used the older one.
+ -- A rule never starts on or before a movement that already used an older one.
  IF TG_TABLE_NAME='ledger_entry_rules' AND NEW.state='APPROVED' THEN
-  IF EXISTS(SELECT 1 FROM public.ledger_entries l WHERE l.company_id=NEW.company_id AND l.kind=NEW.kind AND l.live AND l.occurred_on>=NEW.effective_from)
+  IF EXISTS(SELECT 1 FROM public.ledger_entries l JOIN public.ledger_entry_rules u ON u.id=l.rule_id WHERE l.company_id=NEW.company_id AND l.kind=NEW.kind AND l.live AND l.occurred_on>=NEW.effective_from AND u.effective_from<NEW.effective_from)
   THEN RAISE EXCEPTION 'LEDGER_ENTRY_INVALID' USING ERRCODE='23514'; END IF;
  END IF;
  RETURN NEW;
@@ -253,10 +253,11 @@ BEGIN
 END $fn$;
 CREATE CONSTRAINT TRIGGER ledger_entry_journal_commit_guard AFTER INSERT ON public.gl_journals DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.ledger_journal_commit_guard();
 
--- A payment already in the ledger keeps its state until a reversal policy exists.
+-- A payment already in the ledger, itself or through its deposit deductions, keeps its state until a reversal policy exists.
 CREATE FUNCTION public.ledger_payment_guard() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $fn$
 BEGIN
- IF NEW.state IS DISTINCT FROM OLD.state AND EXISTS(SELECT 1 FROM public.ledger_entries l WHERE l.company_id=OLD.company_id AND l.source_id=OLD.id AND l.kind IN ('DEPOSIT_PAID','SUBCONTRACTOR_PAID') AND l.journal_id IS NOT NULL)
+ IF NEW.state IS DISTINCT FROM OLD.state AND EXISTS(SELECT 1 FROM public.ledger_entries l WHERE l.company_id=OLD.company_id AND l.journal_id IS NOT NULL AND ((l.source_id=OLD.id AND l.kind IN ('DEPOSIT_PAID','SUBCONTRACTOR_PAID'))
+   OR (l.kind IN ('DEPOSIT_DEDUCTED','DEPOSIT_REFUNDED') AND l.source_id IN (SELECT e.id FROM public.supplier_advance_events e JOIN public.supplier_advances a ON a.id=e.advance_id WHERE a.payment_id=OLD.id))))
  THEN RAISE EXCEPTION 'PAYMENT_IN_LEDGER' USING ERRCODE='23514'; END IF;
  RETURN NEW;
 END $fn$;

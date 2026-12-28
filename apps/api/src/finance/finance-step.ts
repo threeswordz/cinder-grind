@@ -46,6 +46,11 @@ export function stepEvidence(value: unknown, required: readonly string[], option
   const kinds = rows.map(row => row.kind);
   return new Set(kinds).size !== kinds.length || kinds.some(kind => !order.includes(kind)) || required.some(kind => !kinds.includes(kind)) ? fail() : rows;
 }
+/** PostgreSQL rolled back one of two simultaneous changes. Prisma reports that in more than one form. */
+export function lostRace(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code === 'P2034' || error.code === 'P2010' && ['40001', '40P01'].includes(String(error.meta?.code));
+  return error instanceof Prisma.PrismaClientUnknownRequestError && /code: "(40001|40P01)"/.test(error.message);
+}
 export async function withinStep<T>(prisma: PrismaService, auth: AuthenticatedUserContext, required: readonly string[], work: (tx: StepTx, auth: AuthenticatedUserContext) => Promise<T>) {
   try {
     return await withXpAuthorityRead(prisma, auth, async ({ tx, auth: live }) => {
@@ -53,8 +58,7 @@ export async function withinStep<T>(prisma: PrismaService, auth: AuthenticatedUs
       return work(tx, live);
     });
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002' ||
-        error.code === 'P2010' && ['40001', '40P01'].includes(String(error.meta?.code)))) {
+    if (lostRace(error) || error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       return stepConflict('FINANCE_STEP_RETRY', 'Another change happened at the same time. Reload and retry the same request.');
     }
     throw error;
