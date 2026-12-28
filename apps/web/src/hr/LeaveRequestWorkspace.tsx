@@ -8,7 +8,7 @@ import { DepartureChecks } from './DepartureChecks';
 import { LeaveBalances } from './LeaveBalances';
 import { MonthReport } from './MonthReport';
 import { requestKeys } from '../finance/payment-cheque-policy';
-import { addDays, changeForm, datesBetween, dayText, daysFixed, leaveLabels, newForm, operationLabels, optionText, portionLabels, requestBody, statusText, type RequestForm, type RequestItem, type RequestPerson } from './leave-request-policy';
+import { addDays, changeForm, datesBetween, dayText, daysFixed, leaveLabels, newForm, noteLabels, operationLabels, optionText, portionLabels, requestBody, statusText, type RequestForm, type RequestItem, type RequestPerson } from './leave-request-policy';
 
 type User = { id: string; companyId: string; permissions: string[] };
 type Send = (path: string, body: Record<string, unknown>, done?: () => void) => void;
@@ -69,7 +69,7 @@ function RequestCard({ item, busy, send, change }: { item: RequestItem; busy: bo
   return <Card variant="outlined"><CardContent><Stack spacing={1}>
     <Typography fontWeight={600}>{item.employeeCode} · {item.employeeName}</Typography><Typography variant="body2">{statusText(item)}</Typography>
     {shown.map(r => <Stack key={r.id} spacing={0.5}><Typography variant="body2">{operationLabels[r.operation]} · {r.leaveType ? leaveLabels[r.leaveType] ?? r.leaveType : 'Overtime'}{r.project ? ' · ' + r.project.projectCode + ' · ' + r.project.projectName : ''}</Typography>
-      <Stack {...row}>{r.days.map(d => <Chip key={d.workDate} size="small" label={dayText(d)} />)}</Stack><Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{r.reason}</Typography>
+      <Stack {...row}>{r.days.map(d => <Chip key={d.workDate} size="small" label={dayText(d)} />)}</Stack>{r.notes?.map(note => <Typography key={note} variant="body2" color="warning.main">{noteLabels[note] ?? note}</Typography>)}<Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{r.reason}</Typography>
       <Typography variant="caption" color="text.secondary">Sent by {r.maker.displayName}{r.decisions.map(d => ' · ' + d.action.toLowerCase() + ' by ' + d.actor.displayName + (d.comment ? ': ' + d.comment : '')).join('')}</Typography></Stack>)}
     {item.revisions.length > 1 ? <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setAll(!all)}>{all ? 'Hide history' : 'Show history'}</Button> : null}
     {item.canDecide ? <><TextField size="small" label="Reason to return or reject" value={reason} onChange={event => setReason(event.target.value)} />

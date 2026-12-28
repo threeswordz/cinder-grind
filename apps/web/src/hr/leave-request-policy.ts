@@ -1,6 +1,6 @@
 export type DayRow = { workDate: string; leavePortion: string | null; requestedOvertimeMinutes: number | null };
 export type Revision = { id: string; version: number; operation: string; projectId: string | null; leaveType: string | null; reason: string; state: string; maker: { displayName: string }; project: { projectCode: string; projectName: string } | null;
-  days: DayRow[]; decisions: { action: string; comment: string | null; actor: { displayName: string } }[] };
+  notes?: string[]; days: DayRow[]; decisions: { action: string; comment: string | null; actor: { displayName: string } }[] };
 export type RequestItem = { id: string; kind: 'LEAVE' | 'OVERTIME'; employeeId: string; employeeCode: string; employeeName: string; version: number; state: string; step: number; waitingFor: string | null; canDecide: boolean;
   can: string[]; approvedVersion: number | null; revisions: Revision[] };
 export type RequestOption = { kind: 'LEAVE' | 'OVERTIME'; projectId: string | null; projectName: string | null };
@@ -42,3 +42,7 @@ export function requestBody(form: RequestForm): Record<string, unknown> | null {
   return { requestId: form.requestId, expectedVersion: form.version, operation: form.operation, employeeId: form.employeeId, projectId: option.projectId, kind: option.kind, leaveType: leave ? form.leaveType : null, reason: reason.trim(),
     days: days.map(d => leave ? { workDate: d.workDate, leavePortion: d.leavePortion } : { workDate: d.workDate, requestedOvertimeMinutes: d.requestedOvertimeMinutes }) };
 }
+/** Company leave policy points for the people deciding. They inform; they refuse nothing. */
+export const noteLabels: Readonly<Record<string, string>> = {
+  CERTIFICATE_NEEDED: 'A medical certificate is needed for every sick leave.', AFTER_FIRST_DAY: 'Entered after the first day of leave.',
+  SHORT_NOTICE: 'Entered less than seven days before the first day.', ENTERED_LATE: 'Entered more than two days after the first day of leave; company policy says leave should not be entered that late.' };

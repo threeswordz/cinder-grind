@@ -131,6 +131,12 @@ test('leave and overtime follow the confirmed approval routes', async () => {
     assert.equal(all.length, 10);
     assert.deepEqual([left(rowOf('OFFICE'))[0], rowOf('WORKER').waiting, left(rowOf('WORKER'))[0]], [['ANNUAL', 12, 0, 12], 1, ['ANNUAL', 12, 0, 12]]);
     assert.deepEqual([(await balances(foreman, 2024))[0].status, (await balances(foreman, 2024))[0].balances], ['HELD', null]);
+    // Company leave policy (17 November 2026): sick and maternity paid days, and what the people deciding are told.
+    assert.deepEqual(all.find(p => p.employeeCode === 'FOREMAN').paid.map((b: any) => [b.kind, b.paidHalfDays, b.beyondHalfDays]), [['SICK', 60, 0], ['MATERNITY', 196, 0]]);
+    const everyLeave = (await call('', hr)).items.filter((item: any) => item.kind === 'LEAVE').flatMap((item: any) => item.revisions);
+    assert.ok(everyLeave.length && everyLeave.every((r: any) => Array.isArray(r.notes)));
+    assert.ok(everyLeave.some((r: any) => r.operation !== 'CANCELLATION' && r.notes.includes('ENTERED_LATE')), 'synthetic leave dated in the past is told as late');
+    assert.ok(everyLeave.filter((r: any) => r.operation === 'CANCELLATION').every((r: any) => r.notes.length === 0));
     await call('/balances?year=26', hr, undefined, 422); await call('/balances?year=2026', plain, undefined, 403); await call('/balances?year=2026', null, undefined, 401);
 
     // Monthly report: HR sees everyone with leave; site roles see their own sites only, without leave; others are refused.
@@ -154,6 +160,17 @@ test('leave and overtime follow the confirmed approval routes', async () => {
     const rivals = await Promise.all([0, 1].map(() => fetch(base + '/hr/requests', { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'erp_session=' + office.issued.sessionToken, 'x-csrf-token': office.issued.csrfToken }, body: JSON.stringify(leave(office.id, null, '2026-02-02')) })));
     assert.equal(rivals.filter(r => r.status === 201).length, 1);
     assert.equal(await othersHolding(), heldBefore);
+
+    // Sick leave entered on its first day, then extended ten days later: only the correction is told as late.
+    const ago = (days: number) => new Date(Date.now() + 7 * 3_600_000 - days * 86_400_000).toISOString().slice(0, 10), sickDay = (days: number) => ({ workDate: ago(days), leavePortion: 'FULL_DAY' });
+    const ill = await call('', office, leave(office.id, null, ago(10), { leaveType: 'SICK' }));
+    await db.$transaction(async tx => {
+      await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
+      await tx.hrWorkRequestRevision.updateMany({ where: { requestId: ill.id }, data: { createdAt: new Date(Date.now() - 10 * 86_400_000) } });
+    });
+    await decide(ill.id, hr, 1); await decide(ill.id, manager, 2);
+    await call('', office, leave(office.id, null, ago(10), { leaveType: 'SICK', requestId: ill.id, expectedVersion: 1, operation: 'CORRECTION', days: [10, 9, 8].map(sickDay) }));
+    assert.deepEqual((await seen(hr, ill.id)).revisions.map((r: any) => r.notes), [['CERTIFICATE_NEEDED', 'AFTER_FIRST_DAY', 'ENTERED_LATE'], ['CERTIFICATE_NEEDED']]);
     console.log('HR_REQUEST_NATIVE_PASS');
   } finally { await app.close(); }
 });

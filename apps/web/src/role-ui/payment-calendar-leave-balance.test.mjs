@@ -17,3 +17,9 @@ test('leave balances show half days, excess and why a figure is held',()=>{
  assert.deepEqual([daysText(1),daysText(2),daysText(5)],['0.5 days','1 day','2.5 days']);assert.match(balanceLines(row)[0],/0 days left of 6 days \(6\.5 days used\)\. 0\.5 days over/);assert.match(balanceLines(row)[1],/1 request waiting/);
  assert.match(balanceLines({waiting:0,holds:['LEAVING_YEAR_RULE_MISSING'],balances:null})[0],/employment ends this year/);
 });
+
+test('sick and maternity show the paid days used, also when other balances are held', () => {
+  const paid = [{ kind: 'SICK', usedHalfDays: 61, paidHalfDays: 60, beyondHalfDays: 1 }, { kind: 'MATERNITY', usedHalfDays: 0, paidHalfDays: 196, beyondHalfDays: 0 }];
+  const lines = balanceLines({ id: 'a', employeeCode: 'E', employeeName: 'N', waiting: 0, status: 'HELD', holds: ['LEAVING_YEAR_RULE_MISSING'], balances: null, paid });
+  assert.deepEqual(lines.slice(1), ['Sick leave: 30.5 days used of 30 days paid a year. 0.5 days beyond the paid days: check the pay entry', 'Maternity leave: 0 days used of 98 days paid a year']);
+});
