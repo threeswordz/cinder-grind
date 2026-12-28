@@ -44,7 +44,7 @@ test('ACC10 supplier deposits are confirmed, paid, deducted and refunded without
     const porn = await actor('PREPARER', [...view, 'finance.advance.manage', pay + 'cancel', pay + 'create', pay + 'edit', pay + 'submit',
       'finance.supplier_invoice.view', 'finance.supplier_invoice.create', 'finance.supplier_invoice.submit', 'finance.ap.view'], a.id);
     const ben = await actor('SIGNER', [...view, 'finance.advance.request', 'finance.advance.confirm'], a.id);
-    const nancy = await actor('APPROVER', [pay + 'view', pay + 'approve', pay + 'cancel', 'finance.supplier_invoice.view', 'finance.supplier_invoice.approve', 'finance.ap.view'], a.id);
+    const nancy = await actor('APPROVER', [pay + 'view', pay + 'approve', pay + 'reject', pay + 'cancel', 'finance.supplier_invoice.view', 'finance.supplier_invoice.approve', 'finance.ap.view'], a.id);
     const outsider = await actor('OUTSIDER', [...view, 'finance.advance.manage', 'finance.advance.request'], b.id);
     const jai = await actor('BUYER', ['finance.advance.view', 'finance.advance.request'], a.id);
     type Actor = typeof ben;
@@ -180,6 +180,19 @@ test('ACC10 supplier deposits are confirmed, paid, deducted and refunded without
     await assert.rejects(db.supplierAdvance.update({ where: { id: two.id }, data: { version: two.version + 1, refundedAmount: '16.00' } }), /SUPPLIER_ADVANCE_INCOMPLETE/);
     await assert.rejects(db.supplierAdvance.update({ where: { id: two.id }, data: { version: two.version + 1, amount: '1.00' } }), /SUPPLIER_ADVANCE_TRANSITION_INVALID/);
     await assert.rejects(db.supplierAdvanceEvent.deleteMany({ where: { advanceId: two.id } }), /SUPPLIER_ADVANCE_HISTORY_IMMUTABLE/);
+    // A deposit paid after a bill payment was sent for approval still has to be deducted first.
+    const b5 = await bill('100.00'), full = await settle(b5, '100.00');
+    await payments.submit({ auth: porn.auth }, full.id, paymentFlow, randomUUID());
+    let late = await paid(await requested('20.00'));
+    await assert.rejects(payments.approve({ auth: nancy.auth }, full.id, randomUUID(), 'Synthetic'), refused('PAYMENT_DEPOSIT_NOT_DEDUCTED'));
+    assert.equal((await db.payment.findUniqueOrThrow({ where: { id: full.id } })).state, 'SUBMITTED');
+    await payments.reject({ auth: nancy.auth }, full.id, randomUUID(), 'Deduct the deposit first');
+    late = await step(await current(late), 'apply', porn, { invoiceId: b5 });
+    const rest = await settle(b5, '80.00');
+    await payments.submit({ auth: porn.auth }, rest.id, paymentFlow, randomUUID());
+    await payments.approve({ auth: nancy.auth }, rest.id, randomUUID(), 'Synthetic');
+    assert.deepEqual([Number(late.deductedAmount), await owed(b5)], [20, '0.00']);
+
     await call('projects/' + a.id + '/advances', outsider, undefined, 403);
     assert.equal((await call('projects/' + a.id + '/advances', jai)).bills.length, 0);
     assert.equal(await othersHolding(), heldBefore);

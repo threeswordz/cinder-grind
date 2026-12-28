@@ -1103,6 +1103,8 @@ export class PaymentService {
             });
             await assertPaymentTiming(approvalTx, locked, comment);
             await this.assertAllAllocationsValid(approvalTx, locked);
+            // A deposit can be paid after this Payment was sent for approval.
+            await this.assertDepositDeducted(approvalTx, locked, 'Reject this payment, deduct the deposit in Supplier Deposits, then raise a payment for the rest.');
             const decision = await this.retainedDecisionEvidence(
               approvalTx,
               current.approvalInstanceId!,
@@ -1302,8 +1304,18 @@ export class PaymentService {
       detail: 'This payment is an agreed instalment. Its amount and bill are fixed by the approved plan.' });
   }
 
+  // Owner rule ACC03.3: a bill on hold is not paid. Call while holding the Payment row lock.
+  async assertNoInvoiceHeld(tx: Prisma.TransactionClient, companyId: string, paymentId: string) {
+    const bills = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id::text AS id FROM supplier_invoices WHERE company_id=${companyId}::uuid
+        AND id IN (SELECT supplier_invoice_id FROM supplier_payment_allocations WHERE payment_id=${paymentId}::uuid)
+      ORDER BY id FOR UPDATE`;
+    for (const bill of bills) await assertInvoiceNotHeld(tx, companyId, bill.id);
+  }
+
   // Owner rule ACC10: this kind of deposit is deducted on the first settlement.
-  private async assertDepositDeducted(tx: Prisma.TransactionClient, payment: { id: string; companyId: string; projectId: string; supplierId: string | null }) {
+  private async assertDepositDeducted(tx: Prisma.TransactionClient, payment: { id: string; companyId: string; projectId: string; supplierId: string | null },
+    remedy = 'Deduct it in Supplier Deposits, then pay the rest.') {
     if (!payment.supplierId) return;
     const due = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT a.id FROM supplier_advances a JOIN payments p ON p.id=a.payment_id AND p.state='APPROVED'
@@ -1314,7 +1326,7 @@ export class PaymentService {
           WHERE i.supplier_invoice_id=n.supplier_invoice_id AND l.purchase_order_id=a.purchase_order_id)))
       LIMIT 1`;
     if (due.length) throw new ConflictException({ code: 'PAYMENT_DEPOSIT_NOT_DEDUCTED',
-      detail: 'This supplier still holds a deposit that must be deducted first. Deduct it in Supplier Deposits, then pay the rest.' });
+      detail: 'This supplier still holds a deposit that must be deducted first. ' + remedy });
   }
 
   // Owner rule ACC11.2: while an approved plan is live, its bill is paid by its agreed instalments.

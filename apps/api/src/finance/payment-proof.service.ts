@@ -46,6 +46,8 @@ export class PaymentProofService {
       if (proof.version !== input.expectedVersion || !rule.from.includes(proof.state)) conflict('PAYMENT_PROOF_STALE', 'This payment has changed. Reload and review it.');
       if (payment.state !== 'APPROVED' || payment.paymentDirection !== 'OUTBOUND') conflict('PAYMENT_PROOF_SOURCE_INVALID', 'Only an approved outgoing payment can be recorded as paid.');
       if (payment.cheques.length) conflict('PAYMENT_LIVE_CHEQUE_EXISTS', 'This payment has an active or cleared cheque. Record its progress on the cheque.');
+      // Confirming or failing records money already sent, so a later hold does not stop it.
+      if (action === 'SEND' || action === 'CASH') await this.payments.assertNoInvoiceHeld(tx, auth.companyId, paymentId);
       if (action === 'CONFIRM' && input.date! < String(proof.steps.at(-1)!.saved.date)) invalid('date', 'Cannot be before the transfer date.');
       const evidence = await this.evidence(tx, auth.companyId, paymentId, input.evidence);
       await this.audit.record({ ...context, auth, entityType: PAYMENT_PROOF_ENTITY, entityId: paymentId, action, newValues: { projectId: payment.projectId, version: proof.version + 1, state: rule.to, previousEventId: proof.steps.at(-1)?.id ?? null,

@@ -106,6 +106,7 @@ export class PaymentChequeService {
         return conflict('PAYMENT_CHEQUE_SOURCE_INVALID', 'Only an approved outgoing payment can have a cheque.');
       }
       await assertPaymentNotSent(tx, auth.companyId, paymentId);
+      await this.payments.assertNoInvoiceHeld(tx, auth.companyId, paymentId);
       if (payment.cheques.length) return conflict('PAYMENT_CHEQUE_EXISTS', 'This payment already has an active cheque.');
       if (input.replacesChequeId) {
         const old = await this.find(tx, auth, input.replacesChequeId);
@@ -139,6 +140,8 @@ export class PaymentChequeService {
       if (action === 'CLEAR' && (input.date! < current.chequeDate || input.date! < current.deliveredOn!)) {
         chequeInvalid('date', 'Clearance cannot be before the cheque date or delivery date.');
       }
+      // Clearance, return and cancellation record what already happened, so a hold does not stop them.
+      if (action === 'SIGN' || action === 'DELIVER') await this.payments.assertNoInvoiceHeld(tx, auth.companyId, current.paymentId);
       const evidence = await this.evidence(tx, auth, current.paymentId, input);
       const row = await tx.paymentCheque.update({ where: { id }, data: { state: rule.to, version: { increment: 1 },
         ...(action === 'DELIVER' ? { recipientName: input.recipientName, deliveredOn: input.date } : {}),

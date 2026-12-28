@@ -87,6 +87,8 @@ export class SupplierInvoiceHoldService {
         if (now.some((row, index) => row.checksum !== latest!.evidence[index]!.checksum)) invalid('evidence', 'A correction document has changed. Return the correction instead.');
       }
       const evidence = await projectEvidence(tx, auth.companyId, invoice.projectId, input.evidence);
+      // Changes no value. A payment step already waiting for this row then conflicts instead of missing the new hold.
+      if (action === 'HOLD') await tx.$executeRaw`UPDATE supplier_invoices SET updated_at=updated_at WHERE id=${invoiceId}::uuid AND company_id=${auth.companyId}::uuid`;
       await this.audit.record({ ...context, auth, entityType: INVOICE_HOLD_ENTITY, entityId: invoiceId, action, newValues: {
         projectId: invoice.projectId, version: hold.version + 1, state: rule.to, previousEventId: latest?.id ?? null, note: input.note, differences: input.differences, evidence,
         requestKey: input.requestKey, bodyDigest, invoiceState: invoice.state, invoiceTotal: invoice.totalAmount.toFixed(2), lines: comparison(invoice.items) } }, tx);
