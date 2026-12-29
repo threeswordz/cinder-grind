@@ -1,5 +1,5 @@
-// Exact additive finance, payroll and leave layer (#469): twenty forward
-// migrations, 46 new tables, no change to an existing column and no role grant.
+// Exact additive finance, payroll and leave layer (#469): twenty-one forward
+// migrations, 48 new tables, no change to an existing column and no role grant.
 // Source and historical proof only; it authorizes no access or Production use.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -7,7 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync,readdirSync} from 'node:fs';
 export const businessPredecessor='7d806a2c7cf94810f0e588fcac601680cdff7a39';
 export const businessPriorSchemaBlob='d92338bb0ed25f522799d782836b59947faa6e77';
-export const businessSchemaBlob='2c945b3c6fa7faa8044de264ccf69107bd54036d';
+export const businessSchemaBlob='75ab1b575a8926dfa3199afa783b663e78ce5bef';
 export const businessMigrationPins=Object.freeze({
  '20261226010000_payment_cheque_lifecycle':'be0e18491896a1f22fc0391a162b5858981e43fa',
  '20261226020000_petty_cash_funds':'19474c47b2558d920ba8a5e447e4e10c2b925e72',
@@ -29,6 +29,7 @@ export const businessMigrationPins=Object.freeze({
  '20261227050000_company_borrowing':'fc086d9fa3b5930d23f8726ce9ff0eba4813a9fd',
  '20261229010000_bank_reconciliation_integrity':'b0d27fd93522100cc9b55a15dd05933e1f7b3de7',
  '20261229020000_hr_review_corrections':'765553d7debb5bd6466853d1dd8358f733e61120',
+ '20261229140000_policy_review_corrections':'3933b4a1657adff0a87aa2f846e7801371a87251',
 });
 export const businessModels=Object.freeze([
  'PaymentCheque','PaymentChequeEvent','EmployeeReimbursement','EmployeeReimbursementEvent','PaymentPlan','PaymentPlanInstalment',
@@ -37,11 +38,12 @@ export const businessModels=Object.freeze([
  'PettyCashRequest','PettyCashEvent','PettyCashFile','HrPayProfile','HrPayrollSetting','HrPayrollRun',
  'HrPayrollLine','HrPayrollPayment','HrPayrollEvent','LedgerEntryRule','LedgerEntryBatch','LedgerEntry','LedgerBookRequest','HrDeadline','HrDeparture','HrDepartureCheck','HrDepartureDecision','HrCorrectionRequest','OtherIncome','OtherIncomeEvent','BankStatementIncome',
  'CompanyBorrowing','BorrowingReceipt','BorrowingEvent','BorrowingFile','BankStatementBorrowing',
+ 'HrPayrollPaymentReversal','MaterialRequestReceiptBehalf',
 ]);
 export const businessTables=Object.freeze([
  'bank_late_items','bank_late_payments','bank_reconciliation_events','bank_reconciliations','bank_statement_borrowings','bank_statement_cash','bank_statement_claims','bank_statement_incomes','bank_statement_lines','bank_statement_matches',
  'bank_statement_reimbursements','bank_statement_salaries','borrowing_events','borrowing_files','borrowing_receipts','company_borrowings','employee_reimbursement_events','employee_reimbursements','hr_correction_requests','hr_deadlines','hr_departure_checks','hr_departure_decisions','hr_departures','hr_pay_profiles','hr_payroll_events',
- 'hr_payroll_lines','hr_payroll_payments','hr_payroll_runs','hr_payroll_settings','ledger_book_requests','ledger_entries','ledger_entry_batches','ledger_entry_rules','other_income_events','other_incomes','payment_cheque_events','payment_cheques',
+ 'hr_payroll_lines','hr_payroll_payment_reversals','hr_payroll_payments','hr_payroll_runs','hr_payroll_settings','ledger_book_requests','ledger_entries','ledger_entry_batches','ledger_entry_rules','material_request_receipt_behalves','other_income_events','other_incomes','payment_cheque_events','payment_cheques',
  'payment_plan_events','payment_plan_instalments','payment_plans','petty_cash_events','petty_cash_files','petty_cash_funds',
  'petty_cash_requests','supplier_advance_events','supplier_advances',
 ]);
@@ -64,7 +66,7 @@ export const businessTriggers=Object.freeze({
  bank_statement_reimbursements:['bank_statement_reimbursement_claim','bank_statement_reimbursement_guard','bank_statement_reimbursement_no_truncate'],
  bank_statement_salaries:['bank_statement_salary_claim','bank_statement_salary_guard','bank_statement_salary_no_truncate'],
  document_links:['aa_private_file_link_guard'],
- employee_reimbursement_events:['employee_reimbursement_event_immutable','employee_reimbursement_event_no_truncate'],
+ employee_reimbursement_events:['employee_reimbursement_event_immutable','employee_reimbursement_event_no_truncate','employee_reimbursement_payer_guard'],
  employee_reimbursements:['employee_reimbursement_commit_guard','employee_reimbursement_guard','employee_reimbursement_no_truncate'],
  gl_accounts:['ledger_book_account_guard'],
  gl_journals:['ledger_book_journal_guard','ledger_book_opening_commit_guard','ledger_entry_journal_commit_guard','ledger_entry_journal_guard'],
@@ -76,11 +78,12 @@ export const businessTriggers=Object.freeze({
  hr_departure_checks:['hr_departure_check_guard','hr_departure_check_no_truncate'],
  hr_departure_decisions:['hr_departure_decision_guard','hr_departure_decision_no_truncate'],
  hr_departures:['hr_departure_decision_record','hr_departure_guard','hr_departure_no_truncate'],
- hr_pay_profiles:['hr_pay_profile_guard','hr_payroll_no_delete','hr_payroll_no_truncate'],
+ hr_pay_profiles:['hr_pay_profile_guard','hr_pay_profile_people_guard','hr_payroll_no_delete','hr_payroll_no_truncate'],
  hr_payroll_events:['hr_payroll_immutable','hr_payroll_no_truncate'],
  hr_payroll_lines:['hr_payroll_commit_guard','hr_payroll_immutable','hr_payroll_line_guard','hr_payroll_no_truncate'],
+ hr_payroll_payment_reversals:['hr_payroll_commit_guard','hr_payroll_no_truncate','hr_payroll_reversal_guard'],
  hr_payroll_payments:['hr_payroll_commit_guard','hr_payroll_immutable','hr_payroll_no_truncate','hr_payroll_payment_guard','hr_payroll_transfer_guard'],
- hr_payroll_runs:['hr_payroll_approval_lock','hr_payroll_commit_guard','hr_payroll_no_delete','hr_payroll_no_truncate','hr_payroll_run_guard'],
+ hr_payroll_runs:['hr_payroll_approval_lock','hr_payroll_cancel_guard','hr_payroll_commit_guard','hr_payroll_no_delete','hr_payroll_no_truncate','hr_payroll_run_guard'],
  hr_payroll_settings:['hr_payroll_no_delete','hr_payroll_no_truncate','hr_payroll_setting_guard'],
  ledger_book_requests:['ledger_book_request_commit_guard','ledger_book_request_guard','ledger_book_request_no_truncate'],
  ledger_entries:['ledger_entry_guard','ledger_entry_no_truncate'],
@@ -91,8 +94,10 @@ export const businessTriggers=Object.freeze({
  payment_plan_events:['payment_plan_event_immutable','payment_plan_event_no_truncate'],
  payment_plan_instalments:['payment_plan_instalment_commit_guard','payment_plan_instalment_guard','payment_plan_instalment_no_truncate'],
  payment_plans:['payment_plan_commit_guard','payment_plan_guard','payment_plan_no_truncate'],
+ material_request_receipt_behalves:['material_request_behalf_guard','material_request_behalf_no_truncate'],
  other_income_events:['other_income_event_immutable','other_income_event_no_truncate'],
  other_incomes:['other_income_commit_guard','other_income_guard','other_income_no_truncate'],
+ subcontract_certifications:['subcontract_certification_plan_guard'],
  payments:['ledger_entry_payment_guard','payment_live_cheque_guard','payment_plan_payment_guard','supplier_advance_payment_guard'],
  petty_cash_events:['petty_cash_event_commit_guard','petty_cash_event_immutable','petty_cash_event_no_truncate'],
  petty_cash_files:['aa_petty_cash_file_lock','petty_cash_file_guard','petty_cash_file_no_truncate'],
@@ -120,7 +125,7 @@ export function stripBusinessSchema(schema){
  for(const line of text.split('\n')){at=lines.indexOf(line,at)+1;assert.ok(at>0,'Business functions may only add schema lines');}
  return {text,present:true};
 }
-// All twenty exact files or none; a partial, duplicate or edited layer is refused.
+// All twenty-one exact files or none; a partial, duplicate or edited layer is refused.
 export function verifyBusinessMigrationSource(migrationNames,read=readFileSync){
  const present=migrationNames.filter(name=>Object.hasOwn(businessMigrationPins,name));
  if(!present.length)return false;
@@ -145,7 +150,7 @@ export function businessCatalog(read=readFileSync){
  assert.equal(verifyBusinessMigrationSource(names,read),true);
  const row=/\(gen_random_uuid\(\),\s*'([a-z_.]+)',\s*'([A-Z]+)',\s*'((?:[^']|'')+)'\s*\)/g;
  const rows=names.flatMap(name=>[...String(read(pathOf(name))).matchAll(row)]).map(([,permission_code,module_code,text])=>({permission_code,module_code,description:text.replaceAll("''","'")})).sort(byCode);
- assert.equal(rows.length,52,'Every new permission definition must be read');
+ assert.equal(rows.length,53,'Every new permission definition must be read');
  return rows;
 }
 const guards=Object.entries(businessTriggers).flatMap(([table,list])=>list.map(name=>table+'.'+name)).sort();

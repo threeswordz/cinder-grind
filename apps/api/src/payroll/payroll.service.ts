@@ -36,6 +36,9 @@ const missing = (): never => { throw new NotFoundException({ code: 'PAYROLL_NOT_
 const day = (date: Date) => date.toISOString().slice(0, 10), masked = (value: string) => value.length > 4 ? '•'.repeat(value.length - 4) + value.slice(-4) : '••••';
 const latest = <T extends { employeeId: string; version: number }>(rows: readonly T[]) => { const map = new Map<string, T>(); for (const row of rows) if ((map.get(row.employeeId)?.version ?? 0) < row.version) map.set(row.employeeId, row); return map; };
 
+/** An approved reversal stops a transfer counting; the recorded payment itself never changes. */
+const stands = (payment: { reversals: readonly { state: string }[] }) => payment.reversals.every(row => row.state !== 'APPROVED');
+
 @Injectable()
 export class PayrollService {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly crypto: HrPrivateCrypto) {}
@@ -101,14 +104,15 @@ export class PayrollService {
       select: { id: true, companyCode: true, companyName: true }, orderBy: { companyCode: 'asc' } }) : missing());
   }
   async overview(auth: Auth, companyId: string) {
-    return this.within(auth, companyId, [], async tx => {
+    return this.within(auth, companyId, [], async (tx, live) => {
       const profiles = await tx.hrPayProfile.findMany({ where: { companyId }, include: { maker: person, approvedBy: person, acknowledgedBy: person }, orderBy: { version: 'desc' } });
+      const mine = (await tx.user.findUnique({ where: { id: live.userId }, select: { employeeId: true } }))?.employeeId;
       // Rates are needed by everyone employed now or later, everyone in a period still open, and anyone with rates waiting.
       const open = await tx.hrPayrollRun.findFirst({ where: { companyId, state: { in: ['DRAFT', 'REVIEWED'] } }, orderBy: { periodStart: 'asc' } }), today = new Date(day(new Date(Date.now() + 7 * 3_600_000)));
       const people = await this.people(tx, companyId, open && open.periodStart < today ? open.periodStart : today, new Date('9999-12-31'), new Set(profiles.filter(row => ['SUBMITTED', 'APPROVED'].includes(row.state)).map(row => row.employeeId)));
       return { runs: await tx.hrPayrollRun.findMany({ where: { companyId }, orderBy: { periodStart: 'desc' }, take: 60 }),
         settings: await tx.hrPayrollSetting.findMany({ where: { companyId }, orderBy: { version: 'desc' }, take: 20, include: { maker: person, approvedBy: person } }),
-        employees: people.map(p => ({ ...p, profiles: profiles.filter(row => row.employeeId === p.id).slice(0, 5).map(({ ciphertext, ...row }) => ({ ...row, rates: this.rates({ ...row, ciphertext }) })) })) };
+        employees: people.map(p => ({ ...p, own: p.id === mine, profiles: profiles.filter(row => row.employeeId === p.id).slice(0, 5).map(({ ciphertext, ...row }) => ({ ...row, rates: this.rates({ ...row, ciphertext }) })) })) };
     });
   }
 
@@ -123,7 +127,11 @@ export class PayrollService {
       return tx.hrPayProfile.create({ data: { id, companyId, employeeId, version, effectiveFrom: input.effectiveFrom, makerUserId: auth.userId, ciphertext: this.seal(input.rates, { companyId, employeeId, category: 'pay-profile', recordId: id, version }) } });
     });
   }
-  // Koh records, Ben approves, Nancy acknowledges before use (HR source 10.1).
+  private async concerns(tx: Tx, userId: string | null, employeeId: string) {
+    return userId !== null && await tx.user.count({ where: { id: userId, employeeId } }) > 0;
+  }
+  // Koh records, Ben approves, Nancy acknowledges before use (HR source 10.1). Owner decision D6: the
+  // two decisions are two people, and neither is the person whose pay it is.
   async decideRates(context: Context, companyId: string, id: string, raw: unknown) {
     const input = decisionInput(raw), acknowledge = input.decision === 'ACKNOWLEDGE';
     return this.write(context, companyId, [], 'PAY_RATES_DECISION', input.requestId, { id, input }, async (tx, auth) => {
@@ -131,6 +139,9 @@ export class PayrollService {
       if (!auth.permissions.includes(waiting ? 'hr.payroll.approve' : 'hr.payroll.rates')) missing();
       if (!['SUBMITTED', 'APPROVED'].includes(row.state) || input.decision !== 'REJECT' && acknowledge !== waiting) conflict('PAY_RATES_STALE', 'These rates do not take this step. Reload and review them.');
       if (row.makerUserId === auth.userId) throw new ForbiddenException({ code: 'PAY_RATES_SELF_APPROVAL', detail: 'Someone else must approve these rates.' });
+      if (await this.concerns(tx, auth.userId, row.employeeId)) throw new ForbiddenException({ code: 'PAY_RATES_OWN_PAY', detail: 'Someone else must decide your own pay rates.' });
+      if (acknowledge && row.approvedByUserId === auth.userId) throw new ForbiddenException({ code: 'PAY_RATES_SAME_PERSON', detail: 'Someone other than the approver must acknowledge these rates.' });
+      if (acknowledge && await this.concerns(tx, row.approvedByUserId, row.employeeId)) conflict('PAY_RATES_OWN_PAY', 'The person whose pay this is approved these rates. Reject them and record them again.');
       return tx.hrPayProfile.update({ where: { id }, data: input.decision === 'REJECT' ? { state: 'REJECTED', closeReason: input.reason } : acknowledge ? { state: 'ACKNOWLEDGED', acknowledgedByUserId: auth.userId } : { state: 'APPROVED', approvedByUserId: auth.userId } });
     });
   }
@@ -169,18 +180,19 @@ export class PayrollService {
     return tx.hrPayrollRun.count({ where: { companyId, periodStart: { gt: start }, state: { in: ['APPROVED', 'PAID'] } } });
   }
   private async run(tx: Tx, companyId: string, id: string) {
-    return await tx.hrPayrollRun.findFirst({ where: { id, companyId }, include: { lines: true, payments: true, events: { orderBy: { version: 'asc' }, include: { actor: person } } } }) ?? missing();
+    return await tx.hrPayrollRun.findFirst({ where: { id, companyId }, include: { lines: true, events: { orderBy: { version: 'asc' }, include: { actor: person } },
+      payments: { orderBy: [{ version: 'asc' }], include: { reversals: { orderBy: { runVersion: 'asc' }, include: { requestedBy: person, decidedBy: person } } } } } }) ?? missing();
   }
   /** Everything one calculation depends on, read once for the whole Company. */
   private async sources(tx: Tx, run: { id: string; companyId: string; periodStart: Date; periodEnd: Date; lines: readonly { employeeId: string }[] }) {
     const { companyId } = run;
     const profiles = await tx.hrPayProfile.findMany({ where: { companyId, state: 'ACKNOWLEDGED', effectiveFrom: { lte: run.periodEnd } }, orderBy: [{ effectiveFrom: 'desc' }, { version: 'desc' }] });
     const settings = await tx.hrPayrollSetting.findMany({ where: { companyId, state: 'APPROVED', effectiveFrom: { lte: run.periodStart } }, orderBy: [{ effectiveFrom: 'desc' }, { version: 'desc' }] });
-    const earlier = await tx.hrPayrollRun.findMany({ where: { companyId, state: { in: ['APPROVED', 'PAID'] }, periodStart: { lt: run.periodStart } }, include: { lines: true, payments: true }, orderBy: { periodStart: 'asc' } });
+    const earlier = await tx.hrPayrollRun.findMany({ where: { companyId, state: { in: ['APPROVED', 'PAID'] }, periodStart: { lt: run.periodStart } }, include: { lines: true, payments: { include: { reversals: { select: { state: true } } } } }, orderBy: { periodStart: 'asc' } });
     const past = new Map<string, Map<string, Past>>();
     for (const [at, old] of earlier.entries()) for (const row of latest(old.lines).values()) {
       const { result, pins, input: { corrections = [], ...input } } = this.line(row), periods = past.get(row.employeeId) ?? new Map<string, Past>();
-      const settled = settlement(result.net, old.payments.filter(p => p.employeeId === row.employeeId).map(p => this.payment(p).amount));
+      const settled = settlement(result.net, old.payments.filter(p => p.employeeId === row.employeeId && stands(p)).map(p => this.payment(p).amount));
       // While nobody was paid and no later period is approved, the period itself is returned and corrected, not adjusted here.
       const paid = settled.state === 'PAID' && (old.payments.length > 0 || at < earlier.length - 1);
       periods.set(day(old.periodStart), { lineId: row.id, periodStart: day(old.periodStart), periodEnd: day(old.periodEnd), paid, settled, left: pins.left === true, pins, input, figures: figures(result) });
@@ -193,7 +205,7 @@ export class PayrollService {
     // The exact employment revisions the earlier periods were approved on, not today's employment.
     const employment = new Map((await tx.hrEmploymentRevision.findMany({ where: { companyId, id: { in: [...new Set([...past.values()].flatMap(rows => [...rows.values()].map(row => row.pins.employmentRevisionId)))] } }, select: { id: true, payBasis: true, startDate: true, endDate: true } }))
       .map((row): [string, Terms] => [row.id, { basis: row.payBasis as Person['basis'], from: day(row.startDate), through: row.endDate && day(row.endDate) }]));
-    const first = new Date(Date.UTC(run.periodStart.getUTCFullYear(), run.periodStart.getUTCMonth(), 1)), firstRun = run.periodStart > first ? await tx.hrPayrollRun.findUnique({ where: { companyId_periodStart: { companyId, periodStart: first } } }) : null;
+    const first = new Date(Date.UTC(run.periodStart.getUTCFullYear(), run.periodStart.getUTCMonth(), 1)), firstRun = run.periodStart > first ? await tx.hrPayrollRun.findFirst({ where: { companyId, periodStart: first, state: { not: 'CANCELLED' } } }) : null;
     // Submitted attendance only; it is a starting figure that HR confirms.
     const batches = await tx.hrAttendanceBatch.findMany({ where: { companyId, periodStart: run.periodStart }, include: { revisions: { orderBy: { version: 'desc' }, take: 1, include: { lines: true } } } });
     const times = new Map<string, Map<string, ClockTime[]>>();
@@ -263,14 +275,14 @@ export class PayrollService {
     const run = await this.run(tx, companyId, id), sources = await this.sources(tx, run), lines = latest(run.lines), people = new Map([...sources.people, ...sources.left].map(p => [p.id, p]));
     const names = new Map((await tx.employee.findMany({ where: { companyId, id: { in: [...lines.keys()] } }, select: { id: true, employeeCode: true, employeeName: true, jobTitle: true } })).map(e => [e.id, e]));
     // A payroll waiting for approval is checked against the current records too, so the approver sees what changed after the review.
-    const unapproved = ['DRAFT', 'REVIEWED'].includes(run.state), ids = new Set([...unapproved ? sources.people.map(p => p.id) : [], ...lines.keys()]);
+    const unapproved = ['DRAFT', 'REVIEWED'].includes(run.state), cancelled = run.state === 'CANCELLED', ids = new Set([...unapproved ? sources.people.map(p => p.id) : [], ...lines.keys()]);
     const describe = (employeeId: string) => {
       const row = lines.get(employeeId), who = people.get(employeeId), data = row && this.line(row), fresh = unapproved && who ? this.calculate(run, sources, who, data?.input ?? emptyInput) : null;
-      const attendanceMinutes = sources.attendance(employeeId), approved = sources.approved(employeeId), paid = run.payments.filter(p => p.employeeId === employeeId).map(p => ({ paidOn: day(p.paidOn), ...this.payment(p) }));
+      const attendanceMinutes = sources.attendance(employeeId), approved = sources.approved(employeeId), paid = run.payments.filter(p => p.employeeId === employeeId).map(p => ({ id: p.id, paidOn: day(p.paidOn), ...this.payment(p), reversal: this.reversalOf(p) }));
       const problems = !unapproved ? [] : !who ? ['NOT_EMPLOYED'] : !fresh ? ['RATES_NOT_APPROVED'] : !data ? ['NOT_PREPARED'] : [...JSON.stringify([data.result, data.pins]) === JSON.stringify([fresh.result, fresh.pins]) ? [] : ['OUT_OF_DATE'], ...data.result.problems,
         ...who.left ? [] : data.input.workedMinutes !== null && data.input.workedMinutes !== attendanceMinutes && !data.input.timeNote ? ['TIME_NOTE_MISSING'] : [], ...!who.left && !data.input.timeNote && approvedTimeDiffers(approved, data.input) ? ['APPROVED_TIME_DIFFERS'] : []];
-      const settled = settlement(data?.result.net ?? '0', paid.map(p => p.amount));
-      return { ...(who ?? names.get(employeeId)!), left: unapproved && who ? who.left === true : data?.pins.left === true, employeeId, lineId: row?.id ?? null, lineVersion: row?.version ?? 0, input: data?.input ?? null, result: data?.result ?? null, attendanceMinutes, approvedTime: approved, problems, payments: paid, paidTotal: settled.paid, outstanding: settled.outstanding, paymentState: unapproved ? null : settled.state,
+      const settled = settlement(cancelled ? '0' : data?.result.net ?? '0', paid.filter(p => p.reversal?.state !== 'APPROVED').map(p => p.amount));
+      return { ...(who ?? names.get(employeeId)!), left: unapproved && who ? who.left === true : data?.pins.left === true, employeeId, lineId: row?.id ?? null, lineVersion: row?.version ?? 0, input: data?.input ?? null, result: data?.result ?? null, attendanceMinutes, approvedTime: approved, problems, payments: paid, paidTotal: settled.paid, outstanding: settled.outstanding, paymentState: unapproved || cancelled ? null : settled.state,
         correctable: run.state === 'DRAFT' ? [...sources.past.get(employeeId)?.values() ?? []].filter(p => p.paid && !p.left).slice(-24).reverse().map(p => {
           const then = sources.employment.get(p.pins.employmentRevisionId), now = then && this.applicable(sources, employeeId, p.periodStart, then.from);
           // Rates or settings approved later also cover this period, so it may have been paid too little or too much.
@@ -297,6 +309,11 @@ export class PayrollService {
       const run = await this.run(tx, companyId, id), version = run.version + 1;
       if (run.version !== input.expectedVersion || !(rule.from as readonly string[]).includes(run.state)) conflict('PAYROLL_STALE', 'This payroll has changed or does not take this step. Reload and review it.');
       let state: string = rule.to, lineIds: string[] | null = null;
+      // Reversal steps keep the payroll where it is until one is approved.
+      if (action === 'REVERSE' || action === 'REVERSAL_REJECT') state = run.state;
+      if (action === 'CANCEL' && run.events.some(e => e.action === 'APPROVE')) conflict('PAYROLL_CANCEL_APPROVED', 'This payroll was approved once, so it cannot be cancelled. Correct it and approve it again.');
+      if (action === 'REVERSE') await this.requestReversal(tx, auth, run, version, input.reversal!);
+      if (action === 'REVERSAL_APPROVE' || action === 'REVERSAL_REJECT') await this.decideReversal(tx, auth, run, version, action === 'REVERSAL_APPROVE', input.decision!);
       if (action === 'SAVE') await this.save(tx, run, version, input.lines);
       if (action === 'REVIEW') {
         const seen = await this.view(tx, companyId, id), stuck = seen.employees.filter(e => e.problems.length);
@@ -338,6 +355,39 @@ export class PayrollService {
         ...(input.substitution ? { substituteFrom: input.substitution.from, substituteThrough: input.substitution.through } : {}) } });
       return next;
     });
+  }
+  private reversalOf(p: Awaited<ReturnType<PayrollService['run']>>['payments'][number]) {
+    const row = p.reversals.at(-1);
+    if (!row) return null;
+    const binding = { companyId: p.companyId, employeeId: p.employeeId, category: 'payroll-payment' as const, recordId: row.id, version: 1 };
+    const asked = this.open<{ reason: string; evidenceReference: string }>(row.ciphertext, binding);
+    return { id: row.id, state: row.state, evidenceDate: day(row.evidenceDate), ...asked, requestedBy: row.requestedBy, requestedAt: row.requestedAt, decidedBy: row.decidedBy, decidedAt: row.decidedAt,
+      note: row.decisionCiphertext ? this.open<{ note: string }>(row.decisionCiphertext, { ...binding, version: 2 }).note : null };
+  }
+  // A transfer already on an accounting sheet stays: no rule for undoing it has been approved.
+  private async outsideLedger(tx: Tx, companyId: string, transferId: string) {
+    if (await tx.ledgerEntry.count({ where: { companyId, kind: 'SALARY_PAID', sourceId: transferId, live: true } }))
+      conflict('PAYROLL_REVERSAL_IN_LEDGER', 'This transfer is already on an accounting sheet. Return the sheet first; a posted transfer needs the accountant.');
+  }
+  private async requestReversal(tx: Tx, auth: Auth, run: Awaited<ReturnType<PayrollService['run']>>, runVersion: number, asked: NonNullable<ReturnType<typeof runCommand>['reversal']>) {
+    const payment = run.payments.find(p => p.id === asked.paymentId) ?? missing();
+    if (await this.concerns(tx, auth.userId, payment.employeeId)) throw new ForbiddenException({ code: 'PAYROLL_REVERSAL_OWN_PAY', detail: 'Someone else must reverse a transfer of your own pay.' });
+    if (payment.reversals.some(row => row.state !== 'REJECTED')) conflict('PAYROLL_REVERSAL_EXISTS', 'This transfer already has a reversal waiting or approved.');
+    if (asked.evidenceDate < payment.paidOn || day(asked.evidenceDate) > day(new Date(Date.now() + 7 * 3_600_000))) conflict('PAYROLL_REVERSAL_DATE', 'The evidence cannot be dated before the transfer or in the future.');
+    await this.outsideLedger(tx, run.companyId, payment.transferId);
+    const id = randomUUID(), binding = { companyId: run.companyId, employeeId: payment.employeeId, category: 'payroll-payment' as const, recordId: id, version: 1 };
+    await tx.hrPayrollPaymentReversal.create({ data: { id, companyId: run.companyId, runId: run.id, paymentId: payment.id, evidenceDate: asked.evidenceDate, requestedByUserId: auth.userId, runVersion,
+      ciphertext: this.seal({ reason: asked.reason, evidenceReference: asked.evidenceReference }, binding) } });
+  }
+  private async decideReversal(tx: Tx, auth: Auth, run: Awaited<ReturnType<PayrollService['run']>>, runVersion: number, approve: boolean, given: NonNullable<ReturnType<typeof runCommand>['decision']>) {
+    const payment = run.payments.find(p => p.reversals.some(row => row.id === given.reversalId)) ?? missing(), row = payment.reversals.find(r => r.id === given.reversalId)!;
+    if (row.state !== 'REQUESTED') conflict('PAYROLL_STALE', 'This reversal has already been decided. Reload and review it.');
+    if (await this.concerns(tx, auth.userId, payment.employeeId)) throw new ForbiddenException({ code: 'PAYROLL_REVERSAL_OWN_PAY', detail: 'Someone else must decide a reversal of your own pay.' });
+    if (row.requestedByUserId === auth.userId || run.events.some(e => e.version === payment.runVersion && e.actorUserId === auth.userId))
+      throw new ForbiddenException({ code: 'PAYROLL_REVERSAL_SELF_APPROVAL', detail: 'Someone who neither asked for this reversal nor recorded the transfer must decide it.' });
+    if (approve) await this.outsideLedger(tx, run.companyId, payment.transferId);
+    await tx.hrPayrollPaymentReversal.update({ where: { id: row.id }, data: { state: approve ? 'APPROVED' : 'REJECTED', decidedByUserId: auth.userId, decidedRunVersion: runVersion, decidedAt: new Date(),
+      ...(given.note === null ? {} : { decisionCiphertext: this.seal({ note: given.note }, { companyId: run.companyId, employeeId: payment.employeeId, category: 'payroll-payment', recordId: row.id, version: 2 }) }) } });
   }
   private async save(tx: Tx, run: Awaited<ReturnType<PayrollService['run']>>, runVersion: number, given: readonly { employeeId: string; input: PayInput }[]) {
     const sources = await this.sources(tx, run), old = latest(run.lines), data: Prisma.HrPayrollLineCreateManyInput[] = [];

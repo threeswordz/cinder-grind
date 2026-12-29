@@ -39,6 +39,7 @@ export type RequestReceipt = {
     supersedesReceiptId: string | null;
     superseded: boolean;
     reason: string;
+    onBehalf: boolean;
     documentId: string | null;
     evidenceChecksum: string | null;
 };
@@ -50,6 +51,10 @@ export type RequestLink = {
     returnedQuantity: string;
     returnedStockQuantity: string | null;
     currentlyIssued: boolean;
+    departedRecipient: {
+        id: string;
+        employeeName: string;
+    } | null;
     stockEffect: {
         sourceUomId: string;
         sourceQuantity: string;

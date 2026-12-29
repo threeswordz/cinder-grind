@@ -12,7 +12,8 @@ export class PayrollBankTransfers {
   constructor(private readonly crypto: HrPrivateCrypto) {}
 
   async list(tx: Prisma.TransactionClient, companyId: string, through: Date): Promise<SalaryTransfer[]> {
-    const rows = await tx.hrPayrollPayment.findMany({ where: { companyId, paidOn: { lte: through } }, include: { run: { select: { periodStart: true, periodEnd: true } } }, orderBy: { id: 'asc' } });
+    // A transfer with an approved reversal no longer counts towards its bank total.
+    const rows = await tx.hrPayrollPayment.findMany({ where: { companyId, paidOn: { lte: through }, reversals: { none: { state: 'APPROVED' } } }, include: { run: { select: { periodStart: true, periodEnd: true } } }, orderBy: { id: 'asc' } });
     const groups = new Map<string, SalaryTransfer>();
     for (const row of rows) {
       const bytes = this.crypto.open(row.ciphertext, { companyId, employeeId: row.employeeId, category: 'payroll-payment', recordId: row.id, version: row.version });

@@ -254,6 +254,7 @@ model Employee {
   requestedMaterialRequests MaterialRequest[] @relation("MaterialRequestRequester")
   receivedMaterialRequestReceipts MaterialRequestReceipt[] @relation("MaterialRequestRecipient")
   issuedMaterialRequestReceipts MaterialRequestReceipt[] @relation("MaterialRequestIssuer")
+  materialReceiptBehalves MaterialRequestReceiptBehalf[]
   hrEmployment HrEmployment?
   hrPayProfiles HrPayProfile[]
   hrPayrollLines HrPayrollLine[]
@@ -321,6 +322,9 @@ model User {
   madePayrollSettings HrPayrollSetting[] @relation("PayrollSettingMaker")
   approvedPayrollSettings HrPayrollSetting[] @relation("PayrollSettingApprover")
   payrollEvents HrPayrollEvent[] @relation("PayrollActor")
+  payrollReversalRequests HrPayrollPaymentReversal[] @relation("PayrollReversalRequester")
+  payrollReversalDecisions HrPayrollPaymentReversal[] @relation("PayrollReversalDecider")
+  materialReceiptBehalves MaterialRequestReceiptBehalf[]
   preparedBankReconciliations BankReconciliation[] @relation("BankPreparer")
   checkedBankReconciliations BankReconciliation[] @relation("BankChecker")
   bankReconciliationEvents BankReconciliationEvent[] @relation("BankActor")
@@ -4334,8 +4338,9 @@ model HrPayrollRun {
   lines HrPayrollLine[]
   payments HrPayrollPayment[]
   events HrPayrollEvent[]
+  reversals HrPayrollPaymentReversal[]
   @@unique([companyId, id])
-  @@unique([companyId, periodStart])
+  // One payroll per period among those not cancelled; the partial unique index is in SQL.
   @@map("hr_payroll_runs")
 }
 
@@ -4368,9 +4373,35 @@ model HrPayrollPayment {
   run HrPayrollRun @relation(fields: [companyId, runId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   transferId String @default(dbgenerated("gen_random_uuid()")) @map("transfer_id") @db.Uuid
+  reversals HrPayrollPaymentReversal[]
   @@unique([runId, employeeId, version])
   @@index([transferId])
   @@map("hr_payroll_payments")
+}
+
+// A request to reverse one recorded transfer, decided by a second person. One live reversal per payment (partial index in SQL).
+model HrPayrollPaymentReversal {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  runId String @map("run_id") @db.Uuid
+  paymentId String @map("payment_id") @db.Uuid
+  state String @default("REQUESTED") @db.VarChar(10)
+  evidenceDate DateTime @map("evidence_date") @db.Date
+  ciphertext String @db.Text
+  requestedByUserId String @map("requested_by_user_id") @db.Uuid
+  runVersion Int @map("run_version")
+  requestedAt DateTime @default(now()) @map("requested_at") @db.Timestamptz(6)
+  decidedByUserId String? @map("decided_by_user_id") @db.Uuid
+  decidedRunVersion Int? @map("decided_run_version")
+  decidedAt DateTime? @map("decided_at") @db.Timestamptz(6)
+  decisionCiphertext String? @map("decision_ciphertext") @db.Text
+  run HrPayrollRun @relation(fields: [companyId, runId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  payment HrPayrollPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy User @relation("PayrollReversalRequester", fields: [requestedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy User? @relation("PayrollReversalDecider", fields: [decidedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([runId])
+  @@index([paymentId])
+  @@map("hr_payroll_payment_reversals")
 }
 
 model HrPayrollEvent {
@@ -4593,9 +4624,25 @@ model MaterialRequestReceipt {
   recordedBy User @relation(fields: [recordedByUserId], references: [id], onDelete: Restrict)
   supersedes MaterialRequestReceipt? @relation("MaterialRequestReceiptCorrection", fields: [supersedesReceiptId], references: [id], onDelete: Restrict)
   correction MaterialRequestReceipt? @relation("MaterialRequestReceiptCorrection")
+  behalf MaterialRequestReceiptBehalf?
 
   @@index([requestId, issueLinkId, recordedAt])
   @@map("material_request_receipts")
+}
+
+// Marks a receipt the Storekeeper recorded for a recipient who had left (D14).
+model MaterialRequestReceiptBehalf {
+  receiptId String @id @map("receipt_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  recipientEmployeeId String @map("recipient_employee_id") @db.Uuid
+  recordedByUserId String @map("recorded_by_user_id") @db.Uuid
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  receipt MaterialRequestReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recipient Employee @relation(fields: [recipientEmployeeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy User @relation(fields: [recordedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("material_request_receipt_behalves")
 }
 
 model MaterialRequestOperation {

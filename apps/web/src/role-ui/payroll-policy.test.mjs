@@ -16,6 +16,11 @@ test('steps follow the person, the state and who prepared the payroll',()=>{
  assert.deepEqual([runSteps(run('REVIEWED'),nancy).approve,runSteps(run('REVIEWED'),nancy).standIn,runSteps(run('REVIEWED',{events:[{action:'SAVE',actor:{id:'nancy'}}]}),nancy).standIn],[true,false,true]);
  assert.equal(runSteps(run('APPROVED',{employees:[{problems:[],payments:[1]}]}),nancy).giveBack,false);assert.equal(runSteps(run('APPROVED'),user('porn','transfer')).transfer,true);
 });
+test('cancelling is for a payroll never approved, and reversing for recorded transfers',()=>{
+ const koh=user('koh','prepare'),ben=user('ben','approve');
+ assert.deepEqual([runSteps(run('DRAFT'),koh).cancel,runSteps(run('DRAFT',{events:[{action:'APPROVE',actor:{id:'ben'}}]}),koh).cancel,runSteps(run('REVIEWED'),koh).cancel,runSteps(run('DRAFT'),ben).cancel],[true,false,false,false]);
+ assert.deepEqual([runSteps(run('APPROVED'),ben).reverse,runSteps(run('PAID'),ben).reverse,runSteps(run('DRAFT'),ben).reverse,runSteps(run('PAID'),koh).reverse,runSteps(run('CANCELLED'),koh).edit],[true,true,false,false,false]);
+});
 test('the transfer file keeps leading zeros and cannot start a formula from a name',()=>{
  const text=transferCsv([{employeeCode:'T1',employeeName:'=1+1',bankName:'B',accountNumber:'0012345678',accountHolder:null,amount:'10.00'}]);assert.ok(text.includes('"\'=1+1"'));assert.ok(text.includes('"=""0012345678"""'));
 });

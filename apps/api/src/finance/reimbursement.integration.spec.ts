@@ -106,6 +106,38 @@ test('ACC05.1 reimbursements follow the claimant route and keep every payment pr
     await step(own, 'cancel', ben, { reason: 'x' }, 403); await step(own, 'reject', ben, { reason: 'Wrong receipt' });
     await claim(second, { evidence: own.events[0].evidence.map(({ kind, documentId }: any) => ({ kind, documentId })) });
 
+    // Owner decision D5: nobody records the payment of their own claim, whatever rights they also hold.
+    const porn2 = await actor('ACCOUNTS2', [p + 'view', p + 'pay'], a.id), everything = await actor('ALLRIGHTS', [p + 'view', p + 'direct', p + 'review', p + 'approve', p + 'pay'], a.id);
+    for (const who of [porn, everything]) {
+      let row = await claim(who);
+      if (row.needsReview) row = await step(row, 'review', second);
+      row = await step(row, 'approve', ben);
+      const cash = { method: 'CASH', date: '2026-01-05', evidence: await proof('SIGNED_VOUCHER', 'RECIPIENT_RECEIPT') }, key = randomUUID(), own = { ...await transfer(), requestKey: key };
+      assert.equal((await step(row, 'pay', who, cash, 403)).code, 'REIMBURSEMENT_SELF_PAYMENT');
+      assert.equal((await step(row, 'pay', who, own, 403)).code, 'REIMBURSEMENT_SELF_PAYMENT');
+      assert.equal((await step(row, 'pay', who, own, 403)).code, 'REIMBURSEMENT_SELF_PAYMENT');
+      // The database refuses it too: the event that records a payment may not be the claimant's.
+      await assert.rejects(db.$transaction(async tx => {
+        await tx.employeeReimbursement.update({ where: { id: row.id }, data: { state: 'PAID', version: row.version + 1, paymentMethod: 'CASH', paidOn: new Date('2026-01-05') } });
+        await tx.employeeReimbursementEvent.create({ data: { companyId: company.id, projectId: a.id, reimbursementId: row.id, version: row.version + 1, state: 'PAID', actorUserId: who.user.id, requestKey: randomUUID(), bodyDigest: 'x', action: 'PAY', evidence: [] } });
+      }), /REIMBURSEMENT_SELF_PAYMENT/);
+      await assert.rejects(db.$transaction(async tx => {
+        await tx.employeeReimbursement.update({ where: { id: row.id }, data: { state: 'PAID', version: row.version + 1, paymentMethod: 'CASH', paidOn: new Date('2026-01-05') } });
+        await tx.employeeReimbursementEvent.create({ data: { companyId: company.id, projectId: a.id, reimbursementId: row.id, version: row.version + 1, state: 'PAID', actorUserId: porn2.user.id, requestKey: randomUUID(), bodyDigest: 'x', action: 'OTHER', evidence: [] } });
+      }), /REIMBURSEMENT_SELF_PAYMENT/);
+      // The claimant and another payer at the same moment: only the other payer records it.
+      const raced = await Promise.all([who, porn2].map(async payer => fetch(base + '/finance/reimbursements/' + row.id + '/pay', { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'erp_session=' + payer.issued.sessionToken, 'x-csrf-token': payer.issued.csrfToken },
+        body: JSON.stringify({ requestKey: randomUUID(), expectedVersion: row.version, ...await transfer() }) })));
+      assert.ok([403, 409].includes(raced[0]!.status), String(raced[0]!.status));
+      assert.equal(raced[1]!.status, 201);
+      row = (await call(path, porn2)).find((x: Claim) => x.id === row.id);
+      assert.deepEqual([row.state, row.events.filter((e: any) => e.action === 'PAY').map((e: any) => e.actor.id)], ['PAID', [porn2.user.id]]);
+      row = await step(row, 'fail', porn2, { reason: 'Bank returned it', evidence: await proof('FAILURE_PROOF') });
+      assert.equal((await step(row, 'pay', who, await transfer(), 403)).code, 'REIMBURSEMENT_SELF_PAYMENT');
+      row = await step(row, 'pay', porn2, await transfer());
+      assert.equal((await step(row, 'receive', who)).state, 'RECEIVED');
+    }
+
     // Privacy, history and direct writes.
     assert.deepEqual((await call(path, office)).map((x: Claim) => x.claimant.id), [office.user.id]);
     await step(one, 'cancel', office, { reason: 'x' }, 404); await call(path, outsider, undefined, 403);

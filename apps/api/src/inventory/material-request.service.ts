@@ -1,7 +1,8 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { currentMembershipWhere } from '../authorization/project-membership';
-import { createHash } from 'node:crypto';
+import { storeCoverToday } from '../authorization/store-cover';
+import { createHash, randomUUID } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
@@ -62,6 +63,8 @@ export type MaterialRequestAcknowledge = {
     signedEvidenceConfirmed: true;
     supersedesReceiptId: string | null;
     reason: string;
+    // Owner decision D14: the Storekeeper records it because the recipient has left.
+    onBehalf?: true;
 };
 export const MATERIAL_REQUEST_VIEW = 'inventory.material_request.view';
 const lineSelect = { id: true, lineNo: true, materialId: true, uomId: true, requestedQuantity: true, wbsId: true, costCodeId: true, activityId: true, remarks: true,
@@ -90,10 +93,11 @@ const lineSelect = { id: true, lineNo: true, materialId: true, uomId: true, requ
                 materialUomIssueSourcePin: { select: { companyId: true, materialId: true, sourceUomId: true,
                     sourceQuantity: true, stockUomId: true, stockQuantity: true, businessDate: true,
                     basisVersion: true, revisionId: true, numerator: true, denominator: true } },
-                materialIssue: { select: { id: true, issueNumber: true, postedAt: true, reversedAt: true } } } },
+                materialIssue: { select: { id: true, issueNumber: true, postedAt: true, reversedAt: true,
+                    issuedToEmployee: { select: { id: true, employeeName: true, isActive: true, projectMembers: { select: { projectId: true, isActive: true, endDate: true } } } } } } } },
             receipts: { select: { id: true, recipientEmployeeId: true, issuerEmployeeId: true, receivedAt: true, documentId: true, evidenceChecksum: true,
                     reason: true, supersedesReceiptId: true, recordedAt: true, recipient: { select: { employeeName: true } }, issuer: { select: { employeeName: true } },
-                    recordedBy: { select: { displayName: true } }, correction: { select: { id: true } } }, orderBy: { recordedAt: 'asc' as const } } } } } satisfies Prisma.MaterialRequestLineSelect;
+                    recordedBy: { select: { displayName: true } }, correction: { select: { id: true } }, behalf: { select: { receiptId: true } } }, orderBy: { recordedAt: 'asc' as const } } } } } satisfies Prisma.MaterialRequestLineSelect;
 const requestSelect = { id: true, companyId: true, projectId: true, warehouseId: true, requesterEmployeeId: true, requestDate: true, remarks: true,
     version: true, createdAt: true, updatedAt: true, requester: { select: { employeeCode: true, employeeName: true } }, warehouse: { select: { warehouseName: true } },
     lines: { select: lineSelect, orderBy: { lineNo: 'asc' as const } },
@@ -150,7 +154,7 @@ export class MaterialRequestService {
         await this.access.assertAccess(auth, row.projectId, db);
         return row;
     }
-    private present(auth: AuthenticatedUserContext, row: Row) {
+    private present(auth: AuthenticatedUserContext, row: Row, storekeeper = false) {
         const sourceVisible = auth.permissions.includes('inventory.issue.view');
         const evidenceVisible = auth.permissions.includes('documents.document.view');
         return { ...row, revisions: row.revisions.map(v => ({ id: v.id, version: v.version, action: v.action, reason: v.reason, recordedAt: v.recordedAt, actor: v.actor,
@@ -168,7 +172,12 @@ export class MaterialRequestService {
                 const units=(q:Prisma.Decimal)=>BigInt(q.toFixed(4).replace('.', ''));
                 const formatted=(q:bigint)=>{const digits=q.toString().padStart(5,'0');return digits.slice(0,-4)+'.'+digits.slice(-4);};
                 const links = line.issueLinks.map(link => {
-                    const issue = link.issueItem.materialIssue, posted = Boolean(issue.postedAt && !issue.reversedAt);
+                    const { issuedToEmployee: named, ...issue } = link.issueItem.materialIssue, posted = Boolean(issue.postedAt && !issue.reversedAt);
+                    // Shown only to the person who may record the delivery for someone who has left.
+                    const held = named?.projectMembers.filter(m => m.projectId === row.projectId) ?? [];
+                    const departed = storekeeper && sourceVisible && named && held.length &&
+                      !(named.isActive && held.some(m => m.isActive && (!m.endDate || m.endDate >= storeCoverToday())))
+                        ? { id: named.id, employeeName: named.employeeName } : null;
                     const postedEffect = link.issueItem.stockTransactions.find(txn =>
                       txn.companyId === auth.companyId && txn.materialId === line.materialId &&
                       txn.projectId === row.projectId && txn.warehouseId === row.warehouseId &&
@@ -232,11 +241,12 @@ export class MaterialRequestService {
                         returnedQuantity: formatted(returnedEntered),
                         returnedStockQuantity: requestPin ? formatted(returnedStock) : null,
                         currentlyIssued: posted,
+                        departedRecipient: departed,
                         stockEffect,
                         issue: sourceVisible ? issue : null, materialIssueItemId: sourceVisible ? link.materialIssueItemId : null,
                         receipts: link.receipts.map(r => ({ id: r.id, recipientEmployeeId: r.recipientEmployeeId, issuerEmployeeId: r.issuerEmployeeId,
                             recipient: r.recipient, issuer: r.issuer, receivedAt: r.receivedAt, recordedAt: r.recordedAt, recordedBy: r.recordedBy,
-                            supersedesReceiptId: r.supersedesReceiptId, superseded: Boolean(r.correction), reason: r.reason,
+                            supersedesReceiptId: r.supersedesReceiptId, superseded: Boolean(r.correction), reason: r.reason, onBehalf: Boolean(r.behalf),
                             documentId: evidenceVisible ? r.documentId : null, evidenceChecksum: evidenceVisible ? r.evidenceChecksum : null })) };
                 });
                 return { id: line.id, lineNo: line.lineNo, materialId: line.materialId, material: line.material, uomId: line.uomId, uom: line.uom,
@@ -279,7 +289,13 @@ export class MaterialRequestService {
         return { requestDate: s.request?.request_date ?? null, remarks: s.request?.remarks ?? null,
             lines: (s.lines ?? []).map(l => ({ id: l.id, requestedQuantity: String(l.requested_quantity), remarks: l.remarks ?? null })) };
     }
-    async get(auth: AuthenticatedUserContext, id: string) { const scoped = await this.authorize(auth); return this.present(scoped, await this.find(scoped, id)); }
+    async get(auth: AuthenticatedUserContext, id: string) {
+        const scoped = await this.authorize(auth), row = await this.find(scoped, id);
+        return this.present(scoped, row, scoped.permissions.includes('inventory.material_request.acknowledge') && await this.storekeeper(this.prisma, scoped));
+    }
+    private async storekeeper(db: Db, auth: AuthenticatedUserContext) {
+        return await db.userRole.count({ where: { userId: auth.userId, companyId: auth.companyId, role: { companyId: auth.companyId, isActive: true, roleCode: 'STOREKEEPER' } } }) > 0;
+    }
     async list(auth: AuthenticatedUserContext, projectId: string, after?: string) {
         const scoped = await this.authorize(auth);
         await this.access.assertAccess(scoped, projectId);
@@ -311,6 +327,26 @@ export class MaterialRequestService {
         const e = await db.employee.findFirst({ where: { id, companyId, isActive: true, projectMembers: { some: { projectId, ...currentMembershipWhere() } } }, select: { id: true } });
         if (!e)
             this.invalid('MATERIAL_REQUEST_EMPLOYEE_INVALID');
+    }
+    // The recipient named on the issue was on this Project and no longer is. Nothing is restored for them:
+    // the Storekeeper is the recorder, and the delivery cannot be dated after that person's last day.
+    private async departedRecipient(tx: Db, auth: AuthenticatedUserContext, projectId: string, receiver: string | null, input: MaterialRequestAcknowledge) {
+        const companyId = auth.companyId, id = input.recipientEmployeeId;
+        if (!await this.storekeeper(tx, auth))
+            throw this.denied();
+        if (receiver !== id)
+            this.invalid('MATERIAL_REQUEST_RECIPIENT_INVALID');
+        if (await tx.employee.count({ where: { id, companyId, isActive: true, projectMembers: { some: { projectId, ...currentMembershipWhere() } } } }))
+            this.invalid('MATERIAL_REQUEST_RECIPIENT_CURRENT');
+        const held = await tx.projectMember.findMany({ where: { projectId, employeeId: id, employee: { companyId } }, select: { endDate: true } });
+        if (!held.length)
+            this.invalid('MATERIAL_REQUEST_EMPLOYEE_INVALID');
+        const received = Date.parse(input.receivedAt);
+        if (Number.isFinite(received) && held.every(row => row.endDate)) {
+            const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(received);
+            if (held.every(row => day > row.endDate!.toISOString().slice(0, 10)))
+                this.invalid('MATERIAL_REQUEST_RECEIPT_INVALID');
+        }
     }
     // Capture source revision and its immutable dated stock basis together.
     // On non-source operations (LINK/ACKNOWLEDGE) reuse the previous pin.
@@ -472,7 +508,10 @@ export class MaterialRequestService {
             const receiver = link.issueItem.materialIssue.issuedToEmployeeId;
             if (receiver && receiver !== input.recipientEmployeeId)
                 this.invalid('MATERIAL_REQUEST_RECIPIENT_INVALID');
-            await this.employee(tx, auth.companyId, r.projectId, input.recipientEmployeeId);
+            if (input.onBehalf)
+                await this.departedRecipient(tx, auth, r.projectId, receiver, input);
+            else
+                await this.employee(tx, auth.companyId, r.projectId, input.recipientEmployeeId);
             await this.employee(tx, auth.companyId, r.projectId, input.issuerEmployeeId);
             if (input.signedEvidenceConfirmed !== true || !Number.isFinite(Date.parse(input.receivedAt)) || Date.parse(input.receivedAt) > Date.now())
                 this.invalid('MATERIAL_REQUEST_RECEIPT_INVALID');
@@ -483,7 +522,11 @@ export class MaterialRequestService {
                 this.invalid('MATERIAL_REQUEST_EVIDENCE_INVALID');
             await this.documents.downloadProjectDocument(auth, r.projectId, doc.id, tx);
             await this.bump(tx, auth, r);
-            await tx.materialRequestReceipt.create({ data: { requestId: id, issueLinkId: link.id, recipientEmployeeId: input.recipientEmployeeId, issuerEmployeeId: input.issuerEmployeeId,
+            const receiptId = randomUUID();
+            // Written first: the receipt's database guard reads it.
+            if (input.onBehalf)
+                await tx.materialRequestReceiptBehalf.create({ data: { receiptId, companyId: auth.companyId, recipientEmployeeId: input.recipientEmployeeId, recordedByUserId: auth.userId } });
+            await tx.materialRequestReceipt.create({ data: { id: receiptId, requestId: id, issueLinkId: link.id, recipientEmployeeId: input.recipientEmployeeId, issuerEmployeeId: input.issuerEmployeeId,
                     receivedAt: new Date(input.receivedAt), documentId: doc.id, evidenceChecksum: doc.checksum, signedEvidenceConfirmed: true, supersedesReceiptId: input.supersedesReceiptId, reason: input.reason, recordedByUserId: auth.userId } });
             return { id, reason: input.reason };
         });

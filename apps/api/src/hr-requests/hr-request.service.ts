@@ -168,7 +168,9 @@ export class HrRequestService {
           resubmittedFromRevisionId: command.operation === 'RESUBMISSION' ? parent!.revisions.find(r => r.version === expectedVersion)!.id : null });
         return same ? { id: requestId, version: saved.version } : conflict('IDEMPOTENCY_KEY_REUSED', 'This request was already sent with different details.');
       }
-      const who = (await this.people(tx, companyId, { id: employeeId }))[0] ?? missing(), code = routeFor(kind, who.worker);
+      const who = (await this.people(tx, companyId, { id: employeeId }))[0] ?? missing(), found = routeFor(kind, who.worker);
+      // Overtime a Project Manager raised before a person sent their own stays on that route, so it can still be corrected.
+      const code = found === 'HR_OVERTIME_SITE_SELF' && last?.approvalInstance.workflow.workflowCode === 'HR_OVERTIME_SITE' ? 'HR_OVERTIME_SITE' : found;
       if (!code) return refuse('HR_REQUEST_ROUTE_UNDECIDED', 'The approval route for the General Manager\'s own overtime has not been decided.');
       if ((projectId === null) !== (who.revision.siteKind === 'OFFICE') || !this.acts(me, routes[code].maker, projectId, employeeId)) return refuse('HR_REQUEST_MAKER', 'This request must be raised by the person named in the approval route.');
       if (parent && (parent.employeeId !== employeeId || parent.kind !== kind || last!.projectId !== projectId)) conflict('HR_REQUEST_CHANGED', 'The person, type and Project of a request cannot be changed.');

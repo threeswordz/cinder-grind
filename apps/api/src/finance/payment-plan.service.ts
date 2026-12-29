@@ -112,6 +112,10 @@ export class PaymentPlanService {
       if (row.version !== input.expectedVersion) return conflict('PAYMENT_PLAN_STALE', 'This plan has changed. Reload and review it.');
       const from = { CONFIRM: 'PREPARED', RECORD: 'CONFIRMED', APPROVE: 'RECORDED', PAY: 'APPROVED', CANCEL: row.state }[action];
       if (row.state !== from || row.state === 'CANCELLED') return conflict('PAYMENT_PLAN_STEP_INVALID', 'This plan cannot take that step now.');
+      // A plan left on a reversed certificate, from before reversal required cancelling it first, can only be closed.
+      if (action !== 'CANCEL' && row.bill.kind === 'SUBCONTRACT' && await tx.subcontractCertification.count({ where: { id: row.bill.id, reversedAt: { not: null } } })) {
+        return conflict('PAYMENT_PLAN_CERTIFICATE_REVERSED', 'The certificate of this plan was reversed. Cancel the plan.');
+      }
       const data: Prisma.PaymentPlanUncheckedUpdateInput = { version: { increment: 1 } };
       let note = input.reason ?? input.note;
       if (action === 'CONFIRM') {

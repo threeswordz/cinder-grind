@@ -538,6 +538,8 @@ export class SubcontractsCertificationService {
     }
 
     const reversedAt = new Date();
+    // Owner decision D12: a live plan would keep promising instalments of a certificate that no longer
+    // stands. The database refuses it on every release path, including logins that cannot read plans.
     await tx.subcontractCertification.update({
       where: { id: current.id },
       data: {
@@ -546,6 +548,14 @@ export class SubcontractsCertificationService {
         reversedAt,
         reversalReason: reason,
       },
+    }).catch((error: unknown) => {
+      if (error instanceof Error && error.message.includes('SUBCONTRACT_CERTIFICATION_LIVE_PAYMENT_PLAN')) {
+        throw new ConflictException({
+          code: 'SUBCONTRACT_CERTIFICATION_LIVE_PAYMENT_PLAN',
+          detail: 'Cancel the payment plan of this Certification before reversing it.',
+        });
+      }
+      throw error;
     });
     await this.audit.record(
       {
