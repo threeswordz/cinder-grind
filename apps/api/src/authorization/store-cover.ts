@@ -10,6 +10,8 @@ import { sessionAuthority } from '../auth/session-authority';
  */
 export const STORE_COVER_ROLE = 'Temporary Store cover';
 export const STORE_COVER_AUDIT_ENTITY = 'PROJECT_STORE_COVER';
+/** Owner decision D15: the Project Manager's own right to start and end cover; reading the Team is not enough. */
+export const STORE_COVER_PERMISSION = 'projects.team.store_cover';
 
 export const isStoreCoverRole = (role: string): boolean =>
   role.trim().toLowerCase() === STORE_COVER_ROLE.toLowerCase();
@@ -25,8 +27,9 @@ export function storeCoverToday(now: Date = new Date()): Date {
 const actions = (prefix: string, names: string) => names.split(' ').map((name) => prefix + '.' + name);
 
 // Cover makes the person an ordinary member of the covered site, so everything they
-// already hold would work there. Only the six Store duties of DEC-047 Queue 4, and the
-// reading they need, may be held. Any other permission, including a new one, refuses cover.
+// already hold would work there. Only the six Store duties of DEC-047 Queue 4, material
+// planning up to submission (Owner decision D16), and the reading they need, may be held.
+// Any other permission, including a new one, refuses cover.
 const COVER_PERMISSIONS = new Set([
   ...actions('projects', 'project.view team.view'),
   ...actions('documents.document', 'view upload link'),
@@ -41,6 +44,8 @@ const COVER_PERMISSIONS = new Set([
   // `inventory.receipt.reverse` keeps a live route and stays refused.
   ...actions('inventory.issue', 'view create edit submit reverse'),
   'inventory.material_plan.view', 'inventory.material_plan.issue.post', 'budget.quantity.view',
+  // Planning for the site: drafting and sending for approval. Never revising or approving.
+  ...actions('inventory.material_plan', 'create submit'),
   ...actions('inventory.return', 'view create edit submit reverse'),
   ...actions('inventory.transfer', 'view create edit submit dispatch receipt_view receive reverse'),
   // 4. Tool loans and returns.

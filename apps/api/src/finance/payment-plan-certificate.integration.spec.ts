@@ -86,15 +86,57 @@ test('ACC11.2 a subcontractor certificate is paid by its approved instalments', 
     // Each approved subcontractor payment is one ledger movement; the unapproved one is none.
     const moved = await db.$queryRaw<Array<{ kind: string; amount: unknown }>>`SELECT kind,amount FROM public.ledger_movements(${f.company.id}::uuid,'2026-01-01'::date,'2026-12-31'::date) ORDER BY occurred_on`;
     assert.deepEqual(moved.map(row => [row.kind, Number(row.amount)]), [['SUBCONTRACTOR_PAID', 50], ['SUBCONTRACTOR_PAID', 45]]);
-    // A reversed certificate is no longer owed, whatever its plan still says.
+    // Owner decision D12: a live payment plan is cancelled before its certificate is reversed.
     for (const item of one.instalments) await call(nancy!, '/finance/payments/' + item.payment.id + '/cancel', 201, { actionKey: randomUUID(), reason: 'Synthetic bounce' });
     assert.equal((await call(porn!, '/finance/payment-calendar')).items.filter((x: any) => x.kind === 'INSTALMENT').length, 2);
     await f.grant(f.nancy.role.id, ['subcontracts.certification.reverse']);
-    await call(nancy!, certPath + '/reverse', 201, { actionKey: randomUUID(), reason: 'Synthetic wrong measurement' });
+    const reversal = { actionKey: randomUUID(), reason: 'Synthetic wrong measurement' };
+    assert.equal((await call(nancy!, certPath + '/reverse', 409, reversal)).code, 'SUBCONTRACT_CERTIFICATION_LIVE_PAYMENT_PLAN');
+    await assert.rejects(db.subcontractCertification.update({ where: { id: cert.id }, data: { state: 'REVERSED', reversedByUserId: f.nancy.user.id, reversedAt: new Date(), reversalReason: 'Direct' } }), /SUBCONTRACT_CERTIFICATION_LIVE_PAYMENT_PLAN/);
+    assert.deepEqual(await db.subcontractCertification.findUniqueOrThrow({ where: { id: cert.id }, select: { state: true, reversedAt: true } }), { state: 'APPROVED', reversedAt: null });
+    assert.equal(await db.auditLog.count({ where: { entityId: cert.id, action: 'REVERSE' } }), 0);
+    // Cancelling the plan and reversing at the same moment never leaves a live plan on a reversed certificate.
+    const [cancelled, raced] = await Promise.all([
+      fetch(base + '/finance/payment-plans/' + one.id + '/cancel', { method: 'POST', headers: { cookie: ben!.cookie, 'x-csrf-token': ben!.csrf, 'content-type': 'application/json' }, body: JSON.stringify({ requestKey: randomUUID(), expectedVersion: one.version, reason: 'Certificate is wrong' }) }),
+      fetch(base + certPath + '/reverse', { method: 'POST', headers: { cookie: nancy!.cookie, 'x-csrf-token': nancy!.csrf, 'content-type': 'application/json' }, body: JSON.stringify(reversal) })]);
+    assert.equal(cancelled.status, 201);
+    assert.ok([201, 409].includes(raced.status), String(raced.status));
+    if (raced.status === 409) await call(nancy!, certPath + '/reverse', 201, reversal);
+    // The same request again changes nothing.
+    await call(nancy!, certPath + '/reverse', 201, reversal);
+    assert.equal(await db.auditLog.count({ where: { entityId: cert.id, action: 'REVERSE' } }), 1);
+    assert.equal((await db.paymentPlan.findUniqueOrThrow({ where: { id: one.id } })).state, 'CANCELLED');
     assert.deepEqual((await call(porn!, '/finance/payment-calendar')).items, []);
+    assert.equal((await call(porn!, path, 422, form(['50.00', '45.00']))).code !== undefined, true);
+    await assert.rejects(db.paymentPlan.create({ data: { companyId: f.company.id, projectId: f.project.id, certificationId: cert.id, amount: '10.00', conditions: 'x', preparedByUserId: f.porn.user.id } }), /PAYMENT_PLAN_INVALID/);
+
+    // The corrected certificate takes its own plan; the two are never both owed.
+    const again = await call(maker!, claimPath + '/replacements', 201, {}), againPath = sc + '/claims/' + again.id, againPhysical = ph + '/claims/' + again.id;
+    const againLine = await call(maker!, againPath + '/lines', 201, { amount: '1000.00' });
+    const againUpload = new FormData(); againUpload.set('documentTypeId', f.documentType.id); againUpload.set('file', new Blob(['%PDF-1.4 isolated corrected evidence'], { type: 'application/pdf' }), 'corrected.pdf');
+    const againFile = await fetch(base + '/documents/projects/' + f.project.id + '/targets/SUBCONTRACT_CLAIM/' + again.id, { method: 'POST', headers: { Cookie: maker!.cookie, 'x-csrf-token': maker!.csrf }, body: againUpload });
+    assert.equal(againFile.status, 201);
+    const againObservation = randomUUID(), againVersion = (await call(maker!, againPhysical)).version ?? 1;
+    await call(maker!, againPhysical + '/capture', 201, { requestKey: randomUUID(), expectedVersion: againVersion, reason: 'Corrected measurement', observations: [{ id: againObservation, claimLineId: againLine.id, basis: 'MEASURED', item: 'Installed work', location: 'Area A', quantity: '8', uomId: f.uom.id, progressPercent: '80', reason: 'Corrected fixture', documentIds: [(await againFile.json() as any).data.id] }] });
+    await call(maker!, againPath + '/submit', 201, { actionKey: randomUUID(), expectedPhysicalVersion: againVersion + 1 });
+    const resubmitted = await call(ben!, againPhysical);
+    await call(ben!, againPhysical + '/decide', 201, { requestKey: randomUUID(), expectedVersion: againVersion + 1, sourceDigest: resubmitted.submission.sourceDigest, reason: 'Corrected', decisions: [{ observationId: againObservation, acceptedQuantity: '8', acceptedAmount: '80.00', reason: 'All accepted' }] });
+    const next = await call(porn!, againPath + '/certifications', 201, { certifiedGross: '80.00' }), nextPath = sc + '/certifications/' + next.id;
+    await call(porn!, nextPath + '/submit', 201, { workflowCode: f.workflow.workflowCode, actionKey: randomUUID() });
+    await call(nancy!, nextPath + '/approve', 201, { actionKey: randomUUID(), comment: 'Independent fixture approval' });
+    const offeredNext = (await call(porn!, path)).bills;
+    assert.deepEqual(offeredNext.map((x: any) => [x.id, Number(x.unpaidAmount)]), [[next.id, 76]]);
+    let second = await call(porn!, path, 201, form(['40.00', '36.00'], { certificationId: next.id }));
+    // A plan that is only prepared also holds the reversal, and reversal against a new plan is serialized.
+    assert.equal((await call(nancy!, nextPath + '/reverse', 409, { actionKey: randomUUID(), reason: 'x' })).code, 'SUBCONTRACT_CERTIFICATION_LIVE_PAYMENT_PLAN');
+    second = await step(second, 'cancel', porn!, { reason: 'Prepare again' });
+    const plans = () => fetch(base + path, { method: 'POST', headers: { cookie: porn!.cookie, 'x-csrf-token': porn!.csrf, 'content-type': 'application/json' }, body: JSON.stringify(form(['40.00', '36.00'], { certificationId: next.id })) });
+    const [made, undone] = await Promise.all([plans(), fetch(base + nextPath + '/reverse', { method: 'POST', headers: { cookie: nancy!.cookie, 'x-csrf-token': nancy!.csrf, 'content-type': 'application/json' }, body: JSON.stringify({ actionKey: randomUUID(), reason: 'Raced reversal' }) })]);
+    const state = (await db.subcontractCertification.findUniqueOrThrow({ where: { id: next.id } })).state, live = await db.paymentPlan.count({ where: { certificationId: next.id, state: { not: 'CANCELLED' } } });
+    assert.ok(state === 'APPROVED' && live === 1 && made.status === 201 && undone.status === 409 || state === 'REVERSED' && live === 0 && undone.status === 201 && made.status >= 409, [state, live, made.status, undone.status].join());
     const scope = { companyId: f.company.id, projectId: f.project.id, amount: '10.00', conditions: 'x', preparedByUserId: f.porn.user.id };
     await assert.rejects(db.paymentPlan.create({ data: scope }), /PAYMENT_PLAN_INVALID|payment_plans_target_check/);
-    await assert.rejects(db.paymentPlan.update({ where: { id: one.id }, data: { version: one.version + 1, certificationId: null } }), /PAYMENT_PLAN_TRANSITION_INVALID/);
+    await assert.rejects(db.paymentPlan.update({ where: { id: one.id }, data: { version: one.version + 2, certificationId: null } }), /PAYMENT_PLAN_TRANSITION_INVALID/);
     // Other tests check that no role holds plan rights by default; drop this test's synthetic grants.
     await db.rolePermission.deleteMany({ where: { role: { companyId: f.company.id }, permission: { permissionCode: { startsWith: plan } } } });
     console.log('CERTIFICATE_PLAN_NATIVE_PASS');

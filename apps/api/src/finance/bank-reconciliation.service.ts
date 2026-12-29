@@ -44,7 +44,7 @@ const incomeListed = ({ id, version, income: i }: Prisma.OtherIncomeEventGetPayl
 const loanSelect = { id: true, amount: true, method: true, receivedOn: true, reference: true, state: true, borrowing: { select: { lenderName: true } } } satisfies Prisma.BorrowingReceiptSelect;
 const loanListed = (r: Prisma.BorrowingReceiptGetPayload<{ select: typeof loanSelect }>): Listed => ({ ...other(r.id, 'Borrowing', r.borrowing.lenderName, r.receivedOn, 'INBOUND', r.amount), paymentMethod: r.method === 'CHEQUE' ? 'Cheque' : 'Bank transfer', reference: r.reference, state: r.state === 'CONFIRMED' ? 'APPROVED' : 'FAILED' });
 // Salaries appear as one bank transfer without names; individual pay stays in Payroll.
-const salaryListed = (row: { id: string; paidOn: Date; periodStart: Date; periodEnd: Date; amount: Prisma.Decimal }) => other(row.id, 'Salaries', day(row.periodStart) + ' to ' + day(row.periodEnd), row.paidOn, 'OUTBOUND', row.amount);
+const salaryListed = (row: { id: string; paidOn: Date; periodStart: Date; periodEnd: Date; amount: Prisma.Decimal }, stands = true): Listed => ({ ...other(row.id, 'Salaries', day(row.periodStart) + ' to ' + day(row.periodEnd), row.paidOn, 'OUTBOUND', row.amount), state: stands ? 'APPROVED' : 'FAILED' });
 // Everything besides an ordinary payment that a statement line can show.
 type Kind = 'REIMBURSEMENT' | 'SALARY' | 'CASH' | 'INCOME' | 'BORROWING';
 type Source = { kind: Kind; item: Listed; open: boolean };
@@ -100,12 +100,14 @@ export class BankReconciliationService {
     const salaryIds = stored.lines.flatMap(line => line.salaries.map(s => s.transferId));
     const transfers = new Map<string, Transfer>(salaryIds.length ? (await tx.hrPayrollPayment.findMany({ where: { companyId: auth.companyId, transferId: { in: salaryIds } }, distinct: ['transferId'],
       select: { transferId: true, paidOn: true, run: { select: { periodStart: true, periodEnd: true } } } })).map(p => [p.transferId, { paidOn: p.paidOn, ...p.run }]) : []);
+    // A reversed salary changes its transfer's total, so a line matched to the old total no longer counts.
+    const standing = new Map(salaryIds.length ? (await this.salaries.list(tx, auth.companyId, new Date('9999-12-31'))).map(t => [t.id, t.amount]) : []);
     const checked = stored.state === 'CHECKED' ? (await tx.bankReconciliationEvent.findFirst({ where: { reconciliationId: id, action: 'CHECK' }, select: { snapshot: true } }))?.snapshot as { matched?: Record<string, Facts> } | undefined : undefined;
     const live = stored.lines.some(line => line.lateItems.length) ? new Set((await tx.$queryRaw<Array<{ source_id: string }>>`
       SELECT source_id FROM bank_late_items WHERE reconciliation_id=${id}::uuid AND public.bank_source_live(source_kind,source_id)`).map(r => r.source_id)) : new Set<string>();
     return { ...stored, lines: stored.lines.map(({ matches, reimbursements, salaries, cash, otherIncomes, borrowings, latePayments, lateItems, ...line }) => {
       const current: Listed[] = [...matches.map(m => m.payment), ...reimbursements.map(r => listed(r.event)),
-        ...salaries.map(r => salaryListed({ id: r.transferId, ...transfers.get(r.transferId)!, amount: r.amount })), ...cash.map(r => cashListed(r.event)), ...otherIncomes.map(r => incomeListed(r.event)), ...borrowings.map(r => loanListed(r.receipt))];
+        ...salaries.map(r => salaryListed({ id: r.transferId, ...transfers.get(r.transferId)!, amount: r.amount }, standing.get(r.transferId)?.equals(r.amount) === true)), ...cash.map(r => cashListed(r.event)), ...otherIncomes.map(r => incomeListed(r.event)), ...borrowings.map(r => loanListed(r.receipt))];
       return { ...line, matches: current.map(payment => {
         const then = checked?.matched?.[payment.id];
         return { payment: then ? { ...recalled(payment.id, 'APPROVED', then), changedSinceCheck: payment.state !== 'APPROVED' } : payment };

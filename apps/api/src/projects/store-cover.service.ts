@@ -13,6 +13,7 @@ import { sessionAuthority } from '../auth/session-authority';
 import { currentMembershipWhere } from '../authorization/project-membership';
 import {
   STORE_COVER_AUDIT_ENTITY,
+  STORE_COVER_PERMISSION,
   STORE_COVER_ROLE,
   endStoreCoverByRequest,
   storeCoverAssignments,
@@ -175,7 +176,7 @@ export class StoreCoverService {
   // The loser of two clashing writes is told to reload; nothing of its attempt is kept.
   private async write<T>(context: Context, work: (scope: { tx: Prisma.TransactionClient; auth: AuthenticatedUserContext }) => Promise<T>) {
     try {
-      return await withXpAuthorityAdminWrite(this.prisma, context.auth, 'projects.team.view', work);
+      return await withXpAuthorityAdminWrite(this.prisma, context.auth, STORE_COVER_PERMISSION, work);
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002' || error.code === 'P2010' && ['40001', '40P01'].includes(String(error.meta?.code)))) {
         throw new ConflictException({ code: 'STORE_COVER_RETRY', detail: 'Another change happened at the same time. Reload and try again.' });
@@ -185,7 +186,8 @@ export class StoreCoverService {
   }
 
   private isProjectManager(auth: AuthenticatedUserContext) {
-    return auth.roleCodes.includes('PROJECT_MANAGER');
+    return auth.roleCodes.includes('PROJECT_MANAGER') &&
+      ['projects.team.view', STORE_COVER_PERMISSION].every((code) => auth.permissions.includes(code));
   }
 
   private assertProjectManager(auth: AuthenticatedUserContext) {

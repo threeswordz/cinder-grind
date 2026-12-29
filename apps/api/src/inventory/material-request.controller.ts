@@ -143,9 +143,13 @@ export class MaterialRequestController {
     requestId: string,
     @Body()
     body: unknown) {
-        const r = object(body, ['requestKey', 'expectedVersion', 'issueLinkId', 'recipientEmployeeId', 'issuerEmployeeId', 'receivedAt', 'documentId', 'signedEvidenceConfirmed', 'supersedesReceiptId', 'reason']);
+        const r = object(body, ['requestKey', 'expectedVersion', 'issueLinkId', 'recipientEmployeeId', 'issuerEmployeeId', 'receivedAt', 'documentId', 'signedEvidenceConfirmed', 'supersedesReceiptId', 'reason', 'onBehalf']);
         if (r.signedEvidenceConfirmed !== true)
             inventoryInvalid('signedEvidenceConfirmed', 'Explicit signed-evidence confirmation required.');
-        return { data: await this.service.acknowledge(context(req), requestId.toLowerCase(), { requestKey: id(r.requestKey, 'requestKey'), expectedVersion: version(r.expectedVersion), issueLinkId: id(r.issueLinkId, 'issueLinkId'), recipientEmployeeId: id(r.recipientEmployeeId, 'recipientEmployeeId'), issuerEmployeeId: id(r.issuerEmployeeId, 'issuerEmployeeId'), receivedAt: instant(r.receivedAt), documentId: id(r.documentId, 'documentId'), signedEvidenceConfirmed: true, supersedesReceiptId: optionalId(r.supersedesReceiptId, 'supersedesReceiptId'), reason: text(r.reason, 'reason')! }) };
+        if (r.onBehalf !== undefined && typeof r.onBehalf !== 'boolean')
+            inventoryInvalid('onBehalf', 'Must be true or false.');
+        return { data: await this.service.acknowledge(context(req), requestId.toLowerCase(), { requestKey: id(r.requestKey, 'requestKey'), expectedVersion: version(r.expectedVersion), issueLinkId: id(r.issueLinkId, 'issueLinkId'), recipientEmployeeId: id(r.recipientEmployeeId, 'recipientEmployeeId'), issuerEmployeeId: id(r.issuerEmployeeId, 'issuerEmployeeId'), receivedAt: instant(r.receivedAt), documentId: id(r.documentId, 'documentId'), signedEvidenceConfirmed: true, supersedesReceiptId: optionalId(r.supersedesReceiptId, 'supersedesReceiptId'), reason: text(r.reason, 'reason')!,
+            // Absent stays absent, so a retry of an earlier request keeps its digest.
+            ...(r.onBehalf === true ? { onBehalf: true as const } : {}) }) };
     }
 }

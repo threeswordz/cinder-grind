@@ -8,18 +8,19 @@ import { Payslips, type SlipData } from './Payslips';
 import { PayrollCompare } from './PayrollCompare';
 import { PayrollMonth } from './PayrollMonth';
 import { languages, say, type Language, type Say } from './payroll-words';
-import { accountantCsv, actionLabel, amountText, approvedText, componentLabel, fundCsv, hoursCsv, hoursText, lineBody, lineForm, lineLabel, money, problemLabel, rateState, runSteps, stateLabel, timeLabel, transferCsv, withApproved, type ApprovedTime, type LineInput, type RunState, type SummaryData, fixBodies, fixForms, type FixForm, type LineForm, type PaidPeriod, paymentLabel, type PaymentState, type UnpaidPeriod } from './payroll-policy';
+import { accountantCsv, actionLabel, amountText, approvedText, componentLabel, fundCsv, hoursCsv, hoursText, lineBody, lineForm, lineLabel, money, problemLabel, rateState, runSteps, stateLabel, timeLabel, transferCsv, withApproved, reversalLabel, type Reversal, type ApprovedTime, type LineInput, type RunState, type SummaryData, fixBodies, fixForms, type FixForm, type LineForm, type PaidPeriod, paymentLabel, type PaymentState, type UnpaidPeriod } from './payroll-policy';
 
 type Named = { id: string; displayName: string };
 type Rates = { baseRate: string; position: string; housingFood: string; telephone: string; vehicleCare: string; fundOpeningEmployee: string | null; fundOpeningCompany: string | null; fundOpeningAsOf?: string | null; fundOpeningSource?: string | null };
 type Profile = { id: string; version: number; state: string; effectiveFrom: string; maker: Named; approvedBy: Named | null; closeReason: string | null; rates: Rates };
 type Setting = { id: string; version: number; state: string; effectiveFrom: string; accountantReference: string; maker: Named; closeReason: string | null; values: Record<string, string | string[]> };
-type Employee = { id: string; employeeCode: string; employeeName: string; jobTitle: string | null; basis: 'MONTHLY' | 'DAILY'; profiles: Profile[] };
+type Employee = { id: string; employeeCode: string; employeeName: string; jobTitle: string | null; basis: 'MONTHLY' | 'DAILY'; own: boolean; profiles: Profile[] };
 type RunHead = { id: string; periodStart: string; periodEnd: string; payDate: string; state: RunState; version: number };
 type Overview = { runs: RunHead[]; settings: Setting[]; employees: Employee[] };
-type RunLine = { left: boolean; employeeId: string; employeeCode: string; employeeName: string; basis?: 'MONTHLY' | 'DAILY'; input: LineInput | null; attendanceMinutes: number | null; approvedTime: ApprovedTime[]; problems: string[]; outstanding: string; paidTotal: string; paymentState: PaymentState | null; unpaidPeriods: UnpaidPeriod[]; payments: { paidOn: string; amount: string; reference: string }[];
+type RunLine = { left: boolean; employeeId: string; employeeCode: string; employeeName: string; basis?: 'MONTHLY' | 'DAILY'; input: LineInput | null; attendanceMinutes: number | null; approvedTime: ApprovedTime[]; problems: string[]; outstanding: string; paidTotal: string; paymentState: PaymentState | null; unpaidPeriods: UnpaidPeriod[]; payments: Transfer[];
   result: { net: string; lines: { code: string; amount: string }[]; warnings: string[]; corrections?: { periodStart: string; note: string; latestRates?: boolean; automatic?: boolean; before: { net: string }; after: { net: string }; difference: string; changes: { code: string; amount: string }[] }[] } | null; correctable: PaidPeriod[] };
 type Run = RunHead & { employees: RunLine[]; left: RunLine[]; totalNet: string; totalOutstanding: string; events: { id: string; action: string; note: string | null; recordedAt: string; actor: Named }[] };
+type Transfer = { id: string; paidOn: string; amount: string; reference: string; reversal: Reversal | null };
 type User = { id: string; companyId: string; permissions: string[] };
 type Send = (path: string, body: Record<string, unknown>, done?: (id: string) => void) => void;
 
@@ -56,7 +57,7 @@ export function PayrollWorkspace({ user }: { user: User }) {
       {tab === 'runs' ? <><Runs runs={data.runs} user={user} busy={busy} send={send} open={id => { post.reset(); setRunId(id); }} /><PayrollMonth key={companyId} runs={data.runs} root={root} language={language} /></> : null}
       {tab === 'rates' ? data.employees.map(item => <RateCard key={item.id + ':' + (item.profiles[0]?.version ?? 0) + (item.profiles[0]?.state ?? '')} employee={item} user={user} busy={busy} send={send} />) : null}
       {tab === 'settings' ? <Settings key={data.settings[0]?.id ?? 'none'} settings={data.settings} user={user} busy={busy} send={send} /> : null}
-      {tab === 'compare' ? <PayrollCompare key={companyId} runs={data.runs} root={root} scope={[...scope, companyId]} language={language} /> : null}</> : overview.isPending ? <CircularProgress size={20} aria-label={t('Loading company payroll')} /> : null}
+      {tab === 'compare' ? <PayrollCompare key={companyId} runs={data.runs.filter(run => run.state !== 'CANCELLED')} root={root} scope={[...scope, companyId]} language={language} /> : null}</> : overview.isPending ? <CircularProgress size={20} aria-label={t('Loading company payroll')} /> : null}
   </Stack></Words.Provider>;
 }
 
@@ -89,8 +90,9 @@ function RateCard({ employee, user, busy, send }: { employee: Employee; user: Us
     <Stack {...row}><Typography fontWeight={600}>{employee.employeeCode} · {employee.employeeName}</Typography><Typography variant="body2">{t(employee.basis === 'MONTHLY' ? 'Monthly' : 'Daily')}</Typography></Stack>
     {!last ? <Typography variant="body2" color="text.secondary">{t('No pay rates recorded.')}</Typography> : null}
     {employee.profiles.slice(0, 2).map(item => <Typography key={item.id} variant="body2">{t('From {0}', item.effectiveFrom.slice(0, 10))}: {rateFields.filter(([key]) => Number(item.rates[key]) > 0).map(([key, label]) => t(label) + ' ' + money(item.rates[key])).join(' · ')} — {t(rateState[item.state] ?? item.state)}{item.closeReason ? ': ' + item.closeReason : ''}{item.rates.fundOpeningAsOf ? ' · ' + t('Welfare fund before ERP counted up to {0}: {1}', item.rates.fundOpeningAsOf, item.rates.fundOpeningSource ?? '') : ''}</Typography>)}
-    {last?.state === 'SUBMITTED' && can(user, 'rates') && last.maker.id !== user.id ? <Decision path={'/rates/' + last.id + '/decision'} busy={busy} send={send} approve="APPROVE" label={t('Approve these rates')} /> : null}
-    {last?.state === 'APPROVED' && can(user, 'approve') && last.maker.id !== user.id ? <Decision path={'/rates/' + last.id + '/decision'} busy={busy} send={send} approve="ACKNOWLEDGE" label={t('Acknowledge these rates')} /> : null}
+    {/* Nobody decides their own pay, and whoever approved does not also acknowledge. */}
+    {last?.state === 'SUBMITTED' && can(user, 'rates') && !employee.own && last.maker.id !== user.id ? <Decision path={'/rates/' + last.id + '/decision'} busy={busy} send={send} approve="APPROVE" label={t('Approve these rates')} /> : null}
+    {last?.state === 'APPROVED' && can(user, 'approve') && !employee.own && last.maker.id !== user.id && last.approvedBy?.id !== user.id ? <Decision path={'/rates/' + last.id + '/decision'} busy={busy} send={send} approve="ACKNOWLEDGE" label={t('Acknowledge these rates')} /> : null}
     {can(user, 'prepare') && !waiting ? open ? <>
       <TextField required type="date" label={t('Start date')} helperText={t('The 1st, the 16th or the first working day.')} value={from} slotProps={shrink} onChange={event => setFrom(event.target.value)} />
       {rateFields.map(([key, label]) => <TextField key={key} required label={t(key === 'baseRate' ? employee.basis === 'MONTHLY' ? 'Salary per month (THB)' : 'Wage per day (THB)' : key === 'position' && employee.basis === 'DAILY' ? 'Position allowance per day' : label)} value={form[key]} onChange={event => set(key, event.target.value)} />)}
@@ -127,7 +129,7 @@ function Settings({ settings, user, busy, send }: { settings: Setting[]; user: U
 
 function RunView({ run, user, root, busy, send }: { run: Run; user: User; root: string; busy: boolean; send: Send }) {
   const { t, thb } = useWords();
-  const steps = runSteps(run, user), [former, setFormer] = useState(''), chosen = run.left.find(item => item.employeeId === former), path = '/runs/' + run.id, base = { expectedVersion: run.version }, [reason, setReason] = useState(''), [stand, setStand] = useState({ reason: '', from: '', through: '' }), [slips, setSlips] = useState<SlipData | null>(null);
+  const steps = runSteps(run, user), [cancel, setCancel] = useState(''), [former, setFormer] = useState(''), chosen = run.left.find(item => item.employeeId === former), path = '/runs/' + run.id, base = { expectedVersion: run.version }, [reason, setReason] = useState(''), [stand, setStand] = useState({ reason: '', from: '', through: '' }), [slips, setSlips] = useState<SlipData | null>(null);
   const ready = run.employees.filter(item => !item.problems.length).length, load = useMutation({ mutationFn: () => apiRequest<{ data: SlipData }>(root + path + '/payslips', { cache: 'no-store' }), onSuccess: result => setSlips(result.data) });
   const summary = useMutation({ mutationFn: () => apiRequest<{ data: SummaryData }>(root + path + '/summary', { cache: 'no-store' }) }), sums = summary.data?.data;
   const file = (name: string, content: string) => {
@@ -144,6 +146,7 @@ function RunView({ run, user, root, busy, send }: { run: Run; user: User; root: 
     <Typography>{t('Pay date {0}', run.payDate.slice(0, 10))} · {t('total {0}', thb(run.totalNet))}{['APPROVED', 'PAID'].includes(run.state) ? ' · ' + t('still to transfer {0}', thb(run.totalOutstanding)) : ''}</Typography>
     {run.state === 'DRAFT' ? <Alert severity={steps.review ? 'success' : 'info'}>{t('{0} of {1} people are ready.', ready, run.employees.length)}</Alert> : null}
     {steps.edit ? <Stack {...row}><Button variant="outlined" disabled={busy} onClick={() => send(path + '/save', { ...base, lines: [] })}>{t('Calculate everyone')}</Button><Button variant="contained" disabled={busy || !steps.review} onClick={() => { if (window.confirm(t('Send this payroll for approval?'))) send(path + '/review', base); }}>{t('Send for approval')}</Button></Stack> : null}
+    {steps.cancel ? <Stack {...row}><TextField size="small" label={t('Reason to cancel')} value={cancel} onChange={event => setCancel(event.target.value)} /><Button color="error" disabled={busy || !cancel.trim()} onClick={() => { if (window.confirm(t('Cancel this payroll? It stays in the history and the period can be started again.'))) send(path + '/cancel', { ...base, reason: cancel.trim() }); }}>{t('Cancel this payroll')}</Button></Stack> : null}
     {steps.stale ? <Alert severity="warning">{t('Records changed after this payroll was reviewed. It cannot be approved. Return it so it can be calculated and reviewed again.')}</Alert> : null}
     {steps.approve ? <Stack spacing={1}>{steps.standIn ? <><Alert severity="warning">{t('You prepared this payroll. Record why and when you are standing in for HR.')}</Alert><TextField required label={t('Reason for standing in')} value={stand.reason} onChange={event => setStand({ ...stand, reason: event.target.value })} />
       <Stack {...row}><TextField required type="date" label={t('Standing in from')} value={stand.from} slotProps={shrink} onChange={event => setStand({ ...stand, from: event.target.value })} /><TextField required type="date" label={t('Standing in until')} value={stand.through} slotProps={shrink} onChange={event => setStand({ ...stand, through: event.target.value })} /></Stack></> : null}
@@ -156,9 +159,9 @@ function RunView({ run, user, root, busy, send }: { run: Run; user: User; root: 
       <Stack {...row}><Button onClick={() => file('Payroll', accountantCsv(sums))}>{t('Download accountant file')}</Button><Button onClick={() => file('Hours-and-absence', hoursCsv(sums))}>{t('Download hours and absence')}</Button><Button onClick={() => file('Welfare-fund', fundCsv(sums))}>{t('Download welfare fund totals')}</Button></Stack></Stack></CardContent></Card> : null}
     {[load, transfer, summary].map((item, i) => item.isError ? <Alert key={i} severity="error">{message(item.error, t)}</Alert> : null)}
     {steps.pay ? <Pay run={run} busy={busy} send={send} /> : null}
-    {run.employees.map(item => <Person key={item.employeeId} item={item} run={run} edit={steps.edit} busy={busy} send={send} />)}
+    {run.employees.map(item => <Person key={item.employeeId} item={item} run={run} user={user} reverse={steps.reverse} edit={steps.edit} busy={busy} send={send} />)}
     {steps.edit && run.left.length ? <><TextField select label={t('Correct a paid period of someone who has left')} helperText={t('Only the difference is paid. Nothing else is calculated for them.')} value={chosen ? former : ''} onChange={event => setFormer(event.target.value)}>{run.left.map(item => <MenuItem key={item.employeeId} value={item.employeeId} sx={wrap}>{item.employeeCode} · {item.employeeName}</MenuItem>)}</TextField>
-      {chosen ? <Person key={chosen.employeeId} item={chosen} run={run} edit begin busy={busy} send={send} /> : null}</> : null}
+      {chosen ? <Person key={chosen.employeeId} item={chosen} run={run} user={user} reverse={false} edit begin busy={busy} send={send} /> : null}</> : null}
     <Divider />{run.events.map(event => <Typography key={event.id} variant="caption" color="text.secondary">{new Date(event.recordedAt).toLocaleString()} · {t(actionLabel[event.action] ?? event.action)} · {event.actor.displayName}{event.note ? ' · ' + event.note : ''}</Typography>)}
   </Stack>;
 }
@@ -175,7 +178,24 @@ function Pay({ run, busy, send }: { run: Run; busy: boolean; send: Send }) {
   </Stack></CardContent></Card>;
 }
 
-function Person({ item, run, edit, begin = false, busy, send }: { item: RunLine; run: Run; edit: boolean; begin?: boolean; busy: boolean; send: Send }) {
+/** A transfer that did not happen is reversed with bank evidence; a second person decides. It is never entered as a negative amount. */
+function TransferRow({ pay, run, user, reverse, busy, send }: { pay: Transfer; run: Run; user: User; reverse: boolean; busy: boolean; send: Send }) {
+  const { t, thb } = useWords();
+  const [open, setOpen] = useState(false), [reason, setReason] = useState(''), [evidence, setEvidence] = useState(''), [date, setDate] = useState(''), [note, setNote] = useState('');
+  const last = pay.reversal, path = '/runs/' + run.id, base = { expectedVersion: run.version };
+  return <Stack spacing={1}>
+    <Typography variant="body2" sx={last?.state === 'APPROVED' ? { textDecoration: 'line-through' } : {}}>{t('Transferred {0} on {1}', thb(pay.amount), pay.paidOn)} · {pay.reference}</Typography>
+    {last ? <Typography variant="body2" color={last.state === 'REQUESTED' ? 'warning.main' : 'text.secondary'}>{t(reversalLabel[last.state])} · {last.reason} · {t('Bank evidence {0} dated {1}', last.evidenceReference, last.evidenceDate)} · {last.requestedBy.displayName}{last.decidedBy ? ' → ' + last.decidedBy.displayName : ''}{last.note ? ' · ' + last.note : ''}</Typography> : null}
+    {reverse && last?.state === 'REQUESTED' && last.requestedBy.id !== user.id ? <Stack {...row}><Button variant="contained" disabled={busy} onClick={() => { if (window.confirm(t('Approve this reversal? The amount becomes unpaid again.'))) send(path + '/reversal_approve', { ...base, reversalId: last.id }); }}>{t('Approve reversal')}</Button>
+      <TextField size="small" label={t('Reason to reject')} value={note} onChange={event => setNote(event.target.value)} /><Button color="error" disabled={busy || !note.trim()} onClick={() => send(path + '/reversal_reject', { ...base, reversalId: last.id, note: note.trim() })}>{t('Reject')}</Button></Stack> : null}
+    {reverse && (!last || last.state === 'REJECTED') ? open ? <Stack {...row}><TextField size="small" required label={t('Why the transfer did not happen')} value={reason} onChange={event => setReason(event.target.value)} />
+      <TextField size="small" required label={t('Bank evidence reference')} value={evidence} onChange={event => setEvidence(event.target.value)} /><TextField size="small" required type="date" label={t('Evidence date')} value={date} slotProps={{ ...shrink, htmlInput: { min: pay.paidOn } }} onChange={event => setDate(event.target.value)} />
+      <Button color="error" disabled={busy || !reason.trim() || !evidence.trim() || !date} onClick={() => send(path + '/reverse', { ...base, paymentId: pay.id, reason: reason.trim(), evidenceReference: evidence.trim(), evidenceDate: date })}>{t('Ask for reversal')}</Button></Stack>
+      : <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>{t('Reverse this transfer')}</Button> : null}
+  </Stack>;
+}
+
+function Person({ item, run, user, reverse, edit, begin = false, busy, send }: { item: RunLine; run: Run; user: User; reverse: boolean; edit: boolean; begin?: boolean; busy: boolean; send: Send }) {
   const { t, thb } = useWords();
   // Someone who has left only gets corrections of earlier paid periods.
   const [open, setOpen] = useState(begin), [form, setForm] = useState(() => lineForm(item.left ? null : item.input, item.left ? null : item.attendanceMinutes)), daily = !item.left && item.basis === 'DAILY', body = lineBody(form, daily), [fixes, setFixes] = useState(() => fixForms(item.input)), corrections = fixBodies(fixes, item.correctable), set = (change: Partial<typeof form>) => setForm(old => ({ ...old, ...change }));
@@ -187,7 +207,7 @@ function Person({ item, run, edit, begin = false, busy, send }: { item: RunLine;
     {item.result?.lines.map((line, i) => <Box key={i} sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}><Typography variant="body2">{t(lineLabel[line.code] ?? line.code)}</Typography><Typography variant="body2">{money(line.amount)}</Typography></Box>)}
     {item.result?.corrections?.map(row => <Alert key={row.periodStart} severity="info"><Typography variant="body2" fontWeight={600}>{t('Correction of the period from {0}', row.periodStart)}: {row.automatic ? t(row.note) : row.note}</Typography><Typography variant="body2">{t('Paid {0}', thb(row.before.net))} · {t('should be {0}', thb(row.after.net))} · {t('difference {0}', thb(row.difference))}</Typography>{row.latestRates ? <Typography variant="body2">{t('Calculated with the rates and settings approved since.')}</Typography> : null}
       {row.changes.map(line => <Typography key={line.code} variant="body2">{t(lineLabel[line.code] ?? line.code)} {money(line.amount)}</Typography>)}</Alert>)}
-    {item.payments.map((pay, i) => <Typography key={i} variant="body2">{t('Transferred {0} on {1}', thb(pay.amount), pay.paidOn)} · {pay.reference}</Typography>)}
+    {item.payments.map(pay => <TransferRow key={pay.id} pay={pay} run={run} user={user} reverse={reverse} busy={busy} send={send} />)}
     {canEdit && !open ? <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>{t('Edit {0}', item.employeeCode)}</Button> : null}
     {canEdit && open ? <Stack spacing={2}>
       {daily ? <><TextField label={t('Hours worked in this period')} helperText={item.attendanceMinutes === null ? t('No submitted attendance. Example: 80 or 80:30') : t('Submitted attendance: {0}', hoursText(item.attendanceMinutes, t))} value={form.hours} onChange={event => set({ hours: event.target.value })} /></> : null}

@@ -14,6 +14,7 @@ import {
   validateProjectUuid,
 } from './project-validation';
 import { StoreCoverService } from './store-cover.service';
+import { STORE_COVER_PERMISSION } from '../authorization/store-cover';
 
 const uuid = () => new ParseUUIDPipe({ version: '4' });
 
@@ -46,6 +47,7 @@ export class StoreCoverController {
   }
 
   @Get('candidates')
+  @RequirePermissions('projects.team.view', STORE_COVER_PERMISSION)
   @Header('Cache-Control', 'private, no-store')
   async candidates(@Req() request: AuthenticatedRequest, @Param('id', uuid()) id: string) {
     return { data: await this.cover.candidates(contextOf(request).auth, id) };
@@ -53,6 +55,7 @@ export class StoreCoverController {
 
   @Post()
   @UseGuards(CsrfGuard)
+  @RequirePermissions('projects.team.view', STORE_COVER_PERMISSION)
   async assign(
     @Req() request: AuthenticatedRequest,
     @Param('id', uuid()) id: string,
@@ -70,6 +73,7 @@ export class StoreCoverController {
 
   @Post(':coverId/end')
   @UseGuards(CsrfGuard)
+  @RequirePermissions('projects.team.view', STORE_COVER_PERMISSION)
   async end(
     @Req() request: AuthenticatedRequest,
     @Param('id', uuid()) id: string,

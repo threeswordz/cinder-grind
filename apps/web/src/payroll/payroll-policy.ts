@@ -1,6 +1,8 @@
 import { say, type Say } from './payroll-words';
 
-export type RunState = 'DRAFT' | 'REVIEWED' | 'APPROVED' | 'PAID';
+export type RunState = 'DRAFT' | 'REVIEWED' | 'APPROVED' | 'PAID' | 'CANCELLED';
+export type Reversal = { id: string; state: 'REQUESTED' | 'APPROVED' | 'REJECTED'; evidenceDate: string; reason: string; evidenceReference: string; requestedBy: { id: string; displayName: string }; decidedBy: { id: string; displayName: string } | null; note: string | null };
+export const reversalLabel: Readonly<Record<Reversal['state'], string>> = { REQUESTED: 'Reversal waiting for a second person', APPROVED: 'Reversed', REJECTED: 'Reversal rejected' };
 export type TimeRow = { date: string; kind: string; minutes: string };
 export type LineForm = { hours: string; timeNote: string; time: TimeRow[]; tax: string; priorEmployee: string; priorCompany: string; adjustments: { amount: string; note: string }[] };
 export type LineInput = { workedMinutes: number | null; timeNote: string | null; time: { date: string; kind: string; minutes: number }[]; tax: string | null; priorSso: { employee: string; company: string } | null; adjustments: { amount: string; note: string }[];
@@ -14,8 +16,8 @@ export type PaymentState = 'UNPAID' | 'PARTIAL' | 'PAID';
 export const paymentLabel: Readonly<Record<PaymentState, string>> = { UNPAID: 'Not paid yet', PARTIAL: 'Partly paid', PAID: 'Paid' };
 export type FixForm = { periodStart: string; note: string; latestRates: boolean; form: LineForm };
 type FixBody = LineInput & { periodStart: string; note: string; latestRates?: true };
-export const stateLabel: Readonly<Record<RunState, string>> = { DRAFT: 'Being prepared', REVIEWED: 'Waiting for approval', APPROVED: 'Approved, to be transferred', PAID: 'Paid' };
-export const actionLabel: Readonly<Record<string, string>> = { START: 'started', SAVE: 'saved', REVIEW: 'sent for approval', APPROVE: 'approved', RETURN: 'returned', PAY: 'transfers recorded' };
+export const stateLabel: Readonly<Record<RunState, string>> = { DRAFT: 'Being prepared', REVIEWED: 'Waiting for approval', APPROVED: 'Approved, to be transferred', PAID: 'Paid', CANCELLED: 'Cancelled' };
+export const actionLabel: Readonly<Record<string, string>> = { START: 'started', SAVE: 'saved', REVIEW: 'sent for approval', APPROVE: 'approved', RETURN: 'returned', PAY: 'transfers recorded', CANCEL: 'cancelled', REVERSE: 'reversal asked', REVERSAL_APPROVE: 'reversal approved', REVERSAL_REJECT: 'reversal rejected' };
 export const rateState: Readonly<Record<string, string>> = { SUBMITTED: 'Waiting for approval', APPROVED: 'Waiting for finance to acknowledge', ACKNOWLEDGED: 'In use', REJECTED: 'Rejected' };
 export const timeLabel: Readonly<Record<string, string>> = { ABSENT: 'Absent', UNPAID_LEAVE: 'Unpaid leave', PAID_LEAVE: 'Paid leave', LATE: 'Late', OT_WORKDAY: 'Overtime, working day', WORK_HOLIDAY: 'Work on a holiday', OT_HOLIDAY: 'Overtime on a holiday' };
 export const componentLabel: Readonly<Record<string, string>> = { BASE: 'Basic pay', POSITION: 'Position allowance', HOUSING_FOOD: 'Housing and food', TELEPHONE: 'Telephone', VEHICLE_CARE: 'Vehicle care', OT: 'Overtime' };
@@ -69,7 +71,8 @@ type Event = { action: string; actor: { id: string } };
 export function runSteps(run: { state: RunState; events: readonly Event[]; employees: readonly { problems: readonly string[]; payments: readonly unknown[] }[] }, user: { id: string; permissions: readonly string[] }) {
   const can = (name: string) => user.permissions.includes('hr.payroll.' + name), draft = run.state === 'DRAFT' && can('prepare'), reviewed = run.state === 'REVIEWED' && can('approve'), approved = run.state === 'APPROVED' && can('approve');
   const changed = run.employees.some(row => row.problems.length > 0);
-  return { edit: draft, review: draft && run.employees.length > 0 && !changed, approve: reviewed && !changed, stale: run.state === 'REVIEWED' && changed, standIn: reviewed && !changed && run.events.some(e => ['START', 'SAVE', 'REVIEW'].includes(e.action) && e.actor.id === user.id),
+  // A payroll that was ever approved is corrected, never cancelled.
+  return { cancel: draft && !run.events.some(e => e.action === 'APPROVE'), reverse: ['APPROVED', 'PAID'].includes(run.state) && can('approve'), edit: draft, review: draft && run.employees.length > 0 && !changed, approve: reviewed && !changed, stale: run.state === 'REVIEWED' && changed, standIn: reviewed && !changed && run.events.some(e => ['START', 'SAVE', 'REVIEW'].includes(e.action) && e.actor.id === user.id),
     giveBack: reviewed || approved && !run.employees.some(row => row.payments.length), pay: approved, transfer: ['APPROVED', 'PAID'].includes(run.state) && can('transfer'), slips: ['APPROVED', 'PAID'].includes(run.state) };
 }
 const csvCell = (value: string | null) => '"' + (/^[=+\-@\t\r]/.test(value ?? '') ? "'" : '') + (value ?? '').replace(/"/g, '""') + '"';

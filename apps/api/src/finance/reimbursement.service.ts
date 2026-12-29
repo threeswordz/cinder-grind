@@ -84,6 +84,8 @@ export class ReimbursementService {
       }
       if (['CANCEL', 'RECEIVE'].includes(action) && !own) denied('REIMBURSEMENT_CLAIMANT_ONLY', 'Only the claimant can do this.');
       if (['REVIEW', 'APPROVE', 'REJECT'].includes(action) && own) denied('REIMBURSEMENT_SELF_DECISION', 'Someone else must decide your own claim.');
+      // Owner decision D5: whatever else the claimant may do, someone else records the money paid to them.
+      if (action === 'PAY' && own) denied('REIMBURSEMENT_SELF_PAYMENT', 'Someone else must record the payment of your own claim.');
       if (action === 'APPROVE' && row.reviewedBy?.id === auth.userId) denied('REIMBURSEMENT_SELF_DECISION', 'Someone other than the reviewer must approve this claim.');
       if (action === 'REJECT' && !has(auth, checking ? 'review' : 'approve')) denied('PERMISSION_DENIED', 'You cannot reject this claim at this step.');
       if (action === 'PAY' && input.date! < row.spentOn) invalid('date', 'Cannot be before the expense.');
