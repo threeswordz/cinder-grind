@@ -23,6 +23,9 @@ function fixture(options: { before?: Error[]; after?: Error; change?: 'password'
       trace.push('begin:' + attempt);
       const tx = {
         $queryRaw: async (sql: TemplateStringsArray, company: string) => {
+          if (sql.join('?').includes('xp_session_effective_expiry')) {
+            return [{ expiresAt: new Date(attempt > 1 && options.change === 'expired' ? 0 : Date.now() + 60_000) }];
+          }
           assert.match(sql.join('?'), /xp_authority_epoch_advance/);
           assert.equal(company, identity.companyId);
           trace.push('fence:' + attempt);
@@ -42,7 +45,7 @@ function fixture(options: { before?: Error[]; after?: Error; change?: 'password'
           findFirst: async () => {
             trace.push('session:' + attempt);
             if (attempt > 1 && options.change === 'revoked') return null;
-            return { user: { employee: null }, expiresAt: new Date(attempt > 1 && options.change === 'expired' ? 0 : Date.now() + 60_000), revokedAt: null, csrfTokenHash: attempt > 1 && options.change === 'csrf' ? 'rotated-csrf' : auth.csrfTokenHash };
+            return { expiresAt: new Date(attempt > 1 && options.change === 'expired' ? 0 : Date.now() + 60_000), revokedAt: null, csrfTokenHash: attempt > 1 && options.change === 'csrf' ? 'rotated-csrf' : auth.csrfTokenHash };
           },
           update: async () => { trace.push('rotate:' + attempt); },
           updateMany: async () => { trace.push('revoke:' + attempt); return {count: 1}; },

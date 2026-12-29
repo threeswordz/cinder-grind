@@ -1,12 +1,13 @@
 import type { Prisma } from '@prisma/client';
 
-/** The earliest confirmed, not cancelled end of access for one employee in one Company. Final approval and clearance are not needed. */
-export function confirmedDeparture(companyId: string) {
-  return { where: { companyId, accessAt: { not: null }, state: { not: 'CANCELLED' } }, orderBy: { endsAt: 'asc' }, take: 1, select: { endsAt: true } } satisfies Prisma.Employee$hrDeparturesArgs;
-}
-
-/** A session stops at its own expiry or at the departure cutoff, whichever is first, even if the stored expiry was never shortened. */
-export function effectiveExpiry(expiresAt: Date, departures: readonly { endsAt: Date }[] | undefined): Date {
-  const cutoff = departures?.[0]?.endsAt;
-  return cutoff && cutoff < expiresAt ? cutoff : expiresAt;
+/**
+ * Until when this verified session may act: its own expiry or the confirmed departure cutoff, whichever is first,
+ * even if the stored expiry was never shortened. Null when the identity is no longer current. A database function
+ * answers, so a restricted login learns that moment without reading any HR record.
+ * Call inside the transaction that already holds the Company authority fence.
+ */
+export async function effectiveSessionExpiry(tx: Prisma.TransactionClient, companyId: string, userId: string, sessionId: string): Promise<Date | null> {
+  const rows = await tx.$queryRaw<{ expiresAt: Date | null }[]>`
+    SELECT public.xp_session_effective_expiry(${companyId}::uuid, ${userId}::uuid, ${sessionId}::uuid) AS "expiresAt"`;
+  return rows[0]?.expiresAt ?? null;
 }

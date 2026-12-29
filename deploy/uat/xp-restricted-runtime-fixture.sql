@@ -11,7 +11,7 @@ BEGIN
 END
 $fixture$;
 GRANT USAGE ON SCHEMA public TO xp_fixture_runtime;
-GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid) TO xp_fixture_runtime;
+GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid),public.xp_session_effective_expiry(uuid,uuid,uuid) TO xp_fixture_runtime;
 GRANT SELECT (id, company_id, approval_instance_id, source_approval_instance_id,
   source_id, source_kind, source_posted_at, source_submitted_at, requested_by_user_id)
   ON public.movement_correction_requests TO xp_fixture_runtime;

@@ -16,6 +16,7 @@ WITH
   api_functions(signature, required_execute) AS (VALUES
     ('public.xp_authority_epoch_shared(uuid)',true),
     ('public.xp_authority_epoch_advance(uuid)',true),
+    ('public.xp_session_effective_expiry(uuid,uuid,uuid)',true),
     ('public.xp_check_security_invalidate(uuid,uuid,uuid,uuid,public.xp_check_security_scope)',true),
     ('public.xp_check_origin_record(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[])',false),
     ('public.xp_authority_epoch_provision()',false),

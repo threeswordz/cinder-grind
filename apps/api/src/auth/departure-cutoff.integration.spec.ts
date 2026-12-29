@@ -6,7 +6,7 @@ import test from 'node:test';
 import { PrismaClient } from '@prisma/client';
 
 import { AuditService } from '../audit/audit.service';
-import { withXpAuthorityAdminWrite, withXpAuthorityRead } from '../authorization/xp-authority-transaction';
+import { withXpAuthorityAdminWrite, withXpAuthorityRead, withXpCheckCredentials } from '../authorization/xp-authority-transaction';
 import { HrDepartureService } from '../hr-requests/hr-departure.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SessionService } from './session.service';
@@ -19,12 +19,18 @@ const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 test('F3-2 the confirmed departure cutoff holds for restricted logins and for sessions that missed the stored cap', async () => {
   const db = new PrismaClient(), tag = randomUUID().replaceAll('-', '').slice(0, 12), login = 'syn_cutoff_' + tag, secret = randomBytes(24).toString('hex');
   await db.$executeRawUnsafe(`CREATE ROLE ${login} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${secret}'`);
-  const url = new URL(process.env.DATABASE_URL!); url.username = login; url.password = secret;
-  const restricted = new PrismaClient({ datasourceUrl: url.toString() });
+  // A second login shaped like the isolated CHECK one: the identity tables, no HR table at all.
+  const checkLogin = 'syn_check_' + tag;
+  await db.$executeRawUnsafe(`CREATE ROLE ${checkLogin} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${secret}'`);
+  const connect = (name: string) => { const url = new URL(process.env.DATABASE_URL!); url.username = name; url.password = secret; return new PrismaClient({ datasourceUrl: url.toString() }); };
+  const restricted = connect(login), checker = connect(checkLogin);
+  const helper = 'public.xp_session_effective_expiry(uuid,uuid,uuid)';
   try {
     // Not an owner and not a member of one, so the XP writer fence guard applies. Not a statement of the production ACL.
     for (const grant of [`GRANT USAGE ON SCHEMA public TO ${login}`, `GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA public TO ${login}`,
-      `GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid), public.xp_authority_epoch_advance(uuid) TO ${login}`]) await db.$executeRawUnsafe(grant);
+      `GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid), public.xp_authority_epoch_advance(uuid), ${helper} TO ${login}`,
+      `GRANT USAGE ON SCHEMA public TO ${checkLogin}`, `GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,public.user_roles,public.role_permissions,public.permissions,public.employees,public.audit_logs TO ${checkLogin}`,
+      `GRANT INSERT ON public.audit_logs TO ${checkLogin}`, `GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid) TO ${checkLogin}`]) await db.$executeRawUnsafe(grant);
     const prisma = db as PrismaService, sessions = new SessionService(prisma), app = restricted as PrismaService, departures = new HrDepartureService(app, new AuditService(app));
     const companyId = (await db.company.create({ data: { companyCode: 'CU' + tag, companyName: 'Synthetic cutoff company' } })).id;
     let serial = 0;
@@ -42,6 +48,7 @@ test('F3-2 the confirmed departure cutoff holds for restricted logins and for se
       const issued = await sessions.create(who.user), auth = await sessions.resolve(issued.sessionToken);
       assert.ok(auth); return { ...issued, auth };
     };
+    const checkCodes = ['inventory.receiving.view', 'inventory.receiving.check', 'inventory.receipt.view', 'documents.document.view'];
     const view = 'hr.employment.view', access = 'hr.departure.access', admin = 'admin.users.manage';
     const maker = await person([view]), confirmer = await person([view, access]);
     await db.hrCompanyAccess.create({ data: { companyId, userId: confirmer.user.id, category: 'employment', reasonCode: 'OWNER_APPROVED_SCOPE', updatedByUserId: maker.user.id } });
@@ -59,6 +66,50 @@ test('F3-2 the confirmed departure cutoff holds for restricted logins and for se
     await withXpAuthorityRead(app, open.auth, async () => undefined);
     // The same login still cannot write a session outside the writer fence.
     await assert.rejects(restricted.userSession.create({ data: { userId: signedIn.user.id, tokenHash: sha(randomUUID()), csrfTokenHash: sha('x'), expiresAt: new Date(Date.now() + 9e8) } }));
+
+    // The CHECK-shaped login reads no HR record, and nobody may call the answer without an explicit grant.
+    const officer = await person(checkCodes);
+    await db.role.updateMany({ where: { companyId, userRoles: { some: { userId: officer.user.id } } }, data: { roleCode: 'PROCUREMENT_OFFICER' } });
+    const signed = await signIn(officer), credential = { companyId, sessionToken: signed.sessionToken, csrfToken: signed.csrfToken };
+    await assert.rejects(checker.hrDeparture.count(), /permission denied/);
+    await assert.rejects(withXpCheckCredentials(checker as PrismaService, credential, async () => undefined), /permission denied for function/);
+    await db.$executeRawUnsafe(`GRANT EXECUTE ON FUNCTION ${helper} TO ${checkLogin}`);
+    const check = (work: () => Promise<void> = async () => undefined) => withXpCheckCredentials(checker as PrismaService, credential, work);
+    await check();
+
+    // The function answers only for one current identity: its own expiry, or the confirmed end when that is earlier.
+    const answer = async (cid: string, uid: string, sid: string) => (await checker.$queryRaw<{ at: Date | null }[]>`SELECT public.xp_session_effective_expiry(${cid}::uuid, ${uid}::uuid, ${sid}::uuid) AS at`)[0]!.at;
+    const own = await stored(signed.sessionId);
+    assert.equal((await answer(companyId, officer.user.id, signed.sessionId))!.getTime(), own.getTime());
+    for (const [cid, uid, sid] of [[randomUUID(), officer.user.id, signed.sessionId], [companyId, maker.user.id, signed.sessionId], [companyId, officer.user.id, open.sessionId], [companyId, officer.user.id, randomUUID()]]) assert.equal(await answer(cid!, uid!, sid!), null);
+    await db.user.update({ where: { id: officer.user.id }, data: { isActive: false } });
+    assert.equal(await answer(companyId, officer.user.id, signed.sessionId), null);
+    await db.user.update({ where: { id: officer.user.id }, data: { isActive: true } });
+    // A same-named temporary table cannot redirect it.
+    await db.$transaction(async tx => {
+      await tx.$executeRawUnsafe('CREATE TEMPORARY TABLE user_sessions (id uuid, user_id uuid, expires_at timestamptz, revoked_at timestamptz) ON COMMIT DROP');
+      await tx.$executeRawUnsafe(`SET LOCAL search_path = pg_temp, public`);
+      const rows = await tx.$queryRaw<{ at: Date | null }[]>`SELECT public.xp_session_effective_expiry(${companyId}::uuid, ${officer.user.id}::uuid, ${signed.sessionId}::uuid) AS at`;
+      assert.equal(rows[0]!.at!.getTime(), own.getTime());
+    });
+
+    // Credential lane: work that crosses the cutoff rolls back, and afterwards even the right token and CSRF are refused.
+    const officerEnds = new Date(Date.now() + 4_000), officerEnding = await departure(officer.employeeId, officerEnds);
+    await db.user.update({ where: { id: officer.user.id }, data: { employeeId: null } });
+    await confirm(officerEnding.id);
+    await db.user.update({ where: { id: officer.user.id }, data: { employeeId: officer.employeeId } });
+    assert.ok(await stored(signed.sessionId) > officerEnds, 'fixture: the stored limit was missed');
+    assert.equal((await answer(companyId, officer.user.id, signed.sessionId))!.getTime(), officerEnds.getTime());
+    await check();
+    await sleep(Math.max(0, officerEnds.getTime() - Date.now() - 1_500));
+    const crossing = 'CHECK_' + tag;
+    await assert.rejects(withXpCheckCredentials(checker as PrismaService, credential, async ({ tx }) => {
+      assert.ok(Date.now() < officerEnds.getTime(), 'fixture: started before the cutoff');
+      await tx.auditLog.create({ data: { companyId, actorUserId: officer.user.id, entityType: 'PROBE', entityId: randomUUID(), action: crossing } });
+      await until(officerEnds);
+    }), { name: 'ForbiddenException' });
+    assert.equal(await db.auditLog.count({ where: { action: crossing } }), 0);
+    await assert.rejects(check(async () => assert.fail('CHECK ran after the cutoff')), { name: 'ForbiddenException' });
 
     // A login linked to the employee after the confirmation keeps its long stored expiry; the cutoff must still hold.
     const leaver = await person([view, admin]), loose = await person([view, admin], false), colleague = await person([view, admin]), technician = await person([view, admin], false);
@@ -104,9 +155,11 @@ test('F3-2 the confirmed departure cutoff holds for restricted logins and for se
     const restored = await signIn(loose);
     await withXpAuthorityRead(app, restored.auth, async () => undefined);
   } finally {
-    await restricted.$disconnect();
-    await db.$executeRawUnsafe(`DROP OWNED BY ${login}`);
-    await db.$executeRawUnsafe(`DROP ROLE ${login}`);
+    await restricted.$disconnect(); await checker.$disconnect();
+    for (const name of [login, checkLogin]) {
+      await db.$executeRawUnsafe(`DROP OWNED BY ${name}`);
+      await db.$executeRawUnsafe(`DROP ROLE ${name}`);
+    }
     await db.$disconnect();
   }
 });

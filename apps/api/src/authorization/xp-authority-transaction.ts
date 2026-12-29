@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { safeHashEquals, sha256Hex } from '../auth/crypto.util';
-import { confirmedDeparture, effectiveExpiry } from '../auth/departure-cutoff';
+import { effectiveSessionExpiry } from '../auth/departure-cutoff';
 import { PrismaService } from '../prisma/prisma.service';
 import { matchesOwnedMasterFixture, ownedMasterCreatePermissions, ownedMasterFixtureAddress, type OwnedMasterCreateTarget, type OwnedMasterFixtureProof } from './owned-master-create-fixture';
 
@@ -61,8 +61,7 @@ async function resolveLive(tx: Prisma.TransactionClient, original: RequestIdenti
           email: true,
           displayName: true,
           company: { select: { id: true, isActive: true } },
-          // The restricted CHECK login cannot read HR departures, so the credential lane is not covered by this read.
-          employee: { select: { id: true, companyId: true, isActive: true, hrDepartures: snapshotIdentity ? confirmedDeparture(original.companyId) : false } },
+          employee: { select: { id: true, companyId: true, isActive: true } },
           userRoles: {
             select: {
               companyId: true,
@@ -110,8 +109,9 @@ async function resolveLive(tx: Prisma.TransactionClient, original: RequestIdenti
     // the current CSRF token itself and never returns its authority context.
     csrfTokenHash: snapshotIdentity ? snapshotIdentity.csrfTokenHash : session.csrfTokenHash,
   };
-  const expiresAt = effectiveExpiry(session.expiresAt, user.employee?.hrDepartures);
-  if (expiresAt.getTime() <= Date.now()) denied();
+  // Every lane, including the isolated CHECK login: the confirmed departure cutoff ends the session too.
+  const expiresAt = await effectiveSessionExpiry(tx, user.companyId, user.id, effective.sessionId);
+  if (!expiresAt || expiresAt.getTime() <= Date.now()) denied();
   return { effective, expiresAt };
 }
 

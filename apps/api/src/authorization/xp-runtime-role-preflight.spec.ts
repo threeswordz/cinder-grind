@@ -33,3 +33,7 @@ test('login and payment trigger reads and rate-limit DML are mandatory, not gran
   ].sort());
   assert.match(sql,/NOT EXISTS \(SELECT 1 FROM login_payment_oids WHERE oid IS NULL\s+OR NOT pg_catalog.has_table_privilege\(session_user,oid,privilege\)\s+OR pg_catalog.has_table_privilege\(session_user,oid,privilege\|\|' WITH GRANT OPTION'\)\) AS "loginPaymentAccess"/);
 });
+
+test('the departure cutoff helper must be executable, never by PUBLIC or with grant option', () => {
+  assert.match(xpRuntimeRoleSql.sql, /\('public\.xp_session_effective_expiry\(uuid,uuid,uuid\)',true\)/);
+});

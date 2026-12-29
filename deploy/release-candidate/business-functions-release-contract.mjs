@@ -1,5 +1,5 @@
-// Exact additive finance, payroll and leave layer (#469): twenty forward
-// migrations, 46 new tables, no change to an existing column and no role grant.
+// Exact additive finance, payroll and leave layer (#469): twenty-one forward
+// migrations, 46 new tables, one owner-defined read function (F3-2), no change to an existing column and no role grant.
 // Source and historical proof only; it authorizes no access or Production use.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -29,6 +29,7 @@ export const businessMigrationPins=Object.freeze({
  '20261227050000_company_borrowing':'fc086d9fa3b5930d23f8726ce9ff0eba4813a9fd',
  '20261229010000_bank_reconciliation_integrity':'b0d27fd93522100cc9b55a15dd05933e1f7b3de7',
  '20261229020000_hr_review_corrections':'765553d7debb5bd6466853d1dd8358f733e61120',
+ '20261229141000_auth_departure_cutoff_acl':'cb056a44c6b0aa19dd3e6775f6dc6f25bdab9c84',
 });
 export const businessModels=Object.freeze([
  'PaymentCheque','PaymentChequeEvent','EmployeeReimbursement','EmployeeReimbursementEvent','PaymentPlan','PaymentPlanInstalment',
@@ -120,7 +121,7 @@ export function stripBusinessSchema(schema){
  for(const line of text.split('\n')){at=lines.indexOf(line,at)+1;assert.ok(at>0,'Business functions may only add schema lines');}
  return {text,present:true};
 }
-// All twenty exact files or none; a partial, duplicate or edited layer is refused.
+// All twenty-one exact files or none; a partial, duplicate or edited layer is refused.
 export function verifyBusinessMigrationSource(migrationNames,read=readFileSync){
  const present=migrationNames.filter(name=>Object.hasOwn(businessMigrationPins,name));
  if(!present.length)return false;
@@ -150,6 +151,10 @@ export function businessCatalog(read=readFileSync){
 }
 const guards=Object.entries(businessTriggers).flatMap(([table,list])=>list.map(name=>table+'.'+name)).sort();
 const absent={present:false,ids:[]};
+/** The departure cutoff answer for restricted logins: owner-defined, read-only, fixed search path, never PUBLIC. */
+export const businessFunction='public.xp_session_effective_expiry(uuid,uuid,uuid)';
+export const businessFunctionSecurity=Object.freeze({definer:true,volatility:'s',config:['search_path=pg_catalog, pg_temp'],everyone:false,regrantable:false});
+const functionSql="SELECT p.prosecdef AS definer,p.provolatile::text AS volatility,p.proconfig AS config,EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0) AS everyone,EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.is_grantable AND a.grantee<>p.proowner) AS regrantable FROM pg_proc p WHERE p.oid=to_regprocedure($1)";
 export async function verifyBusinessHistoricalIncrement(db,before,approved){
  const expected=approved&&before!==undefined,catalog=businessCatalog();
  assert.ok(!before?.migrations?.some(row=>names.includes(row.migration_name)),'Already-installed business function predecessor needs a dedicated upgrade contract');
@@ -157,13 +162,15 @@ export async function verifyBusinessHistoricalIncrement(db,before,approved){
  const tables=await db.$queryRawUnsafe("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename=ANY($1::text[]) ORDER BY tablename",[...businessTables]);
  const triggers=await db.$queryRawUnsafe("SELECT c.relname||'.'||t.tgname AS name,t.tgenabled::text AS enabled FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE NOT t.tgisinternal AND n.nspname='public' AND (c.relname=ANY($1::text[]) OR c.relname||'.'||t.tgname=ANY($2::text[]))",[...businessTables],guards);
  const permissions=await db.$queryRawUnsafe('SELECT id::text AS id,permission_code,module_code,description FROM public.permissions WHERE permission_code=ANY($1::text[])',catalog.map(row=>row.permission_code));
+ const functions=await db.$queryRawUnsafe(functionSql,businessFunction);
  if(!expected){
-  assert.deepEqual({rows,tables,triggers,permissions},{rows:[],tables:[],triggers:[],permissions:[]},'Business function layer present outside an approved upgrade');
+  assert.deepEqual({rows,tables,triggers,permissions,functions},{rows:[],tables:[],triggers:[],permissions:[],functions:[]},'Business function layer present outside an approved upgrade');
   return absent;
  }
  assert.deepEqual(rows,names.map(name=>({migration_name:name,checksum:createHash('sha256').update(readFileSync(pathOf(name))).digest('hex'),finished:true,rolledBack:false})),'Exact business function migration history required');
  assert.deepEqual(tables.map(row=>row.tablename),[...businessTables],'Business function table set drifted');
  assert.deepEqual([...triggers].sort((a,b)=>a.name<b.name?-1:1),guards.map(name=>({name,enabled:'O'})),'Business function guards drifted');
+ assert.deepEqual(functions,[businessFunctionSecurity],'Departure cutoff function security drifted');
  const ids=permissions.map(row=>row.id);
  assert.ok(ids.every(id=>/^[0-9a-f-]{36}$/.test(id))&&new Set(ids).size===catalog.length,'Invalid new permission identities');
  assert.deepEqual(permissions.map(({id,...row})=>row).sort(byCode),catalog,'Exact business function permission definitions required');
