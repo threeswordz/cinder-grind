@@ -156,7 +156,7 @@ function allocationDb(permissions:string[],visible:boolean,currentOnly=false,cor
  const calls:string[]=[];
  const currentRows=rows.filter((_,i)=>i%2===0);
  const tx={$queryRaw:async(query:unknown)=>{
-  if(Array.isArray(query))return [{epoch:1n}];
+  if(Array.isArray(query))return query.join('?').includes('xp_session_effective_expiry')?[{expiresAt:new Date(Date.now()+60000)}]:[{epoch:1n}];
   const sql=(query as Prisma.Sql).text;
   if(sql.includes('SUM(item.quantity)')){
    calls.push('current-receipt');

@@ -58,6 +58,8 @@ function fixture(fence: 'shared' | 'advance' = 'shared') {
   let epochRows: { epoch: bigint }[] = [{ epoch: 3n }];
   const tx = {
     $queryRaw: async (sql: TemplateStringsArray, cid: string) => {
+      // The database answers for the session expiry and departure cutoff; the fixture session has no departure.
+      if (sql.join('?').includes('xp_session_effective_expiry')) return [{ expiresAt: session.expiresAt }];
       order.push('fence');
       assert.ok(sql.join('?').includes('xp_authority_epoch_' + fence));
       assert.equal(cid, request.companyId);

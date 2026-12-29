@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { safeHashEquals, sha256Hex } from '../auth/crypto.util';
+import { effectiveSessionExpiry } from '../auth/departure-cutoff';
 import { PrismaService } from '../prisma/prisma.service';
 import { matchesOwnedMasterFixture, ownedMasterCreatePermissions, ownedMasterFixtureAddress, type OwnedMasterCreateTarget, type OwnedMasterFixtureProof } from './owned-master-create-fixture';
 
@@ -108,7 +109,10 @@ async function resolveLive(tx: Prisma.TransactionClient, original: RequestIdenti
     // the current CSRF token itself and never returns its authority context.
     csrfTokenHash: snapshotIdentity ? snapshotIdentity.csrfTokenHash : session.csrfTokenHash,
   };
-  return { effective, expiresAt: session.expiresAt };
+  // Every lane, including the isolated CHECK login: the confirmed departure cutoff ends the session too.
+  const expiresAt = await effectiveSessionExpiry(tx, user.companyId, user.id, effective.sessionId);
+  if (!expiresAt || expiresAt.getTime() <= Date.now()) denied();
+  return { effective, expiresAt };
 }
 
 export type XpAuthorityReadTransaction = Readonly<{
@@ -173,6 +177,22 @@ export async function withXpCheckCredentials(
     await work({ tx, auth: effective, epoch: rows[0].epoch });
     if (expiresAt.getTime() <= Date.now()) denied();
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
+
+/** A business action that changes session authority. Takes the exclusive Company fence first, which the
+ * database requires for any session write, and applies the same live identity rules as a read. */
+export async function withXpAuthorityWrite<T>(
+  prisma: PrismaService,
+  request: AuthenticatedUserContext,
+  work: (context: XpAuthorityReadTransaction) => Promise<T>,
+): Promise<T> {
+  const original = snapshot(request);
+  return withXpCompanyAuthorityWrite(prisma, original.companyId, async (tx, epoch) => {
+    const { effective, expiresAt } = await resolveLive(tx, original);
+    const result = await work({ tx, auth: effective, epoch });
+    if (expiresAt.getTime() <= Date.now()) denied();
+    return result;
+  });
 }
 
 /** Technical admin writer; do not add a business Employee prerequisite to

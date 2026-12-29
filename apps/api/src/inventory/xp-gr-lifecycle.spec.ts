@@ -51,6 +51,7 @@ test('consolidated reversal locks historical allocation Projects before root row
   $queryRaw:async(parts:TemplateStringsArray,...args:unknown[])=>{
    const sql=parts.join('?');
    if(sql.includes('xp_authority_epoch_shared')){calls.push('fence');return [{epoch:1n}];}
+   if(sql.includes('xp_session_effective_expiry'))return [{expiresAt:new Date(Date.now()+60000)}];
    if(sql.includes('pg_try_advisory_xact_lock')){const key=String(args[0]);calls.push(key);return [{acquired:key!=='receiving-project:'+projectB}];}
    if(sql.includes('FROM public.purchase_orders')){calls.push('po-row');return [{id:poId}];}
    throw Error('Unexpected downstream SQL: '+sql);

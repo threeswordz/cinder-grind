@@ -7,6 +7,7 @@ import { withXpCompanyAuthorityWrite } from '../authorization/xp-authority-trans
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthenticatedUserContext } from './auth.types';
 import { randomOpaqueToken, sha256Hex } from './crypto.util';
+import { effectiveSessionExpiry } from './departure-cutoff';
 import { sessionAuthority } from './session-authority';
 
 const DEFAULT_SESSION_TTL_HOURS = 8;
@@ -168,16 +169,17 @@ export class SessionService {
       const session = await tx.userSession.findFirst({
         where: { id: sessionId, userId, revokedAt: null,
           user: { companyId, isActive: true, company: { isActive: true } } },
-        select: { expiresAt: true },
+        select: { id: true },
       });
-      if (!session || session.expiresAt.getTime() <= Date.now()) {
+      const expiresAt = session && await effectiveSessionExpiry(tx, companyId, userId, sessionId);
+      if (!expiresAt || expiresAt.getTime() <= Date.now()) {
         throw new UnauthorizedException({ code: 'INVALID_SESSION', detail: 'The session is invalid or has expired.' });
       }
       const csrfToken = randomOpaqueToken();
       await tx.userSession.update({
         where: { id: sessionId }, data: { csrfTokenHash: sha256Hex(csrfToken) },
       });
-      if (session.expiresAt.getTime() <= Date.now()) {
+      if (expiresAt.getTime() <= Date.now()) {
         throw new UnauthorizedException({ code: 'INVALID_SESSION', detail: 'The session is invalid or has expired.' });
       }
       return csrfToken;

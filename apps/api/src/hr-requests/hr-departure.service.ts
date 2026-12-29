@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { AuditService } from '../audit/audit.service';
-import { person, stepConflict as conflict, stepDenied as denied, stepMissing as missing, withinStep, type StepContext, type StepTx as Tx } from '../finance/finance-step';
+import { withXpAuthorityWrite } from '../authorization/xp-authority-transaction';
+import { lostRace, person, stepConflict as conflict, stepDenied as denied, stepMissing as missing, withinStep, type StepContext, type StepTx as Tx } from '../finance/finance-step';
 import { chequeInvalid as invalid } from '../finance/payment-cheque-contract';
 import { PrismaService } from '../prisma/prisma.service';
 import { balanceOf, type answerInput, type checkInput, type startInput, type StepInput, type SummaryLine } from './hr-departure-contract';
@@ -10,6 +11,18 @@ import { balanceOf, type answerInput, type checkInput, type startInput, type Ste
 type Auth = StepContext['auth'];
 const VIEW = 'hr.employment.view', MANAGE = 'hr.employment.manage', ACCESS = 'hr.departure.access', APPROVE = 'hr.departure.approve', CHECK = 'hr.request.view', day = (date: Date) => date.toISOString().slice(0, 10);
 const sameLines = (a: readonly SummaryLine[], b: readonly SummaryLine[]) => { const flat = (rows: readonly SummaryLine[]) => JSON.stringify(rows.map(row => [row.detail, row.owedBy, row.amount])); return flat(a) === flat(b); };
+/** `withinStep` for confirming access: it shortens sessions, so it needs the Company writer fence, not a shared one. */
+const withinSessionStep: typeof withinStep = async (prisma, auth, required, work) => {
+  try {
+    return await withXpAuthorityWrite(prisma, auth, async ({ tx, auth: live }) => {
+      if (!required.every(code => live.permissions.includes(code))) throw new ForbiddenException({ code: 'PERMISSION_DENIED' });
+      return work(tx, live);
+    });
+  } catch (error) {
+    if (lostRace(error)) return conflict('FINANCE_STEP_RETRY', 'Another change happened at the same time. Reload and retry the same request.');
+    throw error;
+  }
+};
 /** The date in Thailand of a stored moment. */
 const localDay = (date: Date) => day(new Date(date.getTime() + 7 * 3_600_000));
 
@@ -17,8 +30,8 @@ const localDay = (date: Date) => day(new Date(date.getTime() + 7 * 3_600_000));
 export class HrDepartureService {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
 
-  private within<T>(auth: Auth, companyId: string, rights: readonly string[], work: (tx: Tx, auth: Auth) => Promise<T>) {
-    return withinStep(this.prisma, auth, [VIEW, ...rights], async (tx, live) => {
+  private within<T>(auth: Auth, companyId: string, rights: readonly string[], work: (tx: Tx, auth: Auth) => Promise<T>, boundary: typeof withinStep = withinStep) {
+    return boundary(this.prisma, auth, [VIEW, ...rights], async (tx, live) => {
       if (!await tx.hrCompanyAccess.count({ where: { companyId, userId: live.userId, category: 'employment', isActive: true, company: { isActive: true } } })) missing('HR_NOT_FOUND');
       return work(tx, live);
     });
@@ -140,6 +153,6 @@ export class HrDepartureService {
       }
       await this.log(context, auth, companyId, id, input.step, { version: row.version + 1 }, tx);
       return this.view(tx, companyId, auth);
-    });
+    }, input.step === 'ACCESS' ? withinSessionStep : withinStep);
   }
 }
