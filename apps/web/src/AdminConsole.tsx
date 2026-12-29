@@ -155,7 +155,7 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
         {
           key: 'bank-reconciliation',
           label: 'Bank Reconciliation',
-          permission: 'finance.bank_reconciliation.view',
+          permission: '__bank_reconciliation__',
           content: <BankReconciliationWorkspace user={user} />,
         },
         {
@@ -487,6 +487,10 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           : section.permission === '__payments__'
           ? user.permissions.some((permission) =>
               permission.startsWith('finance.payment.'),
+            )
+          : section.permission === '__bank_reconciliation__'
+          ? ['finance.bank_reconciliation.view', 'finance.payment.view', 'projects.access_all'].every(
+              (permission) => user.permissions.includes(permission),
             )
           : section.permission === '__tax_reports__'
           ? taxReportParts(user.permissions).length > 0

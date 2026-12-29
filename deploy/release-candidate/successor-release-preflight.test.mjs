@@ -987,7 +987,7 @@ const successorReviewBlobs = {
   'deploy/uat/xp-budget-writer-guard-candidate.sql': '35715855f88fcfcc78c3cfc3926696bfab441939',
   'deploy/uat/xp-budget-writer-guard-fixtures.mjs': '52d3e3a361782229fe8bac78fc793fb7946db201',
   'deploy/uat/xp-budget-writer-guard-native.mjs': '0841d2007c287310fd05f1ceae7a264e1d32c95c',
-  'deploy/uat/xp-budget-writer-guard.test.mjs': '881f574f0c3a8d0c621463a383bd398861ed3fc1',
+  'deploy/uat/xp-budget-writer-guard.test.mjs': '28ef2ace7bc5e83684e0bd63d7e25ac6539d07b7',
   'deploy/uat/xp-budget-writer-inventory.json': '00207e2a0ac9d4218810494126e1e25e8779beaf',
   'deploy/uat/xp-budget-writer-inventory.test.mjs': '711e63b0549a6bae58d8903b0298ba405c3f940d',
   // HR-03 held leave entitlement review (#468).
@@ -1356,7 +1356,7 @@ const successorReviewBlobs = {
   'apps/api/src/payroll/payroll.integration.spec.ts': 'b5503e8af4abb836fb71d6957fab83f1fb6d8b8b',
   'apps/api/src/payroll/payroll.module.ts': '2a71163b2f71e62209eda7c7d19e4ce73cd7105a',
   'apps/api/src/payroll/payroll.service.ts': 'f96165e9fb562f0af1bf7b81b8ea7a8c427ac058',
-  'apps/web/src/AdminConsole.tsx': '0685bf6d1f1e1260804af268d8a22beaad8cfb41',
+  'apps/web/src/AdminConsole.tsx': 'b1ac9ff81f3542bb1eacc68c573f2146ae8b6203',
   'apps/web/src/finance/BankReconciliationWorkspace.tsx': 'f52128377f5449083edd863557de1d5db4b25bf3',
   'apps/web/src/finance/EvidencePicker.tsx': '28468790bd45931e411a88be69917fd90ea9dba8',
   'apps/web/src/finance/PaymentCalendarWorkspace.tsx': 'f8cfa168af71aeb2bb2efba64e45af70a74025a2',
@@ -1538,6 +1538,8 @@ const successorReviewBlobs = {
   'deploy/release-candidate/site-change-release-contract.test.mjs': '179b08bdd4052d01a8278973bacb7762dfd57ab0',
   // Stock screen review corrections.
   'apps/web/src/inventory/InventoryWorkspace.tsx': 'f21f46c73110ea7d250ece2cf9bcb16655eb0776',
+  // #590 F9: bank reconciliation menu matches its API.
+  'apps/web/src/role-ui/admin-console-bank-reconciliation.test.mjs': '93d78832213b81a779b33c64bfaba73e196e476e',
   // #590 review R1: symlinked operator checks.
   'deploy/recovery/encrypted-copy-evidence.mjs': 'd20495c5238f59d20c1126b9ca70d5f20617ed41',
   'deploy/recovery/encrypted-copy-freshness.mjs': '19d057d067caacef136bc795e99387e04a1f4a7f',
@@ -1556,6 +1558,9 @@ for (const [file, blob] of Object.entries(successorReviewBlobs)) {
   assert.equal(git('rev-parse', `HEAD:${file}`), blob, file);
   assert.equal(git('hash-object', file), blob, file);
 }
+// F9: bind the actual workspace build-script/override policy as well as the lockfile.
+assert.equal(git('rev-parse','HEAD:pnpm-workspace.yaml'),'5ed4643a3d805bec82f571a2caa634472c3f0d32','workspace policy commit');
+assert.equal(git('hash-object','pnpm-workspace.yaml'),'5ed4643a3d805bec82f571a2caa634472c3f0d32','workspace policy bytes');
 // This is a source binding only. The full exact-head PR workflow, including
 // its mandatory affected Finance/HR/recovery/launch checks, must still pass.
 console.log('SUCCESSOR_RELEASE_BINDING_PASS');
