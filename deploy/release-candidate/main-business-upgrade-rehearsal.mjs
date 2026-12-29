@@ -39,6 +39,69 @@ export function normalizeSchema(text){
  // pg_dump emits random psql restriction tokens. All other bytes are retained.
  return text.replace(/^\\(?:un)?restrict [A-Za-z0-9]+\r?\n/gm,'');
 }
+// pg_dump deparses stored expressions. PostgreSQL 17.11 can redistribute
+// varchar[]::text[] casts or flatten nested AND/OR when the DDL is parsed
+// again. Compare against the independently replayed plain pre-upgrade schema,
+// not an approximation that strips parentheses, casts, constraints or ACLs.
+export function replaySchemaReference(docker,id,name,sourceSchema){
+ assert.match(name,/^erp_main_schema_[a-f0-9]{32}$/);
+ assert.ok(typeof sourceSchema==='string'&&sourceSchema.length>0);
+ docker(['exec',id,'createdb','-U','postgres','--template=template0',name]);
+ // Preserve the original pg_dump restriction tokens during execution.
+ // -f - makes --single-transaction apply to stdin; errors abort the replay.
+ docker(['exec','-i',id,'psql','-Xq','-v','ON_ERROR_STOP=1','--single-transaction','-U','postgres','-d',name,'-f','-'],sourceSchema);
+ return docker(['exec',id,'pg_dump','-U','postgres','--schema-only','-d',name]);
+}
+// The archive must be fully written before pg_restore opens it. Streaming the
+// custom-format archive through execFileSync's stdin can raise EPIPE even when
+// pg_restore has exited successfully without consuming every trailing byte.
+// Keep the archive only in a private directory inside the owned CI container.
+export function capturePredecessorArchive(docker,id,token,source){
+ assert.match(token,/^[a-f0-9]{32}$/);
+ assert.equal(source,'erp_main_upgrade_'+token);
+ const directory='/tmp/erp-f9-archive-'+token,archive=directory+'/predecessor.dump';
+ docker(['exec',id,'mkdir','-m','700',directory]);
+ docker(['exec',id,'pg_dump','-U','postgres','-Fc','-d',source,'-f',archive]);
+ docker(['exec',id,'test','-s',archive]);
+ return archive;
+}
+export function restorePredecessorArchive(docker,id,token,restore,archive){
+ assert.match(token,/^[a-f0-9]{32}$/);
+ assert.equal(restore,'erp_main_restore_'+token);
+ assert.equal(archive,'/tmp/erp-f9-archive-'+token+'/predecessor.dump');
+ docker(['exec',id,'pg_restore','-U','postgres','--exit-on-error','--single-transaction','-d',restore,archive]);
+}
+// Exact b583e8af/PG17.11 native reproduction: 73 constraint, 6 index and
+// 2 trigger lines re-deparse (varchar[] casts, nested boolean expressions).
+// Pin the ordered source/reference line PAIRS (sorted only to remove catalog
+// enumeration order). No generic expression stripping and no other drift.
+export const schemaReplayDifferencePin={
+ count:81,digest:'d63101ef882cccb69a61d884f9fdb4514076cf10fd556c1df557df73e5a50c6f',
+};
+export function schemaReplayDifferences(source,reference){
+ const before=normalizeSchema(source).split('\n'),after=normalizeSchema(reference).split('\n');
+ assert.equal(before.length,after.length,'Schema reference line inventory drift');
+ const pairs=[];
+ for(let i=0;i<before.length;i++)if(before[i]!==after[i]){
+  // Even a changed line of any other object is not admissible.
+  assert.match(before[i],/^(?:\s*CONSTRAINT |CREATE (?:UNIQUE INDEX|INDEX|CONSTRAINT TRIGGER|TRIGGER) )/,'Unexpected schema replay object change');
+  pairs.push(JSON.stringify([before[i],after[i]]));
+ }
+ return {count:pairs.length,digest:sha256(JSON.stringify(pairs.sort()))};
+}
+export function assertSchemaReferenceEquivalence(source,reference){
+ assert.deepEqual(schemaReplayDifferences(source,reference),schemaReplayDifferencePin,'Unrecognized predecessor schema replay difference');
+}
+export function assertRestoredSnapshot(before,restored){
+ assert.deepEqual(restored,before,'Restored predecessor rows/history differ');
+}
+export function assertRestoredSchema(reference,restored){
+ const expected=normalizeSchema(reference),actual=normalizeSchema(restored);
+ assert.ok(expected.length>0&&actual.length>0,'Empty schema dump');
+ // Avoid raw schema/function content in failure logs; equality remains exact.
+ assert.equal(sha256(actual),sha256(expected),'Restored predecessor schema differs');
+ assert.equal(actual,expected,'Restored predecessor schema differs');
+}
 export function assertCiTarget(env){
  assert.equal(env.GITHUB_ACTIONS,'true');
  assert.equal(env.RUNNER_ENVIRONMENT,'github-hosted');
@@ -58,7 +121,7 @@ async function run(){
  const tmp=mkdtempSync(join(tmpdir(),'erp-main-upgrade-')),previous=join(tmp,'previous'),storage=join(tmp,'storage');
  mkdirSync(storage,{mode:0o700});
  const token=randomBytes(16).toString('hex'),password=randomBytes(24).toString('hex'),runtimePassword=randomBytes(24).toString('hex');
- const source='erp_main_upgrade_'+token,restore='erp_main_restore_'+token,runtime='erp_ci_startup_runtime';
+ const source='erp_main_upgrade_'+token,restore='erp_main_restore_'+token,schemaReference='erp_main_schema_'+token,runtime='erp_ci_startup_runtime';
  // Explicit allowlist; never carry the job's other DB/owner/storage credentials.
  const safeEnv=Object.fromEntries(Object.entries(process.env).filter(([k])=>['PATH','HOME','CI','LANG','LC_ALL','TMPDIR','PNPM_HOME','XDG_CACHE_HOME','XDG_DATA_HOME'].includes(k)));
  const docker=(args,input,encoding='utf8')=>execFileSync('docker',args,{env:safeEnv,encoding,input,stdio:['pipe','pipe','pipe'],maxBuffer:64*1024*1024,timeout:240000});
@@ -85,7 +148,7 @@ async function run(){
   const migrations=await db.$queryRawUnsafe('SELECT migration_name,checksum,finished_at IS NOT NULL AS finished,rolled_back_at IS NOT NULL AS "rolledBack",to_jsonb(t)::text AS row FROM public._prisma_migrations t ORDER BY migration_name');
   return {tables,history,migrations};
  }
- const dumpSchema=database=>normalizeSchema(docker(['exec',id,'pg_dump','-U','postgres','--schema-only','-d',database]));
+ const dumpSchema=database=>docker(['exec',id,'pg_dump','-U','postgres','--schema-only','-d',database]);
  try{
   git('worktree','add','--detach',previous,predecessor);worktree=true;
   assert.equal(execFileSync('git',['-C',previous,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),predecessor);
@@ -113,8 +176,12 @@ async function run(){
   await verifySiteChangeHistoricalIncrement(owner,undefined,false);
   stage='pre-upgrade archive';
   const schema=dumpSchema(source);
-  const archive=docker(['exec',id,'pg_dump','-U','postgres','-Fc','-d',source],undefined,null);
-  assert.ok(Buffer.isBuffer(archive)&&archive.length>0);
+  const archive=capturePredecessorArchive(docker,id,token,source);
+  stage='replay independent predecessor schema reference';
+  const canonicalSchema=replaySchemaReference(docker,id,schemaReference,schema);
+  assert.equal(sql(schemaReference,'SELECT current_database();'),schemaReference);
+  stage='verify only pinned predecessor schema re-deparse differences';
+  assertSchemaReferenceEquivalence(schema,canonicalSchema);
   stage='forward upgrade';
   migrate(root,source);
   const business=await verifyBusinessHistoricalIncrement(owner,before,true);
@@ -127,14 +194,21 @@ async function run(){
   for(const row of after.migrations)if(original.has(row.migration_name))assert.deepEqual(row,original.get(row.migration_name),'Old migration row changed');
   assert.deepEqual(after.migrations.map(row=>row.migration_name).sort(),[...original.keys(),...Object.keys(migrationPins)].sort());
   assert.ok(after.migrations.every(row=>row.finished&&!row.rolledBack));
-  stage='restore predecessor archive to separate database';
+  stage='create separate predecessor restore database';
   docker(['exec',id,'createdb','-U','postgres','--template=template0',restore]);
-  docker(['exec','-i',id,'pg_restore','-U','postgres','--exit-on-error','--single-transaction','-d',restore],archive);
+  assert.equal(sql(restore,'SELECT current_database();'),restore);
+  stage='restore predecessor archive to separate database';
+  restorePredecessorArchive(docker,id,token,restore,archive);
   const restored=client(restore);
-  assert.deepEqual(await snapshot(restored),before,'Restored predecessor rows/history differ');
-  assert.equal(dumpSchema(restore),schema,'Restored predecessor schema differs');
+  stage='compare restored predecessor rows and migration history';
+  assertRestoredSnapshot(before,await snapshot(restored));
+  stage='compare restored predecessor schema to independent reference';
+  assertRestoredSchema(canonicalSchema,dumpSchema(restore));
+  stage='verify restored predecessor business release invariants';
   await verifyBusinessHistoricalIncrement(restored,undefined,false);
+  stage='verify restored predecessor project access release invariants';
   await verifyProjectAccessHistoricalIncrement(restored,undefined,false);
+  stage='verify restored predecessor site change release invariants';
   await verifySiteChangeHistoricalIncrement(restored,undefined,false);
   stage='restricted startup positive and each missing privilege denial';
   sql(source,"CREATE ROLE "+runtime+" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+runtimePassword+"';\n"+readFileSync(join(root,'deploy/release-candidate/ci-held-runtime-grants.sql'),'utf8'));
@@ -147,8 +221,11 @@ async function run(){
    await assertXpRuntimeRole(restricted);
   }
   receipt={status:'MAIN_BUSINESS_UPGRADE_REHEARSAL_PASS',predecessor,head,tree,predecessorMigrations:before.migrations.length,newMigrations:Object.keys(migrationPins).length,populatedTables:Object.values(before.tables).filter(row=>Number(row.count)>0).length,retainedRows:'PASS',restore:'PASS',restrictedDenials:requiredOperations.length,zeroNewBusinessGrantsBeforeFixture:true};
- }catch{
-  throw Error('MAIN_BUSINESS_UPGRADE_REHEARSAL_HOLD: '+stage);
+ }catch(error){
+  // Emit bounded diagnostic classification, never raw command args/SQL/rows.
+  const code=typeof error?.code==='string'&&/^(?:ERR_[A-Z0-9_]+|E[A-Z0-9_]+|P[0-9]{4})$/.test(error.code)?error.code:'UNKNOWN';
+  const status=Number.isInteger(error?.status)?'; exit='+error.status:'';
+  throw Error('MAIN_BUSINESS_UPGRADE_REHEARSAL_HOLD: '+stage+'; code='+code+status);
  }finally{
   await Promise.all(clients.map(db=>db.$disconnect()));
   if(id){owned();docker(['rm','-f',id]);}

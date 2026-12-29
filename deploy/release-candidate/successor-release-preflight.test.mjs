@@ -1545,8 +1545,8 @@ const successorReviewBlobs = {
   'apps/api/src/authorization/xp-runtime-role-preflight.ts': 'bcceb4c853f15621b562928a554d3a55b1073cb8',
   'apps/api/src/authorization/xp-runtime-role-preflight.spec.ts': 'd40a7556f76d470363ba3b418ba67d3c102dff75',
   'deploy/release-candidate/ci-held-runtime-grants.sql': 'ec4493fd8171cecf9e0abe3da6287f3957368d7d',
-  'deploy/release-candidate/main-business-upgrade-rehearsal.mjs': '6202aa0b2ad44aa4af71712594131f598362fad8',
-  'deploy/release-candidate/main-business-upgrade-rehearsal.test.mjs': '937edbb228b8d87a5b7c4ad1bf14bd9e021bf9b5',
+  'deploy/release-candidate/main-business-upgrade-rehearsal.mjs': '61cfa58b318e072a51d83f1334dd331cbdf59adf',
+  'deploy/release-candidate/main-business-upgrade-rehearsal.test.mjs': '95c696753d05e89e9ed80939d5b8829eabc584da',
   // #590 F9: bank reconciliation menu matches its API.
   'apps/web/src/role-ui/admin-console-bank-reconciliation.test.mjs': '93d78832213b81a779b33c64bfaba73e196e476e',
   // #590 review R1: symlinked operator checks.
