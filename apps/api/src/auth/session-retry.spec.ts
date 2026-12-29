@@ -42,7 +42,7 @@ function fixture(options: { before?: Error[]; after?: Error; change?: 'password'
           findFirst: async () => {
             trace.push('session:' + attempt);
             if (attempt > 1 && options.change === 'revoked') return null;
-            return { expiresAt: new Date(attempt > 1 && options.change === 'expired' ? 0 : Date.now() + 60_000), revokedAt: null, csrfTokenHash: attempt > 1 && options.change === 'csrf' ? 'rotated-csrf' : auth.csrfTokenHash };
+            return { user: { employee: null }, expiresAt: new Date(attempt > 1 && options.change === 'expired' ? 0 : Date.now() + 60_000), revokedAt: null, csrfTokenHash: attempt > 1 && options.change === 'csrf' ? 'rotated-csrf' : auth.csrfTokenHash };
           },
           update: async () => { trace.push('rotate:' + attempt); },
           updateMany: async () => { trace.push('revoke:' + attempt); return {count: 1}; },

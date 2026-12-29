@@ -865,7 +865,7 @@ const successorReviewBlobs = {
   'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
   'apps/web/src/accounting/acc08-close-source-r11.test.mjs': '0754bcbb93ba75f37466ad921c89fc73738818cb',
   '.github/workflows/validate.yml': '0d7d53f9af2bf5e1b632c744308872f434ffd394',
-  'apps/api/package.json': '543bf65e9d50a11f436f0451f851629fcb8afacc',
+  'apps/api/package.json': 'd7bf701727ce404611099f73db50192739ae1411',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
   'apps/api/prisma/schema.prisma': '2c945b3c6fa7faa8044de264ccf69107bd54036d',
   'apps/api/src/accounting/acc01-http.integration.spec.ts': 'f7e4388f6eff1c7f84c57a70344fc6bd4dacfe89',
@@ -1182,7 +1182,7 @@ const successorReviewBlobs = {
   // INF05 pinned release and encrypted-copy loopback monitoring (#414).
   'deploy/monitoring/local-health-probe.mjs': 'e8b3f4e5e0e86ef5165d5a8cffaf803187be1b33',
   'deploy/monitoring/local-health-probe.test.mjs': '27fe3d025e105ab6e766264bd1a60047e1745bb5',
-  'apps/api/src/auth/session.service.ts': '004ea4795183a230c3e021983968019d68e93b30',
+  'apps/api/src/auth/session.service.ts': '125d58ead4a6529e9eb84600846748be8ebaf41c',
   'apps/api/src/authorization/store-cover.ts': '397dde63ec31382f2ee9452571ba2002b004d3ff',
   'apps/api/src/projects/projects.module.ts': 'b2ad470f89ecacd8be684ae00d71344057efc0e0',
   'apps/api/src/projects/projects.service.ts': '57284acc6c9ed53c66301d9dd3f76ea08a3bb68f',
@@ -1435,7 +1435,7 @@ const successorReviewBlobs = {
   'apps/api/src/hr-requests/hr-departure-contract.ts': '6406c340a4c2ce91cfbcf61e101863ca46e0ae3d',
   'apps/api/src/hr-requests/hr-departure.controller.ts': 'c5b4ab277b00ce67fe00380c3e519b9cc350d1a0',
   'apps/api/src/hr-requests/hr-departure.integration.spec.ts': 'ab8ece41dbe9705d2ec6b08c12b996749bfe6049',
-  'apps/api/src/hr-requests/hr-departure.service.ts': '21349f1eedabde5fbda0550b32b7f489bef545b4',
+  'apps/api/src/hr-requests/hr-departure.service.ts': '55ba33ffe3d610ef675aceb31e3690982de9d663',
   'apps/web/src/hr/DepartureChecks.tsx': '8205b71ddf4ef1397f5a40100e1e2301daec8f1d',
   'apps/web/src/hr/HrDepartures.tsx': 'aaa6fad72b267090d1096aedcaaeb6c21771b947',
   'apps/web/src/hr/hr-departure-policy.ts': 'ea578a2e8e64c85a0ef99cd7ebd44cbad30449e4',
@@ -1560,6 +1560,10 @@ const successorReviewBlobs = {
   'deploy/recovery/recovery-capture-inspect.mjs': '68b4cd072238cf78d2eca509b8453f1b74ee8059',
   'deploy/recovery/recovery-schedule-preflight.mjs': '06faae0c17299c0b221e51924874126fea314ebb',
   'deploy/recovery/cli-symlink-entry.test.mjs': 'f5cf19bc6af7de2c3fee4ec6a75d7056738a3337',
+  'apps/api/src/auth/departure-cutoff.integration.spec.ts': '85179d69922d6193fe4bb54958336f8fb1309b52',
+  'apps/api/src/auth/departure-cutoff.ts': 'f2c79c24789bb65296ea18f17dba7fb352b71984',
+  'apps/api/src/auth/session-retry.spec.ts': '821502aca7aa9d628e5c828e406e01569eb918f4',
+  'apps/api/src/authorization/xp-authority-transaction.ts': '5405954f6430e4ba8e2a80618d2a0186adfea839',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
