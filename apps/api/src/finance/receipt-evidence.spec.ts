@@ -5,15 +5,15 @@ import { receiptCommand, receiptMissing, replayReceipt } from './receipt-evidenc
 
 const id = '11111111-1111-4111-8111-000000000001', today = '2026-12-27', files = (...kinds: string[]) => kinds.map(kind => ({ kind, documentId: id }));
 const save = (change = {}) => receiptCommand('SAVE', { requestKey: id, expectedVersion: 0, method: 'TRANSFER', receiptNumber: 'R-1', receiptDate: '2026-12-01', chequeNumber: null, chequeClearedOn: null, deductions: [], evidence: files('PAYMENT_EVIDENCE', 'COMPANY_RECEIPT'), ...change }, today);
-const missing = (change = {}, facts = {}) => { const { details, evidence } = save(change); return receiptMissing(details, evidence, { taxDecided: true, allocated: true, ...facts }); };
+const missing = (change = {}, facts = {}) => { const { details, evidence } = save(change); return receiptMissing(details, evidence, { taxDecided: true, certificateOnFile: true, allocated: true, ...facts }); };
 
 test('each selected item is asked for only when it applies', () => {
-  assert.deepEqual(missing(), []); assert.deepEqual(missing({}, { taxDecided: false, allocated: false }), ['TAX_DECISION', 'ALLOCATION']);
+  assert.deepEqual(missing(), []); assert.deepEqual(missing({}, { taxDecided: false, allocated: false }), ['TAX_DECISION', 'ALLOCATION']); assert.deepEqual(missing({}, { certificateOnFile: false }), ['WHT_CERTIFICATE']);
   assert.deepEqual(missing({ evidence: [], receiptNumber: null, deductions: null, method: null }), ['METHOD', 'PAYMENT_EVIDENCE', 'COMPANY_RECEIPT', 'DEDUCTION_DECISION']);
   assert.deepEqual(missing({ method: 'CHEQUE', evidence: files('COMPANY_RECEIPT', 'CHEQUE_COPY', 'CHEQUE_CLEARANCE') }), ['CHEQUE_COPY', 'CHEQUE_CLEARANCE']);
   assert.deepEqual(missing({ method: 'CHEQUE', chequeNumber: '77', chequeClearedOn: '2026-12-02', evidence: files('COMPANY_RECEIPT', 'CHEQUE_COPY', 'CHEQUE_CLEARANCE') }), []);
   assert.deepEqual(missing({ deductions: [{ kind: 'RETENTION', amount: '5', reason: '5%' }] }), ['DEDUCTION_DETAILS']);
-  assert.deepEqual(receiptMissing(null, [], { taxDecided: false, allocated: true }), ['METHOD', 'PAYMENT_EVIDENCE', 'COMPANY_RECEIPT', 'DEDUCTION_DECISION', 'TAX_DECISION']);
+  assert.deepEqual(receiptMissing(null, [], { taxDecided: false, certificateOnFile: true, allocated: true }), ['METHOD', 'PAYMENT_EVIDENCE', 'COMPANY_RECEIPT', 'DEDUCTION_DECISION', 'TAX_DECISION']);
 });
 test('wrong or contradictory entries are refused', () => {
   assert.deepEqual(save({ deductions: [{ kind: 'OTHER', amount: '5', reason: ' Fine ' }], evidence: files('DEDUCTION_DETAILS') }).details!.deductions, [{ kind: 'OTHER', amount: '5.00', reason: 'Fine' }]);

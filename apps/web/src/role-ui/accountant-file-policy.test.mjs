@@ -7,8 +7,9 @@ test('every label exists in Thai and Traditional Chinese, for every warning the 
   for (const [locale, script] of [['th', /\p{Script=Thai}/u], ['zh-TW', /\p{Script=Han}/u]]) { assert.deepEqual(Object.keys(accountantWords[locale]).sort(), Object.keys(accountantWords.en).sort());
     for (const [key, value] of Object.entries(accountantWords[locale])) assert.match(value, script, locale + ' ' + key); }
   const server = readFileSync(new URL('../../../api/src/finance/accountant-file.service.ts', import.meta.url), 'utf8');
-  for (const key of ['waiting-purchases', 'waiting-sales', 'waiting-payments', 'bank-missing', 'bank-unchecked', 'no-paper', 'hidden-paper']) assert.ok(server.includes("key: '" + key + "'") && accountantWords.en[key], key);
+  for (const key of ['waiting-purchases', 'waiting-sales', 'waiting-payments', 'bank-missing', 'bank-unchecked', 'no-paper', 'hidden-paper', 'tax-paper']) assert.ok(server.includes("key: '" + key + "'") && accountantWords.en[key], key);
   for (const kind of ['input-vat', 'output-vat', 'wht-paid', 'wht-received']) for (const prefix of ['undecided-', 'repeated-']) assert.ok(accountantWords.en[prefix + kind], prefix + kind);
+  for (const key of ['petty-cash', 'reimbursements', 'other-income', 'borrowing']) assert.ok(server.includes("['" + key + "', ") && accountantWords.en[key], key);
   assert.ok(server.includes('[' + accountantRights.map(code => "'" + code + "'").join(', ') + ']'));
 });
 test('only someone with every right sees the menu entry', () => {

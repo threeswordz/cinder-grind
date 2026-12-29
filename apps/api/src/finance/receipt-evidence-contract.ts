@@ -13,7 +13,7 @@ export const receiptActions = { SAVE: { from: ['NONE', 'OPEN'], to: 'OPEN' }, CO
 export type ReceiptAction = keyof typeof receiptActions;
 const methods = ['TRANSFER', 'CHEQUE', 'OTHER'] as const, deductionKinds = ['RETENTION', 'OTHER'] as const;
 export const receiptPapers = ['PAYMENT_EVIDENCE', 'CHEQUE_COPY', 'CHEQUE_CLEARANCE', 'COMPANY_RECEIPT', 'DEDUCTION_DETAILS'] as const;
-export type ReceiptMissing = 'METHOD' | typeof receiptPapers[number] | 'DEDUCTION_DECISION' | 'TAX_DECISION' | 'ALLOCATION';
+export type ReceiptMissing = 'METHOD' | typeof receiptPapers[number] | 'DEDUCTION_DECISION' | 'TAX_DECISION' | 'WHT_CERTIFICATE' | 'ALLOCATION';
 export type Deduction = Readonly<{ kind: typeof deductionKinds[number]; amount: string; reason: string }>;
 /** deductions: null means nobody has said yet, and an empty list means nothing was deducted. */
 export type ReceiptDetails = Readonly<{ method: typeof methods[number] | null; receiptNumber: string | null; receiptDate: string | null; chequeNumber: string | null; chequeClearedOn: string | null; deductions: readonly Deduction[] | null }>;
@@ -45,13 +45,14 @@ function deductionsOf(value: unknown): Deduction[] | null {
   });
 }
 
-export type ReceiptFacts = Readonly<{ taxDecided: boolean; allocated: boolean }>;
+/** certificateOnFile is false when the certificate the tax record relies on is no longer there. */
+export type ReceiptFacts = Readonly<{ taxDecided: boolean; certificateOnFile: boolean; allocated: boolean }>;
 /** What is still missing now. A cheque copy is the payment evidence when the customer paid by cheque. */
 export function receiptMissing(details: ReceiptDetails | null, evidence: readonly { kind: string }[], facts: ReceiptFacts): ReceiptMissing[] {
   const has = (kind: string) => evidence.some(row => row.kind === kind), cheque = details?.method === 'CHEQUE', need: Array<[ReceiptMissing, boolean]> = [
     ['METHOD', !details?.method], ['PAYMENT_EVIDENCE', !cheque && !has('PAYMENT_EVIDENCE')], ['CHEQUE_COPY', cheque && !(has('CHEQUE_COPY') && details.chequeNumber)], ['CHEQUE_CLEARANCE', cheque && !(has('CHEQUE_CLEARANCE') && details.chequeClearedOn)],
     ['COMPANY_RECEIPT', !(has('COMPANY_RECEIPT') && details?.receiptNumber && details.receiptDate)], ['DEDUCTION_DECISION', !details?.deductions], ['DEDUCTION_DETAILS', Boolean(details?.deductions?.length) && !has('DEDUCTION_DETAILS')],
-    ['TAX_DECISION', !facts.taxDecided], ['ALLOCATION', !facts.allocated]];
+    ['TAX_DECISION', !facts.taxDecided], ['WHT_CERTIFICATE', !facts.certificateOnFile], ['ALLOCATION', !facts.allocated]];
   return need.filter(([, missing]) => missing).map(([key]) => key);
 }
 
