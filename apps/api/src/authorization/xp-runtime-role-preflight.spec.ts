@@ -18,3 +18,18 @@ test('actual connection catalog query must return a complete result; connection 
   const failure = new Error('connection failure');
   await assert.rejects(assertXpRuntimeRole({async $queryRaw<T>():Promise<T>{throw failure}}), error=>error===failure);
 });
+
+test('login and payment trigger reads and rate-limit DML are mandatory, not grantable', () => {
+  assert.throws(()=>assertXpRuntimeRoleResult([{...safe,loginPaymentAccess:false}]),/loginPaymentAccess/);
+  const sql=xpRuntimeRoleSql.sql;
+  const operations=sql.match(/login_payment_operations\(name, privilege\) AS \(VALUES([\s\S]*?)\n  \),/)?.[1];
+  assert.ok(operations);
+  const actual=[...operations.matchAll(/\('([a-z_]+)','([A-Z]+)'\)/g)].map(m=>m[1]+':'+m[2]).sort();
+  assert.deepEqual(actual,[
+    'login_rate_limit_buckets:SELECT','login_rate_limit_buckets:INSERT',
+    'login_rate_limit_buckets:UPDATE','login_rate_limit_buckets:DELETE',
+    ...['hr_departures','ledger_entries','payment_cheques','payment_plan_instalments','payment_plans',
+       'supplier_advance_events','supplier_advances'].map(name=>name+':SELECT'),
+  ].sort());
+  assert.match(sql,/NOT EXISTS \(SELECT 1 FROM login_payment_oids WHERE oid IS NULL\s+OR NOT pg_catalog.has_table_privilege\(session_user,oid,privilege\)\s+OR pg_catalog.has_table_privilege\(session_user,oid,privilege\|\|' WITH GRANT OPTION'\)\) AS "loginPaymentAccess"/);
+});

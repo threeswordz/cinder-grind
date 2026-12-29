@@ -765,7 +765,11 @@ const pnlRegistrationAnchor="          node --test deploy/uat/acc-expansion-r7-c
 assert.equal(xp04RegisteredWorkflow.split(pnlRegistrationAnchor).length,2);
 // #382 moves the eight unchanged rehearsals to their own jobs. Undo exactly that
 // move; everything else in the workflow must still match the reviewed text.
-const isolatedWorkflow=readFileSync('.github/workflows/validate.yml','utf8');
+const f9Workflow=readFileSync('.github/workflows/validate.yml','utf8');
+const f9RehearsalStep='      - name: Rehearse populated current-main business upgrade and backup restore\n        run: node deploy/release-candidate/main-business-upgrade-rehearsal.mjs\n';
+assert.equal(f9Workflow.split(f9RehearsalStep).length,2,'Exactly one F9 rehearsal step required');
+assert.ok(f9Workflow.includes(f9RehearsalStep+'      - name: Verify bounded Finance HR recovery and launch delta\n'),'F9 rehearsal must precede the bounded validation');
+const isolatedWorkflow=f9Workflow.replace(f9RehearsalStep,'');
 const cut=(text,from,to)=>{
   assert.equal(text.split(from).length,2,from);
   const start=text.indexOf(from),end=text.indexOf(to,start);
@@ -860,7 +864,7 @@ const successorReviewBlobs = {
   'apps/web/src/role-ui/acc08-close-source-regression.test.mjs': '89b708214bb6dd70546e0a149a14918bd2947832',
   'apps/web/src/accounting/acc08-close-source.ts': '5b869ac8bb9409bfa49b2dcb61b0f2ab6481247b',
   'apps/web/src/accounting/acc08-close-source-r11.test.mjs': '0754bcbb93ba75f37466ad921c89fc73738818cb',
-  '.github/workflows/validate.yml': '3da16533ba76ddd5e38975b24059fcc4894bb113',
+  '.github/workflows/validate.yml': '0d7d53f9af2bf5e1b632c744308872f434ffd394',
   'apps/api/package.json': '543bf65e9d50a11f436f0451f851629fcb8afacc',
   'apps/api/prisma/migrations/20261217220000_hr_monthly_allowance_source/migration.sql': '35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',
   'apps/api/prisma/schema.prisma': '2c945b3c6fa7faa8044de264ccf69107bd54036d',
@@ -1166,7 +1170,7 @@ const successorReviewBlobs = {
   'deploy/infra/r11-smoke-integration.test.mjs': '2d6e0ff13a404a0cf1364d546ca10ca561a0acf8',
   'deploy/infra/r13-backend-smoke.test.mjs': 'f1cf2cf982f3a6cb15aecbcd6ab28db9cc61d51b',
   'deploy/infra/r15-stamped-health-native.mjs': 'd907fc6c70ac462974a661595b0e93381c0ef5aa',
-  'deploy/production/README.md': 'dd2a34298e653d7a0da11e4d0743bf25bb4f2e4f',
+  'deploy/production/README.md': '4f53585c4181f8ffcbf3e2b7f674e3bbbc8cbbbd',
   // FM01 exact prospective report deadline and regression sources (#558).
   'apps/api/src/site-execution/site-execution.integration.spec.ts': '33f2e987a656712be8aa148cc89669ef0bbee722',
   'apps/api/src/site-execution/site-execution.service.ts': 'f11a4e3305045f5d602ad8f02f3880c0780140d6',
@@ -1538,6 +1542,11 @@ const successorReviewBlobs = {
   'deploy/release-candidate/site-change-release-contract.test.mjs': '179b08bdd4052d01a8278973bacb7762dfd57ab0',
   // Stock screen review corrections.
   'apps/web/src/inventory/InventoryWorkspace.tsx': 'f21f46c73110ea7d250ece2cf9bcb16655eb0776',
+  'apps/api/src/authorization/xp-runtime-role-preflight.ts': 'bcceb4c853f15621b562928a554d3a55b1073cb8',
+  'apps/api/src/authorization/xp-runtime-role-preflight.spec.ts': 'd40a7556f76d470363ba3b418ba67d3c102dff75',
+  'deploy/release-candidate/ci-held-runtime-grants.sql': 'ec4493fd8171cecf9e0abe3da6287f3957368d7d',
+  'deploy/release-candidate/main-business-upgrade-rehearsal.mjs': '6202aa0b2ad44aa4af71712594131f598362fad8',
+  'deploy/release-candidate/main-business-upgrade-rehearsal.test.mjs': '937edbb228b8d87a5b7c4ad1bf14bd9e021bf9b5',
   // #590 F9: bank reconciliation menu matches its API.
   'apps/web/src/role-ui/admin-console-bank-reconciliation.test.mjs': '93d78832213b81a779b33c64bfaba73e196e476e',
   // #590 review R1: symlinked operator checks.

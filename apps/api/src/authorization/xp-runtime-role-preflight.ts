@@ -73,6 +73,16 @@ WITH
     ('stock_transactions','INSERT'),
     ('material_uom_effect_pins','INSERT')
   ),
+  -- Login rate limiting and invoker-rights session/payment guards added by #590.
+  -- These are minimum effective privileges, not new business grants.
+  login_payment_operations(name, privilege) AS (VALUES
+    ('login_rate_limit_buckets','SELECT'),('login_rate_limit_buckets','INSERT'),
+    ('login_rate_limit_buckets','UPDATE'),('login_rate_limit_buckets','DELETE'),
+    ('hr_departures','SELECT'),('ledger_entries','SELECT'),('payment_cheques','SELECT'),
+    ('payment_plan_instalments','SELECT'),('payment_plans','SELECT'),
+    ('supplier_advance_events','SELECT'),('supplier_advances','SELECT')
+  ),
+  login_payment_oids AS (SELECT pg_catalog.to_regclass('public.'||name) AS oid, privilege FROM login_payment_operations),
   operation_oids AS (SELECT pg_catalog.to_regclass('public.'||name) AS oid, privilege FROM shared_operations),
   function_oids AS (SELECT signature, required_execute, pg_catalog.to_regprocedure(signature) AS oid FROM api_functions),
   table_oids AS (SELECT name, pg_catalog.to_regclass('public.'||name) AS oid FROM protected_tables),
@@ -166,6 +176,9 @@ SELECT
   NOT EXISTS (SELECT 1 FROM operation_oids WHERE oid IS NULL
     OR NOT pg_catalog.has_table_privilege(session_user,oid,privilege)
     OR pg_catalog.has_table_privilege(session_user,oid,privilege||' WITH GRANT OPTION')) AS "sharedOperationAccess",
+  NOT EXISTS (SELECT 1 FROM login_payment_oids WHERE oid IS NULL
+    OR NOT pg_catalog.has_table_privilege(session_user,oid,privilege)
+    OR pg_catalog.has_table_privilege(session_user,oid,privilege||' WITH GRANT OPTION')) AS "loginPaymentAccess",
   NOT pg_catalog.has_table_privilege(session_user,'public.audit_logs','UPDATE,DELETE,TRUNCATE,TRIGGER')
     AND NOT pg_catalog.has_any_column_privilege(session_user,'public.audit_logs','UPDATE') AS "auditAppendOnly",
   NOT EXISTS (SELECT 1 FROM function_oids f WHERE f.oid IS NULL
@@ -216,7 +229,7 @@ SELECT
 
 export const xpRuntimeRoleChecks = [
   'safeLogin','noTriggerBypass','noMembership','notOwner','noDdl','protectedTables',
-  'authorityTableGuards','dormantRootReadHold','dormantAllocationHold','authorityReadAccess','sharedOperationAccess','auditAppendOnly','functionPrivileges','privateCheckHold','triggersEnabled',
+  'authorityTableGuards','dormantRootReadHold','dormantAllocationHold','authorityReadAccess','sharedOperationAccess','loginPaymentAccess','auditAppendOnly','functionPrivileges','privateCheckHold','triggersEnabled',
 ] as const;
 type Check = typeof xpRuntimeRoleChecks[number];
 type RoleCheckRow = Record<Check, boolean>;

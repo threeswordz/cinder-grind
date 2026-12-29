@@ -46,3 +46,6 @@ GRANT UPDATE ON public.receiving_deliveries TO erp_ci_startup_runtime;
 GRANT UPDATE ON public.documents TO erp_ci_startup_runtime;
 GRANT INSERT ON public.stock_transactions TO erp_ci_startup_runtime;
 GRANT INSERT ON public.material_uom_effect_pins TO erp_ci_startup_runtime;
+-- #590: disposable CI startup role only; login limiter and invoker-rights guards.
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.login_rate_limit_buckets TO erp_ci_startup_runtime;
+GRANT SELECT ON public.hr_departures,public.ledger_entries,public.payment_cheques,public.payment_plan_instalments,public.payment_plans,public.supplier_advance_events,public.supplier_advances TO erp_ci_startup_runtime;
