@@ -110,13 +110,23 @@ const sharedOperations=[
  ['stock_transactions','INSERT'],
  ['material_uom_effect_pins','INSERT'],
 ];
+// The restricted login also needs exactly the preflight's login and payment guard privileges.
+const loginPaymentOperations=[
+ ['login_rate_limit_buckets','SELECT'],['login_rate_limit_buckets','INSERT'],
+ ['login_rate_limit_buckets','UPDATE'],['login_rate_limit_buckets','DELETE'],
+ ['hr_departures','SELECT'],['ledger_entries','SELECT'],['payment_cheques','SELECT'],
+ ['payment_plan_instalments','SELECT'],['payment_plans','SELECT'],
+ ['supplier_advance_events','SELECT'],['supplier_advances','SELECT'],
+];
 const rebuild=(database)=>{
  // Synthetic fixture privilege reconstruction ONLY. Production grant design
  // and restricted write-interface admission remain separate mandatory gates.
  for(const fn of restricted)sql(database,'REVOKE ALL ON FUNCTION public.'+fn+' FROM PUBLIC;');
+ // A restore without privileges returns PUBLIC EXECUTE on the private CHECK helpers.
+ for(const fn of ['assert_mac(uuid,text,text)','record_signed(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[],uuid,bigint,bigint,text)'])sql(database,'REVOKE ALL ON FUNCTION xp_check_private.'+fn+' FROM PUBLIC;');
  for(const fn of [...restricted.slice(0,3),'xp_session_effective_expiry(uuid,uuid,uuid)'])sql(database,'GRANT EXECUTE ON FUNCTION public.'+fn+' TO '+runtime+';');
  sql(database,'GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,public.user_roles,public.role_permissions,public.employees,public.projects,public.project_members,public.approval_workflows,public.approval_steps,public.approval_step_roles,public.permissions,public.xp_receiving_check_origins,public.xp_receiving_check_invalidations TO '+runtime+';');
- for(const [table,privilege] of sharedOperations)sql(database,'GRANT '+privilege+' ON public.'+table+' TO '+runtime+';');
+ for(const [table,privilege] of [...sharedOperations,...loginPaymentOperations])sql(database,'GRANT '+privilege+' ON public.'+table+' TO '+runtime+';');
 };
 // Actual restricted-login write smoke on fresh synthetic identities only.
 // The session and audit writes must roll back together; no financial effects.
