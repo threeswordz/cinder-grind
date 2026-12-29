@@ -41,7 +41,7 @@ test('ACC01.3 tax papers are kept once, add up to their source, and give one rep
     };
     const pay = 'finance.payment.', bills = 'finance.supplier_invoice.';
     const sales = 'finance.client_invoice.';
-    const porn = await actor('ACCOUNTING', [pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', pay + 'cancel', bills + 'view', bills + 'create', bills + 'edit', bills + 'submit', sales + 'view', sales + 'edit', sales + 'create', sales + 'submit'], a.id);
+    const porn = await actor('ACCOUNTING', [pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', pay + 'cancel', bills + 'view', bills + 'create', bills + 'edit', bills + 'submit', sales + 'view', sales + 'edit', sales + 'create', sales + 'submit', 'documents.document.view'], a.id);
     const nancy = await actor('APPROVER', [pay + 'view', pay + 'approve', pay + 'cancel', bills + 'view', bills + 'approve', sales + 'view', sales + 'approve'], a.id);
     const outsider = await actor('OUTSIDER', [pay + 'view', pay + 'submit', bills + 'view', bills + 'edit'], b.id), nobody = await actor('NOBODY', ['finance.ap.view'], a.id);
     type Actor = typeof porn;
@@ -132,6 +132,45 @@ test('ACC01.3 tax papers are kept once, add up to their source, and give one rep
     // Someone from another project sees neither these figures nor the to-do list, and is told that projects are missing.
     const elsewhere = await report('2026-01', outsider, ['input-vat', 'withholding']);
     assert.deepEqual([elsewhere.allProjects, elsewhere.sections.every((row: any) => row.totals.count === 0 && row.missingCount === 0)], [false, true]);
+    // F7-04: a certificate number stays with the payment that once carried it, also after removal or a change.
+    const usedNumber = async (id: string, action: string, version: number, number: string) => assert.equal((await send('wht-paid', id, action, porn, version, { ...slip, documentNumber: number, note: 'Synthetic' }, 409)).code, 'TAX_CERTIFICATE_NUMBER_USED');
+    await send('wht-paid', loser, 'remove', porn, 1, { note: 'Cancelled payment' });
+    await usedNumber(winner, 'correct', 1, 'wt-2');
+    await send('wht-paid', winner, 'correct', porn, 1, { ...slip, documentNumber: 'WT-3', note: 'Changed number' });
+    const later = await bill('1070.00'), third = await paid(later, '535.00'), fourth = await paid(later, '535.00');
+    await usedNumber(third, 'record', 0, 'Wt-1');
+    const old = await Promise.all([third, fourth].map(id => fetch(base + '/finance/tax-records/wht-paid/' + id + '/record', { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'erp_session=' + porn.issued.sessionToken, 'x-csrf-token': porn.issued.csrfToken }, body: JSON.stringify({ requestKey: randomUUID(), expectedVersion: 0, ...slip, documentNumber: 'WT-2' }) })));
+    assert.deepEqual(old.map(row => row.status), [409, 409]);
+    // The payment that carried a number may take it back.
+    assert.equal((await send('wht-paid', winner, 'correct', porn, 2, { ...slip, note: 'Back to the first number' })).details.documentNumber, 'WT-1');
+
+    // F7-03: papers are chosen and read back only by someone who may open them.
+    const rights = [pay + 'view', pay + 'submit', bills + 'view', bills + 'edit'];
+    const blind = await actor('NODOCS', rights, a.id), revoked = await actor('REVOKED', [...rights, 'documents.document.view'], a.id);
+    const four = await bill('1070.00'), five = await bill('1070.00'), secret = await file('SUPPLIER_INVOICE', four, { fileName: 'synthetic-private-paper.pdf' });
+    const held = { ...await vat('SUPPLIER_INVOICE', five, 'IV-4'), evidence: [{ kind: 'TAX_INVOICE', documentId: secret }] };
+    const chosen = (documentId: string) => ({ ...held, evidence: [{ kind: 'TAX_INVOICE', documentId }] });
+    const noTrace = (row: unknown, ...ids: string[]) => { const text = JSON.stringify(row); for (const id of [...ids, 'synthetic-private-paper']) assert.ok(!text.includes(id), id); };
+    noTrace(await send('input-vat', four, 'record', blind, 0, chosen(secret), 403), secret);
+    const request = { requestKey: randomUUID(), expectedVersion: 0, ...chosen(secret) }, address = 'tax-records/input-vat/' + four + '/record';
+    assert.deepEqual((await call(address, revoked, request)).events[0].evidence.map((row: any) => row.documentId), [secret]);
+    noTrace(await read('input-vat', four, blind), secret);
+    await send('input-vat', four, 'correct', blind, 1, { applies: false, note: 'Synthetic' }, 403);
+    await db.rolePermission.deleteMany({ where: { roleId: revoked.role.id, permission: { permissionCode: 'documents.document.view' } } });
+    noTrace(await call(address, revoked, request), secret); noTrace(await read('input-vat', four, revoked), secret);
+    assert.equal((await read('input-vat', four)).events[0].evidence[0].fileName, 'synthetic-private-paper.pdf');
+    // Every source a paper is linked to has to allow it: private staff files, another record type, another project, another Company.
+    const linked = async (entityType: string, entityId: string) => { const id = await file('SUPPLIER_INVOICE', five); await db.documentLink.create({ data: { documentId: id, entityType, entityId, linkedByUserId: porn.user.id } }); return id; };
+    const boq = await db.boq.create({ data: { companyId: company.id, projectId: a.id } });
+    await send('input-vat', five, 'record', porn, 0, chosen(await linked('BOQ', boq.id)), 422);
+    await send('input-vat', five, 'record', porn, 0, chosen(await linked('PROJECT', b.id)), 422);
+    const clerk = await actor('BILLSONLY', [bills + 'view', bills + 'edit', 'documents.document.view'], a.id);
+    await send('input-vat', five, 'record', clerk, 0, chosen(await linked('PAYMENT', third)), 422);
+    const foreign = await db.company.create({ data: { companyCode: 'FOR' + tag, companyName: 'Other company' } });
+    const theirPaper = await db.document.create({ data: { companyId: foreign.id, documentTypeId: type.id, fileName: 'paper.pdf', storageProvider: 'LOCAL', storageKey: randomUUID(), mimeType: 'application/pdf', fileSizeBytes: 1, uploadedByUserId: porn.user.id, checksum: '0'.repeat(64) } });
+    await send('input-vat', five, 'record', porn, 0, chosen(theirPaper.id), 422);
+    await db.documentLink.create({ data: { documentId: secret, entityType: 'BOQ', entityId: boq.id, linkedByUserId: porn.user.id } });
+    noTrace(await read('input-vat', four), secret);
     console.log('TAX_RECORD_NATIVE_PASS');
   } finally { await app.close(); }
 });

@@ -12,6 +12,8 @@ import { reimbursementActions, type ReimbursementAction, type ReimbursementComma
 type Auth = AuthenticatedUserContext;
 const right = (name: string) => 'finance.reimbursement.' + name, view = right('view');
 const has = (auth: Auth, name: string) => auth.permissions.includes(right(name));
+/** Colleagues' claims are visible only to the people who handle them. */
+export const seesColleagueClaims = (auth: Auth) => ['review', 'approve', 'pay'].some(name => has(auth, name));
 const include = { claimant: person, reviewedBy: person, approvedBy: person,
   events: { orderBy: { version: 'asc' }, select: { id: true, action: true, note: true, evidence: true, recordedAt: true, actor: person } } } satisfies Prisma.EmployeeReimbursementInclude;
 const stale = () => conflict('REIMBURSEMENT_RECEIPT_USED', 'This receipt is already used in another reimbursement or petty cash claim.');
@@ -20,9 +22,8 @@ const stale = () => conflict('REIMBURSEMENT_RECEIPT_USED', 'This receipt is alre
 export class ReimbursementService {
   constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService, private readonly audit: AuditService) {}
 
-  // Colleagues' claims are visible only to the people who handle them.
   private scope(auth: Auth) {
-    return { companyId: auth.companyId, ...(['review', 'approve', 'pay'].some(name => has(auth, name)) ? {} : { claimantUserId: auth.userId }) };
+    return { companyId: auth.companyId, ...(seesColleagueClaims(auth) ? {} : { claimantUserId: auth.userId }) };
   }
   private async find(tx: Tx, auth: Auth, id: string) {
     const row = await tx.employeeReimbursement.findFirst({ where: { id, ...this.scope(auth) }, include });

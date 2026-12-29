@@ -11,7 +11,7 @@ import { emptyDeduction, papersFor, receiptBody, receiptForm, receiptWords, type
 import { TaxRecordPanel, type TaxSource } from './TaxRecordPanel';
 
 type List = { allProjects: boolean; count: number; items: Array<TaxSource & { state: string; missing: Missing[] }> };
-type Receipt = { source: TaxSource; cancelled: boolean; state: 'NONE' | 'OPEN' | 'COMPLETE'; version: number; details: ReceiptDetails | null; evidence: Array<{ kind: PaperKind; documentId: string; fileName: string }>; missing: Missing[]; allocations: Array<{ invoice: string; amount: string }>; actions: ReceiptAction[];
+type Receipt = { source: TaxSource; cancelled: boolean; state: 'NONE' | 'OPEN' | 'COMPLETE'; version: number; details: ReceiptDetails | null; evidence: Array<{ kind: PaperKind; documentId: string; fileName: string; current: boolean }>; missing: Missing[]; allocations: Array<{ invoice: string; amount: string }>; actions: ReceiptAction[];
   events: Array<{ id: string; action: 'SAVE' | 'COMPLETE' | 'REOPEN'; note: string | null; recordedAt: string; actor: string }> };
 type Send = (action: ReceiptAction, body: Record<string, unknown>) => void;
 const missingText = (t: ReceiptWords, missing: readonly Missing[]) => missing.map(key => t[key]).join(', ');
@@ -56,7 +56,7 @@ function ReceiptPanel({ source, user, close }: { source: TaxSource; user: StepUs
 function Kept({ t, receipt }: { t: ReceiptWords; receipt: Receipt }) {
   const { details } = receipt, line = (label: string, value: string | null) => value ? <Typography variant="body2">{label}: {value}</Typography> : null;
   return details ? <Card variant="outlined"><CardContent sx={{ overflowWrap: 'anywhere' }}>{line(t.method, details.method && t[details.method])}{line(t.chequeNumber, details.chequeNumber)}{line(t.chequeClearedOn, details.chequeClearedOn)}{line(t.receiptNumber, details.receiptNumber)}{line(t.receiptDate, details.receiptDate)}
-    {details.deductions?.map((row, i) => <Typography key={i} variant="body2">{row.kind === 'RETENTION' ? t.RETENTION : t.deductionOther}: {thb(row.amount)} · {row.reason}</Typography>)}{receipt.evidence.map(row => <Typography key={row.kind} variant="body2" color="text.secondary">{t[row.kind]}: {row.fileName}</Typography>)}</CardContent></Card> : null;
+    {details.deductions?.map((row, i) => <Typography key={i} variant="body2">{row.kind === 'RETENTION' ? t.RETENTION : t.deductionOther}: {thb(row.amount)} · {row.reason}</Typography>)}{receipt.evidence.map(row => <Typography key={row.kind} variant="body2" color="text.secondary">{t[row.kind]}: {row.fileName}{row.current ? '' : ' · ' + t.notCurrent}</Typography>)}</CardContent></Card> : null;
 }
 function Reopen({ t, version, busy, send }: { t: ReceiptWords; version: number; busy: boolean; send: Send }) {
   const [note, setNote] = useState('');
