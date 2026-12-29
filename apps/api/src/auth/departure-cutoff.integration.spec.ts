@@ -85,6 +85,17 @@ test('F3-2 the confirmed departure cutoff holds for restricted logins and for se
     await db.user.update({ where: { id: officer.user.id }, data: { isActive: false } });
     assert.equal(await answer(companyId, officer.user.id, signed.sessionId), null);
     await db.user.update({ where: { id: officer.user.id }, data: { isActive: true } });
+    await db.company.update({ where: { id: companyId }, data: { isActive: false } });
+    assert.equal(await answer(companyId, officer.user.id, signed.sessionId), null);
+    await db.company.update({ where: { id: companyId }, data: { isActive: true } });
+    const revoked = await signIn(officer);
+    await sessions.revoke(revoked.auth);
+    assert.equal(await answer(companyId, officer.user.id, revoked.sessionId), null);
+    const foreign = (await db.company.create({ data: { companyCode: 'CF' + tag, companyName: 'Synthetic other company' } })).id;
+    for (const wrong of [{ csrfToken: 'A'.repeat(43) }, { sessionToken: 'A'.repeat(43) }, { companyId: foreign }, { sessionToken: revoked.sessionToken, csrfToken: revoked.csrfToken }]) {
+      await assert.rejects(withXpCheckCredentials(checker as PrismaService, { ...credential, ...wrong }, async () => assert.fail('CHECK ran')), { name: 'ForbiddenException' });
+    }
+
     // A same-named temporary table cannot redirect it.
     await db.$transaction(async tx => {
       await tx.$executeRawUnsafe('CREATE TEMPORARY TABLE user_sessions (id uuid, user_id uuid, expires_at timestamptz, revoked_at timestamptz) ON COMMIT DROP');
