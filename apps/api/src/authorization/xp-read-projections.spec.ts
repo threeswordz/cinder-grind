@@ -156,6 +156,9 @@ function allocationDb(permissions:string[],visible:boolean,currentOnly=false,cor
  const calls:string[]=[];
  const currentRows=rows.filter((_,i)=>i%2===0);
  const tx={$queryRaw:async(query:unknown)=>{
+  // The commit deadline: the database clock and the transaction time limit.
+  if(Array.isArray(query)&&query.join('?').includes('transaction_timestamp()'))return [{left_ms:'60000',armed_ms:'0',elapsed_ms:'0'}];
+  if(Array.isArray(query)&&query.join('?').includes("set_config('transaction_timeout'"))return [];
   if(Array.isArray(query))return query.join('?').includes('xp_session_effective_expiry')?[{expiresAt:new Date(Date.now()+60000)}]:[{epoch:1n}];
   const sql=(query as Prisma.Sql).text;
   if(sql.includes('SUM(item.quantity)')){
