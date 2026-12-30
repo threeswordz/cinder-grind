@@ -1547,8 +1547,8 @@ const successorReviewBlobs = {
   'apps/api/src/authorization/xp-runtime-role-preflight.ts': 'c56003348e7dfedb616a277a7fc02c8223fd3ede',
   'apps/api/src/authorization/xp-runtime-role-preflight.spec.ts': 'abbecf4f67f0969d4e765f9ebf2e84d43c7e40a1',
   'deploy/release-candidate/ci-held-runtime-grants.sql': '16343d0c5012630839b9c462494da32f9e822652',
-  'deploy/release-candidate/main-business-upgrade-rehearsal.mjs': '61cfa58b318e072a51d83f1334dd331cbdf59adf',
-  'deploy/release-candidate/main-business-upgrade-rehearsal.test.mjs': '95c696753d05e89e9ed80939d5b8829eabc584da',
+  'deploy/release-candidate/main-business-upgrade-rehearsal.mjs': '9c3f62c809e3fad6a89e10533950c02ab90a137d',
+  'deploy/release-candidate/main-business-upgrade-rehearsal.test.mjs': '3eaf00063e2b1742d45d002384ce53ffed19ccb3',
   // #590 F9: bank reconciliation menu matches its API.
   'apps/web/src/role-ui/admin-console-bank-reconciliation.test.mjs': '93d78832213b81a779b33c64bfaba73e196e476e',
   // #590 review R1: symlinked operator checks.
@@ -1588,7 +1588,7 @@ const successorReviewBlobs = {
   'deploy/uat/xp-restricted-runtime-fixture.sql': '6be187f59d672b20de60f9b5968cab7247a30739',
   'apps/api/prisma/migrations/20261230120000_departure_cutoff_commit_binding/migration.sql': '2ce3b2de7ebe0eb895f58d1cf9a6356ec52ef97c',
   'apps/api/src/auth/auth.guard.ts': 'c3f53133446f3c6e971a676c88eca22f3517bfa8',
-  'apps/api/src/auth/departure-cutoff-inflight.integration.spec.ts': '10914d95082d35d939b8ce88e3df193cd9895c36',
+  'apps/api/src/auth/departure-cutoff-inflight.integration.spec.ts': 'a41cf14c1ffb5de2da48234b5d5b9d89e65bf6ea',
   'apps/api/src/auth/request-actor.ts': '2e0a55b9fceb83bf79fd635edcfaee3b2f9b8d10',
   'apps/api/src/inventory/goods-receipt.service.ts': '9971ad84664c820c19c5e8a1c7d19142872a3cef',
   'apps/api/src/inventory/material-code-request.service.ts': 'f56ec4bdf20ae1f8e2b0c4303a8c250b7208087e',
@@ -1597,8 +1597,10 @@ const successorReviewBlobs = {
   'apps/api/src/scheduling/scheduling-progress.service.ts': '04ebf530630681a89de8896c9b199ec7a40b6d49',
   'apps/api/src/scheduling/scheduling.service.ts': '6cf0106c143665267a12174b2ef5e50704d8ddcc',
   'apps/api/src/subcontracts/subcontracts-claims.service.ts': '63c43fc5eb45f3f3ab23f9bf02b1b666bd818002',
-  'apps/api/src/subcontracts/subcontracts.service.ts': 'ecace67f2ca987eb4586cb6dcaf8ce9ae9dd6087',
+  'apps/api/src/subcontracts/subcontracts.service.ts': 'f7bba69266f6ec12b17346b6f1d7a63a7bd705eb',
   'apps/api/src/procurement/purchase-order.pm02-source-guard.spec.ts': '31dad5ae37aabbb36cefb8f9e2d89024709c7a69',
+  'apps/api/src/master-data/owned-master-create.spec.ts': '89c51cae4039bcc7b58cb770018d5268bf51327a',
+  'apps/api/src/subcontracts/subcontracts.integration.spec.ts': 'd4e74eab4d348d259ce8029b28db763a5d3e5752',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),

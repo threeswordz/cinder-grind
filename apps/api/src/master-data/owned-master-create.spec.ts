@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { ForbiddenException } from '@nestjs/common';
 import { MasterDataService } from './master-data.service';
 import { parseOwnedMasterCreateRow } from './owned-master-create-row';
 import { AuditService } from '../audit/audit.service';
@@ -27,8 +28,11 @@ async function withEnv<T>(work: () => Promise<T>): Promise<T> {
   apply(settings);
   try { return await work(); } finally { apply(original); }
 }
-function fixture(options: { badFixture?: boolean; revoked?: boolean; missingPermission?: string; badUom?: boolean } = {}) {
+function fixture(options: { badFixture?: boolean; revoked?: boolean; missingPermission?: string; badUom?: boolean; effectiveExpiry?: Date | null } = {}) {
   const order: string[] = [];
+  // The database's answer is earlier than the stored session expiry below, as after a confirmed departure.
+  const effectiveExpiry = options.effectiveExpiry === undefined ? new Date(Date.now() + 30_000) : options.effectiveExpiry;
+  let wanted = 0;
   const recorded: { entityType: string; companyId: string }[] = [];
   const make = (entityType: string) => async ({ data }: { data: { companyId: string } }) => {
     order.push('create:' + entityType);
@@ -36,13 +40,34 @@ function fixture(options: { badFixture?: boolean; revoked?: boolean; missingPerm
     return { ...data, id: entityType + '-id', isActive: true };
   };
   const tx = {
-    $queryRaw: async (sql: TemplateStringsArray) => {
-      order.push('fixture+fence');
-      assert.match(sql.join('?'), /CASE WHEN current_database\(\)/);
-      assert.match(sql.join('?'), /xp_authority_epoch_shared/);
-      assert.doesNotMatch(sql.join('?'), /xp_authority_epoch_advance/);
-      return [{ db: options.badFixture ? 'retained' : 'data_intake_' + target.identity, identity: target.identity,
-        address: '127.0.0.1', podman_address: null, epoch: options.badFixture ? null : 0n }];
+    // Only the four statements the authority boundary sends; anything else is refused.
+    $queryRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => {
+      const text = sql.join('?');
+      if (/CASE WHEN current_database\(\)/.test(text)) {
+        order.push('fixture+fence');
+        assert.match(text, /xp_authority_epoch_shared/);
+        assert.doesNotMatch(text, /xp_authority_epoch_advance/);
+        return [{ db: options.badFixture ? 'retained' : 'data_intake_' + target.identity, identity: target.identity,
+          address: '127.0.0.1', podman_address: null, epoch: options.badFixture ? null : 0n }];
+      }
+      if (/public\.xp_session_effective_expiry\(/.test(text)) {
+        order.push('expiry');
+        assert.deepEqual(values, [target.companyId, auth.userId, auth.sessionId]);
+        return [{ expiresAt: effectiveExpiry }];
+      }
+      if (/transaction_timeout'\) AS armed_ms/.test(text)) {
+        order.push('clock');
+        // The deadline is the database's effective expiry, not the stored session expiry.
+        assert.deepEqual(values, [effectiveExpiry!.getTime()]);
+        wanted = effectiveExpiry!.getTime() - Date.now();
+        return [{ left_ms: String(wanted), armed_ms: '0', elapsed_ms: '0' }];
+      }
+      if (/^SELECT set_config\('transaction_timeout', \?, true\)$/.test(text)) {
+        order.push('bind');
+        assert.deepEqual(values, [String(wanted)]);
+        return [];
+      }
+      throw Error('UNEXPECTED_QUERY');
     },
     userSession: { findUnique: async () => {
       order.push('live');
@@ -99,8 +124,8 @@ test('one fixture-bound shared authority transaction reuses all four canonical a
     await canonicalCreate('uom', { ...active, uomCode: 'EA', uomName: 'Each', decimalPlaces: 0 });
     await canonicalCreate('material', { ...active, materialCode: 'M1', materialName: 'Material', description: null, defaultUomCode: 'EA', materialCategory: null });
   });
-  assert.deepEqual(f.order, ['fixture+fence', 'live', 'company', 'create:CUSTOMER', 'audit:CUSTOMER',
-    'create:SUPPLIER', 'audit:SUPPLIER', 'create:UNIT_OF_MEASURE', 'audit:UNIT_OF_MEASURE', 'create:MATERIAL', 'audit:MATERIAL', 'commit']);
+  assert.deepEqual(f.order, ['fixture+fence', 'live', 'expiry', 'company', 'create:CUSTOMER', 'audit:CUSTOMER',
+    'create:SUPPLIER', 'audit:SUPPLIER', 'create:UNIT_OF_MEASURE', 'audit:UNIT_OF_MEASURE', 'create:MATERIAL', 'audit:MATERIAL', 'clock', 'bind', 'commit']);
   assert.equal(f.recorded.length, 4);
 }));
 test('bad fixture and revoked session deny before any business write', () => withEnv(async () => {
@@ -123,5 +148,15 @@ test('fresh per-kind permission and active scoped UOM guard roll back earlier wr
     assert.ok(!f.order.includes('create:MATERIAL'));
     assert.equal(f.recorded.length, 0);
     assert.equal(f.order.at(-1), 'rollback');
+  }
+}));
+test('no or past effective session expiry denies before any business write', () => withEnv(async () => {
+  for (const effectiveExpiry of [null, new Date(Date.now() - 1_000)]) {
+    const f = fixture({ effectiveExpiry });
+    await assert.rejects(f.service.withOwnedCanonicalMasterCreateTransaction({ auth }, target, async () => { throw Error('unexpected callback'); }),
+      (error: unknown) => error instanceof ForbiddenException && (error.getResponse() as { code?: string }).code === 'XP_AUTHORITY_DENIED');
+    assert.deepEqual(f.order, ['fixture+fence', 'live', 'expiry', 'rollback']);
+    assert.equal(f.recorded.length, 0);
+    await assert.rejects(f.tx.$queryRaw(['SELECT 1'] as unknown as TemplateStringsArray), /UNEXPECTED_QUERY/);
   }
 }));

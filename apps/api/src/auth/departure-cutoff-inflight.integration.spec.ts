@@ -569,6 +569,28 @@ test('F3-2 the departure cutoff holds at commit, through real HTTP with a restri
     ];
     const sequenceRow = (sequenceCode: string) => owner.numberSequence.findUnique({ where: { companyId_sequenceCode: { companyId, sequenceCode } } });
 
+    await t.test('a refused agreement request seeds nothing and writes nothing', async () => {
+      const foreign = await receivingFixture(owner);
+      const foreignVendor = await owner.subcontractor.create({ data: { companyId: foreign.company.id, subcontractorCode: code('SUB'), subcontractorName: 'Foreign subcontractor' } });
+      const rights = ['subcontracts.agreement.view', 'subcontracts.agreement.create'];
+      const body = { projectId: f.project.id, subcontractorId: vendor.id, originalValue: '100', scopeOfWork: 'Refused scope', currencyCode, retentionRate: '0' };
+      const viewer = await actor(['subcontracts.agreement.view']), unassigned = await actor(rights, undefined, false), allowed = await actor(rights);
+      const written = async () => [await sequenceRow('SUBCONTRACT_AGREEMENT'),
+        await owner.numberSequence.count({ where: { companyId: foreign.company.id, sequenceCode: 'SUBCONTRACT_AGREEMENT' } }),
+        await owner.subcontractAgreement.count({ where: { companyId: { in: [companyId, foreign.company.id] }, scopeOfWork: 'Refused scope' } }),
+        await owner.auditLog.count({ where: { actorUserId: { in: [viewer.userId, unassigned.userId, allowed.userId] } } })];
+      assert.deepEqual(await written(), [null, 0, 0, 0], 'fixture: no agreement sequence yet');
+      for (const [who, change, statuses] of [
+        [viewer, {}, [403]], [unassigned, {}, [403]],
+        [allowed, { projectId: foreign.project.id }, [403, 404]], [allowed, { subcontractorId: foreignVendor.id }, [422]],
+      ] as const) {
+        const result = await call(who, '/subcontracts/agreements', { ...body, ...change });
+        t.diagnostic('refused agreement: ' + result.status + ' ' + JSON.stringify(result.body));
+        assert.ok((statuses as readonly number[]).includes(result.status), result.status + ' ' + JSON.stringify(result.body));
+      }
+      assert.deepEqual(await written(), [null, 0, 0, 0]);
+    });
+
     for (const seed of seeds) await t.test(`the ${seed.name} sequence seed commits only before the cutoff`, async () => {
       // Still before the cutoff, the same wait at the seed ends in success. The first use of a sequence sends two at once.
       const found = await sequenceRow(seed.sequence), rows = await seed.rows();
@@ -578,8 +600,11 @@ test('F3-2 the departure cutoff holds at commit, through real HTTP with a restri
       const made = await heldAtSeed(() => Promise.all(requests.map(item => call(staying, item.path, item.body))), () => sleep(300));
       const succeeded = made.filter(item => item.status === 201).length;
       t.diagnostic(seed.name + ' with ' + (found ? 'a' : 'no') + ' sequence row: ' + made.map(item => item.status).join(','));
-      // Concurrent first use of the agreement upsert already answered 500 to all but one request before this change.
-      assert.equal(succeeded, seed.name === 'subcontract agreement' ? 1 : requests.length, JSON.stringify(made.map(item => item.body)));
+      assert.equal(succeeded, requests.length, JSON.stringify(made.map(item => item.body)));
+      if (seed.name === 'subcontract agreement') {
+        for (const key of ['id', 'agreementNumber']) assert.equal(new Set(made.map(item => item.body.data[key])).size, made.length, key);
+        assert.equal(await owner.auditLog.count({ where: { companyId, actorUserId: staying.userId, entityType: 'SUBCONTRACT_AGREEMENT', action: 'CREATE_DRAFT' } }), made.length);
+      }
       const seeded = await sequenceRow(seed.sequence);
       assert.ok(seeded);
       assert.deepEqual([seeded.entityType, seeded.formatTemplate, seeded.resetRule, seeded.nextValue], [seed.sequence, seed.format, 'MONTHLY', (found?.nextValue ?? 1) + succeeded]);
@@ -750,7 +775,7 @@ test('F3-2 no unreviewed write is made outside a transaction', () => {
   // The seven number-sequence seeds each run on a bound transaction's own client (#414 8218890668).
   const read = (file: string) => readFileSync(join(source, file), 'utf8');
   for (const [file, method] of [['finance/client-invoice', 'createMany'], ['finance/finance', 'createMany'], ['finance/payment', 'createMany'], ['subcontracts/subcontracts-certification', 'createMany'],
-    ['subcontracts/subcontracts-claims', 'createMany'], ['subcontracts/subcontracts-variation', 'createMany'], ['subcontracts/subcontracts', 'upsert']]) {
+    ['subcontracts/subcontracts-claims', 'createMany'], ['subcontracts/subcontracts-variation', 'createMany'], ['subcontracts/subcontracts', 'createMany']]) {
     const seeds = [...read(file + '.service.ts').matchAll(/await this\.prisma\.\$transaction\(\(tx\) => tx\.numberSequence\.(\w+)\(/g)].map(match => match[1]);
     assert.deepEqual(seeds, [method], file);
   }

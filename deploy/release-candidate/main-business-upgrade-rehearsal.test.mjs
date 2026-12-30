@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {assertCiTarget,assertMigrationDelta,assertPreserved,normalizeSchema,replaySchemaReference,capturePredecessorArchive,restorePredecessorArchive,schemaReplayDifferences,assertSchemaReferenceEquivalence,assertRestoredSnapshot,assertRestoredSchema,predecessor,requiredOperations} from './main-business-upgrade-rehearsal.mjs';
+import {readFileSync} from 'node:fs';
+import {businessReads,businessTables} from './business-functions-release-contract.mjs';
+import {assertCiTarget,assertMigrationDelta,assertPreserved,normalizeSchema,replaySchemaReference,capturePredecessorArchive,restorePredecessorArchive,schemaReplayDifferences,assertSchemaReferenceEquivalence,assertRestoredSnapshot,assertRestoredSchema,predecessor,requiredOperations,verifyNoBusinessGrantsBeforeFixture} from './main-business-upgrade-rehearsal.mjs';
 
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
 test('current main delta is additive and every migration blob is pinned',()=>{
@@ -104,4 +106,30 @@ test('CI target must be exact hosted repository and reject ambient override rout
  assertCiTarget(env);
  for(const edit of [{GITHUB_ACTIONS:'false'},{RUNNER_ENVIRONMENT:'self-hosted'},{GITHUB_REPOSITORY:'other/repo'},{RELEASE_COMMIT:'main'},{DOCKER_HOST:'tcp://outside'},{XP_MIGRATION_DATABASE_URL:'other'}])assert.throws(()=>assertCiTarget({...env,...edit}));
  assert.equal(requiredOperations.length,11);
+});
+test('the zero-grant receipt needs a complete census with no table or column grant',async()=>{
+ const census=({count=businessTables.length,tableGrants=[],columnGrants=[]}={})=>({$queryRawUnsafe:async(sql,names)=>{
+  assert.deepEqual(names,[...businessTables]);
+  if(sql.includes('count(*)'))return [{count}];
+  assert.match(sql,/a\.grantee<>c\.relowner/);
+  return sql.includes('t.attacl')?columnGrants:tableGrants;
+ }});
+ assert.deepEqual(await verifyNoBusinessGrantsBeforeFixture(census()),{tables:businessTables.length,zeroNewBusinessGrants:true});
+ const grant=(name,privilege='SELECT',grantee='16385')=>({name,privilege,grantee});
+ // The shared verifier admits exactly these seven reads; this receipt must not.
+ const reads=businessReads.map(name=>grant(name));
+ for(const found of [
+  {tableGrants:reads},{tableGrants:reads.slice(0,1)},{tableGrants:[...reads,grant('payment_plans','INSERT')]},
+  {tableGrants:[grant('hr_departures','SELECT','0')]},{tableGrants:[grant('hr_departures','SELECT','16999')]},
+  {columnGrants:[grant('hr_departures.access_at')]},
+ ])await assert.rejects(verifyNoBusinessGrantsBeforeFixture(census(found)),/granted before the restricted fixture/);
+ await assert.rejects(verifyNoBusinessGrantsBeforeFixture(census({count:businessTables.length-1})),/inventory incomplete/);
+ await assert.rejects(verifyNoBusinessGrantsBeforeFixture({$queryRawUnsafe:async()=>[{count:0}]},[]),/inventory incomplete/);
+});
+test('the receipt value comes from the census taken before the fixture role exists',()=>{
+ const source=readFileSync(new URL('./main-business-upgrade-rehearsal.mjs',import.meta.url),'utf8');
+ const taken=source.indexOf('const beforeFixture=await verifyNoBusinessGrantsBeforeFixture(owner);'),fixture=source.indexOf('"CREATE ROLE "+runtime');
+ assert.ok(taken>0&&fixture>taken,'Census must run before the restricted fixture');
+ assert.equal(source.split('zeroNewBusinessGrantsBeforeFixture:').length,2);
+ assert.ok(source.includes('zeroNewBusinessGrantsBeforeFixture:beforeFixture.zeroNewBusinessGrants}'));
 });

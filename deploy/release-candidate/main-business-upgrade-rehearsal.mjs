@@ -102,6 +102,17 @@ export function assertRestoredSchema(reference,restored){
  assert.equal(sha256(actual),sha256(expected),'Restored predecessor schema differs');
  assert.equal(actual,expected,'Restored predecessor schema differs');
 }
+// The receipt's own proof: before the restricted fixture, only the owner holds any table or column right on
+// the new business tables. The shared verifier also admits the fixture's seven reads, so it cannot show this.
+export async function verifyNoBusinessGrantsBeforeFixture(db,tables=businessTables){
+ const names=[...tables];
+ const [found]=await db.$queryRawUnsafe("SELECT count(*)::int AS count FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname=ANY($1::text[])",names);
+ assert.ok(names.length>0&&found.count===names.length,'Business table inventory incomplete');
+ const tableGrants=await db.$queryRawUnsafe("SELECT c.relname AS name,a.privilege_type AS privilege,a.grantee::text AS grantee FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(c.relacl) a WHERE n.nspname='public' AND c.relname=ANY($1::text[]) AND a.grantee<>c.relowner ORDER BY 1,2,3",names);
+ const columnGrants=await db.$queryRawUnsafe("SELECT c.relname||'.'||t.attname AS name,a.privilege_type AS privilege,a.grantee::text AS grantee FROM pg_attribute t JOIN pg_class c ON c.oid=t.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(t.attacl) a WHERE n.nspname='public' AND c.relname=ANY($1::text[]) AND a.grantee<>c.relowner ORDER BY 1,2,3",names);
+ assert.deepEqual({tableGrants,columnGrants},{tableGrants:[],columnGrants:[]},'Business table granted before the restricted fixture');
+ return {tables:names.length,zeroNewBusinessGrants:true};
+}
 export function assertCiTarget(env){
  assert.equal(env.GITHUB_ACTIONS,'true');
  assert.equal(env.RUNNER_ENVIRONMENT,'github-hosted');
@@ -210,6 +221,8 @@ async function run(){
   await verifyProjectAccessHistoricalIncrement(restored,undefined,false);
   stage='verify restored predecessor site change release invariants';
   await verifySiteChangeHistoricalIncrement(restored,undefined,false);
+  stage='verify no business table or column grant before the restricted fixture';
+  const beforeFixture=await verifyNoBusinessGrantsBeforeFixture(owner);
   stage='restricted startup positive and each missing privilege denial';
   sql(source,"CREATE ROLE "+runtime+" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+runtimePassword+"';\n"+readFileSync(join(root,'deploy/release-candidate/ci-held-runtime-grants.sql'),'utf8'));
   const restricted=client(source,runtime,runtimePassword);
@@ -220,7 +233,7 @@ async function run(){
    finally{sql(source,'GRANT '+privilege+' ON public.'+safeName(table)+' TO '+runtime+';');}
    await assertXpRuntimeRole(restricted);
   }
-  receipt={status:'MAIN_BUSINESS_UPGRADE_REHEARSAL_PASS',predecessor,head,tree,predecessorMigrations:before.migrations.length,newMigrations:Object.keys(migrationPins).length,populatedTables:Object.values(before.tables).filter(row=>Number(row.count)>0).length,retainedRows:'PASS',restore:'PASS',restrictedDenials:requiredOperations.length,zeroNewBusinessGrantsBeforeFixture:true};
+  receipt={status:'MAIN_BUSINESS_UPGRADE_REHEARSAL_PASS',predecessor,head,tree,predecessorMigrations:before.migrations.length,newMigrations:Object.keys(migrationPins).length,populatedTables:Object.values(before.tables).filter(row=>Number(row.count)>0).length,retainedRows:'PASS',restore:'PASS',restrictedDenials:requiredOperations.length,zeroNewBusinessGrantsBeforeFixture:beforeFixture.zeroNewBusinessGrants};
  }catch(error){
   // Emit bounded diagnostic classification, never raw command args/SQL/rows.
   const code=typeof error?.code==='string'&&/^(?:ERR_[A-Z0-9_]+|E[A-Z0-9_]+|P[0-9]{4})$/.test(error.code)?error.code:'UNKNOWN';

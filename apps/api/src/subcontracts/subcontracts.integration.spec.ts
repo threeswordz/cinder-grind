@@ -844,3 +844,91 @@ test('V0.5-A enforces Subcontractor Company scope and agreement Project scope', 
     await prisma.$disconnect();
   }
 });
+
+// First use of a Company's agreement sequence by several requests at once (#414 8222459141).
+test('concurrent first use of the agreement sequence serves every request once, with unique numbers', async (t) => {
+  const prisma = new PrismaService(), blocker = new PrismaService();
+  await prisma.$connect(); await blocker.$connect();
+  try {
+    const authorization = new AuthorizationService();
+    const service = new SubcontractsService(
+      prisma,
+      new ProjectAccessService(prisma, new ProjectScopeService(authorization)),
+      new AuditService(prisma),
+      new NumberSequenceService(prisma),
+      authorization,
+    );
+    const fresh = async () => {
+      const suffix = randomUUID().slice(0, 8);
+      const company = await prisma.company.create({ data: { companyCode: 'SEQ-' + suffix, companyName: 'Sequence ' + suffix, baseCurrencyCode: 'THB' } });
+      const customer = await prisma.customer.create({ data: { companyId: company.id, customerCode: 'C-' + suffix, customerName: 'Customer' } });
+      const project = await prisma.project.create({ data: { companyId: company.id, projectCode: 'P-' + suffix, projectName: 'Project', customerId: customer.id, contractValue: '1000', plannedStartDate: new Date('2026-10-01T00:00:00.000Z'), plannedCompletionDate: new Date('2027-01-31T00:00:00.000Z') } });
+      const employee = await prisma.employee.create({ data: { companyId: company.id, employeeCode: 'E-' + suffix, employeeName: 'Maker' } });
+      const user = await prisma.user.create({ data: { companyId: company.id, employeeId: employee.id, email: 'seq-' + suffix + '@example.com', displayName: 'Maker', passwordHash: 'x' } });
+      await prisma.projectMember.create({ data: { projectId: project.id, employeeId: employee.id, projectRole: 'Maker' } });
+      const subcontractor = await prisma.subcontractor.create({ data: { companyId: company.id, subcontractorCode: 'S-' + suffix, subcontractorName: 'Subcontractor' } });
+      const context = { auth: auth(company.id, user.id) };
+      const input = (createKey: string, originalValue = '100.00') => ({ projectId: project.id, subcontractorId: subcontractor.id, originalValue, scopeOfWork: 'Sequence scope', currencyCode: 'THB', createKey });
+      return {
+        create: (createKey: string, originalValue?: string) => service.createAgreement(context, input(createKey, originalValue)),
+        state: async () => ({
+          sequence: await prisma.numberSequence.findUnique({ where: { companyId_sequenceCode: { companyId: company.id, sequenceCode: 'SUBCONTRACT_AGREEMENT' } } }),
+          rows: await prisma.subcontractAgreement.findMany({ where: { companyId: company.id }, select: { id: true, agreementNumber: true } }),
+          audits: await prisma.auditLog.count({ where: { companyId: company.id, entityType: 'SUBCONTRACT_AGREEMENT', action: 'CREATE_DRAFT' } }),
+        }),
+      };
+    };
+    // Every insert waits here, so all requests have found no sequence row before any of them writes one.
+    const together = async <T>(senders: (() => Promise<T>)[]) => {
+      let release = () => {}, ready = () => {};
+      const hold = new Promise<void>(resolve => { release = resolve; }), taken = new Promise<void>(resolve => { ready = resolve; });
+      const done = blocker.$transaction(async tx => { await tx.$executeRawUnsafe('LOCK TABLE number_sequences IN EXCLUSIVE MODE'); ready(); await hold; }, { timeout: 90_000, maxWait: 10_000 });
+      await taken;
+      const results = Promise.allSettled(senders.map(send => send()));
+      try {
+        let waiting = 0;
+        for (let attempt = 0; attempt < 60 && waiting < senders.length; attempt++) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+          const [row] = await blocker.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND relation = 'number_sequences'::regclass`;
+          waiting = row!.n;
+        }
+        assert.equal(waiting, senders.length, 'fixture: every request reached the seed');
+      } finally { release(); await done; }
+      return results;
+    };
+    const values = <T>(results: PromiseSettledResult<T>[]) => results.map(result => {
+      if (result.status === 'rejected') throw result.reason;
+      return result.value;
+    });
+
+    await t.test('distinct keys all succeed with one sequence row and consecutive numbers', async () => {
+      const f = await fresh();
+      const made = values(await together([randomUUID(), randomUUID(), randomUUID()].map(key => () => f.create(key))));
+      const after = await f.state();
+      assert.deepEqual(made.map(row => row.agreementNumber.slice(-3)).sort(), ['001', '002', '003']);
+      assert.equal(after.rows.length, 3);
+      assert.equal(after.audits, 3);
+      assert.deepEqual([after.sequence!.formatTemplate, after.sequence!.resetRule, after.sequence!.nextValue], ['SCYYMM-###', 'MONTHLY', 4]);
+      // A warm sequence takes the next number.
+      assert.equal((await f.create(randomUUID())).agreementNumber.slice(-3), '004');
+    });
+
+    await t.test('the same key at once yields one agreement and one audit row, and a retry writes nothing', async () => {
+      const f = await fresh(), key = randomUUID();
+      const made = values(await together([1, 2, 3].map(() => () => f.create(key))));
+      const after = await f.state();
+      assert.equal(new Set(made.map(row => row.id)).size, 1);
+      assert.deepEqual(after.rows, [{ id: made[0]!.id, agreementNumber: made[0]!.agreementNumber }]);
+      assert.equal(after.audits, 1);
+      // Numbers are allocated before the business transaction, so a losing request can leave one unused.
+      t.diagnostic('same key, three at once: agreement ' + made[0]!.agreementNumber.slice(-3) + ', nextValue ' + after.sequence!.nextValue);
+      assert.ok(after.sequence!.nextValue >= 2 && after.sequence!.nextValue <= 4);
+      assert.equal((await f.create(key)).id, made[0]!.id);
+      await assert.rejects(f.create(key, '200.00'), (error: unknown) => error instanceof ConflictException);
+      assert.deepEqual(await f.state(), after);
+    });
+  } finally {
+    await blocker.$disconnect();
+    await prisma.$disconnect();
+  }
+});
