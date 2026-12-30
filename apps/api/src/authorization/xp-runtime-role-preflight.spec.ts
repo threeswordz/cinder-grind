@@ -37,3 +37,12 @@ test('login and payment trigger reads and rate-limit DML are mandatory, not gran
 test('the departure cutoff helper must be executable, never by PUBLIC or with grant option', () => {
   assert.match(xpRuntimeRoleSql.sql, /\('public\.xp_session_effective_expiry\(uuid,uuid,uuid\)',true\)/);
 });
+
+test('the commit binding must be executable and its triggers present, with their trigger functions closed', () => {
+  const sql = xpRuntimeRoleSql.sql;
+  assert.match(sql, /\('public\.xp_access_cutoff_bind\(uuid,uuid,uuid\)',true\)/);
+  for (const [table, name] of [['users', 'hr_departure_relink_cap'], ['hr_departures', 'hr_departure_confirm_hold']]) {
+    assert.ok(sql.includes(`('public.${name}()',false)`), name);
+    assert.ok(sql.includes(`to_regclass('public.${table}'), '${name}', 'public.${name}()'`), name);
+  }
+});

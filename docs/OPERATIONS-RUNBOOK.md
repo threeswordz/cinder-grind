@@ -126,3 +126,26 @@ The benchmark is representative evidence for the tested environment only. It is 
 ## 10. Concurrency / idempotency evidence
 
 `docs/V1.0-D-CONCURRENCY-EVIDENCE.md` maps AC-V10-033 to the existing stock/payment/approval/subcontract regression suite. Those existing business semantics remain authoritative; V1.0-D does not invent a second implementation path.
+
+## 11. Departure access cutoff (DEC-047 clarification)
+
+### 11.1 What "committed by the cutoff" means
+
+A change made through the application takes effect only if PostgreSQL records its commit before the person's confirmed departure cutoff (#414 decision 8210194582, Option A). The last statement of each request transaction locks the person's departure and session rows and limits the transaction to the time left. A transaction that has not reached its commit point by then is aborted and leaves nothing; the request is refused. A departure confirmation, or a relink of the login, waits for that person's commit in progress.
+
+**Limitation:** once the commit is recorded, the flush to disk, visibility to other sessions and the success response may follow the cutoff. This is normally milliseconds, but it is **not bounded** if storage stalls. There is no absolute wall-clock visibility guarantee. When reconciling around a cutoff, a record that appears moments after it is not by itself evidence of a breach.
+
+Not covered by the commit limit: reads; idempotent number-sequence seeding and sign-in rate limiting; and holders of the credentials in 11.3.
+
+### 11.2 Grant needed by each login that serves requests
+
+`EXECUTE` on `public.xp_access_cutoff_bind(uuid,uuid,uuid)`, without grant option and never to `PUBLIC`. Without it a request transaction may only read, and the production startup preflight holds the API (`XP_RUNTIME_ROLE_STARTUP_HOLD`). Add it after the migration and before the API restarts. A restore made with `--no-privileges` returns `PUBLIC EXECUTE` on the new functions: revoke it before granting. The isolated CHECK login needs no new grant.
+
+### 11.3 Privileged credential custody and rotation
+
+The cutoff does not bind anyone who holds the application database credential, the migration or owner credential, a database superuser login, the CHECK writer credential, or host access that can read them. This boundary is controlled by custody, not by the database.
+
+- **Custody:** keep, outside this repository, the names of the people who hold each of these. Never record the secrets there.
+- **Responsible operator:** the System Administrator. If the departing person is the System Administrator, another person named by the Product / Business Owner.
+- **At offboarding of a holder**, no later than their confirmed cutoff: change each password they held (use `psql`'s `\password`, so it does not reach shell history or logs), update the protected environment file, restart the API and CHECK worker, end the remaining database sessions of those logins, and remove their host access.
+- **Independent verification**, by someone other than the departing person and the operator: the old password is refused; `pg_stat_activity` shows no session of those logins with a `backend_start` before the change; the API passed its startup preflight. Record the date, login names, operator and verifier.

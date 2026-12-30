@@ -134,7 +134,7 @@ export class MaterialCodeRequestService {
     });
     if(existing)return conflict('SS02_MATERIAL_ALREADY_EXISTS');
     const requestId=randomUUID();
-    const event=await this.prisma.auditLog.create({
+    const event=await this.prisma.$transaction(tx=>tx.auditLog.create({
       data:{companyId:auth.companyId,entityType:SS02_ENTITY,
         entityId:requestId,action:'REQUEST',actorUserId:auth.userId,
         ...(context.correlationId?{correlationId:context.correlationId}:{}),
@@ -143,7 +143,7 @@ export class MaterialCodeRequestService {
           creatorUserId:null,linkedMaterialId:null,status:'PENDING_PM',
           version:1,previousEventId:null,effect:'NO_MATERIAL_WRITE'}},
       select:{id:true},
-    });
+    }));
     return {requestId,status:'PENDING_PM' as const,version:1,
       expectedEventId:event.id,materialCreated:false};
   }

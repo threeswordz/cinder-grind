@@ -234,11 +234,6 @@ export class IdentityAdminService {
           await revokeXpSecurityUsers(tx, context.auth, [id], 'USER_DEACTIVATED', context.correlationId);
         }
 
-        // A newly linked employee may already have a confirmed departure. A no-change write of the open
-        // sessions lets the database cap them at that cutoff, under the Company fence this write holds.
-        if (input.employeeId) {
-          await tx.userSession.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: null } });
-        }
 
         await this.audit.record(
           {

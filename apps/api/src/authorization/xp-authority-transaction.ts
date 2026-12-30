@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { safeHashEquals, sha256Hex } from '../auth/crypto.util';
 import { effectiveSessionExpiry } from '../auth/departure-cutoff';
+import { currentRequest } from '../auth/request-actor';
 import { PrismaService } from '../prisma/prisma.service';
 import { matchesOwnedMasterFixture, ownedMasterCreatePermissions, ownedMasterFixtureAddress, type OwnedMasterCreateTarget, type OwnedMasterFixtureProof } from './owned-master-create-fixture';
 
@@ -115,6 +116,39 @@ async function resolveLive(tx: Prisma.TransactionClient, original: RequestIdenti
   return { effective, expiresAt };
 }
 
+type BindDeadline = (tx: Prisma.TransactionClient, sessionId: string, expiresAt: Date) => Promise<void>;
+
+/** DEC-047: the database itself aborts a transaction that has not committed by the end of the actor's authority.
+ * `expiresAt` was read under the Company fence, which no confirmation or relink can pass while this transaction
+ * holds it. It needs no privilege beyond that read, and a shorter limit already in force is kept. An HTTP request
+ * transaction for this same session binds the cutoff itself; every other caller, including the isolated CHECK
+ * worker, is bound here. */
+async function withinAuthority<T>(run: (bind: BindDeadline) => Promise<T>): Promise<T> {
+  let deadline = Infinity;
+  try {
+    return await run(async (tx, sessionId, expiresAt) => {
+      const request = currentRequest();
+      if (request && !request.exempt && request.actor?.sessionId === sessionId) return;
+      const started = performance.now();
+      const [clock] = await tx.$queryRaw<{ left_ms: string; armed_ms: string; elapsed_ms: string }[]>`
+        SELECT (${expiresAt.getTime()}::bigint - floor(extract(epoch FROM clock_timestamp())*1000))::bigint::text AS left_ms,
+          (SELECT setting FROM pg_settings WHERE name='transaction_timeout') AS armed_ms,
+          floor(extract(epoch FROM clock_timestamp()-transaction_timestamp())*1000)::bigint::text AS elapsed_ms`;
+      const left = Number(clock?.left_ms), armed = Number(clock?.armed_ms);
+      if (!(left >= 1) || !(armed >= 0)) denied();
+      const wanted = Math.max(1, Math.min(left, armed > 0 ? armed - Number(clock!.elapsed_ms) : left, 2_147_483_647));
+      // A running timer is only re-armed after it has been cleared.
+      if (armed > 0) await tx.$queryRaw`SELECT set_config('transaction_timeout', '0', true)`;
+      await tx.$queryRaw`SELECT set_config('transaction_timeout', ${String(wanted)}, true)`;
+      deadline = started + left;
+    });
+  } catch (error) {
+    // At the deadline PostgreSQL ends the transaction or the connection, which surfaces in several shapes.
+    if (performance.now() >= deadline - 5) denied();
+    throw error;
+  }
+}
+
 export type XpAuthorityReadTransaction = Readonly<{
   tx: Prisma.TransactionClient;
   auth: AuthenticatedUserContext;
@@ -135,7 +169,7 @@ export async function withXpAuthorityRead<T>(
   work: (context: XpAuthorityReadTransaction) => Promise<T>,
 ): Promise<T> {
   const original = snapshot(request);
-  return prisma.$transaction(async (tx) => {
+  return withinAuthority(bind => prisma.$transaction(async (tx) => {
     // First application SQL statement; do not perform a pre-fence authority read.
     const rows = await tx.$queryRaw<{ epoch: bigint }[]>`
       SELECT public.xp_authority_epoch_shared(${original.companyId}::uuid) AS epoch
@@ -146,8 +180,9 @@ export async function withXpAuthorityRead<T>(
     // PostgreSQL transaction time is fixed; use wall clock before returning
     // from the callback so a late expiry rolls back DB effects too.
     if (expiresAt.getTime() <= Date.now()) denied();
+    await bind(tx, effective.sessionId, expiresAt);
     return result;
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
 }
 
 // Isolated CHECK executor only: accept credentials, never caller-supplied
@@ -165,7 +200,7 @@ export async function withXpCheckCredentials(
       !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(credential.companyId) ||
       ![credential.sessionToken, credential.csrfToken].every(value =>
         typeof value === 'string' && value.length === 43 && /^[A-Za-z0-9_-]{43}$/.test(value))) denied();
-  await prisma.$transaction(async tx => {
+  await withinAuthority(bind => prisma.$transaction(async tx => {
     const rows = await tx.$queryRaw<{ epoch: bigint }[]>`
       SELECT public.xp_authority_epoch_shared(${credential.companyId}::uuid) AS epoch
     `;
@@ -176,7 +211,8 @@ export async function withXpCheckCredentials(
         .every(permission => effective.permissions.includes(permission))) denied();
     await work({ tx, auth: effective, epoch: rows[0].epoch });
     if (expiresAt.getTime() <= Date.now()) denied();
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    await bind(tx, effective.sessionId, expiresAt);
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
 }
 
 /** A business action that changes session authority. Takes the exclusive Company fence first, which the
@@ -187,12 +223,13 @@ export async function withXpAuthorityWrite<T>(
   work: (context: XpAuthorityReadTransaction) => Promise<T>,
 ): Promise<T> {
   const original = snapshot(request);
-  return withXpCompanyAuthorityWrite(prisma, original.companyId, async (tx, epoch) => {
+  return withinAuthority(bind => withXpCompanyAuthorityWrite(prisma, original.companyId, async (tx, epoch) => {
     const { effective, expiresAt } = await resolveLive(tx, original);
     const result = await work({ tx, auth: effective, epoch });
     if (expiresAt.getTime() <= Date.now()) denied();
+    await bind(tx, effective.sessionId, expiresAt);
     return result;
-  });
+  }));
 }
 
 /** Technical admin writer; do not add a business Employee prerequisite to
@@ -204,13 +241,14 @@ export async function withXpAuthorityAdminWrite<T>(
   work: (context: XpAuthorityReadTransaction) => Promise<T>,
 ): Promise<T> {
   const original = snapshot(request);
-  return withXpCompanyAuthorityWrite(prisma, original.companyId, async (tx, epoch) => {
+  return withinAuthority(bind => withXpCompanyAuthorityWrite(prisma, original.companyId, async (tx, epoch) => {
     const { effective, expiresAt } = await resolveLive(tx, original, false);
     if (!effective.permissions.includes(permission)) denied();
     const result = await work({ tx, auth: effective, epoch });
     if (expiresAt.getTime() <= Date.now()) denied();
+    await bind(tx, effective.sessionId, expiresAt);
     return result;
-  });
+  }));
 }
 
 
@@ -230,7 +268,7 @@ export async function withOwnedMasterCreateAuthority<T>(
   const permissions = Object.values(ownedMasterCreatePermissions);
   if (!address || original.companyId !== pinned.companyId ||
       !permissions.some(permission => original.permissions.includes(permission))) denied();
-  return prisma.$transaction(async tx => {
+  return withinAuthority(bind => prisma.$transaction(async tx => {
     // One first statement: a bad fixture must not acquire a Company fence.
     // Do not take a separate pre-fence Serializable snapshot of business data.
     const rows = await tx.$queryRaw<(OwnedMasterFixtureProof & { epoch: bigint | null })[]>`
@@ -255,8 +293,9 @@ export async function withOwnedMasterCreateAuthority<T>(
     if (!company || company.id !== pinned.companyId) denied();
     const result = await work({ tx, auth: effective, epoch: rows[0].epoch });
     if (expiresAt.getTime() <= Date.now()) denied();
+    await bind(tx, effective.sessionId, expiresAt);
     return result;
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
 }
 
 /** Security-triggered user-wide revocation only. Existing logout/expiry

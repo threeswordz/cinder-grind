@@ -62,6 +62,11 @@ test('F3-2 the confirmed departure cutoff holds for restricted logins and for se
     const departure = (employeeId: string, endsAt: Date) => db.hrDeparture.create({ data: { id: randomUUID(), companyId, employeeId, endsAt, reason: 'Synthetic', makerUserId: maker.user.id } });
     const confirm = (id: string) => departures.step({ auth: confirmerSession.auth }, companyId, id, { step: 'ACCESS', version: 1, lines: [], note: null });
     const stored = async (id: string) => (await db.userSession.findUniqueOrThrow({ where: { id } })).expiresAt;
+    // Every ordinary link now caps the sessions, so a missed cap can only be made with triggers bypassed, as the owner.
+    const linkPastGuards = (userId: string, employeeId: string) => db.$transaction(async tx => {
+      await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
+      await tx.user.update({ where: { id: userId }, data: { employeeId } });
+    });
     const epoch = async () => (await db.$queryRaw<{ epoch: bigint }[]>`SELECT epoch FROM xp_company_authority_epoch WHERE company_id=${companyId}::uuid`)[0]!.epoch;
 
     // A leaver who is signed in: the restricted login can confirm, which shortens the open session under the writer fence.
@@ -114,7 +119,7 @@ test('F3-2 the confirmed departure cutoff holds for restricted logins and for se
     const officerEnds = new Date(Date.now() + 4_000), officerEnding = await departure(officer.employeeId, officerEnds);
     await db.user.update({ where: { id: officer.user.id }, data: { employeeId: null } });
     await confirm(officerEnding.id);
-    await db.user.update({ where: { id: officer.user.id }, data: { employeeId: officer.employeeId } });
+    await linkPastGuards(officer.user.id, officer.employeeId);
     assert.ok(await stored(signed.sessionId) > officerEnds, 'fixture: the stored limit was missed');
     assert.equal((await answer(companyId, officer.user.id, signed.sessionId))!.getTime(), officerEnds.getTime());
     await check();
@@ -135,7 +140,7 @@ test('F3-2 the confirmed departure cutoff holds for restricted logins and for se
     // One login per employee: free the link, confirm, then link the signed-in login, as identity administration can.
     await db.user.update({ where: { id: leaver.user.id }, data: { employeeId: null } });
     await confirm(ending.id);
-    await db.user.update({ where: { id: loose.user.id }, data: { employeeId: leaver.employeeId } });
+    await linkPastGuards(loose.user.id, leaver.employeeId);
     assert.ok(await stored(escaped.sessionId) > endsAt, 'fixture: the stored limit was missed');
     // An unconfirmed departure denies nobody.
     const pending = await person([view]), waiting = await signIn(pending); await departure(pending.employeeId, endsAt);

@@ -17,6 +17,8 @@ WITH
     ('public.xp_authority_epoch_shared(uuid)',true),
     ('public.xp_authority_epoch_advance(uuid)',true),
     ('public.xp_session_effective_expiry(uuid,uuid,uuid)',true),
+    ('public.xp_access_cutoff_bind(uuid,uuid,uuid)',true),
+    ('public.hr_departure_relink_cap()',false),('public.hr_departure_confirm_hold()',false),
     ('public.xp_check_security_invalidate(uuid,uuid,uuid,uuid,public.xp_check_security_scope)',true),
     ('public.xp_check_origin_record(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[])',false),
     ('public.xp_authority_epoch_provision()',false),
@@ -100,6 +102,8 @@ WITH
     UNION ALL SELECT pg_catalog.to_regclass('public.xp_receiving_check_invalidations'), 'xp_check_invalidation_immutable', 'public.xp_check_proof_immutable()'
     UNION ALL SELECT pg_catalog.to_regclass('public.xp_receiving_check_invalidations'), 'xp_check_invalidation_no_truncate', 'public.xp_check_proof_immutable()'
     UNION ALL SELECT pg_catalog.to_regclass('public.audit_logs'), 'xp_security_audit_immutable', 'public.xp_security_audit_immutable()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.users'), 'hr_departure_relink_cap', 'public.hr_departure_relink_cap()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.hr_departures'), 'hr_departure_confirm_hold', 'public.hr_departure_confirm_hold()'
     UNION ALL SELECT oid, 'xp_root_stage_hold', 'public.xp_root_stage_hold()' FROM dormant_root_oids
     UNION ALL SELECT oid, 'xp_root_stage_no_truncate', 'public.xp_root_stage_hold()' FROM dormant_root_oids
     UNION ALL SELECT pg_catalog.to_regclass('public.receiving_deliveries'), 'xp_root_legacy_child_hold', 'public.xp_root_legacy_child_hold()'
@@ -211,6 +215,7 @@ SELECT
     -- UPDATE 16, TRUNCATE 32). The same function with fewer events is drift.
     AND CASE
       WHEN e.name='xp_root_stage_hold' THEN t.tgtype=31 AND t.tgqual IS NULL
+      WHEN e.name IN ('hr_departure_relink_cap','hr_departure_confirm_hold') THEN t.tgtype=17 AND t.tgqual IS NOT NULL
       WHEN e.name='xp_root_stage_no_truncate' THEN t.tgtype=34 AND t.tgqual IS NULL
       WHEN e.name IN ('xp_root_check_final_proof','xp_gr_ledger_final_proof','xp_po_allocation_final_proof')
         THEN t.tgtype=29 AND t.tgqual IS NULL AND t.tgdeferrable AND t.tginitdeferred

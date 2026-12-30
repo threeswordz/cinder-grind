@@ -28,6 +28,7 @@ const restricted=[
  'xp_po_allocation_pin_guard()','xp_po_allocation_final_proof()','xp_po_dispatch_scope_guard()','xp_gr_original_unit_guard()','xp_gr_unit_final_proof()','xp_gr_terminal_hash_guard()','xp_po_operation_guard()','xp_po_attachment_guard()','xp_po_attachment_final_proof()','xp_po_attachment_link_hold()',
  'xp_root_lifecycle_receipt_proof()','xp_root_lifecycle_transition_proof()',
  'xp_session_effective_expiry(uuid,uuid,uuid)',
+ 'xp_access_cutoff_bind(uuid,uuid,uuid)','hr_departure_relink_cap()','hr_departure_confirm_hold()',
 ];
 const pod=(args,input)=>execFileSync('podman',args,{encoding:'utf8',timeout:120000,stdio:['pipe','pipe','pipe'],input});
 let id,port,removed=false,stage='container',rootProbe='';
@@ -124,7 +125,7 @@ const rebuild=(database)=>{
  for(const fn of restricted)sql(database,'REVOKE ALL ON FUNCTION public.'+fn+' FROM PUBLIC;');
  // A restore without privileges returns PUBLIC EXECUTE on the private CHECK helpers.
  for(const fn of ['assert_mac(uuid,text,text)','record_signed(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[],uuid,bigint,bigint,text)'])sql(database,'REVOKE ALL ON FUNCTION xp_check_private.'+fn+' FROM PUBLIC;');
- for(const fn of [...restricted.slice(0,3),'xp_session_effective_expiry(uuid,uuid,uuid)'])sql(database,'GRANT EXECUTE ON FUNCTION public.'+fn+' TO '+runtime+';');
+ for(const fn of [...restricted.slice(0,3),'xp_session_effective_expiry(uuid,uuid,uuid)','xp_access_cutoff_bind(uuid,uuid,uuid)'])sql(database,'GRANT EXECUTE ON FUNCTION public.'+fn+' TO '+runtime+';');
  sql(database,'GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,public.user_roles,public.role_permissions,public.employees,public.projects,public.project_members,public.approval_workflows,public.approval_steps,public.approval_step_roles,public.permissions,public.xp_receiving_check_origins,public.xp_receiving_check_invalidations TO '+runtime+';');
  for(const [table,privilege] of [...sharedOperations,...loginPaymentOperations])sql(database,'GRANT '+privilege+' ON public.'+table+' TO '+runtime+';');
 };
@@ -303,6 +304,17 @@ try{
  sql(primary,'REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION '+helper+' FROM '+runtime+';');check(primary,true);
  sql(primary,'GRANT EXECUTE ON FUNCTION '+helper+' TO PUBLIC;');check(primary,false);
  sql(primary,'REVOKE EXECUTE ON FUNCTION '+helper+' FROM PUBLIC;');check(primary,true);
+ // The departure commit binding: the same three, then each trigger that makes a relink or confirmation wait.
+ const binding='public.xp_access_cutoff_bind(uuid,uuid,uuid)';
+ sql(primary,'REVOKE EXECUTE ON FUNCTION '+binding+' FROM '+runtime+';');check(primary,false);
+ sql(primary,'GRANT EXECUTE ON FUNCTION '+binding+' TO '+runtime+' WITH GRANT OPTION;');check(primary,false);
+ sql(primary,'REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION '+binding+' FROM '+runtime+';');check(primary,true);
+ sql(primary,'GRANT EXECUTE ON FUNCTION '+binding+' TO PUBLIC;');check(primary,false);
+ sql(primary,'REVOKE EXECUTE ON FUNCTION '+binding+' FROM PUBLIC;');check(primary,true);
+ for(const [table,trigger] of [['users','hr_departure_relink_cap'],['hr_departures','hr_departure_confirm_hold']]){
+  sql(primary,'ALTER TABLE public.'+table+' DISABLE TRIGGER '+trigger+';');check(primary,false);
+  sql(primary,'ALTER TABLE public.'+table+' ENABLE TRIGGER '+trigger+';');check(primary,true);
+ }
  sql(primary,'GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid) TO PUBLIC;');check(primary,false);
  sql(primary,'REVOKE EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid) FROM PUBLIC;');
  sql(primary,'ALTER TABLE public.users DISABLE TRIGGER xp_authority_runtime_guard;');check(primary,false);
