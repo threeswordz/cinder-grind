@@ -516,6 +516,94 @@ test('F3-2 the departure cutoff holds at commit, through real HTTP with a restri
       assert.deepEqual(await decided(request.instanceId, request.id), { state: 'APPROVED', step: 1, actions: 2, audits: before.audits + 2 });
     });
 
+    // The number-sequence seeds ran outside any transaction, so a seed could commit after the cutoff (#414 8218890668).
+    const today = new Date().toISOString().slice(0, 10);
+    const short = () => 'SYN-' + randomUUID().slice(0, 18);
+    const vendor = await owner.subcontractor.create({ data: { companyId, subcontractorCode: code('SUB'), subcontractorName: 'Synthetic subcontractor' } });
+    const customer = await owner.customer.create({ data: { companyId, customerCode: code('CUS'), customerName: 'Synthetic customer' } });
+    const currencyCode = (await owner.company.findUniqueOrThrow({ where: { id: companyId } })).baseCurrencyCode;
+    const approvedAgreement = () => owner.subcontractAgreement.create({ data: { companyId, projectId: f.project.id, subcontractorId: vendor.id, agreementNumber: short(), originalValue: '1000', scopeOfWork: 'Synthetic', currencyCode, createdByUserId: maker.userId, approvalState: 'APPROVED', firstApprovedAt: new Date() } });
+    // A claim brought to its state by the same steps the database requires: drafted and submitted, then decided.
+    const claimIn = async (state: 'ASSESSED' | 'WITHDRAWN') => {
+      const agreement = await approvedAgreement(), scope = { companyId, projectId: f.project.id, agreementId: agreement.id };
+      const claim = await owner.subcontractClaim.create({ data: { ...scope, claimNumber: short(), periodStart: new Date(today), periodEnd: new Date(today), currencyCode, createdByUserId: maker.userId } });
+      await owner.subcontractClaim.update({ where: { id: claim.id }, data: { state: 'SUBMITTED', submittedByUserId: maker.userId, submittedAt: new Date() } });
+      if (state === 'WITHDRAWN') await owner.subcontractClaim.update({ where: { id: claim.id }, data: { state, withdrawnByUserId: maker.userId, withdrawnAt: new Date(), withdrawalReason: 'Synthetic' } });
+      else await owner.$transaction(async tx => {
+        await tx.subcontractClaimAssessment.create({ data: { ...scope, claimId: claim.id, assessedAmount: '0', reason: 'Synthetic', assessedByUserId: confirmer.userId, assessedAt: new Date() } });
+        await tx.subcontractClaim.update({ where: { id: claim.id }, data: { state } });
+      });
+      return claim;
+    };
+    // Holds every sequence insert and row lock, so a request stops at its seed.
+    const heldAtSeed = async <T>(send: () => Promise<T>, during: () => Promise<unknown>) => {
+      let release = () => {}, ready = () => {};
+      const hold = new Promise<void>(resolve => { release = resolve; }), taken = new Promise<void>(resolve => { ready = resolve; });
+      const done = blocker.$transaction(async tx => { await tx.$executeRawUnsafe('LOCK TABLE number_sequences IN EXCLUSIVE MODE'); ready(); await hold; }, { timeout: 90_000, maxWait: 10_000 });
+      await taken;
+      let pending: Promise<T> | undefined;
+      try { pending = send(); await waiting('Lock'); await during(); }
+      finally { release(); await done; }
+      return pending!;
+    };
+    type Seed = { name: string; sequence: string; format: string; permissions: string[]; rows: () => Promise<number>; request: () => Promise<{ path: string; body: unknown }> };
+    const seeds: Seed[] = [
+      { name: 'client invoice', sequence: 'CLIENT_INVOICE', format: 'CIYYMM-###', permissions: ['finance.client_invoice.view', 'finance.client_invoice.create'], rows: () => owner.clientInvoice.count({ where: { companyId } }),
+        request: async () => ({ path: '/finance/projects/' + f.project.id + '/client-invoices', body: { customerId: customer.id, invoiceDate: today, createKey: randomUUID(), lines: [{ description: 'Synthetic', amount: '10' }] } }) },
+      { name: 'supplier invoice', sequence: 'SUPPLIER_INVOICE', format: 'SIYYMM-###', permissions: ['finance.supplier_invoice.view', 'finance.supplier_invoice.create'], rows: () => owner.supplierInvoice.count({ where: { companyId } }),
+        request: async () => ({ path: '/finance/projects/' + f.project.id + '/supplier-invoices', body: { supplierId: f.supplier.id, supplierReference: short(), invoiceDate: today, createKey: randomUUID(), lines: [{ description: 'Synthetic', amount: '10' }] } }) },
+      { name: 'payment', sequence: 'PAYMENT', format: 'PAYYYMM-###', permissions: ['finance.payment.view', 'finance.payment.create'], rows: () => owner.payment.count({ where: { companyId } }),
+        request: async () => ({ path: '/finance/projects/' + f.project.id + '/payments', body: { direction: 'OUTBOUND', paymentDate: today, supplierId: f.supplier.id, amount: '10', createKey: randomUUID() } }) },
+      { name: 'subcontract agreement', sequence: 'SUBCONTRACT_AGREEMENT', format: 'SCYYMM-###', permissions: ['subcontracts.agreement.view', 'subcontracts.agreement.create'], rows: () => owner.subcontractAgreement.count({ where: { companyId, createdByUserId: { not: maker.userId } } }),
+        request: async () => ({ path: '/subcontracts/agreements', body: { projectId: f.project.id, subcontractorId: vendor.id, originalValue: '100', scopeOfWork: 'Synthetic scope', currencyCode, retentionRate: '0' } }) },
+      { name: 'certification', sequence: 'SUBCONTRACT_CERTIFICATION', format: 'SCTYYMM-###', permissions: ['subcontracts.certification.view', 'subcontracts.certification.create', 'subcontracts.claim.view'], rows: () => owner.subcontractCertification.count({ where: { companyId } }),
+        request: async () => {
+          return { path: '/subcontracts/claims/' + (await claimIn('ASSESSED')).id + '/certifications', body: { certifiedGross: '0' } };
+        } },
+      { name: 'claim', sequence: 'SUBCONTRACT_CLAIM', format: 'SCLYYMM-###', permissions: ['subcontracts.claim.view', 'subcontracts.claim.create'], rows: () => owner.subcontractClaim.count({ where: { companyId, createdByUserId: { not: maker.userId } } }),
+        request: async () => ({ path: '/subcontracts/agreements/' + (await approvedAgreement()).id + '/claims', body: { periodStart: today, periodEnd: today } }) },
+      { name: 'replacement claim', sequence: 'SUBCONTRACT_CLAIM', format: 'SCLYYMM-###', permissions: ['subcontracts.claim.view', 'subcontracts.claim.create'], rows: () => owner.subcontractClaim.count({ where: { companyId, createdByUserId: { not: maker.userId } } }),
+        request: async () => ({ path: '/subcontracts/claims/' + (await claimIn('WITHDRAWN')).id + '/replacements', body: {} }) },
+      { name: 'variation', sequence: 'SUBCONTRACT_VARIATION', format: 'SVOYYMM-###', permissions: ['subcontracts.variation.view', 'subcontracts.variation.create'], rows: () => owner.subcontractVariation.count({ where: { companyId } }),
+        request: async () => ({ path: '/subcontracts/agreements/' + (await approvedAgreement()).id + '/variations', body: { valueDelta: '5', scopeChange: 'Synthetic change', reason: 'Synthetic reason', createKey: randomUUID() } }) },
+    ];
+    const sequenceRow = (sequenceCode: string) => owner.numberSequence.findUnique({ where: { companyId_sequenceCode: { companyId, sequenceCode } } });
+
+    for (const seed of seeds) await t.test(`the ${seed.name} sequence seed commits only before the cutoff`, async () => {
+      // Still before the cutoff, the same wait at the seed ends in success. The first use of a sequence sends two at once.
+      const found = await sequenceRow(seed.sequence), rows = await seed.rows();
+      assert.equal(found === null, seed.name !== 'replacement claim', 'fixture: only the second claim caller starts with a row');
+      const staying = await actor(seed.permissions); await leaving(staying, 60_000);
+      const requests = found ? [await seed.request()] : [await seed.request(), await seed.request()];
+      const made = await heldAtSeed(() => Promise.all(requests.map(item => call(staying, item.path, item.body))), () => sleep(300));
+      const succeeded = made.filter(item => item.status === 201).length;
+      t.diagnostic(seed.name + ' with ' + (found ? 'a' : 'no') + ' sequence row: ' + made.map(item => item.status).join(','));
+      // Concurrent first use of the agreement upsert already answered 500 to all but one request before this change.
+      assert.equal(succeeded, seed.name === 'subcontract agreement' ? 1 : requests.length, JSON.stringify(made.map(item => item.body)));
+      const seeded = await sequenceRow(seed.sequence);
+      assert.ok(seeded);
+      assert.deepEqual([seeded.entityType, seeded.formatTemplate, seeded.resetRule, seeded.nextValue], [seed.sequence, seed.format, 'MONTHLY', (found?.nextValue ?? 1) + succeeded]);
+      // A later request leaves the row as it is apart from the number it takes.
+      const later = await seed.request(), again = await call(staying, later.path, later.body);
+      assert.equal(again.status, 201, JSON.stringify(again.body));
+      const kept = await sequenceRow(seed.sequence);
+      assert.deepEqual(kept, { ...seeded, nextValue: seeded.nextValue + 1 });
+      assert.equal(await seed.rows(), rows + succeeded + 1);
+
+      // With no row, the cutoff is crossed while the seed waits.
+      await owner.numberSequence.delete({ where: { id: kept!.id } });
+      const refused = await seed.request(), before = await seed.rows();
+      const leaver = await actor(seed.permissions), endsAt = await leaving(leaver, 3_000);
+      const crossed = await heldAtSeed(() => call(leaver, refused.path, refused.body), () => { assert.ok(Date.now() < endsAt.getTime(), 'fixture: started before the cutoff'); return until(endsAt); });
+      // Read what was left, then restore the numbering for the cases that follow, whatever the outcome.
+      const left = await sequenceRow(seed.sequence);
+      await owner.numberSequence.deleteMany({ where: { companyId, sequenceCode: seed.sequence } });
+      await owner.numberSequence.create({ data: kept! });
+      assert.equal(left, null, 'no seed after the cutoff');
+      assert.equal(crossed.status, 401, JSON.stringify(crossed.body));
+      assert.deepEqual([await seed.rows(), await owner.auditLog.count({ where: { companyId, actorUserId: leaver.userId } })], [before, 0]);
+    });
+
     // The isolated CHECK login: identity reads, the fence and the expiry answer. No HR table and no binding function.
     const checkLogin = 'syn_ck_' + tag;
     await owner.$executeRawUnsafe(`CREATE ROLE ${checkLogin} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${secret}'`);
@@ -655,15 +743,17 @@ test('F3-2 no unreviewed write is made outside a transaction', () => {
     }
   }
   assert.deepEqual(found, {
-    // Disclosed: idempotent seeding of a number sequence row, and sign-in rate limiting before any identity.
+    // Disclosed: sign-in rate limiting before any identity.
     'auth/login-rate-limit.service.ts loginRateLimitBucket': 1,
     'auth/login-rate-limit.service.ts raw': 1,
-    'finance/client-invoice.service.ts numberSequence': 1,
-    'finance/finance.service.ts numberSequence': 1,
-    'finance/payment.service.ts numberSequence': 1,
-    'subcontracts/subcontracts-certification.service.ts numberSequence': 1,
-    'subcontracts/subcontracts-claims.service.ts numberSequence': 1,
-    'subcontracts/subcontracts-variation.service.ts numberSequence': 1,
-    'subcontracts/subcontracts.service.ts numberSequence': 1,
   });
+  // The seven number-sequence seeds each run on a bound transaction's own client (#414 8218890668).
+  const read = (file: string) => readFileSync(join(source, file), 'utf8');
+  for (const [file, method] of [['finance/client-invoice', 'createMany'], ['finance/finance', 'createMany'], ['finance/payment', 'createMany'], ['subcontracts/subcontracts-certification', 'createMany'],
+    ['subcontracts/subcontracts-claims', 'createMany'], ['subcontracts/subcontracts-variation', 'createMany'], ['subcontracts/subcontracts', 'upsert']]) {
+    const seeds = [...read(file + '.service.ts').matchAll(/await this\.prisma\.\$transaction\(\(tx\) => tx\.numberSequence\.(\w+)\(/g)].map(match => match[1]);
+    assert.deepEqual(seeds, [method], file);
+  }
+  // Both claim creation and replacement claim use that seed.
+  assert.equal(read('subcontracts/subcontracts-claims.service.ts').match(/await this\.ensureClaimSequence\(context\.auth\.companyId\);/g)?.length, 2);
 });

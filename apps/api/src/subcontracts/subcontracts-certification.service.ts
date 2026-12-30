@@ -913,7 +913,7 @@ export class SubcontractsCertificationService {
   }
 
   private async ensureCertificationSequence(companyId: string) {
-    await this.prisma.numberSequence.createMany({
+    await this.prisma.$transaction((tx) => tx.numberSequence.createMany({
       data: [
         {
           companyId,
@@ -925,7 +925,7 @@ export class SubcontractsCertificationService {
         },
       ],
       skipDuplicates: true,
-    });
+    }));
   }
 
   private async visibleAgreement(

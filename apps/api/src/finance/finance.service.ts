@@ -1428,7 +1428,7 @@ export class FinanceService {
   }
 
   private async ensureInvoiceSequence(companyId: string) {
-    await this.prisma.numberSequence.createMany({
+    await this.prisma.$transaction((tx) => tx.numberSequence.createMany({
       data: [{
         companyId,
         entityType: 'SUPPLIER_INVOICE',
@@ -1438,7 +1438,7 @@ export class FinanceService {
         nextValue: 1,
       }],
       skipDuplicates: true,
-    });
+    }));
   }
 
   private async claimReplay(

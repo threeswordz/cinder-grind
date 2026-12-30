@@ -1882,7 +1882,7 @@ export class PaymentService {
   }
 
   async ensureSequence(companyId: string) {
-    await this.prisma.numberSequence.createMany({
+    await this.prisma.$transaction((tx) => tx.numberSequence.createMany({
       data: [
         {
           companyId,
@@ -1894,7 +1894,7 @@ export class PaymentService {
         },
       ],
       skipDuplicates: true,
-    });
+    }));
   }
 
   private assertDirection(value: string): asserts value is PaymentDirection {

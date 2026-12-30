@@ -680,7 +680,7 @@ export class SubcontractsService {
   }
 
   private async ensureAgreementSequence(companyId: string) {
-    await this.prisma.numberSequence.upsert({
+    await this.prisma.$transaction((tx) => tx.numberSequence.upsert({
       where: {
         companyId_sequenceCode: {
           companyId,
@@ -696,7 +696,7 @@ export class SubcontractsService {
         nextValue: 1,
       },
       update: {},
-    });
+    }));
   }
 
   private agreementInclude() {
