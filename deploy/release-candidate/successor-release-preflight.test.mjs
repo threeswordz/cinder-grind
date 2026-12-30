@@ -1585,7 +1585,7 @@ const successorReviewBlobs = {
   'apps/api/src/procurement/xp-po-create.spec.ts': '13c73fbc6c97ea64ba51ca1cade1cfb2d74b632c',
   'deploy/uat/xp-d01-role-restore-native.mjs': 'bf89b9a9eba128ba80ca982ec6188ee54bb294dd',
   'deploy/uat/xp-disposable-positive-native.sh': '548f5cfc9f9c36677f0b0311552fb4ea1131d229',
-  'deploy/uat/xp-restricted-runtime-fixture.sql': 'adf1c155a633ef1a0e73746984fe6760b4822634',
+  'deploy/uat/xp-restricted-runtime-fixture.sql': '6be187f59d672b20de60f9b5968cab7247a30739',
   'apps/api/prisma/migrations/20261230120000_departure_cutoff_commit_binding/migration.sql': '2ce3b2de7ebe0eb895f58d1cf9a6356ec52ef97c',
   'apps/api/src/auth/auth.guard.ts': 'c3f53133446f3c6e971a676c88eca22f3517bfa8',
   'apps/api/src/auth/departure-cutoff-inflight.integration.spec.ts': '10914d95082d35d939b8ce88e3df193cd9895c36',

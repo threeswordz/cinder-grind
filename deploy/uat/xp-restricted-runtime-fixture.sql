@@ -16,6 +16,7 @@ GRANT SELECT (id, company_id, approval_instance_id, source_approval_instance_id,
   source_id, source_kind, source_posted_at, source_submitted_at, requested_by_user_id)
   ON public.movement_correction_requests TO xp_fixture_runtime;
 GRANT SELECT (document_id, employee_id) ON public.hr_document_attachments TO xp_fixture_runtime;
+GRANT SELECT ON public.hr_departures TO xp_fixture_runtime;
 GRANT SELECT (claim_id, evidence) ON public.subcontract_physical_submissions TO xp_fixture_runtime;
 GRANT SELECT (id, company_id, project_id, supplier_invoice_id, goods_receipt_item_id, purchase_order_line_id)
   ON public.supplier_invoice_items TO xp_fixture_runtime;
