@@ -16,7 +16,7 @@ CREATE ROLE xp_budget_variation_reverser LOGIN PASSWORD :'release_password' NOSU
 CREATE ROLE xp_budget_agreement_canceller LOGIN PASSWORD :'release_password' NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT NOBYPASSRLS NOREPLICATION;
 GRANT CONNECT ON DATABASE :"fixture_database" TO xp_budget_certification_reverser,xp_budget_variation_reverser,xp_budget_agreement_canceller;
 GRANT USAGE ON SCHEMA public TO xp_budget_certification_reverser,xp_budget_variation_reverser,xp_budget_agreement_canceller;
-GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid),public.xp_project_budget_version_read(uuid,uuid),
+GRANT EXECUTE ON FUNCTION public.xp_session_effective_expiry(uuid,uuid,uuid),public.xp_authority_epoch_shared(uuid),public.xp_project_budget_version_read(uuid,uuid),
  public.xp_project_budget_version_advance(uuid,uuid,bigint),public.xp_budget_writer_scope_open(uuid,uuid[])
  TO xp_budget_certification_reverser,xp_budget_variation_reverser,xp_budget_agreement_canceller;
 GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,
