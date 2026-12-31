@@ -37,9 +37,9 @@ test('ACC-01 finance movements reach the ledger only by an agreed rule, a checke
     };
     const E = 'accounting.entry.', P = 'finance.petty_cash.', Y = 'finance.payment.', R = 'finance.reimbursement.', I = 'finance.supplier_invoice.', A = 'finance.advance.', see = [E + 'view', 'projects.access_all'];
     // The clerk and the approver both hold every ledger right, so only the different-person rule separates them.
-    const clerk = await actor('CLERK', [...see, E + 'prepare', E + 'approve', Y + 'view', Y + 'create', Y + 'edit', Y + 'submit', Y + 'cancel', A + 'view', A + 'manage', R + 'view', R + 'pay', I + 'view', I + 'create', I + 'submit']);
-    const boss = await actor('BOSS', [...see, E + 'prepare', E + 'approve', P + 'view', P + 'request', P + 'approve', Y + 'view', Y + 'approve', Y + 'cancel', R + 'view', R + 'approve', I + 'view', I + 'approve']);
-    const site = await actor('SITE', [R + 'view', A + 'view', A + 'request']), manager = await actor('MANAGER', [A + 'view', A + 'confirm', R + 'view', R + 'review']);
+    const clerk = await actor('CLERK', [...see, 'documents.document.view', E + 'prepare', E + 'approve', Y + 'view', Y + 'create', Y + 'edit', Y + 'submit', Y + 'cancel', A + 'view', A + 'manage', R + 'view', R + 'pay', I + 'view', I + 'create', I + 'submit']);
+    const boss = await actor('BOSS', [...see, 'documents.document.view', E + 'prepare', E + 'approve', P + 'view', P + 'request', P + 'approve', Y + 'view', Y + 'approve', Y + 'cancel', R + 'view', R + 'approve', I + 'view', I + 'approve']);
+    const site = await actor('SITE', ['documents.document.view', R + 'view', A + 'view', A + 'request']), manager = await actor('MANAGER', [A + 'view', A + 'confirm', R + 'view', R + 'review']);
     const reader = await actor('READER', see), partial = await actor('PARTIAL', [E + 'view', E + 'prepare']), foreign = await actor('FOREIGN', [...see, E + 'prepare', E + 'approve'], other.id);
     type Actor = typeof clerk;
     const send = async (url: string, who: Actor | null, body: unknown, expected: number | string, headers = {}) => {

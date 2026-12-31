@@ -1400,7 +1400,7 @@ const successorReviewBlobs = {
   'apps/api/src/accounting/ledger-entry-contract.test.mjs': '37614ea65dadcb11a1f28f73673a24ca95c4d2da',
   'apps/api/src/accounting/ledger-entry-contract.ts': '2cc56c7d0b5ff4945f0d1bd2899f46755c383d13',
   'apps/api/src/accounting/ledger-entry.controller.ts': '82635816bd1c4437e32da1a1e21e2c01b8fd7b06',
-  'apps/api/src/accounting/ledger-entry.integration.spec.ts': '30cc7155d579c5f8becff01cc40b6fd9a9724cb1',
+  'apps/api/src/accounting/ledger-entry.integration.spec.ts': '6dc088800f98b4034492dc134a82b300f22c07d0',
   'apps/api/src/accounting/ledger-entry.service.ts': '967fc9921ebfc00a3140e8db314daa959b9944ba',
   'apps/web/src/accounting/LedgerEntryWorkspace.tsx': 'e15867eb8e49b166974c64da6d1e1086a763daa0',
   'apps/web/src/accounting/ledger-entry-policy.ts': '121dc9b30e1ee5771e2e3ac5d95922f48188bb81',
