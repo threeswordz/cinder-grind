@@ -1607,6 +1607,8 @@ const successorReviewBlobs = {
   'apps/api/src/hr/hr-payroll-company-readiness.test.mjs': '009233e5b4d1f906e100063030732d114612ddbc',
   'apps/api/src/hr/hr-payroll-readiness-workflow.test.mjs': '411db0c95a5924a8c782a9c42ab98ce95537552c',
   'apps/api/src/hr/hr-payroll-roster-readiness.test.mjs': 'e9f8ba2783b5a1f921f60818d9d7d2baed2d2d1c',
+  // #414 assignment 8259721736: ACC04 bank fixture uses a persisted live maker session.
+  'deploy/uat/bank-disposable-native.test.mjs': '68cf4a0fdb7b709d37b2fee03723b8cf5a8c7164',
 };
 assert.deepEqual(
   git('diff','--no-renames','--name-only',payrollInvoiceSuccessor,'HEAD','--',...b4Paths).split('\n').filter(Boolean).sort(),
