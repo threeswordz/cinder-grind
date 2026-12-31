@@ -114,20 +114,29 @@ export class SiteChangeService {
       (latest.new_values->'result'->>'status' = 'RETURNED' AND ${this.isPreparer(auth)} AND ${mine})
       OR (latest.new_values->'result'->>'status' = 'PENDING'
         AND latest.new_values->'result'->'waiting' ?| ${stages}::text[] AND NOT ${mine} AND NOT ${decided}))`;
+    // Keep both event lookups correlated to the request's full audit index key.
+    // Generic prepared plans otherwise underestimate the JSON predicates and can
+    // rescan a company's entire event set for every root (and again for every leaf).
+    // OFFSET 0 prevents flattening these lookups; it does not limit their results.
     // Finished requests never reopen, so a request that changes between two pages moves
     // later in this order: it may be seen twice, never missed.
     return tx.$queryRaw<{ id: string; open: number; at: string }[]>`
       SELECT root.entity_id::text AS id, (${open})::int AS open, ${at}::text AS at
       FROM audit_logs root
-      JOIN audit_logs latest ON latest.company_id = root.company_id
-        AND latest.entity_type = root.entity_type AND latest.entity_id = root.entity_id
+      JOIN LATERAL (
+        SELECT event.id, event.company_id, event.entity_type, event.entity_id, event.action, event.occurred_at, event.new_values
+        FROM audit_logs event
+        WHERE event.company_id = root.company_id AND event.entity_type = root.entity_type AND event.entity_id = root.entity_id
+        OFFSET 0
+      ) latest ON TRUE
       WHERE root.company_id = ${auth.companyId}::uuid AND root.entity_type = ${SITE_CHANGE_ENTITY}
         AND root.action = 'SUBMIT' AND root.new_values->>'projectId' = ANY(${projectIds}::text[])
         AND latest.action = ANY(${[...SITE_CHANGE_ACTIONS]}::text[])
         AND NOT EXISTS (
           SELECT 1 FROM audit_logs later
           WHERE later.company_id = latest.company_id AND later.entity_type = latest.entity_type
-            AND later.entity_id = latest.entity_id AND later.new_values->>'previousEventId' = latest.id::text)
+            AND later.entity_id = latest.entity_id AND later.new_values->>'previousEventId' = latest.id::text
+          OFFSET 0)
         ${waitingOnly ? Prisma.sql`AND ${waiting}` : Prisma.empty}
         ${after ? Prisma.sql`AND ((${open})::int, ${at}, root.entity_id) < (${after.open}::int, ${after.at}::bigint, ${after.id}::uuid)` : Prisma.empty}
       ORDER BY ${waitingOnly ? Prisma.sql`latest.occurred_at, latest.id`
