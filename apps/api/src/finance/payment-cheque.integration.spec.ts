@@ -41,7 +41,7 @@ test('ACC06/ACC08 cheque lifecycle over HTTP restores the payable and keeps hist
       return { user, role, auth, issued };
     };
     const pay = 'finance.payment.', view = [pay + 'view', 'finance.cheque.view'];
-    const porn = await actor('PREPARER', [...view, 'finance.cheque.track', 'finance.cheque.sign', pay + 'cancel', pay + 'create', pay + 'edit', pay + 'submit',
+    const porn = await actor('PREPARER', ['documents.document.view', ...view, 'finance.cheque.track', 'finance.cheque.sign', pay + 'cancel', pay + 'create', pay + 'edit', pay + 'submit',
       'finance.supplier_invoice.view', 'finance.supplier_invoice.create', 'finance.supplier_invoice.submit', 'finance.ap.view'], a.id);
     const ben = await actor('SIGNER', [...view, 'finance.cheque.sign'], a.id);
     const nancy = await actor('APPROVER', [pay + 'view', pay + 'approve', pay + 'cancel', 'finance.supplier_invoice.view', 'finance.supplier_invoice.approve', 'finance.ap.view'], a.id);
@@ -115,6 +115,12 @@ test('ACC06/ACC08 cheque lifecycle over HTTP restores the payable and keeps hist
     await call(path + 'deliver', porn, act(cheque.id, 2, { ...delivery, evidence: await proof(p1, 'CHEQUE_COPY') }), 422);
     await call(path + 'deliver', porn, act(cheque.id, 2, { ...delivery, evidence: await proof(draft, 'CHEQUE_COPY', 'DELIVERY_PROOF') }), 422);
     await call(path + 'deliver', porn, act(cheque.id, 2, { ...delivery, date: '2999-01-01', evidence: await proof(p1, 'CHEQUE_COPY', 'DELIVERY_PROOF') }), 422);
+    const mixed = { ...delivery, evidence: await proof(p1, 'CHEQUE_COPY', 'DELIVERY_PROOF') };
+    await assert.rejects(db.documentLink.create({ data: { documentId: mixed.evidence[0]!.documentId, entityType: 'XP_DELIVERY_ROOT', entityId: randomUUID(), linkedByUserId: porn.user.id } }), /XP_ROOT_DOCUMENT_OWNERSHIP_INVALID|XP_PO_ATTACHMENT_INVALID/);
+    const deniedDocView = await db.permission.findUniqueOrThrow({ where: { permissionCode: 'documents.document.view' } });
+    await db.rolePermission.deleteMany({ where: { roleId: porn.role.id, permissionId: deniedDocView.id } });
+    await call(path + 'deliver', porn, act(cheque.id, 2, mixed), 422);
+    await db.rolePermission.create({ data: { roleId: porn.role.id, permissionId: deniedDocView.id } });
     assert.equal((await call(path + 'deliver', porn, act(cheque.id, 2, { ...delivery, evidence: await proof(p1, 'CHEQUE_COPY', 'DELIVERY_PROOF') }))).state, 'DELIVERED');
 
     // A live cheque blocks direct cancellation of its Payment, in both layers.

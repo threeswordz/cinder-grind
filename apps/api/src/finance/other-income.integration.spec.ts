@@ -28,11 +28,11 @@ test('ACC15.1 income outside the contract is approved by someone else, proved, m
       await db.rolePermission.createMany({ data: permissions.map(row => ({ roleId: role.id, permissionId: row.id })) });
       await db.userRole.create({ data: { companyId: company.id, userId: user.id, roleId: role.id } });
       await db.projectMember.create({ data: { projectId, employeeId: employee.id, projectRole: label } });
-      return { user, issued: await sessions.create(user) };
+      return { user, role, issued: await sessions.create(user) };
     };
     const p = 'finance.other_income.', every = [p + 'view', p + 'prepare', p + 'approve', p + 'receive'], bank = 'finance.bank_reconciliation.', entries = 'accounting.entry.';
     const file = ['finance.supplier_invoice.view', 'finance.client_invoice.view', 'finance.payment.view', bank + 'view', 'documents.document.view', 'projects.access_all'];
-    const clerk = await actor('CLERK', every, a.id), boss = await actor('BOSS', every, a.id), viewer = await actor('VIEWER', [p + 'view'], a.id), outsider = await actor('OUTSIDER', every, b.id), stranger = await actor('STRANGER', ['finance.payment.view'], a.id);
+    const clerk = await actor('CLERK', ['documents.document.view', ...every], a.id), boss = await actor('BOSS', ['documents.document.view', ...every], a.id), viewer = await actor('VIEWER', [p + 'view'], a.id), outsider = await actor('OUTSIDER', every, b.id), stranger = await actor('STRANGER', ['finance.payment.view'], a.id);
     const office = await actor('OFFICE', [...file, p + 'view', bank + 'prepare', entries + 'view', entries + 'prepare'], a.id), checker = await actor('CHECKER', [...file, bank + 'check', entries + 'view', entries + 'approve'], a.id);
     type Actor = typeof clerk;
     const send = async (url: string, who: Actor | null, body: unknown, expected: number | string, headers = {}) => {
@@ -57,6 +57,12 @@ test('ACC15.1 income outside the contract is approved by someone else, proved, m
     await call(path, null, first, 401); await call(path, stranger, first, 403); await call(path, viewer, first, 403); await call(path, outsider, first, 403); await call(path, clerk, first, 403, { 'x-csrf-token': 'wrong' });
     await call(path, outsider, undefined, 403); assert.deepEqual((await call('other-income/projects', outsider)).map((row: any) => row.id), [b.id]);
     for (const bad of [{ kind: 'LOAN' }, { evidence: [] }, { evidence: [{ kind: 'AGREEMENT', documentId: await paper(b.id) }] }, { rentalFrom: '2026-01-01' }, { kind: 'RENTAL' }]) await call(path, clerk, { ...first, ...bad }, 422);
+    const mixed = await form();
+    await assert.rejects(db.documentLink.create({ data: { documentId: mixed.evidence[0]!.documentId, entityType: 'XP_DELIVERY_ROOT', entityId: randomUUID(), linkedByUserId: clerk.user.id } }), /XP_ROOT_DOCUMENT_OWNERSHIP_INVALID|XP_PO_ATTACHMENT_INVALID/);
+    const deniedDocView = await db.permission.findUniqueOrThrow({ where: { permissionCode: 'documents.document.view' } });
+    await db.rolePermission.deleteMany({ where: { roleId: clerk.role.id, permissionId: deniedDocView.id } });
+    await call(path, clerk, mixed, 422);
+    await db.rolePermission.create({ data: { roleId: clerk.role.id, permissionId: deniedDocView.id } });
     let one = await call(path, clerk, first);
     assert.equal((await call(path, clerk, first)).id, one.id); await call(path, clerk, { ...first, amount: '1.00' }, 'IDEMPOTENCY_KEY_REUSED');
 
@@ -68,9 +74,14 @@ test('ACC15.1 income outside the contract is approved by someone else, proved, m
     const rivals = await Promise.all([1, 2].map(async () => fetch(base + '/finance/other-income/' + one.id + '/receive', { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'erp_session=' + clerk.issued.sessionToken, 'x-csrf-token': clerk.issued.csrfToken },
       body: JSON.stringify({ requestKey: key(), expectedVersion: one.version, ...await transfer() }) })));
     assert.deepEqual(rivals.map(x => x.status).sort(), [201, 409]);
-    const reload = async (row: any) => (await call(path, viewer)).find((x: any) => x.id === row.id);
+    const reload = async (row: any) => (await call(path, clerk)).find((x: any) => x.id === row.id);
     one = await reload(one); assert.deepEqual([one.state, one.withheldAmount, one.receivedOn.slice(0, 10)], ['RECEIVED', '30', '2026-01-10']);
     const slip = one.events.at(-1).evidence[0].documentId;
+    const redacted = (await call(path, viewer)).find((x: any) => x.id === one.id);
+    assert.equal(redacted.state, one.state);
+    assert.equal(redacted.proofChecksum, null);
+    assert.ok(redacted.events.every((event: any) => event.evidence.length === 0));
+    assert.ok(!JSON.stringify(redacted).includes(slip));
 
     // One paper proves one receipt.
     let two = await approved({ kind: 'RENTAL', amount: '500.00', rentalFrom: '2026-01-01', rentalThrough: '2026-01-31' });

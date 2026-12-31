@@ -6,6 +6,8 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
+import { DocumentsService } from '../documents/documents.service';
+import { openableEvidence, visibleEvidenceEvents } from './finance-evidence-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { chequeInvalid as invalid } from './payment-cheque-contract';
@@ -40,7 +42,7 @@ const present = (row: Row) => {
 @Injectable()
 export class SupplierAdvanceService {
   constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService, private readonly audit: AuditService,
-    private readonly payments: PaymentService) {}
+    private readonly payments: PaymentService, private readonly documents: DocumentsService) {}
 
   private async within<T>(auth: Auth, required: readonly string[], work: (tx: Tx, auth: Auth) => Promise<T>) {
     try {
@@ -56,11 +58,16 @@ export class SupplierAdvanceService {
       throw error;
     }
   }
+  private async visible(tx: Tx, auth: Auth, row: Row) {
+    const events = await visibleEvidenceEvents(this.documents, tx, auth, row.projectId, { entityType: 'PROJECT', entityId: row.projectId }, row.events);
+    return { ...row, events };
+  }
+
   private async find(tx: Tx, auth: Auth, id: string) {
     const row = await tx.supplierAdvance.findFirst({ where: { id, companyId: auth.companyId }, include });
     if (!row) return missing();
     await this.access.assertAccess(auth, row.projectId, tx);
-    return row;
+    return this.visible(tx, auth, row);
   }
   private async replayed(tx: Tx, auth: Auth, requestKey: string, bodyDigest: string) {
     const event = await tx.supplierAdvanceEvent.findUnique({ where: { companyId_actorUserId_requestKey: { companyId: auth.companyId, actorUserId: auth.userId, requestKey } } });
@@ -84,7 +91,7 @@ export class SupplierAdvanceService {
           paymentAllocations: { where: { payment: { state: { in: ['DRAFT', 'SUBMITTED', 'APPROVED'] } } }, select: { allocatedAmount: true } } },
         orderBy: [{ invoiceDate: 'asc' }, { id: 'asc' }], take: 1000 }) : [];
       const canRequest = live.permissions.includes(request);
-      return { advances: rows.map(present),
+      return { advances: await Promise.all(rows.map(async row => present(await this.visible(tx, live, row)))),
         bills: bills.map(({ paymentAllocations, ...bill }) => ({ ...bill, availableAmount: paymentAllocations.reduce((left, item) => left.minus(item.allocatedAmount), bill.totalAmount) }))
           .filter(bill => bill.availableAmount.gt(0)),
         suppliers: canRequest ? await tx.supplier.findMany({ where: { companyId: live.companyId, isActive: true }, select: { id: true, supplierCode: true, supplierName: true }, orderBy: { supplierCode: 'asc' } }) : [],
@@ -118,7 +125,6 @@ export class SupplierAdvanceService {
   async command(context: Context, id: string, action: AdvanceAction, input: AdvanceCommand) {
     const permission = advanceActions[action], bodyDigest = digest([action, id, input]);
     const required = [...(permission ? [permission] : []), ...(action === 'PAY' ? ['finance.payment.view', 'finance.payment.create'] : [])];
-    if (action === 'PAY') await this.payments.ensureSequence(context.auth.companyId);
     return this.within(context.auth, required, async (tx, auth) => {
       const prior = await this.replayed(tx, auth, input.requestKey, bodyDigest);
       if (prior) return prior;
@@ -185,6 +191,8 @@ export class SupplierAdvanceService {
   }
   private async evidence(tx: Tx, auth: Auth, projectId: string, rows: readonly AdvanceEvidence[]): Promise<Prisma.InputJsonArray> {
     const ids = [...new Set(rows.map(row => row.documentId))];
+    const visible = await openableEvidence(this.documents, tx, auth, projectId, { entityType: 'PROJECT', entityId: projectId }, ids);
+    if (visible.size !== ids.length) invalid('evidence', 'Every document must be active, accessible and belong to this project.');
     const files = await tx.document.findMany({ where: { id: { in: ids }, companyId: auth.companyId, isActive: true, links: { some: { entityType: 'PROJECT', entityId: projectId } } },
       select: { id: true, fileName: true, checksum: true } });
     if (files.length !== ids.length) invalid('evidence', 'Every document must be active and belong to this project.');

@@ -6,6 +6,8 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
+import { DocumentsService } from '../documents/documents.service';
+import { openableEvidence, visibleEvidenceEvents } from './finance-evidence-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { chequeActions, chequeInvalid, type ChequeAction, type ChequeCommand, type ChequePrepare } from './payment-cheque-contract';
@@ -30,7 +32,7 @@ const missing = (): never => { throw new NotFoundException({ code: 'PAYMENT_CHEQ
 @Injectable()
 export class PaymentChequeService {
   constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService,
-    private readonly audit: AuditService, private readonly payments: PaymentService) {}
+    private readonly audit: AuditService, private readonly payments: PaymentService, private readonly documents: DocumentsService) {}
 
   private async within<T>(auth: AuthenticatedUserContext, required: readonly string[], work: (tx: Tx, auth: AuthenticatedUserContext) => Promise<T>) {
     try {
@@ -52,11 +54,16 @@ export class PaymentChequeService {
   private async lock(tx: Tx, auth: AuthenticatedUserContext, paymentId: string) {
     await tx.$queryRaw`SELECT id FROM payments WHERE id=${paymentId}::uuid AND company_id=${auth.companyId}::uuid FOR UPDATE`;
   }
+  private async visible(tx: Tx, auth: AuthenticatedUserContext, row: Prisma.PaymentChequeGetPayload<{ include: typeof include }>) {
+    const events = await visibleEvidenceEvents(this.documents, tx, auth, row.projectId, { entityType: 'PAYMENT', entityId: row.paymentId }, row.events);
+    return { ...row, events };
+  }
+
   private async find(tx: Tx, auth: AuthenticatedUserContext, id: string) {
     const row = await tx.paymentCheque.findFirst({ where: { id, companyId: auth.companyId }, include });
     if (!row) return missing();
     await this.access.assertAccess(auth, row.projectId, tx);
-    return row;
+    return this.visible(tx, auth, row);
   }
   // Exact retries return the current record; a reused key with other content is refused.
   private async replayed(tx: Tx, auth: AuthenticatedUserContext, requestKey: string, bodyDigest: string) {
@@ -72,7 +79,7 @@ export class PaymentChequeService {
       await this.access.assertAccess(live, projectId, tx);
       const rows = await tx.paymentCheque.findMany({ where: { companyId: live.companyId, projectId, ...(after ? { id: { gt: after } } : {}) },
         include, orderBy: { id: 'asc' }, take: 101 });
-      return { items: rows.slice(0, 100), nextCursor: rows.length > 100 ? rows[99]!.id : null };
+      return { items: await Promise.all(rows.slice(0, 100).map(row => this.visible(tx, live, row))), nextCursor: rows.length > 100 ? rows[99]!.id : null };
     });
   }
   async forPayment(auth: AuthenticatedUserContext, paymentId: string) {
@@ -82,7 +89,7 @@ export class PaymentChequeService {
       if (!payment) return missing();
       await this.access.assertAccess(live, payment.projectId, tx);
       const scope = { companyId: live.companyId, projectId: payment.projectId };
-      return { cheques: await tx.paymentCheque.findMany({ where: { ...scope, paymentId }, include, orderBy: { createdAt: 'desc' } }),
+      return { cheques: await Promise.all((await tx.paymentCheque.findMany({ where: { ...scope, paymentId }, include, orderBy: { createdAt: 'desc' } })).map(row => this.visible(tx, live, row))),
         // Failed cheques to the same payee that a new cheque may replace.
         reissuable: await tx.paymentCheque.findMany({ where: { ...scope, paymentId: { not: paymentId }, state: { in: ['RETURNED', 'CANCELLED'] },
           replacedBy: { none: {} }, payment: { supplierId: payment.supplierId, subcontractorId: payment.subcontractorId } },
@@ -142,7 +149,7 @@ export class PaymentChequeService {
       }
       // Clearance, return and cancellation record what already happened, so a hold does not stop them.
       if (action === 'SIGN' || action === 'DELIVER') await this.payments.assertNoInvoiceHeld(tx, auth.companyId, current.paymentId);
-      const evidence = await this.evidence(tx, auth, current.paymentId, input);
+      const evidence = await this.evidence(tx, auth, current.projectId, current.paymentId, input);
       const row = await tx.paymentCheque.update({ where: { id }, data: { state: rule.to, version: { increment: 1 },
         ...(action === 'DELIVER' ? { recipientName: input.recipientName, deliveredOn: input.date } : {}),
         ...(action === 'CLEAR' ? { clearedOn: input.date } : {}), ...(failed ? { closeReason: input.reason } : {}) } });
@@ -154,8 +161,10 @@ export class PaymentChequeService {
     });
   }
 
-  private async evidence(tx: Tx, auth: AuthenticatedUserContext, paymentId: string, input: ChequeCommand) {
+  private async evidence(tx: Tx, auth: AuthenticatedUserContext, projectId: string, paymentId: string, input: ChequeCommand) {
     const ids = [...new Set(input.evidence.map(row => row.documentId))];
+    const visible = await openableEvidence(this.documents, tx, auth, projectId, { entityType: 'PAYMENT', entityId: paymentId }, ids);
+    if (visible.size !== ids.length) chequeInvalid('evidence', 'Every document must be active, accessible and attached to this payment.');
     const documents = ids.length ? await tx.document.findMany({ where: { id: { in: ids }, companyId: auth.companyId, isActive: true,
       links: { some: { entityType: 'PAYMENT', entityId: paymentId } } }, select: { id: true, fileName: true, checksum: true } }) : [];
     if (documents.length !== ids.length) chequeInvalid('evidence', 'Every document must be active and attached to this payment.');

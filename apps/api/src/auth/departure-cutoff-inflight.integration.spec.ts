@@ -591,6 +591,36 @@ test('F3-2 the departure cutoff holds at commit, through real HTTP with a restri
       assert.deepEqual(await written(), [null, 0, 0, 0]);
     });
 
+    await t.test('IR-599-01 refused direct and indirect payment commands cannot create a seed or other rows', async () => {
+      const direct = await actor(['finance.payment.view', 'finance.payment.create']);
+      const advance = await actor(['finance.advance.view', 'finance.advance.manage', 'finance.payment.view', 'finance.payment.create']);
+      const plan = await actor(['finance.payment_plan.view', 'finance.payment_plan.manage', 'finance.payment.view', 'finance.payment.create']);
+      const advanceViewer = await actor(['finance.advance.view']);
+      const planViewer = await actor(['finance.payment_plan.view']);
+      const advanceNoPay = await actor(['finance.advance.view', 'finance.advance.manage']);
+      const planNoPay = await actor(['finance.payment_plan.view', 'finance.payment_plan.manage']);
+      const actors = [direct, advance, plan, advanceViewer, planViewer, advanceNoPay, planNoPay];
+      const snapshot = async () => [await sequenceRow('PAYMENT'), await owner.payment.count({ where: { companyId } }),
+        await owner.supplierAdvanceEvent.count({ where: { companyId } }), await owner.paymentPlanEvent.count({ where: { companyId } }),
+        await owner.supplierPaymentAllocation.count({ where: { payment: { companyId } } }),
+        await owner.auditLog.count({ where: { actorUserId: { in: actors.map(a => a.userId) } } })];
+      const before = await snapshot(); assert.equal(before[0], null);
+      const directInput = { direction: 'OUTBOUND', paymentDate: today, supplierId: randomUUID(), amount: '10', createKey: randomUUID() };
+      assert.equal((await call(direct, '/finance/projects/' + f.project.id + '/payments', directInput)).status, 422);
+      assert.deepEqual(await snapshot(), before);
+      const common = { requestKey: randomUUID(), expectedVersion: 1, date: today, paymentMethod: 'Cash' };
+      const advancePath = '/finance/advances/' + randomUUID() + '/pay';
+      const planPath = '/finance/payment-plans/' + randomUUID() + '/pay';
+      for (const [who, path, body, status] of [
+        [advanceViewer, advancePath, common, 403], [advanceNoPay, advancePath, common, 403], [advance, advancePath, common, 404],
+        [planViewer, planPath, { ...common, instalmentId: randomUUID() }, 403], [planNoPay, planPath, { ...common, instalmentId: randomUUID() }, 403],
+        [plan, planPath, { ...common, instalmentId: randomUUID() }, 404],
+      ] as const) {
+        const result = await call(who, path, body); assert.equal(result.status, status, JSON.stringify(result.body));
+        assert.deepEqual(await snapshot(), before);
+      }
+    });
+
     for (const seed of seeds) await t.test(`the ${seed.name} sequence seed commits only before the cutoff`, async () => {
       // Still before the cutoff, the same wait at the seed ends in success. The first use of a sequence sends two at once.
       const found = await sequenceRow(seed.sequence), rows = await seed.rows();
@@ -627,6 +657,71 @@ test('F3-2 the departure cutoff holds at commit, through real HTTP with a restri
       assert.equal(left, null, 'no seed after the cutoff');
       assert.equal(crossed.status, 401, JSON.stringify(crossed.body));
       assert.deepEqual([await seed.rows(), await owner.auditLog.count({ where: { companyId, actorUserId: leaver.userId } })], [before, 0]);
+    });
+
+    await t.test('IR-599-01 real advance and plan targets deny before first-use seed and roll back across cutoff', async () => {
+      const advanceRights = ['finance.advance.view', 'finance.advance.manage', 'finance.payment.view', 'finance.payment.create'];
+      const planRights = ['finance.payment_plan.view', 'finance.payment_plan.manage', 'finance.payment.view', 'finance.payment.create'];
+      const advanceMaker = await actor(['finance.advance.view', 'finance.advance.request', 'documents.document.view']);
+      const advanceConfirmer = await actor(['finance.advance.view', 'finance.advance.confirm']);
+      const advancePayer = await actor(advanceRights), advanceOutsider = await actor(advanceRights, undefined, false);
+      const planMaker = await actor(['finance.payment_plan.view', 'finance.payment_plan.manage', 'finance.supplier_invoice.view', 'finance.supplier_invoice.create', 'finance.supplier_invoice.submit', 'documents.document.view']);
+      const planConfirmer = await actor(['finance.payment_plan.view', 'finance.payment_plan.confirm']);
+      const planApprover = await actor(['finance.payment_plan.view', 'finance.payment_plan.approve', 'finance.supplier_invoice.view', 'finance.supplier_invoice.approve']);
+      const planPayer = await actor(planRights), planOutsider = await actor(planRights, undefined, false);
+      const evidence = async (who: Actor, kinds: string[]) => Promise.all(kinds.map(async kind => ({ kind,
+        documentId: (await owner.document.create({ data: { companyId, documentTypeId: f.documentType.id, fileName: 'Synthetic.pdf',
+          storageProvider: 'LOCAL', storageKey: randomUUID(), mimeType: 'application/pdf', fileSizeBytes: 1,
+          checksum: randomUUID().replaceAll('-', '').repeat(2), uploadedByUserId: who.userId,
+          links: { create: { entityType: 'PROJECT', entityId: f.project.id, linkedByUserId: who.userId } } } })).id })));
+      const startAdvance = await ok(advanceMaker, '/finance/projects/' + f.project.id + '/advances', {
+        requestKey: randomUUID(), supplierId: f.supplier.id, amount: '10.00', reason: 'Synthetic', recovery: 'FIRST_BILL', recoveryTerms: 'First bill',
+        evidence: await evidence(advanceMaker, ['QUOTATION', 'DEPOSIT_REQUEST', 'AGREEMENT']) });
+      const roleId = (await owner.userRole.findFirstOrThrow({ where: { userId: planApprover.userId } })).roleId;
+      const workflow = await owner.approvalWorkflow.create({ data: { companyId, workflowCode: code('PLAN'), workflowName: 'Synthetic plan bill', entityType: 'SUPPLIER_INVOICE',
+        steps: { create: { stepNo: 1, stepName: 'Synthetic approver', requiredApprovals: 1, stepRoles: { create: { roleId } } } } } });
+      const bill = await ok(planMaker, '/finance/projects/' + f.project.id + '/supplier-invoices', {
+        supplierId: f.supplier.id, supplierReference: short(), invoiceDate: today, createKey: randomUUID(), lines: [{ description: 'Synthetic', amount: '20.00' }] });
+      const submitted = await ok(planMaker, '/finance/supplier-invoices/' + bill.id + '/submit', { workflowCode: workflow.workflowCode, actionKey: randomUUID(), reviewPin: bill.reviewPin });
+      await ok(planApprover, '/finance/supplier-invoices/' + bill.id + '/approve', { actionKey: randomUUID(), comment: 'Synthetic', reviewPin: submitted.reviewPin });
+      const startPlan = await ok(planMaker, '/finance/projects/' + f.project.id + '/payment-plans', {
+        requestKey: randomUUID(), supplierInvoiceId: bill.id, conditions: 'Synthetic', instalments: [{ amount: '10.00', dueDate: '2027-01-15' }, { amount: '10.00', dueDate: '2027-02-15' }],
+        evidence: await evidence(planMaker, ['CONTRACT', 'CREDITOR_CONFIRMATION']) });
+      const advancePath = '/finance/advances/' + startAdvance.id + '/', planPath = '/finance/payment-plans/' + startPlan.id + '/';
+      const payBody = (expectedVersion: number, instalmentId?: string) => ({ requestKey: randomUUID(), expectedVersion, date: '2026-11-15', paymentMethod: 'Cash', ...(instalmentId ? { instalmentId } : {}) });
+      const kept = await sequenceRow('PAYMENT'); assert.ok(kept);
+      await owner.numberSequence.delete({ where: { id: kept.id } });
+      const snapshot = async () => [await sequenceRow('PAYMENT'), await owner.payment.count({ where: { companyId } }),
+        await owner.supplierPaymentAllocation.count({ where: { payment: { companyId } } }), await owner.supplierAdvance.findUniqueOrThrow({ where: { id: startAdvance.id } }),
+        await owner.paymentPlan.findUniqueOrThrow({ where: { id: startPlan.id }, include: { instalments: true } }),
+        await owner.supplierAdvanceEvent.count({ where: { advanceId: startAdvance.id } }), await owner.paymentPlanEvent.count({ where: { planId: startPlan.id } }),
+        await owner.auditLog.count({ where: { companyId, entityType: { in: ['PAYMENT', 'SUPPLIER_ADVANCE', 'PAYMENT_PLAN'] } } })];
+      const refused = async (who: Actor, path: string, body: unknown, status: number) => {
+        const before = await snapshot(); assert.equal(before[0], null);
+        const reply = await call(who, path, body); assert.equal(reply.status, status, JSON.stringify(reply.body)); assert.deepEqual(await snapshot(), before);
+      };
+      try {
+        await refused(advancePayer, advancePath + 'pay', payBody(startAdvance.version), 409);
+        await refused(planPayer, planPath + 'pay', payBody(startPlan.version, startPlan.instalments[0].id), 409);
+        await refused(advanceOutsider, advancePath + 'pay', payBody(startAdvance.version), 403);
+        await refused(planOutsider, planPath + 'pay', payBody(startPlan.version, startPlan.instalments[0].id), 403);
+        const advanceReady = await ok(advanceConfirmer, advancePath + 'confirm', { requestKey: randomUUID(), expectedVersion: startAdvance.version });
+        const planConfirmed = await ok(planConfirmer, planPath + 'confirm', { requestKey: randomUUID(), expectedVersion: startPlan.version });
+        const planRecorded = await ok(planMaker, planPath + 'record', { requestKey: randomUUID(), expectedVersion: planConfirmed.version });
+        const planReady = await ok(planApprover, planPath + 'approve', { requestKey: randomUUID(), expectedVersion: planRecorded.version });
+        await refused(advancePayer, advancePath + 'pay', payBody(startAdvance.version), 409);
+        await refused(planPayer, planPath + 'pay', payBody(startPlan.version, planReady.instalments[0].id), 409);
+        await refused(planPayer, planPath + 'pay', payBody(planReady.version, randomUUID()), 422);
+        for (const [rights, path, input] of [[advanceRights, advancePath + 'pay', payBody(advanceReady.version)],
+          [planRights, planPath + 'pay', payBody(planReady.version, planReady.instalments[0].id)]] as const) {
+          const leaver = await actor(rights), before = await snapshot(), endsAt = await leaving(leaver, 3_000);
+          const result = await heldAtSeed(() => call(leaver, path, input), () => { assert.ok(Date.now() < endsAt.getTime()); return until(endsAt); });
+          assert.equal(result.status, 401, JSON.stringify(result.body)); assert.deepEqual(await snapshot(), before);
+        }
+      } finally {
+        await owner.numberSequence.deleteMany({ where: { companyId, sequenceCode: 'PAYMENT' } });
+        await owner.numberSequence.create({ data: kept });
+      }
     });
 
     // The isolated CHECK login: identity reads, the fence and the expiry answer. No HR table and no binding function.
@@ -774,10 +869,20 @@ test('F3-2 no unreviewed write is made outside a transaction', () => {
   });
   // The seven number-sequence seeds each run on a bound transaction's own client (#414 8218890668).
   const read = (file: string) => readFileSync(join(source, file), 'utf8');
-  for (const [file, method] of [['finance/client-invoice', 'createMany'], ['finance/finance', 'createMany'], ['finance/payment', 'createMany'], ['subcontracts/subcontracts-certification', 'createMany'],
+  for (const [file, method] of [['finance/client-invoice', 'createMany'], ['finance/finance', 'createMany'], ['subcontracts/subcontracts-certification', 'createMany'],
     ['subcontracts/subcontracts-claims', 'createMany'], ['subcontracts/subcontracts-variation', 'createMany'], ['subcontracts/subcontracts', 'createMany']]) {
     const seeds = [...read(file + '.service.ts').matchAll(/await this\.prisma\.\$transaction\(\(tx\) => tx\.numberSequence\.(\w+)\(/g)].map(match => match[1]);
     assert.deepEqual(seeds, [method], file);
+  }
+  // All three payment callers use one seed on createWithin's already-authorized transaction, never a separately committed seed.
+  const payment = read('finance/payment.service.ts');
+  assert.equal(payment.match(/await this\.ensureSequence\(tx, context\.auth\.companyId\);/g)?.length, 1);
+  assert.match(payment, /private async ensureSequence\(tx: Prisma.TransactionClient, companyId: string\) \{\s*await tx.numberSequence.createMany\(/);
+  assert.doesNotMatch(payment, /this\.prisma\.\$transaction\(\(tx\) => tx\.numberSequence/);
+  for (const name of ['supplier-advance', 'payment-plan']) {
+    const service = read('finance/' + name + '.service.ts');
+    assert.doesNotMatch(service, /ensureSequence\(/);
+    assert.equal(service.match(/this\.payments\.createWithin\(tx, ctx,/g)?.length, 1);
   }
   // Both claim creation and replacement claim use that seed.
   assert.equal(read('subcontracts/subcontracts-claims.service.ts').match(/await this\.ensureClaimSequence\(context\.auth\.companyId\);/g)?.length, 2);

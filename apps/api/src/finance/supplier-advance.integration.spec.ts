@@ -41,12 +41,12 @@ test('ACC10 supplier deposits are confirmed, paid, deducted and refunded without
       return { user, role, auth, issued };
     };
     const pay = 'finance.payment.', view = [pay + 'view', 'finance.advance.view'];
-    const porn = await actor('PREPARER', [...view, 'finance.advance.manage', pay + 'cancel', pay + 'create', pay + 'edit', pay + 'submit',
+    const porn = await actor('PREPARER', ['documents.document.view', ...view, 'finance.advance.manage', pay + 'cancel', pay + 'create', pay + 'edit', pay + 'submit',
       'finance.supplier_invoice.view', 'finance.supplier_invoice.create', 'finance.supplier_invoice.submit', 'finance.ap.view'], a.id);
-    const ben = await actor('SIGNER', [...view, 'finance.advance.request', 'finance.advance.confirm'], a.id);
+    const ben = await actor('SIGNER', ['documents.document.view', ...view, 'finance.advance.request', 'finance.advance.confirm'], a.id);
     const nancy = await actor('APPROVER', [pay + 'view', pay + 'approve', pay + 'reject', pay + 'cancel', 'finance.supplier_invoice.view', 'finance.supplier_invoice.approve', 'finance.ap.view'], a.id);
     const outsider = await actor('OUTSIDER', [...view, 'finance.advance.manage', 'finance.advance.request'], b.id);
-    const jai = await actor('BUYER', ['finance.advance.view', 'finance.advance.request'], a.id);
+    const jai = await actor('BUYER', ['documents.document.view', 'finance.advance.view', 'finance.advance.request'], a.id);
     type Actor = typeof ben;
     const call = async (path: string, who: Actor | null, body?: unknown, status = body === undefined ? 200 : 201, headers = {}) => {
       const response = await fetch(base + '/finance/' + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json',
@@ -103,6 +103,10 @@ test('ACC10 supplier deposits are confirmed, paid, deducted and refunded without
     await call(path, jai, { ...first, evidence: await proof('DEPOSIT_REQUEST') }, 422);
     await call(path, jai, { ...first, evidence: await Promise.all(all.map(async kind => ({ kind, documentId: await file(b.id) }))) }, 422);
     await call(path, jai, { ...first, purchaseOrderId: randomUUID(), evidence: await proof('DEPOSIT_REQUEST') }, 422);
+    const mixed = await ask('20.00');
+    await assert.rejects(db.documentLink.create({ data: { documentId: mixed.evidence[0]!.documentId, entityType: 'HR_PRIVATE', entityId: randomUUID(), linkedByUserId: jai.user.id } }), /Unsupported Document Link entity type/);
+    await db.documentLink.create({ data: { documentId: mixed.evidence[0]!.documentId, entityType: 'SUPPLIER_INVOICE', entityId: await bill('1.00'), linkedByUserId: jai.user.id } });
+    await call(path, jai, mixed, 422);
     let one = await call(path, jai, first) as Deposit;
     assert.equal((await call(path, jai, first)).id, one.id);
     await call(path, jai, { ...first, amount: '21.00' }, 409);

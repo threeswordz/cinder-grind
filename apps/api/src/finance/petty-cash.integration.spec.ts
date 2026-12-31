@@ -33,13 +33,14 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
       await db.rolePermission.createMany({ data: permissions.map(row => ({ roleId: role.id, permissionId: row.id })) });
       await db.userRole.create({ data: { companyId: company.id, userId: user.id, roleId: role.id } });
       for (const projectId of projects) await db.projectMember.create({ data: { projectId, employeeId: employee.id, projectRole: label } });
-      return { user, issued: await sessions.create(user) };
+      return { user, role, issued: await sessions.create(user) };
     };
-    const store = await actor('STORE', [p + 'view', p + 'request', 'finance.reimbursement.view'], [a.id]);
-    const otherStore = await actor('OTHERSTORE', [p + 'view', p + 'request'], [b.id]);
-    const manager = await actor('MANAGER', [p + 'view', p + 'request', p + 'review'], [a.id, b.id]);
+    const store = await actor('STORE', ['documents.document.view', p + 'view', p + 'request', 'finance.reimbursement.view'], [a.id]);
+    const storeNoDocuments = await actor('STORE_NO_DOCUMENTS', [p + 'view', p + 'request'], [a.id]);
+    const otherStore = await actor('OTHERSTORE', ['documents.document.view', p + 'view', p + 'request'], [b.id]);
+    const manager = await actor('MANAGER', ['documents.document.view', p + 'view', p + 'request', p + 'review'], [a.id, b.id]);
     const nancy = await actor('APPROVER', [p + 'view', p + 'request', p + 'approve', 'documents.document.upload', 'documents.document.view'], [a.id, b.id]);
-    const deputy = await actor('REVIEWAPPROVE', [p + 'view', p + 'review', p + 'approve'], [a.id]);
+    const deputy = await actor('REVIEWAPPROVE', ['documents.document.view', p + 'view', p + 'review', p + 'approve'], [a.id]);
     const porn = await actor('ACCOUNTS', [p + 'view', p + 'view_central'], [a.id]);
     type Actor = typeof store;
     const raw = (path: string, who: Actor, body?: unknown) => fetch(base + '/finance/petty-cash/' + path, { method: body === undefined ? 'GET' : 'POST',
@@ -149,6 +150,14 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     await act(c1, 'pay', store, await paid('25.00', b.id), 422);
     await act(c1, 'pay', store, { ...await paid('25.00'), date: '2026-01-01' }, 422);
     await act(c1, 'pay', store, { ...await paid('25.00'), receiptMissingReason: 'No receipt' }, 422);
+    const mixed = await paid('25.00');
+    await assert.rejects(db.documentLink.create({ data: { documentId: mixed.evidence[0]!.documentId, entityType: 'HR_PRIVATE', entityId: randomUUID(), linkedByUserId: store.user.id } }), /Unsupported Document Link entity type/);
+    const beforeMixed = await detail(fund, store);
+    const deniedDocView = await db.permission.findUniqueOrThrow({ where: { permissionCode: 'documents.document.view' } });
+    await db.rolePermission.deleteMany({ where: { roleId: store.role.id, permissionId: deniedDocView.id } });
+    await act(c1, 'pay', store, mixed, 422);
+    await db.rolePermission.create({ data: { roleId: store.role.id, permissionId: deniedDocView.id } });
+    assert.equal((await detail(fund, store)).balance, beforeMixed.balance);
     const firstPaid = await paid('25.00');
     c1 = await act(c1, 'pay', store, firstPaid);
     assert.deepEqual([c1.state, Number(c1.settledAmount), Number((await detail(fund, store)).balance)], ['PAID', 25, 75]);
@@ -240,7 +249,8 @@ test('Petty cash funds, claims and top-ups over HTTP keep the balance, limit and
     const download = (who: Actor, request: { id: string }, id: string) => raw('requests/' + request.id + '/files/' + id + '/download', who);
     const bytes = await download(nancy, office, receipt);
     assert.deepEqual([bytes.status, await bytes.text()], [200, 'synthetic receipt']);
-    assert.equal((await download(store, office, receipt)).status, 403);
+    assert.equal((await download(storeNoDocuments, office, receipt)).status, 403);
+    assert.equal((await download(store, office, receipt)).status, 404);
     assert.equal((await download(nancy, own, receipt)).status, 404);
     assert.equal(await db.documentLink.count({ where: { documentId: receipt } }), 0);
     await assert.rejects(db.pettyCashFile.delete({ where: { documentId: receipt } }), /PETTY_CASH_HISTORY_IMMUTABLE/);

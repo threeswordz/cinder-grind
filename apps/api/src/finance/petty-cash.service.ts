@@ -9,6 +9,8 @@ import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { DocumentPolicyService, type UploadedDocumentFile } from '../documents/document-policy.service';
 import { DocumentStorage } from '../documents/document-storage';
 import { checksumUploadedDocumentFile, cleanupUploadedDocumentFile } from '../documents/document-upload-storage';
+import { DocumentsService } from '../documents/documents.service';
+import { openableEvidence, visibleEvidenceEvents, evidenceIds, redactEvidenceEvents } from './finance-evidence-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { chequeInvalid as invalid, chequeToday } from './payment-cheque-contract';
@@ -43,7 +45,7 @@ const has = (auth: Auth, permission: string) => auth.permissions.includes(permis
 @Injectable()
 export class PettyCashService {
   constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService, private readonly audit: AuditService,
-    private readonly storage: DocumentStorage, private readonly policy: DocumentPolicyService) {}
+    private readonly storage: DocumentStorage, private readonly policy: DocumentPolicyService, private readonly documents: DocumentsService) {}
 
   private async within<T>(auth: Auth, required: readonly string[], work: (tx: Tx, auth: Auth) => Promise<T>) {
     try {
@@ -80,6 +82,23 @@ export class PettyCashService {
     if (event.bodyDigest !== bodyDigest) return conflict('IDEMPOTENCY_KEY_REUSED', 'This request key was already used for a different petty cash action.');
     return event;
   }
+  private async privateEvidence(tx: Tx, auth: Auth, requestId: string, ids: readonly string[]) {
+    if (!ids.length) return new Set<string>();
+    // No new generic grant: the callers have already checked the fund and claim.
+    // A mixed-link document is not a private claim receipt.
+    const rows = await tx.document.findMany({ where: { id: { in: [...new Set(ids)] }, companyId: auth.companyId,
+      links: { none: {} }, pettyCashFile: { is: { requestId, companyId: auth.companyId } } }, select: { id: true } });
+    return new Set(rows.map(row => row.id));
+  }
+  private async visible(tx: Tx, auth: Auth, row: Row): Promise<Row> {
+    const ids = evidenceIds(row.events);
+    if (row.projectId) {
+      const events = await visibleEvidenceEvents(this.documents, tx, auth, row.projectId, { entityType: 'PROJECT', entityId: row.projectId }, row.events);
+      return { ...row, events, files: [] };
+    }
+    const allowed = await this.privateEvidence(tx, auth, row.id, [...ids, ...row.files.map(file => file.document.id)]);
+    return { ...row, events: redactEvidenceEvents(row.events, allowed), files: row.files.filter(file => allowed.has(file.document.id)) };
+  }
   private async request(tx: Tx, auth: Auth, id: string): Promise<Row> {
     return tx.pettyCashRequest.findUniqueOrThrow({ where: { id }, include: requestInclude(await this.access.scopeWhere(auth, tx)) });
   }
@@ -89,7 +108,7 @@ export class PettyCashService {
     if (!found) return missing();
     await this.fund(tx, auth, found.fundId);
     if (found.projectId) await this.access.assertAccess(auth, found.projectId, tx);
-    return this.request(tx, auth, id);
+    return this.visible(tx, auth, await this.request(tx, auth, id));
   }
 
   async list(auth: Auth) {
@@ -110,7 +129,7 @@ export class PettyCashService {
       const visible = new Set((await tx.project.findMany({ where: scope, select: { id: true } })).map(row => row.id));
       return { ...fund, isCustodian: fund.custodianUserId === live.userId, holdsMainFund: main?.custodianUserId === live.userId, handovers, handedToOtherFunds: await this.handedOver(tx, fund, visible),
         receiptsAwaitingTopUp: { count: receipts._count, amount: receipts._sum.settledAmount ?? new Prisma.Decimal(0) },
-        requests: await tx.pettyCashRequest.findMany({ where: { fundId, ...inScope(scope) }, include: requestInclude(scope), orderBy: { createdAt: 'desc' }, take: 200 }),
+        requests: await Promise.all((await tx.pettyCashRequest.findMany({ where: { fundId, ...inScope(scope) }, include: requestInclude(scope), orderBy: { createdAt: 'desc' }, take: 200 })).map(row => this.visible(tx, live, row))),
         projects: await tx.project.findMany({ where: fund.projectId ? { AND: [scope, { id: fund.projectId }] } : scope, ...project, orderBy: { projectCode: 'asc' } }) };
     });
   }
@@ -184,7 +203,7 @@ export class PettyCashService {
         description: input.description, needsReview: input.kind === 'EXPENSE' && fund.kind === 'SITE' && !has(auth, code.review), requestedByUserId: auth.userId } });
       if (input.kind === 'TOP_UP') await tx.pettyCashRequest.updateMany({ where: { fundId, kind: 'EXPENSE', state: 'PAID', topUpId: null }, data: { topUpId: row.id } });
       await this.move(tx, { ...context, auth }, fund, row, 'SUBMIT', input.requestKey, bodyDigest, null, null, evidence);
-      return this.request(tx, auth, row.id);
+      return this.visible(tx, auth, await this.request(tx, auth, row.id));
     });
   }
 
@@ -232,7 +251,7 @@ export class PettyCashService {
       if (current.kind === 'TOP_UP' && data.closeReason) await tx.pettyCashRequest.updateMany({ where: { fundId: fund.id, topUpId: id }, data: { topUpId: null } });
       await this.move(tx, { ...context, auth }, fund, row, action, input.requestKey, bodyDigest, delta, input.reason ?? input.note, evidence);
       if (action === 'RECEIVE' && fund.kind !== 'MAIN') await this.supply(tx, { ...context, auth }, row, bodyDigest);
-      return this.request(tx, auth, id);
+      return this.visible(tx, auth, await this.request(tx, auth, id));
     });
   }
 
@@ -310,6 +329,7 @@ export class PettyCashService {
       const row = await tx.pettyCashFile.findFirst({ where: { documentId, requestId: id, companyId: live.companyId }, select: { document: true, request: { select: { fundId: true } } } });
       if (!row) return missing();
       await this.fund(tx, live, row.request.fundId);
+      if (!(await this.privateEvidence(tx, live, id, [documentId])).has(documentId)) return missing();
       return row.document;
     });
     const bytes = await this.storage.read(file.storageKey);
@@ -340,6 +360,10 @@ export class PettyCashService {
   }
   private async evidence(tx: Tx, auth: Auth, owner: { projectId: string | null; requestId: string | null }, rows: readonly PettyCashEvidence[]): Promise<Prisma.InputJsonArray> {
     const ids = [...new Set(rows.map(row => row.documentId))];
+    const allowed = owner.projectId
+      ? await openableEvidence(this.documents, tx, auth, owner.projectId, { entityType: 'PROJECT', entityId: owner.projectId }, ids)
+      : owner.requestId ? await this.privateEvidence(tx, auth, owner.requestId, ids) : new Set<string>();
+    if (allowed.size !== ids.length) invalid('evidence', 'Every document must be active, accessible and belong to the same project or claim.');
     const files = ids.length ? await tx.document.findMany({ where: { id: { in: ids }, companyId: auth.companyId, isActive: true,
       ...(owner.projectId ? { links: { some: { entityType: 'PROJECT', entityId: owner.projectId } } } : { pettyCashFile: { is: { requestId: owner.requestId ?? randomUUID() } } }) }, select: { id: true, fileName: true, checksum: true } }) : [];
     if (files.length !== ids.length) invalid('evidence', 'Every document must be active and belong to the same project or claim.');

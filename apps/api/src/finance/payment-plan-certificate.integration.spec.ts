@@ -16,7 +16,7 @@ test('ACC11.2 a subcontractor certificate is paid by its approved instalments', 
   try {
     const base = await app.getUrl(), db = app.get(PrismaService), sessions = app.get(SessionService), f = await subcontractPhysicalFixture(db);
     const pay = 'finance.payment.', plan = 'finance.payment_plan.';
-    await f.grant(f.porn.role.id, [pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', plan + 'view', plan + 'manage', 'finance.supplier_invoice.view']);
+    await f.grant(f.porn.role.id, ['documents.document.view', pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', plan + 'view', plan + 'manage', 'finance.supplier_invoice.view']);
     await f.grant(f.ben.role.id, [plan + 'view', plan + 'confirm']);
     await f.grant(f.nancy.role.id, [pay + 'view', pay + 'approve', pay + 'reject', pay + 'cancel', plan + 'view', plan + 'approve', 'finance.supplier_invoice.view']);
     type Session = { cookie: string; csrf: string };

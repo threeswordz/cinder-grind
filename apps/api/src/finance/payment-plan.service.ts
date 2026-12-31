@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { DocumentsService } from '../documents/documents.service';
+import { visibleEvidenceEvents } from './finance-evidence-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { person, projectEvidence, stepConflict as conflict, stepDenied as denied, stepDigest, stepMissing, withinStep, type StepContext, type StepTx as Tx, type StoredEvidence } from './finance-step';
@@ -35,13 +37,18 @@ const pending = (bill: Owed) => bill.paymentAllocations.some(item => item.paymen
 
 @Injectable()
 export class PaymentPlanService {
-  constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService, private readonly audit: AuditService, private readonly payments: PaymentService) {}
+  constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService, private readonly audit: AuditService, private readonly payments: PaymentService, private readonly documents: DocumentsService) {}
+
+  private async visible(tx: Tx, auth: Auth, row: Prisma.PaymentPlanGetPayload<{ include: typeof include }>) {
+    const events = await visibleEvidenceEvents(this.documents, tx, auth, row.projectId, { entityType: 'PROJECT', entityId: row.projectId }, row.events);
+    return { ...row, events };
+  }
 
   private async find(tx: Tx, auth: Auth, id: string) {
     const row = await tx.paymentPlan.findFirst({ where: { id, companyId: auth.companyId }, include });
     if (!row) return stepMissing('PAYMENT_PLAN_NOT_FOUND');
     await this.access.assertAccess(auth, row.projectId, tx);
-    return present(row);
+    return present(await this.visible(tx, auth, row));
   }
   private async replayed(tx: Tx, auth: Auth, requestKey: string, bodyDigest: string) {
     const event = await tx.paymentPlanEvent.findUnique({ where: { companyId_actorUserId_requestKey: { companyId: auth.companyId, actorUserId: auth.userId, requestKey } } });
@@ -79,7 +86,7 @@ export class PaymentPlanService {
         orderBy: [{ invoiceDate: 'asc' }, { id: 'asc' }], take: 1000 }) : [];
       const certificates = live.permissions.includes(right('manage')) ? await tx.subcontractCertification.findMany({ where: { ...scope, state: 'APPROVED', reversedAt: null, currencyCode: 'THB', paymentPlans: { none: { state: { not: 'CANCELLED' } } } }, select: certificateSelect,
         orderBy: [{ approvedAt: 'asc' }, { id: 'asc' }], take: 1000 }) : [];
-      return { plans: plans.map(present), bills: [...bills.map(fromBill), ...certificates.map(fromCertificate)].filter(bill => !pending(bill) && unpaid(bill).gt(0)).map(bill => ({ kind: bill.kind, id: bill.id, number: bill.number, reference: bill.reference, party: bill.party, unpaidAmount: unpaid(bill) })) };
+      return { plans: await Promise.all(plans.map(async row => present(await this.visible(tx, live, row)))), bills: [...bills.map(fromBill), ...certificates.map(fromCertificate)].filter(bill => !pending(bill) && unpaid(bill).gt(0)).map(bill => ({ kind: bill.kind, id: bill.id, number: bill.number, reference: bill.reference, party: bill.party, unpaidAmount: unpaid(bill) })) };
     });
   }
 
@@ -93,7 +100,7 @@ export class PaymentPlanService {
       const target = input.supplierInvoiceId ? { supplierInvoiceId: input.supplierInvoiceId } : { certificationId: input.certificationId! };
       await this.assertCovers(tx, auth, projectId, input.supplierInvoiceId ? 'SUPPLIER' : 'SUBCONTRACT', (input.supplierInvoiceId ?? input.certificationId)!, amount);
       if (await tx.paymentPlan.count({ where: { ...target, state: { not: 'CANCELLED' } } })) return conflict('PAYMENT_PLAN_EXISTS', 'This bill or certificate already has an instalment plan.');
-      const evidence = await projectEvidence(tx, auth.companyId, projectId, input.evidence), scope = { companyId: auth.companyId, projectId };
+      const evidence = await projectEvidence(this.documents, tx, auth, projectId, input.evidence), scope = { companyId: auth.companyId, projectId };
       const row = await tx.paymentPlan.create({ data: { ...scope, ...target, amount, conditions: input.conditions, preparedByUserId: auth.userId } });
       await tx.paymentPlanInstalment.createMany({ data: input.instalments.map((item, i) => ({ ...scope, planId: row.id, number: i + 1, ...item })) });
       await this.record(tx, { ...context, auth }, row, 'PREPARE', input.requestKey, bodyDigest, null, evidence);
@@ -103,7 +110,6 @@ export class PaymentPlanService {
 
   async command(context: StepContext, id: string, action: PaymentPlanAction, input: PaymentPlanCommand) {
     const permission = paymentPlanActions[action], bodyDigest = stepDigest([action, id, input]);
-    if (action === 'PAY') await this.payments.ensureSequence(context.auth.companyId);
     return withinStep(this.prisma, context.auth, [view, ...(permission ? [right(permission)] : []), ...(action === 'PAY' ? ['finance.payment.view', 'finance.payment.create'] : [])], async (tx, auth) => {
       const prior = await this.replayed(tx, auth, input.requestKey, bodyDigest);
       if (prior) return prior;

@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { DocumentsService } from '../documents/documents.service';
+import { visibleEvidenceEvents } from './finance-evidence-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { person, projectEvidence, stepConflict as conflict, stepDenied as denied, stepDigest, stepMissing, withinStep, type StepContext, type StepTx as Tx, type StoredEvidence } from './finance-step';
@@ -16,13 +18,18 @@ const include = { preparedBy: person, approvedBy: person,
 
 @Injectable()
 export class OtherIncomeService {
-  constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService, private readonly audit: AuditService) {}
+  constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService, private readonly audit: AuditService, private readonly documents: DocumentsService) {}
+
+  private async visible(tx: Tx, auth: Auth, row: Prisma.OtherIncomeGetPayload<{ include: typeof include }>) {
+    const events = await visibleEvidenceEvents(this.documents, tx, auth, row.projectId, { entityType: 'PROJECT', entityId: row.projectId }, row.events);
+    return { ...row, events, proofChecksum: events.some(event => event.evidence.some(paper => paper !== null && typeof paper === 'object' && !Array.isArray(paper) && paper.checksum === row.proofChecksum)) ? row.proofChecksum : null };
+  }
 
   private async find(tx: Tx, auth: Auth, id: string) {
     const row = await tx.otherIncome.findFirst({ where: { id, companyId: auth.companyId }, include });
     if (!row) return stepMissing('OTHER_INCOME_NOT_FOUND');
     await this.access.assertAccess(auth, row.projectId, tx);
-    return row;
+    return this.visible(tx, auth, row);
   }
   private async replayed(tx: Tx, auth: Auth, requestKey: string, bodyDigest: string) {
     const event = await tx.otherIncomeEvent.findUnique({ where: { companyId_actorUserId_requestKey: { companyId: auth.companyId, actorUserId: auth.userId, requestKey } } });
@@ -38,7 +45,7 @@ export class OtherIncomeService {
   async list(auth: Auth, projectId: string) {
     return withinStep(this.prisma, auth, [view], async (tx, live) => {
       await this.access.assertAccess(live, projectId, tx);
-      return tx.otherIncome.findMany({ where: { companyId: live.companyId, projectId }, include, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }] });
+      return Promise.all((await tx.otherIncome.findMany({ where: { companyId: live.companyId, projectId }, include, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }] })).map(row => this.visible(tx, live, row)));
     });
   }
 
@@ -48,7 +55,7 @@ export class OtherIncomeService {
       const prior = await this.replayed(tx, auth, input.requestKey, bodyDigest);
       if (prior) return prior;
       await this.access.assertAccess(auth, projectId, tx);
-      const papers = await projectEvidence(tx, auth.companyId, projectId, input.evidence), { requestKey, evidence: _evidence, ...facts } = input;
+      const papers = await projectEvidence(this.documents, tx, auth, projectId, input.evidence), { requestKey, evidence: _evidence, ...facts } = input;
       const row = await tx.otherIncome.create({ data: { ...facts, companyId: auth.companyId, projectId, preparedByUserId: auth.userId } });
       await this.record(tx, { ...context, auth }, row, 'SUBMIT', requestKey, bodyDigest, null, papers);
       return this.find(tx, auth, row.id);
@@ -66,7 +73,7 @@ export class OtherIncomeService {
       if (!rule.from.split('|').includes(row.state) || action === 'RETURN' && row.receivedMethod === 'CASH') return conflict('OTHER_INCOME_STEP_INVALID', 'This record cannot take that step now.');
       if (rule.right === 'approve' && row.preparedBy.id === auth.userId) denied('OTHER_INCOME_SELF_DECISION', 'Someone else must decide income you recorded.');
       if (receipt && receipt.withheld.gte(row.amount)) invalid('withheld', 'Must be less than the agreed amount.');
-      const papers = await projectEvidence(tx, auth.companyId, row.projectId, input.evidence);
+      const papers = await projectEvidence(this.documents, tx, auth, row.projectId, input.evidence);
       const proofChecksum = receipt ? papers.find(paper => paper.kind === proofKind(receipt.method))!.checksum : null;
       if (proofChecksum && await tx.otherIncome.count({ where: { companyId: auth.companyId, proofChecksum } })) return conflict('OTHER_INCOME_PROOF_USED', 'This paper already proves another receipt.');
       const next = await tx.otherIncome.update({ where: { id }, data: { state: rule.to, version: { increment: 1 }, ...(action === 'APPROVE' ? { approvedByUserId: auth.userId } : {}), ...(rule.to === 'REJECTED' || rule.to === 'CANCELLED' ? { closeReason: input.reason } : {}),

@@ -39,8 +39,8 @@ test('ACC03.3 a held supplier invoice cannot be approved or paid until the corre
       return { user, role, auth, issued };
     };
     const pay = 'finance.payment.', bills = 'finance.supplier_invoice.';
-    const porn = await actor('ACCOUNTING', [pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', pay + 'cancel', 'finance.cheque.view', 'finance.cheque.track', bills + 'view', bills + 'create', bills + 'edit', bills + 'submit', 'finance.ap.view'], a.id);
-    const jai = await actor('PURCHASING', [bills + 'view', 'procurement.po.edit'], a.id), both = await actor('BOTH', [bills + 'view', bills + 'edit', 'procurement.po.edit'], a.id);
+    const porn = await actor('ACCOUNTING', ['documents.document.view', pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', pay + 'cancel', 'finance.cheque.view', 'finance.cheque.track', bills + 'view', bills + 'create', bills + 'edit', bills + 'submit', 'finance.ap.view'], a.id);
+    const jai = await actor('PURCHASING', ['documents.document.view', bills + 'view', 'procurement.po.edit'], a.id), both = await actor('BOTH', ['documents.document.view', bills + 'view', bills + 'edit', 'procurement.po.edit'], a.id);
     const nancy = await actor('APPROVER', [pay + 'view', pay + 'approve', 'finance.cheque.view', 'finance.cheque.sign', bills + 'view', bills + 'approve', 'finance.ap.view'], a.id);
     const outsider = await actor('OUTSIDER', [bills + 'view', bills + 'edit', 'procurement.po.edit'], b.id);
     type Actor = typeof jai;
@@ -100,6 +100,10 @@ test('ACC03.3 a held supplier invoice cannot be approved or paid until the corre
     await step(one, 'release', porn, 1, { reviewPin: 'a'.repeat(64) }, 409); await step(one, 'correct', porn, 1, fix, 403); await step(one, 'correct', jai, 0, fix, 409);
     await step(one, 'correct', jai, 1, { ...fix, evidence: fix.evidence.slice(1) }, 422);
     await step(one, 'correct', jai, 1, { ...fix, evidence: [...fix.evidence.slice(1), { kind: 'CORRECTED_INVOICE', documentId: await file(b.id) }] }, 422);
+    const mixed = await correction();
+    await assert.rejects(db.documentLink.create({ data: { documentId: mixed.evidence[0]!.documentId, entityType: 'HR_PRIVATE', entityId: randomUUID(), linkedByUserId: jai.user.id } }), /Unsupported Document Link entity type/);
+    await db.documentLink.create({ data: { documentId: mixed.evidence[0]!.documentId, entityType: 'PAYMENT', entityId: waiting.id, linkedByUserId: jai.user.id } });
+    await step(one, 'correct', jai, 1, mixed, 422);
     await step(one, 'correct', jai, 1, fix); await assert.rejects(payable(), held);
     await step(one, 'return', jai, 2, { note: 'x' }, 403); await step(one, 'return', porn, 2, { note: 'Receipt is missing' });
     assert.deepEqual([(await row(one, jai)).actions, (await row(one)).actions], [['correct'], []]);

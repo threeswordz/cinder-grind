@@ -41,7 +41,7 @@ test('ACC11.2 agreed instalments are confirmed, recorded, approved and paid as o
       return { user, role, auth, issued };
     };
     const pay = 'finance.payment.', plan = 'finance.payment_plan.', bills = 'finance.supplier_invoice.';
-    const porn = await actor('PREPARER', [pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', pay + 'cancel', plan + 'view', plan + 'manage', bills + 'view', bills + 'create', bills + 'submit', 'finance.ap.view'], a.id);
+    const porn = await actor('PREPARER', ['documents.document.view', pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', pay + 'cancel', plan + 'view', plan + 'manage', bills + 'view', bills + 'create', bills + 'submit', 'finance.ap.view'], a.id);
     const ben = await actor('SIGNER', [plan + 'view', plan + 'confirm', plan + 'manage'], a.id), nancy = await actor('APPROVER', [pay + 'view', pay + 'approve', pay + 'reject', pay + 'cancel', plan + 'view', plan + 'approve', bills + 'view', bills + 'approve', 'finance.ap.view'], a.id);
     const outsider = await actor('OUTSIDER', [plan + 'view', plan + 'manage'], b.id);
     type Actor = typeof ben;
@@ -96,6 +96,12 @@ test('ACC11.2 agreed instalments are confirmed, recorded, approved and paid as o
     await call(path, porn, first, 409);
     const second = await form(b1, parts('30.00', '55.00'));
     assert.equal((await call(path, porn)).bills.length, 1);
+    const mixed = await form(b1, parts('30.00', '55.00'));
+    await assert.rejects(db.documentLink.create({ data: { documentId: mixed.evidence[0]!.documentId, entityType: 'XP_PO_DISPATCH_EVIDENCE', entityId: randomUUID(), linkedByUserId: porn.user.id } }), /XP_ROOT_DOCUMENT_OWNERSHIP_INVALID|XP_PO_ATTACHMENT_INVALID/);
+    const deniedDocView = await db.permission.findUniqueOrThrow({ where: { permissionCode: 'documents.document.view' } });
+    await db.rolePermission.deleteMany({ where: { roleId: porn.role.id, permissionId: deniedDocView.id } });
+    await call(path, porn, mixed, 422);
+    await db.rolePermission.create({ data: { roleId: porn.role.id, permissionId: deniedDocView.id } });
     let one = await call(path, porn, second) as Plan;
     assert.equal((await call(path, porn, second)).id, one.id);
     assert.equal((await call(path, porn, await form(b1, parts('30.00', '55.00')), 409)).code, 'PAYMENT_PLAN_EXISTS');

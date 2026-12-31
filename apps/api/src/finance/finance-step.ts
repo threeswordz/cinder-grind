@@ -5,6 +5,8 @@ import { Prisma } from '@prisma/client';
 
 import { AuthenticatedRequest, AuthenticatedUserContext } from '../auth/auth.types';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
+import { DocumentsService } from '../documents/documents.service';
+import { openableEvidence } from './finance-evidence-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { financeUuid } from './finance-validation';
 import { chequeInvalid as invalid } from './payment-cheque-contract';
@@ -64,9 +66,11 @@ export async function withinStep<T>(prisma: PrismaService, auth: AuthenticatedUs
     throw error;
   }
 }
-export async function projectEvidence(tx: StepTx, companyId: string, projectId: string, rows: readonly StepEvidence[]): Promise<StoredEvidence[]> {
+export async function projectEvidence(documents: DocumentsService, tx: StepTx, auth: AuthenticatedUserContext, projectId: string, rows: readonly StepEvidence[]): Promise<StoredEvidence[]> {
   const ids = [...new Set(rows.map(row => row.documentId))];
-  const files = await tx.document.findMany({ where: { id: { in: ids }, companyId, isActive: true, links: { some: { entityType: 'PROJECT', entityId: projectId } } },
+  const openable = await openableEvidence(documents, tx, auth, projectId, { entityType: 'PROJECT', entityId: projectId }, ids);
+  if (openable.size !== ids.length) invalid('evidence', 'Every document must be active, accessible and belong to this project.');
+  const files = await tx.document.findMany({ where: { id: { in: ids }, companyId: auth.companyId, isActive: true, links: { some: { entityType: 'PROJECT', entityId: projectId } } },
     select: { id: true, fileName: true, checksum: true } });
   if (files.length !== ids.length) invalid('evidence', 'Every document must be active and belong to this project.');
   return rows.map(row => { const file = files.find(f => f.id === row.documentId)!; return { ...row, fileName: file.fileName, checksum: file.checksum ?? invalid('evidence', 'Upload ' + file.fileName + ' again; it has no checksum.') }; });

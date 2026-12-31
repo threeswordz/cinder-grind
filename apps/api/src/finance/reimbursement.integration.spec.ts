@@ -38,9 +38,9 @@ test('ACC05.1 reimbursements follow the claimant route and keep every payment pr
       return { user, role, auth, issued };
     };
     const p = 'finance.reimbursement.';
-    const store = await actor('SITE', [p + 'view'], a.id), office = await actor('OFFICE', [p + 'view', p + 'direct'], a.id), khaimook = await actor('MANAGER', [p + 'view', p + 'review'], a.id);
-    const ben = await actor('APPROVER', [p + 'view', p + 'approve'], a.id), second = await actor('APPROVER2', [p + 'view', p + 'approve', p + 'review'], a.id);
-    const porn = await actor('ACCOUNTS', [p + 'view', p + 'pay'], a.id), outsider = await actor('OUTSIDER', [p + 'view', p + 'approve'], b.id), stranger = await actor('STRANGER', ['finance.payment.view'], a.id);
+    const store = await actor('SITE', ['documents.document.view', p + 'view'], a.id), office = await actor('OFFICE', ['documents.document.view', p + 'view', p + 'direct'], a.id), khaimook = await actor('MANAGER', ['documents.document.view', p + 'view', p + 'review'], a.id);
+    const ben = await actor('APPROVER', ['documents.document.view', p + 'view', p + 'approve'], a.id), second = await actor('APPROVER2', ['documents.document.view', p + 'view', p + 'approve', p + 'review'], a.id);
+    const porn = await actor('ACCOUNTS', ['documents.document.view', p + 'view', p + 'pay'], a.id), outsider = await actor('OUTSIDER', [p + 'view', p + 'approve'], b.id), stranger = await actor('STRANGER', ['finance.payment.view'], a.id);
     type Actor = typeof ben;
     const call = async (path: string, who: Actor | null, body?: unknown, status = body === undefined ? 200 : 201, headers = {}) => {
       const response = await fetch(base + '/finance/' + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json',
@@ -66,6 +66,12 @@ test('ACC05.1 reimbursements follow the claimant route and keep every payment pr
     await call(path, null, first, 401); await call(path, stranger, first, 403); await call(path, outsider, first, 403);
     await call(path, store, first, 403, { 'x-csrf-token': 'wrong' });
     for (const bad of [{ evidence: await proof('RECEIPT') }, { evidence: [{ kind: 'RECEIPT', documentId: await file(b.id) }, ...await proof('PAYMENT_PROOF')] }, { amount: '0' }, { spentOn: '2999-01-01' }, { advanceReason: ' ' }, { needsReview: false }]) await call(path, store, { ...first, ...bad }, 422);
+    const mixed = await form();
+    await assert.rejects(db.documentLink.create({ data: { documentId: mixed.evidence[0]!.documentId, entityType: 'HR_PRIVATE', entityId: randomUUID(), linkedByUserId: store.user.id } }), /Unsupported Document Link entity type/);
+    const deniedDocView = await db.permission.findUniqueOrThrow({ where: { permissionCode: 'documents.document.view' } });
+    await db.rolePermission.deleteMany({ where: { roleId: store.role.id, permissionId: deniedDocView.id } });
+    await call(path, store, mixed, 422);
+    await db.rolePermission.create({ data: { roleId: store.role.id, permissionId: deniedDocView.id } });
     let one = await call(path, store, first) as Claim;
     assert.equal((await call(path, store, first)).id, one.id);
     await call(path, store, { ...first, amount: '1.00' }, 409);
@@ -107,7 +113,7 @@ test('ACC05.1 reimbursements follow the claimant route and keep every payment pr
     await claim(second, { evidence: own.events[0].evidence.map(({ kind, documentId }: any) => ({ kind, documentId })) });
 
     // Owner decision D5: nobody records the payment of their own claim, whatever rights they also hold.
-    const porn2 = await actor('ACCOUNTS2', [p + 'view', p + 'pay'], a.id), everything = await actor('ALLRIGHTS', [p + 'view', p + 'direct', p + 'review', p + 'approve', p + 'pay'], a.id);
+    const porn2 = await actor('ACCOUNTS2', ['documents.document.view', p + 'view', p + 'pay'], a.id), everything = await actor('ALLRIGHTS', ['documents.document.view', p + 'view', p + 'direct', p + 'review', p + 'approve', p + 'pay'], a.id);
     for (const who of [porn, everything]) {
       let row = await claim(who);
       if (row.needsReview) row = await step(row, 'review', second);

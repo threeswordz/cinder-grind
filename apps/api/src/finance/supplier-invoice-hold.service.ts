@@ -3,6 +3,8 @@ import type { Prisma } from '@prisma/client';
 
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { DocumentsService } from '../documents/documents.service';
+import { openableEvidence, evidenceIds } from './finance-evidence-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { projectEvidence, stepConflict as conflict, stepDenied as denied, stepDigest, stepMissing, withinStep, type StepContext, type StepTx as Tx } from './finance-step';
@@ -24,7 +26,7 @@ const pinOf = (invoice: Invoice, hold: InvoiceHold) => stepDigest([invoice.id, i
 
 @Injectable()
 export class SupplierInvoiceHoldService {
-  constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService, private readonly audit: AuditService) {}
+  constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService, private readonly audit: AuditService, private readonly documents: DocumentsService) {}
 
   async projects(auth: Auth) {
     return withinStep(this.prisma, auth, [VIEW], async (tx, live) => tx.project.findMany({ where: await this.access.scopeWhere(live, tx),
@@ -50,10 +52,10 @@ export class SupplierInvoiceHoldService {
           select: { id: true, supplierInvoiceNumber: true, supplierReference: true, totalAmount: true, supplier: { select: { supplierName: true } } }, orderBy: [{ invoiceDate: 'desc' }, { id: 'asc' }], take: 1001 }),
       ]);
       const people = new Map((await tx.user.findMany({ where: { companyId: live.companyId, id: { in: [...new Set(events.flatMap(event => event.actorUserId ?? []))] } }, select: { id: true, displayName: true } })).map(row => [row.id, row]));
-      const holds = ids.map(id => {
+      const holds = await Promise.all(ids.map(async id => {
         const invoice = invoices.find(row => row.id === id)!, hold = replayInvoiceHold(events.filter(event => event.entityId === id));
-        return this.view(invoice, hold, live, people);
-      });
+        return this.view(tx, invoice, hold, live, people);
+      }));
       const held = new Set(holds.filter(row => row.state !== 'RELEASED').map(row => row.invoiceId));
       return { canHold: live.permissions.includes(ACCOUNTING), truncated: chosen.length > LIMIT || open.length > 1000, holds,
         invoices: open.slice(0, 1000).filter(row => !held.has(row.id)).map(row => ({ id: row.id, number: row.supplierInvoiceNumber, reference: row.supplierReference, supplier: row.supplier.supplierName, amount: row.totalAmount.toFixed(2),
@@ -83,10 +85,10 @@ export class SupplierInvoiceHoldService {
       if (action === 'RELEASE') {
         if (latest!.actorUserId === auth.userId) denied('INVOICE_HOLD_SELF_RELEASE', 'Someone other than the person who recorded the correction must recheck it.');
         if (input.reviewPin !== pinOf(invoice, hold)) conflict('INVOICE_HOLD_STALE', 'The invoice, order or receipt has changed. Reload and review it.');
-        const now = await projectEvidence(tx, auth.companyId, invoice.projectId, latest!.evidence.map(({ kind, documentId }) => ({ kind, documentId })));
+        const now = await projectEvidence(this.documents, tx, auth, invoice.projectId, latest!.evidence.map(({ kind, documentId }) => ({ kind, documentId })));
         if (now.some((row, index) => row.checksum !== latest!.evidence[index]!.checksum)) invalid('evidence', 'A correction document has changed. Return the correction instead.');
       }
-      const evidence = await projectEvidence(tx, auth.companyId, invoice.projectId, input.evidence);
+      const evidence = await projectEvidence(this.documents, tx, auth, invoice.projectId, input.evidence);
       // Changes no value. A payment step already waiting for this row then conflicts instead of missing the new hold.
       if (action === 'HOLD') await tx.$executeRaw`UPDATE supplier_invoices SET updated_at=updated_at WHERE id=${invoiceId}::uuid AND company_id=${auth.companyId}::uuid`;
       await this.audit.record({ ...context, auth, entityType: INVOICE_HOLD_ENTITY, entityId: invoiceId, action, newValues: {
@@ -101,12 +103,13 @@ export class SupplierInvoiceHoldService {
 
   private receipt(invoiceId: string, hold: InvoiceHold) { return { invoiceId, version: hold.version, state: hold.state }; }
 
-  private view(invoice: Invoice, hold: InvoiceHold, auth: Auth, people: Map<string, { id: string; displayName: string }>) {
+  private async view(tx: Tx, invoice: Invoice, hold: InvoiceHold, auth: Auth, people: Map<string, { id: string; displayName: string }>) {
+    const visible = await openableEvidence(this.documents, tx, auth, invoice.projectId, { entityType: 'PROJECT', entityId: invoice.projectId }, evidenceIds(hold.steps));
     const accounting = auth.permissions.includes(ACCOUNTING), corrected = hold.state === 'CORRECTED';
     return { ...this.receipt(invoice.id, hold), projectId: invoice.projectId, number: invoice.supplierInvoiceNumber, reference: invoice.supplierReference, supplier: invoice.supplier.supplierName, invoiceState: invoice.state,
       amount: invoice.totalAmount.toFixed(2), lines: comparison(invoice.items), reviewPin: pinOf(invoice, hold), differences: hold.steps.filter(step => step.action === 'HOLD').at(-1)!.differences,
       actions: [...(hold.state === 'HELD' && auth.permissions.includes(PURCHASING) ? ['correct'] : []), ...(corrected && accounting && hold.steps.at(-1)!.actorUserId !== auth.userId ? ['release'] : []), ...(corrected && accounting ? ['return'] : [])],
       events: hold.steps.map(step => ({ id: step.id, action: step.action, note: step.note, recordedAt: step.occurredAt, actor: people.get(step.actorUserId) ?? { id: step.actorUserId, displayName: '—' },
-        evidence: step.evidence.map(({ kind, documentId, fileName }) => ({ kind, documentId, fileName })) })) };
+        evidence: step.evidence.filter(paper => visible.has(paper.documentId)).map(({ kind, documentId, fileName }) => ({ kind, documentId, fileName })) })) };
   }
 }
