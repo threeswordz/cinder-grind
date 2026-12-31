@@ -1446,7 +1446,7 @@ const successorReviewBlobs = {
   // Supplier invoice hold and release (ACC03.3).
   'apps/api/src/finance/supplier-invoice-hold-contract.ts': '5b83d2bf4eecfed128c4df5ff3133cc104777da4',
   'apps/api/src/finance/supplier-invoice-hold.controller.ts': '392165b5155fdc2d7926e765093733bec288f4f1',
-  'apps/api/src/finance/supplier-invoice-hold.integration.spec.ts': '69c2ef511d3e7ab281f9db254cc460108b10e899',
+  'apps/api/src/finance/supplier-invoice-hold.integration.spec.ts': 'f0793e4e06848d008f5e78009d836b7a3e00fc60',
   'apps/api/src/finance/supplier-invoice-hold.service.ts': 'ca75aa4176ed5907c9a83d67799b0249fede1374',
   'apps/api/src/finance/supplier-invoice-hold.spec.ts': 'b5a48261856f1dfd1e3f0806e0d985b391e6aad2',
   'apps/web/src/finance/InvoiceHoldWorkspace.tsx': '34579cb2cfa73484e5cb5dac4d66391491f26b59',

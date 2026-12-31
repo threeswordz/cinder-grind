@@ -148,7 +148,7 @@ test('ACC03.3 a held supplier invoice cannot be approved or paid until the corre
     const [transfer, cash, toPrepare, toSign, toDeliver, onItsWay, racing] = [await approved(three, '10.00'), await approved(three, '10.00'), await approved(three, '10.00'),
       await approved(three, '10.00'), await approved(three, '10.00'), await approved(three, '10.00'), await approved(three, '10.00')];
     let cheques = 0;
-    const prepare = (id: string, status?: number) => call('payments/' + id + '/cheques', porn, { requestKey: randomUUID(), bankName: 'Bank', accountNumber: '1234567890', chequeNumber: tag.replace(/\D/g, '') + Date.now() + cheques++, chequeDate: '2026-01-06' }, status);
+    const prepare = (id: string, status?: number) => call('payments/' + id + '/cheques', porn, { requestKey: randomUUID(), bankName: 'Bank', accountNumber: '1234567890', chequeNumber: String(++cheques).padStart(8, '0'), chequeDate: '2026-01-06' }, status);
     const act = async (cheque: any, action: string, who: Actor, extra = {}, status?: number) => call('cheques/' + cheque.id + '/' + action, who, { requestKey: randomUUID(), expectedVersion: cheque.version, ...extra }, status);
     const send = (id: string, evidence: unknown, status?: number) => call('payments/' + id + '/proof/send', porn, { requestKey: randomUUID(), expectedVersion: 0, date: '2026-01-06', reference: 'TRX', evidence }, status);
     const paidCash = (id: string, evidence: unknown, status?: number) => call('payments/' + id + '/proof/cash', porn, { requestKey: randomUUID(), expectedVersion: 0, date: '2026-01-06', recipientName: 'Synthetic Payee', note: 'Office', evidence }, status);
